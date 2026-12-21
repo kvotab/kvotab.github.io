@@ -433,6 +433,7 @@ html { background: #0d0519; touch-action: manipulation; }
   white-space: nowrap;
 }
 .ka-tag.is-timed { border-color: var(--ka-ink-2); color: var(--ka-ink-2); }
+.ka-tag.is-fit { font-weight: 600; box-shadow: 0 0 0 1px var(--ka-ink-2); }      /* the recording that is as long as the video */
 /* A record. */
 .ka-disc {
   grid-area: disc;
@@ -734,6 +735,7 @@ html { background: #0d0519; touch-action: manipulation; }
   cursor: pointer;
 }
 .ka-pill:hover { border-color: var(--accent-line); }
+.ka-pill[disabled], .ka-pill[disabled]:hover { border-color: var(--input-border); opacity: 0.55; cursor: default; }
 .ka-pill[aria-pressed="true"] { border-color: var(--accent-line); background: var(--ka-now-bg); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-line) 30%, transparent); }
 #ka-editbtn { margin-left: auto; }
 .ka-wordsby { color: var(--text-muted); font-size: 0.84rem; min-height: 1.3em; }

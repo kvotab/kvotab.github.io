@@ -97,6 +97,28 @@ check('the same song by somebody else is none either', ranked.find((r) => r.id =
 check('a good answer is timed and is the song', ranked.filter((r) => r.good).map((r) => r.id).sort(), [1, 2, 6]);
 check('plain words of the song fit, though they are not timed', [ranked.find((r) => r.id === 3).fits, ranked.find((r) => r.id === 3).timed], [true, false]);
 check('with the video’s length unknown the order is still the song’s first', M.rank(answers, { track: 'Morning Train', artist: 'The Larks', dur: 0 })[0].good, true);
+
+// the video's length known after the ranking: ranked again with it, the same as if it had been known
+const blind = M.rank(answers, { track: 'Morning Train', artist: 'The Larks', dur: 0 });
+const seen = M.fit(blind, 200);
+check('answers ranked without the video’s length, fitted to it later, are as those ranked with it',
+  seen.map((r) => [r.id, r.off, Math.round(r.score * 1e6)]), ranked.map((r) => [r.id, r.off, Math.round(r.score * 1e6)]));
+check('nothing but the length’s worth changes, and the answers handed in are left as they were',
+  [seen.every((r) => { const b = blind.find((x) => x.id === r.id); return b.text === r.text && b.good === r.good && b.fits === r.fits && b.timed === r.timed && b.dur === r.dur; }), blind.every((r) => r.off === null)], [true, true]);
+// (answers of one worth keep the order they had: the scores are compared, each answer's with its own)
+const worth = (list) => list.map((r) => [r.id, Math.round(r.score * 1e6)]).sort((a, b) => a[0] - b[0]);
+check('fitted to another length, and to none again, each answer is worth what it would have been ranked so at once', [worth(M.fit(seen, 100)), worth(M.fit(M.fit(seen, 100), 0))],
+  [worth(M.rank(answers, { track: 'Morning Train', artist: 'The Larks', dur: 100 })), worth(blind)]);
+check('no answers fitted are none', [M.fit(null, 60), M.fit([], 60)], [[], []]);
+// two recordings of a song, the shorter named first: which is taken turns on the video's length
+const two = [{ id: 21, trackName: 'Night Bus', artistName: 'The Larks', duration: 60, syncedLyrics: '[00:05.00] On the bus' },
+  { id: 22, trackName: 'Night Bus', artistName: 'The Larks', duration: 120, syncedLyrics: '[01:05.00] On the bus' }];
+check('of two recordings of a song the database’s first is first while the video’s length is unknown, and the one of that length once it is known',
+  [M.rank(two, { track: 'Night Bus', artist: 'The Larks', dur: 0 }).map((r) => r.id), M.fit(M.rank(two, { track: 'Night Bus', artist: 'The Larks', dur: 0 }), 120).map((r) => [r.id, r.off])], [[21, 22], [[22, 0], [21, 60]]]);
+
+// when the first line is sung
+check('the first line sung is the earliest line with both a time and words', [M.firstSung([{ t: null, text: 'no time' }, { t: 3, text: '' }, { t: 9, text: 'later' }, { t: 7, text: 'first' }]),
+  M.firstSung(M.parseLrc('[00:00.50]\n[01:45.21] Hey\n[01:50.00] What').lines), M.firstSung([{ t: 4, text: '   ' }]), M.firstSung([]), M.firstSung(null)], [7, 105.21, null, null, null]);
 check('asked for with no performer: an answer that names all of it is good',
   M.rank(answers, { track: 'The Larks Morning Train', artist: '', dur: 200 }).filter((r) => r.good).map((r) => r.id).sort(), [1, 2, 6]);
 check('and one that names half of it is not', M.rank(answers, { track: 'The Larks Morning Train', artist: '', dur: 200 }).find((r) => r.id === 4).good, false);
@@ -221,6 +243,13 @@ check('Wikidata: the best known first, then as the search gave them', M.wikidata
 check('Wikidata: its name, performers, first year and what it is', [hits[1].name, hits[1].by, hits[1].year, hits[1].note, hits[0].name, hits[0].by, hits[0].year], ['Morning Train', ['Q10'], 1976, '1976 single by The Larks', 'Sång till våren', ['Q12', 'Q13'], 0]);
 check('Wikidata: names by id', M.wikidataNames({ Q10: { labels: { en: { value: 'The Larks' } } }, Q12: { labels: { mul: { value: 'Trastarna' } } }, Q13: {} }), { Q10: 'The Larks', Q12: 'Trastarna' });
 check('Wikidata: nothing gives nothing', [M.wikidataHits(null, null), M.wikidataHits(['Q1'], {}), M.wikidataNames(null)], [[], [], {}]);
+
+// what is kept of the words' recording
+check('a song keeps its words’ recording: which, how long, and whether somebody chose it',
+  [M.song({ v: V, src: { from: 'lrclib', id: 22, track: 'Night Bus', artist: 'The Larks', dur: 120, chosen: true } }).src, M.song({ v: V, src: { from: 'lrclib', id: 21, track: 'Night Bus', artist: 'The Larks' } }).src,
+    M.song({ v: V, src: { from: 'lrclib', id: 21, dur: 'long', chosen: 'yes' } }).src, M.fromFile(M.toFile(M.song({ v: V, src: { from: 'lrclib', id: 22, track: 'a', artist: 'b', dur: 120, chosen: true } }))).song.src],
+  [{ from: 'lrclib', id: 22, track: 'Night Bus', artist: 'The Larks', dur: 120, chosen: true }, { from: 'lrclib', id: 21, track: 'Night Bus', artist: 'The Larks', dur: 0, chosen: false },
+    { from: 'lrclib', id: 21, track: '', artist: '', dur: 0, chosen: false }, { from: 'lrclib', id: 22, track: 'a', artist: 'b', dur: 120, chosen: true }]);
 
 console.log(`\n${checks - failures.length} of ${checks} checks passed`);
 if (failures.length) {

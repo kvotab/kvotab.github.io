@@ -8,6 +8,8 @@
      KA_MODEL.guessSong(title, channel)  whose song a video is, by its title
      KA_MODEL.lyricQueries(guesses, title)   what to ask the lyrics database
      KA_MODEL.rank(answers, want)        its answers, the likeliest first
+     KA_MODEL.fit(ranked, dur)           the same, once the video's length is known
+     KA_MODEL.firstSung(lines)           when the first line is sung
      KA_MODEL.parseLrc(text)             timed words (LRC), or plain ones
      KA_MODEL.toLrc(song)                and back
      KA_MODEL.compile(lines, opts)       the lines as they are sung: rows
@@ -165,6 +167,14 @@ const KA_MODEL = (() => {
   // The database's answers, the likeliest first. want: {track, artist, dur}.
   // Timed words before plain ones; then the song's name, who sings it, and
   // a length near the video's (a recording of another length has other times).
+  // How near a recording's length is to the video's, in seconds, and what that is worth.
+  function lengthOff(recording, video) {
+    return video > 0 && recording > 0 ? Math.abs(recording - video) : null;
+  }
+  function lengthWorth(off) {
+    return off === null ? 0 : off <= 2 ? 25 : off <= 5 ? 18 : off <= 10 ? 8 : off <= 30 ? 0 : -15;
+  }
+
   function rank(answers, want) {
     const w = want || {};
     const noBrackets = (s) => String(s || '').replace(/[([][^)\]]*[)\]]/g, ' ');
@@ -187,21 +197,26 @@ const KA_MODEL = (() => {
         name = need.length ? need.filter((x) => have.has(x)).length / need.length : 0;
         who = name;
       }
-      let len = 0, off = null;
-      if (w.dur > 0 && r.duration > 0) {
-        off = Math.abs(r.duration - w.dur);
-        len = off <= 2 ? 25 : off <= 5 ? 18 : off <= 10 ? 8 : off <= 30 ? 0 : -15;
-      }
+      const off = lengthOff(Number(r.duration) || 0, Number(w.dur) || 0);
       out.push({
         id: r.id, track: String(r.trackName || ''), artist: String(r.artistName || ''), album: String(r.albumName || ''),
         dur: Number(r.duration) || 0, timed, name, who, off,
-        score: (timed ? 50 : 10) + 30 * name + 20 * who + len,
+        score: (timed ? 50 : 10) + 30 * name + 20 * who + lengthWorth(off),
         good: timed && name >= 0.6 && who >= 0.4,
         fits: name >= 0.5 && who >= 0.3,
         text: timed ? r.syncedLyrics : r.plainLyrics,
       });
     }
     return out.sort((a, b) => b.score - a.score);
+  }
+
+  // Answers ranked before the video's length was known (a video that waits
+  // for a press tells none), ranked again with it. Nothing else of them changes.
+  function fit(ranked, dur) {
+    return (ranked || []).map((r) => {
+      const off = lengthOff(r.dur, Number(dur) || 0);
+      return Object.assign({}, r, { off, score: r.score - lengthWorth(r.off === undefined ? null : r.off) + lengthWorth(off) });
+    }).sort((a, b) => b.score - a.score);
   }
 
   // ── Times as text ────────────────────────────────────────────────────────
@@ -410,6 +425,16 @@ const KA_MODEL = (() => {
     return out;
   }
 
+  // When the first line is sung: the time of the first line that has both a
+  // time and words, or null where no line has.
+  function firstSung(lines) {
+    let first = null;
+    for (const l of lines || []) {
+      if (l && typeof l.t === 'number' && Number.isFinite(l.t) && String(l.text || '').trim() && (first === null || l.t < first)) first = l.t;
+    }
+    return first;
+  }
+
   // Whatever is handed in (kept storage, a file somebody made) becomes a
   // song with every field of the right kind, or null without a video's id.
   function song(o) {
@@ -417,7 +442,9 @@ const KA_MODEL = (() => {
     const alt = o.alt && typeof o.alt === 'object' && ID.test(String(o.alt.v || '')) && o.alt.v !== o.v
       ? { v: String(o.alt.v), title: text(o.alt.title, 200), shift: num(o.alt.shift, -600, 600, 0) } : null;
     const src = o.src && typeof o.src === 'object'
-      ? { from: text(o.src.from, 20), id: num(o.src.id, 0, 1e12, 0), track: text(o.src.track, 200), artist: text(o.src.artist, 200) } : null;
+      ? { from: text(o.src.from, 20), id: num(o.src.id, 0, 1e12, 0), track: text(o.src.track, 200), artist: text(o.src.artist, 200),
+        dur: num(o.src.dur, 0, 86400, 0), chosen: o.src.chosen === true }     // the recording's length; chosen: by somebody, not by the page
+      : null;
     const orig = Array.isArray(o.orig) ? linesOf(o.orig) : null;
     return {
       v: String(o.v), title: text(o.title, 200), by: text(o.by, 200),
@@ -502,7 +529,7 @@ const KA_MODEL = (() => {
   }
 
   return {
-    ID, fold, videoId, stripJunk, channelName, guessSong, lyricQueries, likeness, rank, VOICELESS,
+    ID, fold, videoId, stripJunk, channelName, guessSong, lyricQueries, likeness, rank, fit, firstSung, VOICELESS,
     clock, stamp, shortStamp, parseTime, parseLrc, toLrc,
     syllables, syllablesOf, wordsOf, compile, at, COUNT_SECS, LEAD,
     song, linesOf, fromOld, fromFile, toFile, wikidataHits, wikidataNames,

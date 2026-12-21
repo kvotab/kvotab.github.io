@@ -38,7 +38,7 @@ const KA = (() => {
   const BLOCK_MS = 2500;      // a video neither started nor refused aloud by then: the browser wants a press first
   const NET_MS = 12000;
 
-  const test = { YT: null, fetch: null, onSave: null, blockMs: 0, missed: [] };
+  const test = { YT: null, fetch: null, onSave: null, blockMs: 0, lengthMs: 0, missed: [] };
 
   const WORDS = {
     en: {
@@ -67,6 +67,11 @@ const KA = (() => {
       play: 'Play', pause: 'Pause', again: 'From the start', seek: 'Where in the song', volume: 'The music’s volume',
       voiceGroup: 'The singer', voiceOn: 'With the singer', voiceOff: 'Without',
       shiftGroup: 'When the words come', sooner: 'The words sooner', later: 'The words later', shiftVal: 'Words {s} s',
+      syncNow: 'First line now', syncTitle: 'Press as the first line is sung: all the words move to fit',
+      syncDone: 'The words now start at {at}.', undo: 'Undo',
+      fitShorter: 'They are timed to a recording {d} shorter than this video: if they come at the wrong moment, press “First line now” as the first line is sung.',
+      fitLonger: 'They are timed to a recording {d} longer than this video: if they come at the wrong moment, press “First line now” as the first line is sung.',
+      firstAt: 'first line at {t}', fitTag: 'the video’s length',
       bigWords: 'Bigger words', edit: 'Change the words',
       looking: 'Looking for the words…',
       wordsNone: 'No words were found for this video.',
@@ -109,7 +114,8 @@ const KA = (() => {
         ['Pick a song', ['Paste a link to a video on YouTube or YouTube Music, or type a song’s name and choose among the music videos found. The search knows the songs that Wikidata has a video for; any other video opens by its link.',
           'A song you have sung is kept in “Your songs”, in this browser, with the words as you left them.']],
         ['The words', ['The page looks the words up in LRCLIB, a free database of song lyrics timed line by line, by the video’s title. They are shown under the video: the line to sing in the middle, filling with colour as it is sung, the next ones under it. Three dots count you in after a silence.',
-          'When the words come early or late, move them with − and +. When they are of another song, or none are found, choose “Other words…” or “Search for the words”.',
+          'When the words come early or late, move them with − and +; held down, they go on. A video often begins with something the recording did not have, and then every line is out by as much: press “First line now” at the moment the first line is sung, and all the words move to fit.',
+          'The database often has a song in several recordings. The page takes the one that is as long as the video; “Other words…” lists them all, with how long each is and when its first line comes. When the words are of another song, or none are found, choose “Other words…” or “Search for the words”.',
           'How a line’s time is shared between its words is the page’s own estimate, by their syllables: the database times lines, not words.']],
         ['Sing something else', ['“Change the words” opens the words beside the video. Write over any line: it keeps its time. “New words…” takes a whole text at once.',
           'To set the times yourself, choose “Time the lines”: the song plays, and you press Space as each line begins. A line’s time can also be typed, as 1:23.45.',
@@ -147,6 +153,11 @@ const KA = (() => {
       play: 'Spela', pause: 'Pausa', again: 'Från början', seek: 'Var i låten', volume: 'Musikens volym',
       voiceGroup: 'Sångaren', voiceOn: 'Med sångaren', voiceOff: 'Utan',
       shiftGroup: 'När texten kommer', sooner: 'Texten tidigare', later: 'Texten senare', shiftVal: 'Text {s} s',
+      syncNow: 'Första raden nu', syncTitle: 'Tryck när första raden sjungs: hela texten flyttas så att den stämmer',
+      syncDone: 'Texten börjar nu vid {at}.', undo: 'Ångra',
+      fitShorter: 'Den är tidsatt efter en inspelning som är {d} kortare än den här videon: kommer den vid fel tillfälle, tryck på ”Första raden nu” när första raden sjungs.',
+      fitLonger: 'Den är tidsatt efter en inspelning som är {d} längre än den här videon: kommer den vid fel tillfälle, tryck på ”Första raden nu” när första raden sjungs.',
+      firstAt: 'första raden vid {t}', fitTag: 'videons längd',
       bigWords: 'Större text', edit: 'Ändra texten',
       looking: 'Letar efter texten…',
       wordsNone: 'Ingen text hittades för den här videon.',
@@ -189,7 +200,8 @@ const KA = (() => {
         ['Välj en låt', ['Klistra in en länk till en video på YouTube eller YouTube Music, eller skriv en låts namn och välj bland musikvideorna som hittas. Sökningen känner till de låtar som Wikidata har en video för; alla andra videor öppnas med sin länk.',
           'En låt du har sjungit sparas under ”Dina låtar”, i den här webbläsaren, med texten så som du lämnade den.']],
         ['Texten', ['Sidan slår upp texten i LRCLIB, en fri databas med låttexter tidsatta rad för rad, med hjälp av videons titel. Texten visas under videon: raden att sjunga i mitten, som fylls med färg medan den sjungs, och de nästa under den. Tre prickar räknar in dig efter en tystnad.',
-          'När texten kommer för tidigt eller för sent flyttar du den med − och +. När den hör till en annan låt, eller ingen hittas, väljer du ”En annan text…” eller ”Sök efter texten”.',
+          'När texten kommer för tidigt eller för sent flyttar du den med − och +; håll knappen nere så fortsätter den. En video börjar ofta med något som inspelningen inte hade, och då ligger varje rad lika mycket fel: tryck på ”Första raden nu” i samma ögonblick som första raden sjungs, så flyttas hela texten så att den stämmer.',
+          'Databasen har ofta en låt i flera inspelningar. Sidan tar den som är lika lång som videon; ”En annan text…” visar alla, med hur lång var och en är och när dess första rad kommer. När texten hör till en annan låt, eller ingen hittas, väljer du ”En annan text…” eller ”Sök efter texten”.',
           'Hur en rads tid delas mellan dess ord är sidans egen uppskattning, efter stavelserna: databasen tidsätter rader, inte ord.']],
         ['Sjung något annat', ['”Ändra texten” öppnar texten bredvid videon. Skriv över vilken rad som helst: den behåller sin tid. ”Ny text…” tar en hel text på en gång.',
           'För att sätta tiderna själv väljer du ”Tidsätt raderna”: låten spelas, och du trycker på mellanslag när varje rad börjar. En rads tid kan också skrivas in, som 1:23,45.',
@@ -215,6 +227,8 @@ const KA = (() => {
     fail: 0,              // why a video failed: YouTube's number, or -1 for a player that did not load
     edit: false, tap: false, tapAt: -1, tapLast: -1, sel: -1,
     found: [],            // the database's answers at the last lookup
+    auto: [],             // those of the page's own lookup for this song (found may be a search's, in "Other words")
+    synced: null,         // "First line now" a moment ago: {was, alt, at}, to be undone
     results: null,        // a search's hits
     query: '', busy: false, note: '',
   };
@@ -285,6 +299,30 @@ const KA = (() => {
   const edited = (sg) => !!sg.orig && JSON.stringify(sg.orig) !== JSON.stringify(sg.lines);
   const vidNow = () => (st.song ? (st.song.useAlt && st.song.alt ? st.song.alt.v : st.song.v) : null);
   const shiftNow = () => (st.song ? (st.song.useAlt && st.song.alt ? st.song.alt.shift : st.song.shift) : 0);
+  const setShift = (sg, s) => { if (sg.useAlt && sg.alt) sg.alt.shift = s; else sg.shift = s; };
+  const HOLD_AFTER_MS = 350, HOLD_EVERY_MS = 60, UNDO_MS = 15000;
+  let syncTimer = 0;
+  // What "First line now" did can no longer be undone: the line under the controls says whose words they are again.
+  function unsync() {
+    clearTimeout(syncTimer);
+    st.synced = null;
+  }
+  // The first line is being sung now: every line moves by as much as that one has to. A video with an
+  // introduction that the recording did not have is out by the introduction's length, which no step of a
+  // tenth of a second is for. What it did stays to be undone for a while.
+  function syncFirst() {
+    const sg = st.song;
+    const first = sg ? M.firstSung(sg.lines) : null;
+    if (first === null || byId('ka-syncbtn').disabled) return;
+    const was = shiftNow();
+    const s = Math.max(-600, Math.min(600, Math.round((songTime() - first) * 10) / 10));
+    unsync();
+    setShift(sg, s);
+    st.synced = { was, alt: !!(sg.useAlt && sg.alt), at: Math.max(0, first + s) };
+    syncTimer = setTimeout(() => { st.synced = null; renderWords(); }, UNDO_MS);
+    wordsChanged(false);
+    renderShift();
+  }
   const round2 = (x) => Math.round(x * 100) / 100;
 
   // ── The network ──────────────────────────────────────────────────────────
@@ -560,7 +598,8 @@ const KA = (() => {
     store.songs = [sg].concat(store.songs.filter((s) => s.v !== v)).slice(0, KEEP);
     saveSoon();
     st.song = sg;
-    st.edit = false; st.tap = false; st.sel = -1; st.found = []; st.note = ''; st.words = 'none';
+    st.edit = false; st.tap = false; st.sel = -1; st.found = []; st.auto = []; st.note = ''; st.words = 'none';
+    unsync();
     lookup++;
     setHash(v);
     showView('stage');
@@ -599,6 +638,7 @@ const KA = (() => {
     const stale = () => mine !== lookup || st.song !== sg;
     st.words = 'looking';
     st.found = [];
+    st.auto = [];
     renderWords();
     const meta = await videoMeta(sg.v);
     // what the video is called is the song's to keep, whoever is on the stage by now:
@@ -614,7 +654,8 @@ const KA = (() => {
     else if (sg.name) guesses.push({ artist: sg.artist || '', track: sg.name });
     for (const g of M.guessSong(sg.title, sg.by)) guesses.push(g);
     if (!guesses.length) { st.words = 'none'; renderWords(); return; }
-    const dur = await knownDuration(st.play === 'idle' ? 500 : 3000);   // a video that waits for a press tells no length yet
+    // a video that waits for a press tells no length yet; one sung before has told it
+    const dur = sg.dur > 0 ? sg.dur : sg.useAlt ? 0 : await knownDuration(st.play === 'idle' ? 500 : (test.lengthMs || 3000));
     if (stale()) return;
     let all = [], asks = 0, fails = 0, ranked = [];
     for (const q of M.lyricQueries(guesses, sg.title)) {
@@ -624,10 +665,11 @@ const KA = (() => {
         if (Array.isArray(ans)) all = all.concat(ans);
       } catch (e) { fails++; }
       if (stale()) return;
-      ranked = rankFor(all, guesses, dur);
+      ranked = rankFor(all, guesses, sg.dur > 0 ? sg.dur : dur);      // the length may have come while the database was asked
       if (ranked[0] && ranked[0].good) break;
     }
     st.found = ranked;
+    st.auto = ranked;
     const pick = ranked.find((r) => r.good) || ranked.find((r) => r.timed && r.fits) || ranked.find((r) => r.fits);
     if (pick) { useAnswer(sg, pick); return; }
     st.words = asks && fails === asks ? 'failed' : 'none';
@@ -635,16 +677,48 @@ const KA = (() => {
   }
 
   // One of the database's answers becomes the song's words.
-  function useAnswer(sg, hit) {
+  function useAnswer(sg, hit, chosen) {
     const p = M.parseLrc(hit.text);
     sg.lines = M.linesOf(p.lines);
     sg.orig = M.linesOf(p.lines);
-    sg.src = { from: 'lrclib', id: hit.id, track: hit.track, artist: hit.artist };
+    sg.src = { from: 'lrclib', id: hit.id, track: hit.track, artist: hit.artist, dur: hit.dur || 0, chosen: !!chosen };
+    unsync();
     if (!sg.name) { sg.name = hit.track; sg.artist = hit.artist; }
     st.tap = false;
     wordsChanged(true);
     renderEdit();
     renderNow();
+  }
+
+  // The video's length has come to be known. Words taken before it was (a
+  // video that waits for a press tells none, and a slow one tells it late) may
+  // be those of a recording of another length, whose lines come at other
+  // times: the answers are ranked again, and where the words are still as the
+  // page took them and another recording is as long as the video, that one is
+  // taken. Words that somebody chose, changed or moved are left alone.
+  function lengthKnown(sg) {
+    if (!st.auto.length) return;
+    const same = st.found === st.auto;
+    st.auto = M.fit(st.auto, sg.dur);
+    if (same) st.found = st.auto;
+    const src = sg.src;
+    if (!src || src.from !== 'lrclib') return;
+    const cur = st.auto.find((r) => r.id === src.id);
+    if (!cur) return;
+    if (!src.dur) src.dur = cur.dur;
+    // the answer the page would have taken, had it known the length: taken now where it is as long as the
+    // video (within five seconds) and the words in use are of a recording clearly further from it
+    const best = st.auto.find((r) => r.good);
+    const theirs = src.chosen || edited(sg) || sg.shift !== 0 || st.edit || st.tap;
+    const nearer = !!best && best.id !== cur.id && best.off !== null && best.off <= 5 && (cur.off === null || cur.off - best.off > 2);
+    if (!theirs && nearer) useAnswer(sg, best);
+    else renderWords();
+  }
+  // Whether the words are timed to a recording of another length than the video's, and nobody has moved them
+  // by more than a step or two (which mends nothing of the kind).
+  function misfit(sg) {
+    return !!(sg && sg.src && sg.src.from === 'lrclib' && sg.src.dur > 0 && sg.dur > 0 && !sg.useAlt && Math.abs(sg.shift) < 5
+      && st.words === 'ok' && Math.abs(sg.dur - sg.src.dur) > 10);
   }
 
   // ── The words: shown ─────────────────────────────────────────────────────
@@ -747,6 +821,7 @@ const KA = (() => {
       sg.dur = round2(dur);
       st.rows = M.compile(sg.lines, { shift: shiftNow(), dur: sg.dur });   // the last line's end is the video's
       saveSoon();
+      lengthKnown(sg);
     }
     const c = M.clock(tm), d = M.clock(dur);
     if (c !== view.clock) { byId('ka-time').textContent = c; view.clock = c; }
@@ -840,10 +915,15 @@ const KA = (() => {
       if (sg.src && sg.src.from === 'lrclib') {
         whose = sg.src.artist ? t('wordsBy', { track: sg.src.track, artist: sg.src.artist }) : t('wordsByNoArtist', { track: sg.src.track });
         if (edited(sg)) whose += ' ' + t('wordsChanged');
+        else if (misfit(sg)) whose += '. ' + t(sg.src.dur < sg.dur ? 'fitShorter' : 'fitLonger', { d: M.clock(Math.abs(sg.dur - sg.src.dur)) });
       } else whose = t('wordsOwn');
     }
-    by.textContent = whose;
-    byId('ka-otherwords').hidden = !(sg && sg.lines.length);
+    // "First line now" a moment ago: what it did, and a way back, in that line's place
+    const moved = !!(sg && st.synced);
+    by.textContent = moved ? t('syncDone', { at: M.clock(st.synced.at) }) : whose;
+    byId('ka-undo').hidden = !moved;
+    byId('ka-otherwords').hidden = moved || !(sg && sg.lines.length);
+    byId('ka-syncbtn').disabled = !(sg && st.words === 'ok' && !st.tap && (st.play === 'playing' || st.play === 'paused') && M.firstSung(sg.lines) !== null);
   }
 
   function renderShift() {
@@ -1200,6 +1280,7 @@ const KA = (() => {
 
   // The database, asked by hand.
   function renderPick(note) {
+    const sg = st.song;
     const list = byId('ka-wlist');
     list.textContent = '';
     st.found.forEach((r, k) => {
@@ -1207,8 +1288,12 @@ const KA = (() => {
       const go = el('button', 'ka-song-go');
       go.type = 'button';
       go.dataset.k = String(k);
-      go.append(el('span', 'ka-disc'), el('span', 'ka-song-name', r.track), el('span', 'ka-song-by', [r.artist, r.album, r.dur ? M.clock(r.dur) : ''].filter(Boolean).join(' · ')),
-        el('span', 'ka-tag' + (r.timed ? ' is-timed' : ''), t(r.timed ? 'timed' : 'untimedTag')));
+      const first = r.timed ? M.firstSung(M.parseLrc(r.text).lines) : null;
+      const fits = r.timed && sg && sg.dur > 0 && r.dur > 0 && Math.abs(r.dur - sg.dur) <= 5;
+      // the length and the first line's time before the names: a narrow row cuts its end off
+      go.append(el('span', 'ka-disc'), el('span', 'ka-song-name', r.track),
+        el('span', 'ka-song-by', [r.dur ? M.clock(r.dur) : '', first !== null ? t('firstAt', { t: M.clock(first) }) : '', r.artist, r.album].filter(Boolean).join(' · ')),
+        el('span', 'ka-tag' + (r.timed ? ' is-timed' : '') + (fits ? ' is-fit' : ''), t(fits ? 'fitTag' : r.timed ? 'timed' : 'untimedTag')));
       li.append(go);
       list.append(li);
     });
@@ -1241,7 +1326,13 @@ const KA = (() => {
   function pickUse(k) {
     const sg = st.song, hit = st.found[k];
     if (!sg || !hit) return;
-    const use = () => { lookup++; useAnswer(sg, hit); };
+    const use = () => {
+      lookup++;
+      // a recording as long as the video is timed to the video itself: what the words before it were moved by is not its to keep
+      if (hit.timed && hit.off !== null && hit.off <= 5) sg.shift = 0;
+      useAnswer(sg, hit, true);
+      renderShift();
+    };
     byId('ka-pick').close();
     if (edited(sg) || (sg.lines.length && (!sg.src || sg.src.from !== 'lrclib'))) ask(t('replaceAsk'), t('replaceText'), t('replaceYes'), t('replaceNo'), use);
     else use();
@@ -1260,6 +1351,7 @@ const KA = (() => {
   }
   // The other video takes over where this one is, playing if this one was.
   function swapVideo(was) {
+    unsync();
     const at = st.play === 'ended' ? 0 : tube.time();
     tube.load(vidNow(), at, was);
     wordsChanged(true);
@@ -1428,12 +1520,42 @@ const KA = (() => {
       if (!sg) return;
       const s = Math.round((shiftNow() + by) * 10) / 10;
       if (Math.abs(s) > 600) return;
-      if (sg.useAlt && sg.alt) sg.alt.shift = s; else sg.shift = s;
+      unsync();
+      setShift(sg, s);
       wordsChanged(false);
       renderShift();
     };
-    byId('ka-sooner').addEventListener('click', () => nudge(-0.1));
-    byId('ka-later').addEventListener('click', () => nudge(0.1));
+    // A press is a tenth of a second; a button held goes on, a tenth at a time, for as long as it is held.
+    const stepper = (btn, by) => {
+      let wait = 0, going = 0, held = false;
+      const stop = () => {
+        clearTimeout(wait); clearInterval(going); wait = 0; going = 0;
+        if (held) setTimeout(() => { held = false; }, 80);      // a hold that no press follows (a finger that slid off) swallows no later one
+      };
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.button) return;
+        stop();
+        held = false;
+        wait = setTimeout(() => { held = true; nudge(by); going = setInterval(() => nudge(by), HOLD_EVERY_MS); }, HOLD_AFTER_MS);
+      });
+      for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) btn.addEventListener(ev, stop);
+      btn.addEventListener('contextmenu', (e) => { e.preventDefault(); });      // a finger held on a button is no request for a menu
+      btn.addEventListener('click', () => {
+        if (held) { held = false; return; }      // the press that ends a hold has moved the words already
+        nudge(by);
+      });
+    };
+    stepper(byId('ka-sooner'), -0.1);
+    stepper(byId('ka-later'), 0.1);
+    byId('ka-syncbtn').addEventListener('click', syncFirst);
+    byId('ka-undo').addEventListener('click', () => {
+      const sg = st.song, was = st.synced;
+      if (!sg || !was) return;
+      unsync();
+      if (was.alt === !!(sg.useAlt && sg.alt)) setShift(sg, was.was);
+      wordsChanged(false);
+      renderShift();
+    });
     byId('ka-sizebtn').addEventListener('click', () => {
       store.big = !store.big;
       byId('ka-stage').classList.toggle('is-big', store.big);

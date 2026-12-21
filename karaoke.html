@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./karaoke/css/karaoke.css?v=20261221">
+  <link rel="stylesheet" href="./karaoke/css/karaoke.css?v=20261221b">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Karaoke">
@@ -169,10 +169,11 @@
             <output id="ka-shiftval" for="ka-sooner ka-later"></output>
             <button type="button" id="ka-later" data-t-label="later" aria-label="The words later" title="The words later">+</button>
           </div>
+          <button type="button" class="ka-pill" id="ka-syncbtn" data-t="syncNow" data-t-title="syncTitle" title="Press as the first line is sung: all the words move to fit" disabled>First line now</button>
           <button type="button" class="ka-pill" id="ka-sizebtn" aria-pressed="false" data-t="bigWords">Bigger words</button>
           <button type="button" class="ka-pill" id="ka-editbtn" aria-pressed="false" data-t="edit">Change the words</button>
         </div>
-        <p class="ka-wordsby" id="ka-wordsby"><span id="ka-wordsby-text"></span> <button type="button" class="ka-linkbtn" id="ka-otherwords" data-t="otherWords" hidden>Other words…</button></p>
+        <p class="ka-wordsby" id="ka-wordsby"><span id="ka-wordsby-text"></span> <button type="button" class="ka-linkbtn" id="ka-undo" data-t="undo" hidden>Undo</button> <button type="button" class="ka-linkbtn" id="ka-otherwords" data-t="otherWords" hidden>Other words…</button></p>
       </div>
     </div>
 
@@ -304,8 +305,8 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261221"></script>
-<script src="./karaoke/js/karaoke-model.js?v=20261221"></script>
-<script src="./karaoke/js/karaoke.js?v=20261221"></script>
+<script src="./karaoke/js/karaoke-model.js?v=20261221b"></script>
+<script src="./karaoke/js/karaoke.js?v=20261221b"></script>
 <script>
   KVOT.renderHeader('Karaoke');
   KVOT.renderNav('karaoke.html');

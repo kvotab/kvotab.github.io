@@ -12,7 +12,10 @@ The sections: start (the foyer: a link, a search, the songs sung before, a
 song named in the address); sing (the words found and shown in time, the
 line that fills, the count before a line, a break, the controls, the end,
 videos that do not play); words (plain words, none, a database that does not
-answer, other words by hand); edit (the words changed, a time typed, timed
+answer, other words by hand); sync (the words against the video's own time:
+of a song's recordings the one as long as the video, also where the video
+tells its length late; "First line now" and its way back; a step held);
+edit (the words changed, a time typed, timed
 by ear, new words, the original, files saved and opened, among them the
 file this page's first version wrote); alt (a version without the singer);
 rules (what YouTube asks of a page with its player: nothing over it at any
@@ -76,7 +79,7 @@ def check(label, got, want=True):
 
 
 # ── What the test's world holds ─────────────────────────────────────────────
-LARKS, PLAIN, NONE, LOCKED, GONE, KARA, COVER = ('vLARKS00001', 'vPLAIN00001', 'vNONE000001', 'vBLOCK00001', 'vGONE000001', 'vKARAOKE001', 'vCOVER00001')
+LARKS, PLAIN, NONE, LOCKED, GONE, KARA, COVER, INTRO = ('vLARKS00001', 'vPLAIN00001', 'vNONE000001', 'vBLOCK00001', 'vGONE000001', 'vKARAOKE001', 'vCOVER00001', 'vINTRO00001')
 VIDEOS = {
     LARKS: {'title': 'The Larks - Morning Train (Official Video)', 'author': 'TheLarksVEVO', 'd': 60},
     PLAIN: {'title': 'The Wrens - Slow Song (Official Audio)', 'author': 'The Wrens', 'd': 50},
@@ -85,6 +88,7 @@ VIDEOS = {
     GONE: {'title': 'The Larks - Long Gone', 'author': 'TheLarksVEVO', 'd': 40},
     KARA: {'title': 'The Larks - Morning Train (Karaoke Version)', 'author': 'Sing Along Co', 'd': 62},
     COVER: {'title': 'The Wrens - Morning Train', 'author': 'The Wrens', 'd': 58},
+    INTRO: {'title': 'The Larks - Night Bus (Official Video)', 'author': 'TheLarksVEVO', 'd': 120},      # a minute of film before the song
 }
 LINES = ['Up at five and out the door', 'Down the street and on the train', 'Morning comes and morning goes', 'Nobody knows my name',
          'Up at six and out again', 'Same old street, same old rain', 'Evening comes and evening goes', 'Somebody knows my name']
@@ -103,6 +107,10 @@ SONGS = [
     {'id': 13, 'trackName': 'Slow Song', 'artistName': 'The Wrens', 'albumName': 'Slow', 'duration': 50, 'syncedLyrics': None, 'plainLyrics': 'Slow and low\nEasy does it\nHome we go'},
     {'id': 14, 'trackName': 'Morning Train', 'artistName': 'The Wrens', 'albumName': 'Covers', 'duration': 58,
      'syncedLyrics': lrc(['Up at four', 'Out the door'], [6, 9], (12,)), 'plainLyrics': 'Up at four\nOut the door'},
+    # one song in two recordings: the record's, which the database names first, and the video's, a minute longer and its lines a minute later
+    {'id': 21, 'trackName': 'Night Bus', 'artistName': 'The Larks', 'albumName': 'Second', 'duration': 60, 'syncedLyrics': lrc(LINES, TIMES), 'plainLyrics': '\n'.join(LINES)},
+    {'id': 22, 'trackName': 'Night Bus', 'artistName': 'The Larks', 'albumName': 'The Videos', 'duration': 120,
+     'syncedLyrics': lrc(LINES, [t + 60 for t in TIMES], (78, 103)), 'plainLyrics': '\n'.join(LINES)},
 ]
 
 
@@ -139,7 +147,9 @@ window.prompt = () => { window.__boxes++; return null; };
 # 'error100' (not there), 'block' (refused its sound, and says so), 'silent'
 # (refused, and says nothing). Its clock runs by itself while it plays,
 # __yt.speed times as fast; a video that only waits tells no length, as
-# YouTube's does not.
+# YouTube's does not. __yt.late (ms): no video tells its length before it has
+# played for so long, as with YouTube's on a slow line, or where a browser
+# lets nothing play before a press.
 TUBE = r"""
 window.__yt = { players: [], log: [], how: {}, speed: 1, made: 0 };
 window.__YT = { Player: function (id, opts) {
@@ -152,6 +162,7 @@ window.__YT = { Player: function (id, opts) {
   const tell = (s) => { self.state = s; __yt.log.push(['state', s, self.id]); opts.events.onStateChange({ data: s }); };
   const len = (v) => (__net.videos[v] ? __net.videos[v].d : 200);
   const arg = (a) => (typeof a === 'string' ? { videoId: a, startSeconds: 0 } : a);
+  const learn = (v) => { if (!__yt.late) { self.d = len(v); return; } setTimeout(() => { if (self.id === v) self.d = len(v); }, __yt.late); };
   setInterval(() => {
     if (self.state !== 1) return;
     self.t += 0.1 * __yt.speed;
@@ -159,7 +170,7 @@ window.__YT = { Player: function (id, opts) {
   }, 100);
   self.loadVideoById = (a) => {
     const v = arg(a).videoId;
-    self.id = v; self.t = arg(a).startSeconds || 0; self.d = len(v); self.since = performance.now();
+    self.id = v; self.t = arg(a).startSeconds || 0; self.d = __yt.late ? 0 : len(v); self.since = performance.now();
     __yt.log.push(['load', v, seen(), self.t]);
     const how = __yt.how[v] || 'play';
     setTimeout(() => {
@@ -168,7 +179,7 @@ window.__YT = { Player: function (id, opts) {
       else if (how === 'error100') opts.events.onError({ data: 100 });
       else if (how === 'block') { tell(-1); opts.events.onAutoplayBlocked({}); }
       else if (how === 'silent') tell(-1);
-      else { tell(3); setTimeout(() => { if (self.id === v) tell(1); }, 40); }
+      else { tell(3); setTimeout(() => { if (self.id === v) { learn(v); tell(1); } }, 40); }
     }, 30);
   };
   self.cueVideoById = (a) => {
@@ -182,7 +193,7 @@ window.__YT = { Player: function (id, opts) {
     if (!self.id) return;
     const how = __yt.how[self.id] || 'play';
     if (how === 'error150') { opts.events.onError({ data: 150 }); return; }
-    self.d = len(self.id);
+    learn(self.id);
     if (self.state === 0) self.t = 0;
     tell(1);
   };
@@ -204,7 +215,8 @@ window.__YT = { Player: function (id, opts) {
 """
 
 # Stands in for the network: what YouTube says of a link, the lyrics database
-# and Wikidata. __net.down names what does not answer.
+# and Wikidata. __net.down names what does not answer; __net.slow (ms) makes
+# the lyrics database take its time.
 NET = r"""
 window.__net = { log: [], down: {}, videos: %(videos)s, songs: %(songs)s, wd: %(wd)s };
 __net.fetch = async (url) => {
@@ -221,6 +233,7 @@ __net.fetch = async (url) => {
   }
   if (u.hostname === 'lrclib.net') {
     if (__net.down.lrclib) throw new Error('down');
+    if (__net.slow) await new Promise((r) => setTimeout(r, __net.slow));      // a database that takes its time (ms)
     const q = u.searchParams.get('q'), tn = u.searchParams.get('track_name'), an = u.searchParams.get('artist_name');
     return __net.songs.filter((s) => (q !== null ? all(s.trackName + ' ' + s.artistName, q) : all(s.trackName, tn) && all(s.artistName, an || ''))).map((s) => Object.assign({}, s));
   }
@@ -238,7 +251,7 @@ __net.fetch = async (url) => {
   throw new Error('a request the test did not expect: ' + url);
 };
 window.__saved = [];
-window.__kaTest = { YT: window.__YT, fetch: __net.fetch, onSave: (name, text) => { __saved.push([name, text]); }, blockMs: 300 };
+window.__kaTest = { YT: window.__YT, fetch: __net.fetch, onSave: (name, text) => { __saved.push([name, text]); }, blockMs: 300, lengthMs: 400 };
 """ % {'videos': json.dumps(VIDEOS), 'songs': json.dumps(SONGS), 'wd': json.dumps(WIKIDATA)}
 
 # What of the page lies over YouTube's player: every element laid out and in
@@ -711,7 +724,7 @@ async def sing_section():
         check('YouTube is asked what the video is called, the database for the words of that song', asked, ['www.youtube.com/oembed', 'lrclib.net/api/search?track_name=Morning+Train&artist_name=The+Larks'])
         s = await p.state()
         check('the words are found: eight lines to sing and a break between the verses', [s['words'], s['lines'], s['rows'], await p.js("document.querySelectorAll('.ka-line').length"), await p.js("document.querySelectorAll('.ka-line-break').length")], ['ok', 10, 9, 9, 1])
-        check('of the recordings found, the one of the video’s length', [await p.js("KA.song().src"), await p.js("KA.song().lines[0]"), s['found']], [{'from': 'lrclib', 'id': 11, 'track': 'Morning Train', 'artist': 'The Larks'}, {'t': 5, 'text': LINES[0]}, 2])
+        check('of the recordings found, the one of the video’s length', [await p.js("KA.song().src"), await p.js("KA.song().lines[0]"), s['found']], [{'from': 'lrclib', 'id': 11, 'track': 'Morning Train', 'artist': 'The Larks', 'dur': 60, 'chosen': False}, {'t': 5, 'text': LINES[0]}, 2])
         check('the sign says what is on, and under the controls whose words they are', [await p.text('#ka-now'), await p.text('#ka-wordsby-text'), await p.shown('#ka-otherwords')], ['Morning Train · The Larks', 'Words: Morning Train · The Larks, from LRCLIB', True])
         check('the song is kept in this browser, with its words', [await p.until("(s => !!s && s.songs.length === 1 && s.songs[0].lines.length === 10)(JSON.parse(localStorage.getItem('karaoke.v2')))", 3),
               await p.js("(s => [s.v, s.title, s.name, s.src.id])(JSON.parse(localStorage.getItem('karaoke.v2')).songs[0])")], [True, [LARKS, 'The Larks - Morning Train (Official Video)', 'Morning Train', 11]])
@@ -882,14 +895,16 @@ async def words():
         await p.type_into('#ka-wq', 'morning train')
         await p.enter()
         await p.until("document.querySelectorAll('#ka-wlist .ka-song-go').length === 3", 3)
-        check('what the database has, each with whose it is, how long, and whether it is timed',
+        check('what the database has, each with how long it is, when its first line comes, whose it is, and whether it is timed',
               await p.js("[...document.querySelectorAll('#ka-wlist .ka-song-go')].map(b => [b.querySelector('.ka-song-name').textContent, b.querySelector('.ka-song-by').textContent, b.querySelector('.ka-tag').textContent]).sort()"),
-              sorted([['Morning Train', 'The Larks · First · 1:00', 'timed'], ['Morning Train', 'The Larks · Live at the Station · 1:15', 'timed'], ['Morning Train', 'The Wrens · Covers · 0:58', 'timed']]))
+              sorted([['Morning Train', '1:00 · first line at 0:05 · The Larks · First', 'timed'], ['Morning Train', '1:15 · first line at 0:15 · The Larks · Live at the Station', 'timed'],
+                      ['Morning Train', '0:58 · first line at 0:06 · The Wrens · Covers', 'timed']]))
         await p.shot('words-pick')
         await p.js("[...document.querySelectorAll('#ka-wlist .ka-song-go')].find(b => b.textContent.includes('Covers')).click()")
         check('one chosen: its words are the song’s, and the video plays on in sight', [await p.until("KA.inspect().words === 'ok'", 2), await p.js("document.getElementById('ka-pick').open"), await p.js("KA.song().lines.map(l => l.text)"),
               await p.until("KA.inspect().play === 'playing'", 2), await p.js(PLAYER_SEEN), await p.js("document.getElementById('ka-ask').open"), await p.text('#ka-wordsby-text')],
-              [True, False, ['Up at four', 'Out the door', ''], True, True, False, 'Words: Morning Train · The Wrens, from LRCLIB'])
+              [True, False, ['Up at four', 'Out the door', ''], True, True, False,
+               'Words: Morning Train · The Wrens, from LRCLIB. They are timed to a recording 0:18 longer than this video: if they come at the wrong moment, press “First line now” as the first line is sung.'])
         check('the song keeps the video’s name until somebody names it', await p.text('#ka-now'), 'Morning Train · The Wrens')
         await p.click_on('#ka-songsbtn')
 
@@ -943,6 +958,209 @@ async def words():
         await p.click_on('#ka-pick-own')
         check('“Write your own instead” opens an empty sheet', [await p.until("document.getElementById('ka-paste').open", 2), await p.js("document.getElementById('ka-pick').open"), await p.js("document.getElementById('ka-pastetext').value"), await p.js("document.getElementById('ka-paste-ok').disabled")], [True, False, '', True])
         check('no box of the browser’s own was shown', [await p.js("__boxes"), await q.js("__boxes")], [0, 0])
+    finally:
+        await br.end()
+
+
+# ── sync: the words against the video's own time ────────────────────────────
+async def sync():
+    br = await Browser().start()
+    # which recording's words the song has had, one after the other
+    ids = "\nwindow.__ids = []; setInterval(() => { try { const s = KA.song(); const id = s && s.src ? s.src.id : null; if (__ids[__ids.length - 1] !== id) __ids.push(id); } catch (e) {} }, 15);"
+    took = "(s => [s.src.id, s.src.dur, s.src.chosen, s.lines.find(l => l.text).t])(KA.song())"
+    whose = 'Words: Night Bus · The Larks, from LRCLIB'
+    note = 'They are timed to a recording 1:00 shorter than this video: if they come at the wrong moment, press “First line now” as the first line is sung.'
+    sync_btn = "(b => [b.disabled, b.textContent, b.title])(document.getElementById('ka-syncbtn'))"
+    try:
+        # a video with a minute of film before the song, and the song in two recordings
+        p = await br.page(name='sync', pre=ids)
+        await sing(p, INTRO)
+        await p.until("KA.inspect().play === 'playing'", 3)
+        await p.until("__ids.length > 1", 1)
+        check('a song in two recordings: the one as long as the video is taken, though the database names the other first', [await p.js('__ids'), await p.js(took), await p.text('#ka-wordsby-text')],
+              [[None, 22], [22, 120, False, 65], whose])
+        await p.click_on('#ka-otherwords')
+        await p.until("document.getElementById('ka-pick').open", 2)
+        check('“Other words” lists both, the video’s first and marked, each with its length and when its first line comes',
+              await p.js("[...document.querySelectorAll('#ka-wlist .ka-song-go')].map(b => [b.querySelector('.ka-song-by').textContent, b.querySelector('.ka-tag').textContent, b.querySelector('.ka-tag').className])"),
+              [['2:00 · first line at 1:05 · The Larks · The Videos', 'the video’s length', 'ka-tag is-timed is-fit'], ['1:00 · first line at 0:05 · The Larks · Second', 'timed', 'ka-tag is-timed']])
+        await p.shot('sync-pick')
+        await p.js("[...document.querySelectorAll('#ka-wlist .ka-song-go')].find(b => b.textContent.includes('Second')).click()")
+        await p.until("KA.song().src.id === 21", 2)
+        check('the other one, chosen by hand, is kept, and the page says what is the matter with its times', [await p.js(took), await p.text('#ka-wordsby-text'), await p.shown('#ka-otherwords'), await p.shown('#ka-undo')],
+              [[21, 60, True, 5], whose + '. ' + note, True, False])
+
+        # the first line now
+        await paused(p, 65.0)
+        check('“First line now” is there to be pressed, and says what it is for', await p.js(sync_btn), [False, 'First line now', 'Press as the first line is sung: all the words move to fit'])
+        await p.shot('sync-before')
+        await p.click_on('#ka-syncbtn')
+        st = await p.state()
+        check('pressed as the first line is sung, it moves every line by as much: that line is the one on, and the rest follow it',
+              [st['shift'], st['focus'], st['state'], await p.text('#ka-shiftval'), await p.js("KA.rowsNow().slice(0, 3).map(r => r.t0)"), await p.js("KA.song().shift"), (await p.focus_line())['text']],
+              [60, 0, 'now', 'Words +60.0 s', [65, 68, 71], 60, LINES[0]])
+        check('the line under the controls says what was done, with a way back', [await p.text('#ka-wordsby-text'), await p.shown('#ka-undo'), await p.text('#ka-undo'), await p.shown('#ka-otherwords'), await p.reachable('#ka-undo')],
+              ['The words now start at 1:05.', True, 'Undo', False, True])
+        await p.shot('sync-after')
+        await p.click_on('#ka-undo')
+        check('Undo puts the words back where they were', [(await p.state())['shift'], await p.text('#ka-shiftval'), await p.shown('#ka-undo'), await p.text('#ka-wordsby-text'), await p.shown('#ka-otherwords')],
+              [0, 'Words ±0.0 s', False, whose + '. ' + note, True])
+        await p.js("(__yt.players[0].t = 70, __yt.players[0].playVideo(), 1)")
+        await p.until("KA.inspect().play === 'playing'", 2)
+        await p.click_on('#ka-syncbtn')
+        st = await p.state()
+        check('while the video plays it takes the moment of the press', [65 <= st['shift'] <= 65.9, st['focus'], st['state'], await p.shown('#ka-undo')], [True, 0, 'now', True])
+
+        # a step, and a step held
+        await p.click_on('#ka-later')
+        moved = await p.state()
+        check('a press of + after it is a tenth of a second, and the way back is gone: the words are where somebody put them',
+              [round(moved['shift'] - st['shift'], 2), await p.shown('#ka-undo'), await p.text('#ka-wordsby-text'), await p.shown('#ka-otherwords')], [0.1, False, whose, True])
+        r = await p.rect('#ka-later')
+        x, y = r[0] + r[2] / 2, r[1] + r[3] / 2
+        await p.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+        await p.call('Input.dispatchMouseEvent', {'type': 'mousePressed', 'x': x, 'y': y, 'button': 'left', 'clickCount': 1, 'buttons': 1})
+        await asyncio.sleep(1.0)
+        await p.call('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+        await asyncio.sleep(0.3)
+        held = (await p.state())['shift']
+        await asyncio.sleep(0.3)
+        still = (await p.state())['shift']
+        await p.click_on('#ka-later')
+        after = (await p.state())['shift']
+        check('+ held down goes on, a tenth at a time, and stops when it is let go; the press after it is one step again',
+              [0.5 <= round(held - moved['shift'], 1) <= 1.5, round(still - held, 2), round(after - still, 2)], [True, 0, 0.1])
+        # the press that a hold ends with: counted by the page's own events, since a count of steps over a second is no exact number
+        await p.js("(document.getElementById('ka-sooner').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })), 1)")
+        await asyncio.sleep(0.7)
+        check('the press that ends a hold adds no step of its own, and a press with no hold before it is one step',
+              await p.js("(b => { const at = () => KA.song().shift; const a = at(); b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); const c = at(); b.dispatchEvent(new MouseEvent('click', { bubbles: true })); const d = at();"
+                         " b.dispatchEvent(new MouseEvent('click', { bubbles: true })); return [Math.round((c - a) * 10), Math.round((d - c) * 10), Math.round((at() - d) * 10)]; })(document.getElementById('ka-sooner'))"), [0, 0, -1])
+        check('what was moved and what was chosen are kept with the song',
+              await p.until("(s => !!s && Math.abs(s.songs[0].shift - KA.song().shift) < 1e-9 && s.songs[0].shift > 65 && s.songs[0].src.id === 21 && s.songs[0].src.chosen === true && s.songs[0].src.dur === 60)(JSON.parse(localStorage.getItem('karaoke.v2')))", 3))
+        # the recording of the video's length chosen by hand: it is timed to the video, and the shift goes with the words it was for
+        await p.click_on('#ka-otherwords')
+        await p.until("document.getElementById('ka-pick').open", 2)
+        await p.js("[...document.querySelectorAll('#ka-wlist .ka-song-go')].find(b => b.textContent.includes('The Videos')).click()")
+        await p.until("KA.song().src.id === 22", 2)
+        fitted = [await p.js(took), (await p.state())['shift'], await p.text('#ka-shiftval'), await p.text('#ka-wordsby-text')]
+        await p.click_on('#ka-later')
+        await p.click_on('#ka-otherwords')
+        await p.until("document.getElementById('ka-pick').open", 2)
+        await p.js("[...document.querySelectorAll('#ka-wlist .ka-song-go')].find(b => b.textContent.includes('Second')).click()")
+        await p.until("KA.song().src.id === 21", 2)
+        check('the recording of the video’s length, chosen by hand, starts unmoved: it is timed to the video; another keeps what the words were moved by',
+              [fitted, await p.js(took), (await p.state())['shift']], [[[22, 120, True, 65], 0, 'Words ±0.0 s', whose], [21, 60, True, 5], 0.1])
+        check('no box of the browser’s own was shown', await p.js("__boxes"), 0)
+        await br.close(p)
+
+        # a song named in the address waits for a press, and a video that waits tells no length
+        p = await br.page(name='sync idle', pre=ids, url=URL + '#v=' + INTRO)
+        await p.until("KA.inspect().view === 'stage' && KA.inspect().words === 'ok'", 6)
+        before = [await p.js(took), (await p.state())['play'], (await p.state())['dur']]
+        await p.click_on('#ka-playbtn')
+        changed = await p.until("KA.song().src.id === 22", 5)
+        await p.until("__ids[__ids.length - 1] === 22", 1)
+        check('a song named in the address: the words taken while the video waits are changed for the right recording’s when it is started',
+              [before, changed, await p.js('__ids'), await p.js(took)], [[[21, 60, False, 5], 'idle', 0], True, [None, 21, 22], [22, 120, False, 65]])
+        await br.close(p)
+
+        # the video's length known late
+        p = await br.page(name='sync late', pre="\n__yt.late = 1200;" + ids)
+        await sing(p, INTRO)
+        changed = await p.until("KA.song().src.id === 22", 5)
+        await p.until("__ids[__ids.length - 1] === 22", 1)
+        check('a video that tells its length late: the words are the first recording’s until it does, and then the page takes those of the video’s length by itself',
+              [changed, await p.js('__ids'), await p.js(took), (await p.state())['shift'], await p.text('#ka-wordsby-text'), (await p.state())['words']], [True, [None, 21, 22], [22, 120, False, 65], 0, whose, 'ok'])
+        await br.close(p)
+
+        p = await br.page(name='sync late, asking', pre="\n__yt.late = 700; __net.slow = 700;" + ids)
+        await sing(p, INTRO)
+        await p.until("KA.inspect().dur > 0 && __ids.length > 1", 3)
+        await asyncio.sleep(0.4)
+        check('a length that comes while the database is being asked is the one its answers are ranked by', [await p.js('__ids'), await p.js(took)], [[None, 22], [22, 120, False, 65]])
+        await br.close(p)
+
+        p = await br.page(name='sync late, moved', pre="\n__yt.late = 2200;" + ids)
+        await sing(p, INTRO)
+        await p.until("KA.inspect().play === 'playing'", 3)
+        await p.click_on('#ka-later')
+        early = (await p.state())['dur']
+        await p.until("KA.inspect().dur > 0", 5)
+        await asyncio.sleep(0.5)
+        check('words that somebody has moved meanwhile are left as they are, with a word about their times, which a step does not mend',
+              [early, await p.js('__ids'), await p.js(took), (await p.state())['shift'], await p.text('#ka-wordsby-text')], [0, [None, 21], [21, 60, False, 5], 0.1, whose + '. ' + note])
+        await br.close(p)
+
+        p = await br.page(name='sync late, chosen', pre="\n__yt.late = 2600;" + ids)
+        await sing(p, INTRO)
+        await p.click_on('#ka-otherwords')
+        await p.until("document.getElementById('ka-pick').open", 2)
+        await p.js("[...document.querySelectorAll('#ka-wlist .ka-song-go')].find(b => b.textContent.includes('Second')).click()")
+        early = [(await p.state())['dur'], await p.js("KA.song().src.chosen")]
+        await p.until("KA.inspect().dur > 0", 6)
+        await asyncio.sleep(0.5)
+        check('and so are words that somebody chose: the page says what is the matter with their times, and leaves it at that',
+              [early, await p.js('__ids'), await p.js(took), await p.text('#ka-wordsby-text')], [[0, True], [None, 21], [21, 60, True, 5], whose + '. ' + note])
+        await br.close(p)
+
+        # a video that nothing starts but a press
+        p = await br.page(name='sync blocked', how={INTRO: 'block'}, pre="\n__yt.late = 200;" + ids)
+        await sing(p, INTRO)
+        await p.until("KA.inspect().play === 'blocked'", 3)
+        before = [await p.js(took), await p.js("document.getElementById('ka-syncbtn').disabled"), (await p.state())['dur']]
+        await p.click_on('#ka-playbtn')
+        changed = await p.until("KA.song().src.id === 22", 5)
+        await p.until("__ids[__ids.length - 1] === 22", 1)
+        check('a video that the browser lets nobody start but by a press tells no length before it: the right recording’s words are taken once it plays',
+              [before, changed, await p.js('__ids'), await p.js(took), (await p.state())['play']], [[[21, 60, False, 5], True, 0], True, [None, 21, 22], [22, 120, False, 65], 'playing'])
+        await br.close(p)
+
+        # when there is nothing for it to do
+        p = await br.page(name='sync off', store={'songs': [a_song()]}, url=URL + '#v=' + LARKS)
+        await p.until("KA.inspect().view === 'stage' && KA.inspect().words === 'ok'", 5)
+        off = [(await p.state())['play'], await p.js("document.getElementById('ka-syncbtn').disabled")]
+        await p.click_on('#ka-playbtn')
+        await p.until("KA.inspect().play === 'playing'", 3)
+        off += [await p.js("document.getElementById('ka-syncbtn').disabled"), await p.text('#ka-wordsby-text')]
+        await p.click_on('#ka-editbtn')
+        await asyncio.sleep(0.4)
+        await p.click_on('#ka-tapbtn')
+        await p.until("KA.inspect().tap === true", 2)
+        off += [await p.js("document.getElementById('ka-syncbtn').disabled")]
+        await p.key('Escape', vk=27)
+        await p.until("KA.inspect().tap === false", 2)
+        off += [await p.js("document.getElementById('ka-syncbtn').disabled")]
+        check('the button is off before the video has played, on while it plays (a song kept before the page knew of recordings’ lengths says nothing of them), off while the lines are timed by ear, and on again after',
+              off, ['idle', True, False, 'Words: Morning Train · The Larks, from LRCLIB', True, False])
+        await br.close(p)
+        p = await br.page(name='sync plain')
+        await sing(p, PLAIN, words='plain')
+        await p.until("KA.inspect().play === 'playing'", 3)
+        check('and off where no line has a time', await p.js("document.getElementById('ka-syncbtn').disabled"), True)
+        await br.close(p)
+
+        # the version without the singer keeps its own
+        p = await br.page(name='sync alt', store={'songs': [a_song(LARKS, alt={'v': KARA, 'title': '', 'shift': 0}, useAlt=True)]})
+        await p.click_on(f'#ka-minelist .ka-song-go[data-v="{LARKS}"]')
+        await paused(p, 7.0)
+        await p.click_on('#ka-syncbtn')
+        mine = [await p.js("[KA.song().alt.shift, KA.song().shift]"), (await p.state())['shift'], (await p.state())['on']]
+        await p.click_on('#ka-undo')
+        check('with the version without the singer on, it is that version’s words that move, and come back', [mine, await p.js("[KA.song().alt.shift, KA.song().shift]")], [[[2, 0], 2, KARA], [0, 0]])
+        await br.close(p)
+
+        # in Swedish
+        p = await br.page(name='sync sv', store={'lang': 'sv', 'songs': [a_song(INTRO, name='Night Bus', src={'from': 'lrclib', 'id': 21, 'track': 'Night Bus', 'artist': 'The Larks', 'dur': 60, 'chosen': True})]})
+        await p.click_on(f'#ka-minelist .ka-song-go[data-v="{INTRO}"]')
+        await paused(p, 65.0)
+        sv = [await p.js(sync_btn), await p.text('#ka-wordsby-text')]
+        await p.click_on('#ka-syncbtn')
+        sv += [await p.text('#ka-wordsby-text'), await p.text('#ka-undo'), await p.text('#ka-shiftval')]
+        check('all of it in Swedish', sv, [[False, 'Första raden nu', 'Tryck när första raden sjungs: hela texten flyttas så att den stämmer'],
+              'Text: Night Bus · The Larks, från LRCLIB. Den är tidsatt efter en inspelning som är 1:00 kortare än den här videon: kommer den vid fel tillfälle, tryck på ”Första raden nu” när första raden sjungs.',
+              'Texten börjar nu vid 1:05.', 'Ångra', 'Text +60,0 s'])
+        await br.close(p)
     finally:
         await br.end()
 
@@ -1393,7 +1611,7 @@ async def layouts():
                 check(f'{what}: the words stay in sight while the controls are scrolled to', [await p.js("(r => r[0].top >= r[1].top - 1 && r[0].bottom <= r[1].bottom + 1)([document.getElementById('ka-words').getBoundingClientRect(), document.getElementById('ka-stage').getBoundingClientRect()])"),
                       (await p.focus_line())['mid'] < 2, await p.js(ON_PLAYER)], [True, True, []])
                 await p.js("(document.getElementById('ka-stage').scrollTop = 0, 1)")
-            ctl = ['#ka-playbtn', '#ka-againbtn', '#ka-seek', '#ka-vol', '#ka-voice-on', '#ka-voice-off', '#ka-sooner', '#ka-later', '#ka-sizebtn', '#ka-editbtn', '#ka-otherwords', '#ka-songsbtn']
+            ctl = ['#ka-playbtn', '#ka-againbtn', '#ka-seek', '#ka-vol', '#ka-voice-on', '#ka-voice-off', '#ka-sooner', '#ka-later', '#ka-syncbtn', '#ka-sizebtn', '#ka-editbtn', '#ka-otherwords', '#ka-songsbtn']
             check(f'{what}: every control can be pressed', [x for x in [(c, await p.reachable(c)) for c in ctl] if x[1] is not True], [])
             if touch:
                 check(f'{what}: the buttons one presses while singing are a finger wide', await p.js("['ka-playbtn', 'ka-againbtn', 'ka-voice-on', 'ka-voice-off', 'ka-sooner', 'ka-later', 'ka-sizebtn', 'ka-editbtn'].map(id => document.getElementById(id).getBoundingClientRect()).filter(r => r.height < 36 || r.width < 36).length"), 0)
@@ -1458,7 +1676,7 @@ async def language():
         check('every text the page’s markup asks for is there', await p.js("[...document.querySelectorAll('[data-t], [data-t-label], [data-t-ph], [data-t-title]')].flatMap(e => [e.dataset.t, e.dataset.tLabel, e.dataset.tPh, e.dataset.tTitle]).filter(k => k && !(k in KA.words.en))"), [])
         same = await p.js("Object.keys(KA.words.en).filter(k => typeof KA.words.en[k] === 'string' && KA.words.en[k] === KA.words.sv[k])")
         check('and only names and the like are the same in both', sorted(same), ['bravo', 'title'])
-        check('the help is as long in both', await p.js("[KA.words.en.helpBody.map(s => s[1].length), KA.words.sv.helpBody.map(s => s[1].length)]"), [[2, 3, 3, 2, 2, 1]] * 2)
+        check('the help is as long in both', await p.js("[KA.words.en.helpBody.map(s => s[1].length), KA.words.sv.helpBody.map(s => s[1].length)]"), [[2, 4, 3, 2, 2, 1]] * 2)
         q = await br.page(name='language browser', pre="\nObject.defineProperty(navigator, 'language', { get: () => 'sv-SE' });")
         check('a browser that asks for Swedish gets Swedish', [await q.js("document.documentElement.lang"), await q.text('#ka-lead')], ['sv', 'Välj en låt'])
     finally:
@@ -1598,8 +1816,15 @@ async def screen():
         check('there the bar and the stage are alone: no header or footer of the site’s, the bar at the top and the stage down to the screen’s foot, and no button for the full window, which it is',
               [await p.shown('body > header'), await p.shown('body > footer'), await p.js("Math.round(document.querySelector('.ka-bar').getBoundingClientRect().top)"),
                await p.js("Math.round(document.getElementById('ka-stage').getBoundingClientRect().bottom) === innerHeight"), await p.shown('.ka-bar .kvot-fullbtn')], [False, False, 0, True, False])
+        # the video plays, and a line that has just come on slides to the middle: looked at until it is there
+        mid = 99
+        for _ in range(12):
+            mid = (await p.focus_line())['mid']
+            if mid < 2:
+                break
+            await asyncio.sleep(0.15)
         check('the video plays on with nothing over it, and the button says what it does now', [(await p.state())['play'], await p.js(ON_PLAYER), await p.js("document.getElementById('ka-fsbtn').getAttribute('aria-label')"),
-              (await p.focus_line())['mid'] < 2], ['playing', [], 'Leave full screen', True])
+              mid < 2], ['playing', [], 'Leave full screen', True])
         await p.shot('screen-full')
         await p.click_on('#ka-helpbtn')
         check('Help opens over the full screen, in sight, the video waiting', [await p.until("document.getElementById('ka-help').open", 2), await p.reachable('#ka-help [data-close]'), await p.js("!!document.fullscreenElement"),
@@ -1620,7 +1845,7 @@ async def screen():
         await br.end()
 
 
-SECTIONS = {'start': start, 'sing': sing_section, 'words': words, 'edit': edit, 'alt': alt, 'rules': rules, 'layouts': layouts, 'language': language, 'look': look, 'store': store, 'screen': screen}
+SECTIONS = {'start': start, 'sing': sing_section, 'words': words, 'sync': sync, 'edit': edit, 'alt': alt, 'rules': rules, 'layouts': layouts, 'language': language, 'look': look, 'store': store, 'screen': screen}
 
 
 async def main():

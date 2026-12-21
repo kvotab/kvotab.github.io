@@ -22,14 +22,30 @@ under the search, and a song can be given to somebody else as a link
 **The words** are looked up by the video's title: YouTube is asked what the
 video is called, the title is taken apart into a performer and a song, and
 [LRCLIB](https://lrclib.net/), an open database of song lyrics with times, is
-asked for that song. Of its answers the page takes the one whose length is the
-video's. The times say when each line begins; the page spreads a line's words
-over its time by their syllables, which is what fills the line. A line after a
-silence is counted in with three dots, and a long silence is shown as a break.
-When the words come too early or too late for a video, the − and + beside
-"Words" move them all, a tenth of a second at a press. Words found without
-times, or not found at all, are said to be so, with the ways on: search the
-database by hand, or write the words and time them.
+asked for that song. The times say when each line begins; the page spreads a
+line's words over its time by their syllables, which is what fills the line. A
+line after a silence is counted in with three dots, and a long silence is
+shown as a break. Words found without times, or not found at all, are said to
+be so, with the ways on: search the database by hand, or write the words and
+time them.
+
+**The words against the video's own time.** The database often has a song in
+several recordings, the record's and the video's among them, and a video with
+a minute of film before the song has every line a minute later than the
+record has. Of the database's answers the page therefore takes the one whose
+length is the video's. YouTube's player tells a video's length only once the
+video plays, which may be after the words were taken (a browser that lets
+nothing play before a press, a slow line): the answers are then ranked again,
+and where the words are still as the page took them, with nothing chosen,
+changed or moved by anybody, those of the recording that is as long as the
+video take their place. "Other words…" lists every recording with its length
+and the time of its first line, the one of the video's length first and
+marked. Where no recording fits, the line under the controls says by how much
+the one taken is shorter or longer than the video, and "First line now" puts
+it right: pressed at the moment the first line is sung, it moves every line by
+as much as that line has to move, and can be undone for a quarter of a
+minute. The − and + beside it move the words a tenth of a second at a press,
+and go on for as long as they are held.
 
 **Other words** are written under "Change the words": each line has its time
 and its text; a line can be written over, moved in time, added or removed;
@@ -130,8 +146,10 @@ server on the repository's top folder and a headless Chrome started with
 Nothing outside is asked for by either: the browser test hands the page a
 stand-in for YouTube's player, whose clock the test sets, and one for the
 network, with a handful of songs made up for it. Its sections: the foyer, the
-words in time, words found or not, the words changed, a version without the
-singer, YouTube's rules (nothing over the player at nine window sizes and in
+words in time, words found or not, the words against the video's own time
+(which recording is taken, with a length told late; "First line now"), the
+words changed, a version without the singer, YouTube's rules (nothing over
+the player at nine window sizes and in
 every state, measured and probed, and at each size a box laid over the player
 by the test itself, to see that the search finds one), the layouts from a small
 phone to a television, the two languages, the look (every text against its
