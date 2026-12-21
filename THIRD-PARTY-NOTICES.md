@@ -52,7 +52,16 @@ a music file is turned down in `karaoke.html`, ONNX Runtime Web 1.31.1 (MIT)
 and the two networks of Spleeter's two-stem model (Deezer Research; its code
 and trained models are under the MIT licence), as the sherpa-onnx project
 exported them to ONNX (`csukuangfj/sherpa-onnx-spleeter-2stems` on Hugging
-Face), are fetched too, pinned and checked against their hashes. When a visitor
+Face), are fetched too, pinned and checked against their hashes. When a
+visitor chooses Demucs for that in place of Spleeter, ONNX Runtime Web
+1.31.1's build for WebGPU (MIT) and Demucs's model htdemucs (Meta), as
+exported to ONNX at `Ghilda/htdemucs-onnx` on Hugging Face, are fetched in
+their place, pinned and checked likewise. Demucs's code is under the MIT
+licence; of its trained model its author writes that "the license of the
+weights is not clear", some of the music it was trained on having been for
+research only, while the export's page marks it MIT. It is therefore fetched
+for nobody who has not chosen it, and the page says there what its author
+says. When a visitor
 opens files from Google Drive in `rb.html`, Google's sign-in (Google Identity
 Services) and the Google Picker are loaded from Google, under Google's terms;
 they have no fixed version, so they cannot be pinned. When a game of music

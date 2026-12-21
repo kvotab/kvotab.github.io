@@ -598,7 +598,9 @@ const KA_MODEL = (() => {
   // has told the singer from the music, 'split' where the page has, 'file'
   // where a second file is the song without the singer), pair {name, lag}
   // (that second file, and by how many samples it begins later than the
-  // first) and singer (0 to 100: how much of the singer is heard).
+  // first), model (which model told the singer from the music: 'spleeter'
+  // or 'demucs', and '' where none has) and singer (0 to 100: how much of
+  // the singer is heard).
   function song(o) {
     if (!o || typeof o !== 'object') return null;
     const file = FILE_ID.test(String(o.v || ''));
@@ -621,6 +623,7 @@ const KA_MODEL = (() => {
       const f = o.file && typeof o.file === 'object' ? o.file : {};
       out.file = { name: text(f.name, 200), size: Math.round(num(f.size, 0, 1e12, 0)) };
       out.voice = o.voice === 'split' || o.voice === 'file' ? o.voice : '';
+      out.model = out.voice === 'split' ? (o.model === 'demucs' ? 'demucs' : 'spleeter') : '';
       out.pair = out.voice === 'file' && o.pair && typeof o.pair === 'object' ? { name: text(o.pair.name, 200), lag: Math.round(num(o.pair.lag, -441000, 441000, 0)) } : null;
       if (out.voice === 'file' && !out.pair) out.voice = '';
       out.singer = Math.round(num(o.singer, 0, 100, 100));

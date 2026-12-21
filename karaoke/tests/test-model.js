@@ -352,16 +352,21 @@ check('what is kept of the singer: told by the page, or a second file with its l
   [{ voice: 'split', singer: 0 }, { voice: 'file', pair: { name: 'Morning Train (instrumental).mp3', lag: 441.4 }, singer: 35.4 }, { voice: 'file', singer: 20 }, { voice: 'split', pair: { name: 'x', lag: 1 }, singer: 250 },
     { voice: 'other', singer: -4 }, { voice: 'file', pair: { name: 'x', lag: 9e9 }, singer: 'loud' }].map((more) => { const s = M.song(Object.assign({ v: FID }, more)); return [s.voice, s.pair, s.singer]; }),
   [['split', null, 0], ['file', { name: 'Morning Train (instrumental).mp3', lag: 441 }, 35], ['', null, 20], ['split', null, 100], ['', null, 0], ['file', { name: 'x', lag: 441000 }, 100]]);
+check('which model told the singer from the music is kept with the voice: Demucs where it was Demucs, Spleeter where nothing else is said, and none where no model did',
+  [{ voice: 'split', model: 'demucs' }, { voice: 'split', model: 'spleeter' }, { voice: 'split' }, { voice: 'split', model: 'other' }, { voice: 'split', model: 7 },
+    { voice: 'file', pair: { name: 'x', lag: 1 }, model: 'demucs' }, { model: 'demucs' }, { voice: 'other', model: 'demucs' }].map((more) => M.song(Object.assign({ v: FID }, more)).model),
+  ['demucs', 'spleeter', 'spleeter', 'spleeter', 'spleeter', '', '', '']);
 check('a music file’s song has no second video, and a video’s song none of a file’s things',
-  [M.song({ v: FID, alt: { v: V, title: 'x' }, useAlt: true }).alt, M.song({ v: FID, alt: { v: V }, useAlt: true }).useAlt, ['file', 'voice', 'pair', 'singer'].filter((k) => k in M.song({ v: V, file: { name: 'a.mp3', size: 1 }, voice: 'split', singer: 0 }))],
+  [M.song({ v: FID, alt: { v: V, title: 'x' }, useAlt: true }).alt, M.song({ v: FID, alt: { v: V }, useAlt: true }).useAlt,
+    ['file', 'voice', 'pair', 'singer', 'model'].filter((k) => k in M.song({ v: V, file: { name: 'a.mp3', size: 1 }, voice: 'split', model: 'demucs', singer: 0 }))],
   [null, false, []]);
 check('filed, a music file’s song is its words and the file’s name: no sound, and nothing of the singer told from it', (() => {
-  const sg = M.song({ v: FID, title: 'Morning Train', by: 'The Larks', dur: 40, shift: 1.5, file: { name: 'Morning Train.mp3', size: 99 }, voice: 'split', singer: 0, lines: [{ t: 1, text: 'a' }, { t: 2, text: 'b' }], src: { from: 'own' } });
+  const sg = M.song({ v: FID, title: 'Morning Train', by: 'The Larks', dur: 40, shift: 1.5, file: { name: 'Morning Train.mp3', size: 99 }, voice: 'split', model: 'demucs', singer: 0, lines: [{ t: 1, text: 'a' }, { t: 2, text: 'b' }], src: { from: 'own' } });
   const text = M.toFile(sg);
   const o = JSON.parse(text).song;
   const back = M.fromFile(text);
-  return [Object.keys(o).sort(), back.kind, back.song.v, back.song.file, back.song.voice, back.song.singer, back.song.shift, back.song.lines];
-})(), [['artist', 'by', 'dur', 'file', 'lines', 'name', 'shift', 'src', 'title', 'v'], 'song', FID, { name: 'Morning Train.mp3', size: 99 }, '', 100, 1.5, [{ t: 1, text: 'a' }, { t: 2, text: 'b' }]]);
+  return [Object.keys(o).sort(), back.kind, back.song.v, back.song.file, back.song.voice, back.song.model, back.song.singer, back.song.shift, back.song.lines];
+})(), [['artist', 'by', 'dur', 'file', 'lines', 'name', 'shift', 'src', 'title', 'v'], 'song', FID, { name: 'Morning Train.mp3', size: 99 }, '', '', 100, 1.5, [{ t: 1, text: 'a' }, { t: 2, text: 'b' }]]);
 
 console.log(`\n${checks - failures.length} of ${checks} checks passed`);
 if (failures.length) {

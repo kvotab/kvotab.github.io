@@ -11,13 +11,16 @@ file     A music file, made in the page (tones, as test-ui.py's are), is
          stage with its name, its length and its words (the lyrics database
          is test-ui.py's stand-in); the music is kept in the browser's
          database; the layout of a phone holds; the singer's dialog opens
-         and, with test-ui.py's stand-in for the work, the song has its
-         slider; and no page reported an error. Run by default.
+         with its two models to choose between and, with test-ui.py's
+         stand-in for the work, the song has its slider; and no page
+         reported an error. Run by default.
 
 real     The voice told from the music by the real thing, in Safari's
-         engine: the worker, the trained model and its engine from their
-         own hosts (94 MB, from huggingface.co and cdn.jsdelivr.net). It
-         asks the network, so it runs by name only.
+         engine: the worker, the trained models and their engines from
+         their own hosts (Spleeter's 94 MB, then Demucs's 203 MB, from
+         huggingface.co and cdn.jsdelivr.net); it says whether Demucs ran
+         on the graphics processor there or in WebAssembly. It asks the
+         network, so it runs by name only.
 
 No sound is made. Safari lets a page make none before somebody has pressed
 something on it, but a script run in a page of this engine by the program
@@ -270,12 +273,23 @@ async def file():
         check('the singer\'s dialog opens, within the screen', [await w.until("document.getElementById('ka-singerdlg').open", 3),
               await w.js("(r => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)(document.getElementById('ka-singerdlg').getBoundingClientRect())"),
               await w.off_screen(['#ka-singer-go', '#ka-singer-pair'])], [True, True, []])
+        check('it has the two models to choose between, each a row on the screen with a button of the page\'s own drawing, Spleeter chosen',
+              [await w.js("[...document.querySelectorAll('#ka-singer-models input')].map(i => [i.value, i.checked, Math.round(i.getBoundingClientRect().width), getComputedStyle(i).appearance])"),
+               await w.off_screen(['#ka-singer-models .ka-model:nth-of-type(1)', '#ka-singer-models .ka-model:nth-of-type(2) strong', '#ka-singer-models input[value="demucs"]']),
+               await w.js("[...document.querySelectorAll('#ka-singer-models .ka-model')].map(l => { const b = document.querySelector('#ka-singerdlg .ka-dialog-body').getBoundingClientRect(), r = l.getBoundingClientRect(); return r.left >= b.left && r.right <= b.right + 0.5 && l.scrollWidth <= l.clientWidth + 1; })")],
+              [[['spleeter', True, 18, 'none'], ['demucs', False, 18, 'none']], [], [True, True]])
+        await w.click('#ka-singer-models input[value="demucs"]')
+        check('Demucs chosen at a press is marked and kept', [await w.js("[...document.querySelectorAll('#ka-singer-models input')].map(i => i.checked)"), (await w.state())['choice'],
+              await w.js("getComputedStyle(document.querySelector('.ka-model:has(input:checked)')).backgroundColor !== getComputedStyle(document.querySelector('.ka-model:not(:has(input:checked))')).backgroundColor")], [[False, True], 'demucs', True])
         await w.click('#ka-singer-go')
         ok = await w.until("KA.inspect().hasVoice", 10)
         await w.until("KA.inspect().kept[0].voice > 0", 5)
         s = await w.state()
-        check('with the voice told from the music (the stand-in\'s) the song has its two tracks, and the voice is kept', [ok, s['voice'], s['singer'], s['tracks'], [k['voice'] for k in s['kept']], await w.text('#ka-say')],
-              [True, 'split', 0, 2, [4 * 60 * 44100], 'The singer can be turned down now.'])
+        check('with the voice told from the music (the stand-in\'s, asked as Demucs) the song has its two tracks, and the voice is kept', [ok, await w.js("__split.models"), s['voice'], s['model'], s['singer'], s['tracks'], [k['voice'] for k in s['kept']], await w.text('#ka-say')],
+              [True, ['demucs'], 'split', 'demucs', 0, 2, [4 * 60 * 44100], 'The singer can be turned down now.'])
+        check('the dialog says which model did it, and the offer to do it again with the other is on the screen', [await w.text('#ka-singer-donetext'), await w.text('#ka-singer-again'), await w.off_screen(['#ka-singer-again', '#ka-singer-remove'])],
+              ['The singer’s voice has been told from the music by Demucs: the slider beside the volume turns it down, or up.', 'Do it again with Spleeter', []])
+        await w.shot()
         await silent(w)
         await w.click('#ka-singerdlg [data-close]')
         check('and its slider, on the screen', [await w.shown('#ka-singerbox'), await w.shown('#ka-singerbtn'), await w.text('#ka-singerval'), await w.off_screen(['#ka-singerlevel', '#ka-singermore'])], [True, False, 'Singer 0 %', []])
@@ -314,7 +328,28 @@ async def real():
         check(f'the model is fetched, checked and run in Safari\'s engine: the voice is told from the music ({took:.0f} s with the fetching)', [s['split']['error'], await w.text('#ka-singernote'), s['voice'], s['hasVoice'], s['tracks'], 'work' in seen],
               ['', '', 'split', True, 2, True])
         await w.until("KA.inspect().kept.length && KA.inspect().kept[0].voice > 0", 5)
-        check('and kept with the song', [k['voice'] for k in (await w.state())['kept']], [4 * 12 * 44100])
+        check('and kept with the song', [[k['voice'] for k in (await w.state())['kept']], (await w.state())['model']], [[4 * 12 * 44100], 'spleeter'])
+        await w.shot()
+        # the same song again, with Demucs
+        check('the dialog offers Demucs', await w.text('#ka-singer-again'), 'Do it again with Demucs')
+        await w.click('#ka-singer-again')
+        t0 = time.monotonic()
+        seen, engines = set(), set()
+        while time.monotonic() - t0 < 1800:
+            s = await w.state()
+            seen.add(s['split']['phase'])
+            engines.add(s['split']['engine'])
+            if (not s['split']['on']) and (s['model'] == 'demucs' or s['split']['error']):
+                break
+            await asyncio.sleep(0.5)
+        took = time.monotonic() - t0
+        s = await w.state()
+        await silent(w)
+        engine = s['split']['engine']
+        print(f'   (Demucs ran on {engine!r} in Safari\'s engine: {took:.0f} s with the fetching, for 12 s of music)')
+        check('Demucs is fetched, checked and run in Safari\'s engine, on the graphics processor or in WebAssembly: the voice is the song\'s now, told by Demucs',
+              [s['split']['error'], await w.text('#ka-singernote'), s['voice'], s['model'], s['hasVoice'], s['tracks'], 'work' in seen, engine in ('webgpu', 'wasm'), await w.text('#ka-singer-again')],
+              ['', '', 'split', 'demucs', True, 2, True, True, 'Do it again with Spleeter'])
         await w.shot()
         await w.ended('the real thing')
     finally:

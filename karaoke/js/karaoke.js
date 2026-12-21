@@ -56,7 +56,7 @@ const KA = (() => {
   // What tells the singer from the music: the worker, and the files it fetches, each with the bytes it must
   // have (a file that has others is not used). ONNX Runtime Web from its npm package, as jsDelivr serves it;
   // Spleeter's two networks as the sherpa-onnx project exported them, at one commit of their repository.
-  const SPLIT_WORKER = './karaoke/js/karaoke-split-worker.js?v=20261221c';
+  const SPLIT_WORKER = './karaoke/js/karaoke-split-worker.js?v=20261221d';
   const ORT_AT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
   const MODEL_AT = 'https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/7001ba316a615cacddb3f9ef3ec416661a277e26/';
   const SPLIT_FILES = {
@@ -65,8 +65,19 @@ const KA = (() => {
     vocals: { url: MODEL_AT + 'vocals.onnx', sha256: 'bdc16ab6bf6117ddd4842c19e80e40e2be188fc555295064d424616b0224ac97', size: 39318336 },
     accompaniment: { url: MODEL_AT + 'accompaniment.onnx', sha256: '671ace17acd3720674a2bc14de32ac6292453dec20d9eb0ba4255d4ad8e3d8c0', size: 39318343 },
   };
+  // Demucs, for whoever chooses it, and fetched for nobody else: ONNX Runtime Web's build for the graphics
+  // processor (WebGPU), which runs in WebAssembly as well, and the model htdemucs as exported to ONNX, at
+  // one commit of its repository. (Its code is under the MIT license; of the trained model its author
+  // writes that its license is not clear. The dialog and Help say so.)
+  const DEMUCS_AT = 'https://huggingface.co/Ghilda/htdemucs-onnx/resolve/850cd89461d0817276337061c29e6abceb86d75f/';
+  const DEMUCS_FILES = {
+    ort: { url: ORT_AT + 'ort.webgpu.bundle.min.mjs', sha256: 'c90275ffcd0e74e8929f527840ce9339399bfd45f11a74887e4b81a893907b70', size: 122491 },
+    wasm: { url: ORT_AT + 'ort-wasm-simd-threaded.asyncify.wasm', sha256: 'ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec', size: 28747738 },
+    model: { url: DEMUCS_AT + 'htdemucs.onnx', sha256: 'e528a932a7d091e15938369135569884b62c2193fb11044c3d4a0d4c7b9221af', size: 174266088 },
+  };
+  const MODELS = { spleeter: 'Spleeter', demucs: 'Demucs' };
 
-  const test = { YT: null, fetch: null, onSave: null, blockMs: 0, lengthMs: 0, split: null, splitFiles: null, keepBytes: 0, maxSecs: 0, maxBytes: 0, missed: [] };
+  const test = { YT: null, fetch: null, onSave: null, blockMs: 0, lengthMs: 0, split: null, splitFiles: null, demucsFiles: null, splitWorker: '', splitEngine: '', splitWait: 0, keepBytes: 0, maxSecs: 0, maxBytes: 0, missed: [] };
 
   const WORDS = {
     en: {
@@ -102,15 +113,20 @@ const KA = (() => {
       singerFetch: 'Fetching… {p} %', singerBusy: 'Taking the voice out… {p} %',
       singerTitle: 'The singer’s voice',
       singerLead: 'The page can tell the singer’s voice from the music in this file, so that you can turn the singer down, or off. It is worked out here, on this device: the song is sent nowhere.',
-      singerLead2: 'The first time, the page fetches what it needs for that, 94 MB, and keeps it in this browser. A song then takes from some twenty seconds on a fast computer to a few minutes on a phone, and you can sing meanwhile. What comes of it is good, not perfect: a trace of the voice may stay.',
+      singerModels: 'Which model does it',
+      modelSpleeter: 'Quick and small. 94 MB are fetched the first time; a song then takes from some twenty seconds on a fast computer to a few minutes on a phone.',
+      modelDemucs: 'Cleaner: less of the voice stays in the music. 203 MB are fetched the first time. A song takes about half a minute where the browser lets the page use the graphics processor, and longer than the song itself where it does not. Its makers write that the licence of its trained model is not clear, some of the music it learnt from having been for research only: the page fetches it only if you choose it.',
+      singerLead2: 'What a model needs is kept in this browser once it is fetched, and you can sing while it works. What comes of it is good, not perfect: a trace of the voice may stay.',
+      singerSlow: 'This browser gives the page no graphics processor to work with, so Demucs is slow here. Stop, and Spleeter does it in a fraction of the time.',
+      singerAgain: 'Do it again with {model}',
       singerGo: 'Take the voice out',
       singerOr: 'Or, where you have the same recording without its singer as a file of its own (the two versions a karaoke shop sells, an instrumental from the same record), open that: the slider then moves between the two.',
       singerPair: 'Open the version without the singer…',
       singerFetching: 'Fetching what the page needs: {a} of {b} MB', singerWorking: 'Telling the voice from the music: {p} %', singerLeft: 'About {t} left.', singerStop: 'Stop',
-      singerDone: 'The singer’s voice has been told from the music: the slider beside the volume turns it down, or up.',
+      singerDone: 'The singer’s voice has been told from the music by {model}: the slider beside the volume turns it down, or up.',
       singerPairDone: 'The slider beside the volume moves between this file and “{name}”, the version without the singer.',
       singerReady: 'The singer can be turned down now.',
-      singerCredit: 'The voice is told from the music by Spleeter, a model from Deezer Research, run here by ONNX Runtime. Both are fetched from huggingface.co and cdn.jsdelivr.net when you ask for it.',
+      singerCredit: 'The voice is told from the music by Spleeter, a model from Deezer Research, or by Demucs, a model from Meta, run here by ONNX Runtime. The one you choose is fetched from huggingface.co and cdn.jsdelivr.net when you ask for it.',
       splitFetch: 'What the page needs for this could not be fetched. Check the connection, and whether something blocks cdn.jsdelivr.net or huggingface.co.',
       splitChanged: 'A file fetched for this was not the one this page was written for, and was not used.',
       splitEngine: 'This browser could not run it.', splitMemory: 'This device had not the memory for it.',
@@ -185,7 +201,8 @@ const KA = (() => {
           'To set the times yourself, choose “Time the lines”: the song plays, and you press Space as each line begins. A line’s time can also be typed, as 1:23.45.',
           '“Save…” writes the song to a file, which opens here again on any computer.']],
         ['Without the singer', ['A page cannot turn the voice down in YouTube’s player: it is handed all of the sound or none, and YouTube’s terms let nobody take a video’s sound apart. Many songs do have a video without the voice, an instrumental or a karaoke version: give the page its link once, and the switch “With the singer / Without” moves between the two.',
-          'A music file of your own is another matter, since the page plays it itself. “Turn the singer down…” tells the singer’s voice from the music with a trained model (Spleeter, from Deezer Research), on your own device. The page fetches the model the first time, 94 MB, and a song takes from some twenty seconds to a few minutes. After that a slider sets how much of the singer is heard. It is good, not perfect: a trace of the voice may stay.',
+          'A music file of your own is another matter, since the page plays it itself. “Turn the singer down…” tells the singer’s voice from the music with a trained model, on your own device. After that a slider sets how much of the singer is heard. It is good, not perfect: a trace of the voice may stay.',
+          'There are two models to choose between. Spleeter, from Deezer Research, is the quick and small one: 94 MB are fetched the first time, and a song takes from some twenty seconds to a few minutes. Demucs, from Meta, leaves less of the voice in the music: 203 MB are fetched, and a song takes about half a minute where the browser lets the page use the graphics processor (WebGPU), and longer than the song itself where it does not. Spleeter’s trained model is free for anyone to use. Of Demucs’s, its makers write that the licence is not clear, since some of the music it learnt from was for research only; the page fetches it only if you choose it. A song done with the one can be done again with the other.',
           'If you have the same recording without its singer as a second file, open that there instead: the slider then moves between the two files.',
           'The slider with the loudspeaker turns the music down or up.']],
         ['The video', ['The video plays in YouTube’s own player, with its own controls and, sometimes, its advertisements. This page has turned off the player’s own full-screen button, since the words would not be seen with it: use the page’s, top right. YouTube’s Terms of Service (youtube.com/t/terms) and Google’s Privacy Policy (policies.google.com/privacy) apply to the player.',
@@ -226,15 +243,20 @@ const KA = (() => {
       singerFetch: 'Hämtar… {p} %', singerBusy: 'Tar bort rösten… {p} %',
       singerTitle: 'Sångarens röst',
       singerLead: 'Sidan kan skilja sångarens röst från musiken i den här filen, så att du kan sänka sångaren eller stänga av den helt. Det räknas ut här, på den här enheten: låten skickas ingenstans.',
-      singerLead2: 'Första gången hämtar sidan det den behöver för det, 94 MB, och sparar det i den här webbläsaren. En låt tar sedan från ett tjugotal sekunder på en snabb dator till några minuter på en telefon, och du kan sjunga under tiden. Resultatet är bra men inte perfekt: ett spår av rösten kan finnas kvar.',
+      singerModels: 'Vilken modell som gör det',
+      modelSpleeter: 'Snabb och liten. 94 MB hämtas första gången; en låt tar sedan från ett tjugotal sekunder på en snabb dator till några minuter på en telefon.',
+      modelDemucs: 'Renare: mindre av rösten blir kvar i musiken. 203 MB hämtas första gången. En låt tar ungefär en halv minut där webbläsaren låter sidan använda grafikprocessorn, och längre än låten själv där den inte gör det. De som har gjort den skriver att licensen för den tränade modellen är oklar, eftersom en del av musiken den lärde sig av bara var till för forskning: sidan hämtar den bara om du väljer den.',
+      singerLead2: 'Det en modell behöver sparas i den här webbläsaren när det väl är hämtat, och du kan sjunga medan den arbetar. Resultatet är bra men inte perfekt: ett spår av rösten kan finnas kvar.',
+      singerSlow: 'Den här webbläsaren ger sidan ingen grafikprocessor att arbeta med, så Demucs går långsamt här. Avbryt, så gör Spleeter det på en bråkdel av tiden.',
+      singerAgain: 'Gör om det med {model}',
       singerGo: 'Ta bort rösten',
       singerOr: 'Eller, om du har samma inspelning utan sångare som en egen fil (de två versioner som en karaokebutik säljer, en instrumental version från samma skiva), öppna den: reglaget rör sig då mellan de två.',
       singerPair: 'Öppna versionen utan sångare…',
       singerFetching: 'Hämtar det sidan behöver: {a} av {b} MB', singerWorking: 'Skiljer rösten från musiken: {p} %', singerLeft: 'Ungefär {t} kvar.', singerStop: 'Avbryt',
-      singerDone: 'Sångarens röst är skild från musiken: reglaget bredvid volymen sänker den, eller höjer den.',
+      singerDone: 'Sångarens röst är skild från musiken av {model}: reglaget bredvid volymen sänker den, eller höjer den.',
       singerPairDone: 'Reglaget bredvid volymen rör sig mellan den här filen och ”{name}”, versionen utan sångare.',
       singerReady: 'Nu kan sångaren sänkas.',
-      singerCredit: 'Rösten skiljs från musiken av Spleeter, en modell från Deezer Research, som körs här av ONNX Runtime. Båda hämtas från huggingface.co och cdn.jsdelivr.net när du ber om det.',
+      singerCredit: 'Rösten skiljs från musiken av Spleeter, en modell från Deezer Research, eller av Demucs, en modell från Meta, som körs här av ONNX Runtime. Den du väljer hämtas från huggingface.co och cdn.jsdelivr.net när du ber om det.',
       splitFetch: 'Det sidan behöver för det här kunde inte hämtas. Kontrollera anslutningen, och om något blockerar cdn.jsdelivr.net eller huggingface.co.',
       splitChanged: 'En fil som hämtades för det här var inte den som sidan är skriven för, och användes inte.',
       splitEngine: 'Den här webbläsaren kunde inte köra det.', splitMemory: 'Den här enheten hade inte minne nog för det.',
@@ -309,7 +331,8 @@ const KA = (() => {
           'För att sätta tiderna själv väljer du ”Tidsätt raderna”: låten spelas, och du trycker på mellanslag när varje rad börjar. En rads tid kan också skrivas in, som 1:23,45.',
           '”Spara…” skriver låten till en fil, som öppnas här igen på vilken dator som helst.']],
         ['Utan sångaren', ['En sida kan inte sänka rösten i YouTubes spelare: den får allt ljud eller inget, och YouTubes villkor låter ingen plocka isär en videos ljud. Många låtar har däremot en video utan rösten, en instrumental version eller en karaokeversion: ge sidan dess länk en gång, så växlar omkopplaren ”Med sångaren / Utan” mellan de två.',
-          'En egen musikfil är en annan sak, eftersom sidan spelar den själv. ”Sänk sångaren…” skiljer sångarens röst från musiken med en tränad modell (Spleeter, från Deezer Research), på din egen enhet. Sidan hämtar modellen första gången, 94 MB, och en låt tar från ett tjugotal sekunder till några minuter. Därefter bestämmer ett reglage hur mycket av sångaren som hörs. Det blir bra men inte perfekt: ett spår av rösten kan finnas kvar.',
+          'En egen musikfil är en annan sak, eftersom sidan spelar den själv. ”Sänk sångaren…” skiljer sångarens röst från musiken med en tränad modell, på din egen enhet. Därefter bestämmer ett reglage hur mycket av sångaren som hörs. Det blir bra men inte perfekt: ett spår av rösten kan finnas kvar.',
+          'Det finns två modeller att välja mellan. Spleeter, från Deezer Research, är den snabba och lilla: 94 MB hämtas första gången, och en låt tar från ett tjugotal sekunder till några minuter. Demucs, från Meta, lämnar mindre av rösten kvar i musiken: 203 MB hämtas, och en låt tar ungefär en halv minut där webbläsaren låter sidan använda grafikprocessorn (WebGPU), och längre än låten själv där den inte gör det. Spleeters tränade modell är fri för vem som helst att använda. Om Demucs skriver de som har gjort den att licensen är oklar, eftersom en del av musiken den lärde sig av bara var till för forskning; sidan hämtar den bara om du väljer den. En låt som är gjord med den ena kan göras om med den andra.',
           'Har du samma inspelning utan sångare som en andra fil öppnar du den där i stället: reglaget rör sig då mellan de två filerna.',
           'Reglaget med högtalaren sänker eller höjer musiken.']],
         ['Videon', ['Videon spelas i YouTubes egen spelare, med dess egna reglage och, ibland, dess reklam. Den här sidan har stängt av spelarens egen helskärmsknapp, eftersom texten inte skulle synas med den: använd sidans, uppe till höger. YouTubes användarvillkor (youtube.com/t/terms) och Googles integritetspolicy (policies.google.com/privacy) gäller för spelaren.',
@@ -321,7 +344,7 @@ const KA = (() => {
 
   // ── What the page keeps, and what is going on ────────────────────────────
   let lang = 'en';
-  let store = { lang: '', vol: 100, big: false, old: false, songs: [] };
+  let store = { lang: '', vol: 100, big: false, old: false, model: 'spleeter', songs: [] };
   const st = {
     view: 'start',
     song: null,           // the song on the stage
@@ -376,6 +399,7 @@ const KA = (() => {
       lang: o.lang === 'sv' || o.lang === 'en' ? o.lang : '',
       vol: Number.isFinite(Number(o.vol)) ? Math.min(100, Math.max(0, Math.round(Number(o.vol)))) : 100,
       big: !!o.big, old: !!o.old,
+      model: o.model === 'demucs' ? 'demucs' : 'spleeter',       // the model last chosen to tell a singer from the music
       songs: (Array.isArray(o.songs) ? o.songs : []).map(M.song).filter(Boolean).slice(0, KEEP),
     };
     // the song that this page's first version kept, taken over once
@@ -980,28 +1004,33 @@ const KA = (() => {
   // The work is a worker's (karaoke-split-worker.js): it fetches a trained
   // model, checks it, and answers with the voice. One song at a time; it
   // goes on while another song is sung, and what comes of it is the song's
-  // to keep.
+  // to keep. There are two models: Spleeter's, and Demucs's for whoever
+  // chooses it.
   const splitter = {
     worker: null, sg: null, token: 0,
+    model: '',            // 'spleeter' | 'demucs': the one at work
+    engine: '',           // 'webgpu' | 'wasm', once the worker has said what runs the model
     phase: '',            // 'fetch' (the model on its way) | 'work'
     loaded: 0, total: 0, done: 0, of: 0, began: 0,
+    at: 0,                // when the part last done was done
     error: '', errorFor: null,
-    start(sg) {
+    start(sg, model) {
       if (splitter.sg || !deck.live() || deck.id !== sg.v) return;
-      const files = test.splitFiles || SPLIT_FILES;
-      Object.assign(splitter, { sg, phase: 'fetch', loaded: 0, total: Object.values(files).reduce((n, f) => n + f.size, 0), done: 0, of: 0, began: 0, error: '', errorFor: null });
+      const by = model === 'demucs' ? 'demucs' : 'spleeter';
+      const files = by === 'demucs' ? test.demucsFiles || DEMUCS_FILES : test.splitFiles || SPLIT_FILES;
+      Object.assign(splitter, { sg, model: by, engine: '', phase: 'fetch', loaded: 0, total: Object.values(files).reduce((n, f) => n + f.size, 0), done: 0, of: 0, began: 0, at: 0, error: '', errorFor: null });
       const token = ++splitter.token;
       const left = deck.mix.getChannelData(0).slice(), right = deck.mix.getChannelData(1).slice();
       const told = (m) => { if (token === splitter.token) splitter.told(m); };
       if (test.split) {
-        test.split(left, right, told).then((v) => told({ type: 'done', left: v.left, right: v.right }), (e) => told({ type: 'error', kind: (e && e.kind) || 'engine' }));
+        test.split(left, right, told, by).then((v) => told({ type: 'done', left: v.left, right: v.right }), (e) => told({ type: 'error', kind: (e && e.kind) || 'engine' }));
       } else {
         try {
-          const w = new Worker(SPLIT_WORKER, { type: 'module' });
+          const w = new Worker(test.splitWorker || SPLIT_WORKER, { type: 'module' });
           splitter.worker = w;
           w.onmessage = (e) => told(e.data || {});
           w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); told({ type: 'error', kind: 'engine' }); };
-          w.postMessage({ type: 'split', files, left, right, high: 'band' }, [left.buffer, right.buffer]);
+          w.postMessage({ type: 'split', model: by, files, left, right, high: 'band', engine: test.splitEngine || '', wait: test.splitWait || 0 }, [left.buffer, right.buffer]);
         } catch (e) { told({ type: 'error', kind: 'engine' }); return; }
       }
       renderSinger();
@@ -1010,10 +1039,11 @@ const KA = (() => {
       const sg = splitter.sg;
       if (!sg) return;
       if (m.type === 'fetch') { splitter.loaded = m.loaded; splitter.total = m.total || splitter.total; }
+      else if (m.type === 'ready') splitter.engine = m.engine === 'webgpu' ? 'webgpu' : 'wasm';
       else if (m.type === 'progress') {
         if (splitter.phase !== 'work') { splitter.phase = 'work'; splitter.began = performance.now(); }
-        splitter.done = m.done; splitter.of = m.of;
-      } else if (m.type === 'done') { splitter.end(); voiceTold(sg, m.left, m.right); return; }
+        splitter.done = m.done; splitter.of = m.of; splitter.at = performance.now();
+      } else if (m.type === 'done') { const by = splitter.model; splitter.end(); voiceTold(sg, m.left, m.right, by); return; }
       else if (m.type === 'error') { splitter.end(); splitter.error = m.kind || 'engine'; splitter.errorFor = sg; }
       renderSinger();
     },
@@ -1034,21 +1064,25 @@ const KA = (() => {
       if (splitter.phase === 'fetch') return splitter.total > 0 ? Math.min(1, splitter.loaded / splitter.total) : 0;
       return splitter.of > 0 ? splitter.done / splitter.of : 0;
     },
+    // (What is left is what the parts not done will take at the pace of those done, less the time
+    // gone since the last of them: where a part takes long, it counts down meanwhile and not up.)
     left() {
       if (splitter.phase !== 'work' || splitter.done < 1 || splitter.done >= splitter.of) return null;
-      return (performance.now() - splitter.began) / 1000 / splitter.done * (splitter.of - splitter.done);
+      const each = (splitter.at - splitter.began) / splitter.done;
+      return Math.max(0, each * (splitter.of - splitter.done) - (performance.now() - splitter.at)) / 1000;
     },
   };
 
   // The voice has been told from the music: it is the song's from now on, kept with it, and the singer is
   // turned off (that is what was asked for; the slider brings the voice back).
-  function voiceTold(sg, l, r) {
+  function voiceTold(sg, l, r, by) {
     if (!(l instanceof Int16Array) || !(r instanceof Int16Array) || l.length !== r.length || !l.length) {
       splitter.error = 'engine'; splitter.errorFor = sg;
       renderSinger();
       return;
     }
     sg.voice = 'split';
+    sg.model = by === 'demucs' ? 'demucs' : 'spleeter';
     sg.pair = null;
     sg.singer = 0;
     saveSoon();
@@ -1076,7 +1110,9 @@ const KA = (() => {
     const off = buf.duration - deck.mix.duration;
     if (Math.abs(off) > 1) { note(t(off < 0 ? 'pairShorter' : 'pairLonger', { d: M.clock(Math.abs(off)) })); return; }
     if (splitter.sg === sg) splitter.stop();
+    if (splitter.errorFor === sg) splitter.error = '';
     sg.voice = 'file';
+    sg.model = '';
     sg.pair = { name: String(file.name || '').slice(0, 200), lag: lagOf(deck.mix, buf) };
     sg.singer = 0;
     saveSoon();
@@ -1093,7 +1129,9 @@ const KA = (() => {
   function dropVoice() {
     const sg = st.song;
     if (!sg || !M.isFile(sg)) return;
+    if (splitter.errorFor === sg) splitter.error = '';
     sg.voice = '';
+    sg.model = '';
     sg.pair = null;
     sg.singer = 100;
     saveSoon();
@@ -1731,6 +1769,7 @@ const KA = (() => {
     const other = splitter.sg && splitter.sg !== sg ? splitter.sg : null;
     byId('ka-singer-go').disabled = !!other || !deck.live();
     byId('ka-singer-pair').disabled = !deck.live();
+    for (const pick of byId('ka-singer-models').querySelectorAll('input')) pick.checked = pick.value === store.model;
     if (working) {
       const part = splitter.part();
       const mb = (n) => (n / 1e6).toFixed(0);
@@ -1740,12 +1779,23 @@ const KA = (() => {
       const left = splitter.left();
       byId('ka-singer-left').textContent = left === null ? '' : t('singerLeft', { t: M.clock(Math.ceil(left)) });
     }
-    if (has) byId('ka-singer-donetext').textContent = sg.voice === 'file' ? t('singerPairDone', { name: sg.pair ? sg.pair.name : '' }) : t('singerDone');
-    const err = splitter.error && splitter.errorFor === sg && !working && !has ? splitter.error : '';
+    // Demucs with no graphics processor to run on is many times slower: said, with the way out
+    byId('ka-singer-slow').hidden = !(working && splitter.model === 'demucs' && splitter.engine === 'wasm');
+    // a voice that a model told from the music can be told anew by the other model
+    const split = has && sg.voice === 'split';
+    const again = byId('ka-singer-again');
+    again.hidden = !split;
+    if (split) {
+      again.dataset.model = sg.model === 'demucs' ? 'spleeter' : 'demucs';
+      again.textContent = t('singerAgain', { model: MODELS[again.dataset.model] });
+      again.disabled = !!other || !deck.live();
+    }
+    if (has) byId('ka-singer-donetext').textContent = sg.voice === 'file' ? t('singerPairDone', { name: sg.pair ? sg.pair.name : '' }) : t('singerDone', { model: MODELS[sg.model] || MODELS.spleeter });
+    const err = splitter.error && splitter.errorFor === sg && !working ? splitter.error : '';
     const kinds = { fetch: 'splitFetch', changed: 'splitChanged', memory: 'splitMemory' };
     const note = byId('ka-singernote');
     if (err) { note.textContent = t(kinds[err] || 'splitEngine'); note.dataset.kind = 'error'; }
-    else if (other && !has) { note.textContent = t('splitBusy', { name: nameOf(other) }); note.dataset.kind = 'busy'; }
+    else if (other && (!has || split)) { note.textContent = t('splitBusy', { name: nameOf(other) }); note.dataset.kind = 'busy'; }
     else if (note.dataset.kind) { note.textContent = ''; delete note.dataset.kind; }
   }
 
@@ -2305,7 +2355,14 @@ const KA = (() => {
       deck.level();
       saveSoon();
     });
-    byId('ka-singer-go').addEventListener('click', () => { if (st.song) splitter.start(st.song); });
+    byId('ka-singer-go').addEventListener('click', () => { if (st.song) splitter.start(st.song, store.model); });
+    byId('ka-singer-again').addEventListener('click', (e) => { if (st.song && st.song.voice === 'split') splitter.start(st.song, e.currentTarget.dataset.model); });
+    byId('ka-singer-models').addEventListener('change', (e) => {
+      if (!e.target || e.target.name !== 'ka-model') return;
+      store.model = e.target.value === 'demucs' ? 'demucs' : 'spleeter';
+      saveStore();
+      renderSingerDialog();
+    });
     byId('ka-singer-stop').addEventListener('click', () => splitter.stop());
     byId('ka-singer-remove').addEventListener('click', dropVoice);
     byId('ka-singer-pair').addEventListener('click', () => byId('ka-pairfile').click());
@@ -2594,10 +2651,10 @@ const KA = (() => {
       view: st.view, lang, play: st.play, fail: st.fail, words: st.words,
       v: sg ? sg.v : null, on: vidNow(), name: sg ? nameOf(sg) : '', by: sg ? byOf(sg) : '',
       time: player().time(), dur: player().duration(), rows: st.rows.length, lines: sg ? sg.lines.length : 0,
-      file, voice: file ? sg.voice : '', singer: file ? sg.singer : 100, hasVoice: file && deck.hasVoice(sg),
+      file, voice: file ? sg.voice : '', model: file ? sg.model : '', choice: store.model, singer: file ? sg.singer : 100, hasVoice: file && deck.hasVoice(sg),
       gains: deck.nodes.map((n) => Math.round(n.gain.gain.value * 1000) / 1000), tracks: file && deck.live() ? deck.tracks(sg).length : 0, sounding: deck.on,
       loud: deck.out ? Math.round(deck.out.gain.value * 1000) / 1000 : null,
-      split: { on: !!splitter.sg, mine: !!sg && splitter.sg === sg, phase: splitter.phase, done: splitter.done, of: splitter.of, error: splitter.error },
+      split: { on: !!splitter.sg, mine: !!sg && splitter.sg === sg, model: splitter.model, engine: splitter.engine, phase: splitter.phase, done: splitter.done, of: splitter.of, error: splitter.error },
       kept: [...vault.kept.values()].map((m) => ({ id: m.id, file: m.file, voice: m.voice, pair: m.pair })),
       focus: a ? a.focus : -1, state: a ? a.state : '', count: a ? a.count : 0, word: a ? a.word : -1,
       shift: shiftNow(), alt: sg && sg.alt ? sg.alt.v : null, useAlt: !!(sg && sg.useAlt), edited: !!(sg && edited(sg)),
@@ -2608,7 +2665,9 @@ const KA = (() => {
   }
 
   test.hear = () => deck.hear();
+  test.told = () => (deck.voice ? [deck.voice.getChannelData(0), deck.voice.getChannelData(1)] : null);      // the voice on the stage, as it was told from the music
   test.lagOf = lagOf;
   test.pinned = SPLIT_FILES;
+  test.pinnedDemucs = DEMUCS_FILES;
   return { init, inspect, test, words: WORDS, song: () => st.song, rowsNow: () => st.rows };
 })();

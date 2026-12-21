@@ -29,7 +29,8 @@ file of one's own in the video's place: opened by its button or dropped on
 the page, played by the page itself, its words found by its name or by what
 the file says of itself, what is kept of it and what is let go for room, a
 browser that lets no sound out before a press); singer (the singer of a
-music file turned down: the voice told from the music, the slider, a second
+music file turned down: the voice told from the music, the slider, the two
+models to choose between and a song done again with the other, a second
 file without the singer played in step, what is kept of either); deck (the
 strip that stands in the video's place and the singer's dialog, at every
 size of window, in both themes, with less movement).
@@ -39,11 +40,20 @@ WAV files in a folder for the run, a tone for the music, one for the
 singer. What the page plays is heard by the page's own meter
 (KA.test.hear), never by a loudspeaker: Chrome is muted. In singer a
 stand-in takes the place of the model that tells the voice from the music
-(window.__split): nothing is fetched.
+(window.__split), whichever of the two is asked for: nothing is fetched.
 
-One section is run by its name only, real: the model itself, fetched from
-its own hosts (94 MB), checked against the page's hashes and run on a few
-seconds of the test's sound, then a file that is not the one pinned.
+One section is run by its name only, real: the two models themselves,
+fetched from their own hosts (Spleeter 94 MB, Demucs 203 MB), checked
+against the page's hashes and run on a few seconds of the test's sound,
+then files that are not the ones pinned. On macOS it also makes a song
+whose singer is known to the sample (the system's speech, written to a
+file by say and never spoken aloud, over a band of the test's own making),
+and measures how well each model tells that voice from the music, and how
+loud; Demucs must also give the same voice, its sides changed over, for
+that song with its two sides changed over. Demucs is run in WebAssembly
+there, and on the graphics processor too where the test's Chrome has one
+for it: started with --disable-gpu, as below, it has none, and the section
+says which of the two it saw.
 
     python3 karaoke/tests/test-ui.py real
 
@@ -72,10 +82,13 @@ import math
 import os
 import random
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
 import traceback
+import urllib.parse
 import urllib.request
 import wave
 
@@ -1701,7 +1714,7 @@ async def language():
         check('every text the page’s markup asks for is there', await p.js("[...document.querySelectorAll('[data-t], [data-t-label], [data-t-ph], [data-t-title]')].flatMap(e => [e.dataset.t, e.dataset.tLabel, e.dataset.tPh, e.dataset.tTitle]).filter(k => k && !(k in KA.words.en))"), [])
         same = await p.js("Object.keys(KA.words.en).filter(k => typeof KA.words.en[k] === 'string' && KA.words.en[k] === KA.words.sv[k])")
         check('and only names and the like are the same in both', sorted(same), ['bravo', 'title'])
-        check('the help is as long in both', await p.js("[KA.words.en.helpBody.map(s => s[1].length), KA.words.sv.helpBody.map(s => s[1].length)]"), [[3, 4, 3, 4, 2, 1]] * 2)
+        check('the help is as long in both', await p.js("[KA.words.en.helpBody.map(s => s[1].length), KA.words.sv.helpBody.map(s => s[1].length)]"), [[3, 4, 3, 5, 2, 1]] * 2)
         q = await br.page(name='language browser', pre="\nObject.defineProperty(navigator, 'language', { get: () => 'sv-SE' });")
         check('a browser that asks for Swedish gets Swedish', [await q.js("document.documentElement.lang"), await q.text('#ka-lead')], ['sv', 'Välj en låt'])
     finally:
@@ -1949,6 +1962,169 @@ def sounds():
     return f
 
 
+def spoken():
+    """A song whose singer is known to the sample: the Mac's speech (say, written to a file and never spoken aloud)
+    over a band of the test's own making (a pad, a bass, plucked strings, drums), twelve seconds in two channels.
+    Gives (the file's path, the voice alone as it is in the file, 16 bits a sample, the path of a second file that
+    is the same song with its two sides changed over), or None where there is no voice to be had (anywhere but
+    on macOS)."""
+    if 'spoken' in _made:
+        return _made['spoken']
+    _made['spoken'] = None
+    say = shutil.which('say')
+    if not say:
+        return None
+    sounds()
+    raw = os.path.join(_made['dir'], 'say.wav')
+    try:
+        subprocess.run([say, '-r', '170', '-o', raw, '--data-format=LEI16@44100', '. '.join(LINES) + '.'], check=True, timeout=120, capture_output=True)
+        with wave.open(raw, 'rb') as w:
+            if w.getsampwidth() != 2 or w.getframerate() != 44100:
+                return None
+            said = array.array('h')
+            said.frombytes(w.readframes(w.getnframes()))
+            if sys.byteorder == 'big':
+                said.byteswap()
+            said = said[::w.getnchannels()]
+    except Exception:
+        return None
+    rate, n = 44100, 12 * 44100
+    top = max(1, max(abs(x) for x in said))
+    voice = [0.0] * n
+    last = min(len(said), n - rate - 2205)
+    for i in range(last):      # the voice begins a second in, and is faded out where the song ends before it does
+        voice[rate + i] = said[i] / top * 0.42 * min(1.0, (last - i) / 2205)
+    rnd = random.Random(7)
+    left, right = [0.0] * n, [0.0] * n
+    beat = 60 / 104
+    bar = 4 * beat
+    hz = lambda note: 440 * 2 ** ((note - 69) / 12)
+    chords = [(57, 60, 64), (53, 57, 60), (48, 52, 55), (55, 59, 62)]
+    for k in range(int(12 / bar) + 1):
+        a, b = int(k * bar * rate), min(n, int((k + 1) * bar * rate))
+        if a >= n:
+            break
+        ch = chords[k % 4]
+        for note in ch:      # the pad: a saw for each note of the chord, its edge taken off, a little apart on the two sides
+            for buf, f in ((left, hz(note) * 0.997), (right, hz(note) * 1.003)):
+                y = 0.0
+                for i in range(a, b):
+                    y += 0.3 * (2 * ((i * f / rate) % 1.0) - 1 - y)
+                    buf[i] += y * min(1.0, (i - a) / 3528, (b - i) / 4410 + 0.2) * 0.05
+        root = hz(ch[0] - 24)
+        for q in range(4):      # the bass, on every beat
+            s0 = a + int(q * beat * rate)
+            for i in range(s0, min(n, s0 + int(beat * 0.9 * rate))):
+                tt = (i - s0) / rate
+                x = (math.sin(2 * math.pi * root * tt) + 0.3 * math.sin(4 * math.pi * root * tt)) * math.exp(-tt / 0.35) * 0.22
+                left[i] += x
+                right[i] += x
+        for q in range(8):      # plucked strings, the chord's notes one after another
+            s0 = a + int(q * beat / 2 * rate)
+            period = int(rate / hz(ch[q % 3] + 12))
+            ring = [rnd.uniform(-1, 1) for _ in range(period)]
+            pan = 0.3 + 0.4 * ((q * 3) % 5) / 4
+            for i in range(s0, min(n, s0 + int(0.9 * rate))):
+                m = (i - s0) % period
+                x = ring[m]
+                ring[m] = 0.996 * 0.5 * (x + ring[(m + 1) % period])
+                left[i] += x * 0.16 * (1 - pan)
+                right[i] += x * 0.16 * pan
+    for q in range(int(12 / beat * 2) + 1):      # the drums: a hat on every half beat, a kick and a snare in turn on the beats
+        s0 = int(q * beat / 2 * rate)
+        prev = 0.0
+        for i in range(s0, min(n, s0 + 2646)):
+            x = rnd.gauss(0, 1)
+            h = (x - prev) * math.exp(-(i - s0) / rate / 0.015) * 0.06
+            prev = x
+            left[i] += h * 0.4
+            right[i] += h * 0.6
+        if q % 4 == 0:
+            ph = 0.0
+            for i in range(s0, min(n, s0 + 13230)):
+                tt = (i - s0) / rate
+                ph += 2 * math.pi * (45 + 80 * math.exp(-tt / 0.03)) / rate
+                x = math.sin(ph) * math.exp(-tt / 0.09) * 0.5
+                left[i] += x
+                right[i] += x
+        elif q % 4 == 2:
+            y = 0.0
+            for i in range(s0, min(n, s0 + 9702)):
+                tt = (i - s0) / rate
+                y += 0.5 * (rnd.gauss(0, 1) - y)
+                x = (y * 0.5 + math.sin(2 * math.pi * 185 * tt) * 0.3) * math.exp(-tt / 0.06) * 0.35
+                left[i] += x
+                right[i] += x
+    g = 0.89 / max(max(abs(left[i] + voice[i]), abs(right[i] + voice[i])) for i in range(n))
+    both = array.array('h', [0] * (2 * n))
+    for i in range(n):
+        both[2 * i] = round((left[i] + voice[i]) * g * 32767)
+        both[2 * i + 1] = round((right[i] + voice[i]) * g * 32767)
+    alone = array.array('h', (round(v * g * 32767) for v in voice))
+    if sys.byteorder == 'big':
+        both.byteswap()
+    path = os.path.join(_made['dir'], 'Spoken Train.wav')
+    with wave.open(path, 'wb') as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(both.tobytes())
+    over = array.array('h', both)      # the band is not the same on its two sides: the pad, the strings and the hat differ
+    over[0::2] = both[1::2]
+    over[1::2] = both[0::2]
+    other = os.path.join(_made['dir'], 'Spoken Train, sides changed over.wav')
+    with wave.open(other, 'wb') as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(over.tobytes())
+    _made['spoken'] = (path, alone, other)
+    return _made['spoken']
+
+
+# How well the voice on the stage was told from the music, against the voice as it went into the file (its 16-bit
+# samples in base 64, low byte first): for each channel, by how many dB the voice is above what is wrong in what was told.
+TOLD = r"""((b64) => {
+  const told = KA.test.told();
+  if (!told) return null;
+  const bin = atob(b64), ref = new Float32Array(bin.length / 2);
+  for (let i = 0; i < ref.length; i++) ref[i] = ((bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8)) << 16 >> 16) / 32767;
+  return told.map((e) => {
+    let vv = 0, ee = 0;
+    for (let i = 0; i < ref.length; i++) { const d = ref[i] - (e[i] || 0); vv += ref[i] * ref[i]; ee += d * d; }
+    return Math.round(100 * 10 * Math.log10(vv / ee)) / 100;
+  });
+})"""
+
+
+# How much of that voice is in what was told, for each channel: 1 where it is all there and as loud as it was, more
+# where what was told is louder than the voice.
+LOUD = r"""((b64) => {
+  const told = KA.test.told();
+  if (!told) return null;
+  const bin = atob(b64), ref = new Float32Array(bin.length / 2);
+  for (let i = 0; i < ref.length; i++) ref[i] = ((bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8)) << 16 >> 16) / 32767;
+  return told.map((e) => {
+    let vv = 0, ve = 0;
+    for (let i = 0; i < ref.length; i++) { vv += ref[i] * ref[i]; ve += ref[i] * (e[i] || 0); }
+    return Math.round(1000 * ve / vv) / 1000;
+  });
+})"""
+
+# A voice kept by the test (window.__first, the two channels of an earlier answer) against the voice on the stage
+# with its sides changed over: for each channel, by how many dB the first is above what the two differ by.
+ALIKE = r"""(() => {
+  const told = KA.test.told(), first = window.__first;
+  if (!told || !first) return null;
+  return [0, 1].map((c) => {
+    const a = first[c], b = told[1 - c];
+    let aa = 0, dd = 0;
+    for (let i = 0; i < a.length; i++) { const d = a[i] - (b[i] || 0); aa += a[i] * a[i]; dd += d * d; }
+    return Math.round(100 * 10 * Math.log10(aa / dd)) / 100;
+  });
+})()"""
+
+
 # Stands in for the work of telling the singer from the music (a worker and a
 # trained model of 94 MB, fetched from the network): it "fetches", then
 # "works", then answers with the singer's tone, which it knows, and with
@@ -1958,19 +2134,21 @@ def sounds():
 # (__split.next()); __split.fail names a failure to end with; __split.hz and
 # .amp are the tone to take for the voice, .took how much of the music's.
 SPLIT = r"""
-window.__split = { calls: 0, auto: true, fail: '', hz: %d, amp: 0.25, music: %d, took: 0.125, next: () => 0, steps: 5 };
-window.__kaTest.split = (left, right, told) => new Promise((done, fail) => {
+window.__split = { calls: 0, models: [], engine: 'wasm', auto: true, fail: '', hz: %d, amp: 0.25, music: %d, took: 0.125, next: () => 0, steps: 5 };
+window.__kaTest.split = (left, right, told, model) => new Promise((done, fail) => {
   __split.calls++;
+  __split.models.push(model);
   __split.len = left.length;
+  const all = model === 'demucs' ? 203e6 : 94e6, some = model === 'demucs' ? 100e6 : 47e6;
   const voice = () => {
     const l = new Int16Array(left.length);
     for (let i = 0; i < l.length; i++) l[i] = Math.round(32767 * (__split.amp * Math.sin(2 * Math.PI * __split.hz * i / 44100) + __split.took * Math.sin(2 * Math.PI * __split.music * i / 44100)));
     return { left: l, right: l.slice() };
   };
   const steps = [
-    () => told({ type: 'fetch', loaded: 47e6, total: 94e6 }),
-    () => told({ type: 'fetch', loaded: 94e6, total: 94e6 }),
-    () => told({ type: 'progress', done: 0, of: 4 }),
+    () => told({ type: 'fetch', loaded: some, total: all }),
+    () => told({ type: 'fetch', loaded: all, total: all }),
+    () => { told({ type: 'ready', cached: false, engine: __split.engine }); told({ type: 'progress', done: 0, of: 4 }); },
     () => told({ type: 'progress', done: 2, of: 4 }),
     () => { if (__split.fail) fail({ kind: __split.fail }); else done(voice()); },
   ];
@@ -2363,22 +2541,33 @@ async def singer():
         s = await p.state()
         check('it opens a dialog of the page’s own that says what will be done, and what is fetched for it; the song plays on', [s['play'], s['sounding'], await p.text('#ka-singer-title'), await p.shown('#ka-singer-none'), await p.shown('#ka-singer-busy'),
               await p.shown('#ka-singer-done'), await p.js("/sent nowhere/.test(document.getElementById('ka-singer-none').textContent) && /94 MB/.test(document.getElementById('ka-singer-none').textContent)"),
-              await p.js("(c => ['Spleeter', 'Deezer', 'ONNX Runtime', 'huggingface.co', 'cdn.jsdelivr.net'].filter(w => !c.includes(w)))(document.querySelector('#ka-singerdlg .ka-credit').textContent)"), await p.reachable('#ka-singer-go'), await p.reachable('#ka-singer-pair')],
+              await p.js("(c => ['Spleeter', 'Deezer', 'Demucs', 'Meta', 'ONNX Runtime', 'huggingface.co', 'cdn.jsdelivr.net'].filter(w => !c.includes(w)))(document.querySelector('#ka-singerdlg .ka-credit').textContent)"), await p.reachable('#ka-singer-go'), await p.reachable('#ka-singer-pair')],
               ['playing', True, 'The singer’s voice', True, False, False, True, [], True, True])
+        check('it has the two models to choose between, Spleeter chosen: each says what is fetched for it, and Demucs that the licence of its trained model is not clear and that it is fetched only if chosen',
+              [await p.js("[...document.querySelectorAll('#ka-singer-models input')].map(i => [i.value, i.checked, i.type, i.name])"), await p.text('#ka-singer-models legend'),
+               await p.js("[...document.querySelectorAll('#ka-singer-models .ka-model')].map(l => [l.querySelector('strong').textContent, /94 MB/.test(l.textContent), /203 MB/.test(l.textContent), "
+                          "/licence of its trained model is not clear/.test(l.textContent), /fetches it only if you choose it/.test(l.textContent)])"),
+               s['choice'], s['model'], await p.reachable('#ka-singer-models input[value="spleeter"]'), await p.reachable('#ka-singer-models input[value="demucs"]')],
+              [[['spleeter', True, 'radio', 'ka-model'], ['demucs', False, 'radio', 'ka-model']], 'Which model does it', [['Spleeter', True, False, False, False], ['Demucs', False, True, True, True]], 'spleeter', '', True, True])
         await p.shot('singer-ask')
         await p.click_on('#ka-singer-go')
         await p.js("__split.next()")
         s = await p.state()
         check('asked for, the work starts: first what it needs is fetched, and the page says how much of it has come', [await p.js("__split.calls"), s['split'], await p.text('#ka-singer-busytext'), await p.js("document.getElementById('ka-singer-progress').value"),
               await p.text('#ka-singerbtn'), await p.shown('#ka-singer-none'), await p.shown('#ka-singer-busy'), s['play']],
-              [1, {'on': True, 'mine': True, 'phase': 'fetch', 'done': 0, 'of': 0, 'error': ''}, 'Fetching what the page needs: 47 of 94 MB', 0.5, 'Fetching… 50 %', False, True, 'playing'])
+              [1, {'on': True, 'mine': True, 'model': 'spleeter', 'engine': '', 'phase': 'fetch', 'done': 0, 'of': 0, 'error': ''}, 'Fetching what the page needs: 47 of 94 MB', 0.5, 'Fetching… 50 %', False, True, 'playing'])
         await p.js("(__split.next(), __split.next(), __split.next())")
         await asyncio.sleep(0.35)
         s = await p.state()
         check('then the voice is told from the music, a part of the song at a time, and the page says how far it has come and about how long is left',
               [s['split']['phase'], [s['split']['done'], s['split']['of']], await p.text('#ka-singer-busytext'), await p.js("document.getElementById('ka-singer-progress').value"),
-               bool(re.match(r'^About \d:\d\d left\.$', await p.text('#ka-singer-left') or '')), await p.text('#ka-singerbtn'), await p.js("document.getElementById('ka-singerbtn').classList.contains('is-busy')")],
-              ['work', [2, 4], 'Telling the voice from the music: 50 %', 0.5, True, 'Taking the voice out… 50 %', True])
+               bool(re.match(r'^About \d:\d\d left\.$', await p.text('#ka-singer-left') or '')), await p.text('#ka-singerbtn'), await p.js("document.getElementById('ka-singerbtn').classList.contains('is-busy')"),
+               await p.js("__split.models"), s['split']['model'], s['split']['engine'], await p.shown('#ka-singer-slow')],
+              ['work', [2, 4], 'Telling the voice from the music: 50 %', 0.5, True, 'Taking the voice out… 50 %', True, ['spleeter'], 'spleeter', 'wasm', False])
+        a = await p.js("(t => { const m = /(\\d):(\\d\\d)/.exec(t); return m ? Number(m[1]) * 60 + Number(m[2]) : -1; })(document.getElementById('ka-singer-left').textContent)")
+        await asyncio.sleep(1.3)
+        b = await p.js("(t => { const m = /(\\d):(\\d\\d)/.exec(t); return m ? Number(m[1]) * 60 + Number(m[2]) : -1; })(document.getElementById('ka-singer-left').textContent)")
+        check('while a part is worked on, what is said to be left does not grow', [a >= 0, b >= 0, b <= a], [True, True, True])
         await p.shot('singer-busy')
         await p.click_on('#ka-singer-stop')
         s = await p.state()
@@ -2398,7 +2587,7 @@ async def singer():
         await asyncio.sleep(0.2)
         s = await p.state()
         check('work begun anew after a stop is not answered by the work that was stopped', [await p.js("__split.calls"), s['split'], s['hasVoice'], await p.text('#ka-singer-busytext')],
-              [3, {'on': True, 'mine': True, 'phase': 'fetch', 'done': 0, 'of': 0, 'error': ''}, False, 'Fetching what the page needs: 0 of 94 MB'])
+              [3, {'on': True, 'mine': True, 'model': 'spleeter', 'engine': '', 'phase': 'fetch', 'done': 0, 'of': 0, 'error': ''}, False, 'Fetching what the page needs: 0 of 94 MB'])
 
         # done
         await p.js("(__split.next(), __split.next(), __split.next(), __split.next())")
@@ -2416,7 +2605,9 @@ async def singer():
         heard = await p.js(HEARD)
         check('the singer is heard no more; and of the music, the half that the stand-in took for voice (6 dB less is left)', [heard[1] < -70, abs(heard[0] - (whole[0] - 6.02)) < 1.5], [True, True])
         check('the dialog says so, and offers to go without; the page says it for whoever does not see it', [await p.shown('#ka-singer-done'), await p.shown('#ka-singer-none'), await p.text('#ka-singer-donetext'), await p.text('#ka-singer-remove'), await p.text('#ka-say')],
-              [True, False, 'The singer’s voice has been told from the music: the slider beside the volume turns it down, or up.', 'Go without it', 'The singer can be turned down now.'])
+              [True, False, 'The singer’s voice has been told from the music by Spleeter: the slider beside the volume turns it down, or up.', 'Go without it', 'The singer can be turned down now.'])
+        check('the song knows which model told its voice, and the dialog offers the other one', [s['model'], await p.js("KA.song().model"), await p.shown('#ka-singer-again'), await p.text('#ka-singer-again'), await p.reachable('#ka-singer-again'), s['choice']],
+              ['spleeter', 'spleeter', True, 'Do it again with Demucs', True, 'spleeter'])
         await p.shot('singer-done')
         await close_dialog(p, '#ka-singerdlg')
         check('where the button was there is a slider now, at nought, and a way back to the dialog', [await p.shown('#ka-singerbtn'), await p.shown('#ka-singerbox'), await p.js("document.getElementById('ka-singerlevel').value"), await p.text('#ka-singerval'),
@@ -2492,6 +2683,124 @@ async def singer():
         await close_dialog(q, '#ka-singerdlg')
         await br.close(q)
 
+        # the other model, Demucs, for whoever chooses it
+        q = await br.page(name='singer demucs', pre=SPLIT + "\n__split.auto = false; __split.engine = 'webgpu';")
+        await music(q, S['larks'])
+        await q.click_on('#ka-singerbtn')
+        await q.until("document.getElementById('ka-singerdlg').open", 2)
+        await q.click_on('#ka-singer-models input[value="demucs"]')
+        s = await q.state()
+        check('Demucs chosen: the choice is marked and kept, and choosing fetches nothing and begins nothing',
+              [await q.js("[...document.querySelectorAll('#ka-singer-models input')].map(i => i.checked)"), s['choice'], await q.js("JSON.parse(localStorage.getItem('karaoke.v2')).model"), await q.js("__split.calls"), s['split']['on'], await q.shown('#ka-singer-none'),
+               await q.js("getComputedStyle(document.querySelector('.ka-model:has(input:checked)')).backgroundColor !== getComputedStyle(document.querySelector('.ka-model:not(:has(input:checked))')).backgroundColor")],
+              [[False, True], 'demucs', 'demucs', 0, False, True, True])
+        await q.click_on('#ka-singer-go')
+        await q.js("__split.next()")
+        s = await q.state()
+        check('asked for, the work is handed to Demucs, and what is fetched is Demucs’s 203 MB',
+              [await q.js("__split.models"), s['split'], await q.text('#ka-singer-busytext'), await q.text('#ka-singerbtn'), await q.shown('#ka-singer-slow')],
+              [['demucs'], {'on': True, 'mine': True, 'model': 'demucs', 'engine': '', 'phase': 'fetch', 'done': 0, 'of': 0, 'error': ''}, 'Fetching what the page needs: 100 of 203 MB', 'Fetching… 49 %', False])
+        await q.js("(__split.next(), __split.next(), __split.next(), 1)")
+        await asyncio.sleep(0.2)
+        s = await q.state()
+        check('run on the graphics processor, nothing is said of slowness', [s['split']['engine'], s['split']['phase'], await q.shown('#ka-singer-slow'), await q.text('#ka-singer-busytext')], ['webgpu', 'work', False, 'Telling the voice from the music: 50 %'])
+        await q.click_on('#ka-singer-stop')
+        await q.js("(__split.engine = 'wasm', 1)")
+        await q.click_on('#ka-singer-go')
+        await q.js("(__split.next(), __split.next(), 1)")
+        check('nor before the model is in, when nobody knows yet what will run it', [(await q.state())['split']['engine'], await q.shown('#ka-singer-slow')], ['', False])
+        await q.js("(__split.next(), __split.next(), 1)")
+        await asyncio.sleep(0.2)
+        s = await q.state()
+        check('where the browser gives the page no graphics processor the dialog says that Demucs is slow here, and what the way out is',
+              [s['split']['engine'], await q.shown('#ka-singer-slow'), await q.text('#ka-singer-slow'), await q.reachable('#ka-singer-stop'),
+               await q.js("(r => r.every((x, i) => i === 0 || x.top >= r[i - 1].bottom - 0.5))(['ka-singer-busytext', 'ka-singer-progress', 'ka-singer-left', 'ka-singer-slow'].map(id => document.getElementById(id).getBoundingClientRect()))")],
+              ['wasm', True, 'This browser gives the page no graphics processor to work with, so Demucs is slow here. Stop, and Spleeter does it in a fraction of the time.', True, True])
+        await q.shot('singer-demucs-slow')
+        await q.js("(__split.next(), 1)")
+        await q.until("KA.inspect().hasVoice", 3)
+        await asyncio.sleep(0.2)
+        s = await q.state()
+        check('done, the voice is the song’s, and the song knows that Demucs told it; the dialog says so and offers Spleeter',
+              [s['voice'], s['model'], s['singer'], s['gains'], await q.js("KA.song().model"), await q.text('#ka-singer-donetext'), await q.shown('#ka-singer-again'), await q.text('#ka-singer-again'), await q.shown('#ka-singer-slow'), await q.shown('#ka-singer-busy')],
+              ['split', 'demucs', 0, [1, 0], 'demucs', 'The singer’s voice has been told from the music by Demucs: the slider beside the volume turns it down, or up.', True, 'Do it again with Spleeter', False, False])
+        await q.shot('singer-demucs-done')
+        # done again with the other model: the voice there is stays until a new one is told
+        await q.js(SLIDE + "('ka-singerlevel', 40)")
+        n = await q.js("__split.calls")
+        await q.click_on('#ka-singer-again')
+        await q.js("(__split.next(), __split.next(), __split.next(), 1)")
+        await asyncio.sleep(0.2)
+        s = await q.state()
+        check('“Do it again with Spleeter” hands the work to Spleeter; meanwhile the song keeps the voice it has, as loud as it was put',
+              [await q.js("__split.calls") - n, await q.js("__split.models.slice(-1)[0]"), s['split']['model'], s['split']['on'], s['voice'], s['model'], s['hasVoice'], s['singer'], s['gains'],
+               await q.shown('#ka-singer-busy'), await q.shown('#ka-singer-done'), await q.shown('#ka-singer-none'), await q.shown('#ka-singer-slow'), s['play']],
+              [1, 'spleeter', 'spleeter', True, 'split', 'demucs', True, 40, [1, 0.4], True, False, False, False, 'playing'])
+        await q.click_on('#ka-singer-stop')
+        s = await q.state()
+        check('stopped, the song is as it was, Demucs’s voice and all, and the offer is still there',
+              [s['split']['on'], s['voice'], s['model'], s['hasVoice'], s['singer'], await q.shown('#ka-singer-done'), await q.text('#ka-singer-again'), await q.text('#ka-singernote'), [k['voice'] > 0 for k in s['kept']]],
+              [False, 'split', 'demucs', True, 40, True, 'Do it again with Spleeter', '', [True]])
+        await q.js("(__split.fail = 'fetch', __split.auto = true, 1)")
+        await q.click_on('#ka-singer-again')
+        await q.until("!KA.inspect().split.on && KA.inspect().split.error", 3)
+        s = await q.state()
+        check('failed, it says why, and the song is as it was', [await q.text('#ka-singernote'), s['voice'], s['model'], s['hasVoice'], s['gains'], await q.shown('#ka-singer-done'), await q.js("document.getElementById('ka-singer-again').disabled")],
+              [texts['fetch'], 'split', 'demucs', True, [1, 0.4], True, False])
+        await q.js("(__split.fail = '', 1)")
+        await q.click_on('#ka-singer-remove')
+        await q.until("!KA.inspect().hasVoice", 2)
+        s = await q.state()
+        check('gone without after that: nothing is said any more of the work that failed, and Demucs is still the model chosen', [await q.text('#ka-singernote'), s['voice'], s['model'], await q.shown('#ka-singer-none'), s['choice']], ['', '', '', True, 'demucs'])
+        await q.click_on('#ka-singer-go')
+        await q.until("KA.inspect().model === 'demucs' && KA.inspect().hasVoice", 3)
+        await q.js(SLIDE + "('ka-singerlevel', 40)")
+        await q.click_on('#ka-singer-again')
+        await q.until("KA.inspect().model === 'spleeter'", 3)
+        await asyncio.sleep(0.2)
+        s = await q.state()
+        check('done, the voice is Spleeter’s: the singer off again, nothing said of the failure any more, the offer now Demucs; the model chosen for new songs is as it was left',
+              [s['voice'], s['model'], s['hasVoice'], s['singer'], s['gains'], s['tracks'], await q.text('#ka-singernote'), await q.text('#ka-singer-donetext'), await q.text('#ka-singer-again'), s['choice'], s['play']],
+              ['split', 'spleeter', True, 0, [1, 0], 2, '', 'The singer’s voice has been told from the music by Spleeter: the slider beside the volume turns it down, or up.', 'Do it again with Demucs', 'demucs', 'playing'])
+        await asyncio.sleep(0.7)
+        r = await br.page(name='singer demucs again', same_as=q, pre=SPLIT)
+        await r.click_on('#ka-minelist .ka-song-go')
+        await r.until("KA.inspect().play === 'playing' && KA.inspect().hasVoice", 8)
+        await r.click_on('#ka-singermore')
+        await r.until("document.getElementById('ka-singerdlg').open", 2)
+        s = await r.state()
+        check('the page opened anew: the song still knows which model told its voice, and the model chosen is remembered', [s['model'], s['choice'], await r.text('#ka-singer-again'), await r.js("__split.calls")], ['spleeter', 'demucs', 'Do it again with Demucs', 0])
+        await r.click_on('#ka-singer-remove')
+        await r.until("!KA.inspect().hasVoice", 2)
+        s = await r.state()
+        check('gone without: no model has told this song’s voice any more, and the dialog has Demucs chosen, as it was left',
+              [s['model'], await r.js("KA.song().model"), await r.js("[...document.querySelectorAll('#ka-singer-models input')].map(i => i.checked)"), await r.shown('#ka-singer-again'), await r.shown('#ka-singer-none')], ['', '', [False, True], False, True])
+        await r.click_on('#ka-singer-go')
+        await r.until("KA.inspect().hasVoice", 3)
+        check('and the voice is told by the model chosen', [await r.js("__split.models"), (await r.state())['model']], [['demucs'], 'demucs'])
+        await close_dialog(r, '#ka-singerdlg')
+        await r.click_on('#ka-langbtn')
+        await r.click_on('#ka-singermore')
+        await r.until("document.getElementById('ka-singerdlg').open", 2)
+        got = [await r.text('#ka-singer-donetext'), await r.text('#ka-singer-again')]
+        await r.click_on('#ka-singer-remove')
+        await r.until("!KA.inspect().hasVoice", 2)
+        check('in Swedish too: what was done and by which model, the offer, the two models and what is said of Demucs’s licence',
+              got + [await r.text('#ka-singer-models legend'), await r.js("[...document.querySelectorAll('#ka-singer-models .ka-model')].map(l => [l.querySelector('strong').textContent, /94 MB/.test(l.textContent), /203 MB/.test(l.textContent), "
+                                                                       "/licensen för den tränade modellen är oklar/.test(l.textContent), /hämtar den bara om du väljer den/.test(l.textContent)])"),
+                     await r.js("(c => ['Spleeter', 'Deezer', 'Demucs', 'Meta', 'ONNX Runtime', 'huggingface.co', 'cdn.jsdelivr.net'].filter(w => !c.includes(w)))(document.querySelector('#ka-singerdlg .ka-credit').textContent)")],
+              ['Sångarens röst är skild från musiken av Demucs: reglaget bredvid volymen sänker den, eller höjer den.', 'Gör om det med Spleeter', 'Vilken modell som gör det',
+               [['Spleeter', True, False, False, False], ['Demucs', False, True, True, True]], []])
+        await r.click_on('#ka-singer-models input[value="spleeter"]')
+        check('and the first model chosen again is kept as the choice', [(await r.state())['choice'], await r.js("JSON.parse(localStorage.getItem('karaoke.v2')).model")], ['spleeter', 'spleeter'])
+        for page in (q, r):
+            check(f'{page.name}: no box of the browser’s own was shown, and nothing went wrong in the page', [await page.js("__boxes"), page.errors], [0, []])
+        await br.close(r)
+        await br.close(q)
+        q = await br.page(name='singer choice kept as rubbish', store={'model': 'the best one', 'songs': []}, pre=SPLIT)
+        check('a kept choice that names no model is Spleeter', (await q.state())['choice'], 'spleeter')
+        await br.close(q)
+
         # one song at a time, and the work goes on while another is sung
         q = await br.page(name='singer two songs', pre=SPLIT + "\n__split.auto = false;")
         await music(q, S['larks'])
@@ -2534,6 +2843,20 @@ async def singer():
         await q.click_on('#ka-singer-go')
         await q.js("(__split.next(), __split.next(), __split.next(), 1)")
         await close_dialog(q, '#ka-singerdlg')
+        wname = (await q.state())['name']
+        await q.click_on('#ka-songsbtn')
+        await q.click_on(f'#ka-minelist .ka-song-go[data-v="{vid}"]')
+        await q.until("KA.inspect().play === 'playing' && KA.inspect().hasVoice", 8)
+        await q.click_on('#ka-singermore')
+        await q.until("document.getElementById('ka-singerdlg').open", 2)
+        n = await q.js("__split.calls")
+        await q.js("(b => { const was = b.disabled; b.disabled = false; b.click(); b.disabled = was; return 1; })(document.getElementById('ka-singer-again'))")
+        await asyncio.sleep(0.2)
+        s = await q.state()
+        check('a song whose voice is told cannot be done again with the other model while the page is at work on another song: the dialog says which, and a press that reached the button all the same starts nothing',
+              [await q.js("document.getElementById('ka-singer-again').disabled"), await q.text('#ka-singer-again'), await q.text('#ka-singernote'), await q.shown('#ka-singer-done'), await q.js("__split.calls") - n, s['split']['on'], s['split']['mine']],
+              [True, 'Do it again with Demucs', f'The page is at work on “{wname}”. One song at a time.', True, 0, True, False])
+        await close_dialog(q, '#ka-singerdlg')
         await q.click_on('#ka-songsbtn')
         await q.click_on(f'#ka-minelist .ka-song-rm[data-rm="{wid}"]')
         await q.until("document.getElementById('ka-ask').open", 2)
@@ -2573,6 +2896,11 @@ async def singer():
             notes.append([await q.text('#ka-singernote'), (await q.state())['voice'], (await q.state())['tracks']])
         check('a second file that is another recording, the same file, or no music is not taken, and the page says why', notes,
               [['That file is 0:03 shorter than the song, so it is another recording. Open it as a song of its own.', '', 1], ['That is the same file.', '', 1], ['That file is no music that this browser can play.', '', 1]])
+        await q.js("(__split.fail = 'memory', 1)")
+        await q.click_on('#ka-singer-go')
+        await q.until("!KA.inspect().split.on && KA.inspect().split.error", 3)
+        await q.js("(__split.fail = '', 1)")
+        check('(work that failed first, and said so)', await q.text('#ka-singernote'), 'This device had not the memory for it.')
         a = await q.js("[KA.inspect().time, performance.now()]")
         await q.file('#ka-singer-pair', S['night_pair'], '#ka-pairfile')
         await q.until("KA.inspect().hasVoice", 5)
@@ -2580,11 +2908,12 @@ async def singer():
         await asyncio.sleep(0.3)
         s = await q.state()
         heard = await q.js(HEARD)
-        check('the same recording without its singer is taken: the slider moves between the two files, and starts at the one without',
+        check('the same recording without its singer is taken, with nothing said any more of the work that failed before: the slider moves between the two files, and starts at the one without',
               [s['voice'], await q.js("KA.song().pair"), s['singer'], s['tracks'], s['gains'], s['play'], heard[1] < -45, abs(heard[3] - whole[3]) < 1, await q.text('#ka-singernote'), await q.text('#ka-singer-donetext'),
                [[k['file'] > 0, k['voice'], k['pair'] > 0] for k in s['kept']], await q.js("__split.calls")],
               ['file', {'name': 'Night Noise (instrumental).wav', 'lag': PAIR_LAG}, 0, 2, [0, 1], 'playing', True, True, '',
-               'The slider beside the volume moves between this file and “Night Noise (instrumental).wav”, the version without the singer.', [[True, 0, True]], 0])
+               'The slider beside the volume moves between this file and “Night Noise (instrumental).wav”, the version without the singer.', [[True, 0, True]], 1])
+        check('no model told this song’s voice, and there is none to do it again with', [s['model'], await q.js("KA.song().model"), await q.shown('#ka-singer-again'), await q.shown('#ka-singer-remove')], ['', '', False, True])
         check('the song did not lose its place', abs((b[0] - a[0]) - (b[1] - a[1]) / 1000) < 0.12, True)
         await close_dialog(q, '#ka-singerdlg')
         await q.js(SLIDE + "('ka-singerlevel', 100)")
@@ -2662,10 +2991,24 @@ async def deck():
             await p.until("document.getElementById('ka-singerdlg').open", 2)
             check(f'{what}: the singer’s dialog is within the window, its buttons in reach, and none of its texts lies on what follows it', [await p.js("(r => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)(document.getElementById('ka-singerdlg').getBoundingClientRect())"),
                   await p.reachable('#ka-singer-go'), await p.reachable('#ka-singer-pair'), await p.reachable('#ka-singerdlg .ka-dialog-foot [data-close]'),
-                  await p.js("[...document.querySelectorAll('#ka-singerdlg .ka-dialog-body > *, #ka-singer-none > *')].filter(e => e.getClientRects().length && e.scrollHeight > e.clientHeight + 1).map(e => e.id || e.className)")], [True, True, True, True, []])
+                  await p.js("[...document.querySelectorAll('#ka-singerdlg .ka-dialog-body > *, #ka-singer-none > *, #ka-singerdlg .ka-model, #ka-singerdlg .ka-model > *')].filter(e => e.getClientRects().length && e.scrollHeight > e.clientHeight + 1).map(e => e.id || e.className || e.tagName)")], [True, True, True, True, []])
+            check(f'{what}: the two models are each a row of the dialog’s width, one under the other, their buttons in reach, and no text of theirs is cut or wider than its row',
+                  [await p.reachable('#ka-singer-models input[value="spleeter"]'), await p.reachable('#ka-singer-models input[value="demucs"]'),
+                   await p.js("(m => { const b = document.querySelector('#ka-singerdlg .ka-dialog-body').getBoundingClientRect(), r = m.map(e => e.getBoundingClientRect()); "
+                              "return [r.every(x => x.left >= b.left && x.right <= b.right + 0.5 && x.width > 200), r[1].top >= r[0].bottom, m.every(e => [...e.querySelectorAll('span, strong')].every(t => t.scrollWidth <= t.clientWidth + 1 || getComputedStyle(t).display === 'inline'))]; })"
+                              "([...document.querySelectorAll('#ka-singerdlg .ka-model')])"),
+                   await p.js("(i => i.map(e => e.getBoundingClientRect()).every(r => r.width >= 18 && r.height >= 18))([...document.querySelectorAll('#ka-singer-models input')])")],
+                  [True, True, [True, True, True], True])
             await p.shot(f'deck-dialog-{w}x{h}')
+            await p.click_on('#ka-singer-models input[value="demucs"]')
             await p.click_on('#ka-singer-go')
             await p.until("KA.inspect().hasVoice", 3)
+            check(f'{what}: done, the offer to do it again with the other model is within the dialog and in reach, beside or under the way to go without',
+                  [(await p.state())['model'], await p.text('#ka-singer-again'), await p.reachable('#ka-singer-again'), await p.reachable('#ka-singer-remove'),
+                   await p.js("(r => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)(document.getElementById('ka-singerdlg').getBoundingClientRect())"),
+                   await p.js("((a, b) => a.left >= b.right - 0.5 || a.top >= b.bottom - 0.5)(document.getElementById('ka-singer-again').getBoundingClientRect(), document.getElementById('ka-singer-remove').getBoundingClientRect())")],
+                  ['demucs', 'Do it again with Spleeter', True, True, True, True])
+            await p.shot(f'deck-dialog-done-{w}x{h}')
             await close_dialog(p, '#ka-singerdlg')
             ctl = [c for c in ctl if c != '#ka-singerbtn'] + ['#ka-singerlevel', '#ka-singermore']
             check(f'{what}: with the voice told from the music, the slider and the button beside it can be pressed, and all the others still', [x for x in [(c, await p.reachable(c)) for c in ctl] if x[1] is not True], [])
@@ -2717,8 +3060,15 @@ async def deck():
             await p.click_on('#ka-singerbtn')
             await p.until("document.getElementById('ka-singerdlg').open", 2)
             ground = await p.js("getComputedStyle(document.getElementById('ka-singerdlg')).backgroundColor")
-            c = await p.js(CONTRAST + f"('#ka-singerdlg p, #ka-singerdlg h2', {json.dumps(ground)})")
+            c = await p.js(CONTRAST + f"('#ka-singerdlg p, #ka-singerdlg h2, #ka-singerdlg legend, .ka-model:not(:has(input:checked)) strong, .ka-model:not(:has(input:checked)) span span', {json.dumps(ground)})")
             check(f'{theme}: every text of the singer’s dialog reads well', c[0] >= 4.5, True)
+            marked = await p.js("getComputedStyle(document.querySelector('.ka-model:has(input:checked)')).backgroundColor")
+            c = await p.js(CONTRAST + f"('.ka-model:has(input:checked) strong, .ka-model:has(input:checked) span span', {json.dumps(marked)})")
+            await p.click_on('#ka-singer-models input[value="demucs"]')
+            c2 = await p.js(CONTRAST + f"('.ka-model:has(input:checked) strong, .ka-model:has(input:checked) span span', {json.dumps(marked)})")
+            check(f'{theme}: the model chosen is on a ground of its own, and reads well on it, whichever of the two it is',
+                  [marked != ground, c[0] >= 4.5, c2[0] >= 4.5, await p.js("document.querySelector('.ka-model:has(input:checked) strong').textContent")], [True, True, True, 'Demucs'])
+            await p.click_on('#ka-singer-models input[value="spleeter"]')
             await p.js("(__split.fail = 'fetch', 1)")
             await p.click_on('#ka-singer-go')
             await p.until("KA.inspect().split.error", 3)
@@ -2756,9 +3106,10 @@ async def deck():
 
 # ── real: the voice told from the music by the real thing ───────────────────
 # Not among the sections run by default: it asks the network for the trained
-# model and its engine (94 MB, from huggingface.co and cdn.jsdelivr.net), as
-# the page does when somebody asks for the singer to be turned down. Run it
-# by name: python3 karaoke/tests/test-ui.py real
+# models and their engines (Spleeter's 94 MB and Demucs's 203 MB, from
+# huggingface.co and cdn.jsdelivr.net), as the page does when somebody asks
+# for the singer to be turned down. Run it by name:
+# python3 karaoke/tests/test-ui.py real
 async def real():
     br = await Browser().start()
     try:
@@ -2766,6 +3117,9 @@ async def real():
         p = await br.page(name='real')
         pinned = await p.js("Object.values(KA.test.pinned).map(f => [f.sha256.length, f.size, new URL(f.url).hostname])")
         check('the page names four files to fetch, each with the SHA-256 it must have, 94 MB in all', [len(pinned), all(x[0] == 64 for x in pinned), round(sum(x[1] for x in pinned) / 1e6), sorted({x[2] for x in pinned})], [4, True, 94, ['cdn.jsdelivr.net', 'huggingface.co']])
+        pinned = await p.js("Object.values(KA.test.pinnedDemucs).map(f => [f.sha256.length, f.size, new URL(f.url).hostname])")
+        check('and three for Demucs, 203 MB in all', [len(pinned), all(x[0] == 64 for x in pinned), round(sum(x[1] for x in pinned) / 1e6), sorted({x[2] for x in pinned})], [3, True, 203, ['cdn.jsdelivr.net', 'huggingface.co']])
+        check('none of Demucs’s files is one of Spleeter’s: choosing the one fetches nothing of the other', await p.js("Object.values(KA.test.pinnedDemucs).filter(f => Object.values(KA.test.pinned).some(g => g.url === f.url || g.sha256 === f.sha256)).length"), 0)
         await music(p, S['night'])
         await p.click_on('#ka-singerbtn')
         await p.click_on('#ka-singer-go')
@@ -2793,15 +3147,154 @@ async def real():
         took = time.monotonic() - t0
         await p.until("KA.inspect().kept.some(k => k.id === KA.inspect().v && k.voice > 0)", 3)
         s = await p.state()
-        check(f'a second song is done from what is kept ({took:.1f} s)', [ok, s['split']['error'], s['voice'], [k['voice'] for k in s['kept'] if k['id'] == s['v']]], [True, '', 'split', [4 * 6 * 44100]])
+        check(f'a second song is done from what is kept ({took:.1f} s)', [ok, s['split']['error'], s['voice'], s['model'], [k['voice'] for k in s['kept'] if k['id'] == s['v']]], [True, '', 'split', 'spleeter', [4 * 6 * 44100]])
+
+        # a voice among music, known to the sample: is what a model answers with that voice?
+        talk = spoken()
+        frames = 6 * 44100
+        told = loud = None
+        if talk:
+            frames = len(talk[1])
+            ref = array.array('h', talk[1])
+            if sys.byteorder == 'big':
+                ref.byteswap()
+            told = TOLD + '(' + json.dumps(base64.b64encode(ref.tobytes()).decode('ascii')) + ')'
+            loud = LOUD + '(' + json.dumps(base64.b64encode(ref.tobytes()).decode('ascii')) + ')'
+            await close_dialog(p, '#ka-singerdlg')
+            await p.click_on('#ka-songsbtn')
+            await music(p, talk[0])
+            await p.click_on('#ka-singerbtn')
+            await p.click_on('#ka-singer-go')
+            await p.until("KA.inspect().hasVoice || KA.inspect().split.error", 120)
+            got = await p.js(told)
+            print(f'   (Spleeter: the voice told is {got} dB above what is wrong in it, left and right)')
+            check('a voice among music (the Mac’s speech over a band of the test’s making): what Spleeter answers with is that voice, 6 dB or more above what is wrong in it', [(await p.state())['split']['error'], got is not None and min(got) >= 6], ['', True])
+            much = await p.js(loud)
+            print(f'   (and holds {much} of that voice, left and right)')
+            check('and as loud as the voice was: no less than 0.8 of it is in the answer, and no more than 1.1', [much is not None and all(0.8 <= x <= 1.1 for x in much)], [True])
+        else:
+            print('   (no voice to be had here, which takes the say of macOS: whether what a model answers with is the voice is not tried)')
+
+        # Demucs: the same song done again with the other model
+        async def done(page, limit):
+            seen, engines = set(), set()
+            end = time.monotonic() + limit
+            while time.monotonic() < end:
+                s = await page.state()
+                seen.add(s['split']['phase'])
+                engines.add(s['split']['engine'])
+                if (not s['split']['on']) and (s['hasVoice'] or s['split']['error']):
+                    break
+                await asyncio.sleep(0.2)
+            return seen, engines - {''}
+        t0 = time.monotonic()
+        await p.click_on('#ka-singer-again')
+        seen, engines = await done(p, 900)
+        took = time.monotonic() - t0
+        await p.until("KA.inspect().kept.some(k => k.id === KA.inspect().v && k.voice > 0)", 3)
+        s = await p.state()
+        engine = s['split']['engine']
+        print(f'   (Demucs ran on {engine!r}: {took:.1f} s for its fetch and {frames // 44100} s of music)')
+        check('Demucs is fetched from its own hosts, checked, and run, on the graphics processor or in WebAssembly: the voice is the song’s now, told by Demucs, and kept',
+              [s['split']['error'], s['voice'], s['model'], s['hasVoice'], s['tracks'], s['singer'], 'fetch' in seen, engine in ('webgpu', 'wasm'), sorted(engines) == [engine], [k['voice'] for k in s['kept'] if k['id'] == s['v']],
+               await p.text('#ka-singer-donetext')],
+              ['', 'split', 'demucs', True, 2, 0, True, True, True, [4 * frames], 'The singer’s voice has been told from the music by Demucs: the slider beside the volume turns it down, or up.'])
+        pieces = math.ceil(frames / (0.75 * 343980))
+        check(f'the song was done in pieces of 7.8 s, each beginning three quarters of a piece after the one before, so that each shares a quarter with the next: {pieces} of them',
+              [s['split']['done'], s['split']['of']], [pieces, pieces])
+        first = None
+        if told:
+            first = await p.js(told)
+            await p.js("(window.__first = KA.test.told().map((a) => a.slice()), 1)")
+            print(f'   (Demucs on {engine!r}: the voice told is {first} dB above what is wrong in it, left and right)')
+            check('what Demucs answers with is that voice, 9 dB or more above what is wrong in it, and 2 dB or more above Spleeter’s', [first is not None and min(first) >= 9, first is not None and min(a - b for a, b in zip(first, got)) >= 2], [True, True])
+            much = await p.js(loud)
+            print(f'   (and holds {much} of that voice, left and right)')
+            check('and as loud as the voice was: no less than 0.85 of it is in the answer, and no more than 1.1', [much is not None and all(0.85 <= x <= 1.1 for x in much)], [True])
+        # (the song is some seconds long, and may have ended meanwhile, or be about to: it is started over to be listened to)
         await close_dialog(p, '#ka-singerdlg')
+        if (await p.state())['play'] == 'playing':
+            await seek(p, 0)
+        else:
+            await p.click_on('#ka-playbtn')
+        await p.until("KA.inspect().play === 'playing' && KA.inspect().time < 3", 4)
+        await asyncio.sleep(0.3)
+        s = await p.state()
+        heard = await p.js(HEARD)
+        check('what it answered is sound: with the singer off the song plays on two tracks, something of it is heard, and nothing louder than a file can be',
+              [s['play'], s['gains'], max(heard[0], heard[3]) > -90, max(heard) < 0, all(isinstance(x, (int, float)) and x == x for x in heard)], ['playing', [1, 0], True, True, True])
+        await p.click_on('#ka-singermore')
+        await p.until("document.getElementById('ka-singerdlg').open", 2)
+        kept = await p.js("caches.open('karaoke-split-1').then(c => c.keys()).then(k => k.map(r => new URL(r.url).hostname).sort())")
+        check('what was fetched for it is kept by the browser beside Spleeter’s', kept, ['cdn.jsdelivr.net'] * 4 + ['huggingface.co'] * 3)
+        if engine == 'webgpu':
+            # the same in WebAssembly alone, as a browser without a graphics processor for the page has it
+            await p.js("(KA.test.splitEngine = 'wasm', 1)")
+            await p.click_on('#ka-singer-remove')
+            await p.until("!KA.inspect().hasVoice", 2)
+            await p.click_on('#ka-singer-models input[value="demucs"]')
+            t0 = time.monotonic()
+            await p.click_on('#ka-singer-go')
+            await p.until("KA.inspect().split.engine || KA.inspect().split.error", 120)
+            slow = [(await p.state())['split']['engine'], await p.shown('#ka-singer-slow')]
+            seen, engines = await done(p, 900)
+            took = time.monotonic() - t0
+            s = await p.state()
+            check(f'in WebAssembly alone Demucs is done too, from what is kept, and the dialog says meanwhile that it is slow here ({took:.1f} s)',
+                  [slow, s['split']['error'], s['voice'], s['model'], s['hasVoice'], sorted(engines)], [['wasm', True], '', 'split', 'demucs', True, ['wasm']])
+            if told:
+                got = await p.js(told)
+                print(f'   (Demucs in WebAssembly: {got} dB)')
+                check('and answers with the same voice as on the graphics processor, to a quarter of a dB', [got is not None and first is not None and max(abs(a - b) for a, b in zip(got, first)) <= 0.25], [True])
+            await p.js("(KA.test.splitEngine = '', 1)")
+        else:
+            print('   (this Chrome has no graphics processor for the page: Demucs was run in WebAssembly only. Start Chrome without --disable-gpu to run it on the graphics processor too.)')
+        # A graphics processor that is there by name and fails when the model is put on it: the worker is given
+        # one such (a module of the test's, run before the worker's own), and must go on in WebAssembly.
+        fake = ("Object.defineProperty(self.navigator, 'gpu', { configurable: true, value: { requestAdapter: async () => ({ requestDevice: async () => ({ destroy() {} }) }) } });")
+        await p.js("(KA.test.splitWorker = URL.createObjectURL(new Blob([" + json.dumps(f'import "data:text/javascript,{urllib.parse.quote(fake)}";\nimport "{ORIGIN}/karaoke/js/karaoke-split-worker.js";\n') + "], { type: 'text/javascript' })), 1)")
+        await p.click_on('#ka-singer-remove')
+        await p.until("!KA.inspect().hasVoice", 2)
+        await p.click_on('#ka-singer-models input[value="demucs"]')
+        t0 = time.monotonic()
+        await p.click_on('#ka-singer-go')
+        seen, engines = await done(p, 300)
+        took = time.monotonic() - t0
+        s = await p.state()
+        check(f'a graphics processor that fails when the model is put on it is given up: Demucs is done in WebAssembly ({took:.1f} s)',
+              [s['split']['error'], await p.text('#ka-singernote'), s['voice'], s['model'], s['hasVoice'], sorted(engines)], ['', '', 'split', 'demucs', True, ['wasm']])
+        if told and first:
+            got = await p.js(told)
+            check('and answers with the same voice', [got is not None and max(abs(a - b) for a, b in zip(got, first)) <= 0.25], [True])
+        await p.js("(KA.test.splitWorker = '', 1)")
+        await close_dialog(p, '#ka-singerdlg')
+        if told and first:
+            # each of a song's two sides is done as itself: the same song with its sides changed over
+            await p.click_on('#ka-songsbtn')
+            await music(p, talk[2])
+            await p.click_on('#ka-singerbtn')
+            await p.click_on('#ka-singer-models input[value="demucs"]')
+            await p.click_on('#ka-singer-go')
+            seen, engines = await done(p, 900)
+            s = await p.state()
+            alike = await p.js(ALIKE)
+            print(f'   (the same song with its sides changed over, on {sorted(engines)}: the first voice is {alike} dB above what the two differ by)')
+            check('the same song with its two sides changed over gets the same voice from Demucs, its sides changed over: the one voice is 30 dB or more above what the two differ by',
+                  [s['split']['error'], s['model'], s['hasVoice'], sorted(engines) == [engine], alike is not None and min(alike) >= 30], ['', 'demucs', True, True, True])
+            await close_dialog(p, '#ka-singerdlg')
+
         # a file that is not the one the page was written for
-        for what, change, text in [('with other bytes than the page names', "f.ort = Object.assign({}, f.ort, { sha256: '0'.repeat(64) })", 'A file fetched for this was not the one this page was written for, and was not used.'),
-                                   ('that is not there', "f.ort = Object.assign({}, f.ort, { url: f.ort.url.replace('ort.wasm.bundle.min.mjs', 'no-such-file.mjs') })",
-                                    'What the page needs for this could not be fetched. Check the connection, and whether something blocks cdn.jsdelivr.net or huggingface.co.')]:
-            q = await br.page(name=f'real {what}', same_as=p)
-            src = await q.js("(f => { " + change + "; KA.test.splitFiles = f; return Object.keys(f).sort(); })(JSON.parse(JSON.stringify(KA.test.pinned)))")
-            check(f'{what}: the test has the page’s own four files to change one of', src, ['accompaniment', 'ort', 'vocals', 'wasm'])
+        changed = 'A file fetched for this was not the one this page was written for, and was not used.'
+        missing = 'What the page needs for this could not be fetched. Check the connection, and whether something blocks cdn.jsdelivr.net or huggingface.co.'
+        for model, what, change, text in [
+                ('spleeter', 'with other bytes than the page names', "f.ort = Object.assign({}, f.ort, { sha256: '0'.repeat(64) })", changed),
+                ('spleeter', 'that is not there', "f.ort = Object.assign({}, f.ort, { url: f.ort.url.replace('ort.wasm.bundle.min.mjs', 'no-such-file.mjs') })", missing),
+                ('demucs', 'with other bytes than the page names', "f.ort = Object.assign({}, f.ort, { sha256: '0'.repeat(64) })", changed),
+                ('demucs', 'that is not there', "f.ort = Object.assign({}, f.ort, { url: f.ort.url.replace('ort.webgpu.bundle.min.mjs', 'no-such-file.mjs') })", missing)]:
+            q = await br.page(name=f'real {model} {what}', same_as=p)
+            src = await q.js("(f => { " + change + f"; KA.test[{json.dumps('demucsFiles' if model == 'demucs' else 'splitFiles')}] = f; return Object.keys(f).sort(); }})"
+                             f"(JSON.parse(JSON.stringify(KA.test[{json.dumps('pinnedDemucs' if model == 'demucs' else 'pinned')}])))")
+            check(f'{model}, {what}: the test has the page’s own files to change one of', src, ['model', 'ort', 'wasm'] if model == 'demucs' else ['accompaniment', 'ort', 'vocals', 'wasm'])
             await q.click_on('#ka-minelist .ka-song-go')
             await q.until("KA.inspect().play === 'playing'", 8)
             if (await q.state())['hasVoice']:
@@ -2810,11 +3303,13 @@ async def real():
                 await q.until("!KA.inspect().hasVoice", 2)
             else:
                 await q.click_on('#ka-singerbtn')
+            await q.click_on(f'#ka-singer-models input[value="{model}"]')
             await q.click_on('#ka-singer-go')
             await q.until("KA.inspect().split.error", 60)
             s = await q.state()
-            check(f'a file {what} is not used, and the page says so', [await q.text('#ka-singernote'), s['voice'], s['hasVoice']], [text, '', False])
+            check(f'{model}: a file {what} is not used, and the page says so', [await q.text('#ka-singernote'), s['split']['model'], s['voice'], s['model'], s['hasVoice']], [text, model, '', '', False])
             await br.close(q)
+        check('real: no box of the browser’s own was shown, and nothing went wrong in the page', [await p.js("__boxes"), p.errors], [0, []])
     finally:
         await br.end()
 

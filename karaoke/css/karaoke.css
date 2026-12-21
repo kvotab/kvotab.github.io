@@ -995,6 +995,14 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka-pill.is-busy { border-color: var(--accent-line); background: var(--ka-now-bg); font-variant-numeric: tabular-nums; }
 #ka-singerdlg { width: min(540px, calc(100vw - 24px)); }
 #ka-singer-none, #ka-singer-busy, #ka-singer-done { display: grid; gap: 12px; }
+/* The two models to choose between: a row each, the one chosen marked. */
+.ka-models { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ka-models legend { margin-bottom: 8px; padding: 0; font-weight: 600; color: var(--ka-ink-2); }
+.ka-model { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; padding: 10px 12px; border: 1px solid var(--input-border); border-radius: 12px; cursor: pointer; }
+.ka-model:has(input:checked) { border-color: var(--accent-line); background: var(--ka-now-bg); }
+.ka-model input { width: 18px; height: 18px; margin: 3px 0 0; --check-fill: var(--ka-go); }
+.ka-model strong { display: block; font-weight: 600; }
+.ka-model span span { color: var(--text-secondary); font-size: 0.92rem; }
 .ka-foot-start { justify-content: flex-start; }
 .ka-progress {
   -webkit-appearance: none;

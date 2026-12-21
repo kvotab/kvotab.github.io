@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./karaoke/css/karaoke.css?v=20261221c">
+  <link rel="stylesheet" href="./karaoke/css/karaoke.css?v=20261221d">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Karaoke">
@@ -336,7 +336,18 @@
   <div class="ka-dialog-body">
     <div id="ka-singer-none">
       <p data-t="singerLead">The page can tell the singer’s voice from the music in this file, so that you can turn the singer down, or off. It is worked out here, on this device: the song is sent nowhere.</p>
-      <p data-t="singerLead2">The first time, the page fetches what it needs for that, 94 MB, and keeps it in this browser. A song then takes from some ten seconds on a fast computer to a few minutes on a phone, and you can sing meanwhile. What comes of it is good, not perfect: a trace of the voice may stay.</p>
+      <fieldset class="ka-models" id="ka-singer-models">
+        <legend data-t="singerModels">Which model does it</legend>
+        <label class="ka-model">
+          <input type="radio" name="ka-model" value="spleeter" checked>
+          <span><strong>Spleeter</strong> <span data-t="modelSpleeter">Quick and small. 94 MB are fetched the first time; a song then takes from some twenty seconds on a fast computer to a few minutes on a phone.</span></span>
+        </label>
+        <label class="ka-model">
+          <input type="radio" name="ka-model" value="demucs">
+          <span><strong>Demucs</strong> <span data-t="modelDemucs">Cleaner: less of the voice stays in the music. 203 MB are fetched the first time. A song takes about half a minute where the browser lets the page use the graphics processor, and longer than the song itself where it does not. Its makers write that the licence of its trained model is not clear, some of the music it learnt from having been for research only: the page fetches it only if you choose it.</span></span>
+        </label>
+      </fieldset>
+      <p data-t="singerLead2">What a model needs is kept in this browser once it is fetched, and you can sing while it works. What comes of it is good, not perfect: a trace of the voice may stay.</p>
       <div class="ka-dialog-foot ka-foot-start">
         <button type="button" class="ka-btn ka-go" id="ka-singer-go" data-t="singerGo">Take the voice out</button>
       </div>
@@ -349,6 +360,7 @@
       <p id="ka-singer-busytext" role="status"></p>
       <progress class="ka-progress" id="ka-singer-progress" max="1" value="0"></progress>
       <p class="ka-note" id="ka-singer-left"></p>
+      <p class="ka-note" id="ka-singer-slow" data-t="singerSlow" hidden>This browser gives the page no graphics processor to work with, so Demucs is slow here. Stop, and Spleeter does it in a fraction of the time.</p>
       <div class="ka-dialog-foot ka-foot-start">
         <button type="button" class="ka-btn" id="ka-singer-stop" data-t="singerStop">Stop</button>
       </div>
@@ -357,10 +369,11 @@
       <p id="ka-singer-donetext"></p>
       <div class="ka-dialog-foot ka-foot-start">
         <button type="button" class="ka-btn" id="ka-singer-remove" data-t="altRemove">Go without it</button>
+        <button type="button" class="ka-btn" id="ka-singer-again" hidden></button>
       </div>
     </div>
     <p class="ka-note" id="ka-singernote" role="status"></p>
-    <p class="ka-note ka-credit" data-t="singerCredit">The voice is told from the music by Spleeter, a model from Deezer Research, run here by ONNX Runtime. Both are fetched from huggingface.co and cdn.jsdelivr.net when you ask for it.</p>
+    <p class="ka-note ka-credit" data-t="singerCredit">The voice is told from the music by Spleeter, a model from Deezer Research, or by Demucs, a model from Meta, run here by ONNX Runtime. The one you choose is fetched from huggingface.co and cdn.jsdelivr.net when you ask for it.</p>
     <div class="ka-dialog-foot">
       <button type="button" class="ka-btn" data-close data-t="close">Close</button>
     </div>
@@ -376,8 +389,8 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261221b"></script>
-<script src="./karaoke/js/karaoke-model.js?v=20261221c"></script>
-<script src="./karaoke/js/karaoke.js?v=20261221c"></script>
+<script src="./karaoke/js/karaoke-model.js?v=20261221d"></script>
+<script src="./karaoke/js/karaoke.js?v=20261221d"></script>
 <script>
   KVOT.renderHeader('Karaoke');
   KVOT.renderNav('karaoke.html');
