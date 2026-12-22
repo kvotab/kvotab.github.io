@@ -620,6 +620,7 @@ async def main():
       const dl = [...document.querySelectorAll('.sm-dialog')].pop();
       const yes = dl && [...dl.querySelectorAll('.sm-dialog-foot .sm-btn')].find(b => b.textContent === 'Close');
       if (yes) yes.click();
+      SM.app.showTable(t.id);   // (the opened project was in front; closed, the tab beside it is, the simulated table)
       return out;
     })()''' % (X, X), timeout=900)
     check('an opened project has its own table', r['newTable'], True)

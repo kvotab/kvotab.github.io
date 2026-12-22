@@ -10,8 +10,10 @@
    toggle), a header selects its column, a cell takes the cursor; double
    click or typing edits. Keys: arrows, Enter, Tab, Delete, ctrl/⌘+C copies
    the selected rows (or the cell) as tab-separated text, ctrl/⌘+V pastes
-   at the cursor. Right click a header or a row number for their menus, a
+   at the cursor (rows and columns are added where the cells reach past
+   the table's). Right click a header or a row number for their menus, a
    cell for Fill (to a row, to the end, a sequence repeated or continued).
+   ctrl/⌘+F opens Find (smui-find.js), a line under the bar.
 
    Header Graphs (the button in the bar, off at the start, as JMP's): a small
    histogram of each continuous column and a bar chart of each nominal or
@@ -234,6 +236,9 @@
       const cols = t.columns;
       const widths = cols.map((c) => this.width(c));
       const label = t.labelColumn();
+      // Find (smui-find.js), while its line is open: the cells with the text are marked
+      const found = this.finder && this.finder.active ? this.finder : null;
+      if (found) found._say();      // (which of the matches the cursor is on, as it moves)
       for (let i = first; i < last; i++) {
         const st = t.state[i];
         const row = el('div', { class: 'sm-grow', style: { top: `${i * ROW_H}px` }, dataset: { row: String(i) }, role: 'row' });
@@ -253,7 +258,7 @@
           // a missing value code shows as it is stored, drawn as missing
           const code = c.coded && c.coded[i] !== undefined ? c.coded[i] : undefined;
           const miss = code === undefined && isMissing(v);
-          const cell = el('div', { class: `sm-cell${c.isNumeric ? ' num' : ''}${miss ? ' miss' : ''}${code !== undefined ? ' miss coded' : ''}${this.colSel.has(c.id) ? ' is-colsel' : ''}${this.cursor.row === i && this.cursor.col === j ? ' is-cursor' : ''}`, style: { width: `${widths[j]}px` }, dataset: { c: String(j) }, role: 'gridcell' });
+          const cell = el('div', { class: `sm-cell${c.isNumeric ? ' num' : ''}${miss ? ' miss' : ''}${code !== undefined ? ' miss coded' : ''}${this.colSel.has(c.id) ? ' is-colsel' : ''}${this.cursor.row === i && this.cursor.col === j ? ' is-cursor' : ''}${found && found.hit(i, c) ? ' is-found' : ''}`, style: { width: `${widths[j]}px` }, dataset: { c: String(j) }, role: 'gridcell' });
           if (code !== undefined) { cell.textContent = cellText(c, code); cell.title = `${valueText(c, code)}: a missing value code of ${c.name}`; }
           else if (miss) cell.textContent = c.isNumeric ? '•' : '';
           else {
@@ -606,14 +611,27 @@
       ev.preventDefault();
       const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map((l) => l.split('\t'));
       const r0 = this.cursor.row, c0 = this.cursor.col;
+      let wide = 0;
+      for (const l of lines) if (l.length > wide) wide = l.length;
       const need = r0 + lines.length - t.nrows;
-      if (need > 0) this.app.record(t, 'Paste');
+      // cells that reach past the last column make columns of their own
+      const extra = Math.max(0, c0 + wide - t.columns.length);
+      if (need > 0 || extra > 0) this.app.record(t, 'Paste');
       else {
         const cells = [];
         for (let i = 0; i < lines.length; i++) for (let j = 0; j < lines[i].length; j++) { const c = t.columns[c0 + j]; if (c && !c.formula) cells.push([r0 + i, c.id]); }
         this.recordEdit(t, 'Paste', cells);
       }
       if (need > 0) t.addRows(need);
+      // a new column is numeric where every cell pasted into it is a number
+      // (or empty, or a word for missing), and text otherwise
+      const none = (v) => v === '' || v === '.' || /^(na|nan|null|missing)$/i.test(v);
+      for (let k = 0; k < extra; k++) {
+        const j = t.columns.length - c0;
+        const cells = lines.map((l) => (l[j] == null ? '' : String(l[j]).trim()));
+        const numeric = cells.some((v) => !none(v)) && cells.every((v) => none(v) || !Number.isNaN(SM.table.toNumber(v.replace(',', '.'))));
+        t.addColumn({ name: `Column ${t.columns.length + 1}`, dataType: numeric ? 'numeric' : 'character', values: [] });
+      }
       for (let i = 0; i < lines.length; i++) for (let j = 0; j < lines[i].length; j++) {
         const c = t.columns[c0 + j];
         if (!c || c.formula) continue;
@@ -623,9 +641,7 @@
         t.setCell(r0 + i, c.id, v, { silent: true });
       }
       t._changed('data', { pasted: true });      // (the data version too: results computed before are stale)
-      let wide = 0;
-      for (const l of lines) if (l.length > wide) wide = l.length;
-      SM.ui.toast(`Pasted ${lines.length} × ${wide} cells at row ${r0 + 1}`);
+      SM.ui.toast(`Pasted ${lines.length} × ${wide} cells at row ${r0 + 1}${extra ? ` (${extra} column${extra === 1 ? '' : 's'} added)` : ''}`);
     }
   }
 

@@ -19,6 +19,7 @@
      SM.commands.register({
        menu: 'Tables', label: 'Sort…', order: 30,
        action(app, column) { ... }, enabled(app) -> bool, context: 'column',
+       checked(app) -> bool                 (a ticked item)
        submenu(app, column) -> items   (instead of action, for a submenu)
      });
 
@@ -591,7 +592,10 @@
       SM.util.download('smui-project.json', JSON.stringify(j), 'application/json');
     }
 
-    loadProject(j) {
+    /* A project file's tables, reports, notebooks and tab groups, beside
+       whatever is open; `what` names it in the note (a kept visit's work,
+       smui-session.js). */
+    loadProject(j, { what = 'the project' } = {}) {
       const ids = new Map();
       const made = { table: [], report: [], notebook: [] };      // by their place in the file
       for (const tj of j.tables || []) { const t = SM.Table.fromJSON(tj); ids.set(tj.id, t); this.addTable(t, { show: false }); made.table.push(t); }
@@ -615,10 +619,11 @@
         return m[1] === 'notebook' ? this.tabs.find((x) => x.notebook === obj) || null : this.tabOf(obj);
       };
       const front = j.layout ? this.dock.arrange(j.layout, find) : null;
-      const first = front || this.tabs.find((x) => x.kind === 'table');
+      // (with no groups saved: the first table of the file, in front of whatever was open)
+      const first = front || (made.table[0] ? this.tabOf(made.table[0]) : null) || this.tabs.find((x) => x.kind === 'table');
       if (first) this.showTab(first);
       const nbs = (j.notebooks || []).length;
-      SM.ui.toast(`Opened the project: ${(j.tables || []).length} tables, ${(j.reports || []).length} reports${nbs ? `, ${nbs} notebook${nbs > 1 ? 's' : ''}` : ''}`);
+      SM.ui.toast(`Opened ${what}: ${(j.tables || []).length} tables, ${(j.reports || []).length} reports${nbs ? `, ${nbs} notebook${nbs > 1 ? 's' : ''}` : ''}`);
     }
 
     /* ---- reports ------------------------------------------------------------ */
@@ -673,6 +678,7 @@
       }
       for (const c of commands) {
         const item = { label: c.label, disabled: c.enabled ? !c.enabled(this) : false, key: c.key || null, title: c.about || null };
+        if (c.checked) item.checked = !!c.checked(this);
         if (c.submenu) item.submenu = () => c.submenu(this, null); else item.action = () => c.action(this);
         reg.push({ path: c.menu, order: c.order ?? 500, item });
       }
@@ -751,6 +757,7 @@
           { label: 'Invert Row Selection', action: () => t.toggleState(all, 'selected') },
           { label: 'Select Where…', action: () => this.selectWhere() },
           { label: 'Select Randomly…', action: () => this.selectRandomly() },
+          { label: 'Select Duplicate Rows', title: 'The rows that repeat an earlier row, in the selected columns or, with none selected, in every column', action: () => this.selectDuplicates() },
           { separator: true },
           { label: 'Select Excluded', action: () => t.select(t.rowsWith('excluded')) },
           { label: 'Select Hidden', action: () => t.select(t.rowsWith('hidden')) },
@@ -1045,6 +1052,26 @@
     }
 
     /* A column that marks the selected rows, as JMP's Name Selection in Column. */
+    /* The rows that repeat an earlier one: alike in the selected columns,
+       or in every column when none is selected. The first of each stays
+       unselected, so that deleting the selection leaves one of each. A
+       missing value is like another missing value. */
+    selectDuplicates() {
+      const t = this.current;
+      if (!t) return;
+      const sel = this.selectedColumns();
+      const cols = sel.length ? sel : t.columns;
+      const seen = new Set(), dup = [];
+      for (let i = 0; i < t.nrows; i++) {
+        // (JSON has no infinity: written as it is, it would be like a missing value)
+        const key = JSON.stringify(cols.map((c) => { const v = SM.table.storedOf(c, i); return SM.table.isMissing(v) ? null : typeof v === 'number' && !Number.isFinite(v) ? { n: String(v) } : v; }));
+        if (seen.has(key)) dup.push(i); else seen.add(key);
+      }
+      t.select(dup);
+      const where = sel.length ? ` in ${sel.map((c) => c.name).join(', ')}` : '';
+      SM.ui.toast(dup.length ? `${dup.length} row${dup.length === 1 ? ' repeats' : 's repeat'} an earlier row${where}: selected` : `No row repeats an earlier one${where}`);
+    }
+
     async nameSelection() {
       const t = this.requireTable();
       if (!t) return;
@@ -1176,6 +1203,8 @@
       dsBtn.addEventListener('click', () => this.datasetsDialog());
       const newBtn = el('button', { type: 'button', class: 'sm-btn', text: 'New empty table' });
       newBtn.addEventListener('click', () => this.newTable());
+      const clipBtn = SM.paste ? el('button', { type: 'button', class: 'sm-btn', text: 'Table from clipboard…' }) : null;
+      if (clipBtn) clipBtn.addEventListener('click', () => SM.paste.open(this));
       const nbBtn = SM.notebook ? el('button', { type: 'button', class: 'sm-btn', text: 'New notebook' }) : null;
       if (nbBtn) nbBtn.addEventListener('click', () => SM.notebook.open(this));
       const jslBtn = SM.jsl ? el('button', { type: 'button', class: 'sm-btn', text: 'JSL to Python…' }) : null;
@@ -1183,8 +1212,10 @@
       h.append(
         el('h2', { text: 'Statistics in the browser, with statsmodels' }),
         el('p', { text: 'Open a table, choose an analysis from the Analyze or Graph menu, cast columns into roles, and read the report. Each report is live: select points and the rows light up everywhere; exclude rows and redo; open the red triangles for more. Under every result is the Python that computes it: edit it and run it where it is, or take it to a notebook (Python > New Notebook), where the open tables are at hand. Python > JSL to Python turns a JMP script into Python.' }),
-        el('div', { class: 'sm-homebtns' }, openBtn, dsBtn, newBtn, nbBtn, jslBtn),
-        el('p', { class: 'sm-ob-note', text: 'CSV, tab-separated text, Excel (.xlsx), Stata (.dta), SAS (.sas7bdat, .xpt), JMP (.jmp), HDF5 (.h5, .hdf5; netCDF-4 .nc too), MATLAB (.mat) and this page\'s JSON tables open by drop or by File > Open, and so do notebooks (.ipynb, .py) and JSL scripts (.jsl). Nothing is uploaded: the data stay in this browser.' }),
+        el('div', { class: 'sm-homebtns' }, openBtn, dsBtn, newBtn, clipBtn, nbBtn, jslBtn),
+        el('p', { class: 'sm-ob-note', text: 'CSV, tab-separated text, Excel (.xlsx), Stata (.dta), SAS (.sas7bdat, .xpt), JMP (.jmp), HDF5 (.h5, .hdf5; netCDF-4 .nc too), MATLAB (.mat) and this page\'s JSON tables open by drop or by File > Open, and so do notebooks (.ipynb, .py) and JSL scripts (.jsl). Cells copied in a spreadsheet become a table by a paste on this page (ctrl/⌘+V). Nothing is uploaded: the data stay in this browser.' }),
+        // the work of earlier visits, kept in this browser (smui-session.js)
+        ...(SM.session ? [SM.session.homeBox(this)] : []),
         el('h3', { text: 'Examples (simulated for this page)' }));
       const exBox = el('div', { class: 'sm-examples' });
       for (const [k, v] of Object.entries(SM.io.EXAMPLES)) {

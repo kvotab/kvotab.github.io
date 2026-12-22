@@ -22,6 +22,7 @@ with the page's own formula engine need `node` (skipped without it):
 
     python3 smui/tests/test_distribution.py   # and test_<module>.py for each module
     node smui/tests/test-formula.js           # the formula language, no browser
+    node smui/tests/test-copied.js            # copied cells read as a table, no browser
 
 | Suite | Checks | Against |
 |---|---|---|
@@ -72,6 +73,7 @@ with the page's own formula engine need `node` (skipped without it):
 | `test_notebook.py` | 41 | the notebook's Python: outputs in the order made (streams joined, the last value, a trailing `;`), rich displays (pandas HTML, a statsmodels summary, Plotly dicts, `display()`), figures at `plt.show()` and at the end (SVG; PNG at twice the size for many points), tracebacks from the cell, namespaces, `reset()`, top-level await, `table()`, `table_names()` and `new_table()` |
 | `test_jsl.py` | 439 | JSL to Python: the JSL Syntax Reference's rules (precedence, names, escapes, dates, matrices, scopes, error recovery); every translation compiled, read as Python 3.10, and run on a CSV of a small table of our own against numpy and plain Python; the page's platform specs; 400 damaged scripts; a hostile script (a carriage return in a comment, line breaks in a table's name) whose text stays comments |
 | `test-formula.js` | 390 | the parser, missing values, every function, no escape to JS |
+| `test-copied.js` | 73 | cells copied elsewhere read as a table (`SM.io.copiedRows`, `headerLikely`, `tableFromCopied`, smui-io.js): the separator found (tabs first, then a file's delimiter, then blanks where every row has as many cells, one number a line as one column), quoted cells, whether the first row is the names (not where a cell of it is a number or a date), numbers with a decimal comma and with blanks between the thousands, dates, missing words, each choice of the dialog made by hand, a byte order mark and NULs, ragged rows, and text that makes no table |
 
 Every suite that shows Python code also runs that code on a CSV export of
 its table and checks that it gives the report's numbers. The export is the
@@ -85,8 +87,8 @@ since 1970) and text in the CSV: code that uses one gets, after its
 code, and `SM.report.datedCode` for code the page writes); code that parses
 the column itself (`pd.to_datetime(df[...])`, a Time ID) is left to it.
 
-Browser suites, and their checks on 2026-09-30 (core, distribution, search, tables and text on 2026-10-02; hdf5 and sensitivity on 2026-10-31): association 56, bootstrap 58, calculators 58, circular 276, compare 194, copula 249, core 252, counts 304, distribution 192, dnd 123, dock 75, doe 298, embedding 124, ensemble 407, fitmodel 846, bivariate 655, gam 387, gaussproc 217, graph 1186, hdf5 70, hostile 16, jsl 24, learners 598, mediation 397, meta 431, mixed 196, mixtures 297, multits 464, multivariate 1526, neural 346, notebook 49, partition 695, pls 684, profiler 32, quality 539, manymodels 297, scripts 59, search 104, sensitivity 84, survival 414, tables 252, text 390, timeseries 1639, treatment 346, uplift 232
-(16,037 in 44 suites in all).
+Browser suites, and their checks on 2026-12-21: association 56, bivariate 655, bootstrap 58, calculators 58, circular 276, compare 194, copula 249, core 259, counts 304, distribution 192, dnd 123, dock 75, doe 298, embedding 124, ensemble 407, find 52, fitmodel 846, gam 387, gaussproc 217, graph 1186, hdf5 70, hostile 16, io 11, jsl 24, large 14, learners 598, manymodels 297, mediation 397, meta 431, mixed 196, mixtures 297, multits 464, multivariate 1526, neural 346, notebook 49, partition 695, paste 35, pls 684, profiler 32, quality 539, scripts 59, search 104, sensitivity 84, session 71, survival 414, tables 252, text 390, timeseries 1639, treatment 346, uplift 232
+(16,328 in 50 suites in all).
 
 Browser tests drive headless Chrome over the DevTools protocol (`cdp.py`,
 needs the `websockets` package). Start a server on the repository root and
@@ -133,6 +135,9 @@ every run fetches the page's own files fresh.
 | `smui/js/smui-engine.js`, `smui-worker.mjs` | the Pyodide worker and `SM.engine.call()` |
 | `smui/js/smui-ui.js` | menus, dialogs, `SM.ui.form()`, toasts |
 | `smui/js/smui-grid.js` | the data grid |
+| `smui/js/smui-find.js` | `SM.find`: Find in a data table (Edit > Find…, ctrl/⌘+F): a line under the grid's bar, every cell looked through in slices as the grid shows it, the matches counted, marked and stepped through, Select Rows |
+| `smui/js/smui-paste.js` | `SM.paste`: File > New Table from Clipboard… (the box to paste into, the table as it is read shown under it), and a paste on the page itself, which opens it; the page reads no clipboard |
+| `smui/js/smui-session.js` | `SM.session`: the visit's tables, reports, notebooks and tab groups written to IndexedDB (`smui-work`: a record a visit, the tables and their row states as parts of their own, only what changed), Home's Continue where you left off, File > Reopen Earlier Work and Keep Work in This Browser |
 | `smui/js/smui-report.js` | reports: outline boxes, report tables, linked Plotly graphs, the `ctx` a platform gets |
 | `smui/js/smui-launch.js` | launch dialogs; `SM.launch.place()` and `dropArea()`: columns dragged out of the places they were dropped on |
 | `smui/js/smui-panels.js` | the Table, Columns and Rows panels |
@@ -582,6 +587,12 @@ JSL to Python: `jsl.convert` returns the script with a marker line where each an
 
 `test-ui-large.py` (14): the platforms on tables of 300,000 rows. An array spread into one call (`Math.min(...values)`, `rows.push(...more)`) runs past the stack at some 125,000 values, and each check failed so once: Distribution's Normal Quantile Plot, the Control Chart of individuals, Life Distribution's probability plot and CDFs, Process Capability's box plots, Fit Model's Influence Plot, Discriminant's scores, the Variability Chart's S control limits over 150,000 parts, a click on a Partition or an Uplift tree's root (the rows of its leaves), a selection of the Bubble Plot's bubbles, Sentiment Analysis with an ID (a document of 130,000 rows; vaderSentiment from PyPI), and a paste of 130,000 lines into a table of three rows (the rows added, smui-table.js). The tables are made in the page; the run takes a few minutes.
 
+`test-ui-session.py` (71): the work of a visit kept in the browser (smui-session.js). Kept in a browser in which nothing has been chosen. What is written when, counted by the puts and deletes the database gets: nothing with nothing open, everything at the first look, a table's row states alone for a selection, one table's values for a cell or its notes, the record alone for a report, the notebooks for a notebook's text; by itself every few seconds while the page is seen, at once as it goes out of sight or is left, and not while it is hidden. The record and its parts (numbers as typed arrays, infinities kept). The next visit's Home: the visit by when and what, a table's name as text, the buttons' names, the (i); Open brings back every kind of value, value labels, missing value codes, a formula, a date format, notes, row states, colours and markers, the reports run again, the notebook with its output and the tab groups, and takes the visit over; Forget; three visits and thirty days, by records the test writes; a visit that lacks a table; a visit opened beside what is open; a closed table and a closed notebook taken out; the record taken away by another tab; a table of more than five million cells, and a report of it, not kept; a full disk said once; a value that cannot be copied; the tick box and File > Keep Work in This Browser, off in the next visit too; a phone in the dark theme; a browser without a database, and one that refuses it. It empties the database of kept work at its start and at its end, and wants no other tab of the page open in the same browser (each writes its own visit).
+
+`test-ui-paste.py` (35): tables from copied cells (smui-paste.js), with pastes the test makes itself (no clipboard is read or written). Home's button and File > New Table from Clipboard…; the dialog's fields and (i); what the table will be as the text and each choice change (rows, columns, the separator, the names, each column's kind, five rows and eight columns shown, what is pasted shown as text); Make Table (nothing of nothing; the columns as shown; a name no open table has); a paste on the page (the dialog with it, Enter making the table; blanks left alone; a text field's, the grid's and an open dialog's pastes left to them; on a report's tab too); pasted files; in the grid, cells past the last column making columns, numbers numeric and anything else text, with rows added too, each one step of Undo; a phone in the dark theme (the whole screen, a 16 px box, the wide table scrolling in itself).
+
+`test-ui-find.py` (52): Find in a data table (smui-find.js) and Rows > Row Selection > Select Duplicate Rows. Edit > Find… and ctrl/⌘+F (left to the browser on Home, in the line itself, in a text field, with a dialog open); the line between the grid's bar and the grid, the grid ending where it did; typing with real keys, the count, the marks, Enter and shift+Enter around the ends, the two buttons; Match case and Whole cell; a rounded number, a date and a value label as shown, a labelled value by its stored value, missing cells never; from where the cursor stands; Select Rows; only the selected columns; a changed cell searched again with the cursor kept; a click on another cell (the line then says how many cells, not which), a change made there (the cursor stays, nothing scrolls), Next and Previous from a cell that is no match; deleted rows searched before a step or Select Rows; a missing value code found as the grid shows it; Escape, ×, ⌘+F again; the found cell's colours in both themes; 300,000 rows searched in slices with the buttons off, 599,700 matches kept to 200,000 while every row is counted, a far match brought into view; duplicates in every column and in the selected ones, an infinite number like itself only (not like a missing value); a phone.
+
 `test-ui-core.py`: the frame loads without errors, the engine starts, every
 (i) has a topic and every Help link a target, the examples, the launch
 dialog, the Distribution report against numbers computed in the page,
@@ -609,7 +620,12 @@ the (i) panel as the whole screen, a swipe that scrolls and a touch drag
 onto a role, the model effects, the formula and a Graph Maker zone;
 the dark theme and phone width; a graph's size (its corner grip dragged
 with the mouse, and its code's figsize in proportion; the grip's arrow
-keys; Redo; Size… and Default Size from a real right-click; a narrower
+keys; Redo; Size… and Default Size from a real right-click; Copy Graph
+and Save Graph As from the same menu, with a clipboard and a saving of the
+test's own (a PNG at twice the size on white paper, the same picture as a
+file and in the dark theme, the SVG with its paper see-through, the file's
+name, a browser that refuses or has no clipboard for pictures, a graph that
+cannot be drawn); a narrower
 window and back; a project; a double-click; Graph Maker's own Graph
 Size, an outline following the drag; the dark theme); the full window (no site header, menu or
 footer; the kvot mark to the home page and the theme switch in the menu

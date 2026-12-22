@@ -16,8 +16,9 @@
   --sm-sel-bg: color-mix(in oklab, var(--color-kvot-bright) 34%, var(--bg-primary));
   --sm-sel-strong: color-mix(in oklab, var(--color-kvot-accent) 30%, var(--bg-primary));
   --sm-head-bg: var(--bg-secondary);
+  --sm-found: #fbe59a;        /* a cell that Find has found */
 }
-:root[data-theme="dark"] { --sm-cont: #6aa7ff; --sm-ord: #6cc27a; --sm-nom: #ff7a6b; }
+:root[data-theme="dark"] { --sm-cont: #6aa7ff; --sm-ord: #6cc27a; --sm-nom: #ff7a6b; --sm-found: #6a5413; }
 .sm {
   --sm-side-w: 250px;
   --sm-row-h: 22px;
@@ -257,6 +258,19 @@
 }
 .sm-gridbar .sm-spacer { flex: 1 1 auto; }
 .sm-gridbar .sm-cellref { font-family: var(--font-mono); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Find (smui-find.js): a line under the grid's bar while it is open */
+.sm-gridwrap.has-find { grid-template-rows: auto auto minmax(0, 1fr); }
+.sm-find {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 4px 10px; min-width: 0;
+  border-bottom: 1px solid var(--border-color); background: var(--bg-surface); font-size: 12px; color: var(--text-secondary);
+}
+.sm-find-input { flex: 0 1 220px; min-width: 110px; padding: 3px 6px; border: 1px solid var(--border-color); border-radius: 3px; background: var(--input-bg); color: var(--text-primary); font: inherit; font-size: 12px; }
+.sm-find-count { font-variant-numeric: tabular-nums; }
+.sm-find-count.is-none { color: var(--sm-nom); }
+.sm-find-opt { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; }
+.sm-find-opt input { margin: 0; accent-color: var(--color-kvot-accent); }
+.sm-find .sm-spacer { flex: 1 1 auto; }
+.sm-find .sm-find-x { border-color: transparent; background: none; padding: 0 6px; font-size: 15px; line-height: 1.2; }
 .sm-grid { position: relative; overflow: auto; outline: none; background: var(--bg-primary); }
 .sm-grid-inner { position: relative; }
 .sm-grid-head {
@@ -342,6 +356,7 @@
 .sm-cell.is-cursor { outline: 2px solid var(--color-kvot-accent); outline-offset: -2px; }
 .sm-cell.is-colsel { background: color-mix(in oklab, var(--sm-sel-bg) 55%, transparent); }
 .sm-grow.is-selected .sm-cell, .sm-grow.is-selected .sm-rhead { background: var(--sm-sel-bg); }
+.sm-cell.is-found, .sm-grow.is-selected .sm-cell.is-found { background: var(--sm-found); }
 .sm-grow.is-excluded .sm-cell { color: var(--text-muted); font-style: italic; }
 .sm-grow.is-hidden .sm-rnum { text-decoration: line-through; }
 .sm-cell-edit { position: absolute; z-index: 5; box-sizing: border-box; padding: 0 6px; border: 2px solid var(--color-kvot-accent); background: var(--input-bg); color: var(--text-primary); font: inherit; outline: none; }
@@ -628,6 +643,43 @@
 .sm-linkbtn { border: 0; background: none; padding: 0; font: inherit; color: var(--link-color); cursor: pointer; text-align: left; }
 .sm-linkbtn:hover { text-decoration: underline; }
 .sm-home-inner .sm-home-engine { margin-top: 26px; }
+/* the work of earlier visits, kept in the browser (smui-session.js): a line
+   a visit, when, what, and its two buttons */
+.sm-kept { margin: 18px 0 0; max-width: 760px; }
+.sm-home-inner .sm-kept h3 { margin: 0 0 8px; }
+.sm-keptlist { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--border-color); border-radius: 5px; background: var(--bg-surface); }
+.sm-keptlist li { display: flex; align-items: baseline; gap: 12px; padding: 7px 10px; font-size: 12px; line-height: 1.45; }
+.sm-keptlist li + li { border-top: 1px solid var(--border-color); }
+.sm-kept-when { flex: none; min-width: 104px; font-weight: 600; }
+.sm-kept-what { flex: 1 1 0; min-width: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.sm-kept-btns { flex: none; display: flex; gap: 6px; align-self: center; }
+.sm-home-inner .sm-kept-keep { display: flex; align-items: center; gap: 6px; margin: 0; }
+.sm-kept-keep label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.sm-kept-keep input { margin: 0; accent-color: var(--color-kvot-accent); }
+@media (max-width: 760px) {
+  .sm-keptlist li { flex-wrap: wrap; }
+  .sm-kept-what { flex-basis: 100%; order: 3; }
+  .sm-keptlist li { align-items: center; row-gap: 2px; }
+  .sm-kept-btns { margin-left: auto; }
+  .sm-kept-btns .sm-btn { min-height: 32px; padding: 4px 14px; font-size: 13px; }
+}
+
+/* New Table from Clipboard (smui-paste.js): the box to paste into, the
+   choices, and the table as it is read */
+.sm-paste-dialog { width: min(640px, 100%); }
+.sm-paste-text {
+  display: block; width: 100%; box-sizing: border-box; margin: 0 0 10px; padding: 5px 7px; resize: vertical; min-height: 84px;
+  border: 1px solid var(--border-color); border-radius: 3px; background: var(--input-bg); color: var(--text-primary);
+  font-family: var(--font-mono); font-size: 12px; line-height: 1.45; white-space: pre; tab-size: 12;
+}
+.sm-paste-says { margin: 10px 0 4px; font-size: 12px; color: var(--text-secondary); }
+.sm-paste-says.is-error { color: var(--sm-nom); }
+.sm-paste-preview { max-width: 100%; }      /* (a wide table scrolls in itself, as a report's does) */
+.sm-paste-preview .sm-rt { margin-bottom: 2px; }
+.sm-paste-preview .sm-rt td { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.sm-paste-kind { display: block; font-weight: 400; font-size: 10.5px; color: var(--text-muted); }
+/* (a field under 16 px makes an iPhone zoom the page when it is typed in) */
+@media (max-width: 760px) { .sm-find-input, .sm-paste-text { font-size: 16px; } }
 
 /* ---- dialogs: odds and ends --------------------------------------------------------------- */
 .sm-inline { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }

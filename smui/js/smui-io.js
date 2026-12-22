@@ -99,7 +99,7 @@
       // A decimal comma: numbers like 1,5 and none like 1.5 in the body.
       let comma = 0, point = 0;
       for (const r of body.slice(0, 200)) for (const v of r) {
-        if (/^\s*[-+]?\d+,\d+(e[-+]?\d+)?\s*$/i.test(v)) comma++;
+        if (/^\s*[-+]?\d[\d\s]*,\d+(e[-+]?\d+)?\s*$/i.test(v)) comma++;
         else if (/^\s*[-+]?\d*\.\d+(e[-+]?\d+)?\s*$/i.test(v)) point++;
       }
       decimalComma = comma > 0 && point === 0;
@@ -145,6 +145,62 @@
     const d = detectDelimiter(clean);
     const rows = parseRows(clean, d);
     return new SM.Table({ name, columns: columnsFromRows(rows), source: `${name} (${d === '\t' ? 'tab' : d === ',' ? 'comma' : d}-separated)` });
+  }
+
+  /* ---- copied cells -----------------------------------------------------------
+     What a spreadsheet puts on the clipboard (a tab between cells, a line a
+     row), or rows of delimited text, as a table. `sep` is 'auto', a
+     delimiter, or 'space' (runs of blanks); `header` true, false or 'auto';
+     `decimal` 'auto', 'point' or 'comma'.
+
+     Automatic: text with a tab in it is tab-separated, whatever else it
+     holds. Lines that are each one number are one column (1,5 as a
+     delimited file would be two columns of whole numbers). Otherwise the
+     delimiter is found as a file's is, and where there is none, blanks
+     separate the cells if every row then has as many. The first row holds
+     the names unless one of its cells is a number or a date: names are
+     text. */
+  const NUMBER_TEXT = /^[-+−]?(\d[\d\s]*([.,]\d*)?|[.,]\d+)(e[-+]?\d+)?%?$/i;
+
+  // one number on a line: 12, 1,5, 1 234,5 (digits in threes after a blank)
+  const ONE_NUMBER = /^[-+−]?(\d{1,3}([^\S\t\r\n]\d{3})+|\d+)([.,]\d+)?(e[-+]?\d+)?$/i;
+
+  function copiedRows(text, sep = 'auto') {
+    const clean = String(text == null ? '' : text).replace(/^\ufeff/, '').replace(/\u0000/g, '');
+    const lines = clean.split(/\r\n|\n|\r/).filter((l) => l.trim());
+    let d = sep;
+    if (sep === 'auto') {
+      if (clean.includes('\t')) d = '\t';
+      else if (lines.length && lines.every((l) => ONE_NUMBER.test(l.trim()))) d = '\t';
+      else {
+        d = detectDelimiter(clean);
+        if (lines.length && splitLine(lines[0], d).length < 2) {
+          // no delimiter of a file's: blanks between the cells, where every row has as many, or one column
+          const counts = lines.slice(0, 20).map((l) => l.trim().split(/\s+/).length);
+          d = counts[0] > 1 && counts.every((c) => c === counts[0]) ? 'space' : '\t';
+        }
+      }
+    }
+    const rows = d === 'space' ? lines.map((l) => l.trim().split(/\s+/)) : parseRows(clean, d);
+    return { rows, delimiter: d };
+  }
+
+  function headerLikely(rows) {
+    if (rows.length < 2) return false;
+    const first = rows[0].map((v) => String(v == null ? '' : v).trim());
+    if (!first.some((v) => v !== '')) return false;
+    return !first.some((v) => v !== '' && (NUMBER_TEXT.test(v) || !Number.isNaN(parseDate(v))));
+  }
+
+  function tableFromCopied(text, { name = 'Pasted', sep = 'auto', header = 'auto', decimal = 'auto' } = {}) {
+    const { rows, delimiter } = copiedRows(text, sep);
+    if (!rows.some((row) => row.some((v) => String(v == null ? '' : v).trim() !== ''))) throw new Error('there is nothing to make a table of');
+    const named = header === 'auto' ? headerLikely(rows) : !!header;
+    // without names, a row of empty ones: the columns are Column 1, Column 2, ...
+    const all = named ? rows : [[], ...rows];
+    const columns = columnsFromRows(all, { decimalComma: decimal === 'comma' ? true : decimal === 'point' ? false : null });
+    const table = new SM.Table({ name, columns, source: 'pasted from the clipboard' });
+    return { table, header: named, delimiter };
   }
 
   /* ---- Excel ----------------------------------------------------------------- */
@@ -521,7 +577,7 @@
   }
 
   SM.io = Object.freeze({
-    detectDelimiter, parseRows, columnsFromRows, tableFromText, readXlsx, readFile, textOf, toCsv, toXlsxBlob, formatDate, parseDate,
+    detectDelimiter, parseRows, columnsFromRows, tableFromText, copiedRows, headerLikely, tableFromCopied, readXlsx, readFile, textOf, toCsv, toXlsxBlob, formatDate, parseDate,
     cellText, EXAMPLES, example, addExample, filesTable, globMatcher,
   });
 }(typeof self !== 'undefined' ? self : this));

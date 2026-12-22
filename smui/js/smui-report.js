@@ -644,7 +644,8 @@
     return webgl;
   }
   // A diverging colour scale for values from -1 to 1 (correlations), by theme.
-  const divergingScale = () => (SM.util.themeColors().dark ? [[0, '#5b9cf0'], [0.5, '#3a3431'], [1, '#e8604f']] : [[0, '#2f6ec7'], [0.5, '#f6f3f0'], [1, '#c0392b']]);
+  const DIVERGING = { dark: [[0, '#5b9cf0'], [0.5, '#3a3431'], [1, '#e8604f']], light: [[0, '#2f6ec7'], [0.5, '#f6f3f0'], [1, '#c0392b']] };
+  const divergingScale = () => (SM.util.themeColors().dark ? DIVERGING.dark : DIVERGING.light).map((s) => s.slice());
   // Each row's name in a graph's hover text: its value in the label column
   // (the table's, unless the platform has a Label role), as the table shows
   // it and escaped for Plotly, and its number.
@@ -1687,27 +1688,32 @@
     }
 
     /* A graph as an image for a document: drawn in the light theme (paper is
-       white), at its size on the page. */
-    async plotImage(p, format = 'svg', scale = 1) {
+       white), at its size on the page. `background` paints the paper (a
+       picture for the clipboard or a file of its own, which may land on any
+       colour); without it the paper is see-through, as on the page. */
+    async plotImage(p, format = 'svg', scale = 1, { background = null } = {}) {
       if (!p.drawn) { const closed = p.box.closest('.sm-ob.is-closed'); if (!closed) await p.draw(); }
       if (!p.drawn) return null;
       const gd = p.box;
       let fig = gd;
       if (SM.util.themeColors().dark) {
-        const layout = JSON.parse(JSON.stringify(gd.layout || {}));
+        let layout = JSON.parse(JSON.stringify(gd.layout || {}));
         layout.font = { ...(layout.font || {}), color: PAPER.text };
         for (const k of Object.keys(layout)) if (/^[xy]axis\d*$/.test(k)) Object.assign(layout[k], { gridcolor: PAPER.grid, zerolinecolor: PAPER.grid, linecolor: PAPER.muted, tickcolor: PAPER.muted });
         if (layout.legend) layout.legend = { ...layout.legend, font: { ...(layout.legend.font || {}), color: PAPER.text } };
-        // the points and lines drawn in the dark theme's blue take the light one's
-        const paper = (v) => {
-          if (typeof v === 'string') return v.toLowerCase() === DARK_BASE ? LIGHT_BASE : v;
-          if (Array.isArray(v)) return v.map(paper);
-          if (v && Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, paper(x)]));
-          return v;      // numbers, typed arrays
-        };
-        fig = { data: gd.data.map((t) => { const o = { ...t }; for (const k of ['marker', 'line', 'fillcolor']) if (t[k] != null) o[k] = paper(t[k]); return o; }), layout };
+        // whatever else is drawn in a colour of the dark theme takes the light
+        // theme's: the points' blue, a box plot's lines (the text's colour),
+        // the edges of bars (the ground's), a note's text, a colour map
+        const paper = onPaper();
+        layout = paper(layout);
+        fig = { data: gd.data.map(paper), layout };
         // Axis Settings' reference lines and their labels in the light theme's colours (smui-axis.js)
         if (SM.axis && SM.axis.paperLayout) SM.axis.paperLayout(layout);
+      }
+      if (background) {
+        const layout = fig === gd ? JSON.parse(JSON.stringify(gd.layout || {})) : fig.layout;
+        layout.paper_bgcolor = background;
+        fig = { data: fig.data, layout };
       }
       try {
         const data = await Plotly.toImage(fig, { format, width: p.width, height: p.height, scale });
@@ -2000,6 +2006,49 @@
         SM.axis ? SM.axis.reportItem(this.report) : null,
       ];
     }
+  }
+
+  /* A graph's traces or layout as paper has them (Report.plotImage, in the
+     dark theme): a copy in which every colour that is one of the dark
+     theme's is the light theme's (the style sheets' tokens by
+     lightColors(), the points' blue, the colour map of correlations). Only
+     what is under a name ending in "color" is taken for a colour, so that
+     no text, and none of the data, is read as one; the data's own arrays
+     are not copied. */
+  let paperMap = null;
+  function rgbOf(v) {
+    const s = String(v).trim().toLowerCase();
+    let m = /^#([0-9a-f]{3})$/.exec(s);
+    if (m) return `rgb(${[...m[1]].map((h) => parseInt(h + h, 16)).join(', ')})`;
+    m = /^#([0-9a-f]{6})$/.exec(s);
+    if (m) return `rgb(${[0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)).join(', ')})`;
+    m = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(s);
+    return m ? `rgb(${m[1]}, ${m[2]}, ${m[3]})` : null;
+  }
+  function onPaper() {
+    if (!paperMap) { paperMap = lightColors(); paperMap.set(rgbOf(DARK_BASE), LIGHT_BASE); }
+    const map = paperMap, memo = new Map();
+    const one = (v) => {
+      if (typeof v !== 'string') return v;
+      let r = memo.get(v);
+      if (r === undefined) { const k = rgbOf(v); r = (k && map.get(k)) || v; memo.set(v, r); }
+      return r;
+    };
+    const colour = (v) => (Array.isArray(v) ? v.map(colour) : one(v));
+    const plain = (v) => v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
+    const darkScale = JSON.stringify(DIVERGING.dark);
+    const walk = (o) => {
+      const out = {};
+      for (const [k, v] of Object.entries(o)) {
+        if (/color$/i.test(k)) out[k] = colour(v);
+        else if (k === 'colorscale' && Array.isArray(v) && JSON.stringify(v) === darkScale) out[k] = DIVERGING.light.map((s) => s.slice());
+        else if (plain(v)) out[k] = walk(v);
+        else if (Array.isArray(v) && plain(v[0])) out[k] = v.map((x) => (plain(x) ? walk(x) : x));
+        else out[k] = v;      // numbers, texts, the data
+      }
+      return out;
+    };
+    return walk;
   }
 
   /* An inline SVG (a tree, a network, a word cloud) for a document: a copy

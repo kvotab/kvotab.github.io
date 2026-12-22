@@ -473,10 +473,12 @@
         const inPlot = ev.target && ev.target.closest && ev.target.closest('.draglayer rect.nsewdrag, .geo .bg rect, .geolayer .bg, .nsewdrag');
         const extra = inPlot && p.opts.plotMenu ? (p.opts.plotMenu() || []).filter(Boolean) : [];
         const size = p.opts.resize !== false && p.opts.fit !== false && !p.opts.sizer && typeof p.setSize === 'function' ? sizeItems(p) : [];
-        if (!extra.length && !size.length) return;
+        const image = imageItems(p);
+        const groups = [extra, size, image].filter((g) => g.length);
+        if (!groups.length) return;
         ev.preventDefault();
         ev.stopPropagation();
-        SM.ui.menu([{ head: 'Graph' }, ...extra, ...(extra.length && size.length ? [{ separator: true }] : []), ...size], { x: ev.clientX, y: ev.clientY });
+        SM.ui.menu([{ head: 'Graph' }, ...groups.flatMap((g, i) => (i ? [{ separator: true }, ...g] : g))], { x: ev.clientX, y: ev.clientY });
         return;
       }
       if (I.why && !(p.opts.axes && p.opts.axes.menu)) return;
@@ -486,6 +488,70 @@
       ev.stopPropagation();
       SM.ui.menu(items, { x: ev.clientX, y: ev.clientY });
     }, true);
+  }
+
+  /* ---- a graph as a picture ---------------------------------------------------
+     Copy Graph puts it on the clipboard as a PNG at twice its size on the
+     page, and Save Graph As writes that PNG or an SVG drawing. The report
+     draws it (Report.plotImage): in the light theme whatever the page's,
+     and on white paper, since a picture may be pasted onto any colour (the
+     SVG keeps its see-through paper, as a drawing to work on). */
+  function imageItems(p) {
+    const rep = p.report;
+    if (!rep || typeof rep.plotImage !== 'function') return [];
+    return [
+      { label: 'Copy Graph', title: 'The graph as a picture on the clipboard, to paste into a document, a slide or a message', action: () => copyGraph(p) },
+      { label: 'Save Graph As', submenu: [
+        { label: 'PNG picture (.png)', action: () => saveGraph(p, 'png') },
+        { label: 'SVG drawing (.svg)', action: () => saveGraph(p, 'svg') },
+      ] },
+    ];
+  }
+
+  // a data: address as the file it holds
+  function dataBlob(url) {
+    const i = url.indexOf(',');
+    const head = url.slice(0, i), body = url.slice(i + 1);
+    const type = (/^data:([^;,]+)/.exec(head) || [])[1] || 'application/octet-stream';
+    if (!/;base64/i.test(head)) return new Blob([decodeURIComponent(body)], { type });
+    const bin = atob(body);
+    const u8 = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+    return new Blob([u8], { type });
+  }
+
+  async function graphBlob(p, format) {
+    const img = await p.report.plotImage(p, format, format === 'png' ? 2 : 1, { background: format === 'png' ? '#ffffff' : null });
+    if (!img) throw new Error('the graph could not be drawn');
+    return dataBlob(img.data);
+  }
+
+  async function copyGraph(p) {
+    if (!navigator.clipboard || typeof navigator.clipboard.write !== 'function' || typeof ClipboardItem === 'undefined') {
+      SM.ui.toast('This browser does not let a page copy a picture: Save Graph As writes it to a file.', { error: true });
+      return;
+    }
+    // (the picture as a promise: Safari wants the item made while the click is still being handled.
+    // A browser that refuses the clipboard may never look at it, so its own failure is taken here.)
+    let undrawn = null;
+    const picture = graphBlob(p, 'png');
+    picture.catch((e) => { undrawn = e; });
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': picture })]);
+      SM.ui.toast('Copied the graph as a picture');
+    } catch (e) {
+      const why = undrawn || e;
+      SM.ui.toast(`The graph was not copied: ${why.message || why}`, { error: true });
+    }
+  }
+
+  async function saveGraph(p, format) {
+    try {
+      const blob = await graphBlob(p, format);
+      SM.util.download(`${(p.opts.title || (p.report && p.report.title) || 'graph').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '') || 'graph'}.${format}`, blob);
+    } catch (e) {
+      SM.ui.toast(`The graph was not saved: ${e.message || e}`, { error: true });
+    }
   }
 
   /* ---- a graph's size (smui-report.js keeps it: Plot.setSize, resetSize) ---- */
@@ -709,5 +775,5 @@
     });
   }
 
-  SM.axis = Object.freeze({ layout, wire, amend, settle, open, menuItems, info, axisAt, patch, refShapes, applyAll, clean, keyOf, get, put, pyAxis, codeOf, reportItem, paperLayout, sizeItems, sizeDialog, sizedCode, COLORS, DASHES, colorOf });
+  SM.axis = Object.freeze({ layout, wire, amend, settle, open, menuItems, info, axisAt, patch, refShapes, applyAll, clean, keyOf, get, put, pyAxis, codeOf, reportItem, paperLayout, sizeItems, sizeDialog, sizedCode, imageItems, copyGraph, saveGraph, COLORS, DASHES, colorOf });
 }(typeof self !== 'undefined' ? self : this));

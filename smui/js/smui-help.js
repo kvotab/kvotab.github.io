@@ -218,7 +218,9 @@
       ul([
         'Edit a cell by typing or double clicking; Enter moves down, Tab to the right, Escape cancels. Delete clears the cell.',
         'Click row numbers to select rows (shift for a range, ctrl/⌘ to add); drag down the row numbers to select a block. Click a column heading to select the column.',
-        'ctrl/⌘+C copies the selected rows, or the cell, as tab-separated text; ctrl/⌘+V pastes at the cursor, adding rows as needed.',
+        'ctrl/⌘+C copies the selected rows, or the cell, as tab-separated text; ctrl/⌘+V pastes at the cursor, adding rows as needed, and columns where the cells reach past the last one.',
+        '**File > New Table from Clipboard** makes a table of cells copied in a spreadsheet, a table on a web page or rows of text: paste them in its box, and the table as it is read shows under it. A paste on the page itself (ctrl/⌘+V with no text field or grid in use) opens it with what was pasted.',
+        '**Edit > Find** (ctrl/⌘+F with a table in front) looks through every cell for a text, as the grid shows the cells: it counts the cells that hold it, goes from one to the next, and **Select Rows** selects every row with a match. **Rows > Row Selection > Select Duplicate Rows** selects the rows that repeat an earlier one, in the selected columns or in all of them.',
         'Right click a heading for the column menu (Column Info, modeling type, sort), a row number for the row states.',
         'Right click a cell for **Fill**: to a row, to the end of the table, or the selected rows\' values repeated or continued as a sequence (1, 2 go on 3, 4). **Header Graphs** in the grid\'s bar puts a small histogram or bar chart under each heading.',
         '**Cols > Column Properties** (and Column Info) give a column **Value Labels**, **Missing Value Codes**, a **Profit Matrix** or **Spec Limits**; **Cols > Preselect Role** gives columns the role (Y, X, Weight, Freq) a launch dialog puts them in.',
@@ -261,6 +263,7 @@
         '**Save ▾ > Save Script to Data Table** keeps the report with its table, as a script in the Table panel: a click opens it again with the same columns and options, also after the table was saved and opened again, or in a project.',
         'Graphs: click a point or bar to select its rows (shift adds), drag a rectangle to select several; double click to clear. The toolbar above a graph zooms, pans and saves it as PNG.',
         'Drag the grip in a graph\'s lower right corner to make it larger or smaller (or focus the grip and use the arrow keys), or right-click the graph for **Size…**; a double-click on the grip, or **Default Size**, puts the report\'s size back. The size is kept with the report (Redo, By groups, projects), and the graph\'s Python code draws its figure in the same proportions.',
+        'Right-click a graph for **Copy Graph**, which puts it on the clipboard as a picture to paste into a document, a slide or a message, and **Save Graph As**, which writes it as a PNG picture or an SVG drawing. The picture is twice the graph\'s size on the page, in the light theme\'s colours on white paper, whatever the page\'s theme; the SVG keeps its paper see-through.',
         'Double-click a numeric axis of any graph (its tick labels), or right-click it, for **Axis Settings**: log scale, minimum, maximum, increment, reverse order and reference lines; the red triangle\'s Axis Settings lists the report\'s axes. They are kept with the report (Redo, By groups, projects), and the graph\'s Python code draws them too.',
       ]),
 
@@ -302,14 +305,14 @@
         '**File > Save Project** writes every open table, every report (roles, options, filters) and every notebook into one JSON file; opening it rebuilds the reports and reopens the notebooks, in the groups they were in.',
         'A notebook\'s **Save ▾** writes it as a Jupyter notebook (.ipynb) or a Python script (.py).',
         '**Export** writes CSV, tab-separated text or Excel for other programs; a report\'s **Save ▾** writes its Python script, a standalone HTML copy or a Word document (.docx), or prints it.',
-        'Nothing is kept by the page itself between visits: save a project before closing the tab.',
+        'The page keeps the open tables, reports and notebooks in this browser\'s own storage while you work, so that a reload or a closed tab does not lose them: Home lists the last visits under **Continue where you left off**, each with Open and Forget, and File > Reopen Earlier Work has the same. Three earlier visits are kept, for thirty days; a table of more than five million cells is not. Untick **Keep my work in this browser** on Home (or File > Keep Work in This Browser) and everything kept is forgotten and nothing more is written. A project file is the way to keep work for longer, or to take it to another computer.',
         '**Edit > Undo** (ctrl/⌘+Z, outside a text field) takes back the last change, thirty steps deep: in a table edits, deleted rows and columns, sorting and row states; in a report the options of its red triangles, Remove, Axis Settings, a filter or a relaunch (the report is run again as it was); and Close Report, which opens it again. Its tab comes to the front. **Edit > Redo** (shift+ctrl/⌘+Z, or ctrl/⌘+Y) does it again. In Graph Maker, ctrl/⌘+Z takes back Graph Maker\'s own changes first, as its Undo button does. A graph\'s size and the code shown are not steps.',
       ]),
 
       h('h2', 'Keyboard', 'keyboard'),
       el('table', null, el('tbody', null, ...[
-        ['Grid', 'arrows move; Enter or F2 edits; typing replaces the cell; Tab moves right; Delete clears; ctrl/⌘+C and V copy and paste; ctrl/⌘+Z undo, shift for redo; ctrl/⌘+A selects all rows'],
-        ['Anywhere', 'ctrl/⌘+K opens Search; ctrl/⌘+Z undoes the last change of a table or a report, shift+ctrl/⌘+Z or ctrl/⌘+Y redoes it (in a text field they undo its typing)'],
+        ['Grid', 'arrows move; Enter or F2 edits; typing replaces the cell; Tab moves right; Delete clears; ctrl/⌘+C and V copy and paste; ctrl/⌘+F opens Find (Enter and shift+Enter go to the next and the previous match, Escape closes it); ctrl/⌘+Z undo, shift for redo; ctrl/⌘+A selects all rows'],
+        ['Anywhere', 'ctrl/⌘+K opens Search; ctrl/⌘+V outside a text field and the grid makes a table of the copied cells; ctrl/⌘+Z undoes the last change of a table or a report, shift+ctrl/⌘+Z or ctrl/⌘+Y redoes it (in a text field they undo its typing)'],
         ['Menus', 'arrows move and open submenus; Enter chooses; Escape closes'],
         ['Tabs', 'left and right arrows, Home and End, along a group\'s tabs; ctrl/⌘+shift+left or right moves the tab; on the bar between two groups the arrows move it'],
         ['Dialogs', 'Enter is OK, Escape cancels; in a launch dialog Enter puts the selected columns in the first role that takes them; drag the title bar to move a dialog. A click beside a dialog leaves it open.'],
@@ -326,7 +329,7 @@
 
       h('h2', 'The Python engine', 'engine'),
       p('Pyodide is CPython compiled to WebAssembly. The page starts it in a Web Worker as soon as it loads, with numpy, scipy, pandas, patsy and statsmodels, and this page\'s analysis package (smui/py/smui, plain Python that also runs outside the browser). The first visit downloads about 40 MB from the jsDelivr CDN, which the browser then keeps. Most predictive platforms (Decision Forest, Boosted Tree, Partition\'s CART method, K Nearest Neighbors and the others under Predictive Modeling, Text Analysis) use scikit-learn, which is loaded the first time one of them runs; Partition\'s own decision tree, Uplift and Neural are this page\'s numpy and scipy code, written from JMP\'s documented methods. Fit Many Models\' XGBoost and LightGBM methods load Pyodide\'s xgboost and lightgbm the first time one is ticked, and Text Analysis\'s Sentiment Analysis fetches the vaderSentiment package (MIT) from PyPI the first time it runs: one wheel, checked against the SHA-256 this page pins before it is installed.'),
-      p('A table goes to the engine when an analysis needs it, and again when it has changed. Nothing is sent anywhere else: the files you open, the tables and the reports stay in this browser tab.'),
+      p('A table goes to the engine when an analysis needs it, and again when it has changed. Nothing is sent anywhere else: the files you open, the tables and the reports stay in this browser.'),
       el('div', { class: 'sm-engine-versions' }),
 
       h('h2', 'Differences from JMP', 'differences'),

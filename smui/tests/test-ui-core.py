@@ -1436,6 +1436,71 @@ async def main():
       d.querySelector('.sm-dialog-foot .primary').click(); await new Promise((r) => setTimeout(r, 400)); })()""")
     g4 = await page.ev(G)
     check('Size… sets the width and height typed', (g4['w'], g4['h'], (g4['sizes'] or {}).get(key)), (420, 300, [420, 300]))
+    # the graph as a picture: Copy Graph and Save Graph As. The clipboard and the saving are the test's own:
+    # nothing is written to the computer's clipboard or to its disk.
+    check('... and the menu has Copy Graph and Save Graph As too, after the sizes', [x for x in (items or []) if x in ('Size…', 'Default Size', 'Copy Graph', 'Save Graph As')], ['Size…', 'Default Size', 'Copy Graph', 'Save Graph As'])
+    PICTURE = """(async () => {
+      const rep = SM.app.reports.at(-1), p = rep.plots[0];
+      const copied = [], saved = [];
+      const write = Clipboard.prototype.write, click = HTMLAnchorElement.prototype.click;
+      Clipboard.prototype.write = async function (items) { for (const it of items) copied.push({ types: it.types.slice(), blob: await it.getType(it.types[0]) }); };
+      HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute('download')) { saved.push({ name: this.download, blob: fetch(this.href).then((r) => r.blob()) }); return; }   /* (its address is taken back in a second) */ return click.call(this); };
+      const toast = () => { const t = document.querySelector('.sm-toast'); return t ? [t.textContent, t.classList.contains('error')] : null; };
+      const hash = async (blob) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+      const look = async (blob) => { const bmp = await createImageBitmap(blob); const c = new OffscreenCanvas(bmp.width, bmp.height); const x = c.getContext('2d'); x.drawImage(bmp, 0, 0);
+        const d = x.getImageData(0, 0, bmp.width, bmp.height).data; let ink = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i] < 200 || d[i + 1] < 200 || d[i + 2] < 200) ink++;
+        return { size: [bmp.width, bmp.height], corner: Array.from(d.slice(0, 4)), ink: ink > 20 }; };
+      const menu = async (...path) => { p.box.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: p.box.getBoundingClientRect().left + 80, clientY: p.box.getBoundingClientRect().top + 80 }));
+        for (const label of path) { await new Promise((r) => setTimeout(r, 120)); const m = [...document.querySelectorAll('.sm-menu')].pop(); [...m.querySelectorAll('button')].find((b) => b.querySelector('.sm-label') && b.querySelector('.sm-label').textContent === label).click(); }
+        await new Promise((r) => setTimeout(r, 900)); };
+      const out = { css: [p.width, p.height] };
+      try {
+        await menu('Copy Graph');
+        out.copied = copied.length; out.type = copied[0] && [copied[0].types, copied[0].blob.type]; out.png = copied[0] ? await look(copied[0].blob) : null; out.toast = toast();
+        const light = copied[0] ? await hash(copied[0].blob) : null;
+        await menu('Save Graph As', 'PNG picture (.png)'); await menu('Save Graph As', 'SVG drawing (.svg)');
+        out.saved = saved.map((f) => f.name);
+        const png = saved[0] ? await saved[0].blob : null, svg = saved[1] ? await saved[1].blob : null;
+        out.file = png ? [png.type, (await hash(png)) === light] : null;
+        const text = svg ? await svg.text() : ''; const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+        out.svg = svg ? [svg.type, doc.documentElement.tagName, !doc.querySelector('parsererror'), Number(doc.documentElement.getAttribute('width')), Number(doc.documentElement.getAttribute('height')), /<text/.test(text)] : null;
+        out.through = svg ? /fill-opacity:\\s*0\\s*(;|$)/.test((doc.querySelector('rect') || doc.documentElement).getAttribute('style') || '') : null;
+        // a file's name is the graph's title, with what a file name cannot hold taken out and no line at its ends
+        saved.length = 0; await SM.axis.saveGraph({ report: { plotImage: async () => ({ data: 'data:image/png;base64,AAAA' }) }, opts: { title: ' weight (kg) by height (cm) ' } }, 'png'); out.named = saved[0] && saved[0].name;
+        // the picture is the light theme's on white paper, whatever the page's theme
+        document.documentElement.dataset.theme = 'dark'; await new Promise((r) => setTimeout(r, 500));
+        copied.length = 0; await SM.axis.copyGraph(rep.plots[0]); out.dark = copied[0] ? [(await hash(copied[0].blob)) === light, (await look(copied[0].blob)).corner] : toast();
+        document.documentElement.dataset.theme = 'light'; await new Promise((r) => setTimeout(r, 500));
+        // a browser that refuses, and one that cannot
+        document.querySelectorAll('.sm-toast').forEach((t) => t.remove());
+        Clipboard.prototype.write = async function () { throw new DOMException('Write permission denied.', 'NotAllowedError'); };
+        await SM.axis.copyGraph(rep.plots[0]); out.refused = toast();
+        Clipboard.prototype.write = undefined;
+        await SM.axis.copyGraph(rep.plots[0]); out.cannot = toast();
+        // a graph that cannot be drawn: said by a clipboard that looks at the picture, and with one that refuses first no error is left in the air
+        const gone = { report: { plotImage: async () => null }, opts: {} };
+        Clipboard.prototype.write = async function () { throw new DOMException('Write permission denied.', 'NotAllowedError'); };
+        await SM.axis.copyGraph(gone); await new Promise((r) => setTimeout(r, 100));
+        document.querySelectorAll('.sm-toast').forEach((t) => t.remove());
+        Clipboard.prototype.write = async function (items) { for (const it of items) { try { await it.getType(it.types[0]); } catch (e) { throw new DOMException('The request is not allowed.', 'NotAllowedError'); } } };
+        await SM.axis.copyGraph(gone); out.gone = toast();
+      } finally { Clipboard.prototype.write = write; HTMLAnchorElement.prototype.click = click; document.documentElement.dataset.theme = 'light'; SM.ui.closeMenus(0); }
+      return out; })()"""
+    pic = await page.ev(PICTURE, timeout=120)
+    check('Copy Graph puts a PNG picture of the graph on the clipboard, at twice its size, on white paper, and says so',
+          (pic.get('css'), pic.get('copied'), pic.get('type'), pic.get('png'), pic.get('toast')),
+          ([420, 300], 1, [['image/png'], 'image/png'], {'size': [840, 600], 'corner': [255, 255, 255, 255], 'ink': True}, ['Copied the graph as a picture', False]))
+    check('Save Graph As writes the same picture as a .png and the drawing as an .svg, named after the graph',
+          (pic.get('saved') and [n.rsplit('.', 1)[1] for n in pic['saved']], pic.get('saved') and pic['saved'][0].rsplit('.', 1)[0] == pic['saved'][1].rsplit('.', 1)[0] and bool(__import__('re').fullmatch(r'[A-Za-z0-9][\w.-]*[A-Za-z0-9)]', pic['saved'][0].rsplit('.', 1)[0])),
+           pic.get('file'), pic.get('svg')),
+          (['png', 'svg'], True, ['image/png', True], ['image/svg+xml', 'svg', True, 420, 300, True]))
+    check('... the drawing\'s paper is see-through; a title with brackets and blanks makes a tidy file name', (pic.get('through'), pic.get('named')), (True, 'weight_kg_by_height_cm.png'))
+    check('... in the dark theme the picture is the same one, on white', pic.get('dark'), [True, [255, 255, 255, 255]])
+    check('a browser that refuses the clipboard, or has none for pictures, says so and names Save Graph As',
+          (pic.get('refused'), pic.get('cannot')),
+          (['The graph was not copied: Write permission denied.', True], ['This browser does not let a page copy a picture: Save Graph As writes it to a file.', True]))
+    check('... and a graph that cannot be drawn is said to be that', pic.get('gone'), ['The graph was not copied: the graph could not be drawn', True])
+    g4 = await page.ev(G)
     # narrower than the graph, then wide again: it follows the room and comes back to its size
     await page.call('Emulation.setDeviceMetricsOverride', {'width': 400, 'height': 900, 'deviceScaleFactor': 1, 'mobile': False}, session=page.sid)
     await asyncio.sleep(0.8)

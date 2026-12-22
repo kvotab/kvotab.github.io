@@ -2533,7 +2533,7 @@ async def wp6(page):
     r = await page.ev(r"""(async () => { const m = __ax.menus()[0]; __ax.hover('Transparency'); await settle(); __ax.item('0.4', 1); await _gm.idle(); await settle(); const q = await drawn(_gm.plot());
       let code = null; for (let i = 0; i < 80 && !code; i++) { code = __ax.code(q); if (!code) await settle(); }
       return { m, op: q.traces.find((t) => t.mode === 'markers').marker.opacity, marker: _gm.state().marker, code }; })()""")
-    check('A right-click in the graph: Marker Size, Transparency, Background Map', r['m'], ['Marker Size', 'Transparency', 'Background Map'])
+    check('A right-click in the graph: Marker Size, Transparency, Background Map, then the graph as a picture', r['m'], ['Marker Size', 'Transparency', 'Background Map', 'Copy Graph', 'Save Graph As'])
     check('Transparency 0.4: the points at opacity 0.4', (r['op'], r['marker']), (0.4, {'size': 7, 'alpha': 0.4}))
     out = await page.ev(f'__gr.run({json.dumps(page_probe_more(r["code"] or "", []))}, _rep.table)', timeout=300)
     R, err = more_from_outputs(out.get('outputs') if isinstance(out, dict) else None)
