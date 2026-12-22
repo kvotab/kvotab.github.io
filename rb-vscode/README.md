@@ -69,11 +69,12 @@ Marketplace, and does not reach this one; the setting does.
   drop on the edge of a group, which VS Code opens beside it. Several files
   dropped at once go into one browser, also where none is open yet. For a
   browser of its own every time, turn `hdf5Browser.addToOpenBrowser` off.
-* **Save**: *Download CSV*, *Download Excel*, the chart's right-click menu,
-  *Download* in the chart's *Python* dialog, *Save as HDF5…* in the tree's
-  right-click menu (the selection, with values drawn from its distributions)
-  and *Export* in the preset manager open VS Code's Save dialog, starting in
-  the folder of the file. A saved
+* **Save**: *Download CSV*, *Download Excel*, *Save as PNG* and *Save as
+  SVG* in the chart's right-click menu, *Download CSV* under a dataset's
+  values, *Download* in the chart's *Python* dialog, *Save as HDF5…* in the
+  tree's right-click menu (the selection, with values drawn from its
+  distributions) and *Export* in the preset manager open VS Code's Save
+  dialog, starting in the folder of the file. A saved
   script, CSV or JSON can be opened from the message that says it was saved.
 * A file that **changes on disk** — a run that has written new results — is
   read again when it has been left alone for a moment.
@@ -83,8 +84,10 @@ Marketplace, and does not reach this one; the setting does.
   toggling back to the mode VS Code is in goes back to following VS Code.
 * At the top is the files bar: a box for each file open (tick it to put it
   in the tree and the charts, drag it to change the order, × to close it),
-  and *Add Files* and the toggle at its right end. The site's header
-  is not there: the editor's own tab already names the file.
+  and *Add Files*, the toggle and a **?** at its right end. The ? opens the
+  page's help beside the page: how the tree, the charts and the keys are
+  used. The site's header is not there: the editor's own tab already names
+  the file.
 * **After an update**, reload the window: the extension offers *Reload
   Window* when it has installed one (or *Developer: Reload Window*). A view
   opened by the old copy, still running, says so at its top rather than half

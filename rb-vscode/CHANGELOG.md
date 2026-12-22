@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.1.21
+
+* From the site: a dataset's values are a table under its chart, with every
+  value to scroll to, where the first hundred were shown as text. The time
+  stands beside each row of a series, the columns are under the names the
+  file gives them, an array of more dimensions is shown a slice at a time,
+  and a line over the table says how many values there are, the least, the
+  greatest and the mean. A value clicked is shown with every digit; *Copy*
+  takes the table for a spreadsheet and *Download CSV* the whole dataset.
+* From the site: a group selected lists what it holds, and a name there
+  goes to that item in the tree. The path has each group on the way as a
+  button, and a button that copies it.
+* From the site: the tree by keyboard. Tab reaches it; the arrow keys, Home,
+  End, Page Up and Page Down go from row to row, Right opens a group and
+  then goes into it, Left closes it, a name's first letters go to it, Enter
+  or Space selects the row and with Ctrl (⌘ on a Mac) adds it to the
+  selection, Shift+F10 opens the row's menu, and / puts the keyboard in the
+  search, from where Down goes to the first item found. A screen reader is
+  told the rows, their levels, and which are open and selected.
+* The tree's right-click menu has *Copy the path*, *Open every group below*
+  and *Close every group below* beside *Save as HDF5…*.
+* From the site: a right-click on a chart opens a menu: the chart copied, or
+  saved as a PNG or SVG picture, its data as CSV or Excel, and for a time
+  chart the Python that draws it. The page's help said so before, and
+  nothing opened.
+* A **?** at the files bar's right end, after the light/dark toggle, opens
+  the page's help beside the page, with a section on the keys.
+* From the site: a line under the search box says how many items were
+  found, and the search follows its box. A word typed while another was
+  being looked for left the tree showing the earlier word; the box emptied
+  meanwhile had the tree filtered again by the word taken out; a tree drawn
+  again, as when a file is added, was not searched again; and the
+  "Searching…" line stayed on after a search was done.
+* From the site: the bar between the tree and the chart, and the one under
+  the chart, take the arrow keys once Tab has reached them, and Enter or a
+  double-click puts one back; in an editor narrower than 720 px the tree is
+  above the chart and not beside it.
+
 ## 0.1.20
 
 * From the site: an XML file refused because its entities grow past what

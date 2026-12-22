@@ -10,11 +10,14 @@ the site. This covers what is the extension's own:
   * the webview frame: workers, the CDN copies, the policy (nothing blocked,
     nothing logged), VS Code's theme followed as it changes;
   * the files bar: no site header above it, the files' boxes from its left,
-    Add Files and the light/dark toggle at its right end; the
+    Add Files, the light/dark toggle and the ? for Help at its right end; the
     toggle's choice kept in hdf5Browser.theme, followed by every view, and
-    undone by toggling back;
+    undone by toggling back; Help under the bar and down to the window's
+    foot, where the site has its footer;
   * what needs VS Code's dialogs: Save (CSV, Excel, presets, the tree's
-    selection as HDF5, the only thing its right-click menu offers here) and
+    selection as HDF5, which its right-click menu offers here beside the
+    row's own lines and without Send; the chart as a PNG and as an SVG from
+    its right-click menu; a dataset's values as CSV from their table) and
     Add Files; and the preset name, asked in the page since prompt() shows
     nothing here;
   * Open Together with two files of the same name, and a file rewritten on
@@ -54,7 +57,8 @@ from eas_fixtures import TIMES, expected, old_e5, runs_e6  # noqa: E402
 GROUP = '/biosphere/vault_A/mire/total'
 
 # Where the files bar's parts stand, in px: no site header above it, the first
-# box at its left, and at its right end Add Files, then the light/dark toggle.
+# box at its left, and at its right end Add Files, then the light/dark toggle,
+# then the ? for Help.
 BAR = """(() => {
   const el = document.getElementById('rbBar'), bar = el.getBoundingClientRect();
   const inner = bar.right - parseFloat(getComputedStyle(el).paddingRight);
@@ -65,7 +69,8 @@ BAR = """(() => {
     top: +bar.top.toFixed(1),
     boxStart: +(box('.file-tab').left - bar.left).toFixed(1),
     addBeforeToggle: +(box('.rb-theme-toggle').left - box('.rb-vscode-add').right).toFixed(1),
-    toggleInset: +(inner - box('.rb-theme-toggle').right).toFixed(1)
+    toggleBeforeHelp: +(box('#rbHelp').left - box('.rb-theme-toggle').right).toFixed(1),
+    helpInset: +(inner - box('#rbHelp').right).toFixed(1)
   };
 })()"""
 
@@ -184,7 +189,7 @@ async def main():
         with open(saved['path']) as fh:
             check('  and the presets, as JSON', isinstance(json.load(fh), list))
 
-        # --- the tree's menu: Save as HDF5 only (no smui here to send to) ---
+        # --- the tree's menu: Save as HDF5 and the row's own lines (no smui here to send to) ---
         menu = await page.ev("""(() => {
           const row = findTreeItem(%s, { extra: '.group' });
           const r = row.getBoundingClientRect();
@@ -192,7 +197,8 @@ async def main():
           const m = document.querySelector('.rb-tree-menu');
           return m ? [...m.querySelectorAll('button.rb-tree-menu-item')].map(b => b.textContent) : null;
         })()""" % json.dumps(GROUP))
-        check("the tree's right-click menu only saves (there is no User Interface for statsmodels to send to)", menu, ['Save as HDF5…'])
+        check("the tree's right-click menu saves, and has the row's own lines; it does not send (there is no User Interface for statsmodels here)",
+              menu, ['Save as HDF5…', 'Copy the path', 'Open every group below', 'Close every group below'])
         m = vs.mark()
         await page.ev("""(async () => {
           [...document.querySelectorAll('button.rb-tree-menu-item')].find(b => b.textContent === 'Save as HDF5…').click();
@@ -221,6 +227,72 @@ async def main():
                 same = all(numpy.array_equal(f[GROUP][k][()], src[GROUP][k][()], equal_nan=True) for k in got)
             check('  holding the group\'s series as they are, on /time', (got, scales, same), (members, {'/time'}, True))
 
+        # --- the chart's menu saves through VS Code -------------------------
+        async def chart_line(text):
+            return await page.ev("""(async (text) => {
+              const chart = document.getElementById('plotlyChart'), r = chart.getBoundingClientRect();
+              chart.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+              await new Promise(r => setTimeout(r, 300));
+              const lines = [...document.querySelectorAll('button.rb-tree-menu-item')];
+              const line = lines.find(b => b.textContent === text);
+              if (line) line.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+              return lines.map(b => b.textContent);
+            })(%s)""" % json.dumps(text))
+
+        m = vs.mark()
+        lines = await chart_line('Save as PNG')
+        check("a right-click on the chart has its menu: the chart copied or saved as a picture, its data, and its Python",
+              lines, ['Copy the chart', 'Save as PNG', 'Save as SVG', 'Download the data as CSV', 'Download the data and the chart as Excel', 'Python for this chart…'])
+        saved = vs.wait_event(lambda e: e['type'] == 'saved', 60, 'the picture to be saved', since=m)
+        with open(saved['path'], 'rb') as fh:
+            head = fh.read(24)
+        check('  Save as PNG is saved by the extension: a picture of 2400 by 1600 dots',
+              (saved['path'].endswith('.png'), head[:8], int.from_bytes(head[16:20], 'big'), int.from_bytes(head[20:24], 'big')),
+              (True, b'\x89PNG\r\n\x1a\n', 2400, 1600))
+        m = vs.mark()
+        await chart_line('Save as SVG')
+        saved = vs.wait_event(lambda e: e['type'] == 'saved', 60, 'the drawing to be saved', since=m)
+        with open(saved['path'], encoding='utf-8') as fh:
+            drawing = fh.read()
+        check('  and Save as SVG: a drawing', (saved['path'].endswith('.svg'), drawing.lstrip().startswith('<svg'), '</svg>' in drawing), (True, True, True))
+
+        # --- a dataset's values: their table, and the whole of them as CSV ---
+        went = await page.ev("""(async (path) => {
+          const row = await goToTreeItem(path, 'sample-a.h5');
+          for (let i = 0; i < 100 && !document.querySelector('#info .rb-values'); i++) await new Promise(r => setTimeout(r, 100));
+          const name = document.querySelector('#info .rb-values .rb-values-name');
+          return [!!row, name ? name.textContent : null, document.querySelectorAll('#info .rb-values tbody td[data-row]').length > 0];
+        })(%s)""" % json.dumps(GROUP + '/Cl-36'))
+        check('a dataset selected shows its values as a table', went, [True, 'Values (60 × 12)', True])
+        m = vs.mark()
+        await page.ev("document.querySelector('#info .rb-values .info-btn-csv:not(.rb-values-copy)').click(); true")
+        saved = vs.wait_event(lambda e: e['type'] == 'saved', 60, 'the values to be saved', since=m)
+        with open(saved['path'], encoding='utf-8') as fh:
+            rows = [line for line in fh.read().split('\n') if line]
+        check('  Download CSV is saved by the extension, every row of it', (saved['path'].endswith('.csv'), len(rows) >= 60), (True, True))
+
+        # --- Help: under the files bar, and down to the window's foot ---------
+        helped = await page.ev("""(async () => {
+          document.getElementById('rbHelp').click();
+          await new Promise(r => setTimeout(r, 400));
+          const p = document.getElementById('rbHelpPanel');
+          if (!p || p.hidden) return null;
+          const r = p.getBoundingClientRect(), bar = document.getElementById('rbBar').getBoundingClientRect();
+          const out = { under: Math.round(r.top - bar.bottom) >= 0, toFoot: Math.round(innerHeight - r.bottom), atRight: Math.round(innerWidth - r.right),
+            expanded: document.getElementById('rbHelp').getAttribute('aria-expanded'),
+            sections: [...p.querySelectorAll('.welcome-section h4')].map(h => h.textContent) };
+          document.getElementById('rbHelp').click();
+          await new Promise(r => setTimeout(r, 300));
+          out.closed = p.hidden;
+          return out;
+        })()""")
+        check('the ? opens Help beside the page, under the files bar and down to the window\'s foot, and closes it', helped and
+              [helped['under'], helped['toFoot'], helped['atRight'], helped['expanded'], 'Keyboard' in helped['sections'], helped['closed']],
+              [True, 0, 0, 'true', True, True])
+
+        # (the group again, which the steps below go on from)
+        await page.ev("(async () => { findTreeItem(%s, { extra: '.group' }).click(); await new Promise(r => setTimeout(r, 3500)); return true; })()" % json.dumps(GROUP))
+
         # --- the preset name is asked in the page ---------------------------
         await page.ev("saveCurrentAsPreset(); true")
         await page.ev("new Promise(r => setTimeout(r, 300))")
@@ -246,8 +318,8 @@ async def main():
         h = await page.ev(BAR)
         check('no site header, footer or map, and no kvot mark, full window or Open menu in the bar', h['site'], [])
         check('  so the files bar is at the top, the first box at its left', (h['top'] <= 1, h['boxStart'] <= 17), (True, True))
-        check('Add Files at the bar\'s right end, just before the light/dark toggle at its edge',
-              (0 <= h['addBeforeToggle'] <= 12, h['toggleInset'] <= 1), (True, True))
+        check('Add Files at the bar\'s right end, then the light/dark toggle, then the ? for Help at its edge',
+              (0 <= h['addBeforeToggle'] <= 12, 0 <= h['toggleBeforeHelp'] <= 12, h['helpInset'] <= 1), (True, True, True))
 
         # --- the light/dark toggle: kept in the setting ----------------------
         await page.ev("document.querySelector('.rb-theme-toggle').click(); true")
