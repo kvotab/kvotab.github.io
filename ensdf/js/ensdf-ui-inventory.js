@@ -10,6 +10,9 @@
    (secular equilibrium). The chain drawing fills each box, as a bucket, to
    its share of the whole at the time under the cursor, and pointing at a
    line, a box or a row of the table picks out the same member in all three.
+   The table gives each member's value at the cursor's time, one of the
+   times drawn, or at a time typed over it, which is worked for that time
+   alone; its foot has the total.
    The chart is ensdf-inventory.js. The map of the page's files is in
    ensdf-ui-core.js.
    ========================================================================== */
@@ -119,6 +122,7 @@
       state.inv.unit = d.unit;
       state.inv.for = rk;
       state.inv.cursor = null;
+      state.inv.at = null;
     }
     const sys = C.decaySystem(ch);
     const entries = invEntries();
@@ -143,6 +147,10 @@
     const q = q0.sum && state.inv.sum ? { ...q0, label: q0.sum[0], unit: q0.sum[1], summed: true } : q0;
     const res = any ? C.decayAt(sys, n0, times, { decays: !!q.summed }) : null;
     const em = sys.members.map((nd) => (nd.kind === 'state' && nd.st && !nd.st.st ? C.chainEmission(state.idx, nd) : null));
+    /* What each member gives off per decay of the energy shown, and what the
+       quantity shown makes of a member's activity A, atoms N and decays so far D. */
+    const per = em.map((e) => (e ? (q.e === 3 ? e.v[0] + e.v[1] + e.v[2] : e.v[q.e]) : 0));
+    const valueOf = (nd, i, A, N, D) => (q.id === 'Bq' ? A : q.id === 'mol' ? N / C.AVOGADRO : q.id === 'g' ? (N / C.AVOGADRO) * nd.a : (q.summed ? D : A) * per[i] * (q.scale || 1));
     const theme = DOM.theme();
     /* Every drawn member keeps its colour whatever is shown: its place in the chain. */
     const series = [];
@@ -151,16 +159,9 @@
       if (nd.kind === 'fission') return;
       const values = new Float64Array(times.length);
       let peak = 0;
-      const e = em[i];
-      const per = e ? (q.e === 3 ? e.v[0] + e.v[1] + e.v[2] : e.v[q.e]) : 0;
       if (res) {
         for (let t = 0; t < times.length; t++) {
-          const A = res.A[t][i], N = res.N[t][i];
-          let v;
-          if (q.id === 'Bq') v = A;
-          else if (q.id === 'mol') v = N / C.AVOGADRO;
-          else if (q.id === 'g') v = (N / C.AVOGADRO) * nd.a;
-          else v = (q.summed ? res.D[t][i] : A) * per * (q.scale || 1);
+          const v = valueOf(nd, i, res.A[t][i], res.N[t][i], q.summed ? res.D[t][i] : 0);
           values[t] = v;
           if (v > peak) peak = v;
         }
@@ -171,7 +172,35 @@
     const shown = series.filter((x) => x.peak > 0);
     const total = new Float64Array(times.length);
     for (const x of shown) for (let t = 0; t < times.length; t++) total[t] += x.values[t];
-    inv = { sys, times, res, q, unit, series, shown, total, em, any, root: rk };
+    inv = { sys, times, res, q, unit, series, shown, total, em, any, root: rk, n0, valueOf, exact: null };
+  }
+
+  /* The values at the time typed, worked for that time alone and not read
+     off the times drawn: {t, values: member key -> value, total}, or null
+     with no time typed. */
+  function invExact() {
+    if (!inv || !inv.any || state.inv.at === null) return null;
+    const t = state.inv.at * inv.unit[1];
+    if (inv.exact && inv.exact.t === t) return inv.exact;
+    const res = C.decayAt(inv.sys, inv.n0, [t], { decays: !!inv.q.summed });
+    const values = new Map();
+    let total = 0;
+    for (const x of inv.series) {
+      const v = inv.valueOf(x.nd, x.i, res.A[0][x.i], res.N[0][x.i], inv.q.summed ? res.D[0][x.i] : 0);
+      values.set(x.key, v);
+      total += v;
+    }
+    inv.exact = { t, values, total };
+    return inv.exact;
+  }
+
+  /* The time drawn that is nearest a time, as its number among them, or null for one past the end. */
+  function invNearest(t) {
+    const ts = inv.times;
+    if (!(t <= ts[ts.length - 1])) return null;
+    let i = 1;
+    while (i < ts.length - 1 && ts[i] < t) i++;
+    return t - ts[i - 1] < ts[i] - t ? i - 1 : i;
   }
 
   function renderInventory() {
@@ -232,11 +261,16 @@
         <button type="button" class="nz-btn secondary small" data-on-click="nz:invPng">PNG</button>
       </div>
       <div class="nz-inv-chart" id="nzInvChart"></div>
-      <p class="nz-inv-at" id="nzInvAt"></p>
+      <div class="nz-inv-when">
+        <p class="nz-inv-at" id="nzInvAt"></p>
+        <label class="nz-field nz-inv-time">Values at <input type="text" id="nzInvTime" spellcheck="false" autocomplete="off" value="${state.inv.at === null ? '' : esc(inputNum(state.inv.at) || '0')}" placeholder="a time" data-on-input="nz:invTime" data-on-change="nz:invTimeDone" aria-label="A time to give every member’s value at, in ${TIME_WORDS[state.inv.unit]}" aria-describedby="nzInvTimeBad"> ${TIME_WORDS[state.inv.unit]}</label>
+        <span class="nz-inv-bad" id="nzInvTimeBad" role="alert" hidden>Not a time, so the values are as they were. Write it as 30, 2.5 or 1e6.</span>
+      </div>
       <div class="nz-table-wrap"><table class="nz-table nz-inv-table">
         <colgroup><col class="nz-inv-c-sw"><col><col class="nz-inv-c-life"><col class="nz-inv-c-in"><col class="nz-inv-c-now"></colgroup>
         <thead><tr><th></th><th class="text">Member</th><th class="text">T½</th><th class="text">Initial amount</th><th>${esc(inv.q.unit)}</th></tr></thead>
         <tbody>${rows}</tbody>
+        <tfoot id="nzInvFoot" hidden><tr><td></td><td class="text" colspan="3">Total</td><td class="nz-inv-now" id="nzInvTotal"></td></tr></tfoot>
       </table></div>
       <p><button type="button" class="nz-btn secondary small" data-on-click="nz:invClear">Clear every amount</button></p>
       <div id="nzInvNotes"></div>`;
@@ -275,9 +309,17 @@
         series: inv.shown.map((x) => ({ label: x.label, values: x.values, color: x.color, dash: x.dash })),
         total: inv.shown.length > 1 ? inv.total : null, yTitle: inv.q.label, xLog: state.inv.xLog, yLog: state.inv.yLog,
       });
-      if (state.inv.cursor !== null && state.inv.cursor < inv.times.length) invChart.setCursor(state.inv.cursor);
+      invCursor();
     }
-    invShowTime(invRestTime());
+    invShowRest();
+  }
+
+  /* The chart's cursor: at the time typed, where the span holds it, or where a click left it. */
+  function invCursor() {
+    const ex = invExact();
+    const at = ex ? invNearest(ex.t) : state.inv.cursor;
+    if (at === null || at >= inv.times.length) invChart.setCursor();
+    else invChart.setCursor(at, ex ? ex.t / inv.unit[1] : undefined);
   }
 
   /* The notes under the table: how the energies are got, what is carried, what is not known. */
@@ -304,12 +346,12 @@
     return `<ul class="nz-note">${notes.map((n) => `<li>${n}</li>`).join('')}</ul>`;
   }
 
-  /* Shares of the whole at time index t, by member key. */
-  function invLevels(t) {
+  /* Shares of the whole by member key: at time index t, or at the time typed. */
+  function invLevels(t, ex) {
     if (!inv || !inv.any || !inv.shown.length) return null;
-    const tot = inv.total[t];
+    const tot = ex ? ex.total : inv.total[t];
     const out = new Map();
-    for (const x of inv.shown) out.set(x.key, tot > 0 ? x.values[t] / tot : 0);
+    for (const x of inv.shown) out.set(x.key, tot > 0 ? (ex ? ex.values.get(x.key) : x.values[t]) / tot : 0);
     return out;
   }
 
@@ -318,22 +360,50 @@
     const svg = $('nzChainSvg');
     if (!svg || !svg.firstChild) return;
     const on = state.tab === 'inventory' && inv && inv.root === invRootKey();
-    CH.setLevels(svg, on ? invLevels(t ?? invRestTime()) : null);
+    /* With no time given, the time the table rests at: the one typed, or the cursor's. */
+    const ex = on && t === undefined ? invExact() : null;
+    CH.setLevels(svg, on ? invLevels(t ?? invRestTime(), ex) : null);
     CH.setHot(svg, on ? invHotKey : null);
   }
 
-  /* The time shown: the table's last column and the boxes. */
+  /* The time shown, one of those drawn: the table's last column, its total and the boxes. */
   function invShowTime(t) {
     if (!inv) return;
+    const when = `${supHtml(INV.numText(inv.times[t] / inv.unit[1]))} ${esc(TIME_WORDS[inv.unit[0]])}`;
+    invValues(!t ? 'At the start:' : inv.q.summed ? `In the first ${when}:` : `At ${when}:`, (x) => x.values[t], inv.total[t]);
+    invBuckets(t);
+  }
+
+  /* What the table and the boxes show while nothing points at the chart:
+     the time typed, to the number of figures it was typed with, or the cursor's. */
+  function invShowRest() {
+    const ex = invExact();
+    if (!ex) { invShowTime(invRestTime()); return; }
+    const when = `${esc(inputNum(state.inv.at) || '0')} ${esc(TIME_WORDS[inv.unit[0]])}`;
+    invValues(!ex.t ? 'At the start:' : inv.q.summed ? `In the first ${when}:` : `At ${when}:`, (x) => ex.values.get(x.key), ex.total);
+    invBuckets();
+  }
+
+  /* The table's last column, by what gives each member's value, with the line over it and the total at its foot. */
+  function invValues(caption, valueOf, total) {
     const pane = $('nzPaneInventory');
     const at = $('nzInvAt');
-    const when = `${supHtml(INV.numText(inv.times[t] / inv.unit[1]))} ${esc(TIME_WORDS[inv.unit[0]])}`;
-    if (at) at.innerHTML = !t ? 'At the start:' : inv.q.summed ? `In the first ${when}:` : `At ${when}:`;
-    for (const td of pane.querySelectorAll('.nz-inv-now')) {
+    if (at) at.innerHTML = caption;
+    for (const td of pane.querySelectorAll('tbody .nz-inv-now')) {
       const x = inv.series.find((y) => y.key === td.dataset.key);
-      td.innerHTML = x && inv.any ? supHtml(INV.numText(x.values[t])) : '';
+      td.innerHTML = x && inv.any ? supHtml(INV.numText(valueOf(x))) : '';
     }
-    invBuckets(t);
+    const foot = $('nzInvFoot');
+    if (!foot) return;
+    foot.hidden = !(inv.any && inv.shown.length > 1);
+    $('nzInvTotal').innerHTML = foot.hidden ? '' : supHtml(INV.numText(total));
+  }
+
+  /* No time typed any more: the field is emptied, and the table follows the cursor again. */
+  function invNoTime() {
+    state.inv.at = null;
+    const f = $('nzInvTime');
+    if (f) { f.value = ''; f.removeAttribute('aria-invalid'); $('nzInvTimeBad').hidden = true; }
   }
 
   /* A member picked out from anywhere: its line, its box and its row. */
@@ -346,7 +416,7 @@
   /* A member picked out on the chart, which marks its own line. */
   function invHover(k, t) {
     markHot(k === null || k === undefined ? null : inv.shown[k].key);
-    invShowTime(t ?? invRestTime());
+    if (t === null || t === undefined) invShowRest(); else invShowTime(t);
   }
 
   /* The member picked out, or none: its box in the chain drawing and its row. */
@@ -357,8 +427,10 @@
     for (const tr of $('nzPaneInventory').querySelectorAll('.nz-inv-table tbody tr')) tr.classList.toggle('hot', tr.dataset.key === key);
   }
 
+  /* A click on the chart: the cursor stands there, and it is the cursor's time the table gives. */
   function invPick(t) {
     state.inv.cursor = t;
+    invNoTime();
     invShowTime(t);
   }
 
@@ -368,6 +440,7 @@
     if (!inv || !inv.any || !invChart) return;
     const btn = $('nzInvPlay');
     if (btn) btn.textContent = 'Stop';
+    invNoTime();
     const n = inv.times.length;
     let start = null;
     const from = state.inv.cursor !== null && state.inv.cursor < n - 1 ? state.inv.cursor : 0;
@@ -421,9 +494,16 @@
       '',
       head.map(cell).join(','),
     ];
+    /* The time typed is a row among the times drawn, where it is not one of them. */
+    const ex = invExact();
+    let typed = ex && !inv.times.includes(ex.t) ? ex : null;
+    const row = (t, valueOf, total) => rows.push([+(t / inv.unit[1]).toPrecision(8)].concat(inv.shown.map((x) => +valueOf(x).toPrecision(8)), inv.shown.length > 1 ? [+total.toPrecision(8)] : []).map(cell).join(','));
+    const typedRow = () => { row(typed.t, (x) => typed.values.get(x.key), inv.shown.reduce((sum, x) => sum + typed.values.get(x.key), 0)); typed = null; };
     inv.times.forEach((t, i) => {
-      rows.push([+(t / inv.unit[1]).toPrecision(8)].concat(inv.shown.map((x) => +x.values[i].toPrecision(8)), inv.shown.length > 1 ? [+inv.total[i].toPrecision(8)] : []).map(cell).join(','));
+      if (typed && typed.t < t) typedRow();
+      row(t, (x) => x.values[i], inv.total[i]);
     });
+    if (typed) typedRow();
     download(invFileName('csv'), '﻿' + rows.join('\r\n'), 'text/csv');
   }
 
@@ -493,6 +573,7 @@
       const f0 = timeUnit(state.inv.unit)[1], f1 = timeUnit(el.value)[1];
       state.inv.end = +(state.inv.end * f0 / f1).toPrecision(6);
       if (state.inv.from > 0) state.inv.from = +(state.inv.from * f0 / f1).toPrecision(6);
+      if (state.inv.at !== null) state.inv.at = +(state.inv.at * f0 / f1).toPrecision(6);
       state.inv.unit = el.value;
       state.inv.cursor = null;
       renderInventory();
@@ -504,6 +585,26 @@
       if (el.dataset.axis === 'x') { state.inv.xLog = !state.inv.xLog; state.inv.cursor = null; } else state.inv.yLog = !state.inv.yLog;
       renderInventory();
       saveState();
+    },
+    'nz:invTime': (ev, el) => {
+      /* Emptied, the table follows the cursor again; text on its way to a number leaves the time as it was. */
+      const text = el.value.trim();
+      const v = readNum(text);
+      if (text && !(v >= 0)) return;
+      el.removeAttribute('aria-invalid');
+      $('nzInvTimeBad').hidden = true;
+      state.inv.at = text ? v : null;
+      if (!inv || !inv.any) return;
+      invStop();
+      if (invChart && inv.shown.length) invCursor();
+      invShowRest();
+    },
+    'nz:invTimeDone': (ev, el) => {
+      /* Left as no number: marked, with a line under it that says so, and the time in use stays. */
+      const text = el.value.trim();
+      if (!text || readNum(text) >= 0) return;
+      el.setAttribute('aria-invalid', 'true');
+      $('nzInvTimeBad').hidden = false;
     },
     'nz:invPlay': () => invPlayToggle(),
     'nz:invClear': () => { state.inventories[invRootKey()] = {}; state.inv.cursor = null; renderInventory(); saveState(); },

@@ -11,6 +11,10 @@
       ensdf/data/<id>/summary.js     every nuclide, for the chart
       ensdf/data/<id>/a/<AAA>.js     levels, gammas, data sets and
                                                radiation, one file per mass
+      ensdf/data/<id>/lines.js       every gamma ray and alpha particle
+                                               of the decay data sets, for the
+                                               page's search by energy
+                                               (ensdf/js/ensdf-lines.js)
       ensdf/data/releases.js         the built-in releases, newest
                                                first; the page opens the first
 
@@ -23,6 +27,11 @@
   menu lists every release found under ensdf/data/. Remove a
   release by deleting its directory and re-running with any zip, or by
   editing releases.js.
+
+  lines.js is made of the per-mass files and of nothing else, so a release
+  installed before the page searched by energy gets its own without the zip:
+
+      node ensdf/scripts/gen-ensdf.mjs --lines 260901
 */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,7 +42,36 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const require = createRequire(import.meta.url);
 const ENSDF = require(path.join(ROOT, 'ensdf/js/ensdf-parse.js'));
+const LINES = require(path.join(ROOT, 'ensdf/js/ensdf-lines.js'));
 const OUT = path.join(ROOT, 'ensdf/data');
+
+/* A release's file: one call, KVOT_ENSDF_DATA(id, part, payload). */
+const fileText = (id, part, payload) => `KVOT_ENSDF_DATA(${JSON.stringify(id)},${JSON.stringify(part)},${JSON.stringify(payload)});\n`;
+
+/* The lines of a release, from its per-mass details. */
+function writeLines(id, details) {
+  const lines = LINES.collect(details);
+  const file = path.join(OUT, id, 'lines.js');
+  fs.writeFileSync(file, fileText(id, 'lines', lines));
+  const count = (sets) => sets.reduce((t, s) => t + s[4].length / 2, 0);
+  console.log(`wrote ${path.relative(ROOT, file)}: ${count(lines.g)} gamma rays and ${count(lines.a)} alpha particles, ${(fs.statSync(file).size / 1e6).toFixed(2)} MB`);
+}
+
+if (process.argv[2] === '--lines') {
+  /* For a release already here: its per-mass files read back, as the page reads them. */
+  const id = process.argv[3] || '';
+  const dir = path.join(OUT, id, 'a');
+  if (!/^\d{6}$/.test(id) || !fs.existsSync(dir)) {
+    console.error('usage: node ensdf/scripts/gen-ensdf.mjs --lines <YYMMDD>, for a release under ensdf/data/');
+    process.exit(2);
+  }
+  const details = [];
+  for (const f of fs.readdirSync(dir).filter((x) => /^\d{3}\.js$/.test(x)).sort()) {
+    new Function('KVOT_ENSDF_DATA', fs.readFileSync(path.join(dir, f), 'utf8'))((rid, part, payload) => { if (rid === id) details.push(payload); });
+  }
+  writeLines(id, details);
+  process.exit(0);
+}
 
 const zipPath = process.argv[2];
 if (!zipPath) {
@@ -68,7 +106,7 @@ console.log(`${label}: ${summary.release.nuclides} nuclides, ${summary.release.s
 const dir = path.join(OUT, id);
 fs.rmSync(dir, { recursive: true, force: true });
 fs.mkdirSync(path.join(dir, 'a'), { recursive: true });
-const call = (part, payload) => `KVOT_ENSDF_DATA(${JSON.stringify(id)},${JSON.stringify(part)},${JSON.stringify(payload)});\n`;
+const call = (part, payload) => fileText(id, part, payload);
 fs.writeFileSync(path.join(dir, 'summary.js'), call('summary', summary));
 let bytesOut = 0;
 for (const [a, d] of details) {
@@ -77,6 +115,7 @@ for (const [a, d] of details) {
   fs.writeFileSync(path.join(dir, 'a', `${String(a).padStart(3, '0')}.js`), text);
 }
 console.log(`wrote ${path.relative(ROOT, dir)}: summary ${(fs.statSync(path.join(dir, 'summary.js')).size / 1e6).toFixed(2)} MB, details ${(bytesOut / 1e6).toFixed(1)} MB in ${details.size} files`);
+writeLines(id, details.values());
 
 /* The manifest: every release directory, newest first. */
 const releases = fs.readdirSync(OUT)

@@ -27,7 +27,8 @@
     })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
-  <link rel="stylesheet" href="./ensdf/css/ensdf.css?v=20261209c">
+  <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
+  <link rel="stylesheet" href="./ensdf/css/ensdf.css?v=20261222">
   <!-- The chart's own mark, in the kvot mark's language (see ensdf-icon.svg).
        The 32 px PNG comes first, for a browser that will not take an SVG
        (Safari before version 26); Chrome and Firefox take the SVG, which stays
@@ -50,7 +51,11 @@
         <div class="nz-search">
           <!-- Back to the place before, as the browser's own Back goes (remember() in ensdf-ui.js) -->
           <button type="button" class="nz-icon nz-back" id="nzBack" data-on-click="nz:back" disabled aria-label="Back" title="Nothing to go back to yet"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M11.5 7h-9M6.5 3l-4 4 4 4"/></svg></button>
-          <input id="nzSearch" type="search" placeholder="Nuclide: 60Co, U-238, Tc-99m…" autocomplete="off" spellcheck="false" aria-label="Find a nuclide" data-on-keydown="nz:searchKey">
+          <!-- While a name is typed, what it may come to is listed under the field (ensdf-ui-find.js) -->
+          <span class="nz-searchbox">
+            <input id="nzSearch" type="search" placeholder="Nuclide: 60Co, U-238, Tc-99m…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Find a nuclide" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="nzSuggest" data-on-keydown="nz:searchKey" data-on-input="nz:searchInput">
+            <ul class="nz-suggest" id="nzSuggest" role="listbox" aria-label="Nuclides that fit what is typed" hidden></ul>
+          </span>
           <button type="button" class="nz-btn" data-on-click="nz:search">Find</button>
         </div>
         <label class="nz-field">Database
@@ -79,10 +84,12 @@
             <div class="nz-viewtabs" role="tablist" aria-label="Views">
               <button type="button" role="tab" class="active" aria-selected="true" data-view="chart" data-on-click="nz:view">Chart of nuclides</button>
               <button type="button" role="tab" aria-selected="false" data-view="chain" data-on-click="nz:view"><span id="nzChainTabLabel">Decay chain</span> <span id="nzChainTabName" class="nz-tabname"></span></button>
+              <button type="button" role="tab" aria-selected="false" data-view="lines" data-on-click="nz:view">By energy</button>
             </div>
-            <!-- The decay chain's settings serve both views: the chart draws the same chain.
-                 Whether it draws it at all is on the chart's own toolbar. -->
-            <div class="nz-chainopts" role="group" aria-label="Decay-chain settings, for both views">
+            <!-- The decay chain's settings serve the chart and the chain: the chart draws the same chain.
+                 Whether it draws it at all is on the chart's own toolbar. The By energy view has no use
+                 for them: they are faint and out of reach there, and gone on a phone. -->
+            <div class="nz-chainopts" role="group" aria-label="Decay-chain settings, for the chart and the chain">
               <span class="nz-chainopts-head">Chain</span>
               <select id="nzChainDir" data-on-change="nz:chainDir" aria-label="Which way the chain runs" title="Down to what the nuclide decays to, or up to its parents: every nuclide that decays to it, directly or through others">
                 <option value="down">daughters</option>
@@ -126,7 +133,12 @@
                     <button type="button" class="nz-btn secondary small" data-on-click="nz:chartCsv" title="Every ground state as a table: half-life, decay modes, Q-values">CSV</button>
                   </span>
                 </div>
-                <div class="nz-legend" id="nzLegend" aria-label="Legend"></div>
+                <!-- At the foot: what is picked out on the chart, when something is (the nuclides the
+                     By energy view found), and the legend, whose entries hold a class picked out. -->
+                <div class="nz-chart-foot">
+                  <div class="nz-picked" id="nzPicked" role="status" hidden><span id="nzPickedText"></span> <button type="button" class="nz-link" data-on-click="nz:pickClear">Show all</button></div>
+                  <div class="nz-legend" id="nzLegend" aria-label="Legend"></div>
+                </div>
               </div>
               <div class="nz-drop" aria-hidden="true">Drop ENSDF files to open them</div>
             </div>
@@ -162,6 +174,42 @@
               <div class="nz-table-wrap" id="nzChainTable"></div>
             </div>
           </section>
+
+          <!-- Nuclides by the energy of what they give off (ensdf-ui-find.js). The bar says what is looked
+               for, and at its right end, once something is found, what can be done with it; the quieter
+               row under it, which nuclides and lines count. -->
+          <section class="nz-view nz-linesview" data-viewpane="lines" hidden aria-label="Nuclides by the energy of their radiation">
+            <div class="nz-lines-bar">
+              <label class="nz-field">Find
+                <select id="nzLinesKind" data-on-change="nz:linesKind" aria-label="Which radiation">
+                  <option value="g">γ rays</option>
+                  <option value="a">α particles</option>
+                </select>
+              </label>
+              <label class="nz-field">of <input type="text" id="nzLinesE" class="nz-lines-e" spellcheck="false" autocomplete="off" autocapitalize="off" data-on-input="nz:linesText" aria-label="Energies in keV: one, or several with a blank between"> keV</label>
+              <label class="nz-field">± <input type="text" id="nzLinesTol" class="nz-lines-tol" inputmode="decimal" spellcheck="false" autocomplete="off" data-on-input="nz:linesTol" data-on-change="nz:linesTolDone" aria-label="How far a line may be from the energy typed, in keV"> keV</label>
+              <span class="nz-spacer"></span>
+              <span class="nz-lines-tools" id="nzLinesTools" hidden>
+                <button type="button" class="nz-btn secondary small" data-on-click="nz:linesOnChart">On chart</button>
+                <button type="button" class="nz-btn secondary small" data-on-click="nz:linesCsv">CSV</button>
+              </span>
+              <span class="kvot-info-slot" data-info-key="lines"></span>
+            </div>
+            <div class="nz-lines-opts">
+              <label class="nz-field">Intensity <select id="nzLinesMinI" data-on-change="nz:linesMinI" aria-label="The least intensity of a line, in per cent of decays"></select></label>
+              <label class="nz-field">Half-life <select id="nzLinesLife" data-on-change="nz:linesLife" aria-label="The least half-life of a nuclide"></select></label>
+            </div>
+            <div class="nz-lines-scroll">
+              <div class="nz-lines-empty" id="nzLinesEmpty">
+                <h2>Which nuclide has a line here?</h2>
+                <p>Type the energy of a γ ray, in keV, and the nuclides that give one off are listed, the strongest line first. Type several, and those that have them all are. For an α energy, choose α particles.</p>
+                <p class="nz-dim">Try <button type="button" class="nz-link" data-on-click="nz:linesExample" data-text="661.7">661.7</button>, <button type="button" class="nz-link" data-on-click="nz:linesExample" data-text="1173.2 1332.5">1173.2 1332.5</button>, or <button type="button" class="nz-link" data-on-click="nz:linesExample" data-text="609.3 351.9" data-life="1y">609.3 351.9 with a half-life of a year or more</button>.</p>
+              </div>
+              <p class="nz-lines-sum" id="nzLinesSum" role="status" aria-live="polite"></p>
+              <div class="nz-table-wrap" id="nzLinesTable"></div>
+              <div id="nzLinesNote"></div>
+            </div>
+          </section>
         </main>
 
         <div class="nz-resize" id="nzResize" role="separator" aria-orientation="vertical" aria-label="Drag to resize the panel; double-click to reset" tabindex="0"></div>
@@ -186,8 +234,8 @@
             <p>The Evaluated Nuclear Structure Data File is the evaluated, recommended nuclear structure and decay data for every known nuclide, kept by the <a href="https://www.nndc.bnl.gov/ensdf/" target="_blank" rel="noopener noreferrer">National Nuclear Data Center</a> at Brookhaven for the international Nuclear Structure and Decay Data network. It is published as one text file per mass number, in the fixed 80-column format of the <a href="https://www.nndc.bnl.gov/ensdf/ensdf-manual.pdf" target="_blank" rel="noopener noreferrer">ENSDF manual</a>. This page reads those files as they are — the release on this site was built from the NNDC distribution by the same reader that runs when you open a file — and draws every nuclide with an adopted data set by its neutron number <i>N</i> and proton number <i>Z</i>.</p>
 
             <h3>What the chart shows</h3>
-            <p>Each cell is a nuclide’s ground state, or, strictly, its lowest known level. The colour is its half-life by default; <i>Colour by</i>, on the chart’s toolbar, also colours by the main decay mode, the Q-values and separation energies of the adopted data set, the energy of the first 2<sup>+</sup> level of the even-even nuclides, and the date the adopted data set was entered. Stable nuclides are drawn darkest on the light theme and lightest on the dark one. The double lines trace the magic numbers 2, 8, 20, 28, 50, 82 and 126. A notch in a cell’s top right corner means the nuclide has isomers. Hover over a cell for its half-life and decay modes, and point at a legend entry to pick out one class.</p>
-            <p>The <b>states</b> of a nuclide are its ground state and the levels the evaluators flag as metastable (the MS field), together with any excited level that lives at least 1 µs. The second rule is needed: in this release the 3.19 h isomer of <sup>90</sup>Y and the 258 s isomer of <sup>90</sup>Rb carry no flag, and both decay by β⁻ as well as by IT. Isomers are named m, m1, m2 … after the evaluators’ flags.</p>
+            <p>Each cell is a nuclide’s ground state, or, strictly, its lowest known level. The colour is its half-life by default; <i>Colour by</i>, on the chart’s toolbar, also colours by the main decay mode, the Q-values and separation energies of the adopted data set, the energy of the first 2<sup>+</sup> level of the even-even nuclides, and the date the adopted data set was entered. Stable nuclides are drawn darkest on the light theme and lightest on the dark one. The double lines trace the magic numbers 2, 8, 20, 28, 50, 82 and 126. A notch in a cell’s top right corner means the nuclide has isomers. Hover over a cell for its half-life and decay modes. Point at a legend entry to pick out one class; a click holds it, so that several can be held together and stay while the chart is moved or zoomed, another click lets it go, and <b>Show all</b> lets go of them all. The legend’s heading folds it away and brings it back; where the chart is small it starts folded, and the page remembers how it was left.</p>
+            <p>The <b>states</b> of a nuclide are its ground state and the levels the evaluators flag as metastable (the MS field), together with any excited level that lives at least 1 µs. The second rule is needed: in this release the 3.19 h isomer of <sup>90</sup>Y and the 258 s isomer of <sup>90</sup>Rb carry no flag, and both decay by β⁻ as well as by IT. Isomers are named m, m1, m2 … after the evaluators’ flags. For a radioactive state the Nuclide tab also gives its specific activity, worked out from the half-life with the mass number as the molar mass, and the energy it gives off per decay as alpha particles, electrons and photons, as the Inventory tab counts it.</p>
 
             <h3>The decay chain</h3>
             <p>The decay modes of each state come from the adopted data set: <code>%B-=100</code>, <code>%EC+%B+=56.3 20</code>, <code>%A&lt;1E-4</code>. Following the ENSDF convention, a β-delayed mode such as <code>%B-N</code> is part of <code>%B-</code>, so the branch that ends at the plain β⁻ daughter is what is left after the delayed ones are taken out.</p>
@@ -201,10 +249,15 @@
             <p><b>What the file does not say.</b> A few radioactive ground states have no decay mode in the adopted data set — in this release <sup>127</sup>Te and <sup>128</sup>La, whose percentage is given only in a comment — and a few give only a minor mode (<sup>251</sup>Fm lists its 1.8 % α but not the electron capture). For those the page adds the β⁻ or electron-capture branch the Q-values leave open, when only one of the two is, and marks it as inferred: a dashed arrow with a *. An excited state with no decay mode is taken to decay by γ emission.</p>
 
             <h3>Levels, radiation and data sets</h3>
-            <p><b>Levels</b> lists the adopted levels with their spins, half-lives and decay modes, and under each the γ rays leaving it with their relative intensities, multipolarities and final levels. <b>Radiation</b> lists what the decay data sets give for the state you are on: γ rays, α particles, β⁻ and β⁺/ε branches and delayed particles, per 100 decays of the parent where the data set’s normalisation allows it, and as relative intensities where it does not. X-rays and conversion electrons are not records in ENSDF and are not shown. <b>Data sets</b> lists every data set filed under the nuclide, and the history of its adopted one.</p>
+            <p><b>Levels</b> lists the adopted levels with their spins, half-lives and decay modes, and under each the γ rays leaving it with their relative intensities, multipolarities and final levels. <b>Radiation</b> lists what the decay data sets give for the state you are on: γ rays, α particles, β⁻ and β⁺/ε branches and delayed particles, per 100 decays of the parent where the data set’s normalisation allows it, and as relative intensities where it does not. X-rays and conversion electrons are not records in ENSDF and are not shown. <b>Data sets</b> lists every data set filed under the nuclide, and the history of its adopted one. Each of the three saves what it lists as a CSV file, all of it and not only the rows on show: the levels with the γ rays leaving each, every line of every decay data set, the data sets.</p>
+
+            <h3 id="nzHelpLines">Nuclides by energy</h3>
+            <p>The <b>By energy</b> view turns the decay data sets round: type the energy of a γ ray in keV, and it lists the nuclides that give one off within the ± beside it, the strongest line first — the question a measured spectrum asks. With several energies, up to six, a nuclide is listed only if it has a line at every one: <code>1173.2 1332.5</code> puts <sup>60</sup>Co first. Energies are set apart by a blank or a semicolon, and a comma is the decimal mark (<code>661,7</code>) unless a point is. <b>Find</b> changes to α particles. <b>Intensity</b> leaves out the lines weaker than a share of the nuclide’s decays, and a click on a heading of the list puts it in that column’s order, and again turns it round: the strongest line first, the longest lived first, by name, or under ΔE the nearest to the energy typed first.</p>
+            <p>With <b>Half-life</b> at <i>any</i>, every nuclide and isomer stands for itself. With a half-life chosen, only nuclides that live that long are listed, and each has the lines of the shorter-lived nuclides that follow it in its decay chain as well, down to the next that lives that long: they decay as fast as it makes them, in secular equilibrium. With a year or more, 609.3 and 351.9 keV find <sup>226</sup>Ra, by the lines of <sup>214</sup>Bi and <sup>214</sup>Pb, marked “via” them, each at the share of the decays of <sup>226</sup>Ra that passes through them; <sup>238</sup>U is not found by them, since <sup>234</sup>U, <sup>230</sup>Th and <sup>226</sup>Ra, which live longer than a year, stand between. It is what a sample that has stood for a while shows, and the same account of equilibrium as the Inventory tab’s. A click on a nuclide opens its Radiation tab and leaves the list for the next one; <b>On chart</b> picks the nuclides found out on the chart of nuclides until <b>Show all</b>, in the box over the legend; <b>CSV</b> saves every line found.</p>
+            <p class="nz-dim">A line is listed where the decay data set gives its intensity per 100 decays. Not listed: X-rays and annihilation radiation, which are not records in ENSDF; the γ rays of a data set that gives only relative intensities; a line whose intensity is given only as an upper limit; and the γ rays filed under spontaneous fission, which are those of single fission fragments. The γ ray that leaves an isomer is in the file twice, in the isomer’s own data set and in that of the decay that feeds it, and is listed once for a nuclide that carries the isomer.</p>
 
             <h3>Inventory over time</h3>
-            <p>The <b>Inventory</b> tab gives the decay chain on show an initial inventory — an activity (Bq), an amount (mol) or a mass (g) for any of its members; the start of the chain has 1 Bq until you set something else — and follows it over the span of time you choose: each member’s activity, amount or mass, or the energy it gives off as alpha particles, electrons (beta particles, positrons, conversion and Auger electrons) or photons (gamma rays, X-rays, annihilation radiation), or all together. An amount can be typed with an exponent, and with a decimal point or a comma: 6.21E12 and 6,21e12 are the same. For the energies and the power, <b>integrated over time</b> shows instead what has been given off from the start up to each time, in MeV, or in joules for the power. With the chain set to parents, give any of them an amount and follow how the chosen nuclide grows in from it: every nuclide that feeds a member of that chain is a member too, so what each member holds is complete. The chain is taken as it is drawn, so the half-life setting counts: a member it leaves out decays as fast as it is made, in secular equilibrium with the member that feeds it, and what it gives off is counted with that member. Point at a line, a box of the chain (a circle, in the series) or a row of the table and the same member is picked out in all three; the boxes or circles fill, as buckets, to their share of the whole at the time under the cursor, and <b>Run through</b> moves that time from start to end. The values drawn save as CSV, the chart as SVG or PNG.</p>
+            <p>The <b>Inventory</b> tab gives the decay chain on show an initial inventory — an activity (Bq), an amount (mol) or a mass (g) for any of its members; the start of the chain has 1 Bq until you set something else — and follows it over the span of time you choose: each member’s activity, amount or mass, or the energy it gives off as alpha particles, electrons (beta particles, positrons, conversion and Auger electrons) or photons (gamma rays, X-rays, annihilation radiation), or all together. An amount can be typed with an exponent, and with a decimal point or a comma: 6.21E12 and 6,21e12 are the same. For the energies and the power, <b>integrated over time</b> shows instead what has been given off from the start up to each time, in MeV, or in joules for the power. With the chain set to parents, give any of them an amount and follow how the chosen nuclide grows in from it: every nuclide that feeds a member of that chain is a member too, so what each member holds is complete. The chain is taken as it is drawn, so the half-life setting counts: a member it leaves out decays as fast as it is made, in secular equilibrium with the member that feeds it, and what it gives off is counted with that member. Point at a line, a box of the chain (a circle, in the series) or a row of the table and the same member is picked out in all three; the boxes or circles fill, as buckets, to their share of the whole at the time under the cursor, and <b>Run through</b> moves that time from start to end. Type a time in the field over the table, and the table gives every member’s value at exactly that time, not at the nearest of the times drawn, with their total at its foot; a click on the chart, or the field emptied, gives the table back to the cursor. The values drawn save as CSV, with the time typed among them, the chart as SVG or PNG.</p>
             <p class="nz-dim">The decay is worked by the Chebyshev rational approximation of the matrix exponential (CRAM, order 16), which is exact to about 10<sup>−14</sup> of the largest value for any span, with members from microseconds to billions of years. The integrated energies come from the same calculation, which counts each member’s decays as the chain decays, so they are as exact as the rest and do not depend on the points drawn. Energy per decay is worked out from the ENSDF decay data sets: the alpha energies with the recoil of the nucleus, the mean beta and positron energies, the gamma rays, and the de-excitation energy of the levels fed that the gamma rays do not carry; X-rays and Auger electrons after electron capture, which ENSDF does not list, are estimated from the K-shell binding energy and the fluorescence yield. Against ICRP Publication 107, with isomers under a minute counted with their parents as ICRP counts them, the total is within 5 % for four nuclides in five and within 10 % for nine in ten. Neutrinos and fission fragments are not counted, and a mass is converted with the mass number as the molar mass.</p>
 
             <h3>Another database</h3>
@@ -212,7 +265,7 @@
             <p class="nz-dim">To install a release on the site, run <code>node ensdf/scripts/gen-ensdf.mjs ensdf_YYMMDD.zip</code>; it writes the data under <code>ensdf/data/</code> and adds it to the menu. <code>node ensdf/scripts/gen-ensdf-archive.mjs</code> brings the list of NNDC’s releases up to date.</p>
 
             <h3>Links, keys and files</h3>
-            <p>The address follows the nuclide you are on — <code>ensdf.html#99mTc</code> — so a link opens the page there. The arrow beside the search, <b>Back</b>, returns to where you were before you followed a link, clicked the chart or the chain, or searched: the nuclide, the start of its chain and which way it runs, the view and the tab, as you left them. The browser’s own Back and Forward go the same way, and a run of arrow-key steps counts as one move. On the chart, arrow keys step between nuclides, + and − zoom and 0 shows the whole chart. In the decay chain + and − zoom too and 0 shows the whole chain, as do the buttons on the chain’s bar, and a pinch, or the wheel with Ctrl held, zooms about the pointer; drag the drawing to move it, as on the chart. A chain opens with the whole of it in view, as ⤢ shows it, and stays whole as the window changes size; once you zoom, the zoom stays while you click about in the chain, and a new chain opens whole again. <b>CSV</b> saves every ground state as a table, <b>PNG</b> the chart as it is on screen; the decay chain saves as SVG, PNG or CSV, the drawing at its own size however it is zoomed. The button at the right end of the toolbar gives the page the whole window, without the site’s header and footer; the kvot mark at the left of the toolbar then goes to the home page, and the switch beside the button changes between light and dark. The page remembers the choice.</p>
+            <p>The search takes a nuclide’s name — 60Co, U-238, Tc-99m, cobalt-60 — or an element alone. While a name is typed, the nuclides it may come to are listed under the field, each with its half-life: an element’s isotopes, the stable and the long-lived first; every nuclide of a mass number typed alone; a nuclide’s isomers after its name. The arrow keys and Enter choose one, or a click; Enter on a name only begun takes the first of them; and <code>/</code>, typed anywhere but in a field, puts the keyboard in the search. The address follows the nuclide you are on — <code>ensdf.html#99mTc</code> — so a link opens the page there. The arrow beside the search, <b>Back</b>, returns to where you were before you followed a link, clicked the chart or the chain, or searched: the nuclide, the start of its chain and which way it runs, the view and the tab, as you left them. The browser’s own Back and Forward go the same way, and a run of arrow-key steps counts as one move. On the chart, arrow keys step between nuclides, + and − zoom and 0 shows the whole chart. In the decay chain + and − zoom too and 0 shows the whole chain, as do the buttons on the chain’s bar, and a pinch, or the wheel with Ctrl held, zooms about the pointer; drag the drawing to move it, as on the chart. A chain opens with the whole of it in view, as ⤢ shows it, and stays whole as the window changes size; once you zoom, the zoom stays while you click about in the chain, and a new chain opens whole again. <b>CSV</b> saves every ground state as a table, <b>PNG</b> the chart as it is on screen; the decay chain saves as SVG, PNG or CSV, the drawing at its own size however it is zoomed. The button at the right end of the toolbar gives the page the whole window, without the site’s header and footer; the kvot mark at the left of the toolbar then goes to the home page, and the switch beside the button changes between light and dark. The page remembers the choice.</p>
             <p class="nz-dim">Data: Evaluated Nuclear Structure Data File, National Nuclear Data Center, Brookhaven National Laboratory, on behalf of the Nuclear Structure and Decay Data network. The release in use is named in the menu above.</p>
           </section>
         </aside>
@@ -239,6 +292,7 @@
   <script src="./resources/js/kvot-safe.js?v=20260911"></script>
   <script src="./resources/js/kvot-actions.js?v=20260902"></script>
   <script src="./resources/js/kvot-icons.js?v=20260902"></script>
+  <script src="./resources/js/kvot-info.js?v=20261004a"></script>
   <script src="./resources/js/site.js?v=20261221b"></script>
   <script>
     KVOT.renderHeader('Chart of Nuclides');
@@ -249,6 +303,8 @@
   <!--
       ensdf-parse      the ENSDF reader (also run by the worker and by ensdf/scripts/gen-ensdf.mjs)
       ensdf-core       names, formatting, colours and the decay chain
+      ensdf-suggest    what a name being typed in the search may come to
+      ensdf-lines      the lines of a database, and the nuclides that have them (also run by gen-ensdf.mjs)
       ensdf-dom        what the drawings below are made with alike: SVG elements, text with superscripts, colours, files
       ensdf-chart      the chart of nuclides (canvas)
       ensdf-chain      the decay-chain chart (SVG)
@@ -256,20 +312,24 @@
       ensdf-sources    the releases on the site, those opened, NNDC's archive
       ensdf-menu       the menu's ENSDF entries, the dialog for one at NNDC, files opened or dropped (also rdc.html's)
       ensdf-ui-*       this page, in the files ensdf-ui-core.js lists; ensdf-ui.js, the last, starts it
-      The release on show is loaded by ensdf-ui.js from ensdf/data/.
+      kvot-info        the (i) on the By energy view's bar, and its panel
+      The release on show is loaded by ensdf-ui.js from ensdf/data/, and its lines by ensdf-ui-find.js.
   -->
   <script src="./ensdf/js/ensdf-parse.js?v=20260923"></script>
   <script src="./ensdf/js/ensdf-core.js?v=20261124"></script>
+  <script src="./ensdf/js/ensdf-suggest.js?v=20261222"></script>
+  <script src="./ensdf/js/ensdf-lines.js?v=20261222"></script>
   <script src="./ensdf/js/ensdf-dom.js?v=20261209c"></script>
-  <script src="./ensdf/js/ensdf-chart.js?v=20261209c"></script>
+  <script src="./ensdf/js/ensdf-chart.js?v=20261222"></script>
   <script src="./ensdf/js/ensdf-chain.js?v=20261209c"></script>
-  <script src="./ensdf/js/ensdf-inventory.js?v=20261209c"></script>
+  <script src="./ensdf/js/ensdf-inventory.js?v=20261222"></script>
   <script src="./ensdf/js/ensdf-sources.js?v=20261006"></script>
   <script src="./ensdf/js/ensdf-menu.js?v=20261209c"></script>
-  <script src="./ensdf/js/ensdf-ui-core.js?v=20261209c"></script>
-  <script src="./ensdf/js/ensdf-ui-panel.js?v=20261209c"></script>
+  <script src="./ensdf/js/ensdf-ui-core.js?v=20261222"></script>
+  <script src="./ensdf/js/ensdf-ui-panel.js?v=20261222"></script>
   <script src="./ensdf/js/ensdf-ui-chain.js?v=20261209c"></script>
-  <script src="./ensdf/js/ensdf-ui-inventory.js?v=20261209c"></script>
-  <script src="./ensdf/js/ensdf-ui.js?v=20261209c"></script>
+  <script src="./ensdf/js/ensdf-ui-inventory.js?v=20261222"></script>
+  <script src="./ensdf/js/ensdf-ui-find.js?v=20261222"></script>
+  <script src="./ensdf/js/ensdf-ui.js?v=20261222"></script>
 </body>
 </html>

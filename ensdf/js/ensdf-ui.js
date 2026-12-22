@@ -2,9 +2,9 @@
    ENSDF.HTML, THE PAGE: STARTED
 
    The page put together and started: the databases it reads, the nuclide
-   selected and the way back to the places before, the chart and its
-   legend, the views, the panel's width and the full window. The map of the
-   page's files is in ensdf-ui-core.js.
+   selected and the way back to the places before, the chart, its legend
+   and what is picked out on it, the views, the panel's width and the full
+   window. The map of the page's files is in ensdf-ui-core.js.
 
    Databases. The page starts on the newest release built into the site. A
    visitor can open another -- a release zip from the NNDC archive, or ENSDF
@@ -25,13 +25,15 @@
   // What this file uses of the files before it.
   const {
     // ensdf-ui-core.js
-    $, esc, state, TABS, saveState, loadState, supHtml, statedModes, fmtDate, lifeOption, showTip, hideTip, download, cell,
+    $, esc, state, TABS, VIEWS, saveState, loadState, supHtml, statedModes, fmtDate, lifeOption, showTip, hideTip, download, cell,
     // ensdf-ui-panel.js
     renderPanel,
     // ensdf-ui-chain.js
     renderChainView, renderChainControls, setupChainView,
     // ensdf-ui-inventory.js
     renderInventory, setupInventory,
+    // ensdf-ui-find.js
+    setupSearch, setupLines, renderLines,
   } = ui;
 
   const C = KVOT_ENSDF_CORE;
@@ -68,6 +70,8 @@
     renderDbMenu();
     sourceStatus();
     renderLegend();
+    /* What was picked out was found in the database before. */
+    pickOnChart(null);
     /* Keep the nuclide the reader was on, if the new database has it. */
     if (state.sel && state.idx.get(state.sel.z, state.sel.a)) {
       const n = state.idx.get(state.sel.z, state.sel.a);
@@ -83,6 +87,7 @@
     } else {
       renderPanel();
     }
+    renderLines();
     saveState();
   }
 
@@ -248,7 +253,7 @@
       $('nzChainDir').value = p.dir;
     }
     if (TABS.includes(p.tab)) state.tab = p.tab;
-    if ((p.view === 'chart' || p.view === 'chain') && p.view !== state.view) showView(p.view);
+    if (VIEWS.includes(p.view) && p.view !== state.view) showView(p.view);
     select(p.sel, { from: 'history', root: p.root });
   }
 
@@ -330,8 +335,17 @@
     });
     document.querySelectorAll('[data-viewpane]').forEach((p) => { p.hidden = p.dataset.viewpane !== view; });
     $('nzChartTools').hidden = view !== 'chart';
+    /* The chain settings are not the By energy view's: faint and out of reach there (ensdf.css). */
+    const opts = document.querySelector('.nz-chainopts');
+    opts.classList.toggle('nz-away', view === 'lines');
+    opts.inert = view === 'lines';
     if (view === 'chart') chart.resize();
+    if (view === 'lines') renderLines();
   }
+
+  /* The legend unfolded: as the reader left it, or by the room the chart has. */
+  let chartSmall = false;
+  const legendOpen = () => state.legend.open ?? !chartSmall;
 
   function renderLegend() {
     const box = $('nzLegend');
@@ -340,18 +354,26 @@
     const theme = chart.theme;
     const pal = C.PALETTE[theme];
     const items = [];
+    const open = legendOpen();
+    const held = new Set(state.legend.held);
     const sw = (colour) => `<span class="nz-sw" style="background:${esc(colour)}"></span>`;
+    /* An entry is a button: a press holds its class picked out on the chart, and another lets it go. */
+    const item = (cls, colour, label) => `<li data-cls="${esc(String(cls))}"><button type="button" class="nz-legend-item" data-on-click="nz:legendHold" aria-pressed="${held.has(String(cls))}">${sw(colour)}<span>${label}</span></button></li>`;
+    /* The heading folds the legend away and brings it back; "Show all" lets go of every class held. */
+    const head = (title, classes) => `<div class="nz-legend-head"><button type="button" class="nz-legend-fold" data-on-click="nz:legendFold" aria-expanded="${open}" aria-controls="nzLegendBody"><svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5"/></svg><span>${title}</span></button>${classes ? `<button type="button" class="nz-link nz-legend-clear" data-on-click="nz:legendClear"${held.size ? '' : ' hidden'}>Show all</button>` : ''}</div>`;
+    const body = (html) => `<div class="nz-legend-body" id="nzLegendBody"${open ? '' : ' hidden'}>${html}</div>`;
+    box.classList.toggle('holding', held.size > 0 && (mode === 'halflife' || mode === 'mode'));
     if (mode === 'halflife') {
-      items.push(`<li data-cls="-2">${sw(pal.stable)}<span>stable</span></li>`);
-      C.HALF_LIFE_CLASSES.forEach((c, i) => items.push(`<li data-cls="${i}">${sw(pal.halfLife[i])}<span>${supHtml(c.label)}</span></li>`));
-      items.push(`<li data-cls="-1">${sw(pal.unknown)}<span>not known</span></li>`);
-      box.innerHTML = `<div class="nz-legend-head">Half-life of the ground state</div><ul class="nz-legend-list">${items.join('')}</ul>`;
+      items.push(item(-2, pal.stable, 'stable'));
+      C.HALF_LIFE_CLASSES.forEach((c, i) => items.push(item(i, pal.halfLife[i], supHtml(c.label))));
+      items.push(item(-1, pal.unknown, 'not known'));
+      box.innerHTML = head('Half-life of the ground state', true) + body(`<ul class="nz-legend-list">${items.join('')}</ul>`);
     } else if (mode === 'mode') {
-      for (const [k, label] of C.MODE_LEGEND) items.push(`<li data-cls="${k}">${sw(pal.mode[k])}<span>${supHtml(label)}</span></li>`);
-      box.innerHTML = `<div class="nz-legend-head">Main decay mode</div><ul class="nz-legend-list">${items.join('')}</ul>`;
+      for (const [k, label] of C.MODE_LEGEND) items.push(item(k, pal.mode[k], supHtml(label)));
+      box.innerHTML = head('Main decay mode', true) + body(`<ul class="nz-legend-list">${items.join('')}</ul>`);
     } else {
       const d = chart.domain;
-      if (!d) { box.innerHTML = `<div class="nz-legend-head">${supHtml(spec.label)}</div><p class="nz-dim">No values.</p>`; return; }
+      if (!d) { box.innerHTML = head(supHtml(spec.label), false) + body('<p class="nz-dim">No values.</p>'); return; }
       const stops = [];
       for (let i = 0; i <= 12; i++) {
         const t = i / 12;
@@ -360,12 +382,86 @@
       }
       const fmt = (x) => (mode === 'year' ? String(Math.floor(x)) : Math.abs(x) >= 1000 ? `${String(+(x / 1000).toPrecision(3))} MeV` : `${String(+x.toPrecision(3))} keV`).replace(/^-/, '−');
       const lo = d.kind === 'log' ? Math.pow(10, d.lo) : d.lo, hi = d.kind === 'log' ? Math.pow(10, d.hi) : d.hi;
-      box.innerHTML = `<div class="nz-legend-head">${supHtml(spec.label)}</div>
+      box.innerHTML = head(supHtml(spec.label), false) + body(`
         <div class="nz-ramp" style="background:linear-gradient(90deg,${stops.map(esc).join(',')})"></div>
         <div class="nz-ramp-ticks"><span>${esc(fmt(lo))}</span>${d.kind === 'diverging' ? '<span>0</span>' : ''}<span>${esc(fmt(hi))}${mode === 'year' ? '' : ' or more'}</span></div>
         <ul class="nz-legend-list"><li>${sw(pal.unknown)}<span>no value</span></li></ul>
-        <p class="nz-legend-note">${esc(spec.note || '')}</p>`;
+        <p class="nz-legend-note">${esc(spec.note || '')}</p>`);
     }
+  }
+
+  /* ---------------------------------------------------------------------
+     What is picked out on the chart
+     --------------------------------------------------------------------- */
+  /*
+    The chart draws faint whatever is not picked out. Three things pick out:
+    the legend's classes that are held, by a press on each; the class under
+    the pointer, for as long as it is there; and a set of nuclides found
+    elsewhere (the By energy view's). A nuclide is drawn in full where it is
+    in every one of those that is in use: of the classes held or pointed at,
+    and among the nuclides found.
+  */
+  let legendPoint = null;   // the class under the pointer
+  let legendQuiet = null;   // the class just pressed: the pointer still on it shows nothing more
+
+  function applyHighlight() {
+    const classes = state.colour === 'halflife' || state.colour === 'mode' ? new Set(state.legend.held) : new Set();
+    if (legendPoint !== null) classes.add(legendPoint);
+    const ids = state.pick ? state.pick.ids : null;
+    if (!classes.size && !ids) { chart.setHighlight(null); return; }
+    chart.setHighlight((n, c) => (!classes.size || classes.has(String(c))) && (!ids || ids.has(n.z * 1000 + n.a)));
+  }
+
+  /* The entries as held, without drawing the legend again: the pointer and the keyboard stay on the one pressed. */
+  function markLegend() {
+    const box = $('nzLegend');
+    const held = new Set(state.legend.held);
+    box.classList.toggle('holding', held.size > 0);
+    for (const li of box.querySelectorAll('li[data-cls]')) li.firstElementChild.setAttribute('aria-pressed', String(held.has(li.dataset.cls)));
+    const clear = box.querySelector('.nz-legend-clear');
+    if (clear) clear.hidden = !held.size;
+  }
+
+  function setupLegend() {
+    const box = $('nzLegend');
+    box.addEventListener('pointerover', (ev) => {
+      /* A finger does not point: its press holds. */
+      if (ev.pointerType === 'touch') return;
+      const li = ev.target.closest('li[data-cls]');
+      const cls = li ? li.dataset.cls : null;
+      if (cls !== null && cls === legendQuiet) return;
+      legendQuiet = null;
+      if (cls === legendPoint) return;
+      legendPoint = cls;
+      applyHighlight();
+    });
+    box.addEventListener('pointerleave', () => {
+      legendQuiet = null;
+      if (legendPoint === null) return;
+      legendPoint = null;
+      applyHighlight();
+    });
+    /* Folded by itself where the chart is small, until the reader says otherwise. */
+    new ResizeObserver((entries) => {
+      const r = entries[0].contentRect;
+      if (!r.width || !r.height) return;
+      const small = r.width < 520 || r.height < 560;
+      if (small === chartSmall) return;
+      chartSmall = small;
+      if (state.legend.open === null && chart) renderLegend();
+    }).observe($('nzChart'));
+  }
+
+  /* Nuclides picked out on the chart, {ids, text}, or none: the box over the legend says which, and lets them go. */
+  function pickOnChart(pick) {
+    state.pick = pick && pick.ids.size ? pick : null;
+    $('nzPicked').hidden = !state.pick;
+    $('nzPickedText').textContent = state.pick ? `Picked out: ${state.pick.text}.` : '';
+    if (!chart) return;
+    applyHighlight();
+    chart.setMarks(state.pick ? state.pick.ids : null);
+    /* Shown with all of them in view. */
+    if (state.pick) { setView('chart'); chart.frame([...state.pick.ids], 3); }
   }
 
   /* ---------------------------------------------------------------------
@@ -506,6 +602,8 @@
     fullState();
     $('nzColour').value = state.colour;
     renderChainControls();
+    setupSearch();
+    setupLines();
     chart = KVOT_ENSDF_CHART.createChart($('nzChart'), {
       onSelect: (s) => select(s, { from: s.via === 'key' ? 'keys' : 'chart', centre: s.via !== 'chart' }),
       onHover: (n, x, y) => { if (n) showTip(chartTip(n), x, y); else hideTip(); },
@@ -580,9 +678,33 @@
      Actions
      --------------------------------------------------------------------- */
   registerActions({
-    'nz:searchKey': (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); runSearch(); } },
-    'nz:search': () => runSearch(),
-    'nz:colour': (ev, el) => { state.colour = el.value; chart.setMode(state.colour); renderLegend(); saveState(); },
+    'nz:colour': (ev, el) => {
+      /* The classes held were the other colours'. */
+      state.colour = el.value;
+      state.legend.held = [];
+      legendPoint = null;
+      chart.setMode(state.colour);
+      renderLegend();
+      applyHighlight();
+      saveState();
+    },
+    'nz:legendHold': (ev, el) => {
+      const cls = el.closest('li').dataset.cls;
+      const held = state.legend.held;
+      if (held.includes(cls)) held.splice(held.indexOf(cls), 1); else held.push(cls);
+      legendQuiet = cls;
+      legendPoint = null;
+      markLegend();
+      applyHighlight();
+    },
+    'nz:legendClear': () => { state.legend.held = []; legendPoint = null; markLegend(); applyHighlight(); $('nzLegend').querySelector('.nz-legend-fold').focus(); },
+    'nz:legendFold': () => {
+      state.legend.open = !legendOpen();
+      renderLegend();
+      $('nzLegend').querySelector('.nz-legend-fold').focus();
+      saveState();
+    },
+    'nz:pickClear': () => pickOnChart(null),
     'nz:db': (ev, el) => switchDb(el.value),
     'nz:open': () => $('nzFile').click(),
     'nz:getOpen': () => { closeGet(); $('nzFile').click(); },
@@ -615,29 +737,6 @@
     'nz:chartCsv': () => { if (state.idx) chartCsv(); },
   });
 
-  function runSearch() {
-    const q = $('nzSearch').value;
-    const p = pickFromQuery(q);
-    if (!p) {
-      notifyUser(state.idx ? `No nuclide called “${q.trim()}” in ${state.source.label}. Try 60Co, U-238, Tc-99m or an element name.` : 'The database is still loading.');
-      return;
-    }
-    select(p, { from: 'search' });
-  }
-
-  /* Legend hover: light up one class, dim the rest. */
-  function setupLegendHover() {
-    const box = $('nzLegend');
-    box.addEventListener('pointerover', (ev) => {
-      const li = ev.target.closest('li[data-cls]');
-      if (!li) return;
-      const cls = li.dataset.cls;
-      const want = state.colour === 'halflife' ? +cls : cls;
-      chart.setHighlight((n, c) => c === want);
-    });
-    box.addEventListener('pointerleave', () => chart.setHighlight(null));
-  }
-
   window.ENSDFPage = {
     get state() { return state; },
     get chart() { return chart; },
@@ -646,7 +745,7 @@
   };
 
   function boot() {
-    setupLegendHover();
+    setupLegend();
     start().catch((e) => reportFailure('ensdf:start', e, { userMessage: 'The chart could not be loaded.' }));
   }
   // Started when the page is parsed, and never before this file has given ui its names, below.
@@ -655,6 +754,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    select, remember, computeChain,
+    select, remember, computeChain, pickFromQuery, pickOnChart,
   });
 }(EnsdfUI));

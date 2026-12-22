@@ -94,6 +94,7 @@
     let geo = null;
     let hot = null;
     let cursor = null;     // time index of the set cursor
+    let cursorTime = null; // the time it stands at, where that is not one of the times drawn
     let pointerAt = null;  // time index under the pointer
     const els = { lines: [], total: null, cursor: null, cursorLabel: null, plot: null };
 
@@ -116,6 +117,7 @@
       hot = null;
       pointerAt = null;
       if (cursor !== null && (!d || cursor >= d.times.length)) cursor = null;
+      if (cursor === null) cursorTime = null;
       while (svg.firstChild) svg.removeChild(svg.firstChild);
       tip.hidden = true;
       const col = colours();
@@ -272,18 +274,20 @@
 
     function showCursor(at) {
       const i = at ?? cursor;
-      if (!geo || i === null || i === undefined) {
-        if (els.cursor) { els.cursor.setAttribute('visibility', 'hidden'); els.cursorLabel.setAttribute('visibility', 'hidden'); }
-        return;
-      }
-      const t = geo.tv[i];
-      if (data.xLog && !(t > 0)) return;
+      const hide = () => { if (els.cursor) { els.cursor.setAttribute('visibility', 'hidden'); els.cursorLabel.setAttribute('visibility', 'hidden'); } };
+      if (!geo || i === null || i === undefined) { hide(); return; }
+      /* At rest the cursor may stand at a time of its own, between two of those drawn. */
+      const rest = at === null || at === undefined;
+      const t = rest && cursorTime !== null ? cursorTime : geo.tv[i];
+      if (data.xLog && !(t > 0)) { if (rest && cursorTime !== null) hide(); return; }
       const x = geo.fx(t);
       els.cursor.setAttribute('x1', x); els.cursor.setAttribute('x2', x);
       els.cursor.setAttribute('visibility', 'visible');
       els.cursorLabel.setAttribute('x', Math.min(Math.max(x, geo.m.l + 30), geo.m.l + geo.pw - 30));
       while (els.cursorLabel.firstChild) els.cursorLabel.removeChild(els.cursorLabel.firstChild);
-      richText(els.cursorLabel, `${numText(t)} ${data.tScale.unit}`, 10);
+      /* A time of its own is said as it was given, where three figures would round it: 1234 y, not 1230 y. */
+      const own = rest && cursorTime !== null && t >= 1e-3 && t < 1e5;
+      richText(els.cursorLabel, `${own ? String(+t.toPrecision(6)) : numText(t)} ${data.tScale.unit}`, 10);
       els.cursorLabel.setAttribute('visibility', 'visible');
     }
 
@@ -346,8 +350,8 @@
       render,
       /** Pick out member k (from outside: the table, the chain drawing), or none. */
       setHot(k) { hot = k === undefined ? null : k; paintHot(); },
-      /** Put the cursor at time index i, or take it away. */
-      setCursor(i) { cursor = i === undefined ? null : i; showCursor(); },
+      /** Put the cursor at time index i, or take it away. With `time`, in the axis's unit, the cursor stands at that time and i is the nearest of those drawn. */
+      setCursor(i, time) { cursor = i === undefined ? null : i; cursorTime = cursor !== null && time !== undefined ? time : null; showCursor(); },
       get cursor() { return cursor; },
       /** The drawing as a stand-alone SVG file. */
       svgFile() {

@@ -4,7 +4,8 @@
    The panel beside the views: its tabs, and four of them -- the nuclide
    selected (its states, decay, daughters and parents, Q-values and
    evaluation), its adopted levels, the radiation of its decay and its data
-   sets, the last three from the detail file of its mass number. The
+   sets, the last three from the detail file of its mass number, each saved
+   as a CSV file by the button in its heading. The
    Inventory tab is ensdf-ui-inventory.js; the About tab is the page's own.
    The map of the page's files is in ensdf-ui-core.js.
    ========================================================================== */
@@ -14,10 +15,11 @@
   // What this file uses of the files before it.
   const {
     // ensdf-ui-core.js
-    $, esc, state, saveState, nameHtml, nucLink, supHtml, statedModes, fmtDate,
+    $, esc, state, saveState, nameHtml, nucLink, supHtml, statedModes, fmtDate, download, cell,
   } = ui;
 
   const C = KVOT_ENSDF_CORE;
+  const INV = KVOT_ENSDF_INVENTORY;
   const P = KVOT_ENSDF;
   /* How many levels, and lines of one kind of radiation, a tab lists before it asks. */
   const LEVEL_PAGE = 150;
@@ -85,6 +87,8 @@
     }
     html.push('<dl class="nz-facts">');
     html.push(`<dt>Half-life</dt><dd>${halfLifeHtml(st)}</dd>`);
+    /* Decays a second in a gram: the mass number stands for the molar mass, as on the Inventory tab. */
+    if (!st.st && st.ts > 0) html.push(`<dt>Specific activity</dt><dd>${supHtml(INV.numText(((Math.LN2 / st.ts) * C.AVOGADRO) / a))} Bq/g</dd>`);
     if (k > 0) html.push(`<dt>Level energy</dt><dd>${valUnc(st.e, st.de, 'keV')}</dd>`);
     html.push(`<dt>Spin and parity</dt><dd>${st.j ? esc(st.j) : '<span class="nz-dim">not assigned</span>'}</dd>`);
     const inferred = (st.br || []).filter((b) => b[3]);
@@ -108,6 +112,7 @@
     }
     if (daughters.length) html.push(`<dt>Daughters</dt><dd><ul class="nz-modes">${daughters.join('')}</ul></dd>`);
     html.push(`<dt>Parents</dt><dd>${parentsHtml(z, a, k)}</dd>`);
+    html.push(emittedHtml(st));
     if (st.mu) html.push(`<dt>Magnetic moment</dt><dd>${esc(st.mu.replace(/\s*\(.*\)$/, ''))} μ<sub>N</sub></dd>`);
     if (st.qm) html.push(`<dt>Quadrupole moment</dt><dd>${esc(st.qm.replace(/\s*\(.*\)$/, ''))} b</dd>`);
     html.push('</dl>');
@@ -149,6 +154,25 @@
       </dl>`);
     }
     pane.innerHTML = html.join('');
+  }
+
+  /*
+    What a radioactive state gives off in one decay, as the reader worked it
+    out of the decay data sets and the Inventory tab counts it: alpha
+    particles with the recoil, electrons (beta particles, conversion and
+    Auger electrons), photons. Nothing where the database has none of it.
+  */
+  function emittedHtml(st) {
+    if (st.st || !st.emit) return '';
+    const parts = [['α', st.emit[0]], ['electrons', st.emit[1]], ['photons', st.emit[2]]].filter((p) => p[1] > 0);
+    if (!parts.length) return '';
+    const notes = [];
+    if (st.emitx & 1) notes.push('not all of it is known');
+    if (st.emitx & 6) notes.push('estimated in part');
+    /* What an isomer it decays to gives off is the isomer's own: 137Cs has next to no photons, 137mBa has them. */
+    const feeds = (st.br || []).some((b) => b[2].some(([dz, da, dk]) => { const n = state.idx.get(dz, da); return !!(n && n.s[dk] && !n.s[dk].st); }));
+    if (feeds) notes.push('its own, without its daughters’');
+    return `<dt>Energy per decay</dt><dd>${parts.map(([label, v]) => `${label} ${supHtml(INV.numText(v))}`).join(' · ')} MeV${notes.length ? ` <span class="nz-dim">(${notes.join('; ')})</span>` : ''}</dd>`;
   }
 
   /*
@@ -287,7 +311,7 @@
       }
       const rows = det.lv;
       const show = state.levelsAll ? rows.length : Math.min(rows.length, LEVEL_PAGE);
-      const html = [`<div class="nz-pane-head"><h3>Adopted levels of ${nameHtml(z, a, 0, nuc)}</h3><span class="nz-dim">${rows.length.toLocaleString('en')} levels, ${(det.gm || []).length.toLocaleString('en')} γ rays</span></div>`];
+      const html = [`<div class="nz-pane-head"><h3>Adopted levels of ${nameHtml(z, a, 0, nuc)}</h3><span class="nz-pane-tools"><span class="nz-dim">${rows.length.toLocaleString('en')} levels, ${(det.gm || []).length.toLocaleString('en')} γ rays</span>${csvButton('levels', 'every level, and the γ rays leaving each')}</span></div>`];
       html.push('<div class="nz-table-wrap"><table class="nz-table nz-levels"><thead><tr><th>E (keV)</th><th class="text">Jπ</th><th class="text">T½</th></tr></thead><tbody>');
       for (let i = 0; i < show; i++) {
         const [e, de, j, t, dt, ms, q, modes, k] = rows[i];
@@ -316,7 +340,7 @@
       const nuc = state.idx.get(z, a);
       const list = ((det && det.rad) || []).filter((r) => r.s === k);
       const title = `<div class="nz-pane-head"><h3>Radiation from the decay of ${nameHtml(z, a, k, nuc)}</h3>
-        <span class="nz-sort">Sort <button type="button" class="${state.radSort === 'energy' ? 'active' : ''}" data-on-click="nz:radSort" data-sort="energy">by energy</button><button type="button" class="${state.radSort === 'intensity' ? 'active' : ''}" data-on-click="nz:radSort" data-sort="intensity">by intensity</button></span></div>`;
+        <span class="nz-pane-tools"><span class="nz-sort">Sort <button type="button" class="${state.radSort === 'energy' ? 'active' : ''}" data-on-click="nz:radSort" data-sort="energy">by energy</button><button type="button" class="${state.radSort === 'intensity' ? 'active' : ''}" data-on-click="nz:radSort" data-sort="intensity">by intensity</button></span>${list.length ? csvButton('radiation', 'every line of every decay data set of this state') : ''}</span></div>`;
       if (!list.length) {
         pane.innerHTML = title + `<p class="nz-dim">${nuc.s[k] && nuc.s[k].st ? 'A stable state does not decay.' : 'This database has no decay data set with this state as its parent.'}</p>`;
         return;
@@ -374,7 +398,7 @@
       const nuc = state.idx.get(z, a);
       if (!det) { pane.innerHTML = '<p class="nz-dim">No data sets.</p>'; return; }
       const kinds = { adopted: 'adopted', decay: 'decay', reaction: 'reaction', comments: 'comments', references: 'references' };
-      const html = [`<div class="nz-pane-head"><h3>Data sets for ${nameHtml(z, a, 0, nuc)}</h3><span class="nz-dim">${det.ds.length}</span></div>`];
+      const html = [`<div class="nz-pane-head"><h3>Data sets for ${nameHtml(z, a, 0, nuc)}</h3><span class="nz-pane-tools"><span class="nz-dim">${det.ds.length}</span>${csvButton('datasets', 'the data sets filed under this nuclide')}</span></div>`];
       html.push('<div class="nz-table-wrap"><table class="nz-table"><thead><tr><th class="text">Kind</th><th class="text">Data set</th><th class="text">References</th><th class="text">Publication</th><th class="text">Entered</th></tr></thead><tbody>');
       for (const [kind, dsid, ref, pub, date] of det.ds) {
         html.push(`<tr><td class="text"><span class="nz-kind nz-kind-${esc(kinds[kind] || 'reaction')}">${esc(kinds[kind] || kind)}</span></td><td class="text">${esc(dsid)}</td><td class="text nz-dim">${esc(ref || '')}</td><td class="text">${esc(pub || '')}</td><td class="text">${esc(fmtDate(date || ''))}</td></tr>`);
@@ -391,7 +415,72 @@
     });
   }
 
+  /* ---------------------------------------------------------------------
+     The three tabs saved
+     --------------------------------------------------------------------- */
+  /* All of what a tab lists, not only the rows it shows before it asks. */
+  /* What it saves is its name to a screen reader, and in Help: no tooltip, which a touch screen and a keyboard never see. */
+  const csvButton = (what, saves) => `<button type="button" class="nz-btn secondary small" data-on-click="nz:paneCsv" data-what="${what}" aria-label="Save as a CSV file: ${esc(saves)}">CSV</button>`;
+  const modesText = (modes) => (Array.isArray(modes) ? modes.map((d) => `${d[0]}${d[1] === '=' ? '=' : ' ' + d[1] + ' '}${d[2]}${d[3] ? ' ' + d[3] : ''}`).join('; ') : '');
+
+  function paneCsv(what) {
+    if (!state.sel || !state.idx) return;
+    const { z, a, k } = state.sel;
+    const nuc = state.idx.get(z, a);
+    const all = state.details.get(a);
+    const det = all && all.nuc[z];
+    if (!det) return;
+    let rows = null;
+    let who = C.name(z, a, 0, nuc);
+    if (what === 'levels' && det.lv) {
+      const gam = new Map();
+      for (const g of det.gm || []) {
+        if (!gam.has(g[0])) gam.set(g[0], []);
+        gam.get(g[0]).push(g);
+      }
+      rows = [['level (keV)', 'unc', 'uncertain', 'J pi', 'half-life', 'unc', 'metastable flag', 'state', 'decay modes',
+        'gamma ray (keV)', 'unc', 'relative intensity', 'unc', 'multipolarity', 'mixing ratio', 'unc', 'conversion coefficient', 'total intensity', 'final level (keV)']];
+      det.lv.forEach((lv, i) => {
+        const [e, de, j, t, dt, ms, q, modes, sk] = lv;
+        const isState = sk !== undefined && sk !== '' && sk >= 0;
+        rows.push([e, de, q, j, t, dt, ms, isState ? (sk === 0 ? 'ground state' : C.isomerLabel(nuc, sk)) : '', modesText(modes)]);
+        /* A γ ray is a row of its own under its level, the level's energy said again. */
+        for (const g of gam.get(i) || []) {
+          const lf = g[10];
+          rows.push([e, '', '', '', '', '', '', '', '', g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], lf !== undefined && lf !== '' && lf >= 0 && det.lv[lf] ? det.lv[lf][0] : '']);
+        }
+      });
+    } else if (what === 'radiation') {
+      const list = (det.rad || []).filter((r) => r.s === k);
+      if (!list.length) return;
+      who = C.name(z, a, k, nuc);
+      rows = [['decay', 'data set', 'filed under', 'radiation', 'energy (keV)', 'unc', 'intensity', 'unc', 'intensity is', 'mean energy (keV)',
+        'level (keV): a gamma ray leaves it, the others feed it', 'multipolarity', 'log ft', 'hindrance factor']];
+      const particle = { N: 'neutron', P: 'proton', A: 'alpha', D: 'deuteron', T: 'triton' };
+      for (const r of list) {
+        const under = state.idx.get(r.under[0], r.under[1]);
+        const lead = [r.mode, r.dsid, under ? C.name(r.under[0], r.under[1], 0, under).text : r.under.join(',')];
+        const pct = '% per decay';
+        for (const x of r.g || []) rows.push([...lead, 'gamma', x[0], x[1], x[2], x[3], r.grel ? 'relative' : pct, '', x[5], x[4]]);
+        for (const x of r.al || []) rows.push([...lead, 'alpha', x[0], x[1], x[2], x[3], pct, '', x[4], '', '', x[5]]);
+        for (const x of r.b || []) rows.push([...lead, 'beta-, end point', x[0], x[1], x[3], x[4], pct, x[2], x[5], '', x[6]]);
+        for (const x of r.ec || []) {
+          if (x[1]) rows.push([...lead, 'beta+, end point', x[0], '', x[1], x[2], pct, x[5], x[6], '', x[7]]);
+          if (x[3]) rows.push([...lead, 'electron capture', x[0], '', x[3], x[4], pct, '', x[6], '', x[7]]);
+        }
+        for (const x of r.p || []) rows.push([...lead, particle[x[0]] || x[0], x[1], x[2], x[3], x[4], '', '', x[5]]);
+      }
+    } else if (what === 'datasets') {
+      rows = [['kind', 'data set', 'references', 'publication', 'entered (YYYYMM)']];
+      for (const d of det.ds) rows.push([d[0], d[1], d[2], d[3], d[4]]);
+    }
+    if (!rows) return;
+    const rel = state.source ? state.source.summary.release.id || 'ensdf' : 'ensdf';
+    download(`ensdf-${rel}-${who.key}-${what}.csv`, String.fromCharCode(0xFEFF) + rows.map((r) => r.map(cell).join(',')).join('\r\n'), 'text/csv');
+  }
+
   registerActions({
+    'nz:paneCsv': (ev, el) => paneCsv(el.dataset.what),
     'nz:tab': (ev, el) => { state.tab = el.dataset.tab; renderPanel(); ui.remember('tab'); saveState(); },
     'nz:state': (ev, el) => { ev.preventDefault(); if (state.sel) ui.select({ z: state.sel.z, a: state.sel.a, k: +el.dataset.k }, { from: 'panel' }); },
     'nz:chainHere': () => { if (state.sel) ui.select(state.sel, { from: 'panel' }); },

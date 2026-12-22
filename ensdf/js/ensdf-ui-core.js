@@ -12,14 +12,20 @@
                           zoomed and dragged, the settings it is built by,
                           its table and its files
      ensdf-ui-inventory   the Inventory tab: the chain's inventory over time
+     ensdf-ui-find        finding a nuclide: the search field and what it
+                          offers while a name is typed, and the By energy
+                          view, the nuclides that have a line at an energy
      ensdf-ui             the page started: the databases, the selection and
-                          the way back, the chart and its legend, the views,
-                          the panel's width, the full window
+                          the way back, the chart, its legend and what is
+                          picked out on it, the views, the panel's width,
+                          the full window
 
    The reading is ensdf-parse.js, the shared logic ensdf-core.js, the chart
    ensdf-chart.js, the chain drawing ensdf-chain.js and the inventory chart
    ensdf-inventory.js, with what those draw by alike in ensdf-dom.js; the
-   databases come from ensdf-sources.js and their menu from ensdf-menu.js.
+   databases come from ensdf-sources.js and their menu from ensdf-menu.js;
+   what a name being typed may come to is ensdf-suggest.js, and the lines of
+   a database and the nuclides that have them ensdf-lines.js.
    These files keep the state, load and switch databases, and fill the
    panel and the views.
 
@@ -47,8 +53,9 @@ const EnsdfUI = {};
   const $ = (id) => document.getElementById(id);
   const esc = (s) => kvotEscapeHtml(s);
   const STORAGE_KEY = 'kvot-ensdf-v1';
-  /* The panel's tabs, as the page has them. */
+  /* The panel's tabs, as the page has them, and the main area's views. */
   const TABS = ['nuclide', 'levels', 'radiation', 'datasets', 'inventory', 'about'];
+  const VIEWS = ['chart', 'chain', 'lines'];
 
   /* ---------------------------------------------------------------------
      State
@@ -68,8 +75,14 @@ const EnsdfUI = {};
     tab: 'nuclide',
     colour: 'halflife',
     chainOpt: { minBranch: 0, life: 'iso', overlay: true, dir: 'down', style: 'grid' },   // dir: 'down' to the daughters, 'up' to the parents; style: how the chain is drawn, 'grid' (Z across, A down) or 'series' (circles as rdc.html draws them)
-    inv: { from: 0, end: 0, unit: 'y', qty: 'Bq', sum: false, xLog: true, yLog: true, for: '', cursor: null },   // sum: an energy integrated over time
+    inv: { from: 0, end: 0, unit: 'y', qty: 'Bq', sum: false, xLog: true, yLog: true, for: '', cursor: null, at: null },   // sum: an energy integrated over time; cursor: the drawn time the table shows; at: a time typed in its place, in the span's unit
     inventories: {},       // chain start key ('up:' first for the parents) -> {member key: [value, unit]}
+    /* The By energy view: g gamma rays or a alpha particles; the energies as typed; how far off a line may
+       be, keV; the least intensity, % of decays; the least half-life (an id of ensdf-ui-find.js's LIVES);
+       the column the list is ordered by, and whether that order is turned round. */
+    lines: { kind: 'g', text: '', tol: 1, minI: 0, life: 'any', by: 'intensity', rev: false },
+    pick: null,            // nuclides picked out on the chart, the rest drawn faint: {ids: Set of z * 1000 + a, text}
+    legend: { open: null, held: [] },   // open: the legend unfolded, or null for by the room there is; held: the classes kept picked out
     levelsAll: false,
     radSort: 'energy',
     radAll: false,
@@ -82,7 +95,7 @@ const EnsdfUI = {};
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         colour: state.colour, chainOpt: state.chainOpt, tab: state.tab, view: state.view, panelWidth: state.panelWidth,
-        dbKey: state.dbKey, sel: state.sel, radSort: state.radSort,
+        dbKey: state.dbKey, sel: state.sel, radSort: state.radSort, lines: state.lines, legendOpen: state.legend.open,
         inv: { from: state.inv.from, end: state.inv.end, unit: state.inv.unit, qty: state.inv.qty, sum: state.inv.sum, xLog: state.inv.xLog, yLog: state.inv.yLog, for: state.inv.for },
         inventories: Object.fromEntries(Object.entries(state.inventories).slice(-20)),
       }));
@@ -120,7 +133,18 @@ const EnsdfUI = {};
           state.inventories[k] = clean;
         }
       }
-      if (['chart', 'chain'].includes(s.view)) state.view = s.view;
+      if (VIEWS.includes(s.view)) state.view = s.view;
+      if (s.lines && typeof s.lines === 'object') {
+        const L = state.lines;
+        if (s.lines.kind === 'a' || s.lines.kind === 'g') L.kind = s.lines.kind;
+        if (typeof s.lines.text === 'string') L.text = s.lines.text.slice(0, 200);
+        if (s.lines.tol >= 0 && Number.isFinite(s.lines.tol)) L.tol = s.lines.tol;
+        if (s.lines.minI >= 0 && Number.isFinite(s.lines.minI)) L.minI = s.lines.minI;
+        if (typeof s.lines.life === 'string') L.life = s.lines.life;
+        if (['intensity', 'energy', 'name', 'life'].includes(s.lines.by)) L.by = s.lines.by;
+        L.rev = s.lines.rev === true;
+      }
+      if (typeof s.legendOpen === 'boolean') state.legend.open = s.legendOpen;
       if (Number.isFinite(s.panelWidth)) state.panelWidth = s.panelWidth;
       if (typeof s.dbKey === 'string') state.dbKey = s.dbKey;
       if (s.radSort === 'intensity') state.radSort = 'intensity';
@@ -232,6 +256,6 @@ const EnsdfUI = {};
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    $, esc, state, TABS, saveState, loadState, nameHtml, nucLink, supHtml, statedModes, nameOf, fmtDate, lifeOption, chainRows, showTip, hideTip, download, cell, savePng,
+    $, esc, state, TABS, VIEWS, saveState, loadState, nameHtml, nucLink, supHtml, statedModes, nameOf, fmtDate, lifeOption, chainRows, showTip, hideTip, download, cell, savePng,
   });
 }(EnsdfUI));

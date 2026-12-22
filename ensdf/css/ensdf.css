@@ -1,8 +1,9 @@
 /* ==========================================================================
    ENSDF.HTML
 
-   A toolbar, then the main area (the chart of nuclides, or the decay-chain
-   chart) beside a panel of tabs with a drag handle between them. Colours
+   A toolbar, then the main area (the chart of nuclides, the decay-chain
+   chart, or the nuclides found by energy) beside a panel of tabs with a
+   drag handle between them. Colours
    are the tokens in kvot.css, so the page follows the theme toggle; the few
    below are the chart's own. Class prefix: nz-.
 
@@ -54,6 +55,35 @@
   background: var(--bg-secondary);
 }
 .nz-search { display: flex; gap: 4px; }
+/* The field and, under it, what a name being typed may come to. */
+.nz-searchbox { position: relative; display: flex; flex: 0 1 auto; min-width: 0; }
+.nz-suggest {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 0;
+  z-index: 30;
+  box-sizing: border-box;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 24px));
+  max-height: min(320px, 60vh);
+  overflow: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  box-shadow: 0 6px 20px var(--shadow-color);
+  font-size: 12.5px;
+}
+.nz-suggest[hidden] { display: none; }
+.nz-suggest li { display: flex; gap: 10px; align-items: baseline; padding: 4px 8px; border-radius: 5px; color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+.nz-suggest li:hover { background: var(--bg-secondary); }
+.nz-suggest li.active { background: var(--bg-secondary); box-shadow: inset 2px 0 0 var(--nz-select); color: var(--text-primary); }
+.nz-sug-name { flex: none; min-width: 3.6em; color: var(--text-primary); font-weight: 600; }
+.nz-sug-long { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
+.nz-sug-life { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
 .nz-search input {
   box-sizing: border-box;
   width: 230px;
@@ -199,6 +229,11 @@
   font: 12px var(--font-sans);
 }
 .nz-chainopts select:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+/* Faint and out of reach in the By energy view, which they do not serve
+   (ensdf-ui.js makes them inert there): they keep their room, so that the
+   tabs do not move as the view changes. On a phone, where they stand over
+   the tabs and room is short, they go. */
+.nz-chainopts.nz-away { opacity: 0.4; }
 .nz-views [data-view], .nz-tabs button {
   padding: 6px 12px;
   border: 1px solid transparent;
@@ -221,7 +256,7 @@
 /* An open view tab has the colour of what lies under it: the chart's
    background, or the chain view's bar. */
 .nz-views [data-view="chart"].active { background: var(--nz-chart-bg); }
-.nz-views [data-view="chain"].active { background: var(--bg-surface); }
+.nz-views [data-view="chain"].active, .nz-views [data-view="lines"].active { background: var(--bg-surface); }
 .nz-views [data-view]:focus-visible, .nz-tabs button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 .nz-tabname { font-weight: 600; color: var(--text-primary); }
 /* Down the chart's right side, on the chart itself as map controls are: its
@@ -336,7 +371,25 @@
 .nz-pane-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; }
 .nz-pane-head h3 { margin-top: 2px; }
 
-/* ---- the legend over the chart (at the foot of .nz-chart-side) ---------- */
+/* ---- the foot of .nz-chart-side: what is picked out, and the legend ------ */
+.nz-chart-foot { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
+.nz-chart-foot > * { pointer-events: auto; }
+/* The nuclides picked out on the chart (the By energy view's), and the way back to all of them. */
+.nz-picked {
+  flex: none;
+  box-sizing: border-box;
+  max-width: 260px;
+  padding: 6px 10px;
+  border: 1px solid var(--nz-select);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  box-shadow: 0 2px 10px var(--shadow-color);
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.nz-picked[hidden] { display: none; }
+.nz-picked .nz-link { white-space: nowrap; }
 .nz-legend {
   flex: 0 1 auto;
   min-height: 0;
@@ -351,10 +404,54 @@
   font-size: 11px;
   line-height: 1.35;
 }
-.nz-legend-head { margin: 0 0 5px; font-weight: 700; color: var(--text-primary); }
+/* The heading folds the legend away and brings it back: its mark points
+   down while the legend is open and to the right while it is folded. */
+.nz-legend-head { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; margin: 0; }
+.nz-legend-fold {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-primary);
+  font: 700 11px/1.35 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.nz-legend-fold svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.nz-legend-fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.nz-legend-fold:focus-visible, .nz-legend-item:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.nz-legend-clear { flex: none; font-size: 10.5px; }
+.nz-legend-clear[hidden] { display: none; }
+.nz-legend-body { margin-top: 5px; }
+.nz-legend-body[hidden] { display: none; }
 .nz-legend-list { margin: 0; padding: 0; list-style: none; columns: 1; }
 .nz-legend-list li { display: flex; gap: 6px; align-items: center; padding: 1px 2px; border-radius: 3px; color: var(--text-secondary); cursor: default; }
-.nz-legend-list li:hover { background: var(--bg-secondary); color: var(--text-primary); }
+/* An entry that stands for a class is a button: pointed at, its class is
+   picked out on the chart; pressed, it is held, and the entries not held
+   lose their colour as the chart's cells do. */
+.nz-legend-list li[data-cls] { padding: 0; }
+.nz-legend-item {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  padding: 1px 2px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nz-legend-item:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.nz-legend-item[aria-pressed="true"] { color: var(--text-primary); font-weight: 700; }
+.nz-legend.holding .nz-legend-item[aria-pressed="false"] .nz-sw { opacity: 0.25; }
 .nz-sw { flex: none; width: 12px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
 [data-theme="dark"] .nz-sw { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
 .nz-ramp { height: 12px; border-radius: 3px; }
@@ -549,6 +646,80 @@ a.nz-nuc:hover { text-decoration: underline; }
 .nz-chain-tab { max-width: 900px; }
 .nz-chain-tab td { white-space: normal; }
 
+/* ---- nuclides by energy --------------------------------------------------- */
+/* A bar that says what is looked for, with what can be done with what is
+   found at its right end; a quieter row for which lines and nuclides count;
+   then the list, which scrolls. */
+.nz-linesview { display: flex; flex-direction: column; background: var(--bg-primary); }
+.nz-linesview[hidden] { display: none; }
+.nz-lines-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 7px 12px;
+  background: var(--bg-surface);
+}
+.nz-lines-bar .nz-field { color: var(--text-primary); }
+.nz-lines-bar input[type=text] {
+  box-sizing: border-box;
+  height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  font: 13px var(--font-sans);
+}
+.nz-lines-bar input[type=text]:focus-visible, .nz-lines-opts select:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.nz-lines-bar input[aria-invalid] { border-color: var(--color-kvot-accent); box-shadow: 0 0 0 1px var(--color-kvot-accent); }
+.nz-lines-e { width: 15em; }
+.nz-lines-tol { width: 4.2em; }
+.nz-lines-tools { display: inline-flex; gap: 4px; align-items: center; }
+.nz-lines-tools[hidden] { display: none; }
+.nz-lines-opts {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  padding: 0 12px 7px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-surface);
+}
+.nz-lines-opts .nz-field { gap: 5px; font-size: 11px; color: var(--text-muted); }
+.nz-lines-opts .nz-field select { height: 24px; padding: 1px 4px; font-size: 11px; }
+.nz-lines-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 12px 16px; line-height: 1.5; }
+/* Before anything is looked for: what to type, in the middle of where the list will be. */
+.nz-lines-empty { max-width: 460px; margin: 9vh auto 0; text-align: center; color: var(--text-secondary); }
+.nz-lines-empty[hidden] { display: none; }
+.nz-lines-empty h2 { margin: 0 0 8px; font: 700 1.15rem var(--font-sans); color: var(--text-primary); }
+.nz-lines-empty p { margin: 0 0 8px; }
+.nz-lines-sum { margin: 0 0 8px; color: var(--text-secondary); }
+.nz-lines-sum:empty { display: none; }
+.nz-lines-sum b { color: var(--text-primary); }
+.nz-lines-bad { color: var(--color-kvot-accent); }
+.nz-lines-table { max-width: 760px; }
+/* One nuclide is one group of rows, and the stripes go by the group. */
+.nz-lines-table tbody tr:nth-child(even) { background: none; }
+.nz-lines-table tbody:nth-of-type(even) { background: var(--table-stripe); }
+.nz-lines-table tbody tr + tr td { border-top: 0; }
+.nz-lines-table tbody tr:not(:last-child) td { border-bottom: 0; }
+.nz-lines-nuc { font-weight: 600; }
+/* A heading the list can be ordered by: a button, with a mark for the order in use. */
+.nz-th { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.nz-th:hover { color: var(--link-color); }
+.nz-th:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; border-radius: 2px; }
+th[aria-sort] .nz-th::after { content: ''; display: inline-block; margin-left: 5px; border: 4px solid transparent; vertical-align: middle; }
+th[aria-sort="descending"] .nz-th::after { border-top-color: currentColor; border-bottom-width: 0; }
+th[aria-sort="ascending"] .nz-th::after { border-bottom-color: currentColor; border-top-width: 0; }
+.nz-linesview .nz-note { max-width: 760px; margin-top: 12px; padding-left: 18px; }
+.nz-linesview .nz-note li { margin-bottom: 4px; }
+/* The (i) at the bar's end keeps its place where the bar wraps. */
+.nz-lines-bar .kvot-info-slot { flex: none; }
+
+/* A tab's list saved as a file: the button at the end of the tab's heading. */
+.nz-pane-tools { display: inline-flex; gap: 8px; align-items: center; }
+
 /* ---- about --------------------------------------------------------------- */
 .nz-help { line-height: 1.6; }
 .nz-help h2 { margin: 2px 0 10px; font: 700 1.25rem var(--font-sans); }
@@ -568,7 +739,12 @@ a.nz-nuc:hover { text-decoration: underline; }
   /* the search has a line of its own, shared in the full window with the mark */
   .nz-search { flex: 1 1 100%; }
   :root.nz-full .nz-search { flex-basis: calc(100% - 44px); }
+  .nz-searchbox { flex: 1 1 auto; }
   .nz-search input { flex: 1 1 auto; width: auto; }
+  .nz-lines-e { width: 11em; }
+  .nz-lines-empty { margin-top: 4vh; }
+  /* Six columns on a screen 360 px wide: closer together, so that the intensities are not off its edge. */
+  .nz-lines-table th, .nz-lines-table td { padding-left: 2px; padding-right: 4px; }
   .nz-barright { flex-basis: 100%; }
   .nz-status { text-align: left; }
   .nz-body { display: flex; flex-direction: column; }
@@ -582,8 +758,14 @@ a.nz-nuc:hover { text-decoration: underline; }
   .nz-legend-note { display: none; }
   .nz-tools .nz-btn { display: none; }
   .nz-chainopts { margin-left: 0; padding: 6px 0; border-left: 0; }
+  .nz-chainopts.nz-away { display: none; }
 }
 @media (pointer: coarse) {
+  /* A field under 16 px makes a phone's browser zoom the page in as it is tapped, and leave it so. */
+  .nz-search input, .nz-lines-bar input[type=text], .nz-lines-bar select, .nz-lines-opts .nz-field select { font-size: 16px; }
+  .nz-lines-bar select, .nz-lines-opts .nz-field select { height: 30px; }
+  .nz-suggest li { padding-top: 7px; padding-bottom: 7px; }
+  .nz-legend-item { padding-top: 3px; padding-bottom: 3px; }
   .nz-icon { width: 34px; height: 30px; }
   .nz-tools .nz-field select { height: 30px; }
   .nz-search .nz-back { width: 36px; height: 28px; }
@@ -612,7 +794,17 @@ a.nz-nuc:hover { text-decoration: underline; }
 .nz-inv-bar .nz-field { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; }
 .nz-inv-bar input[type=text] { box-sizing: border-box; width: 5.6em; height: 26px; padding: 2px 5px; border: 1px solid var(--input-border); border-radius: 6px; font: 12px var(--font-sans); }
 .nz-inv-bar select { height: 26px; padding: 1px 4px; border: 1px solid var(--input-border); border-radius: 6px; font: 12px var(--font-sans); max-width: 100%; }
-.nz-inv-at { margin: 0 0 4px; font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Over the table: the time its values are at, and a field for a time of the reader's own. */
+.nz-inv-when { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; justify-content: space-between; margin: 0 0 4px; }
+/* What was typed is no time: said on a line of its own under the field, where a tooltip would not be seen. */
+.nz-inv-bad { flex: 1 1 100%; font-size: 11.5px; text-align: right; color: var(--color-kvot-accent); }
+.nz-inv-bad[hidden] { display: none; }
+.nz-inv-at { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nz-inv-time { flex: none; gap: 5px; font-size: 11.5px; }
+.nz-inv-time input { box-sizing: border-box; width: 5.6em; height: 22px; padding: 1px 4px; border: 1px solid var(--input-border); border-radius: 4px; font: 11.5px var(--font-sans); }
+.nz-inv-time input[aria-invalid="true"] { border-color: var(--color-kvot-accent); box-shadow: 0 0 0 1px var(--color-kvot-accent); }
+.nz-inv-table tfoot td { border-top: 1px solid var(--border-color); border-bottom: 0; font-weight: 700; }
+.nz-inv-table tfoot[hidden] { display: none; }
 .nz-inv-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 0 0 6px; }
 .nz-inv-tools .nz-btn[aria-pressed] { min-width: 6.2em; }
 .nz-inv-chart { position: relative; margin: 0 0 10px; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; }

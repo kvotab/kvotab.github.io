@@ -23,8 +23,8 @@ const { checkUiFiles, words } = require('../../resources/tests/ui-files.js');
   either a mistake -- something moved to another file and not taken from ui
   -- or new, and then added here.
 */
-const LANGUAGE = words(`Array Error Float64Array JSON Map Math NaN Number Object Set String decodeURIComponent
-  undefined`);
+const LANGUAGE = words(`Array Error Float64Array JSON Map Math NaN Number Object Promise Set String WeakMap
+  decodeURIComponent undefined`);
 const BROWSER = words(`Blob Image ResizeObserver URL cancelAnimationFrame clearTimeout document getComputedStyle
   history localStorage location performance queueMicrotask requestAnimationFrame setTimeout window`);
 const OTHER_SCRIPTS = [
@@ -33,8 +33,11 @@ const OTHER_SCRIPTS = [
   ['resources/js/kvot-safe.js', 'kvotEscapeHtml'],
   ['resources/js/kvot-safe.js', 'kvotCsvCell'],
   ['resources/js/kvot-actions.js', 'registerActions'],
+  ['resources/js/kvot-info.js', 'KvotInfo'],
   ['ensdf/js/ensdf-parse.js', 'KVOT_ENSDF'],
   ['ensdf/js/ensdf-core.js', 'KVOT_ENSDF_CORE'],
+  ['ensdf/js/ensdf-suggest.js', 'KVOT_ENSDF_SUGGEST'],
+  ['ensdf/js/ensdf-lines.js', 'KVOT_ENSDF_LINES'],
   ['ensdf/js/ensdf-dom.js', 'KVOT_ENSDF_DOM'],
   ['ensdf/js/ensdf-chart.js', 'KVOT_ENSDF_CHART'],
   ['ensdf/js/ensdf-chain.js', 'KVOT_ENSDF_CHAIN'],

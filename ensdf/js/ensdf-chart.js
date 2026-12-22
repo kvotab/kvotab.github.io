@@ -46,7 +46,7 @@
       idx: null, mode: 'halflife', domain: null, theme: 'light',
       fills: new Map(), classes: new Map(),
       view: { s: 6, cx: 90, cy: 60 }, W: 0, H: 0, dpr: 1, fitted: false,
-      hover: null, sel: null, chain: null, highlight: null,
+      hover: null, sel: null, chain: null, highlight: null, marks: null,
       rowSpan: new Map(), colSpan: new Map(),
       ink: '#161b22', muted: '#5d6773', bg: '#ffffff', line: '#dbe0e6', select: '#b4533f',
       frame: 0,
@@ -233,6 +233,21 @@
       }
 
       if (st.chain) drawChain();
+
+      /* The nuclides marked: a ring about each while the cells are too small
+         for a few of them to be found among the rest by their colour alone. */
+      if (st.marks && s < 16) {
+        ctx.strokeStyle = st.ink;
+        ctx.lineWidth = 1.5;
+        const r = Math.max(6, s * 0.9);
+        for (const id of st.marks) {
+          const n = st.idx.byId.get(id);
+          if (!n || n.hidden || n.n < nMin || n.n > nMax || n.z < zMin || n.z > zMax) continue;
+          ctx.beginPath();
+          ctx.arc(px(n.n), py(n.z), r, 0, 2 * Math.PI);
+          ctx.stroke();
+        }
+      }
 
       const outline = (id, colour, width) => {
         const n = st.idx.byId.get(id);
@@ -541,6 +556,8 @@
        */
       setChain(overlay) { st.chain = overlay; redraw(); },
       setHighlight(fn) { st.highlight = fn; redraw(); },
+      /** Nuclides to ring while the chart is zoomed out: a Set of z * 1000 + a, or null for none. */
+      setMarks(ids) { st.marks = ids && ids.size ? ids : null; redraw(); },
       fit,
       zoom(f) { zoomAt(f, st.W / 2, st.H / 2); },
       centreOn,

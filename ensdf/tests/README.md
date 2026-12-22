@@ -1,7 +1,7 @@
 # Tests for ensdf.html
 
-Three suites. The first two need only Node; the third a server and headless
-Chrome.
+Five suites. Three need only Node; the two that drive the page need a server
+and headless Chrome.
 
 ## The reader, the chains and the release on the site
 
@@ -72,11 +72,46 @@ release), which is what the About tab says was checked.
 Part 4 reads the committed data, so run it again after `ensdf/scripts/gen-ensdf.mjs`
 installs a release.
 
+## Nuclides by energy, and the search's suggestions
+
+    node ensdf/tests/test-find.js
+
+83 checks in three parts, of the two files that hold the rules with no page
+in them:
+
+1. **`ensdf-lines.js` on a made-up database** of four states: which lines are
+   collected (not those of a data set with relative intensities only, of
+   spontaneous fission, with no intensity, or with an intensity given as an
+   upper limit; an intensity to four figures), the list made ready in the
+   order of energy, what a reader types read as energies (`661,7`,
+   `1173.2,1332.5`, `1173,2;1332,5`, the same energy twice, six at the most,
+   what is no energy), and what is found: a line at each of several energies,
+   the tolerance with its two edges, the least intensity, a half-life asked
+   for, and the four orders with each turned round.
+2. **The release under `ensdf/data/`**: `lines.js` is, to the character, what
+   `collect()` makes of the files of each mass number (so run this after
+   `gen-ensdf.mjs` installs a release); 661.7 keV finds 137mBa and 137Cs,
+   1173.2 and 1332.5 keV 60Co, 1460.8 keV 40K, and 5485.6 keV of α 241Am.
+   With a half-life asked for a nuclide has the lines of what it carries:
+   226Ra the 609.3 and 351.9 keV of 214Bi and 214Pb at a year, 228Th the
+   2614.5 keV of 208Tl at the 35.9 % of its decays that pass through 208Tl.
+   A nuclide carries only as far as the next member that lives that long:
+   at a year 238U has none of the radium lines, and 232Th not the 2614.5 keV
+   line, which it has at 1000 years. The 661.657 keV photon is told once for
+   137Cs, whose own data set has it, and not again as the line of the
+   137mBa it carries.
+3. **`ensdf-suggest.js`**: an element's isotopes with the stable first and
+   then the longest lived, a name or the start of one in either spelling
+   (caesium, cesium), the mass number first or last, the start of a mass
+   number, a mass number alone, isomers (`tc99m`, `hf178m`, `178m2hf`), the
+   neutron, hyphens, blanks and capitals, the limit, and nothing for what is
+   like no nuclide.
+
 ## The page's files keep to their rules
 
     node ensdf/tests/test-ui-files.js
 
-The page script is five files, `ensdf-ui-core.js` to `ensdf-ui.js`, that
+The page script is six files, `ensdf-ui-core.js` to `ensdf-ui.js`, that
 share one object, `EnsdfUI`, as rtm.html's do; `ensdf-ui-core.js` lists them
 and the rules they keep. The files are read, not run, and checked by
 `../../resources/tests/ui-files.js`, the checks rtm.html's files are held to (its README says
@@ -244,3 +279,90 @@ the database it opens and the full window it remembers.
 A reload in the test is `Page.reload`, not `Page.navigate`: navigating to the
 same address, or one that differs only after the `#`, does not load the page
 again.
+
+## Finding a nuclide, in a browser
+
+    python3 ensdf/tests/test-ui-finding.py                every part
+    python3 ensdf/tests/test-ui-finding.py energy legend  the parts named
+
+On the same server and Chrome as `test-ui.py`, and the same two variables for
+other ports. 163 checks in six parts, each in a tab of its own with a clean
+start, with real keys and a real mouse:
+
+- **search** (26): the list under the search field while a name is typed, as
+  a list box the field owns; the arrow keys round its ends, a key typed after
+  them, Enter, Escape, a click (the keyboard stays in the field), the field
+  left; Enter on a name
+  only begun, a whole name read as before, a mass number alone, an isomer
+  begun, the Find button, a name like nothing; `/` from the chart, and as a
+  character in a field; where the list is, at 1280 and on a phone.
+- **energy** (60): the By energy view. Energies typed (one, several, a comma
+  for the decimal mark, what is no energy, more than six, none), the ± typed a
+  key at a time with the page looking between the keys and never rewritten,
+  the least intensity, a half-life with the lines a nuclide carries marked
+  "via", the three strongest lines at an energy and how many more, the four
+  headings that order the list, a nuclide of the list opening its Radiation
+  tab, the CSV (read from the bytes the page would save), On chart: the box
+  that says what is picked out, the rings while the cells are small, the
+  nuclides found in full and the others faint, together with a class held in
+  the legend, and Show all; α particles; what a reload keeps; the (i) and its
+  Read more; an example pressed. Then, in tabs of their own: the release with
+  its file of lines blocked, which gathers them from the 297 files of the
+  mass numbers -- with one of those blocked too it asks for it three times
+  and then says that the lines could not be read and which file did not
+  arrive, with no list short of that mass number's lines, and Try again,
+  the file let through, comes to the same answer as the file of lines --
+  and the fixture opened as a database, which has no line and lets go of
+  what was picked out.
+- **legend** (21): the pointer over a class, a press that holds it, a second
+  held with it, one let go with the pointer still on it (moved from its name
+  to its swatch, which is when the browser says "over" again), Show all, Space and
+  Enter, another colouring, a colouring by a number; folded and unfolded and
+  kept over a reload; folded by itself on a phone until the reader chooses.
+- **inventory** (20): a time typed over the table, never rewritten; its
+  values worked for that time (226Ra at 1234 y is 0.586 of what it was, where
+  the nearest time drawn has 0.585); the cursor at it; the pointer over the
+  chart and away; a comma, text that is no time (marked, with a line under
+  the field that says so, and no tooltip), nought, a time past the end, the
+  field emptied; a click on the chart and Run through; the row in the
+  CSV; another unit; the total, and none for one member.
+- **panel** (14): specific activity and energy per decay on the Nuclide tab
+  (137Cs, 60Co, 137mBa, 238U, 3H, and none for 60Ni), and the Levels,
+  Radiation and Data sets tabs saved as CSV, an isomer's under its own name,
+  each button named by what it saves and with no tooltip.
+- **layout** (22): the three view tabs and the chain settings on one line at
+  1280; in both themes the open tab the colour of the bar it stands on and
+  every text of the additions at 4.5 to 1 or more against what is under it;
+  the By energy view with nothing to scroll sideways at 1024, 820, 390 and
+  360 px, its fields 16 px and its menus 28 px tall or more on a touch
+  screen (`Emulation.setTouchEmulationEnabled` is what makes
+  `(pointer: coarse)` match).
+
+Three things the test relies on:
+
+- The chart is a canvas, so what is drawn faint is read from its pixels:
+  `ENSDFPage.chart.fit()` and `centreOn(z, a, 20)` put a nuclide's cell, 20 px
+  wide and so without a label, at the middle of the canvas, and the pixel
+  there is compared with the same pixel before anything was picked out. The
+  part first checks that the pixels read are the legend's colours for those
+  nuclides. The rings are told by counting the pixels that differ between
+  the canvas with them and without, and so is the chart drawn about what was
+  found: a ring is as wide as its cell while cells are under 16 px, so five
+  rings in the view drawn about five nuclides are some 550 pixels, about the
+  cells of the whole chart some 280, and in larger cells there are none. Chrome draws a canvas by other means once
+  its pixels have been read back a few times, and the two do not smooth an
+  edge alike, so the canvas is first read four times and drawn again: a
+  browser started fresh otherwise gives 400 pixels of difference between the
+  rings and the same rings put back.
+- A file the page saves is caught by a stand-in for the link's click, which
+  keeps the bytes: the byte order mark is looked for in the bytes, since
+  reading them as text takes it away.
+- A page is loaded by way of `about:blank`: an address that differs only
+  after the `#` does not load the page again, and the part would go on in the
+  page as the part before left it.
+- `serve.py` answers each request on a connection of its own, and a run of
+  this test makes thousands. On a machine where other test runs do the same,
+  one is now and then not taken up (`net::ERR_CONNECTION_TIMED_OUT`), and the
+  page stands without one of its files, "script failed to load" on its
+  console. The test then loads that page once more and prints a line saying
+  so; a file that fails twice is reported as the error it is.
