@@ -6,9 +6,14 @@ refactor can be shown not to have moved it.
 
 ## Running
 
-`resources/tests/serve.py` is `python3 -m http.server` with a longer listen queue:
-with the standard one's queue of five, a page's burst of module requests loses
-some and a test fails at random. It serves the repository on 127.0.0.1.
+`resources/tests/serve.py` is `python3 -m http.server` with a longer listen queue
+and with connections kept open. With the standard one's queue of five, a page's
+burst of module requests loses some and a test fails at random; and with its
+connection made and closed for every file, a page of a few hundred modules
+loaded test after test is thousands of connections, of which some are not taken
+up for a second or more and some never, so that a page is left without a module
+and does not start (`net::ERR_CONNECTION_TIMED_OUT` in the browser). The file
+says what was measured. It serves the repository on 127.0.0.1.
 
     python3 resources/tests/serve.py 8765
     rm -rf /tmp/kvottest        # a fresh profile — see Determinism below
@@ -2014,6 +2019,28 @@ fill later open at their full size, so their Close stays in reach. The
 buttons in the Simulation section are pressed from the script: the section
 starts folded away, and a mouse press at a folded button's place lands on the
 block tree. After each, the page has raised nothing.
+
+The test gives nothing a length of time to happen in. What a step goes on from
+(the model the address names, a tab in front, the text in the JSON tab's box,
+Apply taken, a button that is only there once the page's worker has answered,
+the line of a run that has finished, the model put aside written to the
+browser's database before the page is left) is asked of the page until it is
+so, at once where it is so and for `LIMIT` seconds (60) at the most; a step
+that cannot go on without it stops there and says what never came and what the
+page showed. A press of the mouse is made where its target is once that has
+stopped moving and is what a press there reaches, and is made again, four times
+at the most, where the page moved the target from under it: the strip of
+problems and the lines of a model put aside and of a draft are all above the
+tabs. A page that the server did not send every file of is loaded again, twice
+at the most, and a line before the count says how often; a step that fails
+later names the requests not answered since its page was opened. What a worker
+of the page asks for is not seen by the test.
+
+Tried with the page's own thread slowed 4, 10 and 25 times, with 60 and 500 ms
+added to every request, and six times running on a machine at a load of 33 to
+46: 49 of 49 each time, in 6 s where nothing is slowed (44 s with the pauses it
+had). Of 19 faults put into a copy of the tool on purpose, one at a time, at
+the checks whose pauses became waits, all are caught.
 
 ## test-chrome-kompartment-json-filed.py
 
