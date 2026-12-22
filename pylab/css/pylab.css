@@ -32,6 +32,11 @@
   --pl-bp-cond: #d89400;
   --pl-arrow: #2e7d32;
   --pl-current-line: color-mix(in oklab, #2e7d32 14%, var(--bg-primary));
+  --pl-match: color-mix(in oklab, var(--color-kvot-accent) 20%, var(--bg-primary));
+  --pl-match-line: color-mix(in oklab, var(--color-kvot-accent) 62%, var(--bg-primary));
+  --pl-found: #ffec9e;
+  --pl-found-at: #ffc24d;
+  --pl-found-line: #b87400;
   --pl-fig-bg: #f0f0f0;
   --pl-shadow: 0 6px 24px rgba(19, 23, 28, 0.22), 0 1px 3px rgba(19, 23, 28, 0.18);
   --pl-mono-size: 13px;
@@ -52,6 +57,9 @@
   --pl-bp-cond: #f2c14e;
   --pl-arrow: #7fd27f;
   --pl-current-line: color-mix(in oklab, #7fd27f 13%, var(--bg-primary));
+  --pl-found: #4d4420;
+  --pl-found-at: #7a5a12;
+  --pl-found-line: #e0a530;
   --pl-fig-bg: #2a2f36;
   --pl-shadow: 0 8px 30px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.5);
 }
@@ -141,7 +149,9 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
-  min-height: 84px;
+  /* (border-box: the page sets min-height to the tallest of the tabs' strips as measured, fitStrip) */
+  box-sizing: border-box;
+  min-height: 93px;
 }
 .pl-group {
   display: flex;
@@ -181,12 +191,14 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-ic-stop { color: var(--pl-err); }
 [data-theme="dark"] .pl-ic-run { color: #7fd27f; }
 
-.pl-gallery { display: grid; grid-template-columns: repeat(7, 54px); grid-auto-rows: 54px; gap: 2px; }
+/* two rows of charts as tall as the four small buttons of the other tabs, so that every tab's strip is one
+   height (the page makes them so to the pixel: fitStrip) */
+.pl-gallery { display: grid; grid-template-columns: repeat(7, 54px); grid-auto-rows: 46px; gap: 2px; }
 .pl-gallery button {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 2px;
   background: var(--pl-bg); border: 1px solid var(--pl-border); border-radius: var(--radius-sm); cursor: pointer; font-size: 10.5px;
 }
-.pl-gallery button svg { width: 30px; height: 26px; }
+.pl-gallery button svg { width: 28px; height: 21px; }
 .pl-gallery button:hover:not(:disabled) { border-color: var(--accent-line); }
 .pl-gallery button:disabled { opacity: 0.45; cursor: default; }
 .pl-gallery-note { font-size: 11.5px; color: var(--pl-muted); max-width: 220px; align-self: center; padding: 0 8px; }
@@ -390,6 +402,13 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .ple .ln { display: block; height: var(--ple-lh); }
 .ple-sectionbg { position: absolute; left: 0; right: 0; background: var(--pl-section); pointer-events: none; z-index: 0; }
 .ple-curline { position: absolute; left: 0; right: 0; height: var(--ple-lh); background: var(--pl-current-line); pointer-events: none; z-index: 0; }
+/* marks under the text (over the bands): the bracket at the caret and its partner, a block's opening word and
+   its end; what Find found, the match it stands on stronger */
+.ple-marks { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+.ple-match, .ple-found { position: absolute; box-sizing: border-box; border-radius: 2px; }
+.ple-match { background: var(--pl-match); box-shadow: inset 0 0 0 1px var(--pl-match-line); }
+.ple-found { background: var(--pl-found); }
+.ple-found.is-at { background: var(--pl-found-at); box-shadow: inset 0 0 0 1px var(--pl-found-line); }
 .t-k { color: var(--pl-kw); }
 .t-s { color: var(--pl-str); }
 .t-c { color: var(--pl-com); }
@@ -402,10 +421,16 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .t-py-c { color: var(--pl-com); }
 .ple.is-readonly .ple-ta { caret-color: transparent; }
 
+/* (in a narrow window it wraps: Replace goes under Find) */
 .pl-findbar {
-  position: absolute; right: 18px; top: 4px; z-index: 4; display: flex; gap: 4px; align-items: center; background: var(--modal-bg);
+  position: absolute; right: 18px; top: 4px; z-index: 4; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; background: var(--modal-bg);
   border: 1px solid var(--pl-border); border-radius: var(--radius-sm); box-shadow: var(--pl-shadow); padding: 4px 6px; font-size: 12px;
+  box-sizing: border-box; max-width: calc(100% - 24px);
 }
+.pl-findbar .pl-btn { padding: 1px 8px; font-size: 12px; }
+.pl-findbar .pl-findopt { padding: 1px 5px; min-width: 26px; font-family: var(--font-mono); color: var(--pl-muted); }
+.pl-findbar .pl-findopt.is-word { text-decoration: underline; text-underline-offset: 2px; }
+.pl-findbar .pl-findopt[aria-pressed="true"] { background: var(--pl-sel-strong); border-color: var(--accent-line); color: var(--pl-text); }
 .pl-findbar input { width: 160px; padding: 2px 6px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--input-text); border-radius: 3px; font-family: var(--font-mono); font-size: 12px; }
 .pl-findbar .count { color: var(--pl-muted); min-width: 52px; text-align: center; font-family: var(--font-mono); font-size: 11px; }
 
@@ -693,6 +718,9 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   .pl-group-label { display: none; }
   .pl-cmd-ta, .pl-crumbs input, .pl-help .pl-helpfind input, .pl-dialog input[type="text"], .pl-findbar input, .pl-insp-find, .pl-insp-row input[type="text"], .pl-insp-row textarea, .pl-insp-row select { font-size: 16px; }
   .pl-figwin:not(.is-docked) { left: 4px !important; right: 4px; width: auto !important; }
+  /* the find bar from edge to edge, its two fields each on a line of their own with their buttons */
+  .pl-findbar { left: 6px; right: 6px; max-width: none; }
+  .pl-findbar input { flex: 1 1 110px; min-width: 0; width: auto; }
 }
 @media print {
   html:has(.pl) { overflow: visible; }

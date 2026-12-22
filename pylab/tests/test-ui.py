@@ -446,17 +446,21 @@ async def caret_rows(page, x, y, h, gx=None):
     its letters and of the caret (shot until it shows, as it blinks), and of
     the line's number from the gutter at gx, in px from the line's top."""
     hide = "(document.getElementById('caret-off') || document.head.appendChild(Object.assign(document.createElement('style'), { id: 'caret-off' })))"
-    await page.ev(f"{hide}.textContent = '.ple-ta, .pl-cmd-ta {{ caret-color: transparent !important; }}'; 1")
+    # (the marks of the bracket or the block word at the caret are no letters: out of both pictures; where
+    # they stand is test-ui-desk.py's to check)
+    marks = '.ple-marks { visibility: hidden !important; }'
+    await page.ev(f"{hide}.textContent = '.ple-ta, .pl-cmd-ta {{ caret-color: transparent !important; }} {marks}'; 1")
     await asyncio.sleep(0.05)
     off = await strip(page, x, y, 300, h)
     number = await page.ev(f"({ROWS})({json.dumps(await strip(page, gx, y, 50, h))}, null)") if gx is not None else {'ink': None}
-    await page.ev(f"{hide}.textContent = ''; 1")
+    await page.ev(f"{hide}.textContent = '{marks}'; 1")
     rows = {}
     for _ in range(25):
         rows = await page.ev(f"({ROWS})({json.dumps(off)}, {json.dumps(await strip(page, x, y, 300, h))})")
         if rows.get('caret'):
             break
         await asyncio.sleep(0.08)
+    await page.ev(f"{hide}.textContent = ''; 1")
     rows['number'] = number['ink']
     return rows
 

@@ -14,7 +14,10 @@
    prompt, confirm, toast          a line asked for, a yes or no, a short note
    suggest(items, row, pick, cls)  a list of choices under a field
    store.get/set(key, value)       localStorage with JSON, never throwing
+                                   (set answers whether it was kept), with
+                                   store.remove(key) and store.keys(prefix)
    download(name, data, type)      a file for the person to save
+   zip(entries)                    a ZIP file (a Blob) of files and folders
    bytesOf(b64), base64Of(bytes)   base64 to bytes and back
    hexOf(rgb), rgbOf(hex)          a colour [r g b] (0 to 1) and '#rrggbb'
    PHONE, isPhone()                the width at which the desktop is a phone's
@@ -290,8 +293,23 @@
         return v === null ? dflt : JSON.parse(v);
       } catch (e) { return dflt; }
     },
+    // (false when the browser did not keep it: its storage full, or shut to the page)
     set(key, value) {
-      try { localStorage.setItem(`pylab.${key}`, JSON.stringify(value)); } catch (e) { /* full or blocked */ }
+      try { localStorage.setItem(`pylab.${key}`, JSON.stringify(value)); return true; } catch (e) { return false; }
+    },
+    remove(key) {
+      try { localStorage.removeItem(`pylab.${key}`); } catch (e) { /* blocked */ }
+    },
+    // the keys that start with prefix (as get and set take them)
+    keys(prefix = '') {
+      const out = [];
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(`pylab.${prefix}`)) out.push(k.slice(6));
+        }
+      } catch (e) { /* blocked */ }
+      return out;
     },
   };
 
@@ -303,6 +321,97 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  /* ---- a ZIP file ---------------------------------------------------------------------- */
+  let crcTable = null;
+  function crc32(u8) {
+    if (!crcTable) {
+      crcTable = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        crcTable[n] = c >>> 0;
+      }
+    }
+    let c = 0xffffffff;
+    for (let i = 0; i < u8.length; i++) c = crcTable[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  /* Bytes deflated (with no wrapper, as a ZIP file holds them), or null where the browser has no CompressionStream for it. */
+  async function deflateRaw(u8) {
+    if (typeof CompressionStream !== 'function') return null;
+    try {
+      const cs = new CompressionStream('deflate-raw');
+      const w = cs.writable.getWriter();
+      w.write(u8).catch(() => {});
+      w.close().catch(() => {});
+      return new Uint8Array(await new Response(cs.readable).arrayBuffer());
+    } catch (e) { return null; }
+  }
+
+  /* A ZIP file, as a Blob, of entries [{ name, data, time }]: name a path with / between its parts (one that
+     ends in / is a folder, with no data), data a Uint8Array, time a Date. A file is deflated where that makes
+     it smaller and the browser can, and stored as it is otherwise. Names are written as UTF-8. Its limits are
+     the plain format's (no ZIP64): 65,535 entries, and 4 GB for a file and for all of them; past those it throws. */
+  async function zip(entries) {
+    if (entries.length > 65535) throw new Error('a ZIP file holds 65,535 files and folders at most');
+    const enc = new TextEncoder();
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    for (const e of entries) {
+      const name = enc.encode(e.name);
+      const folder = e.name.endsWith('/');
+      const data = folder ? new Uint8Array(0) : e.data;
+      const crc = crc32(data);
+      const packed = data.length > 20 ? await deflateRaw(data) : null;
+      const body = packed && packed.length < data.length ? packed : data;
+      const method = body === data ? 0 : 8;
+      const t = e.time instanceof Date && !Number.isNaN(e.time.getTime()) ? e.time : new Date();
+      // (the format's clock begins in 1980)
+      const dosTime = (t.getHours() << 11) | (t.getMinutes() << 5) | (t.getSeconds() >> 1);
+      const dosDate = ((Math.max(1980, t.getFullYear()) - 1980) << 9) | ((t.getMonth() + 1) << 5) | t.getDate();
+      if (offset + body.length + name.length + 30 > 0xfffffff0 || data.length > 0xfffffff0) throw new Error('a ZIP file holds 4 GB at most');
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true);
+      local.setUint16(4, 20, true);
+      local.setUint16(6, 0x0800, true);
+      local.setUint16(8, method, true);
+      local.setUint16(10, dosTime, true);
+      local.setUint16(12, dosDate, true);
+      local.setUint32(14, crc, true);
+      local.setUint32(18, body.length, true);
+      local.setUint32(22, data.length, true);
+      local.setUint16(26, name.length, true);
+      local.setUint16(28, 0, true);
+      const head = new DataView(new ArrayBuffer(46));
+      head.setUint32(0, 0x02014b50, true);
+      head.setUint16(4, 20, true);
+      head.setUint16(6, 20, true);
+      head.setUint16(8, 0x0800, true);
+      head.setUint16(10, method, true);
+      head.setUint16(12, dosTime, true);
+      head.setUint16(14, dosDate, true);
+      head.setUint32(16, crc, true);
+      head.setUint32(20, body.length, true);
+      head.setUint32(24, data.length, true);
+      head.setUint16(28, name.length, true);
+      head.setUint32(38, folder ? 0x10 : 0, true);
+      head.setUint32(42, offset, true);
+      parts.push(local.buffer, name, body);
+      central.push(head.buffer, name);
+      offset += 30 + name.length + body.length;
+    }
+    const size = central.reduce((n, b) => n + b.byteLength, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, entries.length, true);
+    end.setUint16(10, entries.length, true);
+    end.setUint32(12, size, true);
+    end.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
   }
 
   /* A list of choices under a field (Tab in the Command Window, the Help view's search), the first one chosen:
@@ -391,7 +500,7 @@
   }
 
   PL.util = {
-    el, Emitter, icon, fileIcon, iconBtn, menu, closeMenu, dialog, prompt, confirm, toast, suggest, store, download,
+    el, Emitter, icon, fileIcon, iconBtn, menu, closeMenu, dialog, prompt, confirm, toast, suggest, store, download, zip,
     bytesOf, base64Of, hexOf, rgbOf, PHONE, isPhone, commonStart, isMac, mod, modName, basename, dirname, joinPath, mstr, isName, fmtBytes,
   };
 })(window);

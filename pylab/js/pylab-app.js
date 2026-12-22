@@ -11,6 +11,10 @@
    breakpoints set in the Editor's margin, the stop at one (the arrow, the
    K>> prompt in the paused function's workspace), and the steps. Files
    dropped from the computer are copied in and opened (wireDrops).
+
+   What is typed in the Editor and not saved is kept in the browser's
+   storage (keepDraft) and is there again at the next visit; a folder is
+   saved on the computer as one ZIP file (downloadFolder).
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -19,6 +23,12 @@
   const { el, icon, Emitter } = U;
 
   const HOME = '/home/user';
+  /* A file's text that is not saved is kept in the browser's storage up to this many characters (the storage
+     holds some five million in all, the command history among them). */
+  const DRAFT_MAX = 1000000;
+  /* A folder is packed into a ZIP file up to this size and this many files (the file is made in memory). */
+  const ZIP_MAX = 500 * 1024 * 1024;
+  const ZIP_COUNT = 20000;
   const FUNCTION_TEMPLATE = (name) => `function output = ${name}(input)\n%${name.toUpperCase()}  One line about what ${name} does.\n%   output = ${name}(input) says more.\n\noutput = input;\nend\n`;
 
   /* A toolstrip button: big (its icon over its label) or small (beside it). */
@@ -134,9 +144,15 @@
     }
 
     setTitle(t) { this.title = t; this.tab.querySelector('.t').textContent = t; }
-    // a file's new path (Save As, a rename)
-    setKey(path) { this.key = path; this.setTitle(U.basename(path)); this.tab.title = path; }
-    setDirty(d) { this.dirty = d; this.tab.classList.toggle('is-dirty', d); }
+    // a file's new path (Save As, a rename); what is kept of its unsaved text goes with it at once
+    setKey(path) {
+      this.key = path;
+      this.setTitle(U.basename(path));
+      this.tab.title = path;
+      if (this.kind === 'file') this.app.keepDraft(this);
+    }
+    // (what is not saved is kept for the next visit, and no longer once it is saved)
+    setDirty(d) { this.dirty = d; this.tab.classList.toggle('is-dirty', d); if (this.kind === 'file') this.app.scheduleDraft(this); }
   }
 
   /* ---- the desktop ------------------------------------------------------------------------ */
@@ -271,6 +287,17 @@
         else this.restoreLayout();
       });
       this.showStrip('home');
+      this.fitStrip();
+      // (again when the fonts are in, and when the strip's width changes: a strip too wide for it has a scrollbar)
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => this.fitStrip());
+      let stripWidth = 0;
+      new ResizeObserver(() => {
+        const w = this.stripEl.clientWidth;
+        if (w === stripWidth) return;
+        stripWidth = w;
+        cancelAnimationFrame(this._fitf);
+        this._fitf = requestAnimationFrame(() => this.fitStrip());
+      }).observe(this.stripEl);
       this.renderCrumbs();
       this.cmd.write('PyLAB: programs in the MATLAB language, compiled to Python and run in this tab.\nType help for an overview, or open the examples folder.\n\n', 'info');
     }
@@ -362,6 +389,22 @@
       for (const [k, t] of Object.entries(this.stripTabs)) t.setAttribute('aria-selected', String(k === key));
       this.stripEl.replaceChildren(...this.strips[key]);
       this.updateRunButtons();
+    }
+
+    /* The toolstrip as tall as the tallest of its tabs, whichever is shown: the desktop under it stays where
+       it is when another tab is picked. */
+    fitStrip() {
+      const s = this.stripEl;
+      const focused = s.contains(document.activeElement) ? document.activeElement : null;
+      s.style.minHeight = '';
+      let h = 0;
+      for (const k of Object.keys(this.strips)) {
+        s.replaceChildren(...this.strips[k]);
+        h = Math.max(h, s.getBoundingClientRect().height);
+      }
+      s.replaceChildren(...this.strips[this.stripKey]);
+      if (h) s.style.minHeight = `${Math.ceil(h)}px`;
+      if (focused) focused.focus({ preventScroll: true });
     }
 
     /* ---- the windows: tabs in groups (pylab-dock.js) ---------------------------------
@@ -678,6 +721,7 @@
       this.cmd.on('interrupt', () => this.interrupt());
       this.cmd.on('reply', (text) => this.answerInput(text));
       this.cmd.on('link', (path, line) => this.openFile(path, line));
+      this.cmd.on('help', (name) => this.helpOn(name));
       this.ws.on('selection', (sel) => this.plotGallery.update(sel));
       this.folder.on('select', (p) => this.details.show(p));
       this.figures.on('event', (ev) => PL.engine.call('figure_event', JSON.stringify(ev)).catch(() => {}));
@@ -685,9 +729,14 @@
       this.figures.on('ui', (ev) => this.uiEvent(ev));
       document.documentElement.addEventListener('kvot-theme-change', () => this.figures.redrawAll());
       window.addEventListener('keydown', (ev) => this.globalKey(ev));
+      // leaving the page: what is not saved is kept for the next visit, and the browser asks only about what
+      // could not be kept (a text too long for the storage, or a storage that is full or shut)
       window.addEventListener('beforeunload', (ev) => {
-        if (this.docs.some((d) => d.dirty)) { ev.preventDefault(); ev.returnValue = ''; }
+        if (!this.keepDrafts()) { ev.preventDefault(); ev.returnValue = ''; }
       });
+      // (a phone's browser puts a page away without that event)
+      window.addEventListener('pagehide', () => this.keepDrafts());
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.keepDrafts(); });
       new ResizeObserver(() => { cancelAnimationFrame(this._swf); this._swf = requestAnimationFrame(() => this.sendWidth()); }).observe(this.cmd.el);
     }
 
@@ -1321,15 +1370,19 @@
         let text;
         try { text = await PL.engine.fs('read', { path }); } catch (e) { U.toast(`Could not open ${path}: ${e.message}`); return null; }
         if (/\.(png|jpe?g|gif|svg)$/i.test(path)) { this.previewImage(path); return null; }
+        // (a file that is no text would be shown as noise, and saved from the Editor it would be ruined)
+        if (text.includes('\u0000')) { U.toast(`${U.basename(path)} is not a text file, so the Editor does not open it.`, 5000); return null; }
         doc = new Doc(this, 'file', path, U.basename(path));
-        const ed = new PL.Editor({ value: text, label: `Editor: ${U.basename(path)}`, language: /\.m$/i.test(path) ? 'matlab' : 'text' });
+        const program = /\.m$/i.test(path);
+        const ed = new PL.Editor({ value: text, label: `Editor: ${U.basename(path)}`, language: program ? 'matlab' : 'text',
+          complete: program ? (before) => this.completeFor(before) : null });
         doc.editor = ed;
         doc.saved = text;
         ed.setBreakpoints(this.breakpoints[path] || [], this.bpInfo[path]);
         ed.on('change', (v) => { doc.setDirty(v !== doc.saved); this.scheduleLint(doc); this.saveDocs(); if (doc === this.current) this.updateRunButtons(); });
         ed.on('gutter', (ln) => this.toggleBreakpoint(doc, ln));
         ed.on('gutterMenu', (ln, x, y) => this.breakpointMenu(doc, ln, x, y));
-        ed.on('cursor', (ln, col) => { this.caretEl.textContent = `Ln ${ln}, Col ${col}`; });
+        ed.on('cursor', () => { if (doc === this.current) this.showCaret(doc); });
         ed.on('key', (ev) => this.editorKey(ev, doc));
         doc.view.append(ed.el);
         this.addDoc(doc);
@@ -1364,6 +1417,12 @@
       if (doc.kind === 'file') this.showStrip('editor');
       this.updateRunButtons();
       this.saveDocs();
+      this.showCaret(doc);
+    }
+
+    // the status bar's line and column: those of the Editor shown (nothing for a variable, Help or a picture)
+    showCaret(doc) {
+      this.caretEl.textContent = doc && doc.editor && doc.kind === 'file' ? `Ln ${doc.editor.cursorLine()}, Col ${doc.editor.cursorCol()}` : '';
     }
 
     async closeDoc(doc) {
@@ -1378,11 +1437,13 @@
       }
       const i = this.docs.indexOf(doc);
       this.docs.splice(i, 1);
+      this.dropDraft(doc);
       const g = doc.group;
       this.dock.remove(doc);
       doc.view.remove();
       if (this.current === doc) {
         this.current = null;
+        this.showCaret(null);
         // the file next to it in its group, or another
         const next = g && g.active instanceof Doc ? g.active : this.docs[Math.min(i, this.docs.length - 1)];
         if (next) this.showDoc(next);
@@ -1407,7 +1468,17 @@
       doc.setDirty(false);
       if (U.dirname(doc.key) === this.cwd) this.folder.refresh();
       this.saveDocs();
+      this.askToKeep();
       return true;
+    }
+
+    /* The browser asked, once a visit and when something is first saved, to keep this page's files for good: a
+       browser short of room clears the storage of pages it has not promised that (some ask the person first). */
+    askToKeep() {
+      const st = navigator.storage;
+      if (this._askedToKeep || !st || !st.persist || !st.persisted) return;
+      this._askedToKeep = true;
+      st.persisted().then((yes) => yes || st.persist()).catch(() => false);
     }
 
     async saveAs(doc = this.current) {
@@ -1455,6 +1526,49 @@
         const data = await PL.engine.fs('read', { path, binary: true });
         U.download(U.basename(path), new Blob([data]));
       } catch (e) { U.toast(`Could not download: ${e.message}`); }
+    }
+
+    /* A folder with all that is in it, as one ZIP file for the person to save: the folder's own name leads each
+       path in it, so that unpacked it is the folder again (empty folders too). Files whose names begin with
+       a dot are left out, as the Current Folder leaves them out. */
+    async downloadFolder(path) {
+      if (this._zipping) { U.toast('A folder is being packed already.'); return; }
+      // (taken before anything is waited for: asked twice at once, it is packed once)
+      this._zipping = true;
+      const top = U.basename(path) || 'files';
+      const files = [];            // { name, path, size, time }
+      const entries = [];
+      let total = 0;
+      try {
+        if (!(await this.whenReady('the folder will be packed'))) { U.toast('Python is not running: restart it, then download the folder again.', 5000); return; }
+        const walk = async (dir, rel) => {
+          const res = await PL.engine.call('list_dir', dir);
+          if (res.error) throw new Error(res.error);
+          if (!res.items.length) entries.push({ name: `${rel}/`, time: new Date() });
+          for (const it of res.items) {
+            if (files.length >= ZIP_COUNT) throw new Error(`it holds more than ${ZIP_COUNT} files`);
+            if (it.dir) await walk(U.joinPath(dir, it.name), `${rel}/${it.name}`);
+            else { files.push({ name: `${rel}/${it.name}`, path: U.joinPath(dir, it.name), time: new Date(it.mtime * 1000) }); total += it.size; }
+          }
+        };
+        this.statusText.textContent = `Packing ${top}…`;
+        await walk(path, top);
+        if (total > ZIP_MAX) throw new Error(`it holds ${U.fmtBytes(total)}, and ${U.fmtBytes(ZIP_MAX)} is the most that is packed at once`);
+        let n = 0;
+        for (const f of files) {
+          n += 1;
+          if (files.length > 5) this.statusText.textContent = `Packing ${n} of ${files.length}: ${f.name}`;
+          entries.push({ name: f.name, data: new Uint8Array(await PL.engine.fs('read', { path: f.path, binary: true })), time: f.time });
+        }
+        const blob = await U.zip(entries);
+        U.download(`${top}.zip`, blob, 'application/zip');
+        U.toast(`${top}.zip: ${files.length} file${files.length === 1 ? '' : 's'}, ${U.fmtBytes(blob.size)}.`, 4000);
+      } catch (e) {
+        U.toast(`${top} was not packed: ${e.message || e}.`, 6000);
+      } finally {
+        this._zipping = false;
+        this.statusText.textContent = '';
+      }
     }
 
     pickUpload(dir) {
@@ -1685,29 +1799,92 @@
       this.showDoc(doc);
     }
 
-    /* Open files are remembered (not their unsaved text: the files are). */
+    /* Open files are remembered, and what of their text is not saved is kept too (keepDraft). */
     saveDocs() {
       const files = this.docs.filter((d) => d.kind === 'file').map((d) => d.key);
       U.store.set('open', { files, current: this.current && this.current.kind === 'file' ? this.current.key : null });
     }
 
+    /* The files open at the last visit, open again, each with the text it had when that was not saved; a file
+       that has such text kept comes back even if it was not among them (another tab's list was kept last). */
     async restoreDocs() {
-      const o = U.store.get('open', null);
-      if (!o) return;
+      const o = U.store.get('open', null) || {};
+      const kept = U.store.keys('draft:').map((k) => k.slice(6));
+      const files = [...(o.files || [])];
+      for (const p of kept) if (!files.includes(p)) files.push(p);
+      if (!files.length) return;
       // (the layout they were in, read before reopening them changes it)
       const saved = U.store.get('dock', null);
+      const back = [];
       this._restoring = true;
       try {
-        for (const p of o.files || []) {
+        for (const p of files) {
           const exists = await PL.engine.fs('exists', { path: p }).catch(() => false);
-          if (exists === 'file') await this.openFile(p);
+          const doc = exists === 'file' ? await this.openFile(p) : null;
+          if (!kept.includes(p)) continue;
+          const d = U.store.get(`draft:${p}`, null);
+          if (doc && doc.editor && d && typeof d.text === 'string' && d.text !== doc.saved) {
+            doc.editor.value = d.text;
+            doc.editor.ta.setSelectionRange(0, 0);
+            doc.draftKey = `draft:${p}`;
+            doc.setDirty(true);
+            this.scheduleLint(doc);
+            back.push(doc.title);
+          } else U.store.remove(`draft:${p}`);      // (the file is gone, or has that text by now)
         }
         // the files back in the groups they were in
         if (saved && saved.tree && !U.isPhone()) this.arrangeSaved(saved.tree);
       } finally { this._restoring = false; }
       const cur = this.docs.find((d) => d.key === o.current);
       if (cur) this.showDoc(cur);
+      if (back.length) {
+        const list = back.length > 3 ? `${back.slice(0, 3).join(', ')} and ${back.length - 3} more` : back.join(', ').replace(/, ([^,]*)$/, ' and $1');
+        this.cmd.write(`${list} ${back.length > 1 ? 'are' : 'is'} open as you left ${back.length > 1 ? 'them' : 'it'}, with changes that are not saved yet.\n\n`, 'info');
+      }
       this.cmd.focus();
+    }
+
+    /* ---- what is not saved, kept -------------------------------------------------------- */
+    /* A file's text as the Editor has it is kept in the browser's storage while it differs from the file, and
+       taken out again once it does not (saved, put back, or its tab closed without saving): what is typed
+       outlasts a reload, a tab closed by mistake and a browser that stops. It is written a moment after the
+       last change. */
+    scheduleDraft(doc) {
+      clearTimeout(doc._draftTimer);
+      doc._draftTimer = setTimeout(() => this.keepDraft(doc), 400);
+    }
+
+    /* Kept now; false when it could not be (the text too long, the storage full or shut to the page). */
+    keepDraft(doc) {
+      clearTimeout(doc._draftTimer);
+      if (doc.kind !== 'file' || !doc.editor) return true;
+      const key = `draft:${doc.key}`;
+      // (the file has another path by now: Save As, a rename)
+      if (doc.draftKey && doc.draftKey !== key) { U.store.remove(doc.draftKey); doc.draftKey = null; }
+      if (!doc.dirty) {
+        if (doc.draftKey) { U.store.remove(key); doc.draftKey = null; }
+        return true;
+      }
+      const text = doc.editor.value;
+      const ok = text.length <= DRAFT_MAX && U.store.set(key, { text, t: Date.now() });
+      if (ok) doc.draftKey = key;
+      else if (doc.draftKey) { U.store.remove(key); doc.draftKey = null; }      // never an older text in its place
+      return ok;
+    }
+
+    /* Every open file's unsaved text kept now; false when some of it could not be. */
+    keepDrafts() {
+      let all = true;
+      for (const d of this.docs) if (d.kind === 'file' && !this.keepDraft(d)) all = false;
+      return all;
+    }
+
+    // a file closed (its changes saved or given up): nothing of it is kept
+    dropDraft(doc) {
+      clearTimeout(doc._draftTimer);
+      if (doc.kind !== 'file') return;
+      if (doc.draftKey) U.store.remove(doc.draftKey);
+      doc.draftKey = null;
     }
 
     scheduleLint(doc) {
@@ -1792,6 +1969,7 @@
       if (ev.key === 'F11' && !ev.shiftKey) { ev.preventDefault(); this.dbg('stepin'); return; }
       if (ev.key === 'F11' && ev.shiftKey) { ev.preventDefault(); this.dbg('stepout'); return; }
       if (ev.key === 'F12') { ev.preventDefault(); this.toggleBreakpoint(doc, doc.editor.cursorLine()); return; }
+      if (ev.key === 'F1') { ev.preventDefault(); this.helpOn(doc.editor.wordAtCaret()); return; }
       if (mod && ev.key === 'Enter') { ev.preventDefault(); this.runSection(ev.shiftKey); return; }
       if (mod && (ev.key === 's' || ev.key === 'S')) { ev.preventDefault(); if (ev.shiftKey) this.saveAs(doc); else this.save(doc); }
     }
@@ -1886,6 +2064,25 @@
       return PL.engine.call('complete', text, pos);
     }
 
+    /* For the Editor's Tab: what the engine has that completes a line's text up to the caret (variables,
+       files, keywords, functions, a struct's fields), its start counted in that text. null when Python is not
+       running or does not answer in time (it is inside a long calculation): the Editor then completes by the
+       file's own names alone. */
+    completeFor(before) {
+      if (PL.engine.state !== 'ready') return Promise.resolve(null);
+      const text = before.length > 500 ? before.slice(-500) : before;
+      const cut = before.length - text.length;
+      return Promise.race([
+        PL.engine.call('complete', text, text.length).then((r) => (r && Array.isArray(r.items) ? { start: r.start + cut, items: r.items } : null)),
+        new Promise((resolve) => { setTimeout(() => resolve(null), 700); }),
+      ]).catch(() => null);
+    }
+
+    /* F1: the Help panel on a name (the one at the caret), or its first page when there is none. */
+    helpOn(name) {
+      this.openHelp(name && U.isName(name) ? name : undefined);
+    }
+
     /* ---- help, preferences, info ------------------------------------------------------------- */
     openHelp(name) {
       let doc = this.docs.find((d) => d.kind === 'help');
@@ -1918,12 +2115,21 @@
 
     engineInfo() {
       const v = this.versions || {};
+      // whether the browser has promised to keep the files (askToKeep asks it to, at the first save)
+      const files = el('p', null, 'Your files live in this browser (IndexedDB), in /home/user.');
+      const st = navigator.storage;
+      if (st && st.persisted) {
+        st.persisted().then((yes) => {
+          files.append(yes ? ' The browser keeps them until this site’s data is cleared.'
+            : ' A browser short of room may clear them: Download this folder as ZIP, in the Current Folder’s menu, gives you a copy of your own.');
+        }).catch(() => {});
+      }
       U.dialog({
         title: 'The Python engine',
         body: el('div', null,
           el('p', { style: { marginTop: 0 } }, 'Programs are compiled to Python and run in a worker of this tab, on Pyodide (CPython compiled to WebAssembly).'),
           el('table', { class: 'pl-table' }, el('tbody', null, Object.entries(v).map(([k, x]) => el('tr', null, el('td', null, k), el('td', { class: 'pl-mono' }, x))))),
-          el('p', null, 'Your files live in this browser (IndexedDB), in /home/user.')),
+          files),
         buttons: [{ label: 'Restart Python…', value: 'restart' }, { label: 'Close', primary: true, value: null }],
       }).then((r) => { if (r === 'restart') this.restartEngine(); });
     }

@@ -17,6 +17,10 @@
    PL.lang.blockIndent(before, word, unit)  where an end or a block's middle
                              typed on a new line belongs
    PL.lang.nextIndent(line, unit)  the indentation of the line after line
+   PL.lang.wordAt(text, pos)  the name the caret is in or beside
+   PL.lang.names(text)       the names in a text's code, each with how often
+   PL.lang.matchAt(text, pos)  the bracket or block word at the caret and
+                             its partner
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -297,6 +301,166 @@
     return lead;
   }
 
+  /* ---- what the Editor asks about the text around its caret --------------------------------- */
+  const WORD = /[A-Za-z0-9_]/;
+  const PAIRS = { '(': ')', '[': ']', '{': '}' };
+  const CLOSERS = { ')': '(', ']': '[', '}': '{' };
+  // a class's and a function's blocks that are no keywords: they open a block when they head their line
+  const SECTION_LINE = /^(\s*)(properties|methods|events|enumeration|arguments)\b\s*(\([^)]*\))?\s*(%.*)?$/;
+
+  /* The name the caret is in or beside (pos an offset in text): { from, to, word }, or null where there is
+     none. A name starts with a letter, as the language's names do. */
+  function wordAt(text, pos) {
+    let a = pos;
+    let b = pos;
+    while (a > 0 && WORD.test(text[a - 1])) a--;
+    while (b < text.length && WORD.test(text[b])) b++;
+    while (a < b && !/[A-Za-z]/.test(text[a])) a++;
+    return a < b && pos >= a ? { from: a, to: b, word: text.slice(a, b) } : null;
+  }
+
+  /* The names a text's code holds (not its comments or its quoted text, and not the fields after a dot), each
+     with how often: Map name -> count. */
+  function names(text) {
+    const out = new Map();
+    const state = { block: 0, depth: 0 };
+    for (const line of text.split('\n')) {
+      let at = 0;
+      for (const [cls, s] of lineTokens(line, state)) {
+        const from = at;
+        at += s.length;
+        if (cls !== null) continue;
+        // (a command's own name comes with the blanks around it)
+        const w = s.trim();
+        if (!/^[A-Za-z]\w*$/.test(w)) continue;
+        if (line[from + s.indexOf(w) - 1] === '.') continue;
+        out.set(w, (out.get(w) || 0) + 1);
+      }
+    }
+    return out;
+  }
+
+  /* Where the bracket opened at j of s is closed, in s; -1 when it is not. */
+  function closeOf(s, j) {
+    let d = 0;
+    for (let k = j; k < s.length; k++) {
+      const c = s[k];
+      if (c === '(' || c === '[' || c === '{') d += 1;
+      else if (c === ')' || c === ']' || c === '}') { d -= 1; if (d === 0) return k; }
+    }
+    return -1;
+  }
+
+  /* The names a text's code gives a value: the left sides of its assignments (x = , x(3) = , s.f = ,
+     [a, b] = ), the variables of its for loops, what its functions take and give back, and its global and
+     persistent names. A Set. A name with = after it inside brackets is an argument's name and no variable. */
+  function assigned(text) {
+    const out = new Set();
+    const state = { block: 0, depth: 0 };
+    const add = (s) => { for (const m of s.replace(/\([^)]*\)|\{[^}]*\}/g, '').matchAll(/(^|[^.\w])([A-Za-z]\w*)/g)) out.add(m[2]); };
+    for (const line of text.split('\n')) {
+      const inside = state.depth > 0;      // a line in an open bracket starts no statement
+      // the line with its comments, its quoted text and a command's words blanked: places stay where they are
+      let code = '';
+      for (const [cls, s] of lineTokens(line, state)) code += (cls === null || cls === 'k' || !/^(c|sc|s|e|w|x)$/.test(cls)) ? s : ' '.repeat(s.length);
+      if (inside) continue;
+      let m = /^\s*function\s+(?:(\[[^\]]*\]|[A-Za-z]\w*)\s*=\s*)?[A-Za-z][\w.]*\s*(?:\(([^)]*)\))?/.exec(code);
+      if (m) { add(m[1] || ''); add(m[2] || ''); continue; }
+      m = /^\s*(?:global|persistent)\s+([^;,]*)/.exec(code);
+      if (m) { add(m[1]); continue; }
+      const n = code.length;
+      let depth = 0;
+      let start = true;
+      for (let i = 0; i < n; i++) {
+        const c = code[i];
+        if (start && !/\s/.test(c)) {
+          start = false;
+          const rest = code.slice(i);
+          const f = /^(?:for|parfor)\s*\(?\s*([A-Za-z]\w*)\s*=/.exec(rest);
+          if (f) out.add(f[1]);
+          let j = -1;
+          let lhs = null;
+          if (c === '[') {
+            const e = closeOf(code, i);
+            if (e > 0) { lhs = code.slice(i + 1, e); j = e + 1; }
+          } else if (!f && /[A-Za-z]/.test(c)) {
+            const w = /^[A-Za-z]\w*/.exec(rest)[0];
+            if (!KEYWORDS.has(w)) {
+              lhs = w;
+              j = i + w.length;
+              // what is indexed, or a field of it: a(3), c{2}, s.f, s.(name)
+              for (;;) {
+                const ch = code[j];
+                if (ch === '(' || ch === '{') {
+                  const e = closeOf(code, j);
+                  if (e < 0) { lhs = null; break; }
+                  j = e + 1;
+                } else if (ch === '.' && /[A-Za-z]/.test(code[j + 1] || '')) {
+                  j += 1 + /^\w+/.exec(code.slice(j + 1))[0].length;
+                } else if (ch === '.' && code[j + 1] === '(') {
+                  const e = closeOf(code, j + 1);
+                  if (e < 0) { lhs = null; break; }
+                  j = e + 1;
+                } else break;
+              }
+            }
+          }
+          if (lhs !== null && /^\s*=(?!=)/.test(code.slice(j))) add(lhs);
+        }
+        if (c === '(' || c === '[' || c === '{') depth += 1;
+        else if (c === ')' || c === ']' || c === '}') depth = Math.max(0, depth - 1);
+        else if ((c === ';' || c === ',') && depth === 0) start = true;
+      }
+    }
+    return out;
+  }
+
+  /* The bracket or the block word at the caret, and its partner: { at: [from, to], mate: [from, to] } in
+     offsets of text, mate null where it has none; null when the caret is at neither. A bracket counts when
+     the caret is just before it or just after it (the one after first), a block's opening word (if, for,
+     function...) or its end when the caret is in it or at either side of it. Brackets and words in comments
+     and in quoted text are not counted, and neither is the end that stands in an index. */
+  function matchAt(text, pos) {
+    const near = (PAIRS[text[pos]] || CLOSERS[text[pos]] || PAIRS[text[pos - 1]] || CLOSERS[text[pos - 1]]) ? true : false;
+    const w = wordAt(text, pos);
+    const wordy = !!w && (OPENERS.has(w.word) || w.word === 'end' || /^(properties|methods|events|enumeration|arguments)$/.test(w.word));
+    if (!near && !wordy) return null;
+    const state = { block: 0, depth: 0 };
+    const marks = [];                 // { a, b, mate (an index into marks, or -1) }
+    const brackets = [];              // the open ones: indices into marks
+    const blocks = [];
+    let off = 0;
+    for (const line of text.split('\n')) {
+      const inComment = state.block > 0;
+      const toks = lineTokens(line, state);
+      const sec = !inComment && toks.length && toks[0][0] !== 'c' && toks[0][0] !== 'sc' ? SECTION_LINE.exec(line) : null;
+      if (sec) { blocks.push(marks.length); marks.push({ a: off + sec[1].length, b: off + sec[1].length + sec[2].length, mate: -1 }); }
+      let i = off;
+      for (const [cls, s] of toks) {
+        if (cls === 'k' && (OPENERS.has(s) || s === 'end')) {
+          const k = marks.length;
+          marks.push({ a: i, b: i + s.length, mate: -1 });
+          if (s !== 'end') blocks.push(k);
+          else if (blocks.length) { const o = blocks.pop(); marks[o].mate = k; marks[k].mate = o; }
+        } else if (cls === null && s.length === 1 && (PAIRS[s] || CLOSERS[s])) {
+          const k = marks.length;
+          marks.push({ a: i, b: i + 1, mate: -1 });
+          if (PAIRS[s]) brackets.push(k);
+          else if (brackets.length && text[marks[brackets[brackets.length - 1]].a] === CLOSERS[s]) { const o = brackets.pop(); marks[o].mate = k; marks[k].mate = o; }
+        }
+        i += s.length;
+      }
+      off += line.length + 1;
+    }
+    const pick = (test) => marks.find(test);
+    const m = pick((x) => x.b - x.a === 1 && x.a === pos && (PAIRS[text[x.a]] || CLOSERS[text[x.a]]))
+      || pick((x) => x.b - x.a === 1 && x.b === pos && (PAIRS[text[x.a]] || CLOSERS[text[x.a]]))
+      || pick((x) => x.b - x.a > 1 && x.a <= pos && pos <= x.b);
+    if (!m) return null;
+    const mate = m.mate >= 0 ? marks[m.mate] : null;
+    return { at: [m.a, m.b], mate: mate ? [mate.a, mate.b] : null };
+  }
+
   /* Python, for the compiled code view. */
   const PY_RE = /(#[^\n]*)|((?:[rRbBuUfF]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\[\s\S]|[^"\\\n])*(?:"|$)|'(?:\\[\s\S]|[^'\\\n])*(?:'|$)))|([A-Za-z_]\w*)|(\s+)|([\s\S])/y;
   const PY_KW = new Set(['False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue', 'def', 'del',
@@ -323,5 +487,5 @@
     return `${html}</span>`;
   }
 
-  PL.lang = { lineTokens, highlight, highlightPython, complete, sections, indent, blockIndent, nextIndent };
+  PL.lang = { lineTokens, highlight, highlightPython, complete, sections, indent, blockIndent, nextIndent, wordAt, names, assigned, matchAt };
 })(window);

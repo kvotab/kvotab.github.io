@@ -60,6 +60,8 @@ git sparse-checkout add kompartment/src
 python3 pylab/tests/test_lang.py       # the language, natively: needs numpy and scipy
 python3 pylab/tests/test_matfile.py    # MAT-files: needs h5py too
 python3 pylab/tests/test-ui.py         # the desktop: needs a server and a headless Chrome
+python3 pylab/tests/test-ui-desk.py    # the Editor's and the desktop's aids, on the same server and Chrome
+node pylab/tests/test-desk.js          # the helpers under those aids: needs Node only
 ```
 
 There is a suite for each area of the library (`test_<area>.py`), run the same

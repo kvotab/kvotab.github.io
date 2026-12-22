@@ -5,14 +5,15 @@
    frame. Enter runs the command when it is complete; an open block (for,
    if, function...) or an open [ or { takes another line instead, as does
    Shift+Enter. Up and Down step through earlier commands that start with
-   what is typed; Tab completes names. While a program runs, what is typed
-   and entered waits its turn; Ctrl+C stops the program.
+   what is typed; Tab completes names; F1 opens Help on the name at the
+   caret (or the one selected in the output). While a program runs, what is
+   typed and entered waits its turn; Ctrl+C stops the program.
 
    Modes: 'normal' (>>), 'debug' (K>>, the paused function's workspace) and
    'input' (the program's input() prompt; Enter answers it).
 
    Events: 'submit' (code), 'interrupt', 'reply' (text, for input), 'link'
-   (path, line), 'complete' (request {text, pos} -> promise of items).
+   (path, line), 'help' (a name, or '').
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -282,6 +283,14 @@
       if (ev.key === 'Tab' && !ev.shiftKey && this.mode !== 'input') {
         ev.preventDefault();
         this._complete();
+        return;
+      }
+      if (ev.key === 'F1') {
+        ev.preventDefault();
+        // a name selected in the output, or the one the caret is in or beside
+        const sel = String(window.getSelection() || '').trim();
+        const w = PL.lang.wordAt(ta.value, ta.selectionStart);
+        this.emit('help', /^[A-Za-z]\w*$/.test(sel) ? sel : w ? w.word : '');
       }
     }
 

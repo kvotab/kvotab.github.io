@@ -9,12 +9,13 @@
    ways, the gutter staying at its left edge, and the coloured text sets its
    size.
 
-       const ed = new PL.Editor({ value, readOnly, language });
+       const ed = new PL.Editor({ value, readOnly, language, complete });
        ed.el                 the element to place
        ed.value              the text (setting it resets the undo history)
        ed.on('change' | 'cursor' | 'gutter' | 'gutterMenu' | 'key', fn)
        ed.setBreakpoints(lines, info) / ed.setArrow(line) / ed.setLint(items)
        ed.revealLine(n, select) / ed.cursorLine() / ed.selectedText()
+       ed.wordAtCaret()      the name the caret is in or beside (or selected)
 
    Keys: Tab and Shift+Tab indent and outdent; Enter keeps the indent and
    follows the blocks (one level in after if, for, function...); typing the
@@ -22,6 +23,19 @@
    Ctrl+T) comment lines out and in, Ctrl/⌘+I indents the selection by its
    blocks, Ctrl/⌘+F finds, Ctrl/⌘+G goes to a line. Other keys go first to
    the 'key' listeners (the desktop's Run, Save, breakpoints).
+
+   Tab after a name (or Ctrl+Space anywhere) completes it: with the names in
+   the file's own code, and with what complete(textOfTheLineBeforeTheCaret)
+   answers, a promise of { start, items: [{ label, kind }] } (the desktop
+   asks the engine: variables, files, keywords, functions, a struct's
+   fields). One answer goes in at once, several as far as they agree, and
+   then they are listed at the caret (Up, Down, Enter or Tab, Escape; typing
+   on narrows the list). With nothing to complete, Tab indents as before.
+
+   The bracket at the caret and its partner are marked, and so are a block's
+   opening word and its end (PL.lang.matchAt), under the text; Find marks
+   what it found there too, since a text field shows no selection while the
+   Find field has the focus.
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -42,6 +56,10 @@
   const BIG = 100000;
   const KEEP = 100;          // steps of that undo, at most,
   const KEEP_CHARS = 5e7;    // and the characters of text they hold
+  /* A program longer than this is shown in one colour, and has no marks and no names of its own to complete. */
+  const LONG = 400000;
+  /* The marks of what Find found on one screen, at most. */
+  const MARKS = 2000;
 
   /** The line breaks in s. */
   function breaks(s) {
@@ -51,9 +69,13 @@
   }
 
   class Editor extends Emitter {
-    constructor({ value = '', readOnly = false, language = 'matlab', label = 'Code' } = {}) {
+    constructor({ value = '', readOnly = false, language = 'matlab', label = 'Code', complete = null } = {}) {
       super();
       this.language = language;
+      this.completer = complete;
+      this.completeList = null;
+      this._cseq = 0;
+      this._found = null;        // what Find shows: { hits: [[from, to], ...], at: the index of the one it stands on }
       this.breakpoints = new Set();
       this.bpInfo = {};
       this.arrow = 0;
@@ -64,11 +86,14 @@
       this.gutter = el('div', { class: 'ple-gutter' });
       this.sectionBg = el('div', { class: 'ple-sectionbg', hidden: true });
       this.curline = el('div', { class: 'ple-curline', hidden: true });
-      this.code = el('div', { class: 'ple-code' }, this.sectionBg, this.curline, this.hl, this.ta);
+      this.marksEl = el('div', { class: 'ple-marks', 'aria-hidden': 'true' });
+      this.code = el('div', { class: 'ple-code' }, this.sectionBg, this.curline, this.marksEl, this.hl, this.ta);
       this.inner = el('div', { class: 'ple-inner' }, this.gutter, this.code);
       this.el = el('div', { class: `ple lang-${language}` }, this.inner);
       this.el._editor = this;
       this.ta.value = value;
+      // (a text given to a textarea leaves the caret at its end: a file is opened with the caret at its start)
+      this.ta.setSelectionRange(0, 0);
       this._hist = { base: this.ta.value, undo: [], redo: [] };
       this.readOnly = readOnly;
       this._raf = 0;
@@ -78,6 +103,8 @@
         if (ev.inputType && !ev.inputType.startsWith('history')) this._hist.redo.length = 0;
         this._draw();
         this.emit('change', this.value);
+        // the list of completions follows what is typed
+        if (this.completeList) this._complete(true);
       });
       // the browser's undo and redo from its Edit menu (the keys come to _key first) on a step the Editor keeps
       this.ta.addEventListener('beforeinput', (ev) => {
@@ -88,7 +115,10 @@
       this.ta.addEventListener('keyup', () => this._cursor());
       this.ta.addEventListener('click', () => this._cursor());
       this.ta.addEventListener('select', () => this._cursor());
-      this.el.addEventListener('scroll', () => this._gutterDraw());
+      this.ta.addEventListener('focus', () => this._marks());
+      this.ta.addEventListener('blur', () => { this._marks(); this._closeComplete(); });
+      this.ta.addEventListener('pointerdown', () => this._closeComplete());
+      this.el.addEventListener('scroll', () => { this._gutterDraw(); this._closeComplete(); if (this._found) this._marks(); });
       const lineAt = (ev) => {
         const r = this.gutter.getBoundingClientRect();
         const line = Math.floor((ev.clientY - r.top - this._pad()) / this._lh()) + 1;
@@ -134,9 +164,11 @@
         const sy = this.ta.scrollTop;
         const text = this.ta.value;
         this._lines = text.split('\n').length;
-        if (this.language === 'python') this.hl.innerHTML = L.highlightPython(text);
-        else if (text.length > 400000) this.hl.textContent = text;
-        else this.hl.innerHTML = L.highlight(text);
+        // (the text the coloured lines show, a line an element: what the marks are placed by)
+        this._painted = null;
+        if (this.language === 'python') { this.hl.innerHTML = L.highlightPython(text); this._painted = text; }
+        else if (text.length > LONG) this.hl.textContent = text;
+        else { this.hl.innerHTML = L.highlight(text); this._painted = text; }
         if ((sx || sy) && document.activeElement === this.ta) {
           this.ta.scrollLeft = 0;
           this.ta.scrollTop = 0;
@@ -145,6 +177,9 @@
         }
         this._sections();
         this._gutterDraw();
+        // (what Find found is looked for again in the text as it is now)
+        if (this._refind) this._refind();
+        this._marks();
       };
       if (now) { cancelAnimationFrame(this._raf); paint(); return; }
       if (!this._raf) this._raf = requestAnimationFrame(paint);
@@ -199,7 +234,94 @@
 
     _cursor() {
       this._sections();
+      this._marks();
       this.emit('cursor', this.cursorLine(), this.cursorCol());
+    }
+
+    /* ---- marks under the text ----------------------------------------------- */
+    /* The bracket at the caret with its partner, or a block's opening word with its end (only while the
+       Editor has the focus and nothing is selected), and what Find found: the match it stands on, and the
+       others in the lines in view. They are placed by the coloured text, so they wait for it when it is
+       behind what was typed. */
+    _marks() {
+      const ta = this.ta;
+      const boxes = [];
+      if (this._painted === ta.value) {
+        if (this._found && this._found.hits.length) {
+          const v = ta.value;
+          const hits = this._found.hits;
+          const here = hits[this._found.at];
+          const lh = this._lh();
+          const first = Math.max(0, Math.floor(this.el.scrollTop / lh) - 2);
+          const last = Math.ceil((this.el.scrollTop + this.el.clientHeight) / lh) + 2;
+          // only the lines on show, found by where each starts: the text is gone through once, whatever was found
+          let ls = 0;
+          let line = 0;
+          while (line < first) {
+            const k = v.indexOf('\n', ls);
+            if (k < 0) break;
+            ls = k + 1;
+            line += 1;
+          }
+          if (line === first) {
+            // (the hits are in the text's order: the first of them at or after the first line on show)
+            let lo = 0;
+            let hi = hits.length;
+            while (lo < hi) { const mid = (lo + hi) >> 1; if (hits[mid][0] < ls) lo = mid + 1; else hi = mid; }
+            for (let i = lo, shown = 0; i < hits.length; i++) {
+              const h = hits[i];
+              for (let k = v.indexOf('\n', ls); k >= 0 && k < h[0]; k = v.indexOf('\n', ls)) { ls = k + 1; line += 1; }
+              if (line > last) break;
+              // (a screen of one letter's hits: 2,000 marks and the one the search stands at)
+              if (shown >= MARKS && h !== here) continue;
+              const box = this._rangeBox(h[0], h[1], h === here ? 'ple-found is-at' : 'ple-found', line, ls);
+              if (box) { boxes.push(box); shown += 1; }
+            }
+          }
+        }
+        if (this.language === 'matlab' && document.activeElement === ta && ta.selectionStart === ta.selectionEnd) {
+          const m = L.matchAt(ta.value, ta.selectionStart);
+          if (m && m.mate) for (const [a, b] of [m.at, m.mate]) { const box = this._rangeBox(a, b, 'ple-match'); if (box) boxes.push(box); }
+        }
+      }
+      if (boxes.length || this.marksEl.firstChild) this.marksEl.replaceChildren(...boxes);
+    }
+
+    /* A box behind the text from offset a to b (on one line), as the coloured text has it: any font, tabs and
+       wide letters. line (0-based) and where it starts, ls, when the caller knows them. null when the text is
+       not drawn (a hidden tab). */
+    _rangeBox(a, b, cls, line = -1, ls = 0) {
+      const v = this.ta.value;
+      if (line < 0) { line = breaks(v.slice(0, a)); ls = v.lastIndexOf('\n', a - 1) + 1; }
+      const ln = this.hl.children[line];
+      if (!ln) return null;
+      const col = a - ls;
+      const end = col + (b - a);
+      const range = document.createRange();
+      const walker = document.createTreeWalker(ln, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode();
+      let at = 0;
+      let started = false;
+      for (; node; node = walker.nextNode()) {
+        const n = node.length;
+        if (!started && col < at + n) { range.setStart(node, col - at); started = true; }
+        if (started && end <= at + n) { range.setEnd(node, end - at); break; }
+        at += n;
+      }
+      if (!started || !node) return null;
+      const r = range.getBoundingClientRect();
+      if (!r.width) return null;
+      const c = this.code.getBoundingClientRect();
+      const lh = this._lh();
+      return el('div', { class: cls, style: { left: `${r.left - c.left}px`, top: `${this._pad() + line * lh}px`, width: `${r.width}px`, height: `${lh}px` } });
+    }
+
+    /* The name the caret is in or beside, or the one selected: '' when there is none. */
+    wordAtCaret() {
+      const sel = this.selectedText().trim();
+      if (sel) return /^[A-Za-z]\w*$/.test(sel) ? sel : '';
+      const w = L.wordAt(this.ta.value, this.ta.selectionStart);
+      return w ? w.word : '';
     }
 
     setBreakpoints(lines, info) { this.breakpoints = new Set(lines); this.bpInfo = info || {}; this._gutterDraw(); }
@@ -391,6 +513,14 @@
       if (this.readOnly) return;
       const mod = U.mod(ev);
       const ta = this.ta;
+      // the list of completions, while it is open
+      if (this.completeList) {
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); this.completeList.move(ev.key === 'ArrowDown' ? 1 : -1); return; }
+        if ((ev.key === 'Enter' || ev.key === 'Tab') && !mod && !ev.altKey && !ev.shiftKey) { ev.preventDefault(); this._acceptComplete(); return; }
+        if (ev.key === 'Escape') { ev.preventDefault(); this._closeComplete(); return; }
+        if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(ev.key)) this._closeComplete();
+      }
+      if (ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.code === 'Space') { ev.preventDefault(); this._complete(true); return; }
       // undo and redo: a step the Editor keeps (see BIG) here, any other the browser's
       if (mod && !ev.altKey && (ev.key === 'z' || ev.key === 'Z')) {
         if (this._history(ev.shiftKey ? 1 : -1)) ev.preventDefault();
@@ -406,6 +536,8 @@
         const e = ta.selectionEnd;
         const multi = ta.value.slice(s, e).includes('\n');
         if (ev.shiftKey || multi) this.indentLines(ev.shiftKey ? -1 : 1);
+        // after a name (or a name and its dot) Tab completes it, and indents only when there is nothing to complete
+        else if (s === e && this.completer && /[A-Za-z]\w*\.?$/.test(ta.value.slice(ta.value.lastIndexOf('\n', s - 1) + 1, s))) this._complete(false);
         else this.replaceRange(s, e, UNIT);
         return;
       }
@@ -457,53 +589,214 @@
       if (mod && (ev.key === 'g' || ev.key === 'G')) { ev.preventDefault(); this.askLine(); return; }
     }
 
+    /* ---- completing a name ---------------------------------------------------- */
+    /* The name before the caret completed: by the names in this text's own code and by what the completer
+       answers for the line up to the caret. Asked for by Tab (quiet false: one answer goes in, several as far
+       as they agree, then they are listed; with none, Tab indents after all) or by Ctrl+Space and by typing on
+       while the list is open (quiet true: the list only, and none when nothing fits). */
+    async _complete(quiet) {
+      const ta = this.ta;
+      const v = ta.value;
+      const pos = ta.selectionStart;
+      const seq = ++this._cseq;
+      const still = () => ta.value === v && ta.selectionStart === pos && ta.selectionEnd === pos;
+      const none = () => { this._closeComplete(); if (!quiet && still()) this.replaceRange(pos, pos, UNIT); };
+      if (pos !== ta.selectionEnd || this.language !== 'matlab' || this.readOnly) { none(); return; }
+      const ls = v.lastIndexOf('\n', pos - 1) + 1;
+      const before = v.slice(ls, pos);
+      const word = (/[A-Za-z]\w*$/.exec(before) || [''])[0];
+      const from = pos - word.length;
+      // this text's own names: where a name can stand (not in a comment, in quoted text or after a dot)
+      const local = [];
+      // (the caret's line as the lines before it leave it: in a block comment, in an open bracket, or neither)
+      const state = { block: 0, depth: 0 };
+      if (ls > 0 && v.length <= LONG) for (const line of v.slice(0, ls - 1).split('\n')) L.lineTokens(line, state);
+      const toks = L.lineTokens(before, state);
+      const last = toks.length ? toks[toks.length - 1][0] : null;
+      // in a comment and on a line for the shell there is nothing to complete
+      if (last === 'c' || last === 'sc' || last === 'x') { none(); return; }
+      if (word && last === null && v[from - 1] !== '.' && v.length <= LONG) {
+        const own = L.assigned(v);
+        // (the functions the text itself defines, by the lines that start them)
+        const fns = new Set();
+        for (const m of v.matchAll(/^[ \t]*function[ \t]+(?:(?:\[[^\]\n]*\]|[A-Za-z]\w*)[ \t]*=[ \t]*)?([A-Za-z]\w*)/gm)) fns.add(m[1]);
+        for (const [name, count] of L.names(v)) {
+          if (!name.startsWith(word) || (name === word && count < 2)) continue;
+          local.push({ label: name, kind: own.has(name) ? 'variable' : fns.has(name) ? 'function' : 'name' });
+        }
+        local.sort((a, b) => (a.label < b.label ? -1 : 1));
+      }
+      let res = null;
+      if (this.completer) { try { res = await this.completer(before); } catch (e) { res = null; } }
+      if (seq !== this._cseq || !still()) return;       // asked again, closed or typed on meanwhile
+      let start = from;
+      let items = local;
+      if (res && Array.isArray(res.items) && res.items.length) {
+        // (a field after a dot or a file's name in quotes starts elsewhere than the name does: the answer alone)
+        if (ls + res.start !== from) { start = ls + res.start; items = res.items; }
+        // (this text's names first, each listed once: as the variable the text makes of it, else as what the
+        // engine says it is)
+        else {
+          const kinds = new Map(res.items.map((it) => [it.label, it.kind]));
+          const seen = new Set(local.map((it) => it.label));
+          items = local.map((it) => (it.kind === 'name' && kinds.has(it.label) ? { label: it.label, kind: kinds.get(it.label) } : it))
+            .concat(res.items.filter((it) => !seen.has(it.label)));
+        }
+      }
+      const typed = v.slice(start, pos);
+      if (!items.length || (items.length === 1 && items[0].label === typed)) { none(); return; }
+      if (!quiet) {
+        if (items.length === 1) { this._applyComplete(start, items[0].label); return; }
+        const common = U.commonStart(items.map((it) => it.label));
+        if (common.length > typed.length) { this._applyComplete(start, common); return; }
+      }
+      this._openComplete(start, items);
+    }
+
+    _applyComplete(start, label) {
+      this._closeComplete();
+      this.replaceRange(start, this.ta.selectionStart, label);
+      this._cursor();
+    }
+
+    _openComplete(start, items) {
+      this._closeComplete();
+      const list = U.suggest(items.slice(0, 200), (it) => el('div', null, el('span', { class: 'k' }, it.kind), el('span', null, it.label)),
+        (it) => this._applyComplete(start, it.label));
+      // under the caret's line, at the name's start; over the line where there is no room under it
+      const p = this._point(start);
+      const box = list.box;
+      const h = box.getBoundingClientRect().height;
+      const lh = this._lh();
+      box.style.left = `${Math.max(4, Math.min(p.x, window.innerWidth - 264))}px`;
+      box.style.top = `${p.y + lh + 2 + h > window.innerHeight ? Math.max(4, p.y - h - 2) : p.y + lh + 2}px`;
+      this.completeList = Object.assign(list, { start });
+    }
+
+    _acceptComplete() {
+      const c = this.completeList;
+      this._applyComplete(c.start, c.chosen().label);
+    }
+
+    _closeComplete() {
+      this._cseq += 1;
+      if (this.completeList) { this.completeList.close(); this.completeList = null; }
+    }
+
+    /* The frame scrolled sideways so that the text from a to b (on one line) is in view, clear of the line numbers. */
+    _revealAcross(a, b) {
+      const r = this.el.getBoundingClientRect();
+      const left = r.left + this.gutter.offsetWidth + 10;
+      const x0 = this._point(a).x;
+      const x1 = this._point(b).x;
+      if (x0 < left) this.el.scrollLeft -= left - x0;
+      else if (x1 > r.right - 24) this.el.scrollLeft += Math.min(x1 - (r.right - 24), x0 - left);
+    }
+
+    /* Where the character at an offset stands in the window: the left of it and the top of its line (by the
+       width of a letter: the code's font has one width). */
+    _point(pos) {
+      const v = this.ta.value;
+      const ls = v.lastIndexOf('\n', pos - 1) + 1;
+      let col = 0;
+      for (let i = ls; i < pos; i++) col = v[i] === '\t' ? col + 4 - (col % 4) : col + 1;
+      const probe = el('span', { style: { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre' } }, 'x'.repeat(40));
+      this.code.append(probe);
+      const cw = probe.getBoundingClientRect().width / 40 || 7.8;
+      probe.remove();
+      const r = this.code.getBoundingClientRect();
+      return { x: r.left + (parseFloat(getComputedStyle(this.hl).paddingLeft) || 10) + col * cw, y: r.top + this._pad() + breaks(v.slice(0, pos)) * this._lh() };
+    }
+
     async askLine() {
       const r = await U.prompt('Go to line', `Line (1–${this._lines})`, String(this.cursorLine()));
       const n = parseInt(r, 10);
       if (Number.isFinite(n)) this.gotoLine(Math.max(1, Math.min(this._lines, n)));
     }
 
-    /* The find bar: Enter for the next match, Shift+Enter the previous,
-       Escape to close; Replace replaces the current match. */
+    /* The find bar: what is typed is looked for at once, from where the caret stands; Enter goes to the next
+       match and Shift+Enter to the one before, round the ends of the text; Escape closes. Letter case counts
+       only with Match case on, and parts of longer names only with Whole word off (both kept for every
+       Editor). Every match in view is marked, the one found more strongly. Replace replaces that one and
+       goes on to the next; All replaces every match. */
     find() {
-      if (this.findbar) { this.findbar.querySelector('input').select(); return; }
-      const input = el('input', { type: 'text', placeholder: 'Find', spellcheck: 'false', 'aria-label': 'Find' });
-      const rep = el('input', { type: 'text', placeholder: 'Replace with', spellcheck: 'false', 'aria-label': 'Replace with' });
-      const count = el('span', { class: 'count' });
-      const go = (dir) => {
+      if (this.findbar) { const f = this.findbar.querySelector('input'); f.focus(); f.select(); return; }
+      const opts = Editor.findOpts;
+      const input = el('input', { type: 'text', placeholder: 'Find', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Find' });
+      const rep = el('input', { type: 'text', placeholder: 'Replace with', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Replace with' });
+      const count = el('span', { class: 'count', 'aria-live': 'polite' });
+      const hitsOf = () => {
         const q = input.value;
-        if (!q) { count.textContent = ''; return; }
+        if (!q) return [];
+        const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), opts.matchCase ? 'g' : 'gi');
         const v = this.ta.value;
+        // a whole word: no letter, digit or _ before it or after it (looked at here, not by the pattern: a
+        // look-behind is more than some browsers' patterns have). One that is not is looked past by a
+        // letter only, since a whole one may begin inside it.
+        const inWord = (c) => c !== undefined && /[A-Za-z0-9_]/.test(c);
         const hits = [];
-        let i = v.indexOf(q);
-        while (i >= 0) { hits.push(i); i = v.indexOf(q, i + 1); }
-        if (!hits.length) { count.textContent = 'no match'; return; }
-        const from = dir > 0 ? this.ta.selectionEnd : this.ta.selectionStart - 1;
-        let k = dir > 0 ? hits.findIndex((h) => h >= from) : hits.length - 1 - [...hits].reverse().findIndex((h) => h <= from);
-        if (k < 0 || k >= hits.length) k = dir > 0 ? 0 : hits.length - 1;
-        const at = hits[k];
-        this.ta.focus({ preventScroll: true });
-        this.ta.setSelectionRange(at, at + q.length);
-        this.revealLine(v.slice(0, at).split('\n').length, false);
-        input.focus();
+        for (let m = re.exec(v); m; m = re.exec(v)) {
+          const a = m.index;
+          const b = a + m[0].length;
+          if (opts.word && (inWord(v[a - 1]) || inWord(v[b]))) { re.lastIndex = a + 1; continue; }
+          hits.push([a, b]);
+        }
+        return hits;
+      };
+      // the match at or after an offset (dir 1) or before it (-1), round the ends: shown, selected and counted
+      const show = (hits, k) => {
+        this._found = hits.length ? { hits, at: k } : null;
+        if (!hits.length) { count.textContent = input.value ? 'no match' : ''; this._marks(); return; }
+        const [a, b] = hits[k];
+        this.ta.setSelectionRange(a, b);
+        this.revealLine(breaks(this.ta.value.slice(0, a)) + 1, false);
+        this._revealAcross(a, b);
+        this._cursor();
         count.textContent = `${k + 1} of ${hits.length}`;
       };
+      const seek = (from, dir) => {
+        const hits = hitsOf();
+        let k = -1;
+        if (dir > 0) k = hits.findIndex((h) => h[0] >= from);
+        else for (let i = hits.length - 1; i >= 0 && k < 0; i--) if (hits[i][0] < from) k = i;
+        if (k < 0) k = dir > 0 ? 0 : hits.length - 1;
+        show(hits, k);
+      };
+      const go = (dir) => seek(dir > 0 ? this.ta.selectionEnd : this.ta.selectionStart, dir);
+      const again = () => seek(this.ta.selectionStart, 1);
       const replace = () => {
-        const q = input.value;
-        if (!q) return;
-        if (this.selectedText() !== q) { go(1); return; }
-        this.replaceRange(this.ta.selectionStart, this.ta.selectionEnd, rep.value);
-        go(1);
+        const hits = hitsOf();
+        const s = this.ta.selectionStart;
+        const e = this.ta.selectionEnd;
+        if (!hits.some((h) => h[0] === s && h[1] === e)) { go(1); return; }
+        this.replaceRange(s, e, rep.value);
+        input.focus();
+        seek(this.ta.selectionEnd, 1);
       };
       const replaceAll = () => {
-        const q = input.value;
-        if (!q) return;
+        const hits = hitsOf();
+        if (!hits.length) { count.textContent = input.value ? 'no match' : ''; return; }
         const v = this.ta.value;
-        const n = v.split(q).length - 1;
-        if (!n) return;
-        this.replaceRange(0, v.length, v.split(q).join(rep.value));
-        count.textContent = `${n} replaced`;
+        let out = '';
+        let at = 0;
+        for (const [a, b] of hits) { out += v.slice(at, a) + rep.value; at = b; }
+        this.replaceRange(0, v.length, out + v.slice(at));
+        input.focus();
+        this._found = null;
+        this._marks();
+        count.textContent = `${hits.length} replaced`;
       };
+      const close = () => { this.findbar.remove(); this.findbar = null; this._found = null; this._refind = null; this._marks(); this.focus(); };
+      // the text changed under the marks (typing in the Editor with the bar open): the matches as they are now
+      this._refind = () => {
+        if (!this._found) return;
+        const hits = hitsOf();
+        const s = this.ta.selectionStart;
+        const k = hits.findIndex((h) => h[1] >= s);
+        this._found = hits.length ? { hits, at: k < 0 ? hits.length - 1 : k } : null;
+        count.textContent = hits.length ? `${this._found.at + 1} of ${hits.length}` : 'no match';
+      };
+      input.addEventListener('input', again);
       input.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') { ev.preventDefault(); go(ev.shiftKey ? -1 : 1); }
         if (ev.key === 'Escape') { ev.preventDefault(); close(); }
@@ -512,19 +805,34 @@
         if (ev.key === 'Enter') { ev.preventDefault(); replace(); }
         if (ev.key === 'Escape') { ev.preventDefault(); close(); }
       });
-      const close = () => { this.findbar.remove(); this.findbar = null; this.focus(); };
-      const textBtn = (label, fn) => el('button', { class: 'pl-btn', type: 'button', onclick: fn, style: { padding: '1px 8px', fontSize: '12px' } }, label);
-      this.findbar = el('div', { class: 'pl-findbar' }, input, count,
-        U.iconBtn('back', 'Previous match', () => go(-1)), U.iconBtn('fwd', 'Next match', () => go(1)),
+      const textBtn = (label, fn) => el('button', { class: 'pl-btn', type: 'button', onclick: fn }, label);
+      const option = (key, label, title) => {
+        const b = el('button', { class: `pl-btn pl-findopt is-${key.toLowerCase()}`, type: 'button', title, 'aria-label': title, 'aria-pressed': String(!!opts[key]) }, label);
+        b.addEventListener('click', () => {
+          opts[key] = !opts[key];
+          b.setAttribute('aria-pressed', String(opts[key]));
+          U.store.set('find', opts);
+          again();
+          input.focus();
+        });
+        return b;
+      };
+      this.findbar = el('div', { class: 'pl-findbar', role: 'search' }, input,
+        option('matchCase', 'Aa', 'Match case'), option('word', 'ab', 'Whole word'), count,
+        U.iconBtn('back', 'Previous match (Shift+Enter)', () => { go(-1); input.focus(); }), U.iconBtn('fwd', 'Next match (Enter)', () => { go(1); input.focus(); }),
         this.readOnly ? null : [rep, textBtn('Replace', replace), textBtn('All', replaceAll)],
-        U.iconBtn('close', 'Close', close));
+        U.iconBtn('close', 'Close (Escape)', close));
       this.el.parentElement.append(this.findbar);
       const sel = this.selectedText();
       if (sel && !sel.includes('\n')) input.value = sel;
       input.focus();
       input.select();
+      if (input.value) again();
     }
   }
+
+  /* Find's choices, the same in every Editor and kept: letter case counts, whole names only. */
+  Editor.findOpts = Object.assign({ matchCase: false, word: false }, U.store.get('find', {}));
 
   PL.Editor = Editor;
 })(window);

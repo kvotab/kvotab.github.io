@@ -5,7 +5,8 @@
    PL.HistoryPanel     Command History: double-click runs, Enter too
    PL.FolderPanel      Current Folder: double-click opens (programs in the
                        Editor, MAT-files into the workspace, folders as the
-                       current folder); files dropped on it are uploaded
+                       current folder); files dropped on it are uploaded;
+                       a folder downloads as one ZIP file, a ZIP file unpacks
    PL.DetailsPanel     a program's help comment, a MAT-file's variables
    PL.WorkspacePanel   Name, Value, Size, Class; double-click opens the
                        variable; the selection feeds the PLOTS tab
@@ -322,6 +323,7 @@
         { label: 'New folder…', action: () => this.app.newFolder(this.path) },
         '-',
         { label: 'Upload files…', action: () => this.app.pickUpload(this.path) },
+        { label: 'Download this folder as ZIP', title: 'The folder and all that is in it, as one file', action: () => this.app.downloadFolder(this.path) },
         { label: 'Refresh', action: () => this.refresh() },
       ];
     }
@@ -375,8 +377,10 @@
             it.kind === 'mfile' && PL.designer ? { label: 'Open in App Designer', action: () => PL.designer.open(p) } : null,
             it.kind === 'mat' && U.mstr(p) ? { label: 'Load into the workspace', action: () => this.app.runCommand(`load(${U.mstr(p)})`) } : null,
             it.dir && U.mstr(p) ? { label: 'Add to path', action: () => this.app.runCommand(`addpath(${U.mstr(p)})`) } : null,
+            !it.dir && /\.zip$/i.test(it.name) && U.mstr(p) ? { label: 'Unpack here', title: 'unzip: its files and folders into this folder', action: () => this.app.runCommand(`unzip(${U.mstr(p)}, ${U.mstr(this.path)})`) } : null,
             '-',
-            !it.dir ? { label: 'Download', action: () => this.app.downloadFile(p) } : null,
+            it.dir ? { label: 'Download as ZIP', title: 'The folder and all that is in it, as one file', action: () => this.app.downloadFolder(p) }
+              : { label: 'Download', action: () => this.app.downloadFile(p) },
             { label: 'Rename…', action: () => this.rename(it) },
             { label: 'Duplicate', disabled: it.dir, action: () => this.app.duplicateFile(p) },
             { label: 'Delete', kbd: 'Del', action: () => this.remove(it) },
@@ -403,6 +407,7 @@
       else if (it.kind === 'mat') { if (U.mstr(p)) this.app.runCommand(`load(${U.mstr(p)})`); }
       else if (it.kind === 'fig') { if (U.mstr(p)) this.app.runCommand(`openfig(${U.mstr(p)})`); }
       else if (it.kind === 'image') this.app.previewImage(p);
+      else if (/\.zip$/i.test(it.name)) U.toast(`${it.name} is a ZIP file: right-click it and choose Unpack here.`, 5000);
       else this.app.openFile(p);
     }
 

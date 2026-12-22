@@ -1,0 +1,206 @@
+#!/usr/bin/env node
+/* The page's helpers that need no browser, in Node (no packages):
+
+   - pylab-lang.js: the name at a place (wordAt), the names a text's code
+     holds (names), the names it gives a value (assigned), and the bracket
+     or block word at the caret with its partner (matchAt);
+   - pylab-util.js: the ZIP writer (zip), read back here by a reader
+     written out below, with Node's zlib for the checksums and to inflate;
+     and the storage helpers (store.set's answer, remove, keys).
+
+       node pylab/tests/test-desk.js
+
+   Exit status 0 when every check passes. */
+'use strict';
+const path = require('path');
+const zlib = require('zlib');
+
+const kept = new Map();
+let full = false;
+global.window = global;
+global.document = {};
+global.localStorage = {
+  getItem: (k) => (kept.has(k) ? kept.get(k) : null),
+  setItem(k, v) { if (full) throw new Error('QuotaExceededError'); kept.set(k, String(v)); },
+  removeItem(k) { kept.delete(k); },
+  key: (i) => [...kept.keys()][i] ?? null,
+  get length() { return kept.size; },
+};
+Object.defineProperty(global, 'navigator', { value: { platform: 'Mac' }, configurable: true });
+const js = path.join(__dirname, '..', 'js');
+require(path.join(js, 'pylab-util.js'));
+require(path.join(js, 'pylab-lang.js'));
+const L = global.PL.lang;
+const U = global.PL.util;
+
+let n = 0;
+const failed = [];
+function eq(label, got, want) {
+  n += 1;
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  console.log(`${ok ? 'ok  ' : 'FAIL'}  ${label}${ok ? '' : `: ${JSON.stringify(got)} (expected ${JSON.stringify(want)})`}`);
+  if (!ok) failed.push(label);
+}
+
+/* ---- the language helpers ---------------------------------------------------------------------- */
+// a text with | where the caret is: [what is marked, where, its partner, where]
+function m(s) {
+  const pos = s.indexOf('|');
+  const t = s.replace('|', '');
+  const r = L.matchAt(t, pos);
+  return r && [t.slice(...r.at), r.at[0], r.mate && t.slice(...r.mate), r.mate && r.mate[0]];
+}
+const CLASS = 'classdef A\n  properties\n    x\n  end\n  methods\n    function f(o)\n    end\n  end\nend';
+const SWITCH = 'switch x\n  case 1\n    y = 1;\n  otherwise\n    y = 2;\nend';
+
+eq('matchAt: the bracket after the caret', m('a = f|(x, [1 2])'), ['(', 5, ')', 14]);
+eq('matchAt: the bracket before it', m('a = f(|x, [1 2])'), ['(', 5, ')', 14]);
+eq('matchAt: an inner pair', m('a = f(x, |[1 2])'), ['[', 9, ']', 13]);
+eq('matchAt: between two, the one after', m('a = f(x, [1 2]|)'), [')', 14, '(', 5]);
+eq('matchAt: a closing bracket before the caret', m('a = f(x, [1 2])|'), [')', 14, '(', 5]);
+eq('matchAt: none in quoted text', m("s = '|(x)';"), null);
+eq('matchAt: none in a comment', m('x = 1; % (|a)'), null);
+eq('matchAt: a bracket in quoted text is not counted', m("f|('a)b')"), ['(', 1, ')', 7]);
+eq('matchAt: a bracket never closed has no partner', m('f|(x'), ['(', 1, null, null]);
+eq('matchAt: nor one closed by another kind', m('f|(x]'), ['(', 1, null, null]);
+eq('matchAt: nothing at the caret', m('x = |1'), null);
+eq('matchAt: if and its end', m('i|f x\n  y = 1;\nend'), ['if', 0, 'end', 14]);
+eq('matchAt: end and its if', m('if x\n  y = 1;\nen|d'), ['end', 14, 'if', 0]);
+eq('matchAt: the inner block of two', m('for k = 1:3\n  if k\n    x = a(end);\n  e|nd\nend'), ['end', 37, 'if', 14]);
+eq('matchAt: the end that is an index is no block\'s', m('x = a(e|nd);'), null);
+eq('matchAt: a function without an end', m('function f\nif x\nen|d'), ['end', 16, 'if', 11]);
+eq('matchAt: its word alone', m('fun|ction f\nx = 1;'), ['function', 0, null, null]);
+eq('matchAt: the caret just after the word', m('if| x\nend'), ['if', 0, 'end', 5]);
+eq('matchAt: switch', m(`swi|tch${SWITCH.slice(6)}`), ['switch', 0, 'end', SWITCH.lastIndexOf('end')]);
+eq('matchAt: a class\'s properties', m(CLASS.replace('properties', 'prop|erties')), ['properties', 13, 'end', 32]);
+eq('matchAt: the class\'s own end', m(`${CLASS.slice(0, -1)}|d`), ['end', CLASS.lastIndexOf('end'), 'classdef', 0]);
+eq('matchAt: a block comment is passed over', m('%{\nif (\n%}\nx = f|(1)'), ['(', 16, ')', 18]);
+eq('matchAt: a bracket closed on the next line', m('A = |[1 2 ...\n 3 4];'), ['[', 4, ']', 17]);
+eq('matchAt: a transpose is no quote', m("x = a|(1)' + b(2)';"), ['(', 5, ')', 7]);
+eq('matchAt: a field called end', m('s.en|d = 1'), null);
+
+eq('wordAt: in a name', L.wordAt('x = linspace(0, 1)', 7), { from: 4, to: 12, word: 'linspace' });
+eq('wordAt: at its end', L.wordAt('x = lin', 7), { from: 4, to: 7, word: 'lin' });
+eq('wordAt: at its start', L.wordAt('x = lin', 4), { from: 4, to: 7, word: 'lin' });
+eq('wordAt: none at a bracket', L.wordAt('x = (1)', 5), null);
+eq('wordAt: letters after digits', L.wordAt('a = 12abc', 9), { from: 6, to: 9, word: 'abc' });
+eq('wordAt: a number is no name', L.wordAt('a = 123', 6), null);
+
+const names = L.names("sigma = 10; rho = 28;\n% beta is no name\nf = @(t, y) sigma*y; s = 'text here';\nhold on\nx.field = sigma;");
+eq('names: code only, counted, no fields', [...names.entries()].sort(), [['f', 1], ['hold', 1], ['rho', 1], ['s', 1], ['sigma', 3], ['t', 1], ['x', 1], ['y', 2]]);
+
+const as = (t) => [...L.assigned(t)].sort();
+eq('assigned: plain assignments', as('x = 1; y=2, z = x + y'), ['x', 'y', 'z']);
+eq('assigned: comparisons are none', as('x == 1; y ~= 2; z <= 3; w >= 4'), []);
+eq('assigned: indexed, and fields', as('a(3) = 1; s.f.g = 2; c{k} = 3; d.(n) = 4; e(2).f = 5;'), ['a', 'c', 'd', 'e', 's']);
+eq('assigned: several at once', as('[q, r(2), ~, t.u] = deal(1, 2);'), ['q', 'r', 't']);
+eq('assigned: loop variables', as('for k = 1:3\n  parfor (m = 1:4)\n end\nend'), ['k', 'm']);
+eq('assigned: what functions take and give', as('function [o1, o2] = fname(a, b, varargin)\nfunction o = g(x)\nfunction h(y)\nfunction pkg.fn'), ['a', 'b', 'o', 'o1', 'o2', 'varargin', 'x', 'y']);
+eq('assigned: global and persistent', as('global G1 G2\npersistent p'), ['G1', 'G2', 'p']);
+eq('assigned: an argument\'s name is none', as('plot(x, y, LineWidth=2); f(a, ...\n  b = 3);'), []);
+eq('assigned: after a block word', as('if x > 1, y = 2; else, z = 3; end\ntry, w = 1; catch err, end'), ['w', 'y', 'z']);
+eq('assigned: not in comments or quoted text', as("% q = 1\ns = 'r = 2'; disp('t = 3')\n%{\nu = 4\n%}\nhold on"), ['s']);
+eq('assigned: a function handle', as('f = @(t) t + 1;'), ['f']);
+eq('assigned: calls are none', as('sin(x); disp(y)\nfoo\nx(1)'), []);
+
+eq('complete still answers', [L.complete('for k = 1:3'), L.complete('x = [1 2'), L.complete('x = 1')], [false, false, true]);
+
+/* ---- the storage helpers ------------------------------------------------------------------------ */
+eq('store.set says it kept the value', [U.store.set('draft:/a.m', { text: 'x' }), U.store.get('draft:/a.m', null)], [true, { text: 'x' }]);
+U.store.set('draft:/b.m', { text: 'y' });
+U.store.set('open', { files: [] });
+kept.set('other.draft:/c.m', '1');
+eq('store.keys: those that start so, as get takes them', U.store.keys('draft:').sort(), ['draft:/a.m', 'draft:/b.m']);
+eq('store.keys: all of the page\'s', U.store.keys().sort(), ['draft:/a.m', 'draft:/b.m', 'open']);
+U.store.remove('draft:/a.m');
+eq('store.remove', [U.store.get('draft:/a.m', 'gone'), U.store.keys('draft:')], ['gone', ['draft:/b.m']]);
+full = true;
+eq('store.set says so when the storage takes nothing', [U.store.set('draft:/d.m', { text: 'z' }), U.store.get('draft:/d.m', null)], [false, null]);
+full = false;
+
+/* ---- the ZIP writer ----------------------------------------------------------------------------- */
+// A ZIP file read as its format says: the end record, the central directory, each entry's own header.
+function readZip(buf) {
+  const end = buf.length - 22;
+  if (buf.readUInt32LE(end) !== 0x06054b50) throw new Error('no end record');
+  const count = buf.readUInt16LE(end + 10);
+  const size = buf.readUInt32LE(end + 12);
+  let at = buf.readUInt32LE(end + 16);
+  if (at + size !== end) throw new Error('the directory does not end at the end record');
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    if (buf.readUInt32LE(at) !== 0x02014b50) throw new Error('no directory entry');
+    const flags = buf.readUInt16LE(at + 8);
+    const method = buf.readUInt16LE(at + 10);
+    const time = buf.readUInt16LE(at + 12);
+    const date = buf.readUInt16LE(at + 14);
+    const crc = buf.readUInt32LE(at + 16);
+    const packed = buf.readUInt32LE(at + 20);
+    const length = buf.readUInt32LE(at + 24);
+    const nameLen = buf.readUInt16LE(at + 28);
+    const attr = buf.readUInt32LE(at + 38);
+    const local = buf.readUInt32LE(at + 42);
+    const name = buf.subarray(at + 46, at + 46 + nameLen).toString('utf8');
+    // the entry's own header says the same
+    if (buf.readUInt32LE(local) !== 0x04034b50) throw new Error(`no header for ${name}`);
+    const same = buf.readUInt16LE(local + 8) === method && buf.readUInt32LE(local + 14) === crc && buf.readUInt32LE(local + 18) === packed
+      && buf.readUInt32LE(local + 22) === length && buf.subarray(local + 30, local + 30 + buf.readUInt16LE(local + 26)).toString('utf8') === name
+      && buf.readUInt16LE(local + 6) === flags && buf.readUInt16LE(local + 10) === time && buf.readUInt16LE(local + 12) === date;
+    const body = buf.subarray(local + 30 + nameLen + buf.readUInt16LE(local + 28), local + 30 + nameLen + buf.readUInt16LE(local + 28) + packed);
+    const data = method === 8 ? zlib.inflateRawSync(body) : Buffer.from(body);
+    out.push({ name, flags, method, crc, length, attr, same, data,
+      when: [(date >> 9) + 1980, (date >> 5) & 15, date & 31, time >> 11, (time >> 5) & 63, (time & 31) * 2] });
+    at += 46 + nameLen + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
+  }
+  if (at !== end) throw new Error('the directory is not as long as the end record says');
+  return out;
+}
+
+(async () => {
+  const enc = new TextEncoder();
+  const big = new Uint8Array(300000);
+  for (let i = 0; i < big.length; i++) big[i] = (i * 7) % 13;
+  const noise = new Uint8Array(5000);
+  let x = 1;
+  for (let i = 0; i < noise.length; i++) { x = (Math.imul(x, 1103515245) + 12345) >>> 0; noise[i] = x >>> 24; }
+  const entries = [
+    { name: 'top/', time: new Date(2026, 11, 22, 10, 30, 12) },
+    { name: 'top/a.m', data: enc.encode('x = 1;\n'), time: new Date(2026, 11, 22, 10, 30, 12) },
+    { name: 'top/sub/räksmörgås ☃.txt', data: enc.encode('smörgås '.repeat(400)), time: new Date(2025, 0, 2, 3, 4, 6) },
+    { name: 'top/sub/big.bin', data: big, time: new Date(2026, 5, 1) },
+    { name: 'top/noise.bin', data: noise, time: new Date(1970, 0, 1) },
+    { name: 'top/empty.txt', data: new Uint8Array(0), time: new Date('nonsense') },
+    { name: 'top/empty folder/' },
+  ];
+  const blob = await U.zip(entries);
+  const buf = Buffer.from(await blob.arrayBuffer());
+  let got = null;
+  let why = '';
+  try { got = readZip(buf); } catch (e) { why = String(e.message || e); }
+  eq('zip: the file reads as its format says', why, '');
+  if (got) {
+    eq('zip: a ZIP file by its type', blob.type, 'application/zip');
+    eq('zip: the entries in order, their names in UTF-8', got.map((e) => e.name), entries.map((e) => e.name));
+    eq('zip: marked as UTF-8', got.every((e) => e.flags === 0x0800), true);
+    eq('zip: each entry\'s own header says what the directory says', got.every((e) => e.same), true);
+    eq('zip: each file\'s bytes back', got.map((e, i) => Buffer.compare(e.data, Buffer.from(entries[i].data || [])) === 0), entries.map(() => true));
+    eq('zip: the checksums are the data\'s', got.map((e) => e.crc === zlib.crc32(e.data)), entries.map(() => true));
+    eq('zip: the lengths are the data\'s', got.map((e) => e.length), entries.map((e) => (e.data ? e.data.length : 0)));
+    eq('zip: deflated where that is smaller, stored where it is not', got.map((e) => e.method), [0, 0, 8, 8, 0, 0, 0]);
+    eq('zip: far smaller for it', buf.length < 12000, true);
+    eq('zip: folders marked as folders', got.map((e) => e.attr), [0x10, 0, 0, 0, 0, 0, 0x10]);
+    eq('zip: the times, to the two seconds the format keeps', [got[1].when, got[2].when, got[3].when], [[2026, 12, 22, 10, 30, 12], [2025, 1, 2, 3, 4, 6], [2026, 6, 1, 0, 0, 0]]);
+    eq('zip: a time before the format\'s first year is put in it', got[4].when[0], 1980);
+    const now = new Date();
+    eq('zip: no time, or none that is one, is now', [got[5].when[0], got[6].when[0]], [now.getFullYear(), now.getFullYear()]);
+  }
+  const none = Buffer.from(await (await U.zip([])).arrayBuffer());
+  eq('zip: of nothing, an empty file that reads', [none.length, readZip(none)], [22, []]);
+  let refused = '';
+  try { await U.zip(Array.from({ length: 65536 }, (_, i) => ({ name: `f${i}`, data: new Uint8Array(0) }))); } catch (e) { refused = e.message; }
+  eq('zip: more entries than the format counts are refused', refused, 'a ZIP file holds 65,535 files and folders at most');
+
+  console.log(`\n${n - failed.length} of ${n} checks passed`);
+  if (failed.length) console.log(`failed:\n  ${failed.join('\n  ')}`);
+  process.exitCode = failed.length ? 1 : 0;
+})();
