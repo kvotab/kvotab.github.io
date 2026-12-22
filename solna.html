@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Solna → Uppsala — kvot ab</title>
-  <meta name="description" content="Live departures for SL commuter trains from Solna towards Uppsala C, updated every 30 seconds from Trafiklab's SL Transport API.">
+  <meta name="description" content="Live departures for SL commuter trains from Solna to Uppsala C: the next trains and later ones, when each is there, when to leave for it, and where the trains are right now.">
   <link rel="canonical" href="https://kvotab.se/solna.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
   <meta property="og:title" content="Solna → Uppsala — kvot ab">
-  <meta property="og:description" content="Live departures for SL commuter trains from Solna towards Uppsala C, updated every 30 seconds from Trafiklab's SL Transport API.">
+  <meta property="og:description" content="Live departures for SL commuter trains from Solna to Uppsala C: the next trains and later ones, when each is there, when to leave for it, and where the trains are right now.">
   <meta property="og:url" content="https://kvotab.se/solna.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
@@ -35,7 +35,10 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./sl/css/sl-board.css?v=20261124">
+  <link rel="stylesheet" href="./sl/css/sl-board.css?v=20261222">
+  <link rel="stylesheet" href="./sl/css/sl-track.css?v=20261222">
+  <link rel="stylesheet" href="./sl/css/sl-trip.css?v=20261222">
+  <link rel="stylesheet" href="./sl/css/sl-notices.css?v=20261222">
   <!-- The page's own mark, in the kvot mark's language (see sl-icon.svg): a
        departure sign on a post. The 32 px PNG comes first, for a browser that
        will not take an SVG (Safari before version 26); Chrome and Firefox take
@@ -53,11 +56,9 @@
 <main><div class="sl-wrap">
   <div class="sl-top">
     <p class="sl-intro">
-      The next SL commuter trains (pendeltåg line 40) leaving <b>Solna</b> for <b>Uppsala C</b>.
-      Line 41 also calls here but turns at Märsta, so only trains bound for Uppsala are shown, each
-      with the time it is expected at Uppsala C. The board refreshes itself and the minutes count
-      down between refreshes. The line below shows every SL train between Stockholm City and
-      Helenelund, lines 40 and 41 in both directions, so you can see how busy the stretch is; late
+      The next commuter trains (SL line 40) from <b>Solna</b> to <b>Uppsala C</b>, each with the time it
+      is expected there. Press a train for its stops. The line below shows the SL trains on their way
+      north between Stockholm City and Helenelund: lines 40 and 41, and 43 as far as Odenplan. Late
       trains are ringed red.
     </p>
     <span class="kvot-fullwin"></span>
@@ -74,7 +75,16 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261221b"></script>
-<script src="./sl/js/sl-board.js?v=20261018"></script>
+<script src="./sl/js/sl-track.js?v=20261222"></script>
+<script src="./sl/js/sl-time.js?v=20261222"></script>
+<script src="./sl/js/sl-data.js?v=20261222"></script>
+<script src="./sl/js/sl-plan.js?v=20261222"></script>
+<script src="./sl/js/sl-leave.js?v=20261222"></script>
+<script src="./sl/js/sl-list.js?v=20261222"></script>
+<script src="./sl/js/sl-other.js?v=20261222"></script>
+<script src="./sl/js/sl-trip.js?v=20261222"></script>
+<script src="./sl/js/sl-notices.js?v=20261222"></script>
+<script src="./sl/js/sl-board.js?v=20261222"></script>
 <script>
   KVOT.renderHeader('Solna → Uppsala');
   KVOT.renderNav('solna.html');
@@ -88,9 +98,11 @@
   */
   /*
     The corridor, in travel order, with Solna in the middle: two stations of
-    approach from the south, two of departure to the north. Coordinates are the
-    API's own, so the stations sit at their real spacing (1.4, 3.2, 1.9 and
-    3.9 km) and a dot's pace across the screen means something.
+    approach from the south, two of departure to the north. The coordinates are
+    where the trains themselves said they stood at each on 22 December 2026, so
+    a train at a platform is drawn at the station, the stations sit at their
+    real spacing (1.6, 3.2, 1.6 and 3.9 km), and a train's pace across the
+    screen means something.
   */
   KVOT_SL.mountBoard(document.getElementById('board'), {
     siteId: 9509,
@@ -100,6 +112,8 @@
     directionCode: 2,
     /* Uppsala C, where each departure's expected time is shown beside it. */
     toSiteId: 6086,
+    /* The board for the other direction, behind the arrows in the head. */
+    otherWay: './uppsala.html',
     /* Only the northbound carriageway: this board is about getting to
        Uppsala, so the trains heading into town are not drawn and the
        diagram is a single line rather than two. */
@@ -122,11 +136,11 @@
     lines: ['40', '41','43'],
     trainsUrl: 'https://solitary-union-c53d.pa-962.workers.dev/trains',
     corridor: [
-      { siteId: 1080, name: 'Stockholm City', lat: 59.3310, lon: 18.0593 },
-      { siteId: 9117, name: 'Odenplan',       lat: 59.3429, lon: 18.0491 },
-      { siteId: 9509, name: 'Solna',          lat: 59.3643, lon: 18.0119 },
-      { siteId: 9508, name: 'Ulriksdal',      lat: 59.3807, lon: 18.0007 },
-      { siteId: 9507, name: 'Helenelund',     lat: 59.4095, lon: 17.9623 },
+      { siteId: 1080, name: 'Stockholm City', lat: 59.3311, lon: 18.0592 },
+      { siteId: 9117, name: 'Odenplan',       lat: 59.3434, lon: 18.0459 },
+      { siteId: 9509, name: 'Solna',          lat: 59.3660, lon: 18.0099 },
+      { siteId: 9508, name: 'Ulriksdal',      lat: 59.3798, lon: 18.0011 },
+      { siteId: 9507, name: 'Helenelund',     lat: 59.4085, lon: 17.9630 },
     ],
   });
 </script>

@@ -52,7 +52,7 @@ Per page, additionally:
 | karaoke | language, control and dialog ids, the foyer shown with no player made yet, the page's state, the model's exports, the links under the foyer |
 | arsredovisning | **Del A**: a small SIE 4 file written in the test itself is dropped on the page, and the fingerprint records what it said about itself, how many accounts came through, how many stayed unmapped, that the statements balance on their own, the computed resultatdisposition, and — the point of the whole thing — that the iXBRL the page writes passes the page's own checks with no errors. The Word and PDF exports are built from that same document and checked for shape — the title-page block among them, since it is neither heading, paragraph nor table and fell out of the exports until it was given a kind of its own — block counts by kind, the two media types, and the Times metrics that drive wrapping and right-aligned amounts. Every field carries where its value came from — the bookkeeping, a derivation, a calculation, a default, an earlier annual report, or the user's own hand — and the fingerprint records those, since a report that cannot say which of its figures were interpreted rather than read is worth less than one that can. A small .docx is built with the page's own zip writer and read back with its zip reader — the only place those two meet — and the fingerprint records what was recovered from it, where each value came from, and that nothing reached the form until it was asked for. The draft step records that a snapshot round-trips through storage and comes back complete, and — the one line there that is a promise rather than an observation — that no personal number reaches it. **Del B**: the scope block that says the page cannot file anything, the six-step count, every declared control, the three handlingstyper, and the reference headings that say what filing actually requires. A complete iXBRL filing is built in the test file itself and fed through the page: the findings and their levels, the SHA-256 and byte length of the fixture, and that a form organisationsnummer differing from the file's is reported. The page once built the three API request bodies and offered a local mTLS proxy to send them through; that was removed deliberately, since call objects that can never be sent look like a way forward without being one. Its absence is pinned — every id it used, and the module's export surface — so it cannot drift back in unnoticed |
 | inkomstdeklaration | the declarations on offer and the blanketter in each, with the field counts that come from Skatteverket's own field-name tables; that the century digit is prepended correctly (16 for a company, 19/20 for a person), since without it the whole file is rejected; that account 8999 resolves to *both* halves of the profit/loss pair and that a profit and a loss each pick the right one, which was wrong on the first attempt and visible only as a different field code in the file; and, from a small SIE file, the filled räkenskapsschema with each row's source, the period derived from the financial year end by the statutory rule — it depends on which month the year ends in, not on the year, and getting that wrong produced a period that was not open, which Skatteverket reports only as an invalid form type — the warning the page now gives for a wrong period, both generated files, and that the bytes are ISO 8859-1 with CRLF rather than UTF-8. Also what the tax-adjustment sheet gets filled with — only what is mechanical: the year's result and the booked tax moved from the räkenskapsschema, and the closing over/under figure summed from the rows above using the form's own preprinted signs, which updates as you type. Also that two INK4DU blocks become two `#BLANKETT` records in the file — Skatteverket requires one per part-owner, which a map keyed by form name could not express — and that a BLANKETTER.SRU reads back into blocks. Also that the main form gets its two transferred figures — INK2S 4.15 says on its face that the surplus moves to point 1.1 — and that they follow the same keystroke as the sum; that the financial year's dates are filled on every form carrying the codes while a block holding nothing but those two dates stays out of the file; and what the *Lägg till blankett* picker offers, which follows the choice in step 1: its groups, the count, and that INK4DU is absent from an INK2 filing until *Visa alla blanketter* is ticked |
-| uppsala, solna | the SL board module is present, its refresh interval and state table, the relation heading, the Trafiklab attribution link, the link to the other direction, the line diagram with its station count, its two direction lanes and legend, the stale-data threshold, and that nothing resembling an API key is in the page. The GPS layer is off unless `vehiclesUrl` (or the `kvot-sl-vehicles` storage key) points at the Worker in `sl/workers/sl-vehicles.js`; without it the boards run on forecasts alone, which is what the fingerprint records |
+| uppsala, solna | the SL board's scripts are all there and the board is mounted, how often it asks and when an answer is old, the relation heading, the Trafiklab attribution link, the link to the other direction, the line diagram with its stations, its two direction lanes and its legend, and that nothing resembling an API key is in the page or in the board's scripts. The trains' positions come through the Worker in `sl/workers/sl-vehicles.js`, which holds the key |
 
 `test-actions.py <page>` covers the control wiring: every element declaring a
 `data-on-<event>` attribute is given that event, and its handler must fire
@@ -747,506 +747,186 @@ A phone: the button on the screen, or none on the pages that never show the
 site's header and footer on a phone (gitarr, piano, the SL boards). Nothing
 raised anywhere.
 
-## test-chrome-sl-idle.py
+## test-sl-time.js, test-sl-data.js and test-sl-list.js
 
-Whether the SL boards stop calling the network when nobody is looking.
+The SL boards' rules, in Node: no page, no network, a few seconds.
+
+    node resources/tests/site/test-sl-time.js    # expect 55 of 55
+    node resources/tests/site/test-sl-data.js    # expect 72/72
+    node resources/tests/site/test-sl-list.js    # expect 51/51
+
+**Times.** SL's departures come as wall-clock strings with no zone, its journey
+planner answers in UTC, and the boards show Swedish time on any device.
+`test-sl-time.js` holds `sl/js/sl-time.js` against the runtime's own calendar
+(Intl, with the zone named), which is another program's: every quarter of an
+hour of two years, written as SL writes it and read back, with the device in
+Sweden, London, Helsinki, Tokyo, Los Angeles and on UTC. The hour that October
+has twice and the one that March has not have checks of their own. So has the
+true time from a device whose clock is fast, slow, or set while the page is
+open.
+
+**Answers.** `test-sl-data.js` is what `sl-data.js` and `sl-plan.js` make of SL's
+departures and its journey planner, on answers made up in the shape the two had
+on 22 December 2026: what is worth a second try and what is not, a question that
+is never answered, a train known by one key whichever service names it, trips
+with changes, and when the planner is asked again.
+
+**Words.** `test-sl-list.js` is what a reader is told (`sl-list.js`,
+`sl-leave.js`, `sl-other.js`), each rule held against a second writing of it: the
+time left at each of 7,301 seconds before a train, how a train is doing in every
+state and at every delay, when to leave, what a reminder has to say, and which
+other ways are worth listing. And that nothing an answer says becomes markup.
+
+## test-chrome-sl-board.py
+
+The boards' list and all that opens in it, in a browser.
 
     python3 resources/tests/serve.py 8765
-    "$CHROME" --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/p
-    python3 resources/tests/site/test-chrome-sl-idle.py
-
-### Where the positions come from
-
-The boards first polled a Cloudflare Worker wrapping Trafiklab's GTFS-RT
-`VehiclePositions`. That feed turned out not to name its lines: of 554 vehicles
-carrying a position, **7** had a `route_id`, and one of those resolved. The
-`trip_id` it does carry is a GTFS *static* id, so naming a line through it
-needs the static dataset and somewhere to keep it.
-
-They now use Trafikverket's `TrainPosition`, joined on the train number. SL's
-`journey.id` is the date followed by the five-digit advertised train number -
-`2026091302272` is train 2272 on 13 September - and Trafikverket keys positions
-by exactly that number. Checked against both live APIs at once: **16 of 23**
-journeys on these corridors matched a position, the other seven being services
-that had not departed yet.
-
-That replaced a nearest-fix-on-the-same-line-going-the-same-way match, whose
-radius had to be sized against the corridor's median hop and could still pair a
-fix with the train behind it. Identity beats proximity - and it removes what
-made the old approach risky at all: the E4 runs beside the rail, so an unnamed
-road vehicle inside the corridor would have been drawn as a train. Trafikverket
-carries trains only, so an unmatched fix there is a real train - SJ, Malartag,
-freight - which is the honest answer to whether the track is busy. Those are
-labelled by train number and never given an invented destination.
-
-`characterise.py` also checks that no page contains a 32-hex-character string,
-which is the shape of a Trafikverket key. The key lives in the Worker's secret
-store; these pages are world-readable.
-
-### Direction, and the third departure
-
-Three faults the live boards showed and the tests did not, all fixed together:
-
-**Every unnamed train ran backwards.** `runsForward` decides which way along a
-segment a fix is going by comparing the train's compass bearing with the
-segment's. The inline version read `diff > 90` - the exact opposite of the
-comment directly above it. It stayed hidden because a train matched to a
-departure takes its direction from SL's `direction_code` instead, so only
-trains the board could not name were reversed. Caught by checking the rule
-against six live trains of known direction: `diff < 90` agreed six times,
-`diff > 90` none. The logic is now a named, exported function with a truth
-table in the test.
-
-**Trains on the next track were drawn on this one.** `GPS_CORRIDOR_KM` was 3,
-inherited from the GTFS-RT days when a fix could not be tied to a journey and
-the allowance had to cover the bend of a rail the diagram draws straight. Ten
-rounds of live sampling on both corridors: every train SL actually lists on the
-stretch projected within **0.43 km** of the line, while trains on neighbouring
-tracks sat at 1.96, 2.17, 2.34 and 3.40 km. A clean gap, with 3 km on the wrong
-side of it. Now 1.2 km.
-
-**The board showed two departures when there were three.** `FORECAST_MIN` was
-180, so late at night the third train - often tomorrow's first - fell outside
-the window. The API caps the answer at three per line and direction whatever
-window is asked for, so widening to its 1200-minute maximum costs no extra
-requests and simply stops hiding the third. Being on another date it is shown
-as a clock time with a `tomorrow` label, because "04:26" seen at half past
-eleven at night otherwise reads as four hours ago.
-
-The stub honours `forecast` exactly as the real API does. Without that a
-three-hour window would pass a test about showing a departure sixteen hours
-out; with it, the old constant fails the check with "2 shown (1 hero + 1 rows)"
-- the reported symptom, reproduced.
-
-One counting trap: the first departure renders as a `.sl-hero`, not an
-`.sl-row`. A probe that queries only rows reports one fewer departure than the
-board is showing, which cost a round of chasing a bug that was not there.
-
-### Only the pendeltåg
-
-Trafikverket carries every train on the rails, so a fix matching no departure
-is a real train - SJ, Mälartåg, Upptåget, freight - and these used to be drawn,
-numbered rather than named. They are not any more. A chip reading `7856` beside
-one reading `40` invites the reader to work out what it is, and the board has
-no answer: the position feed carries no line and no headsign.
-
-Which lines count is now named outright, `lines: ['40', '41']`, rather than
-inferred from what calls at the home station. Both rules are needed for
-opposite reasons, which is why neither alone worked:
-
-- line **43** shares Stockholm City and Odenplan with 40 and then branches off,
-  so it must not be drawn heading for Solna where it never arrives - the
-  home-station rule handled that one;
-- line **41** runs the Arlanda-to-Upplands-Väsby part of the Uppsala corridor
-  without ever calling at Uppsala C, so the same rule threw it away. 41 is a
-  pendeltåg that genuinely shares that track.
-
-The stub feeds two positions between Uppsala C and Knivsta: `2269`, which the
-departures stub says is already running, and `9999`, which matches nothing. One
-must be drawn as line 40 and the other must not appear. Against the previous
-code the second check fails with `1 unnamed chips`.
-
-Line 41's chip is Trafiklab's `#862699` rather than the band lilac, because a
-chip rides on its own band and a 41 in the band's own colour disappeared into
-it.
-
-### The diagram, in Trafiklab's idiom
-
-The track diagram is drawn the way Trafiklab's own landing page draws a
-network, taken from their stylesheet rather than guessed at: bands `#F4BFFF`
-and `#FFF199` at stroke-width 20 in a 60-tall box, stops 48px white with a 12px
-`#232323` ring, a stop serving two lines drawn as one tall marker across both,
-flat colour chips for labels, and motion eased rather than linear. The single
-rail became two bands - the lane a train runs in is now the line it rides on.
-
-Their type is a *condensed* face, which this diagram gets for free: the SVG uses
-`preserveAspectRatio="none"`, so the viewBox is stretched to the element and the
-two axes end up scaled by very different amounts - about 0.37 across against
-0.85 down on a phone. Text comes out condensed, which suits it.
-
-Shapes do not get off so lightly. A circle comes out an egg and a chip comes
-out a sliver, so **every horizontal measurement of a shape is divided by that
-ratio before being drawn**. The test asserts the invariant this creates: a
-chip's rendered width-to-height ratio must be the same at 390px as at 1280px.
-It is 1.50 at both. Against the previous code it is **0.72 on a phone and 1.21
-on a desktop** - the chips really were vertical slivers on a phone and lozenges
-on a desktop, and nobody had noticed because both looked deliberate on their
-own.
-
-Two knock-on fixes, both from the same cause. Chips are now three times wider
-in viewBox units on a phone, so the constant that decides when two of them
-overprint had to become `42 * wide + 8` - a fixed 48 let them overlap exactly
-where there was least room. And the "approaching" marker, parked beside its
-station by a fixed 34 units, ran clean off the right-hand edge once the chip
-width followed the screen; it is now offset by the chip's own half-width and
-clamped to the drawing.
-
-The stub that feeds this had to grow up too. It answered every corridor station
-with identical times, so no journey could ever be placed *between* two stations
-and the diagram drew no chips at all - the shape check came back `None` rather
-than failing. It now advances each journey down the line and includes one
-service that has already departed, so there is a train on the track and not
-only trains yet to leave.
-
-### Quieter below the list (2026-09-23)
-
-The Trafiklab idiom was taken back to a plain line diagram on request: the
-area under the departure list read as cluttered. The shapes and every position
-are unchanged, so nothing above needs re-measuring. What changed:
-
-- **Rails, not bands.** One neutral colour for both directions at 6px instead
-  of lilac and yellow at 20 units. Stops have a 2px grey ring instead of a
-  heavy near-black one; the home station keeps a darker ring. Line 40's beige
-  and the green or red punctuality rings are now the only strong colour.
-- **The punctuality rings glow in their own colour.** Each has two
-  `drop-shadow`s: 2px near-opaque, which lights the ring, and 7px at .7, for
-  the halo. Trains not here yet stay unlit. A CSS filter follows the chip's
-  rounded outline and stays round on a phone despite the stretch. A late
-  train's halo also breathes over 3 s (`sl-late-glow`, off under reduced
-  motion). `render()` rewrites every chip's `class` each second, and that
-  keeps the same `Animation` object running rather than restarting the pulse.
-  Checked through `getAnimations()`.
-- **Chip numbers are readable in the dark theme.** Line 40's number used
-  `--tl-ink`, which is near-white in the dark theme, on beige that stays light:
-  1.5:1. It now uses `--on-bright`, as the list's badges do (8:1). The dark
-  greys for 41 and 43 and the waiting-40 wash were each stepped down to clear
-  4.5:1, keeping 41 and 43 as far apart from each other as before.
-- **Strokes are `vector-effect: non-scaling-stroke`**, so their widths are
-  screen pixels. The same stretch that condenses the text used to make a ring
-  twice as thick on top as on its sides.
-- **The legend only explains the rings.** The per-line keys are gone, since
-  every chip already has its line number printed on it. "Live GPS" is gone too:
-  its swatch looked exactly like "on time", and a tilde on the speed already
-  marks an estimate. "Cancelled" and "not here yet" appear only while one is
-  drawn.
-- **The sentence counting the trains is for screen readers only** (`.sl-sr`).
-  The hiding recipe carries no `margin: -1px`, because the phone check "nothing
-  hangs off the left" caught that pixel.
-- **No refresh button, no status line.** The board fetches every 10 s by
-  itself, and a paused board resumes and fetches on any click, key or scroll.
-  `#sl-note` now appears only for the device-clock warning.
-- **One footer row:** the legend on the left, the credit on the right, wrapping
-  under each other on a phone. The credit keeps Trafiklab's required wording,
-  "based on information retrieved from Trafiklab.se".
-
-A harness note that cost a rerun: two Claude sessions shared the headless
-Chrome on 9222. A tab the other session opened came to the front and hid this
-one, so the board paused itself ("Paused - not in view") and seven checks failed
-for reasons unrelated to the code. If failures here are all about pausing,
-check `http://127.0.0.1:9222/json/list` for someone else's tabs, or run on a
-private port.
-
-### Junctions, and trains that take them
-
-A line that leaves this one, or joins it, is a straight stub running out from
-under the stop marker - the stops are drawn after it, so the circle covers the
-join and the branch reads as leaving the station rather than starting in
-mid-air beside it. It is drawn at the same weight as the band it leaves.
-
-The 45 degrees is not an equal rise and run: the two axes are stretched by
-different amounts, so the run is multiplied by that ratio or the "diagonal"
-comes out looking like nothing of the sort.
-
-**Trains ride it.** A line 43 train past Odenplan is drawn a little way up the
-Bålsta curve rather than ceasing to exist at the junction; a line 41 train due
-at Upplands Väsby comes down the Märsta curve rather than appearing beside the
-station out of nowhere. Both are the same sum - how far, in time, the train is
-from the junction - and the position comes from `getPointAtLength` on the path
-itself, so the chip follows whatever curve is drawn.
-
-Two consequences the tests had to learn:
-
-- a chip on a branch **changes height as it moves**, which is the feature. It
-  is excluded from the "no chip changes height" check, which is about the band;
-- it is off the band, so the sweep that spreads trains along the line must not
-  shuffle it.
-
-### A queue of trains that have not arrived
-
-Several trains can be waiting for the same station. They were each placed at
-that station's own position, so they all started on the same spot, and the
-sweep then spread them out in whatever order they came out of the map - which
-is why a train due in 8 minutes could sit further out than one due in 11. At
-the first station on the board, where there is no room to the left at all, the
-sweep spread them **rightwards across the platform**.
-
-The queue is now built in arrival order, next train nearest the platform,
-pinned so the sweep cannot shuffle it, and any train for which there is
-genuinely no room is left off rather than drawn somewhere untrue. The full
-order is in the departure list above the diagram.
-
-The queue is flush with the **edge of the drawing**, not with the platform: one
-waiting train sits at the far end of the space kept for it, and a second
-appears beside it on the way in, rather than the first shuffling outward to
-make room. The space then reads as a siding rather than a gap that opens and
-closes. Order within it is still the order they arrive.
-
-Room is only reserved at an end where a queue can actually form. Waiting trains
-are drawn short of the first station in their direction of travel and never at
-the board's own station - so at Uppsala C, which is both, nothing can ever park
-to its left and the reserved space was simply empty.
-
-How many fit is arithmetic, not taste: `clear + (n-1) * minGap + halfW + 2`.
-Chips are 34 viewBox units wide (28px on screen - they hold a two-digit line
-number and nothing else), and the end margin is that sum for three, capped at
-235. The cap matters: uncapped, the same sum on a phone is 280 units and would
-leave five stations 88 units apart with 72-unit chips between them. As it
-stands a desktop fits three and a phone two.
-
-### The train standing at the platform
-
-A train that has not reached the first station of its journey is normally
-somewhere off the diagram, coming towards it - so it is drawn short of that
-station, or not at all if the station is the board's own. Uppsala C breaks
-both halves of that: it is a **terminus**, so a train has not come from
-anywhere, it starts there and stands at the platform for the last few minutes
-before it leaves; and it is also the board's own station, so the rule about not
-drawing what the list already covers applied too.
-
-Between them, the next departure - the very train the big countdown at the top
-is about - was left off the diagram entirely. The list said six minutes and the
-platform was drawn empty, which looks like the graphics have failed.
-
-It is now drawn standing at its terminus with the minutes to departure under
-it. The stub carries one such service with no position of its own; against the
-previous code the check reports `platform drawn empty`.
-
-### A train that has not arrived
-
-A "not here yet" marker is parked short of the station it is due at, on the
-side it is coming from, clear of the stop rather than drawn across the
-platform. Two things had to change for that to hold:
-
-- the sweep that spreads trains apart would push the marker over its own
-  station, so those chips carry a bound the sweep respects. The bound is
-  clamped to the drawing, not applied after it - the first version put a chip
-  45px off the right of the panel;
-- **the margin at each end of the drawing cannot be a constant.** Chips are
-  drawn in stretched units, so on a 390px screen a chip is 88 viewBox units
-  wide where on a desktop it is 52. A margin that was comfortable on one was
-  45 units short on the other, and there was simply nowhere to put the marker
-  beyond the last station. It now scales with the chip.
-
-Getting the test to see this took a detour: a southbound train approaching the
-*home* station is deliberately never drawn, so the stub's four southbound
-services produced no marker at all and the check passed on an empty list. The
-stub now runs one northbound service due at the far end.
-
-### Trains stand one after another
-
-Two trains too close together used to be stacked, one drawn further from the
-rail than the other. Rows are gone: a train is nudged *along* the line until
-the chips clear each other, which costs a little truth about where it is and
-buys back the order they are in. The sweep only ever pushes a train away from
-the one behind it, so they cannot swap places.
-
-What the test asserts is therefore what was asked for - no chip overlaps
-another, no chip changes height, and their order never changes - across a
-14-step scene that alternates one gap across the old margin.
-
-Two measurement traps, both of which produced failures that were not in the
-code:
-
-- a chip slides to its new place over a second, so a reading taken sooner
-  catches trains mid-move and finds overlaps that are never on screen;
-- `getBoundingClientRect` on a train's `<g>` includes its speed label and, at
-  the time, its direction chevron. The chip body is 34.6px; the group was 42px.
-  Measuring the group made neighbours look overlapped when only the arrow was
-  crossing. The test now measures `.sl-train-body`.
-
-### The rows that used to be here
-
-Two trains too close together are drawn in different rows within their lane.
-That row used to be `lift = (previous train's lift + 1) % 2` walked along the
-lane - a chain, so one gap crossing the threshold flipped that train and every
-train behind it, and the board redrawn every second had trains hopping with
-nothing on the track having changed.
-
-**The first replacement measured worse than the bug.** Placing each train in
-the lowest row it fits in is local rather than chained, but a train sitting
-near the margin still flips on the smallest drift: 5 row changes against the
-chain's 3. The margins now differ by what they are for - a train moves only
-when chips genuinely collide, and comes back down only when the lower row is
-clear by 1.6x that. Between the two it stays put.
-
-Getting a test that could tell the two apart took three tries, and the first
-two were worthless:
-
-- a steady drift sent the trains off the end of the corridor, so how many were
-  left depended on when the test started;
-- a wall-clock sine had every run sampling a different part of the cycle - the
-  same code scored 5 one run and 0 the next;
-- the phase is now stepped by the test itself, so every run walks the same
-  path.
-
-Even then, a scene that *sweeps* a gap through the threshold scores 3 against 3
-- those changes are real, one train genuinely un-crowding and displacing the
-two behind it. The symptom is a gap that **hovers**: alternating either side of
-the old margin while staying inside the new hysteresis band. There the chain
-rule scores **39 row changes in 14 samples** and the current one scores **0**.
-
-### On a phone the panel is the page
-
-Below 560px the introduction is hidden and the board runs edge to edge,
-starting directly under the fixed header. Measured on a 390x844 screen, that
-moved the panel's top from **226px to 43px** and cut 281px off the document,
-which is the difference between the track diagram being below the fold and on
-the first screen.
-
-The site chrome goes with it, on request: header, footer, the hamburger, its
-menu and the office map. `renderNav` inserts the toggle and the menu **after**
-`<header>` rather than inside it, so hiding the header alone leaves a button
-floating over the board - the rule names all five, and the test asserts none of
-them is displayed rather than trusting the two obvious tags. `.content` is
-positioned to sit between the two bars, so with neither there it is given
-`top: 0` and the full `100dvh`. Panel top: **226px -> 0**.
-
-What that costs, and it is deliberate: on a phone there is no way off these two
-pages but the "other way" link at the bottom, and no theme toggle - the page
-follows the phone's own light/dark setting. The desktop checks in the same
-section exist to make sure the chrome was hidden *by the media query* and not
-by accident everywhere.
-
-That also set a trap for `test-chrome-buttons.py`, which clicks the theme
-toggle on all eleven pages: the toggle lives in the footer, so at a narrow
-ambient window size `.click()` would land on a `display: none` element and the
-button would be reported dead when it is merely out of season. That test now
-pins an explicit 1280px viewport.
-
-Filling the screen is then a matter of letting the board have what is left
-after the "other way" link - hence the flex column rather than a `100vh` guess
-that would have had to know both bar heights.
-`flex-shrink` is 0 on purpose: `.sl-board` clips its own overflow to keep its
-corners, so a board allowed to shrink below its content would hide the bottom
-of it rather than scroll.
-
-The test resizes the viewport rather than reloading, since media queries
-re-evaluate on their own, and checks both directions - that the phone layout
-applies **and** that the desktop keeps its introduction, its inset and its
-rounded corners. Against the previous CSS the four phone checks fail with
-`still shown`, `x 12..378 of 390`, `top 226` and `14px`.
-
-Overflow is measured element-by-element against `innerWidth`, never with
-`scrollWidth`: a padded content-box widens the layout viewport itself, so
-`scrollWidth` agrees while the element sticks out. This site has shipped that
-bug twice.
-
-### Gating
-
-uppsala.html and solna.html ask the positions endpoint every three seconds, and
-that endpoint is a Cloudflare Worker holding a paid-for key. A board nobody is
-watching is that allowance being spent on nothing.
-
-Three separate things are supposed to stop it, and because they are three
-different mechanisms each is exercised on its own:
-
-- **a backgrounded tab**, via `visibilitychange`;
-- **the board scrolled out of the viewport**, via `IntersectionObserver` —
-  a tab can be in front with the board a full page below the fold;
-- **a visitor who has gone quiet**, via a 15-minute idle timer that any
-  pointer, key, scroll or touch resets.
-
-The first two are certainties; the third is a guess, and a departure board is
-exactly the sort of page somebody watches without touching, which is why the
-window is long, why the faintest movement ends it, and why `idleMs: 0` turns
-it off for a screen meant to run unattended. The last section checks that
-escape hatch actually works, because a wall display silently pausing after a
-quarter of an hour would be the worst failure of the lot.
-
-The test counts the fetches the page really makes, through a `fetch` stub
-installed with `Page.addScriptToEvaluateOnNewDocument`. Installed after load it
-would race the board's own first fetch and undercount. Asserting on call counts
-rather than on internal state is what lets the same file run against an older
-sl-board.js and report failures instead of crashing: against the previous
-visibility-only code it reports 8/24, with **2 vehicle calls and 4 departure
-calls in the 4 seconds the board sat out of view**. The hidden-tab checks pass
-there too, which is right — that gate already worked.
-
-Resuming has to refetch immediately rather than wait for the next tick, so
-returning to a board does not present whatever it was showing when it stopped.
-A paused board is greyed and says which of the three reasons stopped it: a
-departure board quietly displaying minute counts it is no longer checking is
-the one failure it must never have.
-
-The last section measures something the rest of the file caused. `.sl-meta`
-sized itself to its contents at the right-hand end of the head, so every time
-the text beside the live dot changed - "Live" to "Updated 12s ago", and now
-also "Paused - not in view", which is longer than any of the old strings - the
-whole block grew leftwards and carried the dot with it. A status light that
-jitters once a second. Against the previous CSS the test reports a **127.4px
-swing**.
-
-`.sl-meta` is now a grid filling the width the relation leaves. The dot sits
-*after* the text (`#sl-live`'s `::after`), so what pins it is the text block
-being aligned to the **end** of its column: the right edge stays put, the text
-grows leftwards from it, and the clock holds the column beyond. Aligning to the
-start instead would hand the jitter straight back, the dot riding on the end of
-a string that changes every second - so the test measures `rect.right`, the
-edge the dot is actually on.
-
-A second check asserts the left edge *does* move, across 8 distinct positions.
-Without it, a layout that froze everything by clipping the text to a fixed box
-would pass the first check while quietly truncating "Last update 23:45 -
-retrying".
-
-**Two things move next to that dot, and the first version of this section only
-tested one.** It stopped the board so the text would hold still - which stopped
-the clock as well, so the clock never varied and the section passed while the
-dot was visibly twitching once a second. The clock was the worse offender:
-RawengulkSans has no tabular figures, so `1` measures 2.22px where `3` and `8`
-measure 6.02px and `hh:mm:ss` swings **22.5px** between `11:11:11` and
-`23:33:33`. `font-variant-numeric: tabular-nums` is set and computes, but the
-font offers no `tnum` feature for it to switch on, so it does nothing.
-
-Every character of the clock now gets a cell of its own, the width of the
-widest digit - what tabular figures would have done, done in the layout. The
-section samples the dot for twelve seconds with the board **running** and the
-seconds really ticking, then checks the extremes a twelve-second sample cannot
-reach by laying out the widest and narrowest possible times. A failure prints
-which of `clockW`, `liveW`, `metaW` or `cells` also varied, so it says what
-moved instead of needing a rerun to find out.
-
-The section runs last, because the text part stops the board.
-
-One harness note: this file disables the HTTP cache. The page URL is
-cache-busted but its stylesheet and script are not, and Chrome will happily
-serve the previous run's `sl-board.js` against the current `sl-board.css` -
-which produced one genuinely confusing failure where the synthetic cell checks
-passed and the live clock still jittered. New CSS, old JS.
+    "$CHROME" --headless=new --mute-audio --remote-debugging-port=9222 --user-data-dir=/tmp/p \
+        --disable-backgrounding-occluded-windows --disable-renderer-backgrounding
+    python3 resources/tests/site/test-chrome-sl-board.py          # expect 364/364
+    python3 resources/tests/site/test-chrome-sl-board.py train    # one part of it
+
+SITE_HTTP_PORT and SITE_CDP_PORT choose other ports. The parts are day, seconds,
+wrong, clocks, later, when, ways, walk, train, reminder, screen, last, read and
+width; all of them side by side take about a quarter of a minute.
+
+The pages run in the made-up world of `sl-world.js`, whose timetable says which
+trains go when. What a board shows is held against that timetable, written out a
+second time in the test: on each page at 900 moments of a day and a night and at
+190 of each of the two nights the clocks change, and at every second of a
+train's last two minutes. Nothing is asked of SL.
+
+### An hour takes a second
+
+What a departure board does it does as time goes by: a train sets out, the next
+one moves up, a reminder comes after half an hour. The test waits for none of
+it. `Tab.live(seconds)` lets the page's clock run as fast as the page can follow
+(the debugging protocol's virtual time), its timers and dates and the answers it
+waits for with it, and then everything stands still to be read.
+
+Two things do not keep to that clock. A page loads in the time it takes, so the
+board is held back until its page is there, and mounted at the moment the test
+names (`sl_board.py`). And what the browser only tells when it next draws, such
+as that the board is in the window again, does not come at once on a machine at
+work: the test asks until it is so.
+
+### What SL gets wrong
+
+The part "wrong" is what the board does when it is not told what it asked. SL
+refuses (HTTP 429), or does not answer at all, or, now and then, answers 200 with
+a list of nothing for a station whose trains are all there a moment later. The
+last looks like an answer: taken at its word it made a live board say that there
+were no trains. The made-up world gives each of these when it is told to (`fail`,
+`hang`, `empty`), and so also a day that really has no trains. The network that
+goes and comes back is there too.
+
+### Stand-ins
+
+An opened train is drawn by `sl-trip.js`, which has a test of its own. Here a
+stand-in takes its place, so that the test holds what the board hands it. The
+notification, the sound, the buzz and the lock that keeps the screen on are
+stand-ins that count, so nothing is ever heard.
+
+### A Mac whose screen is locked
+
+Chrome then calls every tab hidden about a second after it has opened, headless
+or not, and a hidden board pauses: check after check fails with "Paused — not in
+view", for nothing the page does. The last two flags above are against that.
+
+### On every width
+
+Everything that can be open is opened, with a late train, a cancelled one,
+another platform, tomorrow's trains and a message, on both pages at 320, 360,
+390, 620, 765 and 1280 px. Nothing may stick out of the window or of its line,
+no word stand on another or be cut off, no word have less contrast than 4.5:1,
+and on a phone nothing that is pressed be smaller than 40 px.
+
+Under 560 px the panel is the page. The introduction and the site's header,
+menu, footer and map are not there, which was asked for, and light is the default
+(test-chrome-theme-default.py). The site's light and dark switch sits in the
+footer, so on a phone the boards have one of their own behind the gear, and a
+test that presses the footer's has to open the page wider, as
+test-chrome-buttons.py does.
+
+Where the site's header and footer are shown they lie over the window's edges,
+and an opened train has to end up between them in a window that is low, not
+under them.
+
+### What it sees
+
+237 faults were put into copies of the boards' files on purpose, one at a time:
+209 in `sl-board.js` and its six rule files, 21 in `sl-board.css` and 7 in the
+two pages. A limit was moved, a rule turned round, a line taken out. 235 are
+caught, each by a check that can see it: 147 here, 67 by the tests in Node, 20
+by the idle and the tabular test, and a board that lists the other direction's
+trains by the drawing's. 23 of them were caught only after a check had been added
+or tightened. The other two change nothing that can be seen: a line of the list
+that keeps its first copy of its train, which is looked up again before anything
+of it is shown, and an answer about another time that comes after its list has
+been closed, which is asked for anew when it opens.
+
+A fault can also be caught for the wrong reason. A question that was counted a
+moment too early failed now and then whatever the fault was, and seven faults
+passed for caught that no check had seen. Whatever a check waits for, it now
+asks until it is so.
+
+## test-chrome-sl-idle.py
+
+What the SL boards ask of the network, and that they ask nothing while nobody
+could be looking.
+
+    python3 resources/tests/site/test-chrome-sl-idle.py    # expect 53/53
+
+The server, the browser and the ports are as for test-chrome-sl-board.py.
+
+The trains' positions are asked for every three seconds, of a Cloudflare Worker
+that holds a key with an allowance, and SL refuses whoever asks too much (HTTP
+429). A board that nobody is watching spends both on nothing. Three things stop
+it, and because they are three different mechanisms each is tried on its own:
+
+- **a tab out of sight**, by `visibilitychange`;
+- **the board scrolled out of the window**, by `IntersectionObserver`: a tab can
+  be in front with the board a page below the fold;
+- **a visitor who has gone quiet**, after 15 minutes without a pointer, a key, a
+  scroll or a touch. The first two are certain and this one is a guess. A
+  departure board is a page one watches without touching it, which is why the
+  time is long, why the faintest movement ends it, and why a board told to keep
+  the screen on, or mounted with `idleMs: 0`, never pauses for it.
+
+The requests are counted, not the board's own word taken for it. A paused board
+says that it has paused and why, since one that shows minutes it no longer
+checks is the one failure a departure board must never have, and it asks at once
+when it is seen again. With a reminder set it goes on asking about its own
+station, once a minute.
+
+While somebody is looking, the board's own station is asked every ten seconds,
+each of the others every thirty and never all of them at the same moment, the
+positions every three, and the journey planner once a minute and when the list
+changes.
 
 ## test-chrome-sl-tabular.py
 
-Whether anything on the SL boards shifts sideways as its numbers tick.
+Whether anything on the SL boards moves sideways as its numbers tick.
 
-    python3 resources/tests/serve.py 8765
-    "$CHROME" --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/p
-    python3 resources/tests/site/test-chrome-sl-tabular.py    # expect 36/36
+    python3 resources/tests/site/test-chrome-sl-tabular.py    # expect 32/32
 
-The clock's digit cells (above) fixed the clock and nothing else. Three other
-numbers tick once a second in the same proportional figures: the next train's
-countdown, which under two minutes reads `1:51`, `1:50`, ...; the following
-trains' counts; and `Updated 4s ago` beside the clock. The countdown is centred,
-so each change of width moved all of it - **13.4px a tick** at desktop width,
-the colon wandering with the digits. `tabular()` in `sl-board.js` now writes
-all of them into the same `.sl-tnum` / `.sl-tnum-sep` cells the clock uses.
+The server, the browser and the ports are as for test-chrome-sl-board.py.
 
-The departures are stubbed so the next two trains are 113 s and 118 s away,
-and the board is read once a second for twelve seconds on both pages, at 1000px
-and 390px. Positions are taken from the text through a `Range`, not from the
-elements. The hero's count is a block as wide as its grid column, so its box
-stood perfectly still while the digits inside it jumped, and the first probe
-reported it fixed.
+IBM Plex Sans has figures of one width, so the clock, the count of the last two
+minutes and the minutes hold still by themselves. That is a property of the face
+and of nothing done here: another face, a letter spacing or a cell sized by its
+content would undo it. The face before it had a "1" a third as wide as an "8",
+and the count jumped by 13 px a second.
 
-`Updated Ns ago` is meant to move when its wording changes: it is aligned to
-the dot's side and grows leftwards, and `Live` to `Updated 3s ago`, or 9 s to
-10 s, is a different length. The check groups samples by text length and
-requires the left edge to hold within each group.
+Two trains leave in the same minute, so that the large count and a row's both
+run to the second, and every second of a minute and a half is measured on both
+pages, at 1000 and at 390 px. Positions are taken from the text, through a
+`Range`, not from the elements: the count's box is as wide as its column and
+stood perfectly still while the digits inside it jumped.
 
-Against the code before the fix it scores **20/36**: the countdown's colon
-moves 8-14px at every size, the following count's width changes by 6.6px, and
-the status text by 1px between `Updated 3s ago` and `Updated 4s ago`. Each
-count also has a guard asserting it really ticked, since a board that stood
-still would pass everything else.
+The words beside the live dot are aligned to it and grow away from it, so "Live"
+turning into "Last answer 20:36" leaves the dot and the clock where they are.
 
 ## test-chrome-sl-arrivals.py
 
@@ -1302,6 +982,123 @@ start it is asked once, not on every refresh.
 Against the code before the feature it scores **8/30** - the checks that pass
 are the ones that hold for any board (three departures listed, no error,
 nothing off the screen).
+
+## test-chrome-sl-track.py and test-sl-track.js
+
+The drawing of the line under a board's list (`sl/js/sl-track.js`): which
+trains are on it, where, and what is said of each.
+
+    node resources/tests/site/test-sl-track.js
+    python3 resources/tests/site/test-chrome-sl-track.py [part ...]
+
+The server, the browser and the ports are as for test-chrome-sl-board.py, for
+this test and the two after it.
+
+The rules are tried in Node, without a page: where the forecasts of the
+stations put a train, how the line is laid out for both pages at every width a
+panel can have, and, in some thousands of made-up scenes, that trains too close
+to one another are set apart without changing places or leaving the panel. The
+browser test then follows every train of line 40 through half an
+hour of the made-up world, on both pages, with the trains' own positions and
+without them, and holds each chip and what is said of it against the timetable.
+It does the same for a page opened at any of sixty times in that half hour, with
+nothing remembered from before. Its other parts are a line 41 train at its
+junction, the trains that wait to come in or to leave, where the places are said
+to come from, what the stations and the Worker may answer besides the plain
+case, shapes, colours, contrast and where the words stand at three widths, a
+drawing made where it is not to be seen, the open train's mark, speeds, and what
+can be pressed.
+
+What the drawing rests on, each found on live trains:
+
+- **A position belongs to a train by its number, never by being near.** SL's
+  `journey.id` is the date and the five-digit train number, and Trafikverket
+  keys positions by that number. A position that no departure claims is a real
+  train too, a long-distance one or freight, and is left out: a chip with only a
+  number on it is a puzzle the board cannot answer.
+- **A train within 1.2 km of the line is on it.** In ten rounds of live
+  positions every train that SL listed on the two stretches was within 0.43 km
+  of the straight line between its stations, and the nearest one on another
+  track 1.96 km from it.
+- **A speed of 1 is not a speed.** A train that is placed without its own GPS,
+  as every one is in a tunnel and some are all the way, has 1 for a speed
+  however fast it goes, and -1 when it stands. On 22 December 2026, 63 of 66
+  positions with a 1 were of trains that moved on by 300 m or more within the
+  next minute, and a third of all positions had no speed at all. The last speed
+  told stands for half a minute; after that the drawing shows the pace the
+  forecasts mean, with a tilde.
+- **The stations are where the trains stand.** The coordinates in the pages are
+  the means of where trains said they stood at each platform that evening. The
+  ones SL's services give are up to 230 m from that, which put a train at the
+  platform beside its station.
+
+One unit of the drawing is one pixel of the page. It was once drawn in a box
+that was stretched to the panel, and every width of a shape had to be corrected
+for that; the test holds that nothing is.
+
+## test-chrome-sl-trip.py and test-sl-trip.js
+
+One train opened on a board (`sl/js/sl-trip.js`): its stops, where it is among
+them, how full it is expected to be, and sending it on.
+
+    node resources/tests/site/test-sl-trip.js
+    python3 resources/tests/site/test-chrome-sl-trip.py [part ...]
+
+In the browser a train is opened before it leaves and followed until two
+minutes after it has come, on both pages, and every quarter of a minute the
+panel is held against the timetable: the train on its rail, the stops behind it,
+the minutes that are left, the words. The rest is what a page adds to that: the
+planner that does not answer or has forgotten the train, a position that gets
+old, SL's words shown as they stand, the address copied, not allowed to be
+copied, or handed to a phone's own sheet, and that all of it can be read at 320
+to 1280 px in both themes.
+
+The journey planner is the only source for the stops, and what it says of a
+train changes as the train goes: the times of the stops it has made are recorded
+to the second, the rest are forecasts in whole minutes, and when the train has
+finished only the timetable is left. So the panel keeps what the planner said
+while it followed the train, and says "By the timetable" where it never did. A
+cancellation is not such a change: it counts whichever of the two services tells
+it, also when the other says that the train runs.
+
+## test-chrome-sl-notices.py and test-sl-notices.js
+
+What SL says is wrong (`sl/js/sl-notices.js`): which of its notices about line 40
+concern a board, where they stand and how often they are asked for.
+
+    node resources/tests/site/test-sl-notices.js
+    python3 resources/tests/site/test-chrome-sl-notices.py [part ...]
+
+The notices are made up, in the shape of SL's. SL asks for no more than one
+request a minute; the test holds the page to one in two minutes, one minute
+after a refusal, and none at all while the answer another visit has kept is new
+enough. A list with nothing in it, right after one that had notices, is asked
+for once more before they go: the departures answer with an empty list now and
+then when they have too much to do ("What SL gets wrong", above), and nothing
+says that the notices never will. The departures repeat some notices in slightly
+other words and without their number, and the test holds that such a one is on
+the page once.
+
+## sl_driver.py and sl-world.js
+
+What the SL boards' browser tests share. `sl-world.js` is put into a page before
+its own scripts and answers everything the boards ask of SL and of the Worker,
+from one made-up timetable and one clock, so that a train is at the same place
+in the departures, in the planner's journeys and among the positions; a test
+sets the clock, makes a train late, cancels it, or lets a service refuse or
+answer with nothing in it. Its header lists what can be set. It holds no answer
+of SL's: their licence lets a page show them, not keep them.
+
+`sl_driver.py` drives the page. Every tab has a browser context and a connection
+of its own, so the parts of a test run side by side. `until()` asks the page
+until a thing is so; `live()` lets so many seconds of the page's life go by in
+the browser's virtual time, which is how an hour takes a few seconds; `seen()`
+says which words in an element are outside the window, cut off or too faint.
+
+A Mac whose screen is locked makes Chrome call every tab hidden about a second
+after it has opened, headless or not, and the boards then pause, as they should.
+Checks that fail with "Paused, not in view" are that; the flags in the driver's
+header keep the tabs in view.
 
 ## test-chrome-theme-default.py
 

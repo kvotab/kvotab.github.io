@@ -1,0 +1,35 @@
+/*
+  SL's notices on the departure boards (sl-notices.js): what disturbs the trains
+  now, in a box under the list, and one quiet line for the rest below the
+  drawing of the line.
+
+  Loaded after sl-board.css. Both elements are that file's .sl-deviations: the
+  box keeps its colours, and the line has none.
+*/
+.sl-notices { font-size: .88rem; line-height: 1.45; color: var(--text-primary); }
+.sl-notices-now { margin: 4px 20px 14px; padding: 8px 14px; }
+.sl-notices-line { margin: 2px 20px 0; padding: 0; border: 0; background: none; font-size: .82rem; }
+.sl-notices .sl-dev-title { margin: 4px 0 2px; }
+.sl-notices p { margin: 6px 0; }
+.sl-notices summary { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; cursor: pointer; list-style: none; }
+.sl-notices summary::-webkit-details-marker { display: none; }
+.sl-notices summary:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; border-radius: 4px; }
+.sl-notices-line > details > summary { color: var(--text-secondary); }
+.sl-notices-line > details > div { padding: 0 0 6px 20px; }
+.sl-notice small { color: var(--text-muted); font-size: .92em; white-space: nowrap; }
+.sl-notice-major .sl-notice-title, p.sl-notice-major { font-weight: 700; }
+/* A sideways arrow that turns down when the notice is open. */
+.sl-notice-turn { flex: none; margin-top: .25em; color: var(--text-muted); transform: rotate(-90deg); transition: transform .2s ease; }
+details[open] > summary > .sl-notice-turn { transform: none; }
+.sl-notice-text { padding: 0 0 4px 20px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.sl-notice-text a { color: var(--link-color); }
+
+@media (prefers-reduced-motion: reduce) { .sl-notice-turn { transition: none; } }
+.sl-reduced .sl-notice-turn { transition: none; }
+
+@media (max-width: 560px) {
+  .sl-notices { font-size: .95rem; }
+  .sl-notices-now { margin: 4px 12px 12px; }
+  .sl-notices-line { margin: 2px 12px 0; font-size: .88rem; }
+  .sl-notices summary { padding: 10px 0; }
+}

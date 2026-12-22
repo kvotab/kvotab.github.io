@@ -1,0 +1,144 @@
+/*
+  The line diagram on the SL departure boards (sl-track.js): where the trains are.
+
+  Loaded after sl-board.css, whose panel it sits in.
+
+  A plain line diagram: a thin neutral rail per direction, light ringed stops,
+  and flat chips for the trains, so that the only strong colours below the list
+  are line 40's beige and the green or red of a ring. The script draws it in
+  the screen's own pixels, one unit to a pixel, and says how tall it is.
+*/
+:root {
+  --tl-ink: #161b22;
+  --tl-rail: #dde2e8;     /* one quiet colour for both directions */
+  --tl-stop: #ffffff;
+  --tl-stop-ring: #86909c;
+  --tl-chip: #c6ccd4;
+  /*
+    The other lines are context, not subject. They are on the diagram to show
+    how busy the track is and whether something ahead is running late enough to
+    matter to a line 40 train - so they are drawn in greys, and line 40 keeps
+    the only real colour on the board.
+
+    Their punctuality ring stays green or red: whether they are delayed is the
+    whole reason they are worth drawing.
+  */
+  --tl-quiet-41: #e3e7ec;
+  --tl-quiet-43: #cdd3da;
+  /* A line 40 not here yet: its own beige, watered down. */
+  --tl-wait-40: #fbe6d1;
+}
+[data-theme="dark"] {
+  --tl-ink: #e9ecef;
+  --tl-rail: #36404a;
+  --tl-stop: #12161b;
+  --tl-stop-ring: #8f99a5;
+  --tl-chip: #3e4751;
+  /* Dark enough for the light chip text on them: 4.7:1 on a 41 and 6.7:1 on
+     a 43, the 4.5 small type needs and more, and still as far apart from
+     each other as a 41 and a 43 need to be. */
+  --tl-quiet-41: #5f6873;
+  --tl-quiet-43: #4a525c;
+  --tl-wait-40: #4c3826;   /* its number on it: 4.8:1 */
+}
+
+/* No side gutter: the drawing runs to the panel's own edge, so a line that
+   carries on past the last station carries on out of the picture. The height
+   here is only what is kept until the script has drawn. */
+.sl-track { margin: 4px 0 0; padding: 12px 0 0; border-top: 1px solid var(--border-color); }
+.sl-track-svg { display: block; width: 100%; height: 156px; overflow: visible; font-family: inherit; }
+.sl-band { stroke: var(--tl-rail); stroke-width: 6; }
+.sl-lane-label, .sl-branch-label { fill: var(--text-muted); font-size: 11px; }
+/* A line leaving this one, drawn as thick as the rail it leaves, so it reads
+   as a line rather than an annotation. Rounded only at the far end - the near
+   end is under the stop. */
+.sl-branch { fill: none; stroke-width: 6; stroke-linecap: round; }
+.sl-branch-41 { stroke: var(--tl-quiet-41); }
+.sl-branch-43 { stroke: var(--tl-quiet-43); }
+/* One marker across both rails: the stop serves both directions. */
+.sl-stop { fill: var(--tl-stop); stroke: var(--tl-stop-ring); stroke-width: 2; }
+.sl-station-home .sl-stop { stroke: var(--text-primary); stroke-width: 2.5; }
+.sl-name { fill: var(--text-secondary); font-size: 13px; }
+.sl-station-home .sl-name { fill: var(--text-primary); font-weight: 700; }
+
+/* A train: its line's colour inside, its punctuality as the ring. The group
+   slides over one second between ticks, except where the drawing itself has
+   changed its width. */
+.sl-train { transition: transform 1s ease-in-out; }
+.sl-track-still .sl-train { transition: none; }
+.sl-train-body { stroke-width: 2; }
+.sl-train-line { font-size: 12px; font-weight: 700; }
+/* What is written at a train may cross a rail's stub; the halo, in the panel's
+   own colour, keeps it legible there. SVG text takes no background. */
+.sl-train-label { fill: var(--text-muted); font-size: 11px;
+  paint-order: stroke fill; stroke: var(--bg-secondary); stroke-width: 4; stroke-linejoin: round; }
+/* Line 40 keeps the site's own beige so the board still reads as part of
+   kvotab.se. The beige stays light in both themes, so its number is always
+   dark: --on-bright, as on the badges in the list. */
+.sl-line-40 .sl-train-body { fill: var(--color-kvot-bright); } .sl-line-40 .sl-train-line { fill: var(--on-bright); }
+/* Grey, and deliberately dull: these are the trains around the one the reader
+   came for. They still need to be told apart from the rail they ride and from
+   each other, which two steps of the same grey do. */
+.sl-line-41 .sl-train-body { fill: var(--tl-quiet-41); } .sl-line-41 .sl-train-line { fill: var(--tl-ink); }
+.sl-line-43 .sl-train-body { fill: var(--tl-quiet-43); } .sl-line-43 .sl-train-line { fill: var(--tl-ink); }
+.sl-line-other .sl-train-body { fill: var(--tl-chip); } .sl-line-other .sl-train-line { fill: var(--tl-ink); }
+/* The ring glows in its own colour: punctuality reads at a glance without the
+   ring having to be heavy. Two shadows - a tight bright one that makes the
+   ring itself luminous and a wide faint one for the halo. drop-shadow follows
+   the chip's outline, fill and all, so the glow hugs the rounded shape rather
+   than a box around it. */
+.sl-ontime .sl-train-body { stroke: #3f8b55;
+  filter: drop-shadow(0 0 2px rgba(63, 139, 85, .95)) drop-shadow(0 0 7px rgba(63, 139, 85, .7)); }
+.sl-late .sl-train-body { stroke: #d84a43;
+  filter: drop-shadow(0 0 2px rgba(216, 74, 67, .95)) drop-shadow(0 0 7px rgba(216, 74, 67, .7));
+  animation: sl-late-glow 3s ease-in-out infinite; }
+/* A late train breathes: its halo swells and settles over three seconds,
+   slower than the live dot's 2.4 so the two do not beat against each other.
+   The low point is the steady glow every other ring has, so a late train
+   never looks dimmer than an on-time one. */
+@keyframes sl-late-glow {
+  0%, 100% { filter: drop-shadow(0 0 2px rgba(216, 74, 67, .95)) drop-shadow(0 0 7px rgba(216, 74, 67, .7)); }
+  50% { filter: drop-shadow(0 0 3px rgba(216, 74, 67, 1)) drop-shadow(0 0 14px rgba(216, 74, 67, .95)); }
+}
+.sl-train-behind .sl-train-label { fill: var(--sl-late, #d84a43); font-weight: 600; }
+.sl-early .sl-train-body { stroke: #c47c13;
+  filter: drop-shadow(0 0 2px rgba(196, 124, 19, .95)) drop-shadow(0 0 7px rgba(196, 124, 19, .7)); }
+.sl-unknown .sl-train-body { stroke: var(--border-color); }
+.sl-cancel { opacity: .35; }
+.sl-cancel .sl-train-body { stroke: #d84a43; stroke-dasharray: 4 3; }
+/* A dashed outline means "not a train running normally": hollow grey for one
+   that has not arrived, faded red for one that is cancelled. A train that
+   stands is the one with 0 km/h at it. */
+.sl-train-approaching .sl-train-body { fill: var(--bg-secondary) !important; stroke: var(--text-muted); stroke-dasharray: 3 3;
+  filter: none; animation: none; }
+/* Except line 40, which keeps a hint of its own colour so the train the board
+   is actually about can be picked out of a queue of waiting trains. The dashed
+   grey outline still says it has not arrived. Two class names deep, so it wins
+   against the rule above without either of them needing to shout louder. */
+.sl-train-approaching.sl-line-40 .sl-train-body { fill: var(--tl-wait-40) !important; }
+.sl-train-approaching .sl-train-line { fill: var(--text-secondary) !important; }
+/* The train that is open in the list; and, fainter, one that a press opens. */
+.sl-train-mark { display: none; fill: none; stroke: var(--text-primary); stroke-width: 1.5; }
+.sl-train-marked .sl-train-mark { display: inline; }
+.sl-train-opens { cursor: pointer; }
+.sl-train-opens:focus { outline: 0; }
+.sl-train-opens:hover .sl-train-mark, .sl-train-opens:focus-visible .sl-train-mark { display: inline; }
+.sl-train-opens:hover:not(.sl-train-marked):not(:focus-visible) .sl-train-mark { stroke: var(--text-muted); }
+.sl-train-opens:focus-visible .sl-train-mark { stroke: var(--accent-line); stroke-width: 2; }
+
+/* The key to the rings, at the foot of the panel. */
+.sl-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.sl-key { display: inline-flex; align-items: center; gap: 6px; }
+.sl-key-ring { display: inline-block; width: 10px; height: 10px; box-sizing: border-box; border-radius: 3px; border: 2px solid; }
+.sl-key-ring.sl-ontime { border-color: #3f8b55; box-shadow: 0 0 5px rgba(63, 139, 85, .8); }
+.sl-key-ring.sl-late { border-color: #d84a43; box-shadow: 0 0 5px rgba(216, 74, 67, .85); }
+.sl-key-ring.sl-cancel { border-color: #d84a43; border-style: dashed; opacity: .5; }
+.sl-key-ring.sl-key-approaching { border-color: var(--text-muted); border-style: dashed; }
+
+/* Less motion: trains step rather than slide. */
+@media (prefers-reduced-motion: reduce) {
+  .sl-train { transition: none; }
+  .sl-late .sl-train-body { animation: none; }
+}
+.sl-reduced .sl-train { transition: none; }
+.sl-reduced .sl-late .sl-train-body { animation: none; }

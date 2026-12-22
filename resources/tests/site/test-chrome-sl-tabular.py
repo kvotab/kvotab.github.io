@@ -1,198 +1,75 @@
-"""Prove nothing on the SL boards shifts sideways as its numbers tick.
+"""Nothing on the SL boards moves sideways as its numbers tick.
 
-RawengulkSans has no tabular figures - "1" is .178em where "3" and "8" are
-.482em - and `font-variant-numeric: tabular-nums` does nothing without a `tnum`
-feature to switch on. So every number that changes once a second moved: the
-centred "1:51" countdown by 13.4px a tick, and "Updated 4s ago", which grows
-leftwards from the live dot, by a digit's difference. The board now writes
-those digits into fixed-width cells; this checks the glyphs themselves hold
-still, on both pages, at desktop and phone width.
+The site's face, IBM Plex Sans, has figures of one width, so the clock, the
+count of the last two minutes and the minutes hold still by themselves. That
+is a property of the font and of nothing done here: another face, a letter
+spacing or a cell sized by its content would undo it. (The face before it had a
+"1" a third as wide as an "8", and the count jumped by 13 px a second.) The
+words beside the live dot grow away from it, and leave it where it is.
 
 Positions are measured on the text, through a Range, not on the elements: the
-hero's count is a block as wide as its grid column, so its box stood perfectly
-still while the digits inside it jumped.
+count's element is as wide as its column, and stood perfectly still while the
+digits in it jumped.
 
-The departures are stubbed so the next two trains are under two minutes away,
-which is when the count is shown to the second.
+Two trains are to leave in the same minute, so that both the large count and a
+row's run to the second; every second of a minute and a half is
+measured, on both pages, wide and on a phone.
+
+    python3 resources/tests/site/test-chrome-sl-tabular.py
+
+Ports: see sl_driver.py. A few seconds.
 """
-import asyncio, json, sys, time, urllib.request, websockets
+import asyncio
 
-SAMPLES = 12
+from sl_board import board, nothing_wrong
+from sl_driver import Checks, together
 
-STUB = r"""
-(() => {
-  try { localStorage.setItem('kvot-sl-trains', 'https://stub.invalid/trains'); } catch (e) {}
-  const pad = (n) => String(n).padStart(2, '0');
-  const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-    `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  /* Fixed at load, so the counts run down through the whole sample: 113 s is
-     still under two minutes after load plus twelve seconds of reading. */
-  const t0 = Date.now();
-  const toUppsala = location.pathname.indexOf('solna') >= 0;
-  const row = (sec, i) => {
-    const w = new Date(t0 + sec * 1000);
-    return { destination: toUppsala ? 'Uppsala C' : 'Stockholm City', direction_code: toUppsala ? 2 : 1,
-             state: 'EXPECTED', scheduled: local(w), expected: local(w), line: { designation: '40' },
-             journey: { id: '20260923' + String(2269 + i).padStart(5, '0') },
-             stop_point: { designation: '1' }, deviations: [] };
-  };
-  const json = (body) => Promise.resolve(new Response(JSON.stringify(body),
-    { status: 200, headers: { 'Content-Type': 'application/json' } }));
-  window.fetch = function (input) {
-    const url = String((input && input.url) || input || '');
-    if (url.indexOf('/trains') >= 0) return json({ timestamp: Math.floor(Date.now() / 1000), count: 0, trains: [] });
-    if (url.indexOf('journeyplanner.integration.sl.se') >= 0) return json({ journeys: [] });
-    return json({ departures: [row(113, 0), row(118, 1), row(1500, 2)], stopDeviations: [] });
-  };
-})();
-"""
+check = Checks()
 
-# The text's own extent, and the colon's, for each thing that ticks.
-PROBE = r"""JSON.stringify((() => {
-  const box = (node) => {
-    const rg = document.createRange();
-    rg.selectNodeContents(node);
-    const b = rg.getBoundingClientRect();
-    return { left: Math.round(b.left * 10) / 10, width: Math.round(b.width * 10) / 10 };
-  };
-  /* The colon, whichever way it was written: a cell of its own, or a
-     character inside a plain text node as the old code left it. */
-  const colon = (el) => {
-    const cell = el.querySelector('.sl-tnum-sep');
-    if (cell) return box(cell).left;
-    const tn = [...el.childNodes].find((n) => n.nodeType === 3 && n.data.indexOf(':') >= 0);
-    if (!tn) return null;
-    const rg = document.createRange(), i = tn.data.indexOf(':');
-    rg.setStart(tn, i); rg.setEnd(tn, i + 1);
-    return Math.round(rg.getBoundingClientRect().left * 10) / 10;
-  };
-  const read = (sel) => {
-    const el = document.querySelector(sel);
-    return el ? Object.assign({ text: el.textContent.trim(), colon: colon(el) }, box(el)) : null;
-  };
-  return { clock: read('#sl-clock'), live: read('#sl-live'),
-           hero: read('.sl-count-big'), row: read('.sl-row-count') };
-})())"""
+MEASURE = r"""window.__log = []; window.__watch = () => {
+  const box = (e) => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return [Math.round(b.left * 10) / 10, Math.round(b.width * 10) / 10]; };
+  const read = (s) => { const e = $1(s); return __on(e) ? { text: e.textContent.trim(), at: box(e) } : null; };
+  new MutationObserver(() => __log.push({ clock: read('#sl-clock'), next: read('#sl-next .sl-count-big'), row: read('#sl-rest .sl-row-count'), dot: Math.round($1('#sl-live').getBoundingClientRect().right * 10) / 10 }))
+    .observe($1('#sl-clock'), { childList: true, characterData: true, subtree: true });
+};"""
 
 
-class Session:
-    def __init__(self, ws, sid):
-        self.ws, self.sid, self.n = ws, sid, 100
-
-    async def call(self, method, params=None):
-        self.n += 1
-        mid = self.n
-        msg = {'id': mid, 'method': method, 'sessionId': self.sid}
-        if params: msg['params'] = params
-        await self.ws.send(json.dumps(msg))
-        while True:
-            m = json.loads(await self.ws.recv())
-            if m.get('id') == mid:
-                return m
-
-    async def js(self, expr):
-        m = await self.call('Runtime.evaluate',
-                            {'expression': expr, 'awaitPromise': True, 'returnByValue': True})
-        r = m.get('result', {}).get('result', {})
-        if 'value' not in r:
-            raise RuntimeError('JS failed: ' + json.dumps(m)[:500])
-        return r['value']
+def still(places):
+    left, width = {p[0] for p in places}, {p[1] for p in places}
+    return len(left) == 1 and len(width) == 1, 'left %s, width %s' % (sorted(left), sorted(width))
 
 
-def check(results, label, ok, detail):
-    results.append((label, ok, detail))
-    print('  %-46s %-5s %s' % (label, 'PASS' if ok else 'FAIL', detail))
+async def one(page, width):
+    """The half-hourly train is half an hour late, and leaves with the next."""
+    name = '%s, %d px' % (page[:-5], width)
+    at, late = ('2026-12-22T17:54:10', {'2253': 30}) if page == 'uppsala.html' else ('2026-12-22T21:32:10', {'2266': 30})
+    async with board(page, at, setup={'late': late}, before=MEASURE, width=width, height=850) as t:
+        await t.js('document.fonts.ready.then(() => 1)')
+        face = await t.js("getComputedStyle($1('.sl-count-big')).fontFamily.split(',')[0].replace(/\"/g, '') + ' ' + document.fonts.check('700 20px \"IBM Plex Sans\"')")
+        check('%s: the site\'s face is there' % name, face == 'IBM Plex Sans true', face)
+        await t.js('__watch(); 1')
+        await t.live(85)
+        log = await t.js('__log')
+        for part, what in (('next', 'the large count'), ('row', 'a row\'s count')):
+            ran = [x[part] for x in log if x[part] and ':' in x[part]['text']]
+            ok, where = still([x['at'] for x in ran])
+            check('%s: %s runs to the second and holds still' % (name, what), len({x['text'] for x in ran}) >= 60 and ok, '%d texts, %s' % (len({x['text'] for x in ran}), where))
+        ok, where = still([x['clock']['at'] for x in log])
+        check('%s: the clock holds still' % name, len({x['clock']['text'] for x in log}) >= 80 and ok, where)
+        check('%s: so does the live dot' % name, len({x['dot'] for x in log}) == 1, sorted({x['dot'] for x in log}))
+        # What a minute and a half does not come to.
+        r = await t.js(r"""(() => { const b = $1('#board').__slBoard; b.stop(); const live = $1('#sl-live'), clock = $1('#sl-clock'), big = $1('#sl-next .sl-count-big');
+          const width = (e) => { const r = document.createRange(); r.selectNodeContents(e); return Math.round(r.getBoundingClientRect().width * 100) / 100; };
+          const dots = [], clocks = [], times = [], counts = [];
+          for (const said of ['Last answer 23:45', 'Paused — not in view', 'Paused — idle', 'No connection', 'No answer yet', 'Updating…', 'Live']) { live.textContent = said; dots.push(live.getBoundingClientRect().right); clocks.push(clock.getBoundingClientRect().right); }
+          for (const time of ['11:11:11', '23:33:33', '00:00:00', '08:58:38', '19:30:00', '04:44:44']) { clock.textContent = time; times.push(width(clock)); }
+          for (const n of ['1:11', '0:00', '1:38', '1:44', '0:57']) { big.textContent = n; counts.push(width(big)); }
+          return { dots: [...new Set(dots)], clocks: [...new Set(clocks)], times: [...new Set(times)], counts: [...new Set(counts)] }; })()""")
+        check('%s: whatever stands beside the dot, it and the clock stay where they are' % name, len(r['dots']) == 1 and len(r['clocks']) == 1, r)
+        check('%s: every time of day is as wide as every other, and every count' % name, len(r['times']) == 1 and len(r['counts']) == 1, r)
+        nothing_wrong(check, t, name)
 
 
-def spread(values):
-    vs = sorted(set(values))
-    return 0.0 if len(vs) < 2 else vs[-1] - vs[0]
-
-
-async def board(ws, results, page, width):
-    await ws.send(json.dumps({'id': 1, 'method': 'Target.createTarget', 'params': {'url': 'about:blank'}}))
-    tid = None
-    while tid is None:
-        m = json.loads(await ws.recv())
-        if m.get('id') == 1: tid = m['result']['targetId']
-    await ws.send(json.dumps({'id': 2, 'method': 'Target.attachToTarget',
-                              'params': {'targetId': tid, 'flatten': True}}))
-    sid = None
-    while sid is None:
-        m = json.loads(await ws.recv())
-        if m.get('id') == 2: sid = m['result']['sessionId']
-    s = Session(ws, sid)
-
-    await s.call('Page.enable')
-    # The page URL is cache-busted but its stylesheet and script are only
-    # versioned, and a stale sl-board.js against a fresh sl-board.css is the
-    # one combination that makes this file lie. See test-chrome-sl-idle.py.
-    await s.call('Network.enable')
-    await s.call('Network.setCacheDisabled', {'cacheDisabled': True})
-    await s.call('Emulation.setDeviceMetricsOverride',
-                 {'width': width, 'height': 800, 'deviceScaleFactor': 1, 'mobile': width < 600})
-    await s.call('Page.addScriptToEvaluateOnNewDocument', {'source': STUB})
-    await s.call('Page.navigate',
-                 {'url': 'http://127.0.0.1:8765/%s?nocache=%d' % (page, int(time.time() * 1000))})
-    await asyncio.sleep(3)
-
-    samples = []
-    for _ in range(SAMPLES):
-        samples.append(json.loads(await s.js(PROBE)))
-        await asyncio.sleep(1.0)
-    await ws.send(json.dumps({'id': 999, 'method': 'Target.closeTarget', 'params': {'targetId': tid}}))
-
-    print('\n%s at %dpx' % (page, width))
-    for key, name in (('hero', 'next-train countdown'), ('row', 'following-train countdown')):
-        got = [x[key] for x in samples if x[key]]
-        texts = [x['text'] for x in got]
-        # Guard the guard: a count that never moved would pass every check
-        # below while testing nothing.
-        check(results, '%s ticks to the second' % name,
-              len(got) == SAMPLES and len(set(texts)) >= SAMPLES - 3 and all(':' in t for t in texts),
-              '%d distinct of %d, %s..%s' % (len(set(texts)), len(got), texts[0] if texts else '-',
-                                             texts[-1] if texts else '-'))
-        check(results, '%s colon holds still' % name, spread(x['colon'] for x in got) == 0,
-              'moves %.1fpx' % spread(x['colon'] for x in got))
-        check(results, '%s digits hold still' % name,
-              spread(x['left'] for x in got) == 0 and spread(x['width'] for x in got) == 0,
-              'left moves %.1fpx, width %.1fpx' % (spread(x['left'] for x in got),
-                                                   spread(x['width'] for x in got)))
-
-    # "Updated 4s ago" is right-aligned against the dot, so it grows leftwards
-    # and is meant to move when its wording changes - "Live" to "Updated", or a
-    # second digit arriving. Between two texts of the same length, it may not.
-    by_len = {}
-    for x in samples:
-        by_len.setdefault(len(x['live']['text']), []).append(x['live'])
-    wobble = {n: spread(v['left'] for v in vs) for n, vs in by_len.items()}
-    varied = [n for n, vs in by_len.items() if len({v['text'] for v in vs}) > 1]
-    check(results, 'status text had same-length changes to test', bool(varied),
-          ', '.join(sorted({x['live']['text'] for x in samples})))
-    check(results, 'status text holds still between them', all(w == 0 for w in wobble.values()),
-          'left edge spread by length %s' % {n: round(w, 1) for n, w in wobble.items()})
-
-    clocks = [x['clock'] for x in samples]
-    check(results, 'clock ticks and holds still',
-          len({c['text'] for c in clocks}) >= SAMPLES - 3 and spread(c['left'] for c in clocks) == 0
-          and spread(c['width'] for c in clocks) == 0,
-          'left moves %.1fpx, width %.1fpx' % (spread(c['left'] for c in clocks),
-                                               spread(c['width'] for c in clocks)))
-
-
-async def main():
-    ver = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
-    results = []
-    async with websockets.connect(ver['webSocketDebuggerUrl'], max_size=100 * 1024 * 1024) as ws:
-        for page in ('uppsala.html', 'solna.html'):
-            for width in (1000, 390):
-                await board(ws, results, page, width)
-
-    bad = [r for r in results if not r[1]]
-    print('\n%d/%d checks pass' % (len(results) - len(bad), len(results)))
-    for label, _, detail in bad:
-        print('  FAILED: %s  %s' % (label, detail))
-    sys.exit(1 if bad else 0)
-
-
-asyncio.run(main())
+if __name__ == '__main__':
+    asyncio.run(together(check, *[one(page, width) for page in ('uppsala.html', 'solna.html') for width in (1000, 390)]))
+    check.end()

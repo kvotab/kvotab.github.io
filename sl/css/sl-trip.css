@@ -1,0 +1,66 @@
+/*
+  One train opened on the SL departure boards (sl-trip.js): its stops on a line
+  of their own, the train where it is among them.
+
+  Loaded after sl-board.css, in whose panel it opens, and sl-track.css, whose
+  rail, stops and chip it is drawn with.
+
+  A row is one height whatever is in it, so that how far the train has come is a
+  length: --along, set by the script, is the number of rows above it.
+*/
+.sl-trip { font-size: .92rem; line-height: 1.45; color: var(--text-primary); }
+.sl-trip p { margin: 0; }
+.sl-trip-lead, .sl-trip-where { text-align: center; }
+.sl-trip-lead { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.sl-trip-lead b { font-size: 1.3rem; }
+.sl-trip-lead:empty, .sl-trip-where:empty { display: none; }
+.sl-trip-late { white-space: nowrap; font-weight: 700; color: var(--sl-late); }
+.sl-trip-where { color: var(--text-secondary); }
+
+.sl-stops-box { --row: 1.9em; --time: 2.9em; --rail: 40px; position: relative; width: fit-content; max-width: 100%; margin: 10px auto 6px; }
+/* A train that is late has two times at a stop, the planned one struck out. */
+.sl-stops-moved { --time: 6em; }
+.sl-stops { margin: 0; padding: 0; list-style: none; }
+.sl-stops li { display: grid; grid-template-columns: var(--time) var(--rail) minmax(0, 1fr) auto; align-items: center; height: var(--row); }
+.sl-stop-time { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.sl-stop-time s { color: var(--text-muted); }
+.sl-stop-late { color: var(--sl-late); }
+.sl-stop-early { color: var(--sl-warn); }
+.sl-stop-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-stop-plat { padding-left: 16px; white-space: nowrap; color: var(--text-secondary); }
+.sl-stop-plat small { color: var(--text-muted); }
+.sl-stop-end .sl-stop-time, .sl-stop-end .sl-stop-name { font-weight: 700; color: var(--text-primary); }
+.sl-stop-passed .sl-stop-time, .sl-stop-passed .sl-stop-time b, .sl-stop-passed .sl-stop-name { font-weight: 400; color: var(--text-muted); }
+
+/* The rail behind the stops: what is left of the way in the line's own
+   colour, what is behind the train in the quiet one of the drawing below. */
+.sl-stops-box::before { content: ''; position: absolute; left: calc(var(--time) + var(--rail) / 2 - 3px); top: calc(var(--row) / 2); bottom: calc(var(--row) / 2);
+  width: 6px; border-radius: 3px;
+  background: linear-gradient(to bottom, var(--tl-rail) calc(var(--along, 0) * var(--row)), var(--color-kvot-bright) 0); }
+.sl-stop-dot { position: relative; justify-self: center; box-sizing: border-box; width: 12px; height: 12px; border: 2px solid var(--tl-stop-ring);
+  border-radius: 50%; background: var(--tl-stop); }
+.sl-stop-end .sl-stop-dot { width: 16px; height: 16px; border-width: 2.5px; border-color: var(--text-primary); }
+.sl-stop-passed .sl-stop-dot { border-color: var(--tl-stop-ring); }
+.sl-stops-train { position: absolute; left: var(--time); top: calc(var(--along, 0) * var(--row)); display: flex; align-items: center; justify-content: center;
+  width: var(--rail); height: var(--row); transition: top 1s linear; }
+.sl-stops-train i { box-sizing: border-box; min-width: 28px; height: 22px; padding: 0 5px; border: 2px solid var(--bg-secondary); border-radius: 8px;
+  background: var(--color-kvot-bright); color: var(--on-bright); font-size: 12px; font-style: normal; font-weight: 700; line-height: 18px; text-align: center; }
+
+.sl-stops-cancel::before { background: var(--tl-rail); }
+.sl-stops-cancel .sl-stop-time { text-decoration: line-through; }
+.sl-stops-cancel .sl-stop-time, .sl-stops-cancel .sl-stop-name { color: var(--text-muted); }
+
+.sl-trip-told { margin: 6px auto; max-width: 34em; font-size: .85rem; text-align: center; }
+.sl-trip-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 8px; font-size: .82rem; color: var(--text-muted); }
+.sl-trip-facts { text-align: center; }
+.sl-trip-link { box-sizing: border-box; display: block; width: 100%; max-width: 34em; height: 36px; margin: 4px auto 0; padding: 0 10px;
+  border: 1px solid var(--input-border); border-radius: var(--radius-sm); font: inherit; font-size: 16px; }
+
+@media (prefers-reduced-motion: reduce) { .sl-stops-train { transition: none; } }
+.sl-reduced .sl-stops-train { transition: none; }
+
+@media (max-width: 560px) {
+  .sl-trip { font-size: 1rem; }
+  .sl-trip-foot { font-size: .85rem; }
+  .sl-stops-box { --row: 1.8em; }
+}

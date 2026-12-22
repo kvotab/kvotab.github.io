@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Uppsala → Solna — kvot ab</title>
-  <meta name="description" content="Live departures for SL commuter trains from Uppsala C towards Solna, updated every 30 seconds from Trafiklab's SL Transport API.">
+  <meta name="description" content="Live departures for SL commuter trains from Uppsala C to Solna: the next trains and later ones, when each is there, when to leave for it, and where the trains are right now.">
   <link rel="canonical" href="https://kvotab.se/uppsala.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
   <meta property="og:title" content="Uppsala → Solna — kvot ab">
-  <meta property="og:description" content="Live departures for SL commuter trains from Uppsala C towards Solna, updated every 30 seconds from Trafiklab's SL Transport API.">
+  <meta property="og:description" content="Live departures for SL commuter trains from Uppsala C to Solna: the next trains and later ones, when each is there, when to leave for it, and where the trains are right now.">
   <meta property="og:url" content="https://kvotab.se/uppsala.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
@@ -35,7 +35,10 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./sl/css/sl-board.css?v=20261124">
+  <link rel="stylesheet" href="./sl/css/sl-board.css?v=20261222">
+  <link rel="stylesheet" href="./sl/css/sl-track.css?v=20261222">
+  <link rel="stylesheet" href="./sl/css/sl-trip.css?v=20261222">
+  <link rel="stylesheet" href="./sl/css/sl-notices.css?v=20261222">
   <!-- The page's own mark, in the kvot mark's language (see sl-icon.svg): a
        departure sign on a post. The 32 px PNG comes first, for a browser that
        will not take an SVG (Safari before version 26); Chrome and Firefox take
@@ -53,12 +56,10 @@
 <main><div class="sl-wrap">
   <div class="sl-top">
     <p class="sl-intro">
-      The next SL commuter trains (pendeltåg line 40) leaving <b>Uppsala C</b> southbound. Every
-      southbound line-40 train calls at Solna, and each departure shows the time it is expected
-      there. The board refreshes itself and the minutes count down between refreshes. The line
-      below shows every SL train between Uppsala and Upplands Väsby: above the rail those heading
-      south, below it those arriving at Uppsala &ndash; the next train to leave is usually one of
-      them.
+      The next commuter trains (SL line 40) from <b>Uppsala C</b> to <b>Solna</b>, each with the time it
+      is expected there. Press a train for its stops. The line below shows the SL trains between
+      Uppsala and Upplands Väsby: above the rail those on their way south, below it those coming in
+      to Uppsala, one of which is usually the next to leave.
     </p>
     <span class="kvot-fullwin"></span>
   </div>
@@ -74,7 +75,16 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261221b"></script>
-<script src="./sl/js/sl-board.js?v=20261018"></script>
+<script src="./sl/js/sl-track.js?v=20261222"></script>
+<script src="./sl/js/sl-time.js?v=20261222"></script>
+<script src="./sl/js/sl-data.js?v=20261222"></script>
+<script src="./sl/js/sl-plan.js?v=20261222"></script>
+<script src="./sl/js/sl-leave.js?v=20261222"></script>
+<script src="./sl/js/sl-list.js?v=20261222"></script>
+<script src="./sl/js/sl-other.js?v=20261222"></script>
+<script src="./sl/js/sl-trip.js?v=20261222"></script>
+<script src="./sl/js/sl-notices.js?v=20261222"></script>
+<script src="./sl/js/sl-board.js?v=20261222"></script>
 <script>
   KVOT.renderHeader('Uppsala → Solna');
   KVOT.renderNav('uppsala.html');
@@ -91,8 +101,10 @@
     The corridor the trains are drawn along, in travel order. Uppsala C is the
     terminus, so nothing approaches it in our direction: the stretch runs away
     from the station and shows the trains that have just left, which is what a
-    person who has missed one wants to know. Coordinates are the API's own, so
-    the stations sit at their real spacing (16.5, 11.6 and 14.5 km).
+    person who has missed one wants to know. The coordinates are where the
+    trains themselves said they stood at each on 22 December 2026, so a train at
+    a platform is drawn at the station, and the stations sit at their real
+    spacing (16.6, 11.6 and 14.3 km).
   */
   KVOT_SL.mountBoard(document.getElementById('board'), {
     siteId: 6086,
@@ -102,6 +114,8 @@
     directionCode: 1,
     /* Solna, where each departure's expected time is shown beside it. */
     toSiteId: 9509,
+    /* The board for the other direction, behind the arrows in the head. */
+    otherWay: './solna.html',
     /* Live train positions. The endpoint is a Cloudflare Worker
        (sl/workers/sl-vehicles.js) that holds the Trafikverket key; this page is
        static and public, so no key can live here. The URL itself is not a
@@ -121,10 +135,10 @@
     trainsUrl: 'https://solitary-union-c53d.pa-962.workers.dev/trains',
     corridor: [
       /* terminus: line 40 ends here, so the drawn line ends here too. */
-      { siteId: 6086, name: 'Uppsala C',       lat: 59.8573, lon: 17.6485, terminus: true },
-      { siteId: 6092, name: 'Knivsta',         lat: 59.7259, lon: 17.7869 },
-      { siteId: 9511, name: 'Arlanda C',       lat: 59.6509, lon: 17.9314 },
-      { siteId: 9502, name: 'Upplands Väsby',  lat: 59.5215, lon: 17.8997 },
+      { siteId: 6086, name: 'Uppsala C',       lat: 59.8580, lon: 17.6481, terminus: true },
+      { siteId: 6092, name: 'Knivsta',         lat: 59.7252, lon: 17.7872 },
+      { siteId: 9511, name: 'Arlanda C',       lat: 59.6493, lon: 17.9289 },
+      { siteId: 9502, name: 'Upplands Väsby',  lat: 59.5210, lon: 17.8992 },
     ],
   });
 </script>

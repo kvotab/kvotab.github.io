@@ -2,15 +2,21 @@
 
 Fingerprints every page: shared chrome, page-specific computation, and the
 console. Run before a change, run after, diff the two.
+
+SITE_HTTP_PORT and SITE_CDP_PORT choose other ports than 8765 and 9222.
 """
 import asyncio
 import json
+import os
 import sys
 import urllib.request
 
 import websockets
 
 from driver import open_page
+
+HTTP = 'http://127.0.0.1:%s/' % os.environ.get('SITE_HTTP_PORT', '8765')
+CDP = 'http://127.0.0.1:%s' % os.environ.get('SITE_CDP_PORT', '9222')
 
 # Steps that apply to every page, since every page uses the same site chrome.
 SHARED = [
@@ -198,6 +204,37 @@ FIXTURE = """<?xml version="1.0" encoding="UTF-8"?>
 </body>
 </html>
 """
+
+# The two departure boards differ in which station they are about, and which way.
+SL_BOARD = ('sl.board', """(async () => {
+  const scripts = [...document.scripts].filter((s) => /\\/sl\\/js\\//.test(s.src)).map((s) => s.src);
+  const texts = await Promise.all(scripts.map((src) => fetch(src).then((r) => r.text())));
+  return {
+    module: typeof KVOT_SL,
+    /* The scripts it is made of, a global each. */
+    parts: ['TIME', 'DATA', 'PLAN', 'LEAVE', 'LIST', 'OTHER', 'TRIP', 'TRACK', 'NOTICES']
+      .filter((name) => typeof window[`KVOT_SL_${name}`] === 'object').join(' '),
+    refreshMs: typeof KVOT_SL === 'object' ? KVOT_SL.REFRESH_MS : null,
+    staleMs: typeof KVOT_SL === 'object' ? KVOT_SL.STALE_MS : null,
+    idleMs: typeof KVOT_SL === 'object' ? KVOT_SL.IDLE_MS : null,
+    relation: (document.querySelector('.sl-relation') || {}).textContent?.replace(/\\s+/g, ' ').trim(),
+    attribution: !!document.querySelector('.sl-attribution a[href*="trafiklab.se"]'),
+    otherWay: (document.querySelector('.sl-other a') || {}).getAttribute?.('href'),
+    /* The whole point of the keyless API: nothing that looks like a key
+       may ever be pasted into the page. */
+    keyInPage: /api[_-]?key/i.test(document.documentElement.outerHTML),
+    /* The Trafikverket key is 32 hex characters. It lives in the Worker's
+       secret store; if one ever appears in the page itself or in a script of
+       the board's, this is what catches it, because both are world-readable. */
+    secretInPage: [document.documentElement.outerHTML, ...texts].some((text) => /\\b[0-9a-f]{32}\\b/i.test(text)),
+    livePositions: !!(document.querySelector('.sl-board') || {}).__slBoard?.config?.trainsUrl,
+    boardMounted: !!document.querySelector('.sl-board .sl-body'),
+    track: !!document.querySelector('.sl-track-svg'),
+    stations: document.querySelectorAll('.sl-station').length,
+    lanes: document.querySelectorAll('.sl-lane-label').length,
+    legend: !!document.querySelector('.sl-legend')
+  };
+})()""")
 
 PAGES = {
     'index.html': [
@@ -833,57 +870,9 @@ ${p('Styrelseledamot')}
         })()""" % json.dumps(SIE_FIXTURE)),
     ],
 
-    'uppsala.html': [
-        ('sl.board', """(() => ({
-          module: typeof KVOT_SL,
-          refreshMs: typeof KVOT_SL === 'object' ? KVOT_SL.REFRESH_MS : null,
-          relation: (document.querySelector('.sl-relation') || {}).textContent?.replace(/\\s+/g, ' ').trim(),
-          attribution: !!document.querySelector('.sl-attribution a[href*="trafiklab.se"]'),
-          otherWay: (document.querySelector('.sl-other a') || {}).getAttribute?.('href'),
-          /* The whole point of the keyless API: nothing that looks like a key
-             may ever be pasted into the page. */
-          keyInPage: /api[_-]?key/i.test(document.documentElement.outerHTML),
-          /* The Trafikverket key is 32 hex characters. It lives in the
-             Worker's secret store; if one ever appears in the page itself,
-             this is what catches it, because the page is world-readable. */
-          secretInPage: /\b[0-9a-f]{32}\b/.test(document.documentElement.outerHTML),
-          livePositions: !!(document.querySelector('.sl-board') || {}).__slBoard?.config?.trainsUrl,
-          boardMounted: !!document.querySelector('.sl-board .sl-body'),
-          states: Object.keys(typeof KVOT_SL === 'object' ? KVOT_SL.STATE_LABEL : {}).length,
-          track: !!document.querySelector('.sl-track-svg'),
-          stations: document.querySelectorAll('.sl-station').length,
-          lanes: document.querySelectorAll('.sl-lane-label').length,
-          legend: !!document.querySelector('.sl-legend'),
-          staleMs: typeof KVOT_SL === 'object' ? KVOT_SL.STALE_MS : null,
-          idleMs: typeof KVOT_SL === 'object' ? KVOT_SL.IDLE_MS : null
-        }))()"""),
-    ],
+    'uppsala.html': [SL_BOARD],
 
-    'solna.html': [
-        ('sl.board', """(() => ({
-          module: typeof KVOT_SL,
-          refreshMs: typeof KVOT_SL === 'object' ? KVOT_SL.REFRESH_MS : null,
-          relation: (document.querySelector('.sl-relation') || {}).textContent?.replace(/\\s+/g, ' ').trim(),
-          attribution: !!document.querySelector('.sl-attribution a[href*="trafiklab.se"]'),
-          otherWay: (document.querySelector('.sl-other a') || {}).getAttribute?.('href'),
-          /* The whole point of the keyless API: nothing that looks like a key
-             may ever be pasted into the page. */
-          keyInPage: /api[_-]?key/i.test(document.documentElement.outerHTML),
-          /* The Trafikverket key is 32 hex characters. It lives in the
-             Worker's secret store; if one ever appears in the page itself,
-             this is what catches it, because the page is world-readable. */
-          secretInPage: /\b[0-9a-f]{32}\b/.test(document.documentElement.outerHTML),
-          livePositions: !!(document.querySelector('.sl-board') || {}).__slBoard?.config?.trainsUrl,
-          boardMounted: !!document.querySelector('.sl-board .sl-body'),
-          states: Object.keys(typeof KVOT_SL === 'object' ? KVOT_SL.STATE_LABEL : {}).length,
-          track: !!document.querySelector('.sl-track-svg'),
-          stations: document.querySelectorAll('.sl-station').length,
-          lanes: document.querySelectorAll('.sl-lane-label').length,
-          legend: !!document.querySelector('.sl-legend'),
-          staleMs: typeof KVOT_SL === 'object' ? KVOT_SL.STALE_MS : null,
-          idleMs: typeof KVOT_SL === 'object' ? KVOT_SL.IDLE_MS : null
-        }))()"""),
-    ],
+    'solna.html': [SL_BOARD],
 
     'skb_qa_summary.html': [
         ('qa.helpers', """(() => ({
@@ -1048,14 +1037,14 @@ ${p('Styrelseledamot')}
 async def main():
     label = sys.argv[1] if len(sys.argv) > 1 else 'site_before'
     only = sys.argv[2] if len(sys.argv) > 2 else None
-    ver = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
+    ver = json.load(urllib.request.urlopen(CDP + '/json/version'))
     fingerprint = {}
 
     for page, steps in PAGES.items():
         if only and page != only:
             continue
         async with websockets.connect(ver['webSocketDebuggerUrl'], max_size=300 * 1024 * 1024) as bws:
-            tid, drv = await open_page(bws, url='http://127.0.0.1:8765/' + page, settle=7)
+            tid, drv = await open_page(bws, url=HTTP + page, settle=7)
             # The theme-toggle step below persists a choice; clear it so the
             # 'storedTheme' reading does not depend on which run came before.
             await drv.ev("try { localStorage.removeItem('kvot-theme'); } catch (e) {} 'cleared'")

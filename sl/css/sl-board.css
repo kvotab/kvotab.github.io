@@ -1,12 +1,32 @@
 /*
-  Departure board, shared by uppsala.html and solna.html.
+  Departure board, shared by uppsala.html and solna.html: the head, the list
+  and what opens in it. The line below the list is sl-track.css's.
 
   Everything is drawn from the site's theme variables so the board is at home
   in both themes without a second rule set. The hard colours are the ones
   that carry meaning of their own: the delay red, the on-time green, and the
   line colours, which have to tell 40 from 41 in either theme.
 */
-.sl-page main { min-height: calc(100vh - var(--header-height) - var(--footer-height)); padding: 24px 0 44px; }
+:root {
+  /* As text these stand on the panel and on its lighter head, so each theme
+     has its own: 5:1 or more on both, where one red and one green for both
+     themes gave 3.8 to 4.2. */
+  --sl-late: #b5352e;
+  --sl-ok: #2f7343;
+  --sl-warn: #875000;
+  --sl-late-fill: #c23b34;   /* white on it: 5.3 */
+}
+[data-theme="dark"] {
+  --sl-late: #f0817a;
+  --sl-ok: #6fbd87;
+  --sl-warn: #dfa24c;
+}
+
+/* The window scrolls, and the site's header and footer lie over its edges:
+   what is brought into view, a train opened or a button the keyboard comes
+   to, stops short of them. */
+:root { scroll-padding: calc(var(--header-height) + 6px) 0 calc(var(--footer-height) + 6px); }
+.sl-page main { box-sizing: border-box; min-height: calc(100vh - var(--header-height) - var(--footer-height)); padding: 24px 0 44px; }
 /* width:100% plus padding in content-box is wider than the screen; the same
    mistake once made the site header 402px on a 390px phone. */
 .sl-wrap { box-sizing: border-box; width: 100%; max-width: 760px; margin: auto; padding: 0 20px; }
@@ -19,42 +39,30 @@
 .sl-intro a { color: var(--link-color); }
 
 .sl-board { border: 1px solid var(--border-color); border-radius: 14px; background: var(--bg-secondary); overflow: hidden; }
+/* Nearly every part of the board comes and goes, and most of them are laid
+   out as a grid or a row, which would outweigh the attribute. */
+.sl-board [hidden] { display: none !important; }
 
-/* Tabular figures, done in the layout. Every number on the board that ticks -
-   the clock, the "Updated 12s ago" beside it, the countdowns - is written by
-   the script with each digit in a cell of its own. tabular-nums is declared
-   on those elements and computes, but this font has no tnum feature for it to
-   act on, so without the cells "1" is .178em where "3" and "8" are .482em and
-   a centred "1:51" shifted 13px sideways every second. .5em clears the widest
-   digit and .15em the colon (.142em). Measured, not guessed - a cell narrower
-   than its glyph would overlap the next. */
-.sl-tnum { display: inline-block; width: .5em; text-align: center; }
-.sl-tnum-sep { display: inline-block; width: .15em; text-align: center; }
+/* ── The head ───────────────────────────────────────────────────────────── */
 
-.sl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap;
-  padding: 16px 20px 12px; border-bottom: 1px solid var(--border-color); background: var(--bg-surface); }
-.sl-relation { font-size: 1.25rem; font-weight: 750; color: var(--text-primary); letter-spacing: .01em; }
-.sl-arrow { margin: 0 8px; color: var(--color-kvot-bright); }
-/* The live dot must not move. This block used to size itself to its contents
-   at the right-hand end of the head, so every time the text went from "Live"
-   to "Updated 12s ago" the block grew leftwards and took the dot with it - a
-   status light that jitters once a second.
+.sl-head { display: flex; align-items: center; gap: 2px 8px; flex-wrap: wrap;
+  padding: 12px 14px 10px 20px; border-bottom: 1px solid var(--border-color); background: var(--bg-surface); }
+.sl-relation { font-size: 1.25rem; font-weight: 700; color: var(--text-primary); letter-spacing: .01em; }
+.sl-arrow { margin: 0 8px; color: var(--accent-line); }
+/* The live dot must not move. The block fills the width the relation leaves
+   and places its parts itself: the text is aligned to the end of its column,
+   so that its right edge stays put, the dot with it, and a longer text grows
+   leftwards into space where nothing is anchored.
 
-   It now fills the width the relation leaves and places its parts itself. The
-   dot sits after the text, so what pins it is the text block being aligned to
-   the *end* of its column: the right edge stays put and the text grows
-   leftwards from it, into space where nothing is anchored. Aligning to the
-   start instead would hand the jitter straight back, the dot riding on the
-   end of a string that changes every second.
-
-   The 240px basis preserves the old wrapping: beside a relation on a phone
-   there is not that much room, so the block drops to its own line rather than
-   cramming. */
+   The 240px basis is what makes the block drop to its own line on a phone
+   rather than cram beside the relation. Every number on the board that ticks
+   is plain text: IBM Plex Sans has all figures the same width (.6em), so a
+   clock and a countdown hold still by themselves; tabular-nums is for the
+   system's face where Plex has not come. */
 .sl-meta { flex: 1 1 240px; min-width: 0; display: grid; grid-template-columns: 1fr auto; gap: 12px;
-  align-items: baseline; font-size: .78rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-/* justify-self is what fixes the dot in place - see the note above. No
-   clipping here: the "live" pulse is a box-shadow ring that spreads 7px beyond
-   the dot, and overflow:hidden would cut it off. */
+  align-items: baseline; font-size: .8rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+/* No clipping here: the "live" pulse is a box-shadow ring that spreads 7px
+   beyond the dot, and overflow:hidden would cut it off. */
 .sl-live { white-space: nowrap; justify-self: end; }
 .sl-live::after { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: 6px; background: var(--text-muted); vertical-align: middle; }
 @keyframes sl-pulse { 0%, 100% { box-shadow: 0 0 0 3px rgba(63, 139, 85, .18); } 50% { box-shadow: 0 0 0 7px rgba(63, 139, 85, .05); } }
@@ -64,53 +72,93 @@
 /* Stopped on purpose, which is not the same as broken: a hollow ring rather
    than a colour, because nothing is wrong. */
 .sl-live-paused::after { background: transparent; box-shadow: inset 0 0 0 2px var(--text-muted); animation: none; }
-/* A paused board is greyed so its minute counts cannot be read as current.
-   Controls keep full contrast - the visitor has to be able to start it. */
+/* A paused board is greyed so its minute counts cannot be read as current. */
 .sl-paused .sl-body, .sl-paused .sl-track, .sl-paused .sl-deviations { opacity: .45; transition: opacity .25s ease; }
 
-.sl-body { padding: 18px 20px 8px; }
+/* The two buttons in the head: the other way, and the settings. */
+.sl-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box;
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius); background: none;
+  color: var(--text-secondary); cursor: pointer; }
+.sl-icon:hover, .sl-icon[aria-expanded="true"] { background: var(--bg-secondary); color: var(--text-primary); }
+.sl-icon:focus-visible, .sl-more-button:focus-visible, .sl-board select:focus-visible, .sl-when-time:focus-visible {
+  outline: 2px solid var(--accent-line); outline-offset: 1px; }
+
+.sl-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 12px 20px;
+  border-bottom: 1px solid var(--border-color); background: var(--bg-surface); font-size: .88rem; color: var(--text-primary); }
+.sl-set { display: inline-flex; align-items: center; gap: 8px; }
+/* The light/dark switch is the site's, in its header; where that is not
+   there, on a phone and in the full window, it is here. */
+.sl-set-theme { display: none; }
+:root.kvot-full .sl-set-theme { display: inline-flex; }
+.sl-set-hint { flex: 1 1 100%; margin: 0; font-size: .78rem; line-height: 1.45; color: var(--text-muted); }
+.sl-board select, .sl-when-time { box-sizing: border-box; height: 32px; padding: 0 8px; border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm); font: inherit; }
+
+/* ── The list ───────────────────────────────────────────────────────────── */
+
+.sl-body { padding: 14px 20px 8px; }
 .sl-empty { padding: 30px 12px; text-align: center; color: var(--text-muted); font-style: italic; }
-.sl-error { color: var(--color-kvot-accent); font-style: normal; }
+.sl-error { color: var(--sl-late); font-style: normal; }
+.sl-old { margin: 0 0 8px; text-align: center; font-size: .82rem; line-height: 1.45; color: var(--sl-warn); }
+
+/* What the board has to say to its reader, and a button to be done with it:
+   a reminder that is set, and the one that has come. */
+.sl-strip { display: flex; align-items: center; gap: 6px 14px; margin: 0 0 10px; padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-surface); font-size: .88rem; color: var(--text-secondary); }
+.sl-strip p { flex: 1 1 auto; margin: 0; line-height: 1.45; }
+.sl-strip b { color: var(--text-primary); }
+.sl-strip-due { border-color: transparent; background: var(--color-kvot-bright); font-size: 1rem; }
+.sl-strip-due, .sl-strip-due b, .sl-strip-due .sl-more-button { color: var(--on-bright); }
 
 /* The next train, large. A board is read from across a room. */
 /* Centred, not stretched. The details column was `1fr`, so on a wide panel it
    took every spare pixel and left the countdown and the train hard against the
    left with a void to the right of them. */
-.sl-hero { display: grid; grid-template-columns: minmax(120px, auto) minmax(0, auto); gap: 20px;
-  align-items: center; justify-content: center;
-  padding: 10px 6px 18px; border-bottom: 1px solid var(--border-color); }
+.sl-hero { position: relative; display: grid; grid-template-columns: minmax(120px, auto) minmax(0, auto); gap: 20px 28px;
+  align-items: center; justify-content: center; padding: 14px 6px 18px; }
 .sl-count { text-align: center; line-height: 1; }
-.sl-count-big { display: block; font-size: clamp(3.4rem, 12vw, 5.2rem); font-weight: 800; letter-spacing: -.03em;
+.sl-count-big { display: block; font-size: clamp(3.4rem, 12vw, 5.2rem); font-weight: 700; letter-spacing: -.03em;
   color: var(--text-primary); font-variant-numeric: tabular-nums; }
 .sl-count-small { display: block; margin-top: 6px; font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-muted); }
-.sl-hero-cancel .sl-count-big { color: #d84a43; }
+.sl-hero-cancel .sl-count-big { color: var(--sl-late); }
 
 .sl-details { min-width: 0; }
-.sl-line-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
-.sl-line { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 30px; padding: 0 9px;
-  border-radius: 7px; background: var(--color-kvot-bright); color: var(--on-bright); font-weight: 800; font-size: 1rem; }
+.sl-line-row { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.sl-line { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 30px; padding: 0 9px; box-sizing: border-box;
+  border-radius: 7px; background: var(--color-kvot-bright); color: var(--on-bright); font-weight: 700; font-size: 1rem; }
 .sl-line-sm { min-width: 30px; height: 22px; font-size: .8rem; padding: 0 6px; border-radius: 5px; }
-.sl-dest { font-size: 1.1rem; font-weight: 650; color: var(--text-primary); }
+.sl-dest { font-size: 1.1rem; font-weight: 600; color: var(--text-primary); }
 /* `auto` tracks in a grid absorb free space - they are not max-content - so
    without this the times drifted to the far side of the panel, a hand's width
    from the labels they belong to. */
 .sl-times { display: grid; grid-template-columns: auto auto; gap: 3px 16px; justify-content: start;
-  align-items: baseline; font-size: .9rem; }
+  align-items: baseline; font-size: .95rem; }
 .sl-time-label { color: var(--text-muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; }
 .sl-time { font-variant-numeric: tabular-nums; color: var(--text-primary); }
 .sl-time-struck { text-decoration: line-through; color: var(--text-muted); }
-.sl-time-strong { font-weight: 750; }
-.sl-platform { font-weight: 750; color: var(--text-primary); }
-.sl-row-dev { margin-top: 8px; font-size: .8rem; color: var(--text-secondary); }
+.sl-time-strong, .sl-platform, .sl-leave { font-weight: 700; }
+.sl-platform { color: var(--text-primary); }
+.sl-platform small, .sl-row-plat small, .sl-leave small { font-weight: 400; color: var(--text-muted); }
+/* A platform that is not the planned one. */
+.sl-plat-new { color: var(--sl-late); }
+/* When to leave for the train: the nearer it is, the more it is said. */
+.sl-leave small { margin-left: 4px; font-size: .92em; }
+.sl-leave-soon small, .sl-leave-now small { font-weight: 700; color: var(--sl-late); }
+.sl-leave-missed { font-weight: 400; color: var(--text-muted); text-decoration: line-through; }
+.sl-leave-missed small { display: inline-block; text-decoration: none; }
+.sl-row-dev { margin-top: 8px; font-size: .82rem; line-height: 1.45; color: var(--text-secondary); }
 
 .sl-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: .72rem; font-weight: 700; letter-spacing: .02em;
   background: var(--bg-surface); color: var(--text-secondary); border: 1px solid var(--border-color); white-space: nowrap; }
-.sl-badge-ok { color: #3f8b55; border-color: rgba(63, 139, 85, .35); }
-.sl-badge-late, .sl-badge-cancel { color: #fff; background: #d84a43; border-color: #d84a43; }
-.sl-badge-early, .sl-badge-warn { color: #7a4e00; background: rgba(196, 124, 19, .16); border-color: rgba(196, 124, 19, .5); }
+.sl-badge-ok { color: var(--sl-ok); border-color: rgba(63, 139, 85, .4); }
+.sl-badge-late, .sl-badge-cancel { color: #fff; background: var(--sl-late-fill); border-color: var(--sl-late-fill); }
+.sl-badge-early, .sl-badge-warn { color: var(--sl-warn); background: rgba(196, 124, 19, .16); border-color: rgba(196, 124, 19, .5); }
 
 /* The following trains, one line each. */
-.sl-rest { list-style: none; margin: 0; padding: 0; }
+.sl-rest { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border-color); }
+.sl-rest > li + li { border-top: 1px solid var(--border-color); }
+/* Before the next train: one that was to go sooner and is cancelled. */
+.sl-before { border-top: 0; border-bottom: 1px solid var(--border-color); }
 /*
   Fixed columns, centred as a block.
 
@@ -121,168 +169,86 @@
   it reads as margin; the widths are fixed rather than content-sized so that
   every row still lines up with the ones above and below it.
 */
-.sl-row { display: grid; grid-template-columns: 78px 66px minmax(0, 260px) 46px 74px; gap: 14px;
-  align-items: center; justify-content: center;
-  padding: 11px 6px; border-bottom: 1px solid var(--border-color); font-size: .95rem; }
-.sl-row:last-child { border-bottom: 0; }
-.sl-row-count { font-size: 1.35rem; font-weight: 800; color: var(--text-primary); font-variant-numeric: tabular-nums; }
-.sl-row-count small { font-size: .7rem; font-weight: 600; color: var(--text-muted); margin-left: 2px; }
+.sl-row { position: relative; display: grid; grid-template-columns: 76px 66px minmax(0, 260px) 44px 80px 20px; gap: 0 12px;
+  align-items: center; justify-content: center; padding: 10px 6px; font-size: .95rem; }
+.sl-row-count { font-size: 1.35rem; font-weight: 700; color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sl-row-count small { font-size: .72rem; font-weight: 600; color: var(--text-muted); margin-left: 2px; }
+/* Past an hour: "1 h 11", in the room of two figures and "min". */
+.sl-row-hours { font-size: 1.15rem; }
+.sl-row-clock { font-size: 1.25rem; }
 .sl-row-time { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
-.sl-row-exp { color: #d84a43; font-weight: 700; }
+.sl-row-day, .sl-row-leave { display: block; font-size: .72rem; line-height: 1.35; color: var(--text-muted); white-space: nowrap; }
+.sl-row-exp { color: var(--sl-late); font-weight: 700; white-space: nowrap; }
 .sl-row-dest { min-width: 0; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sl-row-plat { color: var(--text-muted); font-size: .82rem; white-space: nowrap; }
+.sl-row-plat { color: var(--text-secondary); font-size: .88rem; }
 /* The time at the far end ("at Solna 14:44") gets a column of its own beside
    the departure time, fixed like the rest so the rows still line up. */
-.sl-arrivals .sl-row { grid-template-columns: 78px 66px 128px minmax(0, 260px) 46px 74px; }
-.sl-row-arr { color: var(--text-secondary); white-space: nowrap; }
-.sl-row-arr small { margin-right: 2px; font-size: .72rem; color: var(--text-muted); }
+.sl-arrivals .sl-row { grid-template-columns: 76px 66px 124px minmax(0, 260px) 44px 80px 20px; }
+.sl-row-arr { color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sl-row-arr small { margin-right: 2px; font-size: .74rem; color: var(--text-muted); }
 /* Two minutes or more behind the timetable, in the red a late departure uses. */
-.sl-arr-late { color: #d84a43; font-weight: 700; }
-.sl-row-cancel .sl-row-count, .sl-row-cancel .sl-row-dest { color: var(--text-muted); text-decoration: line-through; }
+.sl-arr-late { color: var(--sl-late); font-weight: 700; }
+.sl-row-cancel .sl-row-count, .sl-row-cancel .sl-row-time, .sl-row-cancel .sl-row-dest { color: var(--text-muted); text-decoration: line-through; }
+.sl-row-cancel .sl-line { background: var(--border-color); color: var(--text-secondary); }
 /* A message on a following train sits under its row, across the full width. */
-.sl-row .sl-row-dev { grid-column: 1 / -1; margin-top: 2px; }
+.sl-row .sl-row-dev { grid-column: 1 / -1; margin-top: 4px; }
 
-/* ── Where the trains are ───────────────────────────────────────────────── */
-/*
-  A plain line diagram: one thin neutral rail per direction, light ringed
-  stops, and flat chips for the trains. It started in Trafiklab's own idiom -
-  thick lilac and yellow bands, heavy near-black rings - which read well on
-  their landing page and loudly under a departure list, where the bands and
-  rings outweighed the trains riding them. Now the only strong colour below
-  the list is line 40's beige and the green or red of a ring.
+/* A train is opened by pressing it anywhere: the button is the arrow at its
+   end, and its reach is the whole row. */
+.sl-open { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 24px; padding: 0;
+  border: 0; background: none; color: var(--text-muted); cursor: pointer; }
+.sl-open::after { content: ''; position: absolute; inset: 0; border-radius: 8px; }
+.sl-open svg { transition: transform .2s ease; }
+.sl-open[aria-expanded="true"] svg { transform: rotate(180deg); }
+.sl-open:hover, .sl-open[aria-expanded="true"] { color: var(--text-primary); }
+.sl-open:hover::after { background: rgba(128, 140, 155, .09); }
+.sl-open:focus-visible { outline: 0; }
+.sl-open:focus-visible::after { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 
-  Every stroke is `vector-effect: non-scaling-stroke`, so its width is in
-  screen pixels. The drawing is stretched by preserveAspectRatio="none", about
-  0.39 across against 0.75 down on a phone, and a stroke given in viewBox
-  units came out twice as thick on the top of a ring as on its sides.
-*/
-:root {
-  --tl-ink: #161b22;
-  --tl-band-a: #dde2e8;   /* the rail, one quiet colour for both directions */
-  --tl-band-b: #dde2e8;
-  --tl-stop: #ffffff;
-  --tl-stop-ring: #86909c;
-  --tl-chip: #c6ccd4;   /* an unnamed train: clear of the stop's white */
-  /*
-    The other lines are context, not subject. They are on the diagram to show
-    how busy the track is and whether something ahead is running late enough to
-    matter to a line 40 train - so they are drawn in greys, and line 40 keeps
-    the only real colour on the board.
+/* The train that is open. Under its row, on one ground with it, or, when it
+   has left, above the next. */
+.sl-opened { background: rgba(128, 140, 155, .07); }
+.sl-panel { padding: 0 6px 14px; }
+#sl-apart { margin: 0 0 6px; border-bottom: 1px solid var(--border-color); }
+.sl-panel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.sl-panel-title { margin-right: auto; font-size: 1.05rem; color: var(--text-primary); }
+.sl-panel-close { margin-left: auto; }
+.sl-panel-hint { margin: 0 0 6px 10px; font-size: .78rem; line-height: 1.45; color: var(--text-muted); }
 
-    Their punctuality ring stays green or red: whether they are delayed is the
-    whole reason they are worth drawing.
-  */
-  --tl-quiet-41: #e3e7ec;
-  --tl-quiet-43: #cdd3da;
-  /* A line 40 not here yet: its own beige, watered down. */
-  --tl-wait-40: #fbe6d1;
-}
-[data-theme="dark"] {
-  --tl-ink: #e9ecef;
-  --tl-band-a: #36404a;
-  --tl-band-b: #36404a;
-  --tl-stop: #12161b;
-  --tl-stop-ring: #8f99a5;
-  --tl-chip: #3e4751;
-  /* Dark enough for the light chip text on them: 4.7:1 on a 41 and 6.7:1 on
-     a 43, the 4.5 small type needs and more, and still as far apart from
-     each other as a 41 and a 43 need to be. */
-  --tl-quiet-41: #5f6873;
-  --tl-quiet-43: #4a525c;
-  --tl-wait-40: #4c3826;   /* #5d4631 left its number at 3.8:1; now 4.8 */
-}
+/* Quiet buttons: words in the link's colour, that take a ground when pointed at. */
+.sl-more-button { min-height: 32px; padding: 4px 10px; border: 0; border-radius: var(--radius); background: none;
+  color: var(--link-color); font: 600 .85rem/1.3 var(--font-sans); cursor: pointer; }
+.sl-more-button:hover { background: rgba(128, 140, 155, .12); }
+.sl-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 10px; padding: 6px 0 4px;
+  border-top: 1px solid var(--border-color); }
+.sl-more-said:empty, .sl-when-said:empty { display: none; }
+.sl-more-said { flex: 1 1 100%; text-align: center; font-size: .82rem; color: var(--text-muted); }
 
-/* No side gutter: the drawing runs to the panel's own edge, so a line that
-   carries on past the last station carries on out of the picture instead of
-   stopping 27px short of it. */
-.sl-track { margin: 4px 0 0; padding: 10px 0 0; border-top: 1px solid var(--border-color); }
-.sl-track-svg { display: block; width: 100%; height: 214px; overflow: visible; font-family: inherit; }
-.sl-band, .sl-branch, .sl-stop, .sl-train-body { vector-effect: non-scaling-stroke; }
-.sl-band { stroke-width: 6; stroke-linecap: butt; }
-.sl-band-a { stroke: var(--tl-band-a); }
-.sl-band-b { stroke: var(--tl-band-b); }
-.sl-lane-label { fill: var(--text-muted); font-size: 12px; }
-/* A line leaving this one, drawn as thick as the rail it leaves, so it reads
-   as a line rather than an annotation. Rounded only at the far end - the near
-   end is under the stop marker. */
-.sl-branch { fill: none; stroke-width: 6; stroke-linecap: round; }
-.sl-branch-41 { stroke: var(--tl-quiet-41); }
-.sl-branch-43 { stroke: var(--tl-quiet-43); }
-.sl-branch-label { fill: var(--text-muted); font-size: 12px; }
-/* One marker across both rails: the stop serves both directions. */
-.sl-stop { fill: var(--tl-stop); stroke: var(--tl-stop-ring); stroke-width: 2; }
-.sl-station-home .sl-stop { stroke: var(--text-primary); stroke-width: 2.5; }
-/* SVG text takes no background, so where a name crosses a branch it is kept
-   legible by a halo in the panel's own colour: stroke first, fill over it. */
-.sl-station text { fill: var(--text-secondary); font-size: 14px;
-  paint-order: stroke fill; stroke: var(--bg-secondary); stroke-width: 5; stroke-linejoin: round; }
-.sl-station-home text { fill: var(--text-primary); font-weight: 700; }
+/* Trains at another time: a sheet of its own on the board, so that its trains
+   are not taken for the next ones. */
+.sl-when { margin: 6px -6px 10px; padding: 12px 10px 6px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-surface); }
+.sl-when .sl-row { column-gap: 9px; }
+.sl-more-button[aria-expanded="true"] { background: rgba(128, 140, 155, .12); }
+.sl-when-form { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin: 0 0 6px; font-size: .92rem; }
+.sl-when-close { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0;
+  border-radius: var(--radius); background: none; color: var(--text-secondary); cursor: pointer; }
+.sl-when-close:hover { background: rgba(128, 140, 155, .12); color: var(--text-primary); }
+.sl-when-earlier, .sl-when-later, .sl-when-again { display: block; margin: 0 auto; }
+.sl-when .sl-rest { border-bottom: 1px solid var(--border-color); transition: opacity .2s ease; }
+.sl-when-asking .sl-rest { opacity: .5; }
+.sl-when-said { margin: 8px 0; text-align: center; font-size: .85rem; color: var(--text-muted); }
 
-/* A train: its line's colour inside, its punctuality as the ring. The group
-   slides over one second between ticks; the data behind it moves in whole
-   minutes, so no polling rate would make it smoother than this. */
-.sl-train { transition: transform 1s ease-in-out; }
-.sl-train-body { stroke-width: 2; }
-.sl-train-line { font-size: 12px; font-weight: 700; }
-.sl-train-speed { fill: var(--text-muted); font-size: 12px; }
-/* Line 40 keeps the site's own beige so the board still reads as part of
-   kvotab.se. The beige stays light in both themes, so its number is always
-   dark: --on-bright, as on the badges in the list. --tl-ink turns near-white
-   in the dark theme and read at 1.5:1 on it. */
-.sl-line-40 .sl-train-body { fill: var(--color-kvot-bright); } .sl-line-40 .sl-train-line { fill: var(--on-bright); }
-/* Grey, and deliberately dull: these are the trains around the one the reader
-   came for. They still need to be told apart from the rail they ride and from
-   each other, which two steps of the same warm grey do. */
-.sl-line-41 .sl-train-body { fill: var(--tl-quiet-41); } .sl-line-41 .sl-train-line { fill: var(--tl-ink); }
-.sl-line-43 .sl-train-body { fill: var(--tl-quiet-43); } .sl-line-43 .sl-train-line { fill: var(--tl-ink); }
-.sl-line-other .sl-train-body { fill: var(--tl-chip); } .sl-line-other .sl-train-line { fill: var(--tl-ink); }
-/* The ring glows in its own colour: punctuality reads at a glance without the
-   ring having to be heavy. Two shadows - a tight bright one that makes the
-   ring itself luminous and a wide faint one for the halo. drop-shadow follows
-   the chip's outline, fill and all, so the glow hugs the rounded shape rather
-   than a box around it. */
-.sl-ontime .sl-train-body { stroke: #3f8b55;
-  filter: drop-shadow(0 0 2px rgba(63, 139, 85, .95)) drop-shadow(0 0 7px rgba(63, 139, 85, .7)); }
-.sl-late .sl-train-body { stroke: #d84a43;
-  filter: drop-shadow(0 0 2px rgba(216, 74, 67, .95)) drop-shadow(0 0 7px rgba(216, 74, 67, .7));
-  animation: sl-late-glow 3s ease-in-out infinite; }
-/* A late train breathes: its halo swells and settles over three seconds,
-   slower than the live dot's 2.4 so the two do not beat against each other.
-   The low point is the steady glow every other ring has, so a late train
-   never looks dimmer than an on-time one. */
-@keyframes sl-late-glow {
-  0%, 100% { filter: drop-shadow(0 0 2px rgba(216, 74, 67, .95)) drop-shadow(0 0 7px rgba(216, 74, 67, .7)); }
-  50% { filter: drop-shadow(0 0 3px rgba(216, 74, 67, 1)) drop-shadow(0 0 14px rgba(216, 74, 67, .95)); }
-}
-.sl-late .sl-train-speed { fill: #d84a43; font-weight: 600; }
-.sl-early .sl-train-body { stroke: #c47c13;
-  filter: drop-shadow(0 0 2px rgba(196, 124, 19, .95)) drop-shadow(0 0 7px rgba(196, 124, 19, .7)); }
-.sl-unknown .sl-train-body { stroke: var(--border-color); }
-.sl-cancel { opacity: .35; }
-.sl-cancel .sl-train-body { stroke: #d84a43; stroke-dasharray: 4 3; }
-/* Standing used to be dashed too, which made a dashed outline mean three
-   different things at once - and worse, a green dashed ring had to be read as
-   "on time AND stopped", two facts fighting over one cue. A stopped train is
-   already the one with no speed printed under it, so the dash is gone and a
-   dashed outline now means only "not a train running normally": hollow grey
-   for one that has not arrived, faded red for one that is cancelled. */
-/* Not on the stretch yet: hollow, parked just short of its first station. */
-.sl-train-approaching .sl-train-body { fill: var(--bg-secondary) !important; stroke: var(--text-muted); stroke-dasharray: 3 3;
-  filter: none; animation: none; }
-/* Except line 40, which keeps a hint of its own colour so the train the board
-   is actually about can be picked out of a queue of waiting trains. The dashed
-   grey outline still says it has not arrived. Two class names deep, so it wins
-   against the rule above without either of them needing to shout louder. */
-.sl-train-approaching.sl-line-40 .sl-train-body { fill: var(--tl-wait-40) !important; }
-.sl-train-approaching .sl-train-line { fill: var(--text-secondary) !important; }
-/* A train the board cannot name shows its number instead of a line, and a
-   four-digit number needs a smaller face than a two-digit line to fit. */
-.sl-train-unnamed .sl-train-line { font-size: 10.5px; font-weight: 700; letter-spacing: -.02em; }
+/* Other ways, when no direct train goes for a while. */
+.sl-ways { padding: 10px 6px 12px; border-top: 1px solid var(--border-color); text-align: center; font-size: .9rem; color: var(--text-secondary); }
+.sl-ways-title { margin: 0 0 4px; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
+.sl-ways ol { display: inline-grid; gap: 4px; margin: 0; padding: 0; list-style: none; text-align: left; }
+.sl-ways-times { margin-right: 10px; font-weight: 700; color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* Read by a screen reader, not drawn: the sentence that counts the trains on
-   the line. The diagram already shows it to everyone who can see it. */
+/* Read by a screen reader, not drawn. */
 .sl-sr { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden;
   clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* ── Below the list ─────────────────────────────────────────────────────── */
 
 .sl-deviations { margin: 0 20px; padding: 12px 14px; border: 1px solid rgba(196, 124, 19, .45); border-radius: 10px;
   background: rgba(196, 124, 19, .08); }
@@ -298,35 +264,46 @@
    state" it is based on information retrieved from Trafiklab.se. */
 .sl-foot { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px 20px;
   padding: 6px 20px 14px; font-size: .72rem; color: var(--text-muted); }
-.sl-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-.sl-key { display: inline-flex; align-items: center; gap: 6px; }
-.sl-key-ring { display: inline-block; width: 10px; height: 10px; box-sizing: border-box; border-radius: 3px; border: 2px solid; }
-.sl-key-ring.sl-ontime { border-color: #3f8b55; box-shadow: 0 0 5px rgba(63, 139, 85, .8); }
-.sl-key-ring.sl-late { border-color: #d84a43; box-shadow: 0 0 5px rgba(216, 74, 67, .85); }
-.sl-key-ring.sl-cancel { border-color: #d84a43; border-style: dashed; opacity: .5; }
-.sl-key-ring.sl-key-approaching { border-color: var(--text-muted); border-style: dashed; }
 .sl-attribution { margin: 0 0 0 auto; line-height: 1.5; }
 .sl-attribution a { color: inherit; text-decoration: underline; text-decoration-color: var(--border-color); text-underline-offset: 2px; }
 .sl-attribution a:hover { color: var(--link-color); text-decoration-color: currentColor; }
-/* The one thing the old status line said that the board does not: that the
-   visitor's own clock is wrong. Nothing is drawn while there is nothing to say. */
-.sl-note { margin: 10px 20px 0; font-size: .78rem; color: #c47c13; }
+/* Only what is unusual about the time: a device whose clock is wrong, or in
+   another country. Nothing is drawn while there is nothing to say. */
+.sl-note { margin: 10px 20px 0; font-size: .78rem; line-height: 1.45; color: var(--sl-warn); }
 .sl-note:empty { display: none; }
 
 .sl-other { margin: 18px 0 0; font-size: .85rem; color: var(--text-muted); text-align: center; }
-.sl-other a { color: var(--link-color); font-weight: 650; }
+.sl-other a { color: var(--link-color); font-weight: 600; }
 
-/* Less motion: no pulse, and dots step rather than slide. */
+/* Less motion: no pulse, and nothing fades or turns. */
 @media (prefers-reduced-motion: reduce) {
   .sl-live-ok::after { animation: none; }
-  .sl-train { transition: none; }
-  .sl-late .sl-train-body { animation: none; }
-  .sl-paused .sl-body, .sl-paused .sl-track, .sl-paused .sl-deviations { transition: none; }
+  .sl-paused .sl-body, .sl-paused .sl-track, .sl-paused .sl-deviations, .sl-open svg, .sl-when .sl-rest { transition: none; }
 }
 .sl-reduced .sl-live-ok::after { animation: none; }
-.sl-reduced .sl-train { transition: none; }
-.sl-reduced .sl-late .sl-train-body { animation: none; }
-.sl-reduced .sl-paused .sl-body, .sl-reduced .sl-paused .sl-track, .sl-reduced .sl-paused .sl-deviations { transition: none; }
+.sl-reduced .sl-paused .sl-body, .sl-reduced .sl-paused .sl-track, .sl-reduced .sl-paused .sl-deviations,
+.sl-reduced .sl-open svg, .sl-reduced .sl-when .sl-rest { transition: none; }
+
+/* Too narrow for the columns, a row is two lines: the train, and under it its
+   times. In one line the destination, which gives way, was a few letters wide
+   between a phone and a full panel. */
+@media (max-width: 760px) {
+  .sl-row { grid-template-columns: 56px 1fr auto 20px; padding: 10px 0;
+    grid-template-areas: "count dest badge open" "count time plat open" "dev dev dev dev"; gap: 4px 10px; }
+  .sl-row-count { grid-area: count; } .sl-row-dest { grid-area: dest; } .sl-row-badge { grid-area: badge; justify-self: end; }
+  .sl-row-time { grid-area: time; font-size: .85rem; } .sl-row-plat { grid-area: plat; justify-self: end; font-size: .85rem; }
+  .sl-row .sl-open { grid-area: open; }
+  .sl-row .sl-row-dev { grid-area: dev; }
+  .sl-row-hours { font-size: 1.05rem; }
+  .sl-row-clock { font-size: 1.15rem; }
+  /* The far-end time joins the departure time on the second line, where it
+     costs no height. It may wrap under itself on the narrowest screens rather
+     than push the platform off the edge. */
+  .sl-arrivals .sl-row { grid-template-columns: 56px auto minmax(0, 1fr) auto 20px;
+    grid-template-areas: "count dest dest badge open" "count time arr plat open" "dev dev dev dev dev"; }
+  .sl-row-arr { grid-area: arr; font-size: .85rem; white-space: normal; }
+  .sl-row-arr .sl-arr-time, .sl-row-arr small { white-space: nowrap; }
+}
 
 @media (max-width: 560px) {
   /*
@@ -343,6 +320,7 @@
     rather than scroll.
   */
   .sl-intro, .sl-top { display: none; }
+  :root { scroll-padding: 6px 0; }
   /*
     The site chrome goes too. On a phone this page is a departure board and
     nothing else, and 43px of header plus 31px of footer is a tenth of the
@@ -353,9 +331,9 @@
     the board. The office map is opened from the footer, so with the footer
     gone it can never be shown either.
 
-    What this costs: on a phone there is no way off these two pages except
-    the "other way" link at the bottom, and no theme toggle - the page follows
-    the phone's own light/dark setting instead. Asked for deliberately.
+    What this costs: on a phone there is no way off these two pages except to
+    the other one. Asked for deliberately. The light/dark switch is in the
+    board's own settings there.
   */
   .sl-page header, .sl-page footer,
   .sl-page .nav-toggle, .sl-page #menu, .sl-page #kvotmap { display: none; }
@@ -365,34 +343,55 @@
   .sl-page .content { top: 0; height: 100vh; height: 100dvh; }
   /* The 24px above and 44px below are what keeps the panel off the edges on
      a desktop; on a phone they are the difference between filling the screen
-     and nearly filling it. .content is already inset by the fixed header and
-     footer, so there is nothing left to clear. */
-  .sl-page main { display: flex; min-height: 100%; box-sizing: border-box; padding: 0; }
-  .sl-wrap { padding: 0 0 10px; display: flex; flex-direction: column; flex: 1; }
+     and nearly filling it. The margin has to go as well: `auto` in a flex row
+     centres the board and takes up the room it was to grow into, and a short
+     one stood in the middle of the screen with a blank band above it. */
+  .sl-page main { display: flex; min-height: 100%; padding: 0; }
+  .sl-wrap { margin: 0; padding: 0 0 10px; display: flex; flex-direction: column; flex: 1; min-width: 0; }
   .sl-board { flex: 1 0 auto; border-radius: 0; border-left: 0; border-right: 0; }
   /* The gutter the wrapper no longer has, put back only where text needs it. */
   .sl-other { padding: 0 12px; }
-  .sl-hero { grid-template-columns: 1fr; gap: 10px; text-align: center; }
+
+  /* The relation and the two buttons on the first line, the clock under them. */
+  .sl-head { padding: 8px 6px 8px 14px; }
+  .sl-relation { margin-right: auto; }
+  .sl-meta { order: 1; flex-basis: 100%; padding-right: 8px; }
+  .sl-icon { width: 40px; height: 40px; }
+  .sl-settings { flex-direction: column; align-items: stretch; gap: 4px; padding: 8px 14px 12px; font-size: 1rem; }
+  .sl-set { min-height: 44px; }
+  .sl-set select { margin-left: auto; }
+  .sl-set-theme { display: inline-flex; }
+  /* Under 16px an iPhone zooms the page to a field that is tapped. */
+  .sl-board select, .sl-when-time { height: 40px; font-size: 16px; }
+  .sl-more-button { min-height: 40px; font-size: .95rem; }
+  .sl-when-close { width: 40px; height: 40px; }
+
+  .sl-body { padding: 10px 12px 6px; }
+  .sl-hero { grid-template-columns: 1fr; gap: 10px; padding: 12px 0 14px; text-align: center; }
   .sl-line-row, .sl-times { justify-content: center; }
-  .sl-times { grid-template-columns: auto auto; justify-content: center; }
-  .sl-row { grid-template-columns: 56px 1fr auto; grid-template-areas: "count dest badge" "count time plat" "dev dev dev"; gap: 4px 10px; }
-  .sl-row-count { grid-area: count; } .sl-row-dest { grid-area: dest; } .sl-row-badge { grid-area: badge; }
-  .sl-row-time { grid-area: time; font-size: .82rem; } .sl-row-plat { grid-area: plat; }
-  .sl-row .sl-row-dev { grid-area: dev; }
-  /* The far-end time joins the departure time on the second line, where it
-     costs no height. It may wrap under itself on the narrowest screens rather
-     than push the platform off the edge. */
-  .sl-arrivals .sl-row { grid-template-columns: 56px auto minmax(0, 1fr) auto;
-    grid-template-areas: "count dest dest badge" "count time arr plat" "dev dev dev dev"; }
-  .sl-row-arr { grid-area: arr; font-size: .82rem; white-space: normal; }
-  .sl-row-arr .sl-arr-time { white-space: nowrap; }
-  .sl-track { margin: 4px 0 0; }
+  .sl-times { grid-template-columns: auto auto; justify-content: center; text-align: left; }
+  /* "Södertälje centrum" and "Cancelled" beside it, whole, at 360 px. */
+  .sl-row, .sl-when .sl-row { column-gap: 8px; }
+  .sl-arrivals .sl-row { grid-template-columns: 54px auto minmax(0, 1fr) auto 20px; }
+  .sl-row .sl-badge { padding: 2px 8px; }
+  .sl-panel { padding: 0 0 12px; }
+  .sl-when { padding: 10px 6px 4px; }
+
   /* Key above credit, both to the left: a credit pushed to the right of its
      own wrapped line reads as an afterthought hanging off the edge. */
   .sl-foot { padding: 6px 12px 12px; }
   .sl-attribution { margin-left: 0; }
   .sl-note { margin: 10px 12px 0; }
-  .sl-track-svg { height: 196px; }
-  .sl-station text { font-size: 16px; }
-  .sl-train-speed, .sl-lane-label, .sl-branch-label { font-size: 14px; }
+}
+
+/* The narrowest phones. "at Uppsala C" still keeps to one line: a new time goes
+   under the old one instead. The destination takes the room there is and has
+   no say in how much that is. */
+@media (max-width: 340px) {
+  /* The next train's line, sign to arrow, stays one line; a long name breaks. */
+  .sl-hero .sl-line-row { flex-wrap: nowrap; column-gap: 6px; }
+  .sl-hero .sl-dest { font-size: 1rem; line-height: 1.2; }
+  .sl-arrivals .sl-row { grid-template-columns: 54px auto minmax(min-content, 1fr) auto 20px; column-gap: 6px; }
+  .sl-arrivals .sl-row-dest { width: 0; min-width: 100%; }
+  .sl-row .sl-badge { padding: 2px 6px; }
 }

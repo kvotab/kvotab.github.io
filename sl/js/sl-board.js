@@ -5,62 +5,71 @@
   Two pages use it - uppsala.html and solna.html - and they differ only in
   their configuration: which site to ask, which of its departures count as
   "towards the other end", and which neighbouring stations make up the
-  corridor the trains are drawn along. Everything else, from the fetch to the
-  countdown to the wording of a delay, lives here once.
+  corridor the trains are drawn along.
 
   The API:
     https://transport.integration.sl.se/v1/sites/{id}/departures
   Open, CORS-enabled and keyless, which is what makes a static page possible -
   there is nothing to leak. It returns at most three departures per line and
   direction however wide the forecast window (the OpenAPI spec says so, and
-  T-Centralen with a 20-hour window confirmed it), so a board is always "the
-  next three", and no parameter changes that.
+  T-Centralen with a 20-hour window confirmed it), so a board is "the next
+  three", and what comes after them is the journey planner's.
 
-  Where the trains are: SL's own API has no positions, so the board works two
-  ways at once. Trafikverket serves live positions keyed by advertised train
-  number, and SL's journey.id turns out to *be* that number with the date in
-  front of it, so a departure this board already knows the line, destination
-  and delay of can be joined to a real position exactly. Where no position is
-  available the estimate below still runs - and it is what the whole board
-  fell back on before any key existed. But the same journey carries the same journey.id at
-  every station it calls at (10 of 10 checked), and each station reports SL's
-  live forecast for it. Asking the corridor's stations together therefore gives
-  each train's forecast at several points along the line, and its place right
-  now is read off between the two it is between. Both directions and every SL
-  line on the stretch are drawn, so the diagram shows how busy the track is;
-  a terminating train, which has no departure row at its last station, is
-  carried the final hop on a running time borrowed from a sibling.
+  This file mounts the board, decides when to ask and when not to, and hands
+  what comes to the others:
+
+    sl-time.js    Swedish time, and the true one, on any device
+    sl-data.js    asking SL's services, and a departure as they answer it
+    sl-plan.js    what the journey planner has said: the far end, later trains
+    sl-list.js    the words and the painting of the next train and the rows
+    sl-leave.js   when to leave for a train, a reminder, the screen kept on
+    sl-other.js   trains at another time, and other ways when none goes
+    sl-track.js   the line below, with the trains on it
+    sl-trip.js    one train opened: its stops, and where it is
+    sl-notices.js what SL says is wrong
 
   How fast to ask: the API serves a request every two seconds without
   complaint, but a minute of five-second sampling across twelve journeys saw
   no forecast change at all - SL revises in whole minutes, and only when a
   train is actually running late. Ten seconds is therefore plenty for the
-  data; the motion in between is interpolation, redrawn every second and
-  slid by CSS, and would be no smoother at any polling rate.
-
-  When a train will be at the far end - Solna for one leaving Uppsala, Uppsala
-  C for one leaving Solna - comes from a second keyless SL API on Trafiklab,
-  the journey planner; see refreshArrivals.
+  station the board is about. The corridor's others only place trains on the
+  diagram, by times that hold for as long as nobody revises them, and are
+  asked every thirty, not all at once: 14 requests a minute, where five
+  stations every ten seconds were 30 and SL refused some of them.
 
   The data are CC BY. The licence requires the page to say it is based on
   information from Trafiklab.se, with a link, and forbids keeping a copy
-  beyond a cache - this module holds only recent responses, in memory.
+  beyond a cache: the last answer is kept for the next visit, for ten minutes.
 */
 (function (global) {
   'use strict';
 
-  const API = 'https://transport.integration.sl.se/v1/sites';
-  /* SL's journey planner, open and keyless like the departures API. */
-  const PLANNER = 'https://journeyplanner.integration.sl.se/v2/trips';
-  /* How often the far-end times are asked for again when nothing on the
-     board has changed. A departure that appears or moves is asked about at
-     once, and the time shown follows the board's own forecast in between,
-     so this only refreshes the planner's idea of the running time. */
-  const ARRIVALS_MS = 60 * 1000;
+  const TIME = global.KVOT_SL_TIME, DATA = global.KVOT_SL_DATA, PLAN = global.KVOT_SL_PLAN,
+    LIST = global.KVOT_SL_LIST, LEAVE = global.KVOT_SL_LEAVE, OTHER = global.KVOT_SL_OTHER;
+  const { esc, put, hide } = LIST;
 
   const REFRESH_MS = 10 * 1000;
-  /* On an error the interval doubles, up to this, and resets on success. */
-  const BACKOFF_MAX_MS = 60 * 1000;
+  const OTHERS_MS = 30 * 1000;
+  /* An answer of one of the corridor's other stations feeds the diagram this
+     long: a station that is refused once or twice is not a hole in it. */
+  const OTHERS_KEPT_MS = 90 * 1000;
+  /* After a failure the board asks again soon, and less and less often up to
+     a minute: 2, 4, 8, 16, 32, 60 seconds. SL refuses one request in thirty
+     or so for no reason that concerns the next one, and a board that then
+     waited twenty seconds with nothing to show was the first thing half its
+     visitors saw. */
+  const AGAIN_MS = 2 * 1000, AGAIN_MAX_MS = 60 * 1000;
+  /*
+    With too much to do SL's departures also answer "200" with a list of
+    nothing, for a station whose trains are all there again a moment later
+    (22 December 2026: several stations at once, twice within a minute). Taken
+    at its word it made a live board say that there are no trains. So such an
+    answer is taken for none, and asked for again like a refusal. Only where no
+    train is known that has yet to come, and so many of them in a row, half a
+    minute at the board's own station, is it what it says: twenty hours without
+    a train.
+  */
+  const EMPTY_BELIEVED = 5;
   const TICK_MS = 1000;
   /*
     The API returns at most three departures per line and direction whatever
@@ -76,256 +85,37 @@
      laptop lid, a phone in a pocket, a throttled tab: the interval may not
      have fired, but the age of what is on screen is always known. */
   const STALE_MS = REFRESH_MS * 3;
+  /* And older than this, the list says from when it is. */
+  const OLD_MS = 90 * 1000;
   /* A tab left open is the expensive kind of nobody-looking: it is visible,
      it is on screen, and it polls all night. After this long with no pointer,
      key, scroll or touch the board stops asking and says so; anything at all
      starts it again. It is deliberately long, because a departure board is
      the sort of page a person watches without touching it. A page meant to
-     run unattended on a wall passes idleMs: 0. */
+     run unattended on a wall passes idleMs: 0, or has "Keep the screen on"
+     ticked. */
   const IDLE_MS = 15 * 60 * 1000;
-  /* The forecast at a stop is the departure. The train arrives a little
-     before that and stands; the dot should too. Pendeltåg dwell is about half
-     a minute, and on a two-minute hop that is a quarter of the run, so it is
-     capped. */
-  const DWELL_S = 30;
-  /* Forecasts are remembered this long after a journey was last listed. */
-  const MEMORY_MS = 60 * 60 * 1000;
   /* Live positions, when a trains endpoint is configured. Measured against
      Trafikverket: a given train's fix is revised every 5-20 s, and the Worker
      caches for 3, so asking faster returns the same answer twice. Motion
      between fixes is interpolation and a 1 s CSS transition, not polling. */
   const GPS_MS = 3 * 1000;
-  /* A fix older than this is a train that has stopped reporting, not a train
-     standing still, and is dropped rather than left sitting on the diagram. */
-  const GPS_STALE_MS = 90 * 1000;
-  /*
-    How far off the drawn line a fix may be and still be this corridor's train.
+  /* The one train that is open, where the line below does not reach. */
+  const OPEN_FIX_MS = 10 * 1000;
+  /* Out of sight with a reminder set, the board asks once a minute. */
+  const WATCH_MS = 60 * 1000;
+  /* The last answer is shown while the first new one is awaited, if it is no
+     older than this. */
+  const LAST_MS = 10 * 60 * 1000;
+  const LATER_STEP = 3, LATER_MAX = 30;
 
-    This was 3 km, inherited from the GTFS-RT days when a fix could not be
-    tied to a journey at all and the allowance had to cover the bend of a rail
-    the diagram draws straight. With positions now joined by train number, the
-    real spread is measurable: across ten rounds of live sampling on both
-    corridors, every train SL actually lists on the stretch projected within
-    **0.43 km** of the line, while trains on neighbouring tracks sat at 1.96,
-    2.17, 2.34 and 3.40 km. There is a clean gap between the two, and 3 km sat
-    on the wrong side of it - which is why trains that are not on this track
-    were being drawn as though they were.
+  const quiet = (what) => (err) => { if (typeof ignoreFailure === 'function') ignoreFailure(what, err); };
+  const byExpected = (a, b) => a.expected - b.expected || a.scheduled - b.scheduled;
 
-    1.2 km is in that gap: near three times the widest genuine offset, and
-    well under the nearest impostor.
-
-    Off the *ends* of the line the allowance has to be tighter still, because
-    there the distance is along the track rather than across it: a train a
-    kilometre past the last station is a kilometre away from this stretch, not
-    on it.
-  */
-  const GPS_CORRIDOR_KM = 1.2;
-  const GPS_END_KM = 0.7;
-  /*
-    A fix and a forecast are the same train when they carry the same train
-    number - no distance guessing is involved. SL's journey.id is the date
-    followed by the five-digit advertised train number, and Trafikverket keys
-    its positions by exactly that number: journey "2026091302272" is train
-    2272 on 13 September 2026. Checked against live data from both APIs at
-    once: 16 of 23 journeys on these corridors matched a position, and the
-    seven that did not were services that had not departed yet.
-
-    This replaced a nearest-fix-on-the-same-line-going-the-same-way match,
-    which had to size itself against the corridor's median hop and could still
-    pair a fix with the wrong train on a short hop. Identity beats proximity.
-  */
-  function trainNumberOf(journeyId) {
-    const s = String(journeyId == null ? '' : journeyId);
-    return /^\d{13}$/.test(s) ? String(parseInt(s.slice(8), 10)) : null;
-  }
-  /* The journey planner's trip id ends in the same five digits:
-     "9015001004002243" is train 2243. Checked against the departures API on
-     both boards' trains, and on a metro train running late, whose two
-     forecasts agreed to the second. */
-  function tripNumberOf(tripId) {
-    const s = String(tripId == null ? '' : tripId);
-    return /^\d{10,}$/.test(s) ? String(parseInt(s.slice(-5), 10)) : null;
-  }
-  /* The planner names a stop by the global id the departures API lists
-     beside every site: 9091001000 followed by the site id in six digits
-     (all 6,501 sites follow it). */
-  const stopGid = (siteId) => '9091001000' + String(siteId).padStart(6, '0');
-
-  /* The states a departure can be in, and what the board says about each.
-     From the spec's departureStateEnum; the ones the API actually produced in
-     a 600-departure sample were EXPECTED and ATSTOP, with real delays arriving
-     as expected > scheduled rather than as a state. The rest are kept so a
-     rare one reads as words rather than as an upper-case token. */
-  const STATE_LABEL = {
-    EXPECTED: null,
-    NOTEXPECTED: 'Not confirmed',
-    NOTCALLED: 'Not calling here',
-    ATSTOP: 'At the platform',
-    BOARDING: 'Boarding',
-    BOARDINGCLOSED: 'Doors closed',
-    DEPARTED: 'Departed',
-    PASSED: 'Departed',
-    ASSUMEDDEPARTED: 'Departed',
-    MISSED: 'Departed',
-    CANCELLED: 'Cancelled',
-    INHIBITED: 'Cancelled',
-    REPLACED: 'Replaced',
+  const ICON = {
+    gear: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 6h6M13 6h4M3 14h3M10 14h7"/><circle cx="11" cy="6" r="2"/><circle cx="8" cy="14" r="2"/></g></svg>',
+    swap: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 7h11l-3-3M16 13H5l3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   };
-  const GONE = new Set(['DEPARTED', 'PASSED', 'ASSUMEDDEPARTED', 'MISSED', 'NOTCALLED']);
-  const CANCELLED = new Set(['CANCELLED', 'INHIBITED']);
-  const AT_PLATFORM = new Set(['ATSTOP', 'BOARDING', 'BOARDINGCLOSED']);
-
-  const esc = (v) => (typeof kvotEscapeHtml === 'function'
-    ? kvotEscapeHtml(v)
-    : String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
-
-  /* The API gives local wall-clock times without a zone ("2026-09-13T18:56:00").
-     Parsed as local time, which is what they are; the visitor's clock is
-     assumed to be in Sweden too, and the page says as much if the two disagree
-     by more than a couple of minutes, since a countdown against the wrong
-     clock is worse than none. */
-  function parseLocal(iso) {
-    if (!iso) return null;
-    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(iso);
-    if (!m) return null;
-    return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
-  }
-  const hhmm = (d) => d ? d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' }) : '';
-  const hhmmss = (d) => d ? d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
-
-  /* Text as HTML with every digit and colon in a fixed-width cell, for any
-     number that changes while it is being looked at. This font has no tabular
-     figures, so a countdown written as plain text shifts sideways every
-     second - see .sl-tnum in sl-board.css. Everything else is escaped. */
-  const tabular = (text) => String(text).replace(/[\d:]|[^\d:]+/g, (s) =>
-    s === ':' ? '<span class="sl-tnum-sep">:</span>'
-      : /\d/.test(s) ? `<span class="sl-tnum">${s}</span>` : esc(s));
-
-  function minutesUntil(when, now) {
-    return Math.round((when - now) / 60000);
-  }
-
-  /* Great-circle distance between two sites, in km. The corridor is spaced
-     by it so that a dot's speed across the screen means something. */
-  /*
-    Which way along a drawn segment a train is running: true when its compass
-    bearing is within a right angle of the segment's own bearing, which is to
-    say it is heading for the far end of the line.
-
-    A function of its own, and exported, because the inline version read
-    `diff > 90` - the exact opposite of the comment above it - and so drew
-    every train it applied to backwards. It went unseen because a train
-    matched to a departure takes its direction from SL's direction_code
-    instead, so only trains the board could not name were reversed. Checked
-    against six live trains of known direction, `diff < 90` agreed six times
-    and `diff > 90` none.
-  */
-  function runsForward(bearing, segBearing) {
-    if (typeof bearing !== 'number' || typeof segBearing !== 'number') return true;
-    const diff = Math.abs(((bearing - segBearing + 540) % 360) - 180);
-    return diff < 90;
-  }
-
-  function kmBetween(a, b) {
-    const p = Math.PI / 180;
-    const h = 0.5 - Math.cos((b.lat - a.lat) * p) / 2
-      + Math.cos(a.lat * p) * Math.cos(b.lat * p) * (1 - Math.cos((b.lon - a.lon) * p)) / 2;
-    return 12742 * Math.asin(Math.sqrt(h));
-  }
-
-  /* One departure, reduced to what the board needs. */
-  function shape(dep) {
-    const scheduled = parseLocal(dep.scheduled);
-    const expected = parseLocal(dep.expected) || scheduled;
-    const delayMin = (scheduled && expected) ? Math.round((expected - scheduled) / 60000) : 0;
-    return {
-      line: dep.line?.designation ?? '',
-      destination: dep.destination ?? '',
-      directionCode: dep.direction_code ?? null,
-      journeyId: dep.journey?.id ?? null,
-      platform: dep.stop_point?.designation ?? '',
-      scheduled,
-      expected,
-      delayMin,
-      state: dep.state || 'EXPECTED',
-      journeyState: dep.journey?.state || '',
-      prediction: dep.journey?.prediction_state || '',
-      display: dep.display || '',
-      deviations: (dep.deviations || []).map((d) => ({
-        message: d.message || '',
-        level: d.importance_level ?? 0,
-        consequence: d.consequence || '',
-      })),
-    };
-  }
-
-  /*
-    Where along the corridor a journey is right now, from its forecasts at the
-    corridor's stations.
-
-      { at: k }                          standing at station k
-      { from: i, to: j, f, runSec }      between stations i and j, fraction f
-                                         of the way from i, over a run of runSec
-      { approaching: k, secs }           not yet at the first drawn station k;
-                                         due there in secs
-      null                               past the stretch, or nothing known
-
-    `order` is the corridor's indices in the train's travel order - forward
-    for one direction, reversed for the other - so both are one code path,
-    and i/j come back as corridor indices whichever way the train goes.
-
-    `times` includes forecasts remembered from earlier refreshes: a train that
-    has left a station drops out of that station's list at once, and without
-    the memory a train three minutes out of Uppsala looked as though it had
-    not arrived yet. `runBetween(i, j)` supplies a hop's running time when the
-    journey's own forecast at one end is missing, borrowed from a sibling that
-    has both. That is what carries a terminating train into its last station,
-    which never lists it as a departure at all.
-  */
-  function locate(times, states, now, runBetween, order) {
-    const known = [];
-    order.forEach((k, pos) => { if (times[k]) known.push({ k, pos, t: times[k], state: states[k] || '' }); });
-    if (!known.length) return null;
-    const standing = known.find((s) => AT_PLATFORM.has(s.state));
-    if (standing) return { at: standing.k };
-    const t = now.getTime();
-    const first = known[0], last = known[known.length - 1];
-    const hop = (run) => Math.min(DWELL_S * 1000, run * 0.25);
-
-    if (t < first.t) {
-      if (first.pos > 0) {
-        const prev = order[first.pos - 1];
-        const run = runBetween(prev, first.k);
-        if (run && t >= first.t - run) {
-          const f = Math.min(1, Math.max(0, (t - (first.t - run)) / Math.max(1, run - hop(run))));
-          return { from: prev, to: first.k, f, runSec: (run - hop(run)) / 1000, inferred: true };
-        }
-      }
-      return { approaching: first.k, secs: Math.round((first.t - t) / 1000) };
-    }
-    for (let n = 0; n < known.length - 1; n++) {
-      const a = known[n], b = known[n + 1];
-      if (t >= a.t && t < b.t) {
-        const run = b.t - a.t;
-        const f = Math.min(1, (t - a.t) / Math.max(1, run - hop(run)));
-        return { from: a.k, to: b.k, f, runSec: (run - hop(run)) / 1000 };
-      }
-    }
-    /* Past the last forecast. If a drawn station lies beyond it, the train is
-       on its way there - the terminus case. */
-    if (last.pos < order.length - 1) {
-      const next = order[last.pos + 1];
-      const run = runBetween(last.k, next);
-      if (run && t < last.t + run) {
-        const f = Math.min(1, (t - last.t) / Math.max(1, run - hop(run)));
-        return { from: last.k, to: next, f, runSec: (run - hop(run)) / 1000, inferred: true };
-      }
-      if (run && t < last.t + run + 60 * 1000) return { at: next };
-      return null;
-    }
-    if (t < last.t + 60 * 1000) return { at: last.k };
-    return null;
-  }
 
   function mountBoard(root, config) {
     if (!root) return null;
@@ -346,114 +136,41 @@
        bar is a link somebody can send to somebody else, and a page that
        fetches whatever a link tells it to is a page doing as it is told by a
        stranger. */
-    const cfg = Object.assign({ refreshMs: REFRESH_MS, forecast: FORECAST_MIN, corridor: [], directionCode: null, trainsUrl: null, idleMs: IDLE_MS, lines: null, oneWay: false, branches: null, toSiteId: null }, config);
+    const cfg = Object.assign({ refreshMs: REFRESH_MS, forecast: FORECAST_MIN, corridor: [], directionCode: null, trainsUrl: null, idleMs: IDLE_MS, lines: null, oneWay: false, branches: null, toSiteId: null, otherWay: null }, config);
     if (!cfg.trainsUrl) {
       try { cfg.trainsUrl = localStorage.getItem('kvot-sl-trains') || null; } catch (e) { /* storage unavailable */ }
     }
 
-    /* The corridor always includes the home station; positions along it are
-       cumulative distance, normalised to 0..1. */
+    /* The stations asked: the corridor the trains are drawn along, which always
+       includes the home station. */
     const corridor = cfg.corridor.length ? cfg.corridor : [{ siteId: cfg.siteId, name: cfg.fromName }];
     const n = corridor.length;
-    const homeIndex = Math.max(0, corridor.findIndex((s) => s.siteId === cfg.siteId));
-    const hasGeometry = corridor.every((s) => typeof s.lat === 'number' && typeof s.lon === 'number');
-    const cumulative = [0];
-    for (let i = 1; i < n; i++) cumulative.push(cumulative[i - 1] + (hasGeometry ? kmBetween(corridor[i - 1], corridor[i]) : 1));
-    const span = cumulative[n - 1] || 1;
-    const xOf = (i) => cumulative[i] / span;
-    const FORWARD = corridor.map((_, i) => i);
-    const REVERSE = FORWARD.slice().reverse();
-    const farEnd = corridor[n - 1] ? corridor[n - 1].name : cfg.toName;
-    const nearEnd = corridor[0] ? corridor[0].name : cfg.fromName;
-    /* What the lane labels say. The last station drawn is where the *diagram*
-       stops, not where the trains are going: a southbound train at Upplands
-       Väsby is going to Solna and beyond, and saying "towards Upplands Väsby"
-       tells the reader about the picture rather than about the journey. */
-    const towardsFar = cfg.toName || farEnd;
-    const towardsNear = cfg.fromName || nearEnd;
-    /* A board that only cares about one direction draws one line, not two. */
-    const oneWay = !!cfg.oneWay;
-    /* Which lines leave or join this one, and where. */
-    const branchOf = new Map();
-    for (const b of (cfg.branches || [])) {
-      const joins = b.before !== undefined;
-      const index = corridor.findIndex((st) => st.siteId === (joins ? b.before : b.after));
-      if (index >= 0) branchOf.set(String(b.line), { line: String(b.line), joins, index });
-    }
-    /* How long the drawn stub stands for. A train is on it for this long
-       after leaving the junction, or for this long before reaching it, and is
-       then off the edge of what this board is about. */
-    const BRANCH_S = 150;
+    const stations = corridor.map((s) => ({ siteId: s.siteId, departures: null, at: -Infinity, due: -Infinity, asking: null }));
+    const home = stations[Math.max(0, corridor.findIndex((s) => s.siteId === cfg.siteId))];
+    const others = stations.filter((s) => s !== home);
 
-    /*
-      Projecting a fix onto the drawn line. The corridor is treated as a chain
-      of straight segments in a local kilometre frame centred on it - over
-      seventy kilometres of Uppland the error from ignoring the curvature of
-      the earth is metres, far below the three kilometres of slack the match
-      already allows.
+    const clock = TIME.clock();
+    const now = () => clock.now();
 
-      Returns how far along the corridor the point falls (0..1), how far it
-      lies off the line, and the bearing of the segment it fell on, which is
-      what tells a northbound train from a southbound one.
-    */
-    const originLat = corridor.reduce((a, s) => a + s.lat, 0) / (n || 1);
-    const originLon = corridor.reduce((a, s) => a + s.lon, 0) / (n || 1);
-    const kx = 111.32 * Math.cos(originLat * Math.PI / 180), ky = 110.57;
-    const toXY = (lat, lon) => ({ x: (lon - originLon) * kx, y: (lat - originLat) * ky });
-    const nodes = hasGeometry ? corridor.map((s) => toXY(s.lat, s.lon)) : [];
-
-    function projectOnCorridor(lat, lon) {
-      if (!hasGeometry || nodes.length < 2) return null;
-      const p = toXY(lat, lon);
-      let best = null;
-      for (let i = 0; i < nodes.length - 1; i++) {
-        const a = nodes[i], b = nodes[i + 1];
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const len2 = dx * dx + dy * dy;
-        const t = len2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
-        const cx = a.x + t * dx, cy = a.y + t * dy;
-        const off = Math.hypot(p.x - cx, p.y - cy);
-        if (!best || off < best.off) {
-          const along = cumulative[i] + t * (cumulative[i + 1] - cumulative[i]);
-          /* Compass bearing of this segment, 0 = north, clockwise. */
-          const segBearing = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
-          /* A point beyond either end of the drawn line projects onto the
-             end itself, because t is clamped - so without this flag every
-             train south of Stockholm City would be drawn standing at
-             Stockholm City, piled on top of each other. */
-          const beyond = (i === 0 && t === 0) || (i === nodes.length - 2 && t === 1);
-          best = { off, u: along / span, alongKm: along, segBearing, segment: i, beyond };
-        }
-      }
-      return best;
-    }
-
-    let departures = [];
+    let listed = [];            // the home station's departures towards the far end
     let stopDeviations = [];
-    let fixes = [];             // the last live positions, already projected
-    let fixesAt = null;         // when they arrived
-    let fixesError = null;
-    let gpsTimer = null;
-    let journeys = new Map();   // journeyId -> { line, directionCode, destination, stops: shape|null[], sample }
-    const memory = new Map();   // journeyId -> { times: number[], line, directionCode, destination, seen }
-    let fetchedAt = null;
-    let lastError = null;
-    let backoffMs = cfg.refreshMs;
-    let refreshTimer = null;
-    let tickTimer = null;
-    let inFlight = null;
-    /* The far end's times - see refreshArrivals. */
-    const arrivals = new Map(); // journeyId -> { run, runPlanned }, in ms
-    let arrivalsKey = '';       // the departures they were last asked for
-    let arrivalsAt = 0;         // when the planner last answered
-    let arrivalsRetryAt = 0;    // after a failure, not before this
-    let arrivalsInFlight = null;
+    let fetchedAt = null;       // when the home station last answered, by the device's clock
+    let lastError = null, failures = 0;
+    let round = null, roundAt = -Infinity, homeAsking = null;
+    let refreshTimer = null, tickTimer = null, gpsTimer = null, watchTimer = null;
+    let trains = [], fixesAt = null, fixesAsking = false;
+    let later = [], laterWanted = 0, laterAsking = false, laterFrom = 0, laterSaid = '';
+    let open = null;            // the train opened: { key, d, where, from, askAt, fix, fixAt }
+    let reminder = null;        // { key, d, said }
+    let sought = 0, notFound = ''; // the train looked for last, and what there is to say when it is not found
+    let walk = LEAVE.storedWalk(cfg.siteId);
     const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     root.classList.add('sl-board');
     if (reducedMotion) root.classList.add('sl-reduced');
     /* The rows keep a column for the far-end time only on a board that shows one. */
     if (cfg.toSiteId) root.classList.add('sl-arrivals');
+    const walks = [0].concat(Array.from({ length: 30 }, (_, i) => i + 1), [35, 40, 45, 50, 55, 60, 70, 80, 90]);
     root.innerHTML = `
       <div class="sl-head">
         <div class="sl-relation">
@@ -461,19 +178,41 @@
           <span class="sl-arrow" aria-hidden="true">→</span>
           <span class="sl-to">${esc(cfg.toName)}</span>
         </div>
+        ${cfg.otherWay ? `<a class="sl-icon sl-swap" href="${esc(cfg.otherWay)}" title="${esc(cfg.toName)} → ${esc(cfg.fromName)}" aria-label="The other way: ${esc(cfg.toName)} to ${esc(cfg.fromName)}">${ICON.swap}</a>` : ''}
         <div class="sl-meta">
-          <span class="sl-live" id="sl-live" aria-live="polite"></span>
-          <span class="sl-clock" id="sl-clock"></span>
+          <span class="sl-live" id="sl-live"></span>
+          <span class="sl-clock" id="sl-clock" title="Swedish time"></span>
         </div>
+        <button type="button" class="sl-icon sl-gear" id="sl-gear" aria-expanded="false" aria-controls="sl-settings"
+          title="Settings" aria-label="Settings">${ICON.gear}</button>
       </div>
-      <div class="sl-body" id="sl-body" aria-live="polite" aria-busy="true">
-        <div class="sl-empty">Fetching departures…</div>
+      <div class="sl-settings" id="sl-settings" hidden>
+        <label class="sl-set">Time to get to ${esc(cfg.fromName)}
+          <select id="sl-walk">${walks.map((m) => `<option value="${m}">${m ? `${m} min` : 'not set'}</option>`).join('')}</select></label>
+        <label class="sl-set" id="sl-awake-row"><input type="checkbox" id="sl-awake"> Keep the screen on</label>
+        <label class="sl-set sl-set-theme"><input type="checkbox" id="sl-dark"> Dark colours</label>
+        <p class="sl-set-hint">Set how long it takes you to get to the station, and the board says when to leave for each train. It is kept in this browser.</p>
+      </div>
+      <p class="sl-sr" id="sl-said" role="status"></p>
+      <div class="sl-body" id="sl-body" aria-busy="true">
+        <div class="sl-strip" id="sl-strip" hidden><p id="sl-strip-text"></p><button type="button" class="sl-more-button" id="sl-strip-button"></button></div>
+        <p class="sl-old" id="sl-old" hidden></p>
+        <div id="sl-apart" hidden></div>
+        <div class="sl-empty" id="sl-empty">Fetching departures…</div>
+        <ol class="sl-rest sl-before" id="sl-before" hidden></ol>
+        <div id="sl-next" hidden></div>
+        <div class="sl-ways" id="sl-ways" hidden></div>
+        <ol class="sl-rest" id="sl-rest" hidden></ol>
+        <div class="sl-more" id="sl-more" hidden>
+          <button type="button" class="sl-more-button" id="sl-later">Later trains</button>
+          <button type="button" class="sl-more-button" id="sl-fewer" hidden>Fewer</button>
+          <button type="button" class="sl-more-button" id="sl-when-button" aria-expanded="false" aria-controls="sl-when">Another time</button>
+          <span class="sl-more-said" id="sl-more-said" role="status"></span>
+        </div>
+        <section class="sl-when" id="sl-when" aria-label="Trains at another time" hidden></section>
       </div>
       ${n > 1 ? `
-      <div class="sl-track" id="sl-track" aria-label="Where the trains are along the line">
-        <svg class="sl-track-svg" id="sl-track-svg" viewBox="0 0 1000 260" preserveAspectRatio="none" role="img"></svg>
-        <p class="sl-sr" id="sl-track-note"></p>
-      </div>` : ''}
+      <div class="sl-track" id="sl-track" aria-label="Where the trains are along the line"></div>` : ''}
       <div class="sl-deviations" id="sl-deviations" hidden></div>
       <p class="sl-note" id="sl-note"></p>
       <div class="sl-foot">
@@ -487,1044 +226,574 @@
       </div>`;
 
     const $ = (id) => root.querySelector('#' + id);
+    const text = (id, value) => { const el = $(id); if (el.textContent !== value) el.textContent = value; };
 
-    /* One refresh asks every corridor station at once. The home station's
-       answer feeds the board; all of them feed the map of journeys. */
-    async function refresh() {
-      if (inFlight) return inFlight;
-      $('sl-live').textContent = 'Updating…';
-      const fetchSite = (siteId) => fetch(`${API}/${siteId}/departures?transport=TRAIN&forecast=${cfg.forecast}`,
-        { cache: 'no-store', headers: { Accept: 'application/json' } })
-        .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
+    const plan = cfg.toSiteId
+      ? PLAN.create({ from: cfg.siteId, to: cfg.toSiteId, directionCode: cfg.directionCode, changed: () => render() }) : null;
+    const trip = plan && typeof KVOT_SL_TRIP === 'object' ? KVOT_SL_TRIP : null;
+    const track = $('sl-track') && typeof KVOT_SL_TRACK === 'object'
+      ? KVOT_SL_TRACK.create($('sl-track'), cfg, $('sl-legend'), trip ? (t) => openFromTrack(t) : undefined) : null;
+    const notices = typeof KVOT_SL_NOTICES === 'object' ? KVOT_SL_NOTICES.create($('sl-deviations'), cfg) : null;
+    const before = LIST.rows($('sl-before'), (d) => toggleTrain(d));
+    const next = LIST.hero($('sl-next'), (d) => toggleTrain(d));
+    const rest = LIST.rows($('sl-rest'), (d) => toggleTrain(d));
+    const when = plan && OTHER.times($('sl-when'), { plan, siteId: cfg.siteId, now, open: (d) => toggleTrain(d, 'when'), changed: () => render(), filled: (el) => reveal(el) });
+    const ways = plan && OTHER.ways($('sl-ways'), { plan, changed: () => render() });
+    if (!plan) $('sl-more').remove();
 
-      inFlight = Promise.allSettled(corridor.map((s) => fetchSite(s.siteId)))
-        .then((results) => {
-          const home = results[homeIndex];
-          if (home.status !== 'fulfilled') throw home.reason || new Error('home station unavailable');
-          const all = (home.value.departures || []).map(shape);
-          departures = all.filter(cfg.keep).sort((a, b) => a.expected - b.expected);
-          stopDeviations = (home.value.stop_deviations || []).map((d) => ({
-            message: d.message || '', level: d.importance_level ?? 0,
-          }));
+    /* ── Asking ───────────────────────────────────────────────────────────── */
 
-          /* Every train of every line, both directions, keyed by journey with
-             a slot per station. A station that failed to answer leaves its
-             slots empty; the interpolation bridges it. */
-          const next = new Map();
-          results.forEach((res, k) => {
-            if (res.status !== 'fulfilled') return;
-            for (const raw of res.value.departures || []) {
-              const d = shape(raw);
-              if (!d.journeyId || !d.line) continue;
-              let j = next.get(d.journeyId);
-              if (!j) { j = { line: d.line, directionCode: d.directionCode, destination: d.destination, stops: new Array(n).fill(null), sample: d }; next.set(d.journeyId, j); }
-              j.stops[k] = d;
-              /* Prefer the home station's own row as the sample - that is where
-                 the platform and the delay matter to the reader. */
-              if (k === homeIndex) j.sample = d;
-            }
-          });
-          /*
-            Which lines belong on this diagram. `lines` names them outright;
-            without it the fallback is the lines that call at the home station.
-
-            Naming them is the better answer for two opposite reasons. Line 43
-            shares Stockholm City and Odenplan with 40 and then branches off,
-            so it must not be drawn heading for Solna where it never arrives -
-            the home-station rule did handle that. But line 41 runs the
-            Arlanda-to-Upplands-Väsby part of the Uppsala corridor without ever
-            calling at Uppsala C, so the same rule threw it away, and 41 is a
-            pendeltåg that genuinely shares the track.
-          */
-          const allowed = Array.isArray(cfg.lines) && cfg.lines.length
-            ? new Set(cfg.lines.map(String))
-            : new Set(all.map((d) => d.line));
-          for (const [id, j] of next) if (!allowed.has(j.line)) next.delete(id);
-          journeys = next;
-          const stamp = Date.now();
-          for (const [id, j] of next) {
-            let m = memory.get(id);
-            if (!m) { m = { times: new Array(n).fill(null), line: j.line, directionCode: j.directionCode, destination: j.destination, seen: stamp }; memory.set(id, m); }
-            m.seen = stamp;
-            j.stops.forEach((d, k) => { if (d) m.times[k] = d.expected.getTime(); });
+    function askStation(s) {
+      if (s.asking) return s.asking;
+      s.asking = DATA.ask(DATA.departuresUrl(s.siteId, cfg.forecast))
+        .then((answer) => {
+          const list = answer.departures || [];
+          s.empties = list.length ? 0 : (s.empties || 0) + 1;
+          if (s.empties) {
+            const known = (s === home ? listed : s.departures || []).some((d) => d.expected > now());
+            if (known || s.empties < EMPTY_BELIEVED) throw Object.assign(new Error('a list of nothing'), { empty: true });
           }
-          for (const [id, m] of memory) {
-            const latest = Math.max(0, ...m.times.filter(Boolean));
-            if (stamp - m.seen > MEMORY_MS || (latest && stamp - latest > MEMORY_MS)) memory.delete(id);
-          }
-          fetchedAt = new Date();
-          lastError = null;
-          backoffMs = cfg.refreshMs;
-          refreshArrivals();
+          s.departures = list.map((d) => DATA.departure(d, now()));
+          s.at = Date.now();
+          return answer;
         })
-        .catch((err) => {
-          lastError = err;
-          backoffMs = Math.min(BACKOFF_MAX_MS, backoffMs * 2);
-          if (typeof reportFailure === 'function') reportFailure('sl-board:refresh', err);
-        })
-        .finally(() => {
-          inFlight = null;
-          render();
-          schedule();
-        });
-      return inFlight;
+        .finally(() => { s.asking = null; });
+      return s.asking;
     }
 
-    /*
-      When each train will be at the far end of the relation: Solna for a
-      train leaving Uppsala, Uppsala C for one leaving Solna.
+    function takeHome(answer) {
+      listed = home.departures.filter(cfg.keep).sort(byExpected);
+      stopDeviations = (answer.stop_deviations || []).map((d) => ({
+        message: d.message || '', level: d.importance_level ?? 0,
+      }));
+      fetchedAt = home.at;
+      lastError = null;
+      failures = 0;
+      lastAnswer = answer;
+      if (plan && tickTimer !== null) plan.follow(listed);
+      if (open && open.fromAddress) openFromAddress();
+    }
 
-      The departures API cannot say. It lists three departures per line and
-      direction, and at the far end those are the trains already on their
-      way there, not the ones this board is counting down to - and Uppsala C,
-      where line 40 ends, lists no arriving train at all. SL's journey planner
-      can: asked for trips from here to there, it gives each one's forecast
-      departure and arrival. Its trip id ends in the train number that ends
-      SL's journey id, so a trip is joined to a departure by identity, the way
-      live positions are, never by being next in a list.
+    /* The corridor's stations as the diagram takes them: each one's last
+       answer, while it is worth anything. A train that stood at a platform
+       when its station was last asked does not go on standing there until the
+       station is asked again; from then on its times place it. */
+    function handOver() {
+      if (!track) return;
+      const at = Date.now();
+      track.takeStations(stations.map((s) => {
+        if (!s.departures || at - s.at > OTHERS_KEPT_MS) return null;
+        return at - s.at < REFRESH_MS + 5000 ? s.departures
+          : s.departures.map((d) => (DATA.atPlatform(d) ? Object.assign({}, d, { state: 'EXPECTED' }) : d));
+      }), now());
+    }
 
-      What is kept is the running time it forecasts, not its clock time, and
-      the board adds that to its own forecast for the departure. The two
-      forecasts normally agree to the second; when the departure slips between
-      two answers from the planner, the time at the far end slips with it,
-      rather than contradicting the countdown above it.
-    */
-    async function planTrips(from) {
-      const pad = (v) => String(v).padStart(2, '0');
-      const query = new URLSearchParams({
-        type_origin: 'any', name_origin: stopGid(cfg.siteId),
-        type_destination: 'any', name_destination: stopGid(cfg.toSiteId),
-        /* The planner's maximum, and as many as the board ever lists. */
-        calc_number_of_trips: '3',
-        max_changes: '0',
-        /* From the minute asked for on. By default it adds the trip before,
-           which here is a train that has already gone. */
-        calc_one_direction: 'true',
-        /* No drawing of the route: it was two thirds of the answer. */
-        gen_c: 'false',
-        /* The departure's own minute, in the zone-less Swedish time the
-           departures API gives and the planner expects. */
-        itd_date: `${from.getFullYear()}${pad(from.getMonth() + 1)}${pad(from.getDate())}`,
-        itd_time: `${pad(from.getHours())}${pad(from.getMinutes())}`,
+    /* One round: the home station, and those of the others whose turn it is.
+       The list does not wait for the diagram: it is painted as soon as the
+       home station has answered. The promise is kept when all have. */
+    function refresh() {
+      if (homeAsking) return round;
+      const at = Date.now();
+      /* The first round, or the first after a pause, asks them all, and sets
+         the turns so that they do not come at the same moment again. */
+      const fresh = at - roundAt > OTHERS_MS;
+      roundAt = at;
+      homeAsking = askStation(home).then(takeHome).catch((err) => {
+        lastError = err;
+        failures++;
+        /* One refusal is no news; a minute without an answer is. */
+        if (failures === 5 && typeof reportFailure === 'function') reportFailure('sl-board:refresh', err);
+        else quiet('sl-board:refresh')(err);
+      }).finally(() => {
+        homeAsking = null;
+        handOver();
+        render();
+        schedule();
       });
-      const res = await fetch(`${PLANNER}?${query}`, { cache: 'no-store', headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      /* The train a leg rides, by number; a walk between platforms has none. */
-      const numberOf = (leg) => leg && leg.transportation
-        && tripNumberOf(leg.properties?.tripId ?? leg.transportation.properties?.RealtimeTripId);
-      const trips = new Map();
-      for (const j of (data && data.journeys) || []) {
-        const rides = (j.legs || []).filter(numberOf);
-        /* One train all the way, or it is not a trip on one of these trains. */
-        if (rides.length === 1) trips.set(numberOf(rides[0]), rides[0]);
-      }
-      return trips;
+      const asked = [homeAsking];
+      others.forEach((s, i) => {
+        if (at < s.due - 1000) return;
+        s.due = at + (fresh ? cfg.refreshMs * (1 + i % 3) : OTHERS_MS);
+        asked.push(askStation(s).catch(quiet('sl-board:station')));
+      });
+      if (notices) notices.poll(now());
+      round = Promise.all(asked).then(() => { if (asked.length > 1) { handOver(); render(); } });
+      return round;
     }
 
-    /* A trip's running time as forecast, and as timetabled. The forecast is
-       missing when the planner has no live data for the train; the timetable
-       then stands in for it. */
-    function runningTimes(leg) {
-      const at = (iso) => (iso ? Date.parse(iso) : NaN);
-      const o = leg.origin || {}, e = leg.destination || {};
-      const planned = at(e.arrivalTimePlanned) - at(o.departureTimePlanned);
-      const forecast = at(e.arrivalTimeEstimated) - at(o.departureTimeEstimated);
-      const sane = (ms) => Number.isFinite(ms) && ms > 0 && ms < 6 * 3600 * 1000;
-      if (!sane(planned) && !sane(forecast)) return null;
-      return { run: sane(forecast) ? forecast : planned, runPlanned: sane(planned) ? planned : forecast };
-    }
-
-    /* Asked after every refresh of the departures, but only goes to the
-       network when a departure has appeared or moved, or the last answer is
-       a minute old - the running time changes far less often than that. */
-    function refreshArrivals() {
-      if (!cfg.toSiteId || arrivalsInFlight) return arrivalsInFlight;
-      const want = departures.filter((d) => d.journeyId && d.scheduled && d.expected
-        && !GONE.has(d.state) && !CANCELLED.has(d.state));
-      /* In whole minutes, as SL revises a train's forecast: one that wobbles
-         by seconds is not a train that has moved. */
-      const key = want.map((d) => `${d.journeyId}@${Math.round(d.expected.getTime() / 60000)}`).join(' ');
-      const now = Date.now();
-      if (!want.length || now < arrivalsRetryAt || (key === arrivalsKey && now - arrivalsAt < ARRIVALS_MS)) return null;
-      arrivalsInFlight = (async () => {
-        /* Usually one request: the planner's next three trips from the first
-           departure's minute are the board's three departures. Anything it
-           lists that the board does not - a replacement bus, say - takes a
-           place among the three, so a departure still unmatched is asked for
-           again from its own minute, until an answer brings nothing new. */
-        const matched = new Set();
-        for (let round = 0; round < 3; round++) {
-          const todo = want.filter((d) => !matched.has(d.journeyId));
-          if (!todo.length) break;
-          const from = todo.reduce((a, b) => (b.scheduled < a.scheduled ? b : a)).scheduled;
-          const trips = await planTrips(from);
-          let more = 0;
-          for (const d of todo) {
-            const leg = trips.get(trainNumberOf(d.journeyId));
-            if (!leg || String(leg.transportation.disassembledName ?? d.line) !== d.line) continue;
-            const times = runningTimes(leg);
-            if (!times) continue;
-            arrivals.set(d.journeyId, times);
-            matched.add(d.journeyId);
-            more++;
-          }
-          if (!more) break;
-        }
-        const listed = new Set(departures.map((d) => d.journeyId));
-        for (const id of [...arrivals.keys()]) if (!listed.has(id)) arrivals.delete(id);
-        arrivalsKey = key;
-        arrivalsAt = Date.now();
-      })()
-        .catch((err) => {
-          /* Quiet, like the positions: the board is complete without these
-             times, and the last ones known still follow the departures. */
-          arrivalsRetryAt = Date.now() + ARRIVALS_MS;
-          if (typeof ignoreFailure === 'function') ignoreFailure('sl-board:arrivals', err);
-        })
-        .finally(() => {
-          arrivalsInFlight = null;
-          render();
-        });
-      return arrivalsInFlight;
-    }
-
-    /* A departure's time at the far end - its own forecast plus the running
-       time - and how many minutes that is behind the timetable. Both are
-       sums of differences, so they hold whatever zone the visitor's clock is
-       in. */
-    function arrivalOf(d) {
-      const a = arrivals.get(d.journeyId);
-      if (!a || CANCELLED.has(d.state) || !d.expected || !d.scheduled) return null;
-      return {
-        when: new Date(d.expected.getTime() + a.run),
-        late: Math.round(((d.expected - d.scheduled) + (a.run - a.runPlanned)) / 60000),
-      };
+    /* A timeout chain rather than an interval, so the cadence can follow how
+       the API is doing. */
+    function schedule() {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      if (tickTimer === null) return;                       // stopped
+      const wait = failures ? Math.min(AGAIN_MAX_MS, AGAIN_MS * 2 ** (failures - 1)) * (0.85 + Math.random() * 0.3) : cfg.refreshMs;
+      refreshTimer = setTimeout(refresh, wait);
     }
 
     /*
       The GPS fixes, on their own faster clock. One request, answered by the
-      Worker from a two-second cache, so polling it costs the upstream quota
+      Worker from a three-second cache, so polling it costs the upstream quota
       nothing beyond that one fetch however many people are watching.
 
       A failure here is quiet by design: the diagram falls back to the
-      forecast positions it has always drawn, and the note says which it is
-      showing. Real-time positions are an improvement on the estimate, never
-      a thing the board depends on.
+      forecast positions it has always drawn, and says which it is showing.
+      Real-time positions are an improvement on the estimate, never a thing
+      the board depends on.
+
+      The Worker's answer also says what time it is, which is how the board
+      counts right on a device whose clock is wrong: sl-time.js.
     */
-    async function refreshTrains() {
-      if (!cfg.trainsUrl) return;
+    async function askTrains(params) {
       const url = new URL(cfg.trainsUrl, location.href);
-      if (hasGeometry) {
-        const lats = corridor.map((c) => c.lat), lons = corridor.map((c) => c.lon);
-        const pad = GPS_CORRIDOR_KM / 100;
-        url.searchParams.set('bbox', [Math.min(...lats) - pad, Math.min(...lons) - pad,
-          Math.max(...lats) + pad, Math.max(...lons) + pad].map((v) => v.toFixed(4)).join(','));
-      }
-      url.searchParams.set('maxAgeSec', String(Math.round(GPS_STALE_MS / 1000)));
+      for (const [name, value] of Object.entries(params)) if (value != null) url.searchParams.set(name, value);
+      const askedAt = Date.now();
+      const data = await DATA.ask(url.href, { patience: 8000 });
+      clock.heard(Number(data.timestamp), askedAt, Date.now());
+      return data.trains || [];
+    }
+    async function refreshTrains() {
+      if (!cfg.trainsUrl || fixesAsking) return;
+      fixesAsking = true;
       try {
-        const res = await fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        fixes = (data.trains || []).map((t) => {
-          const on = projectOnCorridor(t.lat, t.lon);
-          if (!on || on.off > (on.beyond ? GPS_END_KM : GPS_CORRIDOR_KM)) return null;
-          /* Which way along the drawn line: compare the train's own compass
-             bearing with the bearing of the segment it is on. Within a right
-             angle of it means it is running towards the far end. */
-          const forward = runsForward(t.bearing, on.segBearing);
-          if (typeof t.ageSec === 'number' && t.ageSec * 1000 > GPS_STALE_MS) return null;
-          const number = String(t.number == null ? '' : t.number);
-          if (!number) return null;
-          return {
-            number, id: 'tv:' + number,
-            u: on.u, alongKm: on.alongKm, offKm: on.off, forward,
-            /* Trafikverket reports km/h already, and omits the field for
-               roughly half the trains - absent is not the same as nought, so
-               an unknown speed stays null and simply is not shown. */
-            kmh: typeof t.speed === 'number' ? Math.round(t.speed) : null,
-            /* Trafikverket reports a stopped train as 0 or 1 km/h and
-               sometimes 2 while a coupling settles, so anything at walking
-               pace counts as standing. Drawing "~1 km/h" under a train at a
-               platform is noise dressed up as precision. */
-            standing: typeof t.speed === 'number' && t.speed < 3,
-            ageSec: typeof t.ageSec === 'number' ? t.ageSec : null,
-          };
-        }).filter(Boolean);
-        fixesAt = new Date();
-        fixesError = null;
+        trains = await askTrains({ bbox: track && track.bbox(),
+          maxAgeSec: String(Math.round((track ? KVOT_SL_TRACK.GPS_STALE_MS : 90000) / 1000)) });
+        if (track) track.takeFixes(trains, now());
+        fixesAt = Date.now();
       } catch (err) {
-        fixesError = err;
-        /* Fixes go stale rather than lingering: better an honest estimate
-           than a position frozen where a train used to be. */
-        if (fixesAt && Date.now() - fixesAt > GPS_STALE_MS) fixes = [];
-        if (typeof ignoreFailure === 'function') ignoreFailure('sl-board:trains', err);
-      }
+        trains = [];
+        if (track) track.fixesFailed(err);
+        quiet('sl-board:trains')(err);
+      } finally { fixesAsking = false; }
       render();
     }
 
-    /* A timeout chain rather than an interval, so the cadence can stretch
-       while the API is unhappy and snap back when it is not. */
-    function schedule() {
-      if (refreshTimer) clearTimeout(refreshTimer);
-      if (tickTimer === null) return;                       // stopped
-      refreshTimer = setTimeout(refresh, backoffMs);
+    /* ── Later trains ─────────────────────────────────────────────────────── */
+
+    /* What the API lists, and after its last one the planner's, as many as
+       have been asked for. Up to its last one the API's list is the list: a
+       train the planner told of and SL does not list there does not go. */
+    function upcoming(t) {
+      const live = listed.filter((d) => !DATA.gone(d) && d.expected - t > -90000);
+      const from = live.length ? +live[live.length - 1].scheduled : -Infinity;
+      later = later.filter((d) => +d.scheduled > from && d.expected - t > -30000);
+      return live.concat(later.slice(0, laterWanted));
     }
 
-    /*
-      A clock of digits that each take the width they feel like is a clock that
-      twitches once a second - and it drags whatever sits beside it along. This
-      font has no tabular figures: "1" measures 2.22px where "3" and "8"
-      measure 6.02px, so hh:mm:ss swings 22.5px between 11:11:11 and 23:33:33.
-      `font-variant-numeric: tabular-nums` is set and computes, but the font
-      offers no `tnum` feature for it to switch on, so it does nothing at all.
+    async function fillLater() {
+      if (!plan || laterAsking || !laterWanted) return;
+      const t = now(), up = upcoming(t);
+      if (later.length >= laterWanted || Date.now() < laterFrom) return;
+      laterAsking = true;
+      laterSaid = 'Asking the journey planner…';
+      render();
+      try {
+        const last = up.concat(later).reduce((a, b) => (!a || b.scheduled > a.scheduled ? b : a), null);
+        const have = new Set(later.concat(listed).map((d) => d.key));
+        const found = (await plan.trains({ at: last ? new Date(+last.scheduled + 60000) : t }, { tries: 3 }))
+          .filter((d) => cfg.keep(d) && !have.has(d.key));
+        later = later.concat(found).sort(byExpected);
+        laterSaid = found.length ? '' : 'No later trains found.';
+        /* None after these is an answer that holds for a while. */
+        laterFrom = found.length ? 0 : Date.now() + 5 * 60000;
+      } catch (err) {
+        laterFrom = Date.now() + 60000;
+        laterSaid = 'The journey planner did not answer. Press again to try once more.';
+        quiet('sl-board:later')(err);
+      } finally { laterAsking = false; }
+      render();
+    }
 
-      Each character therefore gets a cell of its own, the width of the widest
-      digit: what tabular figures would have done, done in the layout instead.
-      The same cells as tabular(), but reused across ticks so a clock running
-      all day is a handful of textContent writes rather than eight elements a
-      second.
+    /* ── One train opened ─────────────────────────────────────────────────── */
+
+    /*
+      A train opened stays open: through its departure, after which it stands
+      in a place of its own above the next one, and until it is there. That is
+      what somebody on it, or waiting for it at the other end, has it open for.
     */
-    function paintClock(el, text) {
-      if (el.childElementCount !== text.length) {
-        el.textContent = '';
-        for (let i = 0; i < text.length; i++) el.appendChild(document.createElement('span'));
+    const panel = document.createElement('div');
+    panel.className = 'sl-panel';
+    panel.innerHTML = `<div class="sl-panel-bar"><b class="sl-panel-title"></b>
+        <button type="button" class="sl-more-button sl-panel-remind" aria-pressed="false"></button>
+        <button type="button" class="sl-more-button sl-panel-close">Close</button></div>
+      <p class="sl-panel-hint" hidden></p><div class="sl-trip"></div>`;
+    const inPanel = (s) => panel.querySelector('.' + s);
+    inPanel('sl-panel-close').addEventListener('click', () => closeTrain(true));
+    inPanel('sl-panel-remind').addEventListener('click', () => toggleReminder());
+
+    /* What opens where it is not seen is brought into view, no further than
+       it takes. */
+    const reveal = (el) => el.scrollIntoView({ block: 'nearest', behavior: reducedMotion ? 'auto' : 'smooth' });
+    function toggleTrain(d, where = 'list') {
+      if (!d || !trip) return;
+      if (open && open.key === d.key && open.where === where) { closeTrain(true); return; }
+      openTrain(d, where);
+      reveal(panel);
+    }
+    function openTrain(d, where, from = null) {
+      if (open) trip.clear(inPanel('sl-trip'));
+      open = { key: d.key, d, where, from, askAt: 0, fix: null, fixAt: -Infinity };
+      sought++;
+      notFound = '';
+      address(DATA.addressOf(d));
+      if (track && track.mark) track.mark(d.number);
+      render();
+    }
+    function closeTrain(focus) {
+      if (!open) return;
+      const from = (open.where === 'when' && when ? when.opener(open.key) : next.opener(open.key) || rest.opener(open.key) || before.opener(open.key))
+        || (open.from && open.from.isConnected ? open.from : null);
+      open = null;
+      if (trip) trip.clear(inPanel('sl-trip'));
+      panel.remove();
+      address('');
+      if (track && track.mark) track.mark(null);
+      render();
+      if (focus && from) from.focus();
+    }
+    /* The address names the train that is open, so that a reload keeps it and
+       the address can be sent; it is not a step to go back to. */
+    function address(hash) {
+      if (location.hash === hash) return;
+      try { history.replaceState(history.state, '', hash || location.pathname + location.search); } catch (e) { /* a file: page */ }
+    }
+
+    /* The open train's own questions: its stops, where the minute's question
+       about the trains listed does not bring them, and its place, where the
+       line below does not reach. */
+    function refreshOpen() {
+      const o = open;
+      if (!o || o.fromAddress || o.over || tickTimer === null) return;
+      const at = Date.now();
+      if (plan.age(o.d) > PLAN.EVERY_MS + 5000 && at >= o.askAt) {
+        o.askAt = at + PLAN.EVERY_MS;
+        plan.again(o.d).catch(quiet('sl-board:trip')).finally(() => { if (open === o) render(); });
       }
-      for (let i = 0; i < text.length; i++) {
-        const cell = el.children[i], ch = text[i];
-        if (cell.textContent !== ch) cell.textContent = ch;
-        const cls = ch === ':' ? 'sl-tnum-sep' : 'sl-tnum';
-        if (cell.className !== cls) cell.className = cls;
+      if (!cfg.trainsUrl || !o.d.number) return;
+      const fix = trains.find((x) => String(x.number) === o.d.number);
+      if (fix) { o.fix = fix; o.fixAt = at; return; }
+      if (at - o.fixAt < OPEN_FIX_MS || o.fixing) return;
+      o.fixing = true;
+      o.fixAt = at;
+      askTrains({ number: o.d.number, maxAgeSec: '90' })
+        .then((got) => { o.fix = got[0] || null; }, quiet('sl-board:trains'))
+        .finally(() => { o.fixing = false; if (open === o) render(); });
+    }
+
+    /* A train that is not listed, gone or still far off, is the planner's to
+       find. If another is opened or looked for meanwhile, that one counts. */
+    async function seek(at, is, name, missing, from) {
+      const mine = ++sought;
+      notFound = '';
+      let said = '';
+      try {
+        const found = (await plan.trains({ at }, { tries: 3 })).find(is);
+        if (mine !== sought) return false;
+        if (found) { openTrain(found, 'apart', from); return true; }
+        said = missing;
+      } catch (err) {
+        if (mine !== sought) return false;
+        said = `The journey planner did not answer about ${name}.`;
+        quiet('sl-board:train')(err);
       }
+      notFound = said;
+      if (track && track.mark) track.mark(open && open.d ? open.d.number : null);
+      render();
+      return false;
+    }
+
+    /* A train pressed on the line below. It is known there by its number; when
+       it should have left here, for one that already had, only to a few
+       minutes. The panel is above the line, so the keyboard is taken there. */
+    async function openFromTrack(t) {
+      const is = (d) => d.number === t.number && Math.abs(d.scheduled - t.scheduled) < 12 * 3600000;
+      const from = document.activeElement;
+      const here = listed.find(is) || later.find(is);
+      if (!(open && open.d && is(open.d))) {
+        if (here) openTrain(here, 'list', from);
+        else {
+          if (track.mark) track.mark(t.number);
+          if (!await seek(new Date(t.scheduled - 5 * 60000), is, 'that train', 'That train was not found.', from)) { if (notFound) reveal($('sl-strip')); return; }
+        }
+      }
+      reveal(panel);
+      inPanel('sl-panel-close').focus({ preventScroll: true });
+    }
+
+    /* A train named in the address: solna.html#train=2266@202612222045. It is
+       in the list, or it is looked for. */
+    function openFromAddress() {
+      const wanted = trip && DATA.readAddress(location.hash);
+      if (!wanted) { if (open && open.fromAddress) open = null; return; }
+      if (open && !open.fromAddress && open.key === wanted.key) return;
+      const here = listed.find((d) => d.key === wanted.key);
+      if (here) { openTrain(here, 'list'); return; }
+      if (!fetchedAt) { open = { fromAddress: true }; return; }
+      open = null;
+      seek(wanted.scheduled, (d) => d.key === wanted.key, 'the train in the link', `The train in the link, the ${TIME.hhmm(wanted.scheduled)}, was not found.`);
+    }
+
+    /* ── A reminder ───────────────────────────────────────────────────────── */
+
+    const REMIND_KEY = `kvot.sl.remind.${cfg.siteId}`;
+    const pageTitle = document.title;
+    function keepReminder() {
+      try {
+        if (reminder) sessionStorage.setItem(REMIND_KEY, reminder.key); else sessionStorage.removeItem(REMIND_KEY);
+      } catch (e) { /* for as long as the page is open */ }
+    }
+    /* A reload, or a phone that let the page go and fetched it again, keeps
+       the reminder. The train is the one its key names, by the timetable,
+       until SL has answered with it. */
+    function takeReminder() {
+      let key = null;
+      try { key = sessionStorage.getItem(REMIND_KEY); } catch (e) { return; }
+      const named = key && DATA.readAddress(`train=${key}`);
+      if (!named || now() - named.scheduled > 30 * 60000) return;
+      const d = listed.find((x) => x.key === key)
+        || Object.assign({ expected: named.scheduled, delayMin: 0, state: 'EXPECTED', platform: '', deviations: [] }, named);
+      reminder = { key, d, said: '' };
+    }
+    function toggleReminder() {
+      if (reminder && open && reminder.key === open.key) { dropReminder(); return; }
+      reminder = { key: open.key, d: open.d, said: '' };
+      LEAVE.signal.ready();
+      keepReminder();
+      render();
+    }
+    function dropReminder() {
+      reminder = null;
+      document.title = pageTitle;
+      keepReminder();
+      if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
+      render();
+    }
+    /* The reminder is for a train, not for a time: it comes when that train
+       has to be left for, whenever that turns out to be. */
+    function checkReminder() {
+      if (!reminder || reminder.said || !fetchedAt) return;
+      const t = now(), up = upcoming(t).concat(when ? [when.find(reminder.key)].filter(Boolean) : []);
+      const d = up.find((x) => x.key === reminder.key);
+      /* Listed no more, it has gone; but what was last known of it stands
+         while SL is not answering. */
+      const known = d || (reminder.d.expected - t > 0 ? reminder.d : null);
+      if (d) reminder.d = d;
+      const say = LEAVE.due(reminder, known, up.find((x) => x !== d && x.expected > reminder.d.expected && !DATA.cancelled(x)), walk, t);
+      if (!say) return;
+      reminder.said = say.what;
+      reminder.next = say.next;
+      const w = reminderWords(t);
+      LEAVE.signal.send(w.title, w.body, 'resources/images/sl-icon-180.png');
+      document.title = w.title;
+      try { sessionStorage.removeItem(REMIND_KEY); } catch (e) { /* the same */ }
+    }
+    function reminderWords(t) {
+      const d = reminder.d, the = `the ${TIME.hhmm(d.scheduled)}`, The = `The ${TIME.hhmm(d.scheduled)}`;
+      const left = Math.max(0, Math.floor((d.expected - t) / 60000));
+      if (reminder.said === 'cancelled') {
+        return { title: `${The} is cancelled`, body: reminder.next ? `Next to ${cfg.toName}: ${TIME.hhmm(reminder.next.expected)}.` : `To ${cfg.toName}.` };
+      }
+      if (reminder.said === 'gone') return { title: `${The} has left`, body: `To ${cfg.toName}.` };
+      const where = `To ${cfg.toName}${d.platform ? `, platform ${d.platform}` : ''}${LIST.moved(d) ? `, now expected ${TIME.hhmm(d.expected)}` : ''}.`;
+      return walk ? { title: `Time to leave for ${the}`, body: `It goes in ${LIST.span(left)}. ${where}` }
+        : { title: `${The} goes in ${LIST.span(left)}`, body: where };
+    }
+
+    /* ── Painting ─────────────────────────────────────────────────────────── */
+
+    function paintHead(t) {
+      text('sl-clock', TIME.hhmmss(t));
+      /* Liveness, in the corner: whether we are hearing at all, and when we
+         last did. A board that quietly stops updating and keeps showing stale
+         minutes is the one failure a departure board must never have - so data
+         past its age is refetched here, in the tick, regardless of whether the
+         refresh timer ever fired. */
+      const age = fetchedAt === null ? null : Date.now() - fetchedAt;
+      if (age !== null && age > STALE_MS && !homeAsking && !failures && active()) refresh();
+      if (pausedReason) return;
+      const live = $('sl-live');
+      const [said, kind] = age === null ? (troubled() ? [navigator.onLine === false ? 'No connection' : 'No answer yet', 'bad'] : ['Updating…', ''])
+        : age > STALE_MS ? [failures ? `Last answer ${TIME.hhmm(t - age)}` : 'Updating…', 'stale']
+          : ['Live', 'ok'];
+      text('sl-live', said);
+      const cls = 'sl-live' + (kind ? ` sl-live-${kind}` : '');
+      if (live.className !== cls) live.className = cls;
+    }
+
+    /* One refusal is made good two seconds later, and is nothing to read of. */
+    const troubled = () => !!lastError && (failures > 1 || navigator.onLine === false);
+    /* In words, and what the board does about it. */
+    const trouble = () => (navigator.onLine === false
+      ? 'There is no network connection. The board goes on by itself when there is.'
+      : lastError && lastError.status === 429 ? 'SL’s service is too busy to answer. The board asks again in a moment.'
+      : lastError && lastError.empty ? 'SL’s service answered without any trains. The board asks again in a moment.'
+        : `SL’s service did not answer${lastError && lastError.status ? ` (HTTP ${lastError.status})` : ''}. The board asks again in a moment.`);
+
+    function paintList(t) {
+      const up = upcoming(t);
+      /* The API attaches a station's notice - a lift out of order - to every
+         departure's own deviations, so the same sentence arrived on the next
+         train and on each row. A message every upcoming train carries is the
+         station's, shown once below; one that only some carry is that
+         train's, and stays on it. */
+      const told = up.filter((d) => !d.planned);
+      const shared = told.length
+        ? told.map((d) => new Set(d.deviations.map((x) => x.message)))
+          .reduce((acc, set) => new Set([...acc].filter((m) => set.has(m))))
+        : new Set();
+      const own = (d) => (shared.size && d.deviations.length ? Object.assign({}, d, { deviations: d.deviations.filter((x) => !shared.has(x.message)) }) : d);
+      const all = up.map(own);
+
+      /* The next train is the next one that runs. One before it that is
+         cancelled is told of above it, in a line. */
+      const run = all.findIndex((d) => !DATA.cancelled(d));
+      const first = Math.max(0, run);
+      const ctx = {
+        now: t, toName: cfg.toName, walk, arrivals: !!plan, open: open && open.where !== 'when' ? open.key : null, canOpen: !!trip,
+        arrival: (d) => (plan ? plan.arrival(d) : null), platformWas: (d) => (plan ? plan.platformWas(d) : ''),
+      };
+      before.paint(all.slice(0, first), ctx);
+      next.paint(all[first] || null, ctx);
+      rest.paint(all.slice(first + 1), ctx);
+      if (ways) ways.paint(t, fetchedAt === null ? { expected: t } : run < 0 ? null : all[run], run !== 0 && all.length > 0);
+      if (when) when.paint(Object.assign({}, ctx, { open: open && open.where === 'when' ? open.key : null }));
+
+      hide($('sl-empty'), all.length > 0);
+      if (!all.length) {
+        $('sl-empty').classList.toggle('sl-error', fetchedAt === null && troubled());
+        text('sl-empty', fetchedAt !== null ? `No trains to ${cfg.toName} found.` : troubled() ? trouble() : 'Fetching departures…');
+      }
+      const old = fetchedAt !== null && Date.now() - fetchedAt > OLD_MS && failures > 0;
+      hide($('sl-old'), !old);
+      if (old) text('sl-old', `These times are from ${TIME.hhmm(t - (Date.now() - fetchedAt))}. ${trouble()}`);
+      if (plan) paintMore(all.length);
+      return { all, shared, next: all[first] || null };
+    }
+
+    function paintMore(count) {
+      hide($('sl-more'), fetchedAt === null);
+      hide($('sl-later'), laterWanted >= LATER_MAX || !count);
+      hide($('sl-fewer'), !laterWanted);
+      text('sl-more-said', laterSaid);
+      const shown = String(when.shown);
+      if ($('sl-when-button').getAttribute('aria-expanded') !== shown) $('sl-when-button').setAttribute('aria-expanded', shown);
+    }
+
+    function paintPanel(t) {
+      const apart = $('sl-apart');
+      if (!open || open.fromAddress) { hide(apart, true); return; }
+      const newest = (open.where === 'when' && when ? when.find(open.key) : null) || listed.find((d) => d.key === open.key) || later.find((d) => d.key === open.key);
+      if (newest) open.d = newest;
+      const d = open.d;
+      const host = open.where === 'when' ? when.place(open.key) : next.place(open.key) || rest.place(open.key) || before.place(open.key);
+      if (open.where === 'when' && !host) { closeTrain(false); return; }
+      hide(apart, !!host);
+      const to = host || apart;
+      if (panel.parentNode !== to) to.appendChild(panel);
+      const title = inPanel('sl-panel-title');
+      const day = TIME.days(d.scheduled, t) ? ` ${TIME.dayName(d.scheduled, t)}` : '';
+      put(title, host ? '' : `${esc(TIME.hhmm(d.scheduled))} to ${esc(cfg.toName)}${esc(day)}`);
+      hide(title, !!host);
+      paintRemindButton(d, t);
+      const going = trip.paint(inPanel('sl-trip'), { departure: d, leg: plan.legOf(d), fix: open.fix, now: t, cfg,
+        link: location.href.split('#')[0] + DATA.addressOf(d) });
+      /* It is there: nothing more to ask about it. */
+      if (going === false && !host) open.over = true;
+    }
+
+    function paintRemindButton(d, t) {
+      const button = inPanel('sl-panel-remind'), at = LEAVE.remindAt(d, walk), set = !!reminder && reminder.key === d.key && !reminder.said;
+      /* For a train that is still to be left for, today: a page is not left
+         open until tomorrow to be reminded. */
+      const can = set || (!DATA.cancelled(d) && !DATA.gone(d) && at - t > 45000 && at - t < 12 * 3600 * 1000);
+      hide(button, !can);
+      if (can) put(button, set ? 'Take the reminder off' : `Remind me at ${TIME.hhmm(at)}`);
+      if (button.getAttribute('aria-pressed') !== String(set)) button.setAttribute('aria-pressed', String(set));
+      const hint = inPanel('sl-panel-hint');
+      hide(hint, !set);
+      if (set) put(hint, 'It comes if this page is left open; on a phone the page also has to stay on the screen.');
+    }
+
+    function paintStrip(t) {
+      const strip = $('sl-strip');
+      hide(strip, !reminder && !notFound);
+      LIST.toggle(strip, 'sl-strip-due', !!(reminder && reminder.said) && !notFound);
+      if (notFound) { put($('sl-strip-text'), esc(notFound)); text('sl-strip-button', 'OK'); return; }
+      if (!reminder) return;
+      if (reminder.said) {
+        /* Said and done with, a minute after the train has gone. */
+        if (reminder.d.expected - t < -60000 && reminder.said === 'leave') { dropReminder(); return; }
+        const w = reminderWords(t);
+        put($('sl-strip-text'), `<b>${esc(w.title)}</b> ${esc(w.body)}`);
+        text('sl-strip-button', 'OK');
+        return;
+      }
+      const at = LEAVE.remindAt(reminder.d, walk);
+      put($('sl-strip-text'), `Reminder at <b>${TIME.hhmm(at)}</b> for the ${TIME.hhmm(reminder.d.scheduled)}`);
+      text('sl-strip-button', 'Take it off');
+    }
+
+    /* A train that moves up, or out, takes its line from the list, and with it
+       whatever in it had the keyboard. That goes where the train went, or to
+       the next one. */
+    function keepKeyboard(held) {
+      if (!held || document.activeElement === held || !(panel.contains(held) || held.slKey)) return;
+      const key = held.slKey;
+      const to = held.isConnected ? held : next.opener(key) || rest.opener(key) || before.opener(key) || $('sl-next').querySelector('.sl-open');
+      to.focus({ preventScroll: true });
+    }
+
+    /* What a screen reader is told, when there is something new to tell: which
+       train is next and how it is doing. Not the minutes, which change without
+       being news, nor that a train has set out as it should. */
+    let spoken = '';
+    function speak(d, t) {
+      if (!d || fetchedAt === null) return;
+      const says = LIST.spoken(d, { toName: cfg.toName }), news = LIST.spoken(Object.assign({}, d, { live: false }), { toName: cfg.toName });
+      if (news === spoken) return;
+      spoken = news;
+      const min = Math.floor((d.expected - t) / 60000);
+      text('sl-said', `Next train: ${says}${min > 0 && !DATA.cancelled(d) ? `, in ${LIST.span(min)}` : ''}.`);
+    }
+
+    /* Only what is unusual about the time: a device whose clock is wrong, or
+       that keeps another country's. Empty, the line is not drawn at all. */
+    function paintNote(t, first) {
+      const off = Math.round(-clock.wrongBy() / 60000 * 10) / 10;
+      const by = Math.abs(off) >= 1 ? LIST.span(Math.round(Math.abs(off))) : `${Math.round(Math.abs(clock.wrongBy()) / 1000)} seconds`;
+      const behind = first && first.state === 'EXPECTED' && !fixesAt && first.expected - t < -150000;
+      text('sl-note', off ? `This device’s clock is ${by} ${off > 0 ? 'ahead' : 'behind'}. The times here are right.`
+        : TIME.elsewhere(t) ? `All times are Swedish time: it is ${TIME.hhmm(t)} in Sweden.`
+          : behind ? 'Your device clock seems to be ahead of Swedish time; countdowns may be off.' : '');
     }
 
     function render() {
-      const now = new Date();
-      paintClock($('sl-clock'), hhmmss(now));
-      $('sl-body').setAttribute('aria-busy', inFlight ? 'true' : 'false');
+      const t = now(), held = root.contains(document.activeElement) ? document.activeElement : null;
+      paintHead(t);
+      checkReminder();
+      const { shared, next: first } = paintList(t);
+      paintPanel(t);
+      keepKeyboard(held);
+      paintStrip(t);
+      speak(first, t);
+      const busy = String(fetchedAt === null);
+      if ($('sl-body').getAttribute('aria-busy') !== busy) $('sl-body').setAttribute('aria-busy', busy);
+      if (fetchedAt === null) { text('sl-note', ''); return; }
 
-      /* Liveness, in the corner: when we last heard, and whether we are
-         hearing at all. A board that quietly stops updating and keeps
-         showing stale minutes is the one failure a departure board must
-         never have - so data past its age is refetched here, in the tick,
-         regardless of whether the refresh timer ever fired. */
-      const ageMs = fetchedAt ? now - fetchedAt : null;
-      if (ageMs !== null && ageMs > STALE_MS && !inFlight && active()) refresh();
-      const ageSec = ageMs !== null ? Math.round(ageMs / 1000) : null;
-      if (lastError && !fetchedAt) {
-        $('sl-live').textContent = 'No connection';
-        $('sl-live').className = 'sl-live sl-live-bad';
-      } else if (lastError) {
-        $('sl-live').innerHTML = tabular(`Last update ${hhmm(fetchedAt)} — retrying`);
-        $('sl-live').className = 'sl-live sl-live-stale';
-      } else if (ageSec !== null) {
-        $('sl-live').innerHTML = ageSec < 3 ? 'Live' : tabular(`Updated ${ageSec}s ago`);
-        $('sl-live').className = 'sl-live' + (ageMs > STALE_MS ? ' sl-live-stale' : ' sl-live-ok');
-      }
+      if (track) track.render(t);
 
-      if (!fetchedAt) {
-        $('sl-body').innerHTML = lastError
-          ? `<div class="sl-empty sl-error">Could not reach the SL Transport API (${esc(lastError.message)}).<br>It will be retried automatically.</div>`
-          : '<div class="sl-empty">Fetching departures…</div>';
-        $('sl-note').textContent = '';
-        return;
-      }
-
-      /* Departures that have already gone are dropped from the board rather
-         than shown as negative minutes; the API keeps them for a moment. */
-      const upcoming = departures.filter((d) => !GONE.has(d.state) && minutesUntil(d.expected, now) >= -1);
-
-      /* The API attaches a station's notice - a lift out of order - to every
-         departure's own deviations, so the same sentence arrived on the hero
-         and on each row. A message every upcoming train carries is the
-         station's, shown once below; one that only some carry is that
-         train's, and stays on it. */
-      const shared = upcoming.length
-        ? upcoming.map((d) => new Set(d.deviations.map((x) => x.message)))
-            .reduce((acc, set) => new Set([...acc].filter((m) => set.has(m))))
-        : new Set();
-      const own = (d) => (shared.size ? Object.assign({}, d, { deviations: d.deviations.filter((x) => !shared.has(x.message)) }) : d);
-      if (!upcoming.length) {
-        $('sl-body').innerHTML = `<div class="sl-empty">No ${esc(cfg.toName)}-bound trains found${cfg.forecast >= 600 ? '' : ` in the next ${Math.round(cfg.forecast / 60)} hours`}.</div>`;
-      } else {
-        const [next, ...rest] = upcoming;
-        $('sl-body').innerHTML = renderHero(own(next), now) + (rest.length ? `<ol class="sl-rest">${rest.map((d) => renderRow(own(d), now)).join('')}</ol>` : '');
-      }
-
-      if ($('sl-track')) renderTrack(now);
-
-      const seen = new Set();
-      const messages = [];
+      const seen = new Set(), messages = [];
       for (const d of stopDeviations) if (d.message && !seen.has(d.message)) { seen.add(d.message); messages.push(d); }
       for (const m of shared) if (m && !seen.has(m)) { seen.add(m); messages.push({ message: m, level: 0 }); }
-      const devBox = $('sl-deviations');
-      if (messages.length) {
-        devBox.hidden = false;
-        devBox.innerHTML = `<h2 class="sl-dev-title">At ${esc(cfg.fromName)}</h2>` +
-          messages.map((d) => `<p class="sl-dev${d.level >= 5 ? ' sl-dev-major' : ''}">${esc(d.message)}</p>`).join('');
-      } else {
-        devBox.hidden = true;
-        devBox.innerHTML = '';
+      if (notices) notices.render(t, messages);
+      else {
+        const box = $('sl-deviations');
+        hide(box, !messages.length);
+        put(box, messages.length ? `<h2 class="sl-dev-title">At ${esc(cfg.fromName)}</h2>`
+          + messages.map((d) => `<p class="sl-dev${d.level >= 5 ? ' sl-dev-major' : ''}">${esc(d.message)}</p>`).join('') : '');
       }
-
-      /* If the visitor's clock disagrees with the API's idea of "now" by a
-         lot, every countdown is wrong by that much. The API gives no server
-         time, but a first departure that is already minutes in the past while
-         still EXPECTED is the tell. */
-      const first = upcoming[0];
-      const skew = first && first.state === 'EXPECTED' ? minutesUntil(first.expected, now) : 0;
-      /* Only ever a warning. It used to carry "Next 3 departures · line 40 ·
-         data every 10 s" the rest of the time, which the board itself already
-         says; empty, the line is not drawn at all. */
-      $('sl-note').textContent = skew < -2
-        ? 'Your device clock seems to be ahead of Swedish time; countdowns may be off.'
-        : '';
-    }
-
-    /*
-      The line diagram. Stations sit at their real spacing. Trains heading
-      towards the far end run above the rail, left to right; trains heading
-      the other way run below it, right to left, each with a chevron for its
-      direction. Every SL line on the stretch is drawn in its own colour, and
-      the ring round a train says whether it is on time. Dots are keyed by
-      journey so the browser slides an existing one rather than redrawing it -
-      that, with a one-second linear transition on the transform, is the whole
-      animation; the data behind it changes in whole minutes.
-    */
-    /* 260 units tall rather than 232: the extra room went to the station
-       names, which a train's speed label was landing on. */
-    const VB_W = 1000, VB_H = 260;
-    /* LANE is half the gap between the two bands. At 30 the two carriageways
-       sat further apart than a double track ever looks; 24 leaves 28 units of
-       air between the bands and 24 between the chips riding them, which is
-       still clear of each other. */
-    const RAIL_Y = 100, LANE = 24;
-    /* Below the constants they read, not above: `const laneSpan = oneWay ? 0 :
-       LANE` a few hundred lines earlier ran before LANE existed and threw on
-       every mount - the board rendered nothing at all. */
-    const laneY = (forward) => (oneWay ? RAIL_Y : RAIL_Y - (forward ? 1 : -1) * LANE);
-    const laneSpan = oneWay ? 0 : LANE;
-    function renderTrack(now) {
-      const svg = $('sl-track-svg');
-
-      /*
-        preserveAspectRatio="none" stretches the viewBox to whatever width the
-        element has, and the two axes end up stretched by very different
-        amounts - about 0.37 across against 0.85 down on a phone. For text
-        that is a happy accident: it comes out condensed, which is exactly the
-        face a transit diagram wants and the one Trafiklab's own uses. For
-        anything round it is not: a circle comes out an egg and a chip comes
-        out a squashed lozenge.
-
-        So every horizontal measurement of a *shape* is divided by that ratio
-        before being drawn. A marker then lands circular, and a train chip
-        rectangular, at any width of screen.
-      */
-      const box = svg.getBoundingClientRect();
-      /* Nothing can be placed against a box with no size, and guessing a
-         stretch factor of 1 draws every chip at the wrong width - narrow
-         enough that the gaps meant to keep them apart let them overlap by a
-         couple of pixels. An unlaid-out diagram is simply not drawn; the next
-         tick, a few hundred milliseconds later, draws it properly. */
-      if (!(box.width > 0 && box.height > 0)) return;
-      const wide = (box.height / VB_H) / (box.width / VB_W);
-      /* Small chips: 28 units by 24, which is 23px by 20 on screen. They hold
-         a two-digit line number and nothing else, and every pixel of chip is
-         a pixel of margin that a train waiting outside a station cannot have.
-         Started at 42 units wide, then 34. */
-      const halfW = 14 * wide;
-
-      /*
-        How much of the drawing is margin at each end. It cannot be a constant.
-        A train not yet on the stretch is parked outside the station it is due
-        at, and at the first and last stations that has to fit between the stop
-        marker and the edge - but chips are drawn in stretched units, so on a
-        390px screen a chip is 88 units wide where on a desktop it is 52. A
-        fixed margin that was comfortable on one was 45 units short on the
-        other, and the marker ended up drawn across its own platform.
-      */
-      /*
-        Margin at each end - and only at the end that needs it.
-
-        Room is reserved for trains queued outside a station: `clear +
-        2 * minGap + halfW + 2` worked through for three of them, capped,
-        because the same sum on a phone comes to 280 units and would leave five
-        stations 88 units apart with 72-unit chips between them.
-
-        But a queue only ever forms at one end or the other, and sometimes at
-        neither. Waiting trains are drawn short of the *first* station in their
-        direction of travel, and never at the board's own station - so at
-        Uppsala C, which is both the first station and the home one, nothing
-        can ever park to its left and the reserved space was simply empty. Each
-        end is therefore asked separately, and an end with no queue keeps only
-        enough room for the stop marker itself.
-      */
-      const queuePad = Math.min(235, Math.max(70, 103 * wide + 25));
-      /* Not hard against the edge: an end with no queue still wants the stop
-         and its name to sit inside the drawing rather than on the boundary. */
-      const bare = Math.max(48, 34 * wide);
-      const first = corridor[0] || {}, last = corridor[n - 1] || {};
-      const needLeft = homeIndex !== 0 && !first.terminus;
-      const needRight = !oneWay && homeIndex !== n - 1 && !last.terminus;
-      const X0 = needLeft ? queuePad : bare;
-      const X1 = VB_W - (needRight ? queuePad : bare);
-      const px = (u) => X0 + u * (X1 - X0);
-      const builtFor = String(Math.round(box.width));
-      /* A terminus really is the end of the line; anywhere else the rail runs
-         on past the edge of the drawing. */
-      const railFrom = (corridor[0] && corridor[0].terminus) ? px(xOf(0)).toFixed(1) : '0';
-      const railTo = (corridor[n - 1] && corridor[n - 1].terminus) ? px(xOf(n - 1)).toFixed(1) : String(VB_W);
-
-      if (!svg.querySelector('.sl-stations') || svg.dataset.builtFor !== builtFor) {
-        svg.dataset.builtFor = builtFor;
-        const old = svg.querySelector('.sl-stations');
-        if (old) old.remove();
-        /*
-          Station names sit under their stations, centred, and drop to a second
-          row only when they would actually run into the name before them.
-
-          The old rule dropped a name whenever its station was within 150 units
-          of the one before, whatever the names were - so "Odenplan", which is
-          short and clears "Stockholm City" comfortably, was pushed down a row
-          for no reason. The width is estimated from the text at about 6.8
-          units a character, which is close enough to decide an overlap.
-        */
-        const halfName = (name) => String(name || '').length * 3.4;
-        const rows = [];
-        corridor.forEach((st, i) => {
-          if (i === 0 || rows[i - 1] !== 0) { rows[i] = 0; return; }
-          const mine = px(xOf(i)) - halfName(st.name);
-          const theirs = px(xOf(i - 1)) + halfName(corridor[i - 1].name);
-          rows[i] = mine < theirs + 10 ? 1 : 0;
-        });
-        const stations = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-        stations.setAttribute('class', 'sl-stations');
-        /* Two bands rather than one rail: the lane a train runs in is the
-           line it rides on, which is how Trafiklab draws a network. */
-        stations.innerHTML =
-          /* Past the last station drawn, not stopping at it: the rail carries
-             on and a band ending at the final stop reads as the end of the
-             line. Where the line really does end - a terminus, marked in the
-             corridor - the band ends with it. */
-          `<line class="sl-band sl-band-a" x1="${railFrom}" y1="${laneY(true)}" x2="${railTo}" y2="${laneY(true)}"/>` +
-          (oneWay ? '' : `<line class="sl-band sl-band-b" x1="${railFrom}" y1="${laneY(false)}" x2="${railTo}" y2="${laneY(false)}"/>`) +
-          /* Where another line leaves this one. Line 43 shares the track as
-             far as Odenplan and then turns away; drawing the junction says
-             that, where simply stopping its trains at Odenplan would leave a
-             reader wondering where they went. */
-          (cfg.branches || []).map((b) => {
-            /* Two kinds of junction, drawn as mirror images: `after` is a line
-               leaving this one just past a station, `before` is one joining it
-               just short of a station. Either way the stub runs away from the
-               rail at an angle, in its own line's colour, and says where it
-               goes or where it comes from - a train that simply stops being
-               drawn at Odenplan, or appears out of nowhere at Upplands Väsby,
-               leaves the reader to guess. */
-            const joins = b.before !== undefined;
-            const k = corridor.findIndex((st) => st.siteId === (joins ? b.before : b.after));
-            if (k < 0) return '';
-            const away = joins ? -1 : 1;
-            /* Out from under the stop itself, not from a point beside it: the
-               stops are drawn after this, so the circle covers the join and
-               the branch reads as leaving the station rather than starting in
-               mid-air next to it. */
-            const bx = px(xOf(k));
-            const by = joins ? (oneWay ? RAIL_Y : laneY(false)) : laneY(true);
-            /* Straight, and at a true 45 degrees on screen. The two axes are
-               stretched by different amounts, so an equal rise and run in
-               viewBox units would not look like a diagonal at all - the run
-               has to be multiplied by that ratio. */
-            const drop = 66;
-            const ex = bx + away * drop * wide, ey = by + drop;
-            const d = `M${bx.toFixed(1)} ${by} L${ex.toFixed(1)} ${ey}`;
-            const label = `${esc(String(b.line))}` +
-              (joins ? (b.from ? ' ← ' + esc(b.from) : '') : (b.towards ? ' → ' + esc(b.towards) : ''));
-            return `<path class="sl-branch sl-branch-${esc(String(b.line))}" data-branch="${esc(String(b.line))}" d="${d}"/>` +
-              /* Anchored away from the line, not centred on the stub's end: a
-                 centred label sat under the station the branch leaves and ran
-                 into its name. */
-              `<text class="sl-branch-label" x="${(ex + away * 6 * wide).toFixed(1)}" y="${(ey + 20).toFixed(1)}" text-anchor="${joins ? 'end' : 'start'}">` +
-              `${label}</text>`;
-          }).join('') +
-          `<text class="sl-lane-label" x="${X0}" y="${laneY(true) - 46}" text-anchor="start">→ towards ${esc(towardsFar)}</text>` +
-          (oneWay ? '' : `<text class="sl-lane-label" x="${X1}" y="${laneY(false) + 112}" text-anchor="end">← towards ${esc(towardsNear)}</text>`) +
-          corridor.map((s, i) => {
-            const x = px(xOf(i)), home = i === homeIndex;
-            /* Centred under the stop, which is where a reader looks for it;
-               pulled in at the ends only when a centred name would hang off
-               the edge of the drawing. */
-            const half = halfName(s.name);
-            const anchor = x - half < 6 ? 'start' : x + half > VB_W - 6 ? 'end' : 'middle';
-            /* One ringed stop straddling both rails: it serves both
-               directions. About twice as tall as it is wide; the first
-               attempt was four times and came out spindly, and a circle
-               floating in the gap between the rails read as a hole rather
-               than a node. */
-            const r = home ? 19 : 16;
-            return `<g class="sl-station${home ? ' sl-station-home' : ''}">` +
-              `<rect class="sl-stop" x="${(x - r * wide).toFixed(1)}" y="${RAIL_Y - laneSpan - r}" ` +
-                `width="${(2 * r * wide).toFixed(1)}" height="${2 * (laneSpan + r)}" ` +
-                `rx="${(r * wide).toFixed(1)}" ry="${r}"/>` +
-              `<text x="${x}" y="${RAIL_Y + LANE + 78 + rows[i] * 19}" text-anchor="${anchor}">${esc(s.name)}</text></g>`;
-          }).join('');
-        svg.appendChild(stations);
-        let layer = svg.querySelector('.sl-trains');
-        if (!layer) {
-          layer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-          layer.setAttribute('class', 'sl-trains');
-        }
-        svg.appendChild(layer);
-      }
-      const trains = svg.querySelector('.sl-trains');
-
-      /* Running time between two adjacent stations, from any journey that has
-         forecasts at both, whichever way it was travelling - the same line
-         first, any line failing that. */
-      const runBetween = (i, k) => {
-        let any = null;
-        for (const m of memory.values()) {
-          if (m.times[i] && m.times[k]) {
-            const run = Math.abs(m.times[k] - m.times[i]);
-            if (run > 0) { if (m.line === '40') return run; any = any ?? run; }
-          }
-        }
-        return any;
-      };
-
-      const nowMs = now.getTime();
-      let placed = [];
-      /*
-        A GPS fix beats an estimate, so a train that reports its position is
-        drawn where it says it is, at the speed it says it is doing. The
-        forecast journeys are still computed - they carry the delay, the
-        destination and the punctuality ring, which the position feed does
-        not have - and each is matched to the nearest fix on the same line
-        going the same way. A journey with no fix is still drawn, from the
-        forecast, exactly as before.
-      */
-      const live = fixes;
-      const claimed = new Set();
-      /* One lookup by train number: no radius, no tie-break, no chance of
-         lending a fix to the train behind it. */
-      const byNumber = new Map();
-      for (const f of live) byNumber.set(f.number, f);
-
-      const ids = new Set([...journeys.keys(), ...memory.keys()]);
-      for (const id of ids) {
-        const j = journeys.get(id), m = memory.get(id);
-        if (!m) continue;
-        const forward = cfg.directionCode === null || m.directionCode === cfg.directionCode;
-        /* A one-way board is not interested in the other carriageway. */
-        if (oneWay && !forward) continue;
-
-        /*
-          A line that leaves this one, or joins it, is not on the main band
-          either side of its junction - it is on the curve that peels away.
-          Drawn there, a line 43 train visibly turns off at Odenplan instead
-          of simply ceasing to exist, and a line 41 train comes in off the
-          Märsta curve instead of appearing beside Upplands Väsby out of
-          nowhere. Both are the same sum: how far, in time, the train is from
-          the junction.
-        */
-        const br = branchOf.get(m.line);
-        const jt = br ? m.times[br.index] : null;
-        if (br && jt) {
-          const off = (br.joins ? jt - nowMs : nowMs - jt) / 1000;
-          if (off > 0) {
-            if (off > BRANCH_S) continue;         // past the end of the stub
-            const curve = svg.querySelector(`[data-branch="${br.line}"]`);
-            if (curve && curve.getTotalLength) {
-              const pt = curve.getPointAtLength((off / BRANCH_S) * curve.getTotalLength());
-              const smp = j ? j.sample : null;
-              const dly = smp ? smp.delayMin : 0;
-              placed.push({
-                id: 'br:' + id, x: pt.x, branchY: pt.y, forward, standing: false,
-                approaching: null, number: trainNumberOf(id), line: m.line,
-                label: br.joins ? `joining the line at ${corridor[br.index].name}`
-                                : `leaving the line at ${corridor[br.index].name}`,
-                kmh: null, delay: dly,
-                punctual: smp && CANCELLED.has(smp.state) ? 'cancel'
-                  : dly >= 2 ? 'late' : dly <= -2 ? 'early' : smp ? 'ontime' : 'unknown',
-                dest: m.destination || '', live: false,
-              });
-              continue;
-            }
-          }
-        }
-        const states = (j ? j.stops : []).map((d) => (d ? d.state : ''));
-        const where = locate(m.times, states, now, runBetween, forward ? FORWARD : REVERSE);
-        /* Found by number, so this is this journey's own train or nothing. */
-        const fix = byNumber.get(trainNumberOf(id)) || null;
-        if (!where && !fix) continue;
-        const sample = j ? j.sample : null;
-        let x, kmh = null, standing = false, approaching = null, label, bound = null, approachAt = null, departsIn = null;
-        if (fix) {
-          /* Identity, not proximity, so the fix is believed over the estimate
-             even where the forecasts still have the train approaching: it is
-             on the drawn stretch, and this is where it says it is. The lane
-             still comes from the journey's own direction_code, which is
-             steadier than a compass bearing taken while standing at a
-             platform. */
-          claimed.add(fix.id);
-          x = px(fix.u);
-          kmh = fix.kmh;
-          standing = fix.standing;
-          label = fix.standing ? 'standing' : 'position reported by the train';
-        } else if ('approaching' in where) {
-          if (where.secs > 20 * 60) continue;
-          const idx = where.approaching;
-          /*
-            A train that has not reached the first station on its journey is
-            usually somewhere off the diagram, coming towards it. But where
-            that station is a terminus, it is not coming from anywhere - it
-            starts there, and in the minutes before it leaves it is standing at
-            the platform in plain sight.
-
-            Uppsala C is exactly that, and it is also this board's own station,
-            so the next departure - the one the big number at the top is
-            counting down - was being left off the diagram entirely. The list
-            said six minutes and the platform was drawn empty.
-          */
-          if (idx === (forward ? 0 : n - 1) && corridor[idx] && corridor[idx].terminus) {
-            x = px(xOf(idx));
-            standing = true;
-            departsIn = where.secs;
-            label = `at ${corridor[idx].name}, leaves in ${Math.max(1, Math.round(where.secs / 60))} min`;
-          } else {
-            /* Anywhere else, it really has not arrived. Not at the board's own
-               station, though: the list above the diagram is about those. */
-            if (idx === homeIndex) continue;
-            /* Short of the station it is approaching, on the side it is coming
-               from, and clear of the stop marker rather than sitting on top of
-               it. Where exactly is settled below, once all the trains waiting
-               for this station are known and can be queued in arrival order. */
-            approachAt = idx;
-            x = px(xOf(idx));
-            approaching = where.secs;
-            label = `due at ${corridor[idx].name} in ${Math.max(1, Math.round(where.secs / 60))} min`;
-          }
-        } else if ('at' in where) {
-          x = px(xOf(where.at)); standing = true; label = `at ${corridor[where.at].name}`;
-        } else {
-          x = px(xOf(where.from) + (xOf(where.to) - xOf(where.from)) * where.f);
-          const km = hasGeometry ? Math.abs(cumulative[where.to] - cumulative[where.from]) : null;
-          kmh = km !== null && where.runSec > 0 ? Math.round(km / (where.runSec / 3600)) : null;
-          /* A hop is measured departure to departure, so a long stand at the
-             far station - Odenplan holds trains for a minute or two - lands
-             in the run and drags the implied speed down to walking pace.
-             Dwell cannot be told from running from these forecasts, so a
-             figure that low is not shown; the dot still moves. */
-          if (kmh !== null && kmh < 25) kmh = null;
-          label = `${corridor[where.from].name} → ${corridor[where.to].name}`;
-        }
-        const delay = sample ? sample.delayMin : 0;
-        const punctual = sample && CANCELLED.has(sample.state) ? 'cancel' : delay >= 2 ? 'late' : delay <= -2 ? 'early' : sample ? 'ontime' : 'unknown';
-        placed.push({ id: fix ? 'gps:' + fix.id : 'fc:' + id, x, forward, standing, approaching,
-          label, kmh, delay, punctual, number: trainNumberOf(id),
-          minX: bound && bound.min, maxX: bound && bound.max, approachAt, departsIn,
-          line: m.line, dest: m.destination || (forward ? farEnd : nearEnd), live: !!fix });
-      }
-
-      /* Fixes nothing on the board accounts for - a line the departure list
-         does not cover, or a train between two of our journeys - are drawn on
-         their own, with what the feed knows and nothing it does not. */
-      /*
-        Trafikverket carries every train on the rails, so a fix that matches no
-        departure is a real train - SJ, Mälartåg, Upptåget, freight - and these
-        used to be drawn, numbered rather than named, as an answer to whether
-        the track was busy.
-
-        They are not drawn any more. A chip reading "7856" next to one reading
-        "40" invites the reader to work out what it is, and there is no answer
-        on the board: the position feed carries no line and no headsign. The
-        diagram is for the pendeltåg, and an unmatched fix is left out rather
-        than shown as a puzzle. `lines` decides which count.
-      */
-
-      /* The gap that counts as overprinting is the width of a chip plus a
-         little air, not a fixed number: the chips are drawn in stretched
-         units, so on a narrow screen they occupy more than twice the viewBox
-         width they do on a wide one, and a constant would let them overlap
-         exactly where there is least room. */
-      /*
-        Trains too close together used to be stacked - one drawn further from
-        the rail than its neighbour. That is gone. Two trains on a line are
-        one after the other, not one above the other, so instead of moving a
-        train off the rail its position is nudged along it until the chips
-        clear each other.
-
-        The nudge costs a little truth about where a train is, and buys back
-        the order they are actually in, which is the thing a reader is trying
-        to see. Order is never changed: the sweep only ever pushes a train
-        away from the one behind it, so two trains cannot swap places.
-
-        It replaces a stacking rule and then a second, steadier stacking rule,
-        both of which had trains hopping between rows as gaps opened and
-        closed. There are no rows left to hop between.
-      */
-      /* The chip, plus air. There is no longer a chevron hanging off its
-         leading edge to leave room for. */
-      const minGap = 28 * wide + 8;
-      /* A few units of air at each end, so a chip parked at the far edge of
-         the queue is beside the boundary rather than hard against it. */
-      const leftStop = halfW + 16, rightStop = VB_W - halfW - 16;
-
-      /*
-        Trains still to arrive queue up outside the station, in the order they
-        will get there - the next one nearest the platform - and never on it.
-
-        Laying them out here rather than one at a time is the point. Each was
-        placed at its station's own position, so they all started on the same
-        spot; the sweep then spread them out in whatever order they happened to
-        come out of the map, and at the first station on the board, where there
-        is no room to the left, it spread them *rightwards across the platform*.
-        Now the queue is built in arrival order and pinned, and any train for
-        which there is genuinely no room is left off - the departure list above
-        the diagram is where the full order lives.
-      */
-      const queues = new Map();
-      for (const p of placed) {
-        if (p.approaching === null || p.approachAt == null) continue;
-        const key = p.approachAt + ':' + p.forward;
-        if (!queues.has(key)) queues.set(key, []);
-        queues.get(key).push(p);
-      }
-      for (const q of queues.values()) {
-        q.sort((a, b) => a.approaching - b.approaching);   // soonest first
-        const stationX = px(xOf(q[0].approachAt));
-        /* Out along the side they are coming from. */
-        const outward = q[0].forward ? -1 : 1;
-        const clear = halfW + 19 * wide + 7;
-        /*
-          The queue is flush with the edge of the drawing, not with the
-          platform: one train waiting sits at the far end of the space kept for
-          it, and a second appears beside it on the way in, rather than the
-          first shuffling outward to make room. The reserved space then reads
-          as a siding rather than as a gap that opens and closes.
-
-          Order within it is still the order they will arrive - the soonest
-          nearest the platform - so the queue grows away from the station as it
-          lengthens.
-        */
-        const outerX = outward < 0 ? leftStop : rightStop;
-        const room = Math.abs((stationX + outward * clear) - outerX);
-        const slots = Math.max(0, Math.floor(room / minGap) + 1);
-        const keep = Math.min(q.length, slots);
-        q.forEach((p, i) => {
-          if (i >= keep) { p.offDrawing = true; return; }
-          const at = outerX - outward * (keep - 1 - i) * minGap;
-          p.x = at;
-          p.minX = at; p.maxX = at;   // pinned: the sweep must not shuffle these
-        });
-      }
-      placed = placed.filter((p) => !p.offDrawing);
-      for (const lane of (oneWay ? [true] : [true, false])) {
-        /* Trains on a branch are not on this band and must not be shuffled
-           along it to make room. */
-        const group = placed.filter((p) => p.forward === lane && p.branchY == null).sort((a, b) => a.x - b.x);
-        /* Left to right, opening every gap that is too small and respecting
-           any train that must not be pushed further left. */
-        for (let i = 0; i < group.length; i++) {
-          if (group[i].minX != null && group[i].x < group[i].minX) group[i].x = group[i].minX;
-          if (i > 0 && group[i].x - group[i - 1].x < minGap) group[i].x = group[i - 1].x + minGap;
-        }
-        /* Then right to left, in case that pushed the last one off the end,
-           and respecting any train that must not be pushed further right. */
-        for (let i = group.length - 1; i >= 0; i--) {
-          if (group[i].maxX != null) group[i].x = Math.min(group[i].x, Math.max(group[i].maxX, leftStop));
-          if (group[i].x > rightStop) group[i].x = rightStop;
-          if (i > 0 && group[i].x - group[i - 1].x < minGap) group[i - 1].x = group[i].x - minGap;
-        }
-        /* And once more forwards, since that pass can push off the near end.
-           A lane crowded beyond what the drawing can hold will overlap again;
-           with three or four trains to a lane it never gets there. */
-        for (let i = 0; i < group.length; i++) {
-          /* Bounded by the approach side, but never outside the drawing: the
-             earlier version applied the bound after the edge clamp and put a
-             chip 45px off the right-hand side of the panel. */
-          if (group[i].minX != null) group[i].x = Math.max(group[i].x, Math.min(group[i].minX, rightStop));
-          if (group[i].x < leftStop) group[i].x = leftStop;
-          if (i + 1 < group.length && group[i + 1].x - group[i].x < minGap) group[i + 1].x = group[i].x + minGap;
-        }
-        /* How much room each one ended up with. The chips no longer overlap,
-           but the text under them is far wider than they are - "+7 min ·
-           ~92 km/h" is three chips long - so a train with a close neighbour
-           says less rather than printing over it. */
-        for (let i = 0; i < group.length; i++) {
-          const before = i > 0 ? group[i].x - group[i - 1].x : Infinity;
-          const after = i + 1 < group.length ? group[i + 1].x - group[i].x : Infinity;
-          group[i].tight = Math.min(before, after) < 110;
-        }
-      }
-
-      const seenIds = new Set();
-      for (const p of placed) {
-        seenIds.add(p.id);
-        let g = trains.querySelector(`[data-key="${CSS.escape(p.id)}"]`);
-        if (!g) {
-          g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-          g.setAttribute('data-key', p.id);
-          g.innerHTML = `<title></title>` +
-            `<rect class="sl-train-body" y="-12" height="24"/>` +
-            `<text class="sl-train-line" y="4" text-anchor="middle"></text>` +
-            `<text class="sl-train-speed" text-anchor="middle"></text>`;
-          trains.appendChild(g);
-        }
-        const y = p.branchY != null ? p.branchY : laneY(p.forward);
-        g.setAttribute('transform', `translate(${p.x.toFixed(1)} ${y})`);
-        g.setAttribute('class', `sl-train sl-line-${/^\d+$/.test(p.line) ? p.line : 'other'} sl-${p.punctual}`
-          + (p.standing ? ' sl-train-standing' : '') + (p.approaching !== null ? ' sl-train-approaching' : '')
-          + (p.live ? ' sl-train-live' : '') + (p.forward ? ' sl-lane-a' : ' sl-lane-b')
-          + (p.line ? '' : ' sl-train-unnamed'));
-        /* With no line, the train number is what there is to show, and four
-           digits need a smaller face than a two-digit line to fit the dot. */
-        g.querySelector('.sl-train-line').textContent = p.line || p.number || '';
-        /* A chevron on the leading edge, pointing the way the train goes. */
-        /* Drawn in stretched units so the chip is a chip and the chevron is
-           not a sliver - see the note on `wide` above. */
-        const bodyEl = g.querySelector('.sl-train-body');
-        bodyEl.setAttribute('x', (-halfW).toFixed(1));
-        bodyEl.setAttribute('width', (2 * halfW).toFixed(1));
-        bodyEl.setAttribute('rx', (6 * wide).toFixed(1));
-        bodyEl.setAttribute('ry', '8');
-        /* No chevron: which way a train is going is the lane it is in, and on
-           a one-way board there is only one. */
-        const speed = g.querySelector('.sl-train-speed');
-        speed.setAttribute('y', p.forward ? -20 : 30);
-        /* "8 min", not "in 8 min": the label is wider than the chip it sits
-           under, and at three trains queued outside a station the two extra
-           characters were enough to run the labels into each other and push
-           the outermost one off the left of the drawing. 29 viewBox units
-           against 47. */
-        speed.textContent = p.approaching !== null ? `${Math.max(1, Math.round(p.approaching / 60))} min`
-          /* Standing at its terminus with a departure time: what matters is
-             when it goes, not that it is doing nought. */
-          : p.departsIn != null ? `${Math.max(1, Math.round(p.departsIn / 60))} min`
-          : p.punctual === 'late' ? `+${p.delay} min${p.kmh !== null && !p.standing && !p.tight ? ` · ${p.live ? '' : '~'}${p.kmh} km/h` : ''}`
-          /* A reported speed is exact; only an inferred one gets a tilde. A
-             train that is not moving says so - a blank reads as "no data",
-             which is a different thing entirely. */
-          : p.standing ? '0 km/h'
-          : (p.kmh === null || p.tight) ? ''
-          : `${p.live ? '' : '~'}${p.kmh} km/h`;
-        const who = !p.line ? `Train ${p.number}, towards ${p.heading}`
-          : p.dest ? `Line ${p.line} to ${p.dest}` : `Line ${p.line}, towards ${p.heading}`;
-        g.querySelector('title').textContent =
-          `${who}: ${p.label}` + (p.kmh !== null && !p.standing && p.approaching === null ? `, ${p.live ? '' : 'about '}${p.kmh} km/h` : '')
-          + (p.punctual === 'late' ? `, ${p.delay} min late` : p.punctual === 'early' ? `, ${-p.delay} min early` : p.punctual === 'cancel' ? ', cancelled' : p.punctual === 'ontime' ? ', on time' : '');
-      }
-      for (const g of [...trains.children]) if (!seenIds.has(g.getAttribute('data-key'))) g.remove();
-
-
-      /* The rings, and nothing the drawing already says. There used to be a
-         key per line as well, but every chip has its line printed on it, and a
-         "live GPS" key whose swatch could not be told from "on time" - that
-         difference is the tilde on an estimated speed. On time and late are
-         the code a reader is always meeting; the rarer states are named only
-         while one is on the line. */
-      $('sl-legend').innerHTML =
-        `<span class="sl-key"><i class="sl-key-ring sl-ontime"></i> on time</span>` +
-        `<span class="sl-key"><i class="sl-key-ring sl-late"></i> late</span>`
-        + (placed.some((p) => p.punctual === 'cancel') ? `<span class="sl-key"><i class="sl-key-ring sl-cancel"></i> cancelled</span>` : '')
-        + (placed.some((p) => p.approaching !== null) ? `<span class="sl-key"><i class="sl-key-ring sl-key-approaching"></i> not here yet</span>` : '');
-      const a = placed.filter((p) => p.forward && p.approaching === null).length;
-      const b = placed.filter((p) => !p.forward && p.approaching === null).length;
-      const coming = placed.length - a - b;
-      const parts = [];
-      if (a) parts.push(`${a} towards ${towardsFar}`);
-      if (b) parts.push(`${b} towards ${towardsNear}`);
-      if (coming) parts.push(`${coming} approaching`);
-      const liveCount = placed.filter((p) => p.live).length;
-      const source = !cfg.trainsUrl
-        ? " Positions and speeds are estimated from SL's forecasts at each station."
-        : fixesError && !liveCount
-          ? " Live positions are unavailable, so these are estimated from SL's forecasts."
-          : liveCount === placed.length && liveCount
-            ? ' Positions and speeds are reported by the trains themselves.'
-            : liveCount
-              ? ` ${liveCount} of these report their own position and speed; the rest are estimated from SL's forecasts.`
-              : " Positions and speeds are estimated from SL's forecasts at each station.";
-      $('sl-track-note').textContent = (parts.length ? `${placed.length} train${placed.length === 1 ? '' : 's'}: ${parts.join(', ')}.` : 'No train on this stretch right now.') + source;
-    }
-
-    function badge(d) {
-      if (CANCELLED.has(d.state)) return '<span class="sl-badge sl-badge-cancel">Cancelled</span>';
-      if (d.delayMin >= 2) return `<span class="sl-badge sl-badge-late">+${d.delayMin} min</span>`;
-      if (d.delayMin <= -2) return `<span class="sl-badge sl-badge-early">${d.delayMin} min</span>`;
-      const label = STATE_LABEL[d.state];
-      if (label) return `<span class="sl-badge">${esc(label)}</span>`;
-      if (d.prediction === 'LOSTCONTACT' || d.prediction === 'UNRELIABLE') return '<span class="sl-badge sl-badge-warn">Position uncertain</span>';
-      return '<span class="sl-badge sl-badge-ok">On time</span>';
-    }
-
-    /* Under two minutes the count is shown to the second: that is when it is
-       being watched, and a number that visibly moves is what "live" means. */
-    function countdown(d, now) {
-      if (CANCELLED.has(d.state)) return { big: '—', small: 'cancelled' };
-      if (AT_PLATFORM.has(d.state)) return { big: 'Now', small: 'at the platform' };
-      const sec = Math.round((d.expected - now) / 1000);
-      if (sec <= 0) return { big: 'Now', small: 'departing' };
-      if (sec < 120) return { big: `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`, small: 'min:sec' };
-      const m = Math.round(sec / 60);
-      if (m < 60) return { big: String(m), small: 'minutes' };
-      /* Past an hour a count of minutes stops meaning anything, so the clock
-         time is shown instead. With a twenty-hour window that time is often
-         tomorrow's, and "04:26" seen at half past eleven at night reads as
-         four hours ago unless the day is said out loud. */
-      const midnight = (t) => { const x = new Date(t); x.setHours(0, 0, 0, 0); return x.getTime(); };
-      const days = Math.round((midnight(d.expected) - midnight(now)) / 86400000);
-      return { big: hhmm(d.expected), small: 'departure', day: days };
-    }
-
-    /* "At Solna 14:44": the time the train is expected at the far end, red
-       when that is two minutes or more behind the timetable, as a late
-       departure is. Nothing at all until the planner has answered. */
-    const arrivalTime = (arr) =>
-      `<span class="sl-arr-time${arr.late >= 2 ? ' sl-arr-late' : ''}">${hhmm(arr.when)}</span>`;
-
-    function renderHero(d, now) {
-      const c = countdown(d, now);
-      const cancelled = CANCELLED.has(d.state);
-      const arr = arrivalOf(d);
-      return `
-        <div class="sl-hero${cancelled ? ' sl-hero-cancel' : ''}">
-          <div class="sl-count">
-            <span class="sl-count-big">${tabular(c.big)}</span>
-            <span class="sl-count-small">${esc(c.day ? (c.day === 1 ? 'tomorrow' : `in ${c.day} days`) : c.small)}</span>
-          </div>
-          <div class="sl-details">
-            <div class="sl-line-row">
-              <span class="sl-line">${esc(d.line)}</span>
-              <span class="sl-dest">${esc(d.destination)}</span>
-              ${badge(d)}
-            </div>
-            <div class="sl-times">
-              <span class="sl-time-label">Scheduled</span>
-              <span class="sl-time${d.delayMin >= 2 ? ' sl-time-struck' : ''}">${hhmm(d.scheduled)}</span>
-              ${d.delayMin >= 2 || d.delayMin <= -2 ? `<span class="sl-time-label">Expected</span><span class="sl-time sl-time-strong">${hhmm(d.expected)}</span>` : ''}
-              ${d.platform ? `<span class="sl-time-label">Platform</span><span class="sl-platform">${esc(d.platform)}</span>` : ''}
-              ${arr ? `<span class="sl-time-label">At ${esc(cfg.toName)}</span><span class="sl-time sl-arr">${arrivalTime(arr)}</span>` : ''}
-            </div>
-            ${d.deviations.length ? `<div class="sl-row-dev">${d.deviations.map((x) => esc(x.message)).join('<br>')}</div>` : ''}
-          </div>
-        </div>`;
-    }
-
-    function renderRow(d, now) {
-      const c = countdown(d, now);
-      const unit = c.day ? (c.day === 1 ? ' tomorrow' : ` in ${c.day} days`)
-        : (c.big === 'Now' || CANCELLED.has(d.state) || c.small !== 'minutes') ? '' : ' min';
-      const arr = arrivalOf(d);
-      return `
-        <li class="sl-row${CANCELLED.has(d.state) ? ' sl-row-cancel' : ''}">
-          <span class="sl-row-count">${tabular(c.big)}<small>${unit}</small></span>
-          <span class="sl-row-time">${hhmm(d.scheduled)}${d.delayMin >= 2 ? ` <span class="sl-row-exp">→ ${hhmm(d.expected)}</span>` : ''}</span>
-          ${cfg.toSiteId ? `<span class="sl-row-arr sl-arr">${arr ? `<small>at ${esc(cfg.toName)}</small> ${arrivalTime(arr)}` : ''}</span>` : ''}
-          <span class="sl-row-dest"><span class="sl-line sl-line-sm">${esc(d.line)}</span> ${esc(d.destination)}</span>
-          <span class="sl-row-plat">${d.platform ? 'Pl. ' + esc(d.platform) : ''}</span>
-          <span class="sl-row-badge">${badge(d)}</span>
-          ${d.deviations.length ? `<span class="sl-row-dev">${d.deviations.map((x) => esc(x.message)).join('<br>')}</span>` : ''}
-        </li>`;
+      paintNote(t, first);
+      fillLater();
+      refreshOpen();
     }
 
     /* --- Is anybody actually looking? ---------------------------------
@@ -1544,14 +813,18 @@
 
        A stopped board says it has stopped. Silently showing minute counts
        that are no longer being checked is the one thing a departure board
-       must never do, so pausing greys it and names the reason. */
+       must never do, so pausing greys it and names the reason.
+
+       A reminder that is set is somebody waiting to be told, looking or not:
+       then the home station alone is asked, once a minute. */
 
     let onScreen = true;
     let lastActivity = Date.now();
     let pausedReason = null;
+    let lastAnswer = null;
     /* idleMs: 0 disables the idle gate entirely, for an unattended screen. */
-    const idleMs = cfg.idleMs > 0 ? cfg.idleMs : Infinity;
-    const active = () => !document.hidden && onScreen && (Date.now() - lastActivity) <= idleMs;
+    const idleMs = () => (cfg.idleMs > 0 && !LEAVE.screen.on() ? cfg.idleMs : Infinity);
+    const active = () => !document.hidden && onScreen && (Date.now() - lastActivity) <= idleMs();
 
     function start() {
       stop();
@@ -1568,7 +841,8 @@
       if (refreshTimer) clearTimeout(refreshTimer);
       if (tickTimer) clearInterval(tickTimer);
       if (gpsTimer) clearInterval(gpsTimer);
-      refreshTimer = null; tickTimer = null; gpsTimer = null;
+      if (watchTimer) clearTimeout(watchTimer);
+      refreshTimer = null; tickTimer = null; gpsTimer = null; watchTimer = null;
     }
 
     function paintPaused() {
@@ -1578,10 +852,19 @@
       if (pausedReason === reason) return;
       pausedReason = reason;
       root.classList.add('sl-paused');
-      $('sl-body').setAttribute('aria-busy', 'false');
       const el = $('sl-live');
       el.className = 'sl-live sl-live-paused';
-      el.textContent = 'Paused \u2014 ' + reason;
+      el.textContent = 'Paused — ' + reason;
+    }
+
+    function watch() {
+      if (watchTimer) clearTimeout(watchTimer);
+      watchTimer = null;
+      if (!reminder || reminder.said || tickTimer !== null) return;
+      const left = LEAVE.remindAt(reminder.d, walk) - LEAVE.EARLY - now();
+      watchTimer = setTimeout(() => {
+        askStation(home).then(takeHome).catch(quiet('sl-board:watch')).finally(() => { checkReminder(); paintStrip(now()); watch(); });
+      }, Math.max(1000, Math.min(WATCH_MS, left)));
     }
 
     /* One place decides whether the timers run, so three independent signals
@@ -1590,6 +873,7 @@
       if (active()) { if (tickTimer === null) start(); return; }
       if (tickTimer !== null) stop();
       paintPaused();
+      if (!watchTimer) watch();
     }
 
     /* The one-second tick costs nothing and touches no network, so it doubles
@@ -1601,11 +885,16 @@
 
     const onActivity = () => {
       lastActivity = Date.now();
+      LEAVE.screen.hold();
       /* Only worth a call when stopped; while running there is nothing to do
          but note the time, and this fires on every mouse move. */
       if (tickTimer === null) sync();
     };
-    const onVisibility = () => sync();
+    const onVisibility = () => {
+      if (document.hidden) keepLast();
+      else LEAVE.screen.hold();
+      sync();
+    };
     /* pageshow fires right after load and focus when the window is given
        focus, so on a plain page load both arrive on top of the first fetch.
        Data a few seconds old does not need asking for again - and a board
@@ -1630,17 +919,86 @@
       observer.observe(root);
     }
 
+    /* ── The last answer, for the next visit ──────────────────────────────── */
+
+    /* A commuter opens the page again and again within minutes, on a phone's
+       connection. Until SL has answered, what it said last time is shown, and
+       the corner says from when. Written when the page is left, not every ten
+       seconds. */
+    const LAST_KEY = `kvot.sl.last.${cfg.siteId}`;
+    function keepLast() {
+      if (!lastAnswer || fetchedAt === null) return;
+      try {
+        localStorage.setItem(LAST_KEY, JSON.stringify({ at: fetchedAt, answer: {
+          departures: (lastAnswer.departures || []).filter((d) => cfg.keep(DATA.departure(d, now()))), stop_deviations: lastAnswer.stop_deviations } }));
+      } catch (e) { /* no storage: the next visit starts empty */ }
+    }
+    function takeLast() {
+      try {
+        const last = JSON.parse(localStorage.getItem(LAST_KEY));
+        const age = last ? Date.now() - last.at : Infinity;
+        if (!(age >= 0 && age < LAST_MS)) return;
+        listed = last.answer.departures.map((d) => DATA.departure(d, now())).filter(cfg.keep).sort(byExpected);
+        if (listed.length) fetchedAt = last.at;
+      } catch (e) { listed = []; }
+    }
+
+    /* ── The controls ─────────────────────────────────────────────────────── */
+
+    $('sl-gear').addEventListener('click', () => {
+      const box = $('sl-settings');
+      box.hidden = !box.hidden;
+      $('sl-gear').setAttribute('aria-expanded', String(!box.hidden));
+      if (!box.hidden) paintSettings();
+    });
+    function paintSettings() {
+      /* One told elsewhere, or by an older page, that is not on the list. */
+      if (walk && !walks.includes(walk)) $('sl-walk').add(new Option(`${walk} min`, String(walk)));
+      $('sl-walk').value = String(walk);
+      $('sl-awake').checked = LEAVE.screen.on();
+      $('sl-awake-row').hidden = !LEAVE.screen.can();
+      $('sl-dark').checked = document.documentElement.getAttribute('data-theme') === 'dark';
+    }
+    $('sl-walk').addEventListener('change', () => { walk = LEAVE.whole($('sl-walk').value); LEAVE.storeWalk(cfg.siteId, walk); render(); });
+    $('sl-awake').addEventListener('change', () => LEAVE.screen.set($('sl-awake').checked));
+    $('sl-dark').addEventListener('change', () => { if (typeof KVOT === 'object' && KVOT.toggleTheme) KVOT.toggleTheme(); });
+    $('sl-strip-button').addEventListener('click', () => {
+      if (notFound) { notFound = ''; address(open && open.d ? DATA.addressOf(open.d) : ''); render(); } else dropReminder();
+    });
+    if (plan) {
+      $('sl-later').addEventListener('click', () => { laterWanted = Math.min(LATER_MAX, Math.min(laterWanted, later.length) + LATER_STEP); laterFrom = 0; laterSaid = ''; render(); });
+      $('sl-fewer').addEventListener('click', () => { laterWanted = 0; later = []; laterSaid = ''; render(); $('sl-later').focus(); });
+      $('sl-when-button').addEventListener('click', () => { when.toggle(); render(); });
+      when.closeButton.addEventListener('click', () => { when.close(); $('sl-when-button').focus(); });
+    }
+    /* Escape closes what is open, the innermost first. */
+    root.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (panel.contains(e.target)) closeTrain(true);
+      else if (when && $('sl-when').contains(e.target)) { when.close(); $('sl-when-button').focus(); }
+      else if ($('sl-settings').contains(e.target)) { $('sl-gear').click(); $('sl-gear').focus(); }
+      else return;
+      e.preventDefault();
+    });
+
     const ACTIVITY = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'];
     for (const name of ACTIVITY) global.addEventListener(name, onActivity, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
     global.addEventListener('online', onWake);
     global.addEventListener('pageshow', onWake);
     global.addEventListener('focus', onWake);
+    global.addEventListener('pagehide', keepLast);
+    global.addEventListener('hashchange', openFromAddress);
     /* There is no refresh button. The board fetches every ten seconds on its
        own, and a paused one resumes - fetching at once - on any click, key or
        scroll, which the activity listeners above already catch. */
 
+    takeLast();
+    if (LEAVE.screen.stored()) LEAVE.screen.set(true);
+    takeReminder();
+    render();
     sync();
+    openFromAddress();
     const handle = {
       /* The configuration as it was resolved, so a console or a test can
          re-mount the same board with one thing changed. */
@@ -1659,13 +1017,15 @@
         global.removeEventListener('online', onWake);
         global.removeEventListener('pageshow', onWake);
         global.removeEventListener('focus', onWake);
+        global.removeEventListener('pagehide', keepLast);
+        global.removeEventListener('hashchange', openFromAddress);
       },
     };
     root.__slBoard = handle;
     return handle;
   }
 
-  global.KVOT_SL = { mountBoard, shape, parseLocal, locate, kmBetween, STATE_LABEL,
-    trainNumberOf, tripNumberOf, runsForward,
-    REFRESH_MS, STALE_MS, FORECAST_MIN, GPS_MS, GPS_CORRIDOR_KM, IDLE_MS };
+  global.KVOT_SL = { mountBoard, shape: DATA.departure, parseLocal: TIME.parse, STATE_LABEL: DATA.STATE_LABEL,
+    trainNumberOf: DATA.trainNumberOf, tripNumberOf: DATA.tripNumberOf,
+    REFRESH_MS, STALE_MS, FORECAST_MIN, GPS_MS, IDLE_MS };
 })(window);
