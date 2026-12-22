@@ -480,7 +480,8 @@
       // the stored value, not its label: what is typed is stored
       const v = SM.table.storedOf(c, row);
       input.value = initial != null ? initial : (isMissing(v) ? '' : valueText(c, v));
-      this.editing = { row, col, input };
+      // (the text as the editor opens with it: left as it is, the cell is left as it is)
+      this.editing = { row, col, input, text0: initial != null ? null : input.value };
       this.inner.append(input);
       this._placeEditor();
       input.focus();
@@ -510,9 +511,10 @@
       const c = t.columns[e.col];
       const text = e.input.value.trim();
       e.input.remove();
-      let v = text;
-      if (c.isNumeric && c.format && /date/.test(c.format.kind || '')) v = text === '' ? NaN : SM.io.parseDate(text);
-      else if (c.isNumeric) v = SM.table.toNumber(text.replace(',', '.'));
+      // Nothing typed, nothing changed: the editor shows a number as the grid
+      // writes it (rounded, a percent, ∞), which is not always the number.
+      if (e.text0 != null && e.input.value === e.text0) { this._render(); return; }
+      const v = typedValue(c, text);
       const old = SM.table.storedOf(c, e.row);
       const same = c.isNumeric ? (Number.isNaN(old) && Number.isNaN(v)) || old === v : (old ?? '') === (v ?? '');
       if (same) { this._render(); return; }
@@ -635,10 +637,7 @@
       for (let i = 0; i < lines.length; i++) for (let j = 0; j < lines[i].length; j++) {
         const c = t.columns[c0 + j];
         if (!c || c.formula) continue;
-        let v = lines[i][j];
-        if (c.isNumeric && c.format && /date/.test(c.format.kind || '')) v = String(v).trim() === '' ? NaN : SM.io.parseDate(String(v).trim());
-        else if (c.isNumeric) v = SM.table.toNumber(String(v).replace(',', '.'));
-        t.setCell(r0 + i, c.id, v, { silent: true });
+        t.setCell(r0 + i, c.id, c.isNumeric ? typedValue(c, lines[i][j]) : lines[i][j], { silent: true });
       }
       t._changed('data', { pasted: true });      // (the data version too: results computed before are stale)
       SM.ui.toast(`Pasted ${lines.length} × ${wide} cells at row ${r0 + 1}${extra ? ` (${extra} column${extra === 1 ? '' : 's'} added)` : ''}`);
@@ -665,5 +664,26 @@
     return String(v);
   }
 
-  SM.grid = Object.freeze({ Grid, cellText, valueText, ROW_H });
+  /* What a text typed into a cell of column c stores, the other way round
+     from valueText(): a number (a date as its number; NaN for no number),
+     or the text. A decimal comma is a point; in a column shown as percent
+     12.5% is 0.125 (12.5 without the sign is 12.5); ∞ and −∞ are the
+     infinities, as the grid writes them; a date is one the calendar has. */
+  function typedValue(c, text) {
+    const s = String(text == null ? '' : text).trim();
+    if (!c.isNumeric) return s;
+    if (c.format && /date/.test(c.format.kind || '')) {
+      const v = s === '' ? NaN : SM.io.parseDate(s);
+      // a day the calendar has not got (2024-02-30) is no date: the parser carries it over into March
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+      if (!Number.isNaN(v) && m) { const d = new Date(v); if (d.getUTCFullYear() !== +m[1] || d.getUTCMonth() + 1 !== +m[2] || d.getUTCDate() !== +m[3]) return NaN; }
+      return v;
+    }
+    const x = s.replace(',', '.');
+    if (/^[-+−]?∞$/.test(x)) return /^[-−]/.test(x) ? -Infinity : Infinity;
+    if (c.format && c.format.kind === 'percent' && /%$/.test(x)) return SM.table.toNumber(x.slice(0, -1)) / 100;
+    return SM.table.toNumber(x);
+  }
+
+  SM.grid = Object.freeze({ Grid, cellText, valueText, typedValue, ROW_H });
 }(typeof self !== 'undefined' ? self : this));

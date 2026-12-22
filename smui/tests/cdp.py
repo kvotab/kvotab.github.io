@@ -7,7 +7,11 @@
     await page.close()
 
 page.errors collects uncaught exceptions, page.console console errors and
-warnings. The ports come from SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults
+warnings, and page.dialogs the browser's own boxes (its question before a
+page with unsaved work is left, an alert): each is answered at once, so
+that the page goes on, with yes (leave) unless page.accept_dialogs is False,
+and after page.dialog_wait seconds where a test has the box stand a while,
+as it does before a person answers. The ports come from SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults
 8791 and 9291); start the server on the repository root and headless Chrome
 as ../../rb/tests/README.md shows, on those ports.
 """
@@ -34,6 +38,9 @@ class Page:
         self.errors = []
         self.console = []
         self.drags = []       # the drags Chrome intercepts (Input.dragIntercepted), for drag_to()
+        self.dialogs = []     # the browser's own boxes, as they opened: {'type': 'beforeunload', 'message': ...}
+        self.accept_dialogs = True
+        self.dialog_wait = 0
 
     async def call(self, method, params=None, session=None, timeout=120):
         self.n += 1
@@ -53,6 +60,10 @@ class Page:
                 m = r.get('method')
                 if m == 'Input.dragIntercepted':
                     self.drags.append(r['params'])
+                elif m == 'Page.javascriptDialogOpening':
+                    # (answered from a task of its own: the answer's reply comes through this loop)
+                    self.dialogs.append({'type': r['params'].get('type'), 'message': r['params'].get('message', '')})
+                    asyncio.create_task(self._answer())
                 elif m == 'Runtime.exceptionThrown':
                     d = r['params']['exceptionDetails']
                     self.errors.append(str(d.get('exception', {}).get('description') or d.get('text', ''))[:600])
@@ -61,6 +72,14 @@ class Page:
                 if 'id' in r and r['id'] in self.pending and not self.pending[r['id']].done():
                     self.pending[r['id']].set_result(r)
         except websockets.ConnectionClosed:
+            pass
+
+    async def _answer(self):
+        try:
+            if self.dialog_wait:
+                await asyncio.sleep(self.dialog_wait)
+            await self.call('Page.handleJavaScriptDialog', {'accept': self.accept_dialogs}, session=self.sid, timeout=10)
+        except Exception:      # (the box is gone already)
             pass
 
     async def ev(self, expr, timeout=120):

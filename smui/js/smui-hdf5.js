@@ -127,7 +127,7 @@
       ui.resume(`Reading ${file.name}…`);
       const res = await call('read', { fid, plan: planned, fileName: file.name }, ui.progress);
       const tables = res.tables.map((t) => tableOf(app, t));
-      tables.forEach((t, i) => app.addTable(t, { show: i === 0 }));
+      tables.forEach((t, i) => app.addTable(t, { show: i === 0, saved: true }));      // (as the file has them)
       if (res.failed.length) SM.ui.toast(`${file.name}: ${res.failed.map((f) => `${f.name} could not be read (${f.why})`).join('; ')}`, { error: true });
       else if (tables.length === 1) SM.ui.toast(`Opened ${file.name}: ${fmtN(tables[0].nrows)} rows × ${fmtN(tables[0].columns.length)} columns`);
       else if (tables.length) SM.ui.toast(`Opened ${file.name}: ${tables.length} tables`);

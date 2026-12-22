@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""smui.html in a real browser: Find in a data table (smui-find.js), and Select Duplicate Rows.
+"""smui.html in a real browser: Find and Replace in a data table (smui-find.js), and Select Duplicate Rows.
 
 Edit > Find… and ctrl/⌘+F with a table in front open a line under the
 grid's bar (the grid keeps its place): the text typed is looked for in
@@ -20,6 +20,19 @@ slices, its matches kept to 200,000 cells while every row is counted.
 Escape and × close the line and take the marks away. ctrl/⌘+F is left to
 the browser in the line itself, in a text field, with a dialog open, and
 on a tab that is no table. The line's (i); a phone; the dark theme.
+
+Replace (Edit > Replace…, or Replace ▾ in the line) shows a second line:
+Replace changes the cell the cursor is on and goes to the next match (with
+the cursor on none it goes to one first), Enter in its box likewise, and
+Replace All every cell with a match, in one step of Undo. The text is
+replaced at every place in a cell, the whole cell with Whole cell, taken
+away by an empty box (a cell left with nothing is missing); what a cell
+becomes is stored as if typed: a number, a percent, a date the calendar
+has. Left as they are, and counted: a cell that would hold no number or no
+date, a formula column's cell (which follows its columns), and a text that
+stands in a value label only. A typed hyphen finds a negative number. A
+cell whose editor is opened and left as it is keeps its value, whatever
+the grid rounds it to.
 
 Rows > Row Selection > Select Duplicate Rows: the rows that repeat an
 earlier one, in every column or in the selected ones, a missing value like
@@ -69,6 +82,14 @@ window.__find = async (q, { cs = null, whole = null, from = [0, 0] } = {}) => {
 };
 window.__settle = async (ms = 320) => { await new Promise((r) => setTimeout(r, ms)); const f = __f(); for (let i = 0; i < 600 && f && f.scanning; i++) await new Promise((r) => setTimeout(r, 20)); return __bar(); };
 window.__toast = () => { const t = document.querySelector('.sm-toast'); return t ? t.textContent : null; };
+// Replace: what to find and what to put there, the second line shown; then the search is waited for
+window.__rep = async (q, put, o = {}) => { const f = SM.find.open(__g()); f.showReplace(true, { focus: false }); f.withInput.value = put; document.querySelectorAll('.sm-toast').forEach((x) => x.remove()); return __find(q, { cs: false, whole: false, ...o }); };
+window.__done = async () => { await new Promise((r) => setTimeout(r, 60)); const f = __f(); for (let i = 0; i < 900 && f.scanning; i++) await new Promise((r) => setTimeout(r, 20)); return __bar(); };
+// a column's stored values (a missing number as null), and the step Undo would take back
+window.__vals = (name) => { const t = SM.app.current; return t.storedValues(t.col(name)).map((v) => (typeof v === 'number' && Number.isNaN(v) ? null : v)); };
+window.__undoLabel = () => { const u = SM.app.undoStack; return u.length ? u[u.length - 1].label : null; };
+window.__all = async () => { __f().replaceAll(); await __done(); return __toast(); };
+window.__only = (name) => { const g = __g(); g.colSel.clear(); if (name) g.colSel.add(SM.app.current.col(name).id); g._layout(); g._render(); SM.app.emit('columnselection', []); };
 window.__sel = () => SM.app.current.rowsWith('selected');
 // ctrl/⌘+F as the page sees it, on an element: whether the page took it
 window.__ctrlF = (on, meta = false) => { const ev = new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', ctrlKey: !meta, metaKey: meta, bubbles: true, cancelable: true }); on.dispatchEvent(ev); return ev.defaultPrevented; };
@@ -85,6 +106,23 @@ TABLE = r'''(() => {
   ] });
   SM.app.addTable(t);
   return [t.nrows, t.columns.length];
+})()'''
+
+
+REPLACE = r'''(() => {
+  const day = (s) => SM.io.parseDate(s);
+  const t = new SM.Table({ name: 'Replace me', columns: [
+    { name: 'word', dataType: 'character', values: ['cat', 'Cat', 'dog', 'catcat', '', 'concat'] },
+    { name: 'n', dataType: 'numeric', values: [12, 120, -5.5, 999, 3.14159, 12] },
+    { name: 'pct', dataType: 'numeric', format: { kind: 'percent' }, values: [0.125, 0.5, 0.12, 0.2, 0.3, 0.125] },
+    { name: 'day', dataType: 'numeric', format: { kind: 'date' }, values: [day('2024-03-12'), day('2024-03-13'), NaN, day('1999-12-31'), day('2024-04-01'), day('2025-01-12')] },
+    { name: 'grade', dataType: 'numeric', modelingType: 'ordinal', valueLabels: { 1: 'low', 2: 'high' }, values: [1, 2, 1, 2, 1, 3] },
+    { name: 'code', dataType: 'numeric', missingCodes: [999], values: [1, 999, 2, 999, 3, 4] },
+    { name: 'pi', dataType: 'numeric', format: { kind: 'fixed', digits: 2 }, values: [3.14159, 2.71828, 1.41421, 1.73205, 0.57722, 1.61803] },
+  ] });
+  SM.app.addTable(t);
+  SM.formula.apply(t, t.addColumn({ name: 'twice', dataType: 'numeric', values: [] }), ':n * 2');
+  return [t.nrows, t.columns.map((c) => c.name), __vals('twice')];
 })()'''
 
 
@@ -119,6 +157,138 @@ async def typ(page, text):
     await asyncio.sleep(0.1)
 
 
+async def replacing(page):
+    """Replace and Replace All, on a table of its own."""
+    r = await page.ev(REPLACE)
+    check('a table to replace in, its formula column twice n', r, [6, ['word', 'n', 'pct', 'day', 'grade', 'code', 'pi', 'twice'], [24, 240, -11, 1998, 6.28318, 24]])
+
+    # ---- the second line ---------------------------------------------------------------------------------------------------------
+    r = await page.ev('''(async () => { SM.app.menuItems('Edit').find((x) => x.label === 'Replace…').action(); await new Promise((r) => setTimeout(r, 150)); const g = __g(), f = g.finder;
+      const a = f.input.getBoundingClientRect(), b = f.rep.getBoundingClientRect(), bar = f.bar.getBoundingClientRect(), gb = g.scroller.getBoundingClientRect();
+      return { open: !f.bar.hidden, shown: !f.rep.hidden, toggle: [f.repToggle.textContent, f.repToggle.getAttribute('aria-expanded')], focus: document.activeElement === f.input,
+        under: b.top >= a.bottom - 0.5 && b.bottom <= bar.bottom + 0.5, grid: Math.abs(gb.top - bar.bottom) < 1.5, label: f.withInput.getAttribute('aria-label'), has: [...f.rep.querySelectorAll('button')].map((x) => x.textContent), off: [f.repBtn.disabled, f.allBtn.disabled] }; })()''')
+    check('Edit > Replace… opens the line with a second line under the first: a box for what to put there, Replace and Replace All (off, nothing being found), the grid under both, the keyboard in the box to find',
+          r, {'open': True, 'shown': True, 'toggle': ['Replace ▴', 'true'], 'focus': True, 'under': True, 'grid': True, 'label': 'Replace with', 'has': ['Replace', 'Replace All'], 'off': [True, True]})
+    await click_on(page, '__f().repToggle')
+    r1 = await page.ev('(() => { const f = __f(); return [f.rep.hidden, f.repToggle.textContent, f.repToggle.getAttribute("aria-expanded"), document.activeElement === f.input]; })()')
+    await click_on(page, '__f().repToggle')
+    r2 = await page.ev('(() => { const f = __f(); return [f.rep.hidden, f.repToggle.textContent, f.repToggle.getAttribute("aria-expanded"), document.activeElement === f.withInput]; })()')
+    check('Replace ▾ hides the second line and shows it again, the keyboard in its box', (r1, r2), ([True, 'Replace ▾', 'false', True], [False, 'Replace ▴', 'true', True]))
+    b = await page.ev('__rep("cat", "bird")')
+    check('cat is in four cells, the cursor on the first', (b['says'], b['cursor'], await page.ev('[__f().repBtn.disabled, __f().allBtn.disabled]')), ('1 of 4 cells, in 4 rows', [0, 0], [False, False]))
+    r = await page.ev('''(async () => { SM.app.menuItems('Edit').find((x) => x.label === 'Replace…').action(); await new Promise((r) => setTimeout(r, 120)); const f = __f(); return [document.activeElement === f.withInput, f.withInput.selectionStart === 0 && f.withInput.selectionEnd === 4]; })()''')
+    check('Edit > Replace… with something to find typed already: the keyboard goes to what to put there, selected to type over', r, [True, True])
+
+    # ---- Replace: the cell the cursor is on, and on to the next ---------------------------------------------------------------------
+    steps = await page.ev('SM.app.undoStack.length')
+    await click_on(page, '__f().repBtn')
+    b = await page.ev('__done()')
+    check('Replace changes the cell the cursor is on, every place the text stands in it, and goes to the next match',
+          (await page.ev('__vals("word")'), b['cursor'], b['says'], await page.ev('[SM.app.undoStack.length, __undoLabel()]')), (['bird', 'Cat', 'dog', 'catcat', None, 'concat'], [1, 0], '1 of 3 cells, in 3 rows', [steps + 1, 'Replace']))
+    await page.ev('(() => { const g = __g(); g.cursor = { row: 2, col: 0 }; g.refresh(); })()')
+    await click_on(page, '__f().repBtn')
+    b = await page.ev('__done()')
+    check('with the cursor on no match, Replace goes to the next one and changes nothing', (await page.ev('__vals("word")'), b['cursor'], b['says'], await page.ev('SM.app.undoStack.length')),
+          (['bird', 'Cat', 'dog', 'catcat', None, 'concat'], [3, 0], '2 of 3 cells, in 3 rows', steps + 1))
+    await page.ev('__f().withInput.focus()')
+    await page.key('Enter', code='Enter', text='\r')
+    b = await page.ev('__done()')
+    check('Enter in the box replaces too: both places in the cell, and on to the next', (await page.ev('__vals("word")'), b['cursor'], b['says']), (['bird', 'Cat', 'dog', 'birdbird', None, 'concat'], [5, 0], '2 of 2 cells, in 2 rows'))
+    await click_on(page, '__f().repBtn')
+    b = await page.ev('__done()')
+    check('at the last match it goes around to the first that is left', (await page.ev('__vals("word")'), b['cursor'], b['says']), (['bird', 'Cat', 'dog', 'birdbird', None, 'conbird'], [1, 0], '1 of 1 cell, in 1 row'))
+    r = await page.ev('(async () => { SM.app.undo(); const a = [__vals("word")[5], __toast()]; SM.app.undo(); SM.app.undo(); const b = await __settle(); return [a, __vals("word"), b.says, b.cursor]; })()')
+    check('each is a step of Undo, and the line follows the table as it is put back, the cursor where it was', r, [['concat', 'Undid: Replace'], ['cat', 'Cat', 'dog', 'catcat', None, 'concat'], '2 of 4 cells, in 4 rows', [1, 0]])
+    r = await page.ev('''(async () => { const f = __f(), g = __g(); g.cursor = { row: 0, col: 0 }; f.input.value = 'dog'; f.replace(); const b = await __done(); const first = [__vals('word')[2], b.cursor, b.says];
+      f.replace(); await __done(); const then = __vals('word')[2]; SM.app.undo(); return [first, then]; })()''')
+    check('Replace pressed before what was typed is looked for: it is looked for first and the cursor goes to it, and the next press changes it', r, [['dog', [2, 0], '1 of 1 cell, in 1 row'], 'bird'])
+
+    # ---- Replace All ------------------------------------------------------------------------------------------------------------------
+    await page.ev('__rep("cat", "bird")')
+    steps = await page.ev('SM.app.undoStack.length')
+    await click_on(page, '__f().allBtn')
+    b = await page.ev('__done()')
+    check('Replace All changes every cell with a match and says how many; nothing is found any more, the two buttons are off and the cursor is where it was',
+          (await page.ev('__vals("word")'), await page.ev('__toast()'), b['says'], b['none'], b['cursor'], await page.ev('[__f().repBtn.disabled, __f().allBtn.disabled]')),
+          (['bird', 'bird', 'dog', 'birdbird', None, 'conbird'], 'Replaced in 4 cells', 'No cell has it', True, [0, 0], [True, True]))
+    r = await page.ev('(async () => { const n = SM.app.undoStack.length, label = __undoLabel(); SM.app.undo(); const a = [__vals("word"), __toast()]; SM.app.redo(); const b = __vals("word"); SM.app.undo(); await __done(); return [n, label, a, b, __vals("word")]; })()')
+    check('... as one step of Undo, which Redo does again', r, [steps + 1, 'Replace All', [['cat', 'Cat', 'dog', 'catcat', None, 'concat'], 'Undid: Replace All'], ['bird', 'bird', 'dog', 'birdbird', None, 'conbird'], ['cat', 'Cat', 'dog', 'catcat', None, 'concat']])
+    r = await page.ev('(async () => { await __rep("Cat", "Lion", { cs: true }); const t = await __all(); const v = __vals("word"); SM.app.undo(); return [t, v]; })()')
+    check('Match case: only the cell written so', r, ['Replaced in 1 cell', ['cat', 'Lion', 'dog', 'catcat', None, 'concat']])
+    r = await page.ev('(async () => { await __rep("cat", "x", { whole: true }); const t = await __all(); const v = __vals("word"); SM.app.undo(); return [t, v]; })()')
+    check('Whole cell: the cells that are the text and nothing else become the new text', r, ['Replaced in 2 cells', ['x', 'x', 'dog', 'catcat', None, 'concat']])
+    r = await page.ev('(async () => { await __rep("cat", ""); const t = await __all(); const v = __vals("word"); SM.app.undo(); return [t, v]; })()')
+    check('an empty box takes the text away, and a cell left with nothing is missing', r, ['Replaced in 4 cells', [None, None, 'dog', None, None, 'con']])
+    r = await page.ev('(async () => { await __rep("dog", "dog"); const n = SM.app.undoStack.length; const t = await __all(); return [t, SM.app.undoStack.length - n]; })()')
+    check('the same text put in its own place changes nothing, and is no step', r, ['Nothing replaced: the cells hold that already', 0])
+
+    # ---- numbers, percents, dates: stored as if typed -----------------------------------------------------------------------------------
+    b = await page.ev('__rep("12", "13")')
+    r = await page.ev('(async () => { const t = await __all(); const fmt = (v) => (v == null ? null : SM.io.formatDate(v)); const out = { toast: t, n: __vals("n"), pct: __vals("pct"), day: __vals("day").map(fmt), twice: __vals("twice") }; SM.app.undo(); await __done(); out.back = [__vals("n"), __vals("pct"), __vals("twice")]; return out; })()')
+    check('12 is in nine cells of three columns', b['says'], '1 of 9 cells, in 5 rows')
+    check('... replaced with 13: numbers are numbers, a percent a percent, a date a date; a date the calendar has not got is left and counted; the formula column follows',
+          r, {'toast': 'Replaced in 8 cells. Left as they are: 1 cell that would hold no date', 'n': [13, 130, -5.5, 999, 3.14159, 13], 'pct': [0.135, 0.5, 0.13, 0.2, 0.3, 0.135],
+              'day': ['2024-03-13', '2024-03-13', None, '1999-12-31', '2024-04-01', '2025-01-13'], 'twice': [26, 260, -11, 1998, 6.28318, 26],
+              'back': [[12, 120, -5.5, 999, 3.14159, 12], [0.125, 0.5, 0.12, 0.2, 0.3, 0.125], [24, 240, -11, 1998, 6.28318, 24]]})
+    await page.ev('__only("n")')
+    r = await page.ev('(async () => { const b = await __rep("12", "x"); const n = SM.app.undoStack.length; const t = await __all(); return [b.says, t, __vals("n"), SM.app.undoStack.length - n]; })()')
+    check('with a column selected only its cells are looked in; a cell that would hold no number is left, and counted',
+          r, ['1 of 3 cells of 1 selected column, in 3 rows', 'Nothing replaced. Left as they are: 3 cells that would hold no number', [12, 120, -5.5, 999, 3.14159, 12], 0])
+    r = await page.ev('(async () => { await __rep("12", "7"); const t = await __all(); const out = [t, __vals("n"), __vals("pct")]; SM.app.undo(); return out; })()')
+    check('... and Replace All changes the selected column only', r, ['Replaced in 3 cells', [7, 70, -5.5, 999, 3.14159, 7], [0.125, 0.5, 0.12, 0.2, 0.3, 0.125]])
+    r = await page.ev('(async () => { await __rep("12", "x", { from: [0, 1] }); const f = __f(); f.replace(); const b = await __done(); return [__toast(), b.cursor, __vals("n")[0]]; })()')
+    check('Replace on such a cell says why it is left, and goes on', r, ['n, row 1, is left as it is: it would hold no number', [1, 1], 12])
+    await page.ev('__only(null)')
+    b = await page.ev('__rep("-5", "5")')
+    r = await page.ev('(async () => { const t = await __all(); const out = [t, __vals("n")[2], __vals("twice")[2]]; SM.app.undo(); return out; })()')
+    check('a typed hyphen finds the minus sign of a negative number, and the number is replaced in', (b['says'], r), ('1 of 1 cell, in 1 row', ['Replaced in 1 cell', 5.5, 11]))
+    b = await page.ev('__rep("999", "", { whole: true })')
+    r = await page.ev('(async () => { const t = await __all(); const c = SM.app.current.col("code"); const out = [t, __vals("n"), __vals("code"), (c.coded || []).filter((v) => v !== undefined).length, __vals("twice")[3]]; SM.app.undo(); await __done(); out.push(__vals("code"), __vals("n")[3]); return out; })()')
+    check('999 as the whole cell, replaced with nothing: every 999 is missing, a missing value code among them (found by its code), and Undo gives them back',
+          (b['says'], r), ('1 of 3 cells, in 2 rows', ['Replaced in 3 cells', [12, 120, -5.5, None, 3.14159, 12], [1, None, 2, None, 3, 4], 0, None, [1, 999, 2, 999, 3, 4], 999]))
+    r = await page.ev('(async () => { await __rep("2024", "2023"); const t = await __all(); const d = __vals("day").map((v) => (v == null ? null : SM.io.formatDate(v))); SM.app.undo(); await __rep("2024-03-12", "soon", { whole: true }); return [t, d, await __all()]; })()')
+    check('in dates: the year replaced in three of them; a cell that would hold no date is left',
+          r, ['Replaced in 3 cells', ['2023-03-12', '2023-03-13', None, '1999-12-31', '2023-04-01', '2025-01-12'], 'Nothing replaced. Left as they are: 1 cell that would hold no date'])
+    await page.ev('__only("pi")')
+    r = await page.ev('(async () => { const b = await __rep("14", "15"); const t = await __all(); const out = [b.says, t, SM.app.current.col("pi").values.slice(0, 2)]; SM.app.undo(); return out; })()')
+    check('a number is worked on as the grid writes it: 3.14 for 3.14159, with 14 replaced by 15, is 3.15, and the other cells keep every digit', r, ['1 of 1 cell of 1 selected column, in 1 row', 'Replaced in 1 cell', [3.15, 2.71828]])
+    r = await page.ev('(async () => { await __rep("14", "14"); const n = SM.app.undoStack.length; const t = await __all(); return [t, SM.app.current.col("pi").values.slice(0, 2), SM.app.undoStack.length - n]; })()')
+    check('the same text put in its own place in a number written shorter than it is: the cell keeps every digit, and nothing is a step', r, ['Nothing replaced: the cells hold that already', [3.14159, 2.71828], 0])
+
+    # ---- value labels, formula columns ----------------------------------------------------------------------------------------------------
+    await page.ev('__only("grade")')
+    r = await page.ev('(async () => { const b = await __rep("low", "x"); const t = await __all(); return [b.says, t, __vals("grade")]; })()')
+    check('a text that stands in a value label only is found, and left as it is', r, ['1 of 3 cells of 1 selected column, in 3 rows', 'Nothing replaced. Left as they are: 3 cells with the text in a value label only', [1, 2, 1, 2, 1, 3]])
+    r = await page.ev('''(async () => { await __rep("2", "1", { whole: true }); const t = await __all(); const g = __g(); g.refresh();
+      const shown = [...g.rows.querySelectorAll('.sm-grow')].map((row) => row.querySelector('.sm-cell[data-c="4"]').textContent); const out = [t, __vals("grade"), shown]; SM.app.undo(); return out; })()''')
+    check('a labelled value is replaced by its stored value, and the cells show the label of the new one', r, ['Replaced in 2 cells', [1, 1, 1, 1, 1, 3], ['low', 'low', 'low', 'low', 'low', '3']])
+    await page.ev('__only("n")')
+    r = await page.ev('''(async () => { const c = SM.app.current.col("n"), had = c.valueLabels; c.valueLabels = { 120: '12' };
+      const b = await __rep("12", "7", { whole: true }); const t = await __all(); const out = [b.says, t, __vals("n")]; SM.app.undo(); c.valueLabels = had; await __done(); out.push(__vals("n")); return out; })()''')
+    check('Whole cell: a cell that is the text by its value label only is left, though the text is a part of its stored value',
+          r, ['1 of 3 cells of 1 selected column, in 3 rows', 'Replaced in 2 cells. Left as they are: 1 cell with the text in a value label only', [7, 120, -5.5, 999, 3.14159, 7], [12, 120, -5.5, 999, 3.14159, 12]])
+    await page.ev('__only(null)')
+    r = await page.ev('(async () => { const b = await __rep("24", "25", { whole: true }); const t = await __all(); const f = __f(); __g().cursor = { row: 0, col: 7 }; document.querySelectorAll(".sm-toast").forEach((x) => x.remove()); f.replace(); await __done(); return [b.says, t, __toast(), __vals("twice")]; })()')
+    check('a formula column\'s cells are found, and left to their formula', r, ['1 of 2 cells, in 2 rows', 'Nothing replaced. Left as they are: 2 cells of a formula column', 'twice, row 1, is left as it is: a formula column fills itself', [24, 240, -11, 1998, 6.28318, 24]])
+    r = await page.ev('(async () => { await __rep("1", "9"); const t = await __all(); SM.app.undo(); await __done(); return t; })()')
+    check('one note counts each kind that is left', r, 'Replaced in 16 cells. Left as they are: 3 cells of a formula column, 4 cells that would hold no date')
+
+    # ---- a cell opened and left as it is -----------------------------------------------------------------------------------------------------
+    r = await page.ev('''(() => { const g = __g(), t = SM.app.current; __f().close(); t.setCell(3, t.col('n').id, Infinity);
+      const steps = SM.app.undoStack.length; const out = { shown: [], kept: [] };
+      for (const [row, name] of [[0, 'pct'], [0, 'pi'], [3, 'n'], [4, 'n'], [0, 'day']]) { g.startEdit(row, t.colIndex(name)); out.shown.push(g.editing.input.value); g.commitEdit(); out.kept.push(t.col(name).values[row]); }
+      out.kept[2] = String(out.kept[2]); out.kept[4] = SM.io.formatDate(out.kept[4]); out.steps = SM.app.undoStack.length - steps;
+      // (typed over the cell: the first key opens the editor with it)
+      const type = (row, name, text) => { g.startEdit(row, t.colIndex(name), text[0]); g.editing.input.value = text; g.commitEdit(); return t.col(name).values[row]; };
+      out.typed = [type(1, 'pct', '13%'), type(1, 'pct', '12,5%'), type(2, 'pct', '0.4'), String(type(0, 'n', '−∞')), type(0, 'pi', '3.14'), type(1, 'day', '2024-02-30'), SM.io.formatDate(type(1, 'day', '2024-02-29'))].map((v) => (typeof v === 'number' && Number.isNaN(v) ? null : v));
+      return out; })()''')
+    check('a cell whose editor is opened and left as it is keeps its value, though the editor shows it as the grid writes it: a percent, a number rounded, ∞, a date; and it is no step of Undo',
+          (r['shown'], r['kept'], r['steps']), (['12.5%', '3.14', '∞', '3.14159', '2024-03-12'], [0.125, 3.14159, 'Infinity', 3.14159, '2024-03-12'], 0))
+    check('typed: 13% in a percent column is 0.13 (a decimal comma too), a number without the sign is itself, −∞ is the infinity, the digits typed are the number, and a day the calendar has not got is no date',
+          r['typed'], [0.13, 0.125, 0.4, '-Infinity', 3.14, None, '2024-02-29'])
+    await page.ev('SM.app.closeTable(SM.app.current)')
+
+
 async def main():
     page = await open_page(BASE + '/smui.html')
     await started(page)
@@ -126,6 +296,8 @@ async def main():
     # ---- where it is, and how it opens -------------------------------------------------------------------------------------------
     r = await page.ev('(() => { const i = SM.app.menuItems("Edit").find((x) => x.label === "Find…"); return i ? [!!i.disabled, i.key] : null; })()')
     check('Edit has Find…, with its key, off while no table is open', r, [True, 'ctrl F'])
+    r = await page.ev('(() => { const all = SM.app.menuItems("Edit").filter((x) => !x.separator).map((x) => x.label); const i = SM.app.menuItems("Edit").find((x) => x.label === "Replace…"); return [all.slice(all.indexOf("Find…")), i ? !!i.disabled : null]; })()')
+    check('... and Replace… after it, off as well', r, [['Find…', 'Replace…'], True])
     check('ctrl+F on Home is left to the browser, and opens nothing', await page.ev('[__ctrlF(document.body), document.querySelectorAll(".sm-find:not([hidden])").length]'), [False, 0])
     await page.ev(TABLE)
     r = await page.ev('(() => { const g = __g(); g.scroller.focus(); const w = g.scroller.closest(".sm-gridwrap"); return { grid: Math.round(g.scroller.getBoundingClientRect().height), wrap: Math.round(w.getBoundingClientRect().bottom) }; })()')
@@ -138,14 +310,16 @@ async def main():
         has: [...f.bar.querySelectorAll('button, label')].map((e) => e.getAttribute('aria-label') || e.textContent), info: !!f.bar.querySelector('.kvot-info-slot[data-info-key="grid:find"] .info-btn'), says: f.count.textContent }; })()''')
     check('ctrl+F in the grid opens the line between the grid\'s bar and the grid, the keyboard in its box',
           (b['kids'], b['open'], b['focus'], b['role'], b['label'], b['says']), (['sm-gridbar', 'sm-find', 'sm-grid'], True, True, 'search', 'Find in the table', ''))
-    check('... with Previous, Next, Select Rows, Match case, Whole cell, an (i) and a close button',
-          (b['has'], b['info']), (['Previous match', 'Next match', 'Select the rows with a match', 'Match case', 'Whole cell', 'About Find', 'Close Find'], True))
+    check('... with Previous, Next, Select Rows, Match case, Whole cell, Replace ▾, an (i) and a close button, and the line to replace with not shown',
+          (b['has'], b['info'], await page.ev('(() => { const f = __f(); return [f.rep.hidden, f.repToggle.textContent, f.repToggle.getAttribute("aria-expanded"), f.rep.getBoundingClientRect().height]; })()')),
+          (['Previous match', 'Next match', 'Select the rows with a match', 'Match case', 'Whole cell', 'Replace: show or hide its line', 'About Find', 'Close Find',
+            'Replace in the cell the cursor is on, and go to the next match', 'Replace in every cell with a match'], True, [True, 'Replace ▾', 'false', 0]))
     check('... and the grid keeps its place: it ends where it did, shorter by the line', (b['bottom'] == r['wrap'], b['gridBottom'] == r['wrap'], b['under'], 20 < r['grid'] - b['grid'] < 60), (True, True, True, True))
     audit = json.loads(await page.ev('JSON.stringify(KvotInfo.audit())'))
     check('the (i) has its topic, and its Read more a place in Help', (audit['noTopic'], audit['brokenMore']), ([], []))
     await click_on(page, '__f().bar.querySelector(".info-btn")')
     check('the (i) explains Find', await page.ev('(() => { const p = document.querySelector(".info-panel"); return p && !p.hidden ? [p.querySelector(".info-panel-kicker").textContent, p.querySelector(".info-panel-title").textContent, [...p.querySelectorAll("h3, h4")].map((h) => h.textContent)] : null; })()'),
-          ['The grid', 'Find', ['Using it', 'Choices', 'Where it looks']])
+          ['The grid', 'Find', ['Using it', 'Replacing', 'Choices', 'Where it looks']])
     await page.ev('KvotInfo.close(); __f().input.focus()')
 
     # ---- typing, the count, the marks, the cursor ---------------------------------------------------------------------------------
@@ -303,6 +477,14 @@ async def main():
           (d['says'], d['kept'], d['total'], d['rows'], d['cap'], d['selected'], d['toast'], d['last']),
           ('1 of the first 200,000 of 599,700 cells, in 300,000 rows', 200000, 599700, 300000, 200000, 300000, 'Selected 300,000 rows with k', ['200,000 of the first 200,000 of 599,700 cells, in 300,000 rows', 100049]))
     check('... and only the cells in view are drawn and marked', (d['drawn'] < 400, 0 < d['marks'] <= d['drawn']), (True, True))
+    r = await page.ev('''(async () => { const t = SM.app.current, f = __f(); f.showReplace(true, { focus: false }); f.withInput.value = 'q'; const steps = SM.app.undoStack.length;
+      const toast = await __all();
+      const out = { toast, k: [t.columns[1].values[0], t.columns[1].values[299999]], z: [t.columns[2].values[0], t.columns[2].values[999]], i: t.columns[0].values[5], left: f.total, steps: SM.app.undoStack.length - steps, label: __undoLabel() };
+      SM.app.undo(); await __settle();
+      out.undone = [t.columns[1].values[0], t.columns[1].values[299999], t.columns[2].values[0], __f().total];
+      return out; })()''', timeout=120)
+    check('Replace All there changes every one of the 599,700 cells, those past the 200,000 too, in one step that Undo takes back',
+          r, {'toast': 'Replaced in 599,700 cells', 'k': ['q0', 'q' + str(299999 % 7)], 'z': ['oq', 'zebra'], 'i': 5, 'left': 0, 'steps': 1, 'label': 'Replace All', 'undone': ['k0', 'k' + str(299999 % 7), 'ok', 599700]})
     b = await page.ev('__find("zebra")')
     await page.key('Enter', code='Enter', text='\r')
     r = await page.ev('(() => { const g = __g(); const first = Number(g.rows.querySelector(".sm-grow .sm-cell").textContent); return [__bar().says, g.cursor, g.scroller.scrollTop > 20000, [...g.rows.querySelectorAll(".sm-cell.is-found")].map((c) => c.textContent)]; })()')
@@ -317,6 +499,8 @@ async def main():
       return [shown, t.columns[0].values.map((v) => Number.isNaN(v)), b.says, b.cursor, b.marks, dot.says]; })()''')
     check('a cell that holds a missing value code is found by the code, as the grid shows it (and is not found by the mark of a missing cell)',
           r, [['34', '999*', '41', '999*', '9'], [False, True, False, True, False], '1 of 2 cells, in 2 rows', [1, 0], ['999', '999'], 'No cell has it'])
+
+    await replacing(page)
 
     # ---- Select Duplicate Rows ------------------------------------------------------------------------------------------------------
     r = await page.ev('''(() => { const sub = SM.app.rowsMenuItems().find((i) => i.label === 'Row Selection').submenu().map((i) => i.label || '-'); return sub.slice(0, 6); })()''')
@@ -347,11 +531,18 @@ async def main():
     await page.ev(TABLE)
     await page.ev('__find("anna")')
     r = await page.ev('''(() => { const g = __g(), f = g.finder, fb = f.bar.getBoundingClientRect();
-      const inside = [...f.bar.querySelectorAll('input, button, label, .sm-find-count')].every((e) => { const q = e.getBoundingClientRect(); return q.width > 0 && q.left >= 0 && q.right <= innerWidth + 0.5; });
+      const inside = [...f.bar.querySelectorAll('input, button, label, .sm-find-count')].filter((e) => !f.rep.contains(e)).every((e) => { const q = e.getBoundingClientRect(); return q.width > 0 && q.left >= 0 && q.right <= innerWidth + 0.5; });
       return { inside, page: document.documentElement.scrollWidth <= innerWidth, font: parseFloat(getComputedStyle(f.input).fontSize) >= 16, grid: g.scroller.getBoundingClientRect().height > 200, says: f.count.textContent, bar: fb.height < 140 }; })()''')
     check('a phone: the line wraps within the screen, its box is typed in without the page zooming (16 px), the grid keeps most of the room',
           r, {'inside': True, 'page': True, 'font': True, 'grid': True, 'says': '1 of 4 cells, in 4 rows', 'bar': True})
     await shot(page, 'find-03-phone.png')
+    r = await page.ev('''(() => { const g = __g(), f = g.finder; f.showReplace(true);
+      const inside = [...f.bar.querySelectorAll('input, button, label, .sm-find-count')].every((e) => { const q = e.getBoundingClientRect(); return q.width > 0 && q.left >= 0 && q.right <= innerWidth + 0.5; });
+      const a = f.input.getBoundingClientRect(), b = f.withInput.getBoundingClientRect();
+      return { inside, page: document.documentElement.scrollWidth <= innerWidth, font: parseFloat(getComputedStyle(f.withInput).fontSize) >= 16, under: b.top >= a.bottom, grid: g.scroller.getBoundingClientRect().height > 160, focus: document.activeElement === f.withInput }; })()''')
+    check('... and with the line to replace with: both within the screen, its box under the first line and typed in without zooming, the grid still there',
+          r, {'inside': True, 'page': True, 'font': True, 'under': True, 'grid': True, 'focus': True})
+    await shot(page, 'find-04-phone-replace.png')
     check('no script errors, nothing on the console (a phone)', (page.errors, page.console), ([], []))
     await page.close()
 

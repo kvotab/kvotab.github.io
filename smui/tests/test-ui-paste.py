@@ -96,7 +96,7 @@ async def main():
 
     # ---- the dialog, from Home and from the menu --------------------------------------------------------------------------------
     check('Home has the button, after New empty table', await page.ev('[...SM.app.homeEl.querySelectorAll(".sm-homebtns button")].map((b) => b.textContent)'),
-          ['Open a file…', 'statsmodels datasets…', 'New empty table', 'Table from clipboard…', 'New notebook', 'JSL to Python…'])
+          ['Open a file…', 'Open a web address…', 'statsmodels datasets…', 'New empty table', 'Table from clipboard…', 'New notebook', 'JSL to Python…'])
     check('File has New Table from Clipboard… after New Data Table', await page.ev('(() => { const l = SM.app.menuItems("File").map((i) => i.label); const k = l.indexOf("New Table from Clipboard…"); return [k > 0, l[k - 1]]; })()'), [True, 'New Data Table'])
     await click_on(page, '[...SM.app.homeEl.querySelectorAll(".sm-homebtns button")].find((b) => b.textContent === "Table from clipboard…")')
     d = await page.ev('__dlg()')

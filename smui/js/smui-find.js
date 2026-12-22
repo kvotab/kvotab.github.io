@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SMUI.HTML: FIND IN A DATA TABLE
+   SMUI.HTML: FIND AND REPLACE IN A DATA TABLE
 
    Edit > Find… (ctrl/⌘+F while a table is in front) opens a line under the
    grid's bar: the text to find, how many cells hold it, Previous and Next,
@@ -20,8 +20,18 @@
    the line, and Next and Previous, move it. Those two go from where the
    cursor stands, which may be a cell clicked since the last match.
 
-     SM.find.open(grid)      the line, opened on a grid (its Finder)
-     grid.finder             a grid's Finder, once opened: hit(row, column)
+   Replace (Replace ▾ in the line, or Edit > Replace…) shows a second
+   line: the text to put in the place of what is found, Replace for the
+   cell the cursor is on (and on to the next match) and Replace All for
+   every cell with a match, in one step of Undo. The text worked on is a
+   cell's stored value as the grid's editor writes it, and what it becomes
+   is stored as if typed (SM.grid.typedValue): a number in a numeric
+   column, a date in a date column. A cell that would then hold no number,
+   a formula column's cell, and a cell where the text stands in its value
+   label only are left as they are, and counted.
+
+     SM.find.open(grid, { replace })   the line, opened on a grid (its Finder)
+     grid.finder                       a grid's Finder, once opened: hit(row, column)
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -32,6 +42,21 @@
   const MAX_MATCHES = 200000;
   const SLICE_MS = 12;
   const MEMO = 50000;
+  const CELLS_UNDO = 20000;       // Replace All: more cells than this are undone by a copy of the table
+
+  // a typed hyphen is the minus sign the grid writes a negative number with
+  const hyphen = (s) => s.replace(/−/g, '-');
+  const literal = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+  // why Replace leaves a cell as it is
+  const WHY = {
+    formula: (n) => `${plural(n, 'cell', 'cells')} of a formula column`,
+    label: (n) => `${plural(n, 'cell', 'cells')} with the text in a value label only`,
+    number: (n) => `${plural(n, 'cell', 'cells')} that would hold no number`,
+    date: (n) => `${plural(n, 'cell', 'cells')} that would hold no date`,
+  };
+  const WHY_ONE = { formula: 'a formula column fills itself', label: 'the text is in its value label only (Column Info has the labels)', number: 'it would hold no number', date: 'it would hold no date' };
 
   class Finder {
     constructor(grid) {
@@ -54,12 +79,21 @@
       const [wholeLab, wholeBox] = check('Whole cell', () => this.scan());
       this.caseBox = caseBox;
       this.wholeBox = wholeBox;
+      // Replace: a second line, shown when asked for
+      this.withInput = el('input', { type: 'text', class: 'sm-find-input sm-find-with', placeholder: 'Replace with', 'aria-label': 'Replace with', autocomplete: 'off', spellcheck: 'false' });
+      this.repBtn = btn('Replace', 'Replace in the cell the cursor is on, and go to the next match', () => this.replace());
+      this.allBtn = btn('Replace All', 'Replace in every cell with a match', () => this.replaceAll());
+      this.rep = el('div', { class: 'sm-find-rep', hidden: true }, this.withInput, this.repBtn, this.allBtn);
+      this.repToggle = btn('Replace ▾', 'Replace: show or hide its line', () => this.showReplace(this.rep.hidden));
+      this.repToggle.classList.add('sm-find-more');
+      this.repToggle.setAttribute('aria-expanded', 'false');
+      const x = btn('×', 'Close Find', () => this.close());
+      x.classList.add('sm-find-x');
       this.bar = el('div', { class: 'sm-find', role: 'search', hidden: true },
-        this.input, this.prevBtn, this.nextBtn, this.count, this.selBtn, caseLab, wholeLab,
-        el('span', { class: 'sm-spacer' }), typeof KvotInfo !== 'undefined' ? KvotInfo.slot('grid:find') : null,
-        btn('×', 'Close Find', () => this.close()));
-      this.bar.lastChild.classList.add('sm-find-x');
+        this.input, this.prevBtn, this.nextBtn, this.count, this.selBtn, caseLab, wholeLab, this.repToggle,
+        el('span', { class: 'sm-spacer' }), typeof KvotInfo !== 'undefined' ? KvotInfo.slot('grid:find') : null, x, this.rep);
       grid.bar.after(this.bar);
+      this.withInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); this.replace(); } });
       this.input.addEventListener('input', () => { clearTimeout(this._typed); this._typed = setTimeout(() => this.scan(), 120); });
       this.input.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') { ev.preventDefault(); clearTimeout(this._typed); if (this.q !== this.input.value) this.scan(); else this.step(ev.shiftKey ? -1 : 1); }
@@ -73,7 +107,7 @@
       grid.app.on('columnselection', () => { if (this.active && grid.app.grid === grid) this._again(); });
     }
 
-    open() {
+    open({ replace = false } = {}) {
       const g = this.grid;
       if (!g.table) return;
       if (!this.active) {
@@ -84,8 +118,19 @@
         this.table = g.table;
         this.scan();
       }
-      this.input.focus({ preventScroll: true });
-      this.input.select();
+      if (replace) this.showReplace(true, { focus: false });
+      // (asked to replace with something to find already typed: the keyboard goes to what to put there)
+      const field = replace && this.input.value !== '' ? this.withInput : this.input;
+      field.focus({ preventScroll: true });
+      field.select();
+    }
+
+    // the second line, shown or hidden
+    showReplace(on, { focus = true } = {}) {
+      this.rep.hidden = !on;
+      this.repToggle.setAttribute('aria-expanded', String(!!on));
+      this.repToggle.textContent = on ? 'Replace ▴' : 'Replace ▾';
+      if (focus) (on ? this.withInput : this.input).focus({ preventScroll: true });
     }
 
     close() {
@@ -111,7 +156,10 @@
     _stop() { clearTimeout(this._timer); this._timer = null; this.scanning = false; }
 
     _matcher(c, needle, opts) {
-      const test = (text) => { const s = opts.case ? text : text.toLowerCase(); return opts.whole ? s === needle : s.includes(needle); };
+      // (in a numeric column a typed hyphen finds the grid's minus sign)
+      const as = c.isNumeric ? hyphen : (x) => x;
+      const want = as(needle);
+      const test = (text) => { const s = as(opts.case ? text : text.toLowerCase()); return opts.whole ? s === want : s.includes(want); };
       const memo = new Map();
       const { cellText, valueText } = SM.grid;
       return (i) => {
@@ -130,8 +178,9 @@
     /* Search again, from the top. What was typed takes the cursor to the
        first match at or after where it stands (the first of all where none
        is); with keep, for a table or a choice of columns that changed, the
-       cursor stays where it is. */
-    scan({ keep = false } = {}) {
+       cursor stays where it is. `then` runs once all of it is looked
+       through, in place of either. */
+    scan({ keep = false, then = null } = {}) {
       const g = this.grid, t = g.table;
       this._stop();
       this.stale = false;
@@ -142,6 +191,7 @@
       if (!t || this.q === '') { this._say(); g.refresh(); return; }
       const opts = { case: this.caseBox.checked, whole: this.wholeBox.checked };
       const needle = opts.case ? this.q : this.q.toLowerCase();
+      this.opts = { ...opts, needle };
       const sel = g.selectedColumns();
       this.scope = sel.length ? sel.length : 0;
       const idx = [];
@@ -167,7 +217,8 @@
         this.done = i;
         if (i < t.nrows) { this._say(); this._timer = setTimeout(slice, 0); return; }
         this.scanning = false;
-        if (!keep && this.rows.length) this._go(this._place() % this.rows.length);
+        if (then) then();
+        else if (!keep && this.rows.length) this._go(this._place() % this.rows.length);
         else { this._say(); g.refresh(); }
       };
       slice();
@@ -217,6 +268,110 @@
       this._go(d > 0 ? (this._onMatch(k) ? k + 1 : k) % n : (k - 1 + n) % n);
     }
 
+    // the cursor to the first match after a cell (around the end), or nowhere when none is left
+    _goAfter(row, col) {
+      const n = this.rows.length;
+      if (!n) { this._say(); this.grid.refresh(); return; }
+      let lo = 0, hi = n;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (this.rows[mid] < row || (this.rows[mid] === row && this.cols[mid] <= col)) lo = mid + 1; else hi = mid;
+      }
+      this._go(lo % n);
+    }
+
+    /* ---- Replace -------------------------------------------------------------
+       What Replace makes of the cell of row i in column c: { value } to
+       store, { same: true } where nothing would change, or { left } with why
+       the cell is left as it is. The text worked on is the stored value as
+       the grid's editor writes it; what it becomes is stored as if typed. */
+    _replacement(c, i) {
+      if (c.formula) return { left: 'formula' };
+      const o = this.opts, put = this.withInput.value;
+      const stored = SM.table.storedOf(c, i);
+      const as = c.isNumeric ? hyphen : (x) => x;
+      const text = isMissing(stored) ? '' : as(SM.grid.valueText(c, stored));
+      const hay = o.case ? text : text.toLowerCase();
+      const needle = as(o.needle);
+      let out;
+      if (o.whole) {
+        if (hay !== needle) return { left: 'label' };
+        out = put;
+      } else {
+        if (!needle || !hay.includes(needle)) return { left: 'label' };
+        if (hay.length === text.length) {
+          // every place it stands, as found: a place in the folded text is the place in the text
+          out = '';
+          let at = 0;
+          for (let k = hay.indexOf(needle); k >= 0; k = hay.indexOf(needle, at)) { out += text.slice(at, k) + put; at = k + needle.length; }
+          out += text.slice(at);
+        } else out = text.replace(new RegExp(literal(as(this.q)), o.case ? 'gu' : 'giu'), () => put);
+      }
+      if (out === text) return { same: true };
+      const v = SM.grid.typedValue(c, out);
+      if (c.isNumeric && out.trim() !== '' && Number.isNaN(v)) return { left: c.format && /date/.test(c.format.kind || '') ? 'date' : 'number' };
+      const same = c.isNumeric ? (Number.isNaN(stored) && Number.isNaN(v)) || stored === v : (stored ?? '') === (v ?? '');
+      return same ? { same: true } : { value: v };
+    }
+
+    // what is found is of what stands in the line now; false while a search is under way
+    _current() {
+      clearTimeout(this._typed);
+      const typed = this.q !== this.input.value;
+      if (typed) this.scan();
+      return { typed, ready: this._fresh() };
+    }
+
+    /* Replace in the cell the cursor is on, and go on to the next match.
+       With the cursor on no match (or something typed since the last
+       search) it goes to a match first: the next press replaces in it. */
+    replace() {
+      const g = this.grid, t = g.table;
+      if (!t) return;
+      const now = this._current();
+      if (!now.ready || now.typed || !this.rows.length) return;
+      const k = this._place();
+      if (!this._onMatch(k)) { this._go(k % this.rows.length); return; }
+      const row = this.rows[k], col = this.cols[k], c = t.columns[col];
+      const r = this._replacement(c, row);
+      if (r.left) SM.ui.toast(`${c.name}, row ${row + 1}, is left as it is: ${WHY_ONE[r.left]}`);
+      if (r.value === undefined) { this._goAfter(row, col); return; }
+      g.recordEdit(t, 'Replace', [[row, c.id]]);
+      t.setCell(row, c.id, r.value);
+      // the table as it is now is looked through, and the cursor goes on from the cell
+      this.scan({ keep: true, then: () => this._goAfter(row, col) });
+    }
+
+    /* Replace in every cell with a match (those past the 200,000 stepped
+       through as well): one step of Undo, and a note of how many cells
+       changed and how many were left as they are. The cursor stays. */
+    replaceAll() {
+      const g = this.grid, t = g.table;
+      if (!t || !this._current().ready || !this.total) return;
+      const changes = [];             // [row, column, value]
+      const left = { formula: 0, label: 0, number: 0, date: 0 };
+      const each = (row, c) => {
+        const r = this._replacement(c, row);
+        if (r.left) left[r.left]++;
+        else if (r.value !== undefined) changes.push([row, c, r.value]);
+      };
+      if (this.rows.length === this.total) for (let k = 0; k < this.rows.length; k++) each(this.rows[k], t.columns[this.cols[k]]);
+      else {
+        const cols = t.columns.filter((c) => this.matchers.has(c.id));
+        for (let i = 0; i < t.nrows; i++) for (const c of cols) if (this.matchers.get(c.id)(i)) each(i, c);
+      }
+      const why = Object.keys(left).filter((k) => left[k]).map((k) => WHY[k](left[k])).join(', ');
+      const n = changes.length;
+      if (!n) { SM.ui.toast(why ? `Nothing replaced. Left as they are: ${why}` : 'Nothing replaced: the cells hold that already'); return; }
+      const large = t.nrows * Math.max(1, t.columns.length) > 4e6;      // (no copy of a table that large is kept)
+      if (n > CELLS_UNDO && !large) g.app.record(t, 'Replace All');
+      else g.recordEdit(t, 'Replace All', changes.map(([row, c]) => [row, c.id]));
+      for (const [row, c, v] of changes) t.setCell(row, c.id, v, { silent: true });
+      t._changed('data', { replaced: true });
+      this.scan({ keep: true });
+      SM.ui.toast(`Replaced in ${plural(n, 'cell', 'cells')}${why ? `. Left as they are: ${why}` : ''}`);
+    }
+
     selectRows() {
       const t = this.grid.table;
       if (!t || !this._fresh() || !this.hitRows.length) return;
@@ -237,13 +392,14 @@
       this.count.classList.toggle('is-none', !this.scanning && this.q !== '' && !n);
       const off = this.scanning || !kept;
       this.prevBtn.disabled = off; this.nextBtn.disabled = off; this.selBtn.disabled = off;
+      this.repBtn.disabled = off; this.allBtn.disabled = off;
     }
   }
 
-  function open(grid) {
+  function open(grid, opts) {
     if (!grid || !grid.table) return null;
     if (!grid.finder) grid.finder = new Finder(grid);
-    grid.finder.open();
+    grid.finder.open(opts);
     return grid.finder;
   }
 
@@ -251,7 +407,7 @@
     menu: 'Edit', label: 'Find…', order: 140, key: 'ctrl F',
     enabled: (app) => !!app.current,
     action: (app) => { app.showTab(app.tabOf(app.current)); open(app.grid); },
-    about: 'Finds text in the cells of the current table: how many cells hold it, Previous and Next, and Select Rows for every row with a match. ctrl/⌘+F opens it while a table is in front.',
+    about: 'Finds text in the cells of the current table: how many cells hold it, Previous and Next, and Select Rows for every row with a match. ctrl/⌘+F opens it while a table is in front. Replace ▾ in its line shows the line to replace with.',
     topics: {
       'grid:find': {
         kicker: 'The grid', title: 'Find',
@@ -264,15 +420,30 @@
             '**Select Rows** selects every row with a match, in place of the selection: the rows light up in the graphs, and the Rows menu excludes, hides, labels or subsets them.',
             'Escape, or ×, closes the line; the cursor stays on the match.',
           ] },
+          { heading: 'Replacing', list: [
+            '**Replace ▾** in the line, or Edit > Replace…, shows a second line with a box for what to put in the place of the text found.',
+            '**Replace** changes the cell the cursor is on and goes to the next match; Enter in the Replace with box does the same. With the cursor on no match it goes to one first, and the next press changes it.',
+            '**Replace All** changes every cell with a match, as one step of Edit > Undo, and says how many cells changed.',
+            'The text is replaced at every place it stands in a cell. With **Whole cell** ticked the cell becomes the new text and nothing else. An empty Replace with box takes the text away, and a cell left with nothing is missing: find 999 with Whole cell ticked and replace it with nothing, and every 999 is missing.',
+            'What a cell becomes is stored as if it were typed there: a number in a numeric column, a date in a date column. A number is worked on as the grid writes it: in a cell that shows 3.14 for 3.14159, 14 replaced with 15 stores 3.15.',
+            'Left as they are, and counted in the note: a cell that would hold no number (or no date), the cells of a formula column, and a cell where the text stands in its value label only (Cols > Column Info has the labels).',
+          ] },
           { heading: 'Choices', choices: [
             ['Match case', 'Capital and small letters must be as typed.'],
             ['Whole cell', 'The cell must be the text and nothing else: 12 finds 12 and not 120 or 3.12.'],
           ] },
-          { heading: 'Where it looks', text: 'In every column, or only in the selected ones when columns are selected (click a heading; shift and ctrl/⌘ add). Missing cells match nothing: Rows > Row Selection > Select Where… finds those, and compares numbers as numbers. The count is of cells; a table with more than 200,000 matching cells steps through the first 200,000, and Select Rows still takes every row.' },
+          { heading: 'Where it looks', text: 'In every column, or only in the selected ones when columns are selected (click a heading; shift and ctrl/⌘ add). Missing cells match nothing: Rows > Row Selection > Select Where… finds those, and compares numbers as numbers. A typed hyphen finds the minus sign of a negative number. The count is of cells; a table with more than 200,000 matching cells steps through the first 200,000, and Select Rows and Replace All still take every one.' },
         ],
         more: { label: 'Data tables', id: 'help-tables' },
       },
     },
+  });
+
+  SM.commands.register({
+    menu: 'Edit', label: 'Replace…', order: 141,
+    enabled: (app) => !!app.current,
+    action: (app) => { app.showTab(app.tabOf(app.current)); open(app.grid, { replace: true }); },
+    about: 'Find, with its second line shown: the text to put in the place of what is found, Replace for the cell the cursor is on and Replace All for every cell with a match (one step of Undo).',
   });
 
   // ctrl/⌘+F with a table in front: this Find (the browser's own sees only

@@ -18,6 +18,25 @@ works. A full disk is said once. The record taken by another tab is
 written anew. A table's name is text. The box at phone width and in the
 dark theme, its (i), and where the keyboard is after the box is redrawn.
 
+Leaving the page: the browser is asked to ask only where work would be
+lost, which is work that is in no file and that the browser does not keep.
+What a file has (an example as opened, Save Table, each Export, Save
+Project, a notebook saved) and what it has not (a cell, a row excluded,
+hidden or labelled, a colour, a marker, the notes, the name; a table made
+in the page; a notebook typed in), which rows are selected being no work;
+kept and written, nothing is asked; kept, but changed a moment ago and
+only now being written (a cell, a row excluded, the notes, a notebook), it
+is asked about, whoever stays is told that it is kept once the write has
+ended and not before (nor where it was changed again meanwhile), and
+nothing is asked after that; not kept (keeping
+off, a table too large, a full disk, one found only as the page goes, a
+window without a database), whoever stays is told what. The browser's own
+question at a real reload, stayed on and left, and a change made a moment
+before one, which is in the database of the page that comes after the
+question; rows selected a moment before one, which are no work and are
+there too, with no question. Several looks asked for at once end, with
+one write.
+
 Start a server on the repository root and headless Chrome (the recipe is in
 ../../rb/tests/README.md) on SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults 8791, 9291),
 then
@@ -49,9 +68,19 @@ window.__log = [];
   IDBObjectStore.prototype.put = function (v, k) {
     if (window.__full) throw new DOMException('no room', 'QuotaExceededError');
     __log.push(['put', this.name, k === undefined ? v.id : k]);
+    __hold(this);
     return put.apply(this, arguments);
   };
   IDBObjectStore.prototype.delete = function (k) { __log.push(['delete', this.name, typeof k === 'string' ? k : k.lower + '*']); return del.apply(this, arguments); };
+  // a write that takes its time: with __slow set, a transaction that puts is kept from ending for that many ms
+  const commit = IDBTransaction.prototype.commit, held = new WeakSet();
+  if (commit) IDBTransaction.prototype.commit = function () { if (!held.has(this)) return commit.call(this); };
+  window.__hold = (store) => {
+    if (!window.__slow || held.has(store.transaction)) return;
+    held.add(store.transaction);
+    const until = Date.now() + window.__slow, keep = () => { if (Date.now() < until) store.getKey('~').onsuccess = keep; };
+    keep();
+  };
 })();
 // a key as the test names it: this visit V, a table by its name
 window.__key = (k) => {
@@ -115,6 +144,35 @@ STUDENTS_WORK = r'''(async () => {
 })()'''
 
 
+LEAVE = r'''
+window.__saved = [];
+(() => { const click = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute('download')) { __saved.push(this.download); return; } return click.call(this); }; })();
+// the page left, as a browser asks it: whether it asks to be asked, what it then says to whoever stays, and what would be lost
+window.__leave = async () => { document.querySelectorAll('.sm-toast').forEach((t) => t.remove());
+  const ev = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(ev);
+  await new Promise((r) => setTimeout(r, 450));
+  // (what it says comes once the write begun as it was asked has ended)
+  for (let i = 0; i < 60 && ev.defaultPrevented && !document.querySelector('.sm-toast'); i++) await new Promise((r) => setTimeout(r, 50));
+  const t = document.querySelector('.sm-toast');
+  return { asks: ev.defaultPrevented, says: t ? t.textContent : null, risk: SM.session.atRisk() }; };
+window.__risk = () => SM.session.atRisk();
+window.__late = () => SM.session.pending();
+window.__cell = (t, v) => { const c = t.columns.find((x) => x.dataType === 'numeric'); t.setCell(0, c.id, v); };
+window.__menu = (menu, label, sub) => { let i = SM.app.menuItems(menu).find((x) => x.label === label);
+  if (sub) i = (typeof i.submenu === 'function' ? i.submenu() : i.submenu).find((x) => x.label === sub);
+  return i.action(SM.app); };
+'''
+NOT_SAVED = 'Not saved to a file, and not kept in this browser: {}. File > Save Project saves everything that is open.'
+KEPT_NOW = 'The last changes are kept in this browser now.'
+QUIET = {'asks': False, 'says': None, 'risk': []}
+KEPT = {'asks': True, 'says': KEPT_NOW, 'risk': []}       # asked about, written while the question stood, and said
+
+
+def asks(*names, says=None):
+    return {'asks': True, 'says': NOT_SAVED.format(says or ', '.join(names)), 'risk': list(names)}
+
+
 async def shot(page, name):
     if SHOTS:
         os.makedirs(SHOTS, exist_ok=True)
@@ -152,6 +210,235 @@ async def fresh(url='/smui.html', **kw):
     page = await open_page(BASE + url, **kw)
     await started(page)
     return page
+
+
+async def leaving():
+    """Leaving the page: asked about only where work would be lost."""
+    page = await fresh()
+    await page.ev('(async () => { await SM.session.setKeeping(false); await SM.session.setKeeping(true); })()')
+    await page.ev(LEAVE)
+    check('leaving: with nothing open nothing is asked', await page.ev('__leave()'), QUIET)
+    await page.ev('window.__t = SM.app.openExample("students"); 0')
+    check('... nor with a table as its source has it', (await page.ev('__leave()'), await page.ev('SM.app.unsaved().tables.length')), (QUIET, 0))
+
+    # what the browser keeps is not lost, once it is known to be written
+    await page.ev('__flush()')
+    r = await page.ev('(async () => { __cell(__t, 12345); __log.length = 0; const late = __late(); const l = await __leave(); return { late, l, after: [__late(), await __leave()], unsaved: SM.app.unsaved().tables.map((t) => t.name), log: __log.map(([op, store, k]) => `${op} ${store} ${__key(k)}`).sort() }; })()')
+    check('a table changed a moment ago, in a browser that keeps the work: asked about, its write being only now begun; leaving writes it, whoever stays is told that it is kept, and then nothing is asked',
+          r, {'late': ['Students'], 'l': KEPT, 'after': [[], QUIET], 'unsaved': ['Students'], 'log': ['put parts V|rows|Students', 'put parts V|table|Students', 'put visits V']})
+    r = await page.ev('''(async () => { const t = __t, out = {};
+      t.select([1, 2, 3]); out.selected = [__late(), await __leave()]; t.select([]);
+      t.setState([5], 'excluded', true); out.excluded = [__late(), await __leave(), __late(), await __leave()];
+      t.setState([5], 'excluded', false); await __flush();
+      const notes = t.notes; t.notes = 'Sixty of them'; out.notes = [__late(), await __leave(), __late()]; t.notes = notes; await __flush();
+      return out; })()''')
+    check('rows selected a moment ago are no work: nothing is asked', r['selected'], [[], QUIET])
+    check('a row excluded a moment ago is asked about, and no longer once it is written', r['excluded'], [['Students'], KEPT, [], QUIET])
+    check('... and so are the notes', r['notes'], [['Students'], KEPT, []])
+
+    # keeping off: what is in no file is lost
+    await page.ev('SM.session.setKeeping(false)')
+    r = await page.ev('(async () => { __log.length = 0; const l = await __leave(); return [l, __log.length]; })()')
+    check('keeping off: the browser is asked to ask, whoever stays is told what is not saved, and nothing is written', r, [asks('Students'), 0])
+    check('... the note is no error, and stays long enough to be read', await page.ev('(() => { const t = document.querySelector(".sm-toast"); return [t.classList.contains("error"), t.getAttribute("role") || t.parentElement.getAttribute("role") || t.getAttribute("aria-live") || t.parentElement.getAttribute("aria-live")]; })()'), [False, 'status'])
+    r = await page.ev('(async () => { SM.app.showTab(SM.app.tabOf(__t)); __menu("File", "Save Table (.json)"); return [__saved.splice(0), await __leave()]; })()')
+    check('File > Save Table writes it to a file: nothing is asked', r, [['Students.json'], QUIET])
+    r = await page.ev('(async () => { __cell(__t, 2); const a = __risk(); __menu("File", "Export", "CSV (comma separated)"); return [a, __saved.splice(0), await __leave()]; })()')
+    check('changed again it is asked about; Export > CSV writes it', r, [['Students'], ['Students.csv'], QUIET])
+    r = await page.ev('(async () => { __cell(__t, 3); const a = __risk(); __menu("File", "Export", "Tab separated text"); return [a, __saved.splice(0), __risk()]; })()')
+    check('... and so does Tab separated text', r, [['Students'], ['Students.tsv'], []])
+    r = await page.ev('(() => { __cell(__t, 4); __menu("File", "Export", "Excel workbook (.xlsx)"); return [__risk(), __saved.slice()]; })()')      # (a workbook is not written at once)
+    check('... and an Excel workbook, once it is written', (r, await until(page, '__saved.length === 1', 20), await page.ev('[__risk(), __saved.splice(0)]')), ([['Students'], []], True, [[], ['Students.xlsx']]))
+    r = await page.ev('(async () => { __cell(__t, 5); __menu("File", "Export", "Excel workbook (.xlsx)"); __cell(__t, 6); await new Promise((r) => setTimeout(r, 1500)); return [__saved.splice(0), __risk()]; })()')
+    check('a table changed while its workbook was being written is still asked about', r, [['Students.xlsx'], ['Students']])
+    r = await page.ev('(async () => { const a = __risk(); __menu("File", "Save Project (tables, reports, notebooks)"); return [a, __saved.splice(0), await __leave()]; })()')
+    check('File > Save Project writes everything that is open', r, [['Students'], ['smui-project.json'], QUIET])
+
+    # what of a table is work: which rows are selected is not
+    r = await page.ev('''(() => { const t = __t, out = {}, one = (k, set, back) => { set(); const a = __risk(); back(); out[k] = [a, __risk()]; };
+      t.select([1, 2, 3]); out.selected = __risk(); t.select([]);
+      one('excluded', () => t.setState([5], 'excluded', true), () => t.setState([5], 'excluded', false));
+      one('hidden', () => t.setState([6], 'hidden', true), () => t.setState([6], 'hidden', false));
+      one('labelled', () => t.setState([7], 'labeled', true), () => t.setState([7], 'labeled', false));
+      const c = t.color[8], m = t.marker[9], notes = t.notes, name = t.name;
+      one('colour', () => t.setColor([8], c === 3 ? 4 : 3), () => t.setColor([8], c));
+      one('marker', () => t.setMarker([9], m === 2 ? 3 : 2), () => t.setMarker([9], m));
+      one('notes', () => { t.notes = 'Sixty of them'; }, () => { t.notes = notes; });
+      one('name', () => { t.name = 'Pupils'; }, () => { t.name = name; });
+      // two rows' states changed over are a change
+      t.setState([5], 'excluded', true); SM.app.markSaved(t); t.setState([5], 'excluded', false); t.setState([6], 'excluded', true); out.moved = __risk(); t.setState([6], 'excluded', false); SM.app.markSaved(t);
+      return out; })()''')
+    check('which rows are selected is no work', r['selected'], [])
+    for k, what in (('excluded', 'a row excluded'), ('hidden', 'a row hidden'), ('labelled', 'a row labelled'), ('colour', 'a row\'s colour'), ('marker', 'a row\'s marker'), ('notes', 'the notes'), ('name', 'the name')):
+        check(f'{what} is work, and put back as the file has it, none', r[k], [['Pupils' if k == 'name' else 'Students'], []])
+    check('the exclusion moved from one row to another is work', r['moved'], ['Students'])
+
+    # tables made in the page; a new table; a notebook; reports
+    r = await page.ev('''(async () => { const a = SM.app, out = {};
+      const sub = __t.subset([0, 1, 2], null, 'Sub'); a.addTable(sub); out.made = await __leave();
+      a.closeTable(sub); out.closed = __risk();
+      const n = a.newTable(); out.empty = __risk(); n.setCell(0, n.columns[0].id, 1); out.typed = __risk().length; a.closeTable(n);
+      return out; })()''')
+    check('a table made in the page (a subset) is in no file from the start; closed, it is nothing to lose', (r['made'], r['closed']), (asks('Sub'), []))
+    check('a new empty table is nothing to lose until something is typed in it', (r['empty'], r['typed']), ([], 1))
+    await page.ev('window.__nb = SM.notebook.open(SM.app); 0')
+    await asyncio.sleep(0.4)
+    none = await page.ev('__risk()')
+    await page.ev('__nb.cells[0].focus()')
+    await page.key('x', text='x')
+    await asyncio.sleep(0.2)
+    r = await page.ev('(async () => { const l = await __leave(); __nb.save("ipynb"); return [l, __saved.splice(0), __risk()]; })()')
+    name = await page.ev('__nb.name')
+    check('a new notebook is nothing to lose; typed in, it is; saved, it is not', (none, r), ([], [asks(name), [name.replace(' ', '_') + '.ipynb'], []]))
+    await page.ev('(() => { __nb.dirty = false; SM.notebook.close(SM.app, __nb); })()')
+    r = await page.ev('''(() => { const rep = SM.app.openReport(SM.platforms.get('distribution'), { roles: { y: [__t.columns.find((c) => c.dataType === 'numeric').id] }, options: {} }, __t, { show: false });
+      const out = [SM.app.reports.length, __risk()]; SM.app.closeReport(rep, { record: false }); return out; })()''')
+    check('a report is not counted: it is run again from its table', r, [1, []])
+    r = await page.ev('''(async () => { const made = [1, 2, 3, 4, 5, 6].map((i) => { const t = new SM.Table({ name: 'T' + i, columns: [{ name: 'v', dataType: 'numeric', values: [i] }] }); SM.app.addTable(t, { show: false }); return t; });
+      const l = await __leave(); for (const t of made.slice(1)) SM.app.closeTable(t); return l; })()''')
+    check('of six tables four are named, and the rest counted', r, asks('T1', 'T2', 'T3', 'T4', 'T5', 'T6', says='T1, T2, T3, T4 and 2 more'))
+
+    # keeping on again: only what the browser does not keep
+    await page.ev('SM.session.setKeeping(true)')
+    r = await page.ev('(async () => { __cell(__t, 7); await __flush(); return [SM.app.unsaved().tables.map((t) => t.name), await __leave()]; })()')
+    check('keeping on again: two tables that are in no file, both kept and written, nothing asked', r, [['Students', 'T1'], QUIET])
+    await page.ev('window.__nb = SM.notebook.open(SM.app); 0')
+    await asyncio.sleep(0.4)
+    await page.ev('__flush()')
+    await page.ev('__nb.cells[0].focus()')
+    await page.key('x', text='x')
+    await asyncio.sleep(0.2)
+    r = await page.ev('(async () => { const late = __late(); const l = await __leave(); const after = [__late(), await __leave()]; __nb.dirty = false; SM.notebook.close(SM.app, __nb); await __flush(); return [late, l, after]; })()')
+    check('a notebook typed in a moment ago is asked about, and no longer once it is written', r, [[await page.ev('__nb.name')], KEPT, [[], QUIET]])
+    r = await page.ev('''(async () => { window.__slow = 900; __cell(__t, 71); document.querySelectorAll('.sm-toast').forEach((t) => t.remove());
+      const ev = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(ev);
+      await new Promise((r) => setTimeout(r, 550));
+      const early = [ev.defaultPrevented, __toast(), __late()];
+      window.__slow = 0;
+      for (let i = 0; i < 80 && !document.querySelector('.sm-toast'); i++) await new Promise((r) => setTimeout(r, 50));
+      return [early, __toast(), __late()]; })()''')
+    check('a write that takes a second: nothing is said while it is under way, and that the changes are kept once it has ended', r, [[True, None, ['Students']], [KEPT_NOW, False], []])
+    r = await page.ev('''(async () => { window.__slow = 900; __cell(__t, 72); document.querySelectorAll('.sm-toast').forEach((t) => t.remove());
+      const ev = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(ev);
+      await new Promise((r) => setTimeout(r, 400));
+      window.__slow = 0; __cell(__t, 73);                    // (changed again while the first change is being written)
+      await new Promise((r) => setTimeout(r, 1300));
+      const out = [ev.defaultPrevented, __toast()];
+      await __flush(); out.push(__late());
+      return out; })()''')
+    check('changed again while that write is under way: the changes are not said to be kept, the later one being written only afterwards', r, [True, None, []])
+    r = await page.ev('''(async () => { const n = SM.session.MAX_CELLS + 1; const big = new SM.Table({ name: 'Big', columns: [{ name: 'v', dataType: 'numeric', values: new Array(n).fill(1) }] });
+      SM.app.addTable(big, { show: false }); await __flush(); const l = await __leave(); SM.app.markSaved(big); const filed = __risk(); SM.app.closeTable(big); await __flush(); return [l, filed]; })()''', timeout=240)
+    check('a table too large to keep is asked about, alone; in a file, it is not', r, [asks('Big'), []])
+    await page.ev('document.querySelectorAll(".sm-toast").forEach((t) => t.remove()); window.__full = true; __cell(__t, 8)')
+    f = await page.ev('__flush()')
+    r = await page.ev('__leave()')
+    await page.ev('window.__full = false')
+    f2 = await page.ev('__flush()')
+    check('a full disk: what could not be written is asked about, and no longer once it is written',
+          (f['wrote'], r, f2['wrote'], await page.ev('__leave()')), (False, asks('Students', 'T1'), True, QUIET))
+    r = await page.ev('(async () => { window.__full = true; __cell(__t, 81); const late = __late(); const l = await __leave(); window.__full = false; const f = await __flush(); return [late, l, f.wrote, await __leave()]; })()')
+    check('a full disk found only as the page goes: asked at once, and whoever stays is told what is not kept', r, [['Students'], asks('Students', 'T1'), True, QUIET])
+
+    # the browser's own question, at a real reload (a browser asks only after a press of the user's)
+    await page.ev('(async () => { await SM.session.setKeeping(false); SM.app.showTab(SM.app.homeTab); window.__mark = 1; })()')
+    await page.click(700, 20)
+    page.dialogs.clear()
+    page.accept_dialogs = False
+
+    async def reload():
+        try:
+            await page.call('Page.reload', {}, session=page.sid, timeout=8)
+        except Exception:
+            pass             # (the call does not answer while the question is open)
+        await asyncio.sleep(1.5)
+
+    await reload()
+    r = await page.ev('[window.__mark, SM.app.tables.map((t) => t.name), document.querySelector(".sm-toast") ? document.querySelector(".sm-toast").textContent : null]')
+    check('a real reload with work that would be lost: the browser asks, once; stayed on, the page is as it was and says what is not saved',
+          (page.dialogs, r), ([{'type': 'beforeunload', 'message': ''}], [1, ['Students', 'T1'], NOT_SAVED.format('Students, T1')]))
+    page.dialogs.clear()
+    page.accept_dialogs = True
+    await reload()
+    await started(page)
+    await page.ev(LEAVE)
+    check('... left, the page is a new one', (page.dialogs, await page.ev('[window.__mark || null, SM.app.tables.length, SM.session.state]')), ([{'type': 'beforeunload', 'message': ''}], [None, 0, 'off']))
+    page.dialogs.clear()
+    await page.ev('window.__mark = 2; SM.app.openExample("students"); SM.app.showTab(SM.app.homeTab)')
+    await page.click(700, 20)
+    await reload()
+    await started(page)
+    await page.ev(LEAVE)
+    check('a real reload with nothing to lose: no question', (page.dialogs, await page.ev('[window.__mark || null, SM.app.tables.length]')), ([], [None, 0]))
+    # keeping turned on with nothing open, a table opened, and the page left at once: no work, so no question, and the
+    # write begun as the page goes (the first of the visit, on a database that was opened as keeping was turned on) gets through
+    await page.ev('(async () => { await SM.session.setKeeping(true); SM.app.openExample("students"); SM.app.showTab(SM.app.homeTab); window.__mark = 3; })()')
+    await page.click(700, 20)
+    await reload()
+    await started(page)
+    await page.ev(LEAVE)
+    listed = await until(page, 'SM.session.earlier().length === 1', 5)
+    check('a table opened a moment before a real reload, as its file has it: no question, and the next page lists the visit, written as the page went',
+          (page.dialogs, await page.ev('[window.__mark || null, SM.app.tables.length]'), listed, await page.ev('SM.session.earlier().map((v) => SM.session.what(v))')), ([], [None, 0], True, ['Students (60 × 5)']))
+    await page.ev('(async () => { await SM.session.forget(SM.session.earlier()[0].id); window.__t = SM.app.openExample("students"); __cell(__t, 9); await SM.session.flush(); SM.app.showTab(SM.app.homeTab); window.__mark = 3; })()')
+    await page.click(700, 20)
+    await reload()
+    await started(page)
+    await page.ev(LEAVE)
+    listed = await until(page, 'SM.session.earlier().length === 1', 5)
+    check('a real reload with a changed table that the browser has written: no question, and the next page lists the visit',
+          (page.dialogs, await page.ev('[window.__mark || null, SM.app.tables.length]'), listed, await page.ev('SM.session.earlier().map((v) => SM.session.what(v))')), ([], [None, 0], True, ['Students (60 × 5)']))
+
+    # a change made a moment before a real reload: asked about, and written while the question stands
+    FIRST = '(async () => { const k = (await __kept()).keys.find((x) => /\\|table\\|/.test(x)); if (!k) return null; const part = await __tx("readonly", (v, p) => p.get(k)); return part.columns[0].values[0]; })()'
+    await page.ev('''(async () => { await SM.session.forget(SM.session.earlier()[0].id);
+      window.__t = new SM.Table({ name: 'Wide', columns: Array.from({ length: 10 }, (_, j) => ({ name: 'c' + j, dataType: 'numeric', values: Array.from({ length: 20000 }, (_, i) => i + j) })) });
+      SM.app.addTable(__t, { show: false }); await SM.session.flush(); SM.app.showTab(SM.app.homeTab); window.__mark = 4; })()''')
+    await page.click(700, 20)
+    page.accept_dialogs = False
+    await page.ev('document.querySelectorAll(".sm-toast").forEach((t) => t.remove()); __t.setCell(0, __t.columns[0].id, 4242); 0')
+    await reload()
+    r = await page.ev('[window.__mark, __toast(), __late()]')
+    check('a table of 200,000 cells changed a moment before a real reload: the browser asks; stayed on, the page says that the changes are kept, and they are',
+          (page.dialogs, r, await page.ev(FIRST)), ([{'type': 'beforeunload', 'message': ''}], [4, [KEPT_NOW, False], []], 4242))
+    page.dialogs.clear()
+    page.accept_dialogs = True
+    page.dialog_wait = 1          # (the question stands a second, as before a person who answers it at once)
+    await page.ev('__t.setCell(0, __t.columns[0].id, 4343); 0')
+    await reload()
+    await asyncio.sleep(1)
+    await started(page)
+    await page.ev(LEAVE)
+    page.dialog_wait = 0
+    check('... changed again and left through the question: the change is in the database of the page that comes after',
+          (page.dialogs, await page.ev('window.__mark || null'), await page.ev(FIRST)), ([{'type': 'beforeunload', 'message': ''}], None, 4343))
+    page.dialogs.clear()
+
+    # what is no work is written as the page goes, with no question: the transaction is told to end before the page is gone
+    ROWS = '(async () => { const k = (await __kept()).keys.find((x) => /\\|rows\\|/.test(x)); if (!k) return null; const part = await __tx("readonly", (v, p) => p.get(k)); return [3, 4, 5].map((i) => part.state[i] & 1); })()'
+    await page.ev('(async () => { await SM.session.reopen(SM.session.earlier()[0].id); window.__t = SM.app.tables[0]; SM.app.showTab(SM.app.homeTab); window.__mark = 5; })()', timeout=60)
+    await page.click(700, 20)
+    before = await page.ev(ROWS)
+    await page.ev('__t.select([3, 4]); 0')
+    await reload()
+    await started(page)
+    await page.ev(LEAVE)
+    check('rows selected a moment before a real reload: no question, and the selection is in the database of the page that comes after',
+          (before, page.dialogs, await page.ev('window.__mark || null'), await page.ev(ROWS)), ([0, 0, 0], [], None, [1, 1, 0]))
+
+    # looks asked for on top of one another end (a look under way, the page hidden, the page left), and write once
+    await page.ev('window.__t = SM.app.openExample("students"); 0')
+    try:
+        r = await page.ev('''(async () => { __cell(__t, 10); __log.length = 0;
+          const all = Promise.all([SM.session.flush(), SM.session.flush(), SM.session.flush()]);
+          const got = await Promise.race([all, new Promise((r) => setTimeout(() => r('never'), 4000))]);
+          await new Promise((r) => setTimeout(r, 300));
+          return { got, records: __log.filter((x) => x[0] === 'put' && x[1] === 'visits').length, tables: __log.filter((x) => x[0] === 'put' && /\\|table\\|/.test(String(x[2]))).length }; })()''', timeout=15)
+    except Exception as e:
+        r = f'the page stopped answering ({type(e).__name__})'
+    check('three looks asked for at once all end, the table written once', r, {'got': [True, True, True], 'records': 1, 'tables': 1})
+    check('no script errors, nothing on the console (leaving)', (page.errors, page.console), ([], []))
+    await page.close()
 
 
 async def main():
@@ -247,7 +534,7 @@ async def main():
     check('the (i) has its topic, and its Read more a place in Help', (audit['noTopic'], audit['brokenMore']), ([], []))
     await click_on(page, 'SM.app.homeEl.querySelector(".sm-kept .info-btn")')
     check('the (i) opens Work kept in this browser', await page.ev('(() => { const p = document.querySelector(".info-panel"); return p && !p.hidden ? [p.querySelector(".info-panel-kicker").textContent, p.querySelector(".info-panel-title").textContent, [...p.querySelectorAll("h3, h4")].map((h) => h.textContent)] : null; })()'),
-          ['Home', 'Work kept in this browser', ['What is kept', 'Opening it again', 'How long', 'Turning it off']])
+          ['Home', 'Work kept in this browser', ['What is kept', 'Opening it again', 'How long', 'Turning it off', 'Leaving the page']])
     await shot(page, 'session-01-home.png')
     await page.ev('KvotInfo.close()')
 
@@ -264,6 +551,8 @@ async def main():
                        ('reports', 'the reports, on their tables'), ('notebooks', 'the notebook with its text and its output'), ('shape', 'the tab groups')):
         check(f'Open: {what}', after[part], before[part])
     check('... the reports have run again', await page.ev('SM.app.reports.map((r) => r.plots.length > 0 && !r.body.querySelector(".sm-ob-error"))'), [True, True, True])
+    check('... what was opened is in no file: the tables and the notebook are work that the browser keeps, so nothing is asked on leaving',
+          await page.ev('[SM.app.unsaved().tables.length, SM.app.unsaved().notebooks.length, SM.session.atRisk()]'), [3, 1, []])
     r = await page.ev('(async () => { await SM.session.flush(); const k = await __kept(); return { box: __box(), visits: k.visits.map((v) => v.id === SM.session.visit), keys: k.keys.length, mine: k.keys.every((x) => x.startsWith(SM.session.visit + "|")), file: __file() }; })()')
     check('the opened visit is this one now: off the list, and in the database once',
           (r['box']['heading'], r['box']['rows'], r['visits'], r['keys'], r['mine'], r['file']['Reopen Earlier Work']['off']), (None, [], [True], 7, True, True))
@@ -446,18 +735,24 @@ async def main():
         return p
 
     SAYS = 'This window does not let the page keep work for the next visit (a private window, or the browser\'s storage is off): File > Save Project saves it to a file.'
-    READ = '''(async () => { const b = SM.app.homeEl.querySelector('.sm-kept'); SM.app.openExample('students'); const wrote = await SM.session.flush();
+    READ = '''(async () => { const b = SM.app.homeEl.querySelector('.sm-kept'); const t = SM.app.openExample('students'); const wrote = await SM.session.flush();
+      const risk = [SM.session.atRisk()]; t.setCell(0, t.columns.find((c) => c.dataType === 'numeric').id, 5); risk.push(SM.session.atRisk());
+      const ev = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(ev); risk.push(ev.defaultPrevented);
       const b2 = SM.app.homeEl.querySelector('.sm-kept'); const items = Object.fromEntries(SM.app.menuItems('File').filter((i) => i.label && /Earlier Work|Keep Work/.test(i.label)).map((i) => [i.label, !!i.disabled]));
-      return { state: SM.session.state, says: b2.textContent, box: !!b2.querySelector('input'), info: !!b2.querySelector('.info-btn'), wrote, items, tables: SM.app.tables.length }; })()'''
-    WANT = {'state': 'unavailable', 'says': SAYS, 'box': False, 'info': True, 'wrote': False, 'items': {'Reopen Earlier Work': True, 'Keep Work in This Browser': True}, 'tables': 1}
+      return { state: SM.session.state, says: b2.textContent, box: !!b2.querySelector('input'), info: !!b2.querySelector('.info-btn'), wrote, items, tables: SM.app.tables.length, risk }; })()'''
+    # (risk: nothing to lose with a table as its source has it; changed, the table, and the browser is asked to ask)
+    WANT = {'state': 'unavailable', 'says': SAYS, 'box': False, 'info': True, 'wrote': False, 'items': {'Reopen Earlier Work': True, 'Keep Work in This Browser': True}, 'tables': 1, 'risk': [[], ['Students'], True]}
     p = await without('Object.defineProperty(window, "indexedDB", { value: undefined });')
-    check('a browser without a database: Home says that nothing is kept and how to save, the two items of File are off, the page works', await p.ev(READ), WANT)
+    check('a browser without a database: Home says that nothing is kept and how to save, the two items of File are off, the page works, and a changed table is asked about', await p.ev(READ), WANT)
     check('... and nothing is said on the console', (p.errors, p.console), ([], []))
     await p.close()
     p = await without('IDBFactory.prototype.open = function () { throw new DOMException("The operation is insecure.", "SecurityError"); };')
     check('a browser that refuses its database (a private window of some): the same', await p.ev(READ), WANT)
     check('... with one line on the console that says why', (p.errors, len(p.console), p.console[0].startswith('smui: the work of this visit is not kept in the browser:') if p.console else None), ([], 1, True))
     await p.close()
+
+    # ---- leaving the page -----------------------------------------------------------------------------------------------------
+    await leaving()
 
     # ---- the end: nothing of the test's left in the browser -----------------------------------------------------------------
     page = await fresh()

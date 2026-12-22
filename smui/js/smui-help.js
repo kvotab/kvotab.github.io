@@ -36,6 +36,14 @@
       sections: [{ heading: 'Row states', choices: [['Selected', 'Highlighted in the grid and in every graph of the table.'], ['Excluded', 'Left out of analyses (a report redone, or at once with Automatic Recalc).'], ['Hidden', 'Not drawn in graphs, still used in calculations.'], ['Labeled', 'Shows its label (the label column, or the row number) next to its points.']] }],
       more: { label: 'Row states', id: 'help-rowstates' },
     },
+    'home:examples': {
+      kicker: 'Home', title: 'Examples',
+      lead: 'Tables simulated for this page, a card each: a click opens one. Each is made for an analysis its card names, and File > Examples lists the same tables.',
+      sections: [
+        { heading: 'The filter', text: 'Type in the box above the cards and only the cards with every word typed stay, in a card\'s name or in its line: `logistic`, `time series`, `mixed model`. Part of a word is enough, and capitals and accents make no difference. The count beside the box says how many are left. Escape, or emptying the box, shows them all again.' },
+      ],
+      more: { label: 'Getting started', id: 'help-start' },
+    },
     'file:datasets': {
       kicker: 'File', title: 'statsmodels Datasets',
       lead: 'The datasets that ship with the statsmodels package, read from it in the Python engine: Longley, Grunfeld, Star98, the Nile, sunspots and others. They are not part of this page; each shows its own source and copyright note, which travel with the table as its notes.',
@@ -203,7 +211,7 @@
 
       h('h2', 'Getting started', 'start'),
       ul([
-        'Open a table: drop a CSV, tab-separated, Excel, Stata, SAS or JMP file on the page, use **File > Open**, pick one of the simulated examples, or load a statsmodels dataset (**File > statsmodels Datasets**).',
+        'Open a table: drop a CSV, tab-separated, Excel, Stata, SAS or JMP file on the page, use **File > Open**, give the address of a file on the web (**File > Open from Web Address**), pick one of the simulated examples (the box above Home\'s cards filters them by a word or two), or load a statsmodels dataset (**File > statsmodels Datasets**). **File > Open Recent**, and Home, list what was opened lately.',
         'Check the modeling types in the Columns panel: a number that is really a category (a subgroup, a code) should be ordinal or nominal.',
         'Choose an analysis from **Analyze** or **Graph**, put columns into the roles and press OK. The report opens in its own tab.',
         'Open the red triangles (▼ in red) for more: tests, fits, saved columns. Click the grey triangles to close outlines you do not need.',
@@ -220,7 +228,9 @@
         'Click row numbers to select rows (shift for a range, ctrl/⌘ to add); drag down the row numbers to select a block. Click a column heading to select the column.',
         'ctrl/⌘+C copies the selected rows, or the cell, as tab-separated text; ctrl/⌘+V pastes at the cursor, adding rows as needed, and columns where the cells reach past the last one.',
         '**File > New Table from Clipboard** makes a table of cells copied in a spreadsheet, a table on a web page or rows of text: paste them in its box, and the table as it is read shows under it. A paste on the page itself (ctrl/⌘+V with no text field or grid in use) opens it with what was pasted.',
-        '**Edit > Find** (ctrl/⌘+F with a table in front) looks through every cell for a text, as the grid shows the cells: it counts the cells that hold it, goes from one to the next, and **Select Rows** selects every row with a match. **Rows > Row Selection > Select Duplicate Rows** selects the rows that repeat an earlier one, in the selected columns or in all of them.',
+        '**Edit > Find** (ctrl/⌘+F with a table in front) looks through every cell for a text, as the grid shows the cells: it counts the cells that hold it, goes from one to the next, and **Select Rows** selects every row with a match. **Edit > Replace** (or Replace ▾ in Find\'s line) adds a line for what to put in its place: **Replace** changes the cell the cursor is on and goes to the next, **Replace All** every cell with a match, as one step of Undo. What a cell becomes is stored as if typed; a cell that would hold no number, a formula column\'s cell and a text that stands in a value label only are left as they are. **Rows > Row Selection > Select Duplicate Rows** selects the rows that repeat an earlier one, in the selected columns or in all of them.',
+        '**File > Open from Web Address** opens a file by its address on the web, fetched by this browser straight from there. It works where the file\'s site lets a web page read it (GitHub and many sites that publish data do; the address of a file\'s page on GitHub is read as the file\'s); where the site does not, download the file and open it from the disk.',
+        '**File > Open Recent**, and Home under **Recent files**, list the ten opened last: files from the disk in a browser that gives a page a way back to them (Chrome and Edge; the browser asks before the page reads one again), web addresses and statsmodels datasets. The list is kept in this browser with the work of a visit, and Forget or Clear Recent Files takes entries off it.',
         'Right click a heading for the column menu (Column Info, modeling type, sort), a row number for the row states.',
         'Right click a cell for **Fill**: to a row, to the end of the table, or the selected rows\' values repeated or continued as a sequence (1, 2 go on 3, 4). **Header Graphs** in the grid\'s bar puts a small histogram or bar chart under each heading.',
         '**Cols > Column Properties** (and Column Info) give a column **Value Labels**, **Missing Value Codes**, a **Profit Matrix** or **Spec Limits**; **Cols > Preselect Role** gives columns the role (Y, X, Weight, Freq) a launch dialog puts them in.',
@@ -305,13 +315,14 @@
         '**File > Save Project** writes every open table, every report (roles, options, filters) and every notebook into one JSON file; opening it rebuilds the reports and reopens the notebooks, in the groups they were in.',
         'A notebook\'s **Save ▾** writes it as a Jupyter notebook (.ipynb) or a Python script (.py).',
         '**Export** writes CSV, tab-separated text or Excel for other programs; a report\'s **Save ▾** writes its Python script, a standalone HTML copy or a Word document (.docx), or prints it.',
-        'The page keeps the open tables, reports and notebooks in this browser\'s own storage while you work, so that a reload or a closed tab does not lose them: Home lists the last visits under **Continue where you left off**, each with Open and Forget, and File > Reopen Earlier Work has the same. Three earlier visits are kept, for thirty days; a table of more than five million cells is not. Untick **Keep my work in this browser** on Home (or File > Keep Work in This Browser) and everything kept is forgotten and nothing more is written. A project file is the way to keep work for longer, or to take it to another computer.',
+        'The page keeps the open tables, reports and notebooks in this browser\'s own storage while you work, so that a reload or a closed tab does not lose them: Home lists the last visits under **Continue where you left off**, each with Open and Forget, and File > Reopen Earlier Work has the same. Three earlier visits are kept, for thirty days; a table of more than five million cells is not. Untick **Keep my work in this browser** on Home (or File > Keep Work in This Browser) and everything kept is forgotten, the list of recent files with it, and nothing more is written. A project file is the way to keep work for longer, or to take it to another computer.',
+        'The browser asks before the page is closed, reloaded or left where that would lose work, and only there: a table changed or made here, or a notebook edited, that is in no file and that the browser does not keep (keeping is unticked, a private window, a full storage, or a table of more than five million cells), or whose last change, made seconds before, is only now being written to the browser\'s storage (stay a moment, and it is kept). Save Table, Export and Save Project write files. Whoever stays is told what is not saved. Which rows are selected is no change of a table; which are excluded, hidden, labelled, coloured or marked is. Reports are not counted, since they are run again from their tables.',
         '**Edit > Undo** (ctrl/⌘+Z, outside a text field) takes back the last change, thirty steps deep: in a table edits, deleted rows and columns, sorting and row states; in a report the options of its red triangles, Remove, Axis Settings, a filter or a relaunch (the report is run again as it was); and Close Report, which opens it again. Its tab comes to the front. **Edit > Redo** (shift+ctrl/⌘+Z, or ctrl/⌘+Y) does it again. In Graph Maker, ctrl/⌘+Z takes back Graph Maker\'s own changes first, as its Undo button does. A graph\'s size and the code shown are not steps.',
       ]),
 
       h('h2', 'Keyboard', 'keyboard'),
       el('table', null, el('tbody', null, ...[
-        ['Grid', 'arrows move; Enter or F2 edits; typing replaces the cell; Tab moves right; Delete clears; ctrl/⌘+C and V copy and paste; ctrl/⌘+F opens Find (Enter and shift+Enter go to the next and the previous match, Escape closes it); ctrl/⌘+Z undo, shift for redo; ctrl/⌘+A selects all rows'],
+        ['Grid', 'arrows move; Enter or F2 edits; typing replaces the cell; Tab moves right; Delete clears; ctrl/⌘+C and V copy and paste; ctrl/⌘+F opens Find (Enter and shift+Enter go to the next and the previous match, Enter in the Replace with box replaces and goes on, Escape closes it); ctrl/⌘+Z undo, shift for redo; ctrl/⌘+A selects all rows'],
         ['Anywhere', 'ctrl/⌘+K opens Search; ctrl/⌘+V outside a text field and the grid makes a table of the copied cells; ctrl/⌘+Z undoes the last change of a table or a report, shift+ctrl/⌘+Z or ctrl/⌘+Y redoes it (in a text field they undo its typing)'],
         ['Menus', 'arrows move and open submenus; Enter chooses; Escape closes'],
         ['Tabs', 'left and right arrows, Home and End, along a group\'s tabs; ctrl/⌘+shift+left or right moves the tab; on the bar between two groups the arrows move it'],

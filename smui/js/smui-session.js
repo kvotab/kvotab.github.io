@@ -18,7 +18,28 @@
 
    Keep my work in this browser (Home, and File > Keep Work in This
    Browser) turns it off, which forgets everything kept, and on again; the
-   choice is kept in localStorage ('smui.keepWork', '0' for off).
+   choice is kept in localStorage ('smui.keepWork', '0' for off). The list
+   of files opened lately (smui-recent.js) is kept and forgotten with it.
+
+   Leaving the page: the browser asks first where that would lose work, and
+   only there. Work is lost when it has changes that are in no file (a
+   table edited or made in the page, a notebook edited: SM.app.unsaved())
+   and the browser does not keep it: keeping is off, the window lets the
+   page keep nothing, the last write failed, or the table is too large to
+   keep. Whoever stays is told what is not saved. It asks, too, where such
+   work was changed since the last write that is known to have got
+   through (pending()): the write begun as the page goes is not waited
+   for by a browser, and for a table of some hundred thousand cells it
+   does not get through (measured in Chrome: kept to 100,000 cells, half
+   the time at 500,000, never at two million). While the question stands
+   the write goes on (kept every time at two million cells, and at five
+   million once the question had stood a second), and whoever stays is
+   told that the changes are kept. The transaction is told to commit as
+   soon as its puts are asked for (txOn), and is begun before leaving()
+   returns: a page that is going does not come back to end a transaction,
+   and without the commit what is written with no question asked (the
+   first write of a visit, row states) was lost at a reload; a write that
+   waited for a read first was not made while the question stood.
 
    In the database 'smui-work': the store 'visits' has a record for each
    visit (when, which tables, the reports as a project file has them, the
@@ -33,6 +54,9 @@
      SM.session.forget(id)       a kept visit, removed
      SM.session.setKeeping(on)   on, or off and everything forgotten
      SM.session.homeBox(app)     the Home tab's part
+     SM.session.atRisk()         the names of what leaving now would lose
+     SM.session.pending()        the names of what is kept, but changed since
+                                 the last write known to have got through
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -49,7 +73,7 @@
   let app = null;
   let state = 'on';
   let visit = null;                 // { id, started }
-  let written = new Map();          // table id -> { key, rows }: what the database has of this visit
+  let written = new Map();          // table id -> { key, rows, work }: what the database has of this visit
   let writtenNotebooks = null;
   let lastSig = null;
   let saving = null;                // the write under way
@@ -58,6 +82,7 @@
   const adopted = new Set();        // visits opened in this one: gone once this one is written
   const rowTick = new WeakMap();    // table -> its row state changes, counted
   let warned = false;
+  let failing = false;              // the last write did not get through
 
   const newVisit = () => ({ id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, started: Date.now() });
 
@@ -70,6 +95,7 @@
 
   /* ---- the database ------------------------------------------------------- */
   let dbp = null;
+  let dbNow = null;                 // the database, once it is open: what a write as the page goes is begun on
   function open() {
     if (!dbp) {
       dbp = new Promise((res, rej) => {
@@ -80,7 +106,14 @@
           if (!db.objectStoreNames.contains('visits')) db.createObjectStore('visits', { keyPath: 'id' });
           if (!db.objectStoreNames.contains('parts')) db.createObjectStore('parts');
         };
-        req.onsuccess = () => { const db = req.result; db.onversionchange = () => { db.close(); dbp = null; }; res(db); };
+        req.onsuccess = () => {
+          const db = req.result;
+          const gone = () => { if (dbNow === db) dbNow = null; dbp = null; };
+          db.onversionchange = () => { db.close(); gone(); };
+          db.onclose = gone;                    // (the browser took its storage away)
+          dbNow = db;
+          res(db);
+        };
         req.onerror = () => rej(req.error || new Error('the browser refused its storage'));
         req.onblocked = () => rej(new Error('the browser\'s storage is held by another tab'));
       });
@@ -90,17 +123,27 @@
   }
 
   /* One transaction over both stores: fn(visits, parts) asks for what it
-     needs, and what it returns is the answer once all of it is done. */
-  function tx(mode, fn) {
-    return open().then((db) => new Promise((res, rej) => {
-      const t = db.transaction(['visits', 'parts'], mode);
+     needs, and what it returns is the answer once all of it is done. A
+     transaction that writes is told to commit as soon as it has been asked
+     everything: a browser otherwise commits only once the page has heard
+     the answer to each request, which a page being closed never does, and
+     what it wrote as it went was lost. */
+  function txOn(db, mode, fn) {
+    return new Promise((res, rej) => {
+      let t;
+      try { t = db.transaction(['visits', 'parts'], mode); } catch (e) { rej(e); return; }
       let out;
       t.oncomplete = () => res(out);
       t.onerror = () => rej(t.error || new Error('the browser\'s storage failed'));
       t.onabort = () => rej(t.error || new Error('the browser\'s storage gave up'));
-      try { out = fn(t.objectStore('visits'), t.objectStore('parts')); } catch (e) { try { t.abort(); } catch (e2) { /* done already */ } rej(e); }
-    }));
+      try {
+        out = fn(t.objectStore('visits'), t.objectStore('parts'));
+        if (mode === 'readwrite' && typeof t.commit === 'function') t.commit();
+      } catch (e) { try { t.abort(); } catch (e2) { /* done already */ } rej(e); }
+    });
   }
+
+  const tx = (mode, fn) => open().then((db) => txOn(db, mode, fn));
 
   const partsOf = (id) => root.IDBKeyRange.bound(`${id}|`, `${id}|\uffff`);
 
@@ -171,6 +214,7 @@
 
   /* ---- writing ------------------------------------------------------------ */
   function fail(e) {
+    failing = true;
     // (a private window, a full disk, storage turned off: said once, and the visit goes on)
     if (e && e.name === 'QuotaExceededError') {
       if (!warned) SM.ui.toast('This browser\'s storage is full: the work of this visit is not kept for the next one. File > Save Project saves it to a file.', { error: true, ms: 9000 });
@@ -186,15 +230,22 @@
     try { store.put(make(false), key); } catch (e) { if (e && e.name === 'DataCloneError') store.put(make(true), key); else throw e; }
   }
 
-  async function write() {
+  /* now: the page is going (closed, reloaded, left, out of sight), and what
+     is not asked of the database before this call returns may never be.
+     Then nothing is waited for first: the look whether the record is still
+     there is left out, and the transaction is begun on the open database. */
+  async function write(now = false) {
     if (state !== 'on' || !app) return false;
     const s = snapshot();
     if (!s.kept.length && !s.nbs.length) return false;       // nothing open: what was kept last stays
     const sig = signature(s);
     if (sig === lastSig) return false;
-    // another tab's tidying may have taken this visit's record: then all of it is written again
-    const had = await tx('readonly', (visits) => visits.getKey(visit.id)).then((r) => r.result != null);
-    if (!had) { written = new Map(); writtenNotebooks = null; }
+    const db = now ? dbNow : null;
+    if (!db) {
+      // another tab's tidying may have taken this visit's record: then all of it is written again
+      const had = await tx('readonly', (visits) => visits.getKey(visit.id)).then((r) => r.result != null);
+      if (!had) { written = new Map(); writtenNotebooks = null; }
+    }
     const next = new Map();
     const nbSig = s.nbs.length ? notebookSig(s.nbs) : '';     // (no notebooks, no part)
     const meta = JSON.parse(JSON.stringify({
@@ -203,14 +254,16 @@
       skipped: s.skipped, nreports: s.reports.length, nnotebooks: s.nbs.length,
       reports: s.reports, layout: s.layout,
     }));
-    await tx('readwrite', (visits, parts) => {
+    const all = (visits, parts) => {
       visits.put(meta);
       for (const t of s.kept) {
         const was = written.get(t.id) || {};
         const key = tableKey(t), rows = rowTick.get(t) || 0;
         if (was.key !== key) put(parts, `${visit.id}|table|${t.id}`, (plain) => packTable(t, plain));
         if (was.key !== key || was.rows !== rows) parts.put(packRows(t), `${visit.id}|rows|${t.id}`);
-        next.set(t.id, { key, rows });
+        // (work: what of the table beside its values is work, see SM.app._extras: worked out
+        // again only where the row states, the name or the notes have changed)
+        next.set(t.id, { key, rows, work: was.key === key && was.rows === rows && was.work != null ? was.work : app._extras(t) });
       }
       for (const id of written.keys()) if (!next.has(id)) { parts.delete(`${visit.id}|table|${id}`); parts.delete(`${visit.id}|rows|${id}`); }
       if (nbSig !== (writtenNotebooks || '')) {
@@ -219,20 +272,36 @@
       }
       // a visit opened in this one is in this one now
       for (const id of adopted) { visits.delete(id); parts.delete(partsOf(id)); }
-    });
+    };
+    await (db ? txOn(db, 'readwrite', all) : tx('readwrite', all));
     written = next;
     writtenNotebooks = nbSig;
     lastSig = sig;
     adopted.clear();
+    failing = false;
     return true;
   }
 
-  /* Write what has changed. One write at a time: a call during one waits
-     for it and looks once more. */
-  function flush() {
-    if (saving) { again = true; return saving.then(() => flush()); }
-    saving = write().catch((e) => { fail(e); return false; }).finally(() => { saving = null; });
-    return saving.then((r) => { if (again) { again = false; return flush(); } return r; });
+  /* Write what has changed. One write at a time: a call during one has the
+     write under way look once more when it is done, and gets its promise
+     (of whether anything was written). The calls must not each start
+     another look of their own: two that did, one on top of the other, kept
+     calling each other with nothing to write and never let the page go on. */
+  function flush({ now = false } = {}) {
+    if (saving) { again = true; return saving; }
+    const run = async () => {
+      let wrote = false, first = now;
+      do {
+        again = false;
+        // (write() runs as far as its first wait before this call returns)
+        const w = write(first);
+        first = false;
+        if (await w.catch((e) => { fail(e); return false; })) wrote = true;
+      } while (again);
+      return wrote;
+    };
+    saving = run().finally(() => { saving = null; });
+    return saving;
   }
 
   /* ---- the visits kept ------------------------------------------------------ */
@@ -266,7 +335,7 @@
   async function reopen(id) {
     const v = earlier.find((x) => x.id === id);
     const j = await read(id);
-    app.loadProject(j, { what: v ? `the work of ${when(v.saved).toLowerCase()}` : 'the kept work' });
+    app.loadProject(j, { what: v ? `the work of ${when(v.saved).toLowerCase()}` : 'the kept work', saved: false });
     // it is this visit's now: off the list, and out of the database once this visit is written
     adopted.add(id);
     earlier = earlier.filter((x) => x.id !== id);
@@ -293,18 +362,68 @@
     if (on) {
       state = 'on';
       visit = newVisit();
-      written = new Map(); writtenNotebooks = null; lastSig = null; warned = false;
+      written = new Map(); writtenNotebooks = null; lastSig = null; warned = false; failing = false;
       if (app) app._renderHome();
+      // (the database open from here on: a write as the page goes is begun on it)
+      await open().catch(fail);
       await flush();
       return;
     }
     state = 'off';
     earlier = [];
     adopted.clear();
-    written = new Map(); writtenNotebooks = null; lastSig = null;
+    written = new Map(); writtenNotebooks = null; lastSig = null; failing = false;
     if (app) app._renderHome();
+    // the list of files opened lately goes with it
+    const recent = SM.recent ? SM.recent.clear().catch(() => {}) : null;
     if (saving) await saving;
     try { await tx('readwrite', (visits, parts) => { visits.clear(); parts.clear(); }); } catch (e) { /* nothing was kept */ }
+    await recent;
+  }
+
+  /* ---- leaving the page ------------------------------------------------------ */
+  // The names of what leaving now would lose: changes that are in no file
+  // and that this browser does not keep.
+  function atRisk() {
+    if (!app) return [];
+    const u = app.unsaved();
+    const kept = state === 'on' && !failing;
+    return [...u.tables.filter((t) => !kept || tooLarge(t)).map((t) => t.name), ...(kept ? [] : u.notebooks.map((n) => n.name))];
+  }
+
+  // The names of what is in no file and is kept, but was changed since the
+  // last write that is known to have got through: it is being written, or
+  // about to be.
+  function pending() {
+    if (!app || state !== 'on') return [];
+    const u = app.unsaved();
+    const names = u.tables.filter((t) => {
+      if (tooLarge(t)) return false;
+      const was = written.get(t.id);
+      return !was || was.key !== tableKey(t) || was.work !== app._extras(t);
+    }).map((t) => t.name);
+    const nbs = notebooks();
+    if (u.notebooks.length && (nbs.length ? notebookSig(nbs) : '') !== (writtenNotebooks || '')) names.push(...u.notebooks.map((n) => n.name));
+    return names;
+  }
+
+  function leaving(ev) {
+    if (state === 'on') flush({ now: true });     // what has changed since the last look, written as the page goes
+    const lost = atRisk();
+    const late = pending().filter((name) => !lost.includes(name));
+    if (!lost.length && !late.length) return;
+    ev.preventDefault();
+    ev.returnValue = '';                      // (what older browsers ask on)
+    // the browser's question says nothing of what: whoever stays is told,
+    // once the write that was begun has ended
+    setTimeout(() => {
+      Promise.resolve(saving).then(() => {
+        const names = atRisk();
+        const shown = names.slice(0, 4).join(', ') + (names.length > 4 ? ` and ${names.length - 4} more` : '');
+        if (names.length) SM.ui.toast(`Not saved to a file, and not kept in this browser: ${shown}. File > Save Project saves everything that is open.`, { ms: 9000 });
+        else if (!pending().length) SM.ui.toast('The last changes are kept in this browser now.', { ms: 6000 });
+      });
+    }, 300);
   }
 
   /* ---- words ---------------------------------------------------------------- */
@@ -391,7 +510,8 @@
           ] },
           { heading: 'Opening it again', text: 'Home lists the visits kept, the latest first, each with its tables. **Open** brings one into the visit in hand, beside whatever is open, as File > Open Project does; **Forget** removes it from the browser. File > Reopen Earlier Work has the same visits.' },
           { heading: 'How long', text: 'The visit in hand and the three before it, none older than thirty days. The page writes a few seconds after a change, so the very last one may be missing after a crash. A visit with nothing open leaves what was kept before as it is.' },
-          { heading: 'Turning it off', text: 'Untick **Keep my work in this browser** (here, or File > Keep Work in This Browser): everything kept is forgotten at once and nothing more is written, in this browser, until it is ticked again. A private window keeps nothing after it is closed. For a file of your own, to keep or to take to another computer, use File > Save Project.' },
+          { heading: 'Turning it off', text: 'Untick **Keep my work in this browser** (here, or File > Keep Work in This Browser): everything kept is forgotten at once, the list of recent files with it, and nothing more is written, in this browser, until it is ticked again. A private window keeps nothing after it is closed. For a file of your own, to keep or to take to another computer, use File > Save Project.' },
+          { heading: 'Leaving the page', text: 'The browser asks before the page is closed, reloaded or left only where that would lose work: a table changed or made here, or a notebook edited, that is in no file (File > Save Table, Export and Save Project write files) and that the browser does not keep, because keeping is off, the window keeps nothing, the storage is full, or the table has more than five million cells. Whoever stays is told which. It asks, too, where such work was changed in the last few seconds and is only now being written to the browser\'s storage: stay, and the page says a moment later that it is kept. A change is one of a table\'s values, columns, notes or name, or of which rows are excluded, hidden, labelled, coloured or marked; which rows are selected is not one. Reports are not counted: they are run again from their tables.' },
         ],
         more: { label: 'Saving your work', id: 'help-saving' },
       },
@@ -403,13 +523,14 @@
     enabled: () => state !== 'unavailable',
     checked: () => state === 'on',
     action: () => setKeeping(state !== 'on').then(() => SM.ui.toast(state === 'on' ? 'The work of each visit is kept in this browser for the next one' : 'Nothing is kept in this browser: what was kept is forgotten')),
-    about: 'Whether the page keeps the open tables, reports and notebooks in this browser\'s storage for the next visit (ticked at the start). Unticking it forgets everything kept.',
+    about: 'Whether the page keeps the open tables, reports and notebooks in this browser\'s storage for the next visit, and the list of recent files (ticked at the start). Unticking it forgets everything kept. While it is unticked, the browser asks before a page with changes that are in no file is left.',
   });
 
   /* ---- the start --------------------------------------------------------------- */
   SM.whenApp((a) => {
     app = a;
     visit = newVisit();
+    root.addEventListener('beforeunload', leaving);
     if (!root.indexedDB || !root.IDBKeyRange) { state = 'unavailable'; app._renderHome(); return; }
     state = keeping() ? 'on' : 'off';
     const watch = (t) => { t.on('rowstate', () => rowTick.set(t, (rowTick.get(t) || 0) + 1)); };
@@ -420,15 +541,15 @@
     // every few seconds while the page is seen (not on top of a write that is
     // still under way), and as it goes out of sight
     setInterval(() => { if (state === 'on' && document.visibilityState === 'visible' && !saving) flush(); }, EVERY_MS);
-    document.addEventListener('visibilitychange', () => { if (state === 'on' && document.visibilityState === 'hidden') flush(); });
-    root.addEventListener('pagehide', () => { if (state === 'on') flush(); });
+    document.addEventListener('visibilitychange', () => { if (state === 'on' && document.visibilityState === 'hidden') flush({ now: true }); });
+    root.addEventListener('pagehide', () => { if (state === 'on') flush({ now: true }); });
   });
 
   SM.session = Object.freeze({
     get state() { return state; },
     get visit() { return visit ? visit.id : null; },
     earlier: () => earlier.slice(),
-    flush, reopen, forget, setKeeping, homeBox, tidy: () => tidy().then(() => { if (app) app._renderHome(); }),
+    flush, reopen, forget, setKeeping, homeBox, atRisk, pending, tidy: () => tidy().then(() => { if (app) app._renderHome(); }),
     when, what, MAX_CELLS, KEEP_VISITS, KEEP_DAYS,
   });
 }(typeof self !== 'undefined' ? self : this));

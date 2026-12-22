@@ -48,14 +48,14 @@ git sparse-checkout add kompartment/src rb
 |---|---|
 | `py/smui/` | the statistics, in Python (numpy, scipy, pandas, patsy and statsmodels): a module per platform, dispatched by a registry, each result with the Python that computes it |
 | `js/smui-p-*.js` | the platforms: each one's launch dialog, options and report |
-| `js/smui-table.js`, `js/smui-grid.js`, `js/smui-colprops.js`, `js/smui-formula.js`, `js/smui-find.js`, `js/smui-paste.js` | the data table, its columns and their properties, and the formula language; Find in a table, and a table made of cells copied elsewhere |
+| `js/smui-table.js`, `js/smui-grid.js`, `js/smui-colprops.js`, `js/smui-formula.js`, `js/smui-find.js`, `js/smui-paste.js` | the data table, its columns and their properties, and the formula language; Find and Replace in a table, and a table made of cells copied elsewhere |
 | `js/smui-launch.js`, `js/smui-report.js`, `js/smui-axis.js`, `js/smui-bootstrap.js` | launch dialogs that cast columns into roles, and reports: a tab of outline boxes per analysis, with the axis settings of its graphs, and Bootstrap, from a numeric column of any report table |
 | `js/smui-predict.js`, `js/smui-profiler.js` | what the predictive platforms share, and the prediction profiler |
-| `js/smui-io.js`, `js/smui-hdf5*.js`, `js/smui-mat.js`, `js/smui-docx.js`, `js/smui-handoff.js` | files in and out: delimited text, Excel, HDF5 and MAT-files in, a report out as a Word document, the example tables, and the files that the Data Browser hands over |
+| `js/smui-io.js`, `js/smui-hdf5*.js`, `js/smui-mat.js`, `js/smui-web.js`, `js/smui-docx.js`, `js/smui-handoff.js` | files in and out: delimited text, Excel, HDF5 and MAT-files in, a file fetched from a web address, a report out as a Word document, the example tables, and the files that the Data Browser hands over |
 | `js/smui-notebook.js`, `js/smui-scripts.js`, `js/smui-jsl.js`, `js/smui-editor.js` | the Python notebook, the scripts kept with a table, and JSL scripts translated to Python, with the code editor they share |
 | `js/smui-engine.js`, `js/smui-worker.mjs` | Pyodide in a module worker, and the calls to it |
 | `js/smui-app.js`, `js/smui-ui.js`, `js/smui-dock.js`, `js/smui-panels.js`, `js/smui-help.js`, `js/smui-search.js`, `js/smui-touchdrag.js`, `js/smui-util.js` | the page around them, with Help's search, drag and drop by touch, and the helpers they all use |
-| `js/smui-session.js` | the work of a visit (tables, reports, notebooks, tab groups) kept in the browser's own database for the next visit, and Home's list of it |
+| `js/smui-session.js`, `js/smui-recent.js` | the work of a visit (tables, reports, notebooks, tab groups) kept in the browser's own database for the next visit, and Home's list of it; the question before a page is left with work that would be lost, or with a change that is only now being written; the files opened lately, to open again |
 | `css/` | the page's style |
 | `tests/` | the tests |
 

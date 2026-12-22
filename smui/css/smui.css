@@ -271,6 +271,9 @@
 .sm-find-opt input { margin: 0; accent-color: var(--color-kvot-accent); }
 .sm-find .sm-spacer { flex: 1 1 auto; }
 .sm-find .sm-find-x { border-color: transparent; background: none; padding: 0 6px; font-size: 15px; line-height: 1.2; }
+/* Replace: a second line of the same bar, under the first, while it is asked for */
+.sm-find-rep { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.sm-find .sm-find-more[aria-expanded="true"] { background: var(--sm-sel-bg); border-color: var(--color-kvot-accent); }
 .sm-grid { position: relative; overflow: auto; outline: none; background: var(--bg-primary); }
 .sm-grid-inner { position: relative; }
 .sm-grid-head {
@@ -637,6 +640,11 @@
 .sm-exitem span, .sm-dsitem span { color: var(--text-secondary); }
 .sm-dsitem em { color: var(--text-muted); font-size: 11px; }
 .sm-dslist { max-height: 60vh; overflow-y: auto; }
+/* the filter over the example cards: its box, how many are left, its (i) */
+.sm-exbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 8px; font-size: 12px; color: var(--text-secondary); }
+.sm-exfilter { flex: 0 1 250px; min-width: 140px; padding: 4px 7px; border: 1px solid var(--border-color); border-radius: 3px; background: var(--input-bg); color: var(--text-primary); font: inherit; font-size: 12px; }
+.sm-exsaid { font-variant-numeric: tabular-nums; }
+.sm-exsaid.is-none { color: var(--sm-nom); }
 .sm-homelist { margin: 0; padding-left: 4px; list-style: none; }
 .sm-homelist > li { margin: 3px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .sm-homelist ul { flex-basis: 100%; margin: 0 0 0 22px; padding: 0; list-style: none; }
@@ -645,7 +653,7 @@
 .sm-home-inner .sm-home-engine { margin-top: 26px; }
 /* the work of earlier visits, kept in the browser (smui-session.js): a line
    a visit, when, what, and its two buttons */
-.sm-kept { margin: 18px 0 0; max-width: 760px; }
+.sm-kept, .sm-recent { margin: 18px 0 0; max-width: 760px; }
 .sm-home-inner .sm-kept h3 { margin: 0 0 8px; }
 .sm-keptlist { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--border-color); border-radius: 5px; background: var(--bg-surface); }
 .sm-keptlist li { display: flex; align-items: baseline; gap: 12px; padding: 7px 10px; font-size: 12px; line-height: 1.45; }
@@ -656,6 +664,14 @@
 .sm-home-inner .sm-kept-keep { display: flex; align-items: center; gap: 6px; margin: 0; }
 .sm-kept-keep label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .sm-kept-keep input { margin: 0; accent-color: var(--color-kvot-accent); }
+/* the files opened lately (smui-recent.js): the same lines, under a heading with its (i) */
+.sm-recent-head { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
+.sm-home-inner .sm-recent-head h3 { margin: 0; }
+.sm-recent .sm-kept-what strong { color: var(--text-primary); font-weight: 600; }
+/* File > Open from Web Address (smui-web.js): the address, and what is happening under it */
+.sm-form input.sm-web-address { width: 100%; box-sizing: border-box; font-family: var(--font-mono); font-size: 12px; }
+.sm-web-says { margin: 10px 0 0; min-height: 1.5em; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.sm-web-says.is-error { color: var(--sm-nom); }
 @media (max-width: 760px) {
   .sm-keptlist li { flex-wrap: wrap; }
   .sm-kept-what { flex-basis: 100%; order: 3; }
@@ -679,7 +695,7 @@
 .sm-paste-preview .sm-rt td { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .sm-paste-kind { display: block; font-weight: 400; font-size: 10.5px; color: var(--text-muted); }
 /* (a field under 16 px makes an iPhone zoom the page when it is typed in) */
-@media (max-width: 760px) { .sm-find-input, .sm-paste-text { font-size: 16px; } }
+@media (max-width: 760px) { .sm-find-input, .sm-paste-text, .sm-exfilter, .sm-form input.sm-web-address { font-size: 16px; } }
 
 /* ---- dialogs: odds and ends --------------------------------------------------------------- */
 .sm-inline { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
