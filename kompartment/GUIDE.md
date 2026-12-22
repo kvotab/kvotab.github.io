@@ -690,7 +690,8 @@ stopping at every block on the way to the panel beside it; Enter or Space opens
 that block's settings, and the arrow keys move the selection a grid step at a
 time — one unit with Alt held, the same bargain a drag makes. The tab strip
 along the top answers to the arrow keys too: Left and Right move between Build,
-Chart, Table and the rest, Home and End go to the ends.
+Chart, Table and the rest, Home and End go to the ends. Every key the
+application answers to is in one list, [The keys](#the-keys).
 
 **Choosing what to chart.** Beside the Chart and the Table the tree on the
 left is where their series are picked: a box on every block puts all of it on
@@ -1213,6 +1214,12 @@ The menus behind its buttons are the canvas menu's own, so the two say the same
 things. Tab reaches the bar once, the arrow keys, Home and End move along it,
 and ↓ opens a button's menu.
 
+Where the diagram is narrower than the bar, the bar takes a second row, and a
+third: each of its five sets of buttons goes to the next row whole, with a line
+between two sets that share a row, and the **(i)** and the **×** stay at the
+end of the first. Only in a window so narrow that the widest set has no room
+beside them do the two sit on a row of their own, above the sets.
+
 **×** puts it away, and **Canvas ▸ Show toolbar** on the right-click menu brings
 it back. Whether it is up is remembered by this browser, whatever model is
 open, and is not saved with the model.
@@ -1295,7 +1302,7 @@ Eight views over one model, all editing the same object:
 | **Chart** | Results over time, log-log unless the model says otherwise. What is on it is picked in the tree on the left — a box on every block, a box for each index of a block that is opened, the model's endpoints first — and each block is drawn as one thing: a line per nuclide in that nuclide's own colour, with the block's total, in a panel of its own or with the others in one chart. A line above the chart holds the scales, the axes' window, saved axes and what the legend says, and **Views ▾** saves all of it by name; **Find lines…** searches every series across blocks. Drag a rectangle over the chart to zoom, scroll to zoom about the pointer, shift-drag or middle-drag to pan, double-click to go back. Right-click it for the zoom, the drag mode, **Save as picture ▸ SVG · PNG · JPEG**, and the numbers as CSV. See [The chart and the table](#the-chart-and-the-table). |
 | **Table** | The same numbers, for reading and copying: picked the same way, beside this tab too, and laid out **over time** — at every output time or at the times you type — as **peaks**, a row of numbers per series, or as a **pivot**, nuclides down and objects or blocks across. **Copy** puts all of it on the clipboard for a spreadsheet. Built when this tab is opened rather than on every run, and two thousand rows at a time with a button for the next two thousand: a run may hold a hundred thousand output times, and a row of the table is a DOM element per column. The CSV export is not bounded by that — it streams the whole run. Right-click it for the table as it stands **as CSV** or **as HDF5**, or to **Open in the Data Browser**; every other file the run can make is in **Save…**. See [Saving the results](#saving-the-results). |
 | **JSON** | The project file itself, or its blocks filed by sub-system. |
-| **Generated code** | Two views of what the builder made. *Derivative code* is the function compiled from the equations — in the three passes it runs as: what reads neither the clock nor the state, worked out once when the model is built; what reads only the clock, once per instant; and the rest, on every call. *Jacobian* is the matrix of its partial derivatives, drawn as its sparsity pattern and checked against finite differences — see [Looking at the Jacobian](#looking-at-the-jacobian). |
+| **Generated code** | Two views of what the builder made. *Derivative code* is the function compiled from the equations — in the three passes it runs as: what reads neither the clock nor the state, worked out once when the model is built; what reads only the clock, once per instant; and the rest, on every call. **Copy**, beside the two views, puts all of that code on the clipboard, and says how many lines it was; it is grey until the model has been run in the browser, a run solved by an engine on this machine having no code of the page's to show. *Jacobian* is the matrix of its partial derivatives, drawn as its sparsity pattern and checked against finite differences — see [Looking at the Jacobian](#looking-at-the-jacobian). |
 | **Help** | This file, and `INTERNALS.md`, read here — with a table of contents down the side, and a box that finds words in both (see [Reading it in the Help tab](#reading-it-in-the-help-tab)). Set apart from the others because it is not a view of the model. |
 
 The left panel is the only panel, and it holds three things in a column:
@@ -1922,6 +1929,182 @@ array-language `~=`, `.*`, `./`, `.^`, a ternary `? :`, and ~50 functions
 (`if`, `min`, `max`, `sum`, `mean`, `erf`, `log`, `mod`, `rem`, the trig
 family, `time`). Precedence follows the C family, with `^` left-associative —
 `2^3^2` is 64.
+
+## The keys
+
+Every key the application answers to, in one list, place by place; the
+sections named say more about each place. **⌘** is the Command key of a Mac,
+and Ctrl does the same on Windows and Linux; **⇧** is Shift; and **Alt** is a
+Mac's Option key, **⌥** in its menus. A key pressed while a box is being typed
+in is the box's own, except where the list says otherwise.
+
+**Anywhere**
+
+| Key | What it does |
+|---|---|
+| **⌘Enter** | Runs the model, from a box being typed in as well. |
+| **⌘S** | Saves the model back to the file it came from. **⇧⌘S** asks where to put it. |
+| **⌘Z** | Takes back the last edit, and **⇧⌘Z**, or **⌘Y**, puts it back. In a box being typed in they are the box's own undo and redo. See [Undo and redo](#undo-and-redo). |
+| **Esc** | Closes what is in front: a menu, a list of suggestions, an (i) panel, a settings window. During a drag it gives the drag up, and what was being moved goes back. |
+| **Enter** | In a box of one line: keeps what was typed, as leaving the box does. |
+
+**The tabs along the top**, with the keyboard on one of them
+
+| Key | What it does |
+|---|---|
+| **←**, **→** | The tab before and the tab after, round the ends. |
+| **Home**, **End** | The first tab and the last. |
+
+**The diagram**, on the Build tab
+
+| Key | What it does |
+|---|---|
+| **Enter**, **Space** | Opens the settings of the block the keyboard is on, or of the one selected. A group folds up, or opens out. |
+| **←**, **→**, **↑**, **↓** | Move what is selected a grid step, and a single unit with Alt held. |
+| **⌘A** | Selects everything on the diagram. |
+| **⌘C**, **⌘X**, **⌘V** | Copy, cut and paste. What is pasted lands in the middle of the view. |
+| **⌥⌘C**, **⌥⌘V** | Copy format, of the one block selected, and Paste format, onto every block selected. |
+| **⌘G** | Puts what is selected in a new group. **⇧⌘G** takes a selected group away and leaves what was in it. See [Groups](#groups). |
+| **Del**, **Backspace** | Removes what is selected. |
+| **Esc** | Gives up a drag, or a connection being drawn. With neither under way, lets go of the selection. |
+
+**The bar over the diagram**, which Tab stops at once ([The bar over the diagram](#the-bar-over-the-diagram))
+
+| Key | What it does |
+|---|---|
+| **←**, **→** | The button before and the button after, round the ends. |
+| **Home**, **End** | The first button and the last. |
+| **↓** | Opens the menu of a button that has one. |
+| **Esc** | While a block is being dragged off the bar: adds nothing. |
+
+**A menu**
+
+| Key | What it does |
+|---|---|
+| **↑**, **↓** | The item before and the item after. |
+| **→** | Opens the menu behind an item that has one, and **←** closes it again. |
+| **Esc** | Closes the menu. |
+
+**The tree of blocks**, in the left panel
+
+| Key | What it does |
+|---|---|
+| **↑**, **↓** | The row before and the row after. With Shift held the selection grows as they go. |
+| **Home**, **End** | The first row and the last. |
+| **→** | Opens a row that is folded; on an open one, goes to the next row. **←** folds an open row, and otherwise goes to the row it is under. |
+| `*` | Opens every row at the level of the one the keyboard is on. |
+| **Enter** | Selects the row. |
+| **Space** | Beside a chart or a table: ticks the row's box. Otherwise selects the row. |
+| **Del**, **Backspace** | Removes what is selected. |
+| **Esc** | Lets go of the selection. In the search box: empties it, and takes the kinds chosen off. |
+
+**An equation, and a box with a list of suggestions**
+
+| Key | What it does |
+|---|---|
+| **Ctrl+Space** | Opens the list of what can be written where the caret is. |
+| **↓** | The same, in a box of one line, and at the end of an equation of several; anywhere else in an equation it goes down a line. With the list open, **↑** and **↓** go a row up and down it, and **Page Up** and **Page Down** eight rows. |
+| **Enter**, **Tab** | With the list open: takes the row marked. With it shut, **Enter** keeps the equation as typed. |
+| **Home**, **End** | In an equation: the start and the end of the whole of it, selecting to there with Shift held. In another box with the list open: the list's first row and its last. |
+| **Esc** | Closes the list, and nothing behind it. |
+
+**The edges of the panels**, with the keyboard on one: the two side panels' edges, and the bar between the tree and Information
+
+| Key | What it does |
+|---|---|
+| **←**, **→** | A side panel 16 pixels narrower or wider. |
+| **↑**, **↓** | The bar between the tree and Information, 16 pixels up or down. |
+| **Page Up**, **Page Down** | The same, 72 pixels at a time. |
+| **Home**, **End** | As far as it goes, one way and the other. |
+
+**The transfer grid**, on the Matrix tab
+
+| Key | What it does |
+|---|---|
+| **Alt+↑**, **Alt+↓** | Move the tile the keyboard is on a place up the diagonal, or down it. |
+| **Esc** | While a tile is being dragged: puts it back. |
+
+**Index lists** ([Index lists](#index-lists))
+
+| Key | What it does |
+|---|---|
+| **Alt+←**, **Alt+→** | Move the index the keyboard is on a place earlier, or later. **Alt+↑** and **Alt+↓** do the same. |
+| **Enter** | In the box for a new index: adds it. In a name being changed: keeps the new name. On a nuclide in the picture of the chains: says its half-life at the foot of the window, as **Space** does. |
+| **Esc** | In a name being changed: keeps the old one. While an index is being dragged: puts it back. |
+
+**The Chart and the Table** ([The chart and the table](#the-chart-and-the-table))
+
+| Key | What it does |
+|---|---|
+| **Esc** | Under *Find lines…*, in the box that filters the series: empties it, and takes the kinds and the indices chosen off. With a list of indices open there: closes the list. |
+
+**The Help tab** ([Reading it in the Help tab](#reading-it-in-the-help-tab))
+
+| Key | What it does |
+|---|---|
+| `/` | Puts the keyboard in the search box. |
+| **Enter** | In the search box: goes to the next place found, and **Shift+Enter** to the one before. |
+| **Esc** | Empties the search box and gives the contents back. |
+
+**A settings window, and an (i) panel** ([Settings windows](#settings-windows))
+
+| Key | What it does |
+|---|---|
+| **Esc** | Closes the (i) panel, where one is open, and otherwise the window the keyboard is in. |
+| **⌘Enter** | In the box for a shape's words, where Enter starts a new line: sets them. |
+| **⌘A** | In a run log or a report: selects all of its text, and none of the page's. |
+
+**A window with two trees**: what a run keeps, what Save… writes, the inputs of a sensitivity run
+
+| Key | What it does |
+|---|---|
+| **↑**, **↓** | The row before and the row after, the selection growing with Shift held. **Home** and **End** go to the first row and the last. |
+| **→**, **←** | Open a folded row and fold an open one, as in the tree of blocks. |
+| **Space** | Selects the row the keyboard is on. |
+| **⌘A** | Selects every row the tree is showing. |
+| **Enter** | Moves what is selected to the other tree, or the row the keyboard is on where nothing is selected. |
+| **Esc** | Lets go of the selection. With nothing selected it closes the window. |
+
+**The App designer**, with a part selected ([Apps on a model](#apps-on-a-model))
+
+| Key | What it does |
+|---|---|
+| **←**, **→**, **↑**, **↓** | Move the part a cell. With Shift held they make it a cell wider or narrower, taller or shorter. |
+| **Enter** | Goes to the part's settings. In one of their boxes: keeps what was typed. |
+| **⌘D** | Makes a copy of the part. |
+| **Del**, **Backspace** | Removes the part. |
+| **Esc** | Lets go of the part. |
+
+**A scene being drawn** ([Scenes](#scenes))
+
+| Key | What it does |
+|---|---|
+| **←**, **→**, **↑**, **↓** | On the plan or a section: move what is selected a grid step, and ten with Shift held. In three dimensions: turn the picture 15°. |
+| **+**, **−** | In three dimensions: closer, and further away. **Home**, or **0**, puts the view back as it opened. |
+| **Enter** | Closes an outline being drawn. **Backspace** takes its last corner back. |
+| **⌘A** | Selects every shape. **⌘D** makes a copy of what is selected. |
+| **Del**, **Backspace** | Removes what is selected. |
+| **Esc** | Drops a shape half drawn; pressed again, puts the drawing tool down; and again, lets go of the selection. |
+
+**An app that is running** ([Apps on a model](#apps-on-a-model))
+
+| Key | What it does |
+|---|---|
+| **⌘Enter** | Runs the app. |
+| **Esc** | Goes back to the designer, in an app opened from it. |
+| **⇧⌘E** | Leaves the app, whether or not it has an Edit button. |
+| **←**, **→**, **↑**, **↓** | On a picture in three dimensions with the keyboard on it: turn it 15°. **+** and **−** bring it closer and take it away, and **Home**, or **0**, puts it back. |
+
+A button, a tick box and a slider answer to the keys every browser gives them:
+Enter or Space presses the button the keyboard is on, a menu's items, the names
+in a chart's legend and the headings of a table among them; Space ticks a box;
+and the arrow keys step a time slider.
+
+Keys held with the mouse are said where the gesture is: Shift or ⌘ with a click
+to select several, on the diagram and in the tree; Alt during a drag on the
+diagram, which lands a block off the grid where Snap is on and on it where Snap
+is off; and ⌘ or Alt with a click in the tree beside a chart, in
+[The chart and the table](#the-chart-and-the-table).
 
 ## Settings windows
 

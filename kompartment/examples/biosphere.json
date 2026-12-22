@@ -37,7 +37,7 @@
           "pdf": {
             "kind": "logt",
             "params": {
-              "min": 1.0000000000000002e-06,
+              "min": 1e-06,
               "max": 0.0001,
               "mode": 1e-05
             },
@@ -55,7 +55,7 @@
           "pdf": {
             "kind": "logt",
             "params": {
-              "min": 2.0000000000000003e-06,
+              "min": 2e-06,
               "max": 0.0002,
               "mode": 2e-05
             },
@@ -74,7 +74,7 @@
             "kind": "logt",
             "params": {
               "min": 4e-07,
-              "max": 3.9999999999999996e-05,
+              "max": 4e-05,
               "mode": 4e-06
             },
             "values": null,

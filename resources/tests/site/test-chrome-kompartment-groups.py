@@ -226,6 +226,15 @@ async def main():
                     break
             except AssertionError:
                 pass
+        # A profile that has run this before is offered back what that run left
+        # ("This tab was working on grouped ..."), a line over the tabs that
+        # takes its height off the canvas. The drags below are measured for the
+        # canvas without it: with it, the block dragged out of its group lands
+        # below what can be seen and is never picked up again. Declined, as a
+        # reader declines it.
+        if await ev("(() => { const b = document.querySelector('#draft-offer'); return !!b && !b.hidden; })()"):
+            await ev("[...document.querySelectorAll('#draft-offer button')].find((b) => b.textContent.trim() === 'Discard')?.click()")
+            await asyncio.sleep(0.3)
         await load_model(MODEL)
 
         # --- the areas -----------------------------------------------------------------
@@ -274,7 +283,8 @@ async def main():
         await drag(a_mid, [ring[0] + 7, ring[1] + ring[3] / 2] if ring else None)
         m = await model_now()
         back = next((x for x in m.get('compartments', []) if x['name'] == 'A'), {})
-        check(back.get('group') in ('Wells', 'Deep'), 'A dragged back in: %s' % back)
+        check(back.get('group') in ('Wells', 'Deep'), 'A dragged back in: %s (picked up at %s, on a canvas at %s)'
+              % (back, a_mid, await ev(RECT % "document.querySelector('.graph-svg')")))
 
         # --- folded, and opened out ---------------------------------------------------------
         await load_model(MODEL)

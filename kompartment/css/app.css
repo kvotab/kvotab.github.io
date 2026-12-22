@@ -3592,16 +3592,14 @@ dialog #flash {
 /* The bar over the diagram (src/ui/canvasbar.js): over the canvas's top-left
    corner rather than in a row of its own, so the diagram keeps the room, and
    drawn as the Matrix tab's zoom is, which is the same kind of thing. On a
-   narrow canvas it wraps. */
+   canvas narrower than it is, it wraps. */
 .canvas-bar {
 	position: absolute;
 	top: 8px;
 	left: 8px;
 	z-index: 5;
 	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 2px;
+	flex-wrap: wrap-reverse;
 	max-width: calc(100% - 16px);
 	padding: 3px;
 	border: 1px solid var(--border);
@@ -3612,6 +3610,65 @@ dialog #flash {
 
 .canvas-bar[hidden] { display: none; }
 
+/* Its sets of buttons, which go to the next row a set at a time, so that no
+   button is left on a row by itself. The line between two sets is the later
+   one's own, drawn in the room before it: before the first set of a row that
+   is outside the box, which cuts it off there (sideways only, and three
+   pixels out, which is as far as a button's focus ring goes). */
+.canvas-bar-sets {
+	display: flex;
+	flex: 1 1 var(--canvas-bar-least);
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px 11px;
+	min-width: 0;
+	margin: 0 -3px;
+	padding: 0 3px;
+	overflow-x: clip;
+}
+
+/* A set breaks within itself only on a canvas narrower than the set. */
+.canvas-bar-set {
+	position: relative;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px;
+	min-width: 0;
+}
+
+.canvas-bar-set::before {
+	content: "";
+	position: absolute;
+	top: 4px;
+	left: -6px;
+	width: 1px;
+	height: 18px;
+	background: var(--border);
+}
+
+/* The (i) and the ×, at the end of the first row whatever is on it: beside
+   the sets while the widest of them has room beside the two (its width, and
+   the box's three pixels a side, is the least the sets are given), and on a
+   row of their own over the sets where it has not, so that a narrow bar does
+   not give up a column of every row to them. Over, not under: the bar wraps
+   upwards, which also turns round which end of a row's height is its start.
+   No line before them, as there is before a set: it would stand by itself
+   wherever the first row stops short of them. */
+.canvas-bar {
+	--canvas-bar-least: 288px;
+}
+
+.canvas-bar-end {
+	display: flex;
+	flex: none;
+	align-items: center;
+	align-self: flex-end;
+	gap: 2px;
+	margin-left: auto;
+	padding-left: 11px;
+}
+
 .canvas-bar-btn {
 	display: inline-flex;
 	align-items: center;
@@ -3619,7 +3676,7 @@ dialog #flash {
 	gap: 3px;
 	min-width: 28px;
 	height: 26px;
-	padding: 2px 7px;
+	padding: 2px 6px;
 	border-color: transparent;
 	font-size: 12px;
 	color: var(--text-secondary);
@@ -3639,7 +3696,6 @@ dialog #flash {
 .canvas-bar-caret { font-size: 11px; line-height: 1; color: var(--text-muted); }
 .canvas-bar-what { margin: 0 3px 0 5px; font-size: 11px; color: var(--text-muted); }
 .canvas-bar-level { min-width: 52px; font-family: var(--mono); font-size: 11px; }
-.canvas-bar .tb-sep { margin: 0 4px; }
 .canvas-bar .info-btn { margin: 0 3px 0 4px; }
 .canvas-bar-close { min-width: 24px; padding: 2px 6px; font-size: 15px; line-height: 1; }
 

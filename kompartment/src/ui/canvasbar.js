@@ -100,7 +100,6 @@ export class CanvasBar {
 
 	build() {
 		const g = this.graph;
-		const sep = () => el('span', { className: 'tb-sep', 'aria-hidden': 'true' });
 
 		const blocks = BLOCKS.map((b) => this.blockButton(b.kind, b.label,
 			`${b.label} — ${b.what}. ${PLACE}`));
@@ -161,16 +160,27 @@ export class CanvasBar {
 			title: 'Put the bar away. Canvas ▸ Show toolbar, on the canvas menu, brings it back',
 		});
 
+		// Five sets of buttons, and the (i) and the × after them. Where the
+		// canvas is narrower than the bar, a set goes to the next row whole,
+		// so no button is left on a row by itself, and the × stays where a ×
+		// is looked for: at the end of the first row. The line between two
+		// sets is the stylesheet's, drawn only between two on one row.
+		const set = (label, ...kids) => el('div', { className: 'canvas-bar-set', role: 'group', 'aria-label': label }, ...kids);
 		this.el.append(
-			el('span', { className: 'canvas-bar-what' }, 'Add'),
-			...blocks, this.inflow, this.more, this.system, shape,
-			sep(),
-			el('span', { className: 'canvas-bar-what' }, 'Arrange'),
-			this.align, this.order, this.group, this.flipShapes,
-			sep(), show, this.run,
-			sep(), zoomOut, this.level, zoomIn, fit,
-			sep(), this.grid, this.snap, canvas, picture,
-			sep(), about, close,
+			el('div', { className: 'canvas-bar-sets' },
+				set('Add',
+					el('span', { className: 'canvas-bar-what' }, 'Add'),
+					...blocks, this.inflow, this.more, this.system, shape,
+				),
+				set('Arrange',
+					el('span', { className: 'canvas-bar-what' }, 'Arrange'),
+					this.align, this.order, this.group, this.flipShapes,
+				),
+				set('Show', show, this.run),
+				set('Zoom', zoomOut, this.level, zoomIn, fit),
+				set('Canvas', this.grid, this.snap, canvas, picture),
+			),
+			el('div', { className: 'canvas-bar-end' }, about, close),
 		);
 		// One stop for Tab: the first button until another has been used.
 		this.el.querySelector('button').tabIndex = 0;

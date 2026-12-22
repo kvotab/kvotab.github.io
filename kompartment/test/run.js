@@ -51776,6 +51776,15 @@ for (const [name, fn] of (await import('./largescenes.js')).TESTS) test(name, fn
 section('help search');
 for (const [name, fn] of (await import('./helpsearch.js')).TESTS) test(name, fn);
 
+// The Guide's one list of the keys against the code that answers to them --
+// a key as the list writes it, the keys a file tests for, every key listed
+// tested for at its place and every key tested for listed, the list's links,
+// the menus' hints and the box for a shape's words -- and beside it the sets
+// of the bar over the diagram, Copy on the Generated code tab, and the numbers
+// the examples are written with, in ./keys.js.
+section('the keys');
+for (const [name, fn] of (await import('./keys.js')).TESTS) test(name, fn);
+
 // =========================================================================
 await Promise.all(pending);
 

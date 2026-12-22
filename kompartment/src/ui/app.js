@@ -186,7 +186,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-21';
+const BUILD = '2026-12-22';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -12828,6 +12828,7 @@ function showGeneratedView(which) {
 	}
 	$('#codeview').hidden = generated.view !== 'code';
 	$('#jacview').hidden = generated.view !== 'jacobian';
+	syncCodeCopy();
 	$('#codehint').textContent = generated.view === 'jacobian'
 		? 'The matrix df/dy the stiff solvers are handed, and whether it is the '
 			+ 'derivative of the code beside it.'
@@ -12934,20 +12935,30 @@ function renderJacobian() {
 	});
 }
 
-function renderCode() {
-	const pre = $('#codeview');
+/**
+ * What the Derivative code view says: the generated code, or why there is
+ * none to show. `code` tells the two apart, since both are text in the same
+ * box and only one of them is worth copying.
+ *
+ * @returns {{ text: string, code: boolean }}
+ */
+function generatedCode() {
 	if (!state.results) {
-		pre.textContent = 'Run the model to see the derivative function generated '
-			+ 'from its equations.';
-		return;
+		return {
+			code: false,
+			text: 'Run the model to see the derivative function generated '
+				+ 'from its equations.',
+		};
 	}
 	const src = state.results.generatedSource;
 	if (!src) {
 		// A run an engine on this machine holds: the page did not build the
 		// model to hold it.
-		pre.textContent = `This run was solved on ${ENGINE_NAMES[state.results.engine] ?? 'an engine on this machine'}, `
-			+ 'whose code is its own. Run the model in the browser to see the derivative function generated here.';
-		return;
+		return {
+			code: false,
+			text: `This run was solved on ${ENGINE_NAMES[state.results.engine] ?? 'an engine on this machine'}, `
+				+ 'whose code is its own. Run the model in the browser to see the derivative function generated here.',
+		};
 	}
 	// Three passes, in the order they run. The derivative is only the last of
 	// them: what reads neither the clock nor the state is worked out once when
@@ -13020,7 +13031,39 @@ function renderCode() {
 		parts.push('', `// No analytic Jacobian: ${state.results.jacobian.reason}.`,
 			'// df/dy is differenced instead.');
 	}
-	pre.textContent = parts.join('\n');
+	return { code: true, text: parts.join('\n') };
+}
+
+function renderCode() {
+	$('#codeview').textContent = generatedCode().text;
+	syncCodeCopy();
+}
+
+/**
+ * Copy, on the Generated code tab: there for the code and not for the
+ * Jacobian's picture, and grey while the box holds a sentence about why there
+ * is no code instead of code. Asked without putting the code together, which
+ * on a model of an assessment's size is megabytes of text.
+ */
+function syncCodeCopy() {
+	const copy = $('#codecopy');
+	copy.hidden = generated.view !== 'code';
+	copy.disabled = !state.results?.generatedSource;
+}
+
+/**
+ * All of the generated code onto the clipboard: the box shows a few dozen
+ * lines of what is thousands on a model of any size, and selecting it by hand
+ * means dragging to the end of it. Asked of the run again rather than read
+ * back from the box, so that it is the code whatever the box was last told.
+ */
+function copyGeneratedCode() {
+	const made = generatedCode();
+	if (!made.code) {
+		flash('There is no generated code to copy yet: run the model in the browser first.', 'warn');
+		return;
+	}
+	copyText(made.text, 'the generated code');
 }
 
 // --- files ---------------------------------------------------------------------
@@ -18512,10 +18555,13 @@ export function boot() {
 					const cancel = el('button', { type: 'button', className: 'ghost' }, 'Cancel');
 					cancel.addEventListener('click', () => modal.close());
 					// Enter is a newline here, so the keyboard way out is the
-					// one a textarea leaves free.
+					// one a textarea leaves free. Kept from the page, whose
+					// own Ctrl or ⌘ with Enter runs the model: left to go
+					// on, the words are set and the model run as well.
 					box.addEventListener('keydown', (ev) => {
 						if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) {
 							ev.preventDefault();
+							ev.stopPropagation();
 							modal.close();
 							then(box.value);
 						}
@@ -18727,6 +18773,7 @@ export function boot() {
 	for (const b of document.querySelectorAll('[data-codeview]')) {
 		b.addEventListener('click', () => showGeneratedView(b.dataset.codeview));
 	}
+	$('#codecopy').addEventListener('click', copyGeneratedCode);
 
 	// The name and description are shown in the header; clicking either goes
 	// to the field that edits it, which is where people look first.

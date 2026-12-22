@@ -1597,7 +1597,7 @@ wrapping where the field does, one line or several.
 
 Kompartment's bar over the diagram, on the Build tab.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-canvasbar.py    # expect 18/18
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-canvasbar.py    # expect 29/29
 
 The bar floats over the top of the canvas with what the canvas's right-click
 menu is reached for most for (`kompartment/src/ui/canvasbar.js`). With real
@@ -1622,6 +1622,46 @@ puts the bar away, a reload keeps it away, and Canvas ▸ Show toolbar brings it
 back. The selection is made as a click makes it (`_pick`), which tells the
 page: a selection set from outside (`setSelection`) is put back to the page's
 own by the redraw an edit makes.
+
+**A canvas narrower than the bar.** The bar's buttons are five sets
+(`.canvas-bar-set`) and the (i) and the × a part of their own at the end
+(`.canvas-bar-end`), and the rows are read off the page by the middles of the
+buttons. At a window of 1,500 px and of 1,440 px the bar is one row ending
+with the ×. At 1,300 px it is two: the five sets are in their order, no set
+is broken, no button is alone on a row, the (i) and the × are at the end of
+the first, the line before the first set of each row is wholly outside the box
+that cuts it off and the line before any other set is inside it (the line's
+place is read off the page, not taken from the stylesheet), and a fitted
+diagram starts under the taller bar. At 700 px the (i) and the × are on a row
+of their own over the sets; and wide again the bar is one row.
+
+**A shape's words.** Ctrl or ⌘ with Enter in the box for a shape's words
+(`onPromptLines` in `kompartment/src/ui/app.js`) sets them and closes the box,
+and the page's own Ctrl or ⌘ with Enter, which runs the model, does not hear
+it. What the page asks of its worker is counted by a wrapper put round
+`Worker` on every new document: no run is begun from the box, and the same
+keys with the keyboard on the diagram begin one, which is what says the count
+counts. The shape is added from the bar and its menu opened by a right-click
+where no block is over it; the words are read off the drawing.
+
+**Every Escape.** Each Escape the test sends is one the page has something to
+close with, and the test asks of each whether the page cancelled it: Chrome on
+a Mac, left an Escape with no text, as a program sends one, opens its About
+page (`chrome://settings/help`), and the next test in the same browser can
+hang. So an Escape is never sent "to be safe" where nothing is open; the test
+fails on one the page leaves, naming the line it was sent at, and on a page
+the browser opened by itself.
+
+Of 50 faults put into a copy of the tool on purpose, one at a time, for the
+bar's sets, the box for a shape's words, Copy on the Generated code tab, the
+Guide's list of keys and the examples' numbers, 24 were tried in the browser:
+13 on the two parts above, all caught, two of them only after a check was
+tightened (the order of the sets was not read, and the line's place was taken
+to be six pixels before its set), and one that had stopped the test with an
+error now failing it in words (a bar with no part for the (i) and the ×); and
+11 on `test-chrome-kompartment-generated-copy.py`, all caught. The tool's own
+tests (`node test/run.js "the keys"`) catch the 42 tried there, so every one
+of the 50 is caught by one or the other.
 
 Two things about driving it. A drag's moves are sent with the button that is
 held (`button: 'left'`, not `none`): sent as `none`, Chrome takes them for a
@@ -1844,7 +1884,7 @@ before then does nothing, leaving the example the page opened with.
 Kompartment's groups, which sort the blocks of one sub-system and change none
 of their names.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-groups.py    # expect 19/19
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-groups.py    # expect 22 passed, 0 failed
 
 A group is an area on the diagram with a dashed outline round what it holds
 (`_foldGroups` and `_groupFrames` in `kompartment/src/ui/graph.js`), framed
@@ -1869,11 +1909,20 @@ group's row, and selecting it fills the Information view with what it holds;
 and the page raised nothing. A prompt is answered over the protocol
 (`Page.javascriptDialogOpening`), which needs `Page.enable`.
 
+The test leaves its model unsaved in the tab, and a browser profile that has
+run it before is offered that model back by a line over the tabs ("This tab
+was working on grouped ..."). The line takes its height off the canvas, and
+the drags here are measured for the canvas without it: with it the block
+dragged out of its group landed below what can be seen and was never picked
+up again, so the test failed at "dragged back in" on every run after the
+first in one profile. It now declines the offer first (Discard), and says
+where it picked the block up and where the canvas was if that check fails.
+
 ## test-chrome-kompartment-system-colour.py
 
 Kompartment's sub-systems in a colour of their own.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-system-colour.py    # expect 21/21
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-system-colour.py    # expect 28 passed, 0 failed
 
 A sub-system has no settings window, so its colour is on its menu
 (`_systemColourItem` and `_pickSystemColour` in `kompartment/src/ui/graph.js`)
@@ -2193,7 +2242,7 @@ theme is cycled by its own button and cycled back.
 
 Kompartment's scenes in three dimensions: the picture the graphics card draws, and the part and the editor that show it.
 
-    python3 test-chrome-kompartment-scenes-3d.py    # expect 147/147; CHROME=... names another browser
+    python3 test-chrome-kompartment-scenes-3d.py    # expect 154/154; CHROME=... names another browser
 
 **It starts a server and a Chrome of its own**, on ports the system hands it,
 and stops them when it ends -- also when it is stopped from outside. The
@@ -2840,3 +2889,29 @@ as its Markdown is written, the peaks ordered by the column before the one
 pressed (the same column for Peak, the one pressed here), and a description
 with no least width, which is no sliver at the five widths tried. Between
 them the two catch all 84.
+
+## test-chrome-kompartment-generated-copy.py
+
+Kompartment: Copy on the Generated code tab.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-generated-copy.py    # expect 12/12
+
+The tab's box shows the derivative code a run in the browser was compiled
+from, and Copy, in the row of the tab's two views, puts all of it on the
+clipboard (`generatedCode`, `syncCodeCopy` and `copyGeneratedCode` in
+`kompartment/src/ui/app.js`). With real presses on the bundled biosphere
+model: before a run the box says to run the model and Copy is there, grey,
+with no tooltip, after the two views in their row and clear of the note beside
+them; after a run it is live and the box holds the code with the headings of
+its parts; pressed, one text goes to the clipboard, the box's to the
+character, and the line at the top of the page says how many lines went;
+beside the Jacobian it is away, and back with the code; a browser that refuses
+the clipboard is told what to do instead, the older way of copying having been
+tried once and nothing more said to be copied; Enter with the keyboard on it
+presses it; at 700 px of window it is in the row, on the screen, and can be
+pressed; and the page raised nothing.
+
+The clipboard is a stand-in put in the page before any of its scripts run, and
+so is `document.execCommand`, the older way of copying, which the stand-in
+refuses: nothing of the test's reaches the real clipboard. The test presses
+nothing unless both are in the page.

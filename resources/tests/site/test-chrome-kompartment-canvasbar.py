@@ -30,6 +30,17 @@ Checked with real presses and drags, on the landscape model:
     transport operation;
   - × puts the bar away, a reload keeps it away, and Canvas ▸ Show toolbar
     brings it back;
+  - on a canvas narrower than the bar its sets of buttons go to a second row
+    whole: the bar is one row at a window of 1,500 px and of 1,440 px; at
+    1,300 px it is two, no set broken and no button alone on a row, the (i)
+    and the × at the end of the first, the line before a row's first set cut
+    off and the line between two sets of a row drawn, and a fitted diagram
+    starts under the taller bar; at 700 px the (i) and the × are on a row of
+    their own over the sets;
+  - Ctrl or ⌘ with Enter in the box for a shape's words sets them and runs
+    nothing, the page's own Ctrl or ⌘ with Enter, which runs the model, not
+    hearing it: the runs asked of the page's worker are counted, and the same
+    keys on the diagram are counted as one;
   - every Escape sent here is taken by the page, cancelled where it acts, so
     the browser does nothing with it -- Chrome on a Mac, left an Escape with no
     text, as a program sends one, opens its About page, and the next test in
@@ -50,6 +61,34 @@ PAGE = 'http://127.0.0.1:%d/kompartment/index.html?model=landscape.json' % HTTP
 ERRORS = """window.__errors = [];
 addEventListener('error', e => window.__errors.push(String(e.message)));
 addEventListener('unhandledrejection', e => window.__errors.push('rejected: ' + e.reason));"""
+
+# What the page asks of its workers, by kind: a run is one message of the kind `run`.
+POSTED = """window.__posted = [];
+{ const W = window.Worker;
+  window.Worker = function (...a) { const w = new W(...a); const post = w.postMessage.bind(w);
+    w.postMessage = (m, ...r) => { window.__posted.push(m && m.type); return post(m, ...r); }; return w; }; }"""
+RUNS = "window.__posted.filter((t) => t === 'run').length"
+# The bar's rows: every button and label by the row it is on, each set's place among the sets, and where the (i) and
+# the × are. A row is told by the middle of what is on it, which a label and a button of one row share.
+ROWS = """JSON.stringify((() => {
+  const bar = document.querySelector('.canvas-bar'), box = bar.getBoundingClientRect();
+  const sets = bar.querySelector('.canvas-bar-sets'), within = sets.getBoundingClientRect();
+  const mid = (e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
+  const all = [...bar.querySelectorAll('button, .canvas-bar-what')];
+  const mids = [...new Set(all.map((e) => Math.round(mid(e))))].sort((a, b) => a - b);
+  const tops = mids.filter((m, i) => i === 0 || m - mids[i - 1] > 8);
+  const row = (e) => tops.findLastIndex((t) => Math.round(mid(e)) >= t - 1);
+  const end = bar.querySelector('.canvas-bar-end'), ended = end?.getBoundingClientRect();
+  return { rows: tops.length, bottom: box.bottom, clip: getComputedStyle(sets).overflowX,
+    canvas: Math.round(document.querySelector('.graph-svg').getBoundingClientRect().width),
+    buttons: tops.map((_, k) => [...bar.querySelectorAll('button')].filter((b) => row(b) === k).length),
+    sets: [...sets.children].map((s) => { const r = s.getBoundingClientRect(); return { name: s.getAttribute('aria-label'),
+      rows: [...new Set([...s.children].map(row))], left: Math.round(r.left - within.left),
+      line: getComputedStyle(s, '::before').width, before: parseFloat(getComputedStyle(s, '::before').left) }; }),
+    end: !end ? { rows: [], last: null, gap: -1 }
+      : { rows: [...new Set([...end.querySelectorAll('button')].map(row))], last: end.lastElementChild.getAttribute('aria-label'),
+          gap: Math.round(box.right - ended.right) } };
+})())"""
 
 BUTTON = "[...document.querySelectorAll('.canvas-bar button')].find((b) => b.getAttribute('aria-label') === %s)"
 # A menu item by its label, in the panel opened last (a submenu is a panel of
@@ -173,7 +212,7 @@ async def main():
         await cmd('Page.enable', {}, session)
         await cmd('Network.enable', {}, session)
         await cmd('Network.setCacheDisabled', {'cacheDisabled': True}, session)
-        await cmd('Page.addScriptToEvaluateOnNewDocument', {'source': ERRORS}, session)
+        await cmd('Page.addScriptToEvaluateOnNewDocument', {'source': ERRORS + POSTED}, session)
         await cmd('Emulation.setDeviceMetricsOverride',
                   {'width': 1500, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False}, session)
 
@@ -423,6 +462,92 @@ async def main():
                 await ev("localStorage.getItem('kompartment.canvasBar')")]
         check(away == [True, 'off', True] and back == [False, 'on'],
               'put away %s, then brought back %s' % (away, back))
+
+        # --- a canvas narrower than the bar: its sets go to the next row whole ---
+        async def rows_at(width):
+            await cmd('Emulation.setDeviceMetricsOverride',
+                      {'width': width, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False}, session)
+            await asyncio.sleep(0.4)
+            return json.loads(await ev(ROWS))
+
+        await load()
+        wide = [await rows_at(1500), await rows_at(1440)]
+        check(all(w['rows'] == 1 and w['end']['last'] == 'Put the bar away' and 0 <= w['end']['gap'] <= 6 for w in wide),
+              'the bar is not one row ending with its × at 1,500 px and 1,440 px of window: %s' % wide)
+        two = await rows_at(1300)
+        whole = [s['name'] for s in two['sets'] if len(s['rows']) != 1]
+        named = [s['name'] for s in two['sets']]
+        check(two['rows'] == 2 and not whole and min(two['buttons']) >= 2
+              and named == ['Add', 'Arrange', 'Show', 'Zoom', 'Canvas'],
+              'at 1,300 px, a canvas of %s: %s rows of %s buttons, the sets %s, broken %s'
+              % (two['canvas'], two['rows'], two['buttons'], named, whole))
+        check(two['end']['rows'] == [0] and two['end']['last'] == 'Put the bar away' and 0 <= two['end']['gap'] <= 6,
+              'at 1,300 px the (i) and the × are not at the end of the first row: %s' % two['end'])
+        # A set's line is drawn before the set (`before`, from the set's own
+        # edge), and the box of the sets cuts off what is before its edge: the
+        # line of a row's first set is wholly outside it, and any other's
+        # wholly inside, in the gap after the set before.
+        first = [s for k, s in enumerate(two['sets']) if k == 0 or s['rows'] != two['sets'][k - 1]['rows']]
+        later = [s for s in two['sets'] if s not in first]
+        check(two['clip'] == 'clip' and len(first) == 2 and all(s['left'] + s['before'] + 1 <= 0 for s in first)
+              and later and all(s['left'] + s['before'] >= 0 and s['before'] < 0 for s in later)
+              and all(s['line'] == '1px' for s in two['sets']),
+              'the lines between the sets at 1,300 px: cut by %r, first of a row %s, others %s' % (two['clip'], first, later))
+        await click(BUTTON % json.dumps('Fit to view'))
+        under = min(r[1] for r in (await ev(NODES)).values())
+        check(two['bottom'] > wide[0]['bottom'] + 20 and under > two['bottom'],
+              'a fitted diagram starts at %s, under a bar of two rows ending at %s (one row ends at %s)'
+              % (under, two['bottom'], wide[0]['bottom']))
+        narrow = await rows_at(700)
+        low = [s['name'] for s in narrow['sets'] if min(s['rows']) < 1]
+        check(narrow['end']['rows'] == [0] and narrow['buttons'][0] == 2 and not low
+              and narrow['sets'][0]['rows'] == [1] and 0 <= narrow['end']['gap'] <= 6,
+              'at 700 px, a canvas of %s, the (i) and the × are not on a row of their own over the sets: %s, sets beside them %s'
+              % (narrow['canvas'], narrow['end'], low))
+        back = await rows_at(1500)
+        check(back['rows'] == 1, 'wide again, the bar is %s rows' % back['rows'])
+
+        # --- a shape's words: Ctrl or ⌘ with Enter is the box's alone -----------
+        await load()
+        await click(BUTTON % json.dumps('Shape'))
+        await click("[...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'Rectangle')")
+        await asyncio.sleep(0.4)
+        # On the shape where no block is over it.
+        spot = await ev("""(() => { const e = document.querySelector('.graph-svg .gdecor'); if (!e) return null;
+          const b = e.getBoundingClientRect();
+          for (let y = b.y + 3; y < b.bottom; y += 4) for (let x = b.x + 3; x < b.right; x += 4) {
+            if (document.elementFromPoint(x, y)?.closest('.gdecor')) return [x, y]; }
+          return null; })()""")
+        await mouse('mouseMoved', *spot)
+        await mouse('mousePressed', *spot, 2, 1, 'right')
+        await mouse('mouseReleased', *spot, 0, 1, 'right')
+        await asyncio.sleep(0.3)
+        await click(ITEM % json.dumps('Add a label'))
+        await ev("(document.querySelector('dialog[open] textarea.shape-label').focus(), true)")
+        await cmd('Input.insertText', {'text': 'Sediment'}, session)
+
+        async def with_enter():
+            # Meta on a Mac, which is where this runs; the page takes Ctrl the same.
+            base = {'key': 'Enter', 'code': 'Enter', 'windowsVirtualKeyCode': 13, 'nativeVirtualKeyCode': 13, 'modifiers': 4}
+            await cmd('Input.dispatchKeyEvent', dict(base, type='rawKeyDown'), session)
+            await cmd('Input.dispatchKeyEvent', dict(base, type='keyUp'), session)
+            await asyncio.sleep(1.0)
+
+        asked = await ev(RUNS)
+        await with_enter()
+        words = [await ev("[...document.querySelectorAll('.graph-svg .gdecor')].map((e) => e.textContent.trim())"),
+                 await ev("!!document.querySelector('dialog[open]')"), await ev(RUNS) - asked]
+        check(words == [['Sediment'], False, 0],
+              'with Enter and ⌘ in the box for a shape\'s words: the words %s, the box open %s, runs begun %s' % tuple(words))
+        # The same keys with the keyboard on the diagram are the page's, and run the model: the count counts.
+        await ev("(document.querySelector('.graph-svg').focus(), true)")
+        await with_enter()
+        for _ in range(100):
+            if await ev("document.querySelector('#run').disabled === false && !document.querySelector('#run-progress.is-on')"):
+                break
+            await asyncio.sleep(0.2)
+        begun = await ev(RUNS) - asked
+        check(begun == 1, 'with Enter and ⌘ on the diagram %s runs were begun' % begun)
 
         left = [line for line, taken in escapes if taken is not True]
         check(len(escapes) >= 7 and not left,

@@ -435,6 +435,9 @@ export function panelTopic(key, ctx = {}) {
 				text: 'Everything on it is on the right-click menu as well, where a block lands at the point '
 					+ 'clicked. Tab reaches the bar once, and the arrow keys move along it.',
 			}, {
+				text: 'Over a diagram narrower than the bar, its sets of buttons go to a second row, each '
+					+ 'whole, and the **(i)** and the **×** stay at the end of the first.',
+			}, {
 				text: '**×** puts it away, and **Canvas ▸ Show toolbar** on the right-click menu brings it '
 					+ 'back. This browser remembers which, whatever model is open: it is not saved with the '
 					+ 'model.',

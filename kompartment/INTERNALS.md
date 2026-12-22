@@ -10150,6 +10150,81 @@ opacity is the alpha of what a canvas would have painted -- which is what
 makes a saved SVG of a sample the chart on screen: the bands faint, with the
 median lines and each other showing through.
 
+## Every key in one list
+
+The keys the application answers to are handled where each belongs: the
+page's own handler on `window` in `src/ui/app.js` (run, save, undo), and one
+on each thing that takes the keyboard -- the diagram, the tree, a menu, an
+equation's box, a settings window -- in some twenty files. The Guide says them
+in one place, *The keys*: a line in bold for each place and a table under it,
+a key in bold in the form the menus show it (`⇧⌘S`, `Alt+↑`, `Del`), or as
+code for the two keys Markdown would read as its own marks (`*`, `/`).
+
+`test/keys.js` holds that list to the code both ways. `keyList` reads the
+places and their keys off the Guide, `readKey` turning a key as written into
+the name a key event gives it; `keysTested` reads off a file's text the keys
+its handlers test for, in the ways this code writes the test: `ev.key ===`, a
+`switch` on the key, a table read by the key (`{ ArrowLeft: … }[ev.key]`,
+`NUDGE[ev.key]`), a name the key was put in (`const k = ev.key`) compared to
+the end of its block, and `ev.code === 'KeyC'`. `PLACES` in that file says
+whose handlers each place's are. Every key a place lists has to be tested for
+in one of its files, and every key a file tests for has to be listed at one of
+its places; a file that listens for keys and is read as testing for none
+fails unless it is named as leaving the test to another file's function
+(`enterLeaves`, `keyedLook`). So a key added to a handler fails the suite
+until it is in the list, a row of the list whose key the code has let go of
+fails too, and a new file with a handler has to be given its place. What is
+held with a key is not compared: a place lists ⌘D and its file tests for the
+letter. The keys the menus show beside their items (`hint`) are checked to be
+ones the list has for that place.
+
+The page's own handler does not ask whether another has had the key
+(`defaultPrevented`): that is what lets Ctrl or ⌘ with Enter run the model
+from a box whose own Enter is taken. A handler that means to keep those keys
+for itself therefore has to stop the event going on (`stopPropagation`), as
+the box for a shape's words does (`onPromptLines`): there they set the words,
+and left to go on they ran the model as well.
+
+## Copy on the Generated code tab
+
+`generatedCode()` is what the Derivative code view says and whether it is
+code: `{ code, text }`, the text being the run's generated functions under
+their headings, or the sentence that says why there are none (no run yet, or a
+run solved by an engine on this machine). `renderCode` writes the text into
+the box; **Copy** (`#codecopy`, `copyGeneratedCode`) asks the same function
+again and hands the text to `copyText`, which says how many lines went, so
+what is copied is the code whatever the box was last told, and the sentence is
+never copied. `syncCodeCopy` greys the button while the run has no generated
+source and takes it away beside the Jacobian; it asks that of the run and does
+not put the code together, which on a model of an assessment's size is
+megabytes of text. Tested in `test/keys.js` and, with a stand-in for the
+clipboard, by resources/tests/site/test-chrome-kompartment-generated-copy.py.
+
+## The examples' numbers as written
+
+A bundled example is read in the JSON tab, so its numbers are written as a
+person would write them. `examples/biosphere.json` had three that a program
+had worked out and written with the noise of the arithmetic in their last
+digits: two least values and one greatest of `leachRate`'s log-triangular
+distributions, `1.0000000000000002e-06`, `2.0000000000000003e-06` and
+`3.9999999999999996e-05` for 1e-06, 2e-06 and 4e-05, each one unit in the last
+place from the number meant. They are now the numbers meant.
+
+A log-triangular distribution's quantiles, probabilities and densities are
+worked out from the logarithms of its three parameters, and the logarithm of
+each of the three is the same double before and after, so nothing sampled
+moves: in the application those functions of `src/domain/pdf.js` give the
+same bits for the three distributions at 20,001 probabilities and 4,001
+values (what differs is the distribution as text and the two ends of what it
+can give, which are the numbers themselves), and in the Julia engine the full
+texts that the design and probabilistic fixtures hash, 86,000 lines between
+them, differ in nothing but the three parameters where they are printed. The C++ engine's
+fixtures hash those texts, so seventeen hashes of the example's own entries
+were written again (`project` 1, `transport` 3, `design` 8, `probabilistic`
+5), and no other entry changed. `test/keys.js` tells such a number -- one
+written with sixteen digits or more that is, to fifteen, a number of twelve or
+fewer -- and fails on one in any example.
+
 ## An (i) instead of a tooltip
 
 The rows of the Simulation section explained themselves on hover, which is the
@@ -10543,8 +10618,45 @@ model files and the Python package's view defaults do not grow a key.
 `role="toolbar"` with one Tab stop, the arrow keys, Home and End moving
 along it, and ↓ opening a menu button's menu.
 
-Tested in `test/run.js` (the canvas menu, `clearSpot`, the (i) topic) and by
-resources/tests/site/test-chrome-kompartment-canvasbar.py.
+The bar is as wide as its buttons, 1,043 px, and the canvas is narrower than
+that in a window narrower than some 1,440 px with the side panels at their
+default widths. It then takes more rows, and what goes to the next row is a set of
+buttons whole. `build` puts the buttons in five groups (`.canvas-bar-set`:
+Add, Arrange, Show, Zoom, Canvas) inside one box (`.canvas-bar-sets`) and the
+(i) and the × in a part of their own after it (`.canvas-bar-end`); the order
+in the document, which is the order the arrow keys go in, is what it was. The
+box of the sets is a wrapping flex row whose items are the sets, so a row
+breaks between two of them, and a set breaks within itself only on a canvas
+narrower than the set.
+
+The line between two sets is the later set's own (`::before`), drawn six
+pixels before it in the eleven of the gap. A line before the first set of a
+row would stand at the row's start with nothing to its left; it is there, and
+outside the box, which cuts it off (`overflow-x: clip`). The box reaches three
+pixels past its content either side (a padding taken back by a negative
+margin), which is as far as a button's focus ring goes and not as far as the
+line. A separator that is an element of its own, as the bar had, is left at
+the end of one row or the start of the next wherever a row breaks at it.
+
+The bar itself wraps too, upwards (`flex-wrap: wrap-reverse`), with two items:
+the sets, which grow, and the end part, which does not and is pushed to the
+row's end. The sets are given `--canvas-bar-least` at the least, the widest
+set and the box's own three pixels a side, so while that fits beside the end
+part the two share the bar's row -- the (i) and the × at the end of the first
+row of buttons (`align-self: flex-end`, the cross axis being turned round with
+the wrap) -- and where it does not, the item that is second in the document
+goes to the row above: the two on a row of their own over the sets. Without
+the turn they would go under, to the end of the last row; and pinned to the
+corner as a column of their own they would take their width off every row,
+which on a narrow canvas makes the bar a good deal taller.
+
+`fit`, `centreOn` and `zoomBy` read the bar's height as it is (`_seen`), so a
+fitted diagram starts under a bar of two rows as under one.
+
+Tested in `test/run.js` (the canvas menu, `clearSpot`, the (i) topic), in
+`test/keys.js` (the sets and their rules in the stylesheet) and by
+resources/tests/site/test-chrome-kompartment-canvasbar.py, which reads the
+rows off the page at four window widths.
 
 ## A pipe's place, per canvas
 

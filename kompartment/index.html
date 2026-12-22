@@ -418,6 +418,10 @@
 								aria-pressed="true">Derivative code</button>
 							<button class="search-chip" type="button" data-codeview="jacobian"
 								aria-pressed="false">Jacobian</button>
+							<!-- All of the code, for an editor or a message: the box
+							     shows a screen of it. Grey until a run in the browser
+							     has made some, and away while the Jacobian is shown. -->
+							<button class="ghost" id="codecopy" type="button" disabled>Copy</button>
 							<span class="spacer"></span>
 							<span class="hint" id="codehint">
 								The derivative function generated from this model’s equations,
