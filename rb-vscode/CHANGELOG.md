@@ -37,6 +37,11 @@
   the chart, take the arrow keys once Tab has reached them, and Enter or a
   double-click puts one back; in an editor narrower than 720 px the tree is
   above the chart and not beside it.
+* From the site: an XML file refused because its entities grow past what
+  the parser allows is said to be that in the page's own words, "its
+  entities expand to more text than the browser will read, a limit that
+  guards against entity bombs", with the line and column, in place of the
+  parser's "Maximum entity amplification factor exceeded".
 
 ## 0.1.20
 
