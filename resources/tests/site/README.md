@@ -1473,7 +1473,10 @@ request for them over the debugging protocol, the pages from the files here
 and the counts with an empty picture. No request reaches the real site or
 GoatCounter. `COUNT_SITE`, the site's code at GoatCounter, is replaced with
 the test's own on the way to the page, so the checks are the same whether
-the tree has a code or not; the last line of the output says which.
+the tree has a code or not; the last line of the output says which. An
+address without `.html` is answered as the site's host answers it, with the
+page, also where a folder has the page's name: `/rb` is `rb.html`, and only
+`/rb/` is the folder `rb/`.
 
 - Every page that loads `site.js`, opened with a query and a fragment, sends
   exactly one count: a GET of `/count` with `p`, the page's canonical path,

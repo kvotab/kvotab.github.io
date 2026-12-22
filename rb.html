@@ -60,7 +60,7 @@
     })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
-  <link rel="stylesheet" href="./rb/css/rb.css?v=20261208">
+  <link rel="stylesheet" href="./rb/css/rb.css?v=20261222">
 </head>
 <body>
   <div id="dropOverlay">
@@ -240,6 +240,7 @@
         </div>
       </div>
       <button type="button" class="theme-toggle rb-fullonly" data-on-click="kvot:toggleTheme" title="Switch to dark mode" aria-label="Switch to dark mode">🌙</button>
+      <button type="button" class="rb-helpbtn" id="rbHelp" data-on-click="toggleHelp" aria-expanded="false" aria-controls="rbHelpPanel" aria-label="Help" title="Help: how the page is used, and its keys">?</button>
       <button type="button" class="rb-fullbtn" id="rbFull" data-on-click="toggleFullWindow" aria-pressed="false" aria-label="Full window" title="Full window: the page without the site's header and footer">
         <!-- four corners: out to the full window, or in again (the stylesheet shows the one that fits) -->
         <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path class="rb-full-out" d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/><path class="rb-full-in" d="M6 2v4H2M10 2v4h4M14 10h-4v4M2 10h4v4"/></svg>
@@ -265,11 +266,14 @@
         <input 
           type="text" 
           id="treeSearch" 
-          placeholder="Search tree (use * for wildcard and '/' for full-path search)" 
+          placeholder="Search: * any letters, / a path" 
+          aria-label="Search the tree: a star stands for any letters, a slash looks in full paths"
           autocomplete="off"
         />
         <button id="clearSearch" class="clear-search-btn" title="Clear search">×</button>
       </div>
+      <!-- how many the search has found (rb-search.js) -->
+      <div id="treeSearchCount" class="tree-search-count" role="status" hidden></div>
       <div id="tree" class="loading">Drop files on the page, or use Open, to start…</div>
     </div>
 
@@ -406,7 +410,7 @@
                   <ol>
                     <li><strong>Load files</strong> — drag &amp; drop files onto the page, or choose <em>Open</em> above: files on this computer, a file from a URL, or the sample data.<span class="rb-drive-only"> <em>Google Drive</em> there opens files from your Drive (see <a href="privacy.html#google-drive">Privacy</a>).</span></li>
                     <li><strong>Browse</strong> — expand groups in the tree on the left to explore the file structure.</li>
-                    <li><strong>Select</strong> — click a dataset to view its attributes and chart.</li>
+                    <li><strong>Select</strong> — click a dataset to view its values, its attributes and its chart, or a group to see what it holds.</li>
                   </ol>
                 </div>
                 <div class="welcome-section">
@@ -414,7 +418,7 @@
                   <ul>
                     <li><kbd>Ctrl</kbd>-click (<kbd>⌘</kbd> on Mac) datasets to <strong>compare multiple</strong> in one chart.</li>
                     <li><kbd>Ctrl</kbd>-click groups that draw a chart of their own to draw them together, <strong>a panel each</strong>, or in one chart with <strong>Same chart</strong>.</li>
-                    <li>Use the <strong>search bar</strong> to filter the tree — supports <code>*</code> wildcards and <code>/</code> full-path search. A term no name holds is tried on full paths, where a <code>*</code> stands for slashes too: <code>Kd*Po</code> finds <code>Kd/…/Po</code>.</li>
+                    <li>Use the <strong>search bar</strong> to filter the tree — supports <code>*</code> wildcards and <code>/</code> full-path search. A term no name holds is tried on full paths, where a <code>*</code> stands for slashes too: <code>Kd*Po</code> finds <code>Kd/…/Po</code>. The line under the box says how many items were found.</li>
                     <li>Each <strong>file open</strong> is a box in the bar at the top: tick it to put it in the tree and the charts, drag it to change the order, × to close it. In a chart of several files the first ticked, numbered 1, is drawn with full lines and the others thinner.</li>
                     <li>With <strong>several files</strong> ticked, ∅ ∩ ∪ at the right of File Structure show a tree for each file, only the paths they all have (∩), or all their paths together (∪).</li>
                     <li><strong>Full window</strong> — the four corners at the bar's right end hide the site's header and footer; the kvot mark then goes to the home page, and the light/dark switch is beside the corners.</li>
@@ -425,9 +429,21 @@
                     <li>A <strong>vector</strong> of numbers — one dimension longer than one, a 1000×1 double, say — is drawn by its values: as a histogram, or with <strong>Scatter</strong> each value against its place. A <strong>matrix</strong> is drawn as a <strong>Heatmap</strong>, its first row at the top, as a histogram of all its values, or with each column against its row; an array of more dimensions a <strong>Slice</strong> at a time, the matrix of its first two. <kbd>Ctrl</kbd>-click (<kbd>⌘</kbd> on Mac) several to draw them together; in a scatter, a vector as long as another can be the <strong>X axis</strong> they are drawn against.</li>
                     <li><strong>Large files</strong> open at once: from 256 MB a file is read from disk<span class="rb-drive-only"> or Google Drive</span> as you look at it, not loaded whole.</li>
                     <li>Toggle <strong>Dynamic Legend</strong> to auto-hide traces outside the current view.</li>
-                    <li>Right-click the chart to <strong>copy</strong> or <strong>download</strong> data as CSV / Excel.</li>
+                    <li>Right-click the chart to <strong>copy</strong> it, to save it as a PNG or SVG picture, or to <strong>download</strong> its data as CSV or Excel; the bar that shows over the chart's top right corner has the same.</li>
+                    <li>A dataset's <strong>Values</strong> are a table under its chart, with every value to scroll to: the time beside each row of a series, the columns under the names the file gives them, and of an array of more than two dimensions a <strong>Slice</strong> at a time. Cells show six digits; click one to see it with every digit. <strong>Copy</strong> puts the table on the clipboard, to paste into a spreadsheet.</li>
+                    <li>A <strong>group</strong> selected lists its <strong>Contents</strong>; a name there, or a group in the <strong>Path</strong> above it, goes to that item in the tree. The button after a path copies it.</li>
+                    <li>The bar between the tree and the chart, and the one under the chart, are dragged to give either more room; a double-click puts them back. The page keeps the sizes for the next visit.</li>
                     <li>Right-click in the tree to send the selection to the <strong>User Interface for statsmodels</strong> for statistics, or to save it as an HDF5 file; values are drawn from its distributions, 1,000 or as many as you choose.</li>
                     <li><strong>Python</strong>, by the chart's controls, writes the chart as a matplotlib script that draws it from the HDF5 files.</li>
+                  </ul>
+                </div>
+                <div class="welcome-section">
+                  <h4>Keyboard</h4>
+                  <ul>
+                    <li><kbd>/</kbd> puts the keyboard in the search; <kbd>↓</kbd> there goes into the tree, to the first item found, and <kbd>Esc</kbd> empties the search.</li>
+                    <li>In the tree, <kbd>↑</kbd> <kbd>↓</kbd> go from row to row, <kbd>→</kbd> opens a group and then goes into it, <kbd>←</kbd> closes it or goes to the group above; <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Page Up</kbd> and <kbd>Page Down</kbd> go further, and a name's first letters go to it.</li>
+                    <li><kbd>Enter</kbd> or <kbd>Space</kbd> selects the row, with <kbd>Ctrl</kbd> (<kbd>⌘</kbd> on Mac) adds it to the selection; <kbd>Shift</kbd>+<kbd>F10</kbd>, or the menu key, opens the row's menu.</li>
+                    <li>The two bars that are dragged take the arrow keys once <kbd>Tab</kbd> has reached them; <kbd>Enter</kbd> puts one back.</li>
                   </ul>
                 </div>
                 <div class="welcome-section">
@@ -513,7 +529,8 @@
       rb-tabs       the files bar: a box for each file, the Open menu, the
                     full window
       rb-tree       the tree: its rows, a group filled when it is opened,
-                    intersect and union, the selection by click
+                    intersect and union, the selection by click, going to
+                    an item
       rb-chart-*    the charts, in nine files:
                       -base     what every chart shares: the layout and its
                                 colours, the loading overlay, the axes kept
@@ -529,16 +546,22 @@
                                 of a group
                       -preview  the data preview: histogram, vector, matrix
       rb-legend     dynamic legend
+      rb-values     two parts of the information panel: a dataset's values
+                    as a table, and what a group holds
       rb-info       the information panel, and a dataset as CSV or Excel
-      rb-search     tree filtering
+      rb-search     tree filtering, and how many it found
+      rb-keys       the tree by keyboard
       rb-dragdrop   files dropped on the page
-      rb-export     copy chart to clipboard
+      rb-export     the chart copied or saved as a picture, and its menu
+      rb-help       the help, opened again beside the page
       rb-init       start-up: the listeners, the selection applied, the
                     ticker, the dialogs, files by address and the samples
-      rb-resize     panel and chart resize handles
+      rb-resize     the bars that are dragged: the tree's size and the
+                    chart's height, kept for the next visit
       rb-handoff    receiving files from another page, in memory
       rb-smui       the tree's menu: the selection to the User Interface for
-                    statsmodels, or saved as HDF5
+                    statsmodels, or saved as HDF5; its path copied, the
+                    groups below it opened or closed
       rb-drive      files picked from the reader's Google Drive; the Google
                     Cloud project it signs in through is in rb-drive-config.js,
                     and the button is hidden while that is empty
@@ -549,7 +572,7 @@
     first statement is silently ignored). Strict mode is the part of module
     semantics worth having here: it stops a missing const from quietly creating
     a global, which is this page's likeliest failure mode with close to a
-    thousand top-level declarations across thirty-five files.
+    thousand top-level declarations across thirty-eight files.
 
     Modules themselves were weighed and declined. Some three hundred of those
     names are used in a file other than their own; each would become an
@@ -565,19 +588,19 @@
   -->
   <script src="./rb/js/pdf-sampler.js?v=20261126"></script>
   <script src="./rb/js/rb-state.js?v=20261208"></script>
-  <script src="./rb/js/rb-utils.js?v=20261208a"></script>
-  <script src="./rb/js/rb-actions.js?v=20261124c"></script>
+  <script src="./rb/js/rb-utils.js?v=20261222"></script>
+  <script src="./rb/js/rb-actions.js?v=20261222"></script>
   <script src="./rb/js/rb-hdf5.js?v=20261208a"></script>
   <script src="./rb/js/rb-series.js?v=20261208"></script>
   <script src="./rb/js/rb-lazy.js?v=20261207"></script>
   <script src="./rb/js/rb-file.js?v=20261208a"></script>
   <script src="./rb/js/rb-eas.js?v=20261208"></script>
   <script src="./resources/js/rb-mat.js?v=20261123"></script>
-  <script src="./rb/js/rb-fig.js?v=20261208"></script>
+  <script src="./rb/js/rb-fig.js?v=20261222"></script>
   <script src="./rb/js/rb-json.js?v=20261208"></script>
   <script src="./rb/js/rb-xml.js?v=20261216a"></script>
   <script src="./rb/js/rb-tabs.js?v=20261208"></script>
-  <script src="./rb/js/rb-tree.js?v=20261208a"></script>
+  <script src="./rb/js/rb-tree.js?v=20261222"></script>
   <script src="./rb/js/rb-chart-base.js?v=20261208a"></script>
   <script src="./resources/js/rb-chart-axes.js?v=20261215a"></script>
   <script src="./rb/js/rb-chart-presets.js?v=20261208"></script>
@@ -588,14 +611,17 @@
   <script src="./rb/js/rb-chart.js?v=20261208a"></script>
   <script src="./rb/js/rb-chart-preview.js?v=20261208a"></script>
   <script src="./rb/js/rb-legend.js?v=20261208"></script>
-  <script src="./rb/js/rb-info.js?v=20261208a"></script>
-  <script src="./rb/js/rb-search.js?v=20261208"></script>
+  <script src="./rb/js/rb-values.js?v=20261222"></script>
+  <script src="./rb/js/rb-info.js?v=20261222"></script>
+  <script src="./rb/js/rb-search.js?v=20261222"></script>
+  <script src="./rb/js/rb-keys.js?v=20261222"></script>
   <script src="./rb/js/rb-dragdrop.js?v=20261208"></script>
-  <script src="./rb/js/rb-export.js?v=20261208"></script>
-  <script src="./rb/js/rb-init.js?v=20261216b"></script>
-  <script src="./rb/js/rb-resize.js?v=20260921"></script>
+  <script src="./rb/js/rb-export.js?v=20261222"></script>
+  <script src="./rb/js/rb-help.js?v=20261222"></script>
+  <script src="./rb/js/rb-init.js?v=20261222"></script>
+  <script src="./rb/js/rb-resize.js?v=20261222"></script>
   <script src="./resources/js/rb-handoff.js?v=20261208"></script>
-  <script src="./rb/js/rb-smui.js?v=20261208a"></script>
+  <script src="./rb/js/rb-smui.js?v=20261222"></script>
   <script src="./rb/js/rb-drive-config.js?v=20261110"></script>
   <script src="./rb/js/rb-drive.js?v=20261208"></script>
 </body>

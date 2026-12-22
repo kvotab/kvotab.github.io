@@ -62,9 +62,9 @@ READ_FIXTURE = r"""(async () => {
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
   selectDataset('/x');
   await wait(2500);
-  const sec = [...document.querySelectorAll('#info .info-section')]
-    .find(s => /Data Preview/.test((s.querySelector('.info-label') || {}).textContent || ''));
-  const preview = sec ? sec.querySelector('.info-content').textContent.replace(/\s+/g, ' ') : '';
+  // The first values of the dataset, as its table in the panel shows them
+  const preview = [...document.querySelectorAll('#info .rb-values-table tbody td[data-row]')]
+    .slice(0, 5).map(td => td.textContent).join(' ');
   const row = findTreeItem('/bio', { extra: '.group', root: document.getElementById('tree') });
   row.click();
   await wait(2500);
@@ -184,7 +184,7 @@ async def main():
             (opened, read), logs = await page_run(bws, OPEN_FIXTURE % json.dumps(lazy), READ_FIXTURE)
             check(f'the LZF fixture opens {how}', opened, {'lazy': lazy})
             check(f'  and its LZF data reads as written, not as whatever was in memory',
-                  read['preview'].startswith('[ 0, 0.5, 1, 1.5, 2'), True)
+                  read['preview'], '0 0.5 1 1.5 2')
             check(f'  a group chart of LZF data draws it right', read['cs'], [0.01, 100.0])
             check(f'  with nothing on the console', logs[:3], [])
 

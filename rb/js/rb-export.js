@@ -73,3 +73,70 @@ async function copyChartToClipboard() {
 }
 
 
+
+/**
+ * Save the chart as a picture file: a PNG at twice 1200 by 800, as the copy
+ * is, or an SVG drawing of 800 by 600, as the chart's own bar saves it. On
+ * a light page the PNG is on white paper and the SVG on none.
+ *
+ * @param {string} format - 'png' or 'svg'
+ * @returns {Promise<void>}
+ */
+async function saveChartPicture(format) {
+  const gd = document.getElementById('plotlyChart');
+  if (!gd || !gd.data || !gd.layout) {
+    notifyUser('There is no chart to save yet.');
+    return;
+  }
+  const svg = format === 'svg';
+  const light = !isDarkTheme();
+  const paper = gd.layout.paper_bgcolor;
+  const plot = gd.layout.plot_bgcolor;
+  const ground = svg ? 'rgba(0,0,0,0)' : '#ffffff';
+  try {
+    if (light) await Plotly.relayout(gd, { paper_bgcolor: ground, plot_bgcolor: ground });
+    let url;
+    try {
+      url = await Plotly.toImage(gd, svg ? { format: 'svg', width: 800, height: 600, scale: 1 }
+        : { format: 'png', width: 1200, height: 800, scale: 2 });
+    } finally {
+      if (light) await Plotly.relayout(gd, { paper_bgcolor: paper, plot_bgcolor: plot });
+    }
+    saveFileAs(url, `chart_${Date.now()}.${svg ? 'svg' : 'png'}`);
+  } catch (err) {
+    reportFailure('saveChartPicture', err, { userMessage: 'The chart could not be saved as a picture' });
+  }
+}
+
+/**
+ * The chart's menu, at a right-click on it: the chart as a picture, copied
+ * or saved, and its data as a file. The same are in the bar Plotly shows
+ * over the chart's corner, which says nothing until the pointer is on it.
+ */
+(function installChartMenu() {
+  const chart = document.getElementById('plotlyChart');
+  if (!chart) return;
+  chart.addEventListener('contextmenu', (event) => {
+    // Nothing drawn: the browser's own menu
+    if (!chart.data || !chart.data.length) return;
+    // (text being typed in the chart, a title or a legend's name, keeps the browser's menu)
+    if (event.target && event.target.isContentEditable) return;
+    event.preventDefault();
+    const items = [
+      { text: 'Copy the chart', title: 'The chart as a picture, on the clipboard', action: () => { copyChartToClipboard(); } },
+      { text: 'Save as PNG', title: 'The chart as a picture file', action: () => { saveChartPicture('png'); } },
+      { text: 'Save as SVG', title: 'The chart as a drawing that can be scaled and edited', action: () => { saveChartPicture('svg'); } }
+    ];
+    if (currentChartData) {
+      items.push(null);
+      items.push({ text: 'Download the data as CSV', action: () => { downloadChartData(); } });
+      items.push({ text: 'Download the data and the chart as Excel', action: () => { downloadChartDataAsExcel(); } });
+    }
+    const python = document.querySelector('.chart-controls .python-btn');
+    if (python && python.getClientRects().length) {
+      items.push(null);
+      items.push({ text: 'Python for this chart…', title: python.title, action: () => { openPythonDialog(); } });
+    }
+    openMenuAt({ label: 'The chart', head: 'The chart', items, x: event.clientX, y: event.clientY, back: null, over: chart.closest('.right-panel-content') });
+  });
+})();

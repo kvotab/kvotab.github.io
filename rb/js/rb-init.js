@@ -140,7 +140,10 @@ function applySelection(payload) {
     const items = Array.isArray(payload.items) ? payload.items : [];
     const mark = (item, extra, className) => {
       const el = findTreeItem(item.path, { fileKey: item.fileKey, extra, root: tree });
-      if (el) el.classList.add(className);
+      if (el) {
+        el.classList.add(className);
+        el.setAttribute('aria-selected', 'true');
+      }
       return el;
     };
     const show = (what, draw) => {
@@ -222,15 +225,24 @@ EventBus.on('toolbar:download-excel', () => {
 // Background search-aware expansion (runs when `filterTree` emits `search:changed`)
 EventBus.on('search:changed', ({ term }) => {
   if (!term || !term.trim()) return;
-  if (window._searchExpansionState.inProgress) return;
-  if (window._searchExpansionState.lastTerm === term) return;
+  const state = window._searchExpansionState;
+  // The files are asked by one search at a time. A word typed while one is
+  // at work, or the tree drawn again under it, is seen to when that one is
+  // done (below): what the box then holds is looked for afresh.
+  if (state.inProgress) { state.again = true; return; }
+  if (state.lastTerm === term) return;
 
-  window._searchExpansionState.lastTerm = term;
-  window._searchExpansionState.inProgress = true;
+  state.lastTerm = term;
+  state.inProgress = true;
+  state.again = false;
+  state.capped = false;
 
   showSearchTicker();
 
   (async () => {
+    let capped = false;
+    let expansions = 0;
+    let failed = false;
     try {
       // The filter shows names that hold the term, unless no name does and
       // the term has a slash, a dot, a space or a star; then it shows the
@@ -249,7 +261,9 @@ EventBus.on('search:changed', ({ term }) => {
         for (const fk of enabled) {
           const file = loadedFiles[fk];
           if (!file) continue;
-          for (const p of await asyncFindMatchingPaths(file, nameRegex, SEARCH_LOAD_LIMIT, paths)) found.push([fk, p]);
+          const inFile = await asyncFindMatchingPaths(file, nameRegex, SEARCH_LOAD_LIMIT, paths);
+          if (inFile.length >= SEARCH_LOAD_LIMIT) capped = true;
+          for (const p of inFile) found.push([fk, p]);
         }
         return found;
       };
@@ -257,8 +271,9 @@ EventBus.on('search:changed', ({ term }) => {
       let found = term.includes('/') ? [] : await find(null);
       if (!found.length && pathRegex) found = await find(pathRegex);
 
-      let expansions = 0;
       for (const [fk, p] of found) {
+        // (the box has moved on, or the tree is another: no more of this one)
+        if (state.again || currentSearchTerm !== term) break;
         if (hasTreeItemForPath(p, fk)) continue;
         const parentPath = p.substring(0, p.lastIndexOf('/')) || '/';
         await expandAndLoadPath(fk, parentPath);
@@ -266,13 +281,38 @@ EventBus.on('search:changed', ({ term }) => {
         await new Promise(r => setTimeout(r, 10));
       }
 
-      if (expansions > 0) setTimeout(() => filterTree(term), 80);
     } catch (e) {
+      failed = true;
       console.error('search-aware expansion error', e);
     } finally {
       hideSearchTicker();
-      window._searchExpansionState.inProgress = false;
+      state.inProgress = false;
     }
+
+    // What follows filters the tree, and the filter says 'search:changed'
+    // again: this search being done by now, that is a term already looked for.
+    const now = currentSearchTerm;
+    if (state.again) {
+      // The box moved on, or the tree was drawn again, while the files were
+      // being asked. What the box holds now is looked for afresh; the old
+      // term is not filtered for again, which showed the tree by a word the
+      // box no longer held.
+      state.again = false;
+      state.lastTerm = null;
+      if (now && now.trim()) setTimeout(() => { if (currentSearchTerm === now) filterTree(now); }, 80);
+      return;
+    }
+    // The box emptied meanwhile: the tree is as the clearing left it, and
+    // the word, given up half way, is not one that has been looked for.
+    if (now !== term) { state.lastTerm = null; return; }
+    // The line under the search box says when a file had more than were
+    // loaded; the filter ran before that was known, and says it now.
+    if (capped && !failed) {
+      state.capped = true;
+      _searchCapped = true;
+    }
+    if (expansions > 0) setTimeout(() => { if (currentSearchTerm === term) filterTree(term); }, 80);
+    else refreshSearchCount();
   })();
 });
 

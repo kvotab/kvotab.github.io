@@ -19,6 +19,13 @@ mouse at the middle of the chart, and Chrome 153's default headless window,
 756 × 469, put that point below the viewport. Every tooltip check then read
 nothing, and five checks failed with the page working as it should.
 
+A test's request to the server or to Chrome's debugging port that gets no
+answer in four seconds is asked again (`driver.py`, which every test imports,
+does this for the tests' own `urlopen` calls too). On a Mac busy with other
+work a connection to the debugging port is now and then left unanswered for
+seconds, and a request with no time-out then waited 75 s and ended the test
+with "Operation timed out" while the page worked as it should.
+
 Then, from this directory:
 
     python3 characterise.py before      # before the change
@@ -152,7 +159,8 @@ browser's own drag and drop, which CDP's mouse does not start); Delete or ×
 closes it and the keyboard goes to the next box, the one before, or Open.
 Open is a menu (a popover) of the ways in: under its button, the first way
 focused, ↓ to the next, shut by Escape, a click elsewhere or a way chosen. At
-the right end, ∅ ∩ ∪ for two files ticked or more, and the full window: no
+the right end, ∅ ∩ ∪ for two files ticked or more, the ? that opens Help
+(`test-layout.py`), and the full window: no
 site header or footer, the kvot mark going home and the light/dark switch
 beside the button, kept in `kvot.rb.full` and put on by the page's head
 before the first paint (a probe records the page when the parser inserts
@@ -278,8 +286,11 @@ the copy-paste starting point for a real producer.
 
 `test-smui.py` covers the tree's menu (`rb-smui.js`). A right-click on a
 row opens a menu naming the selection: Send to User Interface for
-statsmodels, and Save as HDF5…. A row outside the selection is selected
-first, as a click selects it, and a multi-selection is kept. Both package
+statsmodels, and Save as HDF5…, and under a line what is about the row
+itself: Copy the path, and for a group the two that open and close every
+group below (`test-keys.py` has those). A row outside the selection is
+selected first, as a click selects it, and a multi-selection is kept; a
+right-click beside the rows opens no menu. Both package
 the selection as one HDF5 file. The test reads each saved package back with
 h5py:
 - the datasets are at their paths, with their own attributes and their
@@ -303,8 +314,8 @@ realisations a row each. The next send goes to the same tab. The click is
 the gesture the new tab needs, so every click is a CDP mouse event. A
 pop-up blocker is reported. A file read lazily must package as the same
 file in memory does. Two files combined (∩) go under a group each and
-share /time when their times are the same. In VS Code the menu only
-saves.
+share /time when their times are the same. In VS Code the menu saves
+and does not send.
 
 Last, smui's receiver (`smui-handoff.js`), in a frame, takes nothing
 without `#handoff` and nothing from another origin. The other origin is a
@@ -314,7 +325,7 @@ that are not HDF5 and a message without a file.
 
 The files are built in the page with h5wasm, as `'<d'`: h5wasm 0.10.3
 reads `'<f8'` as `'<f'`, so the other tests' fixtures are single precision.
-Needs h5py and numpy. 133 checks.
+Needs h5py and numpy. 134 checks.
 
     python3 test-smui.py
 
@@ -372,8 +383,25 @@ its 49 Pu-239 items. A file built in the page with h5wasm has more such items
 than the limit in the group searched first (250 for `Pu-239`, 500 for
 `Pu*9`) and three Pu-239 datasets beyond them; another has 250 Pu-239
 datasets, each in a folder of its own, of which a search loads 200. Each of
-those terms runs on a fresh page. It also uses the committed fixture
-`sample-a.h5`.
+those terms runs on a fresh page. That last search asks the file for a few
+seconds, and the test's last part is what may happen meanwhile. Until
+2026-12-22 a word typed while another was being looked for left the tree
+showing the earlier word under a box that held the later one; the box
+emptied meanwhile had the tree filtered again by the word taken out; a tree
+drawn again under a search (a file opened, the files' order changed) was not
+searched again, and showed nothing of what its closed groups hold; and the
+"Searching…" ticker stayed on after every search that had loaded a group.
+The line under the search box says that the files are being asked while they
+are, and not that nothing was found, beside how many were found so far where
+some were (every text the line is given is recorded, so that one replaced
+within the same step is seen too), and a word typed a second time still says
+that there may be more. A word left and typed again within one step of its
+own search is looked for to its end: the test filters for two words in one
+task, which a slow group can make of two keys. The part waits for the search
+to be at work and does not read after a fixed time, which on a machine at
+work was before anything had started. It runs alone as
+`python3 test-search.py meanwhile`. The test also uses the committed fixture
+`sample-a.h5`. 42 checks.
 
     python3 test-search.py
 
@@ -494,7 +522,8 @@ decoder for (LZF, h5py's own, and likewise blosc, zstd, lz4, bitshuffle) used
 to read as whatever was in memory, with no error on the page: the fixture's
 first values came out as 8.8e-308, 0, 4.9e-313, 0. The decoder is now fetched
 when a selection needs it, pinned by hash, both for a file in memory and for a
-lazy one, and the test reads the fixture both ways. Second, lazy files: one
+lazy one, and the test reads the fixture both ways, off the table of values
+the information panel shows. Second, lazy files: one
 session -- the tree, a group's chart, a dataset's, a multi-selection, groups a
 panel each, a search -- is run on a file opened lazily and on the same file in
 memory, and must come out the same with nothing read before it was fetched.
@@ -680,6 +709,113 @@ HDF5. Last, it opens a file while the h5wasm script is held back eight seconds
 refused at once, saying why), by holding the script's request in Chrome.
 
     python3 test-edge-cases.py
+
+`test-values.py` covers the Values, Contents and Path parts of the
+information panel (`rb-values.js`). A dataset of more than one value shows its
+values as a table: a column for a vector, rows and columns for a matrix, and
+of an array of more dimensions the matrix of its first two at one place in the
+others, chosen in a field that is read as it is typed and never written back.
+Every row is there to scroll to and only those in view are in the page, on
+rows of 24 px under a heading that stays in place, every name of it and not
+the corner alone: the test scrolls a vector of 100,000 to its end and counts
+the rows in the page. The time stands beside
+each row of a series, and the columns are under the names an `index`
+attribute gives them. A cell has six significant digits and the one clicked
+every digit; the line over the table says how many values there are, the
+least, the greatest and the mean of those that are numbers, and how many are
+not. Copy takes the table for a spreadsheet, a tab between two cells and none
+inside one, of an array the slice on show and of a wide matrix every column,
+and where the browser refuses the clipboard the line says that and what to
+do; Download CSV has the whole dataset, a matrix of 360 values among them; a
+table of 1,000,001 rows is drawn for its first million, says so, and is not
+copied. A group shows what
+it holds, each name a button that goes to it in the tree, through groups not
+yet opened and with a search that hides it put away; the first 200 are
+listed and the rest asked for. The path has each group on the way as a
+button, and a button that copies it and says so, or that it could not; read
+as text it is the path alone. A name, a value and a column name with markup
+in them stay text. One value, and a dataset that holds one, keep the line
+they had (Data Preview). The file is made in the page with
+h5wasm and opened in memory and then lazily, and every table and list must
+come out the same either way; two files combined (∩) have a table each. The
+clipboard and the saving of files are stand-ins. Where the page has no table
+or no list to read, the part that reads it is a failed check that says at
+which line it stopped, and the test goes on to its count. A part runs alone
+when named: `memory`, `lazy` (both, for the comparison of the two), `two`.
+226 checks.
+
+    python3 test-values.py
+
+`test-keys.py` covers the tree by keyboard (`rb-keys.js`), the lines of the
+tree's menu that are about the row, and the line under the search box. The
+tree is one stop of the Tab key, and in it a cursor goes from row to row: Up,
+Down, Home, End, Page Up, Page Down, Right into a group and Left out of it,
+and a name's first letters, where a letter pressed again goes on to the next
+name with it, a capital is its letter, and a space typed while a name is
+typed is of the name and selects nothing. The cursor does not go to a row a
+search hides, and Right on an open group with nothing in it stays on it. Enter or Space selects the cursor's row as a click does, and
+with Ctrl as a Ctrl+click does. Moving the cursor selects nothing, which the
+test checks by the selection and the chart staying as they were. Shift+F10
+opens the row's menu under the row, and so does a menu asked of the tree
+itself with no button pressed, which is how a screen reader's own command
+asks; the ring is 2 px wide; a press of the mouse moves the cursor and
+shows no ring; `/` puts the keyboard in the search box unless a field has it
+or a dialog is open, and Down from the box goes to the first row found. The
+tree and its rows have the roles, levels and states a screen reader goes by
+(tree, treeitem, group, aria-level, aria-expanded, aria-selected,
+aria-activedescendant), kept as groups are opened, closed and selected by
+key, by mouse and by a search, and in a tree drawn again. The menu's lines
+for a group, for a dataset and in VS Code; Copy the path; Open every group
+below, which stops at 500 groups and says so, on a file of 520 groups made in
+the page; and Close every group below. Under the search box: no line before anything is typed, how many were
+found, Nothing found, no line for an empty box, and where a file had as many
+matches as a search loads, that there may be more. Keys and clicks are CDP's;
+the clipboard is a stand-in. A line of the menu is pressed once the menu is
+there, and the tree is read once its rows are what the line makes them, each
+waited for up to some seconds, and the test prints a line where it had to
+wait. Before it waited, four checks failed once on a page with nothing
+changed, while three test pages ran at once on a machine at work: the four
+that fail when Close every group below is not pressed. That the menu came
+after the press is the likely reason and was not seen. A part runs alone when
+named: `keys`, `many`. 87 checks.
+
+    python3 test-keys.py
+
+`test-layout.py` covers Help, the chart's menu, the two bars that are dragged
+and a narrow window. The ? at the files bar's right end opens the page's
+help, the text the page starts with, in a panel at the window's right side:
+under the files bar, down to the footer, 480 px wide, with the keyboard in it.
+The tree and the chart beside it still take a click; Escape, with the
+keyboard in the panel or on the ?, the × and the ? close it and give the
+keyboard back; opened again it is at its start and not where it was left; in
+the full window it reaches the window's foot. A right-click on a chart opens a menu (`rb-export.js`): Copy
+the chart, Save as PNG, Save as SVG, the data as CSV and as Excel, and for a
+time chart the Python that draws it, which a histogram's menu has not. On a
+light page a picture is saved on white paper, 2400 by 1600 dots as its file
+says, and an SVG on none, and the chart has its own ground back after each; on a dark page, where the chart's
+lines and letters are light ones, a picture keeps the chart's ground. The
+ground is read as Plotly is asked for the picture. The test sets the theme
+itself for these: a page whose visitor has not chosen one follows the
+browser, so on a Mac in its dark mode the page was dark at an address it had
+not been opened at before, where a picture has nothing done to its ground,
+and three faults of the light page's pictures passed unseen. A press
+elsewhere and a scroll of the panel close the menu; the menu is waited for
+before anything is done to it, and what a line saves is waited for and not
+read after a fixed time. The page's help said that a right-click on the chart copies it, and
+until 2026-12-22 nothing did. The bar between the tree and the panel, and the
+bar under the chart (`rb-resize.js`): each is a separator that says its size,
+and says it again when the size changes by other means; it is dragged with
+the mouse, held at its limits (150 px, and six tenths of the room inside the
+container's padding, which is what the style allows), moved by the arrow keys
+(16 px, 64 with Shift), Home and End, put back by Enter or a double-click,
+and kept for the next visit. Under 720 px of window the tree is above the
+panel and the bar sets its height. On a phone's window nothing
+is wider than the window, a width kept from a wide window is no height, the
+search field is 16 px, a finger drags the bar, and Help is as wide as the
+window. What is saved or copied goes to stand-ins. A part runs alone when
+named: `help`, `chart`, `bars`, `narrow`. 74 checks.
+
+    python3 test-layout.py
 
 The extension in `rb-vscode/` also runs `characterise.py`'s steps, inside
 VS Code (`rb-vscode/test/characterise-vscode.py` imports them), which is why

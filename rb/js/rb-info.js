@@ -206,6 +206,22 @@ function resetInfoPanel() {
 }
 
 /**
+ * The panel's heading, shown and saying what the panel is about: a dataset,
+ * a group, or several of either.
+ *
+ * @param {string} text
+ */
+function showInfoHeading(text) {
+  const heading = document.getElementById('datasetInfoHeading');
+  if (!heading) return;
+  heading.style.display = '';
+  // The heading's words are its first text; the button after them stays.
+  const words = heading.firstChild;
+  if (words && words.nodeType === Node.TEXT_NODE) words.nodeValue = text + ' ';
+  else heading.insertBefore(document.createTextNode(text + ' '), words);
+}
+
+/**
  * A labelled part of the panel: the label over its content, which is text
  * (everything shown comes from a file, so it is set as text, never markup)
  * or an element built for it.
@@ -228,7 +244,7 @@ function infoSection(labelText, content, extraClass) {
 function infoPathHeading(path, fileKey) {
   const h4 = document.createElement('h4');
   h4.textContent = path + ' ';
-  const small = document.createElement('span'); small.style.fontWeight = '400'; small.style.fontSize = '11px'; small.style.color = '#888'; small.textContent = `(${fileKey})`;
+  const small = document.createElement('span'); small.className = 'info-path-file'; small.textContent = `(${fileKey})`;
   h4.appendChild(small);
   return h4;
 }
@@ -254,13 +270,10 @@ async function showNodeAttributes(path, isGroup = false) {
   const infoDiv = document.getElementById('info');
   // Make panel visible and show loading immediately
   infoDiv.style.display = '';
-  const heading = document.getElementById('datasetInfoHeading');
-  if (heading) heading.style.display = '';
+  showInfoHeading(isGroup ? 'Group Information' : 'Dataset Information');
   while (infoDiv.firstChild) infoDiv.removeChild(infoDiv.firstChild);
   const loadingNode = document.createElement('div'); loadingNode.className = 'loading'; loadingNode.textContent = 'Loading...';
   infoDiv.appendChild(loadingNode);
-
-  const jsonReplacer = PDFSampler.jsonReplacer;
 
   try {
     const enabledFiles = getEffectiveFiles();
@@ -301,7 +314,7 @@ async function showNodeAttributes(path, isGroup = false) {
       if (figure) fileSection.appendChild(figure);
 
       if (nodeType === 'BrokenSoftLink') {
-        fileSection.appendChild(infoSection('Path', path));
+        fileSection.appendChild(buildPathSection(path, fileKey));
         fileSection.appendChild(infoSection('Type', 'Broken Soft Link'));
         const targetNode = document.createElement('span'); targetNode.textContent = (node.target || '?') + ' '; const accent = document.createElement('span'); accent.style.color = 'var(--color-kvot-accent)'; accent.textContent = '(target not found)';
         const linkContent = document.createElement('div'); linkContent.appendChild(targetNode); linkContent.appendChild(accent);
@@ -311,7 +324,7 @@ async function showNodeAttributes(path, isGroup = false) {
       }
 
       if (nodeType === 'ExternalLink') {
-        fileSection.appendChild(infoSection('Path', path));
+        fileSection.appendChild(buildPathSection(path, fileKey));
         fileSection.appendChild(infoSection('Type', 'External Link'));
         fileSection.appendChild(infoSection('🔗 External File', node.filename || '?', 'link-info external'));
         fileSection.appendChild(infoSection('🔗 External Path', node.obj_path || '?', 'link-info external'));
@@ -320,7 +333,7 @@ async function showNodeAttributes(path, isGroup = false) {
       }
 
       if (isFirstFile) {
-        fileSection.appendChild(infoSection('Path', path));
+        fileSection.appendChild(buildPathSection(path, fileKey));
         fileSection.appendChild(infoSection('Type', nodeType));
         if (linkInfo && linkInfo.type === 'soft') fileSection.appendChild(infoSection('🔗 Soft Link', `Target: ${linkInfo.target}`, 'link-info soft'));
         if (!isGroup && node.dtype) fileSection.appendChild(infoSection('Data Type', formatDataType(node.dtype)));
@@ -332,33 +345,15 @@ async function showNodeAttributes(path, isGroup = false) {
         try {
           const data = datasetValues(node);
           if (typeof data !== 'undefined') {
-            let preview, itemCount, fullData;
-            if (Array.isArray(data)) { preview = data.slice(0, 100); itemCount = data.length; fullData = data; }
-            else if (data && typeof data === 'object' && data.length !== undefined) { preview = Array.from(data).slice(0, 100); itemCount = data.length; fullData = Array.from(data); }
-            else { preview = [data]; itemCount = 1; fullData = [data]; }
-
-            const isScalar = itemCount === 1;
-            const previewLabel = isScalar ? 'Data Preview' : `Data Preview (first ${preview.length}/${itemCount} items)`;
-            let previewText;
-            if (isScalar) { let val = preview[0]; val = PDFSampler.toNumber(val); previewText = String(val); }
-            else previewText = JSON.stringify(preview, jsonReplacer, 2);
-
-            const previewSection = document.createElement('div'); previewSection.className = 'info-section';
-            const previewLbl = document.createElement('div'); previewLbl.className = 'info-label';
-            previewLbl.style.display = 'flex'; previewLbl.style.alignItems = 'center'; previewLbl.style.justifyContent = 'space-between';
-            previewLbl.textContent = previewLabel;
-
-            if (!isScalar) {
-              const dlBtn = document.createElement('button'); dlBtn.className = 'info-btn-csv';
-              dlBtn.title = 'Download full dataset as CSV';
-              dlBtn.textContent = '⬇ Download CSV';
-              dlBtn.addEventListener('click', () => downloadDatasetAsCSV(node, fullData, path, fileKey));
-              previewLbl.appendChild(dlBtn);
+            // One value is a line of text; more are a table to scroll
+            // through, with every value in it (rb-values.js).
+            const single = !(data && typeof data === 'object' && data.length !== undefined);
+            if (single || data.length === 1) {
+              const value = single ? data : data[0];
+              fileSection.appendChild(infoSection('Data Preview', String(PDFSampler.toNumber(value))));
+            } else {
+              fileSection.appendChild(buildValuesSection(node, data, path, fileKey));
             }
-
-            const previewContent = document.createElement('div'); previewContent.className = 'info-content'; previewContent.textContent = previewText;
-            previewSection.appendChild(previewLbl); previewSection.appendChild(previewContent);
-            fileSection.appendChild(previewSection);
           }
         } catch (e) {
           kvotWarn('Could not read data:', e && e.message ? e.message : e);
@@ -376,6 +371,12 @@ async function showNodeAttributes(path, isGroup = false) {
       if (hasAttributes && Object.keys(attrs).length > 0) {
         const attrEl = buildAttributesTable(attrs);
         if (attrEl) fileSection.appendChild(attrEl);
+      }
+
+      // A group: what it holds, each name a way on to it
+      if (isGroup && nodeType === 'Group') {
+        const contents = buildContentsSection(node, path, fileKey);
+        if (contents) fileSection.appendChild(contents);
       }
 
       if (!isGroup && attrs.pdf) {
@@ -415,7 +416,7 @@ async function showNodeAttributes(path, isGroup = false) {
 
     while (infoDiv.firstChild) infoDiv.removeChild(infoDiv.firstChild);
     if (contentFrag.childNodes.length > 0) infoDiv.appendChild(contentFrag);
-    else { const noData = document.createElement('div'); noData.style.color = '#999'; noData.textContent = 'No data available for this path'; infoDiv.appendChild(noData); }
+    else { const noData = document.createElement('div'); noData.className = 'info-none'; noData.textContent = 'No data available for this path'; infoDiv.appendChild(noData); }
 
     // Merge per-file PDF histogram data into a single structure
     let pdfHistogramData = null;
@@ -891,8 +892,7 @@ function showMultipleGroupAttributes(items) {
     return;
   }
   infoDiv.style.display = '';
-  const heading = document.getElementById('datasetInfoHeading');
-  if (heading) heading.style.display = '';
+  showInfoHeading('Group Information');
 
   const frag = document.createDocumentFragment();
   const header = document.createElement('div');
@@ -939,14 +939,13 @@ function showMultipleGroupAttributes(items) {
 function showMultipleDatasetAttributes(items) {
   const infoDiv = document.getElementById('info');
   while (infoDiv.firstChild) infoDiv.removeChild(infoDiv.firstChild);
-  const heading = document.getElementById('datasetInfoHeading');
   if (!items || items.length === 0) {
     resetInfoPanel();
     hideChart();
     return;
   }
 
-  if (heading) heading.style.display = '';
+  showInfoHeading('Dataset Information');
 
   const loading = document.createElement('div'); loading.className = 'loading'; loading.textContent = `Loading ${items.length} datasets...`;
   infoDiv.appendChild(loading);

@@ -93,9 +93,7 @@ function rbRowIsSelected(row) {
 
 /** Select a row as a plain click selects it. */
 function rbSelectRow(row) {
-  const click = { target: row, currentTarget: row, ctrlKey: false, metaKey: false, stopPropagation() {} };
-  if (row.classList.contains('group')) toggleGroup(click, row);
-  else selectDataset(row.getAttribute('data-path'), click);
+  selectTreeRow(row);
 }
 
 /** What the menu's first line says: the selection in a few words. */
@@ -109,102 +107,61 @@ function rbSelectionLabel(payload) {
 
 /* ── the menu ───────────────────────────────────────────────────────────── */
 
-let _rbTreeMenu = null;
-
+/** Close the tree's menu (the page's one menu at a point: rb-utils.js). */
 function closeTreeMenu(returnFocus = false) {
-  const open = _rbTreeMenu;
-  if (!open) return;
-  _rbTreeMenu = null;
-  open.cleanup();
-  open.menu.remove();
-  if (returnFocus && open.row && open.row.isConnected && typeof open.row.focus === 'function') open.row.focus();
+  closeMenuAt(returnFocus);
 }
 
 /**
  * The menu at a point, for a selection: a line naming it, then what can
  * be done with it. Arrow keys move, Enter chooses, Escape closes.
+ *
+ * @param {Object} payload - The selection (rbSelectionPayload)
+ * @param {number} x
+ * @param {number} y
+ * @param {HTMLElement} row - The row it was opened on
  */
 function openTreeMenu(payload, x, y, row) {
-  closeTreeMenu();
-  const menu = document.createElement('div');
-  menu.className = 'rb-tree-menu';
-  menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', `The selection: ${rbSelectionLabel(payload)}`);
-  const head = document.createElement('div');
-  head.className = 'rb-tree-menu-head';
-  head.textContent = rbSelectionLabel(payload);
-  menu.appendChild(head);
   const items = [];
-  const item = (text, title, action) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'rb-tree-menu-item';
-    b.setAttribute('role', 'menuitem');
-    b.textContent = text;
-    b.title = title;
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      closeTreeMenu();
-      action();
-    });
-    menu.appendChild(b);
-    items.push(b);
-  };
   if (!rbInVsCode()) {
-    item('Send to User Interface for statsmodels', 'Open the selection in smui.html as tables, for statistics',
-      () => rbChooseSend(payload, 'smui'));
+    items.push({ text: 'Send to User Interface for statsmodels', title: 'Open the selection in smui.html as tables, for statistics',
+                 action: () => rbChooseSend(payload, 'smui') });
   }
-  item('Save as HDF5…', 'Save the selection as an HDF5 file, with values drawn from its distributions',
-    () => rbChooseSend(payload, 'save'));
-  document.body.appendChild(menu);
-
-  const r = menu.getBoundingClientRect();
-  menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`;
-  menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 4))}px`;
-
-  const onKey = (e) => {
-    const at = items.indexOf(document.activeElement);
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeTreeMenu(true); }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const step = e.key === 'ArrowDown' ? 1 : -1;
-      items[(at + step + items.length) % items.length].focus();
-    } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); items[e.key === 'Home' ? 0 : items.length - 1].focus(); }
-    else if (e.key === 'Tab') closeTreeMenu();
-  };
-  const onDown = (e) => { if (!menu.contains(e.target)) closeTreeMenu(); };
-  const onAway = () => closeTreeMenu();
-  document.addEventListener('keydown', onKey, true);
-  document.addEventListener('pointerdown', onDown, true);
-  window.addEventListener('resize', onAway);
-  window.addEventListener('blur', onAway);
+  items.push({ text: 'Save as HDF5…', title: 'Save the selection as an HDF5 file, with values drawn from its distributions',
+               action: () => rbChooseSend(payload, 'save') });
+  // What is about the row itself, not the selection it is part of
+  if (row && row.isConnected) {
+    const path = row.getAttribute('data-path');
+    items.push(null);
+    items.push({ text: 'Copy the path', action: () => { rbCopyText(path); } });
+    if (row.classList.contains('group') && row.querySelector('.tree-toggle:not(.no-toggle)')) {
+      items.push({ text: 'Open every group below', action: () => { openGroupsBelow(row); } });
+      items.push({ text: 'Close every group below', action: () => { closeGroupsBelow(row); } });
+    }
+  }
   const tree = document.getElementById('tree');
-  if (tree) tree.addEventListener('scroll', onAway, { passive: true });
-  _rbTreeMenu = {
-    menu, row,
-    cleanup() {
-      document.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('pointerdown', onDown, true);
-      window.removeEventListener('resize', onAway);
-      window.removeEventListener('blur', onAway);
-      if (tree) tree.removeEventListener('scroll', onAway);
-    },
-  };
-  items[0].focus();
+  openMenuAt({
+    label: `The selection: ${rbSelectionLabel(payload)}`, head: rbSelectionLabel(payload),
+    items, x, y, back: tree, over: tree,
+  });
 }
 
 (function installTreeContextMenu() {
   const tree = document.getElementById('tree');
   if (!tree) return;
   tree.addEventListener('contextmenu', (event) => {
-    const row = event.target.closest('.tree-item');
+    // From the keyboard the browser asks the tree itself, with no button
+    // pressed: the cursor's row (rb-keys.js), and no pointer to open it at.
+    // A right-click beside the rows asks the tree too, and gets no menu.
+    const byKeys = event.target === tree && event.button !== 2;
+    const row = byKeys ? tree.querySelector('.tree-item.tree-cursor') : event.target.closest('.tree-item');
     if (!row || !tree.contains(row) || !row.getAttribute('data-path')) return;
     if (!row.classList.contains('group') && !row.classList.contains('dataset')) return;
     event.preventDefault();
     if (!rbRowIsSelected(row)) rbSelectRow(row);
     const payload = rbSelectionPayload();
     if (!payload) return;
-    let x = event.clientX, y = event.clientY;
+    let x = byKeys ? 0 : event.clientX, y = byKeys ? 0 : event.clientY;
     // (from the keyboard there is no pointer: under the row)
     if (!x && !y) { const r = row.getBoundingClientRect(); x = r.left + 24; y = r.bottom; }
     openTreeMenu(payload, x, y, row);

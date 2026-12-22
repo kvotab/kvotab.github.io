@@ -650,6 +650,143 @@ function rbAsk({ title, message = '', label = '', value = '', okLabel = 'OK', in
 
 
 /* ==========================================================================
+   A MENU AT A POINT
+
+   The menu a right-click opens, in the tree (rb-smui.js) and on the chart
+   (rb-export.js): a line that names what it is about, then what can be done
+   with it. Arrow keys move, Enter chooses, Escape closes and gives the focus
+   back, and a press anywhere else closes it. One at a time.
+   ========================================================================== */
+
+let _rbMenuOpen = null;
+
+/**
+ * Close the menu, if one is open.
+ *
+ * @param {boolean} [returnFocus] - Give the focus back to what the menu was opened from
+ */
+function closeMenuAt(returnFocus = false) {
+  const open = _rbMenuOpen;
+  if (!open) return;
+  _rbMenuOpen = null;
+  open.cleanup();
+  open.menu.remove();
+  if (returnFocus && open.back && open.back.isConnected && typeof open.back.focus === 'function') open.back.focus();
+}
+
+/**
+ * Open a menu at a point of the window, kept inside it.
+ *
+ * @param {Object} o
+ * @param {string} o.label - What the menu is, for assistive technology
+ * @param {string} o.head - Its first line: what it is about
+ * @param {Array<{text: string, title?: string, action: Function}|null>} o.items -
+ *   What can be done; null draws a line between two parts
+ * @param {number} o.x
+ * @param {number} o.y
+ * @param {Element|null} [o.back] - What takes the focus when Escape closes it
+ * @param {Element|null} [o.over] - What it was opened over: scrolled, it closes the menu
+ * @returns {HTMLElement} The menu
+ */
+function openMenuAt({ label, head, items, x, y, back = null, over = null }) {
+  closeMenuAt();
+  const menu = document.createElement('div');
+  menu.className = 'rb-tree-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', label);
+  const headEl = document.createElement('div');
+  headEl.className = 'rb-tree-menu-head';
+  headEl.textContent = head;
+  menu.appendChild(headEl);
+  const buttons = [];
+  for (const it of items) {
+    if (!it) {
+      const sep = document.createElement('div');
+      sep.className = 'rb-tree-menu-sep';
+      sep.setAttribute('role', 'separator');
+      menu.appendChild(sep);
+      continue;
+    }
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rb-tree-menu-item';
+    b.setAttribute('role', 'menuitem');
+    b.textContent = it.text;
+    if (it.title) b.title = it.title;
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeMenuAt();
+      it.action();
+    });
+    menu.appendChild(b);
+    buttons.push(b);
+  }
+  document.body.appendChild(menu);
+
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 4))}px`;
+
+  const onKey = (e) => {
+    const at = buttons.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenuAt(true); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      buttons[(at + step + buttons.length) % buttons.length].focus();
+    } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); buttons[e.key === 'Home' ? 0 : buttons.length - 1].focus(); }
+    else if (e.key === 'Tab') closeMenuAt();
+  };
+  const onDown = (e) => { if (!menu.contains(e.target)) closeMenuAt(); };
+  const onAway = () => closeMenuAt();
+  document.addEventListener('keydown', onKey, true);
+  document.addEventListener('pointerdown', onDown, true);
+  window.addEventListener('resize', onAway);
+  window.addEventListener('blur', onAway);
+  if (over) over.addEventListener('scroll', onAway, { passive: true });
+  _rbMenuOpen = {
+    menu, back,
+    cleanup() {
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('resize', onAway);
+      window.removeEventListener('blur', onAway);
+      if (over) over.removeEventListener('scroll', onAway);
+    },
+  };
+  if (buttons.length) buttons[0].focus();
+  return menu;
+}
+
+/**
+ * Put a text on the clipboard. Where the page has not the clipboard's
+ * permission (an old browser, some frames), by the selection's copy.
+ *
+ * @param {string} text
+ * @returns {Promise<boolean>} Whether it is there
+ */
+async function rbCopyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (err) {
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.cssText = 'position:fixed;left:-9999px;top:0';
+      document.body.appendChild(area);
+      area.select();
+      const ok = !!(document.execCommand && document.execCommand('copy'));
+      area.remove();
+      return ok;
+    } catch (e) {
+      return false;
+    }
+  }
+}
+
+/* ==========================================================================
    THE PAGE
    ========================================================================== */
 

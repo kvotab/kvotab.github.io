@@ -93,12 +93,13 @@ TOPS = r"""(() => { const r = (s) => document.querySelector(s).getBoundingClient
     mark: m.height ? Math.round(m.top + m.height / 2 - (first.top + first.height / 2)) : null }; })()"""
 
 # The bar's right end, in px: the gap from the hint to Open (when the hint
-# shows) and from Open to the corners, and the corners' inset from the bar's
-# inner edge.
+# shows), from Open to Help's ? and from that to the corners, and the corners'
+# inset from the bar's inner edge.
 END = r"""(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), bar = document.getElementById('rbBar');
   const inner = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight), hint = r('.rb-files-hint');
   return { hintToOpen: hint.width ? Math.round(r('#rbOpen').left - hint.right) : null,
-    openToCorners: Math.round(r('#rbFull').left - r('#rbOpen').right), cornersInset: Math.round(inner - r('#rbFull').right) }; })()"""
+    openToHelp: Math.round(r('#rbHelp').left - r('#rbOpen').right), helpToCorners: Math.round(r('#rbFull').left - r('#rbHelp').right),
+    cornersInset: Math.round(inner - r('#rbFull').right) }; })()"""
 
 # ∅ ∩ ∪ at the tree's heading: where the pill stands against the heading and
 # the panel's inner edge, its height, and each sign's size and place in its
@@ -195,8 +196,8 @@ async def main():
                 getComputedStyle(document.getElementById('treeModeContainer')).display]; })()""")
             check('with no file the bar says how to open one, beside Open',
                   empty, [0, True, 'No files open: drop them on the page, or', 'Open', 'grid', 'none'])
-            check('  the hint, Open and the corners at the bar\'s right end, 8px apart, the corners at its edge',
-                  await page.ev(END), {'hintToOpen': 8, 'openToCorners': 8, 'cornersInset': 0})
+            check('  the hint, Open, Help and the corners at the bar\'s right end, Open 8px from either side, the corners at its edge',
+                  await page.ev(END), {'hintToOpen': 8, 'openToHelp': 8, 'helpToCorners': 4, 'cornersInset': 0})
             check('and nothing is left in the site\'s header but its name',
                   await page.ev("[...document.querySelectorAll('body > header button, body > header #fileTabs')].length"), 0)
 
@@ -222,8 +223,8 @@ async def main():
             check('  each in the middle of its button', all(near(d) for o in pill['offsets'] for d in o), True)
             check('  and named for a screen reader', pill['names'], ['Separated', 'Intersect', 'Union'])
             row_two = await page.ev(ROW)
-            check('the bar\'s right end has no hint with files open: Open, then the corners',
-                  await page.ev(END), {'hintToOpen': None, 'openToCorners': 8, 'cornersInset': 0})
+            check('the bar\'s right end has no hint with files open: Open, Help, then the corners',
+                  await page.ev(END), {'hintToOpen': None, 'openToHelp': 8, 'helpToCorners': 4, 'cornersInset': 0})
             check('  and the hint gone', await page.ev("getComputedStyle(document.querySelector('.rb-files-hint')).display"), 'none')
             check('the site\'s message banner stands under the bar, not over its boxes and Open', await page.ev(BANNER), [True, 8])
 

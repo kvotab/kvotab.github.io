@@ -62,6 +62,10 @@ from driver import open_page
 BASE = 'http://127.0.0.1:8765'
 SEND = 'Send to User Interface for statsmodels'
 SAVE = 'Save as HDF5…'
+# The lines after the two: the row's own (test-keys.py has what they do)
+COPY = 'Copy the path'
+OPEN_BELOW = 'Open every group below'
+CLOSE_BELOW = 'Close every group below'
 ODD = '<img src=x onerror=window.__pwned=1>'
 
 failures = []
@@ -330,15 +334,17 @@ async def menu_and_dialog(page):
     m = await menu_on(page, '/params', 'group')
     check('a right-click on a group selects it', await page.ev('JSON.stringify(rbSelectionPayload())'), '{"mode":"group","path":"/params"}')
     check('the menu names the group', m and m['head'], 'params (a group)')
-    check('the menu offers Send and Save', m and m['items'], [SEND, SAVE])
+    check('the menu offers Send and Save, then the row\'s own lines', m and m['items'], [SEND, SAVE, COPY, OPEN_BELOW, CLOSE_BELOW])
     check('the first item has the focus', m and m['focus'], SEND)
     check('the menu is in view', m and m['inView'], True)
     await key(page, 'ArrowDown')
     check('ArrowDown moves to Save', (await page.ev(MENU))['focus'], SAVE)
-    await key(page, 'ArrowDown')
-    check('and on round to Send', (await page.ev(MENU))['focus'], SEND)
     await key(page, 'End')
-    check('End goes to the last', (await page.ev(MENU))['focus'], SAVE)
+    check('End goes to the last', (await page.ev(MENU))['focus'], CLOSE_BELOW)
+    await key(page, 'ArrowDown')
+    check('and ArrowDown on round to Send', (await page.ev(MENU))['focus'], SEND)
+    await key(page, 'ArrowUp')
+    check('ArrowUp back round to the last', (await page.ev(MENU))['focus'], CLOSE_BELOW)
     await key(page, 'Home')
     check('Home to the first', (await page.ev(MENU))['focus'], SEND)
     await key(page, 'Escape')
@@ -368,7 +374,7 @@ async def menu_and_dialog(page):
 
     await page.ev('window.KvotVscodeHost = {}')
     m = await menu_on(page, '/params', 'group')
-    check('in VS Code the menu only saves', m and m['items'], [SAVE])
+    check('in VS Code the menu saves and does not send', m and m['items'], [SAVE, COPY, OPEN_BELOW, CLOSE_BELOW])
     await key(page, 'Escape')
     await page.ev('delete window.KvotVscodeHost')
 

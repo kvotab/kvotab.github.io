@@ -6,6 +6,33 @@ import urllib.request
 import websockets
 
 
+# A request to this machine that gets no answer is asked again. Now and then
+# a connection to Chrome's debugging port is left unanswered for seconds (of
+# 300 requests in a row on 2026-12-22, three took 0.6, 2.0 and 3.9 s, the
+# time of a connection asked for again by the system), and a request with no
+# time-out then waits 75 s and ends the test with "Operation timed out": three
+# runs of a test ended so that day, with the page working. Every test here
+# imports this file, so their own urlopen calls are these too. Only a plain
+# GET to this machine is asked again; a request with data, or with a time-out
+# of its own, is left as it was written.
+_urlopen = urllib.request.urlopen
+
+
+def _patient_urlopen(url, data=None, timeout=None, **kw):
+    local = isinstance(url, str) and url.startswith(('http://127.0.0.1:', 'http://localhost:'))
+    if not local or data is not None or timeout is not None:
+        return _urlopen(url, data, **({} if timeout is None else {'timeout': timeout}), **kw)
+    for attempt in range(8):
+        try:
+            return _urlopen(url, timeout=4, **kw)
+        except OSError as e:
+            if attempt == 7 or not isinstance(getattr(e, 'reason', e), TimeoutError):
+                raise
+
+
+urllib.request.urlopen = _patient_urlopen
+
+
 class Page:
     def __init__(self, ws, send, ev, logs):
         self.ws = ws

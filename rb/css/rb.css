@@ -866,6 +866,11 @@
       background: var(--color-hover-bg);
       outline: none;
     }
+    .rb-tree-menu-sep {
+      height: 1px;
+      margin: 4px 6px;
+      background: var(--color-panel-border);
+    }
 
     /* ==========================================================================
        6. MAIN LAYOUT & PANELS
@@ -879,8 +884,10 @@
       overflow: hidden;
     }
 
+    /* The tree's width is the bar's beside it to set (rb-resize.js, which
+       keeps it in --rb-tree-width on the container). */
     #leftPanel {
-      flex: 0 0 350px;
+      flex: 0 0 var(--rb-tree-width, 350px);
       min-width: 150px;
       max-width: 60%;
     }
@@ -893,6 +900,16 @@
       display: flex;
       align-items: stretch;
       justify-content: center;
+      /* a finger drags it: the page under it is not to scroll */
+      touch-action: none;
+    }
+    .resize-handle:focus-visible,
+    .chart-resize-handle:focus-visible {
+      outline: none;
+    }
+    .resize-handle:focus-visible::after,
+    .chart-resize-handle:focus-visible::after {
+      background: var(--accent-line);
     }
 
     .resize-handle::after {
@@ -1463,6 +1480,7 @@
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
+      touch-action: none;
     }
     .chart-resize-handle::after {
       content: '';
@@ -2399,7 +2417,12 @@
       -webkit-mask-image: var(--ico-cloud);
       mask-image: var(--ico-cloud);
     }
+    .rb-ico-copy {
+      -webkit-mask-image: var(--ico-copy);
+      mask-image: var(--ico-copy);
+    }
     :root {
+      --ico-copy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='11' height='11' rx='2'/%3E%3Cpath d='M5 15V6a2 2 0 0 1 2-2h9'/%3E%3C/svg%3E");
       --ico-cloud: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='7.5' cy='14.5' r='4.5'/%3E%3Ccircle cx='12.5' cy='11' r='6'/%3E%3Ccircle cx='17.5' cy='14.5' r='4.5'/%3E%3Crect x='7.5' y='14' width='10' height='5'/%3E%3C/svg%3E");
       --ico-code: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 7l-5 5 5 5'/%3E%3Cpath d='M16 7l5 5-5 5'/%3E%3Cpath d='M13.5 5l-3 14'/%3E%3C/svg%3E");
       --ico-folder: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z'/%3E%3C/svg%3E");
@@ -2741,4 +2764,428 @@
       margin: 6px 0 0;
       font-size: 12px;
       color: var(--color-text-muted);
+    }
+
+    /* ==========================================================================
+       19. VALUES, CONTENTS AND THE PATH (rb-values.js)
+
+       A dataset's values as a table in a box that scrolls both ways, the
+       columns' names and the rows' numbers staying in view. A row is 24px
+       high whatever is in it: rb-values.js works out which rows are in view
+       from how far the box is scrolled (VALUES_ROW_HEIGHT), and draws only
+       those.
+       ========================================================================== */
+    .rb-values-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+    }
+    .rb-values-tools {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-weight: 400;
+    }
+    .rb-values-status {
+      font-size: 11px;
+      color: var(--color-text-secondary);
+    }
+    .rb-values-slice {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      color: var(--color-text-secondary);
+    }
+    .rb-values-slice input {
+      width: 68px;
+      padding: 2px 4px;
+      font: inherit;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 3px;
+      background: var(--color-panel-bg);
+      color: var(--color-text-primary);
+    }
+    .rb-values-summary {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 16px;
+      margin: 0 0 6px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--color-text-primary);
+    }
+    .rb-values-term {
+      color: var(--color-text-muted);
+    }
+    .rb-values-box {
+      max-height: 320px;
+      padding: 0;
+      overflow: auto;
+      word-break: normal;
+      background: var(--color-panel-bg);
+    }
+    /* (where the two bars meet: the browser's own square is white on a dark page) */
+    .rb-values-box::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+    .rb-values-box:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: -1px;
+    }
+    .rb-values-table {
+      border-collapse: separate;
+      border-spacing: 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--color-text-primary);
+    }
+    .rb-values-table th,
+    .rb-values-table td {
+      box-sizing: border-box;
+      height: 24px;
+      max-width: 340px;
+      padding: 0 10px;
+      line-height: 23px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: right;
+      border-bottom: 1px solid var(--color-panel-border);
+    }
+    .rb-values-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--color-hover-bg);
+      font-weight: 600;
+    }
+    .rb-values-table tbody th,
+    .rb-values-table thead th.rb-values-corner {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      min-width: 44px;
+      background: var(--color-hover-bg);
+      color: var(--color-text-muted);
+      font-weight: 400;
+      border-right: 1px solid var(--color-panel-border);
+    }
+    .rb-values-table thead th.rb-values-corner {
+      z-index: 3;
+    }
+    .rb-values-table .rb-values-time {
+      color: var(--color-text-secondary);
+      border-right: 1px solid var(--color-panel-border);
+    }
+    .rb-values-table td.rb-values-text {
+      text-align: left;
+    }
+    .rb-values-table td[data-row] {
+      cursor: pointer;
+    }
+    .rb-values-table td[data-row]:hover {
+      background: var(--color-hover-bg);
+    }
+    .rb-values-table td.chosen,
+    .rb-values-table td.chosen:hover {
+      background: var(--color-selected-bg);
+      box-shadow: inset 0 0 0 1px var(--accent-line);
+    }
+    /* The rows not drawn: one cell as high as they would be */
+    .rb-values-table .rb-values-pad td {
+      padding: 0;
+      border: 0;
+    }
+    .rb-values-foot {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      margin-top: 6px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--color-text-secondary);
+    }
+    .rb-values-chosen {
+      flex: 1 1 220px;
+      min-width: 0;
+      word-break: break-all;
+    }
+    .rb-values-pager {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex: none;
+    }
+    .rb-values-step {
+      width: 24px;
+      height: 22px;
+      padding: 0;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 3px;
+      background: var(--color-panel-bg);
+      color: var(--color-text-primary);
+      font: inherit;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .rb-values-step:hover:not(:disabled) {
+      background: var(--color-hover-bg);
+    }
+    .rb-values-step:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    .rb-values-note {
+      margin-top: 4px;
+      font-size: 11.5px;
+      color: var(--color-text-muted);
+    }
+
+    /* What a group holds: the names go on to the items */
+    .rb-contents-box {
+      max-height: 320px;
+      word-break: normal;
+    }
+    .rb-contents-table th:nth-child(2),
+    .rb-contents-table td:nth-child(2) {
+      width: 1%;
+      white-space: nowrap;
+    }
+    .rb-contents-table td:nth-child(n+2) {
+      color: var(--color-text-secondary);
+    }
+    .rb-contents-go,
+    .rb-path-up {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--color-kvot-primary);
+      font: inherit;
+      text-align: left;
+      text-decoration: underline dotted;
+      text-underline-offset: 2px;
+      cursor: pointer;
+    }
+    .rb-contents-go:hover,
+    .rb-path-up:hover {
+      color: var(--accent-text);
+      text-decoration-style: solid;
+    }
+    .rb-contents-go:focus-visible,
+    .rb-path-up:focus-visible,
+    .rb-path-copy:focus-visible,
+    .rb-values-step:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 1px;
+    }
+    [data-theme="dark"] .rb-contents-go,
+    [data-theme="dark"] .rb-path-up {
+      color: var(--color-kvot-bright);
+    }
+    .rb-contents-more {
+      margin-top: 6px;
+    }
+
+    /* The path: its groups to go to, and a button that copies it */
+    .rb-path-section .info-content {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .rb-path {
+      flex: 1;
+      min-width: 0;
+    }
+    .rb-path-here {
+      color: var(--color-text-primary);
+    }
+    .rb-path-copy {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 20px;
+      margin: -2px -4px -2px 0;
+      padding: 0;
+      border: 0;
+      border-radius: 4px;
+      background: none;
+      color: var(--color-text-muted);
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .rb-path-copy:hover {
+      background: var(--color-panel-border);
+      color: var(--color-text-primary);
+    }
+    .rb-path-copy.done {
+      color: var(--accent-text);
+    }
+
+    /* One of several selected: its file after its path; nothing to show */
+    .info-path-file {
+      font-weight: 400;
+      font-size: 11px;
+      color: var(--color-text-muted);
+    }
+    .info-none {
+      color: var(--color-text-muted);
+    }
+
+    /* ==========================================================================
+       20. THE TREE'S CURSOR AND THE SEARCH'S COUNT (rb-keys.js, rb-search.js)
+
+       The tree is one stop of the Tab key; the row the keys are on is ringed
+       while the keyboard is in the tree and was what brought it there (a
+       press of the mouse puts the cursor on a row without the ring).
+       ========================================================================== */
+    #tree:focus {
+      outline: none;
+    }
+    #tree.keys:focus .tree-item.tree-cursor {
+      outline: 2px solid var(--accent-line);
+      outline-offset: -2px;
+    }
+    #tree.keys:focus:not(:has(.tree-cursor)) {
+      outline: 2px solid var(--accent-line);
+      outline-offset: -2px;
+    }
+    .tree-search-count {
+      margin: -7px 2px 7px;
+      font-size: 11.5px;
+      color: var(--color-text-muted);
+    }
+    .tree-search-count.none {
+      color: var(--color-text-secondary);
+    }
+
+    /* ==========================================================================
+       21. HELP (rb-help.js)
+
+       The ? at the bar's right end, and the panel it opens at the window's
+       right side, between the files bar and the site's footer, over the page.
+       ========================================================================== */
+    .rb-bar-end > .rb-helpbtn {
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .rb-bar-end > .rb-helpbtn[aria-expanded="true"] {
+      background: var(--color-hover-bg);
+      color: var(--color-text-primary);
+    }
+    .rb-help {
+      position: fixed;
+      /* under the files bar, whose ? opens and closes it (rb-tabs.js keeps --rb-bar-bottom) */
+      top: var(--rb-bar-bottom, calc(var(--header-height) + 48px));
+      right: 0;
+      bottom: var(--footer-height);
+      z-index: 900;
+      display: flex;
+      flex-direction: column;
+      width: min(480px, 100vw);
+      background: var(--color-panel-bg);
+      border-left: 1px solid var(--color-panel-border);
+      border-top: 1px solid var(--color-panel-border);
+      border-top-left-radius: 8px;
+      box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
+    }
+    .rb-help[hidden] {
+      display: none;
+    }
+    .rb-help-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex: none;
+      padding: 8px 10px 8px 16px;
+      border-bottom: 1px solid var(--color-panel-border);
+    }
+    .rb-help-head h3 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .rb-help-close {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: none;
+      color: var(--color-text-secondary);
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .rb-help-close:hover {
+      background: var(--color-hover-bg);
+      color: var(--color-text-primary);
+    }
+    .rb-help-close:focus-visible,
+    .rb-help-body:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: -2px;
+    }
+    .rb-help-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px 16px 16px;
+    }
+
+    /* ==========================================================================
+       22. A NARROW WINDOW
+
+       Under 720px the two panels do not fit side by side: the tree's names
+       were cut away and the chart was a strip. The tree goes above the
+       panel, as high as the bar between them sets it (--rb-tree-height,
+       rb-resize.js), and the bar lies down.
+       ========================================================================== */
+    @media (max-width: 720px) {
+      .container {
+        flex-direction: column;
+        padding: 8px;
+      }
+      .container > .panel {
+        min-height: 0;
+        padding: 10px;
+      }
+      #leftPanel {
+        flex: 0 0 var(--rb-tree-height, 38vh);
+        min-width: 0;
+        max-width: none;
+        min-height: 120px;
+        max-height: 70%;
+      }
+      .resize-handle {
+        width: auto;
+        height: 12px;
+        cursor: row-resize;
+        flex-direction: column;
+        align-items: center;
+      }
+      .resize-handle::after {
+        width: 56px;
+        height: 4px;
+        background: var(--color-panel-border);
+      }
+      /* (16px: under that, Safari on a phone zooms the page in at a tap on a field) */
+      #treeSearch,
+      .rb-values-slice input {
+        font-size: 16px;
+      }
+      .rb-help {
+        width: 100vw;
+        border-left: 0;
+      }
     }

@@ -3264,6 +3264,7 @@ async function figRevealInTree(fileKey, path) {
       kids.classList.add('expanded');
       const toggle = row.querySelector('.tree-toggle');
       if (toggle) toggle.classList.remove('collapsed');
+      syncGroupOpenState(row);
     }
     return true;
   };

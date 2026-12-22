@@ -121,10 +121,11 @@ def local_file(path):
     status = 200
     if full != ROOT and not full.startswith(ROOT + os.sep):
         full = ''
+    elif rel and not rel.endswith('/') and not os.path.isfile(full) and os.path.isfile(full + '.html'):
+        # the page, also where a folder has its name: /rb is rb.html, and only /rb/ is the folder rb/
+        full += '.html'
     elif os.path.isdir(full):
         full = os.path.join(full, 'index.html')
-    elif not os.path.isfile(full) and os.path.isfile(full + '.html'):
-        full += '.html'
     if not os.path.isfile(full):
         full, status = os.path.join(ROOT, '404.html'), 404
     with open(full, 'rb') as fh:

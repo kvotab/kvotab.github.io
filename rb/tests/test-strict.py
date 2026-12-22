@@ -65,16 +65,20 @@ PROBES = {
     'rb-chart':          'backgroundRectShapes',
     'rb-chart-preview':  'createPdfHistogram',
     'rb-legend':         'toggleDynamicLegend',
+    'rb-values':         'buildValuesSection',
     'rb-info':           'showNodeAttributes',
     'rb-search':         'wildcardToRegex',
+    'rb-keys':           'setTreeCursor',
     'rb-dragdrop':       'preventDefaults',
     'rb-export':         'copyChartToClipboard',
+    'rb-help':           'toggleHelp',
     'rb-init':           'showSearchTicker',
+    'rb-resize':         'rbMakeHandle',
     'rb-handoff':        'beginHandoffWait',
     'rb-smui':           'rbSelectionPayload',
     'rb-drive':          'driveConfig',
 }
-NO_TOP_LEVEL_FUNCTIONS = ['rb-actions', 'rb-resize', 'rb-drive-config']
+NO_TOP_LEVEL_FUNCTIONS = ['rb-actions', 'rb-drive-config']
 
 failures = []
 checks = 0

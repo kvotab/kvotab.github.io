@@ -51,10 +51,11 @@ git sparse-checkout add smui rb-vscode
 | `js/rb-file.js`, `js/rb-tabs.js`, `js/rb-dragdrop.js`, `js/rb-drive*.js` | the files open: the files bar, dropping files, and opening them from Google Drive |
 | `js/rb-hdf5.js`, `js/rb-lazy.js`, `js/rb-lazy-worker.js` | what a file holds, and large files read from the disk a piece at a time, with compression plugins loaded as needed |
 | `js/rb-json.js`, `js/rb-xml.js`, `js/rb-fig.js`, `js/rb-eas.js` | JSON, XML, MATLAB figure files and Ecolego assessments, each opened as a tree of its own |
-| `js/rb-tree.js`, `js/tree-worker.js`, `js/rb-search.js` | the tree of what the files hold, what they share, and the search |
+| `js/rb-tree.js`, `js/tree-worker.js`, `js/rb-search.js`, `js/rb-keys.js` | the tree of what the files hold, what they share, the search, and the tree by keyboard |
 | `js/rb-chart*.js`, `js/rb-series.js`, `js/rb-legend.js` | the charts: time series, statistics over realisations, previews, axis presets, and exports to CSV, Excel and Python |
-| `js/rb-info.js`, `js/rb-export.js`, `js/rb-smui.js` | the information panel, the clipboard, and the selection handed to the statistics page |
-| `js/rb-utils.js`, `js/rb-resize.js`, `js/pdf-sampler.js` | helpers |
+| `js/rb-info.js`, `js/rb-values.js`, `js/rb-export.js`, `js/rb-smui.js` | the information panel, with a dataset's values as a table and a group's contents as a list; the clipboard and the chart's menu; and the tree's menu, with the selection handed to the statistics page |
+| `js/rb-utils.js`, `js/pdf-sampler.js` | helpers |
+| `js/rb-resize.js`, `js/rb-help.js` | the two bars that are dragged (the tree's size, the chart's height), and the help panel the ? opens |
 | `css/` | the page's style |
 | `data/files.json` | the list of sample files the page offers; empty here, so it says that none are available |
 | `tests/` | the tests, with their files in `tests/fixtures/` |

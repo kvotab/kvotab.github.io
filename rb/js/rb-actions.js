@@ -34,6 +34,8 @@ registerActions({
   cancelTreeRefresh:      () => cancelTreeRefresh(),
   // The page without the site's header and footer (rb-tabs.js).
   toggleFullWindow:       () => toggleFullWindow(),
+  // The help, beside the page (rb-help.js).
+  toggleHelp:             () => toggleHelp(),
 
   /* ── Chart series and overlays ────────────────────────────────────────── */
   toggleDynamicLegend:     () => toggleDynamicLegend(),

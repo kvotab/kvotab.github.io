@@ -31,32 +31,175 @@ function toggleGroupExpansion(event, path, toggleArg) {
   const childrenDiv = groupItem.nextElementSibling;
   
   if (childrenDiv && childrenDiv.classList.contains('tree-group-children')) {
-    const isExpanded = childrenDiv.classList.contains('expanded');
-    
-    if (isExpanded) {
-      // The row's own `expanded` class is the selected look, not the open
-      // state, so closing the selected group leaves it looking selected.
-      childrenDiv.classList.remove('expanded');
-      toggle.classList.add('collapsed');
-    } else {
-      // If children were rendered as lazy placeholders, load them on first expand
-      if (childrenDiv && childrenDiv.getAttribute && childrenDiv.getAttribute('data-lazy') === 'true') {
-        // If intersect/union mode is active and this path has no allowed descendants,
-        // mark it as loaded-empty and avoid the load to save work.
-        const pathFilter = window._currentIntersectedPaths || null;
-        const filterIndex = pathFilter ? getPathChildIndex(pathFilter) : null;
-        if (filterIndex && !filterIndex.has(path)) {
-          childrenDiv.replaceChildren(treeNote('(empty)', 'inset'));
-          childrenDiv.setAttribute('data-loaded', 'true');
-        } else {
-          // fire-and-forget loader; it will set data-loaded when complete
-          loadGroupChildren(groupItem, path).catch(e => console.error('Lazy load failed', e));
-        }
+    setGroupOpen(groupItem, !childrenDiv.classList.contains('expanded'));
+  }
+}
+
+/**
+ * Open or close a group's row: its rows shown, fetched if this is the first
+ * time they are, or put away. What the arrow's click does, and the keys, the
+ * tree's menu and a jump to an item (goToTreeItem) with it.
+ *
+ * @param {HTMLElement} groupItem - The group's row
+ * @param {boolean} open
+ * @returns {Promise<void>|null} The rows being fetched, where opening it
+ *   fetches them; null where there is nothing to wait for
+ */
+function setGroupOpen(groupItem, open) {
+  const toggle = groupItem.querySelector('.tree-toggle');
+  const childrenDiv = groupItem.nextElementSibling;
+  if (!toggle || toggle.classList.contains('no-toggle')) return null;
+  if (!childrenDiv || !childrenDiv.classList.contains('tree-group-children')) return null;
+  const path = groupItem.getAttribute('data-path');
+  let fetching = null;
+
+  if (!open) {
+    // The row's own `expanded` class is the selected look, not the open
+    // state, so closing the selected group leaves it looking selected.
+    childrenDiv.classList.remove('expanded');
+    toggle.classList.add('collapsed');
+  } else {
+    // If children were rendered as lazy placeholders, load them on first expand
+    if (childrenDiv.getAttribute('data-lazy') === 'true' && childrenDiv.getAttribute('data-loaded') !== 'true') {
+      // If intersect/union mode is active and this path has no allowed descendants,
+      // mark it as loaded-empty and avoid the load to save work.
+      const pathFilter = window._currentIntersectedPaths || null;
+      const filterIndex = pathFilter ? getPathChildIndex(pathFilter) : null;
+      if (filterIndex && !filterIndex.has(path)) {
+        childrenDiv.replaceChildren(treeNote('(empty)', 'inset'));
+        childrenDiv.setAttribute('data-loaded', 'true');
+      } else {
+        // it sets data-loaded when complete; nothing waits for it unless the caller does
+        fetching = loadGroupChildren(groupItem, path).catch(e => console.error('Lazy load failed', e));
       }
-      childrenDiv.classList.add('expanded');
-      toggle.classList.remove('collapsed');
+    }
+    childrenDiv.classList.add('expanded');
+    toggle.classList.remove('collapsed');
+  }
+  syncGroupOpenState(groupItem);
+  return fetching;
+}
+
+/**
+ * Whether a group's rows are in view: opened, or shown by a search that
+ * found something below it.
+ *
+ * @param {HTMLElement} groupItem - The group's row
+ * @returns {boolean}
+ */
+function groupRowsShown(groupItem) {
+  const childrenDiv = groupItem.nextElementSibling;
+  return !!(childrenDiv && childrenDiv.classList.contains('tree-group-children')
+    && (childrenDiv.classList.contains('expanded') || childrenDiv.classList.contains('search-expanded')));
+}
+
+/** A group's row says, for assistive technology, whether its arrow is drawn open. */
+function syncGroupOpenState(groupItem) {
+  const toggle = groupItem.querySelector('.tree-toggle');
+  if (!toggle || toggle.classList.contains('no-toggle')) return;
+  groupItem.setAttribute('aria-expanded', toggle.classList.contains('collapsed') ? 'false' : 'true');
+}
+
+/** How many groups "Open every group below" opens at most: each is a fetch and a few dozen rows. */
+const TREE_OPEN_BELOW_MAX = 500;
+
+/**
+ * Open a group and every group below it, level by level, as far as
+ * TREE_OPEN_BELOW_MAX groups; past that it says so and leaves the rest
+ * closed, since a results file has tens of thousands.
+ *
+ * @param {HTMLElement} groupItem - The group's row
+ * @returns {Promise<number>} How many groups were opened
+ */
+async function openGroupsBelow(groupItem) {
+  const queue = [groupItem];
+  let opened = 0;
+  while (queue.length) {
+    const row = queue.shift();
+    if (!row.isConnected) continue;
+    if (opened >= TREE_OPEN_BELOW_MAX) {
+      notifyUser(`Opened ${TREE_OPEN_BELOW_MAX} groups, and left the rest closed: open them as you come to them.`);
+      break;
+    }
+    const fetching = setGroupOpen(row, true);
+    if (fetching) await fetching;
+    opened++;
+    const childrenDiv = row.nextElementSibling;
+    if (childrenDiv && childrenDiv.classList.contains('tree-group-children')) {
+      for (const child of childrenDiv.children) {
+        if (child.classList.contains('group') && child.querySelector('.tree-toggle:not(.no-toggle)')) queue.push(child);
+      }
+    }
+    if (opened % 20 === 0) await yieldForFrame();
+  }
+  return opened;
+}
+
+/**
+ * Close every group below a group; the group itself stays as it is.
+ *
+ * @param {HTMLElement} groupItem - The group's row
+ */
+function closeGroupsBelow(groupItem) {
+  const childrenDiv = groupItem.nextElementSibling;
+  if (!childrenDiv || !childrenDiv.classList.contains('tree-group-children')) return;
+  childrenDiv.querySelectorAll('.tree-item.group').forEach(row => setGroupOpen(row, false));
+}
+
+/**
+ * Go to an item in the tree: the groups on the way to it opened, fetched
+ * where they have not been, a search that hides it put away, the row brought
+ * into view and selected as a click selects it. From a name in a group's
+ * contents, or a group in a path (rb-values.js).
+ *
+ * @param {string} path
+ * @param {string|null} fileKey - The file whose tree it is in; a merged tree
+ *   (intersect, union) is of every file
+ * @returns {Promise<HTMLElement|null>} The row, or null where the tree has none for it
+ */
+async function goToTreeItem(path, fileKey) {
+  const tree = document.getElementById('tree');
+  if (!tree) return null;
+  const key = (isIntersectMode() || isUnionMode()) ? null : fileKey;
+  const find = (p, extra) => findTreeItem(p, { fileKey: key, allowMissingFile: true, extra, root: tree });
+  const parts = String(path).split('/').filter(Boolean);
+  const above = ['/'];
+  for (let i = 0; i < parts.length - 1; i++) above.push('/' + parts.slice(0, i + 1).join('/'));
+
+  // The rows on the way, fetched without opening anything yet
+  for (const p of above) {
+    const row = find(p, '.group');
+    if (!row) break;
+    const childrenDiv = row.nextElementSibling;
+    if (childrenDiv && childrenDiv.getAttribute('data-lazy') === 'true' && childrenDiv.getAttribute('data-loaded') !== 'true') {
+      await loadGroupChildren(row, p);
     }
   }
+  let target = find(path, '');
+  if (!target) return null;
+
+  // A search shows only what it found: put away when it hides the item.
+  // (Before the groups are opened: putting it away gives the tree back as
+  // it was before the search.)
+  if (currentSearchTerm && currentSearchTerm.trim() && target.classList.contains('search-hidden')) {
+    const box = document.getElementById('treeSearch');
+    if (box) box.value = '';
+    document.getElementById('clearSearch')?.classList.remove('visible');
+    filterTree('');
+    target = find(path, '') || target;
+  }
+  for (const p of above) {
+    const row = p === path ? null : find(p, '.group');
+    if (row && !groupRowsShown(row)) {
+      const fetching = setGroupOpen(row, true);
+      if (fetching) await fetching;
+    }
+  }
+  target = find(path, '') || target;
+  target.scrollIntoView({ block: 'nearest' });
+  setTreeCursor(target);
+  rbSelectRow(target);
+  return target;
 }
 
 let treeInfoTooltipEl = null;
@@ -1110,6 +1253,10 @@ async function refreshTreeStructure() {
   updateMultiSelectHint();
   updateHintToggleButton();
   const searchTerm = document.getElementById('treeSearch').value;
+  // (a new tree has none of the groups the last search loaded: the files
+  // are asked again, where the term was taken as one already looked for and
+  // a search showed nothing of what the closed groups hold)
+  if (window._searchExpansionState) window._searchExpansionState.lastTerm = null;
   if (searchTerm) setTimeout(() => filterTree(searchTerm), 50);
 }
 
@@ -1190,8 +1337,12 @@ function showTreeStartNote() {
  * @param {boolean} [keepGroups]
  */
 function unmarkTreeSelection(keepGroups = false) {
-  document.querySelectorAll('.tree-item.dataset.selected').forEach(el => el.classList.remove('selected'));
-  if (!keepGroups) document.querySelectorAll('.tree-item.group.expanded').forEach(el => el.classList.remove('expanded'));
+  const unmark = (el, className) => {
+    el.classList.remove(className);
+    el.setAttribute('aria-selected', 'false');
+  };
+  document.querySelectorAll('.tree-item.dataset.selected').forEach(el => unmark(el, 'selected'));
+  if (!keepGroups) document.querySelectorAll('.tree-item.group.expanded').forEach(el => unmark(el, 'expanded'));
 }
 
 /**
@@ -1241,6 +1392,20 @@ function groupIsExpandable(intersectedPaths, path) {
 }
 
 /**
+ * What a row is for assistive technology: an item of the tree, how deep it
+ * is (a file's root is level 1), and whether it is selected.
+ *
+ * @param {HTMLElement} row
+ * @param {string} path
+ * @param {boolean} isSelected
+ */
+function treeRowRole(row, path, isSelected) {
+  row.setAttribute('role', 'treeitem');
+  row.setAttribute('aria-level', String(path === '/' ? 1 : String(path).split('/').length));
+  row.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+}
+
+/**
  * A group's row: the arrow that opens it, where it has anything to open, a
  * folder and its name. A selected group is marked `expanded`, and its arrow
  * drawn open.
@@ -1259,6 +1424,8 @@ function groupTreeRow({ path, fileKey, labelText, expandable, isSelected, extraC
   const row = makeTreeItem(['group', extraClass, isSelected ? 'expanded' : ''].filter(Boolean).join(' '));
   row.setAttribute('data-path', path);
   if (fileKey) row.setAttribute('data-file', fileKey);
+  treeRowRole(row, path, isSelected);
+  if (expandable) row.setAttribute('aria-expanded', isSelected ? 'true' : 'false');
 
   const toggle = document.createElement('div');
   if (expandable) {
@@ -1294,6 +1461,7 @@ function leafTreeRow(kind, { key, path, fileKey, metaText, linkBadgeEl = null, a
   const row = makeTreeItem(kind + (isSelected ? ' selected' : ''));
   row.setAttribute('data-path', path);
   if (fileKey) row.setAttribute('data-file', fileKey);
+  treeRowRole(row, path, isSelected);
 
   const icon = document.createElement('div');
   icon.className = `tree-icon ${kind}`;
@@ -1336,6 +1504,7 @@ async function appendGroupTreeRow(ctx) {
   if (typeof progressCb === 'function') progressCb(1, path);
 
   const childrenWrapper = document.createElement('div');
+  childrenWrapper.setAttribute('role', 'group');
   try {
     childrenWrapper.className = 'tree-group-children' + (isSelected ? ' expanded' : '');
     const markLazy = () => {
@@ -1431,6 +1600,7 @@ async function buildTree(group, options = {}) {
     frag.appendChild(rootItem);
 
     rootChildren = document.createElement('div');
+    rootChildren.setAttribute('role', 'group');
     rootChildren.className = 'tree-group-children' + (isRootSelected ? ' expanded' : '');
     frag.appendChild(rootChildren);
   }

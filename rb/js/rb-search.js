@@ -212,7 +212,49 @@ function _restoreExpandState(state) {
         childrenDiv.classList.remove('expanded');
       }
     }
+    syncGroupOpenState(groupItem);
   });
+}
+
+/**
+ * The line under the search box: how many items the search has found, said
+ * as the tree is filtered and again as groups it had to load come in. The
+ * count is of the items in the tree. A file is asked for its first
+ * SEARCH_LOAD_LIMIT matches, whose groups are then loaded; where a file had
+ * that many there may be more, in groups nobody has opened, and the line
+ * says so. While the files are still being asked the line says that, and
+ * not that nothing was found.
+ *
+ * @param {number|null} found - null for no search
+ * @param {boolean} [capped=false] - Whether a file had as many as are asked for
+ * @param {boolean} [looking=false] - Whether the files are still being asked
+ */
+function showSearchCount(found, capped = false, looking = false) {
+  const line = document.getElementById('treeSearchCount');
+  if (!line) return;
+  if (found === null) {
+    line.hidden = true;
+    line.textContent = '';
+    return;
+  }
+  line.hidden = false;
+  line.classList.toggle('none', found === 0 && !looking);
+  if (found === 0) line.textContent = looking ? 'Looking in the files…' : 'Nothing found';
+  else {
+    line.textContent = `${found.toLocaleString('en-US')} found`
+      + (looking ? '; looking in the files…' : capped ? '; there may be more in groups not opened' : '');
+  }
+}
+
+/** Whether the search under way had more matches in a file than it loads (set by rb-init.js). */
+let _searchCapped = false;
+/** How many items the filter last found; null with no search. */
+let _searchFound = null;
+
+/** The line under the search box, said again: as a search of the files begins and as it ends (rb-init.js). */
+function refreshSearchCount() {
+  const state = window._searchExpansionState;
+  showSearchCount(_searchFound, _searchCapped, !!(state && state.inProgress));
 }
 
 /**
@@ -221,10 +263,17 @@ function _restoreExpandState(state) {
  * @param {string} searchTerm - Search term (supports wildcards)
  */
 function filterTree(searchTerm) {
+  if (searchTerm !== currentSearchTerm) {
+    // (a word looked for last, and typed again: what was learnt of it holds,
+    // the groups it loaded being in the tree still)
+    const state = window._searchExpansionState;
+    _searchCapped = !!(state && state.lastTerm === searchTerm && state.capped);
+  }
   currentSearchTerm = searchTerm;
-  // show/hide search ticker depending on term presence
-  if (searchTerm && searchTerm.trim()) showSearchTicker();
-  else hideSearchTicker();
+  // The ticker is the search of the files' (rb-init.js shows it as that
+  // begins and puts it away as it ends); an empty box has none. Shown here
+  // for every filtering, it stayed on after a search was done.
+  if (!searchTerm || !searchTerm.trim()) hideSearchTicker();
   const tree = document.getElementById('tree');
   const allItems = tree.querySelectorAll('.tree-item');
   const allChildren = tree.querySelectorAll('.tree-group-children');
@@ -248,6 +297,9 @@ function filterTree(searchTerm) {
       _restoreExpandState(_preSearchExpandState);
       _preSearchExpandState = null;
     }
+    _searchCapped = false;
+    _searchFound = null;
+    showSearchCount(null);
     
     return;
   }
@@ -338,17 +390,23 @@ function filterTree(searchTerm) {
       // selected.
       const toggle = parentGroup.querySelector('.tree-toggle');
       if (toggle) toggle.classList.remove('collapsed');
+      syncGroupOpenState(parentGroup);
     } else if (!child.classList.contains('expanded')) {
       child.classList.remove('search-expanded');
     }
   });
 
+  _searchFound = matchingItems.size;
+
   // notify subscribers (background expansion, telemetry, etc.)
   try { EventBus.emit('search:changed', { term: searchTerm }); } catch (e) { kvotWarn('filterTree emit failed', e); }
+
+  // (after the notice: whether the files are now being asked is part of what the line says)
+  refreshSearchCount();
 }
 
 // ---- Search-aware lazy expansion helpers --------------------------------
-if (!window._searchExpansionState) window._searchExpansionState = { lastTerm: null, inProgress: false };
+if (!window._searchExpansionState) window._searchExpansionState = { lastTerm: null, inProgress: false, again: false, capped: false };
 
 /**
  * How many matches a search finds in each file, so as to load the folders
