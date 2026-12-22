@@ -283,6 +283,11 @@
   put. The line under the tabs is the bar's background rather than a border:
   the open tab stands on it and covers it, where the scrolling tabs would clip
   a tab reaching down over a border.
+
+  The row scrolls without a scroll bar, which would stand under the tabs and
+  take the place of the line they stand on. Where tabs lie out of sight at an
+  end of the row, the row fades out towards that end (.more-back, .more-on,
+  set by rtm-ui-panel.js tabEnds) and a button for them stands over the fade.
 */
 .rtm-tabbar {
   display: flex;
@@ -292,6 +297,7 @@
   padding-left: 8px;
   background: linear-gradient(var(--border-color), var(--border-color)) left bottom / 100% 1px no-repeat, var(--bg-secondary);
 }
+.rtm-tabs-wrap { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
 .rtm-tabs {
   display: flex;
   gap: 2px;
@@ -300,10 +306,41 @@
   padding: 6px 10px 0;
   overflow-x: auto;
   overflow-y: hidden;
-  /* a tab cut off where the buttons begin fades out (only its padding when all fit) */
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 14px);
-  mask-image: linear-gradient(to left, transparent, #000 14px);
+  scrollbar-width: none;
 }
+.rtm-tabs::-webkit-scrollbar { display: none; }
+.rtm-tabs.more-on {
+  -webkit-mask-image: linear-gradient(to left, transparent 16px, #000 46px);
+  mask-image: linear-gradient(to left, transparent 16px, #000 46px);
+}
+.rtm-tabs.more-back {
+  -webkit-mask-image: linear-gradient(to right, transparent 16px, #000 46px);
+  mask-image: linear-gradient(to right, transparent 16px, #000 46px);
+}
+.rtm-tabs.more-back.more-on {
+  -webkit-mask-image: linear-gradient(to right, transparent 16px, #000 46px, #000 calc(100% - 46px), transparent calc(100% - 16px));
+  mask-image: linear-gradient(to right, transparent 16px, #000 46px, #000 calc(100% - 46px), transparent calc(100% - 16px));
+}
+.rtm-tabs-go {
+  position: absolute;
+  top: 6px;
+  bottom: 2px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.rtm-tabs-go[hidden] { display: none; }
+.rtm-tabs-go.back { left: 0; }
+.rtm-tabs-go.on { right: 0; }
+.rtm-tabs-go:hover { background: var(--bg-primary); color: var(--text-primary); }
 .rtm-tabs button {
   padding: 6px 12px;
   border: 1px solid transparent;
@@ -811,6 +848,85 @@
 /* And the name itself wherever it stands in the coloured copy of the text (rtm-ui-run.js markUses). */
 ::highlight(rtm-use) { background-color: color-mix(in srgb, var(--text-primary) 16%, transparent); }
 
+/*
+  Find and Replace: a bar over the text, in the toolbar's type, its parts kept whole where it wraps. A box of it, of
+  the renaming and of the Help's search is the same box (.rtm-find-field), in the text's own face.
+*/
+.rtm-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0 0 6px;
+  padding: 5px 6px 5px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.rtm-find[hidden] { display: none; }
+.rtm-find .rtm-grp { flex-wrap: nowrap; gap: 6px; min-width: 0; }
+/* In a narrow pane a box gives way before a button's words break. */
+.rtm-find .rtm-find-field { flex: 0 1 13rem; width: auto; min-width: 5rem; }
+.rtm-find .rtm-btn { white-space: nowrap; }
+.rtm-find .rtm-pq-close { margin-left: 0; }
+.rtm-find-field {
+  box-sizing: border-box;
+  width: 13rem;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 12px var(--font-mono);
+}
+.rtm-find-field::placeholder { font-family: var(--font-sans); }
+/* Nothing found: the box says so too, in the status line's tone for what went wrong. */
+.rtm-find-field.none { border-color: var(--color-kvot-accent); }
+.rtm-find-count { min-width: 5em; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rtm-find-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.rtm-find-step:hover:not(:disabled) { border-color: var(--accent-line); color: var(--text-primary); }
+.rtm-find-step:disabled { opacity: 0.5; cursor: not-allowed; }
+/* What Find found, on the copy under the text (rtm-ui-edit.js findMark): every match, and the one the search stands at. */
+::highlight(rtm-find) { background-color: color-mix(in srgb, var(--color-kvot-bright) 45%, transparent); }
+::highlight(rtm-find-at) { background-color: var(--color-kvot-bright); color: var(--on-bright); }
+/* The renaming, in the place of the line that says where a name is used, and as tall, so that the text box stays put. */
+.rtm-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  margin: 8px 0 0;
+  min-height: 3em;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.rtm-rename[hidden], .rtm-uses[hidden] { display: none; }
+.rtm-rename strong { color: var(--text-primary); font-weight: 600; }
+.rtm-rename .rtm-find-field { width: 11rem; }
+.rtm-rename-why { flex: 1 1 100%; color: var(--text-primary); }
+.rtm-rename-why:empty { display: none; }
+/* A finger's field at the size a phone does not zoom the page for. */
+@media (pointer: coarse) {
+  .rtm-find-field { height: 30px; font-size: 16px; }
+}
+
 /* What has changed since the text was opened: a line under the text, and the list it shows, each change the line it
    is on and what it was and is, the part taken out on a tint of the accent and the part put in on a green one. */
 .rtm-changes { margin: 2px 0 0; font-size: 11px; line-height: 1.5; color: var(--text-secondary); }
@@ -919,7 +1035,80 @@
 }
 
 /* ---- help --------------------------------------------------------------- */
-.rtm-help { max-width: 62rem; line-height: 1.65; }
+/*
+  The text is the article; beside it a column with the box that looks through
+  it and the list of its sections (rtm-ui-help.js). Each scrolls by itself, so
+  that the list stays beside whatever is read. Where the pane is too narrow
+  for the two -- the pane is the container that is measured -- the column goes
+  over the text, its list behind Sections. The column has the pane's own
+  ground, which is what the open tab stands on.
+*/
+.rtm-help { display: flex; padding: 0; overflow: hidden; line-height: 1.65; container: rtmhelp / inline-size; }
+.rtm-help[hidden] { display: none; }
+.rtm-help-cols {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(12rem, 17rem) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.rtm-help-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 0 0 14px;
+  border-right: 1px solid var(--border-color);
+  line-height: 1.4;
+}
+.rtm-help-find { display: flex; align-items: center; gap: 6px; margin-right: 10px; }
+.rtm-help-find .rtm-find-field { flex: 1 1 auto; width: auto; min-width: 0; font-family: var(--font-sans); }
+.rtm-help .rtm-help-said { min-height: 1.5em; margin: 4px 10px 0 0; }
+.rtm-help-toc, .rtm-help-hits { flex: 1 1 auto; min-height: 0; overflow: auto; margin-top: 2px; padding: 0 8px 14px 0; }
+.rtm-help-toc[hidden], .rtm-help-hits[hidden] { display: none; }
+.rtm-help-toc a, .rtm-help-hit {
+  display: block;
+  padding: 2px 6px;
+  border-left: 2px solid transparent;
+  border-radius: 0 4px 4px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-decoration: none;
+}
+.rtm-help-toc a.lvl3 { margin-top: 6px; color: var(--text-primary); font-weight: 600; }
+.rtm-help-toc a.lvl4 { padding-left: 16px; }
+.rtm-help-toc a:hover, .rtm-help-hit:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.rtm-help-toc a[aria-current], .rtm-help-hit[aria-current] {
+  border-left-color: var(--accent-line);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+.rtm-help-toc a:focus-visible, .rtm-help-hit:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.rtm-help-toc-toggle, .rtm-help-toc-toggle[hidden] { display: none; }
+.rtm-help-hit { padding: 5px 6px; }
+.rtm-help-hit + .rtm-help-hit { margin-top: 2px; }
+.rtm-help-path { display: block; color: var(--text-primary); font-size: 11px; font-weight: 600; }
+.rtm-help-hit.head .rtm-help-path { font-size: 12px; }
+.rtm-help-snip { display: block; overflow-wrap: anywhere; }
+.rtm-help-snip mark { border-radius: 2px; background: color-mix(in srgb, var(--color-kvot-bright) 50%, transparent); color: inherit; }
+.rtm-help-text { min-width: 0; overflow: auto; padding: 10px 18px 28px; }
+.rtm-help-text > * { max-width: 62rem; }
+.rtm-help-text:focus { outline: none; }
+/* The words a search found, where they stand in the text (rtm-ui-help.js mark); those of the place gone to, stronger. */
+::highlight(rtm-help-find) { background-color: color-mix(in srgb, var(--color-kvot-bright) 45%, transparent); }
+::highlight(rtm-help-at) { background-color: var(--color-kvot-bright); color: var(--on-bright); }
+@container rtmhelp (max-width: 700px) {
+  /* The column takes what it needs and never more than 45 % of the pane's height, however short the pane: the text keeps the rest. */
+  .rtm-help-cols { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(45%) minmax(0, 1fr); }
+  .rtm-help-side { padding: 8px 12px 6px; border-right: 0; border-bottom: 1px solid var(--border-color); }
+  .rtm-help-find, .rtm-help .rtm-help-said { margin-right: 0; }
+  .rtm-help .rtm-help-said:empty { display: none; }
+  .rtm-help-toc-toggle { display: inline-block; align-self: flex-start; margin: 4px 0 0; }
+  .rtm-help-side:not(.toc-open) .rtm-help-toc { display: none; }
+  .rtm-help-toc, .rtm-help-hits { padding-bottom: 4px; }
+  .rtm-help-text { padding: 8px 12px 24px; }
+}
 .rtm-help h2 { margin: 4px 0 10px; font: 700 1.3rem var(--font-sans); color: var(--text-primary); }
 .rtm-help h3 { margin: 22px 0 6px; font: 700 1.05rem var(--font-sans); color: var(--text-primary); }
 .rtm-help h4 { margin: 16px 0 4px; font: 700 0.95rem var(--font-mono); color: var(--color-kvot-accent); }

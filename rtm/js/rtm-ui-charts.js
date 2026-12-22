@@ -414,10 +414,21 @@
     table: () => drawnTable('profile', state.profileSpecies === PROFILE_TICKED ? 'ticked' : state.profileSpecies) };
   CHARTS.gradient = { plot: 'rtmChartGradient', note: 'rtmGradNote', name: 'gradient', ofRun: true,
     table: () => drawnTable('gradient', state.gradSpecies) };
+  /**
+   * The species a picker starts on: the first that is not held fixed. A
+   * species held fixed -- the water, most often the first in the list -- is
+   * one flat line against distance and one colour as a gradient.
+   */
+  function firstMoving(names) {
+    const m = state.compiled;
+    const moving = m && m.fixed && m.species ? names.find((nm) => !m.fixed[m.species.indexOf(nm)]) : undefined;
+    return moving || names[0] || '';
+  }
+
   function renderProfileSpecies() {
     const names = speciesNames();
     if (state.profileSpecies !== PROFILE_TICKED && !names.includes(state.profileSpecies) && !quantityOf(state.profileSpecies)) {
-      state.profileSpecies = names[0] || '';
+      state.profileSpecies = firstMoving(names);
     }
     $('rtmProfileSpecies').innerHTML = `<option value="${PROFILE_TICKED}"${state.profileSpecies === PROFILE_TICKED ? ' selected' : ''}>`
       + 'Those ticked against time, at one time</option>' + pickerOptions(state.profileSpecies);
@@ -427,7 +438,7 @@
     const names = speciesNames();
     const zones = zoneItems(state.compiled).length > 0;
     if (!(zones && state.gradSpecies === GRAD_ZONES) && !names.includes(state.gradSpecies) && !quantityOf(state.gradSpecies)) {
-      state.gradSpecies = names[0] || '';
+      state.gradSpecies = firstMoving(names);
     }
     $('rtmGradSpecies').innerHTML = (zones ? `<option value="${GRAD_ZONES}"${state.gradSpecies === GRAD_ZONES ? ' selected' : ''}>`
       + 'The redox zones: the couple holding the pe</option>' : '') + pickerOptions(state.gradSpecies);

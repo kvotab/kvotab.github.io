@@ -674,6 +674,82 @@
       more: more('Uncertainty', 'help-uncertainty'),
     }),
 
+    'model:find': () => ({
+      kicker: 'Model text', title: 'Find and replace',
+      lead: 'What is typed in the bar is looked for in the model text at once. Every match is marked in the text, and the bar says how many there are and which the search stands at: that one is marked more strongly and selected in the text.',
+      facts: [
+        ['Marked and stepped through', `the first ${RtmEdit.FIND_MOST.toLocaleString()} matches; all are counted`],
+        ['Capitals', state.findCase ? 'count: match case is ticked' : 'make no difference'],
+        ['A match inside a longer word', state.findWord ? 'is left out: whole words is ticked' : 'is found'],
+      ],
+      sections: [
+        { heading: 'Going through the matches', list: [
+          'Enter, or the down arrow of the bar, goes to the next match; Shift+Enter, or the up arrow, to the one before. Either goes round the ends of the text.',
+          'F3 and Shift+F3 do the same with the keyboard in the text.',
+          'The search starts at the cursor. While more is typed it goes to the first match from where it began.',
+        ] },
+        { heading: 'The two choices', list: [
+          '**match case**: capitals count, so that `k` does not find `K`.',
+          '**whole words**: a match counts only where it is not part of a longer word. `O2` is then found in `O2 + H2O` and in `O2-`, and not in `H2O2`.',
+        ] },
+        { heading: 'Replacing', list: [
+          '**Replace** puts what stands in **Replace with** in place of the match the search stands at, and goes to the next. Enter in **Replace with** does the same.',
+          '**Replace all** replaces every match at once, and the bar says how many.',
+          'An empty **Replace with** takes the matches out.',
+          'Ctrl+Z with the keyboard in the text takes either back, a **Replace all** in one step; Ctrl+Shift+Z or Ctrl+Y makes it again.',
+          'Undo does not reach what was typed before a **Replace all**.',
+        ] },
+        { heading: 'Closing', text: 'Esc, or the cross, closes the bar. The keyboard is then in the text, at the match.' },
+      ],
+      more: more('Find and replace', 'help-find'),
+    }),
+
+    'model:rename': () => ({
+      kicker: 'Model text', title: 'A name changed everywhere',
+      lead: 'The name the cursor is on — a species, a parameter or a table — is changed at every place the line under the text counts: where it is listed, and in every equation, rate law, expression and table that names it. A longer name that only contains it is left alone, and so are comments.',
+      sections: [
+        { heading: 'The new name', list: [
+          'It must be one the page reads as a name. A species starts with a letter and has its charge last, as in `Ca+2` or `Cl-`; a parameter or a table is letters, digits and `_`.',
+          'A name the text already has is refused: the two would become one.',
+          'Enter renames, Esc gives it up.',
+          'It is one change to the text: Ctrl+Z with the keyboard in the text takes it back in one step, and Ctrl+Shift+Z or Ctrl+Y makes it again. Undo does not reach what was typed before it.',
+        ] },
+        { heading: 'A species’ name says two things', list: [
+          'Its **charge** is the sign and the number it ends in: `Ca+2` has two positive charges, `X` none.',
+          'Its **elements** are the capitals and the numbers in it: `H2O2` is two hydrogens and two oxygens.',
+          'The warnings that a reaction’s charges or elements do not balance are worked out from the two, so another name can bring one or take one away.',
+          'A total such as `tot(Cl)` adds up the species whose names have the element; a text that asks for the total of an element no name has does not compile.',
+          'The pH is read off the species called `H+`. Under another name the page has no pH to draw.',
+        ] },
+        { heading: 'What follows the name', text: 'The species ticked on Against time, and the one chosen on Against distance, on Gradient and for a budget on Composition. What the Diagrams, Sweeps, Fit and Uncertainty tabs were set up with under the old name is chosen there again.' },
+      ],
+      more: more('A name changed everywhere', 'help-rename'),
+    }),
+
+    'help:search': () => ({
+      kicker: 'Help', title: 'Searching the Help',
+      lead: 'What is typed is looked for in every paragraph, list item, table row, listing and heading of the Help. The places that have it are listed where the sections were: the sections named after the words first, then the rest in the order they are read.',
+      facts: [
+        ['Listed', `the first ${RtmHelpFind.MOST} places; all are counted`],
+        ['Looked for', 'two letters or more'],
+      ],
+      sections: [
+        { heading: 'What is found', list: [
+          'Part of a word finds the word: `precip` finds precipitate and precipitation.',
+          'Capitals and accents make no difference.',
+          'Several words must all be in one place, in any order.',
+          'Words between double quotes are looked for as they stand: `"held fixed"`.',
+        ] },
+        { heading: 'Going to a place', list: [
+          'A press on a place goes to it, with the words marked where they stand.',
+          'Enter goes to the next place and Shift+Enter to the one before.',
+          'Esc empties the box and gives the sections back.',
+          '`/` puts the keyboard in the box, typed while the Help is shown and the keyboard is in no field.',
+        ] },
+      ],
+      more: more('Finding something in this Help', 'help-reading'),
+    }),
+
     'pane:model': () => ({
       kicker: 'Tab', title: 'Model',
       lead: 'The model the page solves, as text. It compiles 0.4 s after the last keystroke; the status line says what it compiled to or where it went wrong, and any warnings are listed under the text. A line a warning or an error names is a link to it: a click goes to that line and selects it. Put the cursor on a name and the line under the text says where it is used: listed, made, used up, read by a rate, each line a link. Once the text has changed, a line under it says how much since it was opened, and Show lists each change, what it was and what it is, with the line of skbrtm’s file it came from for a set of those.',
@@ -688,10 +764,17 @@
           '**Open…**: a model text (`.rtm`, `.txt`), or skbrtm’s database files and the Python script that runs them (`.in`, `.py`), read as one model — or a `.zip` of either, read as its folder would be. Dropping files, their folder or a `.zip` anywhere on the page does the same.',
           '**From PHREEQC…**: opens a panel where PHREEQC speciates a water and the water, as PHREEQC leaves it, becomes the text. Its own (i) says how.',
           '**Reset to the built-in model**: water radiolysis and uranium dissolution at a spent-fuel surface, 127 reactions over 36 species. It too replaces the text without asking.',
-          '**colour the syntax**: paints comments, section headings, numbers, functions and the words that mean something where they stand. Turn it off for a very large model. The choice is kept.',
-          '**line numbers**: a number beside each line, as the warnings and errors name them; the lines the warnings under the text name are marked in amber, the line an error names in red. The choice is kept.',
+          '**Find**: a bar over the text that looks for what is typed in it, marks every match and replaces them; its own (i) says how. Ctrl+F with the keyboard in the text opens it too.',
+          '**Copy link**: an address of the page, on the clipboard, that opens it on this text: by name for an example as it comes, and carrying the text itself for any other.',
+          '**colour the syntax**, in the row under the bar: paints comments, section headings, numbers, functions and the words that mean something where they stand. Turn it off for a very large model. The choice is kept.',
+          '**line numbers**, beside it: a number beside each line, as the warnings and errors name them; the lines the warnings under the text name are marked in amber, the line an error names in red. The choice is kept.',
           '**Save…**: the text, where you choose: the system’s save dialog opens, offering the name the text was saved under last, or of the file it came from, or of its title. Where the browser has no such dialog (Safari, Firefox), it is downloaded.',
           '**Apply**: compiles the text now.',
+        ] },
+        { heading: 'In the text', list: [
+          'Put the cursor on a name and the line under the text says where it is used; **rename…** there, or F2, changes the name at every one of those places.',
+          'Ctrl+/ comments out the lines selected, or gives them back.',
+          'Ctrl+Enter runs the model and Ctrl+S saves the text, wherever the keyboard is. On a Mac the Command key does what Ctrl does.',
         ] },
         { heading: 'Nothing lost', text: 'Whatever replaces the text — an example, Reset, a file, a water from PHREEQC, the fitted values put in — first puts it aside, if it is one you changed or opened: **Bring it back**, in the line under the toolbar, swaps the two back, and the Example picker keeps the last five between visits. An example or the built-in model as it comes is not kept, as it can be had again. A reload does not bring the built-in model back: the text stays in this browser until something replaces it.' },
       ],

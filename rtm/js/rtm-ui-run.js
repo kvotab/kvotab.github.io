@@ -51,8 +51,10 @@
     showChanges();
     const note = state.textNote ? ` ${state.textNote}` : '';
     state.textNote = null;
+    // The text this compile is of, noted when all that follows from the answer is on the page (state.compiledText).
+    const text = state.text;
     try {
-      const reply = await request({ type: 'compile', text: state.text });
+      const reply = await request({ type: 'compile', text });
       state.compiled = reply.model;
       state.compileError = null;
       renderFacts();
@@ -95,6 +97,7 @@
       $('rtmModelNote').hidden = !m.warnings.length;
       renderLineNumbers();
       infoRefresh();
+      state.compiledText = text;
       return true;
     } catch (e) {
       state.compiled = null;
@@ -106,6 +109,7 @@
         setStatus(`The model does not compile: ${e.message}${note}`, 'error');
         linkLines($('rtmStatus'));
       }
+      state.compiledText = text;
       return false;
     }
   }
@@ -304,7 +308,13 @@
     }
     const name = document.createElement('strong');
     name.textContent = uses.name;
-    box.append(name, ' — ');
+    // The name changed at every one of these places (rtm-ui-edit.js renameOpen).
+    const rename = document.createElement('button');
+    rename.type = 'button';
+    rename.className = 'rtm-line-link rtm-rename-link';
+    rename.dataset.onClick = 'rtm:rename';
+    rename.textContent = 'rename…';
+    box.append(name, ' ', rename, ' — ');
     const open = usesOpen === `${uses.kind}|${uses.name}`;
     const terms = new Set(USE_TERMS.flatMap((r) => uses.roles[r] || []));
     let said = 0;
@@ -374,7 +384,8 @@
     if (typeof Highlight !== 'function' || typeof CSS === 'undefined' || !CSS.highlights) return;
     const code = $('rtmHighlight') && $('rtmHighlight').firstElementChild;
     const ranges = [];
-    if (uses && state.syntax && code) {
+    // On the copy where it is drawn: coloured, or for Find's marks (rtm-ui-text.js).
+    if (uses && (state.syntax || state.findOpen) && code) {
       for (const p of uses.places) {
         const el = code.children[p.line - 1];
         const r = el && textRange(el, p.start, p.end);
@@ -1013,6 +1024,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    scheduleCompile, compile, scheduleUses, modelAbout, renderFacts, run,
+    scheduleCompile, compile, scheduleUses, textRange, modelAbout, renderFacts, run,
   });
 }(RtmUI));

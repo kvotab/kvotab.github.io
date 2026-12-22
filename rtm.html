@@ -31,7 +31,7 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./rtm/css/rtm.css?v=20261208">
+  <link rel="stylesheet" href="./rtm/css/rtm.css?v=20261222">
   <link rel="icon" href="./resources/images/rtm-icon-32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="./resources/images/rtm-icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./resources/images/rtm-icon-180.png">
@@ -227,7 +227,13 @@
                model the run is made from; the run, against time, along the column, both at once and what its water is
                made of; the waters' chemistry, in diagrams, through PHREEQC and a batch of waters through it; many runs,
                swept, fitted and drawn from distributions; the solver's own check, and the help. -->
-          <div class="rtm-tabs" role="tablist">
+          <!-- The row moves sideways where it does not fit: a button at an end while tabs lie out of sight that way
+               (rtm-ui-panel.js tabEnds). The two are a pointer's: the keyboard goes along the tabs themselves. -->
+          <div class="rtm-tabs-wrap">
+            <button type="button" class="rtm-tabs-go back" id="rtmTabsBack" data-on-click="rtm:tabsOn" data-by="-1" tabindex="-1" aria-label="The tabs before these" hidden>
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>
+            </button>
+          <div class="rtm-tabs" role="tablist" aria-label="The parts of the page" data-on-keydown="rtm:tabsKey">
             <button type="button" data-tab="model" data-on-click="rtm:tab">Model</button>
             <button type="button" class="active rtm-tabgroup" data-tab="time" data-on-click="rtm:tab">Against time</button>
             <button type="button" data-tab="profile" data-on-click="rtm:tab">Against distance</button>
@@ -241,6 +247,10 @@
             <button type="button" data-tab="uncertainty" data-on-click="rtm:tab">Uncertainty</button>
             <button type="button" class="rtm-tabgroup" data-tab="jacobian" data-on-click="rtm:tab">Jacobian</button>
             <button type="button" data-tab="help" data-on-click="rtm:tab">Help</button>
+          </div>
+            <button type="button" class="rtm-tabs-go on" id="rtmTabsOn" data-on-click="rtm:tabsOn" data-by="1" tabindex="-1" aria-label="The tabs after these" hidden>
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3 5 5-5 5"/></svg>
+            </button>
           </div>
           <span class="rtm-tabend">
             <button type="button" class="theme-toggle rtm-fullonly" data-on-click="kvot:toggleTheme" title="Switch to dark mode" aria-label="Switch to dark mode">🌙</button>
@@ -378,16 +388,25 @@
               aria-expanded="false" aria-controls="rtmPq">From PHREEQC…</button>
             <button type="button" class="rtm-btn secondary small" data-on-click="rtm:resetModel">Reset to the built-in model</button>
             <span class="rtm-end">
-              <label class="rtm-check inline"><input type="checkbox" id="rtmSyntax" checked
-                data-on-change="rtm:syntaxToggle"> colour the syntax</label>
-              <label class="rtm-check inline"><input type="checkbox" id="rtmLineNumbers" checked
-                data-on-change="rtm:lineNumbersToggle"> line numbers</label>
+              <button type="button" class="rtm-btn secondary small" id="rtmFindToggle" data-on-click="rtm:findToggle"
+                aria-expanded="false" aria-controls="rtmFind">Find</button>
+              <button type="button" class="rtm-btn secondary small" id="rtmCopyLink" data-on-click="rtm:copyLink">Copy link</button>
               <button type="button" class="rtm-btn secondary small" data-on-click="rtm:saveFile">Save…</button>
               <button type="button" class="rtm-btn secondary small" data-on-click="rtm:applyModel">Apply</button>
               <span class="kvot-info-slot" data-info-key="pane:model"></span>
             </span>
             <input type="file" id="rtmFile" accept=".txt,.rtm,.in,.py,.zip" multiple hidden data-on-change="rtm:fileChosen">
           </div>
+          <div class="rtm-toolbar rtm-how">
+            <label class="rtm-check inline"><input type="checkbox" id="rtmSyntax" checked
+              data-on-change="rtm:syntaxToggle"> colour the syntax</label>
+            <label class="rtm-check inline"><input type="checkbox" id="rtmLineNumbers" checked
+              data-on-change="rtm:lineNumbersToggle"> line numbers</label>
+          </div>
+          <!-- A model text that came in a link, offered: it is opened at a press, as a file is chosen (rtm-ui-text.js). -->
+          <p class="rtm-aside-note" id="rtmLinkNote" hidden><span id="rtmLinkText"></span>
+            <button type="button" class="rtm-more" id="rtmLinkOpen" data-on-click="rtm:linkOpen">Open it</button>
+            <button type="button" class="rtm-more" id="rtmLinkLeave" data-on-click="rtm:linkLeave">Leave it</button></p>
           <!-- The text just put aside, offered back: whatever replaces the text puts the one there aside first. -->
           <p class="rtm-aside-note" id="rtmAsideNote" hidden><span id="rtmAsideText"></span>
             <button type="button" class="rtm-more" id="rtmBringBack" data-on-click="rtm:bringBack">Bring it back</button></p>
@@ -485,6 +504,38 @@
             in step to the pixel. The line numbers are a column of their own
             beside the two, inside the box's edge, moved as the text scrolls.
           -->
+          <!--
+            Find and Replace in the model text (rtm-ui-edit.js; the rules are rtm-edit.js). Find on the bar above and
+            Ctrl+F in the text show it; what is found is marked in the copy under the text, which is drawn for it
+            while the colouring is off.
+          -->
+          <div class="rtm-find" id="rtmFind" role="search" aria-label="Find in the model text" data-on-keydown="rtm:findKey" hidden>
+            <span class="rtm-grp">
+              <input type="text" id="rtmFindWhat" class="rtm-find-field" placeholder="Find" aria-label="Find in the model text"
+                spellcheck="false" autocomplete="off" autocapitalize="off" data-on-input="rtm:findTyped">
+              <span class="rtm-find-count" id="rtmFindCount" role="status"></span>
+              <button type="button" class="rtm-find-step" id="rtmFindPrev" data-on-click="rtm:findStep" data-by="-1" aria-label="The match before">
+                <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 5-5 5 5"/></svg>
+              </button>
+              <button type="button" class="rtm-find-step" id="rtmFindNext" data-on-click="rtm:findStep" data-by="1" aria-label="The next match">
+                <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 6 5 5 5-5"/></svg>
+              </button>
+            </span>
+            <span class="rtm-grp">
+              <label class="rtm-check inline"><input type="checkbox" id="rtmFindCase" data-on-change="rtm:findOption"> match case</label>
+              <label class="rtm-check inline"><input type="checkbox" id="rtmFindWord" data-on-change="rtm:findOption"> whole words</label>
+            </span>
+            <span class="rtm-grp">
+              <input type="text" id="rtmFindBy" class="rtm-find-field" placeholder="Replace with" aria-label="Replace with"
+                spellcheck="false" autocomplete="off" autocapitalize="off">
+              <button type="button" class="rtm-btn secondary small" id="rtmFindReplace" data-on-click="rtm:findReplace">Replace</button>
+              <button type="button" class="rtm-btn secondary small" id="rtmFindReplaceAll" data-on-click="rtm:findReplaceAll">Replace all</button>
+            </span>
+            <span class="rtm-end">
+              <span class="kvot-info-slot" data-info-key="model:find"></span>
+              <button type="button" class="rtm-pq-close" id="rtmFindClose" data-on-click="rtm:findClose" aria-label="Close Find">&#215;</button>
+            </span>
+          </div>
           <div class="rtm-code-box" id="rtmCodeBox">
             <div class="rtm-code-lines" id="rtmLineNos" aria-hidden="true"><div></div></div>
             <div class="rtm-code-area">
@@ -495,6 +546,16 @@
           </div>
           <!-- The name the cursor is on and the lines that use it, each a link (rtm-ui-run.js showUses). -->
           <div class="rtm-muted rtm-uses" id="rtmUses">Put the cursor on a name to see where it is used.</div>
+          <!-- A name changed everywhere: asked for here, in the uses line's place (rtm-ui-edit.js renameOpen). -->
+          <div class="rtm-rename" id="rtmRename" data-on-keydown="rtm:renameKey" hidden>
+            <label for="rtmRenameTo" id="rtmRenameSaid"></label>
+            <input type="text" id="rtmRenameTo" class="rtm-find-field" spellcheck="false" autocomplete="off" autocapitalize="off"
+              aria-describedby="rtmRenameWhy" data-on-input="rtm:renameTyped">
+            <button type="button" class="rtm-btn small" id="rtmRenameGo" data-on-click="rtm:renameGo">Rename</button>
+            <button type="button" class="rtm-btn secondary small" id="rtmRenameCancel" data-on-click="rtm:renameCancel">Cancel</button>
+            <span class="kvot-info-slot" data-info-key="model:rename"></span>
+            <span class="rtm-rename-why" id="rtmRenameWhy" role="status"></span>
+          </div>
           <!-- What has changed since the text was opened: a line, and the list it shows (rtm-ui-text.js showChanges). -->
           <div class="rtm-changes" id="rtmChanges" hidden>
             <p class="rtm-changes-head"><span id="rtmChangesSaid"></span>
@@ -1345,8 +1406,27 @@
         </section>
 
         <!-- ---- help ---- -->
+        <!--
+          The text is the article; the column beside it is made of it by rtm-ui-help.js: the sections, from its
+          headings, and the places a search finds (the rules are rtm-help-find.js). Each scrolls by itself.
+        -->
         <section class="rtm-pane rtm-help" data-pane="help" hidden>
-          <h2>Reactive transport in the browser</h2>
+          <div class="rtm-help-cols">
+          <div class="rtm-help-side" id="rtmHelpSide">
+            <div class="rtm-help-find">
+              <input type="text" id="rtmHelpFind" class="rtm-find-field" placeholder="Search the Help" aria-label="Search the Help"
+                inputmode="search" spellcheck="false" autocomplete="off" autocapitalize="off"
+                aria-controls="rtmHelpHits" data-on-input="rtm:helpTyped" data-on-keydown="rtm:helpKey">
+              <span class="kvot-info-slot" data-info-key="help:search"></span>
+            </div>
+            <p class="rtm-muted rtm-help-said" id="rtmHelpSaid" role="status"></p>
+            <button type="button" class="rtm-more rtm-help-toc-toggle" id="rtmHelpTocToggle" data-on-click="rtm:helpToc"
+              aria-expanded="false" aria-controls="rtmHelpToc">Sections</button>
+            <nav class="rtm-help-toc" id="rtmHelpToc" aria-label="The Help's sections"></nav>
+            <div class="rtm-help-hits" id="rtmHelpHits" hidden></div>
+          </div>
+          <article class="rtm-help-text" id="rtmHelpText" tabindex="-1">
+          <h2 id="help-top">Reactive transport in the browser</h2>
           <p>Write a reaction set the way you would write it down, say whether it sits in a stirred
             batch or in a column with diffusion and advection, and this page builds the equations,
             differentiates them into an analytic sparse Jacobian and integrates them with the same
@@ -1368,6 +1448,63 @@
             and the units. A tab that works something out first — Diagrams, PHREEQC, Sweeps, Fit,
             Uncertainty — sets it up in a box, with the button that does it at the box's right; what
             came of it is drawn under the box, with its own bar, once there is something to draw.</p>
+          <p>With the keyboard on a tab, the Left and Right arrow keys go to the tab beside it, round the
+            ends of the row, and Home and End to the first tab and the last. In a window too narrow for
+            all the tabs the row moves sideways: an arrow at an end of the row, there while tabs lie out
+            of sight that way, brings them in, and the tab that is open is always in sight.</p>
+          <p>While the page works — a run, a sweep, a fit, a batch — the browser's own tab for the page
+            says how far the work has come, <em>43&nbsp;%</em> before the page's name. Where the work ends
+            while another tab or window is in front, it says <em>Done</em>, <em>Stopped</em> or
+            <em>Failed</em> there for as long as the page is out of sight.</p>
+
+          <h3 id="help-reading">Finding something in this Help</h3>
+          <p>The column beside the text lists its sections: a press on one goes to it, and the section
+            being read is marked there as the text is scrolled. The box over the list looks for what is
+            typed in it in every paragraph, list item, table row, listing and heading of the Help, and
+            lists the places that have it where the sections were: the sections named after the words
+            first, then the rest in the order they are read, each with the section it is in and the words
+            in their sentence.</p>
+          <ul>
+            <li>Part of a word finds the word: <code>precip</code> finds <em>precipitate</em> and
+              <em>precipitation</em>. One letter alone is not looked for.</li>
+            <li>Capitals and accents make no difference, and a small digit is a digit: <code>co2</code>
+              finds CO<sub>2</sub>.</li>
+            <li>Several words must all be in one place — a paragraph, a list item, a row of a table, a
+              listing or a heading — in any order.</li>
+            <li>Words between double quotes are looked for as they stand, blanks and all:
+              <code>"held fixed"</code>.</li>
+          </ul>
+          <p>A press on a place goes to it, with the words marked where they stand. With the keyboard in
+            the box, Enter goes to the next place and Shift+Enter to the one before, round the ends of
+            the list, and Esc empties the box and gives the sections back. <code>/</code>, typed while
+            the Help is shown and the keyboard is in no field, puts the keyboard in the box. The first
+            hundred places are listed; a search that finds more says how many, and one more word
+            narrows it.</p>
+          <p>A section has an address of its own, the page's with the section's name after a
+            <code>#</code>, which opens the page on the Help at that section: an entry in the list of
+            sections is a link to it, to copy with the browser's own <em>Copy link address</em>.</p>
+
+          <h3 id="help-keys">The keys</h3>
+          <p>What the page answers to from the keyboard. On a Mac, the Command key does what Ctrl does
+            here.</p>
+          <table class="rtm-table">
+            <tbody>
+              <tr><td>Ctrl+Enter</td><td>Runs the model, as <em>Run</em> does, wherever the keyboard is.</td></tr>
+              <tr><td>Ctrl+S</td><td>Saves the model text to a file, as <em>Save…</em> on the Model tab does.</td></tr>
+              <tr><td>Left, Right, Home, End</td><td>With the keyboard on a tab: the tab beside it, the first and the last.</td></tr>
+              <tr><td>Ctrl+F</td><td>With the keyboard in the model text: <em>Find</em>, looking for what is selected there. In the Find box itself, the browser's own Find.</td></tr>
+              <tr><td>Enter, Shift+Enter</td><td>In the Find box: the next match, and the one before. In <em>Replace with</em>: replaces the match the search stands at. In the Help's search: the next place, and the one before.</td></tr>
+              <tr><td>F3, Shift+F3</td><td>With Find open and the keyboard in the model text or in the bar: the next match, and the one before.</td></tr>
+              <tr><td>Esc</td><td>Closes Find, the keyboard back in the text; gives up a renaming; empties the Help's search; closes a menu and an (i) panel.</td></tr>
+              <tr><td>Ctrl+/</td><td>With the keyboard in the model text: comments out the lines selected, or the cursor's line; on lines that are comments already, takes the <code>#</code> off.</td></tr>
+              <tr><td>F2</td><td>With the keyboard in the model text: renames the name the cursor is on, everywhere.</td></tr>
+              <tr><td>Ctrl+Z</td><td>With the keyboard in the model text: takes back what was typed last, and a renaming or a <em>Replace all</em> in one step.</td></tr>
+              <tr><td>Ctrl+Y, Ctrl+Shift+Z</td><td>Makes again what Ctrl+Z took back.</td></tr>
+              <tr><td>/</td><td>On the Help tab, with the keyboard in no field: to the Help's search.</td></tr>
+              <tr><td>Up, Down, Home, End</td><td>In an <em>Export</em> menu: along its entries.</td></tr>
+              <tr><td>Arrow keys</td><td>With the left panel's right edge, or the top edge of the run's area, in focus: move the edge.</td></tr>
+            </tbody>
+          </table>
 
           <h3 id="help-page-and-phreeqc">The page and PHREEQC</h3>
           <p>Everything the page works out, it works out itself from the model text: a run, a diagram, a
@@ -1447,7 +1584,8 @@
             it, or the equation has its name mistyped. A species no line makes, uses up or reads is said
             to be so. Each line is a link that puts the cursor on the name there; the lines are marked
             beside the line numbers and, with the syntax coloured, the name wherever it stands in the
-            text. A kind of line past six lists its first four and, say, <em>16 more</em>, which lists
+            text. <em>rename…</em>, after the name, changes the name at every one of those places: see
+            <em>A name changed everywhere</em>, below. A kind of line past six lists its first four and, say, <em>16 more</em>, which lists
             them all. It is read from the text as it stands, so it works while the text does not
             compile.</p>
           <p>Once the text has changed, a line under it says how much has changed since you opened the
@@ -1460,6 +1598,70 @@
             report. The text as opened is kept between visits, and with a text put aside, so that a text
             brought back is compared with what it was opened as; the fitted values put in from the Fit tab
             are changes like any other.</p>
+
+          <h4 id="help-find">Find and replace</h4>
+          <p><em>Find</em>, on the Model tab, opens a bar over the text; so does Ctrl+F (Command+F on a
+            Mac) with the keyboard in the text, which looks for what is selected there. Every place the
+            text has what is typed is marked in it, and the bar says how many there are and which of them
+            the search stands at — <em>3 of 17</em> — that one marked more strongly and selected in the
+            text. Enter and the bar's down arrow go to the next, Shift+Enter and its up arrow to the one
+            before, round the ends of the text. Capitals count only with <em>match case</em> ticked. With
+            <em>whole words</em> ticked a place counts only where what was typed is not part of a longer
+            word: <code>O2</code> is then found in <code>O2 + H2O</code> and in <code>O2-</code>, and not
+            in <code>H2O2</code>. Comments are looked through like the rest of the text.</p>
+          <p><em>Replace</em> puts what stands in <em>Replace with</em> in place of the match the search
+            stands at and goes to the next; <em>Replace all</em> does so with every match at once and
+            says how many. Ctrl+Z with the keyboard in the text takes either back: a <em>Replace</em> as
+            it takes back anything typed, a <em>Replace all</em> in one step, which Ctrl+Shift+Z or Ctrl+Y
+            makes again. Undo does not reach what was typed before a <em>Replace all</em>. The first 5,000
+            matches are marked and stepped through; all of them are counted, and <em>Replace all</em>
+            replaces them all. Esc, or the cross at the bar's end, closes the bar and leaves the keyboard
+            in the text, at the match.</p>
+          <p>Ctrl+/ comments out the cursor's line, or every line a selection touches: a <code>#</code>
+            before each, in one column. On lines that are comments already it takes the <code>#</code>
+            off. A line commented out is a line the page does not read, which is the way to see what a
+            model does without a reaction and keep the line.</p>
+
+          <h4 id="help-rename">A name changed everywhere</h4>
+          <p>With the cursor on the name of a species, a parameter or a table, <em>rename…</em> on the
+            line under the text, or F2, asks for the new name and changes the name at every place that
+            line counts: where it is listed, and in every equation, rate law, expression and table that
+            names it. A longer name that only contains it is left alone — renaming <code>O2</code> does
+            not touch <code>H2O2</code> or <code>O2-</code> — and so are comments. It is one change to the
+            text: Ctrl+Z with the keyboard in the text takes it back in one step, and Ctrl+Shift+Z or
+            Ctrl+Y makes it again. Undo does not reach what was typed before a renaming.</p>
+          <p>The new name must be one the page can read as a name, and one the text does not have: a name
+            that is a species, a parameter or a table already is refused, since the two would become one.
+            A species ticked on Against time, or chosen on Against distance, on Gradient or for a budget on
+            Composition, is drawn there under its new name, and under the old one again when the renaming
+            is taken back. What a diagram, a sweep, a fit or the uncertainty was set up with under the old
+            name is chosen again.</p>
+          <p>The page reads two things off the name of a species, so another name can change more than how
+            the text reads. Its charge is the sign and the number the name ends in: <code>Ca+2</code> has
+            two positive charges, <code>Cl-</code> one negative, <code>X</code> none. Its elements are the
+            capitals and the numbers in it: <code>H2O2</code> is two hydrogens and two oxygens. The
+            warnings that a reaction's charges or its elements do not balance are worked out from the
+            two. A total such as <code>tot(Cl)</code> adds up the species whose names have the element, and
+            a text that asks for the total of an element no name has does not compile. The pH is read off
+            the species called <code>H+</code>: under another name the page has no pH to draw.</p>
+
+          <h4 id="help-link">A link to a model</h4>
+          <p><em>Copy link</em>, on the Model tab, puts an address of the page on the clipboard that
+            opens it on the text as it stands. For an example as it comes the address names the example —
+            <code>rtm.html#example=acidcolumn</code> — and opens it as the Example picker does: at once,
+            the text that was there put aside. For any other text the address carries the text itself,
+            packed, after <code>#model=</code>, and the status line says how long the address is. A text
+            of a few hundred lines makes an address of a few thousand characters, which a browser takes
+            whole; some mail and chat programs cut an address that long, and <em>Save…</em> and the file
+            are the way round them.</p>
+          <p>An address that carries a text does not put it in the page by itself. A line over the text
+            says that a link brought a model and how long it is: <em>Open it</em> takes it, the text that
+            was there put aside as for a file, and <em>Leave it</em> lets it go. A link cut short or
+            changed on the way is said to be so, and nothing is opened. Only the model text is carried:
+            the solver's settings, and what the charts draw, are the page's own at the other end.</p>
+          <p>What stands after the <code>#</code> of an address stays in the browser. It is not sent to
+            the server the page comes from, and the page sends the text nowhere. Whoever is given the
+            link has the text, though: a model that is not to be passed on is better sent as a file.</p>
 
           <h4 id="help-settings">&lt;SETTINGS&gt;</h4>
           <table class="rtm-table">
@@ -1497,7 +1699,7 @@
             </tbody>
           </table>
 
-          <h4>&lt;SPECIES&gt;</h4>
+          <h4 id="help-species-section">&lt;SPECIES&gt;</h4>
           <pre>H2O    55.56   fixed
 H+     1.0E-7  D=9.3E-9  left=1.0E-7
 UO2                      # no number: starts at zero, does not move</pre>
@@ -1559,7 +1761,7 @@ UO2                      # no number: starts at zero, does not move</pre>
             equation algebraic rather than differential, which is what
             <code>&lt;EQUILIBRIUM&gt;</code> is for.</p>
 
-          <h4>&lt;REACTIONS&gt;</h4>
+          <h4 id="help-reactions-section">&lt;REACTIONS&gt;</h4>
           <pre>A + 2 B => C, k = 1.4E11                       # mass action: k[A][B]²
 A &lt;=&gt; B, kf = 1.0, kb = 0.5                     # both ways
 S => P, r = vmax*[S]/(km + [S]), vmax = 2, km = 0.1   # a rate law of your own
@@ -1816,7 +2018,7 @@ distance  pH     at = 36000
             written in the unit in the brackets — <code>40 mmol</code>, not <code>40 s</code> — and
             <em>Time in</em> offers nothing else, there being no seconds to show it in.</p>
 
-          <h4>The two ends of the column</h4>
+          <h4 id="help-ends">The two ends of the column</h4>
           <p>Four kinds of face, under the names the transport literature gives them, and two more.
             Which you want depends on what is on the other side: a reservoir, a wall, water arriving,
             or nothing at all — and, for a reservoir, whether its water changes.</p>
@@ -1916,7 +2118,7 @@ distance  pH     at = 36000
             equations put through that face, so what the column gains is what crosses its left end
             less what crosses its right, to round-off.</p>
 
-          <h4>A rock matrix: dual porosity</h4>
+          <h4 id="help-matrix">A rock matrix: dual porosity</h4>
           <p>Water flows along a fracture; the rock beside it is stagnant, porous, and open to
             diffusion. A species carried along the fracture leaks sideways into the rock's pore
             water, sorbs there, and comes back out long after the water that brought it has gone —
@@ -2092,7 +2294,7 @@ IN  0    1/w  fracture              # into the first cell: one per m2 of water's
             the accuracy of the cells along the path: for Ra-226, which the rock holds back by five
             orders, the peak is 30&nbsp;% high on 20 cells, 7&nbsp;% on 40 and 1.8&nbsp;% on 80.</p>
 
-          <h4>What may go in an expression</h4>
+          <h4 id="help-expressions">What may go in an expression</h4>
           <p>The same arithmetic in a rate law, a constant and a parameter:
             <code>+ - * /</code>, brackets, and <code>^</code> or <code>**</code> for a power.
             Numbers may be written <code>1.4E11</code> or <code>1.4e11</code>. The functions are:</p>
@@ -2132,7 +2334,7 @@ IN  0    1/w  fracture              # into the first cell: one per m2 of water's
             <code>xl</code> and <code>xr</code>, its two faces, <code>i</code>, the cell index, the
             tables, and any parameter named above it.</p>
 
-          <h4>&lt;INITIAL&gt;</h4>
+          <h4 id="help-initial-section">&lt;INITIAL&gt;</h4>
           <pre>X       0-9   1.0                 # the first ten cells
 O2      all   2.1E-4
 Fe      20    0.5                 # one cell
@@ -2175,7 +2377,7 @@ K+     8e-4              # and the column's own water</pre>
             <em>flux through the left end</em> is the water flowing in then. Only with transport, at a
             <code>dirichlet</code> or <code>robin</code> left end, and for species that move.</p>
 
-          <h4>&lt;PARAMETERS&gt;</h4>
+          <h4 id="help-parameters-section">&lt;PARAMETERS&gt;</h4>
           <pre>DOSE  all  0.64                  # the same everywhere
 DOSE  all  0.64*exp(-x/3.0E-5)   # x is the cell centre, in metres
 POR   0-4  0.15                  # and a later line overrides an earlier one
@@ -2187,7 +2389,7 @@ POR   5    0.3</pre>
             worked out once, when the model is compiled, so a parameter is constant in time — it
             varies in space, not with the solution.</p>
 
-          <h4>&lt;TABLE name&gt;</h4>
+          <h4 id="help-table-section">&lt;TABLE name&gt;</h4>
           <pre>&lt;TABLE dose_alpha log&gt;
 # distance from the surface (m)   dose rate (Gy/s)
 1.0e-7    2.119
@@ -2219,7 +2421,7 @@ DOSE  all  dose_alpha(x)          # or interp(dose_alpha, x), as FACSIMILE write
             function to it first — and a fit is only as good as where it was started: skbrtm's beta
             and gamma fits come out as straight lines, 30&nbsp;% low at the surface.</p>
 
-          <h4>A surface</h4>
+          <h4 id="help-a-surface">A surface</h4>
           <p>A dissolving surface — sites, a coating, a reacting film — is written as species that
             live in the first cell, stated per m² of surface and spread through that cell:
             <code>U_site 0 2.1e-4/w/1000</code> in <code>&lt;INITIAL&gt;</code>, with no
@@ -2237,7 +2439,7 @@ DOSE  all  dose_alpha(x)          # or interp(dose_alpha, x), as FACSIMILE write
             may use a parameter by name, exactly as it uses a constant declared on its own line; a
             constant on the reaction line wins if both have the same name.</p>
 
-          <h4>&lt;EQUILIBRIUM&gt;</h4>
+          <h4 id="help-equilibrium-section">&lt;EQUILIBRIUM&gt;</h4>
           <pre>      &lt;=&gt; H+ + OH-,    logK = -14
 CO2   &lt;=&gt; H+ + HCO3-,  logK = -6.35
 HCO3- &lt;=&gt; H+ + CO3-2,  logK = -10.33
@@ -3035,7 +3237,7 @@ Calcite &lt;=&gt; Ca+2 + CO3-2,  analytic = 17.118 -0.046528 -3496</pre>
             <code>&lt;VOLUMES&gt;</code>, is worked out at each cell's temperature at each instant, as the
             rest is (see <em>Pressure</em>).</p>
 
-          <h4>Opening skbrtm and BRUM databases</h4>
+          <h4 id="help-skbrtm">Opening skbrtm and BRUM databases</h4>
           <p><em>Open…</em> takes skbrtm's database files as well as a model text: select any of
             <code>reaction.in</code>, <code>solutions.in</code>, <code>diffusion.in</code>, the
             <code>sourceterm</code> and <code>doserate</code> files, and the Python script that runs
@@ -3064,7 +3266,7 @@ Calcite &lt;=&gt; Ca+2 + CO3-2,  analytic = 17.118 -0.046528 -3496</pre>
             in the cells its <code>SOLUTION</code> names; and a lone <code>cell_id</code> means that
             cell, where skbrtm puts it in cell 0.</p>
 
-          <h3>What it actually solves</h3>
+          <h3 id="help-solves">What it actually solves</h3>
           <p>For every species <em>s</em> in every cell <em>i</em>:</p>
           <pre>dC/dt = (what the reactions make and consume in cell i)
       + (diffusion across the two faces of cell i)
@@ -5050,7 +5252,7 @@ Fe+2 + Cl- &lt;=&gt; FeCl+,      logK = 0.1400000000                            
             for that point; without it, a reaction set of this kind can take millions of steps to
             cover a few seconds, and with it runs in a few thousand.</p>
 
-          <h3>The examples</h3>
+          <h3 id="help-examples">The examples</h3>
           <p>The <em>Example</em> picker on the <em>Model</em> tab loads any of them; the text is
             replaced, and a line under the picker says what the model is and where it comes from.
             Those that show a way of reading the results open, once they have run, on the tab that
@@ -5076,7 +5278,7 @@ Fe+2 + Cl- &lt;=&gt; FeCl+,      logK = 0.1400000000                            
             so the picker cannot offer something broken, and the ones with a published answer are
             checked against it there.</p>
 
-          <h3>Where the built-in model came from</h3>
+          <h3 id="help-builtin">Where the built-in model came from</h3>
           <p>Water radiolysis and uranium dissolution at a spent-fuel surface: 127 reactions over 36
             species, converted mechanically from the <code>skbrtm</code> example set. Radiolysis
             enters as a source of <em>G</em> × dose rate, with <em>G</em> in mol/J and the dose rate
@@ -5089,6 +5291,8 @@ Fe+2 + Cl- &lt;=&gt; FeCl+,      logK = 0.1400000000                            
 DOSE  all  0.64*exp(-x/3.0E-5)</pre>
           <p>then delete the <code>DOSE = 0.64</code> from the ends of those lines, so that the name
             resolves to the parameter instead.</p>
+          </article>
+          </div>
         </section>
       </main>
     </div>
@@ -5145,6 +5349,9 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
       kvot-line-painter  the coloured copy of a text, a line at a time
       facsimile-solver-panel  the settings a solver reads, and what the page
                          says of it (these three shared with facsimile.html)
+      rtm-edit           what Find, Replace and a renaming do to a text
+      rtm-help-find      the Help looked through: the rules
+      rtm-link           a model in an address, packed and read back
       rtm-ui-core to rtm-ui  this page, a file for each part of it;
                          rtm-ui-core.js says which is which
 
@@ -5173,22 +5380,27 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
   <script src="./resources/js/rb-handoff-send.js?v=20261208"></script>
   <script src="./resources/js/kvot-line-painter.js?v=20261208"></script>
   <script src="./facsimile/js/facsimile-solver-panel.js?v=20261209"></script>
-  <script src="./rtm/js/rtm-ui-core.js?v=20261216b"></script>
+  <script src="./rtm/js/rtm-edit.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-help-find.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-link.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-ui-core.js?v=20261222"></script>
   <script src="./rtm/js/rtm-ui-solver.js?v=20261208"></script>
   <script src="./rtm/js/rtm-ui-pq.js?v=20261216b"></script>
-  <script src="./rtm/js/rtm-ui-charts.js?v=20261208"></script>
+  <script src="./rtm/js/rtm-ui-charts.js?v=20261222"></script>
   <script src="./rtm/js/rtm-ui-composition.js?v=20261208"></script>
   <script src="./rtm/js/rtm-ui-diagrams.js?v=20261208"></script>
   <script src="./rtm/js/rtm-ui-sweeps.js?v=20261208"></script>
   <script src="./rtm/js/rtm-ui-fit.js?v=20261208"></script>
   <script src="./rtm/js/rtm-ui-uncertainty.js?v=20261216b"></script>
   <script src="./rtm/js/rtm-ui-export.js?v=20261208"></script>
-  <script src="./rtm/js/rtm-ui-panel.js?v=20261208"></script>
-  <script src="./rtm/js/rtm-ui-text.js?v=20261208"></script>
+  <script src="./rtm/js/rtm-ui-panel.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-ui-text.js?v=20261222"></script>
   <script src="./rtm/js/rtm-ui-phreeqc.js?v=20261208"></script>
   <script src="./rtm/js/rtm-ui-batch.js?v=20261216b"></script>
-  <script src="./rtm/js/rtm-ui-run.js?v=20261208"></script>
-  <script src="./rtm/js/rtm-ui-topics.js?v=20261208"></script>
-  <script src="./rtm/js/rtm-ui.js?v=20261208"></script>
+  <script src="./rtm/js/rtm-ui-run.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-ui-topics.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-ui-help.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-ui-edit.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-ui.js?v=20261222"></script>
 </body>
 </html>

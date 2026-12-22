@@ -1,6 +1,6 @@
 # Tests for rtm.html
 
-Seven of them:
+Eleven of them:
 
 - `test-model.js` is the mathematics and needs only Node.
 - `test-hdf5.py` is the file the page writes and needs Node and `h5py`.
@@ -9,6 +9,8 @@ Seven of them:
 - `test-phreeqc-ui.py` is that hand-off in the page, with the same server and browser as `test-ui.py`.
 - `test-sf-phreeqc.js` is the Simple Functions on PHREEQC (`rtm-sf-phreeqc.js`), on the same PHREEQC, in Node.
 - `test-ui-files.js` is the page script's own files (`rtm-ui-core.js` to `rtm-ui.js`) read against the rules they share, and needs only Node.
+- `test-edit.js`, `test-link.js` and `test-help-find.js` are the rules of the page's aids, which have no page in them (`rtm-edit.js`, `rtm-link.js`, `rtm-help-find.js`), and need only Node.
+- `test-ui-aids.py` is those aids in the page -- the row of tabs, Find and Replace, a name changed everywhere, the keys, the Help's contents and search, a model in a link -- with the same server and browser as `test-ui.py`.
 
 ```sh
 node rtm/tests/test-model.js [--verbose]
@@ -18,13 +20,17 @@ node rtm/tests/test-phreeqc.js
 python3 rtm/tests/test-phreeqc-ui.py
 node rtm/tests/test-sf-phreeqc.js
 node rtm/tests/test-ui-files.js
+node rtm/tests/test-edit.js
+node rtm/tests/test-link.js
+node rtm/tests/test-help-find.js
+python3 rtm/tests/test-ui-aids.py [tabs] [find] [edit] [keys] [help] [links] [small]
 ```
 
-Each exits 0 when every check passes. The two browser tests expect the server on 8765 and Chrome on 9222. When another session has those, start yours on other ports and name them: `RTM_HTTP_PORT=8811 RTM_CDP_PORT=9311 python3 …`.
+Each exits 0 when every check passes. The three browser tests expect the server on 8765 and Chrome on 9222. When another session has those, start yours on other ports and name them: `RTM_HTTP_PORT=8811 RTM_CDP_PORT=9311 python3 …`.
 
 ## What test-ui-files.js checks
 
-The page script is seventeen files, loaded one after another by rtm.html, that
+The page script is nineteen files, loaded one after another by rtm.html, that
 share one object, `RtmUI`. `rtm-ui-core.js` lists them at its top and says how
 a file gets at another's names: those of a file before it, it takes from `ui`
 by name at its top, under a comment naming the file; those of a file after it,
@@ -57,8 +63,8 @@ itself again that way; an `acorn` that Node finds installed is used before
 that. With neither, those checks are skipped and the last line says how many.
 The scopes are worked out by function, a block's `let` counting for the whole
 function it is in, which is enough to tell a name that is nowhere from one
-that is somewhere: on the seventeen files it finds the same outside names as
-eslint-scope. Each rule was broken on purpose once, in a copy, in 32 ways --
+that is somewhere: on the seventeen files there were when that was tried, it
+finds the same outside names as eslint-scope. Each rule was broken on purpose once, in a copy, in 32 ways --
 a tag taken out, two in the other order, a later file read while the files
 load, a name used and not taken, one left behind at a file's top, an action
 registered twice -- and each made the test fail and say which.
@@ -1746,3 +1752,273 @@ it from run to run. rtm.html's head reads it before anything else, so the test
 clears it before the first load, from `rtm.css`, a file of the same origin that
 runs no script. It clears it again after its checks, so an interrupted run
 cannot leave the next one without the site's header.
+
+## What test-edit.js, test-link.js and test-help-find.js check
+
+The rules of the page's aids are three files with no page in them, so that
+Node can run them: `rtm-edit.js` (what Find finds; what a Replace all, a
+commenting-out and a renaming make of a text; which names are refused; and the
+page's own step back), `rtm-link.js` (a model text as an address carries it)
+and `rtm-help-find.js` (the Help read as places, and a search of them). The
+page's part is to hand a rule the text and put what it answers on the screen,
+which is `test-ui-aids.py`'s to prove.
+
+**test-edit.js**, 59 checks.
+
+- **Find.** Capitals count only where asked. Whole words ask only at an end
+  of what is typed that is a letter, a digit or `_`: `H+` is found before a
+  blank, a bracket and a letter, and not inside `OH-`. Matches never lie over
+  one another. The first so many are listed and every one counted. A text in
+  lower case is as long as it was, a letter whose lower case is two
+  characters being left as it is, so that a place found is the place in the
+  text. And on the built-in model and three examples, sixteen things looked
+  for four ways are found at every place a search written out in the test
+  finds, and at no other.
+- **Replace all** is the text taken apart at what was looked for and put
+  together with what replaces it, as one edit from the first place to the
+  last; what replaces may hold what was looked for.
+- **Lines commented out.** The `#` in one column at the least indent, a line
+  with nothing on it left alone; the same on lines that are all comments
+  takes one `#` off each with its one blank; lines of which only some are
+  comments are all commented out and come back as they were; a selection
+  that ends at the very start of a line does not touch that line; the cursor
+  stays on its character. Each of the built-in model's lines by itself,
+  commented out and back, is the text again.
+- **A name changed everywhere.** `H2O2` of the built-in model at every place
+  the line under the text counts and nowhere else, the names it is part of
+  or that are part of it (`HO2-`, `H2O`, `O2`, `O2-`, `H2`) left alone. Every name of the built-in model and of
+  the 42 examples, renamed by itself: the new name stands where the old one
+  did, there are as many names of each kind, used on the same lines, and
+  renamed back the text is what it was to the character. A species and a
+  parameter of each, renamed and compiled again, give as many species,
+  reactions, equations and warnings as before.
+- **A name refused**: none, the one it has, one with a blank, one the
+  compiler does not read as that kind of name, one that a species, a
+  parameter or a table has already (with its line), and one that stands in
+  the text without being listed, such as a word a rate law reads.
+- **The page's own step back** (`RtmEdit.history`): an edit is offered back
+  only for the very text it left, and again only for the very text taking it
+  back left; the later of two is taken back first; an edit made after one was
+  taken back leaves nothing to do again; so many are kept, and fewer where
+  their texts together pass a bound. `breaksIn` counts line breaks no
+  further than asked, which is how an edit is found to be one the browser
+  types (eight line breaks at the most) or one the page sets.
+
+**test-link.js**, 27 checks. The built-in model and the 42 examples, each
+packed and read back to the character, in the 64 characters an address takes
+as they are; other alphabets, a letter outside the first plane, tabs and both
+line ends; what is packed is the text deflated, as Node's zlib inflates it,
+and what zlib deflates is read back; the check is FNV-1a of the text's bytes.
+Refused, each in words: an address cut short anywhere, a character changed at
+any of twenty places (never read as another text), a line break or a blank
+put into it, the check of another text, bytes that are no text, a text with
+nothing in it, and a text past what the page takes (2,000,000 characters). An
+address too long for the text it may hold is refused before anything is
+unpacked, and one that unpacks past the bound is stopped there: a stand-in for
+the browser's `DecompressionStream` counts how much was unpacked. And what an
+address asks for: an example by its name, a text, or nothing.
+
+**test-help-find.js**, 39 checks. Folding: capitals and accents go, print's
+quotes, dashes and blanks are the keyboard's, a small digit is the digit, and
+the text stays as long as it was, so that what is found can be marked where it
+stands. A query: words each once, a run between double quotes kept together,
+fewer than two letters not looked for. Places: every word in the place, in any
+order, part of a word finding it; the sections named after the words first;
+the first hundred listed and every one counted; what is found cut to a window
+about the first word, opening and closing between words. And rtm.html's own
+Help, read from the file: one title, every section with an address of its own
+and none twice; each section found by its own name; what the Help says of its
+search is so (`precip` finds *precipitate*, `co2` the CO2 printed with a small
+2); every section an (i) panel sends its reader to is one the Help has; and
+every key the page's handler answers to (read off `rtm-ui-edit.js`) has a row
+under *The keys*.
+
+Of 92 faults put into a copy of these files on purpose, one at a time -- the
+three rule files, and the Help, the (i) topics and the key handler where
+these tests read them -- all 92 make a test fail, in one run of the list
+(test-edit.js 42, one of them by never ending, which the run stops after a
+minute and counts; test-help-find.js 30, test-link.js 17, test-ui-files.js
+3). As the tests first stood, 84 did. Five needed a check added: a renaming's places given out of their order,
+a table's name taken for a species, an address unpacked to its end past the
+bound, an over-long address unpacked before it was refused, and marks that
+touch not made one. Three were the run's own fault: the copy's
+`test-ui-files.js` reached its checker through a link and read the real
+files.
+
+## What test-ui-aids.py checks
+
+That the rules reach the page: the key pressed is the one answered, what a
+rule answers is what the text box then holds and what is marked, and one undo
+takes an edit back. Real keys and a real mouse (`Input.dispatchKeyEvent`,
+`Input.dispatchMouseEvent`, and `Input.insertText` for what is typed), 210
+checks: seven parts, each in a tab of its own and runnable by name, each
+ending with a check that the page raised no error and wrote nothing on the
+console, and one check after them all, that no box of the browser's own was
+opened.
+
+- **tabs**, 24: the row is a list of tabs to a screen reader, one of them a
+  stop of the Tab key; the arrows, Home and End go round it; in a window too
+  narrow for the row a button at an end moves it, the row is faded under the
+  button and has no scrollbar; a tab opened is brought clear of the fade,
+  from the keyboard, by a press where it is half under the fade, and when the
+  page is opened again on it.
+- **find**, 55: Ctrl+F on a selection; Enter, Shift+Enter, the arrows, F3 and
+  Shift+F3 round the ends and from where the cursor was put; each mark where
+  Python finds the text (a rule written again in the test); match case and
+  whole words, kept in the browser's storage; Esc and the cross close it and
+  put the keyboard back in the text; the marks with the colouring off, the
+  copy under the text moved in the same step as the text and following a
+  scroll by hand; Replace typed as if by hand, a browser's undo step each;
+  Replace all set by the page in one go, within two lines as over six
+  thousand places, taken back by one undo and made again by redo, by the keys
+  (Ctrl+Y among them) and when asked for as the browser's Edit menu asks.
+- **edit**, 40: Ctrl+/ on a line, on a selection, on forty lines; F2, the
+  *rename…* link, the Rename button, Esc and Cancel; each refusal in words;
+  what the charts draw by the name following it and following it back; a
+  parameter and a table.
+- **keys**, 21: Ctrl+Enter runs from anywhere and types no line; not with Alt
+  (AltGr), not under an open window, not while Run is grey; Ctrl+S saves and
+  the browser's own Save does not open; Ctrl+F is the page's where the model
+  text is and the browser's elsewhere, and in the page's own Find box; `/` on
+  the Help tab.
+- **help**, 30: a section listed for each heading; the one being read marked
+  as the text moves, and the list moved to show the one marked; the search,
+  its list, its marks and its keys; a section found by its own name, and a
+  table's row by words of two of its cells; what the line under the box says;
+  the (i) and its *Read more*; a window 700 px wide.
+- **links**, 26: an example by its address; a model text carried in an
+  address offered and never opened by itself, opened by *Open it* with the
+  text that was there put aside, and later changes counted from the link's
+  text; an address changed under the page; a link damaged three ways, one
+  written some other way, one to the text already there; lines ended as
+  Windows ends them; a section of the Help by its address; *Copy link*, whose
+  address Python unpacks to the text, for an example, for a long text, from
+  an address that ends with a section's, and with a clipboard that refuses.
+- **small**, 13: the species the charts start on; the Model tab's bar by
+  role; no tooltip on anything added; the browser tab's title while a run is
+  on and when one ends or is stopped out of sight; a phone 390 px wide.
+
+Nothing of the test's reaches the real clipboard or a real file. Every
+document of the test begins with stand-ins (`STANDINS`): the clipboard's two
+ways of writing and the older `document.execCommand('copy')` keep what they
+are handed (`window.__clip`) and can be told to refuse; the save dialog keeps
+the file (`window.__saved`), and the browser is told to deny any download
+that slips past it. The same script keeps every key that goes down, with
+whether the page took it (`window.__keys`); how each change reached the model
+text, `insertText` where the browser typed it and nothing where the page set
+it (`window.__inputs`); every line the status line is given
+(`window.__said`); and reads what is marked (`window.__marks`: each mark's
+line of the copy under the text, where on the line, and its text). A box of
+the browser's own (alert, confirm, prompt) is counted and answered, and the
+count has to be nought.
+
+### It waits, it does not pause
+
+Nothing is given a length of time to happen in. The page is asked until the
+thing is so, at once where it is and for `LIMIT` seconds at the most (60, or
+`RTM_WAIT`), 50 ms between two askings, which are the test's only sleeps:
+`until` for what is to be true, `settle` for an expression that is to give a
+value, `when` for an object some of whose parts are named, each returning
+what the page gave last for the check to judge, and `need` for what a part
+cannot go on without, which stops the part saying what never came.
+
+- **A compile** is waited for by the text it was of. The page notes which
+  text its last compile was of when all that follows from the answer is on
+  the page (`state.compiledText`, in `rtm-ui-run.js`), and `compiled()` waits
+  for that to be the text in the box. The status line alone cannot say it: it
+  says *Compiled* of the text before as well.
+- **A run** is waited for in the lines the status line was given since Run
+  was pressed (`run()`, `said_since()`), so that the *Done* of an earlier run
+  is not taken for this one's.
+- **A press** (`press()`) waits for its target to be there, to stand still
+  between two askings, and to be what a press at that point reaches.
+- **A key** needs no wait: the browser answers `Input.dispatchKeyEvent` when
+  the page has had the key, and whether the page took it is read off the
+  event itself.
+- **The row of tabs** moved by a button is waited for by the browser's
+  `scrollend`; the mark in the Help's list, the line under the text, a
+  colour that changes by a transition, the title of the browser's tab and
+  the clipboard are each asked for until they are what the check expects.
+- **That nothing happened** cannot be waited for. Where a key is to start no
+  run, the test asks the page to compile and waits for that: the page's
+  worker answers in turn, so the compile a run begins with has been answered
+  by then, and a run would be on.
+
+With its pauses the test took about five minutes and passed alone; with three
+runs at once on a busy machine two of the three failed, at a run that had not
+ended within its pause and at a status line read too early. As it is now it
+takes about 45 s. To try the waits, the test slows its own tabs: `RTM_SLOW=10`
+slows the page's thread ten times (`Emulation.setCPUThrottlingRate`) and
+`RTM_LAG=60` adds 60 ms to every request (`Network.emulateNetworkConditions`).
+It passes, all 210 checks, with the page's thread slowed ten times (316 s),
+slowed six times with 40 ms added to every request (209 s), and as three runs
+at once in one browser (121 s). As it stood with 203 checks it also passed
+slowed 4 and 25 times, the last in 21 minutes, and with 60 ms added to every
+request.
+
+### What writing it showed
+
+- **Chrome types a pasted text a line at a time.**
+  `document.execCommand('insertText')` in a text box costs time that grows
+  with the square of the line breaks put in: 100 lines 0.2 s, 600 lines 6 s,
+  2,500 lines over two minutes, an `input` event for every piece. A Replace
+  all in the built-in model took 1.9 s that way and 16.8 s in the longest
+  example. So the page types an edit only where it has few line breaks
+  (`RtmEdit.TYPED_BREAKS`, 8), which keeps it in the browser's own undo, and
+  sets the rest itself (`setRangeText`), keeping its own step back. The test
+  found it by standing still for five minutes at six thousand lines.
+- **After the page sets a text box's text, the browser's undo steps from
+  before do nothing**: an undo answers that it was done and changes nothing.
+  That is why undo does not reach what was typed before a Replace all or a
+  renaming, which the Help says.
+- **Chrome has one undo for all of a page's fields.** An undo with the
+  keyboard in the model text, where the model text has nothing to take back,
+  takes back what was typed last in the Find or the Replace box.
+- **Undo asked for by a script is not undo asked for by a person.** The
+  browser tells the page before it undoes (`beforeinput`, `historyUndo`)
+  where a key or a menu asked, not where `document.execCommand('undo')` was
+  called. The test asks as a menu does: a key the page does not answer (F13)
+  carrying the editing command (`commands: ['undo']`).
+- **`Network.setCacheDisabled` does nothing until `Network.enable` has been
+  called** in that tab: a file changed since the browser last read it is
+  served as it was. `test-ui.py` calls them in that order too.
+- **A page is loaded by way of `about:blank`**: an address that differs from
+  the one shown only after its `#` loads nothing.
+- **`-0` does not come back from the browser by value**: a place 0 px under
+  an edge, worked out as a difference, was no number to the test until
+  `+ 0` was added.
+- **An example chosen within 0.4 s of a change to the model text is compiled
+  twice**: the page compiles the example at once and leaves the compile it
+  had put off to come after, which writes the status line again. Nobody types
+  and chooses that fast; the test did, with the page slowed ten times, and
+  now waits for the compile before it chooses.
+
+### Faults put in on purpose
+
+Of 153 faults put into copies of the page on purpose, one at a time, 148 make
+the test fail, each at a check that can see it: three copies of the site, each
+served at an address of its own, a third of the list each, the three runs at
+once in one browser. As the test first stood, 136 did. Twelve needed a check
+added or tightened:
+
+- Find closed, by Esc and by its cross, leaving the keyboard nowhere;
+- the copy under the text moved a frame after the text, and not following a
+  scroll by hand while the colouring is off;
+- Ctrl+Y left to the browser;
+- a Replace all of a few places typed, and not set by the page;
+- the Help's list not moved to show the section marked; a table's row found
+  with no blank between its cells; a section found by its own name given
+  words under it;
+- a text with Windows' line ends measured, and kept, with them;
+- *Copy link* writing the link after an address's old `#`;
+- the link's text not noted as the text opened, so that the page counted
+  changes from the text before it;
+- and a button's words on two lines on a phone: the check let 40 px pass,
+  and two lines of such a button are 36.
+
+Five change nothing that can be seen: a rule of its own for the first and the
+last tab, whose place the row's ends hold the same without it; a `focus()`
+before a `select()`, twice, where Chrome's `select()` puts the keyboard in the
+field by itself; the cursor put after what Replace put in, where typing leaves
+it; and a guard against a place of the Help that is within another, of which
+the Help has none.

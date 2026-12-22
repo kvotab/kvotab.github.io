@@ -25,6 +25,11 @@
      rtm-ui-batch         the Batch tab
      rtm-ui-run           compiling and running; the Jacobian checked and drawn
      rtm-ui-topics        what the (i) panels say
+     rtm-ui-help          the Help tab: its contents, and the box that looks
+                          through it
+     rtm-ui-edit          the model text's editing aids: Find and Replace, a
+                          name changed everywhere, lines commented out, and
+                          the keys the page answers to
      rtm-ui               the page started
 
    None of the chemistry is here: the compiler is rtm-model.js, the solvers are
@@ -203,12 +208,15 @@ const RtmUI = {};
     tab: 'time',
     syntax: true,          // colour the model text in the editor
     lineNumbers: true,     // the line numbers beside the model text
+    findCase: false,       // Find in the model text: capitals count
+    findWord: false,       // and only what is not part of a longer word
     modelName: null,       // the name Save… offers: what the text was saved under, or opened from; null, its title's
     sideWidth: null,
     footHeight: null,      // the run's area, as tall as its top edge was dragged; null, as its buttons and status need
     sections: {},
     compiled: null,        // the summary from the worker
     compileError: null,
+    compiledText: null,    // the text that summary, or that error, is of: the tests wait for it to be the text in the box
     result: null,          // { t, states, n, width, model, stats }
     running: false,
     ran: null,             // the solver options and text the last run was given
@@ -272,6 +280,8 @@ const RtmUI = {};
     tab: isText,
     syntax: isFlag,
     lineNumbers: isFlag,
+    findCase: isFlag,
+    findWord: isFlag,
     modelName: (v) => isText(v) && v !== '',
     sideWidth: Number.isFinite,
     footHeight: (v) => Number.isFinite(v) && v > 0,
@@ -594,10 +604,47 @@ const RtmUI = {};
 
   function setProgress(frac) {
     const bar = $('rtmProgress');
+    titleProgress(frac);
     if (frac === null) { bar.hidden = true; return; }
     bar.hidden = false;
     $('rtmProgressFill').style.width = `${Math.max(1.5, Math.min(100, frac * 100))}%`;
   }
+
+  /*
+    THE BROWSER'S OWN TAB, while the bar is on: its title says how far the
+    work has come -- "43 % · Reactive Transport" -- so that a long run, a
+    sweep, a fit or a batch can be left for another tab or another window
+    and still be followed. Where the work ends while the page is out of
+    sight, the title says how it ended, Done, Failed or Stopped, until the
+    page is looked at again; where it ends in sight the title is the page's
+    own again at once, the status line having said it. How it ended is read
+    off the status line a moment after the bar goes, since the line is
+    written before the bar is taken away by some of the page's parts and
+    after it by others.
+  */
+  const PAGE_TITLE = document.title;
+  let titleBusy = false;
+  let titleTimer = null;
+  function titleProgress(frac) {
+    clearTimeout(titleTimer);
+    if (frac !== null) {
+      titleBusy = true;
+      document.title = `${Math.round(Math.max(0, Math.min(1, frac)) * 100)} % · ${PAGE_TITLE}`;
+      return;
+    }
+    if (!titleBusy) return;
+    titleBusy = false;
+    if (!document.hidden) { document.title = PAGE_TITLE; return; }
+    titleTimer = setTimeout(() => {
+      if (titleBusy) return;
+      const line = $('rtmStatus');
+      const how = line.classList.contains('error') ? 'Failed' : /^Stopped/.test(line.textContent) ? 'Stopped' : 'Done';
+      document.title = document.hidden ? `${how} · ${PAGE_TITLE}` : PAGE_TITLE;
+    }, 60);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !titleBusy) { clearTimeout(titleTimer); document.title = PAGE_TITLE; }
+  });
 
   /*
     The model's own time unit, and what one of them is in seconds. The text

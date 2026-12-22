@@ -1,9 +1,9 @@
 /* ==========================================================================
    RTM.HTML, THE PAGE: THE PANEL AND THE TABS
 
-   The tab shown, the charts kept to the size of their boxes, the settings
-   column and the foot dragged wider and taller, the sections open or shut, and
-   the full window.
+   The tab shown and the row of tabs, the charts kept to the size of their
+   boxes, the settings column and the foot dragged wider and taller, the
+   sections open or shut, and the full window.
    ========================================================================== */
 (function (ui) {
   'use strict';
@@ -26,7 +26,12 @@
     if (name !== 'profile') profilePlayer.stop();
     if (name !== 'composition') compPlayer.stop();
     document.querySelectorAll('.rtm-tabs button').forEach((b) => {
-      b.classList.toggle('active', b.dataset.tab === name);
+      const on = b.dataset.tab === name;
+      b.classList.toggle('active', on);
+      // One stop in the order the Tab key goes: the open tab, the arrow keys going from it to the others (tabsKey).
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+      if (on) tabSeen(b);
     });
     document.querySelectorAll('.rtm-pane').forEach((p) => { p.hidden = p.dataset.pane !== name; });
     saveState();
@@ -48,9 +53,91 @@
     }
   }
 
-  // The tabs with nothing to draw when shown: the model text and the Help.
+  // The tab with nothing to draw when shown: the model text. (The Help's is rtm-ui-help.js's.)
   TABS.model = {};
-  TABS.help = {};
+
+  /*
+    THE ROW OF TABS, as a keyboard and a screen reader have a row of tabs:
+    each button a tab that names the pane it shows, the pane named after it;
+    one stop for the Tab key, on the open tab, and from there Left and Right
+    to the tab beside it, round the ends, Home and End to the first and the
+    last -- a tab reached is a tab shown, as a click shows it.
+
+    Where the row is too narrow for all of them it scrolls sideways, with no
+    scroll bar: a button at an end of the row while tabs lie out of sight
+    that way, which brings them in, the row faded under it; and the open tab
+    is brought into sight whenever a tab is shown, so that the tab the page
+    opens on, or one a link or an example goes to, is never out of it.
+  */
+  const tabList = () => document.querySelector('.rtm-tabs');
+  const tabButtons = () => [...document.querySelectorAll('.rtm-tabs button[data-tab]')];
+
+  function initTabs() {
+    const list = tabList();
+    for (const b of tabButtons()) {
+      const pane = document.querySelector(`.rtm-pane[data-pane="${b.dataset.tab}"]`);
+      b.setAttribute('role', 'tab');
+      b.id = `rtmTab-${b.dataset.tab}`;
+      if (!pane) continue;
+      pane.id = `rtmPane-${b.dataset.tab}`;
+      pane.setAttribute('role', 'tabpanel');
+      pane.setAttribute('aria-labelledby', b.id);
+      b.setAttribute('aria-controls', pane.id);
+    }
+    list.addEventListener('scroll', tabEnds, { passive: true });
+    new ResizeObserver(tabEnds).observe(list);
+    tabEnds();
+  }
+
+  /** Which way tabs lie out of sight: a button at that end of the row, and the row faded under it. */
+  function tabEnds() {
+    const list = tabList();
+    const back = list.scrollLeft > 1;
+    const on = list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
+    $('rtmTabsBack').hidden = !back;
+    $('rtmTabsOn').hidden = !on;
+    list.classList.toggle('more-back', back);
+    list.classList.toggle('more-on', on);
+  }
+
+  // Clear of the row's end, where the button and the fade are (46 px of it, in rtm.css).
+  const TAB_EDGE = 46;
+
+  /** A tab brought into sight in the row, moved no further than it takes. */
+  function tabSeen(b) {
+    const list = tabList();
+    if (!list || list.scrollWidth <= list.clientWidth + 1) return;
+    const l = list.getBoundingClientRect();
+    const r = b.getBoundingClientRect();
+    const first = b === list.firstElementChild;
+    const last = b === list.lastElementChild;
+    if (first) list.scrollLeft = 0;
+    else if (last) list.scrollLeft = list.scrollWidth;
+    else if (r.left < l.left + TAB_EDGE) list.scrollLeft -= l.left + TAB_EDGE - r.left;
+    else if (r.right > l.right - TAB_EDGE) list.scrollLeft += r.right - (l.right - TAB_EDGE);
+    tabEnds();
+  }
+
+  /** The row moved most of its width, towards its start (by -1) or its end (by 1). */
+  function tabsOn(by) {
+    const list = tabList();
+    const smooth = !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    list.scrollBy({ left: by * Math.max(120, Math.round(list.clientWidth * 0.7)), behavior: smooth ? 'smooth' : 'auto' });
+  }
+
+  /** Left and Right, Home and End, with the keyboard on a tab: to that tab, shown, the keyboard on it. */
+  function tabsKey(ev) {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    const all = tabButtons();
+    const at = all.indexOf(ev.target.closest('button[data-tab]'));
+    if (at < 0) return;
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 }[ev.key];
+    if (to === undefined) return;
+    ev.preventDefault();
+    const b = all[(to + all.length) % all.length];
+    showTab(b.dataset.tab);
+    b.focus();
+  }
 
   /*
     Export, on each tab: a menu that is a popover (rtm.html), opened and shut
@@ -274,11 +361,13 @@
      --------------------------------------------------------------------- */
   registerActions({
     'rtm:tab': (ev, el) => showTab(el.dataset.tab),
+    'rtm:tabsKey': (ev) => tabsKey(ev),
+    'rtm:tabsOn': (ev, el) => tabsOn(Number(el.dataset.by)),
     'rtm:full': () => setFull(!document.documentElement.classList.contains('rtm-full')),
   });
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    showTab, setupMenus, resize, initSideResize, initFootResize, initSections, fullState,
+    showTab, initTabs, setupMenus, resize, initSideResize, initFootResize, initSections, fullState,
   });
 }(RtmUI));

@@ -3,7 +3,7 @@
 
    The model text around its editing: the examples, the colouring and the line
    numbers, the texts put aside, what has changed since the text was opened,
-   and files opened, dropped and saved.
+   files opened, dropped and saved, and a model in a link.
    ========================================================================== */
 (function (ui) {
   'use strict';
@@ -336,7 +336,21 @@
     return secs;
   }
 
-  const painter = KvotLinePainter.create({ sectionsOf: lineSections, markup: highlightLine });
+  /*
+    With the colouring off the copy is not drawn, and the box being typed in
+    shows its own text -- except while Find's bar is open (state.findOpen,
+    rtm-ui-edit.js), whose marks need something to lie on: the copy is then
+    drawn as the text is, uncoloured. A line drawn plain is told from the
+    same line coloured by what stands for its section.
+  */
+  state.findOpen = false;
+  const PLAIN = '(as it is)';
+  const painter = KvotLinePainter.create({
+    sectionsOf: (lines) => (state.syntax ? lineSections(lines) : new Array(lines.length).fill(PLAIN)),
+    markup: (line, section) => (section === PLAIN ? esc(line) : highlightLine(line, section)),
+  });
+  /** Whether the copy under the text is drawn: coloured, or for Find's marks. */
+  const copyDrawn = () => !!state.syntax || !!state.findOpen;
 
   /*
     THE LINE NUMBERS, in a column of their own beside the text: one a line,
@@ -409,10 +423,13 @@
     // Where the name the caret is on is used, read again from the text as it now is, and marked again.
     ui.scheduleUses();
     const code = pre.firstElementChild;
-    if (!state.syntax) { painter.clear(code); return; }
-    painter.paint(code, ta.value);
-    pre.scrollTop = ta.scrollTop;
-    pre.scrollLeft = ta.scrollLeft;
+    if (copyDrawn()) {
+      painter.paint(code, ta.value);
+      pre.scrollTop = ta.scrollTop;
+      pre.scrollLeft = ta.scrollLeft;
+    } else painter.clear(code);
+    // What Find found, looked for again in the text as it now is, and marked on the copy just drawn.
+    ui.findRefresh();
   }
 
   /** Turns the colouring on or off. */
@@ -420,7 +437,7 @@
     const box = $('rtmCodeBox');
     const check = $('rtmSyntax');
     if (check) check.checked = !!state.syntax;
-    if (box) box.classList.toggle('hl', !!state.syntax);
+    if (box) box.classList.toggle('hl', copyDrawn());
     renderHighlight();
   }
 
@@ -587,6 +604,7 @@
     if (kind === 'builtin') return ['from the built-in model', 'the built-in model'];
     if (kind === 'phreeqc') return ['since PHREEQC wrote it', 'the model PHREEQC wrote'];
     if (kind === 'back') return [`since “${name}” came back`, `“${name}” as it came back`];
+    if (kind === 'link') return ['since you opened it from a link', 'the model the link brought'];
     return [`since the page was opened, ${asideWhen(at)}`, `the text when the page was opened, ${asideWhen(at)}`];
   }
 
@@ -714,6 +732,25 @@
     if (changesOpen) list.replaceChildren(...changesNow.map(changeEl));
   }
 
+  /** A text on the clipboard: by the browser's clipboard, or the older way where that is refused. Whether it went. */
+  async function toClipboard(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.append(ta);
+      ta.select();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch (err) { copied = false; }
+      ta.remove();
+      return copied;
+    }
+  }
+
   /** The list as plain text on the clipboard, for a note or a report. */
   async function copyChanges() {
     if (!changesNow.length) return;
@@ -727,21 +764,7 @@
       for (const t of h.now) out.push(`  now: ${t}`);
       out.push('');
     }
-    const text = out.join('\n');
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(text);
-      copied = true;
-    } catch (e) {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.append(ta);
-      ta.select();
-      try { copied = document.execCommand('copy'); } catch (err) { copied = false; }
-      ta.remove();
-    }
+    const copied = await toClipboard(out.join('\n'));
     if (copied) setStatus(`The list of changes is on the clipboard: ${changesCount(changesNow)}.`, 'ok');
     else setStatus('The list of changes could not be put on the clipboard: the browser would not allow it.', 'warn');
   }
@@ -988,6 +1011,136 @@
   }
 
   /* ---------------------------------------------------------------------
+     A model in a link
+     --------------------------------------------------------------------- */
+  /*
+    AN ADDRESS THAT OPENS THE PAGE ON A MODEL (the rules are rtm-link.js):
+    #example=<id> for an example as it comes, #model=<the text, packed> for
+    any other. Copy link writes the one for the text as it stands.
+
+    The address is read when the page starts and whenever it changes under
+    the page. An example is the page's own text, and is opened as the picker
+    opens it. A text carried in the address is somebody else's until the
+    reader takes it: the page makes a model's equations into code, so a text
+    reaches the compiler by an act of the reader's -- typed, pasted, a file
+    chosen -- and following a link is not one. The text is unpacked, measured
+    and offered in a line over the model text, and Open it is the act; Leave
+    it lets it go. Either way the part after the # is taken off the address,
+    so that the page loaded again opens on the work kept, not on the link
+    once more. An address that names a section of the Help is the Help's
+    (rtm-ui-help.js helpAt), and is left as it is.
+  */
+  // An address past this many characters is one some mail and chat programs cut short.
+  const LINK_LONG = 2000;
+  let linked = null;          // the text a link brought, offered and not yet taken
+
+  /** An address of the page that opens it on the text as it stands, on the clipboard. */
+  async function copyLink() {
+    const text = $('rtmText').value;
+    if (!text.trim()) { setStatus('There is no model text to make a link to.', 'warn'); return; }
+    const e = EXAMPLES.find((x) => x.text === text);
+    const here = location.href.replace(/#.*$/, '');
+    const making = e ? Promise.resolve(`${here}${RtmLink.hashFor({ example: e.id })}`)
+      : RtmLink.pack(text).then((packed) => `${here}${RtmLink.hashFor({ packed })}`);
+    let copied = false;
+    // Handed to the clipboard as a promise, where a browser takes one: the press is then still the reason for the
+    // copy when the text has been packed, which a browser that counts the time since the press would otherwise refuse.
+    if (typeof ClipboardItem === 'function' && navigator.clipboard && navigator.clipboard.write) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': making.then((url) => new Blob([url], { type: 'text/plain' })),
+        })]);
+        copied = true;
+      } catch (err) { copied = false; }
+    }
+    let url;
+    try { url = await making; } catch (err) {
+      setStatus(`The link could not be made: ${err.message}`, 'error');
+      return;
+    }
+    if (!copied) copied = await toClipboard(url);
+    if (!copied) {
+      setStatus('The link could not be put on the clipboard: the browser would not allow it.', 'warn');
+      return;
+    }
+    if (e) { setStatus(`A link to the example “${e.label}” is on the clipboard.`, 'ok'); return; }
+    setStatus(`A link that carries the model text is on the clipboard: an address of ${url.length.toLocaleString()} characters.`
+      + (url.length > LINK_LONG ? ' Some mail and chat programs cut an address that long; Save… and the file are the way round them.' : ''),
+    'ok');
+  }
+
+  /** The line over the text: the model a link brought, offered; or why a link brought none. */
+  function showLinked(failed) {
+    const note = $('rtmLinkNote');
+    if (!note) return;
+    if (!linked && !failed) { note.hidden = true; return; }
+    if (failed) $('rtmLinkText').textContent = failed;
+    else {
+      const title = asideTitle(linked);
+      const lines = linked.split('\n').length;
+      $('rtmLinkText').textContent = `A link brought a model text, “${title}”: ${lines.toLocaleString()} line${lines === 1 ? '' : 's'}, `
+        + `${linked.length.toLocaleString()} characters. It is not in the page until you open it.`;
+    }
+    $('rtmLinkOpen').hidden = !!failed;
+    $('rtmLinkLeave').textContent = failed ? 'Close' : 'Leave it';
+    note.hidden = false;
+  }
+
+  /** The model a link brought, taken: opened as a file is, the text there put aside first. */
+  function linkOpen() {
+    const text = linked;
+    linked = null;
+    showLinked();
+    if (!text) return;
+    const kept = putAside(text);
+    setOpened({ text, kind: 'link' });
+    state.text = text;
+    state.modelName = null;
+    $('rtmExampleAbout').hidden = true;
+    $('rtmExample').value = '';
+    $('rtmText').value = text;
+    renderHighlight();
+    anotherModel();
+    showAside(kept);
+    showTab('model');
+    ui.scheduleCompile(0);
+  }
+
+  /** What the page's address asks for, done; the part after its # taken off it. */
+  async function openLink() {
+    const what = typeof RtmLink !== 'undefined' ? RtmLink.readHash(location.hash) : null;
+    if (!what) { ui.helpAt(location.hash.slice(1)); return; }
+    try { history.replaceState(null, '', location.href.replace(/#.*$/, '')); } catch (e) { /* an address that stays as it is */ }
+    showTab('model');
+    if (what.example) {
+      const e = EXAMPLES.find((x) => x.id === what.example);
+      if (!e) { showLinked(`The link names an example the page does not have: ${what.example}.`); return; }
+      linked = null;
+      showLinked();
+      if ($('rtmText').value === e.text) return;
+      $('rtmExample').value = e.id;
+      chooseExample(e.id);
+      return;
+    }
+    let text;
+    try {
+      // As a text box holds a text: its lines ended one way.
+      text = (await RtmLink.unpack(what.model)).replace(/\r\n?/g, '\n');
+    } catch (e) {
+      linked = null;
+      showLinked(`The model in the link could not be read: ${e.message}. Nothing was opened.`);
+      return;
+    }
+    if (text === $('rtmText').value) {
+      linked = null;
+      showLinked('The model in the link is the text already here.');
+      return;
+    }
+    linked = text;
+    showLinked();
+  }
+
+  /* ---------------------------------------------------------------------
      Actions
      --------------------------------------------------------------------- */
   registerActions({
@@ -1024,12 +1177,15 @@
     'rtm:loadFile': () => $('rtmFile').click(),
     'rtm:fileChosen': (ev) => { fileChosen(ev); },
     'rtm:saveFile': () => saveFile(),
+    'rtm:copyLink': () => { copyLink(); },
+    'rtm:linkOpen': () => linkOpen(),
+    'rtm:linkLeave': () => { linked = null; showLinked(); },
   });
 
   // What the files after this one use of it.
   Object.assign(ui, {
     EXAMPLES, renderExamples, anotherModel, openExampleView, renderLineNumbers, applyLineNumbers, renderHighlight,
-    applySyntaxMode, loadAside, putAside, showAside, loadOpened, setOpened, showChanges, DROP_MAX_FILES, DROP_MAX_BYTES,
-    initDrop,
+    applySyntaxMode, loadAside, putAside, showAside, loadOpened, setOpened, showChanges, saveFile, DROP_MAX_FILES,
+    DROP_MAX_BYTES, initDrop, openLink,
   });
 }(RtmUI));

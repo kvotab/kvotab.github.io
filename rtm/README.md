@@ -56,6 +56,7 @@ git sparse-checkout add rb farf31 kompartment/test/fixtures
 | `js/rtm-hdf5.js` | a run as an HDF5 file, in the shape the Data Browser reads |
 | `js/rtm-gsa/` | sensitivity indices for the Uncertainty tab |
 | `js/rtm-ui*.js` | the page, as files that share one object (`rtm-ui-core.js` lists them) |
+| `js/rtm-edit.js`, `js/rtm-help-find.js`, `js/rtm-link.js` | the rules of the page's aids, with no page in them: Find and Replace, lines commented out, a name changed everywhere and the way back from such an edit; the Help's search; a model carried in a link |
 | `js/rtm-default.js`, `js/rtm-examples.js` | the built-in model and the example models, written by the scripts in `scripts/` |
 | `scripts/` | `gen-rtm-default.py` and `gen-rtm-examples.py` |
 | `css/` | the page's style |
@@ -74,9 +75,13 @@ node rtm/tests/test-model.js            # the mathematics
 node rtm/tests/test-phreeqc.js          # the hand-off to and from PHREEQC
 node rtm/tests/test-sf-phreeqc.js       # the Simple Functions on PHREEQC
 node rtm/tests/test-ui-files.js         # the page script's files against their rules
+node rtm/tests/test-edit.js             # Find and Replace, comments, renaming, the way back
+node rtm/tests/test-link.js             # a model carried in a link
+node rtm/tests/test-help-find.js        # the Help's search, and the Help against the page
 python3 rtm/tests/test-hdf5.py          # the HDF5 file, read with h5py
 python3 rtm/tests/test-ui.py            # needs a server and a headless Chrome
 python3 rtm/tests/test-phreeqc-ui.py    # likewise
+python3 rtm/tests/test-ui-aids.py       # likewise: the tabs, Find, renaming, the keys, the Help, links
 ```
 
 [tests/README.md](tests/README.md) says what each test checks and against what,

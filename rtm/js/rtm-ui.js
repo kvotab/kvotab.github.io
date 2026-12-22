@@ -19,9 +19,9 @@
     // rtm-ui-charts.js
     renderUnits,
     // rtm-ui-panel.js
-    showTab, setupMenus, resize, initSideResize, initFootResize, initSections, fullState,
+    showTab, initTabs, setupMenus, resize, initSideResize, initFootResize, initSections, fullState,
     // rtm-ui-text.js
-    renderExamples, applyLineNumbers, applySyntaxMode, loadAside, loadOpened, setOpened, initDrop,
+    renderExamples, applyLineNumbers, applySyntaxMode, loadAside, loadOpened, setOpened, initDrop, openLink,
     // rtm-ui-phreeqc.js
     pqReport,
     // rtm-ui-batch.js
@@ -30,6 +30,8 @@
     compile, scheduleUses,
     // rtm-ui-topics.js
     TOPICS,
+    // rtm-ui-edit.js
+    initKeys,
   } = ui;
 
   /*
@@ -88,7 +90,8 @@
   $('rtmText').addEventListener('scroll', () => {
     const pre = $('rtmHighlight');
     const ta = $('rtmText');
-    if (pre && state.syntax) { pre.scrollTop = ta.scrollTop; pre.scrollLeft = ta.scrollLeft; }
+    // The copy under the text, where it is drawn: coloured, or for Find's marks.
+    if (pre && (state.syntax || state.findOpen)) { pre.scrollTop = ta.scrollTop; pre.scrollLeft = ta.scrollLeft; }
     if (state.lineNumbers) $('rtmLineNos').firstElementChild.style.transform = `translateY(${-ta.scrollTop}px)`;
   }, { passive: true });
   // Where the caret is: the name it is on, and where that is used (showUses). selectionchange comes to the
@@ -142,8 +145,13 @@
     pqReport(`<p class="warn">${esc(pq.missingDb)} was the database last time. A database you open is not kept `
       + 'between visits, so phreeqc.dat is in use until it is opened again.</p>');
   }
+  initTabs();
+  initKeys();
   // On the tab the last visit ended on, where the page has it.
   showTab(TABS[state.tab] ? state.tab : 'time');
   window.addEventListener('resize', resize);
   compile();
+  // What the address asks for after its #: an example, a model text carried in it, or a section of the Help.
+  openLink();
+  window.addEventListener('hashchange', () => { openLink(); });
 }(RtmUI));
