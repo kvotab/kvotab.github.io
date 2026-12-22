@@ -2777,3 +2777,66 @@ attached to say nothing of the ones still there; and a worker whose own
 workers are solving takes a second or two to end, which the test waits for.
 The browser's cache is cleared at the start, so that the page's files are the
 ones served. The code before this fails 10 of the checks.
+
+## test-chrome-kompartment-finding.py
+
+Kompartment finding things: a word in the Help, the highest row of a table, one line of a chart; and its header on one row.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-finding.py    # expect 81/81
+
+Four parts, each in a tab of its own, with real presses and keys on the
+bundled landscape example; a part's name as an argument (`header`,
+`help_search`, `table_order`, `legend`) runs that part alone.
+
+**The header.** The model's name and its description are two groups in a row
+that wraps, one row high, with what wraps cut off (`.brand` in
+`kompartment/css/app.css`). At five window widths from 1,500 px down to 1,100
+the header is one row; the description is there with room to be read or not
+there at all; and the name is whole while the description shows.
+
+**The Help's search** (`kompartment/src/ui/help.js`, the rules in
+`helpsearch.js`). The document on show has one element a block, counted
+against the parser's blocks, which is what a place is gone to by. A word typed
+is looked for in both documents and listed where the contents were, under each
+document's name, the count line the sum of theirs and the first place the
+section named after the word; Enter goes to the first place, in view, its
+words marked and the keyboard still in the box, and to the next; Shift+Enter
+goes back; a place of the other document shows that document at the place,
+with the list kept; words in quotes are marked as they stand; a place says
+which section it is in; a search with nothing found says so, and the marks of
+the one before are gone; Esc empties the box, takes the marks off, gives the
+contents back and leaves the text in as many elements and no more pieces than
+it was; `/` puts the keyboard in the box and is typed when the box has it; and
+the (i) beside the box, which has no tooltip, opens the panel that says the
+rules and reads on at the Guide's section on the Help tab.
+
+**The Table's order** (`sortHead` in `kompartment/src/ui/app.js`, `sortedRows`
+and `nextSort` in `tableviews.js`). In the peaks layout no heading has a
+tooltip; a press on the Peak heading puts the largest first, the rows
+themselves unchanged, the heading saying which way and keeping the keyboard,
+and the line under the table saying what the order is and what the heading
+does next; Enter there turns the rows round, and again gives them back as
+picked; the names go from A to Z; Copy takes the rows as they stand; As picked
+gives the order up; and a pivot's rows go by a column of numbers.
+
+**The Chart's legend** (`pickOutLines` in `app.js`, `setEmphasis` in
+`chartstack.js` and `chart.js`). The ink of each line is counted on the canvas
+by its colour, each pixel by how much of itself it is, since a line drawn
+faint is its own colour, thin. With the pointer over a name that line keeps
+its ink and another loses most of it; over another name it is the other way
+round; the pointer gone, every line has the ink it had; a press holds the
+line with the pointer elsewhere and the entry says so; another name under the
+pointer goes before the one held, which comes back when the pointer leaves; a
+second press lets go; and Enter on a name does as a press. The canvas is read
+a few times and drawn again before anything is compared: Chrome draws a canvas
+by other means once its pixels have been read back a few times, and the two
+do not smooth an edge alike (2 to 3 % of a line's ink, with nothing changed).
+
+The page raised nothing in any part. Of 84 faults put into a copy of the tool on
+purpose, one at a time, 49 were tried here and 46 are caught here; the other
+three are caught by the tool's own tests (`node test/run.js "help search"` and
+`"charting"`, which catch 70 of the 72 tried there): a document looked through
+as its Markdown is written, the peaks ordered by the column before the one
+pressed (the same column for Peak, the one pressed here), and a description
+with no least width, which is no sliver at the five widths tried. Between
+them the two catch all 84.

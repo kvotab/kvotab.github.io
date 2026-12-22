@@ -48665,7 +48665,7 @@ test('every (i) outside the Simulation section has something to say, and its lin
 			assert(!/\*[^*\s][^*]*\*/.test(prose), `${where}: italics the panel cannot show, in ${x}`);
 		}
 	};
-	for (const key of ['model', 'simulation', 'tree', 'information', 'indexlists', 'json', 'canvasbar', 'holdings']) {
+	for (const key of ['model', 'simulation', 'tree', 'information', 'indexlists', 'json', 'canvasbar', 'holdings', 'help']) {
 		for (const ctx of [{}, { systems: true, sample: true, picking: true }]) check(`panel:${key}`, panelTopic(key, ctx));
 	}
 	// The tree's says what is above it only when it is there.
@@ -51766,6 +51766,15 @@ for (const [name, fn] of (await import('./largeruns.js')).TESTS) test(name, fn);
 // ./largescenes.js.
 section('large scenes');
 for (const [name, fn] of (await import('./largescenes.js')).TESTS) test(name, fn);
+
+// Words looked for in the Help's two documents -- text folded a character for
+// a character, a query's words and what is in quotes, a document's places as
+// its blocks read, a place with every word and the sections named after them
+// first, the words marked and a long place cut about them, both documents
+// whole, the tab's list and its (i) -- and the header's one row, in
+// ./helpsearch.js.
+section('help search');
+for (const [name, fn] of (await import('./helpsearch.js')).TESTS) test(name, fn);
 
 // =========================================================================
 await Promise.all(pending);

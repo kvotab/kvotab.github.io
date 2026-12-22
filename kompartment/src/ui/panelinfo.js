@@ -3,8 +3,9 @@
  * (./infopanel.js): the Model and Simulation sections, the tree with its
  * search and filters, and the Information view -- and the two tabs that are
  * a pane of their own rather than a view of the diagram, Index lists and
- * JSON, what the Chart and the Table draw, the bar over the diagram, and the
- * strip a run is shown on the diagram and the grid from.
+ * JSON, what the Chart and the Table draw, the bar over the diagram, the
+ * strip a run is shown on the diagram and the grid from, and the Help tab's
+ * search.
  *
  * The rows of the Simulation section have topics of their own (./siminfo.js);
  * these are one level up -- what a section is for and what is in it, for
@@ -15,7 +16,7 @@ const KICKER = 'Left panel';
 const TAB = 'Tab';
 
 /**
- * @param {'model'|'simulation'|'tree'|'information'|'indexlists'|'json'|'chart'|'table'|'canvasbar'|'holdings'} key
+ * @param {'model'|'simulation'|'tree'|'information'|'indexlists'|'json'|'chart'|'table'|'canvasbar'|'holdings'|'help'} key
  * @param {object} [ctx]
  * @param {boolean} [ctx.systems]  the model has sub-systems
  * @param {boolean} [ctx.sample]   a probabilistic run stands
@@ -308,6 +309,9 @@ export function panelTopic(key, ctx = {}) {
 					'**Peaks** puts each line’s highest value in the legend, **In view** names only the lines '
 					+ 'inside the window, and **Lines** draws only the largest few of a panel. The legend '
 					+ 'is in order of how high each line goes.',
+					'**A name in the legend** picks its line out: with the pointer over it the other lines '
+					+ 'are drawn faint, in every panel the line is in. A press holds it there until the '
+					+ 'name is pressed again. A picture saved of the chart has every line at full strength.',
 					'**Views** saves all of this by name with the model, and puts a saved one back.',
 				],
 			}, {
@@ -339,14 +343,52 @@ export function panelTopic(key, ctx = {}) {
 						+ 'there. Series that differ in neither are added up first.'],
 				],
 			}, {
+				heading: 'The order of the rows',
+				text: 'In **peaks** and **pivot** a column’s heading puts the rows in that column’s order: '
+					+ 'pressed once, the largest first (names from A to Z); again, the other way round; a '
+					+ 'third time, as they were picked. A row with nothing in the column comes last either '
+					+ 'way. The line under the table says what the order is, and **As picked** there gives '
+					+ 'it up.',
+			}, {
 				heading: 'Taking it elsewhere',
 				list: [
 					'**Copy** puts every row of the table on the clipboard, tab-separated, which a '
-					+ 'spreadsheet pastes straight into cells.',
+					+ 'spreadsheet pastes straight into cells — in the order the rows stand in.',
 					'Right-click the table to export it as CSV or HDF5, or to open it in the Data Browser.',
 				],
 			}],
 			more: 'The table’s layouts',
+		};
+		case 'help': return {
+			kicker: TAB,
+			title: 'Searching the Help',
+			lead: 'What is typed in the box is looked for in the text of both documents, the Guide and '
+				+ 'How it works, and every place it stands is listed where the contents were, under '
+				+ 'the section it is in.',
+			sections: [{
+				heading: 'What to type',
+				list: [
+					'**A word, or part of one**: `sorp` finds sorption. Capitals and accents make no '
+					+ 'difference.',
+					'**Several words** are each looked for, and a place has to have them all: a '
+					+ 'paragraph, an item of a list, a row of a table, a block of code or a heading.',
+					'**"Words in quotes"** are looked for as they stand, one after the other.',
+				],
+			}, {
+				heading: 'Going to a place',
+				list: [
+					'**Click** a place in the list to go to it, in whichever document it is. The words '
+					+ 'are marked where they stand.',
+					'**Enter** goes to the next place and **Shift+Enter** to the one before.',
+					'**Esc** empties the box and gives the contents back.',
+					'**/** puts the keyboard in the box from anywhere on the tab.',
+				],
+			}, {
+				text: 'Sections whose name has the words come first, then the rest in the order they are '
+					+ 'read. The first hundred places of each document are listed and the rest counted: '
+					+ 'another word narrows them.',
+			}],
+			more: 'Reading it in the Help tab',
 		};
 		case 'canvasbar': return {
 			kicker: TAB,

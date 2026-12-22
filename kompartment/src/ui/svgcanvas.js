@@ -92,6 +92,14 @@ export class SvgCanvas {
 		this.font = '10px sans-serif';
 		this.textAlign = 'start';
 		this.textBaseline = 'alphabetic';
+		/**
+		 * How much of itself what is drawn next keeps, as on a canvas: a
+		 * chart's band of realisations is its line's colour at a sixth, and
+		 * written at full strength it would hide the line it is the spread of.
+		 * A property and not a call, so nothing fails loudly where it is left
+		 * out: it is read where each shape is written.
+		 */
+		this.globalAlpha = 1;
 		this._dash = [];
 
 		this._measurer = measurer ?? SvgCanvas.scratch();
@@ -120,6 +128,7 @@ export class SvgCanvas {
 			font: this.font,
 			textAlign: this.textAlign,
 			textBaseline: this.textBaseline,
+			globalAlpha: this.globalAlpha,
 			dash: [...this._dash],
 		});
 	}
@@ -136,6 +145,7 @@ export class SvgCanvas {
 		this.font = s.font;
 		this.textAlign = s.textAlign;
 		this.textBaseline = s.textBaseline;
+		this.globalAlpha = s.globalAlpha;
 		this._dash = s.dash;
 	}
 
@@ -338,6 +348,12 @@ export class SvgCanvas {
 			.filter(([, v]) => v !== undefined && v !== null && v !== '')
 			.map(([k, v]) => `${k}="${esc(v)}"`);
 		if (moved) parts.push(`transform="matrix(${m.map(r).join(' ')})"`);
+		// Each shape written is a fill or a stroke and never both, so the
+		// element's own opacity is the canvas's alpha for it. A value a canvas
+		// would not take -- no number, or one outside nought to one -- is left
+		// out, as a canvas leaves the alpha it had.
+		const alpha = Number(this.globalAlpha);
+		if (Number.isFinite(alpha) && alpha >= 0 && alpha < 1) parts.push(`opacity="${Math.round(alpha * 1000) / 1000}"`);
 		this._out.push(body == null
 			? `<${tag} ${parts.join(' ')}/>`
 			: `<${tag} ${parts.join(' ')}>${body}</${tag}>`);

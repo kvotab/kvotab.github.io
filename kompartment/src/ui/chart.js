@@ -354,6 +354,16 @@ export function clipSegment(a, b, r) {
 const LABEL_GAP = 13;
 
 /**
+ * How much of itself a line keeps while others are picked out, and its band,
+ * and its name at the right-hand edge. Faint enough that thirty of them leave
+ * the one picked standing alone, and not so faint that where it runs among
+ * the others cannot be seen.
+ */
+const FAINT_LINE = 0.2;
+const FAINT_BAND = 0.3;
+const FAINT_LABEL = 0.4;
+
+/**
  * Label positions that do not overlap and stay inside the plot.
  *
  * A greedy pass down the list and then, if the last one has been pushed past
@@ -585,6 +595,8 @@ export class TimeChart {
 		 * the chart, since the mark is part of what the chart is showing.
 		 */
 		this.mark = null;
+		/** The lines picked out, by position in the series list; null for none. */
+		this.emphasis = null;
 		/**
 		 * Told the index of the time nearest a press on the plot that was let
 		 * go where it was made -- a click, not a drag, which zooms or pans.
@@ -687,6 +699,8 @@ export class TimeChart {
 		if (title !== undefined) this.title = title;
 		if (axisX !== undefined) this.axisX = !!axisX;
 		this.hover = null;
+		// Positions in a list that is no longer the one drawn.
+		this.emphasis = null;
 		this.draw();
 	}
 
@@ -699,6 +713,25 @@ export class TimeChart {
 		const mark = Number.isInteger(i) && i >= 0 ? i : null;
 		if (mark === this.mark) return;
 		this.mark = mark;
+		this._scheduleDraw();
+	}
+
+	/**
+	 * Picks some of the chart's lines out, by their positions in the series
+	 * list, or none for null: the others are drawn faint and under them, so
+	 * that one line of thirty can be followed from end to end. On screen only
+	 * -- a picture is of the chart, not of where somebody was pointing -- and
+	 * let go of by new data, whose positions are another list's.
+	 *
+	 * @param {Iterable<number>|null} positions
+	 */
+	setEmphasis(positions) {
+		const next = positions ? new Set(positions) : null;
+		const now = this.emphasis;
+		const same = (!next?.size && !now)
+			|| (next && now && next.size === now.size && [...next].every((si) => now.has(si)));
+		if (same) return;
+		this.emphasis = next?.size ? next : null;
 		this._scheduleDraw();
 	}
 
@@ -998,6 +1031,12 @@ export class TimeChart {
 	_paint(ctx, w, h, { hover = true, legend = false, stash = true } = {}) {
 		const c = this._colors();
 		const { series } = this.data;
+		// The lines picked out, on screen only: `hover` is what tells a
+		// painting of the screen from a picture, which shows neither where
+		// the pointer was nor what it was pointing at.
+		const picked = hover && this.emphasis?.size
+			&& series.some((_, si) => this.emphasis.has(si)) ? this.emphasis : null;
+		const faint = (si) => !!picked && !picked.has(si);
 		// Room on the right for direct labels when there are few series: as
 		// much as the longest of them needs, so a name is not cut to
 		// `Downstre…`, up to a third of the width -- past that the plot is
@@ -1198,6 +1237,7 @@ export class TimeChart {
 			series.forEach((s, si) => {
 				if (!s.bands?.length) return;
 				const look = lineLook(s, si, c);
+				const part = faint(si) ? FAINT_BAND : 1;
 				ctx.fillStyle = look.stroke;
 				for (const band of s.bands) {
 					// A run beside draws its band as the band's two edges, thin and
@@ -1206,7 +1246,7 @@ export class TimeChart {
 					// nothing to say which was which.
 					if (band.edge) {
 						ctx.save();
-						ctx.globalAlpha = band.alpha ?? 0.75;
+						ctx.globalAlpha = (band.alpha ?? 0.75) * part;
 						ctx.strokeStyle = look.stroke;
 						ctx.lineWidth = 1;
 						ctx.setLineDash(look.dash);
@@ -1219,7 +1259,7 @@ export class TimeChart {
 						ctx.restore();
 						continue;
 					}
-					ctx.globalAlpha = band.alpha ?? 0.16;
+					ctx.globalAlpha = (band.alpha ?? 0.16) * part;
 					ctx.beginPath();
 					let open = false;
 					// Up the low edge and back down the high one, breaking
@@ -1264,7 +1304,7 @@ export class TimeChart {
 		const { t } = this.data;
 		ctx.lineWidth = 2;
 		ctx.lineJoin = 'round';
-		series.forEach((s, si) => {
+		const line = (s, si) => {
 			const { stroke, dash, width } = lineLook(s, si, c);
 			ctx.strokeStyle = stroke;
 			ctx.lineWidth = width;
@@ -1283,7 +1323,18 @@ export class TimeChart {
 				ctx.lineTo(prev.x, prev.y);
 			}
 			ctx.stroke();
-		});
+		};
+		if (picked) {
+			// The lines picked out go on last, whole, over the others drawn
+			// faint: a line under six others is not picked out by being the
+			// only one at full strength.
+			ctx.globalAlpha = FAINT_LINE;
+			series.forEach((s, si) => { if (!picked.has(si)) line(s, si); });
+			ctx.globalAlpha = 1;
+			series.forEach((s, si) => { if (picked.has(si)) line(s, si); });
+		} else {
+			series.forEach(line);
+		}
 		// Left set, the crosshair and the labels below would inherit it.
 		ctx.setLineDash([]);
 		ctx.lineCap = 'round';
@@ -1320,6 +1371,8 @@ export class TimeChart {
 			// leaving through the top of the window wants the same height.
 			for (const p of spreadLabels(wanted, plot, LABEL_GAP)) {
 				const { stroke, dash, width } = lineLook(series[p.si], p.si, c);
+				// A line's name goes the way of its line.
+				ctx.globalAlpha = faint(p.si) ? FAINT_LABEL : 1;
 				ctx.strokeStyle = stroke;
 				ctx.setLineDash(dash);
 				ctx.lineCap = dash.length ? 'butt' : 'round';
@@ -1333,6 +1386,7 @@ export class TimeChart {
 				ctx.fillText(truncate(ctx, p.label, pad.r - 30),
 					plot.x + plot.w + 24, p.y);
 			}
+			ctx.globalAlpha = 1;
 		}
 
 		// --- the legend, in a picture that needs one ---

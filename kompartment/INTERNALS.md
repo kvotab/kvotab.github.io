@@ -105,7 +105,7 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/ui/chartplan.js` | What the Chart draws from what is picked: each block's lines, its panels and its total |
 | `src/ui/chartstack.js` | Panels: a chart each over one time axis, and one picture of all of them |
 | `src/ui/linestyles.js` | The colour and pattern of a line that stands for a known index — the Data Browser's table — and the lightness moved to stand off the chart |
-| `src/ui/tableviews.js`, `src/ui/readnum.js` | The Table's peaks and pivot, and numbers typed with a decimal comma |
+| `src/ui/tableviews.js`, `src/ui/readnum.js` | The Table's peaks and pivot, their rows in a column's order, and numbers typed with a decimal comma |
 | `src/ui/prefix.js` | A prefix for an axis's unit — kBq, µSv/year, kyear — by the Data Browser's rule |
 | `src/ui/tree.js`, `src/ui/icons.js` | The block tree, and the glyph beside each name |
 | `src/ui/inspector.js` | The settings panel for whatever is selected |
@@ -116,6 +116,7 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/ui/savedialog.js`, `src/ui/dualtree.js` | Everything that can be written, in one dialog, and the two trees its lists are chosen in |
 | `src/ui/cores.js` | How many cores a sampled run is shared over, when the reader says |
 | `src/ui/help.js`, `src/ui/markdown.js`, `src/ui/helpfigures.js` | This documentation, read inside the application |
+| `src/ui/helpsearch.js` | Words looked for in both documents: the places of a document, the rules of a match, a place cut to the words found. See *Finding a word in the Help* |
 | `css/app.css`, `css/theme-kvotab.css` | Every colour, as tokens, and a second palette for embedding |
 | `src/ui/sitechrome.js` | Framed in the site's page: the full-window button, and in the full window the kvot mark and the site's light/dark switch, in the editor's bar and the running app's |
 | `src/ui/undo.js` | Undo and redo, from snapshots |
@@ -10047,6 +10048,108 @@ calls. A first measurement had made the dispatcher's cost ten times that, but
 it was taken under cProfile, which inflates numba's typing (Python code), and
 with the test suite running beside it.
 
+## Finding a word in the Help
+
+The two documents are some twenty-three thousand lines, and the contents down
+the side of the Help tab name their sections, not what is said in them. The
+box at the top of the tab looks for words in the text of both and lists every
+place (`src/ui/help.js` draws it; the rules are in `src/ui/helpsearch.js`,
+which has no page in it and is tested in Node).
+
+**A place is a block as it reads.** `searchIndex(source, doc)` runs the
+document through `parseMarkdown`, the parser the tab draws it with, and makes
+an entry of each heading, paragraph, quotation, block of code, item of a list
+and row of a table: its text after the Markdown is taken for what it means
+(`inlineRuns`, so `**Run**` is the word Run), the same text folded, the block's
+place among the document's blocks, the item or row within it, and the headings
+it is under. A fence that is a figure is left out: its body is the sketch for
+what cannot draw it, and nobody reads it on the page. The Guide comes to about
+2,100 places and How it works to about 1,800, made in some 60 ms each the
+first time something is looked for, and kept.
+
+**Folded one for one.** `fold` lowers the case, takes the accent off a letter
+and turns the quotes, dashes and spaces of print into the ones a keyboard has,
+a character for a character. So a match found at a place in the folded text is
+at the same place in the text itself, which is what lets `snippet` cut the
+line about the words and `markWords` mark them where they stand in the
+document without looking for them a second time by other rules.
+
+**A match** (`queryTerms`, `findPlaces`) has every word of the query somewhere
+in the one place; what stands between double quotes is one run of text. Fewer
+than two letters look for nothing. The headings that match come first -- a
+search for the name of a thing is most often for the section called so -- and
+the rest in the order the document has them, a hundred of each document listed
+and all of them counted.
+
+**Going to a place** relies on the tab drawing a document block for block:
+`renderMarkdown` gives one element per parsed block, so entry `block` is the
+article's child `block`, and `part` the item of its list or the row of its
+table (`placeOf`). Should that ever stop being so, the place gone to is the
+heading the entry is under, which is checked for by reading the words back
+from the element found. The words are marked by wrapping them in `<mark>`
+where they stand (`markWords` walks the element's text nodes, since `the
+**Run** button` is three of them and `run button` is in two) and the marks are
+taken off again, and the text nodes joined, before the next are put on. A
+search is of both documents and is kept across visits to the tab; an answer
+that arrives after another was asked for is dropped by its ticket.
+
+What the box takes is said by an (i) beside it (`panelTopic('help')`), not by
+a tooltip.
+
+## The header on one row
+
+The header's first item is the model's name and its description. They are two
+groups in a wrapping flex row of one row's height with its overflow hidden
+(`.brand`, `.brand-name`, `.brand-about` in `css/app.css`): the description
+has a least width of fourteen letters, so where there is not that much room
+beside the name it wraps to a second line, which the height cuts off -- it
+drops out whole instead of being squeezed to three letters and an ellipsis --
+and the name then narrows by itself. A flex row breaks before it shrinks,
+which is what makes the order of giving way the wanted one: first the
+description, then the name, and only then the controls to a second row.
+
+## A table in a column's order
+
+In the Table's *peaks* and *pivot* layouts a column's heading is a button
+(`sortHead` in `src/ui/app.js`). `nextSort` says what a press comes to: the
+column's first direction -- the largest first for numbers, A to Z for names --
+then the other, then none, which is the order the series were picked in.
+`sortedRows(keys, dir)` gives the order of the rows as positions: numbers by
+value, names by a collation that counts digits as numbers (`C2` before `C10`),
+equal rows in the order they had, and a row with nothing in the column -- no
+value, an empty cell, no number -- last whichever way the rest run, since the
+empty rows are what a reader is least asking about. The order is the page's
+(`state.tableSort`, one per layout), not the model's: it is let go of when a
+pivot is given another side, whose columns are other columns, and when a model
+is opened. What Copy puts on the clipboard is the rows as they stand.
+
+## A line picked out
+
+A chart of thirty lines has a legend of thirty names, and the question asked
+of it is which line is this one. A legend entry is a button where there is
+more than one (`renderLegend`): the pointer over it, or a press that holds it,
+names the entry to `pickOutLines`, which hands the entry's places -- the panel
+and the position of its line in each -- to `ChartStack.setEmphasis`, and that
+gives each panel its own set (`TimeChart.setEmphasis`). A panel the line is
+not in is given none and draws as usual.
+
+`_paint` draws the lines not picked first, at a fifth of their strength, and
+the ones picked last and whole, so that a line under six others is on top
+while it is asked about; bands and the names at the right-hand edge fade with
+their lines. Only a painting of the screen does this: a picture is painted
+with `hover: false`, which is what keeps the crosshair out of it too, and has
+every line at full strength. New data lets go of the set, whose positions
+were another list's; the page puts a held entry back after the legend is
+drawn again, by the entry's key -- its label and look -- for as long as there
+is still such a line.
+
+A band is its line's colour at a sixth, by the canvas's `globalAlpha`.
+`SvgCanvas` has that member too and writes it as each element's `opacity` --
+every shape it writes is a fill or a stroke and never both, so the element's
+opacity is the alpha of what a canvas would have painted -- which is what
+makes a saved SVG of a sample the chart on screen: the bands faint, with the
+median lines and each other showing through.
+
 ## An (i) instead of a tooltip
 
 The rows of the Simulation section explained themselves on hover, which is the
@@ -11589,8 +11692,9 @@ reached 2.1 to 2.2.
 **One painter.** `paintScene(ctx, w, h, m)` draws on anything shaped like a
 canvas's 2D context, and `SvgCanvas` is one, so the picture saved for a
 report is the picture on screen (`savePainted`, as a chart's is). It uses
-nothing `SvgCanvas` lacks -- no gradient, no clip, no transparency: a shape
-that shows nothing is a *wash*, its colour mixed flat into the surface
+nothing `SvgCanvas` lacks -- no gradient and no clip -- and no transparency
+either, though `SvgCanvas` has a canvas's `globalAlpha` for a chart's bands: a
+shape that shows nothing is a *wash*, its colour mixed flat into the surface
 (`washOf`), and the key's ramp is forty flat steps. `SvgCanvas` gained
 `closePath` and `fill('evenodd')` for a shape with a hole in it. `viewport`
 fits a frame at one scale both ways -- a picture of something real is not

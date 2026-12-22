@@ -439,15 +439,54 @@ header {
 	border-bottom: 1px solid var(--border);
 }
 
+/* The model's name and its description: what is left of the bar once the
+   controls have their room, and the first to give way as the window narrows.
+
+   The bar wraps, and a wrapping row breaks before it shrinks anything: with
+   the name and the description at their full widths, a model with a
+   description put Run on a second row in a window 1,440 pixels wide. So this
+   asks for little (the mark and a dozen letters of the name) and grows into
+   whatever the controls leave, and the bar's own spacer stands down.
+
+   What gives way, in order: the description narrows to an ellipsis; under
+   fourteen letters of room it goes whole, where a sliver of it would say
+   nothing (it is the second row of a wrapping line one row tall, and what
+   does not fit that row is not drawn); then the name narrows. */
 .brand {
 	display: flex;
-	/* The mark is a picture and the rest is text on a baseline, so the row is
-	   centred and the text keeps its own baseline relationship inside it. */
+	flex-wrap: wrap;
+	align-content: flex-start;
+	gap: 0 8px;
+	flex: 1 1 calc(34px + 12ch);
+	height: 26px;
+	overflow: hidden;
+	margin-right: 4px;
+	min-width: 0;
+}
+
+header > .spacer { flex: none; }
+
+/* The mark and the name, one thing: first on the line, so never the part
+   that drops out, and narrowed only once it is alone there. */
+.brand-name {
+	display: flex;
+	/* The mark is a picture and the name is text on a baseline, so the two
+	   are centred on each other. */
 	align-items: center;
 	gap: 8px;
-	margin-right: 4px;
-	/* So the name and description give way before the controls do. */
+	flex: 0 1 auto;
+	height: 26px;
 	min-width: 0;
+}
+
+/* The room for the description: the rest of the line, where there are
+   fourteen letters of it. The description itself is as wide as its text. */
+.brand-about {
+	display: flex;
+	align-items: center;
+	flex: 1 1 14ch;
+	height: 26px;
+	min-width: 14ch;
 }
 
 /* The mark, at about the cap height of the title beside it. It never shrinks:
@@ -468,6 +507,7 @@ header {
 #title:hover, #subtitle:hover { color: var(--accent); }
 
 #title {
+	min-width: 0;
 	max-width: 34ch;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -475,13 +515,14 @@ header {
 }
 
 #subtitle {
+	min-width: 0;
 	max-width: 46ch;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.brand span {
+.brand-about {
 	font-size: 11px;
 	color: var(--text-muted);
 	font-variant-numeric: tabular-nums;
@@ -1293,6 +1334,121 @@ textarea.model-desc {
 	font-weight: 600;
 }
 
+/* --- looking for words in the Help ------------------------------------
+   The box stands beside the document picker, since what it looks through is
+   both documents; what it finds is listed where the contents were, a little
+   wider, since a place is a line of text where a heading is a few words.
+   See src/ui/help.js and src/ui/helpsearch.js. */
+.help-head > .help-search {
+	flex: 0 1 230px;
+	width: auto;
+	min-width: 130px;
+	align-self: center;
+}
+
+/* The (i) for the box, hard against its right-hand side as a setting's is. */
+.help-head > .info-btn { align-self: center; margin-left: -5px; }
+
+.help-results {
+	display: none;
+	flex-direction: column;
+	gap: 1px;
+	overflow-y: auto;
+	padding: 0 10px 12px 0;
+	border-right: 1px solid var(--border);
+}
+
+/* While something is looked for the places take the contents' column, on
+   every width setting: Full gives the column to the text only while there is
+   nothing in it to read. */
+#panel-help.is-searching .help-toc { display: none; }
+#panel-help.is-searching .help-results { display: flex; }
+#panel-help.is-searching .help-split { grid-template-columns: minmax(0, 280px) minmax(0, 1fr); }
+
+.help-results-count,
+.help-results-none,
+.help-results-more {
+	margin: 0;
+	padding: 2px 6px 4px;
+	font-size: 11px;
+}
+
+.help-results-count { color: var(--text-secondary); }
+
+/* Which document the places under it are in, and how many it has: kept in
+   view as its places scroll, so a place is never read as the other's. */
+.help-results-doc {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 7px 6px 3px;
+	background: var(--surface-0);
+	font-size: 10.5px;
+	font-weight: 650;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--text-muted);
+}
+
+.help-results-n { font-weight: 400; font-variant-numeric: tabular-nums; }
+
+/* A place: the headings it is under, small, and the words about what was
+   found. A section named after what was looked for is its heading, bold. */
+.help-hit {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	flex: 0 0 auto;
+	border: none;
+	background: transparent;
+	text-align: left;
+	padding: 4px 6px;
+	border-radius: 4px;
+	font-size: 11.5px;
+	line-height: 1.4;
+	color: var(--text-secondary);
+	cursor: pointer;
+}
+
+.help-hit:hover { background: var(--surface-sunken); color: var(--text-primary); }
+
+.help-hit.is-here { background: color-mix(in oklab, var(--accent) 14%, transparent); color: var(--text-primary); }
+
+.help-hit-where {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 10.5px;
+	color: var(--text-muted);
+}
+
+.help-hit-text { overflow-wrap: anywhere; }
+
+.help-hit.is-heading .help-hit-text { font-weight: 650; color: var(--text-primary); }
+
+/* What was found, in the list and where it stands in the text: the amber of
+   a marker pen, with the text in its own colour over it. */
+.help-hit mark,
+.help-doc mark.help-mark {
+	padding: 0 1px;
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--warn-fill) 55%, transparent);
+	color: inherit;
+}
+
+/* The paragraph, item, row or heading gone to: a wash of the accent behind
+   it, the one the place has in the list, for as long as its words are
+   marked. (Not a line down its side: the article clips what is drawn outside
+   its own left edge.) */
+.help-doc .help-found {
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--accent) 9%, transparent);
+	box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 9%, transparent);
+}
+
 .help-doc {
 	overflow-y: auto;
 	padding: 0 8px 40px 0;
@@ -1484,6 +1640,18 @@ textarea.model-desc {
 @media (max-width: 860px) {
 	.help-split { grid-template-columns: minmax(0, 1fr); }
 	.help-toc { display: none; }
+	/* No room for a column of places beside the text: they go above it, in
+	   two fifths of the height, and the text keeps the rest. */
+	#panel-help.is-searching .help-split {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+		gap: 8px;
+	}
+	#panel-help.is-searching .help-results {
+		padding: 0 0 6px;
+		border-right: 0;
+		border-bottom: 1px solid var(--border);
+	}
 }
 
 /* --- a shape's settings -------------------------------------------------
@@ -2169,6 +2337,37 @@ textarea.model-desc {
 
 .legend-item.is-total { color: var(--text-primary); font-weight: 600; }
 
+/* An entry that picks its line out on the chart: a button with nothing of a
+ * button's look until it is pointed at, so that the legend still reads as a
+ * legend. It brings its own room at each side, and the legend's gap is that
+ * much less where the entries are buttons, which leaves them as far apart as
+ * they were -- not a margin taking the padding back: the legend scrolls, and
+ * what an entry at the end of a row had outside its own box would be cut off
+ * on the left and scrolled to on the right. */
+.legend:has(> .legend-line) { column-gap: 4px; }
+
+.legend:has(> .legend-line) > :not(.legend-line) { margin-inline: 5px; }
+
+.legend-line {
+	padding: 0 5px;
+	margin: 0;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	font-family: inherit;
+	line-height: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.legend-line:hover { color: var(--text-primary); background: var(--surface-sunken); }
+
+.legend-line[aria-pressed="true"] {
+	color: var(--text-primary);
+	background: var(--surface-sunken);
+	box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
 .legend-note {
 	font-size: 10.5px;
 	color: var(--text-muted);
@@ -2240,6 +2439,40 @@ th {
 th:first-child, td:first-child { text-align: left; }
 
 tbody tr:hover td { background: var(--surface-sunken); }
+
+/* A head that puts the rows in its column's order (the peaks table and the
+   pivot): the whole cell is the button, drawn as the head it is, and the
+   arrow that says which way stands after the words -- in room kept for it,
+   so that sorting by a column does not make the column wider. */
+th.is-sortable { padding: 0; }
+
+.th-sort {
+	display: block;
+	width: 100%;
+	padding: 3px 10px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	font: inherit;
+	color: inherit;
+	text-align: inherit;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.th-sort:hover { color: var(--text-primary); background: var(--surface-sunken); }
+
+.th-sort-mark {
+	display: inline-block;
+	width: 1.1em;
+	margin-right: -0.5em;
+	font-size: 8px;
+	text-align: right;
+	vertical-align: 1px;
+	color: var(--accent);
+}
+
+th.is-sorted { color: var(--text-primary); }
 
 /* --- code / json ------------------------------------------------------- */
 

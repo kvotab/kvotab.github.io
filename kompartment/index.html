@@ -63,13 +63,20 @@
 <div id="app">
 
 	<header>
+		<!-- The name and the description take the room the controls leave, and
+		     give way before a control wraps: the description first, and whole
+		     once too little of it would show; then the name. Two groups, so
+		     that the mark and the name are one thing the description can drop
+		     out from beside. See `.brand` in css/app.css. -->
 		<span class="brand">
-			<!-- The mark, at the size the title is. It carries the model's name
-			     rather than the application's, so the icon is the only thing in
-			     the corner that says which program this is. -->
-			<img class="brand-mark" src="icon.svg" alt="" width="26" height="26">
-			<b id="title">Kompartment</b>
-			<span id="subtitle"></span>
+			<span class="brand-name">
+				<!-- The mark, at the size the title is. It carries the model's name
+				     rather than the application's, so the icon is the only thing in
+				     the corner that says which program this is. -->
+				<img class="brand-mark" src="icon.svg" alt="" width="26" height="26">
+				<b id="title">Kompartment</b>
+			</span>
+			<span class="brand-about"><span id="subtitle"></span></span>
 		</span>
 		<span class="spacer"></span>
 		<!-- Names the model that is loaded, and offers the bundled examples;

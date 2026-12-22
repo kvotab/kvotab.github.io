@@ -187,6 +187,22 @@ export class ChartStack {
 		return new Map(this.panels.map((p) => [p.key, p.chart.visibleSeries()]));
 	}
 
+	/**
+	 * Picks lines out, a panel at a time: `[panel key, position]` pairs, or
+	 * null for none. A panel none of them is in is left as it is, since a
+	 * panel of nothing but faint lines says nothing about the one picked.
+	 *
+	 * @param {Array<[string, number]>|null} where
+	 */
+	setEmphasis(where) {
+		const by = new Map();
+		for (const [key, si] of where ?? []) {
+			if (!by.has(key)) by.set(key, new Set());
+			by.get(key).add(si);
+		}
+		for (const p of this.panels) p.chart.setEmphasis(by.get(p.key) ?? null);
+	}
+
 	/** The colours the first panel draws with, for swatches beside it. */
 	colours() { return this.panels[0]?.chart._colors() ?? null; }
 

@@ -26,10 +26,37 @@ left of the Help tab is a map of it. If you are starting from nothing, read
 back for the rest. [INTERNALS.md](INTERNALS.md) is the other half — how the
 machinery works.
 
-**Reading this inside the application.** The **Width** control at the top right
-of the Help tab sets how far the text runs before it wraps: *Narrow* for prose,
-*Wide* for the reference tables, and *Full* to give the contents column back to
-the page as well.
+## Reading it in the Help tab
+
+The Help tab shows this guide and *How it works*, one at a time, picked by the
+two buttons at its top left. The contents of the one on show are down the left,
+with the section being read marked.
+
+**Width**, at the top right, sets how far the text runs before it wraps:
+*Narrow* for prose, *Wide* for the reference tables, and *Full* to give the
+contents column back to the page as well.
+
+**Search the Help** looks for what is typed in it in the text of both
+documents, and lists every place it stands where the contents were: under each
+document's name, with how many places it has, first the sections named after
+the words and then the rest in the order they are read, each with the section
+it is in and the words in their sentence.
+
+- Part of a word finds it: `sorp` finds sorption. Capitals and accents make no
+  difference.
+- Several words are each looked for, and a place has to have them all: a
+  paragraph, an item of a list, a row of a table, a block of code or a heading.
+- Words between double quotes are looked for as they stand, one after the
+  other.
+- A click on a place goes to it, in the other document too, with the words
+  marked where they stand. **Enter** goes to the next place and **Shift+Enter**
+  to the one before.
+- **Esc** empties the box and gives the contents back, and **/** puts the
+  keyboard in the box from anywhere on the tab.
+
+The first hundred places of each document are listed and the rest counted:
+another word narrows them. The (i) beside the box says all this where it is
+needed.
 
 ## Running it
 
@@ -785,11 +812,13 @@ does not care which it is. A second routine that emitted SVG would be a second
 chart, and the two would disagree about a tick label or a dash pattern within a
 month.
 
-Two differences from the screen, both deliberate. **The legend is in the
+Three differences from the screen, all deliberate. **The legend is in the
 picture** when the chart has more series than it labels at the ends of its own
 lines: on screen that legend is HTML beside the canvas, and a picture has no
 beside — a chart of sixteen lines with nothing naming them is the one thing a
-chart must not be. And **the crosshair is not**: it says where the pointer was.
+chart must not be. **The crosshair is not**: it says where the pointer was. And
+**a line picked out in the legend is not picked out**: every line of a picture
+is at full strength.
 A picture of a zoomed chart is the window you are looking at, which is usually
 the point of saving one.
 
@@ -1267,7 +1296,7 @@ Eight views over one model, all editing the same object:
 | **Table** | The same numbers, for reading and copying: picked the same way, beside this tab too, and laid out **over time** — at every output time or at the times you type — as **peaks**, a row of numbers per series, or as a **pivot**, nuclides down and objects or blocks across. **Copy** puts all of it on the clipboard for a spreadsheet. Built when this tab is opened rather than on every run, and two thousand rows at a time with a button for the next two thousand: a run may hold a hundred thousand output times, and a row of the table is a DOM element per column. The CSV export is not bounded by that — it streams the whole run. Right-click it for the table as it stands **as CSV** or **as HDF5**, or to **Open in the Data Browser**; every other file the run can make is in **Save…**. See [Saving the results](#saving-the-results). |
 | **JSON** | The project file itself, or its blocks filed by sub-system. |
 | **Generated code** | Two views of what the builder made. *Derivative code* is the function compiled from the equations — in the three passes it runs as: what reads neither the clock nor the state, worked out once when the model is built; what reads only the clock, once per instant; and the rest, on every call. *Jacobian* is the matrix of its partial derivatives, drawn as its sparsity pattern and checked against finite differences — see [Looking at the Jacobian](#looking-at-the-jacobian). |
-| **Help** | This file, and `INTERNALS.md`, read here — with a table of contents down the side. Set apart from the others because it is not a view of the model. |
+| **Help** | This file, and `INTERNALS.md`, read here — with a table of contents down the side, and a box that finds words in both (see [Reading it in the Help tab](#reading-it-in-the-help-tab)). Set apart from the others because it is not a view of the model. |
 
 The left panel is the only panel, and it holds three things in a column:
 **Model** (the name and description, which are what the header shows, and
@@ -3259,6 +3288,14 @@ The line under the chips:
 then the lines by how high they go, which is the order a chart of fifty nuclides
 is asked about in. Past a few rows it scrolls.
 
+**A name in the legend picks its line out.** With the pointer over the name the
+other lines are drawn faint and under it, bands and the names at the right-hand
+edge with them, in every panel the line is in — a panel it is not in stays as
+it is. A press on the name holds it so until the name is pressed again, which
+is how it is done from the keyboard or on a touch screen; the pointer over
+another name shows that one for as long as it is there. Nothing is taken off
+the chart, and the readout under the pointer still lists every line.
+
 ### Saved views
 
 **Views ▾** above the chart saves what is on it by name, with the model: the
@@ -3293,6 +3330,16 @@ the same chips above it — and **Layout** says what its rows are:
   time of the series there. Series that differ only in a list on neither side
   are added up before the number is taken: the peak of the sum, not the sum of
   the peaks.
+
+**A column's heading puts the rows in its order**, in *peaks* and in *pivot*:
+pressed once, the largest first — or, for a column of names, from A to Z, with
+`C10` after `C9` — pressed again the other way round, and a third time as the
+series were picked. A mark beside the heading says which way, and a line under
+the table says what the order is, with **As picked** to give it up. A row with
+nothing in the column comes last either way, and rows that are equal keep the
+order they had. The order is a way of looking, not part of the model: a pivot
+given another side starts as picked again, and so does a model opened.
+**Copy** takes the rows as they stand.
 
 Times are separated by semicolons or spaces, and a comma between two digits is
 a decimal point. **Copy** puts the whole table on the clipboard — every row and

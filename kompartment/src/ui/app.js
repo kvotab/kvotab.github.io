@@ -40,7 +40,7 @@ import {
 	AXIS_PREFIXES, prefixExponent, shiftDecimal, unitWithPrefix, unitsWithPrefix,
 } from './prefix.js';
 import {
-	valuesAt, peakRow, cellValue, pivotChoices, pivotCells, toTSV,
+	valuesAt, peakRow, cellValue, pivotChoices, pivotCells, toTSV, sortedRows, nextSort,
 } from './tableviews.js';
 import { PICTURE_KINDS } from './picture.js';
 // The one rule CSV has, from the module both writers share. Statically, and
@@ -186,7 +186,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-19';
+const BUILD = '2026-12-21';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -497,6 +497,10 @@ const state = {
 	tableLayout: 'time',
 	tableTimes: '',
 	pivot: { rows: null, cols: null, value: 'peak', at: '' },
+	// The column the peaks table and the pivot are in the order of, and which
+	// way round: `{ col, dir }`, or null for the order the series were picked
+	// in. The reader's, for as long as the page is open: no part of the model.
+	tableSort: { peaks: null, pivot: null },
 	// How each output on the chart is drawn, for the swatches beside it -- in
 	// the tree and on the chips -- that have to show the same line.
 	looks: new Map(),
@@ -9475,6 +9479,8 @@ function clearResultsViews() {
 		if (bar) { bar.replaceChildren(); bar.hidden = true; }
 	}
 	legendEntries = [];
+	legendHeld = null;
+	legendOver = null;
 	const info = $('#pickinfo');
 	if (info) info.textContent = '';
 	const legend = $('#legend');
@@ -11738,6 +11744,28 @@ function renderChart() {
 let legendEntries = [];
 
 /**
+ * The legend entry whose lines are picked out on the chart, by its key: the
+ * one held by a press, which stays until it is pressed again, and the one the
+ * pointer is over, which goes before it for as long as the pointer is there.
+ */
+let legendHeld = null;
+let legendOver = null;
+
+/**
+ * Tells the chart which lines to pick out, and the legend which entry is held.
+ * An entry that *In view* has put away picks nothing out: its lines are not in
+ * the window to be seen.
+ */
+function pickOutLines() {
+	const key = legendOver ?? legendHeld;
+	const e = key == null ? null : legendEntries.find((x) => x.key === key && x.shown !== false);
+	chart?.setEmphasis(e ? e.where : null);
+	for (const x of legendEntries) {
+		if (x.node?.tagName === 'BUTTON') x.node.setAttribute('aria-pressed', String(x.key === legendHeld));
+	}
+}
+
+/**
  * The legend: a line drawn in several panels is one entry -- `I-129` in the
  * lake and in the mire is the same line, cut twice -- with the totals first
  * and the rest in order of how high they go, which is the order a reader of a
@@ -11757,7 +11785,7 @@ function renderLegend(panels, { prob = null, left = 0 } = {}) {
 			let e = byKey.get(key);
 			if (!e) {
 				e = {
-					label: s.label, series: s, si, look, peak: -Infinity, where: [],
+					key, label: s.label, series: s, si, look, peak: -Infinity, where: [],
 					total: s.style?.kind === 'total',
 				};
 				byKey.set(key, e);
@@ -11769,6 +11797,12 @@ function renderLegend(panels, { prob = null, left = 0 } = {}) {
 	const entries = [...byKey.values()]
 		.sort((a, b) => (Number(b.total) - Number(a.total)) || (b.peak - a.peak));
 	legendEntries = entries;
+	// The entries are new ones: nothing is under the pointer until it moves,
+	// and an entry held stays held only while its line is still drawn.
+	legendOver = null;
+	if (!entries.some((e) => e.key === legendHeld)) legendHeld = null;
+	// One line has nothing to be picked out from.
+	const pickable = entries.length > 1;
 	const toggles = scenarioToggles();
 	lg.hidden = entries.length < 2 && !prob?.screen && !toggles;
 	if (toggles) lg.append(toggles);
@@ -11785,7 +11819,26 @@ function renderLegend(panels, { prob = null, left = 0 } = {}) {
 		// Both channels, because past the eighth line the hue alone is
 		// ambiguous: the pattern is what tells the sets apart.
 		if (e.look) paintSwatch(swatch, e.look);
-		const item = el('span', { className: `legend-item${e.total ? ' is-total' : ''}` }, swatch, e.label);
+		const item = pickable
+			? el('button', { type: 'button', className: `legend-item legend-line${e.total ? ' is-total' : ''}` }, swatch, e.label)
+			: el('span', { className: `legend-item${e.total ? ' is-total' : ''}` }, swatch, e.label);
+		if (pickable) {
+			// A finger has no "over": what it leaves behind is the press.
+			item.addEventListener('pointerenter', (ev) => {
+				if (ev.pointerType === 'touch') return;
+				legendOver = e.key;
+				pickOutLines();
+			});
+			item.addEventListener('pointerleave', () => {
+				if (legendOver !== e.key) return;
+				legendOver = null;
+				pickOutLines();
+			});
+			item.addEventListener('click', () => {
+				legendHeld = legendHeld === e.key ? null : e.key;
+				pickOutLines();
+			});
+		}
 		if (state.chartOpts.peaks && Number.isFinite(e.peak)) {
 			item.append(el('span', { className: 'legend-peak', title: 'The highest value it reaches' },
 				fmtValue(shiftDecimal(e.peak, -axisExponents().y))));
@@ -11821,6 +11874,7 @@ function filterLegend() {
 		out.hidden = !away;
 		out.textContent = `${away.toLocaleString()} more outside the window`;
 	}
+	pickOutLines();
 }
 
 /**
@@ -12432,7 +12486,10 @@ function drawPeaksTable(wrap, meta, shown, times, chosen, timeUnit) {
 	const atHeads = chosen.map((t) => `At ${fmtValue(t)} ${timeUnit}`);
 	const headText = ['Series', 'Unit', 'Peak', `Time of peak (${timeUnit})`, `Integral (unit × ${timeUnit})`, ...atHeads];
 	const table = el('table', { className: 'table-peaks' });
-	table.append(el('thead', {}, el('tr', {}, ...headText.map((h) => el('th', {}, h)))));
+	// A row is a series, not a time, so the rows can be in the order of any
+	// column: each head is pressed for that -- which peaks highest, which last.
+	table.append(el('thead', {}, el('tr', {},
+		...headText.map((h, col) => sortHead('peaks', h, col, col < 2 ? 'text' : 'number')))));
 	const body = el('tbody');
 	const sheet = [headText];
 	// A curve still going up when the run ends has its highest at the last
@@ -12440,11 +12497,20 @@ function drawPeaksTable(wrap, meta, shown, times, chosen, timeUnit) {
 	// time of it, are the run's last value and may come later. Said in the
 	// row, beside the time, and counted under the table.
 	const rising = [];
-	meta.forEach((m, k) => {
+	// Every series' numbers first, then the rows in the order asked for.
+	const lines = meta.map((m, k) => {
 		const c = shown[k];
 		const row = c?.length ? peakRow(times, c, chosen) : null;
 		const cells = row ? [row.peak, row.at, row.total, ...row.values] : [NaN, NaN, NaN, ...chosen.map(() => NaN)];
 		if (row?.rising) rising.push(k);
+		return { m, row, cells };
+	});
+	const sort = sortOf('peaks', headText.length);
+	const order = sort
+		? sortedRows(lines.map(({ m, cells }) => (sort.col === 0 ? m.label : sort.col === 1 ? m.unit : cells[sort.col - 2])), sort.dir)
+		: lines.map((_, k) => k);
+	for (const k of order) {
+		const { m, row, cells } = lines[k];
 		body.append(el('tr', row?.rising ? { className: 'is-rising' } : {},
 			el('td', {}, m.label),
 			el('td', { className: 'unit' }, m.unit),
@@ -12453,16 +12519,17 @@ function drawPeaksTable(wrap, meta, shown, times, chosen, timeUnit) {
 					el('span', { className: 'peak-rising' }, ' still rising'))
 				: el('td', {}, fmtValue(v))))));
 		sheet.push([m.label, m.unit, ...cells]);
-	});
+	}
 	// The copy says it too, in a column of its own, where any row is.
 	if (rising.length) {
 		sheet[0] = [...sheet[0], 'Still rising at the end'];
 		const at = new Set(rising);
-		for (let k = 0; k < meta.length; k++) sheet[k + 1].push(at.has(k) ? 'yes' : '');
+		order.forEach((k, j) => sheet[j + 1].push(at.has(k) ? 'yes' : ''));
 	}
 	table.append(body);
 	wrap.append(table);
 	tableSheet = () => sheet;
+	if (sort) wrap.append(sortNote('peaks', headText[sort.col], sort, sort.col < 2 ? 'text' : 'number'));
 	if (rising.length) {
 		const one = rising.length === 1;
 		wrap.append(el('p', { className: 'hint table-hint peak-rising-note' },
@@ -12474,7 +12541,57 @@ function drawPeaksTable(wrap, meta, shown, times, chosen, timeUnit) {
 	}
 	wrap.append(el('p', { className: 'hint table-hint' },
 		'The integral is the curve added up over the run, by the trapezium rule between its points. '
-		+ (chosen.length ? '' : 'Type times in At times for a column of each curve’s value there.')));
+		+ (chosen.length ? '' : 'Type times in At times for a column of each curve’s value there. ')
+		+ (sort ? '' : 'A column’s heading puts the rows in its order.')));
+}
+
+/** How a table is sorted, where the column it was sorted by is still there. */
+function sortOf(layout, columns) {
+	const sort = state.tableSort[layout];
+	return sort && sort.col < columns ? sort : null;
+}
+
+/** Which end of a column comes first, in words. */
+const sortFirst = (kind, dir) => (kind === 'text' ? (dir > 0 ? 'A' : 'Z') : `the ${dir > 0 ? 'smallest' : 'largest'}`);
+
+/**
+ * A column's head that puts the table's rows in the column's order: a button,
+ * so that it is reached and pressed from the keyboard as well, with which way
+ * the rows are sorted said to a screen reader and shown as an arrow.
+ *
+ * @param {'peaks'|'pivot'} layout whose order it sets
+ * @param {string} text the head's words
+ * @param {number} col its column
+ * @param {'number'|'text'} kind what the column holds
+ */
+function sortHead(layout, text, col, kind) {
+	const sort = state.tableSort[layout];
+	const dir = sort?.col === col ? sort.dir : 0;
+	// No tooltip: the line under the table says what a heading does, and the
+	// Table's (i) the rest.
+	const press = el('button', { type: 'button', className: 'th-sort' }, text, el('span', { className: 'th-sort-mark', 'aria-hidden': 'true' }, dir > 0 ? '\u25b2' : dir < 0 ? '\u25bc' : ''));
+	press.addEventListener('click', () => {
+		state.tableSort[layout] = nextSort(state.tableSort[layout], col, kind);
+		drawTable();
+		// The table is drawn anew, heads and all: the one pressed keeps the
+		// keyboard, so that a second press needs no finding it again.
+		$('#table-body')?.querySelectorAll('.th-sort')[col]?.focus();
+	});
+	return el('th', {
+		className: `is-sortable${dir ? ' is-sorted' : ''}`,
+		'aria-sort': dir > 0 ? 'ascending' : dir < 0 ? 'descending' : 'none',
+	}, press);
+}
+
+/** The line under a sorted table: by what, which way, and the way back. */
+function sortNote(layout, head, sort, kind) {
+	const back = el('button', { type: 'button' }, 'As picked');
+	back.addEventListener('click', () => { state.tableSort[layout] = null; drawTable(); });
+	// What the heading does next is not the same thing twice.
+	const again = nextSort(sort, sort.col, kind) ? 'turns them round' : 'gives them back as picked';
+	return el('p', { className: 'hint table-hint table-sorted' },
+		`In the order of ${head}, ${sortFirst(kind, sort.dir)} first, and Copy takes the rows as they stand. `
+		+ `The heading again ${again}. `, back);
 }
 
 /** The two sides of a pivot: what was asked for, where the picked series have it. */
@@ -12532,17 +12649,26 @@ function drawPivotTable(wrap, r, cols, times, timeUnit) {
 	};
 	const headText = [rows, ...colKeys.map(colText)];
 	const table = el('table', { className: 'table-pivot' });
-	table.append(el('thead', {}, el('tr', {}, ...headText.map((h) => el('th', {}, h)))));
+	// The rows in the order of a column, as the peaks table's are: the list
+	// down the side by name, or by the numbers under one head.
+	table.append(el('thead', {}, el('tr', {},
+		...headText.map((h, col) => sortHead('pivot', h, col, col ? 'number' : 'text')))));
 	const body = el('tbody');
 	const sheet = [headText];
-	for (const rk of rowKeys) {
-		const values = colKeys.map((ck) => valueOfCell(`${rk}\u0001${ck}`));
+	const lines = rowKeys.map((rk) => ({ rk, values: colKeys.map((ck) => valueOfCell(`${rk}\u0001${ck}`)) }));
+	const sort = sortOf('pivot', headText.length);
+	const order = sort
+		? sortedRows(lines.map(({ rk, values }) => (sort.col ? values[sort.col - 1] : rk)), sort.dir)
+		: lines.map((_, k) => k);
+	for (const k of order) {
+		const { rk, values } = lines[k];
 		body.append(el('tr', {}, el('td', {}, rk), ...values.map((v) => el('td', {}, fmtValue(v)))));
 		sheet.push([rk, ...values]);
 	}
 	table.append(body);
 	wrap.append(table);
 	tableSheet = () => sheet;
+	if (sort) wrap.append(sortNote('pivot', headText[sort.col], sort, sort.col ? 'number' : 'text'));
 	const notes = [`Each cell is ${word}${kind === 'at' ? ` at ${fmtValue(at)} ${timeUnit}` : ''} of the series there.`];
 	if (summed.length) notes.push(`Series that differ only in ${summed.join(' and ')} are added up first.`);
 	if (left) {
@@ -12596,7 +12722,13 @@ function renderTableSettings() {
 		const side = (label, value, options, key) => {
 			const sel = el('select', { 'aria-label': label },
 				...options.map(([v, text]) => el('option', { value: v, selected: v === value }, text)));
-			sel.addEventListener('change', () => { state.pivot[key] = sel.value; redraw(); });
+			sel.addEventListener('change', () => {
+				state.pivot[key] = sel.value;
+				// Another list across the top, or other numbers in the cells:
+				// the column the rows were in the order of is not that column now.
+				state.tableSort.pivot = null;
+				redraw();
+			});
 			return el('label', { className: 'cs-tick' }, label, sel);
 		};
 		if (rows) {
@@ -17233,6 +17365,8 @@ function setModel(raw, source) {
 	chart?.setFixed(null);
 	state.pivot.rows = null;
 	state.pivot.cols = null;
+	// Another model's rows, in the order they are picked.
+	state.tableSort = { peaks: null, pivot: null };
 	state.selection = null;
 	// The scenarios run beside the last model's, and their workers: a
 	// different model has its own scenarios, if any, and runs none of them

@@ -20,7 +20,7 @@ import {
 } from '../src/ui/chartplan.js';
 import { readNumber, readNumberList } from '../src/ui/readnum.js';
 import {
-	valuesAt, peakRow, cellValue, pivotChoices, pivotCells, toTSV, risingAtEnd,
+	valuesAt, peakRow, cellValue, pivotChoices, pivotCells, toTSV, risingAtEnd, sortedRows, nextSort,
 } from '../src/ui/tableviews.js';
 import {
 	TimeChart, lineLook, MAX_SERIES, MOST_LINES, SERIES_DASHES,
@@ -33,6 +33,7 @@ import { SvgCanvas } from '../src/ui/svgcanvas.js';
 import { renderBlockTree, treeTools, resetFolds } from '../src/ui/tree.js';
 import { renderDualTree, dualTreeState } from '../src/ui/dualtree.js';
 import { openInAnswer } from '../src/ui/parts.js';
+import { panelTopic } from '../src/ui/panelinfo.js';
 
 /** [name, fn] for the suite. */
 export const TESTS = [];
@@ -1335,4 +1336,191 @@ test('the chart opens on a few endpoints, a carried pick keeps its order, and th
 		'the tree is not drawn again for another run');
 	assert(/toggle: \(indices, ev\) => \{ if \(live\(\)\) toggleSeries\(indices, ev\); \},/.test(app),
 		'a box ticks a series of a run that is no longer on screen');
+});
+
+// --- a table in a column's order, a line picked out, a band in a picture ----------
+
+test('a table’s rows go in a column’s order: largest first, then the other way, then as picked', () => {
+	// Numbers by size, either way, as places in the rows as they were.
+	assert(json(sortedRows([3, 1, 2])) === json([1, 2, 0]) && json(sortedRows([3, 1, 2], -1)) === json([0, 2, 1]), json(sortedRows([3, 1, 2])));
+	assert(json(sortedRows([1e-12, -5, 0, 1e300], -1)) === json([3, 0, 2, 1]), json(sortedRows([1e-12, -5, 0, 1e300], -1)));
+	// A row with nothing in the column is last whichever way the rest run.
+	const gaps = [2, null, 1, NaN, '', 3, undefined];
+	assert(json(sortedRows(gaps, 1)) === json([2, 0, 5, 1, 3, 4, 6]), json(sortedRows(gaps, 1)));
+	assert(json(sortedRows(gaps, -1)) === json([5, 0, 2, 1, 3, 4, 6]), json(sortedRows(gaps, -1)));
+	// Equal rows keep the order they had, both ways; so do infinities.
+	assert(json(sortedRows([1, 2, 1, 2, 1], 1)) === json([0, 2, 4, 1, 3]) && json(sortedRows([1, 2, 1, 2, 1], -1)) === json([1, 3, 0, 2, 4]),
+		json(sortedRows([1, 2, 1, 2, 1], -1)));
+	assert(json(sortedRows([Infinity, 1, Infinity], -1)) === json([0, 2, 1]), json(sortedRows([Infinity, 1, Infinity], -1)));
+	// Names as a reader orders them: a number in a name is a number, and
+	// capitals and accents are not what tells two names apart.
+	const names = ['Water [I-131]', 'Water [I-129]', 'C10', 'C9', 'c2', 'Ångström', 'apple'];
+	assert(json(sortedRows(names).map((k) => names[k])) === json(['Ångström', 'apple', 'c2', 'C9', 'C10', 'Water [I-129]', 'Water [I-131]']),
+		json(sortedRows(names).map((k) => names[k])));
+	assert(json(sortedRows(names, -1).map((k) => names[k])) === json(['Water [I-131]', 'Water [I-129]', 'C10', 'C9', 'c2', 'apple', 'Ångström']),
+		json(sortedRows(names, -1).map((k) => names[k])));
+	// Nothing to order, one row, and the rows themselves untouched.
+	const keep = [3, 1, 2];
+	assert(json(sortedRows([])) === '[]' && json(sortedRows([7])) === '[0]' && sortedRows(keep) && json(keep) === json([3, 1, 2]), 'the edges');
+	// A thousand rows are every row once.
+	const many = Array.from({ length: 1000 }, (_, k) => (k * 7919) % 1000);
+	const order = sortedRows(many, -1);
+	assert(new Set(order).size === 1000 && order.every((k, j) => j === 0 || many[order[j - 1]] >= many[k]), 'a thousand rows');
+
+	// A press: a column of numbers starts with its largest, one of names with
+	// A; a second press turns it round, a third gives the rows back, and
+	// another column starts anew.
+	assert(json(nextSort(null, 2, 'number')) === json({ col: 2, dir: -1 }) && json(nextSort(null, 0, 'text')) === json({ col: 0, dir: 1 }), 'the first press');
+	assert(json(nextSort({ col: 2, dir: -1 }, 2, 'number')) === json({ col: 2, dir: 1 }) && nextSort({ col: 2, dir: 1 }, 2, 'number') === null, 'the second and third');
+	assert(json(nextSort({ col: 0, dir: 1 }, 0, 'text')) === json({ col: 0, dir: -1 }) && nextSort({ col: 0, dir: -1 }, 0, 'text') === null, 'names');
+	assert(json(nextSort({ col: 2, dir: 1 }, 3, 'number')) === json({ col: 3, dir: -1 }) && json(nextSort({ col: 3, dir: -1 }, 0, 'text')) === json({ col: 0, dir: 1 }),
+		'another column');
+
+	// The page: both layouts' heads, the order shown and copied, and where it is let go.
+	const app = src('../src/ui/app.js');
+	const css = src('../css/app.css');
+	assert(/\.\.\.headText\.map\(\(h, col\) => sortHead\('peaks', h, col, col < 2 \? 'text' : 'number'\)\)/.test(app)
+		&& /\.\.\.headText\.map\(\(h, col\) => sortHead\('pivot', h, col, col \? 'number' : 'text'\)\)/.test(app), 'a layout’s heads do not sort it');
+	assert(/\? sortedRows\(lines\.map\(\(\{ m, cells \}\) => \(sort\.col === 0 \? m\.label : sort\.col === 1 \? m\.unit : cells\[sort\.col - 2\]\)\), sort\.dir\)/.test(app),
+		'the peaks are not ordered by the column pressed');
+	assert(/\? sortedRows\(lines\.map\(\(\{ rk, values \}\) => \(sort\.col \? values\[sort\.col - 1\] : rk\)\), sort\.dir\)/.test(app), 'the pivot is not');
+	// What is copied is the rows as they stand, the column of the rising ones with them.
+	assert(/order\.forEach\(\(k, j\) => sheet\[j \+ 1\]\.push\(at\.has\(k\) \? 'yes' : ''\)\);/.test(app), 'the copy’s last column is in another order than its rows');
+	// A column that is no longer there orders nothing.
+	assert(/return sort && sort\.col < columns \? sort : null;/.test(app), 'a column gone still orders the rows');
+	// Said to a screen reader and shown; the head pressed keeps the keyboard.
+	assert(/'aria-sort': dir > 0 \? 'ascending' : dir < 0 \? 'descending' : 'none',/.test(app)
+		&& /\$\('#table-body'\)\?\.querySelectorAll\('\.th-sort'\)\[col\]\?\.focus\(\);/.test(app), 'how it is sorted is not said, or the keyboard is lost');
+	assert(/\.th-sort \{[^}]*width: 100%;[^}]*font: inherit;/.test(css) && /th\.is-sorted \{/.test(css), 'a head’s button is not the head');
+	// Let go of with the columns, and with the model.
+	assert(/state\.pivot\[key\] = sel\.value;\n(?:\t+\/\/[^\n]*\n)*\t+state\.tableSort\.pivot = null;/.test(app), 'a pivot given another side keeps its order');
+	assert(/state\.pivot\.cols = null;\n(?:\t+\/\/[^\n]*\n)*\tstate\.tableSort = \{ peaks: null, pivot: null \};/.test(app), 'a model opened keeps the last one’s order');
+	// No tooltip on a head: the line under the table and the (i) say it.
+	const head = /function sortHead\(layout, text, col, kind\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(head && !/\btitle:/.test(head), 'a head has a tooltip');
+	assert(json(panelTopic('table')).includes('The order of the rows'), 'the Table’s (i) does not say it');
+});
+
+test('a line picked out is drawn whole over the others drawn faint, on screen and not in a picture', () => {
+	const t = Float64Array.from([1, 2, 5, 10]);
+	const colours = ['#a00', '#0a0', '#00a', '#aa0', '#0aa', '#a0a', '#444', '#888'];
+	const chart = Object.create(TimeChart.prototype);
+	let scheduled = 0;
+	Object.assign(chart, {
+		data: { t, series: [] }, xLog: false, yLog: false, xLabel: 't', yLabel: 'y', hover: null, zoom: null, drag: null, mark: null,
+		emphasis: null, draw: () => {}, _scheduleDraw: () => { scheduled += 1; },
+		_colors: () => ({
+			surface: '#fff', text: '#000', muted: '#555', faint: '#888', grid: '#eee', axis: '#999', accent: '#00f',
+			band: '#00f2', series: colours,
+		}),
+	});
+	const v = (k) => Float64Array.from([1 + k, 2 + k, 3 + k, 4 + k]);
+	chart.setData(t, [0, 1, 2].map((k) => ({ label: `S${k}`, values: v(k), bands: k === 0 ? [{ lo: v(-0.5), hi: v(0.5) }] : undefined })));
+	const paint = (opts) => {
+		const svg = new SvgCanvas(600, 400);
+		chart._paint(svg, 600, 400, opts);
+		return svg.toSVG();
+	};
+	// The lines in the order they are painted, each with how much of itself it keeps.
+	const lines = (svg) => [...svg.matchAll(/<path d="M[^"]*" fill="none" stroke="(#[0-9a-f]{3})" stroke-width="2"[^>]*?(?: opacity="([\d.]+)")?\/>/g)]
+		.map((m) => [m[1], m[2] ?? '1']);
+	const fills = (svg) => [...svg.matchAll(/<path d="[^"]*" fill="(#[0-9a-f]{3})" stroke="none"(?: opacity="([\d.]+)")?\/>/g)].map((m) => [m[1], m[2] ?? '1']);
+	const plain = paint();
+	// Three lines and the three strokes of their names at the right-hand edge.
+	assert(json(lines(plain).slice(0, 3)) === json([['#a00', '1'], ['#0a0', '1'], ['#00a', '1']]) && lines(plain).length === 6, json(lines(plain)));
+	assert(json(fills(plain).filter((f) => f[0] === '#a00')) === json([['#a00', '0.16']]), json(fills(plain)));
+
+	// One picked: the others first and faint, it last and whole; their names
+	// and a faint line's band go with them.
+	chart.setEmphasis([1]);
+	assert(scheduled === 1, 'picking a line out does not draw the chart again');
+	const picked = paint();
+	assert(json(lines(picked).slice(0, 3)) === json([['#a00', '0.2'], ['#00a', '0.2'], ['#0a0', '1']]), json(lines(picked)));
+	assert(json(lines(picked).slice(3).sort()) === json([['#00a', '0.4'], ['#0a0', '1'], ['#a00', '0.4']]), json(lines(picked).slice(3)));
+	assert(json(fills(picked).filter((f) => f[0] === '#a00')) === json([['#a00', '0.048']]), json(fills(picked)));
+	const faintNames = [...picked.matchAll(/<text[^>]*opacity="0\.4"[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
+	assert(json(faintNames.sort()) === json(['S0', 'S2']), json(faintNames));
+	// The picked line's own band stays as it was.
+	chart.setEmphasis([0]);
+	assert(json(fills(paint()).filter((f) => f[0] === '#a00')) === json([['#a00', '0.16']]), 'the band of the line picked is faint');
+
+	// A picture is of the chart, not of where somebody pointed.
+	assert(paint({ hover: false }) === plain, 'a picture has a line picked out');
+	// The same set again draws nothing; none gives the chart back; a set of
+	// no line the chart has leaves it as it is.
+	chart.setEmphasis([0]);
+	assert(scheduled === 2, `the same lines picked drew the chart again: ${scheduled}`);
+	chart.setEmphasis(null);
+	assert(scheduled === 3 && chart.emphasis === null && paint() === plain, 'none does not give the chart back');
+	chart.setEmphasis([]);
+	chart.setEmphasis(null);
+	assert(scheduled === 3, 'nothing picked twice over drew the chart');
+	chart.setEmphasis([7]);
+	assert(paint() === plain, 'a line the chart has not got fades every line it has');
+	// New data lets go: the positions were another list's.
+	chart.setEmphasis([1]);
+	chart.setData(t, [{ label: 'A', values: v(0) }, { label: 'B', values: v(1) }]);
+	assert(chart.emphasis === null, 'new data keeps the old lines picked');
+
+	// The stack: each panel its own, and a panel the line is not in none.
+	const stack = Object.create(ChartStack.prototype);
+	const told = {};
+	stack.panels = ['a', 'b', 'c'].map((key) => ({ key, chart: { setEmphasis: (set) => { told[key] = set ? [...set] : null; } } }));
+	stack.setEmphasis([['a', 2], ['c', 0], ['a', 5], ['gone', 1]]);
+	assert(json(told) === json({ a: [2, 5], b: null, c: [0] }), json(told));
+	stack.setEmphasis(null);
+	assert(json(told) === json({ a: null, b: null, c: null }), json(told));
+
+	// The page: an entry is a button where there is more than one, the
+	// pointer over it or a press picks its lines out by where they are, a
+	// finger's "over" is not one, and an entry put away picks nothing.
+	const app = src('../src/ui/app.js');
+	assert(/const pickable = entries\.length > 1;/.test(app)
+		&& /\? el\('button', \{ type: 'button', className: `legend-item legend-line\$\{e\.total \? ' is-total' : ''\}` \}, swatch, e\.label\)/.test(app),
+		'an entry is no button');
+	assert(/const key = legendOver \?\? legendHeld;\n\tconst e = key == null \? null : legendEntries\.find\(\(x\) => x\.key === key && x\.shown !== false\);\n\tchart\?\.setEmphasis\(e \? e\.where : null\);/.test(app),
+		'the lines are not picked out by where the entry’s are');
+	assert(/if \(ev\.pointerType === 'touch'\) return;\n\t\t\t\tlegendOver = e\.key;/.test(app), 'a finger leaves a line picked out behind it');
+	assert(/legendHeld = legendHeld === e\.key \? null : e\.key;/.test(app) && /setAttribute\('aria-pressed', String\(x\.key === legendHeld\)\)/.test(app),
+		'a press does not hold it, or does not say so');
+	assert(/if \(!entries\.some\(\(e\) => e\.key === legendHeld\)\) legendHeld = null;/.test(app), 'a line gone is still held');
+	assert(/out\.textContent = `\$\{away\.toLocaleString\(\)\} more outside the window`;\n\t\}\n\tpickOutLines\(\);/.test(app), 'the legend drawn again does not pick the held line out');
+	const entry = /for \(const e of entries\) \{([\s\S]*?)\n\t\}\n\tif \(left\)/.exec(app)?.[1] ?? '';
+	assert(entry && !/legend-line[^\n]*title:/.test(entry), 'an entry has a tooltip');
+	assert(/\.legend-line\[aria-pressed="true"\] \{/.test(src('../css/app.css')), 'a held entry does not show it');
+	assert(json(panelTopic('chart')).includes('A name in the legend'), 'the Chart’s (i) does not say it');
+});
+
+test('a saved SVG keeps how faint a thing is drawn: a band is not a block over its own line', () => {
+	const svg = new SvgCanvas(100, 100);
+	const box = () => { svg.beginPath(); svg.moveTo(0, 0); svg.lineTo(10, 0); svg.lineTo(10, 10); svg.closePath(); };
+	const last = () => svg.toSVG().match(/<(?:path|text)[^>]*>(?:[^<]*<\/text>)?/g).pop();
+	// A canvas's default: whole, and nothing said of it.
+	box(); svg.fill();
+	assert(!/opacity/.test(last()), last());
+	svg.globalAlpha = 0.16;
+	box(); svg.fill();
+	assert(/ opacity="0\.16"/.test(last()), last());
+	box(); svg.stroke();
+	assert(/ opacity="0\.16"/.test(last()), last());
+	svg.fillText('a name', 5, 5);
+	assert(/<text[^>]* opacity="0\.16"[^>]*>a name<\/text>/.test(last()), last());
+	// Kept and given back with the rest of the state.
+	svg.save();
+	svg.globalAlpha = 0.5;
+	svg.restore();
+	assert(svg.globalAlpha === 0.16, String(svg.globalAlpha));
+	// Rounded, and nought is nothing at all rather than left out.
+	svg.globalAlpha = 0.2 * 0.24;
+	box(); svg.fill();
+	assert(/ opacity="0\.048"/.test(last()), last());
+	svg.globalAlpha = 0;
+	box(); svg.fill();
+	assert(/ opacity="0"/.test(last()), last());
+	// What a canvas would not take says nothing, and whole says nothing.
+	for (const bad of [NaN, 2, -0.5, 'half', 1]) {
+		svg.globalAlpha = bad;
+		box(); svg.fill();
+		assert(!/opacity/.test(last()), `${bad}: ${last()}`);
+	}
 });
