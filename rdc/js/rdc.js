@@ -2,19 +2,35 @@
    RADIONUCLIDE DECAY CHAINS (rdc.html): THE MODEL
 
    What the page works out, with no page in it: the records of a chain and
-   where its members are drawn, how a chain decays and what the chart shows
-   of it, and the text on the arrows and in an export. The page is drawn and
-   wired by the scripts after this one:
+   where its members are drawn, how a chain decays and what the chart and the
+   table show of it, and the text on the arrows and in an export. Beside it,
+   without a page too, each a global of its own:
 
-     rdc.js        this file: data and arithmetic, no DOM
-     rdc-page.js   the page around the chain: the full window, the help,
-                   the theme's colours, the status line
-     rdc-graph.js  the chain drawn (cytoscape): the circles and their levels,
-                   a nuclide's menu and its initial inventory
-     rdc-chart.js  the chart window: the decay over time (Plotly)
-     rdc-db.js     where the chains come from: ICRP 107 or a release of ENSDF
-     rdc-tree.js   the element list, the search and the element box; last,
-                   since building the list is what starts the page
+     rdc-ensdf.js    chains from ENSDF, or cut short, as the ICRP 107 file's
+     rdc-route.js    arrows that keep clear of the circles (RdcRoute)
+     rdc-find.js     nuclides for what has been typed so far (RdcFind)
+     rdc-link.js     the page's addresses (RdcLink)
+     rdc-picture.js  the chain as an SVG document (RdcPicture)
+
+   The page is drawn and wired by the scripts after this one:
+
+     rdc-page.js     the page around the chain: the full window, the help, the
+                     menus that open from a button, the theme's colours, the
+                     status line
+     rdc-graph.js    the chain drawn (cytoscape): the circles and their levels,
+                     zooming, going from member to member by the keyboard, a
+                     nuclide's menu and its initial inventory
+     rdc-card.js     a nuclide's card: its half-life, branches, parents,
+                     energies and dose coefficients
+     rdc-chart.js    the chart window and the decay over time (Plotly)
+     rdc-table.js    the same decay as a table, and the start of every member
+     rdc-time.js     the time the circles show: the slider under the chain
+     rdc-save.js     pictures, files, the workbook and the link
+     rdc-db.js       where the chains come from: ICRP 107 or a release of ENSDF
+     rdc-address.js  a chain's address, and Back and Forward between chains
+     rdc-topics.js   what the (i) beside a setting says
+     rdc-tree.js     the element list, the search and the element box; last,
+                     since building the list is what starts the page
 
    Classic scripts that share their globals: the page's tests drive them by
    name. resources/tests/site/test-rdc-data.js runs this file in Node, with
@@ -52,6 +68,45 @@ function readNumber(text) {
     var s = String(text).replace(/\s+/g, '').replace(',', '.').replace('−', '-');
     var v = /^(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(s) ? Number(s) : NaN;
     return Number.isFinite(v) ? v : NaN;
+}
+
+/*
+  The times typed for the table, or null: numbers with a space, a semicolon
+  or a comma and a space between them, so that a comma between two digits is
+  a decimal mark here too. In order, each once.
+*/
+var MOST_TIMES = 60;
+function readTimes(text) {
+    var times = String(text).replace(/,(?=\s|$)/g, ' ').split(/[\s;]+/).filter(Boolean).map(readNumber);
+    if (!times.length || times.length > MOST_TIMES || times.some(Number.isNaN)) return null;
+    return Array.from(new Set(times)).sort(function (a, b) { return a - b; });
+}
+
+/** A number as one would type it: 1000, 0.25, and 2500000 as 2.5e6. */
+function shortNumber(v) {
+    var plain = String(v), power = v.toExponential().replace('e+', 'e');
+    return plain.length > 6 && power.length < plain.length ? power : plain;
+}
+
+/* A whole number raised in the characters: 10 and raised(-4) are 10⁻⁴. */
+var RAISED = '\u2070\u00B9\u00B2\u00B3\u2074\u2075\u2076\u2077\u2078\u2079';
+function raised(n) {
+    return String(n).replace('-', '\u207B').replace(/\d/g, function (d) { return RAISED[+d]; });
+}
+
+/** A value to some digits, to be read: 0.0123, 1600, 3.66×10¹⁰. */
+function numberText(v, digits) {
+    if (!Number.isFinite(v)) return '\u2013';
+    if (v === 0) return '0';
+    var parts = v.toExponential((digits || 3) - 1).split('e');
+    var power = Number(parts[1]);
+    if (power >= -3 && power < 4) return String(Number(v.toPrecision(digits || 3)));
+    return parts[0] + '\u00D710' + raised(power);
+}
+
+/** A half-life's text without markup: 2.01×10¹⁹ y. */
+function plainLife(text) {
+    return String(text).replace(/<sup>(.*?)<\/sup>/g, function (_, n) { return raised(n); });
 }
 
 /** "rgb(31,119,180)": a colour of COLORS as CSS, cytoscape and Plotly take it. */
@@ -115,18 +170,21 @@ function searchSource(tree) {
 }
 
 // ── The chain drawn ──────────────────────────────────────────────────────────
-/* A share as the arrows give it: 37%, 1.2%, or 3.0×10⁻⁴%. */
+/* A share as the arrows give it, to three digits: 37%, 94.4%, 0.16%, or
+   3.0×10⁻⁴%. Four over 99, where what is missing from the whole is what it
+   says: 99.85% beside the 0.15%, and never 100% of less than 99.995. */
 function formatBR(br) {
-    var SUP = ['\u2070', '\u00B9', '\u00B2', '\u00B3', '\u2074', '\u2075', '\u2076', '\u2077', '\u2078', '\u2079'];
-    if (br >= 0.1) {
-        return Math.round(br * 100) + '%';
-    } else if (br >= 0.005) {
-        return (Math.round(br * 1000) / 10) + '%';
+    var percent = br * 100;
+    if (percent >= 0.01) {
+        var digits = percent > 99 && percent < 99.995 ? 4 : 3;
+        return Number(percent.toPrecision(digits)) + '%';
     }
-    var exp = (br * 100).toExponential(1);
-    return exp.replace(/e-(\d+)/, function (_, n) {
-        return '\u00D710\u207B' + n.split('').map(function (d) { return SUP[+d]; }).join('');
-    }) + '%';
+    return percent.toExponential(1).replace(/e(-\d+)/, function (_, n) { return '\u00D710' + raised(n); }) + '%';
+}
+
+/* A decay mode as text: the records have it as the ICRP 107 file does, &beta;-. */
+function modeText(mode) {
+    return String(mode).replace(/&beta;/g, '\u03B2').replace(/&alpha;/g, '\u03B1').replace(/&amp;/g, '&');
 }
 
 /*
@@ -254,6 +312,23 @@ function chainElements(start, getRecord) {
     return out;
 }
 
+/* The same, as it is drawn. A few of the ICRP 107 file's chains hold members
+   one mass number apart, whose circles would fall on one another where
+   chainPosition() puts them: such a chain is laid out as one from ENSDF is. */
+var NUCLIDE_SIZE = 80;   // a circle, px across
+function chainDrawing(start, getRecord) {
+    var elements = chainElements(start, getRecord);
+    if (start.pos) return elements;
+    var members = elements.filter(function (element) { return element.position && element.data.type !== TYPE_SF; });
+    if (!RdcRoute.overlapping(members.map(function (m) { return { x: m.position.x, y: m.position.y, r: NUCLIDE_SIZE / 2 }; }))) return elements;
+    var copies = new Map(members.map(function (m) {
+        var rec = getRecord(m.data.id);
+        return [rec.name, Object.assign({}, rec, { k: Math.max(0, RE.ICRP_TAGS.indexOf(rec.state)), Progenies: rec.Progenies || [] })];
+    }));
+    RE.layOut(copies);
+    return chainElements(copies.get(start.name), function (name) { return copies.get(name); });
+}
+
 // ── The decay over time ──────────────────────────────────────────────────────
 /*
   The units of time the chart offers, from the smallest, each with how many
@@ -291,97 +366,222 @@ function chooseDefaultTimeScale(years) {
     }
 }
 
-/*
-  The chain's decay as dy/dt = A·y in becquerels: the members' names in the
-  order of y, and their records. A member loses its own activity at its
-  decay constant and gains a share of each parent's at its own constant;
-  shares of one parent that add up to a little over one (rounding in the
-  file, up to one in a thousand) are scaled back to one.
-*/
-function decayMatrix(names, records) {
-    var n = records.length;
-    var lambda = new Array(n);
-    var parents = new Array(n);
-    for (var i = 0; i < n; i++) {
-        lambda[i] = Math.log(2) / records[i].Halflife_y;
-        parents[i] = [];
+/* A span of years in words, to three digits: 0, 2.19 min, 30.1 y, 75.4 ky. */
+var TIME_WORDS = [[1e9, 'By'], [1e6, 'My'], [1e4, 'ky', 1e3], [1, 'y'], [yearsIn('day'), 'd'], [yearsIn('hour'), 'h'],
+                  [yearsIn('minute'), 'min'], [yearsIn('second'), 's'], [yearsIn('second') / 1e3, 'ms'], [yearsIn('second') / 1e6, '\u00B5s'],
+                  [0, 'ns', yearsIn('second') / 1e9]];
+function timeText(years) {
+    if (!(years > 0)) return '0';
+    for (var i = 0; ; i++) {
+        var from = TIME_WORDS[i][0], unit = TIME_WORDS[i][2] || from;
+        /* A hair under a unit is one of it: 59.99 s would read 60 s. */
+        if (years >= from * 0.9995) return numberText(years / unit, 3) + ' ' + TIME_WORDS[i][1];
     }
-    for (var p = 0; p < n; p++) {
-        var progenies = records[p].Progenies || [];
-        var branchTotal = progenies.reduce(function (sum, progeny) {
-            var branch = Number(progeny.br);
-            return Number.isFinite(branch) && branch >= 0 ? sum + branch : sum;
-        }, 0);
-        var normalizeBranches = branchTotal > 1 && branchTotal <= 1.001;
-        for (var j = 0; j < progenies.length; j++) {
-            var pos = names.indexOf(progenies[j].name);
-            if (pos > -1) {
-                var branch = Number(progenies[j].br);
-                if (normalizeBranches) branch /= branchTotal;
-                parents[pos].push({ br: branch, index: p });
-            }
-        }
-    }
-    var A = new Array(n);
-    for (var r = 0; r < n; r++) {
-        A[r] = new Array(n).fill(0);
-        A[r][r] = -lambda[r];
-    }
-    for (var d = 0; d < n; d++) {
-        for (var k = 0; k < parents[d].length; k++) {
-            A[d][parents[d][k].index] += parents[d][k].br * lambda[d];
-        }
-    }
-    return A;
 }
 
-/**
- * Integrates the linear decay chain dy/dt = A*y from 0 to tEnd with the
- * variable-order stiff solver of facsimile-solver.js, and hands back the
- * solution on a geometric grid of times (plus the start) in the shape the
- * chart code reads: tout as an array, yout as one array per nuclide.
- */
-function solveDecayChain(A, y0, tEnd, opts) {
-    var n = y0.length;
-    var colPtr = new Int32Array(n + 1), rowIdx = new Int32Array(n * n), values = new Float64Array(n * n);
-    for (var j = 0; j < n; j++) {
-        colPtr[j] = j * n;
-        for (var i = 0; i < n; i++) { rowIdx[j * n + i] = i; values[j * n + i] = A[i][j]; }
-    }
-    colPtr[n] = n * n;
-    var pattern = { n: n, nnz: n * n, colPtr: colPtr, rowIdx: rowIdx };
-    var f = function (t, y, out) {
-        for (var i = 0; i < n; i++) {
-            var s = 0, row = A[i];
-            for (var k = 0; k < n; k++) s += row[k] * y[k];
-            out[i] = s;
-        }
-        return out;
-    };
-    var points = 600, grid = new Float64Array(points + 1);
-    var lo = tEnd * 1e-6;
-    grid[0] = 0;
-    for (var p = 0; p < points; p++) grid[p + 1] = lo * Math.pow(tEnd / lo, p / (points - 1));
-    grid[points] = tEnd;
-    var res = FacsimileODE.ndf(f, 0, tEnd, Float64Array.from(y0), {
-        rtol: opts.rtol, atol: opts.atol, matrix: 'dense', saveAt: grid,
-        jacobian: { pattern: pattern, evaluate: function () { return values; } }
+/* The times the table starts with: the horizon of the chart, and the four
+   powers of ten before it. */
+function defaultTimes(horizon) {
+    return [1e-4, 1e-3, 1e-2, 1e-1, 1].map(function (part) { return Number((horizon * part).toPrecision(12)); });
+}
+
+/*
+  A chain set up for its decay: its members ordered so that a parent always
+  comes before what it decays to, each one's decay constant per year (0 for
+  one that does not decay, which collects what reaches it), and who feeds
+  whom: rows[i] lists [j, the share of j's decays that reach i]. at finds a
+  member's place by its name. Shares of one parent that add up to a little
+  over one (rounding in the file, up to one in a thousand) are scaled back
+  to one. ENSDF_CORE.decayAt() takes it as it is.
+*/
+function decaySystem(names, getRecord) {
+    var member = new Set(names);
+    var order = [], seen = new Set();
+    (function visit(list) {
+        list.forEach(function (name) {
+            if (seen.has(name) || !member.has(name)) return;
+            seen.add(name);
+            visit((getRecord(name).Progenies || []).map(function (progeny) { return progeny.name; }));
+            order.push(name);
+        });
+    })(names);
+    order.reverse();
+    var at = new Map(order.map(function (name, i) { return [name, i]; }));
+    var records = order.map(getRecord);
+    var lambda = Float64Array.from(records, function (rec) { return decays(rec) ? Math.LN2 / rec.Halflife_y : 0; });
+    var rows = order.map(function () { return []; });
+    records.forEach(function (rec, j) {
+        if (!(lambda[j] > 0)) return;
+        var shares = (rec.Progenies || []).map(function (progeny) {
+            var share = Number(progeny.br);
+            return Number.isFinite(share) && share >= 0 ? share : 0;
+        });
+        var total = shares.reduce(function (sum, share) { return sum + share; }, 0);
+        var scale = total > 1 && total <= 1.001 ? total : 1;
+        shares.forEach(function (share, k) {
+            var i = at.get(rec.Progenies[k].name);
+            if (i > j && share > 0) rows[i].push([j, share / scale]);
+        });
     });
-    var yout = [];
-    for (var q = 0; q < n; q++) yout.push(res.series.y.map(function (row) { return row[q]; }));
-    return { tout: Array.from(res.series.t), yout: yout };
+    return { names: order, at: at, records: records, lambda: lambda, rows: rows };
+}
+
+/* The times a chart is drawn at, from none to tEnd: 600 of them in equal
+   steps of the logarithm over the last six decades, and the start. */
+var CHART_POINTS = 600;
+var CHART_DECADES = 6;
+function timeGrid(tEnd, points) {
+    var lo = tEnd * Math.pow(10, -CHART_DECADES);
+    var grid = [0];
+    for (var p = 0; p < points; p++) grid.push(lo * Math.pow(tEnd / lo, p / (points - 1)));
+    grid[points] = tEnd;
+    return grid;
+}
+
+/*
+  How fast the last of each member goes: at its own decay constant, or at
+  that of a slower member above it that still feeds it. The paces of all
+  there is, each once and the fastest first; none of what stays for good.
+*/
+function tailPaces(system, start) {
+    var there = system.rows.map(function (_, i) { return start[i] > 0; });
+    var pace = Array.from(system.lambda);
+    system.rows.forEach(function (row, i) {
+        row.forEach(function (feeder) {
+            if (!there[feeder[0]]) return;
+            there[i] = true;
+            pace[i] = Math.min(pace[i], pace[feeder[0]]);
+        });
+    });
+    return Array.from(new Set(pace.filter(function (l, i) { return there[i] && l > 0; }))).sort(function (p, q) { return q - p; });
+}
+
+/*
+  A chain's activities and atoms at each of some times, in order and in
+  years, from the activity each member that decays starts with (start, in
+  Bq, in the system's order). A[t][i] is in becquerels and mol[t][i] in
+  moles, of a member that does not decay as of one that does.
+
+  Exact to about ten digits, whatever the half-lives. ENSDF_CORE.decayAt()
+  is, in the digits of what there was at the start of its step: so no step is
+  longer than leaves a fiftieth of whatever is dying away, until that is less
+  than the smallest number there is, and what is left of a member after two
+  hundred half-lives is right in its own digits too.
+*/
+var MOLES_PER_BQ_YEAR = 86400 * YEAR_DAYS / AVOGADRO;
+var STEP_LIVES = 4;     // the longest step, in mean lives of the fastest tail
+var GONE_LIVES = 800;   // when a tail is nothing: e to the -800
+function decayOver(system, start, times) {
+    var lambda = system.lambda;
+    var atoms = Float64Array.from(lambda, function (l, i) { return l > 0 ? start[i] / l : 0; });
+    var paces = tailPaces(system, start);
+    var A = [], mol = [], now = 0;
+    times.forEach(function (time) {
+        while (now < time) {
+            while (paces.length && paces[0] * now > GONE_LIVES) paces.shift();
+            var next = paces.length ? Math.min(time, now + STEP_LIVES / paces[0]) : time;
+            atoms = ENSDF_CORE.decayAt(system, atoms, [next - now]).N[0];
+            now = next;
+        }
+        A.push(Float64Array.from(atoms, function (n, i) { return n * lambda[i]; }));
+        mol.push(Float64Array.from(atoms, function (n) { return n * MOLES_PER_BQ_YEAR; }));
+    });
+    return { times: times, A: A, mol: mol };
+}
+
+/* The same at one time. */
+function decayTo(system, start, time) {
+    var run = decayOver(system, start, [time]);
+    return { A: run.A[0], mol: run.mol[0] };
+}
+
+/*
+  What a becquerel of the start has with it once its daughters have grown in:
+  for each member, its activity in equilibrium with the start, λ/(λ - λ of
+  the start) times what feeds it. A member that lives as long as the start,
+  or longer, never comes into equilibrium with it and has none, and gives
+  none to what it decays to.
+*/
+function equilibrium(system, name) {
+    var from = system.at.get(name);
+    var ratio = new Float64Array(system.lambda.length);
+    if (from === undefined || !(system.lambda[from] > 0)) return ratio;
+    ratio[from] = 1;
+    for (var i = from + 1; i < ratio.length; i++) {
+        var l = system.lambda[i];
+        if (!(l > system.lambda[from])) continue;
+        var fed = 0;
+        system.rows[i].forEach(function (row) { fed += row[1] * ratio[row[0]]; });
+        ratio[i] = fed * l / (l - system.lambda[from]);
+    }
+    return ratio;
+}
+
+/* The share of the start's decays that lead to each member, by any way. */
+function sharesReaching(system, name) {
+    var from = system.at.get(name);
+    var share = new Float64Array(system.lambda.length);
+    if (from === undefined) return share;
+    share[from] = 1;
+    for (var i = from + 1; i < share.length; i++) {
+        system.rows[i].forEach(function (row) { share[i] += row[1] * share[row[0]]; });
+    }
+    return share;
+}
+
+// ── What is shown ────────────────────────────────────────────────────────────
+var JOULES_PER_MEV = 1.602176634e-13;
+
+/* Whether a quantity counts the nuclide rather than its decays: a stable
+   member has one of these too. */
+function isAmount(unit) {
+    return unit === 'Mole' || unit === 'Mass';
+}
+
+/* Grams in a mole of a nuclide: its atomic mass in rndecaydata.js, which an
+   isomer shares with its ground state to a few millionths, or its mass
+   number, right to a tenth of a per cent, for one the file does not have. */
+function molarMass(rec) {
+    if (rec.Mass > 0) return rec.Mass;
+    var known = icrpRn(rec.Element + '-' + rec.A);
+    return known && known.Mass > 0 ? known.Mass : rec.A;
 }
 
 /*
   What one becquerel of a member is in the quantity the chart shows: moles,
-  sieverts, MeV/s, or a becquerel. The chart and the levels both multiply
-  by it.
+  grams, sieverts, MeV/s, watts, or a becquerel. The chart, the table and
+  the levels all multiply by it.
 */
 function quantityFactor(rec, unit) {
     if (unit === 'Bq') return 1;
-    if (unit === 'Total_energy') return rec['Alpha_energy'] + rec['Electron_energy'] + rec['Photon_energy'];
     if (unit === 'Mole') return molesPerBq(rec);
+    if (unit === 'Mass') return molesPerBq(rec) * molarMass(rec);
+    if (unit === 'Total_energy' || unit === 'Heat') {
+        var perDecay = rec['Alpha_energy'] + rec['Electron_energy'] + rec['Photon_energy'];
+        return unit === 'Heat' ? perDecay * JOULES_PER_MEV : perDecay;
+    }
     return rec[unit];
+}
+
+/* A member's value in the quantity shown, from its activity and its moles. */
+function quantityOf(rec, unit, activity, moles) {
+    if (unit === 'Mole') return moles;
+    if (unit === 'Mass') return moles * molarMass(rec);
+    return decays(rec) ? activity * quantityFactor(rec, unit) : 0;
+}
+
+/*
+  The members' values at each of the times of a run (decayOver()), in the
+  quantity shown: {rows: [{name, values}], total}. A member that does not
+  decay has a row only where the nuclides are counted, not their decays.
+*/
+function valuesOver(system, run, unit, names) {
+    var rows = names.filter(function (name) { return isAmount(unit) || system.lambda[system.at.get(name)] > 0; }).map(function (name) {
+        var i = system.at.get(name), rec = system.records[i];
+        return { name: name, values: run.times.map(function (_, t) { return quantityOf(rec, unit, run.A[t][i], run.mol[t][i]); }) };
+    });
+    var total = run.times.map(function (_, t) { return rows.reduce(function (sum, row) { return sum + row.values[t]; }, 0); });
+    return { rows: rows, total: total };
 }
 
 /* A log axis has no zero: the points at no time or before it go, with their values. */
@@ -431,7 +631,85 @@ function chartCsv(run) {
     return '\ufeff' + rows.map(function (row) { return row.map(csvEscape).join(','); }).join('\r\n');
 }
 
+/** "1 year", "2.5e6 years": a time of the table's, at the head of its column. */
+function timeHeading(t, unit) {
+    return shortNumber(t) + ' ' + unit + (t === 1 ? '' : 's');
+}
+
+/*
+  The table's rows for a file, numbers as numbers: its headings, a row for
+  each member -- its half-life, what it starts with, its value at each time --
+  and their sum.
+*/
+function tableRows(table) {
+    var rows = [['Nuclide', 'Half-life', 'At the start (' + table.startUnit + ')'].concat(table.times.map(function (t) { return timeHeading(t, table.timeunit); }))];
+    table.rows.forEach(function (row) { rows.push([row.name, row.life, row.start].concat(row.values)); });
+    rows.push(['Total', '', table.totalStart].concat(table.total));
+    return rows;
+}
+
+/* The table as a CSV file: where the data come from, then its rows. */
+function tableCsv(table) {
+    var rows = [['RDC export'], ['Data source', table.source]];
+    if (table.settings) rows.push(['Chain settings', table.settings.branch.text, table.settings.life.text]);
+    rows.push(['Quantity', table.quantity], ['Time unit', table.timeunit], []);
+    tableRows(table).forEach(function (row) {
+        rows.push(row.map(function (value) { return typeof value === 'number' ? formatCsvNumber(value) : value; }));
+    });
+    return '\ufeff' + rows.map(function (row) { return row.map(csvEscape).join(','); }).join('\r\n');
+}
+
+/*
+  The workbook's sheets on the chain itself. The members, from the start
+  down, with what the data say of each and the activity it starts with
+  (activities, in the system's order); and the branches between them. A field
+  the data leave empty is empty, not nought.
+*/
+var MEMBER_HEADINGS = ['Nuclide', 'Z', 'A', 'Half-life', 'Half-life (s)', 'Decay constant (1/s)', 'Specific activity (Bq/g)', 'Atomic mass (g/mol)',
+    'Alpha energy (MeV per decay)', 'Electron energy, beta too (MeV per decay)', 'Photon energy (MeV per decay)',
+    'Ingestion, adult (Sv/Bq)', 'External, soil ((Sv/s)/(Bq/m\u00B3))', 'Share of the start\u2019s decays that reach it', 'At the start (Bq)'];
+function memberRows(system, start, activities) {
+    var shares = sharesReaching(system, start);
+    return [MEMBER_HEADINGS].concat(system.names.map(function (name, i) {
+        var rec = system.records[i], life = decays(rec) ? rec.Halflife_y * perYear('second') : null;
+        var energy = function (v) { return life && rec.energyKnown !== false ? v : null; };
+        var dose = function (v) { return life && v > 0 ? v : null; };
+        return [name, rec.Z, rec.A, plainLife(rec.Halflife), life, life && Math.LN2 / life, life && 1 / quantityFactor(rec, 'Mass'), molarMass(rec),
+            energy(rec.Alpha_energy), energy(rec.Electron_energy), energy(rec.Photon_energy), dose(rec.DCC_ing), dose(rec.DCC_ext),
+            Math.min(1, shares[i]), life ? activities[i] : null];
+    }));
+}
+
+function branchRows(system) {
+    var rows = [['Parent', 'Decay', 'Daughter', 'Branching fraction', 'Known as', 'Through the left-out']];
+    system.records.forEach(function (rec) {
+        if (!decays(rec)) return;
+        (rec.Progenies || []).forEach(function (progeny) {
+            var known = progeny.known === false ? 'not known' : progeny.limit ? (LIMIT_SIGN[progeny.limit] || progeny.limit) + ' this' : progeny.more ? 'at least this' : '';
+            if (progeny.inferred) known = [known, 'not in ENSDF; the Q-values leave it open'].filter(Boolean).join('; ');
+            rows.push([rec.name, modeText(progeny.mode), progeny.name === 'SF' ? 'fission' : progeny.name,
+                progeny.known === false ? null : Number(progeny.br), known, (progeny.via || []).join(', ')]);
+        });
+    });
+    return rows;
+}
+
+/* The chart's rows for the workbook: a column for each line, a row for each time. */
+function chartRows(run) {
+    var rows = [['Time (' + run.timeunit + 's)'].concat(run.rows.map(function (row) { return row.name; }), 'Total')];
+    run.times.forEach(function (time, t) { rows.push([time].concat(run.rows.map(function (row) { return row.values[t]; }), run.total[t])); });
+    return rows;
+}
+
 // ── The element box ──────────────────────────────────────────────────────────
+/* An element's discovery as a sentence: when, and by whom, or where the
+   data name a place. */
+var PLACES = { 'Middle East': 'in the Middle East', 'Asia Minor': 'in Asia Minor', 'Levant': 'in the Levant', 'Africa': 'in Africa' };
+function discoveryText(element) {
+    var year = String(element.year).replace(/^Before/, 'before');
+    return 'Discovered ' + (/^\d/.test(year) ? 'in ' : '') + year + ' ' + (PLACES[element.discoverer] || 'by ' + element.discoverer) + '.';
+}
+
 /*
   The cells of the small periodic table in an element's box, each as
   [column, row, Z]: the main table, then the lanthanides (57-71) and the

@@ -23,27 +23,33 @@ Checked with real key presses, in the chain of Ca-41:
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
 by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
-others. Exit status is 0 when every check passes.
+others. The page is asked until a thing is so, for as long as SITE_WAIT says
+(30 s). Exit status is 0 when every check passes.
 """
 import asyncio, json, os, sys, time, urllib.request
 import websockets
 
 HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
 CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
+WAIT = float(os.environ.get('SITE_WAIT', '30'))
 
 ERRORS = """window.__errors = [];
 addEventListener('error', e => window.__errors.push(String(e.message)));
 addEventListener('unhandledrejection', e => window.__errors.push('rejected: ' + e.reason));"""
 
 READY = """typeof CY !== 'undefined' && typeof selectExactTreeNode === 'function'
-  && typeof DB !== 'undefined' && !dbLoading && typeof readNumber === 'function'"""
+  && typeof DB !== 'undefined' && !dbLoading && typeof readNumber === 'function'
+  && !!elementTree() && CY.nodes().length > 0"""
 
 # The dialog for Ca-41, opened as its menu opens it. The dialog's close event
 # comes after close() returns, and it forgets the nuclide: let it pass first.
 OPEN = """(async () => {
   const d = document.getElementById('icdialog');
-  if (d.open) d.close();
-  await new Promise(r => setTimeout(r, 150));
+  if (d.open) {
+    const gone = new Promise(r => d.addEventListener('close', r, { once: true }));
+    d.close();
+    await gone;
+  }
   updateIC(CY.getElementById('Ca-41'));
   return d.open;
 })()"""
@@ -56,9 +62,12 @@ DIALOG = """JSON.stringify((() => {
            ic: CY.getElementById('Ca-41').data('IC'), perBq: molesPerBq(getRn('Ca-41')) };
 })())"""
 
+# OK pressed: over when the dialog has closed, or has stayed open.
 OK = """(async () => {
+  const d = document.getElementById('icdialog');
+  const gone = new Promise(r => d.addEventListener('close', r, { once: true }));
   document.getElementById('ic-ok').click();
-  await new Promise(r => setTimeout(r, 400));
+  if (!d.open) await gone;
   return true;
 })()"""
 
@@ -101,6 +110,15 @@ async def main():
             if 'exceptionDetails' in result:
                 raise AssertionError('page threw: ' + json.dumps(result['exceptionDetails'])[:300])
             return result.get('result', {}).get('value')
+
+        async def until(expression, done, session):
+            """The page asked until it answers as wanted; its last answer, for a check to judge."""
+            end = time.monotonic() + WAIT
+            while True:
+                got = await ev(expression, session)
+                if done(got) or time.monotonic() > end:
+                    return got
+                await asyncio.sleep(0.05)
 
         async def keys(session, text):
             # A key at a time, each carrying its character, as from a keyboard.
@@ -149,15 +167,10 @@ async def main():
             await cmd('Page.navigate',
                       {'url': 'http://127.0.0.1:%d/rdc.html?n=%d' % (HTTP, int(time.time() * 1000))},
                       session)
-            ready = False
-            for _ in range(120):
-                ready = await ev(READY, session) is True
-                if ready:
-                    break
-                await asyncio.sleep(0.25)
-            check(ready, 'the page should load with its chain chart and readNumber()')
-            nodes = await ev("""(async () => { selectExactTreeNode('Ca-41', {userInitiated: true});
-                await new Promise(r => setTimeout(r, 800)); return CY.nodes().map(n => n.id()); })()""", session)
+            ready = await until(READY, lambda v: v is True, session)
+            check(ready is True, 'the page should load with its chain chart and readNumber()')
+            await ev("selectExactTreeNode('Ca-41', {userInitiated: true}); true", session)
+            nodes = await until('CY.nodes().map(n => n.id())', lambda v: 'Ca-41' in v, session)
             check(nodes == ['Ca-41', 'K-41'], 'the chain of Ca-41 should be Ca-41 and K-41, got %r' % (nodes,))
             fields = await ev("[...document.querySelectorAll('#ic-bq, #ic-mole, #timeinput')].map(i => i.type)", session)
             check(fields == ['text', 'text', 'text'], 'the three fields should be text fields, got %r' % (fields,))
@@ -223,14 +236,12 @@ async def main():
             await ev("document.getElementById('timeunit').value = 'year'; true", session)
             await type_into(session, 'timeinput', '2,5e3')
             await tab(session)
-            await asyncio.sleep(0.6)
-            horizon = json.loads(await ev(CHART, session))
+            horizon = json.loads(await until(CHART, lambda v: close(json.loads(v)['end'], 2500, 1e-9), session))
             check(horizon['end'] is not None and close(horizon['end'], 2500, 1e-9) and horizon['error'] == '',
                   'a time horizon of 2,5e3 years should end the chart at 2500 years, got %r' % (horizon,))
             await type_into(session, 'timeinput', 'abc')
             await tab(session)
-            await asyncio.sleep(0.6)
-            refused = json.loads(await ev(CHART, session))
+            refused = json.loads(await until(CHART, lambda v: json.loads(v)['error'] != '', session))
             check(refused['error'] != '' and refused['message'] != '' and close(refused['end'], 2500, 1e-9),
                   'a time horizon that is no number should be refused and leave the chart, got %r' % (refused,))
 

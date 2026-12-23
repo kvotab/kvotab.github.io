@@ -3,20 +3,24 @@
 
      node resources/tests/site/test-rdc-data.js
 
-   rdc.js is run as the page runs it, a classic script after rndecaydata.js,
-   rndatatree.js, ode-core.js and facsimile-solver.js, in a context of its own.
+   rdc.js is run as the page runs it, a classic script after rndecaydata.js and
+   rndatatree.js, in a context of its own, with ensdf-core.js's exponential.
 
    - the data: every radionuclide of the element list (rndatatree.js) once,
      each with a record (rndecaydata.js) whose half-life, energies and
      branches are numbers in range, whose daughters have records too, and
      whose branches add up to no more than one but for rounding in the file;
-   - the decay: a nuclide and a chain of two against their exact solutions,
-     shares that add up to a little over one scaled back, the units of time
-     and the time scale a chain opens with, moles per becquerel, the
-     quantities the chart shows, a log axis's points and the CSV export;
+   - the decay: a nuclide and chains of two and three against their exact
+     solutions, a chain across thirty powers of ten in half-life, the atoms of
+     every chain counted, shares that add up to a little over one scaled back,
+     equilibrium with the start, the units of time and the time scale a chain
+     opens with, moles and grams per becquerel, the quantities the chart and
+     the table show, a log axis's points, and the CSV files and the sheets of
+     the workbook;
    - the chain drawn: U-238's circles and arrows, the text on an arrow, and
      the cells of the periodic table in an element's box;
-   - the numbers typed into the page's fields.
+   - the numbers and the times typed into the page's fields, and the numbers,
+     the spans of time and the shares it writes.
 
    Exit status 0 when every check passes. */
 'use strict';
@@ -26,8 +30,8 @@ const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const page = vm.createContext({ console });
-for (const file of ['resources/js/rndecaydata.js', 'resources/js/rndatatree.js', 'resources/js/ode-core.js',
-                    'resources/js/facsimile-solver.js', 'rdc/js/rdc.js']) {
+page.ENSDF_CORE = require(path.join(ROOT, 'ensdf/js/ensdf-core.js'));
+for (const file of ['resources/js/rndecaydata.js', 'resources/js/rndatatree.js', 'rdc/js/rdc.js']) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), page, { filename: path.basename(file) });
 }
 const P = (expr) => vm.runInContext(expr, page);
@@ -75,39 +79,121 @@ check('the search offers every radionuclide under its element, then the elements
 
 // ── The decay ────────────────────────────────────────────────────────────────
 const LN2 = Math.log(2);
-function solve(records, y0, tEnd) {
-  page.__args = { records, y0, tEnd };
-  const res = P(`(() => { const a = __args; const A = decayMatrix(a.records.map(r => r.name), a.records);
-    return solveDecayChain(A, a.y0, a.tEnd, { rtol: 1e-8, atol: 1e-12 }); })()`);
-  return res.yout.map((series) => series[series.length - 1]);
+/* A chain's activities (Bq) and moles at some times, in the order of its records. */
+function run(records, start, times) {
+  page.__args = { records, start, times };
+  return P(`(() => { const a = __args, by = new Map(a.records.map((r) => [r.name, r]));
+    const s = decaySystem(a.records.map((r) => r.name), (n) => by.get(n));
+    const y0 = s.names.map((n) => a.start[a.records.findIndex((r) => r.name === n)]);
+    const out = decayOver(s, y0, a.times), at = a.records.map((r) => s.at.get(r.name));
+    return { A: out.A.map((row) => at.map((i) => row[i])), mol: out.mol.map((row) => at.map((i) => row[i])) }; })()`);
 }
+const solve = (records, y0, tEnd) => run(records, y0, [tEnd]).A[0];
 check('one nuclide: half of its activity is left after a half-life',
-  solve([{ name: 'P', Halflife_y: 10, Progenies: [] }], [100], 10)[0], near(50, 1e-5));
+  solve([{ name: 'P', Halflife_y: 10, Progenies: [] }], [100], 10)[0], near(50, 1e-13));
 {
   const lp = LN2 / 2, ld = LN2 / 8, t = 5;
   const bateman = 100 * ld / (ld - lp) * (Math.exp(-lp * t) - Math.exp(-ld * t));
   const [p, d] = solve([{ name: 'P', Halflife_y: 2, Progenies: [{ name: 'D', br: 1 }] }, { name: 'D', Halflife_y: 8, Progenies: [] }], [100, 0], t);
-  check('a chain of two: the parent as e^-λt, the daughter by Bateman\'s equation', [p, d], ([gp, gd]) => near(100 * Math.exp(-lp * t), 1e-5)(gp) && near(bateman, 1e-5)(gd));
+  check('a chain of two: the parent as e^-λt, the daughter by Bateman\'s equation', [p, d], ([gp, gd]) => near(100 * Math.exp(-lp * t), 1e-12)(gp) && near(bateman, 1e-12)(gd));
   check('... 15.7214 Bq of the daughter', bateman, near(15.721436067628932, 1e-12));
+  /* The two at one half-life: λ²t e^-λt, where Bateman's equation divides by nothing. */
+  const same = solve([{ name: 'P', Halflife_y: 2, Progenies: [{ name: 'D', br: 1 }] }, { name: 'D', Halflife_y: 2, Progenies: [] }], [100, 0], t);
+  check('... and with one half-life for both', same[1], near(100 * lp * t * Math.exp(-lp * t), 1e-12));
 }
 {
+  /* Three, the last fed by both ways: 40 % straight, 60 % through D. */
+  const l = [LN2 / 3, LN2 / 0.7, LN2 / 11], t = 4, s = [250, 30, 0];
+  const e = l.map((x) => Math.exp(-x * t));
+  const feed = (from, to) => (e[from] - e[to]) / (l[to] - l[from]);
+  const three = (from, mid, to) => e[from] / ((l[mid] - l[from]) * (l[to] - l[from])) + e[mid] / ((l[from] - l[mid]) * (l[to] - l[mid])) + e[to] / ((l[from] - l[to]) * (l[mid] - l[to]));
+  const n = [s[0] / l[0], s[1] / l[1]];
+  const want = [s[0] * e[0], l[1] * (n[1] * e[1] + 0.6 * n[0] * l[0] * feed(0, 1)),
+    l[2] * (0.4 * n[0] * l[0] * feed(0, 2) + n[1] * l[1] * feed(1, 2) + 0.6 * n[0] * l[0] * l[1] * three(0, 1, 2))];
+  const chain = [{ name: 'E', Halflife_y: 11, Progenies: [{ name: 'F', br: 1 }] }, { name: 'D', Halflife_y: 0.7, Progenies: [{ name: 'E', br: 1 }] },
+    { name: 'P', Halflife_y: 3, Progenies: [{ name: 'E', br: 0.4 }, { name: 'D', br: 0.6 }] }, { name: 'F', Halflife: 'Stable', Halflife_y: 0, Progenies: [] }];
+  const got = run(chain, [0, s[1], s[0], 0], [t]);
+  check('three members, the third fed two ways, listed in any order: against the exact solution', [got.A[0][2], got.A[0][1], got.A[0][0]],
+    (g) => g.every((v, i) => Math.abs(v / want[i] - 1) < 1e-12));
+  const atoms = (n[0] + n[1]) * 86400 * Y0() / P('AVOGADRO');
+  check('... and every atom of it is somewhere, the stable end\'s too', got.mol[0].reduce((x, y) => x + y, 0) / atoms, near(1, 1e-13));
+  check('... which itself has no activity', got.A[0][3], 0);
+}
+function Y0() { return P('YEAR_DAYS'); }
+{
   const [, d] = solve([{ name: 'P', Halflife_y: 1000, Progenies: [{ name: 'D', br: 1 }] }, { name: 'D', Halflife_y: 1, Progenies: [] }], [100, 0], 20);
-  check('a short-lived daughter grows into equilibrium with its parent', d, near(100 * Math.exp(-LN2 / 1000 * 20) * (LN2 / 1) / (LN2 / 1 - LN2 / 1000), 1e-5));
+  check('a short-lived daughter grows into equilibrium with its parent', d, near(100 * Math.exp(-LN2 / 1000 * 20) * (LN2 / 1) / (LN2 / 1 - LN2 / 1000) * (1 - Math.exp(-(LN2 - LN2 / 1000) * 20)), 1e-12));
+}
+{
+  /* From 4.5 billion years to a fifth of a millisecond, and a parent long gone:
+     its tail is right in its own digits. */
+  const second = 1 / 86400 / Y0(), life = [4.468e9, 1, 1.64e-4 * second];
+  const chain = [{ name: 'P', Halflife_y: life[0], Progenies: [{ name: 'D', br: 1 }] }, { name: 'D', Halflife_y: life[1], Progenies: [{ name: 'E', br: 1 }] },
+    { name: 'E', Halflife_y: life[2], Progenies: [] }];
+  const old = run(chain, [1, 0, 0], [1000]).A[0];
+  check('half-lives from 4.5 By to 0.16 ms in one chain: the daughters at the start\'s activity after 1,000 years', old, (g) => g.every((v) => Math.abs(v - 1) < 1e-6 && Math.abs(v / g[0] - 1) < 3e-10));
+  /* One time asked for, far on: the solver takes its own steps to it. */
+  const gone = [{ name: 'P', Halflife_y: 1, Progenies: [{ name: 'D', br: 1 }] }, { name: 'D', Halflife_y: 1e-3, Progenies: [{ name: 'E', br: 1 }] },
+    { name: 'E', Halflife_y: 1e4, Progenies: [] }];
+  const tail = (h) => { const [p, d] = run(gone, [1, 0, 0], [h]).A[0]; return [p * Math.pow(2, h), d * Math.pow(2, h) * (1 - 1e-3)]; };
+  check('... after 200 half-lives the parent, and a daughter in equilibrium with it, have 2⁻²⁰⁰ of what they had, to ten digits', tail(200), (v) => v.every(near(1, 1e-10)));
+  check('... after 1,000 too, however far apart the times asked for', tail(1000).concat(run(gone, [1, 0, 0], [3, 1000]).A[1][0] * Math.pow(2, 1000)), (v) => v.every(near(1, 1e-10)));
+  check('... and after 100,000 nothing, and nothing less than that', run(gone, [1, 0, 0], [1e5]).A[0].slice(0, 2), [0, 0]);
 }
 {
   page.__records = [
     { name: 'P', Halflife_y: 1, Progenies: [{ name: 'A', br: 0.7000035 }, { name: 'B', br: 0.3000015 }] },
     { name: 'A', Halflife_y: 2, Progenies: [] }, { name: 'B', Halflife_y: 4, Progenies: [] },
     { name: 'Q', Halflife_y: 1, Progenies: [{ name: 'A', br: 0.7 }, { name: 'B', br: 0.302 }] }];
-  const A = P(`decayMatrix(__records.map(r => r.name), __records)`);
-  check('shares of a parent that add up to a little over one are scaled back to one',
-    [A[1][0] / (LN2 / 2), A[2][0] / (LN2 / 4)], ([a, b]) => near(0.7, 1e-12)(a) && near(0.3, 1e-12)(b) && Math.abs(a + b - 1) < 1e-12);
-  check('... and those over 1.001 are left as they are', [A[1][3] / (LN2 / 2), A[2][3] / (LN2 / 4)], ([a, b]) => near(0.7, 1e-12)(a) && near(0.302, 1e-12)(b));
-  check('a member loses its own activity at its decay constant', [A[0][0], A[1][1], A[2][2]], [-LN2, -LN2 / 2, -LN2 / 4]);
+  const s = P(`(() => { const by = new Map(__records.map((r) => [r.name, r])); const s = decaySystem(__records.map((r) => r.name), (n) => by.get(n));
+    const share = (to, from) => { const row = s.rows[s.at.get(to)].find((x) => x[0] === s.at.get(from)); return row ? row[1] : 0; };
+    return { ab: [share('A', 'P'), share('B', 'P')], q: [share('A', 'Q'), share('B', 'Q')], lambda: ['P', 'A', 'B'].map((n) => s.lambda[s.at.get(n)]), order: s.names }; })()`);
+  check('shares of a parent that add up to a little over one are scaled back to one', s.ab, ([a, b]) => near(0.7, 1e-12)(a) && near(0.3, 1e-12)(b) && Math.abs(a + b - 1) < 1e-12);
+  check('... and those over 1.001 are left as they are', s.q, ([a, b]) => near(0.7, 1e-12)(a) && near(0.302, 1e-12)(b));
+  check('a member loses its own atoms at its decay constant', s.lambda, [LN2, LN2 / 2, LN2 / 4]);
+  check('... and stands after everything that feeds it', s.order.indexOf('A') > s.order.indexOf('Q') && s.order.indexOf('B') > s.order.indexOf('P'), true);
+}
+{
+  /* Every chain of the file, a becquerel of its start, at a tenth of its
+     half-life, at one and at a hundred of them: what has gone is the share the
+     file gives no daughter for, and nothing is ever less than nothing. */
+  const out = P(`(() => { const bad = [], names = collectRadionuclideNames(datatree); let n = 0;
+    for (const name of names) {
+      const seen = new Set([name]); (function below(rec) { (rec.Progenies || []).forEach((p) => { if (p.name !== 'SF' && !seen.has(p.name)) { seen.add(p.name); below(icrpRn(p.name)); } }); })(icrpRn(name));
+      const s = decaySystem([...seen], icrpRn), start = s.names.map((m) => m === name ? 1 : 0), life = icrpRn(name).Halflife_y;
+      const whole = s.records.every((r, j) => !(s.lambda[j] > 0) || Math.abs(s.rows.reduce((t, row) => t + row.filter((x) => x[0] === j).reduce((u, x) => u + x[1], 0), 0) - 1) < 1e-12);
+      const run = decayOver(s, start, [0, life / 10, life, life * 100]);
+      const total = run.mol.map((m) => m.reduce((a, b) => a + b, 0));
+      n += whole ? 1 : 0;
+      run.A.forEach((A, t) => { if (A.some((v) => !(v >= 0)) || run.mol[t].some((v) => !(v >= 0))) bad.push(name + ': less than nothing'); });
+      total.forEach((v, t) => { if (v > total[0] * (1 + 1e-11) || (whole && Math.abs(v / total[0] - 1) > 1e-11)) bad.push(name + ': ' + v / total[0] + ' of its atoms at time ' + t); });
+      if (Math.abs(run.A[2][s.at.get(name)] - 0.5) > 1e-12) bad.push(name + ': ' + run.A[2][s.at.get(name)] + ' Bq after a half-life');
+    }
+    return { bad, n }; })()`);
+  check('every chain: half a becquerel after a half-life, no atom lost or made in 100 of them, and none less than nothing', out.bad.slice(0, 5), []);
+  console.log(`      (${out.n} of them have a daughter for every decay)`);
+}
+{
+  const u = P(`(() => { const names = ['U-238']; for (const n of names) for (const p of icrpRn(n).Progenies || []) if (p.name !== 'SF' && !names.includes(p.name)) names.push(p.name);
+    const s = decaySystem(names, icrpRn), r = equilibrium(s, 'U-238'), share = sharesReaching(s, 'U-238');
+    const grown = decayTo(s, s.names.map((n) => n === 'U-238' ? 1 : 0), 1e7);
+    const of = (a, n) => a[s.at.get(n)];
+    return { th: of(r, 'Th-234'), pa: of(r, 'Pa-234m'), u4: of(r, 'U-234'), rn: of(r, 'Rn-222'), tl: of(r, 'Tl-210'), pb: of(r, 'Pb-206'), first: r[0],
+      worst: Math.max(...s.names.map((n, i) => r[i] > 0 ? Math.abs(grown.A[i] / grown.A[0] / r[i] - 1) : 0)),
+      share: [of(share, 'U-238'), of(share, 'Pa-234m'), of(share, 'Pb-206'), of(share, 'Tl-210')] }; })()`);
+  check('U-238 in equilibrium: Th-234 and Rn-222 a becquerel for each of its own, and none of Pb-206',
+    [u.first, u.th, u.rn, u.pb], ([f, t, r, p]) => f === 1 && Math.abs(t - 1) < 1e-6 && r > 1 && r < 1.0001 && p === 0);
+  check('... Pa-234m and Tl-210 by their branches', [u.pa, u.tl], ([a, b]) => near(P(`icrpRn('Th-234').Progenies.find((p) => p.name === 'Pa-234m').br`), 1e-6)(a) && b > 1.9e-4 && b < 2.2e-4);
+  check('... which is what ten million years bring it to', u.worst, (v) => v < 1e-9);
+  check('... and all of its decays end in Pb-206, but for the half in a million that are fissions', u.share, ([a, b, c, d]) => a === 1 && near(1, 1e-6)(b) && b < 1
+    && near(1 - c, 1e-9)(P(`icrpRn('U-238').Progenies.find((p) => p.name === 'SF').br`)) && d > 1.9e-4 && d < 2.2e-4);
+  const long = P(`(() => { const by = { P: { name: 'P', Halflife_y: 1, Progenies: [{ name: 'D', br: 1 }] }, D: { name: 'D', Halflife_y: 5, Progenies: [{ name: 'E', br: 1 }] }, E: { name: 'E', Halflife_y: 0.1, Progenies: [] } };
+    return Array.from(equilibrium(decaySystem(['P', 'D', 'E'], (n) => by[n]), 'P')); })()`);
+  check('a daughter that outlives the start never comes into equilibrium with it, nor what that one feeds', long, [1, 0, 0]);
 }
 
 /* The units of time, to the last bit as the page has always worked them out. */
-const Y = P('YEAR_DAYS');
+const Y = Y0();
 check('the year is the tropical year of rndecaydata.js', Y, 365.242196);
 check('the years in a second, a minute, an hour, a day and a year',
   P(`['second', 'minute', 'hour', 'day', 'year'].map(yearsIn)`), [1 / 60 / 60 / 24 / Y, 1 / 60 / 24 / Y, 1 / 24 / Y, 1 / Y, 1]);
@@ -128,6 +214,26 @@ check('moles in a becquerel of a nuclide with a half-life of a year: a year of s
     P(`['Bq', 'Mole', 'Total_energy', 'DCC_ing'].map(u => quantityFactor(__rec, u))`), [1, P('molesPerBq(__rec)'), 1.75, 1.3e-8]);
 }
 {
+  /* 30 g/mol, of a nuclide the file does not have the mass of. */
+  page.__rec = { name: 'Xx-30', Element: 'Xx', A: 30, Halflife_y: 2, Alpha_energy: 4, Electron_energy: 1, Photon_energy: 0 };
+  check('... and grams, by the mass number where no mass is known, and watts',
+    P(`[quantityFactor(__rec, 'Mass') / molesPerBq(__rec), quantityFactor(__rec, 'Heat')]`), ([m, w]) => near(30, 1e-12)(m) && near(5 * 1.602176634e-13, 1e-12)(w * 1) && Math.abs(w / (5 * 1.602176634e-13) - 1) < 1e-12);
+  check('a gram of Ra-226 is a curie, to its 1 % over', P(`1 / quantityFactor(icrpRn('Ra-226'), 'Mass') / 3.7e10`), near(0.988, 1e-3));
+  check('an isomer weighs what its ground state does', P(`[molarMass(icrpRn('Tc-99m')), molarMass({ name: 'Tc-99m1', Element: 'Tc', A: 99 })]`), ([a, b]) => Math.abs(a - 98.906) < 0.01 && Math.abs(b - 98.906) < 0.01);
+  check('a stable member is counted in moles and grams, not in becquerels, watts or sieverts',
+    P(`['Mole', 'Mass', 'Bq', 'Heat', 'DCC_ing'].map((u) => quantityOf(icrpRn('Pb-206'), u, 0, 2))`), ([m, g, ...rest]) => m === 2 && Math.abs(g - 411.95) < 0.05 && rest.every((v) => v === 0));
+  const v = P(`(() => { const by = { P: { name: 'P', Element: 'P', A: 1, Halflife_y: 1, Progenies: [{ name: 'D', br: 1 }] }, D: { name: 'D', Element: 'D', A: 1, Halflife: 'Stable', Halflife_y: 0 } };
+    const s = decaySystem(['P', 'D'], (n) => by[n]), run = decayOver(s, [8, 0], [0, 1, 3]);
+    return [valuesOver(s, run, 'Bq', ['P', 'D']), valuesOver(s, run, 'Mole', ['P', 'D']), molesPerBq(by.P)]; })()`);
+  check('the chart\'s rows: a stable member only where nuclides are counted, and their sum', [v[0].rows.map((r) => r.name), v[1].rows.map((r) => r.name)], [['P'], ['P', 'D']]);
+  check('... 8, 4 and 1 Bq, and the moles all there', [v[0].total, v[1].total.map((x) => x / (8 * v[2]))], ([a, b]) => [8, 4, 1].every((w, i) => near(w, 1e-13)(a[i])) && b.every((x) => near(1, 1e-13)(x)));
+  const grid = P('timeGrid(1000, 601)');
+  check('the times of a chart: the start, then 600 steps over six decades, ending on the horizon exactly',
+    [grid.length, grid[0], grid[grid.length - 1], grid[1]], ([n, a, z, one]) => n === 602 && a === 0 && z === 1000 && Math.abs(one / 1e-3 - 1) < 1e-12);
+  /* 1e-6 of 2030 times 1e6 is not 2030 to the last bit, nor is it for these others. */
+  check('... exactly where the steps multiplied out miss it by the last bit too', P('[0.495, 1.98, 7.99, 2030, 4060].map((t) => timeGrid(t, CHART_POINTS)[CHART_POINTS] === t)'), [true, true, true, true, true]);
+}
+{
   const out = P(`prepareDataForXAxis([{ x: [0, 1, 2], y: [4, 5, 6], name: 'a' }], 'log')`);
   check('a log axis leaves out the point at no time, and the values stay with their times', out, [{ x: [1, 2], y: [5, 6], name: 'a' }]);
   check('a linear axis keeps every point', P(`prepareDataForXAxis([{ x: [0, 1], y: [4, 5] }], 'linear')`), [{ x: [0, 1], y: [4, 5] }]);
@@ -142,11 +248,37 @@ check('moles in a becquerel of a nuclide with a half-life of a year: a year of s
   check('... with ENSDF\'s chain settings, and text with a comma quoted',
     P(`chartCsv({ source: 'ENSDF 2026-01, read', settings: { branch: { text: 'All branches' }, life: { text: 'Over 1 s' } }, quantity: 'Bq', timeunit: 'day', names: [], inventory: [], traces: [] })`).split('\r\n').slice(1, 3),
     ['Data source,"ENSDF 2026-01, read"', 'Chain settings,All branches,Over 1 s']);
+  const table = `{ source: 'ICRP 107', settings: null, quantity: 'Activity', startUnit: 'Bq', timeunit: 'year', times: [1, 2500000],
+    rows: [{ name: 'Sr-90', life: '28.79 y', start: 1000, values: [976.2, 0] }, { name: 'Y-90', life: '64.1 h', start: 0, values: [976.4, 0] }], total: [1952.6, 0], totalStart: 1000 }`;
+  check('the table: a heading for each time, a row for each member and their sum', P(`tableRows(${table})`),
+    [['Nuclide', 'Half-life', 'At the start (Bq)', '1 year', '2.5e6 years'], ['Sr-90', '28.79 y', 1000, 976.2, 0], ['Y-90', '64.1 h', 0, 976.4, 0], ['Total', '', 1000, 1952.6, 0]]);
+  check('... and as a CSV file', P(`tableCsv(${table})`).split('\r\n'),
+    ['\ufeffRDC export', 'Data source,ICRP 107', 'Quantity,Activity', 'Time unit,year', '', 'Nuclide,Half-life,At the start (Bq),1 year,2.5e6 years',
+      'Sr-90,28.79 y,1000.00000000,976.200000000,0.00000000000', 'Y-90,64.1 h,0.00000000000,976.400000000,0.00000000000', 'Total,,1000.00000000,1952.60000000,0.00000000000']);
+}
+{
+  const sheets = P(`(() => { const names = ['Cs-137', 'Ba-137m', 'Ba-137'], s = decaySystem(names, icrpRn);
+    return { names: s.names, members: memberRows(s, 'Cs-137', s.names.map((n) => n === 'Cs-137' ? 5 : 0)), branches: branchRows(s),
+      chart: chartRows({ timeunit: 'year', times: [0, 1], rows: [{ name: 'Cs-137', values: [5, 4.9] }, { name: 'Ba-137m', values: [0, 4.6] }], total: [5, 9.5] }) }; })()`);
+  const cs = sheets.members[1], stable = sheets.members[3];
+  check('the workbook\'s nuclides: a column under each heading', sheets.members.map((r) => r.length), Array(4).fill(15));
+  check('... Cs-137: its half-life in seconds, 3.2 TBq to the gram, all of the start\'s decays, 5 Bq at the start', [cs[0], cs[1], cs[2], cs[4], cs[6], cs[13], cs[14]],
+    ([n, z, a, s, b, share, at]) => n === 'Cs-137' && z === 55 && a === 137 && Math.abs(s / (30.1671 * 86400 * Y) - 1) < 1e-3 && Math.abs(b / 3.2e12 - 1) < 0.01 && share === 1 && at === 5);
+  check('... and Ba-137, which is stable: no half-life, energy, dose or activity, and all of the decays end there', [stable.map((v, i) => (v === null ? i : -1)).filter((i) => i >= 0), stable[13]],
+    ([empty, share]) => empty.join() === '4,5,6,8,9,10,11,12,14' && near(1, 1e-5)(share));
+  check('the workbook\'s branches: from, how, to and how much', sheets.branches, (r) => r.length === 4 && r[0].length === 6
+    && r.slice(1).map((x) => x.slice(0, 3).join(' ')).sort().join('; ') === 'Ba-137m IT Ba-137; Cs-137 \u03b2- Ba-137; Cs-137 \u03b2- Ba-137m'
+    && Math.abs(r.slice(1).filter((x) => x[0] === 'Cs-137').reduce((t, x) => t + x[3], 0) - 1) < 1e-5);
+  check('... a branch that is fission by that word, and a share for each of the parent\'s ways',
+    P(`branchRows(decaySystem(['U-238', 'Th-234'], icrpRn)).slice(1).filter((r) => r[0] === 'U-238').map((r) => r.slice(0, 5))`),
+    (r) => r.length === 2 && r.map((x) => x.slice(1, 3).join(' ')).sort().join('; ') === 'SF fission; \u03b1 Th-234' && Math.abs(r[0][3] + r[1][3] - 1) < 1e-6 && r.every((x) => x[4] === ''));
+  check('... and the chart\'s values, a column for each line and their sum', sheets.chart, [['Time (years)', 'Cs-137', 'Ba-137m', 'Total'], [0, 5, 0, 5], [1, 4.9, 4.6, 9.5]]);
 }
 
 // ── The chain drawn ──────────────────────────────────────────────────────────
-check('a share on an arrow: in whole percent, in tenths, or as a power of ten',
-  P(`[formatBR(0.37), formatBR(0.012), formatBR(3e-6)]`), ['37%', '1.2%', '3.0\u00d710\u207b\u2074%']);
+check('a share on an arrow: to three digits, or as a power of ten',
+  P(`[0.37, 0.944, 0.012, 0.0016, 3e-6, 1.234e-5].map(formatBR)`), ['37%', '94.4%', '1.2%', '0.16%', '3.0\u00d710\u207b\u2074%', '1.2\u00d710\u207b\u00b3%']);
+check('... four over 99 %, and 100 % of nothing less', P(`[0.9985, 0.9998, 0.99994, 0.99996, 1, 0.99].map(formatBR)`), ['99.85%', '99.98%', '99.99%', '100%', '100%', '99%']);
 check('a share from ENSDF says what is known of it',
   P(`[branchText({ br: 0.5 }), branchText({ known: true, br: 0.5, limit: 'LE' }), branchText({ known: false, br: 0 }),
       branchText({ known: true, br: 0.2, more: true, inferred: true, via: ['A', 'B', 'C', 'D'] }), branchText({ known: true, br: 0.2, via: ['A', 'B'] })]`),
@@ -171,6 +303,20 @@ check('a share from ENSDF says what is known of it',
       return at.x === n.position.x && at.y === n.position.y;
     }), true);
 }
+check('an element\'s discovery: when, and by whom or where', P(`['Hydrogen', 'Iron', 'Copper', 'Arsenic', 'Nihonium'].map((n) => discoveryText(datatree.find((e) => e.text === n).a_attr))`),
+  ['Discovered in 1766 by H. Cavendish.', 'Discovered before 5000 BC in the Middle East.', 'Discovered in 9000 BC in the Middle East.', 'Discovered c. 850\u2013950 by Jabir ibn Hayyan.',
+    'Discovered in 2003\u20132004 by Y. Oganessian et al. (JINR in Dubna) and K. Morita et al. (RIKEN in Wako, Japan).']);
+{
+  /* Words run together, a blank before a comma, powers of ten written flat. */
+  const slips = [];
+  for (const e of P('datatree')) {
+    for (const [key, value] of Object.entries(e.a_attr)) {
+      const m = /\p{Lu}\p{Ll}+(?:and (?=\p{Lu})|et al\.)|\p{Lu}{3}in |[a-z]\((?!s\))|\s{2,}| [,;]|10[\u2212\u2013-]\d|\d[eE]-\d|^\s|\s$/u.exec(String(value));
+      if (m) slips.push(`${e.text} ${key}: ${String(value).slice(Math.max(0, m.index - 20), m.index + 20)}`);
+    }
+  }
+  check('... and no words run together, stray blanks or flat powers of ten in the elements\' texts', slips, []);
+}
 {
   const cells = P('PERIODIC_CELLS');
   const z = cells.map((c) => c[2]);
@@ -191,7 +337,18 @@ check('a number typed in: 6.21E12 and 6,21e12 alike, spaces between digits, a ba
   P(`['6.21E12', '6,21e12', '6 210 000', '.5', '7'].map(readNumber)`), [6.21e12, 6.21e12, 6210000, 0.5, 7]);
 check('... and no sign, hex, Infinity, 1e999 or empty field',
   P(`['-5', '\u22125', '+5', '0x10', 'Infinity', '1e999', '', 'abc'].map(readNumber)`).map((v) => Number.isNaN(v)), [true, true, true, true, true, true, true, true]);
+check('the times typed for the table: in order, each once, a comma inside a number its decimal mark',
+  P(`['1 10 100', '100; 1, 10', '0,5 2,5', '3 1 3', '1e-3', '1 000'].map(readTimes)`), [[1, 10, 100], [1, 10, 100], [0.5, 2.5], [1, 3], [0.001], [0, 1]]);
+check('... and none of a list with a word in it, an empty one, or one of more than sixty',
+  P(`['1 x', '', '  ', Array.from({ length: 61 }, (_, i) => i + 1).join(' '), Array.from({ length: 60 }, (_, i) => i + 1).join(' ')].map((t) => { const r = readTimes(t); return r && r.length; })`), [null, null, null, null, 60]);
+check('the times the table opens with: the horizon and the four powers of ten before it', P('defaultTimes(1000000)'), [100, 1000, 10000, 100000, 1000000]);
+check('a number to be read: digits, or a power of ten', P(`[0, 0.0123456, 1600, 3.66e10, 0.000999, 9999, 12345, NaN].map((v) => numberText(v, 3))`),
+  ['0', '0.0123', '1600', '3.66\u00d710\u00b9\u2070', '9.99\u00d710\u207b\u2074', '1.00\u00d710\u2074', '1.23\u00d710\u2074', '\u2013']);
+check('a number to be typed again', P(`[1000, 0.25, 2500000, 1e-7, 123456].map(shortNumber)`), ['1000', '0.25', '2.5e6', '1e-7', '123456']);
+check('a span of time in words', P(`[0, 1 / 86400 / YEAR_DAYS, 59.99 / 86400 / YEAR_DAYS, 1.17 / 1440 / YEAR_DAYS, 8.0207 / YEAR_DAYS, 1, 30.1, 9999, 75400, 7.04e8, 4.468e9, 1.64e-4 / 86400 / YEAR_DAYS, 3e-7 / 86400 / YEAR_DAYS].map(timeText)`),
+  ['0', '1 s', '1 min', '1.17 min', '8.02 d', '1 y', '30.1 y', '10 ky', '75.4 ky', '704 My', '4.47 By', '164 \u00b5s', '300 ns']);
+check('a half-life without its markup, a mode without its entities', P(`[plainLife('2.01\u00d710<sup>19</sup> y'), modeText('&beta;-'), modeText('&alpha;')]`), ['2.01\u00d710\u00b9\u2079 y', '\u03b2-', '\u03b1']);
 check('a colour as CSS takes it', P('rgbText(COLORS[1])'), 'rgb(255,127,14)');
 
 console.log(`\n${pass} of ${pass + fail} checks pass`);
-process.exit(fail ? 1 : 0);
+process.exitCode = fail ? 1 : 0;

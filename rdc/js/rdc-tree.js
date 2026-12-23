@@ -1,11 +1,12 @@
 /* ==========================================================================
    RADIONUCLIDE DECAY CHAINS (rdc.html): THE ELEMENT LIST AND THE SEARCH
 
-   The list of elements and their radionuclides (jstree), which the chain on
-   show is chosen from; the search field over it, with its list of
-   suggestions (jQuery UI's autocomplete); and an element's box. Loaded last:
-   building the list is what starts the page, by choosing U-238 and then
-   reading the database kept from the last visit. The map of the page's
+   The list of elements and their radionuclides (jstree), each with its
+   half-life, which the chain on show is chosen from; the search field over
+   it, with its list of suggestions (jQuery UI's autocomplete; what they are
+   is rdc-find.js's); and an element's box. Loaded last: building the list is
+   what starts the page, by showing what its address names, or U-238, and
+   then reading the database kept from the last visit. The map of the page's
    scripts is in rdc.js.
    ========================================================================== */
 
@@ -15,16 +16,17 @@ function elementTree() {
 }
 
 /* The kinds of element, as rndatatree.js names them, and the colour of
-   each: its icon in the list and the edge of its box. */
+   each: its icon in the list and the edge of its box. Each stands out from
+   the light theme's ground and from the dark one's. */
 var ELEMENT_COLOURS = {
     Alkali_metal: 'rgb(0,128,0)',
-    Alkaline_earth_metal: 'rgb(86,0,36)',
-    Transition_metal: 'rgb(98,50,236)',
+    Alkaline_earth_metal: 'rgb(184,40,104)',
+    Transition_metal: 'rgb(110,64,240)',
     Post__transition_metal: 'rgb(34,119,84)',
     Metalloid: 'rgb(148,87,0)',
     Reactive_nonmetal: 'rgb(0,96,240)',
-    Noble_gas: 'rgb(255,231,235)',
-    Lanthanide: 'rgb(0,51,85)',
+    Noble_gas: 'rgb(214,112,160)',
+    Lanthanide: 'rgb(0,112,150)',
     Actinide: 'rgb(199,50,0)',
     Unknown_properties: 'rgb(111,103,79)',
 };
@@ -56,10 +58,19 @@ function renderSortState() {
         : 'Sorted by atomic number \u2014 switch to alphabetical';
 }
 
+/* jstree makes the list again to sort it, and lets go of its selection and
+   makes it afresh on the way: the chain on show has nothing to do with that. */
+var listSorting = false;
 function togglesort() {
     Asort = !Asort;
     renderSortState();
+    listSorting = true;
     elementTree().refresh();
+}
+function listSorted() {
+    if (!listSorting) return;
+    listSorting = false;
+    showSelectedRow();
 }
 
 // ── Putting the list away ────────────────────────────────────────────────────
@@ -82,6 +93,7 @@ function setTreeCollapsed(collapsed, moveFocus) {
     /* Only when the person asked for it: moving focus after they picked a
        nuclide would take it off what they were reading. */
     if (moveFocus && collapsed) show.focus({ preventScroll: true });
+    if (!collapsed) showSelectedRow();
     window.setTimeout(graphBoxChanged, 220);
 }
 
@@ -100,9 +112,8 @@ if (isNarrowScreen()) setTreeCollapsed(true, false);
 
 // ── Choosing from the list ───────────────────────────────────────────────────
 /*
-  Only a selection a person made is a request to see the chain. Two are not:
-  the page choosing U-238 once the tree has loaded, and the selection jstree
-  restores after re-sorting the list; both reach the same handler as a tap.
+  Only a selection a person made is a request to see the chain: one the page
+  makes, of U-238 or what an address names, reaches the same handler as a tap.
 
   jstree passes on the event that caused a tap or a key press, and nothing
   for a selection made without one, which tells them apart. The search field
@@ -115,13 +126,18 @@ function userChoseFromTree(data) {
     return !!(data && data.event);
 }
 
-/* The node of the list a text names: its id, its text in any case, or a
-   nuclide written another way (nuclideName). */
+/* Whether it was made for a name typed, or walked to, in the search field:
+   rdc-address.js counts such as one step of Back. */
+var treeSelectionIsTyped = false;
+
+/* The node of the list a text names: its text in any case, or a nuclide
+   written another way (nuclideName). Not by jstree's get_node(), which takes
+   a text it does not know as an id for a selector: I, A and LI, on their way
+   to iodine, astatine and lithium, are elements of HTML, and gave the first
+   row of the list. */
 function findExactTreeNode(tree, value) {
     var query = String(value || '').trim();
     if (!query) return null;
-    var node = tree.get_node(query);
-    if (node && node.id !== '#') return node;
     var flatNodes = tree.get_json('#', { flat: true });
     var byText = function (text) {
         var normalized = String(text).toLocaleLowerCase();
@@ -153,9 +169,9 @@ function nuclideName(text) {
 
 /*
   Choose what a text names in the list, the way a tap on it would: its
-  element opened, the other elements closed (unless told otherwise), and the
-  search field emptied (unless told to keep it). false where it names
-  nothing.
+  element opened, the other elements closed (unless told otherwise), its row
+  brought into view, and the search field emptied (unless told to keep it).
+  false where it names nothing.
 */
 function selectExactTreeNode(value, options) {
     var tree = elementTree();
@@ -164,12 +180,12 @@ function selectExactTreeNode(value, options) {
     if (!target) return false;
     options = options || {};
     tree.search(''); tree.show_all(); tree.deselect_all(true);
-    if (options.closeOtherBranches !== false) tree.close_all();
-    target.parents.slice().reverse().forEach(function (parentId) {
-        if (parentId !== '#') tree.open_node(parentId);
-    });
+    if (options.closeOtherBranches !== false) tree.close_all(null, 0);
+    openRow(tree, target);
     treeSelectionIsUsers = options.userInitiated === true;
+    treeSelectionIsTyped = options.preserveInput === true;
     tree.select_node(target.id);
+    showRow(tree, target.id);
     if (options.preserveInput !== true) {
         SEARCH_FIELD.value = '';
         searchFieldSet();
@@ -177,12 +193,50 @@ function selectExactTreeNode(value, options) {
     return true;
 }
 
+/* The elements over a row opened, at once: a row that is still sliding into
+   its place cannot be brought into view. */
+function openRow(tree, node) {
+    node.parents.slice().reverse().forEach(function (parentId) {
+        if (parentId !== '#') tree.open_node(parentId, null, 0);
+    });
+}
+
+/* A row of the list brought into view, a third of the way down it, if it is
+   not there: the list alone scrolls. */
+function showRow(tree, id) {
+    var item = tree.get_node(id, true);
+    var row = item && item[0] && item[0].querySelector('.jstree-anchor');
+    var list = document.getElementById('tree');
+    if (!row || !list.clientHeight) return;
+    var at = row.getBoundingClientRect(), box = list.getBoundingClientRect();
+    if (at.top < box.top || at.bottom > box.bottom) list.scrollTop += at.top - box.top - box.height / 3;
+}
+function showSelectedRow() {
+    var tree = elementTree(), id = tree && tree.get_selected()[0];
+    if (id) showRow(tree, id);
+}
+
+/** Where a member of the chain stands in the element list, lit there and with
+    the keyboard on it: the chain stays as it is until it is chosen. */
+function findInList(name) {
+    var tree = elementTree(), node = findExactTreeNode(tree, name);
+    if (!node) return;
+    setTreeCollapsed(false, false);
+    tree.show_all();
+    tree.search(node.text);
+    openRow(tree, node);
+    showRow(tree, node.id);
+    var row = tree.get_node(node.id, true)[0].querySelector('.jstree-anchor');
+    if (row) row.focus({ preventScroll: true });
+}
+
 // ── The search ───────────────────────────────────────────────────────────────
 /*
   A name typed in full is chosen at once and stays in the field; anything
-  else is looked for in the element list after a pause. Enter, or leaving
-  the field, chooses what it holds and empties it, or looks for it where it
-  names nothing; Escape empties it.
+  else is looked for in the element list after a pause, by the rule of the
+  suggestions (suggestions()). Enter, or leaving the field, chooses what it
+  holds and empties it, or looks for it where it names nothing; Escape
+  empties it. The / key goes to the field from anywhere on the page.
 
   The list of suggestions under the field sets the field itself, as the
   arrow keys walk it, as an entry is chosen and as Escape gives back what
@@ -194,6 +248,21 @@ function selectExactTreeNode(value, options) {
 var SEARCH_FIELD = document.getElementById('search-input');
 var SEARCH_PAUSE = 200;
 var searchTimer = 0;
+/* The element list on show made ready for them (RdcFind), when first asked for. */
+var searchTable = null;
+/** What a text may be on its way to: [{label, category, life}], the likeliest first. */
+function suggestions(text, limit) {
+    if (dbLoading) return [];
+    if (!searchTable) searchTable = RdcFind.table(DB.tree, lifeInUse);
+    return RdcFind.suggest(searchTable, text, limit);
+}
+/* The same for the element list's own search, which asks of one row after another. */
+var searchHits = { text: null, names: new Set() };
+function isSearchHit(text, node) {
+    if (searchHits.text !== text) searchHits = { text: text, names: new Set(suggestions(text, Infinity).map(function (hit) { return hit.label; })) };
+    return searchHits.names.has(node.text);
+}
+
 var searchRead = '';     // what the field held when it was last read
 var searchChosen = '';   // what was last chosen from it
 
@@ -235,6 +304,7 @@ function commitSearchField() {
     clearTimeout(searchTimer);
     searchChosen = '';
     if (!chooseFromField(false)) elementTree().search(SEARCH_FIELD.value);
+    placeTyped = false;
 }
 
 function wireSearchField() {
@@ -249,6 +319,8 @@ function wireSearchField() {
             event.preventDefault();
             commitSearchField();
         } else if (event.key === 'Escape') {
+            /* With nothing to empty, the key is for what else is open. */
+            if (SEARCH_FIELD.value) event.preventDefault();
             clearTimeout(searchTimer);
             searchChosen = '';
             searchRead = '';
@@ -256,10 +328,16 @@ function wireSearchField() {
             elementTree().search('');
         }
     });
+    document.addEventListener('keydown', function (event) {
+        if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || isTyping(event) || document.querySelector('dialog[open]')) return;
+        event.preventDefault();
+        SEARCH_FIELD.focus();
+        SEARCH_FIELD.select();
+    });
 }
 
-/* The suggestions: every nuclide of the element list under its element, and
-   then the elements (searchSource). */
+/* The suggestions: nuclides under their elements, each with its half-life,
+   and then the elements. */
 $(function () {
     $.widget('custom.catcomplete', $.ui.autocomplete, {
         _create: function () {
@@ -279,7 +357,10 @@ $(function () {
                     currentCategory = item.category;
                 }
                 var li = that._renderItemData(ul, item);
-                if (item.category) li.attr('aria-label', item.category + ' : ' + item.label);
+                /* The half-life is written by the style sheet: the text of a
+                   suggestion is its name. */
+                if (item.life) li.children().attr('data-life', item.life);
+                if (item.category) li.attr('aria-label', item.category + ' : ' + item.label + (item.life ? ', ' + item.life : ''));
             });
         },
         /* The field set by the widget, which raises no input event for it. */
@@ -291,7 +372,7 @@ $(function () {
     });
     $(SEARCH_FIELD).catcomplete({
         delay: 0,
-        source: searchSource(activeTree()),
+        source: function (request, response) { response(suggestions(request.term)); },
         select: function (event, ui) {
             elementTree().show_all();
             elementTree().search(ui.item.value);
@@ -362,6 +443,11 @@ function renderElementInformation(container, node, a) {
         if (text !== undefined) e.textContent = text;
         return e;
     }
+    /* A property's row: what is not known of the element has a dash and no unit. */
+    function labelled(label, value, unit) {
+        var known = !/^(\s*|\u2013|-|NaN|undefined)$/.test(String(value));
+        row([cell('th', label, null, 2), cell('td', known ? value + (unit || '') : '\u2013')]);
+    }
     /* The prose and the electron configuration carry <sub> and <sup>; through
        textContent those read as literal tags in the middle of a sentence. */
     function markupCell(className, colspan, markup) {
@@ -369,7 +455,6 @@ function renderElementInformation(container, node, a) {
         e.appendChild(kvotSanitizeHtml(markup));
         return e;
     }
-    function labelled(label, value) { row([cell('th', label, null, 2), cell('td', value)]); }
 
     var z = cell('td');
     var zb = document.createElement('b');
@@ -389,23 +474,23 @@ function renderElementInformation(container, node, a) {
     row([cell('td', node.text, 'elem-name', 2)]);
     row([cell('td', a.type, 'elem-type', 2)]);
     row([markupCell('elem-info', 3, a.info)]);
-    row([markupCell('elem-discovery', 3, 'Discovered ' + a.year + ' by ' + a.discoverer + '. ' + a.note)]);
+    row([markupCell('elem-discovery', 3, discoveryText(a) + ' ' + a.note)]);
     labelled('Origin of name', a.origin_name);
-    labelled('Atomic mass', a.weight + ' g/mol');
+    labelled('Atomic mass', a.weight, ' g/mol');
     var phase = cell('td', a.phase);
     phase.className = String(a.phase || '').replace(' (expected)', '');
     row([cell('th', 'Standard state', null, 2), phase]);
     row([cell('th', 'Electron configuration', null, 2), markupCell(null, 0, a.electron)]);
     labelled('Oxidation states', a.oxi);
     labelled('Electronegativity (Pauling)', a.electro);
-    labelled('Atomic radius (van der Waals)', a.radius + ' pm');
-    labelled('Ionization energy', a.ion + ' eV');
-    labelled('Electron affinity', a.affin + ' eV');
-    labelled('Melting point', a.melting + '°C');
-    labelled('Boiling point', a.boiling + '°C');
-    labelled('Specific heat capacity', a.heat + ' J/g·K');
-    labelled('Density', a.density + ' g/cm³');
-    labelled("Abundance (Earth's crust)", a.abundance + ' mg/kg');
+    labelled('Atomic radius (van der Waals)', a.radius, ' pm');
+    labelled('Ionization energy', a.ion, ' eV');
+    labelled('Electron affinity', a.affin, ' eV');
+    labelled('Melting point', a.melting, '\u00a0\u00b0C');
+    labelled('Boiling point', a.boiling, '\u00a0\u00b0C');
+    labelled('Specific heat capacity', a.heat, ' J/(g\u00b7K)');
+    labelled('Density', a.density, ' g/cm³');
+    labelled("Abundance (Earth's crust)", a.abundance, ' mg/kg');
     labelled('Block', a.block);
     labelled('Origin', a.origin);
     container.appendChild(table);
@@ -425,16 +510,31 @@ Object.keys(ELEMENT_COLOURS).forEach(function (type) {
     TREE_TYPES[type] = { icon: makeElementIcon(ELEMENT_COLOURS[type]) };
 });
 
+/* The element list on show as jstree takes it: each nuclide with its
+   half-life, which the style sheet writes at the end of its row. */
+function listData() {
+    searchTable = null;
+    searchHits.text = null;
+    return activeTree().map(function (element) {
+        return {
+            text: element.text, type: element.type, a_attr: element.a_attr,
+            children: element.children.map(function (child) { return { text: child.text, type: child.type, a_attr: { 'data-life': lifeInUse(child.text) } }; }),
+        };
+    });
+}
+
 $('#tree').jstree({
     'core': {
         'multiple': false,
-        'data': activeTree()
+        'animation': REDUCED_MOTION && REDUCED_MOTION.matches ? 0 : 200,
+        'data': listData()
     },
     'types': TREE_TYPES,
     plugins: ['search', 'types', 'themes', 'sort'],
     'search': {
         'case_sensitive': false,
         'show_only_matches': false,
+        'search_callback': isSearchHit,
     },
     /* The elements by atomic number, or by name; each one's nuclides by name,
        numbers in order (H-3 before H-10). */
@@ -449,10 +549,12 @@ $('#tree').jstree({
         return (za - zb) || nodeA.text.localeCompare(nodeB.text);
     },
 }).on('changed.jstree', function (e, data) {
-    /* Read once per change, whatever the selection turns out to be: the flag
-       is spent here even when an element rather than a nuclide was picked, so
-       it cannot survive into the next change. */
-    var chosenByUser = userChoseFromTree(data);
+    if (listSorting) return;
+    /* Read once per change, whatever the selection turns out to be: the flags
+       are spent here even when an element rather than a nuclide was picked,
+       so that they cannot survive into the next change. */
+    var chosenByUser = userChoseFromTree(data), typed = treeSelectionIsTyped;
+    treeSelectionIsTyped = false;
     elementTree().show_all();
     elementTree().search('');
     var node = data.instance.get_node(data.selected[0]);
@@ -460,14 +562,22 @@ $('#tree').jstree({
     /* Spent here too: only the selection it was meant for draws with it. */
     var keep = redrawKeep && node && redrawKeep.name === node.text ? redrawKeep : null;
     redrawKeep = null;
+    /* What the chain has that this one takes the place of, for coming back. */
+    if (chosenByUser) leavePlace();
 
     if (node && isNuclideNode(node)) {
         infodiv.classList.remove('show');
         /* Choosing a nuclide is a request to see its chain, which on a phone
            is behind the list that was just used to choose it. */
         if (chosenByUser && isNarrowScreen()) setTreeCollapsed(true, false);
+        /* The chain on show asked for again stays as it is, with its amounts. */
+        if (chosenByUser && CY.nodes().nonempty() && CY.nodes().first().id() === node.text) return;
+        if (chosenByUser && node.text !== placeName) choosePlace(node.text, typed);
+        placeName = node.text;
         drawChain(node.text, keep);
+        if (chosenByUser) settlePlace();
     } else {
+        hideCard();
         CY.elements().remove();
         CHAIN_RECORDS = DB.ensdf ? new Map() : null;
         if (node) {
@@ -476,6 +586,7 @@ $('#tree').jstree({
             infodiv.classList.add('show');
         }
     }
+    renderDbTitle();
     runAndUpdateChart();
 }).on('search.jstree', function (event, data) {
     /* Nothing found for what was asked: an empty list says so. */
@@ -486,9 +597,13 @@ $('#tree').jstree({
        list again. An empty search is not a search to jstree: it clears the
        last one, and raises this rather than search.jstree. */
     elementTree().show_all();
-}).on('loaded.jstree', function () {
+}).on('ready.jstree', function () {
     /* While another database is read the list is empty, and what it is to
-       show is chosen once it is not. */
-    if (!dbLoading && !selectExactTreeNode('U-238')) showUserError('The default radionuclide U-238 could not be found in the tree.');
+       show is chosen once it is not. Not at loaded.jstree: what is selected
+       then is announced once more when the list is ready. */
+    if (!dbLoading) showPlace(bootPlace, placeKept());
     startDatabases();
-}).on('refresh.jstree', afterTreeRefresh);
+}).on('refresh.jstree', function () {
+    listSorted();
+    afterTreeRefresh();
+});

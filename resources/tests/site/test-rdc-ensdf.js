@@ -10,7 +10,9 @@
    - half-lives in the words of the ICRP 107 file, and nothing in them but
      numbers, units and the one <sup> the label may carry;
    - decay modes as the ICRP 107 file writes them;
-   - the dose coefficients each state takes from ICRP 107, by half-life;
+   - the dose coefficients each state takes from ICRP 107, by half-life,
+     and those of the members left out of a chain counted with the member
+     that feeds them;
    - every chain the element list can start, at two settings: each member's
      arrows carry the shares ensdf-core.js's decay system moves -- so the
      page's decay is the Chart of Nuclides' -- every arrow ends at a member
@@ -97,6 +99,41 @@ check('decay modes as the ICRP 107 file writes them, the rest as ENSDF does',
   check('an isomer takes the ICRP 107 isomer with its half-life: 178m2Hf is Hf-178m, 192m2Ir is Ir-192n', [dcc('Hf-178m2')[0], dcc('Ir-192m2')[0]], ['Hf-178m', 'Ir-192n']);
   check('ICRP 107 calls 178Ta\'s 2.36 h state the isomer; ENSDF its ground state, which takes those coefficients', dcc('Ta-178')[0], 'Ta-178m');
   check('a state that ICRP 107 does not have takes none (209Bi, 212m1Bi)', [dcc('Bi-209'), dcc('Bi-212m1')], [null, null]);
+}
+
+/* ── Members left out ───────────────────────────────────────────────── */
+/* A member left out of a chain for its short life decays as fast as it is made:
+   its dose coefficients count with those of the one that feeds it, by the share
+   of that one's decays that reach it. Every chain ICRP 107's list can start, with
+   the members under a year left out, against shares followed down the file itself;
+   shares that add up to a trace over one are scaled to one, as the decay takes them. */
+{
+  const icrp = R.icrpDatabase(decaydata);
+  const by = new Map(decaydata.map((d) => [d.name, d]));
+  const year = C.LIFE_OPTIONS.find((o) => o.id === '1y').life;
+  const off = [];
+  let members = 0, fed = 0;
+  for (const name of icrp.states.keys()) {
+    const short = (d) => d.name !== name && d.Halflife !== 'Stable' && d.Halflife_y * R.YEAR < year;
+    for (const rec of R.chain(icrp, name, { life: '1y', minBranch: '0' }).records.values()) {
+      if (!(rec.Halflife_y > 0)) continue;
+      const want = { ing: 0, ext: 0, shares: new Map() };
+      const down = (d, share) => {
+        want.ing += share * d.DCC_ing;
+        want.ext += share * d.DCC_ext;
+        if (d.name !== rec.name) want.shares.set(d.name, (want.shares.get(d.name) || 0) + share);
+        const all = d.Progenies.reduce((sum, p) => sum + p.br, 0);
+        for (const p of d.Progenies) { const to = by.get(p.name); if (to && p.br > 0 && short(to)) down(to, share * p.br / (all > 1 && all <= 1.001 ? all : 1)); }
+      };
+      down(by.get(rec.name), 1);
+      members++;
+      if (want.shares.size) fed++;
+      const same = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(a, b);
+      if (!same(rec.DCC_ing, want.ing) || !same(rec.DCC_ext, want.ext) || rec.carried.length !== want.shares.size || !rec.carried.every((c) => same(c.share, want.shares.get(c.name) || 0))) off.push(`${name}: ${rec.name}`);
+    }
+  }
+  console.log(`      (${members} members of ICRP 107's chains, ${fed} of them with members left out below)`);
+  check('the dose coefficients of the members left out count with the one that feeds them, by its share', [off.length, off.slice(0, 5), fed > 1000], [0, [], true]);
 }
 
 /* ── Every chain, at two settings ───────────────────────────────────── */

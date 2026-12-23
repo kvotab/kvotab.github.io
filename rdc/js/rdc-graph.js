@@ -2,15 +2,17 @@
    RADIONUCLIDE DECAY CHAINS (rdc.html): THE CHAIN DRAWN
 
    The decay chain as a graph (cytoscape): a circle for each member, filled
-   to its share of what the chart shows; a nuclide's menu, by a right-click
-   or a tap, with its initial inventory and its line in the chart; and the
-   chain as a PNG. The map of the page's scripts is in rdc.js.
+   to its share of what the chart shows, and arrows that keep clear of the
+   circles; zooming, by the buttons at its foot too; going from member to
+   member by the arrow keys; and a nuclide's menu, by a right-click or a tap,
+   with its initial inventory and its line in the chart. The map of the
+   page's scripts is in rdc.js.
    ========================================================================== */
 
 // ── The circles ──────────────────────────────────────────────────────────────
 var SVG_DATA = 'data:image/svg+xml;charset=utf-8,';
 var EMPTY_IMAGE = SVG_DATA + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
-var NUCLIDE_SIZE = 80;
+var FISSION_SIZE = 10;
 /* A circle's border, as drawn and as given back when the pointer leaves it. */
 var NUCLIDE_BORDER = 2;
 
@@ -96,8 +98,17 @@ var CY = cytoscape({
             'background-color': function (element) { return themeColour(isFission(element) ? 'textBg' : 'nodeBg'); },
             'border-color': function (element) { return themeColour(isFission(element) ? 'textBg' : 'edge'); },
             'border-width': function (element) { return isFission(element) ? 0 : NUCLIDE_BORDER; },
-            height: function (element) { return isFission(element) ? 10 : NUCLIDE_SIZE; },
-            width: function (element) { return isFission(element) ? 10 : NUCLIDE_SIZE; },
+            height: function (element) { return isFission(element) ? FISSION_SIZE : NUCLIDE_SIZE; },
+            width: function (element) { return isFission(element) ? FISSION_SIZE : NUCLIDE_SIZE; },
+        }
+    }, {
+        /* The member the card or the keyboard is on (markMember()). */
+        selector: 'node.current',
+        style: {
+            'underlay-color': function () { return themeColour('current'); },
+            'underlay-opacity': 0.45,
+            'underlay-padding': 7,
+            'underlay-shape': 'ellipse',
         }
     }, {
         selector: 'edge',
@@ -107,20 +118,27 @@ var CY = cytoscape({
             'line-color': function () { return themeColour('edge'); },
             'target-arrow-color': function () { return themeColour('edge'); },
             'target-arrow-shape': 'triangle',
-            'curve-style': 'bezier',
-            'font-family': 'sans-serif',
+            'curve-style': 'straight',
+            'font-family': 'helvetica neue, helvetica, liberation sans, arial, sans-serif',
             'color': function () { return themeColour('text'); },
-            'font-size': '10px',
+            'font-size': '12px',
             'text-background-color': function () { return themeColour('textBg'); },
             'text-background-shape': 'rectangle',
             'text-background-opacity': '1',
             'text-wrap': 'wrap',
-            'label': function (element) {
-                return element.data('mode').replace('&beta;', '\u03B2').replace('&alpha;', '\u03B1') + '\n' + element.data('br');
-            },
+            'label': function (element) { return modeText(element.data('mode')) + '\n' + element.data('br'); },
             'line-style': function (element) {
                 return element.data('mode') === 'SF' ? 'dashed' : 'solid';
             },
+        }
+    }, {
+        /* An arrow bent past a circle in its way (routeArrows()). */
+        selector: 'edge[bend]',
+        style: {
+            'curve-style': 'unbundled-bezier',
+            'edge-distances': 'node-position',
+            'control-point-distances': function (element) { return element.data('bend').distance; },
+            'control-point-weights': function (element) { return element.data('bend').weight; },
         }
     }],
     minZoom: 0.5,
@@ -136,10 +154,42 @@ function decayingMembers() {
     }).map(function (node) { return node.id(); });
 }
 
+/** The ids of all the members, stable ones too, in the order they were drawn. */
+function chainMembers() {
+    return CY.nodes().filter(function (node) { return !isFission(node); }).map(function (node) { return node.id(); });
+}
+
+// ── The arrows ───────────────────────────────────────────────────────────────
+/* The circles and the arrows as rdc-route.js and the picture take them. */
+function chainCircles() {
+    return CY.nodes().map(function (node) {
+        return { id: node.id(), x: node.position('x'), y: node.position('y'), r: (isFission(node) ? FISSION_SIZE : NUCLIDE_SIZE) / 2 };
+    });
+}
+
+/* The straight way from one member to another may lie behind a third, and
+   the arrow then looks as if it ended there: it is bent past it. Worked out
+   from where the circles are, so again when one has been moved. */
+function routeArrows() {
+    var bends = RdcRoute.bends(chainCircles(), CY.edges().map(function (edge) {
+        return { id: edge.id(), source: edge.data('source'), target: edge.data('target') };
+    }));
+    CY.batch(function () {
+        CY.edges().forEach(function (edge) {
+            var bend = bends.get(edge.id());
+            if (bend) edge.data('bend', bend); else edge.removeData('bend');
+        });
+    });
+}
+CY.on('dragfree', 'node', routeArrows);
+
 // ── Zoom ─────────────────────────────────────────────────────────────────────
-/* The padding fit() leaves around the chain, on each side. */
+/* The padding left around the chain when it is fitted to its box: at the
+   foot, room for the buttons and the time laid over it. */
 var GRAPH_FIT_PADDING = 20;
+var GRAPH_FIT_FOOT = 54;
 var GRAPH_ZOOM_FLOOR = 0.5;
+var GRAPH_ZOOM_STEP = 1.25;
 
 /*
   How far out you may zoom has to follow what is on screen. The floor was a
@@ -158,7 +208,7 @@ function relaxZoomFloor() {
     var width = CY.width(), height = CY.height();
     if (box && box.w > 0 && box.h > 0 && width > 0 && height > 0) {
         var toFit = Math.min((width - 2 * GRAPH_FIT_PADDING) / box.w,
-                             (height - 2 * GRAPH_FIT_PADDING) / box.h);
+                             (height - GRAPH_FIT_PADDING - GRAPH_FIT_FOOT) / box.h);
         /* A little past a perfect fit, so the chain can sit inside the screen
            rather than exactly filling it. */
         floor = Math.max(0.05, Math.min(GRAPH_ZOOM_FLOOR, toFit * 0.8));
@@ -166,12 +216,42 @@ function relaxZoomFloor() {
     CY.minZoom(floor);
 }
 
-/* Always together: fitting against a floor that has not been recomputed is
+/* The whole chain in its box, over what is laid along the foot of it. Always
+   with the floor worked out afresh: fitting against one that has not been is
    what the bug was. */
 function fitDecayGraph() {
     relaxZoomFloor();
-    CY.fit([], GRAPH_FIT_PADDING);
+    var box = CY.elements().boundingBox();
+    var width = CY.width(), height = CY.height();
+    if (!(box.w > 0 && box.h > 0 && width > 0 && height > 0)) return;
+    var roomW = width - 2 * GRAPH_FIT_PADDING, roomH = height - GRAPH_FIT_PADDING - GRAPH_FIT_FOOT;
+    var zoom = Math.min(CY.maxZoom(), Math.max(CY.minZoom(), Math.min(roomW / box.w, roomH / box.h)));
+    CY.viewport({
+        zoom: zoom,
+        pan: {
+            x: GRAPH_FIT_PADDING + roomW / 2 - zoom * (box.x1 + box.x2) / 2,
+            y: GRAPH_FIT_PADDING + roomH / 2 - zoom * (box.y1 + box.y2) / 2,
+        },
+    });
 }
+
+/* Closer or further, about the middle of the box. */
+function zoomGraph(factor) {
+    CY.zoom({ level: CY.zoom() * factor, renderedPosition: { x: CY.width() / 2, y: CY.height() / 2 } });
+}
+
+/* The chain as it was drawn: every circle that was moved back in its place,
+   and all of it in view. */
+function resetGraph() {
+    CY.batch(function () {
+        CY.nodes().forEach(function (node) { if (node.data('home')) node.position(Object.assign({}, node.data('home'))); });
+    });
+    routeArrows();
+    fitDecayGraph();
+}
+document.getElementById('zoomIn').addEventListener('click', function () { zoomGraph(GRAPH_ZOOM_STEP); });
+document.getElementById('zoomOut').addEventListener('click', function () { zoomGraph(1 / GRAPH_ZOOM_STEP); });
+document.getElementById('zoomFit').addEventListener('click', resetGraph);
 
 /* The graph's box changed without the window changing, and cytoscape only
    listens to the window: the full window, the element list put away or
@@ -225,21 +305,138 @@ onThemeChange(function () {
     });
 });
 
-CY.on('mouseover', 'node', function (e) { styleBorder(e.target.id(), true); });
-CY.on('mouseout', 'node', function (e) { styleBorder(e.target.id(), false); });
+var pointedAt = null;
+CY.on('mouseover', 'node', function (e) { pointedAt = e.target.id(); styleBorder(pointedAt, true); });
+CY.on('mouseout', 'node', function (e) { pointedAt = null; styleBorder(e.target.id(), false); });
+
+// ── Going from member to member ──────────────────────────────────────────────
+/*
+  The graph is one stop of the Tab key, and in it the arrow keys go from
+  member to member, each to the nearest one on that side: Home to the start,
+  End to the last. Enter opens the card of the member they are on, Shift+F10
+  or the menu key its menu, + and - zoom and 0 fits the chain. The member is
+  marked on the graph, said in the line a screen reader reads out, and kept
+  in view.
+*/
+var GRAPH = document.getElementById('cy');
+/* Cytoscape hears the pointer inside the graph alone: one that goes from a
+   circle straight on to the chart's window, or to the bar, is not said to
+   have left the circle, which stayed lit. Its own note of the circle is
+   cleared too, or coming back to the same one would not light it. */
+GRAPH.addEventListener('mouseleave', function () {
+    if (!pointedAt) return;
+    styleBorder(pointedAt, false);
+    pointedAt = null;
+    var hover = CY.renderer().hoverData;
+    if (hover) hover.last = null;
+});
+var currentMember = null;
+
+function markMember(name) {
+    currentMember = name;
+    CY.nodes('.current').removeClass('current');
+    if (name) CY.getElementById(name).addClass('current');
+}
+
+/* What is read out of a member: its half-life and what it decays to. */
+function memberText(name) {
+    var rec = getRn(name);
+    var text = name + ', ' + (rec.Halflife === 'Stable' ? 'stable' : rec.Halflife === '?' ? 'no half-life given' : 'half-life ' + plainLife(rec.Halflife));
+    var ways = decays(rec) ? (rec.Progenies || []).map(function (p) {
+        return modeText(p.mode) + (p.name === 'SF' ? '' : ' to ' + p.name) + ' ' + branchText(p).split('\n')[0];
+    }) : [];
+    return text + (ways.length ? '. ' + ways.join('; ') : '') + '.';
+}
+
+/* The part of the graph's box that nothing lies over: not its foot, nor what
+   the nuclide's card covers, at the left or, on a phone, from below. */
+function graphRoom() {
+    var room = { left: 0, top: 0, right: CY.width(), bottom: CY.height() - GRAPH_FIT_FOOT };
+    if (!cardIsOpen()) return room;
+    var box = GRAPH.getBoundingClientRect(), card = CARD.getBoundingClientRect();
+    if (isNarrowScreen()) room.bottom = Math.min(room.bottom, card.top - box.top);
+    else room.left = Math.min(card.right - box.left, room.right / 2);
+    return room;
+}
+
+/* Brought into view, with room for its circle, if it is not. */
+function showMember(name) {
+    var node = CY.getElementById(name);
+    if (node.empty()) return;
+    var room = graphRoom(), at = node.renderedPosition(), r = node.renderedWidth() / 2 + 10;
+    var dx = Math.max(0, room.left + r - at.x) - Math.max(0, at.x + r - room.right);
+    var dy = Math.max(0, room.top + r - at.y) - Math.max(0, at.y + r - room.bottom);
+    if (dx || dy) CY.panBy({ x: dx, y: dy });
+}
+
+/* The nearest member on one side of another: along the way asked for first,
+   a step aside counting twice. */
+function memberBeside(name, dx, dy) {
+    var from = CY.getElementById(name).position();
+    var best = null;
+    CY.nodes().forEach(function (node) {
+        if (isFission(node) || node.id() === name) return;
+        var x = node.position('x') - from.x, y = node.position('y') - from.y;
+        var along = x * dx + y * dy, aside = Math.abs(x * dy) + Math.abs(y * dx);
+        if (along <= 1 || aside > along * 2.5) return;
+        var far = along + 2 * aside;
+        if (!best || far < best.far) best = { far: far, id: node.id() };
+    });
+    return best && best.id;
+}
+
+function goToMember(name) {
+    if (!name) return;
+    markMember(name);
+    showMember(name);
+    document.getElementById('graphSay').textContent = memberText(name);
+    if (cardIsOpen()) showCard(name);
+}
+
+var GRAPH_STEPS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+GRAPH.addEventListener('keydown', function (event) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    var members = chainMembers();
+    var step = GRAPH_STEPS[event.key];
+    var on = members.includes(currentMember) ? currentMember : null;
+    if (step) goToMember(on ? memberBeside(on, step[0], step[1]) : members[0]);
+    else if (event.key === 'Home') goToMember(members[0]);
+    else if (event.key === 'End') goToMember(members[members.length - 1]);
+    else if ((event.key === 'Enter' || event.key === ' ') && on) showCard(on);
+    else if ((event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) && on) openMenuOf(on);
+    else if (event.key === '+' || event.key === '=') zoomGraph(GRAPH_ZOOM_STEP);
+    else if (event.key === '-') zoomGraph(1 / GRAPH_ZOOM_STEP);
+    else if (event.key === '0') resetGraph();
+    else return;
+    event.preventDefault();
+});
+/* Whether the last thing done was done by a key: come to by the keyboard, the
+   graph has a frame and shows where the arrow keys start from. */
+var byKeys = false;
+document.addEventListener('keydown', function (event) {
+    byKeys = true;
+    if (event.target === GRAPH) GRAPH.classList.add('by-keys');
+}, true);
+document.addEventListener('pointerdown', function () {
+    byKeys = false;
+    GRAPH.classList.remove('by-keys');
+}, true);
+GRAPH.addEventListener('focus', function () {
+    GRAPH.classList.toggle('by-keys', byKeys);
+    if (byKeys) goToMember(chainMembers().includes(currentMember) ? currentMember : chainMembers()[0]);
+});
 
 // ── A nuclide's menu ─────────────────────────────────────────────────────────
 /*
-  Opened by a right-click or a long press on a nuclide, closed by Escape, by
-  a click elsewhere, or by moving the graph underneath it.
+  Opened by a right-click on a nuclide, by a finger, or from the keyboard,
+  closed by Escape, by a click elsewhere, or by moving the graph underneath it.
 */
 var NODE_MENU = document.getElementById('node-menu');
 var nodeMenuTarget = null;
-var nodeMenuOpener = null;
 
 /** Every control in the menu, in the order the arrow keys should walk them. */
 function nodeMenuItems() {
-    return [].slice.call(NODE_MENU.querySelectorAll('.node-menu-item, .node-menu-swatch, .node-menu-style'));
+    return [].slice.call(NODE_MENU.querySelectorAll('.node-menu-item:not([hidden]), .node-menu-swatch, .node-menu-style'));
 }
 
 function buildNodeMenuChoices() {
@@ -313,21 +510,33 @@ function openNodeMenu(event) {
     var node = event.target;
     if (!NODE_MENU.hidden && nodeMenuTarget === node) return;
     nodeMenuTarget = node;
+    currentMember = node.id();   // the arrow keys go on from it
     document.getElementById('node-menu-title').textContent = node.id();
+    /* The chain starts from this one already. */
+    NODE_MENU.querySelector('[data-node-action="start-here"]').hidden = node.same(CY.nodes().first());
     markNodeMenuState(node);
     var point = event.renderedPosition || event.position;
-    var box = document.getElementById('cy').getBoundingClientRect();
+    var box = GRAPH.getBoundingClientRect();
     positionNodeMenu(box.left + point.x, box.top + point.y);
     var first = nodeMenuItems()[0];
     if (first) first.focus();
 }
 
+/* The menu of a member by its name, from the keyboard: beside its circle. A
+   member that does not decay has no menu; its card says what it is. */
+function openMenuOf(name) {
+    var node = CY.getElementById(name);
+    if (node.data('type') !== TYPE_NUCLIDE) { showCard(name); return; }
+    var at = node.renderedPosition();
+    openNodeMenu({ target: node, renderedPosition: { x: at.x + node.renderedWidth() / 2, y: at.y } });
+}
+
+/** Closed, the graph has the keyboard, whichever way the menu was opened. */
 function closeNodeMenu() {
     if (NODE_MENU.hidden) return;
     NODE_MENU.hidden = true;
     nodeMenuTarget = null;
-    if (nodeMenuOpener && document.contains(nodeMenuOpener)) nodeMenuOpener.focus();
-    nodeMenuOpener = null;
+    GRAPH.focus({ preventScroll: true });
 }
 
 /** Arrow keys walk the menu, Escape leaves it — as a menu is expected to. */
@@ -353,20 +562,23 @@ NODE_MENU.addEventListener('click', function (event) {
     var node = nodeMenuTarget;
 
     if (control.dataset.colourIndex !== undefined) {
-        var index = Number(control.dataset.colourIndex);
-        Plotly.restyle(CHARTDIALOG[0], { 'line.color': rgbText(COLORS[index]) }, node.data().index);
-        node.data().color = COLORS[index];
-        markNodeMenuState(node);
+        setMemberLine(node, 'color', COLORS[Number(control.dataset.colourIndex)]);
         return;
     }
     if (control.dataset.lineStyle !== undefined) {
-        Plotly.restyle(CHARTDIALOG[0], { 'line.dash': control.dataset.lineStyle }, node.data().index);
-        node.data().dash = control.dataset.lineStyle;
-        markNodeMenuState(node);
+        setMemberLine(node, 'dash', control.dataset.lineStyle);
         return;
     }
 
     switch (control.dataset.nodeAction) {
+        case 'nuclide-data':
+            closeNodeMenu();
+            showCard(node.id());
+            return;
+        case 'start-here':
+            closeNodeMenu();
+            selectExactTreeNode(node.id(), { userInitiated: true });
+            return;
         case 'inventory-set':
             closeNodeMenu();
             updateIC(node);
@@ -382,8 +594,7 @@ NODE_MENU.addEventListener('click', function (event) {
             break;
         case 'select-initial':
             closeNodeMenu();
-            elementTree().show_all();
-            elementTree().search(node.id());
+            findInList(node.id());
             return;
         default:
             return;
@@ -392,9 +603,21 @@ NODE_MENU.addEventListener('click', function (event) {
        reaching here, because choosing a colour is something you do repeatedly
        while watching the chart. */
     closeNodeMenu();
-    updateLevel('IC');
-    runAndUpdateChart();
+    inventoryChanged();
 });
+
+/* The colour or the dash of a member's line, kept with the member, and shown
+   at once by the table and by a chart that has the line: one that has not been
+   drawn yet, or is empty, draws with it when it is. */
+function setMemberLine(node, part, value) {
+    node.data(part, value);
+    node.data('restyled', true);
+    markNodeMenuState(node);
+    renderLineMark(node.id());
+    var trace = (CHARTDIALOG[0].data || []).findIndex(function (line) { return line.name === node.id(); });
+    if (trace < 0) return;
+    Plotly.restyle(CHARTDIALOG[0], part === 'color' ? { 'line.color': rgbText(value) } : { 'line.dash': value }, trace);
+}
 
 buildNodeMenuChoices();
 
@@ -408,32 +631,35 @@ function isTouchGesture(event) {
     return typeof TouchEvent !== 'undefined' && original instanceof TouchEvent;
 }
 
-CY.on('cxttap', 'node[type=' + TYPE_NUCLIDE + ']', function (event) {
-    nodeMenuOpener = document.activeElement;
-    openNodeMenu(event);
-});
+CY.on('cxttap', 'node[type=' + TYPE_NUCLIDE + ']', openNodeMenu);
 
 /*
   A tap opens it on a touch screen, where there is no right button and a long
-  press is a gesture nothing on screen advertises. A mouse click is left alone:
-  on a desktop the menu belongs to the right button.
+  press is a gesture nothing on screen advertises. A mouse click opens the
+  nuclide's card instead, as a tap does of one that does not decay and so has
+  no menu; on a desktop the menu belongs to the right button. The arrow keys
+  go on from the one clicked.
 */
-CY.on('tap', 'node[type=' + TYPE_NUCLIDE + ']', function (event) {
-    if (!isTouchGesture(event)) return;
-    nodeMenuOpener = null;
-    openNodeMenu(event);
+CY.on('tap', 'node', function (event) {
+    if (isFission(event.target)) return;
+    if (isTouchGesture(event) && event.target.data('type') === TYPE_NUCLIDE) {
+        openNodeMenu(event);
+        return;
+    }
+    showCard(event.target.id());
+    if (!isTouchGesture(event)) GRAPH.focus({ preventScroll: true });
 });
+CY.on('cxttap', 'node[type=' + TYPE_STABLE + ']', function (event) { showCard(event.target.id()); });
 
-/* Long press still works, and some browsers send a tap on release as well —
-   reopening for the node already showing would only move the menu. */
+/* A finger's long press opens it too, before the finger is let go; the tap
+   that follows then finds it open (openNodeMenu()). A mouse held as long is a
+   slow click, or about to drag the circle. */
 CY.on('taphold', 'node[type=' + TYPE_NUCLIDE + ']', function (event) {
-    if (!NODE_MENU.hidden && nodeMenuTarget === event.target) return;
-    nodeMenuOpener = null;
-    openNodeMenu(event);
+    if (isTouchGesture(event)) openNodeMenu(event);
 });
-/* The menu is anchored to a point on the graph, so moving the graph leaves it
-   pointing at nothing. */
-CY.on('pan zoom', closeNodeMenu);
+/* The menu is anchored to a point on the graph, so moving the graph, or the
+   circle, leaves it pointing at nothing. */
+CY.on('pan zoom drag', closeNodeMenu);
 CY.on('tap', function (event) { if (event.target === CY) closeNodeMenu(); });
 
 document.addEventListener('pointerdown', function (event) {
@@ -445,27 +671,38 @@ document.addEventListener('pointerdown', function (event) {
         hideElementInformation();
     }
 });
+/* One thing at a time: the menu first, then what lies under it. A press that
+   closed something is not the browser's too: Safari's full screen would end.
+   A dialog lies over them all, and the browser closes it. */
 document.addEventListener('keydown', function (event) {
-    if (event.key !== 'Escape') return;
-    closeNodeMenu();
-    hideElementInformation();
+    if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+    if (!NODE_MENU.hidden) closeNodeMenu();
+    else if (cardIsOpen() && !isTyping(event)) hideCard();
+    else if (document.getElementById('info').classList.contains('show')) hideElementInformation();
+    else return;
+    event.preventDefault();
 });
 /* Without this the browser's own menu opens on top of this one. */
-document.getElementById('cy').addEventListener('contextmenu', function (event) {
+GRAPH.addEventListener('contextmenu', function (event) {
     event.preventDefault();
 });
 window.addEventListener('resize', closeNodeMenu);
 
 // ── A nuclide's initial inventory ────────────────────────────────────────────
+/* What a member starts with, in becquerels, moles or grams, each field
+   following a number typed into another. */
 const icDialog = document.getElementById('icdialog');
 const icDialogTitle = document.getElementById('icdialog-title');
 const icBqInput = document.getElementById('ic-bq');
 const icMolInput = document.getElementById('ic-mole');
+const icGramInput = document.getElementById('ic-gram');
 let activeInventoryNode = null;
-let activeInventoryFactor = 0;
+/* How much of each field's unit is a becquerel of the nuclide. */
+let activeInventoryFactors = new Map();
 
-/* What a field of the dialog holds: a number, 0 when it is empty, or NaN
-   for text that is no number (yet: 6.21E on its way to 6.21E12). */
+/* What a field for an amount holds, here and in the table: a number, 0 when
+   it is empty, or NaN for text that is no number (yet: 6.21E on its way to
+   6.21E12). */
 function icValue(input) {
     const text = input.value.trim();
     return text === '' ? 0 : readNumber(text);
@@ -482,69 +719,76 @@ function icShow(input, v) {
     input.value = Number.isFinite(v) ? v : '';
 }
 function updateIC(node) {
+    const rec = getRn(node.id());
     activeInventoryNode = node;
-    activeInventoryFactor = molesPerBq(getRn(node.id()));
+    activeInventoryFactors = new Map([[icBqInput, 1], [icMolInput, molesPerBq(rec)], [icGramInput, quantityFactor(rec, 'Mass')]]);
     icDialogTitle.textContent = 'Initial inventory: ' + node.id();
-    icShow(icBqInput, node.data('IC'));
-    icShow(icMolInput, node.data('IC') * activeInventoryFactor);
+    activeInventoryFactors.forEach(function (factor, input) { icShow(input, node.data('IC') * factor); });
     icDialog.showModal();
+    /* What is typed takes the place of the number there. */
+    icBqInput.focus();
+    icBqInput.select();
 }
-/* Each field follows a number typed into the other; text that is no number (yet) leaves it as it was. */
-icBqInput.addEventListener('input', function () {
-    const v = icValue(icBqInput);
-    if (Number.isNaN(v)) return;
-    icMark(icBqInput, false);
-    icShow(icMolInput, v * activeInventoryFactor);
-});
-icMolInput.addEventListener('input', function () {
-    const v = icValue(icMolInput);
-    if (Number.isNaN(v)) return;
-    icMark(icMolInput, false);
-    icShow(icBqInput, activeInventoryFactor > 0 ? v / activeInventoryFactor : 0);
-});
-/* Left as no number, a field is marked, and OK keeps the dialog open over it. */
-[icBqInput, icMolInput].forEach(function (input) {
+[icBqInput, icMolInput, icGramInput].forEach(function (input) {
+    /* The others follow a number typed into one; text that is no number (yet) leaves them as they were. */
+    input.addEventListener('input', function () {
+        const v = icValue(input), factor = activeInventoryFactors.get(input);
+        if (Number.isNaN(v)) return;
+        icMark(input, false);
+        activeInventoryFactors.forEach(function (other, field) {
+            if (field !== input) icShow(field, factor > 0 ? v / factor * other : 0);
+        });
+    });
+    /* Left as no number, a field is marked, and OK keeps the dialog open over it. */
     input.addEventListener('change', function () { if (Number.isNaN(icValue(input))) icMark(input, true); });
+    input.addEventListener('focus', function () { input.select(); });
+    input.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        takeInventory();
+    });
 });
-document.getElementById('ic-ok').addEventListener('click', function () {
+function takeInventory() {
     if (!activeInventoryNode) return;
-    for (const input of [icBqInput, icMolInput]) {
+    for (const input of activeInventoryFactors.keys()) {
         if (Number.isNaN(icValue(input))) { icMark(input, true); input.reportValidity(); return; }
     }
     activeInventoryNode.data('IC', icValue(icBqInput));
-    updateLevel('IC');
-    runAndUpdateChart();
     icDialog.close();
-});
+    inventoryChanged();
+}
+document.getElementById('ic-ok').addEventListener('click', takeInventory);
 document.getElementById('ic-cancel').addEventListener('click', function () { icDialog.close(); });
 closeOnBackdrop(icDialog, function () { icDialog.close(); });
 icDialog.addEventListener('close', function () {
     activeInventoryNode = null;
-    activeInventoryFactor = 0;
-    icMark(icBqInput, false);
-    icMark(icMolInput, false);
+    activeInventoryFactors.forEach(function (factor, input) { icMark(input, false); });
 });
+
+/** What the members start with has changed: the levels and the chart window follow. */
+function inventoryChanged() {
+    placeChanged();
+    updateLevel('IC');
+    runAndUpdateChart();
+}
 
 // ── The levels ───────────────────────────────────────────────────────────────
 /*
   Each circle filled to its member's share of the quantity the chart shows:
-  at the start, from the initial inventories ('IC'), or at the time under the
+  at the time the circles are held at ('IC': the start, until the slider under
+  the chain is moved), from the initial inventories, or at the time under the
   chart's pointer, from the values there (rns and y).
 */
 function updateLevel(state, rns, y) {
     var totact = 0;
     var i;
     if (state === 'IC') {
-        rns = decayingMembers();
-        var unit = document.getElementById('chartunit').value;
-        y = new Array(rns.length);
-        for (i = 0; i < rns.length; i++) {
-            y[i] = CY.getElementById(rns[i]).data().IC * quantityFactor(getRn(rns[i]), unit);
-            totact = totact + y[i];
-        }
-    } else {
-        for (i = 0; i < rns.length; i++) totact = totact + y[i];
+        chartTime = null;   // not the time under the chart's pointer any more
+        var now = valuesNow();
+        rns = now.names;
+        y = now.values;
     }
+    for (i = 0; i < rns.length; i++) totact = totact + y[i];
     var targets = {};
     for (i = 0; i < rns.length; i++) {
         var share = totact > 0 ? y[i] / totact : 0;
@@ -599,57 +843,53 @@ function stepLevels(now) {
 CY.on('add', 'node', function (event) { delete levelTargets[event.target.id()]; });
 
 /*
-  What the chart's pointer is on. Plotly answers each step of the pointer with
-  an unhover for the points it leaves and a hover for the ones it reaches,
-  back to back, and acting on both relit every circle twice a step. They only
-  record what they want here; a microtask, run before any other event, applies
-  the difference once.
+  The members whose lines the chart's pointer is on, lit. Plotly answers each
+  step of the pointer with an unhover for the points it leaves and a hover for
+  the ones it reaches, back to back, and acting on both relit every circle
+  twice a step. They only record what they want here; a microtask, run before
+  any other event, applies the difference once.
 */
-var chartPointer = null;   // { ids, y } waiting to be applied
-var chartLit = [];         // the nuclides the chart's pointer has lit
+var chartPointer = null;   // the ids waiting to be lit
+var chartLit = [];         // those the chart's pointer has lit
 
-function pointChart(ids, y) {
+function lightMembers(ids) {
     var queued = chartPointer !== null;
-    chartPointer = { ids: ids, y: y };
+    chartPointer = ids;
     if (!queued) Promise.resolve().then(applyChartPointer);
 }
 
 function applyChartPointer() {
-    var p = chartPointer;
+    var ids = chartPointer;
     chartPointer = null;
-    var was = {}, now = {};
-    chartLit.forEach(function (id) { was[id] = true; });
-    p.ids.forEach(function (id) { now[id] = true; });
-    chartLit.forEach(function (id) { if (!now[id]) styleBorder(id, false); });
-    p.ids.forEach(function (id) { if (!was[id]) styleBorder(id, true); });
-    chartLit = p.ids;
-    // A single curve under the pointer says nothing about shares: show the start
-    if (p.y) updateLevel('level', p.ids, p.y); else updateLevel('IC');
+    chartLit.forEach(function (id) { if (!ids.includes(id)) styleBorder(id, false); });
+    ids.forEach(function (id) { if (!chartLit.includes(id)) styleBorder(id, true); });
+    chartLit = ids;
 }
 
 // ── The chain ────────────────────────────────────────────────────────────────
 /*
-  Draw the chain that starts from a nuclide of the element list. From ENSDF
-  its records are made first, by the chain settings; getRn() then hands them
-  out. Given what was on show (chainKeep()), the members keep their
-  inventories and the chart its time horizon: the same chain drawn again
-  from other data or settings. Otherwise the time horizon is a power of ten
-  past ten half-lives of the start.
+  Draw the chain that starts from a nuclide of the element list. Where its
+  records are to be made -- from ENSDF, or from ICRP 107 with members left
+  out -- they are made first, by the chain settings (makeChain()); getRn()
+  then hands them out. Given what was on show (chainKeep()), the members
+  keep their inventories and lines and the chart its time horizon: the same
+  chain drawn again from other data or settings, or gone back to. Otherwise
+  the time horizon is a power of ten past ten half-lives of the start.
 */
 function drawChain(name, keep) {
+    hideCard();
+    markMember(null);
     CY.elements().remove();
-    if (DB.ensdf) {
-        chainMade = RE.chain(DB.ensdf, name, CHAIN_OPT);
-        CHAIN_RECORDS = chainMade ? chainMade.records : new Map();
-        renderDbStatus();
-        if (!chainMade) return;
-    } else {
-        CHAIN_RECORDS = null;
-        chainMade = null;
-    }
+    chainDecay = null;
+    if (!makeChain(name)) return;
     var start = getRn(name);
     if (!start) return;
-    chainElements(start, getRn).forEach(function (element) { CY.add(element); });
+    CY.batch(function () {
+        CY.add(chainDrawing(start, getRn));
+        CY.nodes().forEach(function (node) { node.data('home', Object.assign({}, node.position())); });
+    });
+    routeArrows();
+    GRAPH.setAttribute('aria-label', 'Decay chain of ' + name + '. The arrow keys go from member to member, Enter opens a nuclide\u2019s data.');
 
     if (keep && keep.time) {
         document.getElementById('timeinput').value = keep.time[0];
@@ -659,26 +899,15 @@ function drawChain(name, keep) {
         document.getElementById('timeinput').value = '1e' + (1 + Math.ceil(Math.log10(scale.value)));
         document.getElementById('timeunit').value = scale.unit;
     }
-    if (keep && keep.ic) {
+    chainTimes(keep);
+    if (keep) {
         CY.nodes().forEach(function (n) {
-            var v = keep.ic[n.id()];
-            if (v > 0 && n.data('type') === TYPE_NUCLIDE) n.data('IC', v);
+            if (n.data('type') !== TYPE_NUCLIDE) return;
+            var v = (keep.ic || {})[n.id()], line = (keep.lines || {})[n.id()];
+            if (v > 0) n.data('IC', v);
+            if (line) n.data({ color: line.color, dash: line.dash, restyled: true });
         });
         updateLevel('IC');
     }
     CY.ready(fitDecayGraph);
 }
-
-/* The chain on show as a PNG, on the colour behind its text, named after the
-   nuclide it starts from, which chainElements() puts first. It used to take
-   the name from the element list's selection, and threw with none there. */
-function printCY() {
-    var start = CY.nodes().first();
-    if (start.empty()) {
-        notifyUser('Choose a radionuclide first: the picture is of its decay chain.');
-        return;
-    }
-    var blob = CY.png({ 'bg': themeColour('textBg'), 'full': true, 'output': 'blob' });
-    saveAs(blob, start.id() + '.png');
-}
-document.getElementById('print-decay-chain').addEventListener('click', printCY);

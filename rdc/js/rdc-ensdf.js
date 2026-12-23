@@ -1,5 +1,5 @@
 /* ==========================================================================
-   RDC.HTML: DECAY CHAINS FROM AN ENSDF DATABASE
+   RDC.HTML: DECAY CHAINS FROM AN ENSDF DATABASE, AND ICRP 107'S CUT SHORT
 
    Radionuclide Decay Chains draws its chains from records of one shape, the
    shape of the ICRP Publication 107 file it has built in
@@ -26,6 +26,15 @@
    is closest to its own, within a fifth of a decade, or else, for a ground
    state, of the ground state's record; a state with no such record has
    none, as many of the short-lived members of the ICRP 107 file have none.
+   A record's coefficients are, like its energies, its own and those of the
+   members left out below it, by the share of its decays that passes through
+   each: with members under a year left out, Cs-137 has the external
+   coefficient of its Ba-137m.
+
+   The ICRP 107 file is a database of the same kind too (icrpDatabase()): its
+   chains are drawn from the file as it is (rdc.js), unless members are to be
+   left out of them, and then they are made here, by the same rules as
+   ENSDF's.
 
    Names are the element list's: U-238, Pa-234m, Hf-178m2, with the isomer
    tags of the Chart of Nuclides (m for a lone isomer, else the evaluators'
@@ -122,10 +131,12 @@
    * 245.5 ky, 1600 y, 24.10 d, 1.159 m, 163.6 µs -- with the evaluators'
    * digits. A year count past 10^12 and a half-life from a level width are
    * powers of ten, with the exponent in <sup>: the page sets this in a
-   * label of markup. 'Stable', or '?' where none is known.
+   * label of markup. 'Stable', or '?' where none is known. A state of the
+   * ICRP 107 file has its label already.
    */
   function halfLifeLabel(st) {
     if (!st) return '?';
+    if (st.label) return st.label;
     if (st.st) return 'Stable';
     if (!(st.ts > 0)) return '?';
     const p = C.halfLifeParts(st);
@@ -235,6 +246,47 @@
     return { idx, states, byZ, release, dcc: coefficients(idx, icrp), label: String(release.label || 'ENSDF') };
   }
 
+  /* The ICRP 107 file's modes, as ENSDF writes them. */
+  const MODE_CODE = Object.fromEntries(Object.entries(MODE).map(([code, label]) => [label, code]));
+  /* Its isomers' letters, by their place among a nuclide's states. */
+  const ICRP_TAGS = ['', 'm', 'n'];
+
+  /**
+   * ICRP Publication 107 as a database of the same kind: every record of the
+   * file a state of its nuclide, the ground state first, then m and n, with
+   * the file's own names and half-lives, its branches, its energies and its
+   * dose coefficients. chain() then leaves members out of its chains as it
+   * does out of ENSDF's, and parents() finds what decays to a nuclide.
+   *
+   * @param {Array} icrp - rndecaydata.js's decaydata
+   * @returns {Object} as database() gives it
+   */
+  function icrpDatabase(icrp) {
+    const place = new Map(icrp.map((d) => [d.name, [d.Z, d.A, ICRP_TAGS.indexOf(d.state)]]));
+    const nuclides = new Map();
+    const states = new Map(), byZ = new Map(), dcc = new Map();
+    for (const d of icrp) {
+      const [z, a, k] = place.get(d.name);
+      const id = `${z},${a}`;
+      if (!nuclides.has(id)) nuclides.set(id, { z, a, aq: '', s: [] });
+      const nuc = nuclides.get(id);
+      while (nuc.s.length <= k) nuc.s.push({});
+      const radioactive = d.Halflife !== 'Stable' && d.Halflife_y > 0;
+      nuc.s[k] = {
+        label: d.Halflife, t: '', st: radioactive ? 0 : 1, ts: radioactive ? d.Halflife_y * YEAR : 0,
+        br: (d.Progenies || []).map((p) => [MODE_CODE[p.mode] || p.mode, p.br * 100, place.has(p.name) ? [[...place.get(p.name), 1]] : [], 0, '']),
+        emit: [d.Alpha_energy || 0, d.Electron_energy || 0, d.Photon_energy || 0], emitx: 0,
+      };
+      TAGS.set(nuc, ICRP_TAGS);
+      if (!radioactive) continue;
+      states.set(d.name, { z, a, k });
+      if (!byZ.has(z)) byZ.set(z, []);
+      byZ.get(z).push(d.name);
+      dcc.set(`${z},${a},${k}`, { ing: +d.DCC_ing || 0, ext: +d.DCC_ext || 0, name: d.name });
+    }
+    return { idx: C.index({ nuclides: [...nuclides.values()] }), states, byZ, release: {}, dcc, label: 'ICRP Publication 107' };
+  }
+
   /**
    * The element list for a database: the page's elements (rndatatree.js's
    * datatree) with the database's radioactive states under each.
@@ -244,6 +296,38 @@
       text: el.text, type: el.type, a_attr: el.a_attr,
       children: (db.byZ.get(+(el.a_attr && el.a_attr.Z)) || []).map((name) => ({ text: name, type: 'radioisotope' })),
     }));
+  }
+
+  /** The half-life of a state of the element list, as halfLifeLabel() gives it. */
+  function lifeOf(db, name) {
+    const at = db.states.get(name);
+    return at ? halfLifeLabel(db.idx.get(at.z, at.a).s[at.k]) : '';
+  }
+
+  /**
+   * What decays straight to a nuclide, stable or not, anywhere in the
+   * database: [{name, mode, br, known, limit, inferred, life}], the greater
+   * shares first. br is the share of the parent's decays.
+   */
+  function parents(db, z, a, k) {
+    const out = new Map();
+    for (const p of C.parentsOf(db.idx, z, a, k)) {
+      const nuc = db.idx.get(p.z, p.a);
+      const name = nameOf(p.z, p.a, p.k, nuc);
+      const mode = modeLabel(p.mode);
+      const share = p.pct === null ? 0 : p.pct / 100 * p.f;
+      const had = out.get(name);
+      if (!had) {
+        out.set(name, { name, mode, br: share, known: p.pct !== null, limit: C.isLimit(p.op) ? p.op : '', inferred: !!p.inferred, life: halfLifeLabel(nuc.s[p.k]) });
+        continue;
+      }
+      if (!had.mode.split(' & ').includes(mode)) had.mode += ` & ${mode}`;
+      had.br += share;
+      had.known = had.known || p.pct !== null;
+      had.limit = had.limit || (C.isLimit(p.op) ? p.op : '');
+      had.inferred = had.inferred || !!p.inferred;
+    }
+    return [...out.values()].sort((p, q) => q.br - p.br || (p.name < q.name ? -1 : 1));
   }
 
   /* ---------------------------------------------------------------------
@@ -302,7 +386,7 @@
       Halflife: nd.kind === 'missing' ? '?' : halfLifeLabel(st),
       Halflife_y: decays(st) ? st.ts / YEAR : NaN,
       Alpha_energy: 0, Electron_energy: 0, Photon_energy: 0, DCC_ing: 0, DCC_ext: 0,
-      energyKnown: true, energyEstimated: false, Progenies: [],
+      energyKnown: true, energyEstimated: false, carried: [], Progenies: [],
     };
     if (nd.kind !== 'state' || !st || st.st) return r;
     const em = C.chainEmission(db.idx, nd);
@@ -313,6 +397,12 @@
     r.energyEstimated = em.estimated;
     const d = db.dcc.get(nd.key);
     if (d) { r.DCC_ing = d.ing; r.DCC_ext = d.ext; r.icrp = d.name; }
+    /* The members left out below it decay as fast as they are made. */
+    r.carried = (nd.carried || []).filter((c) => c.f > 0).map((c) => ({ name: nameOf(c.z, c.a, c.k, db.idx.get(c.z, c.a)), share: c.f }));
+    for (const c of nd.carried || []) {
+      const of = db.dcc.get(c.key);
+      if (of) { r.DCC_ing += c.f * of.ing; r.DCC_ext += c.f * of.ext; }
+    }
     r.Progenies = progenies(db.idx, nd);
     return r;
   }
@@ -344,7 +434,11 @@
     return Math.hypot(ax + t * dx - px, ay + t * dy - py);
   }
 
-  /** Sets each record's pos {x, y}, the centre of its circle, and fission: the points its fission arrows end in, in order. */
+  /**
+   * Sets each record's pos {x, y}, the centre of its circle, and fission:
+   * the points its fission arrows end in, in order. A record needs its Z, A,
+   * k (its place among its nuclide's states) and Progenies.
+   */
   function layOut(records) {
     const g = SERIES, D = g.d;
     const list = [...records.values()];
@@ -426,5 +520,5 @@
     return { root: records.get(nameOf(ch.root.z, ch.root.a, ch.root.k, ch.root.nuc)), records, chain: ch, truncated: ch.truncated, settings: set };
   }
 
-  return { YEAR, SERIES, nameOf, tagsOf, halfLifeLabel, modeLabel, coefficients, database, elementTree, settings, chain };
+  return { YEAR, SERIES, ICRP_TAGS, nameOf, tagsOf, halfLifeLabel, modeLabel, coefficients, database, icrpDatabase, elementTree, lifeOf, parents, settings, layOut, chain };
 });

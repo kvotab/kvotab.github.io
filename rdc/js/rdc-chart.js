@@ -4,18 +4,41 @@
    How the chain decays over time from the members' initial inventories, in
    the quantity chosen (Plotly), in a window of its own (jQuery UI): up when
    asked for or when an inventory is first given, a screen of its own on a
-   phone. The map of the page's scripts is in rdc.js.
+   phone. The window has two tabs, the chart and the table (rdc-table.js),
+   which share its first line: the quantity and the unit of time. The map of
+   the page's scripts is in rdc.js.
    ========================================================================== */
 
 var CHARTDIALOG = $('#chartdialog');
-var YAXISTYPE = 'linear';
+
+/* How the chart is drawn, kept for the next visit: the two axes, linear or
+   log, and whether the members' sum is a line of its own. */
+var CHART_STORE = 'kvot.rdc.chart';
 var XAXISTYPE = 'log';
+var YAXISTYPE = 'linear';
+var SHOW_TOTAL = false;
+(function () {
+    var kept = keptSetting(CHART_STORE);
+    if (!kept) return;
+    if (kept.x === 'linear') XAXISTYPE = 'linear';
+    if (kept.y === 'log') YAXISTYPE = 'log';
+    SHOW_TOTAL = kept.total === true;
+})();
+function storeChartSettings() {
+    storeSetting(CHART_STORE, JSON.stringify({ x: XAXISTYPE, y: YAXISTYPE, total: SHOW_TOTAL }));
+}
+
+/* The unit of each quantity, by its value in the menu. */
+var QUANTITY_UNITS = {
+    Bq: 'Bq', Mole: 'mol', Mass: 'g', DCC_ing: 'Sv', DCC_ext: 'Sv\u00b7m\u00b3/s',
+    Alpha_energy: 'MeV/s', Electron_energy: 'MeV/s', Photon_energy: 'MeV/s', Total_energy: 'MeV/s', Heat: 'W',
+};
 
 // ── The window ───────────────────────────────────────────────────────────────
 /* The size the chart dialog wants, and the most the window can give it. A
    phone is narrower than 510, and jQuery UI writes the width onto the element,
    so asking for more than there is puts the right-hand side out of reach. */
-const CHART_DIALOG_SIZE = { width: 510, height: 450 };
+const CHART_DIALOG_SIZE = { width: 510, height: 470 };
 
 /* The narrowest it may be dragged, which is not the same number as the width
    it opens at — they were both 510, so the window could not be narrowed at
@@ -38,6 +61,8 @@ function fitChartDialogToScreen() {
     CHARTDIALOG.dialog('option', 'draggable', !full);
     CHARTDIALOG.dialog('option', 'resizable', !full);
     if (full) return;
+    /* A press on a tab is not the start of a drag. */
+    CHARTDIALOG.dialog('widget').draggable('option', 'cancel', '.ui-dialog-content, .ui-dialog-titlebar-close, .chart-tabs');
     const fitted = chartDialogSize();
     const current = CHARTDIALOG.dialog('option', 'width');
     CHARTDIALOG.dialog('option', 'minWidth', Math.min(CHART_DIALOG_MIN_WIDTH, fitted.width));
@@ -58,14 +83,16 @@ $(function () {
             of: $('#databar')
         },
         autoOpen: false,
-        title: 'Radionuclide decay evolution',
+        title: 'Decay over time',
         /* rdc.css draws the window by this class. */
         classes: { 'ui-dialog': 'ui-corner-all rdc-chart-window' },
         width: size.width,
         height: size.height,
-        minHeight: 200,
+        minHeight: 240,
         minWidth: Math.min(CHART_DIALOG_MIN_WIDTH, size.width),
     });
+    /* The two tabs stand in the window's own bar, after its title. */
+    CHARTDIALOG.dialog('widget').find('.ui-dialog-title').after(document.getElementById('chartTabs'));
 
     fitChartDialogToScreen();
     /*
@@ -116,7 +143,8 @@ if (typeof ResizeObserver === 'function') {
   becquerel shows what it does. From the moment the toggle or the window's own
   × is used, that choice holds: closed stays closed through an inventory
   change, and open stays open through one — including down to nothing, which
-  is what the placeholder is for.
+  is what the placeholder is for. Work in the window, a tab pressed or an
+  amount given in the table, says that it is wanted too.
 
     null   nobody has said; follow the inventory
     true   asked for; stays up
@@ -142,7 +170,7 @@ function renderChartToggle() {
     var open = chartIsOpen();
     button.setAttribute('aria-pressed', open ? 'true' : 'false');
     button.setAttribute('aria-expanded', open ? 'true' : 'false');
-    var label = open ? 'Hide the decay chart' : 'Show the decay chart';
+    var label = open ? 'Hide the decay chart and table' : 'Show the decay chart and table';
     button.setAttribute('aria-label', label);
     button.title = label;
 }
@@ -184,8 +212,25 @@ CHARTDIALOG.on('dialogopen', function () {
     if (frame.length) frame[0].focus({ preventScroll: true });
 });
 
+// ── The tabs ─────────────────────────────────────────────────────────────────
+/* 'chart' or 'table'. */
+var chartTab = 'chart';
+
+function setChartTab(tab) {
+    chartTab = tab;
+    CHARTDIALOG[0].classList.toggle('show-table', tab === 'table');
+    [['chartTabChart', 'chart'], ['chartTabTable', 'table']].forEach(function (pair) {
+        var button = document.getElementById(pair[0]), on = pair[1] === tab;
+        button.setAttribute('aria-selected', on ? 'true' : 'false');
+        button.tabIndex = on ? 0 : -1;
+    });
+    document.getElementById('timelabel').textContent = tab === 'table' ? 'Times' : 'Time horizon';
+    document.getElementById('timelabel').htmlFor = tab === 'table' ? 'tabletimes' : 'timeinput';
+}
+
 /* The quantity shown changes the levels as well as the chart. */
 function updateLevelICrunAndUpdateChart() {
+    placeChanged();
     updateLevel('IC');
     runAndUpdateChart();
 }
@@ -193,211 +238,359 @@ function updateLevelICrunAndUpdateChart() {
 document.addEventListener('DOMContentLoaded', function () {
     document.getElementById('chartToggle').addEventListener('click', toggleChart);
     document.getElementById('chartunit').addEventListener('change', updateLevelICrunAndUpdateChart);
-    document.getElementById('timeinput').addEventListener('change', runAndUpdateChart);
-    document.getElementById('timeunit').addEventListener('change', runAndUpdateChart);
+    document.getElementById('timeinput').addEventListener('change', timeSettingChanged);
+    document.getElementById('timeunit').addEventListener('change', timeSettingChanged);
+    var tabs = document.getElementById('chartTabs');
+    tabs.addEventListener('click', function (event) {
+        var tab = event.target.closest('[role=tab]');
+        if (!tab) return;
+        chartChoice = true;
+        setChartTab(tab.dataset.tab);
+        runAndUpdateChart();
+    });
+    tabs.addEventListener('keydown', function (event) {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        var other = tabs.querySelector('[role=tab][aria-selected=false]');
+        other.click();
+        other.focus();
+    });
+    document.getElementById('chartLogX').addEventListener('click', function () {
+        XAXISTYPE = XAXISTYPE === 'log' ? 'linear' : 'log';
+        chartSwitched();
+    });
+    document.getElementById('chartLogY').addEventListener('click', function () {
+        YAXISTYPE = YAXISTYPE === 'log' ? 'linear' : 'log';
+        chartSwitched();
+    });
+    document.getElementById('chartTotal').addEventListener('click', function () {
+        SHOW_TOTAL = !SHOW_TOTAL;
+        chartSwitched();
+    });
+    document.getElementById('chartFill').addEventListener('click', function () { giveStart(false); });
+    document.getElementById('chartFillAll').addEventListener('click', function () { giveStart(true); });
+    setChartTab('chart');
+    renderChartSwitches();
     renderChartToggle();
 });
 
-// ── The chart ────────────────────────────────────────────────────────────────
-/* The plot starts under the settings bar laid over its top, and the
-   toolbar sits just above that (rdc.css reads --chart-toolbar-top). */
-function getChartTopInset() {
-    var settings = document.getElementById('settings');
-    var height = Math.ceil(settings.getBoundingClientRect().height);
-    var inset = height + 28;
-    CHARTDIALOG[0].style.setProperty('--chart-toolbar-top', inset + 'px');
-    return inset;
+/* A time horizon typed, or another unit: the slider under the chain runs to it too. */
+function timeSettingChanged() {
+    placeChanged();
+    updateLevel('IC');
+    runAndUpdateChart();
 }
 
-/* An axis of the chart, in the theme's colours. */
-function chartAxis(title, type) {
+function renderChartSwitches() {
+    [['chartLogX', XAXISTYPE === 'log'], ['chartLogY', YAXISTYPE === 'log'], ['chartTotal', SHOW_TOTAL]].forEach(function (pair) {
+        document.getElementById(pair[0]).setAttribute('aria-pressed', pair[1] ? 'true' : 'false');
+    });
+}
+function chartSwitched() {
+    placeChanged();
+    storeChartSettings();
+    renderChartSwitches();
+    runAndUpdateChart();
+}
+
+// ── The decay of the chain on show ───────────────────────────────────────────
+/* The chain made ready for its decay (decaySystem()), when it is first asked
+   for after a chain is drawn; drawChain() lets it go. */
+var chainDecay = null;
+function systemShown() {
+    if (!chainDecay) chainDecay = decaySystem(chainMembers(), getRn);
+    return chainDecay;
+}
+
+/* The activity each member starts with, in the system's order. */
+function startActivities(system) {
+    return Float64Array.from(system.names, function (name) { return Number(CY.getElementById(name).data('IC')) || 0; });
+}
+
+function inventoryGiven() {
+    return decayingMembers().some(function (name) { return CY.getElementById(name).data('IC') > 0; });
+}
+
+/* The members in the order of the chart's lines: those that decay by their
+   numbers, then the stable ones. */
+function chartMembers() {
+    var decaying = decayingMembers();
+    return decaying.concat(chainMembers().filter(function (name) { return !decaying.includes(name); }));
+}
+
+/** The start with a becquerel, and nothing else; or its daughters in
+    equilibrium with it too, at what it has now if it has something. */
+function giveStart(withDaughters) {
+    var start = CY.nodes().first();
+    if (start.empty()) return;
+    var bq = withDaughters && start.data('IC') > 0 ? start.data('IC') : 1;
+    var system = systemShown(), ratios = equilibrium(system, start.id());
+    CY.batch(function () {
+        decayingMembers().forEach(function (name) {
+            CY.getElementById(name).data('IC', name === start.id() ? bq : withDaughters ? bq * ratios[system.at.get(name)] : 0);
+        });
+    });
+    if (withDaughters && ratios.filter(function (ratio) { return ratio > 0; }).length < 2) {
+        notifyUser('No daughter comes into equilibrium with ' + start.id() + ': each lives as long as it does, or longer.', { tone: 'info' });
+    }
+    inventoryChanged();
+}
+
+// ── The chart ────────────────────────────────────────────────────────────────
+/* The plot starts under the settings laid over its top, and Plotly's own
+   buttons stand at the right end of their second line, or under it where the
+   window is too narrow for both (rdc.css). */
+function getChartTopInset() {
+    var head = document.getElementById('chartHead').getBoundingClientRect();
+    var view = document.getElementById('chartView').getBoundingClientRect();
+    CHARTDIALOG[0].style.setProperty('--chart-toolbar-top', Math.round(view.bottom - head.top - 32) + 'px');
+    CHARTDIALOG[0].style.setProperty('--chart-head', Math.ceil(head.height) + 'px');
+    return Math.ceil(head.height);
+}
+
+/* An axis of the chart, in the theme's colours. The numbers on it are plain or
+   powers of ten: Plotly would write 1M and 10B. */
+function chartAxis(title, type, dark) {
     return {
-        title: title,
+        title: { text: title, font: { color: themeColour('font', dark) } },
         type: type,
+        exponentformat: 'power',
+        hoverformat: '.4g',
         mirror: true, ticks: 'outside', showline: true,
-        linecolor: themeColour('line'),
-        gridcolor: themeColour('grid'),
-        tickfont: { color: themeColour('font') },
-        titlefont: { color: themeColour('font') },
+        linecolor: themeColour('line', dark),
+        gridcolor: themeColour('grid', dark),
+        tickfont: { color: themeColour('font', dark) },
     };
 }
 
 /* The theme changed: the chart on show in its colours. */
 onThemeChange(function () {
-    if (!CHARTDIALOG[0].data) return;
-    var colours = { paper_bgcolor: themeColour('paper'), plot_bgcolor: themeColour('plot'), 'font.color': themeColour('font') };
-    ['xaxis', 'yaxis'].forEach(function (axis) {
-        colours[axis + '.gridcolor'] = themeColour('grid');
-        colours[axis + '.linecolor'] = themeColour('line');
-        colours[axis + '.tickfont.color'] = themeColour('font');
-        colours[axis + '.titlefont.color'] = themeColour('font');
-    });
-    Plotly.relayout(CHARTDIALOG[0], colours);
+    if (!CHARTDIALOG[0].data || !chartIsOpen()) return;
+    if (chartRun && inventoryGiven()) drawChart(); else drawEmptyChart();
 });
 
 /*
   A window kept open through the inventory being cleared has nothing to plot,
-  and a bare pair of axes does not say why.
+  and a bare pair of axes does not say why: the panel over it does (rdc.html's
+  #chartEmpty), with a button that gives the start something.
 */
 function drawEmptyChart() {
+    chartRun = null;
+    var start = CY.nodes().first();
+    document.getElementById('chartEmptyText').textContent = start.empty()
+        ? 'Choose a radionuclide in the element list, or search for one, to see how it decays.'
+        : 'Nothing to decay yet. Give a nuclide of the chain an initial amount: from its menu, in the table, or here.';
+    document.getElementById('chartEmptyButtons').hidden = start.empty();
+    if (!start.empty()) document.getElementById('chartFill').textContent = '1 Bq of ' + start.id();
+    getChartTopInset();
     Plotly.react(CHARTDIALOG[0], [], {
         autosize: true,
         paper_bgcolor: themeColour('paper'),
         plot_bgcolor: themeColour('paper'),
-        margin: { t: getChartTopInset() + 12, r: 20, b: 20, l: 20 },
-        font: { color: themeColour('font') },
+        margin: { t: 0, r: 0, b: 0, l: 0 },
         xaxis: { visible: false },
         yaxis: { visible: false },
-        annotations: [{
-            text: 'No initial inventory.<br>Give a nuclide one to see how it decays.',
-            xref: 'paper', yref: 'paper', x: 0.5, y: 0.5,
-            showarrow: false, align: 'center',
-            font: { color: themeColour('font'), size: 14 }
-        }]
     }, {
-        /* Zoom, pan and download over an empty panel are seven controls for
-           nothing. react() applies a config, so the real one comes back with
-           the data. */
+        /* Zoom and pan over an empty panel are controls for nothing. react()
+           applies a config, so the real one comes back with the data. */
         displayModeBar: false,
         responsive: true
     });
+    placeTimeMark();
     resizeDecayChart();
 }
 
-/*
-  The chain's decay from the members' initial inventories, to the time
-  horizon, in the quantity chosen; or no chart at all, or the placeholder,
-  while no member has an inventory.
-*/
-function runAndUpdateChart() {
-    clearUserError();
-    var order = decayingMembers();
-    var n = order.length;
-    var y0 = order.map(function (id) { return CY.getElementById(id).data().IC; });
-    var totact = 0;
-    for (var i = 0; i < n; i++) totact = totact + y0[i];
-    if (totact === 0) {
-        if (chartChoice === true) drawEmptyChart();
-        else closeChartItself();
-        return;
-    }
-    if (chartChoice !== false && !chartIsOpen()) CHARTDIALOG.dialog('open');
-    /* Nothing to draw into: a window that is down has no size, and Plotly
-       cannot lay a chart out against one. It is redrawn when it comes back. */
-    if (!chartIsOpen()) return;
-
-    var timeInputElement = document.getElementById('timeinput'), endtime = readNumber(timeInputElement.value);
-    if (!Number.isFinite(endtime) || endtime <= 0) {
-        timeInputElement.setCustomValidity('Enter a time greater than zero, such as 100 or 2,5e3.');
-        timeInputElement.reportValidity();
+/* The horizon in the time unit chosen, or null: said where it is no time. */
+function chartHorizon() {
+    var field = document.getElementById('timeinput'), horizon = readNumber(field.value);
+    if (!Number.isFinite(horizon) || horizon <= 0) {
+        field.setCustomValidity('Enter a time greater than zero, such as 100 or 2,5e3.');
+        field.setAttribute('aria-invalid', 'true');
+        if (chartTab === 'chart') field.reportValidity();
         showUserError('The chart time must be a positive finite number.');
-        return;
+        return null;
     }
-    timeInputElement.setCustomValidity('');
-    var timeunit = document.getElementById('timeunit').value;
-    var timescale = yearsIn(timeunit);   // the half-lives' years in one of the unit
-    var records = order.map(getRn);
-    var result;
-    // The chain is linear with a constant matrix, so the matrix is the whole
-    // right-hand side: dy/dt = A * y.
-    try {
-        result = solveDecayChain(decayMatrix(order, records), y0, endtime * timescale, { rtol: 1e-6, atol: 1e-20 });
-    } catch (error) {
-        showUserError('The decay calculation could not be completed. Try a shorter time range or review the inventory values.', error);
-        return;
-    }
-    if (!result || !Array.isArray(result.tout) || !Array.isArray(result.yout)) {
-        showUserError('The decay solver returned an invalid result.');
-        return;
-    }
-    var tout = result.tout.map(function (x) { return x / timescale; });
+    field.setCustomValidity('');
+    field.removeAttribute('aria-invalid');
+    return horizon;
+}
 
-    var sel = document.getElementById('chartunit');
-    var unit = sel.value;
-    var yaxistitle = sel.options[sel.selectedIndex].text;
-    var data = order.map(function (id, i) {
-        var node = CY.getElementById(id);
-        var multfac = quantityFactor(records[i], unit);
+/* What the chart shows, for its files too: the members in the order of its
+   lines, the times in the unit chosen, and each member's values. */
+var chartRun = null;
+
+/** How the chain decays to the horizon, in the quantity chosen. */
+function runChart(horizon) {
+    var select = document.getElementById('chartunit'), unit = select.value;
+    var timeunit = document.getElementById('timeunit').value;
+    var scale = yearsIn(timeunit);   // the half-lives' years in one of the unit
+    var system = systemShown();
+    var times = timeGrid(horizon, CHART_POINTS);
+    var run = decayOver(system, startActivities(system), times.map(function (t) { return t * scale; }));
+    var values = valuesOver(system, run, unit, chartMembers());
+    return {
+        start: CY.nodes().first().id(), source: DB.label, settings: chainMade ? chainMade.settings : null,
+        quantity: select.options[select.selectedIndex].text, unit: unit, timeunit: timeunit, times: times,
+        rows: values.rows, total: values.total,
+    };
+}
+
+/* The chart as Plotly takes it, in the theme on show or, for a picture to
+   keep, in the light one. */
+function chartFigure(run, dark) {
+    var traces = run.rows.map(function (row) {
+        var data = CY.getElementById(row.name).data();
         return {
-            x: tout,
-            y: result.yout[i].map(function (x) { return x * multfac; }),
-            name: id,
-            line: { color: rgbText(node.data().color), dash: node.data().dash }
+            x: run.times, y: row.values, name: row.name, mode: 'lines',
+            line: { color: data.type === TYPE_STABLE ? themeColour('edge', dark) : rgbText(data.color), dash: data.dash },
         };
     });
-    Plotly.react(CHARTDIALOG[0], prepareDataForXAxis(data, XAXISTYPE), {
-        autosize: true,
-        paper_bgcolor: themeColour('paper'),
-        plot_bgcolor: themeColour('plot'),
-        margin: { t: getChartTopInset() + 12, r: 28, b: 70, l: 72 },
-        font: { color: themeColour('font') },
-        yaxis: chartAxis(yaxistitle, YAXISTYPE),
-        xaxis: chartAxis('Time (' + timeunit + 's)', XAXISTYPE),
-    }, {
+    if (SHOW_TOTAL && traces.length > 1) {
+        traces.push({ x: run.times, y: run.total, name: 'Total', mode: 'lines', line: { color: themeColour('total', dark), width: 3, dash: '1px,3px' } });
+    }
+    traces = prepareDataForXAxis(traces, XAXISTYPE);
+    var xaxis = chartAxis('Time (' + run.timeunit + 's)', XAXISTYPE, dark);
+    var yaxis = chartAxis(run.quantity, YAXISTYPE, dark);
+    /* A member grows in from nothing, through powers of ten nobody looks for:
+       twelve of them under the greatest value are shown, more by zooming out. */
+    if (YAXISTYPE === 'log') {
+        var most = 0, least = Infinity;
+        traces.forEach(function (trace) { trace.y.forEach(function (v) { if (v > most) most = v; if (v > 0 && v < least) least = v; }); });
+        if (most > 0) yaxis.range = [Math.log10(Math.max(least, most * 1e-12)) - 0.2, Math.log10(most) + 0.3];
+    }
+    return {
+        data: traces,
+        layout: {
+            autosize: true,
+            paper_bgcolor: themeColour('paper', dark),
+            plot_bgcolor: themeColour('plot', dark),
+            margin: { t: 12, r: 16, b: 48, l: 64 },
+            font: { family: 'IBM Plex Sans, Helvetica Neue, Helvetica, Arial, sans-serif', size: 12, color: themeColour('font', dark) },
+            showlegend: true,
+            legend: { itemsizing: 'constant', tracegroupgap: 0 },
+            xaxis: xaxis,
+            yaxis: yaxis,
+        },
+    };
+}
+
+/* The run on show drawn. A zoom, the lines put away in the legend and the
+   buttons at the top stay as they were set, until the chart is of another
+   chain, quantity or time. */
+function drawChart() {
+    var figure = chartFigure(chartRun);
+    figure.layout.margin.t += getChartTopInset();
+    figure.layout.uirevision = [DB.key, chartRun.start, chartRun.unit, chartRun.timeunit, chartRun.times[chartRun.times.length - 1], XAXISTYPE, YAXISTYPE].join(' ');
+    figure.layout.modebar = { uirevision: 'kept' };
+    Plotly.react(CHARTDIALOG[0], figure.data, figure.layout, {
         /* Always on show, not only under the pointer (Plotly's default). */
         displayModeBar: true,
         displaylogo: false,
         responsive: true,
-        toImageButtonOptions: {
-            format: 'svg',
-            filename: yaxistitle,
-            height: 500, width: 700, scale: 1
-        },
-        modeBarButtonsToRemove: ['resetScale2d', 'zoomIn2d', 'zoomOut2d', 'autoScale2d'],
-        modeBarButtonsToAdd: [{
-            name: 'downloadCsv',
-            title: 'Download data as csv',
-            icon: Plotly.Icons.disk,
-            click: function () {
-                var csv = chartCsv({
-                    source: DB.label,
-                    settings: DB.ensdf && chainMade ? chainMade.settings : null,
-                    quantity: yaxistitle,
-                    timeunit: timeunit,
-                    names: order,
-                    inventory: order.map(function (id) { return CY.getElementById(id).data('IC'); }),
-                    traces: data,
-                });
-                var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-                saveAs(blob, String(yaxistitle).replace(/[^a-z0-9._-]+/gi, '_') + '.csv');
-            },
-        }, {
-            name: 'linLogY',
-            title: 'Toggle linear/logarithmic ' + yaxistitle + '-scale',
-            icon: {
-                width: 448, height: 512,
-                path: 'M246.6 41.4c-12.5-12.5-32.8-12.5-45.3 0l-160 160c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L224 109.3 361.4 246.6c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3l-160-160zm160 352l-160-160c-12.5-12.5-32.8-12.5-45.3 0l-160 160c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L224 301.3 361.4 438.6c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3z'
-            },
-            click: function (gd) {
-                YAXISTYPE = gd.layout.yaxis.type === 'linear' ? 'log' : 'linear';
-                Plotly.relayout(CHARTDIALOG[0], { 'yaxis.type': YAXISTYPE });
-            },
-        }, {
-            name: 'linLogX',
-            title: 'Toggle linear/logarithmic time-scale',
-            icon: {
-                width: 512, height: 512,
-                path: 'M470.6 278.6c12.5-12.5 12.5-32.8 0-45.3l-160-160c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L402.7 256 265.4 393.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0l160-160zm-352 160l160-160c12.5-12.5 12.5-32.8 0-45.3l-160-160c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L210.7 256 73.4 393.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0z'
-            },
-            click: function (gd) {
-                XAXISTYPE = gd.layout.xaxis.type === 'linear' ? 'log' : 'linear';
-                runAndUpdateChart();
-            },
-        }, 'togglespikelines', 'hoverclosest', 'hovercompare'],
-        showEditInChartStudio: true,
-        plotlyServerURL: 'https://chart-studio.plotly.com',
+        modeBarButtons: [['zoom2d', 'pan2d', 'resetScale2d'], ['toggleSpikelines', 'hoverClosestCartesian', 'hoverCompareCartesian']],
     });
     resizeDecayChart();
 
-    /* The circles follow the chart's pointer. react() keeps the listeners of
-       the plot it updates, so they are put on afresh rather than added again. */
-    CHARTDIALOG[0].removeAllListeners('plotly_hover');
-    CHARTDIALOG[0].removeAllListeners('plotly_unhover');
-    CHARTDIALOG[0].on('plotly_hover', function (event) {
-        var rn = event.points.map(function (d) { return d.data.name; });
-        var y = event.points.map(function (d) { return d.y; });
-        pointChart(rn, rn.length > 1 ? y : null);
-    }).on('plotly_unhover', function () {
-        pointChart([], null);
+    /* A line the pointer is on lights its circle. react() keeps the listeners
+       of the plot it updates, so they are put on afresh rather than added again. */
+    var chart = CHARTDIALOG[0];
+    ['plotly_hover', 'plotly_unhover', 'plotly_doubleclick', 'plotly_afterplot'].forEach(function (name) { chart.removeAllListeners(name); });
+    chart.on('plotly_hover', function (event) {
+        lightMembers(event.points.map(function (point) { return point.data.name; }).filter(function (name) { return !CY.getElementById(name).empty(); }));
     });
+    chart.on('plotly_unhover', function () { lightMembers([]); });
+    chart.on('plotly_doubleclick', function () { doublePress = true; });
+    chart.on('plotly_afterplot', placeTimeMark);
+    placeTimeMark();
+}
+
+// ── The pointer on the chart ─────────────────────────────────────────────────
+/*
+  The time under it, in years, or null: anywhere over the plot, where Plotly
+  tells only of a line that is near. The circles, and the slider under the
+  chain, follow it, and go back to the time they are held at when it leaves;
+  a press without a drag holds them there.
+*/
+var chartTime = null;
+function timeUnder(event) {
+    var plot = chartRun && chartTab === 'chart' && CHARTDIALOG[0].querySelector('.nsewdrag');
+    if (!plot) return null;
+    var box = plot.getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
+    if (!(x >= 0 && x <= box.width && y >= 0 && y <= box.height)) return null;
+    var time = CHARTDIALOG[0]._fullLayout.xaxis.p2d(x);
+    return Math.max(0, Math.min(time, chartRun.times[chartRun.times.length - 1])) * yearsIn(chartRun.timeunit);
+}
+
+/* The place among the chart's times of the one nearest to a time, as its axis has them. */
+function nearestPoint(time) {
+    var scale = XAXISTYPE === 'log' ? Math.log : Number;
+    var t = scale(time / yearsIn(chartRun.timeunit)), times = chartRun.times;
+    for (var i = XAXISTYPE === 'log' ? 1 : 0; i < times.length - 1; i++) if (t < (scale(times[i]) + scale(times[i + 1])) / 2) return i;
+    return times.length - 1;
+}
+
+function followChartPointer(event) {
+    if (playFrame) return;   // the circles are the play's
+    var time = event ? timeUnder(event) : null;
+    if (time === null && chartTime === null) return;
+    if (time === null) updateLevel('IC');
+    else {
+        chartTime = time;
+        var at = nearestPoint(time);
+        updateLevel('level', chartRun.rows.map(function (row) { return row.name; }), chartRun.rows.map(function (row) { return row.values[at]; }));
+    }
+    renderTimeStrip();
+}
+CHARTDIALOG[0].addEventListener('mousemove', followChartPointer);
+CHARTDIALOG[0].addEventListener('mouseleave', function () { followChartPointer(null); });
+CHARTDIALOG.on('dialogclose', function () { followChartPointer(null); });
+
+/* The click of a press is Plotly's own, and that of a tap has no place in it:
+   the finger's is where it went down. The second press of a double one, which
+   zooms out, lets go of what the first held. */
+var pressedAt = null;
+var doublePress = false;
+var heldBefore = 0;
+CHARTDIALOG[0].addEventListener('pointerdown', function (event) { pressedAt = event; }, true);
+CHARTDIALOG[0].addEventListener('click', function (event) {
+    var second = doublePress;
+    doublePress = false;
+    var time = event.target.closest('.nsewdrag') ? timeUnder(event.clientX || event.clientY || !pressedAt ? event : pressedAt) : null;
+    if (time === null) return;
+    if (second) { setShownTime(heldBefore); return; }
+    heldBefore = shownTime;
+    placeChanged();
+    setShownTime(time);
+});
+
+/*
+  The chain's decay from the members' initial inventories, in the quantity
+  chosen: the chart to the time horizon, or the table at its times; or no
+  window at all, or what there is to do, while no member has an inventory.
+  The slider under the chain and the nuclide's card follow.
+*/
+function runAndUpdateChart() {
+    clearUserError();
+    var given = inventoryGiven();
+    renderTimeStrip();
+    refreshCard();
+    CHARTDIALOG[0].classList.toggle('is-empty', !given);
+    if (!given && chartChoice !== true) { closeChartItself(); return; }
+    if (chartChoice !== false && !chartIsOpen()) CHARTDIALOG.dialog('open');
+    /* Nothing to draw into: a window that is down has no size, and Plotly
+       cannot lay a chart out against one. It is redrawn when it comes back. */
+    if (!chartIsOpen()) return;
+    CHARTDIALOG.dialog('option', 'title', CY.nodes().empty() ? 'Decay over time' : 'Decay of ' + CY.nodes().first().id());
+
+    try {
+        if (chartTab === 'table') { drawTable(); return; }
+        if (!given) { drawEmptyChart(); return; }
+        var horizon = chartHorizon();
+        if (horizon === null) return;
+        chartRun = runChart(horizon);
+    } catch (error) {
+        showUserError('The decay calculation could not be completed. Try a shorter time range or review the inventory values.', error);
+        return;
+    }
+    drawChart();
 }

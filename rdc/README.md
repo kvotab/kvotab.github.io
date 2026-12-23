@@ -2,8 +2,10 @@
 
 Interactive radionuclide decay chains from ICRP Publication 107 or any release
 of ENSDF: pick a radionuclide, see its chain drawn with each branch and
-half-life, read the data of every member, and plot how an initial inventory
-decays over time.
+half-life, read the data of every member, and follow how an initial inventory
+decays over time, in the chain itself, on a chart and in a table. Pictures,
+data and an Excel workbook of it are there to save, and a chain has an address
+to send.
 
 **Page:** [`rdc.html`](../rdc.html) · **On the web:** <https://kvotab.se/rdc.html>
 
@@ -39,25 +41,33 @@ Serve it as above. The other pages come along, but each needs its own folder.
 
 | Path | What it is |
 |---|---|
-| `js/rdc.js` | the model, with no page in it: the records of a chain, how it decays, and what the chart and an export show |
+| `js/rdc.js` | the model, with no page in it: the records of a chain, how it decays, and what the chart, the table and a file show |
+| `js/rdc-ensdf.js` | chains from an ENSDF summary, in the shape of the ICRP 107 records, and ICRP 107's own cut short; no page in it either |
+| `js/rdc-route.js`, `js/rdc-find.js`, `js/rdc-link.js`, `js/rdc-picture.js` | four more with no page in them: arrows that keep clear of the circles, what the search offers, the page's addresses, and the chain as an SVG document |
+| `js/rdc-page.js` | the page around the chain: the full window, the status line, the help, the menus, the theme |
+| `js/rdc-graph.js` | the chain drawn as a graph (Cytoscape.js), going through it by the keyboard, and each nuclide's menu |
+| `js/rdc-card.js` | a nuclide's card: its half-life, branches, parents, energies and dose coefficients |
+| `js/rdc-chart.js`, `js/rdc-table.js` | the chart window: the chain's decay over time (Plotly), and the same as a table |
+| `js/rdc-time.js` | the time the circles show: the slider under the chain |
+| `js/rdc-save.js` | the save menus: pictures, CSV, the Excel workbook and the link |
 | `js/rdc-db.js` | where the chains come from: ICRP Publication 107, built in, or a release of ENSDF |
-| `js/rdc-ensdf.js` | chains from an ENSDF summary, in the shape of the ICRP 107 records |
-| `js/rdc-graph.js` | the chain drawn as a graph (Cytoscape.js), and each nuclide's menu |
-| `js/rdc-chart.js` | the chart window: the chain's decay over time (Plotly) |
-| `js/rdc-tree.js` | the list of elements and their radionuclides (jsTree), and the search |
-| `js/rdc-page.js` | the page around the chain: the full window, the status line, the help, the theme |
+| `js/rdc-address.js` | a chain's address, and Back and Forward between chains |
+| `js/rdc-topics.js` | what the (i) beside a setting says |
+| `js/rdc-tree.js` | the list of elements and their radionuclides (jsTree), the search, and an element's box |
 | `css/rdc.css`, `css/radioisotope.svg` | the page's style |
 
 The page also uses the shared decay data and element data in `../resources/js/`
-(`rndecaydata.js`, `rndatatree.js`), the shared stiff solver
-(`facsimile-solver.js`, `ode-core.js`), and the Chart of Nuclides' ENSDF
-scripts in `../ensdf/js/`. Canister Inventory uses `js/rdc-ensdf.js`.
+(`rndecaydata.js`, `rndatatree.js`), its writer of Excel files
+(`xlsxwrite.js`), and the Chart of Nuclides' scripts in `../ensdf/js/`: the
+ENSDF releases, and the decay of a chain. Canister Inventory uses
+`js/rdc-ensdf.js`.
 
 ## Tests
 
 rdc.html's tests are among the site's tests in `../resources/tests/site/`:
-`test-rdc-data.js` and `test-rdc-ensdf.js` run in Node, and the
-`test-chrome-rdc-*.py` files drive the page in a headless Chrome. Its README,
+`test-rdc-data.js`, `test-rdc-rules.js` and `test-rdc-ensdf.js` run in Node,
+and the `test-chrome-rdc-*.py` files drive the page in a headless Chrome. Its
+README,
 [resources/tests/site/README.md](../resources/tests/site/README.md), says what
 each checks and how to run it.
 

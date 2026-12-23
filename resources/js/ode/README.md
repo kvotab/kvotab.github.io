@@ -57,7 +57,7 @@ the return value is what is read.
 
 - `../ode-core.js`, a single file of `core/` and `solvers/` for a plain
   `<script>` tag and a classic worker, which puts the same names on
-  `OdeCore`. `facsimile.html`, `rtm.html` and `rdc.html` load it before
+  `OdeCore`. `facsimile.html` and `rtm.html` load it before
   `facsimile-solver.js`, which is those pages' side of it: the integrator in
   their calling convention and with their settings, and the model driver.
   `../ode-julia.js` is the same for `julia/`, on `OdeJulia`.

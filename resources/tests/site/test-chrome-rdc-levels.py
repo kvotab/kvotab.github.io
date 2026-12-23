@@ -1,7 +1,7 @@
 """rdc.html's circles filling from the chart without the chain blinking.
 
-With the chart set to compare data on hover, the pointer's place on the time
-axis fills each nuclide's circle with its share of the chain at that time. The
+The chart's pointer fills each nuclide's circle with its share of the chain at
+the time under it, wherever over the plot it is, with a line near or not. The
 fill and the label were one SVG picture, drawn again for every level, and
 cytoscape draws a circle whose picture has not decoded yet without it: no fill
 and no text for a frame. A sweep along the chart changed every level many
@@ -23,12 +23,14 @@ The levels glide to the point under the pointer instead of jumping at Plotly's
 are checked, and that they land on the shares of the points Plotly reports,
 that leaving the chart brings back the shares at the start and the borders as
 drawn (a circle put out had a border of 1px where it is drawn with 2px), that
-the closest mode lights one curve's nuclide at a time, and, in the screenshot,
-that the fill's edge sits where the level says, in both themes.
+the closest mode lights one curve's nuclide at a time, with the circles at the
+time under the pointer there too, and, in the screenshot, that the fill's edge
+sits where the level says, in both themes.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
 by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
-others. Exit status is 0 when every check passes.
+others, and SITE_WAIT how long the page may take to be ready (30 s). Exit
+status is 0 when every check passes.
 """
 import asyncio, base64, io, json, os, sys, time, urllib.request
 import websockets
@@ -36,6 +38,13 @@ from PIL import Image
 
 HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
 CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
+WAIT = float(os.environ.get('SITE_WAIT', '30'))
+
+# The page with its chain drawn, its list up and the graph's box at rest.
+READY = """typeof CY !== 'undefined' && document.readyState === 'complete'
+  && typeof elementTree === 'function' && !dbLoading && !!elementTree()
+  && CHARTDIALOG.hasClass('ui-dialog-content') && CY.nodes().length > 0
+  && Math.abs(CY.width() - GRAPH.clientWidth) < 2 && Math.abs(CY.height() - GRAPH.clientHeight) < 2"""
 
 ERRORS = """window.__errors = [];
 addEventListener('error', e => window.__errors.push(String(e.message)));
@@ -107,6 +116,16 @@ PLOT_BOX = """JSON.stringify((() => {
   return { x: r.left, y: r.top, w: r.width, h: r.height };
 })())"""
 
+# The shares at a part of the way along the plot, from the chart's own values at the point nearest to it.
+SHARES = """JSON.stringify((() => {
+  const axis = CHARTDIALOG[0]._fullLayout.xaxis, at = axis.range[0] + %r * (axis.range[1] - axis.range[0]);
+  const far = i => Math.abs(Math.log10(chartRun.times[i]) - at);
+  let k = 1;
+  chartRun.times.forEach((t, i) => { if (i && far(i) < far(k)) k = i; });
+  const total = chartRun.rows.reduce((sum, row) => sum + row.values[k], 0);
+  return Object.fromEntries(chartRun.rows.map(row => [row.name, row.values[k] / total]));
+})())"""
+
 BUTTON = """JSON.stringify((() => {
   const b = CHARTDIALOG[0].querySelector('.modebar-btn[data-attr="hovermode"][data-val="%s"]');
   if (!b) return null;
@@ -160,6 +179,14 @@ async def main():
                 raise AssertionError('page threw: ' + json.dumps(result['exceptionDetails'])[:300])
             return result.get('result', {}).get('value')
 
+        async def loaded(session):
+            end = time.monotonic() + WAIT
+            while await ev(READY, session) is not True:
+                if time.monotonic() > end:
+                    raise AssertionError('the page was not ready in %g s' % WAIT)
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(1)   # and quiet
+
         async def state(session):
             return json.loads(await ev(STATE, session))
 
@@ -189,7 +216,7 @@ async def main():
             await cmd('Page.navigate',
                       {'url': 'http://127.0.0.1:%d/rdc.html?n=%d' % (HTTP, int(time.time() * 1000))},
                       session)
-            await asyncio.sleep(7)
+            await loaded(session)
 
             setup = json.loads(await ev(SETUP, session))
             check(setup['open'] and len(setup['traces']) > 10,
@@ -213,6 +240,10 @@ async def main():
 
             # ── A sweep along the time axis ──────────────────────────────────
             plot = json.loads(await ev(PLOT_BOX, session))
+            # Where the pointer rests off the chart: on the bar, for one on the
+            # graph may stand on a circle, which is lit for it.
+            away = json.loads(await ev("""JSON.stringify((() => { const r = document.getElementById('databar').getBoundingClientRect();
+              return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })())""", session))
             await ev(INSTRUMENT, session)
             before = json.loads(await ev(SEEN, session))
             seen_levels = []
@@ -254,7 +285,7 @@ async def main():
                   'every curve under the pointer should light its nuclide, lit: %r' % (rest['lit'],))
 
             # ── Leaving the chart ────────────────────────────────────────────
-            await move(session, plot['x'] - 300, plot['y'] - 20)
+            await move(session, away['x'], away['y'])
             await asyncio.sleep(0.6)
             left = await state(session)
             check(left['lit'] == [], 'leaving the chart should put every nuclide out, lit: %r' % (left['lit'],))
@@ -277,10 +308,12 @@ async def main():
                 await asyncio.sleep(0.5)
             mode = await ev('CHARTDIALOG[0]._fullLayout.hovermode', session)
             check(mode == 'closest', 'the closest button should set the chart to closest, got %r' % (mode,))
-            many, reported, moved = [], 0, []
+            many, reported, wrong = [], 0, []
             for i in range(12):
+                x = round(plot['x'] + plot['w'] * (0.1 + 0.07 * i))   # a mouse event's place is in whole pixels
+                shares = json.loads(await ev(SHARES % ((x - plot['x']) / plot['w']), session))
                 for j in range(3):
-                    await move(session, plot['x'] + plot['w'] * (0.1 + 0.07 * i),
+                    await move(session, x,
                                plot['y'] + plot['h'] * (0.2 + 0.3 * j))
                     await asyncio.sleep(0.12)
                     now = await state(session)
@@ -288,14 +321,15 @@ async def main():
                         reported += 1
                     if len(now['lit']) > 1:
                         many.append(now['lit'])
-                    wrong = {k: v for k, v in now['target'].items() if abs(v - start.get(k, 0)) > 1e-9}
-                    if wrong:
-                        moved.append(wrong)
+                    off = {k: (v, now['target'].get(k)) for k, v in shares.items() if abs(now['target'].get(k, 0) - v) > 1e-9}
+                    if off:
+                        wrong.append(off)
             check(reported > 0, 'the closest mode should have hovered a curve somewhere in the plot')
             check(not many, 'one curve under the pointer lights one nuclide, got %r' % (many[:3],))
-            check(not moved, 'a single curve says nothing about shares: the circles keep the start, '
-                             'got targets %r' % (moved[:2],))
-            await move(session, plot['x'] - 300, plot['y'] - 20)
+            check(reported < 36, 'and none at some of the places')
+            check(not wrong, 'at every one of them the circles go to the shares at the time under the pointer, '
+                             'a curve near or not, (share, target): %r' % (wrong[:2],))
+            await move(session, away['x'], away['y'])
             await asyncio.sleep(0.6)
 
             # ── Gliding, and jumping when reduced motion is asked for ────────

@@ -8,6 +8,18 @@
 	--scroll-bar-bg-color: #151a20;
 }
 
+/* The header's small print, the database in use (renderDbTitle() in
+   rdc-db.js): the header is dark in both themes. */
+header .title a {
+	font-size: 11px;
+	color: var(--color-kvot-bright);
+}
+/* No room for it there, and the menu of databases is just below. */
+@media (max-width: 460px) {
+	header .title a {
+		display: none;
+	}
+}
 
 /* jQuery UI in the dark theme: the search's suggestions. The chart window
    draws its own (THE CHART WINDOW). */
@@ -23,19 +35,8 @@
 	border-color: #3a434d;
 }
 [data-theme="dark"] .ui-autocomplete {
-	background-color: var(--bg-surface);
 	border-color: #3a434d;
 	box-shadow: 0 5px 10px rgba(0, 0, 0, 0.5);
-}
-[data-theme="dark"] .ui-autocomplete-category {
-	color: #f3b87b;
-}
-/* The suggestion the arrow keys or the pointer are on stands out from the
-   rest, as the site's menu marks the project it would open. */
-[data-theme="dark"] .ui-autocomplete .ui-menu-item-wrapper.ui-state-active {
-	background: var(--bg-secondary);
-	color: var(--link-color);
-	border-color: var(--accent-line);
 }
 /* Element icon sizing for jstree data-URI icons */
 #tree .jstree-themeicon-custom {
@@ -52,27 +53,49 @@
 	margin-top: 0px;
 	margin-left: 4px;
 }
-.ui-autocomplete-category {
-    font-weight: bold;
-    padding: .2em .4em;
-    margin: .8em 0 .2em;
-    line-height: 1.5;
-    color: var(--text-primary, #333);
-}
-.ui-menu-item{
-	padding: .1em .8em;
-    margin: .8em 0 .2em;
-}
-
+/* The search's suggestions: a list under the field, the nuclides under their
+   elements' names, each with its half-life at the end of its line. */
 .ui-autocomplete {
-    max-height: 400px;
-    overflow-y: auto;
-    /* prevent horizontal scrollbar */
-    overflow-x: hidden;
-    z-index: 10 !important;
-    background-color: var(--bg-surface, #ffffff);
-    border: 1px solid var(--border-color, rgba(0, 0, 0, 0.15));
-    box-shadow: 0 5px 10px rgba(0, 0, 0, 0.2);
+	max-height: min(400px, calc(100dvh - 120px));
+	overflow-x: hidden;
+	overflow-y: auto;
+	z-index: 10 !important;
+	padding: 4px 0 6px;
+	border: 1px solid var(--border-color, rgba(0, 0, 0, 0.15));
+	border-radius: 0 0 8px 8px;
+	background-color: var(--bg-surface, #ffffff);
+	box-shadow: 0 5px 10px rgba(0, 0, 0, 0.2);
+	font-family: var(--font-sans);
+	font-size: .84rem;
+}
+.ui-autocomplete-category {
+	padding: 8px 12px 3px;
+	color: var(--text-muted);
+	font-size: .72rem;
+	font-weight: 700;
+	letter-spacing: .06em;
+	line-height: 1.4;
+	text-transform: uppercase;
+}
+.ui-autocomplete .ui-menu-item-wrapper {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 5px 12px 5px 18px;
+	border: 1px solid transparent;
+	color: var(--text-primary);
+}
+.ui-autocomplete .ui-menu-item-wrapper[data-life]::after {
+	content: attr(data-life);
+	color: var(--text-muted);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.ui-autocomplete .ui-menu-item-wrapper.ui-state-active {
+	margin: 0;
+	border-color: transparent;
+	background: color-mix(in srgb, var(--color-kvot-bright) 24%, transparent);
+	color: var(--text-primary);
 }
 /* The search, at the start of the bar under the header (.rdc-databar): a
    field of the bar's, as wide as a name and its suggestions want. */
@@ -125,7 +148,8 @@ h1 {
   collapsing is then a matter of changing that one value.
 */
 :root {
-	--rdc-tree-w: 12em;
+	/* rem, not em: what stands beside the list has other sizes of text. */
+	--rdc-tree-w: 13.5rem;
 }
 nav {
 	top: calc(var(--header-height) + var(--rdc-bar-h));
@@ -174,11 +198,11 @@ nav {
 	transition: background .15s, border-color .15s, color .15s;
 }
 .tree-tool:hover {
-	border-color: var(--color-kvot-bright);
+	border-color: var(--accent-line);
 	color: var(--text-primary);
 }
 .tree-tool:focus-visible {
-	outline: 2px solid var(--color-kvot-bright);
+	outline: 2px solid var(--accent-line);
 	outline-offset: 2px;
 }
 .tree-tool svg {
@@ -191,7 +215,7 @@ nav {
 }
 /* Pressed is the state the list is in, not the thing the button does. */
 .tree-tool[aria-pressed="true"] {
-	border-color: var(--color-kvot-bright);
+	border-color: var(--accent-line);
 	background: var(--bg-surface);
 	color: var(--text-primary);
 }
@@ -260,11 +284,20 @@ body.tree-collapsed nav {
 	font-size: .8rem;
 }
 .databar-control:focus-visible {
-	outline: 2px solid var(--color-kvot-bright);
+	outline: 2px solid var(--accent-line);
 	outline-offset: 1px;
 }
-.databar-btn[hidden],
-.databar-chain[hidden] {
+.databar-btn[hidden] {
+	display: none;
+}
+/* A setting that is not the usual one: something may be missing for it. */
+.databar-chain .databar-control.is-set,
+.databar-chain-toggle.is-set {
+	border-color: var(--accent-line);
+	background: color-mix(in srgb, var(--color-kvot-bright) 16%, var(--input-bg));
+}
+/* Opens the settings' line on a phone (NARROW SCREENS). */
+.databar-chain-toggle {
 	display: none;
 }
 .databar-chain {
@@ -286,8 +319,11 @@ body.tree-collapsed nav {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-/* The page's buttons, at the bar's right end: the chain as a PNG, the help,
-   and the full window's switches. */
+@media (max-width: 1560px) {
+	.databar-status-name { display: none; }
+}
+/* The page's buttons, at the bar's right end: the save menu, the help, and the
+   full window's switches. */
 .databar-end {
 	display: inline-flex;
 	flex: none;
@@ -313,7 +349,7 @@ body.tree-collapsed nav {
 	color: var(--text-primary);
 }
 .databar-end > button:focus-visible {
-	outline: 2px solid var(--color-kvot-bright);
+	outline: 2px solid var(--accent-line);
 	outline-offset: -2px;
 }
 .databar-end > .theme-toggle {
@@ -384,7 +420,7 @@ body.rdc-dropping .rdc-drop {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	border: 3px dashed var(--color-kvot-bright);
+	border: 3px dashed var(--accent-line);
 	background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
 	color: var(--text-primary);
 	font-size: 1.2rem;
@@ -392,8 +428,8 @@ body.rdc-dropping .rdc-drop {
 }
 
 /* A release at NNDC, to download and open. */
-.db-get {
-	max-width: min(460px, calc(100vw - 24px));
+.ic-dialog.db-get {
+	max-width: min(500px, calc(100vw - 24px));
 }
 .db-get-body {
 	padding: 14px 18px 4px;
@@ -410,7 +446,7 @@ body.rdc-dropping .rdc-drop {
 }
 .db-get-body a,
 .db-get-all {
-	color: var(--color-kvot-bright);
+	color: var(--link-color);
 	text-decoration: underline;
 }
 .db-get-all {
@@ -418,12 +454,22 @@ body.rdc-dropping .rdc-drop {
 	align-self: center;
 	font-size: .85rem;
 }
+/* On a phone the link has a line of its own over the two buttons. */
+@media (max-width: 500px) {
+	.db-get .ic-dialog-footer {
+		flex-wrap: wrap;
+	}
+	.db-get-all {
+		flex: 1 0 100%;
+		padding: 4px 0;
+	}
+}
 .db-get-dim {
 	color: var(--text-muted);
 	font-size: .85em;
 }
 .db-get-warn {
-	color: var(--color-kvot-accent);
+	color: var(--accent-text);
 }
 
 /* What went wrong (showUserError in rdc-page.js): a line over the top of
@@ -455,9 +501,374 @@ body.tree-collapsed .tree-show {
 	z-index: 6;
 	/* Over a drawing rather than a panel, so it needs an edge of its own to
 	   read as a control at all. */
-	border-color: var(--color-kvot-bright);
+	border-color: var(--accent-line);
 	background: var(--bg-secondary);
 	box-shadow: 0 2px 10px rgba(0, 0, 0, .35);
+}
+
+/* ==========================================================================
+   THE CHAIN
+   ========================================================================== */
+#cy:focus {
+	outline: none;
+}
+/* By the keyboard only (rdc-graph.js): to the browser a press on a circle,
+   which gives the chain the keyboard by script, counts as one. */
+#cy.by-keys:focus {
+	outline: 2px solid var(--accent-line);
+	outline-offset: -3px;
+}
+/* Along the foot of the chain, over it, on one line: the zoom, the time the
+   circles show and the chart's button (THE CHART WINDOW). Below the list
+   (z-index 5), which covers the graph whole on a phone. */
+.graph-zoom {
+	position: fixed;
+	left: calc(var(--rdc-tree-w) + 8px);
+	bottom: calc(var(--footer-height) + 8px);
+	z-index: 4;
+	display: flex;
+	border-radius: 7px;
+	box-shadow: 0 2px 10px rgba(0, 0, 0, .2);
+	transition: left .18s ease;
+}
+.graph-zoom .tree-tool {
+	box-sizing: border-box;
+	width: 32px;
+	height: 30px;
+	justify-content: center;
+	border-radius: 0;
+	background: var(--bg-secondary);
+}
+.graph-zoom .tree-tool + .tree-tool {
+	border-left: 0;
+}
+.graph-zoom .tree-tool:first-child {
+	border-radius: 7px 0 0 7px;
+}
+.graph-zoom .tree-tool:last-child {
+	border-radius: 0 7px 7px 0;
+}
+.time-strip {
+	position: fixed;
+	left: calc(var(--rdc-tree-w) + (100vw - var(--rdc-tree-w)) / 2);
+	bottom: calc(var(--footer-height) + 8px);
+	z-index: 4;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	box-sizing: border-box;
+	height: 30px;
+	padding: 0 8px 0 3px;
+	border: 1px solid var(--border-color);
+	border-radius: 7px;
+	background: var(--bg-secondary);
+	box-shadow: 0 2px 10px rgba(0, 0, 0, .2);
+	color: var(--text-secondary);
+	font-size: .78rem;
+	transform: translateX(-50%);
+	transition: left .18s ease;
+}
+.time-strip[hidden] {
+	display: none;
+}
+.time-strip input {
+	width: clamp(90px, 16vw, 220px);
+	min-width: 0;
+	margin: 0;
+	accent-color: var(--accent-fill);
+	cursor: pointer;
+}
+/* On the dark theme's red a browser draws the rest of the slider white. */
+[data-theme="dark"] .time-strip input {
+	accent-color: var(--color-kvot-bright);
+}
+/* As wide as its longest text, or the slider would move as it is dragged. */
+.time-strip output {
+	min-width: 4.8em;
+	color: var(--text-primary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.time-play {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 5px;
+	background: none;
+	color: var(--accent-text);
+	cursor: pointer;
+}
+.time-play:hover {
+	background: var(--bg-surface);
+}
+.time-play:focus-visible,
+.time-strip input:focus-visible {
+	outline: 2px solid var(--accent-line);
+	outline-offset: 1px;
+}
+.time-play svg {
+	width: 19px;
+	height: 19px;
+}
+.time-play .pause,
+.time-play.is-playing .play {
+	display: none;
+}
+.time-play.is-playing .pause {
+	display: inline;
+}
+
+/* ==========================================================================
+   A NUCLIDE'S CARD
+   ========================================================================== */
+/* Over the left of the chain, from under the bar to the foot's line; on a
+   phone a sheet from the foot (NARROW SCREENS). */
+.nuclide-card {
+	position: fixed;
+	top: calc(var(--header-height) + var(--rdc-bar-h) + 8px);
+	left: calc(var(--rdc-tree-w) + 8px);
+	z-index: 4;
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	width: 304px;
+	max-height: calc(100dvh - var(--header-height) - var(--rdc-bar-h) - var(--footer-height) - 62px);
+	border: 1px solid var(--border-color);
+	border-radius: 10px;
+	background: var(--bg-surface);
+	box-shadow: 0 8px 26px rgba(0, 0, 0, .2);
+	color: var(--text-primary);
+	font-size: 12.5px;
+	line-height: 1.45;
+}
+.nuclide-card[hidden] {
+	display: none;
+}
+/* Under the button that brings the list back. */
+body.tree-collapsed .nuclide-card {
+	top: calc(var(--header-height) + var(--rdc-bar-h) + 46px);
+	max-height: calc(100dvh - var(--header-height) - var(--rdc-bar-h) - var(--footer-height) - 100px);
+}
+.card-head {
+	display: flex;
+	flex: none;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 10px 8px 9px 14px;
+	border-bottom: 1px solid var(--border-color);
+}
+.card-heading {
+	flex: 1;
+	min-width: 0;
+}
+.card-heading h3 {
+	margin: 0;
+	font-size: 17px;
+	font-weight: 600;
+	line-height: 1.25;
+}
+.card-heading p {
+	margin: 1px 0 0;
+	color: var(--text-muted);
+	font-size: 12px;
+}
+.card-close {
+	flex: none;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--text-secondary);
+	font-size: 19px;
+	line-height: 1;
+	cursor: pointer;
+}
+.card-close:hover {
+	background: var(--bg-secondary);
+	color: var(--text-primary);
+}
+.card-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 10px 14px 12px;
+	outline: none;
+}
+.card-facts {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 3px 14px;
+	margin: 0;
+}
+.card-facts dt {
+	color: var(--text-muted);
+	white-space: nowrap;
+}
+.card-facts dd {
+	margin: 0;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+	overflow-wrap: anywhere;
+}
+.card-amounts:not(:empty) {
+	margin-top: 8px;
+	padding: 7px 9px;
+	border-radius: 7px;
+	background: var(--bg-secondary);
+}
+.card-section h4 {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 13px 0 4px;
+	color: var(--text-muted);
+	font-size: 10.5px;
+	font-weight: 700;
+	letter-spacing: .06em;
+	text-transform: uppercase;
+}
+.card-none {
+	margin: 0;
+	color: var(--text-muted);
+}
+.card-branches {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.card-branch {
+	display: grid;
+	grid-template-columns: 5.2em minmax(0, 1fr) auto;
+	column-gap: 8px;
+	align-items: baseline;
+	padding: 1px 0;
+}
+.card-mode {
+	color: var(--text-secondary);
+	overflow-wrap: anywhere;
+}
+.card-share {
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+/* A half-life, or what an arrow passes through: under the nuclide's name. */
+.card-beside {
+	grid-column: 2 / -1;
+	color: var(--text-muted);
+	font-size: 11.5px;
+}
+.card-way {
+	justify-self: start;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--link-color);
+	font: inherit;
+	font-weight: 500;
+	text-align: left;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+/* Not in the chain on show: a chain of its own. */
+.card-way-out {
+	text-decoration-style: dotted;
+}
+.card-way:hover {
+	color: var(--accent-text);
+}
+.card-actions {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 9px 12px 10px;
+	border-top: 1px solid var(--border-color);
+}
+.card-action {
+	box-sizing: border-box;
+	padding: 5px 9px;
+	border: 1px solid var(--border-color);
+	border-radius: 7px;
+	background: var(--bg-secondary);
+	color: var(--text-secondary);
+	font: inherit;
+	font-size: 12px;
+	line-height: 1.3;
+	cursor: pointer;
+}
+.card-action:hover {
+	border-color: var(--accent-line);
+	color: var(--text-primary);
+}
+.card-action:focus-visible,
+.card-way:focus-visible,
+.card-close:focus-visible {
+	outline: 2px solid var(--accent-line);
+	outline-offset: 1px;
+}
+
+/* ==========================================================================
+   THE MENUS UNDER A BUTTON
+   ========================================================================== */
+/* What can be saved, of the chain and of the chart: placed by menuButton() in
+   rdc-page.js, over everything, the chart as a phone's whole screen too. */
+.rdc-menu {
+	position: fixed;
+	z-index: 10050;
+	box-sizing: border-box;
+	min-width: 200px;
+	max-width: calc(100vw - 16px);
+	max-height: calc(100dvh - 16px);
+	padding: 5px;
+	overflow-y: auto;
+	border: 1px solid var(--border-color);
+	border-radius: 10px;
+	background: var(--bg-secondary);
+	box-shadow: 0 12px 34px rgba(0, 0, 0, .3), 0 2px 6px rgba(0, 0, 0, .18);
+	color: var(--text-primary);
+	font-size: .82rem;
+}
+.rdc-menu [hidden] {
+	display: none;
+}
+.rdc-menu button {
+	display: block;
+	width: 100%;
+	padding: 8px 10px;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.rdc-menu button:hover,
+.rdc-menu button:focus-visible {
+	background: var(--bg-surface);
+}
+.rdc-menu button:focus-visible {
+	outline: 2px solid var(--accent-line);
+	outline-offset: -2px;
+}
+.rdc-menu hr {
+	margin: 5px 4px;
+	border: 0;
+	border-top: 1px solid var(--border-color);
+}
+/* The panel an (i) opens: over the chart window (jQuery UI's, 101) and a
+   nuclide's menu (300). */
+body .info-panel {
+	z-index: 320;
 }
 
 /* ==========================================================================
@@ -470,6 +881,7 @@ body.tree-collapsed .tree-show {
   sizes it writes onto the elements, would win otherwise.
 */
 .rdc-chart-window.ui-dialog {
+	font-family: var(--font-sans);
 	box-sizing: border-box !important;
 	padding: 0 !important;
 	overflow: hidden !important;
@@ -494,13 +906,64 @@ body.tree-collapsed .tree-show {
 	color: #1f252d !important;
 }
 .rdc-chart-window .ui-dialog-title {
-	overflow: visible !important;
+	flex: 0 1 auto;
+	float: none !important;
+	width: auto !important;
+	overflow: hidden !important;
+	text-overflow: ellipsis;
 	padding-left: 0 !important;
+	/* On one line with the tabs' text. */
+	align-self: flex-end;
+	padding-bottom: 9px !important;
 	color: #1f252d !important;
 	font-size: 14px !important;
 	font-weight: 700 !important;
 	letter-spacing: .015em;
 	white-space: nowrap;
+}
+/*
+  The window's two tabs, after its title: the open one takes the colour of what
+  is under the bar and stands on the bar's own edge.
+*/
+.chart-tabs {
+	display: flex;
+	flex: none;
+	align-self: flex-end;
+	gap: 2px;
+	margin: 0 0 -1px 16px;
+}
+/* Until the window is made. */
+.content > .chart-tabs {
+	display: none;
+}
+.chart-tabs button {
+	box-sizing: border-box;
+	height: 34px;
+	padding: 0 13px;
+	border: 1px solid transparent;
+	border-bottom: 0;
+	border-radius: 8px 8px 0 0;
+	background: none;
+	color: var(--text-muted);
+	font: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+}
+.chart-tabs button:hover {
+	color: var(--text-primary);
+}
+.chart-tabs button[aria-selected="true"] {
+	border-color: #dbe0e6;
+	background: var(--bg-surface);
+	color: var(--text-primary);
+}
+html[data-theme="dark"] .chart-tabs button[aria-selected="true"] {
+	border-color: #333c46;
+}
+.chart-tabs button:focus-visible {
+	outline: 2px solid var(--accent-line);
+	outline-offset: -3px;
 }
 .rdc-chart-window .ui-dialog-titlebar-close {
 	top: 50% !important;
@@ -563,49 +1026,297 @@ html[data-theme="dark"] .rdc-chart-window .ui-dialog-content {
 }
 
 /*
-  The chart settings bar, drawn from the site's own theme variables rather
-  than a palette of its own, so the bar belongs to the same page as
-  everything around it.
+  Over the top of the chart: what is shown, and under it, quieter, how it is
+  drawn; the plot starts below them (getChartTopInset() in rdc-chart.js). In
+  the site's own theme variables rather than a palette of its own, so the
+  window belongs to the same page as everything around it.
 
   Every selector is scoped to #chartdialog because jQuery UI's base theme
   carries `.ui-widget input, .ui-widget select { font-size: 1em }`, which
   outranks a lone class and was holding every control at the document's
   16px.
 */
-#chartdialog .settings {
+#chartdialog .chart-head {
 	position: absolute;
 	top: 0;
 	left: 0;
 	right: 0;
 	z-index: 20;
+	box-sizing: border-box;
+	background: var(--bg-surface);
+}
+#chartdialog .settings {
 	display: grid;
-	grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto;
+	grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
 	gap: 14px;
 	align-items: end;
-	box-sizing: border-box;
-	width: 100%;
-	padding: 12px 14px;
+	padding: 10px 14px 9px;
 	/* The panel's own centring used to land on every label. */
 	text-align: left;
+}
+#chartdialog .chart-view {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	box-sizing: border-box;
+	min-height: 38px;
+	padding: 5px 14px;
+	border-top: 1px solid var(--border-color);
 	border-bottom: 1px solid var(--border-color);
+}
+/* Several times want more room than a horizon. */
+#chartdialog.show-table .settings {
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+}
+#chartdialog.show-table .chart-time-row {
+	grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+}
+#chartdialog .chart-tools {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+/* What belongs to the tab that is not open, or to a chart of nothing. */
+#chartdialog.show-table .for-chart,
+#chartdialog:not(.show-table) .for-table,
+#chartdialog.show-table #timeinput,
+#chartdialog:not(.show-table) #tabletimes,
+#chartdialog.is-empty:not(.show-table) .chart-view {
+	display: none;
+}
+#chartdialog .chart-switch {
+	box-sizing: border-box;
+	height: 26px;
+	padding: 0 9px;
+	border: 1px solid var(--border-color);
+	border-radius: 7px;
+	background: none;
+	color: var(--text-secondary);
+	font: inherit;
+	font-size: 12px;
+	white-space: nowrap;
+	cursor: pointer;
+}
+#chartdialog .chart-switch:hover {
+	border-color: var(--accent-line);
+	color: var(--text-primary);
+}
+#chartdialog .chart-switch[aria-pressed="true"] {
+	border-color: var(--accent-line);
+	background: color-mix(in srgb, var(--color-kvot-bright) 22%, transparent);
+	color: var(--text-primary);
+}
+#chartdialog .chart-switch:focus-visible {
+	outline: 2px solid var(--accent-line);
+	outline-offset: 1px;
+}
+#chartdialog .chart-save::after {
+	content: '';
+	display: inline-block;
+	width: 5px;
+	height: 5px;
+	margin: 0 1px 3px 7px;
+	border-right: 1.5px solid currentColor;
+	border-bottom: 1.5px solid currentColor;
+	transform: rotate(45deg);
+}
+
+/* Nothing to decay yet: what there is to do, in the chart's place. */
+#chartdialog .chart-empty {
+	position: absolute;
+	inset: var(--chart-head, 70px) 0 0;
+	z-index: 10;
+	display: none;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 14px;
+	padding: 16px 24px;
+	border-top: 1px solid var(--border-color);
+	color: var(--text-secondary);
+	font-size: 13.5px;
+	line-height: 1.5;
+	text-align: center;
+}
+#chartdialog.is-empty:not(.show-table) .chart-empty {
+	display: flex;
+}
+#chartdialog .chart-empty p {
+	max-width: 30em;
+	margin: 0;
+}
+#chartdialog .chart-empty-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 8px;
+}
+#chartdialog .chart-empty-buttons[hidden] {
+	display: none;
+}
+#chartdialog .chart-empty .ic-btn {
+	padding: 7px 14px;
+	font-size: 13px;
+}
+
+/* The time the circles show, across the plot (placeTimeMark() in rdc-time.js). */
+#chartdialog .chart-time-mark {
+	position: absolute;
+	z-index: 1;
+	width: 0;
+	border-left: 1.5px dashed var(--color-kvot-accent);
+	pointer-events: none;
+}
+
+/* The table: under the same settings, with its headings, its nuclides and its
+   sum staying in view. */
+#chartdialog .chart-table {
+	position: absolute;
+	inset: var(--chart-head, 110px) 0 0;
+	z-index: 10;
+	display: none;
+	overflow: auto;
 	background: var(--bg-surface);
-	box-shadow: 0 3px 8px var(--shadow-color);
+	outline: none;
+}
+#chartdialog.show-table .chart-table {
+	display: block;
+}
+#chartdialog.show-table .plot-container {
+	visibility: hidden;
+}
+.table-none {
+	margin: 0;
+	padding: 24px;
+	color: var(--text-secondary);
+	font-size: 13.5px;
+	text-align: center;
+}
+.decay-table {
+	min-width: 100%;
+	border-spacing: 0;
+	font-size: 12.5px;
+	font-variant-numeric: tabular-nums;
+}
+.decay-table th,
+.decay-table td {
+	padding: 4px 10px;
+	border-bottom: 1px solid var(--border-color);
+	text-align: right;
+	white-space: nowrap;
+}
+.decay-table th:first-child {
+	position: sticky;
+	left: 0;
+	z-index: 1;
+	padding-left: 14px;
+	background: var(--bg-surface);
+	font-weight: 500;
+	text-align: left;
+}
+.decay-table .table-life {
+	color: var(--text-secondary);
+	text-align: left;
+}
+.decay-table thead th {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	background: var(--bg-secondary);
+	color: var(--text-secondary);
+	font-size: 11.5px;
+	font-weight: 600;
+}
+.decay-table thead th:nth-child(2) {
+	text-align: left;
+}
+.decay-table tfoot th,
+.decay-table tfoot td {
+	position: sticky;
+	bottom: 0;
+	z-index: 1;
+	border-top: 1px solid var(--border-color);
+	border-bottom: 0;
+	background: var(--bg-secondary);
+	font-weight: 600;
+}
+.decay-table thead th:first-child,
+.decay-table tfoot th:first-child {
+	z-index: 3;
+	background: var(--bg-secondary);
+}
+.decay-table tbody tr:hover td,
+.decay-table tbody tr:hover th {
+	background: color-mix(in srgb, var(--color-kvot-bright) 9%, var(--bg-surface));
+}
+#chartdialog .table-name {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+#chartdialog .table-name:hover {
+	color: var(--accent-text);
+}
+#chartdialog .table-name:focus-visible {
+	outline: 2px solid var(--accent-line);
+	outline-offset: 2px;
+}
+.table-line {
+	display: inline-block;
+	width: 16px;
+	margin-right: 7px;
+	vertical-align: middle;
+}
+#chartdialog .table-start input {
+	box-sizing: border-box;
+	width: 7.6em;
+	height: 26px;
+	padding: 0 7px;
+	border: 1px solid var(--input-border);
+	border-radius: 6px;
+	background: var(--input-bg);
+	color: var(--input-text);
+	font: inherit;
+	font-size: 12.5px;
+	text-align: right;
+}
+#chartdialog .table-start input::placeholder {
+	color: var(--text-muted);
+	opacity: 1;
+}
+#chartdialog .table-start input:focus {
+	border-color: var(--accent-line);
+	outline: 0;
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-line) 30%, transparent);
+}
+#chartdialog input[aria-invalid="true"] {
+	border-color: var(--color-kvot-accent);
+	box-shadow: inset 0 0 0 1px var(--color-kvot-accent);
 }
 #chartdialog .chart-field {
 	min-width: 0;
 }
+#chartdialog .chart-label-line {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 17px;
+	margin: 0 0 4px 1px;
+}
 #chartdialog .chart-label {
-	display: block;
-	margin: 0 0 5px 1px;
+	overflow: hidden;
 	color: var(--text-muted);
 	font-size: 11px;
 	font-weight: 700;
 	letter-spacing: .06em;
 	line-height: 1.2;
+	text-overflow: ellipsis;
 	text-transform: uppercase;
 	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
 }
 #chartdialog .chart-control {
 	box-sizing: border-box;
@@ -626,9 +1337,9 @@ html[data-theme="dark"] .rdc-chart-window .ui-dialog-content {
 	border-color: var(--text-muted);
 }
 #chartdialog .chart-control:focus {
-	border-color: var(--color-kvot-bright);
+	border-color: var(--accent-line);
 	outline: 0;
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-kvot-bright) 45%, transparent);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-line) 30%, transparent);
 }
 /* A number and its unit are one quantity, so they are drawn as one control:
    the pair carries the outline and a hairline divides it. */
@@ -646,8 +1357,8 @@ html[data-theme="dark"] .rdc-chart-window .ui-dialog-content {
 	border-color: var(--text-muted);
 }
 #chartdialog .chart-time-row:focus-within {
-	border-color: var(--color-kvot-bright);
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-kvot-bright) 45%, transparent);
+	border-color: var(--accent-line);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-line) 30%, transparent);
 }
 #chartdialog .chart-time-row .chart-control {
 	height: 100%;
@@ -664,50 +1375,34 @@ html[data-theme="dark"] .rdc-chart-window .ui-dialog-content {
 	border-left: 1px solid var(--border-color);
 	border-radius: 0 7px 7px 0;
 }
-#chartdialog .chart-badge {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	box-sizing: border-box;
-	height: 34px;
-	padding: 0 11px;
-	border: 1px solid var(--border-color);
-	border-radius: 999px;
-	background: var(--bg-secondary);
-	color: var(--text-muted);
-	font-size: 10px;
-	font-weight: 650;
-	letter-spacing: .02em;
-	white-space: nowrap;
-}
-#chartdialog .chart-badge span {
-	width: 7px;
-	height: 7px;
-	border-radius: 50%;
-	background: var(--color-kvot-bright);
-}
 /*
-  Container queries, not viewport ones: the settings sit in a window that is
-  510px wide on a 1400px desktop, so a viewport query never matched and three
-  columns were laid out in the room for two. The widths below are the
-  window's, measured against what the columns actually need: 220 + 210 + a
-  badge + gaps and padding is about 620.
+  By the window's width, not the screen's: the settings sit in a window that
+  is 510px wide on a 1400px desktop. Where there is no room for Plotly's
+  buttons at the end of the line of switches, the line keeps room for them
+  under itself.
 */
-@container chartpanel (max-width: 620px) {
-	#chartdialog .settings { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
-	#chartdialog .chart-badge { display: none; }
+@container chartpanel (max-width: 500px) {
+	#chartdialog .settings { gap: 10px; padding-left: 10px; padding-right: 10px; }
+	#chartdialog .chart-view { padding-left: 10px; padding-right: 10px; }
+	#chartdialog:not(.show-table) .chart-view { padding-bottom: 38px; }
 }
-@container chartpanel (max-width: 400px) {
+#chartdialog .chart-switch .short {
+	display: none;
+}
+@container chartpanel (max-width: 430px) {
+	#chartdialog .chart-switch .long { display: none; }
+	#chartdialog .chart-switch .short { display: inline; }
+}
+@container chartpanel (max-width: 330px) {
 	#chartdialog .settings { grid-template-columns: minmax(0, 1fr); }
 }
 
 /*
-  Plotly's toolbar, which rdc-chart.js keeps on show: in a row of its own at
-  the right, under the settings bar, whose height rdc-chart.js measures into
-  --chart-toolbar-top; it wraps when the window is narrow. Plotly offsets the
-  bar's container by the plot's left margin, so the bar's own right:6px would
-  be measured from there rather than from the panel: anchored to the panel,
-  it can be told how much room it has.
+  Plotly's toolbar, which rdc-chart.js keeps on show: at the right end of the
+  line of switches, or under it, at the height rdc-chart.js measures into
+  --chart-toolbar-top. Plotly offsets the bar's container by the plot's left
+  margin, so the bar's own right:6px would be measured from there rather than
+  from the panel: anchored to the panel, it can be told how much room it has.
 */
 #chartdialog .modebar-container {
 	display: flex !important;
@@ -720,19 +1415,21 @@ html[data-theme="dark"] .rdc-chart-window .ui-dialog-content {
 	display: flex !important;
 	flex-wrap: wrap;
 	justify-content: flex-end;
-	top: calc(var(--chart-toolbar-top, 96px) - 36px) !important;
-	right: 6px !important;
+	top: var(--chart-toolbar-top, 76px) !important;
+	right: 10px !important;
 	left: auto !important;
 	z-index: 50 !important;
-	max-width: calc(100% - 12px);
-	padding: 3px 4px !important;
-	border: 1px solid rgba(19, 23, 28, .18);
-	border-radius: 8px;
-	background: rgba(255, 255, 255, .92) !important;
-	box-shadow: 0 3px 10px rgba(19, 23, 28, .1);
+	padding: 0 !important;
+	background: none !important;
 	pointer-events: auto !important;
 }
+#chartdialog .modebar-group {
+	padding: 0 0 0 4px;
+	background: none !important;
+}
 #chartdialog .modebar-btn {
+	height: 26px;
+	padding: 3px 5px;
 	border-radius: 5px;
 }
 #chartdialog .modebar-btn:hover {
@@ -740,10 +1437,6 @@ html[data-theme="dark"] .rdc-chart-window .ui-dialog-content {
 }
 #chartdialog .modebar-btn path {
 	fill: #5d6773 !important;
-}
-html[data-theme="dark"] #chartdialog .modebar {
-	border-color: rgba(200, 210, 220, .16);
-	background: rgba(10, 13, 17, .9) !important;
 }
 html[data-theme="dark"] #chartdialog .modebar-btn path {
 	fill: #c5ccd4 !important;
@@ -774,14 +1467,15 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 .rdc-chart-window .ui-resizable-sw { left: 1px; bottom: 1px; width: 16px; height: 16px; }
 
 /* The chart window opens over the top-right of the graph, so the control that
-   asks for it sits in the opposite corner rather than under what it opens.
-   Below the list (z-index 5), which covers the graph whole on a phone. */
+   asks for it sits in the opposite corner rather than under what it opens. */
 .chart-toggle {
 	position: fixed;
 	right: 8px;
 	bottom: calc(var(--footer-height) + 8px);
 	z-index: 4;
-	border-color: var(--color-kvot-bright);
+	box-sizing: border-box;
+	height: 30px;
+	border-color: var(--accent-line);
 	background: var(--bg-secondary);
 	box-shadow: 0 2px 10px rgba(0, 0, 0, .35);
 }
@@ -812,8 +1506,8 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
   background: var(--bg-surface, #fff);
   color: var(--text-primary, #333);
   box-shadow: 0 8px 32px rgba(0,0,0,.25);
-  min-width: 320px;
-  max-width: 420px;
+  min-width: min(320px, calc(100vw - 24px));
+  max-width: min(460px, calc(100vw - 24px));
 }
 .ic-dialog::backdrop {
   background: rgba(0,0,0,.35);
@@ -845,6 +1539,7 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
   padding: 7px 10px;
   border: 1px solid var(--border-color, #ccc);
   border-radius: 6px;
+  font-family: inherit;
   font-size: .93rem;
   background: var(--input-bg, #fff);
   color: var(--input-text, #333);
@@ -852,8 +1547,11 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 }
 .ic-field input:focus {
   outline: none;
-  border-color: var(--color-kvot-bright);
-  box-shadow: 0 0 0 3px rgba(243,184,123,.15);
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-line) 30%, transparent);
+}
+.ic-dialog-body .ic-field {
+  min-width: 0;
 }
 .ic-field input[aria-invalid="true"] {
   border-color: var(--color-kvot-accent);
@@ -871,6 +1569,7 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
   border: none;
   border-radius: 7px;
   cursor: pointer;
+  font-family: inherit;
   font-size: .9rem;
   font-weight: 500;
   transition: background .15s;
@@ -880,6 +1579,12 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
    is dark enough to want the white back. */
 .ic-btn-ok     { background: var(--color-kvot-bright); color: var(--on-bright); }
 .ic-btn-ok:hover { background: var(--accent-fill); color: #fff; }
+.ic-btn:focus-visible,
+.db-get-body a:focus-visible,
+.db-get-all:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
 .ic-btn-cancel { background: var(--bg-secondary, #eee); color: var(--text-primary, #333); }
 .ic-btn-cancel:hover { background: var(--border-color, #ddd); }
 [data-theme="dark"] .ic-btn-cancel { background: var(--bg-surface); }
@@ -983,8 +1688,81 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 	background-color: var(--modal-bg, #fefefe);
 	box-shadow: 3px 3px 10px var(--shadow-color, rgba(0, 0, 0, .2));
 	color: var(--text-primary);
+	line-height: 1.5;
+	position: relative;
+}
+.help-dialog h3[id^="help-"] {
+	margin: 1.5em 0 .4em;
+	scroll-margin-top: 12px;
+}
+.help-dialog p {
+	margin: 0 0 .8em;
+}
+.help-dialog a {
+	color: var(--link-color);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+/* Unlike the page's <nav>, the element list, one that lies in the text. */
+.help-dialog nav.help-contents {
+	position: static;
+	display: block;
+	width: auto;
+	margin: 0 0 1em;
+	padding: 10px 14px;
+	overflow: visible;
+	border: 1px solid var(--border-color);
+	border-radius: 8px;
+	background: var(--bg-secondary);
+	columns: 3 14em;
+	column-gap: 20px;
+}
+.help-contents a {
+	display: block;
+	padding: 3px 0;
+	text-decoration: none;
+}
+.help-contents a:hover {
+	text-decoration: underline;
+}
+.help-keys {
+	margin: 0 0 .8em;
+	border-spacing: 0;
+}
+.help-keys th,
+.help-keys td {
+	padding: 4px 16px 4px 0;
+	border-bottom: 1px solid var(--border-color);
+	font-weight: 400;
+	text-align: left;
+	vertical-align: top;
+}
+.help-keys th {
+	white-space: nowrap;
+}
+.help-dialog kbd {
+	display: inline-block;
+	min-width: 1.1em;
+	padding: 1px 5px;
+	border: 1px solid var(--border-color);
+	border-radius: 4px;
+	background: var(--bg-secondary);
+	font-family: var(--font-mono);
+	font-size: .82em;
+	text-align: center;
 }
 
+/* Read out, not seen. */
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
 
 
   #info {
@@ -1056,7 +1834,7 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 }
 .info-close:hover { opacity: 1; }
 .info-close:focus-visible {
-  outline: 2px solid var(--color-kvot-bright);
+  outline: 2px solid var(--accent-line);
   outline-offset: 2px;
   opacity: 1;
 }
@@ -1070,35 +1848,35 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
   background-color: color-mix(in srgb, var(--element-colour) 30%, var(--bg-primary));
   border-color: var(--element-colour);
 }
-.liquid {
-  padding-left: 1.3em;
+.element-info-table td.liquid {
+  padding-left: 2.1em;
   background-image: url("data:image/svg+xml;utf8,<svg fill='%23999999' version='1.1' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='800px' height='800px' viewBox='0 0 453.2 453.2' xml:space='preserve' > <path d='M444.253,357.348l-3.048-5.395c-11.455-20.388-38.23-68.089-65.894-108.795c-9.295-13.645-18.637-26.378-27.114-37.916 c-13.533-18.45-30.372-41.383-30.535-48.191c1.016-29.917,0.314-100.68,0.081-122.563h17.668V3.485H112.034v31.002h23.424 c-0.263,21.872-0.946,92.623,0.082,122.517c-0.181,6.843-17.014,29.788-30.565,48.238c-8.443,11.549-17.791,24.283-27.091,37.916 c-27.657,40.707-54.444,88.408-65.899,108.795l-3.048,5.395c-11.794,20.809-11.911,49.196-0.374,69.035 c8.77,15.041,22.84,23.332,39.58,23.332l0,0H405.03h0.035c16.722,0,30.793-8.291,39.562-23.332 C456.176,406.544,456.059,378.156,444.253,357.348z M422.441,413.457c-4.087,7.041-9.938,10.603-17.411,10.603H48.143 c-7.427,0-13.283-3.55-17.387-10.603c-6.959-11.934-6.744-30.629,0.531-43.451l3.071-5.512 c11.274-20.061,37.688-67.096,64.785-106.88c9.073-13.405,18.233-25.876,26.56-37.198c23.646-32.252,35.977-49.744,35.498-64.235 c-0.934-26.63-0.432-88.53-0.146-115.271h131.117c0.257,26.74,0.782,88.641-0.129,115.271 c-0.514,14.491,11.817,31.972,35.487,64.235c8.29,11.321,17.469,23.804,26.564,37.198c27.057,39.784,53.47,86.819,64.762,106.88 l3.06,5.512C429.202,382.828,429.413,401.534,422.441,413.457z'/>   <path d='M405.416,360.162c-6.737-11.957-22.479-40.018-38.756-63.932c-4.157-6.154-8.279-11.829-12.249-17.271 c0,0-20.634,8.536-84.204,10.661c-63.582,2.148-74.308,18.193-110.092,14.993c-35.79-3.223-61.293-25.654-61.293-25.654 c-3.959,5.441-8.086,11.116-12.25,17.271c-16.26,23.914-32.042,51.975-38.75,63.932l-1.781,3.188 c-6.924,12.238-7.006,28.913-0.216,40.59c5.179,8.828,13.417,13.697,23.255,13.697h22.385h82.913h104.492h83.433h21.872 c9.832,0,18.1-4.869,23.272-13.697c6.749-11.677,6.702-28.352-0.234-40.59L405.416,360.162z M112.788,364.027 c-11.729,0-21.276-9.505-21.276-21.252c0-11.748,9.546-21.252,21.276-21.252s21.246,9.504,21.246,21.252 C134.034,354.499,124.517,364.027,112.788,364.027z M136.416,400.46c-4.198,0-7.608-3.397-7.608-7.613 c0-4.192,3.41-7.591,7.608-7.591c4.18,0,7.602,3.398,7.602,7.591C144.018,397.062,140.596,400.46,136.416,400.46z  M203.314,352.443c-7.088,0-12.804-5.744-12.804-12.844c0-7.054,5.728-12.822,12.804-12.822c7.065,0,12.822,5.769,12.822,12.822 C216.136,346.688,210.379,352.443,203.314,352.443z M254.839,395.299c-5.547,0-10.03-4.508-10.03-10.043 c0-5.546,4.483-10.029,10.03-10.029s10.065,4.483,10.065,10.029C264.893,390.791,260.375,395.299,254.839,395.299z  M319.368,376.113c-12.635,0-22.888-10.264-22.888-22.922c0-12.635,10.253-22.91,22.888-22.91 c12.704,0,22.934,10.275,22.934,22.91C342.301,365.85,332.072,376.113,319.368,376.113z M343.025,400.46 c-4.192,0-7.602-3.397-7.602-7.613c0-4.192,3.409-7.591,7.602-7.591c4.204,0,7.602,3.398,7.602,7.591 C350.615,397.062,347.217,400.46,343.025,400.46z'/> </svg>");
-  background-position-x: left;
-  background-size: contain;
+  background-position-x: 6px;
+  background-size: 1.2em 1.2em;
   background-repeat: no-repeat;
   background-position-y: center;
 }
-.gas {
-  padding-left: 1.3em;
+.element-info-table td.gas {
+  padding-left: 2.1em;
    background-image: url("data:image/svg+xml;utf8,<svg fill='%23999999' version='1.1' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' x='0px' y='0px' viewBox='0 0 256 256' enable-background='new 0 0 256 256' xml:space='preserve'> <path fill='%23999999' d='M99.7,54.3c18.2,0,33.8,11.3,40,27.4c6.4-7.9,16.1-13,27-13c18.7,0,33.9,14.7,34.7,33.2c0.3,0,0.5,0,0.8,0c17.3,0,31.3,14,31.3,31.3c0,17.3-14,31.3-31.3,31.3c-6.3,0-12.2-1.9-17.1-5.1c0.1,1.1,0.2,2.2,0.2,3.3c0,15.8-12.8,28.7-28.7,28.7c-11.2,0-21-6.5-25.7-15.9c-0.6,0.1-1.1,0.2-1.7,0.2c-3.3,14.9-16.6,26.1-32.5,26.1c-18.4,0-33.3-14.9-33.3-33.3c0-2,0.2-3.9,0.5-5.9c-3.3,1.2-6.7,1.8-10.4,1.8c-17.3,0-31.3-14-31.3-31.3c0-17.3,14-31.3,31.3-31.3c1.1,0,2.2,0.1,3.3,0.2c-0.2-1.6-0.3-3.2-0.3-4.8C56.8,73.5,76,54.3,99.7,54.3 M99.7,41.9c-7.5,0-14.7,1.5-21.6,4.4C71.6,49,65.7,53,60.6,58.1c-5.1,5.1-9.1,11-11.8,17.6c-2,4.7-3.3,9.6-3.9,14.7c-2.8,0.6-5.5,1.4-8.1,2.5c-5.2,2.2-9.9,5.3-13.9,9.4s-7.2,8.7-9.4,13.9c-2.3,5.4-3.4,11.1-3.4,17s1.2,11.6,3.4,17c2.2,5.2,5.3,9.9,9.4,13.9s8.7,7.2,13.9,9.4c4.9,2,10,3.2,15.3,3.4c0.6,3.3,1.5,6.4,2.8,9.5c2.3,5.4,5.6,10.3,9.8,14.5s9.1,7.5,14.5,9.8c5.6,2.4,11.6,3.6,17.8,3.6c5.3,0,10.5-0.9,15.5-2.7c4.8-1.7,9.3-4.3,13.2-7.5c2.8-2.3,5.3-4.8,7.4-7.6c0.6,0.4,1.1,0.8,1.7,1.1c6.5,4.1,14.1,6.4,21.9,6.4c5.5,0,10.9-1.1,16-3.2c4.9-2.1,9.3-5,13.1-8.8c3.8-3.8,6.7-8.2,8.8-13.1c0.3-0.8,0.7-1.6,0.9-2.4c2.2,0.4,4.5,0.5,6.8,0.5c5.9,0,11.6-1.2,17-3.4c5.2-2.2,9.9-5.3,13.9-9.4c4-4,7.2-8.7,9.4-13.9c2.3-5.4,3.4-11.1,3.4-17s-1.2-11.6-3.4-17c-2.2-5.2-5.3-9.9-9.4-13.9c-4-4-8.7-7.2-13.9-9.4c-2.3-1-4.7-1.8-7.2-2.3c-0.7-2.3-1.5-4.6-2.6-6.9c-2.5-5.4-5.9-10.2-10.2-14.3c-4.3-4.1-9.2-7.3-14.7-9.6c-5.7-2.3-11.7-3.5-17.9-3.5c-3.6,0-7.2,0.4-10.8,1.2c-3.4,0.8-6.8,2-9.9,3.5c-1.1,0.5-2.1,1.1-3.1,1.7c-3.3-4.2-7.3-7.9-11.7-11C122,45.3,111.1,41.9,99.7,41.9L99.7,41.9z'/></svg>");
-   background-position-x: left;
-   background-size: contain;
+   background-position-x: 6px;
+   background-size: 1.2em 1.2em;
    background-repeat: no-repeat;
    background-position-y: center;
 }
-.unknown {
-  padding-left: 1.3em;
+.element-info-table td.unknown {
+  padding-left: 2.1em;
    background-image: url("data:image/svg+xml;utf8,<svg fill='%23999999' version='1.1' id='Layer_1' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' x='0px' y='0px' viewBox='0 0 91.06 122.88' style='enable-background:new 0 0 91.06 122.88' xml:space='preserve'><path d='M58.68,84.96H27.37v-3.12c0-5.32,0.59-9.65,1.8-12.97c1.21-3.35,3.01-6.36,5.4-9.11c2.39-2.76,7.76-7.6,16.12-14.52 c4.45-3.63,6.67-6.95,6.67-9.96c0-3.04-0.9-5.37-2.67-7.06c-1.8-1.66-4.5-2.5-8.13-2.5c-3.91,0-7.12,1.29-9.68,3.88 c-2.56,2.56-4.19,7.09-4.9,13.5L0,39.13c1.1-11.76,5.37-21.21,12.8-28.39C20.25,3.57,31.68,0,47.06,0c11.98,0,21.63,2.5,29,7.48 c9.99,6.78,15,15.78,15,27.04c0,4.67-1.29,9.2-3.88,13.53c-2.56,4.33-7.85,9.65-15.81,15.89c-5.54,4.42-9.06,7.93-10.52,10.61 C59.42,77.19,58.68,80.68,58.68,84.96L58.68,84.96z M26.28,93.29h33.56v29.6H26.28V93.29L26.28,93.29z'/></svg>");
-   background-position-x: left;
-   background-size: contain;
+   background-position-x: 6px;
+   background-size: 1.2em 1.2em;
    background-repeat: no-repeat;
    background-position-y: center;
 }
-.solid {
-  padding-left: 1.3em;
+.element-info-table td.solid {
+  padding-left: 2.1em;
    background-image: url("data:image/svg+xml;utf8,<svg width='15' height='15' viewBox='0 0 15 15' fill='none' xmlns='http://www.w3.org/2000/svg'>  <path fill-rule='evenodd' fill='%23999999'  clip-rule='evenodd'  d='M7.28856 0.796908C7.42258 0.734364 7.57742 0.734364 7.71144 0.796908L13.7114 3.59691C13.8875 3.67906 14 3.85574 14 4.05V10.95C14 11.1443 13.8875 11.3209 13.7114 11.4031L7.71144 14.2031C7.57742 14.2656 7.42258 14.2656 7.28856 14.2031L1.28856 11.4031C1.11252 11.3209 1 11.1443 1 10.95V4.05C1 3.85574 1.11252 3.67906 1.28856 3.59691L7.28856 0.796908ZM2 4.80578L7 6.93078V12.9649L2 10.6316V4.80578ZM8 12.9649L13 10.6316V4.80578L8 6.93078V12.9649ZM7.5 6.05672L12.2719 4.02866L7.5 1.80176L2.72809 4.02866L7.5 6.05672Z' /> </svg>");
-   background-position-x: left;
-   background-size: contain;
+   background-position-x: 6px;
+   background-size: 1.2em 1.2em;
    background-repeat: no-repeat;
    background-position-y: center;
 }
@@ -1134,7 +1912,7 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 	margin: 2px 8px 6px;
 	font-weight: 700;
 	font-size: .84rem;
-	color: var(--color-kvot-bright);
+	color: var(--link-color);
 }
 .node-menu-label {
 	margin: 8px 8px 4px;
@@ -1161,6 +1939,9 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 	text-align: left;
 	cursor: pointer;
 }
+.node-menu-item[hidden] {
+	display: none;
+}
 .node-menu-item:hover,
 .node-menu-item:focus-visible {
 	background: var(--bg-surface);
@@ -1169,7 +1950,7 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 .node-menu-item:focus-visible,
 .node-menu-swatch:focus-visible,
 .node-menu-style:focus-visible {
-	outline: 2px solid var(--color-kvot-bright);
+	outline: 2px solid var(--accent-line);
 	outline-offset: 1px;
 }
 
@@ -1211,11 +1992,11 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 	cursor: pointer;
 }
 .node-menu-style:hover {
-	border-color: var(--color-kvot-bright);
+	border-color: var(--accent-line);
 	color: var(--text-primary);
 }
 .node-menu-style.is-current {
-	border-color: var(--color-kvot-bright);
+	border-color: var(--accent-line);
 	background: var(--bg-secondary);
 	color: var(--text-primary);
 	font-weight: 700;
@@ -1266,7 +2047,7 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 	transform: translateY(-2px) rotate(45deg);
 }
 #tree .jstree-ocl:hover::before {
-	border-color: var(--color-kvot-bright);
+	border-color: var(--accent-line);
 }
 /* A leaf has an arrow element but nothing to open. */
 #tree .jstree-leaf > .jstree-ocl::before {
@@ -1288,13 +2069,21 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 #tree .jstree-clicked,
 #tree .jstree-anchor.jstree-clicked:hover {
 	background: color-mix(in srgb, var(--color-kvot-bright) 20%, transparent) !important;
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-kvot-bright) 50%, transparent) !important;
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-line) 50%, transparent) !important;
 	color: var(--text-primary);
 	font-weight: 600;
 }
 #tree .jstree-anchor:focus-visible {
-	outline: 2px solid var(--color-kvot-bright);
+	outline: 2px solid var(--accent-line);
 	outline-offset: -2px;
+}
+/* A nuclide's half-life, at the end of its row: the row's text is its name. */
+#tree .jstree-anchor[data-life]::after {
+	content: attr(data-life);
+	margin-left: 9px;
+	color: var(--text-muted);
+	font-size: .8em;
+	font-weight: 400;
 }
 
 /*
@@ -1320,7 +2109,7 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 /* The search match, which jstree marks but does not style visibly. */
 #tree .jstree-search {
 	font-style: normal;
-	color: var(--color-kvot-bright);
+	color: var(--link-color);
 	font-weight: 700;
 }
 
@@ -1367,6 +2156,59 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
     height: 36px;
     font-size: 16px;
   }
+  #chartdialog .chart-control,
+  #chartdialog .table-start input,
+  .ic-field input {
+    font-size: 16px;
+  }
+  #chartdialog .table-start input {
+    width: 6.4em;
+    height: 34px;
+  }
+  #chartdialog .chart-switch {
+    height: 32px;
+    padding: 0 11px;
+  }
+  .rdc-menu button {
+    padding: 12px;
+  }
+  .card-action {
+    padding: 9px 12px;
+  }
+  .card-close {
+    width: 38px;
+    height: 38px;
+  }
+  .card-branch {
+    padding: 4px 0;
+  }
+  .graph-zoom .tree-tool,
+  .time-strip,
+  .chart-toggle {
+    height: 38px;
+  }
+  .graph-zoom .tree-tool {
+    width: 40px;
+  }
+  .time-play {
+    width: 34px;
+    height: 34px;
+  }
+  .time-strip input {
+    height: 34px;
+  }
+  /* The (i) as large as a fingertip, and the line it stands on as high. */
+  .kvot-info-slot .info-btn {
+    width: 30px;
+    height: 30px;
+  }
+  #chartdialog .chart-label-line {
+    min-height: 22px;
+    margin-bottom: 2px;
+  }
+  #chartdialog .chart-label-line .info-btn {
+    height: 22px;
+  }
 }
 
 /* ==========================================================================
@@ -1401,10 +2243,9 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
   body.tree-collapsed .tree-show svg {
     transform: rotate(90deg);
   }
-  /* The bar in two lines at most: the database and the button to open one,
-     then the two chain settings side by side. The menus say what they are,
-     so the words before them go, and the status is shown only while
-     something is read: the menu names the database in use. */
+  /* The menus say what they are, so the words before them go, and the status
+     is shown only while something is read: the menu names the database in
+     use. */
   .rdc-databar .databar-label {
     display: none;
   }
@@ -1430,10 +2271,18 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
   .databar-db {
     flex: 1 1 0;
   }
+  /* The chain settings have a line of their own, opened by a button beside
+     the database: a line less for the chain where they are as they come. */
+  .databar-chain-toggle {
+    display: inline-flex;
+  }
   .databar-chain {
     flex: 1 1 100%;
     flex-wrap: nowrap;
     margin-left: 0;
+  }
+  .databar-chain:not(.is-open) {
+    display: none;
   }
   .databar-chain .databar-control {
     flex: 1 1 0;
@@ -1454,6 +2303,47 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
     width: auto;
     height: calc(100dvh - var(--header-height) - var(--rdc-bar-h) - var(--footer-height));
     transition: none;
+  }
+
+  /* Two fingers zoom: only the button that shows the whole chain again. Between
+     it and the chart's button, the time. */
+  .graph-zoom .tree-tool:not(:last-child) {
+    display: none;
+  }
+  .graph-zoom .tree-tool:last-child {
+    border-left: 1px solid var(--border-color);
+    border-radius: 7px;
+  }
+  .time-strip {
+    left: 56px;
+    right: 98px;
+    transform: none;
+  }
+  .time-strip input {
+    flex: 1 1 0;
+    width: auto;
+  }
+  .time-strip output {
+    min-width: 4.2em;
+  }
+  .time-strip .kvot-info-slot {
+    display: none;
+  }
+
+  /* A nuclide's data as a sheet from the foot of the screen, over the lines
+     along it: the chain goes on over it. */
+  .nuclide-card,
+  body.tree-collapsed .nuclide-card {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: var(--footer-height);
+    z-index: 7;
+    width: auto;
+    max-height: min(56dvh, 30rem);
+    border-width: 1px 0 0;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -6px 26px rgba(0, 0, 0, .28);
   }
 
   /*
@@ -1509,8 +2399,14 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
   /* You are either in the list or on the graph, never both. While the list is
      up it covers the whole area, so a control for the graph's chart would be
      underneath it — reachable by Tab, invisible to everyone else. */
-  body:not(.tree-collapsed) .chart-toggle {
+  body:not(.tree-collapsed) .chart-toggle,
+  body:not(.tree-collapsed) .graph-zoom,
+  body:not(.tree-collapsed) .time-strip {
     display: none;
+  }
+  /* Over the chart as a screen (10001). */
+  body .info-panel {
+    z-index: 10002;
   }
 
   /*
@@ -1524,6 +2420,12 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
   */
   body.chart-fullscreen .nav-toggle,
   body.chart-fullscreen #menu {
+    display: none;
+  }
+}
+/* The narrowest phones: the database's name in full beside its buttons. */
+@media (max-width: 380px) {
+  .databar-long {
     display: none;
   }
 }

@@ -7,15 +7,17 @@
    this site, those opened in this browser on either page, and NNDC's archive,
    which has to be downloaded first; ensdf-menu.js lists them as both pages
    do. An ENSDF chain is made into records of the ICRP 107 file's shape
-   (rdc-ensdf.js), so what follows draws and decays a chain from either in
-   the same way: getRn() hands out the chain's records while CHAIN_RECORDS
-   holds them.
+   (rdc-ensdf.js), and so is an ICRP 107 chain with members left out, so what
+   follows draws and decays a chain from either in the same way: getRn()
+   hands out the chain's records while CHAIN_RECORDS holds them.
 
-   The choice is kept for the next visit, and so are the chain settings. A
-   database that has to be read again (one opened in this browser) leaves the
-   element list empty until it is: a list of ICRP 107 nuclides that turned
-   into another a few seconds later would be worse. The map of the page's
-   scripts is in rdc.js.
+   The choice is kept for the next visit, and so are the chain settings, those
+   for ICRP 107 and those for ENSDF each by themselves. A link that names a
+   database and settings (rdc-address.js) is shown with them, and leaves what
+   is kept as it is. A database that has to be read again (one opened in this
+   browser) leaves the element list empty until it is: a list of ICRP 107
+   nuclides that turned into another a few seconds later would be worse. The
+   map of the page's scripts is in rdc.js.
    ========================================================================== */
 
 var SRC = window.KVOT_ENSDF_SOURCES;
@@ -27,7 +29,8 @@ var ICRP_LABEL = 'ICRP Publication 107';
 var ICRP_LINK = 'https://www.icrp.org/publication.asp?id=ICRP%20Publication%20107';
 var ENSDF_LINK = 'https://www.nndc.bnl.gov/ensdf/';
 var DB_STORE = 'kvot.rdc.db';
-var CHAIN_STORE = 'kvot.rdc.chain';
+/* The chain settings kept: ENSDF's, and ICRP 107's. */
+var CHAIN_STORES = { ensdf: 'kvot.rdc.chain', icrp: 'kvot.rdc.chain.icrp' };
 
 /* The database in use: its menu key, its name, the ENSDF database
    (rdc-ensdf.js) or null for ICRP 107, and its element list. */
@@ -35,15 +38,21 @@ var DB = icrpDatabase();
 /* What the menu offers besides ICRP 107; ready once the releases on this
    site and those kept in this browser are known. */
 var DBS = { releases: [], stored: [], archive: null, transient: null, ready: false };
-var dbWanted = storedDatabase();
+/* The place the page's address names as it opens, or null; until the first
+   database is in use, one gone to since. */
+var bootPlace = RdcLink.parse(location.hash);
+var dbWanted = (bootPlace && placeDatabase(bootPlace)) || storedDatabase();
 var dbLoading = dbWanted !== ICRP_KEY;
-var CHAIN_OPT = storedChainSettings();
-/* The last chain built from ENSDF: its settings and whether it was cut short. */
+/* The chain settings in use, by the kind of database. */
+var CHAIN_OPTS = { ensdf: storedChainSettings('ensdf'), icrp: storedChainSettings('icrp') };
+/* The last chain made by the chain settings: which they were, and whether it
+   was cut short. null where the chain is as the ICRP 107 file has it. */
 var chainMade = null;
-/* A chain to draw again once the element list holds its start: its name,
-   its inventory and its time horizon. */
+/* What the chain drawn next is to have again: chainKeep()'s. */
 var redrawKeep = null;
-var pendingKeep = null;
+/* What is to be shown once the element list holds another database: {keep},
+   what was on show, or {place, keep}, a place and what it had. */
+var pending = null;
 
 /** The element list on show: nothing while another database is read. */
 function activeTree() { return dbLoading ? [] : DB.tree; }
@@ -55,16 +64,44 @@ function storedDatabase() {
     } catch (error) { return ICRP_KEY; }
 }
 
-function storedChainSettings() {
-    var out = { minBranch: '0', life: ENSDF_CORE ? ENSDF_CORE.DEFAULT_LIFE : 'iso' };
-    try {
-        var s = JSON.parse(localStorage.getItem(CHAIN_STORE) || 'null');
-        if (s && ENSDF_CORE) {
-            if (ENSDF_CORE.BRANCH_OPTIONS.some(function (o) { return o.value === s.minBranch; })) out.minBranch = s.minBranch;
-            if (ENSDF_CORE.LIFE_OPTIONS.some(function (o) { return o.id === s.life; })) out.life = s.life;
-        }
-    } catch (error) { /* storage unavailable or not ours: the defaults */ }
+/* The settings a kind of database starts with: every branch and, of ENSDF,
+   which has isomers of nanoseconds, all but the shortest-lived isomers; the
+   ICRP 107 file's chains are whole. */
+function defaultChainSettings(kind) {
+    return { minBranch: '0', life: kind === 'icrp' ? 'all' : ENSDF_CORE.DEFAULT_LIFE };
+}
+
+/* Settings taken from storage or an address: what is a choice of the menus. */
+function chainSettingsFrom(kind, given) {
+    var out = defaultChainSettings(kind);
+    if (!given) return out;
+    if (ENSDF_CORE.BRANCH_OPTIONS.some(function (o) { return o.value === given.minBranch; })) out.minBranch = given.minBranch;
+    if (ENSDF_CORE.LIFE_OPTIONS.some(function (o) { return o.id === given.life; })) out.life = given.life;
     return out;
+}
+function storedChainSettings(kind) {
+    return chainSettingsFrom(kind, keptSetting(CHAIN_STORES[kind]));
+}
+
+/** The kind of the database in use, and its chain settings. */
+function dbKind() {
+    return DB.ensdf ? 'ensdf' : 'icrp';
+}
+function chainSettings() {
+    return CHAIN_OPTS[dbKind()];
+}
+function isWholeChain(settings) {
+    var whole = defaultChainSettings('icrp');
+    return settings.minBranch === whole.minBranch && settings.life === whole.life;
+}
+
+/* The databases by the codes of the page's addresses (rdc-link.js), and back;
+   one opened from files has no code: nobody else has it. */
+function placeDatabase(place) {
+    return !place.db ? null : place.db === 'icrp107' ? ICRP_KEY : 'b:' + place.db.slice('ensdf-'.length);
+}
+function databaseCode() {
+    return DB.key === ICRP_KEY ? 'icrp107' : DB.key.indexOf('b:') === 0 ? 'ensdf-' + DB.key.slice(2) : null;
 }
 
 /* ICRP 107 again, as the page has it built in. */
@@ -78,52 +115,97 @@ function ensdfDatabase(src) {
     return { key: src.key, label: src.label || db.label, ensdf: db, tree: RE.elementTree(db, datatree), src: src };
 }
 
+/* The ICRP 107 file in the form ENSDF is in: made when something first asks
+   for it, chains with members left out or a nuclide's parents. */
+var icrpKept = null;
+function icrpData() {
+    if (!icrpKept) icrpKept = RE.icrpDatabase(decaydata);
+    return icrpKept;
+}
+
+/** A nuclide's half-life in the database in use, as text without markup. */
+function lifeInUse(name) {
+    if (DB.ensdf) return plainLife(RE.lifeOf(DB.ensdf, name));
+    var rec = icrpRn(name);
+    return rec ? plainLife(rec.Halflife) : '';
+}
+
+/* The records of the chain that starts from a nuclide, by the chain settings:
+   the ICRP 107 file's own where nothing is to be left out. false where the
+   database has no such nuclide. */
+function makeChain(name) {
+    CHAIN_RECORDS = null;
+    chainMade = null;
+    if (DB.ensdf || !isWholeChain(chainSettings())) {
+        chainMade = RE.chain(DB.ensdf || icrpData(), name, chainSettings());
+        CHAIN_RECORDS = chainMade ? chainMade.records : new Map();
+        if (!chainMade) { renderDbStatus(); return false; }
+    }
+    renderDbStatus();
+    return true;
+}
+
 /*
   What is on show, so that it can be drawn again from other data or other
-  settings: the nuclide the chain starts from, the inventory of each member
-  and the time horizon, or the element whose box is open.
+  settings, or gone back to: the nuclide the chain starts from, the inventory
+  and the line of each member, the chart's time horizon, the time the circles
+  show and the times of the table; or the element whose box is open.
 */
 function chainKeep() {
-    var tree = elementTree();
-    var sel = tree && tree.get_selected(true)[0];
-    if (!sel) return null;
-    if (!isNuclideNode(sel)) return { element: sel.text };
-    var ic = {};
-    CY.nodes().forEach(function (n) { if (n.data('IC') > 0) ic[n.id()] = n.data('IC'); });
-    return { name: sel.text, ic: ic, time: [document.getElementById('timeinput').value, document.getElementById('timeunit').value] };
+    var start = CY.nodes().first();
+    if (start.empty()) {
+        var tree = elementTree(), sel = tree && tree.get_selected(true)[0];
+        return sel && !isNuclideNode(sel) ? { element: sel.text } : null;
+    }
+    var ic = {}, lines = {};
+    CY.nodes().forEach(function (n) {
+        if (n.data('type') !== TYPE_NUCLIDE) return;
+        if (n.data('IC') > 0) ic[n.id()] = n.data('IC');
+        if (n.data('restyled')) lines[n.id()] = { color: n.data('color'), dash: n.data('dash') };
+    });
+    return {
+        name: start.id(), ic: ic, lines: lines, at: shownTime, times: tableTimesTyped ? TABLE_TIMES.value : null,
+        time: [document.getElementById('timeinput').value, document.getElementById('timeunit').value],
+    };
 }
 
 /*
   Put a database in use: its element list, the search field's list, the
   menu, the title and the status line. The nuclide on show stays, with its
   inventory and time horizon, if the new database has it; U-238 otherwise.
+  Asked for by an address (how, showPlace() in rdc-address.js), it is the
+  address's place that is shown, and the choice is not kept.
 */
-function useDatabase(next) {
-    var keep = dbLoading ? null : chainKeep();
+function useDatabase(next, how) {
+    var place = how && how.place;
+    pending = place ? how : { keep: chainKeep() || {} };
     /* The chain on show is the old database's: not a moment longer. */
     closeNodeMenu();
+    hideCard();
     CY.elements().remove();
     DB = next;
     dbLoading = false;
     CHAIN_RECORDS = null;
     chainMade = null;
-    if (next.key === ICRP_KEY || /^[bs]:/.test(next.key)) storeSetting(DB_STORE, next.key);
+    linkedDatabase = !!(place && placeDatabase(place) === next.key && next.key !== storedDatabase());
+    if (!linkedDatabase && (next.key === ICRP_KEY || /^[bs]:/.test(next.key))) storeSetting(DB_STORE, next.key);
+    chainLineOpen = !!next.ensdf;
     renderDbMenu();
     renderDbTitle();
     renderChainSettings();
     renderDbStatus();
-    pendingKeep = keep || {};
     var tree = elementTree();
-    tree.settings.core.data = DB.tree;
+    tree.settings.core.data = listData();
     tree.refresh(false, true);
-    try { $('#search-input').catcomplete('option', 'source', searchSource(DB.tree)); } catch (error) { ignoreFailure('rdc:searchSource', error); }
 }
 
-/* Once the element list holds the new database: what was on show, again. */
+/* Once the element list holds the new database: the place asked for, or what
+   was on show, again. */
 function afterTreeRefresh() {
-    var keep = pendingKeep;
-    pendingKeep = null;
-    if (!keep) return;
+    var what = pending, keep = what && what.keep;
+    pending = null;
+    if (!what) return;
+    if (what.place) { showInList(what.place, keep); return; }
     var tree = elementTree();
     /* Written another way in the new database (an isomer that ICRP 107
        calls n), the nuclide is shown afresh. */
@@ -133,9 +215,10 @@ function afterTreeRefresh() {
         selectExactTreeNode(target.text);
     } else if (keep.element && findExactTreeNode(tree, keep.element)) {
         selectExactTreeNode(keep.element);
-    } else if (!selectExactTreeNode('U-238')) {
+    } else if (!selectExactTreeNode(START_PLACE.name)) {
         showUserError('The default radionuclide U-238 could not be found in the element list.');
     }
+    settlePlace();
 }
 
 /* Each change of database in turn: one that takes a while to read (a
@@ -143,7 +226,7 @@ function afterTreeRefresh() {
    the meantime. */
 var dbAsked = 0;
 
-async function switchDatabase(key) {
+async function switchDatabase(key, how) {
     if (!key || (key === DB.key && !dbLoading)) return;
     if (key.indexOf('n:') === 0) {
         /* Not to hand: say where to get it, and stay on the database in use. */
@@ -168,12 +251,12 @@ async function switchDatabase(key) {
         } else if (key.indexOf('o:') === 0 && DBS.transient && DBS.transient.key === key) {
             next = ensdfDatabase(DBS.transient.src);
         }
-        if (next && asked === dbAsked) useDatabase(next);
+        if (next && asked === dbAsked) useDatabase(next, how);
     } catch (error) {
         if (asked !== dbAsked) return;
         reportFailure('rdc:switchDatabase', error, { userMessage: 'The database could not be opened.' });
         /* With nothing on show yet, the data built into the page. */
-        if (dbLoading) useDatabase(icrpDatabase());
+        if (dbLoading) useDatabase(icrpDatabase(), how);
         else { renderDbMenu(); renderDbStatus(); }
     }
 }
@@ -239,7 +322,9 @@ function renderDbTitle() {
         link.textContent = DB.label;
         link.href = DB.ensdf ? ENSDF_LINK : ICRP_LINK;
     }
-    document.title = 'Radionuclide Decay Chains (' + DB.label + ') — kvot ab';
+    /* The nuclide first: it tells the tabs and the browser's history apart. */
+    var start = CY.nodes().first();
+    document.title = (start.empty() ? '' : start.id() + ' \u00b7 ') + 'Radionuclide Decay Chains (' + DB.label + ') — kvot ab';
 }
 
 /* The status line: what is being read, or the database in use and, for a
@@ -248,36 +333,52 @@ function renderDbStatus(text) {
     var el = document.getElementById('dbStatus');
     /* Something being read: the one status a phone, short of room, shows. */
     el.classList.toggle('busy', !!text || dbLoading);
+    /* The database's name goes first where the bar is short of room: the
+       menu beside it has it. */
+    var name = make('span', 'databar-status-name');
     if (!text) {
         if (dbLoading) text = 'Loading…';
-        else if (!DB.ensdf) text = ICRP_LABEL + ' · ' + collectRadionuclideNames(datatree).length.toLocaleString('en') + ' radionuclides';
-        else text = DB.label + ' · ' + DB.ensdf.states.size.toLocaleString('en') + ' radioactive states';
-        if (DB.ensdf && chainMade && chainMade.truncated) text += ' · this chain is cut at ' + chainMade.records.size + ' members';
+        else {
+            name.textContent = (DB.ensdf ? DB.label : ICRP_LABEL) + ' · ';
+            text = DB.ensdf ? DB.ensdf.states.size.toLocaleString('en') + ' radioactive states'
+                : collectRadionuclideNames(datatree).length.toLocaleString('en') + ' radionuclides';
+        }
+        if (chainMade && chainMade.truncated) text += ' · this chain is cut at ' + chainMade.records.size + ' members';
     }
-    el.textContent = text;
-    el.title = text;
+    el.replaceChildren(name, text);
+    el.title = el.textContent;
 }
 
-/* The chain settings, which only ENSDF has: ICRP 107's chains are as the
-   file gives them. */
+/* The chain settings of the database in use. On a phone they have a line of
+   the bar to themselves, which a button there opens and closes: open where
+   they matter most, with ENSDF. */
+var chainLineOpen = false;
 function renderChainSettings() {
-    var box = document.getElementById('chainSettings');
     var branch = document.getElementById('chainBranch');
     var life = document.getElementById('chainLife');
-    if (!ENSDF_CORE) return;
     if (!branch.options.length) {
         branch.innerHTML = ENSDF_CORE.BRANCH_OPTIONS.map(function (o) { return '<option value="' + o.value + '">' + kvotEscapeHtml(o.text) + '</option>'; }).join('');
         life.innerHTML = ENSDF_CORE.LIFE_OPTIONS.map(function (o) { return '<option value="' + o.id + '">' + kvotEscapeHtml(o.text) + '</option>'; }).join('');
     }
-    branch.value = CHAIN_OPT.minBranch;
-    life.value = CHAIN_OPT.life;
-    box.hidden = !DB.ensdf;
+    var now = chainSettings(), usual = defaultChainSettings(dbKind());
+    branch.value = now.minBranch;
+    life.value = now.life;
+    /* Marked where a member or a branch may be missing because of it. */
+    branch.classList.toggle('is-set', now.minBranch !== usual.minBranch);
+    life.classList.toggle('is-set', now.life !== usual.life);
+    var toggle = document.getElementById('chainToggle');
+    toggle.setAttribute('aria-expanded', chainLineOpen ? 'true' : 'false');
+    toggle.classList.toggle('is-set', now.minBranch !== usual.minBranch || now.life !== usual.life);
+    document.getElementById('chainSettings').classList.toggle('is-open', chainLineOpen);
 }
 
 function changeChainSettings() {
-    CHAIN_OPT.minBranch = document.getElementById('chainBranch').value;
-    CHAIN_OPT.life = document.getElementById('chainLife').value;
-    storeSetting(CHAIN_STORE, JSON.stringify(CHAIN_OPT));
+    var settings = { minBranch: document.getElementById('chainBranch').value, life: document.getElementById('chainLife').value };
+    CHAIN_OPTS[dbKind()] = settings;
+    storeSetting(CHAIN_STORES[dbKind()], JSON.stringify(settings));
+    renderChainSettings();
+    linkedSettings = false;
+    settlePlace();
     var keep = chainKeep();
     if (keep && keep.name) {
         drawChain(keep.name, keep);
@@ -326,6 +427,7 @@ document.addEventListener('DOMContentLoaded', function () {
     document.getElementById('dbForget').addEventListener('click', forgetDatabase);
     document.getElementById('chainBranch').addEventListener('change', changeChainSettings);
     document.getElementById('chainLife').addEventListener('change', changeChainSettings);
+    document.getElementById('chainToggle').addEventListener('click', function () { chainLineOpen = !chainLineOpen; renderChainSettings(); });
     document.getElementById('dbGetClose').addEventListener('click', closeGet);
     document.getElementById('dbGetOpen').addEventListener('click', function () { closeGet(); document.getElementById('dbFile').click(); });
     closeOnBackdrop(document.getElementById('dbGet'), closeGet);
@@ -339,14 +441,28 @@ document.addEventListener('DOMContentLoaded', function () {
 
 /* The menu fills as what it lists arrives; the database wanted is read last. */
 async function startDatabases() {
-    if (!SRC || !RE) { if (dbLoading) useDatabase(icrpDatabase()); return; }
-    SRC.archive().then(function (archive) { DBS.archive = archive; renderDbMenu(); }, function () {});
-    try { DBS.releases = await SRC.releases(); } catch (error) { DBS.releases = []; }
-    try { DBS.stored = await SRC.IDB.list(); } catch (error) { DBS.stored = []; }
-    DBS.ready = true;
-    renderDbMenu();
-    if (!dbLoading) return;
-    var known = dbWanted.indexOf('b:') === 0 ? DBS.releases.some(function (r) { return 'b:' + r.id === dbWanted; })
-        : DBS.stored.some(function (s) { return 's:' + s.key === dbWanted; });
-    await switchDatabase(known ? dbWanted : ICRP_KEY);
+    if (SRC) {
+        SRC.archive().then(function (archive) { DBS.archive = archive; renderDbMenu(); }, function () {});
+        try { DBS.releases = await SRC.releases(); } catch (error) { DBS.releases = []; }
+        try { DBS.stored = await SRC.IDB.list(); } catch (error) { DBS.stored = []; }
+        DBS.ready = true;
+        renderDbMenu();
+    }
+    if (dbLoading) await readWantedDatabase();
+}
+
+/* The page's first database, or ICRP 107 where that is not to hand, for the
+   place its address names by the time it has been read. */
+function readWantedDatabase() {
+    return switchDatabase(knownDatabase(dbWanted) ? dbWanted : ICRP_KEY, {
+        get place() { return bootPlace || START_PLACE; },
+        get keep() { return placeKept(); },
+    });
+}
+
+/* Whether a database is to hand: ICRP 107, a release on this site, or one
+   kept in this browser. */
+function knownDatabase(key) {
+    return key === ICRP_KEY || (key.indexOf('b:') === 0 ? DBS.releases.some(function (r) { return 'b:' + r.id === key; })
+        : DBS.stored.some(function (s) { return 's:' + s.key === key; }));
 }

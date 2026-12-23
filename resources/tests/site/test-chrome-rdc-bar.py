@@ -2,13 +2,14 @@
 
 The search for a radionuclide stood in the site's header, and the page's two
 buttons, the chain as a PNG and the help, in its footer; a full window, which
-hides both, would have taken them with it. Since 2026-11-24 they are in the
-bar under the header (#databar), with the full window's button:
+hides both, would have taken them with it. They are in the bar under the
+header (#databar), with the full window's button; the PNG is the first line
+of the bar's save menu, whose other files are test-chrome-rdc-aids.py's:
 
   - the search at the bar's start, out of the header, finding Cs-137 and
     drawing its chain; the header holds the page's name and nothing else,
     the footer none of the page's buttons;
-  - at the bar's right end the PNG and the help, which opens, with no empty
+  - at the bar's right end the save menu and the help, which opens, with no empty
     paragraph (a stray </p> made one) and no backslash before an apostrophe;
   - the PNG named after the chain on show, Cs-137.png, and with no chain on
     show -- nothing chosen (a Cmd-click on the chosen nuclide) or an
@@ -60,7 +61,7 @@ FULL = """JSON.stringify((() => {
     footer: getComputedStyle(document.querySelector('body > footer')).display,
     barTop: Math.round(r('#databar').top), barBottom: Math.round(r('#databar').bottom),
     cyTop: Math.round(r('#cy').top), cyBottom: Math.round(r('#cy').bottom), h: innerHeight,
-    cyHeight: Math.round(CY.height()), cyBox: Math.round(r('#cy').height), navBottom: Math.round(r('nav').bottom),
+    cyHeight: Math.round(CY.height()), cyBox: Math.round(r('#cy').height), navBottom: Math.round(r('#elementList').bottom),
     mark: shown('#databar .rdc-homelink'), theme: shown('#databar .theme-toggle'),
     corners: [...b.querySelectorAll('path')].map((p) => getComputedStyle(p).display),
     pressed: b.getAttribute('aria-pressed'), key: localStorage.getItem('kvot.rdc.full') };
@@ -148,8 +149,8 @@ async def main():
             check(where['inBar'] and where['first'], 'the search should be the first thing in the bar under the header: %r' % (where,))
             check(where['headerInputs'] == 0, 'the header should hold the page\'s name alone: %r' % (where,))
             check(not where['footerButtons'], 'the footer should hold none of the page\'s buttons')
-            check(where['end'] == ['print-decay-chain', 'myBtn', 'rdcFull'],
-                  'at the bar\'s right end: the PNG, the help and the full window, got %r' % (where['end'],))
+            check(where['end'] == ['chainSave', 'myBtn', 'rdcFull'],
+                  'at the bar\'s right end: the save menu, the help and the full window, got %r' % (where['end'],))
             check(where['font'] and where['height'], 'the search is a field of the bar\'s, as tall as its menu: %r' % (where,))
             await ev("""(() => { const input = document.getElementById('search-input');
               input.value = 'Cs-137'; input.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()""", session)
@@ -177,9 +178,10 @@ async def main():
             # away, and the chain with it) the button threw, and with an
             # element chosen it did nothing at all.
             await ev("""(() => { window.__saved = []; window.saveAs = (blob, name) => window.__saved.push([name, blob && blob.type]);
-              document.getElementById('print-decay-chain').click(); return 1; })()""", session)
+              document.getElementById('chainSave').click(); document.getElementById('print-decay-chain').click(); return 1; })()""", session)
+            await settle('window.__saved.length > 0', session)
             saved = await ev('window.__saved', session)
-            check(saved == [['Cs-137.png', 'image/png']], 'the PNG button saves the chain on show as Cs-137.png: %r' % (saved,))
+            check(saved == [['Cs-137.png', 'image/png']], 'the menu\'s PNG saves the chain on show as Cs-137.png: %r' % (saved,))
             PNG_EMPTY = """(async () => { const n = window.__errors.length; hideFailureBanner();
               document.getElementById('print-decay-chain').click(); await new Promise((r) => setTimeout(r, 100));
               const b = document.getElementById('failureBanner');
@@ -194,7 +196,7 @@ async def main():
             none = json.loads(await ev(PNG_EMPTY, session))
             check(none['nodes'] == 0 and none['chosen'] == [] and none['saved'] == 1 and none['errors'] == []
                   and 'Choose a radionuclide' in (none['notice'] or ''),
-                  'with nothing chosen, the PNG button says to choose a radionuclide, and throws nothing: %r' % (none,))
+                  'with nothing chosen, the menu\'s PNG says to choose a radionuclide, and throws nothing: %r' % (none,))
             await ev("document.getElementById(window.__element + '_anchor').click(); 1", session)
             element = json.loads(await ev(PNG_EMPTY, session))
             check(element['nodes'] == 0 and len(element['chosen']) == 1 and '-' not in element['chosen'][0] and element['saved'] == 1

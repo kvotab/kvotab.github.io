@@ -35,22 +35,35 @@ selects on the person's behalf and says so.
 The earlier test — has anybody touched the page yet — passed the first two and
 failed the third, because the touch that re-sorted the list also answered it.
 
-Needs a static server on 127.0.0.1:8765 and Chrome on 127.0.0.1:9222.
+Serve the repository and start headless Chrome (the recipe is in README.md),
+by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
+others, and SITE_WAIT how long the page may take to be ready (30 s).
 """
 import asyncio
 import json
+import os
 import sys
 import time
 import urllib.request
 
 import websockets
 
+HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
+CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
+WAIT = float(os.environ.get('SITE_WAIT', '30'))
+
+# The page with its chain drawn, its list up and the graph's box at rest.
+READY = """typeof CY !== 'undefined' && document.readyState === 'complete'
+  && typeof elementTree === 'function' && !dbLoading && !!elementTree()
+  && CHARTDIALOG.hasClass('ui-dialog-content') && CY.nodes().length > 0
+  && Math.abs(CY.width() - GRAPH.clientWidth) < 2 && Math.abs(CY.height() - GRAPH.clientHeight) < 2"""
+
 PHONE = {'width': 390, 'height': 844, 'deviceScaleFactor': 2, 'mobile': True}
 DESKTOP = {'width': 1400, 'height': 900, 'deviceScaleFactor': 1, 'mobile': False}
 
 
 async def main():
-    version = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
+    version = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/version' % CDP))
     async with websockets.connect(version['webSocketDebuggerUrl'], max_size=100 * 1024 * 1024) as bws:
         counter = [0]
 
@@ -74,6 +87,14 @@ async def main():
             if 'exceptionDetails' in result:
                 raise AssertionError('page threw: ' + json.dumps(result['exceptionDetails'])[:300])
             return result.get('result', {}).get('value')
+
+        async def loaded(session):
+            end = time.monotonic() + WAIT
+            while await ev(READY, session) is not True:
+                if time.monotonic() > end:
+                    raise AssertionError('the page was not ready in %g s' % WAIT)
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(1)   # and quiet
 
         async def tap(x, y, session, settle=1.2):
             point = [{'x': x, 'y': y, 'radiusX': 14, 'radiusY': 14, 'force': 1}]
@@ -131,9 +152,9 @@ async def main():
             await cmd('Emulation.setTouchEmulationEnabled',
                       {'enabled': metrics['mobile'], 'maxTouchPoints': 5}, session)
             await cmd('Page.navigate',
-                      {'url': 'http://127.0.0.1:8765/rdc.html?n=%d' % int(time.time() * 1000)},
+                      {'url': 'http://127.0.0.1:%d/rdc.html?n=%d' % (HTTP, int(time.time() * 1000))},
                       session)
-            await asyncio.sleep(7)
+            await loaded(session)
             return target, session
 
         failures = []
@@ -204,6 +225,8 @@ async def main():
             /* A nuclide, not an element: its label reads like H-3. */
             const anchor = [...document.querySelectorAll('#tree .jstree-anchor')]
               .find(a => a.offsetParent !== null && /^[A-Z][a-z]?-\\d+m?$/.test(a.textContent.trim()));
+            /* The list stands at the nuclide on show: scrolled to this one by hand. */
+            anchor.scrollIntoView({ block: 'center' });
             const r = anchor.getBoundingClientRect();
             return JSON.stringify({ name: anchor.textContent.trim(),
                                     x: Math.round(r.left + r.width / 2),

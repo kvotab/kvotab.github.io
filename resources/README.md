@@ -13,7 +13,7 @@ pages, or by every one.
 | `js/kvot-fullwin.js`, `css/kvot-fullwin.css` | a tool in the whole window, without the site's header and footer |
 | `js/kvot-summary-tools.js`, `js/kvot-line-painter.js` | buttons on a `<summary>`'s line, and the coloured copy under a model editor's text |
 | `js/xlsxwrite.js`, `js/kvot-hdf5-write.js` | writing Excel and HDF5 files in the page |
-| `js/ode/`, `js/ode-core.js`, `js/ode-julia.js`, `js/facsimile-solver.js` | the ODE solvers several pages share: the package, its single-file builds (made by `../scripts/build-solvers.mjs`), and the stiff solver that facsimile.html, rtm.html and rdc.html drive |
+| `js/ode/`, `js/ode-core.js`, `js/ode-julia.js`, `js/facsimile-solver.js` | the ODE solvers several pages share: the package, its single-file builds (made by `../scripts/build-solvers.mjs`), and the stiff solver that facsimile.html and rtm.html drive |
 | `js/rndecaydata.js`, `js/rndecaydata.xlsx`, `js/rndecaydata.m`, `js/rndecay.m` | ICRP Publication 107's decay data, and the workbook and the MATLAB scripts it is made from (`rndecaydata.m` writes `rndatatree.js` too) |
 | `js/rndatatree.js`, `js/rndecaydatatest.csv` | the elements' data: names, atomic weights, densities and more, adapted from Wikipedia; the CSV file is a table of them that no script reads |
 | `js/erf.js`, `js/erf.f` | the error function and its inverse, and W. J. Cody's CALERF that they follow |

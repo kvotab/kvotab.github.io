@@ -458,10 +458,11 @@ automatic close would freeze the window down for the rest of the session. That
 is what the `null` state is for, and the test walks through it in both
 directions.
 
-The placeholder is drawn with `Plotly.react` and a config of its own, which is
-the part worth guarding: `react` applies a config, so the modebar disappears
-with the data and the full one — including the CSV and lin/log buttons added by
-hand — has to come back with it. The test counts the buttons on both sides.
+The empty panel says what to do and offers a becquerel of the nuclide the chain
+starts from. The plot under it is drawn with `Plotly.react` and a config of its
+own, which is the part worth guarding: `react` applies a config, so the plot's
+tools disappear with the data and have to come back with it. The test counts
+the buttons on both sides.
 
 Dragging the window to a different width was impossible for three reasons at
 once, and the test drags the real handles and reads the width back:
@@ -480,10 +481,10 @@ once, and the test drags the real handles and reads the width back:
   hears only real window resizes.
 
 The settings row is checked with it: a window that can be narrowed is only
-useful if what is in it follows. Its columns now answer to the window's own
-width through container queries — the viewport queries they replaced could
-never match a 510px window on a 1400px screen, which is also why the
-"Interactive model" badge was sliced in half at the default size.
+useful if what is in it follows. Its columns, and the plot's tools beside the
+switches, answer to the window's own width through container queries — the
+viewport queries they replaced could never match a 510px window on a 1400px
+screen.
 
 Two more things are checked because they are invisible until someone is holding
 a phone. The window fills the screen there rather than floating in a 374px box,
@@ -505,15 +506,15 @@ rdc.html's circles filling from the chart without the chain blinking.
 
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-rdc-levels.py
 
-With the chart set to compare data on hover, the pointer's place on the time
-axis fills each nuclide's circle with its share of the chain at that time. The
-fill and the label were one SVG picture, built again for every level, and
-cytoscape draws a circle whose picture has not decoded yet without it: no fill
-and no text for that frame. Sweeping the pointer along the chart changed every
-level many times a second, so about every second frame of every circle was
-blank — 1030 of 2127 draws in one sweep of U-238's chain. Each sweep also left
-cytoscape holding about a thousand more pictures, and on a CPU slowed four
-times the frames came 133 ms apart.
+The pointer's place on the chart's time axis fills each nuclide's circle with
+its share of the chain at that time, wherever over the plot it is, a line near
+or not. The fill and the label were one SVG picture, built again for every
+level, and cytoscape draws a circle whose picture has not decoded yet without
+it: no fill and no text for that frame. Sweeping the pointer along the chart
+changed every level many times a second, so about every second frame of every
+circle was blank — 1030 of 2127 draws in one sweep of U-238's chain. Each sweep
+also left cytoscape holding about a thousand more pictures, and on a CPU slowed
+four times the frames came 133 ms apart.
 
 The fill is now one picture per theme, slid up and down by
 `background-position-y`, and the label one picture per nuclide and theme, so
@@ -533,12 +534,13 @@ of stepping at Plotly's 20 reports a second, and jump when reduced motion is
 asked for; both are checked. So is where they land: at rest, each circle holds
 its curve's share of the points Plotly reports, leaving the chart brings back
 the shares at the start and the borders as drawn (a circle put out was given
-back a border of 1px, where it is drawn with 2px), and the closest mode lights
-one nuclide at a time without touching the levels. Last, with each circle's
-label hidden, a column of pixels through it must turn to the fill colour where
-the level puts the edge, within 1.5 px, in both themes. The new pictures were
-also compared with the old single picture, pixel for pixel, at six levels in
-both themes: identical. There are 34 checks.
+back a border of 1px, where it is drawn with 2px), and the closest mode, too,
+puts the circles at the time under the pointer, at 36 places of the plot of
+which some have no line near, and lights one nuclide at a time. Last, with each
+circle's label hidden, a column of pixels through it must turn to the fill
+colour where the level puts the edge, within 1.5 px, in both themes. The new
+pictures were also compared with the old single picture, pixel for pixel, at
+six levels in both themes: identical. There are 35 checks.
 
 ## test-rdc-ensdf.js and test-chrome-rdc-ensdf.py
 
@@ -550,37 +552,43 @@ rdc.html drawing its chains from a release of ENSDF instead of ICRP 107.
 The page draws and decays a chain from records of one shape, the ICRP 107
 file's. `rdc/js/rdc-ensdf.js` makes them from an ENSDF summary, by
 ensdf-core.js's `buildChain()`, the chains of the Chart of Nuclides. The Node
-test (26 checks) reads the release on the site: the names (m for a lone
+test (27 checks) reads the release on the site: the names (m for a lone
 isomer, m1 and m2 where there are two, one name per state), the half-lives in
 the ICRP 107 file's words with nothing in them but numbers, units and one
 `<sup>`, the decay modes, the dose coefficients each state takes from ICRP 107
-by half-life (178Ta's 2.36 h ground state is ICRP 107's Ta-178m), and then
-every chain the element list can start, 4476 of them, at two settings: each
-member's arrows move the shares ensdf-core.js's decay system moves, every
-arrow ends at a member or in fission, the energies are `chainEmission()`'s,
-and no two circles touch. That last needed a layout of its own: rdc.html's
+by half-life (178Ta's 2.36 h ground state is ICRP 107's Ta-178m), those of the
+members left out of a chain counted with the member that feeds them (every chain
+of ICRP 107 without the members under a year, against shares followed down the
+file itself), and then every chain the element list can start, 4476 of them, at
+two settings: each member's arrows move the shares ensdf-core.js's decay system
+moves, every arrow ends at a member or in fission, the energies are
+`chainEmission()`'s, and no two circles touch. That last needed a layout of its own: rdc.html's
 45-degree grid puts each mass number 35 px below the last, and the
 beta-delayed neutrons of an ENSDF chain put members one or two mass numbers
 apart, so circles overlapped in 1862 of the 4476 chains. ENSDF chains get one
 row per mass number that holds a member instead, as ensdf-chain.js draws the
 series; ICRP 107's keep the grid.
 
-The browser test (62 checks) starts from a fresh profile: the Database menu
-and its groups, ICRP 107 as the page starts, the bar between the header and
-what is laid out under it, and its time axis: rndecaydata.js gives half-lives
-in tropical years of 365.242196 days, so a span in days or minutes is turned
-into those, and one half-life of I-131 in days or of Pa-234m in minutes leaves
-half (in 365.25-day years it left 0.500007 Bq); ENSDF's half-lives go into the
-same years. Then ENSDF 2026-09-01 with its element list, the U-238
-chain as ensdf-core.js builds it (234Th feeding 234mPa), no touching circles
-there or in Kr-101's; the chain settings, which keep the inventory and the time
-horizon (at T½ ≥ 1 y, 238U goes to 234U via 234Th and 234mPa); the page's own
-solver against CRAM in becquerels, alpha energy and moles, to 1e-5; the CSV's source
-line; the search (238U, Am-242m for Am-242m1, co60); back to ICRP 107 with the
-inventory; the choice kept over a reload; Open ENSDF... with
-`../../../ensdf/tests/fixture/ensdf.003`, kept in IndexedDB and in the menu, then Forget;
-a file dropped on the page; the dialog for a release at NNDC, in one part and
-in three; and a phone, where the bar takes two lines with its menus at 16 px.
+The browser test (66 checks) starts from a fresh profile: the Database menu and
+its groups, ICRP 107 as the page starts, the bar between the header and what is
+laid out under it, and its time axis: rndecaydata.js gives half-lives in
+tropical years of 365.242196 days, so a span in days or minutes is turned into
+those, and one half-life of I-131 in days or of Pa-234m in minutes leaves half
+(in 365.25-day years it left 0.500007 Bq); ENSDF's half-lives go into the same
+years. Then ENSDF 2026-09-01 with its element list, the U-238 chain as
+ensdf-core.js builds it (234Th feeding 234mPa), no touching circles there or in
+Kr-101's; the chain settings, which keep the inventory and the time horizon (at
+T½ ≥ 1 y, 238U goes to 234U via 234Th and 234mPa); the chart, which goes from
+each of its times to the next, against one step from the start to the same
+time, in becquerels, alpha energy and moles, to 1e-9; the CSV's source line;
+the search (238U, Am-242m for Am-242m1, co60); back to ICRP 107 with the
+inventory, and its own chain cut short by the same settings, which are kept
+apart from ENSDF's: what the members left out give off is counted with the one
+that feeds them; the choice kept over a reload; Open ENSDF... with
+`../../../ensdf/tests/fixture/ensdf.003`, kept in IndexedDB and in the menu,
+then Forget; a file dropped on the page; the dialog for a release at NNDC, in
+one part and in three; and a phone, where the bar takes two lines with its
+menus at 16 px.
 
 ## test-chrome-rdc-numbers.py
 
@@ -615,17 +623,17 @@ window.
 
 The search for a radionuclide stood in the site's header, and the page's two
 buttons, the chain as a PNG and the help, in its footer, where a full window,
-which hides both, would have taken them with it. They are in the bar under
-the header (#databar), the search at its start and the buttons at its right
-end with the full window's four corners. The test checks that the search is
-the bar's first field, out of the header, and chooses Cs-137 and draws its
-chain; that the header holds the page's name alone and the footer none of the
-page's buttons; that the help opens and names the buttons, with no empty
-paragraph (a stray `</p>` made one) and no backslash before an apostrophe;
-that the PNG is named after the chain on show, Cs-137.png, and with no chain
-on show, nothing chosen or an element, says to choose a radionuclide (it took
-the name from the element list's selection, threw with nothing chosen, and did
-nothing for an element). Then the full
+which hides both, would have taken them with it. They are in the bar under the
+header (#databar), the search at its start and the buttons at its right end
+with the full window's four corners; the PNG is the first line of the save menu
+there. The test checks that the search is the bar's first field, out of the
+header, and chooses Cs-137 and draws its chain; that the header holds the
+page's name alone and the footer none of the page's buttons; that the help
+opens and names the buttons, with no empty paragraph (a stray `</p>` made one)
+and no backslash before an apostrophe; that the PNG is named after the chain on
+show, Cs-137.png, and with no chain on show, nothing chosen or an element, says
+to choose a radionuclide (it took the name from the element list's selection,
+threw with nothing chosen, and did nothing for an element). Then the full
 window: no header or footer, the bar at the top and the graph and the element
 list under it to the window's foot (both had the header and the footer written
 in as 74px and 32px, and stopped 74px short), cytoscape's own size following
@@ -634,10 +642,10 @@ a nuclide's menu with the whole height under the bar (a hidden footer measures
 0, which left the menu 120px at the top), kept in `kvot.rdc.full` and put on by
 the page's head before the first paint (a probe records the page when the
 parser inserts rdc.js). Last, a phone: the search and the buttons on the bar's
-first line and the database under them, in 16px, nothing wider than the
-screen. 29 checks. With the search in the bar, test-chrome-rdc-ensdf.py lets a
-phone's bar take three lines (140px): the search and the buttons, the
-database, and with ENSDF the chain settings.
+first line and the database under them, in 16px, nothing wider than the screen.
+29 checks. With the search in the bar, test-chrome-rdc-ensdf.py lets a phone's
+bar take three lines (140px): the search and the buttons, the database, and
+with ENSDF the chain settings.
 
 ## test-chrome-rdc-search.py
 
@@ -678,24 +686,111 @@ page, in Node.
 
 rdc.js holds what the page computes and draws from, and nothing of the page
 itself, so the test runs it as the page does: a classic script after
-rndecaydata.js, rndatatree.js, ode-core.js and facsimile-solver.js, in a
-context of its own. The data: every radionuclide of the element list once,
-1,252 of them, each with a record whose half-life, energies and branches are
-numbers in range and whose daughters have records too, the branches adding up
-to no more than one but for rounding in the file (it prints the 62 nuclides a
-little over, which the decay scales back, and the 6 under 0.999). The decay:
-one nuclide and a chain of two against their exact solutions, secular
-equilibrium, the units of time and the time scale a chain opens with, moles
-per becquerel, the quantities the chart shows, a log axis's points and the CSV
-export to the character. The chain drawn: U-238's 22 circles and 27 arrows,
-where they stand, their numbers and colours, and the text on an arrow; the
-cells of the periodic table in an element's box, one for each element, with
+rndecaydata.js and rndatatree.js, in a context of its own, with the Chart of
+Nuclides' ensdf-core.js, whose matrix exponential decays the chains. The data:
+every radionuclide of the element list once, 1,252 of them, each with a record
+whose half-life, energies and branches are numbers in range and whose daughters
+have records too, the branches adding up to no more than one but for rounding
+in the file (it prints the 62 nuclides a little over, which the decay scales
+back, and the 6 under 0.999). The decay: one nuclide, chains of two and three,
+the third fed two ways, and two with one half-life, against their exact
+solutions; half-lives from 4.5 billion years to 0.16 ms in one chain, and the
+tail of a parent long gone, to ten digits; every chain of the file followed for
+a hundred half-lives of its start, with no atom lost or made; equilibrium with
+the start, against ten million years of U-238; the units of time and the time
+scale a chain opens with, moles and grams per becquerel, the quantities the
+chart and the table show, a log axis's points, the CSV files to the character
+and the sheets of the workbook. The chain drawn: U-238's 22 circles and 27
+arrows, where they stand, their numbers and colours, and the text on an arrow;
+the elements' texts, free of words run together and powers of ten written flat;
+the cells of the periodic table in an element's box, one for each element, with
 the lanthanides 57-71 in their row (it held 56-70: lutetium lit no cell and
-barium two). Last, the numbers typed into the page's fields. 42 checks.
+barium two). Last, the numbers and the times typed into the page's fields, and
+the numbers, spans of time and shares it writes. 83 checks.
 
 The page used to make some of these checks itself, on every load, writing
 what it found to the console, with more behind `?selftest=1` and
 `?validate=verbose`. They are here now, and the page makes none.
+
+## test-rdc-rules.js
+
+rdc.html's rules with no page in them, in Node.
+
+    node resources/tests/site/test-rdc-rules.js
+
+What the search offers for a name still being typed (`rdc-find.js`): U-238 ten
+ways of writing it, a symbol, the beginning of a mass number, a mass number
+alone, a name being spelled out, what comes first, and each of the 1,252
+nuclides first for its own name. The page's addresses (`rdc-link.js`): every
+part written and read back to the last digit, one that a program has changed on
+the way, the parts that say nothing left out, and nothing of JavaScript's own
+let in by a name. The arrows (`rdc-route.js`): every chain of ICRP 107 as the
+page draws it, each arrow followed point by point past every circle, by a curve
+worked out again in the test: none runs behind a circle that is not its own,
+and no two circles overlap. The chain as an SVG document (`rdc-picture.js`):
+its size, the circles, their levels, the arrows straight and bent, the raised
+exponents, and nothing of a name, a half-life or an arrow's text read as
+markup. 60 checks.
+
+## test-chrome-rdc-aids.py
+
+What rdc.html has for going about in a chain, following it over time and
+taking it along, in a real browser.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-rdc-aids.py
+    python3 test-chrome-rdc-aids.py card phone      # the parts named
+
+The rules are the two Node tests'. This one proves the wiring, with real keys,
+a real mouse and a real finger: that what is pressed reaches the rule, and that
+the rule's answer is what the page then shows. What Sr-90's chain comes to is
+worked out again in Python, from the half-lives. Nine parts, each in a tab of
+its own:
+
+- **search**: what is offered as a name is typed, and chosen; `/`; the list
+  sorted, or the shown nuclide's name typed again, with every amount left as it
+  was; a member found in the element list, open and with the keyboard on it;
+  Escape, which does one thing at a time and is kept from the browser, whose
+  full screen it would end.
+- **card**: a nuclide's data, in and out of the chain; its parents, from both
+  databases; the members left out and counted with it; energies that ENSDF only
+  estimates or does not have; the amounts in it at the time shown; the chain
+  moved to show a member beside the card, and moved back; a slow click, which
+  is not a finger's long press and brings no menu; Escape with the help open
+  over the card, which closes the help and leaves the card.
+- **keys**: the chain by the arrow keys, Home and End, the menu and the card
+  from there or from the mouse, a member out of view brought into it, the zoom,
+  and what a screen reader is told; an arrow bent past a circle, straight once
+  that circle is dragged away, and bent again when it is put back.
+- **time**: the slider under the chain, playing, the dashed line in the chart,
+  the pointer on the chart, a press that holds the time and a double one that
+  lets it go.
+- **table**: its values and its sum, the start typed into it and the keys
+  there, the times, equilibrium with the start; scrolled as it was in another
+  quantity; its window up when the last amount is cleared.
+- **address**: a nuclide's address, Back and Forward with what each chain was
+  left with, a reload, a link that brings its database, settings, amounts and
+  times and leaves the visitor's own as they were, one that names nothing, and
+  an address gone to while the first database is still being read.
+- **save**: the pictures' size, colours and names, a chart zoomed in on, the
+  workbook read with openpyxl, the table's and the chart's CSV files, a refused
+  clipboard, the link.
+- **phone**: 390 by 664 and 360 by 560, and on its side: nothing outside the
+  screen or over the chain, every field in 16 px, the card along the foot, a
+  circle held and then dragged, a tap on the chart that holds the time.
+- **small**: a line's colour chosen before there is a chart, the initial
+  amount's dialog, the chart's switches, kept for the next visit, the numbers
+  on its axes, the circle under the pointer, the help's contents and every (i),
+  and nothing on show that is hidden; and every text on show, in the page, its
+  two dialogs and the help, in both themes: at 4.5:1 or more against what it
+  stands on (3:1 where it is large), and in the page's own typeface.
+
+The page is given stand-ins for the clipboard and for saving a file, and what
+it hands them is what is read. Nothing is given a length of time to happen in:
+the page is asked until the thing is so, for as long as `SITE_WAIT` says (30
+s). 304 checks. Chrome gives a tab that is not in front less and less of a busy
+machine, until one key takes it a quarter of a minute: started with
+`--disable-renderer-backgrounding`, `--disable-backgrounding-occluded-windows`
+and `--disable-background-timer-throttling` it does not.
 
 ## test-chrome-full-window.py
 

@@ -5,21 +5,23 @@ the ENSDF releases the Chart of Nuclides offers (ensdf-sources.js): the ones
 on this site, the ones opened in this browser and NNDC's archive. Checked
 here, in a fresh profile:
 
-  - the menu and what the page starts on: ICRP 107, its own chain, no chain
-    settings, the bar between the header and what is laid out below it;
+  - the menu and what the page starts on: ICRP 107, its own chain with
+    nothing left out, the bar between the header and what is laid out below;
   - ENSDF 2026-09-01: the element list holds its radioactive states, the
     chain of U-238 is the one ensdf-core.js builds (234Th feeding 234mPa),
     nothing in it sits on anything else (nor in Kr-101's, where beta-delayed
     neutrons put members one mass number apart), the title and the header
     name the release;
-  - the chain settings: leaving out members under a year makes 238U go
+  - the chain settings: with ENSDF leaving out members under a year makes 238U go
     straight to 234U "via" 234Th and 234mPa, branches under 1 % drop the
     cluster decays, the inventory and the time horizon survive both, the
-    settings are kept;
-  - the decay: the page's own solver against ensdf-core.js's CRAM on the
-    same chain, in becquerels, in alpha energy and in moles, all in the
-    ICRP 107 file's years of 365.242196 days -- and, with ICRP 107, one
-    half-life given in days or minutes leaving half;
+    settings are kept, apart from ICRP 107's, which has the same two and
+    draws its chain cut the same way;
+  - the decay: the chart, which goes from each of its times to the next,
+    against ensdf-core.js's solution of the same chain in one step, in
+    becquerels, in alpha energy and in moles, all in the ICRP 107 file's
+    years of 365.242196 days -- and, with ICRP 107, one half-life given in
+    days or minutes leaving half;
   - the dose coefficients and the energies the records carry, the CSV's
     source line, the search taking 238U and a bare m (Am-242m is the
     141-year Am-242m1);
@@ -110,6 +112,7 @@ STATE = """JSON.stringify({
   title: document.title, sub: (document.querySelector('header .title a') || {}).textContent,
   status: document.getElementById('dbStatus').textContent,
   settings: !document.getElementById('chainSettings').hidden,
+  chain: [document.getElementById('chainBranch').value, document.getElementById('chainLife').value],
   menu: document.getElementById('dbSelect').value,
   forget: !document.getElementById('dbForget').hidden,
   selected: ($('#tree').jstree(true).get_selected(true)[0] || {}).text || null,
@@ -213,7 +216,7 @@ async def main():
             check(s['db'] == 'icrp' and not s['ensdf'] and not s['loading'], 'the page should start on ICRP 107, got %r' % (s,))
             check(s['sub'] == 'ICRP Publication 107' and 'ICRP Publication 107' in s['title'],
                   'the header and the title should name ICRP 107, got %r / %r' % (s['sub'], s['title']))
-            check(not s['settings'], 'ICRP 107 has no chain settings to show')
+            check(s['settings'] and s['chain'] == ['0', 'all'], 'ICRP 107\'s chain settings leave nothing out to begin with: %r' % (s,))
             check(s['status'] == 'ICRP Publication 107 · 1,252 radionuclides', 'the status line, got %r' % (s['status'],))
             icrp_chain = json.loads(await ev(CIRCLES, session))
             check(len(icrp_chain['ids']) == 21 and 'Pa-234m' in icrp_chain['ids'],
@@ -230,17 +233,17 @@ async def main():
                   'NNDC\'s archive back to 2004, less the release on this site: %d entries' % len(nndc))
             # The time axis: a span given in days or minutes is turned into
             # the half-lives' own years, of 365.242196 days, so one half-life
-            # leaves half, to the solver's tolerance. In 365.25-day years it
+            # leaves half, to the digits the file has it in. In 365.25-day years it
             # left 0.500007 Bq.
             for name, value, unit in (('I-131', 8.0207, 'day'), ('Pa-234m', 1.17, 'minute'), ('Co-60', 5.2713, 'year')):
                 half = json.loads(await ev('(%s)(%s, %s, %s)' % (HALF, json.dumps(name), json.dumps(value), json.dumps(unit)), session))
-                check(half['x'] == value and abs(half['y'] / 0.5 - 1) < 2e-6,
+                check(half['x'] == value and abs(half['y'] / 0.5 - 1) < 2e-7,
                       '%s after one half-life, %s %ss: half is left, got %r' % (name, value, unit, half))
             check(await ev("KVOT_RDC_ENSDF.YEAR === YEAR_DAYS * 86400 && YEAR_DAYS === 365.242196", session),
                   "ENSDF's half-lives go into the ICRP 107 file's years, the page's")
             await ev("selectExactTreeNode('U-238', {userInitiated: true}); 1", session)
             await settle("!CY.getElementById('Th-234').empty() && CY.getElementById('U-238').data('IC') === 0", session)
-            boxes = json.loads(await ev("""JSON.stringify(['header', '#databar', '#cy', 'nav'].map(q => {
+            boxes = json.loads(await ev("""JSON.stringify(['header', '#databar', '#cy', '#elementList'].map(q => {
               const b = document.querySelector(q).getBoundingClientRect(); return [b.top, b.bottom]; }))""", session))
             check(abs(boxes[1][0] - boxes[0][1]) < 1 and abs(boxes[2][0] - boxes[1][1]) < 1.5 and abs(boxes[3][0] - boxes[1][1]) < 1.5,
                   'the bar should sit under the header, the graph and the list under the bar: %r' % (boxes,))
@@ -253,7 +256,8 @@ async def main():
             check(s['ensdf'] and s['sub'] == 'ENSDF 2026-09-01' and 'ENSDF 2026-09-01' in s['title'],
                   'the header and the title should name the release, got %r / %r' % (s['sub'], s['title']))
             check(s['status'] == 'ENSDF 2026-09-01 · %s radioactive states' % format(size, ','), 'the status line, got %r' % (s['status'],))
-            check(s['settings'] and s['selected'] == 'U-238', 'U-238 stays, with the chain settings shown: %r' % (s,))
+            check(s['settings'] and s['chain'] == ['0', 'iso'] and s['selected'] == 'U-238',
+                  'U-238 stays, with ENSDF\'s own chain settings, isomers under a second left out: %r' % (s,))
             tree = json.loads(await ev("""JSON.stringify((() => {
               const t = $('#tree').jstree(true), kids = (el) => t.get_node(t.get_json('#', {flat: true}).find(n => n.text === el).id).children.map(id => t.get_node(id).text);
               return { u: kids('Uranium'), h: kids('Hydrogen'), elements: t.get_node('#').children.length };
@@ -273,7 +277,7 @@ async def main():
                        m: CHAIN_RECORDS.get('Pa-234m').Progenies.map(p => [p.name, +p.br.toFixed(4)]) };
             })())""", session))
             check(same['same'], 'the chain drawn is the one ensdf-core.js builds')
-            check(same['toM'] == '100%' and same['toG'] == '1.5×10⁻¹%',
+            check(same['toM'] == '99.85%' and same['toG'] == '0.15%',
                   '234Th feeds 234mPa by 99.85 %% and 234Pa by 0.15 %%, written as the page writes shares: %r / %r' % (same['toM'], same['toG']))
             check(same['m'] == [['Pa-234', 0.0016], ['U-234', 0.9984]], "234mPa's branches, got %r" % (same['m'],))
             circles = json.loads(await ev(CIRCLES, session))
@@ -326,7 +330,7 @@ async def main():
             await settle("!CY.getElementById('Pb-212').empty()", session)
 
             # ── The decay, against CRAM ──────────────────────────────────────
-            for quantity, tol in (('Bq', 1e-5), ('Alpha_energy', 1e-5), ('Mole', 1e-5)):
+            for quantity, tol in (('Bq', 1e-9), ('Alpha_energy', 1e-9), ('Mole', 1e-9)):
                 r = json.loads(await ev('(%s)(%s)' % (VERSUS_CRAM, json.dumps(quantity)), session))
                 check(r['compared'] >= 15 and r['worst'] < tol,
                       '%s after 10^6 y: the page against CRAM, worst %.2e at %s over %d members' % (quantity, r['worst'], r['at'], r['compared']))
@@ -336,8 +340,8 @@ async def main():
             csv = await ev("""(async () => {
               const keep = window.saveAs; let text = null;
               window.saveAs = (blob) => { blob.text().then(t => { text = t; }); };
-              const b = CHARTDIALOG[0].querySelector('.modebar-btn[data-title="Download data as csv"]');
-              if (b) b.click();
+              document.getElementById('chartSave').click();
+              document.querySelector('#chartSaveMenu [data-command="chart-csv"]').click();
               for (let i = 0; i < 40 && text === null; i++) await new Promise(r => setTimeout(r, 50));
               window.saveAs = keep; return text; })()""", session) or ''
             check('Data source,ENSDF 2026-09-01' in csv and 'Chain settings,all branches,all but isomers < 1 s' in csv,
@@ -362,11 +366,26 @@ async def main():
             await settle("DB.key === 'icrp' && CY.nodes().length > 5 && CY.getElementById('U-238').data('IC') === 7", session)
             s = await state(session)
             back = json.loads(await ev(CIRCLES, session))
-            check(s['db'] == 'icrp' and not s['settings'] and s['sub'] == 'ICRP Publication 107',
-                  'ICRP 107 again, with no chain settings: %r' % (s,))
+            check(s['db'] == 'icrp' and s['chain'] == ['0', 'all'] and s['sub'] == 'ICRP Publication 107',
+                  'ICRP 107 again, with nothing left out: ENSDF\'s settings are ENSDF\'s: %r' % (s,))
             check(sorted(back['ids']) == sorted(icrp_chain['ids']), "ICRP 107's own chain again: %r" % (back['ids'],))
             check(await ev("CY.getElementById('U-238').data('IC')", session) == 7, 'the inventory is kept across databases')
             check(await ev("CHAIN_RECORDS === null && getRn('U-238') === icrpRn('U-238')", session), 'the records are the ICRP 107 file again')
+            # Cut the same way: 234Th and 234mPa are jumped over, and what they
+            # emit is counted with 238U, whose decay it follows.
+            await choose(session, 'chainLife', '1y')
+            await settle("CY.getElementById('Th-234').empty()", session)
+            cut = json.loads(await ev("""JSON.stringify({ ids: CY.nodes().filter(n => n.data('Z') !== 0).map(n => n.id()),
+              u234: CY.edges().filter(x => x.data('source') === 'U-238' && x.data('target') === 'U-234').map(x => x.data('br'))[0] || null,
+              ic: CY.getElementById('U-238').data('IC'), kept: [localStorage.getItem('kvot.rdc.chain'), localStorage.getItem('kvot.rdc.chain.icrp')],
+              electrons: [getRn('U-238').Electron_energy, icrpRn('U-238').Electron_energy + icrpRn('Th-234').Electron_energy + icrpRn('Pa-234m').Electron_energy] })""", session))
+            check('Th-234' not in cut['ids'] and 'U-234' in cut['ids'] and (cut['u234'] or '').endswith('via Th-234, Pa-234m') and cut['ic'] == 7,
+                  'ICRP 107\'s chain without the members under a year, the inventory kept: %r' % (cut,))
+            check(abs(cut['electrons'][0] / cut['electrons'][1] - 1) < 0.002, '... whose electrons are counted with 238U: %r MeV per decay' % (cut['electrons'],))
+            check([json.loads(k or '{}').get('life') for k in cut['kept']] == ['iso', '1y'], '... and kept apart from ENSDF\'s: %r' % (cut['kept'],))
+            await choose(session, 'chainLife', 'all')
+            await settle("!CY.getElementById('Th-234').empty()", session)
+            check(await ev("CHAIN_RECORDS === null && CY.getElementById('U-238').data('IC') === 7", session), 'and the whole chain again')
 
             # ── The choice is remembered ─────────────────────────────────────
             await pick(session, 'b:260901')

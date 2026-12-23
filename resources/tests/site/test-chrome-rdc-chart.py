@@ -31,24 +31,40 @@ stops. Every frame was undone as it was drawn. The test drags the real handles
 and reads the width back.
 
 The settings row is checked along with it, because a window that can be
-narrowed is only useful if what is in it follows: its columns answer to the
-window's own width through container queries, the viewport queries they
-replaced never having matched a 510px window on a 1400px screen.
+narrowed is only useful if what is in it follows: its columns and its tools
+answer to the window's own width through container queries, the viewport
+queries they replaced never having matched a 510px window on a 1400px screen.
 
 Two more things are checked because they are invisible until someone is holding
 a phone: that the window fills the screen there rather than floating in a
 374px box, square at every corner, its bar too, and that the quantity menu no
 longer takes focus the moment the window opens.
 
-Needs a static server on 127.0.0.1:8765 and Chrome on 127.0.0.1:9222.
+What the window holds -- its two tabs, the table, the files it saves -- is
+test-chrome-rdc-aids.py's.
+
+Serve the repository and start headless Chrome (the recipe is in README.md),
+by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
+others, and SITE_WAIT how long the page may take to be ready (30 s).
 """
 import asyncio
 import json
+import os
 import sys
 import time
 import urllib.request
 
 import websockets
+
+HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
+CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
+WAIT = float(os.environ.get('SITE_WAIT', '30'))
+
+# The page with its chain drawn, its list up and the graph's box at rest.
+READY = """typeof CY !== 'undefined' && document.readyState === 'complete'
+  && typeof elementTree === 'function' && !dbLoading && !!elementTree()
+  && CHARTDIALOG.hasClass('ui-dialog-content') && CY.nodes().length > 0
+  && Math.abs(CY.width() - GRAPH.clientWidth) < 2 && Math.abs(CY.height() - GRAPH.clientHeight) < 2"""
 
 PHONE = {'width': 390, 'height': 844, 'deviceScaleFactor': 2, 'mobile': True}
 DESKTOP = {'width': 1400, 'height': 900, 'deviceScaleFactor': 1, 'mobile': False}
@@ -67,8 +83,8 @@ STATE = """(() => {
         choice: typeof chartChoice === 'undefined' ? 'not on the page' : String(chartChoice),
         pressed: toggle ? toggle.getAttribute('aria-pressed') : 'no toggle on the page',
         traces: (CHARTDIALOG[0].data || []).length,
-        notes: ((CHARTDIALOG[0].layout || {}).annotations || []).length,
-        buttons: CHARTDIALOG[0].querySelectorAll('.modebar-btn').length
+        says: (e => e && e.offsetParent !== null ? e.textContent.trim().replace(/\\s+/g, ' ') : '')(document.getElementById('chartEmpty')),
+        buttons: [...CHARTDIALOG[0].querySelectorAll('.modebar-btn')].filter(b => b.offsetParent !== null || b.getBoundingClientRect().width > 0).length
     }); })()"""
 
 
@@ -77,7 +93,7 @@ class Missing(Exception):
 
 
 async def main():
-    version = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
+    version = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/version' % CDP))
     async with websockets.connect(version['webSocketDebuggerUrl'], max_size=100 * 1024 * 1024) as bws:
         counter = [0]
 
@@ -101,6 +117,14 @@ async def main():
             if 'exceptionDetails' in result:
                 raise AssertionError('page threw: ' + json.dumps(result['exceptionDetails'])[:300])
             return result.get('result', {}).get('value')
+
+        async def loaded(session):
+            end = time.monotonic() + WAIT
+            while await ev(READY, session) is not True:
+                if time.monotonic() > end:
+                    raise AssertionError('the page was not ready in %g s' % WAIT)
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(1)   # and quiet
 
         async def state(session):
             return json.loads(await ev(STATE, session))
@@ -147,9 +171,9 @@ async def main():
             await cmd('Emulation.setTouchEmulationEnabled',
                       {'enabled': bool(metrics['mobile']), 'maxTouchPoints': 5}, session)
             await cmd('Page.navigate',
-                      {'url': 'http://127.0.0.1:8765/rdc.html?n=%d' % int(time.time() * 1000)},
+                      {'url': 'http://127.0.0.1:%d/rdc.html?n=%d' % (HTTP, int(time.time() * 1000))},
                       session)
-            await asyncio.sleep(7)
+            await loaded(session)
             return target, session
 
         failures = []
@@ -218,19 +242,19 @@ async def main():
           check(kept['open'] is True,
                 'a window asked for must stay up with nothing in it, got %r' % (kept['open'],))
           check(kept['traces'] == 0, 'and must not keep the old chain, got %d traces' % (kept['traces'],))
-          check(kept['notes'] == 1,
-                'bare axes do not say why they are bare, got %d notes' % (kept['notes'],))
+          check('U-238' in kept['says'] and '1 Bq' in kept['says'],
+                'bare axes do not say why they are bare: the window says it, and offers a start, got %r' % (kept['says'],))
           check(kept['buttons'] == 0,
-                'zoom and download over an empty panel are controls for nothing, got %d'
+                'the plot\'s tools over an empty panel are controls for nothing, got %d'
                 % (kept['buttons'],))
 
           await ev(ADD_ONE_BQ, session)
           await asyncio.sleep(1.3)
           refilled = await state(session)
           check(refilled['traces'] > 1, 'the chain should come back, got %d traces' % (refilled['traces'],))
-          check(refilled['notes'] == 0, 'and the placeholder should not, got %d notes' % (refilled['notes'],))
-          check(refilled['buttons'] == 10,
-                'react() applies a config, so the whole modebar comes back with the data, got %d'
+          check(refilled['says'] == '', 'and the placeholder should not, got %r' % (refilled['says'],))
+          check(refilled['buttons'] == 6,
+                'the plot\'s tools come back with the data: two of zoom, pan, reset and the two hovers, got %d'
                 % (refilled['buttons'],))
 
           focus = await ev("""(() => { const a = document.activeElement;
@@ -276,7 +300,7 @@ async def main():
                   return JSON.stringify({
                       width: Math.round(d.width),
                       columns: getComputedStyle(settings).gridTemplateColumns.split(' ').length,
-                      badge: getComputedStyle(document.querySelector('.chart-badge')).display,
+                      tools: Math.round(document.querySelector('.modebar').getBoundingClientRect().top - document.querySelector('.chart-view').getBoundingClientRect().top),
                       plot: plot ? Math.round(plot.getBoundingClientRect().width) : 0,
                       spills: settings.scrollWidth > Math.ceil(settings.getBoundingClientRect().width),
                       minWidth: $('#chartdialog').dialog('option', 'minWidth')
@@ -305,9 +329,10 @@ async def main():
           check(floored['width'] == start['minWidth'],
                 'it should stop at its minimum of %d, got %d'
                 % (start['minWidth'], floored['width']))
-          check(floored['columns'] == 1,
-                'the settings answer to the window, not the screen: at %dpx they should be in '
-                'one column, got %d' % (floored['width'], floored['columns']))
+          check(floored['columns'] == 1 and floored['tools'] > 30,
+                'the settings answer to the window, not the screen: at %dpx they should be in one column, '
+                'got %d, and the plot\'s tools under the switches, got them %dpx down'
+                % (floored['width'], floored['columns'], floored['tools']))
           check(floored['spills'] is False,
                 'and must not spill out of it at %dpx' % (floored['width'],))
 
@@ -315,9 +340,9 @@ async def main():
           widened = await frame()
           check(widened['width'] > floored['width'] + 300,
                 'the west handle should widen it, %d became %d' % (floored['width'], widened['width']))
-          check(widened['columns'] == 3 and widened['badge'] != 'none',
-                'with the room for three columns it should use them and show the badge, got %d '
-                'columns and badge %r' % (widened['columns'], widened['badge']))
+          check(widened['columns'] == 2 and 0 <= widened['tools'] < 15,
+                'with the room for it the tools should be on the line of the switches, got them %dpx down'
+                % (widened['tools'],))
           check(widened['spills'] is False, 'and still not spill')
 
           await cmd('Target.closeTarget', {'targetId': target})
