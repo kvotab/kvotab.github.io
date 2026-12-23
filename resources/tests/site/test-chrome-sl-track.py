@@ -120,7 +120,8 @@ async def half_an_hour(page, width, silent):
         # The minutes before, for what the diagram remembers of trains that have left a station's list.
         for minute in range(-24, 0, 4):
             await see(t, clock(60 + minute).replace('T17', 'T16') if minute < 0 else clock(minute))
-        wrong, missing, ghosts, sides, seen, words, places, told = [], [], [], [], 0, [], [], 0
+        want = 'forecast' if silent else 'position'
+        wrong, missing, ghosts, sides, seen, words, places, told, unlike = [], [], [], [], 0, [], [], 0, []
         # A train is on Solna's short stretch for 13 minutes, on Uppsala's for 28.
         pace = 75 if page == 'uppsala.html' else 20
         for step in range(1800 // pace + 1):
@@ -144,6 +145,8 @@ async def half_an_hour(page, width, silent):
                     wrong.append((when, number, round(c['x'], 1), round(x, 1)))
                 if page == 'uppsala.html' and (c['y'] < 80) != where['south']:
                     sides.append((when, number, c['y']))
+                if c['from'] != want:
+                    unlike.append((when, number, c['from'], where))
                 if late.get(number) and not (c['label'].startswith('+%d min' % late[number]) and 'sl-late' in c['cls']):
                     words.append((when, number, c['label']))
                 names, says = [n['text'] for n in r['names']], c['title'].split(': ', 1)[1]
@@ -167,9 +170,7 @@ async def half_an_hour(page, width, silent):
         check('%s: at a station it is said to be there, and has 0 km/h under it; on its way, between which two' % what, told >= 10 and not places, (told, places[:4]))
         if page == 'uppsala.html':
             check('%s: southbound above, northbound below' % what, not sides, sides[:4])
-        want = 'forecast' if silent else 'position'
-        r = await see(t, clock(20))
-        check('%s: and says where it knows it from' % what, r['chips'] and all(c['from'] == want for c in r['chips'] if 'approaching' not in c['cls'] and c['from'] != 'junction' and 'leaves' not in c['title']), [(c['title'], c['from']) for c in r['chips']])
+        check('%s: and every one of them is known from %s, all the way' % (what, 'the forecasts' if silent else 'its own position'), not unlike, (len(unlike), unlike[:4]))
         check('%s: no error in the page' % what, not t.errors(), t.errors()[:3])
 
 
@@ -221,7 +222,7 @@ async def answers():
         check('a departure with no number, one with no line and one of a line that is not drawn here are left out', [c['key'] for c in r['chips']] == [c['key'] for c in plain['chips']] and len(r['chips']) >= 2, [c['key'] for c in r['chips']])
         box, stations = [float(v) for v in (await t.js('__mine.track.bbox()')).split(',')], await t.js('__mine.cfg.corridor.map((s) => [s.lat, s.lon])')
         margin = [min(a for a, _ in stations) - box[0], min(b for _, b in stations) - box[1], box[2] - max(a for a, _ in stations), box[3] - max(b for _, b in stations)]
-        check('positions are asked for along the whole line, and not much beyond', all(.008 < m < .03 for m in margin), (box, margin))
+        check('positions are asked for along the whole line, and not much beyond', all(.008 < m < .02 for m in margin), (box, margin))
 
         # A train is believed to be where it says, so long as that is on this line.
         async def says(off, end=False):
@@ -231,9 +232,14 @@ async def answers():
             r = await see(t, clock(30, 30))
             return next(((c['from'], round((c['x'] - r['stops'][0]['x']) / (r['stops'][1]['x'] - r['stops'][0]['x']), 2)) for c in r['chips'] if c['number'] == '2253'), None)
         await t.js('window.__change = null; 1')
-        check('a position 1 km to either side of the line is on it, halfway', [await says(1), await says(-1)] == [('position', .5)] * 2, (await says(1), await says(-1)))
-        check('... one 1.5 km off is another track\'s, and the place is estimated', (await says(1.5))[0] == (await says(-1.5))[0] == 'forecast', (await says(1.5), await says(-1.5)))
+        check('a position 2 km to either side of the line, as far as the rails bend from it, is on it, halfway', [await says(2), await says(-2)] == [('position', .5)] * 2, (await says(2), await says(-2)))
+        check('... one 3 km off is on other rails, and the place is estimated', (await says(3))[0] == (await says(-3))[0] == 'forecast', (await says(3), await says(-3)))
         check('... and past the end of the line there is less to give: 600 m is at the station, 900 m is not on it', [(await says(.6, True)), (await says(.9, True))[0]] == [('position', 0), 'forecast'], (await says(.6, True), await says(.9, True)))
+
+        # The front of a train is some way from the middle of the platform.
+        await t.js("__sl.fixes = { 2253: { lat: 59.7252 + 0.0024, lon: 17.7872 - 0.0025, speed: 0 } }; 1")
+        c = next(c for c in (await see(t, clock(35, 40)))['chips'] if c['number'] == '2253')
+        check('a train that stands 300 m short of where the station is drawn is at the station', c['from'] == 'position' and c['title'] == 'Line 40 to Södertälje centrum: at Knivsta, on time', (c['from'], c['title']))
 
         # One that has come to the end of the line, where nothing lists it any more.
         await t.js('__sl.fixes = {}; __sl.silent = []; 1')
@@ -301,6 +307,37 @@ async def junction():
         check('a 41 from Märsta comes in along it', all(p and p[2] == 'junction' for _, p in coming) and all(b[1][0] > a[1][0] for a, b in zip(coming, coming[1:]))
               and all(p is None for s, p in path if s < -150), path)
         check('... and is on the southbound rail once it has called', all(p and abs(p[1] - 66) < 1 and abs(p[0] - x3) < 6 for s, p in path if 0 <= s <= 30), path)
+        # A late one on the stub: what is written at it stands beside it, on the station's side.
+        await t.js("__sl.late = Object.fromEntries(Array.from({ length: 200 }, (_, n) => [2600 + n, 5])); 1")
+        r = await see(t, clock(31, 30))
+        c = next((c for c in r['chips'] if c['line'] == '41' and c['from'] == 'junction'), None)
+        check('a late one on the stub has its minutes beside it, on the side of the station', c and c['label'] == '+5 min' and c['labelBox']['l'] >= c['body']['r'] and c['labelBox']['l'] - c['body']['r'] < 12, c and (c['label'], c['body'], c['labelBox']))
+
+    # Line 43 leaves Stockholm City at :02 and :32 and Odenplan at :05 and :35, and is at Sundbyberg, 2.2 km from Solna, five minutes later.
+    for answers in (True, False):
+        async with Tab('solna.html', 1280, 800, setup={'at': clock(20)}) as t:
+            await own(t)
+            await t.js('window.__change = %s; 1' % ('null' if answers else '(all) => { all[1] = null; return all; }'))
+            path = []
+            for second in range(-240, 331, 15):
+                m, s = divmod(35 * 60 + second, 60)
+                r = await see(t, clock(m, s))
+                path.append((second, next(((c['x'], c['y'], c['from'], c['title'].split(': ')[1]) for c in r['chips'] if c['line'] == '43' and 'approaching' not in c['cls']), None)))
+            stub, x1 = r['stub'], r['stops'][1]['x']
+            what = 'a 43' if answers else 'a 43 that Odenplan has said nothing of'
+            check('%s is followed to Odenplan' % what, all(p and p[2] == 'position' and p[0] < x1 + 3 for s, p in path if -180 <= s <= 0) and dict(path)[0][3].split(',')[0] == 'at Odenplan', [x for x in path if -60 <= x[0] <= 30])
+            check('... and is never on the way to Solna', not [p for _, p in path if p and p[2] != 'junction' and (p[0] > x1 + (r['stops'][2]['x'] - x1) * .15 or 'Solna' in p[3])], [x for x in path if x[0] > 0])
+            out = [(s, p) for s, p in path if s > 0 and p]
+            if answers:
+                check('... but out along its stub, and gone at the end of it', [s for s, _ in out] == list(range(15, 151, 15)) and all(p[2] == 'junction' and p[3].startswith('leaving the line at Odenplan') for _, p in out)
+                      and all(b[1][0] > a[1][0] and b[1][1] > a[1][1] for a, b in zip(out, out[1:])) and abs(out[-1][1][0] - stub['x2']) < 1 and abs(out[-1][1][1] - stub['y2']) < 1, (out, stub))
+            else:
+                check('... but gone when it has left there', len(out) <= 3 and all(p[3].split(',')[0] == 'at Odenplan' for _, p in out), out)
+                # The front of a train is some way past the middle of the platform.
+                await t.js("__sl.fixes = Object.fromEntries(Array.from({ length: 200 }, (_, n) => [2800 + n, { lat: 59.3434 + 0.0011, lon: 18.0459 - 0.0018, speed: 0 }])); 1")
+                c = next((c for c in (await see(t, clock(34, 50)))['chips'] if c['line'] == '43' and c['from'] == 'position'), None)
+                check('... which one that stands 150 m past the middle of the platform has not', c and c['title'] == 'Line 43 to Bålsta: at Odenplan', c and c['title'])
+            check('the junction at Odenplan: no error in the page', not t.errors(), t.errors()[:3])
 
 
 async def waiting():
@@ -496,6 +533,15 @@ async def speeds():
         for number in (0, 2, -1):
             label, title = await pace(clock(32, 10 + number), {'speed': number})
             check('a speed of %d is a train that stands' % number, label == '0 km/h' and title.endswith('between Uppsala C and Knivsta, standing still, on time'), (label, title))
+        # On its way to Knivsta, the pace its times give is said between the stations and not at one.
+        for what, fix in (('a train that does not say how fast it goes', {'speed': None}), ('a train without a position', {'number': '1'})):
+            told = [(minute, second, *(await pace(clock(minute, second), fix))) for minute in range(35, 42) for second in range(0, 60, 10)]
+            at, between = [[x for x in told if (', ' + word in x[3] or ': ' + word in x[3])] for word in ('at Knivsta', 'between ')]
+            rolls = [x for x in at if x[2] == '' and x[3].endswith(': at Knivsta, on time')]
+            check('%s: no speed is made up for it at a station' % what, rolls and all(x in rolls or x[2] == '0 km/h' for x in at), at)
+            check('... and between two it has the pace its times give' if 'say' in what else '... nor is it left out on the way', len(between) >= 12 and all(x[2].startswith('~') and ', about ' in x[3] for x in between), between)
+        label, title = await pace(clock(35, 20), {'number': '2253'})
+        check('one that says how fast it comes in to a station has that under it', title.endswith(': at Knivsta, %s, on time' % label) and label.split()[0].isdigit() and int(label.split()[0]) > 25, (label, title))
         check('speeds: no error in the page', not t.errors(), t.errors()[:3])
 
 

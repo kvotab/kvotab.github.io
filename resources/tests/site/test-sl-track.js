@@ -71,7 +71,7 @@ all('a train is on the way its bearing points', [[0, 0, true], [10, 350, true], 
 ok('without a bearing it is taken to run forward', T.runsForward(null, 0) && T.runsForward(90, undefined));
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
 ok('Uppsala C to Knivsta is 16.5 km', near(T.kmBetween({ lat: 59.8573, lon: 17.6485 }, { lat: 59.7259, lon: 17.7869 }), 16.5, 0.1));
-ok('the corridor keeps the neighbouring tracks out', T.GPS_CORRIDOR_KM > 0.43 && T.GPS_CORRIDOR_KM < 1.96, T.GPS_CORRIDOR_KM);
+ok('the rails, up to 2.0 km from the line as it is drawn, are within reach of it, and the way round by Märsta, up to 3.5 km, is not', T.GPS_CORRIDOR_KM > 2.0 && T.GPS_CORRIDOR_KM < 3.4, T.GPS_CORRIDOR_KM);
 
 /* ── The two stretches, as the pages give them ────────────────────────────── */
 function lineOf(page) {

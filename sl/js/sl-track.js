@@ -53,20 +53,32 @@
      standing still, and is dropped rather than left sitting on the diagram. */
   const GPS_STALE_MS = 90 * 1000;
   /*
-    How far off the drawn line a fix may be and still be this corridor's train.
+    How far off the drawn line a fix may be and still be on this corridor.
 
-    Across ten rounds of live sampling on both corridors, every train SL lists
-    on the stretch projected within 0.43 km of the line, while trains on
-    neighbouring tracks sat at 1.96, 2.17, 2.34 and 3.40 km. 1.2 km is in the
-    gap between the two.
+    The line is drawn straight from station to station and the rails are not:
+    between Uppsala C and Knivsta they run up to 1.6 km to the side of it,
+    between Knivsta and Arlanda C up to 2.0 km (720 places told by trains on 22
+    December 2026). The limit was 1.2 km for three months, and the trains' own
+    places went unused on two fifths of the way from Uppsala to Arlanda. A place
+    read off the straight line is still right to within 0.5% of the way between
+    two stations, and 6% between Knivsta and Arlanda C.
 
-    Off the *ends* of the line the allowance has to be tighter still, because
-    there the distance is along the track rather than across it: a train a
-    kilometre past the last station is a kilometre away from this stretch, not
-    on it.
+    A fix is matched to its train by number, so another train on rails nearby
+    is not taken for one of these. What is kept out is a train of theirs that
+    is somewhere else, as one led round Arlanda by way of Märsta is.
+
+    Off the *ends* of the line the allowance has to be tighter, because there
+    the distance is along the track rather than across it: a train a kilometre
+    past the last station is a kilometre away from this stretch, not on it.
   */
-  const GPS_CORRIDOR_KM = 1.2;
+  const GPS_CORRIDOR_KM = 2.5;
   const GPS_END_KM = 0.7;
+  /* This near a station a train is at it. */
+  const AT_KM = 0.4;
+  /* Positions are asked for in a rectangle round the stations with this much
+     to spare, in degrees: 1.3 km north and south, 0.7 km east and west. The
+     rails lie inside it on both boards. */
+  const ROUND_DEG = 0.012;
   /* A speed holds for the next position too, which often comes without one. */
   const SPEED_KEPT_MS = 30 * 1000;
   /* How long the drawn stub of another line stands for: a train is on it for
@@ -589,9 +601,8 @@
     function bbox() {
       if (!hasGeometry) return null;
       const lats = corridor.map((c) => c.lat), lons = corridor.map((c) => c.lon);
-      const pad = GPS_CORRIDOR_KM / 100;
-      return [Math.min(...lats) - pad, Math.min(...lons) - pad,
-        Math.max(...lats) + pad, Math.max(...lons) + pad].map((v) => v.toFixed(4)).join(',');
+      return [Math.min(...lats) - ROUND_DEG, Math.min(...lons) - ROUND_DEG,
+        Math.max(...lats) + ROUND_DEG, Math.max(...lons) + ROUND_DEG].map((v) => v.toFixed(4)).join(',');
     }
 
     /* The Worker's trains, as it sent them. */
@@ -648,7 +659,7 @@
 
     /* A place along the line in words. */
     function placeName(u, forward) {
-      const km = u * span, there = cumulative.findIndex((c) => Math.abs(c - km) < (hasGeometry ? 0.4 : 0.05));
+      const km = u * span, there = cumulative.findIndex((c) => Math.abs(c - km) < (hasGeometry ? AT_KM : 0.05));
       if (there >= 0) return `at ${corridor[there].name}`;
       let k = 0;
       while (k < n - 2 && km > cumulative[k + 1]) k++;
@@ -702,7 +713,12 @@
 
         const states = (j ? j.stops : []).map((d) => (d ? d.state : ''));
         const where = locate(m.times, states, now, runBetween, forward ? FORWARD : REVERSE);
-        const fix = byNumber.get(m.number) || null;
+        let fix = byNumber.get(m.number) || null;
+        /* Past its junction a train of another line is on rails of its own, and
+           they may be near these for kilometres: Sundbyberg, where a 43 stands,
+           is 2.2 km from Solna. Where the time it left the junction is known it
+           is on its stub, above; where not, it is followed as far as there. */
+        if (fix && br && (br.joins ? at[br.index] - fix.u : fix.u - at[br.index]) * span > AT_KM) fix = null;
         if (!where && !fix) continue;
         if (where && 'approaching' in where) {
           const k = where.approaching;
@@ -748,6 +764,10 @@
           else Object.assign(train, { u: at[where.from] + (at[where.to] - at[where.from]) * where.f, kmh: pace, about: true });
         }
         if (!train.place) train.place = placeName(train.u, forward);
+        /* The pace its times give is the mean from one station to the next. At a
+           station a train brakes, stands or pulls out, at a third of that, and
+           at Arlanda C, under the ground, none says how fast it goes. */
+        if (train.about && train.place.startsWith('at ')) Object.assign(train, { kmh: null, about: false });
         found.push(train);
       }
       return found;

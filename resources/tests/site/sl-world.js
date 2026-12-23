@@ -59,6 +59,7 @@
     9508: { area: 5041, name: 'Ulriksdal', at: [59.379891, 18.00107], stands: [59.3798, 18.0011], north: '3', south: '2' },
     9509: { area: 5031, name: 'Solna', at: [59.366519, 18.009542], stands: [59.3660, 18.0099], north: '3', south: '2' },
     9117: { area: 5021, name: 'Stockholm Odenplan', at: [59.342948, 18.049866], stands: [59.3434, 18.0459], north: '2', south: '1' },
+    9325: { area: 6031, name: 'Sundbyberg', at: [59.360744, 17.97164], north: '2', south: '3' },
     1080: { area: 5011, name: 'Stockholm City', at: [59.331054, 18.059263], stands: [59.3311, 18.0592], north: '2', south: '1' },
   };
   /* Minutes from the first stop to each, southbound, as SL's planner had them
@@ -68,7 +69,17 @@
       stops: [[6086, 0], [6092, 10], [9511, 18], [9502, 28], [9503, 32], [9504, 34], [9505, 37], [9506, 40], [9507, 43], [9508, 46], [9509, 48], [9117, 52], [1080, 55]] },
     41: { south: 'Södertälje centrum', north: 'Märsta', first: 6, every: 15, number: 2600,
       stops: [[9500, 0], [9502, 7], [9503, 11], [9504, 13], [9505, 16], [9506, 19], [9507, 22], [9508, 25], [9509, 27], [9117, 31], [1080, 34]] },
-    43: { south: 'Nynäshamn', north: 'Bålsta', first: 1, every: 30, number: 2800, stops: [[9117, 0], [1080, 3]] },
+    43: { south: 'Nynäshamn', north: 'Bålsta', first: 1, every: 30, number: 2800, stops: [[9325, 0], [9117, 5], [1080, 8]] },
+  };
+  /* How far the rails run to the side of the straight line between two
+     stations: part of the way south, and km to the left of it (to the right
+     below nought). From places the trains told on 2026-12-22. The boards draw
+     the line straight, and have to know their trains where the rails are not. */
+  const BENDS = {
+    '6086-6092': [[0.2, 0.95], [0.35, 1.52], [0.55, 1.62], [0.65, 1.05], [0.8, 0.35]],
+    '6092-9511': [[0.2, -1.1], [0.4, -1.97], [0.5, -1.83], [0.67, 0], [0.83, 1.37]],
+    '9511-9502': [[0.25, -0.2], [0.43, -1.05], [0.65, -0.84], [0.9, -0.05]],
+    '9509-9117': [[0.2, -0.2], [0.4, -0.64], [0.7, -0.91], [0.8, -0.78]],
   };
   const DWELL_MS = 30000, MINUTE = 60000, DAY = 86400000;
 
@@ -164,6 +175,12 @@
     }));
   }
 
+  function bend(from, to, part) {
+    const way = [[0, 0], ...(BENDS[from + '-' + to] || []), [1, 0]], k = Math.max(1, way.findIndex(([at]) => at >= part));
+    const [[a, x], [b, y]] = [way[k - 1], way[k]];
+    return x + (y - x) * (part - a) / (b - a);
+  }
+
   /* Where a train is, by its own times: standing at a stop for the half minute
      before it leaves, and at an even pace in between. */
   const standsAt = (site) => STATIONS[site].stands || STATIONS[site].at;
@@ -178,8 +195,10 @@
       }
       if (next && at > s.planned && at < stops[i + 1].planned - DWELL_MS) {
         const run = stops[i + 1].planned - DWELL_MS - s.planned, f = (at - s.planned) / run;
-        const km = Math.hypot((next[0] - lat) * 110.57, (next[1] - lon) * 111.32 * Math.cos(lat * Math.PI / 180));
-        return { lat: lat + f * (next[0] - lat), lon: lon + f * (next[1] - lon),
+        const kx = 111.32 * Math.cos(lat * Math.PI / 180), ky = 110.57, east = (next[1] - lon) * kx, north = (next[0] - lat) * ky, km = Math.hypot(east, north);
+        /* To the left of its own way for a train going south, to the right for one going north. */
+        const side = t.south ? bend(s.site, stops[i + 1].site, f) : -bend(stops[i + 1].site, s.site, 1 - f);
+        return { lat: lat + f * (next[0] - lat) + side * east / km / ky, lon: lon + f * (next[1] - lon) - side * north / km / kx,
           speed: Math.round(km / (run / 3600000)), bearing: bearing([lat, lon], next) };
       }
     }

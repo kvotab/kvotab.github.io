@@ -1092,17 +1092,31 @@ What the drawing rests on, each found on live trains:
   keys positions by that number. A position that no departure claims is a real
   train too, a long-distance one or freight, and is left out: a chip with only a
   number on it is a puzzle the board cannot answer.
-- **A train within 1.2 km of the line is on it.** In ten rounds of live
-  positions every train that SL listed on the two stretches was within 0.43 km
-  of the straight line between its stations, and the nearest one on another
-  track 1.96 km from it.
+- **The rails are not where the line is drawn.** The drawing goes straight from
+  station to station; the rails run up to 1.6 km to the side of that between
+  Uppsala C and Knivsta, and up to 2.0 km between Knivsta and Arlanda C (720
+  places told by trains on 22 December 2026). A position counts within 2.5 km.
+  The limit was 1.2 km for three months, on the strength of ten rounds of
+  positions that happened to have no train out there, so the trains' own places
+  went unused on two fifths of the way from Uppsala to Arlanda. No test could see
+  it: the made-up rails were straight. They bend as the real ones do now.
+- **A line that turns off is followed to its junction and no further.** Its rails
+  go on near these for kilometres: Sundbyberg, where a 43 stands, is 2.2 km from
+  Solna. As a rule the time a train left the junction is known and it is drawn
+  out along its stub by that. Where the station there has not answered, its
+  position is believed as far as the platform and it is gone after that; without
+  the rule it was on its way to Solna, and at last standing there.
 - **A speed of 1 is not a speed.** A train that is placed without its own GPS,
   as every one is in a tunnel and some are all the way, has 1 for a speed
   however fast it goes, and -1 when it stands. On 22 December 2026, 63 of 66
   positions with a 1 were of trains that moved on by 300 m or more within the
   next minute, and a third of all positions had no speed at all. The last speed
   told stands for half a minute; after that the drawing shows the pace the
-  forecasts mean, with a tilde.
+  forecasts mean, with a tilde. Not at a station: that pace is the mean of the
+  whole way there, about 90 km/h, and of 85 speeds that commuter trains told
+  within 400 m of a station half were under 35. At Arlanda C, under the ground,
+  none of 19 positions had one, so every train coming in there was said to go at
+  "about 93 km/h" until it told that it stood.
 - **The stations are where the trains stand.** The coordinates in the pages are
   the means of where trains said they stood at each platform that evening. The
   ones SL's services give are up to 230 m from that, which put a train at the
