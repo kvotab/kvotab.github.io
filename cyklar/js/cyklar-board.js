@@ -7,6 +7,9 @@
 
      CY_BOARD.fit(canvas, cssSize)         size a canvas for the screen
      CY_BOARD.paint(canvas, strokes, colourOf, opts)
+     new CY_BOARD.View(canvas, opts)       a picture to look at again: one
+                                           player's lines alone, or drawn
+                                           once more, line by line
      new CY_BOARD.Pad(canvas, opts)        strokes from a finger or a mouse,
                                            with the ink worked out as the
                                            rules work it out (cyklar-game.js)
@@ -18,6 +21,11 @@ const CY_BOARD = (() => {
   const SIDE = 1000;
   const WIDTH = 14;   // a stroke's width, in board units
   const DOT = 12;     // what starting a stroke costs (the rules' DOT)
+  const FAINT = 0.15; // how strong a line is that is there but not looked at
+  const LIFT = 110;   // drawn again: what moving to the next line takes, as units of a line
+  const SPEED = 0.9;  // and how fast it goes, in units a millisecond,
+  const LEAST_MS = 2500;  // but the whole picture in this time at the least
+  const MOST_MS = 13000;  // and in this at the most
 
   function fit(canvas, cssW, cssH) {
     const h = cssH == null ? cssW : cssH;
@@ -57,7 +65,8 @@ const CY_BOARD = (() => {
     ctx.lineTo(pts[2 * n - 2] * k, pts[2 * n - 1] * k);
   }
 
-  // strokes: [{id, pts}] or [pts]; colourOf(id) gives a stroke's colour.
+  // strokes: [{id, pts}] or [pts]; colourOf(id) gives a stroke's colour, and
+  // opts.alpha(stroke, k) how strong it is, where not all are the same.
   function paint(canvas, strokes, colourOf, opts) {
     const o = opts || {};
     const ctx = canvas.getContext('2d');
@@ -71,14 +80,14 @@ const CY_BOARD = (() => {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.lineWidth = (o.width || WIDTH) * k;
-    for (const s of strokes || []) {
+    (strokes || []).forEach((s, n) => {
       const pts = Array.isArray(s) ? s : s.pts;
-      if (!pts || pts.length < 2) continue;
+      if (!pts || pts.length < 2) return;
       ctx.strokeStyle = Array.isArray(s) ? (o.colour || '#222') : (colourOf ? colourOf(s.id) : '#222');
-      ctx.globalAlpha = o.dim && !Array.isArray(s) && o.dim(s) ? 0.28 : 1;
+      ctx.globalAlpha = o.alpha ? o.alpha(s, n) : 1;
       trace(ctx, pts, k);
       ctx.stroke();
-    }
+    });
     ctx.restore();
   }
 
@@ -86,6 +95,117 @@ const CY_BOARD = (() => {
     let d = DOT;
     for (let i = 2; i + 1 < pts.length; i += 2) d += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
     return d;
+  }
+
+  /* ── A picture looked at again ───────────────────────────────────────── */
+
+  // The beginning of a line, `len` units of it.
+  function beginning(pts, len) {
+    const out = [pts[0], pts[1]];
+    let left = len;
+    for (let i = 2; i + 1 < pts.length; i += 2) {
+      const d = Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
+      if (d >= left) {
+        const f = d ? left / d : 0;
+        out.push(pts[i - 2] + (pts[i] - pts[i - 2]) * f, pts[i - 1] + (pts[i + 1] - pts[i - 1]) * f);
+        return out;
+      }
+      out.push(pts[i], pts[i + 1]);
+      left -= d;
+    }
+    return out;
+  }
+
+  const lengthOf = (pts) => inkOf(pts) - DOT;
+  const wayOf = (strokes) => strokes.reduce((a, s) => a + LIFT + lengthOf(s.pts), 0);
+
+  // A picture drawn once more takes this long (ms).
+  function againMs(strokes) {
+    return Math.max(LEAST_MS, Math.min(MOST_MS, wayOf(strokes) / SPEED));
+  }
+
+  // How far it has come when the share `f` of that time has gone: the lines
+  // before `at` are drawn, and of line `at` the points `pts`, at an even
+  // speed. At the end `at` is the number of lines.
+  function drawnAt(strokes, f) {
+    if (f >= 1) return { at: strokes.length, pts: null };
+    let left = wayOf(strokes) * Math.max(0, f);
+    for (let at = 0; at < strokes.length; at++) {
+      const d = lengthOf(strokes[at].pts);
+      if (left < LIFT + d) return { at, pts: left < LIFT ? null : beginning(strokes[at].pts, left - LIFT) };
+      left -= LIFT + d;
+    }
+    return { at: strokes.length, pts: null };
+  }
+
+  // opts: strokes() -> [{id, pts}] and colourOf(id), as for paint;
+  // onWho(id): whose line is being drawn, null when that is over.
+  // light(id) has one player's lines stand out (null: all of them again),
+  // again() draws the picture once more; what is not looked at stays in
+  // sight, faint. paint() after anything else that changed.
+  class View {
+    constructor(canvas, opts) {
+      this.canvas = canvas;
+      this.o = opts;
+      this.lit = null;
+      this.run = null;     // {from: when it began, ms, frame}
+      this.who = null;
+    }
+
+    get running() { return !!this.run; }
+
+    light(id) {
+      this.halt();
+      this.lit = id;
+      this.paint();
+    }
+
+    again() {
+      this.halt();
+      this.lit = null;
+      const strokes = this.o.strokes();
+      if (!strokes.length) return;
+      this.run = { from: performance.now(), ms: againMs(strokes), frame: 0 };
+      const step = () => {
+        if (!this.run) return;
+        if (performance.now() - this.run.from >= this.run.ms) this.halt();
+        else this.run.frame = requestAnimationFrame(step);
+        this.paint();
+      };
+      step();
+    }
+
+    // The picture as it is again, all of it.
+    reset() {
+      this.halt();
+      this.lit = null;
+      this.paint();
+    }
+
+    halt() {
+      if (this.run) cancelAnimationFrame(this.run.frame);
+      this.run = null;
+      this.tell(null);
+    }
+
+    tell(id) {
+      if (id === this.who) return;
+      this.who = id;
+      if (this.o.onWho) this.o.onWho(id);
+    }
+
+    paint() {
+      const strokes = this.o.strokes();
+      const { canvas, lit } = this;
+      if (!this.run) {
+        paint(canvas, strokes, this.o.colourOf, lit == null ? null : { alpha: (s) => (s.id === lit ? 1 : FAINT) });
+        return;
+      }
+      const { at, pts } = drawnAt(strokes, (performance.now() - this.run.from) / this.run.ms);
+      paint(canvas, strokes, this.o.colourOf, { alpha: (s, n) => (n < at ? 1 : FAINT) });
+      if (pts) paint(canvas, [{ id: strokes[at].id, pts }], this.o.colourOf, { clear: false });
+      this.tell(at < strokes.length ? strokes[at].id : null);
+    }
   }
 
   /* ── A pad: strokes from a finger or a mouse ─────────────────────────── */
@@ -188,7 +308,7 @@ const CY_BOARD = (() => {
     }
   }
 
-  return { SIDE, WIDTH, DOT, fit, paint, trace, inkOf, Pad };
+  return { SIDE, WIDTH, DOT, FAINT, fit, paint, trace, inkOf, againMs, drawnAt, View, Pad };
 })();
 
 if (typeof module !== 'undefined') module.exports = CY_BOARD;

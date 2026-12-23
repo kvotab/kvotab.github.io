@@ -32,6 +32,13 @@
    did not write the word would know who did, and so one who cannot be
    the cyclist: among three players that is knowing who is.
 
+   A player may join while a game is going: they watch the round that is
+   on, and are dealt in from the next. A round can be dealt again until its
+   votes are counted (a word that nobody knows, a card that someone saw).
+   At the end a match gives a few awards for what stood out in it. And a
+   match can be written down as plain data (pack) and read back (unpack),
+   for the page to keep a game that is going.
+
    Pure: no page, no clock, no network. The page holds a match, passes in
    the time where it matters, and sends each phone its view. Node runs it
    for the tests.
@@ -58,6 +65,8 @@ const CY_GAME = (() => {
   const MAX_OWN = 5;            // words of their own a player may have waiting
   const OWN_LEN = 24;           // characters in a category or a word of one's own
   const OWN_WRITERS = 3;        // players with words waiting, for a round to be drawn
+  const PACK = 1;               // the form of a match written down (pack): one of another form is not read
+  const PHASES = ['lobby', 'reveal', 'draw', 'vote', 'guess', 'judge', 'result', 'final'];
 
   // source: 'game' for the game's words, 'players' for the players' own
   const DEFAULTS = { rounds: 5, turns: 2, ink: 'some', timer: 45, cats: null, custom: '', source: 'game' };
@@ -123,6 +132,7 @@ const CY_GAME = (() => {
       players: [],
       phase: 'lobby',
       round: 0,
+      deals: 0,          // rounds dealt, those dealt again too: each has a number of its own
       cur: null,
       history: [],
       used: [],          // words this match has had (folded), not to come again
@@ -154,7 +164,8 @@ const CY_GAME = (() => {
     return cleanText(name, 16);
   }
 
-  // A player joins (in the waiting room) or comes back (any time).
+  // A player joins, or comes back. One who joins while a game is going is
+  // `late` until they are dealt in: they watch, and play from the next round.
   function join(m, info) {
     const old = player(m, info.id);
     if (old) {
@@ -162,7 +173,6 @@ const CY_GAME = (() => {
       note(m, 'back', { id: old.id });
       return { ok: true, player: old, back: true };
     }
-    if (m.phase !== 'lobby') return { ok: false, why: 'started' };
     if (m.players.length >= MAX_PLAYERS) return { ok: false, why: 'full' };
     const p = {
       id: info.id,
@@ -172,6 +182,7 @@ const CY_GAME = (() => {
       score: 0,
       online: true,
       ready: false,
+      late: m.phase !== 'lobby',
     };
     m.players.push(p);
     profile(m, p.id, info);
@@ -200,10 +211,12 @@ const CY_GAME = (() => {
   // A player leaves the waiting room, or is away during a game: their place
   // and points are kept for them to come back to. The others do not wait
   // for them: a turn being drawn goes by, as does a card, a vote or a guess.
+  // (One who came during the game and has not played yet has nothing to
+  // come back to: they are gone, and their seat is free.)
   function leave(m, id, now) {
     const p = player(m, id);
     if (!p) return;
-    if (m.phase === 'lobby') {
+    if (m.phase === 'lobby' || p.late) {
       m.players = m.players.filter((q) => q !== p);
       m.own = m.own.filter((e) => e.by !== id);
       note(m, 'leave', { id });
@@ -342,8 +355,14 @@ const CY_GAME = (() => {
     return nextRound(m, pick);
   }
 
+  // Whom a round is dealt to: the players online, and of those who joined
+  // during the game the ones who have a name (the others are choosing it).
+  function dealtTo(m) {
+    return m.players.filter((p) => p.online && (p.name || !p.late)).map((p) => p.id);
+  }
+
   function nextRound(m, pick) {
-    const ids = m.players.filter((p) => p.online).map((p) => p.id);
+    const ids = dealtTo(m);
     if (ids.length < MIN_PLAYERS) return { ok: false, why: 'few', need: MIN_PLAYERS };
     // the cyclist first, any of them as likely as another; a word of the
     // players' own is then one of the others' (see the top of this file)
@@ -352,11 +371,13 @@ const CY_GAME = (() => {
     if (!w) return { ok: false, why: 'words' };
     m.used.push(wordKey(w.word));
     m.round++;
+    m.players.forEach((p) => { if (ids.includes(p.id)) p.late = false; });
     // a random order that anyone may start, the cyclist too: a cyclist who
     // never started would tell everyone that whoever does knows the word
     const order = shuffle(ids, m.rnd);
     m.cur = {
       n: m.round,
+      deal: ++m.deals,
       cat: w.cat,
       word: w.word,
       alts: w.alts || [],
@@ -388,6 +409,19 @@ const CY_GAME = (() => {
     m.phase = 'reveal';
     note(m, 'round', { n: m.round });
     return { ok: true };
+  }
+
+  // The round that is on is dealt again, until its votes are counted: a new
+  // word, and a cyclist drawn anew, among those who are in now. The word it
+  // had does not come back. Where no new one can be dealt (too few players,
+  // no more words) the round stays as it is.
+  function redeal(m, pick) {
+    if (!['reveal', 'draw', 'vote'].includes(m.phase)) return { ok: false, why: 'phase' };
+    const n = m.round;
+    m.round = n - 1;
+    const r = nextRound(m, pick);
+    if (!r.ok) m.round = n;
+    return r;
   }
 
   function inRound(m, id) {
@@ -467,6 +501,18 @@ const CY_GAME = (() => {
 
   function myTurn(m, id) {
     return m.phase === 'draw' && m.cur && m.cur.who === id;
+  }
+
+  // Who draws when this turn is over: the next in the order who is not
+  // away. Null when it is the last turn.
+  function upNext(m) {
+    const c = m.cur;
+    if (m.phase !== 'draw' || !c) return null;
+    for (let k = c.turn + 1; k < c.turns; k++) {
+      const id = c.order[k % c.order.length];
+      if (online(m, id)) return id;
+    }
+    return null;
   }
 
   // A stroke begins at (x, y). Gives back the point kept, or null.
@@ -682,8 +728,9 @@ const CY_GAME = (() => {
       if (p) p.score += pts[id];
     }
     m.history.push({
-      n: c.n, cat: c.cat, word: c.word, by: c.by, cyclist: c.cyclist, caught: c.caught, accused: c.accused,
-      guess: c.guess, right: c.right, points: pts, strokes: c.strokes.map((s) => ({ id: s.id, pts: s.pts.slice() })),
+      n: c.n, cat: c.cat, word: c.word, by: c.by, ids: c.ids.slice(), cyclist: c.cyclist, caught: c.caught, accused: c.accused,
+      votes: Object.assign({}, c.votes), guess: c.guess, right: c.right, points: pts,
+      strokes: c.strokes.map((s) => ({ id: s.id, pts: s.pts.slice() })),
     });
     m.phase = 'result';
     note(m, 'result', { caught: c.caught, right: c.right });
@@ -721,12 +768,13 @@ const CY_GAME = (() => {
     m.round = 0;
     m.players = m.players.filter((p) => p.online);
     m.own = m.own.filter((e) => player(m, e.by));
-    m.players.forEach((p) => { p.score = 0; p.ready = false; });
+    m.players.forEach((p) => { p.score = 0; p.ready = false; p.late = false; });
     note(m, 'lobby', {});
   }
 
+  // (without those who joined during the game and were never dealt in)
   function standings(m) {
-    const list = m.players.map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score }));
+    const list = m.players.filter((p) => !p.late).map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score }));
     list.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
     let place = 0;
     list.forEach((e, k) => {
@@ -734,6 +782,164 @@ const CY_GAME = (() => {
       e.place = place;
     });
     return list;
+  }
+
+  /* ── Awards ──────────────────────────────────────────────────────────── */
+
+  // What stood out in the rounds played, for the match's end, as
+  // {key, ids, n}: `ids` has whoever leads (those who share the lead, three
+  // at the most and never more than half of the players: what everyone does
+  // stands out in no one), and n how much. The first MOST of them:
+  //   eye      voted for the cyclist, n times
+  //   sly      was out cycling and got away, n times
+  //   word     was out cycling and got the word, n times
+  //   suspect  had n votes while knowing the word (two at least)
+  //   pencil   drew n per cent of all that was drawn
+  const MOST = 4;
+  function awards(m) {
+    const ids = m.players.filter((p) => !p.late).map((p) => p.id);
+    const none = () => Object.fromEntries(ids.map((id) => [id, 0]));
+    const n = { eye: none(), sly: none(), word: none(), suspect: none(), pencil: none() };
+    const add = (key, id, by) => { if (id in n[key]) n[key][id] += by; };
+    let drawn = 0;
+    for (const h of m.history) {
+      for (const [id, target] of Object.entries(h.votes)) {
+        if (target !== h.cyclist) add('suspect', target, 1);
+        else if (id !== h.cyclist) add('eye', id, 1);
+      }
+      if (!h.caught) add('sly', h.cyclist, 1);
+      if (h.right) add('word', h.cyclist, 1);
+      for (const s of h.strokes) {
+        const d = strokeInk(s.pts);
+        add('pencil', s.id, d);
+        drawn += d;
+      }
+    }
+    const least = { eye: 1, sly: 1, word: 1, suspect: 2, pencil: 1 };
+    const out = [];
+    for (const key of Object.keys(n)) {
+      const top = Math.max(0, ...Object.values(n[key]));
+      const lead = ids.filter((id) => n[key][id] === top);
+      if (top < least[key] || lead.length > 3 || lead.length * 2 > ids.length) continue;
+      out.push({ key, ids: lead, n: key === 'pencil' ? Math.round((top / drawn) * 100) : top });
+    }
+    return out.slice(0, MOST);
+  }
+
+  /* ── A match written down, and read back ─────────────────────────────── */
+
+  // The match as plain data, for JSON: all of it but the random numbers,
+  // which start afresh when it is read back, and with the time left of a
+  // turn for the time it ends.
+  function pack(m, now) {
+    const c = m.cur;
+    return {
+      v: PACK,
+      settings: m.settings,
+      players: m.players,
+      phase: m.phase,
+      round: m.round,
+      deals: m.deals,
+      cur: c && Object.assign({}, c, { deadline: undefined, left: c.deadline == null ? null : Math.max(0, c.deadline - now) }),
+      history: m.history,
+      used: m.used,
+      own: m.own,
+      ownSeq: m.ownSeq,
+    };
+  }
+
+  // The match that `o` was packed from, or null when `o` is not one that
+  // can be played on from: what a browser kept may be from another version
+  // of the page, cut short, or not a match at all. `seed` starts its random
+  // numbers. A stroke that was being drawn is done (and with one line a
+  // turn taken back, as when a phone loses contact in the middle of it).
+  function unpack(o, seed, now) {
+    try {
+      const need = (ok) => { if (!ok) throw new Error('not a match'); };
+      const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+      const isInt = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
+      const isNum = (v, a, b) => typeof v === 'number' && v >= a && v <= b;
+      const isText = (v, max) => typeof v === 'string' && v.length <= max;
+      const isFlag = (v) => typeof v === 'boolean';
+      const orNull = (v, f) => v === null || f(v);
+      need(isObj(o) && o.v === PACK && PHASES.includes(o.phase));
+
+      const s = o.settings;
+      need(isObj(s) && isInt(s.rounds, 1, 99) && isInt(s.turns, 1, 9) && (s.ink === 'line' || Object.keys(INK).includes(s.ink)));
+      need(isInt(s.timer, 0, 3600) && ['game', 'players'].includes(s.source) && isText(s.custom, 6000));
+      need(orNull(s.cats, (v) => Array.isArray(v) && v.every((x) => isText(x, 40))));
+
+      need(Array.isArray(o.players) && o.players.length > 0 && o.players.length <= MAX_PLAYERS);
+      const players = o.players.map((p) => {
+        need(isObj(p) && isText(p.id, 24) && p.id && isText(p.name, 20) && COLOURS.includes(p.color));
+        need(isInt(p.score, 0, 9999) && isFlag(p.online) && isFlag(p.ready) && isFlag(p.late));
+        return { id: p.id, name: cleanName(p.name), color: p.color, avatar: cleanStrokes(p.avatar, 40, 1600), score: p.score, online: p.online, ready: p.ready, late: p.late };
+      });
+      const all = players.map((p) => p.id);
+      need(new Set(all).size === all.length && new Set(players.map((p) => p.color)).size === all.length);
+
+      const someOf = (list) => (v) => Array.isArray(v) && new Set(v).size === v.length && v.every((id) => list.includes(id));
+      const oneOf = (list) => (v) => list.includes(v);
+      // a record of ids: {id: value}
+      const byIds = (v, list, f) => isObj(v) && Object.entries(v).every(([id, x]) => list.includes(id) && f(x));
+      const strokes = (v, list) => {
+        need(Array.isArray(v));
+        return v.map((x) => {
+          need(isObj(x) && list.includes(x.id) && Array.isArray(x.pts) && x.pts.length >= 2 && x.pts.length % 2 === 0);
+          need(x.pts.every((n) => isInt(n, 0, SIDE)));
+          return x;
+        });
+      };
+      const count = (v) => isInt(v, 0, 99);
+
+      need(Array.isArray(o.history) && o.history.length <= 99);
+      for (const h of o.history) {
+        need(isObj(h) && isInt(h.n, 1, 99) && isText(h.cat, 60) && isText(h.word, 60) && someOf(all)(h.ids));
+        need(oneOf(h.ids)(h.cyclist) && isFlag(h.caught) && isFlag(h.right) && isText(h.guess, 40));
+        need(orNull(h.by, (v) => isText(v, 24)) && orNull(h.accused, oneOf(h.ids)));
+        need(byIds(h.votes, h.ids, oneOf(h.ids)) && byIds(h.points, h.ids, count));
+        strokes(h.strokes, h.ids);
+      }
+
+      let cur = null;
+      if (o.phase !== 'lobby') {
+        const c = o.cur;
+        need(isObj(c) && isInt(c.n, 1, 99) && isInt(c.deal, 1, 1e6) && isText(c.cat, 60) && isText(c.word, 60) && c.word);
+        need(Array.isArray(c.alts) && c.alts.every((x) => isText(x, 60)) && orNull(c.by, (v) => isText(v, 24)));
+        need(someOf(all)(c.ids) && c.ids.length >= MIN_PLAYERS && someOf(c.ids)(c.order) && c.order.length === c.ids.length);
+        need(oneOf(c.ids)(c.cyclist) && orNull(c.who, oneOf(c.ids)) && isInt(c.turns, 1, 99) && isInt(c.turn, -1, c.turns));
+        need(o.phase !== 'draw' || c.who === c.order[c.turn % c.order.length]);
+        need(isNum(c.inkFull, 1, 1e6) && isNum(c.ink, 0, c.inkFull) && isFlag(c.line) && isFlag(c.drawing));
+        need(strokes(c.strokes, c.ids).every((x) => isInt(x.turn, 0, c.turns)));
+        need(byIds(c.seen, c.ids, isFlag) && byIds(c.votes, c.ids, oneOf(c.ids)) && byIds(c.judges, c.ids, isFlag));
+        need([1, 2].includes(c.ballot) && orNull(c.among, someOf(c.ids)) && (c.ballot === 1 || c.among));
+        need(orNull(c.tally, (v) => byIds(v, c.ids, count)) && orNull(c.accused, oneOf(c.ids)) && orNull(c.caught, isFlag));
+        need(c.firstTally === undefined || byIds(c.firstTally, c.ids, count));
+        need(orNull(c.guess, (v) => isText(v, 40)) && orNull(c.right, isFlag) && orNull(c.points, (v) => byIds(v, c.ids, count)));
+        need(!['result', 'final'].includes(o.phase) || (c.points && c.tally));
+        need(!['guess', 'judge'].includes(o.phase) || c.tally);
+        need(orNull(c.left, (v) => isNum(v, 0, 3600000)));
+        cur = Object.assign({}, c, { deadline: c.left == null ? null : now + c.left });
+        delete cur.left;
+        if (cur.drawing) {
+          cur.drawing = false;
+          if (cur.line) {
+            cur.strokes = cur.strokes.filter((x) => x.turn !== cur.turn);
+            cur.ink = cur.inkFull;
+          }
+        }
+      }
+
+      need(Array.isArray(o.used) && o.used.every((x) => isText(x, 60)) && isInt(o.ownSeq, 0, 1e6));
+      need(Array.isArray(o.own) && o.own.every((e) => isObj(e) && isInt(e.k, 1, 1e6) && oneOf(all)(e.by) && isText(e.cat, OWN_LEN) && isText(e.word, OWN_LEN)));
+      need(isInt(o.round, 0, 99) && isInt(o.deals, 0, 1e6));
+
+      return Object.assign(createMatch({ seed, settings: s }), {
+        players, phase: o.phase, round: o.round, deals: o.deals, cur, history: o.history, used: o.used, own: o.own, ownSeq: o.ownSeq,
+      });
+    } catch (e) {
+      return null;
+    }
   }
 
   /* ── Views ───────────────────────────────────────────────────────────── */
@@ -751,15 +957,17 @@ const CY_GAME = (() => {
       round: m.round,
       rounds: s.rounds,
       settings: { rounds: s.rounds, turns: s.turns, ink: s.ink, timer: s.timer, source: s.source },
-      players: m.players.map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score, online: p.online, ready: p.ready, words: waiting[p.id] || 0 })),
+      players: m.players.map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score, online: p.online, ready: p.ready, late: p.late, words: waiting[p.id] || 0 })),
     };
     if (!c || m.phase === 'lobby') return v;
     v.cat = c.cat;
+    v.deal = c.deal;
     v.ids = c.ids.slice();
     v.order = c.order.slice();
     v.turn = c.turn;
     v.turns = c.turns;
     v.who = c.who;
+    v.next = upNext(m);
     v.ink = c.ink;
     v.inkFull = c.inkFull;
     v.left = c.deadline != null && now != null ? Math.max(0, c.deadline - now) : null;
@@ -795,7 +1003,10 @@ const CY_GAME = (() => {
       v.by = c.by;
       v.more = more(m);
     }
-    if (m.phase === 'final') v.standings = standings(m);
+    if (m.phase === 'final') {
+      v.standings = standings(m);
+      v.awards = awards(m);
+    }
     return v;
   }
 
@@ -824,10 +1035,10 @@ const CY_GAME = (() => {
   return {
     SIDE, INK, DOT, LINE, TAP, MIN_PLAYERS, MAX_PLAYERS, COLOURS, DEFAULTS, MAX_OWN, OWN_LEN, OWN_WRITERS,
     rng, shuffle, fold, guessMatches,
-    createMatch, player, join, profile, leave, canStart, start, nextRound, seen, settle,
+    createMatch, player, join, profile, leave, canStart, start, nextRound, redeal, seen, settle, upNext,
     addWord, takeWord, wordsOf, writers, ownRounds, more,
     strokeBegin, strokeMore, strokeEnd, cutLine, undo, endTurn, tick, strokeInk,
-    vote, candidates, makeGuess, judge, next, toLobby, standings,
+    vote, candidates, makeGuess, judge, next, toLobby, standings, awards, pack, unpack,
     publicView, phoneView, strokesOf, cleanStrokes,
   };
 })();

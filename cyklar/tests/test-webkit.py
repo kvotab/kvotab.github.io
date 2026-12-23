@@ -2,7 +2,7 @@
 """cyklar.html in Safari's engine, on macOS.
 
 A page in Safari's engine is a WKWebView (webkit-phone.swift, built here
-with swiftc). Five sections:
+with swiftc). Seven sections:
 
 guest    The big screen and two phones are Chrome tabs, as in test-ui.py;
          the third phone is in Safari's engine and plays by itself
@@ -37,6 +37,25 @@ line     One line a turn: the big screen and two phones are Chrome tabs, a
          tap there leaves nothing and costs no turn, a line reaches the
          big screen while the finger is down, and the finger lifted ends
          the turn.
+
+kept     The big screen in Safari's engine, with a room at the relay and
+         three phones in Chrome. Enter starts the game; its page is loaded
+         again in the middle of a turn, asks whether to go on, and the
+         phones come back by themselves. The picture is drawn once more
+         before the votes, and a player's lines stand out. At the end: what
+         stood out, the pictures, one of them large, and the arrow keys,
+         with which one goes from one to the next. And the sounds, each as
+         loud and as long as it should be.
+
+first    A phone in Safari's engine is the first one in, at a big screen in
+         Chrome: it does what the buttons there do, shows a face that the
+         big screen shows, has the picture drawn once more, sees the lines
+         of whoever it chooses, changes its vote, and at the end has the
+         pictures, large and to be saved.
+
+Nothing is heard. Safari's engine has no mute, and takes what a test runs in
+the page for a press: so every page is given, before its first press, a way
+out for sound that leads nowhere (NOWHERE in test-ui.py).
 
 Same server and Chrome as test-ui.py (ports 8872 and 9372; the relay on
 8972). Needs Xcode's command line tools (swiftc). CY_SHOTS=<folder> keeps
@@ -79,6 +98,7 @@ class Webkit:
         self.n = 0
         self.pending = {}
         self.lines = []
+        self.before = []
         self.ready = asyncio.Event()
         self.task = asyncio.ensure_future(self.pump())
 
@@ -98,10 +118,27 @@ class Webkit:
             await w.run(f"localStorage.setItem('cyklar.v1', {json.dumps(json.dumps(store))}); window.__old = true; location.reload();")
             await asyncio.sleep(0.3)
             await w.until("!window.__old && document.readyState === 'complete' && typeof CY === 'object'", 20)
-        # errors of the page, kept for the end
-        await w.run("window.__errors = []; addEventListener('error', (e) => { window.__errors.push(String(e.message)); });"
-                    "addEventListener('unhandledrejection', (e) => { window.__errors.push('rejected: ' + String(e.reason)); });")
+        await w.loaded()
         return w
+
+    async def loaded(self):
+        """The page has just been loaded: nothing of it is to be heard, and its errors are kept for the end."""
+        if await self.js(T.NOWHERE) != 1:
+            raise RuntimeError(f'{self.name}: the page could not be made silent')
+        await self.run("window.__errors = []; addEventListener('error', (e) => { window.__errors.push(String(e.message)); });"
+                       "addEventListener('unhandledrejection', (e) => { window.__errors.push('rejected: ' + String(e.reason)); });")
+
+    async def reload(self):
+        """The page loaded again, on the same device."""
+        self.before += await self.js('window.__errors')
+        await self.run('window.__old = true; location.reload();')
+        ok = await self.until("!window.__old && document.readyState === 'complete' && typeof CY === 'object'", 20)
+        await self.loaded()
+        return ok
+
+    async def errors(self):
+        """All the page's errors, those before it was loaded again too."""
+        return self.before + await self.js('window.__errors')
 
     async def pump(self):
         while True:
@@ -142,7 +179,7 @@ class Webkit:
         return json.loads(r)
 
     async def until(self, expr, timeout=8.0):
-        end = time.monotonic() + timeout
+        end = time.monotonic() + timeout * T.PATIENCE
         while time.monotonic() < end:
             try:
                 if await self.js(expr):
@@ -152,7 +189,18 @@ class Webkit:
             await asyncio.sleep(0.1)
         return False
 
+    async def state(self):
+        return await self.js('CY.inspect()')
+
+    async def key(self, key):
+        """A key, as it comes to the page: at whatever has the keyboard, or at none."""
+        if key in ('Enter', ' '):
+            await self.until(T.SEEN, 2)
+        return await self.js(f"((document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', {{ key: {json.dumps(key)}, bubbles: true, cancelable: true }})), 1)")
+
     async def click(self, selector):
+        if selector in T.ENDS:   # (as a person presses it, who has seen the step)
+            await self.until(T.SEEN, 2)
         return await self.js(f"(e => e ? (e.click(), true) : false)(document.querySelector({json.dumps(selector)}))")
 
     async def fill(self, selector, text):
@@ -274,9 +322,9 @@ async def pocket():
             check(f'... {w.name} ended on the final screen, with no errors', (r.get('screen'), r.get('errors'), await w.js("window.__errors")), ('final', [], []))
         r = await ada.js("window.__auto ? JSON.parse(window.__auto) : null")
         check('... and so did the Chrome phone', ((r or {}).get('screen'), ada.errors), ('final', []))
-        check('... the standings are on the phones, and the pictures with the phone that runs the game', (
-            await guest.js("document.querySelectorAll('#cy-ph-standings li').length"),
-            await host.js("[document.getElementById('cy-ph-hostfinal').hidden, CY.inspect().tv.gallery]")), (3, [False, 3]))
+        check('... the standings and the pictures are on the phones, on the one that runs the game and on the other', [
+            (await w.until("CY.inspect().gallery === 3", 8), await w.js("[document.querySelectorAll('#cy-ph-standings li').length, document.querySelectorAll('#cy-ph-gallery canvas').length, document.getElementById('cy-ph-savepics').hidden]")) for w in (host, guest)],
+            [(True, [3, 3, False])] * 2)
         await guest.shot()
         check("no text was asked for that does not exist", (await host.js("CY.test.missed"), await guest.js("CY.test.missed")), ([], []))
     finally:
@@ -332,9 +380,11 @@ async def screen():
 
 async def guest():
     binary = build()
-    auto = os.path.join(HERE, 'autoplay.js')
-    with open(auto, encoding='utf-8') as f:
+    with open(os.path.join(HERE, 'autoplay.js'), encoding='utf-8') as f:
         auto_src = f.read()
+    with tempfile.NamedTemporaryFile('w', suffix='.js', prefix='cy-auto-', delete=False, encoding='utf-8') as f:
+        f.write(f'{T.NOWHERE};\n{auto_src}')
+        auto = f.name
     shots = shots_dir()
     br = T.Browser()
     await br.start()
@@ -410,6 +460,7 @@ async def guest():
         if proc and proc.returncode is None:
             proc.kill()
         await br.end()
+        os.unlink(auto)
 
 
 # ── A room at the relay, phones in Safari's engine ───────────────────────────
@@ -542,8 +593,209 @@ async def line():
         relay.stop()
 
 
+# ── The big screen in Safari's engine: a game kept, looked at again, and its end ──
+
+async def kept():
+    binary = build()
+    relay = T.Relay()
+    await relay.start()
+    br = T.Browser()
+    await br.start()
+    tv = None
+    title = "document.getElementById('cy-pic-title').textContent"
+    try:
+        tv = await Webkit.open(binary, T.URL, os.path.join(shots_dir(), 'webkit-kept.png'), '1440x900', 'Safari (the big screen)',
+                               store={'lang': 'en', 'settings': T.SETTINGS}, relay=T.RELAY)
+        await tv.js(T.HEAR)
+        await tv.until("CY.inspect().room", 10)
+        code = await tv.js("CY.inspect().room")
+        touch = {'Ada': False, 'Bo': True, 'Cecilia': False}
+        phones = [await T.join_room(br, code, n, touch=touch[n]) for n in touch]
+        await tv.until("CY.inspect().players.filter(p => p.name).length === 3", 6)
+        await tv.key('Enter')
+        check("Enter at the big screen in Safari's engine: the game starts, with a bicycle bell", (await tv.until("CY.inspect().phase === 'reveal'", 4), await tv.js(T.HEARD)), (True, [['bell', True]]))
+        await T.deal_in(tv, phones, touch)
+        ph_of = T.by_id(await tv.state(), phones)
+        ids = await tv.js("CY.inspect().cur.order")
+        one = ph_of[ids[0]]
+        await one.until("!document.getElementById('cy-ph-tools').hidden", 5)
+        await one.stroke('#cy-ph-board', [(0.2, 0.7), (0.5, 0.7), (0.8, 0.7)], touch=touch[one.name])   # (clear of draw_rest's lines)
+        check('a line drawn is written down there a moment later', await tv.until(f"({T.KEPT} || {{ match: {{ cur: {{ strokes: [] }} }} }}).match.cur.strokes.length === 1", 5), True)
+
+        # its page loaded again
+        was = await tv.js(T.FACTS + "(CY.inspect())")
+        check('its page loaded again in the middle of a turn: it asks whether to go on', (await tv.reload(), await tv.until(T.ASKED, 6), await tv.js(T.TEXT + "('cy-back-title')"), await tv.js("CY.inspect().room")), (True, True, 'Go on with the game?', ''))
+        await tv.shot()
+        await tv.js(T.HEAR)
+        await tv.click('#cy-back-go')
+        check('... yes: the round as it was, in its room, and the phones back by themselves, with the picture', (
+            await tv.until("CY.inspect().phase === 'draw'", 4), await tv.js(T.FACTS + "(CY.inspect())") == was,
+            await T.everyone_sees(phones, "CY.inspect().connected && !CY.inspect().away && CY.inspect().screen === 'board' && CY.inspect().pic.length === 1", 12), await tv.js("CY.inspect().room")), (True, True, True, code))
+        await T.press(one, '#cy-ph-done', touch)
+        await tv.until("CY.inspect().cur.turn === 1", 4)
+        await T.draw_rest(tv, phones, touch)
+
+        # the picture once more, and a player's lines
+        check('the votes begin: it draws the picture once more, and comes to its end', (await tv.until("CY.inspect().phase === 'vote' && CY.inspect().view.running", 4), await tv.until("!CY.inspect().view.running", 15)), (True, True))
+        check('... whole then, line for line', T.strengths(await tv.js(T.STRONG_TV), ids), True)
+        await tv.click(f'[id="cy-lines-{ids[1]}"]')
+        check('a player pressed: their lines stand out, and theirs alone', T.strengths(await tv.js(T.STRONG_TV), ids[1:2]), True)
+        await tv.click(f'[id="cy-lines-{ids[1]}"]')
+        cyc = await tv.js("CY.inspect().cur.cyclist")
+        for pid, p in ph_of.items():
+            await T.vote_for(p, cyc if pid != cyc else next(i for i in ids if i != cyc), touch)
+        await tv.until("CY.inspect().phase === 'guess'", 5)
+        await tv.click('#cy-skip')
+        check('the result: beside the picture', (await tv.until("CY.inspect().phase === 'result'", 4), await tv.js("!!document.querySelector('#cy-turn > #cy-result')")), (True, True))
+        heard = [n for n, _ in await tv.js(T.HEARD)]
+        check('... the turns, the votes and how it went were heard', (set(heard) >= {'turn', 'vote'}, heard[-1] in ('caught', 'away')), (True, True))
+        await tv.key(' ')
+        for rnd in (2, 3):
+            await tv.until(f"CY.inspect().phase === 'reveal' && CY.inspect().round === {rnd}", 5)
+            while await tv.js("CY.inspect().phase") != 'result':
+                here = "CY.inspect().phase + ':' + CY.inspect().cur.turn + ':' + CY.inspect().cur.ballot"
+                now = await tv.js(here)
+                await tv.click('#cy-skip')
+                await tv.until(f"{here} !== {json.dumps(now)}", 4)
+            await tv.click('#cy-next')
+
+        # the end
+        check('the end, with the three pictures and what stood out', (await tv.until("CY.inspect().phase === 'final'", 5), await tv.js("document.querySelectorAll('#cy-over .cy-gallery figure').length"), await tv.js("document.querySelectorAll('#cy-turn .cy-award').length >= 1")), (True, 3, True))
+        words = await tv.js("CY.test.tv().m.history.map(h => h.word)")
+        await tv.click('#cy-over .cy-gallery figure:nth-of-type(1) .cy-picbtn')
+        check('a picture pressed is large', (await tv.until(T.PIC, 3), await tv.js(title), await tv.js("document.getElementById('cy-pic-board').getBoundingClientRect().width > 560")), (True, f'Round 1: {words[0]}', True))
+        await tv.shot()
+        seen = []
+        for k in ('ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft'):
+            await tv.js("(document.activeElement.blur(), 1)")   # (a button pressed in Safari does not get the keyboard)
+            await tv.key(k)
+            seen.append(await tv.js(title))
+        check('... and the arrow keys go from one to the next, wherever the keyboard is', seen, [f'Round 2: {words[1]}', f'Round 3: {words[2]}', f'Round 3: {words[2]}', f'Round 2: {words[1]}'])
+        await tv.click('#cy-pic [data-close]')
+
+        # the sounds
+        got = await tv.js(T.SOUNDS)
+        check('its sounds, reckoned and not played: seven, each heard and none loud, and over in two seconds', T.as_sounds(got), True)
+        print('   (how loud, and how long: ' + ', '.join(f'{n} {top:.2f} {last:.2f} s' for n, top, last in got) + ')')
+        check("no errors, and no text asked for that does not exist", (await tv.errors(), await tv.js("CY.test.missed"), [p.errors for p in phones]), ([], [], [[]] * 3))
+    finally:
+        if tv:
+            await tv.quit()
+        await br.end()
+        relay.stop()
+
+
+# ── The first phone in, in Safari's engine ───────────────────────────────────
+
+async def first():
+    binary = build()
+    relay = T.Relay()
+    await relay.start()
+    br = T.Browser()
+    await br.start()
+    w = None
+    try:
+        tv = await T.big_screen(br, relay=T.RELAY, settings=dict(T.SETTINGS, timer=60))
+        code = (await tv.state())['room']
+        w = await Webkit.open(binary, T.URL + '#r=' + code, os.path.join(shots_dir(), 'webkit-first.png'), '390x664', 'Safari (first in)', relay=T.RELAY)
+        await w.until("CY.inspect().connected && CY.inspect().v", 20)
+        await w.run(FINGER)
+        await w.run(T.SHARING)
+        await name_wk(w, 'Sara')
+        touch = {'Ada': False, 'Bo': True}
+        chrome = [await T.join_room(br, code, n, touch=touch[n]) for n in touch]
+        check("the first phone in, in Safari's engine, can start the game", await w.until("!document.getElementById('cy-ph-start').hidden && !document.getElementById('cy-ph-start').disabled", 6), True)
+        await w.click('#cy-ph-start')
+        await w.until("CY.inspect().screen === 'reveal'", 5)
+        for p in chrome:
+            await p.until("CY.inspect().screen === 'reveal'", 5)
+            await T.hold_card(p, touch[p.name])
+        await w.run("__finger('#cy-ph-card', 'pointerdown', 0.5, 0.5); __finger('#cy-ph-card', 'pointerup', 0.5, 0.5);")
+        await w.until("!document.getElementById('cy-ph-seen').disabled", 3)
+        await w.click('#cy-ph-seen')
+        await tv.until("CY.inspect().phase === 'draw'", 5)
+        await w.until("CY.inspect().screen === 'board'", 4)
+
+        # what the big screen's buttons do
+        await w.click('#cy-ph-hostbtn')
+        check("its gear has what the big screen's buttons do", (await w.until("document.getElementById('cy-hostsheet').open", 3), await w.js(T.HOST_BUTTONS)), (True, ['Skip this turn', 'Pause', 'Deal new cards', 'Let a player in', 'How to play', 'End the game']))
+        await w.shot()
+        await w.click('#cy-host-pause')
+        check('... Pause: the clock on the big screen stands', (await tv.until("CY.inspect().paused", 4), await tv.js("document.getElementById('cy-clock').textContent")), (True, 'Paused'))
+        await w.js("(document.getElementById('cy-hostsheet').open || document.getElementById('cy-ph-hostbtn').click(), 1)")
+        await w.until("document.getElementById('cy-hostsheet').open && document.getElementById('cy-host-pause').textContent === 'Play on'", 3)
+        await w.click('#cy-host-pause')
+        check('... Play on: it goes', await tv.until("!CY.inspect().paused", 4), True)
+        await w.js("(document.getElementById('cy-hostsheet').close(), 1)")
+
+        # the turns, and a face
+        s = await tv.state()
+        ph_of = T.by_id(s, chrome)
+        ids, me, shown = s['cur']['order'], await w.js("CY.inspect().pid"), None
+        for k, pid in enumerate(ids):
+            await tv.until(f"CY.inspect().cur.turn === {k}", 5)
+            y = 0.2 + 0.3 * k
+            if pid == me:
+                await w.until("!document.getElementById('cy-ph-tools').hidden", 5)
+                await w.run(f"__finger('#cy-ph-board', 'pointerdown', 0.15, {y}); for (const x of [0.4, 0.6, 0.8]) {{ await new Promise((r) => setTimeout(r, 20)); __finger('#cy-ph-board', 'pointermove', x, {y}); }} __finger('#cy-ph-board', 'pointerup', 0.8, {y});")
+                await tv.until(f"CY.inspect().cur.strokes === {k + 1}", 4)
+                await w.click('#cy-ph-done')
+                continue
+            p = ph_of[pid]
+            await p.until("!document.getElementById('cy-ph-tools').hidden", 5)
+            if shown is None:
+                await w.until(T.FACES, 4)
+                await w.click('.cy-ph-reactbtn:nth-of-type(3)')
+                shown = await tv.until(T.REACT_IN % json.dumps(me), 3) and await tv.js(T.REACT_IN % json.dumps(me))
+            await p.stroke('#cy-ph-board', [(0.15, y), (0.4, y), (0.6, y), (0.8, y)], touch=touch[p.name])
+            await tv.until(f"CY.inspect().cur.strokes === {k + 1}", 4)
+            await T.press(p, '#cy-ph-done', touch)
+        check('a face pressed there while another draws: the big screen shows it by its name', shown, ['😮', 'Surprise'])
+
+        # the votes
+        check('the votes: the picture is on the phone, whole', (await w.until("CY.inspect().screen === 'vote' && !document.getElementById('cy-ph-thumbbox').hidden && CY.inspect().pic.length === 3", 5), T.strengths(await w.js(T.STRONG_PH), ids)), (True, True))
+        await w.click('#cy-ph-replay')
+        check('... drawn once more at its button, to its end', (await w.until("CY.inspect().view.running", 2), await w.until("!CY.inspect().view.running", 15)), (True, True))
+        a, b = [i for i in ids if i != me]
+        await w.click(f'[id="cy-vote-{a}"]')
+        check('... whoever is chosen has their lines stand out', (await w.until(f"CY.inspect().view.lit === {json.dumps(a)}", 2), T.strengths(await w.js(T.STRONG_PH), [a])), (True, True))
+        await w.shot()
+        await w.click('#cy-ph-voteok')
+        await tv.until(f"CY.inspect().cur.votes[{json.dumps(me)}] === {json.dumps(a)}", 4)
+        await w.until("!!document.getElementById('cy-ph-revote')", 4)
+        await w.click('#cy-ph-revote')
+        await w.until("document.querySelectorAll('.cy-votebtn').length === 2", 3)
+        await w.click(f'[id="cy-vote-{b}"]')
+        await w.click('#cy-ph-voteok')
+        check('a vote given there, and changed: the second one counts', (await tv.until(f"CY.inspect().cur.votes[{json.dumps(me)}] === {json.dumps(b)}", 4), await tv.js("Object.keys(CY.inspect().cur.votes).length")), (True, 1))
+
+        # on to the end, with the big screen's button
+        for rnd in (1, 2, 3):
+            await tv.until(f"CY.inspect().round === {rnd}", 5)
+            while await tv.js("CY.inspect().phase") != 'result':
+                here = "CY.inspect().phase + ':' + CY.inspect().cur.turn + ':' + CY.inspect().cur.ballot"
+                now = await tv.js(here)
+                await tv.click_on('#cy-skip')
+                await tv.until(f"{here} !== {json.dumps(now)}", 4)
+            await tv.click_on('#cy-next')
+        check('the end: the phone has the three pictures', await w.until("CY.inspect().screen === 'final' && CY.inspect().gallery === 3 && document.querySelectorAll('#cy-ph-gallery canvas').length === 3", 8), True)
+        check('... line for line', await w.js("CY.test.ph().gallery.map(g => g.strokes.map(s => s.pts.length))"), await tv.js("CY.test.tv().m.history.map(h => h.strokes.map(s => s.pts.length))"))
+        await w.click('#cy-ph-gallery figure:nth-of-type(1) .cy-picbtn')
+        check('... one pressed is large, within the phone', (await w.until(T.PIC, 3), await w.js("(r => r.width > 300 && r.right <= innerWidth + 0.5 && r.left >= -0.5)(document.getElementById('cy-pic-board').getBoundingClientRect())")), (True, True))
+        await w.shot()
+        await w.js('__shareTo()')
+        await w.click('#cy-pic-save')
+        check("... and Save hands it to the phone's own sheet, as a picture", (await w.until('__sent.length === 1', 5), (await w.js('__sent[0].files'))[0][:2]), (True, ['ute-och-cyklar-1.png', 'image/png']))
+        check('no errors, and no text asked for that does not exist', (await w.errors(), await w.js("CY.test.missed"), tv.errors, [p.errors for p in chrome]), ([], [], [], [[]] * 2))
+    finally:
+        if w:
+            await w.quit()
+        await br.end()
+        relay.stop()
+
+
 async def main():
-    which = sys.argv[1:] or ['guest', 'pocket', 'screen', 'room', 'line']
+    which = sys.argv[1:] or ['guest', 'pocket', 'screen', 'room', 'line', 'kept', 'first']
     for name in which:
         print(f'\n== {name}')
         try:

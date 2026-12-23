@@ -6,9 +6,8 @@
    in the middle, the scores on one side and the turn on the other, over
    the whole window. On a phone (:root.cy-phone): no site header or
    footer, a thin line with the player's name, and one screen at a time;
-   a sheet over it for the code that lets another player in, and, on a
-   phone that runs a game with no big screen, for what the big screen's
-   buttons do. The picture is on white paper in either theme: the
+   a sheet over it for the code that lets another player in, and one for
+   what the big screen's buttons do. The picture is on white paper in either theme: the
    players' colours are chosen for it.
    ========================================================================== */
 
@@ -163,6 +162,48 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 .cy-off { opacity: 0.5; }
 
+/* Over a player's row where the picture can be looked at again: pressed,
+   their lines stand out in it. */
+.cy-sc, .cy-ph-standings li, .cy-pic-names .cy-chip { position: relative; }
+.cy-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.cy-lines:hover { background: color-mix(in srgb, var(--c) 9%, transparent); }
+.cy-lines:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.cy-lines[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 16%, transparent); box-shadow: inset 0 0 0 2px var(--c); }
+
+/* Whose line it is, as a picture is drawn once more: in its corner. */
+.cy-whotag {
+  position: absolute;
+  top: 0.5em;
+  left: 0.5em;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  max-width: calc(100% - 1em);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.15em 0.7em 0.15em 0.5em;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #23201b;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 /* The ink a turn has left: a bar in the drawing player's colour. */
 .cy-ink {
   flex: 1;
@@ -247,6 +288,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   background: var(--bg-primary);
 }
 #cy-pausebtn[aria-pressed="true"] { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; }
+#cy-soundbtn[aria-pressed="true"] .cy-sound-off, #cy-soundbtn[aria-pressed="false"] .cy-sound-on { display: none; }
 #cy-fsbtn .cy-fs-in, #cy-fsbtn.cy-fs-on .cy-fs-out { display: none; }
 #cy-fsbtn.cy-fs-on .cy-fs-in { display: inline; }
 
@@ -356,6 +398,24 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 .cy-wayline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2em 0.6em; margin: 0.9em 0 0; color: var(--text-muted); font-size: 0.9em; }
 .cy-wayline span:empty { display: none; }
+/* The way in as a link: copied, or shown where the browser does not allow that. */
+.cy-copyrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4em 0.6em; }
+.cy-copyrow .cy-linkbtn { text-align: start; }   /* (its words are shorter for a moment: they begin where they were) */
+/* The field has room for the whole link, or a line of its own. */
+.cy-linktext {
+  flex: 1 1 20em;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 0.7em;
+  border: 1px solid var(--input-border);
+  border-radius: 10px;
+  background: var(--input-bg);
+  color: var(--input-text);
+  font: inherit;
+  font-size: 16px;
+}
+.cy-linktext:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 #cy-rejoin-code { align-self: center; font-size: clamp(2.2em, 5vw, 3.6em); }
 .cy-note:empty { display: none; }
 
@@ -435,6 +495,30 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-setline .cy-linkbtn { min-height: 0; margin-left: 0.35em; padding-block: 0.15em; font-size: 1em; }
 #cy-start { width: 100%; min-height: 58px; font-size: 1.15em; letter-spacing: 0.02em; }
 
+/* What the game is, in three drawings, in the middle of the room that is
+   left under the cards (the page hides them where there is too little). */
+.cy-lobby:has(> .cy-how:not([hidden])) { grid-template-rows: auto minmax(min-content, 1fr); }
+.cy-how {
+  grid-column: 1 / -1;
+  align-self: center;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.6em;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0 0.6em;
+  list-style: none;
+}
+.cy-how li { display: flex; align-items: center; gap: 0.9em; min-width: 0; line-height: 1.35; }
+.cy-how svg { display: block; flex: none; width: min(9.6em, 48%); height: auto; overflow: visible; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.cy-how svg [transform] { stroke-width: 3.2; }
+.cy-how-line { stroke: var(--text-secondary); }
+.cy-how-red { stroke: var(--accent-fill); }
+.cy-how-blue { stroke: var(--link-color); }
+.cy-how-green { stroke: var(--cy-good); }
+.cy-how span { min-width: 0; max-width: 15em; }
+
 /* ── The game ─────────────────────────────────────────────────────────── */
 
 .cy-game {
@@ -481,6 +565,28 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-mark-bike { width: 1.7em; height: 1.05em; color: var(--accent-fill); }
 .cy-gain { color: var(--cy-good); font-weight: 700; }
 .cy-letin { align-self: flex-start; }
+/* What a player shows the others: their face makes it, for a moment. */
+.cy-react {
+  position: absolute;
+  top: 50%;
+  left: 0.35em;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  border: 2px solid var(--c);
+  border-radius: 50%;
+  background: #fff;
+  font-size: 26px;
+  line-height: 1;
+  transform: translateY(-50%);
+  animation: cy-pop 0.25s ease-out;
+  pointer-events: none;
+}
+.cy-sc > .cy-react { left: 6px; }
+@keyframes cy-pop { from { transform: translateY(-50%) scale(0.4); } 70% { transform: translateY(-50%) scale(1.16); } to { transform: translateY(-50%) scale(1); } }
 
 .cy-boardwrap { grid-area: board; position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; }
 .cy-paper { position: relative; border-radius: 6px; background: #fff; box-shadow: var(--cy-paper-shadow); }
@@ -496,6 +602,8 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-inkrow { display: flex; align-items: center; gap: 0.6em; }
 .cy-inkrow > span:first-child { color: var(--text-secondary); font-size: 0.9em; }
 .cy-clock { font-size: 2.4em; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+/* (a word in the clock's place, as high as its figures: the buttons under it stay where they are) */
+.cy-clock-text { font-size: 1.2em; line-height: 2; }
 .cy-order { display: flex; flex-wrap: wrap; gap: 0.35em; margin: 0.2em 0 0; padding: 0; list-style: none; }
 .cy-order li { display: grid; place-items: center; width: 1.5em; height: 1.5em; border-radius: 50%; }
 .cy-order li .cy-dot { width: 0.85em; height: 0.85em; }
@@ -517,7 +625,9 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   background: color-mix(in srgb, var(--cy-good) 14%, var(--cy-card));
 }
 .cy-chip-done::after { content: "✓"; color: var(--cy-good); font-weight: 700; }
-.cy-endgame { margin-top: auto; padding-top: 1.2em; color: var(--text-muted); }
+.cy-replay { align-self: flex-start; min-height: 44px; padding: 0 1em; font-size: 0.95em; }
+.cy-turnfoot { display: flex; flex-direction: column; align-items: flex-start; margin-top: auto; padding-top: 1em; }
+.cy-turnfoot .cy-linkbtn { color: var(--text-muted); }
 
 .cy-tally { display: flex; flex-direction: column; gap: 0.5em; }
 .cy-bars { display: grid; gap: 0.45em; margin: 0; padding: 0; list-style: none; }
@@ -541,6 +651,9 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-over { position: absolute; inset: 0; display: none; border-radius: 6px; }
 .cy-over-result { display: flex; align-items: flex-end; justify-content: center; padding: 4%; pointer-events: none; }
 .cy-over-result > * { pointer-events: auto; }
+/* (while the picture is looked at again, of the note over it only its button) */
+.cy-over-result.cy-aside .cy-result { width: auto; }
+.cy-over-result.cy-aside .cy-result > :not(#cy-next) { display: none; }
 .cy-over-final { display: block; overflow-y: auto; overscroll-behavior: contain; background: var(--cy-card); }
 
 .cy-result {
@@ -562,6 +675,9 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-gains li { display: inline-flex; align-items: center; gap: 0.35em; }
 .cy-gains b { color: var(--cy-good); }
 #cy-next { min-width: 12em; margin-top: 0.3em; }
+.cy-turn > .cy-result { flex: none; width: auto; margin: 0.7em 0.35em 0.6em 0; }
+.cy-turn > .cy-result #cy-next { width: 100%; min-width: 0; }
+.cy-result.cy-brief .cy-gains { display: none; }
 
 .cy-final {
   display: flex;
@@ -576,12 +692,15 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-final h2 { margin: 0; font-size: 1.5em; }
 .cy-standings { display: grid; gap: 0.35em; margin: 0; padding: 0; list-style: none; }
 .cy-standings li { display: flex; align-items: center; gap: 0.6em; min-width: 0; }
+/* Six players or more: two columns, so that the pictures under them are in sight. */
+.cy-standings:has(> :nth-child(6)) { display: block; columns: 2; column-gap: 1.8em; }
+.cy-standings:has(> :nth-child(6)) li { break-inside: avoid; margin-bottom: 0.3em; }
 .cy-place { width: 1.5em; color: var(--text-secondary); font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
 .cy-st-name { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .cy-st-pts { color: var(--text-secondary); white-space: nowrap; }
-.cy-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(8em, 1fr)); gap: 0.8em; }
+.cy-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(8em, 1fr)); gap: 0.8em; }
 .cy-gallery:empty { display: none; }
-.cy-gallery figure { display: flex; flex-direction: column; gap: 0.3em; margin: 0; min-width: 0; }
+.cy-gallery figure { display: flex; flex-direction: column; gap: 0.3em; margin: 0; min-width: 0; max-width: 15em; }
 .cy-gallery canvas {
   display: block;
   width: 100% !important;
@@ -591,9 +710,54 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   border-radius: 6px;
   background: #fff;
 }
+.cy-picbtn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: zoom-in;
+  touch-action: manipulation;
+}
+.cy-picbtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 5px; }
 .cy-gallery figcaption { display: flex; flex-direction: column; font-size: 0.85em; line-height: 1.3; }
 .cy-gallery figcaption span { color: var(--text-secondary); }
 .cy-final-btns { display: flex; flex-wrap: wrap; gap: 0.5em; margin-top: auto; padding-top: 0.4em; }
+
+/* What stood out: beside the end on the big screen, under it on a phone. */
+.cy-awards h2 { margin: 0 0 0.6em; font-size: 1.2em; line-height: 1.2; }
+.cy-awards ul { display: grid; gap: 0.5em; margin: 0; padding: 0; list-style: none; }
+.cy-award {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6em;
+  min-width: 0;
+  padding: 0.55em 0.7em 0.6em 0.55em;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--cy-card);
+  line-height: 1.3;
+}
+.cy-award > svg {
+  flex: none;
+  width: 2.2em;
+  height: 2.2em;
+  padding: 0.25em;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--c) 30%, transparent);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cy-award > span { display: flex; flex-direction: column; min-width: 0; }
+.cy-award b { font-weight: 600; }
+.cy-award-who { display: flex; flex-wrap: wrap; gap: 0 0.7em; }
+.cy-award-who > span { display: inline-flex; align-items: center; gap: 0.35em; min-width: 0; overflow-wrap: anywhere; }
+.cy-award-why { color: var(--text-secondary); font-size: 0.88em; }
 
 /* A phone coming back during the game: a panel in a corner. */
 .cy-rejoin {
@@ -617,6 +781,26 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 @media (max-width: 980px) {
   .cy-lobby { grid-template-columns: minmax(0, 1fr); }
 }
+/* The bar during a game: the round and its category are what everyone
+   needs. The game's name (its words, not the bicycle) gives way to them;
+   in a narrower window they have a line of their own instead, until there
+   is no room for the name beside the buttons. */
+@media (min-width: 861px) and (max-width: 980px) {
+  .cy-bar:has(.cy-status:not(:empty)) .cy-title span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+}
+@media (max-width: 860px) {
+  .cy-bar { flex-wrap: wrap; row-gap: 0.15em; }
+  .cy-status:not(:empty) { order: 1; flex: 1 0 100%; white-space: normal; }
+}
+@media (max-width: 560px) {
+  .cy-title span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+}
+@media (max-width: 400px) {
+  .cy-bar { gap: 0.3em; padding: 0.4em 0.5em; }
+  .cy-bar-end { gap: 3px; }
+  .cy-bar .cy-iconbtn, .cy-bar-end > .theme-toggle { width: 36px; height: 36px; }
+  :root.cy-playing .cy-status { font-size: 1em; }
+}
 @media (max-width: 560px) {
   .cy-joinsteps, .cy-rejoin-row { grid-template-columns: minmax(0, 1fr); }
   .cy-plist:has(> :nth-child(7)) { grid-template-columns: minmax(0, 1fr); }
@@ -630,7 +814,8 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
     align-content: start;
     overflow-y: auto;
   }
-  .cy-boardwrap { height: min(calc(100vw - 2em), 72vh); height: min(calc(100vw - 2em), 72dvh); }
+  /* (so that who draws, the ink and the clock are in sight under it on a tablet held upright) */
+  .cy-boardwrap { height: min(calc(100vw - 2em), 66vh); height: min(calc(100vw - 2em), 66dvh); }
   .cy-side, .cy-turn { overflow: visible; }
 }
 
@@ -725,12 +910,58 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ph-screen > * { box-sizing: border-box; width: min(100%, 28em); flex: none; }
 .cy-ph-screen > .cy-linkbtn { width: auto; align-self: center; }
 
+/* What this player shows the others: a row of faces at the screen's foot. */
+.cy-ph-reacts { display: flex; justify-content: center; gap: 0.45em; }
+.cy-ph-screen > .cy-ph-reacts { margin-top: auto; padding-top: 0.3em; }
+.cy-ph-reactbtn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  background: var(--bg-secondary);
+  font: inherit;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.cy-ph-reactbtn:active { transform: scale(1.18); }
+.cy-ph-reactbtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+/* With no big screen: what another player shows, over this one's own name
+   in the top line, where it hides nothing of the game. */
+.cy-ph-bubble {
+  position: absolute;
+  top: calc(4px + env(safe-area-inset-top));
+  left: calc(0.45em + env(safe-area-inset-left));
+  z-index: 5;
+  max-width: calc(100% - 10.5em);
+  box-sizing: border-box;
+  height: 38px;
+  margin: 0;
+  padding: 0 0.7em;
+  overflow: hidden;
+  border: 2px solid var(--c, var(--border-color));
+  border-radius: 999px;
+  background: var(--bg-primary);
+  line-height: 34px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: cy-bubble 0.2s ease-out;
+  pointer-events: none;
+}
+@keyframes cy-bubble { from { opacity: 0; transform: translateY(-0.6em); } to { opacity: 1; transform: none; } }
+
 .cy-ph-title { display: flex; flex-direction: column; align-items: center; gap: 0.3em; margin: 0.2em 0 0; font-size: 1.5em; line-height: 1.15; text-align: center; }
 .cy-ph-title .cy-bike { width: 3.1em; height: 1.95em; color: var(--accent-fill); }
 .cy-ph-h { margin: 0; font-size: 1.35em; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 .cy-ph-lead { margin: 0; color: var(--text-secondary); text-align: center; overflow-wrap: anywhere; }
 .cy-ph-lead:empty { display: none; }
 .cy-ph-note { margin: 0; min-height: 1.4em; color: var(--text-muted); font-size: 0.92em; text-align: center; }
+.cy-ph-note > .cy-linkbtn { display: block; margin: 0 auto; font-size: 1em; }
 .cy-ph-note[data-kind="bad"], .cy-ph-lead[data-kind="bad"] { color: var(--cy-bad); }
 .cy-ph-lead[data-kind="good"] { color: var(--cy-good); font-weight: 600; }
 .cy-ph-big { margin: 0; font-size: 2.6em; font-weight: 700; line-height: 1.1; text-align: center; }
@@ -1025,6 +1256,9 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ph-tools .cy-ink { height: 14px; }
 .cy-ph-time { min-width: 3em; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
 .cy-ph-time:empty { display: none; }
+/* Those who look on: under the board, whether they are next, and the faces. */
+.cy-ph-watch { display: flex; flex-direction: column; align-items: center; gap: 0.5em; }
+.cy-ph-watchnote { min-height: 1.4em; margin: 0; font-weight: 600; text-align: center; }
 /* One line a turn: where the ink's bar is otherwise, what ends the turn. */
 .cy-ph-linehint { flex: 1 1 0; min-width: 0; color: var(--text-secondary); font-size: 0.92em; line-height: 1.25; }
 #cy-ph-undo, #cy-ph-done { min-height: 50px; padding: 0 0.9em; }
@@ -1052,6 +1286,10 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-votebtn.cy-chosen { border-color: var(--c); background: color-mix(in srgb, var(--c) 22%, var(--bg-primary)); box-shadow: 0 0 0 2px var(--c); }
 .cy-votebtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .cy-voteok { grid-column: 1 / -1; min-height: 56px; font-size: 1.05em; }
+/* Seven to choose between or more: lower rows, so that the button under them is in sight. */
+.cy-ph-votes:has(> :nth-child(8)) { gap: 0.36em 0.5em; }
+.cy-ph-votes:has(> :nth-child(8)) .cy-votebtn { min-height: 48px; padding-block: 0.1em; }
+.cy-ph-votes:has(> :nth-child(8)) .cy-voteok { min-height: 50px; }
 
 /* The guess, and whether it counts */
 .cy-ph-guessform { display: flex; gap: 0.5em; }
@@ -1060,11 +1298,12 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ph-yesno { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6em; }
 .cy-ph-yesno .cy-btn { min-height: 66px; font-size: 1.2em; }
 
-/* With no big screen the picture is on the phones while they vote and
-   guess, and at the round's end: small, bigger at a tap. */
-.cy-ph-screen > .cy-ph-thumb {
-  width: auto;
-  align-self: center;
+/* The picture on the phones while they vote and guess, and at the round's
+   end: as large as there is room for beside the rest, bigger at a tap; in
+   its corner the button that draws it once more. */
+.cy-ph-screen > .cy-ph-thumbbox { position: relative; width: auto; align-self: center; }
+.cy-ph-thumb {
+  display: block;
   padding: 0;
   border: 0;
   border-radius: 8px;
@@ -1077,13 +1316,19 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ph-thumb[aria-pressed="true"] { cursor: zoom-out; }
 .cy-ph-thumb:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 3px; }
 .cy-ph-thumb canvas { display: block; border-radius: 8px; }
+.cy-ph-replay { position: absolute; right: -10px; bottom: -10px; z-index: 2; width: 42px; height: 42px; background: var(--bg-primary); }
+.cy-ph-replay .cy-stop, .cy-ph-replay.cy-on .cy-play { display: none; }
+.cy-ph-replay.cy-on .cy-stop { display: inline; }
 
 /* The round's end, the match's end */
+.cy-ph-screen[data-screen="result"] { gap: 0.6em; }
 #cy-ph-next, #cy-ph-again { min-height: 56px; }
 .cy-ph-resboard em { color: var(--cy-good); font-style: normal; font-weight: 700; }
 .cy-ph-resboard .cy-bike { flex: none; }
-.cy-ph-hostfinal { display: flex; flex-wrap: wrap; gap: 0.5em; }
-.cy-ph-hostfinal .cy-btn { flex: 1 1 9em; }
+.cy-ph-finbtns { display: flex; flex-wrap: wrap; gap: 0.5em; }
+.cy-ph-finbtns .cy-btn { flex: 1 1 9em; }
+.cy-ph-awards:empty, .cy-ph-gallery:empty { display: none; }
+.cy-ph-awards .cy-award { background: var(--bg-secondary); }
 .cy-ph-standings { display: grid; gap: 0.35em; margin: 0; padding: 0; list-style: none; }
 .cy-ph-standings li { display: flex; align-items: center; gap: 0.6em; padding: 0.45em 0.7em; border-radius: 10px; background: var(--bg-secondary); }
 .cy-ph-standings li span:not(.cy-dot) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1102,6 +1347,8 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .cy-ph-screen[data-screen="board"] > .cy-ph-boardbox { grid-area: board; width: 100%; height: 100%; }
   .cy-ph-turn { grid-area: turn; justify-content: flex-start; text-align: left; }
   .cy-ph-tools { grid-area: tools; flex-direction: column; align-items: stretch; align-self: end; }
+  .cy-ph-watch { grid-area: tools; align-self: end; }
+  .cy-ph-watch .cy-ph-reacts { flex-wrap: wrap; }
   .cy-ph-tools .cy-ink { flex: none; }
   .cy-ph-linehint { flex: none; }
   .cy-ph-time { text-align: left; }
@@ -1115,6 +1362,10 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .cy-ph-screen[data-screen="connect"] > * { width: 100%; }
   .cy-ph-screen[data-screen="connect"] > .cy-ph-qr { grid-column: 2; grid-row: 1 / span 4; width: min(80vh, 22em); width: min(80dvh, 22em); }
   .cy-ph-icon { width: 34px; height: 34px; }
+  .cy-ph-bubble { top: calc(2px + env(safe-area-inset-top)); height: 34px; line-height: 30px; }
+  /* the picture beside the votes, the guess and the result (the page says how wide it is) */
+  .cy-ph-screen:has(> .cy-ph-thumbbox:not([hidden])) { padding-left: calc(var(--thumb, 0px) + 2.6em); }
+  .cy-ph-screen > .cy-ph-thumbbox { position: absolute; top: 0.8em; left: 1.1em; }
   .cy-ph-screen > .cy-ph-card { width: min(100%, 14em, 52vh); width: min(100%, 14em, 52dvh); aspect-ratio: 7 / 5; }
 }
 
@@ -1167,6 +1418,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-segopt input:disabled { cursor: default; }
 .cy-segopt input:disabled + span { opacity: 0.5; }
 .cy-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(10em, 1fr)); gap: 2px 12px; }
+.cy-dialog-body .cy-catall { grid-column: 1 / -1; display: flex; gap: 1.2em; margin: 0; }
 .cy-check { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
 .cy-check input { flex: none; width: 18px; height: 18px; margin: 0; }
 .cy-own { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--border-color); color: var(--text-secondary); font-size: 0.92em; }
@@ -1247,12 +1499,45 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ask h2 { margin: 0; font-size: 1.3em; font-weight: 600; line-height: 1.25; }
 .cy-ask .cy-dialog-foot { flex-wrap: wrap; gap: 0.6em; margin-top: 20px; }
 .cy-ask .cy-btn { flex: 1 1 9em; min-height: 48px; }
+/* a game that was kept: how far it had come, and the points */
+.cy-dialog-body .cy-back-how { margin-top: 14px; font-weight: 600; }
+.cy-dialog-body .cy-back-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5em, 1fr)); gap: 0.2em 1.2em; margin: 0; padding: 0; list-style: none; }
+.cy-dialog-body .cy-back-list li { display: flex; align-items: center; gap: 0.5em; min-width: 0; margin: 0; }
+.cy-back-list li span:not(.cy-dot) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cy-back-list b { color: var(--text-secondary); font-weight: 400; white-space: nowrap; }
+
+/* One of the match's pictures, large: with what belongs to it under it, or
+   beside it where the window is wide (the page sizes the picture). */
+.cy-pic { width: min(620px, calc(100vw - 12px)); max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); }
+.cy-pic .cy-dialog-head { padding: 8px 10px 6px 16px; }
+.cy-pic .cy-dialog-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cy-pic .cy-dialog-body { padding: 16px; line-height: 1.4; }
+.cy-pic-paper { position: relative; width: fit-content; margin: 0 auto; background: #fff; box-shadow: 0 0 0 1px var(--border-color); }
+.cy-pic-paper canvas { display: block; }
+.cy-pic-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding-top: 14px; }
+.cy-pic-side .cy-pic-cap { margin: 0; color: var(--text-secondary); }
+.cy-pic-names { display: flex; flex-wrap: wrap; gap: 0.45em; }
+.cy-pic-names .cy-chip { min-height: 40px; box-sizing: border-box; padding: 0 0.9em 0 0.7em; }
+.cy-pic-btns { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; grid-template-areas: "prev again next" "save save save"; gap: 10px 8px; }
+.cy-pic-btns .cy-btn { min-height: 44px; padding: 0 0.6em; }
+.cy-pic-btns .cy-iconbtn { width: 44px; height: 44px; }
+.cy-pic-btns .cy-iconbtn:disabled { opacity: 0.4; cursor: default; }
+#cy-pic-prev { grid-area: prev; }
+#cy-pic-again { grid-area: again; }
+#cy-pic-save { grid-area: save; }
+#cy-pic-next { grid-area: next; }
+@media (min-aspect-ratio: 5 / 4) {
+  .cy-pic { width: min(calc(100vw - 12px), calc(94vh + 17em)); width: min(calc(100vw - 12px), calc(94dvh + 17em)); }
+  .cy-pic .cy-dialog-body { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; }
+  .cy-pic-side { padding-top: 0; }
+}
 
 .cy-noscript { position: fixed; inset: 40% 16px auto; font-family: var(--font-sans); text-align: center; }
 
 @media (prefers-reduced-motion: reduce) {
   .cy-ink-fill { transition: none; }
-  .cy-ph-away { animation: none; }
+  .cy-ph-away, .cy-react, .cy-ph-bubble { animation: none; }
+  .cy-ph-reactbtn:active { transform: none; }
 }
 
 /* ══ THE LOOK ════════════════════════════════════════════════════════════
@@ -1351,6 +1636,12 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   --cy-sheet-line: #0e1512;
   --cy-doodles: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 150' fill='none' stroke='%23e8eee2' stroke-opacity='.16' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M34 28l7 15 16 2-12 11 3 16-14-8-14 8 3-16-12-11 16-2z'/%3E%3Cpath d='M196 44c0-7-9-9-12-4-4 7 3 16 12 14 11-2 15-17 6-25-11-10-31-3-32 13-1 17 17 29 33 23'/%3E%3Cpath d='M18 112c9-13 19 13 28 0s19 13 28 0 19 13 28 0M96 104l8 8-9 6'/%3E%3Cpath d='M168 122l44-44 11 11-44 44-15 4zM205 85l11 11M172 126l8 8'/%3E%3Ccircle cx='118' cy='44' r='9'/%3E%3Cpath d='M118 27v-7M118 68v-7M101 44h-7M142 44h-7M106 32l-5-5M135 61l-5-5M106 56l-5 5M135 27l-5 5'/%3E%3C/svg%3E");
 }
+
+/* The black pencil does not show on a blackboard: what marks its player
+   there (their row, their dot, their ink) is drawn in grey chalk. On white
+   paper it is black as before: the picture, a face, the notes. */
+[data-theme="dark"] :is(.cy-tv, .cy-ph, .cy-dialog) [style*="#3b4048"]:not(.cy-face, .cy-swatch, .cy-result *, .cy-whotag *) { --c: #b4bcb6 !important; }
+[data-theme="dark"][style*="#3b4048"] .cy-ph { --cy-me: #b4bcb6; }
 
 /* What is always on white paper carries the day's colours with it, on a
    blackboard too: the note with a round's result. */
@@ -1454,7 +1745,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 .cy-lobby > .cy-card:nth-child(even)::before { left: calc(50% - 2.2em); transform: rotate(2.2deg); }
 
-.cy-card h2, .cy-turn h2, .cy-ph-h, .cy-ph-words h3 {
+.cy-card h2, .cy-turn h2, .cy-ph-h, .cy-ph-words h3, .cy-awards h2 {
   -webkit-text-decoration: underline wavy var(--cy-squiggle);
   text-decoration: underline wavy var(--cy-squiggle);
   text-decoration-thickness: 0.09em;
@@ -1490,6 +1781,16 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-sc.cy-now .cy-sc-name::after { content: "✎"; display: inline-block; margin-left: 0.35em; color: var(--c); font-size: 0.9em; font-weight: 400; line-height: 1; transform-origin: 20% 90%; animation: cy-scribble 0.7s ease-in-out infinite alternate; }
 @keyframes cy-scribble { from { transform: rotate(-9deg); } to { transform: rotate(11deg) translateX(0.12em); } }
 .cy-chip { border-radius: var(--cy-r1); }
+.cy-react { border-radius: var(--cy-r3); }
+.cy-award { border-color: var(--cy-line); border-radius: var(--cy-r2); box-shadow: 0.12em 0.16em 0 var(--cy-line-soft); }
+.cy-award > svg { border-radius: var(--cy-r3); }
+/* the row whose lines stand out is held as the one who draws is */
+.cy-lines[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--c), 0.14em 0.18em 0 var(--c); }
+/* a name in a picture's corner: a slip of yellow paper */
+.cy-whotag { border-radius: 2px 3px 2px 4px; background: #fff3a6; box-shadow: 0 0 0 1px rgba(120, 95, 0, 0.35), 0.1em 0.16em 0.3em rgba(40, 30, 10, 0.25); transform: rotate(-1.2deg); }
+.cy-how-line { stroke: var(--cy-line); }
+/* (the desk's own drawings make room for them) */
+.cy-tv:has(> .cy-lobby:not([hidden]) > .cy-how:not([hidden])) { --cy-doodles: none; }
 .cy-pl { border-radius: var(--cy-r2); border-color: color-mix(in srgb, var(--c) 62%, var(--cy-line)); }
 .cy-order li.cy-order-now { border-radius: var(--cy-r3); }
 
@@ -1502,7 +1803,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   background: linear-gradient(transparent 60%, var(--cy-hl) 60%, var(--cy-hl) 90%, transparent 90%) center / 82% 100% no-repeat;
 }
 
-#cy-paste, #cy-ph-code, #cy-ph-nameinput, #cy-ph-guessinput, .cy-ph-wordform input, .cy-ph-linktext {
+#cy-paste, #cy-ph-code, #cy-ph-nameinput, #cy-ph-guessinput, .cy-ph-wordform input, .cy-ph-linktext, .cy-linktext {
   border-color: var(--cy-line);
   border-radius: var(--cy-r1);
 }
@@ -1595,6 +1896,11 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ph-plist li, .cy-ph-wordlist li, .cy-ph-standings li, .cy-ph-words { border-radius: var(--cy-r2); }
 .cy-votebtn { border-color: var(--cy-line); border-radius: var(--cy-r2); box-shadow: 0.11em 0.15em 0 var(--cy-line-soft); }
 .cy-votebtn.cy-chosen { box-shadow: inset 0 0 0 2px var(--c), 0.13em 0.17em 0 var(--c); }
+.cy-ph-reactbtn { border-color: var(--cy-line); border-radius: var(--cy-r3); box-shadow: 0.05em 0.07em 0 var(--cy-line); }
+.cy-ph-bubble { border-radius: var(--cy-r1); box-shadow: 0.12em 0.16em 0 var(--cy-line-soft); }
+.cy-ph-thumb, .cy-ph-thumb canvas { border-radius: 3px; }
+.cy-ph-thumb { box-shadow: 0 0 0 1px var(--cy-sheet-line), 4px 5px 0 -1px var(--cy-sheet-2), 4px 5px 0 0 var(--cy-sheet-line), 0 8px 18px var(--shadow-color); }
+.cy-pic-paper { box-shadow: 0 0 0 1px var(--cy-sheet-line), 4px 5px 0 -1px var(--cy-sheet-2), 4px 5px 0 0 var(--cy-sheet-line); }
 
 /* A card: the same on paper and on slate. Its back is a red crayon's,
    with bicycles; its face a card of ruled paper. */

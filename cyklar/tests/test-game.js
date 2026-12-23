@@ -120,8 +120,7 @@ check('... and not a part of it', [G.guessMatches('cat', 'caterpillar', []), G.g
   check('three can', G.start(m, words('cat')).ok, true);
   check('... the first round, its cards to be seen', [m.phase, m.round, m.cur.word, m.cur.cat], ['reveal', 1, 'cat', 'Test']);
   check('... one cyclist, among the players', m.cur.ids.includes(m.cur.cyclist), true);
-  check('... no one joins now', G.join(m, { id: 'z', name: 'Z' }), { ok: false, why: 'started' });
-  check('... but one who was in comes back', [G.join(m, { id: 'b', name: 'B' }).back, m.players.length], [true, 3]);
+  check('... one who was in comes back', [G.join(m, { id: 'b', name: 'B' }).back, m.players.length], [true, 3]);
 }
 
 {
@@ -577,6 +576,395 @@ function points(m) {
   check('... back in the waiting room only those still here', m.players.length, 2);
 }
 
+/* ── Joining during a game ───────────────────────────────────────────── */
+
+// The round that is on, played to its result: no one votes, no one guesses.
+function toResult(m) {
+  if (m.phase === 'reveal') seeAll(m);
+  drawAll(m);
+  if (m.phase === 'vote') G.settle(m, true, 1);
+  if (m.phase === 'vote') G.settle(m, true, 1);
+  if (m.phase === 'guess') G.makeGuess(m, m.cur.cyclist, '');
+}
+
+{
+  const m = table(3, { rounds: 3, turns: 1 });
+  G.start(m, words('cat', 'dog', 'cow'));
+  const before = m.players.map((p) => p.late);
+  const r = G.join(m, { id: 'z', name: 'Zoe' });
+  check('one who comes during a game joins it', [r.ok, r.back, m.players.length, before, G.player(m, 'z').late], [true, false, 4, [false, false, false], true]);
+  check('... but is not in the round that is on', [m.cur.ids.includes('z'), G.phoneView(m, 'z', 0).role, G.phoneView(m, 'z', 0).secret], [false, undefined, undefined]);
+  check('... which everyone is told', G.publicView(m, 0).players.map((p) => p.late), [false, false, false, true]);
+  check('... sees no card, has no turn and no vote', [G.seen(m, 'z', 1), (seeAll(m), m.phase), m.cur.order.length], [false, 'draw', 3]);
+  drawAll(m);
+  check('... and is waited for by no one', [G.vote(m, 'z', 'a'), (voteAs(m, { a: 'b', b: 'c', c: 'b' }), m.phase)], [false, 'guess']);
+  G.makeGuess(m, m.cur.cyclist, '');
+  check('... no points, and no place in the standings yet', [m.cur.points.z, G.standings(m).map((e) => e.id).sort()], [undefined, ['a', 'b', 'c']]);
+  G.next(m, words('dog'));
+  check('the next round is dealt to them too', [m.cur.ids.includes('z'), G.player(m, 'z').late, m.cur.order.length], [true, false, 4]);
+  check('... and they are in the standings', G.standings(m).length, 4);
+  check('... with a role as anyone', ['artist', 'cyclist'].includes(G.phoneView(m, 'z', 0).role), true);
+}
+
+{
+  const m = table(3, { rounds: 5, turns: 1 });
+  G.start(m, words('cat', 'dog'));
+  G.join(m, { id: 'z' });
+  toResult(m);
+  G.next(m, words('dog'));
+  check('one still choosing a name is not dealt in', [m.cur.ids.includes('z'), G.player(m, 'z').late], [false, true]);
+  G.profile(m, 'z', { name: 'Zoe' });
+  toResult(m);
+  G.next(m, words('cow'));
+  check('... until they have one', m.cur.ids.includes('z'), true);
+  G.leave(m, 'z');
+  check('... from then on their place is kept while they are away', [m.players.length, G.player(m, 'z').online], [4, false]);
+}
+
+{
+  const m = table(9, { rounds: 5, turns: 1 });
+  G.start(m, words('cat'));
+  G.join(m, { id: 'z', name: 'Zoe' });
+  check('ten players at most during a game too', [m.players.length, G.join(m, { id: 'y', name: 'Yan' })], [10, { ok: false, why: 'full' }]);
+  G.leave(m, 'z');
+  check('one who came late and goes before playing leaves the seat free', [m.players.length, G.join(m, { id: 'y', name: 'Yan' }).ok], [9, true]);
+  G.leave(m, 'a');
+  check('... a player of the round does not', [m.players.length, G.join(m, { id: 'x', name: 'X' })], [10, { ok: false, why: 'full' }]);
+}
+
+{
+  // with too few left, one who came late makes them enough
+  const m = table(3, { rounds: 5, turns: 1 });
+  G.start(m, words('cat'));
+  toResult(m);
+  G.leave(m, 'a');
+  G.join(m, { id: 'z', name: 'Zoe' });
+  G.next(m, words('dog'));
+  check('two of the round and one who came late: another round', [m.phase, m.cur.ids], ['reveal', ['b', 'c', 'z']]);
+  G.join(m, { id: 'y', name: 'Yan' });
+  G.toLobby(m);
+  check('back in the waiting room no one is late', m.players.map((p) => [p.id, p.late]), [['b', false], ['c', false], ['z', false], ['y', false]]);
+}
+
+/* ── A round dealt again ─────────────────────────────────────────────── */
+
+{
+  const m = table(5, { rounds: 3, turns: 2 });
+  G.start(m, words('cat'));
+  const first = m.cur.deal;
+  G.seen(m, 'a', 1);
+  check('at the cards the round can be dealt again: another word, no card seen, the same round', [G.redeal(m, words('dog')).ok, m.cur.word, m.cur.seen, m.round, m.cur.n, m.phase], [true, 'dog', {}, 1, 1, 'reveal']);
+  check('... a deal of its own', [m.cur.deal > first, G.publicView(m, 0).deal], [true, m.cur.deal]);
+  check('... and the word it had does not come back', m.used, ['cat', 'dog']);
+  seeAll(m);
+  drawTurn(m);
+  check('... while it is drawn too, from a clean paper', [G.redeal(m, words('cow')).ok, m.phase, m.cur.strokes, m.cur.turn], [true, 'reveal', [], -1]);
+  seeAll(m);
+  drawAll(m);
+  G.vote(m, 'a', 'b');
+  check('... and until the votes are counted', [m.phase, G.redeal(m, words('hen')).ok, m.cur.votes, m.phase], ['vote', true, {}, 'reveal']);
+  G.join(m, { id: 'z', name: 'Zoe' });
+  G.leave(m, 'e');
+  G.redeal(m, words('owl'));
+  check('... to those who are in now', m.cur.ids, ['a', 'b', 'c', 'd', 'z']);
+  seeAll(m);
+  drawAll(m);
+  for (const id of m.cur.ids) G.vote(m, id, id === m.cur.cyclist ? m.cur.ids.find((x) => x !== id) : m.cur.cyclist);
+  const guessing = JSON.stringify(m.cur);
+  check('... not once they are, while the word is guessed', [m.phase, G.redeal(m, words('elk')), JSON.stringify(m.cur) === guessing], ['guess', { ok: false, why: 'phase' }, true]);
+  toResult(m);
+  check('... not once it is over', [G.redeal(m, words('elk')), m.phase, m.history.length], [{ ok: false, why: 'phase' }, 'result', 1]);
+  G.toLobby(m);
+  check('... nor in the waiting room', G.redeal(m, words('elk')).ok, false);
+}
+
+{
+  const m = table(3, { rounds: 3, turns: 1 });
+  G.start(m, words('cat'));
+  seeAll(m);
+  drawTurn(m);
+  const was = JSON.stringify(m.cur);
+  check('with no other word the round goes on as it was', [G.redeal(m, () => null), JSON.stringify(m.cur) === was, m.round, m.phase], [{ ok: false, why: 'words' }, true, 1, 'draw']);
+  G.leave(m, 'a');
+  G.leave(m, 'b');
+  check('... and with too few players', [G.redeal(m, words('dog')).why, m.round], ['few', 1]);
+}
+
+{
+  // the cyclist drawn anew: each as often as another, whoever it was before
+  const n = { a: 0, b: 0, c: 0, d: 0 };
+  let same = 0;
+  for (let seed = 1; seed <= 1200; seed++) {
+    const m = table(4, { turns: 1 }, seed);
+    G.start(m, words('cat'));
+    const was = m.cur.cyclist;
+    G.redeal(m, words('dog'));
+    n[m.cur.cyclist]++;
+    if (m.cur.cyclist === was) same++;
+  }
+  check('over 1200 rounds dealt again: each player the cyclist as often as another', Object.values(n).every((k) => k > 240 && k < 360), true);
+  check('... the one it was among them (that it never was twice would tell something)', same > 240 && same < 360, true);
+}
+
+/* ── Who is next ─────────────────────────────────────────────────────── */
+
+{
+  const m = table(3, { turns: 2 });
+  G.start(m, words('cat'));
+  check('no one is next before the drawing', G.upNext(m), null);
+  seeAll(m);
+  const [x, y, z] = m.cur.order;
+  check('next: the one after in the order', [m.cur.who, G.upNext(m), G.publicView(m, 0).next], [x, y, y]);
+  G.leave(m, y);
+  check('... not one who is away', G.upNext(m), z);
+  drawTurn(m);
+  check('... round again to the first', [m.cur.who, G.upNext(m)], [z, x]);
+  G.leave(m, x);
+  check('... or to oneself', G.upNext(m), z);
+  drawTurn(m);
+  check('... and no one after the last turn', [m.cur.who, m.cur.turn, G.upNext(m)], [z, 5, null]);
+  drawTurn(m);
+  check('... nor when the drawing is over', [m.phase, G.upNext(m)], ['vote', null]);
+  const all = table(3, { turns: 1 });
+  G.start(all, words('cat'));
+  seeAll(all);
+  drawTurn(all);
+  drawTurn(all);
+  check('the last turn with everyone there: no one next, and not the first again', [all.cur.turn, G.upNext(all)], [2, null]);
+}
+
+{
+  // what is kept of a round that is over: who was in it, and who voted for whom
+  const m = table(4, { rounds: 2, turns: 1 });
+  G.start(m, words('cat'));
+  G.join(m, { id: 'z', name: 'Zoe' });
+  seeAll(m);
+  drawAll(m);
+  const given = {};
+  for (const id of m.cur.ids) { given[id] = m.cur.ids.find((x) => x !== id); G.vote(m, id, given[id]); }
+  toResult(m);
+  check('a round that is over is kept with those who were in it and their votes', [m.history[0].ids, m.history[0].votes], [['a', 'b', 'c', 'd'], given]);
+}
+
+/* ── The awards ──────────────────────────────────────────────────────── */
+
+// A match of rounds given: [cyclist, votes, right?, {who: length drawn}]
+function played(n, rounds) {
+  const m = table(n, { rounds: 10 });
+  G.start(m, words('cat'));
+  toResult(m);
+  m.history = rounds.map(([cyclist, votes, right, drew], k) => {
+    const tally = {};
+    for (const t of Object.values(votes)) tally[t] = (tally[t] || 0) + 1;
+    const top = Math.max(0, ...Object.values(tally));
+    const lead = Object.keys(tally).filter((id) => tally[id] === top);
+    return {
+      n: k + 1, cat: 'Test', word: 'w' + k, by: null, ids: m.players.map((p) => p.id), cyclist, votes, right: !!right, guess: '', points: {},
+      accused: lead.length === 1 ? lead[0] : null, caught: lead.length === 1 && lead[0] === cyclist,
+      strokes: Object.entries(drew || {}).map(([id, d]) => ({ id, pts: [0, 0, d - G.DOT, 0] })),
+    };
+  });
+  return m;
+}
+
+{
+  const m = played(4, [
+    ['a', { b: 'a', c: 'a', d: 'c', a: 'c' }, false, { a: 100, b: 500 }],      // a tie: a got away
+    ['b', { a: 'c', c: 'b', d: 'b', b: 'a' }, true, { c: 100, b: 200 }],       // b caught, and got the word
+    ['a', { b: 'c', c: 'a', d: 'c', a: 'c' }, false, { d: 100 }],              // a got away again
+  ]);
+  check('the awards: the sharpest eye, the cyclist who got away, the word found, and the innocent most suspected', G.awards(m), [
+    { key: 'eye', ids: ['c'], n: 3 },
+    { key: 'sly', ids: ['a'], n: 2 },
+    { key: 'word', ids: ['b'], n: 1 },
+    { key: 'suspect', ids: ['c'], n: 6 },
+  ]);
+}
+
+{
+  const m = played(4, [['a', { b: 'a', c: 'a', d: 'a', a: 'b' }, false, { a: 100, b: 500, c: 100, d: 100 }]]);
+  check('what most of them did stands out in no one; with less to tell, whoever drew the most', G.awards(m), [{ key: 'pencil', ids: ['b'], n: 63 }]);
+  const two = played(4, [['a', { b: 'a', c: 'a', d: 'b', a: 'b' }, false, {}]]);
+  check('half of them share one', [G.awards(two).find((x) => x.key === 'eye'), G.awards(two).find((x) => x.key === 'pencil')], [{ key: 'eye', ids: ['b', 'c'], n: 1 }, undefined]);
+  const lone = played(5, [['a', { b: 'c', c: 'd', d: 'e', e: 'b', a: 'b' }, false, {}]]);
+  check('one vote for someone innocent is no suspicion, two are', [G.awards(lone).find((x) => x.key === 'suspect'), G.awards(played(5, [['a', { b: 'c', c: 'd', d: 'e', e: 'd', a: 'c' }, false, {}]])).find((x) => x.key === 'suspect')], [{ key: 'suspect', ids: ['b'], n: 2 }, { key: 'suspect', ids: ['c', 'd'], n: 2 }]);
+  check("the cyclist's own vote is no sharp eye", G.awards(played(3, [['a', { a: 'b', b: 'c', c: 'b' }, false, {}]])).some((x) => x.key === 'eye'), false);
+  const many = played(10, [['a', { b: 'a', c: 'a', d: 'a', e: 'a', a: 'b' }, false, {}]]);
+  check('four of ten are too many for one award', G.awards(many).some((x) => x.key === 'eye'), false);
+  check('no rounds played: none', G.awards(played(3, [])), []);
+  G.join(m, { id: 'z', name: 'Zoe' });
+  check('one who came late and did not play counts for nothing', G.awards(m), [{ key: 'pencil', ids: ['b'], n: 63 }]);
+  const three = played(3, [['a', { b: 'a', c: 'a', a: 'b' }, false, { a: 100, b: 100, c: 100 }]]);
+  G.join(three, { id: 'z', name: 'Zoe' });
+  check('... nor makes an award of what most of those who played did', G.awards(three).some((x) => x.key === 'eye'), false);
+  check('they are told at the end, and not before', ['awards' in G.publicView(m, 0), (m.phase = 'final', G.publicView(m, 0).awards)], [false, [{ key: 'pencil', ids: ['b'], n: 63 }]]);
+}
+
+/* ── A match written down, and read back ─────────────────────────────── */
+
+const again = (m, now = 0, then = 0) => G.unpack(JSON.parse(JSON.stringify(G.pack(m, now))), 77, then);
+
+{
+  const m = table(4, { rounds: 3, turns: 2, timer: 45 });
+  G.profile(m, 'a', { avatar: [[1, 2, 3, 4]] });
+  const all = [];
+  const same = (label) => {
+    const n = again(m, 5000, 5000);
+    const views = (x) => JSON.stringify([G.publicView(x, 5000), ...x.players.map((p) => G.phoneView(x, p.id, 5000)), x.history, x.used, x.players, x.settings]);
+    all.push([label, m.phase, !!n && views(n) === views(m)]);
+    return n;
+  };
+  same('waiting');
+  G.start(m, words('cat', 'dog', 'cow'));
+  G.seen(m, 'a', 1000);
+  same('cards');
+  seeAll(m);
+  drawTurn(m);
+  same('drawing');
+  drawAll(m);
+  voteAs(m, { a: 'b', b: 'a' });
+  same('votes');
+  voteAs(m, { c: 'a', d: 'b' });
+  same('a tie');
+  voteAs(m, Object.fromEntries(m.cur.ids.map((id) => [id, id === m.cur.among[0] ? m.cur.among[1] : m.cur.among[0]])));
+  same('the guess');
+  G.makeGuess(m, m.cur.cyclist, 'horse');
+  G.judge(m, artists(m)[0], true);
+  same('judging');
+  G.settle(m, true, 1);
+  same('result');
+  G.next(m, words('dog'));
+  toResult(m);
+  G.next(m, words('cow'));
+  toResult(m);
+  G.next(m, words('hen'));
+  same('the end');
+  check('a match written down and read back is the same to everyone, in every phase', all.map((x) => x[2]), all.map(() => true));
+  check('... the phases', all.map((x) => x[1]), ['lobby', 'reveal', 'draw', 'vote', 'vote', 'guess', 'judge', 'result', 'final']);
+}
+
+{
+  const m = table(3, { rounds: 3, turns: 1, timer: 45 });
+  G.start(m, words('cat'));
+  seeAll(m, 10000);
+  const n = again(m, 25000, 900000);
+  check('the time left of a turn goes on from the time it is read', [m.cur.deadline, n.cur.deadline, G.publicView(n, 900000).left], [55000, 930000, 30000]);
+  check('... none left when it was up', G.publicView(again(m, 99000, 5), 5).left, 0);
+  const free = table(3, { timer: 0 });
+  G.start(free, words('cat'));
+  seeAll(free);
+  check('... and no clock where there was none', again(free, 1, 2).cur.deadline, null);
+  // it is played on to its end
+  const back = again(m, 25000, 900000);
+  drawAll(back);
+  G.settle(back, true, 1);
+  G.makeGuess(back, back.cur.cyclist, 'cat');
+  check('it is played on', [back.phase, back.history.length, G.next(back, words('dog')).ok, back.round, back.cur.deal > n.cur.deal], ['result', 1, true, 2, true]);
+}
+
+{
+  const m = table(3, { turns: 1, ink: 'some' });
+  G.start(m, words('cat'));
+  seeAll(m);
+  G.strokeBegin(m, m.cur.who, 100, 100);
+  G.strokeMore(m, m.cur.who, [200, 100]);
+  const n = again(m);
+  check('a stroke that was being drawn is done', [n.cur.drawing, n.cur.strokes.length, n.cur.ink, G.strokeMore(n, n.cur.who, [300, 100])], [false, 1, m.cur.ink, []]);
+  const one = table(3, { turns: 1, ink: 'line' });
+  G.start(one, words('cat'));
+  seeAll(one);
+  G.strokeBegin(one, one.cur.who, 100, 100);
+  G.strokeMore(one, one.cur.who, [200, 100]);
+  const o = again(one);
+  check('... and with one line a turn taken back, the turn still theirs', [o.cur.strokes.length, o.cur.ink, o.cur.who === one.cur.who, !!G.strokeBegin(o, o.cur.who, 5, 5)], [0, one.cur.inkFull, true, true]);
+}
+
+{
+  // what cannot be read is no match, whatever it is
+  const m = table(4, { rounds: 3, turns: 1, source: 'players' });
+  for (const p of m.players) { G.addWord(m, p.id, 'Cat', p.id + '1'); G.addWord(m, p.id, 'Cat', p.id + '2'); }
+  G.start(m, null);
+  toResult(m);
+  G.next(m, null);
+  seeAll(m);
+  drawTurn(m);
+  const good = JSON.stringify(G.pack(m, 0));
+  check("a match with the players' own words is read back too", [!!G.unpack(JSON.parse(good), 1, 0), G.unpack(JSON.parse(good), 1, 0).own.length], [true, 6]);
+  check('nothing, a text, a list, a match of another form: none', [null, undefined, 'x', 5, [], {}, Object.assign(JSON.parse(good), { v: 99 })].map((x) => G.unpack(x, 1, 0)), Array(7).fill(null));
+  // each part spoilt in its turn
+  const spoil = {
+    'an unknown phase': (o) => { o.phase = 'party'; },
+    'no players': (o) => { o.players = []; },
+    'one who came late with the id of another': (o) => { o.players.push(Object.assign({}, o.players[0], { late: true, color: G.COLOURS.find((c) => !o.players.some((p) => p.color === c)) })); },
+    'two players with one id': (o) => { o.players[1].id = o.players[0].id; },
+    'two players in one colour': (o) => { o.players[1].color = o.players[0].color; },
+    'a colour that is none': (o) => { o.players[0].color = 'red'; },
+    'a score that is no number': (o) => { o.players[0].score = '7'; },
+    'a round with someone unknown': (o) => { o.cur.ids[0] = 'nobody'; },
+    'a cyclist who is not in the round': (o) => { o.cur.cyclist = 'nobody'; },
+    'an order without one of them': (o) => { o.cur.order.pop(); },
+    'a round of two': (o) => { const two = [o.cur.who, o.cur.ids.find((id) => id !== o.cur.who)]; Object.assign(o.cur, { ids: two, order: two, turn: 0, cyclist: two[1], strokes: [], seen: {} }); },
+    'someone else drawing': (o) => { o.cur.who = o.cur.order.find((id) => id !== o.cur.who); },
+    'a turn past the last': (o) => { o.cur.turn = 99; },
+    'more ink than there is': (o) => { o.cur.ink = o.cur.inkFull + 1; },
+    'a point off the board': (o) => { o.cur.strokes[0].pts[0] = 1001; },
+    'a point that is no number': (o) => { o.cur.strokes[0].pts[1] = 'x'; },
+    'half a point': (o) => { o.cur.strokes[0].pts.push(5); },
+    'a line of nobody': (o) => { o.cur.strokes[0].id = 'nobody'; },
+    'a vote for nobody': (o) => { o.cur.votes = { a: 'nobody' }; },
+    'no word': (o) => { o.cur.word = ''; },
+    'no round at all': (o) => { o.cur = null; },
+    'a picture kept with no lines': (o) => { delete o.history[0].strokes; },
+    'a picture kept with a point too far': (o) => { o.history[0].strokes[0].pts[2] = -1; },
+    'a round played with no votes kept': (o) => { delete o.history[0].votes; },
+    'settings without rounds': (o) => { delete o.settings.rounds; },
+    'an ink that is none': (o) => { o.settings.ink = 'gallons'; },
+    'words of nobody': (o) => { o.own[0].by = 'nobody'; },
+    'words played that are no words': (o) => { o.used = [1]; },
+  };
+  const taken = [];
+  for (const [what, f] of Object.entries(spoil)) {
+    const o = JSON.parse(good);
+    f(o);
+    if (G.unpack(o, 1, 0) !== null) taken.push(what);
+  }
+  check(`a match spoilt in any of ${Object.keys(spoil).length} ways is none`, taken, []);
+  // ... and what only a later step has
+  const later = (steps, f) => {
+    const n = G.unpack(JSON.parse(good), 1, 0);
+    drawAll(n);
+    if (steps > 0) for (const id of n.cur.ids) G.vote(n, id, id === n.cur.cyclist ? n.cur.ids.find((x) => x !== id) : n.cur.cyclist);
+    if (steps > 1) toResult(n);
+    const kept = JSON.parse(JSON.stringify(G.pack(n, 0)));
+    const whole = !!G.unpack(kept, 1, 0);
+    f(kept.cur);
+    return [kept.phase, whole, G.unpack(kept, 1, 0)];
+  };
+  check('a guess with no count of the votes is none', later(1, (c) => { c.tally = null; }), ['guess', true, null]);
+  check('... nor is a result with no points', later(2, (c) => { c.points = null; }), ['result', true, null]);
+  check('... or with no count', later(2, (c) => { c.tally = null; }), ['result', true, null]);
+  // cut short anywhere: not even JSON, which is the page's to see; a value lost anywhere: read or not, never a throw
+  const o = JSON.parse(good);
+  let threw = 0;
+  const walk = (x, depth) => {
+    if (!x || typeof x !== 'object' || depth > 4) return;
+    for (const k of Object.keys(x).slice(0, 30)) {
+      const was = x[k];
+      for (const v of [undefined, null, '', {}, [], -1, 'zz']) {
+        x[k] = v;
+        try {
+          const n = G.unpack(JSON.parse(JSON.stringify(o)), 1, 0);
+          if (n) { G.publicView(n, 0); n.players.forEach((p) => G.phoneView(n, p.id, 0)); }
+        } catch (e) { threw++; }
+      }
+      x[k] = was;
+      walk(x[k], depth + 1);
+    }
+  };
+  walk(o, 0);
+  check('... and any one value changed for another never stops the page', threw, 0);
+}
+
 /* ── What each sees ──────────────────────────────────────────────────── */
 
 {
@@ -873,6 +1261,9 @@ function playRound(m) {
 
 {
   let steps = 0;
+  let lates = 0;
+  let redeals = 0;
+  let kept = 0;
   const broken = new Set();
   const bad = (what) => broken.add(what);
   for (let seed = 1; seed <= 300; seed++) {
@@ -880,7 +1271,7 @@ function playRound(m) {
     const pick = (list) => list[Math.floor(rnd() * list.length)];
     const n = 3 + Math.floor(rnd() * 8);
     const own = seed % 2 === 0;
-    const m = table(n, { rounds: 1 + Math.floor(rnd() * 3), turns: 1 + Math.floor(rnd() * 3), ink: pick(['little', 'some', 'lots']), timer: pick([0, 20]), source: own ? 'players' : 'game' }, seed);
+    let m = table(n, { rounds: 1 + Math.floor(rnd() * 3), turns: 1 + Math.floor(rnd() * 3), ink: pick(['little', 'some', 'lots', 'line']), timer: pick([0, 20]), source: own ? 'players' : 'game' }, seed);
     const ids = m.players.map((p) => p.id);
     if (own) {
       // one to three words each, some of them another player's too
@@ -898,6 +1289,32 @@ function playRound(m) {
       try {
         if (roll < 0.03) G.leave(m, id, t);
         else if (roll < 0.06) G.join(m, { id });
+        else if (roll < 0.063) {
+          // someone new during the game, some with no name yet
+          const late = 'late' + k;
+          if (G.join(m, rnd() < 0.6 ? { id: late, name: 'Late ' + k } : { id: late }).ok) {
+            ids.push(late);
+            lates++;
+            if (m.cur.ids.includes(late)) bad('one who came late in the round that is on');
+          }
+        } else if (roll < 0.066) {
+          const was = m.round;
+          const r = G.redeal(m, words('fox', 'emu', 'gnu'));
+          if (r.ok) redeals++;
+          if (m.round !== was) bad('a round dealt again is another round');
+          if (r.ok && m.cur.strokes.length) bad('a round dealt again with something drawn');
+        } else if (roll < 0.075) {
+          // written down, read back and played on
+          const views = (x) => JSON.stringify([G.publicView(x, t), ...x.players.map((p) => G.phoneView(x, p.id, t))]);
+          const line = m.cur.line && m.cur.drawing;   // (a line being drawn is taken back)
+          const back = G.unpack(JSON.parse(JSON.stringify(G.pack(m, t))), seed + k, t);
+          if (!back) bad('a match that could not be read back, in ' + m.phase);
+          else {
+            if (!line && views(back) !== views(m)) bad('a match read back otherwise, in ' + m.phase);
+            m = back;
+            kept++;
+          }
+        }
         else if (m.phase === 'reveal') G.seen(m, id, t);
         else if (m.phase === 'draw') {
           const who = m.cur.who;
@@ -905,6 +1322,7 @@ function playRound(m) {
           if (r2 < 0.3) G.strokeBegin(m, who, rnd() * 1200 - 100, rnd() * 1200 - 100);
           else if (r2 < 0.7) G.strokeMore(m, who, [rnd() * 1000, rnd() * 1000, rnd() * 1000, rnd() * 1000]);
           else if (r2 < 0.8) G.undo(m, who);
+          else if (r2 < 0.84) G.strokeEnd(m, who, t);
           else if (r2 < 0.9) G.endTurn(m, who, 'done', t);
           else G.tick(m, t);
           if (m.cur && m.phase === 'draw' && (m.cur.ink < 0 || m.cur.ink > m.cur.inkFull)) bad('ink out of bounds');
@@ -936,6 +1354,9 @@ function playRound(m) {
         for (const s of c.strokes) if (!s.pts.every((v) => Number.isInteger(v) && v >= 0 && v <= 1000)) bad('a point off the board');
         if (m.phase === 'draw' && !(c.turn >= 0 && c.turn < c.turns)) bad('a turn out of range');
         if (m.phase === 'draw' && c.who !== c.order[c.turn % c.order.length]) bad('the wrong player drawing');
+        if (m.phase === 'draw' && !G.player(m, c.who).online) bad('the turn of someone who is away');
+        if (c.ids.some((id) => G.player(m, id).late)) bad('one in the round who is late for it');
+        if (m.players.length > G.MAX_PLAYERS) bad('more than ten players');
         for (const view of [G.publicView(m, t), ...ids.map((x) => G.phoneView(m, x, t))]) {
           const early = ['reveal', 'draw', 'vote', 'guess'].includes(m.phase);
           if (early && 'cyclist' in view) bad('the cyclist shown early');
@@ -953,13 +1374,14 @@ function playRound(m) {
     if (m.phase !== 'final') bad('a match that never ended (seed ' + seed + ')');
   }
   check(`300 random matches, ${steps} random steps: always within the rules`, [...broken], []);
+  check(`... with players who came late (${lates}), rounds dealt again (${redeals}) and matches read back (${kept}) among them`, lates > 100 && redeals > 100 && kept > 300, true);
 }
 
 /* ── The words ───────────────────────────────────────────────────────── */
 
 {
   const cats = W.CATS;
-  check('13 categories, each in Swedish and English', [cats.length, cats.every((c) => c.sv && c.en)], [13, true]);
+  check('17 categories, each in Swedish and English', [cats.length, cats.every((c) => c.sv && c.en)], [17, true]);
   const short = cats.filter((c) => c.words.length < 25).map((c) => c.id);
   check('... each with at least 25 words', short, []);
   const problems = [];

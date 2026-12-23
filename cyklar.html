@@ -46,7 +46,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./cyklar/css/cyklar.css?v=20261220c">
+  <link rel="stylesheet" href="./cyklar/css/cyklar.css?v=20261222">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Ute och cyklar">
@@ -65,6 +65,10 @@
       <div class="cy-bar-end">
         <button type="button" class="cy-iconbtn" id="cy-pausebtn" data-t-label="pause" aria-label="Pause" title="Pause" aria-pressed="false" hidden>
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><rect class="cy-pause-bars" x="3.5" y="2.5" width="3" height="11" rx="1"/><rect class="cy-pause-bars" x="9.5" y="2.5" width="3" height="11" rx="1"/></svg>
+        </button>
+        <button type="button" class="cy-iconbtn" id="cy-soundbtn" data-t-label="sound" aria-label="Sound" title="Sound" aria-pressed="true">
+          <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"
+               stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.2h2.4L8 3.2v9.6L4.6 9.8H2.2z"/><path class="cy-sound-on" d="M10.4 6a2.8 2.8 0 0 1 0 4M12.3 4.2a5.4 5.4 0 0 1 0 7.6"/><path class="cy-sound-off" d="M10.6 6.2l3.6 3.6M14.2 6.2l-3.6 3.6"/></svg>
         </button>
         <button type="button" class="cy-iconbtn" id="cy-helpbtn" data-t-label="help" aria-label="How to play" title="How to play">
           <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"
@@ -98,6 +102,10 @@
             <p class="cy-steptext"><span id="cy-roomtext"></span></p>
             <p class="cy-roomcode" id="cy-roomcode"></p>
             <p class="cy-qrnote" data-t="roomNeeds">The phones need the internet; they need not be on the same Wi-Fi.</p>
+            <div class="cy-copyrow" id="cy-copyrow" hidden>
+              <button type="button" class="cy-linkbtn" id="cy-copyroom" data-t="copyRoom">Copy the link</button>
+              <input type="text" class="cy-linktext" id="cy-roomlink" readonly data-t-label="copyRoom" aria-label="Copy the link" hidden>
+            </div>
             <p class="cy-camnote" id="cy-roomnote" role="status"></p>
           </div>
           <div class="cy-step" id="cy-step2">
@@ -133,6 +141,21 @@
         <button type="button" class="cy-btn cy-go" id="cy-start" data-t="start">Start</button>
         <p class="cy-note" id="cy-note" role="status"></p>
       </section>
+      <!-- What the game is, for those who wait: shown where the window has room for it. -->
+      <ol class="cy-how" id="cy-how" hidden>
+        <li>
+          <svg viewBox="0 0 150 64" aria-hidden="true"><g class="cy-how-line"><rect x="10" y="8" width="28" height="48" rx="5"/><rect x="61" y="8" width="28" height="48" rx="5"/><rect x="112" y="8" width="28" height="48" rx="5"/><path d="M17 27c3-4 5 4 8 0s5 4 7 0M17 37h12M119 27c3-4 5 4 8 0s5 4 7 0M119 37h12"/></g><g class="cy-how-red" transform="translate(63.5 25) scale(.48)"><circle cx="10" cy="20" r="8"/><circle cx="38" cy="20" r="8"/><path d="M10 20l8-12h13l7 12M18 8l6 12h-14M31 8l-2-5h-5M24 20l7-12"/></g></svg>
+          <span data-t="how1">Everyone but one sees the word on their phone.</span>
+        </li>
+        <li>
+          <svg viewBox="0 0 150 64" aria-hidden="true"><g class="cy-how-line"><rect x="36" y="4" width="66" height="56" rx="3"/><path d="M104 34l2.6-8L122 10.6l5.4 5.4L112 31.4zM118 14.6l5.4 5.4"/></g><path class="cy-how-red" d="M69 47a14 14 0 1 1 .2 0z"/><path class="cy-how-blue" d="M59 23.5l-2.5-11.5l9.5 6.5M79 23.5l2.5-11.5l-9.5 6.5"/><path class="cy-how-green" d="M63.5 36c2.5 4.5 8.5 4.5 11 0M81 35c8 3 15 2 21-.5"/></svg>
+          <span data-t="how2">You take turns adding to one picture.</span>
+        </li>
+        <li>
+          <svg viewBox="0 0 150 64" aria-hidden="true"><g class="cy-how-line"><circle cx="26" cy="31" r="7"/><path d="M13 58c1-13 25-13 26 0"/><circle cx="75" cy="31" r="7"/><path d="M62 58c1-13 25-13 26 0"/><circle cx="124" cy="31" r="7"/><path d="M111 58c1-13 25-13 26 0"/></g><path class="cy-how-red" d="M71 6.5c0-6 9-6 9 0c0 3.5-4.5 3.5-4.5 7.5M75.5 18.5v.1M43 31h13M51 26l5 5l-5 5M107 31H94M99 26l-5 5l5 5"/></svg>
+          <span data-t="how3">Then you vote: who was out cycling?</span>
+        </li>
+      </ol>
     </div>
 
     <!-- The game: the picture in the middle, the players beside it. -->
@@ -140,21 +163,22 @@
       <aside class="cy-side" aria-labelledby="cy-score-title">
         <h2 class="cy-sr" id="cy-score-title" data-t="scores">Scores</h2>
         <ol class="cy-score" id="cy-score"></ol>
-        <button type="button" class="cy-linkbtn cy-letin" id="cy-letin" data-t="letIn" hidden>Let a phone back in</button>
+        <button type="button" class="cy-linkbtn cy-letin" id="cy-letin" hidden>Let a player in</button>
       </aside>
       <div class="cy-boardwrap" id="cy-boardwrap">
         <div class="cy-paper" id="cy-paper">
-          <canvas class="cy-board" id="cy-board" role="img" aria-label="The picture"></canvas>
+          <canvas class="cy-board" id="cy-board" role="img" data-t-label="picture" aria-label="The picture"></canvas>
+          <p class="cy-whotag" id="cy-whotag" aria-hidden="true" hidden></p>
           <div class="cy-over" id="cy-over" aria-live="polite"></div>
         </div>
       </div>
       <aside class="cy-turn" id="cy-turn" aria-live="polite"></aside>
     </div>
 
-    <!-- A phone coming back during the game: the same two steps, small. -->
+    <!-- A phone that comes in during the game, new or back: the same two steps, small. -->
     <section class="cy-card cy-rejoin" id="cy-rejoin" aria-labelledby="cy-rejoin-title" hidden>
       <div class="cy-rejoin-head">
-        <h2 id="cy-rejoin-title" data-t="rejoinTitle">Back in the game</h2>
+        <h2 id="cy-rejoin-title">Back in the game</h2>
         <button type="button" class="cy-iconbtn" id="cy-rejoin-close" data-t-label="close" aria-label="Close" title="Close">✕</button>
       </div>
       <p id="cy-rejoin-text">Scan the code, then hold the phone up to the camera.</p>
@@ -189,6 +213,10 @@
       <div class="cy-ph-screen" data-screen="start" hidden>
         <h1 class="cy-ph-title"><svg class="cy-bike" viewBox="0 0 48 30" aria-hidden="true"><circle cx="10" cy="20" r="8"/><circle cx="38" cy="20" r="8"/><path d="M10 20l8-12h13l7 12M18 8l6 12h-14M31 8l-2-5h-5M24 20l7-12"/></svg><span data-t="title">Ute och cyklar</span></h1>
         <p class="cy-ph-lead" data-t="startLead">A drawing game for 3 to 10 players, each on a phone of their own.</p>
+        <div class="cy-ph-choice" id="cy-ph-kept" hidden>
+          <button type="button" class="cy-btn cy-go" id="cy-ph-goon" data-t="backChoice">Go on with the game</button>
+          <p class="cy-ph-sub" id="cy-ph-kepttext"></p>
+        </div>
         <form class="cy-ph-codeform" id="cy-ph-codeform" hidden>
           <label for="cy-ph-code" data-t="codeLabel">Join a game: type the code on the big screen</label>
           <div class="cy-ph-coderow">
@@ -285,12 +313,24 @@
           <button type="button" class="cy-btn" id="cy-ph-undo" data-t="undo">Undo</button>
           <button type="button" class="cy-btn cy-go" id="cy-ph-done" data-t="done">Done</button>
         </div>
+        <!-- For those who look on; the row of faces moves to the other screens. -->
+        <div class="cy-ph-watch" id="cy-ph-watch" hidden>
+          <p class="cy-ph-watchnote" id="cy-ph-watchnote" role="status"></p>
+          <div class="cy-ph-reacts" id="cy-ph-reacts" role="group" data-t-label="reactRow" aria-label="Show the others"></div>
+        </div>
       </div>
 
       <div class="cy-ph-screen" data-screen="vote">
         <h2 class="cy-ph-h" id="cy-ph-voteh"></h2>
         <p class="cy-ph-lead" id="cy-ph-votelead"></p>
-        <button type="button" class="cy-ph-thumb" id="cy-ph-thumb" aria-pressed="false" hidden><canvas id="cy-ph-thumbc" role="img" data-t-label="picture" aria-label="The picture"></canvas></button>
+        <!-- The picture: here, and in the screens that follow. -->
+        <div class="cy-ph-thumbbox" id="cy-ph-thumbbox" hidden>
+          <button type="button" class="cy-ph-thumb" id="cy-ph-thumb" aria-pressed="false"><canvas id="cy-ph-thumbc" role="img" data-t-label="picture" aria-label="The picture"></canvas></button>
+          <p class="cy-whotag" id="cy-ph-who" aria-hidden="true" hidden></p>
+          <button type="button" class="cy-ph-icon cy-ph-replay" id="cy-ph-replay" aria-label="Show how it was drawn" title="Show how it was drawn">
+            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="currentColor"><path class="cy-play" d="M6 3.5v13l11-6.5z"/><path class="cy-stop" d="M5 5h10v10H5z"/></svg>
+          </button>
+        </div>
         <div class="cy-ph-votes" id="cy-ph-votes"></div>
         <p class="cy-ph-note" id="cy-ph-votenote" role="status"></p>
       </div>
@@ -320,19 +360,21 @@
         <h2 class="cy-ph-h" id="cy-ph-resh"></h2>
         <p class="cy-ph-big" id="cy-ph-respoints"></p>
         <p class="cy-ph-lead" id="cy-ph-restext"></p>
-        <ol class="cy-ph-standings cy-ph-resboard" id="cy-ph-resboard" hidden></ol>
         <button type="button" class="cy-btn cy-go" id="cy-ph-next" data-t="nextRound" hidden>Next round</button>
+        <ol class="cy-ph-standings cy-ph-resboard" id="cy-ph-resboard"></ol>
       </div>
 
       <div class="cy-ph-screen" data-screen="final">
         <h2 class="cy-ph-h" id="cy-ph-finh"></h2>
         <p class="cy-ph-big" id="cy-ph-finplace"></p>
         <ol class="cy-ph-standings" id="cy-ph-standings"></ol>
-        <button type="button" class="cy-btn cy-go" id="cy-ph-again" data-t="playAgain" hidden>Play again</button>
-        <div class="cy-ph-hostfinal" id="cy-ph-hostfinal" hidden>
-          <button type="button" class="cy-btn" id="cy-ph-newplayers" data-t="newPlayers">Change players</button>
-          <button type="button" class="cy-btn" id="cy-ph-savepics" data-t="savePics">Save the pictures</button>
+        <div class="cy-ph-finbtns">
+          <button type="button" class="cy-btn cy-go" id="cy-ph-again" data-t="playAgain" hidden>Play again</button>
+          <button type="button" class="cy-btn" id="cy-ph-newplayers" data-t="newPlayers" hidden>Change players</button>
         </div>
+        <div class="cy-ph-awards" id="cy-ph-awards"></div>
+        <div class="cy-ph-gallery" id="cy-ph-gallery"></div>
+        <button type="button" class="cy-btn" id="cy-ph-savepics" data-t="savePics" hidden>Save the pictures</button>
       </div>
 
       <div class="cy-ph-screen" data-screen="lost">
@@ -354,6 +396,8 @@
         <button type="button" class="cy-btn" id="cy-ph-passcopy" data-t="copyLink" hidden>Copy as a link</button>
       </div>
     </div>
+    <!-- With no big screen: what another player shows the others. -->
+    <p class="cy-ph-bubble" id="cy-ph-bubble" role="status" hidden></p>
     <!-- By a room's code: the way to the game is being found again. -->
     <div class="cy-ph-away" id="cy-ph-away" hidden><p id="cy-ph-awaytext" role="status"></p></div>
   </section>
@@ -372,10 +416,45 @@
      full screen it may never be shown.) -->
 <dialog class="cy-dialog cy-ask" id="cy-ask" aria-labelledby="cy-ask-title">
   <div class="cy-dialog-body">
-    <h2 id="cy-ask-title" data-t="endConfirm">End the game now?</h2>
+    <h2 id="cy-ask-title">End the game now?</h2>
     <div class="cy-dialog-foot">
       <button type="button" class="cy-btn" id="cy-ask-no" data-close data-t="askNo">Keep playing</button>
-      <button type="button" class="cy-btn cy-go" id="cy-ask-yes" data-t="endGame">End the game</button>
+      <button type="button" class="cy-btn cy-go" id="cy-ask-yes">End the game</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- A game that this browser keeps: the page was closed or loaded again in the middle of it. -->
+<dialog class="cy-dialog cy-ask" id="cy-back" data-firm aria-labelledby="cy-back-title">
+  <div class="cy-dialog-body">
+    <h2 id="cy-back-title" data-t="backTitle">Go on with the game?</h2>
+    <p id="cy-back-text"></p>
+    <p class="cy-back-how" id="cy-back-how"></p>
+    <ul class="cy-back-list" id="cy-back-list"></ul>
+    <div class="cy-dialog-foot">
+      <button type="button" class="cy-btn" id="cy-back-new" data-t="backNew">Start afresh</button>
+      <button type="button" class="cy-btn cy-go" id="cy-back-go" data-t="backGo" autofocus>Go on</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- One of the match's pictures, large. -->
+<dialog class="cy-dialog cy-pic" id="cy-pic" aria-labelledby="cy-pic-title">
+  <div class="cy-dialog-head">
+    <h2 id="cy-pic-title"></h2>
+    <button type="button" class="cy-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="cy-dialog-body">
+    <div class="cy-pic-paper"><canvas id="cy-pic-board" role="img" aria-label="The picture"></canvas><p class="cy-whotag" id="cy-pic-who" aria-hidden="true" hidden></p></div>
+    <div class="cy-pic-side">
+      <p class="cy-pic-cap" id="cy-pic-cap"></p>
+      <div class="cy-pic-names" id="cy-pic-names" role="group" data-t-label="linesHint" aria-label="Press a player to see their lines."></div>
+      <div class="cy-pic-btns">
+        <button type="button" class="cy-iconbtn" id="cy-pic-prev" data-t-label="picPrev" aria-label="The picture before" title="The picture before"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 3L5.5 8l5 5"/></svg></button>
+        <button type="button" class="cy-btn" id="cy-pic-again" data-t="again">Show how it was drawn</button>
+        <button type="button" class="cy-btn" id="cy-pic-save" data-t="savePic">Save</button>
+        <button type="button" class="cy-iconbtn" id="cy-pic-next" data-t-label="picNext" aria-label="The next picture" title="The next picture"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3l5 5l-5 5"/></svg></button>
+      </div>
     </div>
   </div>
 </dialog>
@@ -393,6 +472,11 @@
     <div class="cy-door-step" id="cy-door-codestep" hidden>
       <p class="cy-steptext"><span id="cy-door-codetext"></span></p>
       <p class="cy-roomcode" id="cy-door-code"></p>
+      <div class="cy-copyrow">
+        <button type="button" class="cy-btn" id="cy-door-copy" data-t="copyRoom">Copy the link</button>
+        <button type="button" class="cy-btn" id="cy-door-send" data-t="sendLink" hidden>Send…</button>
+        <input type="text" class="cy-linktext" id="cy-door-linktext" readonly data-t-label="copyRoom" aria-label="Copy the link" hidden>
+      </div>
     </div>
     <div class="cy-door-step" id="cy-door-camstep">
       <p class="cy-steptext"><b>2</b> <span data-t="doorStep2">Their phone then shows a code of its own: point this phone’s camera at it.</span></p>
@@ -447,10 +531,11 @@
 <script src="./resources/js/site.js?v=20261221b"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
 <script src="./cyklar/js/cyklar-net.js?v=20261220"></script>
-<script src="./cyklar/js/cyklar-words.js?v=20261208"></script>
-<script src="./cyklar/js/cyklar-game.js?v=20261220"></script>
-<script src="./cyklar/js/cyklar-board.js?v=20261208"></script>
-<script src="./cyklar/js/cyklar.js?v=20261220c"></script>
+<script src="./cyklar/js/cyklar-words.js?v=20261222"></script>
+<script src="./cyklar/js/cyklar-game.js?v=20261222"></script>
+<script src="./cyklar/js/cyklar-board.js?v=20261222"></script>
+<script src="./cyklar/js/cyklar-sound.js?v=20261222"></script>
+<script src="./cyklar/js/cyklar.js?v=20261222"></script>
 <script>
   KVOT.renderHeader('Ute och cyklar');
   KVOT.renderNav('cyklar.html');

@@ -112,6 +112,41 @@ const CY_WORDS = (() => {
       smällkaramell|cracker/christmas cracker; flagga|flag; kräftor|crayfish; maskeraddräkt|fancy dress/costume;
       godispåse|sweet bag/candy bag/goodie bag; tårtljus|birthday candles/birthday candle;
       ballong|balloon/party balloon; present|present/gift/parcel`],
+    ['body', 'Kroppen', 'The body', `
+      hand|hand; fot|foot/feet; näsa|nose; öra|ear/ears; öga|eye/eyes; mun|mouth; tand|tooth/teeth; tunga|tongue;
+      knä|knee; armbåge|elbow; hår|hair; skägg|beard; mustasch|moustache/mustache; finger|finger/fingers; tumme|thumb;
+      tå|toe/toes; arm|arm; ben|leg; hals|neck/throat; mage|stomach/tummy/belly; navel|belly button/navel;
+      ögonbryn|eyebrow/eyebrows; läppar|lips/lip; muskel/muskler|muscle/muscles; skelett|skeleton; hjärna|brain;
+      dödskalle/skalle|skull; fräknar|freckles; fotspår/fotavtryck|footprint/footprints; fingeravtryck|fingerprint;
+      nagel/naglar|nail/nails/fingernail; rumpa/stjärt|bottom/bum`],
+    ['school', 'Skolan', 'School', `
+      bok|book; skolväska|school bag/satchel; skolbänk/bänk|desk/school desk; pennvässare|pencil sharpener/sharpener;
+      pennfodral/pennskrin|pencil case; jordglob/glob|globe; karta|map; passare|pair of compasses/compasses;
+      miniräknare|calculator; lim/limstift|glue/glue stick; krita/kritor|crayon/crayons/chalk; mikroskop|microscope;
+      skolmatsal/matsal|canteen/dining hall/cafeteria; gymnastiksal/idrottshall|gym/sports hall; läxa|homework;
+      skolbuss|school bus; skolgård|schoolyard/school playground; alfabet|alphabet; bokstav|letter;
+      siffra/siffror|number/digit/numbers; klassrum|classroom; diplom|diploma/certificate; provrör|test tube;
+      frågetecken|question mark; plustecken/plus|plus sign/plus; bokhylla|bookshelf/bookcase; pussel|jigsaw puzzle/jigsaw/puzzle;
+      matlåda|lunch box; vattenfärger/färglåda|paint box/watercolours/watercolors; pappersflygplan|paper plane/paper aeroplane;
+      skåp|locker; studentmössa|student cap/graduation cap`],
+    ['space', 'Rymden', 'Space', `
+      saturnus|saturn; jorden/jordklotet|the earth/earth; mars|mars; satellit|satellite; teleskop/stjärnkikare|telescope;
+      flygande tefat/tefat|flying saucer/ufo; svart hål|black hole; meteorit/meteor|meteorite/meteor/asteroid; galax|galaxy;
+      stjärnfall|shooting star/falling star; månlandare|moon lander/lunar lander; månbil|moon buggy/moon rover/lunar rover;
+      rymdstation|space station; rymddräkt|spacesuit; krater/månkrater|crater/moon crater; solförmörkelse|solar eclipse/eclipse;
+      karlavagnen|big dipper/plough; norrsken|northern lights/aurora; nedräkning|countdown; fallskärm|parachute;
+      halvmåne/månskära|crescent moon/half moon/crescent; solsystemet/solsystem|solar system; rymdhund|space dog;
+      stjärnbild|constellation; uppskjutning|rocket launch/launch/lift-off; parabolantenn/parabol|satellite dish/dish;
+      solpanel/solcell|solar panel; vintergatan|milky way; tyngdlöshet|weightlessness/zero gravity`],
+    ['sea', 'Havet', 'The sea', `
+      delfin|dolphin; sjöhäst|seahorse; manet|jellyfish; sjöstjärna|starfish; hummer|lobster; fisk|fish;
+      snäcka/snäckskal|seashell/shell; mussla|mussel/clam; ankare|anchor; fiskenät/nät|fishing net/net;
+      metspö/fiskespö|fishing rod; livboj|lifebuoy/life ring/lifebelt; flytväst|life jacket; mås/fiskmås|seagull/gull;
+      ratt/skeppsratt|ship's wheel/wheel; åra/åror|oar/oars/paddle; flotte|raft; simfötter|flippers/fins;
+      cyklop/dykmask|diving mask/goggles; snorkel|snorkel; surfbräda|surfboard; vattenskidor|water skis/water skiing;
+      tång/sjögräs|seaweed; korallrev/korall|coral reef/coral; isberg|iceberg; valross|walrus; rocka|stingray/ray;
+      blåsfisk|pufferfish/blowfish; pärla|pearl; piratflagga/sjörövarflagga|pirate flag/jolly roger; brygga|jetty/pier;
+      färja|ferry; skeppsvrak/vrak|shipwreck/wreck`],
   ];
 
   function splitAlts(s) {

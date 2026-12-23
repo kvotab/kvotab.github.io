@@ -16,7 +16,7 @@ its end (the cards held, turns drawn with the mouse and with a finger, undo,
 ink running out, a turn timed out, votes with a tie and a second ballot, a
 guess right, one judged and one not given, the points on the big screen and
 on every phone, the gallery and its PNG); a phone lost and let back in
-during a round, and one turned away after the start; the language, and
+during a round; the language, and
 that every text is there in both; the cameras; joining with no camera at
 the big screen (a phone's link pasted there or opened in its browser, and
 a player who is in letting the next in from their phone); a game with
@@ -33,10 +33,21 @@ any length ends its turn when the finger lifts, a tap, a line cut short by
 its phone's connection going, a long line sent in pieces, and a game with
 ink and one with phones only beside it).
 
-No section but room and line has a relay: every page is told which relay
-the site has before its scripts run (window.__kvotRelay), and that is none.
-Those two start the tests' own relay, relay-local.mjs, on port 8972
-(CY_RELAY_PORT for another), and need node.
+And what goes on around a round: a game kept in its browser and taken up
+again (the sections keep, keeptabs, keepscan and keepphone); a player who
+comes in during a game (late); the picture looked at again (again); the game
+led from the first player's phone (remote), and the big screen's buttons
+held down while someone draws (held); presses that come just as the game
+goes on, meant for the step before (soon); the end, with what stood out and
+the pictures on every phone (end); the keys, the sounds, the screen kept on
+and the bar at every width (keys); and the link to a room, the categories, a
+vote changed and what the players show each other (extras).
+
+Every page is told before its scripts run which relay the site has
+(window.__kvotRelay). That is none, or in the sections room, line, keep,
+keeptabs, keepphone, late, again, remote, held, soon, end, keys and extras the
+tests' own, relay-local.mjs, which they start on port 8972 (CY_RELAY_PORT
+for another), and which needs node.
 
 Start a server on the repository root and headless Chrome, by default on
 ports 8872 and 9372 (CY_HTTP_PORT and CY_CDP_PORT for others). Check the
@@ -77,6 +88,33 @@ CDP = int(os.environ.get('CY_CDP_PORT', '9372'))
 ORIGIN = f'http://127.0.0.1:{HTTP}'
 URL = f'{ORIGIN}/cyklar.html'
 SHOTS = os.environ.get('CY_SHOTS')
+# Every wait lasts this many times what is written where it is asked for: enough when the computer is busy with other
+# things, and it takes time only where a thing does not come at all.
+PATIENCE = float(os.environ.get('CY_PATIENCE', '3'))
+
+# Once the window is w wide: whether nothing in the page has changed its place or its size for four frames running. (A
+# page sizes itself anew over a few frames, and later when the computer is busy. What only looks moved, by a transform,
+# does not count, and a page that will not come to rest is waited for no longer than some seconds.)
+STILL = """new Promise((done) => {
+  const t0 = performance.now(), meta = document.querySelector('meta[name="viewport"]');
+  let was = '', same = 0;
+  const sum = () => {
+    let n = 7;
+    for (const e of document.querySelectorAll('body *')) {
+      if (e.offsetWidth !== undefined) for (const v of [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight]) n = (n * 31 + v) %% 1000000007;
+    }
+    return n + ' ' + innerWidth + ' ' + innerHeight;
+  };
+  const step = () => {
+    const now = sum();
+    same = now === was && (!meta || document.documentElement.clientWidth === %d) ? same + 1 : 0;
+    was = now;
+    if (same >= 3 || performance.now() - t0 > 8000) done(same >= 3);
+    else requestAnimationFrame(step);
+  };
+  setTimeout(() => done(false), 10000);
+  requestAnimationFrame(step);
+})"""
 
 failures = []
 checks = 0
@@ -126,6 +164,9 @@ CAMERA = r"""
     md = {};
     try { Object.defineProperty(navigator, 'mediaDevices', { value: md, configurable: true }); } catch (e) { return; }
   }
+  // Held on to: what nothing in a page holds, Safari's engine throws away and makes again when it is next asked for,
+  // without what was set on it. The page would then be asking for this computer's own camera.
+  window.__cam.md = md;
   md.getUserMedia = async (constraints) => {
     window.__cam.calls++;
     window.__cam.constraints = constraints;
@@ -149,6 +190,14 @@ CAMERA = r"""
 """
 
 
+# The buttons that end something count only when their step has been on the page for a moment (meant() in cyklar.js), so
+# that a press meant for the step before does nothing. The tests press them as a person does who has seen the step, but
+# where they say at_once.
+ENDS = {'#cy-start', '#cy-skip', '#cy-next', '#cy-again', '#cy-newplayers', '#cy-turn .cy-linkbtn', '#cy-host-skip', '#cy-ph-start',
+        '#cy-ph-next', '#cy-ph-again', '#cy-ph-newplayers', '#cy-ph-done', '#cy-ph-noidea', '#cy-ph-yes', '#cy-ph-no'}
+SEEN = 'CY.inspect().since >= CY.test.holds'
+
+
 class Page:
     def __init__(self, ws, tid, ctx=None):
         self.ws = ws
@@ -157,6 +206,7 @@ class Page:
         self.n = 0
         self.pending = {}
         self.errors = []
+        self.leaving = 0    # how often the browser asked whether to leave this page: answered yes each time
         self.name = ''
 
     async def call(self, method, params=None, timeout=60):
@@ -180,6 +230,9 @@ class Page:
                     self.errors.append(str(d.get('exception', {}).get('description') or d.get('text', ''))[:300])
                 elif m == 'Runtime.consoleAPICalled' and r['params']['type'] == 'error':
                     self.errors.append(' '.join(str(a.get('value', a.get('description', ''))) for a in r['params']['args'])[:300])
+                elif m == 'Page.javascriptDialogOpening':
+                    self.leaving += r['params']['type'] == 'beforeunload'
+                    asyncio.ensure_future(self.call('Page.handleJavaScriptDialog', {'accept': True}))
                 if 'id' in r and r['id'] in self.pending and not self.pending[r['id']].done():
                     self.pending[r['id']].set_result(r)
         except websockets.exceptions.ConnectionClosed:
@@ -198,7 +251,7 @@ class Page:
 
     async def until(self, expr, timeout=8.0):
         """Wait until a JavaScript expression is true; give back whether it came true."""
-        end = time.monotonic() + timeout
+        end = time.monotonic() + timeout * PATIENCE
         while time.monotonic() < end:
             try:
                 if await self.js(expr):
@@ -213,11 +266,30 @@ class Page:
              'screenOrientation': {'type': 'landscapePrimary' if landscape else 'portraitPrimary', 'angle': 90 if landscape else 0}}
         await self.call('Emulation.setDeviceMetricsOverride', p)
         await self.call('Emulation.setTouchEmulationEnabled', {'enabled': touch, 'maxTouchPoints': 5 if touch else 1})
+        return await self.js(STILL % w)
 
     async def go(self, url):
         await self.call('Page.navigate', {'url': url})
         await asyncio.sleep(0.2)
         await self.until("document.readyState === 'complete' && typeof CY === 'object'", 15)
+
+    async def reload(self):
+        """The page loaded again, as by the browser's own button."""
+        await self.js("(window.__before = 1, 1)")
+        await self.call('Page.reload')
+        return await self.until("!window.__before && document.readyState === 'complete' && typeof CY === 'object'", 15)
+
+    async def key(self, key, mods=0, down=True, up=True):
+        """A key pressed: a letter or a sign, Enter, Escape, ' ' or an arrow. mods: 2 for Ctrl, 4 for Command."""
+        if key in ('Enter', ' ') and down:
+            await self.until(SEEN, 2)
+        code = {'Enter': 13, 'Escape': 27, ' ': 32, 'ArrowLeft': 37, 'ArrowRight': 39, '?': 191}.get(key) or ord(key.upper())
+        text = {'Enter': '\r'}.get(key, key if len(key) == 1 else '')
+        base = {'key': key, 'windowsVirtualKeyCode': code, 'modifiers': mods}
+        if down:
+            await self.call('Input.dispatchKeyEvent', dict(base, type='keyDown' if text and not mods else 'rawKeyDown', **({'text': text} if text and not mods else {})))
+        if up:
+            await self.call('Input.dispatchKeyEvent', dict(base, type='keyUp'))
 
     async def shot(self, name):
         if not SHOTS:
@@ -245,7 +317,9 @@ class Page:
           return hit && (hit === e || e.contains(hit)) ? true : 'covered by ' + (hit ? hit.tagName + '#' + hit.id + '.' + hit.className : 'nothing');
         }})(document.querySelector({json.dumps(selector)}))""")
 
-    async def click_on(self, selector):
+    async def click_on(self, selector, at_once=False):
+        if selector in ENDS and not at_once:
+            await self.until(SEEN, 2)
         r = await self.rect(selector)
         if r is None:
             raise RuntimeError(f'{self.name}: nothing to click: {selector}')
@@ -255,7 +329,9 @@ class Page:
         await self.call('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
         await asyncio.sleep(0.05)
 
-    async def tap_on(self, selector):
+    async def tap_on(self, selector, at_once=False):
+        if selector in ENDS and not at_once:
+            await self.until(SEEN, 2)
         r = await self.rect(selector)
         if r is None:
             raise RuntimeError(f'{self.name}: nothing to tap: {selector}')
@@ -266,6 +342,8 @@ class Page:
 
     async def press(self, selector, touch=False):
         """A finger (or the mouse button) put down on an element and kept there."""
+        if selector in ENDS:
+            await self.until(SEEN, 2)
         r = await self.rect(selector)
         x, y = r[0] + r[2] / 2, r[1] + r[3] / 2
         if touch:
@@ -388,10 +466,10 @@ THEME = os.environ.get('CY_THEME', '')
 THEMED = f"try {{ localStorage.setItem('kvot-theme', {json.dumps(THEME)}); }} catch (e) {{}}\n" if THEME in ('light', 'dark') else ''
 
 
-async def big_screen(br, granted=False, lang='en', settings=None, no_detector=False, relay=None, w=1440, h=900):
+async def big_screen(br, granted=False, lang='en', settings=None, no_detector=False, relay=None, w=1440, h=900, pre=''):
     tv = await br.page(w, h, 'tv')
     await tv.device(w, h, touch=False, dpr=1)
-    pre = relay_named(relay) + CAMERA + f"\nwindow.__camGranted = {str(granted).lower()};"
+    pre = pre + relay_named(relay) + CAMERA + f"\nwindow.__camGranted = {str(granted).lower()};"
     store = {'lang': lang}
     if settings:
         store['settings'] = settings
@@ -411,18 +489,32 @@ async def camera_on(tv):
     return await tv.until("CY.inspect().cam === 'on'", 6)
 
 
+# Whether a phone can hand files to its own sheet for sending and keeping them: not, unless the test says so
+# (__canShare), whatever this computer's browser can: the sheet is the system's, and would stay open. What is handed
+# to it then is in __sent.
+SHARING = """
+window.__sent = [];
+navigator.canShare = (d) => !!window.__canShare && !!d.files;
+window.__shareTo = () => {
+  window.__canShare = true;
+  navigator.share = async (d) => { __sent.push({ title: d.title, text: d.text, url: d.url, files: (d.files || []).map((f) => [f.name, f.type, f.size]) }); };
+  return 1;
+};
+"""
+
+
 async def phone(br, name, w=390, h=664, touch=False, camera=False, again_of=None, pre='', relay=None):
     """A phone's tab before it opens any page: a device of its own, or
     again_of's (its storage kept). With camera, it has the stand-in for one."""
     ph = await (br.again(again_of, name) if again_of else br.page(w, h, name))
     await ph.device(w, h, touch=touch, dpr=3)
-    await ph.call('Page.addScriptToEvaluateOnNewDocument', {'source': relay_named(relay) + (CAMERA if camera else '') + pre})
+    await ph.call('Page.addScriptToEvaluateOnNewDocument', {'source': relay_named(relay) + SHARING + (CAMERA if camera else '') + pre})
     return ph
 
 
 async def end_game(tv):
     """The game ended at the big screen: its button, and yes to the page's question."""
-    await tv.click_on('.cy-endgame')
+    await tv.click_on('#cy-end')
     await tv.until("document.getElementById('cy-ask').open", 3)
     await tv.click_on('#cy-ask-yes')
 
@@ -556,6 +648,22 @@ def by_id(tv_state, phones):
     return {p['id']: ph for p in tv_state['players'] for ph in phones if ph.name == p['name']}
 
 
+async def at_rest(p, expr):
+    """What an expression gives once it gives the same three times running, a tenth of a second between."""
+    was, same = None, 0
+    while same < 2:
+        now = await p.js(expr)
+        same = same + 1 if now == was else 0
+        was = now
+        await asyncio.sleep(0.1)
+    return was
+
+
+# How long an expression is true in a page, by the page's own clock: __lasted is that in seconds, once it is no longer.
+LASTS = """(() => { let from = 0; window.__lasted = null;
+  const at = setInterval(() => { const on = !!(%s); if (on && !from) from = performance.now(); if (!on && from) { __lasted = (performance.now() - from) / 1000; clearInterval(at); } }, 20); return 1; })()"""
+
+
 async def everyone_sees(phones, expr, timeout=6):
     r = await asyncio.gather(*[ph.until(expr, timeout) for ph in phones])
     return all(r)
@@ -664,7 +772,7 @@ async def lobby():
         await bo.tap_on('#cy-ph-edit')
         await bo.until("CY.inspect().screen === 'profile'", 3)
         taken = await bo.js("[...document.querySelectorAll('#cy-ph-colours button')].filter(b => b.disabled).map(b => b.getAttribute('aria-label'))")
-        check("Bo, changing his colour: Ada's can not be chosen", taken, ['#8e4ec6'])
+        check("Bo, changing his colour: Ada's can not be chosen", taken, ['Purple'])
         await bo.tap_on('#cy-ph-colours button:nth-of-type(7)')
         await bo.tap_on('#cy-ph-ready')
         await tv.until("CY.inspect().players[1].color === '#0c9a8a'", 3)
@@ -700,7 +808,6 @@ async def lobby():
         check('... and the others see three', await ada.until("CY.inspect().v.players.length === 3", 3), True)
         await br.close(dan)
 
-        # Ada starts; a phone after that is turned away
         await ada.click_on('#cy-ph-start')
         check('Ada starts the game from her phone', await tv.until("CY.inspect().phase === 'reveal'", 4), True)
         check('... the camera goes off with the start, and the code with the waiting room',
@@ -714,6 +821,21 @@ async def lobby():
 
 # ── A match ──────────────────────────────────────────────────────────────────
 
+# On the big screen, by its own clock: when each step of the first round was first seen there (draw0, draw1, draw2, vote),
+# and when a line had ended with no ink left (out), with the ink there was then.
+WHEN = """(() => {
+  window.__at = {};
+  setInterval(() => {
+    const m = CY.test.tv().m, c = m.cur;
+    if (!c || m.round !== 1) return;
+    const step = m.phase === 'draw' ? 'draw' + c.turn : m.phase;
+    if (!(step in __at)) __at[step] = performance.now();
+    if (!__at.out && m.phase === 'draw' && c.turn === 1 && c.strokes.length && !c.drawing && c.ink <= 0) { __at.out = performance.now(); window.__ink = c.ink; }
+  }, 20);
+  return 1;
+})()"""
+
+
 async def match():
     br = Browser()
     await br.start()
@@ -722,6 +844,7 @@ async def match():
                                  settings={'rounds': 3, 'turns': 1, 'ink': 'little', 'timer': 20, 'cats': None, 'custom': ''})
         ada, bo, cecilia = phones
         touch = {ada.name: False, bo.name: True, cecilia.name: False}
+        await tv.js(WHEN)
         await ada.click_on('#cy-ph-start')
         check('the match starts', await tv.until("CY.inspect().phase === 'reveal' && CY.inspect().round === 1", 4), True)
         s = await tv.state()
@@ -787,18 +910,17 @@ async def match():
                 elif rnd == 1 and turn == 1:
                     # a long line: the ink runs out, and the turn ends by itself
                     await ph.stroke('#cy-ph-board', zigzag(0.2, n=5), touch=t)
-                    ink = await tv.js("CY.inspect().cur.ink")
-                    check('... a long line runs the ink out', ink, 0)
-                    check('... the phone says so', 'ink' in (await ph.js("document.getElementById('cy-ph-turn').textContent")).lower(), True)
-                    t0 = time.monotonic()
+                    check('... a long line runs the ink out', await tv.until("__at.out && __ink === 0", 4), True)
+                    check('... the phone says so', await ph.until("/ink/i.test(document.getElementById('cy-ph-turn').textContent)", 1), True)
                     ok = await tv.until("CY.inspect().cur.turn === 2", 4)
-                    check('... and the turn ends a moment after the finger is lifted', (ok, 1.0 < time.monotonic() - t0 + 0.3 < 3.5), (True, True))
+                    took = await tv.js("(__at.draw2 - __at.out) / 1000")
+                    check('... and the turn ends a moment after the finger is lifted', (ok, 0.7 < took < 3.2 or took), (True, True))
                 elif rnd == 1 and turn == 2:
                     # the time runs out: the big screen moves on
-                    t0 = time.monotonic()
                     await ph.stroke('#cy-ph-board', [(0.7, 0.2), (0.8, 0.3)], touch=t)
                     check('... a turn not ended ends when its time is up (20 s)', await tv.until("CY.inspect().phase === 'vote'", 25), True)
-                    check('... no sooner', time.monotonic() - t0 > 17, True)
+                    took = await tv.js("(__at.vote - __at.draw2) / 1000")
+                    check('... no sooner', took > 19 or took, True)
                 else:
                     await ph.stroke('#cy-ph-board', [(0.3 + 0.1 * turn, 0.5), (0.35 + 0.1 * turn, 0.6), (0.4 + 0.1 * turn, 0.5)], touch=t)
                     await (ph.tap_on if t else ph.click_on)('#cy-ph-done')
@@ -869,8 +991,8 @@ async def match():
                 want = f'+{pts[pid]} point' + ('' if pts[pid] == 1 else 's')
                 got = await ph.until(f"CY.inspect().screen === 'result' && document.getElementById('cy-ph-respoints').textContent === {json.dumps(want)}", 3)
                 check(f'... {ph.name} sees "{want}"', got, True)
-            check('... the big screen shows the word and the cyclist', (word in await tv.js("document.getElementById('cy-over').innerText"),
-                                                                        name_of[cyclist] in await tv.js("document.getElementById('cy-over').innerText")), (True, True))
+            note = await tv.js("document.getElementById('cy-result').innerText")
+            check('... the big screen shows the word and the cyclist, beside the picture', (word in note, name_of[cyclist] in note, await tv.js("!!document.querySelector('#cy-turn > #cy-result')")), (True, True, True))
             score_tv = {p['name']: p['score'] for p in s['players']}
             score_ph = {ph.name: await ph.js("CY.inspect().v.players.find(p => p.id === CY.inspect().pid).score") for ph in phones}
             check('... the scores, the same on the big screen and the phones', score_ph, score_tv)
@@ -905,7 +1027,7 @@ async def match():
                                                                      await tv.js("CY.inspect().players.map(p => p.score)")), (True, [0, 0, 0]))
         check('... the phones follow', await everyone_sees(phones, "CY.inspect().screen === 'reveal'"), True)
         # the big screen ends it: the page asks first, itself
-        await tv.click_on('.cy-endgame')
+        await tv.click_on('#cy-end')
         check('End the game asks first, in the page: a question of its own, and none of the browser\'s boxes',
               (await tv.until("document.getElementById('cy-ask').open", 3), await tv.js("document.getElementById('cy-ask-title').textContent"), await tv.js("__boxes"), await tv.js("CY.inspect().phase")),
               (True, 'End the game now?', 0, 'reveal'))
@@ -918,7 +1040,7 @@ async def match():
         # in full screen, where a browser's own box left Safari's screen blank
         await tv.click_on('#cy-fsbtn')
         full = await tv.until("!!document.fullscreenElement", 4)
-        await tv.click_on('.cy-endgame')
+        await tv.click_on('#cy-end')
         check('... in full screen the question is in sight and on top', (full, await tv.until("document.getElementById('cy-ask').open", 3), await tv.reachable('#cy-ask-no'), await tv.reachable('#cy-ask-yes'), await tv.js("__boxes")),
               (True, True, True, True, 0))
         await tv.shot('m-ask-full')
@@ -955,7 +1077,7 @@ async def rejoin():
         await br.close(second)
         check(f'{second.name} gone: the big screen marks them away', await tv.until(
             f"!CY.inspect().players.find(p => p.id === {json.dumps(order[1])}).online", 12), True)
-        check('... and offers to let a phone back in', await tv.js("!document.getElementById('cy-letin').hidden"), True)
+        check('... and offers to let a phone back in', await tv.js("[!document.getElementById('cy-letin').hidden, document.getElementById('cy-letin').textContent]"), [True, 'Let a phone back in'])
         check('... the scores say away', 'away' in await tv.js("document.getElementById('cy-score').innerText"), True)
         await first.click_on('#cy-ph-done')
         check(f'... their turn goes by: {third.name} draws next', await tv.until(f"CY.inspect().cur.who === {json.dumps(order[2])}", 4), True)
@@ -963,13 +1085,9 @@ async def rejoin():
         check('Let a phone back in: the panel, its code, the camera on', (await tv.js("!document.getElementById('cy-rejoin').hidden"),
                                                                          await tv.until("CY.inspect().cam === 'on'", 4),
                                                                          await tv.js("!!document.querySelector('#cy-qr2 svg')")), (True, True, True))
+        check('... headed so, and it tells of new players too', await tv.js("[document.getElementById('cy-rejoin-title').textContent, document.getElementById('cy-rejoin-text').textContent]"),
+              ['Back in the game', 'Scan the code, then hold the phone up to the camera. A new player plays from the next round.'])
         await tv.shot('r1-rejoin-panel')
-        # a stranger can not come in during the game
-        eve = await join(br, tv, 'Eve', refused=True)
-        check('a new phone during the game is turned away', (await eve.js("document.getElementById('cy-ph-connote').textContent"),
-                                                              await tv.js("CY.inspect().players.length")),
-              ('The game has already started. You can join when it is over.', 4))
-        await br.close(eve)
         # a picture far bigger than a channel's message: 300 lines of 100 points
         await tv.js("""(() => {
           const c = CY.test.tv().m.cur;
@@ -1014,10 +1132,11 @@ TEXTS = r"""(async () => {
   const blanks = (s) => (String(s).match(/\{\w+\}/g) || []).sort().join();
   const src = await (await fetch('./cyklar/js/cyklar.js', { cache: 'no-store' })).text();
   const asked = new Set();
+  const begins = ['word_'];   // (a key made of a name and more: a word's fate, and those in the calls below)
   // the first argument of each call of t(...), or of a function that takes a key for it (say, refused, lostContact):
-  // the names quoted in it; orGoTo takes its key second
-  for (const m of src.matchAll(/(?<![\w.$])(t|say|refused|lostContact|orGoTo)\(/g)) {
-    const whole = m[1] === 'orGoTo';
+  // the names quoted in it; orGoTo takes its key second, and said two of them after the button
+  for (const m of src.matchAll(/(?<![\w.$])(t|say|refused|lostContact|orGoTo|said)\(/g)) {
+    const whole = m[1] === 'orGoTo' || m[1] === 'said';
     let i = m.index + m[0].length, depth = 0, quote = '', arg = '';
     for (; i < src.length; i++) {
       const c = src[i];
@@ -1029,9 +1148,12 @@ TEXTS = r"""(async () => {
       arg += c;
     }
     // (not what something is compared with: why === 'full' ? 'camFull' : ...)
-    for (const k of arg.replace(/[!=]==?\s*'[^']*'/g, '').matchAll(/'([A-Za-z][A-Za-z0-9_]*)'/g)) if (!k[1].endsWith('_')) asked.add(k[1]);
+    for (const k of arg.replace(/[!=]==?\s*'[^']*'/g, '').matchAll(/'([A-Za-z][A-Za-z0-9_]*)'(\s*\+)?/g)) {
+      if (k[2]) begins.push(k[1]);
+      else asked.add(k[1]);
+    }
   }
-  for (const m of src.matchAll(/(?:TAKE_WHY|DOOR_WHY|PASS_WHY) = \{([^}]*)\}/g)) for (const k of m[1].matchAll(/:\s*'([A-Za-z0-9_]+)'/g)) asked.add(k[1]);
+  for (const m of src.matchAll(/(?:TAKE_WHY|DOOR_WHY|PASS_WHY|COLOUR_WORDS) = \{([^}]*)\}/g)) for (const k of m[1].matchAll(/:\s*'([A-Za-z0-9_]+)'/g)) asked.add(k[1]);
   for (const a of ['data-t', 'data-t-label', 'data-t-ph']) for (const e of document.querySelectorAll('[' + a + ']')) asked.add(e.getAttribute(a));
   const H = src.match(/const HELP = \{[\s\S]*?\n  \};/)[0];
   const heads = (lang) => (H.split(/\n    sv: \[/)[lang === 'sv' ? 1 : 0].match(/\n      \['/g) || []).length;
@@ -1040,11 +1162,21 @@ TEXTS = r"""(async () => {
     vars: en.filter((k) => k in W.sv && blanks(W.en[k]) !== blanks(W.sv[k])),
     empty: en.concat(sv).filter((k) => !String(W.en[k] || '').trim() || !String(W.sv[k] || '').trim()),
     missing: [...asked].filter((k) => !(k in W.en)), asked: asked.size,
-    // (asked for by a name put together, or kept in a variable: the ink's, a word's fate, why Start did not start, where the way back is)
-    idle: en.filter((k) => !asked.has(k) && !/^(inkWord_|inkOpt_|word_)/.test(k) && !['needCat', 'ownNone', 'lostTextDoor'].includes(k)),
+    begins,
+    // a name put together is one of these with something after it
+    nothingBegins: begins.filter((b) => !en.some((k) => k.startsWith(b) && k !== b)),
+    // (asked for by a name put together, or kept in a variable: why Start did not start, where the way back is)
+    idle: en.filter((k) => !asked.has(k) && !begins.some((b) => k.startsWith(b)) && !['needCat', 'ownNone', 'lostTextDoor'].includes(k)),
     help: heads('en') > 5 && heads('en') === heads('sv'),
+    // what a copy button says for a moment, where that is wider than its own words: it keeps its width meanwhile
+    wide: Object.keys(W).flatMap((l) => {
+      const c = document.createElement('canvas').getContext('2d');
+      c.font = getComputedStyle(document.getElementById('cy-door-copy')).font;
+      const width = (k) => c.measureText(W[l][k]).width;
+      return ['copiedRoom', 'copyRoomHere'].filter((k) => width(k) > width('copyRoom')).map((k) => l + ': ' + W[l][k]);
+    }),
     // a call of one of the browser's own boxes, in any of the game's scripts
-    boxes: (await Promise.all(['cyklar.js', 'cyklar-net.js', 'cyklar-board.js', 'cyklar-game.js', 'cyklar-qr.js', 'cyklar-words.js'].map(async (f) => {
+    boxes: (await Promise.all(['cyklar.js', 'cyklar-net.js', 'cyklar-board.js', 'cyklar-game.js', 'cyklar-qr.js', 'cyklar-words.js', 'cyklar-sound.js'].map(async (f) => {
       const text = await (await fetch('./cyklar/js/' + f, { cache: 'no-store' })).text();
       return [...text.matchAll(/(?<![\w.$])(?:window\.)?(confirm|alert|prompt)\s*\(/g)].map((m) => f + ': ' + m[1]);
     }))).flat(),
@@ -1090,10 +1222,11 @@ async def language():
         # every text there is
         r = await tv.js(TEXTS)
         check('every text is there in both languages, with the same blanks to fill in', (r['onlyEn'], r['onlySv'], r['vars'], r['empty']), ([], [], [], []))
-        check('... and every text that the page and its script ask for by name exists', (r['missing'], r['asked'] > 200), ([], True))
+        check('... and every text that the page and its script ask for by name exists, one put together too', (r['missing'], r['nothingBegins'], r['asked'] > 250), ([], [], True))
         check('... and none is left that nothing asks for', r['idle'], [])
         check('the game\'s scripts ask nothing by the browser\'s own boxes (confirm, alert, prompt), which stop the page until answered', r['boxes'], [])
         check('... the help has the same sections in both', r['help'], True)
+        check('... and what a copy button says for a moment takes no more room than its own words', r['wide'], [])
         for p in [tv] + phones:
             check(f'the language: no errors ({p.name})', p.errors, [])
     finally:
@@ -1602,10 +1735,10 @@ async def pocket():
             all([await p.until("CY.inspect().pic.length === 1", 3) for p in phones])), (True, True))
         # the game's buttons during a turn: the clock stopped and started, the turn skipped
         await host_sheet(ada)
-        check('the game’s sheet during a turn: the round, and its buttons', (
+        check('the game’s sheet during a turn: the round and whose turn it is, and its buttons', (
             await ada.js("document.getElementById('cy-host-status').textContent"),
             await ada.js("[...document.querySelectorAll('#cy-host-body > button')].map(e => e.textContent)")),
-            (f"Round 1 of 3 · Category: {s['cur']['cat']}", ['Skip this turn', 'Pause', 'Settings', 'How to play', 'End the game']))
+            (f"Round 1 of 3 · Category: {s['cur']['cat']}" + ('' if first is ada else f' · {first.name} is drawing'), ['Skip this turn', 'Pause', 'Deal new cards', 'Let a player in', 'Settings', 'How to play', 'End the game']))
         await ada.shot('p3-host-sheet-turn')
         await ada.click_on('#cy-host-pause')
         check('Pause: the clock stands still, on the phone that draws too', (
@@ -1627,20 +1760,28 @@ async def pocket():
         check('the votes: every phone asks for one', (
             await ada.until("CY.inspect().tv.phase === 'vote'", 4), await everyone_sees(phones, "CY.inspect().screen === 'vote'")), (True, True))
         check('... with the picture, small, above the names', [await p.js(
-            "(t => !t.hidden && t.previousElementSibling.id === 'cy-ph-votelead' && t.getBoundingClientRect().width >= 110)(document.getElementById('cy-ph-thumb'))")
+            "(t => !t.hidden && t.previousElementSibling.id === 'cy-ph-votelead' && t.querySelector('#cy-ph-thumb').getBoundingClientRect().width >= 110)(document.getElementById('cy-ph-thumbbox'))")
             for p in phones], [True] * 3)
         check('... the lines drawn are in it', [await p.js(INKED % json.dumps('cy-ph-thumbc')) > 1 for p in phones], [True] * 3)
-        small = await bo.js("document.getElementById('cy-ph-thumb').getBoundingClientRect().width")
+        # (a short phone: there is less room beside the votes than the phone is wide)
+        await bo.device(375, 548, touch=True)
+        size = """(() => { const t = document.getElementById('cy-ph-thumb').getBoundingClientRect(), s = document.querySelector('.cy-ph-screen:not([hidden])');
+          return [t.width, s.scrollHeight - s.clientHeight]; })()"""
+        await bo.until(size + '[1] <= 1', 3)
+        small, over = await bo.js(size)
+        check('... as large as leaves everything else in sight', (110 <= small < 260, over <= 1), (True, True))
         await bo.tap_on('#cy-ph-thumb')
         big = await bo.js("document.getElementById('cy-ph-thumb').getBoundingClientRect().width")
-        check('... a tap makes it big, and the lines are still in it', (
-            big > small * 1.3, await bo.js("document.getElementById('cy-ph-thumb').getAttribute('aria-pressed')"),
-            await bo.js(INKED % json.dumps('cy-ph-thumbc')) > 1), (True, 'true', True))
+        check('... a tap makes it as wide as the phone, and the lines are still in it', (
+            big > small * 1.3, big > 0.85 * 375, await bo.js("document.getElementById('cy-ph-thumb').getAttribute('aria-pressed')"),
+            await bo.js(INKED % json.dumps('cy-ph-thumbc')) > 1), (True, True, 'true', True))
         await bo.shot('p4-vote-big')
         await bo.tap_on('#cy-ph-thumb')
         check('... and another small again', abs(await bo.js("document.getElementById('cy-ph-thumb').getBoundingClientRect().width") - small) < 1.5, True)
         await bo.shot('p4-vote')
-        await fits(bo, 'vote', ['#cy-ph-thumb', '#cy-ph-votes .cy-votebtn:nth-of-type(1)', '#cy-ph-votes .cy-votebtn:nth-of-type(2)'], 'vote (with the picture)')
+        await fits(bo, 'vote', ['#cy-ph-thumb', '#cy-ph-replay', '#cy-ph-votes .cy-votebtn:nth-of-type(1)', '#cy-ph-votes .cy-votebtn:nth-of-type(2)'], 'vote (with the picture)')
+        await bo.device(375, 548, touch=True)
+        await bo.until(size + f'[0] < {small} + 1.5', 3)
         check('... the picture is small again at the size the phone came back to, and still drawn', (
             abs(await bo.js("document.getElementById('cy-ph-thumb').getBoundingClientRect().width") - small) < 1.5, await bo.js(INKED % json.dumps('cy-ph-thumbc')) > 1), (True, True))
         ids = [p['id'] for p in s['players']]
@@ -1656,10 +1797,10 @@ async def pocket():
         artists = [i for i in ids if i != cyclist]
         await vote(ph_of[artists[0]], cyclist)
         check('one vote in: that phone says how many have voted', await ph_of[artists[0]].until(
-            f"document.getElementById('cy-ph-votenote').textContent === 'You voted for {name_of[cyclist]}. Waiting for the others. Voted: 1 of 3.'", 3), True)
+            f"document.getElementById('cy-ph-votenote').textContent === 'You voted for {name_of[cyclist]}. Waiting for the others. Voted: 1 of 3. Change my vote'", 3), True)
         await host_sheet(ada)
         check('the game’s sheet during the votes can go on without the rest', await ada.js(
-            "[...document.querySelectorAll('#cy-host-body > button')].map(e => e.textContent)"), ['Go on without them', 'Settings', 'How to play', 'End the game'])
+            "[...document.querySelectorAll('#cy-host-body > button')].map(e => e.textContent)"), ['Go on without them', 'Deal new cards', 'Let a player in', 'Settings', 'How to play', 'End the game'])
         await ada.click_on('#cy-hostsheet [data-close]')
         await vote(ph_of[artists[1]], cyclist)
         await vote(ph_of[cyclist], artists[0])
@@ -1667,9 +1808,10 @@ async def pocket():
         cy_ph = ph_of[cyclist]
         other = ph_of[artists[0]]
         check('... the phones say where the votes fell, and show the picture', (
-            [await p.until(f"CY.inspect().screen === 'guess' && document.getElementById('cy-ph-guessnote').textContent === 'Most votes: {name_of[cyclist]}'", 3) for p in phones],
-            [await p.js("(t => !t.hidden && t.previousElementSibling.id === 'cy-ph-guesslead')(document.getElementById('cy-ph-thumb'))") for p in phones]),
-            ([True] * 3, [True] * 3))
+            [await p.until(f"CY.inspect().screen === 'guess' && document.getElementById('cy-ph-guess{'note' if p is cy_ph else 'lead'}').textContent === 'Most votes: {name_of[cyclist]}'", 3) for p in phones],
+            # (under the field of the one who writes, so that a phone's keyboard does not cover the field)
+            [await p.js("(t => !t.hidden && t.previousElementSibling.id)(document.getElementById('cy-ph-thumbbox'))") for p in phones]),
+            ([True] * 3, ['cy-ph-guessnote' if p is cy_ph else 'cy-ph-guesslead' for p in phones]))
         await fits(cy_ph, 'guess', ['#cy-ph-thumb', '#cy-ph-guessinput', '#cy-ph-guessgo', '#cy-ph-noidea'], 'guess (the cyclist, with the picture)')
         await cy_ph.device(390, 664, touch=touch[cy_ph.name])
         await cy_ph.shot('p5-guess')
@@ -1680,7 +1822,7 @@ async def pocket():
         want = sorted(((p['name'], p['score']) for p in s['players']), key=lambda e: -e[1])
         check('... every phone has the picture, the word, and everyone’s points, best first', [
             (await p.until("CY.inspect().screen === 'result' && !document.getElementById('cy-ph-resboard').hidden", 3),
-             await p.js("!document.getElementById('cy-ph-thumb').hidden"),
+             await p.js("!document.getElementById('cy-ph-thumbbox').hidden"),
              word in await p.js("document.getElementById('cy-ph-restext').textContent"),
              sorted(await p.js("[...document.querySelectorAll('#cy-ph-resboard li')].map(li => [li.querySelector('span:not(.cy-dot)').textContent, Number(li.querySelector('b').textContent)])"),
                     key=lambda e: -e[1]) == [list(e) for e in want],
@@ -1708,7 +1850,8 @@ async def pocket():
         await ada.release(x, y, touch['Ada'])
         await ada.js(SEEN_DEEP)
         await ada.until("CY.inspect().tv.phase === 'draw'", 4)
-        await asyncio.sleep(0.3)
+        await ada.until("CY.inspect().v.phase === 'draw' && CY.inspect().screen !== 'reveal'", 3)
+        await asyncio.sleep(0.3)   # (time for an older view to come after it)
         check('the last card seen comes right after that of the phone that runs the game, its button pressed deep in nested timers: '
               'that phone shows the drawing, as the game does (what the game sends it comes in the order sent)',
               await ada.js("[CY.inspect().tv.phase, CY.inspect().v.phase, CY.inspect().screen === 'reveal']"), ['draw', 'draw', False])
@@ -1723,7 +1866,6 @@ async def pocket():
         if await ada.js("CY.inspect().screen") == 'board':
             await fits(ada, 'board', ['#cy-ph-doorbtn', '#cy-ph-hostbtn', '#cy-ph-peek', '#cy-ph-board'], 'top (the buttons of the phone that runs the game, with someone away)')
             await ada.device(360, 560, touch=True)
-            await asyncio.sleep(0.25)
             whole = ("(n => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().width <= n.getBoundingClientRect().width + 0.01; })"
                      "(document.getElementById('%s'))")
             check('... the name is whole there on a phone 360 px wide; the points give way', await ada.js(whole % 'cy-ph-name'), True)
@@ -1767,7 +1909,7 @@ async def pocket():
             await ada.until("CY.inspect().tv.phase === 'guess'", 4)
             if rnd == 2:
                 check('no votes given: the phones say that no one got the most', await bo.until(
-                    "document.getElementById('cy-ph-guessnote').textContent === 'No one got the most votes.'", 3), True)
+                    "['cy-ph-guessnote', 'cy-ph-guesslead'].some((id) => document.getElementById(id).textContent === 'No one got the most votes.')", 3), True)
             await host_do(ada, '#cy-host-skip')
             await ada.until("CY.inspect().tv.phase === 'result'", 4)
             if rnd == 3:
@@ -1775,9 +1917,9 @@ async def pocket():
             await ada.click_on('#cy-ph-next')
         check('every step can be moved on from the sheet: the end of the match', await ada.until("CY.inspect().tv.phase === 'final'", 4), True)
         check('... the standings on every phone', await everyone_sees(phones, "CY.inspect().screen === 'final' && document.querySelectorAll('#cy-ph-standings li').length === 3"), True)
-        check('... the phone that runs the game has the pictures and Change players; the others have not', (
-            await ada.js("[document.getElementById('cy-ph-hostfinal').hidden, document.getElementById('cy-ph-again').hidden]"),
-            await bo.js("[document.getElementById('cy-ph-hostfinal').hidden, document.getElementById('cy-ph-again').hidden]")), ([False, False], [True, True]))
+        check('... the phone that runs the game has Play again and Change players, the others have not; the pictures are on them all', (
+            [await p.until("!document.getElementById('cy-ph-savepics').hidden && document.querySelectorAll('#cy-ph-gallery canvas').length === 3", 4) for p in phones],
+            [await p.js("[document.getElementById('cy-ph-newplayers').hidden, document.getElementById('cy-ph-again').hidden]") for p in phones]), ([True] * 3, [[False, False], [True, True], [True, True]]))
         await ada.shot('p8-final')
         await fits(ada, 'final', ['#cy-ph-standings li:last-child', '#cy-ph-again', '#cy-ph-newplayers', '#cy-ph-savepics'], 'final (on the phone that runs the game)')
         await ada.device(390, 664, touch=False)
@@ -1909,7 +2051,7 @@ async def words():
         check('... the fields are 16 px or more (iOS zooms into smaller ones), and offer the game’s categories', (
             await ada.js("['cy-ph-wcat', 'cy-ph-wword'].map(id => parseFloat(getComputedStyle(document.getElementById(id)).fontSize) >= 16)"),
             await ada.js("document.querySelectorAll('#cy-ph-catlist option').length"),
-            await ada.js("document.getElementById('cy-ph-wcat').getAttribute('list')")), ([True, True], 13, 'cy-ph-catlist'))
+            await ada.js("document.getElementById('cy-ph-wcat').getAttribute('list')")), ([True, True], 17, 'cy-ph-catlist'))
         check('... the one who starts can not yet', await ada.js("[document.getElementById('cy-ph-start').hidden, document.getElementById('cy-ph-start').disabled]"), [False, True])
         await ada.shot('w1-phone-no-word')
 
@@ -1969,8 +2111,13 @@ async def words():
         check('Bo hands one in', await hand_in(bo, 'By the sea', 'Lighthouse', touch=True), 'Added.')
         check('Cecilia the same word as Ada: taken, and neither is told', (await hand_in(cecilia, 'Small animals', 'hedgehog'), await tv.js("CY.inspect().words")), ('Added.', [2, 1, 1, 0]))
         # (which of the two would be drawn is random, and the other then never: another word for the match)
-        await cecilia.click_on('#cy-ph-wordlist li:nth-of-type(1) button')
-        await tv.until("CY.inspect().words[2] === 0", 3)
+        x, y = await cecilia.press('#cy-ph-wordlist li:nth-of-type(1) button')
+        await hand_in(bo, 'By the sea', 'Shell', touch=True)
+        await cecilia.until("CY.inspect().v.players[1].words === 2", 3)
+        await cecilia.release(x, y)
+        check('... she takes it back, the button held as a word of another player comes in', await tv.until("CY.inspect().words[2] === 0", 3), True)
+        await bo.tap_on('#cy-ph-wordlist li:nth-of-type(2) button')
+        await tv.until("CY.inspect().words[1] === 1", 3)
         await hand_in(cecilia, 'Small animals', 'Mole')
         await tv.until("CY.inspect().words[2] === 1", 3)
         check('... Start still waits for Dan, on the big screen and on the phone that starts', (
@@ -2112,7 +2259,6 @@ async def fits(ph, screen, must, label):
     of must reachable by a finger."""
     for w, h, side in SIZES:
         await ph.device(w, h, touch=True, landscape=side)
-        await asyncio.sleep(0.25)
         on = await ph.js("CY.inspect().screen")
         wide = await ph.js("""(() => {
           const s = document.querySelector('.cy-ph-screen:not([hidden])');
@@ -2127,7 +2273,6 @@ async def fits(ph, screen, must, label):
         await ph.shot(f's-{label.split()[0]}-{w}x{h}')
         await ph.js("(document.querySelector('.cy-ph-screen:not([hidden])').scrollTop = 0, 1)")
     await ph.device(390, 664, touch=True)
-    await asyncio.sleep(0.2)
 
 
 async def layouts():
@@ -2173,15 +2318,12 @@ async def layouts():
         await fits(drawer, 'board', ['#cy-ph-board', '#cy-ph-undo', '#cy-ph-done', '#cy-ph-peek'], 'board (drawing)')
         for w, h, side in SIZES:
             await drawer.device(w, h, touch=True, landscape=side)
-            await asyncio.sleep(0.25)
             r = await drawer.js("(() => { const r = document.getElementById('cy-ph-board').getBoundingClientRect(); return [r.left, r.top, r.width, r.height, innerWidth, innerHeight]; })()")
             whole = r[0] >= 0 and r[1] >= 0 and r[0] + r[2] <= r[4] + 0.5 and r[1] + r[3] <= r[5] + 0.5
             check(f'... the board at {w} x {h}: square, all of it on the screen, and big', (abs(r[2] - r[3]) < 1.5, whole, r[2] >= 0.55 * min(w, h)), (True, True, True))
         await drawer.device(390, 664, touch=True)
-        await asyncio.sleep(0.2)
         # a line drawn on a phone turned on its side lands where it was drawn
         await drawer.device(844, 340, touch=True, landscape=True)
-        await asyncio.sleep(0.3)
         n0 = await tv.js("CY.inspect().cur.strokes")
         await drawer.stroke('#cy-ph-board', [(0.3, 0.75), (0.6, 0.75)], touch=True)
         await tv.until(f"CY.inspect().cur.strokes === {n0 + 1}", 3)
@@ -2229,7 +2371,6 @@ async def layouts():
         await tv.shot('s-tv-result-1440')
         for w, h in [(1920, 1080), (1280, 720), (1024, 768), (800, 1000)]:
             await tv.device(w, h, dpr=1)
-            await asyncio.sleep(0.3)
             r = await tv.js("""(() => {
               const b = document.getElementById('cy-paper').getBoundingClientRect();
               const t = document.getElementById('cy-turn').getBoundingClientRect();
@@ -2281,15 +2422,23 @@ ON_SCREEN = """((sel, box) => {
 })(%s, %s)"""
 
 
+# A text in the big screen's column that takes a line more where a scrollbar makes the column narrower: gives how much
+# room is left over the column's foot.
+LONGER_BESIDE_A_BAR = """(() => {
+  const box = document.getElementById('cy-turn'), p = box.querySelector('h2 + p'), foot = box.querySelector('.cy-turnfoot');
+  const high = (w) => { p.style.width = w + 'px'; const h = p.offsetHeight; p.style.width = ''; return h; };
+  for (p.textContent = 'x'; high(box.clientWidth) === high(box.clientWidth - 15);) p.textContent += ' x';
+  return Math.floor(foot.getBoundingClientRect().top - foot.previousElementSibling.getBoundingClientRect().bottom - parseFloat(getComputedStyle(box).rowGap));
+})()"""
+
+
 async def all_on_screen(tv, sel, box, n, label):
     for w, h in TV_SIZES:
         await tv.device(w, h, dpr=1)
-        await asyncio.sleep(0.3)
         got = await tv.js(ON_SCREEN % (json.dumps(sel), json.dumps(box)))
         check(f'{label} at {w} x {h}: all {n} on the screen, no scrolling', got, [n, 0, 0, False])
         await tv.shot(f't-{label.split()[0]}-{w}x{h}')
     await tv.device(1440, 900, dpr=1)
-    await asyncio.sleep(0.2)
 
 
 async def ten():
@@ -2318,13 +2467,11 @@ async def ten():
             ('Waiting for words from 10 players.', True))
         await all_on_screen(tv, '#cy-plist > li, #cy-start, #cy-note', None, 12, 'words-lobby (the players’ own words): the players, Start and what it waits for')
         await tv.device(1280, 720, dpr=1)
-        await asyncio.sleep(0.3)
         check('... the count is whole in the first line too, which is cut in columns as narrow as these', await tv.js(
             "(e => { const n = e.firstChild, r = document.createRange(); r.setStart(n, 0); r.setEnd(n, 'no word yet'.length); "
             "return [e.textContent, r.getBoundingClientRect().right <= e.getBoundingClientRect().right - 8]; })(document.querySelector('#cy-plist .cy-pl-vip'))"),
             ['no word yet · starts the game', True])
         await tv.device(1440, 900, dpr=1)
-        await asyncio.sleep(0.2)
         await fits(ada, 'wait', ['#cy-ph-plist li:last-child', '#cy-ph-wcat', '#cy-ph-wword', '#cy-ph-wadd', '#cy-ph-door', '#cy-ph-start'], 'wait-words (ten in, words of their own)')
         await source(tv, False)
         await ada.device(390, 664, touch=False)
@@ -2373,6 +2520,14 @@ async def ten():
         await tv.until("CY.inspect().phase === 'judge'", 5)
         await all_on_screen(tv, '#cy-turn .cy-barrow, #cy-turn .cy-chip, #cy-turn .cy-linkbtn', '#cy-turn', 13,
                             'judging: the two voted for, the nine judges and both buttons')
+        await tv.device(1024, 768, dpr=1)
+        bar = "(b => [b.offsetWidth - b.clientWidth, b.scrollHeight - b.clientHeight])(document.getElementById('cy-turn'))"
+        high = 768 - await tv.js(LONGER_BESIDE_A_BAR) + 3
+        await tv.device(1024, high - 60, dpr=1)
+        had = await tv.js(bar)
+        await tv.device(1024, high, dpr=1)
+        check('... a scrollbar that came as the window was lower goes when all has room again', (had[0] > 0, await tv.js(bar)), (True, [0, 0]))
+        await tv.device(1440, 900, dpr=1)
         for ph in voters:
             await ph.tap_on('#cy-ph-no')
         await tv.until("CY.inspect().phase === 'result'", 5)
@@ -2507,7 +2662,6 @@ async def room():
         await tv.shot('k1-room-lobby')
         for w, h in TV_SIZES:
             await tv.device(w, h, dpr=1)
-            await asyncio.sleep(0.3)
             got = await tv.js("""(() => {
               const inside = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= -0.5 && r.right <= innerWidth + 0.5; };
               const c = document.getElementById('cy-roomcode');
@@ -2639,13 +2793,13 @@ async def room():
         t2 = second in (bo, dan)
         await second.stroke('#cy-ph-board', [(0.3, 0.7), (0.6, 0.75)], touch=t2)
         await tv.until("CY.inspect().cur.strokes === 2", 4)
-        t0 = time.monotonic()
+        await tv.js(LASTS % 'CY.inspect().held.length')
         await br.close(second)
         check('a phone whose page is closed: its place is held at first, and it is not yet away', (await tv.until("CY.inspect().held.length === 1", 3),
                                                                                                    (await tv.state())['players'][[p['id'] for p in s['players']].index(order[1])]['online']), (True, True))
         gone = await tv.until(f"!CY.inspect().players.find(p => p.id === {json.dumps(order[1])}).online", 14)
-        took = time.monotonic() - t0
-        check('... then it is away, some eight seconds on', (gone, 6.5 < took < 11), (True, True))
+        took = await tv.js('__lasted')
+        check('... then it is away, some eight seconds on', (gone, took is not None and 7.5 < took < 12 or took), (True, True))
         check('... its turn goes by, and the big screen offers to let a phone back in', (await tv.until(f"CY.inspect().cur.who === {json.dumps(order[2])}", 4),
                                                                                         await tv.js("!document.getElementById('cy-letin').hidden")), (True, True))
         await tv.click_on('#cy-letin')
@@ -2654,7 +2808,7 @@ async def room():
               (True, True, code, False, 'off', 0))
         check('... the widest code there is fits there too', await tv.js(WIDEST + "('cy-rejoin-code', 36)"), [True, True, True])
         check('... it says that a phone with the game open comes back by itself', await tv.js(TEXT + "('cy-rejoin-text')"),
-              f'A phone that still has the game open comes back by itself. One that does not: scan the code, or go to kvotab.se/cyklar and type {code}.')
+              f'A phone that still has the game open comes back by itself. One that does not: scan the code, or go to kvotab.se/cyklar and type {code}. A new player plays from the next round.')
         await tv.shot('k4-rejoin-room')
         # the way in changes while the panel is open (as when the relay is lost for a while): the panel follows
         await tv.js("(document.getElementById('cy-waybtn').click(), 1)")
@@ -2674,13 +2828,6 @@ async def room():
               (True, 4, True))
         check('... the panel closes by itself', await tv.until("document.getElementById('cy-rejoin').hidden", 3), True)
         phones = [back if p is second else p for p in phones]
-
-        stranger = await phone(br, 'Eve', relay=RELAY)
-        await stranger.go(URL + '#r=' + code)
-        check('a new phone during the game is turned away, by the code as by the scans', (await stranger.until("CY.inspect().lost", 8), await stranger.js(TEXT + "('cy-ph-connote')"),
-                                                                                         await tv.js("CY.inspect().players.length")),
-              (True, 'The game has already started. You can join when it is over.', 4))
-        await br.close(stranger)
 
         # ── the waiting room again: the Wi-Fi way chosen, a phone in by two scans beside the others ──
         await end_game(tv)
@@ -2932,7 +3079,6 @@ async def look():
         async def ride(where):
             for w, h in sizes:
                 await tv.device(w, h, dpr=1)
-                await asyncio.sleep(0.25)
                 spots = [await tv.js(RIDER + f"({x})") for x in (0.03, 0.2, 0.4, 0.6, 0.8, 0.96)]
                 check(f'the cyclist, {where} at {w} x {h}: on the screen all the way, in the gap under the bar, over nothing that is pressed, read or looked at',
                       (all(s and s['box'][0] >= -0.5 and s['box'][2] <= s['wide'] + 0.5 for s in spots), [s['hit'] for s in spots if s and s['hit']], {s['takes'] for s in spots if s},
@@ -2968,6 +3114,26 @@ async def look():
             await tv.shot(f'o3-draw-{t}')
         check('whoever draws has the pencil, on the big screen', await tv.js("(s => [s.content, s.animationName])(getComputedStyle(document.querySelector('.cy-sc.cy-now .cy-sc-name'), '::after'))"), ['"✎"', 'cy-scribble'])
         check('... and no other row has one', await tv.js("[...document.querySelectorAll('.cy-sc:not(.cy-now) .cy-sc-name')].every(e => getComputedStyle(e, '::after').content === 'none')"), True)
+        # the black player: seen on the blackboard too, and black on paper in both themes
+        who = (await tv.state())['cur']['who']
+        ph = by_id(await tv.state(), phones)[who]
+        await tv.js("(() => { const m = CY.test.tv().m, p = m.players.find((q) => q.id === %s), o = m.players.find((q) => q !== p && q.color === '#3b4048'); if (o) o.color = p.color; p.color = '#3b4048'; "
+                    "document.getElementById('cy-settings').dispatchEvent(new Event('close')); return 1; })()" % json.dumps(who))
+        await ph.until("CY.inspect().v.players.find((p) => p.id === CY.inspect().pid).color === '#3b4048'", 4)
+        await ph.stroke('#cy-ph-board', [(0.3, 0.5), (0.5, 0.5), (0.7, 0.5)], touch=False)
+        await tv.until("CY.inspect().cur.strokes === 1", 4)
+        colour = "((e, what) => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(e)[what]; return c.fillStyle; })"
+        for t, seen in (('light', '#3b4048'), ('dark', '#b4bcb6')):
+            for p in [tv, ph]:
+                await p.js(theme(t))
+            sheet = (await tv.js(PALETTE + "('#cy-tv')"))['--bg-primary']
+            got = await tv.js(f"[{colour}(document.querySelector('.cy-sc.cy-now'), 'borderTopColor'), {colour}(document.querySelector('#cy-tv .cy-ink-fill'), 'backgroundColor'), {colour}(document.querySelector('.cy-order .cy-order-now .cy-dot'), 'backgroundColor')]")
+            check(f'{t}: the black player\'s row, ink and dot in the order of drawing are seen on the sheet (4.5 to 1 or more)', (got, contrast(seen, sheet) >= 4.5), ([seen] * 3, True))
+            check(f'{t}: ... on their phone too', await ph.js(colour + "(document.querySelector('#cy-ph .cy-ink-fill'), 'backgroundColor')"), seen)
+            check(f'{t}: ... the ring and the letter of their face, and their lines on the paper, are black', (await tv.js(f"[{colour}(document.querySelector('.cy-sc.cy-now .cy-face'), 'borderTopColor'), {colour}(document.querySelector('.cy-sc.cy-now .cy-initial'), 'color')]"),
+                  await tv.js("(() => { const c = document.getElementById('cy-board'), x = c.getContext('2d').getImageData(Math.round(c.width * 0.5), Math.round(c.height * 0.5), 1, 1).data; return [x[0], x[1], x[2]]; })()")), (['#3b4048', '#3b4048'], [59, 64, 72]))
+            await tv.shot(f'o5-black-{t}')
+            await ph.shot(f'o5-black-phone-{t}')
         await ride('during a game')
 
         # asked for less movement: nothing moves
@@ -3119,22 +3285,20 @@ async def line_game():
         check('... the big screen says it in the place of the ink, on one line', await tv.js(LINE_TV), ['One line, until the finger lifts', 1, 0, False])
         await fits(first, 'board', ['#cy-ph-board', '#cy-ph-linehint', '#cy-ph-done'], 'board (one line a turn)')
         await first.device(390, 664, touch=t)
-        await asyncio.sleep(0.2)
         for w, h in TV_SIZES + [(800, 1000)]:
             await tv.device(w, h, dpr=1)
-            await asyncio.sleep(0.25)
             check(f'the big screen\'s turn at {w} x {h}: said on one line, nothing to scroll to', await tv.js(LINE_TV), ['One line, until the finger lifts', 1, 0, False])
         await tv.device(1440, 900, dpr=1)
-        await asyncio.sleep(0.2)
         await first.stroke('#cy-ph-board', [(0.5, 0.5)], touch=t)
         await asyncio.sleep(0.4)
+        await everyone_sees([tv], "CY.inspect().cur.strokes === 0", 3)
+        await everyone_sees(phones, "CY.inspect().pic.length === 0", 3)
         check('a tap is no line: nothing is left of it on any screen, and the turn goes on',
               (await tv.js("CY.inspect().cur.strokes"), await tv.js(turn_is), [await p.js("CY.inspect().pic.length") for p in phones], (await first.js(LINE_TOOLS))[1]),
               (0, [0, order[0]], [0, 0, 0], True))
         x, y = await finger_down(first, zigzag(0.12, n=14), touch=t)
         await tv.until("CY.inspect().cur.strokes === 1", 3)
-        await asyncio.sleep(0.3)
-        n_ph = await first.js("CY.inspect().pic.at(-1).n * 2")
+        n_ph = await at_rest(first, "CY.inspect().pic.at(-1).n * 2")
         check('a line as long as the player likes, far beyond what lots of ink is: point for point on the big screen and the other phones',
               (await tv.until(f"CY.test.tv().m.cur.strokes.at(-1).pts.length === {n_ph}", 3),
                await tv.js("CY_GAME.strokeInk(CY.test.tv().m.cur.strokes.at(-1).pts) > 6 * CY_GAME.INK.lots * CY_GAME.SIDE"),
@@ -3212,13 +3376,10 @@ async def line_game():
         check('... the big screen', await tv.js(LINE_TV), ['Ett streck, tills fingret lyfts', 1, 0, False])
         for w, h in TV_SIZES + [(800, 1000)]:
             await tv.device(w, h, dpr=1)
-            await asyncio.sleep(0.25)
             check(f'... at {w} x {h}: on one line, nothing to scroll to', await tv.js(LINE_TV), ['Ett streck, tills fingret lyfts', 1, 0, False])
         await tv.device(1440, 900, dpr=1)
-        await asyncio.sleep(0.2)
         await fits(second, 'board', ['#cy-ph-board', '#cy-ph-linehint', '#cy-ph-done'], 'board (one line a turn, Swedish)')
         await second.device(390, 664, touch=t)
-        await asyncio.sleep(0.2)
         await tv.click_on('#cy-setbtn')
         await tv.until("document.getElementById('cy-settings').open", 3)
         check('... the settings', (await tv.js("[...document.querySelectorAll('#cy-set-ink label')].map(l => l.textContent)"), await tv.js(notes)),
@@ -3231,7 +3392,7 @@ async def line_game():
         await tv.click_on('#cy-help [data-close]')
         x, y = await finger_down(second, [(0.2, 0.7), (0.3, 0.75), (0.4, 0.7)], touch=t)
         await tv.until("CY.inspect().cur.strokes === 4", 3)
-        await tv.js("(document.querySelector('#cy-turn .cy-linkbtn').click(), 1)")   # Skip this turn
+        await tv.click_on('#cy-skip')
         check('the host moves on under the finger: the turn goes by, and the line stays as far as it came',
               (await tv.until("CY.inspect().cur.turn === 5", 3), await tv.js("CY.inspect().cur.strokes"), await second.until("document.getElementById('cy-ph-tools').hidden", 3)), (True, 4, True))
         await second.release(x, y, t)
@@ -3351,8 +3512,1682 @@ async def line_pocket():
         await br.end()
 
 
+# ── Tables for the sections that follow ──────────────────────────────────────
+
+SETTINGS = {'rounds': 3, 'turns': 1, 'ink': 'some', 'timer': 0, 'cats': None, 'custom': ''}
+
+
+async def room_table(br, names, w=1440, h=900, lang='en', **settings):
+    """A big screen with a room at the relay, and players in by its code: every other one has a finger, the rest a mouse."""
+    tv = await big_screen(br, relay=RELAY, lang=lang, settings=dict(SETTINGS, **settings), w=w, h=h)
+    code = await tv.js("CY.inspect().room")
+    phones, touch = [], {}
+    for k, n in enumerate(names):
+        touch[n] = k % 2 == 1
+        phones.append(await join_room(br, code, n, touch=touch[n]))
+    await tv.until(f"CY.inspect().players.filter(p => p.name).length === {len(names)}", 6)
+    return tv, code, phones, touch
+
+
+async def press(ph, selector, touch):
+    await (ph.tap_on if touch[ph.name] else ph.click_on)(selector)
+
+
+async def deal_in(tv, phones, touch, game='CY.inspect()'):
+    """Every card seen, and the drawing on."""
+    for p in phones:
+        await p.until("CY.inspect().screen === 'reveal'", 6)
+        await hold_card(p, touch[p.name])
+    return await tv.until(f"{game}.phase === 'draw'", 6)
+
+
+async def draw_all(tv, phones, touch, game='CY.inspect()', skip=()):
+    """Each in turn draws one line across the paper, at a height of its own, and is done; those in skip pass theirs.
+    Gives the players' ids in the order they drew."""
+    s = await tv.js(game)
+    ph_of = by_id(s, phones)
+    done = []
+    for k, pid in enumerate(s['cur']['order']):
+        ph = ph_of[pid]
+        await ph.until("CY.inspect().screen === 'board' && !document.getElementById('cy-ph-tools').hidden", 6)
+        if ph.name not in skip:
+            y = 0.15 + 0.7 * k / max(1, len(s['cur']['order']) - 1)
+            await ph.stroke('#cy-ph-board', [(0.15, y), (0.4, y), (0.6, y), (0.8, y)], touch=touch[ph.name])
+            done.append(pid)
+            await tv.until(f"{game}.cur.strokes === {len(done)}", 4)
+        await press(ph, '#cy-ph-done', touch)
+        await tv.until(f"{game}.phase !== 'draw' || {game}.cur.turn === {k + 1}", 4)
+    return done
+
+
+async def vote_for(ph, pid, touch):
+    """A player chosen on a phone, and the vote given."""
+    await ph.until("CY.inspect().screen === 'vote'", 5)
+    await press(ph, f'[id="cy-vote-{pid}"]', touch)
+    await ph.until("!document.getElementById('cy-ph-voteok').disabled", 3)
+    await press(ph, '#cy-ph-voteok', touch)
+    return await ph.until(f"CY.inspect().v.myVote === {json.dumps(pid)} && !document.querySelector('.cy-votebtn')", 4)
+
+
+async def screen_again(br, old, relay=None, lang='en', at='', w=1440, h=900, name='tv', pre=''):
+    """The page that runs a game opened anew in the same browser, once its tab has been closed: what it kept is there."""
+    tv = await br.again(old, name)
+    await tv.device(w, h, dpr=1 if w > 600 else 3)
+    await tv.call('Page.addScriptToEvaluateOnNewDocument', {'source': relay_named(relay) + SHARING + CAMERA + '\nwindow.__camGranted = true;\n' + pre})
+    await tv.go(URL + at)
+    return tv
+
+
+# ── A game kept ──────────────────────────────────────────────────────────────
+
+# What the browser has written down of a game: null for none.
+KEPT = "JSON.parse(localStorage.getItem('cyklar.game.v1'))"
+# A game as it stands, but for its clock and who is there.
+FACTS = """((g) => [g.phase, g.round, g.cur.word, g.cur.cat, g.cur.cyclist, g.cur.order.join(), g.cur.turn, g.cur.strokes, g.cur.ink, g.players.map((p) => [p.name, p.color, p.score])])"""
+ASKED = "document.getElementById('cy-back').open"
+# A wait of so many milliseconds in a page's script made shorter, for one that would take the test too long.
+SHORT = "(() => { const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(f, ms === %d ? %d : ms, ...a); return 1; })()"
+
+
+async def keep():
+    """By a room's code: the page of the big screen closed and opened anew, one answer after the other."""
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+    try:
+        tv, code, phones, touch = await room_table(br, ['Ada', 'Bo', 'Cecilia'], timer=60)
+        ada, bo, cecilia = phones
+        for p in phones:   # (a face each, so that whoever's page is closed further down has one)
+            await press(p, '#cy-ph-edit', touch)
+            await p.until("CY.inspect().screen === 'profile'", 3)
+            await p.stroke('#cy-ph-face', [(0.3, 0.3), (0.5, 0.7), (0.7, 0.3)], touch=touch[p.name])
+            await press(p, '#cy-ph-ready', touch)
+        faces = "[...document.querySelectorAll('.cy-sc')].map(li => !!li.querySelector('.cy-face canvas'))"
+        await tv.until("Object.values(CY.test.tv().avatars).filter(a => a.length === 1).length === 3", 5)
+        check('in the waiting room no game is written down', await tv.js(KEPT), None)
+        await ada.click_on('#cy-ph-start')
+        check('a game that starts is written down in the browser', await tv.until(f"({KEPT} || {{}}).id === CY.inspect().game && CY.inspect().written", 5), True)
+        await deal_in(tv, phones, touch)
+        s = await tv.state()
+        ph_of = by_id(s, phones)
+        order = s['cur']['order']
+        first = ph_of[order[0]]
+        await first.stroke('#cy-ph-board', [(0.2, 0.3), (0.4, 0.35), (0.6, 0.3)], touch=touch[first.name])
+        check('... and a line drawn, a moment after it', await tv.until(f"{KEPT}.match.cur.strokes.length === 1 && {KEPT}.match.cur.strokes[0].pts.length > 4", 5), True)
+        was = await tv.js(FACTS + "(CY.inspect())")
+        t0 = time.monotonic()
+        left = await tv.js("(CY.test.tv().m.cur.deadline - Date.now()) / 1000")
+
+        # one phone's page goes, then the game's own
+        gone = next(p for p in phones if p is not first)
+        rest = [p for p in phones if p is not gone]
+        await br.close(gone)
+        await tv.until("CY.inspect().held.length === 1", 4)
+        await br.close(tv)
+        spent = time.monotonic() - t0
+        check('the big screen\'s page closed in the middle of the game: its phones are told that it is away, not that it is over',
+              (await everyone_sees(rest, "CY.inspect().away && !CY.inspect().lost", 8), [await p.js(TEXT + "('cy-ph-awaytext')") for p in rest]), (True, ['The game is away. Waiting for it to come back…'] * 2))
+        tv = await screen_again(br, tv, relay=RELAY)
+        check('opened anew it asks whether to go on, and until that is answered opens no room',
+              (await tv.until(ASKED, 6), await tv.js(TEXT + "('cy-back-title')"), await tv.js("[CY.inspect().phase, CY.inspect().room]"), await everyone_sees(rest, "CY.inspect().away")),
+              (True, 'Go on with the game?', ['lobby', ''], True))
+        text = await tv.js(TEXT + "('cy-back-text')")
+        check('... it says when that was, and that the phones come back by themselves', bool(re.fullmatch(
+            r'The page was closed or loaded again in the middle of a game \(\d\d:\d\d\)\. It is as you left it\. Phones that still have the game open come back by themselves\.', text)) or text, True)
+        check('... which round it was in, and who plays, with their points', (await tv.js(TEXT + "('cy-back-how')"), sorted(await tv.js("[...document.querySelectorAll('#cy-back-list li')].map(li => [li.children[1].textContent, li.children[2].textContent])"))),
+              ('Round 1 of 3', [['Ada', '0 points'], ['Bo', '0 points'], ['Cecilia', '0 points']]))
+        check('... the keyboard is at Go on, and both answers are within reach', (await tv.js("document.activeElement.id"), await tv.reachable('#cy-back-go'), await tv.reachable('#cy-back-new')), ('cy-back-go', True, True))
+        await tv.shot('t1-asked')
+        for _ in range(3):
+            await tv.key('Escape')
+        await tv.js("document.getElementById('cy-back').dispatchEvent(new MouseEvent('click', { bubbles: true }))")
+        check('... neither Escape nor a press beside it puts the question away', (await tv.until(ASKED, 3), await tv.js("CY.inspect().kept !== ''"), await tv.js("document.activeElement.id")), (True, True, 'cy-back-go'))
+        await tv.js(WATCH)
+        await asyncio.sleep(1.5)   # (time that must not count: the turn's clock stands while the question is open)
+        await tv.click_on('#cy-back-go')
+        check('Go on: the round as it was, the word, the cyclist, the order, the picture and the points', (await tv.until("CY.inspect().phase === 'draw'", 4), await tv.js(FACTS + "(CY.inspect())") == was), (True, True))
+        check('... in its room, where its phones find it by themselves', (await everyone_sees(rest, "CY.inspect().connected && !CY.inspect().away && CY.inspect().screen === 'board'", 10), await tv.js("CY.inspect().room")), (True, code))
+        check('... and with them the picture', await everyone_sees(rest, "CY.inspect().pic.length === 1 && CY.inspect().pic[0].n > 2"), True)
+        gid = next(i for i, p in ph_of.items() if p is gone)
+        check('... the clock waits for the one who is not back, on the big screen and on the phones', (
+            await tv.until("CY.inspect().awaited.length === 1 && CY.inspect().paused", 4), await tv.js(TEXT + "('cy-clock')"), await first.until("document.getElementById('cy-ph-time').textContent === 'Paused'", 3),
+            await tv.js(f"document.querySelector('.cy-sc[data-pid=\"{gid}\"]').innerText.includes('on the way back')")), (True, 'Waiting for the phones', True, True))
+        check('... the way in is offered, for a phone that is out', await tv.js("[document.getElementById('cy-letin').hidden, document.getElementById('cy-letin').textContent]"), [False, 'Let a phone back in'])
+        await tv.shot('t2-waiting')
+        stood = await tv.js("CY.test.tv().pausedLeft / 1000")
+        check('... and everyone has the face they drew, the one who is not back too', await tv.js(faces), [True] * 3)
+        check('... at what was left of the turn when the page was closed', left - spent - 0.1 < stood <= left or (left, spent, stood), True)
+        await asyncio.sleep(1.2)   # (time that must not count)
+        t0 = time.monotonic()
+        back = await join_room(br, code, gone.name, again_of=gone, ready=False, touch=touch[gone.name])
+        on = await tv.until("!CY.inspect().paused && !CY.inspect().awaited.length", 6)
+        left = await tv.js("(CY.test.tv().m.cur.deadline - Date.now()) / 1000")
+        spent = time.monotonic() - t0
+        check('... with the last one back the clock goes on from where it stood', (on, stood - spent - 0.1 < left <= stood + 0.05 or (stood, spent, left)), (True, True))
+        check('... no one was out of the game or marked away meanwhile', (await tv.js("__away"), await tv.js("CY.inspect().links.length")), ([], 3))
+        phones = [back if p is gone else p for p in phones]
+        ph_of = by_id(await tv.state(), phones)
+        await first.stroke('#cy-ph-board', [(0.3, 0.6), (0.6, 0.65)], touch=touch[first.name])
+        check('... whoever was drawing draws on', await tv.until("CY.inspect().cur.strokes === 2", 4), True)
+        await press(first, '#cy-ph-done', touch)
+        await tv.until("CY.inspect().cur.turn === 1", 4)
+
+        # the clock stopped by hand stays so; and one who does not come back
+        await tv.click_on('#cy-pausebtn')
+        await tv.until("CY.inspect().paused", 3)
+        gone = ph_of[order[2]]
+        await br.close(gone)
+        await tv.until("CY.inspect().held.length === 1", 4)
+        check('the page of a game that is kept is loaded again: the browser does not ask first', (await tv.reload(), tv.leaving), (True, 0))
+        await tv.until(ASKED, 6)
+        await tv.js(SHORT % (20000, 1500))
+        await tv.key('Enter')
+        check('Enter goes on', await tv.until("CY.inspect().phase === 'draw'", 4), True)
+        rest = [p for p in phones if p is not gone]
+        check('... a phone that has not come back in twenty seconds is away (here made shorter), and is waited for no more', (
+            await everyone_sees(rest, "CY.inspect().connected && !CY.inspect().away", 10), await tv.until(f"!CY.inspect().awaited.length && !CY.inspect().players.find(p => p.id === {json.dumps(order[2])}).online", 8)), (True, True))
+        check('... a clock that had been stopped by hand still stands', (await tv.js("CY.inspect().paused"), await tv.js(TEXT + "('cy-clock')")), (True, 'Paused'))
+        await tv.click_on('#cy-pausebtn')
+        check('... until it is started by hand', (await tv.until("!CY.inspect().paused", 3), bool(re.fullmatch(r'\d+ s', await tv.js(TEXT + "('cy-clock')")))), (True, True))
+
+        # start afresh
+        await tv.reload()
+        await tv.until(ASKED, 6)
+        await tv.click_on('#cy-back-new')
+        check('Start afresh: the waiting room, the same players in it with no points, and the game kept no more', (
+            await tv.until("CY.inspect().phase === 'lobby' && !document.getElementById('cy-back').open", 4), await everyone_sees(rest, "CY.inspect().connected && CY.inspect().screen === 'wait'", 10),
+            sorted((p['name'], p['score']) for p in (await tv.state())['players']), await tv.js(KEPT), await tv.js("CY.inspect().room")),
+            (True, True, sorted((p.name, 0) for p in rest), None, code))
+        for p in [tv] + rest:
+            check(f'a game kept: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+async def keeptabs():
+    """A game kept, and the other tabs of the browser; what is no longer offered; and a browser that keeps nothing."""
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+    try:
+        tv, code, phones, touch = await room_table(br, ['Ada', 'Bo', 'Cecilia'])
+        await tv.click_on('#cy-start')
+        await deal_in(tv, phones, touch)
+        await draw_all(tv, phones, touch)
+        await tv.until("CY.inspect().phase === 'vote'", 4)
+        await tv.until(f"{KEPT}.match.phase === 'vote'", 4)
+        # another tab while the game goes on in this one
+        other = await screen_again(br, tv, relay=RELAY, name='another tab')
+        check('another tab of the same browser while the game goes on: it is not asked, and has a room of its own', (
+            await other.until("CY.inspect().room", 10), await other.js(ASKED), await other.js("CY.inspect().room") != code), (True, False, True))
+        await br.close(other)
+        check('... the game in the first is still the one written down', (await tv.js("CY.inspect().phase"), await tv.js(f"{KEPT}.id === CY.inspect().game")), ('vote', True))
+        # ... also where the tab with the game is busy, and answers after the question has been put
+        await tv.js("(() => { const bc = CY.test.tv().bc, f = bc.onmessage; bc.onmessage = (e) => { if (e.data.t === 'running?') window.__asked = () => f(e); else f(e); }; return 1; })()")
+        other = await screen_again(br, tv, relay=RELAY, name='another tab')
+        check('... a tab with the game that is too busy to say so in time: the question is there', (await other.until(ASKED, 6), await tv.until("!!window.__asked", 4)), (True, True))
+        await tv.js("(__asked(), 1)")
+        check('... and goes when it does say so', (await other.until(f"!{ASKED} && CY.inspect().room", 10), await other.js("CY.inspect().phase"), await tv.js("CY.inspect().phase")), (True, 'lobby', 'vote'))
+        await br.close(other)
+        copy = await tv.js(KEPT)
+        # both opened after it was closed: both ask, and one takes it
+        await br.close(tv)
+        a = await screen_again(br, tv, relay=RELAY, name='one tab')
+        b = await screen_again(br, tv, relay=RELAY, name='the other tab')
+        check('two tabs opened after the game\'s page was closed: both ask', (await a.until(ASKED, 6), await b.until(ASKED, 6)), (True, True))
+        await a.click_on('#cy-back-go')
+        check('... one takes it, with its phones', (await a.until("CY.inspect().phase === 'vote'", 4), await everyone_sees(phones, "CY.inspect().connected && !CY.inspect().away && CY.inspect().screen === 'vote'", 10), await a.js("CY.inspect().room")), (True, True, code))
+        check('... the other\'s question goes by itself, and it has a room of its own', (await b.until(f"!{ASKED} && CY.inspect().room", 10), await b.js("CY.inspect().phase"), await b.js("CY.inspect().room") != code), (True, 'lobby', True))
+        await br.close(b)
+        # played on, then ended by hand: nothing is kept
+        s = await a.state()
+        for p in phones:
+            await vote_for(p, next(q['id'] for q in s['players'] if q['name'] != p.name), touch)
+        check('... and the game goes on where it was: the votes, and the guess', await a.until("['guess', 'vote'].includes(CY.inspect().phase) && (CY.inspect().phase === 'guess' || CY.inspect().cur.ballot === 2)", 5), True)
+        await end_game(a)
+        await a.until("CY.inspect().phase === 'lobby'", 4)
+        check('a game that is ended is kept no more', await a.js(KEPT), None)
+
+        # a game kept too long, one that is over, one that is damaged
+        put = "(k => (localStorage.setItem('cyklar.game.v1', JSON.stringify(k)), 1))"
+        hour = 3600000
+
+        async def offered(what):
+            """The page opened with this written down: whether it asks, once it has had the time to."""
+            await a.js(f"{put}({json.dumps(what)})")
+            await a.js("(CY.test.tv().left = true, 1)")   # (this page's own say about it is not wanted)
+            await a.reload()
+            await a.until(f"{ASKED} || CY.inspect().room", 12)
+            return await a.js(ASKED)
+
+        now = await a.js("Date.now()")
+        check('a game kept eleven hours ago is offered', await offered(dict(copy, at=now - 11 * hour)), True)
+        check('... one of thirteen hours ago is not, and is thrown away', (await offered(dict(copy, at=now - 13 * hour)), await a.js(KEPT)), (False, None))
+        over = await a.js("""((k) => { const G = CY_GAME, now = Date.now(), m = G.unpack(k.match, 7, now), c = m.cur;
+          m.settings.rounds = 1;
+          for (const id of c.ids) G.vote(m, id, id === c.cyclist ? c.ids.find((x) => x !== id) : c.cyclist);
+          G.makeGuess(m, c.cyclist, c.word);
+          if (m.phase === 'judge') for (const id of c.ids) G.judge(m, id, true);
+          G.next(m);
+          return Object.assign({}, k, { match: G.pack(m, now) }); })(%s)""" % json.dumps(copy))
+        check('(a game that is over, by the rules themselves)', (over['match']['phase'], len(over['match']['history'])), ('final', 1))
+        check('one that was over an hour and a half ago is not offered', await offered(dict(over, at=now - 1.5 * hour)), False)
+        check('... half an hour ago it is, as one that is over with its pictures', (await offered(dict(over, at=now - 0.5 * hour)), await a.js(TEXT + "('cy-back-how')")), (True, 'Over, with its pictures kept'))
+        await a.click_on('#cy-back-go')
+        check('... Go on shows its end again: the points and the picture', (await a.until("CY.inspect().phase === 'final'", 4), await a.js("document.querySelectorAll('.cy-standings li').length"), await a.js("document.querySelectorAll('#cy-over .cy-gallery canvas').length")), (True, 3, 1))
+        for what, k in (('of another form', dict(copy, match=dict(copy['match'], v=99))), ('with no match in it', dict(copy, match=None)), ('that is no game', {'id': 'x', 'at': now, 'match': 'nonsense'})):
+            check(f'something {what} is not offered, and breaks nothing', (await offered(dict(k, at=now)), a.errors), (False, []))
+
+        # a browser that keeps nothing
+        full = await screen_again(br, a, relay=RELAY, name='no room to keep it', pre="""
+          { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'cyklar.game.v1') throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; }""")
+        code = await full.until("CY.inspect().room", 10) and await full.js("CY.inspect().room")
+        phones = [await join_room(br, code, n, touch=touch[n]) for n in ('Dan', 'Eva', 'Fia') if touch.setdefault(n, False) is False]
+        await full.until("CY.inspect().players.filter(p => p.name).length === 3", 5)
+        await full.click_on('#cy-start')
+        await full.until("CY.inspect().phase === 'reveal'", 4)
+        check('a browser that will not keep the game: it is played all the same', (await full.js("CY.inspect().written"), await full.js(KEPT), full.errors), (False, None, []))
+        await full.reload()
+        check('... and then the browser asks before its page is left, and the phones are told that the game is over', (full.leaving, await phones[0].until("CY.inspect().lost", 8), await phones[0].js(TEXT + "('cy-ph-losttext')")),
+              (1, True, 'The game is over, or its page was closed.'))
+        for p in [a, full] + phones:
+            check(f'a game kept, and other tabs: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+async def keepscan():
+    """Over the Wi-Fi: the phones scan their way back."""
+    br = Browser()
+    await br.start()
+    try:
+        tv, phones = await table(br, ['Ada', 'Bo', 'Cecilia'], settings=dict(SETTINGS, timer=30))
+        await phones[0].click_on('#cy-ph-start')
+        await tv.until("CY.inspect().phase === 'reveal'", 4)
+        touch = {'Ada': False, 'Bo': True, 'Cecilia': False}
+        await deal_in(tv, phones, touch)
+        s = await tv.state()
+        first = by_id(s, phones)[s['cur']['order'][0]]
+        await first.stroke('#cy-ph-board', [(0.2, 0.3), (0.5, 0.35), (0.7, 0.3)], touch=touch[first.name])
+        await tv.until(f"{KEPT}.match.cur.strokes.length === 1", 5)
+        was = await tv.js(FACTS + "(CY.inspect())")
+        check('over the Wi-Fi the browser asks before the page is left: the phones would have to scan their way back', (await tv.reload(), tv.leaving), (True, 1))
+        check('... opened anew it asks whether to go on, and says how the phones come back', (await tv.until(ASKED, 6), (await tv.js(TEXT + "('cy-back-text')")).endswith(
+            'The phones come back by scanning a code again: it is shown when you go on.')), (True, True))
+        check('... they have lost contact', await everyone_sees(phones, "CY.inspect().screen === 'lost'", 15), True)
+        await tv.click_on('#cy-back-go')
+        check('Go on: the game as it was, and the code to come back by shown at once', (await tv.until("CY.inspect().phase === 'draw' && !document.getElementById('cy-rejoin').hidden", 4), await tv.js(FACTS + "(CY.inspect())") == was,
+                                                                                    await tv.js(TEXT + "('cy-rejoin-title')"), await tv.until("!!document.querySelector('#cy-qr2 svg')", 4)), (True, True, 'Back in the game', True))
+        # (the camera was not allowed before: its button is in the panel)
+        if not await tv.until("CY.inspect().cam === 'on'", 4):
+            await camera_on(tv)
+        check('... with the camera for their codes, and the clock waiting', (await tv.js("CY.inspect().cam"), await tv.js("CY.inspect().awaited.length"), await tv.js(TEXT + "('cy-clock')")), ('on', 3, 'Waiting for the phones'))
+        await tv.shot('t3-scan-back')
+        back = []
+        for k, p in enumerate(phones):
+            await br.close(p)
+            q = await join(br, tv, p.name, again_of=p, ready=False, touch=touch[p.name])
+            back.append(q)
+            check(f'... {p.name} back by a scan: the same player, in the game at once', (await q.until("CY.inspect().screen === 'board' && CY.inspect().pic.length === 1", 6), await tv.js("CY.inspect().players.length"), await tv.js("CY.inspect().awaited.length")),
+                  (True, 3, 2 - k))
+            if k < 2:
+                check('... the code stays up for the others', await tv.js("[document.getElementById('cy-rejoin').hidden, CY.inspect().paused]"), [False, True])
+        check('... all back: the code is put away, and the clock runs', (await tv.until("document.getElementById('cy-rejoin').hidden && !CY.inspect().paused", 4), await tv.until("CY.inspect().cam === 'off'", 3)), (True, True))
+        for p in [tv] + back:
+            check(f'a game kept, by scans: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+
+
+async def keepphone():
+    """With phones only: the page of the phone that runs the game."""
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+    try:
+        hanna = await pocket_host(br, 'Hanna', relay=RELAY, settings=dict(SETTINGS, timer=60))
+        await hanna.click_on('#cy-ph-pocket')
+        await named(hanna, 'Hanna')
+        await hanna.until("CY.inspect().tv.room", 8)
+        code = await hanna.js("CY.inspect().tv.room")
+        ivar = await join_room(br, code, 'Ivar', touch=True)
+        jon = await join_room(br, code, 'Jon')
+        phones = [hanna, ivar, jon]
+        touch = {'Hanna': False, 'Ivar': True, 'Jon': False}
+        await hanna.until("CY.inspect().tv.players.filter(p => p.name).length === 3", 5)
+        await hanna.click_on('#cy-ph-start')
+        await deal_in(hanna, phones, touch, 'CY.inspect().tv')
+        await draw_all(hanna, phones, touch, 'CY.inspect().tv')
+        await hanna.until("CY.inspect().tv.phase === 'vote'", 4)
+        was = await hanna.js(FACTS + "(CY.inspect().tv)")
+        check('the phone that runs the game keeps it too', await hanna.js(f"{KEPT}.id === CY.inspect().tv.game && {KEPT}.pocket"), True)
+        await hanna.reload()
+        check('its page loaded again: the phone asks whether to go on, and the others wait for it', (await hanna.until(ASKED, 6), await hanna.reachable('#cy-back-go'), await hanna.reachable('#cy-back-new'),
+                                                                                              await everyone_sees([ivar, jon], "CY.inspect().away && !CY.inspect().lost", 8)), (True, True, True, True))
+        await hanna.shot('t4-phone-asked')
+        await hanna.click_on('#cy-back-go')
+        check('... Go on: the round as it was, its own player in it, and the others back by themselves', (
+            await everyone_sees(phones, "CY.inspect().connected && !CY.inspect().away && CY.inspect().screen === 'vote' && CY.inspect().pic.length === 3", 10), await hanna.js(FACTS + "(CY.inspect().tv)") == was, await hanna.js("CY.inspect().tv.room")), (True, True, code))
+        await br.close(hanna)
+        # the page opened plainly: the choice, with the game first
+        again = await screen_again(br, hanna, relay=RELAY, w=390, h=664, name='Hanna')
+        check('the page opened plainly on that phone: the game is the first thing to choose', (await again.until("CY.inspect().screen === 'start' && !document.getElementById('cy-ph-kept').hidden", 6), await again.js(ASKED), await again.reachable('#cy-ph-goon'),
+                                                                                              await again.js("[...document.querySelectorAll('.cy-ph-screen:not([hidden]) .cy-btn.cy-go')].filter(e => e.getClientRects().length && !e.closest('form')).map(e => e.id)")), (True, False, True, ['cy-ph-goon']))
+        text = await again.js(TEXT + "('cy-ph-kepttext')")
+        check('... with when it was, its round and its players', bool(re.fullmatch(r'\d\d:\d\d · Round 1 of 3 · (Hanna|Ivar|Jon), (Hanna|Ivar|Jon) and (Hanna|Ivar|Jon)', text)) or text, True)
+        await fits(again, 'start', ['#cy-ph-goon', '#cy-ph-code', '#cy-ph-pocket', '#cy-ph-astv', '#cy-ph-help0'], 'start (with a game to go on with)')
+        await again.device(390, 664)
+        await again.shot('t5-choice-kept')
+        await again.click_on('#cy-ph-goon')
+        phones[0] = again
+        check('... chosen, it goes on at once: the phone runs it again, and the others are back', (
+            await again.until("CY.inspect().role === 'pocket' && CY.inspect().tv.phase === 'vote'", 6), await again.js(ASKED), await everyone_sees(phones, "CY.inspect().connected && !CY.inspect().away && CY.inspect().screen === 'vote'", 10), await again.js("location.hash")), (True, False, True, '#p'))
+        # its own player leads the game from the sheet, whoever is first in the list
+        await again.js("(CY.test.tv().m.players.reverse(), document.getElementById('cy-settings').dispatchEvent(new Event('close')), 1)")
+        check('(its player is not the first in the list now)', await again.until("CY.inspect().v.players[0].id !== CY.inspect().pid", 4), True)
+        await host_do(again, '#cy-host-skip')
+        check('the phone that runs the game leads it, first in the list or not', await again.until("CY.inspect().tv.phase === 'guess'", 5), True)
+        # the page opened once more in that browser, while the game goes on in this tab
+        await again.js("(() => { const bc = CY.test.tv().bc, f = bc.onmessage; bc.onmessage = (e) => { if (e.data.t === 'running?') window.__asked = () => f(e); else f(e); }; return 1; })()")
+        third = await screen_again(br, hanna, relay=RELAY, w=390, h=664, name='a third')
+        kept_there = SHOWN + "('cy-ph-goon')"
+        check('the game in a tab that is too busy to say so: it is offered in another', (await third.until(kept_there, 6), await again.until("!!window.__asked", 4)), (True, True))
+        await again.js("(__asked(), 1)")
+        check('... and no longer when it has said so: a game of one\'s own is the first thing to choose again', (await third.until("!" + kept_there, 4), await third.js("document.getElementById('cy-ph-pocket').classList.contains('cy-go')")), (True, True))
+        await br.close(third)
+        await br.close(again)
+        # ... or another game chosen in its place
+        other = await screen_again(br, hanna, relay=RELAY, w=390, h=664, name='Hanna')
+        await other.until("!document.getElementById('cy-ph-kept').hidden", 6)
+        await other.click_on('#cy-ph-pocket')
+        check('another game started in its place: no more questions, and a room of its own', (await other.until("CY.inspect().role === 'pocket' && CY.inspect().tv.room", 10), await other.js(ASKED), await other.js("CY.inspect().tv.phase"), await other.js("CY.inspect().tv.room") != code), (True, False, 'lobby', True))
+        for p in [other, ivar, jon]:
+            check(f'a game kept on a phone: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+# ── A player who comes in during a game ──────────────────────────────────────
+
+async def late():
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+    try:
+        tv, code, phones, touch = await room_table(br, ['Ada', 'Bo', 'Cecilia'])
+        ada, bo, cecilia = phones
+        await ada.click_on('#cy-ph-start')
+        await tv.until("CY.inspect().phase === 'reveal'", 4)
+        check('during a game the big screen offers to let a player in', await tv.js("[document.getElementById('cy-letin').hidden, document.getElementById('cy-letin').textContent]"), [False, 'Let a player in'])
+        await tv.click_on('#cy-letin')
+        check('... the room\'s code and letters, for a phone that is new', (await tv.js(TEXT + "('cy-rejoin-title')"), await tv.js(TEXT + "('cy-rejoin-text')"), await tv.js(TEXT + "('cy-rejoin-code')"), await tv.js("!!document.querySelector('#cy-qr2 svg')")),
+              ('Let a player in', f'Scan the code with the phone’s camera, or go to kvotab.se/cyklar on the phone and type {code}. A new player plays from the next round.', code, True))
+        await tv.shot('u1-let-in')
+        eve = await join_room(br, code, 'Eve', touch=True, ready=False)
+        touch['Eve'] = True
+        check('a phone that comes in while the cards are looked at says who it is first', (await eve.until("CY.inspect().screen === 'profile'", 5), await eve.js("CY.inspect().v.role == null")), (True, True))
+        check('... the code is put away on the big screen', await tv.until("document.getElementById('cy-rejoin').hidden", 4), True)
+        eid = await eve.js("CY.inspect().pid")
+        row = f"document.querySelector('.cy-sc[data-pid=\"{eid}\"]').innerText.replace(/\\s+/g, ' ')"
+        check('... where it stands among the players, as one of the next round', await tv.js(f"[{row}.includes('choosing a name'), {row}.includes('next round')]"), [True, True])
+        await eve.type_into('#cy-ph-nameinput', 'Eve')
+        await eve.tap_on('#cy-ph-ready')
+        check('named, it looks on: no card to see, and it is told when it plays', (await eve.until("CY.inspect().screen === 'board'", 5), await eve.js(TEXT + "('cy-ph-turn')"), await eve.js(TEXT + "('cy-ph-watchnote')"), await eve.js(SHOWN + "('cy-ph-peek')"), await eve.js(SHOWN + "('cy-ph-tools')")),
+              (True, 'The others are looking at their cards.', 'You play from the next round.', False, False))
+        await fits(eve, 'board', ['#cy-ph-board', '#cy-ph-watchnote'], 'board (a player who looks on, the cards)')
+        s = await tv.state()
+        check('... the round is the others\': no card, no turn and no chance to be out cycling for one who came late', (len(s['cur']['order']), eid in s['cur']['order'], s['cur']['cyclist'] == eid, await eve.js("CY.inspect().v.secret == null")), (3, False, False, True))
+        check('... nor is the word told on that phone in any other way', s['cur']['word'].lower() in (await eve.js("JSON.stringify(CY.inspect().v)")).lower(), False)
+        await deal_in(tv, phones, touch)
+        check('the cards seen by the three, the drawing starts: the late one is not waited for', await eve.until("CY.inspect().v.phase === 'draw' && document.getElementById('cy-ph-turn').textContent.includes('is drawing')", 4), True)
+        await fits(eve, 'board', ['#cy-ph-board', '#cy-ph-watchnote', '#cy-ph-reacts button:last-child'], 'board (a player who looks on)')
+        ids = await draw_all(tv, phones, touch)
+        check('... and sees every line', await eve.until("CY.inspect().pic.length === 3", 4), True)
+        await tv.until("CY.inspect().phase === 'vote'", 4)
+        check('the votes: the late one has none to give', (await eve.until("CY.inspect().v.phase === 'vote' && CY.inspect().screen === 'board'", 4), await eve.js(TEXT + "('cy-ph-turn')"), await eve.js("document.querySelectorAll('.cy-votebtn').length")), (True, 'Who is out cycling?', 0))
+        ph_of = by_id(s, phones)
+        cyc = s['cur']['cyclist']
+        check('... and none of the others can vote for them', [await p.js(f"CY.inspect().v.canVote.includes({json.dumps(eid)})") for p in phones], [False] * 3)
+        for pid, p in ph_of.items():
+            await vote_for(p, cyc if pid != cyc else next(i for i in ids if i != cyc), touch)
+        check('... when the three have voted the game goes on', await tv.until("CY.inspect().phase === 'guess'", 4), True)
+        await ph_of[cyc].type_into('#cy-ph-guessinput', 'zzz')
+        await press(ph_of[cyc], '#cy-ph-guessgo', touch)
+        await tv.until("CY.inspect().phase === 'judge'", 4)
+        check('... the judging is the others\' too', (await eve.until("CY.inspect().v.phase === 'judge' && CY.inspect().screen === 'guess'", 4), await eve.js(SHOWN + "('cy-ph-yes')")), (True, False))
+        for pid, p in ph_of.items():
+            if pid != cyc:
+                await press(p, '#cy-ph-no', touch)
+        await tv.until("CY.inspect().phase === 'result'", 4)
+        check('the result: no points of a round that was not theirs, and when they play', (await eve.until("CY.inspect().screen === 'result'", 4), await eve.js(TEXT + "('cy-ph-respoints')"), (await eve.js(TEXT + "('cy-ph-restext')")).endswith('You play from the next round.')), (True, '', True))
+        check('... the others have theirs', all([(await p.js(TEXT + "('cy-ph-respoints')")).startswith('+') for p in phones]), True)
+        await eve.shot('u2-late-result')
+        await tv.click_on('#cy-next')
+        phones.append(eve)
+        check('the next round: a card for the late one too, and a turn', (await everyone_sees(phones, "CY.inspect().screen === 'reveal' && ['artist', 'cyclist'].includes(CY.inspect().v.role)", 5), eid in (await tv.state())['cur']['order'], await tv.js("CY.inspect().players.some(p => p.late)")), (True, True, False))
+        await deal_in(tv, phones, touch)
+        await tv.until("CY.inspect().phase === 'draw'", 4)
+        s = await tv.state()
+        nxt = by_id(s, phones)[s['cur']['order'][1]]
+        check('whoever draws next is told so, and no other', [(await p.until("CY.inspect().v.phase === 'draw'", 3), await p.js(TEXT + "('cy-ph-watchnote')")) for p in phones], [(True, 'You are next!' if p is nxt else '') for p in phones])
+
+        # one who comes in and has not said who they are
+        mute = await join_room(br, code, 'Fia', ready=False)
+        mid = await mute.js("CY.inspect().pid")
+        await draw_all(tv, phones, touch)
+        for step in ('vote', 'guess'):
+            await tv.until(f"CY.inspect().phase === '{step}'", 4)
+            await tv.click_on('#cy-skip')
+        await tv.until("CY.inspect().phase === 'result'", 4)
+        await tv.click_on('#cy-next')
+        await tv.until("CY.inspect().phase === 'reveal' && CY.inspect().round === 3", 4)
+        check('one who has not said who they are by then is not dealt in: they still can say it, and play the round after', (mid in (await tv.state())['cur']['order'], await mute.js("CY.inspect().screen")), (False, 'profile'))
+        await tv.click_on('#cy-skip')
+        await tv.until("CY.inspect().phase === 'draw'", 4)
+        while await tv.js("CY.inspect().phase") == 'draw':
+            turn = await tv.js("CY.inspect().cur.turn")
+            await tv.click_on('#cy-skip')
+            await tv.until(f"CY.inspect().phase !== 'draw' || CY.inspect().cur.turn !== {turn}", 4)
+        for step in ('vote', 'guess'):
+            await tv.until(f"CY.inspect().phase === '{step}'", 4)
+            await tv.click_on('#cy-skip')
+        await tv.until("CY.inspect().phase === 'result'", 4)
+        await tv.click_on('#cy-next')
+        await tv.until("CY.inspect().phase === 'final'", 4)
+        check('the end: whoever has played is in the list with their points, whoever only looked on is not', sorted(await tv.js("[...document.querySelectorAll('.cy-standings .cy-st-name')].map(e => e.textContent)")), ['Ada', 'Bo', 'Cecilia', 'Eve'])
+        check('... the big screen no longer offers to let anyone in: that is for the waiting room', await tv.js("document.getElementById('cy-letin').hidden"), True)
+        for p in [tv, mute] + phones:
+            check(f'late: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+    # over the Wi-Fi, by the two scans; and a game that is full
+    br = Browser()
+    await br.start()
+    try:
+        tv, phones = await table(br, ['Ada', 'Bo', 'Cecilia'], settings=SETTINGS)
+        await tv.click_on('#cy-start')
+        await tv.until("CY.inspect().phase === 'reveal'", 4)
+        await tv.click_on('#cy-letin')
+        check('over the Wi-Fi the same: the code, and the camera for the phone\'s own', (await tv.until("CY.inspect().cam === 'on'", 6), await tv.js(TEXT + "('cy-rejoin-title')"), await tv.js(TEXT + "('cy-rejoin-text')")),
+              (True, 'Let a player in', 'Scan the code, then hold the phone up to the camera. A new player plays from the next round.'))
+        eve = await join(br, tv, 'Eve', ready=False)
+        check('... a new phone is in by its scan, and the panel and the camera go', (await eve.until("CY.inspect().screen === 'profile'", 5), await tv.until("document.getElementById('cy-rejoin').hidden && CY.inspect().cam === 'off'", 4)), (True, True))
+        # the first player's phone lets one in as well
+        await phones[0].until("!document.getElementById('cy-ph-hostbtn').hidden", 4)
+        await phones[0].click_on('#cy-ph-hostbtn')
+        await phones[0].until("document.getElementById('cy-hostsheet').open", 3)
+        await phones[0].click_on('#cy-host-door')
+        check('... and the first player\'s phone shows a code too, from the gear', (await phones[0].until("CY.inspect().door.open && CY.inspect().door.url", 8), await phones[0].js(TEXT + "('cy-door-title')"), (await phones[0].js(TEXT + "('cy-door-who')")).startswith('A new player plays from the next round. In the game: Ada, Bo')),
+              (True, 'Let a player in', True))
+        # ten in: no more
+        await tv.js("""(() => { const m = CY.test.tv().m; while (m.players.length < 10) CY_GAME.join(m, { id: 'x' + m.players.length, name: 'X' + m.players.length, ready: true });
+          document.getElementById('cy-settings').dispatchEvent(new Event('close')); return 1; })()""")
+        check('with ten players in, and all there, no one more is offered a place', (await tv.js("[CY.inspect().players.length, document.getElementById('cy-letin').hidden]"), await phones[0].until("CY.inspect().v.players.length === 10", 4),
+                                                                                  await phones[0].js("(document.getElementById('cy-ph-hostbtn').click(), !!document.getElementById('cy-host-door'))")), ([10, True], True, False))
+        for p in [tv, eve] + phones:
+            check(f'late, over the Wi-Fi: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+
+
+# ── The picture looked at again ──────────────────────────────────────────────
+
+# How strong each player's lines are in a picture, at the middle of every piece of them: 1 for their own colour, 0 for
+# the paper; the least and the most of it, for each player.
+STRONG = """((canvas, strokes, colourOf) => {
+  const x = canvas.getContext('2d'), k = canvas.width / 1000, out = {};
+  for (const s of strokes) {
+    const hex = colourOf(s.id), own = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    for (let i = 0; i + 3 < s.pts.length; i += 2) {
+      const at = [(s.pts[i] + s.pts[i + 2]) / 2 * k, (s.pts[i + 1] + s.pts[i + 3]) / 2 * k].map(Math.round);
+      const got = x.getImageData(at[0], at[1], 1, 1).data;
+      const c = [0, 1, 2].reduce((a, b) => (own[a] < own[b] ? a : b));   // where the colour is farthest from white
+      const f = (255 - got[c]) / (255 - own[c]);
+      const o = out[s.id] || (out[s.id] = [9, -9]);
+      o[0] = Math.min(o[0], f); o[1] = Math.max(o[1], f);
+    }
+  }
+  return out;
+})"""
+STRONG_TV = STRONG + "(document.getElementById('cy-board'), CY.test.tv().m.cur.strokes, (id) => CY.inspect().players.find((p) => p.id === id).color)"
+STRONG_PH = STRONG + "(document.getElementById('cy-ph-thumbc'), CY.test.ph().pic, (id) => CY.inspect().v.players.find((p) => p.id === id).color)"
+# The names a tag over a picture shows from now on, in turn.
+TAGS = """((id) => { const e = document.getElementById(id); window.__tags = [];
+  new MutationObserver(() => { const n = e.hidden ? '' : e.textContent; if (n && __tags[__tags.length - 1] !== n) __tags.push(n); }).observe(e, { childList: true, attributes: true }); return 1; })(%s)"""
+
+
+def strengths(got, whole):
+    """Whether those in whole have all of their colour, and every other a faint one."""
+    return {pid: ('whole' if lo > 0.93 else 'faint' if 0.05 < lo and hi < 0.3 else f'{lo:.2f} to {hi:.2f}') for pid, (lo, hi) in got.items()} == \
+        {pid: ('whole' if pid in whole else 'faint') for pid in got} or got
+
+
+async def again():
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+    try:
+        tv, code, phones, touch = await room_table(br, ['Ada', 'Bo', 'Cecilia'])
+        await tv.click_on('#cy-start')
+        await deal_in(tv, phones, touch)
+        check('while the picture is drawn there is nothing to press for whose lines are whose, and it is not drawn again', await tv.js("[document.querySelectorAll('.cy-lines').length, !!document.getElementById('cy-replay')]"), [0, False])
+        await tv.js(TAGS % json.dumps('cy-whotag'))
+        ids = await draw_all(tv, phones, touch)
+        name = {p['id']: p['name'] for p in (await tv.state())['players']}
+        check('the votes begin: the big screen draws the picture once more by itself', await tv.until("CY.inspect().phase === 'vote' && CY.inspect().view.running", 3), True)
+        check('... with a button to have all of it at once', (await tv.js(TEXT + "('cy-replay')"), await tv.reachable('#cy-replay')), ('Show all of it', True))
+        await tv.until("!document.getElementById('cy-whotag').hidden", 3)
+        await tv.shot('v1-again')
+        check('... it comes to its end by itself, the button then being for once more', (await tv.until("!CY.inspect().view.running", 14), await tv.js(TEXT + "('cy-replay')"), await tv.js("document.getElementById('cy-whotag').hidden")), (True, 'Show how it was drawn', True))
+        check('... it named whoever drew each line, in the order they were drawn', await tv.js('__tags'), [name[i] for i in ids])
+        check('... and the picture is whole again', strengths(await tv.js(STRONG_TV), ids), True)
+        # half way: what is not drawn yet is faint
+        half = await tv.js("""(() => { const v = CY.test.tv().view; v.again(); v.run.from = performance.now() - v.run.ms * 0.5; cancelAnimationFrame(v.run.frame); v.paint(); return """ + STRONG_TV + """; })()""")
+        check('drawn once more, half way: the first line is whole and the last one faint', (half[ids[0]][0] > 0.93, half[ids[2]][1] < 0.3), (True, True))
+        await tv.js("(CY.test.tv().view.reset(), 1)")
+        # one player's lines
+        await tv.click_on(f'[id="cy-lines-{ids[1]}"]')
+        check('a player pressed on the big screen: their lines stand out, and theirs alone', (strengths(await tv.js(STRONG_TV), ids[1:2]), await tv.js("[...document.querySelectorAll('.cy-lines')].map(b => [b.dataset.pid, b.getAttribute('aria-pressed')])")),
+              (True, [[p['id'], 'true' if p['id'] == ids[1] else 'false'] for p in sorted((await tv.state())['players'], key=lambda p: -p['score'])]))
+        await tv.shot('v2-lines')
+        check('... and the button says whose, to one who does not see it', await tv.js(f"document.querySelector('[id=\"cy-lines-{ids[1]}\"]').getAttribute('aria-label')"), f'The lines of {name[ids[1]]}')
+        await tv.click_on(f'[id="cy-lines-{ids[2]}"]')
+        check('... another pressed: theirs instead', strengths(await tv.js(STRONG_TV), ids[2:]), True)
+        await tv.click_on(f'[id="cy-lines-{ids[2]}"]')
+        check('... pressed again: all of them', strengths(await tv.js(STRONG_TV), ids), True)
+        await tv.click_on('#cy-replay')
+        check('Show how it was drawn: once more', await tv.until("CY.inspect().view.running", 2), True)
+        await tv.click_on('#cy-replay')
+        check('... and Show all of it ends that', (await tv.until("!CY.inspect().view.running", 2), strengths(await tv.js(STRONG_TV), ids)), (True, True))
+
+        # on a phone, in a game with a big screen
+        s = await tv.state()
+        cyc = s['cur']['cyclist']
+        ph_of = by_id(s, phones)
+        ada = phones[0]
+        check('a phone has the picture too, from the votes on', (await ada.until("CY.inspect().screen === 'vote' && !document.getElementById('cy-ph-thumbbox').hidden", 4), strengths(await ada.js(STRONG_PH), ids)), (True, True))
+        await ada.js(TAGS % json.dumps('cy-ph-who'))
+        await ada.click_on('#cy-ph-replay')
+        check('... with a button that draws it once more, and says whose line it is', (await ada.until("CY.inspect().view.running", 2), await ada.js("document.getElementById('cy-ph-replay').getAttribute('aria-label')"), await ada.until("!CY.inspect().view.running", 14), await ada.js('__tags')),
+              (True, 'Show all of it', True, [name[i] for i in ids]))
+        me = await ada.js("CY.inspect().pid")
+        one = next(i for i in ids if i != me)
+        await ada.click_on(f'[id="cy-vote-{one}"]')
+        check('whoever is chosen in the votes has their lines stand out on that phone', (await ada.js("CY.inspect().view.lit"), strengths(await ada.js(STRONG_PH), [one])), (one, True))
+        check('... and on no other', [await p.js("CY.inspect().view.lit") for p in phones[1:]] + [await tv.js("CY.inspect().view.lit")], [None, None, None])
+        await ada.shot('v3-phone-chosen')
+        # the votes go on without that one: nothing is left standing out where it cannot be taken back
+        for p in phones[1:]:
+            pid = await p.js("CY.inspect().pid")
+            await vote_for(p, cyc if pid != cyc else next(i for i in ids if i != cyc), touch)
+        await tv.click_on('#cy-skip')
+        check('the votes over before that vote was given: all the lines again in the next step', (await ada.until("['guess', 'vote'].includes(CY.inspect().v.phase) && !(CY.inspect().v.phase === 'vote' && CY.inspect().v.ballot === 1)", 4), await ada.until("CY.inspect().view.lit === null", 3), strengths(await ada.js(STRONG_PH), ids)), (True, True, True))
+        for _ in range(4):
+            if await tv.js("CY.inspect().phase") == 'result':
+                break
+            here = await tv.js("CY.inspect().phase + CY.inspect().cur.ballot")
+            await tv.click_on('#cy-skip')
+            await tv.until(f"CY.inspect().phase + CY.inspect().cur.ballot !== {json.dumps(here)}", 4)
+        check('the result: the picture is still there to look at, on both', (await tv.reachable('#cy-replay'), await tv.js("document.querySelectorAll('.cy-lines').length"), await ada.until("CY.inspect().screen === 'result' && document.querySelectorAll('#cy-ph-resboard .cy-lines').length === 3", 4)), (True, 3, True))
+        await ada.click_on(f'#cy-ph-resboard [id="cy-lines-{ids[0]}"]')
+        check('... a player pressed on a phone\'s list of points: their lines stand out', (strengths(await ada.js(STRONG_PH), ids[:1]), await ada.js("[...document.querySelectorAll('#cy-ph-resboard .cy-lines')].filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.dataset.pid)")), (True, ids[:1]))
+        # the next round: a picture of its own
+        await tv.click_on(f'[id="cy-lines-{ids[0]}"]')
+        await tv.click_on('#cy-next')
+        await tv.until("CY.inspect().phase === 'reveal'", 4)
+        check('the next round begins with all lines whole again, on the big screen', await tv.js("[CY.inspect().view.lit, CY.inspect().view.running]"), [None, False])
+
+        # asked for less movement: it does not start by itself
+        await tv.call('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}]})
+        await deal_in(tv, phones, touch)
+        await tv.js("(() => { const v = CY.test.tv().view, a = v.again.bind(v); window.__ran = 0; v.again = () => { __ran++; a(); }; return 1; })()")
+        await draw_all(tv, phones, touch)
+        await tv.until("CY.inspect().phase === 'vote'", 4)
+        await tv.until("!!document.getElementById('cy-replay')", 3)
+        check('asked for less movement: the picture is not drawn once more by itself', await tv.js("[__ran, CY.inspect().view.running]"), [0, False])
+        await tv.click_on('#cy-replay')
+        check('... but at its button', await tv.js("[__ran, CY.inspect().view.running]"), [1, True])
+        for p in [tv] + phones:
+            check(f'looked at again: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+# ── The game led from a phone, and from the big screen's own buttons ──────────
+
+HOST_BUTTONS = "[...document.querySelectorAll('#cy-host-body > button')].map(e => e.textContent)"
+# Something said to the game by a phone's link itself, as a page changed by hand could.
+SAY = "(CY.test.ph().link.send(%s), 1)"
+
+
+async def remote():
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+    try:
+        tv, code, phones, touch = await room_table(br, ['Ada', 'Bo', 'Cecilia'], timer=60, turns=2)
+        ada, bo, cecilia = phones
+        check('in the waiting room no phone has the gear: the first player\'s has its Start', [await p.js(SHOWN + "('cy-ph-hostbtn')") for p in phones], [False] * 3)
+        await ada.click_on('#cy-ph-start')
+        await everyone_sees(phones, "CY.inspect().screen === 'reveal'")
+        check('during a game the first player\'s phone has it, and no other', [await p.js(SHOWN + "('cy-ph-hostbtn')") for p in phones], [True, False, False])
+        await host_sheet(ada)
+        check('... behind it, what the big screen\'s buttons do, while the cards are looked at', (await ada.js(HOST_BUTTONS), await ada.js(TEXT + "('cy-host-status')") == 'Round 1 of 3 · Category: ' + await tv.js("CY.inspect().cur.cat"), await ada.js("document.querySelector('.cy-host-keep').textContent")),
+              (['Go on without them', 'Deal new cards', 'Let a player in', 'How to play', 'End the game'], True, 'You were the first one in, so your phone can do what the buttons on the big screen do.'))
+        await ada.shot('w1-remote')
+        await fits(ada, 'reveal', ['#cy-host-skip', '#cy-host-deal', '#cy-host-door', '#cy-host-end', '#cy-hostsheet [data-close]'], 'sheet (the first player\'s, during a game)')
+        await ada.device(390, 664)
+
+        # new cards, with nothing drawn: at once
+        for p in phones[1:]:
+            await hold_card(p, touch[p.name])
+        before = (await tv.state())['cur']
+        await ada.click_on('#cy-host-deal')
+        check('new cards dealt from that phone, with nothing drawn yet: at once, with another word', (await tv.until(f"CY.inspect().cur.deal === {before['deal'] + 1}", 4), await tv.js("CY.inspect().cur.word") != before['word'], await tv.js("[CY.inspect().phase, CY.inspect().round, document.getElementById('cy-ask').open]"), await ada.js("document.getElementById('cy-ask').open")),
+              (True, True, ['reveal', 1, False], False))
+        check('... everyone has a card to look at again', await everyone_sees(phones, "CY.inspect().screen === 'reveal' && document.getElementById('cy-ph-seen').disabled && !document.getElementById('cy-ph-seen').hidden && document.getElementById('cy-ph-revnote').textContent === ''", 4), True)
+        check('... the word that was not played is left alone for some games', await tv.js(f"CY.test.tv().recent.includes(CY_GAME.fold({json.dumps(before['word'])}))"), True)
+        await deal_in(tv, phones, touch)
+        s = await tv.state()
+        order = s['cur']['order']
+        ph_of = by_id(s, phones)
+
+        # the clock: stopped, and a turn skipped while it stands
+        check('while someone draws the sheet has the clock too, and says whose turn it is', (await host_sheet(ada), await ada.js(HOST_BUTTONS), await ada.js(TEXT + "('cy-host-status')")),
+              (True, ['Skip this turn', 'Pause', 'Deal new cards', 'Let a player in', 'How to play', 'End the game'], f"Round 1 of 3 · Category: {s['cur']['cat']}" + ('' if ph_of[order[0]] is ada else f' · {ph_of[order[0]].name} is drawing')))
+        await tv.js("(CY.test.tv().m.cur.deadline = Date.now() + 9000, 1)")   # (most of the turn's time has gone)
+        await ada.click_on('#cy-host-pause')
+        check('Pause from the phone: the clock stands, and the big screen says so', (await tv.until("CY.inspect().paused", 4), await tv.js("document.getElementById('cy-clock').textContent"), await tv.js("document.getElementById('cy-pausebtn').getAttribute('aria-pressed')")), (True, 'Paused', 'true'))
+        check('... nothing is drawn meanwhile', (await ph_of[order[0]].stroke('#cy-ph-board', [(0.2, 0.2), (0.5, 0.3)], touch=touch[ph_of[order[0]].name]), await ph_of[order[0]].js("CY.inspect().pic.length"), await tv.js("CY.inspect().cur.strokes")), (None, 0, 0))
+        await host_do(ada, '#cy-host-skip')
+        check('the turn skipped while the clock stands: the next one\'s turn, and the clock still stands', (await tv.until(f"CY.inspect().cur.who === {json.dumps(order[1])}", 4), await tv.js("CY.inspect().paused")), (True, True))
+        await host_sheet(ada)
+        check('... the sheet says Play on', await ada.js(TEXT + "('cy-host-pause')"), 'Play on')
+        await ada.click_on('#cy-host-pause')
+        check('... started again: with all of the next one\'s time, not what was left of the last', (await tv.until("!CY.inspect().paused", 4), await tv.js("(CY.test.tv().m.cur.deadline - Date.now()) / 1000 > 55")), (True, True))
+
+        # what only the first player's phone may, and only in the step it was meant for
+        step = await tv.js("(c => [c.deal, 'draw', c.turn, c.ballot].join(':'))(CY.inspect().cur)")
+        for what in ('skip', 'pause', 'deal', 'end', 'lobby'):
+            await bo.js(SAY % json.dumps({'t': 'host', 'do': what}))
+        await bo.js(SAY % json.dumps({'t': 'react', 'k': 2}))
+        await tv.until("CY.inspect().reacts.length === 1", 4)   # (all that Bo's phone said before has been heard too)
+        check('another phone that asks for the same is not heeded', await tv.js("(c => [CY.inspect().phase, CY.inspect().paused, c && [c.deal, 'draw', c.turn, c.ballot].join(':')])(CY.inspect().cur)"), ['draw', False, step])
+        await ada.js(SAY % json.dumps({'t': 'host', 'do': 'skip', 'at': step}))
+        await tv.until("CY.inspect().cur.turn === 2", 4)
+        await ada.js(SAY % json.dumps({'t': 'host', 'do': 'skip', 'at': step}))
+        for what in ('toString', 'constructor', '__proto__', None, 7):   # (names that every object in JavaScript answers to)
+            await ada.js(SAY % json.dumps({'t': 'host', 'do': what}))
+        await ada.js(SAY % json.dumps({'t': 'react', 'k': 1}))
+        await tv.until("CY.inspect().reacts.length === 2", 4)
+        check('a turn skipped twice from the same step: once, so that the next one keeps their turn; and nothing else that is asked for does anything', (await tv.js("CY.inspect().cur.turn"), tv.errors), (2, []))
+
+        # the big screen's own: new cards once something is drawn are asked about
+        ph = ph_of[order[2]]
+        await ph.until("!document.getElementById('cy-ph-tools').hidden", 4)
+        await ph.stroke('#cy-ph-board', [(0.2, 0.5), (0.6, 0.5)], touch=touch[ph.name])
+        await tv.until("CY.inspect().cur.strokes === 1", 4)
+        deal = await tv.js("CY.inspect().cur.deal")
+        await tv.click_on('#cy-deal')
+        check('Deal new cards at the big screen, with something drawn: it asks first', (await tv.until("document.getElementById('cy-ask').open", 3), await tv.js(TEXT + "('cy-ask-title')"), await tv.js(TEXT + "('cy-ask-yes')"), await tv.js("CY.inspect().cur.deal")),
+              (True, 'Deal the round again, with a new word? The picture is lost.', 'Deal new cards', deal))
+        await tv.click_on('#cy-ask-no')
+        check('... no: the round goes on', (await tv.until("!document.getElementById('cy-ask').open", 3), await tv.js("[CY.inspect().cur.deal, CY.inspect().cur.strokes]")), (True, [deal, 1]))
+        # ... and from the phone
+        await host_sheet(ada)
+        await ada.click_on('#cy-host-deal')
+        check('... the phone asks too', (await ada.until("document.getElementById('cy-ask').open", 3), await ada.reachable('#cy-ask-yes'), await tv.js("CY.inspect().cur.deal")), (True, True, deal))
+        await ada.click_on('#cy-ask-yes')
+        check('... yes: new cards, on a clean sheet', (await tv.until(f"CY.inspect().cur.deal === {deal + 1} && CY.inspect().phase === 'reveal'", 4), await tv.js("CY.inspect().cur.strokes"), await everyone_sees(phones, "CY.inspect().screen === 'reveal' && CY.inspect().pic.length === 0", 4)), (True, 0, True))
+
+        # a pause is over when the drawing is
+        await deal_in(tv, phones, touch)
+        for turn in range(6):
+            if turn == 5:
+                await tv.click_on('#cy-pausebtn')
+                await tv.until("CY.inspect().paused", 3)
+            await tv.click_on('#cy-skip')
+            await tv.until(f"CY.inspect().phase !== 'draw' || CY.inspect().cur.turn === {turn + 1}", 4)
+        check('the last turn skipped while the clock stands: the votes, and no pause left over for the next round', (await tv.until("CY.inspect().phase === 'vote'", 4), await tv.js("CY.inspect().paused"), await ada.until("CY.inspect().v.phase === 'vote' && !CY.inspect().v.paused", 4)), (True, False, True))
+        await tv.click_on('#cy-skip')
+        await tv.until("CY.inspect().phase === 'guess'", 4)
+        check('once the votes are counted no new cards are dealt', (await tv.js("!!document.getElementById('cy-deal')"), await host_sheet(ada), await ada.js(HOST_BUTTONS)), (False, True, ['Go on without them', 'Let a player in', 'How to play', 'End the game']))
+        await ada.click_on('#cy-host-skip')
+        await tv.until("CY.inspect().phase === 'result'", 4)
+
+        # the first player's phone goes: the next one's leads
+        await br.close(ada)
+        check('the first player\'s phone out of the game: the next one\'s has the gear', await bo.until("!document.getElementById('cy-ph-hostbtn').hidden", 14), True)
+        await bo.tap_on('#cy-ph-hostbtn')
+        await bo.until("document.getElementById('cy-hostsheet').open", 3)
+        check('... with the way back in for the one who is out', await bo.js(HOST_BUTTONS), ['Let a player back in', 'How to play', 'End the game'])
+        await bo.tap_on('#cy-host-door')
+        check('... the room\'s code and letters', (await bo.until("CY.inspect().door.open", 3), await bo.js(TEXT + "('cy-door-title')"), await bo.js(TEXT + "('cy-door-code')")), (True, 'Let a player back in', code))
+        await bo.js("(document.querySelector('#cy-door [data-close]').click(), 1)")
+        await bo.tap_on('#cy-ph-hostbtn')
+        await bo.until("document.getElementById('cy-hostsheet').open", 3)
+        await bo.tap_on('#cy-host-end')
+        check('End the game, from the phone: it asks first', (await bo.until("document.getElementById('cy-ask').open", 3), await tv.js("CY.inspect().phase")), (True, 'result'))
+        await bo.tap_on('#cy-ask-yes')
+        check('... yes: everyone is in the waiting room', (await tv.until("CY.inspect().phase === 'lobby'", 4), await everyone_sees([bo, cecilia], "CY.inspect().screen === 'wait'", 4)), (True, True))
+        for p in [tv, bo, cecilia]:
+            check(f'led from a phone: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+async def held():
+    """Buttons pressed as people press: down, a moment, and up; while the clock runs, the ink goes and the others play."""
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+    try:
+        tv, code, phones, touch = await room_table(br, ['Ada', 'Bo', 'Cecilia', 'Dan'], timer=90, turns=3)   # (a clock that runs, and does not run out)
+        ada, bo, cecilia, dan = phones
+
+        # ── in the waiting room ──
+        await ada.click_on('#cy-ph-edit')
+        await ada.until("CY.inspect().screen === 'profile'", 3)
+        mine, other = (await ada.js("[...document.querySelectorAll('#cy-ph-colours button:not(:disabled)')].filter(b => b.getAttribute('aria-checked') !== 'true').map(b => b.dataset.c)"))[:2]
+        x, y = await ada.press(f'#cy-ph-colours [data-c="{mine}"]')
+        await dan.js(f"CY.test.ph().link.send({{ t: 'me', color: '{other}' }})")
+        await ada.until(f"document.querySelector('#cy-ph-colours [data-c=\"{other}\"]').disabled", 3)
+        await ada.release(x, y)
+        check('a colour, held as another player takes theirs: chosen, and the other one taken', (await tv.until(f"CY.test.tv().m.players[0].color === '{mine}'", 3), await tv.js("CY.test.tv().m.players[3].color")), (True, other))
+        await ada.click_on('#cy-ph-ready')
+
+        # ── the turns: on the big screen, and in the sheet on the first player's phone ──
+        await tv.click_on('#cy-start')
+        await deal_in(tv, phones, touch)
+        ph_of = by_id(await tv.state(), phones)
+        pid = await ada.js("CY.inspect().pid")
+        places = {'screen': (tv, '#cy-skip', 'CY.inspect().cur.turn'), 'phone': (ada, '#cy-host-skip', 'CY.inspect().v.turn')}
+        times, missed = dict.fromkeys(places, 0), []
+        while (s := await tv.state())['phase'] == 'draw' and (turn := s['cur']['turn']) < 11:
+            who = ph_of[s['cur']['who']]
+            await who.until("!document.getElementById('cy-ph-tools').hidden", 4)
+            place = 'phone' if who is not ada and times['phone'] <= times['screen'] else 'screen'
+            page, button, turn_there = places[place]
+            by_itself = not times[place]
+            times[place] += 1
+            lines = await tv.js("CY.inspect().cur.strokes")
+            high = 0.05 + 0.08 * turn
+            # the one whose turn it is draws meanwhile: every point of it moves the ink on the big screen, and is told to the phones
+            line = asyncio.ensure_future(who.stroke('#cy-ph-board', [(0.1 + 0.8 * k / 60, high) for k in range(4 if by_itself else 60)], touch=touch[who.name], pause=0.02))
+            await tv.until(f"CY.inspect().cur.strokes > {lines}", 3)
+            if page is ada:
+                await ada.click_on('#cy-ph-hostbtn')
+                await ada.until("document.getElementById('cy-hostsheet').open", 3)
+            if by_itself:
+                await line
+                x, y = await page.press(button)
+                await press(who, '#cy-ph-done', touch)
+                await page.until(f"{turn_there} === {turn + 1}", 4)
+                await page.release(x, y)
+                if page is ada:   # (what the phone had asked for has come when a face sent after it has)
+                    await ada.js("CY.test.ph().link.send({ t: 'react', k: 0 })")
+                    await tv.until(f"CY.test.tv().reacts.has({json.dumps(pid)})", 3)
+                check(f"Skip this turn, held on the {place} as the turn goes by of itself: the next one keeps theirs", await tv.js("CY.inspect().cur.turn"), turn + 1)
+            else:
+                x, y = await page.press(button)
+                await asyncio.sleep(0.15)   # (how long the button is held is what is tried)
+                await page.release(x, y)
+                if not await tv.until(f"CY.inspect().cur.turn === {turn + 1}", 2):
+                    missed.append([place, turn])
+                    await tv.click_on('#cy-skip')
+                await line
+            if await ada.js("document.getElementById('cy-hostsheet').open"):
+                await ada.click_on('#cy-hostsheet [data-close]')
+        check('Skip this turn, held for a moment as a finger holds it while someone draws: the turn goes by, each time', missed, [])
+        check('... tried at least four times on the screen, and four on the phone', (times['screen'] > 4, times['phone'] > 4), (True, True))
+
+        # ── the votes ──
+        await tv.click_on('#cy-skip')
+        await tv.until("CY.inspect().phase === 'vote'", 4)
+        id_of = {p.name: i for i, p in ph_of.items()}
+        await tv.js(f"(CY.test.tv().m.cur.cyclist = {json.dumps(id_of['Dan'])}, 1)")   # (whoever it was: Ada leads the game, and is to have her hands free for it)
+        await vote_for(ada, id_of['Dan'], touch)
+        x, y = await ada.press('#cy-ph-revote')
+        await vote_for(bo, id_of['Dan'], touch)
+        await ada.until("CY.inspect().v.voted.length === 2", 4)
+        await ada.release(x, y)
+        check('Change my vote, held as the vote of another comes in: there is a choice again', await ada.until("!!document.getElementById('cy-ph-voteok')", 3), True)
+
+        # ── the guess: the sheet says the same as in the step after it, and its button is another ──
+        for p, to in ((ada, 'Dan'), (cecilia, 'Dan'), (dan, 'Ada')):
+            await vote_for(p, id_of[to], touch)
+        await ada.until("CY.inspect().v.phase === 'guess'", 4)
+        await host_sheet(ada)
+        x, y = await ada.press('#cy-host-skip')
+        await dan.type_into('#cy-ph-guessinput', 'zzz')
+        await press(dan, '#cy-ph-guessgo', touch)
+        await ada.until("CY.inspect().v.phase === 'judge' && " + SEEN, 6)   # (held for longer than a new step keeps its buttons back)
+        await ada.release(x, y)
+        await ada.js("CY.test.ph().link.send({ t: 'react', k: 3 })")
+        await tv.until(f"(r => !!r && r.k === 3)(CY.test.tv().reacts.get({json.dumps(pid)}))", 3)
+        check('Go on without them, held on the phone as the guess is given: it is judged all the same', await tv.js("CY.inspect().phase"), 'judge')
+        for p in [tv] + phones:
+            check(f'a button held: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+# ── Presses that come just as the game goes on ───────────────────────────────
+
+# Each of a phone's buttons that end something, but Done: pressed as its step has just come, and later. What it then asks
+# the game for is noted here and goes no further.
+ALL_ENDS = """(() => {
+  const link = CY.test.ph().link, send = link.send, holds = CY.test.holds, out = [];
+  for (const ms of [1e9, 0]) {
+    const said = [];
+    link.send = (m) => { said.push([m.t, m.do, m.yes].filter((x) => x !== undefined).join(' ')); return true; };
+    CY.test.holds = ms;
+    for (const id of ['start', 'next', 'again', 'newplayers', 'noidea', 'yes', 'no']) document.getElementById('cy-ph-' + id).click();
+    out.push(said);
+  }
+  link.send = send;
+  CY.test.holds = holds;
+  return out;
+})()"""
+
+
+async def soon():
+    """The game goes from step to step by itself too. A press meant for the step before does nothing in the next, whether
+    it began before the step came or just after; and a button stays under the finger as the others vote."""
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+
+    async def early(page, on=True):
+        """What is a moment to a person is six seconds from now, so that a press at once is one on a busy computer too."""
+        await page.js("(CY.test.holds = " + ("CY.inspect().since + 6000" if on else "700") + ", 1)")
+
+    async def heard(ph, k):
+        """All that a phone has asked for has come to the game: a face sent after it has."""
+        await ph.js(SAY % json.dumps({'t': 'react', 'k': k}))
+        await tv.until(f"(r => r && r.k === {k})(CY.test.tv().reacts.get({json.dumps(await ph.js('CY.inspect().pid'))}))", 4)
+
+    try:
+        tv, code, phones, touch = await room_table(br, ['Ada', 'Bo', 'Cecilia', 'Dan'], timer=0, turns=1)
+        ada, bo, cecilia, dan = phones
+        check('a button in a new step waits for less than a second, and a press holds up the big screen for no more than one', ([500 <= await p.js("CY.test.holds") <= 1000 for p in (tv, ada)], await tv.js("CY.test.press <= 1000")), ([True, True], True))
+
+        # ── the waiting room ──
+        eva = await join_room(br, code, 'Eva')
+        await tv.js("(CY.test.press = 60000, 1)")   # (a press is as long here as what is to happen during it takes)
+        await tv.until("CY.inspect().players.filter((p) => p.name).length === 5", 6)
+        x, y = await tv.press('#cy-plist li:last-child .cy-pl-x')
+        await dan.js(SAY % json.dumps({'t': 'me', 'name': 'Dana'}))
+        await tv.until("CY.inspect().players[3].name === 'Dana'", 4)
+        await tv.release(x, y)
+        check('a player taken out in the waiting room, ✕ held as another one changes their name: out, and the list has the new name', (
+            await tv.until("CY.inspect().players.length === 4", 3), await tv.until("document.getElementById('cy-plist').textContent.includes('Dana')", 3)), (True, True))
+        await br.close(eva)
+        await tv.js("(CY.test.press = 1000, document.getElementById('cy-start').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), CY.test.press = 60000, 1)")
+        await dan.js(SAY % json.dumps({'t': 'me', 'name': 'Dan'}))
+        await tv.until("CY.inspect().players[3].name === 'Dan'", 4)
+        check('a press whose end is never told: the screen is drawn all the same, a second later', await tv.until("!document.getElementById('cy-plist').textContent.includes('Dana')", 4), True)
+        await early(tv)
+        await tv.click_on('#cy-start', at_once=True)
+        check('Start, pressed at once: the waiting room is still there', await tv.js("CY.inspect().phase"), 'lobby')
+        await early(tv, False)
+        said = await ada.js(ALL_ENDS)
+        check('of the buttons on a phone that end something none does it at once, and each does a moment later', said, [[], ['start', 'next', 'again', 'host lobby', 'guess', 'judge true', 'judge false']])
+
+        # ── the cards ──
+        await tv.click_on('#cy-start')
+        await tv.until("CY.inspect().phase === 'reveal' && !!document.getElementById('cy-skip')", 4)
+        await early(tv)
+        await tv.click_on('#cy-skip', at_once=True)
+        check('Go on without them, pressed just as the cards are dealt: they are still to be looked at', await tv.js("CY.inspect().phase"), 'reveal')
+        await early(tv, False)
+        for p in phones[:3]:
+            await p.until("CY.inspect().screen === 'reveal'", 6)
+            await hold_card(p, touch[p.name])
+        await tv.until("Object.keys(CY.test.tv().m.cur.seen).length === 3", 4)
+        await dan.until("CY.inspect().screen === 'reveal'", 6)
+        x, y = await tv.press('#cy-skip')
+        await hold_card(dan, touch['Dan'])
+        await tv.until("CY.inspect().phase === 'draw'", 4)
+        await tv.release(x, y)
+        s = await tv.state()
+        order, cyc, ph_of = s['cur']['order'], s['cur']['cyclist'], by_id(s, phones)
+        check('Go on without them, held as the last card is seen: the first one has their turn, and the big screen says so', (
+            await tv.js("[CY.inspect().phase, CY.inspect().cur.turn]"), await tv.until(f"document.querySelector('#cy-turn h2').textContent.includes({json.dumps(ph_of[order[0]].name)})", 3)), (['draw', 0], True))
+
+        # ── the turns ──
+        await early(tv, False)
+        await tv.click_on('#cy-skip')
+        await early(tv)
+        await tv.until("CY.inspect().cur.turn === 1 && !!document.getElementById('cy-skip')", 4)
+        await tv.click_on('#cy-skip', at_once=True)
+        check('Skip this turn, pressed twice at once: one turn goes by', await tv.js("CY.inspect().cur.turn"), 1)
+        second, third, fourth = (ph_of[i] for i in order[1:])
+        await early(third)
+        await third.until("CY.inspect().v.turn === 1 && !document.getElementById('cy-ph-reacts').hidden", 4)
+        await press(second, '#cy-ph-done', touch)
+        await third.until("!document.getElementById('cy-ph-tools').hidden", 4)
+        await (third.tap_on if touch[third.name] else third.click_on)('#cy-ph-done', at_once=True)
+        await heard(third, 1)
+        check("Done, which comes where the faces were, pressed just as one's turn begins: the turn is not over", await tv.js("CY.inspect().cur.turn"), 2)
+        await early(third, False)
+        for k, p in enumerate((third, fourth)):
+            await p.until("!document.getElementById('cy-ph-tools').hidden", 4)
+            await p.stroke('#cy-ph-board', [(0.2, 0.3 + 0.3 * k), (0.5, 0.3 + 0.3 * k), (0.8, 0.3 + 0.3 * k)], touch=touch[p.name])
+            await tv.until(f"CY.inspect().cur.strokes === {k + 1}", 4)
+            await press(p, '#cy-ph-done', touch)
+        await tv.until("CY.inspect().phase === 'vote'", 4)
+
+        # ── the votes ──
+        votes = 'Object.keys(CY.inspect().cur.votes).length'
+        artists = [i for i in order if i != cyc]
+        await vote_for(ph_of[artists[0]], cyc, touch)
+        await tv.until(f"{votes} === 1", 4)
+        x, y = await tv.press(f'#cy-lines-{order[2]}')
+        await vote_for(ph_of[artists[1]], cyc, touch)
+        await tv.until(f"{votes} === 2", 4)
+        await tv.release(x, y)
+        check("a player's row on the big screen, held as a vote comes in: their lines stand out, and the vote is counted", (
+            await tv.until(f"CY.inspect().view.lit === {json.dumps(order[2])}", 3), await tv.until("document.getElementById('cy-turn').textContent.includes('2 of 4')", 3),
+            await tv.until(f"document.getElementById('cy-lines-{order[2]}').getAttribute('aria-pressed') === 'true'", 3)), (True, True, True))
+        await early(tv, False)
+        x, y = await tv.press('#cy-skip')
+        await vote_for(ph_of[cyc], artists[0], touch)
+        await tv.until(f"{votes} === 3", 4)
+        await tv.release(x, y)
+        check('Go on without them, held as one more vote comes in: the votes are counted, without the one that is missing', (await tv.until("CY.inspect().phase === 'guess'", 3), await tv.js(votes)), (True, 3))
+
+        # ── the guess, and the judging of it ──
+        guesser, judge = ph_of[cyc], ph_of[artists[0]]
+        await guesser.until("!document.getElementById('cy-ph-noidea').hidden && document.getElementById('cy-ph-noidea').getClientRects().length > 0", 4)
+        await early(guesser)
+        await (guesser.tap_on if touch[guesser.name] else guesser.click_on)('#cy-ph-noidea', at_once=True)
+        await heard(guesser, 2)
+        check('I have no idea, pressed just as one is to guess: the guess is still to come', await tv.js("CY.inspect().phase"), 'guess')
+        await early(judge)
+        await guesser.type_into('#cy-ph-guessinput', 'zzz')
+        await press(guesser, '#cy-ph-guessgo', touch)
+        await judge.until("CY.inspect().screen === 'judge' && !document.getElementById('cy-ph-yes').hidden", 4)
+        await (judge.tap_on if touch[judge.name] else judge.click_on)('#cy-ph-yes', at_once=True)
+        await heard(judge, 3)
+        judges = 'Object.keys(CY.test.tv().m.cur.judges)'
+        check('Yes, which comes where the faces were, pressed just as the question comes: nothing is said yet', (await tv.js("CY.inspect().phase"), await tv.js(judges), await judge.reachable('#cy-ph-yes')), ('judge', [], True))
+        await early(judge, False)
+        for i in artists[:2]:
+            await ph_of[i].until("CY.inspect().screen === 'judge'", 4)
+            await press(ph_of[i], '#cy-ph-no', touch)
+        await tv.until(f"{judges}.length === 2", 4)
+        x, y = await tv.press('#cy-skip')
+        await press(ph_of[artists[2]], '#cy-ph-no', touch)
+        await tv.until("CY.inspect().phase === 'result'", 4)
+        await early(tv)
+        await tv.release(x, y)
+        await tv.until("!!document.getElementById('cy-next')", 3)
+        check('Go on without them, held as the last one judges: the result', await tv.js("[CY.inspect().phase, CY.inspect().round]"), ['result', 1])
+        await tv.click_on('#cy-next', at_once=True)
+        check('... and Next round, which comes there, pressed at once: the result is still there to be seen', await tv.js("[CY.inspect().phase, CY.inspect().round]"), ['result', 1])
+        await early(tv, False)
+        await tv.click_on('#cy-next')
+        check('... a moment later: the next round', await tv.until("CY.inspect().round === 2", 4), True)
+
+        # ── the last round: the last vote, and the end ──
+        await tv.js("(CY.test.tv().m.settings.rounds = 2, 1)")   # (a match set to its fewest rounds has three)
+        await deal_in(tv, phones, touch)
+        s = await tv.state()
+        cyc = s['cur']['cyclist']
+        artists = [i for i in s['cur']['order'] if i != cyc]
+        sheet = False
+        for turn in range(4):
+            who = ph_of[(await tv.state())['cur']['who']]
+            if turn < 3 and who is not ada and not sheet:
+                sheet = True
+                await host_sheet(ada)
+                await early(ada)
+                await who.until("!document.getElementById('cy-ph-tools').hidden", 4)
+                await press(who, '#cy-ph-done', touch)
+                await ada.until(f"CY.inspect().v.turn === {turn + 1}", 4)
+                await ada.click_on('#cy-host-skip', at_once=True)
+                await heard(ada, 0)
+                check("Skip this turn, in the sheet on the first player's phone, pressed just as the next turn begins: it goes on, and the sheet stays", (
+                    await tv.js("CY.inspect().cur.turn"), await ada.js("document.getElementById('cy-hostsheet').open")), (turn + 1, True))
+                await early(ada, False)
+                await ada.click_on('#cy-hostsheet [data-close]')
+                continue
+            await tv.click_on('#cy-skip')
+            await tv.until(f"CY.inspect().phase !== 'draw' || CY.inspect().cur.turn === {turn + 1}", 4)
+        await early(tv)
+        await tv.until("document.querySelector('#cy-turn h2').textContent === 'Who is out cycling?'", 3)
+        await tv.click_on('#cy-skip', at_once=True)
+        check('... pressed just as the votes begin: there is still a vote', await tv.js("CY.inspect().phase"), 'vote')
+        await early(tv, False)
+        for i, to in ((artists[0], cyc), (artists[1], cyc), (cyc, artists[0])):
+            await vote_for(ph_of[i], to, touch)
+        await tv.until(f"{votes} === 3", 4)
+        x, y = await tv.press('#cy-skip')
+        await vote_for(ph_of[artists[2]], cyc, touch)
+        await tv.until("CY.inspect().phase === 'guess'", 4)
+        await early(tv)
+        await tv.release(x, y)
+        check('Go on without them, held as the last vote comes in: the one who was out cycling has their guess', await tv.js("CY.inspect().phase"), 'guess')
+        await tv.until("document.getElementById('cy-turn').textContent.includes('guess')", 3)
+        await tv.click_on('#cy-skip', at_once=True)
+        check('... pressed just after it: the same', await tv.js("CY.inspect().phase"), 'guess')
+        await early(tv, False)
+        await tv.click_on('#cy-skip')
+        check('... a moment later it goes on: no guess, and the result', await tv.until("CY.inspect().phase === 'result'", 4), True)
+        await tv.until("!!document.getElementById('cy-next')", 3)
+        await tv.click_on('#cy-next')
+        await early(tv)
+        await tv.until("!!document.getElementById('cy-again')", 4)
+        for name, button in (('Play again', '#cy-again'), ('Change players', '#cy-newplayers')):
+            if await tv.js(f"!!document.querySelector('{button}')"):
+                await tv.click_on(button, at_once=True)
+            check(f'at the end, {name} pressed at once, as by the second of two clicks: the standings stay', (await tv.js("CY.inspect().phase"), await tv.js("document.querySelectorAll('.cy-standings li').length")), ('final', 4))
+        await ada.until("!document.getElementById('cy-ph-again').hidden", 4)
+        await early(ada)
+        await ada.click_on('#cy-ph-again', at_once=True)
+        await heard(ada, 4)
+        check("... on the first player's phone the same", await tv.js("CY.inspect().phase"), 'final')
+        await early(ada, False)
+        await ada.click_on('#cy-ph-again')
+        check('... a moment later: a new match', await tv.until("CY.inspect().phase === 'reveal' && CY.inspect().round === 1", 4), True)
+        for p in [tv] + phones:
+            check(f'presses as the game goes on: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+# ── The end of a match ───────────────────────────────────────────────────────
+
+async def play_round(tv, phones, touch, game='CY.inspect()', guess='zzz', lines=True, tell=None):
+    """A round from the cards to its result: everyone draws a line, those who know the word vote for the cyclist (or
+    whoever tell says), and the cyclist guesses."""
+    await deal_in(tv, phones, touch, game)
+    await draw_all(tv, phones, touch, game, skip=() if lines else [p.name for p in phones])
+    await tv.until(f"{game}.phase === 'vote'", 4)
+    s = await tv.js(game)
+    ph_of, cyc = by_id(s, phones), s['cur']['cyclist']
+    ids = [p['id'] for p in s['players']]
+    for pid, p in ph_of.items():
+        to = (tell or (lambda i: cyc if i != cyc else next(j for j in ids if j != cyc)))(pid)
+        await vote_for(p, to, touch)
+    if not await tv.until(f"{game}.phase === 'guess'", 5):
+        raise RuntimeError('no guess after the votes')
+    p = ph_of[cyc]
+    await p.until("!document.getElementById('cy-ph-guessform').hidden", 4)
+    await p.type_into('#cy-ph-guessinput', s['cur']['word'] if guess == 'right' else guess)
+    await press(p, '#cy-ph-guessgo', touch)
+    await tv.until(f"['judge', 'result'].includes({game}.phase)", 4)
+    if await tv.js(f"{game}.phase") == 'judge':
+        for pid, q in ph_of.items():
+            if pid != cyc:
+                await q.until("CY.inspect().screen === 'judge'", 4)
+                await press(q, '#cy-ph-no', touch)
+    return await tv.until(f"{game}.phase === 'result'", 4)
+
+
+PIC = "document.getElementById('cy-pic').open"
+STRONG_PIC = STRONG + "(document.getElementById('cy-pic-board'), (h => h.strokes)(%s), (id) => %s.find((p) => p.id === id).color)"
+
+
+async def end():
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+    try:
+        tv, code, phones, touch = await room_table(br, ['Ada', 'Bo', 'Cecilia', 'Dan'])
+        ada, bo, cecilia, dan = phones
+        await tv.click_on('#cy-start')
+        for rnd in (1, 2, 3):
+            await tv.until(f"CY.inspect().phase === 'reveal' && CY.inspect().round === {rnd}", 5)
+            await play_round(tv, phones, touch, guess='right' if rnd == 2 else 'zzz')
+            if rnd == 1:
+                # a picture longer than one message holds
+                await tv.js("""(() => { const c = CY.test.tv().m.history[0]; for (let k = 0; k < 40; k++) c.strokes.push({ id: c.ids[k % 4], turn: 0,
+                  pts: Array.from({ length: 1200 }, (_, i) => (i % 2 ? 60 + k * 20 : Math.abs((i * 9) % 1800 - 900) + 50)) }); return 1; })()""")
+            await tv.click_on('#cy-next')
+        check('after the last round: the end of the match', await tv.until("CY.inspect().phase === 'final'", 5), True)
+        # what stood out
+        want = await tv.js("CY_GAME.awards(CY.test.tv().m).map(a => [CY.t('award_' + a.key), a.ids.map(id => CY.inspect().players.find(p => p.id === id).name), CY.t('awardWhy_' + a.key + (a.n === 1 ? '1' : ''), { n: a.n })])")
+        shown = "[...document.querySelectorAll('%s .cy-award')].map(li => [li.querySelector('b').textContent, [...li.querySelectorAll('.cy-award-who > span')].map(e => e.textContent), li.querySelector('.cy-award-why').textContent])"
+        check('what stood out in the match, as the rules have it, on the big screen', (await tv.js(shown % '#cy-turn'), len(want) >= 2), (want, True))
+        check('... and on every phone', [await p.until(f"JSON.stringify({shown % '#cy-ph-awards'}) === {json.dumps(json.dumps(want, ensure_ascii=False, separators=(',', ':')))}", 4) for p in phones], [True] * 4)
+        check('... no sentence of it with a blank left in it', [t for a in want for t in (a[0], a[2]) if '{' in t], [])
+        await tv.shot('x1-final')
+        # the pictures, on the big screen
+        n = await tv.js("CY.test.tv().m.history.map(h => h.strokes.length)")
+        words = await tv.js("CY.test.tv().m.history.map(h => h.word)")
+        check('the three pictures, each with its word and who was out cycling', (await tv.js("[...document.querySelectorAll('#cy-over .cy-gallery figcaption b')].map(e => e.textContent)"), all(t.startswith('out cycling: ') for t in await tv.js("[...document.querySelectorAll('#cy-over .cy-gallery figcaption span')].map(e => e.textContent)"))), (words, True))
+        await tv.click_on('#cy-over .cy-gallery figure:nth-of-type(2) .cy-picbtn')
+        h = await tv.js("(h => ({ cat: h.cat, cyc: CY.inspect().players.find(p => p.id === h.cyclist).name, caught: h.caught, ids: h.ids }))(CY.test.tv().m.history[1])")
+        check('a picture pressed: large, with its round, its word, its category and how it went', (await tv.until(PIC, 3), await tv.js(TEXT + "('cy-pic-title')"), await tv.js(TEXT + "('cy-pic-cap')")),
+              (True, f'Round 2: {words[1]}', f"Category: {h['cat']} · {h['cyc']} was out cycling and got {'caught' if h['caught'] else 'away'}"))
+        big = await tv.js("(r => [r.width, r.bottom <= innerHeight + 0.5, r.right <= innerWidth + 0.5])(document.getElementById('cy-pic-board').getBoundingClientRect())")
+        check('... as large as the window has room for', (big[0] > 560, big[1:]), (True, [True, True]))
+        await tv.shot('x2-picture')
+        his = "CY.test.tv().m.history[1]"
+        who = await tv.js("[...document.querySelectorAll('#cy-pic-names .cy-lines')].map(b => b.dataset.pid)")
+        check('... the players who drew in it, to press for their lines', (sorted(who) == sorted(h['ids']), strengths(await tv.js(STRONG_PIC % (his, 'CY.inspect().players')), who)), (True, True))
+        await tv.click_on(f'#cy-pic-names [id="cy-lines-{who[2]}"]')
+        check('... one pressed: theirs stand out', (strengths(await tv.js(STRONG_PIC % (his, 'CY.inspect().players')), who[2:3]), await tv.js("document.querySelectorAll('#cy-pic-names [aria-pressed=true]').length")), (True, 1))
+        await tv.js(TAGS % json.dumps('cy-pic-who'))
+        await tv.click_on('#cy-pic-again')
+        check('... drawn once more there too, with whose line it is', (await tv.until("document.getElementById('cy-pic-again').textContent === 'Show all of it'", 2), await tv.until("document.getElementById('cy-pic-again').textContent === 'Show how it was drawn'", 14), len(await tv.js('__tags'))), (True, True, 4))
+        # from one to the next, by button and by key
+        await tv.click_on('#cy-pic-next')
+        check('the next picture', (await tv.js(TEXT + "('cy-pic-title')"), await tv.js("[document.getElementById('cy-pic-prev').disabled, document.getElementById('cy-pic-next').disabled]")), (f'Round 3: {words[2]}', [False, True]))
+        await tv.key('ArrowRight')
+        check('... after the last there is none', (await tv.js(TEXT + "('cy-pic-title')"), await tv.js("document.activeElement.id")), (f'Round 3: {words[2]}', 'cy-pic-prev'))
+        await tv.key('ArrowLeft')
+        await tv.key('ArrowLeft')
+        check('... and back to the first with the arrow keys', (await tv.js(TEXT + "('cy-pic-title')"), await tv.js("[document.getElementById('cy-pic-prev').disabled, document.getElementById('cy-pic-next').disabled]")), (f'Round 1: {words[0]}', [True, False]))
+        # saved, one of them
+        folder = tempfile.mkdtemp(prefix='cy-dl-')
+        await br.b.call('Browser.setDownloadBehavior', {'behavior': 'allow', 'downloadPath': folder, 'browserContextId': tv.ctx})
+
+        async def saved(name):
+            path = os.path.join(folder, name)
+            for _ in range(80):
+                if os.path.exists(path):
+                    with open(path, 'rb') as f:
+                        b = f.read(24)
+                    if len(b) == 24:
+                        return b[:8] == b'\x89PNG\r\n\x1a\n', int.from_bytes(b[16:20], 'big'), int.from_bytes(b[20:24], 'big')
+                await asyncio.sleep(0.1)
+            return None
+        await tv.click_on('#cy-pic-save')
+        check('Save, under a picture: a file with that one', await saved('ute-och-cyklar-1.png'), (True, 460, 530))
+        await tv.key('Escape')
+        check('Escape puts it away', await tv.until(f"!{PIC}", 3), True)
+        await tv.click_on('#cy-savepics')
+        check('Save the pictures: a file with them all', await saved('ute-och-cyklar.png'), (True, 1340, 530))
+
+        # on a phone
+        check('every phone has the pictures, line for line, one that is longer than a message holds too', ([await p.until("CY.inspect().gallery === 3 && document.querySelectorAll('#cy-ph-gallery canvas').length === 3", 8) for p in phones], [await p.js("CY.test.ph().gallery.map(g => g.strokes.length)") for p in phones]),
+              ([True] * 4, [n] * 4))
+        check('... point for point', await bo.js("CY.test.ph().gallery.map(g => g.strokes.reduce((a, s) => s.pts.reduce((b, v) => (b * 31 + v) % 1000003, a), 7))"), await tv.js("CY.test.tv().m.history.map(g => g.strokes.reduce((a, s) => s.pts.reduce((b, v) => (b * 31 + v) % 1000003, a), 7))"))
+        await fits(bo, 'final', ['#cy-ph-standings li:last-child', '#cy-ph-awards .cy-award:last-child', '#cy-ph-gallery figure:last-child .cy-picbtn', '#cy-ph-savepics', '#cy-ph-reacts button:first-child'], 'final (on a phone)')
+        await bo.device(390, 664, touch=True)
+        await bo.tap_on('#cy-ph-gallery figure:nth-of-type(2) .cy-picbtn')
+        check('a picture pressed on a phone: large there too, with all there is to press within reach', (await bo.until(PIC, 3), await bo.js(TEXT + "('cy-pic-title')"),
+              [await bo.reachable(q) for q in ('#cy-pic-board', '#cy-pic-names .cy-chip:last-child', '#cy-pic-prev', '#cy-pic-again', '#cy-pic-save', '#cy-pic-next', '#cy-pic [data-close]')], await bo.js("document.getElementById('cy-pic-board').getBoundingClientRect().width > 300")),
+              (True, f'Round 2: {words[1]}', [True] * 7, True))
+        await bo.shot('x3-phone-picture')
+        await bo.js('__shareTo()')
+        await bo.tap_on('#cy-pic-save')
+        check('Save on a phone hands the picture to its own sheet for sending and keeping', (await bo.until('__sent.length === 1', 4), (await bo.js('__sent[0].files'))[0][:2]), (True, ['ute-och-cyklar-2.png', 'image/png']))
+        await cecilia.js('__shareTo()')
+        await cecilia.click_on('#cy-ph-savepics')
+        check('... and Save the pictures all of them, on the phone of anyone', (await cecilia.until('__sent.length === 1', 4), (await cecilia.js('__sent[0].files'))[0][:2]), (True, ['ute-och-cyklar.png', 'image/png']))
+        # a phone that opens the page anew at the end
+        await tv.js("(e => { e.focus(); window.__savepics = e; return 1; })(document.getElementById('cy-savepics'))")
+        await br.close(dan)
+        dan2 = await join_room(br, code, 'Dan', again_of=dan, ready=False, touch=True)
+        check('a phone whose page is opened anew at the end has them again', await dan2.until("CY.inspect().screen === 'final' && document.querySelectorAll('#cy-ph-gallery canvas').length === 3", 8), True)
+        phones[3] = dan2
+        check('... and the end on the big screen stands as it was, the keyboard at the button where it was', await tv.js("[__savepics.isConnected, document.activeElement === __savepics]"), [True, True])
+
+        # and on: from the first player's phone
+        check('Play again and Change players are on the first player\'s phone alone', [await p.js("[document.getElementById('cy-ph-again').hidden, document.getElementById('cy-ph-newplayers').hidden]") for p in phones], [[False, False]] + [[True, True]] * 3)
+        await tv.click_on('#cy-over .cy-gallery figure:nth-of-type(1) .cy-picbtn')
+        await tv.until(PIC, 3)
+        await ada.click_on('#cy-ph-again')
+        check('Play again: the next match begins, and a picture that was open on a phone or on the big screen is put away', (await tv.until("CY.inspect().phase === 'reveal' && CY.inspect().round === 1 && CY.inspect().gallery === 0", 5), await bo.until(f"CY.inspect().screen === 'reveal' && !{PIC}", 5), await tv.until(f"!{PIC}", 3)), (True, True, True))
+        check('... with none of the last match\'s pictures left on the phones', [await p.js("[CY.test.ph().gallery.length, CY.inspect().gallery]") for p in phones], [[0, 0]] * 4)
+        for rnd in (1, 2, 3):
+            await tv.until(f"CY.inspect().phase === 'reveal' && CY.inspect().round === {rnd}", 5)
+            while await tv.js("CY.inspect().phase") != 'result':
+                here = "CY.inspect().phase + ':' + CY.inspect().cur.turn + ':' + CY.inspect().cur.ballot"
+                was = await tv.js(here)
+                await tv.click_on('#cy-skip')
+                await tv.until(f"{here} !== {json.dumps(was)}", 4)
+            await tv.click_on('#cy-next')
+        await tv.until("CY.inspect().phase === 'final'", 5)
+        check('a match in which nothing was drawn or guessed: no picture with anything in it, nothing odd in what stood out, and no errors', (await ada.until("CY.inspect().screen === 'final' && CY.inspect().gallery === 3", 6), [t for t in await tv.js("[...document.querySelectorAll('.cy-award')].map(e => e.textContent)") if 'NaN' in t or 'undefined' in t], tv.errors), (True, [], []))
+        await ada.click_on('#cy-ph-newplayers')
+        check('Change players, from that phone: the waiting room', (await tv.until("CY.inspect().phase === 'lobby'", 4), await everyone_sees(phones, "CY.inspect().screen === 'wait'", 5)), (True, True))
+        for p in [tv] + phones:
+            check(f'the end: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+# ── Keys, sounds, and what the players show each other ───────────────────────
+
+# Before the page's scripts: every sound it asks for from now on, with whether the browser let it be heard, in __heard
+# (the test browser is muted), and how often the screen was asked to stay on.
+LISTEN = """
+window.__awake = 0;
+if (navigator.wakeLock) {
+  navigator.wakeLock.request = async (what) => { window.__awake++; return { release: async () => { window.__awake--; }, addEventListener() {} }; };
+}
+"""
+# (and of each tick how many seconds the turn had left)
+HEAR = """(() => { const play = CY_SOUND.play; window.__heard = []; window.__left = [];
+  CY_SOUND.play = (name) => { const r = play(name); __heard.push([name, r]);
+    if (name === 'tick') __left.push(Math.ceil((CY.test.tv().m.cur.deadline - Date.now()) / 1000)); return r; }; return 1; })()"""
+HEARD = "__heard.splice(0)"
+# A way out for sound that leads nowhere: one that only reckons (an OfflineAudioContext), and says that it is heard. What
+# is asked for begins at __at, in seconds, and __nowhere has it.
+NOWHERE = """(() => {
+  window.__at = 0;
+  for (const name of ['AudioContext', 'webkitAudioContext']) {
+    window[name] = function () {
+      const c = new OfflineAudioContext(1, 44100 * 40, 44100);
+      Object.defineProperty(c, 'state', { get: () => 'running' });
+      Object.defineProperty(c, 'currentTime', { get: () => window.__at });
+      return (window.__nowhere = c);
+    };
+  }
+  return 1;
+})()"""
+# Each of the game's sounds, reckoned there: its name, how loud it is at the most (1 is all there is), and when the last of it is heard.
+SOUNDS = """(async () => {
+  CY_SOUND.wake();
+  CY_SOUND.names.forEach((n, k) => { window.__at = 4 * (k + 1); CY_SOUND.play(n); });
+  const d = (await window.__nowhere.startRendering()).getChannelData(0);
+  return CY_SOUND.names.map((n, k) => {
+    let top = 0, last = 0;
+    for (let i = 0; i < 4 * 44100; i++) {
+      const a = Math.abs(d[4 * (k + 1) * 44100 + i]);
+      if (a > top) top = a;
+      if (a > 0.002) last = i / 44100;
+    }
+    return [n, top, last];
+  });
+})()"""
+
+
+def as_sounds(got):
+    """Whether the seven sounds are as they should be: heard, none loud, each over in two seconds."""
+    odd = [(n, round(top, 3), round(last, 2)) for n, top, last in got if not (0.03 < top < 0.5 and 0.03 < last < 2)]
+    return (len(got) == 7 and not odd) or (len(got), odd)
+
+
+REACT_IN = """((pid) => { const e = document.querySelector('.cy-sc[data-pid="' + pid + '"] .cy-react'); return e ? [e.textContent, e.getAttribute('aria-label')] : null; })(%s)"""
+FACES = SHOWN + "('cy-ph-reacts')"
+# From now on all that an element says, one text after the other: some of it is there for a moment only.
+# With an element's id after it, its own or another's: whether the words of that one began elsewhere meanwhile.
+SAYS = """((id, by) => { const e = document.getElementById(id), b = document.getElementById(by), list = [];
+  const place = () => { const r = document.createRange(); r.selectNodeContents(b); const at = r.getBoundingClientRect(); return [at.left, at.top].map(Math.round).join(); }, was = b && place();
+  (window.__says = window.__says || {})[id] = list;
+  new MutationObserver(() => list.push(e.textContent + (b && place() !== was ? ', and ' + by + ' moved' : ''))).observe(e, { childList: true, characterData: true, subtree: true }); return 1; })('%s', '%s')"""
+
+
+# The big screen's bar: the buttons shown, those that stick out of the window, and whether the round and category are cut.
+BAR = """(() => { const st = document.getElementById('cy-status'), all = [...document.querySelectorAll('.cy-bar button, .cy-bar a')].filter((e) => e.getClientRects().length);
+  return { buttons: all.filter((e) => e.matches('button')).length, cut: st.scrollWidth > st.clientWidth || st.scrollHeight > st.clientHeight + 1,
+    out: all.filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || r.left < 0; }).map((e) => e.id || e.className) }; })()"""
+
+
+async def keys():
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+    try:
+        quiet = await big_screen(br, pre=NOWHERE + ';\n')
+        check('the sounds, reckoned and not played: seven, each heard and none loud, and over in two seconds', as_sounds(await quiet.js(SOUNDS)), True)
+        # (the one field with no window around it is where a phone's link goes)
+        await quiet.js("(document.getElementById('cy-nocam').open = true, document.getElementById('cy-paste').focus(), 1)")
+        for k in ('m', '?', 'r', ' ', 'f'):
+            await quiet.key(k)
+        check('keys typed into the field for a phone\'s link are letters of it, and nothing else', (await quiet.js("document.getElementById('cy-paste').value"), await quiet.js("[CY_SOUND.on, document.getElementById('cy-help').open, !!document.fullscreenElement]")), ('m?r f', [True, False, False]))
+        await br.close(quiet)
+        tv = await big_screen(br, relay=RELAY, settings=dict(SETTINGS, timer=60), pre=LISTEN)
+        code = await tv.js("CY.inspect().room")
+        await tv.js(HEAR)
+        check('nothing is heard, and the screen is not kept on, before anyone is in', (await tv.js('__heard'), await tv.js('__awake')), ([], 0))
+        await tv.key('Enter')
+        check('Enter with no one in: nothing', await tv.js("CY.inspect().phase"), 'lobby')
+        phones, touch = [], {'Ada': False, 'Bo': True, 'Cecilia': False}
+        for n in touch:
+            phones.append(await join_room(br, code, n, touch=touch[n]))
+        await tv.until("CY.inspect().players.filter(p => p.name).length === 3", 5)
+        check('with players in, the big screen is kept on', await tv.until('__awake === 1', 4), True)
+        # keys that are typed into something are that
+        await tv.click_on('#cy-setbtn2')
+        await tv.until("document.getElementById('cy-settings').open", 3)
+        await tv.js("(document.getElementById('cy-set-own').focus(), 1)")
+        for k in ('m', '?', 'r', ' ', 'f'):
+            await tv.key(k)
+        check('keys typed into a list of words are letters of it, and nothing else', (await tv.js("document.getElementById('cy-set-own').value"), await tv.js("[CY_SOUND.on, document.getElementById('cy-help').open, !!document.fullscreenElement, CY.inspect().phase]")), ('m?r f', [True, False, False, 'lobby']))
+        await tv.js("(document.getElementById('cy-set-own').value = '', 1)")
+        await tv.click_on('#cy-settings .cy-dialog-foot button')
+        await tv.until("!document.getElementById('cy-settings').open", 3)
+        await tv.js("(document.activeElement.blur(), 1)")
+        # the help
+        await tv.key('?')
+        check('?: How to play', await tv.until("document.getElementById('cy-help').open", 3), True)
+        heads = await tv.js("[...document.querySelectorAll('#cy-help-body h3')].map(h => h.textContent)")
+        check('... with a part on the keys and the sounds', 'Keys and sounds' in heads, True)
+        await tv.key('m')
+        await tv.key('Enter', down=False)
+        check('... no other key does anything while it is open', await tv.js("[CY_SOUND.on, CY.inspect().phase]"), [True, 'lobby'])
+        await tv.key('Escape')
+        await tv.until("!document.getElementById('cy-help').open", 3)
+        # the sound
+        await tv.js("(document.activeElement.blur(), 1)")
+        await tv.key('m')
+        check('M: the sound off, at its button too, and kept for the next visit', await tv.js("[CY_SOUND.on, document.getElementById('cy-soundbtn').getAttribute('aria-pressed'), JSON.parse(localStorage.getItem('cyklar.v1')).sound]"), [False, 'false', False])
+        await tv.js(HEARD)
+        await tv.key('m')
+        check('... M again: on, and heard at once', (await tv.js("[CY_SOUND.on, document.getElementById('cy-soundbtn').getAttribute('aria-pressed'), JSON.parse(localStorage.getItem('cyklar.v1')).sound]"), await tv.js(HEARD)), ([True, 'true', True], [['turn', True]]))
+        # with a key held down that belongs to the browser: left to it
+        check('Command or Ctrl with a letter is left to the browser', await tv.js("""['r', 'f', 'm', 'Enter'].map((key) => ['metaKey', 'ctrlKey', 'altKey'].map((mod) => {
+          const e = new KeyboardEvent('keydown', { key, [mod]: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; })).flat().some(Boolean)"""), False)
+        check('... and does nothing', await tv.js("[CY_SOUND.on, CY.inspect().phase, !!document.fullscreenElement]"), [True, 'lobby', False])
+        # a button that has the keyboard is pressed by it, and no other
+        await tv.js("(document.getElementById('cy-helpbtn').focus(), 1)")
+        await tv.key('Enter')
+        check('Enter at a button presses that button alone', (await tv.until("document.getElementById('cy-help').open", 3), await tv.js("CY.inspect().phase")), (True, 'lobby'))
+        await tv.key('Escape')
+        await tv.until("!document.getElementById('cy-help').open", 3)
+        await tv.js("(document.activeElement.blur(), 1)")
+        await tv.js(HEARD)
+        await tv.key('Enter')
+        check('Enter in the waiting room: Start', await tv.until("CY.inspect().phase === 'reveal'", 4), True)
+        check('... a bicycle bell', await tv.js(HEARD), [['bell', True]])
+        await tv.key('Enter')
+        check('... Enter while the cards are looked at: nothing, no one is passed over by it', await tv.js("CY.inspect().phase"), 'reveal')
+        await deal_in(tv, phones, touch)
+        check('the first turn is heard', await tv.until("__heard.some((h) => h[0] === 'turn')", 3), True)
+        # the bar in windows of every width, with the longest category there is; and a tablet held upright
+        drawn = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))"
+        for lang in ('sv', 'en'):
+            line = await tv.js("(() => { const c = CY_WORDS.CATS.map((x) => x[%s]).sort((a, b) => b.length - a.length)[0], e = document.getElementById('cy-status'); e.textContent = e.textContent.replace(/[^:]*$/, ' ' + c).replace('1', '10').replace('3', '10'); return e.textContent; })()" % json.dumps(lang))
+            bad = {}
+            for w in (320, 360, 390, 430, 480, 560, 600, 744, 768, 860, 861, 900, 980, 1024, 1280):
+                await tv.device(w, 900, dpr=1)
+                await tv.until(drawn, 3)
+                r = await tv.js(BAR)
+                if r['out'] or r['cut'] or r['buttons'] != 6:
+                    bad[w] = r
+            check(f'the bar at every width from 320 to 1280: six buttons in the window, and the round and its category in full ("{line}")', bad, {})
+        for w, h in ((744, 1059), (768, 1024), (768, 954), (800, 1000), (810, 1006), (820, 1106), (834, 1120)):
+            await tv.device(w, h, dpr=1)
+            await tv.until(drawn, 3)
+            see = await tv.js("['#cy-turn h2', '#cy-turn .cy-ink', '#cy-clock'].map((s) => document.querySelector(s).getBoundingClientRect().bottom <= innerHeight)")
+            check(f'a tablet held upright, {w} x {h}: who draws, the ink and the clock are in sight under the picture', see, [True] * 3)
+        await tv.device(1440, 900, dpr=1)
+        await tv.key(' ')
+        check('the space bar while someone draws stops the clock', await tv.until("CY.inspect().paused", 3), True)
+        await tv.key(' ')
+        check('... and starts it', await tv.until("!CY.inspect().paused", 3), True)
+        await tv.js("(window.__presses = 0, document.getElementById('cy-pausebtn').addEventListener('click', () => { window.__presses++; }), 1)")
+        await tv.key(' ', up=False)
+        for _ in range(4):
+            await tv.call('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': ' ', 'windowsVirtualKeyCode': 32, 'text': ' ', 'autoRepeat': True})
+        await tv.key(' ', down=False)
+        check('... held down: once, however long', (await tv.js('__presses'), await tv.js("CY.inspect().paused")), (1, True))
+        await tv.key(' ')
+        await tv.until("!CY.inspect().paused", 3)
+        await tv.key('Enter')
+        check('... Enter does not', await tv.js("CY.inspect().paused"), False)
+        # the last seconds of a turn
+        await tv.js(HEARD)
+        await tv.js("(__left.length = 0, CY.test.tv().m.cur.deadline = Date.now() + 8000, 1)")
+        await tv.until("CY.inspect().cur.turn === 1", 12)
+        heard, left = await tv.js(HEARD), await tv.js('__left')
+        check('the last seconds are heard, and then the next one\'s turn', (heard[:-1], heard[-1:]), ([['tick', True]] * len(left), [['turn', True]]))
+        # (a page that is held up for a second passes it over)
+        check('... from the fifth on, one by one, and none before', left[:1] in ([5], [4]) and len(left) >= 3 and left == sorted(set(left), reverse=True) or left, True)
+        await draw_rest(tv, phones, touch)
+        await tv.until("CY.inspect().phase === 'vote'", 4)
+        check('the votes are heard', await tv.until("__heard.some((h) => h[0] === 'vote')", 3), True)
+        await tv.js("(CY.test.tv().view.reset(), document.activeElement.blur(), 1)")
+        await tv.key('r')
+        check('R at the votes: the picture drawn once more', await tv.until("CY.inspect().view.running", 2), True)
+        await tv.key('r')
+        check('... and R again: all of it', await tv.until("!CY.inspect().view.running", 2), True)
+        await tv.click_on('#cy-skip')
+        await tv.until("CY.inspect().phase === 'guess'", 4)
+        await tv.js(HEARD)
+        await tv.click_on('#cy-skip')
+        await tv.until("CY.inspect().phase === 'result'", 4)
+        check('how it went is heard: caught or away', await tv.js(HEARD), [['away', True]])
+        await tv.js("(document.activeElement.blur(), 1)")
+        await tv.key(' ')
+        check('the space bar at the result: the next round', await tv.until("CY.inspect().phase === 'reveal' && CY.inspect().round === 2", 4), True)
+        await tv.key('f')
+        check('F: full screen', await tv.until("!!document.fullscreenElement", 4), True)
+        await tv.key('f')
+        check('... and back', await tv.until("!document.fullscreenElement", 4), True)
+        # the sound turned off stays off, whatever the page is there the next time
+        await tv.click_on('#cy-soundbtn')
+        check('the button with the loudspeaker: off', await tv.js("[CY_SOUND.on, document.getElementById('cy-soundbtn').getAttribute('aria-pressed')]"), [False, 'false'])
+        await tv.js(HEARD)
+        await tv.click_on('#cy-skip')
+        await tv.until("CY.inspect().phase === 'draw'", 4)
+        check('... and nothing is heard', [h for h in await tv.js(HEARD) if h[1]], [])
+        for p in [tv] + phones:
+            check(f'the keys: no errors ({p.name})', p.errors, [])
+        await tv.js("(CY.test.tv().left = true, localStorage.removeItem('cyklar.game.v1'), 1)")
+        small = await screen_again(br, tv, w=390, h=664, name='small')
+        await small.until("CY.inspect().screen === 'start'", 5)
+        await small.click_on('#cy-ph-pocket')
+        await small.until("CY.inspect().role === 'pocket'", 5)
+        await named(small, 'Ada')
+        await small.click_on('#cy-ph-setbtn')
+        await small.until("document.getElementById('cy-settings').open", 3)
+        await small.click_on('#cy-settings .cy-dialog-foot [data-close]')
+        await small.until("!document.getElementById('cy-settings').open", 3)
+        check('... the choice is kept, also when that browser has run a game as a phone meanwhile', await small.js("JSON.parse(localStorage.getItem('cyklar.v1')).sound"), False)
+    finally:
+        await br.end()
+        relay.stop()
+
+
+async def draw_rest(tv, phones, touch):
+    """The turns that are left, each with a short line."""
+    ph_of = by_id(await tv.state(), phones)
+    while await tv.js("CY.inspect().phase") == 'draw':
+        c = (await tv.state())['cur']
+        p = ph_of[c['who']]
+        await p.until("!document.getElementById('cy-ph-tools').hidden", 4)
+        await p.stroke('#cy-ph-board', [(0.2, 0.1 + 0.1 * c['turn']), (0.6, 0.1 + 0.1 * c['turn'])], touch=touch[p.name])
+        await press(p, '#cy-ph-done', touch)
+        await tv.until(f"CY.inspect().phase !== 'draw' || CY.inspect().cur.turn > {c['turn']}", 4)
+
+
+async def extras():
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+    try:
+        # ── the waiting room ──
+        tv = await big_screen(br, relay=RELAY, settings=SETTINGS, pre="window.__clip = []; window.__clipOk = true; navigator.clipboard.writeText = async (t) => { if (!window.__clipOk) throw new Error('no'); window.__clip.push(t); };")
+        code = await tv.js("CY.inspect().room")
+        room_link = f'https://kvotab.se/cyklar.html#r={code}'
+        how = """(() => { const e = document.getElementById('cy-how'), l = document.getElementById('cy-lobby'); return [e.hidden ? 0 : [...e.children].filter(li => li.getClientRects().length && li.querySelector('svg').getBoundingClientRect().width > 60 && li.querySelector('span').textContent).length,
+          l.scrollHeight <= l.clientHeight + 1]; })()"""
+        check('what the game is, in three small drawings, where the window has room for them', await tv.until(f"JSON.stringify({how}) === '[3,true]'", 3), True)
+        for w, h, want in ((1920, 1080, 3), (1280, 720, 0), (1024, 600, 0), (820, 1180, 0)):
+            await tv.device(w, h, dpr=1)
+            await tv.until("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))", 3)
+            await tv.until(f"{how}[0] === {want}", 1.5)
+            got = await tv.js(how)
+            check(f'... at {w} x {h}: {"there" if want else "not in the way"}', (got[0] in ((3,) if want else (0, 3)), got[0] == 0 or got[1]), (True, True))
+        await tv.device(1440, 900, dpr=1)
+        # the link to the room
+        await tv.js(SAYS % ('cy-copyroom', 'cy-copyroom'))
+        await tv.click_on('#cy-copyroom')
+        check('Copy the link: the room\'s, on the clipboard, and the button says so for a moment', (await tv.until("__clip.length === 1", 3), await tv.js('__clip[0]'), await tv.until("__says['cy-copyroom'].length === 2", 5), await tv.js("__says['cy-copyroom'].splice(0)")),
+              (True, room_link, True, ['Copied', 'Copy the link']))
+        await tv.js("(window.__clipOk = false, 1)")
+        await tv.click_on('#cy-copyroom')
+        check('... a browser that will not copy shows it, marked, to be copied by hand', (await tv.until("!document.getElementById('cy-roomlink').hidden", 3), await tv.js("[document.getElementById('cy-roomlink').value, document.activeElement.id, getSelection().toString() || document.getElementById('cy-roomlink').value.slice(document.getElementById('cy-roomlink').selectionStart, document.getElementById('cy-roomlink').selectionEnd)]"), await tv.js("__says['cy-copyroom'][0]")),
+              (True, [room_link, 'cy-roomlink', room_link], 'Copy here:'))
+        check('... and all of it can be seen', await tv.js("(f => f.scrollWidth <= f.clientWidth)(document.getElementById('cy-roomlink'))"), True)
+        # all of the categories, or none
+        await tv.click_on('#cy-setbtn2')
+        await tv.until("document.getElementById('cy-settings').open", 3)
+        ticked = "document.querySelectorAll('#cy-set-cats input:checked').length"
+        check('Settings: seventeen categories, all of them chosen to begin with', await tv.js(f"[document.querySelectorAll('#cy-set-cats input').length, {ticked}]"), [17, 17])
+        await tv.click_on('#cy-cats-none')
+        check('... None takes them all out', await tv.js(ticked), 0)
+        await tv.click_on('#cy-set-cats label:nth-of-type(16)')
+        await tv.click_on('#cy-settings .cy-dialog-foot button')
+        await tv.until("!document.getElementById('cy-settings').open", 3)
+        cat = await tv.js("CY_WORDS.CATS[15]")
+        check('... so that one alone is two presses', await tv.js("JSON.parse(localStorage.getItem('cyklar.v1')).settings.cats"), [cat['id']])
+        await tv.click_on('#cy-setbtn2')
+        await tv.until("document.getElementById('cy-settings').open", 3)
+        await tv.click_on('#cy-cats-all')
+        check('... All puts them back', await tv.js(ticked), 17)
+        await tv.click_on('#cy-cats-none')
+        await tv.click_on('#cy-set-cats label:nth-of-type(16)')
+        await tv.click_on('#cy-settings .cy-dialog-foot button')
+        await tv.until("!document.getElementById('cy-settings').open", 3)
+
+        phones, touch = [], {'Ada': False, 'Bo': True, 'Cecilia': False, 'Dan': True}
+        for n in touch:
+            phones.append(await join_room(br, code, n, touch=touch[n]))
+        await tv.until("CY.inspect().players.filter(p => p.name).length === 4", 5)
+        # a phone hands the link on as well
+        ada, bo, cecilia, dan = phones
+        await ada.js("(window.__clip = [], navigator.clipboard.writeText = async (t) => { __clip.push(t); }, __shareTo())")
+        await door_open(ada)
+        await ada.js(SAYS % ('cy-door-copy', 'cy-door-send'))
+        await ada.click_on('#cy-door-copy')
+        check('Let a player in, on a phone: the link to copy', (await ada.until("__clip.length === 1", 3), await ada.js('__clip[0]'), await ada.until("!!__says['cy-door-copy'].length", 3), await ada.js("__says['cy-door-copy'][0]")), (True, room_link, True, 'Copied'))
+        await ada.click_on('#cy-door-send')
+        check('... or, pressed right after, to hand to another app, with what it is', (await ada.until("__sent.length === 1", 3), await ada.js("__sent.map((s) => [s.url, s.text])")), (True, [[room_link, 'Come and play Ute och cyklar: open the link on your phone.']]))
+        check('... nothing having moved beside the button that said so', (await ada.until("__says['cy-door-copy'].length === 2", 5), await ada.js("__says['cy-door-copy']")), (True, ['Copied', 'Copy the link']))
+        await door_close(ada)
+
+        # ── a round: what the players show each other ──
+        await tv.click_on('#cy-start')
+        await tv.until("CY.inspect().phase === 'reveal'", 4)
+        check('the word is of the one category chosen', await tv.js("CY.inspect().cur.cat"), cat['en'])
+        check('no faces to press while the cards are looked at', [await p.js(FACES) for p in phones], [False] * 4)
+        await deal_in(tv, phones, touch)
+        s = await tv.state()
+        ph_of = by_id(s, phones)
+        order, cyc = s['cur']['order'], s['cur']['cyclist']
+        first = ph_of[order[0]]
+        await everyone_sees(phones, "CY.inspect().screen === 'board'")
+        check('while someone draws the others have a row of faces to press, whoever draws has not', [await p.js(FACES) for p in phones], [p is not first for p in phones])
+        waits = next(p for p in phones if p is not first and not touch[p.name])
+        wid = await waits.js("CY.inspect().pid")
+        check('... each with a name for one who does not see it', await waits.js("[...document.querySelectorAll('.cy-ph-reactbtn')].map(b => b.getAttribute('aria-label'))"), ['Applause', 'Laughter', 'Surprise', 'Hmm', 'A heart'])
+        await tv.js(LASTS % (REACT_IN % json.dumps(wid)))
+        await waits.click_on('.cy-ph-reactbtn:nth-of-type(2)')
+        check('one pressed: the big screen shows it by that player\'s name', (await tv.until(REACT_IN % json.dumps(wid), 3), await tv.js(REACT_IN % json.dumps(wid))), (True, ['😂', 'Laughter']))
+        await tv.shot('y1-react')
+        # the list drawn anew meanwhile keeps it
+        await press(first, '#cy-ph-done', touch)
+        await tv.until("CY.inspect().cur.turn === 1", 4)
+        gone = await tv.until("__lasted !== null", 5)
+        took = await tv.js('__lasted')
+        check('... for a moment, also when the list is drawn anew meanwhile: then it is gone', (gone, took is not None and 2.4 < took < 6 or took), (True, True))
+        # (each of these alone, before the thirty: one that was taken would be the one that is shown)
+        await waits.js("(() => { const say = (k) => CY.test.ph().link.send({ t: 'react', k }); ['constructor', 'length', '0', 77, -1, 1.5, null].forEach(say); for (let k = 0; k < 30; k++) say(k % 5); return 1; })()")
+        await tv.until("CY.inspect().reacts.length === 1", 3)
+        check('some that are no faces, and thirty that are, at once: the first of the thirty, and no errors', (await tv.js("CY.inspect().reacts.map(r => r[1])"), tv.errors), ([0], []))
+        await draw_rest(tv, phones, touch)
+        await tv.until("CY.inspect().phase === 'vote'", 4)
+
+        # ── a vote changed ──
+        await everyone_sees(phones, "CY.inspect().screen === 'vote'")
+        ids = [p['id'] for p in s['players']]
+        me = next(i for i in ids if i != cyc)
+        voter = ph_of[me]
+        a, b = [i for i in ids if i != me][:2]
+        name = {p['id']: p['name'] for p in s['players']}
+        check('with a vote to give there are no faces to press', [await p.js(FACES) for p in phones], [False] * 4)
+        await vote_for(voter, a, touch)
+        check('a vote given: it is told whom for, how many have voted, and that it can be changed', (await voter.until(TEXT + "('cy-ph-votenote').includes('1 of 4')", 4), await voter.js(TEXT + "('cy-ph-votenote')"), await voter.js(FACES)),
+              (True, f'You voted for {name[a]}. Waiting for the others. Voted: 1 of 4. Change my vote', True))
+        await press(voter, '#cy-ph-revote', touch)
+        check('Change my vote: the names again, with the one chosen, whose lines stand out', (await voter.until("document.querySelectorAll('.cy-votebtn').length === 3", 3), await voter.js("[...document.querySelectorAll('.cy-votebtn[aria-pressed=true]')].map(e => e.id)"), await voter.js("CY.inspect().view.lit"), await voter.js(FACES)), (True, [f'cy-vote-{a}'], a, False))
+        check('... until another is given, the first vote stands', await tv.js(f"CY.inspect().cur.votes[{json.dumps(me)}]"), a)
+        await press(voter, f'[id="cy-vote-{b}"]', touch)
+        early = next(i for i in ids if i != me)
+        await vote_for(ph_of[early], cyc if early != cyc else me, touch)
+        await voter.until("CY.inspect().v.voted.length === 2", 4)
+        said = await voter.js("(document.getElementById('cy-ph-voteok').click(), document.getElementById('cy-ph-votenote').textContent)")
+        check('... another given, someone else\'s having come in meanwhile: the phone says so at once', said.startswith(f'You voted for {name[b]}.') or said, True)
+        check('... and it counts in the first one\'s place', (await tv.until(f"CY.inspect().cur.votes[{json.dumps(me)}] === {json.dumps(b)}", 4), await tv.js("Object.keys(CY.inspect().cur.votes).length")), (True, 2))
+        for pid, p in ph_of.items():
+            if pid not in (me, early):
+                await vote_for(p, cyc if pid != cyc else me, touch)
+        await tv.until("CY.inspect().phase === 'guess' || CY.inspect().cur.ballot === 2", 4)
+        if await tv.js("CY.inspect().phase") == 'vote':
+            await tv.click_on('#cy-skip')
+            await tv.until("CY.inspect().phase === 'guess'", 4)
+        # who is out cycling is not to be told by a row that is missing
+        check('while the cyclist guesses every phone has the faces, the cyclist\'s too: one without would tell who it is', (await everyone_sees(phones, "CY.inspect().screen === 'guess'", 4), [await p.js(FACES) for p in phones]), (True, [True] * 4))
+        cy_ph = ph_of[cyc]
+        await cy_ph.type_into('#cy-ph-guessinput', 'zzz')
+        await press(cy_ph, '#cy-ph-guessgo', touch)
+        await tv.until("CY.inspect().phase === 'judge'", 4)
+        artists = [p for p in phones if p is not cy_ph]
+        await everyone_sees(artists, "CY.inspect().screen === 'judge'")
+        check('those who are to say whether it counts have no faces until they have', [await p.js(FACES) for p in artists], [False] * 3)
+        await press(artists[0], '#cy-ph-no', touch)
+        check('... then they have', await artists[0].until(FACES, 3), True)
+        for p in artists[1:]:
+            await press(p, '#cy-ph-no', touch)
+        check('at the result everyone has them', (await tv.until("CY.inspect().phase === 'result'", 4), [await p.until("CY.inspect().screen === 'result' && " + FACES, 4) for p in phones]), (True, [True] * 4))
+        for p in [tv] + phones:
+            check(f'faces, votes, links: no errors ({p.name})', p.errors, [])
+        for p in phones:
+            await br.close(p)
+        await br.close(tv)
+
+        # ── with phones only: seen on the others' phones ──
+        hanna = await pocket_host(br, 'Hanna', relay=RELAY, settings=SETTINGS)
+        await hanna.click_on('#cy-ph-pocket')
+        await named(hanna, 'Hanna')
+        await hanna.until("CY.inspect().tv.room", 8)
+        code = await hanna.js("CY.inspect().tv.room")
+        ivar, jon = await join_room(br, code, 'Ivar', touch=True), await join_room(br, code, 'Jon')
+        phones, touch = [hanna, ivar, jon], {'Hanna': False, 'Ivar': True, 'Jon': False}
+        await hanna.until("CY.inspect().tv.players.filter(p => p.name).length === 3", 5)
+        await hanna.click_on('#cy-ph-start')
+        await deal_in(hanna, phones, touch, 'CY.inspect().tv')
+        await everyone_sees(phones, "CY.inspect().screen === 'board'")
+        who = (await hanna.state())['tv']['cur']['who']
+        drawing = by_id((await hanna.state())['tv'], phones)[who]
+        waits = next(p for p in phones if p is not drawing)
+        await press(waits, '.cy-ph-reactbtn:nth-of-type(5)', touch)
+        bubble = "(e => e.hidden ? '' : e.textContent)(document.getElementById('cy-ph-bubble'))"
+        check('with phones only, a face pressed is seen on every phone, with whose it is', await everyone_sees(phones, f"{bubble} === {json.dumps('❤️ ' + waits.name)}", 3), True)
+        await hanna.shot('y2-bubble')
+        check('... over the line with the round at the most: not over the picture, who draws or anything that is pressed', await phones[0].js("""(() => { const b = document.getElementById('cy-ph-bubble').getBoundingClientRect();
+          return [...document.querySelectorAll('#cy-ph button, #cy-ph canvas, #cy-ph-turn, #cy-ph-watchnote')].filter((e) => e.getClientRects().length).filter((e) => { const r = e.getBoundingClientRect(); return r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top; }).map((e) => e.id); })()"""), [])
+        check('... for a moment', await phones[0].until(f"{bubble} === ''", 5), True)
+        for p in phones:
+            check(f'faces, with phones only: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
 async def main():
-    which = sys.argv[1:] or ['lobby', 'match', 'rejoin', 'language', 'cameras', 'nocamera', 'pocket', 'words', 'layouts', 'ten', 'room', 'look', 'line']
+    which = sys.argv[1:] or ['lobby', 'match', 'rejoin', 'language', 'cameras', 'nocamera', 'pocket', 'words', 'layouts', 'ten', 'room', 'look', 'line',
+                             'keep', 'keeptabs', 'keepscan', 'keepphone', 'late', 'again', 'remote', 'held', 'soon', 'end', 'keys', 'extras']
     for name in which:
         print(f'\n== {name}')
         try:

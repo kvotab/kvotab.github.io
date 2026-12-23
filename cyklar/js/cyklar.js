@@ -32,6 +32,10 @@
    other way in, chosen under the code, and what the game falls back on
    when the relay cannot be reached.
 
+   A game under way is written down in the browser after every change
+   ("A game kept"): a page that was closed or loaded again asks whether to
+   go on with it, and its phones find their way back.
+
    For the tests, CY.inspect() tells what is on the screen and CY.test
    holds a few levers.
    ========================================================================== */
@@ -43,9 +47,11 @@ const CY = (() => {
   const N = CY_NET;
   const B = CY_BOARD;
   const W = CY_WORDS;
+  const S = CY_SOUND;
   const root = document.documentElement;
   const byId = (id) => document.getElementById(id);
   const STORE = 'cyklar.v1';
+  const GAME_STORE = 'cyklar.game.v1';   // the game under way
   const PHONE_STORE = 'cyklar.phone.v1';
   const CANONICAL = 'https://kvotab.se/cyklar.html';
   const ROTATE_MS = 45000;
@@ -53,7 +59,19 @@ const CY = (() => {
   const DOOR_ASK_MS = 50000;     // and asks for its code again this often
   const HOLD_MS = 8000;          // a phone that came by the room's code and lost its connection: its place is held this long
   const ROOM_WAIT_MS = 5000;     // the relay has this long to open the room before the phones are let in over the Wi-Fi
+  const KEPT_MS = 12 * 3600000;  // a game kept is offered again for this long,
+  const KEPT_OVER_MS = 3600000;  // and one that was over (its pictures) for this long
+  const BACK_ROOM_MS = 20000;    // a game taken up again waits this long for the phones in its room,
+  const BACK_WIFI_MS = 180000;   // and this long where each has to scan its way back
+  const TAB_MS = 300;            // another tab that has the game says so within this
+  const INK_KEPT_MS = 1500;      // while lines are drawn the game is written down this often
+  const REACTIONS = ['👏', '😂', '😮', '🤔', '❤️'];
+  const REACT_MS = 2600;         // what a player shows the others is seen this long,
+  const REACT_GAP_MS = 350;      // and a phone sends no more than one in this time
+  const STEP_HOLDS_MS = 700;     // a step has been on the screen this long before a button in it can end something
+  const PRESS_MS = 1000;         // a press holds up the drawing of the big screen no longer than this
   const INK_GRACE_MS = 1500;
+  const THUMB_LEAST = 110;      // the picture on a phone beside the votes: no smaller than this (px)
   const PIC_PTS = 8000;         // numbers of one line in one message of a picture (40 KB)
   const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -80,7 +98,6 @@ const CY = (() => {
       camPhoneIn: 'A phone is in: its player is choosing a name.',
       camBack: '{name} is back!',
       camFull: 'The game is full: ten players is the most.',
-      camStarted: 'The game has started: new players can join after it.',
       qrNote: 'The code changes now and then; each code lets one phone in.',
       players: 'Players',
       count: '{n} of {max}',
@@ -147,8 +164,44 @@ const CY = (() => {
       wasCyclist: 'was out cycling',
       picOf: 'Round {n}: {word}',
       picBy: 'out cycling: {name}',
+      picCaught: '{name} was out cycling and got caught', picAway: '{name} was out cycling and got away',
+      picPrev: 'The picture before', picNext: 'The next picture',
+      savePic: 'Save',
+      again: 'Show how it was drawn', againStop: 'Show all of it',
+      linesOf: 'The lines of {name}',
+      linesHint: 'Press a player to see their lines.',
+      awards: 'What stood out',
+      award_eye: 'Sharpest eye', awardWhy_eye: 'saw who was out cycling {n} times', awardWhy_eye1: 'saw who was out cycling once',
+      award_sly: 'Slyest cyclist', awardWhy_sly: 'got away {n} times', awardWhy_sly1: 'got away once',
+      award_word: 'Best guesser', awardWhy_word: 'worked out the word {n} times', awardWhy_word1: 'worked out the word once',
+      award_suspect: 'Most suspected', awardWhy_suspect: 'got {n} votes but knew the word',
+      award_pencil: 'Busiest pencil', awardWhy_pencil: '{n}% of all that was drawn',
+      how1: 'Everyone but one sees the word on their phone.',
+      how2: 'You take turns adding to one picture.',
+      how3: 'Then you vote: who was out cycling?',
+      copyRoom: 'Copy the link',
+      copiedRoom: 'Copied',
+      copyRoomHere: 'Copy here:',
+      inviteText: 'Come and play Ute och cyklar: open the link on your phone.',
+      // during a game
+      deal: 'Deal new cards',
+      dealConfirm: 'Deal the round again, with a new word? The picture is lost.',
+      lateMark: 'next round',
+      comesBack: 'on the way back',
+      waitsBack: 'Waiting for the phones',
+      letinRoom: 'Scan the code with the phone’s camera, or go to {addr} on the phone and type {code}.',
+      letinNew: 'A new player plays from the next round.',
+      // a game that the browser kept
+      backTitle: 'Go on with the game?',
+      backText: 'The page was closed or loaded again in the middle of a game ({when}). It is as you left it.',
+      backPhones: 'Phones that still have the game open come back by themselves.',
+      backPhonesWifi: 'The phones come back by scanning a code again: it is shown when you go on.',
+      backOver: 'Over, with its pictures kept',
+      backGo: 'Go on', backNew: 'Start afresh',
+      backChoice: 'Go on with the game',
       help: 'How to play',
       settings: 'Settings',
+      sound: 'Sound',
       fullscreen: 'Full screen',
       leaveFullscreen: 'Leave full screen',
       close: 'Close',
@@ -159,6 +212,7 @@ const CY = (() => {
       setInk: 'Ink a turn',
       setTimer: 'Time a turn',
       setCats: 'Categories',
+      catsAll: 'All', catsNone: 'None',
       setOwn: 'Your own words (one a line; they make a category of their own)',
       inkOpt_little: 'A little', inkOpt_some: 'Some', inkOpt_lots: 'Lots', inkOpt_line: 'One line',
       lineNote: 'No end of ink, but one line a turn: the turn ends when the finger lifts.',
@@ -173,11 +227,12 @@ const CY = (() => {
       connOld: 'This code has gone old. Scan the big screen’s code again.',
       connLink: 'Connected!',
       refused_full: 'The game is full: ten players is the most.',
-      refused_started: 'The game has already started. You can join when it is over.',
       refused_removed: 'You were taken out of the game.',
       aboutYou: 'Who are you?',
       yourName: 'Your name',
       yourColour: 'Your colour',
+      colRed: 'Red', colBlue: 'Blue', colGreen: 'Green', colOrange: 'Orange', colPurple: 'Purple',
+      colPink: 'Pink', colTurquoise: 'Turquoise', colBrown: 'Brown', colLavender: 'Violet blue', colBlack: 'Black',
       drawYou: 'Draw yourself (or skip it)',
       clear: 'Clear',
       ready: 'I’m ready',
@@ -197,6 +252,9 @@ const CY = (() => {
       peek: 'Hold: your card',
       yourTurn: 'Your turn: add to the picture!',
       theirTurn: '{name} is drawing',
+      youNext: 'You are next!',
+      lateNote: 'You play from the next round.',
+      watchReveal: 'The others are looking at their cards.',
       outOfInk: 'Out of ink: the turn ends.',
       yourLine: 'Your turn: one line!',
       lineHint: 'Lift your finger and the turn is over.',
@@ -204,6 +262,9 @@ const CY = (() => {
       undo: 'Undo',
       youVoted: 'You voted for {name}. Waiting for the others.',
       voteFor: 'Vote for {name}',
+      voteNone: 'Choose a player',
+      changeVote: 'Change my vote',
+      reactRow: 'Show the others', react0: 'Applause', react1: 'Laughter', react2: 'Surprise', react3: 'Hmm', react4: 'A heart',
       voteLead: 'Tap the one you think did not know the word.',
       tieLead: 'A tie: vote again, between {list}.',
       guessTitle: 'You were out cycling: guess the word!',
@@ -211,7 +272,6 @@ const CY = (() => {
       yourGuess: 'Your guess',
       guessIt: 'Guess',
       noIdea: 'I have no idea',
-      othersGuess: 'The cyclist is guessing the word.',
       judgeLead: '{name} guessed “{guess}”, and the word was “{word}”. Does it count?',
       judgeWait: 'The others are judging your guess.',
       thanks: 'Thanks! Waiting for the others.',
@@ -303,6 +363,7 @@ const CY = (() => {
       hostBtn: 'The game',
       hostTitle: 'The game',
       hostKeep: 'This phone runs the game: keep it awake and on this page until the game is over.',
+      hostFirst: 'You were the first one in, so your phone can do what the buttons on the big screen do.',
       hostLobby: 'The waiting room',
       votedSoFar: 'Voted: {n} of {of}.',
       // the players' own words
@@ -363,7 +424,6 @@ const CY = (() => {
       camPhoneIn: 'En telefon är med: spelaren väljer ett namn.',
       camBack: '{name} är tillbaka!',
       camFull: 'Spelet är fullt: tio spelare är max.',
-      camStarted: 'Spelet har börjat: nya spelare kan vara med efteråt.',
       qrNote: 'Koden byts då och då; varje kod släpper in en telefon.',
       players: 'Spelare',
       count: '{n} av {max}',
@@ -430,8 +490,42 @@ const CY = (() => {
       wasCyclist: 'var ute och cyklar',
       picOf: 'Runda {n}: {word}',
       picBy: 'ute och cyklar: {name}',
+      picCaught: '{name} var ute och cyklar och åkte fast', picAway: '{name} var ute och cyklar och kom undan',
+      picPrev: 'Föregående bild', picNext: 'Nästa bild',
+      savePic: 'Spara',
+      again: 'Visa hur den ritades', againStop: 'Visa hela bilden',
+      linesOf: 'Det {name} ritade',
+      linesHint: 'Tryck på en spelare för att se strecken.',
+      awards: 'Det som stack ut',
+      award_eye: 'Skarpaste ögat', awardWhy_eye: 'såg vem som var ute och cyklar {n} gånger', awardWhy_eye1: 'såg vem som var ute och cyklar en gång',
+      award_sly: 'Slugaste cyklisten', awardWhy_sly: 'kom undan {n} gånger', awardWhy_sly1: 'kom undan en gång',
+      award_word: 'Bästa gissaren', awardWhy_word: 'kom på ordet {n} gånger', awardWhy_word1: 'kom på ordet en gång',
+      award_suspect: 'Mest misstänkt', awardWhy_suspect: 'fick {n} röster men visste ordet',
+      award_pencil: 'Flitigaste pennan', awardWhy_pencil: '{n} % av allt som ritades',
+      how1: 'Alla utom en ser ordet på sin telefon.',
+      how2: 'Ni turas om att rita på samma bild.',
+      how3: 'Sedan röstar ni: vem är ute och cyklar?',
+      copyRoom: 'Kopiera länken',
+      copiedRoom: 'Kopierad',
+      copyRoomHere: 'Kopiera här:',
+      inviteText: 'Kom och spela Ute och cyklar: öppna länken på telefonen.',
+      deal: 'Dela ut nya kort',
+      dealConfirm: 'Dela ut rundan igen, med ett nytt ord? Bilden försvinner.',
+      lateMark: 'nästa runda',
+      comesBack: 'på väg tillbaka',
+      waitsBack: 'Väntar på telefonerna',
+      letinRoom: 'Skanna koden med telefonens kamera, eller gå till {addr} på telefonen och skriv {code}.',
+      letinNew: 'En ny spelare är med från nästa runda.',
+      backTitle: 'Fortsätta med spelet?',
+      backText: 'Sidan stängdes eller laddades om mitt i ett spel ({when}). Allt är som ni lämnade det.',
+      backPhones: 'Telefoner som har spelet öppet kommer tillbaka av sig själva.',
+      backPhonesWifi: 'Telefonerna kommer tillbaka genom att skanna en kod igen: den visas när ni fortsätter.',
+      backOver: 'Slut, med bilderna kvar',
+      backGo: 'Fortsätt', backNew: 'Börja om',
+      backChoice: 'Fortsätt med spelet',
       help: 'Så spelar ni',
       settings: 'Inställningar',
+      sound: 'Ljud',
       fullscreen: 'Helskärm',
       leaveFullscreen: 'Lämna helskärm',
       close: 'Stäng',
@@ -442,6 +536,7 @@ const CY = (() => {
       setInk: 'Bläck per drag',
       setTimer: 'Tid per drag',
       setCats: 'Kategorier',
+      catsAll: 'Alla', catsNone: 'Inga',
       setOwn: 'Egna ord (ett per rad; de blir en egen kategori)',
       inkOpt_little: 'Lite', inkOpt_some: 'Lagom', inkOpt_lots: 'Mycket', inkOpt_line: 'Ett streck',
       lineNote: 'Bläcket tar aldrig slut, men det blir ett streck per drag: draget tar slut när fingret lyfts.',
@@ -455,11 +550,12 @@ const CY = (() => {
       connOld: 'Koden har blivit för gammal. Skanna storskärmens kod igen.',
       connLink: 'Ansluten!',
       refused_full: 'Spelet är fullt: tio spelare är max.',
-      refused_started: 'Spelet har redan börjat. Du kan vara med när det är slut.',
       refused_removed: 'Du togs bort ur spelet.',
       aboutYou: 'Vem är du?',
       yourName: 'Ditt namn',
       yourColour: 'Din färg',
+      colRed: 'Röd', colBlue: 'Blå', colGreen: 'Grön', colOrange: 'Orange', colPurple: 'Lila',
+      colPink: 'Rosa', colTurquoise: 'Turkos', colBrown: 'Brun', colLavender: 'Blålila', colBlack: 'Svart',
       drawYou: 'Rita dig själv (eller hoppa över)',
       clear: 'Sudda',
       ready: 'Jag är klar',
@@ -479,6 +575,9 @@ const CY = (() => {
       peek: 'Håll: ditt kort',
       yourTurn: 'Din tur: rita vidare på bilden!',
       theirTurn: '{name} ritar',
+      youNext: 'Du är näst på tur!',
+      lateNote: 'Du är med från nästa runda.',
+      watchReveal: 'De andra tittar på sina kort.',
       outOfInk: 'Bläcket är slut: draget tar slut.',
       yourLine: 'Din tur: ett streck!',
       lineHint: 'Lyft fingret och draget är slut.',
@@ -486,6 +585,9 @@ const CY = (() => {
       undo: 'Ångra',
       youVoted: 'Du röstade på {name}. Väntar på de andra.',
       voteFor: 'Rösta på {name}',
+      voteNone: 'Välj en spelare',
+      changeVote: 'Ändra min röst',
+      reactRow: 'Visa de andra', react0: 'Applåd', react1: 'Skratt', react2: 'Förvåning', react3: 'Hmm', react4: 'Ett hjärta',
       voteLead: 'Tryck på den du tror inte visste ordet.',
       tieLead: 'Lika: rösta igen, mellan {list}.',
       guessTitle: 'Du var ute och cyklar: gissa ordet!',
@@ -493,7 +595,6 @@ const CY = (() => {
       yourGuess: 'Din gissning',
       guessIt: 'Gissa',
       noIdea: 'Jag har ingen aning',
-      othersGuess: 'Cyklisten gissar ordet.',
       judgeLead: '{name} gissade ”{guess}”, och ordet var ”{word}”. Räknas det?',
       judgeWait: 'De andra bedömer din gissning.',
       thanks: 'Tack! Väntar på de andra.',
@@ -582,6 +683,7 @@ const CY = (() => {
       hostBtn: 'Spelet',
       hostTitle: 'Spelet',
       hostKeep: 'Den här telefonen sköter spelet: håll den vaken och kvar på sidan tills spelet är slut.',
+      hostFirst: 'Du kom med först, så din telefon kan göra det som knapparna på storskärmen gör.',
       hostLobby: 'Väntrummet',
       votedSoFar: 'Har röstat: {n} av {of}.',
       setSource: 'Orden',
@@ -631,23 +733,29 @@ const CY = (() => {
         <p>Open this page on the computer that shows the game. Each player scans the big screen’s code with the phone’s camera, which opens the game on the phone. The phone then shows a code of its own: hold it up to the computer’s camera. That is all: the phone is in.</p>
         <p><b>Without a camera on the computer</b> the first phone gets in by a link: press <i>Copy as a link</i> (or <i>Send…</i>) under the phone’s code, get the link to the computer, and paste it under <i>No camera?</i>, or open it in the browser that shows the game. After that, anyone who is in can let the others in from their phone: <i>Let a player in</i> shows a code for the new player to scan, and reads the code that their phone then shows, with the phone’s own camera.</p>
         <p>The phones and the computer talk to each other directly over the Wi-Fi, so all must be on the same network. No server is used and nothing is sent anywhere else. Guest networks and some work or school networks keep devices apart; a home network works.</p>
-        <p>The first player in starts the game from their phone, or anyone at the computer presses Start.</p>`, `
+        <p>The first player in starts the game from their phone, or anyone at the computer presses Start.</p>
+        <p><b>During a game</b> a new player can come in too: <i>Let a player in</i>, under the players on the big screen, shows the code. They look on until the round is over, and play from the next.</p>`, `
         <p>Open this page on the computer that shows the game. Each player scans the big screen’s code with the phone’s camera, which opens the game on the phone: the phone is in. Or go to {addr} on the phone and type the four letters shown beside the code.</p>
         <p>The phones and the computer then talk through a small server on the internet, which passes their messages on and keeps none of them. Every device needs the internet; they need not be on the same network.</p>
         <p><b>Without the internet</b>, choose <i>No internet? Join over the Wi-Fi instead</i> under the code (the game does so by itself when the server cannot be reached). The phones and the computer then talk directly over the Wi-Fi and must be on the same network: a home network works, while guest networks and some work or school networks keep devices apart. Joining takes two steps that way: the phone scans the big screen’s code and then shows a code of its own, which is held up to the computer’s camera. With no camera on the computer the first phone gets in by a link (<i>Copy as a link</i> or <i>Send…</i> under the phone’s code, pasted under <i>No camera?</i> or opened in the browser that shows the game), and anyone who is in can then let the others in from their phone: <i>Let a player in</i>.</p>
-        <p>The first player in starts the game from their phone, or anyone at the computer presses Start.</p>`],
+        <p>The first player in starts the game from their phone, or anyone at the computer presses Start.</p>
+        <p><b>During a game</b> a new player can come in too: <i>Let a player in</i>, under the players on the big screen, shows the code. They look on until the round is over, and play from the next.</p>
+        <p><b>To a player who is somewhere else</b>, send the link: <i>Copy the link</i> under the four letters copies it.</p>`],
       ['With phones only', `
         <p>Open this page on a phone and choose <i>Start a game on this phone</i>. That phone runs the game and plays in it; the others join through <i>Let a player in</i>, on that phone or on the phone of anyone who is in. Every phone shows the picture, the votes and the scores.</p>
-        <p>The phone that runs the game must stay awake and on this page until the game is over: if the page is closed there, the game is gone. Its button at the top (the gear) has the settings and what the big screen otherwise does: skipping a turn, a pause, ending the game.</p>`, `
+        <p>The phone that runs the game must stay awake and on this page until the game is over. Its button at the top (the gear) has the settings and what the big screen otherwise does: skipping a turn, a pause, new cards, letting a player in, ending the game.</p>`, `
         <p>Open this page on a phone and choose <i>Start a game on this phone</i>. That phone runs the game and plays in it; the others join through <i>Let a player in</i>, on that phone or on the phone of anyone who is in: it shows a code to scan, and the four letters to type at {addr}. Every phone shows the picture, the votes and the scores.</p>
-        <p>The phone that runs the game must stay awake and on this page until the game is over: if the page is closed there, the game is gone. Its button at the top (the gear) has the settings and what the big screen otherwise does: skipping a turn, a pause, ending the game.</p>`],
+        <p>The phone that runs the game must stay awake and on this page until the game is over. Its button at the top (the gear) has the settings and what the big screen otherwise does: skipping a turn, a pause, new cards, letting a player in, ending the game.</p>`],
       ['A round', `
         <ol>
           <li><b>Your card.</b> Hold your finger on the card on your phone to see the word, or that you are out cycling. Keep it to yourself.</li>
           <li><b>Drawing.</b> In turn, each player adds to the one picture with a little ink. Lift your finger and draw again while the ink lasts; Undo takes a line back. With <i>One line</i> chosen in the settings the ink has no end, but a turn is one line: it ends when you lift your finger, and nothing is taken back (a tap alone leaves no mark and costs no turn). Everyone has the same number of turns, in an order drawn at random: anyone may start, the one out cycling too.</li>
-          <li><b>Voting.</b> Everyone votes on their phone for who they think is out cycling. If two or more get the most votes, there is one more vote between them; a second tie means no one is caught.</li>
+          <li><b>Voting.</b> Everyone votes on their phone for who they think is out cycling. You can change your vote until everyone has voted. If two or more get the most votes, there is one more vote between them; a second tie means no one is caught.</li>
           <li><b>The guess.</b> Caught or not, the one out cycling guesses the word. If the guess is not the word itself, the others say on their phones whether it counts.</li>
         </ol>`],
+      ['Who drew what', `
+        <p>When the vote begins, the big screen shows how the picture was drawn, line by line, with the name of whoever drew each. <i>Show how it was drawn</i> does so once more, until the next round. Press a player in the list on the big screen and their lines stand out from the rest; press again for all of them.</p>
+        <p>From the vote on the phones have the picture too: a tap makes it larger, and the button beside it shows how it was drawn. Whoever you choose in the vote has their lines stand out on your phone.</p>`],
       ['Points', `
         <ul>
           <li>Each player who knew the word and voted for the one out cycling: <b>1 point</b>.</li>
@@ -655,16 +763,35 @@ const CY = (() => {
           <li>The one out cycling: <b>2 points</b> for getting away, <b>1 point</b> for guessing the word.</li>
         </ul>
         <p>Most points after the last round wins.</p>`],
+      ['At the end', `
+        <p>When the last round is over, the big screen and the phones show the points, what stood out in the game (the sharpest eye, the slyest cyclist, the busiest pencil) and the pictures. Press a picture to see it large, how it was drawn and whose lines are whose.</p>
+        <p><i>Save the pictures</i> makes one image of them all, with their words; <i>Save</i> under a picture saves that one.</p>`],
       ['Your own words', `
         <p>In the settings, <i>The words</i> can be <i>The players’ own</i>. Then everyone writes categories and words on their phone in the waiting room, at least one each and ${G.MAX_OWN} at the most, and the game can start when all have. In each round the one out cycling is drawn among all the players, whether they have words left or not, and the word then comes from one of the others, picked at random among those who have words left. So whoever wrote the word knows it, and is never the one out cycling; who it was is told when the round is over.</p>
         <p>A round is played while at least ${G.OWN_WRITERS} players have words left: with fewer, someone could work out whose word it is, and so who is not out cycling. The game ends when the rounds set have been played or the words run out, whichever comes first.</p>`],
       ['Hints', `
         <p>If you know the word, draw something that shows you know it, but not so much that the one out cycling can guess it.</p>
         <p>If you are out cycling, watch the others’ lines closely, and draw something that could belong to almost anything in the category.</p>`],
+      ['Leading the game', `
+        <p>The big screen has buttons beside the picture for when the game waits: <i>Skip this turn</i>, <i>Go on without them</i>, and <i>Deal new cards</i>, which starts the round over with a new word and draws anew who is out cycling (someone does not know the word, or has seen another’s card). The button at the top with two bars stops the clock.</p>
+        <p>The first player in can do the same from their phone: the gear at the top, during a game.</p>
+        <p>Players who wait can press one of the faces on their phone: the others see it beside that player’s name for a moment.</p>`],
       ['If a phone loses contact', `
         <p>A phone that is locked, or leaves the page, loses contact after a few seconds. To come back, scan the game’s code again: the big screen shows it when someone is away, and so does the phone of any player who is in (<i>Let a player back in</i>, at the top). You are back with your points. While someone is away the game goes on: their turn can be skipped, and the votes are counted without them.</p>`, `
         <p>A phone that is locked, or leaves the page, loses contact after a few seconds, and finds its way back by itself when the page is shown again: you are back with your points. If the page was closed, scan the game’s code again or type its letters: the big screen shows them when someone is away (<i>Let a phone back in</i>), and so does the phone of any player who is in (<i>Let a player back in</i>, at the top). While someone is away the game goes on: their turn can be skipped, and the votes are counted without them.</p>
         <p>A phone that joined over the Wi-Fi does not come back by itself: it scans the game’s code again.</p>`],
+      ['If the game’s page is closed', `
+        <p>The game is kept in the browser that runs it, and nowhere else. If its page was closed by mistake or loaded again, open it anew and choose <i>Go on</i>: the round, the points and the pictures are as they were. The phones come back by scanning a code again; the clock waits for them.</p>
+        <p>A game is kept for twelve hours, one that is over for an hour, and until the players are back in the waiting room.</p>`, `
+        <p>The game is kept in the browser that runs it, and nowhere else. If its page was closed by mistake or loaded again, open it anew and choose <i>Go on</i>: the round, the points and the pictures are as they were. Phones that still have the game open come back by themselves within ten minutes, and the clock waits for them; those that joined over the Wi-Fi scan a code again.</p>
+        <p>A game is kept for twelve hours, one that is over for an hour, and until the players are back in the waiting room.</p>`],
+      ['Keys and sounds', `
+        <p>On a computer that shows the game:</p>
+        <ul>
+          <li><kbd>Enter</kbd> or the space bar presses the button that the game waits at. While someone draws, the space bar stops the clock and starts it again.</li>
+          <li><kbd>R</kbd> shows how the picture was drawn, <kbd>F</kbd> goes to full screen and back, <kbd>M</kbd> turns the sound off and on, and <kbd>?</kbd> opens this help.</li>
+        </ul>
+        <p>The big screen rings a bicycle bell when a round begins, and is heard when someone else is to draw, in the last seconds of a turn, at the vote and at the result. The button with a loudspeaker turns it off. A browser lets a page be heard only after the first press or key on it.</p>`],
       ['Settings', `
         <p>The gear button sets the number of rounds, the turns each player gets in a round, the ink a turn (or one line a turn, with no end of ink), the time a turn, and where the words come from: the game’s categories, a list of your own written there, or words that the players write on their phones. The settings are kept on the device that runs the game.</p>`],
     ],
@@ -676,23 +803,29 @@ const CY = (() => {
         <p>Öppna sidan på datorn som visar spelet. Varje spelare skannar storskärmens kod med telefonens kamera, och spelet öppnas på telefonen. Telefonen visar då en egen kod: håll upp den mot datorns kamera. Klart: telefonen är med.</p>
         <p><b>Har datorn ingen kamera</b> kommer den första telefonen in med en länk: tryck på <i>Kopiera som länk</i> (eller <i>Skicka…</i>) under telefonens kod, få över länken till datorn och klistra in den under <i>Ingen kamera?</i>, eller öppna den i webbläsaren som visar spelet. Sedan kan alla som är med släppa in de andra från sin telefon: <i>Släpp in en spelare</i> visar en kod som den nya spelaren skannar, och läser sedan med telefonens egen kamera den kod som spelarens telefon visar.</p>
         <p>Telefonerna och datorn pratar med varandra direkt över wifi, så alla måste vara på samma nätverk. Ingen server används och inget skickas någon annanstans. Gästnätverk och en del jobb- och skolnätverk håller isär enheterna; ett hemnätverk fungerar.</p>
-        <p>Den som kom med först startar spelet från sin telefon, eller så trycker någon vid datorn på Starta.</p>`, `
+        <p>Den som kom med först startar spelet från sin telefon, eller så trycker någon vid datorn på Starta.</p>
+        <p><b>Under ett spel</b> kan en ny spelare också komma in: <i>Släpp in en spelare</i>, under spelarna på storskärmen, visar koden. Den nya tittar på tills rundan är slut och är med från nästa.</p>`, `
         <p>Öppna sidan på datorn som visar spelet. Varje spelare skannar storskärmens kod med telefonens kamera, och spelet öppnas på telefonen: telefonen är med. Eller gå till {addr} på telefonen och skriv de fyra bokstäverna som står bredvid koden.</p>
         <p>Telefonerna och datorn pratar sedan via en liten server på internet, som skickar deras meddelanden vidare och inte sparar något av dem. Alla enheter behöver internet; de behöver inte vara på samma nätverk.</p>
         <p><b>Utan internet</b>: välj <i>Inget internet? Gå med över wifi i stället</i> under koden (spelet gör det självt när servern inte går att nå). Då pratar telefonerna och datorn direkt över wifi och måste vara på samma nätverk: ett hemnätverk fungerar, medan gästnätverk och en del jobb- och skolnätverk håller isär enheterna. Att gå med tar då två steg: telefonen skannar storskärmens kod och visar sedan en egen kod, som hålls upp mot datorns kamera. Har datorn ingen kamera kommer den första telefonen in med en länk (<i>Kopiera som länk</i> eller <i>Skicka…</i> under telefonens kod, inklistrad under <i>Ingen kamera?</i> eller öppnad i webbläsaren som visar spelet), och sedan kan alla som är med släppa in de andra från sin telefon: <i>Släpp in en spelare</i>.</p>
-        <p>Den som kom med först startar spelet från sin telefon, eller så trycker någon vid datorn på Starta.</p>`],
+        <p>Den som kom med först startar spelet från sin telefon, eller så trycker någon vid datorn på Starta.</p>
+        <p><b>Under ett spel</b> kan en ny spelare också komma in: <i>Släpp in en spelare</i>, under spelarna på storskärmen, visar koden. Den nya tittar på tills rundan är slut och är med från nästa.</p>
+        <p><b>Till en spelare som är någon annanstans</b> skickar ni länken: <i>Kopiera länken</i> under de fyra bokstäverna kopierar den.</p>`],
       ['Med bara telefoner', `
         <p>Öppna sidan på en telefon och välj <i>Starta ett spel på den här telefonen</i>. Den telefonen sköter spelet och är själv med; de andra går med via <i>Släpp in en spelare</i>, på den telefonen eller på telefonen hos någon som redan är med. Varje telefon visar bilden, rösterna och poängen.</p>
-        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut: stängs sidan där är spelet borta. Knappen högst upp på den (kugghjulet) har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, avsluta spelet.</p>`, `
+        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut. Knappen högst upp på den (kugghjulet) har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, nya kort, släppa in en spelare, avsluta spelet.</p>`, `
         <p>Öppna sidan på en telefon och välj <i>Starta ett spel på den här telefonen</i>. Den telefonen sköter spelet och är själv med; de andra går med via <i>Släpp in en spelare</i>, på den telefonen eller på telefonen hos någon som redan är med: där visas en kod att skanna, och de fyra bokstäverna att skriva på {addr}. Varje telefon visar bilden, rösterna och poängen.</p>
-        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut: stängs sidan där är spelet borta. Knappen högst upp på den (kugghjulet) har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, avsluta spelet.</p>`],
+        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut. Knappen högst upp på den (kugghjulet) har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, nya kort, släppa in en spelare, avsluta spelet.</p>`],
       ['En runda', `
         <ol>
           <li><b>Ditt kort.</b> Håll fingret på kortet i telefonen för att se ordet, eller att du är ute och cyklar. Visa det inte för någon.</li>
           <li><b>Ritandet.</b> I tur och ordning ritar var och en vidare på samma bild, med lite bläck. Lyft fingret och rita igen så länge bläcket räcker; Ångra tar tillbaka ett streck. Med <i>Ett streck</i> valt i inställningarna tar bläcket aldrig slut, men ett drag är ett enda streck: det tar slut när du lyfter fingret, och inget går att ångra (ett tryck utan streck lämnar inget märke och kostar inget drag). Alla får lika många drag, i en ordning som lottas: vem som helst kan börja, även den som är ute och cyklar.</li>
-          <li><b>Rösterna.</b> Alla röstar på telefonen på den de tror är ute och cyklar. Får flera flest röster röstar ni en gång till mellan dem; blir det lika igen åker ingen fast.</li>
+          <li><b>Rösterna.</b> Alla röstar på telefonen på den de tror är ute och cyklar. Du kan ändra din röst tills alla har röstat. Får flera flest röster röstar ni en gång till mellan dem; blir det lika igen åker ingen fast.</li>
           <li><b>Gissningen.</b> Fast eller inte, den som var ute och cyklar gissar ordet. Är gissningen inte precis ordet säger de andra på telefonerna om den räknas.</li>
         </ol>`],
+      ['Vem ritade vad?', `
+        <p>När röstningen börjar visar storskärmen hur bilden ritades, streck för streck, med namnet på den som ritade varje. <i>Visa hur den ritades</i> gör det en gång till, fram till nästa runda. Tryck på en spelare i listan på storskärmen så framträder den spelarens streck; tryck igen för att se alla.</p>
+        <p>Från och med röstningen har telefonerna också bilden: ett tryck gör den större, och knappen bredvid visar hur den ritades. Den du väljer i röstningen får sina streck framhävda på din telefon.</p>`],
       ['Poäng', `
         <ul>
           <li>Var och en som visste ordet och röstade på den som var ute och cyklar: <b>1 poäng</b>.</li>
@@ -700,16 +833,35 @@ const CY = (() => {
           <li>Den som var ute och cyklar: <b>2 poäng</b> för att komma undan, <b>1 poäng</b> för rätt ord.</li>
         </ul>
         <p>Flest poäng efter sista rundan vinner.</p>`],
+      ['När spelet är slut', `
+        <p>När sista rundan är slut visar storskärmen och telefonerna poängen, det som stack ut i spelet (skarpaste ögat, slugaste cyklisten, flitigaste pennan) och bilderna. Tryck på en bild för att se den stor, hur den ritades och vems streck som är vems.</p>
+        <p><i>Spara bilderna</i> gör en bild av dem alla, med orden; <i>Spara</i> under en bild sparar just den.</p>`],
       ['Egna ord', `
         <p>I inställningarna kan <i>Orden</i> vara <i>Spelarnas egna</i>. Då skriver alla kategorier och ord på sin telefon i väntrummet, minst ett var och högst ${G.MAX_OWN}, och spelet kan starta när alla har gjort det. I varje runda lottas den som är ute och cyklar bland alla spelare, oavsett om de har ord kvar eller inte, och ordet tas sedan från en av de andra, slumpad bland dem som har ord kvar. Den som skrev ordet kan det alltså, och är aldrig den som är ute och cyklar; vem det var berättas när rundan är slut.</p>
         <p>En runda spelas så länge minst ${G.OWN_WRITERS} spelare har ord kvar: med färre kunde någon räkna ut vems ordet är, och därmed vem som inte är ute och cyklar. Spelet tar slut när det inställda antalet rundor har spelats eller orden tar slut, vilket som kommer först.</p>`],
       ['Tips', `
         <p>Vet du ordet: rita något som visar att du vet, men inte så mycket att den som cyklar kan gissa det.</p>
         <p>Är du ute och cyklar: titta noga på de andras streck, och rita något som kan höra till nästan vad som helst i kategorin.</p>`],
+      ['Att leda spelet', `
+        <p>Storskärmen har knappar bredvid bilden för när spelet väntar: <i>Hoppa över draget</i>, <i>Fortsätt utan dem</i> och <i>Dela ut nya kort</i>, som börjar om rundan med ett nytt ord och lottar på nytt vem som är ute och cyklar (någon känner inte till ordet, eller har sett någon annans kort). Knappen högst upp med två streck stannar klockan.</p>
+        <p>Den som kom med först kan göra samma sak från sin telefon: kugghjulet högst upp, under spelet.</p>
+        <p>Den som väntar kan trycka på ett av ansiktena på sin telefon: de andra ser det en stund vid den spelarens namn.</p>`],
       ['Om en telefon tappar kontakten', `
         <p>En telefon som låses, eller lämnar sidan, tappar kontakten efter några sekunder. Skanna spelets kod igen för att komma tillbaka: storskärmen visar den när någon är borta, och det gör också telefonen hos varje spelare som är med (<i>Släpp in en spelare igen</i>, högst upp). Då är du tillbaka med dina poäng. Spelet fortsätter medan någon är borta: den spelarens drag kan hoppas över, och rösterna räknas ändå.</p>`, `
         <p>En telefon som låses, eller lämnar sidan, tappar kontakten efter några sekunder och hittar tillbaka av sig själv när sidan visas igen: då är du tillbaka med dina poäng. Har sidan stängts: skanna spelets kod igen eller skriv dess bokstäver. Storskärmen visar dem när någon är borta (<i>Släpp in en telefon igen</i>), och det gör också telefonen hos varje spelare som är med (<i>Släpp in en spelare igen</i>, högst upp). Spelet fortsätter medan någon är borta: den spelarens drag kan hoppas över, och rösterna räknas ändå.</p>
         <p>En telefon som gick med över wifi kommer inte tillbaka av sig själv: den skannar spelets kod igen.</p>`],
+      ['Om spelets sida stängs', `
+        <p>Spelet sparas i webbläsaren som sköter det, och ingen annanstans. Har sidan stängts av misstag eller laddats om: öppna den igen och välj <i>Fortsätt</i>, så är rundan, poängen och bilderna som de var. Telefonerna kommer tillbaka genom att skanna en kod igen; klockan väntar på dem.</p>
+        <p>Ett spel sparas i tolv timmar, ett som är slut i en timme, och tills spelarna är tillbaka i väntrummet.</p>`, `
+        <p>Spelet sparas i webbläsaren som sköter det, och ingen annanstans. Har sidan stängts av misstag eller laddats om: öppna den igen och välj <i>Fortsätt</i>, så är rundan, poängen och bilderna som de var. Telefoner som har spelet öppet kommer tillbaka av sig själva inom tio minuter, och klockan väntar på dem; de som gick med över wifi skannar en kod igen.</p>
+        <p>Ett spel sparas i tolv timmar, ett som är slut i en timme, och tills spelarna är tillbaka i väntrummet.</p>`],
+      ['Tangenter och ljud', `
+        <p>På en dator som visar spelet:</p>
+        <ul>
+          <li><kbd>Enter</kbd> eller mellanslag trycker på knappen som spelet väntar vid. Medan någon ritar stannar mellanslag klockan och startar den igen.</li>
+          <li><kbd>R</kbd> visar hur bilden ritades, <kbd>F</kbd> går till helskärm och tillbaka, <kbd>M</kbd> stänger av och sätter på ljudet, och <kbd>?</kbd> öppnar den här hjälpen.</li>
+        </ul>
+        <p>Storskärmen ringer i en cykelklocka när en runda börjar, och hörs när nästa ska rita, de sista sekunderna av ett drag, vid röstningen och vid resultatet. Knappen med en högtalare stänger av ljudet. En webbläsare låter en sida höras först efter ett första tryck eller en första tangent på den.</p>`],
       ['Inställningar', `
         <p>Kugghjulet ställer in antalet rundor, hur många drag var och en får i en runda, bläcket per drag (eller ett streck per drag, utan slut på bläcket), tiden per drag, och varifrån orden kommer: spelets kategorier, en egen lista som skrivs där, eller ord som spelarna skriver på sina telefoner. Inställningarna sparas på enheten som sköter spelet.</p>`],
     ],
@@ -779,8 +931,9 @@ const CY = (() => {
     try { return JSON.parse(localStorage.getItem(key) || 'null') || {}; } catch (e) { return {}; }
   }
 
+  // Whether the browser kept it (else it is there for this visit only).
   function saveStore(key, v) {
-    try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* for this visit only */ }
+    try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch (e) { return false; }
   }
 
   function randomId() {
@@ -792,6 +945,101 @@ const CY = (() => {
   function say(text) {
     const s = byId('cy-say');
     if (s) s.textContent = text;
+  }
+
+  // A part of the page drawn anew leaves the keyboard at the button it was at.
+  function keepingFocus(box, draw) {
+    const at = document.activeElement;
+    const id = at && at !== document.body && box.contains(at) ? at.id : '';
+    draw();
+    const now = id && byId(id);
+    if (now && box.contains(now)) now.focus({ preventScroll: true });
+  }
+
+  // Buttons on a phone are drawn anew only where `what` they show has
+  // changed: the game tells the phones of all that happens, many times a
+  // second while someone draws, and a button is not to go from under the
+  // finger that presses it.
+  const drawn = new WeakMap();
+  function redraw(box, what, draw) {
+    const key = JSON.stringify([lang, what]);
+    if (drawn.get(box) === key) return;
+    drawn.set(box, key);
+    keepingFocus(box, () => {
+      box.textContent = '';
+      draw();
+    });
+  }
+
+  // The step this page shows, and since when. The game goes from step to
+  // step by itself too, and a press meant for the step before lands on a
+  // button of the next: Go on, as the last vote comes in; the second click
+  // of two; a finger on the faces as one's turn begins. So the buttons that
+  // end something (the round's result, a turn, the cyclist's guess) count
+  // only when their step has been there a moment.
+  const shown = { step: null, at: -Infinity };
+
+  function showStep(step) {
+    if (step === shown.step) return;
+    shown.step = step;
+    shown.at = performance.now();
+  }
+
+  function meant(fn) {
+    return () => { if (performance.now() - shown.at >= test.holds) fn(); };
+  }
+
+  // Nor is a button of the big screen to go from under the finger that
+  // presses it, as a vote comes in or a player is back: from the press to its
+  // click the screen is not drawn anew. If the game goes on to its next step
+  // meanwhile, the press was for the last one, and does nothing.
+  const press = { on: null, late: false };   // on: a timer, should no click come; late: there is something to draw
+
+  function pressed(e) {
+    if (!e.target.closest || !e.target.closest('button')) return;
+    clearTimeout(press.on);
+    press.on = setTimeout(released, test.press);
+  }
+
+  function released() {
+    clearTimeout(press.on);
+    press.on = null;
+    if (press.late) renderTv();
+  }
+
+  function clicked(e) {
+    if (!press.on) return;
+    clearTimeout(press.on);
+    press.on = null;   // (what the button does may draw the screen)
+    if (!press.late) return;
+    setTimeout(released);
+    if (stepNow() !== shown.step && e.target.closest('#cy-score, #cy-over, #cy-turn')) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }
+
+  // Asked for less movement, in the system's settings.
+  function still() {
+    try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; }
+  }
+
+  // The screen kept on. A browser may refuse, or let go of it when the page
+  // is out of sight: asked again then.
+  const awake = { lock: null, asking: false };
+
+  async function keepAwake() {
+    if (!('wakeLock' in navigator) || awake.lock || awake.asking) return;
+    awake.asking = true;
+    try {
+      awake.lock = await navigator.wakeLock.request('screen');
+      awake.lock.addEventListener('release', () => { awake.lock = null; });
+    } catch (e) { /* not allowed now */ }
+    awake.asking = false;
+  }
+
+  function releaseWake() {
+    if (awake.lock) { awake.lock.release().catch(() => {}); awake.lock = null; }
   }
 
   // A player's face: their drawing in their colour, or their initial.
@@ -825,7 +1073,16 @@ const CY = (() => {
     clock: null,
     sendQueued: false,
     lastSay: '',
-    gallery: [],
+    view: null,             // the picture on the big screen (CY_BOARD.View)
+    second: 0,              // the last second of the turn's clock that was seen
+    reacts: new Map(),      // player id -> {k, at, timer}: what they show the others
+    gameId: '',             // the game under way, as it is written down
+    written: false,         // whether the browser keeps it
+    keepTimer: null,
+    left: false,            // another tab has taken this one's game over
+    kept: null,             // a game kept, while the page asks whether to go on with it
+    awaited: new Set(),     // of a game taken up again: the players whose phones are on their way back
+    backPause: false,       // and the clock waits for them
     camState: 'off',        // off | starting | on | denied | none
     camNote: '',
     camNoteKind: '',
@@ -870,6 +1127,7 @@ const CY = (() => {
   function saveTv() {
     const s = loadStore(STORE);
     s.lang = lang;
+    s.sound = S.on;
     s.settings = tv.settings;
     s.recent = tv.recent.slice(-120);
     saveStore(STORE, s);
@@ -891,48 +1149,276 @@ const CY = (() => {
   }
 
   // What runs a game, on the big screen or on a phone: the match, the
-  // offers, the clock.
+  // offers, the clock. The phones are let in when openGame is called.
   function startHost() {
     tv.settings = tvSettings();
+    S.on = loadStore(STORE).sound !== false;
     tv.recent = Array.isArray(loadStore(STORE).recent) ? loadStore(STORE).recent : [];
-    tv.m = G.createMatch({ seed: CY.test.seed || ((Math.random() * 2 ** 32) >>> 0), settings: tv.settings });
+    tv.m = G.createMatch({ seed: newSeed(), settings: tv.settings });
     tv.m.settings.lang = lang;
     tv.host = new N.Host({ onOffer: showOffer, onUsed: offerUsed });
     // a room at the relay, where the site has one: the phones come in by its code
     if (N.relayAddress()) {
       tv.relay = new N.RelayHost({
         onLink: wireLink,
-        onRoom: (code) => { tv.room = code; applyWay(); },
+        onRoom: (code) => { tv.room = code; applyWay(); keepGame(); },
         onState: (state) => {
           if (state === 'lost' && tv.way === 'room') waitForRoom();
           applyWay();
         },
       });
       tv.way = 'room';
-      waitForRoom();
-      tv.relay.open();
-      // the page goes: so does the room, and its phones are told
-      window.addEventListener('pagehide', (e) => { if (!e.persisted) tv.relay.close(); });
     }
     tv.clock = setInterval(tvTick, 200);
-    listenForLinks();
+    listenToTabs();
+    // the page goes: so does the room, and its phones are told; but the
+    // phones of a game that is kept wait there for the page to come back
+    window.addEventListener('pagehide', (e) => {
+      keepGame();
+      if (tv.relay && !e.persisted && !tv.left && !(underWay() && tv.written)) tv.relay.close();
+    });
+    // The browser asks first where closing the page would cost something: a
+    // game that could not be kept, or phones that must scan their way back.
     window.addEventListener('beforeunload', (e) => {
-      if (tv.m.phase !== 'lobby' || tv.links.size > (tv.pocket ? 1 : 0)) { e.preventDefault(); e.returnValue = ''; }
+      const phones = [...tv.links.values()].filter((l) => !l.local);
+      const costs = underWay() ? !tv.written || phones.some((l) => !l.relay) : phones.length > 0;
+      if (costs && !tv.left) { e.preventDefault(); e.returnValue = ''; }
     });
   }
 
-  function startTv() {
+  function newSeed() {
+    return CY.test.seed || ((Math.random() * 2 ** 32) >>> 0);
+  }
+
+  // `kept`: the game to go on with, where that has been chosen already
+  // (startChoice), or null for none; left out, the page asks.
+  function startTv(kept) {
     byId('cy-ph').hidden = true;
     byId('cy-tv').hidden = false;
     startHost();
+    tv.view = new B.View(byId('cy-board'), {
+      strokes: () => (tv.m.cur ? tv.m.cur.strokes : []),
+      colourOf: (id) => playerById(id).color,
+      onWho: (id) => { showWho(byId('cy-whotag'), id && playerById(id)); syncLook(); },
+    });
     tv.reader = new Reader(byId('cy-video'), { facing: 'user', onText: readCode });
     tv.host.fresh();
-    tv.rotateTimer = setInterval(() => { if (tv.m.phase === 'lobby' || offlineCount() > 0) tv.host.fresh(); }, ROTATE_MS);
+    tv.rotateTimer = setInterval(() => { if (tv.m.phase === 'lobby' || !byId('cy-rejoin').hidden) tv.host.fresh(); }, ROTATE_MS);
     wireDialogs();
     wireTv();
+    showWay();
     renderTv();
     camIfAllowed();
-    new ResizeObserver(() => sizeBoard()).observe(byId('cy-boardwrap'));
+    // (in the next frame: the picture's size can change that of the place that
+    // is watched, and the drawings, hidden or shown, the lobby's width)
+    new ResizeObserver(() => requestAnimationFrame(sizeBoard)).observe(byId('cy-boardwrap'));
+    new ResizeObserver(() => requestAnimationFrame(fitHow)).observe(byId('cy-lobby'));
+    begin(kept);
+  }
+
+  function begin(kept) {
+    if (kept === undefined) offerKept();
+    else if (kept) { tv.kept = kept; takeUp(true); }
+    else openGame();
+  }
+
+  // The game is open to its players: its room at the relay (for a game kept
+  // the one it had, where its phones wait), and on a phone that runs the
+  // game itself the link to its own player.
+  function openGame(room) {
+    if (tv.relay) {
+      if (room && /^[\w-]{16,64}$/.test(room.key) && N.roomTyped(room.code)) {
+        tv.relay.key = room.key;
+        tv.relay.code = N.roomTyped(room.code);
+      }
+      waitForRoom();
+      tv.relay.open();
+      applyWay();
+    }
+    if (tv.pocket) {
+      const [near, far] = N.pair();
+      wireLink(far);
+      linked(near);
+    }
+  }
+
+  /* ── A game kept ─────────────────────────────────────────────────────── */
+
+  // The game under way is written down in the browser after every change.
+  // A page that was closed by mistake or loaded again, or that a tablet let
+  // go of, asks on its return whether to go on with it.
+
+  // (until the players are back in the waiting room: its pictures and its
+  // points are there to look at when it is over)
+  function underWay() {
+    return tv.m.phase !== 'lobby';
+  }
+
+  function keepGame() {
+    clearTimeout(tv.keepTimer);
+    tv.keepTimer = null;
+    if (tv.left) return;
+    if (!underWay()) { dropGame(); return; }
+    if (!tv.gameId) tv.gameId = randomId();
+    const match = G.pack(tv.m, Date.now());
+    if (tv.paused) match.cur.left = tv.pausedLeft;
+    const out = {
+      id: tv.gameId,
+      at: Date.now(),
+      pocket: tv.pocket,
+      paused: tv.paused && !tv.backPause,
+      wifi: [...tv.links.values()].some((l) => !l.relay && !l.local),
+      room: tv.relay && tv.room ? { key: tv.relay.key, code: tv.relay.code } : null,
+      match,
+    };
+    tv.written = saveStore(GAME_STORE, out);
+    if (tv.written) return;
+    // more than the browser keeps: without the pictures of the rounds before
+    match.history = match.history.map((h, k, all) => (k < all.length - 1 ? Object.assign({}, h, { strokes: [] }) : h));
+    tv.written = saveStore(GAME_STORE, out);
+    if (!tv.written) forgetGame();   // (else an earlier state of it would be offered)
+  }
+
+  function keepSoon() {
+    if (!tv.keepTimer) tv.keepTimer = setTimeout(keepGame, INK_KEPT_MS);
+  }
+
+  // (only this page's own: another tab may have a game of its own there)
+  function dropGame() {
+    if (!tv.gameId) return;
+    if (loadStore(GAME_STORE).id === tv.gameId) forgetGame();
+    tv.gameId = '';
+    tv.written = false;
+  }
+
+  function forgetGame() {
+    try { localStorage.removeItem(GAME_STORE); } catch (e) { /* nothing was kept */ }
+  }
+
+  function readKept() {
+    const k = loadStore(GAME_STORE);
+    if (typeof k.id !== 'string' || !k.id) return null;
+    const age = Math.abs(Date.now() - k.at);
+    const m = age < KEPT_MS ? G.unpack(k.match, newSeed(), Date.now()) : null;
+    if (m && m.phase !== 'lobby' && (m.phase !== 'final' || age < KEPT_OVER_MS)) {
+      return { id: k.id, at: k.at, m, left: k.match.cur.left, room: k.room || null, wifi: !!k.wifi, pocket: !!k.pocket, paused: !!k.paused };
+    }
+    forgetGame();
+    return null;
+  }
+
+  // Whether its phones have to scan their way back: they came over the
+  // Wi-Fi, or there is no relay for them to find it by.
+  function byScan(kept) {
+    return kept.wifi || !tv.relay;
+  }
+
+  // At the start: a game kept is offered, unless another tab has it open.
+  // Nothing is open to the phones before that is answered.
+  async function offerKept() {
+    const kept = readKept();
+    if (!kept || await runsElsewhere(kept.id, () => { if (tv.kept === kept) leaveKept(); })) { openGame(); return; }
+    tv.kept = kept;
+    const { m } = kept;
+    byId('cy-back-text').textContent = t('backText', { when: whenText(kept.at) }) + ' ' + t(byScan(kept) ? 'backPhonesWifi' : 'backPhones');
+    byId('cy-back-how').textContent = m.phase === 'final' ? t('backOver') : roundText(m);
+    const list = byId('cy-back-list');
+    list.textContent = '';
+    for (const p of G.standings(m)) list.append(el('li', {}, dot(p.color), el('span', { text: p.name }), el('b', { text: pointsText(p.score) })));
+    byId('cy-back').showModal();   // (the keyboard is at "Go on": autofocus)
+  }
+
+  // "18:42", with the day where it is not today's.
+  function whenText(at) {
+    const day = new Date(at).toDateString() === new Date().toDateString() ? {} : { weekday: 'long' };
+    return new Intl.DateTimeFormat(lang === 'sv' ? 'sv-SE' : 'en-GB', Object.assign({ hour: '2-digit', minute: '2-digit' }, day)).format(at);
+  }
+
+  // The answer: the game goes on where it was, or its players are back in
+  // the waiting room. Either way its room is opened again, and its phones
+  // are waited for, with the turn's clock standing still, before they are
+  // shown as away.
+  function takeUp(goOn) {
+    const { kept } = tv;
+    if (!kept) return;
+    tv.kept = null;
+    if (byId('cy-back').open) byId('cy-back').close();
+    if (tv.bc) tv.bc.postMessage({ t: 'taken', id: kept.id });
+    const { m } = kept;
+    tv.m = m;
+    tv.gameId = kept.id;
+    for (const p of m.players) if (p.avatar && p.avatar.length) tv.avatars[p.id] = p.avatar;
+    if (!goOn) {
+      G.toLobby(m);
+      m.settings = Object.assign({}, tv.settings, { lang });
+    }
+    const scan = byScan(kept);
+    for (const p of m.players) {
+      if (!p.online) continue;
+      tv.awaited.add(p.id);
+      hold(p.id, scan ? BACK_WIFI_MS : BACK_ROOM_MS);
+    }
+    // (what was left of the turn then: the time until the answer does not count)
+    if (m.phase === 'draw' && kept.left != null) {
+      tv.paused = true;
+      tv.pausedLeft = kept.left;
+      tv.backPause = !kept.paused;
+    }
+    openGame(kept.room);
+    afterChange();
+    if (!scan || !underWay() || m.phase === 'final') return;
+    if (tv.pocket) ph.doorSoon = true;
+    else openRejoin();
+  }
+
+  // Another tab has taken it up: this one is a game of its own.
+  function leaveKept() {
+    tv.kept = null;
+    byId('cy-back').close();
+    openGame();
+  }
+
+  // The phones that were waited for are back, or the wait is over.
+  function allBack() {
+    if (tv.backPause && !tv.awaited.size) setPause(false);
+  }
+
+  // Whether another tab of this browser has the game open. One that is busy
+  // may answer after the time it is given, and is heeded then too: `late`.
+  function runsElsewhere(id, late) {
+    if (typeof BroadcastChannel === 'undefined') return Promise.resolve(false);
+    return new Promise((done) => {
+      const bc = new BroadcastChannel('cyklar');
+      let inTime = true;
+      setTimeout(() => { inTime = false; done(false); }, TAB_MS);
+      bc.onmessage = (e) => {
+        if (!e.data || e.data.t !== 'running' || e.data.id !== id) return;
+        bc.close();
+        if (inTime) done(true);
+        else late();
+      };
+      bc.postMessage({ t: 'running?', id });
+    });
+  }
+
+  // What the other tabs of this browser say: a phone's link opened in one of
+  // them (cyklar.html#a=...) is handed over by it, and a tab that finds a
+  // game kept asks who has it. A tab that did not answer in time and finds
+  // its game taken over lets go of it, and is opened anew.
+  function listenToTabs() {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const bc = new BroadcastChannel('cyklar');
+    bc.onmessage = (e) => {
+      const d = e.data;
+      if (!d) return;
+      if (d.t === 'answer') takeLink(bc, d);
+      else if (d.t === 'running?') { if (tv.gameId && d.id === tv.gameId && underWay()) bc.postMessage({ t: 'running', id: d.id }); }
+      else if (d.t === 'taken') {
+        if (tv.kept && tv.kept.id === d.id) leaveKept();
+        else if (tv.gameId && d.id === tv.gameId) { tv.left = true; location.reload(); }
+      }
+    };
+    tv.bc = bc;
   }
 
   /* ── Offers and the QR code ──────────────────────────────────────────── */
@@ -1019,6 +1505,7 @@ const CY = (() => {
     byId('cy-step-code').hidden = !room;
     orGoTo(byId('cy-roomtext'), 'roomOr');
     byId('cy-roomcode').textContent = code;
+    byId('cy-copyrow').hidden = !on;
     // the other way
     byId('cy-wayline').hidden = !tv.relay;
     if (tv.relay) {
@@ -1026,9 +1513,11 @@ const CY = (() => {
       byId('cy-waytext').textContent = fell ? t('wayFell') : '';
       byId('cy-waybtn').textContent = t(room ? 'wayDirect' : fell ? 'wayRetry' : 'wayRoom');
     }
-    // a phone coming back during the game
+    // a phone that comes in during the game, new or back
+    const back = !!tv.m && missing();
     byId('cy-rejoin').dataset.way = tv.way;
-    byId('cy-rejoin-text').textContent = room ? t('rejoinRoom', { addr: joinShort(), code }) : t('rejoinText');
+    byId('cy-rejoin-title').textContent = t(back ? 'rejoinTitle' : 'doorOpen');
+    byId('cy-rejoin-text').textContent = (!room ? t('rejoinText') : t(back ? 'rejoinRoom' : 'letinRoom', { addr: joinShort(), code })) + ' ' + t('letinNew');
     byId('cy-cam-slot2').hidden = room;
     byId('cy-rejoin-code').hidden = !room;
     byId('cy-rejoin-code').textContent = code;
@@ -1045,8 +1534,9 @@ const CY = (() => {
     applyWay();
   }
 
-  function offlineCount() {
-    return tv.m.players.filter((p) => !p.online).length;
+  // Whether a phone is out: away, or on its way back to a game taken up again.
+  function missing() {
+    return tv.awaited.size > 0 || tv.m.players.some((p) => !p.online);
   }
 
   /* ── Reading codes with a camera ─────────────────────────────────────── */
@@ -1267,24 +1757,17 @@ const CY = (() => {
     return r;
   }
 
-  // A phone's link opened in this browser (cyklar.html#a=...) is handed
-  // over by its tab: the game takes it, and says what became of it.
-  function listenForLinks() {
-    if (typeof BroadcastChannel === 'undefined') return;
-    const bc = new BroadcastChannel('cyklar');
-    bc.onmessage = async (e) => {
-      const d = e.data;
-      if (!d || d.t !== 'answer' || typeof d.text !== 'string') return;
-      const c = N.carried(d.text);
-      if (!c || c.info.kind !== 'a') return;
-      if (c.info.tag.slice(0, 4).join() !== tv.host.room.join()) return;   // another game's, in another tab
-      bc.postMessage({ t: 'taking', text: c.packed });
-      camNote(t('camGot'), 'busy');
-      const r = await takeAnswer(c.packed);
-      noteTaken(r);
-      bc.postMessage({ t: 'took', text: c.packed, ok: r.ok, why: r.ok ? '' : r.why });
-    };
-    tv.bc = bc;
+  // A phone's link opened in this browser and handed over by its tab: the
+  // game takes it, and says what became of it.
+  async function takeLink(bc, d) {
+    const c = typeof d.text === 'string' ? N.carried(d.text) : null;
+    if (!c || c.info.kind !== 'a') return;
+    if (c.info.tag.slice(0, 4).join() !== tv.host.room.join()) return;   // another game's, in another tab
+    bc.postMessage({ t: 'taking', text: c.packed });
+    camNote(t('camGot'), 'busy');
+    const r = await takeAnswer(c.packed);
+    noteTaken(r);
+    bc.postMessage({ t: 'took', text: c.packed, ok: r.ok, why: r.ok ? '' : r.why });
   }
 
   /* ── Phones that let others in ───────────────────────────────────────── */
@@ -1343,10 +1826,8 @@ const CY = (() => {
       if (!pid || tv.links.get(pid) !== link) return;
       tv.links.delete(pid);
       lineCut(pid);
-      if (link.relay && HELD.has(why)) {
-        clearTimeout(tv.held.get(pid));
-        tv.held.set(pid, setTimeout(() => { tv.held.delete(pid); playerGone(pid); }, HOLD_MS));
-      } else playerGone(pid);
+      if (link.relay && HELD.has(why)) hold(pid, HOLD_MS);
+      else playerGone(pid);
     };
   }
 
@@ -1357,21 +1838,32 @@ const CY = (() => {
     if (!G.cutLine(tv.m, pid)) return;
     broadcast({ t: 'un', id: pid }, pid);
     paintSoon();
-    renderTurnSoon();
+    turnSoon();
     sendSoon();
+    keepSoon();
   }
 
   function playerGone(pid) {
     if (tv.links.has(pid)) return;
     G.leave(tv.m, pid, Date.now());
-    if (tv.m.phase === 'lobby') delete tv.avatars[pid];
+    if (!G.player(tv.m, pid)) delete tv.avatars[pid];
     afterChange();
+  }
+
+  function hold(pid, ms) {
+    clearTimeout(tv.held.get(pid));
+    tv.held.set(pid, setTimeout(() => {
+      unhold(pid);
+      playerGone(pid);
+      allBack();
+    }, ms));
   }
 
   function unhold(pid) {
     const held = tv.held.has(pid);
     clearTimeout(tv.held.get(pid));
     tv.held.delete(pid);
+    tv.awaited.delete(pid);
     return held;
   }
 
@@ -1381,12 +1873,13 @@ const CY = (() => {
       const pid = typeof msg.pid === 'string' ? msg.pid.slice(0, 24) : randomId();
       const old = tv.links.get(pid);
       if (old && old !== link) { old.pid = null; old.close('replaced'); }
+      const waited = tv.awaited.has(pid);
       const held = unhold(pid);   // back before its place was let go: it never left
       lineCut(pid);               // (a page opened anew in the middle of its line)
       const r = G.join(m, { id: pid, name: msg.name, color: msg.color, avatar: msg.avatar, ready: !!msg.ready });
       if (!r.ok) {
         link.send({ t: 'no', why: r.why });
-        camNote(t(r.why === 'full' ? 'camFull' : 'camStarted'), 'bad');
+        camNote(t('camFull'), 'bad');
         setTimeout(() => link.close('refused'), 1500);
         return;
       }
@@ -1408,7 +1901,10 @@ const CY = (() => {
           if (w && typeof w.cat === 'string' && typeof w.word === 'string') G.addWord(m, pid, w.cat, w.word);
         }
       }
+      // whoever was let in is in: the code is put away, unless another is still out
+      if ((!held || waited) && !tv.pocket && !byId('cy-rejoin').hidden && !missing()) closeRejoin();
       afterChange();
+      allBack();
       return;
     }
     const pid = link.pid;
@@ -1419,7 +1915,7 @@ const CY = (() => {
         const before = G.player(m, pid).name;
         changed = G.profile(m, pid, { name: msg.name, color: msg.color, avatar: msg.avatar, ready: msg.ready });
         const named = G.player(m, pid).name;
-        if (m.phase === 'lobby' && named && named !== before) camNote(t('camWelcome', { name: named }), 'good');
+        if (named && named !== before) camNote(t('camWelcome', { name: named }), 'good');
         if (msg.avatar !== undefined) {
           tv.avatars[pid] = G.player(m, pid).avatar;
           broadcast({ t: 'av', id: pid, a: tv.avatars[pid] }, pid);
@@ -1434,6 +1930,17 @@ const CY = (() => {
         break;
       case 'again':
         if (isVip(pid)) changed = tvAgain();
+        break;
+      case 'host':
+        // what the big screen's buttons do, asked for from a phone: only
+        // while the step of the round it was asked for in lasts
+        if (mayLead(link) && (msg.at === undefined || msg.at === stepNow())) hostDo(msg.do);
+        break;
+      case 'pics':
+        if (m.phase === 'final') for (const part of galleryMessages()) link.send(part);
+        break;
+      case 'react':
+        react(pid, msg.k);
         break;
       case 'seen':
         changed = G.seen(m, pid, Date.now());
@@ -1499,8 +2006,21 @@ const CY = (() => {
       default:
         break;
     }
-    if (changed === 'ink') { renderTurnSoon(); sendSoon(); }
+    if (changed === 'ink') { turnSoon(); sendSoon(); keepSoon(); }
     else if (changed) afterChange();
+  }
+
+  // What a player shows the others, beside their name for a moment: on the
+  // big screen, or on every phone where there is none.
+  function react(pid, k) {
+    if (!Number.isInteger(k) || !REACTIONS[k] || !G.player(tv.m, pid)) return;
+    const now = Date.now();
+    const was = tv.reacts.get(pid);
+    if (was && now - was.at < REACT_GAP_MS / 2) return;
+    if (was) clearTimeout(was.timer);
+    tv.reacts.set(pid, { k, at: now, timer: setTimeout(() => { tv.reacts.delete(pid); showReact(pid); }, REACT_MS) });
+    if (tv.pocket) broadcast({ t: 'react', id: pid, k });
+    else showReact(pid);
   }
 
   // Out of ink: the turn ends a moment after the finger lifts, unless the
@@ -1520,6 +2040,12 @@ const CY = (() => {
   function isVip(pid) {
     const first = tv.m.players.find((p) => p.online);
     return !!first && first.id === pid;
+  }
+
+  // Whose phone can do what the big screen's buttons do: the first
+  // player's, and the one that runs the game itself.
+  function mayLead(link) {
+    return !!link.local || isVip(link.pid);
   }
 
   /* ── Phones: views out ───────────────────────────────────────────────── */
@@ -1543,7 +2069,9 @@ const CY = (() => {
       const v = G.phoneView(tv.m, id, now);
       v.lang = lang;
       v.vip = isVip(id);
+      v.mayDeal = mayLead(link) && canDeal();
       v.paused = tv.paused;
+      v.waits = tv.awaited.size > 0;   // phones are on their way back: of a game taken up again
       if (tv.paused && tv.pausedLeft != null) v.left = tv.pausedLeft;
       v.pocket = tv.pocket;   // no big screen: the phones show the picture and the scores too
       v.room = tv.way === 'room' && roomOn() ? tv.room : '';   // the code a phone can let others in by
@@ -1557,38 +2085,57 @@ const CY = (() => {
   function afterChange() {
     const m = tv.m;
     const events = m.events.splice(0);
-    let pic = false;
-    for (const e of events) {
-      if (e.type === 'turnEnd' || e.type === 'round' || e.type === 'vote') pic = true;
-      if (e.type === 'turnEnd') clearTimeout(tv.inkTimer);
-      if (e.type === 'result') keepPicture();
+    const has = (...types) => events.some((e) => types.includes(e.type));
+    if (has('turnEnd', 'round')) clearTimeout(tv.inkTimer);
+    if (has('result')) keepWord();
+    // a pause goes on over a turn that is skipped, with all of the next
+    // one's time, and is over when the drawing is
+    if (tv.paused) {
+      if (m.phase !== 'draw') { tv.paused = false; tv.pausedLeft = null; tv.backPause = false; }
+      else if (has('turn')) tv.pausedLeft = m.settings.timer * 1000;
     }
-    if (pic) for (const msg of picMessages()) broadcast(msg);
+    if (has('turnEnd', 'round', 'vote')) for (const msg of picMessages()) broadcast(msg);
     sendViews();
+    if (tv.view && has('round', 'final', 'lobby')) tv.view.reset();
     renderTv();
+    if (!tv.pocket) {
+      events.forEach(hear);
+      // before the votes: who drew what, once more
+      if (events.some((e) => e.type === 'vote') && m.cur.strokes.length > 1 && !still()) tv.view.again();
+    }
+    keepGame();
+    if (tv.links.size || underWay()) keepAwake();
+    else releaseWake();
   }
 
-  // The whole picture, to set a phone's board right: in parts of at most
-  // 48 KB, as a channel may refuse a longer message (Safari's limit is
-  // 64 KB). The first part says to start afresh, the others add to it.
-  function picMessages() {
+  const HEARD = { round: 'bell', turn: 'turn', vote: 'vote', tie: 'vote', final: 'end' };
+
+  function hear(e) {
+    const name = e.type === 'result' ? (e.caught ? 'caught' : 'away') : HEARD[e.type];
+    if (name) S.play(name);
+  }
+
+  // Lines for a phone, in messages of at most 48 KB, as a channel may refuse
+  // a longer one (Safari's limit is 64 KB): the first is `first` with the
+  // lines, the others `then`.
+  function inParts(strokes, first, then) {
     const out = [];
     let part = [];
     let size = 0;
     const flush = () => {
-      out.push({ t: out.length ? 'pic+' : 'pic', s: part });
+      out.push(Object.assign({}, out.length ? then : first, { s: part }));
       part = [];
       size = 0;
     };
-    for (const st of G.strokesOf(tv.m)) {
+    for (const st of strokes) {
       // (one line a turn can be longer than a message holds: its points go
       // in pieces, each after the first marked as more of the same line)
-      for (let at = 0, first = true; first || at < st.pts.length; first = false) {
+      for (let at = 0, start = true; start || at < st.pts.length; start = false) {
         const pts = st.pts.slice(at, at + PIC_PTS);
         at += pts.length;
         const n = pts.length * 5 + 40;
         if (part.length && size + n > 48000) flush();
-        part.push(first ? { id: st.id, pts, turn: st.turn } : { id: st.id, pts, turn: st.turn, more: true });
+        part.push(start ? { id: st.id, pts, turn: st.turn } : { id: st.id, pts, turn: st.turn, more: true });
         size += n;
       }
     }
@@ -1596,25 +2143,41 @@ const CY = (() => {
     return out;
   }
 
-  function keepPicture() {
+  // The whole picture, to set a phone's board right: the first message says
+  // to start afresh, the others add to it.
+  function picMessages() {
+    return inParts(G.strokesOf(tv.m), { t: 'pic' }, { t: 'pic+' });
+  }
+
+  // And all the match's, when it is over, for a phone to look at and save.
+  function galleryMessages() {
+    const out = tv.m.history.flatMap((h, k) => inParts(h.strokes, {
+      t: 'gal', k, n: h.n, cat: h.cat, word: h.word, cyclist: h.cyclist, caught: h.caught, ids: h.ids,
+    }, { t: 'gal+', k }));
+    return out.concat({ t: 'gals', of: tv.m.history.length });
+  }
+
+  // The game's words are left alone for some games when they have been
+  // played; the players' own are theirs to keep.
+  function keepWord() {
     const h = tv.m.history[tv.m.history.length - 1];
-    if (!h) return;
-    const colours = {};
-    const names = {};
-    tv.m.players.forEach((p) => { colours[p.id] = p.color; names[p.id] = p.name; });
-    tv.gallery.push({ n: h.n, word: h.word, cat: tv.m.cur.cat, cyclist: names[h.cyclist] || '', strokes: h.strokes, colours });
-    // the game's words are left alone for some games; the players' own are theirs to keep
-    if (!h.by) {
-      tv.recent.push(G.fold(h.word));
-      saveTv();
-    }
+    if (h && !h.by) hadWord(h.word);
+  }
+
+  function hadWord(word) {
+    tv.recent.push(G.fold(word));
+    saveTv();
   }
 
   function tvTick() {
     const m = tv.m;
     if (m.phase === 'draw' && !tv.paused) {
-      if (G.tick(m, Date.now())) { afterChange(); return; }
-      renderTurnSoon();
+      const now = Date.now();
+      if (G.tick(m, now)) { afterChange(); return; }
+      const s = m.cur.deadline == null ? 0 : Math.ceil((m.cur.deadline - now) / 1000);
+      if (s !== tv.second && s > 0 && s <= 5 && !tv.pocket) S.play('tick');
+      tv.second = s;
+      turnSoon();
     }
   }
 
@@ -1638,7 +2201,6 @@ const CY = (() => {
     }
     // a player still choosing a name gets one
     m.players.forEach((p, k) => { if (!p.name) G.profile(m, p.id, { name: (lang === 'sv' ? 'Spelare ' : 'Player ') + (k + 1) }); });
-    tv.gallery = [];
     tv.paused = false;
     const r = G.start(m, picker());
     if (!r.ok) {
@@ -1675,6 +2237,26 @@ const CY = (() => {
     openLobby();
   }
 
+  function tvEnd() {
+    if (underWay() && tv.m.phase !== 'final') tvToLobby();
+  }
+
+  // The round dealt again, with another word and another cyclist: when
+  // someone does not know the word there is, or has seen another's card.
+  function canDeal() {
+    const m = tv.m;
+    if (!['reveal', 'draw', 'vote'].includes(m.phase)) return false;
+    const ids = m.players.filter((p) => p.online && (p.name || !p.late)).map((p) => p.id);
+    return ids.length >= G.MIN_PLAYERS && (!ownWords() || G.writers(m, ids).length >= G.OWN_WRITERS);
+  }
+
+  function tvDeal() {
+    const was = tv.m.cur;
+    if (!canDeal() || !G.redeal(tv.m, picker()).ok) return;
+    if (!was.by) hadWord(was.word);
+    afterChange();
+  }
+
   function openLobby() {
     tv.paused = false;
     afterChange();
@@ -1691,8 +2273,9 @@ const CY = (() => {
 
   function setPause(on) {
     const c = tv.m.cur;
-    if (on === tv.paused) return;
+    if (on === tv.paused || (on && (tv.m.phase !== 'draw' || c.deadline == null))) return;
     tv.paused = on;
+    tv.backPause = false;
     if (c && c.deadline != null) {
       if (on) tv.pausedLeft = Math.max(0, c.deadline - Date.now());
       else c.deadline = Date.now() + (tv.pausedLeft || 0);
@@ -1700,6 +2283,31 @@ const CY = (() => {
     if (!on) tv.pausedLeft = null;
     sendViews();
     renderTv();
+    keepGame();
+  }
+
+  // The same, asked for from the first player's phone (hostDo there).
+  const HOST_DO = {
+    skip: () => tvSkip(),
+    pause: () => setPause(true),
+    play: () => setPause(false),
+    deal: () => tvDeal(),
+    end: () => tvEnd(),
+    lobby: () => { if (tv.m.phase === 'final') tvToLobby(); },
+  };
+
+  function hostDo(what) {
+    if (Object.keys(HOST_DO).includes(what)) HOST_DO[what]();
+  }
+
+  // Which step of which round it is: a skip asked for as the turn went by
+  // itself is not to skip the next one.
+  function stepOf(v) {
+    return [v.deal, v.phase, v.turn, v.ballot].join(':');
+  }
+
+  function stepNow() {
+    return stepOf(Object.assign({}, tv.m.cur, { phase: tv.m.phase }));
   }
 
   /* ── Drawing the big screen ──────────────────────────────────────────── */
@@ -1716,36 +2324,47 @@ const CY = (() => {
     return tv.m.settings.source === 'players';
   }
 
-  function roundLine() {
-    const m = tv.m;
-    return (ownWords() ? t('roundN', { n: m.round }) : t('round', { n: m.round, of: m.settings.rounds })) + ' · ' + t('categoryIs', { cat: m.cur ? m.cur.cat : '' });
+  // "Round 2 of 5"; with the players' own words the rounds are as many as
+  // the words allow.
+  function roundText(m) {
+    return m.settings.source === 'players' ? t('roundN', { n: m.round }) : t('round', { n: m.round, of: m.settings.rounds });
+  }
+
+  function pointsText(n) {
+    return n === 1 ? t('pointsOne') : t('pointsMany', { n });
   }
 
   function renderTv() {
-    if (tv.pocket) { renderHost(); return; }
+    if (tv.pocket) return;
+    if (press.on) { press.late = true; return; }
+    press.late = false;
     const m = tv.m;
-    const inGame = m.phase !== 'lobby';
+    showStep(stepNow());
+    const inGame = underWay();
     root.classList.toggle('cy-playing', inGame);
     byId('cy-lobby').hidden = inGame;
     byId('cy-game').hidden = !inGame;
+    // (one of the last match's pictures, open as the next is begun from a phone)
+    if (m.phase !== 'final' && byId('cy-pic').open) byId('cy-pic').close();
     byId('cy-pausebtn').hidden = m.phase !== 'draw' || !m.settings.timer;
     byId('cy-pausebtn').setAttribute('aria-pressed', tv.paused ? 'true' : 'false');
-    const status = byId('cy-status');
-    if (!inGame) status.textContent = '';
-    else if (m.phase === 'final') status.textContent = '';
-    else status.textContent = roundLine();
+    byId('cy-soundbtn').setAttribute('aria-pressed', S.on ? 'true' : 'false');
+    byId('cy-status').textContent = !inGame || m.phase === 'final' ? '' : roundText(m) + ' · ' + t('categoryIs', { cat: m.cur.cat });
+    // a phone may come in, new or back, until the game is over
+    const out = missing();
+    const may = inGame && m.phase !== 'final' && (out || m.players.length < G.MAX_PLAYERS);
+    byId('cy-letin').hidden = !may;
+    byId('cy-letin').textContent = t(out ? 'letIn' : 'doorOpen');
+    if (!byId('cy-rejoin').hidden) {
+      if (may) showWay();
+      else closeRejoin();
+    }
     if (inGame) {
       renderScores();
       renderTurn();
       renderOver();
       paintSoon();
-      const away = offlineCount() > 0 && m.phase !== 'final';
-      byId('cy-letin').hidden = !away;
-      if (!away && !byId('cy-rejoin').hidden) closeRejoin();
-    } else {
-      renderLobby();
-      if (!byId('cy-rejoin').hidden) closeRejoin();
-    }
+    } else renderLobby();
     renderCam();
     const line = byId('cy-status').textContent;
     if (line && line !== tv.lastSay) { tv.lastSay = line; say(line); }
@@ -1781,6 +2400,17 @@ const CY = (() => {
     const c = G.canStart(m);
     byId('cy-start').disabled = !c.ok;
     byId('cy-note').textContent = lobbyNote(c);
+    fitHow();
+  }
+
+  // What the game is, in three small drawings under the cards: where the
+  // window has room for them.
+  function fitHow() {
+    const lobby = byId('cy-lobby');
+    const how = byId('cy-how');
+    if (lobby.hidden) return;
+    how.hidden = false;
+    how.hidden = lobby.scrollHeight > lobby.clientHeight + 1;
   }
 
   function settingsLine() {
@@ -1811,29 +2441,88 @@ const CY = (() => {
     afterChange();
   }
 
+  // From the votes on the picture is done, and can be looked at again: a
+  // player pressed at the left has their lines stand out.
+  const LOOKED_AT = ['vote', 'guess', 'judge', 'result'];
+
   function renderScores() {
     const m = tv.m;
     const c = m.cur;
     const ol = byId('cy-score');
-    ol.textContent = '';
     const order = m.players.slice().sort((a, b) => b.score - a.score);
-    for (const p of order) {
-      const marks = [];
-      if (!p.online) marks.push(el('span', { class: 'cy-mark cy-mark-off', text: t('away') }));
-      if (c && m.phase === 'reveal' && c.seen[p.id]) marks.push(el('span', { class: 'cy-mark', text: '✓' }));
-      if (c && m.phase === 'vote' && c.votes[p.id]) marks.push(el('span', { class: 'cy-mark', text: '✓' }));
-      if (c && m.phase === 'judge' && p.id in c.judges) marks.push(el('span', { class: 'cy-mark', text: '✓' }));
-      if (c && (m.phase === 'result' || m.phase === 'final') && c.cyclist === p.id) marks.push(bikeIcon('cy-mark-bike'));
-      const gain = c && m.phase === 'result' && c.points ? c.points[p.id] : null;
-      const li = el('li', { class: 'cy-sc' + (c && c.who === p.id && m.phase === 'draw' ? ' cy-now' : '') + (p.online ? '' : ' cy-off') },
-        face(p, tv.avatars, 40),
-        el('span', { class: 'cy-sc-name', text: p.name }),
-        el('span', { class: 'cy-sc-marks' }, marks),
-        gain ? el('span', { class: 'cy-gain', text: '+' + gain }) : null,
-        el('span', { class: 'cy-sc-pts', text: String(p.score) }));
-      li.style.setProperty('--c', p.color);
-      ol.append(li);
-    }
+    keepingFocus(ol, () => {
+      ol.textContent = '';
+      for (const p of order) {
+        const marks = [];
+        if (!p.online) marks.push(el('span', { class: 'cy-mark cy-mark-off', text: t('away') }));
+        else if (tv.awaited.has(p.id)) marks.push(el('span', { class: 'cy-mark cy-mark-off', text: t('comesBack') }));
+        else if (p.late) marks.push(el('span', { class: 'cy-mark cy-mark-off', text: t('lateMark') }));
+        if (c && m.phase === 'reveal' && c.seen[p.id]) marks.push(el('span', { class: 'cy-mark', text: '✓' }));
+        if (c && m.phase === 'vote' && c.votes[p.id]) marks.push(el('span', { class: 'cy-mark', text: '✓' }));
+        if (c && m.phase === 'judge' && p.id in c.judges) marks.push(el('span', { class: 'cy-mark', text: '✓' }));
+        if (c && (m.phase === 'result' || m.phase === 'final') && c.cyclist === p.id) marks.push(bikeIcon('cy-mark-bike'));
+        const gain = c && m.phase === 'result' && c.points ? c.points[p.id] : null;
+        const li = el('li', { class: 'cy-sc' + (c && c.who === p.id && m.phase === 'draw' ? ' cy-now' : '') + (p.online ? '' : ' cy-off'), 'data-pid': p.id },
+          LOOKED_AT.includes(m.phase) && c.strokes.some((s) => s.id === p.id) ? linesBtn(p, tv.view, syncLook) : null,
+          face(p, tv.avatars, 40),
+          el('span', { class: 'cy-sc-name', text: p.name || t('choosing') }),
+          el('span', { class: 'cy-sc-marks' }, marks),
+          gain ? el('span', { class: 'cy-gain', text: '+' + gain }) : null,
+          el('span', { class: 'cy-sc-pts', text: String(p.score) }));
+        li.style.setProperty('--c', p.color);
+        ol.append(li);
+      }
+    });
+    for (const pid of tv.reacts.keys()) showReact(pid);
+    syncLook();
+  }
+
+  // A button over a player's row: their lines in the picture of `view`, or
+  // all of them again.
+  function linesBtn(p, view, sync) {
+    return el('button', {
+      type: 'button', class: 'cy-lines', id: 'cy-lines-' + p.id, 'data-pid': p.id, 'aria-pressed': 'false', 'aria-label': t('linesOf', { name: p.name }),
+      onclick: () => { view.light(view.lit === p.id ? null : p.id); sync(); },
+    });
+  }
+
+  // Which of the buttons of `box` is pressed: the one whose lines stand out.
+  function syncLines(box, view) {
+    box.querySelectorAll('.cy-lines').forEach((b) => b.setAttribute('aria-pressed', b.dataset.pid === view.lit ? 'true' : 'false'));
+  }
+
+  // What goes with the picture as it is looked at again: the pressed row,
+  // the words of the button, and a note over the picture out of its way.
+  function syncLook() {
+    const { view } = tv;
+    syncLines(byId('cy-score'), view);
+    const b = byId('cy-replay');
+    if (b) b.textContent = t(view.running ? 'againStop' : 'again');
+    byId('cy-over').classList.toggle('cy-aside', view.running || view.lit != null);
+  }
+
+  // Whose line is being drawn again, in the picture's corner.
+  function showWho(tag, p) {
+    tag.hidden = !p;
+    if (!p) return;
+    tag.textContent = '';
+    tag.append(dot(p.color), p.name);
+  }
+
+  function lookAgain() {
+    if (!LOOKED_AT.includes(tv.m.phase)) return;
+    if (tv.view.running) tv.view.reset();
+    else tv.view.again();
+    syncLook();
+  }
+
+  function showReact(pid) {
+    const row = byId('cy-score').querySelector(`[data-pid="${CSS.escape(pid)}"].cy-sc`);
+    if (!row) return;
+    const was = row.querySelector('.cy-react');
+    if (was) was.remove();
+    const r = tv.reacts.get(pid);
+    if (r) row.append(el('span', { class: 'cy-react', role: 'img', 'aria-label': t('react' + r.k), text: REACTIONS[r.k] }));
   }
 
   function bikeIcon(cls) {
@@ -1847,17 +2536,37 @@ const CY = (() => {
   }
 
   let turnQueued = false;
-  function renderTurnSoon() {
+  function turnSoon() {
     if (turnQueued || tv.pocket) return;
     turnQueued = true;
-    requestAnimationFrame(() => { turnQueued = false; renderTurn(); });
+    requestAnimationFrame(() => { turnQueued = false; turnNow(); });
   }
 
-  function inkBar(left, full) {
-    const pct = full > 0 ? Math.max(0, Math.min(100, (left / full) * 100)) : 0;
-    const bar = el('div', { class: 'cy-ink', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(pct)), 'aria-label': t('ink') },
-      el('span', { class: 'cy-ink-fill', style: `width:${pct}%` }));
-    return bar;
+  // The ink and the clock while a turn is drawn, in the elements there are:
+  // drawn anew with the rest of the column, five times a second, they took
+  // its buttons from under the finger that pressed them.
+  function turnNow() {
+    const c = tv.m.cur;
+    const box = byId('cy-turn');
+    if (!c || tv.m.phase !== 'draw') return;
+    const bar = box.querySelector('.cy-ink');
+    if (bar) {
+      const pct = c.inkFull > 0 ? Math.max(0, Math.min(100, (c.ink / c.inkFull) * 100)) : 0;
+      bar.setAttribute('aria-valuenow', String(Math.round(pct)));
+      bar.firstChild.style.width = pct + '%';
+    }
+    const clock = byId('cy-clock');
+    if (clock) {
+      const s = Math.ceil((tv.paused ? tv.pausedLeft : Math.max(0, c.deadline - Date.now())) / 1000);
+      const text = tv.paused ? t(tv.backPause ? 'waitsBack' : 'paused') : t('timeLeft', { s });
+      if (clock.textContent !== text) clock.textContent = text;
+      clock.classList.toggle('cy-hurry', s <= 5 && !tv.paused);
+      clock.classList.toggle('cy-clock-text', tv.paused);
+    }
+  }
+
+  function inkBar() {
+    return el('div', { class: 'cy-ink', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-label': t('ink') }, el('span', { class: 'cy-ink-fill' }));
   }
 
   function chips(ids, marked) {
@@ -1869,60 +2578,105 @@ const CY = (() => {
   }
 
   function renderTurn() {
-    const m = tv.m;
-    const c = m.cur;
     const box = byId('cy-turn');
-    box.textContent = '';
-    box.style.removeProperty('--c');
-    if (!c) return;
-    const now = Date.now();
+    keepingFocus(box, () => {
+      box.textContent = '';
+      box.style.removeProperty('--c');
+      if (tv.m.cur) fillTurn(box, tv.m, tv.m.cur);
+    });
+    turnNow();
+    syncLook();
+    fitsIn(box);
+  }
+
+  // Whether a box shows all that it holds. A scrollbar takes room from the
+  // text beside it, and can be needed only because it is there: looked at
+  // without one, and one that was not needed is gone.
+  function fitsIn(box) {
+    box.style.overflowY = 'hidden';
+    const fits = box.scrollHeight <= box.clientHeight + 1;
+    box.style.overflowY = '';
+    return fits;
+  }
+
+  function fillTurn(box, m, c) {
+    const link = (id, text, act) => el('button', { type: 'button', class: 'cy-linkbtn', id, text, onclick: act });
     if (m.phase === 'reveal') {
       const missing = c.ids.filter((id) => !c.seen[id]);
       box.append(el('h2', { text: t('revealTitle') }), el('p', { text: t('revealText') }), chips(c.ids, Object.keys(c.seen)));
-      if (missing.length) box.append(el('button', { type: 'button', class: 'cy-linkbtn', text: t('goOn'), onclick: tvSkip }));
+      if (missing.length) box.append(link('cy-skip', t('goOn'), meant(tvSkip)));
     } else if (m.phase === 'draw') {
       const p = playerById(c.who);
-      const left = tv.paused ? tv.pausedLeft : (c.deadline != null ? Math.max(0, c.deadline - now) : null);
-      const head = el('div', { class: 'cy-now-head' }, face(p, tv.avatars, 64), el('h2', { text: t('drawsNow', { name: p.name }) }));
       box.style.setProperty('--c', p.color);
-      box.append(head, el('p', { class: 'cy-sub', text: t('turnOf', { n: c.turn + 1, of: c.turns }) }));
+      box.append(el('div', { class: 'cy-now-head' }, face(p, tv.avatars, 64), el('h2', { text: t('drawsNow', { name: p.name }) })),
+        el('p', { class: 'cy-sub', text: t('turnOf', { n: c.turn + 1, of: c.turns }) }));
       if (c.line) box.append(el('div', { class: 'cy-inkrow cy-linerow' }, el('span', { text: t('oneLine') })));
-      else box.append(el('div', { class: 'cy-inkrow' }, el('span', { text: t('ink') }), inkBar(c.ink, c.inkFull)));
-      if (left != null) {
-        const s = Math.ceil(left / 1000);
-        box.append(el('p', { class: 'cy-clock' + (s <= 5 ? ' cy-hurry' : ''), text: tv.paused ? t('paused') : t('timeLeft', { s }) }));
-      }
-      const nextId = c.turn + 1 < c.turns ? c.order[(c.turn + 1) % c.order.length] : null;
+      else box.append(el('div', { class: 'cy-inkrow' }, el('span', { text: t('ink') }), inkBar()));
+      if (c.deadline != null) box.append(el('p', { class: 'cy-clock', id: 'cy-clock', role: 'timer' }));
+      const nextId = G.upNext(m);
       if (nextId) box.append(el('p', { class: 'cy-sub', text: t('nextUp', { name: nameOf(nextId) }) }));
       box.append(el('ol', { class: 'cy-order' }, c.order.map((id) => {
         const q = playerById(id);
         return el('li', { class: id === c.who ? 'cy-order-now' : '', style: `--c:${q.color}`, title: q.name }, dot(q.color));
       })));
-      box.append(el('button', { type: 'button', class: 'cy-linkbtn', text: t('skipTurn'), onclick: tvSkip }));
+      box.append(link('cy-skip', t('skipTurn'), meant(tvSkip)));
     } else if (m.phase === 'vote') {
       if (c.ballot === 2) box.append(el('h2', { text: t('tieTitle') }), el('p', { text: t('tieText', { list: listText(c.among.map(nameOf)) }) }));
       else box.append(el('h2', { text: t('voteTitle') }), el('p', { text: t('voteText') }));
       const voters = c.ids.filter((id) => playerById(id).online || id in c.votes);
       box.append(el('p', { class: 'cy-sub', text: t('votedCount', { n: Object.keys(c.votes).length, of: voters.length }) }), chips(c.ids, Object.keys(c.votes)));
-      if (Object.keys(c.votes).length < c.ids.length) box.append(el('button', { type: 'button', class: 'cy-linkbtn', text: t('goOn'), onclick: tvSkip }));
+      if (Object.keys(c.votes).length < c.ids.length) box.append(link('cy-skip', t('goOn'), meant(tvSkip)));
     } else if (m.phase === 'guess' || m.phase === 'judge') {
       box.append(tallyBox());
-      if (m.phase === 'guess') {
-        box.append(el('p', { class: 'cy-big', text: t('guessing') }));
-        box.append(el('button', { type: 'button', class: 'cy-linkbtn', text: t('goOn'), onclick: tvSkip }));
-      } else {
+      if (m.phase === 'guess') box.append(el('p', { class: 'cy-big', text: t('guessing') }));
+      else {
         box.append(el('h2', { text: t('judgeTitle') }),
           el('p', { text: t('judgeText', { name: nameOf(c.cyclist), guess: c.guess, word: c.word }) }),
           el('p', { class: 'cy-sub', text: t('judgeHow') }),
           chips(c.ids.filter((id) => id !== c.cyclist), Object.keys(c.judges)));
-        box.append(el('button', { type: 'button', class: 'cy-linkbtn', text: t('goOn'), onclick: tvSkip }));
       }
-    } else if (m.phase === 'result') {
-      box.append(tallyBox());
+      box.append(link('cy-skip', t('goOn'), meant(tvSkip)));
+    } else if (m.phase === 'result') box.append(tallyBox());
+    else if (m.phase === 'final') {
+      box.append(...awardsBox(G.awards(m), m.players));
+      return;
     }
-    if (m.phase !== 'final') {
-      box.append(el('button', { type: 'button', class: 'cy-linkbtn cy-endgame', text: t('endGame'), onclick: () => askEnd() }));
+    // the picture once more, whose lines were whose
+    if (LOOKED_AT.includes(m.phase) && c.strokes.length) {
+      box.append(el('button', { type: 'button', class: 'cy-btn cy-replay', id: 'cy-replay', text: t('again'), onclick: lookAgain }));
+      // (not again where the column is at its fullest)
+      if (m.phase !== 'judge') box.append(el('p', { class: 'cy-sub', text: t('linesHint') }));
     }
+    const foot = el('div', { class: 'cy-turnfoot' });
+    if (canDeal()) foot.append(link('cy-deal', t('deal'), askDeal));
+    foot.append(link('cy-end', t('endGame'), askEnd));
+    box.append(foot);
+  }
+
+  // What stood out in the match, for its end.
+  const AWARD_ICONS = {
+    eye: '<path d="M4 16c6-9 18-9 24 0c-6 9-18 9-24 0z"/><circle cx="16" cy="16" r="4.4"/>',
+    sly: '<circle cx="8" cy="21" r="5.6"/><circle cx="24" cy="21" r="5.6"/><path d="M8 21l5-9h7l4 9M12.5 12l3.5 9H8M20 12l-1.5-4H15"/>',
+    word: '<path d="M4 6h24v15H16l-6 6v-6H4z"/><path d="M10 13.5l3.6 3.4l8-7"/>',
+    suspect: '<circle cx="14" cy="13" r="8.2"/><path d="M20 19l8 8M11.6 10.6c.3-3.4 5.4-3 5 .2c-.2 1.6-2.4 1.9-2.4 3.7M14.1 17.4v.1"/>',
+    pencil: '<path d="M6 26l2-7L22 5l5 5L13 24zM19 8l5 5M8 19l5 5"/>',
+  };
+
+  function awardsBox(list, players) {
+    if (!list.length) return [];
+    const who = (id) => players.find((p) => p.id === id) || { name: '?', color: '#888' };
+    return [el('section', { class: 'cy-awards', 'aria-label': t('awards') },
+      el('h2', { text: t('awards') }),
+      el('ul', {}, list.map((a) => {
+        const icon = document.createElementNS(SVGNS, 'svg');
+        icon.setAttribute('viewBox', '0 0 32 32');
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = AWARD_ICONS[a.key];
+        return el('li', { class: 'cy-award', style: `--c:${who(a.ids[0]).color}` }, icon,
+          el('span', {}, el('b', { text: t('award_' + a.key) }),
+            el('span', { class: 'cy-award-who' }, a.ids.map((id) => el('span', {}, dot(who(id).color), who(id).name))),
+            el('span', { class: 'cy-award-why', text: t('awardWhy_' + a.key + (a.n === 1 ? '1' : ''), { n: a.n }) })));
+      })))];
   }
 
   function tallyBox() {
@@ -1948,63 +2702,166 @@ const CY = (() => {
     return wrap;
   }
 
-  // Cards over the picture: the result of a round, the end of the match.
+  // A round's result, and the end of the match over the picture.
   function renderOver() {
     const m = tv.m;
     const c = m.cur;
     const over = byId('cy-over');
+    // (the end is drawn once: who comes and goes afterwards does not move it)
+    const key = m.phase === 'final' ? lang + m.deals : '';
+    if (key && over.dataset.key === key) return;
+    over.dataset.key = key;
     over.textContent = '';
     over.className = 'cy-over';
-    if (m.phase === 'result' && c) {
-      over.classList.add('cy-over-result');
-      const who = nameOf(c.cyclist);
-      const card = el('div', { class: 'cy-card cy-result' },
-        el('div', { class: 'cy-result-head' }, bikeIcon('cy-result-bike'), el('h2', { text: t(c.caught ? 'caughtTitle' : 'escapedTitle', { name: who }) })),
-        el('p', { class: 'cy-result-word', text: t('theWord', { word: c.word }) }),
-        c.by && G.player(m, c.by) ? el('p', { class: 'cy-sub cy-result-by', text: t('wordBy', { name: nameOf(c.by) }) }) : null,
-        el('p', { text: c.guess ? t(c.right ? (c.exact ? 'guessRight' : 'guessCounted') : 'guessWrong', { name: who, guess: c.guess }) : t('guessNone', { name: who }) }),
-        el('ul', { class: 'cy-gains' }, c.ids.filter((id) => c.points[id] > 0).map((id) => {
-          const p = playerById(id);
-          return el('li', { style: `--c:${p.color}` }, dot(p.color), p.name, el('b', { text: ' +' + c.points[id] }));
-        })),
-        el('button', { type: 'button', class: 'cy-btn cy-go', id: 'cy-next', text: t(G.more(m) ? 'nextRound' : 'toFinal'), onclick: () => tvNext() }));
-      over.append(card);
-    } else if (m.phase === 'final') {
+    if (m.phase === 'result' && c) placeNote(resultNote(m, c));
+    else if (m.phase === 'final') {
       over.classList.add('cy-over-final');
-      const st = G.standings(m);
-      const top = st.filter((e) => e.place === 1);
-      const card = el('div', { class: 'cy-card cy-final' },
-        el('h2', { text: top.length === 1 ? t('finalTitle', { name: top[0].name }) : t('finalShared', { names: listText(top.map((e) => e.name)) }) }),
-        el('ol', { class: 'cy-standings' }, st.map((e) => {
-          const p = playerById(e.id);
-          const li = el('li', { style: `--c:${e.color}` }, el('span', { class: 'cy-place', text: String(e.place) }), face(p, tv.avatars, 36),
-            el('span', { class: 'cy-st-name', text: e.name }), el('span', { class: 'cy-st-pts', text: e.score === 1 ? t('pointsOne') : t('pointsMany', { n: e.score }) }));
-          return li;
-        })),
-        galleryBox(),
-        el('div', { class: 'cy-final-btns' },
-          el('button', { type: 'button', class: 'cy-btn cy-go', id: 'cy-again', text: t('playAgain'), onclick: () => tvAgain() }),
-          el('button', { type: 'button', class: 'cy-btn', id: 'cy-newplayers', text: t('newPlayers'), onclick: () => tvToLobby() }),
-          el('button', { type: 'button', class: 'cy-btn', id: 'cy-savepics', text: t('savePics'), onclick: () => savePictures() })));
-      over.append(card);
+      over.append(finalCard(m));
     }
+    syncLook();
   }
 
-  function galleryBox() {
-    const box = el('div', { class: 'cy-gallery' });
-    for (const g of tv.gallery) {
+  function resultNote(m, c) {
+    const who = nameOf(c.cyclist);
+    return el('div', { class: 'cy-card cy-result', id: 'cy-result' },
+      el('div', { class: 'cy-result-head' }, bikeIcon('cy-result-bike'), el('h2', { text: t(c.caught ? 'caughtTitle' : 'escapedTitle', { name: who }) })),
+      el('p', { class: 'cy-result-word', text: t('theWord', { word: c.word }) }),
+      c.by && G.player(m, c.by) ? el('p', { class: 'cy-sub cy-result-by', text: t('wordBy', { name: nameOf(c.by) }) }) : null,
+      el('p', { text: c.guess ? t(c.right ? (c.exact ? 'guessRight' : 'guessCounted') : 'guessWrong', { name: who, guess: c.guess }) : t('guessNone', { name: who }) }),
+      el('ul', { class: 'cy-gains' }, c.ids.filter((id) => c.points[id] > 0).map((id) => {
+        const p = playerById(id);
+        return el('li', { style: `--c:${p.color}` }, dot(p.color), p.name, el('b', { text: ' +' + c.points[id] }));
+      })),
+      el('button', { type: 'button', class: 'cy-btn cy-go', id: 'cy-next', text: t(G.more(m) ? 'nextRound' : 'toFinal'), onclick: meant(tvNext) }));
+  }
+
+  // The note with the result stands beside the picture, at the top of the
+  // column, where all of the column then still fits, if need be without the
+  // points gained (they stand in the list of players too); else it lies
+  // over the picture's foot.
+  function placeNote(note) {
+    const side = byId('cy-turn');
+    const over = byId('cy-over');
+    side.prepend(note);
+    if (!matchMedia('(max-width: 860px)').matches) {
+      for (const brief of [false, true]) {
+        note.classList.toggle('cy-brief', brief);
+        if (fitsIn(side)) return;
+      }
+    }
+    note.classList.remove('cy-brief');
+    over.classList.add('cy-over-result');
+    over.append(note);
+  }
+
+  function finalCard(m) {
+    const st = G.standings(m);
+    const top = st.filter((e) => e.place === 1);
+    return el('div', { class: 'cy-card cy-final' },
+      el('h2', { text: top.length === 1 ? t('finalTitle', { name: top[0].name }) : t('finalShared', { names: listText(top.map((e) => e.name)) }) }),
+      el('ol', { class: 'cy-standings' }, st.map((e) => el('li', { style: `--c:${e.color}` }, el('span', { class: 'cy-place', text: String(e.place) }), face(playerById(e.id), tv.avatars, 36),
+        el('span', { class: 'cy-st-name', text: e.name }), el('span', { class: 'cy-st-pts', text: pointsText(e.score) })))),
+      galleryBox(tvPictures(), 390),
+      el('div', { class: 'cy-final-btns' },
+        el('button', { type: 'button', class: 'cy-btn cy-go', id: 'cy-again', text: t('playAgain'), onclick: meant(tvAgain) }),
+        el('button', { type: 'button', class: 'cy-btn', id: 'cy-newplayers', text: t('newPlayers'), onclick: meant(tvToLobby) }),
+        el('button', { type: 'button', class: 'cy-btn', id: 'cy-savepics', text: t('savePics'), onclick: () => savePictures(tvPictures()) })));
+  }
+
+  /* ── The match's pictures ────────────────────────────────────────────── */
+
+  // A round of the match's history as a picture to show: with the names and
+  // colours of `players`.
+  function asPicture(h, players) {
+    const by = new Map(players.map((p) => [p.id, p]));
+    const drew = new Set(h.strokes.map((s) => s.id));
+    return {
+      n: h.n, cat: h.cat, word: h.word, caught: h.caught, strokes: h.strokes,
+      cyclist: (by.get(h.cyclist) || { name: '?' }).name,
+      colourOf: (id) => (by.get(id) || { color: '#333' }).color,
+      artists: h.ids.filter((id) => drew.has(id) && by.has(id)).map((id) => by.get(id)),
+    };
+  }
+
+  function tvPictures() {
+    return tv.m.history.map((h) => asPicture(h, tv.m.players));
+  }
+
+  // Small (drawn for `px` of them at the most), each with its word and who
+  // was out cycling; larger when pressed.
+  function galleryBox(list, px) {
+    return el('div', { class: 'cy-gallery' }, list.map((g, k) => {
       const cv = el('canvas', { role: 'img', 'aria-label': t('picOf', { n: g.n, word: g.word }) });
-      B.fit(cv, 150, 150);
-      B.paint(cv, g.strokes, (id) => g.colours[id] || '#333');
-      box.append(el('figure', {}, cv, el('figcaption', {}, el('b', { text: g.word }), el('span', { text: t('picBy', { name: g.cyclist }) }))));
-    }
-    return box;
+      B.fit(cv, px, px);
+      B.paint(cv, g.strokes, g.colourOf);
+      return el('figure', {}, el('button', { type: 'button', class: 'cy-picbtn', onclick: () => openPic(list, k) }, cv),
+        el('figcaption', {}, el('b', { text: g.word }), el('span', { text: t('picBy', { name: g.cyclist }) })));
+    }));
   }
 
-  // All the match's pictures in one PNG, with their words and cyclists.
-  function savePictures() {
-    const list = tv.gallery;
-    if (!list.length) return;
+  // One of them, large: whose lines were whose, and drawn once more.
+  const pic = { list: [], k: 0, view: null };
+
+  function openPic(list, k) {
+    if (!pic.view) {
+      pic.view = new B.View(byId('cy-pic-board'), {
+        strokes: () => (pic.list[pic.k] ? pic.list[pic.k].strokes : []),
+        colourOf: (id) => pic.list[pic.k].colourOf(id),
+        onWho: (id) => { showWho(byId('cy-pic-who'), id && pic.list[pic.k].artists.find((p) => p.id === id)); syncPic(); },
+      });
+    }
+    pic.list = list;
+    byId('cy-pic').showModal();
+    turnPic(k);
+  }
+
+  function turnPic(k) {
+    const g = pic.list[k];
+    if (!g) return;
+    pic.k = k;
+    byId('cy-pic-title').textContent = t('picOf', { n: g.n, word: g.word });
+    byId('cy-pic-board').setAttribute('aria-label', t('picOf', { n: g.n, word: g.word }));
+    byId('cy-pic-cap').textContent = [t('categoryIs', { cat: g.cat }), t(g.caught ? 'picCaught' : 'picAway', { name: g.cyclist })].join(' · ');
+    const names = byId('cy-pic-names');
+    names.textContent = '';
+    for (const p of g.artists) names.append(el('span', { class: 'cy-chip', style: `--c:${p.color}` }, linesBtn(p, pic.view, syncPic), dot(p.color), p.name));
+    const had = document.activeElement;
+    const [prev, next, again] = ['prev', 'next', 'again'].map((x) => byId('cy-pic-' + x));
+    prev.disabled = k === 0;
+    next.disabled = k === pic.list.length - 1;
+    again.disabled = !g.strokes.length;
+    // (one that had the keyboard and can no longer be pressed hands it on)
+    if (had && had.disabled) (next.disabled ? prev : next).focus();
+    sizePic();
+    pic.view.reset();
+    syncPic();
+  }
+
+  function syncPic() {
+    syncLines(byId('cy-pic-names'), pic.view);
+    byId('cy-pic-again').textContent = t(pic.view.running ? 'againStop' : 'again');
+  }
+
+  // As large as the window has room for beside the rest of the dialog.
+  function sizePic() {
+    const d = byId('cy-pic');
+    if (!d.open) return;
+    const c = byId('cy-pic-board');
+    const body = d.querySelector('.cy-dialog-body');
+    B.fit(c, 60, 60);
+    const css = getComputedStyle(body);
+    const beside = css.display === 'grid';   // in a wide window the rest stands beside it, 15 letters wide at the least
+    const pad = parseFloat(css.paddingLeft) * 2;
+    const wide = body.clientWidth - pad - (beside ? parseFloat(css.columnGap) + parseFloat(css.fontSize) * 15 : 0);
+    const rest = beside ? 0 : body.scrollHeight - 60;
+    const high = window.innerHeight * 0.94 - d.querySelector('.cy-dialog-head').offsetHeight - 4 - (beside ? pad : rest);
+    const size = Math.floor(Math.max(160, Math.min(wide, high, 900)));
+    B.fit(c, size, size);
+    pic.view.paint();
+  }
+
+  // Pictures in one PNG, with their words and cyclists.
+  function sheetOf(list) {
     const cell = 420;
     const capH = 70;
     const cols = Math.min(3, list.length);
@@ -2018,24 +2875,43 @@ const CY = (() => {
     list.forEach((g, k) => {
       const x = 20 + (k % cols) * (cell + 20);
       const y = 20 + Math.floor(k / cols) * (cell + capH + 20);
-      const pic = document.createElement('canvas');
-      pic.width = pic.height = cell;
-      B.paint(pic, g.strokes, (id) => g.colours[id] || '#333');
-      ctx.drawImage(pic, x, y);
+      const one = document.createElement('canvas');
+      one.width = one.height = cell;
+      B.paint(one, g.strokes, g.colourOf);
+      ctx.drawImage(one, x, y);
       ctx.strokeStyle = '#d5cfc3';
       ctx.strokeRect(x + 0.5, y + 0.5, cell - 1, cell - 1);
       ctx.fillStyle = '#161b22';
       ctx.font = '600 26px "IBM Plex Sans", sans-serif';
-      ctx.fillText(t('picOf', { n: g.n, word: g.word }), x, y + cell + 32);
+      ctx.fillText(t('picOf', { n: g.n, word: g.word }), x, y + cell + 32, cell);
       ctx.fillStyle = '#5d6773';
       ctx.font = '20px "IBM Plex Sans", sans-serif';
-      ctx.fillText(t('picBy', { name: g.cyclist }), x, y + cell + 60);
+      ctx.fillText(t('picBy', { name: g.cyclist }), x, y + cell + 60, cell);
     });
-    c.toBlob((blob) => {
+    return c;
+  }
+
+  // Saved as a file, or handed to the phone's own sheet for sending and
+  // keeping pictures where it has one.
+  function savePictures(list) {
+    if (!list.length) return;
+    sheetOf(list).toBlob(async (blob) => {
       if (!blob) return;
+      const name = list.length === 1 ? `ute-och-cyklar-${list[0].n}.png` : 'ute-och-cyklar.png';
+      if (role !== 'tv' && typeof File === 'function' && navigator.canShare) {
+        const files = [new File([blob], name, { type: 'image/png' })];
+        if (navigator.canShare({ files })) {
+          try {
+            await navigator.share({ files });
+            return;
+          } catch (e) {
+            if (e && e.name === 'AbortError') return;   // put away by the player
+          }
+        }
+      }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = 'ute-och-cyklar.png';
+      a.download = name;
       document.body.append(a);
       a.click();
       a.remove();
@@ -2053,22 +2929,21 @@ const CY = (() => {
       paper.style.width = size + 'px';
       paper.style.height = size + 'px';
       B.fit(byId('cy-board'), size, size);
-      paintBoard();
+      tv.view.paint();
+    }
+    fitsIn(byId('cy-turn'));
+    // (the note with a result: beside the picture, or over it)
+    const note = byId('cy-result');
+    if (note) {
+      byId('cy-over').classList.remove('cy-over-result');
+      placeNote(note);
     }
   }
 
   function paintSoon() {
     if (tv.paintQueued || tv.pocket) return;
     tv.paintQueued = true;
-    requestAnimationFrame(() => { tv.paintQueued = false; paintBoard(); });
-  }
-
-  function paintBoard() {
-    const m = tv.m;
-    if (!m.cur || !tv.boardSize) return;
-    const colours = {};
-    m.players.forEach((p) => { colours[p.id] = p.color; });
-    B.paint(byId('cy-board'), m.cur.strokes, (id) => colours[id] || '#333');
+    requestAnimationFrame(() => { tv.paintQueued = false; if (tv.boardSize) tv.view.paint(); });
   }
 
   /* ── The rejoin panel ────────────────────────────────────────────────── */
@@ -2094,15 +2969,27 @@ const CY = (() => {
 
   function wireTv() {
     byId('cy-camon').addEventListener('click', () => camStart());
-    byId('cy-start').addEventListener('click', () => tvStart());
+    byId('cy-start').addEventListener('click', meant(tvStart));
     byId('cy-setbtn').addEventListener('click', () => openSettings());
     byId('cy-setbtn2').addEventListener('click', () => openSettings());
     byId('cy-helpbtn').addEventListener('click', () => openHelp());
+    byId('cy-soundbtn').addEventListener('click', () => setSound(!S.on));
     byId('cy-pausebtn').addEventListener('click', () => setPause(!tv.paused));
     byId('cy-letin').addEventListener('click', () => openRejoin());
     byId('cy-rejoin-close').addEventListener('click', () => closeRejoin());
     byId('cy-waybtn').addEventListener('click', () => otherWay());
+    byId('cy-copyroom').addEventListener('click', () => copyLink(roomUrl(), byId('cy-roomlink'), (ok) => said(byId('cy-copyroom'), ok ? 'copiedRoom' : 'copyRoomHere', 'copyRoom')));
     wireFullscreen();
+    byId('cy-tv').addEventListener('pointerdown', pressed, true);
+    addEventListener('click', clicked, true);
+    // a browser lets a page be heard, and keeps the screen on, from the first press or key
+    for (const type of ['pointerdown', 'keydown']) {
+      document.addEventListener(type, () => {
+        S.wake();
+        if (tv.links.size || underWay()) keepAwake();
+      }, true);
+    }
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (tv.links.size || underWay())) keepAwake(); });
     // a phone's link: typed or dropped into the field and let in with the
     // button, or pasted, in the field or anywhere on the page
     const field = byId('cy-paste');
@@ -2123,16 +3010,51 @@ const CY = (() => {
       field.value = '';
       pasteCode(text);
     });
-    document.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (document.querySelector('.cy-dialog[open]')) return;
-      const tag = (e.target && e.target.tagName) || '';
-      if (/INPUT|TEXTAREA|SELECT|BUTTON|A/.test(tag)) return;
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      const m = tv.m;
-      const go = m.phase === 'lobby' ? byId('cy-start') : m.phase === 'result' ? byId('cy-next') : m.phase === 'final' ? byId('cy-again') : null;
-      if (go && !go.disabled) { e.preventDefault(); go.click(); }
-    });
+    document.addEventListener('keydown', screenKey);
+  }
+
+  // The keys of the big screen: Enter and the space bar press the button
+  // the game waits at (the space bar stops the clock while someone draws),
+  // and some letters do what buttons do.
+  function screenKey(e) {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (document.querySelector('.cy-dialog[open]')) return;
+    const at = e.target && e.target.tagName ? e.target : document.body;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName) || at.isContentEditable) return;
+    const m = tv.m;
+    if (e.key === 'Enter' || e.key === ' ') {
+      if (/^(BUTTON|A|SUMMARY)$/.test(at.tagName)) return;
+      const go = m.phase === 'lobby' ? byId('cy-start') : m.phase === 'result' ? byId('cy-next') : m.phase === 'final' ? byId('cy-again')
+        : m.phase === 'draw' && e.key === ' ' ? byId('cy-pausebtn') : null;
+      if (!go || go.disabled || go.hidden) return;
+      e.preventDefault();
+      if (!e.repeat) go.click();   // (a key held down presses it once)
+      return;
+    }
+    if (e.repeat) return;
+    const act = { '?': openHelp, f: toggleFull, m: () => setSound(!S.on), r: lookAgain }[e.key.length === 1 ? e.key.toLowerCase() : ''];
+    if (act) { e.preventDefault(); act(); }
+  }
+
+  function setSound(on) {
+    S.on = on;
+    S.wake();
+    if (on) S.play('turn');
+    byId('cy-soundbtn').setAttribute('aria-pressed', on ? 'true' : 'false');
+    saveTv();
+  }
+
+  // A button that says for a moment what came of it, in words no longer than
+  // its own and as wide as it was: what stands beside it stays where it is,
+  // for the press that comes next.
+  function said(btn, key, usual) {
+    btn.style.minWidth = getComputedStyle(btn).width;
+    btn.textContent = t(key);
+    clearTimeout(btn.saidTimer);
+    btn.saidTimer = setTimeout(() => {
+      btn.textContent = t(usual);
+      btn.style.minWidth = '';
+    }, 2500);
   }
 
   // The dialogs close at their buttons and at a click beside them; the
@@ -2144,9 +3066,13 @@ const CY = (() => {
     document.querySelectorAll('.cy-dialog').forEach((d) => {
       d.addEventListener('click', (e) => {
         if (e.target.closest('[data-close]')) d.close();
-        else if (e.target === d) d.close();
+        else if (e.target === d && !d.hasAttribute('data-firm')) d.close();
       });
+      if (d.hasAttribute('data-firm')) d.addEventListener('cancel', (e) => e.preventDefault());
     });
+    // (one that must be answered is not put away by Escape: a browser may
+    // close it all the same, and it is then asked again)
+    byId('cy-back').addEventListener('close', () => { if (tv.kept && !byId('cy-back').open) byId('cy-back').showModal(); });
     byId('cy-settings').addEventListener('close', () => {
       if (!tv.m) return;
       readSettings();
@@ -2154,26 +3080,68 @@ const CY = (() => {
     });
     byId('cy-ask-yes').addEventListener('click', () => {
       byId('cy-ask').close();
-      if (tv.m && tv.m.phase !== 'lobby' && tv.m.phase !== 'final') tvToLobby();
+      if (asked) asked();
     });
+    byId('cy-back-go').addEventListener('click', () => takeUp(true));
+    byId('cy-back-new').addEventListener('click', () => takeUp(false));
+    // the pictures of the match
+    byId('cy-pic').addEventListener('close', () => pic.view.halt());
+    byId('cy-pic-again').addEventListener('click', () => {
+      if (pic.view.running) pic.view.reset();
+      else pic.view.again();
+      syncPic();
+    });
+    byId('cy-pic-prev').addEventListener('click', () => turnPic(pic.k - 1));
+    byId('cy-pic-next').addEventListener('click', () => turnPic(pic.k + 1));
+    byId('cy-pic-save').addEventListener('click', () => savePictures([pic.list[pic.k]]));
+    // (wherever the keyboard is: in Safari a button that is pressed does not get it)
+    document.addEventListener('keydown', (e) => {
+      if (!byId('cy-pic').open) return;
+      if (e.key === 'ArrowLeft') turnPic(pic.k - 1);
+      else if (e.key === 'ArrowRight') turnPic(pic.k + 1);
+    });
+    window.addEventListener('resize', sizePic);
   }
 
-  // "End the game now?", asked by the page itself. The browser's own box
-  // for a question (confirm) stops the page until it is answered, and
-  // Safari in full screen never showed it: the screen went blank and stayed
-  // so.
-  function askEnd() {
+  // A question of the page's own, with a button for yes and one for no. The
+  // browser's own box for a question (confirm) stops the page until it is
+  // answered, and Safari in full screen never showed it: the screen went
+  // blank and stayed so.
+  let asked = null;
+  function ask(question, yes, act) {
     const d = byId('cy-ask');
     if (d.open) return;
+    asked = act;
+    byId('cy-ask-title').textContent = question;
+    byId('cy-ask-yes').textContent = yes;
     d.showModal();
     byId('cy-ask-no').focus();
   }
 
+  function askEnd() {
+    ask(t('endConfirm'), t('endGame'), () => tvEnd());
+  }
+
+  function askDeal() {
+    if (tv.m.cur && tv.m.cur.strokes.length) ask(t('dealConfirm'), t('deal'), () => tvDeal());
+    else tvDeal();
+  }
+
+  const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+
+  function toggleFull() {
+    if (byId('cy-fsbtn').hidden) return;
+    if (isFull()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else {
+      const r = document.documentElement;
+      const p = (r.requestFullscreen || r.webkitRequestFullscreen).call(r);
+      if (p && p.catch) p.catch(() => {});
+    }
+  }
+
   function wireFullscreen() {
     const btn = byId('cy-fsbtn');
-    const can = document.fullscreenEnabled || document.webkitFullscreenEnabled;
-    btn.hidden = !can;
-    const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+    btn.hidden = !(document.fullscreenEnabled || document.webkitFullscreenEnabled);
     const sync = () => {
       const f = isFull();
       btn.classList.toggle('cy-fs-on', f);
@@ -2183,14 +3151,7 @@ const CY = (() => {
       // a dialog opened before going full screen would lie under the page
       document.querySelectorAll('.cy-dialog[open]').forEach((d) => { d.close(); d.showModal(); });
     };
-    btn.addEventListener('click', () => {
-      if (isFull()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-      else {
-        const r = document.documentElement;
-        const p = (r.requestFullscreen || r.webkitRequestFullscreen).call(r);
-        if (p && p.catch) p.catch(() => {});
-      }
-    });
+    btn.addEventListener('click', toggleFull);
     document.addEventListener('fullscreenchange', sync);
     document.addEventListener('webkitfullscreenchange', sync);
   }
@@ -2217,6 +3178,12 @@ const CY = (() => {
     segment(byId('cy-set-source'), 'cy-source', [['game', t('sourceGame')], ['players', t('sourcePlayers')]], s.source);
     const cats = byId('cy-set-cats');
     cats.querySelectorAll('label, p').forEach((l) => l.remove());
+    const tick = (on) => cats.querySelectorAll('input').forEach((i) => { i.checked = on; });
+    if (!locked) {
+      cats.append(el('p', { class: 'cy-catall' },
+        el('button', { type: 'button', class: 'cy-linkbtn', id: 'cy-cats-all', text: t('catsAll'), onclick: () => tick(true) }),
+        el('button', { type: 'button', class: 'cy-linkbtn', id: 'cy-cats-none', text: t('catsNone'), onclick: () => tick(false) })));
+    }
     for (const c of W.CATS) {
       cats.append(el('label', { class: 'cy-check' },
         el('input', { type: 'checkbox', value: c.id, checked: !s.cats || s.cats.includes(c.id) }),
@@ -2320,7 +3287,6 @@ const CY = (() => {
     peeked: false,
     chosen: null,
     profileDone: false,
-    wake: null,
     connTimer: null,
     lost: false,
     colours: G.COLOURS,
@@ -2334,12 +3300,22 @@ const CY = (() => {
     copied: false,
     wordNote: '',       // what became of the last word handed in (a key of WORDS)
     wordsKept: '',
-    thumbBig: false,
+    thumbKey: null,     // the picture beside the votes: of which cards it is,
+    thumbBig: false,    // whether it is large,
+    lookStep: '',       // and in which step of the round it is looked at
+    view: null,         // the picture on the phone once it is drawn (CY_BOARD.View)
+    changing: false,    // a vote given is being changed
+    gallery: [],        // the match's pictures, when it is over,
+    asked: false,       // whether they have been asked for,
+    galleryAll: false,  // and whether all of them have come
+    reactAt: 0,
+    bubbleTimer: null,
+    doorSoon: false,    // a game taken up again whose phones scan their way back: the code is shown
   };
 
   // "Let a player in": this phone shows a code of its own from the game,
   // and reads the new phone's answer with its camera.
-  const door = { open: false, phase: '', url: '', num: 0, room: '', reader: null, cam: 'off', note: '', kind: '', last: '', lastAt: 0, timer: null };
+  const door = { open: false, phase: '', mine: false, url: '', num: 0, room: '', reader: null, cam: 'off', note: '', kind: '', last: '', lastAt: 0, timer: null };
 
   function phoneMe() {
     const s = loadStore(PHONE_STORE);
@@ -2483,6 +3459,7 @@ const CY = (() => {
       closeDoor();
       renderAway();
     };
+    ph.asked = false;
     // (the game's picture and ink are taken anew by a phone that is back)
     if (again) ph.turnKey = '';
     else if (link.relay) connNote(t('connLink'));
@@ -2543,7 +3520,7 @@ const CY = (() => {
   function show(name) {
     ph.screen = name;
     document.querySelectorAll('.cy-ph-screen').forEach((s) => { s.hidden = s.dataset.screen !== name; });
-    byId('cy-ph-top').hidden = ['connect', 'bad', 'lost', 'start', 'pass'].includes(name);
+    byId('cy-ph-top').hidden = ['', 'connect', 'bad', 'lost', 'start', 'pass'].includes(name);
     root.dataset.screen = name;
     if (name === 'board') sizePhoneBoard();
     if (ph.relay) renderAway();
@@ -2561,7 +3538,7 @@ const CY = (() => {
         if (ph.profileDone) keepAwake();
         break;
       case 'no':
-        refused(msg.why === 'full' ? 'refused_full' : msg.why === 'removed' ? 'refused_removed' : 'refused_started');
+        refused(msg.why === 'removed' ? 'refused_removed' : 'refused_full');
         break;
       case 'v':
         ph.v = msg.v;
@@ -2588,19 +3565,31 @@ const CY = (() => {
         ph.avatars[msg.id] = msg.a;
         if (ph.screen === 'wait' || ph.screen === 'vote') renderPhone();
         break;
+      case 'gal':
+        ph.gallery[msg.k] = { n: msg.n, cat: String(msg.cat), word: String(msg.word), cyclist: msg.cyclist, caught: !!msg.caught, ids: Array.isArray(msg.ids) ? msg.ids : [], strokes: [] };
+        addLines(ph.gallery[msg.k].strokes, msg.s);
+        break;
+      case 'gal+':
+        if (ph.gallery[msg.k]) addLines(ph.gallery[msg.k].strokes, msg.s);
+        break;
+      case 'gals':
+        // (all of them are here)
+        ph.gallery.length = Math.min(ph.gallery.length, msg.of);
+        ph.galleryAll = true;
+        if (ph.screen === 'final') renderFinal();
+        break;
+      case 'react':
+        showBubble(msg.id, msg.k);
+        break;
       case 'pic':
-      case 'pic+': {
-        if (msg.t === 'pic') ph.pic = [];
-        for (const s of Array.isArray(msg.s) ? msg.s : []) {
-          const pts = Array.isArray(s.pts) ? s.pts : [];
-          const last = ph.pic[ph.pic.length - 1];
-          // (more of a line too long for one message)
-          if (s.more && last && last.id === s.id) for (const n of pts) last.pts.push(n);
-          else ph.pic.push({ id: s.id, pts, turn: s.turn });
-        }
+        ph.pic = [];
+        addLines(ph.pic, msg.s);
         paintPhone();
         break;
-      }
+      case 'pic+':
+        addLines(ph.pic, msg.s);
+        paintPhone();
+        break;
       case 'sb':
         ph.pic.push({ id: msg.id, pts: [msg.x, msg.y] });
         paintPhone();
@@ -2619,6 +3608,17 @@ const CY = (() => {
       }
       default:
         break;
+    }
+  }
+
+  // Lines in a message, added to a picture; more of a line too long for one
+  // message goes on where the last one ended.
+  function addLines(list, lines) {
+    for (const s of Array.isArray(lines) ? lines : []) {
+      const pts = Array.isArray(s.pts) ? s.pts : [];
+      const last = list[list.length - 1];
+      if (s.more && last && last.id === s.id) for (const n of pts) last.pts.push(n);
+      else list.push({ id: s.id, pts, turn: s.turn });
     }
   }
 
@@ -2642,25 +3642,38 @@ const CY = (() => {
     return ph.v ? ph.v.players.find((p) => p.id === ph.me.pid) : null;
   }
 
+  // What the colours are called, for one who does not see them.
+  const COLOUR_WORDS = {
+    '#e5484d': 'colRed', '#0b7fd4': 'colBlue', '#2f9e44': 'colGreen', '#f08c00': 'colOrange', '#8e4ec6': 'colPurple',
+    '#d6409f': 'colPink', '#0c9a8a': 'colTurquoise', '#8d5b2a': 'colBrown', '#5c6bc0': 'colLavender', '#3b4048': 'colBlack',
+  };
+
   function renderColours() {
     const box = byId('cy-ph-colours');
-    box.querySelectorAll('button').forEach((b) => b.remove());
+    const key = lang + ' ' + ph.colours.join();
+    if (box.dataset.key !== key) {
+      box.dataset.key = key;
+      box.querySelectorAll('button').forEach((b) => b.remove());
+      for (const c of ph.colours) {
+        box.append(el('button', {
+          type: 'button', class: 'cy-swatch', role: 'radio', 'aria-label': t(COLOUR_WORDS[c]), 'data-c': c, style: `--c:${c}`,
+          onclick: () => {
+            ph.me.color = c;
+            if (ph.link) ph.link.send({ t: 'me', color: c });
+            renderColours();
+            paintFace();
+          },
+        }));
+      }
+    }
+    // (the buttons stay as the others choose theirs: one may be pressed just then)
     const v = ph.v;
     const mine = myPlayer();
     const current = mine ? mine.color : ph.me.color;
     const taken = v ? v.players.filter((p) => p.id !== ph.me.pid).map((p) => p.color) : [];
-    for (const c of ph.colours) {
-      const b = el('button', {
-        type: 'button', class: 'cy-swatch', role: 'radio', 'aria-checked': c === current ? 'true' : 'false',
-        'aria-label': c, disabled: taken.includes(c), style: `--c:${c}`,
-        onclick: () => {
-          ph.me.color = c;
-          if (ph.link) ph.link.send({ t: 'me', color: c });
-          renderColours();
-          paintFace();
-        },
-      });
-      box.append(b);
+    for (const b of box.querySelectorAll('button')) {
+      b.disabled = taken.includes(b.dataset.c);
+      b.setAttribute('aria-checked', b.dataset.c === current ? 'true' : 'false');
     }
   }
 
@@ -2723,6 +3736,7 @@ const CY = (() => {
   function renderPhone() {
     const v = ph.v;
     if (!v || ph.lost) return;
+    showStep(stepOf(v));
     const me = myPlayer();
     // the top line: who I am and my points
     if (me) {
@@ -2733,15 +3747,24 @@ const CY = (() => {
     const inRound = v.role != null;
     byId('cy-ph-peek').hidden = !inRound || !['draw', 'vote'].includes(v.phase);
     // a code shown to let someone in is put away when the game moves on,
-    // or wants this player's line
-    if (door.open && (door.phase !== v.phase || door.room !== (v.room || '') || (v.phase === 'draw' && v.who === ph.me.pid))) closeDoor();
+    // or comes to this player's turn
+    if (door.open && (door.phase !== v.phase || door.room !== (v.room || '') || (myTurn(v) && !door.mine))) closeDoor();
     else if (door.open) renderDoor();
     // someone is away: any phone can let them back in
-    const away = v.phase !== 'lobby' && v.phase !== 'final' && v.players.some((p) => !p.online);
-    byId('cy-ph-doorbtn').hidden = !away;
-    byId('cy-ph-hostbtn').hidden = role !== 'pocket';
+    const going = v.phase !== 'lobby' && v.phase !== 'final';
+    byId('cy-ph-doorbtn').hidden = !(going && isOut(v));
+    if (ph.doorSoon && going) { ph.doorSoon = false; openDoor(); }
+    byId('cy-ph-hostbtn').hidden = !mayHost(v);
+    renderHost();
     fitInfo();
-    if (!ph.profileDone && v.phase === 'lobby') {
+    if (v.phase !== 'final') {
+      ph.gallery = [];
+      ph.asked = false;
+      if (byId('cy-pic').open) byId('cy-pic').close();
+    }
+    // one who has not said who they are: in the waiting room, and in a game
+    // that they came to late, until they are dealt in
+    if (!ph.profileDone && (v.phase === 'lobby' || (me && me.late))) {
       if (ph.screen !== 'profile') toProfile();
       else renderColours();
       return;
@@ -2749,27 +3772,63 @@ const CY = (() => {
     if (v.phase === 'lobby') {
       ph.profileDone = true;
       renderWait();
-    } else if (v.phase === 'reveal') {
-      if (!inRound) return renderWatch();
-      renderReveal();
-    } else if (v.phase === 'draw') {
-      renderBoard();
-    } else if (v.phase === 'vote') {
-      if (!inRound) return renderWatch();
-      renderVote();
-    } else if (v.phase === 'guess') {
-      renderGuess();
-    } else if (v.phase === 'judge') {
-      renderJudge();
-    } else if (v.phase === 'result') {
-      renderResult();
-    } else if (v.phase === 'final') {
-      renderFinal();
-    }
+    } else if (v.phase === 'draw' || (!inRound && (v.phase === 'reveal' || v.phase === 'vote'))) renderBoard();
+    else if (v.phase === 'reveal') renderReveal();
+    else if (v.phase === 'vote') renderVote();
+    else if (v.phase === 'guess') renderGuess();
+    else if (v.phase === 'judge') renderJudge();
+    else if (v.phase === 'result') renderResult();
+    else if (v.phase === 'final') renderFinal();
+    placeReacts();
   }
 
-  function renderWatch() {
-    renderBoard();
+  function shownScreen() {
+    return document.querySelector(`.cy-ph-screen[data-screen="${ph.screen}"]`);
+  }
+
+  function myTurn(v) {
+    return v.phase === 'draw' && v.who === ph.me.pid;
+  }
+
+  // Whether a phone is out: away, or on its way back.
+  function isOut(v) {
+    return v.waits || v.players.some((p) => !p.online);
+  }
+
+  // The gear: on the phone that runs the game, and during a game on that of
+  // the first player, for what the big screen's buttons do.
+  function mayHost(v) {
+    return role === 'pocket' || (v.vip && v.phase !== 'lobby' && v.phase !== 'final');
+  }
+
+  // What this player shows the others: a row of faces to press, on every
+  // phone that has nothing else to do just now. (While the cyclist guesses
+  // on all of them, the cyclist's too: a row missing there would tell who
+  // it is.)
+  function placeReacts() {
+    const v = ph.v;
+    const row = byId('cy-ph-reacts');
+    const on = {
+      draw: v.who !== ph.me.pid, vote: v.role == null || (!!v.myVote && !ph.changing), guess: true,
+      judge: v.role !== 'artist' || v.myJudge != null, result: true, final: true,
+    }[v.phase];
+    row.hidden = !on;
+    const at = ph.screen === 'board' ? byId('cy-ph-watch') : shownScreen();
+    if (on && row.parentNode !== at) at.append(row);
+    sizeThumb();
+  }
+
+  // With no big screen, what another player shows is seen here for a moment.
+  function showBubble(pid, k) {
+    const p = ph.v && ph.v.players.find((q) => q.id === pid);
+    if (!p || !REACTIONS[k]) return;
+    const b = byId('cy-ph-bubble');
+    b.textContent = '';
+    b.append(REACTIONS[k] + ' ', el('b', { text: p.name }));
+    b.style.setProperty('--c', p.color);
+    b.hidden = false;
+    clearTimeout(ph.bubbleTimer);
+    ph.bubbleTimer = setTimeout(() => { b.hidden = true; }, REACT_MS);
   }
 
   function ownWordsOn(v) {
@@ -2819,12 +3878,13 @@ const CY = (() => {
     const v = ph.v;
     const mine = (v && v.mine) || [];
     const ul = byId('cy-ph-wordlist');
-    ul.textContent = '';
-    for (const w of mine) {
-      const label = t('wordTake', { cat: w.cat });
-      ul.append(el('li', {}, el('span', { class: 'cy-ph-wcat', text: w.cat }), el('span', { class: 'cy-ph-wdots', 'aria-hidden': 'true', text: '•••' }),
-        el('button', { type: 'button', class: 'cy-iconbtn cy-pl-x', 'data-k': String(w.k), 'aria-label': label, title: label }, '✕')));
-    }
+    redraw(ul, mine.map((w) => [w.k, w.cat]), () => {
+      for (const w of mine) {
+        const label = t('wordTake', { cat: w.cat });
+        ul.append(el('li', {}, el('span', { class: 'cy-ph-wcat', text: w.cat }), el('span', { class: 'cy-ph-wdots', 'aria-hidden': 'true', text: '•••' }),
+          el('button', { type: 'button', class: 'cy-iconbtn cy-pl-x', 'data-k': String(w.k), 'aria-label': label, title: label }, '✕')));
+      }
+    });
     const full = mine.length >= G.MAX_OWN;
     byId('cy-ph-wadd').disabled = full;
     const key = full ? 'word_full' : ph.wordNote;
@@ -2858,7 +3918,7 @@ const CY = (() => {
 
   function renderReveal() {
     const v = ph.v;
-    const key = 'r' + v.round;
+    const key = v.deal;
     if (ph.screen !== 'reveal' || ph.revealKey !== key) {
       ph.revealKey = key;
       ph.peeked = false;
@@ -2866,8 +3926,7 @@ const CY = (() => {
       byId('cy-ph-revnote').textContent = '';
     }
     show('reveal');
-    // with the players' own words the rounds are as many as the words allow
-    byId('cy-ph-revh').textContent = (ownWordsOn(v) ? t('roundN', { n: v.round }) : t('round', { n: v.round, of: v.rounds })) + ' · ' + t('categoryIs', { cat: v.cat });
+    byId('cy-ph-revh').textContent = roundOf(v);
     const faceEl = byId('cy-ph-cardface');
     faceEl.textContent = '';
     faceEl.append(cardFace());
@@ -2878,8 +3937,8 @@ const CY = (() => {
 
   function renderBoard() {
     const v = ph.v;
-    const mine = v.phase === 'draw' && v.who === ph.me.pid;
-    const key = v.round + ':' + v.turn;
+    const mine = myTurn(v);
+    const key = v.deal + ':' + v.turn;
     if (ph.turnKey !== key) {
       ph.turnKey = key;
       if (ph.pad) ph.pad.cancel();
@@ -2896,10 +3955,11 @@ const CY = (() => {
     const line = byId('cy-ph-turn');
     line.textContent = '';
     if (v.phase === 'draw' && who) {
-      // with no big screen: how far the round has come, too
-      line.append(dot(who.color), mine ? t(ph.ink <= 0 ? 'outOfInk' : oneLine() ? 'yourLine' : 'yourTurn') : t('theirTurn', { name: who.name }) + (v.pocket ? ' · ' + t('turnOf', { n: v.turn + 1, of: v.turns }) : ''));
-    } else if (v.phase === 'reveal') line.append(t('revealTitle'));
-    else if (v.phase === 'vote') line.append(t('voteTitle'));
+      line.append(dot(who.color), mine ? t(ph.ink <= 0 ? 'outOfInk' : oneLine() ? 'yourLine' : 'yourTurn') : t('theirTurn', { name: who.name }) + ' · ' + t('turnOf', { n: v.turn + 1, of: v.turns }));
+    } else line.append(t(v.phase === 'vote' ? 'voteTitle' : 'watchReveal'));
+    // under the board, for those who look on: whether they are next, or in at all
+    byId('cy-ph-watch').hidden = mine;
+    byId('cy-ph-watchnote').textContent = v.role == null ? t('lateNote') : v.next === ph.me.pid ? t('youNext') : '';
     byId('cy-ph-tools').hidden = !mine;
     // one line a turn: no ink to show and nothing to take back; the button passes
     const one = oneLine();
@@ -2957,39 +4017,78 @@ const CY = (() => {
   function paintPhone() {
     const c = byId('cy-ph-board');
     if (!ph.v || !c.width) return;
-    const colours = {};
-    ph.v.players.forEach((p) => { colours[p.id] = p.color; });
-    B.paint(c, ph.pic, (id) => colours[id] || '#333');
-    const th = byId('cy-ph-thumb');
-    if (!th.hidden) B.paint(byId('cy-ph-thumbc'), ph.pic, (id) => colours[id] || '#333');
+    B.paint(c, ph.pic, colourHere);
+    if (!byId('cy-ph-thumbbox').hidden) ph.view.paint();
   }
 
-  // With no big screen the picture is on the phones while they vote, guess
-  // and see how it went: a small one after the element `after`, bigger at
-  // a tap. Nothing where there is a big screen (after: null puts it away).
+  function colourHere(id) {
+    const p = ph.v.players.find((q) => q.id === id);
+    return p ? p.color : '#333';
+  }
+
+  // The picture on the phone while its player votes, guesses and sees how
+  // it went: after the element `after`, larger at a tap, with a button that
+  // draws it once more.
   function placeThumb(after) {
-    const th = byId('cy-ph-thumb');
-    const on = !!after && !!ph.v && !!ph.v.pocket;
-    th.hidden = !on;
-    if (!on) return;
+    const box = byId('cy-ph-thumbbox');
     const a = byId(after);
-    if (a.nextElementSibling !== th) a.after(th);
-    sizeThumb();
+    if (ph.thumbKey !== ph.v.deal) {
+      ph.thumbKey = ph.v.deal;
+      ph.thumbBig = false;
+      ph.view.reset();
+    }
+    // (whose lines stood out in the last step: a vote chosen and not given)
+    const step = stepOf(ph.v);
+    if (ph.lookStep !== step) {
+      ph.lookStep = step;
+      if (ph.view.lit != null) ph.view.light(null);
+    }
+    box.hidden = !ph.pic.length;
+    if (a.nextElementSibling !== box) a.after(box);
+    syncThumb();
   }
 
+  function syncThumb() {
+    const b = byId('cy-ph-replay');
+    const label = t(ph.view.running ? 'againStop' : 'again');
+    b.classList.toggle('cy-on', ph.view.running);
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    syncLines(byId('cy-ph-resboard'), ph.view);
+  }
+
+  // As large as the screen has room for beside what else is on it, within
+  // limits; with a tap, as wide as the phone. Where there is a big screen
+  // too it gives way to the votes: all of those are in sight at once. On a
+  // phone on its side it stands beside the rest, as high as the screen.
   function sizeThumb() {
-    const th = byId('cy-ph-thumb');
-    if (th.hidden) return;
-    const r = byId('cy-ph-body').getBoundingClientRect();
-    const size = Math.floor(Math.max(110, Math.min(r.width - 36, 460, r.height * (ph.thumbBig ? 0.78 : 0.36))));
-    B.fit(byId('cy-ph-thumbc'), size, size);
-    th.setAttribute('aria-pressed', ph.thumbBig ? 'true' : 'false');
-    paintPhone();
+    const box = byId('cy-ph-thumbbox');
+    if (!ph.v || !ph.pic.length || box.parentElement !== shownScreen()) return;
+    box.hidden = false;
+    const c = byId('cy-ph-thumbc');
+    const scr = box.parentElement;
+    const css = getComputedStyle(scr);
+    const beside = getComputedStyle(box).position === 'absolute';
+    const widest = beside ? scr.clientWidth * 0.42 : scr.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    let size = Math.min(widest, 460, scr.clientHeight * (beside ? 0.9 : 0.78));
+    if (!ph.thumbBig && !beside) {
+      const others = [...scr.children].filter((e) => e !== box && getComputedStyle(e).display !== 'none');
+      const rest = others.reduce((a, e) => a + e.getBoundingClientRect().height + parseFloat(css.rowGap), parseFloat(css.paddingTop) + parseFloat(css.paddingBottom));
+      const room = scr.clientHeight - rest;
+      if (room < THUMB_LEAST && ph.screen === 'vote' && !ph.v.pocket) { box.hidden = true; return; }
+      size = Math.min(size, Math.max(THUMB_LEAST, room));
+    }
+    size = Math.floor(size);
+    scr.style.setProperty('--thumb', size + 'px');
+    byId('cy-ph-thumb').setAttribute('aria-pressed', ph.thumbBig ? 'true' : 'false');
+    if (Math.round(c.getBoundingClientRect().width) === size) return;
+    B.fit(c, size, size);
+    ph.view.paint();
   }
 
   function canDraw() {
     const v = ph.v;
-    if (!v || ph.lost || v.phase !== 'draw' || v.who !== ph.me.pid || v.paused) return false;
+    if (!v || ph.lost || !myTurn(v) || v.paused) return false;
     return !(oneLine() && ph.myStrokes.length);   // one line a turn: it is drawn
   }
 
@@ -3003,38 +4102,45 @@ const CY = (() => {
     show('vote');
     const second = v.ballot === 2;
     byId('cy-ph-voteh').textContent = t('voteTitle');
-    const names = (ids) => ids.map((id) => (v.players.find((p) => p.id === id) || {}).name || '?');
-    byId('cy-ph-votelead').textContent = second ? t('tieLead', { list: listText(names(v.among || [])) }) : t('voteLead');
-    const box = byId('cy-ph-votes');
-    box.textContent = '';
+    const by = (id) => v.players.find((p) => p.id === id);
+    byId('cy-ph-votelead').textContent = second ? t('tieLead', { list: listText((v.among || []).map((id) => (by(id) || { name: '?' }).name)) }) : t('voteLead');
     placeThumb('cy-ph-votelead');
+    const key = v.deal + ':' + v.ballot;
+    if (ph.voteKey !== key) { ph.voteKey = key; ph.chosen = null; ph.changing = false; }
+    const box = byId('cy-ph-votes');
     const note = byId('cy-ph-votenote');
-    if (v.myVote) {
-      const p = v.players.find((q) => q.id === v.myVote);
-      // with no big screen: how many have voted, too
-      const voters = (v.ids || []).filter((id) => (v.players.find((q) => q.id === id) || {}).online || (v.voted || []).includes(id)).length;
-      note.textContent = t('youVoted', { name: p ? p.name : '?' }) + (v.pocket ? ' ' + t('votedSoFar', { n: (v.voted || []).length, of: voters }) : '');
+    if (v.myVote && !ph.changing) {
+      redraw(box, null, () => {});
+      // (until everyone has voted, a vote can be changed: the button stays as the count goes up beside it)
+      redraw(note, 'voted', () => note.append(el('span'), ' ',
+        el('button', { type: 'button', class: 'cy-linkbtn', id: 'cy-ph-revote', text: t('changeVote'), onclick: () => { ph.changing = true; ph.chosen = ph.v.myVote; ph.view.light(ph.chosen); renderPhone(); } })));
+      const voters = (v.ids || []).filter((id) => (by(id) || {}).online || (v.voted || []).includes(id)).length;
+      note.firstChild.textContent = t('youVoted', { name: (by(v.myVote) || { name: '?' }).name }) + ' ' + t('votedSoFar', { n: (v.voted || []).length, of: voters });
       return;
     }
-    note.textContent = '';
-    const key = v.round + ':' + v.ballot;
-    if (ph.voteKey !== key) { ph.voteKey = key; ph.chosen = null; }
-    for (const id of v.canVote || []) {
-      const p = v.players.find((q) => q.id === id);
-      if (!p) continue;
-      const b = el('button', {
-        type: 'button', class: 'cy-votebtn' + (ph.chosen === id ? ' cy-chosen' : ''), 'aria-pressed': ph.chosen === id ? 'true' : 'false', style: `--c:${p.color}`,
-        onclick: () => { ph.chosen = id; renderVote(); },
-      }, face(p, ph.avatars, 40), el('span', { text: p.name }));
-      box.append(b);
-    }
-    if (ph.chosen) {
-      const p = v.players.find((q) => q.id === ph.chosen);
+    redraw(note, null, () => {});
+    const list = (v.canVote || []).map(by).filter(Boolean);
+    redraw(box, [key, ph.chosen, list.map((p) => [p.id, p.name, p.color, (ph.avatars[p.id] || []).length])], () => {
+      for (const p of list) {
+        const on = ph.chosen === p.id;
+        // choosing someone shows what they have drawn
+        box.append(el('button', {
+          type: 'button', class: 'cy-votebtn' + (on ? ' cy-chosen' : ''), id: 'cy-vote-' + p.id, 'aria-pressed': on ? 'true' : 'false', style: `--c:${p.color}`,
+          onclick: () => { ph.chosen = p.id; ph.view.light(p.id); renderPhone(); },
+        }, face(p, ph.avatars, 40), el('span', { text: p.name })));
+      }
+      const p = ph.chosen && by(ph.chosen);
       box.append(el('button', {
-        type: 'button', class: 'cy-btn cy-go cy-voteok', id: 'cy-ph-voteok', text: t('voteFor', { name: p ? p.name : '?' }),
-        onclick: () => { if (ph.link) ph.link.send({ t: 'vote', id: ph.chosen }); },
+        type: 'button', class: 'cy-btn cy-go cy-voteok', id: 'cy-ph-voteok', text: p ? t('voteFor', { name: p.name }) : t('voteNone'), disabled: !p,
+        onclick: () => {
+          if (!ph.link || !ph.link.send({ t: 'vote', id: ph.chosen })) return;
+          ph.v.myVote = ph.chosen;   // (the game's next view says so too)
+          ph.changing = false;
+          ph.view.light(null);
+          renderPhone();
+        },
       }));
-    }
+    });
   }
 
   function renderGuess() {
@@ -3047,19 +4153,23 @@ const CY = (() => {
     if (mine) {
       byId('cy-ph-guessh').textContent = t('guessTitle');
       byId('cy-ph-guesslead').textContent = t('guessLead', { cat: v.cat });
-      const key = 'g' + v.round;
+      const key = 'g' + v.deal;
       if (ph.guessedKey !== key) {
         ph.guessedKey = key;
         byId('cy-ph-guessinput').value = '';
       }
     } else {
       byId('cy-ph-guessh').textContent = t('guessing');
-      byId('cy-ph-guesslead').textContent = t('othersGuess');
+      byId('cy-ph-guesslead').textContent = votesFell(v);
     }
-    // with no big screen: where the votes fell, and the picture to guess from
-    const accused = v.accused ? v.players.find((p) => p.id === v.accused) : null;
-    byId('cy-ph-guessnote').textContent = !v.pocket ? '' : accused ? t('votesFell', { name: accused.name }) : t('noOneOut');
-    placeThumb('cy-ph-guesslead');
+    byId('cy-ph-guessnote').textContent = mine ? votesFell(v) : '';
+    // (under the field of the one who writes: a phone's keyboard covers the lower half)
+    placeThumb(mine ? 'cy-ph-guessnote' : 'cy-ph-guesslead');
+  }
+
+  function votesFell(v) {
+    const p = v.accused && v.players.find((q) => q.id === v.accused);
+    return p ? t('votesFell', { name: p.name }) : t('noOneOut');
   }
 
   function renderJudge() {
@@ -3081,6 +4191,7 @@ const CY = (() => {
     byId('cy-ph-yes').hidden = done;
     byId('cy-ph-no').hidden = done;
     byId('cy-ph-judgenote').textContent = done ? t('thanks') : '';
+    placeThumb('cy-ph-judgelead');
   }
 
   function renderResult() {
@@ -3090,27 +4201,29 @@ const CY = (() => {
     const cyclist = v.players.find((p) => p.id === v.cyclist);
     const isMe = v.cyclist === me;
     byId('cy-ph-resh').textContent = isMe ? t(v.caught ? 'youCaught' : 'youGotAway') : t(v.caught ? 'theyCaught' : 'theyGotAway', { name: cyclist ? cyclist.name : '?' });
-    const pts = v.points && v.points[me] != null ? v.points[me] : 0;
-    byId('cy-ph-respoints').textContent = t(pts === 1 ? 'plusPoint1' : 'plusPoints', { n: pts });
+    // (one who came during the round has no points of it)
+    const pts = v.points ? v.points[me] : null;
+    byId('cy-ph-respoints').textContent = pts == null ? '' : t(pts === 1 ? 'plusPoint1' : 'plusPoints', { n: pts });
     const lines = [t('theWord', { word: v.word })];
     // a word of the players' own: whose it was is told now
     const writer = v.by ? v.players.find((p) => p.id === v.by) : null;
     if (v.by === me) lines.push(t('wordByYou'));
     else if (writer) lines.push(t('wordBy', { name: writer.name }));
     if (v.guess) lines.push(t(v.right ? (v.exact ? 'guessRight' : 'guessCounted') : 'guessWrong', { name: cyclist ? cyclist.name : '?', guess: v.guess }));
+    if (pts == null) lines.push(t('lateNote'));
     byId('cy-ph-restext').textContent = lines.join(' ');
-    // with no big screen: the picture, and everyone's points
-    placeThumb('cy-ph-restext');
+    // everyone's points, and whose lines are whose in the picture
     const board = byId('cy-ph-resboard');
-    board.hidden = !v.pocket;
-    board.textContent = '';
-    if (v.pocket) {
+    keepingFocus(board, () => {
+      board.textContent = '';
       for (const p of v.players.slice().sort((a, b) => b.score - a.score)) {
         const gain = v.points ? v.points[p.id] : 0;
-        board.append(el('li', { style: `--c:${p.color}`, class: p.online ? '' : 'cy-off' }, dot(p.color), el('span', { text: p.name }),
+        board.append(el('li', { style: `--c:${p.color}`, class: p.online ? '' : 'cy-off' },
+          ph.pic.some((s) => s.id === p.id) ? linesBtn(p, ph.view, syncThumb) : null, dot(p.color), el('span', { text: p.name || t('choosing') }),
           p.id === v.cyclist ? bikeIcon('cy-mark-bike') : null, gain ? el('em', { text: '+' + gain }) : null, el('b', { text: String(p.score) })));
       }
-    }
+    });
+    placeThumb('cy-ph-restext');
     const next = byId('cy-ph-next');
     next.hidden = !v.vip;
     next.textContent = t(v.more ? 'nextRound' : 'toFinal');
@@ -3128,8 +4241,30 @@ const CY = (() => {
     ol.textContent = '';
     for (const e of st) ol.append(el('li', { style: `--c:${e.color}` }, dot(e.color), el('span', { text: e.name }), el('b', { text: String(e.score) })));
     byId('cy-ph-again').hidden = !v.vip;
-    // the phone that runs the game has the match's pictures
-    byId('cy-ph-hostfinal').hidden = role !== 'pocket';
+    byId('cy-ph-newplayers').hidden = !v.vip && role !== 'pocket';
+    const awards = byId('cy-ph-awards');
+    awards.textContent = '';
+    awards.append(...awardsBox(v.awards || [], v.players));
+    // the match's pictures, asked for once
+    if (!ph.asked && ph.link) {
+      ph.asked = true;
+      ph.gallery = [];
+      ph.galleryAll = false;
+      ph.link.send({ t: 'pics' });
+    }
+    const all = ph.galleryAll && ph.gallery.length > 0;
+    const strip = byId('cy-ph-gallery');
+    const key = all ? lang + v.deal : '';
+    if (strip.dataset.key !== key) {
+      strip.dataset.key = key;
+      strip.textContent = '';
+      if (all) strip.append(galleryBox(phPictures(), 255));
+    }
+    byId('cy-ph-savepics').hidden = !all;
+  }
+
+  function phPictures() {
+    return ph.gallery.map((h) => asPicture(h, ph.v.players));
   }
 
   /* ── Letting a player in from this phone ─────────────────────────────── */
@@ -3140,6 +4275,7 @@ const CY = (() => {
     if (door.open || !ph.link || !ph.link.open || ph.lost || !ph.v) return;
     door.open = true;
     door.phase = ph.v.phase;
+    door.mine = myTurn(ph.v);
     door.note = '';
     door.kind = '';
     door.last = '';
@@ -3148,7 +4284,8 @@ const CY = (() => {
     const room = ph.v.room || '';
     if (room || door.room) door.url = '';
     door.room = room;
-    byId('cy-door-title').textContent = t(ph.v.phase === 'lobby' ? 'doorOpen' : 'doorBack');
+    byId('cy-door-title').textContent = t(ph.v.phase !== 'lobby' && isOut(ph.v) ? 'doorBack' : 'doorOpen');
+    byId('cy-door-linktext').hidden = true;
     byId('cy-door').showModal();
     if (room) {
       door.url = joinBase() + '#r=' + room;
@@ -3218,7 +4355,8 @@ const CY = (() => {
       box.dataset.url = door.url;
     }
     const v = ph.v;
-    byId('cy-door-who').textContent = v ? t('doorWho', { list: listText(v.players.filter((p) => p.online).map((p) => p.name || '…')) }) : '';
+    byId('cy-door-who').textContent = !v ? '' : (v.phase === 'lobby' ? '' : t('letinNew') + ' ')
+      + t('doorWho', { list: listText(v.players.filter((p) => p.online).map((p) => p.name || '…')) });
     // by the room's code: the letters to type beside it, and no camera
     const room = !!door.room;
     byId('cy-door-body').dataset.way = room ? 'room' : 'direct';
@@ -3227,6 +4365,7 @@ const CY = (() => {
     if (room) {
       orGoTo(byId('cy-door-codetext'), 'doorRoom');
       byId('cy-door-code').textContent = door.room;
+      byId('cy-door-send').hidden = !navigator.share;
       return;
     }
     const cam = door.cam;
@@ -3237,51 +4376,70 @@ const CY = (() => {
     n.dataset.kind = door.note ? door.kind : '';
   }
 
-  /* ── The phone that runs the game ────────────────────────────────────── */
+  /* ── What the big screen's buttons do, on a phone ────────────────────── */
 
-  // What the big screen's buttons do, on the phone that runs a game with
-  // no big screen: in a sheet behind the gear at the top.
+  // In a sheet behind the gear at the top: on the phone that runs a game
+  // with no big screen, and during a game with one on the first player's.
   function openHost() {
     byId('cy-hostsheet').showModal();
     renderHost();
   }
 
+  // Asked of the game: `at` is the step of the round that the player saw.
+  function askHost(what) {
+    if (ph.link) ph.link.send({ t: 'host', do: what, at: stepOf(ph.v) });
+  }
+
   function renderHost() {
     const d = byId('cy-hostsheet');
-    if (!d.open) return;
-    const m = tv.m;
-    const c = m.cur;
+    const v = ph.v;
+    if (!d.open || !v) return;
+    if (!mayHost(v)) { d.close(); return; }
+    const pocket = role === 'pocket';
+    const playing = v.phase !== 'lobby' && v.phase !== 'final';
+    // (whose turn it is too: the sheet lies over the line that says so)
+    const who = v.phase === 'draw' && !myTurn(v) && v.players.find((p) => p.id === v.who);
+    const status = v.phase === 'final' ? '' : v.phase === 'lobby' ? t('hostLobby') : roundOf(v) + (who ? ' · ' + t('theirTurn', { name: who.name }) : '');
+    const room = playing && v.players.length < G.MAX_PLAYERS;
+    // with no big screen, in the waiting room: the others, to take one out
+    const others = pocket && v.phase === 'lobby' ? v.players.filter((p) => p.id !== ph.me.pid) : [];
     const body = byId('cy-host-body');
-    body.textContent = '';
-    const btn = (id, text, fn) => el('button', { type: 'button', class: 'cy-btn', id, text, onclick: () => { d.close(); fn(); } });
-    if (m.phase !== 'final') body.append(el('p', { class: 'cy-host-status', id: 'cy-host-status', text: m.phase === 'lobby' || !c ? t('hostLobby') : roundLine() }));
-    if (['reveal', 'vote', 'guess', 'judge'].includes(m.phase)) body.append(btn('cy-host-skip', t('goOn'), tvSkip));
-    if (m.phase === 'draw') {
-      body.append(btn('cy-host-skip', t('skipTurn'), tvSkip));
-      if (m.settings.timer) body.append(btn('cy-host-pause', t(tv.paused ? 'resume' : 'pause'), () => setPause(!tv.paused)));
-    }
-    if (m.phase === 'final') {
-      body.append(btn('cy-host-save', t('savePics'), savePictures), btn('cy-host-new', t('newPlayers'), tvToLobby));
-    }
-    if (m.phase === 'lobby') {
-      // the others, to take one out
-      const others = m.players.filter((p) => p.id !== ph.me.pid);
+    // (anew at each step too: a skip pressed as the turn goes by is not for the next one)
+    redraw(body, [stepOf(v), status, !!v.settings.timer, v.paused, v.mayDeal, room, isOut(v), others.map((p) => [p.id, p.name, p.color])], () => {
+      const btn = (id, text, fn, ends) => {
+        const go = () => { d.close(); fn(); };
+        body.append(el('button', { type: 'button', class: 'cy-btn', id, text, onclick: ends ? meant(go) : go }));
+      };
+      if (status) body.append(el('p', { class: 'cy-host-status', id: 'cy-host-status', text: status }));
+      if (playing && v.phase !== 'result') btn('cy-host-skip', t(v.phase === 'draw' ? 'skipTurn' : 'goOn'), () => askHost('skip'), true);
+      if (v.phase === 'draw' && v.settings.timer) btn('cy-host-pause', t(v.paused ? 'resume' : 'pause'), () => askHost(v.paused ? 'play' : 'pause'));
+      if (v.mayDeal) {
+        btn('cy-host-deal', t('deal'), () => {
+          if (ph.pic.length) ask(t('dealConfirm'), t('deal'), () => askHost('deal'));
+          else askHost('deal');
+        });
+      }
+      if (room) btn('cy-host-door', t(isOut(v) ? 'doorBack' : 'doorOpen'), openDoor);
+      if (v.phase === 'final') btn('cy-host-new', t('newPlayers'), () => askHost('lobby'));
       if (others.length) {
         body.append(el('ul', { class: 'cy-host-players' }, others.map((p) => {
           const label = t('remove', { name: p.name || '?' });
           return el('li', { style: `--c:${p.color}` }, dot(p.color), el('span', { text: p.name || t('choosing') }),
-            el('button', { type: 'button', class: 'cy-iconbtn cy-pl-x', 'aria-label': label, title: label, onclick: () => removePlayer(p.id) }, '✕'));
+            el('button', { type: 'button', class: 'cy-iconbtn cy-pl-x', id: 'cy-host-x-' + p.id, 'aria-label': label, title: label, onclick: () => removePlayer(p.id) }, '✕'));
         })));
       }
-    }
-    body.append(btn('cy-host-settings', t('settings'), openSettings), btn('cy-host-help', t('help'), openHelp));
-    if (m.phase !== 'lobby' && m.phase !== 'final') {
-      body.append(btn('cy-host-end', t('endGame'), () => askEnd()));
-    }
-    body.append(el('p', { class: 'cy-host-keep', text: t('hostKeep') }));
+      if (pocket) btn('cy-host-settings', t('settings'), openSettings);
+      btn('cy-host-help', t('help'), openHelp);
+      if (playing) btn('cy-host-end', t('endGame'), () => ask(t('endConfirm'), t('endGame'), () => askHost('end')));
+      body.append(el('p', { class: 'cy-host-keep', text: t(pocket ? 'hostKeep' : 'hostFirst') }));
+    });
   }
 
-  /* ── Holding the card, keeping the screen on ─────────────────────────── */
+  function roundOf(v) {
+    return (ownWordsOn(v) ? t('roundN', { n: v.round }) : t('round', { n: v.round, of: v.rounds })) + ' · ' + t('categoryIs', { cat: v.cat });
+  }
+
+  /* ── Holding the card ────────────────────────────────────────────────── */
 
   function holdable(btn, onShow, onHide) {
     let held = false;
@@ -3295,18 +4453,6 @@ const CY = (() => {
     btn.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); held = true; onShow(); } });
     btn.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') up(); });
     btn.addEventListener('blur', up);
-  }
-
-  async function keepAwake() {
-    if (!('wakeLock' in navigator) || ph.wake) return;
-    try {
-      ph.wake = await navigator.wakeLock.request('screen');
-      ph.wake.addEventListener('release', () => { ph.wake = null; });
-    } catch (e) { /* not allowed now */ }
-  }
-
-  function releaseWake() {
-    if (ph.wake) { ph.wake.release().catch(() => {}); ph.wake = null; }
   }
 
   let phoneWired = false;
@@ -3325,6 +4471,12 @@ const CY = (() => {
     byId('cy-ph-doorbtn').addEventListener('click', openDoor);
     byId('cy-door').addEventListener('close', closeDoor);
     byId('cy-door-camon').addEventListener('click', doorCam);
+    // the way in as a link, for a player who is somewhere else
+    byId('cy-door-copy').addEventListener('click', () => copyLink(door.url, byId('cy-door-linktext'), (ok) => said(byId('cy-door-copy'), ok ? 'copiedRoom' : 'copyRoomHere', 'copyRoom')));
+    byId('cy-door-send').addEventListener('click', () => {
+      const p = navigator.share({ title: t('title'), text: t('inviteText'), url: door.url });
+      if (p && p.catch) p.catch(() => {});
+    });
     byId('cy-ph-help').addEventListener('click', () => openHelp());
     // words of one's own
     byId('cy-ph-wordform').addEventListener('submit', (e) => {
@@ -3343,21 +4495,41 @@ const CY = (() => {
       const b = e.target.closest('button[data-k]');
       if (b && ph.link) ph.link.send({ t: 'unword', k: Number(b.dataset.k) });
     });
-    // the picture beside the votes, bigger at a tap
+    // the picture beside the votes, bigger at a tap, and drawn once more
+    ph.view = new B.View(byId('cy-ph-thumbc'), {
+      strokes: () => ph.pic,
+      colourOf: colourHere,
+      onWho: (id) => { showWho(byId('cy-ph-who'), id && ph.v.players.find((p) => p.id === id)); syncThumb(); },
+    });
     byId('cy-ph-thumb').addEventListener('click', () => { ph.thumbBig = !ph.thumbBig; sizeThumb(); });
+    byId('cy-ph-replay').addEventListener('click', () => {
+      if (ph.view.running) ph.view.reset();
+      else ph.view.again();
+      syncThumb();
+    });
+    // what a player shows the others
+    REACTIONS.forEach((face, k) => byId('cy-ph-reacts').append(el('button', {
+      type: 'button', class: 'cy-ph-reactbtn', 'data-t-label': 'react' + k, 'aria-label': t('react' + k),
+      onclick: () => {
+        const now = Date.now();
+        if (!ph.link || now - ph.reactAt < REACT_GAP_MS) return;
+        ph.reactAt = now;
+        ph.link.send({ t: 'react', k });
+      },
+    }, face)));
     new ResizeObserver(() => sizeThumb()).observe(byId('cy-ph-body'));
     // the phone that runs the game
     byId('cy-ph-hostbtn').addEventListener('click', openHost);
     byId('cy-ph-setbtn').addEventListener('click', () => openSettings());
-    byId('cy-ph-savepics').addEventListener('click', () => savePictures());
-    byId('cy-ph-newplayers').addEventListener('click', () => tvToLobby());
+    byId('cy-ph-savepics').addEventListener('click', () => savePictures(phPictures()));
+    byId('cy-ph-newplayers').addEventListener('click', meant(() => askHost('lobby')));
     byId('cy-ph-ready').addEventListener('click', readyUp);
     byId('cy-ph-nameinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); readyUp(); } });
     byId('cy-ph-faceclear').addEventListener('click', () => { ph.face = []; paintFace(); });
     byId('cy-ph-edit').addEventListener('click', () => { ph.profileDone = false; toProfile(); });
-    byId('cy-ph-start').addEventListener('click', () => { if (ph.link) ph.link.send({ t: 'start' }); keepAwake(); });
-    byId('cy-ph-next').addEventListener('click', () => { if (ph.link) ph.link.send({ t: 'next' }); });
-    byId('cy-ph-again').addEventListener('click', () => { if (ph.link) ph.link.send({ t: 'again' }); });
+    byId('cy-ph-start').addEventListener('click', meant(() => { if (ph.link) ph.link.send({ t: 'start' }); keepAwake(); }));
+    byId('cy-ph-next').addEventListener('click', meant(() => { if (ph.link) ph.link.send({ t: 'next' }); }));
+    byId('cy-ph-again').addEventListener('click', meant(() => { if (ph.link) ph.link.send({ t: 'again' }); }));
     byId('cy-ph-seen').addEventListener('click', () => {
       if (ph.link) ph.link.send({ t: 'seen' });
       byId('cy-ph-seen').hidden = true;
@@ -3387,11 +4559,11 @@ const CY = (() => {
       renderInk();
       paintPhone();
     });
-    byId('cy-ph-done').addEventListener('click', () => {
+    byId('cy-ph-done').addEventListener('click', meant(() => {
       if (!canDraw()) return;
       if (ph.pad) ph.pad.cancel();
       if (ph.link) ph.link.send({ t: 'done' });
-    });
+    }));
     byId('cy-ph-guessform').addEventListener('submit', (e) => {
       e.preventDefault();
       const text = byId('cy-ph-guessinput').value.trim();
@@ -3399,9 +4571,9 @@ const CY = (() => {
       if (ph.link) ph.link.send({ t: 'guess', text });
       byId('cy-ph-guessinput').blur();
     });
-    byId('cy-ph-noidea').addEventListener('click', () => { if (ph.link) ph.link.send({ t: 'guess', text: '' }); });
-    byId('cy-ph-yes').addEventListener('click', () => { if (ph.link) ph.link.send({ t: 'judge', yes: true }); });
-    byId('cy-ph-no').addEventListener('click', () => { if (ph.link) ph.link.send({ t: 'judge', yes: false }); });
+    byId('cy-ph-noidea').addEventListener('click', meant(() => { if (ph.link) ph.link.send({ t: 'guess', text: '' }); }));
+    byId('cy-ph-yes').addEventListener('click', meant(() => { if (ph.link) ph.link.send({ t: 'judge', yes: true }); }));
+    byId('cy-ph-no').addEventListener('click', meant(() => { if (ph.link) ph.link.send({ t: 'judge', yes: false }); }));
 
     // the board
     ph.pad = new B.Pad(byId('cy-ph-board'), {
@@ -3450,7 +4622,7 @@ const CY = (() => {
   // A game with no big screen: this phone runs it, with nothing of the big
   // screen shown, and plays in it over a link within the page. The others
   // come in through the codes that the phones show (Let a player in).
-  function startPocket() {
+  function startPocket(kept) {
     role = 'pocket';
     root.classList.add('cy-phone');
     byId('cy-tv').hidden = true;
@@ -3461,9 +4633,8 @@ const CY = (() => {
     ph.room = tv.host.room.map((x) => x.toString(16).padStart(2, '0')).join('');
     wireDialogs();
     wirePhone();
-    const [near, far] = N.pair();
-    wireLink(far);
-    linked(near);
+    show('');
+    begin(kept);
   }
 
   // Opened plainly on a phone: a game on this phone, or the big screen.
@@ -3480,13 +4651,30 @@ const CY = (() => {
     if (choiceWired) return;
     choiceWired = true;
     const mark = (hash) => { try { history.replaceState(null, '', hash); } catch (e) { /* the address stays */ } };
-    byId('cy-ph-pocket').addEventListener('click', () => { mark('#p'); startPocket(); }, { once: true });
-    byId('cy-ph-astv').addEventListener('click', () => {
+    const pocket = (kept) => { mark('#p'); startPocket(kept); };
+    const screen = (kept) => {
       mark('#tv');
       role = 'tv';
       root.classList.remove('cy-phone');
-      startTv();
-    }, { once: true });
+      startTv(kept);
+    };
+    // a game kept here is the first thing to choose; whoever then starts
+    // another is not asked about it again
+    let offered;
+    byId('cy-ph-pocket').addEventListener('click', () => pocket(offered && null), { once: true });
+    byId('cy-ph-astv').addEventListener('click', () => screen(offered && null), { once: true });
+    byId('cy-ph-goon').addEventListener('click', () => (offered.pocket ? pocket : screen)(offered), { once: true });
+    const kept = readKept();
+    const offer = (yes) => {
+      if (role !== 'choose') return;
+      offered = yes ? kept : undefined;
+      byId('cy-ph-kept').hidden = !yes;
+      byId('cy-ph-pocket').classList.toggle('cy-go', !yes);
+    };
+    if (kept) {
+      byId('cy-ph-kepttext').textContent = [whenText(kept.at), kept.m.phase === 'final' ? t('backOver') : roundText(kept.m), listText(G.standings(kept.m).map((p) => p.name))].join(' · ');
+      runsElsewhere(kept.id, () => offer(false)).then((yes) => offer(!yes));
+    }
     byId('cy-ph-help0').addEventListener('click', () => openHelp());
     byId('cy-ph-codeform').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -3590,6 +4778,7 @@ const CY = (() => {
     const out = {
       role,
       screen: ph.screen,
+      since: performance.now() - shown.at,
       connected: !!(ph.link && ph.link.open),
       lost: ph.lost,
       answer: byId('cy-ph-qr').dataset.answer || '',
@@ -3604,6 +4793,8 @@ const CY = (() => {
       ink: ph.ink,
       door: { open: door.open, url: door.url, room: door.room, cam: door.cam, note: door.note, kind: door.kind },
       pass: byId('cy-ph-passnote').getAttribute('data-t') || '',
+      view: ph.view ? { running: ph.view.running, lit: ph.view.lit } : null,
+      gallery: ph.galleryAll ? ph.gallery.length : 0,
       lang,
     };
     if (role === 'pocket') out.tv = inspectGame();
@@ -3617,6 +4808,7 @@ const CY = (() => {
       role,
       phase: m.phase,
       round: m.round,
+      since: performance.now() - shown.at,
       joinUrl: tv.joinUrl,
       way: tv.way,
       room: tv.room,
@@ -3627,14 +4819,20 @@ const CY = (() => {
       cam: tv.camState,
       camNote: tv.camNote,
       links: [...tv.links.keys()],
-      players: m.players.map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score, online: p.online, ready: p.ready })),
+      players: m.players.map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score, online: p.online, ready: p.ready, late: p.late })),
       cur: m.cur ? {
-        cat: m.cur.cat, word: m.cur.word, cyclist: m.cur.cyclist, order: m.cur.order, turn: m.cur.turn, turns: m.cur.turns,
+        deal: m.cur.deal, cat: m.cur.cat, word: m.cur.word, cyclist: m.cur.cyclist, order: m.cur.order, turn: m.cur.turn, turns: m.cur.turns,
         who: m.cur.who, ink: m.cur.ink, strokes: m.cur.strokes.length, votes: Object.assign({}, m.cur.votes), ballot: m.cur.ballot,
         accused: m.cur.accused, caught: m.cur.caught, guess: m.cur.guess, right: m.cur.right, points: m.cur.points,
       } : null,
-      gallery: tv.gallery.length,
+      gallery: m.history.length,
       paused: tv.paused,
+      kept: tv.kept ? tv.kept.id : '',
+      game: tv.gameId,
+      written: tv.written,
+      awaited: [...tv.awaited],
+      reacts: [...tv.reacts].map(([id, r]) => [id, r.k]),
+      view: tv.view ? { running: tv.view.running, lit: tv.view.lit } : null,
       source: m.settings.source,
       words: m.players.map((p) => G.wordsOf(m, p.id).length),
       lang,
@@ -3645,6 +4843,8 @@ const CY = (() => {
     base: null,
     seed: null,
     noDetector: false,
+    holds: STEP_HOLDS_MS,   // (longer for a test that presses at once,
+    press: PRESS_MS,        // or keeps a button pressed while something happens)
     read: (text) => readCode(text),
     paste: (text) => pasteCode(text),
     tv: () => tv,

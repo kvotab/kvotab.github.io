@@ -100,6 +100,7 @@ while (Date.now() < end) {
     $('cy-ph-guessform').requestSubmit();
     log(`GUESSED round ${v.round}`);
   } else if (i.screen === 'judge' && v.myJudge == null) {
+    await until(() => CY.inspect().since >= CY.test.holds, 3000);   // (a press just as the question comes does not count)
     $('cy-ph-yes').click();
     log(`JUDGED round ${v.round}`);
   } else if (i.screen === 'result') {

@@ -1,8 +1,9 @@
 # Tests for cyklar.html (Ute och cyklar)
 
-Five suites. The first three run in Node and need nothing else:
+Six suites. The first four run in Node and need nothing else:
 
-    node cyklar/tests/test-game.js     # the rules and the words, under a second
+    node cyklar/tests/test-game.js     # the rules and the words, a second or two
+    node cyklar/tests/test-look.js     # the picture drawn again, and the sounds
     node cyklar/tests/test-net.js      # the codes and the handshakes, about 5 s
     node cyklar/tests/test-relay.mjs   # the relay and its two ends, about 10 s
 
@@ -26,7 +27,7 @@ places, the words running out, and a match played again. What each phone may
 know: no one but the artists sees the word before the guess, no one sees who
 the cyclist is, and who has voted is seen but not for whom. Then 300 random
 matches with random players doing random things, the rules checked after every
-step. The words: 13 categories in Swedish and English, each with at least 25
+step. The words: 17 categories in Swedish and English, each with at least 25
 words, none twice in a category, the picker never giving a word twice in a
 match (nor, while others are left, one from the last games), and a group's own
 words.
@@ -65,6 +66,24 @@ those not played wait for the next match. What each phone may know: its own
 words and how many the others have, and never who wrote a round's word before
 its result.
 
+Then what goes on around a round. A player who comes in during a game: looks
+on, is in no order, vote or judging and gets no points, is dealt a card in the
+next round if they have said who they are, and is gone with their seat if they
+leave before that; the phones are told who is late, and nothing of the word. A
+round dealt again, until its votes are counted: another word, the cyclist drawn
+anew (over 1200 rounds each player as often as another, the one it was among
+them), among those who are in then, and the round as it was where no new one
+can be dealt. Who draws next: the one after in the order who is not away, and
+no one after the last turn. What stood out, for the end: whom each award goes
+to over matches made for it, none for what most of the players did, none
+shared by more than three, and none for someone who only looked on. And a match
+written down as plain data and read back: the same to everyone in every phase,
+with the clock's time left and not its time of day, a line that was being drawn
+ended (and with one line a turn taken back), and nothing read that is no match:
+twenty-eight ways to spoil one, and any one value changed for another. The
+random matches have all of this in them too: late players, rounds dealt again,
+and the match written down and read back in the middle.
+
 Forty-three of the rules were broken on purpose, one at a time (`CY_GAME=<a
 copy of cyklar-game.js>` runs the checks on the copy), and a check failed each
 time. Twenty-one of the game's: each of the four kinds of points changed or
@@ -93,6 +112,25 @@ undo working, a line cut left in the picture, a finished line cut, anybody
 cutting it, a line cut leaving the game thinking that it is drawn, a line with
 no end, no clock for the turn after a line, a finger lifted ending a turn with
 ink, and a tap taken back keeping its ink used.
+
+`test-look.js`: the picture looked at again (cyklar-board.js) on a canvas, a
+clock and frames that are stand-ins and note what is asked of them. One
+player's lines at full strength and the others faint; the picture drawn once
+more line by line in its order, no faster than 2.5 seconds for all of it and no
+slower than 13, each line growing from its beginning, with a moment's lift
+between two; whose line it is told once for each line; and all of it put back
+at the end, at a press, and when one player is chosen meanwhile. The sounds
+(cyklar-sound.js): each of notes that can be heard, not too loud together,
+nothing opened before the first press or while the sound is off, nothing
+played or saved up while the browser holds the sound back, and each note begun
+in its turn and ended.
+
+What goes on around a round, the picture looked at again and the sounds had
+faults put into copies too, one at a time (`CY_BOARD` and `CY_SOUND` name a copy
+of theirs): 52 in the rules, 16 in the picture and 10 in the sounds. The two
+suites catch 77 of the 78. The last, no limit to the players of a match that is
+read back, changes nothing: there are ten colours, and no two players may have
+the same.
 
 `test-net.js`: the QR codes (cyklar-qr.js) are drawn as pixels and read back
 by jsQR (`vendors/js/jsQR-1.4.0.js`) at every version from 1 to 40 at every
@@ -157,15 +195,16 @@ players do: each opens the address in the big screen's code, and the big
 screen's camera is shown the phone's code. The camera is a canvas standing in
 for a webcam (getUserMedia is replaced before the page loads), and the big
 screen reads it with BarcodeDetector, or with jsQR where there is none. From
-then on they talk over real WebRTC data channels, as on a Wi-Fi. Four
+then on they talk over real WebRTC data channels, as on a Wi-Fi. Some
 sections go other ways: in `nocamera` the phones get in by a link or through
 the phone of a player who is in, in `pocket` a phone runs the game and there
-is no big screen, in `words` the players write the words, and in `room` and
-`line` the phones come in by a room's code, through a relay.
+is no big screen, in `words` the players write the words, and in `room`,
+`line` and most of the later ones the phones come in by a room's code, through
+a relay.
 
 Every page is told before its scripts run which relay the site has
-(`window.__kvotRelay`), and that is none in every section but `room` and
-`line`, where it is the tests' own: no test talks to a relay that is in use.
+(`window.__kvotRelay`): none, or the tests' own. No test talks to a relay that
+is in use.
 
     python3 resources/tests/serve.py 8872
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -174,7 +213,7 @@ Every page is told before its scripts run which relay the site has
       --disable-background-timer-throttling --disable-renderer-backgrounding \
       --disable-backgrounding-occluded-windows about:blank
 
-    python3 cyklar/tests/test-ui.py      # about five minutes
+    python3 cyklar/tests/test-ui.py      # about twelve minutes, one section after the other; longer on a busy computer
 
 Chrome must not slow down the tabs in the background: the big screen's clock
 has to run while a phone's tab is in front. Its sections:
@@ -196,13 +235,13 @@ has to run while a phone's tab is in front. Its sections:
   none is ever shown: such a box stops the page until it is answered, and in
   Safari's full screen it left the screen blank.
 - `rejoin`: a phone lost and let back in during a round with the picture so
-  far (300 strokes, sent in parts), and a phone that comes after the start
-  told to wait for the next game.
+  far (300 strokes, sent in parts).
 - `language`: Swedish and English, kept over a reload, and the phones following
   the big screen's. The texts themselves: every one is there in both
   languages with the same blanks to fill in, every text the page and its
-  script ask for by name exists, none is left that nothing asks for, and Help
-  has the same sections in both. And the game's scripts call none of the
+  script ask for by name exists, none is left that nothing asks for, Help has
+  the same sections in both, and what a copy button says for a moment takes no
+  more room than its own words. And the game's scripts call none of the
   browser's own boxes.
 - `cameras`: a camera refused and then allowed, a camera allowed before going
   on by itself, a browser with no BarcodeDetector reading the phones with
@@ -244,8 +283,9 @@ has to run while a phone's tab is in front. Its sections:
 - `words`: the players' own words in the page. The setting; the form on
   every phone and the counts on the big screen (never the words); each
   refusal in words (nothing written, the same word, five waiting, one that
-  has been played); one taken back; how many rounds the words are enough
-  for; a phone opened anew handing its words in again; rounds whose word a
+  has been played); one taken back, the button held as another player's word
+  comes in too; how many rounds the words are enough for; a phone opened anew
+  handing its words in again; rounds whose word a
   player wrote, with the writer never the cyclist, no one told whose it is
   before the result, and the writer told there; the end when the words run
   out, though more rounds were set; and back to the game's words.
@@ -260,7 +300,8 @@ has to run while a phone's tab is in front. Its sections:
   Start button are on the screen; the scores, who has voted, the count (only
   those who had votes) with the nine judges, and the final standings are all
   on the big screen at 1920 x 1080, 1280 x 720 and 1024 x 768 with no
-  scrolling; and the phones' lists of ten, and nine to vote for, at every
+  scrolling, and a scrollbar that was needed in a lower window goes when it is
+  not needed; and the phones' lists of ten, and nine to vote for, at every
   size. With the players' own words: ten counts and what the game waits for,
   on the screen at each size.
 
@@ -276,7 +317,7 @@ has to run while a phone's tab is in front. Its sections:
   undo, and the big screen never shows it gone: its place is held for eight
   seconds. The game's own connection cut and found again. A page closed:
   held, then out of contact, and back as the same player by the code, shown
-  with its letters and no camera; a stranger turned away. *Let a player in*
+  with its letters and no camera. *Let a player in*
   on a phone shows the room's code. The Wi-Fi chosen as the way in, and a
   game with phones that came each way. A player taken out, who does not
   come back by itself. The relay out of reach: the phones say that they are
@@ -299,7 +340,9 @@ has to run while a phone's tab is in front. Its sections:
   that is pressed, read or looked at. A card the same on paper and on slate;
   the picture and a phone's board on white paper in both themes; the ink in
   crayon; the pencil by the name of whoever draws and by no other. And for
-  someone who has asked for less movement, nothing that moves. Of five
+  someone who has asked for less movement, nothing that moves. The player with
+  the black pencil: seen on the blackboard (their row, their ink, their dot)
+  and black on paper in both themes. Of five
   faults put in on purpose (less movement ignored, a cyclist too tall for
   the gap, one that takes touches, a text too pale, a picture not on white
   at night) it catches all five.
@@ -328,6 +371,97 @@ has to run while a phone's tab is in front. Its sections:
   line left while its phone is away and a phone that lets a second line be
   begun, only since the checks for them were added).
 
+- `keep`: a game kept, by a room's code. Nothing written down in the waiting
+  room; a game that starts, and a line drawn, are. The big screen's page closed
+  in the middle of a turn: the phones say that the game is away, not that it is
+  over. Opened anew the page asks whether to go on, says when it was, which
+  round and who plays, and opens no room before the answer; neither Escape nor
+  a press beside it is one. *Go on*: the word, the cyclist, the order, the
+  picture, the points and the faces that the players drew as they were, in the
+  same room, where the phones come back by themselves. The turn's clock stands
+  at what was left when the page was closed, however long the question is open,
+  until the last phone is back. A clock stopped by hand stays stopped; a phone
+  that does not come back is waited for no longer than its time. *Start
+  afresh*: the waiting room, the same players, no points, and nothing kept.
+- `keeptabs`: the other tabs of the same browser. One that is opened while the
+  game goes on elsewhere does not ask, and stops asking when the tab with the
+  game answers late; of two that ask, one takes the game and the other gets a
+  room of its own. A game ended is kept no more. What is offered: eleven hours
+  old yes, thirteen no; one that is over for an hour; nothing of another form,
+  with no match in it, or that is no game. A browser that keeps nothing: the
+  game is played all the same, and leaving its page is asked about first.
+- `keepscan`: the same over the Wi-Fi. The browser asks before the page is
+  left; taken up again, the game shows the code to come back by at once, and
+  each phone is back in its place by its scan.
+- `keepphone`: the phone that runs a game with phones only. Its page loaded
+  again, the others wait for it and are back by themselves. Opened plainly, the
+  page offers the game first among its choices; another game chosen instead is
+  not asked about again.
+- `late`: a player who comes in during a game, by the relay and by two scans:
+  says who they are, looks on at every size of phone, has no card, no vote and
+  no judging, is told when they play, and is dealt in at the next round; one
+  who has not said who they are waits another. With ten in, no one more is
+  offered a place.
+- `again`: the picture drawn once more before the votes, on the big screen and
+  at a press on the phones, with the name of whose line it is; one player's
+  lines standing out, measured in the picture's own pixels; a player chosen in
+  the vote; and nothing by itself for someone who has asked for less movement.
+- `remote`: the first player's phone does what the big screen's buttons do, and
+  no other phone does. A turn skipped while the clock stands gives the next
+  player all of their time, and the pause is over when the drawing is; asked
+  for twice from the same step it is done once; new cards ask first where
+  something is drawn; and the gear goes to the next phone when the first is
+  out.
+- `held`: buttons pressed for as long as a finger presses, while something comes
+  in from the other phones: a button drawn anew meanwhile would not be pressed
+  at all. *Skip this turn* while someone draws, on the big screen and in the
+  sheet on the first player's phone, counts every time; pressed as the turn goes
+  by of itself it is not for the next one, nor is *Go on without them* in that
+  sheet, held as the guess is given, for the judging of it. On a phone a colour,
+  as another player takes theirs, and *Change my vote*, as another one votes.
+- `soon`: presses that come just as the game goes on, which it does by itself
+  too. *Go on without them*, *Skip this turn*, *Next round*, *Play again* and
+  the others, begun as a step ends or pressed just after the next has come,
+  leave that one alone: the cards, the turn, the votes, the cyclist's guess,
+  the result and the standings are still there, and a moment later the same
+  press counts. So with all that ends something on a phone, *Done* and *Yes*
+  among them, which come where the faces were. On the big screen a button
+  stays under the finger as something comes in: a player's row and *Go on
+  without them* as another one votes, ✕ in the waiting room as another one
+  changes their name; and a press whose end is never told holds up the
+  drawing for a second and no longer. A moment on the page is seconds here, so
+  that a press at once is one on a busy computer too.
+- `end`: what stood out, on the big screen and on every phone, as the rules
+  have it; the pictures on all of them, line for line and point for point, one
+  that is longer than a message holds too; one opened large, its players' lines,
+  drawn once more, from one to the next by button and by key, saved alone or
+  all together, and handed to a phone's own sheet for sending; a phone that
+  goes and comes back moves nothing on the big screen; and the next match
+  started from the first player's phone, with nothing of the last one left, a
+  picture that was open on the big screen or a phone put away.
+- `keys`: the big screen's keys, each doing what its button does, once however
+  long it is held, and nothing while something is typed, a window is open or
+  the key is the browser's own; the seven sounds reckoned in memory, each to be
+  heard, none loud; the sounds asked for at each step, the last seconds one by
+  one and nothing before them, the choice to have none kept; the screen kept on
+  from the first player; and the bar at fifteen widths with the longest
+  category, and a tablet held upright with the clock in sight at seven sizes.
+- `extras`: the link to a room copied, the button saying so with nothing moved
+  beside it, or the whole link shown where the browser will not copy; the three
+  drawings of what the game is, where there is room; all of the categories or
+  none; the faces that players press, seen beside their name for a moment, never
+  on a phone that has something to do, and on the cyclist's phone as on the
+  others' while they guess (one without would tell who it is), and nothing shown
+  for what a phone sends that is no face; and a vote changed until everyone has
+  voted, the phone saying at once whom it is for.
+
+A hundred and twenty-six faults were put into copies of the page on purpose,
+one at a time, for the sections from `keep` on and for what is new in `look`,
+`language`, `words` and `ten`, each section run first on an unharmed copy. They
+catch a hundred and twenty-five, nine of them only since a check was added or
+made sharper for it. The last changes nothing that can be seen: faces offered
+to whoever draws, whose tools stand where the faces would be.
+
 Every section ends by asking each page whether it asked for a text that does
 not exist. A phone that gets no contact stops its section with both sides'
 account of the handshake: whether the code was read, the addresses offered,
@@ -337,14 +471,19 @@ Check the ports first (`lsof -nP -iTCP:8872 -sTCP:LISTEN`, and 9372): other
 sessions use ports too. `CY_HTTP_PORT` and `CY_CDP_PORT` choose others, and
 `CY_SHOTS=<folder>` saves screenshots. Name sections to run only those:
 `test-ui.py lobby match` (the others are `rejoin language cameras nocamera
-pocket words layouts ten room look line`). `CY_THEME=light` or `dark` puts every
-page in that theme, whatever the computer's own is: for looking at
-screenshots.
+pocket words layouts ten room look line keep keeptabs keepscan keepphone late
+again remote held soon end keys extras`). Several can run at once, each with a
+`CY_RELAY_PORT` of its own. The buttons that end something are pressed as a
+person presses them who has seen the step (`ENDS` in `test-ui.py`): they count
+only then. A wait gives up after three times what is written where it is asked
+for, so that a computer busy with other things fails nothing; `CY_PATIENCE` is
+another factor than three. `CY_THEME=light` or `dark` puts every page in that
+theme, whatever the computer's own is: for looking at screenshots.
 
 The fifth, on a Mac only, puts pages in Safari's engine (WebKit) in the game,
 over WebRTC channels between the two browsers and within Safari's:
 
-    python3 cyklar/tests/test-webkit.py      # about a minute
+    python3 cyklar/tests/test-webkit.py      # some minutes
 
 It uses the same server and Chrome as `test-ui.py`, and Xcode's command line
 tools: `webkit-phone.swift` is built with `swiftc` into the temporary folder
@@ -352,7 +491,10 @@ the first time (and again when it changes). That program is a WKWebView in a
 window off every screen, with an iPhone's user agent at 390 x 664 unless
 another size is given, the suppression of hidden pages turned off, and the
 page told that the site has no relay unless `KVOT_RELAY` in its environment
-names one. Its sections, which can be named as `test-ui.py`'s:
+names one. Nothing is heard: the engine has no mute, and takes what a test
+runs in the page for a press, so before its first press each page is given a
+way out for sound that only reckons it, in memory. Its sections, which can be
+named as `test-ui.py`'s:
 
 - `guest`: a phone in Safari's engine plays a whole match against a big
   screen in Chrome. The program opens the phone's address and runs
@@ -369,8 +511,9 @@ names one. Its sections, which can be named as `test-ui.py`'s:
   jsQR, as Safari has no reader of its own), then starts a match of three
   rounds and moves it on. So Safari's engine offers the channels here, and
   one of them runs from Safari to Safari. Checked: the three play to the
-  end, every phone drew in every round, and the phone that joined in Safari's
-  engine had the picture and everyone's points at each result.
+  end, every phone drew in every round, the phone that joined in Safari's
+  engine had the picture and everyone's points at each result, and both phones
+  in Safari's engine have the standings and the three pictures at the end.
 - `screen`: the big screen in Safari's engine. Its camera, read with jsQR,
   lets a Chrome phone in, and so does a phone's link, pasted.
 - `room`: a room at the tests' own relay, the big screen in Chrome. A phone
@@ -383,8 +526,23 @@ names one. Its sections, which can be named as `test-ui.py`'s:
   turn the phone in Safari's engine says what one line is; a tap there leaves
   nothing and costs no turn; a line reaches the big screen while the finger
   is down, and the finger lifted ends the turn; it draws no more.
+- `kept`: the big screen in Safari's engine, in a room at the tests' own
+  relay, with three phones in Chrome. Enter starts the game, with its bell.
+  The page is loaded again in the middle of a turn: it asks whether to go on,
+  and then has the round as it was, with the phones back by themselves. The
+  picture is drawn once more before the votes, and a player's lines stand out,
+  measured in its pixels. At the end the pictures, one of them large, and the
+  arrow keys, which go from one to the next with the keyboard nowhere, as it
+  is in Safari after a press. And each of the seven sounds reckoned: heard,
+  not loud, and over within two seconds.
+- `first`: a phone in Safari's engine is the first one in, at a big screen in
+  Chrome. It starts the game, stops its clock and starts it again, shows a
+  face that the big screen shows, has the picture drawn once more, sees the
+  lines of whoever it chooses, and changes its vote; at the end it has the
+  pictures line for line, one of them large, and hands it to the phone's own
+  sheet for keeping.
 
-In the last four the test tells the page what to do as it does a page in
+In all but `guest` the test tells the page what to do as it does a page in
 Chrome: run with `-` for the script, the program takes lines on stdin (`EVAL
 <id> <base64 of the body of an async function>`, answered with `VALUE <id>
 <what it gave back>`; `SHOT`; `QUIT`). `CY_SHOTS=<folder>` keeps each page's
@@ -419,10 +577,15 @@ the full window.
   buzzes an Android phone when its turn comes; neither has been seen to work.
 - **With phones only, the phone that runs the game.** The game lives in that
   phone's page. Locked, or with another app in front, a phone stops running
-  its pages: the others then lose contact after a few seconds, and are let in
-  again one by one, by a code, when it is back. Closed, the game is gone. The
-  tests close links and leave the page running; what a real phone does when
-  it is locked for a moment mid-game is not tried.
+  its pages: the others then lose contact after a few seconds, and are back
+  when it is, by themselves in a room at the relay, else by a code. Closed, its
+  game is kept in its browser and taken up again. The tests close links and
+  pages; what a real phone does when it is locked for a moment mid-game is not
+  tried.
+- **What the sounds are like.** Every test is silent. That the page asks for
+  them at the right time is checked, and each is reckoned in memory by both
+  engines: how loud it is at the most and how long it lasts. How they sound in
+  a room is for ears.
 - **A phone's camera app**, which reads the big screen's code and opens the
   address, **a real webcam reading a phone's screen**, and **a phone's camera
   reading another phone's screen** (glare, brightness, distance and focus,
@@ -440,5 +603,5 @@ the full window.
 - **How it plays with people.** The amounts of ink, the clock's choices and
   the words were chosen without anyone playing them; whether they suit
   children, adults or both is not known yet.
-- **Full screen and keeping the screen awake** need a real browser's
-  permission; the buttons and calls are there, untried.
+- **Keeping the screen awake** is asked of a stand-in in the tests: that the
+  page asks is checked, not that a real screen stays on.
