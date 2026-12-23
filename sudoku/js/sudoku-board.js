@@ -16,6 +16,8 @@
      notes               81 masks (bit d-1 for digit d)
      colours             81 small numbers (0 none, 1-6 a colour)
      selected            the selected cell, or -1
+     picked              a Set of cells picked together (several at once),
+                         or nothing
      focus               a digit to show wherever it is or may go, or 0
      peers, same         highlight the selected cell's units / its digit
      wrong, conflicts    Sets of cells to mark
@@ -45,11 +47,13 @@ const SU_BOARD = (() => {
 
   function create(host, opts) {
     const o = opts || {};
+    const bid = o.id || 'b';
     host.textContent = '';
     const root = document.createElement('div');
     root.className = 'su-board' + (o.mini ? ' su-board-mini' : '');
     root.setAttribute('role', 'grid');
     if (o.label) root.setAttribute('aria-label', o.label);
+    if (o.multi) root.setAttribute('aria-multiselectable', 'true');
     const cells = [];
     const boxes = [];
     for (let b = 0; b < 9; b++) {
@@ -63,7 +67,10 @@ const SU_BOARD = (() => {
       const cell = document.createElement('div');
       cell.className = 'su-cell';
       cell.dataset.cell = String(i);
+      cell.id = `${bid}-c${i}`;
+      cell.tabIndex = i ? -1 : 0;
       cell.setAttribute('role', 'gridcell');
+      cell.setAttribute('aria-selected', 'false');
       const v = document.createElement('span');
       v.className = 'su-v';
       const n = document.createElement('span');
@@ -79,9 +86,19 @@ const SU_BOARD = (() => {
       }
       cell.appendChild(v);
       cell.appendChild(n);
-      cells.push({ el: cell, v, n, marks, cls: '', val: -1, note: -1, mcls: new Array(10).fill('') });
+      cells.push({ el: cell, v, n, marks, cls: '', val: -1, note: -1, mcls: new Array(10).fill(''), on: false });
       boxes[BOXOF(i)].appendChild(cell);
     }
+    // The cells sit in their boxes; to a screen reader they are nine rows
+    // of nine, as a grid has them.
+    for (let r = 0; r < 9; r++) {
+      const row = document.createElement('div');
+      row.className = 'su-row-a11y';
+      row.setAttribute('role', 'row');
+      row.setAttribute('aria-owns', Array.from({ length: 9 }, (_, c) => `${bid}-c${r * 9 + c}`).join(' '));
+      root.appendChild(row);
+    }
+    let cursor = 0;
     const layer = document.createElementNS(SVGNS, 'svg');
     layer.setAttribute('class', 'su-links');
     layer.setAttribute('aria-hidden', 'true');
@@ -114,7 +131,8 @@ const SU_BOARD = (() => {
       last = view;
       const V = view.values, G = view.givens, N = view.notes, K = view.colours;
       const sel = view.selected === undefined ? -1 : view.selected;
-      const selDigit = sel >= 0 ? V[sel] : 0;
+      const picked = view.picked && view.picked.size > 1 ? view.picked : null;
+      const selDigit = sel >= 0 && !picked ? V[sel] : 0;
       const focus = view.focus || 0;
       const hl = hintMarks(view.hint);
       for (let i = 0; i < 81; i++) {
@@ -123,8 +141,11 @@ const SU_BOARD = (() => {
         let cls = 'su-cell';
         if (G && G[i]) cls += ' is-given';
         else if (d) cls += ' is-user';
-        if (i === sel) cls += ' is-sel';
+        if (picked) { if (picked.has(i)) cls += ' is-sel is-pick'; }
+        else if (i === sel) cls += ' is-sel';
         else if (sel >= 0 && view.peers && (ROW(i) === ROW(sel) || COL(i) === COL(sel) || BOXOF(i) === BOXOF(sel))) cls += ' is-peer';
+        const on = picked ? picked.has(i) : i === sel;
+        if (c.on !== on) { c.el.setAttribute('aria-selected', String(on)); c.on = on; }
         if (d && ((view.same && selDigit && d === selDigit) || (focus && d === focus))) cls += ' is-same';
         if (view.wrong && view.wrong.has(i)) cls += ' is-wrong';
         if (view.conflicts && view.conflicts.has(i)) cls += ' is-conflict';
@@ -164,7 +185,28 @@ const SU_BOARD = (() => {
         }
         if (words) c.el.setAttribute('aria-label', words(i, d, G && G[i], note));
       }
+      setCursor(sel >= 0 ? sel : cursor);
       drawLinks(view.hint);
+    }
+
+    // The cell the Tab key comes to, and that has the keyboard while it is
+    // in the board: the selected one.
+    function setCursor(i) {
+      if (i < 0 || i > 80) return;
+      if (i !== cursor) { cells[cursor].el.tabIndex = -1; cursor = i; }
+      cells[i].el.tabIndex = 0;
+      const a = document.activeElement;
+      if (a && a !== cells[i].el && a.classList && a.classList.contains('su-cell') && root.contains(a)) cells[i].el.focus({ preventScroll: true });
+    }
+    function focusCell(i) {
+      setCursor(i);
+      if (i >= 0 && i <= 80 && document.activeElement !== cells[i].el) cells[i].el.focus({ preventScroll: true });
+    }
+    // The cell of this board under a point of the window, or -1.
+    function cellAt(x, y) {
+      const el = document.elementFromPoint(x, y);
+      const c = el && el.closest ? el.closest('.su-cell') : null;
+      return c && root.contains(c) ? +c.dataset.cell : -1;
     }
 
     // What a hint draws, by level.
@@ -254,7 +296,7 @@ const SU_BOARD = (() => {
     }
 
     return {
-      root, cells: cells.map((c) => c.el), update, cellOfEvent, noteOfEvent,
+      root, cells: cells.map((c) => c.el), update, cellOfEvent, noteOfEvent, cellAt, focusCell, setCursor,
       setWords(fn) { words = fn; },
       cellRect(i) { return cells[i].el.getBoundingClientRect(); },
     };

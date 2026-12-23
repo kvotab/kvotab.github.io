@@ -35,7 +35,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./sudoku/css/sudoku.css?v=20261129">
+  <link rel="stylesheet" href="./sudoku/css/sudoku.css?v=20261222">
   <!-- The page's own mark, in the kvot mark's language (see sudoku-icon.svg):
        a box of the grid with its centre cell raised. The 32 px PNG comes
        first, for a browser that will not take an SVG (Safari before version
@@ -80,6 +80,11 @@
         <div class="su-continue-wrap" id="su-continue" hidden></div>
         <h2 class="su-h2" data-t="newGame">New game</h2>
         <div class="su-levels" id="su-levels"></div>
+        <section class="su-going" id="su-going" hidden aria-labelledby="su-going-title">
+          <h2 class="su-h2" id="su-going-title" data-t="inProgress">In progress</h2>
+          <div class="su-going-list" id="su-going-list"></div>
+          <button type="button" class="su-link su-going-more" id="su-going-more" hidden></button>
+        </section>
         <div class="su-tiles">
           <button type="button" class="su-tile" id="su-tile-daily"><span class="su-tile-icon" data-icon="calendar"></span><span class="su-tile-text"><b data-t="daily">Daily puzzles</b><small id="su-daily-sub"></small></span></button>
           <button type="button" class="su-tile" id="su-tile-library"><span class="su-tile-icon" data-icon="grid"></span><span class="su-tile-text"><b data-t="library">Library</b><small data-t="librarySub">70,000 puzzles</small></span></button>
@@ -176,10 +181,14 @@
       </div>
     </section>
 
-    <!-- Daily puzzles: three a day, and the month's calendar. -->
+    <!-- Daily puzzles: three a day, and the calendar, whose days since the
+         first daily puzzle show theirs. -->
     <section class="su-view su-daily" id="su-daily" hidden>
       <div class="su-page su-page-narrow">
-        <p class="su-lead" id="su-daily-lead"></p>
+        <div class="su-daily-head">
+          <p class="su-lead" id="su-daily-lead"></p>
+          <button type="button" class="su-btn" id="su-daily-today" data-t="backToToday" hidden>Back to today</button>
+        </div>
         <div class="su-daily-cards" id="su-daily-cards"></div>
         <div class="su-cal" id="su-cal"></div>
       </div>
@@ -303,6 +312,23 @@
       <div class="su-page su-page-narrow">
         <div class="su-stat-cards" id="su-stat-cards"></div>
         <table class="su-stat-table" id="su-stat-table"></table>
+        <!-- The last games of a level as columns; the list below them is
+             the same games in words. -->
+        <section class="su-times" aria-labelledby="su-times-title">
+          <h2 class="su-h2" id="su-times-title" data-t="timesTitle">Your times</h2>
+          <div class="su-seg su-seg-levels" role="tablist" id="su-times-levels" hidden></div>
+          <p class="su-times-lead" id="su-times-lead"></p>
+          <div class="su-chart" id="su-chart" tabindex="0" role="group" hidden>
+            <div class="su-chart-svg" id="su-chart-svg"></div>
+            <div class="su-chart-tip" id="su-chart-tip" aria-live="polite" hidden></div>
+          </div>
+        </section>
+        <section class="su-games" aria-labelledby="su-games-title">
+          <h2 class="su-h2" id="su-games-title" data-t="gamesTitle">Your games</h2>
+          <p class="su-times-lead" id="su-games-lead"></p>
+          <ol class="su-games-list" id="su-games-list"></ol>
+          <button type="button" class="su-link" id="su-games-more" data-t="moreGames" hidden>Show more</button>
+        </section>
         <div class="su-row su-row-end">
           <button type="button" class="su-btn" id="su-stats-reset" data-t="resetStats">Reset statistics</button>
         </div>
@@ -358,6 +384,10 @@
   <h2 id="su-solved-title" data-t="solved">Solved!</h2>
   <p class="su-solved-what" id="su-solved-what"></p>
   <dl class="su-solved-stats" id="su-solved-stats"></dl>
+  <p class="su-solved-best" id="su-solved-best" hidden></p>
+  <div class="su-solved-share">
+    <button type="button" class="su-btn su-btn-quiet" id="su-solved-share" data-icon="share"><span data-t="shareResult">Share the result</span></button>
+  </div>
   <div class="su-dialog-foot">
     <button type="button" class="su-btn" id="su-solved-home" data-t="home">Home</button>
     <button type="button" class="su-btn" id="su-solved-path" data-t="analysis">Solution path</button>
@@ -383,6 +413,7 @@
 <div class="su-toast" id="su-toast" role="status" aria-live="polite" hidden></div>
 <div class="su-drop" id="su-drop" hidden><span data-t="dropHere">Drop the picture to read the puzzle</span></div>
 <div class="su-printout" id="su-printout" aria-hidden="true"></div>
+<input type="file" id="su-progress-file" accept=".json,application/json" hidden>
 
 <div id="kvotmap"></div>
 
@@ -398,9 +429,11 @@
 <script src="./sudoku/js/sudoku-gen.js?v=20261129"></script>
 <script src="./sudoku/js/sudoku-text.js?v=20261129"></script>
 <script src="./sudoku/js/sudoku-lessons.js?v=20261129"></script>
-<script src="./sudoku/js/sudoku-board.js?v=20261129"></script>
+<script src="./sudoku/js/sudoku-board.js?v=20261222"></script>
 <script src="./sudoku/js/sudoku-scan.js?v=20261129b"></script>
-<script src="./sudoku/js/sudoku.js?v=20261129b"></script>
+<script src="./sudoku/js/sudoku-record.js?v=20261222"></script>
+<script src="./sudoku/js/sudoku-picks.js?v=20261222"></script>
+<script src="./sudoku/js/sudoku.js?v=20261222"></script>
 <script>
   KVOT.renderHeader('Sudoku');
   KVOT.renderNav('sudoku.html');

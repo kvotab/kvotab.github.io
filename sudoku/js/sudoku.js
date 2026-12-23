@@ -9,9 +9,12 @@
 
    The logic lives in the other sudoku-*.js files: SU_CORE (the grid and the
    exact solver), SU_LOGIC (solving as a person does), SU_TEXT (the words of
-   the hints), SU_LESSONS, SU_BOARD (drawing) and SU_SCAN (reading a
-   picture). The library is sudoku/data (see
-   sudoku/scripts/gen-sudoku-library.mjs).
+   the hints), SU_LESSONS, SU_BOARD (drawing), SU_SCAN (reading a picture),
+   SU_RECORD (the days, the daily puzzles, the history of games solved and
+   the progress file) and SU_PICKS (several cells at once). The library is
+   sudoku/data (see sudoku/scripts/gen-sudoku-library.mjs). sudoku-sw.js,
+   beside sudoku.html, keeps the page and what it has fetched for playing
+   without a connection.
 
    For the tests: SU.inspect() tells the state; SU.test has shortcuts.
    ========================================================================== */
@@ -19,7 +22,7 @@
 const SU = (() => {
   'use strict';
 
-  const C = SU_CORE, L = SU_LOGIC, X = SU_TEXT, LS = SU_LESSONS, B = SU_BOARD;
+  const C = SU_CORE, L = SU_LOGIC, X = SU_TEXT, LS = SU_LESSONS, B = SU_BOARD, R = SU_RECORD, PK = SU_PICKS;
   const $ = (id) => document.getElementById(id);
   const BIT = C.BIT, ALL = C.ALL, POP = C.POP, DIGITS = C.DIGITS;
   const DATA = './sudoku/data/';
@@ -105,6 +108,32 @@ const SU = (() => {
       average: 'Average', noHints: 'No hints', lessonsDone: 'Techniques practised',
       levelUnknown: 'Unknown', solvedToast: 'Solved in {time}!', unitDone: '', newPuzzle: 'New puzzle', puzzleNo: 'Puzzle {n}', whatNone: 'no solution', whatMany: 'more than one solution',
       mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun',
+      inProgress: 'In progress', showAllGoing: 'Show all {n}', putAway: 'Put away', putAwayName: 'Put away {name}',
+      askPutAway: 'Put this game away?', askPutAwayText: '{name}: its digits, notes and time are forgotten.',
+      prevMonth: 'Previous month', nextMonth: 'Next month', backToToday: 'Back to today',
+      dailyPastLead: 'The puzzles of {date}. Solved on a later day, they are marked as solved later and do not count toward the streak.',
+      dailyLate: 'Solved later in {time}', legendDay: 'Solved on the day', legendLate: 'Solved later', dayOf3: '{n} of 3 solved', dayToday: 'today',
+      newBest: 'A new best time for {level}! The best before was {before}.', firstAtLevel: 'Your first {level} puzzle solved.',
+      bestAvg: 'Your best for {level}: {best}. Your average: {avg}.',
+      shareResult: 'Share the result', resultText: 'I solved {name} in {time}, {hints}.', resultCopied: 'The result is copied.',
+      noHintsUsed: 'with no hints', oneHint: 'with one hint', nHints: 'with {n} hints',
+      timesTitle: 'Your times', timesLead: 'The last {n} {level} puzzles solved, the latest on the right.', timesLeadOne: 'The one {level} puzzle solved so far.',
+      timesNone: 'Solve a puzzle and its time shows here, by level.', chartAvg: 'Average {time}', chartLevels: 'Level of the chart',
+      chartWords: '{level}: {n} times, fastest {best}, average {avg}.', chartBar: '{date}: {time}', chartKeys: 'Arrow keys go from game to game.',
+      gamesTitle: 'Your games', gamesLead: 'Every puzzle solved here, the latest first. Tap one to play it again.', gamesNone: 'No puzzle solved yet.',
+      moreGames: 'Show more', solvedLater: 'solved later', hintsN: '{n} hints', hintsOne: '1 hint', mistakesN: '{n} mistakes', mistakesOne: '1 mistake',
+      saveFile: 'Save to a file', loadFile: 'Load from a file',
+      fileHelp: 'Games, statistics, settings and training as one file: to keep, or to carry on in another browser or on another device.',
+      askLoad: 'Load this progress?', askLoadText: 'Saved {date}. What this browser keeps of the page is replaced by the file’s.', load: 'Load',
+      fileNotJson: 'That file is not a progress file of this page.', fileNotOurs: 'That file is not a progress file of this page.',
+      fileNewer: 'That file comes from a later version of this page. Reload the page, then load it again.',
+      progressLoaded: 'Progress loaded.', progressSaved: 'Saved as {name}.',
+      setOffline: 'Offline', offlineHelp: 'The page keeps a copy of itself and of the puzzles opened here, so that it plays without a connection. A new game at a level whose puzzles are not kept is made on this device.',
+      offlineCount: '{n} of {total} sets of 1,000 puzzles are kept here.', offlineAll: 'Keep the whole library (about 6 MB)',
+      offlineWorking: 'Keeping the library… {n} of {total}', offlineDone: 'The whole library is kept: every puzzle plays without a connection.',
+      offlineNone: 'This browser keeps no copy of the page here: that needs a secure (https) address.', offlineFailed: 'Not all of the library could be fetched. Check the connection and try again.',
+      madeOffline: 'The library cannot be reached: here is a puzzle made on this device.',
+      fullWrong: 'The board is full, but something is not right.',
     },
     sv: {
       sudoku: 'Sudoku', back: 'Tillbaka', pause: 'Pausa', resumeTitle: 'Fortsätt', menu: 'Spelmeny', help: 'Hjälp', settings: 'Inställningar',
@@ -184,6 +213,32 @@ const SU = (() => {
       average: 'Snitt', noHints: 'Utan ledtrådar', lessonsDone: 'Övade tekniker',
       levelUnknown: 'Okänd', solvedToast: 'Löst på {time}!', unitDone: '', newPuzzle: 'Nytt pussel', puzzleNo: 'Pussel {n}', whatNone: 'ingen lösning', whatMany: 'mer än en lösning',
       mon: 'mån', tue: 'tis', wed: 'ons', thu: 'tor', fri: 'fre', sat: 'lör', sun: 'sön',
+      inProgress: 'Påbörjade', showAllGoing: 'Visa alla {n}', putAway: 'Lägg undan', putAwayName: 'Lägg undan {name}',
+      askPutAway: 'Lägga undan spelet?', askPutAwayText: '{name}: dess siffror, anteckningar och tid glöms.',
+      prevMonth: 'Föregående månad', nextMonth: 'Nästa månad', backToToday: 'Tillbaka till i dag',
+      dailyPastLead: 'Pusslen för {date}. Löses de en senare dag markeras de som lösta senare och räknas inte till sviten.',
+      dailyLate: 'Löst senare på {time}', legendDay: 'Löst samma dag', legendLate: 'Löst senare', dayOf3: '{n} av 3 lösta', dayToday: 'i dag',
+      newBest: 'Ny bästa tid på nivån {level}! Den bästa förut var {before}.', firstAtLevel: 'Ditt första pussel på nivån {level} är löst.',
+      bestAvg: 'Din bästa tid på nivån {level}: {best}. Ditt snitt: {avg}.',
+      shareResult: 'Dela resultatet', resultText: 'Jag löste {name} på {time}, {hints}.', resultCopied: 'Resultatet är kopierat.',
+      noHintsUsed: 'utan ledtrådar', oneHint: 'med en ledtråd', nHints: 'med {n} ledtrådar',
+      timesTitle: 'Dina tider', timesLead: 'De senaste {n} lösta pusslen på nivån {level}, det senaste till höger.', timesLeadOne: 'Det enda lösta pusslet på nivån {level} hittills.',
+      timesNone: 'Lös ett pussel så syns tiden här, nivå för nivå.', chartAvg: 'Snitt {time}', chartLevels: 'Diagrammets nivå',
+      chartWords: '{level}: {n} tider, snabbast {best}, snitt {avg}.', chartBar: '{date}: {time}', chartKeys: 'Piltangenterna går från spel till spel.',
+      gamesTitle: 'Dina spel', gamesLead: 'Varje pussel som lösts här, det senaste först. Tryck på ett för att spela det igen.', gamesNone: 'Inget pussel löst än.',
+      moreGames: 'Visa fler', solvedLater: 'löst senare', hintsN: '{n} ledtrådar', hintsOne: '1 ledtråd', mistakesN: '{n} misstag', mistakesOne: '1 misstag',
+      saveFile: 'Spara till en fil', loadFile: 'Läs in från en fil',
+      fileHelp: 'Spel, statistik, inställningar och träning som en fil: att spara, eller för att fortsätta i en annan webbläsare eller på en annan enhet.',
+      askLoad: 'Läsa in de här framstegen?', askLoadText: 'Sparade {date}. Det som den här webbläsaren har sparat av sidan ersätts av filens.', load: 'Läs in',
+      fileNotJson: 'Filen är inte en framstegsfil från den här sidan.', fileNotOurs: 'Filen är inte en framstegsfil från den här sidan.',
+      fileNewer: 'Filen kommer från en senare version av sidan. Ladda om sidan och läs sedan in den igen.',
+      progressLoaded: 'Framstegen är inlästa.', progressSaved: 'Sparat som {name}.',
+      setOffline: 'Utan anslutning', offlineHelp: 'Sidan sparar en kopia av sig själv och av pusslen som öppnats här, så att den går att spela utan anslutning. Ett nytt spel på en nivå vars pussel inte är sparade görs på den här enheten.',
+      offlineCount: '{n} av {total} omgångar med 1 000 pussel är sparade här.', offlineAll: 'Spara hela biblioteket (cirka 6 MB)',
+      offlineWorking: 'Sparar biblioteket… {n} av {total}', offlineDone: 'Hela biblioteket är sparat: varje pussel går att spela utan anslutning.',
+      offlineNone: 'Den här webbläsaren sparar ingen kopia av sidan här: det kräver en säker adress (https).', offlineFailed: 'Hela biblioteket kunde inte hämtas. Kontrollera anslutningen och försök igen.',
+      madeOffline: 'Biblioteket går inte att nå: här är ett pussel gjort på den här enheten.',
+      fullWrong: 'Brädet är fullt, men något stämmer inte.',
     },
   };
   let lang = 'en';
@@ -261,12 +316,16 @@ const SU = (() => {
     coords: false, celebrate: true, notesStart: 'empty', hintStyle: 'steps',
   };
   let store = blank();
+  // daily: the days' puzzles solved on their own day (the streak counts
+  // these), dailyLate: those solved on a later day; history: one entry for
+  // each game solved (SU_RECORD.entryOf), the latest last.
   function blank() {
     return {
       settings: Object.assign({}, DEFAULTS), current: null, games: {}, solved: {}, times: {},
-      stats: {}, daily: {}, training: {}, savedAt: 0,
+      stats: {}, daily: {}, dailyLate: {}, training: {}, history: [], savedAt: 0,
     };
   }
+  const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
@@ -275,6 +334,8 @@ const SU = (() => {
       if (!o || typeof o !== 'object') return;
       store = Object.assign(blank(), o);
       store.settings = Object.assign({}, DEFAULTS, o.settings || {});
+      for (const k of ['games', 'solved', 'times', 'stats', 'daily', 'dailyLate', 'training']) if (!isObj(store[k])) store[k] = {};
+      if (!Array.isArray(store.history)) store.history = [];
     } catch (e) { /* unreadable: start afresh */ }
   }
   let saveTimer = 0;
@@ -322,14 +383,14 @@ const SU = (() => {
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
     return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
   }
-  const todayKey = (d) => {
-    const x = d || new Date();
-    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-  };
-  const dayNumber = (key) => Math.round(Date.UTC(+key.slice(0, 4), +key.slice(5, 7) - 1, +key.slice(8, 10)) / 86400000);
-  function fmtDate(key) {
+  const todayKey = (d) => R.dayKey(d || new Date());
+  const LOCALE = () => (lang === 'sv' ? 'sv-SE' : 'en-GB');
+  // A day as words: '22 December', with the year when it is not this one.
+  function fmtDate(key, short) {
     const d = new Date(+key.slice(0, 4), +key.slice(5, 7) - 1, +key.slice(8, 10));
-    try { return d.toLocaleDateString(lang === 'sv' ? 'sv-SE' : 'en-GB', { day: 'numeric', month: 'long' }); } catch (e) { return key; }
+    const o = { day: 'numeric', month: short ? 'short' : 'long' };
+    if (d.getFullYear() !== new Date().getFullYear()) o.year = 'numeric';
+    try { return d.toLocaleDateString(LOCALE(), o); } catch (e) { return key; }
   }
 
   // ── The library ──────────────────────────────────────────────────────────
@@ -344,10 +405,11 @@ const SU = (() => {
     }
     return LIB.loading;
   }
+  const chunkUrl = (level, c) => `${DATA}l${level}-${String(c).padStart(2, '0')}.txt?v=20261129`;
   async function libChunk(level, c) {
     const key = level + ':' + c;
     if (!LIB.chunks.has(key)) {
-      const p = fetch(`${DATA}l${level}-${String(c).padStart(2, '0')}.txt?v=20261129`).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); })
+      const p = fetch(chunkUrl(level, c)).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); })
         .then((text) => text.split('\n').filter(Boolean).map((line) => ({ p: line.slice(0, 81), score: parseFloat(line.slice(82)) || 0 })))
         .catch((e) => { LIB.chunks.delete(key); throw e; });
       LIB.chunks.set(key, p);
@@ -368,6 +430,7 @@ const SU = (() => {
 
   let game = null;
   let sel = -1, lock = 0, mode = 'pen';
+  let picks = new Set();  // cells picked together (two or more), else empty
   let hint = null;        // { step, level, key }
   let preview = null;     // { values, notes, step, label } shown instead of the game
   let flash = new Set();
@@ -456,7 +519,7 @@ const SU = (() => {
     if (game && !game.done && game.id !== g.id) store.games[game.id] = serialise(game);
     game = g;
     store.current = g.id;
-    sel = -1; lock = 0; mode = 'pen'; hint = null; preview = null; paused = false;
+    sel = -1; lock = 0; mode = 'pen'; hint = null; preview = null; paused = false; picks = new Set();
     flash = new Set(); reveal = new Set(); wrongShown = new Set();
     pruneGames();
     save();
@@ -471,7 +534,10 @@ const SU = (() => {
     for (const id of ids.slice(0, ids.length - 30)) if (id !== store.current) delete store.games[id];
   }
 
-  async function openLibrary(level, n, extra) {
+  // A library puzzle, carried on where it was left. With `orMake`, a
+  // library that cannot be reached (no connection, and the puzzle not kept)
+  // gives a puzzle of the level made here instead.
+  async function openLibrary(level, n, extra, orMake) {
     const id = `lib:${level}:${n}`;
     if (store.games[id] && !(extra && extra.fresh)) {
       const g = deserialise(store.games[id]);
@@ -483,7 +549,7 @@ const SU = (() => {
       const g = newGameObject(puzzle, Object.assign({ id, kind: 'lib', level, n, score }, extra || {}));
       startGame(g);
     } catch (e) {
-      toast(t('loadFailed'), 4000);
+      if (orMake) makeNew(level, true); else toast(t('loadFailed'), 4000);
     }
   }
 
@@ -509,8 +575,9 @@ const SU = (() => {
       const g = deserialise(going);
       if (g) { startGame(g); return; }
     }
+    if (!(await libIndex().then(() => true, () => false))) { makeNew(level, true); return; }
     const n = await nextUnplayed(level);
-    openLibrary(level, n);
+    openLibrary(level, n, null, true);
   }
 
   // ── Moves ────────────────────────────────────────────────────────────────
@@ -548,6 +615,9 @@ const SU = (() => {
     reveal = new Set();
     flash = new Set();
     checkDone();
+    // a board filled by this move that is not solved: say so, as nothing
+    // else would
+    if (placed.length && !game.done && C.filled(game.values) === 81) toast(t('fullWrong'), 3500);
     save();
   }
 
@@ -588,6 +658,29 @@ const SU = (() => {
     applyChanges(ch, false);
     commit(ch);
   }
+  // Several cells picked together: a digit notes it in all of them, a
+  // colour paints them, Erase clears them; each is one step to undo.
+  const multi = () => picks.size > 1;
+  function pickChanges(ch) {
+    if (!game || game.done || !ch.length) return;
+    applyChanges(ch, false);
+    commit(ch, { quiet: true });
+  }
+  const notePicks = (d) => pickChanges(PK.notes(game.values, picks, game.notes, d));
+  const colourPicks = (k) => pickChanges(PK.colours(picks, game.colours, k));
+  const erasePicks = () => pickChanges(PK.erase(game.values, game.givens, game.notes, game.colours, picks, mode));
+  // Whether a press on the board may pick several cells: not with a digit
+  // held (it goes in each cell tapped), nor while paused or previewing.
+  const canPick = () => !!game && !game.done && !preview && !paused && !lock;
+  // Ctrl or Command and a click: a cell in or out of the cells picked.
+  function pickToggle(i) {
+    const set = multi() ? new Set(picks) : new Set(sel >= 0 ? [sel] : []);
+    if (set.has(i)) set.delete(i); else set.add(i);
+    if (set.size > 1) { picks = set; sel = set.has(i) ? i : [...set].pop(); }
+    else { picks = new Set(); sel = set.size ? [...set][0] : -1; }
+    renderAll();
+  }
+
   function undo() {
     if (!game || !game.undo.length || game.done) return;
     const ch = game.undo.pop();
@@ -634,20 +727,30 @@ const SU = (() => {
     game.done = true;
     tick();
     const ms = game.elapsed;
+    game.judged = null;
     if (!game.revealed) {
       const st = store.stats[game.level] || (store.stats[game.level] = { played: 0, solved: 0, time: 0, best: 0, clean: 0 });
+      const before = st.best;
       st.solved++;
       st.time += ms;
       if (!st.best || ms < st.best) st.best = ms;
       if (!game.hints) st.clean++;
+      // what the time is beside the level's earlier ones, for the card
+      game.judged = { how: R.judgeTime(before, ms), before, best: st.best, avg: st.time / st.solved };
       if ((game.kind === 'lib' || game.kind === 'daily') && game.n) markSolvedLib(game.level, game.n);
-      if (game.kind === 'lib' || game.kind === 'daily') store.times[`${game.level}:${game.n}`] = Math.round(ms / 1000);
+      // whole seconds, at least one: a time of 0 would read as not solved
+      const secs = Math.max(1, Math.round(ms / 1000));
+      if (game.kind === 'lib' || game.kind === 'daily') store.times[`${game.level}:${game.n}`] = secs;
       const keys = Object.keys(store.times);
       if (keys.length > 400) for (const k of keys.slice(0, keys.length - 400)) delete store.times[k];
-      if (game.kind === 'daily') {
-        const d = store.daily[game.date] || (store.daily[game.date] = {});
-        d[game.tier] = Math.round(ms / 1000);
+      const now = Date.now();
+      // a day's puzzle counts for the streak when it is solved on its day
+      if (game.kind === 'daily' && R.isDay(game.date)) {
+        const field = R.onItsDay(game.date, now) ? 'daily' : 'dailyLate';
+        const d = store[field][game.date] || (store[field][game.date] = {});
+        d[game.tier] = secs;
       }
+      store.history = R.addEntry(store.history, R.entryOf(Object.assign({}, game, { givensText: C.format(game.givens) }), secs, now));
     }
     delete store.games[game.id];
     store.current = null;
@@ -680,7 +783,32 @@ const SU = (() => {
       stats.appendChild(div);
     }
     stats.hidden = game.revealed;
+    const best = $('su-solved-best');
+    const j = game.judged;
+    if (j && game.level) {
+      const level = levelName(game.level);
+      best.textContent = j.how === 'first' ? t('firstAtLevel', { level })
+        : j.how === 'best' ? t('newBest', { level, before: fmtTime(j.before) })
+          : t('bestAvg', { level, best: fmtTime(j.best), avg: fmtTime(j.avg) });
+      best.classList.toggle('is-best', j.how === 'best');
+      best.hidden = false;
+    } else best.hidden = true;
+    $('su-solved-share').hidden = game.revealed;
     openDialog(d);
+  }
+
+  // The result of a game solved, with the address that opens its puzzle:
+  // shared by the device's own sharing where there is one, else copied.
+  async function shareResult() {
+    const g = game;
+    if (!g || !g.done) return;
+    const hints = !g.hints ? t('noHintsUsed') : g.hints === 1 ? t('oneHint') : t('nHints', { n: g.hints });
+    const text = t('resultText', { name: gameTitle(g), time: fmtTime(g.elapsed), hints });
+    const url = `${location.origin}${location.pathname}${R.linkOf(Object.assign({}, g, { givensText: C.format(g.givens) }))}`;
+    if (navigator.share) {
+      try { await navigator.share({ title: t('sudoku'), text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    copyText(`${text} ${url}`, t('resultCopied'));
   }
 
   // ── Timer ────────────────────────────────────────────────────────────────
@@ -732,7 +860,7 @@ const SU = (() => {
     const conflicts = m === 'never' ? new Set() : C.conflicts(game.values);
     board.update({
       values: game.values, givens: game.givens, notes: game.notes, colours: game.colours,
-      selected: paused ? -1 : sel, focus: paused ? 0 : (lock || 0), peers: S().peers, same: S().same,
+      selected: paused ? -1 : sel, picked: paused ? null : picks, focus: paused ? 0 : (lock || 0), peers: S().peers, same: S().same,
       wrong, conflicts, hint: hint && !paused ? { step: hint.step, level: hint.level } : null,
       reveal, flash, dim: !!lock,
     });
@@ -764,7 +892,8 @@ const SU = (() => {
     $('su-erase').disabled = game.done;
     const filled = C.filled(game.values), given = C.filled(game.givens);
     $('su-progress-bar').style.width = `${Math.round(100 * (filled - given) / Math.max(1, 81 - given))}%`;
-    document.getElementById('su').classList.toggle('notes-mode', mode === 'notes');
+    // with several cells picked, a digit is a note in each
+    document.getElementById('su').classList.toggle('notes-mode', mode === 'notes' || multi());
   }
 
   function renderHeader() {
@@ -792,6 +921,7 @@ const SU = (() => {
   function press(d) {
     if (!game || game.done || preview) return;
     if (paused) setPaused(false);
+    if (multi() && !lock) { if (mode === 'colour') { if (d <= 6) colourPicks(d); } else notePicks(d); return; }
     if (sel >= 0 && !lock) {
       if (game.givens[sel]) { lock = lock === d ? 0 : d; renderAll(); return; }
       if (mode === 'notes') toggleNote(sel, d); else setDigit(sel, d);
@@ -805,6 +935,7 @@ const SU = (() => {
   function tapCell(i, ev) {
     if (!game || game.done || preview) return;
     if (paused) setPaused(false);
+    picks = new Set();
     if (mode === 'colour') { sel = i; renderAll(); return; }
     if (lock) {
       if (!game.givens[i]) {
@@ -829,7 +960,14 @@ const SU = (() => {
   }
 
   function move(dr, dc, jump) {
-    if (sel < 0) { sel = 40; renderAll(); return; }
+    picks = new Set();
+    if (sel < 0) {
+      // from the cell the keyboard is on, if it is on the board
+      const a = document.activeElement;
+      sel = a && a.dataset && a.dataset.cell !== undefined && board.root.contains(a) ? +a.dataset.cell : 40;
+      renderAll();
+      return;
+    }
     let r = C.ROW[sel], c = C.COL[sel];
     for (let k = 0; k < 9; k++) {
       r = (r + dr + 9) % 9;
@@ -845,7 +983,11 @@ const SU = (() => {
     const tag = (e.target && e.target.tagName) || '';
     if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
     if (document.querySelector('dialog[open]')) return;
-    if (!$('su-menu').hidden) { if (e.key === 'Escape') { closeMenu(); e.preventDefault(); } return; }
+    if (!$('su-menu').hidden) {
+      if (e.key === 'Escape') { closeMenu(true); e.preventDefault(); }
+      else if (/^(?:ArrowDown|ArrowUp|Home|End)$/.test(e.key)) { e.preventDefault(); menuStep(e.key); }
+      return;
+    }
     if (view === 'create') { createKey(e); return; }
     if (view === 'lesson' && practice) { practiceKey(e); return; }
     if (view === 'import' && review) { reviewKey(e); return; }
@@ -860,6 +1002,7 @@ const SU = (() => {
     const digit = dm ? +dm[1] : (/^[1-9]$/.test(k) ? +k : 0);
     if (digit) {
       e.preventDefault();
+      if (multi() && !lock) { press(digit); return; }
       if (paused) setPaused(false);
       if (mode === 'colour') { if (sel >= 0 && digit <= 6) setColour(sel, digit); return; }
       if (sel >= 0 && !game.givens[sel]) {
@@ -872,9 +1015,9 @@ const SU = (() => {
       case 'ArrowDown': e.preventDefault(); move(1, 0, e.shiftKey); return;
       case 'ArrowLeft': e.preventDefault(); move(0, -1, e.shiftKey); return;
       case 'ArrowRight': e.preventDefault(); move(0, 1, e.shiftKey); return;
-      case 'Home': e.preventDefault(); if (sel >= 0) { sel = C.ROW[sel] * 9; renderAll(); } return;
-      case 'End': e.preventDefault(); if (sel >= 0) { sel = C.ROW[sel] * 9 + 8; renderAll(); } return;
-      case 'Backspace': case 'Delete': case '0': e.preventDefault(); eraseCell(sel); return;
+      case 'Home': e.preventDefault(); if (sel >= 0) { picks = new Set(); sel = C.ROW[sel] * 9; renderAll(); } return;
+      case 'End': e.preventDefault(); if (sel >= 0) { picks = new Set(); sel = C.ROW[sel] * 9 + 8; renderAll(); } return;
+      case 'Backspace': case 'Delete': case '0': e.preventDefault(); if (multi()) erasePicks(); else eraseCell(sel); return;
       case ' ': case 'n': case 'N': e.preventDefault(); setMode(mode === 'notes' ? 'pen' : 'notes'); return;
       case 'c': case 'C': e.preventDefault(); setMode(mode === 'colour' ? 'pen' : 'colour'); return;
       case 'h': case 'H': e.preventDefault(); askHint(); return;
@@ -882,7 +1025,7 @@ const SU = (() => {
       case 'f': case 'F': e.preventDefault(); fillNotes(); return;
       case 'Escape':
         e.preventDefault();
-        if (hint) { hint = null; renderAll(); } else if (lock) { lock = 0; renderAll(); } else if (sel >= 0) { sel = -1; renderAll(); } else if (mode !== 'pen') setMode('pen');
+        if (hint) { hint = null; renderAll(); } else if (multi()) { picks = new Set(); renderAll(); } else if (lock) { lock = 0; renderAll(); } else if (sel >= 0) { sel = -1; renderAll(); } else if (mode !== 'pen') setMode('pen');
         return;
       case 'Enter': if (hint) { e.preventDefault(); if (hint.level < 4) moreHint(); else applyHint(); } return;
       default:
@@ -1000,8 +1143,10 @@ const SU = (() => {
 
   // ── The menu ─────────────────────────────────────────────────────────────
 
+  let menuAnchor = null;
   function openMenu(anchor) {
     const menu = $('su-menu');
+    menuAnchor = anchor;
     menu.hidden = false;
     menu.querySelector('[data-act="back"]').disabled = !(game && game.save);
     menu.querySelector('[data-act="redo"]').disabled = !(game && game.redo.length) || game.done;
@@ -1015,9 +1160,22 @@ const SU = (() => {
     const first = menu.querySelector('.su-menu-item:not(:disabled)');
     if (first) first.focus({ preventScroll: true });
   }
-  function closeMenu() {
+  // `refocus`: the keyboard goes back to the button that opened the menu
+  // (Escape), so that it is not left on nothing.
+  function closeMenu(refocus) {
+    const was = !$('su-menu').hidden;
     $('su-menu').hidden = true;
-    $('su-menubtn').setAttribute('aria-expanded', 'false');
+    for (const id of ['su-menubtn', 'su-menubtn2']) $(id).setAttribute('aria-expanded', 'false');
+    if (was && refocus && menuAnchor && menuAnchor.offsetParent) menuAnchor.focus({ preventScroll: true });
+  }
+  // The arrow keys, Home and End go from item to item, round the ends.
+  function menuStep(key) {
+    const items = [...$('su-menu').querySelectorAll('.su-menu-item:not(:disabled)')];
+    if (!items.length) return;
+    const at = items.indexOf(document.activeElement);
+    const k = key === 'Home' ? 0 : key === 'End' ? items.length - 1
+      : key === 'ArrowDown' ? (at + 1) % items.length : (at <= 0 ? items.length - 1 : at - 1);
+    items[k].focus({ preventScroll: true });
   }
   function menuAct(act) {
     closeMenu();
@@ -1260,6 +1418,7 @@ const SU = (() => {
       btn.addEventListener('click', () => { if (game && game.id === cur.id) show('game'); else startGame(cur); });
       cont.appendChild(btn);
     } else cont.hidden = true;
+    renderGoing(cur && !cur.done ? cur.id : null);
     const box = $('su-levels');
     box.textContent = '';
     for (const lv of LEVEL_IDS) {
@@ -1287,6 +1446,60 @@ const SU = (() => {
   }
   function getVar(name) {
     return getComputedStyle(document.body).getPropertyValue(name).trim() || '#161b22';
+  }
+
+  // The other games left half done, the one played last first: four, and
+  // the rest at a press. Each opens where it was left, or is put away.
+  let goingAll = false;
+  function renderGoing(except) {
+    const list = R.inProgress(store.games, except);
+    const box = $('su-going-list');
+    $('su-going').hidden = !list.length;
+    box.textContent = '';
+    const shown = goingAll ? list : list.slice(0, 4);
+    for (const o of shown) {
+      const values = C.parse(o.values) || C.parse(o.givens);
+      const givens = C.parse(o.givens);
+      if (!values || !givens) continue;
+      const name = gameTitle(o);
+      const row = document.createElement('div');
+      row.className = 'su-going-item';
+      row.style.setProperty('--lv', o.level ? LV_COLOUR(o.level) : 'var(--text-muted)');
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'su-going-open';
+      open.dataset.id = o.id;
+      const mini = document.createElement('span');
+      mini.className = 'su-going-mini';
+      mini.innerHTML = B.svg(values, { givens, size: 180, ink: getVar('--su-given'), user: getVar('--su-user'), thick: 3, thin: 1 });
+      const text = document.createElement('span');
+      text.className = 'su-going-text';
+      const b = document.createElement('b'); b.textContent = name;
+      const filled = C.filled(values) - C.filled(givens), total = 81 - C.filled(givens);
+      const small = document.createElement('small');
+      small.textContent = `${t('progress', { p: Math.round(100 * filled / Math.max(1, total)) })} · ${fmtTime(o.elapsed || 0)}`;
+      text.append(b, small);
+      open.append(mini, text);
+      open.addEventListener('click', () => { const g = deserialise(store.games[o.id]); if (g) startGame(g); });
+      const away = document.createElement('button');
+      away.type = 'button';
+      away.className = 'su-iconbtn su-going-away';
+      away.innerHTML = ICONS.close;
+      away.setAttribute('aria-label', t('putAwayName', { name }));
+      away.addEventListener('click', () => ask(t('askPutAway'), t('askPutAwayText', { name }), [[t('no')], [t('putAway'), () => {
+        delete store.games[o.id];
+        if (store.current === o.id) store.current = null;
+        save(true);
+        renderHome();
+        const next = $('su-going-list').querySelector('.su-going-open') || $('su-levels').querySelector('button');
+        if (next) next.focus({ preventScroll: true });
+      }, true]]));
+      row.append(open, away);
+      box.appendChild(row);
+    }
+    const more = $('su-going-more');
+    more.hidden = goingAll || list.length <= 4;
+    more.textContent = t('showAllGoing', { n: list.length });
   }
 
   // ── Library view ─────────────────────────────────────────────────────────
@@ -1344,47 +1557,49 @@ const SU = (() => {
   // ── Daily puzzles ────────────────────────────────────────────────────────
 
   const TIERS = [['easy', 2, 'dailyEasy'], ['hard', 4, 'dailyHard'], ['expert', 5, 'dailyExpert']];
-  function dailyRef(key, tier) {
-    const [, level] = TIERS.find((x) => x[0] === tier);
-    const day = dayNumber(key);
-    const count = libCount(level);
-    const offset = { easy: 1234, hard: 4321, expert: 2468 }[tier];
-    return { level, n: ((day * 7919 + offset) % count + count) % count + 1 };
+  // The day's puzzle of a tier: the same for every visitor (SU_RECORD).
+  const dailyRef = (key, tier) => R.dailyRef(key, tier, libCount(R.TIER_LEVEL[tier]));
+  const dailyStreak = () => R.streak(store.daily, todayKey());
+  // The day the daily view shows (null: today) and the month its calendar
+  // shows (null: that day's).
+  let dailyDay = null, calMonth = null;
+  function shownDay() {
+    const today = todayKey();
+    return dailyDay && R.isDay(dailyDay) && dailyDay < today && dailyDay >= R.DAILY_FIRST ? dailyDay : today;
   }
-  function dailyStreak() {
-    let current = 0, best = 0, run = 0;
-    const days = Object.keys(store.daily).filter((k) => Object.keys(store.daily[k] || {}).length).sort();
-    let prev = null;
-    for (const k of days) {
-      const n = dayNumber(k);
-      run = prev !== null && n === prev + 1 ? run + 1 : 1;
-      if (run > best) best = run;
-      prev = n;
-    }
-    const today = dayNumber(todayKey());
-    if (prev !== null && (prev === today || prev === today - 1)) current = run;
-    return { current, best };
+  function showDay(key) {
+    dailyDay = key === todayKey() ? null : key;
+    calMonth = R.monthOf(key);
+    renderDaily();
   }
   async function renderDaily() {
-    const key = todayKey();
-    $('su-daily-lead').textContent = `${fmtDate(key)}. ${t('dailyLead')}`;
+    const today = todayKey();
+    const key = shownDay();
+    $('su-daily-lead').textContent = key === today ? `${fmtDate(key)}. ${t('dailyLead')}` : t('dailyPastLead', { date: fmtDate(key) });
+    $('su-daily-today').hidden = key === today;
     const box = $('su-daily-cards');
     box.textContent = '';
+    renderCalendar(key, today);
     try { await libIndex(); } catch (e) { box.textContent = t('loadFailed'); return; }
+    if (shownDay() !== key) return;
+    box.textContent = '';
+    const state = R.dayState(store.daily, store.dailyLate, key);
     for (const [tier, level, word] of TIERS) {
       const ref = dailyRef(key, tier);
-      const done = store.daily[key] && store.daily[key][tier];
-      const going = !done && store.games[`lib:${ref.level}:${ref.n}`];
+      const done = state[tier] === 'day' ? store.daily[key][tier] : 0;
+      const late = state[tier] === 'late' ? store.dailyLate[key][tier] : 0;
+      const going = !done && !late && store.games[`lib:${ref.level}:${ref.n}`];
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = 'su-daily-card' + (done ? ' is-done' : '');
+      card.className = 'su-daily-card' + (done ? ' is-done' : late ? ' is-late' : '');
+      card.dataset.tier = tier;
       card.style.setProperty('--lv', LV_COLOUR(level));
       const head = document.createElement('span');
       const chip = document.createElement('span'); chip.className = 'su-chip'; chip.style.setProperty('--chip', LV_COLOUR(level)); chip.textContent = t(word);
       head.appendChild(chip);
       const mini = document.createElement('span');
       const small = document.createElement('small');
-      small.textContent = done ? t('dailyDone', { time: fmtTime(done * 1000) }) : going ? t('dailyGoing') : t('dailyStart');
+      small.textContent = done ? t('dailyDone', { time: fmtTime(done * 1000) }) : late ? t('dailyLate', { time: fmtTime(late * 1000) }) : going ? t('dailyGoing') : t('dailyStart');
       card.append(head, mini, small);
       libPuzzle(ref.level, ref.n).then(({ puzzle }) => {
         mini.innerHTML = B.svg(puzzle, { size: 270, ink: getVar('--su-given'), thick: 3, thin: 1 });
@@ -1392,41 +1607,98 @@ const SU = (() => {
       card.addEventListener('click', () => openLibrary(ref.level, ref.n, { kind: 'daily', date: key, tier }));
       box.appendChild(card);
     }
-    renderCalendar(key);
   }
-  function renderCalendar(key) {
+  // The month's calendar: a day of the archive is a button that shows its
+  // puzzles; a dot for each puzzle solved on its day, a ring for one solved
+  // later.
+  function renderCalendar(key, today) {
     const cal = $('su-cal');
     cal.textContent = '';
-    const y = +key.slice(0, 4), m = +key.slice(5, 7) - 1;
+    const first = R.monthOf(R.DAILY_FIRST), last = R.monthOf(today);
+    let month = calMonth || R.monthOf(key);
+    if (month < first) month = first;
+    if (month > last) month = last;
+    const y = +month.slice(0, 4), m = +month.slice(5, 7) - 1;
     const head = document.createElement('div');
     head.className = 'su-cal-head';
+    const nav = document.createElement('div');
+    nav.className = 'su-cal-nav';
+    const step = (n, icon, word, off) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'su-iconbtn su-cal-step';
+      b.dataset.step = String(n);
+      b.innerHTML = ICONS[icon];
+      b.setAttribute('aria-label', t(word));
+      b.disabled = off;
+      // the keyboard stays on the arrow, or goes to the other one at the end
+      b.addEventListener('click', () => {
+        calMonth = R.addMonths(month, n);
+        renderCalendar(key, today);
+        const same = cal.querySelector(`[data-step="${n}"]`);
+        (same.disabled ? cal.querySelector(`[data-step="${-n}"]`) : same).focus({ preventScroll: true });
+      });
+      return b;
+    };
     const title = document.createElement('span');
-    try { title.textContent = new Date(y, m, 1).toLocaleDateString(lang === 'sv' ? 'sv-SE' : 'en-GB', { month: 'long', year: 'numeric' }); } catch (e) { title.textContent = key.slice(0, 7); }
+    title.className = 'su-cal-title';
+    title.setAttribute('aria-live', 'polite');
+    try { title.textContent = new Date(y, m, 1).toLocaleDateString(LOCALE(), { month: 'long', year: 'numeric' }); } catch (e) { title.textContent = month; }
+    nav.append(step(-1, 'left', 'prevMonth', month <= first), title, step(1, 'right', 'nextMonth', month >= last));
     const streak = dailyStreak();
     const st = document.createElement('small');
     st.textContent = `${t('streak')}: ${streak.current} · ${t('bestStreak')}: ${streak.best}`;
-    head.append(title, st);
+    head.append(nav, st);
     const grid = document.createElement('div');
     grid.className = 'su-cal-grid';
-    for (const d of ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']) { const s = document.createElement('span'); s.className = 'su-cal-dow'; s.textContent = t(d); grid.appendChild(s); }
-    const first = new Date(y, m, 1);
-    const lead = (first.getDay() + 6) % 7;
+    for (const d of ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']) { const s = document.createElement('span'); s.className = 'su-cal-dow'; s.textContent = t(d); s.setAttribute('aria-hidden', 'true'); grid.appendChild(s); }
+    const lead = (new Date(y, m, 1).getDay() + 6) % 7;
     for (let k = 0; k < lead; k++) grid.appendChild(document.createElement('span'));
     const days = new Date(y, m + 1, 0).getDate();
+    let anyLate = false;
     for (let d = 1; d <= days; d++) {
-      const k = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const cell = document.createElement('span');
-      cell.className = 'su-cal-day' + (k === key ? ' is-today' : '');
-      cell.textContent = String(d);
+      const k = `${month}-${String(d).padStart(2, '0')}`;
+      const open = k >= R.DAILY_FIRST && k <= today;
+      const cell = document.createElement(open ? 'button' : 'span');
+      cell.className = 'su-cal-day' + (k === today ? ' is-today' : '') + (k === key ? ' is-shown' : '') + (open ? '' : ' is-off');
+      cell.dataset.day = k;
+      const num = document.createElement('span');
+      num.className = 'su-cal-num';
+      num.textContent = String(d);
       const marks = document.createElement('span');
       marks.className = 'su-cal-marks';
+      const state = R.dayState(store.daily, store.dailyLate, k);
+      let n = 0;
       for (const [tier, level] of TIERS) {
-        if (store.daily[k] && store.daily[k][tier]) { const i = document.createElement('i'); i.style.setProperty('--lv', LV_COLOUR(level)); marks.appendChild(i); }
+        if (!state[tier]) continue;
+        n++;
+        const i = document.createElement('i');
+        i.className = state[tier] === 'late' ? 'is-late' : 'is-day';
+        if (state[tier] === 'late') anyLate = true;
+        i.style.setProperty('--lv', LV_COLOUR(level));
+        marks.appendChild(i);
       }
-      cell.appendChild(marks);
+      cell.append(num, marks);
+      if (open) {
+        cell.type = 'button';
+        cell.setAttribute('aria-label', fmtDate(k) + (k === today ? `, ${t('dayToday')}` : '') + (n ? `, ${t('dayOf3', { n })}` : ''));
+        if (k === key) cell.setAttribute('aria-current', 'date');
+        cell.addEventListener('click', () => { showDay(k); const b = $('su-cal').querySelector(`[data-day="${k}"]`); if (b) b.focus({ preventScroll: true }); });
+      }
       grid.appendChild(cell);
     }
     cal.append(head, grid);
+    // the key to the marks, when there are rings to tell from dots
+    const key2 = document.createElement('div');
+    key2.className = 'su-cal-legend';
+    key2.hidden = !anyLate;
+    for (const [cls, word] of [['is-day', 'legendDay'], ['is-late', 'legendLate']]) {
+      const s = document.createElement('span');
+      const i = document.createElement('i'); i.className = cls;
+      s.append(i, document.createTextNode(t(word)));
+      key2.appendChild(s);
+    }
+    cal.appendChild(key2);
   }
 
   // ── New puzzles made here (a worker, or this thread) ─────────────────────
@@ -1437,7 +1709,7 @@ const SU = (() => {
   function getWorker() {
     if (worker !== null) return worker;
     try {
-      worker = new Worker('./sudoku/js/sudoku-worker.js?v=20261129b');
+      worker = new Worker(WORKER_URL);
       worker.onmessage = (e) => {
         const job = workerJobs.get(e.data.id);
         if (!job) return;
@@ -1458,7 +1730,11 @@ const SU = (() => {
       if (timeout) setTimeout(() => { if (workerJobs.has(id)) { workerJobs.delete(id); reject(new Error('timeout')); } }, timeout);
     });
   }
-  async function makeNew(level) {
+  // A puzzle of a level made here. `noLibrary`: made because the library
+  // could not be reached, which the player is told; and should the making
+  // fail too, the library is not tried again (that would go round for ever
+  // with no connection).
+  async function makeNew(level, noLibrary) {
     toast(t('making'), 20000);
     const seed = (Math.random() * 4294967296) >>> 0;
     let made = null;
@@ -1468,9 +1744,13 @@ const SU = (() => {
       if (typeof SU_GEN !== 'undefined') { const p = SU_GEN.make(level, C.rng(seed), { tries: 60 }); if (p) made = { puzzle: C.format(p.puzzle), score: p.score }; }
     }
     hideToast();
-    if (!made) { toast(t('makeFailed'), 3500); newAtLevel(level); return; }
+    if (!made) {
+      if (noLibrary) { toast(t('loadFailed'), 4000); return; }
+      toast(t('makeFailed'), 3500); newAtLevel(level); return;
+    }
     const puzzle = C.parse(made.puzzle);
     startGame(newGameObject(puzzle, { id: 'gen:' + made.puzzle, kind: 'gen', level, score: made.score }));
+    if (noLibrary) toast(t('madeOffline'), 4500);
   }
 
   // ── Lessons and practice ─────────────────────────────────────────────────
@@ -2211,6 +2491,207 @@ const SU = (() => {
       tbody.appendChild(tr);
     }
     tbl.append(thead, tbody);
+    renderTimes();
+    renderGames();
+  }
+
+  // ── Your times: a level's last games solved, as columns ─────────────────
+  //
+  // One column a game, the latest on the right, in the level's colour; the
+  // average as a dashed line and the fastest named. A pointer over a column
+  // or the arrow keys (the chart is one stop of the Tab key) show its game.
+
+  const CHART_N = 30;
+  let timesLevel = 0;     // the level shown (0: the level of the last game)
+  let chartAt = -1;       // the column shown in words, or -1
+  let chartList = [];
+  let chartGeom = null;
+  function renderTimes() {
+    const hist = store.history;
+    const levels = LEVEL_IDS.filter((lv) => hist.some((e) => e.level === lv));
+    const seg = $('su-times-levels');
+    const host = $('su-chart');
+    seg.textContent = '';
+    if (!levels.length) {
+      seg.hidden = true;
+      host.hidden = true;
+      $('su-times-lead').textContent = t('timesNone');
+      return;
+    }
+    if (!levels.includes(timesLevel)) {
+      const lastLv = hist.length ? hist[hist.length - 1].level : 0;
+      timesLevel = levels.includes(lastLv) ? lastLv : levels[0];
+    }
+    seg.hidden = false;
+    host.hidden = false;
+    seg.setAttribute('aria-label', t('chartLevels'));
+    for (const lv of levels) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'su-seg-btn';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(lv === timesLevel));
+      b.dataset.level = String(lv);
+      const dot = document.createElement('i'); dot.className = 'su-lvdot'; dot.style.setProperty('--lv', LV_COLOUR(lv));
+      b.append(dot, document.createTextNode(levelName(lv)));
+      b.addEventListener('click', () => { timesLevel = lv; chartAt = -1; renderTimes(); });
+      seg.appendChild(b);
+    }
+    chartList = R.levelEntries(hist, timesLevel, CHART_N);
+    const level = levelName(timesLevel);
+    $('su-times-lead').textContent = chartList.length === 1 ? t('timesLeadOne', { level }) : t('timesLead', { n: chartList.length, level });
+    if (chartAt >= chartList.length) chartAt = -1;
+    drawChart();
+  }
+  // A step for the time axis: a round time that gives at most four lines.
+  function chartStep(max) {
+    for (const s of [10, 15, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600, 7200, 14400, 28800]) if (max / s <= 4) return s;
+    return Math.ceil(max / 4 / 3600) * 3600;
+  }
+  function drawChart() {
+    const host = $('su-chart');
+    const svgHost = $('su-chart-svg');
+    const list = chartList;
+    if (!list.length) { svgHost.textContent = ''; return; }
+    const W = Math.max(240, Math.round(svgHost.clientWidth || host.clientWidth || 600));
+    const H = 200;
+    const padL = 46, padR = 10, padT = 24, padB = 8;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    const secs = list.map((e) => e.secs);
+    let max = 0, min = Infinity, minAt = 0, sum = 0;
+    secs.forEach((v, k) => { if (v > max) max = v; if (v < min) { min = v; minAt = k; } sum += v; });
+    const avg = sum / secs.length;
+    const step = chartStep(max * 1.1);
+    const top = Math.max(step, Math.ceil(max * 1.1 / step) * step);
+    const y = (v) => padT + ph - (v / top) * ph;
+    const slots = Math.max(list.length, 12);
+    const slot = pw / slots;
+    const bw = Math.min(24, Math.max(3, slot - Math.max(2, slot * 0.3)));
+    const x = (k) => padL + k * slot + (slot - bw) / 2;
+    const parts = [];
+    for (let v = 0; v <= top + 1e-9; v += step) {
+      const yy = y(v).toFixed(1);
+      parts.push(`<line class="su-chart-grid${v ? '' : ' is-base'}" x1="${padL}" x2="${W - padR}" y1="${yy}" y2="${yy}"/>`);
+      parts.push(`<text class="su-chart-axis" x="${padL - 7}" y="${yy}" dy="0.35em" text-anchor="end">${fmtTime(v * 1000)}</text>`);
+    }
+    list.forEach((e, k) => {
+      parts.push(`<rect class="su-chart-hit${k === chartAt ? ' is-on' : ''}" x="${(padL + k * slot).toFixed(1)}" y="${padT}" width="${slot.toFixed(1)}" height="${ph}" data-k="${k}"/>`);
+    });
+    list.forEach((e, k) => {
+      const x0 = x(k), y1 = y(e.secs), y0 = y(0);
+      const r = Math.min(4, bw / 2, y0 - y1);
+      const d = `M${x0.toFixed(1)},${y0.toFixed(1)}V${(y1 + r).toFixed(1)}Q${x0.toFixed(1)},${y1.toFixed(1)} ${(x0 + r).toFixed(1)},${y1.toFixed(1)}`
+        + `H${(x0 + bw - r).toFixed(1)}Q${(x0 + bw).toFixed(1)},${y1.toFixed(1)} ${(x0 + bw).toFixed(1)},${(y1 + r).toFixed(1)}V${y0.toFixed(1)}Z`;
+      parts.push(`<path class="su-chart-bar${k === chartAt ? ' is-on' : ''}" d="${d}" data-k="${k}"/>`);
+    });
+    const ya = y(avg).toFixed(1);
+    parts.push(`<line class="su-chart-avg" x1="${padL}" x2="${W - padR}" y1="${ya}" y2="${ya}"/>`);
+    parts.push(`<text class="su-chart-avgword" x="${W - padR}" y="${(+ya - 5).toFixed(1)}" text-anchor="end">${esc(t('chartAvg', { time: fmtTime(avg * 1000) }))}</text>`);
+    if (list.length > 1) {
+      const cx = Math.max(padL + 14, Math.min(W - padR - 14, x(minAt) + bw / 2));
+      parts.push(`<text class="su-chart-best" x="${cx.toFixed(1)}" y="${(y(min) - 6).toFixed(1)}" text-anchor="middle">${fmtTime(min * 1000)}</text>`);
+    }
+    svgHost.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${parts.join('')}</svg>`;
+    chartGeom = { padL, slot, bw, x, y, W };
+    host.style.setProperty('--lv', LV_COLOUR(timesLevel));
+    host.setAttribute('aria-label', `${t('chartWords', { level: levelName(timesLevel), n: list.length, best: fmtTime(min * 1000), avg: fmtTime(avg * 1000) })} ${t('chartKeys')}`);
+    showChartTip(chartAt);
+  }
+  const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // What a history entry was, in a few words: the day, the hints, the
+  // mistakes, and for a day's puzzle solved on a later day, that.
+  function entryWords(e) {
+    const bits = [fmtDate(R.dayKey(new Date(e.at)), true)];
+    if (e.hints) bits.push(e.hints === 1 ? t('hintsOne') : t('hintsN', { n: e.hints }));
+    if (e.mistakes) bits.push(e.mistakes === 1 ? t('mistakesOne') : t('mistakesN', { n: e.mistakes }));
+    if (e.late) bits.push(t('solvedLater'));
+    return bits;
+  }
+  function showChartTip(k) {
+    const tip = $('su-chart-tip');
+    const host = $('su-chart');
+    for (const el of host.querySelectorAll('.is-on')) el.classList.remove('is-on');
+    const e = chartList[k];
+    if (!e || !chartGeom) { tip.hidden = true; tip.textContent = ''; return; }
+    for (const el of host.querySelectorAll(`[data-k="${k}"]`)) el.classList.add('is-on');
+    tip.textContent = '';
+    const b = document.createElement('b'); b.textContent = fmtTime(e.secs * 1000);
+    const s = document.createElement('span'); s.textContent = entryWords(e).join(' · ');
+    tip.append(b, s);
+    tip.hidden = false;
+    // over its column, within the chart's box
+    const g = chartGeom;
+    const svgHost = $('su-chart-svg');
+    const cx = svgHost.offsetLeft + g.x(k) + g.bw / 2;
+    const w = tip.offsetWidth;
+    tip.style.left = `${Math.max(0, Math.min(host.clientWidth - w, cx - w / 2))}px`;
+    tip.style.top = `${Math.max(0, svgHost.offsetTop + g.y(e.secs) - tip.offsetHeight - 10)}px`;
+  }
+  function chartIndexAt(ev) {
+    if (!chartGeom) return -1;
+    const r = $('su-chart-svg').getBoundingClientRect();
+    const k = Math.floor((ev.clientX - r.left - chartGeom.padL) / chartGeom.slot);
+    return k >= 0 && k < chartList.length ? k : -1;
+  }
+  function chartKey(ev) {
+    const n = chartList.length;
+    if (!n) return;
+    let k = chartAt < 0 ? n - 1 : chartAt;
+    if (ev.key === 'ArrowLeft') k = Math.max(0, k - 1);
+    else if (ev.key === 'ArrowRight') k = Math.min(n - 1, k + 1);
+    else if (ev.key === 'Home') k = 0;
+    else if (ev.key === 'End') k = n - 1;
+    else if (ev.key === 'Escape') { chartAt = -1; showChartTip(-1); return; }
+    else return;
+    ev.preventDefault();
+    chartAt = k;
+    showChartTip(k);
+  }
+
+  // ── Your games: every game solved, the latest first ─────────────────────
+
+  let gamesShown = 20;
+  function renderGames() {
+    const list = $('su-games-list');
+    const hist = store.history;
+    list.textContent = '';
+    $('su-games-lead').textContent = hist.length ? t('gamesLead') : t('gamesNone');
+    const shown = hist.slice(-gamesShown).reverse();
+    for (const e of shown) {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'su-game-row';
+      b.style.setProperty('--lv', e.level ? LV_COLOUR(e.level) : 'var(--text-muted)');
+      const dot = document.createElement('i'); dot.className = 'su-lvdot';
+      const text = document.createElement('span');
+      text.className = 'su-game-text';
+      const name = document.createElement('b');
+      name.textContent = gameTitle({ kind: e.kind, level: e.level, n: e.n, date: e.date || '', tech: e.tech || '' });
+      const small = document.createElement('small');
+      small.textContent = entryWords(e).join(' · ');
+      text.append(name, small);
+      const time = document.createElement('span');
+      time.className = 'su-game-time';
+      time.textContent = fmtTime(e.secs * 1000);
+      b.append(dot, text, time);
+      b.addEventListener('click', () => replayEntry(e));
+      li.appendChild(b);
+      list.appendChild(li);
+    }
+    $('su-games-more').hidden = hist.length <= gamesShown;
+  }
+  // A game of the history played again: a library puzzle by its number
+  // (carried on, if it is in progress), any other by its clues.
+  function replayEntry(e) {
+    if ((e.kind === 'lib' || e.kind === 'daily') && e.level && e.n) { openLibrary(e.level, e.n, e.tech ? { tech: e.tech } : null); return; }
+    const p = e.givens ? C.parse(e.givens) : null;
+    if (!p) return;
+    const kind = ['gen', 'imp', 'own', 'shared'].includes(e.kind) ? e.kind : 'imp';
+    const id = `${kind}:${C.format(p)}`;
+    const kept = store.games[id] ? deserialise(store.games[id]) : null;
+    if (kept && !kept.done) { startGame(kept); return; }
+    startGame(newGameObject(p, { id, kind, level: e.level, tech: e.tech || '' }));
   }
 
   // ── Settings ─────────────────────────────────────────────────────────────
@@ -2262,8 +2743,15 @@ const SU = (() => {
     seg(t('setHints'), '', 'hintStyle', [['steps', t('hintsSteps')], ['all', t('hintsAll')]]);
     const data = document.createElement('div'); data.className = 'su-set';
     const dh = document.createElement('div'); dh.className = 'su-set-title'; dh.textContent = t('setData');
-    const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'su-btn'; reset.textContent = t('resetAll');
-    reset.addEventListener('click', () => ask(t('askResetAll'), t('askResetAllText'), [[t('no')], [t('yes'), () => {
+    const dp = document.createElement('div'); dp.className = 'su-set-help'; dp.textContent = t('fileHelp');
+    const button = (id, word, fn) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'su-btn'; b.id = id; b.textContent = t(word);
+      b.addEventListener('click', fn);
+      return b;
+    };
+    const files = document.createElement('div'); files.className = 'su-set-row';
+    files.append(button('su-save-file', 'saveFile', saveProgress), button('su-load-file', 'loadFile', () => $('su-progress-file').click()));
+    const reset = button('su-reset-all', 'resetAll', () => ask(t('askResetAll'), t('askResetAllText'), [[t('no')], [t('yes'), () => {
       try { localStorage.removeItem(KEY); } catch (e) { /* none */ }
       store = blank();
       game = null;
@@ -2271,9 +2759,183 @@ const SU = (() => {
       applySettings();
       show('home');
     }, true]]));
-    data.append(dh, reset);
+    const resets = document.createElement('div'); resets.className = 'su-set-row';
+    resets.appendChild(reset);
+    data.append(dh, dp, files, resets);
     body.appendChild(data);
+    body.appendChild(offlineSetting());
     if (!$('su-settings').open) openDialog($('su-settings'));
+  }
+
+  // ── Progress as a file ───────────────────────────────────────────────────
+
+  function saveProgress() {
+    save(true);
+    const name = `sudoku-progress-${todayKey()}.json`;
+    const url = URL.createObjectURL(new Blob([R.packFile(store)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.hidden = true;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(t('progressSaved', { name }));
+  }
+  async function progressChosen(file) {
+    if (!file) return;
+    let text = '';
+    try { text = file.size > 8e6 ? '' : await file.text(); } catch (e) { text = ''; }
+    const got = R.readFile(text, DEFAULTS);
+    if (got.error) { toast(t(got.error === 'newer' ? 'fileNewer' : got.error === 'notJson' ? 'fileNotJson' : 'fileNotOurs'), 4500); return; }
+    let when = got.saved;
+    const d = new Date(got.saved);
+    if (got.saved && !isNaN(d)) {
+      try { when = d.toLocaleString(LOCALE(), { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (e) { when = got.saved; }
+    }
+    ask(t('askLoad'), t('askLoadText', { date: when || '?' }), [[t('cancel')], [t('load'), () => useProgress(got.store), true]]);
+  }
+  // A store read from a file takes the place of this browser's.
+  function useProgress(next) {
+    clearTimeout(saveTimer);
+    if (game && !game.done) tick();
+    store = next;
+    store.settings = Object.assign({}, DEFAULTS, next.settings);
+    game = null;
+    if (store.current && store.games[store.current]) {
+      const g = deserialise(store.games[store.current]);
+      if (g && !g.done) game = g;
+    }
+    save(true);
+    closeDialog($('su-settings'));
+    setLang(S().lang || lang);
+    applySettings();
+    show('home');
+    toast(t('progressLoaded'));
+  }
+
+  // ── Offline ──────────────────────────────────────────────────────────────
+  //
+  // sudoku-sw.js keeps what the page fetches (the network first, the copy
+  // when there is no network). From a page's first visit on, the page puts
+  // in what it loaded before the worker was there; the whole library is
+  // kept only when asked.
+
+  const CACHE = 'sudoku-v1';
+  const WORKER_URL = './sudoku/js/sudoku-worker.js?v=20261129b';
+  const offlineReady = () => 'serviceWorker' in navigator && typeof caches !== 'undefined' && window.isSecureContext && location.protocol !== 'file:';
+  let offlineWords = '';
+  let keeping = null;
+  function registerOffline() {
+    if (!offlineReady()) return;
+    navigator.serviceWorker.register('./sudoku-sw.js', { scope: './sudoku' }).then(() => warmCache()).catch(() => {});
+  }
+  async function warmCache() {
+    const cache = await caches.open(CACHE);
+    const have = new Set((await cache.keys()).map((r) => r.url));
+    const urls = new Set([new URL('./sudoku.html', location.href).href]);
+    for (const e of performance.getEntriesByType('resource')) {
+      try {
+        const u = new URL(e.name);
+        if (u.origin === location.origin && !/sudoku-sw\.js$/.test(u.pathname)) urls.add(u.href);
+      } catch (err) { /* not an address */ }
+    }
+    for (const f of [DATA + 'index.json?v=20261129', DATA + 'digits.json?v=20261129b', WORKER_URL]) urls.add(new URL(f, location.href).href);
+    for (const u of urls) {
+      if (have.has(u)) continue;
+      try {
+        const r = await fetch(u);
+        if (r.ok && !r.redirected) await cache.put(u, r);
+      } catch (err) { /* the next visit tries again */ }
+    }
+    // an earlier version of a file this one replaces goes
+    const now = new Map([...urls].map((u) => { const x = new URL(u); return [x.pathname, x.search]; }));
+    for (const req of await cache.keys()) {
+      const x = new URL(req.url);
+      if (now.has(x.pathname) && now.get(x.pathname) !== x.search) await cache.delete(req);
+    }
+  }
+  function libraryUrls() {
+    const idx = LIB.index;
+    if (!idx) return [];
+    const size = idx.chunk || 1000;
+    const out = [];
+    for (const lv of LEVEL_IDS) for (let c = 0; c < Math.ceil(libCount(lv) / size); c++) out.push(new URL(chunkUrl(lv, c), location.href).href);
+    return out;
+  }
+  async function libraryKept() {
+    await libIndex();
+    const urls = libraryUrls();
+    const have = new Set((await (await caches.open(CACHE)).keys()).map((r) => r.url));
+    return { n: urls.filter((u) => have.has(u)).length, total: urls.length };
+  }
+  function sayOffline(text) {
+    offlineWords = text;
+    const line = $('su-offline-line');
+    if (line) line.textContent = text;
+  }
+  function offlineSetting() {
+    const box = document.createElement('div'); box.className = 'su-set'; box.id = 'su-set-offline';
+    const h = document.createElement('div'); h.className = 'su-set-title'; h.textContent = t('setOffline');
+    const p = document.createElement('div'); p.className = 'su-set-help'; p.textContent = offlineReady() ? t('offlineHelp') : t('offlineNone');
+    box.append(h, p);
+    if (!offlineReady()) return box;
+    const line = document.createElement('div'); line.className = 'su-set-help su-offline-line'; line.id = 'su-offline-line';
+    line.setAttribute('aria-live', 'polite');
+    line.textContent = offlineWords;
+    const row = document.createElement('div'); row.className = 'su-set-row';
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'su-btn'; btn.id = 'su-offline-all'; btn.textContent = t('offlineAll');
+    btn.disabled = !!keeping;
+    btn.addEventListener('click', keepLibrary);
+    row.appendChild(btn);
+    box.append(line, row);
+    if (!keeping) {
+      libraryKept().then(({ n, total }) => {
+        sayOffline(n >= total ? t('offlineDone') : t('offlineCount', { n, total }));
+        const b = $('su-offline-all');
+        if (b && n >= total) b.hidden = true;
+      }).catch(() => {});
+    }
+    return box;
+  }
+  // Every set of the library into the copy, three at a time.
+  function keepLibrary() {
+    if (keeping) return keeping;
+    const btn = $('su-offline-all');
+    if (btn) btn.disabled = true;
+    keeping = (async () => {
+      let total = 0, done = 0, failed = 0;
+      try {
+        await libIndex();
+        const urls = libraryUrls();
+        total = urls.length;
+        const cache = await caches.open(CACHE);
+        const have = new Set((await cache.keys()).map((r) => r.url));
+        const todo = urls.filter((u) => !have.has(u));
+        done = total - todo.length;
+        sayOffline(t('offlineWorking', { n: done, total }));
+        let next = 0;
+        const one = async () => {
+          while (next < todo.length) {
+            const u = todo[next++];
+            try {
+              const r = await fetch(u);
+              if (!r.ok) throw new Error(String(r.status));
+              await cache.put(u, r);
+              done++;
+            } catch (e) { failed++; }
+            sayOffline(t('offlineWorking', { n: done, total }));
+          }
+        };
+        await Promise.all([one(), one(), one()]);
+      } catch (e) { failed++; }
+      sayOffline(failed ? t('offlineFailed') : t('offlineDone'));
+      const b = $('su-offline-all');
+      if (b) { b.disabled = false; b.hidden = !failed; }
+      return { done, total, failed };
+    })().finally(() => { keeping = null; });
+    return keeping;
   }
   function applySettings() {
     const root = $('su');
@@ -2319,6 +2981,8 @@ const SU = (() => {
         'Pick a cell, then a digit. Or pick a digit first (with no cell picked) and tap every cell it goes in: the digit stays chosen, and every place where it is or may go lights up.',
         'Notes: turn on Notes (or hold Shift) to jot the candidates a cell may hold. Fill in notes writes them all at once. With “Remove notes when a digit is placed” on, the notes tidy themselves.',
         'Colour: paint cells in six colours, for colouring techniques or to mark ideas. Undo and Redo go back and forth through every move; a save point lets you try something and return.',
+        'Several cells at once: drag across them, or hold Ctrl (⌘ on a Mac) and click each. A digit is then a note in every empty one of them (or comes out of all of them, when all have it), a colour paints them all, and Erase clears them; each is one step for Undo. Esc or a tap on one cell lets them go.',
+        'The home page lists the games in progress besides the one to carry on, the one played last first; × puts a game away.',
       ]],
       ['Hints', [
         'A hint comes in four steps: the name of the technique, where to look, the pattern drawn on the board, and what it does and why. Press Show more for each step, and Do it to carry it out. A hint first points out a wrong digit or a note that leaves out the right digit.',
@@ -2336,11 +3000,18 @@ const SU = (() => {
         'Take a photo of a printed sudoku, choose a picture or a screenshot, or aim the live camera: the page finds the grid, straightens it and reads the digits. The live camera takes the sharpest of three frames once the grid holds still. Marks much fainter than the printed digits (the paper’s grain, the other side of a newspaper showing through) are not taken for digits, and a digit that would make the puzzle impossible is left out and shown small in its cell, ringed, to be put back with a tap if it is really there. Check the digits against the picture, correct a cell by tapping it, and play. If the grid is not found, drag its corners by hand. The picture is read on your device and never sent anywhere.',
         'Paste text: 81 cells in reading order, with 0 or . for an empty cell.',
       ]],
+      ['Daily puzzles', [
+        'Three puzzles a day, an easy, a hard and an expert one, the same for everyone who plays here. The calendar marks each one solved; its arrows go from month to month, and a day pressed shows that day’s puzzles, to play on any later day. A puzzle solved on its own day counts toward the streak and is marked with a dot; one solved on a later day is marked with a ring and does not count.',
+      ]],
+      ['Statistics', [
+        'Your times draws the last 30 puzzles solved at a level, a column each, the latest on the right, with the average as a dashed line; point at a column, or use the arrow keys, for its day, hints and mistakes. Your games lists every puzzle solved here, the latest first: press one to play it again. The card at the end of a game says how its time compares with your best at the level, and Share the result sends it with a link to the puzzle.',
+      ]],
       ['Keys', [
-        '<kbd>1</kbd>–<kbd>9</kbd> a digit · <kbd>Shift</kbd>+digit a note · <kbd>arrows</kbd> move (with <kbd>Shift</kbd>: to the next empty cell) · <kbd>Backspace</kbd> erase · <kbd>N</kbd> or <kbd>Space</kbd> notes on/off · <kbd>C</kbd> colour · <kbd>F</kbd> fill in notes · <kbd>H</kbd> hint (again for more) · <kbd>Enter</kbd> carry out the hint · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> undo, with <kbd>Shift</kbd> redo · <kbd>P</kbd> pause · <kbd>Esc</kbd> close or deselect.',
+        '<kbd>1</kbd>–<kbd>9</kbd> a digit · <kbd>Shift</kbd>+digit a note · <kbd>arrows</kbd> move (with <kbd>Shift</kbd>: to the next empty cell) · <kbd>Backspace</kbd> erase · <kbd>N</kbd> or <kbd>Space</kbd> notes on/off · <kbd>C</kbd> colour · <kbd>F</kbd> fill in notes · <kbd>H</kbd> hint (again for more) · <kbd>Enter</kbd> carry out the hint · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> undo, with <kbd>Shift</kbd> redo · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+click pick several cells · <kbd>P</kbd> pause · <kbd>Esc</kbd> close or deselect. In the game menu the arrow keys go from item to item.',
       ]],
       ['Your data', [
-        'Games, statistics, settings and training are kept in this browser only. The daily puzzles are the same for everyone who plays here.',
+        'Games, statistics, settings and training are kept in this browser only. Settings › Data saves them to a file and loads them from one, to carry on in another browser or on another device. The daily puzzles are the same for everyone who plays here.',
+        'The page keeps a copy of itself and of the puzzles opened here, so that it plays without a connection; Settings › Offline keeps the whole library (about 6 MB). With no connection, a new game at a level whose puzzles are not kept is made on the device.',
       ]],
     ],
     sv: [
@@ -2349,6 +3020,8 @@ const SU = (() => {
         'Välj en ruta och sedan en siffra. Eller välj en siffra först (utan vald ruta) och tryck på varje ruta där den ska stå: siffran förblir vald, och varje plats där den står eller kan stå lyser upp.',
         'Anteckningar: slå på Anteckna (eller håll Shift) för att skriva upp kandidaterna en ruta kan ha. Fyll i anteckningar skriver alla på en gång. Med ”Ta bort anteckningar när en siffra ställs ut” påslaget städar anteckningarna sig själva.',
         'Färg: måla rutor i sex färger, för färgningstekniker eller för att markera idéer. Ångra och Gör om går fram och tillbaka genom varje drag; en sparpunkt låter dig pröva något och komma tillbaka.',
+        'Flera rutor på en gång: dra över dem, eller håll ned Ctrl (⌘ på en Mac) och klicka på var och en. En siffra blir då en anteckning i varje tom ruta bland dem (eller tas bort ur alla, när alla har den), en färg målar alla, och Sudda rensar dem; varje sådant är ett steg för Ångra. Esc eller ett tryck på en ruta släpper dem.',
+        'Startsidan visar de påbörjade spelen utöver det att fortsätta med, det senast spelade först; × lägger undan ett spel.',
       ]],
       ['Ledtrådar', [
         'En ledtråd kommer i fyra steg: teknikens namn, var du ska titta, mönstret ritat på brädet, och vad det gör och varför. Tryck Visa mer för varje steg, och Gör det för att utföra det. En ledtråd pekar först ut en felaktig siffra eller en anteckning som saknar rätt siffra.',
@@ -2366,11 +3039,18 @@ const SU = (() => {
         'Fotografera ett tryckt sudoku, välj en bild eller en skärmbild, eller sikta med kameran direkt: sidan hittar rutnätet, rätar upp det och läser siffrorna. Kameran tar den skarpaste av tre bilder när rutnätet står still. Märken som är mycket svagare än de tryckta siffrorna (papperets struktur, en tidnings baksida som lyser igenom) tas inte för siffror, och en siffra som skulle göra pusslet olösligt lämnas bort och visas liten i sin ruta, inringad, så att du kan sätta tillbaka den med ett tryck om den verkligen står där. Jämför med bilden, rätta en ruta genom att trycka på den, och spela. Hittas inte rutnätet kan du dra hörnen för hand. Bilden läses på din enhet och skickas aldrig någonstans.',
         'Klistra in text: 81 rutor i läsordning, med 0 eller . för en tom ruta.',
       ]],
+      ['Dagens pussel', [
+        'Tre pussel om dagen, ett lätt, ett svårt och ett för experter, samma för alla som spelar här. Kalendern markerar varje löst pussel; dess pilar går från månad till månad, och en dag som trycks visar den dagens pussel, att spela vilken senare dag som helst. Ett pussel som löses samma dag räknas till sviten och markeras med en prick; ett som löses en senare dag markeras med en ring och räknas inte.',
+      ]],
+      ['Statistik', [
+        'Dina tider ritar de senaste 30 lösta pusslen på en nivå, en stapel för varje, det senaste till höger, med snittet som en streckad linje; peka på en stapel, eller använd piltangenterna, för dess dag, ledtrådar och misstag. Dina spel listar varje pussel som lösts här, det senaste först: tryck på ett för att spela det igen. Kortet när ett spel är klart säger hur tiden står sig mot din bästa på nivån, och Dela resultatet skickar det med en länk till pusslet.',
+      ]],
       ['Tangenter', [
-        '<kbd>1</kbd>–<kbd>9</kbd> en siffra · <kbd>Shift</kbd>+siffra en anteckning · <kbd>pilar</kbd> flytta (med <kbd>Shift</kbd>: till nästa tomma ruta) · <kbd>Backsteg</kbd> sudda · <kbd>N</kbd> eller <kbd>mellanslag</kbd> anteckna av/på · <kbd>C</kbd> färg · <kbd>F</kbd> fyll i anteckningar · <kbd>H</kbd> ledtråd (igen för mer) · <kbd>Enter</kbd> utför ledtråden · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> ångra, med <kbd>Shift</kbd> gör om · <kbd>P</kbd> paus · <kbd>Esc</kbd> stäng eller avmarkera.',
+        '<kbd>1</kbd>–<kbd>9</kbd> en siffra · <kbd>Shift</kbd>+siffra en anteckning · <kbd>pilar</kbd> flytta (med <kbd>Shift</kbd>: till nästa tomma ruta) · <kbd>Backsteg</kbd> sudda · <kbd>N</kbd> eller <kbd>mellanslag</kbd> anteckna av/på · <kbd>C</kbd> färg · <kbd>F</kbd> fyll i anteckningar · <kbd>H</kbd> ledtråd (igen för mer) · <kbd>Enter</kbd> utför ledtråden · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> ångra, med <kbd>Shift</kbd> gör om · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+klick välj flera rutor · <kbd>P</kbd> paus · <kbd>Esc</kbd> stäng eller avmarkera. I spelmenyn går piltangenterna från rad till rad.',
       ]],
       ['Dina uppgifter', [
-        'Spel, statistik, inställningar och träning sparas bara i den här webbläsaren. Dagens pussel är samma för alla som spelar här.',
+        'Spel, statistik, inställningar och träning sparas bara i den här webbläsaren. Inställningar › Data sparar dem till en fil och läser in dem från en, för att fortsätta i en annan webbläsare eller på en annan enhet. Dagens pussel är samma för alla som spelar här.',
+        'Sidan sparar en kopia av sig själv och av pusslen som öppnats här, så att den går att spela utan anslutning; Inställningar › Utan anslutning sparar hela biblioteket (cirka 6 MB). Utan anslutning görs ett nytt spel på en nivå vars pussel inte är sparade på enheten.',
       ]],
     ],
   };
@@ -2578,18 +3258,66 @@ const SU = (() => {
       b.className = 'su-swatch';
       b.dataset.k = String(k);
       b.setAttribute('aria-label', k ? `${t('colour')} ${k}` : t('erase'));
-      b.addEventListener('click', () => { if (!game || sel < 0) return; if (k) setColour(sel, k); else if (game.colours[sel]) setColour(sel, game.colours[sel]); });
+      b.addEventListener('click', () => {
+        if (!game) return;
+        if (multi()) { colourPicks(k); return; }
+        if (sel < 0) return;
+        if (k) setColour(sel, k); else if (game.colours[sel]) setColour(sel, game.colours[sel]);
+      });
       sw.appendChild(b);
     }
   }
 
   function wire() {
-    board = B.create($('su-board'), { id: 'game', label: 'Sudoku', words: cellWords });
+    board = B.create($('su-board'), { id: 'game', label: 'Sudoku', words: cellWords, multi: true });
+    // A press picks a cell; a drag from it across others, or Ctrl/Command
+    // and a click, picks several. A mouse in notes mode on the picked
+    // cell's note toggles the note, when it is a click and not a drag.
+    let drag = null;
     board.root.addEventListener('pointerdown', (e) => {
       const i = board.cellOfEvent(e);
       if (i < 0) return;
       e.preventDefault();
-      tapCell(i, e);
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if ((e.ctrlKey || e.metaKey) && canPick()) { pickToggle(i); return; }
+      const noteClick = canPick() && mode === 'notes' && e.pointerType === 'mouse' && sel === i && !multi() && !game.values[i];
+      if (!noteClick) tapCell(i, e);
+      if (!canPick()) return;
+      drag = { id: e.pointerId, start: i, last: i, on: false, note: noteClick ? noteAt(i, e) : 0 };
+      try { board.root.setPointerCapture(e.pointerId); } catch (err) { /* none */ }
+    });
+    board.root.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id || !canPick()) return;
+      if (!drag.on) {
+        // a drag once the pointer is well out of the cell it started on
+        const r = board.cellRect(drag.start);
+        if (Math.abs(e.clientX - (r.left + r.width / 2)) < r.width * 0.9 && Math.abs(e.clientY - (r.top + r.height / 2)) < r.height * 0.9) return;
+        drag.on = true;
+        drag.note = 0;
+        picks = new Set([drag.start]);
+      }
+      const i = board.cellAt(e.clientX, e.clientY);
+      if (i < 0 || i === drag.last) return;
+      for (const c of PK.along(drag.last, i)) picks.add(c);
+      drag.last = i;
+      sel = i;
+      renderAll();
+    });
+    const endDrag = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const d = drag;
+      drag = null;
+      if (e.type === 'pointerup' && !d.on && d.note && canPick() && sel === d.start) toggleNote(d.start, d.note);
+    };
+    board.root.addEventListener('pointerup', endDrag);
+    board.root.addEventListener('pointercancel', endDrag);
+    board.root.addEventListener('contextmenu', (e) => e.preventDefault());
+    // the keyboard coming to the board (Tab) picks the cell it lands on
+    board.root.addEventListener('focusin', (e) => {
+      const el = e.target.closest && e.target.closest('.su-cell');
+      if (!el || !game || game.done || preview || lock || multi()) return;
+      const i = +el.dataset.cell;
+      if (sel !== i) { sel = i; renderAll(); }
     });
     $('su-back').addEventListener('click', () => { if (history.state && history.state.su) history.back(); else goBack(); });
     $('su-helpbtn').addEventListener('click', openHelp);
@@ -2604,7 +3332,7 @@ const SU = (() => {
     $('su-resume').addEventListener('click', () => setPaused(false));
     $('su-undo').addEventListener('click', (e) => { undo(); blurAfterPointer(e); });
     $('su-redo').addEventListener('click', (e) => { redo(); blurAfterPointer(e); });
-    $('su-erase').addEventListener('click', (e) => { eraseCell(sel); blurAfterPointer(e); });
+    $('su-erase').addEventListener('click', (e) => { if (multi()) erasePicks(); else eraseCell(sel); blurAfterPointer(e); });
     $('su-notes').addEventListener('click', (e) => { setMode(mode === 'notes' ? 'pen' : 'notes'); blurAfterPointer(e); });
     $('su-colour').addEventListener('click', (e) => { setMode(mode === 'colour' ? 'pen' : 'colour'); blurAfterPointer(e); });
     $('su-hintbtn').addEventListener('click', (e) => { askHint(); blurAfterPointer(e); });
@@ -2620,11 +3348,13 @@ const SU = (() => {
     // tapping beside the board lets go of the cell and the digit
     $('su-game').addEventListener('pointerdown', (e) => {
       if (e.target.closest('.su-board, .su-panel, .su-analysis, button')) return;
-      if (sel >= 0 || lock) { sel = -1; lock = 0; renderAll(); }
+      if (sel >= 0 || lock || multi()) { sel = -1; lock = 0; picks = new Set(); renderAll(); }
     });
 
     // home
-    $('su-tile-daily').addEventListener('click', () => show('daily'));
+    $('su-tile-daily').addEventListener('click', () => { dailyDay = null; calMonth = null; show('daily'); });
+    $('su-going-more').addEventListener('click', () => { goingAll = true; renderHome(); const first = $('su-going-list').querySelectorAll('.su-going-open')[4]; if (first) first.focus({ preventScroll: true }); });
+    $('su-daily-today').addEventListener('click', () => { showDay(todayKey()); const b = $('su-cal').querySelector('.is-today'); if (b) b.focus({ preventScroll: true }); });
     $('su-tile-library').addEventListener('click', () => show('library'));
     $('su-tile-train').addEventListener('click', () => show('train'));
     $('su-tile-import').addEventListener('click', openImport);
@@ -2711,11 +3441,33 @@ const SU = (() => {
 
     // stats
     $('su-stats-reset').addEventListener('click', () => ask(t('askReset'), t('askResetText'), [[t('no')], [t('yes'), () => {
-      store.stats = {}; store.solved = {}; store.times = {}; store.daily = {};
+      store.stats = {}; store.solved = {}; store.times = {}; store.daily = {}; store.dailyLate = {}; store.history = [];
       save(); renderStats();
     }, true]]));
+    $('su-games-more').addEventListener('click', () => {
+      const from = gamesShown;
+      gamesShown += 20;
+      renderGames();
+      const b = $('su-games-list').querySelectorAll('.su-game-row')[from];
+      if (b) b.focus({ preventScroll: true });
+    });
+    const chart = $('su-chart');
+    chart.addEventListener('pointermove', (e) => { const k = chartIndexAt(e); if (k !== chartAt) { chartAt = k; showChartTip(k); } });
+    chart.addEventListener('pointerleave', () => { if (document.activeElement !== chart) { chartAt = -1; showChartTip(-1); } });
+    chart.addEventListener('keydown', chartKey);
+    chart.addEventListener('focus', () => { if (chartAt < 0 && chartList.length) { chartAt = chartList.length - 1; showChartTip(chartAt); } });
+    chart.addEventListener('blur', () => { chartAt = -1; showChartTip(-1); });
+    if (typeof ResizeObserver !== 'undefined') {
+      let w = 0;
+      new ResizeObserver(() => {
+        const now = $('su-chart-svg').clientWidth;
+        if (view === 'stats' && now && Math.abs(now - w) > 1) { w = now; drawChart(); }
+      }).observe($('su-chart-svg'));
+    }
+    $('su-progress-file').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) progressChosen(f); });
 
     // solved card
+    $('su-solved-share').addEventListener('click', shareResult);
     $('su-solved-home').addEventListener('click', () => { closeDialog($('su-solved')); show('home'); });
     $('su-solved-path').addEventListener('click', () => { closeDialog($('su-solved')); openAnalysis(true); });
     $('su-solved-next').addEventListener('click', async () => {
@@ -2807,6 +3559,9 @@ const SU = (() => {
     show('home', { noHistory: true, noPush: true });
     if (!fromAddress()) libIndex().then(() => { if (view === 'home') renderHome(); }).catch(() => {});
     lastTick = performance.now();
+    // the copy for playing without a connection, once the page has loaded
+    if (document.readyState === 'complete') setTimeout(registerOffline, 600);
+    else window.addEventListener('load', () => setTimeout(registerOffline, 600), { once: true });
   }
 
   // ── For the tests ────────────────────────────────────────────────────────
@@ -2815,7 +3570,7 @@ const SU = (() => {
     return {
       view, lang, sel, lock, mode, paused,
       game: game ? {
-        id: game.id, kind: game.kind, level: game.level, n: game.n, givens: C.format(game.givens), values: C.format(game.values),
+        id: game.id, kind: game.kind, level: game.level, n: game.n, date: game.date, tier: game.tier, givens: C.format(game.givens), values: C.format(game.values),
         notes: Array.from(game.notes), colours: Array.from(game.colours).join(''), unique: game.unique, done: game.done, revealed: game.revealed,
         elapsed: Math.round(game.elapsed), mistakes: game.mistakes, hints: game.hints, undo: game.undo.length, redo: game.redo.length,
         solution: game.solution ? C.format(game.solution) : null, save: !!game.save,
@@ -2828,6 +3583,9 @@ const SU = (() => {
       review: review && review.digits ? { digits: C.format(review.digits), corners: review.corners, removed: review.removed ? [...review.removed] : [] } : null,
       create: { values: C.format(create.values), sel: create.sel, result: create.result ? { level: create.result.level } : null },
       libLevel, libPage, analysisSteps: analysisSteps.length,
+      picks: [...picks].sort((a, b) => a - b), dailyDay: shownDay(), calMonth, timesLevel, chartAt, chartBars: chartList.length,
+      going: R.inProgress(store.games, game && !game.done ? game.id : null).map((o) => o.id), history: store.history.length,
+      offline: { ready: offlineReady(), words: offlineWords, keeping: !!keeping, controlled: !!(navigator.serviceWorker && navigator.serviceWorker.controller) },
     };
   }
   const test = {
@@ -2840,6 +3598,14 @@ const SU = (() => {
     practiceAnswer() { return practice ? practice.steps.map((s) => ({ place: s.place, elim: s.elim })) : null; },
     review: (digits) => { review = review || {}; review.digits = C.parse(digits); review.conf = new Float32Array(81).fill(1); review.removed = new Map(); if (!reviewBoard) reviewBoard = B.create($('su-review-boardhost'), { id: 'review' }); importStage('review'); drawReview(); judgeReview(); return true; },
     tidy: (digits, conf) => { const r = tidyReading(C.parse(digits), Float32Array.from(conf)); return { digits: C.format(r.digits), removed: [...r.removed] }; },
+    // an entry of the history (SU_RECORD.entryOf) put in as it is
+    record(e) { store.history = R.addEntry(store.history, e); save(true); return store.history.length; },
+    pack: () => R.packFile(store),
+    // the words the Swedish page lacks (it falls back on the English)
+    wordsMissing: () => Object.keys(WORDS.en).filter((k) => !(k in WORDS.sv)),
+    keepLibrary: () => keepLibrary(),
+    libraryKept: () => libraryKept(),
+    warm: () => warmCache().then(() => true),
   };
 
   return { init, inspect, test, t };

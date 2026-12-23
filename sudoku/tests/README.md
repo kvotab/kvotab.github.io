@@ -1,9 +1,11 @@
 # Tests for sudoku.html (Sudoku)
 
-Three suites. The first two run in Node and need nothing else:
+Six suites. Four run in Node and need nothing else:
 
     node sudoku/tests/test-engine.js     # the engine, about ten seconds
     node sudoku/tests/test-scan.js       # the picture reader, about a minute
+    node sudoku/tests/test-record.js     # the record of play, at once
+    node sudoku/tests/test-picks.js      # several cells at once, at once
 
 `test-engine.js` checks the grid and the exact solver (a proper puzzle has
 one solution, an open one several, a broken one none; the node cap gives
@@ -49,8 +51,36 @@ read wrong everywhere, which the review shows at a glance and Adjust the
 corners mends.) `SU_PICTURES=<n>` and `SU_CAMERA=<n>` draw more
 than the 60 and 40 it draws by default.
 
-The third drives the page in headless Chrome, with real key presses, mouse
-clicks and touches:
+`test-record.js` checks the rules the page keeps its record by, with no page
+in them: days as the visitor's own calendar has them (over a month's, a
+year's and a leap day's end, 800 days stepped one by one), the daily
+puzzles' rule (the three puzzles of every day the same as the page has
+always given, each a number of the library, the archive from the page's
+first day), a puzzle solved on its own day or later (after midnight is
+later), the streak (it runs on to yesterday and today, a day missed ends it,
+only days solved on the day count, the best the longest run), which games
+are worth offering to carry on (a digit, a note or a colour of the
+player's), the history (a library game kept by its number, any other by its
+cells, a day's puzzle solved later marked so, the newest 1,000 kept, a
+level's last times), whether a time is a level's first, a new best or
+neither, the address that opens a puzzle again, and the progress file:
+written and read back with every field as it was; a file that is no JSON,
+of another kind or of a later version refused; and of any file only what
+has the right form kept, so that nothing in it reaches an object's
+prototype, a setting of the wrong type, a game with no puzzle or a move
+that is no move is left out, and a game to carry on that is not there is
+none.
+
+`test-picks.js` checks what happens to several cells at once: a digit
+noted in every empty one, taken out of all when every empty one has it, and
+back as it was when pressed twice; a colour put on all and taken off all;
+Erase taking the player's digits first (never a clue), then the notes, then
+the colours, and in colour mode the colours; and the cells a drag passes
+over, a cell at a time, from where it started to where it ended, none twice,
+in the fewest steps.
+
+The fifth and sixth drive the page in headless Chrome, with real key
+presses, mouse clicks and touches:
 
     python3 resources/tests/serve.py 8867
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -58,6 +88,7 @@ clicks and touches:
       --user-data-dir=/tmp/sutest --disable-gpu --mute-audio about:blank
 
     python3 sudoku/tests/test-ui.py      # about two minutes
+    python3 sudoku/tests/test-ui-more.py # about two minutes
 
 Check the ports first (`lsof -nP -iTCP:<port> -sTCP:LISTEN`): other sessions
 use ports too. `SU_HTTP_PORT` and `SU_CDP_PORT` choose others, `SU_SHOTS=<dir>`
@@ -95,6 +126,77 @@ every key are on the screen and clear of each other, cells are 30 px or
 more, and on a touch screen a tap on a cell and a key fills it and the
 hint card stays on the screen. Last, a game left half done is offered on
 the home page after a reload, its digit and its undo kept.
+
+`test-ui-more.py` tries the rest, in eleven parts, each in a tab of its own
+and each runnable by its name (`board menu full card daily going stats file
+offline layout help`, any of them after the command):
+
+  * board: the board a grid of nine rows to a screen reader, with one cell
+    the Tab key comes to and the keyboard going with the arrows; several
+    cells picked by a mouse dragged along a row, a finger down a column, and
+    Ctrl or the Command key with a click (a cell picked again taken out); a
+    digit then a note in every empty one and taken out of all, undone in one
+    step; a colour on all of them and Erase taking it off; Erase taking the
+    player's digits first, then the notes; and what picks nothing more: a
+    press that stays in its cell, a drag with a digit held, notes mode's own
+    click on a note; no menu of the browser's on a right click.
+  * menu: the game menu by the arrows, Home and End, round its ends and past
+    what cannot be used, closed by Esc with the keyboard back on its button.
+  * full: a board full but not solved said so, the game going on.
+  * card: the card at the end of a game: a level's first, a new best with
+    the best before it, or the best and the average; the result shared by
+    the device with the address that opens the puzzle (a library puzzle's by
+    its number), or copied where there is no sharing; neither line nor Share
+    for a game shown solved, which the history leaves out.
+  * daily: the daily puzzles of earlier days: the calendar on today, the
+    days to come no buttons, the months back to the first daily puzzle's and
+    no further (the keyboard on the other arrow there); a puzzle of yesterday
+    solved today kept as solved later, with a ring, a card that says so, the
+    key to the marks and no streak; today's with a dot and a streak of one,
+    on the home page's tile too.
+  * going: the games in progress on the home page: the four played last
+    under the one to carry on, the rest at a press, a card opening its game
+    where it was left, a game put away after a question (No keeps it), and a
+    game opened and left untouched not offered.
+  * stats: a time chart of a level's last games: columns as tall as their
+    times and no wider than 24 px, the average line where the average is,
+    the fastest named, a column's words to a pointer and to the keys (Tab,
+    the arrows, Home, End, Esc), a tab for each level; the games listed,
+    twenty and then the rest, each played again, a library puzzle by its
+    number and any other by its clues; and Reset statistics forgetting them.
+  * file: progress saved to a file named by the day, holding the history and
+    the game in progress; everything forgotten and loaded back from the file,
+    through the browser's own file chooser, after a question (Cancel changes
+    nothing); a file that is no JSON, of another kind or of a later version
+    refused in words; and a file that reaches for an object's prototype
+    changing nothing but what it may.
+  * offline: the page's copy, with a server of the test's own on port 8868
+    (`SU_OFFLINE_PORT`), which it stops to take the network away: what the
+    first visit keeps (the page, its scripts, the worker, the library's
+    index and the digit reader, one version of each); the page coming up
+    from the copy at both its addresses; a level whose puzzles are not kept
+    giving a puzzle made on the device, and saying why; the whole library
+    kept from Settings › Offline, and a level's next puzzle then coming from
+    it; and a server that takes the request and never answers giving the
+    page from its copy in about six seconds. What that address keeps is
+    cleared first and last; the part is skipped, failing, when the port is
+    taken.
+  * layout: all of that at the seven sizes above, with a store of games in
+    progress and a history: nothing sideways, the calendar's days and arrows
+    36 px or more, a column's words within the screen at either end, and the
+    card at the end of a game on the screen with Share on it.
+  * help: every word of the page in Swedish too, and the Help's sections on
+    the additions in both languages.
+
+Nothing reaches the real clipboard, the device's sharing or a real file:
+the page is given stand-ins that keep what they are handed. Nothing is
+given a length of time to happen in: the page is asked until the thing is
+so, for `SU_WAIT` seconds at the most (60), and a question the browser
+leaves unanswered for twice that (two minutes at least) ends the part,
+naming the question; `SU_SLOW=<n>` slows the page's thread n times and
+`SU_LAG=<ms>` adds that much to every request, to try that. No box of the
+browser's own may open, and no part may leave an error on the page or on
+its console.
 
 ## The library and the digit reader
 

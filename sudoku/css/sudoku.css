@@ -123,7 +123,7 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
 }
-.su [hidden], .su-menu[hidden], .su-toast[hidden], .su-drop[hidden] { display: none !important; }
+.su [hidden], .su-menu[hidden], .su-toast[hidden], .su-drop[hidden], .su-dialog [hidden] { display: none !important; }
 /* buttons take the page's font; :where() keeps this from outweighing any class */
 :where(.su, .su-menu, .su-dialog) button { font: inherit; color: inherit; }
 .su-noscript { position: fixed; left: 16px; right: 16px; top: 80px; text-align: center; }
@@ -147,7 +147,9 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-iconbtn svg { width: 19px; height: 19px; }
 .su-iconbtn:focus-visible, .su-btn:focus-visible, .su-tool:focus-visible, .su-key:focus-visible,
 .su-tile:focus-visible, .su-level:focus-visible, .su-choice:focus-visible, .su-link:focus-visible,
-.su-libcell:focus-visible, .su-menu-item:focus-visible, .su-seg-btn:focus-visible, .su-lessoncard:focus-visible {
+.su-libcell:focus-visible, .su-menu-item:focus-visible, .su-seg-btn:focus-visible, .su-lessoncard:focus-visible,
+.su-continue:focus-visible, .su-going-open:focus-visible, .su-daily-card:focus-visible, .su-cal-day:focus-visible,
+.su-game-row:focus-visible, .su-chart:focus-visible, .su-swatch:focus-visible, .su-step:focus-visible {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
 }
@@ -365,8 +367,22 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-tile-text b { display: block; font-size: 15.5px; }
 .su-tile-text small { display: block; margin-top: 2px; color: var(--text-muted); font-size: 13px; }
 @media (hover: hover) {
-  .su-level:hover, .su-tile:hover, .su-continue:hover, .su-choice:hover, .su-lessoncard:hover { border-color: var(--accent-line); }
+  .su-level:hover, .su-tile:hover, .su-continue:hover, .su-choice:hover, .su-lessoncard:hover, .su-going-item:hover, .su-game-row:hover { border-color: var(--accent-line); }
 }
+
+/* The other games in progress: a card each, the × puts one away. */
+.su-going { margin-top: 8px; }
+.su-going-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.su-going-item { display: flex; align-items: center; min-width: 0; border: 1px solid var(--su-card-line); border-radius: 14px; background: var(--su-card); }
+.su-going-open { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 4px 10px 10px; border: 0; border-radius: 13px; background: none; text-align: left; cursor: pointer; }
+.su-going-mini { flex: none; width: 56px; height: 56px; }
+.su-going-mini svg { display: block; width: 100%; height: 100%; }
+.su-going-text { min-width: 0; }
+.su-going-text b { display: block; overflow: hidden; font-size: 15px; white-space: nowrap; text-overflow: ellipsis; }
+.su-going-text b::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--lv); vertical-align: 1px; }
+.su-going-text small { display: block; margin-top: 3px; color: var(--text-muted); font-size: 13px; }
+.su-going-away { width: 40px; height: 40px; margin-right: 6px; }
+.su-going-more { margin-top: 6px; }
 
 /* ── The game ────────────────────────────────────────────────────────── */
 
@@ -409,7 +425,8 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   border-radius: 6px;
   background: var(--su-thick);
   container-type: size;
-  touch-action: manipulation;
+  /* a finger's drag picks cells; two fingers still zoom */
+  touch-action: pinch-zoom;
   user-select: none;
   -webkit-user-select: none;
   box-shadow: var(--su-shadow);
@@ -437,6 +454,10 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   transition: background-color 0.12s;
 }
 .su-cell > .su-v, .su-cell > .su-n { grid-area: 1 / 1; }
+.su-cell:focus { outline: none; }
+.su-cell:focus-visible { z-index: 1; outline: 2px solid var(--accent-line); outline-offset: -2px; }
+/* The rows a screen reader reads the cells in: there, but taking no room. */
+.su-row-a11y { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
 .su-v {
   display: flex;
   align-items: center;
@@ -475,6 +496,7 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-cell.is-peer { background: var(--su-peer); }
 .su-cell.is-same { background: var(--su-same); }
 .su-cell.is-sel { background: var(--su-sel); }
+.su-cell.is-pick { box-shadow: inset 0 0 0 0.45cqmin var(--su-sel-ring); }
 .su-cell.is-dim { opacity: 0.55; }
 .su-cell.is-conflict .su-v { color: var(--su-bad); }
 .su-cell.is-conflict { background: var(--su-bad-bg); }
@@ -861,6 +883,8 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 /* ── Daily ───────────────────────────────────────────────────────────── */
 
+.su-daily-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 4px 0 16px; }
+.su-daily-head .su-lead { flex: 1 1 260px; margin: 0; }
 .su-daily-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .su-daily-card { display: grid; gap: 10px; align-content: start; padding: 14px; border: 1px solid var(--su-card-line); border-radius: 16px; background: var(--su-card); text-align: left; cursor: pointer; }
 @media (max-width: 560px) {
@@ -873,15 +897,30 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-daily-card b { font-size: 16px; }
 .su-daily-card small { color: var(--text-muted); font-size: 13px; }
 .su-daily-card.is-done { border-color: color-mix(in srgb, var(--lv) 50%, var(--su-card-line)); }
+.su-daily-card.is-late { border-color: color-mix(in srgb, var(--lv) 45%, var(--su-card-line)); border-style: dashed; }
 .su-cal { max-width: 460px; margin: 22px auto 0; padding: 14px; border: 1px solid var(--su-card-line); border-radius: 16px; background: var(--su-card); }
 .su-cal-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; margin-bottom: 10px; font-weight: 600; }
 .su-cal-head small { color: var(--text-muted); font-weight: 400; }
 .su-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; font-size: 13px; }
 .su-cal-grid .su-cal-dow { color: var(--text-muted); font-size: 11.5px; font-family: var(--font-mono); padding-bottom: 4px; }
+.su-cal-nav { display: flex; align-items: center; gap: 2px; }
+.su-cal-title { min-width: 9em; text-align: center; }
+.su-cal-step { width: 36px; height: 36px; }
+.su-cal-step:disabled { opacity: 0.3; cursor: default; }
 .su-cal-day { position: relative; height: 42px; display: grid; place-items: center; border-radius: 9px; color: var(--text-secondary); }
+button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: inherit; color: var(--text-primary); cursor: pointer; }
+.su-cal-day.is-off { color: var(--text-muted); opacity: 0.5; }
+.su-cal-day.is-shown { background: var(--su-same); font-weight: 600; }
 .su-cal-day.is-today { box-shadow: inset 0 0 0 2px var(--accent-line); color: var(--text-primary); font-weight: 600; }
-.su-cal-day .su-cal-marks { position: absolute; bottom: 4px; left: 0; right: 0; display: flex; justify-content: center; gap: 2px; }
-.su-cal-day .su-cal-marks i { width: 5px; height: 5px; border-radius: 50%; background: var(--lv); }
+.su-cal-num { margin-top: -6px; }
+.su-cal-day .su-cal-marks { position: absolute; bottom: 5px; left: 0; right: 0; display: flex; justify-content: center; gap: 3px; }
+.su-cal-day .su-cal-marks i { width: 6px; height: 6px; border-radius: 50%; background: var(--lv); }
+.su-cal-day .su-cal-marks i.is-late { background: transparent; box-shadow: inset 0 0 0 1.5px var(--lv); }
+@media (hover: hover) { button.su-cal-day:hover { background: var(--su-key-bg-hover); } button.su-cal-day.is-shown:hover { background: var(--su-same); } }
+.su-cal-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; margin-top: 10px; color: var(--text-muted); font-size: 12.5px; }
+.su-cal-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.su-cal-legend i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); }
+.su-cal-legend i.is-late { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-secondary); }
 
 /* ── Lessons ─────────────────────────────────────────────────────────── */
 
@@ -962,6 +1001,35 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-stat-table th { color: var(--text-muted); font-weight: 500; font-size: 12.5px; }
 .su-stat-table .su-lvdot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--lv); }
 
+/* Your times: a column a game in the level's colour, the average dashed. */
+.su-times .su-seg { margin-bottom: 10px; }
+.su-times-lead { margin: 0 0 10px; color: var(--text-secondary); font-size: 14px; line-height: 1.5; }
+.su-chart { position: relative; padding: 10px 12px 8px; border: 1px solid var(--su-card-line); border-radius: 14px; background: var(--su-card); }
+.su-chart-svg { width: 100%; height: 200px; }
+.su-chart-svg svg { display: block; width: 100%; height: 200px; overflow: visible; }
+.su-chart-grid { stroke: var(--su-card-line); stroke-width: 1; shape-rendering: crispEdges; }
+.su-chart-grid.is-base { stroke: var(--su-thin); }
+.su-chart-axis { fill: var(--text-muted); font: 11px var(--font-mono); }
+.su-chart-hit { fill: transparent; }
+.su-chart-hit.is-on { fill: var(--su-peer); }
+.su-chart-bar { fill: var(--lv); }
+.su-chart-bar.is-on { fill: color-mix(in srgb, var(--lv) 75%, var(--text-primary)); }
+.su-chart-avg { stroke: var(--text-secondary); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.su-chart-avgword, .su-chart-best { paint-order: stroke; stroke: var(--su-card); stroke-width: 3px; stroke-linejoin: round; }
+.su-chart-avgword { fill: var(--text-secondary); font: 11px var(--font-sans); }
+.su-chart-best { fill: var(--text-primary); font: 600 11px var(--font-mono); }
+.su-chart-tip { position: absolute; z-index: 2; padding: 6px 10px; border-radius: 9px; background: var(--su-given); color: var(--su-cell); font-size: 12.5px; line-height: 1.35; white-space: nowrap; pointer-events: none; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); }
+.su-chart-tip b { display: block; font: 600 14px var(--font-mono); }
+
+/* Your games: every game solved, the latest first; a press plays it again. */
+.su-games-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.su-game-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border: 1px solid var(--su-card-line); border-radius: 12px; background: var(--su-card); text-align: left; cursor: pointer; }
+.su-game-row .su-lvdot { width: 9px; height: 9px; border-radius: 50%; background: var(--lv); }
+.su-game-text b { display: block; overflow: hidden; font-size: 14.5px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.su-game-text small { display: block; margin-top: 1px; color: var(--text-muted); font-size: 12.5px; }
+.su-game-time { font: 500 15px var(--font-mono); font-variant-numeric: tabular-nums; }
+#su-games-more { margin-top: 8px; }
+
 /* ── Dialogs ─────────────────────────────────────────────────────────── */
 
 .su-dialog {
@@ -991,6 +1059,8 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-check { display: flex; align-items: center; gap: 10px; min-height: 34px; font-size: 15px; cursor: pointer; }
 .su-check input { flex: none; }
 .su-set .su-seg { margin-top: 2px; }
+.su-set-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.su-offline-line:empty { display: none; }
 .su-help-body h3 { margin: 18px 0 6px; font-size: 16px; }
 .su-help-body p, .su-help-body li { font-size: 14.5px; line-height: 1.55; color: var(--text-secondary); }
 .su-help-body ul { padding-left: 20px; margin: 4px 0 8px; }
@@ -1005,6 +1075,10 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-solved-stats div { padding: 10px 6px; border-radius: 12px; background: var(--su-page); }
 .su-solved-stats dt { color: var(--text-muted); font-size: 12px; }
 .su-solved-stats dd { margin: 2px 0 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.su-dialog > .su-solved-best { margin: 4px 20px 6px; font-size: 14.5px; }
+.su-dialog > .su-solved-best.is-best { color: var(--su-key); font-weight: 600; }
+.su-solved-share { display: flex; justify-content: center; margin: 4px 20px 0; }
+.su-btn-quiet { min-height: 36px; padding: 0 12px; color: var(--text-secondary); font-size: 14px; }
 
 .su-toast {
   position: fixed;

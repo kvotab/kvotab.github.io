@@ -1,10 +1,11 @@
 # Sudoku
 
 Sudoku for computer, iPad and iPhone: 70,000 puzzles in seven levels from
-beginner to extreme, a daily puzzle, hints in four steps that teach the
-technique behind each move, lessons and training for the techniques, a solver
-that solves any valid puzzle and explains every step, and puzzles read from a
-photo or the camera.
+beginner to extreme, three daily puzzles and those of every day before, hints
+in four steps that teach the technique behind each move, lessons and training
+for the techniques, a solver that solves any valid puzzle and explains every
+step, puzzles read from a photo or the camera, your times and games, and play
+without a connection.
 
 **Page:** [`sudoku.html`](../sudoku.html) · **On the web:** <https://kvotab.se/sudoku.html>
 
@@ -20,6 +21,10 @@ python3 resources/tests/serve.py 8000
 ```
 
 and open <http://127.0.0.1:8000/sudoku.html>.
+
+`sudoku-sw.js`, the service worker that keeps the page's copy for playing
+without a connection, stays at the top beside the page as well: a service
+worker reaches only the addresses at or under its own place.
 
 ### Only this tool
 
@@ -46,6 +51,8 @@ folder.
 | `js/sudoku-text.js`, `js/sudoku-lessons.js` | the names, descriptions and hints of the techniques, and a lesson for each, in English and Swedish |
 | `js/sudoku-scan.js` | reading a puzzle off a picture |
 | `js/sudoku-board.js` | the board, for play, for the lessons and for printing |
+| `js/sudoku-picks.js` | several cells at once: a digit, a colour or Erase on all of them, and the cells a drag passes over |
+| `js/sudoku-record.js` | the record of play: days and the daily puzzles' rule, the streak, the games in progress, the history of games solved, and the progress file |
 | `js/sudoku-worker.js` | new puzzles and pictures, off the page |
 | `js/sudoku.js` | the page and its views |
 | `data/l<level>-<chunk>.txt`, `data/index.json` | the library: seven levels of 10,000 puzzles, each graded |
@@ -60,7 +67,10 @@ folder.
 ```sh
 node sudoku/tests/test-engine.js    # the solvers, the techniques and the library, about ten seconds
 node sudoku/tests/test-scan.js      # the picture reader, about a minute
+node sudoku/tests/test-record.js    # the record of play, the daily puzzles' rule and the progress file
+node sudoku/tests/test-picks.js     # several cells at once
 python3 sudoku/tests/test-ui.py     # needs a server and a headless Chrome
+python3 sudoku/tests/test-ui-more.py  # the same, and a port of its own to play without a connection
 ```
 
 [tests/README.md](tests/README.md) says what each test checks and against what,
