@@ -1935,10 +1935,11 @@ async def offline(page):
         end = time.monotonic() + LIMIT
         while time.monotonic() < end:
             try:
-                (await asyncio.to_thread(urllib.request.urlopen, f'{origin}/robots.txt', None, 5)).read()
+                (await asyncio.to_thread(urllib.request.urlopen, f'{origin}/gitarr.html', None, 5)).read()
                 return p
             except OSError:
                 await asyncio.sleep(0.05)
+        down(p)
         raise RuntimeError('the server did not start')
 
     def down(p):
@@ -1956,8 +1957,9 @@ async def offline(page):
       return navigator.serviceWorker.controller !== null && [new URL('./gitarr.html', location.href).href, ...performance.getEntriesByType('resource').map(e => e.name)]
         .filter(u => u.startsWith(location.origin) && !u.endsWith('/gitarr-sw.js')).every(u => have.has(u));
     })()"""
-    server = await serve()
+    server = None
     try:
+        server = await serve()
         await page.load(origin=origin)
         check('the first visit: all that the page is made of is kept', await page.until(kept), True)
         scope = await page.js('navigator.serviceWorker.getRegistrations().then(r => r.map(x => new URL(x.scope).pathname))')
@@ -2025,7 +2027,7 @@ async def offline(page):
         trouble.shutdown()
         trouble.server_close()
     finally:
-        if server.poll() is None:
+        if server and server.poll() is None:
             down(server)
         shutil.rmtree(site)      # links and one page, all made above
 
