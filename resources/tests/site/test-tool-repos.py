@@ -11,6 +11,8 @@ For each list, scripts/tool-repos/<tool>.txt, build.py works out the tool's repo
     only this tool that the build rewrites, and site.js's menu is written as the build expects;
   * what it holds comes from git, but for the README, index.html and .gitignore it writes, and
     none of it is the site's own (CNAME, robots.txt, sitemap.xml, 404.html);
+  * what comes along as a licence or a notice is a text, not a script or a style that only has the
+    word in its name;
   * each page it holds loads, by its own tags and its styles' url(), only files it holds, read
     from the page's folder;
   * each relative import, export from, import(), require() and importScripts() of a literal path,
@@ -78,6 +80,9 @@ for list_file in sorted(build.HERE.glob('*.txt')):
     check(f'{name}: what it holds comes from git, but what it writes', not alien, ', '.join(alien[:5]))
     own = sorted(f for f in files if f in build.NEVER - WRITTEN)
     check(f'{name}: it holds none of the site\'s own files', not own, ', '.join(own))
+    stray = sorted(f for f, why in b.why.items()
+                   if why.startswith('terms of') and f.endswith(('.js', '.mjs', '.cjs', '.css', '.py', '.jl', '.sh')))
+    check(f'{name}: what it holds as a licence or a notice is a text', not stray, ', '.join(stray[:5]))
 
     missing = []
     for page in sorted(f for f in files if f.endswith('.html') and f not in WRITTEN):

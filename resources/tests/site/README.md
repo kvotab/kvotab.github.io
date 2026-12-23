@@ -184,7 +184,7 @@ README that a sparse checkout left out is skipped.
 
 ## test-tool-repos.py
 
-    python3 resources/tests/site/test-tool-repos.py    # expect 135/135
+    python3 resources/tests/site/test-tool-repos.py    # expect 150/150
 
 Each list in `scripts/tool-repos/` still makes its tool's repository from
 `HEAD`, and that repository holds what it loads. For each list, `build.py`
@@ -192,11 +192,13 @@ works out the repository, and the test checks that it builds at all (every
 path the list names is there, the tool's README has the section the build
 rewrites, `site.js`'s menu is written as the build expects); that what it
 holds comes from git, but for the README, `index.html` and `.gitignore` it
-writes, and none of it is the site's own; that its pages and styles load, and
-its scripts import, only files it holds; that its Markdown links reach files
-it holds, GitHub or kvotab.se; that its pages, and the HTML its scripts write,
-link a page at the top that it does not hold only on kvotab.se; that it holds
-no Google API key (the Data Browser's Drive settings are left empty); and that
+writes, and none of it is the site's own; that what comes along as a licence
+or a notice is a text, not a script or a style that only has the word in its
+name; that its pages and styles load, and its scripts import, only files it
+holds; that its Markdown links reach files it holds, GitHub or kvotab.se; that
+its pages, and the HTML its scripts write, link a page at the top that it does
+not hold only on kvotab.se; that it holds no Google API key (the Data
+Browser's Drive settings are left empty); and that
 `scripts/tool-repos/README.md` has a row for the list. No server and no
 browser. What a script loads by a name made when it
 runs is not seen: serving a built repository alone and running the tool's

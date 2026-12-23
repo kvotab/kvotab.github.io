@@ -76,7 +76,9 @@ CSS_URL = re.compile(r'''url\(\s*(["']?)([^"')\s]+)\1\s*\)''')
 PIECES = re.compile(r'''(?:(["'])[\w.@-]+\1\s*,\s*)+(["'])[\w.@-]+\2''')
 PIECE = re.compile(r'''["']([\w.@-]+)["']''')
 TEMPLATE = re.compile(r'`([^`$\s]+?)\$\{')   # `./smui/js/smui-hdf5-worker.js?v=${v}`, `smui-mat.js${v}`
-LICENCE = re.compile(r'licen[cs]e|notice|copying', re.I)
+# A text of terms, by its name: LICENSE, gsa.LICENSE, LICENSES-LZ4.txt, THIRD-PARTY-NOTICES.md. A script or a
+# style that only has the word in its name (test-sl-notices.js) is none.
+LICENCE = re.compile(r'(?:licen[cs]e|notice|copying)(?!.*\.(?:js|mjs|cjs|css|py|jl|sh)$)', re.I)
 # A link to a page at the top, in a page or in the HTML a script writes:
 # href="privacy.html#google-drive", href="./facsimile.html". Not a test's a[href^="privacy.html"],
 # nor a page a script opens and talks to.
