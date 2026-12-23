@@ -18,13 +18,14 @@
    comes from outside the page, but the page sets it as text all the same.
 
    Cells are named r3c5 (row 3, column 5); boxes are numbered 1-9 in
-   reading order.
+   reading order. refs(text) finds those names in a text again, with the
+   cells each of them means.
    ========================================================================== */
 
 const SU_TEXT = ((C) => {
   'use strict';
 
-  const { ROW, COL, BOX, UNITS, DIGITS, POP, BIT } = C;
+  const { ROW, COL, BOX, UNITS, DIGITS, BIT } = C;
 
   // ── Names and one-liners ────────────────────────────────────────────────
 
@@ -291,7 +292,7 @@ const SU_TEXT = ((C) => {
   const H = {
     fullHouse: (x, X, st, s, sv) => [
       sv ? `Titta på ${X.unit(x.unit)}.` : `Look at ${X.unit(x.unit)}.`,
-      sv ? `${X.unit(x.unit)} har bara ${X.cell(x.cell)} tom.` : `${X.unit(x.unit)} has only ${X.cell(x.cell)} empty.`,
+      sv ? `${X.cap(X.unit(x.unit))} har bara ${X.cell(x.cell)} tom.` : `${X.cap(X.unit(x.unit))} has only ${X.cell(x.cell)} empty.`,
       sv ? `Den enda siffran som saknas i ${X.unit(x.unit)} är ${x.digit}, så ${X.cell(x.cell)} är ${x.digit}.` : `The only digit missing from ${X.unit(x.unit)} is ${x.digit}, so ${X.cell(x.cell)} is ${x.digit}.`,
     ],
     hiddenSingleBox: (x, X, st, s, sv) => H.hiddenSingleLine(x, X, st, s, sv),
@@ -440,7 +441,7 @@ const SU_TEXT = ((C) => {
     ],
     sueDeCoq: (x, X, st, s, sv) => [
       sv ? `Titta där ${X.unit(x.box)} möter ${X.unit(x.line)}.` : `Look where ${X.unit(x.box)} meets ${X.unit(x.line)}.`,
-      sv ? `${X.cells(x.cells)} har ${X.digits(x.digits)}. ${X.cells(x.lineCells)} i linjen har bara ${X.digits(x.lineDigits)}, ${X.cells(x.boxCells)} i boxen bara ${X.digits(x.boxDigits)}.` : `${X.cells(x.cells)} hold ${X.digits(x.digits)}. ${X.cells(x.lineCells)} in the line hold only ${X.digits(x.lineDigits)}, ${X.cells(x.boxCells)} in the box only ${X.digits(x.boxDigits)}.`,
+      sv ? `${X.cells(x.cells)} har ${X.digits(x.digits)}. ${X.cells(x.lineCells)} i linjen har bara ${X.digits(x.lineDigits)}, ${X.cells(x.boxCells)} i boxen bara ${X.digits(x.boxDigits)}.` : `${X.cells(x.cells)} hold ${X.digits(x.digits)}. ${X.cells(x.lineCells)} in the line ${x.lineCells.length === 1 ? 'holds' : 'hold'} only ${X.digits(x.lineDigits)}, ${X.cells(x.boxCells)} in the box only ${X.digits(x.boxDigits)}.`,
       sv ? `Tillsammans måste de rymma alla de siffrorna, så linjens siffror stannar i linjens del och boxens i boxens. Ta bort ${X.elims(st.elim)}.` : `Together they must hold all of those digits, so the line's digits stay in the line's part and the box's in the box's. Remove ${X.elims(st.elim)}.`,
     ],
     forcingChain: (x, X, st, s, sv) => forcingWords(x, X, st, sv),
@@ -557,7 +558,39 @@ const SU_TEXT = ((C) => {
     return { title, text: parts[Math.min(level, 4) - 2] };
   }
 
-  return { NAMES, SHORT, name, short, hint, words: WORDS, chainWords, logWords };
+  // ── The names in the words ──────────────────────────────────────────────
+
+  // A text cut at the cells and units it names: [{ text, cells }], `cells`
+  // the cells meant, or null for the words between. The number after a
+  // comma belongs to the name only in the plural: 'In box 8, 1 and 5 can
+  // only go in ...' names one box and two digits.
+  const NAMED = /\b(?:r[1-9]+c[1-9]+(?:\/r[1-9]+c[1-9]+)*|(?:rows|columns|boxes|raderna|kolumnerna|boxarna) [1-9](?:, [1-9])*(?: (?:and|och) [1-9])?|(?:row|column|box|rad|kolumn) [1-9])(?![0-9])/gi;
+  function refs(text) {
+    const out = [];
+    let at = 0;
+    for (const m of String(text).matchAll(NAMED)) {
+      if (m.index > at) out.push({ text: text.slice(at, m.index), cells: null });
+      out.push({ text: m[0], cells: cellsOf(m[0]) });
+      at = m.index + m[0].length;
+    }
+    if (at < text.length) out.push({ text: text.slice(at), cells: null });
+    return out;
+  }
+  function cellsOf(name) {
+    const out = new Set();
+    if (/^r[1-9]+c/i.test(name)) {
+      for (const one of name.split('/')) {
+        const [, rows, cols] = /^r([1-9]+)c([1-9]+)$/i.exec(one);
+        for (const r of rows) for (const c of cols) out.add((r - 1) * 9 + (c - 1));
+      }
+    } else {
+      const first = /^r/i.test(name) ? 0 : /^[ck]/i.test(name) ? 9 : 18;
+      for (const n of name.match(/[1-9]/g)) for (const i of UNITS[first + (n - 1)]) out.add(i);
+    }
+    return [...out].sort((a, b) => a - b);
+  }
+
+  return { NAMES, SHORT, name, short, hint, words: WORDS, chainWords, logWords, refs };
 })(typeof SU_CORE !== 'undefined' ? SU_CORE : require('./sudoku-core.js'));
 
 if (typeof module !== 'undefined' && module.exports) module.exports = SU_TEXT;

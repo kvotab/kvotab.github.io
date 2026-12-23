@@ -6,8 +6,9 @@
    so that Node can run it (sudoku/tests/test-picks.js).
 
    A change is [cell, field, before, after], field 'n' for the notes (a
-   mask, bit d-1 for digit d), 'k' for the colour (0 none, 1-6) and 'v' for
-   the digit, as the page's moves are; a list of them is undone as one.
+   mask, bit d-1 for digit d), 'k' for the colour (0 none, 1-6), 'm' for the
+   notes' own colours (three bits a digit) and 'v' for the digit, as the
+   page's moves are (sudoku-moves.js); a list of them is undone as one.
    ========================================================================== */
 
 const SU_PICKS = (() => {
@@ -37,6 +38,21 @@ const SU_PICKS = (() => {
     const to = all ? 0 : k;
     const out = [];
     for (const i of list) if (colourOf[i] !== to) out.push([i, 'k', colourOf[i], to]);
+    return out;
+  }
+
+  // The same for one digit's notes: the colour on the note of `d` in each
+  // of the cells that has it, or off all of those that have it already.
+  function noteColours(values, picks, noteMasks, marks, d, k) {
+    const at = 3 * (d - 1);
+    const list = [...picks].filter((i) => !values[i] && (noteMasks[i] & BIT[d]));
+    const all = k && list.length && list.every((i) => ((marks[i] >>> at) & 7) === k);
+    const to = all ? 0 : k;
+    const out = [];
+    for (const i of list) {
+      const after = ((marks[i] & ~(7 << at)) | (to << at)) >>> 0;
+      if (after !== marks[i]) out.push([i, 'm', marks[i], after]);
+    }
     return out;
   }
 
@@ -71,7 +87,7 @@ const SU_PICKS = (() => {
     return out;
   }
 
-  return { notes, colours, erase, along };
+  return { notes, colours, noteColours, erase, along };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = SU_PICKS;

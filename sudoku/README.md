@@ -4,8 +4,9 @@ Sudoku for computer, iPad and iPhone: 70,000 puzzles in seven levels from
 beginner to extreme, three daily puzzles and those of every day before, hints
 in four steps that teach the technique behind each move, lessons and training
 for the techniques, a solver that solves any valid puzzle and explains every
-step, puzzles read from a photo or the camera, your times and games, and play
-without a connection.
+step, puzzles read from a photo or the camera, a puzzle or a game as it stands
+handed on by a link or a QR code, your times and games, and play without a
+connection.
 
 **Page:** [`sudoku.html`](../sudoku.html) · **On the web:** <https://kvotab.se/sudoku.html>
 
@@ -33,13 +34,13 @@ To fetch this tool without the rest of the repository:
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
 cd kvotab.github.io
-git sparse-checkout set sudoku resources vendors
+git sparse-checkout set sudoku cyklar resources vendors
 ```
 
-That fetches this folder and the site's shared `resources/` and `vendors/`, with
-the pages at the top of the repository but not the history (drop `--depth 1` to
-have it). Serve it as above. The other pages come along, but each needs its own
-folder.
+That fetches this folder, `cyklar/` (whose QR codes a shared puzzle uses), and
+the site's shared `resources/` and `vendors/`, with the pages at the top of the
+repository but not the history (drop `--depth 1` to have it). Serve it as above.
+The other pages come along, but each needs its own folder.
 
 ## What is in this folder
 
@@ -49,10 +50,12 @@ folder.
 | `js/sudoku-logic.js` | solving as a person does: the techniques, from the easiest up |
 | `js/sudoku-gen.js` | making a puzzle of a chosen level |
 | `js/sudoku-text.js`, `js/sudoku-lessons.js` | the names, descriptions and hints of the techniques, and a lesson for each, in English and Swedish |
-| `js/sudoku-scan.js` | reading a puzzle off a picture |
-| `js/sudoku-board.js` | the board, for play, for the lessons and for printing |
+| `js/sudoku-words.js` | everything else the page says, and its Help, in English and Swedish |
+| `js/sudoku-scan.js` | reading a puzzle off a picture: the grid found, its digits read, and the reading held against the rule that a printed puzzle has one solution |
+| `js/sudoku-board.js` | the board, for play, for the lessons, for a picture's reading and for printing |
+| `js/sudoku-moves.js` | moves: done and taken back, from one position to another, the colours of single notes, and the way back to before a game went wrong |
 | `js/sudoku-picks.js` | several cells at once: a digit, a colour or Erase on all of them, and the cells a drag passes over |
-| `js/sudoku-record.js` | the record of play: days and the daily puzzles' rule, the streak, the games in progress, the history of games solved, and the progress file |
+| `js/sudoku-record.js` | the record of play: days and the daily puzzles' rule, the streak, the games in progress, the next puzzle of a level, the history of games solved, the addresses of puzzles and of games as they stand, and the progress file |
 | `js/sudoku-worker.js` | new puzzles and pictures, off the page |
 | `js/sudoku.js` | the page and its views |
 | `data/l<level>-<chunk>.txt`, `data/index.json` | the library: seven levels of 10,000 puzzles, each graded |
@@ -62,6 +65,10 @@ folder.
 | `css/sudoku.css` | the page's layout |
 | `tests/` | the tests |
 
+The files for the engine, the words, the pictures, the moves and the record know
+nothing of the page, so Node runs them as they are for the tests. The QR code of
+a shared puzzle is made by `../cyklar/js/cyklar-qr.js`.
+
 ## Tests
 
 ```sh
@@ -69,8 +76,12 @@ node sudoku/tests/test-engine.js    # the solvers, the techniques and the librar
 node sudoku/tests/test-scan.js      # the picture reader, about a minute
 node sudoku/tests/test-record.js    # the record of play, the daily puzzles' rule and the progress file
 node sudoku/tests/test-picks.js     # several cells at once
+node sudoku/tests/test-moves.js     # moves, done and taken back
+node sudoku/tests/test-words.js     # the words in both languages, and the Help
 python3 sudoku/tests/test-ui.py     # needs a server and a headless Chrome
 python3 sudoku/tests/test-ui-more.py  # the same, and a port of its own to play without a connection
+python3 sudoku/tests/test-ui-play.py  # likewise a server and a headless Chrome
+python3 sudoku/tests/test-webkit.py # Safari's engine: needs a Mac with swiftc, no server
 ```
 
 [tests/README.md](tests/README.md) says what each test checks and against what,

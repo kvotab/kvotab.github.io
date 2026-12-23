@@ -9,12 +9,13 @@
 
    The logic lives in the other sudoku-*.js files: SU_CORE (the grid and the
    exact solver), SU_LOGIC (solving as a person does), SU_TEXT (the words of
-   the hints), SU_LESSONS, SU_BOARD (drawing), SU_SCAN (reading a picture),
-   SU_RECORD (the days, the daily puzzles, the history of games solved and
-   the progress file) and SU_PICKS (several cells at once). The library is
-   sudoku/data (see sudoku/scripts/gen-sudoku-library.mjs). sudoku-sw.js,
-   beside sudoku.html, keeps the page and what it has fetched for playing
-   without a connection.
+   the hints), SU_LESSONS, SU_WORDS (the page's own words and its Help),
+   SU_BOARD (drawing), SU_SCAN (reading a picture), SU_RECORD (the days, the
+   daily puzzles, the history of games solved, the links and the progress
+   file), SU_MOVES (what a move changes) and SU_PICKS (several cells at
+   once). The library is sudoku/data (see
+   sudoku/scripts/gen-sudoku-library.mjs). sudoku-sw.js, beside sudoku.html,
+   keeps the page and what it has fetched for playing without a connection.
 
    For the tests: SU.inspect() tells the state; SU.test has shortcuts.
    ========================================================================== */
@@ -22,225 +23,14 @@
 const SU = (() => {
   'use strict';
 
-  const C = SU_CORE, L = SU_LOGIC, X = SU_TEXT, LS = SU_LESSONS, B = SU_BOARD, R = SU_RECORD, PK = SU_PICKS;
+  const C = SU_CORE, L = SU_LOGIC, X = SU_TEXT, LS = SU_LESSONS, B = SU_BOARD, R = SU_RECORD, M = SU_MOVES, PK = SU_PICKS;
   const $ = (id) => document.getElementById(id);
-  const BIT = C.BIT, ALL = C.ALL, POP = C.POP, DIGITS = C.DIGITS;
+  const BIT = C.BIT, POP = C.POP, DIGITS = C.DIGITS;
   const DATA = './sudoku/data/';
 
   // ── Words ────────────────────────────────────────────────────────────────
 
-  const WORDS = {
-    en: {
-      sudoku: 'Sudoku', back: 'Back', pause: 'Pause', resumeTitle: 'Resume', menu: 'Game menu', help: 'Help', settings: 'Settings',
-      newGame: 'New game', daily: 'Daily puzzles', library: 'Library', librarySub: '70,000 puzzles in seven levels',
-      training: 'Techniques', trainingSub: 'Lessons and practice, X-Wing and beyond', import: 'From a photo', importSub: 'Camera, picture or text',
-      create: 'Enter a puzzle', createSub: 'Type it in, check it, solve it', stats: 'Statistics',
-      resume: 'Resume', close: 'Close', hintLesson: 'Lesson', hintMore: 'Show more', hintApply: 'Do it',
-      undo: 'Undo', erase: 'Erase', notes: 'Notes', colour: 'Colour', hint: 'Hint', redo: 'Redo', fillNotes: 'Fill in notes',
-      analysis: 'Solution path', pathTab: 'Path from here', allTab: 'All steps here',
-      nextUnplayed: 'Next unplayed', randomNew: 'New random', print: 'Print', previous: 'Previous', next: 'Next', goTo: 'Go to',
-      trainLead: 'Each lesson shows a technique on a real position. Then practise it: positions where it is the next step, or whole puzzles that need it.',
-      showAnswer: 'Show the answer', check: 'Check', nextPosition: 'Next position', showPattern: 'Show the pattern', showStep: 'Show what it does',
-      practise: 'Practise', playWith: 'Play a puzzle with it',
-      importLead: 'Take a photo of a sudoku in a newspaper or a book, pick a picture or a screenshot, or paste the puzzle as text. The picture is read here on your device; it is never sent anywhere.',
-      takePhoto: 'Take a photo', takePhotoSub: 'Opens the camera', pickPicture: 'Choose a picture', pickPictureSub: 'A photo or a screenshot',
-      liveCamera: 'Live camera', liveCameraSub: 'Finds the grid as you aim', pasteText: 'Paste text', pasteTextSub: '81 digits, 0 or . for empty',
-      importTip: 'Tips: hold the camera straight above the puzzle, in good light, with the whole grid in the picture. You can also drop or paste a picture anywhere on this page.',
-      cancel: 'Cancel', capture: 'Capture', adjustCorners: 'Adjust the corners', rotate: 'Turn', tryAnother: 'Another picture', play: 'Play',
-      cornersLead: 'Drag the four handles to the corners of the grid.', readAgain: 'Read the grid',
-      createLead: 'Type the puzzle’s digits: pick a cell and a digit, or use the keyboard. The page checks as you go.',
-      clearAll: 'Clear', resetStats: 'Reset statistics',
-      newSameLevel: 'New game, same level', restart: 'Start again', checkBoard: 'Check the board', revealCell: 'Reveal this cell',
-      placeSingles: 'Place every single', clearNotes: 'Clear all notes', showSolution: 'Show the solution', savePoint: 'Set a save point',
-      backToSave: 'Back to the save point', share: 'Share the puzzle', copyText: 'Copy as text', printPuzzle: 'Print the puzzle',
-      solved: 'Solved!', home: 'Home', nextPuzzle: 'Next puzzle', dropHere: 'Drop the picture to read the puzzle',
-      lv1: 'Beginner', lv2: 'Easy', lv3: 'Medium', lv4: 'Hard', lv5: 'Expert', lv6: 'Master', lv7: 'Extreme',
-      lvd1: 'Hidden singles, many clues', lvd2: 'Singles only', lvd3: 'Pairs, triples, locked candidates', lvd4: 'X-Wing, Swordfish, XY-Wing',
-      lvd5: 'Colouring, rectangles, fins', lvd6: 'Chains and almost locked sets', lvd7: 'Forcing chains',
-      continueTitle: 'Carry on', continueGo: 'Continue', progress: '{p} % done', libNo: '{level} #{n}', dailyNo: 'Daily · {date}',
-      imported: 'From a picture', typedIn: 'Your puzzle', shared: 'Shared puzzle', generated: '{level} · new', practiceGame: '{level} #{n} · {tech}',
-      libCount: '{n} puzzles · {s} solved', solvedOf: '{s} of {n} solved', pageInfo: '{a}–{b} of {n}',
-      dailySub: 'Three new puzzles every day', dailySubStreak: 'A {n}-day streak', dailyLead: 'Three puzzles a day, the same for everyone who plays here: an easy, a hard and an expert one.',
-      dailyEasy: 'Easy', dailyHard: 'Hard', dailyExpert: 'Expert', dailyDone: 'Solved in {time}', dailyStart: 'Not started', dailyGoing: 'Started',
-      statsSub: '{n} solved', statsSubNone: 'Nothing solved yet',
-      timeShort: 'Time', mistakes: 'Mistakes', hintsUsed: 'Hints', solvedWhat: '{name}, solved in {time}.', revealedWhat: 'The solution is filled in.',
-      noHint: 'The board is complete.', loading: 'Loading…', loadFailed: 'The library could not be loaded. Check the connection and try again.',
-      makeFailed: 'No puzzle came out in time; here is one from the library instead.', making: 'Making a new puzzle…',
-      hintCount: 'Step {n} of 4', notesOn: 'ON', notesOff: 'OFF',
-      savedPoint: 'Save point set.', noSavePoint: 'No save point yet.', backAtSave: 'Back at the save point.',
-      copied: 'Copied.', copyFailed: 'Could not copy: {text}', linkCopied: 'Link copied.',
-      checkOk: 'Everything on the board is right so far.', checkBad: '{n} wrong. They are marked.', checkBadOne: 'One wrong. It is marked.',
-      revealPick: 'Pick an empty cell first.', singlesNone: 'No singles to place.', singlesDone: '{n} singles placed.',
-      askRestart: 'Start this puzzle again?', askRestartText: 'Your digits, notes and colours go; the time starts again.',
-      askSolve: 'Show the solution?', askSolveText: 'The puzzle is filled in and is not counted as solved.',
-      askReset: 'Reset the statistics?', askResetText: 'Solved puzzles, times and streaks are forgotten. Games in progress stay.',
-      askResetAll: 'Forget everything?', askResetAllText: 'Settings, games, statistics and training are removed from this browser.',
-      yes: 'Yes', no: 'No', ok: 'OK',
-      pasteTitle: 'Paste a puzzle', pasteHelp: '81 cells in reading order: digits, and 0 or . for an empty cell. Spaces, line breaks and grid lines are fine.',
-      pasteBad: 'That is not 81 cells. Found {n}.', open: 'Open',
-      none: 'No solution: some of the digits cannot all be right.', many: 'More than one solution. A proper sudoku has exactly one.', unique: 'One solution. {level}: {techs}.',
-      tooFew: 'Keep typing: {n} digits so far.', clash: 'Two of the same digit in a row, column or box.', checking: 'Checking…', notProper: 'This puzzle has {what}; it can be shown solved, but not played.',
-      showOne: 'Show a solution', practiceTask: 'Find the {tech} and do what it does.', practiceTaskPlace: 'Find the {tech} and place its digit.',
-      practiceRemove: 'Pick a cell, then the digits to remove (tap again to put one back). Then Check.', practicePlace: 'Pick the cell and its digit. Then Check.',
-      practiceGood: 'Right! That is the {tech}.', practiceGoodMore: 'Right so far: there is more it removes.', practiceWrongElim: '{c} can still be {d}: this {tech} does not remove it.',
-      practiceWrongPlace: 'Not that one: look for a {tech}.', practiceNothing: 'Remove or place something first.', practiceDone: '{n} found without help',
-      practiceNone: 'No position for this technique was found.', lessonNoExample: 'The example is loading…',
-      lessonExample: 'In the position on the left, a {tech} is the next step.', lessonSteps: 'Use “Show the pattern” to see it, step by step.',
-      mastered: 'mastered', sumNeeds: 'Needs: {list}.', sumLevel: 'Level: {level}.', sumSteps: '{n} steps', allNone: 'No steps: the board is complete.',
-      allCount: '{n} steps found', previewBack: 'Back to my game', stepPlace: '{cell} = {d}', stepElim: '−{list}',
-      scanReading: 'Reading the picture…', scanNoGrid: 'No sudoku grid was found in the picture. Try another, or adjust the corners by hand.',
-      scanRead: '{n} digits read. Tap a cell to correct it; cells the reader was unsure of are marked.', scanCheck: 'Check the digits against the picture.',
-      scanTidied: '{n} doubtful digits were left out, as they made the puzzle impossible: each shows small in its cell. Tap the cell and the digit to put one back.',
-      scanTidiedOne: 'One doubtful digit was left out, as it made the puzzle impossible: it shows small in its cell. Tap the cell and the digit to put it back.',
-      scanUnique: 'One solution: ready to play.', scanNone: 'No solution: some digit is read wrong. Compare with the picture.', scanMany: 'More than one solution: a digit may be missing.',
-      cameraNo: 'The camera is not available here. Take a photo instead.', cameraAim: 'Aim at the sudoku: the whole grid, straight on.', cameraFound: 'Grid found: hold still…',
-      photoCaption: 'The grid as read', modelLoading: 'Loading the digit reader…',
-      setLang: 'Language', setMistakes: 'Mistakes', setMistakesHelp: 'Wrong digits are known from the solution; clashes are the same digit twice in a row, column or box.',
-      mistakesShow: 'Show at once', mistakesClash: 'Clashes only', mistakesNever: 'Never',
-      setHelpers: 'Helpers', setPeers: 'Light up the row, column and box', setSame: 'Light up the same digit', setAutoNotes: 'Remove notes when a digit is placed',
-      setCounts: 'Show how many of each digit are left', setTimer: 'Show the timer', setCoords: 'Number the rows and columns', setCelebrate: 'Light up a finished row, column or box',
-      setNotesStart: 'Notes at the start', notesEmpty: 'Empty', notesAll: 'All candidates', setHints: 'Hints', hintsSteps: 'Step by step', hintsAll: 'The whole step at once',
-      setData: 'Data', resetAll: 'Forget everything', theme: 'Theme', themeHelp: 'Light and dark follow the site’s switch.',
-      wordsCell: 'Row {r}, column {c}', wordsEmpty: 'empty', wordsGiven: 'given', wordsNotes: 'notes {list}',
-      printWhat: 'What', printThis: 'This puzzle', printLib: 'From the library', printLevel: 'Level', printPer: 'Puzzles a page', printPages: 'Pages',
-      printSolutions: 'Add the solutions', printGo: 'Print', printFooter: 'kvotab.se/sudoku', solution: 'Solution',
-      streak: 'Daily streak', bestStreak: 'Best streak', totalSolved: 'Solved', totalTime: 'Time played', perLevel: 'Level', played: 'Played', best: 'Best',
-      average: 'Average', noHints: 'No hints', lessonsDone: 'Techniques practised',
-      levelUnknown: 'Unknown', solvedToast: 'Solved in {time}!', unitDone: '', newPuzzle: 'New puzzle', puzzleNo: 'Puzzle {n}', whatNone: 'no solution', whatMany: 'more than one solution',
-      mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun',
-      inProgress: 'In progress', showAllGoing: 'Show all {n}', putAway: 'Put away', putAwayName: 'Put away {name}',
-      askPutAway: 'Put this game away?', askPutAwayText: '{name}: its digits, notes and time are forgotten.',
-      prevMonth: 'Previous month', nextMonth: 'Next month', backToToday: 'Back to today',
-      dailyPastLead: 'The puzzles of {date}. Solved on a later day, they are marked as solved later and do not count toward the streak.',
-      dailyLate: 'Solved later in {time}', legendDay: 'Solved on the day', legendLate: 'Solved later', dayOf3: '{n} of 3 solved', dayToday: 'today',
-      newBest: 'A new best time for {level}! The best before was {before}.', firstAtLevel: 'Your first {level} puzzle solved.',
-      bestAvg: 'Your best for {level}: {best}. Your average: {avg}.',
-      shareResult: 'Share the result', resultText: 'I solved {name} in {time}, {hints}.', resultCopied: 'The result is copied.',
-      noHintsUsed: 'with no hints', oneHint: 'with one hint', nHints: 'with {n} hints',
-      timesTitle: 'Your times', timesLead: 'The last {n} {level} puzzles solved, the latest on the right.', timesLeadOne: 'The one {level} puzzle solved so far.',
-      timesNone: 'Solve a puzzle and its time shows here, by level.', chartAvg: 'Average {time}', chartLevels: 'Level of the chart',
-      chartWords: '{level}: {n} times, fastest {best}, average {avg}.', chartBar: '{date}: {time}', chartKeys: 'Arrow keys go from game to game.',
-      gamesTitle: 'Your games', gamesLead: 'Every puzzle solved here, the latest first. Tap one to play it again.', gamesNone: 'No puzzle solved yet.',
-      moreGames: 'Show more', solvedLater: 'solved later', hintsN: '{n} hints', hintsOne: '1 hint', mistakesN: '{n} mistakes', mistakesOne: '1 mistake',
-      saveFile: 'Save to a file', loadFile: 'Load from a file',
-      fileHelp: 'Games, statistics, settings and training as one file: to keep, or to carry on in another browser or on another device.',
-      askLoad: 'Load this progress?', askLoadText: 'Saved {date}. What this browser keeps of the page is replaced by the file’s.', load: 'Load',
-      fileNotJson: 'That file is not a progress file of this page.', fileNotOurs: 'That file is not a progress file of this page.',
-      fileNewer: 'That file comes from a later version of this page. Reload the page, then load it again.',
-      progressLoaded: 'Progress loaded.', progressSaved: 'Saved as {name}.',
-      setOffline: 'Offline', offlineHelp: 'The page keeps a copy of itself and of the puzzles opened here, so that it plays without a connection. A new game at a level whose puzzles are not kept is made on this device.',
-      offlineCount: '{n} of {total} sets of 1,000 puzzles are kept here.', offlineAll: 'Keep the whole library (about 6 MB)',
-      offlineWorking: 'Keeping the library… {n} of {total}', offlineDone: 'The whole library is kept: every puzzle plays without a connection.',
-      offlineNone: 'This browser keeps no copy of the page here: that needs a secure (https) address.', offlineFailed: 'Not all of the library could be fetched. Check the connection and try again.',
-      madeOffline: 'The library cannot be reached: here is a puzzle made on this device.',
-      fullWrong: 'The board is full, but something is not right.',
-    },
-    sv: {
-      sudoku: 'Sudoku', back: 'Tillbaka', pause: 'Pausa', resumeTitle: 'Fortsätt', menu: 'Spelmeny', help: 'Hjälp', settings: 'Inställningar',
-      newGame: 'Nytt spel', daily: 'Dagens pussel', library: 'Bibliotek', librarySub: '70 000 pussel i sju nivåer',
-      training: 'Tekniker', trainingSub: 'Lektioner och träning, X-Wing och mer', import: 'Från ett foto', importSub: 'Kamera, bild eller text',
-      create: 'Skriv in ett pussel', createSub: 'Skriv in, kontrollera, lös', stats: 'Statistik',
-      resume: 'Fortsätt', close: 'Stäng', hintLesson: 'Lektion', hintMore: 'Visa mer', hintApply: 'Gör det',
-      undo: 'Ångra', erase: 'Sudda', notes: 'Anteckna', colour: 'Färg', hint: 'Ledtråd', redo: 'Gör om', fillNotes: 'Fyll i anteckningar',
-      analysis: 'Lösningsväg', pathTab: 'Vägen härifrån', allTab: 'Alla steg här',
-      nextUnplayed: 'Nästa ospelade', randomNew: 'Nytt slumpat', print: 'Skriv ut', previous: 'Föregående', next: 'Nästa', goTo: 'Gå till',
-      trainLead: 'Varje lektion visar en teknik på en riktig ställning. Öva den sedan: ställningar där den är nästa steg, eller hela pussel som behöver den.',
-      showAnswer: 'Visa svaret', check: 'Kontrollera', nextPosition: 'Nästa ställning', showPattern: 'Visa mönstret', showStep: 'Visa vad det gör',
-      practise: 'Öva', playWith: 'Spela ett pussel med den',
-      importLead: 'Fotografera ett sudoku i en tidning eller en bok, välj en bild eller en skärmbild, eller klistra in pusslet som text. Bilden läses här på din enhet; den skickas aldrig någonstans.',
-      takePhoto: 'Ta ett foto', takePhotoSub: 'Öppnar kameran', pickPicture: 'Välj en bild', pickPictureSub: 'Ett foto eller en skärmbild',
-      liveCamera: 'Kamera direkt', liveCameraSub: 'Hittar rutnätet medan du siktar', pasteText: 'Klistra in text', pasteTextSub: '81 siffror, 0 eller . för tom',
-      importTip: 'Tips: håll kameran rakt ovanför pusslet, i bra ljus, med hela rutnätet i bilden. Du kan också släppa eller klistra in en bild var som helst på sidan.',
-      cancel: 'Avbryt', capture: 'Ta bild', adjustCorners: 'Justera hörnen', rotate: 'Vrid', tryAnother: 'En annan bild', play: 'Spela',
-      cornersLead: 'Dra de fyra handtagen till rutnätets hörn.', readAgain: 'Läs rutnätet',
-      createLead: 'Skriv in pusslets siffror: välj en ruta och en siffra, eller använd tangentbordet. Sidan kontrollerar medan du skriver.',
-      clearAll: 'Rensa', resetStats: 'Nollställ statistiken',
-      newSameLevel: 'Nytt spel, samma nivå', restart: 'Börja om', checkBoard: 'Kontrollera brädet', revealCell: 'Visa den här rutan',
-      placeSingles: 'Fyll i alla singlar', clearNotes: 'Sudda alla anteckningar', showSolution: 'Visa lösningen', savePoint: 'Spara en punkt',
-      backToSave: 'Tillbaka till sparpunkten', share: 'Dela pusslet', copyText: 'Kopiera som text', printPuzzle: 'Skriv ut pusslet',
-      solved: 'Löst!', home: 'Start', nextPuzzle: 'Nästa pussel', dropHere: 'Släpp bilden för att läsa pusslet',
-      lv1: 'Nybörjare', lv2: 'Lätt', lv3: 'Medel', lv4: 'Svår', lv5: 'Expert', lv6: 'Mästare', lv7: 'Extrem',
-      lvd1: 'Gömda singlar, många ledtrådar', lvd2: 'Bara singlar', lvd3: 'Par, tripplar, låsta kandidater', lvd4: 'X-Wing, Swordfish, XY-Wing',
-      lvd5: 'Färgning, rektanglar, fenor', lvd6: 'Kedjor och nästan låsta grupper', lvd7: 'Tvingande kedjor',
-      continueTitle: 'Fortsätt där du var', continueGo: 'Fortsätt', progress: '{p} % klart', libNo: '{level} nr {n}', dailyNo: 'Dagens · {date}',
-      imported: 'Från en bild', typedIn: 'Ditt pussel', shared: 'Delat pussel', generated: '{level} · nytt', practiceGame: '{level} nr {n} · {tech}',
-      libCount: '{n} pussel · {s} lösta', solvedOf: '{s} av {n} lösta', pageInfo: '{a}–{b} av {n}',
-      dailySub: 'Tre nya pussel varje dag', dailySubStreak: '{n} dagar i rad', dailyLead: 'Tre pussel om dagen, samma för alla som spelar här: ett lätt, ett svårt och ett för experter.',
-      dailyEasy: 'Lätt', dailyHard: 'Svår', dailyExpert: 'Expert', dailyDone: 'Löst på {time}', dailyStart: 'Inte påbörjat', dailyGoing: 'Påbörjat',
-      statsSub: '{n} lösta', statsSubNone: 'Inget löst än',
-      timeShort: 'Tid', mistakes: 'Misstag', hintsUsed: 'Ledtrådar', solvedWhat: '{name}, löst på {time}.', revealedWhat: 'Lösningen är ifylld.',
-      noHint: 'Brädet är fullt.', loading: 'Laddar…', loadFailed: 'Biblioteket kunde inte laddas. Kontrollera anslutningen och försök igen.',
-      makeFailed: 'Inget pussel blev klart i tid; här är ett ur biblioteket i stället.', making: 'Gör ett nytt pussel…',
-      hintCount: 'Steg {n} av 4', notesOn: 'PÅ', notesOff: 'AV',
-      savedPoint: 'Sparpunkten är satt.', noSavePoint: 'Ingen sparpunkt än.', backAtSave: 'Tillbaka vid sparpunkten.',
-      copied: 'Kopierat.', copyFailed: 'Kunde inte kopiera: {text}', linkCopied: 'Länken är kopierad.',
-      checkOk: 'Allt på brädet stämmer hittills.', checkBad: '{n} fel. De är markerade.', checkBadOne: 'Ett fel. Det är markerat.',
-      revealPick: 'Välj en tom ruta först.', singlesNone: 'Inga singlar att fylla i.', singlesDone: '{n} singlar ifyllda.',
-      askRestart: 'Börja om pusslet?', askRestartText: 'Dina siffror, anteckningar och färger försvinner; tiden börjar om.',
-      askSolve: 'Visa lösningen?', askSolveText: 'Pusslet fylls i och räknas inte som löst.',
-      askReset: 'Nollställ statistiken?', askResetText: 'Lösta pussel, tider och svit glöms. Påbörjade spel finns kvar.',
-      askResetAll: 'Glöm allt?', askResetAllText: 'Inställningar, spel, statistik och träning tas bort ur den här webbläsaren.',
-      yes: 'Ja', no: 'Nej', ok: 'OK',
-      pasteTitle: 'Klistra in ett pussel', pasteHelp: '81 rutor i läsordning: siffror, och 0 eller . för en tom ruta. Mellanslag, radbrytningar och rutnätslinjer går bra.',
-      pasteBad: 'Det är inte 81 rutor. Hittade {n}.', open: 'Öppna',
-      none: 'Ingen lösning: några av siffrorna kan inte alla stämma.', many: 'Mer än en lösning. Ett riktigt sudoku har exakt en.', unique: 'En lösning. {level}: {techs}.',
-      tooFew: 'Fortsätt skriva: {n} siffror hittills.', clash: 'Två likadana siffror i en rad, kolumn eller box.', checking: 'Kontrollerar…', notProper: 'Pusslet har {what}; det kan visas löst men inte spelas.',
-      showOne: 'Visa en lösning', practiceTask: 'Hitta ${tech} och gör det den gör.', practiceTaskPlace: 'Hitta ${tech} och ställ ut dess siffra.',
-      practiceRemove: 'Välj en ruta och sedan siffrorna som ska bort (tryck igen för att lägga tillbaka). Kontrollera sedan.', practicePlace: 'Välj rutan och dess siffra. Kontrollera sedan.',
-      practiceGood: 'Rätt! Det är {tech}.', practiceGoodMore: 'Rätt hittills: den tar bort mer.', practiceWrongElim: '{c} kan fortfarande vara {d}: den här tekniken tar inte bort den.',
-      practiceWrongPlace: 'Inte den: leta efter {tech}.', practiceNothing: 'Ta bort eller ställ ut något först.', practiceDone: '{n} hittade utan hjälp',
-      practiceNone: 'Ingen ställning för tekniken hittades.', lessonNoExample: 'Exemplet laddas…',
-      lessonExample: 'I ställningen till vänster är {tech} nästa steg.', lessonSteps: 'Använd ”Visa mönstret” för att se det, steg för steg.',
-      mastered: 'klar', sumNeeds: 'Behöver: {list}.', sumLevel: 'Nivå: {level}.', sumSteps: '{n} steg', allNone: 'Inga steg: brädet är fullt.',
-      allCount: '{n} steg hittade', previewBack: 'Tillbaka till mitt spel', stepPlace: '{cell} = {d}', stepElim: '−{list}',
-      scanReading: 'Läser bilden…', scanNoGrid: 'Inget sudokurutnät hittades i bilden. Prova en annan, eller justera hörnen för hand.',
-      scanRead: '{n} siffror lästa. Tryck på en ruta för att rätta; rutor som läsaren var osäker på är markerade.', scanCheck: 'Jämför siffrorna med bilden.',
-      scanTidied: '{n} osäkra siffror togs bort, eftersom pusslet inte gick att lösa med dem: var och en syns liten i sin ruta. Tryck på rutan och siffran för att sätta tillbaka en.',
-      scanTidiedOne: 'En osäker siffra togs bort, eftersom pusslet inte gick att lösa med den: den syns liten i sin ruta. Tryck på rutan och siffran för att sätta tillbaka den.',
-      scanUnique: 'En lösning: klart att spela.', scanNone: 'Ingen lösning: någon siffra är fel läst. Jämför med bilden.', scanMany: 'Mer än en lösning: en siffra kan saknas.',
-      cameraNo: 'Kameran går inte att använda här. Ta ett foto i stället.', cameraAim: 'Sikta på pusslet: hela rutnätet, rakt framifrån.', cameraFound: 'Rutnätet hittat: håll still…',
-      photoCaption: 'Rutnätet som det lästes', modelLoading: 'Laddar sifferläsaren…',
-      setLang: 'Språk', setMistakes: 'Misstag', setMistakesHelp: 'Fel siffror känns igen från lösningen; krockar är samma siffra två gånger i en rad, kolumn eller box.',
-      mistakesShow: 'Visa direkt', mistakesClash: 'Bara krockar', mistakesNever: 'Aldrig',
-      setHelpers: 'Hjälp på brädet', setPeers: 'Lys upp rad, kolumn och box', setSame: 'Lys upp samma siffra', setAutoNotes: 'Ta bort anteckningar när en siffra ställs ut',
-      setCounts: 'Visa hur många av varje siffra som är kvar', setTimer: 'Visa tiden', setCoords: 'Numrera rader och kolumner', setCelebrate: 'Lys upp en fylld rad, kolumn eller box',
-      setNotesStart: 'Anteckningar från start', notesEmpty: 'Tomma', notesAll: 'Alla kandidater', setHints: 'Ledtrådar', hintsSteps: 'Steg för steg', hintsAll: 'Hela steget direkt',
-      setData: 'Data', resetAll: 'Glöm allt', theme: 'Tema', themeHelp: 'Ljust och mörkt följer webbplatsens knapp.',
-      wordsCell: 'Rad {r}, kolumn {c}', wordsEmpty: 'tom', wordsGiven: 'given', wordsNotes: 'anteckningar {list}',
-      printWhat: 'Vad', printThis: 'Det här pusslet', printLib: 'Ur biblioteket', printLevel: 'Nivå', printPer: 'Pussel per sida', printPages: 'Sidor',
-      printSolutions: 'Lägg till lösningarna', printGo: 'Skriv ut', printFooter: 'kvotab.se/sudoku', solution: 'Lösning',
-      streak: 'Dagar i rad', bestStreak: 'Längsta svit', totalSolved: 'Lösta', totalTime: 'Speltid', perLevel: 'Nivå', played: 'Spelade', best: 'Bäst',
-      average: 'Snitt', noHints: 'Utan ledtrådar', lessonsDone: 'Övade tekniker',
-      levelUnknown: 'Okänd', solvedToast: 'Löst på {time}!', unitDone: '', newPuzzle: 'Nytt pussel', puzzleNo: 'Pussel {n}', whatNone: 'ingen lösning', whatMany: 'mer än en lösning',
-      mon: 'mån', tue: 'tis', wed: 'ons', thu: 'tor', fri: 'fre', sat: 'lör', sun: 'sön',
-      inProgress: 'Påbörjade', showAllGoing: 'Visa alla {n}', putAway: 'Lägg undan', putAwayName: 'Lägg undan {name}',
-      askPutAway: 'Lägga undan spelet?', askPutAwayText: '{name}: dess siffror, anteckningar och tid glöms.',
-      prevMonth: 'Föregående månad', nextMonth: 'Nästa månad', backToToday: 'Tillbaka till i dag',
-      dailyPastLead: 'Pusslen för {date}. Löses de en senare dag markeras de som lösta senare och räknas inte till sviten.',
-      dailyLate: 'Löst senare på {time}', legendDay: 'Löst samma dag', legendLate: 'Löst senare', dayOf3: '{n} av 3 lösta', dayToday: 'i dag',
-      newBest: 'Ny bästa tid på nivån {level}! Den bästa förut var {before}.', firstAtLevel: 'Ditt första pussel på nivån {level} är löst.',
-      bestAvg: 'Din bästa tid på nivån {level}: {best}. Ditt snitt: {avg}.',
-      shareResult: 'Dela resultatet', resultText: 'Jag löste {name} på {time}, {hints}.', resultCopied: 'Resultatet är kopierat.',
-      noHintsUsed: 'utan ledtrådar', oneHint: 'med en ledtråd', nHints: 'med {n} ledtrådar',
-      timesTitle: 'Dina tider', timesLead: 'De senaste {n} lösta pusslen på nivån {level}, det senaste till höger.', timesLeadOne: 'Det enda lösta pusslet på nivån {level} hittills.',
-      timesNone: 'Lös ett pussel så syns tiden här, nivå för nivå.', chartAvg: 'Snitt {time}', chartLevels: 'Diagrammets nivå',
-      chartWords: '{level}: {n} tider, snabbast {best}, snitt {avg}.', chartBar: '{date}: {time}', chartKeys: 'Piltangenterna går från spel till spel.',
-      gamesTitle: 'Dina spel', gamesLead: 'Varje pussel som lösts här, det senaste först. Tryck på ett för att spela det igen.', gamesNone: 'Inget pussel löst än.',
-      moreGames: 'Visa fler', solvedLater: 'löst senare', hintsN: '{n} ledtrådar', hintsOne: '1 ledtråd', mistakesN: '{n} misstag', mistakesOne: '1 misstag',
-      saveFile: 'Spara till en fil', loadFile: 'Läs in från en fil',
-      fileHelp: 'Spel, statistik, inställningar och träning som en fil: att spara, eller för att fortsätta i en annan webbläsare eller på en annan enhet.',
-      askLoad: 'Läsa in de här framstegen?', askLoadText: 'Sparade {date}. Det som den här webbläsaren har sparat av sidan ersätts av filens.', load: 'Läs in',
-      fileNotJson: 'Filen är inte en framstegsfil från den här sidan.', fileNotOurs: 'Filen är inte en framstegsfil från den här sidan.',
-      fileNewer: 'Filen kommer från en senare version av sidan. Ladda om sidan och läs sedan in den igen.',
-      progressLoaded: 'Framstegen är inlästa.', progressSaved: 'Sparat som {name}.',
-      setOffline: 'Utan anslutning', offlineHelp: 'Sidan sparar en kopia av sig själv och av pusslen som öppnats här, så att den går att spela utan anslutning. Ett nytt spel på en nivå vars pussel inte är sparade görs på den här enheten.',
-      offlineCount: '{n} av {total} omgångar med 1 000 pussel är sparade här.', offlineAll: 'Spara hela biblioteket (cirka 6 MB)',
-      offlineWorking: 'Sparar biblioteket… {n} av {total}', offlineDone: 'Hela biblioteket är sparat: varje pussel går att spela utan anslutning.',
-      offlineNone: 'Den här webbläsaren sparar ingen kopia av sidan här: det kräver en säker adress (https).', offlineFailed: 'Hela biblioteket kunde inte hämtas. Kontrollera anslutningen och försök igen.',
-      madeOffline: 'Biblioteket går inte att nå: här är ett pussel gjort på den här enheten.',
-      fullWrong: 'Brädet är fullt, men något stämmer inte.',
-    },
-  };
+  const { WORDS, HELP } = SU_WORDS;
   let lang = 'en';
   function t(key, vars) {
     let s = (WORDS[lang] && WORDS[lang][key]);
@@ -251,6 +41,7 @@ const SU = (() => {
   }
   const levelName = (lv) => (lv >= 1 && lv <= 7 ? t('lv' + lv) : t('levelUnknown'));
   const techName = (id, step) => X.name(id, lang, step);
+  const ARROWS = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };     // rows, columns
 
   // ── Icons ────────────────────────────────────────────────────────────────
 
@@ -314,15 +105,17 @@ const SU = (() => {
   const DEFAULTS = {
     lang: '', mistakes: 'clash', peers: true, same: true, autoNotes: true, counts: true, timer: true,
     coords: false, celebrate: true, notesStart: 'empty', hintStyle: 'steps',
+    shade: false, awake: true, side: 'right', newFrom: 'order',
   };
   let store = blank();
   // daily: the days' puzzles solved on their own day (the streak counts
   // these), dailyLate: those solved on a later day; history: one entry for
-  // each game solved (SU_RECORD.entryOf), the latest last.
+  // each game solved (SU_RECORD.entryOf), the latest last; asked: how many
+  // hints each technique has been asked for; draft: the puzzle being typed in.
   function blank() {
     return {
       settings: Object.assign({}, DEFAULTS), current: null, games: {}, solved: {}, times: {},
-      stats: {}, daily: {}, dailyLate: {}, training: {}, history: [], savedAt: 0,
+      stats: {}, daily: {}, dailyLate: {}, training: {}, asked: {}, draft: '', history: [], savedAt: 0,
     };
   }
   const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -334,14 +127,17 @@ const SU = (() => {
       if (!o || typeof o !== 'object') return;
       store = Object.assign(blank(), o);
       store.settings = Object.assign({}, DEFAULTS, o.settings || {});
-      for (const k of ['games', 'solved', 'times', 'stats', 'daily', 'dailyLate', 'training']) if (!isObj(store[k])) store[k] = {};
+      for (const k of ['games', 'solved', 'times', 'stats', 'daily', 'dailyLate', 'training', 'asked']) if (!isObj(store[k])) store[k] = {};
       if (!Array.isArray(store.history)) store.history = [];
     } catch (e) { /* unreadable: start afresh */ }
   }
   let saveTimer = 0;
+  let unsaved = false;    // something changed here is not written yet
   function save(now) {
     clearTimeout(saveTimer);
+    unsaved = true;
     const write = () => {
+      unsaved = false;
       try {
         if (game && !game.done) store.games[game.id] = serialise(game);
         store.savedAt = Date.now();
@@ -360,7 +156,6 @@ const SU = (() => {
     try { const bin = atob(s); for (let i = 0; i < Math.min(n, bin.length); i++) bytes[i] = bin.charCodeAt(i); } catch (e) { /* none */ }
     return bytes;
   }
-  function isSolvedLib(level, n) { return !!(solvedBits(level)[(n - 1) >> 3] & (1 << ((n - 1) & 7))); }
   function markSolvedLib(level, n) {
     const b = solvedBits(level);
     b[(n - 1) >> 3] |= 1 << ((n - 1) & 7);
@@ -432,10 +227,14 @@ const SU = (() => {
   let sel = -1, lock = 0, mode = 'pen';
   let picks = new Set();  // cells picked together (two or more), else empty
   let hint = null;        // { step, level, key }
-  let preview = null;     // { values, notes, step, label } shown instead of the game
+  let card = null;        // { title, text, buttons } said where a hint is
+  let preview = null;     // { values, notes, noted, step, k } shown instead of the game
   let flash = new Set();
   let reveal = new Set();
-  let wrongShown = new Set();
+  let wrongShown = new Map();   // what Check the board marked: cell -> the digit in it then
+  let refs = null;        // the cells the words beside the board name, while pointed at
+  let paint = 0;          // colour mode: 0 paints cells, 1-9 the notes of that digit
+  let brush = null;       // the colour held (0: no colour), or null
   let paused = false;
   let lastTick = 0;
   let timerHandle = 0;
@@ -447,8 +246,8 @@ const SU = (() => {
       id: meta.id, kind: meta.kind, level: meta.level || 0, n: meta.n || 0, date: meta.date || '', tier: meta.tier || '', tech: meta.tech || '',
       score: meta.score || 0, title: meta.title || '',
       givens, solution: sol.solution, unique: sol.count === 1,
-      values: Int8Array.from(givens), notes: new Uint16Array(81), colours: new Uint8Array(81),
-      elapsed: 0, mistakes: 0, hints: 0, hinted: {}, checks: 0, revealed: false, done: false, started: Date.now(),
+      values: Int8Array.from(givens), notes: new Uint16Array(81), colours: new Uint8Array(81), marks: new Uint32Array(81),
+      elapsed: 0, mistakes: 0, hints: 0, hinted: {}, checks: 0, revealed: false, done: false, started: Date.now(), beat: meta.beat || 0,
       undo: [], redo: [], save: null,
     };
     if (S().notesStart === 'all') g.notes = C.candidates(g.values);
@@ -459,8 +258,8 @@ const SU = (() => {
     return {
       id: g.id, kind: g.kind, level: g.level, n: g.n, date: g.date, tier: g.tier, tech: g.tech, score: g.score, title: g.title,
       givens: C.format(g.givens), values: C.format(g.values),
-      notes: Array.from(g.notes).map((m) => m.toString(36)).join(','), colours: Array.from(g.colours).join(''),
-      elapsed: g.elapsed, mistakes: g.mistakes, hints: g.hints, checks: g.checks, revealed: g.revealed, done: g.done, started: g.started,
+      notes: Array.from(g.notes).map((m) => m.toString(36)).join(','), colours: Array.from(g.colours).join(''), marks: M.packMarks(g.marks),
+      elapsed: g.elapsed, mistakes: g.mistakes, hints: g.hints, checks: g.checks, revealed: g.revealed, done: g.done, started: g.started, beat: g.beat,
       undo: g.undo.slice(-300), save: g.save, at: Date.now(),
     };
   }
@@ -475,7 +274,7 @@ const SU = (() => {
       givens, solution: sol.solution, unique: sol.count === 1,
       values: C.parse(o.values) || Int8Array.from(givens),
       notes: Uint16Array.from({ length: 81 }, (_, i) => parseInt(notes[i] || '0', 36) || 0),
-      colours: Uint8Array.from({ length: 81 }, (_, i) => +((o.colours || '')[i] || 0)),
+      colours: Uint8Array.from({ length: 81 }, (_, i) => +((o.colours || '')[i] || 0)), marks: M.unpackMarks(o.marks), beat: o.beat || 0,
       elapsed: o.elapsed || 0, mistakes: o.mistakes || 0, hints: o.hints || 0, hinted: {}, checks: o.checks || 0,
       revealed: !!o.revealed, done: !!o.done, started: o.started || Date.now(), undo: Array.isArray(o.undo) ? o.undo : [], redo: [], save: o.save || null,
     };
@@ -495,11 +294,10 @@ const SU = (() => {
   }
   // The level of a puzzle that did not come from the library, by the
   // library's rule: Beginner also needs 36 clues or more.
+  const levelOf = (p, level) => (level === 1 && C.filled(p) < 36 ? 2 : level);
   function gradeOf(p, solution) {
     const r = L.rate(p, { solution });
-    let level = r.level;
-    if (level === 1 && C.filled(p) < 36) level = 2;
-    return { level, score: r.score };
+    return { level: levelOf(p, r.level), score: r.score };
   }
 
   function gameTitle(g) {
@@ -515,17 +313,106 @@ const SU = (() => {
     }
   }
 
-  function startGame(g) {
-    if (game && !game.done && game.id !== g.id) store.games[game.id] = serialise(game);
+  // Whether the player has done anything in a game.
+  const touched = (g) => R.touched(serialise(g));
+
+  // A game on the board. The one there before is kept when something has
+  // been done in it, and forgotten when it was only looked at. `how` is
+  // how the browser's history hears of it (see show).
+  function startGame(g, how) {
+    if (game && !game.done && game.id !== g.id) {
+      if (touched(game)) store.games[game.id] = serialise(game); else delete store.games[game.id];
+    }
+    closeAnalysis();
+    hideToast();
+    stopWave(true);
     game = g;
     store.current = g.id;
-    sel = -1; lock = 0; mode = 'pen'; hint = null; preview = null; paused = false; picks = new Set();
-    flash = new Set(); reveal = new Set(); wrongShown = new Set();
+    sel = -1; lock = 0; mode = 'pen'; hint = null; card = null; preview = null; paused = false; picks = new Set();
+    flash = new Set(); reveal = new Set(); wrongShown = new Map(); refs = null; paint = 0; brush = null;
     pruneGames();
     save();
-    show('game');
-    renderAll();
+    show('game', { how });
+    setPaused(false);
+    if (g.beat) toast(t('beatThis', { time: fmtTime(g.beat * 1000) }), 3500);
   }
+
+  // The game kept of a puzzle, by its clues: the same puzzle may come by a
+  // link, be pasted, be typed in or be read off a picture.
+  function keptGame(p, id) {
+    const givens = C.format(p);
+    const fits = (o) => !!o && !o.done && o.givens === givens && R.touched(o);
+    if (game && !game.done && touched(game) && C.format(game.givens) === givens) return game;
+    const o = fits(store.games[id]) ? store.games[id] : Object.values(store.games).find(fits);
+    return o ? deserialise(o) : null;
+  }
+  // A puzzle opened by its clues: carried on where it was left when it is
+  // in progress here, so that a link pressed twice or a puzzle pasted again
+  // never takes the digits already placed in it.
+  function openPuzzle(p, meta, how) {
+    const kept = keptGame(p, meta.id);
+    if (!kept) { startGame(newGameObject(p, meta), how); return; }
+    if (meta.beat) kept.beat = meta.beat;
+    startGame(kept, how);
+    if (!kept.beat) toast(t('carriedOn'));
+  }
+
+  // A puzzle by its clues alone, wherever it came from. One that is not a
+  // proper puzzle opens where a puzzle is typed in, to be put right there,
+  // if `fix` says so; false when there is nothing to open.
+  function openGivens(p, kind, beat, how, fix) {
+    const r = C.solve(p, { limit: 2, nodeCap: 300000 });
+    if (r.count !== 1) {
+      if (!fix) return false;
+      toast(t('notProper', { what: r.count === 0 ? t('whatNone') : t('whatMany') }), 4500);
+      setCreate(p);
+      openCreate(how);
+      return true;
+    }
+    const g = gradeOf(p, r.solution);
+    openPuzzle(p, { id: `${kind}:${C.format(p)}`, kind, level: g.level, score: g.score, beat: beat || 0 }, how);
+    return true;
+  }
+  // A game as it stood on another device, out of a link. When the puzzle is
+  // in progress here as well, the player says which of the two goes on.
+  async function openPosition(pos, how) {
+    const givens = Int8Array.from(pos.givens);
+    const r = C.solve(givens, { limit: 2, nodeCap: 300000 });
+    if (r.count !== 1) { toast(t('linkBad'), 5000); return; }
+    let meta = null;
+    if (pos.level && pos.n) {
+      // the library's puzzle by its number, if the library says the same
+      const mine = ++opening;
+      const lib = await libPuzzle(pos.level, pos.n).catch(() => null);
+      if (mine !== opening) return;
+      if (lib && C.format(lib.puzzle) === C.format(givens)) meta = { id: `lib:${pos.level}:${pos.n}`, kind: 'lib', level: pos.level, n: pos.n, score: lib.score };
+    }
+    if (!meta) {
+      const g = gradeOf(givens, r.solution);
+      meta = { id: 'shared:' + C.format(givens), kind: 'shared', level: g.level, score: g.score };
+    }
+    const link = newGameObject(givens, meta);
+    if (pos.values.some((d, i) => d !== r.solution[i])) {
+      const next = M.copy(link);
+      next.values.set(pos.values);
+      next.notes.set(pos.notes);
+      const ch = M.diff(link, next);
+      if (ch.length) { M.apply(link, ch); link.undo.push(ch); }
+      link.elapsed = pos.secs * 1000;
+    }
+    const kept = keptGame(givens, meta.id);
+    if (!kept) { startGame(link, how); return; }
+    if (C.format(kept.values) === C.format(link.values) && kept.notes.every((m, i) => m === link.notes[i])) {
+      startGame(kept, how);
+      toast(t('carriedOn'));
+      return;
+    }
+    ask(t('askOwn'), t('askOwnText', { here: percent(kept.values, givens), time: fmtTime(kept.elapsed), there: percent(link.values, givens), time2: fmtTime(link.elapsed) }), [
+      [t('keepMine'), () => startGame(kept, how)], [t('takeLink'), () => startGame(link, how), true],
+    ]);
+  }
+  // How much of a puzzle is filled in, in percent of what was to fill.
+  const percent = (values, givens) => Math.round(100 * (C.filled(values) - C.filled(givens)) / Math.max(1, 81 - C.filled(givens)));
 
   function pruneGames() {
     const ids = Object.keys(store.games);
@@ -537,70 +424,77 @@ const SU = (() => {
   // A library puzzle, carried on where it was left. With `orMake`, a
   // library that cannot be reached (no connection, and the puzzle not kept)
   // gives a puzzle of the level made here instead.
-  async function openLibrary(level, n, extra, orMake) {
+  async function openLibrary(level, n, extra, orMake, how) {
     const id = `lib:${level}:${n}`;
-    if (store.games[id] && !(extra && extra.fresh)) {
-      const g = deserialise(store.games[id]);
-      if (g && !g.done) { startGame(Object.assign(g, extra && extra.kind ? { kind: extra.kind, date: extra.date, tier: extra.tier, tech: extra.tech } : {})); return; }
+    const x = extra || {};
+    const kept = game && !game.done && game.id === id ? game : store.games[id] ? deserialise(store.games[id]) : null;
+    if (kept && !kept.done && touched(kept)) {
+      if (x.kind) Object.assign(kept, { kind: x.kind, date: x.date, tier: x.tier, tech: x.tech || '' });
+      if (x.beat) kept.beat = x.beat;
+      startGame(kept, how);
+      return;
     }
+    const mine = ++opening;
     try {
       toast(t('loading'), 900);
       const { puzzle, score } = await libPuzzle(level, n);
-      const g = newGameObject(puzzle, Object.assign({ id, kind: 'lib', level, n, score }, extra || {}));
-      startGame(g);
+      if (mine !== opening) return;
+      startGame(newGameObject(puzzle, Object.assign({ id, kind: 'lib', level, n, score }, x)), how);
     } catch (e) {
+      if (mine !== opening) return;
+      if (kept && !kept.done) { startGame(kept, how); return; }
       if (orMake) makeNew(level, true); else toast(t('loadFailed'), 4000);
     }
   }
 
-  // The next puzzle of a level nobody has finished here, in the library's
-  // order (gentlest first).
+  // Which of a level's library puzzles have been solved or begun here.
+  function takenAt(level) {
+    const bits = solvedBits(level);
+    const mine = new Set();
+    for (const o of Object.values(store.games)) if (o.level === level && o.n && R.touched(o)) mine.add(o.n);
+    if (game && !game.done && game.level === level && game.n && touched(game)) mine.add(game.n);
+    return (n) => !!(bits[(n - 1) >> 3] & (1 << ((n - 1) & 7))) || mine.has(n);
+  }
+  // The next puzzle of a level neither solved nor begun, in the library's
+  // order (gentlest first), round the end; any at all when none is left.
   async function nextUnplayed(level, from) {
     await libIndex().catch(() => null);
     const count = libCount(level);
-    const bits = solvedBits(level);
-    for (let n = from || 1; n <= count; n++) {
-      if (bits[(n - 1) >> 3] & (1 << ((n - 1) & 7))) continue;
-      if (store.games[`lib:${level}:${n}`] && store.games[`lib:${level}:${n}`].done) continue;
-      return n;
-    }
-    return 1 + Math.floor(Math.random() * count);
+    return R.nextNumber(count, takenAt(level), from) || 1 + Math.floor(Math.random() * count);
+  }
+  // The one a new game takes: the next, or any, as the settings say.
+  async function newNumber(level, from) {
+    if (S().newFrom !== 'any') return nextUnplayed(level, from);
+    await libIndex().catch(() => null);
+    const count = libCount(level);
+    return R.nextNumber(count, takenAt(level), 1, Math.random) || 1 + Math.floor(Math.random() * count);
   }
 
   async function newAtLevel(level) {
-    // a half-done game of this level first
-    const going = Object.values(store.games).filter((o) => o.kind === 'lib' && o.level === level && !o.done && o.values !== o.givens)
-      .sort((a, b) => (b.at || 0) - (a.at || 0))[0];
-    if (going && going.id !== (game && game.id)) {
-      const g = deserialise(going);
-      if (g) { startGame(g); return; }
-    }
     if (!(await libIndex().then(() => true, () => false))) { makeNew(level, true); return; }
-    const n = await nextUnplayed(level);
-    openLibrary(level, n, null, true);
+    openLibrary(level, await newNumber(level), null, true);
   }
 
-  // ── Moves ────────────────────────────────────────────────────────────────
-  //
-  // A move is a list of changes [cell, field, before, after] (field 'v'
-  // value, 'n' notes, 'k' colour), undone as one.
+  // ── Moves (SU_MOVES) ─────────────────────────────────────────────────────
 
-  function commit(changes, opts) {
-    if (!changes.length) return;
-    game.undo.push(changes);
+  // A move made: its changes, and the notes' colours that go with them,
+  // done on the board and kept for Undo.
+  function act(changes, opts) {
+    if (!game || game.done || !changes.length) return false;
+    const ch = M.withMarks(game, changes);
+    M.apply(game, ch);
+    game.undo.push(ch);
     if (game.undo.length > 500) game.undo.shift();
     game.redo = [];
-    afterMove(changes, opts);
+    afterMove(ch, opts);
+    return true;
   }
-  function applyChanges(changes, back) {
-    for (const [i, f, a, b] of changes) {
-      const v = back ? a : b;
-      if (f === 'v') game.values[i] = v; else if (f === 'n') game.notes[i] = v; else game.colours[i] = v;
-    }
-  }
+  // The board made another position, as one move.
+  const actTo = (next, opts) => act(M.diff(game, next), opts);
+
   function afterMove(changes, opts) {
     hint = null;
-    wrongShown = new Set();
+    card = null;
     const placed = changes.filter((c) => c[1] === 'v' && c[3]);
     for (const [i] of placed) reveal.add(i);
     if (placed.length && S().celebrate && !(opts && opts.quiet)) {
@@ -611,13 +505,15 @@ const SU = (() => {
     for (const [i, , , d] of placed) {
       if (game.solution && game.solution[i] !== d && !game.givens[i]) game.mistakes++;
     }
+    // a held digit is let go at its ninth: there is no room for another
+    if (lock && placed.some((c) => c[3] === lock) && game.values.filter((v) => v === lock).length >= 9) lock = 0;
     renderAll();
     reveal = new Set();
     flash = new Set();
     checkDone();
     // a board filled by this move that is not solved: say so, as nothing
     // else would
-    if (placed.length && !game.done && C.filled(game.values) === 81) toast(t('fullWrong'), 3500);
+    if (placed.length && !game.done && C.filled(game.values) === 81) sayFullWrong();
     save();
   }
 
@@ -633,45 +529,65 @@ const SU = (() => {
         for (const j of C.PEERS[i]) if (!game.values[j] && (game.notes[j] & BIT[d])) ch.push([j, 'n', game.notes[j], game.notes[j] & ~BIT[d]]);
       }
     }
-    applyChanges(ch, false);
-    commit(ch);
+    act(ch);
   }
   function toggleNote(i, d) {
     if (game.done || game.values[i]) return;
-    const ch = [[i, 'n', game.notes[i], game.notes[i] ^ BIT[d]]];
-    applyChanges(ch, false);
-    commit(ch);
+    act([[i, 'n', game.notes[i], game.notes[i] ^ BIT[d]]]);
   }
   function eraseCell(i) {
-    if (game.done || i < 0 || game.givens[i]) return;
-    const ch = [];
-    if (mode === 'colour') { if (game.colours[i]) ch.push([i, 'k', game.colours[i], 0]); }
-    else if (game.values[i]) ch.push([i, 'v', game.values[i], 0]);
-    else if (game.notes[i]) ch.push([i, 'n', game.notes[i], 0]);
-    else if (game.colours[i]) ch.push([i, 'k', game.colours[i], 0]);
-    applyChanges(ch, false);
-    commit(ch);
-  }
-  function setColour(i, k) {
-    if (i < 0 || game.done) return;
-    const ch = [[i, 'k', game.colours[i], game.colours[i] === k ? 0 : k]];
-    applyChanges(ch, false);
-    commit(ch);
+    if (game.done || i < 0) return;
+    if (mode === 'colour') { paintOn([i], 0); return; }
+    if (game.givens[i]) return;
+    if (game.values[i]) act([[i, 'v', game.values[i], 0]]);
+    else if (game.notes[i]) act([[i, 'n', game.notes[i], 0]]);
+    else if (game.colours[i]) act([[i, 'k', game.colours[i], 0]]);
   }
   // Several cells picked together: a digit notes it in all of them, a
   // colour paints them, Erase clears them; each is one step to undo.
   const multi = () => picks.size > 1;
-  function pickChanges(ch) {
-    if (!game || game.done || !ch.length) return;
-    applyChanges(ch, false);
-    commit(ch, { quiet: true });
+  const notePicks = (d) => act(PK.notes(game.values, picks, game.notes, d), { quiet: true });
+  function erasePicks() {
+    if (mode === 'colour') paintOn(picks, 0);
+    else act(PK.erase(game.values, game.givens, game.notes, game.colours, picks, mode), { quiet: true });
   }
-  const notePicks = (d) => pickChanges(PK.notes(game.values, picks, game.notes, d));
-  const colourPicks = (k) => pickChanges(PK.colours(picks, game.colours, k));
-  const erasePicks = () => pickChanges(PK.erase(game.values, game.givens, game.notes, game.colours, picks, mode));
   // Whether a press on the board may pick several cells: not with a digit
-  // held (it goes in each cell tapped), nor while paused or previewing.
-  const canPick = () => !!game && !game.done && !preview && !paused && !lock;
+  // or a colour held (it goes in each cell tapped), nor while paused or
+  // previewing.
+  const canPick = () => !!game && !game.done && !preview && !paused && !lock && brush === null;
+
+  // ── Colours ──────────────────────────────────────────────────────────────
+
+  // A colour (0: none) on cells, or on the notes of the digit chosen in
+  // them; off again where all of them have it.
+  function paintOn(cells, k) {
+    if (!game || game.done) return;
+    const list = [...cells];
+    if (!paint) { act(PK.colours(list, game.colours, k), { quiet: true }); return; }
+    if (!list.some((i) => !game.values[i] && (game.notes[i] & BIT[paint]))) { if (k) toast(t('noNote', { d: paint })); return; }
+    act(PK.noteColours(game.values, list, game.notes, game.marks, paint, k), { quiet: true });
+  }
+  // A colour pressed: on the cells picked; with none picked it is held, and
+  // goes on each cell tapped, until it is pressed again.
+  function pressColour(k) {
+    if (!game || game.done || preview) return;
+    if (multi()) { paintOn(picks, k); return; }
+    if (sel >= 0 && brush === null) { paintOn([sel], k); return; }
+    brush = brush === k ? null : k;
+    if (brush !== null) sel = -1;
+    renderAll();
+  }
+  // What the colours go on: the cells (0), or the notes of a digit.
+  function setPaint(d) {
+    paint = d;
+    renderAll();
+  }
+  function clearColours() {
+    const next = M.copy(game);
+    next.colours.fill(0);
+    next.marks.fill(0);
+    actTo(next, { quiet: true });
+  }
   // Ctrl or Command and a click: a cell in or out of the cells picked.
   function pickToggle(i) {
     const set = multi() ? new Set(picks) : new Set(sel >= 0 ? [sel] : []);
@@ -684,18 +600,18 @@ const SU = (() => {
   function undo() {
     if (!game || !game.undo.length || game.done) return;
     const ch = game.undo.pop();
-    applyChanges(ch, true);
+    M.apply(game, ch, true);
     game.redo.push(ch);
-    hint = null;
+    hint = null; card = null;
     renderAll();
     save();
   }
   function redo() {
     if (!game || !game.redo.length || game.done) return;
     const ch = game.redo.pop();
-    applyChanges(ch, false);
+    M.apply(game, ch);
     game.undo.push(ch);
-    hint = null;
+    hint = null; card = null;
     renderAll();
     save();
   }
@@ -705,14 +621,12 @@ const SU = (() => {
     const cands = C.candidates(game.values);
     const ch = [];
     for (let i = 0; i < 81; i++) if (!game.values[i] && game.notes[i] !== cands[i]) ch.push([i, 'n', game.notes[i], cands[i]]);
-    applyChanges(ch, false);
-    commit(ch, { quiet: true });
+    act(ch, { quiet: true });
   }
   function clearNotes() {
     const ch = [];
     for (let i = 0; i < 81; i++) if (game.notes[i]) ch.push([i, 'n', game.notes[i], 0]);
-    applyChanges(ch, false);
-    commit(ch, { quiet: true });
+    act(ch, { quiet: true });
   }
 
   function checkDone() {
@@ -724,8 +638,8 @@ const SU = (() => {
   }
 
   function finish() {
-    game.done = true;
     tick();
+    game.done = true;
     const ms = game.elapsed;
     game.judged = null;
     if (!game.revealed) {
@@ -754,18 +668,29 @@ const SU = (() => {
     }
     delete store.games[game.id];
     store.current = null;
+    lock = 0; brush = null;
+    sleepOK();
     save(true);
-    // a wave across the board, then the card
+    noteDone();
+    renderAll();
+    // a wave across the board, then the card, if this game is still there
+    const g = game;
     const last = sel >= 0 ? sel : 40;
-    const cells = board.cells;
-    cells.forEach((el, i) => {
+    board.cells.forEach((el, i) => {
       const dist = Math.abs(C.ROW[i] - C.ROW[last]) + Math.abs(C.COL[i] - C.COL[last]);
       el.style.animationDelay = `${dist * 45}ms`;
       el.classList.add('is-flash');
     });
-    setTimeout(() => { cells.forEach((el) => { el.classList.remove('is-flash'); el.style.animationDelay = ''; }); }, 1500);
-    renderAll();
-    setTimeout(showSolved, game.revealed ? 200 : 900);
+    waveTimers = [
+      setTimeout(stopWave, 1500),
+      setTimeout(() => { if (game === g && view === 'game') showSolved(); }, g.revealed ? 200 : 900),
+    ];
+  }
+  let waveTimers = [];
+  // The wave and the card on its way stopped, when another game comes.
+  function stopWave(all) {
+    if (all) for (const x of waveTimers) clearTimeout(x);
+    for (const el of board.cells) { el.classList.remove('is-flash'); el.style.animationDelay = ''; }
   }
 
   function showSolved() {
@@ -793,18 +718,28 @@ const SU = (() => {
       best.classList.toggle('is-best', j.how === 'best');
       best.hidden = false;
     } else best.hidden = true;
+    // beside the time that came with the link, in whole seconds as it did
+    const beat = $('su-solved-beat');
+    beat.hidden = !game.beat || game.revealed;
+    if (game.beat) {
+      const by = game.beat - Math.max(1, Math.round(game.elapsed / 1000));
+      const time = fmtTime(game.beat * 1000);
+      beat.textContent = by > 0 ? t('beatWon', { time, by: fmtTime(by * 1000) }) : by < 0 ? t('beatLost', { time }) : t('beatEven', { time });
+      beat.classList.toggle('is-best', by > 0);
+    }
     $('su-solved-share').hidden = game.revealed;
     openDialog(d);
   }
 
-  // The result of a game solved, with the address that opens its puzzle:
-  // shared by the device's own sharing where there is one, else copied.
+  // The result of a game solved, with the address that opens its puzzle
+  // and gives its time to beat: shared by the device's own sharing where
+  // there is one, else copied.
   async function shareResult() {
     const g = game;
     if (!g || !g.done) return;
     const hints = !g.hints ? t('noHintsUsed') : g.hints === 1 ? t('oneHint') : t('nHints', { n: g.hints });
     const text = t('resultText', { name: gameTitle(g), time: fmtTime(g.elapsed), hints });
-    const url = `${location.origin}${location.pathname}${R.linkOf(Object.assign({}, g, { givensText: C.format(g.givens) }))}`;
+    const url = pageUrl + R.linkOf(Object.assign({}, g, { givensText: C.format(g.givens) }), Math.max(1, Math.round(g.elapsed / 1000)));
     if (navigator.share) {
       try { await navigator.share({ title: t('sudoku'), text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
     }
@@ -813,11 +748,23 @@ const SU = (() => {
 
   // ── Timer ────────────────────────────────────────────────────────────────
 
+  // The time runs while the game is in view: not paused, not behind another
+  // tab, and not with a dialog (Help, Settings, Print) over it. A gap
+  // between two ticks counts for 5 s at most, so that a computer that slept
+  // with the page open does not add its night.
+  const GAP = 5000;
+  const running = () => !!game && !game.done && !paused && view === 'game' && !document.hidden && !document.querySelector('dialog[open]');
   function tick() {
     const now = performance.now();
-    if (game && !game.done && !paused && view === 'game' && !document.hidden && lastTick) game.elapsed += now - lastTick;
+    if (lastTick && running()) game.elapsed += Math.min(GAP, now - lastTick);
     lastTick = now;
-    if (game) { const tx = fmtTime(game.elapsed); $('su-time').textContent = tx; $('su-time2').textContent = tx; }
+    drawTime();
+    if (awakeUntil && now > awakeUntil) sleepOK();
+  }
+  function drawTime() {
+    if (!game) return;
+    const tx = fmtTime(game.elapsed);
+    for (const id of ['su-time', 'su-time2']) if ($(id).textContent !== tx) $(id).textContent = tx;
   }
   function setPaused(p) {
     if (!game || game.done) p = false;
@@ -829,6 +776,32 @@ const SU = (() => {
     btn.setAttribute('aria-label', p ? t('resumeTitle') : t('pause'));
     btn.title = p ? t('resumeTitle') : t('pause');
     renderBoard();
+    if (p) sleepOK(); else keepAwake();
+  }
+
+  // ── The screen ───────────────────────────────────────────────────────────
+
+  // A phone turns its screen off while its owner thinks. During a game it
+  // is asked to leave it on (a setting), until ten minutes have gone by
+  // without a press or a key.
+  const AWAKE_MS = 600000;
+  let wakeLock = null, awakeUntil = 0;
+  const wantsAwake = () => S().awake && !!game && !game.done && !paused && view === 'game' && !document.hidden;
+  async function keepAwake() {
+    if (!wantsAwake()) { sleepOK(); return; }
+    awakeUntil = performance.now() + AWAKE_MS;
+    if (wakeLock || !navigator.wakeLock) return;
+    wakeLock = 'asked';
+    let mine = null;
+    try { mine = await navigator.wakeLock.request('screen'); } catch (e) { /* not given: the screen may go dark */ }
+    // let go of meanwhile (paused, solved, another view)
+    if (mine && !awakeUntil) { mine.release().catch(() => {}); mine = null; }
+    wakeLock = mine;
+    if (mine) mine.addEventListener('release', () => { if (wakeLock === mine) wakeLock = null; });
+  }
+  function sleepOK() {
+    awakeUntil = 0;
+    if (wakeLock && wakeLock !== 'asked') { const w = wakeLock; wakeLock = null; w.release().catch(() => {}); }
   }
 
   // ── Drawing the game ─────────────────────────────────────────────────────
@@ -849,20 +822,55 @@ const SU = (() => {
     return out;
   }
 
+  // What Check the board marked and is still there: a digit changed since,
+  // or gone, is no longer marked.
+  function wrongMarked() {
+    const out = new Set();
+    for (const [i, d] of wrongShown) if (game.values[i] === d) out.add(i);
+    return out;
+  }
+  // The digit shown wherever it stands or is noted: the one held, the one
+  // whose notes take the colours, or that of the cell picked.
+  function focusDigit() {
+    if (lock) return lock;
+    if (mode === 'colour' && paint) return paint;
+    return S().same && sel >= 0 && !multi() ? game.values[sel] : 0;
+  }
+  // The cells shaded while a digit is held: those whose notes leave it out,
+  // and with the setting on every one where it cannot go.
+  function shaded() {
+    if (!lock) return null;
+    const out = new Set();
+    for (let i = 0; i < 81; i++) {
+      const d = game.values[i];
+      if (d) { if (S().shade && d !== lock) out.add(i); }
+      else if (game.notes[i] && !(game.notes[i] & BIT[lock])) out.add(i);
+      else if (S().shade && C.PEERS[i].some((j) => game.values[j] === lock)) out.add(i);
+    }
+    return out;
+  }
+  const NO_COLOURS = new Uint8Array(81), NO_NOTES = new Uint16Array(81);
+
   function renderBoard() {
     if (!board || !game) return;
     if (preview) {
-      board.update({ values: preview.values, givens: game.givens, notes: preview.notes, colours: new Uint8Array(81), selected: -1, hint: { step: preview.step, level: 4 } });
+      board.update({
+        values: preview.values, givens: game.givens, notes: preview.noted ? preview.notes : NO_NOTES, colours: NO_COLOURS,
+        selected: -1, hint: { step: preview.step, level: 4 }, refs, coords: true,
+      });
       return;
     }
     const m = S().mistakes;
-    const wrong = m === 'show' ? wrongCells() : wrongShown;
+    const wrong = m === 'show' ? wrongCells() : wrongMarked();
     const conflicts = m === 'never' ? new Set() : C.conflicts(game.values);
+    // where a hint tints cells, nothing else does
+    const drawn = !!hint && !paused && hint.level >= 2;
     board.update({
-      values: game.values, givens: game.givens, notes: game.notes, colours: game.colours,
-      selected: paused ? -1 : sel, picked: paused ? null : picks, focus: paused ? 0 : (lock || 0), peers: S().peers, same: S().same,
-      wrong, conflicts, hint: hint && !paused ? { step: hint.step, level: hint.level } : null,
-      reveal, flash, dim: !!lock,
+      values: game.values, givens: game.givens, notes: game.notes, colours: game.colours, marks: game.marks,
+      selected: paused ? -1 : sel, picked: paused ? null : picks, quiet: drawn, focus: paused || drawn ? 0 : focusDigit(),
+      peers: S().peers && !drawn, same: S().same && !drawn, dim: paused || drawn ? null : shaded(),
+      wrong, conflicts, hint: hint && !paused ? { step: hint.step, level: hint.level } : null, refs,
+      reveal, flash, coords: S().coords || !!hint,
     });
   }
 
@@ -877,8 +885,16 @@ const SU = (() => {
       key.querySelector('small').textContent = left > 0 ? String(left) : '';
       key.setAttribute('aria-pressed', String(lock === d));
     }
-    $('su-pad').hidden = mode === 'colour';
-    $('su-colours').hidden = mode !== 'colour';
+    // the keys keep their room under the colours, so that nothing moves
+    const colour = mode === 'colour';
+    $('su-pad').classList.toggle('is-off', colour);
+    $('su-colours').hidden = !colour;
+    for (const b of $('su-paint').children) {
+      const on = +b.dataset.paint === paint;
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+    for (const b of $('su-swatches').querySelectorAll('.su-swatch')) b.setAttribute('aria-pressed', String(brush === +b.dataset.k));
   }
 
   function renderTools() {
@@ -893,7 +909,8 @@ const SU = (() => {
     const filled = C.filled(game.values), given = C.filled(game.givens);
     $('su-progress-bar').style.width = `${Math.round(100 * (filled - given) / Math.max(1, 81 - given))}%`;
     // with several cells picked, a digit is a note in each
-    document.getElementById('su').classList.toggle('notes-mode', mode === 'notes' || multi());
+    $('su').classList.toggle('notes-mode', mode === 'notes' || multi());
+    $('su').classList.toggle('colour-mode', mode === 'colour');
   }
 
   function renderHeader() {
@@ -904,6 +921,7 @@ const SU = (() => {
     }
     $('su-play').style.setProperty('--chip', game.level ? LV_COLOUR(game.level) : '');
     if (view === 'game') setTitle(barTitle(game));
+    drawTime();
     $('su-timer').classList.toggle('is-hidden', !S().timer);
     $('su-timer2').classList.toggle('is-hidden', !S().timer);
   }
@@ -918,30 +936,38 @@ const SU = (() => {
 
   // ── Input ────────────────────────────────────────────────────────────────
 
-  function press(d) {
+  // A digit pressed. With a cell picked it goes in the cell, with several it
+  // is a note in each; with none, or a clue, it is held and goes in each
+  // cell tapped. `other`: a note while digits are written, a digit while
+  // notes are (the key held down; Shift is always a note).
+  function press(d, other) {
     if (!game || game.done || preview) return;
     if (paused) setPaused(false);
-    if (multi() && !lock) { if (mode === 'colour') { if (d <= 6) colourPicks(d); } else notePicks(d); return; }
-    if (sel >= 0 && !lock) {
-      if (game.givens[sel]) { lock = lock === d ? 0 : d; renderAll(); return; }
-      if (mode === 'notes') toggleNote(sel, d); else setDigit(sel, d);
+    if (multi()) { notePicks(d); return; }
+    if (takesDigit()) {
+      if ((mode === 'notes') !== !!other) toggleNote(sel, d); else setDigit(sel, d);
       return;
     }
     lock = lock === d ? 0 : d;
     if (lock) sel = -1;
     renderAll();
   }
+  // Whether a digit pressed now goes in the cell picked.
+  const takesDigit = () => !!game && !game.done && !preview && !lock && !multi() && sel >= 0 && !game.givens[sel];
 
   function tapCell(i, ev) {
     if (!game || game.done || preview) return;
     if (paused) setPaused(false);
     picks = new Set();
-    if (mode === 'colour') { sel = i; renderAll(); return; }
+    if (mode === 'colour') {
+      if (brush !== null) paintOn([i], brush); else { sel = i; renderAll(); }
+      return;
+    }
     if (lock) {
-      if (!game.givens[i]) {
-        const asNote = mode === 'notes' || (ev && (ev.shiftKey || ev.altKey));
-        if (asNote) toggleNote(i, lock); else setDigit(i, lock);
-      }
+      // a clue tapped is another digit taken up
+      if (game.givens[i]) { lock = game.givens[i]; renderAll(); return; }
+      const asNote = mode === 'notes' || (ev && (ev.shiftKey || ev.altKey));
+      if (asNote) toggleNote(i, lock); else setDigit(i, lock);
       return;
     }
     // a fine pointer on a note's place, in notes mode, toggles that note
@@ -959,8 +985,11 @@ const SU = (() => {
     return y * 3 + x + 1;
   }
 
+  // The arrow keys go from cell to cell, with nothing held.
   function move(dr, dc, jump) {
     picks = new Set();
+    lock = 0;
+    brush = null;
     if (sel < 0) {
       // from the cell the keyboard is on, if it is on the board
       const a = document.activeElement;
@@ -983,31 +1012,32 @@ const SU = (() => {
     const tag = (e.target && e.target.tagName) || '';
     if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
     if (document.querySelector('dialog[open]')) return;
+    // the button the keyboard is on takes these keys itself
+    if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest('button')) return;
     if (!$('su-menu').hidden) {
       if (e.key === 'Escape') { closeMenu(true); e.preventDefault(); }
       else if (/^(?:ArrowDown|ArrowUp|Home|End)$/.test(e.key)) { e.preventDefault(); menuStep(e.key); }
       return;
     }
-    if (view === 'create') { createKey(e); return; }
-    if (view === 'lesson' && practice) { practiceKey(e); return; }
-    if (view === 'import' && review) { reviewKey(e); return; }
-    if (view !== 'game' || !game) return;
+    // with Ctrl or Command, and Alt with an arrow (Back and Forward), a key is
+    // the browser's; Undo and Redo are the board's own
     const k = e.key, code = e.code || '';
-    const mod = e.metaKey || e.ctrlKey;
+    const mod = e.metaKey || e.ctrlKey || (e.altKey && /^Arrow/.test(k));
+    if (view === 'create') { if (!mod) createKey(e); return; }
+    if (view === 'lesson' && practice) { if (!mod) practiceKey(e); return; }
+    if (view === 'import' && review) { if (!mod) reviewKey(e); return; }
+    if (view !== 'game' || !game) return;
+    if (pathOpen()) { if (!mod && pathKey(k)) e.preventDefault(); return; }
     if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (mod && (k === 'y' || k === 'Y')) { e.preventDefault(); redo(); return; }
     if (mod) return;
-    if (preview) { if (k === 'Escape') { endPreview(); e.preventDefault(); } return; }
     const dm = /^(?:Digit|Numpad)([1-9])$/.exec(code);
     const digit = dm ? +dm[1] : (/^[1-9]$/.test(k) ? +k : 0);
     if (digit) {
       e.preventDefault();
-      if (multi() && !lock) { press(digit); return; }
       if (paused) setPaused(false);
-      if (mode === 'colour') { if (sel >= 0 && digit <= 6) setColour(sel, digit); return; }
-      if (sel >= 0 && !game.givens[sel]) {
-        if (mode === 'notes' || e.shiftKey || e.altKey) toggleNote(sel, digit); else setDigit(sel, digit);
-      } else press(digit);
+      if (mode === 'colour') { if (e.shiftKey) setPaint(paint === digit ? 0 : digit); else if (digit <= 6) pressColour(digit); return; }
+      press(digit, mode !== 'notes' && (e.shiftKey || e.altKey));
       return;
     }
     switch (k) {
@@ -1025,7 +1055,12 @@ const SU = (() => {
       case 'f': case 'F': e.preventDefault(); fillNotes(); return;
       case 'Escape':
         e.preventDefault();
-        if (hint) { hint = null; renderAll(); } else if (multi()) { picks = new Set(); renderAll(); } else if (lock) { lock = 0; renderAll(); } else if (sel >= 0) { sel = -1; renderAll(); } else if (mode !== 'pen') setMode('pen');
+        if (hint || card) closeHint();
+        else if (multi()) { picks = new Set(); renderAll(); }
+        else if (brush !== null) { brush = null; renderAll(); }
+        else if (lock) { lock = 0; renderAll(); }
+        else if (sel >= 0) { sel = -1; renderAll(); }
+        else if (mode !== 'pen') setMode('pen');
         return;
       case 'Enter': if (hint) { e.preventDefault(); if (hint.level < 4) moreHint(); else applyHint(); } return;
       default:
@@ -1034,7 +1069,7 @@ const SU = (() => {
 
   function setMode(m) {
     mode = m;
-    if (m === 'colour') lock = 0;
+    if (m === 'colour') lock = 0; else brush = null;
     renderAll();
   }
 
@@ -1076,69 +1111,177 @@ const SU = (() => {
     if (hint) { moreHint(); return; }
     const step = computeHint();
     if (!step) { toast(t('noHint')); return; }
-    const first = S().hintStyle === 'all' ? 4 : 1;
-    hint = { step, level: first, state: hintState() };
-    const key = step.t + JSON.stringify(step.place) + JSON.stringify(step.elim);
-    if (!game.hinted[key]) { game.hinted[key] = 1; game.hints++; }
+    card = null;
+    hint = { step, level: S().hintStyle === 'all' ? 4 : 1, state: hintState() };
+    // the lessons begin with what has been asked for most
+    const id = LS.OF_TECH[step.t];
+    if (countHint(step.t + JSON.stringify(step.place) + JSON.stringify(step.elim)) && id) store.asked[id] = (store.asked[id] || 0) + 1;
     renderAll();
+    save();
+  }
+  // Help taken is counted once, however often it is looked at again.
+  function countHint(key) {
+    if (!game || game.done || game.hinted[key]) return false;
+    game.hinted[key] = 1;
+    game.hints++;
+    return true;
   }
   function moreHint() {
     if (!hint) return;
     hint.level = Math.min(4, hint.level + 1);
     renderAll();
   }
-  function applyHint() {
-    if (!hint || !game) return;
-    const st = hint.step;
-    const ch = [];
-    if (st.t === 'mistake') ch.push([st.x.cell, 'v', game.values[st.x.cell], 0]);
-    else if (st.t === 'missingNote') ch.push([st.x.cell, 'n', game.notes[st.x.cell], game.notes[st.x.cell] | BIT[st.x.digit]]);
-    else {
-      const eff = effectiveCands();
-      const notes = new Map();
-      for (const [i, d] of st.elim) {
-        const base = notes.has(i) ? notes.get(i) : (game.notes[i] || eff[i]);
-        notes.set(i, base & ~BIT[d]);
-      }
-      for (const [i, m] of notes) if (m !== game.notes[i]) ch.push([i, 'n', game.notes[i], m]);
-      for (const [i, d] of st.place) {
-        if (game.values[i]) continue;
-        ch.push([i, 'v', game.values[i], d]);
-        if (game.notes[i]) ch.push([i, 'n', game.notes[i], 0]);
-        if (S().autoNotes) for (const j of C.PEERS[i]) if (!game.values[j] && (game.notes[j] & BIT[d])) ch.push([j, 'n', game.notes[j], game.notes[j] & ~BIT[d]]);
-      }
-    }
+  function closeHint() {
     hint = null;
-    // apply in order, later changes to a cell winning
-    applyChanges(ch, false);
-    commit(ch);
-    if (st.place.length && st.place.length === 1) sel = st.place[0][0];
+    card = null;
     renderAll();
   }
 
-  function renderHint() {
-    const box = $('su-hint');
-    if (!hint || preview) { box.hidden = true; $('su-tools').hidden = false; return; }
-    box.hidden = false;
-    const h = X.hint(hint.step, hint.level, lang, hint.state);
-    $('su-hint-title').textContent = h.title;
-    setRich($('su-hint-text'), h.text);
-    const dots = $('su-hint-steps').children;
-    for (let k = 0; k < 4; k++) dots[k].classList.toggle('on', k < hint.level);
-    $('su-hint-steps').setAttribute('title', t('hintCount', { n: hint.level }));
-    $('su-hint-more').hidden = hint.level >= 4;
-    $('su-hint-apply').hidden = hint.level < 4 && S().hintStyle === 'steps' && hint.level < 2;
-    const lesson = LS.OF_TECH[hint.step.t];
-    $('su-hint-lesson').hidden = !lesson;
+  // A step done on a position. What it removes goes out of the notes (a
+  // cell without any gets what the rule leaves it first, so that it shows),
+  // and its digits are placed.
+  function doStepOn(p, st) {
+    if (st.t === 'mistake') { p.values[st.x.cell] = 0; return; }
+    if (st.t === 'missingNote') { p.notes[st.x.cell] |= BIT[st.x.digit]; return; }
+    const rule = C.candidates(p.values);
+    for (const [i, d] of st.elim) {
+      if (p.values[i]) continue;
+      p.notes[i] = (p.notes[i] || rule[i]) & ~BIT[d];
+    }
+    for (const [i, d] of st.place) if (!p.values[i]) M.place(p, i, d, S().autoNotes);
+  }
+  function applyHint() {
+    if (!hint || !game || game.done) return;
+    const st = hint.step;
+    const next = M.copy(game);
+    doStepOn(next, st);
+    hint = null;
+    if (st.place.length === 1) { sel = st.place[0][0]; picks = new Set(); lock = 0; }
+    if (!actTo(next)) renderAll();
   }
 
+  // The words of a step together: the pattern, and what comes of it.
+  const wholeWords = (step, state) => [3, 4].map((l) => X.hint(step, l, lang, state).text).filter((s, k, a) => s && a.indexOf(s) === k).join('\n');
+
+  // How far something told step by step has come: a dot lit for each.
+  function lightDots(id, n) { [...$(id).children].forEach((dot, k) => dot.classList.toggle('on', k < n)); }
+
+  // The hint, or in its place a card ({ title, text, buttons }) about the
+  // board's mistakes.
+  function renderHint() {
+    const box = $('su-hint');
+    box.hidden = !!preview || !(hint || card);
+    if (box.hidden) { box.dataset.said = ''; if (!preview) refs = null; return; }
+    const extra = $('su-hint-extra');
+    const buttons = card ? card.buttons : hint.step.t === 'mistake' ? [[t('wrongBack'), backBeforeWrong]] : [];
+    if (hint) {
+      const h = X.hint(hint.step, hint.level, lang, hint.state);
+      sayHint(h.title, hint.level === 4 && S().hintStyle === 'all' ? wholeWords(hint.step, hint.state) : h.text);
+      lightDots('su-hint-steps', hint.level);
+      $('su-hint-steps').setAttribute('title', t('hintCount', { n: hint.level }));
+      // at the last step there is no more, but the button stays: gone, it
+      // would leave its place, and the next tap, to Do it
+      const last = hint.level >= 4;
+      $('su-hint-more').hidden = last && S().hintStyle === 'all';
+      $('su-hint-more').setAttribute('aria-disabled', String(last));
+      $('su-hint-apply').hidden = hint.level < 2;
+      $('su-hint-lesson').hidden = !LS.OF_TECH[hint.step.t];
+    } else sayHint(card.title, card.text);
+    $('su-hint-steps').hidden = !hint;
+    $('su-hint-actions').hidden = !hint;
+    extra.textContent = '';
+    extra.hidden = !buttons.length;
+    for (const [label, fn, primary] of buttons) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'su-btn' + (primary ? ' su-btn-go' : '');
+      b.textContent = label;
+      b.addEventListener('click', fn);
+      extra.appendChild(b);
+    }
+  }
+  // Only words that are new are written, so that the ones there keep what
+  // is pointed at in them and are not read out again.
+  function sayHint(title, text) {
+    const box = $('su-hint');
+    const key = `${title}\n${text}`;
+    if (box.dataset.said === key) return;
+    box.dataset.said = key;
+    refs = null;
+    $('su-hint-title').textContent = title;
+    setRich($('su-hint-text'), text);
+    box.scrollTop = 0;
+  }
+
+  // Text with **bold**, a new line at a line break, and the cells and units
+  // it names marked, so that they can be pointed at.
   function setRich(el, text) {
     el.textContent = '';
-    const parts = String(text).split(/\*\*/);
-    parts.forEach((p, k) => {
+    String(text).split(/(\*\*.*?\*\*|\n)/).forEach((p) => {
       if (!p) return;
-      if (k % 2) { const b = document.createElement('b'); b.textContent = p; el.appendChild(b); } else el.appendChild(document.createTextNode(p));
+      if (p === '\n') { el.appendChild(document.createElement('br')); return; }
+      const bold = /^\*\*(.*)\*\*$/.exec(p);
+      const into = bold ? el.appendChild(document.createElement('b')) : el;
+      for (const part of X.refs(bold ? bold[1] : p)) {
+        if (!part.cells) { into.appendChild(document.createTextNode(part.text)); continue; }
+        const s = document.createElement('span');
+        s.className = 'su-ref';
+        s.dataset.cells = part.cells.join(' ');
+        s.textContent = part.text;
+        into.appendChild(s);
+      }
     });
+  }
+  // A name in the words rings its cells on the board: while a mouse is over
+  // it, or from one tap to the next.
+  function wireNames(host, draw) {
+    const point = (el) => {
+      for (const x of host.querySelectorAll('.su-ref.is-on')) x.classList.remove('is-on');
+      refs = el ? new Set(el.dataset.cells.split(' ').map(Number)) : null;
+      if (el) el.classList.add('is-on');
+      draw();
+    };
+    const named = (e) => (e.target.closest ? e.target.closest('.su-ref') : null);
+    host.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse' && named(e)) point(named(e)); });
+    host.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && named(e)) point(null); });
+    host.addEventListener('pointerup', (e) => {
+      if (e.pointerType === 'mouse') return;
+      const el = named(e);
+      if (el) point(el.classList.contains('is-on') ? null : el); else if (refs) point(null);
+    });
+  }
+
+  // ── Mistakes ─────────────────────────────────────────────────────────────
+
+  // Marks the digits that are wrong, and says what can be done about them.
+  function checkBoard() {
+    if (!game || game.done || !game.solution) return;
+    const bad = M.wrong(game.values, game.solution);
+    const one = bad.length === 1 ? 'One' : '';
+    wrongShown = new Map(bad.map((i) => [i, game.values[i]]));
+    hint = null;
+    card = bad.length ? {
+      title: t('wrongTitle' + one, { n: bad.length }), text: t('wrongText' + one),
+      buttons: [[t('wrongTake' + one), takeWrong], [t('wrongBack'), backBeforeWrong, true]],
+    } : null;
+    if (!bad.length) toast(t('checkOk'));
+    renderAll();
+  }
+  function takeWrong() {
+    actTo(M.withoutWrong(game, game.solution), { quiet: true });
+  }
+  // The board as it last was with no wrong digit on it: one move, so that
+  // Undo brings back what came after.
+  function backBeforeWrong() {
+    const r = M.beforeWrong(game, game.undo, game.solution);
+    if (!r) { takeWrong(); toast(t('wrongTaken'), 5000); return; }
+    actTo(r.position, { quiet: true });
+    toast(r.moves === 1 ? t('wentBackOne') : t('wentBack', { n: r.moves }), 5000);
+  }
+  // Every cell filled and the puzzle not solved.
+  function sayFullWrong() {
+    card = { title: t('fullWrong'), text: game.unique ? t('fullWrongText') : '', buttons: game.unique ? [[t('showWrong'), checkBoard], [t('wrongBack'), backBeforeWrong, true]] : [] };
+    renderHint();
   }
 
   // ── The menu ─────────────────────────────────────────────────────────────
@@ -1151,11 +1294,14 @@ const SU = (() => {
     menu.querySelector('[data-act="back"]').disabled = !(game && game.save);
     menu.querySelector('[data-act="redo"]').disabled = !(game && game.redo.length) || game.done;
     menu.querySelector('[data-act="reveal"]').disabled = !(game && sel >= 0 && !game.values[sel] && game.solution);
+    menu.querySelector('[data-act="clearColours"]').disabled = !game || game.done || !(game.colours.some(Boolean) || game.marks.some(Boolean));
     menu.querySelectorAll('[data-act="check"],[data-act="solve"],[data-act="singles"]').forEach((b) => { b.disabled = !(game && game.solution) || game.done; });
     const r = anchor.getBoundingClientRect();
     const w = menu.offsetWidth;
     menu.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w))}px`;
     menu.style.top = `${r.bottom + 6}px`;
+    // as tall as there is room under its button, and scrolled within that
+    menu.style.maxHeight = `${Math.max(160, window.innerHeight - r.bottom - 14)}px`;
     anchor.setAttribute('aria-expanded', 'true');
     const first = menu.querySelector('.su-menu-item:not(:disabled)');
     if (first) first.focus({ preventScroll: true });
@@ -1180,103 +1326,72 @@ const SU = (() => {
   function menuAct(act) {
     closeMenu();
     if (!game) return;
+    // the path is of the position before what most of these do
+    if (!/^(?:analysis|share|copy|print|help|settings)$/.test(act)) closeAnalysis();
     switch (act) {
       case 'newSame': {
-        if (game.kind === 'lib' || game.kind === 'daily') nextUnplayed(game.level, game.kind === 'lib' ? game.n + 1 : 1).then((n) => openLibrary(game.level, n));
-        else if (game.level) makeNew(game.level);
+        const { level, kind, n } = game;
+        if (kind === 'lib' || kind === 'daily') newNumber(level, kind === 'lib' ? n + 1 : 1).then((next) => openLibrary(level, next, null, true));
+        else if (level) makeNew(level);
         else show('home');
         break;
       }
       case 'restart':
-        ask(t('askRestart'), t('askRestartText'), [[t('no')], [t('yes'), () => {
-          game.values = Int8Array.from(game.givens);
-          game.notes = S().notesStart === 'all' ? C.candidates(game.values) : new Uint16Array(81);
-          game.colours = new Uint8Array(81);
-          game.undo = []; game.redo = []; game.elapsed = 0; game.mistakes = 0; game.hints = 0; game.hinted = {}; game.revealed = false;
-          hint = null; sel = -1; lock = 0;
-          renderAll(); save();
-        }, true]]);
+        ask(t('askRestart'), t('askRestartText'), [[t('no')], [t('yes'), restart, true]]);
         break;
-      case 'check': {
-        game.checks++;
-        wrongShown = wrongCells();
-        const n = wrongShown.size;
-        toast(n ? (n === 1 ? t('checkBadOne') : t('checkBad', { n })) : t('checkOk'));
-        renderBoard();
-        break;
-      }
+      case 'check': game.checks++; checkBoard(); save(); break;
       case 'reveal':
         if (sel >= 0 && !game.values[sel] && game.solution) { game.hints++; setDigit(sel, game.solution[sel]); }
         else toast(t('revealPick'));
         break;
       case 'singles': {
+        // a wrong digit would only bring more of them
+        if (M.wrong(game.values, game.solution).length) { checkBoard(); break; }
         const s = L.makeState(game.values, effectiveCands());
-        const ch = [];
+        const next = M.copy(game);
         let n = 0;
         for (let k = 0; k < 81; k++) {
           const st = L.nextStep(s, { maxLevel: 2, unique: game.unique });
           if (!st) break;
-          for (const [i, d] of st.place) {
-            if (game.values[i]) continue;
-            ch.push([i, 'v', 0, d]);
-            if (game.notes[i]) ch.push([i, 'n', game.notes[i], 0]);
-            n++;
-          }
+          for (const [i, d] of st.place) if (!next.values[i]) { M.place(next, i, d, S().autoNotes); n++; }
           L.apply(s, st);
         }
         if (!n) { toast(t('singlesNone')); break; }
-        if (S().autoNotes) {
-          const vals = Int8Array.from(game.values);
-          for (const c of ch) if (c[1] === 'v') vals[c[0]] = c[3];
-          for (let i = 0; i < 81; i++) {
-            if (vals[i] || !game.notes[i]) continue;
-            let m = game.notes[i];
-            for (const j of C.PEERS[i]) if (vals[j]) m &= ~BIT[vals[j]];
-            if (m !== game.notes[i]) ch.push([i, 'n', game.notes[i], m]);
-          }
-        }
         game.hints++;
-        applyChanges(ch, false);
-        commit(ch, { quiet: true });
+        actTo(next, { quiet: true });
         toast(t('singlesDone', { n }));
         break;
       }
       case 'clearNotes': clearNotes(); break;
+      case 'clearColours': clearColours(); break;
       case 'redo': redo(); break;
       case 'fillNotes': fillNotes(); break;
-      case 'analysis': openAnalysis(false); break;
+      case 'analysis': openAnalysis(); break;
       case 'solve':
         ask(t('askSolve'), t('askSolveText'), [[t('no')], [t('yes'), () => {
-          const ch = [];
-          for (let i = 0; i < 81; i++) if (game.values[i] !== game.solution[i]) ch.push([i, 'v', game.values[i], game.solution[i]]);
-          for (let i = 0; i < 81; i++) if (game.notes[i]) ch.push([i, 'n', game.notes[i], 0]);
+          const next = M.copy(game);
+          next.values.set(game.solution);
+          next.notes.fill(0);
           game.revealed = true;
-          applyChanges(ch, false);
-          commit(ch, { quiet: true });
+          actTo(next, { quiet: true });
         }, true]]);
         break;
       case 'save':
-        game.save = { values: C.format(game.values), notes: Array.from(game.notes).join(','), colours: Array.from(game.colours).join('') };
+        game.save = { values: C.format(game.values), notes: Array.from(game.notes).join(','), colours: Array.from(game.colours).join(''), marks: M.packMarks(game.marks) };
         toast(t('savedPoint'));
         save();
         break;
       case 'back': {
         if (!game.save) { toast(t('noSavePoint')); break; }
-        const vals = C.parse(game.save.values);
-        const notes = game.save.notes.split(',').map(Number);
-        const cols = game.save.colours;
-        const ch = [];
-        for (let i = 0; i < 81; i++) {
-          if (game.values[i] !== vals[i]) ch.push([i, 'v', game.values[i], vals[i]]);
-          if (game.notes[i] !== (notes[i] || 0)) ch.push([i, 'n', game.notes[i], notes[i] || 0]);
-          if (game.colours[i] !== +(cols[i] || 0)) ch.push([i, 'k', game.colours[i], +(cols[i] || 0)]);
-        }
-        applyChanges(ch, false);
-        commit(ch, { quiet: true });
+        const p = M.position(C.parse(game.save.values));
+        p.notes.set(game.save.notes.split(',').slice(0, 81).map(Number));
+        p.colours.set([...game.save.colours].map(Number));
+        p.marks.set(M.unpackMarks(game.save.marks));
+        actTo(p, { quiet: true });
         toast(t('backAtSave'));
         break;
       }
-      case 'share': sharePuzzle(); break;
+      case 'share': openShare(); break;
       case 'copy': copyText(C.format(game.givens)); break;
       case 'print': openPrint('this'); break;
       case 'help': openHelp(); break;
@@ -1284,48 +1399,96 @@ const SU = (() => {
       default:
     }
   }
+  // The puzzle from its start again.
+  function restart() {
+    if (!game) return;
+    const p = M.position(game.givens);
+    if (S().notesStart === 'all') p.notes = C.candidates(p.values);
+    Object.assign(game, p, { undo: [], redo: [], elapsed: 0, mistakes: 0, hints: 0, hinted: {}, checks: 0, revealed: false, started: Date.now() });
+    hint = null; card = null; wrongShown = new Map(); sel = -1; lock = 0; brush = null; picks = new Set();
+    renderAll();
+    save();
+  }
 
-  // ── Analysis: the solution path and every step here ─────────────────────
+  // ── The solution path, and every step here ───────────────────────────────
+  //
+  // Two lists in the keys' place: the steps from the position on the board
+  // to the end (or from the start, once the puzzle is solved), and every
+  // step there is in the position now. A step pressed is drawn on the board
+  // and told in the box under the list; with little room (a phone, a
+  // tablet upright) the box takes the list's place.
 
   let analysisTab = 'path';
-  let analysisSteps = [];
-  function openAnalysis(fromStart) {
+  let analysisSteps = [];      // [{ step, values, notes }]: each with the position before it
+  const pathOpen = () => !$('su-analysis-panel').hidden;
+
+  function openAnalysis() {
     if (!game) return;
+    if (paused) setPaused(false);
+    hint = null; card = null;
+    if (game.done) analysisTab = 'path';
+    // it tells what comes next: that is help
+    else countHint('path' + C.format(game.values));
     $('su-analysis-panel').hidden = false;
-    analysisFromStart = !!fromStart;
+    $('su-panel').classList.add('has-path');
     renderAnalysis();
+    renderAll();
+    save();
   }
-  let analysisFromStart = false;
   function closeAnalysis() {
+    if (!pathOpen()) return;
+    const inside = $('su-analysis-panel').contains(document.activeElement);
     $('su-analysis-panel').hidden = true;
+    $('su-panel').classList.remove('has-path');
     endPreview();
+    if (inside) $('su-analysis').focus({ preventScroll: true });
   }
   function stepSummary(st) {
     const W = X.words[lang];
     if (st.place.length) return st.place.map(([i, d]) => t('stepPlace', { cell: W.cell(i), d })).join(', ');
     return t('stepElim', { list: W.elims(st.elim) });
   }
+  // The position the steps start from: the board's, less its wrong digits;
+  // and the player's notes, but for a cell whose notes leave out its right
+  // digit, which gets what the rule leaves it.
+  function analysisStart() {
+    if (game.done) return { state: L.makeState(game.givens), wrong: 0 };
+    const wrong = M.wrong(game.values, game.solution).length;
+    const p = wrong ? M.withoutWrong(game, game.solution) : game;
+    const cands = C.candidates(p.values);
+    for (let i = 0; i < 81; i++) {
+      const own = cands[i] & p.notes[i];
+      if (own && (!game.solution || (own & BIT[game.solution[i]]))) cands[i] = own;
+    }
+    return { state: L.makeState(p.values, cands), wrong };
+  }
   function renderAnalysis() {
     const list = $('su-steps');
     list.textContent = '';
+    $('su-analysis-tabs').hidden = game.done;
+    $('su-analysis-panel').classList.toggle('has-tabs', !game.done);
     for (const b of $('su-analysis-tabs').children) b.setAttribute('aria-selected', String(b.dataset.tab === analysisTab));
-    const base = analysisFromStart ? L.makeState(game.givens) : L.makeState(game.values, effectiveCands());
-    const sum = $('su-analysis-summary');
+    const { state, wrong } = analysisStart();
+    const said = [];
+    if (wrong) said.push(wrong === 1 ? t('pathLeftOutOne') : t('pathLeftOut', { n: wrong }));
     if (analysisTab === 'path') {
-      const startValues = Int8Array.from(base.v), startCands = Uint16Array.from(base.c);
-      const r = L.solve(startValues, { cands: startCands, solution: game.solution, unique: game.unique });
+      const from = Int8Array.from(state.v);
+      const r = L.solve(Int8Array.from(state.v), { cands: Uint16Array.from(state.c), solution: game.solution, unique: game.unique });
       analysisSteps = [];
-      const s = L.makeState(startValues, startCands);
-      for (const st of r.steps) { analysisSteps.push({ step: st, values: Int8Array.from(s.v), notes: Uint16Array.from(s.c) }); L.apply(s, st); }
+      for (const st of r.steps) { analysisSteps.push({ step: st, values: Int8Array.from(state.v), notes: Uint16Array.from(state.c) }); L.apply(state, st); }
       const counts = {};
       for (const st of r.steps) if (L.TECH[st.t].level >= 3) counts[st.t] = (counts[st.t] || 0) + 1;
       const needs = Object.entries(counts).sort((a, b) => L.TECH[b[0]].score - L.TECH[a[0]].score).map(([id, n]) => `${techName(id)}${n > 1 ? ' × ' + n : ''}`);
-      sum.textContent = (r.level ? t('sumLevel', { level: levelName(r.level) }) + ' ' : '') + (needs.length ? t('sumNeeds', { list: needs.join(', ') }) + ' ' : '') + t('sumSteps', { n: r.steps.length });
+      if (r.level) said.push(t('sumLevel', { level: levelName(levelOf(from, r.level)) }));
+      if (needs.length) said.push(t('sumNeeds', { list: needs.join(', ') }));
+      said.push(t('sumSteps', { n: r.steps.length }));
     } else {
-      const steps = L.allSteps(base, { unique: game.unique, limit: 300 });
-      analysisSteps = steps.map((st) => ({ step: st, values: Int8Array.from(base.v), notes: Uint16Array.from(base.c) }));
-      sum.textContent = steps.length ? t('allCount', { n: steps.length }) : t('allNone');
+      const steps = L.allSteps(state, { unique: game.unique, limit: 300 });
+      analysisSteps = steps.map((st) => ({ step: st, values: Int8Array.from(state.v), notes: Uint16Array.from(state.c) }));
+      said.push(steps.length ? t('allCount', { n: steps.length }) : t('allNone'));
     }
+    $('su-analysis-summary').textContent = said.join(' ');
+    $('su-steps-scroll').scrollTop = 0;
     analysisSteps.forEach((a, k) => {
       const li = document.createElement('li');
       const b = document.createElement('button');
@@ -1333,7 +1496,7 @@ const SU = (() => {
       b.className = 'su-step';
       b.dataset.k = String(k);
       const n = document.createElement('span'); n.className = 'su-step-n'; n.textContent = String(k + 1);
-      const body = document.createElement('span');
+      const body = document.createElement('span'); body.className = 'su-step-what';
       const name = document.createElement('b');
       const dot = document.createElement('i'); dot.className = 'su-lvdot'; dot.style.setProperty('--lv', LV_COLOUR(L.TECH[a.step.t].level));
       name.append(dot, document.createTextNode(techName(a.step.t, a.step)));
@@ -1343,20 +1506,94 @@ const SU = (() => {
       li.appendChild(b);
       list.appendChild(li);
     });
+    drawStepBox();
   }
+  // The notes are drawn from where they matter: when the player has made
+  // some, or a step up to this one removes any.
+  const notedAt = (k) => game.notes.some(Boolean) || analysisSteps.slice(analysisTab === 'path' ? 0 : k, k + 1).some((a) => a.step.elim.length > 0);
   function previewStep(k) {
     const a = analysisSteps[k];
     if (!a) return;
-    preview = { values: a.values, notes: a.notes, step: a.step, k };
-    for (const b of $('su-steps').querySelectorAll('.su-step')) b.setAttribute('aria-current', String(+b.dataset.k === k));
+    preview = { values: a.values, notes: a.notes, noted: notedAt(k), step: a.step, k };
+    // the box first: the list is shorter with it there
+    drawStepBox();
+    markStep(k);
     renderBoard();
     renderHint();
-    toast(X.hint(a.step, 4, lang, L.makeState(a.values, a.notes)).text, 6000);
+  }
+  // The step shown is marked in the list, and in sight there; the keyboard
+  // goes along when it was on a step.
+  function markStep(k) {
+    const list = $('su-steps'), scroll = $('su-steps-scroll');
+    const along = list.contains(document.activeElement);
+    for (const b of list.querySelectorAll('.su-step')) {
+      const on = +b.dataset.k === k;
+      b.setAttribute('aria-current', String(on));
+      if (!on) continue;
+      const r = b.getBoundingClientRect(), box = scroll.getBoundingClientRect();
+      if (r.top < box.top) scroll.scrollTop -= box.top - r.top;
+      else if (r.bottom > box.bottom) scroll.scrollTop += r.bottom - box.bottom;
+      if (along) b.focus({ preventScroll: true });
+    }
+  }
+  function drawStepBox() {
+    $('su-stepbox').hidden = !preview;
+    $('su-analysis-panel').classList.toggle('has-step', !!preview);
+    refs = null;
+    if (!preview) return;
+    const { step, k, values, notes } = preview;
+    $('su-step-of').textContent = t('stepOf', { n: k + 1, total: analysisSteps.length });
+    $('su-step-prev').disabled = k <= 0;
+    $('su-step-next').disabled = k >= analysisSteps.length - 1;
+    $('su-step-name').textContent = techName(step.t, step);
+    setRich($('su-step-text'), wholeWords(step, L.makeState(values, notes)));
+    $('su-step-text').scrollTop = 0;
+    $('su-step-lesson').hidden = !LS.OF_TECH[step.t];
+    const use = $('su-step-use');
+    use.hidden = game.done;
+    use.textContent = analysisTab === 'path' ? t('playFrom') : t('doStep');
+  }
+  function stepBy(n) {
+    const to = preview ? preview.k + n : n > 0 ? 0 : analysisSteps.length - 1;
+    if (to >= 0 && to < analysisSteps.length) previewStep(to);
+  }
+  // The keys while the path is open; true when the key is one of them.
+  function pathKey(k) {
+    if (k === 'ArrowRight' || k === 'ArrowDown') stepBy(1);
+    else if (k === 'ArrowLeft' || k === 'ArrowUp') stepBy(-1);
+    else if (k === 'Home') previewStep(0);
+    else if (k === 'End') previewStep(analysisSteps.length - 1);
+    else if (k === 'Escape') { if (preview) backToList(); else closeAnalysis(); }
+    else return false;
+    return true;
+  }
+  function backToList() {
+    const k = preview ? preview.k : -1;
+    endPreview();
+    if (k >= 0) markStep(k);
+    const b = $('su-steps').querySelector(`[data-k="${k}"]`);
+    if (b) { b.setAttribute('aria-current', 'false'); b.focus({ preventScroll: true }); }
+  }
+  // The step shown made use of, as a move: from the path, the board becomes
+  // the position before it; from every step here, the step is done.
+  function useStep() {
+    if (!preview || !game || game.done) return;
+    const { step, k, values, notes, noted } = preview;
+    const next = M.withoutWrong(game, game.solution);
+    const path = analysisTab === 'path';
+    if (path) {
+      next.values.set(values);
+      for (let i = 0; i < 81; i++) next.notes[i] = noted && !values[i] ? notes[i] : 0;
+    } else doStepOn(next, step);
+    closeAnalysis();
+    actTo(next, { quiet: true });
+    if (path) toast(t('playedFrom', { n: k + 1 }), 4500);
   }
   function endPreview() {
     if (!preview) return;
     preview = null;
     for (const b of $('su-steps').querySelectorAll('.su-step')) b.setAttribute('aria-current', 'false');
+    drawStepBox();
     renderAll();
   }
 
@@ -1364,32 +1601,164 @@ const SU = (() => {
 
   let view = 'home';
   const VIEWS = ['home', 'game', 'library', 'daily', 'train', 'lesson', 'import', 'create', 'stats'];
-  const backStack = [];
+  const scrolled = {};    // where each view's list was left
+  let opening = 0;        // counts the views gone to: a puzzle that comes after the player has gone elsewhere is let be
   function setTitle(s) { $('su-title').textContent = s; }
+  // Shows a view. `how` is for the browser's history (below): nothing said,
+  // 'replace', or 'none' when it is the history that asks; `entry` is what
+  // it takes to show the view again.
   function show(v, opts) {
     const o = opts || {};
-    if (view !== v && !o.noHistory) backStack.push(view);
+    opening++;
     if (view === 'import' && v !== 'import') stopCamera();
-    if (view === 'game' && v !== 'game') { tick(); closeAnalysis(); closeMenu(); save(); }
+    if (view === 'game' && v !== 'game') { tick(); closeAnalysis(); closeMenu(); hideToast(); save(); }
+    scrolled[view] = $('su-' + view).scrollTop;
     view = v;
     for (const id of VIEWS) $('su-' + id).hidden = id !== v;
     $('su').dataset.view = v;
     lastTick = performance.now();
-    if (v === 'home') { backStack.length = 0; setTitle(t('sudoku')); renderHome(); }
-    else if (v === 'library') { setTitle(t('library')); renderLibrary(); }
-    else if (v === 'daily') { setTitle(t('daily')); renderDaily(); }
+    let drawn = null, entry = o.entry;
+    if (v === 'home') { setTitle(t('sudoku')); renderHome(); }
+    else if (v === 'library') { setTitle(t('library')); drawn = renderLibrary(); entry = { level: libLevel, page: libPage }; }
+    else if (v === 'daily') { setTitle(t('daily')); drawn = renderDaily(); entry = { day: dailyDay }; }
     else if (v === 'train') { setTitle(t('training')); renderLessons(); }
     else if (v === 'import') setTitle(t('import'));
     else if (v === 'create') setTitle(t('create'));
     else if (v === 'stats') { setTitle(t('stats')); renderStats(); }
-    else if (v === 'game') { renderAll(); }
-    if (!o.noPush) try { history.pushState({ su: v }, ''); } catch (e) { /* no history */ }
-    $('su-' + v).scrollTop = 0;
+    else if (v === 'game') { renderAll(); entry = gameEntry(game); }
+    keepAwake();
+    // gone back to, a list stands where it was left
+    const el = $('su-' + v);
+    const at = o.how === 'none' ? scrolled[v] || 0 : 0;
+    el.scrollTop = at;
+    if (at && drawn) drawn.then(() => { if (view === v && el.scrollTop < at) el.scrollTop = at; });
+    if (o.how !== 'none') note(Object.assign({ su: v }, entry), o.how);
+  }
+
+  // ── The browser's Back and Forward ───────────────────────────────────────
+  //
+  // A view gone to is an entry of the browser's history: { su: the view,
+  // trail: the views on the way to it, and what it takes to show it again }.
+  // Views of one kind after each other (game after game, page after page)
+  // share an entry; home goes back to the entry the visit began with, and
+  // the view that is the one just before is gone back to, so that Back
+  // never has to be pressed through the same views again.
+
+  const ROOT = 'home';
+  let here = { su: ROOT, trail: [] };
+  let going = null;       // a way back that has begun: { entry, queue, timer }
+  // a lesson and its practice are two places
+  const keyOf = (e) => e.su + (e.practice ? '+' : '');
+  const pageUrl = location.origin + location.pathname;
+
+  function gameEntry(g) {
+    const e = { id: g.id };
+    if (g.kind === 'daily') Object.assign(e, { kind: g.kind, date: g.date, tier: g.tier });
+    if (g.tech) e.tech = g.tech;
+    return e;
+  }
+  function write(how, e, url) {
+    here = e;
+    try { if (url) history[how](e, '', url); else history[how](e, ''); } catch (err) { /* no history here */ }
+  }
+  function note(entry, how) {
+    if (going) { going.queue.push([entry, how]); return; }
+    const key = keyOf(entry), trail = here.trail;
+    if (how === 'replace' || key === keyOf(here)) write('replaceState', Object.assign({}, entry, { trail }));
+    else if (key === ROOT && trail.length) goTo(-trail.length, entry);
+    else if (key !== 'game' && trail[trail.length - 1] === key) goTo(-1, entry);
+    else write('pushState', Object.assign({}, entry, { trail: trail.concat(keyOf(here)) }));
+  }
+  // Back to the entry of a view that is shown already. What is gone to
+  // meanwhile waits for the browser to arrive (3 s at most).
+  function goTo(n, entry) {
+    going = { entry, queue: [], timer: setTimeout(() => arrived(null), 3000) };
+    try { history.go(n); } catch (e) { arrived(null); }
+  }
+  function arrived(state) {
+    const g = going;
+    going = null;
+    clearTimeout(g.timer);
+    write('replaceState', Object.assign({}, g.entry, { trail: trailOf(state) }));
+    for (const [entry, how] of g.queue) note(entry, how);
+  }
+  const trailOf = (state) => (state && Array.isArray(state.trail) ? state.trail : []);
+  // A game solved: its entry shows it only while it is on the board.
+  function noteDone() {
+    if (!going && here.su === 'game') write('replaceState', Object.assign({}, here, { done: 1 }));
+  }
+  // The browser's Back or Forward was pressed, or an address was put over
+  // the page's own.
+  function onPop(state) {
+    if (going) { arrived(state); return; }
+    // Back closes what is open over the view first, and the page stays;
+    // Forward does the same, and is gone back from. For a link put in the
+    // address, all of it makes way
+    if (!state && R.readLink(location.hash)) clearTop();
+    else if (closeTop()) {
+      if (trailOf(state).length > here.trail.length) goTo(-1, here); else write('pushState', here);
+      return;
+    }
+    if (state && VIEWS.includes(state.su)) {
+      here = Object.assign({}, state, { trail: trailOf(state) });
+      restore(here);
+      return;
+    }
+    // the browser made an entry of its own for the address
+    here = Object.assign({}, here, { trail: here.trail.concat(keyOf(here)) });
+    if (!openAddress('replace')) write('replaceState', here);
+  }
+  function closeTop() {
+    const open = document.querySelectorAll('dialog[open]');
+    if (open.length) { open.forEach(closeDialog); return true; }
+    if (!$('su-menu').hidden) { closeMenu(); return true; }
+    if (view === 'game' && pathOpen()) { closeAnalysis(); return true; }
+    if (view === 'import' && importAt !== 'start') { stopCamera(); importStage(importAt === 'corners' ? 'review' : 'start'); return true; }
+    return false;
+  }
+  function clearTop() { for (let k = 0; k < 5 && closeTop();) k++; }
+  function restore(e) {
+    if (e.su === 'game') { if (!restoreGame(e)) show(ROOT); return; }
+    if (e.su === 'lesson') { openLesson(e.id, 'none', !!e.practice); return; }
+    if (e.su === 'import') { openImport('none'); return; }
+    if (e.su === 'create') { openCreate('none'); return; }
+    if (e.su === 'library' && LEVEL_IDS.includes(e.level)) { libLevel = e.level; libPage = e.page || 0; }
+    if (e.su === 'daily') { dailyDay = e.day || null; calMonth = null; }
+    show(e.su, { how: 'none' });
+  }
+  // The game of an entry: on the board, kept, or its puzzle opened anew.
+  function restoreGame(e) {
+    if (game && game.id === e.id) { show('game', { how: 'none' }); return true; }
+    const kept = store.games[e.id] ? deserialise(store.games[e.id]) : null;
+    if (kept && !kept.done) { startGame(kept, 'none'); return true; }
+    if (e.done || typeof e.id !== 'string') return false;
+    const lib = /^lib:([1-7]):(\d{1,5})$/.exec(e.id);
+    if (lib) { openLibrary(+lib[1], +lib[2], e.kind === 'daily' ? { kind: e.kind, date: e.date, tier: e.tier } : e.tech ? { tech: e.tech } : null, false, 'none'); return true; }
+    const own = /^(gen|imp|own|shared):([0-9.]{81})$/.exec(e.id);
+    const p = own ? C.parse(own[2]) : null;
+    return !!p && openGivens(p, own[1], 0, 'none');
   }
   function goBack() {
-    if (view === 'lesson' && practice) { endPractice(); return; }
-    const prev = backStack.pop() || 'home';
-    if (prev === 'game' && !game) show('home', { noHistory: true }); else show(prev, { noHistory: true });
+    if (here.trail.length) { try { history.back(); return; } catch (e) { /* no history here */ } }
+    show(ROOT);
+  }
+
+  // What the address names (SU_RECORD.readLink) is opened, and the address
+  // is the page's own again: a reload then shows what the page showed, and
+  // not the link's puzzle from its start.
+  function openAddress(how) {
+    const link = R.readLink(location.hash);
+    try { history.replaceState(history.state, '', pageUrl + location.search); } catch (e) { /* no history here */ }
+    if (!link) return false;
+    const meta = link.beat ? { beat: link.beat } : {};
+    if (link.kind === 'lib') { openLibrary(link.level, link.n, meta, false, how); return true; }
+    if (link.kind === 'g') {
+      if (link.position) { openPosition(link.position, how); return true; }
+      toast(t('linkBad'), 5000);
+      return false;
+    }
+    const p = C.parse(link.cells);
+    return !!p && openGivens(p, 'shared', link.beat, how, true);
   }
 
   // ── Home ─────────────────────────────────────────────────────────────────
@@ -1410,8 +1779,7 @@ const SU = (() => {
       text.className = 'su-continue-text';
       const b = document.createElement('b'); b.textContent = t('continueTitle');
       const s1 = document.createElement('span'); s1.textContent = gameTitle(cur);
-      const filled = C.filled(cur.values) - C.filled(cur.givens), total = 81 - C.filled(cur.givens);
-      const s2 = document.createElement('span'); s2.textContent = `${t('progress', { p: Math.round(100 * filled / Math.max(1, total)) })} · ${fmtTime(cur.elapsed)}`;
+      const s2 = document.createElement('span'); s2.textContent = `${t('progress', { p: percent(cur.values, cur.givens) })} · ${fmtTime(cur.elapsed)}`;
       const go = document.createElement('span'); go.className = 'su-btn su-btn-go su-continue-go'; go.textContent = t('continueGo');
       text.append(b, s1, s2, go);
       btn.append(mini, text);
@@ -1475,9 +1843,8 @@ const SU = (() => {
       const text = document.createElement('span');
       text.className = 'su-going-text';
       const b = document.createElement('b'); b.textContent = name;
-      const filled = C.filled(values) - C.filled(givens), total = 81 - C.filled(givens);
       const small = document.createElement('small');
-      small.textContent = `${t('progress', { p: Math.round(100 * filled / Math.max(1, total)) })} · ${fmtTime(o.elapsed || 0)}`;
+      small.textContent = `${t('progress', { p: percent(values, givens) })} · ${fmtTime(o.elapsed || 0)}`;
       text.append(b, small);
       open.append(mini, text);
       open.addEventListener('click', () => { const g = deserialise(store.games[o.id]); if (g) startGame(g); });
@@ -1506,8 +1873,30 @@ const SU = (() => {
 
   let libLevel = 1, libPage = 0;
   const PER_PAGE = 100;
+  const fmtN = (n) => n.toLocaleString(LOCALE());
+  function libTo(level, page) {
+    libLevel = level;
+    libPage = page;
+    renderLibrary();
+    note({ su: 'library', level, page });
+  }
+  // The number typed in the pager, opened.
+  function libJump() {
+    const box = $('su-lib-jump');
+    const n = parseInt(box.value.replace(/\D/g, ''), 10);
+    if (n >= 1 && n <= libCount(libLevel)) openLibrary(libLevel, n);
+    else { toast(t('noSuch', { n: fmtN(libCount(libLevel)) }), 3000); box.focus(); box.select(); }
+  }
+  // Choices drawn again: the keyboard, if it was on one, goes to the one
+  // chosen now. (Asked before the old ones go; what it gives is called when
+  // the new ones are there.)
+  function keepPlace(host) {
+    const on = host.contains(document.activeElement);
+    return () => { const b = on && host.querySelector('[aria-selected="true"]'); if (b) b.focus({ preventScroll: true }); };
+  }
   async function renderLibrary() {
     const seg = $('su-lib-levels');
+    const back = keepPlace(seg);
     seg.textContent = '';
     for (const lv of LEVEL_IDS) {
       const b = document.createElement('button');
@@ -1518,9 +1907,10 @@ const SU = (() => {
       b.dataset.level = String(lv);
       const dot = document.createElement('i'); dot.className = 'su-lvdot'; dot.style.setProperty('--lv', LV_COLOUR(lv));
       b.append(dot, document.createTextNode(levelName(lv)));
-      b.addEventListener('click', () => { libLevel = lv; libPage = 0; renderLibrary(); });
+      b.addEventListener('click', () => libTo(lv, 0));
       seg.appendChild(b);
     }
+    back();
     const grid = $('su-lib-grid');
     grid.style.setProperty('--lv', LV_COLOUR(libLevel));
     try { await libIndex(); } catch (e) { grid.textContent = t('loadFailed'); return; }
@@ -1528,8 +1918,8 @@ const SU = (() => {
     const pages = Math.ceil(count / PER_PAGE);
     libPage = Math.max(0, Math.min(pages - 1, libPage));
     const a = libPage * PER_PAGE + 1, b = Math.min(count, a + PER_PAGE - 1);
-    $('su-lib-count').textContent = t('libCount', { n: count.toLocaleString(lang === 'sv' ? 'sv-SE' : 'en-GB'), s: solvedCount(libLevel) });
-    $('su-lib-pageinfo').textContent = t('pageInfo', { a, b, n: count });
+    $('su-lib-count').textContent = t('libCount', { n: fmtN(count), s: fmtN(solvedCount(libLevel)) });
+    $('su-lib-pageinfo').textContent = t('pageInfo', { a: fmtN(a), b: fmtN(b), n: fmtN(count) });
     $('su-lib-prev').disabled = libPage <= 0;
     $('su-lib-nextpage').disabled = libPage >= pages - 1;
     const bits = solvedBits(libLevel);
@@ -1543,7 +1933,7 @@ const SU = (() => {
       cell.dataset.n = String(n);
       cell.style.setProperty('--rank', `${Math.round(100 * n / count)}%`);
       const solved = !!(bits[(n - 1) >> 3] & (1 << ((n - 1) & 7)));
-      const started = !solved && !!store.games[`lib:${libLevel}:${n}`];
+      const started = !solved && R.touched(store.games[`lib:${libLevel}:${n}`]);
       if (solved) cell.classList.add('is-solved');
       if (started) cell.classList.add('is-started');
       cell.textContent = String(n);
@@ -1571,6 +1961,7 @@ const SU = (() => {
     dailyDay = key === todayKey() ? null : key;
     calMonth = R.monthOf(key);
     renderDaily();
+    note({ su: 'daily', day: dailyDay });
   }
   async function renderDaily() {
     const today = todayKey();
@@ -1588,7 +1979,7 @@ const SU = (() => {
       const ref = dailyRef(key, tier);
       const done = state[tier] === 'day' ? store.daily[key][tier] : 0;
       const late = state[tier] === 'late' ? store.dailyLate[key][tier] : 0;
-      const going = !done && !late && store.games[`lib:${ref.level}:${ref.n}`];
+      const going = !done && !late && R.touched(store.games[`lib:${ref.level}:${ref.n}`]);
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'su-daily-card' + (done ? ' is-done' : late ? ' is-late' : '');
@@ -1735,6 +2126,7 @@ const SU = (() => {
   // fail too, the library is not tried again (that would go round for ever
   // with no connection).
   async function makeNew(level, noLibrary) {
+    const mine = ++opening;
     toast(t('making'), 20000);
     const seed = (Math.random() * 4294967296) >>> 0;
     let made = null;
@@ -1743,6 +2135,7 @@ const SU = (() => {
     } catch (e) {
       if (typeof SU_GEN !== 'undefined') { const p = SU_GEN.make(level, C.rng(seed), { tries: 60 }); if (p) made = { puzzle: C.format(p.puzzle), score: p.score }; }
     }
+    if (mine !== opening) return;
     hideToast();
     if (!made) {
       if (noLibrary) { toast(t('loadFailed'), 4000); return; }
@@ -1755,45 +2148,86 @@ const SU = (() => {
 
   // ── Lessons and practice ─────────────────────────────────────────────────
 
+  const training = (id) => store.training[id] || (store.training[id] = { done: 0, clean: 0, next: 0 });
   function lessonStars(id) {
     const tr = store.training[id] || {};
     return Math.min(3, Math.floor((tr.clean || 0) / 3));
   }
+  // Mixed practice of a level: a position for one of its techniques, and
+  // which one is not told. BUG+1 is left out: a board with two candidates in
+  // every cell but one tells by itself. A lesson with an id of its own, so
+  // that what is found counts apart.
+  const mixedLessons = (level) => LS.LESSONS.filter((l) => l.level === level && l.id !== 'bugPlusOne');
+  const mixedOf = (level) => ({ id: 'mixed' + level, level, mixed: true, title: [WORDS.en.mixed, WORDS.sv.mixed], lessons: mixedLessons(level) });
+  const lessonDef = (id) => LS.BY_ID[id] || (/^mixed[1-7]$/.test(id) && mixedLessons(+id[5]).length > 1 ? mixedOf(+id[5]) : null);
+  const lessonTitle = (def) => def.title[lang === 'sv' ? 1 : 0];
+  // The lessons whose techniques hints have been asked for most, twice or
+  // more: three at the most.
+  const forYou = () => Object.entries(store.asked).filter(([id, n]) => n >= 2 && LS.BY_ID[id])
+    .sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id]) => LS.BY_ID[id]);
+
+  function lessonCard(def, desc) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'su-lessoncard' + (def.mixed ? ' is-mixed' : '');
+    b.dataset.lesson = def.id;
+    b.style.setProperty('--lv', LV_COLOUR(def.level));
+    const name = document.createElement('b'); name.textContent = lessonTitle(def);
+    const small = document.createElement('small'); small.textContent = desc;
+    const stars = document.createElement('span'); stars.className = 'su-stars';
+    const n = lessonStars(def.id);
+    stars.textContent = n ? '★'.repeat(n) + '☆'.repeat(3 - n) : '';
+    b.append(name, small, stars);
+    b.addEventListener('click', () => openLesson(def.id));
+    return b;
+  }
   function renderLessons() {
     const box = $('su-lessons');
     box.textContent = '';
-    for (const lv of [1, 2, 3, 4, 5, 6, 7]) {
-      const lessons = LS.LESSONS.filter((l) => l.level === lv);
-      if (!lessons.length) continue;
-      const group = document.createElement('section');
-      group.className = 'su-lesson-group';
+    const group = (title, colour, cards, lead) => {
+      const sec = document.createElement('section');
+      sec.className = 'su-lesson-group';
       const h = document.createElement('h2');
-      const dot = document.createElement('i'); dot.className = 'su-lvdot'; dot.style.setProperty('--lv', LV_COLOUR(lv));
-      h.append(dot, document.createTextNode(levelName(lv)));
+      const dot = document.createElement('i'); dot.className = 'su-lvdot'; dot.style.setProperty('--lv', colour);
+      h.append(dot, document.createTextNode(title));
+      sec.appendChild(h);
+      if (lead) { const p = document.createElement('p'); p.className = 'su-lesson-lead'; p.textContent = lead; sec.appendChild(p); }
       const list = document.createElement('div');
       list.className = 'su-lesson-list';
-      for (const l of lessons) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'su-lessoncard';
-        b.dataset.lesson = l.id;
-        const name = document.createElement('b'); name.textContent = l.title[lang === 'sv' ? 1 : 0];
-        const desc = document.createElement('small'); desc.textContent = X.short(l.techs[0], lang);
-        const stars = document.createElement('span'); stars.className = 'su-stars';
-        const n = lessonStars(l.id);
-        stars.textContent = n ? '★'.repeat(n) + '☆'.repeat(3 - n) : '';
-        b.append(name, desc, stars);
-        b.addEventListener('click', () => openLesson(l.id));
-        list.appendChild(b);
-      }
-      group.append(h, list);
-      box.appendChild(group);
+      list.append(...cards);
+      sec.appendChild(list);
+      box.appendChild(sec);
+      return sec;
+    };
+    const mine = forYou();
+    if (mine.length) group(t('forYou'), 'var(--accent-line)', mine.map((l) => lessonCard(l, X.short(l.techs[0], lang))), t('forYouLead')).id = 'su-foryou';
+    for (const lv of LEVEL_IDS) {
+      const cards = LS.LESSONS.filter((l) => l.level === lv).map((l) => lessonCard(l, X.short(l.techs[0], lang)));
+      if (!cards.length) continue;
+      if (mixedLessons(lv).length > 1) cards.push(lessonCard(mixedOf(lv), t('mixedSub')));
+      group(levelName(lv), LV_COLOUR(lv), cards);
     }
+  }
+
+  // The practice's task and keys, or the example's steps and the lesson's
+  // own buttons.
+  function showPractice(on, straight) {
+    $('su-practice').hidden = !on;
+    $('su-lesson-example-bar').hidden = $('su-lesson-actions').hidden = on || !!straight;
+    $('su-lesson-side').parentNode.classList.toggle('is-practice', on);
+  }
+  // What has just been told is brought into the window down to the foot of
+  // `last`, as far as that goes with its beginning in sight: under the
+  // board, where the words run under it.
+  function seeWhole(first, last) {
+    const box = $('su-lesson'), v = box.getBoundingClientRect(), a = first.getBoundingClientRect(), b = $('su-lesson-boardhost').getBoundingClientRect();
+    const down = Math.min(last.getBoundingClientRect().bottom + 8 - v.bottom, a.top - 8 - (a.left < b.right ? b.bottom : v.top));
+    if (down > 0) box.scrollTop += down;
   }
 
   let lessonBoard = null;
   let lesson = null;    // { def, values, notes, step, level }
-  let practice = null;  // { def, values, notes, steps, removed: Map cell->mask, placed: Map, sel, hintLevel, found }
+  let practice = null;  // { def, values, notes, steps, step, placing, removed: Map cell->mask, placed: Map, sel, hintLevel }
 
   // A position in a library puzzle where one of the techniques is the next
   // step (the k-th such step when there are several, for singles).
@@ -1814,37 +2248,54 @@ const SU = (() => {
     return hits.length ? hits[Math.min(hits.length - 1, pick || 0)] : null;
   }
 
+  // The puzzle a lesson shows its technique in, and those to practise it on:
+  // all that need it but that one.
+  function exampleOf(def) {
+    const tid = def.techs.find((id) => LIB.index.examples[id]);
+    return tid ? LIB.index.examples[tid] : null;
+  }
   function lessonRefs(def) {
     const idx = LIB.index;
     if (!idx) return [];
-    const refs = [];
-    for (const tid of def.techs) if (idx.uses[tid]) refs.push(...idx.uses[tid].split(',').filter(Boolean));
+    const refs = [], shown = exampleOf(def);
+    for (const tid of def.techs) if (idx.uses[tid]) refs.push(...idx.uses[tid].split(',').filter((ref) => ref && ref !== shown));
     return refs;
   }
 
-  async function openLesson(id) {
-    const def = LS.BY_ID[id];
-    if (!def) return;
+  // A lesson, or with `practising` its practice at once (mixed practice is
+  // nothing else).
+  async function openLesson(id, how, practising) {
+    const def = lessonDef(id);
+    if (!def) { show('train', { how }); return; }
+    const straight = !!(practising || def.mixed);
     practice = null;
-    show('lesson');
-    setTitle(def.title[lang === 'sv' ? 1 : 0]);
-    $('su-practice').hidden = true;
-    $('su-lesson-actions').hidden = false;
-    renderLessonText(def, null);
-    if (!lessonBoard) lessonBoard = B.create($('su-lesson-boardhost'), { id: 'lesson', mini: false });
-    lesson = { def, values: new Int8Array(81), notes: new Uint16Array(81), step: null, level: 1 };
-    lessonBoard.update({ values: lesson.values, givens: lesson.values, notes: lesson.notes, colours: null, selected: -1 });
+    refs = null;
+    const mine = lesson = { def, values: new Int8Array(81), notes: new Uint16Array(81), step: null, level: 1 };
+    show('lesson', { how, entry: { id, practice: straight ? 1 : 0 } });
+    setTitle(lessonTitle(def));
+    showPractice(false, straight);
+    renderLessonText(def);
+    sayExample();
+    if (!lessonBoard) lessonBoard = B.create($('su-lesson-boardhost'), { id: 'lesson', mini: false, words: cellWords });
+    drawLesson();
+    if (straight) { startPractice(); return; }
     try {
-      const idx = await libIndex();
-      let ref = null;
-      for (const tid of def.techs) if (idx.examples[tid]) { ref = idx.examples[tid]; break; }
+      await libIndex();
+      const ref = exampleOf(def);
       if (!ref) return;
       const pos = await positionFor(def.techs, ref, 0);
-      if (!pos || !lesson || lesson.def !== def) return;
+      if (!pos || lesson !== mine || practice) return;
       lesson.values = pos.values; lesson.notes = pos.notes; lesson.step = pos.step; lesson.level = 1; lesson.givens = pos.puzzle;
       drawLesson();
-      renderLessonText(def, pos.step);
-    } catch (e) { /* the text stands alone */ }
+      sayExample();
+    } catch (e) { if (lesson === mine) noPosition('loadFailed'); }
+  }
+  // No position to be had: said where the example's words would be, as the
+  // lesson's own stand alone.
+  function noPosition(why) {
+    if (practice || lesson.step) { toast(t(why)); return; }
+    lesson.missing = why;
+    sayExample();
   }
 
   function drawLesson() {
@@ -1853,12 +2304,14 @@ const SU = (() => {
     const showNotes = L.TECH[lesson.step ? lesson.step.t : 'fullHouse'].level >= 2;
     lessonBoard.update({
       values: lesson.values, givens: lesson.givens || lesson.values, notes: showNotes ? lesson.notes : new Uint16Array(81), colours: null,
-      selected: -1, hint: lesson.step ? { step: lesson.step, level: lesson.level } : null,
+      selected: -1, hint: lesson.step ? { step: lesson.step, level: lesson.level } : null, refs, coords: true,
     });
-    $('su-lesson-step').textContent = lesson.level >= 4 ? t('showPattern') : lesson.level >= 3 ? t('showStep') : t('showPattern');
+    $('su-lesson-step').textContent = t(lesson.level >= 4 ? 'restart' : lesson.level === 3 ? 'showStep' : 'showPattern');
+    $('su-lesson-step').disabled = !lesson.step;
+    lightDots('su-lesson-steps', lesson.level - 1);
   }
 
-  function renderLessonText(def, step) {
+  function renderLessonText(def) {
     const box = $('su-lesson-text');
     box.textContent = '';
     const chip = document.createElement('span');
@@ -1866,71 +2319,109 @@ const SU = (() => {
     chip.style.setProperty('--chip', LV_COLOUR(def.level));
     chip.textContent = levelName(def.level);
     const h = document.createElement('h2');
-    h.textContent = def.title[lang === 'sv' ? 1 : 0];
+    h.textContent = lessonTitle(def);
     box.append(chip, h);
-    for (const para of def.text[lang === 'sv' ? 'sv' : 'en']) {
+    const or = X.words[lang].w.or;
+    for (const para of def.mixed ? [t('mixedText', { list: X.words[lang].list(def.lessons.map(lessonTitle), or) })] : def.text[lang === 'sv' ? 'sv' : 'en']) {
       const p = document.createElement('p');
       p.textContent = para;
       box.appendChild(p);
     }
-    const now = document.createElement('p');
-    now.className = 'su-lesson-now';
-    if (step) {
-      const hh = X.hint(step, Math.max(2, lesson ? lesson.level : 2), lang, L.makeState(lesson.values, lesson.notes));
-      now.textContent = lesson && lesson.level >= 2 ? hh.text : `${t('lessonExample', { tech: techName(step.t, step) })} ${t('lessonSteps')}`;
-    } else now.textContent = t('lessonNoExample');
-    box.appendChild(now);
+  }
+  // What is to be seen of the example so far, in words. The words of all its
+  // steps are there, one of them seen, so that nothing moves from step to step.
+  function sayExample() {
+    const { step, level } = lesson, box = $('su-lesson-now');
+    if (!step) { box.textContent = t(lesson.missing || 'lessonNoExample'); return; }
+    const state = L.makeState(lesson.values, lesson.notes);
+    box.textContent = '';
+    for (let k = 1; k <= 4; k++) {
+      const p = document.createElement('p');
+      p.classList.toggle('is-on', k === level);
+      setRich(p, k === 1 ? `${t('lessonExample', { tech: techName(step.t, step) })} ${t('lessonSteps')}` : X.hint(step, k, lang, state).text);
+      box.appendChild(p);
+    }
   }
 
   function lessonNext() {
     if (!lesson || !lesson.step) return;
     lesson.level = lesson.level >= 4 ? 1 : lesson.level + 1;
+    refs = null;
     drawLesson();
-    renderLessonText(lesson.def, lesson.step);
+    sayExample();
+    seeWhole($('su-lesson-example'), $('su-lesson-example'));
   }
 
-  async function startPractice() {
-    if (!lesson) return;
-    const def = lesson.def;
-    try { await libIndex(); } catch (e) { toast(t('loadFailed')); return; }
+  // The next position to practise a lesson on: null when none is found,
+  // undefined when the puzzles could not be fetched.
+  async function nextPosition(def) {
+    if (def.mixed) return mixedPosition(def);
     const refs = lessonRefs(def);
-    if (!refs.length) { toast(t('practiceNone')); return; }
-    const tr = store.training[def.id] || (store.training[def.id] = { done: 0, clean: 0, next: 0 });
+    if (!refs.length) return null;
+    const tr = training(def.id);
     let pos = null;
     for (let k = 0; k < 6 && !pos; k++) {
       const ref = refs[(tr.next + k * 7) % refs.length];
       const isSingle = L.TECH[def.techs[0]].level <= 2;
-      pos = await positionFor(def.techs, ref, isSingle ? 2 + ((tr.next * 5) % 20) : 0).catch(() => null);
+      pos = await positionFor(def.techs, ref, isSingle ? 2 + ((tr.next * 5) % 20) : 0).catch(() => undefined);
       tr.next = (tr.next + 1) % refs.length;
     }
-    if (!pos) { toast(t('practiceNone')); return; }
-    const all = L.allSteps(L.makeState(pos.values, pos.notes), { only: new Set(def.techs), limit: 200 });
-    practice = { def, values: pos.values, notes: pos.notes, givens: pos.puzzle, steps: all.length ? all : [pos.step], step: pos.step, removed: new Map(), placed: new Map(), sel: -1, hintLevel: 0, helped: false, solved: false };
+    return pos;
+  }
+  // The lesson is drawn by lot first, then a puzzle for it, so that the
+  // rare techniques come as often as the common ones.
+  async function mixedPosition(def) {
+    const any = (list) => list[Math.floor(Math.random() * list.length)];
+    let pos = null;
+    for (let k = 0; k < 8 && !pos; k++) {
+      const tid = any(any(def.lessons).techs.filter((id) => LIB.index.uses[id]));
+      if (!tid) continue;
+      pos = await positionFor([tid], any(LIB.index.uses[tid].split(',').filter(Boolean)), L.TECH[tid].level <= 2 ? Math.floor(Math.random() * 20) : 0).catch(() => undefined);
+    }
+    return pos;
+  }
+  async function startPractice() {
+    if (!lesson) return;
+    const mine = lesson, def = lesson.def;
+    const pos = await libIndex().then(() => nextPosition(def), () => undefined);
+    if (lesson !== mine || view !== 'lesson') return;
+    if (!pos) { noPosition(pos === undefined ? 'loadFailed' : 'practiceNone'); return; }
+    // digits are placed, or candidates removed: whichever the next step does.
+    // In mixed practice any step that is there counts.
+    const placing = pos.step.place.length > 0;
+    const all = L.allSteps(L.makeState(pos.values, pos.notes), def.mixed ? { unique: true, limit: 300 } : { only: new Set(def.techs), limit: 200 })
+      .filter((s) => (s.place.length > 0) === placing);
+    practice = { def, values: pos.values, notes: pos.notes, givens: pos.puzzle, steps: [pos.step, ...all], step: pos.step, placing, removed: new Map(), placed: new Map(), sel: -1, hintLevel: 0, helped: false, usedHint: false, solved: false };
     lesson.step = null;
-    $('su-practice').hidden = false;
-    $('su-lesson-actions').hidden = true;
-    const placing = practice.steps.some((s) => s.place.length);
-    $('su-practice-task').textContent = (placing ? t('practiceTaskPlace', { tech: techName(pos.step.t, pos.step) }) : t('practiceTask', { tech: techName(pos.step.t, pos.step) }));
-    sayPractice(placing ? t('practicePlace') : t('practiceRemove'));
-    $('su-practice-next').hidden = true;
-    $('su-practice-check').hidden = false;
-    $('su-practice-show').hidden = false;
-    $('su-practice-hint').hidden = false;
-    const done = $('su-lesson-text').querySelector('.su-lesson-now');
-    if (done) done.textContent = t('practiceDone', { n: tr.clean || 0 });
+    refs = null;
+    showPractice(true);
+    $('su-lesson').scrollTop = 0;
+    sayTask();
+    practiceButtons();
+    note({ su: 'lesson', id: def.id, practice: 1 });
     drawPractice();
     save();
   }
-  function endPractice() {
-    practice = null;
-    $('su-practice').hidden = true;
-    $('su-lesson-actions').hidden = false;
-    if (lesson) openLesson(lesson.def.id);
+  // The task and what to press, and how many have been found so far.
+  function sayTask() {
+    const p = practice;
+    const tech = techName(p.step.t, p.step);
+    $('su-practice-task').textContent = p.def.mixed ? t(p.placing ? 'mixedTaskPlace' : 'mixedTask') : t(p.placing ? 'practiceTaskPlace' : 'practiceTask', { tech });
+    sayPractice(t(p.placing ? 'practicePlace' : 'practiceRemove'));
+    sayFound();
+  }
+  function sayFound() { $('su-lesson-now').textContent = t('practiceDone', { n: training(practice.def.id).clean || 0 }); }
+  function practiceButtons() {
+    const done = practice.solved;
+    for (const id of ['pad', 'check', 'show', 'hint']) $('su-practice-' + id).hidden = done;
+    $('su-practice-next').hidden = !done;
   }
   function sayPractice(text, cls) {
     const el = $('su-practice-say');
-    el.textContent = text;
+    refs = null;
+    setRich(el, text);
     el.className = 'su-practice-say' + (cls ? ' ' + cls : '');
+    seeWhole(el, $('su-practice'));
   }
   function practiceNotes() {
     const notes = Uint16Array.from(practice.notes);
@@ -1943,7 +2434,7 @@ const SU = (() => {
     for (const [i, d] of practice.placed) values[i] = d;
     const showNotes = L.TECH[practice.step.t].level >= 2;
     const h = practice.hintLevel ? { step: practice.step, level: practice.hintLevel } : null;
-    lessonBoard.update({ values, givens: practice.givens, notes: showNotes ? practiceNotes() : new Uint16Array(81), colours: null, selected: practice.sel, peers: true, hint: h });
+    lessonBoard.update({ values, givens: practice.givens, notes: showNotes ? practiceNotes() : new Uint16Array(81), colours: null, selected: practice.sel, peers: practice.hintLevel < 2, quiet: practice.hintLevel >= 2, hint: h, refs, coords: true });
     const pad = $('su-practice-pad');
     for (const key of pad.children) {
       const d = +key.dataset.d;
@@ -1961,8 +2452,7 @@ const SU = (() => {
     if (!practice || practice.solved || practice.sel < 0) return;
     const i = practice.sel;
     if (practice.values[i]) return;
-    const placing = practice.steps.some((s) => s.place.length);
-    if (placing) {
+    if (practice.placing) {
       if (practice.placed.get(i) === d) practice.placed.delete(i); else { practice.placed.clear(); practice.placed.set(i, d); }
     } else {
       if (!(practice.notes[i] & BIT[d])) return;
@@ -1976,7 +2466,7 @@ const SU = (() => {
     if (dm) { e.preventDefault(); practicePress(+dm[1]); return; }
     const p = practice;
     if (!p) return;
-    const mv = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    const mv = ARROWS[e.key];
     if (mv) {
       e.preventDefault();
       const i = p.sel < 0 ? 40 : p.sel;
@@ -1989,13 +2479,11 @@ const SU = (() => {
     if (!p || p.solved) return;
     const W = X.words[lang];
     const name = techName(p.step.t, p.step);
-    const placing = p.steps.some((s) => s.place.length);
-    if (placing) {
+    if (p.placing) {
       if (!p.placed.size) { sayPractice(t('practiceNothing'), 'is-bad'); return; }
       const [[i, d]] = [...p.placed];
-      const ok = p.steps.some((s) => s.place.some(([c, e]) => c === i && e === d));
-      if (!ok) { sayPractice(t('practiceWrongPlace', { tech: name }), 'is-bad'); p.helped = true; return; }
       const st = p.steps.find((s) => s.place.some(([c, e]) => c === i && e === d));
+      if (!st) { sayPractice(p.def.mixed ? t('mixedWrongPlace', { c: W.cell(i), d }) : t('practiceWrongPlace', { tech: name }), 'is-bad'); p.helped = true; return; }
       practiceSolved(st);
       return;
     }
@@ -2005,7 +2493,7 @@ const SU = (() => {
     const union = new Set();
     for (const s of p.steps) for (const [i, d] of s.elim) union.add(i * 10 + d);
     const bad = removed.find(([i, d]) => !union.has(i * 10 + d));
-    if (bad) { sayPractice(t('practiceWrongElim', { c: W.cell(bad[0]), d: bad[1], tech: name }), 'is-bad'); p.helped = true; return; }
+    if (bad) { sayPractice(t(p.def.mixed ? 'mixedWrongElim' : 'practiceWrongElim', { c: W.cell(bad[0]), d: bad[1], tech: name }), 'is-bad'); p.helped = true; return; }
     const got = new Set(removed.map(([i, d]) => i * 10 + d));
     const full = p.steps.find((s) => s.elim.every(([i, d]) => got.has(i * 10 + d)));
     if (!full) { sayPractice(t('practiceGoodMore'), 'is-good'); return; }
@@ -2016,27 +2504,30 @@ const SU = (() => {
     p.solved = true;
     p.step = st;
     p.hintLevel = 4;
-    const tr = store.training[p.def.id] || (store.training[p.def.id] = { done: 0, clean: 0, next: 0 });
+    const tr = training(p.def.id);
     tr.done++;
-    if (!p.helped && p.hintLevel <= 4 && !p.usedHint) tr.clean++;
+    if (!p.helped && !p.usedHint) {
+      tr.clean++;
+      // one hint fewer to make up for
+      const id = LS.OF_TECH[st.t];
+      if (store.asked[id] > 1) store.asked[id]--; else delete store.asked[id];
+    }
     save();
-    sayPractice(t('practiceGood', { tech: techName(st.t, st) }) + ' ' + X.hint(st, 4, lang, L.makeState(p.values, p.notes)).text, 'is-good');
-    $('su-practice-check').hidden = true;
-    $('su-practice-show').hidden = true;
-    $('su-practice-hint').hidden = true;
-    $('su-practice-next').hidden = false;
-    const done = $('su-lesson-text').querySelector('.su-lesson-now');
-    if (done) done.textContent = t('practiceDone', { n: tr.clean || 0 });
+    practiceButtons();
+    sayPractice(`${t('practiceGood', { tech: techName(st.t, st) })} ${practiceWords()}`, 'is-good');
+    sayFound();
     drawPractice();
     $('su-practice-next').focus({ preventScroll: true });
   }
+  const practiceWords = () => wholeWords(practice.step, L.makeState(practice.values, practice.notes));
   function practiceHint() {
     const p = practice;
     if (!p) return;
     p.usedHint = true;
-    p.hintLevel = Math.min(3, (p.hintLevel || 1) + 1);
+    // the technique's name is told already, but not in mixed practice
+    p.hintLevel = Math.min(3, (p.hintLevel || (p.def.mixed ? 0 : 1)) + 1);
     const h = X.hint(p.step, p.hintLevel, lang, L.makeState(p.values, p.notes));
-    sayPractice(h.text);
+    sayPractice(p.hintLevel === 1 ? `${h.title}. ${h.text}` : h.text);
     drawPractice();
   }
   function practiceShow() {
@@ -2046,11 +2537,8 @@ const SU = (() => {
     p.usedHint = true;
     p.solved = true;
     p.hintLevel = 4;
-    sayPractice(X.hint(p.step, 4, lang, L.makeState(p.values, p.notes)).text);
-    $('su-practice-check').hidden = true;
-    $('su-practice-show').hidden = true;
-    $('su-practice-hint').hidden = true;
-    $('su-practice-next').hidden = false;
+    practiceButtons();
+    sayPractice(p.def.mixed ? `${techName(p.step.t, p.step)}. ${practiceWords()}` : practiceWords());
     drawPractice();
   }
 
@@ -2059,7 +2547,7 @@ const SU = (() => {
     try { await libIndex(); } catch (e) { toast(t('loadFailed')); return; }
     const refs = lessonRefs(lesson.def);
     if (!refs.length) { toast(t('practiceNone')); return; }
-    const tr = store.training[lesson.def.id] || (store.training[lesson.def.id] = { done: 0, clean: 0, next: 0 });
+    const tr = training(lesson.def.id);
     const ref = refs[(tr.play = ((tr.play || 0) + 1)) % refs.length];
     const [lv, n] = ref.split(':').map(Number);
     openLibrary(lv, n, { tech: lesson.def.techs[0] });
@@ -2068,16 +2556,40 @@ const SU = (() => {
   // ── Typing a puzzle in ───────────────────────────────────────────────────
 
   let createBoard = null;
-  const create = { values: new Int8Array(81), sel: 0, timer: 0, result: null };
-  function openCreate() {
-    show('create');
-    if (!createBoard) createBoard = B.create($('su-create-boardhost'), { id: 'create' });
+  // `shown`: the solution drawn over the empty cells, or null; `played`: the
+  // puzzle has been opened for play, and the next one typed starts empty.
+  const create = { values: new Int8Array(81), sel: 0, timer: 0, result: null, shown: null, played: false };
+  function openCreate(how) {
+    if (how !== 'none' && create.played) setCreate(null);
+    // what was being typed when the page was left
+    if (!C.filled(create.values) && store.draft) create.values = C.parse(store.draft) || new Int8Array(81);
+    show('create', { how });
+    if (!createBoard) createBoard = B.create($('su-create-boardhost'), { id: 'create', words: cellWords });
+    drawCreate();
+    checkCreate();
+  }
+  // Another puzzle in the grid, or none.
+  function setCreate(values) {
+    create.values = values ? Int8Array.from(values) : new Int8Array(81);
+    create.sel = 0;
+    create.played = false;
+    keepDraft();
+  }
+  // Kept from digit to digit, so that a page left by mistake loses nothing.
+  function keepDraft() {
+    create.shown = null;
+    store.draft = C.filled(create.values) ? C.format(create.values) : '';
+    save();
+  }
+  function changedCreate() {
+    create.played = false;
+    keepDraft();
     drawCreate();
     checkCreate();
   }
   function drawCreate() {
     const conflicts = C.conflicts(create.values);
-    createBoard.update({ values: create.values, givens: create.values, notes: new Uint16Array(81), colours: null, selected: create.sel, peers: true, conflicts });
+    createBoard.update({ values: create.shown || create.values, givens: create.values, notes: new Uint16Array(81), colours: null, selected: create.sel, peers: true, conflicts, coords: S().coords });
   }
   // From the keys: a digit fills the cell and moves on. From the pad: the
   // same digit again empties the cell, and the cell stays picked.
@@ -2087,19 +2599,19 @@ const SU = (() => {
       create.values[create.sel] = d;
       if (create.sel < 80) create.sel++;
     } else create.values[create.sel] = create.values[create.sel] === d ? 0 : d;
-    drawCreate();
-    checkCreate();
+    changedCreate();
   }
   // Typing a puzzle row by row: a digit, or 0, . or a space for an empty
   // cell, fills the cell and moves on; Backspace goes back.
   function createKey(e) {
     const dm = /^(?:Digit|Numpad)([0-9])$/.exec(e.code || '');
-    const mv = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    const mv = ARROWS[e.key];
     const blank = (dm && dm[1] === '0') || e.key === '.' || e.key === ' ' || e.key === ',';
     if (dm && dm[1] !== '0') { e.preventDefault(); createSet(+dm[1], true); }
-    else if (blank) { e.preventDefault(); create.values[create.sel] = 0; if (create.sel < 80) create.sel++; drawCreate(); checkCreate(); }
-    else if (e.key === 'Backspace') { e.preventDefault(); if (!create.values[create.sel] && create.sel > 0) create.sel--; create.values[create.sel] = 0; drawCreate(); checkCreate(); }
-    else if (e.key === 'Delete') { e.preventDefault(); create.values[create.sel] = 0; drawCreate(); checkCreate(); }
+    else if (blank) { e.preventDefault(); create.values[create.sel] = 0; if (create.sel < 80) create.sel++; changedCreate(); }
+    else if (e.key === 'Backspace') { e.preventDefault(); if (!create.values[create.sel] && create.sel > 0) create.sel--; create.values[create.sel] = 0; changedCreate(); }
+    else if (e.key === 'Delete') { e.preventDefault(); create.values[create.sel] = 0; changedCreate(); }
+    else if (e.key === 'Enter' && !$('su-create-play').disabled) { e.preventDefault(); createPlay(false); }
     else if (mv) { e.preventDefault(); create.sel = ((C.ROW[create.sel] + mv[0] + 9) % 9) * 9 + (C.COL[create.sel] + mv[1] + 9) % 9; drawCreate(); }
   }
   function sayCreate(text, cls) {
@@ -2110,7 +2622,7 @@ const SU = (() => {
   function checkCreate() {
     clearTimeout(create.timer);
     create.result = null;
-    $('su-create-play').disabled = true;
+    createButtons();
     const n = C.filled(create.values);
     if (C.conflicts(create.values).size) { sayCreate(t('clash'), 'is-bad'); return; }
     if (n < 17) { sayCreate(t('tooFew', { n })); return; }
@@ -2118,36 +2630,75 @@ const SU = (() => {
     create.timer = setTimeout(() => {
       const r = C.solve(create.values, { limit: 2, nodeCap: 200000 });
       if (r.count === 0) { sayCreate(t('none'), 'is-bad'); return; }
-      if (r.count !== 1) { sayCreate(r.count === -1 ? t('many') : t('many'), 'is-bad'); create.result = { many: true, solution: r.solution }; showOneButton(true); return; }
+      if (r.count !== 1) { sayCreate(t('many'), 'is-bad'); create.result = { many: true, solution: r.solution }; createButtons(); return; }
       const g = L.solve(create.values, { keepSteps: true, solution: r.solution });
       const counts = {};
       for (const st of g.steps) if (L.TECH[st.t].level >= 3) counts[st.t] = 1;
       const techs = Object.keys(counts).sort((a, b) => L.TECH[b].score - L.TECH[a].score).slice(0, 4).map((id) => techName(id));
-      const level = g.level === 1 && C.filled(create.values) < 36 ? 2 : g.level;
+      const level = levelOf(create.values, g.level);
       create.result = { level, score: g.score, solution: r.solution };
       sayCreate(t('unique', { level: levelName(level), techs: techs.length ? techs.join(', ') : techName(g.level >= 2 ? 'nakedSingle' : 'hiddenSingleBox') }), 'is-good');
-      $('su-create-play').disabled = false;
-      showOneButton(false);
+      createButtons();
     }, 120);
   }
-  function showOneButton() { /* the result line says it all; Play opens only a proper puzzle */ }
-  function createPlay() {
-    if (!create.result || !create.result.level) return;
+  // Play and the solution path are for a proper puzzle; a solution can be
+  // shown wherever there is one.
+  function createButtons() {
+    const r = create.result;
+    $('su-create-play').disabled = $('su-create-path').disabled = !(r && r.level);
+    const b = $('su-create-solve');
+    b.disabled = !(r && r.solution);
+    b.textContent = t(create.shown ? 'hideSolution' : r && r.many ? 'showOne' : 'showSolution');
+  }
+  function createSolution() {
+    const r = create.result;
+    if (!r || !r.solution) return;
+    create.shown = create.shown ? null : Int8Array.from(r.solution);
+    drawCreate();
+    createButtons();
+  }
+  // The puzzle opened for play, or with its solution path beside it.
+  function createPlay(path) {
+    const r = create.result;
+    if (!r || !r.level) return;
     const p = Int8Array.from(create.values);
-    startGame(newGameObject(p, { id: 'own:' + C.format(p), kind: 'own', level: create.result.level, score: create.result.score }));
+    create.played = true;
+    create.shown = null;
+    store.draft = '';
+    openPuzzle(p, { id: 'own:' + C.format(p), kind: 'own', level: r.level, score: r.score });
+    if (path) { analysisTab = 'path'; openAnalysis(); }
   }
 
   // ── Import: pictures and text ────────────────────────────────────────────
 
-  let review = null;   // { image, corners, digits, conf, sel, warped }
+  // What is under review: { image, rotate, pic, corners, digits, conf, removed,
+  // sure, one, view, sel, peek, compare }. `sure`: the reader's word that it is
+  // the printed puzzle, or a cell was put right by hand; `one`: the digits have
+  // one solution; `view`: the straightened grid, as the address of a picture;
+  // `peek`: the cell tapped, which shows its piece of it; `compare`: all do.
+  let review = null;
   let reviewBoard = null;
-  function openImport() {
-    show('import');
+  let importAt = 'start';
+  let scans = 0;            // goes up when what is being read is not wanted any more
+  function openImport(how) {
+    show('import', { how });
     importStage('start');
   }
   function importStage(stage) {
+    importAt = stage;
     for (const s of ['start', 'camera', 'review', 'corners']) $('su-' + (s === 'start' ? 'import-start' : s)).hidden = s !== stage;
-    if (stage === 'start') review = null;
+    $('su-import').scrollTop = 0;
+    if (stage === 'start') { review = null; scans++; }
+  }
+  // The review with nothing in it yet, while a picture is opened.
+  function openReview() {
+    stopCamera();
+    importStage('review');
+    review = null;
+    drawReviewPhoto(null);
+    drawReview();
+    sayReview(t('scanReading'), 'is-busy');
+    return ++scans;
   }
 
   function askPaste() {
@@ -2158,34 +2709,32 @@ const SU = (() => {
         toast(t('pasteBad', { n }), 3500);
         return;
       }
-      openPuzzleText(p, 'imp');
+      openGivens(p, 'own', 0, '', true);
     }, true]], true);
-  }
-
-  function openPuzzleText(p, kind) {
-    const r = C.solve(p, { limit: 2, nodeCap: 300000 });
-    if (r.count !== 1) {
-      toast(t('notProper', { what: r.count === 0 ? t('whatNone') : t('whatMany') }), 4500);
-      // let them see and fix it in the typing view
-      create.values = Int8Array.from(p);
-      openCreate();
-      return;
-    }
-    const g = gradeOf(p, r.solution);
-    startGame(newGameObject(p, { id: (kind || 'imp') + ':' + C.format(p), kind: kind || 'imp', level: g.level, score: g.score }));
   }
 
   async function fileChosen(file) {
     if (!file || !/^image\//.test(file.type || 'image/')) return;
     if (view !== 'import') show('import');
-    importStage('review');
-    sayReview(t('scanReading'));
-    try {
-      const img = await loadImage(file);
-      await scanImage(img);
-    } catch (e) {
-      sayReview(t('scanNoGrid'), 'is-bad');
-    }
+    const scan = openReview();
+    let img = null;
+    try { img = await loadImage(file); } catch (e) { /* said below */ }
+    if (scan !== scans) return;
+    if (!img) { importStage('start'); toast(t('scanNoFile'), 5000); return; }
+    await scanImage(img);
+  }
+  // A file dropped on the page: a picture is read, a text with a puzzle
+  // opened, a progress file offered to be loaded; of any other the page says
+  // so (left to itself, the browser would leave the page for the file).
+  async function fileDropped(f) {
+    if (/^image\//.test(f.type)) { clearTop(); fileChosen(f); return; }
+    let text = '';
+    try { text = f.size > 8e6 ? '' : await f.text(); } catch (e) { /* said below */ }
+    const p = C.parse(text);
+    clearTop();
+    if (p) openGivens(p, 'own', 0, '', true);
+    else if (/\.json$/i.test(f.name) || R.readFile(text, DEFAULTS).store) progressChosen(f);
+    else toast(t('scanNoFile'), 5000);
   }
   function loadImage(src) {
     return new Promise((resolve, reject) => {
@@ -2213,35 +2762,45 @@ const SU = (() => {
     return { gray: SU_SCAN.toGray(data.data, cw, ch), w: cw, h: ch, canvas: cv };
   }
 
+  // The picture read (SU_SCAN.read) and shown for review. `corners`: the
+  // grid's, put there by hand. `rotate`: how the player turned the picture
+  // (then it stays so; else one on its side is turned by the reader).
   async function scanImage(img, corners, rotate) {
     review = review && review.image === img ? review : { image: img, rotate: 0 };
-    if (rotate !== undefined) review.rotate = rotate;
-    const pic = imageGray(img, 1600, review.rotate);
-    review.pic = pic;
-    sayReview(SU_SCAN.ready() ? t('scanReading') : t('modelLoading'));
+    const mine = review, scan = ++scans;
+    const here = () => review === mine && scan === scans;   // (or the player has gone on to something else)
+    if (rotate !== undefined) mine.rotate = rotate;
+    const pic = mine.pic = imageGray(img, 1600, mine.rotate);
+    // the picture as it came and an empty board, until it is read
+    Object.assign(mine, { digits: null, sel: -1, peek: -1, compare: false });
+    drawReviewPhoto(null);
+    drawReview();
+    sayReview(SU_SCAN.ready() ? t('scanReading') : t('modelLoading'), 'is-busy');
     await loadModel();
+    if (!here()) return;
+    sayReview(t('scanReading'), 'is-busy');
+    const longer = setTimeout(() => { if (here()) sayReview(t('scanLonger'), 'is-busy'); }, 1500);
+    const how = { corners: corners || null, still: rotate !== undefined };
     let res = null;
     try {
-      res = await inWorker({ scan: { gray: pic.gray, w: pic.w, h: pic.h, corners: corners || null } }, 30000);
+      res = await inWorker({ scan: Object.assign({ gray: pic.gray, w: pic.w, h: pic.h }, how) }, 30000);
     } catch (e) {
-      res = SU_SCAN.scan(pic.gray, pic.w, pic.h, corners || null);
+      // on the page's own thread, and so not for long
+      res = SU_SCAN.read(pic.gray, pic.w, pic.h, C, Object.assign({ ms: 2500 }, how));
     }
-    if (!res || !res.digits) {
-      review.corners = corners || defaultCorners(pic.w, pic.h);
-      sayReview(t('scanNoGrid'), 'is-bad');
-      drawReviewPhoto(null);
-      return;
+    clearTimeout(longer);
+    if (!here()) return;
+    if (res && res.turn) {
+      mine.rotate = (mine.rotate + res.turn) % 4;
+      mine.pic = imageGray(img, 1600, mine.rotate);
     }
-    review.corners = res.corners;
-    const tidy = tidyReading(res.digits, res.conf);
-    review.digits = tidy.digits;
-    review.removed = tidy.removed;
-    review.conf = Float32Array.from(res.conf);
-    review.warped = res.warped;
-    review.sel = -1;
-    drawReviewPhoto(res.warped);
-    if (!reviewBoard) reviewBoard = B.create($('su-review-boardhost'), { id: 'review' });
-    drawReview();
+    mine.corners = res ? res.corners : corners || defaultCorners(pic.w, pic.h);
+    mine.digits = res ? Int8Array.from(res.digits) : new Int8Array(81);
+    mine.conf = res ? Float32Array.from(res.conf) : new Float32Array(81).fill(1);
+    mine.removed = new Map(res ? res.removed : []);
+    mine.sure = !!res && res.sure;
+    mine.one = false;
+    drawReviewPhoto(res && res.warped);
     judgeReview();
   }
   function defaultCorners(w, h) {
@@ -2259,125 +2818,197 @@ const SU = (() => {
     }
     return modelPromise;
   }
+  // The picture in its square: as it came, or the grid in it straightened,
+  // which the board's cells then show their pieces of.
   function drawReviewPhoto(warped) {
-    const cv = $('su-review-canvas');
-    const cx = cv.getContext('2d');
+    const cv = $('su-review-canvas'), cx = cv.getContext('2d');
+    let grid = '';
     if (warped) {
-      cv.width = warped.size; cv.height = warped.size;
+      cv.width = cv.height = warped.size;
       const id = cx.createImageData(warped.size, warped.size);
-      for (let i = 0; i < warped.data.length; i++) { const v = warped.data[i]; id.data[i * 4] = v; id.data[i * 4 + 1] = v; id.data[i * 4 + 2] = v; id.data[i * 4 + 3] = 255; }
+      warped.data.forEach((v, i) => { id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = v; id.data[i * 4 + 3] = 255; });
       cx.putImageData(id, 0, 0);
-      $('su-review-caption').textContent = t('photoCaption');
+      grid = cv.toDataURL('image/jpeg', 0.9);
     } else if (review && review.pic) {
-      cv.width = review.pic.canvas.width; cv.height = review.pic.canvas.height;
+      cv.width = review.pic.w; cv.height = review.pic.h;
       cx.drawImage(review.pic.canvas, 0, 0);
-      $('su-review-caption').textContent = '';
-    }
+    } else cv.width = cv.height = 1;
+    if (review) review.view = grid;
+    $('su-review-boardhost').style.setProperty('--photo', grid ? `url("${grid}")` : 'none');
   }
-  const tidyReading = (digits, conf) => C.tidyReading(digits, conf);
 
-  function drawReview() {
-    if (!review || !review.digits) return;
-    const unsure = new Set();
-    const notes = new Uint16Array(81);
-    for (let i = 0; i < 81; i++) if (review.digits[i] && review.conf[i] < 0.9) unsure.add(i);
-    if (review.removed) for (const [i, dg] of review.removed) if (!review.digits[i]) { notes[i] = BIT[dg]; unsure.add(i); }
-    reviewBoard.update({ values: review.digits, givens: review.digits, notes, colours: null, selected: review.sel, peers: false, conflicts: C.conflicts(review.digits), unsure });
+  // The cells the reader was unsure of: digits, and marks it left out.
+  function doubts() {
+    const out = new Set();
+    if (review && review.digits) for (let i = 0; i < 81; i++) if (review.digits[i] ? review.conf[i] < 0.9 : review.removed.has(i)) out.add(i);
+    return out;
   }
-  function sayReview(text, cls) {
-    const el = $('su-review-say');
+  // The board as read. The picture shows in the cells there is a reason to
+  // compare: those in doubt where the whole is, the one tapped, or all.
+  function drawReview() {
+    if (!reviewBoard) reviewBoard = B.create($('su-review-boardhost'), { id: 'review', photo: true, words: cellWords });
+    const r = review && review.digits ? review : null;
+    const digits = r ? r.digits : new Int8Array(81), notes = new Uint16Array(81), unsure = doubts(), photo = new Set();
+    if (r) for (const [i, d] of r.removed) if (!digits[i]) notes[i] = BIT[d];
+    if (r && r.view) for (let i = 0; i < 81; i++) if (r.compare || i === r.peek || (unsure.has(i) && !(r.one && r.sure))) photo.add(i);
+    reviewBoard.update({ values: digits, givens: digits, notes, colours: null, selected: r ? r.sel : -1, peers: false, conflicts: C.conflicts(digits), unsure, photo });
+    const at = r && r.view ? r.sel : -1, ring = $('su-review-ring'), all = $('su-review-compare');
+    ring.hidden = at < 0;
+    if (at >= 0) { ring.style.left = C.COL[at] * 100 / 9 + '%'; ring.style.top = C.ROW[at] * 100 / 9 + '%'; }
+    all.disabled = !(r && r.view);
+    all.setAttribute('aria-pressed', String(!!(r && r.compare)));
+  }
+  // The verdict, beside the picture; `more`, under the keys: what there is to
+  // know for putting it right.
+  function sayReview(text, cls, more, ready) {
+    const el = $('su-review-say'), busy = cls === 'is-busy';
     el.textContent = text;
     el.className = 'su-review-say' + (cls ? ' ' + cls : '');
+    $('su-review-more').textContent = more || '';
+    $('su-review').classList.toggle('is-busy', busy);
+    $('su-review-corners').disabled = busy;
+    $('su-review-play').disabled = !ready;
   }
   function judgeReview() {
-    const n = C.filled(review.digits);
+    if (review.pic && !review.view && !C.filled(review.digits)) {
+      // no grid was found, and nothing is put in by hand yet
+      sayReview(t('scanNoGrid'), 'is-bad', t('scanByHand'));
+      drawReview();
+      return;
+    }
+    const clash = C.conflicts(review.digits).size > 0;
+    const count = clash ? 0 : C.solve(review.digits, { limit: 2, nodeCap: 200000 }).count;
+    review.one = count === 1;
+    const sure = review.one && review.sure;
     let left = 0;
-    if (review.removed) for (const [i] of review.removed) if (!review.digits[i]) left++;
-    const read = t('scanRead', { n }) + (left ? ' ' + (left === 1 ? t('scanTidiedOne') : t('scanTidied', { n: left })) : '');
-    $('su-review-play').disabled = true;
-    if (C.conflicts(review.digits).size) { sayReview(read + ' ' + t('clash'), 'is-bad'); return; }
-    const r = C.solve(review.digits, { limit: 2, nodeCap: 200000 });
-    if (r.count === 1) { sayReview(read + ' ' + t('scanUnique'), 'is-good'); $('su-review-play').disabled = false; }
-    else if (r.count === 0) sayReview(read + ' ' + t('scanNone'), 'is-bad');
-    else sayReview(read + ' ' + t('scanMany'), 'is-bad');
-  }
-  function reviewTap(i) { if (!review) return; review.sel = i; drawReview(); }
-  function reviewPress(d) {
-    if (!review || review.sel < 0) return;
-    review.digits[review.sel] = review.digits[review.sel] === d ? 0 : d;
-    review.conf[review.sel] = 1;
-    if (review.removed) review.removed.delete(review.sel);
+    for (const [i] of review.removed) if (!review.digits[i]) left++;
+    const more = [review.view ? t('scanRead', { n: C.filled(review.digits) }) : t('scanByHand')];
+    if (doubts().size > left) more.push(t(review.view && !sure ? 'scanMarkedShown' : 'scanMarked'));
+    if (left) more.push(left === 1 ? t('scanTidiedOne') : t('scanTidied', { n: left }));
+    sayReview(t(clash ? 'clash' : count === 0 ? 'scanNone' : count > 1 ? 'scanMany' : sure ? 'scanUnique' : 'scanDoubt'),
+      sure ? 'is-good' : review.one ? '' : 'is-bad', more.join(' '), review.one);
     drawReview();
+  }
+  // A cell tapped shows its piece of the picture; tapped again, its digit.
+  function reviewTap(i) {
+    if (!review || !review.digits) return;
+    review.peek = review.sel === i && review.peek === i ? -1 : i;
+    review.sel = i;
+    drawReview();
+  }
+  function reviewPress(d) {
+    if (!review || !review.digits || review.sel < 0) return;
+    // the digit that is there: taken out, or, where the reader was unsure of it, confirmed
+    putReviewed(review.digits[review.sel] === d && review.conf[review.sel] >= 0.9 ? 0 : d);
+  }
+  // A cell put right, or confirmed, by hand: that one is sure. The whole is
+  // when something was changed, or nothing is left in doubt.
+  function putReviewed(d) {
+    const i = review.sel, changed = review.digits[i] !== d;
+    review.digits[i] = d;
+    review.conf[i] = 1;
+    review.removed.delete(i);
+    review.peek = -1;
+    if (changed || !doubts().size) review.sure = true;
     judgeReview();
   }
   function reviewKey(e) {
+    if (importAt !== 'review' || !review || !review.digits) return;
     const dm = /^(?:Digit|Numpad)([0-9])$/.exec(e.code || '');
-    if (dm && review && review.sel >= 0) { e.preventDefault(); const d = +dm[1]; if (d) reviewPress(d); else { review.digits[review.sel] = 0; drawReview(); judgeReview(); } return; }
-    if ((e.key === 'Backspace' || e.key === 'Delete') && review && review.sel >= 0) { e.preventDefault(); review.digits[review.sel] = 0; drawReview(); judgeReview(); return; }
-    const mv = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
-    if (mv && review) { e.preventDefault(); const i = review.sel < 0 ? 40 : review.sel; review.sel = ((C.ROW[i] + mv[0] + 9) % 9) * 9 + (C.COL[i] + mv[1] + 9) % 9; drawReview(); }
+    if (dm && review.sel >= 0) { e.preventDefault(); const d = +dm[1]; if (d) reviewPress(d); else putReviewed(0); return; }
+    if ((e.key === 'Backspace' || e.key === 'Delete') && review.sel >= 0) { e.preventDefault(); putReviewed(0); return; }
+    if (e.key === 'Enter' && !$('su-review-play').disabled) { e.preventDefault(); reviewPlay(); return; }
+    const mv = ARROWS[e.key];
+    if (!mv) return;
+    e.preventDefault();
+    const i = review.sel < 0 ? 40 : review.sel;
+    review.sel = review.peek = ((C.ROW[i] + mv[0] + 9) % 9) * 9 + (C.COL[i] + mv[1] + 9) % 9;
+    drawReview();
   }
   function reviewPlay() {
     if (!review || !review.digits) return;
-    const p = Int8Array.from(review.digits);
-    const r = C.solve(p, { limit: 2 });
-    if (r.count !== 1) return;
-    const g = gradeOf(p, r.solution);
     stopCamera();
-    startGame(newGameObject(p, { id: 'imp:' + C.format(p), kind: 'imp', level: g.level, score: g.score }));
+    openGivens(Int8Array.from(review.digits), 'imp', 0);
   }
 
-  // Corners by hand
-  let cornerDrag = -1;
-  function openCorners() {
+  // The corners by hand: the four as they are put (`hand`), until the grid is
+  // read with them; Cancel leaves the review as it was. A corner goes as far
+  // as the finger that moves it, from where that came down, so that it can be
+  // seen beside it.
+  let hand = null, grip = null;
+  const handles = () => [...$('su-corners-view').querySelectorAll('.su-corner')];
+  function openCorners(byKeys) {
     if (!review || !review.pic) return;
+    const pic = review.pic, cv = $('su-corners-canvas');
+    hand = (review.corners || defaultCorners(pic.w, pic.h)).map((p) => [...p]);
+    cv.width = pic.w; cv.height = pic.h;
+    cv.getContext('2d').drawImage(pic.canvas, 0, 0);
+    $('su-corners-lines').ownerSVGElement.setAttribute('viewBox', `0 0 ${pic.w} ${pic.h}`);
+    $('su-corners-view').style.setProperty('--ar', pic.w / pic.h);
     importStage('corners');
     drawCorners();
+    if (byKeys) handles()[0].focus();
+  }
+  function closeCorners(byKeys) {
+    importStage('review');
+    if (byKeys) $('su-review-corners').focus();
+  }
+  function readCorners() {
+    importStage('review');
+    scanImage(review.image, clockwise(hand));
+  }
+  // The four in order, wherever each was dragged: the one at the upper left first.
+  function clockwise(q) {
+    const mid = [0, 1].map((k) => q.reduce((sum, p) => sum + p[k], 0) / 4);
+    const round = (p) => Math.atan2(p[1] - mid[1], p[0] - mid[0]);
+    const r = [...q].sort((p, o) => round(p) - round(o));
+    const first = r.reduce((best, p, k) => (p[0] + p[1] < r[best][0] + r[best][1] ? k : best), 0);
+    return [...r.slice(first), ...r.slice(0, first)];
   }
   function drawCorners() {
-    const cv = $('su-corners-canvas');
-    const pic = review.pic;
-    cv.width = pic.w; cv.height = pic.h;
-    const cx = cv.getContext('2d');
-    cx.drawImage(pic.canvas, 0, 0);
-    const q = review.corners || defaultCorners(pic.w, pic.h);
-    review.corners = q;
-    const s = Math.max(pic.w, pic.h) / 600;
-    cx.lineWidth = 3 * s;
-    cx.strokeStyle = '#f08a4b';
-    cx.fillStyle = 'rgba(240, 138, 75, 0.12)';
-    cx.beginPath();
-    q.forEach(([x, y], k) => (k ? cx.lineTo(x, y) : cx.moveTo(x, y)));
-    cx.closePath();
-    cx.fill();
-    cx.stroke();
-    for (const [x, y] of q) {
-      cx.beginPath();
-      cx.arc(x, y, 14 * s, 0, Math.PI * 2);
-      cx.fillStyle = 'rgba(240, 138, 75, 0.9)';
-      cx.fill();
-      cx.lineWidth = 2 * s;
-      cx.strokeStyle = '#fff';
-      cx.stroke();
-    }
+    const { width, height } = $('su-corners-canvas');
+    $('su-corners-lines').setAttribute('points', clockwise(hand).join(' '));
+    handles().forEach((b, k) => { b.style.left = `${hand[k][0] / width * 100}%`; b.style.top = `${hand[k][1] / height * 100}%`; });
+  }
+  function putCorner(k, x, y) {
+    const { width, height } = $('su-corners-canvas');
+    hand[k] = [Math.max(0, Math.min(width, x)), Math.max(0, Math.min(height, y))];
+    drawCorners();
   }
   function cornerPoint(ev) {
-    const cv = $('su-corners-canvas');
-    const r = cv.getBoundingClientRect();
+    const cv = $('su-corners-canvas'), r = cv.getBoundingClientRect();
     return [(ev.clientX - r.left) / r.width * cv.width, (ev.clientY - r.top) / r.height * cv.height];
+  }
+  function cornerKey(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Enter') { e.preventDefault(); readCorners(); return; }
+    const k = handles().indexOf(e.target), mv = ARROWS[e.key];
+    if (k < 0 || !mv) return;
+    e.preventDefault();
+    const { width, height } = $('su-corners-canvas'), step = Math.max(width, height) / (e.shiftKey ? 40 : 300);
+    putCorner(k, hand[k][0] + mv[1] * step, hand[k][1] + mv[0] * step);
   }
 
   // The live camera
   let stream = null, camTimer = 0, camStable = 0, camLast = null;
+  const letGo = (s) => { if (s) for (const tr of s.getTracks()) tr.stop(); };
   async function startCamera() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast(t('cameraNo'), 3500); return; }
+    const asked = ++scans;
+    let given = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-    } catch (e) { toast(t('cameraNo'), 3500); return; }
+      given = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    } catch (e) { /* said below */ }
+    // the browser asks first, and the player may have gone on to something
+    // else before the answer: then the camera is let go at once
+    if (asked !== scans || view !== 'import') { letGo(given); return; }
+    if (!given) { toast(t('cameraNo'), 3500); return; }
+    stream = given;
     importStage('camera');
     const video = $('su-video');
     video.srcObject = stream;
     try { await video.play(); } catch (e) { /* plays when it can */ }
+    if (stream !== given) return;
     $('su-camera-say').textContent = t('cameraAim');
     camStable = 0; camLast = null;
     loadModel();
@@ -2386,7 +3017,8 @@ const SU = (() => {
   function stopCamera() {
     clearInterval(camTimer);
     camTimer = 0;
-    if (stream) { for (const tr of stream.getTracks()) tr.stop(); stream = null; }
+    letGo(stream);
+    stream = null;
     const v = $('su-video');
     if (v) v.srcObject = null;
   }
@@ -2438,21 +3070,21 @@ const SU = (() => {
     const video = $('su-video');
     if (!video.videoWidth) return;
     clearInterval(camTimer);
+    const shot = ++scans;
     // three frames a moment apart, and the sharpest of them
     let cv = null, best = -1;
     for (let k = 0; k < 3; k++) {
       if (k) await new Promise((r) => setTimeout(r, 110));
+      if (shot !== scans) return;     // (the camera was left)
       const frame = document.createElement('canvas');
       frame.width = video.videoWidth; frame.height = video.videoHeight;
       frame.getContext('2d').drawImage(video, 0, 0);
       const sh = sharpness(frame);
       if (sh > best) { best = sh; cv = frame; }
     }
-    stopCamera();
+    const scan = openReview();
     const img = await loadImage(cv.toDataURL('image/jpeg', 0.92));
-    importStage('review');
-    sayReview(t('scanReading'));
-    await scanImage(img);
+    if (scan === scans) await scanImage(img);
   }
 
   // ── Statistics ───────────────────────────────────────────────────────────
@@ -2464,8 +3096,9 @@ const SU = (() => {
     const solved = all.reduce((n, s) => n + (s.solved || 0), 0);
     const time = all.reduce((n, s) => n + (s.time || 0), 0);
     const streak = dailyStreak();
-    const lessons = Object.values(store.training).filter((x) => x.done).length;
-    for (const [v, k] of [[solved, 'totalSolved'], [fmtTime(time), 'totalTime'], [streak.current, 'streak'], [streak.best, 'bestStreak'], [lessons, 'lessonsDone']]) {
+    const lessons = Object.entries(store.training).filter(([id, x]) => LS.BY_ID[id] && x.done).length;
+    const clean = all.reduce((n, s) => n + (s.clean || 0), 0);
+    for (const [v, k] of [[solved, 'totalSolved'], [fmtTime(time), 'totalTime'], [solved ? `${Math.round(100 * clean / solved)} %` : '–', 'cleanShare'], [streak.current, 'streak'], [streak.best, 'bestStreak'], [lessons, 'lessonsDone']]) {
       const d = document.createElement('div'); d.className = 'su-stat';
       const b = document.createElement('b'); b.textContent = String(v);
       const s = document.createElement('small'); s.textContent = t(k);
@@ -2511,6 +3144,7 @@ const SU = (() => {
     const levels = LEVEL_IDS.filter((lv) => hist.some((e) => e.level === lv));
     const seg = $('su-times-levels');
     const host = $('su-chart');
+    const back = keepPlace(seg);
     seg.textContent = '';
     if (!levels.length) {
       seg.hidden = true;
@@ -2537,6 +3171,7 @@ const SU = (() => {
       b.addEventListener('click', () => { timesLevel = lv; chartAt = -1; renderTimes(); });
       seg.appendChild(b);
     }
+    back();
     chartList = R.levelEntries(hist, timesLevel, CHART_N);
     const level = levelName(timesLevel);
     $('su-times-lead').textContent = chartList.length === 1 ? t('timesLeadOne', { level }) : t('timesLead', { n: chartList.length, level });
@@ -2688,10 +3323,7 @@ const SU = (() => {
     const p = e.givens ? C.parse(e.givens) : null;
     if (!p) return;
     const kind = ['gen', 'imp', 'own', 'shared'].includes(e.kind) ? e.kind : 'imp';
-    const id = `${kind}:${C.format(p)}`;
-    const kept = store.games[id] ? deserialise(store.games[id]) : null;
-    if (kept && !kept.done) { startGame(kept); return; }
-    startGame(newGameObject(p, { id, kind, level: e.level, tech: e.tech || '' }));
+    openPuzzle(p, { id: `${kind}:${C.format(p)}`, kind, level: e.level, tech: e.tech || '' });
   }
 
   // ── Settings ─────────────────────────────────────────────────────────────
@@ -2716,9 +3348,12 @@ const SU = (() => {
         b.setAttribute('aria-selected', String((key === 'lang' ? lang : S()[key]) === value));
         b.textContent = label;
         if (key === 'lang') b.lang = value;
-        b.addEventListener('click', () => {
+        b.addEventListener('click', (e) => {
           if (key === 'lang') setLang(value); else { S()[key] = value; save(); applySettings(); }
           openSettings();
+          // the choices are drawn again: the keyboard stays where it was
+          const same = e.detail ? null : body.querySelector(`[data-set="${key}"][data-value="${value}"]`);
+          if (same) same.focus({ preventScroll: true });
         });
         g.appendChild(b);
       }
@@ -2730,7 +3365,9 @@ const SU = (() => {
     const helpers = document.createElement('div'); helpers.className = 'su-set';
     const hh = document.createElement('div'); hh.className = 'su-set-title'; hh.textContent = t('setHelpers');
     helpers.appendChild(hh);
-    for (const [key, word] of [['peers', 'setPeers'], ['same', 'setSame'], ['autoNotes', 'setAutoNotes'], ['counts', 'setCounts'], ['timer', 'setTimer'], ['coords', 'setCoords'], ['celebrate', 'setCelebrate']]) {
+    for (const [key, word] of [['peers', 'setPeers'], ['same', 'setSame'], ['shade', 'setShade'], ['autoNotes', 'setAutoNotes'], ['counts', 'setCounts'], ['timer', 'setTimer'], ['coords', 'setCoords'], ['celebrate', 'setCelebrate'], ['awake', 'setAwake']]) {
+      // a setting for what this browser cannot do is not offered
+      if (key === 'awake' && !navigator.wakeLock) continue;
       const label = document.createElement('label'); label.className = 'su-check';
       const input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!S()[key]; input.dataset.set = key;
       input.addEventListener('change', () => { S()[key] = input.checked; save(); applySettings(); });
@@ -2739,8 +3376,10 @@ const SU = (() => {
       helpers.appendChild(label);
     }
     body.appendChild(helpers);
+    seg(t('newGame'), t('setNewHelp'), 'newFrom', [['order', t('newOrder')], ['any', t('newAny')]]);
     seg(t('setNotesStart'), '', 'notesStart', [['empty', t('notesEmpty')], ['all', t('notesAll')]]);
     seg(t('setHints'), '', 'hintStyle', [['steps', t('hintsSteps')], ['all', t('hintsAll')]]);
+    seg(t('setSide'), t('setSideHelp'), 'side', [['right', t('sideRight')], ['left', t('sideLeft')]]);
     const data = document.createElement('div'); data.className = 'su-set';
     const dh = document.createElement('div'); dh.className = 'su-set-title'; dh.textContent = t('setData');
     const dp = document.createElement('div'); dp.className = 'su-set-help'; dp.textContent = t('fileHelp');
@@ -2755,6 +3394,7 @@ const SU = (() => {
       try { localStorage.removeItem(KEY); } catch (e) { /* none */ }
       store = blank();
       game = null;
+      setCreate(null);
       closeDialog($('su-settings'));
       applySettings();
       show('home');
@@ -2807,12 +3447,42 @@ const SU = (() => {
       const g = deserialise(store.games[store.current]);
       if (g && !g.done) game = g;
     }
+    Object.assign(create, { values: new Int8Array(81), sel: 0, shown: null, played: false });
     save(true);
     closeDialog($('su-settings'));
     setLang(S().lang || lang);
     applySettings();
     show('home');
     toast(t('progressLoaded'));
+  }
+
+  // ── Two tabs ─────────────────────────────────────────────────────────────
+
+  // Each tab with the page open has the progress in its memory, and the one
+  // that writes last would undo what the other has kept. So what another
+  // tab has kept is read at once, and when this one is come back to; but not
+  // over something just done here. A game that is the same there as here
+  // stays, with the hint or the path open over it and what can be done
+  // again; its clock and its counts are the higher of the two.
+  const sameBoard = (a, b) => ['values', 'notes', 'colours', 'marks', 'undo', 'started', 'beat'].every((k) => JSON.stringify(a[k] || 0) === JSON.stringify(b[k] || 0));
+  function catchUp() {
+    let at = 0;
+    try { at = (JSON.parse(localStorage.getItem(KEY) || 'null') || {}).savedAt || 0; } catch (e) { return; }
+    if (!(at > store.savedAt)) return;
+    clearTimeout(saveTimer);
+    unsaved = false;
+    load();
+    const kept = game && !game.done ? store.games[game.id] : null;
+    if (kept && sameBoard(kept, serialise(game))) {
+      for (const k of ['elapsed', 'mistakes', 'hints', 'checks']) game[k] = Math.max(game[k], kept[k] || 0);
+      game.revealed = game.revealed || !!kept.revealed;
+    } else if (kept) {
+      const newer = deserialise(kept);
+      if (newer && !newer.done) { closeAnalysis(); game = newer; hint = null; card = null; picks = new Set(); wrongShown = new Map(); lastTick = performance.now(); }
+    }
+    if (S().lang && S().lang !== lang) setLang(S().lang, false);
+    applySettings();
+    if (view !== 'game' && view !== 'lesson') redraw();
   }
 
   // ── Offline ──────────────────────────────────────────────────────────────
@@ -2823,7 +3493,7 @@ const SU = (() => {
   // kept only when asked.
 
   const CACHE = 'sudoku-v1';
-  const WORKER_URL = './sudoku/js/sudoku-worker.js?v=20261129b';
+  const WORKER_URL = './sudoku/js/sudoku-worker.js?v=20261223';
   const offlineReady = () => 'serviceWorker' in navigator && typeof caches !== 'undefined' && window.isSecureContext && location.protocol !== 'file:';
   let offlineWords = '';
   let keeping = null;
@@ -2939,30 +3609,47 @@ const SU = (() => {
   }
   function applySettings() {
     const root = $('su');
-    root.classList.toggle('show-coords', !!S().coords);
     root.classList.toggle('hide-counts', !S().counts);
+    root.classList.toggle('side-left', S().side === 'left');
     renderAll();
+    if (view === 'create' && createBoard) drawCreate();
+    keepAwake();
   }
 
   // ── Language ─────────────────────────────────────────────────────────────
 
-  function setLang(l) {
+  function setLang(l, keep = true) {
     lang = l === 'sv' ? 'sv' : 'en';
     S().lang = lang;
     document.documentElement.lang = lang;
-    save();
+    if (keep) save();
     translate();
+    redraw();
+    const titles = { home: 'sudoku', library: 'library', daily: 'daily', train: 'training', import: 'import', create: 'create', stats: 'stats' };
+    if (titles[view]) setTitle(t(titles[view]));
+  }
+  // The view as it is, drawn again.
+  function redraw() {
     if (view === 'home') renderHome();
     else if (view === 'library') renderLibrary();
     else if (view === 'daily') renderDaily();
     else if (view === 'train') renderLessons();
     else if (view === 'stats') renderStats();
-    else if (view === 'lesson' && lesson && !practice) openLesson(lesson.def.id);
-    else if (view === 'game') renderAll();
-    const titles = { home: 'sudoku', library: 'library', daily: 'daily', train: 'training', import: 'import', create: 'create', stats: 'stats' };
-    if (titles[view]) setTitle(t(titles[view]));
+    else if (view === 'create') { drawCreate(); checkCreate(); }
+    else if (view === 'import') { if (review && review.digits) judgeReview(); }
+    else if (view === 'lesson' && lesson) {
+      setTitle(lessonTitle(lesson.def));
+      renderLessonText(lesson.def);
+      if (!practice) { drawLesson(); sayExample(); }
+      else if (practice.solved) { sayTask(); sayPractice(practiceWords()); } else sayTask();
+    } else if (view === 'game') {
+      card = null;
+      if (pathOpen()) { const k = preview ? preview.k : -1; renderAnalysis(); if (k >= 0) previewStep(k); }
+      renderAll();
+    }
   }
   function translate() {
+    buildColours();
     for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
     for (const el of document.querySelectorAll('[data-t-label]')) {
       const w = t(el.dataset.tLabel);
@@ -2974,86 +3661,6 @@ const SU = (() => {
 
   // ── Help ─────────────────────────────────────────────────────────────────
 
-  const HELP = {
-    en: [
-      ['How to play', [
-        'Fill the grid so that every row, every column and every 3 × 3 box holds each of the digits 1 to 9 exactly once. The puzzle’s own digits (the clues) stand in bold; yours are blue.',
-        'Pick a cell, then a digit. Or pick a digit first (with no cell picked) and tap every cell it goes in: the digit stays chosen, and every place where it is or may go lights up.',
-        'Notes: turn on Notes (or hold Shift) to jot the candidates a cell may hold. Fill in notes writes them all at once. With “Remove notes when a digit is placed” on, the notes tidy themselves.',
-        'Colour: paint cells in six colours, for colouring techniques or to mark ideas. Undo and Redo go back and forth through every move; a save point lets you try something and return.',
-        'Several cells at once: drag across them, or hold Ctrl (⌘ on a Mac) and click each. A digit is then a note in every empty one of them (or comes out of all of them, when all have it), a colour paints them all, and Erase clears them; each is one step for Undo. Esc or a tap on one cell lets them go.',
-        'The home page lists the games in progress besides the one to carry on, the one played last first; × puts a game away.',
-      ]],
-      ['Hints', [
-        'A hint comes in four steps: the name of the technique, where to look, the pattern drawn on the board, and what it does and why. Press Show more for each step, and Do it to carry it out. A hint first points out a wrong digit or a note that leaves out the right digit.',
-        'Solution path lists every step from here to the end, the technique of each and the level; tap a step to see it on the board. All steps here lists every step there is in the position now, from every technique.',
-      ]],
-      ['Levels', [
-        'Every puzzle has one solution and is graded by the hardest technique it needs when it is solved one easiest step at a time: Beginner (hidden singles, 36 or more clues), Easy (singles), Medium (locked candidates, pairs, triples), Hard (quads, X-Wing, Swordfish, Skyscraper, 2-String Kite, XY-Wing, XYZ-Wing), Expert (turbot fish, empty rectangle, W-Wing, colouring, unique rectangles, BUG+1, finned fish, Jellyfish), Master (chains, Sue de Coq, almost locked sets) and Extreme (forcing chains).',
-        'The library has 10,000 puzzles of each level, made and graded for this page by its own generator and solver, numbered from the gentlest to the hardest of the level. New random makes a fresh one on the spot.',
-      ]],
-      ['Techniques', [
-        'Each lesson explains a technique and shows it on a real position. Practise serves positions where it is the next step: remove the candidates it removes (or place its digit) and press Check. Play a puzzle with it starts a whole puzzle that needs it.',
-        'The techniques are known by the names the solving community uses for them, as on HoDoKu’s technique pages (hodoku.sourceforge.net).',
-      ]],
-      ['From a photo', [
-        'Take a photo of a printed sudoku, choose a picture or a screenshot, or aim the live camera: the page finds the grid, straightens it and reads the digits. The live camera takes the sharpest of three frames once the grid holds still. Marks much fainter than the printed digits (the paper’s grain, the other side of a newspaper showing through) are not taken for digits, and a digit that would make the puzzle impossible is left out and shown small in its cell, ringed, to be put back with a tap if it is really there. Check the digits against the picture, correct a cell by tapping it, and play. If the grid is not found, drag its corners by hand. The picture is read on your device and never sent anywhere.',
-        'Paste text: 81 cells in reading order, with 0 or . for an empty cell.',
-      ]],
-      ['Daily puzzles', [
-        'Three puzzles a day, an easy, a hard and an expert one, the same for everyone who plays here. The calendar marks each one solved; its arrows go from month to month, and a day pressed shows that day’s puzzles, to play on any later day. A puzzle solved on its own day counts toward the streak and is marked with a dot; one solved on a later day is marked with a ring and does not count.',
-      ]],
-      ['Statistics', [
-        'Your times draws the last 30 puzzles solved at a level, a column each, the latest on the right, with the average as a dashed line; point at a column, or use the arrow keys, for its day, hints and mistakes. Your games lists every puzzle solved here, the latest first: press one to play it again. The card at the end of a game says how its time compares with your best at the level, and Share the result sends it with a link to the puzzle.',
-      ]],
-      ['Keys', [
-        '<kbd>1</kbd>–<kbd>9</kbd> a digit · <kbd>Shift</kbd>+digit a note · <kbd>arrows</kbd> move (with <kbd>Shift</kbd>: to the next empty cell) · <kbd>Backspace</kbd> erase · <kbd>N</kbd> or <kbd>Space</kbd> notes on/off · <kbd>C</kbd> colour · <kbd>F</kbd> fill in notes · <kbd>H</kbd> hint (again for more) · <kbd>Enter</kbd> carry out the hint · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> undo, with <kbd>Shift</kbd> redo · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+click pick several cells · <kbd>P</kbd> pause · <kbd>Esc</kbd> close or deselect. In the game menu the arrow keys go from item to item.',
-      ]],
-      ['Your data', [
-        'Games, statistics, settings and training are kept in this browser only. Settings › Data saves them to a file and loads them from one, to carry on in another browser or on another device. The daily puzzles are the same for everyone who plays here.',
-        'The page keeps a copy of itself and of the puzzles opened here, so that it plays without a connection; Settings › Offline keeps the whole library (about 6 MB). With no connection, a new game at a level whose puzzles are not kept is made on the device.',
-      ]],
-    ],
-    sv: [
-      ['Så spelar du', [
-        'Fyll rutnätet så att varje rad, varje kolumn och varje 3 × 3-box har var och en av siffrorna 1 till 9 exakt en gång. Pusslets egna siffror (ledtrådarna) står i fetstil; dina är blå.',
-        'Välj en ruta och sedan en siffra. Eller välj en siffra först (utan vald ruta) och tryck på varje ruta där den ska stå: siffran förblir vald, och varje plats där den står eller kan stå lyser upp.',
-        'Anteckningar: slå på Anteckna (eller håll Shift) för att skriva upp kandidaterna en ruta kan ha. Fyll i anteckningar skriver alla på en gång. Med ”Ta bort anteckningar när en siffra ställs ut” påslaget städar anteckningarna sig själva.',
-        'Färg: måla rutor i sex färger, för färgningstekniker eller för att markera idéer. Ångra och Gör om går fram och tillbaka genom varje drag; en sparpunkt låter dig pröva något och komma tillbaka.',
-        'Flera rutor på en gång: dra över dem, eller håll ned Ctrl (⌘ på en Mac) och klicka på var och en. En siffra blir då en anteckning i varje tom ruta bland dem (eller tas bort ur alla, när alla har den), en färg målar alla, och Sudda rensar dem; varje sådant är ett steg för Ångra. Esc eller ett tryck på en ruta släpper dem.',
-        'Startsidan visar de påbörjade spelen utöver det att fortsätta med, det senast spelade först; × lägger undan ett spel.',
-      ]],
-      ['Ledtrådar', [
-        'En ledtråd kommer i fyra steg: teknikens namn, var du ska titta, mönstret ritat på brädet, och vad det gör och varför. Tryck Visa mer för varje steg, och Gör det för att utföra det. En ledtråd pekar först ut en felaktig siffra eller en anteckning som saknar rätt siffra.',
-        'Lösningsväg listar varje steg härifrån till slutet, med teknik och nivå; tryck på ett steg för att se det på brädet. Alla steg här listar varje steg som finns i ställningen nu, från alla tekniker.',
-      ]],
-      ['Nivåer', [
-        'Varje pussel har en lösning och graderas efter den svåraste teknik det behöver när det löses ett lättaste steg i taget: Nybörjare (gömda singlar, 36 ledtrådar eller fler), Lätt (singlar), Medel (låsta kandidater, par, tripplar), Svår (kvartetter, X-Wing, Swordfish, Skyscraper, 2-String Kite, XY-Wing, XYZ-Wing), Expert (turbot fish, empty rectangle, W-Wing, färgning, unika rektanglar, BUG+1, fiskar med fena, Jellyfish), Mästare (kedjor, Sue de Coq, nästan låsta grupper) och Extrem (tvingande kedjor).',
-        'Biblioteket har 10 000 pussel av varje nivå, gjorda och graderade för den här sidan av dess egen generator och lösare, numrerade från det mildaste till det svåraste i nivån. Nytt slumpat gör ett nytt på stället.',
-      ]],
-      ['Tekniker', [
-        'Varje lektion förklarar en teknik och visar den på en riktig ställning. Öva ger ställningar där den är nästa steg: ta bort kandidaterna den tar bort (eller ställ ut dess siffra) och tryck Kontrollera. Spela ett pussel med den startar ett helt pussel som behöver den.',
-        'Teknikerna har de namn som lösare världen över använder, som på HoDoKus tekniksidor (hodoku.sourceforge.net).',
-      ]],
-      ['Från ett foto', [
-        'Fotografera ett tryckt sudoku, välj en bild eller en skärmbild, eller sikta med kameran direkt: sidan hittar rutnätet, rätar upp det och läser siffrorna. Kameran tar den skarpaste av tre bilder när rutnätet står still. Märken som är mycket svagare än de tryckta siffrorna (papperets struktur, en tidnings baksida som lyser igenom) tas inte för siffror, och en siffra som skulle göra pusslet olösligt lämnas bort och visas liten i sin ruta, inringad, så att du kan sätta tillbaka den med ett tryck om den verkligen står där. Jämför med bilden, rätta en ruta genom att trycka på den, och spela. Hittas inte rutnätet kan du dra hörnen för hand. Bilden läses på din enhet och skickas aldrig någonstans.',
-        'Klistra in text: 81 rutor i läsordning, med 0 eller . för en tom ruta.',
-      ]],
-      ['Dagens pussel', [
-        'Tre pussel om dagen, ett lätt, ett svårt och ett för experter, samma för alla som spelar här. Kalendern markerar varje löst pussel; dess pilar går från månad till månad, och en dag som trycks visar den dagens pussel, att spela vilken senare dag som helst. Ett pussel som löses samma dag räknas till sviten och markeras med en prick; ett som löses en senare dag markeras med en ring och räknas inte.',
-      ]],
-      ['Statistik', [
-        'Dina tider ritar de senaste 30 lösta pusslen på en nivå, en stapel för varje, det senaste till höger, med snittet som en streckad linje; peka på en stapel, eller använd piltangenterna, för dess dag, ledtrådar och misstag. Dina spel listar varje pussel som lösts här, det senaste först: tryck på ett för att spela det igen. Kortet när ett spel är klart säger hur tiden står sig mot din bästa på nivån, och Dela resultatet skickar det med en länk till pusslet.',
-      ]],
-      ['Tangenter', [
-        '<kbd>1</kbd>–<kbd>9</kbd> en siffra · <kbd>Shift</kbd>+siffra en anteckning · <kbd>pilar</kbd> flytta (med <kbd>Shift</kbd>: till nästa tomma ruta) · <kbd>Backsteg</kbd> sudda · <kbd>N</kbd> eller <kbd>mellanslag</kbd> anteckna av/på · <kbd>C</kbd> färg · <kbd>F</kbd> fyll i anteckningar · <kbd>H</kbd> ledtråd (igen för mer) · <kbd>Enter</kbd> utför ledtråden · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> ångra, med <kbd>Shift</kbd> gör om · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+klick välj flera rutor · <kbd>P</kbd> paus · <kbd>Esc</kbd> stäng eller avmarkera. I spelmenyn går piltangenterna från rad till rad.',
-      ]],
-      ['Dina uppgifter', [
-        'Spel, statistik, inställningar och träning sparas bara i den här webbläsaren. Inställningar › Data sparar dem till en fil och läser in dem från en, för att fortsätta i en annan webbläsare eller på en annan enhet. Dagens pussel är samma för alla som spelar här.',
-        'Sidan sparar en kopia av sig själv och av pusslen som öppnats här, så att den går att spela utan anslutning; Inställningar › Utan anslutning sparar hela biblioteket (cirka 6 MB). Utan anslutning görs ett nytt spel på en nivå vars pussel inte är sparade på enheten.',
-      ]],
-    ],
-  };
   function openHelp() {
     const body = $('su-help-body');
     body.textContent = '';
@@ -3086,14 +3693,19 @@ const SU = (() => {
   }
   function renderPrint() {
     const body = $('su-print-body');
+    // the choices are drawn again: the keyboard stays where it was
+    const at = body.contains(document.activeElement) ? document.activeElement.dataset.print : '';
     body.textContent = '';
     const seg = (title, key, options) => {
       const box = document.createElement('div'); box.className = 'su-set';
       const h = document.createElement('div'); h.className = 'su-set-title'; h.textContent = title;
-      const g = document.createElement('div'); g.className = 'su-seg';
+      const g = document.createElement('div'); g.className = 'su-seg'; g.setAttribute('role', 'radiogroup'); g.setAttribute('aria-label', title);
       for (const [value, label] of options) {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'su-seg-btn';
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-checked', String(printOpts[key] === value));
         b.setAttribute('aria-selected', String(printOpts[key] === value));
+        b.dataset.print = `${key}-${value}`;
         b.textContent = label;
         b.addEventListener('click', () => { printOpts[key] = value; renderPrint(); });
         g.appendChild(b);
@@ -3122,19 +3734,28 @@ const SU = (() => {
     go.addEventListener('click', doPrint);
     foot.appendChild(go);
     body.appendChild(foot);
+    const same = at && body.querySelector(`[data-print="${at}"]`);
+    if (same) same.focus({ preventScroll: true });
   }
   async function doPrint() {
     const items = [];
     if (printOpts.what === 'this' && game) items.push({ values: game.givens, caption: gameTitle(game), solution: game.solution });
     else {
-      const per = printOpts.per, count = per * printOpts.pages;
-      let n = await nextUnplayed(printOpts.level);
-      for (let k = 0; k < count; k++, n++) {
+      // the next ones neither solved nor begun, each once
+      const level = printOpts.level, count = printOpts.per * printOpts.pages;
+      await libIndex().catch(() => null);
+      const taken = takenAt(level), printed = new Set();
+      let n = 0;
+      for (let k = 0; k < count; k++) {
+        n = R.nextNumber(libCount(level), (m) => printed.has(m) || taken(m), n + 1);
+        if (!n) break;
+        printed.add(n);
         try {
-          const { puzzle } = await libPuzzle(printOpts.level, n);
-          items.push({ values: puzzle, caption: `${levelName(printOpts.level)} #${n}`, solution: C.solve(puzzle, { limit: 1 }).solution });
+          const { puzzle } = await libPuzzle(level, n);
+          items.push({ values: puzzle, caption: gameTitle({ kind: 'lib', level, n }), solution: C.solve(puzzle, { limit: 1 }).solution });
         } catch (e) { break; }
       }
+      if (!items.length) { toast(t('loadFailed'), 4000); return; }
     }
     const out = $('su-printout');
     out.textContent = '';
@@ -3162,15 +3783,48 @@ const SU = (() => {
 
   // ── Sharing and copying ──────────────────────────────────────────────────
 
-  function shareLink(p) {
-    return `${location.origin}${location.pathname}#p=${C.format(p, '0')}`;
+  // The puzzle as a link and as a code for another device's camera: from
+  // its start, or as it stands here.
+  let shareNow = false;
+  function openShare() {
+    if (!game) return;
+    shareNow = false;
+    drawShare();
+    openDialog($('su-share'));
   }
-  async function sharePuzzle() {
-    const url = shareLink(game.givens);
-    if (navigator.share) {
-      try { await navigator.share({ title: 'Sudoku', text: gameTitle(game), url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  function shareUrl(now) {
+    const g = game, lib = g.kind === 'lib' || g.kind === 'daily';
+    if (!now) return pageUrl + R.linkOf({ kind: g.kind, level: g.level, n: g.n, givensText: C.format(g.givens) });
+    return `${pageUrl}#g=${R.packPosition({ level: lib ? g.level : 0, n: lib ? g.n : 0, secs: g.elapsed / 1000, givens: g.givens, values: g.values, notes: g.notes })}`;
+  }
+  function drawShare() {
+    const can = !game.done && touched(game);
+    if (!can) shareNow = false;
+    for (const b of $('su-share-what').children) {
+      const now = b.dataset.share === 'now', on = now === shareNow;
+      b.setAttribute('aria-checked', String(on));
+      b.setAttribute('aria-selected', String(on));
+      b.disabled = now && !can;
     }
-    copyText(url, t('linkCopied'));
+    const url = shareUrl(shareNow);
+    $('su-share-help').textContent = t(shareNow ? 'shareNowHelp' : 'shareStartHelp');
+    // dark on light in either theme, as a camera wants it
+    $('su-share-qr').innerHTML = CY_QR.svg(CY_QR.encode(url, { level: 'L' }), { border: 3, dark: '#111', light: '#fff', label: t('qrLabel') });
+    $('su-share-link').value = url;
+    $('su-share-send').hidden = !navigator.share;
+  }
+  async function sendShare() {
+    try { await navigator.share({ title: t('sudoku'), text: gameTitle(game), url: $('su-share-link').value }); } catch (e) { if (!(e && e.name === 'AbortError')) copyShare(); }
+  }
+  // Copied with the dialog still open, which a message under it would not
+  // be seen over: the button says so itself.
+  async function copyShare() {
+    const box = $('su-share-link'), b = $('su-share-copy');
+    let done = true;
+    try { await navigator.clipboard.writeText(box.value); } catch (e) { box.focus(); box.select(); done = false; }
+    if (!done) return;
+    b.textContent = t('linkCopied');
+    setTimeout(() => { b.textContent = t('copyLink'); }, 2000);
   }
   async function copyText(text, done) {
     try {
@@ -3188,13 +3842,30 @@ const SU = (() => {
     const el = $('su-toast');
     el.textContent = text;
     el.hidden = false;
+    placeToast(el);
     clearTimeout(toastTimer);
     toastTimer = setTimeout(hideToast, ms || 2200);
   }
   function hideToast() { $('su-toast').hidden = true; }
+  // At the foot of the window; during a game with the keys beside the
+  // board, at the foot of the keys' side, clear of the board and of the
+  // keys, or over its head where the keys fill the height.
+  function placeToast(el) {
+    const s = el.style;
+    s.left = s.top = s.bottom = s.maxWidth = '';
+    if (view !== 'game' || !board) return;
+    const b = board.root.getBoundingClientRect(), p = $('su-panel').getBoundingClientRect();
+    if (p.left < b.right && p.right > b.left) return;
+    s.left = `${p.left + p.width / 2}px`;
+    s.maxWidth = `${p.width}px`;
+    const used = Math.max($('su-keys').getBoundingClientRect().bottom, $('su-panel-foot').getBoundingClientRect().bottom);
+    if (b.bottom - used > el.offsetHeight + 8) s.bottom = `${window.innerHeight - b.bottom}px`;
+    else { s.top = `${Math.max(8, p.top)}px`; s.bottom = 'auto'; }
+  }
 
   function openDialog(d) {
     if (d.open) return;
+    tick();       // the time up to now counts, and none while it is open
     try { d.showModal(); } catch (e) { d.setAttribute('open', ''); }
   }
   function closeDialog(d) {
@@ -3224,10 +3895,31 @@ const SU = (() => {
     if (!input.hidden) setTimeout(() => { input.focus(); if (value) input.select(); }, 30);
   }
 
-  // A dialog closed by a pointer leaves the focus on nothing in particular,
-  // so Enter does not reopen it (a click's detail is > 0).
-  function blurAfterPointer(e) {
-    if (e.detail > 0 && e.currentTarget && e.currentTarget.blur) e.currentTarget.blur();
+  // The second of two quick taps lands on what the first has put in its place:
+  // a question's Yes, a puzzle of the list that a tile opened, a key under a
+  // hint that is done. It was not meant for that, and does nothing. Where what
+  // was pressed first is still there (a digit, Show more), both count.
+  const QUICK_MS = 400;
+  let pressed = null;
+  const pressable = (el) => (el && el.closest ? el.closest('button, a, label, summary') : null);
+  const callOf = (b) => `${b.id} ${b.getAttribute('aria-label') || b.textContent}`;
+  function onlyMeant(e) {
+    const last = pressed, on = pressable(e.target), at = e.timeStamp;
+    pressed = on && e.detail ? { on, call: callOf(on), x: e.clientX, y: e.clientY, at } : null;
+    if (!last || !e.detail || at - last.at > QUICK_MS || Math.hypot(e.clientX - last.x, e.clientY - last.y) > 30) return;
+    const there = pressable(document.elementFromPoint(last.x, last.y));
+    if (there && (there === last.on || callOf(there) === last.call)) return;
+    pressed = Object.assign(last, { at });
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  // A button of a view pressed by a finger or the mouse (a click whose detail
+  // is over 0) lets go of the keyboard: the Enter or the space bar that comes
+  // next is the view's, and does not press the button again.
+  function letGoOfButton(e) {
+    const b = e.detail > 0 && e.target.closest ? e.target.closest('#su button') : null;
+    if (b && b === document.activeElement) b.blur();
   }
 
   // ── Wiring ───────────────────────────────────────────────────────────────
@@ -3242,30 +3934,85 @@ const SU = (() => {
         b.dataset.d = String(d);
         b.textContent = String(d);
         if (withCount) b.appendChild(document.createElement('small'));
-        b.addEventListener('click', (e) => { onPress(d); blurAfterPointer(e); });
+        b.addEventListener('click', () => { if (b.dataset.held) delete b.dataset.held; else onPress(d); });
         host.appendChild(b);
       }
     };
     make($('su-pad'), press, true);
+    holdKeys($('su-pad'));
     make($('su-practice-pad'), practicePress, false);
     make($('su-review-pad'), reviewPress, false);
     make($('su-create-pad'), createSet, false);
-    const sw = $('su-colours');
+  }
+  // A digit's key held down a moment writes the other of the two: a note
+  // while digits are written, a digit while notes are. Only with a cell
+  // picked: else the press goes on being a press.
+  const HOLD_MS = 450;
+  function holdKeys(pad) {
+    let timer = 0;
+    const off = () => clearTimeout(timer);
+    pad.addEventListener('pointerdown', (e) => {
+      const b = e.target.closest('.su-key');
+      off();
+      if (!b || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      delete b.dataset.held;
+      timer = setTimeout(() => {
+        if (!takesDigit()) return;
+        b.dataset.held = '1';       // the click that follows is this press's end
+        press(+b.dataset.d, true);
+        if (navigator.vibrate) try { navigator.vibrate(12); } catch (err) { /* none */ }
+      }, HOLD_MS);
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) pad.addEventListener(ev, off);
+    pad.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+  // The colours, and above them what they go on: the cells, or the notes of
+  // one digit.
+  function buildColours() {
+    const what = $('su-paint');
+    what.textContent = '';
+    for (let d = 0; d <= 9; d++) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'su-paintkey';
+      b.dataset.paint = String(d);
+      b.setAttribute('role', 'radio');
+      b.textContent = d ? String(d) : t('paintCells');
+      if (d) { b.setAttribute('aria-label', t('paintNote', { d })); b.title = t('paintNote', { d }); }
+      b.addEventListener('click', () => setPaint(d));
+      what.appendChild(b);
+    }
+    const sw = $('su-swatches');
     sw.textContent = '';
-    for (let k = 0; k <= 6; k++) {
+    for (const k of [1, 2, 3, 4, 5, 6, 0]) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'su-swatch';
       b.dataset.k = String(k);
-      b.setAttribute('aria-label', k ? `${t('colour')} ${k}` : t('erase'));
-      b.addEventListener('click', () => {
-        if (!game) return;
-        if (multi()) { colourPicks(k); return; }
-        if (sel < 0) return;
-        if (k) setColour(sel, k); else if (game.colours[sel]) setColour(sel, game.colours[sel]);
-      });
+      const word = k ? t('c' + k) : t('noColour');
+      b.setAttribute('aria-label', word);
+      b.title = word;
+      b.addEventListener('click', () => pressColour(k));
       sw.appendChild(b);
     }
+    const all = document.createElement('button');
+    all.type = 'button';
+    all.className = 'su-swatch-all';
+    all.id = 'su-clearcolours';
+    all.innerHTML = ICONS.erase;
+    all.setAttribute('aria-label', t('clearColours'));
+    all.title = t('clearColours');
+    all.addEventListener('click', clearColours);
+    sw.appendChild(all);
+  }
+  // The arrow keys go between the choices of what is coloured.
+  function paintKeys(e) {
+    const n = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: 9, ArrowUp: 9 }[e.key];
+    if (!n) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setPaint((paint + n) % 10);
+    $('su-paint').children[paint].focus({ preventScroll: true });
   }
 
   function wire() {
@@ -3315,40 +4062,48 @@ const SU = (() => {
     // the keyboard coming to the board (Tab) picks the cell it lands on
     board.root.addEventListener('focusin', (e) => {
       const el = e.target.closest && e.target.closest('.su-cell');
-      if (!el || !game || game.done || preview || lock || multi()) return;
+      if (!el || !game || game.done || preview || lock || brush !== null || multi()) return;
       const i = +el.dataset.cell;
       if (sel !== i) { sel = i; renderAll(); }
     });
-    $('su-back').addEventListener('click', () => { if (history.state && history.state.su) history.back(); else goBack(); });
+    $('su-back').addEventListener('click', goBack);
     $('su-helpbtn').addEventListener('click', openHelp);
     $('su-setbtn').addEventListener('click', openSettings);
     $('su-menubtn').addEventListener('click', (e) => { e.stopPropagation(); if ($('su-menu').hidden) openMenu(e.currentTarget); else closeMenu(); });
     $('su-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) menuAct(b.dataset.act); });
     document.addEventListener('pointerdown', (e) => { if (!$('su-menu').hidden && !e.target.closest('#su-menu') && !e.target.closest('#su-menubtn, #su-menubtn2')) closeMenu(); }, true);
-    $('su-timer').addEventListener('click', (e) => { setPaused(!paused); blurAfterPointer(e); });
-    $('su-timer2').addEventListener('click', (e) => { setPaused(!paused); blurAfterPointer(e); });
-    $('su-back2').addEventListener('click', () => $('su-back').click());
+    $('su-timer').addEventListener('click', () => setPaused(!paused));
+    $('su-timer2').addEventListener('click', () => setPaused(!paused));
+    $('su-back2').addEventListener('click', goBack);
     $('su-menubtn2').addEventListener('click', (e) => { e.stopPropagation(); if ($('su-menu').hidden) openMenu(e.currentTarget); else closeMenu(); });
     $('su-resume').addEventListener('click', () => setPaused(false));
-    $('su-undo').addEventListener('click', (e) => { undo(); blurAfterPointer(e); });
-    $('su-redo').addEventListener('click', (e) => { redo(); blurAfterPointer(e); });
-    $('su-erase').addEventListener('click', (e) => { if (multi()) erasePicks(); else eraseCell(sel); blurAfterPointer(e); });
-    $('su-notes').addEventListener('click', (e) => { setMode(mode === 'notes' ? 'pen' : 'notes'); blurAfterPointer(e); });
-    $('su-colour').addEventListener('click', (e) => { setMode(mode === 'colour' ? 'pen' : 'colour'); blurAfterPointer(e); });
-    $('su-hintbtn').addEventListener('click', (e) => { askHint(); blurAfterPointer(e); });
+    $('su-undo').addEventListener('click', undo);
+    $('su-redo').addEventListener('click', redo);
+    $('su-erase').addEventListener('click', () => { if (multi()) erasePicks(); else eraseCell(sel); });
+    $('su-notes').addEventListener('click', () => setMode(mode === 'notes' ? 'pen' : 'notes'));
+    $('su-colour').addEventListener('click', () => setMode(mode === 'colour' ? 'pen' : 'colour'));
+    $('su-hintbtn').addEventListener('click', askHint);
     $('su-hint-more').addEventListener('click', moreHint);
     $('su-hint-apply').addEventListener('click', applyHint);
-    $('su-hint-close').addEventListener('click', () => { hint = null; renderAll(); });
+    $('su-hint-close').addEventListener('click', closeHint);
+    $('su-paint').addEventListener('keydown', paintKeys);
+    wireNames($('su-hint-text'), renderBoard);
+    wireNames($('su-step-text'), renderBoard);
     $('su-hint-lesson').addEventListener('click', () => { if (hint) { const id = LS.OF_TECH[hint.step.t]; hint = null; if (id) openLesson(id); } });
     $('su-fillnotes').addEventListener('click', fillNotes);
-    $('su-analysis').addEventListener('click', () => openAnalysis(false));
+    $('su-analysis').addEventListener('click', openAnalysis);
     $('su-analysis-close').addEventListener('click', closeAnalysis);
+    $('su-step-prev').addEventListener('click', () => stepBy(-1));
+    $('su-step-next').addEventListener('click', () => stepBy(1));
+    $('su-step-list').addEventListener('click', backToList);
+    $('su-step-use').addEventListener('click', useStep);
+    $('su-step-lesson').addEventListener('click', () => { const id = preview && LS.OF_TECH[preview.step.t]; if (id) openLesson(id); });
     $('su-analysis-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (!b) return; analysisTab = b.dataset.tab; endPreview(); renderAnalysis(); });
     $('su-steps').addEventListener('click', (e) => { const b = e.target.closest('.su-step'); if (b) previewStep(+b.dataset.k); });
     // tapping beside the board lets go of the cell and the digit
     $('su-game').addEventListener('pointerdown', (e) => {
       if (e.target.closest('.su-board, .su-panel, .su-analysis, button')) return;
-      if (sel >= 0 || lock || multi()) { sel = -1; lock = 0; picks = new Set(); renderAll(); }
+      if (sel >= 0 || lock || brush !== null || multi()) { sel = -1; lock = 0; brush = null; picks = new Set(); renderAll(); }
     });
 
     // home
@@ -3357,26 +4112,25 @@ const SU = (() => {
     $('su-daily-today').addEventListener('click', () => { showDay(todayKey()); const b = $('su-cal').querySelector('.is-today'); if (b) b.focus({ preventScroll: true }); });
     $('su-tile-library').addEventListener('click', () => show('library'));
     $('su-tile-train').addEventListener('click', () => show('train'));
-    $('su-tile-import').addEventListener('click', openImport);
-    $('su-tile-create').addEventListener('click', openCreate);
+    $('su-tile-import').addEventListener('click', () => openImport());
+    $('su-tile-create').addEventListener('click', () => openCreate());
     $('su-tile-stats').addEventListener('click', () => show('stats'));
 
     // library
     $('su-lib-grid').addEventListener('click', (e) => { const b = e.target.closest('.su-libcell'); if (b) openLibrary(libLevel, +b.dataset.n); });
-    $('su-lib-prev').addEventListener('click', () => { libPage--; renderLibrary(); });
-    $('su-lib-nextpage').addEventListener('click', () => { libPage++; renderLibrary(); });
+    $('su-lib-prev').addEventListener('click', () => libTo(libLevel, libPage - 1));
+    $('su-lib-nextpage').addEventListener('click', () => libTo(libLevel, libPage + 1));
     $('su-lib-next').addEventListener('click', async () => openLibrary(libLevel, await nextUnplayed(libLevel)));
     $('su-lib-random').addEventListener('click', () => makeNew(libLevel));
     $('su-lib-print').addEventListener('click', () => openPrint('lib'));
-    $('su-lib-jump').addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      const n = parseInt(e.target.value, 10);
-      if (n >= 1 && n <= libCount(libLevel)) openLibrary(libLevel, n);
-    });
+    $('su-lib-jump').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); libJump(); } });
+    $('su-lib-open').addEventListener('click', libJump);
 
     // lessons
     $('su-lesson-step').addEventListener('click', lessonNext);
     $('su-lesson-practise').addEventListener('click', startPractice);
+    wireNames($('su-lesson-now'), () => { if (practice) drawPractice(); else drawLesson(); });
+    wireNames($('su-practice-say'), () => { if (practice) drawPractice(); });
     $('su-lesson-play').addEventListener('click', playWithLesson);
     $('su-practice-check').addEventListener('click', practiceCheck);
     $('su-practice-hint').addEventListener('click', practiceHint);
@@ -3394,13 +4148,15 @@ const SU = (() => {
       const i = createBoard.cellOfEvent(e);
       if (i >= 0) { e.preventDefault(); create.sel = i; drawCreate(); }
     });
-    $('su-create-clear').addEventListener('click', () => { create.values = new Int8Array(81); create.sel = 0; drawCreate(); checkCreate(); });
+    $('su-create-clear').addEventListener('click', () => { setCreate(null); drawCreate(); checkCreate(); });
     $('su-create-paste').addEventListener('click', () => ask(t('pasteTitle'), t('pasteHelp'), [[t('cancel')], [t('open'), (text) => {
       const p = C.parse(text || '');
       if (!p) { toast(t('pasteBad', { n: ((text || '').match(/[0-9.]/g) || []).length }), 3500); return; }
-      create.values = p; drawCreate(); checkCreate();
+      setCreate(p); drawCreate(); checkCreate();
     }, true]], true));
-    $('su-create-play').addEventListener('click', createPlay);
+    $('su-create-play').addEventListener('click', () => createPlay(false));
+    $('su-create-path').addEventListener('click', () => createPlay(true));
+    $('su-create-solve').addEventListener('click', createSolution);
 
     // import
     for (const id of ['su-file-camera', 'su-file-pick']) {
@@ -3415,29 +4171,37 @@ const SU = (() => {
       const i = reviewBoard.cellOfEvent(e);
       if (i >= 0) { e.preventDefault(); reviewTap(i); }
     });
+    $('su-review-photo').addEventListener('pointerdown', (e) => {
+      if (!review || !review.view) return;
+      const r = e.currentTarget.getBoundingClientRect();
+      const c = Math.floor((e.clientX - r.left) / r.width * 9), w = Math.floor((e.clientY - r.top) / r.height * 9);
+      if (c >= 0 && c < 9 && w >= 0 && w < 9) { e.preventDefault(); reviewTap(w * 9 + c); }
+    });
+    $('su-review-compare').addEventListener('click', () => { if (review && review.view) { review.compare = !review.compare; drawReview(); } });
     $('su-review-play').addEventListener('click', reviewPlay);
     $('su-review-again').addEventListener('click', () => importStage('start'));
-    $('su-review-rotate').addEventListener('click', () => { if (review && review.image) { importStage('review'); sayReview(t('scanReading')); scanImage(review.image, null, (review.rotate || 0) + 1); } });
-    $('su-review-corners').addEventListener('click', openCorners);
-    $('su-corners-cancel').addEventListener('click', () => importStage('review'));
-    $('su-corners-read').addEventListener('click', () => { importStage('review'); sayReview(t('scanReading')); scanImage(review.image, review.corners); });
-    const cv = $('su-corners-canvas');
-    cv.addEventListener('pointerdown', (e) => {
-      if (!review || !review.corners) return;
-      const [x, y] = cornerPoint(e);
-      let best = -1, bd = Infinity;
-      review.corners.forEach(([cx, cy], k) => { const d = Math.hypot(cx - x, cy - y); if (d < bd) { bd = d; best = k; } });
-      cornerDrag = best;
-      cv.setPointerCapture(e.pointerId);
+    $('su-review-rotate').addEventListener('click', () => { if (review && review.image) { importStage('review'); scanImage(review.image, null, ((review.rotate || 0) + 1) % 4); } });
+    // (a click with the keys has no `detail`)
+    $('su-review-corners').addEventListener('click', (e) => openCorners(!e.detail));
+    $('su-corners-cancel').addEventListener('click', (e) => closeCorners(!e.detail));
+    $('su-corners-read').addEventListener('click', readCorners);
+    const corners = $('su-corners-view');
+    corners.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || e.button) return;
+      const [x, y] = cornerPoint(e), away = hand.map((p) => Math.hypot(p[0] - x, p[1] - y)), k = away.indexOf(Math.min(...away));
+      grip = { k, x: hand[k][0] - x, y: hand[k][1] - y };
+      corners.setPointerCapture(e.pointerId);
+      handles()[k].focus({ preventScroll: true });      // the arrow keys go on with the same one
       e.preventDefault();
     });
-    cv.addEventListener('pointermove', (e) => {
-      if (cornerDrag < 0) return;
+    corners.addEventListener('mousedown', (e) => e.preventDefault());       // (or the press takes the focus from it again)
+    corners.addEventListener('pointermove', (e) => {
+      if (!grip || !e.isPrimary) return;
       const [x, y] = cornerPoint(e);
-      review.corners[cornerDrag] = [Math.max(0, Math.min(cv.width, x)), Math.max(0, Math.min(cv.height, y))];
-      drawCorners();
+      putCorner(grip.k, x + grip.x, y + grip.y);
     });
-    cv.addEventListener('pointerup', () => { cornerDrag = -1; });
+    for (const ev of ['pointerup', 'pointercancel']) corners.addEventListener(ev, (e) => { if (e.isPrimary) grip = null; });
+    corners.addEventListener('keydown', cornerKey);
 
     // stats
     $('su-stats-reset').addEventListener('click', () => ask(t('askReset'), t('askResetText'), [[t('no')], [t('yes'), () => {
@@ -3469,17 +4233,23 @@ const SU = (() => {
     // solved card
     $('su-solved-share').addEventListener('click', shareResult);
     $('su-solved-home').addEventListener('click', () => { closeDialog($('su-solved')); show('home'); });
-    $('su-solved-path').addEventListener('click', () => { closeDialog($('su-solved')); openAnalysis(true); });
+    $('su-solved-path').addEventListener('click', () => { closeDialog($('su-solved')); openAnalysis(); });
     $('su-solved-next').addEventListener('click', async () => {
       closeDialog($('su-solved'));
       const g = game;
       if (!g) { show('home'); return; }
       if (g.kind === 'daily') { show('daily'); return; }
-      if (g.kind === 'lib') { openLibrary(g.level, await nextUnplayed(g.level, g.n + 1)); return; }
+      if (g.kind === 'lib') { openLibrary(g.level, await newNumber(g.level, g.n + 1), null, true); return; }
       if (g.kind === 'gen' && g.level) { makeNew(g.level); return; }
       if (g.level) { newAtLevel(g.level); return; }
       show('home');
     });
+
+    // sharing
+    $('su-share-what').addEventListener('click', (e) => { const b = e.target.closest('[data-share]'); if (b && !b.disabled) { shareNow = b.dataset.share === 'now'; drawShare(); } });
+    $('su-share-copy').addEventListener('click', copyShare);
+    $('su-share-send').addEventListener('click', sendShare);
+    $('su-share-link').addEventListener('focus', (e) => e.target.select());
 
     // dialogs: close buttons, and blur after a pointer
     for (const d of document.querySelectorAll('.su-dialog')) {
@@ -3488,26 +4258,40 @@ const SU = (() => {
         if (b) { closeDialog(d); if (e.detail > 0 && document.activeElement) document.activeElement.blur(); }
         else if (e.target === d) closeDialog(d);
       });
-      d.addEventListener('close', () => { if (view === 'game') renderAll(); });
+      d.addEventListener('close', () => { lastTick = performance.now(); if (view === 'game') renderAll(); keepAwake(); });
     }
 
-    document.addEventListener('keydown', onKey);
-    document.addEventListener('visibilitychange', () => { tick(); if (document.hidden) save(true); });
-    window.addEventListener('pagehide', () => { tick(); save(true); });
-    window.addEventListener('popstate', () => {
-      if (document.querySelector('dialog[open]')) { for (const d of document.querySelectorAll('dialog[open]')) closeDialog(d); try { history.pushState({ su: view }, ''); } catch (e) { /* none */ } return; }
-      if (view !== 'home') goBackFromHistory();
+    window.addEventListener('click', onlyMeant, true);
+    document.addEventListener('click', letGoOfButton);
+    document.addEventListener('keydown', (e) => { onKey(e); keepAwake(); });
+    document.addEventListener('pointerdown', keepAwake, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      tick();
+      if (!document.hidden) { catchUp(); keepAwake(); return; }
+      save(true);
+      // no camera behind another tab
+      if (stream) { stopCamera(); importStage('start'); }
     });
+    window.addEventListener('pagehide', () => { tick(); save(true); });
+    window.addEventListener('storage', (e) => { if (e.key === KEY && !(unsaved && document.hasFocus())) catchUp(); });
+    window.addEventListener('popstate', (e) => onPop(e.state));
+    // what is pressed last, a finger or the mouse, or a key: the focus is
+    // ringed for the keys alone
+    document.addEventListener('pointerdown', () => document.body.classList.add('su-by-hand'), true);
+    document.addEventListener('keydown', () => document.body.classList.remove('su-by-hand'), true);
 
     // pictures from anywhere: paste and drop
     document.addEventListener('paste', (e) => {
       if (/INPUT|TEXTAREA/.test((e.target && e.target.tagName) || '')) return;
       const items = e.clipboardData ? [...e.clipboardData.items] : [];
       const img = items.find((it) => it.type && it.type.startsWith('image/'));
-      if (img) { e.preventDefault(); fileChosen(img.getAsFile()); return; }
+      if (img) { e.preventDefault(); clearTop(); fileChosen(img.getAsFile()); return; }
       const text = e.clipboardData ? e.clipboardData.getData('text') : '';
       const p = C.parse(text || '');
-      if (p) { e.preventDefault(); openPuzzleText(p, 'imp'); }
+      if (!p) return;
+      e.preventDefault();
+      clearTop();
+      if (view === 'create') { setCreate(p); drawCreate(); checkCreate(); } else openGivens(p, 'own', 0, '', true);
     });
     let dragDepth = 0;
     document.addEventListener('dragenter', (e) => { if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files')) { dragDepth++; $('su-drop').hidden = false; } });
@@ -3517,28 +4301,10 @@ const SU = (() => {
       dragDepth = 0;
       $('su-drop').hidden = true;
       const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f && /^image\//.test(f.type)) { e.preventDefault(); fileChosen(f); }
+      if (f) { e.preventDefault(); fileDropped(f); }
     });
 
     timerHandle = setInterval(tick, 500);
-  }
-  function goBackFromHistory() {
-    if (view === 'lesson' && practice) { endPractice(); try { history.pushState({ su: view }, ''); } catch (e) { /* none */ } return; }
-    const prev = backStack.pop() || 'home';
-    show(prev === 'game' && !game ? 'home' : prev, { noHistory: true, noPush: true });
-  }
-
-  // A puzzle named in the address: #p=<81 cells>, #lib=<level>-<number>.
-  function fromAddress() {
-    const h = location.hash || '';
-    let m = /[#&]p=([0-9.]{81})/.exec(h);
-    if (m) {
-      const p = C.parse(m[1]);
-      if (p) { openPuzzleText(p, 'shared'); return true; }
-    }
-    m = /[#&]lib=([1-7])-(\d{1,5})/.exec(h);
-    if (m) { openLibrary(+m[1], +m[2]); return true; }
-    return false;
   }
 
   function init() {
@@ -3555,9 +4321,18 @@ const SU = (() => {
       const g = deserialise(store.games[store.current]);
       if (g && !g.done) game = g;
     }
-    try { history.replaceState({ su: 'home' }, ''); } catch (e) { /* none */ }
-    show('home', { noHistory: true, noPush: true });
-    if (!fromAddress()) libIndex().then(() => { if (view === 'home') renderHome(); }).catch(() => {});
+    // A page loaded again shows what it showed; one opened anew, home; and
+    // a link in the address its puzzle, with home behind it.
+    const was = !R.readLink(location.hash) && history.state;
+    show(ROOT, { how: 'none' });
+    if (was && VIEWS.includes(was.su)) {
+      here = Object.assign({}, was, { trail: trailOf(was) });
+      restore(here);
+    } else {
+      write('replaceState', here);
+      openAddress();
+    }
+    libIndex().then(() => { if (view === 'home') renderHome(); }).catch(() => {});
     lastTick = performance.now();
     // the copy for playing without a connection, once the page has loaded
     if (document.readyState === 'complete') setTimeout(registerOffline, 600);
@@ -3573,18 +4348,21 @@ const SU = (() => {
         id: game.id, kind: game.kind, level: game.level, n: game.n, date: game.date, tier: game.tier, givens: C.format(game.givens), values: C.format(game.values),
         notes: Array.from(game.notes), colours: Array.from(game.colours).join(''), unique: game.unique, done: game.done, revealed: game.revealed,
         elapsed: Math.round(game.elapsed), mistakes: game.mistakes, hints: game.hints, undo: game.undo.length, redo: game.redo.length,
-        solution: game.solution ? C.format(game.solution) : null, save: !!game.save,
+        solution: game.solution ? C.format(game.solution) : null, save: !!game.save, beat: game.beat, marks: Array.from(game.marks),
       } : null,
+      paint, brush, card: card ? card.title : null, wrong: [...wrongMarked()], refs: refs ? [...refs] : null,
+      here: JSON.parse(JSON.stringify(here)), going: !!going, awake: !!wakeLock,
+      path: pathOpen() ? { tab: analysisTab, steps: analysisSteps.length } : null,
       hint: hint ? { t: hint.step.t, level: hint.level, place: hint.step.place, elim: hint.step.elim } : null,
       preview: preview ? { t: preview.step.t, k: preview.k } : null,
       settings: Object.assign({}, S()),
-      practice: practice ? { tech: practice.step.t, steps: practice.steps.length, solved: practice.solved, sel: practice.sel, removed: [...practice.removed].map(([i, m]) => [i, DIGITS[m]]), placed: [...practice.placed] } : null,
+      practice: practice ? { tech: practice.step.t, name: techName(practice.step.t, practice.step), steps: practice.steps.length, solved: practice.solved, sel: practice.sel, removed: [...practice.removed].map(([i, m]) => [i, DIGITS[m]]), placed: [...practice.placed] } : null,
       lesson: lesson ? { id: lesson.def.id, step: lesson.step ? lesson.step.t : null, level: lesson.level } : null,
-      review: review && review.digits ? { digits: C.format(review.digits), corners: review.corners, removed: review.removed ? [...review.removed] : [] } : null,
-      create: { values: C.format(create.values), sel: create.sel, result: create.result ? { level: create.result.level } : null },
+      review: review && review.digits ? { digits: C.format(review.digits), corners: importAt === 'corners' ? hand : review.corners, removed: [...review.removed], sure: !!review.sure, rotate: review.rotate || 0 } : null,
+      create: { values: C.format(create.values), sel: create.sel, result: create.result ? { level: create.result.level } : null, shown: !!create.shown },
       libLevel, libPage, analysisSteps: analysisSteps.length,
       picks: [...picks].sort((a, b) => a - b), dailyDay: shownDay(), calMonth, timesLevel, chartAt, chartBars: chartList.length,
-      going: R.inProgress(store.games, game && !game.done ? game.id : null).map((o) => o.id), history: store.history.length,
+      inProgress: R.inProgress(store.games, game && !game.done ? game.id : null).map((o) => o.id), history: store.history.length,
       offline: { ready: offlineReady(), words: offlineWords, keeping: !!keeping, controlled: !!(navigator.serviceWorker && navigator.serviceWorker.controller) },
     };
   }
@@ -3596,8 +4374,15 @@ const SU = (() => {
     lib: () => LIB.index,
     tick,
     practiceAnswer() { return practice ? practice.steps.map((s) => ({ place: s.place, elim: s.elim })) : null; },
-    review: (digits) => { review = review || {}; review.digits = C.parse(digits); review.conf = new Float32Array(81).fill(1); review.removed = new Map(); if (!reviewBoard) reviewBoard = B.create($('su-review-boardhost'), { id: 'review' }); importStage('review'); drawReview(); judgeReview(); return true; },
-    tidy: (digits, conf) => { const r = tidyReading(C.parse(digits), Float32Array.from(conf)); return { digits: C.format(r.digits), removed: [...r.removed] }; },
+    // a reading put in for review (`unsure`: cells that the reader doubts)
+    review(digits, unsure) {
+      review = Object.assign(review || {}, { digits: C.parse(digits), conf: new Float32Array(81).fill(1), removed: new Map(), sure: !unsure, sel: -1, peek: -1 });
+      for (const k of unsure || []) review.conf[k] = 0.5;
+      importStage('review');
+      judgeReview();
+      return true;
+    },
+    tidy: (digits, conf) => { const r = C.tidyReading(C.parse(digits), Float32Array.from(conf)); return { digits: C.format(r.digits), removed: [...r.removed] }; },
     // an entry of the history (SU_RECORD.entryOf) put in as it is
     record(e) { store.history = R.addEntry(store.history, e); save(true); return store.history.length; },
     pack: () => R.packFile(store),

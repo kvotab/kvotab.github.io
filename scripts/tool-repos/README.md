@@ -16,7 +16,7 @@ published, and nothing is changed in them.
 | `dose_coefficients.txt` | [kvotab/dose_coefficients](https://github.com/kvotab/dose_coefficients) | the Chart of Nuclides' ENSDF reader, and its list of NNDC's archive, which the decay data menu offers; the site's ODE solver |
 | `distributions.txt` | [kvotab/distributions](https://github.com/kvotab/distributions) | the site's Excel writer, which saves its samples; the Kompartment modules that `tests/test-parts.mjs` reads the lines for Kompartment with |
 | `ensdf.txt` | [kvotab/ensdf](https://github.com/kvotab/ensdf) | the ICRP 107 decay data that `tests/test-parse.js` checks the release against, and the rules its page script's files share (`resources/tests/ui-files.js`) |
-| `sudoku.txt` | [kvotab/sudoku](https://github.com/kvotab/sudoku) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
+| `sudoku.txt` | [kvotab/sudoku](https://github.com/kvotab/sudoku) | the drawing game's QR codes (`cyklar/js/cyklar-qr.js`), which a shared puzzle's link is shown as |
 | `vectorize.txt` | [kvotab/vectorize](https://github.com/kvotab/vectorize) | the site's (i) panels |
 | `rdc.txt` | [kvotab/rdc](https://github.com/kvotab/rdc) | the Chart of Nuclides' ENSDF scripts, and the site's release of ENSDF with the list of NNDC's archive, which the Database menu offers; its tests, which are among the site's (`resources/tests/site/test-*rdc*`) |
 | `proj.txt` | [kvotab/proj](https://github.com/kvotab/proj) | the site's (i) panels; SheetJS, which opens and saves its Excel files; the program from the drawing game's tests (`cyklar/tests/webkit-phone.swift`) with which `tests/test-webkit.py` runs the page in Safari's engine |

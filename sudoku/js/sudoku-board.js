@@ -15,14 +15,28 @@
      values, givens      81 digits each (0 empty; givens marks the clues)
      notes               81 masks (bit d-1 for digit d)
      colours             81 small numbers (0 none, 1-6 a colour)
+     marks               81 numbers with the colours of the single notes,
+                         three bits a digit (see sudoku-moves.js), or nothing
      selected            the selected cell, or -1
      picked              a Set of cells picked together (several at once),
                          or nothing
+     quiet               draw the picked cell as a ring only, so that it does
+                         not cover what a hint tints
      focus               a digit to show wherever it is or may go, or 0
+     dim                 a Set of cells to draw faintly, or nothing
      peers, same         highlight the selected cell's units / its digit
      wrong, conflicts    Sets of cells to mark
+     refs                a Set of cells the words beside the board name, to
+                         ring while they are pointed at
+     unsure              a Set of cells to mark as doubtful (a digit read
+                         off a picture)
+     photo               a Set of cells to show as their piece of a picture
+                         of the whole grid, the digit small in the corner:
+                         for a board made with opts.photo, whose host has the
+                         picture as --photo (sudoku.css)
      hint                { step, level }: what to draw of a hint (see below)
      reveal              cells showing a just-placed digit's pop
+     coords              number the rows and columns in the board's margin
 
    A hint's level decides how much is drawn: 2 tints the units, 3 adds the
    pattern's cells and candidates and the links, 4 adds what goes (struck
@@ -44,6 +58,14 @@ const SU_BOARD = (() => {
     for (let k = 0; k < 9; k++) u.push((r0 + ((k / 3) | 0)) * 9 + c0 + (k % 3));
     UNIT_CELLS.push(u);
   }
+
+  // Where the picture of the whole grid lies behind a cell so that its own
+  // piece shows, along one side (`k`, the row or the column): 1.2 times the
+  // cell's size, its middle a little up and to the left of the cell's, clear
+  // of the digit in the corner. (A percentage of a background's place is
+  // of the cell's width less the picture's.)
+  const ZOOM = 1.2, MIDDLE = 0.44;
+  const piece = (k) => ((k + 0.5) * ZOOM - MIDDLE) / (9 * ZOOM - 1) * 100 + '%';
 
   function create(host, opts) {
     const o = opts || {};
@@ -71,6 +93,8 @@ const SU_BOARD = (() => {
       cell.tabIndex = i ? -1 : 0;
       cell.setAttribute('role', 'gridcell');
       cell.setAttribute('aria-selected', 'false');
+      // where a cell's piece of a picture of the whole grid is (see `photo`)
+      if (o.photo) { cell.style.setProperty('--px', piece(COL(i))); cell.style.setProperty('--py', piece(ROW(i))); }
       const v = document.createElement('span');
       v.className = 'su-v';
       const n = document.createElement('span');
@@ -115,6 +139,7 @@ const SU_BOARD = (() => {
 
     let last = null;
     let linkKey = '';
+    let numbered = false;
     let words = o.words || null;
 
     function cellOfEvent(ev) {
@@ -129,12 +154,13 @@ const SU_BOARD = (() => {
 
     function update(view) {
       last = view;
-      const V = view.values, G = view.givens, N = view.notes, K = view.colours;
+      const V = view.values, G = view.givens, N = view.notes, K = view.colours, M = view.marks;
       const sel = view.selected === undefined ? -1 : view.selected;
       const picked = view.picked && view.picked.size > 1 ? view.picked : null;
       const selDigit = sel >= 0 && !picked ? V[sel] : 0;
       const focus = view.focus || 0;
       const hl = hintMarks(view.hint);
+      if (numbered !== !!view.coords) { numbered = !!view.coords; root.classList.toggle('has-coords', numbered); }
       for (let i = 0; i < 81; i++) {
         const c = cells[i];
         const d = V[i];
@@ -142,7 +168,7 @@ const SU_BOARD = (() => {
         if (G && G[i]) cls += ' is-given';
         else if (d) cls += ' is-user';
         if (picked) { if (picked.has(i)) cls += ' is-sel is-pick'; }
-        else if (i === sel) cls += ' is-sel';
+        else if (i === sel) cls += view.quiet ? ' is-quiet' : ' is-sel';
         else if (sel >= 0 && view.peers && (ROW(i) === ROW(sel) || COL(i) === COL(sel) || BOXOF(i) === BOXOF(sel))) cls += ' is-peer';
         const on = picked ? picked.has(i) : i === sel;
         if (c.on !== on) { c.el.setAttribute('aria-selected', String(on)); c.on = on; }
@@ -157,7 +183,9 @@ const SU_BOARD = (() => {
         if (hl.place.has(i)) cls += ' h-place';
         if (view.flash && view.flash.has(i)) cls += ' is-flash';
         if (view.unsure && view.unsure.has(i)) cls += ' is-unsure';
-        if (view.dim && !d && focus && !(N[i] & (1 << (focus - 1)))) cls += ' is-dim';
+        if (view.photo && view.photo.has(i)) cls += ' is-photo';
+        if (view.dim && view.dim.has(i)) cls += ' is-dim';
+        if (view.refs && view.refs.has(i)) cls += ' is-ref';
         if (c.cls !== cls) { c.el.className = cls; c.cls = cls; }
         const shown = d || (hl.place.has(i) ? hl.place.get(i) : 0);
         if (c.val !== shown) {
@@ -169,21 +197,24 @@ const SU_BOARD = (() => {
             c.v.classList.add('is-pop');
           }
         }
-        const note = d ? 0 : N[i];
+        // a digit a hint places stands alone: its cell's notes are not drawn under it
+        const note = shown ? 0 : N[i];
         if (c.note !== note) {
           for (let k = 1; k <= 9; k++) c.marks[k - 1].textContent = note & (1 << (k - 1)) ? String(k) : '';
           c.note = note;
         }
         for (let k = 1; k <= 9; k++) {
           let mc = 'su-m';
-          if (!d && (note & (1 << (k - 1)))) {
+          if (note & (1 << (k - 1))) {
             if (focus === k) mc += ' n-focus';
+            const own = M ? (M[i] >>> (3 * (k - 1))) & 7 : 0;
+            if (own) mc += ' mk' + own;
             const role = hl.cand.get(i * 10 + k);
             if (role) mc += ' n-' + role;
           }
           if (c.mcls[k] !== mc) { c.marks[k - 1].className = mc; c.mcls[k] = mc; }
         }
-        if (words) c.el.setAttribute('aria-label', words(i, d, G && G[i], note));
+        if (words) c.el.setAttribute('aria-label', words(i, d, G && G[i], d ? 0 : N[i]));
       }
       setCursor(sel >= 0 ? sel : cursor);
       drawLinks(view.hint);

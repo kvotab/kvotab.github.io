@@ -22,8 +22,14 @@ ports too.
       --user-data-dir=/tmp/sutest --disable-gpu --mute-audio about:blank
 
     python3 sudoku/tests/test-ui.py
+    python3 sudoku/tests/test-ui.py lessons layout
 
-The picture section draws its own photo of a puzzle with
+Seven parts, each from a first visit of its own: game (home, playing, the
+library), lessons, create, picture, settings, layout, persistence. All of
+them, or those named; with a server port of its own each (what the page
+keeps is kept by the port) they can run side by side.
+
+The picture part draws its own photo of a puzzle with
 sudoku/scripts/train-sudoku-digits.py (Python with numpy and Pillow); it is
 skipped, saying so, without them. With SU_SHOTS=<folder> it saves
 screenshots. Exit status is 0 when every check passes.
@@ -31,10 +37,12 @@ screenshots. Exit status is 0 when every check passes.
 import asyncio
 import base64
 import json
+import math
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -66,6 +74,7 @@ def check(label, got, want=True):
 class Page:
     def __init__(self, ws, tid):
         self.ws, self.tid, self.n, self.pending, self.errors = ws, tid, 0, {}, []
+        self.pressed = None     # what was pressed last, where and when
 
     async def call(self, method, params=None, timeout=60):
         self.n += 1
@@ -139,20 +148,30 @@ class Page:
     async def center(self, sel):
         return await self.js(f"(() => {{ const e = document.querySelector({json.dumps(sel)}); if (!e) return null; e.scrollIntoView({{block: 'center', inline: 'center'}}); const r = e.getBoundingClientRect(); return r.width ? [r.left + r.width / 2, r.top + r.height / 2] : null; }})()")
 
+    async def as_a_hand(self, sel, at):
+        # two things in one place are not pressed within half a second: the page takes that for a double tap
+        last = self.pressed
+        if last and last[0] != sel and math.dist(last[1], at) < 40:
+            await asyncio.sleep(max(0, last[2] + 0.5 - time.monotonic()))
+
     async def click(self, sel):
         c = await self.center(sel)
         if not c:
             raise RuntimeError(f'nothing to click: {sel}')
+        await self.as_a_hand(sel, c)
         for kind in ('mousePressed', 'mouseReleased'):
             await self.call('Input.dispatchMouseEvent', {'type': kind, 'x': c[0], 'y': c[1], 'button': 'left', 'clickCount': 1})
+        self.pressed = (sel, c, time.monotonic())
         await asyncio.sleep(0.08)
 
     async def tap(self, sel):
         c = await self.center(sel)
         if not c:
             raise RuntimeError(f'nothing to tap: {sel}')
+        await self.as_a_hand(sel, c)
         await self.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': c[0], 'y': c[1]}]})
         await self.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        self.pressed = (sel, c, time.monotonic())
         await asyncio.sleep(0.12)
 
     async def key(self, key, code=None, mods=0, text=None):
@@ -178,6 +197,8 @@ async def open_page():
     await p.call('Runtime.enable')
     await p.call('Network.enable')
     await p.call('Network.setCacheDisabled', {'cacheDisabled': True})
+    # a tab behind another one is left without its touches unless it is taken for the one in view
+    await p.call('Emulation.setFocusEmulationEnabled', {'enabled': True})
     return p
 
 
@@ -285,7 +306,7 @@ async def play(p):
     await p.click('#su-menubtn')
     await p.click('#su-menu [data-act="check"]')
     check('Check the board marks it', await p.js(f"document.querySelector('#su-board .su-cell[data-cell=\"{e}\"]').classList.contains('is-wrong')"), True)
-    check('...and says one is wrong', 'wrong' in (await p.js("document.getElementById('su-toast').textContent")).lower(), True)
+    check('...and says one is wrong', 'wrong' in (await p.js("document.getElementById('su-hint-title').textContent")).lower(), True)
     print('\n# hints')
     await p.key('h')
     s = await p.state()
@@ -401,9 +422,9 @@ async def library(p):
 
 async def lessons(p):
     print('\n# lessons and practice')
-    await p.until("SU.inspect().view === 'home'", 5)
+    await fresh(p)
     await p.click('#su-tile-train')
-    check('27 lessons', await p.js("document.querySelectorAll('.su-lessoncard').length"), 27)
+    check('27 lessons', await p.js("document.querySelectorAll('.su-lessoncard:not(.is-mixed)').length"), 27)
     await p.click('.su-lessoncard[data-lesson="xWing"]')
     check('the X-Wing lesson shows an X-Wing', await p.until("SU.inspect().lesson && SU.inspect().lesson.step === 'xWing'", 15), True)
     await p.click('#su-lesson-step')
@@ -440,6 +461,7 @@ async def lessons(p):
 
 async def create(p):
     print('\n# typing a puzzle in, pasting one')
+    await fresh(p)
     await p.click('#su-tile-create')
     for ch in P1:
         await p.key(ch, code=f'Digit{ch}')
@@ -458,9 +480,11 @@ async def create(p):
     await p.until("SU.inspect().view === 'home'", 5)
     await p.click('#su-tile-import')
     await p.click('#su-paste-text')
-    await p.js(f"(document.getElementById('su-ask-input').value = {json.dumps(P1.replace('0', '.'))}, true)")
+    # (another puzzle than the ones before: one in progress carries on as what it was)
+    other = ''.join('.' if ch == '0' else str(int(ch) % 9 + 1) for ch in P1)
+    await p.js(f"(document.getElementById('su-ask-input').value = {json.dumps(other)}, true)")
     await p.click('#su-ask-foot .su-btn-go')
-    check('pasted text opens as a puzzle', await p.until("SU.inspect().game && SU.inspect().game.kind === 'imp'", 5), True)
+    check('pasted text opens as a puzzle of the player\'s own', [await p.until(f"SU.inspect().game && SU.inspect().game.givens === '{other}'", 5), await p.js('SU.inspect().game.kind')], [True, 'own'])
     await p.click('#su-back')
     await p.until("SU.inspect().view !== 'game'", 5)
 
@@ -485,7 +509,8 @@ async def picture(p):
     truth = json.loads((tmp / '00000.json').read_text())
     png = tmp / '00000.png'
     Image.open(tmp / '00000.pgm').save(png)
-    await p.click('#su-tile-import') if (await p.state())['view'] == 'home' else None
+    await fresh(p)
+    await p.click('#su-tile-import')
     await p.call('Page.setInterceptFileChooserDialog', {'enabled': False})
     doc = await p.call('DOM.getDocument')
     node = await p.call('DOM.querySelector', {'nodeId': doc['root']['nodeId'], 'selector': '#su-file-pick'})
@@ -538,8 +563,9 @@ async def settings(p):
     await p.js("(window.__copied = null, Object.defineProperty(navigator, 'clipboard', {value: {writeText: async (t) => { window.__copied = t; }}, configurable: true}), Object.defineProperty(navigator, 'share', {value: undefined, configurable: true}), true)")
     await p.click('#su-menubtn')
     await p.click('#su-menu [data-act="share"]')
+    await p.click('#su-share-copy')
     await p.until("!!window.__copied", 3)
-    check('Share copies a link with the puzzle', (await p.js("window.__copied || ''")).endswith('#p=' + P1), True)
+    check('Share › Copy the link copies a link with the puzzle', (await p.js("window.__copied || ''")).endswith('#p=' + P1), True)
     await p.go(f'{URL}#p={P1}')
     check('...and the link opens it', await p.until(f"SU.inspect().game && SU.inspect().game.givens === '{P1.replace('0', '.')}'", 10), True)
 
@@ -571,10 +597,13 @@ async def layout(p):
             empty = P1.index('0')
             await p.tap(f'#su-board .su-cell[data-cell="{empty}"]')
             await p.tap(f'#su-pad .su-key[data-d="{S1[empty]}"]')
+            # (a tap's click comes a moment after the finger is lifted)
+            await p.until(f"SU.inspect().game.values[{empty}] !== '.'", 5)
             check(f'{name}: a tap on a cell and a key fills it', (await p.state())['game']['values'][empty], S1[empty])
             await p.tap('#su-hintbtn')
+            shown = await p.until("document.getElementById('su-hint').getBoundingClientRect().width > 0", 5)
             hb = await p.js("(() => { const b = document.getElementById('su-hint').getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })()")
-            check(f'{name}: the hint card on the screen', inside(hb), True)
+            check(f'{name}: the hint card on the screen', shown and inside(hb), True)
         await p.shot('layout-' + name.replace(' ', '-'))
     await p.device(1280, 800, False)
 
@@ -586,17 +615,33 @@ async def persistence(p):
     await click_cell(p, 2)
     await p.key('4')
     await p.reload()
-    check('the home offers the game left', await p.js("!document.getElementById('su-continue').hidden"), True)
-    await p.click('#su-continue .su-continue')
+    check('the page loaded again shows the game', await p.until("SU.inspect().view === 'game'", 5), True)
     s = await p.state()
     check('...with the digit placed', s['game']['values'][2], '4')
     check('...and its undo kept', s['game']['undo'] >= 1, True)
+    await p.call('Page.navigate', {'url': 'about:blank'})
+    await p.until("location.href === 'about:blank' && document.readyState === 'complete'")
+    await p.go()
+    check('opened anew it shows home, with the game to carry on', await p.js("[SU.inspect().view, document.getElementById('su-continue').hidden]"), ['home', False])
+    await p.click('#su-continue .su-continue')
+    s = await p.state()
+    check('...which opens where it was left', [s['view'], s['game']['values'][2], s['game']['undo'] >= 1], ['game', '4', True])
+
+
+# The game part is three: the library shows what has been played before it.
+PARTS = {'game': (home, play, library), 'lessons': (lessons,), 'create': (create,), 'picture': (picture,), 'settings': (settings,), 'layout': (layout,),
+         'persistence': (persistence,)}
 
 
 async def main():
+    asked = sys.argv[1:]
+    unknown = [a for a in asked if a not in PARTS]
+    if unknown:
+        print(f'No such part: {", ".join(unknown)}. The parts are: {", ".join(PARTS)}.')
+        sys.exit(2)
     p = await open_page()
     try:
-        for part in (home, play, library, lessons, create, picture, settings, layout, persistence):
+        for part in [f for name in asked or PARTS for f in PARTS[name]]:
             try:
                 await part(p)
             except Exception as e:

@@ -10,10 +10,12 @@
                 same rule for every visitor and every day), which days were
                 solved on the day and which later, and the streak, which
                 counts only days solved on the day;
-     games      which games left half done are worth offering again;
+     games      which games left half done are worth offering again, and
+                the number of the next puzzle of a level to play;
      history    one entry for each game solved, the newest last, and what
                 a time means beside the level's earlier ones;
-     links      the address that opens a game's puzzle again;
+     links      the address that opens a game's puzzle again, from its
+                start or as it stands, and what an address says;
      the file   all of it as a file to keep, and read back from one, every
                 field checked, so that a file from elsewhere cannot break
                 the page.
@@ -89,12 +91,15 @@ const SU_RECORD = (() => {
   // ── Games left half done ──────────────────────────────────────────────────
 
   // A kept game that has something of the player's in it: a digit, a note
-  // or a colour. One opened and left at once is not worth offering again.
+  // or a colour. One opened and left at once is not worth offering again;
+  // nor is one whose notes are only those it was given at the start (a
+  // setting), which a game with no move in it tells.
   function touched(o) {
     if (!o || typeof o.givens !== 'string') return false;
     if (typeof o.values === 'string' && o.values !== o.givens) return true;
-    if (typeof o.notes === 'string' && /[1-9a-z]/.test(o.notes)) return true;
-    return typeof o.colours === 'string' && /[1-9]/.test(o.colours);
+    if (typeof o.colours === 'string' && /[1-9]/.test(o.colours)) return true;
+    if (Array.isArray(o.undo) && !o.undo.length) return false;
+    return typeof o.notes === 'string' && /[1-9a-z]/.test(o.notes);
   }
   // The games in progress, the one played last first; `except` (the game
   // on the board or offered to carry on) is left out.
@@ -102,6 +107,20 @@ const SU_RECORD = (() => {
     return Object.values(games || {})
       .filter((o) => o && !o.done && o.id !== except && touched(o))
       .sort((a, b) => (b.at || 0) - (a.at || 0));
+  }
+
+  // The number of the next puzzle of a level to play, of `count`: the first
+  // from `from` on that is not taken (solved, or in progress), round the
+  // end; with `random` (a function giving 0 to 1) the search starts
+  // anywhere. 0 when every one is taken.
+  function nextNumber(count, taken, from, random) {
+    if (!(count >= 1)) return 0;
+    const start = random ? Math.min(count - 1, Math.floor(random() * count)) : Math.max(0, Math.min(count, from || 1) - 1);
+    for (let k = 0; k < count; k++) {
+      const n = (start + k) % count + 1;
+      if (!taken(n)) return n;
+    }
+    return 0;
   }
 
   // ── History ───────────────────────────────────────────────────────────────
@@ -145,10 +164,86 @@ const SU_RECORD = (() => {
   // ── Links ─────────────────────────────────────────────────────────────────
 
   // The part of the address after the page's that opens a game's puzzle:
-  // the library's number, or the 81 cells.
-  function linkOf(g) {
-    if (FROM_LIBRARY.has(g.kind) && g.level >= 1 && g.level <= 7 && g.n >= 1) return `#lib=${g.level}-${g.n}`;
-    return `#p=${String(g.givensText || '').replace(/\./g, '0')}`;
+  // the library's number, or the 81 cells; with `beat`, a time in seconds
+  // to beat goes along.
+  function linkOf(g, beat) {
+    const t = beat > 0 ? `&t=${Math.round(beat)}` : '';
+    if (FROM_LIBRARY.has(g.kind) && g.level >= 1 && g.level <= 7 && g.n >= 1) return `#lib=${g.level}-${g.n}${t}`;
+    return `#p=${String(g.givensText || '').replace(/\./g, '0')}${t}`;
+  }
+
+  // A game as it stands, in the characters an address may hold: the
+  // library's number of the puzzle (level 0 to 7, number 0 when it has
+  // none), the seconds played, and for each cell a clue, a digit of the
+  // player's or the notes. Written bit by bit: 0 for an empty cell, 10 and
+  // four bits for a clue, 110 and four for a digit, 111 and nine for notes;
+  // six bits to a character, the last eight a check on the rest.
+  const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const PACKED = 1;     // the version of this way of writing it
+  function checkOf(bits) {
+    let c = 91;
+    for (const b of bits) c = ((c * 33) ^ b) % 251;
+    return c;
+  }
+  function packPosition(p) {
+    const bits = [];
+    const put = (v, n) => { for (let k = n - 1; k >= 0; k--) bits.push((v >>> k) & 1); };
+    put(PACKED, 4);
+    put(p.level >= 1 && p.level <= 7 ? p.level : 0, 3);
+    put(p.n >= 1 && p.n <= 16383 ? p.n : 0, 14);
+    put(Math.max(0, Math.min(1048575, Math.round(p.secs || 0))), 20);
+    for (let i = 0; i < 81; i++) {
+      if (p.givens[i]) { put(2, 2); put(p.givens[i], 4); }
+      else if (p.values[i]) { put(6, 3); put(p.values[i], 4); }
+      else if (p.notes && p.notes[i]) { put(7, 3); put(p.notes[i], 9); }
+      else put(0, 1);
+    }
+    put(checkOf(bits), 8);
+    while (bits.length % 6) bits.push(0);
+    let out = '';
+    for (let k = 0; k < bits.length; k += 6) out += LETTERS[bits.slice(k, k + 6).reduce((v, b) => v * 2 + b, 0)];
+    return out;
+  }
+  // The same read back, or null when it is not one: cut short, a letter
+  // changed, or written by a later page.
+  function unpackPosition(text) {
+    if (typeof text !== 'string' || text.length < 20 || text.length > 200) return null;
+    const bits = [];
+    for (const ch of text) {
+      const v = LETTERS.indexOf(ch);
+      if (v < 0) return null;
+      for (let k = 5; k >= 0; k--) bits.push((v >> k) & 1);
+    }
+    let at = 0;
+    const get = (n) => { let v = 0; for (let k = 0; k < n; k++) v = v * 2 + (at < bits.length ? bits[at++] : (at++, 0)); return v; };
+    if (get(4) !== PACKED) return null;
+    const p = { level: get(3), n: get(14), secs: get(20), givens: new Array(81).fill(0), values: new Array(81).fill(0), notes: new Array(81).fill(0) };
+    for (let i = 0; i < 81; i++) {
+      if (!get(1)) continue;
+      if (!get(1)) p.givens[i] = p.values[i] = get(4);
+      else if (!get(1)) p.values[i] = get(4);
+      else p.notes[i] = get(9);
+      if (p.values[i] > 9 || (!p.values[i] && !p.notes[i])) return null;
+    }
+    const end = at;
+    if (end + 8 > bits.length || bits.length - end - 8 > 5) return null;
+    return get(8) === checkOf(bits.slice(0, end)) ? p : null;
+  }
+
+  // What the part of an address after its # names: { kind: 'lib', level, n },
+  // { kind: 'p', cells } or { kind: 'g', position }, each with `beat`, a time
+  // to beat in seconds, when there is one; null for anything else.
+  function readLink(hash) {
+    const h = String(hash || '');
+    const t = /[#&]t=(\d{1,6})(?:&|$)/.exec(h);
+    const beat = t ? +t[1] : 0;
+    let m = /[#&]p=([0-9.]{81})(?:&|$)/.exec(h);
+    if (m) return { kind: 'p', cells: m[1], beat };
+    m = /[#&]lib=([1-7])-(\d{1,5})(?:&|$)/.exec(h);
+    if (m && +m[2] >= 1) return { kind: 'lib', level: +m[1], n: +m[2], beat };
+    m = /[#&]g=([\w-]+)(?:&|$)/.exec(h);
+    if (m) return { kind: 'g', position: unpackPosition(m[1]), beat: 0 };
+    return null;
   }
 
   // ── The file ──────────────────────────────────────────────────────────────
@@ -172,7 +267,7 @@ const SU_RECORD = (() => {
   // a setting is kept when it is of the same type as its default.
   function sanitise(o, defaults) {
     const src = isObj(o) ? o : {};
-    const out = { settings: {}, current: null, games: {}, solved: {}, times: {}, stats: {}, daily: {}, dailyLate: {}, training: {}, history: [], savedAt: num(src.savedAt) };
+    const out = { settings: {}, current: null, games: {}, solved: {}, times: {}, stats: {}, daily: {}, dailyLate: {}, training: {}, asked: {}, draft: '', history: [], savedAt: num(src.savedAt) };
     const set = isObj(src.settings) ? src.settings : {};
     for (const [k, v] of Object.entries(defaults || {})) {
       if (k in set && typeof set[k] === typeof v) out.settings[k] = set[k];
@@ -184,12 +279,13 @@ const SU_RECORD = (() => {
         if (typeof keep.values !== 'string' || !CELLS.test(keep.values)) keep.values = g.givens;
         if (typeof keep.notes !== 'string' || !/^[0-9a-z,]*$/.test(keep.notes)) keep.notes = '';
         if (typeof keep.colours !== 'string' || !/^[0-6]*$/.test(keep.colours)) keep.colours = '';
-        for (const k of ['elapsed', 'mistakes', 'hints', 'checks', 'started', 'at', 'level', 'n', 'score']) keep[k] = num(g[k]);
+        keep.marks = okMarks(g.marks);
+        for (const k of ['elapsed', 'mistakes', 'hints', 'checks', 'started', 'at', 'level', 'n', 'score', 'beat']) keep[k] = num(g[k]);
         for (const k of ['kind', 'date', 'tier', 'tech', 'title']) keep[k] = typeof g[k] === 'string' ? g[k] : '';
         keep.done = !!g.done;
         keep.revealed = !!g.revealed;
         keep.undo = Array.isArray(g.undo) ? g.undo.filter(validMove).slice(-300) : [];
-        keep.save = isObj(g.save) && typeof g.save.values === 'string' && CELLS.test(g.save.values) && typeof g.save.notes === 'string' && typeof g.save.colours === 'string' ? { values: g.save.values, notes: g.save.notes, colours: g.save.colours } : null;
+        keep.save = isObj(g.save) && typeof g.save.values === 'string' && CELLS.test(g.save.values) && typeof g.save.notes === 'string' && typeof g.save.colours === 'string' ? { values: g.save.values, notes: g.save.notes, colours: g.save.colours, marks: okMarks(g.save.marks) } : null;
         out.games[id] = keep;
       }
     }
@@ -217,6 +313,8 @@ const SU_RECORD = (() => {
         out.training[id] = { done: num(tr.done), clean: num(tr.clean), next: num(tr.next), play: num(tr.play) };
       }
     }
+    if (isObj(src.asked)) for (const [id, n] of Object.entries(src.asked)) if (okKey(id) && /^\w{1,40}$/.test(id) && num(n)) out.asked[id] = num(n);
+    if (typeof src.draft === 'string' && CELLS.test(src.draft)) out.draft = src.draft;
     if (Array.isArray(src.history)) {
       for (const e of src.history.slice(-HISTORY_MAX)) {
         if (!isObj(e) || !num(e.at) || !num(e.secs) || typeof e.kind !== 'string') continue;
@@ -232,10 +330,16 @@ const SU_RECORD = (() => {
     }
     return out;
   }
-  // A move kept for undo: a list of [cell, field, before, after].
+  // The notes' colours as the page writes them: 81 numbers to base 36, or
+  // nothing.
+  const okMarks = (s) => (typeof s === 'string' && s.length < 700 && /^[0-9a-z,]*$/.test(s) ? s : '');
+  // A move kept for undo: a list of [cell, field, before, after], each
+  // value one its field can have.
+  const LIMIT = { v: 10, n: 512, k: 7, m: 134217728 };
   function validMove(ch) {
     return Array.isArray(ch) && ch.length > 0 && ch.every((c) => Array.isArray(c) && c.length === 4 && Number.isInteger(c[0]) && c[0] >= 0 && c[0] < 81
-      && (c[1] === 'v' || c[1] === 'n' || c[1] === 'k') && Number.isInteger(c[2]) && Number.isInteger(c[3]) && c[2] >= 0 && c[3] >= 0 && c[2] < 512 && c[3] < 512);
+      && typeof c[1] === 'string' && Object.prototype.hasOwnProperty.call(LIMIT, c[1])
+      && Number.isInteger(c[2]) && Number.isInteger(c[3]) && c[2] >= 0 && c[3] >= 0 && c[2] < LIMIT[c[1]] && c[3] < LIMIT[c[1]]);
   }
 
   // A file read back: { store } when it is a progress file of this page,
@@ -251,9 +355,9 @@ const SU_RECORD = (() => {
   return {
     dayKey, isDay, dayNumber, addDays, monthOf, addMonths,
     DAILY_FIRST, TIERS, TIER_LEVEL, dailyRef, onItsDay, streak, dayState,
-    touched, inProgress,
+    touched, inProgress, nextNumber,
     HISTORY_MAX, entryOf, addEntry, levelEntries, levelTimes, judgeTime,
-    linkOf,
+    linkOf, readLink, packPosition, unpackPosition,
     FILE_KIND, FILE_VERSION, packFile, readFile, sanitise, validMove,
   };
 })();

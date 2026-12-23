@@ -10,6 +10,7 @@
    ========================================================================== */
 
 .su-body {
+  --h: 100vh;
   --su-page: #f4f6f8;
   --su-bar-bg: #ffffff;
   --su-card: #ffffff;
@@ -30,17 +31,22 @@
   --su-unit2: #e2edfb;
   --su-ring: #d4782f;
   --su-key: #2c9a58;
-  --su-alt: #3a76c2;
   --su-fin: #8a52c8;
   --su-on: #3a76c2;
   --su-off: #e0862c;
   --su-on2: #2c9a58;
-  --su-off2: #8a52c8;
   --su-elim: #d4413a;
   --su-link: #c2410c;
   --su-block: #f3d7b0;
   --su-soft: #dfe5ec;
   --su-focus: #f3b87b;
+  --su-shade: rgba(57, 67, 78, 0.15);
+  --su-mk1: #d4413a;
+  --su-mk2: #f0c330;
+  --su-mk3: #2c9a58;
+  --su-mk4: #3a76c2;
+  --su-mk5: #8a52c8;
+  --su-mk6: #d95f9b;
   --su-k1: #ffd5d2;
   --su-k2: #ffeab0;
   --su-k3: #d3f2d5;
@@ -79,17 +85,22 @@
   --su-unit2: #162539;
   --su-ring: #e8954b;
   --su-key: #3fb86e;
-  --su-alt: #5b97e3;
   --su-fin: #a679e2;
   --su-on: #5b97e3;
   --su-off: #ee9c45;
   --su-on2: #3fb86e;
-  --su-off2: #a679e2;
   --su-elim: #f0625a;
   --su-link: #f08a4b;
   --su-block: #4a3920;
   --su-soft: #2e3742;
   --su-focus: #9c6a33;
+  --su-shade: rgba(0, 0, 0, 0.42);
+  --su-mk1: #e2584f;
+  --su-mk2: #d9b02f;
+  --su-mk3: #35a462;
+  --su-mk4: #4f8bd8;
+  --su-mk5: #9d6fdc;
+  --su-mk6: #dd6ea6;
   --su-k1: #4a2423;
   --su-k2: #45391a;
   --su-k3: #1d3a24;
@@ -108,9 +119,15 @@
   --su-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 14px rgba(0, 0, 0, 0.3);
 }
 
+/* --h: the height of the window as it is seen. No size here is in vh: that is
+   the window without the bars of a phone's browser, which on its side is a
+   fifth more than what they leave. */
+@supports (height: 100dvh) { .su-body { --h: 100dvh; } }
 /* The page never scrolls as a whole and a double tap does not zoom it. A
    pinned body leaves <html> zero high, so <html> paints the background. */
 html { overflow: hidden; overscroll-behavior: none; touch-action: manipulation; background: var(--bg-primary); }
+/* (else Safari sets wide texts half as large again on a phone on its side) */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; }
 .su-content { overflow: hidden; }
 
@@ -149,10 +166,15 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-tile:focus-visible, .su-level:focus-visible, .su-choice:focus-visible, .su-link:focus-visible,
 .su-libcell:focus-visible, .su-menu-item:focus-visible, .su-seg-btn:focus-visible, .su-lessoncard:focus-visible,
 .su-continue:focus-visible, .su-going-open:focus-visible, .su-daily-card:focus-visible, .su-cal-day:focus-visible,
-.su-game-row:focus-visible, .su-chart:focus-visible, .su-swatch:focus-visible, .su-step:focus-visible {
+.su-game-row:focus-visible, .su-chart:focus-visible, .su-swatch:focus-visible, .su-swatch-all:focus-visible,
+.su-paintkey:focus-visible, .su-step:focus-visible {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
 }
+/* The ring is the keyboard's. After a press (sudoku.js) there is none until
+   the next key: Safari rings what the page itself gives the focus, such as
+   the first button of a dialog. */
+.su-by-hand :is(.su, .su-menu, .su-dialog) :focus-visible:not(input, textarea) { outline: none; }
 .su-btn {
   display: inline-flex;
   align-items: center;
@@ -171,7 +193,8 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 .su-btn svg { width: 17px; height: 17px; }
 .su-btn-go { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; }
-.su-btn:disabled { opacity: 0.45; cursor: default; }
+.su-btn[aria-pressed="true"] { border-color: var(--accent-line); background: color-mix(in srgb, var(--color-kvot-accent) 14%, transparent); color: var(--accent-text); }
+.su-btn:disabled, .su-btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 .su-link {
   border: 0;
   background: none;
@@ -186,7 +209,7 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-link:disabled { opacity: 0.4; cursor: default; text-decoration: none; }
 @media (hover: hover) {
   .su-iconbtn:hover { background: var(--su-key-bg-hover); color: var(--text-primary); }
-  .su-btn:hover:not(:disabled) { border-color: var(--accent-line); }
+  .su-btn:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--accent-line); }
   .su-btn-go:hover:not(:disabled) { background: var(--accent-fill-hover); }
   .su-link:hover:not(:disabled) { color: var(--text-primary); }
 }
@@ -320,7 +343,7 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-continue-text b { display: block; font-size: 18px; margin-bottom: 4px; }
 .su-continue-text span { display: block; color: var(--text-secondary); font-size: 14px; line-height: 1.5; }
 .su-continue-text .su-continue-go { display: inline-flex; margin-top: 10px; color: #fff; font-size: 15px; }
-.su-levels { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.su-levels { display: grid; grid-template-columns: repeat(auto-fill, minmax(172px, 1fr)); gap: 10px; }
 .su-level {
   position: relative;
   display: grid;
@@ -366,6 +389,19 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-tile-icon svg, .su-choice-icon svg { width: 21px; height: 21px; }
 .su-tile-text b { display: block; font-size: 15.5px; }
 .su-tile-text small { display: block; margin-top: 2px; color: var(--text-muted); font-size: 13px; }
+/* A phone: two to a row, the last alone across it. */
+@media (max-width: 560px) {
+  .su-levels, .su-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .su-level { grid-template-columns: auto 1fr; gap: 4px 9px; min-height: 58px; padding: 8px 10px; }
+  .su-level small { font-size: 12px; }
+  .su-level-count { position: absolute; top: 9px; right: 10px; }
+  .su-level:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .su-tile { gap: 9px; min-height: 60px; padding: 8px 9px; }
+  .su-tile-icon { width: 34px; height: 34px; border-radius: 10px; }
+  .su-tile-text { min-width: 0; }
+  .su-tile-text b { font-size: 14.5px; }
+  .su-tile-text small { font-size: 12px; line-height: 1.3; }
+}
 @media (hover: hover) {
   .su-level:hover, .su-tile:hover, .su-continue:hover, .su-choice:hover, .su-lessoncard:hover, .su-going-item:hover, .su-game-row:hover { border-color: var(--accent-line); }
 }
@@ -496,13 +532,23 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-cell.is-peer { background: var(--su-peer); }
 .su-cell.is-same { background: var(--su-same); }
 .su-cell.is-sel { background: var(--su-sel); }
-.su-cell.is-pick { box-shadow: inset 0 0 0 0.45cqmin var(--su-sel-ring); }
-.su-cell.is-dim { opacity: 0.55; }
+.su-cell.is-pick, .su-cell.is-quiet { box-shadow: inset 0 0 0 0.45cqmin var(--su-sel-ring); }
 .su-cell.is-conflict .su-v { color: var(--su-bad); }
 .su-cell.is-conflict { background: var(--su-bad-bg); }
 .su-cell.is-wrong .su-v { color: var(--su-bad); text-decoration: underline 0.4cqmin; text-underline-offset: 0.8cqmin; }
 .su-cell.is-sel.is-conflict { background: color-mix(in srgb, var(--su-sel) 60%, var(--su-bad-bg)); }
 .su-m.n-focus { background: var(--su-focus); color: #161b22; font-weight: 600; }
+/* where a held digit does not go: over whatever colour the cell has */
+.su-cell.is-dim { background-image: linear-gradient(var(--su-shade), var(--su-shade)); }
+.su-cell.is-dim .su-n { opacity: 0.6; }
+/* the notes' own colours */
+.su-m.mk1, .su-m.mk2, .su-m.mk3, .su-m.mk4, .su-m.mk5, .su-m.mk6 { color: #fff; font-weight: 600; }
+.su-m.mk1 { background: var(--su-mk1); }
+.su-m.mk2 { background: var(--su-mk2); color: #161b22; }
+.su-m.mk3 { background: var(--su-mk3); }
+.su-m.mk4 { background: var(--su-mk4); }
+.su-m.mk5 { background: var(--su-mk5); }
+.su-m.mk6 { background: var(--su-mk6); }
 
 /* Hints */
 .su-cell.h-unit { background: var(--su-unit); }
@@ -529,6 +575,8 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-arc { fill: none; stroke: var(--su-link); stroke-width: 2; }
 .su-arc.is-weak { stroke-dasharray: 5 4; stroke-width: 1.6; }
 .su-arc-tip { fill: var(--su-link); }
+/* the cells of a name pointed at in the words */
+.su-cell.is-ref { box-shadow: inset 0 0 0 0.6cqmin var(--accent-line); }
 
 /* A digit just placed, a unit just filled */
 .su-v.is-pop { animation: su-pop 0.22s ease-out; }
@@ -540,13 +588,13 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .su-cell { transition: none; }
 }
 
-/* Coordinates round the board (a setting) */
+/* The rows' and columns' numbers, in the margin the board has anyway: with
+   a hint or a lesson, whose words name cells by them, and by a setting. */
 .su-coords { display: none; }
-.su.show-coords .su-coords { display: block; position: absolute; inset: 0; pointer-events: none; }
-.su-coord-r, .su-coord-c { position: absolute; color: var(--text-muted); font-size: 11px; font-family: var(--font-mono); line-height: 1; }
-.su-coord-r { left: -14px; top: calc((var(--k) - 0.5) * 100% / 9 - 5px); }
-.su-coord-c { top: -14px; left: calc((var(--k) - 0.5) * 100% / 9 - 3px); }
-.su.show-coords .su-play { padding-left: 24px; padding-top: 24px; }
+.su-board.has-coords .su-coords { display: block; position: absolute; inset: 0; pointer-events: none; }
+.su-coord-r, .su-coord-c { position: absolute; color: var(--text-muted); font-size: var(--coord, 11px); font-family: var(--font-mono); line-height: 1; }
+.su-coord-r { right: calc(100% + 1px); top: calc((var(--k) - 0.5) * 100% / 9); transform: translateY(-50%); }
+.su-coord-c { bottom: 100%; left: calc((var(--k) - 0.5) * 100% / 9); transform: translateX(-50%); }
 
 .su-paused {
   position: absolute;
@@ -580,10 +628,10 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-tool svg { width: 22px; height: 22px; }
 .su-tool[aria-pressed="true"] { background: color-mix(in srgb, var(--color-kvot-accent) 14%, transparent); color: var(--accent-text); }
 .su-tool-state {
+  /* beside the pencil, not over it */
   position: absolute;
-  top: 5px;
-  right: calc(50% - 22px);
-  min-width: 22px;
+  top: 4px;
+  left: calc(50% + 7px);
   padding: 1px 4px;
   border-radius: 8px;
   background: var(--su-card-line);
@@ -598,7 +646,12 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-tool:disabled { opacity: 0.4; cursor: default; }
 @media (hover: hover) { .su-tool:hover:not(:disabled) { background: var(--su-key-bg-hover); } }
 
+/* The digits' keys, and in their place the colours: the room is that of the
+   larger, whichever is shown. */
+.su-keys { display: grid; }
+.su-keys > * { grid-area: 1 / 1; min-width: 0; }
 .su-pad { display: grid; gap: 6px; }
+.su-pad.is-off { visibility: hidden; }
 .su-pad-row { grid-template-columns: repeat(9, 1fr); margin-top: 12px; }
 .su-pad-row .su-key { height: 50px; font-size: 22px; }
 .su-key {
@@ -619,6 +672,10 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   touch-action: manipulation;
+  /* held down, a key writes a note: no text is picked and no menu comes */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .su-key small {
   color: var(--text-muted);
@@ -636,8 +693,27 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-key:active { transform: scale(0.96); }
 .su.hide-counts .su-key small { display: none; }
 
-.su-colours { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
-.su-swatch { height: 46px; border: 1px solid var(--su-card-line); border-radius: 12px; cursor: pointer; }
+.su-colours { display: grid; grid-template-rows: auto 1fr; gap: 8px; }
+.su-paint { display: grid; gap: 3px; padding: 3px; border-radius: 11px; background: color-mix(in srgb, var(--su-card-line) 60%, transparent); }
+.su-paintkey {
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 14.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.su-paintkey[aria-checked="true"] { background: var(--su-card); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+.su-swatches { display: grid; gap: 6px; }
+.su-swatch, .su-swatch-all { min-width: 0; min-height: 44px; padding: 0; border: 1px solid var(--su-card-line); border-radius: 12px; cursor: pointer; }
+.su-swatch-all { display: grid; place-items: center; background: none; color: var(--text-secondary); }
+.su-swatch-all svg { width: 21px; height: 21px; }
+/* the colour held */
+.su-swatch[aria-pressed="true"] { border-color: var(--su-sel-ring); box-shadow: inset 0 0 0 2px var(--su-sel-ring); }
 .su-swatch[data-k="0"] { background: var(--su-cell); background-image: linear-gradient(135deg, transparent 46%, var(--su-bad) 47%, var(--su-bad) 53%, transparent 54%); }
 .su-swatch[data-k="1"] { background: var(--su-k1); }
 .su-swatch[data-k="2"] { background: var(--su-k2); }
@@ -645,6 +721,13 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-swatch[data-k="4"] { background: var(--su-k4); }
 .su-swatch[data-k="5"] { background: var(--su-k5); }
 .su-swatch[data-k="6"] { background: var(--su-k6); }
+/* a note is small and takes a stronger colour than a cell */
+.su-colours.is-notes .su-swatch[data-k="1"] { background: var(--su-mk1); }
+.su-colours.is-notes .su-swatch[data-k="2"] { background: var(--su-mk2); }
+.su-colours.is-notes .su-swatch[data-k="3"] { background: var(--su-mk3); }
+.su-colours.is-notes .su-swatch[data-k="4"] { background: var(--su-mk4); }
+.su-colours.is-notes .su-swatch[data-k="5"] { background: var(--su-mk5); }
+.su-colours.is-notes .su-swatch[data-k="6"] { background: var(--su-mk6); }
 
 .su-panel-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; }
 
@@ -653,17 +736,25 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 @container (min-aspect-ratio: 23/20) {
   .su-play {
     --bs: min(calc(100cqh - 32px), calc(100cqw - 400px), 780px);
-    grid-template-columns: var(--bs) clamp(250px, calc(100cqw - var(--bs) - 64px), 360px);
+    --ps: clamp(250px, calc(100cqw - var(--bs) - 64px), 360px);
+    grid-template-columns: var(--bs) var(--ps);
   }
+  /* a setting: the keys on the left */
+  .su.side-left .su-play { grid-template-columns: var(--ps) var(--bs); }
+  .su.side-left .su-boardwrap { order: 1; }
   .su-boardwrap { width: var(--bs); height: var(--bs); }
-  .su-panel { height: var(--bs); justify-content: center; }
+  .su-panel { height: var(--bs); }
   .su-pad { grid-template-columns: repeat(3, 1fr); }
+  .su-paint { grid-template-columns: repeat(5, 1fr); }
+  .su-swatches { grid-template-columns: repeat(4, 1fr); }
   .su-key { aspect-ratio: 1.25; font-size: clamp(24px, 4.4cqh, 38px); }
 }
 /* Tall: the board above the panel. */
 @container (max-aspect-ratio: 23/20) {
   .su-play {
     --bs: min(calc(100cqw - 16px), calc(100cqh - 178px), 720px);
+    --under: calc(100cqh - var(--bs) - 18px);
+    --coord: 9px;
     grid-template-columns: var(--bs);
     grid-template-rows: var(--bs) auto;
     align-content: start;
@@ -673,18 +764,22 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .su-boardwrap { width: var(--bs); height: var(--bs); }
   .su-panel { gap: 8px; }
   .su-pad { grid-template-columns: repeat(9, 1fr); }
+  .su-paint { grid-template-columns: 1.7fr repeat(9, 1fr); }
+  .su-swatches { grid-template-columns: repeat(8, 1fr); }
   .su-key { height: 58px; font-size: 27px; }
   .su-progress { display: none; }
+  /* the colours take the links' room as well */
+  .su.colour-mode .su-panel-foot { display: none; }
 }
 /* Tall with room to spare (a tablet upright): roomier keys. */
 @container (max-aspect-ratio: 23/20) and (min-height: 900px) {
-  .su-play { --bs: min(calc(100cqw - 48px), calc(100cqh - 280px), 760px); padding-top: 24px; gap: 18px; }
+  .su-play { --bs: min(calc(100cqw - 48px), calc(100cqh - 280px), 760px); --under: calc(100cqh - var(--bs) - 50px); --coord: 11px; padding-top: 24px; gap: 18px; }
   .su-key { height: 78px; font-size: 34px; }
   .su-tool { min-height: 60px; }
 }
 /* Very short and wide (a phone on its side): a smaller pad. */
 @container (min-aspect-ratio: 23/20) and (max-height: 430px) {
-  .su-play { --bs: min(calc(100cqh - 16px), calc(100cqw - 300px), 780px); padding: 8px; gap: 12px; }
+  .su-play { --bs: min(calc(100cqh - 18px), calc(100cqw - 300px), 780px); --coord: 9px; padding: 10px 8px 8px; gap: 12px; }
   .su-panel { gap: 6px; }
   .su-key { aspect-ratio: auto; height: calc((var(--bs) - 140px) / 3); font-size: 23px; }
   .su-tool { min-height: 44px; font-size: 0; }
@@ -694,8 +789,18 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 
 
-/* The hint: in the panel beside the board, or a card over the keys. */
+/* The hint: a card over the panel, so that nothing in it moves. Its buttons
+   stand at the foot, in the same place at every step. */
 .su-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px 14px 12px;
   border: 1px solid var(--su-card-line);
   border-left: 4px solid var(--accent-line);
@@ -710,31 +815,24 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-hint-title { flex: 1; min-width: 0; margin: 0; font-size: 15.5px; font-weight: 600; }
 .su-hint-close { width: 32px; height: 32px; }
 .su-hint-text { margin: 6px 0 10px; font-size: 14.5px; line-height: 1.5; color: var(--text-secondary); user-select: text; -webkit-user-select: text; }
-.su-hint-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+/* (from the left: Do it, which comes with the second step, moves none of them) */
+.su-hint-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
 .su-hint-actions .su-btn { min-height: 36px; padding: 0 12px; font-size: 14px; }
-/* With the keys below the board the hint is a card over them, just under
-   the board; on a phone on its side, a card over the keys beside it. */
+.su-hint-extra:not([hidden]) + .su-hint-actions { margin-top: 6px; }
+/* a cell, a row, a column or a box named: pointed at, it is ringed */
+.su-ref { border-bottom: 1px dotted color-mix(in srgb, currentColor 60%, transparent); cursor: pointer; }
+.su-ref.is-on { border-radius: 3px; background: color-mix(in srgb, var(--accent-line) 22%, transparent); color: var(--text-primary); }
+/* Beside the board it stands at the panel's foot, under the tools; below
+   the board it covers the tools and the keys, just as large as they are
+   when that is enough. */
+@container (min-aspect-ratio: 23/20) {
+  .su-hint { bottom: 0; max-height: calc(100% - 82px); }
+}
 @container (max-aspect-ratio: 23/20) {
-  .su-hint {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 5;
-    max-height: calc(100cqh - var(--bs) - 16px);
-    overflow-y: auto;
-  }
+  .su-hint { top: 0; min-height: 100%; max-height: var(--under); }
 }
 @container (min-aspect-ratio: 23/20) and (max-height: 430px) {
-  .su-hint {
-    position: absolute;
-    top: 46px;
-    left: 0;
-    right: 0;
-    z-index: 5;
-    max-height: calc(100cqh - 56px);
-    overflow-y: auto;
-  }
+  .su-hint { top: 44px; bottom: 0; max-height: none; }
 }
 
 /* The game menu */
@@ -742,8 +840,9 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   position: fixed;
   z-index: 60;
   min-width: 240px;
-  max-height: calc(100dvh - 70px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
   padding: 6px;
   border: 1px solid var(--su-card-line);
   border-radius: 14px;
@@ -773,37 +872,28 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-menu-item:disabled { opacity: 0.4; cursor: default; }
 @media (hover: hover) { .su-menu-item:hover:not(:disabled) { background: var(--su-key-bg-hover); } }
 
-/* The analysis panel */
+/* The solution path takes the panel's place and never the board's, so that
+   a step pressed in it shows. */
 .su-analysis {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   z-index: 8;
   display: flex;
   flex-direction: column;
-  width: min(420px, 100%);
-  border-left: 1px solid var(--su-card-line);
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--su-card-line);
+  border-radius: 14px;
   background: var(--su-card);
-  box-shadow: -12px 0 30px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--su-shadow);
 }
-/* With the keys below the board, the list takes their place and leaves the
-   board in view, so a step tapped in it shows. */
-@container (max-aspect-ratio: 23/20) {
-  .su-analysis {
-    top: calc(min(100cqw - 16px, 100cqh - 178px, 720px) + 14px);
-    width: 100%;
-    border-left: 0;
-    border-top: 1px solid var(--su-card-line);
-    border-radius: 16px 16px 0 0;
-    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.14);
-  }
-}
-.su-analysis-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 4px 16px; }
-.su-analysis-head h2 { margin: 0; font-size: 16px; }
-.su-analysis .su-seg { margin: 4px 16px 8px; }
+.su-panel.has-path > :not(.su-analysis) { visibility: hidden; }
+.su-analysis-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; padding: 6px 6px 0 16px; }
+.su-analysis-head h2 { flex: 1; margin: 0; font-size: 16px; }
+.su-analysis-head .su-seg { order: 1; flex: 1 0 100%; margin: 4px 6px 8px -4px; box-sizing: border-box; }
+.su-steps-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .su-analysis-summary { padding: 0 16px 8px; color: var(--text-secondary); font-size: 13.5px; line-height: 1.5; }
-.su-steps { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0 8px 16px; list-style: none; counter-reset: step; }
+.su-steps { margin: 0; padding: 0 8px 16px; list-style: none; }
 .su-step {
   display: grid;
   grid-template-columns: 30px 1fr;
@@ -824,6 +914,39 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-step[aria-current="true"] { background: var(--su-same); }
 .su-step .su-lvdot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--lv); vertical-align: 1px; }
 @media (hover: hover) { .su-step:hover { background: var(--su-key-bg-hover); } }
+/* The step shown, in words: under the list, always as high, so that its
+   arrows stay under the pointer. */
+.su-stepbox { flex: 0 0 clamp(190px, 46%, 320px); display: flex; flex-direction: column; box-sizing: border-box; padding: 6px 12px 10px; border-top: 1px solid var(--su-card-line); }
+.su-stepbox-head { display: flex; flex: none; align-items: center; gap: 2px; margin: 0 -6px; }
+.su-stepbox-head .su-iconbtn:disabled { opacity: 0.35; cursor: default; }
+.su-step-of { min-width: 5.5em; text-align: center; color: var(--text-secondary); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.su-step-list { display: none; min-height: 34px; margin-left: auto; padding: 0 12px; font-size: 14px; }
+.su-step-words { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-bottom: 8px; }
+.su-step-words .su-hint-title { margin: 2px 0 0; }
+.su-step-words .su-hint-text { margin-bottom: 0; }
+.su-stepbox .su-hint-actions { flex: none; }
+/* With little height it takes the list's place, and List brings that back. */
+@container (max-aspect-ratio: 23/20) {
+  .su-analysis { inset: 0 -8px auto; height: var(--under); border-width: 1px 0 0; border-radius: 16px 16px 0 0; box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.1); }
+  .su-analysis.has-step > :not(.su-stepbox) { display: none; }
+  .su-stepbox { flex: 1 1 0; min-height: 0; border-top: 0; }
+  .su-step-list { display: inline-flex; }
+  /* the tabs say what it is, and a step is a line where it fits in one */
+  .su-analysis.has-tabs h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .su-analysis-head { flex-wrap: nowrap; min-height: 44px; padding-left: 8px; }
+  .su-analysis:not(.has-tabs) .su-analysis-head { padding-left: 16px; }
+  .su-analysis-head .su-seg { order: 0; flex: 1; margin: 0 4px 0 0; }
+  .su-analysis-summary { padding: 2px 16px 4px; }
+  .su-step-what { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; }
+}
+@container (max-aspect-ratio: 23/20) and (min-height: 900px) {
+  .su-analysis { inset: 0 0 auto; border-width: 1px; border-radius: 14px; }
+}
+@container (min-aspect-ratio: 23/20) and (max-height: 430px) {
+  .su-analysis.has-step > :not(.su-stepbox) { display: none; }
+  .su-stepbox { flex: 1 1 0; min-height: 0; border-top: 0; }
+  .su-step-list { display: inline-flex; }
+}
 
 /* Segmented tabs */
 .su-seg { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 12px; background: color-mix(in srgb, var(--su-card-line) 60%, transparent); }
@@ -840,6 +963,7 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   cursor: pointer;
   white-space: nowrap;
 }
+.su-seg-btn:disabled { opacity: 0.45; cursor: default; }
 .su-seg-btn[aria-selected="true"] { background: var(--su-card); color: var(--text-primary); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
 .su-seg-btn .su-lvdot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--lv); }
 
@@ -877,9 +1001,11 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-libcell.is-solved::before { content: "✓"; position: absolute; top: 3px; right: 6px; font-size: 11px; color: var(--lv); font-family: var(--font-sans); font-weight: 700; }
 .su-libcell.is-started::before { content: ""; position: absolute; top: 6px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--lv); }
 @media (hover: hover) { .su-libcell:hover { border-color: var(--accent-line); } }
-.su-pager { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 16px; color: var(--text-secondary); font-size: 14px; }
+.su-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 6px; margin-top: 16px; color: var(--text-secondary); font-size: 14px; }
+.su-pager-info { min-width: 11em; text-align: center; font-variant-numeric: tabular-nums; }
+.su-pager-open { min-height: 36px; padding: 0 14px; font-size: 14px; }
 .su-pager input { width: 70px; height: 36px; padding: 0 8px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg); color: var(--input-text); font: 16px var(--font-mono); text-align: center; box-sizing: border-box; }
-.su-pager-jump { display: inline-flex; align-items: center; gap: 6px; }
+.su-pager-jump { display: inline-flex; align-items: center; gap: 6px; margin-left: 14px; }
 
 /* ── Daily ───────────────────────────────────────────────────────────── */
 
@@ -927,33 +1053,80 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
 .su-lessons { display: grid; gap: 22px; }
 .su-lesson-group h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 15px; }
 .su-lesson-group h2 .su-lvdot { width: 10px; height: 10px; border-radius: 50%; background: var(--lv); }
+.su-lesson-lead { margin: -4px 0 10px; color: var(--text-secondary); font-size: 14px; }
 .su-lesson-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
 .su-lessoncard { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--su-card-line); border-radius: 13px; background: var(--su-card); text-align: left; cursor: pointer; }
 .su-lessoncard b { font-size: 15px; }
 .su-lessoncard small { color: var(--text-muted); font-size: 13px; line-height: 1.4; }
+.su-lessoncard.is-mixed { border-style: dashed; border-color: color-mix(in srgb, var(--lv) 55%, var(--su-card-line)); }
+#su-foryou .su-lessoncard { border-left: 4px solid var(--lv); }
 .su-lessoncard .su-stars { color: var(--su-l3); font-size: 12px; letter-spacing: 1px; }
 .su-lesson-grid {
   display: grid;
-  grid-template-columns: minmax(0, min(62vh, 560px)) minmax(280px, 440px);
+  grid-template-columns: minmax(0, min(0.62 * var(--h), 560px)) minmax(280px, 440px);
   justify-content: center;
   gap: 24px;
   padding: 18px max(16px, env(safe-area-inset-right)) 28px max(16px, env(safe-area-inset-left));
 }
-.su-lesson-board { position: relative; aspect-ratio: 1; }
+.su-lesson-board { position: relative; aspect-ratio: 1; width: 100%; }
+/* The board stays while the words run beside it or under it: what they
+   tell is looked at there. */
+#su-lesson .su-lesson-board { position: sticky; top: 18px; z-index: 1; align-self: start; }
 .su-lesson-text h2 { margin: 0 0 4px; font-size: 21px; }
 .su-lesson-text .su-chip { margin-bottom: 10px; }
 .su-lesson-text p { margin: 0 0 10px; font-size: 15px; line-height: 1.55; color: var(--text-secondary); user-select: text; -webkit-user-select: text; }
-.su-lesson-text .su-lesson-now { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent-line) 10%, transparent); color: var(--text-primary); }
+/* What is on the board, step by step: the button first, so that it stays
+   where it is whatever is told. */
+.su-lesson-example { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent-line) 10%, transparent); }
+.su-lesson-example-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.su-lesson-example .su-hint-steps i:not(.on) { background: color-mix(in srgb, var(--accent-line) 28%, transparent); }
+/* (the words of all the steps lie in one place, the longest of them making
+   the room, and one is seen) */
+.su-lesson-now { display: grid; font-size: 15px; line-height: 1.55; user-select: text; -webkit-user-select: text; }
+.su-lesson-now p { grid-area: 1 / 1; margin: 0; visibility: hidden; }
+.su-lesson-now p.is-on { visibility: visible; }
 .su-lesson-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.su-practice { margin-top: 6px; }
+.su-practice { margin-top: 16px; }
 .su-practice-task { margin: 0 0 6px; font-weight: 600; font-size: 15.5px; }
 .su-practice-say { min-height: 1.5em; margin: 0 0 4px; font-size: 14.5px; line-height: 1.5; color: var(--text-secondary); }
 .su-practice-say.is-good { color: var(--su-key); }
 .su-practice-say.is-bad { color: var(--su-bad); }
 .su-practice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-@media (max-width: 760px) {
-  .su-lesson-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; padding-top: 10px; }
-  .su-lesson-board { width: min(100%, 520px); justify-self: center; }
+/* A phone or a tablet upright: the board first, as large as the height
+   allows with something of the words under it. */
+@media (orientation: portrait) and (max-width: 1100px), (max-width: 760px) and (min-height: 461px) {
+  .su-lesson-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; padding-top: 12px; }
+  .su-lesson-board { width: min(100%, 0.58 * var(--h), 720px); justify-self: center; }
+  .su-lesson-side { width: min(100%, 720px); justify-self: center; }
+  /* (in a lesson with room for the task, the keys and Check of its practice;
+     a block, as a grid's row would hold the board; the page's colour round
+     the board, for the words to go under; and what the keyboard goes to is
+     brought out from under it) */
+  #su-lesson { --board: min(100vw - 32px, var(--h) - 270px, 0.58 * var(--h), 720px); scroll-padding-top: calc(var(--board) + 24px); }
+  #su-lesson .su-lesson-grid { display: block; }
+  #su-lesson .su-lesson-board { top: 12px; width: min(100%, var(--board)); margin: 0 auto 14px; }
+  #su-lesson .su-lesson-board::before { content: ''; position: absolute; z-index: -1; inset: -12px -50vw -8px; background: var(--su-page); }
+  #su-lesson .su-lesson-side { margin: 0 auto; }
+}
+@media (max-width: 760px) { .su-lesson-board { --coord: 9px; } }
+/* While practising on a small screen: the task and the keys first, and of
+   the lesson's words how many have been found. */
+@media (max-width: 760px), (max-height: 460px) and (orientation: landscape), (orientation: portrait) and (max-width: 1100px) {
+  .is-practice .su-lesson-side { display: flex; flex-direction: column; }
+  .is-practice .su-practice { margin-top: 0; }
+  .is-practice .su-lesson-text { display: none; }
+  .is-practice .su-lesson-example { order: 1; margin-top: 16px; }
+  /* typing in: the keys by the board, the verdict with Play, and the words last */
+  .su-create .su-lesson-side { display: flex; flex-direction: column; }
+  #su-create-pad { order: -2; margin-top: 0; }
+  .su-create-verdict { order: -1; margin-top: 10px; }
+  .su-create .su-lead { order: 1; margin: 16px 0 0; }
+}
+/* A phone on its side. */
+@media (max-height: 460px) and (orientation: landscape) {
+  .su-lesson-grid { grid-template-columns: min(var(--h) - 74px, 46vw) minmax(0, 440px); gap: 16px; padding-top: 12px; padding-bottom: 12px; }
+  .su-lesson-board { --coord: 9px; }
+  #su-lesson .su-lesson-board { top: 12px; }
 }
 
 /* ── Import ──────────────────────────────────────────────────────────── */
@@ -973,25 +1146,88 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
 }
 .su-choice b { font-size: 15px; margin-top: 6px; }
 .su-choice small { color: var(--text-muted); font-size: 13px; }
-.su-camera-view { position: relative; width: 100%; max-height: 62vh; aspect-ratio: 3 / 4; margin: 0 auto; overflow: hidden; border-radius: 16px; background: #000; }
+.su-camera-view { position: relative; width: 100%; max-height: calc(0.62 * var(--h)); aspect-ratio: 3 / 4; margin: 0 auto; overflow: hidden; border-radius: 16px; background: #000; }
 .su-camera-view video, .su-camera-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.su-camera-say { min-height: 1.5em; text-align: center; color: var(--text-secondary); }
-.su-review-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
-.su-review-photo { margin: 0; }
-.su-review-photo canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: #000; }
-.su-review-photo figcaption { margin-top: 6px; color: var(--text-muted); font-size: 12.5px; }
-.su-review-board { aspect-ratio: 1; }
-.su-review-say, .su-create-say { min-height: 1.5em; margin: 12px 0 0; color: var(--text-secondary); font-size: 14.5px; line-height: 1.5; }
+.su-camera-say { min-height: 1.5em; margin: 12px 0 0; text-align: center; color: var(--text-secondary); }
+.su-camera .su-row, .su-corners .su-row { justify-content: center; }
+/* What was read off a picture: the picture with the verdict and what can be
+   done with it; and the board as it was read, with the keys to put it right. */
+.su-review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 18px; align-items: start; }
+.su-review-board { grid-area: board; aspect-ratio: 1; }
+.su-review-tools { grid-area: tools; }
+.su-review-acts { grid-area: acts; }
+.su-review-photo { grid-area: photo; position: relative; aspect-ratio: 1; margin: 0; overflow: hidden; border-radius: 8px; background: var(--su-card); }
+.su-review-photo canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+/* the cell chosen on the board, in the picture */
+.su-review-ring { position: absolute; width: calc(100% / 9); height: calc(100% / 9); border: 2px solid var(--su-user); border-radius: 3px; pointer-events: none; }
+/* while it is read, a band goes down it */
+.su-review.is-busy .su-review-photo::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 22%;
+  border-bottom: 2px solid var(--accent-line);
+  background: linear-gradient(transparent, color-mix(in srgb, var(--accent-line) 40%, transparent));
+  animation: su-scan 1.3s ease-in-out infinite alternate;
+}
+@keyframes su-scan { from { transform: translateY(-80%); } to { transform: translateY(350%); } }
+@media (prefers-reduced-motion: reduce) { .su-review.is-busy .su-review-photo::after { animation: none; transform: translateY(177%); } }
+/* the verdict, and beside it what it allows */
+.su-review-verdict, .su-create-verdict { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 40px; margin-top: 12px; }
+.su-review-verdict { grid-area: verdict; }
+.su-review-say, .su-create-say { margin: 0; color: var(--text-secondary); font-size: 15.5px; line-height: 1.4; }
 .su-review-say.is-good, .su-create-say.is-good { color: var(--su-key); }
 .su-review-say.is-bad, .su-create-say.is-bad { color: var(--su-bad); }
 .su-board .su-cell.is-unsure { box-shadow: inset 0 0 0 0.5cqmin var(--su-off); }
-.su-corners-view { position: relative; touch-action: none; }
-.su-corners-view canvas { width: 100%; height: auto; display: block; border-radius: 8px; }
-@media (max-width: 560px) { .su-review-grid { grid-template-columns: 1fr; } .su-review-photo canvas { max-height: 30vh; object-fit: contain; } }
+/* A cell that shows its piece of the picture: the digit read there is in its corner. */
+.su-board .su-cell.is-photo { background: var(--photo, none) var(--px) var(--py) / 1080% 1080% no-repeat; }
+.su-board .su-cell.is-photo.is-sel { box-shadow: inset 0 0 0 0.7cqmin var(--su-user); }
+.su-board .su-cell.is-photo .su-v { place-self: end; min-width: 3.7cqmin; height: 4.2cqmin; margin: 0.7cqmin; border-radius: 0.8cqmin; background: var(--su-cell); font-size: 3.8cqmin; }
+.su-board .su-cell.is-photo .su-v:empty { display: none; }
+/* A mark that was left out: the digit it may be, in a dashed frame in the corner. */
+.su-review-board .su-n { display: block; place-self: end; padding: 0; margin: 0.7cqmin; }
+.su-review-board .su-m { margin: 0; min-width: 3.7cqmin; height: 4.2cqmin; border: 1px dashed var(--su-off); border-radius: 0.8cqmin; background: var(--su-cell); font-size: 3.6cqmin; }
+.su-review-board .su-m:empty { display: none; }
+/* The corners put by hand: the whole picture in the window, the lines and the
+   handles over it, each a ring that the corner is seen through. */
+.su-corners .su-lead { text-align: center; text-wrap: balance; }
+.su-corners-view { position: relative; width: min(100%, max(200px, var(--h) - var(--rest, 270px)) * var(--ar, 1)); margin: 0 auto; touch-action: none; cursor: grab; }
+.su-corners-view:active { cursor: grabbing; }
+.su-corners-view canvas { display: block; width: 100%; height: auto; border-radius: 8px; }
+.su-corners-view svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.su-corners-view polygon { fill: rgba(240, 138, 75, 0.12); stroke: #f08a4b; stroke-width: 2.5px; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.su-corner { position: absolute; width: 32px; height: 32px; margin: -16px 0 0 -16px; padding: 0; border: 4px solid #f08a4b; border-radius: 50%; background: rgba(240, 138, 75, 0.15); box-shadow: 0 0 0 1.5px #fff, inset 0 0 0 1.5px #fff; cursor: inherit; }
+/* On a phone the picture is small, with the verdict and Play beside it, and
+   the board and its keys are on the same screen. */
+@media (max-width: 640px) {
+  .su-review { grid-template: "photo verdict" auto "board board" auto "tools tools" auto "acts acts" auto / clamp(88px, min(34vw, var(--h) - 452px), 180px) minmax(0, 1fr); gap: 12px 14px; }
+  .su-review-col { display: contents; }
+  .su-review-verdict { flex-direction: column; align-items: start; justify-content: center; gap: 12px; align-self: center; margin: 0; }
+  .su-review-board { width: min(100%, max(300px, var(--h) - 290px)); margin: 0 auto; }
+  .su-review-tools .su-pad { margin-top: 0; }
+  .su-review-tools .su-small { margin-top: 12px; }
+  .su-review-acts { margin: 0; }
+  .su-corners-view { --rest: 212px; }
+}
+@media (max-height: 460px) and (orientation: landscape) {
+  .su-import .su-page { max-width: none; padding-top: 12px; }
+  /* the picture, the camera's or the one whose corners are put, as high as there is room; the words and the buttons beside it */
+  .su-camera, .su-corners { display: grid; grid-template: "view say" auto "view acts" 1fr / minmax(0, 1fr) clamp(150px, 24vw, 220px); gap: 14px 18px; }
+  .su-camera-view, .su-corners-view { grid-area: view; }
+  .su-camera-view { height: calc(var(--h) - 74px); max-height: none; aspect-ratio: auto; }
+  .su-corners-view { --rest: 74px; }
+  .su-camera-say, .su-corners .su-lead { margin: 0; text-align: left; }
+  .su-camera .su-row, .su-corners .su-row { flex-direction: column; align-items: stretch; margin: 0; }
+  .su-review { grid-template: "photo board tools" auto "verdict board tools" auto "acts board tools" 1fr / minmax(0, 1fr) calc(var(--h) - 74px) minmax(0, 1.4fr); gap: 0 16px; }
+  .su-review-col { display: contents; }
+  .su-review-photo { width: min(100%, var(--h) - 190px); }
+  .su-review-tools .su-pad { grid-template-columns: repeat(5, 1fr); margin-top: 0; }
+}
 
 /* ── Statistics ──────────────────────────────────────────────────────── */
 
-.su-stat-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.su-stat-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }
+@media (max-width: 560px) { .su-stat-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
 .su-stat { padding: 14px; border: 1px solid var(--su-card-line); border-radius: 14px; background: var(--su-card); }
 .su-stat b { display: block; font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .su-stat small { color: var(--text-muted); font-size: 13px; }
@@ -1034,7 +1270,7 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
 
 .su-dialog {
   width: min(460px, calc(100vw - 24px));
-  max-height: calc(100dvh - 24px);
+  max-height: calc(var(--h) - 24px);
   padding: 0;
   border: 1px solid var(--su-card-line);
   border-radius: 18px;
@@ -1045,7 +1281,11 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
 }
 .su-dialog::backdrop { background: var(--overlay-bg); }
 .su-dialog-wide { width: min(760px, calc(100vw - 24px)); }
-.su-dialog-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 8px 20px; background: var(--su-card); }
+/* one that may be longer than the window: its body scrolls, within the round corners */
+.su-dialog-long[open] { display: flex; flex-direction: column; overflow: hidden; }
+.su-dialog-long > * { flex: none; }
+.su-dialog-long > .su-dialog-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.su-dialog-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 8px 20px; }
 .su-dialog-head h2 { margin: 0; font-size: 18px; }
 .su-dialog-body { padding: 4px 20px 20px; }
 .su-dialog > h2 { margin: 22px 20px 6px; font-size: 20px; }
@@ -1059,6 +1299,7 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
 .su-check { display: flex; align-items: center; gap: 10px; min-height: 34px; font-size: 15px; cursor: pointer; }
 .su-check input { flex: none; }
 .su-set .su-seg { margin-top: 2px; }
+@media (max-width: 374px) { .su-set .su-seg-btn { padding: 0 7px; } }
 .su-set-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .su-offline-line:empty { display: none; }
 .su-help-body h3 { margin: 18px 0 6px; font-size: 16px; }
@@ -1075,17 +1316,47 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
 .su-solved-stats div { padding: 10px 6px; border-radius: 12px; background: var(--su-page); }
 .su-solved-stats dt { color: var(--text-muted); font-size: 12px; }
 .su-solved-stats dd { margin: 2px 0 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.su-dialog > .su-solved-best { margin: 4px 20px 6px; font-size: 14.5px; }
+.su-dialog > .su-solved-best { margin: 4px 20px 6px; font-size: 14.5px; text-wrap: balance; }
 .su-dialog > .su-solved-best.is-best { color: var(--su-key); font-weight: 600; }
 .su-solved-share { display: flex; justify-content: center; margin: 4px 20px 0; }
+@media (max-width: 480px) {
+  #su-solved .su-dialog-foot .su-btn { flex: 1 1 auto; }
+  #su-solved .su-dialog-foot .su-btn-go { flex-basis: 100%; }
+}
+@media (max-height: 400px) {
+  .su-dialog#su-solved > h2 { margin-top: 10px; }
+  .su-dialog#su-solved > p { margin-bottom: 6px; }
+  .su-solved-stats div { padding: 5px 6px; }
+  #su-solved .su-dialog-foot { padding-bottom: 12px; }
+}
 .su-btn-quiet { min-height: 36px; padding: 0 12px; color: var(--text-secondary); font-size: 14px; }
+
+/* Sharing: the code to point another phone at, and the link */
+.su-share-body { display: grid; justify-items: center; gap: 10px; padding-bottom: 8px; }
+.su-share-body .su-seg { justify-self: stretch; }
+.su-share-help, .su-share-scan { margin: 0; color: var(--text-muted); font-size: 13.5px; line-height: 1.45; text-align: center; text-wrap: balance; }
+.su-share-help { min-height: 2.9em; }
+.su-share-qr { display: grid; place-items: center; width: min(230px, 62vw, 0.34 * var(--h)); aspect-ratio: 1; padding: 6px; border-radius: 12px; background: #fff; }
+.su-share-qr svg { display: block; width: 100%; height: 100%; }
+.su-share-link { width: 100%; box-sizing: border-box; min-height: 38px; padding: 0 10px; border: 1px solid var(--input-border); border-radius: 10px; background: var(--input-bg); color: var(--text-secondary); font: 13px var(--font-mono); text-overflow: ellipsis; }
+@media (max-width: 760px) { .su-share-link { font-size: 16px; } }
+/* A phone on its side: the code beside the words. */
+@media (max-height: 460px) and (orientation: landscape) {
+  .su-dialog#su-share { width: min(780px, calc(100vw - 24px)); }
+  .su-share-body { grid-template-columns: auto minmax(0, 1fr); gap: 6px 18px; padding-bottom: 0; }
+  .su-share-qr { grid-area: 1 / 1 / 5; width: min(230px, var(--h) - 160px); }
+  .su-share-help { min-height: 0; }
+  #su-share .su-dialog-foot { padding: 8px 20px 12px; }
+}
 
 .su-toast {
   position: fixed;
   left: 50%;
-  bottom: max(24px, env(safe-area-inset-bottom));
+  bottom: max(14px, env(safe-area-inset-bottom));
   z-index: 70;
+  width: max-content;
   max-width: calc(100vw - 32px);
+  box-sizing: border-box;
   padding: 10px 16px;
   border-radius: 12px;
   background: #1b2129;
@@ -1093,6 +1364,7 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
   font: 14.5px/1.4 var(--font-sans);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);
   transform: translateX(-50%);
+  pointer-events: none;           /* what it lies over can be pressed */
 }
 .su-drop {
   position: fixed;
