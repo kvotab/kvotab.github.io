@@ -78,9 +78,10 @@ Check the ports first with `lsof -nP -iTCP:<port> -sTCP:LISTEN`: other
 sessions use ports too. `PJ_HTTP_PORT` and `PJ_CDP_PORT` choose others. Leaflet
 comes from the network (unpkg, or jsDelivr). What else the page would ask
 others for is answered by stand-ins in `page.py`, the driver: the map's
-pictures by a grey one, and Wikidata and OpenStreetMap's Nominatim by what the
-test gives them. The clipboard is a stand-in too, so that yours is left alone. A request to anywhere else is
-an error, and so is any error on the page.
+pictures by a grey one, and Wikidata, OpenStreetMap's Nominatim and the proxy in
+front of it by what the test gives them. The clipboard is a stand-in too, so
+that yours is left alone. A request to anywhere else is an error, and so is any
+error on the page.
 
 Each part has a browser context of its own, with its own storage and
 permissions, so that they run side by side; `PJ_AT_ONCE` (4) says how many at a
@@ -96,6 +97,7 @@ pressed with the mouse where it stands, once it is what the pointer reaches.
 | `typed`, `pasted` | the position typed into any field, or pasted into one as a pair, a link or lines; the other fields follow, the one typed in is written as read when left (not when it is the window that is left), and tabbing through never moves the position; what cannot be read stays, marked, and why is said |
 | `zones` | another grid, the local zone named and taken, Show zone and Whole zone, the outlines, the fields flagged and what is said in words |
 | `box`, `places`, `addresses` | the box at the top: positions, links, zones to choose among, several lines as a list, its keys; places by name and addresses, each looked for in the other's source when its own has none; Wikidata and Nominatim busy, slow, or out of reach; and Nominatim's rules: asked only on Enter, once for each address, at least a second apart, told which site asks, and credited |
+| `at_home` | the page at `https://kvotab.se/proj.html`, whose files come from the test's server: addresses are asked of the proxy (`proj/proxy/`), and of nobody else when it does not answer |
 | `on_the_map`, `my_position`, `menus` | clicked and dragged on the map, its buttons, the pointer's coordinates, a place asked for as the map zooms, Previous; the device's position, given or refused; Open in, and the menus by keyboard |
 | `list_read`, `list_columns`, `list_kept` | the list read and converted as it changes: what splits it, its header, its columns and its line numbers; numbers in another grid; Example, Clear, Earlier list, Add to list, and what is typed in the middle of it |
 | `files`, `saved` | files of each kind opened, dropped, and refused; the converted list saved as each kind, opened again |

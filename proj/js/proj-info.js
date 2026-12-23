@@ -24,7 +24,7 @@ var INFO_TOPICS = {
 			{ heading: 'Which zone', text: 'A grid\'s numbers do not say which zone they are in. They are read in the zone chosen in the grid\'s panel, or in the national grid, whichever puts them in its own zone, and otherwise in the local zone they fit. To have them read in a certain one, write its name before them: `SWEREF 99 18 00 6579357 153904`.' },
 			{ heading: 'Another place than you meant', text: 'The page tells a name from an address by the look of the words, and if there is none of the one it looks for the other. It looks in Sweden. The last lines of the list look for the other one, or outside Sweden too.' },
 			{ heading: 'My position', text: 'Asks your device where it is. The circle on the map is as wide as the answer is unsure.' },
-			{ heading: 'What is sent', text: 'The name or the address, to Wikidata or OpenStreetMap, when you press Enter, Go or one of those lines, and nothing while you type. Coordinates and links are read in your browser.' },
+			{ heading: 'What is sent', text: 'The name or the address, to Wikidata or OpenStreetMap, when you press Enter, Go or one of those lines, and nothing while you type. On kvotab.se, OpenStreetMap is asked by way of a server of Kvot AB\'s, which keeps the answers for a month but not who asked. Coordinates and links are read in your browser.' },
 			{ heading: 'Keys', list: [
 				'`/` puts the keyboard in the box, from anywhere on the page.',
 				'The down arrow goes into the list under the box, and Escape shuts it.'

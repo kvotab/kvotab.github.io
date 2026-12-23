@@ -46,8 +46,12 @@ of it (SHA-256), by which the answer is found again; nor is who asked. A
 visitor's IP address is in its memory while their questions are counted, and is
 never stored. It writes no log, and `wrangler.toml` turns off the one that
 Cloudflare otherwise makes of every request. Nominatim is sent the question and
-whose proxy it is, and nothing about the visitor. Cloudflare, like any host,
-sees the IP addresses that connect to it and when.
+whose proxy it is, and nothing about the visitor: what a Worker asks of others
+can carry the visitor's IP address in a header of Cloudflare's
+([`CF-Connecting-IP`](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip-in-worker-subrequests)),
+so the Worker puts the address there that Cloudflare has for Workers.
+Cloudflare itself, like any host, sees the IP addresses that connect to it and
+when.
 
 ## Setting it up
 
@@ -77,6 +81,9 @@ curl -iG -H 'Origin: https://kvotab.se' -d countrycodes=se \
   be for what somebody else did. Try again after the time it gives. If it goes
   on, the page is better off asking by itself: do not tell it of the proxy.
 
+A change to the files here does nothing until they are deployed again, by the
+same command. What the proxy has kept stays.
+
 ### Telling the page
 
 The page knows the proxy by two lines in
@@ -93,13 +100,11 @@ the same as `ORIGINS` in `wrangler.toml` (the test checks that they agree). A
 copy of the page at another address, such as one on this computer, would be
 turned away by the Worker, so it asks Nominatim itself.
 
-With that change go three more:
-
-- a new `?v=` for `proj-places.js` in [`proj.html`](../../proj.html);
-- [`privacy.html`](../../privacy.html), which says that an address goes from the
-  browser to OpenStreetMap's search, must say that it goes by way of this proxy;
-- so should the page's own line on what is sent, in
-  [`../js/proj-info.js`](../js/proj-info.js), which needs a new `?v=` too.
+A change to them needs a new `?v=` for `proj-places.js` in
+[`proj.html`](../../proj.html). And three texts say that an address goes by way
+of the proxy, which must no longer say so if it is taken away: *What is sent* in
+[`../js/proj-info.js`](../js/proj-info.js) (with a new `?v=` too), *What is
+sent* at the foot of `proj.html`, and [`privacy.html`](../../privacy.html).
 
 ### Asking another server
 

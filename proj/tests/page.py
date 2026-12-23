@@ -3,10 +3,12 @@ of its own, with a storage, permissions and a cache that no other part of the
 test sees, so that the parts can run side by side.
 
 What the page would fetch from others is answered here: the map's pictures
-with one grey one, and Wikidata and OpenStreetMap's Nominatim with what the
-test gives them (Page.wikidata, Page.nominatim). Leaflet comes from its real
-sources. The clipboard is a stand-in in the page (window.__copied), so that
-the one of whoever runs the test is left alone.
+with one grey one, and Wikidata, OpenStreetMap's Nominatim and the site's proxy
+in front of it with what the test gives them (Page.wikidata, Page.nominatim,
+Page.proxy). Leaflet comes from its real sources. The clipboard is a stand-in in
+the page (window.__copied), so that the one of whoever runs the test is left
+alone. With Page.at_home the page is opened at its own address on the site, and
+the files that it asks for there come from the test's server.
 """
 import asyncio
 import base64
@@ -15,6 +17,7 @@ import os
 import re
 import struct
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
@@ -30,6 +33,9 @@ TILES = ('https://tile.jawg.io/', 'https://server.arcgisonline.com/')
 LEAFLET = ('https://unpkg.com/leaflet@1.9.2/dist/', 'https://cdn.jsdelivr.net/npm/leaflet@1.9.2/dist/')
 WIKIDATA = 'https://www.wikidata.org/'
 NOMINATIM = 'https://nominatim.openstreetmap.org/'
+HOME = 'https://kvotab.se/'
+PROXY = 'https://kvot-address-search.kvotab.workers.dev/'
+COUNTER = 'https://kvotab.goatcounter.com/'     # of the visits to HOME, which a test is none of
 
 # Before the page's own scripts: the clipboard stands in for itself, and every
 # note the page shows for a few seconds is written down, for a test that comes
@@ -64,6 +70,15 @@ KEYS = {'Enter': 13, 'Tab': 9, 'Escape': 27, 'ArrowDown': 40, 'ArrowUp': 38, 'Ar
 
 def parameters(address):
     return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query))
+
+
+def of_the_server(address):
+    """What the test's server has for an address of the site: its status, its kind and itself, in base 64."""
+    try:
+        with urllib.request.urlopen(address.replace(HOME, ORIGIN + '/', 1), timeout=60) as r:
+            return r.status, r.headers['Content-Type'], base64.b64encode(r.read()).decode()
+    except urllib.error.HTTPError as e:
+        return e.code, 'text/plain', ''
 
 
 class NoAnswer(Exception):
@@ -154,6 +169,8 @@ class Page(Wire):
         self.choosers = 0       # how often the browser was to open its window for a file
         self.wikidata = None    # what Wikidata answers: a function of the question's parameters
         self.nominatim = None   # ... and Nominatim
+        self.proxy = None       # ... and the site's proxy in front of it
+        self.at_home = False    # whether the page is opened at its own address on the site
         self.started = time.monotonic()
 
     async def open(self, address):
@@ -191,7 +208,7 @@ class Page(Wire):
 
     async def answer(self, request):
         address, i = request['request']['url'], request['requestId']
-        stand_in = self.wikidata if address.startswith(WIKIDATA) else self.nominatim if address.startswith(NOMINATIM) else None
+        stand_in = next((given for start, given in ((WIKIDATA, self.wikidata), (NOMINATIM, self.nominatim), (PROXY, self.proxy)) if address.startswith(start)), None)
         try:
             if address.startswith(tuple(self.refused)):
                 await self.call('Fetch.failRequest', {'requestId': i, 'errorReason': 'ConnectionRefused'})
@@ -204,6 +221,10 @@ class Page(Wire):
                 await self.fulfil(i, 200, 'text/javascript', base64.b64encode(b'window.__changed = true;').decode())
             elif address.startswith(LEAFLET):
                 await self.call('Fetch.continueRequest', {'requestId': i})
+            elif self.at_home and address.startswith(HOME):
+                await self.fulfil(i, *await asyncio.to_thread(of_the_server, address))
+            elif self.at_home and address.startswith(COUNTER):
+                await self.call('Fetch.failRequest', {'requestId': i, 'errorReason': 'BlockedByClient'})
             else:
                 self.errors.append('an address no one here answers: ' + address)
                 await self.call('Fetch.failRequest', {'requestId': i, 'errorReason': 'BlockedByClient'})
@@ -286,7 +307,7 @@ class Page(Wire):
         """The page opened anew, once it has started (proj_init, at load) and,
         unless with_map is False, has made its map."""
         await self.js('window.__left = true')
-        await self.call('Page.navigate', {'url': URL + query})
+        await self.call('Page.navigate', {'url': (HOME + 'proj.html' if self.at_home else URL) + query})
         await self.need("!window.__left && document.readyState === 'complete' && typeof bulkRefresh === 'function'"
                         " && document.getElementById('lat_dd').value !== ''" + (' && !!window.map' if with_map else ''), 90)
 

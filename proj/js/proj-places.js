@@ -18,11 +18,11 @@
 
 var PLACE_SEARCH = 'https://www.wikidata.org/w/api.php';
 
-/* Addresses are asked of Nominatim itself, or of the proxy in proxy/, which
-   asks it for all of the site's visitors together. The proxy answers the page
-   at ADDRESS_PROXY_FOR and no copy of it; while it has no address here,
-   nobody uses it. */
-var ADDRESS_PROXY = '';
+/* Addresses are asked of the proxy in proxy/, which asks Nominatim for all of
+   the site's visitors together. It answers the page at ADDRESS_PROXY_FOR and
+   no copy of it: a copy asks Nominatim itself, as the page does too while
+   ADDRESS_PROXY is empty. */
+var ADDRESS_PROXY = 'https://kvot-address-search.kvotab.workers.dev/search';
 var ADDRESS_PROXY_FOR = 'https://kvotab.se';
 var ADDRESS_SEARCH = ADDRESS_PROXY && location.origin === ADDRESS_PROXY_FOR ? ADDRESS_PROXY : 'https://nominatim.openstreetmap.org/search';
 
@@ -168,8 +168,8 @@ async function ask_nominatim(words, anywhere, signal) {
 /* ── Nominatim's answers ───────────────────────────────────────────────── */
 
 /* Its answers as finds. A street is in as many pieces as it has on the map,
-   and a house is there again for every shop in it: each is one find, where
-   the house itself is. */
+   a square is there as itself and as the streets about it, and a house again
+   for every shop in it: each is one find, where the house itself is. */
 function address_finds(answers, words) {
 	var number = house_number_in(words), as_address = looks_like_address(words), finds = [], by_key = {};
 	answers.forEach(function (answer) {
@@ -185,7 +185,7 @@ function address_finds(answers, words) {
 			return;
 		}
 		find.box = box;
-		find.street = !!number && answer.category === 'highway' && !(answer.address || {}).house_number && find.name.indexOf(number) < 0;
+		find.street = !!number && (answer.category === 'highway' || answer.type === 'square') && !(answer.address || {}).house_number && find.name.indexOf(number) < 0;
 		/* A town is a point with a box about it that is larger than the town. */
 		find.town_like = answer.category === 'place' && answer.place_rank > 16;
 		by_key[find.key] = find;
@@ -200,7 +200,7 @@ function address_finds(answers, words) {
 function describe_address(answer, as_address) {
 	var a = answer.address || {}, shown = String(answer.display_name || '').split(', ');
 	var town = a.city || a.town || a.village || a.hamlet || a.municipality || '';
-	var street = a.road || (a.house_number ? a.hamlet || a.isolated_dwelling || a.farm || a.village || '' : '');
+	var street = a.road || a.square || (a.house_number ? a.hamlet || a.isolated_dwelling || a.farm || a.village || '' : '');
 	if (a.house_number) street = (street + ' ' + a.house_number).trim();
 	var name = (as_address && a.house_number ? street : answer.name || street) || shown[0];
 	/* A region named after the town says nothing more. */

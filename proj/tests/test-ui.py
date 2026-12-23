@@ -27,8 +27,8 @@ ports too.
 
 Each part has a browser context of its own, so that they do not meet;
 PJ_AT_ONCE (4) says how many run at a time. Leaflet comes from the network.
-The map's pictures, Wikidata's and Nominatim's answers and the clipboard are
-stand-ins (page.py), and nothing else is asked for. Exit status is 0 when
+The map's pictures, Wikidata's, Nominatim's and the proxy's answers and the
+clipboard are stand-ins (page.py), and nothing else is asked for. Exit status is 0 when
 every check passes.
 """
 import asyncio
@@ -38,7 +38,7 @@ import sys
 import tempfile
 import time
 
-from page import Browser, LEAFLET, NOMINATIM, ORIGIN, PREFERENCES, WIKIDATA
+from page import Browser, HOME, LEAFLET, NOMINATIM, ORIGIN, PREFERENCES, PROXY, WIKIDATA
 
 STOCKHOLM = [59.329323, 18.068581]
 AT = '[latitude, longitude]'
@@ -710,6 +710,23 @@ async def addresses(p):
              ' That is a point on the street: OpenStreetMap does not have number 500.'])
     await p.becomes('... the map far enough to have the street in it', still('map.getZoom()'), 15)
 
+    # A square is on the map both as a square and as the streets about it.
+    def on_a_square(answer, **more):
+        where = {('square' if key == 'road' else key): value for key, value in answer['address'].items()}
+        return {**answer, 'address': where, **more}
+    around = [an_answer('Provtorget', lat=60.001), an_answer('Provtorget', lat=59.999)]
+    answers['Provtorget 1, Provköping', 'se'] = (200, [on_a_square(an_answer('Provtorget'), category='place', type='square', place_rank=25), *around])
+    await look('Provtorget 1, Provköping')
+    await p.becomes('... or that a square does not have: the square, once, and that it is that', f'[{STATUS}, {CHOICES}[0]]',
+                    ['One match in Sweden, from OpenStreetMap: the street, but not number 1.', 'Provtorget the street, Provköping, Provs län'])
+    await p.key('Enter')
+    p.check('... in its middle', [await p.js(POSITION), await p.js(STATUS)],
+            [['60.000000', '15.000000'], 'Provtorget, Provköping, Provs län: 60.00000, 15.00000. That is a point on the street: OpenStreetMap does not have number 1.'])
+    answers['Provtorget 2, Provköping', 'se'] = (200, [on_a_square(an_answer('Provtorget', '2'))])
+    await look('Provtorget 2, Provköping')
+    await p.becomes('... and a house whose address is the square', f'[{STATUS}, {CHOICES}[0]]',
+                    ['One match in Sweden, from OpenStreetMap.', 'Provtorget 2 123 45 Provköping, Provs län'])
+
     answers['Nygatan 1', 'se'] = (200, [an_answer('Nygatan', '1', town=f'Ort {i}', lat=56 + i) for i in range(12)])
     await look('Nygatan 1')
     await p.becomes('an address in many towns: ten of them, and what tells them apart', f'[{STATUS}, {CHOICES}.length, {CHOICES}[9]]',
@@ -784,6 +801,37 @@ async def addresses(p):
     await p.becomes('while it is asked', STATUS, 'Looking for “Sengatan 1”…')
     await p.becomes('no answer in time: said', f'[{STATUS}, {IN_RED}]', [silent, True])
     p.errors = [e for e in p.errors if '403' not in e and '429' not in e and 'ERR_CONNECTION_REFUSED' not in e]
+
+
+async def at_home(p):
+    """The page at its own address, the only one where it asks the proxy in
+    proj/proxy for addresses, and not Nominatim itself."""
+    answers = {'Storgatan 5, Provköping': (200, [an_answer('Storgatan', '5')]), 'Felgatan 1': (503, {}), 'Felgatan 2': (429, {})}
+    p.at_home = True
+    p.proxy = lambda asked: answers[asked['q']]
+    p.wikidata = lambda asked: (200, {'batchcomplete': True})
+
+    async def look(words):
+        await p.type_into('#find_text', words)
+        await p.key('Enter')
+
+    await p.go()
+    await p.js(PATIENT)
+    p.check('the page at its own address', await p.js('location.href'), HOME + 'proj.html')
+    await look('Storgatan 5, Provköping')
+    await p.becomes('an address: found, and OpenStreetMap credited', f'[{STATUS}, {CHOICES}[0], {CREDIT}.length]',
+                    ['One match in Sweden, from OpenStreetMap.', 'Storgatan 5 123 45 Provköping, Provs län', 1])
+    p.check('... by the proxy, asked as Nominatim is elsewhere', p.questions(PROXY), [
+        {'q': 'Storgatan 5, Provköping', 'format': 'jsonv2', 'addressdetails': '1', 'limit': '40', 'accept-language': 'sv', 'countrycodes': 'se'}])
+    silent = f'The search for addresses {SILENT}'
+    for words, why in (('Felgatan 1', 'is not to ask Nominatim'), ('Felgatan 2', 'has been asked too much')):
+        await look(words)
+        await p.becomes(f'the proxy {why}: said', f'[{STATUS}, {IN_RED}]', [silent, True])
+    p.refused = (PROXY,)
+    await look('Felgatan 3')
+    await p.becomes('... or cannot be reached', f'[{STATUS}, {IN_RED}]', [silent, True])
+    p.check('... and Nominatim is not asked in its place', p.questions(NOMINATIM), [])
+    p.errors = [e for e in p.errors if '503' not in e and '429' not in e and 'ERR_CONNECTION_REFUSED' not in e]
 
 
 # ── On the map ───────────────────────────────────────────────────────────
@@ -1632,7 +1680,7 @@ async def without_the_map(p):
 
 # ── All of them ──────────────────────────────────────────────────────────
 
-PARTS = [start, short_window, links, typed, pasted, zones, box, places, addresses, on_the_map, my_position, menus, list_read, list_columns, list_kept,
+PARTS = [start, short_window, links, typed, pasted, zones, box, places, addresses, at_home, on_the_map, my_position, menus, list_read, list_columns, list_kept,
          files, saved, runs, results, settings, info, phones, without_the_map]
 
 

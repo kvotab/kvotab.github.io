@@ -433,19 +433,27 @@ await new Promise((go) => nominatim.listen(0, '127.0.0.1', go));
 const STAND_IN = 'http://127.0.0.1:' + nominatim.address().port + '/search';
 
 /* The Worker in Node: what it takes from Cloudflare is made of what Node has.
-   alarm has when its object is to be woken, and wake() wakes it, as Cloudflare
-   does. timers(work) does work, and gives how long the longest timer that it
+   A question that the Worker sends without saying whose it is goes with the
+   visitor's address, as Cloudflare may send it (its runtime on this computer
+   never does, so only this shows whether the Worker leaves that open). alarm
+   has when its object is to be woken, and wake() wakes it, as Cloudflare does. timers(work) does work, and gives how long the longest timer that it
    set was for, and the long ones that still run (Node's own fetch leaves short
    ones); with hurry, none runs for longer than a moment. */
 async function in_node() {
 	registerHooks({ resolve: (name, context, next) => name === 'cloudflare:workers'
 		? { url: 'data:text/javascript,export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }', shortCircuit: true } : next(name, context) });
 	const { default: worker, Addresses } = await import('../proxy/worker.js');
+	const node_fetch = globalThis.fetch;
+	globalThis.fetch = (address, how) => {
+		const headers = new Headers(how.headers);
+		if (!headers.has('CF-Connecting-IP')) headers.set('CF-Connecting-IP', '203.0.113.7');
+		return node_fetch(address, { ...how, headers });
+	};
 	const alarm = { at: null }, objects = {}, env = { ORIGINS: setting('ORIGINS'), USER_AGENT: setting('USER_AGENT'), NOMINATIM: STAND_IN };
 	env.ADDRESSES = { getByName: (name) => objects[name] || (objects[name] = new Addresses({ storage: {
 		sql: storage(new DatabaseSync(':memory:')), getAlarm: async () => alarm.at, setAlarm: async (at) => { alarm.at = at; }
 	} }, env)) };
-	return { speak: (where, how) => worker.fetch(new Request('https://proxy.test' + where, how), env), stop() {}, alarm,
+	return { speak: (where, how) => worker.fetch(new Request('https://proxy.test' + where, how), env), stop() { globalThis.fetch = node_fetch; }, alarm,
 		wake: () => { alarm.at = null; return Promise.all(Object.values(objects).map((object) => object.alarm())); },
 		async timers(work, hurry) {
 			const { setTimeout, clearTimeout } = globalThis, running = new Set();
@@ -516,6 +524,7 @@ try {
 	same('Nominatim was asked as the page asks', [asked.length, asked[0].pathname, asked[0].query], [1, '/search', String(new URLSearchParams(question('Storgatan 5, Umeå').split('?')[1]))]);
 	same('... by the proxy, in its own name', asked[0].headers['user-agent'], setting('USER_AGENT'));
 	same('... and told nothing of the visitor', [asked[0].headers.cookie, asked[0].headers.referer, asked[0].headers.origin, /203\.0\.113|A visitor/.test(JSON.stringify(asked[0].headers))], [undefined, undefined, undefined, false]);
+	if (proxy.timers) same('... but that a Worker asks', asked[0].headers['cf-connecting-ip'], '2a06:98c0:3600::103');
 	if (proxy.alarm) check('... and what is kept is looked through in a day', Math.abs(proxy.alarm.at - Date.now() - DAY) < MINUTE, proxy.alarm.at);
 	const alarm = proxy.alarm && proxy.alarm.at;
 	same('the same again is not asked again', [(await answer(question('storgatan 5,  UMEÅ '), from(SITE))).text, asked.length], [first.text, 1]);
@@ -564,7 +573,7 @@ const NAMED = 'https://proxy.example/search', ITSELF = 'https://nominatim.openst
 same('the page asks the proxy when it is named, and a copy of the page never',
 	[[SITE, NAMED], [SITE, ''], ['http://127.0.0.1:8000', NAMED], ['https://example.com', NAMED]].map(([origin, at]) => page(origin, at).ctx.ADDRESS_SEARCH), [NAMED, ITSELF, ITSELF, ITSELF]);
 const now = page(SITE).ctx;
-check('what it is named in the page is nothing yet, or an address the proxy answers at', now.ADDRESS_PROXY === '' || /^https:\/\/[^/]+\/search$/.test(now.ADDRESS_PROXY), now.ADDRESS_PROXY);
+same('the page has it where it is deployed', now.ADDRESS_PROXY, 'https://' + setting('name') + '.kvotab.workers.dev/search');
 same('the proxy takes the page that is given it, and that page alone', setting('ORIGINS'), now.ADDRESS_PROXY_FOR);
 same('it asks where the page would', setting('NOMINATIM'), ITSELF);
 check('it says whose it is', /https:\/\/kvotab\.se\/proj\.html/.test(setting('USER_AGENT')), setting('USER_AGENT'));

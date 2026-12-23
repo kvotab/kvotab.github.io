@@ -34,7 +34,7 @@ const { ROOT, load, check, near, same, done } = require('./node.js');
 
 const XLSX = require(path.join(ROOT, 'vendors/js/xlsx-0.20.3.full.min.js'));
 const P = load(['resources/js/kvot-safe.js', 'proj/js/gausskruger.js', 'proj/js/lat_lon_conv.js', 'proj/js/sweref99-zones.js',
-	'proj/js/proj-grids.js', 'proj/js/proj-read.js', 'proj/js/proj-places.js', 'proj/js/proj-files.js'], { Blob, TextDecoder, XLSX });
+	'proj/js/proj-grids.js', 'proj/js/proj-read.js', 'proj/js/proj-places.js', 'proj/js/proj-files.js'], { Blob, TextDecoder, XLSX, location: { origin: 'https://kvotab.se' } });
 
 /* ── One number, one angle ───────────────────────────────────────────── */
 

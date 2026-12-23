@@ -20,6 +20,11 @@ import { AddressSearch, read_question } from './addresses.mjs';
 /* In milliseconds, how long Nominatim's answer is waited for. */
 const PATIENCE = 8000;
 
+/* The address that Cloudflare gives for Workers that ask. A question to a
+   server that is not behind Cloudflare may go with the visitor's under this
+   name (CF-Connecting-IP), unless the Worker says otherwise. */
+const A_WORKER = '2a06:98c0:3600::103';
+
 export class Addresses extends DurableObject {
 	constructor(ctx, env) {
 		super(ctx, env);
@@ -31,7 +36,7 @@ export class Addresses extends DurableObject {
 			ask: async (query) => {
 				const stop = new AbortController(), late = setTimeout(() => stop.abort(new Error('no answer in time')), PATIENCE);
 				try {
-					const response = await fetch(env.NOMINATIM + '?' + query, { headers: { 'User-Agent': env.USER_AGENT }, signal: stop.signal });
+					const response = await fetch(env.NOMINATIM + '?' + query, { headers: { 'User-Agent': env.USER_AGENT, 'CF-Connecting-IP': A_WORKER }, signal: stop.signal });
 					return { status: response.status, again: response.headers.get('Retry-After'), text: await response.text() };
 				} finally {
 					clearTimeout(late);	/* the object cannot sleep, and is paid for, while a timer runs */
