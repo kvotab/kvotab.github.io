@@ -64,8 +64,9 @@ for nobody who has not chosen it, and the page says there what its author
 says. When a visitor
 opens files from Google Drive in `rb.html`, Google's sign-in (Google Identity
 Services) and the Google Picker are loaded from Google, under Google's terms;
-they have no fixed version, so they cannot be pinned. When a game of music
-videos in `premiar.html` shows its first video, or a song from YouTube is
+they have no fixed version, so they cannot be pinned. When a game in
+`premiar.html` shows its first music video, or the first trailer or video of a
+list the players have written, or a song from YouTube is
 picked in `karaoke.html`, YouTube's player and its
 IFrame Player API are loaded from YouTube, under YouTube's Terms of Service
 (https://www.youtube.com/t/terms); they have no fixed version either. They

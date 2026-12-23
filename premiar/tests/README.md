@@ -1,38 +1,59 @@
 # Tests for premiar.html (Premiär)
 
-Four suites. The first two need nothing else, the one Node and the other
-Python:
+Six suites. The first four need no browser, three of them Node and the fourth
+Python, and take a few seconds:
 
-    node premiar/tests/test-game.js             # the rules, the films and the songs, under a second
+    node premiar/tests/test-game.js             # the rules, the films and the songs
+    node premiar/tests/test-own.js              # how a list of the players' own is read
+    node premiar/tests/test-words.js            # the texts, in both languages
     python3 premiar/tests/test-build-music.py   # the rules the list of songs is made by
 
 `test-game.js` plays each rule out on a small match set up for it. The
-settings (only the choices offered are taken). The waiting room: names
-tidied and cut, the same id the same player, ten players at most with ten
-colours, no start while a phone's player has no name or the films are too
-few. The start: one film and the tickets set for each, an order with
-everyone in it once, a film with no year or with an id in use left out, and
-one seed one game. Where a film fits: before, between and after, and on
-either side of a film of its own year. A turn: pointing, the year (kept,
-taken back, refused when it is no year), another trailer for a ticket (the
-place and the year do not follow to the new film, and the phones are told it
-is another film), a trailer passed over at no cost, placing, right and
-wrong. The year named exactly wins a ticket whether the film stays or not,
-and never a sixth. The doubts: not by the player on turn, not at the place
-taken or one another doubter has, one each, a ticket each whatever comes of
-it; the film to the first doubter who is right, into their own line where it
-belongs there; the answer as soon as everyone in contact has had their say
-or no place is left, and none where no one has a ticket. The end: the round
-played out after the first full line, a shared win, the longest line
-winning, the films running out, the game ended by hand, played again, and
-back to the waiting room. Players lost and found, and taken out on turn, off
-turn, while the answer waits for them, and as the last of a round. What a
-phone is told: nothing of the film before the answer, the guess at the year
-to its player only, who may doubt and where. Then 400 whole games by chance,
-with every line checked for its order, every film for being in one place
-only and every ticket count for its bounds after every step. And a game of
-songs: a phone is told which kind of game it is, a line and the answer say
-who sings, and a video's id never leaves the big screen.
+settings (only the choices offered are taken). The waiting room: names tidied
+and cut, the same id the same player, ten players at most with ten colours, no
+start while a phone's player has no name or the films are too few. The start:
+one film and the tickets set for each, an order with everyone in it once, a
+film with no year or with an id in use left out, and one seed one game. Where
+a film fits: before, between and after, and on either side of a film of its
+own year. A turn: pointing, the year (kept, taken back, refused when it is no
+year), another trailer for a ticket (the place and the year do not follow to
+the new film, and the phones are told it is another film), half of the places
+struck out for a ticket (once a film, and never a right one), a trailer passed
+over at no cost (the ticket for half of its places comes back), placing, right
+and wrong. The year named exactly wins a ticket whether the film stays or not,
+and never a sixth. The time to place: when it is up, a place pointed at
+counts, and without one the film is lost. A film that does not count: films,
+tickets and figures as they were, and another for the same player. The doubts:
+not by the player on turn, not at the place taken or one another doubter has,
+one each, a ticket each whatever comes of it; the film to the first doubter
+who is right, into their own line where it belongs there; the answer as soon
+as everyone in contact has had their say or no place is left, and none where
+no one has a ticket. The end: the round played out after the first full line,
+a shared win, the longest line winning, the films running out, the game ended
+by hand, played again, and back to the waiting room. Players lost and found,
+and taken out on turn, off turn, while the answer waits for them, and as the
+last of a round. One who comes while a game is under way: as many films as the
+shortest line has, a turn in the same round, no say about the film that was on
+show, and not in the game before they have a name. What a phone is told:
+nothing of the film before the answer, the guess at the year to its player
+only, who may doubt and where.
+
+The other two ways to play. Everyone at once: each points in their own line,
+the last to place brings the answer, one out of contact is not waited for,
+every film is a round. Together: one line, one purse and the misses, the
+others' places as advice, and the end with the last miss. The list of what was
+shown. A list of the players' own: one film in three from it as long as it and
+the others last, or a game of it alone. A match kept as data: taken up again
+it is the same, in the middle of a film, while the others doubt and at the
+answer; and what is no match, one of another form, or one with a film in a
+line that is no longer known is not taken up. A game of songs: a phone is told
+which kind of game it is, a line and the answer say who sings, and a video's
+id never leaves the big screen.
+
+Then 900 whole games by chance, 300 in each way to play, with every line
+checked for its order, every film for being in one place only and every
+ticket count for its bounds after every step, and the match the same when it
+has been packed and unpacked.
 
 The deck (`js/premiar-deck.js`): every row whole, no trailer and no film
 twice, the addresses written right (also for a file name with a question
@@ -44,7 +65,20 @@ old films more often than their share of the deck.
 The songs (`js/premiar-music.js`): every row whole (a year, a title, a
 performer, a video id of YouTube's eleven characters, a length), no video
 twice, no year in a title's own right, what each setting leaves, and a game's
-draw as for the films.
+draw as for the films. Both files are made by programs (`scripts/`), the code
+around the lists too: what is changed in the one place only is a failed
+check.
+
+`test-own.js` reads lines as they may be written in a list of one's own: the
+addresses a video on YouTube is given in, a line's parts in any order, with
+every mark between them and with none, the year among figures that are not
+one, and what is said of a line that cannot be read.
+
+`test-words.js` reads the texts, the page and its script: every text is there
+in English and in Swedish with the same things to fill in; one for songs
+stands for a text there is, and says neither film nor trailer; every text
+asked for exists and is given what it has to be filled in with; and there is
+none that nothing asks for.
 
 `test-build-music.py` runs the rules of `scripts/build-music.py` on songs
 made up for it, and fetches nothing: which video is taken for a song (its
@@ -56,7 +90,7 @@ recording, is left out, with two years' grace for a group and none known
 doing no harm. It cannot say that the list is right: a year is Wikidata's,
 and a later recording by somebody who was already there is found by eye.
 
-The third drives the page in headless Chrome: a big screen of 1440 x 900 and
+The fifth drives the page in headless Chrome: a big screen of 1440 x 900 and
 phones, each a tab of a phone's size in a browser context of its own. No
 trailer is fetched from anywhere: the films are sixty made up for the test,
 each with `clip.mp4` (twenty seconds of ffmpeg's test pattern with a tone,
@@ -69,14 +103,27 @@ made with the command below) from the test's own server.
       --disable-background-timer-throttling --disable-renderer-backgrounding \
       --disable-backgrounding-occluded-windows about:blank
 
-    python3 premiar/tests/test-ui.py      # about two minutes
+    python3 premiar/tests/test-ui.py                       # every section, one after another
+    python3 premiar/tests/test-ui.py lobby local timed     # some of them
 
-Start Chrome with `--mute-audio`: the clip has a tone. Its sections:
+Start Chrome with `--mute-audio`: the clip has a tone. Each section has
+browser contexts of its own, so sections can be run side by side, each in a
+process of its own with the one browser: all of them, five at a time, took ten
+minutes on a Mac that was busy with other work. More than five at a time are
+no gain on a computer that has other work to do. What should come is waited
+for, up to four times as long as it may take on a quiet computer
+(`PM_PATIENCE` for another number of times), and the test goes on as soon as
+it has come; only what should not happen is given a moment in which it could.
+Where a clock of the game's would run out before a slow computer has looked at
+all there is to look at, the test holds it or gives it more time.
+
+The sections:
 
 - `lobby`: the code and where it leads, players added at the screen with the
-  keyboard and taken out, the settings (taken when the dialog closes, kept
-  for the next visit, and how many films they leave), the help, and the
-  start.
+  keyboard and taken out, what is shown and how it is played chosen on the
+  card, the settings (each holds as soon as it is chosen, is kept for the
+  next visit, and says how many films are left; a first year after the last
+  moves it), the help, and the start.
 - `local`: a game of two at the screen with the mouse and the keys. A
   browser that will not play before the page has been pressed (made up for
   the test) is told of, with a Play button. The trailer plays, pauses with
@@ -101,8 +148,9 @@ Start Chrome with `--mute-audio`: the clip has a tone. Its sections:
   takes the film; nothing of the film is in what a phone is sent before the
   answer. A turn taken over at the screen; a phone lost, its turn played at
   the screen, and the same phone let in again during the game with its films;
-  a new phone turned away once the game has started; a player taken out; a
-  new name.
+  a new phone let in during the game, and in it when it has a name; a player
+  taken out; a new name; and the game changed to songs and back, the phones
+  following.
 - `trailers`: films whose trailer is not there are passed over at no cost and
   do not count as shown; a trailer that never starts is said to be slow, and
   another can be asked for; and when none plays the game says so and stops
@@ -111,12 +159,16 @@ Start Chrome with `--mute-audio`: the clip has a tone. Its sections:
   every text the page names exists, a phone takes the game's language, the
   Swedish title with the answer, and the language changed during a game. And
   the game's scripts call none of the browser's own boxes.
-- `layouts`: ten players, a line of fourteen films and nine who may doubt on
-  the big screen at 1920 x 1080, 1440 x 900, 1280 x 720, 1024 x 768 and
-  820 x 1180, with nothing cut off and the picture in its shape; the end with
-  ten; the game's own page on a phone, upright and on its side; and a phone's
-  screens at five sizes, with fields of 16 px (iOS zooms into smaller ones).
-
+- `layouts`: in three parts at once, each of which can be named.
+  `layouts_ten`: ten players in the waiting room and in the game, a line of
+  fourteen films and nine who may doubt on the big screen at 1920 x 1080, 1440
+  x 900, 1280 x 720, 1024 x 768 and 820 x 1180, with nothing cut off, no name
+  of a common length cut short and the picture in its shape; the end with ten;
+  and in the low windows a laptop's browser leaves (1366 x 650, 1280 x 600 and
+  others) the button that starts the game and every player's stub in sight.
+  `layouts_small`: the game's own page on a phone, upright and on its side,
+  with a finger. `layouts_phone`: a phone's screens at five sizes, with fields
+  of 16 px (iOS zooms into smaller ones).
 - `music`: a game of music videos, with a stand-in for YouTube's player (an
   empty frame that says what a player says: the test asks nothing of
   YouTube). Settings: films or music, the other settings then speaking of
@@ -136,23 +188,25 @@ Start Chrome with `--mute-audio`: the clip has a tone. Its sections:
   words and its answer. The player's shape and least size at three window
   sizes.
 - `look`: the page's dress. A game of films as a cinema: the sign's bulbs
-  running; the curtain drawn over the picture before a trailer plays, with
-  the page's words on it and its button in reach, parted off the picture
-  while one plays, and drawn again over one held before its end; the house
-  (pelmet, wings, apron) around the picture with no part on it; the sign
-  saying right (its bulbs faster) and wrong (standing still); at the end
-  paper thrown once, in the winners' colours and gold, in nobody's way and
-  gone for the next game; none of the movement for someone who has asked for
-  less; the house at six window sizes, left out of the small ones. A game of
-  music videos as a stage, in colours of its own, where nothing of the page's
-  may share any room with YouTube's player: every element laid out and in
-  sight is measured against the player's box, and 25 places over it are
-  asked what a pointer meets there (the curtain's halves let the pointer
-  through, so asking the pointer alone would not find them), while the video
-  plays, is paused, is watched again and plays on with the answer, at five
-  window sizes; a box laid over the player unseen, to see that it would be
-  found. And the look following the choice in Settings at once, on a phone
-  too.
+  running; the curtain drawn over the picture before a trailer plays, with the
+  page's words on it and its button in reach, parted off the picture while one
+  plays, and drawn again over one held before its end; the house (pelmet,
+  wings, apron) around the picture with no part on it; the sign saying right
+  (its bulbs faster) and wrong (standing still); at the end paper thrown once,
+  in the winners' colours and gold, in nobody's way and gone for the next
+  game; none of the movement for someone who has asked for less; the house at
+  six window sizes, left out of the small ones. A game of music videos as a
+  stage, in colours of its own, where nothing of the page's may share any room
+  with YouTube's player: every element laid out and in sight is measured
+  against the player's box, and 25 places over it are asked what a pointer
+  meets there (the curtain's halves let the pointer through, so asking the
+  pointer alone would not find them), while the video plays, is paused, is
+  watched again and plays on with the answer, at five window sizes; a box laid
+  over the player unseen, to see that it would be found. A line of forty-five
+  songs in low windows: the player keeps its shape and the size YouTube asks
+  for, every year is whole on its label, and what finds no room can be
+  scrolled to. And the look following the choice in Settings at once, on a
+  phone too.
 - `room`: a room at a relay, which the section starts itself. The big screen
   opens a room and shows its code to scan, its four letters and where to
   type them, with no second step and no camera, at four sizes, the widest
@@ -180,12 +234,71 @@ Start Chrome with `--mute-audio`: the clip has a tone. Its sections:
   room's code after it is sent on to the page and is in; a site with no
   relay, where nothing of a room is shown; and a copy of the site told
   nothing about a relay, which has none and asks nothing of the site's.
+- `ways`: everyone at once, with two at the screen and two phones. The film is
+  everyone's; those at the screen place it one after another, the phones when
+  they like, each in their own line; who has placed is ticked and who has not
+  is named; the answer with a card for each, or asked for, by the first phone
+  in too; everyone right and no one right; the end with the film that fills a
+  line. And together: one line, its misses and its tickets; the places the
+  others would choose, by their names; half of the places struck out, on the
+  phones too, and passed over by the arrow keys; a wrong one with nobody to
+  doubt it; the end after three, a record or not, kept for the settings it was
+  played with, and said in the waiting room.
+- `crowd`: those two with ten players at the sizes of a big screen, low windows
+  too, while a trailer is shown and at the answer: all that is under the
+  picture, and every player's stub, on the screen with nothing sideways and a
+  picture of a fair size. A team's line of forty-five films, with every year
+  whole and every place wide enough to press.
+- `kept`: a page loaded again in the middle of a game asks whether to go on,
+  and says how the game stood; gone on with, it is the same game (the place
+  pointed at and the year typed too), in its room, with its phones back by
+  themselves; or it is started afresh with the same players. A second tab of
+  the same browser does not offer a game that is open in the first, and does
+  when the first is closed. A game more than twelve hours old, one of another
+  make and one that is no game are not offered. Where a game cannot be kept,
+  the browser asks before the page is left. It has a relay of its own, as
+  `room` has.
+- `timed`: the time to place a film stands still while the trailer plays, under
+  Help and while it is watched again, is on the phone as well, and marks its
+  last five seconds; when it is up a place pointed at counts, and without one
+  the film is lost.
+- `struck`: a film that does not count, asked about first by its name; films
+  and tickets as they were and another film for the same player; it is not
+  shown again, in this game or the next; the list of those taken out in
+  Settings, copied, and each put back.
+- `own`: a list of one's own, written over Settings and read as it is typed,
+  with the lines that cannot be read and why; alone or among the others, with
+  what is said when it is too short; a film of it in YouTube's player (the
+  stand-in) in a game that is one of films still, its last seconds kept for the
+  answer; and the list there on the next visit.
+- `sound`: how loud the trailers are, by the slider and the arrow keys, kept for
+  the next visit, and left alone until someone chooses; the keys for the
+  sound, full screen and the help, which are a field's own while one is
+  written in and go past no open dialog; the same for YouTube's player; no
+  slider where only the device's own buttons set how loud it is; and a screen
+  that is asked to stay on during a game, and let go of after it.
+- `late`: players who come while a game is under way, at the screen and by a
+  phone, up to ten and an eleventh turned away, in all three ways to play.
+- `ending`: the winner first, each with what they did; the lines, and what was
+  shown with the page of each trailer; the game as a text to copy; and a game
+  of forty films in windows from a television's to a phone's, with nothing out
+  of reach.
+- `pocket`: what a phone can do besides its turn. The rules read in the middle
+  of a game; half of the places, or another trailer, for a ticket; the trailer
+  once more when it has stopped, for the one whose turn it is; a trailer that
+  is slow; the faces, one at a time however fast they are pressed, by the
+  player's name on the big screen; and at the end its own line, with what its
+  player did. What a phone may not ask for is not done when it is asked for all
+  the same, by a message made by hand.
+
+Where something is copied, and where the screen is asked to stay on, a
+stand-in takes it: the computer's own clipboard and screen are left alone.
 
 On a Mac, `test-webkit.py` puts the page in Safari's engine (a WKWebView:
 the program of the drawing game's tests, `cyklar/tests/webkit-phone.swift`,
 built with `swiftc`), with the same server and Chrome:
 
-    python3 premiar/tests/test-webkit.py      # about 40 s
+    python3 premiar/tests/test-webkit.py      # sections as above
 
 - `phone`: a phone in Safari's engine joins a big screen in Chrome by its
   link, starts the game, plays its turn (a place, the year, the film placed)
@@ -209,8 +322,17 @@ built with `swiftc`), with the same server and Chrome:
   connection cut is found again without the big screen showing it out of
   contact; and with the relay out of reach the phone says that it is looking
   for the game, over what it shows.
+- `party`: a game for everyone at once with a time to place, in a room at the
+  tests' own relay, the big screen and a small phone (375 x 553) both in
+  Safari's engine. How it is played chosen on the card, and the menus in
+  Settings as high as the buttons beside them; the trailer, the slider and the
+  clock; the rules opened on the phone, and its turn, with the clock, on so
+  small a screen; the answer with a card for each; a face; the page loaded
+  again and the game gone on with, in its room with its phone; and the end on
+  both.
 
-It makes no sound: the clip's volume is set to nothing before anything plays.
+It makes no sound: the clip's volume is set to nothing before anything plays
+(in `party` the slider was left at nothing on an earlier visit).
 
 Every section ends by asking each page whether it asked for a text that does
 not exist. Check the ports first (`lsof -nP -iTCP:8873 -sTCP:LISTEN`, and
@@ -220,11 +342,11 @@ others, `PM_SHOTS=<folder>` saves screenshots, and sections can be named:
 
 Every page is told before its scripts run which relay the site has
 (`window.__kvotRelay`; the page in Safari's engine by `KVOT_RELAY` in its
-program's environment), and that is none in every section but `room`: no
-test talks to a relay that is in use. The `room` sections start the tests'
-own relay, `cyklar/tests/relay-local.mjs`, on port 8973 (`PM_RELAY_PORT` for
-another); it needs Node. The relay itself is tested with the drawing game
-(`cyklar/tests/test-relay.mjs`).
+program's environment), and that is none in every section but `room`, `kept`
+and `party`: no test talks to a relay that is in use. Those three start the
+tests' own relay, `cyklar/tests/relay-local.mjs`, on a port that is free
+(`PM_RELAY_PORT` for a certain one); it needs Node. The relay itself is tested
+with the drawing game (`cyklar/tests/test-relay.mjs`).
 
 The clip:
 
@@ -271,10 +393,19 @@ The clip:
   screen). The page then shows a Play button, tried here with a refusal made
   up: neither headless Chrome nor the WKWebView of `test-webkit.py`, its
   clip's volume at nothing, refuses.
+- **How loud it is on a real device.** That Safari on an iPhone or an iPad lets
+  no page set it, so that the slider is left out there, was made up here with a
+  video whose loudness cannot be set.
+- **A screen that would really go off**, the real clipboard, and a real browser
+  closed in the middle of a game and opened the next morning: each is stood in
+  for or made up.
+- **A screen reader.** What is said to one is there and in its place; none has
+  been listened to.
 - **How the look looks.** The tests measure where things are and what moves;
   that the cinema and the stage please the eye was judged from screenshots,
   in Chrome and in Safari's engine, not on a television across a room. That
   nothing lies on YouTube's player is measured against a stand-in of the
   same box.
-- **How it plays with people.** The number of tickets, the time to doubt and
-  how much of a trailer is shown were chosen without anyone playing.
+- **How it plays with people.** The number of tickets, the times to place and
+  to doubt, how much of a trailer is shown, the misses a team has, and what
+  half of the places costs were chosen without anyone playing.

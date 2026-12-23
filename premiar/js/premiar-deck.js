@@ -18,6 +18,7 @@
      PM_DECK.count(settings)            how many those are
      PM_DECK.draw(settings, recent, rand, n)   n of them for a game
      PM_DECK.url(card)                  where its trailer is played from
+     PM_DECK.page(card)                 the page there that it is on
    ========================================================================== */
 
 const PM_DECK = (() => {
@@ -2687,9 +2688,22 @@ const PM_DECK = (() => {
     return m ? ARCHIVE + m[1] + '/' + m[1] + '.' + (m[2] || 'mp4') : '';
   }
 
+  // The page of the trailer at the Archive or on Commons, for whoever
+  // wants to see all of it.
+  function page(card) {
+    const id = String(card.id);
+    if (id[0] === 'c') {
+      const at = id.slice(1).split('/');
+      return 'https://commons.wikimedia.org/wiki/File:' + encodeURIComponent(at[at[0] === 'transcoded' ? 3 : 2]);
+    }
+    const m = /^i(\d+)/.exec(id);
+    return m ? 'https://archive.org/details/turner_video_' + m[1] : '';
+  }
+
   function pool(settings) {
     const s = settings || {};
-    return all().filter((c) => (s.pool === 'all' || c.k >= KNOWN) && (!s.from || c.y >= s.from) && (s.horror !== false || !c.h));
+    return all().filter((c) => (s.pool === 'all' || c.k >= KNOWN) && (!s.from || c.y >= s.from) && (!s.to || c.y <= s.to)
+      && (s.horror !== false || !c.h));
   }
 
   function count(settings) {
@@ -2717,7 +2731,7 @@ const PM_DECK = (() => {
       .map((x) => x[1]);
   }
 
-  return { KNOWN, all, pool, count, draw, url };
+  return { KNOWN, all, pool, count, draw, url, page };
 })();
 
 if (typeof module !== 'undefined') module.exports = PM_DECK;

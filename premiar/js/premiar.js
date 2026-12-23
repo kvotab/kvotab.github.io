@@ -11,8 +11,9 @@
                             in the game's browser, handed to the game's tab
 
    The big screen holds the match (premiar-game.js) and draws the films
-   (premiar-deck.js). A player is a phone, or someone at the big screen with
-   its mouse and keyboard. The phones talk to the big screen directly over
+   (premiar-deck.js, the songs of premiar-music.js, and those of the players'
+   own list, premiar-own.js). A player is a phone, or someone at the big
+   screen with its mouse and keyboard. The phones talk to the big screen directly over
    the Wi-Fi (cyklar-net.js: WebRTC data channels opened by a handshake each
    side shows as a QR code, cyklar-qr.js; no server). The big screen tells
    each phone what to show (a view), a phone tells what its player does.
@@ -25,6 +26,9 @@
    the game falls back on when the relay cannot be reached.
    A trailer is a file at the Internet Archive or Wikimedia Commons, played
    from there by a video element; nothing of it is kept here.
+   A game under way is written down in the browser after every change, so
+   that a page closed or loaded again can go on with it ("A game kept").
+   Every text is in premiar-words.js.
    ========================================================================== */
 
 const PM = (() => {
@@ -34,8 +38,11 @@ const PM = (() => {
   const N = CY_NET;
   const D = PM_DECK;
   const MU = PM_MUSIC;
+  const OWN = PM_OWN;
+  const { WORDS, SONG_WORDS } = PM_WORDS;
 
   const STORE = 'premiar.v1';
+  const GAME_STORE = 'premiar.game.v1';   // the game under way
   const CANONICAL = 'https://kvotab.se/premiar.html';
   const ROTATE_MS = 60000;       // the big screen's code is renewed this often
   const DOOR_FRESH_MS = 90000;   // a phone that lets others in shows the same code this long
@@ -50,6 +57,15 @@ const PM = (() => {
   const YT_API = 'https://www.youtube.com/iframe_api';    // YouTube's player: asked for when a music video is first shown
   const YT_HOST = 'https://www.youtube-nocookie.com';     // its address that sets no cookie before a video plays
   const BLOCK_MS = 4000;         // a music video neither started nor refused by then: a Play button is shown
+  const KEPT_MS = 12 * 3600000;  // a game kept is offered again for this long
+  const BACK_HOLD_MS = 15000;    // a game taken up again gives its phones this long to come back
+  const TAB_MS = 300;            // another tab that has the game says so within this
+  const STRUCK_MAX = 500;        // films the players have taken out of the game
+  const FEW = 40;                // a year to begin or to end with is offered where there are this many films
+  const REACTIONS = ['\u{1F44F}', '\u{1F602}', '\u{1F62E}', '\u{1F62C}', '\u2764\uFE0F'];   // clapping, laughing, surprised, ouch, a heart
+  const REACT_MS = 2600;         // how long one is shown
+  const REACT_GAP_MS = 350;      // a phone's next one is taken after this
+  const PLAY_KEYS = { turns: 'playTurns', all: 'playAll', team: 'playTeam' };   // the names of the ways to play
 
   const byId = (id) => document.getElementById(id);
   const root = document.documentElement;
@@ -57,493 +73,6 @@ const PM = (() => {
   let lang = root.lang === 'sv' ? 'sv' : 'en';
 
   /* ── The words ───────────────────────────────────────────────────────── */
-
-  const WORDS = {
-    en: {
-      title: 'Premiär',
-      whatFilms: 'Film trailers', whatMusic: 'Music videos', setWhat: 'What is shown',
-      ytTerms: 'YouTube’s Terms of Service', ytAnd: 'and', ytPrivacy: 'Google’s Privacy Policy', ytApply: 'apply to the player.',
-      help: 'How to play', settings: 'Settings', close: 'Close', done: 'Done', change: 'Change', language: 'Language',
-      fullscreen: 'Full screen', leaveFullscreen: 'Leave full screen',
-      joinTitle: 'Join with your phone',
-      step1: 'Scan this code with your phone’s camera.',
-      step2: 'Your phone then shows a code of its own: hold it up to this camera.',
-      camOn: 'Turn on the camera',
-      noCam: 'No camera?',
-      noCamText: 'On the phone, press “Copy as a link” under its code, get the link to this computer (a shared clipboard, a message to yourself) and paste it here, or open it in this browser. One player in is enough: they can let the others in from their phone.',
-      pasteLabel: 'A phone’s link', pastePh: 'Paste a phone’s link here', pasteGo: 'Let in',
-      wifiNote: 'The phones must be on the same Wi-Fi as this screen. They are the players’ remote controls; the trailers play here.',
-      qrNote: 'The code is renewed every minute; one just scanned still works.',
-      wifiNoteRoom: 'The phones need the internet; they need not be on the same Wi-Fi. They are the players’ remote controls; the trailers play here.',
-      roomOr: 'Or go to {addr} on the phone and type the code',
-      roomOpening: 'Opening a room…',
-      roomLost: 'No contact with the game’s server. Trying again…',
-      wayDirect: 'No internet? Join over the Wi-Fi instead',
-      wayRoom: 'Join by a room code instead',
-      wayFell: 'The game’s server cannot be reached, so the phones join over the Wi-Fi.',
-      wayRetry: 'Try the server again',
-      rejoinRoom: 'A phone that still has the game open comes back by itself. One that does not: scan the code, or go to {addr} and type {code}. You keep your place and your films.',
-      roomConn: 'Connecting to the game…',
-      awayLost: 'No contact with the game. Trying again…',
-      awayHost: 'The game is away. Waiting for it to come back…',
-      lostTextRoom: 'This phone could not reach the game. Check that the phone has an internet connection, then try again: you keep your place and your films.',
-      goneEnded: 'The game is over, or its page was closed.',
-      tryAgain: 'Try again',
-      codeLabel: 'Here to join a game? Type its code:',
-      codeTitle: 'Join a game', codeLabel2: 'Type the code on the big screen', codeField: 'The game’s code', codeGo: 'Join',
-      codeBad: 'A code is four letters.',
-      codeNone: 'No game has the code {code}. Check it on the big screen.',
-      codeBig: 'This is the big screen',
-      doorRoom: 'Or they go to {addr} on their phone and type the code',
-      camWhy: 'The camera is used only to read the phones’ codes. Nothing is recorded or sent.',
-      camStarting: 'Starting the camera…',
-      camReady: 'Hold a phone’s code up to the camera.',
-      camNone: 'No camera was found.',
-      camDenied: 'The camera was not allowed. Allow it in the browser’s address field, or use a link (below).',
-      camGot: 'A code is read: connecting…',
-      camOld: 'That code is too old. Scan the code on this screen again.',
-      camTaken: 'That code has been used. Scan the code on this screen again.',
-      camOther: 'That code belongs to another game.',
-      camNoContact: 'No contact with that phone. Is it on the same Wi-Fi as this screen?',
-      pasteBad: 'That is not a phone’s link.',
-      pasteJoin: 'That is the game’s own code. The link wanted is the one the phone shows after scanning it.',
-      players: 'Players',
-      noPlayers: 'No one yet: scan the code, or add a player who plays at this screen.',
-      addLabel: 'Name of a player at this screen', addPh: 'A player at this screen', addGo: 'Add',
-      atScreen: 'at the screen', onPhone: 'phone', offline: 'out of contact', noName: 'writing their name…',
-      remove: 'Remove {name}',
-      start: 'Start',
-      credit: 'The trailers are streamed from the Internet Archive and Wikimedia Commons; the films and their years are Wikidata’s.',
-      needPlayer: 'Add a player to start.',
-      waitNames: 'Waiting for every phone’s player to write their name.',
-      fewFilms: 'Too few films with these settings: widen them.',
-      letIn: 'Let a phone in', endGame: 'End the game', endAsk: 'End the game now?', askNo: 'Keep playing',
-      statusTurn: 'Round {r} · first to {goal} films',
-      statusFull: '{name} has {goal} films: the round is played to its end',
-      leadPlaceHere: 'Where does the film belong? Choose a place in the line, then “Place it”.',
-      leadPhone: '{name} places the film on their phone.',
-      leadOffline: '{name} is out of contact: place the film here.',
-      leadDoubt: 'Placed. Does anyone doubt it?',
-      leadDoubtArmed: '{name}: choose the place where the film belongs.',
-      leadRight: 'Right! The film joins the line.',
-      leadWrong: 'Wrong. No one gets the film.',
-      leadTaken: 'Wrong, but {taker} doubted right and takes the film.',
-      leadExact: '{name} named the year: a ticket.',
-      takeOver: 'Place it here instead',
-      yearGuess: 'The year, for a ticket', yearPh: 'optional',
-      swap: 'Another trailer (1 ticket)',
-      lock: 'Place it', revealNow: 'Show the answer', next: 'Next film',
-      doubtLocal: '{name} doubts',
-      slotFirst: 'Before {y}', slotLast: 'After {y}', slotMid: '{a} – {b}', slotSame: 'Also {a}',
-      whereFirst: 'before {y}', whereLast: 'after {y}', whereMid: 'between {a} and {b}', whereSame: 'beside {a}',
-      newFilm: 'The film', belongsHere: 'It belonged here',
-      curtainLoading: 'The trailer is on its way…',
-      curtainSlow: 'This trailer is slow to start.',
-      curtainNone: 'The trailer would not play.',
-      curtainOffline: 'No trailer can be reached. Is the internet there?',
-      curtainHeld: 'Where does it belong?',
-      curtainBlocked: 'The browser wants a press before it plays sound.',
-      play: 'Play', watchAgain: 'Watch it again', otherTrailer: 'Another trailer',
-      playPause: 'Play or pause', fromStart: 'From the start', mute: 'Sound on or off',
-      progress: 'How far the trailer has played', trailer: 'The trailer',
-      scores: 'The players',
-      film1: '1 film', filmsN: '{n} films', ticket1: '1 ticket', ticketsN: '{n} tickets',
-      overWin: '{name} wins!', overShared: '{names} share the win!', overSolo: 'A line of {n} films',
-      overLead: '{shown} trailers were shown.', overLead1: 'One trailer was shown.',
-      playAgain: 'Play again', newPlayers: 'Change players',
-      rejoinTitle: 'Back in the game',
-      rejoinText: 'Scan the code, then hold the phone up to the camera. You keep your place and your films.',
-      and: 'and',
-      showCode: 'Hold this code up to the camera of the big screen.',
-      showCodeDoor: 'Show this code to the phone whose code you scanned.',
-      connWait: 'Waiting for the big screen to read the code…',
-      connWaitDoor: 'Waiting for the other phone to read the code…',
-      connSlow: 'Still waiting. Is the camera on at the big screen? Hold the phone steady, a hand’s width or two from it.',
-      connSlowDoor: 'Still waiting. Hold the phone steady in front of the other phone’s camera.',
-      connOld: 'This code is getting old. If nothing happens, scan the game’s code again.',
-      connLink: 'In contact!',
-      noCamPhone: 'No camera on the big screen?',
-      copyLink: 'Copy as a link', sendLink: 'Send…',
-      copied: 'Copied. Paste it at the big screen, or open it in its browser.',
-      copyFailed: 'Copy the link above by hand.',
-      shareText: 'My code for Premiär',
-      aboutYou: 'Who are you?', yourName: 'Your name', ready: 'I’m in',
-      waitTitle: 'You are in',
-      waitText: 'The game is started at the big screen.',
-      waitTextVip: 'Start the game here, or at the big screen, when everyone is in.',
-      startGame: 'Start the game', doorOpen: 'Let a player in', editMe: 'Change your name',
-      phMyTurn: 'Your turn',
-      phMyLead: 'Watch the trailer on the big screen. Where does the film belong in your line?',
-      phOther: '{own} turn',
-      phOtherLead: 'Watch the trailer on the big screen.',
-      phPlaced: 'Placed', phPlacedLead: 'Now the others may doubt it.',
-      phDoubt: 'Do you doubt it?',
-      phDoubtLead: '{name} put the film {where}. If it belongs somewhere else, point at the place: a doubt costs a ticket.',
-      phDoubtWait: 'Waiting for the answer',
-      phDoubtWaitLead: '{name} put the film {where}.',
-      doubtBtn: 'Doubt it (1 ticket)', pass: 'No, it fits',
-      phRight: 'Right!', phRightLead: 'The film is yours.',
-      phWrong: 'Wrong', phWrongLead: 'It belonged {where}.',
-      phTakenMe: 'You doubted right: the film is yours!',
-      phTakenOther: '{taker} doubted right and takes the film.',
-      phOtherRight: '{name} was right', phOtherWrong: '{name} was wrong', phNoOne: 'No one gets the film.',
-      phExact: 'You named the year: a ticket!',
-      lineOf: '{own} line', yourLine: 'Your line',
-      lostTitle: 'Lost contact',
-      lostText: 'This phone lost contact with the game. To come back, scan the code on the big screen again (the button with a person and a plus sign shows it), or one on the phone of a player who is in: you keep your place and your films.',
-      badTitle: 'This link does not work', badText: 'Scan the game’s code again.',
-      refStarted: 'The game has started',
-      refStartedText: 'This game started without you. Join the next one: scan the code when the big screen is back in the waiting room.',
-      refFull: 'The game is full', refFullText: 'Ten players is the most.',
-      refRemoved: 'You were taken out of the game', refRemovedText: 'To come back, scan the game’s code again.',
-      refElsewhere: 'Playing somewhere else', refElsewhereText: 'This player has joined from another tab or phone.',
-      passTitle: 'A phone’s link',
-      passSending: 'Handing the link to the game in this browser…',
-      passTaking: 'The game has it: connecting…',
-      passDone: 'The phone is in. This tab can be closed.',
-      passOld: 'That link is too old. Scan the game’s code again on the phone.',
-      passTaken: 'That link has been used.',
-      passNoContact: 'No contact with the phone. Is it on the same Wi-Fi?',
-      passNoGame: 'No game is open in this browser. Open this link in the browser that shows the game, or paste it there.',
-      doorStep1: 'The new player scans this code with their phone’s camera.',
-      doorStep2: 'Their phone then shows a code of its own: point this phone’s camera at it.',
-      doorWait: 'Getting a code from the game…',
-      doorReady: 'Point the camera at the new phone’s code.',
-      doorGot: 'A code is read: passing it on…',
-      doorJoin: 'That is a code to join by. Point the camera at the code the new phone shows after scanning this one.',
-      doorIn: 'In! The next player can scan the new code.',
-      doorOld: 'That code is too old: the new player scans this one again.',
-      doorTaken: 'That code has been used: the new player scans this one again.',
-      doorOther: 'That code belongs to another game.',
-      doorNoContact: 'No contact with that phone. Is it on the same Wi-Fi?',
-      doorCamDenied: 'The camera was not allowed on this phone.',
-      doorCamNone: 'This phone has no camera to read with.',
-      setGoal: 'Films in a line to win',
-      setTickets: 'Tickets each at the start', none: 'None',
-      setDoubt: 'Time to doubt', secs: '{n} s',
-      setPool: 'The films', poolKnown: 'The best known', poolAll: 'More films',
-      setFrom: 'From the years', fromAll: 'All', fromOn: '{y} on',
-      setHorror: 'Horror films', with: 'With', without: 'Without',
-      setClip: 'How much of a trailer is shown first', clipAll: 'All but the end',
-      setCount: '{n} films to draw from',
-      setLocked: 'The game’s own settings can be changed in the waiting room, before a game starts.',
-      sumGoal: 'First to {goal} films', sumNoTickets: 'no tickets', sumTickets: '{n} tickets each',
-      helpBody: [
-        ['The game', [
-          'A trailer plays on the big screen. The player on turn decides where the film belongs in their line of films: before, between or after the films already there, by the year it came out. Then the title and the year are shown. If the film fits where it was put, it joins the line; if not, it is gone. A film of the same year as its neighbour fits on either side of it.',
-          'Everyone starts with one film. The game ends when a line has as many films as set (ten, unless changed) and the round has been played to its end, so that everyone has had as many turns. The longest line wins.',
-        ]],
-        ['Tickets', [
-          'Everyone starts with two tickets and can hold five. On your turn a ticket buys another trailer. Write the film’s year when you place it: named exactly, it wins you a ticket, whether the film stays or not.',
-          'When someone else has placed a film, you can spend a ticket to doubt it: point at the place where you think it belongs in their line. If they were wrong and you right, the film is yours and goes into your own line. A place can be pointed at by one doubter only, the first; a ticket spent on a doubt is gone either way. The game can also be played with no tickets (Settings).',
-        ]],
-        ['Phones and the big screen', [
-          // (the second text is the one for a site with a relay, where the phones come in by a room's code)
-          ['A player needs a phone, or a seat at the big screen. With a phone: scan the code on the big screen, then hold the code the phone shows up to the big screen’s camera. The phone is then a remote control: it shows your line and its buttons. The phones and the big screen must be on the same Wi-Fi; they talk to each other directly, with no server between them.',
-            'A player needs a phone, or a seat at the big screen. With a phone: scan the code on the big screen, or go to {addr} on the phone and type the four letters shown beside the code. The phone is then a remote control: it shows your line and its buttons. The phones and the big screen talk through a small server on the internet, which passes their messages on and keeps none of them, so each needs the internet; they need not be on the same network. A phone that is locked or leaves the page finds its way back by itself when the page is shown again. Without the internet, choose “No internet? Join over the Wi-Fi instead” under the code: the phone then scans the big screen’s code and holds the code it shows up to the big screen’s camera, and all must be on the same Wi-Fi.'],
-          'At the big screen: write a name in the waiting room. On your turn, click a place in the line (or use the arrow keys), then “Place it” (Enter). To doubt, press the button with your name, then the place. Space pauses the trailer. Whoever is on turn can always be placed for at the big screen, should a phone lose contact.',
-        ]],
-        ['The trailers', [
-          'Only the first part of a trailer is shown before the film is placed, and never its last seconds, where the date often is. The rest plays with the answer. A trailer that does not start can be swapped at no cost.',
-          'The trailers are played from the Internet Archive (archive.org) and Wikimedia Commons as you watch; nothing of them is kept by this page. The films and their years are Wikidata’s: a film’s year is that of its first showing, which for some is the year before it reached the cinemas.',
-          'The trailers are as they were made, and some are for films that are not for children. Horror films can be left out in Settings.',
-        ]],
-        ['Music videos', [
-          'In Settings the game can show music videos instead of trailers. The lines are then of songs, placed by the year the song came out; everything else is the same.',
-          'The videos are played in YouTube’s own player, straight from YouTube: YouTube’s Terms of Service (youtube.com/t/terms) and Google’s Privacy Policy (policies.google.com/privacy) apply to it, and it may show an advertisement first. The songs, their performers and their years are Wikidata’s: a song’s year is the year it first came out, as a single or on an album, which now and then is the year before its video.',
-          'It is this page, not YouTube, that stops a video after the time chosen in Settings until the song is placed; the rest plays with the answer. The player shows the video’s name, so who sings is no secret: the year is. A video that YouTube will not play here is passed over at no cost.',
-        ]],
-      ],
-    },
-    sv: {
-      title: 'Premiär',
-      whatFilms: 'Filmtrailrar', whatMusic: 'Musikvideor', setWhat: 'Vad som visas',
-      ytTerms: 'YouTubes användarvillkor', ytAnd: 'och', ytPrivacy: 'Googles integritetspolicy', ytApply: 'gäller för spelaren.',
-      help: 'Så spelar ni', settings: 'Inställningar', close: 'Stäng', done: 'Klar', change: 'Ändra', language: 'Språk',
-      fullscreen: 'Helskärm', leaveFullscreen: 'Lämna helskärm',
-      joinTitle: 'Var med från mobilen',
-      step1: 'Skanna koden med mobilens kamera.',
-      step2: 'Mobilen visar sedan en egen kod: håll upp den mot den här kameran.',
-      camOn: 'Slå på kameran',
-      noCam: 'Ingen kamera?',
-      noCamText: 'Tryck på ”Kopiera som länk” under koden på mobilen, få över länken till den här datorn (delat urklipp, ett meddelande till dig själv) och klistra in den här, eller öppna den i den här webbläsaren. Det räcker att en spelare kommer in: den kan släppa in de andra från sin mobil.',
-      pasteLabel: 'En mobils länk', pastePh: 'Klistra in en mobils länk här', pasteGo: 'Släpp in',
-      wifiNote: 'Mobilerna måste vara på samma wifi som den här skärmen. De är spelarnas fjärrkontroller; trailrarna visas här.',
-      qrNote: 'Koden byts varje minut; en nyss skannad fungerar ändå.',
-      wifiNoteRoom: 'Mobilerna behöver internet; de behöver inte vara på samma wifi. De är spelarnas fjärrkontroller; trailrarna visas här.',
-      roomOr: 'Eller gå till {addr} på mobilen och skriv koden',
-      roomOpening: 'Öppnar ett rum…',
-      roomLost: 'Ingen kontakt med spelets server. Försöker igen…',
-      wayDirect: 'Inget internet? Gå med över wifi i stället',
-      wayRoom: 'Gå med med en rumskod i stället',
-      wayFell: 'Spelets server går inte att nå, så mobilerna går med över wifi.',
-      wayRetry: 'Försök med servern igen',
-      rejoinRoom: 'En mobil som har spelet öppet kommer tillbaka av sig själv. Annars: skanna koden, eller gå till {addr} och skriv {code}. Du behåller din plats och dina filmer.',
-      roomConn: 'Ansluter till spelet…',
-      awayLost: 'Ingen kontakt med spelet. Försöker igen…',
-      awayHost: 'Spelet är borta. Väntar på att det kommer tillbaka…',
-      lostTextRoom: 'Mobilen nådde inte spelet. Kontrollera att mobilen har internet och försök igen: du behåller din plats och dina filmer.',
-      goneEnded: 'Spelet är slut, eller så har dess sida stängts.',
-      tryAgain: 'Försök igen',
-      codeLabel: 'Ska du gå med i ett spel? Skriv dess kod:',
-      codeTitle: 'Gå med i ett spel', codeLabel2: 'Skriv koden på den stora skärmen', codeField: 'Spelets kod', codeGo: 'Gå med',
-      codeBad: 'En kod är fyra bokstäver.',
-      codeNone: 'Inget spel har koden {code}. Kontrollera den på den stora skärmen.',
-      codeBig: 'Det här är den stora skärmen',
-      doorRoom: 'Eller så går de till {addr} på sin mobil och skriver koden',
-      camWhy: 'Kameran används bara för att läsa mobilernas koder. Inget spelas in eller skickas.',
-      camStarting: 'Startar kameran…',
-      camReady: 'Håll upp en mobils kod mot kameran.',
-      camNone: 'Ingen kamera hittades.',
-      camDenied: 'Kameran tilläts inte. Tillåt den i webbläsarens adressfält, eller använd en länk (nedan).',
-      camGot: 'En kod är läst: ansluter…',
-      camOld: 'Den koden är för gammal. Skanna koden på den här skärmen igen.',
-      camTaken: 'Den koden är redan använd. Skanna koden på den här skärmen igen.',
-      camOther: 'Den koden hör till ett annat spel.',
-      camNoContact: 'Ingen kontakt med den mobilen. Är den på samma wifi som den här skärmen?',
-      pasteBad: 'Det där är ingen länk från en mobil.',
-      pasteJoin: 'Det där är spelets egen kod. Länken som behövs är den som mobilen visar när den har skannat koden.',
-      players: 'Spelare',
-      noPlayers: 'Ingen än: skanna koden, eller lägg till en spelare som spelar vid den här skärmen.',
-      addLabel: 'Namn på en spelare vid den här skärmen', addPh: 'En spelare vid skärmen', addGo: 'Lägg till',
-      atScreen: 'vid skärmen', onPhone: 'mobil', offline: 'utan kontakt', noName: 'skriver sitt namn…',
-      remove: 'Ta bort {name}',
-      start: 'Starta',
-      credit: 'Trailrarna strömmas från Internet Archive och Wikimedia Commons; filmerna och deras år är Wikidatas.',
-      needPlayer: 'Lägg till en spelare för att starta.',
-      waitNames: 'Väntar på att alla mobilers spelare ska skriva sitt namn.',
-      fewFilms: 'För få filmer med de här inställningarna: vidga dem.',
-      letIn: 'Släpp in en mobil', endGame: 'Avsluta spelet', endAsk: 'Avsluta spelet nu?', askNo: 'Fortsätt spela',
-      statusTurn: 'Runda {r} · först till {goal} filmer',
-      statusFull: '{name} har {goal} filmer: rundan spelas klart',
-      leadPlaceHere: 'Var hör filmen hemma? Välj en plats i raden och sedan ”Placera”.',
-      leadPhone: '{name} placerar filmen på sin mobil.',
-      leadOffline: '{name} har ingen kontakt med spelet: placera filmen här.',
-      leadDoubt: 'Placerad. Tvivlar någon?',
-      leadDoubtArmed: '{name}: välj platsen där filmen hör hemma.',
-      leadRight: 'Rätt! Filmen går in i raden.',
-      leadWrong: 'Fel. Ingen får filmen.',
-      leadTaken: 'Fel, men {taker} tvivlade rätt och tar filmen.',
-      leadExact: '{name} prickade året: en biljett.',
-      takeOver: 'Placera här i stället',
-      yearGuess: 'Året, för en biljett', yearPh: 'frivilligt',
-      swap: 'Byt trailer (1 biljett)',
-      lock: 'Placera', revealNow: 'Visa svaret', next: 'Nästa film',
-      doubtLocal: '{name} tvivlar',
-      slotFirst: 'Före {y}', slotLast: 'Efter {y}', slotMid: '{a} – {b}', slotSame: 'Också {a}',
-      whereFirst: 'före {y}', whereLast: 'efter {y}', whereMid: 'mellan {a} och {b}', whereSame: 'vid {a}',
-      newFilm: 'Filmen', belongsHere: 'Den hörde hemma här',
-      curtainLoading: 'Trailern är på väg…',
-      curtainSlow: 'Den här trailern är seg i starten.',
-      curtainNone: 'Trailern gick inte att spela.',
-      curtainOffline: 'Ingen trailer går att nå. Finns internet?',
-      curtainHeld: 'Var hör den hemma?',
-      curtainBlocked: 'Webbläsaren vill ha ett tryck innan den spelar ljud.',
-      play: 'Spela', watchAgain: 'Se den igen', otherTrailer: 'En annan trailer',
-      playPause: 'Spela eller pausa', fromStart: 'Från början', mute: 'Ljud av eller på',
-      progress: 'Hur långt trailern har spelat', trailer: 'Trailern',
-      scores: 'Spelarna',
-      film1: '1 film', filmsN: '{n} filmer', ticket1: '1 biljett', ticketsN: '{n} biljetter',
-      overWin: '{name} vinner!', overShared: '{names} delar på segern!', overSolo: 'En rad på {n} filmer',
-      overLead: '{shown} trailrar visades.', overLead1: 'En trailer visades.',
-      playAgain: 'Spela igen', newPlayers: 'Ändra spelare',
-      rejoinTitle: 'Tillbaka i spelet',
-      rejoinText: 'Skanna koden och håll sedan upp mobilen mot kameran. Du behåller din plats och dina filmer.',
-      and: 'och',
-      showCode: 'Håll upp koden mot kameran på den stora skärmen.',
-      showCodeDoor: 'Visa koden för mobilen vars kod du skannade.',
-      connWait: 'Väntar på att den stora skärmen ska läsa koden…',
-      connWaitDoor: 'Väntar på att den andra mobilen ska läsa koden…',
-      connSlow: 'Väntar fortfarande. Är kameran på vid den stora skärmen? Håll mobilen stilla, en eller två handsbredder från den.',
-      connSlowDoor: 'Väntar fortfarande. Håll mobilen stilla framför den andra mobilens kamera.',
-      connOld: 'Den här koden börjar bli gammal. Händer inget, skanna spelets kod igen.',
-      connLink: 'Kontakt!',
-      noCamPhone: 'Ingen kamera på den stora skärmen?',
-      copyLink: 'Kopiera som länk', sendLink: 'Skicka…',
-      copied: 'Kopierad. Klistra in den vid den stora skärmen, eller öppna den i dess webbläsare.',
-      copyFailed: 'Kopiera länken ovan för hand.',
-      shareText: 'Min kod till Premiär',
-      aboutYou: 'Vem är du?', yourName: 'Ditt namn', ready: 'Jag är med',
-      waitTitle: 'Du är med',
-      waitText: 'Spelet startas vid den stora skärmen.',
-      waitTextVip: 'Starta spelet här, eller vid den stora skärmen, när alla är med.',
-      startGame: 'Starta spelet', doorOpen: 'Släpp in en spelare', editMe: 'Byt namn',
-      phMyTurn: 'Din tur',
-      phMyLead: 'Titta på trailern på den stora skärmen. Var i din rad hör filmen hemma?',
-      phOther: '{own} tur',
-      phOtherLead: 'Titta på trailern på den stora skärmen.',
-      phPlaced: 'Placerad', phPlacedLead: 'Nu får de andra tvivla.',
-      phDoubt: 'Tvivlar du?',
-      phDoubtLead: '{name} lade filmen {where}. Hör den hemma någon annanstans? Peka ut platsen: ett tvivel kostar en biljett.',
-      phDoubtWait: 'Väntar på svaret',
-      phDoubtWaitLead: '{name} lade filmen {where}.',
-      doubtBtn: 'Tvivla (1 biljett)', pass: 'Nej, det stämmer',
-      phRight: 'Rätt!', phRightLead: 'Filmen är din.',
-      phWrong: 'Fel', phWrongLead: 'Den hörde hemma {where}.',
-      phTakenMe: 'Du tvivlade rätt: filmen är din!',
-      phTakenOther: '{taker} tvivlade rätt och tar filmen.',
-      phOtherRight: '{name} hade rätt', phOtherWrong: '{name} hade fel', phNoOne: 'Ingen får filmen.',
-      phExact: 'Du prickade året: en biljett!',
-      lineOf: '{own} rad', yourLine: 'Din rad',
-      lostTitle: 'Tappade kontakten',
-      lostText: 'Den här mobilen tappade kontakten med spelet. För att komma tillbaka, skanna koden på den stora skärmen igen (knappen med en person och ett plustecken visar den), eller en på mobilen hos en spelare som är med: du behåller din plats och dina filmer.',
-      badTitle: 'Länken fungerar inte', badText: 'Skanna spelets kod igen.',
-      refStarted: 'Spelet har börjat',
-      refStartedText: 'Det här spelet började utan dig. Var med i nästa: skanna koden när den stora skärmen är tillbaka i väntrummet.',
-      refFull: 'Spelet är fullt', refFullText: 'Tio spelare är det mesta.',
-      refRemoved: 'Du togs ur spelet', refRemovedText: 'För att komma tillbaka, skanna spelets kod igen.',
-      refElsewhere: 'Spelar på annat håll', refElsewhereText: 'Den här spelaren har gått med från en annan flik eller mobil.',
-      passTitle: 'En mobils länk',
-      passSending: 'Lämnar länken till spelet i den här webbläsaren…',
-      passTaking: 'Spelet har fått den: ansluter…',
-      passDone: 'Mobilen är inne. Den här fliken kan stängas.',
-      passOld: 'Den länken är för gammal. Skanna spelets kod igen med mobilen.',
-      passTaken: 'Den länken är redan använd.',
-      passNoContact: 'Ingen kontakt med mobilen. Är den på samma wifi?',
-      passNoGame: 'Inget spel är öppet i den här webbläsaren. Öppna länken i webbläsaren som visar spelet, eller klistra in den där.',
-      doorStep1: 'Den nya spelaren skannar koden med sin mobils kamera.',
-      doorStep2: 'Mobilen visar sedan en egen kod: rikta den här mobilens kamera mot den.',
-      doorWait: 'Hämtar en kod från spelet…',
-      doorReady: 'Rikta kameran mot den nya mobilens kod.',
-      doorGot: 'En kod är läst: lämnar den vidare…',
-      doorJoin: 'Det där är en kod att gå med genom. Rikta kameran mot koden som den nya mobilen visar när den har skannat den här.',
-      doorIn: 'Inne! Nästa spelare kan skanna den nya koden.',
-      doorOld: 'Den koden är för gammal: den nya spelaren skannar den här igen.',
-      doorTaken: 'Den koden är redan använd: den nya spelaren skannar den här igen.',
-      doorOther: 'Den koden hör till ett annat spel.',
-      doorNoContact: 'Ingen kontakt med den mobilen. Är den på samma wifi?',
-      doorCamDenied: 'Kameran tilläts inte på den här mobilen.',
-      doorCamNone: 'Den här mobilen har ingen kamera att läsa med.',
-      setGoal: 'Filmer i raden för att vinna',
-      setTickets: 'Biljetter var från början', none: 'Inga',
-      setDoubt: 'Tid att tvivla', secs: '{n} s',
-      setPool: 'Filmerna', poolKnown: 'De mest kända', poolAll: 'Fler filmer',
-      setFrom: 'Från åren', fromAll: 'Alla', fromOn: '{y} och framåt',
-      setHorror: 'Skräckfilmer', with: 'Med', without: 'Utan',
-      setClip: 'Hur mycket av en trailer som visas först', clipAll: 'Allt utom slutet',
-      setCount: '{n} filmer att dra bland',
-      setLocked: 'Spelets egna inställningar ändras i väntrummet, innan ett spel startar.',
-      sumGoal: 'Först till {goal} filmer', sumNoTickets: 'utan biljetter', sumTickets: '{n} biljetter var',
-      helpBody: [
-        ['Spelet', [
-          'En trailer visas på den stora skärmen. Spelaren som är på tur bestämmer var filmen hör hemma i sin rad av filmer: före, mellan eller efter filmerna som redan ligger där, efter året den kom. Sedan visas titeln och året. Passar filmen där den lades går den in i raden; annars är den borta. En film från samma år som sin granne passar på båda sidor om den.',
-          'Alla börjar med en film. Spelet är slut när en rad har så många filmer som är inställt (tio, om inget annat valts) och rundan är färdigspelad, så att alla har haft lika många turer. Längst rad vinner.',
-        ]],
-        ['Biljetter', [
-          'Alla börjar med två biljetter och kan ha fem. På din tur köper en biljett en annan trailer. Skriv filmens år när du placerar den: prickar du det exakt vinner du en biljett, vare sig filmen stannar eller inte.',
-          'När någon annan har placerat en film kan du lägga en biljett på att tvivla: peka ut platsen där du tror att den hör hemma i deras rad. Hade de fel och du rätt är filmen din, och går in i din egen rad. En plats kan bara pekas ut av en tvivlare, den första; en biljett som lagts på ett tvivel är borta hur det än går. Spelet kan också spelas utan biljetter (Inställningar).',
-        ]],
-        ['Mobiler och den stora skärmen', [
-          ['En spelare behöver en mobil, eller en plats vid den stora skärmen. Med mobil: skanna koden på den stora skärmen och håll sedan upp koden som mobilen visar mot den stora skärmens kamera. Mobilen är sedan en fjärrkontroll: den visar din rad och dess knappar. Mobilerna och den stora skärmen måste vara på samma wifi; de pratar direkt med varandra, utan någon server emellan.',
-            'En spelare behöver en mobil, eller en plats vid den stora skärmen. Med mobil: skanna koden på den stora skärmen, eller gå till {addr} på mobilen och skriv de fyra bokstäverna som står bredvid koden. Mobilen är sedan en fjärrkontroll: den visar din rad och dess knappar. Mobilerna och den stora skärmen pratar via en liten server på internet, som skickar deras meddelanden vidare och inte sparar något av dem, så alla behöver internet; de behöver inte vara på samma nätverk. En mobil som låses eller lämnar sidan hittar tillbaka av sig själv när sidan visas igen. Utan internet: välj ”Inget internet? Gå med över wifi i stället” under koden. Då skannar mobilen den stora skärmens kod och håller upp koden den visar mot den stora skärmens kamera, och alla måste vara på samma wifi.'],
-          'Vid den stora skärmen: skriv ett namn i väntrummet. På din tur klickar du på en plats i raden (eller använder piltangenterna) och sedan på ”Placera” (Enter). För att tvivla trycker du på knappen med ditt namn och sedan på platsen. Mellanslag pausar trailern. Den som är på tur kan alltid placeras åt vid den stora skärmen, om en mobil skulle tappa kontakten.',
-        ]],
-        ['Trailrarna', [
-          'Bara den första delen av en trailer visas innan filmen placeras, och aldrig dess sista sekunder, där datumet ofta står. Resten spelas med svaret. En trailer som inte startar kan bytas utan kostnad.',
-          'Trailrarna spelas från Internet Archive (archive.org) och Wikimedia Commons medan ni tittar; inget av dem sparas av den här sidan. Filmerna och deras år är Wikidatas: en films år är året för dess första visning, som för en del är året innan den kom på bio.',
-          'Trailrarna är som de gjordes, och en del är för filmer som inte är för barn. Skräckfilmer kan väljas bort i Inställningar.',
-        ]],
-        ['Musikvideor', [
-          'I Inställningar kan spelet visa musikvideor i stället för trailrar. Raderna är då av låtar, som placeras efter året låten kom ut; allt annat är likadant.',
-          'Videorna spelas i YouTubes egen spelare, direkt från YouTube: för den gäller YouTubes användarvillkor (youtube.com/t/terms) och Googles integritetspolicy (policies.google.com/privacy), och den kan visa reklam först. Låtarna, artisterna och åren är Wikidatas: en låts år är året den först kom ut, som singel eller på ett album, vilket ibland är året före videon.',
-          'Det är den här sidan, inte YouTube, som stoppar en video efter den tid som valts i Inställningar tills låten är placerad; resten spelas med svaret. Spelaren visar videons namn, så vem som sjunger är ingen hemlighet: det är året. En video som YouTube inte vill spela här hoppas över utan kostnad.',
-        ]],
-      ],
-    },
-  };
-
-  // A game of music videos says "song" where a game of trailers says
-  // "film": these words take the place of those above, key for key.
-  const SONG_WORDS = {
-    en: {
-      wifiNote: 'The phones must be on the same Wi-Fi as this screen. They are the players’ remote controls; the music videos play here.',
-      wifiNoteRoom: 'The phones need the internet; they need not be on the same Wi-Fi. They are the players’ remote controls; the music videos play here.',
-      rejoinRoom: 'A phone that still has the game open comes back by itself. One that does not: scan the code, or go to {addr} and type {code}. You keep your place and your songs.',
-      lostTextRoom: 'This phone could not reach the game. Check that the phone has an internet connection, then try again: you keep your place and your songs.',
-      credit: 'The music videos are played in YouTube’s own player; the songs and their years are Wikidata’s.',
-      fewFilms: 'Too few songs with these settings: widen them.',
-      statusTurn: 'Round {r} · first to {goal} songs',
-      statusFull: '{name} has {goal} songs: the round is played to its end',
-      leadPlaceHere: 'Where does the song belong? Choose a place in the line, then “Place it”.',
-      leadPhone: '{name} places the song on their phone.',
-      leadOffline: '{name} is out of contact: place the song here.',
-      leadDoubtArmed: '{name}: choose the place where the song belongs.',
-      leadRight: 'Right! The song joins the line.',
-      leadWrong: 'Wrong. No one gets the song.',
-      leadTaken: 'Wrong, but {taker} doubted right and takes the song.',
-      swap: 'Another song (1 ticket)',
-      next: 'Next song',
-      newFilm: 'The song',
-      curtainLoading: 'The video is on its way…',
-      curtainSlow: 'This video is slow to start.',
-      curtainNone: 'The video would not play.',
-      curtainOffline: 'No video can be reached. Is the internet there, and is YouTube let through?',
-      otherTrailer: 'Another song',
-      progress: 'How far the video has played', trailer: 'The music video',
-      film1: '1 song', filmsN: '{n} songs',
-      overSolo: 'A line of {n} songs',
-      overLead: '{shown} songs were played.', overLead1: 'One song was played.',
-      rejoinText: 'Scan the code, then hold the phone up to the camera. You keep your place and your songs.',
-      phMyLead: 'Watch the video on the big screen. Where does the song belong in your line?',
-      phOtherLead: 'Watch the video on the big screen.',
-      phDoubtLead: '{name} put the song {where}. If it belongs somewhere else, point at the place: a doubt costs a ticket.',
-      phDoubtWaitLead: '{name} put the song {where}.',
-      phRightLead: 'The song is yours.',
-      phTakenMe: 'You doubted right: the song is yours!',
-      phTakenOther: '{taker} doubted right and takes the song.',
-      phNoOne: 'No one gets the song.',
-      lostText: 'This phone lost contact with the game. To come back, scan the code on the big screen again (the button with a person and a plus sign shows it), or one on the phone of a player who is in: you keep your place and your songs.',
-      setGoal: 'Songs in a line to win',
-      setPool: 'The songs', poolAll: 'More songs',
-      setClip: 'How much of a video is shown first', clipAll: 'All of it',
-      setCount: '{n} songs to draw from',
-      sumGoal: 'First to {goal} songs',
-    },
-    sv: {
-      wifiNote: 'Mobilerna måste vara på samma wifi som den här skärmen. De är spelarnas fjärrkontroller; musikvideorna visas här.',
-      wifiNoteRoom: 'Mobilerna behöver internet; de behöver inte vara på samma wifi. De är spelarnas fjärrkontroller; musikvideorna visas här.',
-      rejoinRoom: 'En mobil som har spelet öppet kommer tillbaka av sig själv. Annars: skanna koden, eller gå till {addr} och skriv {code}. Du behåller din plats och dina låtar.',
-      lostTextRoom: 'Mobilen nådde inte spelet. Kontrollera att mobilen har internet och försök igen: du behåller din plats och dina låtar.',
-      credit: 'Musikvideorna spelas i YouTubes egen spelare; låtarna och deras år är Wikidatas.',
-      fewFilms: 'För få låtar med de här inställningarna: vidga dem.',
-      statusTurn: 'Runda {r} · först till {goal} låtar',
-      statusFull: '{name} har {goal} låtar: rundan spelas klart',
-      leadPlaceHere: 'Var hör låten hemma? Välj en plats i raden och sedan ”Placera”.',
-      leadPhone: '{name} placerar låten på sin mobil.',
-      leadOffline: '{name} har ingen kontakt med spelet: placera låten här.',
-      leadDoubtArmed: '{name}: välj platsen där låten hör hemma.',
-      leadRight: 'Rätt! Låten går in i raden.',
-      leadWrong: 'Fel. Ingen får låten.',
-      leadTaken: 'Fel, men {taker} tvivlade rätt och tar låten.',
-      swap: 'Byt låt (1 biljett)',
-      next: 'Nästa låt',
-      newFilm: 'Låten',
-      curtainLoading: 'Videon är på väg…',
-      curtainSlow: 'Den här videon är seg i starten.',
-      curtainNone: 'Videon gick inte att spela.',
-      curtainOffline: 'Ingen video går att nå. Finns internet, och släpps YouTube igenom?',
-      otherTrailer: 'En annan låt',
-      progress: 'Hur långt videon har spelat', trailer: 'Musikvideon',
-      film1: '1 låt', filmsN: '{n} låtar',
-      overSolo: 'En rad på {n} låtar',
-      overLead: '{shown} låtar spelades.', overLead1: 'En låt spelades.',
-      rejoinText: 'Skanna koden och håll sedan upp mobilen mot kameran. Du behåller din plats och dina låtar.',
-      phMyLead: 'Titta på videon på den stora skärmen. Var i din rad hör låten hemma?',
-      phOtherLead: 'Titta på videon på den stora skärmen.',
-      phDoubtLead: '{name} lade låten {where}. Hör den hemma någon annanstans? Peka ut platsen: ett tvivel kostar en biljett.',
-      phDoubtWaitLead: '{name} lade låten {where}.',
-      phRightLead: 'Låten är din.',
-      phTakenMe: 'Du tvivlade rätt: låten är din!',
-      phTakenOther: '{taker} tvivlade rätt och tar låten.',
-      phNoOne: 'Ingen får låten.',
-      lostText: 'Den här mobilen tappade kontakten med spelet. För att komma tillbaka, skanna koden på den stora skärmen igen (knappen med en person och ett plustecken visar den), eller en på mobilen hos en spelare som är med: du behåller din plats och dina låtar.',
-      setGoal: 'Låtar i raden för att vinna',
-      setPool: 'Låtarna', poolAll: 'Fler låtar',
-      setClip: 'Hur mycket av en video som visas först', clipAll: 'Hela',
-      setCount: '{n} låtar att dra bland',
-      sumGoal: 'Först till {goal} låtar',
-    },
-  };
 
   // Whether the game is one of music videos: its words then speak of songs.
   function music() {
@@ -580,9 +109,21 @@ const PM = (() => {
   }
 
   const filmsText = (n) => (n === 1 ? t('film1') : t('filmsN', { n }));
+  const lineText = (n) => (n === 1 ? t('overSolo1') : t('overSolo', { n }));
   const ticketsText = (n) => (n === 1 ? t('ticket1') : t('ticketsN', { n }));
+  const missesText = (n) => (n <= 0 ? t('missLeft0') : n === 1 ? t('missLeft1') : t('missLeftN', { n }));
+  const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+  // What a player did in a game, in figures.
+  function figures(st) {
+    const parts = [t('figRight', { n: st.placed }), t('figWrong', { n: st.missed })];
+    if (st.taken) parts.push(t('figTaken', { n: st.taken }));
+    if (st.exact) parts.push(st.exact === 1 ? t('figYear1') : t('figYears', { n: st.exact }));
+    return parts.join(' · ');
+  }
 
   let wordsOf = null;      // whether the page's standing texts are those of a game of songs
+  let syncFullscreen = null;   // the full-screen button's name follows what it does
 
   function applyWords() {
     root.lang = lang;
@@ -596,6 +137,7 @@ const PM = (() => {
       if (e.hasAttribute('title')) e.title = s;
     });
     document.querySelectorAll('[data-t-ph]').forEach((e) => { e.placeholder = t(e.getAttribute('data-t-ph')); });
+    if (syncFullscreen) syncFullscreen();
   }
 
   function setLang(l) {
@@ -625,8 +167,9 @@ const PM = (() => {
     try { return JSON.parse(localStorage.getItem(key) || 'null') || {}; } catch (e) { return {}; }
   }
 
+  // Whether it could be written (else what it holds is for this visit only).
   function saveStore(key, v) {
-    try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* for this visit only */ }
+    try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch (e) { return false; }
   }
 
   function randomId() {
@@ -651,6 +194,50 @@ const PM = (() => {
     return span;
   }
 
+  // Where a player plays: a screen on its foot, or a phone.
+  function kindIcon(local) {
+    const box = document.createElement('i');
+    box.innerHTML = `<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${
+      local ? 'M2 2.8h12v8.4H2zM5.4 13.9h5.2' : 'M5.2 1.5h5.6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5.2a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1zM7.3 12.1h1.4'}"/></svg>`;
+    return box.firstChild;
+  }
+
+  // What is on the clipboard next, if the browser lets the page put it there.
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) { return false; }
+  }
+
+  // The time left, drawn: a bar that runs out, and the seconds.
+  function drawClock(box, left, total) {
+    const share = total ? Math.max(0, Math.min(1, left / total)) : 0;
+    box.querySelector('.pm-clock-fill').style.width = (share * 100).toFixed(1) + '%';
+    const secs = box.querySelector('.pm-clock-secs');
+    const n = String(Math.max(0, Math.ceil(left / 1000)));
+    if (secs.textContent !== n) secs.textContent = n;
+    box.dataset.low = String(left <= 5000);
+  }
+
+  // The screen of this device stays on, while it is wanted to.
+  const awake = { lock: null, wanted: false, asked: false };
+
+  async function keepAwake() {
+    awake.wanted = true;
+    if (!('wakeLock' in navigator) || awake.lock || awake.asked) return;
+    awake.asked = true;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      lock.addEventListener('release', () => { if (awake.lock === lock) awake.lock = null; });
+      awake.lock = lock;
+    } catch (e) { /* not allowed now */ }
+    awake.asked = false;
+    if (!awake.wanted) releaseWake();
+  }
+
+  function releaseWake() {
+    awake.wanted = false;
+    if (awake.lock) { awake.lock.release().catch(() => {}); awake.lock = null; }
+  }
+
   // Where a place in a line is, in words: "before 1975", "between 1975 and 1988".
   function whereText(line, slot) {
     if (!line.length) return '';
@@ -672,9 +259,8 @@ const PM = (() => {
 
   /* ── A line of films, drawn ──────────────────────────────────────────── */
 
-  // The line of the player on turn as it was when the film was placed: a
-  // film that went in is taken out again, and shown at its place as the
-  // answer.
+  // The line a film was placed in as it was then: a film that went in is
+  // taken out again, and shown at its place as the answer.
   function lineBefore(cur) {
     const base = cur.line.slice();
     if (cur.result && cur.result.right) base.splice(cur.result.at, 1);
@@ -689,10 +275,13 @@ const PM = (() => {
     return card;
   }
 
-  // Draws the line of the player on turn into `box`: its films, and between
+  // Draws the line the film is placed in into `box`: its films, and between
   // them the places a film can go. opts.sel: the place pointed at (the
   // player's own choice before the game has it); opts.can(i): whether place
   // i can be pressed; opts.press(i); opts.names: player id -> {name, color}.
+  // A place struck out for a ticket is crossed out, and a place that others
+  // point at (a doubt, or a team's advice) has their names, or only their
+  // colours when they are more than opts.few (two).
   function drawLine(box, v, opts) {
     const cur = v.cur;
     const o = opts || {};
@@ -701,14 +290,16 @@ const PM = (() => {
     const sel = o.sel != null ? o.sel : cur.slot;
     box.textContent = '';
     box.dataset.n = String(base.length);
-    box.dataset.size = base.length <= 5 ? 'l' : base.length <= 9 ? 'm' : 's';
+    box.dataset.size = base.length <= 5 ? 'l' : base.length <= 9 ? 'm' : base.length <= 20 ? 's' : 'xs';
     for (let i = 0; i <= base.length; i++) {
-      const can = !!(o.can && o.can(i));
+      const out = !res && cur.out.includes(i);
+      const can = !out && !!(o.can && o.can(i));
       const slot = el('button', {
         type: 'button', class: 'pm-slot', 'data-slot': i, disabled: !can,
         'aria-label': slotText(base, i), 'aria-pressed': can ? String(sel === i) : null,
       });
       slot.append(el('span', { class: 'pm-slot-label', text: slotText(base, i) }));
+      if (out) slot.classList.add('is-out');
       if (res) {
         if (cur.slot === i) {
           slot.classList.add(res.right ? 'is-right' : 'is-wrong');
@@ -726,13 +317,13 @@ const PM = (() => {
           el('span', { class: 'pm-card-year', text: '?' })));
       }
       if (o.dsel === i) slot.classList.add('is-doubt');
-      for (const d of cur.doubts) {
-        if (d.slot !== i) continue;
-        const who = o.names && o.names[d.pid];
-        const chip = el('span', { class: 'pm-chip' + (res && res.taker === d.pid ? ' pm-chip-won' : '') },
-          dot(who ? who.color : '#888'), el('span', { text: who ? who.name : '…' }));
-        slot.append(chip);
-        slot.classList.add('has-chip');
+      const marks = cur.doubts.concat(cur.tips).filter((d) => d.slot === i)
+        .map((d) => Object.assign({ name: '…', color: '#888' }, o.names && o.names[d.pid], { won: !!res && res.taker === d.pid }));
+      if (marks.length) slot.classList.add('has-chip');
+      if (marks.length > (o.few || 2)) {
+        slot.append(el('span', { class: 'pm-chip pm-chip-many', role: 'img', 'aria-label': listText(marks.map((x) => x.name)) }, marks.map((x) => dot(x.color))));
+      } else {
+        for (const x of marks) slot.append(el('span', { class: 'pm-chip' + (x.won ? ' pm-chip-won' : '') }, dot(x.color), el('span', { text: x.name })));
       }
       if (can) slot.addEventListener('click', () => o.press(i));
       box.append(slot);
@@ -760,13 +351,24 @@ const PM = (() => {
     joinUrl: '',
     note: '',               // the waiting room's line under Start
     armed: null,            // a player at the screen who is pointing out their doubt
-    takeover: -1,           // the film that is placed at the screen for a phone's player
-    yearFor: -1,            // the film the year field belongs to
-    doubtFor: -1,           // the film whose time to doubt is running
-    doubtLeft: 0,
-    doubtTotal: 0,
-    doubtAt: 0,
-    doubtTimer: null,
+    takeover: null,         // {film, pid}: the film that is placed at the screen for a phone's player
+    yearFor: '',            // the film and the player the year field belongs to
+    clock: null,            // the time there is, to doubt or to place: {kind, film, total, left, at, runs}
+    clockTimer: null,
+    pic: '',                // what the phones were last told of the picture (picNow)
+    busy: false,            // a change is being drawn (afterChange)
+    reacts: new Map(),      // player id -> {k, at, timer}: what a phone's player shows the others
+    overShows: 'lines',     // the end shows the lines, or what was shown
+    strikeFor: -1,          // the film that the question whether it counts is about
+    own: { films: '', music: '' },   // the players' own lists, as they wrote them
+    struck: [],             // the films they have taken out of the game: {id, y, t, by}
+    best: {},               // a team's longest line for each choice of settings: {n, at, names}
+    record: null,           // what this game's line is to that: {n, beaten, first}
+    gameId: '',             // the game under way, as it is kept
+    written: false,         // whether it could be
+    kept: null,             // a game kept that has not been taken up yet: {id, at, room, m}
+    asking: null,           // another tab is being asked whether it has it
+    bc: null,               // to the other tabs of this browser
     rejoin: false,
     relay: null,            // the game's end of the relay, where the site has one
     room: '',               // the room's code there
@@ -784,8 +386,28 @@ const PM = (() => {
     s.lang = lang;
     s.settings = tv.m.settings;
     s.recent = tv.recent.slice(-RECENT_MAX);
+    s.own = tv.own;
+    s.struck = tv.struck;
+    s.best = tv.best;
+    s.volume = film.volume;
     saveStore(STORE, s);
   }
+
+  // What was kept in the browser, taken in: each thing only if it is what
+  // it should be.
+  function loadTv() {
+    const kept = loadStore(STORE);
+    const own = kept.own || {};
+    tv.recent = Array.isArray(kept.recent) ? kept.recent.filter((x) => typeof x === 'string') : [];
+    tv.own = { films: typeof own.films === 'string' ? own.films : '', music: typeof own.music === 'string' ? own.music : '' };
+    tv.struck = Array.isArray(kept.struck) ? kept.struck.filter((x) => x && typeof x.id === 'string' && Number.isInteger(x.y)) : [];
+    tv.best = kept.best && typeof kept.best === 'object' && !Array.isArray(kept.best) ? kept.best : {};
+    film.volume = Number.isInteger(kept.volume) && kept.volume >= 0 && kept.volume <= 100 ? kept.volume : null;
+    film.muted = film.volume === 0;
+    return kept.settings;
+  }
+
+  const underWay = () => tv.m.phase !== 'lobby' && tv.m.phase !== 'over';
 
   function joinBase() {
     if (test.base) return test.base;
@@ -805,42 +427,185 @@ const PM = (() => {
   function startTv() {
     byId('pm-ph').hidden = true;
     byId('pm-tv').hidden = false;
-    const kept = loadStore(STORE);
-    tv.recent = Array.isArray(kept.recent) ? kept.recent.filter((x) => typeof x === 'string') : [];
-    tv.m = G.createMatch({ seed: test.seed == null ? undefined : test.seed, settings: kept.settings });
+    const settings = loadTv();
+    tv.m = G.createMatch({ seed: test.seed == null ? undefined : test.seed, settings });
     tv.camHome = byId('pm-cam').parentNode;
     wireDialogs();
     wireTv();
     wireFilm();
+    listenToTabs();
     // a room at the relay, where the site has one: the phones come in by its code
     if (N.relayAddress()) {
       tv.relay = new N.RelayHost({
         onLink: wireLink,
-        onRoom: (code) => { tv.room = code; applyWay(); },
+        onRoom: (code) => { tv.room = code; applyWay(); keepGame(); },
         onState: (state) => {
           if (state === 'lost' && tv.way === 'room') waitForRoom();
           applyWay();
         },
       });
       tv.way = 'room';
-      waitForRoom();
-      tv.relay.open();
-      // the page goes: so does the room, and its phones are told
-      window.addEventListener('pagehide', (e) => { if (!e.persisted) tv.relay.close(); });
+      // the page goes: so does the room, and its phones are told; but the
+      // phones of a game that is kept wait there for the page to come back
+      window.addEventListener('pagehide', (e) => { if (!e.persisted && !(underWay() && tv.written)) tv.relay.close(); });
     }
     if (typeof RTCPeerConnection !== 'undefined') {
       tv.host = new N.Host({ onOffer: showOffer, onUsed: offerUsed });
       tv.reader = new Reader(byId('pm-camvideo'), { facing: 'user', onText: readCode });
-      listenForLinks();
       tv.host.fresh();
       tv.rotateTimer = setInterval(() => { if (tv.m.phase === 'lobby' || tv.rejoin) tv.host.fresh(); }, ROTATE_MS);
       camIfAllowed();
     }
     showWay();
+    // (a game that could not be kept would be lost: only then does the browser ask)
     window.addEventListener('beforeunload', (e) => {
-      if (tv.m.phase !== 'lobby' && tv.m.phase !== 'over') { e.preventDefault(); e.returnValue = ''; }
+      if (underWay() && !tv.written) { e.preventDefault(); e.returnValue = ''; }
     });
     renderTv();
+    offerKept();
+  }
+
+  // The room is opened: a new one, or the one a game kept had, where its
+  // phones are waiting for it.
+  function openRoom(was) {
+    if (!tv.relay) return;
+    if (was && typeof was.key === 'string' && N.roomTyped(was.code)) {
+      tv.relay.key = was.key;
+      tv.relay.code = was.code;
+    }
+    waitForRoom();
+    tv.relay.open();
+    applyWay();
+  }
+
+  /* ── A game kept ─────────────────────────────────────────────────────── */
+
+  // The game under way is written down in the browser after every change.
+  // A page that was closed by mistake or loaded again, or that a tablet let
+  // go of, asks on its return whether to go on with it.
+
+  let cardIndex = null;
+
+  // A film by its id, whichever deck it is in.
+  function cardById(id) {
+    if (!cardIndex) cardIndex = new Map(D.all().concat(MU.all()).map((c) => [c.id, c]));
+    return cardIndex.get(id) || null;
+  }
+
+  function keepGame() {
+    if (!underWay()) { dropGame(); return; }
+    const { relay } = tv;
+    tv.written = saveStore(GAME_STORE, {
+      id: tv.gameId,
+      at: Date.now(),
+      room: relay && relay.code ? { key: relay.key, code: relay.code } : null,
+      match: G.pack(tv.m, (c) => (cardById(c.id) === c ? c.id : c)),
+    });
+  }
+
+  // (only this page's own: another tab may have a game of its own there)
+  function dropGame() {
+    if (!tv.gameId) return;
+    if (loadStore(GAME_STORE).id === tv.gameId) forgetGame();
+    tv.gameId = '';
+    tv.written = false;
+  }
+
+  function forgetGame() {
+    try { localStorage.removeItem(GAME_STORE); } catch (e) { /* nothing was kept */ }
+  }
+
+  function readKept() {
+    const k = loadStore(GAME_STORE);
+    if (typeof k.id !== 'string' || !k.id) return null;
+    const m = Math.abs(Date.now() - k.at) < KEPT_MS ? G.unpack(k.match, cardById) : null;
+    if (m) return { id: k.id, at: k.at, room: k.room, m };
+    forgetGame();
+    return null;
+  }
+
+  // At the start: a game kept is offered, unless another tab has it open.
+  async function offerKept() {
+    const kept = readKept();
+    if (!kept || await runsElsewhere(kept.id) || underWay()) { openRoom(); return; }
+    tv.kept = kept;
+    fillBack();
+    byId('pm-back').showModal();   // (the keyboard is at "Go on": autofocus)
+  }
+
+  function fillBack() {
+    const { m, at } = tv.kept;
+    const day = new Date(at).toDateString() === new Date().toDateString() ? {} : { weekday: 'long' };
+    const when = new Intl.DateTimeFormat(lang === 'sv' ? 'sv-SE' : 'en-GB', Object.assign({ hour: '2-digit', minute: '2-digit' }, day)).format(at);
+    const phones = !m.players.some((p) => p.kind === 'phone') ? '' : t(tv.relay && tv.kept.room ? 'backPhones' : 'backPhonesWifi');
+    byId('pm-back-text').textContent = [t('backText', { when }), phones].filter(Boolean).join(' ');
+    byId('pm-back-how').textContent = [t(PLAY_KEYS[m.settings.way]), statusOf(m)].join(' · ');
+    const list = byId('pm-back-list');
+    list.textContent = '';
+    if (m.team) list.append(el('li', null, el('span', { text: t('teamLine') }), el('b', { text: filmsText(m.team.line.length) })));
+    for (const p of G.playing(m)) {
+      list.append(el('li', null, dot(p.color), el('span', { text: p.name }), m.team ? null : el('b', { text: filmsText(p.line.length) })));
+    }
+  }
+
+  // The answer: the game goes on where it was, or its players are back in
+  // the waiting room. Either way its room is opened again, and its phones
+  // come back by themselves; they are waited for a while before they are
+  // shown as out of contact. (Nothing is awaited here: the press is what
+  // lets the page play sound.)
+  function takeUp(goOn) {
+    const { kept } = tv;
+    if (!kept) return;
+    tv.kept = null;
+    byId('pm-back').close();
+    if (tv.bc) tv.bc.postMessage({ t: 'taken', id: kept.id });
+    tv.m = kept.m;
+    tv.gameId = kept.id;
+    if (!goOn) G.toLobby(tv.m);
+    for (const p of tv.m.players) if (p.kind === 'phone' && p.online) hold(p.id, BACK_HOLD_MS);
+    openRoom(kept.room);
+    applyWords();
+    afterChange();
+  }
+
+  // Another tab has it, or has taken it up: this one is a game of its own.
+  function leaveKept() {
+    if (!tv.kept) return;
+    tv.kept = null;
+    byId('pm-back').close();
+    openRoom();
+  }
+
+  function runsElsewhere(id) {
+    if (!tv.bc) return Promise.resolve(false);
+    return new Promise((done) => {
+      const answer = (yes) => {
+        clearTimeout(timer);
+        tv.asking = null;
+        done(yes);
+      };
+      const timer = setTimeout(answer, TAB_MS, false);
+      tv.asking = { id, answer };
+      tv.bc.postMessage({ t: 'running?', id });
+    });
+  }
+
+  // What the other tabs of this browser say: a phone's link opened in one
+  // of them (premiar.html#a=...) is handed over by it, and tabs with the
+  // same game kept ask each other who has it.
+  function listenToTabs() {
+    if (typeof BroadcastChannel === 'undefined') return;
+    tv.bc = new BroadcastChannel('premiar');
+    tv.bc.onmessage = (e) => {
+      const d = e.data;
+      if (!d) return;
+      if (d.t === 'answer') takeLink(d);
+      else if (d.t === 'running?') { if (tv.gameId && d.id === tv.gameId && underWay()) tv.bc.postMessage({ t: 'running', id: d.id }); }
+      else if (d.t === 'running' || d.t === 'taken') {
+        if (tv.asking && tv.asking.id === d.id) tv.asking.answer(true);
+        else if (tv.kept && tv.kept.id === d.id) leaveKept();   // (offered already: the word came late)
+      }
+    };
   }
 
   /* ── Offers and the QR code ──────────────────────────────────────────── */
@@ -1187,22 +952,16 @@ const PM = (() => {
 
   // A phone's link opened in this browser (premiar.html#a=...) is handed
   // over by its tab: the game takes it, and says what became of it.
-  function listenForLinks() {
-    if (typeof BroadcastChannel === 'undefined') return;
-    const bc = new BroadcastChannel('premiar');
-    bc.onmessage = async (e) => {
-      const d = e.data;
-      if (!d || d.t !== 'answer' || typeof d.text !== 'string') return;
-      const c = N.carried(d.text);
-      if (!c || c.info.kind !== 'a') return;
-      if (c.info.tag.slice(0, 4).join() !== tv.host.room.join()) return;   // another game's, in another tab
-      bc.postMessage({ t: 'taking', text: c.packed });
-      camNote(t('camGot'), 'busy');
-      const r = await takeAnswer(c.packed);
-      noteTaken(r);
-      bc.postMessage({ t: 'took', text: c.packed, ok: r.ok, why: r.ok ? '' : r.why });
-    };
-    tv.bc = bc;
+  async function takeLink(d) {
+    if (!tv.host || typeof d.text !== 'string') return;
+    const c = N.carried(d.text);
+    if (!c || c.info.kind !== 'a') return;
+    if (c.info.tag.slice(0, 4).join() !== tv.host.room.join()) return;   // another game's, in another tab
+    tv.bc.postMessage({ t: 'taking', text: c.packed });
+    camNote(t('camGot'), 'busy');
+    const r = await takeAnswer(c.packed);
+    noteTaken(r);
+    tv.bc.postMessage({ t: 'took', text: c.packed, ok: r.ok, why: r.ok ? '' : r.why });
   }
 
   /* ── Phones that let others in ───────────────────────────────────────── */
@@ -1262,10 +1021,8 @@ const PM = (() => {
       const pid = link.pid;
       if (!pid || tv.links.get(pid) !== link) return;
       tv.links.delete(pid);
-      if (link.relay && HELD.has(why)) {
-        clearTimeout(tv.held.get(pid));
-        tv.held.set(pid, setTimeout(() => { tv.held.delete(pid); playerGone(pid); }, HOLD_MS));
-      } else playerGone(pid);
+      if (link.relay && HELD.has(why)) hold(pid, HOLD_MS);
+      else playerGone(pid);
     };
   }
 
@@ -1273,6 +1030,11 @@ const PM = (() => {
     if (tv.links.has(pid)) return;
     G.leave(tv.m, pid);
     afterChange();
+  }
+
+  function hold(pid, ms) {
+    clearTimeout(tv.held.get(pid));
+    tv.held.set(pid, setTimeout(() => { tv.held.delete(pid); playerGone(pid); }, ms));
   }
 
   function unhold(pid) {
@@ -1319,6 +1081,7 @@ const PM = (() => {
     if (msg.t === 'name') { if (G.rename(m, pid, msg.name)) afterChange(); return; }
     if (msg.t === 'start') { if (m.phase === 'lobby' && isVip(pid)) tvStart(); return; }
     if (msg.t === 'again') { if (m.phase === 'over' && isVip(pid)) tvStart(); return; }
+    if (msg.t === 'react') { react(pid, msg.k); return; }
     // the rest is about the film on show: a press that crossed a newer film is dropped
     if (msg.film !== m.film) return;
     let changed = false;
@@ -1326,7 +1089,14 @@ const PM = (() => {
       case 'pick': changed = G.pick(m, pid, msg.slot); break;
       case 'guess': changed = G.guess(m, pid, msg.year); break;
       case 'swap': changed = G.swap(m, pid).ok; break;
+      case 'halve': changed = G.halve(m, pid).ok; break;
+      case 'tip': changed = G.tip(m, pid, msg.slot == null ? null : msg.slot); break;
       case 'lock': changed = G.lock(m, pid); break;
+      // (when all place at once, the first phone in need not wait for everyone)
+      case 'reveal': changed = m.phase === 'watch' && isVip(pid) && G.reveal(m); break;
+      // the picture, for one who has the film to place
+      case 'replay': if (toPlaceIt(pid) && picNow() === 'still') replay(); break;
+      case 'other': if (toPlaceIt(pid) && picNow() === 'slow') otherTrailer(); break;
       case 'doubt': changed = G.doubt(m, pid, msg.slot).ok; break;
       case 'pass': changed = G.pass(m, pid); break;
       case 'next': if (m.phase === 'reveal') { tvNext(); } break;
@@ -1335,28 +1105,84 @@ const PM = (() => {
     if (changed) afterChange();
   }
 
+  function toPlaceIt(pid) {
+    const h = tv.m.phase === 'watch' ? G.hand(tv.m, pid) : null;
+    return !!h && !h.locked;
+  }
+
+  // What the phones are told of the picture while the film is to be placed:
+  // that it has stopped ('still') and can be watched again, or that it is
+  // slow or does not play ('slow') and another can be had at no cost.
+  function picNow() {
+    if (tv.m.phase !== 'watch') return '';
+    if (film.slow || film.state === 'failed') return 'slow';
+    return film.state === 'held' || film.state === 'ended' ? 'still' : '';
+  }
+
   function sendViews() {
     const m = tv.m;
+    const c = tv.clock;
+    const runs = windClock();
+    tv.pic = picNow();
     for (const [pid, link] of tv.links) {
       link.send({
         t: 'v', v: G.view(m, pid), lang, vip: isVip(pid),
-        left: m.phase === 'doubt' ? Math.max(0, tv.doubtLeft) : 0, total: tv.doubtTotal, held: !!tv.armed,
+        clock: c ? c.kind : '', left: c ? Math.max(0, c.left) : 0, total: c ? c.total : 0, held: !!c && !runs,
+        pic: tv.pic,
         room: tv.way === 'room' && roomOn() ? tv.room : '',   // the code a phone can let others in by
       });
     }
   }
 
+  // The picture stopped, started or failed, or something was laid over it,
+  // with no change to the match: the clock and the phones follow.
+  function pictureChanged() {
+    if (tv.busy) return;
+    if (picNow() !== tv.pic || (tv.clock && clockRuns() !== tv.clock.runs)) sendViews();
+  }
+
+  // A phone's player claps, laughs or groans: it is shown on their stub for
+  // a moment (and by their name at the end).
+  function react(pid, k) {
+    if (!Number.isInteger(k) || k < 0 || k >= REACTIONS.length || tv.m.phase === 'lobby') return;
+    const was = tv.reacts.get(pid);
+    const at = Date.now();
+    if (was && at - was.at < REACT_GAP_MS) return;
+    if (was) clearTimeout(was.timer);
+    const timer = setTimeout(() => {
+      tv.reacts.delete(pid);
+      drawReact(pid);
+    }, test.faceMs || REACT_MS);
+    tv.reacts.set(pid, { k, at, timer });
+    drawReact(pid);
+  }
+
+  function drawReact(pid) {
+    const r = tv.reacts.get(pid);
+    for (const row of document.querySelectorAll('#pm-score [data-pid], #pm-over-list [data-pid]')) {
+      if (row.dataset.pid !== pid) continue;
+      const was = row.querySelector('.pm-react');
+      if (was) was.remove();
+      if (r) (row.querySelector('.pm-over-who') || row).append(el('span', { class: 'pm-react', role: 'img', 'aria-label': t('react' + r.k), text: REACTIONS[r.k] }));
+    }
+  }
+
   /* ── The game's course ───────────────────────────────────────────────── */
 
-  // Every change to the match ends here: the clock for doubts, the screen,
-  // the trailer, the phones.
+  // Every change to the match ends here: the trailer, the clock, the screen,
+  // the game as it is kept, the phones.
   function afterChange() {
     const m = tv.m;
+    tv.busy = true;
     root.classList.toggle('pm-playing', m.phase !== 'lobby');
-    if (m.phase === 'lobby' || m.phase === 'over') closeRejoin();
-    syncDoubt();
+    if (!underWay()) closeRejoin();
+    if (m.phase === 'over' && tv.gameId) noteRecord();
     syncFilm();
+    syncClock();
     renderTv();
+    tv.busy = false;
+    keepGame();
+    if (underWay()) keepAwake(); else releaseWake();
     sendViews();
   }
 
@@ -1364,9 +1190,46 @@ const PM = (() => {
     return s && s.what === 'music' ? MU : D;
   }
 
+  // The players' own list of films, or of songs, as the reader has it.
+  const ownRead = { films: null, music: null };
+  function ownList(what) {
+    const text = tv.own[what];
+    if (!ownRead[what] || ownRead[what].text !== text) ownRead[what] = Object.assign({ text }, OWN.read(text, what));
+    return ownRead[what];
+  }
+
+  // Those of them that the settings let in.
+  function ownCards(s) {
+    if (s.own === 'no') return [];
+    const out = struckIds();
+    return ownList(s.what).cards.filter((c) => !out.has(c.id) && (!s.from || c.y >= s.from) && (!s.to || c.y <= s.to));
+  }
+
+  const struckIds = () => new Set(tv.struck.map((x) => x.id));
+
+  // How many films the settings let in: the deck's and the players' own,
+  // without those taken out of the game.
+  function countFilms(s) {
+    const ids = new Set(ownCards(s).map((c) => c.id));
+    const out = struckIds();
+    if (s.own !== 'only') for (const c of deckOf(s).pool(s)) if (!out.has(c.id)) ids.add(c.id);
+    return ids.size;
+  }
+
+  // The films of a game. The players' own come first, so that one that the
+  // deck has too is theirs. Of these too, those shown lately are left out
+  // while there are enough of the others.
   function gameCards() {
     if (test.cards) return test.cards.map((c) => Object.assign({}, c));
-    return deckOf(tv.m.settings).draw(tv.m.settings, new Set(tv.recent), Math.random, GAME_FILMS);
+    const s = tv.m.settings;
+    const recent = new Set(tv.recent);
+    const out = struckIds();
+    let own = ownCards(s);
+    const need = G.plenty(s, tv.m.players.length);
+    const fresh = own.filter((c) => !recent.has(c.id));
+    if (fresh.length >= (s.own === 'only' ? need : Math.ceil(need / 3))) own = fresh;
+    const deck = s.own === 'only' ? [] : deckOf(s).draw(s, recent, Math.random, GAME_FILMS).filter((c) => !out.has(c.id));
+    return own.concat(deck);
   }
 
   function remember(id) {
@@ -1384,10 +1247,13 @@ const PM = (() => {
       return;
     }
     tv.note = '';
-    tv.takeover = -1;
+    tv.takeover = null;
     tv.armed = null;
+    tv.gameId = randomId();
+    tv.record = null;
+    tv.overShows = 'lines';
     film.fails = 0;
-    for (const p of m.players) remember(p.line[0].id);
+    for (const x of m.team ? [m.team] : G.playing(m)) remember(x.line[0].id);
     saveTv();
     afterChange();
   }
@@ -1405,6 +1271,50 @@ const PM = (() => {
     if (!G.end(tv.m)) return;
     saveTv();
     afterChange();
+  }
+
+  // The film just answered is not to count: its year is wrong, say. It is
+  // asked about first, for films and tickets change hands, and is not shown
+  // on this device again.
+  function askStrike() {
+    const m = tv.m;
+    if (!canStrike()) return;
+    tv.strikeFor = m.film;
+    byId('pm-strikeask-title').textContent = t('strikeAsk', { title: m.cur.card.t });
+    byId('pm-strikeask').showModal();
+    byId('pm-strike-no').focus();
+    coverChanged();
+  }
+
+  const canStrike = () => tv.m.phase === 'reveal' && tv.m.deck.length > 0;
+
+  function tvStrike() {
+    const c = tv.m.cur.card;
+    G.strike(tv.m);
+    tv.struck = tv.struck.filter((x) => x.id !== c.id).concat({ id: c.id, y: c.y, t: c.t, by: c.by || '' }).slice(-STRUCK_MAX);
+    tv.armed = null;
+    saveTv();
+    afterChange();
+  }
+
+  // A team's line at the end of a game against the longest with the same
+  // settings: kept when it is longer.
+  function noteRecord() {
+    const m = tv.m;
+    if (!m.team || tv.record) return;
+    const key = recordKey(m.settings);
+    const was = tv.best[key];
+    const n = m.team.line.length;
+    tv.record = { n: was ? Math.max(was.n, n) : n, beaten: !!was && n > was.n, first: !was };
+    if (was && n <= was.n) return;
+    tv.best[key] = { n, at: Date.now(), names: G.playing(m).map((p) => p.name) };
+    saveTv();
+  }
+
+  // The settings that a team's line depends on, as a name for the record.
+  function recordKey(s) {
+    return ['what', 'misses', 'tickets', 'pool', 'own', 'from', 'to', 'clip', 'placeSec'].map((k) => s[k]).join('|')
+      + (s.what === 'films' && !s.horror ? '|no horror' : '');
   }
 
   // "End the game now?", asked by the page itself. The browser's own box
@@ -1426,57 +1336,89 @@ const PM = (() => {
     if (tv.host) tv.host.fresh();
   }
 
-  // Whether the film can be placed at the big screen now: by a player who
-  // plays there, for a phone out of contact, or when asked to.
-  function placeHere() {
+  // Who places the film at the big screen now, if anyone: a player who plays
+  // there, or one with a phone when it is out of contact or when asked to.
+  // When all place at once, those at the screen do it one after another.
+  function herePid() {
     const m = tv.m;
-    if (m.phase !== 'watch' || !m.cur || m.cur.locked) return false;
+    if (m.phase !== 'watch' || !m.cur) return null;
+    const asked = tv.takeover && tv.takeover.film === m.film && toPlaceIt(tv.takeover.pid) ? tv.takeover.pid : null;
+    if (m.cur.picks) return asked || G.atScreen(m);
     const p = G.player(m, m.cur.who);
-    return !!p && (p.kind === 'local' || !p.online || tv.takeover === m.film);
+    return p && toPlaceIt(p.id) && (p.kind === 'local' || !p.online || asked) ? p.id : null;
+  }
+
+  function placeHere() {
+    return herePid() !== null;
+  }
+
+  function takeOver(pid) {
+    tv.takeover = { film: tv.m.film, pid };
+    afterChange();
   }
 
   function localDoubters() {
     return G.doubters(tv.m).filter((p) => p.kind === 'local');
   }
 
-  /* ── The time to doubt ───────────────────────────────────────────────── */
+  /* ── The time to doubt, and to place ─────────────────────────────────── */
 
-  function syncDoubt() {
+  // One clock, for whichever of the two there is. The time to doubt runs
+  // from the moment the film is placed, and stands still while someone at
+  // the screen is pointing. The time to place (a setting) begins with the
+  // film and runs while its picture has stopped. Neither runs while
+  // something of the page's lies over the picture.
+  function syncClock() {
     const m = tv.m;
-    if (m.phase !== 'doubt') {
-      clearInterval(tv.doubtTimer);
-      tv.doubtTimer = null;
-      tv.doubtFor = -1;
-      tv.armed = null;
+    const kind = m.phase === 'doubt' ? 'doubt' : m.phase === 'watch' && m.settings.placeSec ? 'place' : '';
+    if (kind !== 'doubt' || (tv.armed && !localDoubters().some((p) => p.id === tv.armed))) tv.armed = null;
+    if (!kind) {
+      clearInterval(tv.clockTimer);
+      tv.clockTimer = null;
+      tv.clock = null;
       return;
     }
-    if (tv.armed && !localDoubters().some((p) => p.id === tv.armed)) tv.armed = null;
-    if (tv.doubtFor === m.film) return;
-    tv.doubtFor = m.film;
-    tv.doubtTotal = m.settings.doubtSec * 1000;
-    tv.doubtLeft = tv.doubtTotal;
-    tv.doubtAt = Date.now();
-    clearInterval(tv.doubtTimer);
-    tv.doubtTimer = setInterval(doubtTick, 100);
+    if (tv.clock && tv.clock.kind === kind && tv.clock.film === m.film) return;
+    const total = (kind === 'doubt' ? m.settings.doubtSec : m.settings.placeSec) * 1000;
+    tv.clock = { kind, film: m.film, total, left: total, at: Date.now(), runs: false };
+    clearInterval(tv.clockTimer);
+    tv.clockTimer = setInterval(clockTick, 100);
   }
 
-  // The clock stands still while someone at the screen is pointing.
-  function doubtTick() {
+  function clockRuns() {
+    const c = tv.clock;
+    if (!c || test.holdClock || covered()) return false;
+    return c.kind === 'doubt' ? !tv.armed : film.state === 'held' || film.state === 'ended';
+  }
+
+  // What has run since the clock was last looked at is taken off it.
+  // Returns whether it runs now.
+  function windClock() {
+    const c = tv.clock;
+    if (!c) return false;
     const now = Date.now();
-    const dt = now - tv.doubtAt;
-    tv.doubtAt = now;
-    if (!tv.armed && !test.holdClock) tv.doubtLeft -= dt;
+    if (c.runs) c.left -= now - c.at;
+    c.at = now;
+    c.runs = clockRuns();
+    return c.runs;
+  }
+
+  function clockTick() {
+    const c = tv.clock;
+    windClock();
     renderClock();
-    if (tv.doubtLeft <= 0 && tv.m.phase === 'doubt') {
-      G.reveal(tv.m);
-      afterChange();
-    }
+    if (c.left > 0) return;
+    if (c.kind === 'doubt' ? G.reveal(tv.m) : G.timeUp(tv.m)) afterChange();
   }
 
   function renderClock() {
-    const f = byId('pm-clock-fill');
-    const share = tv.doubtTotal ? Math.max(0, Math.min(1, tv.doubtLeft / tv.doubtTotal)) : 0;
-    f.style.width = (share * 100).toFixed(1) + '%';
+    const c = tv.clock;
+    const box = byId('pm-clock');
+    box.hidden = !c;
+    if (!c) return;
+    const name = t(c.kind === 'doubt' ? 'clockDoubt' : 'clockPlace');
+    if (box.getAttribute('aria-label') !== name) box.setAttribute('aria-label', name);
+    drawClock(box, c.left, c.total);
   }
 
   /* ── What is shown ───────────────────────────────────────────────────── */
@@ -1497,6 +1439,7 @@ const PM = (() => {
     slowTimer: null,
     released: false,      // the answer is out: the rest of the trailer may play
     muted: false,
+    volume: null,         // 0 to 100, once someone has chosen it: until then the player's own is left alone
     pre: null,            // a video that fetches the start of the next film's trailer
     preId: null,
   };
@@ -1509,6 +1452,7 @@ const PM = (() => {
     load(card) {
       const v = video();
       v.muted = film.muted;
+      reel.loud();
       v.src = card.u || D.url(card);
       reel.play();
     },
@@ -1538,6 +1482,7 @@ const PM = (() => {
       return Number.isFinite(d) && d > 0 ? d : 0;
     },
     mute(on) { video().muted = on; },
+    loud() { if (film.volume != null) video().volume = film.volume / 100; },
   };
 
   const tube = {
@@ -1598,6 +1543,7 @@ const PM = (() => {
         tube.on = true;
         renderFilm();         // the player is in sight before it is asked to play
         tube.mute(film.muted);
+        tube.loud();
         tube.player.loadVideoById(card.v);
         clearInterval(tube.timer);
         tube.timer = setInterval(() => { if (tube.shows() && tube.on) onTime(); }, 250);
@@ -1635,6 +1581,7 @@ const PM = (() => {
       if (!tube.player || !tube.player.mute) return;
       if (on) tube.player.mute(); else tube.player.unMute();
     },
+    loud() { if (film.volume != null && tube.player && tube.player.setVolume) tube.player.setVolume(film.volume); },
   };
 
   // What plays the card on show.
@@ -1669,15 +1616,38 @@ const PM = (() => {
     renderFilm();
   }
 
-  // How far a video plays before the film is placed. A trailer's last
-  // seconds are kept too; a music video says no date at its end.
+  // How far a video plays before the film is placed. A film's trailer is
+  // stopped before its last seconds, where the date often is (one of the
+  // players' own on YouTube too); a music video says no date at its end.
   function limitOf() {
-    const clip = tv.m.settings.clip;
-    if (screen() === tube) return clip || Infinity;
-    const d = reel.duration() || (film.card && film.card.d) || 0;
-    let lim = d > 0 ? Math.max(Math.min(d, 10), d - HOLD_BACK) : Infinity;
-    if (clip) lim = Math.min(lim, clip);
-    return lim;
+    const clip = tv.m.settings.clip || Infinity;
+    if (tv.m.settings.what === 'music') return clip;
+    const d = screen().duration() || (film.card && film.card.d) || 0;
+    return Math.min(clip, d > 0 ? Math.max(Math.min(d, 10), d - HOLD_BACK) : Infinity);
+  }
+
+  // Whether a page can set how loud a video is (on an iPhone or an iPad only
+  // its own buttons do): tried on a video that is not shown.
+  const canLoud = (() => {
+    const v = document.createElement('video');
+    try { v.volume = 0.5; } catch (e) { return false; }
+    return v.volume === 0.5;
+  })();
+
+  // Louder or quieter, 0 to 100. That turns the sound on, and 0 turns it off.
+  function setVolume(n) {
+    film.volume = Math.max(0, Math.min(100, Math.round(n)));
+    film.muted = film.volume === 0;
+    screen().loud();
+    screen().mute(film.muted);
+    renderFilm();
+  }
+
+  function toggleMute() {
+    if (film.muted && film.volume === 0) { setVolume(50); saveTv(); return; }
+    film.muted = !film.muted;
+    screen().mute(film.muted);
+    renderFilm();
   }
 
   function tryPlay() {
@@ -1812,11 +1782,10 @@ const PM = (() => {
     v.addEventListener('timeupdate', () => { if (mine()) onTime(); });
     byId('pm-playbtn').addEventListener('click', () => togglePlay());
     byId('pm-againbtn').addEventListener('click', () => replay());
-    byId('pm-mutebtn').addEventListener('click', () => {
-      film.muted = !film.muted;
-      screen().mute(film.muted);
-      renderFilm();
-    });
+    byId('pm-mutebtn').addEventListener('click', () => toggleMute());
+    byId('pm-vol').hidden = !canLoud;
+    byId('pm-vol').addEventListener('input', (e) => setVolume(Number(e.target.value)));
+    byId('pm-vol').addEventListener('change', () => saveTv());
     byId('pm-skipbtn').addEventListener('click', () => otherTrailer());
     byId('pm-curtain-other').addEventListener('click', () => otherTrailer());
     byId('pm-curtain-btn').addEventListener('click', () => {
@@ -1873,6 +1842,8 @@ const PM = (() => {
     byId('pm-skipbtn').hidden = !canSkip;
     byId('pm-playbtn').classList.toggle('is-playing', s === 'playing');
     byId('pm-mutebtn').setAttribute('aria-pressed', String(film.muted));
+    const loud = String(film.muted ? 0 : film.volume == null ? 100 : film.volume);
+    if (byId('pm-vol').value !== loud) byId('pm-vol').value = loud;
     byId('pm-stage').dataset.state = s;
     // the answer, over the picture
     const res = m.phase === 'reveal' && m.cur && m.cur.result;
@@ -1886,6 +1857,7 @@ const PM = (() => {
       byId('pm-answer-sv').textContent = sub;
       byId('pm-answer-sv').hidden = !sub;
     }
+    pictureChanged();
   }
 
   /* ── The big screen, drawn ───────────────────────────────────────────── */
@@ -1894,30 +1866,32 @@ const PM = (() => {
     return G.player(tv.m, id);
   }
 
+  // How far a game has come.
+  function statusOf(m) {
+    const s = m.settings;
+    if (m.team) return t('statusTeam', { r: m.round, left: missesText(s.misses - m.team.misses) });
+    const full = s.way === 'turns' && G.playing(m).length > 1 && G.playing(m).find((p) => p.line.length >= s.goal);
+    return full ? t('statusFull', { name: full.name, goal: s.goal }) : t('statusTurn', { r: m.round, goal: s.goal });
+  }
+
   function renderTv() {
     const m = tv.m;
     if (wordsOf !== music()) applyWords();
     const lobby = m.phase === 'lobby';
     const over = m.phase === 'over';
-    // (a question about a game that is over has no game to be about)
+    // (a question about a game that is over, or about a film no longer shown, has nothing to be about)
     if ((lobby || over) && byId('pm-ask').open) byId('pm-ask').close();
+    if (byId('pm-strikeask').open && !(canStrike() && tv.strikeFor === m.film)) byId('pm-strikeask').close();
     byId('pm-lobby').hidden = !lobby;
     byId('pm-game').hidden = lobby || over;
     byId('pm-over').hidden = !over;
-    byId('pm-letin').hidden = lobby || over || !(tv.host || tv.relay) || !m.players.some((p) => p.kind === 'phone');
+    byId('pm-letin').hidden = lobby || over;
     byId('pm-endbtn').hidden = lobby || over;
     byId('pm-rejoin').hidden = !tv.rejoin;
-    let status = '';
-    if (!lobby && !over) {
-      const full = m.players.find((p) => p.line.length >= m.settings.goal);
-      status = full && m.players.length > 1
-        ? t('statusFull', { name: full.name, goal: m.settings.goal })
-        : t('statusTurn', { r: m.round, goal: m.settings.goal });
-    }
-    byId('pm-status').textContent = status;
+    byId('pm-status').textContent = lobby || over ? '' : statusOf(m);
     // the marquee's bulbs run fast for a film placed right, and go red for one placed wrong
     const res = !lobby && !over && m.phase === 'reveal' && m.cur && m.cur.result;
-    byId('pm-tv').dataset.mood = over ? 'over' : res ? (res.right ? 'right' : 'wrong') : '';
+    byId('pm-tv').dataset.mood = over ? 'over' : res ? (rightOne(res) ? 'right' : 'wrong') : '';
     if (!over) byId('pm-confetti').textContent = '';
     if (lobby) renderLobby();
     else if (over) renderOver();
@@ -1928,19 +1902,32 @@ const PM = (() => {
     renderFilm();
   }
 
-  function settingsLine() {
-    const s = tv.m.settings;
-    return [
-      t(s.what === 'music' ? 'whatMusic' : 'whatFilms'),
-      t('sumGoal', { goal: s.goal }),
-      s.tickets ? t('sumTickets', { n: s.tickets }) : t('sumNoTickets'),
-      t(s.pool === 'all' ? 'poolAll' : 'poolKnown') + (s.from ? ', ' + t('fromOn', { y: s.from }) : ''),
-    ].join(' · ');
+  // Whether someone put the film in the right place.
+  const rightOne = (res) => (res.got ? res.got.length > 0 : res.right);
+
+  function settingsLine(s) {
+    const team = s.way === 'team';
+    const parts = [
+      !team ? t('sumGoal', { goal: s.goal }) : s.misses === 1 ? t('sumMiss1') : t('sumMissN', { n: s.misses }),
+      !s.tickets ? t('sumNoTickets') : t((team ? 'sumShare' : 'sumTicket') + (s.tickets === 1 ? '1' : team ? 'N' : 's'), { n: s.tickets }),
+    ];
+    const pool = t(s.pool === 'all' ? 'poolAll' : 'poolKnown');
+    const films = s.own === 'only' ? t('sumOwn') : usesOwn(s) ? t('sumOwnToo', { pool }) : pool;
+    const years = s.from && s.to ? t('fromTo', { a: s.from, b: s.to }) : s.from ? t('fromOn', { y: s.from }) : s.to ? t('upTo', { y: s.to }) : '';
+    parts.push(films + (years ? ', ' + years : ''));
+    if (s.placeSec) parts.push(t('sumPlace', { n: s.placeSec }));
+    return parts.join(' · ');
   }
+
+  const usesOwn = (s) => s.own !== 'no' && ownList(s.what).cards.length > 0;
+
+  const WHAT_NAMES = () => [['films', t('whatFilms')], ['music', t('whatMusic')]];
+  const WAY_NAMES = () => G.WAYS.map((w) => [w, t(PLAY_KEYS[w])]);
 
   function renderLobby() {
     const m = tv.m;
-    byId('pm-yt-terms').hidden = !music();
+    const s = m.settings;
+    byId('pm-yt-terms').hidden = !(music() || usesOwn(s));
     const list = byId('pm-plist');
     list.textContent = '';
     for (const p of m.players) {
@@ -1948,7 +1935,7 @@ const PM = (() => {
       list.append(el('li', { class: 'pm-player' + (p.name ? '' : ' pm-unnamed'), 'data-pid': p.id },
         dot(p.color),
         el('span', { class: 'pm-player-name', text: p.name || t('noName') }),
-        el('span', { class: 'pm-player-kind', text: kind }),
+        el('span', { class: 'pm-player-kind' }, kindIcon(p.kind === 'local'), el('span', { text: kind })),
         el('button', {
           type: 'button', class: 'pm-x', 'aria-label': t('remove', { name: p.name || '…' }), title: t('remove', { name: p.name || '…' }),
           onclick: () => removePlayer(p.id),
@@ -1957,13 +1944,28 @@ const PM = (() => {
     byId('pm-count').textContent = m.players.length ? `${m.players.length}` : '';
     byId('pm-empty').hidden = m.players.length > 0;
     byId('pm-addform').hidden = m.players.length >= G.MAX_PLAYERS;
-    byId('pm-setsum').textContent = settingsLine();
+    // what is shown and how it is played, chosen here; the rest in Settings
+    segment(byId('pm-pick-what'), 'pm-lobby-what', WHAT_NAMES(), s.what, false);
+    segment(byId('pm-pick-way'), 'pm-lobby-way', WAY_NAMES(), s.way, false);
+    const best = s.way === 'team' && tv.best[recordKey(s)];
+    byId('pm-wayhint').textContent = t(PLAY_KEYS[s.way] + 'Hint') + (best ? ' ' + t('bestLine', { films: filmsText(best.n) }) : '');
+    byId('pm-setsum').textContent = settingsLine(s);
     const ready = m.players.length > 0 && m.players.every((p) => p.name);
     byId('pm-start').disabled = !ready;
     const note = tv.note || (!m.players.length ? t('needPlayer') : !ready ? t('waitNames') : '');
     byId('pm-note').textContent = note;
     byId('pm-join').hidden = !(tv.host || tv.relay);
     renderCam();
+  }
+
+  // A setting chosen: it holds at once. Films or songs changes the page's
+  // words and look too, on the phones as well.
+  function choose(change) {
+    if (!G.setSettings(tv.m, change)) return;
+    tv.note = '';
+    saveTv();
+    renderTv();
+    sendViews();
   }
 
   function removePlayer(id) {
@@ -1989,124 +1991,304 @@ const PM = (() => {
     return true;
   }
 
+  // The players, a stub for each; before them a team's own, with its films,
+  // its misses and its tickets.
   function renderScores() {
     const m = tv.m;
+    const { goal, tickets, misses } = m.settings;
     const list = byId('pm-score');
     list.textContent = '';
-    list.dataset.n = String(m.players.length);
+    // (how high they are together, for the style sheet: a team's own can be two rows, the others in it are lower)
+    list.style.setProperty('--pm-rows', String(m.team ? 2 + m.order.length * 0.85 : m.order.length));
+    const purse = (n) => (tickets ? el('span', { class: 'pm-score-tickets', 'aria-label': ticketsText(n) }, ticketIcon(), el('span', { text: String(n) })) : null);
+    if (m.team) {
+      const left = misses - m.team.misses;
+      list.append(el('li', { class: 'pm-score-row pm-score-team' },
+        el('span', { class: 'pm-score-name', text: t('teamLine') }),
+        el('span', { class: 'pm-score-misses', role: 'img', 'aria-label': missesText(left) },
+          Array.from({ length: misses }, (_, i) => el('span', { class: i < m.team.misses ? 'is-missed' : '', text: '✕' }))),
+        el('span', { class: 'pm-score-count', 'aria-label': filmsText(m.team.line.length) }, el('b', { text: String(m.team.line.length) })),
+        purse(m.team.tickets)));
+    }
+    const watch = m.phase === 'watch' && !!m.cur;
     for (const id of m.order) {
       const p = playerById(id);
       if (!p) continue;
-      const on = m.cur && m.cur.who === id;
+      const h = m.cur && m.cur.picks ? G.hand(m, id) : null;
+      const on = m.cur && (m.cur.picks ? herePid() === id || !!(h && h.result && h.result.right) : m.cur.who === id);
       const li = el('li', {
-        class: 'pm-score-row' + (on ? ' is-on' : '') + (p.online ? '' : ' pm-off') + (p.line.length >= m.settings.goal ? ' is-full' : ''),
-        'data-pid': id, 'aria-current': on ? 'true' : null, title: p.online ? null : `${p.name}: ${t('offline')}`,
+        class: 'pm-score-row' + (on ? ' is-on' : '') + (p.online ? '' : ' pm-off') + (!m.team && p.line.length >= goal ? ' is-full' : ''),
+        'data-pid': id, 'aria-current': on && !(h && h.result) ? 'true' : null, title: p.online ? null : `${p.name}: ${t('offline')}`,
       },
       dot(p.color),
       el('span', { class: 'pm-score-name', text: p.name }),
-      el('span', { class: 'pm-score-count', 'aria-label': filmsText(p.line.length) },
-        el('b', { text: String(p.line.length) }), el('span', { text: '/' + m.settings.goal })));
-      if (m.settings.tickets) {
-        li.append(el('span', { class: 'pm-score-tickets', 'aria-label': ticketsText(p.tickets) }, ticketIcon(), el('span', { text: String(p.tickets) })));
+      watch && h && h.locked ? el('span', { class: 'pm-score-tick', role: 'img', 'aria-label': t('phPlaced'), text: '✓' }) : null);
+      if (m.team) {
+        const { placed, missed } = p.stats;
+        li.append(el('span', { class: 'pm-score-fig', role: 'img', 'aria-label': t('teamFigures', { right: placed, wrong: missed }) },
+          el('span', { class: 'is-good', text: `✓ ${placed}` }), el('span', { class: 'is-bad', text: `✕ ${missed}` })));
+      } else {
+        li.append(el('span', { class: 'pm-score-count', 'aria-label': filmsText(p.line.length) },
+          el('b', { text: String(p.line.length) }), el('span', { text: '/' + goal })));
+        const n = purse(p.tickets);
+        if (n) li.append(n);
       }
       list.append(li);
     }
+    for (const id of tv.reacts.keys()) drawReact(id);
   }
 
+  // Under the picture: the line the film is placed in, and what can be done
+  // there. When all place at once there is a line only while someone places
+  // at the screen; else those who have not placed yet are named, and with
+  // the answer comes what each of them did.
   function renderTurn() {
     const m = tv.m;
     const c = m.cur;
     if (!c) return;
-    const p = playerById(c.who);
-    const v = G.view(m, null);
+    const s = m.settings;
+    const all = !!c.picks;
+    const here = herePid();
+    const p = playerById(all ? here : c.who);
+    const hand = p && G.hand(m, p.id);
+    const watch = m.phase === 'watch';
+    const doubt = m.phase === 'doubt';
+    const armed = doubt && tv.armed ? playerById(tv.armed) : null;
+    const res = m.phase === 'reveal' ? c.result : null;
+    // whose line it is, and the words beside it
     const head = byId('pm-turn-head');
     head.textContent = '';
-    head.append(dot(p ? p.color : '#888'), el('span', { text: t('lineOf', { own: own(p ? p.name : '') }) }));
-    const here = placeHere();
-    const armed = m.phase === 'doubt' && tv.armed ? playerById(tv.armed) : null;
-    // the words over the line
+    if (p) head.append(dot(p.color), el('span', { text: t(m.team && m.order.length > 1 ? 'teamHead' : 'lineOf', { own: own(p.name) }) }));
+    else head.append(el('span', { text: res ? t(...everyoneText(res, c.picks)) : t('allHead') }));
     let lead = '';
-    if (m.phase === 'watch') {
-      lead = here ? t(p.kind === 'local' || tv.takeover === m.film ? 'leadPlaceHere' : 'leadOffline', { name: p.name })
-        : t('leadPhone', { name: p.name });
-    } else if (m.phase === 'doubt') {
+    if (watch) {
+      lead = here ? t(p.kind === 'local' || p.online ? 'leadPlaceHere' : 'leadOffline', { name: p.name })
+        : all ? t('allLead') : t('leadPhone', { name: p.name });
+    } else if (doubt) {
       lead = armed ? t('leadDoubtArmed', { name: armed.name }) : t('leadDoubt');
-    } else if (m.phase === 'reveal' && c.result) {
-      const r = c.result;
-      const taker = r.taker && playerById(r.taker);
-      lead = r.right ? t('leadRight') : taker ? t('leadTaken', { taker: taker.name }) : t('leadWrong');
-      if (r.ticket) lead += ' ' + t('leadExact', { name: p.name });
+    } else if (res) {
+      lead = answerText(m, res).join(' ');
     }
     const leadEl = byId('pm-turn-lead');
     if (leadEl.textContent !== lead) leadEl.textContent = lead;
-    byId('pm-turn').dataset.phase = m.phase;
-    byId('pm-turn').dataset.right = c.result ? String(c.result.right) : '';
-    // the line
-    const free = m.phase === 'doubt' && armed ? G.freeSlots(m) : [];
-    drawLine(byId('pm-line'), v, {
-      names: namesOf(v),
-      can: (i) => (here ? true : free.includes(i)),
-      press: (i) => {
-        if (placeHere()) { if (G.pick(m, c.who, i)) afterChange(); } else if (tv.armed) {
-          const who = tv.armed;
-          tv.armed = null;
-          G.doubt(m, who, i);
-          afterChange();
-        }
-      },
-    });
+    const box = byId('pm-turn');
+    box.dataset.phase = m.phase;
+    box.dataset.right = res ? String(rightOne(res)) : '';
+    box.dataset.way = s.way;
+    // the line, or everyone
+    byId('pm-line').hidden = !p;
+    byId('pm-everyone').hidden = !!p;
+    if (p) {
+      const v = G.view(m, all ? p.id : null);
+      const free = armed ? G.freeSlots(m) : [];
+      drawLine(byId('pm-line'), v, {
+        names: namesOf(v),
+        can: (i) => (here ? true : free.includes(i)),
+        press: (i) => {
+          const who = herePid();
+          if (who) { if (G.pick(m, who, i)) afterChange(); } else if (tv.armed) {
+            const by = tv.armed;
+            tv.armed = null;
+            G.doubt(m, by, i);
+            afterChange();
+          }
+        },
+      });
+    } else renderEveryone();
     // what can be pressed under it
-    const watch = m.phase === 'watch';
-    byId('pm-takeover').hidden = !(watch && !c.locked && !here && p && p.kind === 'phone');
+    byId('pm-takeover').hidden = !(watch && !all && !here && p && p.kind === 'phone');
+    byId('pm-strike').hidden = !canStrike();
     const year = byId('pm-year');
-    if (tv.yearFor !== m.film) {
-      tv.yearFor = m.film;
-      year.value = '';
+    const yearFor = `${m.film} ${here || ''}`;
+    if (tv.yearFor !== yearFor) {
+      tv.yearFor = yearFor;
+      year.value = hand && hand.year ? String(hand.year) : '';
     }
-    byId('pm-yearbox').hidden = !(here && m.settings.tickets);
+    const buys = !!here && s.tickets > 0;
+    const purse = p && G.purseOf(m, p.id);
+    byId('pm-yearbox').hidden = !buys;
+    const half = byId('pm-halve');
+    half.hidden = !(buys && G.mayHalve(m, here));
+    half.disabled = !(purse && purse.tickets > 0);
     const swap = byId('pm-swap');
-    swap.hidden = !(here && m.settings.tickets);
-    swap.disabled = !(p && p.tickets > 0 && m.deck.length > 0);
+    swap.hidden = !buys || all;
+    swap.disabled = !(purse && purse.tickets > 0 && m.deck.length > 0);
     swap.textContent = t('swap');
     const lock = byId('pm-lock');
     lock.hidden = !here;
-    lock.disabled = c.slot == null;
-    // the doubts
-    const doubt = m.phase === 'doubt';
-    byId('pm-doubtbox').hidden = !doubt;
-    if (doubt) {
-      const box = byId('pm-doubt-locals');
-      box.textContent = '';
-      for (const q of localDoubters()) {
-        box.append(el('button', {
-          type: 'button', class: 'pm-btn pm-doubtbtn', 'data-pid': q.id, 'aria-pressed': String(tv.armed === q.id), style: `--c:${q.color}`,
-          onclick: () => { tv.armed = tv.armed === q.id ? null : q.id; afterChange(); },
-        }, dot(q.color), el('span', { text: t('doubtLocal', { name: q.name }) })));
-      }
-      renderClock();
+    lock.disabled = !hand || hand.slot == null;
+    // those at the screen who may doubt
+    const locals = byId('pm-doubt-locals');
+    locals.textContent = '';
+    for (const q of localDoubters()) {
+      locals.append(el('button', {
+        type: 'button', class: 'pm-btn pm-doubtbtn', 'data-pid': q.id, 'aria-pressed': String(tv.armed === q.id), style: `--c:${q.color}`,
+        onclick: () => { tv.armed = tv.armed === q.id ? null : q.id; afterChange(); },
+      }, dot(q.color), el('span', { text: t('doubtLocal', { name: q.name }) })));
     }
+    locals.hidden = !locals.childElementCount;
+    // (when all place at once the answer need not wait for everyone)
+    const reveal = byId('pm-reveal');
+    reveal.hidden = !(doubt || (watch && G.placed(m).length));
+    reveal.classList.toggle('pm-go', !here);
     byId('pm-next').hidden = m.phase !== 'reveal';
+    renderClock();
+  }
+
+  // When all have placed: how many were right. (The arguments of t().)
+  function everyoneText(res, picks) {
+    const judged = picks.filter((h) => h.result).length;
+    const n = res.got.length;
+    if (picks.length === 1) return [n ? 'leadRight' : 'leadWrong'];
+    if (!n) return ['allNone'];
+    if (n === judged && n > 1) return ['allEvery'];
+    return n === 1 ? ['allOne', { name: (playerById(res.got[0]) || {}).name || '…' }] : ['allSome', { n, all: judged }];
+  }
+
+  // What the answer means, in sentences.
+  function answerText(m, res) {
+    const c = m.cur;
+    const nameOf = (id) => (playerById(id) || {}).name || '…';
+    if (c.picks) {
+      const named = c.picks.filter((h) => h.result && h.result.ticket).map((h) => nameOf(h.pid));
+      return named.length ? [t('leadExact', { name: listText(named) })] : [];
+    }
+    const out = [];
+    if (res.late) out.push(t('leadLate'));
+    if (res.right) out.push(t('leadRight'));
+    else if (res.taker) out.push(t('leadTaken', { taker: nameOf(res.taker) }));
+    else if (m.team) out.push(t('teamWrong', { left: missesText(m.settings.misses - m.team.misses) }));
+    else if (!res.late) out.push(t('leadWrong'));
+    if (res.ticket) out.push(t('leadExact', { name: nameOf(c.who) }));
+    return out;
+  }
+
+  // When all place at once: who has not placed yet (a press places it for
+  // them here), or, with the answer, what each of them did: the film with
+  // the years on either side of the place they chose.
+  function renderEveryone() {
+    const m = tv.m;
+    const c = m.cur;
+    const box = byId('pm-everyone');
+    box.textContent = '';
+    box.dataset.n = String(c.picks.length);
+    if (m.phase === 'watch') {
+      const waiting = c.picks.filter((h) => !h.locked).map((h) => playerById(h.pid)).filter(Boolean);
+      if (!waiting.length) return;
+      box.append(el('span', { class: 'pm-every-label', text: t('allWait') }));
+      for (const q of waiting) {
+        box.append(el('button', {
+          type: 'button', class: 'pm-btn pm-every-wait' + (q.online ? '' : ' pm-off'), 'data-pid': q.id,
+          'aria-label': t('allPlaceFor', { name: q.name }), onclick: () => takeOver(q.id),
+        }, dot(q.color), el('span', { text: q.name })));
+      }
+      return;
+    }
+    for (const h of c.picks) {
+      const q = playerById(h.pid);
+      if (!q) continue;
+      const r = h.result;
+      const cell = el('span', { class: 'pm-every' + (r && r.right ? ' is-right' : r ? ' is-wrong' : ' pm-off'), 'data-pid': q.id },
+        el('span', { class: 'pm-every-who' }, dot(q.color), el('span', { class: 'pm-every-name', text: q.name }),
+          r && r.ticket ? el('span', { class: 'pm-every-ticket', role: 'img', 'aria-label': t('gotTicket') }, ticketIcon()) : null));
+      if (!r) cell.append(el('span', { class: 'pm-every-none', text: t('offline') }));
+      else if (r.late) cell.append(el('span', { class: 'pm-every-none', text: t('noPlace') }));
+      else {
+        const line = q.line.filter((x) => x !== c.card);
+        const beside = (x) => (x ? el('span', { class: 'pm-every-year', text: String(x.y) }) : null);
+        cell.append(el('span', { class: 'pm-every-place' }, beside(line[h.slot - 1]),
+          el('span', { class: 'pm-every-film', text: `${r.right ? '✓' : '✕'} ${c.card.y}` }), beside(line[h.slot])));
+      }
+      box.append(cell);
+    }
   }
 
   function renderOver() {
     const m = tv.m;
+    const all = G.playing(m);
     const names = m.winners.map((id) => (playerById(id) || {}).name || '…');
-    const best = m.players.length ? Math.max(...m.players.map((p) => p.line.length)) : 0;
-    byId('pm-over-head').textContent = m.players.length === 1 ? t('overSolo', { n: best })
+    const best = m.team ? m.team.line.length : Math.max(0, ...all.map((p) => p.line.length));
+    byId('pm-over-head').textContent = m.team || all.length === 1 ? lineText(best)
       : names.length === 1 ? t('overWin', { name: names[0] }) : t('overShared', { names: listText(names) });
-    byId('pm-over-lead').textContent = m.shown === 1 ? t('overLead1') : t('overLead', { shown: m.shown });
+    const { record } = tv;
+    const said = !record || record.first ? '' : record.beaten ? t('overBest') : t('overBestIs', { films: filmsText(record.n) });
+    byId('pm-over-lead').textContent = [m.shown === 1 ? t('overLead1') : t('overLead', { shown: m.shown }), said].filter(Boolean).join(' ');
+    // the lines, or what was shown
+    segment(byId('pm-over-pick'), 'pm-over', [['lines', t('overLines')], ['shown', t('overShown')]], tv.overShows, false);
+    const lines = tv.overShows === 'lines';
+    byId('pm-over-list').hidden = !lines;
+    byId('pm-shown').hidden = lines;
+    if (lines) renderLines(all); else renderShown();
+    confetti(all.filter((p) => m.team || m.winners.includes(p.id)).map((p) => p.color));
+  }
+
+  function renderLines(all) {
+    const m = tv.m;
     const list = byId('pm-over-list');
     list.textContent = '';
-    const ranked = m.players.slice().sort((a, b) => b.line.length - a.line.length);
-    for (const p of ranked) {
-      const line = el('span', { class: 'pm-over-line' });
-      for (const c of p.line) line.append(cardEl(c));
+    const lineEl = (line) => {
+      const box = el('span', { class: 'pm-over-line' });
+      for (const c of line) box.append(cardEl(c));
+      return box;
+    };
+    if (m.team) {
+      list.append(el('li', { class: 'pm-over-row pm-over-team' },
+        el('span', { class: 'pm-over-who' }, el('span', { class: 'pm-over-name', text: t('teamLine') }),
+          el('span', { class: 'pm-over-count', text: filmsText(m.team.line.length) })),
+        lineEl(m.team.line)));
+    }
+    for (const p of all.slice().sort((a, b) => b.line.length - a.line.length)) {
       list.append(el('li', { class: 'pm-over-row' + (m.winners.includes(p.id) ? ' is-winner' : ''), 'data-pid': p.id },
         el('span', { class: 'pm-over-who' }, dot(p.color), el('span', { class: 'pm-over-name', text: p.name }),
-          el('span', { class: 'pm-over-count', text: filmsText(p.line.length) })),
-        line));
+          m.team ? null : el('span', { class: 'pm-over-count', text: filmsText(p.line.length) }),
+          el('span', { class: 'pm-over-fig', text: figures(p.stats) })),
+        m.team ? null : lineEl(p.line)));
     }
-    confetti(m.players.filter((p) => m.winners.includes(p.id)).map((p) => p.color));
+    for (const id of tv.reacts.keys()) drawReact(id);
+  }
+
+  // Every film of the game in the order it was shown, with the page its
+  // trailer or video is on, for whoever wants to see all of it.
+  function renderShown() {
+    const m = tv.m;
+    const list = byId('pm-shown-list');
+    list.textContent = '';
+    for (const e of m.log) {
+      const c = e.card;
+      const page = pageOf(c);
+      const got = e.got.map(playerById).filter(Boolean);
+      const title = c.t || '…';
+      list.append(el('li', { class: 'pm-shown-row' },
+        el('span', { class: 'pm-shown-year', text: String(c.y) }),
+        el('span', { class: 'pm-shown-title' },
+          page ? el('a', { href: page.url, target: '_blank', rel: 'noopener', 'aria-label': t('shownPage', { title, place: page.place }), text: title }) : el('span', { text: title }),
+          c.by ? el('span', { class: 'pm-shown-by', text: c.by }) : null),
+        el('span', { class: 'pm-shown-got' + (got.length ? '' : ' is-none') },
+          got.length ? got.map((p) => el('span', { class: 'pm-shown-who' }, dot(p.color), el('span', { text: p.name }))) : t(e.away ? 'shownAway' : 'shownNo'))));
+    }
+  }
+
+  // (by its id: y is YouTube's, c is on Commons, i at the Archive)
+  function pageOf(c) {
+    const id = String(c.id);
+    const url = id[0] === 'y' ? MU.page({ v: id.slice(1) }) : D.page(c);
+    return url ? { url, place: id[0] === 'y' ? 'YouTube' : id[0] === 'c' ? 'Wikimedia Commons' : 'archive.org' } : null;
+  }
+
+  // The same as a text, a film on each line.
+  function shownText() {
+    const nameOf = (id) => (playerById(id) || {}).name;
+    return tv.m.log.map((e) => {
+      const got = e.got.map(nameOf).filter(Boolean);
+      return `${filmText(e.card)} (${got.length ? got.join(', ') : t(e.away ? 'shownAway' : 'shownNo')})`;
+    }).join('\n');
+  }
+
+  const filmText = (c) => `${c.y} ${c.by ? c.by + ': ' : ''}${c.t}`;
+
+  async function copyInto(note, text) {
+    const ok = await copyText(text);
+    note.textContent = t(ok ? 'listCopied' : 'listNotCopied');
   }
 
   // Paper falling over the end of a game, in the winners' colours and gold:
@@ -2125,15 +2307,26 @@ const PM = (() => {
     }
   }
 
-  /* ── The phone back in ───────────────────────────────────────────────── */
+  /* ── Someone let in during the game ──────────────────────────────────── */
 
+  // A phone that comes back, or someone new: with a phone by the code, or
+  // at the screen by their name.
   function openRejoin() {
-    if (!tv.host && !tv.relay) return;
+    const m = tv.m;
+    const byCode = !!(tv.host || tv.relay);
+    const full = m.players.length >= G.MAX_PLAYERS;
     tv.rejoin = true;
     byId('pm-rejoin').hidden = false;
+    byId('pm-rejoin-text').hidden = !byCode;
+    byId('pm-rejoin-row').hidden = !byCode;
+    byId('pm-rejoin-new').setAttribute('data-t', m.team ? 'rejoinNewTeam' : 'rejoinNew');
+    byId('pm-rejoin-new').textContent = t(m.team ? 'rejoinNewTeam' : 'rejoinNew');
+    byId('pm-rejoin-new').hidden = full;
+    byId('pm-lateform').hidden = full;
+    byId('pm-latename').value = '';
     showWay();
     // (by the room's code: the code and its letters, with no camera)
-    if (tv.way !== 'room') {
+    if (tv.way !== 'room' && tv.host) {
       byId('pm-cam-slot2').append(byId('pm-cam'));
       tv.host.fresh();
       renderCam();
@@ -2166,32 +2359,39 @@ const PM = (() => {
     });
     byId('pm-endbtn').addEventListener('click', () => { if (test.noAsk) tvEnd(); else askEnd(); });
     byId('pm-ask-yes').addEventListener('click', () => { byId('pm-ask').close(); tvEnd(); });
+    byId('pm-strike').addEventListener('click', () => askStrike());
+    byId('pm-strike-yes').addEventListener('click', () => { byId('pm-strikeask').close(); tvStrike(); });
+    byId('pm-back-go').addEventListener('click', () => takeUp(true));
+    byId('pm-back-new').addEventListener('click', () => takeUp(false));
     byId('pm-again').addEventListener('click', () => tvStart());
     byId('pm-tolobby').addEventListener('click', () => tvToLobby());
+    byId('pm-over-pick').addEventListener('change', (e) => { tv.overShows = e.target.value; renderOver(); });
+    byId('pm-shown-copy').addEventListener('click', () => copyInto(byId('pm-shown-note'), shownText()));
     byId('pm-next').addEventListener('click', () => tvNext());
     byId('pm-reveal').addEventListener('click', () => { if (G.reveal(tv.m)) afterChange(); });
-    byId('pm-takeover').addEventListener('click', () => { tv.takeover = tv.m.film; afterChange(); });
-    byId('pm-lock').addEventListener('click', () => {
-      const m = tv.m;
-      if (placeHere() && G.lock(m, m.cur.who)) afterChange();
-    });
-    byId('pm-swap').addEventListener('click', () => {
-      const m = tv.m;
-      if (placeHere() && G.swap(m, m.cur.who).ok) afterChange();
-    });
+    byId('pm-takeover').addEventListener('click', () => takeOver(tv.m.cur.who));
+    byId('pm-lock').addEventListener('click', () => { if (placeHere() && G.lock(tv.m, herePid())) afterChange(); });
+    byId('pm-swap').addEventListener('click', () => { if (placeHere() && G.swap(tv.m, herePid()).ok) afterChange(); });
+    byId('pm-halve').addEventListener('click', () => { if (placeHere() && G.halve(tv.m, herePid()).ok) afterChange(); });
+    byId('pm-pick-what').addEventListener('change', (e) => choose({ what: e.target.value }));
+    byId('pm-pick-way').addEventListener('change', (e) => choose({ way: e.target.value }));
     // the year: taken as it is typed, the field itself never redrawn
     byId('pm-year').addEventListener('input', (e) => {
-      const m = tv.m;
       const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
       if (digits !== e.target.value) e.target.value = digits;
       if (!placeHere()) return;
-      if (G.guess(m, m.cur.who, digits.length === 4 ? Number(digits) : null)) sendViews();
+      if (G.guess(tv.m, herePid(), digits.length === 4 ? Number(digits) : null)) { keepGame(); sendViews(); }
     });
     byId('pm-addform').addEventListener('submit', (e) => {
       e.preventDefault();
       const field = byId('pm-addname');
       if (addLocal(field.value)) field.value = '';
       field.focus();
+    });
+    byId('pm-lateform').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (addLocal(byId('pm-latename').value)) closeRejoin();
+      else byId('pm-latename').focus();
     });
     wireFullscreen();
     // a phone's link: typed or dropped into the field and let in with the
@@ -2217,66 +2417,66 @@ const PM = (() => {
     document.addEventListener('keydown', (e) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
       if (document.querySelector('.pm-dialog[open]')) return;
-      const m = tv.m;
       const at = e.target || {};
       const tag = at.tagName || '';
-      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(tag);
-      const game = m.phase !== 'lobby' && m.phase !== 'over';
-      if (e.key === ' ' && game && !typing && !/^(BUTTON|A|SUMMARY)$/.test(tag)) {
-        e.preventDefault();
-        togglePlay();
+      const field = /^(INPUT|TEXTAREA|SELECT)$/.test(tag);              // it has keys of its own
+      const typing = field && !/^(radio|range)$/.test(at.type || '');   // and takes letters
+      const button = /^(BUTTON|A|SUMMARY)$/.test(tag);
+      const done = () => e.preventDefault();
+      if (!typing && !e.repeat) {
+        if (e.key === '?') { done(); openHelp(); return; }
+        if (e.key === 'f' || e.key === 'F') { if (!byId('pm-fsbtn').hidden) { done(); byId('pm-fsbtn').click(); } return; }
+        if ((e.key === 'm' || e.key === 'M') && underWay()) { done(); toggleMute(); return; }
+      }
+      if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !field && underWay() && canLoud) {
+        done();
+        const now = film.muted ? 0 : film.volume == null ? 100 : film.volume;
+        setVolume(now + (e.key === 'ArrowUp' ? 10 : -10));
+        saveTv();
         return;
       }
-      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !typing && placeHere()) {
-        const n = playerById(m.cur.who).line.length;
-        const cur = m.cur.slot;
-        const to = cur == null ? (e.key === 'ArrowLeft' ? 0 : n) : Math.max(0, Math.min(n, cur + (e.key === 'ArrowLeft' ? -1 : 1)));
-        e.preventDefault();
-        if (G.pick(m, m.cur.who, to)) afterChange();
+      if (e.key === ' ' && underWay() && !field && !button) { done(); togglePlay(); return; }
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !field && placeHere()) {
+        done();
+        // the next place on that side that is not struck out; the first press goes to that end of the line
+        const who = herePid();
+        const spots = G.places(tv.m, who);
+        if (e.key === 'ArrowLeft') spots.reverse();
+        const { slot } = G.hand(tv.m, who);
+        const to = slot == null ? spots[spots.length - 1] : spots[spots.indexOf(slot) + 1];
+        if (to != null && G.pick(tv.m, who, to)) afterChange();
         return;
       }
-      if (e.key !== 'Enter') return;
-      if (/^(BUTTON|A|SUMMARY)$/.test(tag)) return;      // their own press
-      if (typing && at.id !== 'pm-year') return;
-      const go = m.phase === 'lobby' ? byId('pm-start') : m.phase === 'watch' ? byId('pm-lock')
-        : m.phase === 'doubt' ? byId('pm-reveal') : m.phase === 'reveal' ? byId('pm-next') : byId('pm-again');
-      if (go && !go.hidden && !go.disabled && go.offsetParent !== null) { e.preventDefault(); go.click(); }
+      if (e.key !== 'Enter' || button || (field && at.id !== 'pm-year')) return;
+      const go = ['pm-start', 'pm-lock', 'pm-reveal', 'pm-next', 'pm-again'].map(byId)
+        .find((b) => !b.hidden && !b.disabled && b.offsetParent !== null);
+      if (go) { done(); go.click(); }
     });
   }
 
-  // The dialogs close at their buttons and at a click beside them; the
-  // settings are read when theirs closes. Once, whatever the page is.
+  // The dialogs close at their buttons and at a click beside them, but for
+  // one that wants its answer (data-firm). Once, whatever the page is.
   let dialogsWired = false;
   function wireDialogs() {
     if (dialogsWired) return;
     dialogsWired = true;
     document.querySelectorAll('.pm-dialog').forEach((d) => {
+      const firm = d.hasAttribute('data-firm');
       d.addEventListener('click', (e) => {
         if (e.target.closest('[data-close]')) d.close();
-        else if (e.target === d) d.close();
+        else if (e.target === d && !firm) d.close();
       });
+      if (firm) d.addEventListener('cancel', (e) => e.preventDefault());
       d.addEventListener('close', () => coverChanged());
     });
-    byId('pm-settings').addEventListener('close', () => {
-      if (!tv.m) return;
-      readSettings();
-      renderTv();
-      sendViews();
-    });
-    byId('pm-settings').addEventListener('change', (e) => {
-      if (!(tv.m && tv.m.phase === 'lobby')) return;
-      if (e.target && e.target.name === 'pm-what') {
-        // films or music: the other settings' words and numbers are those of the kind chosen
-        G.setSettings(tv.m, pickedSettings());
-        applyWords();
-        fillSettings();
-        renderTv();
-        sendViews();   // the phones' words and look follow at once
-        const now = document.querySelector('#pm-settings input[name="pm-what"]:checked');
-        if (now) now.focus();
-        return;
-      }
-      showCount(pickedSettings());
+    // (a browser lets a second Escape close any dialog: it is opened again while it has no answer)
+    byId('pm-back').addEventListener('close', () => { if (tv.kept && !byId('pm-back').open) byId('pm-back').showModal(); });
+    byId('pm-settings').addEventListener('change', (e) => chosen(e.target));
+    byId('pm-ownbtn').addEventListener('click', () => openOwn());
+    byId('pm-own-text').addEventListener('input', () => showOwnRead());
+    byId('pm-own').addEventListener('close', () => takeOwn());
+    byId('pm-struck-copy').addEventListener('click', () => {
+      copyInto(byId('pm-struck-note'), tv.struck.map((c) => [filmText(c), (pageOf(c) || {}).url].filter(Boolean).join(' ')).join('\n'));
     });
     byId('pm-door').addEventListener('close', () => closeDoor());
   }
@@ -2286,12 +2486,15 @@ const PM = (() => {
     const can = document.fullscreenEnabled || document.webkitFullscreenEnabled;
     btn.hidden = !can;
     const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
-    const sync = () => {
+    syncFullscreen = () => {
       const f = isFull();
       btn.classList.toggle('pm-fs-on', f);
       const s = t(f ? 'leaveFullscreen' : 'fullscreen');
       btn.setAttribute('aria-label', s);
       btn.title = s;
+    };
+    const sync = () => {
+      syncFullscreen();
       // a dialog opened before going full screen would lie under the page
       document.querySelectorAll('.pm-dialog[open]').forEach((d) => { d.close(); d.showModal(); });
     };
@@ -2309,14 +2512,20 @@ const PM = (() => {
 
   /* ── Settings and help ───────────────────────────────────────────────── */
 
+  // A row of choices, one of them made. Drawn again it is changed in place,
+  // so that the one the keyboard is at keeps it.
   function segment(box, name, options, current, off) {
-    box.querySelectorAll('label').forEach((l) => l.remove());
+    const before = box.querySelector(':scope > div');
     for (const [value, label] of options) {
       const id = `${name}-${value}`;
-      const input = el('input', { type: 'radio', name, value: String(value), id });
+      let input = byId(id);
+      if (!input) {
+        input = el('input', { type: 'radio', name, value: String(value), id });
+        box.insertBefore(el('label', { for: id }, input, el('span')), before);
+      }
       input.checked = value === current;
       input.disabled = !!off;
-      box.append(el('label', { for: id }, input, el('span', { text: label })));
+      if (input.nextSibling.textContent !== label) input.nextSibling.textContent = label;
     }
   }
 
@@ -2325,56 +2534,176 @@ const PM = (() => {
     return i ? i.value : null;
   }
 
-  function pickedSettings() {
+  // The settings as the dialog has them. A year to begin with that is later
+  // than the one to end with moves the other, whichever was chosen last.
+  function pickedSettings(last) {
+    let from = Number(byId('pm-from').value);
+    let to = Number(byId('pm-to').value);
+    if (from && to && from > to) {
+      if (last === 'pm-to') from = to - 9;
+      else to = G.TOS.includes(from + 9) ? from + 9 : 0;
+    }
     return G.cleanSettings({
       what: picked('pm-what'),
+      way: picked('pm-way'),
       goal: Number(picked('pm-goal')),
+      misses: Number(picked('pm-misses')),
       tickets: Number(picked('pm-tickets')),
+      placeSec: Number(picked('pm-place')),
       doubtSec: Number(picked('pm-doubt')),
       pool: picked('pm-pool'),
-      from: Number(picked('pm-from')),
+      own: picked('pm-own'),
+      from: G.FROMS.includes(from) ? from : 0,
+      to,
       horror: picked('pm-horror') === 'true',
       clip: Number(picked('pm-clip')),
     });
   }
 
+  // A choice made in Settings holds at once: the language always, the
+  // game's own in the waiting room.
+  function chosen(input) {
+    if (!tv.m) return;
+    if (input.name === 'pm-lang') setLang(input.value);
+    else if (tv.m.phase === 'lobby') {
+      G.setSettings(tv.m, pickedSettings(input.id));
+      tv.note = '';
+    }
+    if (wordsOf !== music()) applyWords();
+    fillSettings();
+    showWay();
+    saveTv();
+    renderTv();
+    sendViews();
+  }
+
+  // The years a game can begin or end with: those with some films on that
+  // side of them, and the one chosen.
+  function yearsFor(key, list, s) {
+    const all = countIn(s);
+    return list.filter((y) => !y || y === s[key] || all((c) => (key === 'from' ? c.y >= y : c.y <= y)) >= FEW);
+  }
+
+  function countIn(s) {
+    const cards = deckOf(s).pool(Object.assign({}, s, { from: 0, to: 0 }));
+    return (fits) => cards.reduce((n, c) => n + (fits(c) ? 1 : 0), 0);
+  }
+
+  function options(select, list, name, current, off) {
+    select.textContent = '';
+    for (const y of list) select.append(el('option', { value: String(y), text: y ? String(y) : name }));
+    select.value = String(current);
+    select.disabled = !!off;
+  }
+
+  // How many films there are to draw from, and whether they will do.
   function showCount(s) {
-    byId('pm-set-count').textContent = test.cards ? '' : t('setCount', { n: deckOf(s).count(s) });
+    const box = byId('pm-set-count');
+    if (test.cards) { box.textContent = ''; return; }
+    const n = countFilms(s);
+    const players = Math.max(1, tv.m ? tv.m.players.length : 1);
+    const word = n < G.least(s.way, players) ? (players > 1 ? t('countFew', { n: players }) : t('countFew1')) : n < G.plenty(s, players) ? t('countOut') : '';
+    box.textContent = t('setCount', { n }) + (word ? '. ' + word : '');
+    box.dataset.kind = word ? 'bad' : '';
   }
 
   function fillSettings() {
     const s = tv.m ? tv.m.settings : G.cleanSettings(null);
     const off = !tv.m || tv.m.phase !== 'lobby';
+    const team = s.way === 'team';
+    const films = s.what === 'films';
     byId('pm-set-note').hidden = !off || !tv.m;
-    segment(byId('pm-set-what'), 'pm-what', [['films', t('whatFilms')], ['music', t('whatMusic')]], s.what, off);
-    byId('pm-set-horror').hidden = s.what === 'music';
+    segment(byId('pm-set-way'), 'pm-way', WAY_NAMES(), s.way, off);
     segment(byId('pm-set-goal'), 'pm-goal', G.GOALS.map((n) => [n, String(n)]), s.goal, off);
+    byId('pm-set-goal').hidden = team;
+    segment(byId('pm-set-misses'), 'pm-misses', G.MISSES.map((n) => [n, String(n)]), s.misses, off);
+    byId('pm-set-misses').hidden = !team;
+    byId('pm-leg-tickets').textContent = t(team ? 'setTicketsTeam' : 'setTickets');
     segment(byId('pm-set-tickets'), 'pm-tickets', G.TICKETS.map((n) => [n, n ? String(n) : t('none')]), s.tickets, off);
+    segment(byId('pm-set-place'), 'pm-place', G.PLACE_SECS.map((n) => [n, n ? t('secs', { n }) : t('noLimit')]), s.placeSec, off);
     segment(byId('pm-set-doubt'), 'pm-doubt', G.DOUBT_SECS.map((n) => [n, t('secs', { n })]), s.doubtSec, off);
+    byId('pm-set-doubt').hidden = s.way !== 'turns' || !s.tickets;
+    segment(byId('pm-set-what'), 'pm-what', WHAT_NAMES(), s.what, off);
     segment(byId('pm-set-pool'), 'pm-pool', [['known', t('poolKnown')], ['all', t('poolAll')]], s.pool, off);
-    segment(byId('pm-set-from'), 'pm-from', G.FROMS.map((y) => [y, y ? t('fromOn', { y }) : t('fromAll')]), s.from, off);
+    byId('pm-set-pool').hidden = s.own === 'only';
+    options(byId('pm-from'), yearsFor('from', G.FROMS, s), t('yearsFirst'), s.from, off);
+    options(byId('pm-to'), yearsFor('to', G.TOS.slice(1).concat(0), s), t('yearsLast'), s.to, off);
+    segment(byId('pm-set-own'), 'pm-own', [['no', t('ownNo')], ['mix', t('ownMix')], ['only', t('ownOnly')]], s.own, off);
+    const n = ownList(s.what).cards.length;
+    byId('pm-ownbtn').textContent = t(tv.own[s.what].trim() ? 'ownEdit' : 'ownWrite');
+    byId('pm-ownbtn').disabled = off;
+    byId('pm-ownhas').textContent = n ? t('ownHas', { n }) : '';
     segment(byId('pm-set-horror'), 'pm-horror', [[true, t('with')], [false, t('without')]], s.horror, off);
-    segment(byId('pm-set-clip'), 'pm-clip', G.CLIPS.map((n) => [n, n ? t('secs', { n }) : t('clipAll')]), s.clip, off);
+    byId('pm-set-horror').hidden = !films || s.own === 'only';
+    segment(byId('pm-set-clip'), 'pm-clip', G.CLIPS.map((x) => [x, x ? t('secs', { n: x }) : t('clipAll')]), s.clip, off);
     segment(byId('pm-set-lang'), 'pm-lang', [['en', 'English'], ['sv', 'Svenska']], lang, false);
     showCount(s);
+    renderStruck();
+  }
+
+  // The films the players have taken out of the game, each to be put back.
+  function renderStruck() {
+    byId('pm-struck').hidden = !tv.struck.length;
+    byId('pm-struck-head').textContent = t('struckHead', { n: tv.struck.length });
+    const list = byId('pm-struck-list');
+    list.textContent = '';
+    for (const c of tv.struck.slice().reverse()) {
+      list.append(el('li', null, el('span', { text: filmText(c) }), el('button', {
+        type: 'button', class: 'pm-linkbtn', 'aria-label': `${t('struckBack')}: ${filmText(c)}`, text: t('struckBack'),
+        onclick: () => {
+          tv.struck = tv.struck.filter((x) => x !== c);
+          saveTv();
+          fillSettings();
+        },
+      })));
+    }
   }
 
   function openSettings() {
     fillSettings();
+    byId('pm-struck-note').textContent = '';
     byId('pm-settings').showModal();
     coverChanged();
   }
 
-  function readSettings() {
-    const l = picked('pm-lang');
-    if (l) setLang(l);
-    if (tv.m.phase === 'lobby') {
-      G.setSettings(tv.m, pickedSettings());
-      tv.note = '';
-    }
-    showWay();
-    saveTv();
+  /* ── The players' own list ───────────────────────────────────────────── */
+
+  const OWN_WHY = { link: 'ownWhyLink', year: 'ownWhyYear', title: 'ownWhyTitle', twice: 'ownWhyTwice', many: 'ownWhyMany' };
+  const OWN_BAD_MAX = 6;    // lines that could not be read, named one by one
+
+  function openOwn() {
+    byId('pm-own-text').value = tv.own[tv.m.settings.what];
+    showOwnRead();
+    byId('pm-own').showModal();
+    byId('pm-own-text').focus();
   }
+
+  // What the page has made of the text so far, said as it is typed.
+  function showOwnRead() {
+    const { cards, bad } = OWN.read(byId('pm-own-text').value, tv.m.settings.what);
+    const n = cards.length;
+    byId('pm-own-read').textContent = !n && !bad.length ? '' : n === 1 ? t('ownRead1') : t('ownReadN', { n });
+    const list = byId('pm-own-bad');
+    list.textContent = '';
+    for (const b of bad.slice(0, OWN_BAD_MAX)) list.append(el('li', { text: t('ownBad', { n: b.n, why: t(OWN_WHY[b.why]) }) }));
+    if (bad.length > OWN_BAD_MAX) list.append(el('li', { text: t('ownBadMore', { n: bad.length - OWN_BAD_MAX }) }));
+  }
+
+  // The text is kept as it was written, with what could not be read. The
+  // first list there is, is used in the game at once.
+  function takeOwn() {
+    if (!tv.m || tv.m.phase !== 'lobby') return;
+    const { what, own: use } = tv.m.settings;
+    const had = ownList(what).cards.length;
+    tv.own[what] = byId('pm-own-text').value;
+    if (use === 'no' && !had && ownList(what).cards.length) G.setSettings(tv.m, { own: 'mix' });
+    tv.note = '';
+    saveTv();
+    fillSettings();
+    renderTv();
+  }
+
+  /* ── Help ────────────────────────────────────────────────────────────── */
 
   function openHelp() {
     const body = byId('pm-help-body');
@@ -2384,11 +2713,17 @@ const PM = (() => {
     for (const [head, paras] of t('helpBody')) {
       body.append(el('h3', { text: head }));
       for (const p of paras) {
+        if (Array.isArray(p.keys)) {
+          body.append(el('dl', { class: 'pm-keys' }, p.keys.map(([keys, what]) => el('div', null,
+            el('dt', null, keys.split(' ').map((k) => el('kbd', { text: k }))), el('dd', { text: what })))));
+          continue;
+        }
         const text = Array.isArray(p) ? p[room ? 1 : 0] : p;
         body.append(el('p', { text: text.replace(/\{addr\}/g, joinShort()) }));
       }
     }
     byId('pm-help').showModal();
+    body.scrollTop = 0;
     coverChanged();
   }
 
@@ -2409,12 +2744,15 @@ const PM = (() => {
     dsel: null,        // the place a doubt points at, before it is sent
     dselFilm: -1,
     yearFor: -1,
-    left: 0,           // ms left to doubt when the view came
+    clock: '',         // the time that is running: 'doubt', 'place' or none
+    left: 0,           // ms left of it when the view came
     leftAt: 0,
     total: 0,
-    held: false,
-    clock: null,
-    wake: null,
+    held: false,       // it stands still
+    ticks: null,
+    pic: '',           // the picture on the big screen: 'still', 'slow' or neither (picNow)
+    seen: '',          // the film and the phase the line was last scrolled for (seePlace)
+    reactAt: 0,
     relay: null,       // the phone's end of the relay, when it came by a room's code
     code: '',          // that code
     room: '',          // the code the game lets others in by now ('' over the Wi-Fi)
@@ -2588,7 +2926,7 @@ const PM = (() => {
   function lostContact(why) {
     if (ph.lost || ph.gone) return;
     ph.lost = true;
-    clearInterval(ph.clock);
+    clearInterval(ph.ticks);
     closeDoor();
     const key = why || 'lostText';
     const text = byId('pm-ph-losttext');
@@ -2602,7 +2940,7 @@ const PM = (() => {
 
   function refused(why) {
     ph.gone = true;
-    clearInterval(ph.clock);
+    clearInterval(ph.ticks);
     closeDoor();
     // (the phone's end of the relay stops looking for its way back)
     if (ph.relay) {
@@ -2611,7 +2949,7 @@ const PM = (() => {
       r.close();
     }
     byId('pm-ph-away').hidden = true;
-    const key = why === 'full' ? 'refFull' : why === 'removed' ? 'refRemoved' : why === 'elsewhere' ? 'refElsewhere' : 'refStarted';
+    const key = why === 'removed' ? 'refRemoved' : why === 'elsewhere' ? 'refElsewhere' : 'refFull';
     byId('pm-ph-refh').textContent = t(key);
     byId('pm-ph-reftext').textContent = t(key + 'Text');
     byId('pm-ph-refh').dataset.key = key;
@@ -2629,6 +2967,8 @@ const PM = (() => {
         if (msg.lang) setLang(msg.lang);
         ph.v = msg.v;
         ph.vip = !!msg.vip;
+        ph.clock = msg.clock === 'doubt' || msg.clock === 'place' ? msg.clock : '';
+        ph.pic = msg.pic === 'still' || msg.pic === 'slow' ? msg.pic : '';
         ph.left = Number(msg.left) || 0;
         ph.total = Number(msg.total) || 0;
         ph.held = !!msg.held;
@@ -2669,7 +3009,11 @@ const PM = (() => {
     info.textContent = '';
     if (v.phase !== 'lobby') {
       info.append(el('span', { class: 'pm-ph-count', 'aria-label': filmsText(me.line.length) },
-        el('b', { text: String(me.line.length) }), el('span', { text: '/' + v.goal })));
+        el('b', { text: String(me.line.length) }), v.team ? null : el('span', { text: '/' + v.goal })));
+      if (v.team) {
+        info.append(el('span', { class: 'pm-ph-misses', 'aria-label': missesText(v.misses - v.team.misses) },
+          el('b', { text: '✕' }), el('span', { text: `${v.team.misses}/${v.misses}` })));
+      }
       if (v.tickets) info.append(el('span', { class: 'pm-ph-tickets', 'aria-label': ticketsText(me.tickets) }, ticketIcon(), el('span', { text: String(me.tickets) })));
     }
     if (!me.name || ph.editing) {
@@ -2706,55 +3050,99 @@ const PM = (() => {
     return box;
   }
 
+  // Names in a sentence while they are few, else how many they are.
+  const someNames = (list, few, many) => (list.length <= 3 ? t(few, { names: listText(list) }) : many);
+
+  // What the phone says at the top of its screen: {head, lead, mood}.
+  function phoneSays(v, c, names, where) {
+    const me = v.me;
+    const who = names[c.who] || { name: '…' };
+    const mine = c.who === me.id;
+    const nameOf = (id) => (names[id] || { name: '…' }).name;
+    const res = c.result;
+    const all = v.way === 'all';
+    const team = !!v.team;
+    const waits = (ids) => (!ids.length ? t('phAllDone')
+      : someNames(ids.map(nameOf), 'phAllWait', t('phAllWaitN', { n: ids.length })));
+    if (v.phase === 'watch') {
+      if (all && !mine) return { head: t('phAllTurn'), lead: t('phNextFilm') };
+      if (all) return c.locked ? { head: t('phPlaced'), lead: waits(c.waiting) } : { head: t('phAllTurn'), lead: t('phMyLead') };
+      if (mine) return { head: t('phMyTurn'), lead: t(team ? 'phTeamLead' : 'phMyLead') };
+      return { head: t('phOther', { own: own(who.name) }), lead: team ? t('phTeamTip', { name: who.name }) : t('phOtherLead') };
+    }
+    if (v.phase === 'doubt') {
+      if (mine) return { head: t('phPlaced'), lead: t('phPlacedLead') };
+      return c.mayDoubt ? { head: t('phDoubt'), lead: t('phDoubtLead', { name: who.name, where: where(c.slot) }) }
+        : { head: t('phDoubtWait'), lead: t('phDoubtWaitLead', { name: who.name, where: where(c.slot) }) };
+    }
+    if (!res) return { head: '', lead: '' };
+    if (all) {
+      const others = res.got.filter((id) => id !== me.id).map(nameOf);
+      const right = (key) => (!others.length ? '' : someNames(others, key, t('allSome', { n: res.got.length, all: v.order.length })));
+      if (res.none) return { head: others.length ? right('phAllThey') : t('allNone'), lead: t(mine ? 'phOut' : 'phNextFilm') };
+      const more = !res.right ? right('phAllThey') : others.length ? right('phAllToo') : v.order.length > 1 ? t('phAllOnly') : '';
+      const parts = res.right ? [t('phRightLead'), more] : [res.late ? t('phLateLead') : t('phWrongLead', { where: where(res.at) }), more];
+      if (res.ticket) parts.push(t('phExact'));
+      return {
+        head: t(res.right ? 'phRight' : res.late ? 'phLate' : 'phWrong'), lead: parts.filter(Boolean).join(' '), mood: res.right ? 'good' : 'bad',
+      };
+    }
+    const taker = res.taker && names[res.taker];
+    const parts = [];
+    let head = '';
+    let mood = '';
+    if (mine) {
+      head = t(res.right ? 'phRight' : res.late ? 'phLate' : 'phWrong');
+      mood = res.right ? 'good' : 'bad';
+      parts.push(res.right ? t(team ? 'phTeamRight' : 'phRightLead') : res.late ? t('phLateLead') : t('phWrongLead', { where: where(res.at) }));
+      if (taker) parts.push(t('phTakenOther', { taker: taker.name }));
+    } else {
+      head = res.late ? t('phLate') : t(res.right ? 'phOtherRight' : 'phOtherWrong', { name: who.name });
+      if (team) { mood = res.right ? 'good' : 'bad'; parts.push(res.right ? t('phTeamRight') : t('phWrongLead', { where: where(res.at) })); }
+      else if (res.taker === me.id) { parts.push(t('phTakenMe')); mood = 'good'; }
+      else if (taker) parts.push(t('phTakenOther', { taker: taker.name }));
+      else if (!res.right) parts.push(t('phNoOne'));
+    }
+    if (team && !res.right) parts.push(capital(missesText(v.misses - v.team.misses)) + '.');
+    if (res.ticket) parts.push(mine ? t('phExact') : t('leadExact', { name: who.name }));
+    return { head, lead: parts.join(' '), mood };
+  }
+
+  // A button that costs a ticket, on a phone: its words, and a ticket.
+  function ticketButton(b, key) {
+    const what = t(key);
+    if (b.dataset.shown !== lang + what) {
+      b.textContent = '';
+      b.append(el('span', { text: what }), ticketIcon());
+      b.dataset.shown = lang + what;
+    }
+    b.setAttribute('aria-label', t('forTicket', { what }));
+  }
+
   function renderPlay() {
     const v = ph.v;
     const c = v.cur;
     if (!c) return;
     const me = v.me;
     const names = namesOf(v);
-    const who = names[c.who] || { name: '…', color: '#888' };
+    const team = !!v.team;
     const mine = c.who === me.id;
+    const inIt = v.order.includes(me.id);
     const res = c.result;
     const base = lineBefore(c);
-    let head = '';
-    let lead = '';
-    let mood = '';
-    if (v.phase === 'watch') {
-      head = mine ? t('phMyTurn') : t('phOther', { own: own(who.name) });
-      lead = mine ? t('phMyLead') : t('phOtherLead');
-    } else if (v.phase === 'doubt') {
-      const where = whereText(base, c.slot);
-      if (mine) { head = t('phPlaced'); lead = t('phPlacedLead'); } else if (c.mayDoubt) {
-        head = t('phDoubt');
-        lead = t('phDoubtLead', { name: who.name, where });
-      } else {
-        head = t('phDoubtWait');
-        lead = t('phDoubtWaitLead', { name: who.name, where });
-      }
-    } else if (res) {
-      const taker = res.taker && names[res.taker];
-      const parts = [];
-      if (mine) {
-        head = res.right ? t('phRight') : t('phWrong');
-        mood = res.right ? 'good' : 'bad';
-        parts.push(res.right ? t('phRightLead') : t('phWrongLead', { where: whereText(base, res.at) }));
-        if (taker) parts.push(t('phTakenOther', { taker: taker.name }));
-        if (res.ticket) parts.push(t('phExact'));
-      } else {
-        head = res.right ? t('phOtherRight', { name: who.name }) : t('phOtherWrong', { name: who.name });
-        if (res.taker === me.id) { parts.push(t('phTakenMe')); mood = 'good'; } else if (taker) parts.push(t('phTakenOther', { taker: taker.name }));
-        else if (!res.right) parts.push(t('phNoOne'));
-        if (res.ticket) parts.push(t('leadExact', { name: who.name }));
-      }
-      lead = parts.join(' ');
-    }
+    const { head, lead, mood } = phoneSays(v, c, names, (slot) => whereText(base, slot));
     byId('pm-ph-playh').textContent = head;
     const leadEl = byId('pm-ph-playlead');
     if (leadEl.textContent !== lead) leadEl.textContent = lead;
+    // what this phone's player can do now: place the film, doubt it, or point at a place for the team
+    const placing = v.phase === 'watch' && mine && !c.locked;
+    const doubting = v.phase === 'doubt' && c.mayDoubt;
+    const tipping = team && v.phase === 'watch' && !mine && !c.locked && inIt;
     const play = document.querySelector('.pm-ph-play');
     play.dataset.phase = v.phase;
-    play.dataset.mood = mood;
+    play.dataset.mood = mood || '';
     play.dataset.mine = String(mine);
+    play.dataset.busy = String(placing || doubting || tipping);
     // the answer
     const ans = byId('pm-ph-answer');
     ans.hidden = !res;
@@ -2763,46 +3151,69 @@ const PM = (() => {
       const sv = lang === 'sv' && res.card.sv && res.card.sv !== res.card.t ? ` (${res.card.sv})` : '';
       byId('pm-ph-answer-title').textContent = (res.card.by ? res.card.by + ': ' : '') + (res.card.t || '') + sv;
     }
-    // the line of the player on turn
-    const placing = v.phase === 'watch' && mine && !c.locked;
-    const doubting = v.phase === 'doubt' && c.mayDoubt;
+    // the picture has stopped, or does not come: asked for again, or for another
+    const still = placing && ph.pic === 'still';
+    const slow = placing && ph.pic === 'slow';
+    byId('pm-ph-pic').hidden = !(still || slow);
+    byId('pm-ph-replay').hidden = !still;
+    byId('pm-ph-other').hidden = !slow;
+    // the line the film is placed in
     if (ph.selFilm !== v.film) { ph.sel = null; ph.selFilm = v.film; }
     if (ph.dselFilm !== v.film) { ph.dsel = null; ph.dselFilm = v.film; }
+    if (ph.sel != null && c.out.includes(ph.sel)) ph.sel = null;             // struck out since
     if (!doubting) ph.dsel = null;
     else if (ph.dsel != null && !c.free.includes(ph.dsel)) ph.dsel = null;   // someone else got there first
-    byId('pm-ph-lineh').textContent = mine ? t('yourLine') : t('lineOf', { own: own(who.name) });
-    drawLine(byId('pm-ph-line'), v, {
-      names,
-      sel: placing && ph.sel != null ? ph.sel : null,
-      dsel: doubting ? ph.dsel : null,
-      can: (i) => placing || (doubting && c.free.includes(i)),
-      press: (i) => {
-        if (placing) {
-          ph.sel = i;
-          act('pick', { slot: i });
-        } else ph.dsel = ph.dsel === i ? null : i;
-        renderPlay();
-      },
-    });
-    byId('pm-ph-line').dataset.live = String(placing || doubting);
+    const shown = c.who != null;
+    byId('pm-ph-lineh').hidden = !shown;
+    byId('pm-ph-line').hidden = !shown;
+    if (shown) {
+      byId('pm-ph-lineh').textContent = team ? t('teamLine') : mine ? t('yourLine') : t('lineOf', { own: own((names[c.who] || {}).name) });
+      drawLine(byId('pm-ph-line'), v, {
+        names,
+        few: 3,
+        sel: placing && ph.sel != null ? ph.sel : null,
+        dsel: doubting ? ph.dsel : null,
+        can: (i) => placing || tipping || (doubting && c.free.includes(i)),
+        press: (i) => {
+          if (placing) {
+            ph.sel = i;
+            act('pick', { slot: i });
+          } else if (tipping) {
+            // shown at once: the game's word for it follows
+            const was = c.tips.find((x) => x.pid === me.id);
+            const slot = was && was.slot === i ? null : i;
+            c.tips = c.tips.filter((x) => x !== was).concat(slot == null ? [] : { pid: me.id, slot });
+            act('tip', { slot });
+          } else ph.dsel = ph.dsel === i ? null : i;
+          renderPlay();
+        },
+      });
+    }
+    byId('pm-ph-line').dataset.live = String(placing || doubting || tipping);
     // the player's own line, when the one above is someone else's
     const mineH = byId('pm-ph-mineh');
     const mineBox = byId('pm-ph-mine');
-    mineH.hidden = mine;
-    mineBox.hidden = mine;
-    if (!mine) {
+    const besides = !mine && !team;
+    mineH.hidden = !besides;
+    mineBox.hidden = !besides;
+    if (besides) {
       mineH.textContent = t('yourLine');
       mineBox.textContent = '';
       mineBox.append(chips(me.line));
     }
     // what can be pressed
+    const buys = placing && v.tickets;
     const year = byId('pm-ph-year');
     if (ph.yearFor !== v.film) { ph.yearFor = v.film; year.value = ''; }
-    byId('pm-ph-yearbox').hidden = !(placing && v.tickets);
+    byId('pm-ph-yearbox').hidden = !buys;
+    const half = byId('pm-ph-halve');
+    half.hidden = !buys || c.halved || base.length < 2;
+    half.disabled = !c.canHalve;
+    ticketButton(half, 'halfShort');
     const swap = byId('pm-ph-swap');
-    swap.hidden = !(placing && v.tickets);
+    swap.hidden = !buys || v.way === 'all';
     swap.disabled = !c.canSwap;
-    swap.textContent = t('swap');
+    ticketButton(swap, 'swapShort');
     const lock = byId('pm-ph-lock');
     lock.hidden = !placing;
     lock.disabled = (ph.sel != null ? ph.sel : c.slot) == null;
@@ -2811,39 +3222,80 @@ const PM = (() => {
     dbtn.hidden = !doubting;
     dbtn.disabled = ph.dsel == null;
     dbtn.textContent = t('doubtBtn');
+    // (the first phone in need not wait for everyone)
+    byId('pm-ph-reveal').hidden = !(ph.vip && v.way === 'all' && v.phase === 'watch' && c.placed.length && !placing);
     byId('pm-ph-next').hidden = v.phase !== 'reveal';
-    // the time left to doubt
+    byId('pm-ph-react').hidden = placing || doubting || tipping || !inIt;
+    // the time left
     const clock = byId('pm-ph-clock');
-    clock.hidden = v.phase !== 'doubt';
-    clearInterval(ph.clock);
-    ph.clock = null;
-    if (v.phase === 'doubt') {
-      const tick = () => {
-        const left = ph.held ? ph.left : ph.left - (Date.now() - ph.leftAt);
-        const share = ph.total ? Math.max(0, Math.min(1, left / ph.total)) : 0;
-        byId('pm-ph-clock-fill').style.width = (share * 100).toFixed(1) + '%';
-      };
-      tick();
-      ph.clock = setInterval(tick, 100);
+    const runs = ph.clock === 'doubt' || (ph.clock === 'place' && (placing || tipping));
+    clock.hidden = !runs;
+    seePlace(v);   // (what is under the line has its room by now)
+    clearInterval(ph.ticks);
+    ph.ticks = null;
+    if (!runs) return;
+    clock.setAttribute('aria-label', t(ph.clock === 'doubt' ? 'clockDoubt' : 'clockPlace'));
+    const tick = () => drawClock(clock, ph.held ? ph.left : ph.left - (Date.now() - ph.leftAt), ph.total);
+    tick();
+    if (!ph.held) ph.ticks = setInterval(tick, 100);
+  }
+
+  // A long line is scrolled to the place that matters, once: where the film
+  // was put when it can be doubted, and where it belongs with the answer.
+  function seePlace(v) {
+    const now = v.film + v.phase;
+    if (ph.seen === now) return;
+    ph.seen = now;
+    const box = byId('pm-ph-linebox');
+    const at = v.phase === 'watch' ? null : box.querySelector('.is-answer, .is-right') || box.querySelector('.is-picked, .is-wrong');
+    if (!at) { if (v.phase === 'watch') box.scrollTop = 0; return; }
+    const a = at.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    box.scrollTop += a.top + a.height / 2 - (b.top + b.height / 2);
+  }
+
+  // Shown to the others on the big screen, a moment at a time.
+  function sendReact(k) {
+    const now = Date.now();
+    if (!ph.link || now - ph.reactAt < REACT_GAP_MS) return;
+    ph.reactAt = now;
+    ph.link.send({ t: 'react', k });
+  }
+
+  function reactButtons(box) {
+    for (let k = 0; k < REACTIONS.length; k++) {
+      box.append(el('button', { type: 'button', class: 'pm-ph-reactbtn', 'data-t-label': 'react' + k, 'aria-label': t('react' + k), onclick: () => sendReact(k) }, REACTIONS[k]));
     }
   }
 
+  // The end: who won, this player's own line, and what they did.
   function renderPhOver() {
     const v = ph.v;
     const me = v.me;
-    const won = v.winners.includes(me.id);
+    const team = !!v.team;
+    const inIt = v.order.includes(me.id);
+    const all = v.players.filter((p) => p.in);
     const names = v.winners.map((id) => (v.players.find((p) => p.id === id) || {}).name || '…');
-    byId('pm-ph-overh').textContent = v.players.length === 1 ? t('overSolo', { n: me.line.length })
+    byId('pm-ph-overh').textContent = team || all.length === 1 ? lineText(team ? v.team.count : all[0].count)
       : names.length === 1 ? t('overWin', { name: names[0] }) : t('overShared', { names: listText(names) });
-    byId('pm-ph-overbig').textContent = filmsText(me.line.length);
-    document.querySelector('.pm-ph-screen[data-screen="over"]').dataset.won = String(won);
+    const big = byId('pm-ph-overbig');
+    big.hidden = team || !inIt;
+    big.textContent = filmsText(me.line.length);
+    byId('pm-ph-figures').textContent = inIt ? figures(me.stats) : '';
+    document.querySelector('.pm-ph-screen[data-screen="over"]').dataset.won = String(team || v.winners.includes(me.id));
     const list = byId('pm-ph-standings');
     list.textContent = '';
-    const ranked = v.players.slice().sort((a, b) => b.count - a.count);
-    for (const p of ranked) {
+    list.hidden = team || all.length < 2;
+    for (const p of all.slice().sort((a, b) => b.count - a.count)) {
       list.append(el('li', { class: (v.winners.includes(p.id) ? 'is-winner' : '') + (p.id === me.id ? ' is-me' : '') },
         dot(p.color), el('span', { class: 'pm-ph-st-name', text: p.name }), el('span', { class: 'pm-ph-st-count', text: String(p.count) })));
     }
+    byId('pm-ph-overbox').hidden = !me.line.length;
+    byId('pm-ph-overlineh').textContent = t(team ? 'teamLine' : 'yourLine');
+    const line = byId('pm-ph-overline');
+    line.textContent = '';
+    for (const c of me.line) line.append(cardEl(c));
+    byId('pm-ph-overreact').hidden = !inIt;
     byId('pm-ph-again').hidden = !ph.vip;
   }
 
@@ -2943,18 +3395,6 @@ const PM = (() => {
     n.dataset.kind = door.note ? door.kind : '';
   }
 
-  async function keepAwake() {
-    if (!('wakeLock' in navigator) || ph.wake) return;
-    try {
-      ph.wake = await navigator.wakeLock.request('screen');
-      ph.wake.addEventListener('release', () => { ph.wake = null; });
-    } catch (e) { /* not allowed now */ }
-  }
-
-  function releaseWake() {
-    if (ph.wake) { ph.wake.release().catch(() => {}); ph.wake = null; }
-  }
-
   let phoneWired = false;
   function wirePhone() {
     if (phoneWired) return;
@@ -2983,6 +3423,13 @@ const PM = (() => {
       byId('pm-ph-nameinput').focus();
     });
     byId('pm-ph-help').addEventListener('click', () => openHelp());
+    byId('pm-ph-helpbtn').addEventListener('click', () => openHelp());
+    reactButtons(byId('pm-ph-react'));
+    reactButtons(byId('pm-ph-overreact'));
+    byId('pm-ph-replay').addEventListener('click', () => act('replay'));
+    byId('pm-ph-other').addEventListener('click', () => act('other'));
+    byId('pm-ph-halve').addEventListener('click', () => act('halve'));
+    byId('pm-ph-reveal').addEventListener('click', () => act('reveal'));
     byId('pm-ph-start').addEventListener('click', () => { if (ph.link) ph.link.send({ t: 'start' }); });
     byId('pm-ph-again').addEventListener('click', () => { if (ph.link) ph.link.send({ t: 'again' }); });
     byId('pm-ph-door').addEventListener('click', () => openDoor());
@@ -3015,9 +3462,6 @@ const PM = (() => {
       const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
       if (digits !== e.target.value) e.target.value = digits;
       act('guess', { year: digits.length === 4 ? Number(digits) : null });
-    });
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && ph.v && ph.v.phase !== 'lobby' && !ph.lost && !ph.gone) keepAwake();
     });
   }
 
@@ -3089,6 +3533,8 @@ const PM = (() => {
     if (role === 'phone') startPhone();
     else if (role === 'pass') startPass();
     else startTv();
+    // (the lock goes when the page is out of sight)
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && awake.wanted) keepAwake(); });
     // another code scanned into the same tab changes only what follows the
     // # of the address: the page is opened anew for it, unless it runs a game
     window.addEventListener('hashchange', () => {
@@ -3119,6 +3565,8 @@ const PM = (() => {
         room: ph.room,
         relay: ph.relay ? ph.relay.state : '',
         away: !byId('pm-ph-away').hidden,
+        clock: ph.clock,
+        pic: ph.pic,
         pass: byId('pm-ph-passnote').getAttribute('data-t') || '',
         lang,
       };
@@ -3151,17 +3599,28 @@ const PM = (() => {
       })),
       cur: c ? {
         who: c.who, card: c.card ? { id: c.card.id, y: c.card.y, t: c.card.t } : null, slot: c.slot, year: c.year, locked: c.locked,
-        swaps: c.swaps, doubts: c.doubts.slice(), passed: c.passed.slice(), result: c.result,
+        swaps: c.swaps, doubts: c.doubts.slice(), passed: c.passed.slice(), result: c.result, out: c.out.slice(), tips: c.tips.slice(),
+        picks: c.picks ? c.picks.map((h) => Object.assign({}, h)) : null,
       } : null,
+      team: m.team ? { misses: m.team.misses, tickets: m.team.tickets, line: m.team.line.map((x) => ({ id: x.id, y: x.y, t: x.t })) } : null,
+      log: m.log.map((e) => ({ id: e.card.id, who: e.who, got: e.got.slice(), exact: e.exact.slice(), away: e.away })),
       winners: m.winners.slice(),
       here: placeHere(),
+      herePid: herePid(),
       armed: tv.armed,
-      doubtLeft: tv.doubtLeft,
+      clock: tv.clock ? Object.assign({}, tv.clock) : null,
+      doubtLeft: tv.clock && tv.clock.kind === 'doubt' ? tv.clock.left : 0,
+      pic: picNow(),
+      kept: tv.kept ? tv.kept.id : '',
+      gameId: tv.gameId,
+      struck: tv.struck.slice(),
+      best: Object.assign({}, tv.best),
+      reacts: [...tv.reacts].map(([pid, r]) => [pid, r.k]),
       rejoin: tv.rejoin,
       recent: tv.recent.length,
       video: {
         state: film.state, id: film.id, src: v.getAttribute('src') || '', time: screen().time(), duration: screen().duration(),
-        paused: v.paused, muted: v.muted, released: film.released, fails: film.fails, slow: film.slow, limit: film.id != null ? limitOf() : 0,
+        paused: v.paused, muted: v.muted, volume: film.volume, loud: v.volume, released: film.released, fails: film.fails, slow: film.slow, limit: film.id != null ? limitOf() : 0,
         pre: film.preId, kind: screen() === tube ? 'yt' : 'film', on: tube.on,
       },
       lang,
@@ -3175,9 +3634,10 @@ const PM = (() => {
     noDetector: false,
     noPreload: false,
     noAsk: false,        // end the game without asking
-    holdClock: false,    // the time to doubt stands still
+    holdClock: false,    // no time runs, neither to doubt nor to place
     slowMs: 0,
     blockMs: 0,
+    faceMs: 0,
     YT: null,            // stands in for YouTube's player script: an object with a Player
     read: (text) => readCode(text),
     paste: (text) => pasteCode(text),
@@ -3185,6 +3645,7 @@ const PM = (() => {
     ph: () => ph,
     film: () => film,
     sync: () => afterChange(),   // after a test has changed the match by hand
+    gameCards: () => gameCards(),
     words: () => WORDS,
     songWords: () => SONG_WORDS,
     tube: () => tube,

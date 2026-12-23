@@ -3,7 +3,7 @@
 
 A page in Safari's engine is a WKWebView: the program of the drawing game's
 tests (cyklar/tests/webkit-phone.swift, built here with swiftc), a window off
-every screen that does what it is told over its pipes. Four sections:
+every screen that does what it is told over its pipes. Five sections:
 
 phone    The big screen is a Chrome tab, as in test-ui.py; a phone in
          Safari's engine joins by its link, starts the game, plays its turn
@@ -36,11 +36,21 @@ room     A room at the relay (test-ui.py's own, started here): the big
          with the relay out of reach it says that it is looking for the
          game.
 
+party    A game for everyone at once with a time to place, the big screen
+         and a small phone (375 x 553) both in Safari's engine, in a room at
+         the tests' relay. How it is played is chosen on the waiting room's
+         card, and the browser's own menus in Settings are as high as the
+         buttons beside them. The trailer plays, as silent as it was left;
+         when it has stopped the clock runs, on both. The rules opened on
+         the phone, its turn, the answer with a card for each player, a
+         face. The page loaded again, and the game gone on with, in its room
+         with its phone. The end on both.
+
 No sound is made: the clip's volume is set to nothing before anything plays
 (the engine has no switch for it as Chrome has).
 
-Same server and Chrome as test-ui.py (ports 8873 and 9373; the relay on
-8973). Needs Xcode's command line tools (swiftc). PM_SHOTS=<folder> keeps
+Same server and Chrome as test-ui.py (ports 8873 and 9373; the relay on a
+free port). Needs Xcode's command line tools (swiftc). PM_SHOTS=<folder> keeps
 the pages' snapshots.
 
     python3 premiar/tests/test-webkit.py [section ...]
@@ -50,6 +60,7 @@ import base64
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -82,6 +93,7 @@ class Webkit:
     def __init__(self, proc, name):
         self.proc = proc
         self.name = name
+        self.png = ''
         self.n = 0
         self.pending = {}
         self.lines = []
@@ -96,15 +108,28 @@ class Webkit:
                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                                                     env=dict(os.environ, KVOT_RELAY=relay))
         w = cls(proc, name)
+        w.png = png
         await asyncio.wait_for(w.ready.wait(), 60)
         await w.until("document.readyState === 'complete' && typeof PM === 'object'", 20)
+        w.errors = []
         if store:
-            await w.run(f"localStorage.setItem('premiar.v1', {json.dumps(json.dumps(store))}); window.__old = true; location.reload();")
-            await asyncio.sleep(0.3)
-            await w.until("!window.__old && document.readyState === 'complete' && typeof PM === 'object'", 20)
-        await w.run("window.__errors = []; addEventListener('error', (e) => { if (e.message) window.__errors.push(String(e.message)); });"
-                    "addEventListener('unhandledrejection', (e) => { window.__errors.push('rejected: ' + String(e.reason)); });")
+            await w.run(f"localStorage.setItem('premiar.v1', {json.dumps(json.dumps(store))});")
+            await w.again()
+        else:
+            await w.listen()
         return w
+
+    async def listen(self):
+        await self.run("window.__errors = []; addEventListener('error', (e) => { if (e.message) window.__errors.push(String(e.message)); });"
+                       "addEventListener('unhandledrejection', (e) => { window.__errors.push('rejected: ' + String(e.reason)); });")
+
+    async def again(self):
+        """The page loaded again. (What the test had set in it is gone; the errors it had are kept.)"""
+        self.errors += await self.js("window.__errors || []")
+        await self.run("window.__old = true; location.reload();")
+        await asyncio.sleep(0.3)
+        await self.until("!window.__old && document.readyState === 'complete' && typeof PM === 'object'", 20)
+        await self.listen()
 
     async def pump(self):
         while True:
@@ -148,7 +173,7 @@ class Webkit:
         return await self.js('PM.inspect()')
 
     async def until(self, expr, timeout=8.0):
-        end = time.monotonic() + timeout
+        end = time.monotonic() + timeout * T.PATIENCE
         while time.monotonic() < end:
             try:
                 if await self.js(expr):
@@ -166,6 +191,9 @@ class Webkit:
         return await self.js(f"(e => (e.value = {json.dumps(text)}, e.dispatchEvent(new Event('input', {{ bubbles: true }})), true))"
                              f"(document.querySelector({json.dumps(selector)}))")
 
+    async def shown(self, selector):
+        return await self.js(f"(e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility === 'visible')(document.querySelector({json.dumps(selector)}))")
+
     async def text(self, selector):
         return await self.js(f"(e => e ? e.textContent.trim() : null)(document.querySelector({json.dumps(selector)}))")
 
@@ -179,18 +207,21 @@ class Webkit:
           return r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1;
         }})""")
 
-    async def shot(self):
+    async def shot(self, of=''):
+        """A snapshot of the page: under the page's name, and kept under another when it says what it is of."""
         self.proc.stdin.write(b'SHOT\n')
         await self.proc.stdin.drain()
         for _ in range(50):
             if 'SHOT' in self.lines:
                 self.lines.remove('SHOT')
+                if of:
+                    shutil.copy(self.png, self.png[:-4] + '-' + of + '.png')
                 return
             await asyncio.sleep(0.1)
 
     async def ended(self, label):
         """What the page has to say at the end: its errors, and the texts it asked for that do not exist."""
-        check(f'{label}: no errors in Safari\'s engine', await self.js("window.__errors"), [])
+        check(f'{label}: no errors in Safari\'s engine', self.errors + await self.js("window.__errors"), [])
         check(f'{label}: every text it asked for exists', await self.js("PM.test.missed"), [])
 
     async def quit(self):
@@ -331,9 +362,8 @@ async def screen():
         check('the house is around the picture, and the curtain has parted', [await w.js(T.HOUSE), await w.until(T.DRAPES + " === 'parted'", 4)], [T.AROUND, True])
         check('the players, the line and its buttons are on the screen', await w.on_screen(['#pm-score .pm-score-row:last-child', '#pm-turn-head', '#pm-line .pm-slot', '#pm-endbtn']), [])
         check('nothing scrolls sideways', await w.js("document.documentElement.scrollWidth <= innerWidth + 1"))
-        await w.js("(document.getElementById('pm-video').playbackRate = 8, 1)")
-        check('the trailer stops before its end', await w.until("PM.inspect().video.state === 'held'", 8))
-        await w.js("(document.getElementById('pm-video').playbackRate = 4, 1)")
+        await w.js(T.TO_LIMIT)
+        check('the trailer stops before its end', await w.until("PM.inspect().video.state === 'held'", 10))
         check('and the curtain is drawn over it', await w.until(T.DRAPES + " === 'drawn'", 4))
         s = await w.state()
         who = next(p for p in s['players'] if p['id'] == s['cur']['who'])
@@ -385,7 +415,7 @@ async def music():
         await w.js("(document.getElementById('pm-addform').requestSubmit(), 1)")
         check('the waiting room says it is a game of music videos, with the terms to read',
               [await w.text('#pm-setsum'), await w.js("!document.getElementById('pm-yt-terms').hidden && document.getElementById('pm-yt-terms').getClientRects().length > 0")],
-              ['Music videos · First to 5 songs · 2 tickets each · The best known', True])
+              ['First to 5 songs · 2 tickets each · The best known', True])
         await w.click('#pm-start')
         check('a game of songs starts in Safari\'s engine', await w.until("PM.inspect().phase === 'watch'", 5))
         check('the video plays in the player', await w.until("PM.inspect().video.state === 'playing' && PM.inspect().video.kind === 'yt'", 10))
@@ -427,13 +457,13 @@ async def room():
     binary = build()
     relay = T.Relay()
     await relay.start()
-    br = await T.Browser(relay=T.RELAY).start()
+    br = await T.Browser(relay=relay.address).start()
     w = w2 = None
     back = "PM.test.ph().relay.ws !== window.__ws && PM.inspect().relay === 'open' && PM.inspect().connected && !PM.inspect().away"
     try:
         tv = await T.big_screen(br, settings={'goal': 15, 'tickets': 2, 'doubtSec': 20})
         code = (await tv.state())['room']
-        w = await Webkit.open(binary, T.URL + '#r=' + code, '390x664', 'safari phone by the code', relay=T.RELAY)
+        w = await Webkit.open(binary, T.URL + '#r=' + code, '390x664', 'safari phone by the code', relay=relay.address)
         check('a phone in Safari\'s engine that opens the room\'s address is in, in one step',
               [await w.until("PM.inspect().connected && PM.inspect().v", 20), await w.js("[PM.inspect().role, PM.inspect().relay, PM.inspect().code, PM.inspect().answer]")], [True, ['phone', 'open', code, '']])
         await w.until("PM.inspect().screen === 'profile'", 10)
@@ -441,7 +471,7 @@ async def room():
         await w.click('#pm-ph-ready')
         check('named, it waits', await w.until("PM.inspect().screen === 'wait'", 10))
         # another, by the letters typed on the page opened plainly
-        w2 = await Webkit.open(binary, T.URL, '390x664', 'safari phone types the code', relay=T.RELAY)
+        w2 = await Webkit.open(binary, T.URL, '390x664', 'safari phone types the code', relay=relay.address)
         check('the page opened plainly on a phone has the field for a game\'s code first, in letters that do not make Safari zoom', await w2.js(
             "[PM.inspect().role, !document.getElementById('pm-codeform').hidden, document.getElementById('pm-codeform').getBoundingClientRect().bottom <= document.getElementById('pm-join').getBoundingClientRect().top + 1,"
             " parseFloat(getComputedStyle(document.getElementById('pm-code')).fontSize) >= 16]"), ['tv', True, True, True])
@@ -483,8 +513,112 @@ async def room():
         relay.stop()
 
 
+# ── Everyone at once, against the clock, and a game gone on with ──────────
+
+async def party():
+    binary = build()
+    relay = T.Relay()
+    await relay.start()
+    w = ph = None
+    try:
+        # the sound was turned down to nothing at the last visit: the page itself keeps this one silent
+        w = await Webkit.open(binary, T.URL, '1280x800', 'safari party', relay=relay.address,
+                              store={'lang': 'en', 'volume': 0, 'settings': {'way': 'all', 'goal': 5, 'tickets': 2, 'placeSec': 15, 'clip': 30}})
+        await w.js(f"(PM.test.cards = {json.dumps(T.films())}, PM.test.noAsk = true, 1)")
+        await w.js("(navigator.clipboard ? Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async (s) => { window.__copied = s; } }) : 0, 1)")
+        check('a room in Safari\'s engine', await w.until("PM.inspect().relay === 'open' && PM.inspect().room", 15))
+        code = (await w.state())['room']
+        await w.fill('#pm-addname', 'Bo')
+        await w.js("(document.getElementById('pm-addform').requestSubmit(), 1)")
+        ph = await Webkit.open(binary, T.URL + '#r=' + code, '375x553', 'safari small phone', relay=relay.address)
+        await ph.until("PM.inspect().screen === 'profile'", 20)
+        await ph.fill('#pm-ph-nameinput', 'Saga')
+        await ph.click('#pm-ph-ready')
+        check('a player at the screen and one on a phone', await w.until("PM.inspect().players.map((p) => p.name).join() === 'Bo,Saga'", 10))
+        check('how it is played is chosen on the waiting room\'s card', [await w.js("document.querySelector('#pm-pick-way input:checked').value"), await w.on_screen(['#pm-pick-what', '#pm-pick-way', '#pm-start'])], ['all', []])
+
+        # the settings: the browser's own menus, and all of it within reach
+        await w.click('#pm-setbtn')
+        check('the settings', [await w.js("document.getElementById('pm-settings').open"), await w.on_screen(['#pm-set-way', '#pm-set-place', '#pm-set-years select', '#pm-set-clip', '#pm-set-lang', '#pm-settings [data-close]'])], [True, []])
+        check('the browser\'s menus are as high as the buttons beside them', await w.js("[...document.querySelectorAll('#pm-set-years select, #pm-set-pool label')].map((e) => Math.round(e.getBoundingClientRect().height))"), [40, 40, 40, 40])
+        check('nothing in them is wider than the window they are in', await w.js("""(() => { const d = document.getElementById('pm-settings'), b = d.getBoundingClientRect();
+          return [...d.querySelectorAll('fieldset, label, select, button, p')].filter((e) => e.getClientRects().length && (e.getBoundingClientRect().right > b.right + 1 || e.getBoundingClientRect().left < b.left - 1)).map((e) => e.id || e.textContent.trim()); })()"""), [])
+        await w.js("document.querySelector('#pm-settings .pm-dialog-body').scrollTop = 0")
+        await w.shot('settings')
+        await w.click('#pm-settings [data-close]')
+
+        # everyone at once
+        await w.click('#pm-start')
+        check('everyone has the film to place', await w.until("PM.inspect().phase === 'watch' && PM.inspect().cur.picks.length === 2", 5))
+        check('the trailer plays by itself, silent as it was left, and the button and the slider say so',
+              [await w.until("PM.inspect().video.state === 'playing' && PM.inspect().video.time > 0.2", 15), await w.js(T.LOUD)], [True, [0, 0, True, '0', 'true']])
+        check('the slider is there, for on a computer the page can set how loud it is', await w.on_screen(['#pm-vol', '#pm-mutebtn']), [])
+        check('the clock is there, and stands still while the trailer plays', [await w.js(T.CLOCK), await w.js(T.CLOCK_SAYS), await T.stands(w)], [['place', 15000, False], [True, '15', 'The time left to place it', 'false'], True])
+        check('the phone has the film too', [await ph.until("PM.inspect().v.phase === 'watch' && PM.inspect().screen === 'play'", 5), await ph.text('#pm-ph-playh')], [True, 'Everyone’s turn'])
+        # the rules, on the phone, while it plays
+        await ph.click('#pm-ph-helpbtn')
+        check('the rules open on the phone, and can be closed', [await ph.js("document.getElementById('pm-help').open"), await ph.on_screen(['#pm-help [data-close]'])], [True, []])
+        await ph.click('#pm-help [data-close]')
+        await w.js(T.TO_LIMIT)
+        check('the picture has stopped, and it runs on both', [await w.until("PM.inspect().clock.runs && PM.inspect().clock.left < 14500", 10), await ph.until("PM.inspect().clock === 'place' && Number(document.querySelector('#pm-ph-clock .pm-clock-secs').textContent) < 15", 5)], [True, True])
+        ids = {p['name']: p['id'] for p in (await w.state())['players']}
+        ts, tb = await T.turn(w, ids['Saga']), await T.turn(w, ids['Bo'])
+        check('the small phone holds what the turn needs, with the clock', await ph.on_screen(['#pm-ph-playh', '#pm-ph-clock', '#pm-ph-year', '#pm-ph-lock']), [])
+        check('and every place can be scrolled to', await ph.on_screen([f'#pm-ph-line .pm-slot[data-slot="{i}"]' for i in range(len(ts['years']) + 1)]), [])
+        check('nothing scrolls sideways', [await p.js("document.documentElement.scrollWidth <= innerWidth + 1") for p in (w, ph)], [True, True])
+        await ph.click(f'#pm-ph-line .pm-slot[data-slot="{ts["right"]}"]')
+        await ph.shot('turn')
+        await w.shot('turn')
+        await ph.click('#pm-ph-lock')
+        check('placed on the phone, and ticked on the big screen', await w.until("!!document.querySelector('#pm-score .pm-score-tick')", 5))
+        await w.click(f'#pm-line .pm-slot[data-slot="{tb["wrong"]}"]')
+        await w.click('#pm-lock')
+        check('when all have placed, the answer: a card for each', [await w.until("PM.inspect().phase === 'reveal'", 5), sorted(c[:2] for c in await w.js(T.CARDS))], [True, [['Bo', 'wrong'], ['Saga', 'right']]])
+        check('the cards and the buttons are on the screen', await w.on_screen(['#pm-everyone .pm-every:last-child', '#pm-next']), [])
+        await w.shot('answer')
+        check('the phone says so', [await ph.until("PM.inspect().v.phase === 'reveal'", 5), await ph.text('#pm-ph-playh')], [True, 'Right!'])
+        # a face
+        await ph.click('#pm-ph-react button:nth-child(1)')
+        check('a face pressed on the phone is on the big screen, by the name', await w.until("(e => !!e && e.closest('.pm-score-row').querySelector('.pm-score-name').textContent === 'Saga')(document.querySelector('#pm-score .pm-react'))", 5))
+        check('and gone after a moment', await w.until("!document.querySelector('#pm-score .pm-react')", 6))
+
+        # loaded again in the middle of it
+        await w.click('#pm-next')
+        await w.until("PM.inspect().phase === 'watch' && PM.inspect().film === 2", 5)
+        await w.until("PM.inspect().video.state === 'playing'", 15)
+        was = await w.js(T.SAME)
+        check('the browser is not made to ask before a kept game is left', await w.js(T.ASKS), False)
+        await w.again()
+        check('loaded again: the page asks whether to go on, with the keyboard on "Go on"', [await w.until("document.getElementById('pm-back').open", 8), await w.js("document.activeElement.id"), await w.on_screen(['#pm-back-text', '#pm-back-list li:last-child', '#pm-back-go', '#pm-back-new'])],
+              [True, 'pm-back-go', []])
+        await w.shot('asks')
+        await w.click('#pm-back-go')
+        check('the game is as it was', [await w.until("PM.inspect().phase === 'watch'", 5), await w.js(T.SAME) == was], [True, True])
+        check('in its room, with the phone back by itself', [await w.until("PM.inspect().relay === 'open'", 8), (await w.state())['room'], await ph.until("PM.inspect().connected && !PM.inspect().away", 12)], [True, code, True])
+        check('and the trailer plays, silent still', [await w.until("PM.inspect().video.state === 'playing'", 15), await w.js(T.LOUD)], [True, [0, 0, True, '0', 'true']])
+
+        # the end
+        await w.js("(PM.test.noAsk = true, 1)")
+        check('played to its end', await w.js(T.PLAY + '(12, true)'), 'over')
+        check('the end, with its buttons on the screen', [await w.until("document.getElementById('pm-over').getClientRects().length > 0", 5), await w.on_screen(['#pm-over-head', '#pm-over-pick', '#pm-again', '#pm-tolobby'])], [True, []])
+        await w.js("(document.getElementById('pm-over-shown').click(), 1)")
+        shown = await w.js(T.SHOWN)
+        check('what was shown: every film, with its year', [len(shown) == len((await w.state())['log']), all(r[1] == f'Film {r[0]}' for r in shown), await w.shown('#pm-over-list')], [True, True, False])
+        await w.shot('shown')
+        check('the phone\'s own end: its films, and what its player did', [await ph.until("PM.inspect().screen === 'over'", 5), await ph.js("document.querySelectorAll('#pm-ph-overline .pm-card-year').length") == len(next(p for p in (await w.state())['players'] if p['name'] == 'Saga')['line']),
+              await ph.on_screen(['#pm-ph-overh', '#pm-ph-overreact', '#pm-ph-overline .pm-card-film:last-child'])], [True, True, []])
+        await ph.shot()
+        await w.ended('the big screen')
+        await ph.ended('the phone')
+    finally:
+        for x in (w, ph):
+            if x:
+                await x.quit()
+        relay.stop()
+
+
 async def main():
-    which = sys.argv[1:] or ['phone', 'screen', 'music', 'room']
+    which = sys.argv[1:] or ['phone', 'screen', 'music', 'room', 'party']
     for name in which:
         print(f'\n== {name}')
         try:

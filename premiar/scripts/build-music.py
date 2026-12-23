@@ -544,6 +544,7 @@ JS = r'''/* ====================================================================
      PM_MUSIC.pool(settings)             those the settings allow
      PM_MUSIC.count(settings)            how many those are
      PM_MUSIC.draw(settings, recent, rand, n)   n of them for a game
+     PM_MUSIC.page(card)                 the page its video is on
    ========================================================================== */
 
 const PM_MUSIC = (() => {
@@ -563,9 +564,14 @@ const PM_MUSIC = (() => {
     return cards;
   }
 
+  // The page of the video on YouTube, for whoever wants to see all of it.
+  function page(card) {
+    return 'https://www.youtube.com/watch?v=' + card.v;
+  }
+
   function pool(settings) {
     const s = settings || {};
-    return all().filter((c) => (s.pool === 'all' || c.k >= KNOWN) && (!s.from || c.y >= s.from));
+    return all().filter((c) => (s.pool === 'all' || c.k >= KNOWN) && (!s.from || c.y >= s.from) && (!s.to || c.y <= s.to));
   }
 
   function count(settings) {
@@ -593,7 +599,7 @@ const PM_MUSIC = (() => {
       .map((x) => x[1]);
   }
 
-  return { KNOWN, all, pool, count, draw };
+  return { KNOWN, all, pool, count, draw, page };
 })();
 
 if (typeof module !== 'undefined') module.exports = PM_MUSIC;
