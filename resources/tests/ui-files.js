@@ -30,7 +30,9 @@
        as the page's test lists them; each of the last is in the script it is
        listed under, which the page loads, and is used;
      * each action in the page's markup (data-on-click="rtm:..." in rtm.html)
-       is registered, by one file, and each one registered is used.
+       is registered, by one file, and each one registered is used. A page
+       that makes its buttons in its script, as svensk_text.html does, may
+       name an action there as a string of its own ('st:keep').
 
    All but the first three need the files parsed. Node carries a parser
    (acorn) and lends it when started with --expose-internals, so the page's
@@ -99,7 +101,7 @@ function declares(node, into) {
  */
 function analyse(file, text) {
   const ast = acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'script', locations: true });
-  const out = { free: new Map(), top: new Set(), used: new Map(), assigned: new Map(), taken: [], given: [], reads: [], misuse: [], actions: [] };
+  const out = { free: new Map(), top: new Set(), used: new Map(), assigned: new Map(), taken: [], given: [], reads: [], misuse: [], actions: [], strings: [] };
   const last = ast.body[ast.body.length - 1];
   const own = last && last.type === 'ExpressionStatement' && last.expression.type === 'CallExpression'
     && FUNCTIONS.has(last.expression.callee.type) ? last.expression.callee : null;
@@ -210,6 +212,7 @@ function analyse(file, text) {
         } else visit(node.object, scope);
         if (node.computed) visit(node.property, scope);
         return;
+      case 'Literal': if (typeof node.value === 'string') out.strings.push(node.value); return;
       case 'Property': case 'MethodDefinition': case 'PropertyDefinition':
         if (node.computed) visit(node.key, scope);
         if (node.value) visit(node.value, scope);
@@ -246,6 +249,7 @@ function analyse(file, text) {
  * @param {string} [page.dir] - their folder, from the site's root: 'rtm/js' (by default 'resources/js')
  * @param {string} page.shared - the object they share: 'RtmUI'
  * @param {string} page.action - the prefix of the page's actions: 'rtm' for data-on-click="rtm:..."
+ * @param {boolean} [page.actionStrings] - whether the files name actions as strings, for the buttons they make
  * @param {string[]} page.language - the language's names the files use
  * @param {string[]} page.browser - the browser's
  * @param {Array<[string, string]>} page.otherScripts - [script, name] for each name of the page's other
@@ -437,6 +441,7 @@ function checkUiFiles(page) {
     for (const f of order) {
       for (const m of texts.get(f).matchAll(new RegExp(`\\bdata-on-[a-z]+=\\\\?"(${page.action}:[\\w-]+)\\\\?"|\\bdataset\\.on[A-Z][a-z]+ = '(${page.action}:[\\w-]+)'`, 'g'))) inMarkup.add(m[1] || m[2]);
     }
+    if (page.actionStrings) for (const f of order) for (const s of seen.get(f).strings) if (new RegExp(`^${page.action}:[\\w-]+$`).test(s)) inMarkup.add(s);
     check(`each action of the page is registered, by one file, and each one registered is used (${registered.size} actions)`, [
       ...[...inMarkup].filter((name) => !registered.has(name)).map((name) => `${name}: in the markup, and registered by no file`),
       ...[...registered].filter(([, files]) => files.length > 1).map(([name, files]) => `${name}: registered by ${files.join(' and ')}`),

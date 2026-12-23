@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Svensk text — kvot ab</title>
-  <meta name="description" content="Translate English subtitles (.srt or .vtt) into Swedish in the browser, for free, with Google's translator built into Chrome. Whole sentences go to the translator instead of single subtitles, fillers and sound descriptions are left out, and every subtitle is checked against Swedish subtitling limits.">
+  <meta name="description" content="Translate English subtitles (.srt, .vtt, .ass, or the ones inside an .mkv film) into Swedish in the browser, for free, with Google's translator built into Chrome. Whole sentences go to the translator instead of single subtitles, every subtitle is checked against Swedish subtitling limits, and those that are too fast to read get a shorter wording to choose.">
   <link rel="canonical" href="https://kvotab.se/svensk_text.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
@@ -27,7 +27,8 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./svensk_text/css/svensk_text.css?v=20261031">
+  <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
+  <link rel="stylesheet" href="./svensk_text/css/svensk_text.css?v=20261222">
   <!-- The page's own mark, in the kvot mark's language (see svensk_text-icon.svg):
        two lines of a subtitle. The 32 px PNG comes first, for a browser that
        will not take an SVG (Safari before version 26); Chrome and Firefox take
@@ -44,156 +45,229 @@
 <main class="st" id="st">
 
   <div class="st-top">
-    <p class="st-lede">Turn English subtitles into Swedish ones for free, right in your browser. The page sends whole sentences
-      instead of single subtitles, removes fillers and sound descriptions, and checks every subtitle against Swedish
-      subtitling limits.</p>
+    <p class="st-lede" id="st-lede" hidden>Turn English subtitles into Swedish ones for free, right in your browser. Whole sentences are translated
+      instead of single subtitles, and every subtitle is checked against Swedish subtitling limits.</p>
+    <span class="st-file"><b id="st-file-name">Sample scene</b><span id="st-file-meta"></span><button class="st-x" id="st-close" type="button"
+      data-on-click="st:close" title="Close this file" aria-label="Close this file" hidden><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path
+      d="M4 4l8 8M12 4l-8 8"/></svg></button></span>
     <div class="st-top-end">
-      <span class="st-file"><b id="st-file-name">Sample scene</b><span id="st-file-meta"></span><button class="st-x" id="st-close" type="button"
-        data-on-click="st:close" title="Close this file" aria-label="Close this file" hidden><svg viewBox="0 0 16 16" width="14" height="14" fill="none"
-        stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span>
-      <button class="st-btn st-btn-go" type="button" data-on-click="st:open">Open .srt file</button>
+      <button class="st-btn" id="st-open" type="button" data-on-click="st:open">Open subtitles or a film…</button><span class="kvot-info-slot" data-info-key="open"></span>
       <span class="kvot-fullwin"></span>
     </div>
   </div>
 
-  <div class="st-confirm" id="st-confirm" hidden>
-    <p id="st-confirm-text"></p>
-    <div class="st-actions"><button class="st-btn st-btn-sm" type="button" data-on-click="st:confirm-no">Cancel</button><button
-      class="st-btn st-btn-sm st-btn-go" id="st-confirm-yes" type="button" data-on-click="st:confirm-yes">Replace</button></div>
-  </div>
+  <section class="st-card st-run" aria-labelledby="st-run-title">
+    <div class="st-card-h">
+      <h2 id="st-run-title">Translate</h2><span class="st-pill" id="st-state">Example</span><span class="kvot-info-slot" data-info-key="translate"></span>
+      <p class="st-fine" id="st-intro"></p>
+      <div class="st-setup">
+        <button class="st-set" type="button" aria-expanded="false" aria-controls="st-eng-panel" data-on-click="st:panel"><span>Translator</span><b
+          id="st-eng-now">Google in Chrome</b><svg class="st-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button>
+        <button class="st-set" type="button" aria-expanded="false" aria-controls="st-rules-panel" data-on-click="st:panel"><span>Style rules</span><b
+          id="st-rules-now">17 characters per second</b><svg class="st-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button>
+      </div>
+    </div>
 
-  <div class="st-layout">
-    <div class="st-main">
+    <div class="st-panel" id="st-eng-panel" role="group" aria-label="Translator" hidden>
+      <div class="st-engines">
+        <label class="st-eng">
+          <input type="radio" name="engine" value="chrome" id="st-eng-chrome" data-on-change="st:engine">
+          <span class="st-eng-h"><b>Google in Chrome</b><span class="st-pill" id="st-chrome-state">Checking…</span></span>
+          <span class="st-fine">Built into Chrome and Edge on a computer. The better Swedish of the two.</span>
+          <span class="st-fine" id="st-chrome-note"></span>
+        </label>
+        <label class="st-eng">
+          <input type="radio" name="engine" value="opus" id="st-eng-opus" data-on-change="st:engine">
+          <span class="st-eng-h"><b>Open model (OPUS-MT)</b><span class="st-pill" id="st-opus-state">Not downloaded</span></span>
+          <span class="st-fine">For Safari, Firefox and other browsers. Slower, and its Swedish needs more editing.</span>
+          <span class="st-fine" id="st-opus-note"></span>
+        </label>
+      </div>
+      <span class="kvot-info-slot" data-info-key="engine"></span>
+    </div>
+
+    <div class="st-panel" id="st-rules-panel" role="group" aria-label="Style rules" hidden>
+      <form class="st-form" id="st-settings">
+        <label class="st-field">Reading speed
+          <select name="audience" data-on-change="st:setting"><option value="adult">Adults: 17 characters per second</option><option
+            value="quick">Quick readers: 20 characters per second</option><option value="kids">Children: 13 characters per second</option></select>
+        </label>
+        <label class="st-field">Characters per line
+          <input name="maxLen" type="text" inputmode="numeric" autocomplete="off" data-on-change="st:setting">
+        </label>
+        <label class="st-field">Two speakers in one subtitle
+          <select name="dash" data-on-change="st:setting"><option value="nospace">-Kommer du? (Netflix style)</option><option
+            value="space">- Kommer du? (with a space)</option></select>
+        </label>
+        <label class="st-field">Sound descriptions like [door slams] and NAME:
+          <select name="sdh" data-on-change="st:setting"><option value="remove">Leave them out</option><option value="keep">Translate them</option></select>
+          <small id="st-sdh-note"></small>
+        </label>
+        <label class="st-chk"><input name="fillers" type="checkbox" data-on-change="st:setting"><span>Leave out fillers (um, uh, you know, I mean,
+          like)</span></label>
+        <label class="st-chk"><input name="extend" type="checkbox" data-on-change="st:setting"><span>Let a subtitle that is too fast stay up to 1
+          second longer, where a pause follows</span></label>
+        <label class="st-chk"><input name="borrow" type="checkbox" data-on-change="st:setting"><span>Let it borrow up to ¼ second from the one beside
+          it, where no pause does</span></label>
+      </form>
+      <span class="kvot-info-slot" data-info-key="rules"></span>
+    </div>
+
+    <ol class="st-steps" id="st-steps">
+      <li data-step="prep"><span class="st-num" aria-hidden="true"></span><div><b>Prepare the English</b><em class="st-cnt"></em><span
+        id="st-prep-desc"></span></div></li>
+      <li data-step="translate"><span class="st-num" aria-hidden="true"></span><div><b id="st-step-tr-h">Translate with Google</b><em
+        class="st-cnt"></em><span id="st-step-tr-d"></span></div></li>
+      <li data-step="clean"><span class="st-num" aria-hidden="true"></span><div><b>Mend the Swedish</b><em class="st-cnt"></em><span>Common subtitle
+        lines get standard wording, miles become kilometres, numbers two to ten are written out, and names stay names.</span></div></li>
+      <li data-step="check"><span class="st-num" aria-hidden="true"></span><div><b>Check every subtitle</b><em class="st-cnt"></em><span
+        id="st-check-desc"></span></div></li>
+    </ol>
+
+    <div class="st-go-row">
+      <button class="st-btn" id="st-go" type="button" data-on-click="st:go">Translate</button>
+      <button class="st-btn" id="st-stop" type="button" data-on-click="st:stop" hidden>Stop</button>
+      <div class="st-progress" id="st-progress" hidden><div class="st-bar"><i id="st-bar-fill"></i></div><p class="st-fine" id="st-ptext"></p></div>
+      <p class="st-fine" id="st-estimate"></p>
+      <div class="st-alert" id="st-alert" role="status" hidden></div>
+    </div>
+  </section>
+
+  <div class="st-work" id="st-work">
+    <section class="st-cues" aria-label="Subtitles">
+      <div class="st-tools" id="st-tools">
+        <div class="st-seg" role="group" aria-label="Show">
+          <button type="button" data-f="all" data-on-click="st:filter" aria-pressed="true">All <b id="st-c-all">0</b></button>
+          <button type="button" data-f="attn" data-on-click="st:filter" aria-pressed="false">Needs a look <b id="st-c-attn">0</b></button>
+          <button type="button" data-f="edited" data-on-click="st:filter" aria-pressed="false">Edited <b id="st-c-edit">0</b></button>
+          <button type="button" data-f="todo" data-on-click="st:filter" aria-pressed="false">Not translated <b id="st-c-todo">0</b></button>
+        </div><span class="kvot-info-slot" data-info-key="check"></span>
+        <div class="st-tools-end">
+          <button class="st-ibtn" id="st-undo" type="button" data-on-click="st:undo" aria-label="Undo" disabled><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path
+            d="M6 3L2.8 6.2 6 9.4M3 6.2h6.4a3.6 3.6 0 0 1 0 7.2H6.5"/></svg></button>
+          <button class="st-ibtn" id="st-redo" type="button" data-on-click="st:redo" aria-label="Redo" disabled><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path
+            d="M10 3l3.2 3.2L10 9.4M13 6.2H6.6a3.6 3.6 0 0 0 0 7.2h2.9"/></svg></button>
+          <div class="st-menu">
+            <button class="st-btn" type="button" aria-expanded="false" aria-controls="st-times-panel" data-on-click="st:panel">Times<svg class="st-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button>
+            <div class="st-pop" id="st-times-panel" role="group" aria-label="The times of all subtitles" hidden>
+              <div class="st-pop-h"><b>The times of all subtitles</b><span class="kvot-info-slot" data-info-key="times"></span></div>
+              <div class="st-pop-row" id="st-here"><button class="st-btn st-btn-sm" type="button" data-on-click="st:here">It is said here</button><span
+                class="st-fine">The chosen subtitle starts where the film is now, and the others move with it.</span></div>
+              <p class="st-fine" id="st-here-none">With the film open, the times can be set by where a line is said in it.</p>
+              <div class="st-pop-row">
+                <label class="st-in">Move <select id="st-shift-from"><option value="all">all of them</option><option value="on"
+                  id="st-shift-n">from subtitle 1 on</option></select></label>
+                <label class="st-in"><input id="st-shift" type="text" inputmode="decimal" autocomplete="off" value="0.5" size="4"> seconds</label>
+                <span class="st-pair"><button class="st-btn st-btn-sm" type="button" data-on-click="st:earlier">Earlier</button><button
+                  class="st-btn st-btn-sm" type="button" data-on-click="st:later">Later</button></span>
+              </div>
+              <div class="st-pop-row">
+                <label class="st-in">Frame rate from <select id="st-fps-from"><option value="23.976">23.976</option><option value="24">24</option><option value="25">25</option><option value="29.97">29.97</option><option value="30">30</option></select></label>
+                <label class="st-in">to <select id="st-fps-to"><option value="23.976">23.976</option><option value="24">24</option><option value="25" selected>25</option><option value="29.97">29.97</option><option value="30">30</option></select></label>
+                <button class="st-btn st-btn-sm" type="button" data-on-click="st:pace">Change</button>
+              </div>
+              <div class="st-alert" id="st-times-say" role="status" hidden></div>
+            </div>
+          </div>
+          <div class="st-menu st-split">
+            <button class="st-btn" id="st-save" type="button" data-on-click="st:save">Save .srt</button><button class="st-btn" id="st-save-more"
+              type="button" aria-label="How it is saved" aria-expanded="false" aria-controls="st-save-panel" data-on-click="st:panel"><svg class="st-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button>
+            <div class="st-pop" id="st-save-panel" role="group" aria-label="How it is saved" hidden>
+              <div class="st-pop-h"><b id="st-save-name"></b><span class="kvot-info-slot" data-info-key="save"></span></div>
+              <label class="st-field">File
+                <select name="format" id="st-format" data-on-change="st:setting"><option value="srt">.srt, for televisions and players</option><option
+                  value="vtt">.vtt, for a video on a web page</option></select>
+              </label>
+              <label class="st-field">Text
+                <select name="both" id="st-both" data-on-change="st:setting"><option value="sv">Swedish</option><option value="both">Swedish with the
+                  English under it</option></select>
+              </label>
+              <label class="st-field">Text encoding
+                <select name="encoding" id="st-encoding" data-on-change="st:setting"><option value="utf8bom">UTF-8 with BOM (works almost
+                  everywhere)</option><option value="utf8">UTF-8</option><option value="cp1252">Windows-1252 (older TVs and players)</option></select>
+              </label>
+              <p class="st-fine" id="st-save-info"></p>
+              <div class="st-acts"><button class="st-btn st-btn-sm" type="button" data-on-click="st:copy">Copy as text</button></div>
+              <div class="st-alert" id="st-save-alert" role="status" hidden></div>
+              <textarea class="st-copy-box" id="st-copy-box" readonly hidden aria-label="Subtitle text to copy"></textarea>
+            </div>
+          </div>
+        </div>
+        <i class="st-br"></i>
+        <input class="st-search" id="st-q" type="search" placeholder="Search" aria-label="Search the English and the Swedish" autocomplete="off"
+          data-on-input="st:search" data-on-keydown="st:search-key">
+        <span class="st-replace" id="st-replace" hidden><input id="st-rep" type="text" placeholder="Replace with" aria-label="Replace it in the Swedish with"
+          autocomplete="off" data-on-keydown="st:replace-key"><label class="st-chk"><input id="st-words" name="words" type="checkbox"
+          data-on-change="st:setting"><span>Whole words</span></label><button class="st-btn st-btn-sm" id="st-rep-go" type="button"
+          data-on-click="st:replace">Replace</button></span>
+        <p class="st-say" id="st-say" role="status" hidden></p>
+      </div>
+
+      <div class="st-ways" id="st-ways" hidden>
+        <div class="st-kinds" id="st-kinds" role="group" aria-label="Show only"></div>
+        <div class="st-acts" id="st-ways-row"></div>
+        <span class="kvot-info-slot" data-info-key="ways"></span>
+      </div>
+
+      <div class="st-table" id="st-table">
+        <div class="st-thead"><span>Time</span><span class="st-th-en">English</span><span>Swedish, click to edit<span class="kvot-info-slot" data-info-key="keys"></span></span><span>Per second</span></div>
+        <div id="st-list" role="list" aria-label="Subtitles"></div>
+        <p class="st-list-empty" id="st-list-empty" hidden></p>
+      </div>
+    </section>
+
+    <aside class="st-side" id="st-side" aria-label="Preview and the chosen subtitle">
       <section class="st-stage" aria-label="Preview">
-        <div class="st-screen">
+        <div class="st-screen" id="st-screen">
+          <video class="st-video" id="st-video" playsinline preload="auto" hidden></video>
           <div class="st-scr-tag">Preview</div>
           <div class="st-scr-tc" id="st-scr-tc">00:00:00,000</div>
           <div class="st-scr-guide" aria-hidden="true"><span id="st-guide-lbl">42 characters</span></div>
-          <div class="st-sub" id="st-sub" aria-live="polite"></div>
+          <div class="st-sub" id="st-sub" lang="sv"></div>
           <div class="st-scr-empty" id="st-scr-empty" hidden></div>
         </div>
+        <canvas class="st-timeline" id="st-timeline" role="img" aria-label="All the subtitles in time, in the colours of their check"></canvas>
         <div class="st-transport">
-          <button class="st-ibtn" type="button" data-on-click="st:prev" title="Previous subtitle (K)" aria-label="Previous subtitle"><svg viewBox="0 0 16 16"
-            fill="currentColor" aria-hidden="true"><path d="M3 2h2v12H3zM14 2.5v11L6 8z"/></svg></button>
-          <button class="st-ibtn" id="st-play" type="button" data-on-click="st:play" title="Play the subtitles in real time (Space)" aria-label="Play"><svg
+          <button class="st-ibtn" type="button" data-on-click="st:prev" title="The subtitle before (K)" aria-label="The subtitle before"><svg
+            viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2h2v12H3zM14 2.5v11L6 8z"/></svg></button>
+          <button class="st-ibtn" id="st-play" type="button" data-on-click="st:play" title="Play or stop (Space)" aria-label="Play"><svg
             viewBox="0 0 16 16" fill="currentColor" id="st-play-icon" aria-hidden="true"><path d="M4 2.5v11L13 8z"/></svg></button>
-          <button class="st-ibtn" type="button" data-on-click="st:next" title="Next subtitle (J)" aria-label="Next subtitle"><svg viewBox="0 0 16 16"
-            fill="currentColor" aria-hidden="true"><path d="M11 2h2v12h-2zM2 2.5v11L10 8z"/></svg></button>
+          <button class="st-ibtn" type="button" data-on-click="st:next" title="The next subtitle (J)" aria-label="The next subtitle"><svg
+            viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11 2h2v12h-2zM2 2.5v11L10 8z"/></svg></button>
+          <button class="st-ibtn" type="button" data-on-click="st:replay" title="Play the chosen one (R)" aria-label="Play the chosen one"><svg
+            viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8a4.8 4.8 0 1 0 1.5-3.5L3 6M3 2.8V6h3.2"/></svg></button>
           <span class="st-tc" id="st-tc">00:00:00,000</span>
-          <div class="st-meta" id="st-meta"></div>
+          <span class="st-transport-end">
+            <button class="st-ibtn" id="st-mute" type="button" data-on-click="st:mute" aria-label="Sound off" aria-pressed="false" hidden><svg
+              viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" id="st-mute-icon"><path d="M2 6v4h2.5L8 13V3L4.5 6zM10.5 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6.5 6.5 0 0 1 0 9"/></svg></button>
+            <button class="st-ibtn" id="st-full" type="button" data-on-click="st:full" title="The whole screen" aria-label="The whole screen"
+              aria-pressed="false" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
+            <button class="st-btn st-btn-sm" id="st-film-btn" type="button" data-on-click="st:film">Open the film…</button><span class="kvot-info-slot" data-info-key="film"></span>
+          </span>
         </div>
-        <canvas class="st-timeline" id="st-timeline" aria-label="Timeline of all subtitles, coloured by their check. Click to jump."></canvas>
-        <p class="st-en-line"><span class="st-lbl">EN</span><span id="st-en-line"></span></p>
+        <p class="st-fine" id="st-film-note" hidden></p>
+        <p class="st-en-line"><span class="st-lbl">EN</span><span id="st-en-line" lang="en"></span></p>
       </section>
-
-      <section class="st-card st-engine-card" aria-labelledby="st-eng-title">
-        <div class="st-card-h"><h2 id="st-eng-title">Translator</h2><span class="st-fine">Both are free and translate on this computer. No account, no key.</span></div>
-        <div class="st-engines">
-          <label class="st-eng">
-            <input type="radio" name="engine" value="chrome" id="st-eng-chrome" data-on-change="st:engine">
-            <span class="st-eng-h"><b>Google in Chrome</b><span class="st-pill" id="st-chrome-state">Checking…</span></span>
-            <span class="st-fine">Google Translate built into Chrome and Edge on a computer (version 138 or later). The browser downloads
-              Google's English-to-Swedish model once. Best quality.</span>
-            <span class="st-fine" id="st-chrome-note"></span>
-          </label>
-          <label class="st-eng">
-            <input type="radio" name="engine" value="opus" id="st-eng-opus" data-on-change="st:engine">
-            <span class="st-eng-h"><b>Open model (OPUS-MT)</b><span class="st-pill" id="st-opus-state">Not downloaded</span></span>
-            <span class="st-fine">For Safari, Firefox and other browsers. The page downloads a free English-to-Swedish model from the
-              University of Helsinki (about 105 MB, from Hugging Face) the first time. Slower than Google, and the Swedish needs more editing.</span>
-            <span class="st-fine" id="st-opus-note"></span>
-          </label>
-        </div>
-      </section>
-    </div>
-
-    <aside class="st-rail">
-      <section class="st-card" aria-labelledby="st-run-title">
-        <div class="st-card-h"><h2 id="st-run-title">Translate</h2><span class="st-pill" id="st-state">Example</span></div>
-        <p class="st-fine" id="st-intro"></p>
-        <ol class="st-steps" id="st-steps">
-          <li data-step="prep"><span class="st-num" aria-hidden="true"></span><div><b>Prepare the English</b><span id="st-prep-desc">Removes sound descriptions and
-            fillers (um, you know, like) and joins sentences that run over several subtitles.</span></div><em class="st-cnt"></em></li>
-          <li data-step="translate"><span class="st-num" aria-hidden="true"></span><div><b id="st-step-tr-h">Translate with Google</b><span
-            id="st-step-tr-d">Whole sentences go to Google, a dozen at a time, so word order and context come out right.</span></div><em class="st-cnt"></em></li>
-          <li data-step="clean"><span class="st-num" aria-hidden="true"></span><div><b>Swedish clean-up</b><span>Common subtitle lines get standard
-            Swedish wording. Miles become km, mr and dr go lowercase, numbers two to ten are written out.</span></div><em class="st-cnt"></em></li>
-          <li data-step="check"><span class="st-num" aria-hidden="true"></span><div><b>Check every subtitle</b><span id="st-check-desc">Two lines,
-            42 characters per line, 17 characters per second. Subtitles over the limit are marked for you to shorten.</span></div><em class="st-cnt"></em></li>
-        </ol>
-        <div class="st-progress" id="st-progress" hidden><div class="st-bar"><i id="st-bar-fill"></i></div><p class="st-fine" id="st-ptext"></p></div>
-        <div class="st-actions"><button class="st-btn st-btn-go" id="st-go" type="button" data-on-click="st:go">Translate</button><button
-          class="st-btn" id="st-stop" type="button" data-on-click="st:stop" hidden>Stop</button></div>
-        <p class="st-fine" id="st-estimate"></p>
-        <div class="st-alert" id="st-alert" role="status" hidden></div>
-      </section>
-
-      <details class="st-card">
-        <summary><h2>Style rules</h2></summary>
-        <form class="st-form" id="st-settings">
-          <label class="st-field">Reading speed
-            <select name="audience" data-on-change="st:setting"><option value="adult">Adults: 17 characters per second</option><option
-              value="kids">Children: 13 characters per second</option></select>
-          </label>
-          <label class="st-field">Characters per line
-            <input name="maxLen" type="number" min="30" max="60" step="1" inputmode="numeric" data-on-change="st:setting">
-          </label>
-          <label class="st-field">Two speakers in one subtitle
-            <select name="dash" data-on-change="st:setting"><option value="nospace">-Kommer du? (Netflix style)</option><option
-              value="space">- Kommer du? (with a space)</option></select>
-          </label>
-          <label class="st-field">Sound descriptions like [door slams] and NAME:
-            <select name="sdh" data-on-change="st:setting"><option value="remove">Leave them out</option><option value="keep">Translate them</option></select>
-            <small id="st-sdh-note"></small>
-          </label>
-          <label class="st-chk"><input name="fillers" type="checkbox" data-on-change="st:setting"><span>Leave out fillers before translating
-            (um, uh, you know, I mean, like)</span></label>
-          <label class="st-chk"><input name="extend" type="checkbox" data-on-change="st:setting"><span>Let a subtitle stay up to 1 second longer
-            when there is a pause after it and it is too fast to read</span></label>
-        </form>
-      </details>
-
-      <section class="st-card" aria-labelledby="st-save-title">
-        <div class="st-card-h"><h2 id="st-save-title">Save</h2><span class="st-fine" id="st-save-name"></span></div>
-        <label class="st-field">Text encoding
-          <select name="encoding" id="st-encoding" data-on-change="st:setting"><option value="utf8bom">UTF-8 with BOM (works almost everywhere)</option><option
-            value="utf8">UTF-8</option><option value="cp1252">Windows-1252 (older TVs and players)</option></select>
-        </label>
-        <div class="st-actions"><button class="st-btn st-btn-go" type="button" data-on-click="st:save">Save .srt</button><button class="st-btn"
-          type="button" data-on-click="st:copy">Copy as text</button></div>
-        <p class="st-fine" id="st-save-info"></p>
-        <div class="st-alert" id="st-save-alert" role="status" hidden></div>
-        <textarea class="st-copy-box" id="st-copy-box" readonly hidden aria-label="Subtitle text to copy"></textarea>
-      </section>
+      <section class="st-now" id="st-now" aria-label="The chosen subtitle"></section>
     </aside>
   </div>
-
-  <section class="st-cues" aria-label="Subtitles">
-    <div class="st-tools">
-      <div class="st-seg" role="group" aria-label="Show">
-        <button type="button" data-f="all" data-on-click="st:filter" aria-pressed="true">All <b id="st-c-all">0</b></button>
-        <button type="button" data-f="attn" data-on-click="st:filter" aria-pressed="false">Needs a look <b id="st-c-attn">0</b></button>
-        <button type="button" data-f="edited" data-on-click="st:filter" aria-pressed="false">Edited <b id="st-c-edit">0</b></button>
-        <button type="button" data-f="todo" data-on-click="st:filter" aria-pressed="false">Not translated <b id="st-c-todo">0</b></button>
-      </div>
-      <div class="st-tools-end">
-        <input class="st-search" id="st-q" type="search" placeholder="Search English or Swedish" aria-label="Search the subtitles" data-on-input="st:search">
-        <span class="st-replace" id="st-replace" hidden><input id="st-rep" placeholder="Replace in Swedish with…" aria-label="Replace in Swedish with"><button
-          class="st-btn st-btn-sm" type="button" data-on-click="st:replace">Replace all</button></span>
-      </div>
-    </div>
-    <div class="st-table">
-      <div class="st-thead" aria-hidden="true"><span>#</span><span>Time</span><span>English</span><span>Swedish · click to edit</span><span>Check</span></div>
-      <div id="st-list"></div>
-      <p class="st-list-empty" id="st-list-empty" hidden>Nothing to show with this filter.</p>
-    </div>
-  </section>
 
 </main>
 </div>
 
-<input type="file" id="st-file-input" accept=".srt,.vtt,.txt,text/plain" hidden>
-<div class="st-drop" id="st-drop" hidden><div>Drop the .srt file to open it</div></div>
+<dialog class="st-dlg" id="st-confirm" aria-labelledby="st-confirm-title">
+  <h2 id="st-confirm-title"></h2>
+  <p id="st-confirm-text"></p>
+  <div class="st-choices" id="st-confirm-list" role="radiogroup" aria-labelledby="st-confirm-title"></div>
+  <div class="st-bar" id="st-confirm-bar" hidden><i id="st-confirm-fill"></i></div>
+  <div class="st-dlg-acts"><button class="st-btn" id="st-confirm-no" type="button" data-on-click="st:confirm-no">Cancel</button><button class="st-btn"
+    id="st-confirm-other" type="button" data-on-click="st:confirm-other"></button><button class="st-btn st-btn-go" id="st-confirm-yes" type="button"
+    data-on-click="st:confirm-yes"></button></div>
+</dialog>
+
+<input type="file" id="st-file-input" multiple accept=".srt,.vtt,.ass,.ssa,.txt,.mkv,.webm,.mp4,.m4v,.mov,text/plain,video/*" aria-label="Subtitles or a film" hidden>
+<input type="file" id="st-film-input" accept=".mkv,.webm,.mp4,.m4v,.mov,video/*" aria-label="A film" hidden>
+<div class="st-drop" id="st-drop" hidden><div>Drop the subtitles or the film to open them</div></div>
 
 <div id="kvotmap"></div>
 
@@ -203,15 +277,32 @@
 <script src="./resources/js/kvot-safe.js?v=20260911"></script>
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
+<script src="./resources/js/kvot-info.js?v=20261004a"></script>
 <script src="./resources/js/site.js?v=20261221b"></script>
-<script src="./svensk_text/js/svensk_text-core.js?v=20261029b"></script>
-<script src="./svensk_text/js/svensk_text.js?v=20261029b"></script>
 <script>
   KVOT.renderHeader('Svensk text');
   KVOT.renderNav('svensk_text.html');
   KVOT.renderFooter();
   KVOT.initMap('kvotmap');
-  ST.init();
 </script>
+<!--
+    svensk_text-core      subtitles read and written, what goes to the translator and what is done to what comes back, the check
+    svensk_text-shorter   a shorter wording for a subtitle that is too fast to read
+    svensk_text-work      steps taken back, times moved, subtitles joined and split, a Swedish file beside the English
+    svensk_text-film      the subtitle tracks in an .mkv, .webm, .mp4 or .mov file
+    svensk_text-ui-*      this page, in the files svensk_text-ui-core.js lists; svensk_text-ui.js, the last, starts it
+-->
+<script src="./svensk_text/js/svensk_text-core.js?v=20261222"></script>
+<script src="./svensk_text/js/svensk_text-shorter.js?v=20261222"></script>
+<script src="./svensk_text/js/svensk_text-work.js?v=20261222"></script>
+<script src="./svensk_text/js/svensk_text-film.js?v=20261222"></script>
+<script src="./svensk_text/js/svensk_text-ui-core.js?v=20261222"></script>
+<script src="./svensk_text/js/svensk_text-ui-engines.js?v=20261222"></script>
+<script src="./svensk_text/js/svensk_text-ui-stage.js?v=20261222"></script>
+<script src="./svensk_text/js/svensk_text-ui-list.js?v=20261222"></script>
+<script src="./svensk_text/js/svensk_text-ui-panels.js?v=20261222"></script>
+<script src="./svensk_text/js/svensk_text-ui-files.js?v=20261222"></script>
+<script src="./svensk_text/js/svensk_text-ui-topics.js?v=20261222"></script>
+<script src="./svensk_text/js/svensk_text-ui.js?v=20261222"></script>
 </body>
 </html>
