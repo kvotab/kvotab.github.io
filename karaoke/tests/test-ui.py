@@ -1095,6 +1095,27 @@ async def words():
         await sing(q, LARKS)
         check('YouTube not answering about the link: the player knows the title once it has the video, and the words are found by it', [(await q.state())['rows'], await q.js("KA.song().title")], [9, 'The Larks - Morning Train (Official Video)'])
 
+        # a database that calls a track by the song and, in brackets, by a film called the same
+        named = "[document.getElementById('ka-now').textContent, document.querySelector('.ka-line-card .ka-card-name').textContent, document.title, document.getElementById('ka-wordsby-text').textContent]"
+        listed = "[...document.querySelectorAll('#ka-minelist .ka-song-name')].map(e => e.textContent)"
+        said = ['Lamplight · The Larks', 'Lamplight', 'Lamplight — Karaoke', 'Words: Lamplight · The Larks, from LRCLIB, timed word by word']
+        r = await br.page(name='said twice', pre="\nfor (const [id, name] of [[41, 'Lamplight [From “Lamplight”]'], [42, 'Lamplight (Lamplight)']]) __net.songs.find((s) => s.id === id).trackName = name;")
+        await sing(r, WORDS)
+        check('a song whose name the database says twice is called by it once: over the show, on the card before the singing, in the window’s title, and where it says whose words they are', await r.js(named), said)
+        await r.click_on('#ka-otherwords')
+        await r.until("document.querySelectorAll('#ka-wlist .ka-song-go').length === 2", 3)
+        check('and in the list of other words, which are asked for by the name said once', [await r.js("document.getElementById('ka-wq').value"), await r.js("[...document.querySelectorAll('#ka-wlist .ka-song-name')].map(e => e.textContent)")], ['Lamplight The Larks', ['Lamplight', 'Lamplight']])
+        await close_dialog(r, '#ka-pick')
+        await r.click_on('#ka-songsbtn')
+        await r.until("(JSON.parse(localStorage.getItem('karaoke.v2') || '{}').songs || []).some(s => s.src)", 3)
+        check('and in the list of songs, and so it is kept', [await r.js(listed), await r.js("JSON.parse(localStorage.getItem('karaoke.v2')).songs.map(s => [s.name, s.src.track])")], [['Lamplight'], [['Lamplight', 'Lamplight']]])
+        twice = 'Lamplight (Lamplight)'
+        k = await br.page(name='kept twice', store={'songs': [lamp_song(name=twice, src={'from': 'lrclib', 'id': 42, 'track': twice, 'artist': 'The Larks', 'by': 'line'}), a_song(COVER, name='Train (Train)', artist='The Wrens')]})
+        check('a song kept by such a name is called by it once from the start; a name that somebody has typed is as it was typed', await k.js(listed), ['Lamplight', 'Train (Train)'])
+        await k.click_on(f'#ka-minelist .ka-song-go[data-v="{WORDS}"]')
+        await k.until("KA.inspect().words === 'ok' && KA.inspect().play === 'playing'", 3)
+        check('and so it is on the stage, with nothing asked', [await k.js(named), await k.js("__net.log.length")], [[*said[:3], 'Words: Lamplight · The Larks, from LRCLIB'], 0])
+
         # a song sung before
         await p.js("(__net.log.length = 0, 1)")
         await p.click_on(f'#ka-minelist .ka-song-go[data-v="{LARKS}"]')
@@ -2260,6 +2281,9 @@ def sounds():
         'unknown': wav_file('01 Unknown Thing.wav', tones(3, [(MUSIC_HZ, 0.25)])),
         # a file that says what it is in a tag, and not in its name
         'tagged': wav_file('track07.wav', tones(4, [(MUSIC_HZ, 0.25)]), before=id3_tag('Slow Song', 'The Wrens')),
+        # two that say the song's name twice, as a record of songs from films does: in a tag, and in the file's name
+        'twice': wav_file('track08.wav', tones(4, [(MUSIC_HZ, 0.2)]), before=id3_tag('Slow Song (Slow Song)', 'The Wrens')),
+        'twice_bare': wav_file('02 Unknown Thing (From Unknown Thing).wav', tones(3, [(MUSIC_HZ, 0.2)])),
         # one recording (noise) in two versions: with its singer, and without, begun a hundredth of a second later
         'night': wav_file('Night Noise.wav', array.array('h', (a + b for a, b in zip(night, voice)))),
         'night_pair': wav_file('Night Noise (instrumental).wav', array.array('h', [0] * PAIR_LAG) + night[:len(night) - PAIR_LAG]),
@@ -2702,6 +2726,13 @@ async def files():
         s = await p.state()
         check('a file that names its song and performer in a tag is called by them, not by its name', [s['name'], s['by'], s['words'], await p.js("KA.song().src.id"), await p.text('#ka-deck-name'), await p.text('#ka-now')],
               ['Slow Song', 'The Wrens', 'plain', 13, 'Slow Song', 'Slow Song · The Wrens'])
+        q = await br.page(name='files said twice')
+        got = []
+        for what in ('twice', 'twice_bare'):
+            await music(q, S[what])
+            got.append([(await q.state())['words'], await q.text('#ka-deck-name'), await q.text('#ka-now'), await q.js("KA.song().title")])
+            await q.click_on('#ka-songsbtn')
+        check('a file that says its song’s name twice, in a tag or in its own name, is called by it once', got, [['plain', 'Slow Song', 'Slow Song · The Wrens', 'Slow Song'], ['none', 'Unknown Thing', 'Unknown Thing', 'Unknown Thing']])
         await p.click_on('#ka-songsbtn')
         await music(p, S['unknown'])
         s = await p.state()

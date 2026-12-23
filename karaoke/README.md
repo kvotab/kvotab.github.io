@@ -60,7 +60,11 @@ performer is, besides, taken for a song of its name only where the
 database's recording is as long as the file, within ten seconds: a file
 called after nothing at all, or by a word that some song has in its name,
 gets no words rather than another song's. "Search for the words" lists what
-the database answered all the same, for somebody to choose from.
+the database answered all the same, for somebody to choose from. A song goes
+by the name that the database has, or the file's tags, without a bracket that
+only says the name again. On records of songs from films a track is called by
+the song and the film, as in "Mamma Mia (Mamma Mia)" or "Grease (From
+"Grease")"; a bracket that says more, such as "(Live)", stays.
 
 **The words against the video's own time.** The database often has a song in
 several recordings, the record's and the video's among them, and a video with
@@ -377,7 +381,8 @@ Nothing outside is asked for by any of them: the browser test hands the page a
 stand-in for YouTube's player, whose clock the test sets, and one for the
 network, with a handful of songs made up for it. Its sections: the foyer, the
 words in time, words found or not (a video called by the song's name alone
-among them), the words against the video's own time (which recording is taken,
+among them, and a song whose name the database says twice), the words
+against the video's own time (which recording is taken,
 with a length told late; "First line now"), the words changed, a version
 without the singer, YouTube's rules (nothing over the player at nine window
 sizes and in every state, measured and probed, and at each size a box laid

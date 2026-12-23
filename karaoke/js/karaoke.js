@@ -1399,8 +1399,9 @@ const KA = (() => {
     let sg = songOf(id);
     if (!sg) {
       const tags = M.audioTags(u8);
-      sg = M.song({ v: id, title: tags.title || M.fileTitle(file.name), by: tags.artist, file: { name: file.name, size: file.size } });
-      if (tags.title && tags.artist) { sg.name = tags.title; sg.artist = tags.artist; }
+      const title = M.songName(tags.title || M.fileTitle(file.name));
+      sg = M.song({ v: id, title, by: tags.artist, file: { name: file.name, size: file.size } });
+      if (tags.title && tags.artist) { sg.name = title; sg.artist = tags.artist; }
     } else if (!sg.file.name) sg.file = { name: String(file.name || '').slice(0, 200), size: file.size };
     st.note = '';
     st.results = null;

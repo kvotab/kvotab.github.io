@@ -152,6 +152,26 @@ check('one name in another counts by whole words: “Rain” is not in “Train�
 check('accents and capitals do not matter', M.rank([{ id: 9, trackName: 'SÅNG TILL VÅREN', artistName: 'Trastarna', duration: 0, syncedLyrics: LRC }], { track: 'Sang till varen', artist: 'trastarna' })[0].good, true);
 check('no answers, no ranking', [M.rank([], {}), M.rank(null, {}), M.rank([{ id: 1 }], {})], [[], [], []]);
 
+// ── a name said once ───────────────────────────────────────────────────────
+const once = (names) => names.map((n) => M.songName(n));
+check('a bracket that only says the song’s name again goes, round or square, whatever its capitals, marks and spaces',
+  once(['Morning Train (Morning Train)', 'Morning Train [Morning Train!]', 'Morning Train! (morning train)', 'Morning  Train  ("Morning Train")', 'Morning Train(Morning Train)', '(Morning Train) Morning Train', 'Tåg & båt (Tag and Båt)']),
+  ['Morning Train', 'Morning Train', 'Morning Train!', 'Morning Train', 'Morning Train', 'Morning Train', 'Tåg & båt']);
+check('and so does one that says besides only that the song is from a film, a show or a record called like it, or the year',
+  once(['Morning Train (From “Morning Train”)', 'Morning Train [from the Film "Morning Train"]', 'Morning Train (From the Original Motion Picture Soundtrack Morning Train)', 'Morning Train (from “Morning Train” the Musical)', 'Morning Train (OST Morning Train)',
+    'Morning Train (Morning Train the Movie)', 'Morning Train (aus dem Film "Morning Train")', 'Morning Train [Morning Train, 1976]', 'Morning Train-(1976-Morning Train)']), Array(9).fill('Morning Train'));
+check('in Swedish too', once(['Morgontåg (från filmen Morgontåg)', 'Morgontåg (ur ”Morgontåg”)']), ['Morgontåg', 'Morgontåg']);
+const says = ['Morning Train (Live)', 'Morning Train (Morning Train Live)', 'Morning Train (From “Evening Bus”)', 'Morning Train (1976)', 'Morning Train (From the Film)', 'Morning Train (Morning)', 'Morning Train (Morning Trains)', '(I Can’t Find) My Hat', 'My Hat (I Can’t Find My Hat)', 'Train (Train to the Sea)', 'Morning Train - The Larks'];
+check('one that says more, or something else, stays; and so does all that is in no bracket', once(says), says);
+check('of several brackets only that one goes, and a dash before it with it', once(['Morning Train (Live) (Morning Train)', 'Morning Train [Morning Train] (Live)', 'Morning Train (Morning Train)(Live)', 'Morning Train (Live) - (From Morning Train)']), Array(4).fill('Morning Train (Live)'));
+check('a name that is a year, or a word that tells of a film, is a name like any other', once(['1976 (1976)', 'The Movie (The Movie)', 'From (From)', '1976 (1976 Live)']), ['1976', 'The Movie', 'From', '1976 (1976 Live)']);
+check('a name all in brackets, of signs alone, or half a bracket, is as it was; no name is none', once(['(Morning Train)', '!!! (!!!)', 'Morning Train (Morning Train', '((', '', null, undefined]), ['(Morning Train)', '!!! (!!!)', 'Morning Train (Morning Train', '((', '', '', '']);
+const twice = [{ id: 51, trackName: 'Morning Train (Morning Train)' }, { id: 52, trackName: 'Morning Train' }, { id: 53, trackName: 'Morning Train (From “Morning Train”)' }].map((r) => Object.assign({ artistName: 'The Larks', albumName: 'Songs from Films', duration: 200, syncedLyrics: LRC }, r));
+check('the database’s answers are called by their names said once, in the order that they had', M.rank(twice, { track: 'Morning Train', artist: 'The Larks', dur: 200 }).map((r) => [r.id, r.track, r.good]), [[51, 'Morning Train', true], [52, 'Morning Train', true], [53, 'Morning Train', true]]);
+const keptAs = (name, track, from) => (({ name: n, src }) => [n, src.track])(M.song({ v: V, name, src: { from: from || 'lrclib', id: 51, track } }));
+check('a song kept by a name said twice is called by it once, by the words it has or by others chosen since', [keptAs('Morning Train (Morning Train)', 'Morning Train (Morning Train)'), keptAs('Morning Train [From Morning Train]', 'MORNING TRAIN')], [['Morning Train', 'Morning Train'], ['Morning Train', 'MORNING TRAIN']]);
+check('but a name that somebody has typed is as it was typed', [keptAs('Train (Train)', 'Morning Train'), keptAs('Morning Train (Morning Train)', '', 'own'), M.song({ v: V, name: 'Train (Train)' }).name], [['Train (Train)', 'Morning Train'], ['Morning Train (Morning Train)', ''], 'Train (Train)']);
+
 // ── answers with a time for each word ──────────────────────────────────────
 const byWords = (o) => Object.assign({ trackName: 'Morning Train', artistName: 'The Larks', duration: 60, plainLyrics: 'Up at five', syncedLyrics: '[00:10.00] Up at five', hasWordSync: true,
   lyricsfile: "version: '1.0'\nlines:\n- text: 'Up at five'\n  start_ms: 10000\n  end_ms: 11800\n  words:\n  - text: 'Up '\n    start_ms: 10000\n  - text: 'at '\n    start_ms: 10600\n  - text: five\n    start_ms: 11000\n" }, o);

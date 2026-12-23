@@ -9,6 +9,8 @@
      KA_MODEL.audioTags(bytes)           the song and performer a music file names
      KA_MODEL.fileTitle(name)            a file's name as a title
      KA_MODEL.guessSong(title, channel)  whose song a video is, by its title
+     KA_MODEL.songName(name)             a song's name without a bracket that
+                                         only says it again
      KA_MODEL.lyricQueries(guesses, title)   what to ask the lyrics database
      KA_MODEL.rank(answers, want)        its answers, the likeliest first
      KA_MODEL.fit(ranked, dur)           the same, once the video's length is known
@@ -273,6 +275,19 @@ const KA_MODEL = (() => {
     return tidy(String(author || '').replace(/\s+-\s+Topic$/i, '').replace(/VEVO$/i, '')
       .replace(/\b(?:official|music|channel|records|tv)\b/ig, ' '));
   }
+  // A song's name as the database or a file's tags have it, said once. Records of songs from films call a track
+  // by the song and, in brackets, the film, and many a film is called like its song: "Mamma Mia (Mamma Mia)",
+  // "Grease (From "Grease")", "Skyfall [Skyfall, 2012]". Such a bracket goes, with a dash before it. One that
+  // says more than the name and where it comes from stays: "(Live)", "(Let It Be outtake)", "(From Titanic)".
+  const BRACKET = / ?[-–—]? ?[([]([^()[\]]*)[)\]]/g;
+  const WHENCE = '(?:from|the|original|film|movie|motion picture|musical|soundtrack|ost|aus|dem|fran|ur|filmen|\\d{4})';
+  function songName(s) {
+    const all = cleanText(s);
+    const name = fold(all.replace(BRACKET, ' '));                 // letters, digits and single spaces: safe in a pattern
+    if (!name) return all;
+    const again = new RegExp('^(?:' + WHENCE + ' )*' + name + '(?: ' + WHENCE + ')*$');
+    return cleanText(all.replace(BRACKET, (m, inner) => (again.test(fold(inner)) ? ' ' : m)));
+  }
   function sameName(a, b) {
     const x = squash(a), y = squash(b);
     if (x.length < 3 || y.length < 3) return x === y && x.length > 0;
@@ -402,7 +417,7 @@ const KA_MODEL = (() => {
       }
       const off = lengthOff(Number(r.duration) || 0, Number(w.dur) || 0);
       out.push({
-        id: r.id, track: String(r.trackName || ''), artist: String(r.artistName || ''), album: String(r.albumName || ''),
+        id: r.id, track: songName(r.trackName), artist: String(r.artistName || ''), album: String(r.albumName || ''),
         dur: Number(r.duration) || 0, timed, byWord, name, who, off, blind: sure !== null,
         score: (timed ? 50 : 10) + (byWord ? BY_WORD_WORTH : 0) + 30 * name + 20 * who + lengthWorth(off),
         good: timed && (sure === null ? name >= 0.6 && who >= 0.4 : sure),
@@ -898,14 +913,16 @@ const KA_MODEL = (() => {
     const alt = !file && o.alt && typeof o.alt === 'object' && ID.test(String(o.alt.v || '')) && o.alt.v !== o.v
       ? { v: String(o.alt.v), title: text(o.alt.title, 200), shift: num(o.alt.shift, -600, 600, 0) } : null;
     const src = o.src && typeof o.src === 'object'
-      ? { from: text(o.src.from, 20), id: num(o.src.id, 0, 1e12, 0), track: text(o.src.track, 200), artist: text(o.src.artist, 200),
+      ? { from: text(o.src.from, 20), id: num(o.src.id, 0, 1e12, 0), track: songName(text(o.src.track, 200)), artist: text(o.src.artist, 200),
         dur: num(o.src.dur, 0, 86400, 0), chosen: o.src.chosen === true,     // the recording's length; chosen: by somebody, not by the page
         by: o.src.by === 'word' || o.src.by === 'line' ? o.src.by : '' }        // what the database times in it: each word, or each line ('' where nobody has asked)
       : null;
     const orig = Array.isArray(o.orig) ? linesOf(o.orig) : null;
+    // a name that is the words' own is said once, as songName has it; one that somebody has typed is theirs
+    const name = text(o.name, 200), once = songName(name);
     const out = {
       v: String(o.v), title: text(o.title, 200), by: text(o.by, 200),
-      name: text(o.name, 200), artist: text(o.artist, 200),
+      name: src && fold(once) === fold(src.track) ? once : name, artist: text(o.artist, 200),
       dur: num(o.dur, 0, 86400, 0), shift: num(o.shift, -600, 600, 0), tempo: tempoOf(o.tempo),
       lines: linesOf(o.lines), orig: orig && orig.length ? orig : null, src,
       alt, useAlt: !!(alt && o.useAlt), at: num(o.at, 0, 1e15, 0),
@@ -1094,7 +1111,7 @@ const KA_MODEL = (() => {
   }
 
   return {
-    ID, FILE_ID, isFile, fileId, fileTitle, audioTags, fold, videoId, stripJunk, channelName, guessSong, lyricQueries, likeness, rank, fit, firstSung, VOICELESS,
+    ID, FILE_ID, isFile, fileId, fileTitle, audioTags, fold, videoId, stripJunk, channelName, songName, guessSong, lyricQueries, likeness, rank, fit, firstSung, VOICELESS,
     clock, stamp, shortStamp, parseTime, parseLrc, toLrc, yaml, wordFile, answerLines, byWord,
     syllables, syllablesOf, wordsOf, compile, at, stretches, repeatEnd, COUNT_SECS, LEAD, KEY_MOST, TEMPO_LEAST, TEMPO_MOST,
     song, linesOf, fromOld, fromFile, toFile, toBook, turn, turns, TURNS_MOST, sift, wav, voicelessName, wikidataHits, wikidataNames,
