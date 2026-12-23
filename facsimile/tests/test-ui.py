@@ -269,7 +269,7 @@ async def main():
             await page.ev("(() => { const b = document.getElementById('facSmoothEst'); b.checked = false;"
                           " b.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await click(page, '[data-on-click="fac:resetModel"]')
-            defaults = ('ndf false 1e-5 1e-30  max false 5 1 0 0 auto analytic 1e-3 20 2000000 5 0 20000 '
+            defaults = ('ndf false 1e-8 1e-30  max false 5 1 0 0 auto analytic 1e-3 20 2000000 5 0 20000 '
                         'false true true true')
             check('Reset puts every solver setting back to its default', await settle(page, """(() => {
               const v = (id) => { const el = document.getElementById(id);

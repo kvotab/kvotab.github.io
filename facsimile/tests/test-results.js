@@ -189,6 +189,10 @@ C = , kf = 1
 
 /* ======================================================================
    The account, where the answer is known
+
+   Each model has a reaction without a rate besides, so that two touch every
+   species of it: these are on the sums of the rates, and what one reaction
+   alone did to a species is read off the species.
    ====================================================================== */
 console.log('\n--- the account against closed forms ---');
 {
@@ -201,6 +205,7 @@ A = 1
 <REACTIONS>
 A = B, kf = ${K1}
 B = C, kf = ${K2}
+A + C = , kf = 0
 `, { tend: 12, rtol: 1e-9, atol: 1e-15 });
   const acc = accountOf(it);
   check('a chain needs nothing put right', acc.balanced, []);
@@ -208,7 +213,7 @@ B = C, kf = ${K2}
   acc.t.forEach((t, row) => {
     const first = 1 - Math.exp(-K1 * t);
     const second = 1 - (K2 * Math.exp(-K1 * t) - K1 * Math.exp(-K2 * t)) / (K2 - K1);
-    worst = Math.max(worst, Math.abs(acc.amounts[row * 2] - first), Math.abs(acc.amounts[row * 2 + 1] - second));
+    worst = Math.max(worst, Math.abs(acc.amounts[row * 3] - first), Math.abs(acc.amounts[row * 3 + 1] - second));
   });
   check(`each reaction of A = B = C at every time kept (off by ${worst.toExponential(1)})`, worst < 1e-6);
   check('the account starts at nought', [acc.amounts[0], acc.amounts[1], acc.t[0]], [0, 0, 0]);
@@ -217,16 +222,16 @@ B = C, kf = ${K2}
 }
 {
   // Second order, two of A for one turn: A = 1/(1 + 2kt).
-  const it = run('<SPECIES>\nA B\n<INITIAL>\nA = 1\n<REACTIONS>\nA + A = B, kf = 0.5\n', { tend: 50, rtol: 1e-9, atol: 1e-15 });
+  const it = run('<SPECIES>\nA B\n<INITIAL>\nA = 1\n<REACTIONS>\nA + A = B, kf = 0.5\nA + B = , kf = 0\n', { tend: 50, rtol: 1e-9, atol: 1e-15 });
   const A = it.states[(it.res.t.length - 1) * 2];
   near('two of A to a turn: half as many turns as A is gone by', total(accountOf(it), 0), (1 - A) / 2, 1e-6);
 }
 {
   // Forward and back: the turns are what is left of the two.
-  const it = run('<SPECIES>\nA B\n<INITIAL>\nA = 1\n<REACTIONS>\n%3%1 : A = B\n', { tend: 20, rtol: 1e-9, atol: 1e-15 });
+  const it = run('<SPECIES>\nA B\n<INITIAL>\nA = 1\n<REACTIONS>\n%3%1 : A = B\nA + B = , kf = 0\n', { tend: 20, rtol: 1e-9, atol: 1e-15 });
   near('a reversible reaction counts forward less back', total(accountOf(it), 0), 0.75, 1e-6);
   // From the other side it runs against the way it is written: turns below nought, which make what it is written to use.
-  const back = run('<SPECIES>\nA B\n<INITIAL>\nB = 1\n<REACTIONS>\n%3%1 : A = B\n', { tend: 20, rtol: 1e-9, atol: 1e-15 });
+  const back = run('<SPECIES>\nA B\n<INITIAL>\nB = 1\n<REACTIONS>\n%3%1 : A = B\nA + B = , kf = 0\n', { tend: 20, rtol: 1e-9, atol: 1e-15 });
   const acc = accountOf(back);
   near('  and below nought where it goes the other way', total(acc, 0), -0.25, 1e-6);
   check('  by its own rate, with no balance called in', acc.balanced, []);
@@ -245,6 +250,7 @@ A B
 A = 1
 <REACTIONS>
 A = B, kf = K
+A + B = , kf = 0
 <EVENTS>
 t - 2.5, K = 0
 t - 6, K = 1
@@ -252,7 +258,7 @@ t - 6, K = 1
   const it = run(text, { tend: 8, rtol: 1e-9, atol: 1e-15 });
   const acc = accountOf(it);
   check('two events changed the rate', it.res.events.map((e) => e.changed.join()), ['K = 0', 'K = 1']);
-  const at = (t) => { const row = Array.from(acc.t).findIndex((x) => x >= t); return acc.amounts[row]; };
+  const at = (t) => { const row = Array.from(acc.t).findIndex((x) => x >= t); return acc.amounts[row * 2]; };
   near('up to the first the rate is the case\'s', at(2.5), 1 - Math.exp(-K * 2.5), 1e-6);
   check('between them nothing turns over', Math.abs(at(5.9) - at(2.5)) < 1e-9);
   near('and after the second it is the event\'s', total(acc, 0), 1 - Math.exp(-K * 2.5 - 1 * 2), 1e-6);
@@ -261,29 +267,29 @@ t - 6, K = 1
 }
 {
   // Many more points than are wanted: the sums are over all of them, and only the rows are fewer.
-  const it = run('<SPECIES>\nA B\n<INITIAL>\nA = 1\n<REACTIONS>\nA = B, kf = 1\n', { tend: 5, rtol: 1e-8, atol: 1e-14, hmax: 0.002 });
+  const it = run('<SPECIES>\nA B\n<INITIAL>\nA = 1\n<REACTIONS>\nA = B, kf = 1\nA + B = , kf = 0\n', { tend: 5, rtol: 1e-8, atol: 1e-14, hmax: 0.002 });
   const acc = accountOf(it, 50);
   check(`${it.res.t.length} points thinned to 50 or fewer rows`, it.res.t.length > 2000 && acc.t.length <= 50);
   near('  the last of which has the whole of it', total(acc, 0), 1 - Math.exp(-5), 1e-6);
   const row = Math.floor(acc.t.length / 2);
-  near('  and one in the middle what there was by then', acc.amounts[row], 1 - Math.exp(-acc.t[row]), 1e-6);
+  near('  and one in the middle what there was by then', acc.amounts[row * 2], 1 - Math.exp(-acc.t[row]), 1e-6);
 }
 {
   // The same with an event on the way: the row at it and the one after it are where the rate turns.
-  const it = run('<SETTINGS>\nK = 1\n<SPECIES>\nA B\n<INITIAL>\nA = 1\n<REACTIONS>\nA = B, kf = K\n<EVENTS>\nt - 2.3456, K = 0\n',
+  const it = run('<SETTINGS>\nK = 1\n<SPECIES>\nA B\n<INITIAL>\nA = 1\n<REACTIONS>\nA = B, kf = K\nA + B = , kf = 0\n<EVENTS>\nt - 2.3456, K = 0\n',
     { tend: 5, rtol: 1e-8, atol: 1e-14, hmax: 0.002 });
   const acc = accountOf(it, 20);
   const { t } = it.res.events[0];
   const row = Array.from(acc.t).indexOf(t);
   check('an event\'s instant is among the few rows kept', row > 0 && acc.t.length <= 20);
   check('  and the solver\'s next point after it', acc.points[row + 1], acc.points[row] + 1);
-  near('  with what had turned over by then', acc.amounts[row], 1 - Math.exp(-t), 1e-6);
-  check('  and nothing more after it', Math.abs(total(acc, 0) - acc.amounts[row]) < 1e-9);
+  near('  with what had turned over by then', acc.amounts[row * 2], 1 - Math.exp(-t), 1e-6);
+  check('  and nothing more after it', Math.abs(total(acc, 0) - acc.amounts[row * 2]) < 1e-9);
 }
 {
   // Steps of very different lengths side by side, as they are where the solver starts again, and a time stored twice.
   // The states carry the solver's own noise, which a cubic through two points next to each other makes much of.
-  const model = FacsimileModel.compile('<SPECIES>\nA B\n<INITIAL>\nA = 1\n<REACTIONS>\nA = B, kf = 1\n', { reactionRates: true });
+  const model = FacsimileModel.compile('<SPECIES>\nA B\n<INITIAL>\nA = 1\n<REACTIONS>\nA = B, kf = 1\nA + B = , kf = 0\n', { reactionRates: true });
   const times = [];
   for (let k = 0; k <= 80; k++) { const t = k * 0.05; times.push(t); if (k % 10 === 5) times.push(t + 1e-9); if (k % 10 === 8) times.push(t); }
   const T = Float64Array.from(times);
@@ -370,6 +376,50 @@ A = C, kf = 0.4
 }
 
 /* ======================================================================
+   A species that one reaction alone touches
+   ====================================================================== */
+console.log('\n--- a species that one reaction alone touches ---');
+{
+  // C goes from nought to two and back to nought, and its reaction's rate is a ten thousandth off: less than a balance is
+  // looked into for, and at the end the whole of what the sum of the rates has. The states are made here.
+  const n = 801, END = 2 * Math.PI;
+  const T = Float64Array.from({ length: n }, (_, k) => END * k / (n - 1));
+  const states = T.map((t) => 1 - Math.cos(t));
+  const of = (more) => {
+    const model = FacsimileModel.compile(`<SPECIES>\nC\n<REACTIONS>\n= C, rf = sin(t) + 1E-4\n${more}`, { reactionRates: true });
+    const acc = R.account(model, T, states, R.constantsOf(model), []);
+    const { made, used } = R.between(acc, model.reactions, 'C', 0, END);
+    return { acc, made, used };
+  };
+  const alone = of('');
+  check('what one alone did to a species is the change in it, to the last digit, at every time', Array.from(alone.acc.amounts).every((v, k) => v === states[k]));
+  check('  so that of one made and gone again nothing is left as made', [states[n - 1], alone.made, alone.used], [0, 0, 0]);
+  check('  with its balance closed and no word of it, the rate having been good', [alone.acc.off[0], alone.acc.balanced], [0, []]);
+  const two = of('C = , kf = 0\n');
+  near('where another touches it as well, neither can be told from the species, and it is as the rates have it', two.made, 1e-4 * END, 1e-6);
+  check('  that not being off by enough to look into', [two.acc.off[0] > 1e-4, two.acc.off[0] < 1e-3, two.acc.balanced], [true, true, []]);
+}
+{
+  // There is so much of A and of D that what goes of them is a few thousand times the last digit of it.
+  const model = FacsimileModel.compile('<SPECIES>\nA B D\n<INITIAL>\nA = 1\nD = 1\n<REACTIONS>\nA = B, rf = 1E-12\nD = B, rf = 1E-12\n', { reactionRates: true });
+  const T = Float64Array.from({ length: 101 }, (_, k) => k / 100);
+  const states = new Float64Array(T.length * 3);
+  T.forEach((t, k) => states.set([1 - 1e-12 * t, 2e-12 * t, 1 - 1e-12 * t], k * 3));
+  const acc = R.account(model, T, states, R.constantsOf(model), []);
+  near('a change that is lost in the last digits of what there is says less than the rate does', total(acc, 0), 1e-12, 1e-9);
+}
+{
+  // B has half of what A lost, and it is B alone that no other reaction touches.
+  const model = FacsimileModel.compile('<SPECIES>\nA B\n<INITIAL>\nA = 1\n<REACTIONS>\nA = B, kf = 0.5\nA = , kf = 0\n', { reactionRates: true });
+  const T = Float64Array.from({ length: 200 }, (_, k) => k / 20);
+  const states = new Float64Array(T.length * 2);
+  T.forEach((t, k) => { const A = Math.exp(-0.5 * t); states.set([A, 0.5 * (1 - A)], k * 2); });
+  const acc = R.account(model, T, states, R.constantsOf(model), []);
+  check('one that is far off, where to go by it would open another, is left as the rates have it and said to be off',
+    [acc.balanced.length, acc.off[0] < 1e-6, acc.off[1] > 0.4], [0, true, true]);
+}
+
+/* ======================================================================
    What made and what used a species
    ====================================================================== */
 console.log('\n--- what made and what used a species ---');
@@ -399,6 +449,9 @@ C = A, kf = 1
   check('a species that nothing touches', R.between(acc, model.reactions, 'X', 0, 20), { made: 0, used: 0, rows: [] });
   check('where a time falls: the row before, and how far on', [R.place(0, acc.t), R.place(15, acc.t), R.place(20, acc.t), R.place(-1, acc.t)], [[0, 0], [1, 0.5], [1, 1], [0, 0]]);
   check('  among one time alone', R.place(5, [0]), [0, 0]);
+  check('what a reaction had turned over by a time: before the run, at one of its times, between two, at its end and past it',
+    [-1, 10, 15, 20, 99].map((t) => R.turnedOver(acc, 0, t)), [0, 4, 7, 10, 10]);
+  check('  at the end the last of them itself, however small beside the one before', R.turnedOver({ t: [0, 1, 2], nreactions: 1, amounts: [0, 0.1, 1e-34] }, 0, 2), 1e-34);
 }
 
 /* ======================================================================
@@ -468,6 +521,14 @@ const settingsOf = (id) => FACSIMILE_PRESETS.find((p) => p.id === id);
     const worst = Array.from(acc.off).reduce((a, v) => Math.max(a, v), 0);
     check(`${id}: every species' balance closes over 500 years (${worst.toExponential(1)} at the worst)`, worst < 1e-3);
     check('  in no more rows than the page draws', acc.t.length <= 1500);
+    // As the page has it, in moles in the canister to three figures or four; 1e-20 of them is six thousand molecules.
+    const cm3 = it.model.constantValues().VOLUME_CM3, ns = it.model.nspecies, last = it.res.t.length - 1;
+    const odd = it.model.species.filter((name, i) => {
+      const { made, used } = R.between(acc, it.model.reactions, name, 0, 500 * YEAR);
+      const gone = (it.states[last * ns + i] - it.states[i]) * cm3;
+      return Math.abs((made - used) * cm3 - gone) > 6e-3 * Math.max(made * cm3, used * cm3, Math.abs(gone)) + 1e-20;
+    });
+    check('  and what made each species less what used it is what it has changed by', odd, []);
     if (id === '13g') {
       const steel = it.model.reactions.map((r, j) => ({ r, j })).filter(({ j }) => acc.balanced.some((b) => b.reaction === j)).map(({ r }) => r.text);
       check('  with the corrosion of the steel among what is taken from a balance', steel.some((t) => /O2|H2O/.test(t)) && steel.length > 0);

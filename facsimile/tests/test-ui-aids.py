@@ -994,7 +994,7 @@ async def part_charts(p):
     p.check('  in words with their units', await p.ev(
         "[...document.querySelectorAll('#facFigures tbody th')].slice(0, 5).map((e) => e.textContent)"), ['temperature °C', 'pressure atm', 'relative humidity %', 'all water g', 'O₂ mol'])
     p.check('  and under them what they are of', await p.ev("document.getElementById('facFiguresNote').textContent"),
-            '13g with TEND 1, from closure to 1 year, at a relative tolerance of 1e-5.')
+            '13g with TEND 1, from closure to 1 year, at a relative tolerance of 1e-8.')
     await p.ev("document.getElementById('facResize').focus()")
     room = await p.ev("document.getElementById('chart1').clientWidth")
     await p.key('ArrowRight', SHIFT)
@@ -1096,7 +1096,7 @@ async def part_charts(p):
     await p.put('#facRtol', '1e-4')
     line = 'These results are of 13g with DOSERI 57, TEND 1, before the solver’s settings were last changed.'
     p.check('the solver changed is said too', await p.settle(STALE, line, limit=20), line)
-    await p.put('#facRtol', '1e-5')
+    await p.put('#facRtol', '1e-8')
     p.check('  and changed back, there is nothing to say', await p.settle(STALE, '', limit=20), '')
     await p.ev("document.getElementById('facClamp').click()")
     clamp = await p.settle(STALE, line, limit=20)
@@ -1410,9 +1410,21 @@ async def part_reactions(p):
     p.check('  and the chart starts at the first of them, the box that says where having gone', [round((await p.ev("__chart('facRxnPlot')"))['x']['range'][0], 6), await p.ev("__there('facRxnXMinWrap')")],
             [round(math.log10(0.1 * YEAR / 3600), 6), False])
     first = parts(got['rows'])[0][1][0]
-    xs, end = await p.ev("(() => { const all = document.getElementById('facRxnPlot').data, d = all.find((x) => x.line.color === %s); return [[...d.x], d.y[d.y.length - 1]]; })()" % json.dumps(first['line'][0]))
-    p.check('  its lines are of the time between them, each reaction\'s counted from there', [xs[0] >= 0.1 * YEAR / 3600, xs[-1] <= 0.5 * YEAR / 3600 * (1 + 1e-9), near(end, float(first['amount']), 0.05)], [True, True, True])
+    lines = "[...document.getElementById('facRxnPlot').data].map((d) => ({ color: d.line.color, x: [...d.x], y: [...d.y] }))"
+    drawn = await p.ev(lines)
+    p.check('  every line of it goes from the one to the other', [[near(d['x'][0], 0.1 * YEAR / 3600, 1e-9), near(d['x'][-1], 0.5 * YEAR / 3600, 1e-9)] for d in drawn], [[True, True]] * 9)
+    p.check('  the species\' own from what there was to what there is', [reads(got['sum'][0], drawn[-1]['y'][0]), reads(got['sum'][1], drawn[-1]['y'][-1])], [True, True])
+    mine = next(d for d in drawn if d['color'] == first['line'][0])
+    p.check('  a reaction\'s from nought to its amount in the list', [mine['y'][0], reads(first['amount'], mine['y'][-1])], [0, True])
+    await p.press('#facRxnLog')
+    flat = {d['color']: d['y'][-1] for d in (await p.ev(lines))[:-1]}
+    p.check('  on a straight axis as well, what was used as far below nought', [[reads(r['amount'], sign * flat[r['line'][0]]) for r in part[1] if r['line']].count(False) for sign, part in zip((1, -1), parts(got['rows']))], [0, 0])
+    await p.press('#facRxnLog')
     p.check('  the times are kept as they are typed', await p.ev(f'(({{ from, to }}) => [from, to])({KEPT}.kept.reactions)'), ['0.1', '0.5'])
+    k = len(mine['x']) // 2
+    await p.fill('#facRxnTo', repr(mine['x'][k] * 3600 / YEAR))
+    there = next(r for r in parts((await p.ev(RXN))['rows'])[0][1] if r['j'] == first['j'])
+    p.check('  and by a time in between it is at what the list then says of that time', [2 < k < len(mine['x']) - 2, reads(there['amount'], mine['y'][k])], [True, True])
     says = []
     for frm, to in (('x', '0.5'), ('0.6', '0.5'), ('2', '3')):
         await p.fill('#facRxnTo', to)
@@ -1534,6 +1546,10 @@ async def part_reactions(p):
     })()""")
     p.check('a species that goes round and round is said to be made and used again so many times what there ever is of it, and one that does not is not',
             [[near(float(a), b, 0.06), len(a) < 8] if a else None for a, b in said], [[True, True], [True, True], None])
+    # At the tolerance this case comes with HO2NO2's reaction turns over what its rate says, within a hundred thousandth. At a looser one it does not.
+    await p.put('#facRtol', '1e-5')
+    await p.run()
+    await p.need(RXN_READY, 'the account of the reactions')
     t, y = await raw(p, '[state] HO2NO2')
     top = max(y)
     await p.choose('#facRxnSpecies', 'HO2NO2')
@@ -1655,7 +1671,7 @@ async def part_compare(p):
     s = await p.ev(SETUP)
     p.check('Compare starts with four scenarios chosen, a button that says how many it will run, and what it will run in words',
             [s['mode'], s['on'], s['run'], s['off'], s['note'], s['keep']],
-            ['scenarios', ['2a', '13a', '13g', '16a'], 'Run 4', False, 'The model in the editor with each scenario’s settings, by NDF at a relative tolerance of 1e-5.', False])
+            ['scenarios', ['2a', '13a', '13g', '16a'], 'Run 4', False, 'The model in the editor with each scenario’s settings, by NDF at a relative tolerance of 1e-8.', False])
     p.check('  nothing to compare yet, and it says so', await p.ev("['facCmpEmpty', 'facCmpCharts'].map(__there)"), [True, False])
     p.check('  the scenarios\' own bar is there, and none of what goes with another choice or with runs', await p.ev(BARS), [True, False, False, False, False])
     on, off = await p.ev(f"{LOOKS}('.fac-scn[aria-pressed=\"true\"]', 'backgroundColor')"), await p.ev(f"{LOOKS}('.fac-scn[aria-pressed=\"false\"]', 'backgroundColor')")
@@ -1691,7 +1707,7 @@ async def part_compare(p):
     for name in ('13a', '16a'):
         await p.choose('#facPreset', name)
         await p.compiled()
-        await p.put('#facRtol', '1e-5')
+        await p.put('#facRtol', '1e-8')
         await p.run()
         own[name] = {f[0]: f for f in await p.ev('__figures()')}
     p.check('  the figures at the end are those of the page\'s own run of each at that tolerance, to the last digit shown',
@@ -1961,7 +1977,7 @@ async def part_series(p):
     await p.choose('#facCmpMode', 'setting')
     s = await p.ev("[document.getElementById('facCmpName').value, document.getElementById('facCmpValues').value, document.getElementById('facCmpNote').textContent, document.getElementById('facCmpRun').textContent]")
     p.check('a setting at several values: the dose rate, and the values the scenarios have of it', s,
-            ['DOSERI', '39, 57, 166, 238', '13g with TEND 2 with DOSERI at each value, by NDF at a relative tolerance of 1e-5. It is 238.0 now.', 'Run 4'])
+            ['DOSERI', '39, 57, 166, 238', '13g with TEND 2 with DOSERI at each value, by NDF at a relative tolerance of 1e-8. It is 238.0 now.', 'Run 4'])
     p.check('  the setting\'s bar in place of the scenarios\'', (await p.ev(BARS))[:3], [False, True, False])
     said = []
     for typed in ('57, abc', '10 .. 1000', '10 .. 1000 log 90', '', '100 .. 400 lin 4'):
@@ -1995,7 +2011,7 @@ async def part_series(p):
 
     # --- the same as a run of the page's own, a run that is there not made again, and kept ones ---------------------------------
     await p.setting('DOSERI', '200')
-    p.check('a setting typed in the panel: the line that says what is run follows', (await p.ev(SETUP))['note'], '13g with DOSERI 200, TEND 2 with DOSERI at each value, by NDF at a relative tolerance of 1e-5. It is 200 now.')
+    p.check('a setting typed in the panel: the line that says what is run follows', (await p.ev(SETUP))['note'], '13g with DOSERI 200, TEND 2 with DOSERI at each value, by NDF at a relative tolerance of 1e-8. It is 200 now.')
     await p.run()
     mine = {f[0]: f[4] for f in await p.ev('__figures()')}
     p.check('  one of them is the page\'s own run of that value, to the last digit shown', {n: rows[1]['cells'][n]['v'] for n in SIX}, {n: mine[n] for n in SIX})
@@ -2177,7 +2193,7 @@ async def part_series(p):
     p.check('  the list as the CSV has it', [[str(c) for c in book['RUNS'][0]] == body[0], [[near(float(a), b, 1e-12) for a, b in zip(r[2:], s[2:])] for r, s in zip(body[1:], book['RUNS'][1:])]],
             [True, [[True] * 8] * 2])
     settings = {r[0]: r[1:] for r in book['SETTINGS']}
-    p.check('  the settings each had, with its solver\'s', [settings['SETTING'], settings['DOSERI'], settings['METHOD'], settings['RTOL']], [['12', '16a'], [57, 238], ['ndf', 'ndf'], [1e-5, 1e-5]])
+    p.check('  the settings each had, with its solver\'s', [settings['SETTING'], settings['DOSERI'], settings['METHOD'], settings['RTOL']], [['12', '16a'], [57, 238], ['ndf', 'ndf'], [1e-8, 1e-8]])
     water = book['H2OTOTAL']
     p.check('  and the runs at the same times, from closure to the end', [water[0], water[1][0], round(water[-1][0] * 3600 / YEAR, 6), len(water) > 300, [near(water[-1][k + 1], float(body[k + 1][3]), 1e-9) for k in (0, 1)]],
             [['TIMH', '12 (g)', '16a (g)'], 0, 500, True, [True, True]])
@@ -3275,7 +3291,7 @@ async def part_aside(p):
             [a['shown'], len(a['list']), bool(re.fullmatch(r'13g, model edited, today \d\d:\d\d', a['list'][0])) if a['list'] else a, a['kept'],
              'The text there was, “13g, model edited”, was put aside: Model file in the panel brings it back.' in said, await p.ev(TEXT) == built_in],
             [True, 1, True, ['13g, model edited'], True, True])
-    p.check('  the solver\'s settings are the page\'s own again', await p.ev("[document.getElementById('facRtol').value, document.getElementById('facMethod').value]"), ['1e-5', 'ndf'])
+    p.check('  the solver\'s settings are the page\'s own again', await p.ev("[document.getElementById('facRtol').value, document.getElementById('facMethod').value]"), ['1e-8', 'ndf'])
     await p.choose('#facAside', '0')
     said = await p.compiled()
     p.check('“Bring back” gives it back with the solver\'s settings it had; the page\'s own text is not put aside for it',
@@ -3413,6 +3429,109 @@ async def part_aside(p):
             [await p.ev(traces), await p.ev("[...document.querySelectorAll('#facSeries input:checked')].map((i) => i.value)"), await p.ev('Object.keys(__rows()[0].cells)')], [[], [], ['ODDO']])
     await p.reload()
     p.check('  nor is there any at the next visit', await p.ev(traces), [])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The tolerance a scenario comes with: chosen, compared, and at a visit that comes back
+# ---------------------------------------------------------------------------------------------------------------------
+# The water left after 500 years where the humidity comes to rest at the 60 % under which nothing corrodes, as runs at a
+# relative tolerance of 1e-9 have it, in grams. At 1e-5 it can be half of that.
+AT_REST = {'10a': 68.69, '13f': 79.12, '13g': 65.94, '13g-fac': 65.94}
+TOL = "document.getElementById('facRtol').value"
+RESET = '[data-on-click="fac:resetModel"]'
+# What each version of the page kept, written over what this one keeps as it goes.
+LEAVES = """addEventListener('pagehide', () => { const s = JSON.parse(localStorage.getItem('kvot-facsimile-v1')); (%s)(s);
+  localStorage.setItem('kvot-facsimile-v1', JSON.stringify(s)); })"""
+EARLIER = "(s) => { delete s.ownRtol; s.solver.rtol = '1e-5'; }"
+BEFORE_THAT = "(s) => { ['ownRtol', 'basedOn', 'source', 'view', 'kept'].forEach((k) => delete s[k]); s.solver.rtol = '1e-5'; }"
+CAME = '{} now comes with a relative tolerance of 1e-8, and the {} kept in this browser has been changed to it.'
+
+
+def at_rest(shown):
+    """The water as it is shown, and as it should be where it is within 0.2 % of that: another engine's exponential is off
+    in its last digit, which this model makes another run of, and at 1e-8 a few in a hundred of those end that far away."""
+    return {name: AT_REST[name] if near(float(v), AT_REST[name], 2e-3) else v for name, v in shown.items()}
+
+
+async def part_settled(p):
+    await p.open()
+    await p.ev("document.getElementById('sec-file').open = true")
+    first = await p.ev(TOL)
+    has = {}
+    for one in (*AT_REST, '7', '13a', '16a'):
+        await p.choose('#facPreset', one)
+        await p.compiled()
+        has[one] = await p.ev(TOL)
+    p.check('a scenario chosen sets the tolerance it comes with, the tightest for the four that rest at their humidity limit', has,
+            {'7': '1e-3', '13a': '1e-4', '16a': '1e-5', **dict.fromkeys(AT_REST, '1e-8')})
+    await p.press(RESET)
+    await p.compiled()
+    p.check('  a first visit has that of 13g, the case it opens with, and so has Reset', [first, await p.ev(TOL)], [has['13g']] * 2)
+    await p.run()
+    p.check('  13g leaves the water that a tighter run leaves', at_rest({'13g': {f[0]: f[4] for f in await p.ev('__figures()')}['H2OTOTAL']}), {'13g': AT_REST['13g']})
+
+    # --- on Compare ------------------------------------------------------------------------------------------------------------
+    await p.choose('#facPreset', '13a')
+    await p.compiled()
+    await p.tab('compare')
+    said = []
+    for some in (('2a', '13a', '7'), ('13a', *AT_REST)):
+        await pick(p, *some)
+        said.append((await p.ev(SETUP))['note'].split('by NDF at ')[1])
+    p.check('scenarios compared at the tolerance the panel has: one that comes with a tighter is run at its own, and it is said', said,
+            ['a relative tolerance of 1e-4.', 'a relative tolerance of 1e-4, or at the scenario’s own where that is tighter.'])
+    at = "Object.fromEntries([...document.querySelectorAll('#facCmpTable tbody tr')].map((tr) => [tr.querySelector('.fac-run-name').value, tr.children[2].textContent]))"
+    rows = await p.compare()
+    p.check('  a column has what each was run at', await p.ev(at), {'13a': '1e-4', **dict.fromkeys(AT_REST, '1e-8')})
+    p.check('  and the four leave the water they should', at_rest({r['name']: r['cells']['H2OTOTAL']['v'] for r in rows if r['name'] in AT_REST}), AT_REST)
+    await p.put('#facRtol', '1e-6')
+    await pick(p, '7', '13g')
+    await p.compare()
+    p.check('  one that comes with a looser is run at the panel\'s', await p.ev(at), {'7': '1e-6', '13g': '1e-8'})
+
+    # --- a visit that comes back --------------------------------------------------------------------------------------------------
+    async def back(change, case='13g', tol='', settings=(), text=None):
+        """The page left as is said here, with what an earlier version of it would have kept, and come back to: the tolerance
+        it then has, and what it says besides."""
+        await p.press(RESET)
+        await p.compiled()
+        await p.choose('#facPreset', case)
+        await p.compiled()
+        for name, value in settings:
+            await p.setting(name, value)
+        if text:
+            await set_text(p, text(await p.ev(TEXT)))
+            await p.compiled()
+        if tol:
+            await p.put('#facRtol', tol)
+            await p.compiled()
+        if change:
+            await p.ev(LEAVES % change)
+        await p.reload()
+        return [await p.ev(TOL), await p.ev('FacsimileUI.state.solver.rtol'), (await p.ev(STATUS)).partition(' Ready to run.')[2].strip()]
+    now = lambda tol, said='': [tol, tol, said]
+    came = lambda case='13g', was='1e-5': now('1e-8', CAME.format(case, was))
+    p.check('a visit that comes back to 13g at the 1e-5 it came with has the 1e-8 it comes with now, and is told', await back(EARLIER), came())
+    await p.reload()
+    p.check('  once', [await p.ev(TOL), 'comes with' in await p.ev(STATUS)], ['1e-8', False])
+    p.check('  as kept by the versions before that, too, and 10a by its own name', [await back(BEFORE_THAT), await back(BEFORE_THAT, case='10a')], [came(), came('10a')])
+    p.check('  and with a setting changed', await back(BEFORE_THAT, settings=[('DOSERI', '57')]), came())
+    p.check('  after what is said of the model, where that was brought forward as well',
+            await back("(s) => { delete s.ownRtol; s.solver.rtol = '1e-5'; s.modelStamp = 'older'; s.textEdited = false; }", settings=[('DOSERI', '57')]),
+            now('1e-8', 'The built-in model has been updated; your settings were carried over to it. ' + CAME.format('13g', '1e-5')))
+    p.check('a tolerance of the reader\'s own is left: 13g at another', await back("(s) => { delete s.ownRtol; }", tol='1e-6'), now('1e-6'))
+    p.check('  a scenario that comes with the same as ever', [await back(EARLIER, case='16a'), await back(BEFORE_THAT, case='16a')], [now('1e-5')] * 2)
+    p.check('  or with a looser', await back(EARLIER, case='13a'), now('1e-5'))
+    # Five settings from 13a, whose tolerance it has, and three from 13f.
+    away = [('DOSERI', '100'), ('PCAIR', '0.2'), ('VOLUME', '2'), ('RHLIM', '0.6'), ('RAMP_ORDER', '1e-8')]
+    p.check('  or one that the settings have left for another', await back(None, case='13a', settings=away), now('1e-4'))
+    p.check('  a model that has been edited', await back(EARLIER, text=lambda t: t.replace('GN2S   = 0.69 ', 'GN2S   = 0.70 ')), now('1e-5'))
+    p.check('  and 1e-5 typed for 13g since', await back(None, tol='1e-5'), now('1e-5'))
+    p.check('what the scenario came with is kept, for the next time one changes', [
+        await back("(s) => { s.ownRtol = s.solver.rtol = '1e-6'; }"), await back("(s) => { s.ownRtol = '1e-6'; s.solver.rtol = '1e-5'; }")],
+            [came(was='1e-6'), now('1e-5')])
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # A press on what would be drawn anew while it is pressed
 # ---------------------------------------------------------------------------------------------------------------------
@@ -4074,7 +4193,7 @@ async def part_narrow(p):
 
 # ---------------------------------------------------------------------------------------------------------------------
 PARTS = {'tabs': part_tabs, 'charts': part_charts, 'reactions': part_reactions, 'compare': part_compare, 'series': part_series, 'files': part_files,
-         'inline': part_inline, 'title': part_title, 'find': part_find, 'settings': part_settings, 'edit': part_edit, 'aside': part_aside, 'press': part_press,
+         'inline': part_inline, 'title': part_title, 'find': part_find, 'settings': part_settings, 'edit': part_edit, 'aside': part_aside, 'settled': part_settled, 'press': part_press,
          'help': part_help, 'narrow': part_narrow}
 
 

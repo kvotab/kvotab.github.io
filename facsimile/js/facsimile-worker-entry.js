@@ -25,7 +25,7 @@ importScripts(
   '../../resources/js/facsimile-solver.js?v=20261117l',
   '../../resources/js/ode-julia.js?v=20261123',
   './facsimile-ode-julia.js?v=20261209',
-  './facsimile-results.js?v=20261222',
+  './facsimile-results.js?v=20261223',
   './facsimile-worker.js?v=20261222',
 );
 

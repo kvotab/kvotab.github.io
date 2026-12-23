@@ -417,6 +417,33 @@ console.log('\n--- the built-in canister model ---');
 }
 
 /* ======================================================================
+   The scenarios whose humidity comes to rest at its limit: settled at the
+   tolerance they come with
+   ====================================================================== */
+console.log('\n--- the scenarios that come with a relative tolerance of 1e-8 ---');
+{
+  // The water left after 500 years, in grams, as runs at 1e-9 have it. A
+  // change in the sixteenth digit makes another run of this model, and at 1e-8
+  // one run in a hundred of 10a and of 13g-fac still ends some per cent off.
+  // Where one of these fails after a change of round-off (another Node,
+  // another order of the sums), run the case with rtol nudged in its tenth
+  // digit before looking for a fault.
+  const settled = { '10a': 68.6930, '13f': 79.1226, '13g': 65.9355, '13g-fac': 65.9355 };
+  const tight = FACSIMILE_PRESETS.filter((p) => p.solver.rtol <= 1e-8);
+  check('they are 10a, 13f, 13g and 13g-fac', tight.map((p) => p.id).join(' '), Object.keys(settled).join(' '));
+  for (const preset of tight) {
+    const model = FacsimileModel.compile(FACSIMILE_DEFAULT_MODEL, { settings: preset.settings });
+    const res = FacsimileODE.runModel(model, {
+      solver: 'ndf', tend: preset.settings.TEND * 365.25 * 86400, rtol: preset.solver.rtol, atol: 1e-30,
+      nonNegative: true, belowTolRun: 5,
+    });
+    const obs = model.observe(res.t[res.t.length - 1], res.y[res.y.length - 1]);
+    near(`${preset.id} leaves the water that a tighter run leaves`, at(model, obs, 'H2OTOTAL'), settled[preset.id], 2e-3);
+    near('  at the humidity under which nothing corrodes', at(model, obs, 'H2ORH'), preset.settings.RHLIM, 1e-6);
+  }
+}
+
+/* ======================================================================
    6. Algebraic variables: the model is a differential-algebraic system
    ====================================================================== */
 console.log('\n--- algebraic variables ---');

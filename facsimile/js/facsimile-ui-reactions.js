@@ -13,7 +13,7 @@
   'use strict';
 
   const { $, esc, state, on, YEAR_S, fmtFig, fmtTime, figures } = ui;
-  const { netOf, between } = FacsimileResults;
+  const { netOf, between, turnedOver } = FacsimileResults;
 
   /** Lines on the chart besides the species' own, and rows of the list before the rest are added up in one. */
   const LINES = 8;
@@ -239,23 +239,28 @@
     const x = ui.xChoice('facRxnX', 'facRxnXMin');
     const hours = x.name === 'TIMY' ? YEAR_S : 3600;
     if (x.log && startsAtFirst()) x.min = range.from / hours;
-    const X = Float64Array.from(acc.t, (t) => t / hours);
     const rate = set.draw === 'rate';
-    const inside = (row) => acc.t[row] >= range.from && acc.t[row] <= range.to;
     const nr = acc.nreactions;
-    /** A line of the chart off a function of the row, within the time asked about. */
-    const line = (f) => {
+    /**
+     * A line of the chart off a function of the row, over the time asked
+     * about. `ends` is what it comes to at the two times themselves, which
+     * need not be among the account's; a rate is that of a step, and has none.
+     */
+    const line = (f, ends) => {
       const xs = [], ys = [];
-      for (let row = 0; row < acc.t.length; row++) if (inside(row)) { xs.push(X[row]); ys.push(f(row)); }
+      const put = (t, y) => { xs.push(t / hours); ys.push(y); };
+      if (ends) put(range.from, ends[0]);
+      acc.t.forEach((t, row) => { if (ends ? t > range.from && t < range.to : t >= range.from && t <= range.to) put(t, f(row)); });
+      if (ends) put(range.to, ends[1]);
       return ui.xy(xs, ys, x.log, x.min);
     };
-    const first = Math.max(0, FacsimileResults.lastAt(acc.t, range.from));
     const traces = lines.map((q) => {
       const c = (netOf(q.r).get(name) || 0) * factor;
-      const total = (row) => c * (acc.amounts[row * nr + q.j] - acc.amounts[first * nr + q.j]);
+      const before = turnedOver(acc, q.j, range.from);
+      const total = (row) => c * (acc.amounts[row * nr + q.j] - before);
       // Over the step before each point; nothing is known of the first.
       const speed = (row) => (row ? c * (acc.amounts[row * nr + q.j] - acc.amounts[(row - 1) * nr + q.j]) / (acc.t[row] - acc.t[row - 1]) : NaN);
-      const { x: xs, y: ys } = line(rate ? speed : total);
+      const { x: xs, y: ys } = rate ? line(speed) : line(total, [0, q.amount]);
       return {
         name: spoken(q.r), x: xs, y: set.log ? ys.map(Math.abs) : ys, mode: 'lines',
         line: { color: ui.lineLook(q.line).color, width: 2, dash: q.amount < 0 ? 'dash' : 'solid' },
@@ -263,7 +268,7 @@
     });
     if (!rate) {
       const own = ownSeries(what);
-      traces.push({ name: `${name} there is`, ...line((row) => own[row]), mode: 'lines', line: { color: ui.themeColors().text, width: 3 } });
+      traces.push({ name: `${name} there is`, ...line((row) => own[row], [what.before, what.after]), mode: 'lines', line: { color: ui.themeColors().text, width: 3 } });
     }
     const layout = ui.baseLayout();
     ui.applyX(layout, x, [range.to / hours]);

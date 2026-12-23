@@ -141,7 +141,9 @@
       const edited = ui.bodyEdited(state.text) ? ', model edited' : '';
       for (const p of want.list) {
         const { text } = ui.textWithPreset(state.text, p);
-        jobs.push({ ...base, text, name: `${p.id}${edited}` });
+        // One that comes with a tighter tolerance than the panel has needs it: 13g's water is not settled at 13a's.
+        const rtol = Math.min(solver.rtol, p.solver.rtol);
+        jobs.push({ ...base, solver: { ...solver, rtol }, text, name: `${p.id}${edited}` });
       }
     } else if (want.how === 'setting') {
       const { name } = want.setting;
@@ -541,7 +543,8 @@
     const note = $('facCmpNote');
     note.classList.toggle('bad', !!want.error && !!state.compiled);
     note.textContent = want.error || {
-      scenarios: () => `The model in the editor with each scenario’s settings, by ${by}.`,
+      scenarios: () => `The model in the editor with each scenario’s settings, by ${by}${
+        want.list.some((p) => p.solver.rtol < want.solver.rtol) ? ', or at the scenario’s own where that is tighter' : ''}.`,
       setting: () => `${state.caseName} with ${want.setting.name} at each value, by ${by}. It is ${want.setting.isTable ? want.setting.value : want.setting.expr} now.`,
       tolerance: () => `${state.caseName}, by ${ui.methodLabel()} at each relative tolerance; the absolute one stays ${fmtTol(want.solver.atol)}.`,
     }[want.how]();
@@ -1179,7 +1182,7 @@
           ['this case at several values of a setting', 'the case in the panel with one of its settings changed. The values are a list, `57, 100, 238`, or a range: `10 .. 1000 log 5` is five values evenly spaced in the logarithm, `0 .. 1 lin 6` six even steps. A temperature profile is given by the names of the tables.', mode() === 'setting'],
           ['this case at several tolerances', 'the same case solved more and more closely, to see which of its figures have settled. A line under the bar says from which tolerance on each stays within 1 % of the tightest run’s.', mode() === 'tolerance'],
         ] },
-        { heading: 'How they are run', text: 'By the method, the tolerances and the other choices under Solver in the panel, the same for all of them. A scenario chosen in the panel brings a relative tolerance of its own; here it does not, so that a difference between two scenarios is theirs and not the tolerance’s. Up to four are run at a time, apart from the page’s own Run.' },
+        { heading: 'How they are run', text: 'By the method, the tolerances and the other choices under Solver in the panel, the same for all of them, except that a scenario which comes with a tighter relative tolerance than the panel’s is run at its own. So a difference between two scenarios is theirs and not the tolerance’s. Up to four are run at a time, apart from the page’s own Run.' },
         { heading: 'Keep in mind', text: 'Run replaces the runs the set-up made before, and does not make again one that is there already. Tick **keep the runs below** to add to them instead. Runs from Charts and from files stay either way. At most 60 at a time.' },
       ],
       more: ui.more('Several runs side by side', 'help-compare'),

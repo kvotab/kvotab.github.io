@@ -15,7 +15,7 @@ the network.
 
 ## The sparse LU that keeps its pivots
 
-`test-lu.js` captures every iteration matrix of a real run of case 13g (1,971
+`test-lu.js` captures every iteration matrix of a real run of case 13g (4,832
 of them). It checks that the kept-pivot LU factors all of them without falling
 back to the dense LU, and that its solutions are at round-off (normwise
 backward error below 1e-15, the dense LU's is the same). It also checks that a
@@ -25,9 +25,9 @@ full matrix on the dense LU), and that the singular message is the dense LU's.
 
 It does not compare step sequences. On this model, a change at the level of
 round-off from either factorisation moves a 13g run by hundreds of steps
-either way: seven nudges of rtol by 1e-10 relative gave the dense LU 4,718 to
-6,271 steps. Against a run at rtol 1e-9, the two LUs give the same errors, and
-`run.js --all` shows the same agreement with the references.
+either way: at rtol 1e-5, seven nudges of it by 1e-10 relative gave the dense
+LU 4,718 to 6,271 steps. Against a run at rtol 1e-9, the two LUs give the same
+errors, and `run.js --all` shows the same agreement with the references.
 
 The page also offers Kompartment's other solvers: Auto, Rosenbrock 2-3 and
 Dormand-Prince 4-5 from the shared solver core, and eleven methods ported from
@@ -110,7 +110,7 @@ Against the delivered results the engine agrees on the quantities the study
 reports to between 2e-4 and 6e-3 for most cases: pressure, total water,
 nitrogen, ammonia and hydrogen. For case 13g the end of the 500-year run is
 
-| quantity | FACSIMILE | this engine, rtol 1e-8 | at the scenario's own 1e-5 |
+| quantity | FACSIMILE | this engine, at the scenario's own 1e-8 | at rtol 1e-5 |
 |---|---|---|---|
 | water (g) | 65.955 | 65.936 | 49.216 |
 | H2 (mol) | 29.069 | 29.070 | 29.999 |
@@ -121,13 +121,32 @@ nitrogen, ammonia and hydrogen. For case 13g the end of the 500-year run is
 which also settles a question the page's own Help raises: the 500-year water
 figure is 65.96 g, and what the engine's comes to as its tolerance is tightened
 is right to three parts in ten thousand rather than merely self-consistent. At
-the scenario's own tolerance it is a quarter short. That is so for the four
-cases whose corrosion needs more than 60 % relative humidity, 10a, 13f, 13g and
-13g-fac: their water at 500 years is off by 13, 20, 25 and 4 % at 1e-5 and
-their hydrogen by 0.5 to 3 %, and both stay where they are from 1e-8 on. The
-other 35 cases are within 0.04 % at their own tolerance (some highest amounts
-of NH3 within 0.12 %). The Compare tab's row of tolerances shows it for any
-case.
+1e-5, where `test_skbcanister.py` ran the case, it is a quarter short. That is
+so for the four cases whose humidity comes to rest at the 60 % under which
+nothing corrodes, 10a, 13f, 13g and 13g-fac: their water at 500 years is off by
+13, 20, 25 and 4 % at 1e-5 and their hydrogen by 0.5 to 3 %, and both stay
+where they are from 1e-8 on, which is why these four come with 1e-8. (2c, 11a
+and 11b have the limit too, and end far from it.) The other 35 cases are within
+0.04 % at their own tolerance (some highest amounts of NH3 within 0.12 %). The
+Compare tab's row of tolerances shows it for any case.
+
+Those four figures at 1e-5 are each one draw of many. A change of round-off
+makes another run of this model, and with rtol nudged in its tenth digit, 60 to
+100 times over under Node, the water in grams after 500 years was
+
+| case | at 1e-5: lowest, median, highest | at 1e-8 | runs at 1e-8 within 0.1 % of it |
+|---|---|---|---|
+| 10a | 29.9, 54.2, 68.6 | 68.69 | 99 of 100 |
+| 13f | 35.1, 63.6, 80.9 | 79.12 | 100 of 100 |
+| 13g | 26.4, 58.7, 65.9 | 65.94 | 100 of 100 |
+| 13g-fac | 31.7, 56.0, 64.9 | 65.94 | 99 of 100 |
+
+The odd one of 10a was 9 % low and that of 13g-fac 1.3 %. Two of the hundred of
+10a stalled for a while at 95 years, where the humidity has dipped under its
+limit and is coming back to it: they took 1.2 and 1.3 million steps instead of
+about 42,000, and a minute, to the same water. The BDF does that more often:
+three of 24 runs of 13g-fac and one of 24 of 13g were not through in 300,000
+steps. At 1e-9 10a takes 311,000 steps, and leaves the same 68.69 g.
 
 **Nitric acid is the exception, and it is a real difference.** Up to about
 15 hours all three agree to under 1 %. After that FACSIMILE keeps HNO3 alive
@@ -194,13 +213,13 @@ differences at the initial state and at a state with every species present;
 Through the oxygen-consumption and gas-chemistry phase (the first 1e5 hours)
 the engine agrees with the Python port to 0.1–0.2 % on every amount. In the
 phase where the anoxic corrosion is throttled by the relative-humidity switch
-the water depends on the tolerance. With `--rtol 1e-8` 13g's curve follows the
-Python port's within 6.4 % at every time and FACSIMILE's within 13 %, and the
-three agree on the water left after 500 years (65.96 g FACSIMILE, 65.83 g
-Python, 65.94 g here). At the scenario's own 1e-5, which is what `run.js 13g`
-uses, the curve is within 4 % of the Python port's for the first two million
-hours and then falls below it, to 49.2 g at the end: a difference of 38 % there
-is what to expect. Local differences at single times in that phase are also
+the water depends on the tolerance. At the scenario's own 1e-8, which is what
+`run.js 13g` uses, 13g's curve follows the Python port's within 6.4 % at every
+time and FACSIMILE's within 13 %, and the three agree on the water left after
+500 years (65.96 g FACSIMILE, 65.83 g Python, 65.94 g here). With `--rtol 1e-5`
+the curve is within 4 % of the Python port's for the first two million hours and
+then falls below it, to 49.2 g at the end: a difference of 38 % there is what to
+expect. Local differences at single times in that phase are also
 seen between FACSIMILE and the Python port, and reflect how sharply each
 integrator resolves the switch.
 
@@ -606,7 +625,7 @@ test and by `../../rtm/tests/test-ui.py`.
 
     node facsimile/tests/test-results.js
 
-`test-results.js`, 99 checks, is on `facsimile-results.js`: what the page works
+`test-results.js`, 111 checks, is on `facsimile-results.js`: what the page works
 out of a run once the solver is done with it. The solver vouches for none of
 it, so each thing is held against an answer that is known some other way.
 
@@ -634,10 +653,17 @@ it, so each thing is held against an answer that is known some other way.
   reaction is put right and from which species, that it then has what the
   reaction did, that every other is left alone, and that what closes neither
   way is left as its rates have it and is reported as off.
+* **A species that one reaction alone touches** has changed by what that one
+  turned over, and the change is what is told, to its last digit: of a species
+  that was made and is gone again, nothing is left as made. Not where another
+  reaction touches it too, nor where the change is lost in the last digits of
+  what there is of the species, nor where it is far off and going by it would
+  open another balance.
 * **What made a species and what used it**, between any two times: the largest
   first, in the species' own count, the parts adding up to the whole.
 * **The canister model**: every species' balance closes over 500 years in
-  cases 1, 13g and 16a, to 2e-4 at the worst.
+  cases 1, 13g and 16a, to 2e-4 at the worst, and what made each less what
+  used it is what it has changed by.
 
 ## The rules of comparing runs
 
@@ -680,7 +706,7 @@ and not in its content, and nobody's results are in the repository.
     python3 facsimile/tests/test-ui-aids.py                 # all of it
     python3 facsimile/tests/test-ui-aids.py compare find    # the parts named
 
-`test-ui-aids.py`, 554 checks, has the same server and browser as `test-ui.py`
+`test-ui-aids.py`, 579 checks, has the same server and browser as `test-ui.py`
 (`FAC_HTTP_PORT` and `FAC_CDP_PORT` where the usual ports are taken), and real
 keys and a real mouse. The two tests above prove the rules, which have no page
 in them. This one proves that what is pressed reaches the rule, that what the
@@ -689,7 +715,7 @@ run's: they are worked out again in Python from the run's own points, taken
 out of the solver's arrays, and those on Compare are held against the page's
 own run of the same case.
 
-It has fifteen parts, each in a browser profile of its own with nothing kept
+It has sixteen parts, each in a browser profile of its own with nothing kept
 from elsewhere, so that several can be at work at once (`FAC_SIDE` of them,
 four where nothing is said):
 
@@ -707,9 +733,10 @@ four where nothing is said):
   pressed as soon as something is typed, and three times in a row; each chart
   as wide as its box from the moment its tab is shown, though it was drawn, or
   the panel widened, while another was open.
-- **reactions**, 57: what was made less what was used is the change in the
+- **reactions**, 61: what was made less what was used is the change in the
   species, over the whole run and between two times, for every species there
-  is; the chart in the list's colours; the way to a reaction's line in the
+  is; the chart in the list's colours, its lines from the one time to the
+  other and ending at the list's amounts; the way to a reaction's line in the
   text, and when it is not offered; the files; a species that goes round and
   round; an amount taken from a balance; and an example whose answer is known
   exactly.
@@ -741,6 +768,11 @@ four where nothing is said):
 - **aside**, 29: the texts put aside when another is opened or the page is
   reset, brought back with what went with them, and forgotten, with what the
   tabs were set to for them, or not after all; a browser that keeps less.
+- **settled**, 21: the tolerance a scenario comes with. Choosing one, Reset and
+  a first visit set it, and the four whose humidity comes to rest at its limit
+  leave the water that a tighter run leaves; Compare runs a scenario at its own
+  where that is tighter than the panel's, and says so; a visit that comes back
+  has the tolerance its scenario comes with now, and one typed is left alone.
 - **press**, 32: what is pressed while the page would draw it anew. A run comes
   in, a name or a field is left by the press itself, or the text is compiled,
   each between the button going down and coming up; by the mouse, the space bar
@@ -881,7 +913,7 @@ needs the server as the others do (`FAC_HTTP_PORT`), and no Chrome; `FAC_SIDE`
 and `FAC_WAIT` are as there, and `FAC_SHOTS=<folder>` keeps a picture of the
 page as each part leaves it. It takes a little over a minute.
 
-551 of the 554 checks are made. A Mac has no finger, and the mouse's right
+576 of the 579 checks are made. A Mac has no finger, and the mouse's right
 button would open the engine's own menu on the screen, so the three that need
 them are left out; and what a phone's styles are is asked for, there being no
 phone. One part more, **clipboard**, 5, is only here: the page's own copying,

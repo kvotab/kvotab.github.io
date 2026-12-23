@@ -140,6 +140,8 @@
   const NEAR = 0.1;
   /** A species' balance is looked into when it is off by more than this share of what has passed through it. */
   const OFF = 1e-3;
+  /** What is less than this share of what there is of a species may be the rounding of its states and nothing more. */
+  const ROUNDING = 1e-12;
 
   /**
    * How much each reaction has turned over by each of a run's times.
@@ -161,6 +163,12 @@
    * reaction to put right is the one that closes most when it is, for one that
    * was not at fault opens the balances of the other species it touches.
    * `balanced` says which it was done for and by which species.
+   *
+   * A species that one reaction alone touches has changed by what that one
+   * turned over and by nothing else. There the change is what is told, however
+   * nearly the sum of the rates agrees with it: of a species that was made and
+   * is gone again, the last digits of that sum would say that some was made
+   * which is nowhere. `balanced` does not name these, for the rate was good.
    *
    * @param {object} model   compiled with `reactionRates: true`
    * @param {Float64Array} T       the times, in seconds
@@ -261,6 +269,23 @@
 
     const balanced = [];
     const put = new Set();
+    /** Has a reaction turn over what the balance of species i leaves it: what that has gained, less what the others made of it. */
+    const putRight = (i, { j, c }) => {
+      const y0 = states[points[0] * ns + i];
+      let turned = 0;
+      for (let row = 0; row < nrows; row++) {
+        let others = 0;
+        for (const q of touching[i]) if (q.j !== j) others += q.c * amounts[row * nr + q.j];
+        const at = row * nr + j, was = amounts[at];
+        amounts[at] = (states[points[row] * ns + i] - y0 - others) / c;
+        for (const s of touched[j]) gap[s.i][row] -= s.c * (amounts[at] - was);
+        if (row) turned += Math.abs(amounts[at] - amounts[at - nr]);
+      }
+      // Its own rate counted for too much, or for too little.
+      gross[j] = turned;
+      for (const s of touched[j]) weigh(s.i);
+      put.add(j);
+    };
     for (;;) {
       const now = touching.map((_, i) => share(i));
       let best = null;
@@ -271,25 +296,20 @@
           const fix = gap[i].map((v) => v / c);
           const gain = touched[j].reduce((a, s) => a + now[s.i] - share(s.i, fix, s.c), 0);
           // More closed than opened, and by more than rounding.
-          if (gain > OFF / 2 && (!best || gain > best.gain)) best = { i, j, fix, gain };
+          if (gain > OFF / 2 && (!best || gain > best.gain)) best = { i, j, c, gain };
         }
       }
       if (!best) break;
-      const { i, j, fix } = best;
-      let turned = 0;
-      for (let row = 0; row < nrows; row++) {
-        amounts[row * nr + j] += fix[row];
-        if (row) turned += Math.abs(amounts[row * nr + j] - amounts[(row - 1) * nr + j]);
-      }
-      // Its own rate counted for too much, or for too little.
-      gross[j] = turned;
-      for (const s of touched[j]) {
-        for (let row = 0; row < nrows; row++) gap[s.i][row] -= s.c * fix[row];
-        weigh(s.i);
-      }
-      put.add(j);
-      balanced.push({ reaction: j, species: model.species[i] });
+      putRight(best.i, best);
+      balanced.push({ reaction: best.j, species: model.species[best.i] });
     }
+    // The species that one reaction alone touches.
+    const highest = (i) => points.reduce((a, k) => Math.max(a, Math.abs(states[k * ns + i])), 0);
+    touching.forEach((list, i) => {
+      if (list.length !== 1 || put.has(list[0].j)) return;
+      const off = share(i);
+      if (off <= OFF && off * through[i] > ROUNDING * highest(i)) putRight(i, list[0]);
+    });
     return {
       t: Float64Array.from(points, (k) => T[k]), points: Int32Array.from(points),
       amounts, nreactions: nr, balanced, off: Float64Array.from(touching, (_, i) => share(i)),
@@ -305,6 +325,13 @@
     return [row, (t - times[row]) / (times[row + 1] - times[row])];
   }
 
+  /** What a reaction had turned over by a time: the account's own amount at one of its times, and in proportion between two. */
+  function turnedOver(acc, j, t) {
+    const [row, f] = place(t, acc.t);
+    const at = (k) => acc.amounts[k * acc.nreactions + j];
+    return f > 0 ? (1 - f) * at(row) + f * at(row + 1) : at(row);
+  }
+
   /**
    * What made a species between two times, and what consumed it.
    *
@@ -316,18 +343,12 @@
    *   positive where the reaction makes it, the largest first whichever way
    */
   function between(acc, reactions, name, from, to) {
-    const [r0, f0] = place(from, acc.t);
-    const [r1, f1] = place(to, acc.t);
-    const at = (row, f, j) => {
-      const v = acc.amounts[row * acc.nreactions + j];
-      return f > 0 ? v + f * (acc.amounts[(row + 1) * acc.nreactions + j] - v) : v;
-    };
     const rows = [];
     let made = 0, used = 0;
     reactions.forEach((r, j) => {
       const c = netOf(r).get(name);
       if (!c) return;
-      const amount = c * (at(r1, f1, j) - at(r0, f0, j));
+      const amount = c * (turnedOver(acc, j, to) - turnedOver(acc, j, from));
       if (amount > 0) made += amount; else used -= amount;
       rows.push({ reaction: j, amount });
     });
@@ -335,5 +356,5 @@
     return { made, used, rows };
   }
 
-  return { constantsOf, replay, observe, thin, lastAt, netOf, account, place, between };
+  return { constantsOf, replay, observe, thin, lastAt, netOf, account, place, turnedOver, between };
 });

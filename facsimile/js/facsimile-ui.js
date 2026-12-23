@@ -23,7 +23,7 @@
   // an entry whose imports changed while its own URL did not is served from
   // cache with the old import list, and the symptom is a solver that the page
   // offers and the worker has never heard of.
-  const WORKER_URL = 'facsimile/js/facsimile-worker-entry.js?v=20261222';
+  const WORKER_URL = 'facsimile/js/facsimile-worker-entry.js?v=20261223';
   const YEAR_S = 365.25 * 86400;
 
   const $ = (id) => document.getElementById(id);
@@ -31,13 +31,16 @@
   // What a run's HDF5 file and this page both say of it: the unit a comment
   // gives, and which LU factorised the iteration matrix.
   const { unitFromComment, luKind, luName } = FacsimileHDF5;
+  /** A tolerance as it is spoken of: 1e-5, where a number of its own accord is 0.00001. */
+  const fmtTol = (v) => Number(v).toExponential();
+  const presetOf = (id) => FACSIMILE_PRESETS.find((p) => p.id === id);
 
   /* ---------------------------------------------------------------------
      State
      --------------------------------------------------------------------- */
-  /** The solver's settings on a first visit, and after Reset. */
+  /** The solver's settings on a first visit, and after Reset: the tolerance is that of 13g, whose settings the built-in text has. */
   const SOLVER_DEFAULTS = Object.freeze({
-    method: 'ndf', bdf: false, rtol: '1e-5', atol: '1e-30', atolSpecies: '', norm: 'max',
+    method: 'ndf', bdf: false, rtol: fmtTol(presetOf('13g').solver.rtol), atol: '1e-30', atolSpecies: '', norm: 'max',
     maxOrder: 5, minOrder: 1, hmaxYears: '0', h0Years: '0', normControl: false,
     matrix: 'auto', jacobianMode: 'analytic',
     kappa: '1e-3', maxJacAge: '20', maxSteps: '2000000', belowTolRun: '5',
@@ -233,6 +236,29 @@
   }
 
   /**
+   * Bring a stored tolerance forward, as the text is: a case kept at the one
+   * its scenario came with goes on at the one the scenario comes with now, and
+   * is said to. A tolerance the reader typed is theirs, and so is that of a
+   * model they have edited.
+   *
+   * What the scenario came with is kept with the state (`ownRtol`). A state
+   * from before that was kept says nothing of it, and of the scenarios it can
+   * be of only those that come with 1e-8 now have changed: from 1e-5.
+   */
+  function migrateStoredTol() {
+    if (bodyEdited(state.text)) return;
+    const from = state.storedOwnTol ? presetOf(state.basedOn)
+      : (caseOf(settingsNow(), state.text).near || {}).preset;
+    if (!from) return;
+    const now = fmtTol(from.solver.rtol);
+    const was = state.storedOwnTol || (now === '1e-8' ? '1e-5' : now);
+    if (was === now || Number(state.solver.rtol) !== Number(was)) return;
+    state.solver.rtol = now;
+    const note = `${from.id} now comes with a relative tolerance of ${now}, and the ${was} kept in this browser has been changed to it.`;
+    state.textNote = state.textNote ? `${state.textNote} ${note}` : note;
+  }
+
+  /**
    * What a text is to a run: the settings by their values, 1 and 1.0 the
    * same, and the rest of it as it is written. Two texts with the same key
    * give the same run.
@@ -252,6 +278,7 @@
   function saveState() {
     readView();
     tell('save');
+    const from = presetOf(state.basedOn);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         text: state.text, presetId: state.presetId, solver: state.solver,
@@ -268,6 +295,9 @@
         // built-in model that has since moved on, cannot tell an edit from an
         // update -- which is the whole difficulty.
         textEdited: bodyEdited(state.text),
+        // And the tolerance the scenario comes with, for the day it comes
+        // with another: see migrateStoredTol.
+        ownRtol: from ? fmtTol(from.solver.rtol) : undefined,
       }));
     } catch (e) { /* storage unavailable: nothing to do */ }
   }
@@ -288,6 +318,7 @@
       }
       state.storedStamp = typeof s.modelStamp === 'string' ? s.modelStamp : null;
       state.storedEdited = typeof s.textEdited === 'boolean' ? s.textEdited : null;
+      state.storedOwnTol = typeof s.ownRtol === 'string' ? s.ownRtol : null;
       if (typeof s.presetId === 'string') state.presetId = s.presetId;
       if (s.solver && typeof s.solver === 'object') Object.assign(state.solver, s.solver);
       if (Number.isFinite(s.sideWidth)) state.sideWidth = s.sideWidth;
@@ -1458,8 +1489,6 @@
   }
   /** A number to so many figures, without the noughts at its end: 500 and not 500.0. */
   const figures = (v, n) => String(Number(v.toPrecision(n)));
-  /** A tolerance as it is spoken of: 1e-5, where a number of its own accord is 0.00001. */
-  const fmtTol = (v) => Number(v).toExponential();
 
   /* ---------------------------------------------------------------------
      Results: accessors
@@ -2620,10 +2649,7 @@
     tell('replace', { solver: true });
     state.source = '';
     setModelText(FACSIMILE_DEFAULT_MODEL);
-    // The solver's defaults, with the tolerance written as choosing the 13g
-    // scenario writes it.
-    const p = FACSIMILE_PRESETS.find((x) => x.id === '13g');
-    state.solver = { ...SOLVER_DEFAULTS, rtol: fmtTol(p.solver.rtol) };
+    state.solver = { ...SOLVER_DEFAULTS };
     writeSolverControls();
     compile();
   }
@@ -2661,21 +2687,21 @@
 
   /** What each method on the menu is, and what it costs on this model. */
   const METHOD_NOTES = {
-    ndf: 'This page’s own: the numerical differentiation formulas of Shampine and Reichelt, of orders 1 to 5. The one to use: a 500-year case takes under a second. With BDF formulas ticked it runs the plain backward differentiation formulas. With Auto, the only method that takes a model with algebraic variables.',
-    auto: 'Starts on an explicit method (Tsit5, or Vern7 below a relative tolerance of 1e-5) at a tenth of the tolerances, watches every step for stiffness as DifferentialEquations.jl’s default does, and hands the rest of the run to the NDF once it finds it. This model is stiff from the first second: a few explicit steps, then the NDF’s cost. A model that never turns stiff stays explicit throughout, and one with algebraic variables is the NDF’s from the start.',
-    ros23: 'The Rosenbrock (2,3) pair of Shampine and Reichelt, Kompartment’s: one Jacobian and one factorisation a step, no Newton iteration, second order. Steady through a discontinuity, and here far too slow: it runs out of two million steps about 140 years into a 500-year case.',
+    ndf: 'This page’s own: the numerical differentiation formulas of Shampine and Reichelt, of orders 1 to 5. The one to use: a 500-year case takes a second or two. With BDF formulas ticked it runs the plain backward differentiation formulas. With Auto, the only method that takes a model with algebraic variables.',
+    auto: 'Starts on an explicit method (Tsit5, or Vern7 below a relative tolerance of 1e-5) at a tenth of the tolerances, watches every step for stiffness as DifferentialEquations.jl’s default does, and hands the rest of the run to the NDF once it finds it. This model is stiff from the first second: a few explicit steps at most, then the NDF’s cost. A model that never turns stiff stays explicit throughout, and one with algebraic variables is the NDF’s from the start.',
+    ros23: 'The Rosenbrock (2,3) pair of Shampine and Reichelt, Kompartment’s: one Jacobian and one factorisation a step, no Newton iteration, second order. Steady through a discontinuity, and here of no use: it stops in the sixth second of 13g, and at a relative tolerance of 1e-5 it runs out of its two million steps about 140 years in.',
     dp45: 'The explicit Dormand–Prince (4,5) pair, Kompartment’s: no Jacobian and no matrix. For a model that is not stiff; this one is, and it stops in its first nanosecond.',
     julia_auto: 'DifferentialEquations.jl’s DefaultODEAlgorithm as it is: Tsit5 or Vern7 until the run turns stiff, then Rosenbrock23 up to 50 states (Rodas5P below a relative tolerance of 1e-6), FBDF up to 500 and FBDF by GMRES above, and back when the stiffness passes. For comparing with Julia; on this model it is FBDF’s cost.',
     julia_fbdf_krylov: 'FBDF with its Newton iterations solved by GMRES instead of a factorised matrix: products J·v by differencing the model, nothing formed or stored. What DifferentialEquations.jl’s default takes above 500 states. On a model this stiff GMRES needs many iterations a step, and where the Jacobian is known, as here, the factorising FBDF is the faster.',
     julia_rosenbrock23: 'The method of Rosenbrock 2-3 above, as DifferentialEquations.jl runs it: its step control, error norm and starting step. What its default takes when a small model turns stiff at an ordinary tolerance.',
     julia_tsit5: 'Tsitouras’s explicit pair of order 5(4), SciML’s first choice for a non-stiff problem and where Auto starts. No Jacobian at all; on a stiff model its step is held to the edge of its stability, and on this one it runs out of steps in its first nanosecond.',
     julia_vern7: 'Verner’s explicit pair of order 7(6), for tight tolerances on a non-stiff problem: where Auto starts below a relative tolerance of 1e-5. Stiff models defeat it as they do Tsit5.',
-    julia_fbdf: 'A multistep formula of variable order that reuses one matrix factorisation across many steps, SciML’s recommendation for large stiff systems. On this model about twenty times the NDF’s steps, and over a minute for a 500-year case.',
-    julia_qndf: 'The same numerical differentiation formulas as the NDF, written by other people: the most direct check there is on it. With BDF formulas ticked it runs as QBDF. The cheapest port on this model: about two and a half times the NDF’s steps, and ten seconds.',
-    julia_kencarp4: 'A diagonally implicit Runge–Kutta method of order 4, cheap at moderate and loose tolerances. About twice the steps of the NDF on this model, and more than twice as many rejected.',
-    julia_radau5: 'Fully implicit, order 5 in three stages, and the least troubled by stiffness: the one to believe when two others disagree. It does not get through this model at an absolute tolerance of 1e-30.',
-    julia_rodas5p: 'A Rosenbrock method: one linear solve per stage and no Newton iteration, so nothing that can fail to converge. It does not get through this model: at an absolute tolerance of 1e-30 or of 1e-20 it uses up two million steps in the first fifteen years.',
-    julia_trbdf2: 'Second order, L-stable and diagonally implicit: fast at loose tolerances. About five times the steps of the NDF on this model.',
+    julia_fbdf: 'A multistep formula of variable order that reuses one matrix factorisation across many steps, SciML’s recommendation for large stiff systems. On this model about twice the NDF’s steps, and six seconds.',
+    julia_qndf: 'The same numerical differentiation formulas as the NDF, written by other people: the most direct check there is on it. With BDF formulas ticked it runs as QBDF. The cheapest port on this model: under twice the NDF’s steps, and four seconds.',
+    julia_kencarp4: 'A diagonally implicit Runge–Kutta method of order 4, cheap at moderate and loose tolerances and not at a tight one: over thirty times the steps of the NDF on this model, and four and a half minutes.',
+    julia_radau5: 'Fully implicit, order 5 in three stages, and the least troubled by stiffness: the one to believe when two others disagree. It does not get through this model: it uses up two million steps in the first hundred years.',
+    julia_rodas5p: 'A Rosenbrock method: one linear solve per stage and no Newton iteration, so nothing that can fail to converge. It does not get through this model: it uses up two million steps in the first thirteen years.',
+    julia_trbdf2: 'Second order, L-stable and diagonally implicit: fast at loose tolerances. About thirteen times the steps of the NDF on this model, and a minute.',
   };
 
   const TOPICS = {
@@ -2689,7 +2715,7 @@
         sections: [
           { heading: 'Choosing one', list: [
             'writes each of its settings into its line, keeping the comment',
-            'sets the relative tolerance to the one the Python port’s tests ran that case at, from 1e-3 to 1e-5',
+            'sets the relative tolerance to the one the scenario comes with: 1e-3 to 1e-5, and 1e-8 for 10a, 13f, 13g and 13g-fac',
             'puts `H2OPAIR` back to 0, the water model the published cases were run with',
             'leaves the method and the other solver settings as they were',
           ] },
@@ -2712,7 +2738,7 @@
           '**Reset** puts back the built-in model text, which carries the settings of 13g, and every solver setting at its default.',
           '**Bring back** lists the last five texts that Open and Reset replaced, where they were more than a scenario as it comes. The text there now is put aside in turn. **Forget** takes them all out of this browser, with what the tabs were set to for them.',
         ] },
-        { heading: 'Kept between visits', text: 'The text, the settings, the solver settings and which sections are folded are kept in this browser’s storage, not its cache, so a reload does not reset them; Reset does. A text of your own that Reset replaced is on the Bring back list until it is forgotten there. When the built-in model has changed since, a text you had not edited is moved onto the new one with your settings carried over, and one you had edited is kept, with a word in the status line. Nothing leaves your machine.' },
+        { heading: 'Kept between visits', text: 'The text, the settings, the solver settings and which sections are folded are kept in this browser’s storage, not its cache, so a reload does not reset them; Reset does. A text of your own that Reset replaced is on the Bring back list until it is forgotten there. When the built-in model has changed since, a text you had not edited is moved onto the new one with your settings carried over, and one you had edited is kept, with a word in the status line. A tolerance that came with its scenario is changed to the one the scenario comes with now in the same way; one you typed is left. Nothing leaves your machine.' },
       ],
       more: more('Files', 'help-files'),
     },
@@ -2758,7 +2784,7 @@
           { heading: 'Keep in mind', list: [
             'Every method but the NDF and Auto needs a background worker. Where none can start, as in a copy of the page opened from a file, they are refused rather than run on the page, where a run of minutes is a frozen tab.',
             'A model with an `<ALGEBRAIC>` section runs on the NDF, or on Auto, which hands it to the NDF. The others take no mass matrix and would integrate the constraint residuals as if they were rates of change.',
-            'The costs are for the 500-year case 13g at the page’s defaults, and say nothing about accuracy: the water left is not converged at this tolerance, and scatters between methods.',
+            'The costs are for the 500-year case 13g at the tolerances it comes with, 1e-8 and 1e-30, where every method that finishes ends on the same water. At other tolerances the order of the methods is another.',
           ] },
         ],
         more: more('The Julia ports', 'help-julia'),
@@ -2767,11 +2793,12 @@
     'set:rtol': {
       kicker: 'Solver', title: 'Relative tolerance',
       lead: 'The error a step may make, as a fraction of each quantity’s own size: 1e-5 is about five significant digits. Tighter is slower and more accurate.',
-      facts: [['Default', '1e-5'], ['Allowed', 'above 0, below 1'], ['The scenarios', '1e-3 to 1e-5']],
+      facts: [['Default', SOLVER_DEFAULTS.rtol], ['Allowed', 'above 0, below 1'], ['The scenarios', '1e-3 to 1e-8']],
       sections: [
         { heading: 'How it is used', text: 'The error of each species is compared with `rtol·max(|y|, atol/rtol)`: a species above `atol/rtol` is judged against itself, one below it against the absolute tolerance.' },
-        { heading: 'Choosing a scenario', text: 'sets it to the tolerance the Python port’s tests ran that case at.' },
-        { heading: 'Keep in mind', text: 'The water left after 500 years is not converged at 1e-5 in the cases that corrode only above 60 % relative humidity. On 13g it scatters between 38 and 76 g at tolerances from 1e-4 to 1e-7, not even monotonically, and settles at 65.94 g from 1e-8 down. If the number matters, run the case at several tolerances on the Compare tab, which says from which one on each figure stays put.' },
+        { heading: 'Choosing a scenario', text: 'sets it to the one the scenario comes with: the tolerance the Python port’s tests ran the case at, from 1e-3 to 1e-5, and 1e-8 for 10a, 13f, 13g and 13g-fac.' },
+        { heading: 'Why those four are tighter', text: 'Their humidity comes to rest at the 60 % under which nothing corrodes, and the water left after 500 years is then settled only from 1e-8 down. On 13g it scatters between 38 and 76 g at tolerances from 1e-4 to 1e-7, not even monotonically, and is 65.94 g from 1e-8 on.' },
+        { heading: 'Keep in mind', text: 'A case of your own that comes to rest at its limit needs 1e-8 as well. Where a number matters, run the case at several tolerances on the Compare tab, which says from which one on each figure stays put.' },
       ],
       more: more('How settled a figure is', 'help-settled'),
     },
@@ -2781,7 +2808,7 @@
       facts: [['Default', '1e-30 mol/cm³'], ['Allowed', '0 or more']],
       sections: [
         { text: 'The Python port used 1e-100 and below: purely relative control down to nothing, which is why it took minutes. 1e-30 leaves the species below it unresolved, which is where the physics stops mattering.' },
-        { heading: 'Keep in mind', text: 'A looser one makes most methods cheaper here, and is worth trying before a method is given up on: at 1e-20 the NDF takes about half its steps, and RadauIIA5, which does not finish at 1e-30, gets through in eleven minutes. For a few species on their own, use the per-species tolerance under Advanced settings.' },
+        { heading: 'Keep in mind', text: 'What a looser one does depends on the method. On 13g at 1e-20 QNDF and FBDF take a quarter of their steps or less and end on the same water, while the NDF takes four to six times its own, and KenCarp4 and TRBDF2 stop before a hundred years. For a few species on their own, use the per-species tolerance under Advanced settings.' },
       ],
       more: more('Solver settings: tolerances', 'help-tolerances'),
     },
@@ -2790,8 +2817,9 @@
       lead: 'Runs the plain backward differentiation formulas: the NDF with every κ set to zero. On QNDF it gives QBDF.',
       facts: [['Default', 'off'], ['κ of the NDF', '−0.185, −1/9, −0.0823, −0.0415 and 0 at orders 1 to 5'], ['Read by', readers('bdf')]],
       sections: [
-        { text: 'κ is how far each numerical differentiation formula departs from the backward differentiation formula of the same order. The BDF are a little more stable and a little less accurate per step: on this model about 6 % more steps for the same answer.' },
-        { heading: 'When to tick it', text: 'To see what the κ terms buy on a problem, or to match a result someone else worked out with BDF. The NDF run as BDF gets through all but one of the 39 scenarios. The one it misses stops where the water supply is cut off, and letting the absolute tolerance follow the solution gets it through.' },
+        { text: 'κ is how far each numerical differentiation formula departs from the backward differentiation formula of the same order. The BDF are a little more stable and a little less accurate per step: on this model about 15 % more steps for the same answer, and 20 to 40 % more at a relative tolerance of 1e-8.' },
+        { heading: 'When to tick it', text: 'To see what the κ terms buy on a problem, or to match a result someone else worked out with BDF.' },
+        { heading: 'Keep in mind', text: 'At 1e-8 a run can stall where the humidity has dipped under the limit of the corrosion and is coming back to it, its steps cut again and again: 13g-fac can use up its two million steps some 96 years in. The NDF gets through.' },
         { heading: 'Not the Newton tolerance', text: 'The κ of the Newton tolerance, further down, is another number: how closely a Julia port solves each stage.' },
       ],
       more: more('Solver settings: method', 'help-method'),
@@ -2808,8 +2836,8 @@
           'a line that is not a name and a number, a negative value or a name the model does not have is named under the panel, and Run refuses it',
         ] },
         { heading: 'Two things to know first', list: [
-          'It does nothing for a species that is never small. The weight is `max(|y|, atol/rtol)`, so at rtol 1e-5 and atol 1e-30 anything above 1e-25 is judged against itself, and its own atol never enters.',
-          'Relaxing the fast trace species, the obvious use, backfires on this model. Taking the ions `E`, `HP`, `O2M`, `H3OP` and `NOP` from 1e-30 to 1e-20 cost about twelve times the steps. A tolerance above a species’ own size hides it from the error test, and the step controller then asks for steps the Newton iteration cannot solve.',
+          'It does nothing for a species that is never small. The weight is `max(|y|, atol/rtol)`, so at rtol 1e-8 and atol 1e-30 anything above 1e-22 is judged against itself, and its own atol never enters.',
+          'Relaxing the fast trace species, the obvious use, gains nothing on this model and can backfire. Taking the ions `E`, `HP`, `O2M`, `H3OP` and `NOP` from 1e-30 to 1e-20 leaves 13g at as many steps at rtol 1e-8, and takes more than fifty times as many at 1e-5. A tolerance above a species’ own size hides it from the error test, and the step controller then asks for steps the Newton iteration cannot solve.',
         ] },
       ],
       more: more('Solver settings: per-species absolute tolerance', 'help-atol-species'),
@@ -2829,7 +2857,7 @@
           { heading: 'How far apart', text: n
             ? `With one of this model’s ${n} species out by exactly one unit of tolerance and the rest exact, max reads 1 and rejects the step, while rms reads 1/√${n} = ${(1 / Math.sqrt(n)).toFixed(3)} and accepts it.`
             : 'With one of n species out by exactly one unit of tolerance and the rest exact, max reads 1 and rejects the step, while rms reads 1/√n and accepts it.' },
-          { heading: 'Keep in mind', text: 'The trace species here sit forty orders of magnitude below the main ones, and it is they the choice is about. rms makes the methods far cheaper on this model, and is worth trying before a method is given up on. RadauIIA5 does not read it: it measures its error against Hairer’s own transformed tolerances, in a norm of its own.' },
+          { heading: 'Keep in mind', text: 'The trace species here sit forty orders of magnitude below the main ones, and it is they the choice is about. On 13g rms takes a quarter off the NDF’s steps, about half off QNDF’s and FBDF’s and two thirds off KenCarp4’s, and they end on the same water: worth trying before a method is given up on. RadauIIA5 does not read it: it measures its error against Hairer’s own transformed tolerances, in a norm of its own.' },
         ],
         more: more('Solver settings: error norm', 'help-norm'),
       };
@@ -2969,7 +2997,7 @@
       sections: [
         { heading: 'For', text: 'A radical that rose to 1e-5 and has decayed to 1e-40 is otherwise still held to 1e-30, thirty-five orders below anything it ever was, and the step size pays for it.' },
         { heading: 'Against', text: 'It only ever loosens, so a species that peaked and fell is no longer controlled in its tail.' },
-        { heading: 'On this model', text: 'It depends on the method. On the 500-year case it takes FBDF to about 60 % of its steps with the same answer, leaves the NDF slightly worse and doubles the work of QNDF. The Newton iteration keeps the tolerance the run started with, and what a species has reached is remembered across events.' },
+        { heading: 'On this model', text: 'It depends on the method and on the case. On 13g QNDF takes three fifths of its steps and FBDF seven tenths, with the same answer, and the NDF four fifths, with water that can be 0.1 % off. With the NDF every scenario takes fewer steps but 10a, which takes three to four times as many. The Newton iteration keeps the tolerance the run started with, and what a species has reached is remembered across events.' },
       ],
       more: more('Solver settings: the absolute tolerance follows the solution', 'help-auto-atol'),
     }),
@@ -3209,7 +3237,7 @@
         sections.push({ choices: [
           ['0', 'One species `H2O` holds all the water, and the part above the saturation concentration `H2OEQ` is liquid (the `@H2O = min(H2O, H2OEQ)` line), so the gas is saturated while any liquid is left. What every scenario sets.', v === 0],
           ['1', 'FACSIMILE’s own: a separate liquid species `H2OLIQ` and its fast pair, condensation first order in the vapour and evaporation zeroth order at `1E6·H2OEQ`, switched off once the liquid is gone. One species and two reactions more.', v === 1],
-        ] }, { heading: 'Keep in mind', text: 'The two agree when the answer has converged, 65.94 g of water after 500 years of 13g at rtol 1e-8, but not before it: at rtol 1e-5 they read 65.93 and 63.00 g.' });
+        ] }, { heading: 'Keep in mind', text: 'The two agree when the answer has converged, 65.94 g of water after 500 years of 13g at rtol 1e-8, but not before it: at rtol 1e-5 they are several grams apart.' });
         link = more('Differences from the FACSIMILE original', 'help-h2opair');
       } else if (canister && name === 'CORR_ON') {
         sections.push({ choices: [
@@ -3223,8 +3251,8 @@
         sections.push({ heading: 'The tables', choices: tables.map((t) => [t, TABLE_NOTES[t] || 'A table of the model.', s.value === t]) });
         link = more('The model file', 'help-model-file');
       } else if (canister && name === 'RHLIM') {
-        sections.push({ heading: 'Keep in mind', text: 'The switch turns over within about 1e-7 of the humidity. It is what makes this model hard to integrate, and why the water left after 500 years is not converged at the default tolerance: small differences early decide which side of it a run comes down on.' });
-        link = more('Read the table for cost, not for accuracy', 'help-converged');
+        sections.push({ heading: 'Keep in mind', text: 'The switch turns over within about 1e-7 of the humidity. It is what makes this model hard to integrate, and why the scenarios that come to rest at it, 10a, 13f, 13g and 13g-fac, come with a relative tolerance of 1e-8: at a looser one, small differences early decide which side of it a run comes down on.' });
+        link = more('Why 13g comes with 1e-8', 'help-converged');
       }
       const values = scenarioValues(name);
       if (values.length) sections.push({ heading: 'In the scenarios', list: values });
@@ -3385,6 +3413,7 @@
   function boot() {
     loadState();
     migrateStoredText();
+    migrateStoredTol();
     $('facModelText').value = state.text;
     // Where the text is shown from; the browser leaves the cursor at its end.
     $('facModelText').setSelectionRange(0, 0);
