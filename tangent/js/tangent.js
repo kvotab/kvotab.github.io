@@ -1,8 +1,9 @@
 /* ==========================================================================
    TANGENT - THE PAGE
 
-   tangent-game.js plays the game; this file seats the players, takes their
-   taps, draws the arena and runs the rounds and the menus.
+   tangent-game.js plays the game and tangent-book.js keeps what is kept
+   about the players; this file seats the players, takes their taps, draws
+   the arena and runs the rounds and the menus.
 
    One button each:
      a touch screen   each player taps the edge of the screen where they
@@ -24,6 +25,10 @@
    own turn: whatever the browser does, the seats stay under the fingers.
    Only text turns to read upright.
 
+   Nothing lies over the ships while they are played: the score, the seats
+   and every word that comes up during a round are drawn under them, and
+   where no one has a seat the score has a strip of its own over the arena.
+
    For the tests, TG.inspect() tells what is on the screen and TG.test
    holds a few levers.
    ========================================================================== */
@@ -33,6 +38,7 @@ const TG = (() => {
 
   const G = TG_GAME;
   const S = TG_SOUND;
+  const B = TG_BOOK;
   const root = document.documentElement;
   const byId = (id) => document.getElementById(id);
   const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
@@ -54,6 +60,20 @@ const TG = (() => {
       noRoom: 'No room there: tap a little further along the edge.',
       remove: 'Remove {name}',
       levelLabel: '{name}, the computer, plays {level}: tap to change',
+      // no one there yet
+      samePlayers: 'Same players as last time',
+      playNow: 'Play now, against computers',
+      soloKeys1: 'Your button: {a}', soloKeys2: 'Your buttons: {a} for left, {b} for right',
+      soloTouch1: 'Your button: at the bottom edge', soloTouch2: 'Your two buttons: at the bottom edge',
+      // one player: the name in the list opens it
+      nameLabel: '{name}: name, colour and more', nameLabelShield: '{name}, with a shield: name, colour and more',
+      whoName: 'Name', whoKnown: 'Names used before', whoLevel: 'How well the computer plays', whoColour: 'Colour and shape',
+      shield: 'Shield', shieldWhy: 'The first hit in each round does nothing, in Last ship and Light trails: for someone who needs a little help.',
+      removeIt: 'Remove',
+      colourLabel: '{colour}, {shape}', colourSwap: '{colour}, {shape}: swap with {name}',
+      shape_circle: 'Circle', shape_square: 'Square', shape_triangle: 'Triangle', shape_diamond: 'Diamond',
+      shape_star: 'Star', shape_hexagon: 'Hexagon', shape_plus: 'Plus', shape_cross: 'Cross',
+      cups: 'Matches won: {n}',
       easy: 'easy', normal: 'normal', hard: 'hard',
       key: 'key {k}', touch: 'touch', bot: 'computer', pad: 'gamepad {n}, {b}',
       mouse0: 'left mouse button', mouse1: 'middle mouse button', mouse2: 'right mouse button',
@@ -86,18 +106,18 @@ const TG = (() => {
       pointsOne: '1 point', pointsMany: '{n} points',
       say_join: '{name} joined ({how})',
       say_leave: '{name} left',
-      modeLabel: 'Game', modeShips: 'Last ship', modeBall: 'Football',
-      balls: 'Balls',
-      team0: 'Red', team1: 'Blue', teamName0: 'Red team', teamName1: 'Blue team',
-      teamLabel: '{how}, on the {team}: tap to change team',
-      needTeams: 'Each team needs a player: tap a player\u2019s team to move them.',
+      modeLabel: 'Game',
+      balls: 'Balls', extras: 'Extras',
+      teamName0: 'Red team', teamName1: 'Blue team',
+      teamLabel: '{name}: move to the {team}',
+      needTeams: 'Each team needs a player: the arrows by a name move that player to the other team.',
       goalFor: '{team} scores!',
       teamWins: '{team} wins!',
       goalsOne: '1 goal', goalsMany: '{n} goals',
-      say_team: '{how} now plays for the {team}',
+      say_team: '{name} now plays for the {team}',
       pickGame: 'Choose a game',
       mode_ships: 'Last ship', mode_ball: 'Football', mode_paint: 'Paint', mode_tag: 'Tag', mode_collect: 'Collect',
-      mode_king: 'King of the circle', mode_coop: 'Together', mode_trails: 'Light trails', mode_race: 'Race',
+      mode_king: 'King of the circle', mode_coop: 'Together', mode_trails: 'Light trails', mode_race: 'Race', mode_mix: 'Mixed',
       desc_ships: 'Spray spheres and dodge: the last ship left takes the round.',
       desc_ball: 'Two teams bounce balls into each other\u2019s goal.',
       desc_paint: 'Paint the floor in your colour: the most when the time is up wins.',
@@ -107,13 +127,31 @@ const TG = (() => {
       desc_coop: 'Everyone together against the cannon: how long can you last?',
       desc_trails: 'Every trail destroys, your own too, so no one can circle for ever. The last ship left takes the round.',
       desc_race: 'Three laps through the checkpoints, round the island.',
-      teamsLabel: 'Teams', off: 'Off', on: 'On',
+      desc_mix: 'Another game each round, in an order no one knows.',
+      teamsLabel: 'Teams',
       needOne: 'One player at least.',
       teamRound: '{team} takes the round',
       drawTie: 'A draw: no point',
       coopOver: 'You lasted {time}', coopOver1: 'You lasted {time}',
       coopBest: 'Best so far: {time}', coopNewBest: 'A new best!',
       spare: 'A spare ship! {n} left', spareLast: 'The last spare ship!',
+      // the match: what is being played, and what comes up by a ship
+      firstToN: 'first to {n}', bestIs: 'best {time}',
+      up_shield: 'Shield!', up_triple: 'Three at a time!', up_sweep: 'Swept clean!', up_saved: 'The shield took it!',
+      // its end: what each did, and the rounds
+      another: 'Another game', roundsLabel: 'Round by round', roundBy: 'Round {n}: {name}', roundNone: 'Round {n}: no one',
+      did_hits1: '1 hit', did_hits: '{n} hits',
+      did_passes1: 'passed it on once', did_passes: 'passed it on {n} times',
+      did_stars1: '1 star', did_stars: '{n} stars',
+      did_floor1: 'at best {n} % of the floor', did_floor: 'at best {n} % of the floor',
+      did_circle1: '{n} second in the circle', did_circle: '{n} seconds in the circle',
+      did_lap1: 'best lap {n} s', did_lap: 'best lap {n} s',
+      did_goals1: '1 goal', did_goals: '{n} goals', did_own1: '1 own goal', did_own: '{n} own goals',
+      did_shot1: '1 sphere shot down', did_shot: '{n} spheres shot down',
+      // the settings
+      setSpeed: 'Speed of the game', speed_slow: 'Slow', speed_normal: 'Normal', speed_fast: 'Fast',
+      ctl_slow: 'Slow speed.', ctl_fast: 'Fast speed.',
+      namesKept: 'Names people have played under are kept in this browser.', forget: 'Forget the names',
       // the buttons: the settings, the waiting room
       setButtons: 'Buttons per player', buttons1: 'One: every ship turns the same way', buttons2: 'Two: one turns left, the other right',
       setSpin: 'With one button, the ships turn', spinCw: 'Clockwise', spinCcw: 'Anticlockwise',
@@ -144,6 +182,18 @@ const TG = (() => {
       noRoom: 'Ingen plats där: tryck lite längre bort längs kanten.',
       remove: 'Ta bort {name}',
       levelLabel: '{name}, datorn, spelar {level}: tryck för att ändra',
+      samePlayers: 'Samma spelare som sist',
+      playNow: 'Spela nu, mot datorer',
+      soloKeys1: 'Din knapp: {a}', soloKeys2: 'Dina knappar: {a} för vänster, {b} för höger',
+      soloTouch1: 'Din knapp: vid nederkanten', soloTouch2: 'Dina två knappar: vid nederkanten',
+      nameLabel: '{name}: namn, färg och annat', nameLabelShield: '{name}, med sköld: namn, färg och annat',
+      whoName: 'Namn', whoKnown: 'Namn från förut', whoLevel: 'Hur bra datorn spelar', whoColour: 'Färg och form',
+      shield: 'Sköld', shieldWhy: 'Den första träffen i varje omgång gör ingenting, i Sista skeppet och Ljusspår: för den som behöver lite hjälp.',
+      removeIt: 'Ta bort',
+      colourLabel: '{colour}, {shape}', colourSwap: '{colour}, {shape}: byt med {name}',
+      shape_circle: 'Cirkel', shape_square: 'Kvadrat', shape_triangle: 'Triangel', shape_diamond: 'Romb',
+      shape_star: 'Stjärna', shape_hexagon: 'Sexhörning', shape_plus: 'Plus', shape_cross: 'Kryss',
+      cups: 'Vunna matcher: {n}',
       easy: 'lätt', normal: 'lagom', hard: 'svårt',
       key: 'tangent {k}', touch: 'pekskärm', bot: 'datorn', pad: 'handkontroll {n}, {b}',
       mouse0: 'vänster musknapp', mouse1: 'mittre musknappen', mouse2: 'höger musknapp',
@@ -176,18 +226,18 @@ const TG = (() => {
       pointsOne: '1 poäng', pointsMany: '{n} poäng',
       say_join: '{name} är med ({how})',
       say_leave: '{name} gick',
-      modeLabel: 'Spel', modeShips: 'Sista skeppet', modeBall: 'Fotboll',
-      balls: 'Bollar',
-      team0: 'Röd', team1: 'Blå', teamName0: 'Röda laget', teamName1: 'Blå laget',
-      teamLabel: '{how}, i {team}: tryck för att byta lag',
-      needTeams: 'Båda lagen behöver en spelare: tryck på en spelares lag för att flytta hen.',
+      modeLabel: 'Spel',
+      balls: 'Bollar', extras: 'Bonusar',
+      teamName0: 'Röda laget', teamName1: 'Blå laget',
+      teamLabel: '{name}: flytta till {team}',
+      needTeams: 'Båda lagen behöver en spelare: pilarna vid ett namn flyttar spelaren till det andra laget.',
       goalFor: '{team} gör mål!',
       teamWins: '{team} vinner!',
       goalsOne: '1 mål', goalsMany: '{n} mål',
-      say_team: '{how} spelar nu i {team}',
+      say_team: '{name} spelar nu i {team}',
       pickGame: 'Välj spel',
       mode_ships: 'Sista skeppet', mode_ball: 'Fotboll', mode_paint: 'Måla', mode_tag: 'Kull', mode_collect: 'Samla',
-      mode_king: 'Kung i ringen', mode_coop: 'Tillsammans', mode_trails: 'Ljusspår', mode_race: 'Race',
+      mode_king: 'Kung i ringen', mode_coop: 'Tillsammans', mode_trails: 'Ljusspår', mode_race: 'Race', mode_mix: 'Blandat',
       desc_ships: 'Spruta klot och väj: det sista skeppet kvar tar omgången.',
       desc_ball: 'Två lag studsar bollar in i varandras mål.',
       desc_paint: 'Måla golvet i din färg: mest när tiden är ute vinner.',
@@ -197,13 +247,28 @@ const TG = (() => {
       desc_coop: 'Alla tillsammans mot kanonen: hur länge håller ni?',
       desc_trails: 'Alla spår förstör, ditt eget också, så ingen kan cirkla för evigt. Det sista skeppet kvar tar omgången.',
       desc_race: 'Tre varv genom kontrollerna, runt ön.',
-      teamsLabel: 'Lag', off: 'Av', on: 'På',
+      desc_mix: 'Ett nytt spel varje omgång, i en ordning ingen vet.',
+      teamsLabel: 'Lag',
       needOne: 'Minst en spelare.',
       teamRound: '{team} tar omgången',
       drawTie: 'Oavgjort: ingen poäng',
       coopOver: 'Ni höll i {time}', coopOver1: 'Du höll i {time}',
       coopBest: 'Bästa hittills: {time}', coopNewBest: 'Nytt rekord!',
       spare: 'Ett reservskepp! {n} kvar', spareLast: 'Sista reservskeppet!',
+      firstToN: 'först till {n}', bestIs: 'bästa {time}',
+      up_shield: 'Sköld!', up_triple: 'Tre åt gången!', up_sweep: 'Bortsopat!', up_saved: 'Skölden tog den!',
+      another: 'Ett annat spel', roundsLabel: 'Omgång för omgång', roundBy: 'Omgång {n}: {name}', roundNone: 'Omgång {n}: ingen',
+      did_hits1: '1 träff', did_hits: '{n} träffar',
+      did_passes1: 'gav bort den en gång', did_passes: 'gav bort den {n} gånger',
+      did_stars1: '1 stjärna', did_stars: '{n} stjärnor',
+      did_floor1: 'som mest {n} % av golvet', did_floor: 'som mest {n} % av golvet',
+      did_circle1: '{n} sekund i ringen', did_circle: '{n} sekunder i ringen',
+      did_lap1: 'bästa varv {n} s', did_lap: 'bästa varv {n} s',
+      did_goals1: '1 mål', did_goals: '{n} mål', did_own1: '1 självmål', did_own: '{n} självmål',
+      did_shot1: 'sköt ner 1 klot', did_shot: 'sköt ner {n} klot',
+      setSpeed: 'Spelets fart', speed_slow: 'Långsam', speed_normal: 'Vanlig', speed_fast: 'Snabb',
+      ctl_slow: 'Långsam fart.', ctl_fast: 'Snabb fart.',
+      namesKept: 'Namn som spelare har haft sparas i den här webbläsaren.', forget: 'Glöm namnen',
       setButtons: 'Knappar per spelare', buttons1: 'En: alla skepp svänger åt samma håll', buttons2: 'Två: en svänger vänster, den andra höger',
       setSpin: 'Med en knapp svänger skeppen', spinCw: 'Medurs', spinCcw: 'Moturs',
       setPress: 'Tryck', pressTap: 'Tryck för att svänga, tryck igen för att flyga rakt fram', pressHold: 'Håll inne för att svänga, släpp för att flyga rakt fram',
@@ -231,9 +296,11 @@ const TG = (() => {
         '**Hold to turn**, in the settings: your ship circles while your button is held and flies straight on when you let go. When a round starts every ship does as its button says, and a ship knocked off its circle while the button is held circles again a moment later.',
         'Ships bounce off the walls; a ship that hits a wall or another ship is knocked off its circle.',
         'Each round\u2019s winner gets a point, and the first to the points chosen wins the match.',
+        'By each name, or on each player\u2019s seat, stand the points and, while a round goes on, how each is doing in it: how much of the floor, how many stars, seconds or laps.',
+        '**Speed**, in the settings: slow for a first try or for small hands, fast when everyone has got the hang of it.',
       ]],
       ['The games', [
-        '**Last ship**: while it circles, your ship throws spheres of your colour. A sphere of another colour destroys your ship, and two colours destroy each other, so your spray is also your shield. After a while the walls close in.',
+        '**Last ship**: while it circles, your ship throws spheres of your colour. A sphere of another colour destroys your ship, and two colours destroy each other, so your spray also protects you. After a while the walls close in. With **Extras** on, things to fly through come up on the floor: a shield that takes one hit, three spheres at a time for a while, and a sweep that clears the others\u2019 spheres round about.',
         '**Football**: two teams and one to three balls. A ship that meets a ball sends it off; bounce the balls into the other team\u2019s goal. Each goal has the colour of the team that defends it.',
         '**Paint**: ships paint the floor under them, and the blobs they throw paint where they land. After 40 seconds the most of the floor takes the round.',
         '**Tag**: \u201cit\u201d is passed on at a touch, never straight back, and flies a little faster. Whoever holds it when the fuse burns out is out; the last one left takes the round.',
@@ -242,21 +309,28 @@ const TG = (() => {
         '**Together**: everyone on one side against the cannon in the middle and bursts from the walls, and your spheres destroy theirs. A ship that is hit comes back while anyone still flies; when the last one is hit, a spare ship brings everyone back, twice. How long you last is the score. One player can play alone.',
         '**Light trails**: every ship leaves a trail, and a trail destroys any ship that touches it, your own too once it is a second old: go round your circle and you meet it before the turn is done, so keep moving. Trails fade after five seconds, the walls close in, and the last ship left takes the round.',
         '**Race**: fly through the checkpoints in turn, round the island. The first to three laps takes the round.',
-        'Paint, Collect and King of the circle can be played in two teams: choose **Teams** by the players.',
+        '**Mixed**: another game each round, out of Last ship, Paint, Tag, Collect, King of the circle, Light trails and Race, each once before any comes again. The name and the rule of the next one are shown before it starts.',
+        'Last ship, Paint, Collect and King of the circle can be played in two teams: choose **Teams** under the game. In Last ship a team\u2019s spheres do its own ships no harm, and the last team with a ship left takes the round.',
+      ]],
+      ['Players', [
+        '**Names and colours**: tap a name in the list to change it, to choose a colour and shape, or to take the player out. Choosing a colour someone else has swaps the two. Names used before are offered again.',
+        '**Shield**, in the same place, for someone who needs a little help: the first hit in each round does nothing, in Last ship and Light trails.',
+        '**Computer players** make up the numbers: tap a computer\u2019s level in the list to change how well it plays.',
+        '**Teams**: the arrows by a name move that player to the other team.',
+        'When no one is there yet, **Same players as last time** brings back everyone who played the last match, on the same buttons, and **Play now** starts a match against three computers at once.',
       ]],
       ['Buttons', [
         '**Touch screen** (iPad, iPhone): lay it flat between you. Each player taps the edge where they sit, and that spot becomes their button. During play, a tap counts for the nearest button. With two buttons each, a seat has two halves: the left half turns left, the right half right.',
         '**Keyboard**: each player presses a key of their own (with two buttons each, first the key for left, then the one for right). Many keyboards cannot tell many keys at once: pick keys far apart.',
         '**Mouse**: the left, middle and right buttons can be three players, or with two buttons each the left and right buttons one player.',
         '**Gamepads**: every button can be a player; Start starts and pauses.',
-        '**Computer players** make up the numbers: tap a computer’s level in the list to change how well it plays.',
-        '**Esc**, or the pause button, pauses.',
+        '**Esc**, or the pause button, pauses, and so does leaving the window or the full screen. Playing on starts with a short count.',
       ]],
       ['Good to know', [
         'On an iPad with many hands on it, the four- and five-finger gestures can pull the game away: they can be turned off in the iPad’s settings, under multitasking and gestures.',
         'No sound on an iPhone or iPad? The silent switch mutes the game too.',
         'When only computer players are left in a round, **Fast forward** in the middle of the screen plays the rest of it quicker.',
-        'Nothing is sent anywhere: the game runs on this device only.',
+        'Nothing is sent anywhere: the game runs on this device only. Names, settings and the best times are kept in this browser; **Forget the names** is in the settings.',
       ]],
     ],
     sv: [
@@ -267,9 +341,11 @@ const TG = (() => {
         '**Håll inne för att svänga**, i inställningarna: ditt skepp cirklar medan knappen hålls inne och flyger rakt fram när du släpper. När en omgång börjar gör varje skepp som knappen säger, och ett skepp som knuffats ur sin cirkel medan knappen hålls inne cirklar igen en stund senare.',
         'Skepp studsar mot väggarna, och ett skepp som träffar en vägg eller ett annat skepp åker ur sin cirkel.',
         'Den som vinner en omgång får en poäng, och den som först når poängen som valts vinner matchen.',
+        'Vid varje namn, eller på varje spelares plats, står poängen och, medan en omgång pågår, hur det går för var och en: hur mycket av golvet, hur många stjärnor, sekunder eller varv.',
+        '**Fart**, i inställningarna: långsam för ett första försök eller för små händer, snabb när alla kan det.',
       ]],
       ['Spelen', [
-        '**Sista skeppet**: medan det cirklar kastar ditt skepp klot i din färg. Ett klot i en annan färg förstör ditt skepp, och två färger förstör varandra, så dina klot är också din sköld. Efter en stund kryper väggarna närmare.',
+        '**Sista skeppet**: medan det cirklar kastar ditt skepp klot i din färg. Ett klot i en annan färg förstör ditt skepp, och två färger förstör varandra, så dina klot skyddar dig också. Efter en stund kryper väggarna närmare. Med **Bonusar** på dyker det upp saker på golvet att flyga igenom: en sköld som tar en träff, tre klot åt gången en stund, och en sopning som tar bort de andras klot runt omkring.',
         '**Fotboll**: två lag och en till tre bollar. Ett skepp som träffar en boll skickar iväg den; studsa bollarna in i det andra lagets mål. Varje mål har färgen på laget som försvarar det.',
         '**Måla**: skeppen målar golvet under sig, och klickarna de kastar målar där de landar. Efter 40 sekunder tar den som målat mest omgången.',
         '**Kull**: den går vidare vid en beröring, aldrig direkt tillbaka, och den som har den flyger lite fortare. Den som har den när stubinen brunnit ut åker ut; den sista kvar tar omgången.',
@@ -278,21 +354,28 @@ const TG = (() => {
         '**Tillsammans**: alla på samma sida mot kanonen i mitten och skurar från väggarna, och era klot förstör deras. Ett skepp som träffas kommer tillbaka så länge någon flyger; när det sista träffas tar ett reservskepp tillbaka alla, två gånger. Hur länge ni håller är poängen. En spelare kan spela ensam.',
         '**Ljusspår**: varje skepp lämnar ett spår, och ett spår förstör varje skepp som rör det, ditt eget också när det är en sekund gammalt: åker du runt din cirkel möter du det innan varvet är klart, så håll dig i rörelse. Spåren bleknar efter fem sekunder, väggarna kryper närmare, och det sista skeppet kvar tar omgången.',
         '**Race**: flyg genom kontrollerna i tur och ordning, runt ön. Först till tre varv tar omgången.',
-        'Måla, Samla och Kung i ringen kan spelas i två lag: välj **Lag** vid spelarna.',
+        '**Blandat**: ett nytt spel varje omgång, bland Sista skeppet, Måla, Kull, Samla, Kung i ringen, Ljusspår och Race, vart och ett en gång innan något kommer igen. Namnet på nästa och hur det går till visas innan det börjar.',
+        'Sista skeppet, Måla, Samla och Kung i ringen kan spelas i två lag: välj **Lag** under spelet. I Sista skeppet gör ett lags klot inte de egna skeppen något, och det sista laget som har ett skepp kvar tar omgången.',
+      ]],
+      ['Spelarna', [
+        '**Namn och färger**: tryck på ett namn i listan för att ändra det, välja färg och form eller ta bort spelaren. Väljer man en färg som någon annan har byter de två färg med varandra. Namn från förut erbjuds igen.',
+        '**Sköld**, på samma ställe, för den som behöver lite hjälp: den första träffen i varje omgång gör ingenting, i Sista skeppet och Ljusspår.',
+        '**Datorspelare** fyller ut: tryck på datorns nivå i listan för att ändra hur bra den spelar.',
+        '**Lag**: pilarna vid ett namn flyttar spelaren till det andra laget.',
+        'När ingen är där än tar **Samma spelare som sist** tillbaka alla som spelade den senaste matchen, på samma knappar, och **Spela nu** startar en match mot tre datorer på en gång.',
       ]],
       ['Knapparna', [
         '**Pekskärm** (iPad, iPhone): lägg den platt mellan er. Varje spelare trycker vid kanten där hen sitter, och där blir hens knapp. Under spelet räknas ett tryck till närmaste knapp. Med två knappar var har en plats två halvor: den vänstra halvan svänger vänster, den högra höger.',
         '**Tangentbord**: varje spelare trycker på en egen tangent (med två knappar var först tangenten för vänster, sedan den för höger). Många tangentbord klarar inte många tangenter samtidigt: välj tangenter långt ifrån varandra.',
         '**Mus**: vänster, mittre och höger musknapp kan vara tre spelare, eller med två knappar var vänster och höger musknapp en spelare.',
         '**Handkontroller**: varje knapp kan vara en spelare; Start startar och pausar.',
-        '**Datorspelare** fyller ut: tryck på datorns nivå i listan för att ändra hur bra den spelar.',
-        '**Esc**, eller pausknappen, pausar.',
+        '**Esc**, eller pausknappen, pausar, och det gör också att lämna fönstret eller helskärmen. När ni spelar vidare räknas det kort ner.',
       ]],
       ['Bra att veta', [
         'På en iPad med många händer på kan gesterna med fyra och fem fingrar dra iväg spelet: de går att stänga av i iPadens inställningar, under multitasking och gester.',
         'Inget ljud på iPhone eller iPad? Ljudlös-knappen tystar spelet också.',
         'När bara datorspelare är kvar i en omgång spelar **Spola fram** mitt på skärmen resten av den fortare.',
-        'Inget skickas någonstans: spelet körs bara på den här enheten.',
+        'Inget skickas någonstans: spelet körs bara på den här enheten. Namn, inställningar och bästa tider sparas i den här webbläsaren; **Glöm namnen** finns i inställningarna.',
       ]],
     ],
   };
@@ -374,13 +457,50 @@ const TG = (() => {
     return svg;
   }
 
+  /* One of the pictures drawn in tangent.html: a game's, the cup, the shield. */
+  function picSvg(name) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg'), use = document.createElementNS(NS, 'use');
+    svg.setAttribute('class', 'tg-pic');
+    svg.setAttribute('aria-hidden', 'true');
+    use.setAttribute('href', '#tg-pic-' + name);
+    svg.appendChild(use);
+    return svg;
+  }
+
+  /* A small line drawing for a button. */
+  function lineSvg(d, size) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
+    for (const [k, v] of Object.entries({
+      viewBox: '0 0 16 16', width: size, height: size, 'aria-hidden': 'true', fill: 'none',
+      stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+    })) svg.setAttribute(k, v);
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  /* An element with a class and a text, for the lists built here. */
+  function make(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+
   /* ── What is kept ────────────────────────────────────────────────────── */
 
   const STORE = 'tangent.v1';
   const TARGETS = [3, 5, 7, 10];
   // spin: the way one button turns the ships (1 clockwise, -1 anticlockwise);
-  // buttons: 1 or 2 a player; hold: a button held turns, let go flies straight
-  const settings = { lang: '', sound: true, target: 5, mode: 'ships', balls: 1, teams: false, spin: 1, buttons: 1, hold: false, best: {} };
+  // buttons: 1 or 2 a player; hold: a button held turns, let go flies straight;
+  // names: those people have played under; last: the players of the last match
+  const settings = {
+    lang: '', sound: true, target: 5, mode: 'ships', balls: 1, teams: false, extras: false, speed: 'normal',
+    spin: 1, buttons: 1, hold: false, best: {}, names: [], last: [],
+  };
+  const SPEEDS = { slow: 0.75, normal: 1, fast: 1.25 };   // how fast the game goes
 
   function loadSettings() {
     try {
@@ -392,19 +512,24 @@ const TG = (() => {
         if (G.MODES.includes(o.mode)) settings.mode = o.mode;
         if ([1, 2, 3].includes(o.balls)) settings.balls = o.balls;
         if (typeof o.teams === 'boolean') settings.teams = o.teams;
+        if (typeof o.extras === 'boolean') settings.extras = o.extras;
+        if (Object.keys(SPEEDS).includes(o.speed)) settings.speed = o.speed;
         if (o.spin === 1 || o.spin === -1) settings.spin = o.spin;
         if (o.buttons === 1 || o.buttons === 2) settings.buttons = o.buttons;
         if (typeof o.hold === 'boolean') settings.hold = o.hold;
-        // together's best times, by how many played
+        settings.names = B.cleanNames(o.names, COLOURS.length);
+        settings.last = B.packRoster(readRoster(o.last));
+        // together's best times, by how many played (and s for slow, f for fast)
         if (o.best && typeof o.best === 'object') {
           for (const k of Object.keys(o.best)) {
             const v = o.best[k];
-            if (/^[1-8]$/.test(k) && typeof v === 'number' && v > 0 && v < 36000) settings.best[k] = v;
+            if (/^[1-8][sf]?$/.test(k) && typeof v === 'number' && v > 0 && v < 36000) settings.best[k] = v;
           }
         }
       }
     } catch (e) { /* storage unavailable or rubbish: the defaults */ }
   }
+  const readRoster = (raw) => B.cleanRoster(raw, { levels: G.LEVELS, colours: COLOURS.length, max: G.MAX_PLAYERS, touch: touchy });
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* for this visit only */ }
   }
@@ -413,8 +538,10 @@ const TG = (() => {
 
   // lw, lh: the stage as laid out (CSS px); angle: how far the browser has
   // turned its picture from the device's natural orientation; pw, ph: the
-  // stage in the device's natural orientation; rb: a seat's radius
-  const F = { lw: 1, lh: 1, angle: 0, pw: 1, ph: 1, dpr: 1, rb: 36 };
+  // stage in the device's natural orientation; rb: a seat's radius; strip:
+  // how high the score's strip over the arena is, 0 where there are seats
+  const F = { lw: 1, lh: 1, angle: 0, pw: 1, ph: 1, dpr: 1, rb: 36, strip: 0 };
+  const STRIP = 48;
 
   function angleNow() {
     let a = 0;
@@ -459,15 +586,21 @@ const TG = (() => {
     F.rb = clamp(Math.min(F.pw, F.ph) * 0.075, 27, 46);
     const w = Math.round(F.lw * F.dpr), h = Math.round(F.lh * F.dpr);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    stage.style.setProperty('--tg-edge', Math.round(F.rb + 14) + 'px');
+    F.strip = mode !== 'lobby' && !seated() ? STRIP : 0;
+    // the cards keep clear of the edge where there are seats, or may come to be
+    stage.style.setProperty('--tg-edge', (touchy || seated() ? Math.round(F.rb + 14) : 22) + 'px');
     placePause();
   }
+  const seated = () => players.some(p => p.seat);
 
-  /* The arena's box on the natural screen; seats overlap its rim. */
+  /* The arena's box on the natural screen; seats overlap its rim, and the
+     score's strip lies along what is the top as the screen is held. */
   function arenaBox() {
-    const seated = players.some(p => p.seat);
-    const pad = seated ? Math.max(10, F.rb * 0.55) : 14;
-    return { x: pad, y: pad, w: Math.max(40, F.pw - 2 * pad), h: Math.max(40, F.ph - 2 * pad) };
+    const pad = seated() ? Math.max(10, F.rb * 0.55) : 14;
+    const T = F.strip || pad;
+    // the room left at the top, right, bottom and left of the natural screen
+    const [n, e, s, w] = F.angle === 90 ? [pad, T, pad, pad] : F.angle === 180 ? [pad, pad, T, pad] : F.angle === 270 ? [pad, pad, pad, T] : [T, pad, pad, pad];
+    return { x: w, y: n, w: Math.max(40, F.pw - w - e), h: Math.max(40, F.ph - n - s) };
   }
 
   // world -> natural: x * V.k + V.ox
@@ -493,21 +626,23 @@ const TG = (() => {
 
   /* ── Players and seats ───────────────────────────────────────────────── */
 
-  // { id, colour, kind: touch | key | mouse | pad | bot, control, seat, info, level, flash }
+  // { id, name, colour, kind: touch | key | mouse | pad | bot, control, seat,
+  //   info, level, team, shield, wins, flash }
   const players = [];
   let nextId = 1;
 
   const touchy = (navigator.maxTouchPoints || 0) > 0;
   const fine = !!(window.matchMedia && matchMedia('(any-pointer: fine)').matches);
 
-  /* Teams (football always; paint, collect and king when chosen) are Red
-     and Blue, in the first two colours; each player keeps their own shape. */
-  const ballMode = () => settings.mode === 'ball';
+  /* Teams (football always; the last ship, paint, collect and king when
+     chosen) are Red and Blue, in the first two colours; each player keeps
+     their own shape. */
   const teamsNow = () => G.TEAMS[settings.mode] === 'always' || (G.TEAMS[settings.mode] === 'optional' && settings.teams);
   const teamColour = (team) => COLOURS[team ? 1 : 0][themeDark ? 'dark' : 'light'];
   const colourOf = (p) => (teamsNow() ? teamColour(p.team) : COLOURS[p.colour][themeDark ? 'dark' : 'light']);
-  const nameOf = (p) => COLOURS[p.colour][lang];
-  const labelOf = (p) => (teamsNow() ? t('teamName' + p.team) : nameOf(p));
+  /* A player's own name, or without one the colour's; in teams, where two
+     colours are shared, the shape's. */
+  const nameOf = (p) => p.name || (teamsNow() ? t('shape_' + COLOURS[p.colour].shape) : COLOURS[p.colour][lang]);
   /* A unit's colour in a match: a team's, or a player's. */
   const unitColour = (u) => (sim && sim.teamsOn ? teamColour(u) : players[u] ? colourOf(players[u]) : COL.wall);
   const clock = (sec) => { const v = Math.max(0, Math.floor(sec)); return Math.floor(v / 60) + ':' + String(v % 60).padStart(2, '0'); };
@@ -527,10 +662,24 @@ const TG = (() => {
 
   function setTeam(p, team) {
     p.team = team;
-    const i = players.indexOf(p);
-    if (sim && sim.practice && sim.players[i]) sim.players[i].team = team;
+    toPractice(p);
     renderPlayers();
-    say(t('say_team', { how: howOf(p), team: t('teamName' + team) }));
+    say(t('say_team', { name: nameOf(p), team: t('teamName' + team) }));
+  }
+
+  /* What is chosen for a player, told to the waiting room's practice too. */
+  function toPractice(p) {
+    const i = players.indexOf(p);
+    if (!sim || !sim.practice || !sim.players[i]) return;
+    Object.assign(sim.players[i], { team: p.team, bot: p.kind === 'bot' ? p.level : null, shield: p.shield });
+    sim.ships[i].shield = p.shield && G.SHIELDED.has(sim.mode);
+  }
+
+  /* Player p in colour k; whoever had it gets p's in exchange. */
+  function setColour(p, k) {
+    const other = players.find(q => q !== p && q.colour === k);
+    if (other) other.colour = p.colour;
+    p.colour = k;
   }
 
   function freeColour() {
@@ -685,10 +834,12 @@ const TG = (() => {
     return { p: best, d: bestD };
   }
   /* Where a seated player's ship starts, as shares of the arena: in front
-     of the seat, its first circle clear of the button. */
+     of the seat, its first circle clear of the button. On a screen longer
+     than an arena may be, the arena is the middle of its box. */
   function seatStart(seat) {
     const box = arenaBox(), q = seatXY(seat);
     const size = G.worldSize(box.w / box.h), k = Math.min(box.w / size.w, box.h / size.h);
+    const w = size.w * k, h = size.h * k;
     const inward = 2 * F.rb + 6 + (G.ORBIT_R + G.SHIP_R + 2) * k;
     let x = q.x, y = q.y;
     switch (seat.edge) {
@@ -697,25 +848,58 @@ const TG = (() => {
       case 2: y = F.ph - inward; break;
       default: x = inward;
     }
-    return { x: clamp((x - box.x) / box.w, 0, 1), y: clamp((y - box.y) / box.h, 0, 1) };
+    return { x: clamp((x - box.x - (box.w - w) / 2) / w, 0, 1), y: clamp((y - box.y - (box.h - h) / 2) / h, 0, 1) };
   }
 
-  function join(kind, control, info, seat) {
+  /* A new player; `more`: what is known already of one who comes back. */
+  function join(kind, control, info, seat, more) {
     if (players.length >= G.MAX_PLAYERS) { note(t('full')); return null; }
-    const p = {
-      id: nextId++, colour: freeColour(), kind, control, seat: seat || null, info: info || {}, level: 'normal', flash: 0, flashB: 0, team: 0,
+    const p = Object.assign({
+      id: nextId++, name: '', colour: -1, kind, control, seat: seat || null, info: info || {}, level: 'normal', team: -1, shield: false,
+      wins: 0, flash: 0, flashB: 0,
       control2: null, kind2: null, info2: null,   // with two buttons each, the right one
-    };
-    p.team = defaultTeam(p);
+    }, more);
+    if (p.colour < 0 || players.some(q => q.colour === p.colour)) p.colour = freeColour();
+    if (p.team < 0) p.team = defaultTeam(p);
     players.push(p);
     if (sim && sim.practice) G.addPlayer(sim, matchPlayer(p));
     p.flash = performance.now();
     S.play('latch', players.length - 1);
     renderPlayers();
-    say(t('say_join', { name: labelOf(p), how: howOf(p) }));
+    say(t('say_join', { name: nameOf(p), how: howOf(p) }));
     const w = waitingForSecond();
-    note(w ? t('needPair', { name: labelOf(w) }) : '');
+    note(w ? t('needPair', { name: nameOf(w) }) : '');
     return p;
+  }
+
+  /* The players of the last match again, on the buttons they had. */
+  function samePlayers() {
+    if (mode !== 'lobby' || players.length) return;
+    for (const q of readRoster(settings.last)) {
+      const { kind, control, info, seat, name, colour, level, team, shield, control2, kind2, info2 } = q;
+      const two = settings.buttons === 2 ? { control2, kind2, info2 } : {};
+      join(kind, control, info, seat, Object.assign({ name, colour, level, team, shield }, two));
+    }
+    if (seated()) { respace(); buildPractice(); }
+  }
+
+  /* A match at once for one who is alone: a button that needs no choosing,
+     and three computers. */
+  function soloButtons() {
+    if (touchy && !fine) return null;
+    const key = (code, k) => ({ control: 'k:' + code, info: { code, key: k } });
+    return settings.buttons === 2 ? [key('ArrowLeft', 'ArrowLeft'), key('ArrowRight', 'ArrowRight')] : [key('Space', ' ')];
+  }
+  function playNow() {
+    if (mode !== 'lobby' || players.length) return;
+    const b = soloButtons();
+    if (b) join('key', b[0].control, b[0].info, null, b[1] ? { control2: b[1].control, kind2: 'key', info2: b[1].info } : null);
+    else {
+      const q = toNatural(F.lw / 2, F.lh - 2);
+      join('touch', null, {}, seatFrom(q.x, q.y));
+    }
+    for (let k = 0; k < 3; k++) join('bot', null, {}, null);
+    startMatch();
   }
 
   /* With two buttons each, a player's second button: the right one. */
@@ -724,9 +908,9 @@ const TG = (() => {
     p.flash = performance.now(); p.flashB = 1;
     S.play('latch', players.indexOf(p));
     renderPlayers();
-    say(t('sayPair', { name: labelOf(p), how: howOne(kind, p.info2) }));
+    say(t('sayPair', { name: nameOf(p), how: howOne(kind, p.info2) }));
     const next = waitingForSecond();
-    note(next ? t('needPair', { name: labelOf(next) }) : '');
+    note(next ? t('needPair', { name: nameOf(next) }) : '');
   }
 
   function leave(p) {
@@ -738,7 +922,7 @@ const TG = (() => {
     for (const c of [p.control, p.control2]) if (c) held.delete(c);
     for (const [id, f] of [...fingers]) if (f.id === p.id) fingers.delete(id);
     renderPlayers();
-    say(t('say_leave', { name: labelOf(p) }));
+    say(t('say_leave', { name: nameOf(p) }));
   }
 
   /* ── The game being shown ────────────────────────────────────────────── */
@@ -746,6 +930,8 @@ const TG = (() => {
   let sim = null;            // TG_GAME's match: the waiting room's practice, or a match
   let mode = 'lobby';        // lobby | play | over
   let paused = false;
+  let countIn = 0;           // seconds left of the short count before a paused match goes on
+  let stats = null;          // what each player has done in the match (TG_BOOK)
   let nextSeed = null;       // the tests may fix the next match's seed
   let warp = 1;              // the tests may hurry time
   let ff = false;            // fast forward, while only computer players are left in a round
@@ -756,7 +942,7 @@ const TG = (() => {
 
   /* A player as TG_GAME takes one. */
   function matchPlayer(p) {
-    return { id: p.id, bot: p.kind === 'bot' ? p.level : null, start: p.seat ? seatStart(p.seat) : null, team: p.team };
+    return { id: p.id, bot: p.kind === 'bot' ? p.level : null, start: p.seat ? seatStart(p.seat) : null, team: p.team, shield: p.shield };
   }
 
   /* The buttons as TG_GAME takes them: with two each, the ships start
@@ -798,15 +984,20 @@ const TG = (() => {
     return players.length >= (settings.mode === 'coop' ? 1 : 2);
   }
 
+  /* A match with the players there are: true when it starts, or a word why
+     it cannot. */
   function startMatch() {
-    if (!enoughPlayers()) { note(t(settings.mode === 'coop' ? 'needOne' : 'needTwo')); return; }
-    if (teamsNow() && !teamsReady()) { note(t('needTeams')); return; }
+    if (!enoughPlayers()) { note(t(settings.mode === 'coop' ? 'needOne' : 'needTwo')); return false; }
+    if (teamsNow() && !teamsReady()) { note(t('needTeams')); return false; }
     const w = waitingForSecond();
-    if (w) { note(t('needPair', { name: labelOf(w) })); return; }
+    if (w) { note(t('needPair', { name: nameOf(w) })); return false; }
     S.unlock();
     closeDialogs();
+    settings.last = B.packRoster(players);
+    saveSettings();
     mode = 'play';
     paused = false;
+    countIn = 0;
     root.classList.add('tg-playing');
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     measure();
@@ -814,20 +1005,26 @@ const TG = (() => {
     const seed = nextSeed != null ? nextSeed : (Math.random() * 4294967296) >>> 0;
     nextSeed = null;
     sim = G.createMatch(Object.assign({
-      aspect: box.w / box.h, target: settings.target, seed, mode: settings.mode, balls: settings.balls, teams: settings.teams,
+      aspect: box.w / box.h, target: settings.target, seed, mode: settings.mode, balls: settings.balls, teams: settings.teams, extras: settings.extras,
       players: players.map(matchPlayer),
     }, controls()));
+    stats = B.newStats(players.length);
     resetEffects();
+    confetti = [];
     setFf(false);
     inputs.length = 0;
     heldAgain();
     showCards();
     wake(true);
+    return true;
   }
 
   function toLobby() {
     mode = 'lobby';
     paused = false;
+    countIn = 0;
+    stats = null;
+    confetti = [];
     setFf(false);
     root.classList.remove('tg-playing');
     measure();
@@ -835,6 +1032,15 @@ const TG = (() => {
     showCards();
     renderPlayers();
     wake(false);
+  }
+
+  /* From the end card: another game with the same players, at once where it
+     can be, or else by way of the waiting room, with a word why not. */
+  function anotherGame(m) {
+    settings.mode = m;
+    saveSettings();
+    renderTargets();
+    if (!startMatch()) toLobby();
   }
 
   /* Fast forward is offered while a round goes on with only computer
@@ -873,93 +1079,122 @@ const TG = (() => {
     if (show) say(t('ffWhy'));
   }
 
+  /* A match put aside, or going on again: after a short count while someone
+     is flying, so that no one is taken by surprise. */
+  const COUNT_IN = 1.5;
   function pause(on) {
     if (mode !== 'play') return;
+    const was = paused;
     paused = !!on;
+    countIn = was && !paused && sim.phase === 'play' && !onlyBotsLeft() ? COUNT_IN : 0;
+    if (countIn) S.play('count');
     showCards();
     if (paused) {
       const b = byId('tg-resume');
       if (b) b.focus({ preventScroll: true });
     } else if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   }
+  /* The game stands still: paused, or counting in again. */
+  const still = () => mode === 'play' && (paused || countIn > 0);
+
+  /* Nobody at the buttons (the window left for another, or the full screen
+     by Esc or a swipe): a match with people in it waits for them. */
+  function pauseForPeople() {
+    if (mode === 'play' && !paused && players.some(p => p.kind !== 'bot')) pause(true);
+  }
+
+  /* ── The match's end ─────────────────────────────────────────────────── */
+
+  /* The sign of a player, or of a team, as an element. */
+  function signOf(p) { return shapeSvg(COLOURS[p.colour].shape, colourOf(p)); }
+  function teamSign(team) {
+    const badge = make('span', 'tg-st-badge');
+    badge.style.background = teamColour(team);
+    return badge;
+  }
+  /* How many matches a player has won since the page was opened, or null. */
+  function cupsOf(p) {
+    if (!p.wins) return null;
+    const el = make('span', 'tg-st-cups');
+    el.append(picSvg('cup'), make('span', '', String(p.wins)));
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', t('cups', { n: p.wins }));
+    return el;
+  }
+  /* What a player, or a team, did in the match, in words. */
+  function didText(i, team) {
+    return B.done(stats, sim, i, team).map(([what, n]) => t('did_' + what + (n === 1 ? '1' : ''), { n: lang === 'sv' ? String(n).replace('.', ',') : n })).join(', ');
+  }
+  const pointsText = (n) => (sim.mode === 'ball' ? (n === 1 ? t('goalsOne') : t('goalsMany', { n })) : (n === 1 ? t('pointsOne') : t('pointsMany', { n })));
+
+  /* A line of the end card: a sign, a name over what was done, the matches
+     won before, and the points. */
+  function standing(cls, sign, name, did, cups, score) {
+    const li = make('li', cls);
+    const who = make('span', 'tg-st-who');
+    who.appendChild(make('span', 'tg-st-name', name));
+    if (did) who.appendChild(make('span', 'tg-st-did', did));
+    li.append(sign, who);
+    if (cups) li.appendChild(cups);
+    if (score != null) li.appendChild(make('span', 'tg-st-score', score));
+    return li;
+  }
+
+  const bestKey = () => players.length + { slow: 's', normal: '', fast: 'f' }[settings.speed];
 
   function showOver() {
     if (mode !== 'play') return;
     mode = 'over';
-    const list = byId('tg-standings');
-    list.textContent = '';
-    if (sim.mode === 'coop') {
-      const n = players.length, key = String(n), old = settings.best[key] || 0;
-      if (sim.survived > old) { settings.best[key] = Math.round(sim.survived * 10) / 10; saveSettings(); }
-      byId('tg-over-title').textContent = t(n === 1 ? 'coopOver1' : 'coopOver', { time: clock(sim.survived) });
-      const line = document.createElement('li');
-      line.className = 'tg-st-coop';
-      line.textContent = old > 0 && sim.survived > old ? t('coopNewBest') : t('coopBest', { time: clock(Math.max(old, sim.survived)) });
-      list.appendChild(line);
-      for (const p of players) {
-        const li = document.createElement('li');
-        li.appendChild(shapeSvg(COLOURS[p.colour].shape, colourOf(p)));
-        const name = document.createElement('span');
-        name.className = 'tg-st-name';
-        name.textContent = nameOf(p);
-        const how = document.createElement('span');
-        how.className = 'tg-st-how';
-        how.textContent = howOf(p);
-        li.append(name, how);
-        list.appendChild(li);
-      }
-      showCards();
-      const again1 = byId('tg-again');
-      if (again1) again1.focus({ preventScroll: true });
-      return;
-    }
-    if (sim.teamsOn) {
-      byId('tg-over-title').textContent = sim.champTeam >= 0 ? t('teamWins', { team: t('teamName' + sim.champTeam) }) : '';
-      const first = sim.champTeam === 1 ? 1 : 0;
-      for (const team of [first, 1 - first]) {
-        const li = document.createElement('li');
-        const badge = document.createElement('span');
-        badge.className = 'tg-st-badge';
-        badge.style.background = teamColour(team);
-        const name = document.createElement('span');
-        name.className = 'tg-st-name';
-        name.textContent = t('teamName' + team);
-        const who = document.createElement('span');
-        who.className = 'tg-st-how tg-st-team';
-        players.forEach(p => { if (p.team === team) who.appendChild(shapeSvg(COLOURS[p.colour].shape, teamColour(team))); });
-        const sc = document.createElement('span');
-        sc.className = 'tg-st-score';
-        const n = sim.teams[team].score;
-        sc.textContent = sim.mode === 'ball' ? (n === 1 ? t('goalsOne') : t('goalsMany', { n })) : (n === 1 ? t('pointsOne') : t('pointsMany', { n }));
-        li.append(badge, name, who, sc);
-        list.appendChild(li);
-      }
-      showCards();
-      const again0 = byId('tg-again');
-      if (again0) again0.focus({ preventScroll: true });
-      return;
-    }
+    const coop = sim.mode === 'coop', n = players.length;
+    const list = byId('tg-standings'), title = byId('tg-over-title'), sign = byId('tg-over-sign'), rounds = byId('tg-rounds');
+    list.textContent = ''; sign.textContent = ''; rounds.textContent = ''; title.textContent = '';
     const champ = sim.champion >= 0 ? players[sim.champion] : null;
-    byId('tg-over-title').textContent = champ ? t('matchWin', { name: nameOf(champ) }) : '';
-    const order = players.map((p, i) => ({ p, i, score: sim.players[i].score })).sort((a, b) => b.score - a.score || a.i - b.i);
-    for (const { p, score } of order) {
-      const li = document.createElement('li');
-      li.appendChild(shapeSvg(COLOURS[p.colour].shape, colourOf(p)));
-      const name = document.createElement('span');
-      name.className = 'tg-st-name';
-      name.textContent = nameOf(p);
-      const how = document.createElement('span');
-      how.className = 'tg-st-how';
-      how.textContent = howOf(p);
-      const sc = document.createElement('span');
-      sc.className = 'tg-st-score';
-      sc.textContent = score === 1 ? t('pointsOne') : t('pointsMany', { n: score });
-      li.append(name, how, sc);
-      list.appendChild(li);
+    const won = coop ? [] : sim.teamsOn ? players.filter(p => p.team === sim.champTeam) : champ ? [champ] : [];
+    for (const p of won) p.wins += 1;
+
+    if (coop) {
+      // rounded down, as the clock is: 3.96 s kept as 4 would be read as 0:04 from then on
+      const key = bestKey(), old = settings.best[key] || 0, time = Math.floor(sim.survived * 100) / 100;
+      if (time > old) { settings.best[key] = time; saveSettings(); }
+      title.textContent = t(n === 1 ? 'coopOver1' : 'coopOver', { time: clock(time) });
+      list.appendChild(make('li', 'tg-st-coop', old > 0 && time > old ? t('coopNewBest') : t('coopBest', { time: clock(Math.max(old, time)) })));
+      players.forEach((p, i) => list.appendChild(standing('', signOf(p), nameOf(p), didText(i), null, null)));
+      if (old > 0 && time > old) party(players.map(colourOf));
+    } else if (sim.teamsOn) {
+      const first = sim.champTeam === 1 ? 1 : 0;
+      if (sim.champTeam >= 0) { title.textContent = t('teamWins', { team: t('teamName' + sim.champTeam) }); sign.appendChild(teamSign(sim.champTeam)); }
+      for (const team of [first, 1 - first]) {
+        list.appendChild(standing('tg-st-team' + (team === first ? ' tg-st-first' : ''), teamSign(team), t('teamName' + team), didText(team, true), null, pointsText(sim.teams[team].score)));
+        players.forEach((p, i) => { if (p.team === team) list.appendChild(standing('tg-st-of', signOf(p), nameOf(p), didText(i), cupsOf(p), null)); });
+      }
+    } else {
+      if (champ) { title.textContent = t('matchWin', { name: nameOf(champ) }); sign.appendChild(signOf(champ)); }
+      players.map((p, i) => ({ p, i, score: sim.players[i].score })).sort((a, b) => b.score - a.score || a.i - b.i)
+        .forEach(({ p, i, score }, k) => list.appendChild(standing(k ? '' : 'tg-st-first', signOf(p), nameOf(p), didText(i), cupsOf(p), pointsText(score))));
     }
+    if (won.length) party(won.map(colourOf));
+
+    // round by round: who took it (and in mixed, which game it was)
+    const mixed = sim.game === 'mix';
+    rounds.classList.toggle('tg-rounds-mixed', mixed);
+    stats.rounds.forEach((r, k) => {
+      const li = document.createElement('li');
+      const p = !sim.teamsOn && r.unit >= 0 ? players[r.unit] : null;
+      const who = r.unit < 0 ? null : sim.teamsOn ? t('teamName' + r.unit) : nameOf(p);
+      const label = who ? t('roundBy', { n: k + 1, name: who }) : t('roundNone', { n: k + 1 });
+      li.setAttribute('aria-label', mixed ? label + ', ' + t('mode_' + r.mode) : label);
+      li.style.setProperty('--tg-c', r.unit < 0 ? COL.muted : unitColour(r.unit));
+      li.appendChild(mixed ? picSvg(r.mode) : r.unit < 0 ? make('span', 'tg-rd-none') : sim.teamsOn ? teamSign(r.unit) : signOf(p));
+      rounds.appendChild(li);
+    });
+
     showCards();
-    const again = byId('tg-again');
-    if (again) again.focus({ preventScroll: true });
+    say(title.textContent);
+    // the next match is not started by a press meant for this one
+    const card = byId('tg-over');
+    card.classList.add('tg-fresh');
+    setTimeout(() => card.classList.remove('tg-fresh'), 700);
+    byId('tg-again').focus({ preventScroll: true });
   }
 
   function showCards() {
@@ -978,7 +1213,7 @@ const TG = (() => {
     const seats = players.filter(p => p.seat).map(p => seatXY(p.seat));
     let at;
     const inset = 26;
-    if (!seats.length) at = toNatural(F.lw - inset, inset);
+    if (!seats.length) at = toNatural(F.lw - inset - 8, STRIP / 2);
     else {
       const P = 2 * (F.pw + F.ph);
       const tOf = (q) => {
@@ -1040,7 +1275,9 @@ const TG = (() => {
       if (p) buttonDown(p, 0, true); else held.delete(control);
       return;
     }
-    if (mode === 'play' && !paused && hit) { held.add(control); buttonDown(hit.p, hit.b, false); }
+    // while the match stands still a press is only kept, for a button that
+    // turns the ship while it is held
+    if (mode === 'play' && hit) { held.add(control); buttonDown(hit.p, hit.b, still()); }
   }
 
   function lift(control) {
@@ -1089,9 +1326,9 @@ const TG = (() => {
       if (p) fingerDown(pointerId, p, seatButton(seat, n.x, n.y), true);
       return;
     }
-    if (mode !== 'play' || paused) return;
+    if (mode !== 'play') return;
     const near = nearestSeat(n.x, n.y);
-    if (near.p && near.d <= Math.max(2.4 * F.rb, 0.22 * Math.min(F.pw, F.ph))) fingerDown(pointerId, near.p, seatButton(near.p.seat, n.x, n.y), false);
+    if (near.p && near.d <= Math.max(2.4 * F.rb, 0.22 * Math.min(F.pw, F.ph))) fingerDown(pointerId, near.p, seatButton(near.p.seat, n.x, n.y), still());
   }
 
   const UI = 'button, a, input, select, textarea, label, summary, dialog, .tg-card';
@@ -1135,7 +1372,12 @@ const TG = (() => {
 
   function onKeyDown(e) {
     S.unlock();
-    if (dialogOpen()) return;
+    if (dialogOpen()) {
+      // Enter is Done for a player's dialog, wherever in it a click left off
+      const on = e.target && e.target.closest && e.target.closest('button, a, input');
+      if (e.key === 'Enter' && !e.repeat && !on && byId('tg-who').open) { e.preventDefault(); byId('tg-who').close(); }
+      return;
+    }
     const tgt = e.target;
     const typing = tgt && tgt.closest && tgt.closest('input, select, textarea, [contenteditable="true"]');
     if (typing) return;
@@ -1152,17 +1394,20 @@ const TG = (() => {
       return;
     }
     if (!bindable(e)) return;
-    if (onControl && (e.key === ' ' || e.key === 'Enter') && mode !== 'play') return;   // the focused button's own key
     const control = 'k:' + (e.code || e.key);
     const known = !!controlOf(control);
-    if (mode === 'lobby' || (mode === 'play' && !paused && known)) e.preventDefault();
+    // Space is the focused button's own key; but in a match, paused or at its
+    // end, a player's key is the player's: it never plays on or starts again
+    if (onControl && e.key === ' ' && (mode === 'lobby' || !known)) return;
+    if (mode === 'lobby' || known) e.preventDefault();
     if (e.repeat) return;
-    if (mode === 'play' && paused) return;
     press(control, 'key', { code: e.code || '', key: e.key || '' });
   }
 
   function onKeyUp(e) {
-    lift('k:' + (e.code || e.key));
+    const control = 'k:' + (e.code || e.key);
+    if (mode !== 'lobby' && !dialogOpen() && controlOf(control)) e.preventDefault();   // (some browsers press a button as Space comes up)
+    lift(control);
   }
 
   const padDown = {};
@@ -1198,6 +1443,8 @@ const TG = (() => {
   let trails = [];           // per ship: recent places
   let bits = [];             // sparks and pieces
   let rings = [];            // shock waves
+  let words = [];            // a word by a ship, for a moment: { i, text, until }
+  let confetti = [];         // falling round the card that shows who won
   let shake = 0;
   let banner = null;         // { text, colour, shape, until }
   let closingAt = -1;
@@ -1205,7 +1452,7 @@ const TG = (() => {
 
   function resetEffects() {
     trails = (sim ? sim.ships : []).map(() => []);
-    bits = []; rings = []; shake = 0; banner = null; closingAt = -1;
+    bits = []; rings = []; words = []; shake = 0; banner = null; closingAt = -1;
   }
 
   function burst(x, y, colour, n, speed, life, size) {
@@ -1214,6 +1461,24 @@ const TG = (() => {
       bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: life * (0.6 + Math.random() * 0.4), max: life, colour, r: size * (0.6 + Math.random() * 0.6) });
     }
     if (bits.length > 900) bits.splice(0, bits.length - 900);
+  }
+
+  /* A word by ship i for a moment, in place of the one it had. */
+  function wordBy(i, key) {
+    words = words.filter(w => w.i !== i);
+    words.push({ i, text: t(key), until: performance.now() + 1300 });
+  }
+
+  /* Confetti in the winners' colours and gold, over the whole stage. */
+  function party(colours) {
+    if (reduced) return;
+    for (let k = 0; k < 120; k++) {
+      confetti.push({
+        x: Math.random() * F.lw, y: -20 - Math.random() * F.lh * 0.6, vx: (Math.random() - 0.5) * 60, vy: 130 + Math.random() * 130,
+        a: Math.random() * Math.PI * 2, va: (Math.random() - 0.5) * 9, w: 6 + Math.random() * 5, h: 4 + Math.random() * 4,
+        colour: k % 3 ? colours[k % colours.length] : COL.star,
+      });
+    }
   }
 
   /* While fast forwarding only a ship's end and a round's or the match's
@@ -1225,9 +1490,14 @@ const TG = (() => {
     const now = performance.now();
     for (const e of sim.events) {
       const p = e.i != null && e.i >= 0 ? players[e.i] : null;
+      if (stats && !sim.practice) B.note(stats, e, sim);
       switch (e.type) {
-        case 'round': resetEffects(); break;
+        case 'round':
+          resetEffects();
+          if (sim.game === 'mix' && !sim.practice) say(t('round', { n: sim.round }) + ': ' + t('mode_' + sim.mode) + '. ' + t('desc_' + sim.mode));
+          break;
         case 'count': sound('count'); break;
+        case 'tick': sound('tick', e.n); break;
         case 'go': sound('go'); break;
         case 'launch': sound('launch', e.i); if (p) burst(e.x, e.y, colourOf(p), 5, 14, 0.3, 0.5); break;
         case 'latch': sound('latch', e.i); break;
@@ -1245,6 +1515,17 @@ const TG = (() => {
             rings.push({ x: e.x, y: e.y, r: G.SHIP_R, life: 0.5, max: 0.5, colour: colourOf(p) });
           }
           if (!reduced) shake = 0.35;
+          break;
+        case 'shield':
+          sound('shield');
+          rings.push({ x: e.x, y: e.y, r: G.SHIP_R * 1.7, life: 0.4, max: 0.4, colour: p ? colourOf(p) : COL.ink });
+          wordBy(e.i, 'up_saved');
+          break;
+        case 'extra':
+          sound(e.kind === 'sweep' ? 'sweep' : 'extra');
+          burst(e.x, e.y, COL.star, 10, 18, 0.5, 0.5);
+          if (e.kind === 'sweep') rings.push({ x: e.x, y: e.y, r: G.SHIP_R, life: 0.35, max: 0.35, grow: G.SWEEP_R / 0.35, colour: p ? colourOf(p) : COL.ink });
+          wordBy(e.i, 'up_' + e.kind);
           break;
         case 'closing': sound('closing'); closingAt = now; break;
         case 'kick': sound('kick', e.speed); if (p) burst(e.x, e.y, colourOf(p), 4, 10, 0.25, 0.4); break;
@@ -1314,8 +1595,10 @@ const TG = (() => {
     const f = Math.pow(0.04, dt);   // drag
     for (const b of bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vx *= f; b.vy *= f; b.life -= dt; }
     if (bits.length) bits = bits.filter(b => b.life > 0);
-    for (const r of rings) { r.r += 46 * dt; r.life -= dt; }
+    for (const r of rings) { r.r += (r.grow || 46) * dt; r.life -= dt; }
     if (rings.length) rings = rings.filter(r => r.life > 0);
+    for (const c of confetti) { c.a += c.va * dt; c.x += (c.vx + 40 * Math.sin(c.a)) * dt; c.y += c.vy * dt; }
+    if (confetti.length) confetti = confetti.filter(c => c.y < F.lh + 20);
     shake = Math.max(0, shake - dt);
   }
 
@@ -1358,6 +1641,10 @@ const TG = (() => {
     ctx.drawImage(ground, V.ox, V.oy, wpx, hpx);
   }
 
+  /* A frame, from the floor up. What is read during a round (the score, the
+     seats, the words that come up) lies on the floor, and whatever flies is
+     drawn over it, so that no ship is ever hidden; only between rounds do
+     words lie over everything. */
   function draw(now) {
     setLayout();
     ctx.fillStyle = COL.bg;
@@ -1366,16 +1653,39 @@ const TG = (() => {
     fitWorld();
     setNatural();
     drawGround();
+    drawWalls();
+    const jolt = () => (shake > 0 ? (Math.random() - 0.5) * shake * 2.4 : 0), sx = jolt(), sy = jolt();
+    inWorld(sx, sy, drawFloor);
+    drawSeats(now);
+    setLayout();
+    drawUnder(now);
+    setNatural();
+    inWorld(sx, sy, () => drawFlight(now));
+    setLayout();
+    drawOver(now);
+  }
 
-    // the walls, and what is outside them once they close in
+  /* Something drawn in the arena's own units, kept within it. */
+  function inWorld(sx, sy, paint) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(V.ox, V.oy, sim.w * V.k, sim.h * V.k);
+    ctx.clip();
+    ctx.translate(V.ox + sx * V.k, V.oy + sy * V.k);
+    ctx.scale(V.k, V.k);
+    paint();
+    ctx.restore();
+  }
+
+  /* The walls, and what is outside them once they close in. */
+  function drawWalls() {
     const W = sim.walls;
-    const ax = V.ox, ay = V.oy, aw = sim.w * V.k, ah = sim.h * V.k;
     const wx = V.ox + W.x0 * V.k, wy = V.oy + W.y0 * V.k, ww = (W.x1 - W.x0) * V.k, wh = (W.y1 - W.y0) * V.k;
     if (sim.closing) {
       ctx.fillStyle = COL.bg;
       ctx.globalAlpha = 0.75;
       ctx.beginPath();
-      ctx.rect(ax, ay, aw, ah);
+      ctx.rect(V.ox, V.oy, sim.w * V.k, sim.h * V.k);
       ctx.rect(wx, wy, ww, wh);
       ctx.fill('evenodd');
       ctx.globalAlpha = 1;
@@ -1383,21 +1693,6 @@ const TG = (() => {
     ctx.lineWidth = sim.closing ? 2.5 : 1.5;
     ctx.strokeStyle = sim.closing ? COL.warn : COL.wall;
     ctx.strokeRect(wx, wy, ww, wh);
-
-    ctx.save();
-    let sx = 0, sy = 0;
-    if (shake > 0) { sx = (Math.random() - 0.5) * shake * 2.4; sy = (Math.random() - 0.5) * shake * 2.4; }
-    ctx.beginPath();
-    ctx.rect(ax, ay, aw, ah);
-    ctx.clip();
-    ctx.translate(V.ox + sx * V.k, V.oy + sy * V.k);
-    ctx.scale(V.k, V.k);
-    drawWorld(now);
-    ctx.restore();
-
-    drawSeats(now);
-    setLayout();
-    drawWords(now);
   }
 
   /* Football's pitch: the halfway line and circle, and each goal in the
@@ -1637,13 +1932,58 @@ const TG = (() => {
     ctx.restore();
   }
 
-  function drawWorld(now) {
-    const ships = sim.ships;
+  /* Extras: gold discs, each with a picture of what it gives, upright as the
+     screen is held; one about to go blinks. */
+  function drawExtras(now) {
+    for (const q of sim.extras) {
+      const R = G.EXTRA_R * Math.min(1, 0.3 + q.age * 3);
+      ctx.save();
+      ctx.translate(q.x, q.y);
+      ctx.rotate((F.angle * Math.PI) / 180);
+      if (G.EXTRA_LIFE - q.age < 2 && Math.floor(now / 150) % 2) ctx.globalAlpha = 0.35;
+      ctx.fillStyle = COL.star;
+      ctx.strokeStyle = COL.ballink;
+      ctx.lineWidth = R * 0.12;
+      ctx.beginPath();
+      ctx.arc(0, 0, R, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = COL.ballink;
+      ctx.beginPath();
+      if (q.kind === 'shield') {
+        ctx.moveTo(0, -R * 0.62);
+        ctx.lineTo(R * 0.5, -R * 0.42);
+        ctx.quadraticCurveTo(R * 0.52, R * 0.3, 0, R * 0.64);
+        ctx.quadraticCurveTo(-R * 0.52, R * 0.3, -R * 0.5, -R * 0.42);
+        ctx.closePath();
+        ctx.fill();
+      } else if (q.kind === 'triple') {
+        for (const [x, y] of [[-0.42, 0.22], [0, -0.36], [0.42, 0.22]]) { ctx.moveTo((x + 0.22) * R, y * R); ctx.arc(x * R, y * R, R * 0.22, 0, Math.PI * 2); }
+        ctx.fill();
+      } else {
+        ctx.arc(0, 0, R * 0.17, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = R * 0.14;
+        for (const r of [0.4, 0.66]) { ctx.beginPath(); ctx.arc(0, 0, R * r, 0, Math.PI * 2); ctx.stroke(); }
+      }
+      ctx.restore();
+    }
+  }
+
+  /* What lies on the arena's floor. */
+  function drawFloor() {
     if (sim.mode === 'ball') drawPitch();
     if (sim.mode === 'paint' && sim.paint) drawPaint();
     if (sim.mode === 'race' && sim.course) drawCourse();
     if (sim.mode === 'king' && sim.zone) drawZone();
     if (sim.mode === 'trails') drawTrails();
+  }
+
+  /* What flies over it. */
+  function drawFlight(now) {
+    const ships = sim.ships;
+    if (sim.mode === 'collect') drawStars(now);
+    if (sim.extras.length) drawExtras(now);
     // each circle's track, faintly, and where a flying ship's next circle would be
     ctx.lineWidth = 0.35;
     for (let i = 0; i < ships.length; i++) {
@@ -1746,7 +2086,6 @@ const TG = (() => {
       }
       if (sim.cannon) drawCannon();
     }
-    if (sim.mode === 'collect') drawStars(now);
     if (sim.mode === 'ball') drawBalls();
 
     // ships
@@ -1775,6 +2114,31 @@ const TG = (() => {
       ctx.strokeStyle = COL.arena;
       ctx.stroke();
       ctx.restore();
+      if (s.shield || s.triple > 0) {
+        ctx.save();
+        ctx.translate(s.x, s.y);
+        if (s.shield) {
+          ctx.strokeStyle = colourOf(p);
+          ctx.fillStyle = colourOf(p);
+          ctx.beginPath();
+          ctx.arc(0, 0, G.SHIP_R * 1.95, 0, Math.PI * 2);
+          ctx.globalAlpha = a * 0.16;
+          ctx.fill();
+          ctx.globalAlpha = a * 0.95;
+          ctx.lineWidth = 0.6;
+          ctx.stroke();
+        }
+        if (s.triple > 0) {
+          // three at a time: a gold ring that runs out
+          ctx.strokeStyle = COL.star;
+          ctx.globalAlpha = 1;
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.arc(0, 0, G.SHIP_R * 2.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp(s.triple / G.TRIPLE_TIME, 0, 1));
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
       if (sim.mode === 'tag' && i === sim.it) {
         // "it": a ring, and the fuse burning down round it
         ctx.save();
@@ -1850,10 +2214,84 @@ const TG = (() => {
   /* Whether a seated player's button b is held down (a finger on it). */
   const seatHeld = (p, b) => fingerOn(p.id, b);
 
-  /* A two-button seat: a pill, its left half turning left and its right
-     half right, with the player's sign and points between them. */
-  function drawPill(p, i, now, playing, out) {
-    const rb = F.rb, L = seatHalf(), col = colourOf(p), fl = flashOf(p, now), dim = out ? 0.4 : 1;
+  /* A player's sign on their seat, pointing up as they see it. */
+  function seatSign(p, x, y, r) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-Math.PI / 2);
+    shapePath(ctx, COLOURS[p.colour].shape, r);
+    ctx.fillStyle = colourOf(p);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /* What stands on a seat in a match: the sign over the points; and while a
+     round is played that has something to count, how its player is doing in
+     it below them, larger, so that everyone reads their own from where they
+     sit. */
+  function seatFigures(p, i, size) {
+    const rb = F.rb * size, q = sim.players[i];
+    if (!q) return;
+    const points = sim.mode === 'coop' ? '' : String(sim.teamsOn ? sim.teams[q.team].score : q.score), live = liveFigure(sim.teamsOn ? q.team : i);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const say = (text, x, y, px, colour) => {
+      ctx.font = '600 ' + Math.round(rb * px) + 'px ' + FONT;
+      ctx.fillStyle = colour;
+      ctx.fillText(text, x * rb, y * rb);
+    };
+    if (live) {
+      seatSign(p, -0.3 * rb, -0.36 * rb, 0.19 * rb);
+      say(points, 0.26, -0.33, 0.38, COL.muted);
+      say(live, 0, 0.3, 0.56, COL.ink);
+    } else {
+      seatSign(p, 0, points ? -0.26 * rb : 0, (points ? 0.27 : 0.36) * rb);
+      if (points) say(points, 0, 0.36, 0.5, COL.ink);
+    }
+  }
+
+  /* Before a match: the sign, and under it the player's name, as large as
+     fits; on a pill, whose middle line runs through it, with a little of
+     the floor round it. */
+  function seatName(p, two) {
+    const rb = F.rb;
+    if (!p.name) { seatSign(p, 0, 0, (two ? 0.3 : 0.36) * rb); return; }
+    seatSign(p, 0, (two ? -0.12 : -0.22) * rb, (two ? 0.3 : 0.36) * rb);
+    const y = (two ? 0.68 : 0.45) * rb;
+    fitFont(p.name, 600, Math.round(rb * 0.36), (two ? 1.9 : 1.62) * rb, 8);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (two) {
+      ctx.lineWidth = 5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = COL.arena;
+      ctx.strokeText(p.name, 0, y);
+    }
+    ctx.fillStyle = COL.ink;
+    ctx.fillText(p.name, 0, y);
+  }
+
+  /* A seat with one button: a disc, lit as it is pressed or held. */
+  function drawDisc(p, now, dim) {
+    const rb = F.rb, fl = flashOf(p, now);
+    ctx.globalAlpha = dim * 0.55;
+    ctx.beginPath();
+    ctx.arc(0, 0, rb * (1 + 0.08 * fl), 0, Math.PI * 2);
+    ctx.fillStyle = COL.arena;
+    ctx.fill();
+    ctx.fillStyle = colourOf(p);
+    ctx.globalAlpha = dim * (0.14 + Math.max(0.45 * fl, settings.hold && seatHeld(p, 0) ? 0.3 : 0));
+    ctx.fill();
+    ctx.globalAlpha = dim;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = colourOf(p);
+    ctx.stroke();
+  }
+
+  /* A seat with two: a pill, its left half turning left and its right half
+     right, and a disc in the middle for the player's sign and figures. */
+  function drawPill(p, now, dim) {
+    const rb = F.rb, L = seatHalf(), col = colourOf(p), fl = flashOf(p, now);
     const pill = () => {
       ctx.beginPath();
       ctx.moveTo(-L + rb, -rb);
@@ -1894,78 +2332,30 @@ const TG = (() => {
     ctx.lineTo(0, rb);
     ctx.stroke();
     ctx.globalAlpha = dim;
-    turnArrow(-L / 2 - rb * 0.2, rb * 0.38, true, col);
-    turnArrow(L / 2 + rb * 0.2, rb * 0.38, false, col);
-    // the sign, and in a match the points, on a disc over the middle line
+    turnArrow(-L / 2 - rb * 0.24, rb * 0.36, true, col);
+    turnArrow(L / 2 + rb * 0.24, rb * 0.36, false, col);
     ctx.fillStyle = COL.arena;
     ctx.beginPath();
-    ctx.arc(0, 0, rb * (playing ? 0.62 : 0.5), 0, Math.PI * 2);
+    ctx.arc(0, 0, rb * (mode !== 'lobby' ? 0.7 : 0.5), 0, Math.PI * 2);
     ctx.fill();
-    ctx.save();
-    ctx.translate(0, playing ? -rb * 0.26 : 0);
-    ctx.rotate(-Math.PI / 2);
-    shapePath(ctx, COLOURS[p.colour].shape, rb * (playing ? 0.22 : 0.3));
-    ctx.fillStyle = col;
-    ctx.fill();
-    ctx.restore();
-    if (playing && sim && sim.players[i] && sim.mode !== 'coop') {
-      ctx.fillStyle = COL.ink;
-      ctx.font = '600 ' + Math.round(rb * 0.42) + 'px ' + FONT;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const score = sim.teamsOn ? sim.teams[sim.players[i].team].score : sim.players[i].score;
-      ctx.fillText(String(score), 0, rb * 0.3);
-    }
   }
 
+  /* The seats, each turned to its player; faint while its ship is out of
+     the round. */
   function drawSeats(now) {
-    const playing = mode !== 'lobby';
-    for (let i = 0; i < players.length; i++) {
-      const p = players[i];
-      if (!p.seat) continue;
-      const q = seatXY(p.seat), rb = F.rb, col = colourOf(p);
-      const ship = sim && sim.ships[i];
-      const out = playing && ship && !ship.alive;
-      const fl = flashOf(p, now);
+    const two = settings.buttons === 2;
+    players.forEach((p, i) => {
+      if (!p.seat) return;
+      const q = seatXY(p.seat), ship = sim.ships[i];
+      const dim = mode !== 'lobby' && sim.phase === 'play' && ship && !ship.alive ? 0.4 : 1;
       ctx.save();
       ctx.translate(q.x, q.y);
       ctx.rotate(FACE[p.seat.edge]);
-      if (settings.buttons === 2) {
-        drawPill(p, i, now, playing, out);
-        ctx.restore();
-        continue;
-      }
-      ctx.globalAlpha = out ? 0.4 : 1;
-      ctx.beginPath();
-      ctx.arc(0, 0, rb * (1 + 0.08 * fl), 0, Math.PI * 2);
-      ctx.fillStyle = COL.arena;
-      ctx.globalAlpha = (out ? 0.4 : 1) * 0.55;
-      ctx.fill();
-      ctx.fillStyle = col;
-      ctx.globalAlpha = (out ? 0.4 : 1) * (0.14 + Math.max(0.45 * fl, settings.hold && seatHeld(p, 0) ? 0.3 : 0));
-      ctx.fill();
-      ctx.globalAlpha = out ? 0.4 : 1;
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = col;
-      ctx.stroke();
-      // the player's sign, and in a match the points under it
-      ctx.save();
-      ctx.translate(0, playing ? -rb * 0.26 : 0);
-      ctx.rotate(-Math.PI / 2);
-      shapePath(ctx, COLOURS[p.colour].shape, rb * (playing ? 0.27 : 0.36));
-      ctx.fillStyle = col;
-      ctx.fill();
+      if (two) drawPill(p, now, dim); else drawDisc(p, now, dim);
+      ctx.globalAlpha = dim;
+      if (mode === 'lobby') seatName(p, two); else seatFigures(p, i, two ? 0.8 : 1);
       ctx.restore();
-      if (playing && sim && sim.players[i]) {
-        ctx.fillStyle = COL.ink;
-        ctx.font = '600 ' + Math.round(rb * 0.5) + 'px ' + FONT;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const score = sim.teamsOn ? sim.teams[sim.players[i].team].score : sim.players[i].score;
-        if (sim.mode !== 'coop') ctx.fillText(String(score), 0, rb * 0.36);
-      }
-      ctx.restore();
-    }
+    });
     ctx.globalAlpha = 1;
   }
 
@@ -1979,205 +2369,409 @@ const TG = (() => {
     ctx.closePath();
   }
 
-  let lastChips = null;   // where the score chips were last drawn, for the tests
+  let lastChips = null, lastLine = '';   // where the score's chips were last drawn, and the line beside them, for the tests
 
-  /* What the board shows: between rounds each player's (or team's) rounds;
-     during one, how each is doing in the game being played. */
+  /* Letters no larger than px, made smaller until the text is within room. */
+  function fitFont(text, weight, px, room, least) {
+    ctx.font = weight + ' ' + px + 'px ' + FONT;
+    const w = ctx.measureText(text).width;
+    if (w <= room) return px;
+    const less = Math.max(least, Math.floor((px * room) / w));
+    ctx.font = weight + ' ' + less + 'px ' + FONT;
+    return less;
+  }
+  /* A text in lines no wider than room, in the letters set: as few as it
+     takes, and as even as they can be, no word left alone on the last. */
+  let linesKept = { key: '', lines: [] };
+  function linesOf(text, room) {
+    const key = ctx.font + '|' + room + '|' + text;
+    if (linesKept.key === key) return linesKept.lines;
+    const within = (w) => {
+      const out = [];
+      let line = '';
+      for (const word of text.split(' ')) {
+        const more = line ? line + ' ' + word : word;
+        if (line && ctx.measureText(more).width > w) { out.push(line); line = word; } else line = more;
+      }
+      out.push(line);
+      return out;
+    };
+    const most = within(room).length;
+    let lo = 0, hi = room;
+    for (let k = 0; k < 9; k++) { const mid = (lo + hi) / 2; if (within(mid).length <= most) hi = mid; else lo = mid; }
+    linesKept = { key, lines: within(hi) };
+    return linesKept.lines;
+  }
+
+  /* How unit u (a player, or with teams a team) is doing in the round being
+     played, in figures, in the games that have something to count: the floor
+     in per cent, stars, seconds in the circle, the lap. */
+  function liveFigure(u) {
+    if (sim.practice || sim.phase !== 'play') return '';
+    switch (sim.mode) {
+      case 'paint': return Math.round((100 * sim.tally[u]) / (sim.paintCols * sim.paintRows)) + '%';
+      case 'collect': return String(sim.tally[u]);
+      case 'king': return String(Math.floor(sim.tally[u]));
+      case 'race': return Math.min(G.LAPS, Math.floor((sim.prog[u] || 0) / G.CHECKPOINTS) + 1) + '/' + G.LAPS;
+      default: return '';
+    }
+  }
+
+  /* What the board shows: between rounds the points; during one, how each is
+     doing in it, or in the other games the points still. Teams, and the
+     players without a seat: a seat shows its own player's. Before them the
+     time that is left, or in tag who is "it" and for how long. */
   function boardEntries() {
-    const out = [];
-    const n = players.length, live = sim.phase === 'play' && !sim.practice;
-    const unitEntry = (u, text, dim) => sim.teamsOn
-      ? { shape: null, colour: teamColour(u), text, dim }
-      : { shape: players[u] ? COLOURS[players[u].colour].shape : 'circle', colour: unitColour(u), text, dim };
-    const units = sim.tally.length;
+    const out = [], live = sim.phase === 'play' && !sim.practice;
     if (sim.mode === 'coop') {
       out.push({ shape: null, colour: COL.warn, text: clock(sim.phase === 'play' ? sim.roundTime : sim.survived) + (sim.spares ? '  +' + sim.spares : '') });
       return out;
     }
     if (live && sim.mode === 'paint') {
-      const cells = sim.paintCols * sim.paintRows;
-      out.push({ shape: null, colour: COL.muted, text: clock(G.PAINT_TIME - sim.roundTime) });
-      for (let u = 0; u < units; u++) out.push(unitEntry(u, Math.round((100 * sim.tally[u]) / cells) + '%'));
-      return out;
-    }
-    if (live && sim.mode === 'collect') {
-      for (let u = 0; u < units; u++) out.push(unitEntry(u, String(sim.tally[u])));
-      return out;
-    }
-    if (live && sim.mode === 'king') {
-      for (let u = 0; u < units; u++) out.push(unitEntry(u, String(Math.floor(sim.tally[u]))));
-      return out;
-    }
-    if (live && sim.mode === 'race') {
-      const N = G.CHECKPOINTS;
-      for (let i = 0; i < n; i++) out.push(unitEntry(i, Math.min(G.LAPS, Math.floor((sim.prog[i] || 0) / N) + 1) + '/' + G.LAPS));
-      return out;
+      const left = Math.max(0, G.PAINT_TIME - sim.roundTime);
+      out.push({ shape: null, colour: left <= G.PAINT_TICKS ? COL.warn : COL.muted, part: left / G.PAINT_TIME, text: clock(Math.ceil(left)) });
     }
     if (live && sim.mode === 'tag' && sim.it >= 0 && players[sim.it]) {
-      out.push({ shape: COLOURS[players[sim.it].colour].shape, colour: COL.warn, text: String(Math.max(0, Math.ceil(sim.fuse))) });
-      return out;
+      const p = players[sim.it];
+      out.push({ shape: COLOURS[p.colour].shape, colour: COL.warn, name: p.name, text: String(Math.max(0, Math.ceil(sim.fuse))) });
     }
-    // the rounds won: teams; or the players without a seat (a seat shows its own)
-    if (sim.teamsOn) for (const team of [0, 1]) out.push(unitEntry(team, String(sim.teams[team].score)));
-    else players.forEach((p, i) => { if (!p.seat) out.push(unitEntry(i, String(sim.players[i] ? sim.players[i].score : 0), sim.ships[i] && !sim.ships[i].alive)); });
+    if (sim.teamsOn) for (const team of [0, 1]) out.push({ shape: null, colour: teamColour(team), name: t('teamName' + team), text: liveFigure(team) || String(sim.teams[team].score) });
+    else players.forEach((p, i) => {
+      if (p.seat || !sim.players[i]) return;
+      out.push({
+        shape: COLOURS[p.colour].shape, colour: colourOf(p), name: p.name, text: liveFigure(i) || String(sim.players[i].score),
+        dim: live && sim.ships[i] && !sim.ships[i].alive,
+      });
+    });
     return out;
   }
 
-  /* The board: chips in a row, where no seat and no button is. */
+  /* The board: chips in a row. Where no one has a seat they are in the strip
+     over the arena, the players' names by their points where all fit, and
+     what is played beside them; otherwise where no seat and no button is.
+     Many of them on a narrow screen are made smaller, and then two rows. */
   function drawBoard(entries) {
-    if (!entries.length) return;
-    const fs = clamp(F.lw * 0.022, 13, 18), h = fs * 1.9;
-    ctx.font = '600 ' + fs + 'px ' + FONT;
-    const widths = entries.map(e => ctx.measureText(e.text).width + (e.shape || e.colour ? h * 0.9 : 0) + fs * 1.1);
-    const total = widths.reduce((a, b) => a + b + 4, 0);
-    const spot = chipSpot(total, h);
-    lastChips = { x: spot.x, y: spot.y, w: total, h };
-    let x = spot.x;
-    entries.forEach((e, k) => {
-      const w = widths[k];
-      ctx.globalAlpha = e.dim ? 0.45 : 1;
-      ctx.fillStyle = COL.card;
-      roundRect(x, spot.y, w, h, h / 2);
+    const strip = F.strip > 0, room = F.lw - (strip ? 74 : 20);
+    let left = F.lw;
+    if (entries.length) {
+      const fs0 = clamp(F.lw * 0.022, 13, 18), named = entries.some(e => e.name);
+      // the letters, a chip's height, with names or without, the rows
+      const tries = strip ? [[16, 30, true, 1], [16, 30, false, 1], [13, 22, false, 1], [13, 21, false, 2], [11, 19, false, 2]]
+        : [[fs0, fs0 * 1.9, false, 1], [13, 24, false, 1], [13, 24, false, 2], [12, 21, false, 3]];
+      let how = null;
+      for (const [fs, h, names, most] of tries) {
+        if (names && !named) continue;
+        ctx.font = '600 ' + fs + 'px ' + FONT;
+        const say = entries.map(e => (names && e.name ? e.name + '\u2002' : '') + e.text);
+        const w = say.map(s => ctx.measureText(s).width + h * 0.9 + fs * 1.1);
+        const rows = [[]];
+        let x = 0;
+        w.forEach((wk, k) => {
+          if (x + wk > room && x > 0) { rows.push([]); x = 0; }
+          rows[rows.length - 1].push(k);
+          x += wk + 4;
+        });
+        how = { fs, h, say, w, rows, names, wide: Math.max(...rows.map(r => r.reduce((a, k) => a + w[k] + 4, -4))) };
+        if (rows.length <= most && how.wide <= room) break;
+      }
+      const high = how.rows.length * (how.h + 3) - 3;
+      const at = strip ? { x: Math.max(8, Math.min((F.lw - how.wide) / 2, F.lw - 62 - how.wide)), y: (STRIP - high) / 2 } : chipSpot(how.wide, high);
+      left = at.x;
+      lastChips = { x: at.x, y: at.y, w: how.wide, h: high, rows: how.rows.length, names: how.names, texts: how.say };
+      ctx.font = '600 ' + how.fs + 'px ' + FONT;
+      how.rows.forEach((row, r) => {
+        const y = at.y + r * (how.h + 3);
+        let x = at.x + (how.wide - row.reduce((a, k) => a + how.w[k] + 4, -4)) / 2;
+        for (const k of row) { drawChip(entries[k], how.say[k], x, y, how.w[k], how.h, how.fs); x += how.w[k] + 4; }
+      });
+    }
+    lastLine = '';
+    if (!strip) return;
+    // what is played, to the left of the points, if there is room for it
+    ctx.font = '500 14px ' + FONT;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = COL.muted;
+    lastLine = [matchLine(), matchLine().split(' \u00b7 ')[0]].find(s => 16 + ctx.measureText(s).width + 14 <= left) || '';
+    if (lastLine) ctx.fillText(lastLine, 16, STRIP / 2 + 1);
+    ctx.textAlign = 'center';
+  }
+
+  function drawChip(e, text, x, y, w, h, fs) {
+    ctx.globalAlpha = e.dim ? 0.45 : 1;
+    ctx.fillStyle = COL.card;
+    roundRect(x, y, w, h, h / 2);
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = COL.dot;
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(x + h / 2, y + h / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = e.colour;
+    if (e.shape) shapePath(ctx, e.shape, fs * 0.42);
+    else { ctx.beginPath(); ctx.arc(0, 0, fs * (e.part == null ? 0.36 : 0.46), 0, Math.PI * 2); }
+    if (e.part == null) ctx.fill();
+    else {
+      // time: a clock face that empties
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = e.colour;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, fs * 0.36, 0, Math.PI * 2 * e.part);
       ctx.fill();
-      ctx.save();
-      ctx.translate(x + h / 2, spot.y + h / 2);
-      ctx.rotate(-Math.PI / 2);
-      if (e.shape) shapePath(ctx, e.shape, fs * 0.42);
-      else { ctx.beginPath(); ctx.arc(0, 0, fs * 0.36, 0, Math.PI * 2); }
-      ctx.fillStyle = e.colour;
-      ctx.fill();
-      ctx.restore();
-      ctx.fillStyle = COL.ink;
-      ctx.textAlign = 'left';
-      ctx.fillText(e.text, x + h * 0.95, spot.y + h / 2 + 1);
-      ctx.textAlign = 'center';
-      x += w + 4;
-    });
+    }
+    ctx.restore();
+    ctx.fillStyle = COL.ink;
+    ctx.textAlign = 'left';
+    ctx.fillText(text, x + h * 0.95, y + h / 2 + 1);
+    ctx.textAlign = 'center';
     ctx.globalAlpha = 1;
   }
 
-  /* A place for a row of score chips w by h that covers no seat and not the
-     pause button: the top or bottom middle, or a corner. */
+  /* What is played, in a line: the game, the round, the points to win. */
+  function matchLine() {
+    const name = t('mode_' + sim.mode), out = [sim.game === 'mix' ? t('mode_mix') + ': ' + name : name];
+    if (sim.mode === 'coop') {
+      const best = settings.best[bestKey()];
+      if (best) out.push(t('bestIs', { time: clock(best) }));
+    } else {
+      if (sim.mode !== 'ball') out.push(t('round', { n: sim.round }));
+      out.push(t('firstToN', { n: sim.target }));
+    }
+    return out.join(' \u00b7 ');
+  }
+
+  /* A place for the score's chips, w by h, that covers no seat and not the
+     pause button: the top or bottom middle, or a corner; or else inside the
+     seats, on the floor (the ships fly over it). */
   function chipSpot(w, h) {
     const m = 10;
     const seats = players.filter(p => p.seat).map(p => { const q = seatXY(p.seat); return toLayout(q.x, q.y); });
     const pb = byId('tg-pausebtn');
     const pr = pb && !pb.hidden ? { x: pb.offsetLeft, y: pb.offsetTop, w: pb.offsetWidth, h: pb.offsetHeight } : null;
     const top = m, bottom = F.lh - m - h, mid = (F.lw - w) / 2;
-    const spots = [{ x: mid, y: top }, { x: mid, y: bottom }, { x: m, y: top }, { x: F.lw - m - w, y: top }, { x: m, y: bottom }, { x: F.lw - m - w, y: bottom }];
+    const inside = 2 * F.rb + 14;
+    const spots = [
+      { x: mid, y: top }, { x: mid, y: bottom }, { x: m, y: top }, { x: F.lw - m - w, y: top }, { x: m, y: bottom }, { x: F.lw - m - w, y: bottom },
+      { x: mid, y: inside }, { x: mid, y: F.lh - inside - h }, { x: mid, y: (F.lh - h) / 2 },
+    ];
     const r = seatHalf() + 8;
     const free = (c) => seats.every(q => {
       const dx = Math.max(c.x - q.x, 0, q.x - (c.x + w)), dy = Math.max(c.y - q.y, 0, q.y - (c.y + h));
       return dx * dx + dy * dy > r * r;
     }) && (!pr || pr.x > c.x + w + 6 || pr.x + pr.w < c.x - 6 || pr.y > c.y + h + 6 || pr.y + pr.h < c.y - 6);
-    return spots.find(free) || spots[0];
+    return spots.find(free) || spots[spots.length - 1];
   }
 
-  /* Text, upright as the screen is held. */
-  function drawWords(now) {
-    const cx = F.lw / 2, cy = F.lh / 2;
-    const big = clamp(Math.min(F.lw, F.lh) * 0.2, 54, 150);
+  /* The large letters' size: the count, "Go!". */
+  const bigSize = () => clamp(Math.min(F.lw, F.lh) * 0.2, 54, 150);
+
+  /* The words under the ships, upright as the screen is held. */
+  function drawUnder(now) {
+    const cx = F.lw / 2, cy = F.lh / 2, big = bigSize();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-
-    // the score of players without a seat, where no seat is
     lastChips = null;
-    if (mode !== 'lobby' && sim && sim.mode === 'ball') {
-      // football: each team's goals, large and faint, in the half it defends
-      const ax = sim.axis === 'x', L = ax ? sim.w : sim.h, C = ax ? sim.h : sim.w;
-      ctx.font = '600 ' + Math.round(clamp(C * V.k * 0.42, 40, 260)) + 'px ' + FONT;
-      for (const team of [0, 1]) {
-        const u = team ? L * 0.75 : L * 0.25;
-        const q = ax ? worldToLayout(u, C / 2) : worldToLayout(C / 2, u);
-        ctx.globalAlpha = 0.13;
-        ctx.fillStyle = teamColour(team);
-        ctx.fillText(String(sim.teams[team].score), q.x, q.y);
+    if (mode !== 'lobby') {
+      if (sim.mode === 'ball') {
+        // football: each team's goals, large and faint, in the half it defends
+        const ax = sim.axis === 'x', L = ax ? sim.w : sim.h, C = ax ? sim.h : sim.w;
+        ctx.font = '600 ' + Math.round(clamp(C * V.k * 0.42, 40, 260)) + 'px ' + FONT;
+        for (const team of [0, 1]) {
+          const u = team ? L * 0.75 : L * 0.25;
+          const q = ax ? worldToLayout(u, C / 2) : worldToLayout(C / 2, u);
+          ctx.globalAlpha = 0.13;
+          ctx.fillStyle = teamColour(team);
+          ctx.fillText(String(sim.teams[team].score), q.x, q.y);
+        }
+        ctx.globalAlpha = 1;
       }
-      ctx.globalAlpha = 1;
-    } else if (mode !== 'lobby' && sim) {
-      drawBoard(boardEntries());
+      if (sim.mode !== 'ball' || F.strip) drawBoard(boardEntries());
     }
 
     // race: the checkpoints' numbers, upright
-    if (sim && sim.mode === 'race' && sim.course) {
+    if (sim.mode === 'race' && sim.course) {
       ctx.font = '600 ' + Math.round(clamp(V.k * G.CHECK_R * 0.9, 11, 28)) + 'px ' + FONT;
       ctx.fillStyle = COL.ink;
       ctx.globalAlpha = 0.7;
       sim.course.points.forEach((q, k) => { const l = worldToLayout(q.x, q.y); ctx.fillText(String(k + 1), l.x, l.y + 1); });
       ctx.globalAlpha = 1;
     }
+    drawWords(now);
+    if (sim.practice || sim.phase !== 'play') return;
 
-    if (!sim) return;
-    // while the round counts down: who is who, and the count
-    if (sim.phase === 'countdown') {
-      ctx.font = '600 ' + clamp(V.k * 3.4, 12, 18) + 'px ' + FONT;
-      sim.ships.forEach((s, i) => {
-        const p = players[i];
-        const tag = p ? tagOf(p) : '';
-        if (!tag) return;
-        const q = worldToLayout(s.cx, s.cy);
-        const w = ctx.measureText(tag).width + 14, h = 24;
-        ctx.fillStyle = COL.card;
-        roundRect(q.x - w / 2, q.y - h / 2, w, h, 8);
-        ctx.fill();
-        ctx.fillStyle = colourOf(p);
-        ctx.fillText(tag, q.x, q.y + 1);
-      });
-      const n = Math.max(1, Math.ceil(G.COUNTDOWN - sim.t));
-      const frac = (G.COUNTDOWN - sim.t) % 1;
-      const scale = 1 + 0.25 * Math.max(0, frac - 0.7) / 0.3;
-      ctx.font = '600 ' + Math.round(big * scale) + 'px ' + FONT;
-      ctx.fillStyle = COL.ink;
-      ctx.globalAlpha = 0.85;
-      ctx.fillText(String(n), cx, cy);
-      ctx.font = '500 ' + Math.round(big * 0.24) + 'px ' + FONT;
-      ctx.fillStyle = COL.muted;
-      ctx.fillText(sim.mode === 'ball' || sim.mode === 'coop' ? t('mode_' + sim.mode) : t('mode_' + sim.mode) + ' \u00b7 ' + t('round', { n: sim.round }), cx, cy - big * 0.72);
-      ctx.globalAlpha = 1;
-    } else if (sim.phase === 'play' && !sim.practice && sim.t < 0.7) {
+    if (sim.t < 0.7) {
       ctx.globalAlpha = 1 - sim.t / 0.7;
       ctx.font = '600 ' + Math.round(big * (1 + sim.t * 0.5)) + 'px ' + FONT;
       ctx.fillStyle = COL.ink;
       ctx.fillText(t('go'), cx, cy);
-      ctx.globalAlpha = 1;
     }
-
-    if (closingAt > 0 && now - closingAt < 2600 && sim.phase === 'play') {
+    // paint: the last seconds, large on the floor
+    const left = sim.mode === 'paint' ? G.PAINT_TIME - sim.roundTime : 0;
+    if (left > 0 && left <= G.PAINT_TICKS) {
+      ctx.globalAlpha = 0.16 + 0.3 * (left - Math.floor(left));
+      ctx.font = '600 ' + Math.round(big * 1.5) + 'px ' + FONT;
+      ctx.fillStyle = COL.ink;
+      ctx.fillText(String(Math.ceil(left)), cx, cy);
+    }
+    if (closingAt > 0 && now - closingAt < 2600) {
       ctx.globalAlpha = Math.min(1, (2600 - (now - closingAt)) / 500);
-      ctx.font = '600 ' + clamp(F.lw * 0.03, 15, 24) + 'px ' + FONT;
+      fitFont(t('closing'), 600, clamp(F.lw * 0.03, 15, 24), F.lw - 32, 11);
       ctx.fillStyle = COL.warn;
       ctx.fillText(t('closing'), cx, cy - big * 0.2);
+    }
+    ctx.globalAlpha = 1;
+    // for a moment a goal, or a spare ship gone
+    if (banner && banner.until && mode === 'play' && now < banner.until) drawBanner(banner, cx, cy);
+  }
+
+  /* By a ship, for a moment, what has just come to it. */
+  function drawWords(now) {
+    words = words.filter(w => now < w.until);
+    if (!words.length) return;
+    ctx.font = '600 ' + clamp(V.k * 2.6, 13, 18) + 'px ' + FONT;
+    for (const w of words) {
+      const s = sim.ships[w.i];
+      if (!s || !s.alive) continue;
+      const q = worldToLayout(s.x, s.y), half = ctx.measureText(w.text).width / 2 + 6, up = G.SHIP_R * 3.6 * V.k + 8;
+      const x = clamp(q.x, half, F.lw - half), y = q.y - up < 14 ? q.y + up : q.y - up;
+      ctx.globalAlpha = Math.min(1, (w.until - now) / 350);
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = COL.arena;
+      ctx.strokeText(w.text, x, y);
+      ctx.fillStyle = COL.ink;
+      ctx.fillText(w.text, x, y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* A line on a card in the middle: who scored, who took the round. */
+  function drawBanner(b, cx, cy) {
+    const side = b.shape ? 3.2 : 2, room = F.lw - 24;
+    let fs = Math.round(clamp(Math.min(F.lw, F.lh) * 0.055, 18, 36));
+    ctx.font = '600 ' + fs + 'px ' + FONT;
+    let tw = ctx.measureText(b.text).width;
+    if (tw + fs * side > room) {
+      fs = Math.max(11, Math.floor((fs * room) / (tw + fs * side)));
+      ctx.font = '600 ' + fs + 'px ' + FONT;
+      tw = ctx.measureText(b.text).width;
+    }
+    const w = tw + fs * side, h = fs * 2.4;
+    ctx.fillStyle = COL.card;
+    roundRect(cx - w / 2, cy - h / 2, w, h, 14);
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = b.colour;
+    ctx.stroke();
+    let tx = cx;
+    if (b.shape) {
+      ctx.save();
+      ctx.translate(cx - w / 2 + fs * 1.15, cy);
+      ctx.rotate(-Math.PI / 2);
+      shapePath(ctx, b.shape, fs * 0.45);
+      ctx.fillStyle = b.colour;
+      ctx.fill();
+      ctx.restore();
+      tx = cx + fs * 0.6;
+    }
+    ctx.fillStyle = COL.ink;
+    ctx.fillText(b.text, tx, cy + 1);
+  }
+
+  /* What lies over everything, while no one is flying: the words before a
+     round and after it, the count before playing on, the confetti. */
+  function drawOver(now) {
+    const cx = F.lw / 2, cy = F.lh / 2, big = bigSize();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (sim.phase === 'countdown') drawCountdown(cx, cy, big);
+    if (banner && !banner.until && mode === 'play' && (sim.phase === 'roundEnd' || sim.phase === 'matchEnd')) drawBanner(banner, cx, cy);
+
+    // playing on after a pause: a short count
+    if (mode === 'play' && !paused && countIn > 0) {
+      const at = (3 * countIn) / COUNT_IN;
+      ctx.globalAlpha = 0.85;
+      ctx.font = '600 ' + Math.round(big * (1 + 0.15 * (at - Math.floor(at)))) + 'px ' + FONT;
+      ctx.fillStyle = COL.ink;
+      ctx.fillText(String(Math.ceil(at)), cx, cy);
       ctx.globalAlpha = 1;
     }
 
-    // a round's or a match's end, or for a moment a goal
-    const showBanner = banner && mode === 'play'
-      && (banner.until ? now < banner.until : (sim.phase === 'roundEnd' || sim.phase === 'matchEnd'));
-    if (showBanner) {
-      const fs = clamp(Math.min(F.lw, F.lh) * 0.055, 18, 36);
-      ctx.font = '600 ' + fs + 'px ' + FONT;
-      const tw = ctx.measureText(banner.text).width;
-      const w = tw + fs * (banner.shape ? 3.2 : 2), h = fs * 2.4;
-      ctx.fillStyle = COL.card;
-      roundRect(cx - w / 2, cy - h / 2, w, h, 14);
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = banner.colour;
-      ctx.stroke();
-      let tx = cx;
-      if (banner.shape) {
-        ctx.save();
-        ctx.translate(cx - w / 2 + fs * 1.15, cy);
-        ctx.rotate(-Math.PI / 2);
-        shapePath(ctx, banner.shape, fs * 0.45);
-        ctx.fillStyle = banner.colour;
-        ctx.fill();
-        ctx.restore();
-        tx = cx + fs * 0.6;
-      }
-      ctx.fillStyle = COL.ink;
-      ctx.fillText(banner.text, tx, cy + 1);
+    for (const c of confetti) {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.a);
+      ctx.scale(1, Math.cos(c.a * 1.7));   // it turns over as it falls
+      ctx.fillStyle = c.colour;
+      ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+      ctx.restore();
     }
+  }
+
+  /* A game's picture for the canvas: the page's own, in the theme's colours. */
+  const pictures = {};
+  function pictureOf(name) {
+    const key = name + (themeDark ? ' dark' : '');
+    if (!pictures[key]) {
+      const from = byId('tg-pic-' + name), copy = from.cloneNode(true), were = from.querySelectorAll('*');
+      copy.querySelectorAll('*').forEach((el, k) => {
+        const cs = getComputedStyle(were[k]);
+        for (const q of ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'opacity']) el.setAttribute(q, cs.getPropertyValue(q));
+      });
+      const img = new Image();
+      img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="288" height="288">' + copy.innerHTML + '</svg>');
+      pictures[key] = img;
+    }
+    return pictures[key];
+  }
+
+  /* While a round counts down: which game and round, how it is played (at
+     the match's start, and in mixed each time), who is who, and the count. */
+  function drawCountdown(cx, cy, big) {
+    const left = sim.countdown - sim.t, n = Math.max(1, Math.ceil(left)), mixed = sim.game === 'mix';
+    const name = t('mode_' + sim.mode);
+    const title = sim.mode === 'ball' || sim.mode === 'coop' ? name : name + ' \u00b7 ' + t('round', { n: sim.round });
+    ctx.fillStyle = COL.ink;
+    if (n <= G.COUNTDOWN) {
+      const frac = left % 1;
+      ctx.globalAlpha = 0.85;
+      ctx.font = '600 ' + Math.round(big * (1 + (0.25 * Math.max(0, frac - 0.7)) / 0.3)) + 'px ' + FONT;
+      ctx.fillText(String(n), cx, cy);
+      ctx.globalAlpha = 1;
+    } else {
+      const img = pictureOf(sim.mode), a = big * 0.98;
+      if (img.complete && img.naturalWidth) ctx.drawImage(img, cx - a / 2, cy - a / 2, a, a);
+    }
+    const room = Math.min(F.lw - 24, 640);
+    fitFont(title, 600, Math.round(big * (mixed ? 0.32 : 0.25)), room, 12);
+    ctx.fillStyle = mixed ? COL.ink : COL.muted;
+    ctx.fillText(title, cx, cy - big * 0.74);
+    if (sim.round === 1 || mixed) {
+      const fs = Math.round(clamp(big * 0.16, 14, 21)), lh = Math.round(fs * 1.35);
+      ctx.font = '500 ' + fs + 'px ' + FONT;
+      const lines = linesOf(t('desc_' + sim.mode), Math.min(F.lw * 0.66, 520));
+      const w = Math.max(...lines.map(s => ctx.measureText(s).width)) + 28, h = lines.length * lh + 16, y = cy + big * 0.56;
+      ctx.fillStyle = COL.card;
+      roundRect(cx - w / 2, y, w, h, 12);
+      ctx.fill();
+      ctx.fillStyle = COL.ink;
+      lines.forEach((s, k) => ctx.fillText(s, cx, y + 8 + (k + 0.5) * lh + 1));
+    }
+    ctx.font = '600 ' + clamp(V.k * 3.4, 12, 18) + 'px ' + FONT;
+    sim.ships.forEach((s, i) => {
+      const p = players[i], key = p ? tagOf(p) : '';
+      const tag = !p ? '' : p.name && key ? p.name + ' \u00b7 ' + key : p.name || key;
+      if (!tag) return;
+      const q = worldToLayout(s.cx, s.cy), w = ctx.measureText(tag).width + 14, h = 24;
+      const x = clamp(q.x, w / 2 + 2, Math.max(w / 2 + 2, F.lw - w / 2 - 2));
+      ctx.fillStyle = COL.card;
+      roundRect(x - w / 2, q.y - h / 2, w, h, 8);
+      ctx.fill();
+      ctx.fillStyle = colourOf(p);
+      ctx.fillText(tag, x, q.y + 1);
+    });
   }
 
   /* ── The loop ────────────────────────────────────────────────────────── */
@@ -2189,9 +2783,10 @@ const TG = (() => {
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
     last = now;
     pollPads();
-    if (sim && !(mode === 'play' && paused)) {
+    if (countIn > 0 && !paused) countOn(dt * warp);
+    else if (sim && !still()) {
       const slow = sim.phase === 'roundEnd' && sim.t < 0.45 ? 0.3 : 1;
-      const fast = warp * (ff ? FF : 1), wasFf = ff, t0 = performance.now();
+      const fast = warp * SPEEDS[settings.speed] * (ff ? FF : 1), wasFf = ff, t0 = performance.now();
       acc += dt * slow * fast;
       let n = 0;
       while (acc >= G.STEP && n < 60 * fast) {
@@ -2210,6 +2805,14 @@ const TG = (() => {
     try { draw(now); } catch (e) { setLayout(); throw e; }
   }
 
+  /* The short count before a paused match goes on. */
+  function countOn(dt) {
+    const said = Math.ceil((3 * countIn) / COUNT_IN);
+    countIn = Math.max(0, countIn - dt);
+    const n = Math.ceil((3 * countIn) / COUNT_IN);
+    if (n !== said) S.play(n ? 'count' : 'go');
+  }
+
   function tick() {
     applyInputs();
     for (let i = 0; i < players.length && i < sim.ships.length; i++) {
@@ -2220,121 +2823,254 @@ const TG = (() => {
     if (sim.events.length) drain();
   }
 
-  /* ── The lobby ───────────────────────────────────────────────────────── */
+  /* ── The waiting room ────────────────────────────────────────────────── */
+
+  let byPointer = false;   // whether a tap or a click came last, or a key
+
+  /* A list built again gives the keyboard's focus back to the button it was
+     on (its data-id); not after a tap or a click, where Enter is to start
+     the match rather than press that button again. */
+  function rebuilt(box, build) {
+    const a = document.activeElement, id = a && a !== box && box.contains(a) ? a.getAttribute('data-id') : null;
+    build();
+    if (id && !byPointer) focusOn(id);
+  }
+  function focusOn(id) {
+    const b = document.querySelector('[data-id="' + id + '"]');
+    if (b) b.focus({ preventScroll: true });
+    return !!b;
+  }
+
+  /* A button of a list: what it does, to whom, and its words. */
+  function listButton(cls, id, label, onClick) {
+    const b = make('button', cls);
+    b.type = 'button';
+    b.setAttribute('data-id', id);
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  /* One player of the list: the sign; the name, a button that opens the
+     player, over how they play (a computer's level, a button) and the
+     matches won; and at the end a button that takes them out, with teams
+     after one that moves them to the other team. */
+  function playerItem(p) {
+    const li = make('li', 'tg-player' + (teamsNow() ? ' tg-t' + p.team : '')), name = nameOf(p);
+    li.style.setProperty('--tg-c', colourOf(p));
+
+    const who = make('span', 'tg-pl-who');
+    const open = listButton('tg-pl-name', 'name-' + p.id, t(p.shield ? 'nameLabelShield' : 'nameLabel', { name }), (e) => openWho(p, e.detail === 0));
+    open.append(make('span', '', name));
+    if (p.shield) open.append(picSvg('shield'));
+    open.append(lineSvg('M10.6 3.2l2.2 2.2-7 7-2.9.7.7-2.9zM9.2 4.6l2.2 2.2', 14));
+    who.appendChild(open);
+    const row = make('span', 'tg-pl-row');
+    if (p.kind === 'bot') {
+      const level = listButton('tg-pl-level', 'level-' + p.id, t('levelLabel', { name, level: t(p.level) }), () => {
+        setLevel(p, G.LEVELS[(G.LEVELS.indexOf(p.level) + 1) % G.LEVELS.length]);
+      });
+      level.textContent = t(p.level);
+      row.appendChild(level);
+    } else if (p.kind !== 'touch') row.appendChild(make('span', 'tg-pl-how', howOf(p)));
+    const cups = cupsOf(p);
+    if (cups) row.appendChild(cups);
+    if (row.firstChild) who.appendChild(row);
+
+    const end = make('span', 'tg-pl-end');
+    if (teamsNow()) {
+      const swap = listButton('tg-pl-team', 'team-' + p.id, t('teamLabel', { name, team: t('teamName' + (1 - p.team)) }), () => setTeam(p, 1 - p.team));
+      swap.appendChild(lineSvg('M2.8 5.4h9.6M9.8 2.8l2.8 2.6-2.8 2.6M13.2 10.6H3.6M6.2 8l-2.8 2.6 2.8 2.6', 17));
+      end.appendChild(swap);
+    }
+    const x = listButton('tg-pl-x', 'x-' + p.id, t('remove', { name }), () => {
+      const k = players.indexOf(p);
+      leave(p);
+      // by the keyboard: on to the next one's
+      const next = players[Math.min(k, players.length - 1)];
+      if (!byPointer && !(next && focusOn('x-' + next.id))) byId('tg-addbot').focus({ preventScroll: true });
+    });
+    x.textContent = '×';
+    end.appendChild(x);
+    li.append(signOf(p), who, end);
+    return li;
+  }
 
   function renderPlayers() {
     const list = byId('tg-players');
     if (!list) return;
-    list.textContent = '';
-    if (!players.length) {
-      const li = document.createElement('li');
-      li.className = 'tg-none';
-      li.textContent = t('noPlayers');
-      list.appendChild(li);
-    }
-    for (const p of players) {
-      const li = document.createElement('li');
-      li.className = 'tg-player';
-      li.style.setProperty('--tg-c', colourOf(p));
-      li.appendChild(shapeSvg(COLOURS[p.colour].shape, colourOf(p)));
-      if (teamsNow()) {
-        // teams: the team, a button that moves the player to the other one
-        const tb = document.createElement('button');
-        tb.type = 'button';
-        tb.className = 'tg-pl-team';
-        tb.textContent = t('team' + p.team);
-        tb.setAttribute('aria-label', t('teamLabel', { how: howOf(p), team: t('teamName' + p.team) }));
-        tb.addEventListener('click', (e) => {
-          setTeam(p, 1 - p.team);
-          if (e.detail === 0) {
-            const again = byId('tg-players').querySelectorAll('.tg-pl-team')[players.indexOf(p)];
-            if (again) again.focus({ preventScroll: true });
-          }
-        });
-        li.appendChild(tb);
-      } else {
-        const name = document.createElement('span');
-        name.className = 'tg-pl-name';
-        name.textContent = nameOf(p);
-        li.appendChild(name);
+    const teams = teamsNow() && players.length > 0;
+    rebuilt(list, () => {
+      list.textContent = '';
+      list.classList.toggle('tg-teamed', teams);
+      if (!players.length) list.appendChild(make('li', 'tg-none', t('noPlayers')));
+      else if (!teams) for (const p of players) list.appendChild(playerItem(p));
+      else for (const team of [0, 1]) {
+        const head = make('li', 'tg-teamhead tg-t' + team, t('teamName' + team));
+        head.style.setProperty('--tg-c', teamColour(team));
+        list.appendChild(head);
+        for (const p of players) if (p.team === team) list.appendChild(playerItem(p));
       }
-      if (p.kind === 'bot') {
-        const lv = document.createElement('button');
-        lv.type = 'button';
-        lv.className = 'tg-pl-level';
-        lv.textContent = t(p.level);
-        lv.setAttribute('aria-label', t('levelLabel', { name: labelOf(p), level: t(p.level) }));
-        lv.addEventListener('click', (e) => {
-          p.level = G.LEVELS[(G.LEVELS.indexOf(p.level) + 1) % G.LEVELS.length];
-          const i = players.indexOf(p);
-          if (sim && sim.practice && sim.players[i]) sim.players[i].bot = p.level;
-          renderPlayers();
-          // the keyboard's user keeps their place; after a tap, Enter starts
-          if (e.detail === 0) {
-            const again = byId('tg-players').querySelectorAll('.tg-pl-level')[players.filter(q => q.kind === 'bot').indexOf(p)];
-            if (again) again.focus({ preventScroll: true });
-          }
-        });
-        li.appendChild(lv);
-      } else {
-        const how = document.createElement('span');
-        how.className = 'tg-pl-how';
-        how.textContent = howOf(p);
-        li.appendChild(how);
-      }
-      const x = document.createElement('button');
-      x.type = 'button';
-      x.className = 'tg-pl-x';
-      const who = teamsNow() ? labelOf(p) + ', ' + howOf(p) : nameOf(p);
-      x.setAttribute('aria-label', t('remove', { name: who }));
-      x.title = t('remove', { name: who });
-      x.textContent = '×';
-      x.addEventListener('click', () => leave(p));
-      li.appendChild(x);
-      list.appendChild(li);
-    }
-    const start = byId('tg-start');
-    if (start) start.setAttribute('aria-disabled', !enoughPlayers() || (teamsNow() && !teamsReady()) ? 'true' : 'false');
-    const add = byId('tg-addbot');
-    if (add) add.disabled = players.length >= G.MAX_PLAYERS;
+    });
+    byId('tg-start').setAttribute('aria-disabled', !enoughPlayers() || (teams && !teamsReady()) || waitingForSecond() ? 'true' : 'false');
+    byId('tg-addbot').disabled = players.length >= G.MAX_PLAYERS;
+    renderQuick();
   }
 
+  /* While no one is there: the players of the last match, by name, and a
+     match at once against computers. */
+  function renderQuick() {
+    byId('tg-quick').hidden = players.length > 0;
+    if (players.length) return;
+    const last = readRoster(settings.last), who = byId('tg-same-who'), solo = soloButtons(), two = settings.buttons === 2;
+    byId('tg-same').hidden = !last.length;
+    who.textContent = '';
+    for (const p of last) {
+      const one = make('span', 'tg-quick-one');
+      one.append(shapeSvg(COLOURS[p.colour].shape, COLOURS[p.colour][themeDark ? 'dark' : 'light']), make('span', '', p.name || COLOURS[p.colour][lang]));
+      who.appendChild(one);
+    }
+    byId('tg-solo-how').textContent = !solo ? t(two ? 'soloTouch2' : 'soloTouch1')
+      : t(two ? 'soloKeys2' : 'soloKeys1', { a: keyName(solo[0].info.code, solo[0].info.key), b: two ? keyName(solo[1].info.code, solo[1].info.key) : '' });
+  }
+
+  function setLevel(p, level) {
+    p.level = level;
+    toPractice(p);
+    renderPlayers();
+  }
+
+  /* ── One player ──────────────────────────────────────────────────────── */
+
+  let whoId = 0, whoByKey = false;   // the player whose dialog is open, and whether a key opened it
+  const whoNow = () => players.find(p => p.id === whoId) || null;
+
+  function openWho(p, byKey) {
+    whoId = p.id;
+    whoByKey = byKey;
+    const field = byId('tg-who-name');
+    field.value = p.name;
+    renderWho();
+    openDialog('tg-who');
+    // straight to the name, but not on a touch screen, whose own keyboard
+    // would come up over the rest
+    if (p.kind !== 'bot' && fine) { field.focus(); field.select(); }
+  }
+
+  /* The dialog as the player is; all but the name's field, which is never
+     written to while someone types in it. */
+  function renderWho() {
+    const p = whoNow();
+    if (!p) return;
+    const bot = p.kind === 'bot';
+    byId('tg-who-title').textContent = nameOf(p);
+    byId('tg-who-sign').textContent = '';
+    byId('tg-who-sign').appendChild(signOf(p));
+    byId('tg-who-namerow').hidden = bot;
+    byId('tg-who-levels').hidden = !bot;
+    document.querySelectorAll('[data-level]').forEach(b => b.setAttribute('aria-pressed', String(b.getAttribute('data-level') === p.level)));
+    byId('tg-who-shield').checked = p.shield;
+
+    // the names used before, but for those in use
+    const known = byId('tg-who-known'), used = new Set(players.map(q => q.name.toLowerCase()));
+    rebuilt(known, () => {
+      known.textContent = '';
+      if (!bot) for (const q of settings.names) {
+        if (used.has(q.n.toLowerCase())) continue;
+        const b = make('button', '', q.n);
+        b.type = 'button';
+        b.setAttribute('data-id', 'known-' + q.n);
+        b.addEventListener('click', () => {
+          p.name = q.n;
+          byId('tg-who-name').value = q.n;
+          if (!players.some(o => o.colour === q.c)) p.colour = q.c;   // and the colour that went with it, if no one has it
+          renderPlayers();
+          renderWho();
+        });
+        known.appendChild(b);
+      }
+    });
+
+    const box = byId('tg-who-colours');
+    rebuilt(box, () => {
+      box.textContent = '';
+      COLOURS.forEach((c, k) => {
+        const other = players.find(q => q !== p && q.colour === k), colour = c[lang], shape = t('shape_' + c.shape);
+        const b = listButton('tg-swatch' + (other ? ' tg-taken' : ''), 'colour-' + k, other ? t('colourSwap', { colour, shape, name: nameOf(other) }) : t('colourLabel', { colour, shape }), () => {
+          setColour(p, k);
+          renderPlayers();
+          renderWho();
+        });
+        b.setAttribute('aria-pressed', String(p.colour === k));
+        b.append(shapeSvg(c.shape, c[themeDark ? 'dark' : 'light']), make('span', '', other && other.name ? other.name : colour));
+        box.appendChild(b);
+      });
+    });
+  }
+
+  /* The dialog closed: the name kept among those used before, and the
+     keyboard's focus back on the name in the list. */
+  function whoClosed() {
+    if (byId('tg-who').open) return;   // only shown again, on top of the full screen
+    const p = whoNow();
+    whoId = 0;
+    if (!p) return;
+    if (p.name) {
+      settings.names = B.remember(settings.names, p.name, p.colour);
+      saveSettings();
+      renderNames();
+    }
+    if (whoByKey) focusOn('name-' + p.id);
+  }
+
+  /* The settings' line about the names kept, while there are any. */
+  function renderNames() {
+    byId('tg-set-names').hidden = !settings.names.length && !settings.last.some(p => p.name);
+  }
+  function forgetNames() {
+    settings.names = [];
+    settings.last = settings.last.map(p => Object.assign({}, p, { name: '' }));
+    saveSettings();
+    renderNames();
+    renderQuick();
+  }
+
+  /* ── The game ────────────────────────────────────────────────────────── */
+
+  const HAS_EXTRAS = new Set(['ships', 'mix']);
+
   function renderTargets() {
+    const m = settings.mode;
     document.querySelectorAll('[data-target]').forEach(b => {
       b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-target')) === settings.target));
     });
     document.querySelectorAll('[data-balls]').forEach(b => {
       b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-balls')) === settings.balls));
     });
-    document.querySelectorAll('[data-teams]').forEach(b => {
-      b.setAttribute('aria-pressed', String((b.getAttribute('data-teams') === '1') === settings.teams));
-    });
-    byId('tg-balls').hidden = !ballMode();
-    byId('tg-teams').hidden = G.TEAMS[settings.mode] !== 'optional';
-    byId('tg-target').hidden = settings.mode === 'coop';
-    byId('tg-modename').textContent = t('mode_' + settings.mode);
-    byId('tg-modedesc').textContent = t('desc_' + settings.mode);
+    byId('tg-target').hidden = m === 'coop';
+    byId('tg-balls').hidden = m !== 'ball';
+    byId('tg-teams').hidden = G.TEAMS[m] !== 'optional';
+    byId('tg-teams').setAttribute('aria-pressed', String(settings.teams));
+    byId('tg-extras').hidden = !HAS_EXTRAS.has(m);
+    byId('tg-extras').setAttribute('aria-pressed', String(settings.extras));
+    byId('tg-modepic').setAttribute('href', '#tg-pic-' + m);
+    byId('tg-modename').textContent = t('mode_' + m);
+    byId('tg-modedesc').textContent = t('desc_' + m);
     renderModes();
   }
 
-  /* The list of games, in the dialog the Game button opens. */
+  /* The list of games, in the dialog that the Game button opens, and the
+     end card's Another game. */
   function renderModes() {
     const list = byId('tg-modelist');
-    if (!list) return;
     list.textContent = '';
     for (const m of G.MODES) {
-      const b = document.createElement('button');
+      const b = make('button', 'tg-modeitem'), text = make('span');
       b.type = 'button';
-      b.className = 'tg-modeitem';
       b.setAttribute('data-mode', m);
       b.setAttribute('aria-pressed', String(m === settings.mode));
-      const name = document.createElement('span');
-      name.className = 'tg-modeitem-name';
-      name.textContent = t('mode_' + m);
-      const desc = document.createElement('span');
-      desc.className = 'tg-modeitem-desc';
-      desc.textContent = t('desc_' + m);
-      b.append(name, desc);
+      text.append(make('span', 'tg-modeitem-name', t('mode_' + m)), make('span', 'tg-modeitem-desc', t('desc_' + m)));
+      b.append(picSvg(m), text);
       list.appendChild(b);
     }
   }
@@ -2372,6 +3108,7 @@ const TG = (() => {
       el.setAttribute('aria-label', s);
       el.title = s;
     });
+    document.querySelectorAll('[data-t-name]').forEach(el => el.setAttribute('aria-label', t(el.getAttribute('data-t-name'))));
     if (canvas) canvas.setAttribute('aria-label', t('arena'));
     byId('tg-lead-touch').hidden = !touchy;
     byId('tg-lead-keys').hidden = touchy && !fine;
@@ -2382,6 +3119,7 @@ const TG = (() => {
     renderFs();
     renderTargets();
     renderPlayers();
+    renderNames();
     setFf(ff);
     document.querySelectorAll('[name="tg-lang"]').forEach(r => { r.checked = r.value === lang; });
   }
@@ -2422,13 +3160,15 @@ const TG = (() => {
     document.querySelectorAll('[name="tg-buttons"]').forEach(r => { r.checked = Number(r.value) === settings.buttons; });
     document.querySelectorAll('[name="tg-spin"]').forEach(r => { r.checked = Number(r.value) === settings.spin; });
     document.querySelectorAll('[name="tg-hold"]').forEach(r => { r.checked = (r.value === '1') === settings.hold; });
+    document.querySelectorAll('[name="tg-speed"]').forEach(r => { r.checked = r.value === settings.speed; });
     byId('tg-set-spin').disabled = two;
     for (const [id, key] of [['tg-lead-touch', 'leadTouch'], ['tg-lead-keys', 'leadKeys']]) {
       const el = byId(id);
       el.setAttribute('data-t', two ? key + '2' : key);
       el.textContent = t(el.getAttribute('data-t'));
     }
-    const text = t('ctl' + settings.buttons + (settings.hold ? 'hold' : 'tap'), { way: t(settings.spin === -1 ? 'wayCcw' : 'wayCw') });
+    const text = t('ctl' + settings.buttons + (settings.hold ? 'hold' : 'tap'), { way: t(settings.spin === -1 ? 'wayCcw' : 'wayCw') })
+      + (settings.speed === 'normal' ? '' : ' ' + t('ctl_' + settings.speed));
     const ctl = byId('tg-ctl');
     byId('tg-ctl-text').textContent = text;
     ctl.setAttribute('aria-label', t('ctlLabel', { text }));
@@ -2447,7 +3187,7 @@ const TG = (() => {
       if (settings.buttons === 1) for (const p of players) { p.control2 = null; p.kind2 = null; p.info2 = null; }
       respace();
       const w = waitingForSecond();
-      note(w ? t('needPair', { name: labelOf(w) }) : '');
+      note(w ? t('needPair', { name: nameOf(w) }) : '');
     }
     renderControls();
     renderPlayers();
@@ -2528,7 +3268,7 @@ const TG = (() => {
     for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, onPointerUp, true);
     window.addEventListener('mouseup', onMouseUp, true);
     window.addEventListener('keyup', onKeyUp, true);
-    window.addEventListener('blur', liftAll);
+    window.addEventListener('blur', () => { liftAll(); pauseForPeople(); });
     stage.addEventListener('contextmenu', (e) => { if (!(e.target.closest && e.target.closest('.tg-card'))) e.preventDefault(); });
     // the mouse's side buttons go back and forward a page: not here
     for (const type of ['mouseup', 'pointerup', 'auxclick']) {
@@ -2545,7 +3285,6 @@ const TG = (() => {
     // A dialog closing gives the focus back to the button that opened it;
     // after a tap or a click, let go of that too, or Enter would open the
     // dialog again rather than start the match. By the keyboard it stays.
-    let byPointer = false;
     window.addEventListener('pointerdown', () => { byPointer = true; }, true);
     window.addEventListener('keydown', () => { byPointer = false; }, true);
     document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => {
@@ -2569,16 +3308,51 @@ const TG = (() => {
     byId('tg-modelist').addEventListener('click', (e) => {
       const b = e.target.closest && e.target.closest('[data-mode]');
       if (!b) return;
-      setMode(b.getAttribute('data-mode'));
       byId('tg-modes').close();
+      if (mode === 'over') anotherGame(b.getAttribute('data-mode')); else setMode(b.getAttribute('data-mode'));
     });
-    document.querySelectorAll('[data-teams]').forEach(b => b.addEventListener('click', () => {
-      settings.teams = b.getAttribute('data-teams') === '1';
+    byId('tg-teams').addEventListener('click', () => {
+      settings.teams = !settings.teams;
       saveSettings();
       renderTargets();
       renderPlayers();
       buildPractice();
+    });
+    byId('tg-extras').addEventListener('click', () => {
+      settings.extras = !settings.extras;
+      saveSettings();
+      renderTargets();
+    });
+    // while no one is there yet
+    byId('tg-same').addEventListener('click', samePlayers);
+    byId('tg-solo').addEventListener('click', playNow);
+    // one player: name, level, colour, shield
+    byId('tg-who-name').setAttribute('maxlength', B.NAME_LENGTH);
+    byId('tg-who-name').addEventListener('input', (e) => {
+      const p = whoNow();
+      if (!p) return;
+      p.name = B.cleanName(e.target.value);
+      renderPlayers();
+      renderWho();
+    });
+    document.querySelectorAll('[data-level]').forEach(b => b.addEventListener('click', () => {
+      const p = whoNow();
+      if (p) { setLevel(p, b.getAttribute('data-level')); renderWho(); }
     }));
+    byId('tg-who-shield').addEventListener('change', (e) => {
+      const p = whoNow();
+      if (!p) return;
+      p.shield = e.target.checked;
+      toPractice(p);
+      renderPlayers();
+    });
+    byId('tg-who-remove').addEventListener('click', () => {
+      const p = whoNow();
+      whoId = 0;
+      byId('tg-who').close();
+      if (p) leave(p);
+    });
+    byId('tg-who').addEventListener('close', whoClosed);
     document.querySelectorAll('[data-balls]').forEach(b => b.addEventListener('click', () => {
       settings.balls = Number(b.getAttribute('data-balls'));
       saveSettings();
@@ -2595,6 +3369,7 @@ const TG = (() => {
     byId('tg-resume').addEventListener('click', () => pause(false));
     byId('tg-endmatch').addEventListener('click', toLobby);
     byId('tg-again').addEventListener('click', startMatch);
+    byId('tg-another').addEventListener('click', () => openDialog('tg-modes'));
     byId('tg-toplayers').addEventListener('click', toLobby);
     byId('tg-pause-sound').addEventListener('click', () => { settings.sound = !settings.sound; saveSettings(); renderSound(); });
     byId('tg-sound').addEventListener('change', (e) => { settings.sound = e.target.checked; saveSettings(); renderSound(); });
@@ -2609,11 +3384,24 @@ const TG = (() => {
     document.querySelectorAll('[name="tg-buttons"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setControls({ buttons: Number(r.value) }); }));
     document.querySelectorAll('[name="tg-spin"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setControls({ spin: Number(r.value) }); }));
     document.querySelectorAll('[name="tg-hold"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setControls({ hold: r.value === '1' }); }));
+    document.querySelectorAll('[name="tg-speed"]').forEach(r => r.addEventListener('change', () => { if (r.checked) { settings.speed = r.value; saveSettings(); renderControls(); } }));
+    byId('tg-forget').addEventListener('click', forgetNames);
     byId('tg-ctl').addEventListener('click', () => openDialog('tg-settings'));
     document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { const d = b.closest('dialog'); if (d) d.close(); }));
-    document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
-    // into or out of full screen: the words, and an open dialog on top again
-    for (const type of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(type, () => { renderFs(); restack(); });
+    // a click outside a dialog closes it; not a drag that only ends there, as
+    // when the letters of a name are selected
+    document.querySelectorAll('dialog').forEach(d => {
+      let outside = false;
+      d.addEventListener('pointerdown', (e) => { outside = e.target === d; });
+      d.addEventListener('click', (e) => { if (e.target === d && outside) d.close(); });
+    });
+    // into or out of full screen: the words, and an open dialog on top again;
+    // a match left by way of Esc or a swipe waits
+    for (const type of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(type, () => {
+      renderFs();
+      restack();
+      if (!fsElement()) pauseForPeople();
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') { liftAll(); if (mode === 'play' && !paused) pause(true); }
       else if (mode !== 'lobby') wake(true);
@@ -2649,10 +3437,11 @@ const TG = (() => {
   function inspect() {
     const r = stage.getBoundingClientRect();
     return {
-      mode, paused, lang, touchy, game: settings.mode, balls: settings.balls, teams: settings.teams, best: Object.assign({}, settings.best),
-      ff, ffShown, ffSpeed: ff ? FF : 1,
+      mode, paused, countIn, lang, touchy, game: settings.mode, balls: settings.balls, teams: settings.teams, extras: settings.extras,
+      speed: settings.speed, best: Object.assign({}, settings.best), names: settings.names.map(q => Object.assign({}, q)), last: settings.last.length,
+      ff, ffShown, ffSpeed: ff ? FF : 1, waiting: inputs.length,
       controls: { spin: settings.spin, buttons: settings.buttons, hold: settings.hold },
-      frame: { lw: F.lw, lh: F.lh, angle: F.angle, pw: F.pw, ph: F.ph, rb: F.rb, half: seatHalf() },
+      frame: { lw: F.lw, lh: F.lh, angle: F.angle, pw: F.pw, ph: F.ph, rb: F.rb, half: seatHalf(), strip: F.strip },
       players: players.map((p, i) => {
         const seat = p.seat ? seatXY(p.seat) : null;
         const at = seat ? toLayout(seat.x, seat.y) : null;
@@ -2663,7 +3452,8 @@ const TG = (() => {
           return { x: l.x + r.left, y: l.y + r.top };
         }) : null;
         return {
-          id: p.id, colour: COLOURS[p.colour].en, shape: COLOURS[p.colour].shape, kind: p.kind, control: p.control, control2: p.control2,
+          id: p.id, name: p.name, label: nameOf(p), shield: p.shield, wins: p.wins,
+          colour: COLOURS[p.colour].en, shape: COLOURS[p.colour].shape, kind: p.kind, control: p.control, control2: p.control2,
           waiting: waitingForSecond() === p,
           level: p.level, how: howOf(p), team: p.team, seat: p.seat ? { edge: p.seat.edge, f: p.seat.f } : null,
           seatAt: at ? { x: at.x + r.left, y: at.y + r.top } : null, halves,
@@ -2672,8 +3462,8 @@ const TG = (() => {
         };
       }),
       sim: sim ? {
-        practice: sim.practice, phase: sim.phase, round: sim.round, roundTime: sim.roundTime, t: sim.t,
-        game: sim.mode, axis: sim.axis, teams: sim.teams.map(q => q.score), winTeam: sim.winTeam, champTeam: sim.champTeam,
+        practice: sim.practice, phase: sim.phase, round: sim.round, roundTime: sim.roundTime, t: sim.t, countdown: sim.countdown,
+        game: sim.mode, chosen: sim.game, extrasOn: sim.extrasOn, extras: sim.extras.map(q => ({ kind: q.kind, x: q.x, y: q.y })), axis: sim.axis, teams: sim.teams.map(q => q.score), winTeam: sim.winTeam, champTeam: sim.champTeam,
         teamsOn: sim.teamsOn, tally: Array.from(sim.tally), it: sim.it, fuse: sim.fuse, spares: sim.spares, survived: sim.survived,
         stars: sim.stars.map(q => ({ live: q.live, x: q.x, y: q.y })), zone: sim.zone ? { x: sim.zone.x, y: sim.zone.y, holder: sim.zone.holder } : null,
         prog: Array.from(sim.prog), trail: sim.trail.length, hazards: sim.bullets.filter(b => b.unit === -1).length,
@@ -2684,11 +3474,16 @@ const TG = (() => {
         course: sim.course ? sim.course.points.map(q => ({ x: q.x, y: q.y })) : null,
         ships: sim.ships.map(s => {
           const q = worldToLayout(s.x, s.y);
-          return { alive: s.alive, mode: s.mode, spin: s.spin, x: s.x, y: s.y, th: s.th, safe: s.safe, taps: s.taps, screen: { x: q.x + r.left, y: q.y + r.top } };
+          return {
+            alive: s.alive, mode: s.mode, spin: s.spin, x: s.x, y: s.y, th: s.th, safe: s.safe, taps: s.taps, shield: s.shield, triple: s.triple,
+            screen: { x: q.x + r.left, y: q.y + r.top },
+          };
         }),
       } : null,
       view: { k: V.k, ox: V.ox, oy: V.oy },
-      chips: mode === 'lobby' ? null : lastChips,
+      chips: mode === 'lobby' ? null : lastChips, line: mode === 'lobby' ? '' : lastLine,
+      banner: banner ? banner.text : null, words: words.map(w => ({ i: w.i, text: w.text })), confetti: confetti.length,
+      stats: stats ? { who: stats.who.map(w => Object.assign({}, w)), rounds: stats.rounds.map(q => Object.assign({}, q)) } : null,
     };
   }
 
@@ -2713,6 +3508,25 @@ const TG = (() => {
       sim.events.push({ type: 'die', i, by: -1, x: s.x, y: s.y });
       return true;
     },
+    /* player i's ship at (x, y), flying at (vx, vy) */
+    place(i, x, y, vx, vy) {
+      const s = sim ? sim.ships[i] : null;
+      if (s) Object.assign(s, { mode: 'fly', x, y, vx, vy });
+    },
+    /* a sphere of player `by`'s on ship i, which is no longer safe; the
+       spheres already there, which might destroy it first, are gone */
+    strike(i, by) {
+      const s = sim && !sim.practice ? sim.ships[i] : null;
+      if (!s || !s.alive) return false;
+      s.safe = 0;
+      for (const b of sim.bullets) if (Math.hypot(b.x - s.x, b.y - s.y) < 4 * G.SHIP_R) b.dead = true;
+      sim.bullets.push({ id: sim.nextId++, owner: by, unit: G.unitOf(sim, by), x: s.x, y: s.y, vx: 0, vy: 0, age: 0, life: 5, dead: false });
+      return true;
+    },
+    /* an extra on the floor */
+    lay(kind, x, y) { if (sim) sim.extras.push({ kind, x, y, age: 0, gone: false }); },
+    /* the round's clock at so many seconds */
+    clock(sec) { if (sim && !sim.practice) sim.roundTime = sec; },
     /* player i's button b down, then up at once: a tap */
     tap(i, b) { const p = players[i]; if (p) { buttonDown(p, b || 0, false); buttonUp(p, b || 0); } },
     /* the round to u (a player, or with teams a team) at the next steps,

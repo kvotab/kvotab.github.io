@@ -1,10 +1,11 @@
 # Tests for tangent.html (Tangent)
 
-Two suites. The first runs in Node and needs nothing else:
+Four suites. Two run in Node and need nothing else:
 
-    node tangent/tests/test-game.js     # the rules, about 8 s
+    node tangent/tests/test-game.js     # the rules, about 9 s
+    node tangent/tests/test-book.js     # the players' names and results, about 1 s
 
-It plays each rule out on a small match set up for it: a tap off the circle
+The first plays each rule out on a small match set up for it: a tap off the circle
 along the tangent and onto a new circle turning clockwise, the spheres' beat
 and direction, walls, spheres meeting (two colours destroy each other, one
 colour passes), hits and the moments after the start when no ship can be hit,
@@ -85,9 +86,51 @@ With one button, clockwise and tapped, the computer players play as they did
 before the buttons were added: 29 seeded matches over the nine games gave
 the same taps at the same steps (checked while writing them; not a test).
 
+Mixed: every seven rounds have each of its seven games once, in another order
+each match and never the same one twice running; the race has its island and
+the others a bare floor; there are two seconds to see which game comes, and
+then the count; a point a round, whatever the game; and the waiting room flies
+as in the last ship. The last ship in two teams: a team's spheres pass its own
+ships and one another, the other team's destroy, the round goes to the team
+that still flies (to no one when no one does), and computer players make for a
+rival and not for their mate.
+
+The shield of a player who needs help: only the one who was given it has one,
+it takes the first hit (in light trails it carries the ship through a trail),
+the ship cannot be hit for a moment after, the next hit destroys it, and there
+is a new one each round; in the games in which no one is shot down there is
+none. Extras: none unless asked for and none in the waiting room; the first
+after four seconds and then one every six, each on the floor for nine, away
+from the ships and kept inside the walls as these close in; a shield, three
+spheres at a time for six seconds, and a sweep that clears the others' spheres
+round about; one ship has each of them, and never one that is destroyed; gone
+when the next round starts; in mixed only in its rounds of the last ship; and
+computer players fly for them.
+
+The last seconds, paint's five and the three of each fuse, tick once each. And
+when a player leaves the waiting room, the
+floor, the spheres, the trails, how far each has come in the race, who is "it"
+and who touched a ball last stay with those they belong to, though the players
+after the one who left have moved up a place; what was the leaver's is no
+one's.
+
 Everything is seeded, so a failure comes back the same every time.
 
-The second drives the page in headless Chrome, with real key presses, mouse
+The second suite is for what the page keeps about its players
+(`js/tangent-book.js`). Names: on one line, of twelve letters at the most, a
+letter being what a reader takes for one (an emoji of several parts, an accent
+put on afterwards), with no marks that cannot be seen; and the names used
+before, the newest first, each only once. The players of the last match, kept
+and read back the same, and what is made of a browser's storage that holds
+something else: no list, a player with no button, one button or one colour
+twice, more than eight players, a level there is none of. And what each player
+did: whole matches are played by computer players, and what the book gathers
+from a match's events is held against counts made in the test from the match
+itself, step by step: hits, stars, how many times "it" was passed on, the most
+of the floor, the time in the circle, the quickest lap, goals and own goals,
+spheres shot down, and who took each round.
+
+The third drives the page in headless Chrome, with real key presses, mouse
 buttons and touches:
 
     python3 resources/tests/serve.py 8866
@@ -95,99 +138,165 @@ buttons and touches:
       --headless=new --remote-debugging-port=9366 --no-first-run \
       --user-data-dir=/tmp/tgtest --disable-gpu --mute-audio about:blank
 
-    python3 tangent/tests/test-ui.py      # about two and a half minutes
+    python3 tangent/tests/test-ui.py                 # 1 to 2 min
+    python3 tangent/tests/test-ui.py people board    # some of its parts
 
-On a computer: players join by keys and by the mouse's left, middle, right and
-back buttons (no menu opens, the back button goes nowhere), a computer player
-is added and its level changed, a player removed, and the points to play to
-chosen. A match is started with Enter, covers the window, counts down, takes
-taps, pauses by Esc and by its button, is played to its end, played again and
-ended; the keyboard alone starts one from the focused Start button. Help,
-settings, Swedish (kept over a reload), the sound setting and the dark theme
-(read off the canvas) are tried. On an iPad lying flat: seats where the
-fingers come down, a tap on one's own seat, a seat moved along to fit, eight at
-most, four fingers at once each tapping its own ship, taps in the middle of
-the arena counting for no one, and the pause button clear of every seat. An
-iPad on its side is turned upright, and the seats must stay on the same spot of
-the glass. Phones upright (390 x 664) and on their side (844 x 340): the
-waiting room fits with nothing scrolling sideways, the top edge is a seat like
-the others, and the computer's points are drawn clear of the seats.
+It is in nineteen parts, each with tabs of its own in a browser context of its
+own, so that no part sees what another has kept in the browser; five run at a
+time (`TG_JOBS` for another number). Nothing is given a length of time to
+happen in: the page is asked until it is so, a press is given the page's own
+frames to be played in, and what stands on the screen for a moment only is
+looked at with the page's clock slowed, or going on by the same little in every
+frame, so that nothing is stepped over. What is timed is timed in the page's own
+seconds, in which a frame of more than a tenth of a second counts as a tenth, as
+it does for the game. What no check looks at is hurried through, and never beyond
+the moment the next check waits for, so that a call which comes half a second
+late has missed nothing. `TG_SLOW=6` slows the page's thread six times, to see
+that all this holds.
 
-The full window (the four corners, kvot-fullwin.js) takes the site's header and
-footer away and puts the way home and the theme switch in the card; the
-browser's full screen has a button that looks different. Full screen started
-from the settings must leave the settings shown on top of it (Safari, and
-Chrome with a window, put a dialog opened before under the full-screen page),
-in a tab of its own brought to the front: headless Chrome refuses full screen
-to a tab without the focus, as one from /json/new is, and after an Escape the
-page left to the browser. The site's own test covers the full window too:
-`FW_PAGES=tangent resources/tests/site/test-chrome-full-window.py`.
+- `desktop`: players join by keys and by the mouse's left, middle, right and
+  back buttons (no menu opens, the back button goes nowhere), a computer player
+  is added and its level changed, a player removed, and the points to play to
+  chosen. A match is started with Enter, covers the window, counts down, takes
+  taps, pauses by Esc and by its button, is played to its end, played again and
+  ended; the keyboard alone starts one from the focused Start button. Help,
+  settings, Swedish (kept over a reload), the sound setting and the dark theme
+  (read off the canvas) are tried. The full window (the four corners,
+  kvot-fullwin.js) takes the site's header and footer away and puts the way home
+  and the theme switch in the card; the browser's full screen has a button that
+  looks different. The site's own test covers the full window too:
+  `FW_PAGES=tangent resources/tests/site/test-chrome-full-window.py`.
+- `visits`: what a browser has kept from before: the game and how it is played,
+  the players of the last match (names, colours, buttons, levels, teams), a
+  Swedish browser's first visit, settings that make no sense, settings cut
+  short, and a browser that keeps nothing.
+- `people`: a name in the list opens the player: the name typed (no letter of it
+  a player, twelve at the most), the colour and shape, two players swapping
+  theirs, the shield, a computer's level, taking the player out, all of it by
+  the mouse and by the keyboard, which is put back where it was. Names used
+  before are offered again; the players of the last match come back when the
+  page is opened again; Play now starts a match against three computers; Forget
+  the names empties what is kept. On an iPad too, where the screen's keyboard is
+  not brought up unasked.
+- `ipad`: lying flat: seats where the fingers come down, a tap on one's own
+  seat, a seat moved along to fit, eight at the most, four fingers at once each
+  tapping its own ship, taps in the middle of the arena counting for no one, and
+  the pause button clear of every seat.
+- `turning`: an iPad on its side is turned upright, and the seats must stay on
+  the same spot of the glass; with computers alone the score's strip must be at
+  what is the top, at every angle.
+- `phones`: upright (390 x 664) and on their side (844 x 340): joining and a
+  round there, the rule shown before it in even lines, and the end card's
+  buttons.
+- `room`: the waiting room on thirteen screens, from 1920 x 1080 to 320 x 480,
+  with no one there and with eight players, in teams or not, in both languages:
+  the card on the screen, nothing scrolling sideways, every button in reach, no
+  name over the button beside it, and room left for a scrollbar where there may
+  be one; and the dialogs on the smallest of them.
+- `fullscreen`: full screen started from the settings must leave the settings
+  shown on top of it (Safari, and Chrome with a window, put a dialog opened
+  before under the full-screen page), and leaving it while playing pauses the
+  match; in a tab of its own brought to the front: headless Chrome refuses full
+  screen to a tab without the focus, as one from /json/new is, and after an
+  Escape the page left to the browser.
+- `games`: the Game button opens the list of all ten, each with a picture, the
+  one being played marked. Each is chosen, named and described, played in the
+  waiting room, offered in teams and with extras only where it has them, started
+  with Enter and seen to be on in the game's state; three rounds are then won
+  for Red by the test's lever (`TG.test.win`), and the end card says so, with
+  what each player did. Paint in teams is won by points. Together is started by
+  one player alone, with no points to play to; it ends when everyone is down,
+  the end card says how long they lasted, and the best time is kept.
+- `football`: players in two teams by turns, a team's button moving a player, no
+  match while a team is empty, two balls, each team starting in its own half, no
+  spheres, a goal said aloud and written on the floor, three goals winning the
+  match, the goals one by one on the end card. On an iPad the players at each
+  end start in the team whose goal is on their side.
+- `mixed`: before each round its game, number, rule and picture, then the count;
+  eight rounds, each of the seven games once before any comes again; the match
+  won by points; the end card with each round's game in the colour of whoever
+  took it.
+- `extras`: chosen and kept; one comes up by itself; a shield, three at a time
+  and a sweep flown through, each said by the ship and heard, the first two with
+  a ring round the ship while they last, the sweep with one that goes out over
+  what it clears; a player's shield there at the start of each round.
+- `board`: the points in a strip over the arena, by name, where no one has a
+  seat, with what is played beside them, and on the seats, turned to their
+  players, where they have; how each is doing in the round (the floor, the
+  stars, the seconds in the circle, the laps) by the name; and nothing written
+  lies over a ship: a ship put on "Go!", on a banner, on another's word, on the
+  seconds counted and on a seat is seen there.
+- `ending`: for a moment no press reaches the end card, meant as it may be for
+  the match; what each did, the rounds one by one, the matches won, confetti
+  (none for someone who asks for less motion); another game chosen there starts
+  at once with the same players.
+- `pausing`: Play on starts with a short count, everything still; a player's
+  space bar does not press the pause card's button; the match waits when the
+  window, the tab or the full screen is left; a held button let go meanwhile is
+  let go.
+- `pace`: slow and fast, measured by the round's clock against the page's; the
+  best time of Together kept for each.
+- `faster`: fast forward is offered only while computers alone are left in a
+  round, in the middle of the arena, saying why; a click makes the round go
+  about five times as fast, another goes back, and the round's end turns it off.
+  Playing on then needs no count, and leaving the window does not pause.
+- `controls`: the buttons, from the settings. Anticlockwise is chosen, kept and
+  said, and a player who joins circles that way. Two buttons each: a player
+  waits for a second key and is told so, no match starts while anyone waits, and
+  the mouse's left and right buttons are one player; in a match the keys turn
+  left and right and send the ship straight on as two buttons tapped do, the
+  mouse's buttons too. Held: a round started with no key down sends every ship
+  straight on; a key held circles, two held the way of the last pressed, the
+  last let go the other's, and none straight on; a key held through the start
+  circles from the first moment. Back to one button, every player keeps the
+  first key or button.
+- `pills`: on an iPad with two buttons each the seats are pills, their halves on
+  each player's left and right (across the table, on the screen's right), a seat
+  moved along to fit, the pause button clear of them all, each half turning its
+  way, and a finger kept on a half held. On a phone on its side the players of
+  the last match, who sat closer with one button each, are moved apart, each
+  ship in front of its seat.
 
-Football: chosen and kept, players in two teams by turns, a team's button
-moving a player, no match while a team is empty, two balls, each team starting
-in its own half, keys tapping ships, no spheres, a goal said aloud, three goals
-winning the match with the teams, their players and goals on the end card,
-playing again, and back to the last ship. On an iPad the players at each end
-start in the team whose goal is on their side, and on a phone on its side the
-waiting room still fits.
+The fourth is the third once more in Safari's engine, for a Mac with Xcode's
+command line tools (swiftc). It needs the server above, and no Chrome:
 
-The other games: the Game button opens the list of all nine, the one being
-played marked. Paint, Tag, Collect, King of the circle, Light trails and Race
-are each chosen, named and described, played in the waiting room, offered in
-teams only where the game has them (Paint, Collect, King of the circle),
-started with Enter and seen to be on in the game's state (paint on the floor,
-someone "it" with a fuse, three stars out, the circle, trails, each racer's
-progress); three rounds are then won for Red by the test's lever
-(`TG.test.win`), and the end card says "Red wins!". Paint in teams is chosen
-and kept, and the Red team wins by points. Together is started by one player
-alone, with no points to play to; it ends when everyone is down, the end card
-says how long they lasted, and the best time for one player is kept. On a
-phone on its side the waiting room for Paint in teams still fits.
+    python3 tangent/tests/test-webkit.py                 # 1 to 2 min
+    python3 tangent/tests/test-webkit.py ipad phones     # some of its parts
 
-Fast forward: a person and two computers play the last ship; while the person
-is in the round there is no button. With the person out (`TG.test.out`) the
-button is in the middle of the arena, below the centre, saying why it is there;
-a click makes the round go about five times as fast (measured by the round's
-clock against the real one) and the button says how to go back, another click
-goes back, and the round's end turns it off and takes the button away. In the
-next round, the person back in it, there is no button; under the pause card it
-is hidden, and in Swedish it says "Spola fram". Two computers playing alone
-have it from the start, at football too. On an iPad a finger works it.
+The page stands in a web view (the program of the drawing game's tests,
+`cyklar/tests/webkit-phone.swift`) in a window off every screen, in a frame as
+large as the screen a part asks for, and the same checks are made there. The
+layout, what is drawn and how the scripts run are the engine's. What Chrome does
+from outside is done by a script in the page: fingers, clicks and keys are events
+it makes, and so is what a browser does by itself with a key (a letter in a
+field, Enter on a button, Esc in a dialog), so of those it says little. Four parts
+are left out: `desktop` and `controls`, which want a real mouse, `fullscreen`,
+and `visits`, which wants browsers with other languages and other settings. A web
+view has no switch for the sound as Chrome has: before the page's scripts run it
+is given a way out for its sound that never opens. Three parts run at a time
+(`TG_JOBS`), and `TG_SHOTS` works here too.
 
-The buttons, from the settings: the waiting room says how they are set, and
-a click on that line opens the settings. Anticlockwise is chosen, kept and
-said, and a player who joins circles that way. Two buttons each: chosen
-(one button's way set aside), a player waits for a second key and is told
-so, no match starts while anyone waits, and the mouse's left and right
-buttons are one player; in a match the keys turn left and right and send
-the ship straight on as two buttons tapped do, the mouse's buttons too.
-Held: a round started with no key down sends every ship straight on; a key
-held circles, two held the way of the last pressed, the last let go the
-other's, and none straight on; a key held through the start circles from the
-first moment. Back to one button, every player keeps the first key or
-button. The settings and the line in Swedish. On an iPad with two buttons
-each the seats are pills, their halves on each player's left and right
-(across the table, on the screen's right), a seat moved along to fit, the
-pause button clear of them all, each half turning its way, and a finger
-kept on a half held. On a phone on its side, two pills and the waiting room
-fit.
+Faults were put into copies of the scripts on purpose, one at a time, to see a
+check fail for each. Of 79 in the rules `test-game.js` catches 78, and the one
+left changes nothing (the seconds already called are forgotten twice between two
+rounds); of 56 in what is kept about the players `test-book.js` catches all; and
+of 189 in the page, its sounds and its styles `test-ui.py` catches all.
 
 Check the ports first (`lsof -nP -iTCP:8866 -sTCP:LISTEN`, and 9366): other
 sessions use ports too. `TG_HTTP_PORT` and `TG_CDP_PORT` choose others, and
-`TG_SHOTS=<folder>` saves screenshots. Name sections to run only those:
-`test-ui.py desktop fullscreen ipad turning phones football games faster
-controls`. The
-game makes sounds: always start the test Chrome with `--mute-audio`.
+`TG_SHOTS=<folder>` saves screenshots. `TG_URL` is another address of the page:
+a copy with a fault put into it, say. The game makes sounds: always start the
+test Chrome with `--mute-audio`.
 
 After a change to `site.js`, run `resources/tests/site/test-chrome-nav-menu.py`
 too.
 
 ## What the tests cannot say
 
-- **A real iPad or iPhone.** Touches are Chrome's touch emulation. How quickly
-  a real screen answers, and the system's own gestures (four and five fingers
-  on an iPad, the home bar on an iPhone), are not tried; Help says how to turn
-  the iPad's gestures off.
+- **A real iPad or iPhone.** Touches are Chrome's touch emulation and, in
+  Safari's engine, events made by a script. How quickly a real screen answers,
+  and the system's own gestures (four and five fingers on an iPad, the home bar
+  on an iPhone), are not tried; Help says how to turn the iPad's gestures off.
 - **Which way iPadOS counts its turns.** The page keeps the seats on the glass
   by `screen.orientation.angle` (or `window.orientation`), taken as degrees the
   device is turned anticlockwise, as the specification, Android and Safari's
@@ -228,5 +337,6 @@ too.
 - **Sound.** It is made, muted. No one has listened to it in these tests.
 - **Gamepads.** Headless Chrome has none; the code reads them each frame by the
   standard Gamepad API.
-- **Full screen and keeping the screen awake** need a real browser's
-  permission; the buttons and calls are there, untried.
+- **Full screen in a window, and keeping the screen awake.** Full screen is tried
+  in headless Chrome only; keeping the screen awake needs a real browser's
+  permission: the calls are there, untried.

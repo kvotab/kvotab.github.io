@@ -504,8 +504,8 @@ function put(m, i, x, y, vx, vy) {
 }
 
 {
-  check('nine games', G.MODES, ['ships', 'ball', 'paint', 'tag', 'collect', 'king', 'coop', 'trails', 'race']);
-  check('teams: football always, paint, collect and king when asked, together all as one',
+  check('ten games', G.MODES, ['ships', 'ball', 'paint', 'tag', 'collect', 'king', 'coop', 'trails', 'race', 'mix']);
+  check('teams: football always, the last ship, paint, collect and king when asked, together all as one',
     [game('paint').teamsOn, game('paint', { teams: true }).teamsOn, game('tag', { teams: true }).teamsOn, game('ball').teamsOn, G.unitCount(game('coop'))],
     [false, true, false, true, 1]);
   check('an unknown game is the last ship', game('golf').mode, 'ships');
@@ -737,8 +737,10 @@ function put(m, i, x, y, vx, vy) {
   G.step(m);
   check('race: a checkpoint out of turn counts for nothing', m.prog[0], 0);
   put(m, 0, p0.x, p0.y, 0, 0);
+  m.events.length = 0;
   G.step(m);
   check('race: the next checkpoint counts', m.prog[0], 1);
+  check('... and is told of, with the round\'s time', m.events.filter(e => e.type === 'gate').map(e => [e.i, e.k, e.at === m.roundTime && e.at > 0]), [[0, 0, true]]);
   const sh = put(m, 1, m.obstacles[0].x - m.obstacles[0].r - 3, 50, G.FLY_SPEED, 0);
   steps(m, 20);
   check('race: ships bounce off the island', [sh.vx < 0, Math.hypot(sh.x - 80, sh.y - 50) >= m.obstacles[0].r + G.SHIP_R - 1e-6], [true, true]);
@@ -967,6 +969,365 @@ check('two buttons, held: the left one a left circle, the right one too a right 
     } catch (e) { console.log(mode, e); bad++; }
   }
   check('the waiting room with two buttons held plays every game while people press and players leave', bad, 0);
+}
+
+/* ── A player who leaves the waiting room ──────────────────────────────── */
+
+/* What is kept by a player's number follows the players: whoever comes
+   after the one who left has what was theirs, not their neighbour's. */
+{
+  const four = (mode, o) => G.createMatch(Object.assign({ mode, practice: true, aspect: 1.6, seed: 95,
+    players: [0, 1, 2, 3].map(k => ({ id: 'p' + k, team: k % 2 })) }, o || {}));
+  const m = four('paint');
+  [0, 1, 2, 3].forEach(u => { m.paint[100 + u] = u; m.tally[u] = 10 + u; });
+  G.removePlayer(m, 1);
+  check('leaving: the floor painted by the one who left is bare, the others\' stays theirs',
+    [[...m.paint.slice(100, 104)], [...m.tally]], [[0, -1, 1, 2], [10, 12, 13]]);
+  G.addPlayer(m, { id: 'new' });
+  G.step(m);
+  check('... and a new player starts with nothing', [m.tally.length, m.tally[3] < 9], [4, true]);
+  const tm = four('paint', { teams: true });
+  tm.paint[100] = 0; tm.paint[101] = 1; tm.tally[0] = 7; tm.tally[1] = 9;
+  G.removePlayer(tm, 0);
+  check('leaving a team: the team\'s floor stays', [tm.paint[100], tm.paint[101], [...tm.tally]], [0, 1, [7, 9]]);
+
+  // a sphere of each on its way: whose they are, and whom they hit
+  const spheres = (i, o) => {
+    const w = four('ships', o);
+    w.bullets = [0, 1, 2, 3].map(k => ({ id: k, owner: k, unit: G.unitOf(w, k), x: 80, y: 20 + 20 * k, vx: 0, vy: 0, age: 0, life: 5, dead: false }));
+    G.removePlayer(w, i);
+    return w.bullets.map(q => [q.id, w.players[q.owner] && w.players[q.owner].id, q.unit]);
+  };
+  check('leaving: their spheres go, the others\' stay the others\'', spheres(1), [[0, 'p0', 0], [2, 'p2', 1], [3, 'p3', 2]]);
+  check('... and in teams stay the team\'s', spheres(0, { teams: true }), [[1, 'p1', 1], [2, 'p2', 0], [3, 'p3', 1]]);
+
+  const t = four('trails');
+  for (let k = 0; k < 4; k++) put(t, k, 20 + 30 * k, 20 + 15 * k, G.FLY_SPEED, 0);
+  steps(t, 60 + 12);
+  const laid = () => { const out = {}; for (const q of t.trail) { const p = t.players[q.o]; const id = p ? p.id : '?'; out[id] = (out[id] || 0) + 1; } return out; };
+  const before = laid();
+  const had = Object.keys(before).length;
+  delete before.p1;
+  G.removePlayer(t, 1);
+  check('leaving: the light trails stay with those who laid them', [had, laid()], [4, before]);
+
+  const r = four('race');
+  r.prog.set([1, 4, 2, 5]);
+  G.removePlayer(r, 1);
+  check('leaving: in the race everyone keeps how far they have come', [...r.prog], [1, 2, 5]);
+
+  const g = four('tag');
+  g.it = 2; g.immune.set([0, 0, 0.5, 0.9]);
+  G.removePlayer(g, 1);
+  check('leaving: whoever is "it" still is', [g.players[g.it].id, [...g.immune]], ['p2', [0, 0.5, 0.9]]);
+  G.removePlayer(g, g.it);
+  const noOne = g.it;
+  G.step(g);
+  check('... and when "it" leaves, no one is, and then someone new', [noOne, g.it >= 0, g.it < g.players.length], [-1, true, true]);
+
+  const b = four('ball', { balls: 1 });
+  b.balls[0].last = 3;
+  G.removePlayer(b, 0);
+  check('leaving: a ball knows who touched it last', b.players[b.balls[0].last].id, 'p3');
+  G.removePlayer(b, b.balls[0].last);
+  check('... and no one, once they have left', b.balls[0].last, -1);
+}
+
+/* ── Mixed: another game each round ────────────────────────────────────── */
+
+{
+  const people = [{ id: 0 }, { id: 1 }, { id: 2 }];
+  const next = (m) => { m.phase = 'roundEnd'; m.t = G.ROUND_END; G.step(m); };
+  let uneven = 0, twice = 0, ground = 0;
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const m = game('mix', { target: 99, players: people, seed });
+    const seen = [];
+    for (let k = 0; k < 7 * 8; k++) {
+      seen.push(m.mode);
+      const race = m.mode === 'race';
+      if (!!m.course !== race || m.obstacles.length !== (race ? 1 : 0)) ground++;
+      next(m);
+    }
+    for (let k = 0; k < seen.length; k += 7) if (JSON.stringify(seen.slice(k, k + 7).sort()) !== JSON.stringify(G.MIXED.slice().sort())) uneven++;
+    seen.forEach((g, k) => { if (k && g === seen[k - 1]) twice++; });
+  }
+  check('mixed: every seven rounds play each of the seven games once', [G.MIXED.length, uneven], [7, 0]);
+  check('... never the same one twice running', twice, 0);
+  check('... the race with its island, the others on a bare floor', ground, 0);
+
+  const orders = new Set([1, 2, 3, 4, 5, 6].map(seed => { const m = game('mix', { players: people, seed, target: 99 }); const o = []; for (let k = 0; k < 7; k++) { o.push(m.mode); next(m); } return o.join(); }));
+  check('... in another order each match', orders.size > 3, true);
+
+  const c = game('mix', { players: people });
+  const counts = [];
+  let quiet = 0;
+  while (c.phase === 'countdown') { G.step(c); for (const e of c.events) if (e.type === 'count' || e.type === 'go') counts.push(e.n || e.type); c.events.length = 0; if (!counts.length) quiet++; }
+  check('mixed: two seconds to see which game comes, and then the count: 3, 2, 1, go', [near(quiet * G.STEP, 2, 0.02), counts], [true, [3, 2, 1, 'go']]);
+
+  const w = game('mix', { players: people, target: 2, seed: 7 });
+  const won = [];
+  for (let k = 0; k < 2; k++) { toPlay(w); won.push(w.mode); w.ships.forEach(s => { s.alive = s.i === 1; }); if (w.mode === 'collect') w.tally[1] = 99; else if (w.mode === 'king') w.tally[1] = 99; else if (w.mode === 'race') w.prog[1] = 99; else if (w.mode === 'paint') { w.tally[1] = 500; w.roundTime = G.PAINT_TIME; } while (w.phase === 'play') G.step(w); steps(w, Math.round(G.ROUND_END / G.STEP) + 1); }
+  check('mixed: a point a round, whatever the game, and the first to the points wins', [won[0] !== won[1], w.players.map(p => p.score), w.phase, w.champion], [true, [0, 2, 0], 'matchEnd', 1]);
+
+  const pr = G.createMatch({ mode: 'mix', practice: true, players: people });
+  check('mixed: the waiting room flies as in the last ship', [pr.game, pr.mode, pr.phase], ['mix', 'ships', 'play']);
+  check('mixed is for each on their own', game('mix', { teams: true }).teamsOn, false);
+
+  // whole matches with computers, played again the same from the same seed
+  const play = (seed, o) => {
+    const m = game('mix', Object.assign({ seed, players: [{ id: 0, bot: 'normal' }, { id: 1, bot: 'hard' }, { id: 2, bot: 'easy' }] }, o || {}));
+    let n = 0, nan = 0;
+    const trace = [];
+    let round = 0;
+    while (m.phase !== 'matchEnd' && n < 120 * 60 * 15) {
+      if (m.round !== round) { round = m.round; trace.push(m.mode); }
+      for (let i = 0; i < 3; i++) if (G.botPlay(m, i)) trace.push(n * 10 + i);
+      G.step(m);
+      if (m.ships.some(s => !Number.isFinite(s.x + s.y + s.vx + s.vy))) nan++;
+      m.events.length = 0; n++;
+    }
+    return { ended: m.phase === 'matchEnd', nan, trace: trace.join() };
+  };
+  const runs = [11, 12, 13].map(seed => play(seed, { target: 2 }));
+  check('mixed: whole matches of computers come to an end, with no NaN', [runs.every(r => r.ended), runs.reduce((a, r) => a + r.nan, 0)], [true, 0]);
+  check('... and the same seed plays the same games and the same taps', play(11, { target: 2 }).trace === runs[0].trace, true);
+}
+
+/* ── The last ship in two teams ────────────────────────────────────────── */
+
+/* A sphere of player `owner` that will be at ship s in half a second. */
+const aimed = (m, owner, s, id) => ({ id: id || 900, owner, unit: G.unitOf(m, owner), x: s.x - G.BULLET_SPEED / 2, y: s.y, vx: G.BULLET_SPEED, vy: 0, age: 0, life: 5, dead: false });
+
+{
+  const m = game('ships', { teams: true, players: [0, 1, 2, 3].map(k => ({ id: k, team: k % 2 })) });
+  toPlay(m);
+  const still = () => m.ships.forEach((s, k) => { s.safe = 0; s.beat = 1e9; if (s.alive) put(m, k, 20 + 40 * k, 30 + 12 * k, 0, 0); });
+  still();
+  m.bullets = [aimed(m, 2, m.ships[0])];
+  steps(m, 90);
+  check('teams: a sphere of one\'s own team passes', [m.teamsOn, m.ships[0].alive, m.bullets.length], [true, true, 1]);
+  m.bullets = [{ id: 1, owner: 0, unit: 0, x: 70, y: 80, vx: 8, vy: 0, age: 0, life: 5, dead: false }, { id: 2, owner: 2, unit: 0, x: 76, y: 80, vx: -8, vy: 0, age: 0, life: 5, dead: false }];
+  steps(m, 30);
+  check('teams: spheres of one team do not destroy each other', m.bullets.length, 2);
+  still();
+  m.bullets = [aimed(m, 1, m.ships[0])];
+  steps(m, 90);
+  check('teams: the other team\'s destroys, and counts', [m.ships[0].alive, m.ships[1].kills, m.phase], [false, 1, 'play']);
+  still();
+  m.bullets = [aimed(m, 1, m.ships[2])];
+  steps(m, 90 + Math.round(G.SETTLE / G.STEP));
+  check('teams: the round goes to the team that still flies, with both its ships', [m.phase, m.winTeam, m.winner, m.teams.map(t => t.score), m.ships.filter(s => s.alive).length], ['roundEnd', 1, -1, [0, 1], 2]);
+
+  const d = game('ships', { teams: true, players: [0, 1, 2, 3].map(k => ({ id: k, team: k % 2 })) });
+  toPlay(d);
+  d.ships.forEach(s => { s.alive = false; });
+  G.step(d);
+  check('teams: no one left on either side: no one\'s round', [d.phase, d.winTeam, d.teams.map(t => t.score)], ['roundEnd', -1, [0, 0]]);
+  check('the last ship is each for themselves unless teams are asked for', game('ships').teamsOn, false);
+
+  let ended = 0, hard = 0;
+  for (let seed = 1; seed <= 10; seed++) {
+    const t = game('ships', { teams: true, seed, target: 2, players: ['hard', 'easy', 'hard', 'easy'].map((b, k) => ({ id: k, bot: b, team: (k + seed) % 2 })) });
+    let n = 0;
+    while (t.phase !== 'matchEnd' && n < 120 * 60 * 10) { for (let i = 0; i < 4; i++) G.botPlay(t, i); G.step(t); t.events.length = 0; n++; }
+    if (t.phase === 'matchEnd') ended++;
+    if (t.champTeam === seed % 2) hard++;
+  }
+  check(`teams of computers: every match ends, and the two hard ones win most (${hard} of 10)`, [ended, hard >= 8], [10, true]);
+
+  // a computer circling with a mate near it on the right and a rival on the
+  // left: where it sets off to, 24 times at each level
+  const setOff = (teams) => {
+    const to = { mate: 0, rival: 0 };
+    for (const bot of G.LEVELS) for (let seed = 1; seed <= 24; seed++) {
+      const t = game('ships', { teams, seed, players: [{ id: 0, bot, team: 0 }, { id: 1, team: 0 }, { id: 2, team: 1 }] });
+      toPlay(t);
+      put(t, 1, 125, 20); put(t, 2, 20, 20);
+      t.ships.forEach(s => { s.safe = 1e9; s.beat = 1e9; });
+      const s = Object.assign(t.ships[0], { mode: 'orbit', cx: 80, cy: 20, th: seed });
+      for (let n = 0; n < 120 * 20 && s.mode === 'orbit'; n++) { G.botPlay(t, 0); G.step(t); }
+      const way = Math.abs(Math.atan2(s.vy, s.vx));
+      if (s.mode === 'fly' && way < Math.PI / 4) to.mate++;
+      if (s.mode === 'fly' && way > 0.75 * Math.PI) to.rival++;
+    }
+    return to;
+  };
+  const paired = setOff(true), alone = setOff(false);
+  check(`teams of computers: they make for a rival, not for their mate (${paired.rival} and ${paired.mate} of 72; each for themselves ${alone.rival} and ${alone.mate})`, [paired.rival >= 25, paired.mate <= 3, alone.mate >= 15], [true, true, true]);
+}
+
+/* ── A shield, for whoever needs one ───────────────────────────────────── */
+
+{
+  const m = game('ships', { players: [{ id: 0, shield: true }, { id: 1 }] });
+  toPlay(m);
+  check('shield: only the one who has been given it has one', m.ships.map(s => s.shield), [true, false]);
+  const ready = () => { put(m, 0, 60, 30, 0, 0); put(m, 1, 130, 80, 0, 0); m.ships.forEach(s => { s.safe = 0; s.beat = 1e9; }); m.bullets = [aimed(m, 1, m.ships[0])]; m.events.length = 0; };
+  ready();
+  let safe = 0;
+  for (let k = 0; k < 90; k++) { G.step(m); if (m.events.some(e => e.type === 'shield') && !safe) safe = m.ships[0].safe; }
+  check('shield: it takes the first hit', [m.ships[0].alive, m.ships[0].shield, m.events.filter(e => e.type === 'shield').map(e => [e.i, e.by]), m.ships[1].kills, m.bullets.length], [true, false, [[0, 1]], 0, 0]);
+  check('... and the ship cannot be hit for a moment after', near(safe, G.SHIELD_SAFE, 0.02), true);
+  ready();
+  steps(m, 90);
+  check('shield: the next hit destroys the ship', [m.ships[0].alive, m.ships[1].kills], [false, 1]);
+  while (m.phase !== 'countdown') G.step(m);
+  check('shield: there is a new one each round', [m.round, m.ships.map(s => s.shield)], [2, [true, false]]);
+  check('shield: none in the games no one is shot down in', ['ball', 'paint', 'tag', 'collect', 'king', 'coop', 'race'].map(g => game(g, { players: [{ id: 0, shield: true }, { id: 1 }] }).ships[0].shield),
+    [false, false, false, false, false, false, false]);
+
+  const t = game('trails', { players: [{ id: 0 }, { id: 1, shield: true }] });
+  toPlay(t);
+  t.ships.forEach(s => { s.safe = 0; });
+  put(t, 0, 30, 30, G.FLY_SPEED, 0);
+  put(t, 1, 140, 80, 0, 0);
+  steps(t, 120);
+  put(t, 1, 45, 25, 0, G.FLY_SPEED);
+  t.events.length = 0;
+  steps(t, 40);
+  check('shield: in light trails it carries the ship through a trail', [t.ships[1].alive, t.ships[1].shield, t.ships[1].y > 32, t.events.filter(e => e.type === 'shield').length], [true, false, true, 1]);
+}
+
+/* ── Extras on the last ship's floor ───────────────────────────────────── */
+
+{
+  const plain = game('ships');
+  toPlay(plain);
+  plain.ships.forEach(s => { s.safe = 1e9; });
+  steps(plain, 120 * 20);
+  check('extras: none unless asked for', [plain.extrasOn, plain.extras.length], [false, 0]);
+  const waiting = game('ships', { extras: true, practice: true });
+  let there = 0;
+  for (let k = 0; k < 120 * 12; k++) { G.step(waiting); there = Math.max(there, waiting.extras.length); }
+  check('... and none in the waiting room', there, 0);
+
+  // both ships parked in a corner, out of the way of what comes up
+  const parked = (o) => { const m = game('ships', Object.assign({ extras: true }, o || {})); toPlay(m); m.ships.forEach((s, k) => { put(m, k, 5 + 6 * k, 5, 0, 0); s.safe = 1e9; s.beat = 1e9; }); return m; };
+  const m = parked();
+  let first = -1, most = 0, longest = 0, near2 = Infinity;
+  const seen = new Set(), came = [];
+  for (let k = 1; k <= 120 * 39; k++) {
+    G.step(m);
+    for (const q of m.extras) {
+      if (!seen.has(q)) { seen.add(q); came.push(k * G.STEP); if (first < 0) first = k * G.STEP; m.ships.forEach(s => { near2 = Math.min(near2, Math.hypot(s.x - q.x, s.y - q.y)); }); }
+      longest = Math.max(longest, q.age);
+    }
+    most = Math.max(most, m.extras.length);
+  }
+  check('extras: the first after four seconds', near(first, 4, 0.02), true);
+  check('... then one every six', came.slice(1).every((t, k) => near(t - came[k], 6, 0.02)), true);
+  check('... two on the floor at the most, each for nine seconds', [most, near(longest, 9, 0.02)], [2, true]);
+  check('... and well away from the ships', near2 > 30, true);
+  const kinds = new Set();
+  for (let seed = 1; seed < 9; seed++) { const k = parked({ seed }); for (let n = 0; n < 120 * 38; n++) { G.step(k); k.extras.forEach(q => kinds.add(q.kind)); } }
+  check('extras: a shield, three at a time, and a sweep', [...kinds].sort(), ['shield', 'sweep', 'triple']);
+
+  // a ship flown through one of each
+  const lay = (k, kind, x, y) => { k.extras = [{ kind, x, y, age: 0, gone: false }]; k.extraWait = 1e9; k.events.length = 0; };
+  const s1 = parked();
+  lay(s1, 'shield', 60, 50);
+  put(s1, 0, 50, 50, G.FLY_SPEED, 0);
+  steps(s1, 60);
+  check('extras: a ship that flies through a shield has it', [s1.ships[0].shield, s1.ships[1].shield, s1.extras.length, s1.events.filter(e => e.type === 'extra').map(e => [e.i, e.kind])], [true, false, 0, [[0, 'shield']]]);
+
+  // one of two ships that come at the same time, and never one that is gone
+  const s2 = parked();
+  lay(s2, 'shield', 60, 50);
+  put(s2, 0, 60, 50, 0, 0); put(s2, 1, 60, 50, 0, 0);
+  s2.ships[0].alive = false;
+  G.step(s2);
+  const gone = s2.ships.map(s => s.shield);
+  s2.ships[0].alive = true; s2.ships[1].shield = false;
+  lay(s2, 'shield', 60, 50);
+  G.step(s2);
+  check('... not one that is destroyed, and one ship only', [gone, s2.ships.map(s => s.shield).sort()], [[false, true], [false, true]]);
+
+  const s3 = parked();
+  lay(s3, 'triple', 60, 50);
+  put(s3, 0, 50, 50, G.FLY_SPEED, 0);
+  steps(s3, 60);
+  G.tap(s3, 0);
+  const thrown = () => { const n = s3.nextId; s3.ships[0].beat = 0; G.step(s3); const out = s3.bullets.filter(b => b.id >= n); s3.ships[0].beat = 1e9; return out; };
+  const three = thrown().map(b => Math.atan2(b.vy, b.vx));
+  const turned = (a, b) => Math.round(1e6 * Math.atan2(Math.sin(a - b), Math.cos(a - b))) / 1e6;
+  check('extras: then three spheres at a time, side by side', three.map(a => turned(a, three[0])).sort((a, b) => a - b), [-0.3, 0, 0.3]);
+  steps(s3, Math.round(G.TRIPLE_TIME / G.STEP));
+  if (s3.ships[0].mode === 'fly') G.tap(s3, 0);
+  check('... for six seconds', thrown().length, 1);
+
+  const s4 = parked({ teams: true, players: [{ id: 0, team: 0 }, { id: 1, team: 1 }, { id: 2, team: 0 }] });
+  put(s4, 2, 150, 95, 0, 0);
+  lay(s4, 'sweep', 60, 50);
+  put(s4, 0, 50, 50, G.FLY_SPEED, 0);
+  const at = (id, owner, x, y) => ({ id, owner, unit: G.unitOf(s4, owner), x, y, vx: 0, vy: 0, age: 0, life: 99, dead: false });
+  s4.bullets = [at(1, 1, 80, 50), at(2, 1, 60, 85), at(3, 1, 120, 50), at(4, 0, 75, 65), at(5, 2, 75, 35)];
+  steps(s4, 60);
+  check('extras: a sweep clears the others\' spheres round about, not the far ones, one\'s own or one\'s team\'s', s4.bullets.map(b => b.id), [3, 4, 5]);
+
+  // the walls closing in push it along
+  const w = parked();
+  lay(w, 'shield', 6, 94);
+  w.roundTime = G.SHRINK_AT + G.SHRINK_TIME * 0.6;
+  w.extras[0].age = -5;
+  G.step(w);
+  const W = w.walls, q = w.extras[0];
+  check('extras: they keep inside the walls as these close in', [W.x0 > 10, q.x > W.x0 + G.EXTRA_R && q.x < W.x1 - G.EXTRA_R, q.y > W.y0 + G.EXTRA_R && q.y < W.y1 - G.EXTRA_R], [true, true, true]);
+
+  // the next round starts with a bare floor
+  w.phase = 'roundEnd'; w.t = G.ROUND_END;
+  G.step(w);
+  check('extras: gone when the next round starts', [w.round, w.extras.length, w.ships.map(s => s.triple)], [2, 0, [0, 0]]);
+
+  const mixed = game('mix', { extras: true, target: 99, seed: 3 });
+  const where = {};
+  for (let k = 0; k < 7; k++) {
+    toPlay(mixed);
+    mixed.ships.forEach(s => { s.safe = 1e9; });
+    let some = 0;
+    for (let n = 0; n < 120 * 6 && mixed.phase === 'play'; n++) { G.step(mixed); some = Math.max(some, mixed.extras.length); }
+    where[mixed.mode] = some;
+    mixed.phase = 'roundEnd'; mixed.t = G.ROUND_END;
+    G.step(mixed);
+  }
+  check('extras in mixed: in its last ship rounds only', G.MIXED.map(k => [k, where[k]]), [['ships', 1], ['paint', 0], ['tag', 0], ['collect', 0], ['king', 0], ['trails', 0], ['race', 0]]);
+
+  // computers go for them (by chance alone hard ones would take one in ten);
+  // the same seed plays the same match
+  const play = (seed, buttons) => {
+    const k = game('ships', { extras: true, seed, buttons, target: 2, players: ['hard', 'hard', 'hard'].map((b, i) => ({ id: i, bot: b })) });
+    let n = 0, up = 0, had = 0;
+    const known = new Set(), trace = [];
+    while (k.phase !== 'matchEnd' && n < 120 * 60 * 10) {
+      for (let i = 0; i < 3; i++) if (G.botPlay(k, i)) trace.push(n * 10 + i);
+      G.step(k); n++;
+      for (const x of k.extras) if (!known.has(x)) { known.add(x); up++; }
+      for (const e of k.events) if (e.type === 'extra') had++;
+      k.events.length = 0;
+    }
+    return { ended: k.phase === 'matchEnd', up, had, trace: trace.join() };
+  };
+  const runs = [21, 22, 23, 24].map(seed => play(seed, seed % 2 + 1));
+  const up = runs.reduce((a, r) => a + r.up, 0), had = runs.reduce((a, r) => a + r.had, 0);
+  check(`extras: computers fly for them (${had} of ${up} taken)`, [runs.every(r => r.ended), up > 40, had > 0.25 * up], [true, true, true]);
+  check('... and the same seed plays the same match', play(21, 2).trace === runs[0].trace, true);
+}
+
+/* ── The last seconds ──────────────────────────────────────────────────── */
+
+{
+  const m = game('paint');
+  toPlay(m);
+  m.roundTime = G.PAINT_TIME - 7;
+  m.events.length = 0;
+  const heard = [];
+  for (let k = 0; k < 120 * 8; k++) { G.step(m); for (const e of m.events) if (e.type === 'tick') heard.push([e.n, Math.round(G.PAINT_TIME - m.roundTime)]); m.events.length = 0; }
+  check('paint: the last five seconds are counted, each once', heard, [[5, 5], [4, 4], [3, 3], [2, 2], [1, 1]]);
+  const t = game('tag', { players: [{ id: 0 }, { id: 1 }, { id: 2 }] });
+  toPlay(t);
+  t.ships.forEach((s, k) => put(t, k, 20 + 50 * k, 20 + 30 * k, 0, 0));
+  const ticks = [];
+  for (let k = 0; k < 120 * 25; k++) { G.step(t); for (const e of t.events) if (e.type === 'tick') ticks.push(e.n); t.events.length = 0; }
+  check('tag: the last three seconds of each fuse are counted: two fuses, with three players', [ticks, t.phase], [[3, 2, 1, 3, 2, 1], 'roundEnd']);
 }
 
 console.log(`\n${checks - failures.length}/${checks} checks passed`);

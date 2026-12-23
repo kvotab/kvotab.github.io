@@ -13,7 +13,9 @@
                                 draw), match; football's kick (arg: the
                                 ball's speed), post, clack, respawn, goal;
                                 the other games' splat, tag, chime, zone,
-                                gate, lap, spare, burst
+                                gate, lap, spare, burst; tick (arg: the
+                                seconds left), shield, extra, sweep
+     TG_SOUND.names             every name play() knows
    ========================================================================== */
 
 const TG_SOUND = (() => {
@@ -127,6 +129,11 @@ const TG_SOUND = (() => {
     lap() { [784, 988, 1175].forEach((f, i) => tone('triangle', f, f, 0.1, 0.1, i * 0.07)); },
     spare() { [523.25, 392, 523.25].forEach((f, i) => tone('triangle', f, f, 0.14, 0.12, i * 0.1)); },
     burst() { if (thin('burst', 0.2)) { tone('sine', 120, 60, 0.18, 0.12); noise(0.12, 0.06, 900, 200); } },
+    // the last seconds, each a little higher
+    tick(left) { const f = 720 * Math.pow(2, (5 - Math.min(5, left || 1)) / 12); tone('square', f, f, 0.05, 0.05); },
+    shield() { tone('triangle', 1240, 830, 0.22, 0.13); tone('sine', 1865, 1245, 0.18, 0.06, 0.02); },
+    extra() { [659.25, 987.77].forEach((f, i) => tone('triangle', f, f, 0.11, 0.12, i * 0.07)); },
+    sweep() { noise(0.4, 0.2, 500, 5200); tone('sine', 260, 780, 0.3, 0.08); },
   };
 
   function play(name, arg) {
@@ -139,5 +146,6 @@ const TG_SOUND = (() => {
     setOn(v) { on = !!v; },
     isOn: () => on,
     play,
+    names: Object.keys(SOUNDS),
   };
 })();

@@ -4,7 +4,8 @@ A party game for up to eight players on one screen: an iPad or a phone on the
 table, or a computer's keyboard, mouse and gamepads. Each player has one
 button, or two. Your ship circles and throws spheres of your colour; tap to fly
 off along the tangent, tap again to circle. The last ship left takes the round.
-Eight more games are played with the same buttons.
+Eight more games are played with the same buttons, and in Mixed every round is
+another game.
 
 **Page:** [`tangent.html`](../tangent.html) · **On the web:** <https://kvotab.se/tangent.html>
 
@@ -36,11 +37,19 @@ the pages at the top of the repository but not the history (drop `--depth 1` to
 have it). Serve it as above. The other pages come along, but each needs its own
 folder.
 
+`tests/test-webkit.py` tries the page in Safari's engine with a program that is
+among the drawing game's tests. For it, add that game's folder:
+
+```sh
+git sparse-checkout add cyklar
+```
+
 ## What is in this folder
 
 | Path | What it is |
 |---|---|
 | `js/tangent-game.js` | the game itself: the players, the arena, the rules of each game, and the computer players |
+| `js/tangent-book.js` | what is kept about the players: their names, who played last, and what each did in a match |
 | `js/tangent.js` | the page: seating the players, their taps, the arena drawn, the rounds and the menus |
 | `js/tangent-sound.js` | short sounds made with Web Audio, with no files |
 | `css/tangent.css` | the page's layout |
@@ -49,8 +58,10 @@ folder.
 ## Tests
 
 ```sh
-node tangent/tests/test-game.js     # the rules, about 8 s
-python3 tangent/tests/test-ui.py    # needs a server and a headless Chrome
+node tangent/tests/test-game.js        # the rules, about 9 s
+node tangent/tests/test-book.js        # the players' names and results, about 1 s
+python3 tangent/tests/test-ui.py       # needs a server and a headless Chrome
+python3 tangent/tests/test-webkit.py   # Safari's engine: needs a server and a Mac with swiftc
 ```
 
 [tests/README.md](tests/README.md) says what each test checks and against what,

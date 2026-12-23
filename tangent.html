@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Tangent — kvot ab</title>
-  <meta name="description" content="Tangent is a party game for up to eight players on one screen: an iPad or a phone on the table, or a computer's keyboard, mouse and gamepads. Each player has one button, or two. Your ship circles and throws spheres of your colour; tap to fly off along the tangent, tap again to circle. The last ship left takes the round. Eight more games: football, paint, tag, collecting stars, king of the circle, light trails, a race, and everyone together against a cannon.">
+  <meta name="description" content="Tangent is a party game for up to eight players on one screen: an iPad or a phone on the table, or a computer's keyboard, mouse and gamepads. Each player has one button, or two. Your ship circles and throws spheres of your colour; tap to fly off along the tangent, tap again to circle. The last ship left takes the round. Nine more games: football, paint, tag, collecting stars, king of the circle, light trails, a race, everyone together against a cannon, and a mix with another game each round. Computers make up the numbers.">
   <link rel="canonical" href="https://kvotab.se/tangent.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
@@ -35,7 +35,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./tangent/css/tangent.css?v=20261129b">
+  <link rel="stylesheet" href="./tangent/css/tangent.css?v=20261222">
   <!-- The page's own mark, in the kvot mark's language (see tangent-icon.svg):
        a T, the radius meeting its tangent line. The 32 px PNG comes first, for
        a browser that will not take an SVG (Safari before version 26); Chrome
@@ -83,55 +83,84 @@
             <span class="kvot-fullwin" data-parts="full"></span>
           </div>
         </div>
-        <!-- The game: a button that opens the list of games (tg-modes) -->
-        <div class="tg-moderow">
-          <span class="tg-seg-label" id="tg-mode-label" data-t="modeLabel">Game</span>
-          <button type="button" class="tg-modebtn" id="tg-modebtn" aria-haspopup="dialog" aria-labelledby="tg-mode-label tg-modename">
-            <span id="tg-modename">Last ship</span>
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"
-                 stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
-          </button>
-          <span class="tg-modedesc" id="tg-modedesc"></span>
+        <!-- What scrolls when the card is taller than its room: the bar above
+             and Start below are always in view. On a phone on its side the
+             two parts stand beside each other. -->
+        <div class="tg-card-body tg-lobby-body" id="tg-lobby-body">
+          <!-- the game: a button that opens the list of games (tg-modes), and
+               how it is played -->
+          <div class="tg-lobby-side">
+            <span class="tg-sr" id="tg-mode-label" data-t="modeLabel">Game</span>
+            <button type="button" class="tg-modebtn" id="tg-modebtn" aria-haspopup="dialog" aria-labelledby="tg-mode-label tg-modename" aria-describedby="tg-modedesc">
+              <svg class="tg-pic" aria-hidden="true"><use id="tg-modepic" href="#tg-pic-ships"/></svg>
+              <span class="tg-modebtn-text">
+                <span class="tg-modename" id="tg-modename">Last ship</span>
+                <span class="tg-modedesc" id="tg-modedesc"></span>
+              </span>
+              <svg class="tg-chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"
+                   stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+            </button>
+            <div class="tg-opts">
+              <div class="tg-seg" id="tg-target" role="group" aria-labelledby="tg-target-label">
+                <span class="tg-seg-label" id="tg-target-label" data-t="firstTo">First to</span>
+                <button type="button" data-target="3" aria-pressed="false">3</button>
+                <button type="button" data-target="5" aria-pressed="true">5</button>
+                <button type="button" data-target="7" aria-pressed="false">7</button>
+                <button type="button" data-target="10" aria-pressed="false">10</button>
+              </div>
+              <div class="tg-seg" id="tg-balls" role="group" aria-labelledby="tg-balls-label" hidden>
+                <span class="tg-seg-label" id="tg-balls-label" data-t="balls">Balls</span>
+                <button type="button" data-balls="1" aria-pressed="true">1</button>
+                <button type="button" data-balls="2" aria-pressed="false">2</button>
+                <button type="button" data-balls="3" aria-pressed="false">3</button>
+              </div>
+              <button type="button" class="tg-toggle" id="tg-teams" aria-pressed="false" hidden>
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>
+                <span data-t="teamsLabel">Teams</span>
+              </button>
+              <button type="button" class="tg-toggle" id="tg-extras" aria-pressed="false" hidden>
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>
+                <span data-t="extras">Extras</span>
+              </button>
+            </div>
+          </div>
+          <div class="tg-lobby-main">
+            <p class="tg-lead" id="tg-lead-touch" data-t="leadTouch">Tap the edge of the screen where you sit: that spot is your button.</p>
+            <p class="tg-lead" id="tg-lead-keys" data-t="leadKeys">Press any key, or click any mouse button: that key or button is yours.</p>
+            <!-- how the buttons are set (one or two each, tapped or held); a
+                 click opens the settings, where they are chosen -->
+            <button type="button" class="tg-ctl" id="tg-ctl">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"
+                   stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 6.2A5.4 5.4 0 1 0 13.4 9.4"/><path d="M13.6 2.8v3.6H10"/></svg>
+              <span id="tg-ctl-text">One button each: tap to circle clockwise, tap again to fly straight on.</span>
+            </button>
+            <div class="tg-plhead">
+              <h2 id="tg-players-title" data-t="players">Players</h2>
+              <button type="button" class="tg-btn tg-btn-add" id="tg-addbot" data-t-label="addBotLabel" aria-label="Add a computer player" title="Add a computer player">
+                <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
+                <span data-t="addBot">Computer</span>
+              </button>
+            </div>
+            <ul class="tg-players" id="tg-players" aria-labelledby="tg-players-title"></ul>
+            <!-- while no one is there: the players of the last match, or a
+                 match against computers at once -->
+            <div class="tg-quick" id="tg-quick">
+              <button type="button" class="tg-quickbtn" id="tg-same" hidden>
+                <span class="tg-quick-what" data-t="samePlayers">Same players as last time</span>
+                <span class="tg-quick-who" id="tg-same-who"></span>
+              </button>
+              <button type="button" class="tg-quickbtn" id="tg-solo">
+                <span class="tg-quick-what" data-t="playNow">Play now, against computers</span>
+                <span class="tg-quick-who" id="tg-solo-how"></span>
+              </button>
+            </div>
+          </div>
         </div>
-        <div class="tg-lobby-main">
-          <p class="tg-lead" id="tg-lead-touch" data-t="leadTouch">Tap the edge of the screen where you sit: that spot is your button.</p>
-          <p class="tg-lead" id="tg-lead-keys" data-t="leadKeys">Press any key, or click any mouse button: that key or button is yours.</p>
-          <!-- how the buttons are set (one or two each, tapped or held); a
-               click opens the settings, where they are chosen -->
-          <button type="button" class="tg-ctl" id="tg-ctl">
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"
-                 stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 6.2A5.4 5.4 0 1 0 13.4 9.4"/><path d="M13.6 2.8v3.6H10"/></svg>
-            <span id="tg-ctl-text">One button each: tap to circle clockwise, tap again to fly straight on.</span>
-          </button>
-          <ul class="tg-players" id="tg-players"></ul>
-        </div>
-        <div class="tg-lobby-side">
-          <button type="button" class="tg-btn tg-btn-add" id="tg-addbot" data-t-label="addBotLabel" aria-label="Add a computer player" title="Add a computer player">
-            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
-            <span data-t="addBot">Computer</span>
-          </button>
-          <div class="tg-seg" id="tg-target" role="group" aria-labelledby="tg-target-label">
-            <span class="tg-seg-label" id="tg-target-label" data-t="firstTo">First to</span>
-            <button type="button" data-target="3" aria-pressed="false">3</button>
-            <button type="button" data-target="5" aria-pressed="true">5</button>
-            <button type="button" data-target="7" aria-pressed="false">7</button>
-            <button type="button" data-target="10" aria-pressed="false">10</button>
-          </div>
-          <div class="tg-seg tg-balls" id="tg-balls" role="group" aria-labelledby="tg-balls-label" hidden>
-            <span class="tg-seg-label" id="tg-balls-label" data-t="balls">Balls</span>
-            <button type="button" data-balls="1" aria-pressed="true">1</button>
-            <button type="button" data-balls="2" aria-pressed="false">2</button>
-            <button type="button" data-balls="3" aria-pressed="false">3</button>
-          </div>
-          <div class="tg-seg tg-teams" id="tg-teams" role="group" aria-labelledby="tg-teams-label" hidden>
-            <span class="tg-seg-label" id="tg-teams-label" data-t="teamsLabel">Teams</span>
-            <button type="button" data-teams="0" aria-pressed="true" data-t="off">Off</button>
-            <button type="button" data-teams="1" aria-pressed="false" data-t="on">On</button>
-          </div>
+        <div class="tg-card-foot">
+          <p class="tg-note" id="tg-note" role="status"></p>
           <button type="button" class="tg-btn tg-btn-go" id="tg-start" data-t="start">Start</button>
           <p class="tg-enter" id="tg-enter" data-t="enterStarts">or press Enter</p>
         </div>
-        <p class="tg-note" id="tg-note" role="status"></p>
       </section>
 
       <section class="tg-card tg-pause" id="tg-pause" aria-labelledby="tg-pause-title" hidden>
@@ -145,10 +174,18 @@
       </section>
 
       <section class="tg-card tg-over" id="tg-over" aria-labelledby="tg-over-title" hidden>
-        <h2 id="tg-over-title"></h2>
-        <ol class="tg-standings" id="tg-standings"></ol>
-        <div class="tg-stack tg-stack-row">
+        <div class="tg-over-head">
+          <span class="tg-over-sign" id="tg-over-sign"></span>
+          <h2 id="tg-over-title"></h2>
+        </div>
+        <div class="tg-card-body">
+          <ol class="tg-standings" id="tg-standings"></ol>
+          <!-- who took each round, in order -->
+          <ol class="tg-rounds" id="tg-rounds" data-t-name="roundsLabel" aria-label="Round by round"></ol>
+        </div>
+        <div class="tg-card-foot tg-over-foot">
           <button type="button" class="tg-btn tg-btn-go" id="tg-again" data-t="again">Play again</button>
+          <button type="button" class="tg-btn" id="tg-another" aria-haspopup="dialog" data-t="another">Another game</button>
           <button type="button" class="tg-btn" id="tg-toplayers" data-t="players">Players</button>
         </div>
       </section>
@@ -192,34 +229,149 @@
     <button type="button" class="tg-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
   </div>
   <div class="tg-dialog-body">
-    <label class="tg-check"><input type="checkbox" id="tg-sound" checked> <span data-t="sound">Sound</span></label>
-    <div class="tg-setrow" id="tg-set-fsrow"><button type="button" class="tg-btn" id="tg-set-fs" aria-pressed="false" hidden>Full screen</button></div>
+    <div class="tg-setrow">
+      <label class="tg-check"><input type="checkbox" id="tg-sound" checked> <span data-t="sound">Sound</span></label>
+      <button type="button" class="tg-btn" id="tg-set-fs" aria-pressed="false" hidden>Full screen</button>
+    </div>
     <!-- the buttons: how many each, which way one button turns, tapped or held -->
-    <fieldset class="tg-langs tg-ctlset" id="tg-set-buttons">
+    <fieldset class="tg-set tg-ctlset" id="tg-set-buttons">
       <legend data-t="setButtons">Buttons per player</legend>
       <label class="tg-check"><input type="radio" name="tg-buttons" value="1"> <span data-t="buttons1">One: every ship turns the same way</span></label>
       <label class="tg-check"><input type="radio" name="tg-buttons" value="2"> <span data-t="buttons2">Two: one turns left, the other right</span></label>
     </fieldset>
-    <fieldset class="tg-langs tg-ctlset" id="tg-set-spin">
+    <fieldset class="tg-set tg-ctlset tg-set-row" id="tg-set-spin">
       <legend data-t="setSpin">With one button, the ships turn</legend>
       <label class="tg-check"><input type="radio" name="tg-spin" value="1"> <span data-t="spinCw">Clockwise</span></label>
       <label class="tg-check"><input type="radio" name="tg-spin" value="-1"> <span data-t="spinCcw">Anticlockwise</span></label>
     </fieldset>
-    <fieldset class="tg-langs tg-ctlset" id="tg-set-hold">
+    <fieldset class="tg-set tg-ctlset" id="tg-set-hold">
       <legend data-t="setPress">Pressing</legend>
       <label class="tg-check"><input type="radio" name="tg-hold" value="0"> <span data-t="pressTap">Tap to turn, tap again to fly straight on</span></label>
       <label class="tg-check"><input type="radio" name="tg-hold" value="1"> <span data-t="pressHold">Hold to turn, let go to fly straight on</span></label>
     </fieldset>
-    <fieldset class="tg-langs">
+    <fieldset class="tg-set tg-set-row" id="tg-set-speed">
+      <legend data-t="setSpeed">Speed of the game</legend>
+      <label class="tg-check"><input type="radio" name="tg-speed" value="slow"> <span data-t="speed_slow">Slow</span></label>
+      <label class="tg-check"><input type="radio" name="tg-speed" value="normal"> <span data-t="speed_normal">Normal</span></label>
+      <label class="tg-check"><input type="radio" name="tg-speed" value="fast"> <span data-t="speed_fast">Fast</span></label>
+    </fieldset>
+    <fieldset class="tg-set tg-set-row">
       <legend data-t="language">Language</legend>
       <label class="tg-check"><input type="radio" name="tg-lang" value="en"> <span lang="en">English</span></label>
       <label class="tg-check"><input type="radio" name="tg-lang" value="sv"> <span lang="sv">Svenska</span></label>
     </fieldset>
-    <div class="tg-dialog-foot">
-      <button type="button" class="tg-btn tg-btn-go" data-close data-t="done">Done</button>
+    <!-- the names people have played under, kept in this browser -->
+    <div class="tg-setrow tg-set-names" id="tg-set-names" hidden>
+      <span data-t="namesKept">Names people have played under are kept in this browser.</span>
+      <button type="button" class="tg-btn" id="tg-forget" data-t="forget">Forget the names</button>
     </div>
   </div>
+  <div class="tg-dialog-foot">
+    <button type="button" class="tg-btn tg-btn-go" data-close data-t="done">Done</button>
+  </div>
 </dialog>
+
+<!-- One player: the name, the colour and shape, a computer's level, a shield. -->
+<dialog class="tg-dialog tg-who" id="tg-who" aria-labelledby="tg-who-title">
+  <form method="dialog" id="tg-who-form">
+    <div class="tg-dialog-head">
+      <span class="tg-who-sign" id="tg-who-sign"></span>
+      <h2 id="tg-who-title">Red</h2>
+      <button type="button" class="tg-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+    </div>
+    <div class="tg-dialog-body">
+      <div class="tg-who-namerow" id="tg-who-namerow">
+        <label for="tg-who-name" data-t="whoName">Name</label>
+        <input type="text" id="tg-who-name" maxlength="12" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="done">
+        <div class="tg-who-known" id="tg-who-known" role="group" data-t-name="whoKnown" aria-label="Names used before"></div>
+      </div>
+      <fieldset class="tg-set" id="tg-who-levels">
+        <legend data-t="whoLevel">How well the computer plays</legend>
+        <div class="tg-seg" id="tg-who-level">
+          <button type="button" data-level="easy" aria-pressed="false" data-t="easy">easy</button>
+          <button type="button" data-level="normal" aria-pressed="true" data-t="normal">normal</button>
+          <button type="button" data-level="hard" aria-pressed="false" data-t="hard">hard</button>
+        </div>
+      </fieldset>
+      <fieldset class="tg-set">
+        <legend data-t="whoColour">Colour and shape</legend>
+        <div class="tg-swatches" id="tg-who-colours"></div>
+      </fieldset>
+      <label class="tg-check tg-who-shieldrow"><input type="checkbox" id="tg-who-shield">
+        <span><b data-t="shield">Shield</b> <span data-t="shieldWhy">The first hit in each round does nothing, in Last ship and Light trails: for someone who needs a little help.</span></span></label>
+    </div>
+    <div class="tg-dialog-foot">
+      <button type="button" class="tg-btn" id="tg-who-remove" data-t="removeIt">Remove</button>
+      <button type="submit" class="tg-btn tg-btn-go" data-t="done">Done</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- A picture of each game, for the Game button, the list of games and the
+     rounds of a mixed match: two tones, the text's colour and --tg-pic. -->
+<svg class="tg-pics" aria-hidden="true" focusable="false">
+  <symbol id="tg-pic-ships" viewBox="0 0 48 48">
+    <circle class="tg-p-line tg-p-faint" cx="21" cy="22" r="12"/>
+    <circle class="tg-p-ink" cx="29.5" cy="13.5" r="5.4"/>
+    <circle class="tg-p-hue" cx="39.5" cy="25" r="3"/><circle class="tg-p-hue" cx="33" cy="37.5" r="3"/><circle class="tg-p-hue" cx="18.5" cy="42.5" r="3"/><circle class="tg-p-hue" cx="4.5" cy="36" r="3"/>
+  </symbol>
+  <symbol id="tg-pic-ball" viewBox="0 0 48 48">
+    <path class="tg-p-line tg-p-faint" d="M3 16.5h11M3 24h11M3 31.5h11M8.5 9v30"/>
+    <path class="tg-p-line" d="M3 9h11.5v30H3"/>
+    <circle class="tg-p-line" cx="32" cy="24" r="11.5"/>
+    <path class="tg-p-hue" d="M32 18.4l5.3 3.9-2 6.2h-6.6l-2-6.2z"/>
+    <path class="tg-p-line" d="M32 18.4v-5.6M37.3 22.3l5.2-1.6M35.3 28.5l3.2 4.4M28.7 28.5l-3.2 4.4M26.7 22.3l-5.2-1.6"/>
+  </symbol>
+  <symbol id="tg-pic-paint" viewBox="0 0 48 48">
+    <path class="tg-p-ink tg-p-pale" d="M4 4h20v10H4zM4 14h10v10H4zM34 24h10v10H34zM24 34h20v10H24z"/>
+    <path class="tg-p-hue" d="M4 34h20v10H4zM4 24h30v10H4zM14 14h30v10H14zM24 4h10v10H24z"/>
+    <circle class="tg-p-ink" cx="39" cy="9" r="6"/>
+  </symbol>
+  <symbol id="tg-pic-tag" viewBox="0 0 48 48">
+    <circle class="tg-p-line tg-p-faint" cx="24" cy="25" r="16"/>
+    <path class="tg-p-line tg-p-huel tg-p-wide" d="M24 9a16 16 0 1 0 15.2 11"/>
+    <circle class="tg-p-ink" cx="24" cy="25" r="6.4"/>
+    <path class="tg-p-line tg-p-huel" d="M39.2 13.8V9M44.4 16.6l3-2.6M35.4 13.4l-2.2-3.6"/>
+  </symbol>
+  <symbol id="tg-pic-collect" viewBox="0 0 48 48">
+    <path class="tg-p-hue" d="M20 9l4.6 9.6 10.4 1.4-7.6 7.3 1.9 10.4L20 32.6l-9.3 5.1 1.9-10.4L5 20l10.4-1.4z"/>
+    <path class="tg-p-ink" d="M38.5 5l1.9 4 4.4.6-3.2 3 .8 4.4-3.9-2.1-3.9 2.1.8-4.4-3.2-3 4.4-.6zM39.5 32l1.5 3.2 3.5.5-2.5 2.4.6 3.5-3.1-1.7-3.1 1.7.6-3.5-2.5-2.4 3.5-.5z"/>
+  </symbol>
+  <symbol id="tg-pic-king" viewBox="0 0 48 48">
+    <circle class="tg-p-line" cx="24" cy="24" r="19.5" stroke-dasharray="5.2 3.55"/>
+    <path class="tg-p-hue" d="M12.5 17l6.2 5.4L24 14l5.3 8.4 6.2-5.4-2.2 15.5H14.7z"/>
+  </symbol>
+  <symbol id="tg-pic-coop" viewBox="0 0 48 48">
+    <path class="tg-p-line tg-p-wide" d="M24 24l8-8"/>
+    <circle class="tg-p-ink" cx="24" cy="24" r="6.4"/>
+    <circle class="tg-p-hue" cx="24" cy="5.6" r="4.2"/><circle class="tg-p-hue" cx="7.6" cy="35.4" r="4.2"/><circle class="tg-p-hue" cx="40.4" cy="35.4" r="4.2"/>
+    <path class="tg-p-line tg-p-faint" d="M31.6 8.6a17.6 17.6 0 0 1 9.6 18.6M34 38.8a17.6 17.6 0 0 1-20 0M6.8 27.2a17.6 17.6 0 0 1 9.6-18.6"/>
+  </symbol>
+  <symbol id="tg-pic-trails" viewBox="0 0 48 48">
+    <path class="tg-p-line tg-p-wide tg-p-huel" d="M4 40c16 4 20-6 16-15S24 8 36 12"/>
+    <circle class="tg-p-hue" cx="38.5" cy="13" r="5"/>
+    <path class="tg-p-line tg-p-wide" d="M44 30c-8 2-10 12-20 12"/>
+    <path class="tg-p-line tg-p-wide" d="M4 22c2-8 6-14 11.5-15"/>
+    <circle class="tg-p-ink" cx="17.5" cy="6.5" r="4.6"/>
+  </symbol>
+  <symbol id="tg-pic-race" viewBox="0 0 48 48">
+    <ellipse class="tg-p-line" cx="24" cy="25" rx="20" ry="16"/>
+    <ellipse class="tg-p-ink tg-p-pale" cx="24" cy="25" rx="9.5" ry="6.5"/>
+    <circle class="tg-p-hue" cx="4.8" cy="25" r="4"/><circle class="tg-p-hue" cx="34.5" cy="11.4" r="4"/><circle class="tg-p-hue" cx="34.5" cy="38.6" r="4"/>
+    <circle class="tg-p-ink" cx="14.5" cy="11.2" r="4.8"/>
+  </symbol>
+  <symbol id="tg-pic-mix" viewBox="0 0 48 48">
+    <path class="tg-p-line tg-p-wide" d="M4 34h7c11 0 14-20 25-20h5M35.5 7.5L42 14l-6.5 6.5"/>
+    <path class="tg-p-line tg-p-wide tg-p-huel" d="M4 14h7c4.5 0 7.6 3.3 10.2 7.2M26.8 27.6C29.3 31 32 34 36 34h5M35.5 27.5L42 34l-6.5 6.5"/>
+  </symbol>
+  <symbol id="tg-pic-cup" viewBox="0 0 48 48">
+    <path class="tg-p-hue" d="M14 6h20v13a10 10 0 0 1-20 0zM21 29h6v7h-6zM14 36h20v6H14z"/>
+    <path class="tg-p-line tg-p-huel" d="M14 10H6.5c0 8 3 11 8.5 11.5M34 10h7.5c0 8-3 11-8.5 11.5"/>
+  </symbol>
+  <symbol id="tg-pic-shield" viewBox="0 0 48 48">
+    <path class="tg-p-hue" d="M24 4l17 5.5v13C41 33 34 40.5 24 44.5 14 40.5 7 33 7 22.5v-13z"/>
+  </symbol>
+</svg>
 
 <div id="kvotmap"></div>
 
@@ -230,9 +382,10 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261221b"></script>
-<script src="./tangent/js/tangent-game.js?v=20261129b"></script>
-<script src="./tangent/js/tangent-sound.js?v=20261128b"></script>
-<script src="./tangent/js/tangent.js?v=20261129b"></script>
+<script src="./tangent/js/tangent-game.js?v=20261222"></script>
+<script src="./tangent/js/tangent-sound.js?v=20261222"></script>
+<script src="./tangent/js/tangent-book.js?v=20261222"></script>
+<script src="./tangent/js/tangent.js?v=20261222"></script>
 <script>
   KVOT.renderHeader('Tangent');
   KVOT.renderNav('tangent.html');

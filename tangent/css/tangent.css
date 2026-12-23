@@ -5,7 +5,8 @@
    touch screen or a phone the whole screen; during a match it covers the
    whole window. The arena is drawn on a canvas under everything; the
    waiting room, the pause and the match's end are cards over it. Nothing
-   scrolls but a card that is taller than its room.
+   scrolls but the middle of a card that is taller than its room: its bar
+   and its buttons are always in view.
    ========================================================================== */
 
 .tg-body {
@@ -21,6 +22,8 @@
   --tg-ink: #161b22;
   --tg-muted: #5d6773;
   --tg-card: rgba(255, 255, 255, 0.9);
+  /* the second tone of the games' pictures (tg-pics in tangent.html) */
+  --tg-pic: var(--accent-fill);
 }
 [data-theme="dark"] .tg-body {
   --tg-star: #ffd23a;
@@ -34,6 +37,7 @@
   --tg-ink: #e9ecef;
   --tg-muted: #9aa4b0;
   --tg-card: rgba(21, 26, 33, 0.9);
+  --tg-pic: var(--accent-line);
 }
 
 /* The page never scrolls as a whole, and a double tap does not zoom it.
@@ -84,7 +88,7 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 /* ── The card's own bar ───────────────────────────────────────────────── */
 
-.tg-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tg-head { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 14px 18px 12px; }
 .tg-homelink { display: none; border-radius: 6px; flex: none; }
 .tg-homelink:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 3px; }
 .tg-homelink img { display: block; width: 26px; height: 26px; }
@@ -151,8 +155,8 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 /* ── The cards ────────────────────────────────────────────────────────── */
 
-/* The cards sit in the middle, clear of the edges where the players tap
-   (--tg-edge, from the seats' size). */
+/* The cards sit in the middle, on a touch screen clear of the edges where
+   the players tap (--tg-edge, from the seats' size). */
 .tg-center {
   position: absolute;
   inset: 0;
@@ -165,13 +169,11 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 .tg-card {
   box-sizing: border-box;
-  width: min(460px, 100%);
+  display: flex;
+  flex-direction: column;
+  width: min(480px, 100%);
   max-height: 100%;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-  padding: 16px 18px 14px;
+  overflow: hidden;
   border: 1px solid var(--border-color);
   border-radius: 14px;
   background: var(--tg-card);
@@ -180,18 +182,31 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   box-shadow: 0 12px 34px var(--shadow-color);
   pointer-events: auto;
 }
-.tg-card h2 { margin: 0 0 10px; font-size: 1.2rem; font-weight: 600; }
+.tg-card h2 { margin: 0; font-family: var(--font-sans); font-size: 1.2rem; font-weight: 600; }
+.tg-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 2px 18px 14px;
+}
+.tg-card-foot { flex: none; padding: 10px 18px 12px; border-top: 1px solid var(--border-color); }
 
-.tg-lobby { display: grid; gap: 12px; }
-.tg-lead { margin: 0 0 6px; font-size: 0.98rem; line-height: 1.42; color: var(--text-secondary); }
-.tg-lead + .tg-lead { margin-top: 2px; }
+.tg-lobby-body { display: grid; gap: 14px; align-content: start; }
+/* a grid item never grows wider than the card for its text */
+.tg-lobby-body > *, .tg-player, .tg-standings li { min-width: 0; }
+.tg-lead { margin: 0 0 4px; font-size: 0.98rem; line-height: 1.42; color: var(--text-secondary); }
+/* no word left alone on a last line */
+.tg-lead, .tg-modedesc, .tg-modeitem-desc, #tg-ctl-text, .tg-note { text-wrap: pretty; }
 
 /* How the buttons are set: a quiet line that opens the settings. */
 .tg-ctl {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  margin: 2px 0 0;
+  margin: 0 0 0 -6px;
   padding: 4px 6px;
   border: 0;
   border-radius: 6px;
@@ -206,47 +221,177 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .tg-ctl svg { flex: none; margin-top: 2px; }
 .tg-ctl:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 
-.tg-players { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
-.tg-none { color: var(--text-muted); font-size: 0.95rem; padding: 6px 0; }
-.tg-player {
+/* ── The game ─────────────────────────────────────────────────────────── */
+
+.tg-pics { position: absolute; width: 0; height: 0; overflow: hidden; }
+.tg-pic { flex: none; display: block; width: 44px; height: 44px; }
+.tg-p-ink { fill: currentColor; }
+.tg-p-hue { fill: var(--tg-pic); }
+.tg-p-line { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.tg-p-huel { stroke: var(--tg-pic); }
+.tg-p-wide { stroke-width: 3.6; }
+.tg-p-faint { opacity: 0.45; }
+.tg-p-pale { opacity: 0.28; }
+
+/* The game: a button with its picture, opening the list of games. */
+.tg-modebtn {
   display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-modebtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.tg-modebtn-text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.tg-modename { font-size: 1.08rem; font-weight: 600; color: var(--text-primary); }
+.tg-modedesc { font-size: 0.88rem; line-height: 1.35; }
+.tg-chevron { flex: none; }
+
+/* How it is played: the points, the balls, teams, extras. */
+.tg-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 10px; }
+.tg-opts:not(:has(> :not([hidden]))) { display: none; }
+.tg-seg { display: inline-flex; align-items: center; gap: 4px; }
+.tg-seg-label { margin-right: 4px; font-size: 0.92rem; color: var(--text-secondary); white-space: nowrap; }
+.tg-seg button {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 1rem;
+  cursor: pointer;
+}
+.tg-seg button[aria-pressed="true"] { background: var(--text-primary); border-color: var(--text-primary); color: var(--bg-primary); font-weight: 600; }
+.tg-seg button:focus-visible, .tg-toggle:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.tg-toggle {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 40px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 1rem;
+  cursor: pointer;
+}
+.tg-toggle svg {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--input-border);
+  border-radius: 4px;
+  color: transparent;
+}
+.tg-toggle[aria-pressed="true"] { border-color: var(--text-primary); }
+.tg-toggle[aria-pressed="true"] svg { background: var(--text-primary); border-color: var(--text-primary); color: var(--bg-primary); }
+
+.tg-modelist { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); padding-top: 8px; }
+.tg-modeitem {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 2px 12px;
+  align-content: center;
+  align-items: center;
+  padding: 9px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-modeitem .tg-pic { width: 40px; height: 40px; }
+.tg-modeitem[aria-pressed="true"] { border-color: var(--accent-line); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.tg-modeitem:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.tg-modeitem-name { display: block; font-weight: 600; font-size: 1rem; color: var(--text-primary); }
+.tg-modeitem-desc { display: block; font-size: 0.86rem; line-height: 1.35; }
+
+/* ── The players ──────────────────────────────────────────────────────── */
+
+.tg-lobby-main { container-type: inline-size; }
+.tg-plhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+.tg-plhead h2 { font-size: 1rem; }
+.tg-btn-add { min-height: 40px; padding: 0 14px 0 11px; }
+
+/* Two to a row where there is room: the name over how they play. */
+.tg-players { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+@container (min-width: 380px) { .tg-players { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tg-none { grid-column: 1 / -1; color: var(--text-secondary); font-size: 0.95rem; padding: 2px 0 4px; }
+.tg-player {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  box-sizing: border-box;
   padding: 2px 3px 2px 10px;
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--tg-c) 40%, transparent);
   background: color-mix(in srgb, var(--tg-c) 9%, transparent);
 }
 .tg-shape { width: 20px; height: 20px; flex: none; display: block; }
-.tg-pl-name { font-weight: 600; white-space: nowrap; }
-/* How a player plays wraps (two buttons each make it long): a grid item
-   never grows wider than the card for its text. */
-.tg-lobby > *, .tg-player, .tg-standings li { min-width: 0; }
-.tg-pl-how {
-  flex: 1;
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 0.92rem;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
+.tg-pl-who { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; min-width: 0; }
+/* The name opens the player: name, colour, level, shield. */
+.tg-pl-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  box-sizing: border-box;
+  min-height: 26px;
+  margin-left: -6px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
 }
+.tg-pl-name:only-child { min-height: 38px; }
+.tg-pl-name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-pl-name svg { flex: none; color: var(--text-secondary); }
+.tg-pl-name .tg-pic { width: 15px; height: 15px; --tg-pic: var(--tg-c); }
+.tg-pl-how { color: var(--text-secondary); font-size: 0.84rem; line-height: 1.3; overflow-wrap: anywhere; padding-bottom: 2px; }
 .tg-pl-level {
-  margin-right: auto;
-  min-height: 32px;
+  min-height: 26px;
+  margin-bottom: 3px;
   padding: 0 10px;
   border: 1px solid var(--border-color);
-  border-radius: 16px;
+  border-radius: 13px;
   background: var(--bg-primary);
   color: var(--text-primary);
   font: inherit;
-  font-size: 0.9rem;
+  font-size: 0.84rem;
   cursor: pointer;
 }
-.tg-pl-x {
+.tg-pl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.tg-pl-end { display: flex; align-items: center; }
+.tg-pl-x, .tg-pl-team {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 36px;
-  height: 36px;
+  height: 38px;
   padding: 0;
   border: 0;
   border-radius: 8px;
@@ -257,9 +402,42 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   line-height: 1;
   cursor: pointer;
 }
-.tg-pl-x:focus-visible, .tg-pl-level:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.tg-pl-x:focus-visible, .tg-pl-team:focus-visible, .tg-pl-level:focus-visible, .tg-pl-name:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+/* Teams: each team's players under its name, side by side where there is room. */
+.tg-teamhead { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-weight: 600; color: var(--text-primary); }
+.tg-teamhead::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--tg-c); }
+/* narrow columns: the letters of the name before the pencil */
+.tg-teamed .tg-pl-name svg:last-child { display: none; }
+.tg-teamed :is(.tg-pl-x, .tg-pl-team) { width: 33px; }
+@container (min-width: 380px) {
+  .tg-players.tg-teamed { grid-auto-flow: row dense; }
+  .tg-teamed .tg-t0 { grid-column: 1; }
+  .tg-teamed .tg-t1 { grid-column: 2; }
+}
 
-.tg-lobby-side { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* No one there: the last match's players, or computers, at one press. */
+.tg-quick { display: grid; gap: 8px; margin-top: 6px; }
+.tg-quickbtn {
+  display: grid;
+  gap: 2px;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-quickbtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.tg-quick-what { font-weight: 600; }
+.tg-quick-who { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 0.86rem; color: var(--text-secondary); }
+.tg-quick-one { display: inline-flex; align-items: center; gap: 4px; }
+.tg-quick-one .tg-shape { width: 13px; height: 13px; }
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
 
 .tg-btn {
   display: inline-flex;
@@ -281,103 +459,61 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .tg-btn:disabled { opacity: 0.5; cursor: default; }
 .tg-btn-go { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; font-weight: 600; }
 .tg-btn-go[aria-disabled="true"] { opacity: 0.6; }
-#tg-start { flex: 1 0 100%; min-height: 50px; font-size: 1.12rem; letter-spacing: 0.02em; }
+#tg-start { width: 100%; min-height: 50px; font-size: 1.12rem; letter-spacing: 0.02em; }
 
-.tg-seg { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
-.tg-seg-label { margin-right: 4px; font-size: 0.92rem; color: var(--text-secondary); white-space: nowrap; }
-.tg-seg button {
-  min-width: 40px;
-  min-height: 40px;
-  padding: 0 6px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 1rem;
-  cursor: pointer;
-}
-.tg-seg button[aria-pressed="true"] { background: var(--text-primary); border-color: var(--text-primary); color: var(--bg-primary); font-weight: 600; }
-.tg-seg button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
-
-/* The game: a button with its name, opening the list of games. */
-.tg-moderow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.tg-modebtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 0 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 1rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-.tg-modebtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
-.tg-modedesc { flex: 1 0 100%; font-size: 0.88rem; line-height: 1.35; color: var(--text-secondary); }
-.tg-balls, .tg-teams { margin-left: 0; }
-
-.tg-modelist { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); padding-top: 8px; }
-.tg-modeitem {
-  display: grid;
-  gap: 2px;
-  align-content: start;
-  padding: 10px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.tg-modeitem[aria-pressed="true"] { border-color: var(--accent-line); box-shadow: inset 0 0 0 1px var(--accent-line); }
-.tg-modeitem:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
-.tg-modeitem-name { font-weight: 600; font-size: 1rem; }
-.tg-modeitem-desc { font-size: 0.86rem; line-height: 1.35; color: var(--text-secondary); }
-
-/* Football: a player's team, a button that moves them to the other. */
-.tg-pl-team {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--tg-c);
-  border-radius: 16px;
-  background: var(--tg-c);
-  color: #fff;
-  font: inherit;
-  font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.tg-pl-team:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
-[data-theme="dark"] .tg-pl-team { color: #0d1015; }
-.tg-player .tg-pl-team + .tg-pl-level { margin-left: 2px; }
-
-.tg-enter { flex: 1 0 100%; margin: -4px 0 0; text-align: center; font-size: 0.8rem; color: var(--text-muted); }
-.tg-note { margin: 0; min-height: 0; font-size: 0.92rem; color: var(--accent-text); }
+.tg-enter { margin: 5px 0 0; text-align: center; font-size: 0.8rem; color: var(--text-muted); }
+.tg-note { margin: 0 0 8px; font-size: 0.92rem; line-height: 1.35; color: var(--accent-text); }
 .tg-note:empty { display: none; }
 
-.tg-stack { display: grid; gap: 8px; }
-.tg-stack-row { grid-template-columns: 1fr 1fr; margin-top: 12px; }
-.tg-pause, .tg-over { width: min(380px, 100%); text-align: center; }
+/* ── The pause and the match's end ────────────────────────────────────── */
 
-.tg-standings { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; text-align: left; }
-.tg-standings li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; }
-.tg-standings li:first-child { background: var(--bg-secondary); }
-.tg-st-name { font-weight: 600; }
-.tg-st-how { flex: 1; min-width: 0; color: var(--text-secondary); font-size: 0.88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tg-st-score { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tg-stack { display: grid; gap: 8px; }
+.tg-pause { width: min(340px, 100%); padding: 16px 18px; overflow-y: auto; text-align: center; }
+.tg-pause h2 { margin-bottom: 10px; }
+
+.tg-over { width: min(460px, 100%); }
+.tg-over-head { flex: none; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 16px 18px 10px; text-align: center; }
+.tg-over-head h2 { font-size: 1.4rem; line-height: 1.2; }
+.tg-over-sign { flex: none; }
+.tg-over-sign:empty { display: none; }
+.tg-over-sign .tg-shape { width: 30px; height: 30px; }
+.tg-over-sign .tg-st-badge { display: block; width: 24px; height: 24px; }
+
+.tg-standings { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; text-align: left; }
+.tg-standings li { display: flex; align-items: center; gap: 9px; padding: 6px 10px; border-radius: 8px; }
+.tg-standings li.tg-st-first { background: var(--bg-secondary); }
+.tg-st-who { flex: 1; min-width: 0; }
+.tg-st-name { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-st-did { display: block; color: var(--text-secondary); font-size: 0.86rem; line-height: 1.3; }
+.tg-st-cups { flex: none; display: inline-flex; align-items: center; gap: 3px; color: var(--text-secondary); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.tg-st-cups .tg-pic { width: 17px; height: 17px; }
+.tg-st-score { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tg-st-badge { width: 14px; height: 14px; border-radius: 50%; flex: none; }
-.tg-st-team { display: flex; gap: 4px; }
-.tg-st-team .tg-shape { width: 16px; height: 16px; }
+/* teams: the players under their team's line */
+.tg-standings li.tg-st-of { padding: 3px 10px 3px 26px; }
+.tg-st-of .tg-shape { width: 15px; height: 15px; }
+.tg-st-of .tg-st-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.tg-st-of .tg-st-name { font-weight: 500; }
 .tg-standings li.tg-st-coop { justify-content: center; font-weight: 600; }
 
-/* The pause button, placed by tangent.js in the widest gap between seats. */
+/* Who took each round, in order: their sign, or in mixed the game's picture
+   in their colour; a dash for no one. */
+.tg-rounds { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 6px; }
+.tg-rounds:empty { display: none; }
+.tg-rounds li { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; color: var(--tg-c); --tg-pic: var(--tg-c); }
+.tg-rounds .tg-shape { width: 14px; height: 14px; }
+.tg-rounds .tg-st-badge { width: 12px; height: 12px; }
+.tg-rounds .tg-rd-none { width: 10px; height: 2px; border-radius: 1px; background: var(--text-muted); }
+.tg-rounds.tg-rounds-mixed li { width: 30px; height: 30px; }
+.tg-rounds-mixed .tg-pic { width: 28px; height: 28px; }
+.tg-over-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tg-over-foot .tg-btn-go { grid-column: 1 / -1; }
+/* For a moment after it comes up no press lands on it: a player pressing on
+   for the match must not start the next one. */
+.tg-card.tg-fresh { pointer-events: none; }
+
+/* The pause button, placed by tangent.js in the widest gap between seats; a
+   ship that flies by under it is seen through it. */
 .tg-pausebtn {
   position: absolute;
   z-index: 4;
@@ -389,7 +525,7 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   justify-content: center;
   border: 1px solid var(--border-color);
   border-radius: 50%;
-  background: var(--tg-card);
+  background: color-mix(in srgb, var(--tg-arena) 40%, transparent);
   color: var(--text-secondary);
   cursor: pointer;
 }
@@ -443,63 +579,164 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   overflow: hidden;
 }
 .tg-dialog[open] { display: flex; flex-direction: column; }
+.tg-dialog [hidden] { display: none !important; }
 .tg-dialog::backdrop { background: var(--overlay-bg); }
-.tg-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 10px 20px; border-bottom: 1px solid var(--border-color); }
+.tg-dialog-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 10px 20px; border-bottom: 1px solid var(--border-color); }
 .tg-dialog-head h2 { margin: 0; font-family: var(--font-sans); font-weight: normal; font-size: 1.4rem; }
 .tg-dialog-head .tg-iconbtn { background: transparent; }
-.tg-dialog-body { padding: 8px 20px 20px; overflow-y: auto; overscroll-behavior: contain; font-size: 0.95rem; line-height: 1.55; }
+.tg-dialog-body { flex: 1 1 auto; min-height: 0; padding: 8px 20px 20px; overflow-y: auto; overscroll-behavior: contain; font-size: 0.95rem; line-height: 1.55; }
 .tg-dialog-body h3 { margin: 16px 0 6px; font-size: 1rem; }
 .tg-dialog-body ul { margin: 6px 0; padding-left: 22px; }
 .tg-dialog-body li + li { margin-top: 6px; }
-.tg-check { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border-color); cursor: pointer; font-size: 1rem; }
+.tg-dialog-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 10px 20px 14px; border-top: 1px solid var(--border-color); }
+.tg-check { display: flex; gap: 11px; align-items: center; padding: 6px 0; cursor: pointer; font-size: 1rem; line-height: 1.35; }
 .tg-check input { flex: none; width: 18px; height: 18px; margin: 0; }
-.tg-setrow { padding: 12px 0; border-bottom: 1px solid var(--border-color); }
-.tg-setrow:has(> [hidden]) { display: none; }
-.tg-langs { margin: 8px 0 0; padding: 0; border: 0; }
-.tg-langs legend { padding: 8px 0 0; font-size: 0.85rem; color: var(--text-secondary); }
-.tg-langs .tg-check { padding: 9px 0; }
+
+/* The settings: a group for each thing to choose, short ones on one row. */
+.tg-setrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 6px 0 8px; }
+.tg-set { min-width: 0; margin: 0; padding: 4px 0 6px; border: 0; border-top: 1px solid var(--border-color); }
+/* the legend inside the group's line rather than across it */
+.tg-set legend { float: left; width: 100%; padding: 4px 0 2px; font-size: 0.85rem; color: var(--text-secondary); }
+.tg-set legend + * { clear: both; }
+.tg-set-row { display: flex; flex-wrap: wrap; gap: 0 24px; }
+.tg-set-names { margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--border-color); font-size: 0.92rem; color: var(--text-secondary); }
+.tg-set-names > span { flex: 1 1 200px; }
 /* one button's way, set aside while each player has two */
 .tg-ctlset:disabled { opacity: 0.5; }
 .tg-ctlset:disabled .tg-check { cursor: default; }
-.tg-dialog-foot { display: flex; justify-content: flex-end; margin-top: 16px; }
+
+/* One player: name, level, colour and shape, a shield. */
+.tg-who { width: min(440px, calc(100vw - 24px)); }
+.tg-who form { display: contents; }
+.tg-who .tg-dialog-head { justify-content: flex-start; }
+.tg-who .tg-dialog-head h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-who-sign .tg-shape { width: 26px; height: 26px; }
+.tg-who-namerow { display: grid; gap: 5px; padding: 6px 0 10px; }
+.tg-who-namerow label { font-size: 0.85rem; color: var(--text-secondary); }
+.tg-who-namerow input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--input-text);
+  font: inherit;
+  font-size: 1.05rem;
+}
+.tg-who-namerow input:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.tg-who-known { display: flex; flex-wrap: wrap; gap: 6px; }
+.tg-who-known:empty { display: none; }
+.tg-who-known button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+.tg-who .tg-seg button { min-width: 76px; }
+.tg-swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 2px 0 4px; }
+.tg-swatch {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 4px;
+  min-height: 62px;
+  padding: 6px 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.tg-swatch .tg-shape { width: 24px; height: 24px; }
+.tg-swatch span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-swatch[aria-pressed="true"] { border-color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--text-primary); font-weight: 600; }
+/* another player's: pressing it swaps the two */
+.tg-swatch.tg-taken { background: var(--bg-secondary); color: var(--text-secondary); }
+.tg-swatch:focus-visible, .tg-who-known button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.tg-who-shieldrow { align-items: flex-start; border-top: 1px solid var(--border-color); padding: 10px 0 2px; font-size: 0.95rem; }
+.tg-who-shieldrow input { margin-top: 2px; }
+#tg-who-remove { margin-right: auto; }
 
 .tg-noscript { position: fixed; inset: 40% 16px auto; text-align: center; font-family: var(--font-sans); }
 
 /* ── Small screens ────────────────────────────────────────────────────── */
 
+@media (max-width: 420px), (max-height: 500px) {
+  /* what can be pressed instead says as much */
+  .tg-none { display: none; }
+  /* once someone is there the room goes to the players (it is in the settings) */
+  .tg-lobby-main:has(.tg-player) .tg-ctl { display: none; }
+}
 @media (max-width: 420px) {
   .tg-title { font-size: 1.3rem; }
-  .tg-head { gap: 8px; }
+  .tg-head { gap: 8px; padding: 12px 12px 10px; }
   /* room for the name and three buttons: full screen is in the settings */
   #tg-fsbtn { display: none; }
-  .tg-card { padding: 12px 12px 12px; }
+  .tg-card-body { padding: 0 12px 12px; }
+  .tg-card-foot { padding: 8px 12px 10px; }
   .tg-lead { font-size: 0.93rem; }
-  .tg-seg { margin-left: 0; }
+  .tg-modebtn { gap: 10px; padding: 8px 10px; }
+  .tg-opts { gap: 8px 10px; }
+  .tg-over-head { padding: 14px 12px 8px; }
+  .tg-over-foot .tg-btn { padding: 0 6px; }
 }
 
-/* A phone on its side: the waiting room in two columns. */
+/* The smallest phones, and small ones with everything made larger. */
+@media (max-width: 340px) {
+  .tg-title { font-size: 1.1rem; }
+  .tg-head { gap: 6px; padding: 10px 10px 8px; }
+  .tg-head-end { gap: 4px; }
+  .tg-homelink img { width: 22px; height: 22px; }
+  .tg-iconbtn, .tg-head-end > .theme-toggle { width: 34px; height: 34px; }
+  .tg-card-body { padding: 0 10px 10px; }
+  .tg-card-foot { padding: 8px 10px 10px; }
+  /* narrower still where a scrollbar takes its part of the card */
+  .tg-opts .tg-seg { max-width: 100%; }
+  .tg-opts .tg-seg button { flex: 0 1 34px; min-width: 28px; padding: 0; }
+}
+
+/* A phone on its side: the players beside the game and Start. */
 @media (max-height: 500px) and (orientation: landscape) {
   .tg-iconbtn, .tg-head-end > .theme-toggle { width: 36px; height: 36px; }
   .tg-title { font-size: 1.25rem; }
   .tg-center { padding: 10px var(--tg-edge, 24px); }
   .tg-lobby {
-    width: min(720px, 100%);
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    column-gap: 16px;
-    row-gap: 6px;
-    padding: 10px 14px;
+    display: grid;
+    width: min(740px, 100%);
+    grid-template: "head head" auto "main side" minmax(0, 1fr) "main foot" auto / minmax(0, 1.2fr) minmax(0, 1fr);
   }
-  .tg-head, .tg-moderow, .tg-note { grid-column: 1 / -1; }
-  .tg-modedesc { flex: 1 1 200px; }
+  .tg-head { grid-area: head; padding: 8px 14px 6px; }
+  .tg-lobby-body { display: contents; }
+  .tg-lobby-main, .tg-lobby-side { min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+  .tg-lobby-main { grid-area: main; padding: 0 8px 10px 14px; }
+  .tg-lobby-side { grid-area: side; padding: 0 14px 8px 8px; }
+  .tg-lobby .tg-card-foot { grid-area: foot; padding: 6px 14px 10px 8px; border-top: 0; }
   .tg-lead { font-size: 0.88rem; line-height: 1.3; margin-bottom: 2px; }
-  .tg-players { margin-top: 6px; gap: 4px; }
-  .tg-player { min-height: 34px; }
-  .tg-pl-x { width: 32px; height: 32px; }
-  .tg-lobby-side { align-content: start; gap: 8px; }
-  .tg-seg { margin-left: 0; }
-  .tg-seg button { min-width: 36px; min-height: 36px; }
+  .tg-modebtn { min-height: 52px; padding: 5px 10px; }
+  .tg-modebtn .tg-pic { width: 34px; height: 34px; }
+  .tg-modedesc { font-size: 0.82rem; line-height: 1.25; }
+  .tg-opts { margin-top: 7px; gap: 6px 8px; }
+  .tg-seg button, .tg-toggle, .tg-btn-add { min-width: 36px; min-height: 36px; }
+  .tg-plhead { margin-top: 2px; }
+  .tg-players { margin-top: 5px; gap: 4px; }
   #tg-start { min-height: 44px; }
   .tg-btn { min-height: 40px; }
+  .tg-note { margin-bottom: 5px; font-size: 0.86rem; line-height: 1.25; }
+  .tg-over { width: min(560px, 100%); }
+  .tg-over-head { padding: 8px 14px 6px; }
+  .tg-over-foot { grid-template-columns: 1.3fr 1fr 1fr; padding: 8px 14px 10px; }
+  .tg-over-foot .tg-btn-go { grid-column: auto; }
+  .tg-dialog-body { padding-top: 4px; }
 }
 
 /* Hover only where there is hovering: a touch screen keeps a tapped
@@ -508,12 +745,19 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .tg-iconbtn:hover, .tg-head-end > .theme-toggle:hover, .tg-head-end > .kvot-fullwin > button[type]:hover {
     color: var(--text-primary); border-color: var(--accent-line); background: transparent; transform: none;
   }
-  .tg-pl-x:hover, .tg-pl-level:hover, .tg-ctl:hover { color: var(--text-primary); background: var(--bg-secondary); }
+  .tg-pl-x:hover, .tg-pl-team:hover, .tg-pl-level:hover, .tg-pl-name:hover, .tg-ctl:hover { color: var(--text-primary); background: var(--bg-secondary); }
   .tg-btn:hover:not(:disabled) { border-color: var(--accent-line); }
   .tg-btn-go:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
   .tg-pausebtn:hover { color: var(--text-primary); border-color: var(--accent-line); }
   .tg-ffbtn:hover { border-color: var(--accent-line); }
-  .tg-modebtn:hover, .tg-modeitem:hover { border-color: var(--accent-line); }
+  .tg-modebtn:hover, .tg-modeitem:hover, .tg-quickbtn:hover, .tg-toggle:hover, .tg-seg button:hover,
+  .tg-swatch:hover, .tg-who-known button:hover { border-color: var(--accent-line); }
+}
+
+/* The match's end comes up softly. */
+@media (prefers-reduced-motion: no-preference) {
+  .tg-over { animation: tg-rise 0.3s ease-out; }
+  @keyframes tg-rise { from { opacity: 0; transform: translateY(10px); } }
 }
 
 @media (prefers-reduced-motion: reduce) {

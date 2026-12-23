@@ -49,7 +49,16 @@
    wins) and
    race (three laps of checkpoints round an island). Together, everyone is
    on one side against spheres from a cannon and the walls, for as long as
-   they last. Paint, collect and king can be played in two teams.
+   they last. The last ship, paint, collect and king can be played in two
+   teams, and mixed (mode 'mix') plays another of the games each round: the
+   seven that have rounds and no teams of their own, each once before any
+   comes again. m.game is the game chosen, m.mode the one this round is.
+
+   A player can be given a shield, which takes the first hit of each round
+   where ships are destroyed one by one (the last ship, light trails). With
+   extras on, things to fly through come up on the last ship's floor: a
+   shield, three spheres at a time for a while, and a sweep that clears the
+   others' spheres round about.
 
    Units: the arena's short side is 100; time is in seconds. One step is
    1/120 s, and a match plays out the same for the same seed and the same
@@ -77,6 +86,7 @@ const TG_GAME = (() => {
   const SHRINK_TIME = 40;      // seconds they take
   const SHRINK_TO = 0.32;      // the share of each side that is left
   const COUNTDOWN = 3;
+  const MIX_COUNTDOWN = 5;     // mixed: time to see which game comes, the last 3 of it counted
   const SAFE = 1.2;            // seconds after the start a ship cannot be hit
   const SETTLE = 0.5;          // seconds the last ship must last to win
   const ROUND_END = 2.5;       // seconds between a round's end and the next
@@ -101,12 +111,13 @@ const TG_GAME = (() => {
   const MAX_BALLS = 3;
 
   // the other games
-  const MODES = ['ships', 'ball', 'paint', 'tag', 'collect', 'king', 'coop', 'trails', 'race'];
+  const MODES = ['ships', 'ball', 'paint', 'tag', 'collect', 'king', 'coop', 'trails', 'race', 'mix'];
+  const MIXED = ['ships', 'paint', 'tag', 'collect', 'king', 'trails', 'race'];   // the games mixed plays
   // who plays for whom: each for themselves, two teams always, two teams if
   // chosen, or everyone together against the arena
   const TEAMS = {
-    ships: 'never', ball: 'always', paint: 'optional', tag: 'never', collect: 'optional',
-    king: 'optional', coop: 'all', trails: 'never', race: 'never',
+    ships: 'optional', ball: 'always', paint: 'optional', tag: 'never', collect: 'optional',
+    king: 'optional', coop: 'all', trails: 'never', race: 'never', mix: 'never',
   };
   const PAINT_CELL = 4;        // the floor's squares
   const PAINT_TIME = 40;       // seconds a round of paint lasts
@@ -134,6 +145,19 @@ const TG_GAME = (() => {
   const TRAIL_FRESH = 1;       // seconds before a ship's own trail can destroy it
   const MAX_TRAIL = 6000;
   const CHECKPOINTS = 6, CHECK_R = 6.5, LAPS = 3;
+  const PAINT_TICKS = 5, TAG_TICKS = 3;   // the last seconds that are counted aloud
+
+  // a player's shield, and the last ship's extras
+  const SHIELDED = new Set(['ships', 'trails']);   // the games a player's shield counts in
+  const SHIELD_SAFE = 1.2;     // seconds a ship cannot be hit once its shield has taken a hit
+  const EXTRAS = ['shield', 'triple', 'sweep'];
+  const EXTRA_R = 3.2;
+  const EXTRA_FIRST = 4;       // seconds into a round when the first comes up
+  const EXTRA_EVERY = 6;       // seconds between them
+  const EXTRA_LIFE = 9;        // seconds one lies there: two on the floor at the most
+  const TRIPLE_TIME = 6;       // seconds a ship throws three spheres at a time
+  const TRIPLE_ANGLE = 0.3;    // radians between them
+  const SWEEP_R = 42;          // how far round a sweep clears
 
   /* How the computer players play. They look ahead `horizon` seconds every
      `think` seconds or so, tap `react` seconds after deciding, sometimes do
@@ -236,15 +260,20 @@ const TG_GAME = (() => {
       aspect,                  the arena's width over its height
       mode,                    'ships' (the last ship left), 'ball' (football),
                                'paint', 'tag', 'collect', 'king', 'coop'
-                               (together), 'trails' or 'race'
-      teams,                   paint, collect and king: in two teams
+                               (together), 'trails', 'race' or 'mix' (another
+                               game each round)
+      teams,                   the last ship, paint, collect and king: in two
+                               teams
       balls,                   football: how many balls, 1 to 3
-      players: [{ id, bot, start, team }],
+      extras,                  true: extras come up in the last ship, on its own
+                               and as one of the mixed games
+      players: [{ id, bot, start, team, shield }],
                                bot: null or 'easy' | 'normal' | 'hard';
                                start: where the player sits, { x, y } as
                                shares of the arena (a touch screen's seat), or
                                none to be spread round the arena;
-                               team: football's 0 or 1 (by turns if not given)
+                               team: football's 0 or 1 (by turns if not given);
+                               shield: true for a shield each round
       target,                  rounds (football: goals) to win the match
       seed,
       practice,                no spheres, no hits, no rounds: the waiting room
@@ -274,12 +303,14 @@ const TG_GAME = (() => {
       spin: o.spin === -1 ? -1 : 1,
       buttons: o.buttons === 2 ? 2 : 1,
       hold: !!o.hold,
-      mode: MODES.includes(o.mode) ? o.mode : 'ships',
+      game: MODES.includes(o.mode) ? o.mode : 'ships', mode: 'ships', bag: [],
+      extrasOn: !!o.extras,
       ballCount: clamp(Math.round(finite(o.balls) ? o.balls : 1), 1, MAX_BALLS),
       axis: size.w >= size.h ? 'x' : 'y',   // football: the goals are at the ends of this axis
       teams: [{ score: 0 }, { score: 0 }], balls: [], winTeam: -1, champTeam: -1,
       seed, rng: rng32(seed),
       round: 0, phase: 'countdown', t: 0, roundTime: 0, clock: 0, count: 0, settle: -1,
+      countdown: COUNTDOWN, ticked: 0,
       walls: { x0: 0, y0: 0, x1: size.w, y1: size.h }, closing: false,
       ships: [], bullets: [], nextId: 1,
       winner: -1, champion: -1,
@@ -290,11 +321,11 @@ const TG_GAME = (() => {
       paintCols: Math.ceil(size.w / PAINT_CELL), paintRows: Math.ceil(size.h / PAINT_CELL), paint: null,
       tally: new Float64Array(0), it: -1, fuse: 0, immune: new Float64Array(0),
       stars: [], zone: null, cannon: null, obstacles: [], course: null, prog: new Int32Array(0),
+      extras: [], extraWait: 0,
       trail: [], tgrid: { head: new Int32Array(cols * rows).fill(-1), next: new Int32Array(MAX_TRAIL).fill(-1) }, survived: 0, spares: 0,
     };
-    m.teamsOn = TEAMS[m.mode] === 'always' || (TEAMS[m.mode] === 'optional' && !!o.teams);
-    if (m.mode === 'race') makeCourse(m);
-    if (m.mode === 'coop') m.obstacles = [{ x: m.w / 2, y: m.h / 2, r: CANNON_R }];
+    if (m.game !== 'mix') m.mode = m.game;
+    m.teamsOn = TEAMS[m.game] === 'always' || (TEAMS[m.game] === 'optional' && !!o.teams);
     startRound(m);
     return m;
   }
@@ -305,7 +336,7 @@ const TG_GAME = (() => {
       ? { x: clamp(q.start.x, 0, 1), y: clamp(q.start.y, 0, 1) } : null;
     return {
       id: q.id != null ? q.id : i, bot: q.bot ? (BOTS[q.bot] ? q.bot : 'normal') : null, start, score: 0,
-      team: q.team === 0 || q.team === 1 ? q.team : i % 2,
+      team: q.team === 0 || q.team === 1 ? q.team : i % 2, shield: !!q.shield,
       held: 0, last: 0,   // the buttons down (bit 0 the one or the left, bit 1 the right), the last pressed
     };
   }
@@ -378,15 +409,45 @@ const TG_GAME = (() => {
       x: 0, y: 0, vx: 0, vy: 0,
       beat: BEAT_START * (0.5 + 0.5 * m.rng()), safe: SAFE, since: m.clock, knock: -1e9,
       taps: 0, kills: 0, mind: null,
+      shield: !!(m.players[i] && m.players[i].shield && SHIELDED.has(m.mode)), triple: 0,
     };
     place(s);
     return s;
   }
 
+  /* Mixed: this round's game, from a bag that holds each of them once and is
+     filled again when it is empty, so that none comes back before the others
+     have been, and never twice running. The waiting room flies the last
+     ship's way. */
+  function mixedGame(m) {
+    if (m.practice) return 'ships';
+    if (!m.bag.length) {
+      m.bag = MIXED.slice();
+      for (let k = m.bag.length - 1; k > 0; k--) {
+        const j = Math.floor(m.rng() * (k + 1));
+        const a = m.bag[k]; m.bag[k] = m.bag[j]; m.bag[j] = a;
+      }
+      // the next is taken from the end: never the one just played
+      const end = m.bag.length - 1;
+      if (m.round > 1 && m.bag[end] === m.mode) { m.bag[end] = m.bag[0]; m.bag[0] = m.mode; }
+    }
+    return m.bag.pop();
+  }
+
+  /* What stands on the game's floor: the race's island (and its course),
+     together's cannon. */
+  function setupGround(m) {
+    m.course = null;
+    m.obstacles = m.mode === 'coop' ? [{ x: m.w / 2, y: m.h / 2, r: CANNON_R }] : [];
+    if (m.mode === 'race') makeCourse(m);
+  }
+
   function startRound(m) {
     m.round += 1;
     m.phase = m.practice ? 'play' : 'countdown';
-    m.t = 0; m.roundTime = 0; m.count = 0; m.settle = -1; m.winner = -1;
+    m.t = 0; m.roundTime = 0; m.count = 0; m.settle = -1; m.winner = -1; m.ticked = 0;
+    if (m.game === 'mix') { m.mode = mixedGame(m); m.countdown = MIX_COUNTDOWN; }
+    setupGround(m);
     m.walls = { x0: 0, y0: 0, x1: m.w, y1: m.h };
     m.closing = false;
     m.bullets = [];
@@ -425,13 +486,28 @@ const TG_GAME = (() => {
     return i;
   }
 
+  /* The players after the one who left are numbered one lower, and so is
+     everything that is kept by a player's number: what is painted in their
+     colour, their counts, their trails, "it". */
   function removePlayer(m, i) {
     if (i < 0 || i >= m.players.length) return false;
+    const own = !m.teamsOn && m.mode !== 'coop';   // each player their own unit (see unitOf)
     m.players.splice(i, 1);
     m.ships.splice(i, 1);
     m.ships.forEach((s, k) => { s.i = k; });
+    const less = (k) => (k > i ? k - 1 : k);
     m.bullets = m.bullets.filter(b => b.owner !== i);
-    m.bullets.forEach(b => { if (b.owner > i) b.owner -= 1; });
+    m.bullets.forEach(b => { b.owner = less(b.owner); if (own) b.unit = less(b.unit); });
+    m.trail = m.trail.filter(q => q.o !== i);
+    m.trail.forEach(q => { q.o = less(q.o); });
+    m.balls.forEach(b => { b.last = b.last === i ? -1 : less(b.last); });
+    m.it = m.it === i ? -1 : less(m.it);
+    m.immune = m.immune.filter((v, k) => k !== i);
+    m.prog = m.prog.filter((v, k) => k !== i);
+    if (own) {
+      m.tally = m.tally.filter((v, k) => k !== i);
+      if (m.paint) m.paint.forEach((u, k) => { m.paint[k] = u === i ? -1 : less(u); });
+    }
     return true;
   }
 
@@ -548,9 +624,9 @@ const TG_GAME = (() => {
     if (m.phase === 'countdown') {
       // the ships circle where they start; nothing is thrown and nothing hits
       for (const s of m.ships) { s.th += s.spin * OMEGA * dt; place(s); }
-      const left = COUNTDOWN - m.t;
+      const left = m.countdown - m.t;
       const n = Math.ceil(left - 1e-9);
-      if (n > 0 && n !== m.count) { m.count = n; push(m, { type: 'count', n }); }
+      if (n > 0 && n <= COUNTDOWN && n !== m.count) { m.count = n; push(m, { type: 'count', n }); }
       if (left <= 1e-9) {
         m.phase = 'play'; m.t = 0; m.count = 0;
         push(m, { type: 'go' });
@@ -568,6 +644,7 @@ const TG_GAME = (() => {
     for (const s of m.ships) {
       if (!s.alive) continue;
       if (live && s.safe > 0) s.safe -= dt;
+      if (live && s.triple > 0) s.triple -= dt;
       if (s.mode === 'orbit') { s.th += s.spin * OMEGA * dt; place(s); }
       else { s.x += s.vx * dt; s.y += s.vy * dt; }
       if (bounceShip(m, s)) push(m, { type: 'wall', i: s.i, x: s.x, y: s.y });
@@ -592,6 +669,7 @@ const TG_GAME = (() => {
       case 'trails': trailsStep(m, dt, live); if (live && m.phase === 'play') checkRound(m); break;
       case 'race': raceStep(m, dt, live); break;
       default:
+        if (live && m.extrasOn) extrasStep(m, dt);
         moveBullets(m, dt);
         if (!m.practice) {
           fillGrid(m);
@@ -794,8 +872,13 @@ const TG_GAME = (() => {
   }
 
   function fire(m, s) {
+    throwSphere(m, s, s.th);
+    if (s.triple > 0) { throwSphere(m, s, s.th - TRIPLE_ANGLE); throwSphere(m, s, s.th + TRIPLE_ANGLE); }
+  }
+
+  function throwSphere(m, s, a) {
     if (m.bullets.length >= MAX_BULLETS) return;
-    const ux = Math.cos(s.th), uy = Math.sin(s.th);
+    const ux = Math.cos(a), uy = Math.sin(a);
     const off = SHIP_R + BULLET_R + 0.4;
     const paint = m.mode === 'paint', speed = paint ? PAINT_SPEED : BULLET_SPEED;
     m.bullets.push({
@@ -871,6 +954,7 @@ const TG_GAME = (() => {
       if (hit) {
         hit.dead = true;
         if (m.mode === 'king') { knock(m, s, hit); continue; }
+        if (shielded(m, s, hit.owner)) continue;
         s.alive = false;
         if (m.mode === 'coop') s.respawn = COOP_RESPAWN;
         else if (m.ships[hit.owner]) m.ships[hit.owner].kills += 1;
@@ -879,14 +963,30 @@ const TG_GAME = (() => {
     }
   }
 
+  /* A ship with a shield has it take the hit, and cannot be hit for a
+     moment after. True when it had one. */
+  function shielded(m, s, by) {
+    if (!s.shield) return false;
+    s.shield = false;
+    s.safe = SHIELD_SAFE;
+    push(m, { type: 'shield', i: s.i, by, x: s.x, y: s.y });
+    return true;
+  }
+
+  /* The last one flying takes the round, or with teams the last team that
+     has a ship. */
   function checkRound(m) {
     if (m.players.length < 2) return;
-    let alive = 0, last = -1;
-    for (const s of m.ships) if (s.alive) { alive++; last = s.i; }
-    if (alive <= 1 && m.settle < 0) m.settle = SETTLE;
+    let last = -1, more = false;
+    for (const s of m.ships) {
+      if (!s.alive) continue;
+      const u = unitOf(m, s.i);
+      if (last < 0) last = u; else if (u !== last) more = true;
+    }
+    if (!more && m.settle < 0) m.settle = SETTLE;
     if (m.settle >= 0) {
       m.settle -= STEP;
-      if (alive === 0 || m.settle <= 0) { endRound(m, alive === 1 ? last : -1); return; }
+      if (last < 0 || m.settle <= 0) { endRound(m, more ? -1 : last); return; }
     }
     if (m.roundTime >= MAX_ROUND) endRound(m, -1);
   }
@@ -931,6 +1031,7 @@ const TG_GAME = (() => {
     m.trail = [];
     m.tgrid.head.fill(-1);   // empty: a 0 would point at a trail point that is not there
     m.stars = [];
+    m.extras = []; m.extraWait = EXTRA_FIRST;
     switch (m.mode) {
       case 'paint':
         m.paint = new Int8Array(m.paintCols * m.paintRows).fill(-1);
@@ -1036,7 +1137,16 @@ const TG_GAME = (() => {
       }
     }
     if (m.bullets.some(b => b.dead)) m.bullets = m.bullets.filter(b => !b.dead);
+    if (live) ticks(m, PAINT_TIME - m.roundTime, PAINT_TICKS);
     if (live && m.roundTime >= PAINT_TIME) endRound(m, leader(m.tally));
+  }
+
+  /* The last seconds of a time that runs out, each said once. */
+  function ticks(m, left, from) {
+    const n = Math.ceil(left - 1e-9);
+    if (n < 1 || n > from || n === m.ticked) return;
+    m.ticked = n;
+    push(m, { type: 'tick', n });
   }
 
   function paintDisc(m, x, y, r, unit) {
@@ -1091,6 +1201,7 @@ const TG_GAME = (() => {
     if (alive <= 1) { endRound(m, alive === 1 ? last : -1); return; }
     if (m.it < 0 || !m.ships[m.it] || !m.ships[m.it].alive) newIt(m);
     m.fuse -= dt;
+    ticks(m, m.fuse, TAG_TICKS);
     if (m.fuse > 0) return;
     const s = m.ships[m.it];
     s.alive = false;
@@ -1316,7 +1427,7 @@ const TG_GAME = (() => {
     for (const s of m.ships) {
       if (!s.alive || s.safe > 0) continue;
       const by = trailHit(m, s.x, s.y, s.i, SHIP_R + TRAIL_R);
-      if (by < 0) continue;
+      if (by < 0 || shielded(m, s, by)) continue;
       s.alive = false;
       if (by !== s.i && m.ships[by]) m.ships[by].kills += 1;
       push(m, { type: 'die', i: s.i, by, x: s.x, y: s.y });
@@ -1399,8 +1510,54 @@ const TG_GAME = (() => {
       if (Math.hypot(s.x - q.x, s.y - q.y) >= SHIP_R + CHECK_R) continue;
       m.prog[s.i] += 1;
       const done = live && m.prog[s.i] >= goal;
-      push(m, { type: 'gate', i: s.i, k: (m.prog[s.i] - 1) % N, lap: Math.floor(m.prog[s.i] / N), x: q.x, y: q.y, done });
+      push(m, { type: 'gate', i: s.i, k: (m.prog[s.i] - 1) % N, lap: Math.floor(m.prog[s.i] / N), x: q.x, y: q.y, done, at: m.roundTime });
       if (done) { endRound(m, s.i); return; }
+    }
+  }
+
+  /* The last ship's extras: now and then one comes up well away from the
+     ships, and the first ship to fly through it has it. They keep inside
+     the walls as these close in. */
+  function extrasStep(m, dt) {
+    const W = m.walls, e = EXTRA_R + 1;
+    for (const q of m.extras) {
+      q.age += dt;
+      q.x = clamp(q.x, W.x0 + e, W.x1 - e); q.y = clamp(q.y, W.y0 + e, W.y1 - e);
+      if (q.age >= EXTRA_LIFE) { q.gone = true; continue; }
+      for (const s of m.ships) {
+        if (!s.alive || Math.hypot(s.x - q.x, s.y - q.y) >= SHIP_R + EXTRA_R) continue;
+        q.gone = true;
+        takeExtra(m, s, q);
+        break;
+      }
+    }
+    if (m.extras.some(q => q.gone)) m.extras = m.extras.filter(q => !q.gone);
+    m.extraWait -= dt;
+    if (m.extraWait > 0) return;
+    m.extraWait = EXTRA_EVERY;
+    m.extras.push(newExtra(m));
+  }
+
+  function newExtra(m) {
+    const W = m.walls, e = EXTRA_R + 5;
+    let best = null, bd = -1;
+    for (let k = 0; k < 20; k++) {
+      const x = W.x0 + e + m.rng() * (W.x1 - W.x0 - 2 * e), y = W.y0 + e + m.rng() * (W.y1 - W.y0 - 2 * e);
+      let d = Infinity;
+      for (const s of m.ships) if (s.alive) d = Math.min(d, Math.hypot(s.x - x, s.y - y));
+      for (const o of m.extras) d = Math.min(d, Math.hypot(o.x - x, o.y - y));
+      if (d > bd) { bd = d; best = { x, y }; }
+    }
+    return { kind: EXTRAS[Math.floor(m.rng() * EXTRAS.length)], x: best.x, y: best.y, age: 0, gone: false };
+  }
+
+  function takeExtra(m, s, q) {
+    push(m, { type: 'extra', i: s.i, kind: q.kind, x: q.x, y: q.y });
+    if (q.kind === 'shield') s.shield = true;
+    else if (q.kind === 'triple') s.triple = TRIPLE_TIME;
+    else {
+      const u = unitOf(m, s.i);
+      m.bullets = m.bullets.filter(b => b.unit === u || Math.hypot(b.x - s.x, b.y - s.y) > SWEEP_R);
     }
   }
 
@@ -1505,7 +1662,7 @@ const TG_GAME = (() => {
     if (ahead < 22) return false;
     let best = null, bestD = Infinity;
     for (const o of m.ships) {
-      if (!o.alive || o === s) continue;
+      if (!o.alive || o === s || (m.teamsOn && unitOf(m, o.i) === unitOf(m, s.i))) continue;
       const d = Math.hypot(o.x - s.x, o.y - s.y);
       if (d < bestD) { bestD = d; best = o; }
     }
@@ -1877,10 +2034,27 @@ const TG_GAME = (() => {
       if (v < go) { go = v; gd = d; }
     }
     if (stay > 0.25 && go < stay * 0.5) return gd;
-    if (m.buttons === 1) return stay < 0.05 && go < 0.3 ? calm(m, s, B, now) : null;
+    if (m.buttons === 1) return stay < 0.05 && go < 0.3 ? unhurried(m, s, B, now) : null;
     if (stay >= 0.05) return null;
-    const c = calm(m, s, B, now);
+    const c = unhurried(m, s, B, now);
     return c != null && danger(m, s, c, B.horizon) < 0.3 ? c : null;
+  }
+
+  /* Nothing near that hurts: off the circle when the way there leads
+     through an extra, straight on while one lies ahead, and otherwise as
+     calm() has it. */
+  function unhurried(m, s, B, now) {
+    if (m.extras.length) {
+      const orbit = s.mode === 'orbit', th = s.th + s.spin * OMEGA * B.react;
+      const c = Math.cos(th), n = Math.sin(th), sp = Math.hypot(s.vx, s.vy) || 1;
+      const x = orbit ? s.cx + ORBIT_R * c : s.x, y = orbit ? s.cy + ORBIT_R * n : s.y;
+      const ux = orbit ? -s.spin * n : s.vx / sp, uy = orbit ? s.spin * c : s.vy / sp;
+      for (const q of m.extras) {
+        const dx = q.x - x, dy = q.y - y;
+        if (dx * ux + dy * uy > 0 && Math.abs(dx * uy - dy * ux) < EXTRA_R) return orbit ? 0 : null;
+      }
+    }
+    return calm(m, s, B, now);
   }
 
   /* Light trails: a search for a way through the next couple of seconds
@@ -2080,6 +2254,8 @@ const TG_GAME = (() => {
     BALL_R, BALL_MAX, BALL_MIN_KICK, GOAL_HALF, POST_R, RESPAWN, MAX_BALLS,
     MODES, TEAMS, PAINT_CELL, PAINT_TIME, TAG_FUSE, TAG_IMMUNE, TAG_BOOST, STAR_R, COLLECT_GOAL, ZONE_R, ZONE_MOVE,
     KING_GOAL, CANNON_R, COOP_RESPAWN, COOP_SPARES, TRAIL_R, TRAIL_LIFE, TRAIL_FRESH, TRAILS_SHRINK_AT, CHECKPOINTS, CHECK_R, LAPS,
+    MIXED, MIX_COUNTDOWN, PAINT_TICKS, TAG_TICKS, SHIELDED, SHIELD_SAFE,
+    EXTRAS, EXTRA_R, EXTRA_FIRST, EXTRA_EVERY, EXTRA_LIFE, TRIPLE_TIME, TRIPLE_ANGLE, SWEEP_R,
     worldSize, fold, centreFor, beatNow, createMatch, addPlayer, removePlayer, tap, turn, press, release, step,
     botMove, botPlay, danger,
     ballHome, goalCentre, kickValue, unitOf, unitCount, collectGoal, nextCheck,
