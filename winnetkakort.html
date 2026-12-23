@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Winnetkakort — kvot ab</title>
-  <meta name="description" content="Öva talfakta med Winnetkakort: uppgiften på framsidan, svaret på baksidan, och en hög för det du kan och en för det du behöver öva mer på. Lilla och stora plus och minus, multiplikationstabellerna, division, bråk, procent och negativa tal.">
+  <meta name="description" content="Öva talfakta med Winnetkakort: uppgiften på framsidan, svaret på baksidan, och en hög för det du kan och en för det du behöver öva mer på. Plus och minus, multiplikationstabellerna, division, bråk, procent, negativa tal, enheter och högar du gör själv.">
   <link rel="canonical" href="https://kvotab.se/winnetkakort.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
@@ -31,8 +31,9 @@
     })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
-  <link rel="stylesheet" href="./winnetkakort/css/winnetkakort.css?v=20261031">
-  <link rel="stylesheet" href="./winnetkakort/css/card-looks.css?v=20261031">
+  <link rel="stylesheet" href="./winnetkakort/css/winnetkakort.css?v=20261222">
+  <link rel="stylesheet" href="./winnetkakort/css/card-looks.css?v=20261222">
+  <link rel="stylesheet" href="./winnetkakort/css/winnetkakort-page.css?v=20261222">
   <!-- The page's own mark, in the kvot mark's language (see
        winnetkakort-icon.svg): a plus sign. The 32 px PNG comes first, for a
        browser that will not take an SVG (Safari before version 26); Chrome and
@@ -65,8 +66,10 @@
           <label for="wk-who">Vem övar?</label>
           <select id="wk-who" data-on-change="wk:who"></select>
           <button type="button" class="wk-btn wk-btn-quiet" id="wk-newperson-btn" data-on-click="wk:newPerson">+ Ny</button>
+          <!-- Neither here nor in the box for a pile is a field called "Namn", or "name" by its id: whatever
+               autocomplete says, an iPhone then offers one's contacts above its keyboard. -->
           <span class="wk-newperson" id="wk-newperson" hidden>
-            <input id="wk-newname" type="text" maxlength="30" autocomplete="off" aria-label="Namn" placeholder="Namn"
+            <input id="wk-newwho" type="text" maxlength="30" autocomplete="off" aria-label="Vad heter du?" placeholder="Vad heter du?"
                    data-on-keydown="wk:newNameKey">
             <button type="button" class="wk-btn" data-on-click="wk:addPerson">Lägg till</button>
             <button type="button" class="wk-btn wk-btn-quiet" data-on-click="wk:cancelPerson">Avbryt</button>
@@ -88,12 +91,40 @@
           </button>
         </div>
       </div>
-      <p class="wk-lead">
+      <p class="wk-lead" id="wk-lead">
         Ett Winnetkakort har en uppgift på framsidan och svaret på baksidan. Gå igenom en hög:
         kort du kan <b>snabbt och rätt</b> lägger du i <span class="wk-word-kan">Kan</span>-högen, resten i
         <span class="wk-word-ova">Öva mer</span>-högen. Öva sedan på Öva mer-högen tills den är tom.
       </p>
     </div>
+
+    <!-- A pile that has come in a link. -->
+    <section class="wk-panel wk-offer" id="wk-offer" aria-label="En delad hög" hidden>
+      <p id="wk-offer-text"></p>
+      <div class="wk-buttons">
+        <button type="button" class="wk-btn wk-btn-go" data-on-click="wk:offerYes">Lägg till</button>
+        <button type="button" class="wk-btn wk-btn-quiet" data-on-click="wk:offerNo">Nej tack</button>
+      </div>
+    </section>
+
+    <!-- The day's cards, for whoever has practised before. -->
+    <section class="wk-panel wk-today" id="wk-today" aria-labelledby="wk-today-title" hidden>
+      <div class="wk-today-cards">
+        <h2 id="wk-today-title" class="wk-panel-title">Dagens kort</h2>
+        <div class="wk-goon" id="wk-goon" hidden>
+          <p id="wk-goon-text"></p>
+          <div class="wk-buttons">
+            <button type="button" class="wk-btn wk-btn-go" id="wk-goon-go" data-on-click="wk:goOn">Fortsätt</button>
+            <button type="button" class="wk-btn wk-btn-quiet" data-on-click="wk:letGo">Släpp</button>
+          </div>
+        </div>
+        <p id="wk-day-text"></p>
+        <div class="wk-buttons">
+          <button type="button" class="wk-btn wk-btn-go" id="wk-day-go" data-on-click="wk:day">Öva dagens kort</button>
+        </div>
+      </div>
+      <div class="wk-goal" id="wk-goal"></div>
+    </section>
 
     <details class="wk-panel wk-settings" id="wk-settings">
       <summary><span class="wk-panel-title">Inställningar</span><span class="wk-settings-sum" id="wk-settings-sum"></span></summary>
@@ -102,6 +133,7 @@
           <legend>Så svarar du</legend>
           <label><input type="radio" name="mode" value="skriv" data-on-change="wk:setting"> Skriv svaret</label>
           <label><input type="radio" name="mode" value="vand" data-on-change="wk:setting"> Vänd kortet – säg svaret, vänd och kolla</label>
+          <label id="wk-direkt"><input type="checkbox" name="direkt" data-on-change="wk:setting"> Kortet vänds av sig självt när svaret har alla sina siffror</label>
         </fieldset>
         <fieldset>
           <legend>Snabbt och rätt</legend>
@@ -119,6 +151,14 @@
           <label><input type="radio" name="count" value="20" data-on-change="wk:setting"> 20</label>
           <label><input type="radio" name="count" value="30" data-on-change="wk:setting"> 30</label>
           <label><input type="radio" name="count" value="0" data-on-change="wk:setting"> Hela högen</label>
+          <label><input type="radio" name="count" value="-1" data-on-change="wk:setting"> En minut – så många du hinner</label>
+        </fieldset>
+        <fieldset>
+          <legend>Mål för dagen</legend>
+          <label><input type="radio" name="goal" value="10" data-on-change="wk:setting"> 10 kort</label>
+          <label><input type="radio" name="goal" value="20" data-on-change="wk:setting"> 20 kort</label>
+          <label><input type="radio" name="goal" value="40" data-on-change="wk:setting"> 40 kort</label>
+          <label><input type="radio" name="goal" value="0" data-on-change="wk:setting"> Inget mål</label>
         </fieldset>
         <fieldset>
           <legend>Frågor</legend>
@@ -142,6 +182,16 @@
           <label><input type="radio" name="pad" value="pa" data-on-change="wk:setting"> Alltid</label>
           <label><input type="radio" name="pad" value="av" data-on-change="wk:setting"> Aldrig</label>
         </fieldset>
+        <fieldset>
+          <legend>Framstegen</legend>
+          <p class="wk-help">De finns bara i den här webbläsaren. I en fil kan du ha dem i säkert förvar, eller ta med dem till en annan
+            dator eller surfplatta. Filen har allas framsteg och de egna högarna.</p>
+          <div class="wk-buttons">
+            <button type="button" class="wk-btn wk-btn-quiet" data-on-click="wk:fileSave">Spara till en fil</button>
+            <button type="button" class="wk-btn wk-btn-quiet" data-on-click="wk:filePick">Läs in en fil</button>
+          </div>
+          <input type="file" id="wk-file" accept=".json,application/json" data-on-change="wk:fileRead" hidden>
+        </fieldset>
         <!-- Last: twenty looks are a long way to scroll on a phone. -->
         <fieldset class="wk-looks-field">
           <legend>Utseende</legend>
@@ -159,21 +209,29 @@
 
     <section class="wk-panel wk-progress" aria-labelledby="wk-progress-title">
       <h2 id="wk-progress-title" class="wk-panel-title">Mina framsteg</h2>
-      <div class="wk-tabs" role="tablist" aria-label="Tabell">
-        <button type="button" role="tab" data-grid="plus" data-on-click="wk:grid">Plus</button>
-        <button type="button" role="tab" data-grid="minus" data-on-click="wk:grid">Minus</button>
-        <button type="button" role="tab" data-grid="ganger" data-on-click="wk:grid">Gånger</button>
-        <button type="button" role="tab" data-grid="delat" data-on-click="wk:grid">Delat</button>
+      <div class="wk-tabs" role="tablist" aria-label="Framsteg">
+        <button type="button" role="tab" id="wk-tab-plus" aria-controls="wk-grid" data-grid="plus" data-on-click="wk:grid">Plus</button>
+        <button type="button" role="tab" id="wk-tab-minus" aria-controls="wk-grid" data-grid="minus" data-on-click="wk:grid">Minus</button>
+        <button type="button" role="tab" id="wk-tab-ganger" aria-controls="wk-grid" data-grid="ganger" data-on-click="wk:grid">Gånger</button>
+        <button type="button" role="tab" id="wk-tab-delat" aria-controls="wk-grid" data-grid="delat" data-on-click="wk:grid">Delat</button>
+        <button type="button" role="tab" id="wk-tab-dagar" aria-controls="wk-grid" data-grid="dagar" data-on-click="wk:grid">Dagar</button>
       </div>
       <p class="wk-grid-sum" id="wk-grid-sum"></p>
       <div class="wk-grid-wrap" id="wk-grid" role="tabpanel"></div>
       <p class="wk-grid-caption" id="wk-grid-caption" aria-live="polite"></p>
-      <ul class="wk-legend">
+      <ul class="wk-legend" id="wk-legend-cards">
         <li><span class="wk-dot" data-status="none"></span> Inte övat än</li>
         <li><span class="wk-dot" data-status="ova"></span> Öva mer</li>
         <li><span class="wk-dot" data-status="nara"></span> På gång</li>
         <li><span class="wk-dot" data-status="kan"></span> Kan</li>
       </ul>
+      <ul class="wk-legend" id="wk-legend-days" hidden>
+        <li><span class="wk-dot" data-level="0"></span> Inget övat</li>
+        <li><span class="wk-dot" data-level="1"></span> Några kort</li>
+        <li><span class="wk-dot" data-level="2"></span> Minst 10 kort</li>
+        <li><span class="wk-dot" data-level="3"></span> <span id="wk-legend-goal">Målet nått</span></li>
+      </ul>
+      <p class="wk-grid-go"><button type="button" class="wk-btn" id="wk-grid-go" data-on-click="wk:gridGo"></button></p>
     </section>
 
     <details class="wk-panel wk-about" id="wk-about">
@@ -192,7 +250,7 @@
           <li>Ta en hög, till exempel tiokompisarna eller 7:ans tabell.</li>
           <li>Svara på kortet. Kom svaret snabbt och rätt läggs kortet i Kan-högen, annars i Öva mer-högen.</li>
           <li>När högen är slut: öva på Öva mer-högen igen, tills den är tom.</li>
-          <li>Kan du hela högen snabbt och rätt? Gå vidare till nästa.</li>
+          <li>Kan du hela högen snabbt och rätt? Då får den en stjärna, och du går vidare till den som är märkt <i>Nästa</i>.</li>
         </ol>
         <p>
           Öva lite och ofta – några minuter om dagen – hellre än länge en gång i veckan. Målet är att svaret
@@ -200,23 +258,64 @@
           Multiplikationstabellerna brukar gå lättast i ordningen 2, 10, 5, 4, 3, 9, 6, 8, 7: de man redan kan
           hjälper till med nästa.
         </p>
+        <h3>Dagens kort</h3>
+        <p>
+          Det man har lärt sig glömmer man om det aldrig kommer tillbaka. Därför dyker ett kort du kan upp igen
+          efter 2 dagar, sedan efter 7, 21 och 60 dagar. Missar du det börjar det om.
+        </p>
+        <p>
+          <i>Dagens kort</i> är en omgång som sidan plockar ihop åt dig: först de svåra korten, sedan de som är på
+          gång, de som är dags att repetera och några nya. Prickarna bredvid är de senaste sju dagarna, och ringen
+          fylls tills du har nått dagens mål. En dag räknas i raden när du har svarat på minst 10 kort. Fler dagar
+          finns under <i>Dagar</i> i Mina framsteg.
+        </p>
         <h3>Så räknar sidan</h3>
         <ul>
-          <li>Ett kort räknas som <i>kan</i> när du har svarat snabbt och rätt. Har du svarat fel på det tidigare
-            behöver du svara rätt två gånger i rad.</li>
-          <li>Tar du hjälp av tipset hamnar kortet i Öva mer-högen den gången.</li>
+          <li>Ett kort räknas som <i>kan</i> när du har svarat snabbt och rätt. Har det legat i Öva mer-högen tidigare
+            behöver du svara snabbt och rätt två gånger i rad.</li>
+          <li>Tar du hjälp av tipset hamnar kortet i Öva mer-högen den gången. Efter ett fel svar kommer det av sig
+            självt, så att du ser hur man kan tänka.</li>
           <li>I läget <i>Vänd kortet</i> bestämmer du själv om du kunde – bra när en vuxen eller en kompis förhör.</li>
-          <li>Klarar du en hel hög rätt på första försöket, med Skriv svaret, sparas tiden som ditt rekord.</li>
-          <li>Framstegen sparas bara i den här webbläsaren. Ingenting skickas någonstans.</li>
+          <li>Klarar du en hel hög rätt på första försöket, med Skriv svaret, sparas tiden som ditt rekord. Bara tiden
+            det tar att svara räknas.</li>
+          <li>Med <i>En minut</i>, under Kort per omgång, svarar du på så många kort du hinner. Klockan går bara medan
+            ett kort väntar på svar.</li>
+          <li>Pausknappen stoppar klockan och gömmer kortet. Det sker av sig självt när du byter flik eller app.</li>
+          <li>Slutar du mitt i en hög kan du fortsätta där du var senare samma dag.</li>
           <li>Med högtalarknappen blir det ljud: ett pling för rätt svar, ett mjukt ”oj” för fel, och korten låter när
             de vänds och hamnar i högarna. Ljuden görs i webbläsaren – inga ljudfiler laddas ner.</li>
         </ul>
-        <h3>Skriva ut korten</h3>
+        <h3>Egna högar</h3>
         <p>
-          Välj högar och tryck på <i>Skriv ut</i>. Skriv ut dubbelsidigt och vänd längs långsidan, så hamnar
-          svaret på baksidan av rätt kort. Klipp isär korten och klipp av hörnet som är markerat – då ligger
-          alla kort åt samma håll.
+          Under <i>Mina högar</i> gör du kort själv: läxan, talen i boken eller frågor med ett tal som svar. Skriv ett
+          kort på varje rad, så räknar sidan ut svaren. Knappen <i>Dela</i> gör en länk som någon annan kan öppna för att
+          få samma hög. Hela högen ligger i länken, efter tecknet #, och den delen skickar webbläsaren inte till någon
+          server.
         </p>
+        <h3>Skriva ut</h3>
+        <p>Välj högar och tryck på <i>Skriv ut</i>. Det finns tre saker att välja mellan:</p>
+        <ul>
+          <li><b>Kort att klippa ut.</b> Skriv ut dubbelsidigt och vänd längs långsidan, så hamnar svaret på baksidan
+            av rätt kort. Klipp isär korten och klipp av hörnet som är markerat – då ligger alla kort åt samma håll.</li>
+          <li><b>Arbetsblad med facit.</b> En sida med uppgifter att skriva svaren på, och en sida med svaren.</li>
+          <li><b>Diplom.</b> Det kan du skriva ut när du kan alla kort i en hög och har valt bara den högen.</li>
+        </ul>
+        <h3>Var framstegen finns</h3>
+        <p>
+          Framstegen sparas bara i den här webbläsaren. Ingenting skickas någonstans. Men en webbläsare kan rensa det
+          som en sida har sparat. Safari gör det när man har använt Safari i sju dagar utan att besöka sidan. Spara därför
+          framstegen till en fil ibland, under <i>Inställningar</i>. Filen kan också läsas in på en annan dator eller
+          surfplatta. Finns samma namn redan där läggs framstegen ihop.
+        </p>
+        <h3>Tangenter</h3>
+        <ul class="wk-keys">
+          <li><kbd>Enter</kbd> svarar, och går vidare till nästa kort</li>
+          <li><kbd>Mellanslag</kbd> eller <kbd>Enter</kbd> vänder kortet i läget <i>Vänd kortet</i></li>
+          <li><kbd>→</kbd> eller <kbd>K</kbd> lägger det i Kan-högen, <kbd>←</kbd> eller <kbd>Ö</kbd> i Öva mer-högen</li>
+          <li><kbd>T</kbd> visar tipset</li>
+          <li><kbd>Esc</kbd> eller <kbd>P</kbd> pausar, och fortsätter</li>
+          <li>Piltangenterna går mellan rutorna i Mina framsteg</li>
+        </ul>
         <h3>Läs mer</h3>
         <ul class="wk-links">
           <li><a href="https://en.wikipedia.org/wiki/Winnetka_Plan" target="_blank" rel="noopener noreferrer">Winnetka Plan</a> och
@@ -242,9 +341,15 @@
   <!-- ── Practising ─────────────────────────────────────────────────────── -->
   <section id="wk-practice" class="wk-view wk-practice" hidden aria-label="Övning">
     <div class="wk-bar">
-      <button type="button" class="wk-btn wk-btn-quiet" data-on-click="wk:quit">← Avsluta</button>
+      <button type="button" class="wk-btn wk-btn-quiet wk-quit" data-on-click="wk:quit"><span aria-hidden="true">←</span> <span class="wk-quit-word">Avsluta</span></button>
       <span class="wk-bar-title" id="wk-round-title"></span>
-      <span class="wk-bar-meta"><span id="wk-round-count"></span><span id="wk-round-time"></span></span>
+      <!-- Where the round is, and the button that stops its clock. -->
+      <button type="button" class="wk-pausebtn" id="wk-pause" data-on-click="wk:pause" aria-pressed="false" title="Pausa (Esc)">
+        <svg class="wk-pause-off" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor"><path d="M4 2.5h2.6v11H4zM9.4 2.5H12v11H9.4z"/></svg>
+        <svg class="wk-pause-on" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor"><path d="M4 2.2l9.5 5.8L4 13.8z"/></svg>
+        <span class="wk-bar-meta"><span id="wk-round-count"></span><span id="wk-round-time"></span></span>
+        <span class="wk-visually-hidden">Pausa</span>
+      </button>
       <button type="button" class="wk-soundbtn" data-on-click="wk:sound" aria-pressed="false" aria-label="Ljudeffekter">
         <svg class="wk-sound-off" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h2.5L8 3v10l-3.5-3H2z"/><path d="M11 6.2l3.4 3.6M14.4 6.2L11 9.8"/></svg>
@@ -257,6 +362,12 @@
         <svg class="wk-full-in" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
              stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v4H2M10 2v4h4M14 10h-4v4M2 10h4v4"/></svg>
       </button>
+    </div>
+    <div class="wk-line" aria-hidden="true"><span id="wk-line"></span></div>
+    <div class="wk-paused" id="wk-paused" hidden>
+      <p class="wk-paused-title">Paus</p>
+      <p>Kortet är gömt och klockan står still.</p>
+      <button type="button" class="wk-btn wk-btn-go" id="wk-resume" data-on-click="wk:pause">Fortsätt</button>
     </div>
     <div class="wk-stage">
       <div class="wk-pile" data-pile="ova" id="wk-pile-ova">
@@ -307,9 +418,65 @@
       <div class="wk-sum-pile" data-pile="ova"><span class="wk-sum-n" id="wk-sum-ova"></span><span>Öva mer</span></div>
     </div>
     <p class="wk-sum-time" id="wk-sum-time"></p>
-    <div class="wk-sum-list" id="wk-sum-list"></div>
+    <p class="wk-sum-new" id="wk-sum-new"></p>
+    <!-- What to do next, before the list: on a phone the list can be long. -->
     <div class="wk-sum-actions" id="wk-sum-actions"></div>
+    <div class="wk-sum-list" id="wk-sum-list"></div>
+    <div class="wk-goal wk-sum-goal" id="wk-sum-goal"></div>
+    <div class="wk-rain" id="wk-rain" aria-hidden="true"></div>
   </section>
+
+  <!-- ── The boxes ──────────────────────────────────────────────────────── -->
+  <dialog class="wk-box" id="wk-editor" aria-labelledby="wk-ed-title">
+    <h2 id="wk-ed-title" class="wk-panel-title"></h2>
+    <label class="wk-field">Vad heter högen?
+      <input type="text" id="wk-ed-called" maxlength="40" autocomplete="off" placeholder="Min hög" data-on-input="wk:edTyped"></label>
+    <label class="wk-field">Korten, ett på varje rad
+      <textarea id="wk-ed-text" rows="7" spellcheck="false" autocapitalize="off" data-on-input="wk:edTyped" placeholder="7 · 8
+45 + 38
+25 % av 80"></textarea></label>
+    <details class="wk-ed-how">
+      <summary>Så kan du skriva</summary>
+      <ul>
+        <li><span class="wk-eg">7*8</span>, <span class="wk-eg">56/8</span>, <span class="wk-eg">45+38</span> eller <span class="wk-eg">83-45</span>. Sidan räknar ut svaret.</li>
+        <li><span class="wk-eg">7 · ? = 56</span> frågar efter talet som saknas.</li>
+        <li><span class="wk-eg">6-9 · 6-9</span> blir ett kort för varje par: 6 · 6, 6 · 7 och så vidare till 9 · 9.</li>
+        <li><span class="wk-eg">25 % av 80</span>, <span class="wk-eg">3/4 av 20</span>, <span class="wk-eg">dubbelt av 35</span>, <span class="wk-eg">hälften av 48</span>, <span class="wk-eg">12²</span> och <span class="wk-eg">√81</span>.</li>
+        <li><span class="wk-eg">Hur många ben har en spindel? = 8</span> eller <span class="wk-eg">1 fot = 12 tum</span>: en egen fråga, med ett tal som svar.</li>
+      </ul>
+    </details>
+    <div class="wk-ed-read" aria-live="polite">
+      <p class="wk-ed-count" id="wk-ed-count"></p>
+      <ul class="wk-ed-errors" id="wk-ed-errors"></ul>
+      <ul class="wk-ed-cards" id="wk-ed-cards"></ul>
+    </div>
+    <p class="wk-ed-leave" id="wk-ed-leave" role="status" hidden>Tryck på Avbryt för att stänga utan att spara.</p>
+    <div class="wk-buttons">
+      <button type="button" class="wk-btn wk-btn-go" id="wk-ed-save" data-on-click="wk:edSave">Spara högen</button>
+      <button type="button" class="wk-btn wk-btn-quiet" data-on-click="wk:edClose">Avbryt</button>
+    </div>
+  </dialog>
+
+  <dialog class="wk-box" id="wk-linkbox" aria-labelledby="wk-link-title">
+    <h2 id="wk-link-title" class="wk-panel-title"></h2>
+    <label class="wk-field">Kopiera länken och skicka den
+      <input type="text" id="wk-link" readonly></label>
+    <div class="wk-buttons"><button type="button" class="wk-btn" data-on-click="wk:linkClose">Stäng</button></div>
+  </dialog>
+
+  <dialog class="wk-box" id="wk-printbox" aria-labelledby="wk-print-title">
+    <h2 id="wk-print-title" class="wk-panel-title">Skriv ut</h2>
+    <label class="wk-paper-row"><input type="radio" name="paper" value="kort" checked>
+      <span><b>Kort att klippa ut</b><span id="wk-print-cards"></span></span></label>
+    <label class="wk-paper-row"><input type="radio" name="paper" value="blad">
+      <span><b>Arbetsblad med facit</b><span id="wk-print-sheet"></span></span></label>
+    <label class="wk-paper-row" id="wk-print-dip-row"><input type="radio" name="paper" value="diplom">
+      <span><b>Diplom</b><span id="wk-print-dip"></span></span></label>
+    <div class="wk-buttons">
+      <button type="button" class="wk-btn wk-btn-go" id="wk-print-go" data-on-click="wk:printGo">Skriv ut</button>
+      <button type="button" class="wk-btn wk-btn-quiet" data-on-click="wk:printClose">Avbryt</button>
+    </div>
+  </dialog>
 
 </main>
 </div>
@@ -322,10 +489,19 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261221b"></script>
-<script src="./winnetkakort/js/winnetkakort-sets.js?v=20260930b"></script>
+<script src="./winnetkakort/js/winnetkakort-sets.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-plan.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-own.js?v=20261222"></script>
 <script src="./winnetkakort/js/winnetkakort-sound.js?v=20260930c"></script>
 <script src="./winnetkakort/js/card-looks.js?v=20260930"></script>
-<script src="./winnetkakort/js/winnetkakort.js?v=20260930e"></script>
+<script src="./winnetkakort/js/winnetkakort-keep.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-draw.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-paper.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-home.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-progress.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-round.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-boxes.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort.js?v=20261222"></script>
 <script>
   KVOT.renderHeader('Winnetkakort');
   KVOT.renderNav('winnetkakort.html');

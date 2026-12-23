@@ -1,0 +1,398 @@
+/*
+  winnetkakort.html only. The cards, tiles, panels, the page bar and the phone
+  layouts are in winnetkakort.css, which Glosor (flashcards.html) is built on
+  too; the looks are in card-looks.css. What is here is this page's own: the
+  day's cards and the calendar, groups that fold, piles of one's own, the
+  pause, the place of the key pad after a miss, the boxes, the pages printed.
+
+  Colours are the roles of those files, so every look has these parts too.
+*/
+
+.wk-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+#wk-home:focus { outline: none; }
+
+/* ── The day's cards ──────────────────────────────────────────────────── */
+
+.wk-today, .wk-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 36px; padding: 14px 16px 16px; }
+.wk-today[hidden], .wk-offer[hidden], .wk-settings label[hidden] { display: none; }
+.wk-today-cards { flex: 1 1 340px; }
+.wk-today-cards p { margin: 4px 0 10px; font-size: .95rem; }
+.wk-goon { margin: 6px 0 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color); }
+.wk-offer { border-color: var(--accent-line); }
+.wk-offer p { margin: 0; flex: 1 1 300px; }
+
+.wk-goal { flex: none; margin: 0 auto; text-align: center; }
+.wk-goal-text { margin: 8px 0 0; font-size: .85rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.wk-today .wk-goal-text { margin: 8px 0 0; font-size: .85rem; }
+
+/* Seven days, today last and larger, with the day's goal as a ring. How much
+   a day was is a colour, and a tick once the goal is reached. */
+.wk-week { display: flex; justify-content: center; align-items: flex-end; gap: 5px; }
+.wk-day { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 28px; font-size: .74rem; line-height: 1; color: var(--text-secondary); }
+.wk-day-dot { position: relative; box-sizing: border-box; width: 26px; height: 26px; border: 1px solid var(--input-border); border-radius: 50%; background: var(--wk-none); }
+.wk-day-now { width: 42px; color: var(--text-primary); font-weight: bold; }
+.wk-day-now .wk-day-dot {
+  width: 40px; height: 40px; border: none;
+  background: radial-gradient(closest-side, var(--bg-surface) calc(100% - 6px), transparent calc(100% - 5.5px)),
+              conic-gradient(var(--wk-kan) var(--part), var(--wk-none) 0);
+  box-shadow: 0 0 0 1px var(--input-border), inset 0 0 0 1px var(--border-color);
+}
+.wk-day:not(.wk-day-now)[data-level="1"] .wk-day-dot { background: var(--wk-kan-soft); border-color: var(--wk-kan); }
+.wk-day:not(.wk-day-now)[data-level="2"] .wk-day-dot { background: var(--wk-nara); border-color: var(--wk-kan); }
+.wk-day[data-level="3"] .wk-day-dot { background: var(--wk-kan); border-color: var(--wk-kan); box-shadow: none; }
+.wk-day[data-level="3"] .wk-day-dot::after {
+  content: '';
+  position: absolute;
+  left: 50%; top: 45%;
+  width: 22%; height: 45%;
+  border: solid var(--wk-on-kan);
+  border-width: 0 2.4px 2.4px 0;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+/* ── Groups that fold, and what is on a tile ──────────────────────────── */
+
+.wk-group-head { align-items: center; }
+.wk-fold {
+  display: inline-flex; align-items: center; gap: 10px;
+  min-height: 36px; padding: 2px 4px 2px 0;
+  font: inherit; text-align: left; color: inherit;
+  background: none; border: none; border-radius: 6px;
+  cursor: pointer; touch-action: manipulation;
+}
+.wk-fold:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.wk-fold::before {
+  content: '';
+  flex: none;
+  width: 8px; height: 8px; margin: 0 2px;
+  border: solid var(--text-secondary);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  transition: transform .15s ease;
+}
+.wk-fold[aria-expanded="true"]::before { transform: translateY(-2px) rotate(45deg); }
+.wk-group-sum { margin-left: auto; font-size: .82rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.wk-group:has(.wk-fold[aria-expanded="false"]) { margin: 14px 0; }
+
+.wk-tile-next {
+  position: absolute; top: 2px; left: 10px;
+  padding: 0 8px; border-radius: 8px;
+  font-size: .7rem; font-weight: bold; line-height: 16px;
+  background: var(--accent-fill); color: var(--wk-on-accent, #fff);
+}
+.wk-tile-star { color: var(--accent-text); }
+
+#wk-gb-egna .wk-tiles { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); margin-bottom: 14px; }
+.wk-owntile { display: flex; flex-direction: column; }
+.wk-owntile .wk-tile { flex: 1 1 auto; }
+.wk-ownbar { display: flex; gap: 5px; margin: 3px 6px 0 0; }
+.wk-ownbar .wk-btn { flex: 1 1 auto; min-height: 36px; padding: 4px 6px; font-size: .82rem; white-space: nowrap; }
+
+/* ── The calendar ─────────────────────────────────────────────────────── */
+
+.wk-grid-go { margin: 12px 0 4px; text-align: center; }
+.wk-legend[hidden] { display: none; }
+.wk-legend li[hidden] { display: none; }
+.wk-cal .wk-cell { width: 42px; height: 32px; }
+.wk-cal abbr { text-decoration: none; }
+.wk-cell[data-level="1"], .wk-dot[data-level="1"] { background: var(--wk-kan-soft); }
+.wk-cell[data-level="2"], .wk-dot[data-level="2"] { background: var(--wk-nara); color: var(--wk-on-nara, var(--text-primary)); }
+.wk-cell[data-level="3"], .wk-dot[data-level="3"] { background: var(--wk-kan); color: var(--wk-on-kan); }
+.wk-cell[data-today] { border-color: var(--text-primary); font-weight: bold; }
+
+/* On a phone the tables have the width there is, whatever it is, so that no
+   column is out of sight. */
+@media (max-width: 680px) {
+  .wk-progress .wk-grid { table-layout: fixed; width: 100%; max-width: 410px; }
+  .wk-progress .wk-grid tr > :first-child { width: 18px; }
+  .wk-progress .wk-cal tr > :first-child { width: 32px; }
+  .wk-progress .wk-cell { width: 100%; }
+}
+@media (max-width: 359px) {
+  .wk-progress { padding-left: 8px; padding-right: 8px; }
+  .wk-progress .wk-grid { border-spacing: 1px; }
+  .wk-progress .wk-grid th { padding: 0; }
+}
+
+/* ── Practising ───────────────────────────────────────────────────────── */
+
+.wk-practice { position: relative; }
+.wk-pausebtn {
+  display: flex; align-items: center; gap: 9px; flex: none;
+  min-height: 42px; padding: 3px 12px 3px 10px;
+  font: inherit; color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-color); border-radius: 8px;
+  cursor: pointer; touch-action: manipulation;
+}
+.wk-pausebtn:hover { color: var(--text-primary); border-color: var(--accent-line); }
+.wk-pausebtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.wk-pausebtn .wk-bar-meta { color: inherit; }
+.wk-pausebtn svg { flex: none; }
+.wk-pausebtn[aria-pressed="false"] .wk-pause-on, .wk-pausebtn[aria-pressed="true"] .wk-pause-off { display: none; }
+
+/* How far the round has come; in a minute, how much of it has gone. */
+.wk-line { flex: none; width: 100%; height: 4px; margin: -4px 0; border-radius: 2px; background: var(--bg-secondary); overflow: hidden; }
+.wk-line span { display: block; width: 0; height: 100%; background: var(--accent-line); transition: width .3s ease; }
+
+/* Paused, the card is not there to be read, nor anything that answers it. */
+.wk-paused {
+  position: absolute; inset: 58px 0 0; z-index: 2;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  text-align: center;
+}
+.wk-paused[hidden] { display: none; }
+.wk-paused p { margin: 0 0 10px; }
+.wk-paused .wk-paused-title { margin: 0; font-family: var(--wk-head-font, var(--font-sans)); font-size: 1.7rem; }
+.wk-practice[data-paused="1"] :is(.wk-stage, .wk-side > *) { visibility: hidden; }
+.wk-practice[data-paused="1"] .wk-timer span { animation-play-state: paused; }
+
+.wk-hint-head { margin: 0 0 4px; font-size: .82rem; color: var(--text-secondary); }
+
+/* With the key pad on the screen, what is said about a card stands where the
+   pad is, and the card never moves. A right answer needs no words but the
+   ones on the card, which has them; "Skriv ditt svar först" takes the place
+   of Tips; and after a miss the answer, the way to think and the button to go
+   on have the whole box to themselves, for as long as the child wants. */
+.wk-side:has(.wk-numpad:not([hidden])) { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; flex: none; }
+.wk-side:has(.wk-numpad:not([hidden])):not([data-held]) .wk-feedback[data-tone="kan"] {
+  position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.wk-practice[data-phase="feedback"] .wk-side:has(.wk-numpad:not([hidden])):not([data-held]) .wk-actions { visibility: hidden; }
+.wk-side:has(.wk-numpad:not([hidden])) .wk-feedback[data-tone="info"]:not(:empty) { display: flex; align-items: center; min-height: 42px; font-size: .92rem; }
+.wk-side:has(.wk-numpad:not([hidden])) .wk-feedback[data-tone="info"]:not(:empty) + .wk-actions { display: none; }
+
+.wk-side[data-held] { box-sizing: border-box; height: var(--held); min-height: 170px; max-width: 560px; margin: 0 auto; }
+.wk-side[data-held] .wk-numpad { display: none; }
+.wk-side[data-held] .wk-feedback { flex: none; }
+.wk-side[data-held] .wk-hint:not([hidden]) { display: flex; flex-direction: column; align-items: center; flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.wk-side[data-held] .wk-actions { order: 3; flex: none; width: 100%; margin-top: auto; }
+.wk-side[data-held] .wk-actions .wk-btn { flex: 1; min-height: 52px; font-size: 1.1rem; }
+
+/* A question with its unit on a second line, and what is said under one, above
+   the time bar. */
+.wk-eq { align-content: center; }
+.wk-note:not(:empty) { padding-bottom: 20px; }
+
+/* What people have written, in one word longer than its place: broken, not cut off. */
+.wk { overflow-wrap: break-word; }
+#wk-print, .wk-person-admin, .wk-word, .wk-chip, .wk-offer p, .wk-selbar-text, .wk-ed-card { overflow-wrap: anywhere; }
+
+/* ── After a round ────────────────────────────────────────────────────── */
+
+.wk-sum-new { margin: 6px 0; font-size: 1.05rem; }
+.wk-sum-new:empty, .wk-sum-time:empty { display: none; }
+.wk-sum-actions { margin-top: 18px; }
+.wk-sum-goal { margin: 26px auto 0; }
+
+.wk-rain { position: fixed; inset: 0; z-index: 4; overflow: hidden; pointer-events: none; }
+.wk-drop { position: absolute; top: -48px; font-size: 28px; line-height: 1; animation: wk-fall var(--t) cubic-bezier(.35, .1, .75, 1) var(--d) both; }
+.wk-drop-card { width: 24px; height: 16px; border: 1px solid var(--wk-edge); border-radius: 3px; background: var(--wk-c); }
+@keyframes wk-fall { to { transform: translateY(calc(100vh + 60px)) rotate(var(--r)); } }
+
+/* ── The keys, in Om Winnetkakort ─────────────────────────────────────── */
+
+.wk-about-body .wk-keys { padding: 0; list-style: none; }
+.wk-about-body .wk-keys li { margin: 7px 0; }
+.wk-keys kbd {
+  display: inline-block; min-width: 1.2em; padding: 1px 6px;
+  font: inherit; font-size: .84rem; text-align: center;
+  background: var(--bg-secondary);
+  border: 1px solid var(--input-border); border-bottom-width: 2px; border-radius: 5px;
+}
+
+/* ── The boxes ────────────────────────────────────────────────────────── */
+
+.wk-box {
+  box-sizing: border-box;
+  width: min(580px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 16px 18px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: var(--wk-line, 1px) solid var(--border-color);
+  border-radius: calc(var(--wk-radius, 8px) + 4px);
+  box-shadow: 0 12px 40px var(--shadow-color);
+}
+.wk-box::backdrop { background: rgba(0, 0, 0, .45); }
+.wk-field { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; font-size: .9rem; }
+.wk-field input, .wk-field textarea {
+  box-sizing: border-box; width: 100%;
+  padding: 8px 10px; font: inherit; font-size: 1rem; line-height: 1.5;
+  border: var(--wk-line, 1px) solid var(--input-border); border-radius: var(--wk-radius, 8px);
+}
+.wk-field :focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.wk-field textarea { resize: vertical; font-variant-numeric: tabular-nums; }
+.wk-ed-how { margin: 0 0 10px; font-size: .86rem; }
+.wk-ed-how summary { cursor: pointer; }
+.wk-ed-how ul { margin: 6px 0; padding-left: 1.3em; }
+.wk-ed-how li { margin: 4px 0; }
+.wk-ed-count { margin: 8px 0 6px; font-size: .9rem; color: var(--text-secondary); }
+.wk-ed-cards { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: .9rem; }
+.wk-ed-card { padding: 2px 9px; border: 1px solid var(--wk-edge); border-radius: 5px; background: var(--wk-paper); }
+.wk-ed-more { padding: 3px 2px; color: var(--text-secondary); }
+.wk-ed-errors { margin: 0 0 10px; padding-left: 1.2em; font-size: .88rem; color: var(--accent-text); }
+.wk-ed-errors:empty { display: none; }
+.wk-ed-leave { margin: 10px 0 0; font-size: .9rem; }
+/* What closes the box stays in sight however long the box is. */
+.wk-box > .wk-buttons { position: sticky; bottom: 0; margin-top: 6px; padding: 12px 0 16px; background: var(--bg-surface); }
+
+.wk-paper-row { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0; cursor: pointer; }
+.wk-paper-row[hidden] { display: none; }
+.wk-paper-row input { flex: none; margin-top: 4px; }
+.wk-paper-row b, .wk-paper-row span span { display: block; }
+.wk-paper-row span span { font-size: .85rem; color: var(--text-secondary); }
+
+/* ── Phones ───────────────────────────────────────────────────────────── */
+
+@media (max-width: 680px) {
+  .wk-line { margin: -2px 0; }
+  /* The arrow alone says it; the word is there for a screen reader. */
+  .wk-quit { min-width: 42px; padding: 8px 10px; }
+  .wk-quit-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .wk-pausebtn { gap: 7px; padding: 2px 9px 2px 7px; }
+  .wk-cal .wk-cell { font-size: .76rem; }
+  #wk-gb-egna .wk-tiles { grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); }
+  .wk-ownbar .wk-btn { padding: 4px 4px; font-size: .78rem; }
+  .wk-goal { width: 100%; }
+}
+
+/* A short phone: the line lies in the gap under the bar and costs the card nothing. */
+@media (max-width: 680px) and (max-height: 700px) { .wk-line { height: 3px; margin: -5.5px 0; } }
+
+/* An upright phone with the key pad chosen away: whatever is said under the
+   card, it keeps a size that can be read, and what there is no room for is
+   scrolled to. */
+@media (max-width: 500px) {
+  .wk-practice:has(.wk-numpad[hidden]) .wk-stage { min-height: 150px; }
+}
+
+/* A phone's own keyboard lies over the page: the view is as high as what is
+   seen of it (winnetkakort.js, fitHeight). */
+@media (max-width: 680px), (max-height: 520px) and (min-width: 501px) and (orientation: landscape) {
+  :root[data-wk-over] .wk-practice { height: calc(var(--wk-vh) - var(--wk-pad-top)); }
+}
+
+/* With the phone's own keyboard up, or two apps on one screen, little height
+   is left: the piles stand beside the card, a tip is no longer than it is over
+   the key pad, and the keys are lower. */
+[data-wk-low="upright"] .wk-stage { grid-template: minmax(0, 1fr) / 48px minmax(0, 1fr) 48px; gap: 8px; }
+[data-wk-low="upright"] .wk-stage, [data-wk-low="upright"] .wk-practice:has(.wk-numpad[hidden]) .wk-stage { min-height: 112px; }
+[data-wk-low="upright"] :is(.wk-deckbox, #wk-pile-ova, #wk-pile-kan) { grid-area: auto; }
+[data-wk-low="upright"] .wk-pile { flex-direction: column; gap: 2px; }
+[data-wk-low="upright"] .wk-pile-label { font-size: .72rem; }
+[data-wk-low="upright"] .wk-practice .wk-feedback:empty { display: none; }
+[data-wk-low="upright"] .wk-practice .wk-hint { padding: 6px 10px; }
+[data-wk-low="upright"] .wk-practice .wk-hint-text { margin-bottom: 4px; font-size: .85rem; }
+[data-wk-low="upright"] .wk-practice .wk-hint .wk-pic { width: auto; max-height: 56px; }
+[data-wk-low="upright"] .wk-practice .wk-hint-note { display: none; }
+[data-wk-low="upright"] .wk-numpad { gap: 6px; }
+[data-wk-low="upright"] .wk-numpad button { min-height: 32px; padding: 0; font-size: 1.15rem; line-height: 1.2; }
+[data-wk-low="upright"] .wk-side[data-held] { flex: 0 1 auto; min-height: 120px; }
+
+/* Where a keyboard has taken most of the height, the line being written in a
+   box needs the room more than its buttons do: they come last again. */
+@media (max-height: 450px) { .wk-box > .wk-buttons { position: static; } }
+
+/* A phone on its side: the line under the whole bar, and the card and what
+   answers it side by side below. */
+@media (max-height: 520px) and (min-width: 501px) and (orientation: landscape) {
+  .wk-practice { grid-template-areas: "bar bar" "line line" "stage side"; grid-template-rows: auto auto minmax(0, 1fr); }
+  .wk-line { grid-area: line; margin: -3px 0; }
+  .wk-side[data-held] { height: 100%; min-height: 0; }
+  .wk-side[data-held] .wk-actions .wk-btn { min-height: 44px; }
+  /* While the card is to be answered a tip gives way to the keys, not they to it:
+     first its picture, down to what can still be made out, and then the box scrolls. */
+  .wk-side .wk-hint:not([hidden]) { display: flex; flex-direction: column; align-items: center; flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+  .wk-side .wk-hint > .wk-pic { min-height: 28px; }
+  .wk-side .wk-numpad { flex: 1 0 auto; }
+  .wk-side .wk-numpad button { padding: 0; line-height: 1.1; }
+}
+
+/* With a row of tabs above the page there is less still, 280 px on an iPhone:
+   the column is wider, and what is not the card or the tip is lower. */
+@media (max-height: 330px) and (min-width: 501px) and (orientation: landscape) {
+  .wk-practice { grid-template-columns: minmax(0, 1fr) minmax(220px, 38%); gap: 6px 16px; }
+  .wk-practice .wk-stage { grid-template-columns: 48px minmax(0, 1fr) 48px; gap: 8px; }
+  .wk-practice .wk-pile-stack { width: 44px; height: 32px; }
+  .wk-practice .wk-pile-label { font-size: .72rem; }
+  .wk-practice .wk-side { gap: 6px; }
+  .wk-practice .wk-bar > button { height: 36px; min-height: 0; padding-top: 0; padding-bottom: 0; }
+  .wk-practice .wk-numpad { gap: 4px; }
+  .wk-practice .wk-hint { padding: 4px 8px; }
+  .wk-practice .wk-hint-text { margin-bottom: 3px; font-size: .8rem; line-height: 1.3; }
+}
+
+/* With its own keyboard up a phone on its side has a strip left: the question
+   and the answer have it to themselves, on one line. Safari says 46 px on an
+   iPhone and 9 with a row of tabs, but shows more, so it is never lower. */
+[data-wk-low="strip"] .wk { --wk-pad-top: 2px; }
+[data-wk-low="strip"] .wk-practice { min-height: 44px; }
+[data-wk-low="strip"] .wk-practice:not([data-paused="1"]) { grid-template: "stage" minmax(0, 1fr) / minmax(0, 1fr); padding-bottom: 2px; }
+[data-wk-low="strip"] .wk-practice:not([data-paused="1"]) :is(.wk-bar, .wk-line, .wk-side, .wk-pile, .wk-under, .wk-band, .wk-verdict, .wk-timer) { display: none; }
+[data-wk-low="strip"] .wk-practice:not([data-paused="1"]) .wk-stage { grid-template-columns: minmax(0, 1fr); }
+[data-wk-low="strip"] .wk-practice .wk-deck { width: 100cqw; height: 100cqh; aspect-ratio: auto; }
+[data-wk-low="strip"] .wk-practice .wk-paper { flex-direction: row; align-items: center; }
+[data-wk-low="strip"] .wk-practice .wk-eq { flex-wrap: nowrap; font-size: 1.5rem; }
+[data-wk-low="strip"] .wk-practice .wk-note { padding-bottom: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wk-line span, .wk-fold::before { transition: none; }
+}
+
+/* ── On paper ─────────────────────────────────────────────────────────── */
+
+@media print {
+  /* A question in words needs room at the sides, and lines of its own. */
+  .wk-pc-eq { flex-wrap: wrap; align-content: center; padding: 0 3mm; text-align: center; }
+
+  /* As large as a sheet of cards (winnetkakort.css). The diploma is in the
+     middle of its paper where the browser knows of pages with a name. */
+  .wk-ws, .wk-dip { box-sizing: border-box; width: 189mm; height: calc(6mm + 6 * var(--wk-row)); }
+  .wk-dip { page: diplom; }
+  @page diplom { margin: 18mm 10mm; }
+
+  /* A page of problems, and its key. */
+  .wk-ws { display: flex; flex-direction: column; }
+  .wk-ws h2 { margin: 0 0 3mm; font-size: 17pt; font-weight: normal; }
+  .wk-ws-head p { margin: 0 0 5mm; font-size: 10.5pt; }
+  .wk-ws .wk-ws-fields { display: flex; gap: 6mm; }
+  .wk-ws-fields span { flex: 1; padding-bottom: 1mm; border-bottom: .25mm solid #777; }
+  .wk-ws-fields span:first-child { flex: 2; }
+  .wk-ws-fields b { font-weight: normal; }
+  .wk-ws-fields i { display: inline-block; width: 9mm; }
+  .wk-ws ol {
+    flex: 1; min-height: 0;
+    display: grid; grid-auto-flow: column; column-gap: 9mm;
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+    margin: 0; padding: 0; list-style: none; counter-reset: n;
+  }
+  .wk-ws li { display: flex; align-items: center; counter-increment: n; font-size: 14pt; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .wk-ws li::before { content: counter(n); flex: none; width: 7mm; font-size: 7.5pt; color: #777; }
+  .wk-ws-eq { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1em .3em; }
+  .wk-ws-eq .wk-word { font-size: .82em; }
+  .wk-ws-eq .wk-frac { align-self: center; }
+  .wk-ws-line { display: inline-block; width: 16mm; border-bottom: .3mm solid #333; }
+  .wk-ws-key .wk-ans { padding: 0; background: none; font-weight: bold; }
+  .wk-ws-foot { margin: 3mm 0 0; font-size: 7.5pt; color: #777; }
+
+  .wk-dip { padding: 6mm; }
+  .wk-dip-frame {
+    box-sizing: border-box; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center;
+    border: 1.2mm solid #555; outline: 4mm solid var(--wk-c); outline-offset: 1mm;
+    print-color-adjust: exact; -webkit-print-color-adjust: exact;
+  }
+  .wk-dip p { margin: 0 0 4mm; font-size: 16pt; }
+  .wk-dip .wk-dip-kind { font-size: 40pt; margin-bottom: 8mm; letter-spacing: .04em; }
+  .wk-dip .wk-dip-motif { font-size: 48pt; line-height: 1; }
+  .wk-dip h2 { margin: 6mm 0; min-width: 110mm; min-height: 1.3em; font-size: 32pt; font-weight: normal; border-bottom: .3mm solid #555; }
+  .wk-dip .wk-dip-pile { padding: 3mm 10mm; font-size: 26pt; background: var(--wk-c); }
+  .wk-dip-foot { display: flex; gap: 20mm; margin-top: 30mm; font-size: 11pt; }
+  .wk-dip-foot span { min-width: 55mm; padding-top: 2mm; border-top: .25mm solid #777; }
+}

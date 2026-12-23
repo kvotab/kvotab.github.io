@@ -128,10 +128,21 @@ const WK_SETS = (() => {
         case 8: return `Dubbelt av ${k} · 4.`;
         case 9: return `Tänk ${k} · 10 och ta bort en ${k}.`;
         case 10: return `Tio gånger ett tal: skriv en nolla efter ${k}.`;
+        case 11: return `Tänk ${k} · 10 och lägg till en ${k} till.`;
+        case 12: return `Tänk ${k} · 10 och ${k} · 2 och lägg ihop.`;
         default: return `Tänk på ${n}:ans tabell.`;
       }
     },
     divide: f => `Tänk gånger: ${f.b} · ? = ${f.a}.`,
+    /* The crossing of a ten higher up: 38 + 7 by way of 40, 45 − 8 by way of 40. */
+    fillTen: f => {
+      const big = Math.max(f.a, f.b), small = Math.min(f.a, f.b), fill = 10 - (big % 10);
+      return `Fyll på till ${big + fill}: ${big} + ${fill} = ${big + fill}. Hur mycket är kvar av ${small}?`;
+    },
+    backToTen: f => {
+      const ones = f.a % 10;
+      return `Gå via ${f.a - ones}: ${f.a} − ${ones} = ${f.a - ones}. Hur mycket mer ska bort?`;
+    },
     powerOfTen: f => {
       const steps = { 10: 'ett steg', 100: 'två steg', 1000: 'tre steg' }[f.b];
       return f.op === '*'
@@ -167,6 +178,66 @@ const WK_SETS = (() => {
     }
   }
 
+  /*
+    A hint for a sum somebody wrote in themselves (winnetkakort-own.js), which
+    may be any at all: how to take it in steps. Whole numbers from 0 only; for
+    the rest there is no hint, which the page shows as no Tips button.
+  */
+  function stepHint(f) {
+    if (![f.a, f.b, f.c].every(x => Number.isInteger(x) && x >= 0)) return '';
+    const big = Math.max(f.a, f.b), small = Math.min(f.a, f.b);
+    const ones = big % 10;
+    if (f.op === '+') {
+      if (big < 10) return plusHint(f.a, f.b)(f);
+      if (small === 0) return 'Noll till: talet ändras inte.';
+      if (small < 10) {
+        if (ones + small > 10 && ones > 0) return H.fillTen(f);
+        if (ones + small === 10) return `${ones} och ${small} är tiokompisar.`;
+        return `Räkna entalen för sig: ${ones} + ${small}. Resten av talet ändras inte.`;
+      }
+      return inSteps(small, '+');
+    }
+    if (f.op === '-') {
+      if (f.b === 0) return 'Noll bort: talet ändras inte.';
+      if (f.b < 10 && f.a >= 20) {
+        if (f.a % 10 === 0) return `Tänk på tiokompisarna: ${f.b} + ? = 10.`;
+        if (f.a % 10 < f.b) return H.backToTen(f);
+        return `Räkna entalen för sig: ${f.a % 10} − ${f.b}. Resten av talet ändras inte.`;
+      }
+      return f.b >= 10 ? inSteps(f.b, '−') : H.thinkAdd(f);
+    }
+    if (f.op === '*') {
+      if (f.b === 0) return 'Tänk dig påsar med noll i varje: hur mycket blir det tillsammans?';
+      if (f.a === 0) return 'Tänk dig noll påsar: hur mycket finns det då i dem tillsammans?';
+      if (small === 1) return 'Ett gånger ett tal är talet självt.';
+      if (f.b === 100 || f.b === 1000) return H.powerOfTen(f);
+      if (f.b <= 12) return H.table(f);
+      const [split, other] = small <= 12 ? [big, small] : [small, big];
+      const tens = split - (split % 10), rest = split % 10;
+      return rest ? `Dela upp ${split}: ${tens} · ${other} och ${rest} · ${other}.` : `Tänk ${split / 10} · ${other} och räkna med tiotal.`;
+    }
+    return f.op === '/' ? H.divide(f) : '';
+  }
+
+  /* "Dela upp 38: först + 30, sedan + 8." */
+  function inSteps(n, sign) {
+    const parts = [...String(n)].map((d, i, all) => Number(d) * 10 ** (all.length - 1 - i)).filter(Boolean);
+    if (parts.length === 1) return n < 100 ? 'Entalen ändras inte. Räkna tiotalen för sig.' : 'Räkna de stora bitarna för sig: vad är det som ändras?';
+    return `Dela upp ${n}: ` + parts.map((p, i) => `${i ? 'sedan' : 'först'} ${sign} ${p}`).join(', ') + '.';
+  }
+
+  /* The numbers a text shows, fractions as ½ too: for finding a hint that
+     says the answer the question hides. */
+  function numbersIn(text) {
+    const plain = Object.entries(FRACTION_GLYPHS).reduce((out, [pq, glyph]) => out.split(glyph).join(` ${pq} `), text);
+    return (plain.replace(/(\d) (?=\d{3}(?!\d))/g, '$1').replace(/(\d),(\d)/g, '$1.$2').match(/−?\d+(\.\d+)?/g) || [])
+      .map(x => Number(x.replace('−', '-')));
+  }
+  function tells(text, q) {
+    const shown = numbersIn(plainText(q.tokens));
+    return numbersIn(text).some(x => sameNumber(x, q.answer)) && !shown.some(x => sameNumber(x, q.answer));
+  }
+
   function tenPicture(f, form) {
     if (f.kind !== 'op' || f.neg || (f.op !== '+' && f.op !== '-')) return null;
     if (!Number.isInteger(f.a) || !Number.isInteger(f.b) || f.a < 0 || f.b < 0) return null;
@@ -187,11 +258,16 @@ const WK_SETS = (() => {
     else if (f.friend === 10) words = H.tenFriend(known);
     else if (f.friend === 100) words = H.hundredFriend(known);
     else words = typeof f.hint === 'function' ? f.hint(f) : (f.hint || '');
+    /* The piles here are all tested for it; a card somebody wrote is not. */
+    if (f.own && tells(words, question(f, form))) words = '';
+    if (!words) return { text: '', pic: null };
     let pic = tenPicture(f, form);
     if (!pic && f.kind === 'op' && form === 'c') {
-      if (f.op === '*' && f.a <= 10 && f.b <= 10 && Number.isInteger(f.a) && Number.isInteger(f.b)) {
+      /* Rows of dots, where there are any: 7 · 0 has none to draw. */
+      const some = (...ns) => ns.every(n => Number.isInteger(n) && n >= 1 && n <= 10);
+      if (f.op === '*' && some(f.a, f.b)) {
         pic = { type: 'array', rows: f.a, cols: f.b };
-      } else if (f.op === '/' && f.b <= 10 && f.c <= 10 && Number.isInteger(f.c)) {
+      } else if (f.op === '/' && some(f.b, f.c)) {
         pic = { type: 'array', rows: f.c, cols: f.b };
       } else if (f.pic === 'line') {
         pic = { type: 'line', mark: f.a };
@@ -227,6 +303,7 @@ const WK_SETS = (() => {
   }
 
   const TABLE_NAMES = n => `${n}:ans tabell`;
+  const UNIT_ONE = { minuter: 'minut', timmar: 'timme', veckor: 'vecka' };
 
   const GROUPS = [
     {
@@ -300,7 +377,7 @@ const WK_SETS = (() => {
     },
     {
       id: 'storre', title: 'Större tal', grade: 'åk 2–3', color: 'yellow',
-      desc: 'Det du kan inom 10 fungerar med tiotal också: 3 + 5 = 8, så 30 + 50 = 80. Och hundrakompisar, dubbelt och hälften.',
+      desc: 'Det du kan inom 20 fungerar högre upp också: 3 + 5 = 8, så 30 + 50 = 80, och 8 + 7 = 15, så 38 + 7 = 45. Och hundrakompisar, dubbelt och hälften.',
       sets: [
         {
           id: 'htp', title: 'Hela tiotal – plus',
@@ -309,6 +386,14 @@ const WK_SETS = (() => {
         {
           id: 'htm', title: 'Hela tiotal – minus',
           facts: () => smallPlus.map(([b, c]) => sub((b + c) * 10, b * 10, { hint: H.tens })),
+        },
+        {
+          id: 'tse', title: 'Tvåsiffrigt plus ental',
+          facts: () => bigPlus.map(([a, b], i) => add((i % 7 + 2) * 10 + a, b, { hint: H.fillTen })),
+        },
+        {
+          id: 'tme', title: 'Tvåsiffrigt minus ental',
+          facts: () => bigPlus.map(([b, c], i) => sub((i % 7 + 2) * 10 + b + c, b, { hint: H.backToTen })),
         },
         {
           id: 'hk', title: 'Hundrakompisar',
@@ -332,7 +417,7 @@ const WK_SETS = (() => {
       id: 'ganger', title: 'Multiplikation', grade: 'åk 2–4', color: 'red',
       desc: 'En tabell i taget. Tabellerna hjälper varandra: 4:an är dubbelt av 2:an, och 9:an är 10:an minus en gång.',
       sets: [
-        ...range(1, 10).map(n => ({
+        ...range(1, 12).map(n => ({
           id: `t${n}`, title: TABLE_NAMES(n),
           facts: () => range(1, 10).map(k => mul(k, n, { hint: H.table })),
         })),
@@ -357,7 +442,7 @@ const WK_SETS = (() => {
     },
     {
       id: 'mer', title: 'Mer huvudräkning', grade: 'åk 4–6', color: 'teal',
-      desc: 'Tiopotenser, kvadrattal, bråk, procent och negativa tal.',
+      desc: 'Tiopotenser, kvadrattal, bråk, procent, negativa tal och enheter.',
       sets: [
         {
           id: 'tiop', title: 'Gånger och delat med 10, 100 och 1000',
@@ -418,6 +503,48 @@ const WK_SETS = (() => {
             [5, '-', -2], [3, '-', -4], [-6, '-', -2], [-1, '-', -5],
           ].map(([a, sym, b]) => op(sym, a, b, { hint: H.negative, pic: 'line', forms: ['c'], neg: true })),
         },
+        {
+          id: 'langd', title: 'Enheter: längd',
+          facts: () => units([
+            [1, 'km', 'm', 1000, 'Kilo betyder tusen.'], [3, 'km', 'm', 1000], [2.5, 'km', 'm', 1000],
+            [1, 'mil', 'km', 10, 'Lika många kilometer som du har fingrar.'], [4, 'mil', 'km', 10],
+            [1, 'm', 'dm', 10, 'Deci betyder tiondel.'], [1, 'm', 'cm', 100, 'Centi betyder hundradel.'], [4, 'm', 'cm', 100], [1.5, 'm', 'cm', 100],
+            [1, 'dm', 'cm', 10, 'En decimeter är ungefär så bred som din hand.'], [6, 'dm', 'cm', 10],
+            [1, 'cm', 'mm', 10, 'Titta på en linjal: hur många små streck är det mellan två siffror?'], [7, 'cm', 'mm', 10], [2.5, 'cm', 'mm', 10],
+            [5000, 'm', 'km', 1 / 1000], [500, 'm', 'km', 1 / 1000], [20, 'km', 'mil', 1 / 10],
+            [300, 'cm', 'm', 1 / 100], [250, 'cm', 'm', 1 / 100], [80, 'mm', 'cm', 1 / 10], [45, 'mm', 'cm', 1 / 10],
+          ]),
+        },
+        {
+          id: 'volvikt', title: 'Enheter: volym och vikt',
+          facts: () => units([
+            [1, 'liter', 'dl', 10, 'Deci betyder tiondel.'], [3, 'liter', 'dl', 10], [2.5, 'liter', 'dl', 10],
+            [1, 'dl', 'cl', 10, 'Deci betyder tiondel och centi betyder hundradel.'], [1, 'liter', 'cl', 100, 'Centi betyder hundradel.'],
+            [1, 'liter', 'ml', 1000, 'Milli betyder tusendel.'], [1, 'dl', 'ml', 100, 'Deci betyder tiondel och milli betyder tusendel.'],
+            [15, 'dl', 'liter', 1 / 10], [5, 'dl', 'liter', 1 / 10], [40, 'cl', 'dl', 1 / 10],
+            [1, 'msk', 'ml', 15, 'En matsked är tre teskedar.'], [1, 'tsk', 'ml', 5, 'En matsked är tre teskedar.'],
+            [1, 'kg', 'g', 1000, 'Kilo betyder tusen.'], [4, 'kg', 'g', 1000], [2.5, 'kg', 'g', 1000],
+            [1, 'hg', 'g', 100, 'Hekto betyder hundra.'], [3, 'hg', 'g', 100], [1, 'kg', 'hg', 10, 'Kilo betyder tusen och hekto betyder hundra.'],
+            [500, 'g', 'hg', 1 / 100], [1500, 'g', 'kg', 1 / 1000], [6, 'hg', 'kg', 1 / 10], [1, 'ton', 'kg', 1000, 'Ett ton är till ett kilo som ett kilo är till ett gram.'],
+          ]),
+        },
+        {
+          id: 'tid', title: 'Tid',
+          facts: () => [
+            ...units([
+              [1, 'minut', 'sekunder', 60, 'Så många sekunder som det är minuter på en timme.'], [2, 'minuter', 'sekunder', 60], [3, 'minuter', 'sekunder', 60],
+              [1, 'timme', 'minuter', 60, 'Den långa visaren går ett helt varv.'], [2, 'timmar', 'minuter', 60], [1.5, 'timmar', 'minuter', 60],
+              [90, 'minuter', 'timmar', 1 / 60], [180, 'minuter', 'timmar', 1 / 60], [120, 'sekunder', 'minuter', 1 / 60],
+              [1, 'dygn', 'timmar', 24, 'En dag och en natt: den korta visaren går två varv.'], [2, 'dygn', 'timmar', 24],
+              [1, 'vecka', 'dagar', 7, 'Räkna dem: måndag, tisdag, onsdag …'], [3, 'veckor', 'dagar', 7], [28, 'dagar', 'veckor', 1 / 7],
+              [1, 'år', 'månader', 12, 'Räkna dem: januari, februari, mars …'], [2, 'år', 'månader', 12],
+            ]),
+            text('u:halvtimme', ['En halv timme', '=', BLANK, 'minuter'], 30, { hint: 'Den långa visaren går ett halvt varv: hälften av en timme.' }),
+            text('u:kvart', ['En kvart', '=', BLANK, 'minuter'], 15, { hint: 'En kvart är en fjärdedel av en timme: hälften av en halvtimme.' }),
+            text('u:trekvart', ['Tre kvart', '=', BLANK, 'minuter'], 45, { hint: 'En timme utom en kvart.' }),
+            text('u:ar', ['1 år', '=', BLANK, 'dagar'], 365, { note: 'Ett vanligt år, inte ett skottår.', hint: 'Ett skottår har en dag mer: 366.' }),
+          ],
+        },
       ],
     },
   ];
@@ -426,16 +553,28 @@ const WK_SETS = (() => {
     return ns.flatMap(n => range(1, 10).map(k => mul(k, n, { hint: H.table })));
   }
 
+  /* One amount in two units: [amount, from, to, how many of the other in one,
+     hint]. Only the first card of a pair of units has a hint of its own; the
+     others are a step from it, up or down. */
+  function units(rows) {
+    return rows.map(([n, from, to, per, own]) => text(`u:${n}${from}:${to}`, [num(n), from, '=', BLANK, to], n * per, {
+      hint: own || (per > 1 ? `Hur många ${to} går det på 1 ${UNIT_ONE[from] || from}? Ta det ${fmtPlain(n)} gånger.`
+        : `Hur många ${from} går det på 1 ${UNIT_ONE[to] || to}? Dela med det.`),
+    }));
+  }
+
   function doubleHint(n) {
-    if (n <= 10) return `Dubbelt är samma tal två gånger: ${n} + ${n}.`;
+    if (n <= 10) return `Dubbelt är samma tal två gånger: ${fmtPlain(n)} + ${fmtPlain(n)}.`;
     if (n % 10 === 0) return `Tänk dubbelt av ${n / 10} och räkna med tiotal.`;
-    return `Dela upp ${n}: dubbelt av ${n - 5} och dubbelt av 5.`;
+    return `Dela upp ${n}: dubbelt av ${n - (n % 10)} och dubbelt av ${n % 10}.`;
   }
 
   function halfHint(m) {
-    if (m <= 20) return `Vilket tal plus sig självt blir ${m}?`;
+    if (m <= 20) return `Vilket tal plus sig självt blir ${fmtPlain(m)}?`;
     if (m % 20 === 0) return `Tänk hälften av ${m / 10} och räkna med tiotal.`;
-    return `Dela upp ${m}: hälften av ${m - 10} och hälften av 10.`;
+    /* An even number of tens halves by itself: 48 is 40 and 8, 36 is 20 and 16. */
+    const even = Math.floor(m / 20) * 20;
+    return `Dela upp ${m}: hälften av ${even} och hälften av ${fmtPlain(m - even)}.`;
   }
 
   function fractionOfHint(p, q, n) {
@@ -470,6 +609,21 @@ const WK_SETS = (() => {
       for (const f of set.facts) if (!(f.key in factByKey)) factByKey[f.key] = f;
     }
   }
+
+  /* The order to take the piles of each group in, for whoever asks which
+     comes next. The tables go from the easy ones to the hard: each has help
+     of those before it. The mixed piles are not steps of their own; a round
+     with one of them counts as being where `GATHERED` says. */
+  const EASY_FIRST = [2, 10, 5, 4, 3, 9, 6, 8, 7];
+  const PATHS = {
+    inom10: ['tio', 'p12', 'dub10', 'lp', 'm10', 'lm'],
+    inom20: ['ti', 'p98', 'dub20', 'sp', 'm98', 'sm'],
+    storre: ['htp', 'htm', 'tse', 'tme', 'hk', 'dh'],
+    ganger: [...EASY_FIRST.map(n => `t${n}`), 't1', 't11', 't12'],
+    delat: EASY_FIRST.map(n => `d${n}`),
+    mer: ['tiop', 'langd', 'volvikt', 'tid', 'delav', 'bdp', 'proc', 'kv', 'neg'],
+  };
+  const GATHERED = { t15: 't2', t610: 't9', tall: 't2', dall: 'd2' };
 
   /* ── Asking a fact ────────────────────────────────────────────────────── */
 
@@ -579,7 +733,9 @@ const WK_SETS = (() => {
 
   return {
     GROUPS, allSets, setById, factByKey, BLANK, FRACTION_GLYPHS,
-    pickForm, question, statement, hint, parseAnswer, sameNumber, fmtPlain, plainText, SIGNS,
+    pickForm, question, statement, hint, parseAnswer, sameNumber, fmtPlain, plainText, SIGNS, PATHS, GATHERED,
+    /* What winnetkakort-own.js makes cards from, and the tests look into. */
+    make: { op, text, num, stepHint, doubleHint, halfHint, fractionOfHint, PERCENT_HINTS, tells },
   };
 })();
 

@@ -59,7 +59,7 @@
 
   --wk-on-kan: #0d1015;
   --wk-kan-soft: #3a4a2b;
-  --wk-nara: #5f7640;
+  --wk-nara: #586d3b;
   --wk-ova-soft: #5a3328;
 
   --wk-dot-a: #e0907f;
@@ -217,8 +217,19 @@ body.wk-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   border-radius: calc(var(--wk-radius, 8px) + 4px);
   background: var(--bg-surface);
 }
-.wk-panel > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.wk-panel > summary::marker { color: var(--text-muted); }
+.wk-panel > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; list-style: none; }
+.wk-panel > summary::-webkit-details-marker { display: none; }
+/* A summary that is a flex box has no marker of its own: this is it. */
+.wk-panel > summary::before {
+  content: '';
+  flex: none;
+  align-self: center;
+  width: 8px; height: 8px; margin: 0 1px 0 2px;
+  border: solid var(--text-secondary);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.wk-panel[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
 .wk-panel-title { font-size: 1.2rem; margin: 0; }
 .wk-settings-sum { font-size: .85rem; color: var(--text-secondary); }
 
@@ -274,7 +285,13 @@ body.wk-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .wk-tile:hover { transform: translateY(-2px); border-color: var(--accent-line); }
 .wk-tile:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 3px; }
 .wk-tile-band { display: block; height: 12px; margin: 0 -12px 4px; background: var(--wk-c); }
-.wk-tile-title { font-size: .95rem; font-weight: bold; padding-right: 22px; }
+/* A name of one long word breaks rather than run in under the tick; words
+   that fit on a line of their own are left whole. */
+.wk-tile-title {
+  font-size: .95rem; font-weight: bold; padding-right: 22px;
+  -webkit-hyphens: auto; hyphens: auto; overflow-wrap: anywhere;
+  -webkit-hyphenate-limit-before: 5; -webkit-hyphenate-limit-after: 5; hyphenate-limit-chars: 12 5 5;
+}
 .wk-tile-eg { font-size: 1.05rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wk-tile-meta { font-size: .76rem; color: var(--text-muted); }
 .wk-meter { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--bg-secondary); }
@@ -352,7 +369,7 @@ body.wk-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   cursor: pointer;
 }
 .wk-cell[data-status="ova"] { background: var(--wk-ova-soft); border-color: var(--wk-ova); }
-.wk-cell[data-status="nara"] { background: var(--wk-nara); }
+.wk-cell[data-status="nara"] { background: var(--wk-nara); color: var(--wk-on-nara, var(--text-primary)); }
 .wk-cell[data-status="kan"] { background: var(--wk-kan); color: var(--wk-on-kan); }
 .wk-cell:focus-visible, .wk-cell[aria-pressed="true"] { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .wk-grid-caption { min-height: 1.5em; margin: 10px 0 4px; text-align: center; font-size: .9rem; }
@@ -586,7 +603,7 @@ body.wk-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
    an empty feedback line and the hint's footnote (the feedback says the
    same once the card is answered) give way, and a picture is kept low. */
 .wk-side:has(.wk-numpad:not([hidden])) .wk-feedback:empty { display: none; }
-.wk-side:has(.wk-numpad:not([hidden])):has(.wk-hint:not([hidden])) .wk-actions { display: none; }
+.wk-side:not([data-held]):has(.wk-numpad:not([hidden])):has(.wk-hint:not([hidden])) .wk-actions { display: none; }
 .wk-side:has(.wk-numpad:not([hidden])) .wk-hint-note { display: none; }
 .wk-side:has(.wk-numpad:not([hidden])) .wk-hint .wk-pic { width: auto; max-height: 96px; }
 .wk-numpad button {
@@ -608,7 +625,7 @@ body.wk-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .wk-summary { max-width: 680px; margin: 0 auto; padding: 16px 0 40px; text-align: center; }
 .wk-summary h2 { margin: 0 0 16px; font-size: 1.7rem; outline: none; }
 .wk-sum-piles { display: flex; justify-content: center; gap: 16px; }
-.wk-sum-pile { min-width: 128px; padding: 12px 16px; border-radius: calc(var(--wk-radius, 8px) + 4px); border: 1.5px solid; }
+.wk-sum-pile { box-sizing: border-box; flex: 0 1 163px; min-width: 0; padding: 12px 16px; border-radius: calc(var(--wk-radius, 8px) + 4px); border: 1.5px solid; }
 .wk-sum-pile[data-pile="kan"] { background: var(--wk-kan-soft); border-color: var(--wk-kan); }
 .wk-sum-pile[data-pile="ova"] { background: var(--wk-ova-soft); border-color: var(--wk-ova); }
 .wk-sum-n { display: block; font-size: 2.4rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
@@ -699,8 +716,9 @@ body.wk-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
    height allows, and what answers it - the feedback, the buttons, the hint
    and the key pad - in a column on the right, the pad taking what the
    others leave. After the phone rules above, which a small phone on its
-   side matches too, so these win. */
-@media (max-height: 520px) and (orientation: landscape) {
+   side matches too, so these win. An upright phone with its own keyboard up
+   is wider than it is high as well: hence the width, which none of them has. */
+@media (max-height: 520px) and (min-width: 501px) and (orientation: landscape) {
   .wk { --wk-pad-top: 10px; }
   .wk-practice {
     display: grid;
@@ -758,29 +776,70 @@ body.wk-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   @page { size: A4 portrait; margin: 10mm; }
   html { overflow: visible; }
   body.wk-body { position: static; background: #fff; overflow: visible; }
-  body.wk-body > *:not(#wk-print) { display: none !important; }
+  /* A sheet that has been made is printed alone. Until there is one, the
+     browser's own command prints the page: all of it that is open, without
+     what is only there to be pressed. */
+  body.wk-body > *:not(.wk-scroll, #wk-print) { display: none !important; }
+  body.wk-body:has(> #wk-print) > .wk-scroll { display: none; }
+  @supports not selector(:has(a)) { body.wk-body > .wk-scroll { display: none; } }
   #wk-print { display: block; }
+  .wk-scroll {
+    position: static; height: auto;
+    /* Ink on paper, whatever the theme and the look are on the screen: what
+       is pale there cannot be read on white. */
+    --text-primary: #161b22; --text-secondary: #454e59; --text-muted: #5d6773; --accent-text: #9b3f2f;
+    --bg-primary: #fff; --bg-secondary: #f2f4f6; --bg-surface: #fff; --border-color: #dbe0e6;
+    --input-bg: #fff; --input-border: #848e9a; --input-text: #161b22;
+    --accent-line: #b0682a;
+    --wk-paper: #fff; --wk-paper-back: #f3f5f8; --wk-edge: #b6bec8; --wk-none: #f2f4f6;
+    --wk-kan: #4f7034; --wk-on-kan: #fff; --wk-kan-soft: #dce8cd; --wk-nara: #b9d096; --wk-on-nara: #161b22;
+    --wk-ova: #a8473a; --wk-on-ova: #fff; --wk-ova-soft: #f5d9cd;
+  }
+  .wk-scroll * { transition: none !important; text-shadow: none !important; }
+  .wk :is(.wk-btn, .wk-top-end, .wk-selbar, dialog, details:not([open])) { display: none; }
+  .wk-brand { display: flex; }
+  /* Of a card its upper side only: on paper it lies flat, and its back would
+     be drawn over the front, answer and all. */
+  .wk-card, .wk-back { transform: none !important; }
+  .wk-card:not([data-side="back"]) .wk-back, .wk-card[data-side="back"] .wk-front { display: none; }
+  .wk :is(.wk-panel, .wk-group, .wk-tile) { break-inside: avoid; }
+  /* Colours that say something, where a browser leaves backgrounds out. */
+  .wk :is(.wk-cell, .wk-dot):not([data-status="none"], [data-level="0"]),
+  .wk :is(.wk-day-dot, .wk-meter, .wk-tile-band, .wk-tile-next, .wk-tabs [aria-selected="true"]) { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .wk-sheet { break-after: page; }
   .wk-sheet:last-child { break-after: auto; }
   .wk-sheet-head { height: 6mm; margin: 0; font-size: 7.5pt; color: #666; }
-  .wk-sheet-grid { display: grid; grid-template-columns: repeat(3, 63mm); grid-auto-rows: 44mm; }
+  /* Room to spare below: Safari makes a sheet as wide as the paper lets it be,
+     and what is then too high, with a header and a footer on the paper too,
+     goes on to one of its own, where the backs should have been. In the
+     middle, so that a back is right behind its front; by its margins, which
+     never push it out to the left. */
+  #wk-print { --wk-row: 42mm; }
+  .wk-sheet-grid { display: grid; grid-template-columns: repeat(3, 63mm); grid-auto-rows: var(--wk-row); width: 189mm; margin: 0 auto; }
+  /* An iPhone or iPad now and then counts its papers as if they were American,
+     which are less high and a little wider: a sheet that does not fit on those
+     has an empty one after it, and the page, were it laid out anew for them,
+     could take fewer than it is printed on, and lose the last. */
+  @supports (-webkit-touch-callout: none) { #wk-print { --wk-row: 38mm; } .wk-scroll { width: 620px; } }
   .wk-pc {
     position: relative;
     display: flex; flex-direction: column; align-items: center;
     box-sizing: border-box;
-    border: .25mm dashed #999;
-    margin: -.125mm;
+    border: 1px dashed #999; /* less than a whole pixel, and an iPhone leaves out the lines between the columns */
+    margin: -.5px;
     print-color-adjust: exact; -webkit-print-color-adjust: exact;
     overflow: hidden;
   }
   .wk-pc-empty { border-color: #ddd; }
   /* The corner to cut off, so every card lies the same way up: top left on
-     the front, which is top right once turned over. */
+     the front, which is top right once turned over. A line that is turned:
+     what is see-through in a gradient Safari prints black. */
   .wk-pc::before {
-    content: ''; position: absolute; top: 0; left: 0; width: 6mm; height: 6mm;
-    background: linear-gradient(to top left, transparent calc(50% - .15mm), #999 calc(50% - .15mm), #999 calc(50% + .15mm), transparent calc(50% + .15mm));
+    content: ''; position: absolute; top: 6mm; left: 0; width: 8.5mm;
+    border-top: 1px solid #999;
+    transform: rotate(-45deg); transform-origin: 0 0;
   }
-  .wk-pc-back::before { left: auto; right: 0; background: linear-gradient(to top right, transparent calc(50% - .15mm), #999 calc(50% - .15mm), #999 calc(50% + .15mm), transparent calc(50% + .15mm)); }
+  .wk-pc-back::before { left: auto; right: 0; transform: rotate(45deg); transform-origin: 100% 0; }
   .wk-pc-empty::before { display: none; }
   .wk-pc-band { align-self: stretch; padding: 1.2mm 7mm; text-align: center; font-size: 6.5pt; background: var(--wk-c); }
   .wk-pc-eq { flex: 1; display: flex; align-items: center; justify-content: center; gap: .25em; font-size: 20pt; }
