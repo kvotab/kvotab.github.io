@@ -31,7 +31,7 @@ page.py what the three share.
 With PN_SHOTS=<folder> it saves screenshots. Exit status is 0 when every
 check passes.
 """
-from page import CUT, MIC_STUB, OPEN, SHOWN, check, finish, next_exercise, play_in_time, run, settle, solve, start, walk
+from page import CUT, KEPT, MIC_STUB, OPEN, SHOWN, check, finish, next_exercise, play_in_time, run, settle, solve, start, walk
 
 
 async def counts(page):
@@ -450,7 +450,7 @@ async def mic_suite(page):
           await page.js('(m => [m.own, m.rate, m.state])(PN.inspect().mic)'), [True, 44100, 'running'])
     check('microphone: its sound comes in', await settle(page, 'PN.inspect().mic.alive', True), True)
     check('microphone: the button says it listens, and it is remembered',
-          await page.js("[document.getElementById('pn-mic').getAttribute('aria-pressed'), document.querySelector('#pn-mic .pn-miclabel').textContent, PN.inspect().store.settings.mic]"), ['true', 'Lyssnar', True])
+          await page.js(f"[document.getElementById('pn-mic').getAttribute('aria-pressed'), document.querySelector('#pn-mic .pn-miclabel').textContent, {KEPT}.settings.mic]"), ['true', 'Lyssnar', True])
     await page.shot('mic-on-phone.png')
     await page.click('#pn-tab-songs')
     await page.click('.pn-song[data-song="stilla"]')

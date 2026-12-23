@@ -27,6 +27,8 @@ time, each in a Chrome of its own: its own port and `--user-data-dir`, since
 what the page keeps is shared by the tabs of one browser. What the three have
 in common - the driver, and the ways of a pupil at the page - is in `page.py`,
 which waits until a thing is so and gives nothing a length of time to happen in.
+What a check reads of the progress there (`state()`, `KEPT`) is what the page
+has saved, not what it holds: what is no longer saved is noticed.
 
 `--mute-audio` keeps the melodies the suite plays out of the speakers; the
 page still hears them.

@@ -35,6 +35,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SYNTH = (open(os.path.join(HERE, '..', '..', 'gitarr', 'tests', 'synth.js'), encoding='utf-8').read()
          + open(os.path.join(HERE, 'synth.js'), encoding='utf-8').read())
 
+# The progress as the page would have it if it were opened again: what is kept
+# in the browser, and not what the page holds, which is right even when
+# nothing was saved.
+KEPT = "PN_GAME.validate(JSON.parse(localStorage.getItem('piano.v1')))"
+
 failures = []
 done = []
 
@@ -104,7 +109,10 @@ class Page:
         return json.loads(v) if v is not None else None
 
     async def state(self):
-        return await self.js('PN.inspect()')
+        """What the page is at, and its progress as that is kept."""
+        return await self.js(f"""((s, kept) => {{ kept.badges = Object.keys(kept.badges);
+          for (const k of Object.keys(s.store)) s.store[k] = kept[k];
+          return s; }})(PN.inspect(), {KEPT})""")
 
     async def texts(self, selector):
         return await self.js(f'[...document.querySelectorAll({json.dumps(selector)})].map(e => e.textContent)')

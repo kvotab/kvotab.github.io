@@ -271,7 +271,7 @@ async def engine_suite(page):
     await page.load(store=P.OPEN, address=f'#lat={packed}')
     check('... and one made in Node is opened in this one', [await settle(page, "document.getElementById('pn-ask').open", True), await page.ev("document.getElementById('pn-ask-title').textContent")], [True, f'Lägga till ”{SONG[0]}”?'])
     await page.click('#pn-ask-yes')
-    check('... taken in, with the address as it was', [await settle(page, 'PN.inspect().view', 'song'), await page.js('PN.inspect().store.own.map(s => [s.title, s.text])'), await page.ev('location.href')],
+    check('... taken in, with the address as it was', [await settle(page, 'PN.inspect().view', 'song'), await page.js(f'{P.KEPT}.own.map(s => [s.title, s.text])'), await page.ev('location.href')],
           ['song', [[SONG[0], SONG[1]]], P.URL])
 
 

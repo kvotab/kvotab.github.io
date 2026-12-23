@@ -1106,9 +1106,11 @@ const PN = (() => {
   }
 
   /* A note read from the staff with no letter under it says how well it is
-     known: what the day's repetition and the note hunt choose by. */
+     known: what the day's repetition and the note hunt choose by. Saved at
+     once: it has been read even if the lesson is left half way. */
   function readOne(ex, ok) {
     T.answer(store.skill, T.keyOf(ex.note.midi, ex.clef), ok, today());
+    save();
   }
 
   /**

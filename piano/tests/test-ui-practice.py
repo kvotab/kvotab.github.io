@@ -9,7 +9,7 @@ Started as test-ui.py is, whose first lines say how; page.py is the driver:
     python3 piano/tests/test-ui-practice.py             # every part
     python3 piano/tests/test-ui-practice.py hunt back   # only these
 """
-from page import CUT, FITS, GAP, OPEN, SCREENS, SHOWN, check, finish, run, settle, solve, start, walk
+from page import CUT, FITS, GAP, KEPT, OPEN, SCREENS, SHOWN, check, finish, run, settle, solve, start, walk
 
 TODAY = '2026-12-22'
 
@@ -145,7 +145,7 @@ async def review_suite(page):
         await solve(page, wrong=wrong)
         if kind in ('find', 'name'):
             was, now = ((x['store']['skill'].get(f't{note}') or {}).get('s') for x in (g, await page.state()))
-            known.append((kind, note, wrong, abs(now - learnt(was, not wrong)) < 0.002))
+            known.append((kind, note, wrong, now is not None and abs(now - learnt(was, not wrong)) < 0.002))
     g = await page.state()
     check(f'repetition: each note asked for is known a little better, or worse where it went wrong ({len(known)})', [slips, len(known) >= 7, [k for k in known if not k[3]]], [set(), True, []])
     check('repetition: ... five of them: those never asked for, and the one that went wrong', [len(seen), {65, 67, 69} <= set(seen)], [5, True])
@@ -198,7 +198,7 @@ async def hunt_suite(page):
     check('hunt: the first right note begins it', [g['begun'], g['found'], await page.ev("document.querySelector('.pn-key.is-hint')")], [True, 1, None])
     # What the answers make of how well each note is known: the first went wrong.
     known = {f"t{first['want']}": learnt(None, False)}
-    skill = 'Object.fromEntries(Object.entries(PN.inspect().store.skill).map(([k, v]) => [k, v.s]))'
+    skill = f'Object.fromEntries(Object.entries({KEPT}.skill).map(([k, v]) => [k, v.s]))'
     check('hunt: a note that went wrong first is not one that is known', await page.js(skill), known)
     for _ in range(7):
         key = f"t{await page.ev(f'{GAME}.want')}"
