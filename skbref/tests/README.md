@@ -2,30 +2,44 @@
 
 `skbref.html`, the SKB Reference Checker, checks a report against the three
 SKB writing guides and its reference list against its citations and a Zotero
-library. Its tests run inside the page, where they call its own functions and
-read its own rule tables; `test-page.py` loads them into it.
+library. The suites run inside the page, where they call its own functions and
+read its own rule tables; `test-page.py` loads them into it. `test-ui.py` uses
+the page as a person does.
 
 | file | what it checks |
 | --- | --- |
 | `suite-rules.js` | the rule tables (ids, names, the cases each rule must and must not match, SVAFO after "AB" across any space), the highlight and escaping of a finding, style inheritance, the language classifier, the Zotero language note in an English and in a Swedish report, which reference-list heading wins, and `GUIDE_FIXTURE_CASES`: 104 lines quoted from the guides, correct lines that must give no finding and the errors the guides name, each with the finding it must give; then the collation of chapter 5 of 1215757, et al. upright, and project identifiers such as SFR1 never read as chemistry |
 | `suite-references.js` | abbreviated reference names against author lists, designations ("SSMFS 2008:37") in text and in the list, the references of 1215757 that must and must not be reported, bold headings, the three-tier order, access dates, Zotero matching on a small library, and how a citation's place and context are shown |
 | `suite-fixes.js` | one check for each fault put right in December 2026; each failed on the page as it was (see below) |
-| `test-page.py` | runs the three in the page, then reads `../../zoterify/tests/fixtures/fixture.docx` through the page's file field, opens the fixture Zotero library with its `-wal` file, presses "Check all" for the reference list and for the unmatched citations, and compares each row's verdict and items with the ones it lists; requests to api.zotero.org are blocked |
+| `suite-checks.js` | a Word file made of its parts, and a small report made as one from lines, a mark at the start of a line saying what it is: the other suites make theirs with these; for every check that is code (`CODED_CHECKS`) one that breaks it and one that is close to it and right; and a line for every rule that is a pattern and is in use, with the words it finds between « and » |
+| `suite-reading.js` | which files are read, whatever their parts are called inside, and what is said of one that is not: damaged, cut short, empty, with a password, of another kind; for which pages of a PDF pdf.js is asked for the fonts; a paragraph's text with Word's fields in it, wherever the marks of a field stand; what an entry of a list is cited by; what is read as a citation in some fifty sentences, and in thirty more against a list, whether it is listed, written otherwise or missing; where a citation is in its paragraph; where a list begins and ends; how figures, tables and sections are named in the text; the edge of a word in a rule with å, ä and ö |
+| `suite-results.js` | the list of findings with their places and marks, two readings compared, ticks that stay, a rule switched off, everything that is saved (CSV, web page, workbook, Word copy) read back, the example, and that every link into the Help leads somewhere |
+| `test-page.py` | looks at the scripts as files (all in the page, in the README's order, by one stamp, no function declared twice), runs the suites in the page, then reads `../../zoterify/tests/fixtures/fixture.docx` through the page's file field, opens the fixture Zotero library with its `-wal` file, presses "Check all" for the reference list and for the unmatched citations, and compares each row's verdict and items with the ones it lists; requests to api.zotero.org are blocked |
+| `test-ui.py` | the page in use, by mouse, keys and files: the start page, the tabs, findings looked through and ticked off, sources and entries, the text with its marks, rules switched and written, a rule pack, every export saved, a report read again after it was changed, a Zotero library on the web (answered by the test), the Help, and a phone; each part in a tab of its own, several at once. A part's name as an argument runs it alone |
+| `test-webkit.py` | the checks of both in Safari's engine, on a Mac, in windows that are on no screen; only the part where a report is read again is another one, since Safari gives a page no way to read a file a second time. `page` runs those of `test-page.py`, a part's name that part |
+| `driver.py` | the tab the tests are run in: what it waits for, presses, writes, drops, saves and copies; `test-webkit.py` has a tab of the same kind |
 
 From the repository root, with a server there and a headless Chrome:
 
     python3 resources/tests/serve.py 8765
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --mute-audio \
+      --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
       --remote-debugging-port=9222 --no-first-run --user-data-dir=/tmp/skbref-test about:blank
     python3 skbref/tests/test-page.py
+    python3 skbref/tests/test-ui.py
+    python3 skbref/tests/test-webkit.py      # on a Mac; needs the server only
 
-`SKBREF_PORT` and `SKBREF_CDP` choose other ports. It exits non-zero on a
-failure.
+`SKBREF_PORT` and `SKBREF_CDP` choose other ports. Each exits non-zero on a
+failure. The two flags on the second line matter where several tabs are at
+work: without them the browser counts the window it opened last as hidden, and
+on a busy computer its page gets next to no time.
+
+What the reports of these tests say is invented, and their authors are trees.
 
 ## The faults in suite-fixes.js
 
 Each check builds what it needs, a .docx in the page where it can, and looks
-at what the page then shows or saves:
+at what the page then shows or saves. The faults were:
 
 - an official or citation finding said nothing of where it was, so one in a
   footnote was listed as in the main document, and was not merged with a
@@ -44,8 +58,8 @@ at what the page then shows or saves:
   "(In …)" note, whatever the report's language;
 - local network access was asked for by a name that crashes the renderer of
   older Chrome, and the messages named Edge alone;
-- the format table escaped a reference and then cut it, which could cut an
-  entity in two;
+- a text was escaped and then cut to its length, which could cut an entity in
+  two;
 - a saved file's address was let go straight after the click, and the
   rule-pack export clicked a link that was not in the document;
 - the formatted references kept for copying outlived their analysis;
@@ -54,10 +68,10 @@ at what the page then shows or saves:
   a new one for the checks after it);
 - formatting and paragraph properties that a tracked change replaced were
   read as the text's own;
-- "New document" kept the document, so a rule pack loaded afterwards brought
+- closing a report kept the document, so a rule pack loaded afterwards brought
   its report back;
 - parts were sorted as text, Header 10 before Header 2;
-- the site header was on a layer under the settings panels;
+- the site header was on a layer under some of the page's own;
 - a text box's paragraphs were read four times: as paragraphs of their own
   in both copies Word writes of a drawing, and in both again within the
   paragraph the box is anchored in;
@@ -74,7 +88,7 @@ at what the page then shows or saves:
 - the citations of a numbered list, "[1, 2]", were not looked for;
 - a rule reported once in a paragraph, and once for each text it matched,
   however often it matched; and the checks written as code recorded no
-  place, so two of their findings in a paragraph would share an anchor;
+  place, so two of their findings in a paragraph were taken for one;
 - SKB's figure, table and equation numbers, "Figure 1-2", "Tables 5-6 and
   5-8", "(2-1)", were reported as ranges and subtractions, and a metastable
   nuclide, "Ag-108m", as 108 metres without a space;
@@ -88,6 +102,14 @@ words; a rule that matches twice in a paragraph reports both.
 
 `../../resources/tests/site/characterise.py` reads the size of the guide fixture and its
 failures as well, loading `suite-rules.js` into the page to do so.
+
+## A line for every rule
+
+Add a rule that is a pattern and `runPatternRuleTests` fails until some line
+breaks it: in `PATTERN_RULE_LINES` in `suite-checks.js`, or among the guides'
+own examples below. Add a check that is code and `runCodedCheckTests` asks for
+its case in `CODED_CHECK_CASES`. What a report wrote and the page misread
+belongs in `suite-reading.js`, in invented words.
 
 ## Guide fixture
 

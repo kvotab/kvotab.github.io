@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """skbref.html in a real browser: its test suites, the faults put right, and Zotero.
 
-Loads the page, then runs inside it
+Looks at the page's scripts as files first: that each is in the page and in
+js/README-skbref.md, in one order and by one stamp, and that no two declare a
+function by the same name, of which the later would take the other's place
+without a word. Then loads the page and runs inside it
 
-  - the suites of suite-rules.js and suite-references.js: the rule tables,
-    the language classifier, the fixture of the guides' own examples,
-    abbreviated names, designations, the reference guide, Zotero matching
-    and how a citation is shown;
+  - the suites of the suite-*.js files, which say what each is about;
   - each check of suite-fixes.js, one for each fault the page once had,
     each with a time limit, since two of those faults hung the page;
 
@@ -25,32 +25,23 @@ README.md here (SKBREF_PORT and SKBREF_CDP choose the ports), then
 Exit status is 0 when every check passes.
 """
 import asyncio
-import json
+import glob
 import os
+import re
 import sys
-import urllib.request
 
-import websockets
+from driver import HERE, ROOT, Tally, browser
 
-PORT = int(os.environ.get('SKBREF_PORT', '8765'))
-CDP = int(os.environ.get('SKBREF_CDP', '9222'))
-URL = f'http://127.0.0.1:{PORT}/skbref.html'
-HERE = os.path.dirname(os.path.abspath(__file__))
-# Normalised: a file given to a file field by a path with ".." in it cannot
-# be read ("NotReadableError").
-FIXTURES = os.path.normpath(os.path.join(HERE, '..', '..', 'zoterify', 'tests', 'fixtures'))
-SUITE_FILES = ('suite-rules.js', 'suite-references.js', 'suite-fixes.js')
-SUITES = ('runReviewRuleRegressionTests', 'runConsolidatedRegressionTests', 'runReferenceHeadingSelectionRegressionTests',
-          'runLanguageRegressionTests', 'runGuideFixtureRegressionTests', 'runReferenceGuideRegressionTests',
-          'runDesignationRegressionTests', 'runAbbreviatedNameRegressionTests', 'runZoteroMatchingRegressionTests',
-          'runCitationDisplayRegressionTests')
+FIXTURES = os.path.join(ROOT, 'zoterify', 'tests', 'fixtures')
+SUITE_FILES = ('suite-rules.js', 'suite-references.js', 'suite-fixes.js', 'suite-checks.js', 'suite-reading.js', 'suite-results.js')
 CHECK_SECONDS = 60
 
 # Each row of fixture.docx checked against fixture-wal.sqlite with its -wal:
 # the key, the verdict and the titles of the items shown. Jones 2020 is two
 # items, told apart by the entry's title; Lane and Öhman are in the group
 # library; Stone is in the -wal file only, and of 2018; Nilsson 2015 is two
-# items with no entry to choose between them; nobody has Zzyzx.
+# items with no entry to choose between them; nobody has Zzyzx, which is
+# cited twice and is one row, as every source is.
 EXPECTED_REFERENCES = [
     ['Bildtgård 2010', 'matched', ['Taste and distinction']],
     ['Brown 2019', 'matched', ['Groundwater flow at Forsmark']],
@@ -63,120 +54,76 @@ EXPECTED_REFERENCES = [
 ]
 EXPECTED_CITATIONS = [
     ['Zzyzx 1999', 'none', []],
-    ['Zzyzx 1999', 'none', []],
     ['Stone et al. 2017', 'year', ['Quality conventions']],
     ['Nilsson 2015', 'ambiguous', ['Bentonite swelling pressure', 'Bentonite erosion rates']],
 ]
 
-failures = []
-checks = 0
+tally = Tally()
+check = tally.check
 
 
-def check(label, got, want=True):
-    global checks
-    checks += 1
-    ok = got == want
-    print(f'{"ok  " if ok else "FAIL"}  {label}' + ('' if ok else f': {got!r} (expected {want!r})'))
-    if not ok:
-        failures.append(label)
+def text_of(*path):
+    with open(os.path.join(ROOT, *path), encoding='utf-8') as handle:
+        return handle.read()
 
 
-class Page:
-    """One tab, through the browser's own connection."""
+def suite_names():
+    """The suites of the files, run…Tests, in their order."""
+    return [name for file in SUITE_FILES for name in re.findall(r'^ {4}(?:(?:async )?function|const) (run\w+Tests)\b', text_of('skbref', 'tests', file), re.M)]
 
-    def __init__(self, bws):
-        self.bws = bws
-        self.n = 0
-        self.pending = {}
-        self.sid = None
-        self.tid = None
-        self.errors = []
 
-    async def call(self, method, params=None, session=None, timeout=180):
-        self.n += 1
-        i = self.n
-        msg = {'id': i, 'method': method, 'params': params or {}}
-        if session:
-            msg['sessionId'] = session
-        fut = asyncio.get_event_loop().create_future()
-        self.pending[i] = fut
-        await self.bws.send(json.dumps(msg))
-        try:
-            return await asyncio.wait_for(fut, timeout)
-        finally:
-            self.pending.pop(i, None)
+def check_sources():
+    """The page's scripts, looked at as files."""
+    page, readme = text_of('skbref.html'), text_of('skbref', 'js', 'README-skbref.md')
+    loaded = re.findall(r'<script src="\./((?:skbref|zoterify)/js/[\w-]+\.js)\?v=(\w+)"', page)
+    own = [path for path, _ in loaded if path.startswith('skbref/')]
+    there = [f"skbref/js/{os.path.basename(path)}" for path in glob.glob(os.path.join(ROOT, 'skbref', 'js', '*.js'))]
+    check('every script of the folder is in the page, once', sorted(own), sorted(there))
+    table = readme[readme.index('## Load order'):readme.index('`skbref-zotero.js` matches with')]
+    listed = [f"{'zoterify' if name.startswith('zoterify') else 'skbref'}/js/{name}"
+              for row in re.findall(r'^\| (`[^|]*) \|', table, re.M) for name in re.findall(r'([\w-]+\.js)`', row)]
+    check('and in the README, in the order they are loaded', listed, [path for path, _ in loaded])
+    stamps = {stamp for path, stamp in loaded if path.startswith('skbref/')} | set(re.findall(r'skbref/css/skbref\.css\?v=(\w+)', page))
+    check('by one stamp, the style sheet too', len(stamps), 1)
 
-    async def pump(self):
-        async for raw in self.bws:
-            r = json.loads(raw)
-            if r.get('sessionId') == self.sid:
-                if r.get('method') == 'Runtime.exceptionThrown':
-                    d = r['params']['exceptionDetails']
-                    self.errors.append(str(d.get('exception', {}).get('description') or d.get('text', ''))[:300])
-                if r.get('method') == 'Runtime.consoleAPICalled' and r['params'].get('type') == 'error':
-                    self.errors.append(' '.join(str(a.get('value', a.get('description', ''))) for a in r['params']['args'])[:300])
-            if 'id' in r and r['id'] in self.pending and not self.pending[r['id']].done():
-                self.pending[r['id']].set_result(r)
+    # Those loaded when they are first used: no page has a newer stamp.
+    later = {path: stamp for name in own for path, stamp in re.findall(r"'\./([\w/-]+\.js)\?v=(\w+)'", text_of(name))}
+    for path, stamp in later.items():
+        newest = max((found for other in glob.glob(os.path.join(ROOT, '*.html')) for found in re.findall(re.escape(path) + r'\?v=(\w+)', text_of(other))), default='')
+        check(f'{path}, loaded when it is used, is asked for by its newest stamp', stamp >= newest)
 
-    async def ev(self, expr, timeout=180):
-        r = await self.call('Runtime.evaluate', {'expression': expr, 'returnByValue': True, 'awaitPromise': True},
-                            session=self.sid, timeout=timeout)
-        res = r.get('result', {})
-        if 'exceptionDetails' in res:
-            return 'EXCEPTION: ' + str(res['exceptionDetails'].get('exception', {}).get('description', ''))[:400]
-        return res.get('result', {}).get('value')
+    declared = {}
+    for path in [*own, *[path for path, _ in loaded if path not in own], *later]:
+        source = text_of(path)
+        indent = '    ' if 'four-space indent is deliberate' in source[:2500] else ''
+        for name in re.findall(rf'^{indent}(?:async )?function\*? ([\w$]+)', source, re.M):
+            declared.setdefault(name, []).append(path)
+    check('there are functions to look at', len(declared) > 400)
+    check('no function is declared twice', {name: paths for name, paths in declared.items() if len(paths) > 1}, {})
 
-    async def open(self):
-        """A new tab on the page, with the suites loaded into it."""
-        self.tid = (await self.call('Target.createTarget', {'url': 'about:blank'}))['result']['targetId']
-        self.sid = (await self.call('Target.attachToTarget', {'targetId': self.tid, 'flatten': True}))['result']['sessionId']
-        for method in ('Runtime.enable', 'Page.enable', 'Network.enable', 'DOM.enable'):
-            await self.call(method, session=self.sid)
-        await self.call('Network.setCacheDisabled', {'cacheDisabled': True}, session=self.sid)
-        await self.call('Network.setBlockedURLs', {'urls': ['*://api.zotero.org/*']}, session=self.sid)
-        await self.call('Emulation.setDeviceMetricsOverride',
-                        {'width': 1400, 'height': 900, 'deviceScaleFactor': 1, 'mobile': False}, session=self.sid)
-        await self.call('Page.addScriptToEvaluateOnNewDocument', {'source': """
-            try { localStorage.removeItem('skbref-rule-packs'); } catch (e) {}
-        """}, session=self.sid)
-        self.errors = []
-        await self.call('Page.navigate', {'url': URL}, session=self.sid)
-        for _ in range(150):
-            if await self.ev("document.readyState === 'complete' && typeof handleFile === 'function'"):
-                break
-            await asyncio.sleep(0.2)
-        await asyncio.sleep(0.5)
-        loaded = []
-        for name in SUITE_FILES:
-            with open(os.path.join(HERE, name), encoding='utf-8') as handle:
-                r = await self.call('Runtime.evaluate', {'expression': handle.read(), 'returnByValue': True}, session=self.sid)
-            details = r.get('result', {}).get('exceptionDetails')
-            loaded.append(name if not details else f"{name}: {details.get('exception', {}).get('description', details.get('text'))}")
-        return loaded
 
-    async def close(self):
-        await self.call('Target.closeTarget', {'targetId': self.tid})
-
-    async def set_files(self, selector, paths):
-        doc = await self.call('DOM.getDocument', {'depth': 0}, session=self.sid)
-        node = await self.call('DOM.querySelector', {'nodeId': doc['result']['root']['nodeId'], 'selector': selector}, session=self.sid)
-        await self.call('DOM.setFileInputFiles', {'nodeId': node['result']['nodeId'], 'files': paths}, session=self.sid)
-
-    async def until(self, expr, seconds=60):
-        for _ in range(int(seconds / 0.2)):
-            if await self.ev(expr) is True:
-                return True
-            await asyncio.sleep(0.2)
-        return False
+async def open_page(chrome):
+    """A new tab on the page, with the suites loaded into it."""
+    page = await chrome.tab()
+    loaded = []
+    for name in SUITE_FILES:
+        with open(os.path.join(HERE, name), encoding='utf-8') as handle:
+            wrong = await page.script(handle.read())
+        loaded.append(f'{name}: {wrong}' if wrong else name)
+    check('the suites load into the page', loaded, list(SUITE_FILES))
+    return page
 
 
 async def run_suites(page):
-    for name in SUITES:
-        got = await page.ev(f'{name}()')
-        check(f'suite {name}', got, [])
+    names = suite_names()
+    check('there are suites to run', len(names) > 20)
+    for name in names:
+        check(f'suite {name}', await page.ev(f'{name}()'), [])
 
 
-async def run_fixed_fault_checks(page):
+async def run_fixed_fault_checks(chrome):
+    page = await open_page(chrome)
+    errors = []
     names = await page.ev('FIXED_FAULT_CHECKS.map(check => check.name)')
     for index, name in enumerate(names):
         try:
@@ -185,35 +132,33 @@ async def run_fixed_fault_checks(page):
             got = f'did not finish in {CHECK_SECONDS} s: the page hung'
             # A hung page answers nothing more; the checks after this one
             # get a new tab.
+            errors += page.errors
             await page.close()
-            loaded = await page.open()
-            check('the suites load again into a new tab', loaded, list(SUITE_FILES))
+            page = await open_page(chrome)
         check(f'fault: {name}', got, [])
+    return errors + page.errors
 
 
 async def run_zotero(page):
     """fixture.docx checked against the fixture Zotero library, row by row."""
-    await page.ev('resetUI()')
-    await page.set_files('#file-input', [os.path.join(FIXTURES, 'fixture.docx')])
-    check('fixture.docx is analysed', await page.until("summaryCards.classList.contains('show')"), True)
-    await page.set_files('#zotero-db-file', [os.path.join(FIXTURES, 'fixture-wal.sqlite'), os.path.join(FIXTURES, 'fixture-wal.sqlite-wal')])
-    check('the fixture library is opened with its -wal',
-          await page.until("usingLocalZoteroDatabase() && !document.querySelector('.zotero-check-all:disabled')"), True)
+    await page.report(os.path.join(FIXTURES, 'fixture.docx'))
+    await page.give('#zotero-db-file', os.path.join(FIXTURES, 'fixture-wal.sqlite'), os.path.join(FIXTURES, 'fixture-wal.sqlite-wal'))
+    check('the fixture library is opened with its -wal', await page.until('usingLocalZoteroDatabase()'))
     check('and named as read here', await page.ev("document.querySelector('.zotero-db-meta')?.textContent"),
           '13 items in 2 libraries. It is read here and nothing is uploaded.')
-    for kind in ('reference', 'citation'):
-        await page.ev(f"document.querySelector('.zotero-check-all[data-kind=\"{kind}\"]').click()")
-        await page.until(f"!document.querySelector('.zotero-check-all[data-kind=\"{kind}\"]').classList.contains('searching')"
-                         f" && /checked against/.test(document.getElementById('zotero-bulk-status-{kind}').textContent)")
-    rows = await page.ev("""(() => {
-      const verdicts = kind => [...document.querySelectorAll(`.zotero-row-btn[data-kind="${kind}"][data-search-id]`)].map(button => {
-        const row = button.closest('tr');
-        const cards = [...document.querySelectorAll(`#zotero-${button.dataset.searchId} .zotero-candidate`)];
-        return [row.querySelector('.ref-key')?.textContent.trim(), row.dataset.zoteroStatus || '',
-                cards.map(card => card.querySelector('.zotero-candidate-title')?.textContent.trim())];
-      });
-      return { reference: verdicts('reference'), citation: verdicts('citation') };
-    })()""")
+    rows = {}
+    for kind, tab in (('reference', 'list'), ('citation', 'citations')):
+        await page.click(f'#tab-{tab}')
+        await page.click(f'.zotero-check-all[data-kind="{kind}"]')
+        check(f'every {kind} is checked against it', await page.until(
+            f"!document.querySelector('.zotero-check-all[data-kind=\"{kind}\"]').classList.contains('searching')"
+            f" && /checked against/.test(document.getElementById('zotero-bulk-status-{kind}').textContent)"))
+        rows[kind] = await page.ev("""(kind => [...document.querySelectorAll(`.zotero-row-btn[data-kind="${kind}"][data-search-id]`)].map(button => {
+            const row = button.closest('tr');
+            const cards = [...document.querySelectorAll(`#zotero-${button.dataset.searchId} .zotero-candidate`)];
+            return [row.querySelector('.ref-key')?.textContent.trim(), row.dataset.zoteroStatus || '',
+                    cards.map(card => card.querySelector('.zotero-candidate-title')?.textContent.trim())];
+          }))('%s')""" % kind)
     check('the reference-list entries against the library', rows['reference'], EXPECTED_REFERENCES)
     check('the unmatched citations against the library', rows['citation'], EXPECTED_CITATIONS)
     card = """(index => {
@@ -227,23 +172,17 @@ async def run_zotero(page):
 
 
 async def main():
-    ver = json.load(urllib.request.urlopen(f'http://127.0.0.1:{CDP}/json/version'))
-    async with websockets.connect(ver['webSocketDebuggerUrl'], max_size=400 * 1024 * 1024) as bws:
-        page = Page(bws)
-        asyncio.create_task(page.pump())
-        loaded = await page.open()
-        try:
-            check('the page loads without a script error', page.errors, [])
-            check('the suites load into it', loaded, list(SUITE_FILES))
-            await run_suites(page)
-            await run_fixed_fault_checks(page)
-            await run_zotero(page)
-            check('no script error on the way', page.errors, [])
-        finally:
-            await page.close()
+    check_sources()
+    async with browser() as chrome:
+        page = await open_page(chrome)
+        check('the page loads without a script error', page.errors, [])
+        await run_suites(page)
+        errors = await run_fixed_fault_checks(chrome)
+        await run_zotero(page)
+        check('no script error on the way', errors + page.errors, [])
+        check('and no box of the browser\'s own', page.dialogs, [])
 
 
 if __name__ == '__main__':
     asyncio.run(main())
-    print(f'\n{checks} checks, {len(failures)} failed')
-    sys.exit(1 if failures else 0)
+    sys.exit(tally.end())

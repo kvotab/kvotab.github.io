@@ -20,7 +20,6 @@
     const resetBtn = $('reset-btn');
     const progressTrack = $('progress-track');
     const progressFill = $('progress-fill');
-    const resultActions = $('result-actions');
     const downloadResultsBtn = $('download-results-btn');
     const downloadRuleSummaryBtn = $('download-rule-summary-btn');
     const zoteroMatchLevel = $('zotero-match-level');
@@ -37,7 +36,6 @@
     const zoteroSettingsStatus = $('zotero-settings-status');
     const zoteroTestLocalAccess = $('zotero-test-local-access');
     const zoteroDbFile = $('zotero-db-file');
-    const zoteroDbDrop = $('zotero-db-drop');
     const zoteroDbInfo = $('zotero-db-info');
     const zoteroDbScope = $('zotero-db-scope');
 

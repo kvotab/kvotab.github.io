@@ -417,20 +417,48 @@
       return failures;
     }
 
-    /* Where a citation is said to be, and its text in bold in its context. */
+    /* Where a finding or a citation is said to be, as a reader of the
+       document finds it, and its words marked in their sentence. */
     function runCitationDisplayRegressionTests() {
       const failures = [];
-      if (citationSection({ documentRegion: 'after-references', regionLabel: 'References' }) !== 'After references') failures.push('Post-reference location failed');
-      if (citationSection({ documentRegion: 'after-references', regionLabel: 'Appendix A' }) !== 'Appendix A') failures.push('Post-reference heading failed');
-      if (citationSection({ documentRegion: 'references', regionLabel: 'Appendix A' }) !== 'References') failures.push('Reference-list location failed');
-      /* The paragraph is counted within its part: the third of the footnotes,
-         not the 131st of the document. */
-      const footnote = { sourceLabel: 'Footnotes', localIndex: 2, paraIndex: 130 };
-      if (findingPlaceText(footnote) !== 'Footnotes, paragraph 3') failures.push(`Footnote place: ${findingPlaceText(footnote)}`);
-      if (findingPlaceText({ paraIndex: 239 }) !== 'Main document, paragraph 240') failures.push('Main-document place failed');
-      const citation = { paraText: 'Long introductory wording before Vieira and Rosa (1996) and more text afterwards.', author: 'Vieira and Rosa', year: '1996', key: 'Vieira and Rosa 1996' };
-      const context = renderCitationContext(citation, 12);
-      if (!context.startsWith('…') || !context.includes('<strong class="citation-context-match">Vieira and Rosa (1996)</strong>')) failures.push('Citation-centred highlight failed');
+      const chapter = { title: '3 Flow' }, section = { title: '3.2 Flow in rock', chapter };
+      chapter.chapter = chapter;
+      const tables = new Map([[4, 'Table 3-1']]);
+      const main = { sourcePart: 'word/document.xml', sourceLabel: 'Main document' };
+      const notes = { sourcePart: 'word/footnotes.xml', sourceLabel: 'Footnotes' };
+      const PLACES = [
+        ['a paragraph of a section', main, { heading: section }, '3 Flow', '3.2 Flow in rock'],
+        ['a paragraph right under a chapter\'s heading', main, { heading: chapter }, '3 Flow', '3 Flow'],
+        ['a table with a number', main, { heading: section, table: { id: 4, row: 1 } }, '3 Flow', '3.2 Flow in rock · Table 3-1, row 2'],
+        ['a table without one', main, { heading: section, table: { id: 5, row: 0 } }, '3 Flow', '3.2 Flow in rock · Table, row 1'],
+        ['before the first heading', main, { heading: null }, 'Before the first heading', 'Before the first heading'],
+        ['a footnote that is cited', notes, { heading: section, noteNumber: 3 }, 'Footnotes', 'Footnote 3'],
+        ['a footnote that is not', notes, { heading: section, noteNumber: 0 }, 'Footnotes', 'Footnotes'],
+        ['a page header', { sourcePart: 'word/header2.xml', sourceLabel: 'Header 2' }, {}, 'Header 2', 'Header 2'],
+        ['a page of a PDF', { sourcePart: 'pdf/page-12', sourceLabel: 'Page 12' }, { heading: section }, '3 Flow', '3.2 Flow in rock · Page 12'],
+        ['a PDF without headings', { sourcePart: 'pdf/page-12', sourceLabel: 'Page 12' }, { heading: null }, 'Before the first heading', 'Page 12']
+      ];
+      for (const [what, item, paragraph, wantChapter, wantText] of PLACES) {
+        const place = describePlace(item, paragraph, tables);
+        if (place.chapter !== wantChapter || placeText(place) !== wantText) failures.push(`The place of ${what}: ${JSON.stringify([place.chapter, placeText(place)])}, expected ${JSON.stringify([wantChapter, wantText])}`);
+      }
+
+      /* The words of a finding, with as much of its sentence as asked for on
+         either side, cut at a space, everything in it escaped. */
+      const text = 'Long introductory wording before Vieira and Rosa (1996) and more text afterwards.';
+      const start = text.indexOf('Vieira'), end = text.indexOf(' and more');
+      const SHOWN = [
+        ['cut on both sides', text, start, end, 12, '… before <mark>Vieira and Rosa (1996)</mark> and more …'],
+        ['a whole sentence', text, start, end, Infinity, 'Long introductory wording before <mark>Vieira and Rosa (1996)</mark> and more text afterwards.'],
+        ['words at the start', 'Vieira is cited.', 0, 6, 40, '<mark>Vieira</mark> is cited.'],
+        ['words that are markup', 'a <b> & c', 2, 5, 40, 'a <mark>&lt;b&gt;</mark> &amp; c'],
+        ['no place', 'a <b> & c', undefined, undefined, 40, 'a &lt;b&gt; &amp; c'],
+        ['a place outside the text', 'a <b>', 3, 9, 40, 'a &lt;b&gt;']
+      ];
+      for (const [what, words, from, to, radius, want] of SHOWN) {
+        const got = markedText(words, from, to, radius);
+        if (got !== want) failures.push(`The context of ${what}: ${got}, expected ${want}`);
+      }
       if (failures.length) console.error('Citation display regression tests failed:', failures);
       else console.info('Citation display regression tests passed.');
       return failures;

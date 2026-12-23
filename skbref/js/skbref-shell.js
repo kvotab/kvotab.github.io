@@ -16,13 +16,20 @@
        Swedish or English forms of a formatted reference. */
     let currentLanguage = 'en';
     let currentReport = null;
-    let currentRuleFindings = { official: [], citation: [], review: [] };
+    const NO_RULE_FINDINGS = Object.freeze({ match: [], official: [], citation: [], review: [] });
+    let currentRuleFindings = NO_RULE_FINDINGS;
     let currentRefEntries = [];
     const activeInlineZoteroSearches = new Map();
     const zoteroSearchCache = new Map();
 
-    function showStatus(message) { statusMsg.textContent = message; statusBar.classList.add('show'); }
-    function hideStatus() { statusBar.classList.remove('show'); }
+    /* What was done or went wrong, said at the foot of the settings column;
+       tone is 'ok', 'warn' or nothing. */
+    function say(message, tone = '') {
+      statusMsg.textContent = message;
+      statusBar.className = `sr-status${tone ? ` ${tone}` : ''}`;
+    }
+    const NOTHING_OPEN = 'No report is open.';
+
     function setProgress(value, indeterminate = false) {
       progressTrack.classList.add('show');
       progressTrack.classList.toggle('indeterminate', indeterminate);
@@ -37,27 +44,28 @@
     }
     function yieldToBrowser() { return new Promise(resolve => setTimeout(resolve, 0)); }
 
+    /* Close the report: nothing of it stays, or a rule pack changed
+       afterwards would bring it back on to the page. */
     function resetUI() {
-      for (const controller of activeInlineZoteroSearches.values()) controller.abort();
-      activeInlineZoteroSearches.clear();
-      zoteroFormattedReferenceStore.clear();
-      dropzone.style.display = '';
-      statusBar.classList.remove('show');
-      docInfo.classList.remove('show');
-      renderFormatNotice(null);
-      summaryCards.classList.remove('show');
-      results.innerHTML = '';
-      hideProgress();
-      resultActions.classList.remove('show');
-      resetBtn.classList.remove('show');
-      fileInput.value = '';
+      stopZoteroSearches();
+      forgetZoteroResults();
+      currentDocument = null;
+      analysis = null;
       currentReport = null;
-      currentRuleFindings = { official: [], citation: [], review: [] };
+      currentRuleFindings = NO_RULE_FINDINGS;
       currentRefEntries = [];
-      /* Forgotten too, or a rule pack changed after "New document" would
-         bring the last report back on to the page. */
       currentFile = null;
       currentFormat = 'docx';
       currentFilename = '';
       currentLanguage = 'en';
+      fileInput.value = '';
+      renderFormatNotice(null);
+      summaryCards.classList.remove('show');
+      summaryCards.innerHTML = '';
+      results.innerHTML = '';
+      hideProgress();
+      drawFrameFor(null);
+      say(NOTHING_OPEN);
+      viewsChanged();
+      showTab('overview');
     }

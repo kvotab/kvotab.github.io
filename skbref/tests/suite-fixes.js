@@ -28,13 +28,8 @@
     const fixFootnotes = body => `<w:footnotes xmlns:w="${FIX_W}"><w:footnote w:id="1">${body}</w:footnote></w:footnotes>`;
     const fixHeader = body => `<w:hdr xmlns:w="${FIX_W}">${body}</w:hdr>`;
 
-    /* A .docx of these parts. The page reads parts by their names, so
-       nothing else of a package is needed. */
-    async function fixDocx(name, parts) {
-      const zip = new JSZip();
-      for (const [path, xml] of Object.entries(parts)) zip.file(path, xml);
-      return new File([await zip.generateAsync({ type: 'blob' })], name);
-    }
+    /* A .docx of these parts (wordFileBytes in suite-checks.js). */
+    async function fixDocx(name, parts) { return new File([await wordFileBytes(parts)], name); }
 
     async function fixAnalyse(name, parts) {
       await handleFile(await fixDocx(name, parts));
@@ -63,21 +58,25 @@
     /*
       What the page's saves do while action runs: the files made, each link
       clicked (whether it was in the document then) and when each address
-      was let go. The links are not followed.
+      was let go. The links are not followed, and what the page puts off is
+      done at the end, at the time it would have been.
     */
     async function fixCaptureSaves(action) {
-      const made = [], clicks = [], revoked = [];
-      const { createObjectURL, revokeObjectURL } = URL;
+      const made = [], clicks = [], revoked = [], putOff = [];
+      const { createObjectURL, revokeObjectURL } = URL, { setTimeout } = window;
       const click = HTMLAnchorElement.prototype.click;
+      let ahead = 0;
+      window.setTimeout = (work, delay = 0, ...rest) => delay < 500 ? setTimeout(work, delay, ...rest) : putOff.push({ work, delay });
       URL.createObjectURL = object => { const url = createObjectURL.call(URL, object); made.push({ url, object }); return url; };
-      URL.revokeObjectURL = url => { revoked.push({ url, at: performance.now() }); return revokeObjectURL.call(URL, url); };
+      URL.revokeObjectURL = url => { revoked.push({ url, at: performance.now() + ahead }); return revokeObjectURL.call(URL, url); };
       HTMLAnchorElement.prototype.click = function () {
         clicks.push({ url: this.href, download: this.download, inDocument: this.isConnected, at: performance.now() });
       };
       try {
         await action();
-        await new Promise(resolve => setTimeout(resolve, 1600));
+        for (const { work, delay } of putOff) { ahead = delay; work(); }
       } finally {
+        window.setTimeout = setTimeout;
         Object.assign(URL, { createObjectURL, revokeObjectURL });
         HTMLAnchorElement.prototype.click = click;
       }
@@ -114,7 +113,8 @@
     async function checkFindingPlaces() {
       const failures = [];
       await fixAnalyse('places.docx', {
-        'word/document.xml': fixDocument(fixEnglish('Introduction to the study.') + fixEnglish('The value was 20% of the total.')),
+        'word/document.xml': fixDocument(fixEnglish('Introduction to the study.').replace('</w:p>', '<w:r><w:footnoteReference w:id="1"/></w:r></w:p>')
+          + fixEnglish('The value was 20% of the total.')),
         'word/footnotes.xml': fixFootnotes(fixEnglish('A note on the method.') + fixEnglish('The value was 30% of the total.')
           + fixEnglish('As shown by Smith, (2001) the flow is slow.'))
       });
@@ -135,8 +135,14 @@
       else if (citation.sourcePart !== 'word/footnotes.xml' || citation.localIndex !== 2) {
         failures.push(`The citation finding in the footnotes says it is in ${citation.sourcePart}, paragraph index ${citation.localIndex}`);
       }
-      const shown = [...results.querySelectorAll('.rule-location-link')].map(link => link.textContent);
-      if (!shown.some(label => label.startsWith('Footnotes, paragraph 2'))) failures.push(`No finding is shown as in "Footnotes, paragraph 2": ${[...new Set(shown)].join(' / ')}`);
+      /* And as the page says it, over the finding itself. */
+      for (const [words, want] of [['20%', 'Before the first heading'], ['30%', 'Footnote 1'], ['Smith, (2001)', 'Footnote 1']]) {
+        for (const finding of analysis.findings.filter(item => item.fullContext.includes(words))) {
+          showFindings({}, finding);
+          const shown = document.querySelector('.sr-finding.current .sr-finding-head')?.textContent;
+          if (shown !== want) failures.push(`The finding ${finding.ruleId} on "${words}" is shown as in ${JSON.stringify(shown)}, not ${want}`);
+        }
+      }
       return failures;
     }
 
@@ -197,13 +203,14 @@
       const body = [`The values are those of the Data${FIX_NBSP}report.`, 'The values are those of the Data  report.'].map(fixBodyParagraph);
       const found = findInTextCites(body, entries).filter(citation => citation.key === 'Data report');
       if (found.length !== 2) failures.push(`"Data report" written with a non-breaking space and with two spaces was found ${found.length} time(s), not twice`);
-      for (const citation of found) {
-        if (!renderCitationContext(citation).includes(`<strong class="citation-context-match">${citation.paraText.slice(citation.matchStart, citation.matchEnd)}</strong>`)) {
-          failures.push(`"${citation.raw}" is not shown in bold in its context`);
-        }
-      }
-      const shown = renderCitationContext({ paraText: `Earlier work by Vieira and${FIX_NBSP}Rosa (1996) and others.`, author: 'Vieira and Rosa', year: '1996', key: 'Vieira and Rosa 1996' });
-      if (!shown.includes('<strong class="citation-context-match">Vieira and')) failures.push('"Vieira and Rosa" with a non-breaking space is not shown in bold in its context');
+      /* The words are marked where they stand, a non-breaking space in them
+         shown as one, and an author with such a space is found the same. */
+      const names = findInTextCites([fixBodyParagraph(`Earlier work by Vieira and${FIX_NBSP}Rosa (1996) and others.`, 0)], []);
+      if (names.map(citation => citation.key).join() !== 'Vieira and Rosa 1996') failures.push(`"Vieira and Rosa (1996)" with a non-breaking space was read as ${JSON.stringify(names.map(citation => citation.key))}`);
+      const space = `<span class="sr-nbsp">${FIX_NBSP}</span>`;
+      const marked = [...found, ...names].map(citation => markedText(citation.paraText, citation.matchStart, citation.matchEnd).match(/<mark>(.*)<\/mark>/)?.[1]);
+      const want = [`Data${space}report`, 'Data  report', `Vieira and${space}Rosa (1996)`];
+      if (JSON.stringify(marked) !== JSON.stringify(want)) failures.push(`The names are marked as ${JSON.stringify(marked)}`);
       return failures;
     }
 
@@ -265,10 +272,29 @@
     }
 
     /* A reference's text was escaped and then cut, which could cut an entity
-       in two ("&am…"). */
-    function checkFormatTableTruncation() {
-      const html = buildFormatSection([{ key: 'K', issue: 'A finding', severity: 'warning' }], [{ key: 'K', body: `${'A'.repeat(97)}& Co, 2001. A title.` }]);
-      return /&[a-z#0-9]*…/i.test(html) ? [`A cut entity in the format table: …${html.match(/.{0,8}&[a-z#0-9]*…/i)[0]}`] : [];
+       in two ("&am…"). Five entries of ampersands, each beginning a letter
+       further on than the one before, have one at every place a cut can
+       fall; every tab is looked through for half of one. */
+    async function checkCutBeforeEscaped() {
+      const names = ['Berg', 'Brown', 'Carter', 'Dawkins', 'Erickson'];
+      await fixAnalyse('entities.docx', {
+        'word/styles.xml': FIX_STYLES,
+        'word/document.xml': fixDocument(fixEnglish(`${names.map(name => `${name} (2001)`).join(', ')} and Brown (2002) agree.`) + fixStyled('References', 'Heading1')
+          + names.map(name => fixEnglish(`${name} J, 2001. ${'&'.repeat(400)}. Stockholm: Publisher.`)).join(''))
+      });
+      const failures = [];
+      if (analysis.entries.length !== names.length) failures.push(`The list has ${analysis.entries.length} entries, not ${names.length}`);
+      let cut = 0;
+      const look = where => {
+        const text = $(`pane-${shownTab}`).textContent;
+        cut += (text.match(/&…/g) || []).length;
+        const half = text.match(/&(?:amp?|a|[lg]t?|#\d*|q[uot]*)…/);
+        if (half) failures.push(`Half an entity ${where}: ${half[0]}`);
+      };
+      for (const tab of TABS) { showTab(tab); look(`on the tab ${tab}`); }
+      for (const finding of analysis.findings) { showFindings({}, finding); look(`at the finding ${finding.ruleId}`); }
+      if (cut < names.length) failures.push(`Only ${cut} texts were cut among ampersands`);
+      return failures;
     }
 
     /* A saved file's address was let go straight after the click, which can
@@ -358,23 +384,31 @@
         'word/header10.xml': fixHeader(fixEnglish('The peak was reached in header ten.')),
         'word/header2.xml': fixHeader(fixEnglish('The peak was reached in header two.'))
       });
-      const failures = [];
-      const lists = [
-        ...[...results.querySelectorAll('[data-rule-detail-filter="part"]')].map(select => [...select.options].map(option => option.textContent.trim())),
-        ...[...results.querySelectorAll('.rule-detail-container')].map(container => [...container.querySelectorAll('.rule-document-group > summary')].map(summary => summary.textContent.trim()))
-      ].map(labels => labels.filter(label => /^Header/.test(label)).map(label => label.match(/^Header \d+/)[0]));
-      if (!lists.some(labels => labels.length === 2)) failures.push('No part filter or group lists both headers');
-      for (const labels of lists) if (labels.length === 2 && labels.join() !== 'Header 2,Header 10') failures.push(`Parts listed as ${labels.join(', ')}`);
+      /* In the findings' choice of a chapter, chapter by chapter, and in the
+         overview's bars. */
+      const failures = [], want = 'Before the first heading, Header 2, Header 10';
+      showFindings({});
+      const by = findingsView.by;
+      const lists = { 'the choice of a chapter': [...$('findings-chapter').options].slice(1).map(option => option.textContent) };
+      Object.assign(findingsView, { by: 'chapter', group: null });
+      drawFindings();
+      lists['the findings chapter by chapter'] = [...$('findings-groups').querySelectorAll('.sr-group-name')].map(name => name.textContent);
+      Object.assign(findingsView, { by, group: null });
+      drawFindings();
+      showTab('overview');
+      lists['the overview'] = [...results.querySelectorAll('.sr-chapters [data-go]')].map(link => link.textContent);
+      for (const [where, labels] of Object.entries(lists)) if (labels.join(', ') !== want) failures.push(`In ${where} the parts are ${labels.join(', ')}`);
       return failures;
     }
 
     /* The page put the site header on layer 20, under its settings panels'
        30, so an open panel scrolled up covered the header. */
-    function checkHeaderAbovePanels() {
-      const panel = document.querySelector('#zotero-settings .zotero-settings-panel, #zotero-settings .settings-panel');
+    function checkHeaderAboveLayers() {
       const header = Number(getComputedStyle(document.querySelector('header')).zIndex);
-      const layer = Number(getComputedStyle(panel).zIndex);
-      return header > layer ? [] : [`The site header is on layer ${header}, the settings panels on ${layer}`];
+      const layers = [...document.querySelectorAll('#app, #app *')].map(element => ({ element, layer: Number(getComputedStyle(element).zIndex) })).filter(({ layer }) => layer);
+      const failures = layers.filter(({ layer }) => layer >= header).map(({ element, layer }) => `#${element.id || element.className} is on layer ${layer}, the site header on ${header}`);
+      if (!layers.some(({ element }) => element.id === 'export-menu')) failures.push('The export menu has no layer of its own, so nothing was compared');
+      return failures;
     }
 
     /* ── Put right after the first commit of the audit ───────────────── */
@@ -503,15 +537,16 @@
     /*
       A rule reported once in a paragraph however often it matched there,
       and once for each text it matched, so the second of two errors in a
-      sentence was not listed. Each place is a finding with an anchor of its
-      own, and the text at its place is what it matched: a check written as
-      code, not as a pattern, recorded no place, and its two findings in a
-      paragraph shared an anchor and showed the first place twice.
+      sentence was not listed. Each place is a finding with an id and a mark
+      of its own, and the text at its place is what it matched: a check
+      written as code, not as a pattern, recorded no place, and its two
+      findings in a paragraph were taken for one and showed the first place
+      twice.
     */
     async function checkRuleReportsEachPlace() {
       const text = 'The value was 20% of the total and 30% of the rest (Smith, 2010) (Jones, 2012).';
-      await fixAnalyse('twice.docx', { 'word/document.xml': fixDocument(fixEnglish(text)) });
-      const all = RULE_FAMILIES.flatMap(([family]) => currentRuleFindings[family].map(item => ({ ...item, family })));
+      await fixAnalyse('twice.docx', { 'word/document.xml': fixDocument(fixEnglish(text) + fixStyled('References', 'Heading1') + fixEnglish('Brown B, 2002. Totals. Stockholm: Publisher.')) });
+      const all = RULE_FAMILIES.flatMap(([family]) => currentRuleFindings[family].map(item => ({ ...item, family }))).filter(item => item.paragraphIndex === 0);
       const at = (item, value) => item.matchStart >= text.indexOf(value) && item.matchEnd <= text.indexOf(value) + value.length;
       const failures = [];
       for (const [first, second] of [['20%', '30%'], ['Smith, 2010', 'Jones, 2012']]) {
@@ -521,8 +556,10 @@
           if (!all.some(item => item.ruleId === ruleId && at(item, second))) failures.push(`${ruleId} reported "${first}" and not "${second}"`);
         }
       }
-      const anchors = all.map(item => findingAnchorId(item, item.family));
-      if (new Set(anchors).size !== anchors.length) failures.push(`Findings share anchors: ${anchors.join(', ')}`);
+      for (const name of ['id', 'mark']) {
+        const names = analysis.findings.map(item => item[name]);
+        if (names.some(value => !value) || new Set(names).size !== names.length) failures.push(`Findings share their ${name}: ${names.join(', ')}`);
+      }
       for (const item of all) {
         const there = text.slice(item.matchStart, item.matchEnd);
         if (there !== item.match) failures.push(`${item.ruleId} found "${item.match}" where the text reads "${there}"`);
@@ -600,7 +637,7 @@
       ['The rule-summary CSV opens no cell as a formula', checkCsvFormulaGuard],
       ['A formatted reference is written in the report\'s language', checkFormatterLanguage],
       ['Local network access is asked for as loopback-network', checkLocalNetworkPermission],
-      ['The format table cuts text before escaping it', checkFormatTableTruncation],
+      ['Text that is cut is cut before it is escaped', checkCutBeforeEscaped],
       ['A saved file\'s address is let go after the download starts', checkSavesLetGoLater],
       ['Every save clicks a link that is in the document', checkSaveLinksInDocument],
       ['Formatted references are forgotten with their analysis', checkFormattedReferencesForgotten],
@@ -608,7 +645,7 @@
       ['Properties a tracked change replaced are not read as current', checkTrackedChangeProperties],
       ['"New document" forgets the document', checkNewDocumentForgets],
       ['Parts are listed in the order of their numbers', checkPartOrder],
-      ['The site header is above the settings panels', checkHeaderAbovePanels],
+      ['The site header is above the page\'s own layers', checkHeaderAboveLayers],
       ['A text box\'s paragraphs are read once, on their own', checkTextBoxReadOnce],
       ['A paragraph\'s tab stops are no text', checkTabStopsAreNoText],
       ['Non-breaking hyphens and symbols are read', checkCharacterElements],

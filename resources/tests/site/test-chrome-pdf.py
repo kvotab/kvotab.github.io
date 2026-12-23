@@ -9,15 +9,20 @@ defect in the PDF reconstruction.
 Also asserted: the PDF run must not fire a rule whose evidence a PDF does not
 carry, and must not invent a rule the .docx run did not fire.
 
-Needs a static server on 127.0.0.1:8765 and Chrome on 127.0.0.1:9222.
+Needs a static server on 127.0.0.1:8765 and Chrome on 127.0.0.1:9222;
+SITE_HTTP_PORT and SITE_CDP_PORT choose other ports.
 """
 import asyncio
 import json
+import os
 import sys
 import time
 import urllib.request
 
 import websockets
+
+HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
+CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
 
 FIXTURES = ['skbref/tests/pdf/fixture-report.docx',
             'skbref/tests/pdf/fixture-report.pdf']
@@ -43,6 +48,8 @@ PROBE = r"""(async (path) => {
     return out;
   };
   const notice = document.getElementById('format-notice');
+  /* The entries are drawn when their tab is opened. */
+  showTab('list');
 
   return JSON.stringify({
     name,
@@ -86,11 +93,12 @@ LAYOUT_PROBE = r"""(async () => {
   currentReport = null;
   await handleFile(new File([await response.blob()], 'fixture-report.pdf'));
   for (let i = 0; i < 200 && !currentReport; i++) await new Promise(r => setTimeout(r, 100));
+  showTab('list');
   const table = document.querySelector('.ref-list-table');
   if (!table) return JSON.stringify({ error: 'no .ref-list-table found' });
-  const app = document.getElementById('app');
-  const inner = app.clientWidth
-    - parseFloat(getComputedStyle(app).paddingLeft) - parseFloat(getComputedStyle(app).paddingRight);
+  const container = table.parentElement;
+  const inner = container.clientWidth
+    - parseFloat(getComputedStyle(container).paddingLeft) - parseFloat(getComputedStyle(container).paddingRight);
   const width = () => Math.round(table.getBoundingClientRect().width);
   const before = width();
 
@@ -102,7 +110,7 @@ LAYOUT_PROBE = r"""(async () => {
   cell.textContent = saved;
 
   return JSON.stringify({
-    tableWidth: before, appInnerWidth: Math.round(inner),
+    tableWidth: before, containerWidth: Math.round(inner),
     widthWithLongKey: withLongKey,
     tableLayout: getComputedStyle(table).tableLayout,
     keyWhiteSpace: getComputedStyle(cell).whiteSpace,
@@ -132,20 +140,8 @@ SCAN_PROBE = r"""(async () => {
 # geometry tests feed those flags in ready-made, so this is the only place the
 # resolver itself is exercised.
 FORMAT_PROBE = r"""(async () => {
-  const pdfjs = await loadPdfJs();
   const response = await fetch('/skbref/tests/pdf/fixture-report.pdf?n=' + Date.now());
-  const pdf = await pdfjs.getDocument({
-    data: new Uint8Array(await response.arrayBuffer()), isEvalSupported: false }).promise;
-  const pages = [];
-  for (let number = 1; number <= pdf.numPages; number++) {
-    const page = await pdf.getPage(number);
-    await loadPdfPageFonts(page);
-    const item = SkbPdf.itemsFromPdfJs(
-      await page.getTextContent(), page.getViewport({ scale: 1 }), pdfFontResolver(page, { resolved: 0, missing: 0 }));
-    item.pageNumber = number;
-    pages.push(item);
-  }
-  const { paragraphs } = SkbPdf.reconstructDocument(pages);
+  const { paragraphs } = await readPdfDocument(new File([await response.blob()], 'fixture-report.pdf'));
   const isotope = paragraphs.find(p => p.text.startsWith('Measurements of'));
   if (!isotope) return JSON.stringify({ error: 'the formatted paragraph was not found' });
   const italicAt = isotope.text.indexOf('Desulfovibrio');
@@ -177,7 +173,7 @@ async def evaluate(bws, session, expression, call_id):
 
 
 async def main():
-    version = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
+    version = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/version' % CDP))
     stamp = int(time.time() * 1000)
     async with websockets.connect(version['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024) as bws:
         # The target opens blank so the cache can be turned off before anything
@@ -203,7 +199,7 @@ async def main():
                                    'sessionId': session, 'params': {'cacheDisabled': True}}))
         await bws.send(json.dumps({'id': 5, 'method': 'Page.enable', 'sessionId': session}))
         await bws.send(json.dumps({'id': 6, 'method': 'Page.navigate', 'sessionId': session,
-                                   'params': {'url': 'http://127.0.0.1:8765/skbref.html?nocache=%d' % stamp}}))
+                                   'params': {'url': 'http://127.0.0.1:%d/skbref.html?nocache=%d' % (HTTP, stamp)}}))
         await asyncio.sleep(5)
 
         # A stale script would make every assertion below meaningless, so the
@@ -332,10 +328,10 @@ async def main():
         failures.append('layout probe: %s' % layout['error'])
     else:
         print('reference table %dpx in a %dpx container, columns %s'
-              % (layout['tableWidth'], layout['appInnerWidth'], layout['columnWidths']))
-        if layout['tableWidth'] > layout['appInnerWidth'] + 1:
+              % (layout['tableWidth'], layout['containerWidth'], layout['columnWidths']))
+        if layout['tableWidth'] > layout['containerWidth'] + 1:
             failures.append('the reference table (%dpx) is wider than its container (%dpx)'
-                            % (layout['tableWidth'], layout['appInnerWidth']))
+                            % (layout['tableWidth'], layout['containerWidth']))
         if layout['widthWithLongKey'] > layout['tableWidth'] + 1:
             failures.append('an 85-character key widened the table from %dpx to %dpx: '
                             'the key column is sizing to its content again'

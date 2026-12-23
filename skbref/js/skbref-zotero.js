@@ -69,18 +69,29 @@
       }
     }
 
+    function isWebAddress(text) {
+      try { return /^https?:$/.test(new URL(text).protocol); } catch { return false; }
+    }
+
+    /* Whether a key, a user name or a password is written in an address. They
+       have fields of their own, and are never remembered. */
+    function holdsSecret(address) {
+      const { username, password, searchParams } = new URL(address);
+      return Boolean(username || password || searchParams.has('key'));
+    }
+
     async function testLocalZoteroAccess() {
       const endpoint = zoteroLocalUrl.value.trim();
-      if (!/^https?:\/\//i.test(endpoint)) {
-        zoteroSettingsStatus.textContent = 'Enter a complete local API URL first.';
+      if (!isWebAddress(endpoint)) {
+        zoteroSettingsStatus.textContent = 'Give the whole address of the local API first.';
         return;
       }
 
       zoteroTestLocalAccess.disabled = true;
       const permissionBefore = await getLocalNetworkPermissionState();
       zoteroSettingsStatus.textContent = permissionBefore === 'denied'
-        ? 'Local network access is denied for this site. Allow it in the browser’s site settings, under Local network access.'
-        : 'Requesting access to Zotero on this computer…';
+        ? 'The browser does not let this site reach programs on this computer. Allow it in the browser’s settings for the site, under Local network access.'
+        : 'Asking Zotero on this computer…';
 
       try {
         const testUrl = new URL(endpoint);
@@ -94,14 +105,12 @@
           throw new Error(`Zotero local API returned HTTP ${response.status}.`);
         }
 
-        zoteroSettingsStatus.textContent = 'Local Zotero access is working.';
+        zoteroSettingsStatus.textContent = 'Zotero on this computer answers.';
       } catch (error) {
         const permissionAfter = await getLocalNetworkPermissionState();
-        if (permissionAfter === 'denied') {
-          zoteroSettingsStatus.textContent = 'The browser denied local network access for this site. Allow it in the site settings, under Local network access, then retry.';
-        } else {
-          zoteroSettingsStatus.textContent = 'Local Zotero access failed. Ensure Zotero is running, its local API is enabled, and the browser allows this site local network access.';
-        }
+        zoteroSettingsStatus.textContent = permissionAfter === 'denied'
+          ? 'The browser did not let this site reach Zotero. Allow it in the browser’s settings for the site, under Local network access, and try again.'
+          : 'Zotero did not answer. It has to be running, with “Allow other applications on this computer to communicate with Zotero” on in its settings, under Advanced.';
         console.warn('Local Zotero access test failed:', error);
       } finally {
         zoteroTestLocalAccess.disabled = false;
@@ -134,62 +143,83 @@
       zoteroPassword.value = settings.password;
     }
 
-    function validateZoteroSettings(settings) {
-      if (['public-group', 'web-group'].includes(settings.sourceType) && !/^\d+$/.test(settings.groupId)) {
-        throw new Error('Enter a numeric Zotero group ID.');
-      }
-      if (settings.sourceType === 'web-user' && !/^\d+$/.test(settings.userId)) {
-        throw new Error('Enter a numeric Zotero user ID.');
-      }
-      if (settings.sourceType === 'custom' && !/^https?:\/\//i.test(settings.customUrl)) {
-        throw new Error('Enter a complete HTTP or HTTPS custom endpoint URL.');
-      }
-      if (settings.sourceType === 'local' && !/^https?:\/\//i.test(settings.localUrl)) {
-        throw new Error('Enter a complete local API URL.');
-      }
-      if (settings.sourceType === 'sqlite' && !zoteroDatabase?.items) {
-        throw new Error('Open zotero.sqlite first.');
-      }
-      if (settings.authType === 'api-key' && !settings.apiKey) {
-        throw new Error('Enter an API key or token.');
-      }
-      if (settings.authType === 'basic' && (!settings.username || !settings.password)) {
-        throw new Error('Enter both username and password.');
-      }
+    /* What is missing before the source can be asked; '' for nothing. */
+    function missingInZoteroSettings(settings) {
+      if (['public-group', 'web-group'].includes(settings.sourceType) && !/^\d+$/.test(settings.groupId)) return 'Give the group’s number: it is in the group’s address on zotero.org.';
+      if (settings.sourceType === 'web-user' && !/^\d+$/.test(settings.userId)) return 'Give your user ID: zotero.org shows it under Settings, Security.';
+      if (settings.sourceType === 'custom' && !isWebAddress(settings.customUrl)) return 'Give the whole address, with https:// at its start.';
+      if (settings.sourceType === 'custom' && holdsSecret(settings.customUrl)) return 'Take the key or the password out of the address, and give it under “Sign in with”.';
+      if (settings.sourceType === 'local' && !isWebAddress(settings.localUrl)) return 'Give the whole address of the local API.';
+      if (settings.authType === 'api-key' && !settings.apiKey) return 'Give the API key.';
+      if (settings.authType === 'basic' && (!settings.username || !settings.password)) return 'Give both the user name and the password.';
+      return '';
     }
 
+    /* Why no row can be checked now; '' where it can. */
+    function zoteroProblem() {
+      if (activeZoteroSettings.sourceType === 'sqlite') return usingLocalZoteroDatabase() ? '' : 'Open zotero.sqlite under Zotero library first.';
+      return activeZoteroSettings.problem || '';
+    }
+
+    /*
+      The form, taken as it stands at each change. A source with something
+      missing is in use too, and says so when it is asked: the one chosen
+      before is not asked in its stead.
+    */
     function applyZoteroSettings() {
-      try {
-        const settings = readZoteroSettingsForm();
-        validateZoteroSettings(settings);
-        if (settings.sourceType === 'local' || settings.sourceType === 'sqlite') {
-          settings.authType = 'none';
-          settings.apiKey = '';
-          settings.username = '';
-          settings.password = '';
-        }
-        activeZoteroSettings = settings;
-        zoteroSearchCache.clear();
-        zoteroSettingsStatus.textContent = settings.sourceType === 'local' && location.protocol === 'file:'
-          ? 'Applied. Note: local API access may require serving this page from http://localhost.'
-          : 'Settings applied.';
-        setTimeout(() => { zoteroSettingsStatus.textContent = ''; }, 2500);
-      } catch (error) {
-        zoteroSettingsStatus.textContent = error.message;
-      }
+      const settings = readZoteroSettingsForm();
+      if (settings.sourceType === 'local' || settings.sourceType === 'sqlite') Object.assign(settings, { authType: 'none', apiKey: '', username: '', password: '' });
+      settings.problem = missingInZoteroSettings(settings);
+      const changed = JSON.stringify(settings) !== JSON.stringify(activeZoteroSettings);
+      activeZoteroSettings = settings;
+      keepZoteroSettings();
+      sayZoteroSource();
+      if (changed) zoteroSourceChanged();
       updateZoteroBulkBars();
+    }
+
+    function stopZoteroSearches() {
+      for (const run of [...zoteroBulkRuns.values(), ...activeInlineZoteroSearches.values()]) run.abort();
+    }
+
+    /* What was found in another library, or by other settings, is let go. */
+    function zoteroSourceChanged() {
+      zoteroSearchCache.clear();
+      stopZoteroSearches();
+      forgetZoteroResults();
+      if (analysis) viewsChanged('findings', 'citations', 'list');
+    }
+
+    function sayZoteroSource() {
+      const problem = zoteroProblem();
+      zoteroSettingsStatus.textContent = activeZoteroSettings.sourceType === 'sqlite' && problem ? '' : problem || `In use: ${zoteroSourceName()}.`;
+    }
+
+    /* The source and how it is matched are remembered, and never a key, a
+       user name or a password; nor the database, which is a file to open. */
+    function keepZoteroSettings() {
+      const { sourceType, groupId, userId, customUrl, localUrl } = activeZoteroSettings, address = text => isWebAddress(text) && !holdsSecret(text) ? text : '';
+      keepWrite('zotero', { sourceType: sourceType === 'sqlite' ? DEFAULT_ZOTERO_SETTINGS.sourceType : sourceType, groupId, userId, customUrl: address(customUrl), localUrl: address(localUrl), level: zoteroMatchLevel.value, years: zoteroYearTolerance.value });
+    }
+
+    function readKeptZoteroSettings() {
+      const kept = keepRead('zotero', {}), known = select => value => [...select.options].some(option => option.value === value);
+      const settings = { ...DEFAULT_ZOTERO_SETTINGS };
+      for (const name of ['groupId', 'userId', 'customUrl', 'localUrl']) if (kept[name] && typeof kept[name] === 'string') settings[name] = kept[name];
+      if (known(zoteroSourceType)(kept.sourceType) && kept.sourceType !== 'sqlite') settings.sourceType = kept.sourceType;
+      writeZoteroSettingsForm(settings);
+      if (known(zoteroMatchLevel)(kept.level)) zoteroMatchLevel.value = kept.level;
+      if (known(zoteroYearTolerance)(kept.years)) zoteroYearTolerance.value = kept.years;
+      updateZoteroSettingsVisibility();
+      applyZoteroSettings();
     }
 
     function restoreDefaultZoteroSettings() {
-      activeZoteroSettings = { ...DEFAULT_ZOTERO_SETTINGS };
-      writeZoteroSettingsForm(activeZoteroSettings);
+      writeZoteroSettingsForm(DEFAULT_ZOTERO_SETTINGS);
       zoteroMatchLevel.value = DEFAULT_ZOTERO_MATCHING.level;
       zoteroYearTolerance.value = String(DEFAULT_ZOTERO_MATCHING.yearTolerance);
-      zoteroSearchCache.clear();
       updateZoteroSettingsVisibility();
-      updateZoteroBulkBars();
-      zoteroSettingsStatus.textContent = 'Default public group restored.';
-      setTimeout(() => { zoteroSettingsStatus.textContent = ''; }, 2500);
+      applyZoteroSettings();
     }
 
     /** What a fit must be, as zoterify-match.js takes it. */
@@ -298,8 +328,9 @@
     /* Opening a database is choosing it: it becomes the source at once. */
     function useZoteroDatabaseSource() {
       zoteroSourceType.value = 'sqlite';
-      activeZoteroSettings = { ...DEFAULT_ZOTERO_SETTINGS, sourceType: 'sqlite' };
       updateZoteroSettingsVisibility();
+      applyZoteroSettings();
+      zoteroSourceChanged();
     }
 
     function renderZoteroDatabaseInfo(error = null, progress = '') {
@@ -378,15 +409,78 @@
       };
     }
 
+    /* What a source says by refusing. */
+    const ZOTERO_REFUSALS = Object.freeze({
+      403: 'the library is not public, or the key does not open it (HTTP 403)',
+      404: 'there is nothing at that number or address (HTTP 404)',
+      429: 'too many searches in too short a time (HTTP 429); try again in a while'
+    });
+
+    /* Zotero's servers say when they want to be left alone for a while: the
+       next request to the same one, for any row, waits for that, where it is
+       no longer than one sits and waits for. */
+    const LONGEST_ZOTERO_REST = 120;   // seconds
+    const zoteroRests = new Map();     // a server → until when
+    const zoteroRestSeconds = (url = getZoteroItemsEndpoint(activeZoteroSettings)) => Math.max(0, Math.ceil(((zoteroRests.get(new URL(url).host) || 0) - Date.now()) / 1000));
+    async function restForZotero(url, signal) {
+      const seconds = zoteroRestSeconds(url);
+      if (seconds > LONGEST_ZOTERO_REST) throw new Error(`${zoteroSourceName()} asks for a pause of ${Math.ceil(seconds / 60)} minutes; try again after that`);
+      if (!seconds) return;
+      await new Promise((resolve, reject) => {
+        const stop = () => { clearTimeout(timer); reject(new DOMException('Search canceled', 'AbortError')); };
+        const timer = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve(); }, seconds * 1000);
+        signal?.addEventListener('abort', stop, { once: true });
+      });
+    }
+
+    /*
+      One question to a source: the JSON it answers with, or an error that
+      says in words what is wrong. A question is given up after half a
+      minute, and one refused because there were too many is asked again
+      after the time the server names.
+    */
+    async function askZotero(url, settings, signal) {
+      for (let attempt = 1; ; attempt++) {
+        await restForZotero(url, signal);
+        const controller = new AbortController(), stop = () => controller.abort();
+        signal?.addEventListener('abort', stop, { once: true });
+        const timer = setTimeout(stop, ZOTERO_CONFIG.searchTimeoutMilliseconds);
+        try {
+          const response = await fetch(url, zoteroFetchOptions(settings, { signal: controller.signal }));
+          const pause = Number(response.headers.get('Retry-After') || response.headers.get('Backoff')) || 0;
+          const busy = response.status === 429 || response.status === 503;
+          if (pause || busy) zoteroRests.set(new URL(url).host, Date.now() + Math.max(zoteroRestSeconds(url), pause || 10 * attempt) * 1000);
+          if (busy && attempt < 4) continue;
+          if (!response.ok) throw new Error(ZOTERO_REFUSALS[response.status] || `${zoteroSourceName()} answered with an error (HTTP ${response.status}); try again in a while`);
+          return await response.json();
+        } catch (error) {
+          if (signal?.aborted) throw new DOMException('Search canceled', 'AbortError');
+          if (error.name === 'AbortError') throw new Error(`${zoteroSourceName()} did not answer within half a minute`);
+          if (error instanceof SyntaxError) throw new Error(`what ${zoteroSourceName()} answered is not Zotero’s`);
+          if (error instanceof TypeError) throw new Error(zoteroOutOfReach(settings));
+          throw error;
+        } finally {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', stop);
+        }
+      }
+    }
+
+    /* Why a source gave no answer at all, as far as a page is told. */
+    function zoteroOutOfReach({ sourceType }) {
+      if (sourceType === 'custom') return 'the address given could not be reached, or does not let a web page read it';
+      if (sourceType !== 'local') return 'zotero.org could not be reached; is the computer on the net?';
+      return 'the browser could not reach Zotero on this computer. It has to be running, with “Allow other applications on this computer to communicate with Zotero” on in its settings, under Advanced. ' + (location.protocol === 'file:'
+        ? 'This page is opened with file://: serve the folder over http://localhost instead, and open the page there'
+        : 'If it is, the browser may keep this site from it: press “Ask for access” under Zotero library, or allow it in the browser’s settings for the site, under Local network access');
+    }
+
     async function fetchZoteroItemByKey(itemKey, signal) {
-      const settings = activeZoteroSettings;
-      const url = getZoteroItemEndpoint(settings, itemKey);
+      const settings = activeZoteroSettings, url = getZoteroItemEndpoint(settings, itemKey);
       url.searchParams.set('format', 'json');
       if (settings.sourceType === 'local') url.searchParams.set('v', ZOTERO_CONFIG.apiVersion);
-      const response = await fetch(url, zoteroFetchOptions(settings, { signal }));
-      if (!response.ok) throw new Error(`Zotero item ${itemKey} returned HTTP ${response.status}`);
-      const item = await response.json();
-      if (!item?.data) throw new Error(`Zotero item ${itemKey} returned incomplete metadata`);
+      const item = await askZotero(url, settings, signal);
+      if (!item?.data) throw new Error('the item came without its data');
       return item;
     }
 
@@ -414,62 +508,27 @@
       return headers;
     }
 
-    async function searchZoteroItems(
-      query,
-      { qmode = 'titleCreatorYear', limit = ZOTERO_CONFIG.searchResultLimit, timeoutMilliseconds = ZOTERO_CONFIG.searchTimeoutMilliseconds, signal } = {}
-    ) {
+    /* The items a search gives. One made before is answered from memory;
+       anew asks the library again, for there may be more in it now. */
+    async function searchZoteroItems(query, { qmode = 'titleCreatorYear', signal, anew = false } = {}) {
       const cleaned = String(query || '').replace(/\s+/g, ' ').trim();
       if (!cleaned) return [];
-
-      const settings = activeZoteroSettings;
-      const endpoint = getZoteroItemsEndpoint(settings);
+      const settings = activeZoteroSettings, endpoint = getZoteroItemsEndpoint(settings);
       const cacheKey = `${settings.sourceType}|${endpoint}|${qmode}|${cleaned.toLowerCase()}`;
-      if (zoteroSearchCache.has(cacheKey)) return zoteroSearchCache.get(cacheKey);
-
+      if (!anew && zoteroSearchCache.has(cacheKey)) return zoteroSearchCache.get(cacheKey);
       const parameters = new URLSearchParams({
         format: 'json', include: 'data', q: cleaned, qmode,
-        itemType: '-attachment', limit: String(limit)
+        itemType: '-attachment', limit: String(ZOTERO_CONFIG.searchResultLimit)
       });
-
-      if (settings.sourceType === 'local') {
-        parameters.set('v', ZOTERO_CONFIG.apiVersion);
-      }
-      const timeoutController = new AbortController();
-      const abortFromCaller = () => timeoutController.abort();
-      signal?.addEventListener('abort', abortFromCaller, { once: true });
-      const timer = setTimeout(() => timeoutController.abort(), timeoutMilliseconds);
-
-      try {
-        const response = await fetch(
-          `${endpoint}${endpoint.includes('?') ? '&' : '?'}${parameters}`,
-          zoteroFetchOptions(settings, { signal: timeoutController.signal })
-        );
-        if (!response.ok) throw new Error(`Zotero API returned HTTP ${response.status}`);
-        const returned = await response.json();
-        if (!Array.isArray(returned)) throw new Error('Zotero returned an unexpected response.');
-        const items = returned.filter(item => !['attachment', 'note', 'annotation'].includes(item?.data?.itemType));
-        zoteroSearchCache.set(cacheKey, items);
-        return items;
-      } catch (error) {
-        if (error.name === 'AbortError') throw error;
-
-        if (settings.sourceType === 'local' && error instanceof TypeError) {
-          const originAdvice = location.protocol === 'file:'
-            ? ' This page is opened with file://. Serve the folder over http://localhost instead, then reload the page.'
-            : ' The browser may have denied this site local network access. Open Zotero settings and use “Request/test local access”, or allow it in the browser’s site settings, under Local network access.';
-          throw new Error(
-            'The browser could not access the Zotero local API. Confirm that Zotero is running and that “Allow other applications on this computer to communicate with Zotero” is enabled.' +
-            originAdvice
-          );
-        }
-
-        throw error;
-      } finally {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', abortFromCaller);
-      }
+      if (settings.sourceType === 'local') parameters.set('v', ZOTERO_CONFIG.apiVersion);
+      const returned = await askZotero(`${endpoint}${endpoint.includes('?') ? '&' : '?'}${parameters}`, settings, signal);
+      if (!Array.isArray(returned)) throw new Error(`what ${zoteroSourceName()} answered is not a list of items`);
+      const items = returned.filter(item => !['attachment', 'note', 'annotation'].includes(item?.data?.itemType));
+      zoteroSearchCache.set(cacheKey, items);
+      return items;
     }
 
+    /* The searches for a citation, the most exact first. */
     function buildZoteroQueriesForCitation(citation){
       const key=String(citation.key||'').trim(); if(!key)return[];
       if(citation.type==='skb-report')return[{query:key.replace(/^SKB\s+/i,''),qmode:'everything'}];
@@ -480,9 +539,9 @@
       const authors=authorText.split(/\s+(?:and|och|&)\s+/i).map(value=>value.trim()).filter(Boolean);
       const compact=[...authors,year].filter(Boolean).join(' ');
       const queries=[
-        {query:key,qmode:'everything'},
         {query:compact,qmode:'titleCreatorYear'},
-        ...authors.map(author=>({query:[author,year].filter(Boolean).join(' '),qmode:'titleCreatorYear'}))
+        ...authors.map(author=>({query:[author,year].filter(Boolean).join(' '),qmode:'titleCreatorYear'})),
+        {query:compact,qmode:'everything'}
       ];
       return dedupeQueries(queries);
     }
@@ -585,9 +644,15 @@
       return refs.length ? Object.assign(refs[0], { entry: null }) : null;
     }
 
+    /* What a table's rows are checked by: the entries of the list, or the
+       sources the list does not have, each by the first place it is cited. */
     function zoteroCheckSources(kind) {
-      return kind === 'reference' ? currentRefEntries : (currentReport?.orphanCites || []);
+      if (kind === 'reference') return currentRefEntries;
+      const orphans = currentReport?.orphanCites || [];
+      if (zoteroMissing.of !== orphans) Object.assign(zoteroMissing, { of: orphans, sources: uniqueBy(orphans, citation => normaliseKey(citation.key)) });
+      return zoteroMissing.sources;
     }
+    const zoteroMissing = { of: null, sources: [] };
 
     function zoteroRefFor(kind, source) {
       return kind === 'reference' ? zoteroRefFromEntry(source) : zoteroRefFromCitation(source);
@@ -649,7 +714,17 @@
       return item;
     }
 
-    async function matchByZoteroWebSearch(kind, source, signal) {
+    /*
+      Whether more searches could change a result. An entry's is settled by an
+      item with its report number, its designation or its title; a citation has
+      only its names and year to go by, and the first search is for those.
+    */
+    function isSettled(kind, result) {
+      if (kind === 'citation') return result.status === 'matched' || result.status === 'ambiguous';
+      return result.status === 'matched' && Boolean(result.entryConfirmed || result.by);
+    }
+
+    async function matchByZoteroWebSearch(kind, source, signal, anew) {
       const ref = zoteroRefFor(kind, source);
       let note = '';
       const keys = [...new Set(source.zoteroItemKeys || [])];
@@ -671,32 +746,34 @@
 
       const queries = kind === 'reference' ? buildZoteroQueriesForFullReference(source) : buildZoteroQueriesForCitation(source);
       const pool = new Map();
-      let failed = 0, lastError = null;
+      let result = null, failed = 0, lastError = null;
       for (const search of queries) {
-        if (signal.aborted) throw new DOMException('Search canceled', 'AbortError');
         try {
-          const items = await searchZoteroItems(search.query, { qmode: search.qmode, signal });
-          for (const item of items) if (item?.key && !pool.has(item.key)) pool.set(item.key, item);
+          const items = await searchZoteroItems(search.query, { qmode: search.qmode, signal, anew });
+          for (const item of items) if (item?.key && !pool.has(item.key)) pool.set(item.key, zoteroItemFromApi(item, pool.size + 1));
         } catch (error) {
           if (error.name === 'AbortError') throw error;
           console.warn('Zotero query failed:', search.query, error);
           failed++;
           lastError = error;
+          continue;
         }
+        result = ZFMatch.createMatcher([...pool.values()], zoteroMatchOptions()).match(ref);
+        if (isSettled(kind, result)) break;
       }
       // Every query failing is a failure to report, not "not found".
-      if (lastError && failed === queries.length) throw lastError;
-      const items = [...pool.values()].map((item, index) => zoteroItemFromApi(item, index + 1));
-      const result = ZFMatch.createMatcher(items, zoteroMatchOptions()).match(ref);
-      return { ...result, via: 'web', searched: items.length, note: [note, result.note].filter(Boolean).join(' ') };
+      if (!result) throw lastError || new Error('there is nothing in it to search for');
+      const missed = failed && result.status !== 'matched' ? `${plural(failed, 'search', 'searches')} of ${queries.length} failed: ${lastError.message}.` : '';
+      return { ...result, via: 'web', searched: pool.size, note: [note, result.note, missed].filter(Boolean).join(' ') };
     }
 
     /* ======================================================================
        On the page
 
-       Each row gets a verdict in its Zotero cell and, in a row of its own
-       below it spanning the table, the items behind the verdict: the cell
-       is too narrow for a title, let alone a formatted reference.
+       Each row of the Citations and Reference list tabs gets a verdict in
+       its Zotero cell and, in a row of its own below it spanning the table,
+       the items behind the verdict: the cell is too narrow for a title, let
+       alone a formatted reference.
        ====================================================================== */
 
     const ZOTERO_VERDICTS = Object.freeze({
@@ -707,170 +784,257 @@
       none:      { label: 'Not found',    tone: 'bad',   about: 'nothing in the library comes near' }
     });
 
+    /*
+      What was found, what a row says while it has no result, and which rows
+      have their details open, by what was looked for: the tables are drawn
+      again as they are filtered, and a document that is checked again after
+      a setting changed keeps its results.
+    */
+    const zoteroResults = new Map();
+    const zoteroMessages = new Map();
+    const zoteroDetailsOpen = new Set();
+    function zoteroResultKey(kind, source) { return `${kind} ${kind === 'reference' ? source.body : normaliseKey(source.key)}`; }
+    function zoteroResultOf(kind, source) { return zoteroResults.get(zoteroResultKey(kind, source)) || null; }
+    function forgetZoteroResults() {
+      zoteroResults.clear();
+      zoteroMessages.clear();
+      zoteroDetailsOpen.clear();
+      zoteroFormattedReferenceStore.clear();
+      forgetZoteroTallies();
+    }
+
+    /* What a row says of its source: {id, key, result, message, open}. */
+    function zoteroRow(kind, index) {
+      const source = zoteroCheckSources(kind)[index], key = source ? zoteroResultKey(kind, source) : '';
+      const message = zoteroMessages.get(key) || '';
+      return { id: `${kind}-${index}`, key, message, result: message ? null : zoteroResults.get(key) || null, open: zoteroDetailsOpen.has(key) };
+    }
+
+    function zoteroVerdictHtml({ id, result, open }) {
+      const shown = ZOTERO_VERDICTS[result.status] || ZOTERO_VERDICTS.none;
+      return `<span class="zotero-verdict-chip ${shown.tone}">${escHtml(shown.label)}</span>`
+        + `<button type="button" class="sr-link zotero-detail-toggle" data-detail="${id}" aria-controls="zotero-detail-${id}" aria-expanded="${open}">${open ? 'Hide' : 'Details'}</button>`;
+    }
+
     function zoteroCellHtml(kind, index, title) {
-      const id = `${kind}-${index}`;
-      return `<td class="zotero-cell">
-                  <button class="zotero-row-btn" type="button" data-kind="${kind}" data-index="${index}" data-search-id="${id}" data-result-id="zotero-${id}" title="${escHtml(title)}">Check Zotero</button>
-                  <div class="zotero-verdict" id="zotero-verdict-${id}"></div>
+      const row = zoteroRow(kind, index), searching = activeInlineZoteroSearches.has(row.id);
+      return `<td class="zotero-cell" data-label="Zotero">
+                  <button class="sr-btn tiny secondary zotero-row-btn${searching ? ' searching' : ''}" type="button" data-kind="${kind}" data-index="${index}" data-search-id="${row.id}" aria-label="${escHtml(title)}">${searching ? 'Stop' : 'Check'}</button>
+                  <div class="zotero-verdict" id="zotero-verdict-${row.id}">${row.result ? zoteroVerdictHtml(row) : ''}</div>
                 </td>`;
     }
 
     function zoteroDetailRowHtml(kind, index, columns) {
-      const id = `${kind}-${index}`;
-      return `<tr class="zotero-detail-row" id="zotero-detail-${id}" hidden><td colspan="${columns}"><div id="zotero-${id}" class="zotero-inline-results"></div></td></tr>`;
+      const row = zoteroRow(kind, index);
+      return `<tr class="zotero-detail-row" id="zotero-detail-${row.id}"${row.open ? '' : ' hidden'}><td colspan="${columns}"><div id="zotero-${row.id}">${zoteroDetailHtml(row)}</div></td></tr>`;
+    }
+    function zoteroDetailHtml({ message, result }) {
+      return message ? `<div class="zotero-inline-status">${escHtml(message)}</div>` : result ? buildZoteroResultDetail(result) : '';
     }
 
-    function zoteroBulkBarHtml(kind, count) {
+    /* The button that checks every row, and what came of it. */
+    function zoteroBulkBarHtml(kind) {
+      const count = zoteroCheckSources(kind).length;
       if (!count) return '';
-      const what = kind === 'reference' ? 'entries' : 'citations';
+      const what = (kind === 'reference' ? ['entry', 'entries'] : currentRefEntries.length ? ['missing source', 'missing sources'] : ['source', 'sources'])[count === 1 ? 0 : 1];
       return `<div class="zotero-bulk">
-          <button class="zotero-row-btn zotero-check-all" type="button" data-kind="${kind}">Check all ${count} ${what} in Zotero</button>
+          <button class="sr-btn small secondary zotero-check-all" type="button" data-kind="${kind}" data-words="Check ${count === 1 ? 'the' : `all ${count}`} ${what} in Zotero">Check ${count === 1 ? 'the' : `all ${count}`} ${what} in Zotero</button>
           <span class="zotero-bulk-hint" id="zotero-bulk-hint-${kind}"></span>
-          <span class="zotero-bulk-status" id="zotero-bulk-status-${kind}"></span>
-          <label class="zotero-bulk-filter" hidden><input type="checkbox" data-zotero-filter="${kind}"> Only those not matched</label>
+          <span class="zotero-bulk-status" id="zotero-bulk-status-${kind}" role="status">${zoteroTallies[kind] || ''}</span>
         </div>`;
     }
+    /* What the last check of every row of a table came to. */
+    const zoteroTallies = {};
+    function forgetZoteroTallies() { for (const kind of Object.keys(zoteroTallies)) delete zoteroTallies[kind]; }
 
+    /* Whether there is a library to check every row in: the database, once
+       it is open, or a source on the web, which is asked row by row. */
     function updateZoteroBulkBars() {
-      const ready = usingLocalZoteroDatabase();
+      const problem = zoteroProblem(), database = usingLocalZoteroDatabase();
       for (const button of document.querySelectorAll('.zotero-check-all')) {
         if (button.classList.contains('searching')) continue;
-        button.disabled = !ready;
+        button.disabled = Boolean(problem);
         const hint = $(`zotero-bulk-hint-${button.dataset.kind}`);
-        if (hint) hint.textContent = ready ? '' : 'Open your zotero.sqlite under Zotero settings to check every row at once.';
+        if (hint) hint.textContent = problem || (database ? '' : `By searches in ${zoteroSourceName()}, a few seconds for each.`);
       }
     }
 
+    /* What the library is called in a sentence. */
+    function zoteroSourceName() {
+      return { 'public-group': 'SKB’s group on zotero.org', 'web-group': 'the group on zotero.org', 'web-user': 'the library on zotero.org',
+        local: 'Zotero on this computer', custom: 'the library at the address given', sqlite: zoteroDatabase?.name || 'zotero.sqlite' }[activeZoteroSettings.sourceType] || 'Zotero';
+    }
+
+    /* A press in a table: true where it was one of Zotero's buttons. */
     function handleInlineZoteroClick(event) {
       const copyButton = event.target.closest('.zotero-copy-reference');
       if (copyButton) {
         copyFormattedZoteroReference(copyButton);
-        return;
+        return true;
       }
       const toggle = event.target.closest('.zotero-detail-toggle');
       if (toggle) {
-        setZoteroDetailOpen(toggle.dataset.detail, Boolean($(`zotero-detail-${toggle.dataset.detail}`)?.hidden));
-        return;
+        const [kind, index] = toggle.dataset.detail.split('-');
+        setZoteroDetailOpen(kind, Number(index), !zoteroRow(kind, Number(index)).open);
+        return true;
       }
       const checkAll = event.target.closest('.zotero-check-all');
       if (checkAll) {
-        runAllZoteroChecks(checkAll.dataset.kind, checkAll);
-        return;
+        if (zoteroBulkRuns.has(checkAll.dataset.kind)) zoteroBulkRuns.get(checkAll.dataset.kind).abort();
+        else runAllZoteroChecks(checkAll.dataset.kind, checkAll);
+        return true;
       }
       const button = event.target.closest('.zotero-row-btn[data-search-id]');
-      if (!button) return;
+      if (!button) return false;
       const searchId = button.dataset.searchId;
-      if (activeInlineZoteroSearches.has(searchId)) {
-        activeInlineZoteroSearches.get(searchId).abort();
-        return;
-      }
-      runZoteroCheck(button.dataset.kind, Number(button.dataset.index), button);
+      if (activeInlineZoteroSearches.has(searchId)) activeInlineZoteroSearches.get(searchId).abort();
+      else runZoteroCheck(button.dataset.kind, Number(button.dataset.index));
+      return true;
     }
 
-    /* "Only those not matched": hides the matched rows and their details. */
-    function handleZoteroFilterChange(event) {
-      const kind = event.target?.dataset?.zoteroFilter;
-      if (!kind) return;
-      event.target.closest('.section-body')?.querySelector('.ref-table')?.classList.toggle('zotero-only-unmatched', event.target.checked);
+    /* The row's button says what a press on it does now. */
+    function markZoteroSearch(id, searching) {
+      const button = document.querySelector(`.zotero-row-btn[data-search-id="${id}"]`);
+      if (!button) return;
+      button.classList.toggle('searching', searching);
+      button.textContent = searching ? 'Stop' : 'Check';
     }
 
-    async function runZoteroCheck(kind, index, button) {
+    async function runZoteroCheck(kind, index) {
       const source = zoteroCheckSources(kind)[index];
       if (!source) return;
-      const id = `${kind}-${index}`;
-      if (activeZoteroSettings.sourceType === 'sqlite') {
-        if (!usingLocalZoteroDatabase()) {
-          showZoteroMessage(kind, index, 'Open your zotero.sqlite under Zotero settings first.');
-          return;
-        }
+      const id = `${kind}-${index}`, problem = zoteroProblem();
+      if (problem) {
+        $('zotero-settings').open = true;
+        showZoteroMessage(kind, index, problem);
+        return;
+      }
+      if (usingLocalZoteroDatabase()) {
         renderZoteroResult(kind, index, matchInLocalZotero(kind, source), { open: true });
+        zoteroChecked(kind);
         return;
       }
 
       const controller = new AbortController();
       activeInlineZoteroSearches.set(id, controller);
-      button.classList.add('searching');
-      button.textContent = 'Cancel search';
+      markZoteroSearch(id, true);
       const linked = kind === 'citation' && source.citationSource === 'zotero' && source.zoteroItemKeys?.length;
-      showZoteroMessage(kind, index, linked ? 'Retrieving the item linked by the Zotero Word field…' : 'Searching Zotero…');
+      showZoteroMessage(kind, index, linked ? 'Fetching the item the Zotero field in the document links to…' : `Searching ${zoteroSourceName()}…`);
       try {
-        renderZoteroResult(kind, index, await matchByZoteroWebSearch(kind, source, controller.signal), { open: true });
+        const result = await matchByZoteroWebSearch(kind, source, controller.signal, Boolean(zoteroResultOf(kind, source)));
+        if (zoteroCheckSources(kind)[index] !== source) return;   // another document
+        renderZoteroResult(kind, index, result, { open: true });
+        zoteroChecked(kind);
       } catch (error) {
-        showZoteroMessage(kind, index, error.name === 'AbortError' ? 'Search canceled.' : `Search failed: ${error.message}`);
+        if (zoteroCheckSources(kind)[index] === source) showZoteroMessage(kind, index, error.name === 'AbortError' ? 'The search was stopped.' : `The search failed: ${error.message}.`);
       } finally {
         activeInlineZoteroSearches.delete(id);
-        button.classList.remove('searching');
-        button.textContent = 'Check Zotero';
+        markZoteroSearch(id, false);
       }
     }
 
+    const zoteroBulkRuns = new Map();
+    /*
+      Every row of a table. The database is matched against at once; a source
+      on the web is searched for two rows at a time, which can be stopped. A
+      row that has a result is not searched for again until every row has one:
+      then those that were not matched are, anew.
+    */
     async function runAllZoteroChecks(kind, button) {
-      if (!usingLocalZoteroDatabase()) { updateZoteroBulkBars(); return; }
-      const sources = zoteroCheckSources(kind);
-      const status = $(`zotero-bulk-status-${kind}`);
-      const say = html => { if (status) status.innerHTML = html; };
-      button.disabled = true;
+      const sources = zoteroCheckSources(kind), database = usingLocalZoteroDatabase();
+      if (zoteroProblem()) { updateZoteroBulkBars(); return; }
+      const controller = new AbortController();
+      zoteroBulkRuns.set(kind, controller);
+      const tell = html => { const status = $(`zotero-bulk-status-${kind}`); if (status) status.innerHTML = html; };
       button.classList.add('searching');
+      if (database) button.disabled = true; else button.textContent = 'Stop';
+      const started = performance.now();
+      const same = () => zoteroCheckSources(kind).length === sources.length && zoteroCheckSources(kind)[0] === sources[0];
+      let done = 0, failed = null;
       try {
-        say('Preparing the library…');
-        await yieldToBrowser();
-        const started = performance.now();
-        const matcher = localZoteroMatcher();
-        const counts = { matched: 0, ambiguous: 0, year: 0, possible: 0, none: 0 };
-        for (let index = 0; index < sources.length; index++) {
-          const result = matchInLocalZotero(kind, sources[index], matcher);
-          counts[result.status] = (counts[result.status] || 0) + 1;
-          renderZoteroResult(kind, index, result, { open: false });
-          if (index % 40 === 39) {
-            say(`Checked ${index + 1} of ${sources.length}…`);
-            await yieldToBrowser();
+        if (database) {
+          tell('Preparing the library…');
+          await yieldToBrowser();
+          const matcher = localZoteroMatcher();
+          for (; done < sources.length; done++) {
+            renderZoteroResult(kind, done, matchInLocalZotero(kind, sources[done], matcher), { open: false });
+            if (done % 40 === 39) {
+              tell(`Checked ${done + 1} of ${sources.length}…`);
+              await yieldToBrowser();
+            }
           }
+        } else {
+          const rows = sources.map((source, index) => ({ source, index, result: zoteroResultOf(kind, source) }));
+          const anew = rows.every(({ result }) => result), waiting = rows.filter(({ result }) => anew ? result.status !== 'matched' : !result);
+          done = sources.length - waiting.length;
+          const worker = async () => {
+            while (waiting.length && !controller.signal.aborted && !failed && same()) {
+              const { source, index } = waiting.shift();
+              tell(`${zoteroRestSeconds() ? `A pause of ${zoteroRestSeconds()} s, which ${escHtml(zoteroSourceName())} asks for; then` : `Searching ${escHtml(zoteroSourceName())}:`} ${done + 1} of ${sources.length}…`);
+              try {
+                const result = await matchByZoteroWebSearch(kind, source, controller.signal, anew);
+                if (same()) renderZoteroResult(kind, index, result, { open: false });
+                done++;
+              } catch (error) {
+                if (error.name !== 'AbortError') failed = error;
+              }
+            }
+          };
+          await Promise.all([worker(), worker()]);
         }
-        const seconds = ((performance.now() - started) / 1000).toFixed(1);
-        const tally = Object.entries(counts).filter(([, count]) => count)
-          .map(([verdict, count]) => `<span class="zotero-verdict-chip ${ZOTERO_VERDICTS[verdict].tone}">${count} ${escHtml(ZOTERO_VERDICTS[verdict].label.toLowerCase())}</span>`).join(' ');
-        say(`${sources.length} checked against ${zoteroDatabase.scopeItems.length.toLocaleString('en')} items in ${seconds} s: ${tally}`);
-        const filter = button.parentElement?.querySelector('.zotero-bulk-filter');
-        if (filter) filter.hidden = counts.matched === sources.length;
+        if (!same()) return;
+        const counts = {};
+        for (const source of sources) { const result = zoteroResultOf(kind, source); if (result) counts[result.status] = (counts[result.status] || 0) + 1; }
+        const tally = Object.keys(ZOTERO_VERDICTS).filter(verdict => counts[verdict])
+          .map(verdict => `<span class="zotero-verdict-chip ${ZOTERO_VERDICTS[verdict].tone}">${counts[verdict]} ${escHtml(ZOTERO_VERDICTS[verdict].label.toLowerCase())}</span>`).join(' ');
+        const against = database ? `${zoteroDatabase.scopeItems.length.toLocaleString('en')} items` : escHtml(zoteroSourceName());
+        zoteroTallies[kind] = `${failed ? `The search failed: ${escHtml(failed.message)}. ` : ''}${done} ${done < sources.length ? `of ${sources.length} ` : ''}checked against ${against} in ${((performance.now() - started) / 1000).toFixed(1)} s: ${tally}`;
+        tell(zoteroTallies[kind]);
+        zoteroChecked(kind);
       } finally {
-        button.disabled = !usingLocalZoteroDatabase();
-        button.classList.remove('searching');
+        zoteroBulkRuns.delete(kind);
+        for (const each of new Set([button, document.querySelector(`.zotero-check-all[data-kind="${kind}"]`)].filter(Boolean))) {
+          each.classList.remove('searching');
+          each.textContent = each.dataset.words;
+          each.disabled = false;
+        }
+        updateZoteroBulkBars();
       }
     }
 
-    function setZoteroDetailOpen(id, open) {
-      const row = $(`zotero-detail-${id}`);
-      if (!row) return;
-      row.hidden = !open;
-      const toggle = document.querySelector(`.zotero-detail-toggle[data-detail="${id}"]`);
-      if (toggle) {
-        toggle.setAttribute('aria-expanded', String(open));
-        toggle.textContent = open ? 'Hide details' : 'Details';
-      }
+    function setZoteroDetailOpen(kind, index, open) {
+      const { key } = zoteroRow(kind, index);
+      if (open) zoteroDetailsOpen.add(key); else zoteroDetailsOpen.delete(key);
+      drawZoteroRow(kind, index);
     }
 
+    /* What a row says instead of a result, until there is one. */
     function showZoteroMessage(kind, index, message) {
-      const id = `${kind}-${index}`;
-      const verdict = $(`zotero-verdict-${id}`), container = $(`zotero-${id}`);
-      if (!container) return;
-      if (verdict) verdict.innerHTML = '';
-      verdict?.closest('tr')?.removeAttribute('data-zotero-status');
-      container.innerHTML = `<div class="zotero-inline-status">${escHtml(message)}</div>`;
-      setZoteroDetailOpen(id, true);
+      const { key } = zoteroRow(kind, index);
+      zoteroMessages.set(key, message);
+      zoteroDetailsOpen.add(key);
+      drawZoteroRow(kind, index);
     }
 
+    /* Keep a result, and show it in its row where the row is on the page. */
     function renderZoteroResult(kind, index, result, { open }) {
-      const id = `${kind}-${index}`;
-      const verdict = $(`zotero-verdict-${id}`), container = $(`zotero-${id}`);
-      if (!verdict || !container) return;
-      const shown = ZOTERO_VERDICTS[result.status] || ZOTERO_VERDICTS.none;
-      const item = result.status === 'matched' ? result.item : null;
-      const about = item ? `${shown.about}: ${[item.authors[0] || item.editors[0], item.year].filter(Boolean).join(' ')}, ${item.title}` : shown.about;
-      verdict.innerHTML = `<span class="zotero-verdict-chip ${shown.tone}" title="${escHtml(about)}">${escHtml(shown.label)}</span>`
-        + `<button type="button" class="zotero-detail-toggle" data-detail="${id}" aria-controls="zotero-detail-${id}" aria-expanded="false">Details</button>`;
-      verdict.closest('tr')?.setAttribute('data-zotero-status', result.status);
-      container.innerHTML = buildZoteroResultDetail(result);
-      setZoteroDetailOpen(id, open);
+      const { key } = zoteroRow(kind, index);
+      zoteroResults.set(key, result);
+      zoteroMessages.delete(key);
+      if (open) zoteroDetailsOpen.add(key); else zoteroDetailsOpen.delete(key);
+      drawZoteroRow(kind, index);
+    }
+
+    function drawZoteroRow(kind, index) {
+      const row = zoteroRow(kind, index), verdict = $(`zotero-verdict-${row.id}`), detail = $(`zotero-detail-${row.id}`);
+      if (!verdict || !detail) return;
+      const focused = verdict.contains(document.activeElement);
+      verdict.innerHTML = row.result ? zoteroVerdictHtml(row) : '';
+      if (focused) verdict.querySelector('button')?.focus({ preventScroll: true });
+      const line = verdict.closest('tr');
+      if (row.result) line.setAttribute('data-zotero-status', row.result.status); else line.removeAttribute('data-zotero-status');
+      detail.hidden = !row.open;
+      $(`zotero-${row.id}`).innerHTML = zoteroDetailHtml(row);
     }
 
     function buildZoteroResultDetail(result) {
@@ -906,7 +1070,7 @@
       if (parts) links.push(`<a href="${escHtml(parts[1] ? `zotero://select/groups/${parts[1]}/items/${parts[2]}` : `zotero://select/library/items/${parts[2]}`)}">Show in Zotero</a>`);
       const web = kvotSafeHttpUrl(item.recordUrl);
       if (web) links.push(`<a href="${escHtml(web)}" target="_blank" rel="noopener noreferrer">Open Zotero record ↗</a>`);
-      return links.length ? `<div class="zotero-candidate-links">${links.join(' · ')}</div>` : '';
+      return links.length ? `<div>${links.join(' · ')}</div>` : '';
     }
 
     function zoteroFitBadge(candidate) {
@@ -915,10 +1079,7 @@
       // The share is mostly the fit of the names: say so, or a namesake
       // with another title reads as a "100%" match.
       const text = by || (candidate.entryConfirmed ? `title in entry · ${share}` : `names ${share}`);
-      const title = by
-        ? `Found by its ${by}.`
-        : 'How well the cited names fit the item’s creators (first name, second name, number of names), adjusted by how much of the item’s title is in the reference-list entry. A ranking, not a probability.';
-      return `<span class="zotero-probability" title="${escHtml(title)}">${escHtml(text)}</span>`;
+      return `<span class="zotero-probability">${escHtml(text)}</span>`;
     }
 
     function zoteroMatchBasis(candidate, result) {
@@ -938,7 +1099,7 @@
 
     function buildInlineZoteroCandidate(candidate, result) {
       const item = candidate.item;
-      const candidateId = 'zc-' + (item.key || 'item') + '-' + Math.random().toString(36).slice(2, 9);
+      const candidateId = item.uri || item.recordUrl || item.key || item.title || 'item';
       const data = zoteroItemData(item);
       const formatted = formatSkbReference(data, currentLanguage);
       zoteroFormattedReferenceStore.set(candidateId, formatted);
@@ -959,7 +1120,7 @@
           <div>Match basis: ${escHtml(zoteroMatchBasis(candidate, result))}</div>
           ${zoteroRecordLinks(item)}
           <div class="zotero-formatted-reference">${formatted.html}</div>
-          <button class="zotero-row-btn zotero-copy-reference" type="button" data-candidate-id="${escHtml(candidateId)}">Copy formatted reference</button>
+          <button class="sr-btn tiny secondary zotero-copy-reference" type="button" data-candidate-id="${escHtml(candidateId)}">Copy this reference</button>
         </div>`;
     }
 
@@ -1103,22 +1264,7 @@
 
     async function copyFormattedZoteroReference(button) {
       const formatted = zoteroFormattedReferenceStore.get(button.dataset.candidateId);
-      if (!formatted) return;
-      try {
-        if (navigator.clipboard && window.ClipboardItem) {
-          await navigator.clipboard.write([new ClipboardItem({
-            'text/plain': new Blob([formatted.plain], {type:'text/plain'}),
-            'text/html': new Blob([formatted.html], {type:'text/html'})
-          })]);
-        } else {
-          await navigator.clipboard.writeText(formatted.plain);
-        }
-        const old = button.textContent; button.textContent = 'Copied';
-        setTimeout(() => button.textContent = old, 1400);
-      } catch {
-        const area=document.createElement('textarea'); area.value=formatted.plain; document.body.appendChild(area); area.select(); document.execCommand('copy'); area.remove();
-        button.textContent='Copied as plain text'; setTimeout(()=>button.textContent='Copy formatted reference',1400);
-      }
+      if (formatted && await copyText(formatted.plain, formatted.html)) flashButton(button, 'Copied');
     }
 
     /* ======================================================================

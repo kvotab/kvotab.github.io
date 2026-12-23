@@ -25,18 +25,6 @@
     };
     let pdfjsPromise = null;
 
-    function loadScriptWithIntegrity(url, integrity) {
-      return new Promise((resolve, reject) => {
-        const element = document.createElement('script');
-        element.src = url;
-        element.integrity = integrity;
-        element.crossOrigin = 'anonymous';
-        element.onload = () => resolve();
-        element.onerror = () => reject(new Error(`Could not load ${url}`));
-        document.head.appendChild(element);
-      });
-    }
-
     /*
       The worker cannot be started straight from the CDN, because a classic
       Worker script must be same-origin. It is fetched, checked against the same
@@ -84,7 +72,7 @@
     function loadPdfJs() {
       if (!pdfjsPromise) {
         pdfjsPromise = (async () => {
-          await loadScriptWithIntegrity(PDFJS_BASE + 'pdf.min.js', PDFJS_INTEGRITY['pdf.min.js']);
+          await loadScript(PDFJS_BASE + 'pdf.min.js', PDFJS_INTEGRITY['pdf.min.js']);
           const library = window.pdfjsLib;
           if (!library) throw new Error('pdf.js loaded but did not register itself.');
           try {
@@ -105,20 +93,26 @@
     /*
       Bold and italic live in the embedded fonts, and pdf.js publishes those to
       page.commonObjs — but only while building an operator list, not while
-      extracting text. So the operator list is requested first and thrown away;
+      extracting text. So the operator list is requested too and thrown away;
       without it every font lookup misses and every italic run reads as
       upright, which would make the rule wanting quantity symbols italic report
       each correct one as an error.
+
+      The list has the page's pictures and drawings in it, and a map can take
+      seconds. The fonts are the document's and not the page's, so it is asked
+      for only where the text is set in one that no page before had. One that
+      did not come with its page's list never does, unless that list failed.
     */
-    async function loadPdfPageFonts(page) {
+    async function loadPdfPageFonts(page, textContent, asked) {
+      const unknown = [...new Set(textContent.items.map(item => item.fontName))].filter(name => name && !asked.has(name) && !page.commonObjs.has(name));
+      if (!unknown.length) return;
       try {
         await page.getOperatorList();
-        return true;
+        for (const name of unknown) asked.add(name);
       } catch (error) {
         /* Some PDFs have content streams pdf.js cannot walk. The text is still
            extractable; only the character styles are lost. */
         console.warn(`Could not read the fonts on page ${page.pageNumber}.`, error);
-        return false;
       }
     }
 
@@ -146,22 +140,27 @@
 
     async function readPdfDocument(file) {
       if (!window.SkbPdf) throw new Error('skbref/js/skb-pdf.js did not load.');
-      showStatus('Loading the PDF reader…');
+      say('Loading the PDF reader…');
       const pdfjs = await loadPdfJs();
       setProgress(10);
-      showStatus('Opening the PDF…');
-      const pdf = await pdfjs.getDocument({
-        data: new Uint8Array(await file.arrayBuffer()),
-        isEvalSupported: false
-      }).promise;
+      say('Opening the PDF…');
+      const data = new Uint8Array(await file.arrayBuffer());
+      let pdf;
+      try {
+        pdf = await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
+      } catch (error) {
+        throw new Error(error?.name === 'PasswordException'
+          ? 'It is protected by a password. Save a copy without one, or open the .docx.'
+          : 'It is damaged, or no PDF. If another program opens it, save it there under a new name and open that.');
+      }
 
       const rawPages = [];
-      const fonts = { resolved: 0, missing: 0, pagesWithFonts: 0 };
+      const fonts = { resolved: 0, missing: 0, asked: new Set() };
       let textItems = 0;
       for (let number = 1; number <= pdf.numPages; number++) {
         const page = await pdf.getPage(number);
-        if (await loadPdfPageFonts(page)) fonts.pagesWithFonts++;
         const textContent = await page.getTextContent();
+        await loadPdfPageFonts(page, textContent, fonts.asked);
         const normalised = SkbPdf.itemsFromPdfJs(
           textContent, page.getViewport({ scale: 1 }), pdfFontResolver(page, fonts));
         normalised.pageNumber = number;
@@ -170,7 +169,7 @@
         page.cleanup();
         if (number % 5 === 0 || number === pdf.numPages) {
           setProgress(10 + Math.round(22 * number / pdf.numPages));
-          showStatus(`Reading page ${number} of ${pdf.numPages}…`);
+          say(`Reading page ${number} of ${pdf.numPages}…`);
           await yieldToBrowser();
         }
       }
@@ -182,10 +181,10 @@
       */
       if (!textItems) {
         throw new Error('This PDF has no text layer — it is most likely a scan. '
-          + 'Run optical character recognition on it first, or upload the .docx.');
+          + 'Run optical character recognition on it first, or open the .docx.');
       }
 
-      showStatus('Rebuilding paragraphs…');
+      say('Rebuilding paragraphs…');
       await yieldToBrowser();
       const { paragraphs: rebuilt, diagnostics } = SkbPdf.reconstructDocument(rawPages);
       /*
@@ -231,12 +230,9 @@
       auxiliary.forEach((paragraph, index) => {
         paragraph.index = main.length + index;
         label(paragraph);
-        paragraph.documentRegion = 'auxiliary';
-        paragraph.regionLabel = `Footnote, page ${paragraph.pageNumber}`;
-        paragraph.sourceLabel = paragraph.regionLabel;
+        paragraph.sourceLabel = `Footnote, page ${paragraph.pageNumber}`;
       });
 
-      assignSections(main);
       return { paragraphs: main, auxiliaryParagraphs: auxiliary, diagnostics };
     }
 
@@ -245,34 +241,30 @@
       quietly skips a rule is worse than one that never had it: the reader has
       no way of knowing the report was not checked for it.
     */
+    function formatNoticeHtml(diagnostics) {
+      const { paragraphCount, lineCount, pageCount, headingParagraphs, removedRunningLines, multiColumnPages, footnoteParagraphs } = diagnostics;
+      const made = [
+        `${plural(paragraphCount, 'paragraph')} ${paragraphCount === 1 ? 'was' : 'were'} put together from ${plural(lineCount, 'line')} on ${plural(pageCount, 'page')}, ${plural(headingParagraphs, 'heading')} told by the size of the type.`,
+        removedRunningLines ? `${plural(removedRunningLines, 'line')} of running headers and footers ${removedRunningLines === 1 ? 'was' : 'were'} left out.` : '',
+        multiColumnPages ? `${plural(multiColumnPages, 'page')} ${multiColumnPages === 1 ? 'was' : 'were'} read as two columns.` : '',
+        footnoteParagraphs ? `${plural(footnoteParagraphs, 'footnote')} ${footnoteParagraphs === 1 ? 'was' : 'were'} found.` : ''
+      ].filter(Boolean).join(' ');
+      return `<p><b>Read from a PDF.</b> A PDF does not say what is a heading, a paragraph or a table: the page works it out from where the words stand. If you have the Word file, check that instead.</p>
+        <details><summary>What is not checked in a PDF</summary>
+        <ul>
+          <li>Hard spaces before %, °C and units: a PDF does not tell them from other spaces.</li>
+          <li>Underlining: a PDF only draws it.</li>
+          <li>Which citations are Zotero’s: they are all read as typed.</li>
+          <li>Tables: their text is read as running text.</li>
+          <li>Parentheses that lack their other half: a page or a column may cut a paragraph in two.</li>
+          ${diagnostics.characterStyles ? '' : '<li>Italic and bold: none of this PDF’s fonts could be read.</li>'}
+        </ul>
+        <p>${made}</p></details>`;
+    }
+
+    /* The notice over the overview; none for a Word file. */
     function renderFormatNotice(diagnostics) {
       const notice = $('format-notice');
-      if (!diagnostics) {
-        notice.classList.remove('show');
-        notice.innerHTML = '';
-        return;
-      }
-      const rebuilt = [
-        `${diagnostics.paragraphCount} paragraphs rebuilt from ${diagnostics.lineCount} lines on ${diagnostics.pageCount} page(s)`,
-        `${diagnostics.headingParagraphs} heading(s) inferred from type size`,
-        `${diagnostics.removedRunningLines} running header/footer line(s) removed`
-      ];
-      if (diagnostics.multiColumnPages) rebuilt.push(`${diagnostics.multiColumnPages} two-column page(s)`);
-      if (diagnostics.fontsResolved) rebuilt.push(`${diagnostics.fontsResolved} font(s) read for italic and bold`);
-      if (diagnostics.footnoteParagraphs) rebuilt.push(`${diagnostics.footnoteParagraphs} footnote paragraph(s)`);
-      notice.innerHTML = `<strong>Read as PDF.</strong> ${escHtml(rebuilt.join(' · '))}.
-        A PDF records positions rather than structure, so these checks are switched off
-        instead of being guessed at:
-        <ul>
-          <li><strong>Non-breaking spaces</strong> — a PDF cannot distinguish one from an
-              ordinary space, so the hard-space rules for %, °C and unit symbols are not applied.</li>
-          <li><strong>Underlining</strong> — drawn as a graphic, not recorded as a text attribute.</li>
-          <li><strong>Zotero field codes</strong> — citations are read as plain text, so one
-              inserted with Zotero cannot be told from one typed by hand.</li>
-          <li><strong>Table cells</strong> — text set in a table is analysed as running text.</li>
-          ${diagnostics.characterStyles ? '' : '<li><strong>Italic and bold</strong> — no font could be read from this PDF, so the check that quantity symbols are italic is not applied.</li>'}
-        </ul>
-        Headings, paragraph boundaries and the reference list are reconstructed from the
-        layout. For the complete check, upload the .docx.`;
-      notice.classList.add('show');
+      notice.classList.toggle('show', Boolean(diagnostics));
+      notice.innerHTML = diagnostics ? formatNoticeHtml(diagnostics) : '';
     }

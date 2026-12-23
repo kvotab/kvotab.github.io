@@ -41,6 +41,7 @@
     'underline': false,         /* drawn as a graphic, not a text attribute */
     'field-codes': false,       /* Zotero field codes do not survive printing */
     'table-context': false,     /* cell membership is not in the text layer */
+    'paragraph-breaks': false,  /* a page or a column may cut one in two */
     'paragraph-styles': 'inferred',
     /*
       Italic and bold ARE recoverable, from the embedded fonts — but only if
@@ -176,10 +177,19 @@
     Only lines in the top or bottom band are considered, and only those that
     actually repeat, so a one-off title page or a heading that happens to sit
     high on the page is kept.
+
+    A document from an archive often has a header of several lines, which goes
+    below the band: the top fifth and the bottom seventh of the page are looked
+    through too, for lines that stand at the same height on most of the pages.
   */
   function markRunningBlocks(pages) {
-    const seen = new Map();
+    const seen = new Map(), deep = new Map();
     const pageCount = pages.length;
+    const standsOnMostPages = line => {
+      const places = deep.get(runningBlockKey(line.text));
+      if (!places || places.length < Math.max(4, 0.6 * pageCount)) return false;
+      return new Set(places.filter(({ baseline }) => Math.abs(baseline - line.baseline) <= 3).map(({ page }) => page)).size >= Math.max(4, 0.6 * pageCount);
+    };
 
     for (const page of pages) {
       const headerLimit = page.height * 0.93;
@@ -189,7 +199,14 @@
           : line.baseline <= footerLimit ? 'footer'
           : '';
         line.band = band;
-        if (!band || !line.text || line.text.length > 120) continue;
+        if (!line.text || line.text.length > 120) continue;
+        if (!band) {
+          if (line.baseline < page.height * 0.8 && line.baseline > page.height * 0.14) continue;
+          const text = runningBlockKey(line.text);
+          if (!deep.has(text)) deep.set(text, []);
+          deep.get(text).push({ page: page.pageNumber, baseline: line.baseline });
+          continue;
+        }
         const key = band + ' ' + runningBlockKey(line.text);
         if (!seen.has(key)) seen.set(key, new Set());
         seen.get(key).add(page.pageNumber);
@@ -199,7 +216,10 @@
     let removed = 0;
     for (const page of pages) {
       page.lines = page.lines.filter(line => {
-        if (!line.band) return true;
+        if (!line.band) {
+          if (line.text && line.text.length <= 120 && standsOnMostPages(line)) { removed++; return false; }
+          return true;
+        }
         if (PAGE_NUMBER_RE.test(line.text)) { removed++; return false; }
         const pagesWithLine = seen.get(line.band + ' ' + runningBlockKey(line.text));
         const count = pagesWithLine ? pagesWithLine.size : 0;

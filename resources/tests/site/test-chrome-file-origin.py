@@ -24,7 +24,8 @@ passed even while the bug was present:
   * the worker actually does the parsing, rather than pdf.js quietly falling
     back to the main thread
 
-Needs Chrome on 127.0.0.1:9222. No server: that is the point.
+Needs Chrome on 127.0.0.1:9222, or on the port SITE_CDP_PORT gives. No server:
+that is the point.
 """
 import asyncio
 import base64
@@ -35,6 +36,7 @@ import urllib.request
 
 import websockets
 
+CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 PAGE = 'file://' + os.path.join(ROOT, 'skbref.html')
 FIXTURE = os.path.join(ROOT, 'skbref', 'tests', 'pdf', 'fixture-report.pdf')
@@ -73,7 +75,7 @@ async def main():
     if not os.path.exists(FIXTURE):
         print('fixture missing — run skbref/tests/pdf/build-fixture-pair.py first')
         sys.exit(1)
-    version = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
+    version = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/version' % CDP))
     async with websockets.connect(version['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024) as bws:
         await bws.send(json.dumps({'id': 1, 'method': 'Target.createTarget',
                                    'params': {'url': 'about:blank'}}))

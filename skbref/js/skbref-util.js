@@ -1,17 +1,16 @@
 /* ==========================================================================
    SKB REFERENCE CHECKER — util
 
-   What the other modules share: result-section shells, escaping, text with
-   its bold runs, the context around a match, where a paragraph is,
-   de-duplication, saving a file, and the pattern of an SKB report number.
+   What the other modules share: escaping, text with its bold runs, the
+   context around a match, where a paragraph is, items grouped or with
+   doubles left out, saving a file, a script loaded when it is needed, and
+   the pattern of an SKB report number.
 
    One of the skbref-*.js classic scripts, which share one global scope; the
    four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
 
-    function section(title,count,body,open=false){const good=!count||count==='unavailable';return `<details class="result-section" ${open?'open':''}><summary>${title}<span class="section-badge ${good?'good':'warn'}">${count===0?'✓ none':count}</span></summary><div class="section-body">${body}</div></details>`;}
-    function setSummary(name,value,state){$(`cnt-${name}`).textContent=value;const card=$(`card-${name}`);card.classList.remove('warn','ok');if(state)card.classList.add(state);}
     /* One implementation, in resources/js/kvot-safe.js. The local copy escaped
        everything but the apostrophe, which is the same gap in an attribute
        written with single quotes as a missing &quot; is in one with double. */
@@ -45,11 +44,48 @@
       }
       return html + escHtml(value.slice(cursor));
     }
+    function plural(count, one, many = `${one}s`) { return `${count.toLocaleString('en')} ${count === 1 ? one : many}`; }
     function truncate(value,length){return value.length>length?`${value.slice(0,length)}…`:value;}
     /* SKB's report series, and a report number: series, year and number,
        "TR-11-01". The rules, and the readers of references and citations. */
     const SKB_REPORT_SERIES = '(?:TR|R|P|IPR|RD|SR|TM|U|F)';
     const SKB_REPORT_NUMBER = String.raw`${SKB_REPORT_SERIES}-\d{2,}-\d+`;
+
+    /*
+      A rule's pattern as an expression to search a text with, from place to
+      place whatever flags the rule has: one that is not global finds its
+      first match over and over. \b is an edge of a word in Swedish too:
+      JavaScript's own takes å, ä and ö for no letters, and so finds "är är"
+      in "Här är".
+    */
+    const LETTER_OR_DIGIT = '[\\p{L}\\p{M}\\d_]';
+    const WORD_EDGE = `(?:(?<!${LETTER_OR_DIGIT})(?=${LETTER_OR_DIGIT})|(?<=${LETTER_OR_DIGIT})(?!${LETTER_OR_DIGIT}))`;
+
+    /* What a pattern is gone through by: an escape or a class at a time, in
+       which \b is something else, and where a group begins and ends. */
+    const PATTERN_PARTS = /\\[^]|\[(?:\\[^]|[^\]\\])*\]|\((?:\?<?[!=])?|\)/g;
+
+    /*
+      That edge looks both ways at every character, which Safari does twenty
+      times as slowly as it searches for a word. So the expression has a
+      sieve: the same without its edges, which finds whatever the expression
+      finds, and more. A text that nothing of is caught in it needs no closer
+      look (ruleMatches). Within "not followed by" an edge taken away would
+      find less instead: there what stands by it is taken as never found.
+    */
+    function ruleExpression(pattern, flags = 'gu') {
+      const all = flags.includes('g') ? flags : `${flags}g`;
+      if (!/[uv]/.test(flags) || !pattern.includes('\\b')) return new RegExp(pattern, all);
+      const groups = [];
+      const looser = pattern.replace(PATTERN_PARTS, part => {
+        if (part[0] === '(') groups.push(part.endsWith('!'));
+        else if (part === ')') groups.pop();
+        else if (part === '\\b') return groups.filter(Boolean).length % 2 ? '(?!)' : '(?:)';
+        return part;
+      });
+      const expression = new RegExp(pattern.replace(PATTERN_PARTS, part => part === '\\b' ? WORD_EDGE : part), all);
+      return Object.assign(expression, { sieve: new RegExp(looser, flags.replace(/[gy]/g, '')) });
+    }
 
     function escapeRegExp(text) { return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
@@ -86,6 +122,16 @@
       });
     }
 
+    /* Items under one key, in their order: Map key → items. */
+    function groupBy(items, keyOf) {
+      const groups = new Map();
+      for (const item of items) {
+        const key = keyOf(item);
+        if (groups.has(key)) groups.get(key).push(item); else groups.set(key, [item]);
+      }
+      return groups;
+    }
+
     /* What a saved file is called: the document's name without its extension
        and with everything but letters, digits, _ and - made a hyphen. */
     function reportBaseName() {
@@ -93,10 +139,34 @@
     }
 
     /*
+      A script that is needed only now and then, loaded the first time it is
+      asked for: one of the site's own, or a library's with the hash its bytes
+      must have. One that could not be loaded is asked for again.
+    */
+    const scriptsLoaded = new Map();
+    function loadScript(url, integrity = '') {
+      if (!scriptsLoaded.has(url)) {
+        scriptsLoaded.set(url, new Promise((resolve, reject) => {
+          const element = document.createElement('script');
+          element.src = url;
+          if (integrity) Object.assign(element, { integrity, crossOrigin: 'anonymous' });
+          element.onload = () => resolve();
+          element.onerror = () => {
+            scriptsLoaded.delete(url);
+            element.remove();
+            reject(new Error(`Could not load ${url}`));
+          };
+          document.head.appendChild(element);
+        }));
+      }
+      return scriptsLoaded.get(url);
+    }
+
+    /*
       Save content as a file. The link is in the document while it is clicked,
-      as Firefox wants, and its address is let go a moment later rather than at
-      once: revoked straight after the click, a download that has not started
-      yet can fail.
+      as Firefox wants, and its address is let go later rather than at once:
+      a download that has not started by then can fail, and on a busy computer
+      that takes a while.
     */
     function downloadFile(content, type, filename) {
       const url = URL.createObjectURL(new Blob([content], { type }));
@@ -106,5 +176,5 @@
       document.body.appendChild(link);
       link.click();
       link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setTimeout(() => URL.revokeObjectURL(url), 40000);
     }

@@ -51,7 +51,8 @@ folder.
 | `tests/` | the tests, with a fixture document and Zotero library in `tests/fixtures/` |
 
 The SKB Reference Checker (`skbref.html`) uses `zoterify-parse.js`,
-`zoterify-match.js` and `zoterify-zotero.js` too.
+`zoterify-match.js` and `zoterify-zotero.js` too, and `zoterify-docx.js` for its
+Word copy with comments.
 
 ## Tests
 

@@ -66,6 +66,8 @@ pdf.js:
   half of that stops holding, so it cannot pass while proving nothing.
 - **fonts resolve.** Italic and bold come from the embedded fonts, which pdf.js
   publishes only while building an operator list, never while extracting text.
-  `loadPdfPageFonts` requests one per page and throws it away; without it every
-  italic run reads as upright and the rule wanting quantity symbols italic
-  reports each correct one as an error. This is the only place that path runs.
+  `loadPdfPageFonts` requests one for each page set in a font that no page
+  before had, and throws it away; without it every italic run reads as upright
+  and the rule wanting quantity symbols italic reports each correct one as an
+  error. This is the only place that path runs with a real pdf.js; which pages
+  it asks for is checked in `../suite-reading.js`.

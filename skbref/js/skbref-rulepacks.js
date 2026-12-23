@@ -15,6 +15,11 @@
    and each rule is
      { "pattern": "\\bflux\\b", "description": "Use release",
        "enabled": true, "flags": "gu", "language": "en", "severity": "review" }
+   A pack the page exported also has "switches", the rules of the page that
+   were switched on or off by hand, by their ids.
+
+   The rules written on the page (skbref-rules-view.js) are a pack too, by
+   the name in OWN_PACK_NAME.
 
    One of the skbref-*.js classic scripts, which share one global scope; the
    four-space indent is deliberate (README-skbref.md says why).
@@ -23,6 +28,7 @@
 
     const RULE_PACK_STORAGE_KEY = 'skbref-rule-packs';
     const BUILT_IN_PACK_NAME = 'Project terminology (built in)';
+    const OWN_PACK_NAME = 'Rules of your own';
 
     let loadedRulePacks = [];
 
@@ -50,29 +56,30 @@
     function normaliseRulePack(raw, fallbackName) {
       const body = Array.isArray(raw) ? { rules: raw } : (raw && typeof raw === 'object' ? raw : null);
       if (!body || !Array.isArray(body.rules)) {
-        throw new Error('A rule pack must be an array of rules, or an object with a "rules" array.');
+        throw new Error('It is not a rule pack: that is a list of rules, or an object with a "rules" list.');
       }
       const rules = body.rules
         .filter(rule => rule && typeof rule.pattern === 'string' && rule.pattern.trim())
         .map(rule => ({ enabled: rule.enabled !== false, ...rule }));
-      if (!rules.length) throw new Error('The rule pack contains no usable rules.');
+      if (!rules.length) throw new Error('It has no rules in it.');
       for (const rule of rules) {
         try {
-          new RegExp(rule.pattern, rule.flags || 'gu');
+          ruleExpression(rule.pattern, rule.flags || 'gu');
         } catch (error) {
-          throw new Error(`Rule "${rule.pattern}" is not a valid regular expression: ${error.message}`);
+          throw new Error(`Its rule “${rule.pattern}” is not a regular expression: ${error.message}`);
         }
       }
       const name = String(body.name || fallbackName || 'Rule pack').trim();
       const pack = { name, description: String(body.description || ''), enabled: body.enabled !== false, rules };
       ensureRuleMetadata(pack.rules, 'review', { category: 'terminology', severity: 'review', flags: 'gu' });
       for (const rule of pack.rules) rule.packName = name;
-      return pack;
+      const switches = body.switches && typeof body.switches === 'object' ? Object.entries(body.switches).filter(([, on]) => typeof on === 'boolean') : [];
+      return Object.assign(pack, switches.length ? { switches } : {});
     }
 
     /* Built-in rules first, then every enabled pack in load order. */
     function activeReviewRules() {
-      const rules = FORBIDDEN_WORD_RULES.map(rule => ({ ...rule, packName: rule.packName || BUILT_IN_PACK_NAME }));
+      const rules = settings.terminology ? FORBIDDEN_WORD_RULES.map(rule => ({ ...rule, packName: rule.packName || BUILT_IN_PACK_NAME })) : [];
       for (const pack of loadedRulePacks) {
         if (pack.enabled === false) continue;
         rules.push(...pack.rules);
@@ -81,105 +88,108 @@
     }
 
     function activeRulePackNames() {
-      return [BUILT_IN_PACK_NAME, ...loadedRulePacks.filter(pack => pack.enabled !== false).map(pack => pack.name)];
+      return [...(settings.terminology ? [BUILT_IN_PACK_NAME] : []), ...loadedRulePacks.filter(pack => pack.enabled !== false).map(pack => pack.name)];
     }
 
     function renderRulePackList() {
-      const list = document.getElementById('rule-pack-list');
-      if (!list) return;
-      const builtIn = `<li class="rule-pack-row built-in">
-          <label><input type="checkbox" checked disabled> ${escHtml(BUILT_IN_PACK_NAME)}</label>
-          <span class="rule-pack-count">${FORBIDDEN_WORD_RULES.filter(rule => rule.enabled !== false).length} rules</span>
-          <span></span>
-          <p class="rule-pack-note">Always applied, together with the three official SKB guides.</p>
-        </li>`;
-      const packs = loadedRulePacks.map((pack, index) => `<li class="rule-pack-row">
-          <label><input type="checkbox" data-pack-index="${index}"${pack.enabled === false ? '' : ' checked'}> ${escHtml(pack.name)}</label>
-          <span class="rule-pack-count">${pack.rules.filter(rule => rule.enabled !== false).length} rules</span>
-          <button type="button" class="rule-pack-remove" data-remove-pack="${index}" title="Remove this rule pack">Remove</button>
-          ${pack.description ? `<p class="rule-pack-note">${escHtml(pack.description)}</p>` : ''}
-        </li>`).join('');
-      list.innerHTML = builtIn + packs;
-      const summary = document.getElementById('rule-pack-summary');
-      if (summary) summary.textContent = `Rule packs (${activeRulePackNames().length} active)`;
+      const list = $('rule-pack-list');
+      const row = (input, name, rules, more = '') => `<li class="rule-pack-row"><label class="sr-check"><input type="checkbox" ${input}> <span>${escHtml(name)}</span></label><span class="rule-pack-count">${plural(rules.filter(rule => rule.enabled !== false).length, 'rule')}</span>${more}</li>`;
+      list.innerHTML = row(`data-pack="built-in"${settings.terminology ? ' checked' : ''}`, BUILT_IN_PACK_NAME, FORBIDDEN_WORD_RULES)
+        + loadedRulePacks.map((pack, index) => row(`data-pack="${index}"${pack.enabled === false ? '' : ' checked'}`, pack.name, pack.rules,
+          `<button type="button" class="sr-link rule-pack-remove" data-remove-pack="${index}" aria-label="Remove ${escHtml(pack.name)}">Remove</button>${pack.description ? `<p class="rule-pack-note">${escHtml(pack.description)}</p>` : ''}`)).join('');
+      const active = activeRulePackNames().length;
+      $('rule-pack-summary').textContent = `Rule packs, ${active || 'none'} in use`;
+    }
+
+    /* What the panel says of the last pack opened. */
+    function sayRulePacks(message, error = false) {
+      const status = $('rule-pack-status');
+      status.textContent = message;
+      status.classList.toggle('error', error);
     }
 
     async function addRulePackFiles(files) {
       if (!files.length) return;
-      const status = document.getElementById('rule-pack-status');
       const added = [], failed = [];
       for (const file of files) {
         try {
-          const pack = normaliseRulePack(JSON.parse(await file.text()), file.name.replace(/\.json$/i, ''));
+          const { switches = [], ...pack } = normaliseRulePack(JSON.parse(await file.text()), file.name.replace(/\.json$/i, ''));
           const existing = loadedRulePacks.findIndex(item => item.name === pack.name);
           if (existing >= 0) loadedRulePacks[existing] = pack; else loadedRulePacks.push(pack);
-          added.push(`${pack.name} (${pack.rules.length} rule${pack.rules.length === 1 ? '' : 's'})`);
+          for (const [id, on] of switches) ruleSwitches.set(id, on);
+          if (switches.length) keepWrite('rules', Object.fromEntries(ruleSwitches));
+          added.push(`${pack.name}, ${plural(pack.rules.length, 'rule')}${switches.length ? `, with ${plural(switches.length, 'rule')} switched on or off` : ''}`);
         } catch (error) {
-          failed.push(`${file.name}: ${error.message}`);
+          failed.push(`${file.name}: ${error instanceof SyntaxError ? 'it is not a JSON file' : error.message}.`.replace(/\.\.$/, '.'));
         }
       }
-      storeRulePacks();
-      renderRulePackList();
-      if (status) {
-        status.textContent = [added.length ? `Loaded ${added.join(', ')}.` : '', failed.join(' ')].filter(Boolean).join(' ');
-        status.className = failed.length ? 'error' : '';
-      }
-      if (added.length) await reanalyseCurrentDocument();
+      sayRulePacks([added.length ? `Opened: ${added.join('; ')}.` : '', failed.join(' ')].filter(Boolean).join(' '), failed.length > 0);
+      if (added.length) await rulePacksChanged();
     }
 
-    /* A rule pack added, switched or removed changes the findings: the
-       document on the page is read again. */
-    async function reanalyseCurrentDocument() {
-      if (!currentFile) return;
-      await handleFile(currentFile);
+    /* A rule pack added, switched, changed or removed: it is kept, and the
+       open document is checked again. */
+    async function rulePacksChanged() {
+      storeRulePacks();
+      rulesChanged();
+      renderRulePackList();
+      viewsChanged('rules');
+      await checkCurrentDocument();
     }
 
     function initialiseRulePackControls() {
       loadedRulePacks = readStoredRulePacks()
         .map(pack => { try { return normaliseRulePack(pack, pack.name); } catch (error) { return null; } })
         .filter(Boolean);
+      rulesChanged();
       renderRulePackList();
 
-      const input = document.getElementById('rule-pack-input');
-      document.getElementById('rule-pack-load')?.addEventListener('click', () => input?.click());
-      input?.addEventListener('change', async () => {
-        await addRulePackFiles([...input.files]);
+      const input = $('rule-pack-input');
+      $('rule-pack-load').addEventListener('click', () => input.click());
+      input.addEventListener('change', async () => {
+        const files = [...input.files];
         input.value = '';
+        await addRulePackFiles(files);
       });
-      document.getElementById('rule-pack-export')?.addEventListener('click', exportRulePacks);
-      document.getElementById('rule-pack-list')?.addEventListener('change', async event => {
-        const index = event.target?.dataset?.packIndex;
-        if (index === undefined) return;
-        loadedRulePacks[Number(index)].enabled = event.target.checked;
-        storeRulePacks();
-        renderRulePackList();
-        await reanalyseCurrentDocument();
+      $('rule-pack-export').addEventListener('click', exportRulePacks);
+      $('rule-pack-list').addEventListener('change', async event => {
+        const pack = event.target.dataset.pack;
+        if (pack === undefined) return;
+        if (pack === 'built-in') changeSetting('terminology', event.target.checked);
+        else loadedRulePacks[Number(pack)].enabled = event.target.checked;
+        await rulePacksChanged();
       });
-      document.getElementById('rule-pack-list')?.addEventListener('click', async event => {
-        const index = event.target?.dataset?.removePack;
-        if (index === undefined) return;
-        loadedRulePacks.splice(Number(index), 1);
-        storeRulePacks();
-        renderRulePackList();
-        await reanalyseCurrentDocument();
+      $('rule-pack-list').addEventListener('click', async event => {
+        const button = event.target.closest('[data-remove-pack]');
+        if (!button) return;
+        const pack = loadedRulePacks[Number(button.dataset.removePack)];
+        const answer = await askDialog({
+          title: `Remove ${pack.name}?`, body: `<p>${plural(pack.rules.length, 'rule')} ${pack.rules.length === 1 ? 'goes' : 'go'} from this browser. ${pack.name === OWN_PACK_NAME ? 'Export the rules in use first if you may want them again.' : 'The file the pack came from is not touched.'}</p>`,
+          buttons: [['cancel', 'Keep it'], ['remove', 'Remove', true]]
+        });
+        if (!answer) return;
+        loadedRulePacks.splice(loadedRulePacks.indexOf(pack), 1);
+        sayRulePacks('');
+        await rulePacksChanged();
       });
     }
 
     function exportRulePacks() {
       const payload = {
         name: 'skbref active rules',
-        description: 'Built-in project terminology plus every loaded rule pack, exported from the SKB Reference Checker.',
+        description: 'The review rules in use, exported from the SKB Reference Checker.',
         exported: new Date().toISOString().slice(0, 10),
         rules: activeReviewRules().map(rule => ({
           pattern: rule.pattern,
           description: rule.description || '',
-          enabled: rule.enabled !== false,
+          enabled: ruleIsOn(rule),
           ...(rule.flags && rule.flags !== 'gu' ? { flags: rule.flags } : {}),
           ...(rule.language ? { language: rule.language } : {}),
           ...(rule.severity && rule.severity !== 'review' ? { severity: rule.severity } : {}),
           ...(rule.custom ? { custom: rule.custom } : {}),
           ...(rule.packName ? { pack: rule.packName } : {})
-        }))
+        })),
+        ...(ruleSwitches.size ? { switches: Object.fromEntries(ruleSwitches) } : {})
       };
       downloadFile(JSON.stringify(payload, null, 2), 'application/json', 'skbref-rules.json');
     }

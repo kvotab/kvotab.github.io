@@ -15,6 +15,7 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
+  <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
@@ -28,185 +29,390 @@
   <meta property="og:url" content="https://kvotab.se/skbref.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
-  <link rel="stylesheet" href="./skbref/css/skbref.css?v=20261209">
+  <link rel="stylesheet" href="./skbref/css/skbref.css?v=20261222">
 </head>
 <body>
   <header></header>
   <div class="content">
-    <div id="app">
-      <button id="reset-btn" title="Analyse another document">↩ New document</button>
-      <div id="style-actions">
-        <span class="kvot-fullwin-home"></span>
-        <details id="citation-styles">
-          <summary>Citation styles</summary>
-          <div class="settings-panel">
-            <p class="settings-heading">SKB Harvard styles for Zotero</p>
-            <ul class="style-download-list">
-              <li class="style-download-row">
-                <a class="zotero-row-btn" href="skbref/csl/skb_reference_template_en.csl"
-                   download="skb_reference_template_en.csl"
-                   type="application/vnd.citationstyles.style+xml">Download English style</a>
-                <span class="style-download-what">For reports written in English: p, pp, (ed), In, n d, Available at:.</span>
-              </li>
-              <li class="style-download-row">
-                <a class="zotero-row-btn" href="skbref/csl/skb_reference_template_sv.csl"
-                   download="skb_reference_template_sv.csl"
-                   type="application/vnd.citationstyles.style+xml">Download Swedish style</a>
-                <span class="style-download-what">For reports written in Swedish, per chapter 6: s, (red), I, u å, Tillgänglig:.</span>
-              </li>
-            </ul>
-            <div class="settings-note">
-              Both styles implement SKBdoc 1215757. To install one: save the file, then in Zotero open
-              <em>Settings → Cite → Styles</em>, press <em>+</em> and choose it. If Zotero warns that the style
-              is not valid CSL, install it anyway: the warning is about the language-dependent layouts that add
-              “(In Swedish.)”, an extension Zotero’s citation processor supports. In Word, pick the style in the
-              Zotero tab under <em>Document Preferences</em>. Each file begins with a comment block explaining
-              how to fill in the Zotero fields for SKB reports, SKBdoc documents, standards and laws, and which
-              few cases still need a manual edit.
-            </div>
-          </div>
-        </details>
-        <span class="kvot-fullwin"></span>
-      </div>
-      <div id="dropzone" role="region" aria-label="Upload Word or PDF document">
-        <input type="file" id="file-input" accept=".docx,.pdf">
-        <div class="dz-icon">📄</div>
-        <div class="dz-label">Drop a Word or PDF file here</div>
-        <div class="dz-sub">or click to browse — .docx or .pdf</div>
-        <button class="primary-btn" id="choose-file-btn" type="button">Choose file</button>
-      </div>
-      <div id="status-bar"><div class="spinner"></div><span id="status-msg">Analysing…</span></div>
-      <div id="progress-track" role="progressbar" aria-label="Processing progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <div id="progress-fill"></div>
-      </div>
-      <div id="doc-info"></div>
-      <div id="format-notice"></div>
-      <div id="summary-cards">
-        <div class="sum-card" id="card-total"><div class="sum-label">References in list</div><div class="sum-value" id="cnt-total">—</div></div>
-        <div class="sum-card" id="card-cited"><div class="sum-label">Cited in text</div><div class="sum-value" id="cnt-cited">—</div></div>
-        <div class="sum-card" id="card-orphan"><div class="sum-label">Orphan in-text</div><div class="sum-value" id="cnt-orphan">—</div></div>
-        <div class="sum-card" id="card-issues"><div class="sum-label">Format issues</div><div class="sum-value" id="cnt-issues">—</div></div>
-      </div>
-      <div id="result-actions">
-        <details id="zotero-settings">
-          <summary>Zotero settings</summary>
-          <div class="zotero-settings-panel">
-            <div class="zotero-settings-grid">
-              <div class="zotero-setting full">
-                <label for="zotero-source-type">Database source</label>
-                <select id="zotero-source-type">
-                  <option value="public-group">Public Zotero group (default)</option>
-                  <option value="sqlite">Zotero database file on this computer (zotero.sqlite)</option>
-                  <option value="web-group">Another Zotero web group</option>
-                  <option value="web-user">Zotero web user library</option>
-                  <option value="local">Zotero desktop, through its local API</option>
-                  <option value="custom">Custom Zotero-compatible endpoint</option>
+    <div id="app" class="sr">
+      <aside class="sr-side" aria-label="The report, Zotero and what is checked">
+        <div class="sr-side-scroll">
+
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:report"></span>
+            <details class="sr-sec" id="sec-report" open>
+              <summary><span class="sr-sec-title">Report</span></summary>
+              <div id="doc-info" class="sr-file"></div>
+              <div class="sr-drop">Drop a .docx or .pdf anywhere on the page, or <button type="button" class="sr-link" id="open-file-btn">choose a file</button></div>
+              <div class="sr-file-actions" id="report-actions" hidden>
+                <button type="button" class="sr-btn small secondary" id="reset-btn">Close the report</button>
+              </div>
+              <div class="sr-row">
+                <div class="kvot-info-line sr-label-line"><label for="report-language">The report is written in</label><span class="kvot-info-slot" data-info-key="set:language"></span></div>
+                <select id="report-language" data-page-setting="language">
+                  <option value="auto">The language that is found</option>
+                  <option value="en">English</option>
+                  <option value="sv">Swedish</option>
                 </select>
               </div>
-              <div class="zotero-setting full" data-setting="sqlite" hidden>
-                <label for="zotero-db-file">Zotero database file</label>
-                <div class="zotero-db-drop" id="zotero-db-drop">Drop zotero.sqlite here, or
-                  <button id="zotero-db-open" class="zotero-row-btn" type="button">Open…</button>
+            </details>
+          </div>
+
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:zotero"></span>
+            <details class="sr-sec" id="zotero-settings">
+              <summary><span class="sr-sec-title">Zotero library</span></summary>
+              <div class="zotero-settings-panel">
+                <div class="sr-row">
+                  <div class="kvot-info-line sr-label-line"><label for="zotero-source-type">Where the items are</label><span class="kvot-info-slot" data-info-key="set:source"></span></div>
+                  <select id="zotero-source-type">
+                    <option value="public-group">SKB’s public group on zotero.org</option>
+                    <option value="sqlite">Zotero’s file on this computer</option>
+                    <option value="web-group">Another group on zotero.org</option>
+                    <option value="web-user">A personal library on zotero.org</option>
+                    <option value="local">Zotero, running on this computer</option>
+                    <option value="custom">Another address</option>
+                  </select>
                 </div>
-                <input type="file" id="zotero-db-file" multiple hidden>
-                <div class="zotero-db-about">From your Zotero data directory: <code>~/Zotero</code> on a Mac or Linux, <code>C:\Users\<i>you</i>\Zotero</code> on Windows, or Zotero → Settings → Advanced → Files and Folders → Show Data Directory. If Zotero is running, choose <b>zotero.sqlite-wal</b> from the same folder as well, or the newest items may be missing.</div>
-                <div id="zotero-db-info" class="zotero-db-info"></div>
+                <div class="sr-row" data-setting="sqlite" hidden>
+                  <div class="zotero-db-drop" id="zotero-db-drop">Drop zotero.sqlite here, or
+                    <button id="zotero-db-open" class="sr-link" type="button">choose it</button>
+                  </div>
+                  <input type="file" id="zotero-db-file" multiple hidden aria-label="Zotero database file">
+                  <p class="sr-about">It is in your Zotero data directory: <code>~/Zotero</code> on a Mac or Linux, <code>C:\Users\<i>you</i>\Zotero</code> on Windows. If Zotero is running, choose <b>zotero.sqlite-wal</b> beside it as well.</p>
+                  <div id="zotero-db-info" class="zotero-db-info"></div>
+                </div>
+                <div class="sr-row" data-setting="sqlite-scope" hidden>
+                  <label for="zotero-db-scope">Look for items in</label>
+                  <select id="zotero-db-scope" disabled>
+                    <option value="">All libraries</option>
+                  </select>
+                </div>
+                <div class="sr-row" data-setting="group-id">
+                  <label for="zotero-group-id">Group ID</label>
+                  <input id="zotero-group-id" type="text" inputmode="numeric" value="6640399" autocomplete="off">
+                </div>
+                <div class="sr-row" data-setting="user-id" hidden>
+                  <label for="zotero-user-id">User ID</label>
+                  <input id="zotero-user-id" type="text" inputmode="numeric" autocomplete="off">
+                </div>
+                <div class="sr-row" data-setting="custom-url" hidden>
+                  <label for="zotero-custom-url">Address of the items</label>
+                  <input id="zotero-custom-url" type="url" placeholder="https://example.org/api/items/top" autocomplete="off">
+                </div>
+                <div class="sr-row" data-setting="local-url" hidden>
+                  <label for="zotero-local-url">Address of Zotero’s local API</label>
+                  <input id="zotero-local-url" type="url" value="http://localhost:23119/api/users/0/items/top" autocomplete="off">
+                </div>
+                <div class="sr-row">
+                  <div class="kvot-info-line sr-label-line"><label for="zotero-match-level">How close a fit must be</label><span class="kvot-info-slot" data-info-key="set:level"></span></div>
+                  <select id="zotero-match-level">
+                    <option value="lenient">Lenient: links more, asks less</option>
+                    <option value="balanced" selected>Balanced</option>
+                    <option value="strict">Strict: asks when two items are near</option>
+                  </select>
+                </div>
+                <div class="sr-row">
+                  <div class="kvot-info-line sr-label-line"><label for="zotero-year-tolerance">Offer items whose year is off by</label><span class="kvot-info-slot" data-info-key="set:year"></span></div>
+                  <select id="zotero-year-tolerance">
+                    <option value="0">Nothing</option>
+                    <option value="1" selected>1 year</option>
+                    <option value="2">2 years</option>
+                  </select>
+                </div>
+                <div class="sr-row" data-setting="auth">
+                  <div class="kvot-info-line sr-label-line"><label for="zotero-auth-type">Sign in with</label><span class="kvot-info-slot" data-info-key="set:auth"></span></div>
+                  <select id="zotero-auth-type">
+                    <option value="none">Nothing</option>
+                    <option value="api-key">A Zotero API key</option>
+                    <option value="basic">A user name and password</option>
+                  </select>
+                </div>
+                <div class="sr-row" data-setting="api-key" hidden>
+                  <label for="zotero-api-key">API key</label>
+                  <input id="zotero-api-key" type="password" autocomplete="new-password">
+                </div>
+                <div class="sr-row" data-setting="username" hidden>
+                  <label for="zotero-username">User name</label>
+                  <input id="zotero-username" type="text" autocomplete="username">
+                </div>
+                <div class="sr-row" data-setting="password" hidden>
+                  <label for="zotero-password">Password</label>
+                  <input id="zotero-password" type="password" autocomplete="current-password">
+                </div>
+                <div class="sr-file-actions">
+                  <button id="zotero-test-local-access" class="sr-btn small secondary" type="button" hidden>Ask for access</button>
+                  <button id="zotero-reset-settings" class="sr-btn small secondary" type="button">SKB’s group again</button>
+                </div>
+                <div id="zotero-settings-status" class="sr-note" role="status"></div>
               </div>
-              <div class="zotero-setting full" data-setting="sqlite-scope" hidden>
-                <label for="zotero-db-scope">Look for items in</label>
-                <select id="zotero-db-scope" disabled>
-                  <option value="">All libraries</option>
-                </select>
+            </details>
+          </div>
+
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:checks"></span>
+            <details class="sr-sec" id="rule-packs" open>
+              <summary><span class="sr-sec-title">What is checked</span></summary>
+              <label class="sr-check"><input type="checkbox" id="setting-tables" data-page-setting="tables"> <span>One finding for a table that breaks a rule in many cells</span></label>
+              <label class="sr-check"><input type="checkbox" id="setting-comments" data-page-setting="comments"> <span>Word’s comments too</span></label>
+              <div class="kvot-info-line sr-label-line sr-sub"><span id="rule-pack-summary">Rule packs</span><span class="kvot-info-slot" data-info-key="sec:packs"></span></div>
+              <ul id="rule-pack-list" class="rule-pack-list" aria-labelledby="rule-pack-summary"></ul>
+              <div class="sr-file-actions">
+                <input type="file" id="rule-pack-input" accept=".json,application/json" multiple hidden aria-label="Rule pack files">
+                <button id="rule-pack-load" class="sr-btn small secondary" type="button">Open a rule pack…</button>
+                <span class="sr-about"><button type="button" class="sr-link" id="to-rules-btn">Every rule, one by one</button><span id="rules-off"></span></span>
               </div>
-              <div class="zotero-setting" data-setting="group-id">
-                <label for="zotero-group-id">Group ID</label>
-                <input id="zotero-group-id" type="text" value="6640399" autocomplete="off">
-              </div>
-              <div class="zotero-setting" data-setting="user-id" hidden>
-                <label for="zotero-user-id">User ID</label>
-                <input id="zotero-user-id" type="text" autocomplete="off">
-              </div>
-              <div class="zotero-setting full" data-setting="custom-url" hidden>
-                <label for="zotero-custom-url">Items endpoint URL</label>
-                <input id="zotero-custom-url" type="url" placeholder="https://example.org/api/items/top" autocomplete="off">
-              </div>
-              <div class="zotero-setting full" data-setting="local-url" hidden>
-                <label for="zotero-local-url">Local API base URL</label>
-                <input id="zotero-local-url" type="url" value="http://localhost:23119/api/users/0/items/top" autocomplete="off">
-              </div>
-              <div class="zotero-setting">
-                <label for="zotero-match-level">How close a fit must be</label>
-                <select id="zotero-match-level">
-                  <option value="lenient">Lenient: links more, asks less</option>
-                  <option value="balanced" selected>Balanced</option>
-                  <option value="strict">Strict: asks whenever two items are near</option>
-                </select>
-              </div>
-              <div class="zotero-setting">
-                <label for="zotero-year-tolerance">Offer items whose year is off by</label>
-                <select id="zotero-year-tolerance">
-                  <option value="0">Nothing</option>
-                  <option value="1" selected>1 year</option>
-                  <option value="2">2 years</option>
-                </select>
-              </div>
-              <div class="zotero-setting full" data-setting="auth">
-                <label for="zotero-auth-type">Authentication</label>
-                <select id="zotero-auth-type">
-                  <option value="none">None</option>
-                  <option value="api-key">Zotero API key / bearer token</option>
-                  <option value="basic">Username and password (Basic authentication)</option>
-                </select>
-              </div>
-              <div class="zotero-setting" data-setting="api-key" hidden>
-                <label for="zotero-api-key">API key / token</label>
-                <input id="zotero-api-key" type="password" autocomplete="new-password">
-              </div>
-              <div class="zotero-setting" data-setting="username" hidden>
-                <label for="zotero-username">Username</label>
-                <input id="zotero-username" type="text" autocomplete="username">
-              </div>
-              <div class="zotero-setting" data-setting="password" hidden>
-                <label for="zotero-password">Password</label>
-                <input id="zotero-password" type="password" autocomplete="current-password">
-              </div>
-            </div>
-            <div class="zotero-settings-actions">
-              <button id="zotero-save-settings" class="zotero-row-btn" type="button">Apply settings</button>
-              <button id="zotero-test-local-access" class="zotero-row-btn" type="button" hidden>Request/test local access</button>
-              <button id="zotero-reset-settings" class="zotero-row-btn" type="button">Restore default</button>
-              <span id="zotero-settings-status"></span>
-            </div>
-            <div class="zotero-settings-note">
-              Matching is the same as in <a href="zoterify.html">Zoterify</a>: the authors against the item’s creators, the year, the entry’s title words and any SKB report number or designation. With a zotero.sqlite file every item is at hand, so a whole list can be checked in one go; the file can also be dropped on the page together with the document. A web source is searched first, so there the result is only as good as the search. Credentials are kept only in this page's memory and are not included in downloaded reports. References are formatted by the built-in SKB reference formatter, in the English or Swedish forms of the report’s own language. For security, prefer an API key over a username and password. Zotero desktop’s local API must be enabled in Zotero, and the browser must allow this site local network access, which Chrome and Edge ask for at the first request; use “Request/test local access” after selecting that source.
+              <div id="rule-pack-status" class="sr-note" role="status"></div>
+            </details>
+          </div>
+
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:styles"></span>
+            <details class="sr-sec" id="citation-styles">
+              <summary><span class="sr-sec-title">SKB styles for Zotero</span></summary>
+              <p class="sr-about">Zotero writes the citations and the list as SKB’s reference guide has them, with one of these.</p>
+              <ul class="style-download-list">
+                <li><a href="skbref/csl/skb_reference_template_en.csl" download="skb_reference_template_en.csl" type="application/vnd.citationstyles.style+xml">For reports in English</a></li>
+                <li><a href="skbref/csl/skb_reference_template_sv.csl" download="skb_reference_template_sv.csl" type="application/vnd.citationstyles.style+xml">For reports in Swedish</a></li>
+              </ul>
+            </details>
+          </div>
+        </div>
+
+        <div class="sr-side-foot">
+          <div class="sr-actions" id="result-actions">
+            <button type="button" class="sr-btn secondary" id="primary-btn">Open a report…</button>
+            <button type="button" class="sr-btn secondary" id="export-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu" disabled>Export <span aria-hidden="true">▾</span></button>
+            <button type="button" class="sr-btn secondary" id="settings-btn" aria-expanded="false" aria-controls="app">Settings</button>
+            <span class="kvot-info-slot" data-info-key="exports"></span>
+            <div class="sr-menu" id="export-menu" role="menu" aria-label="Export" hidden>
+              <button type="button" role="menuitem" id="export-word-btn"><b>Word copy with comments…</b><span>The report as it is, each finding a comment at its place</span></button>
+              <button type="button" role="menuitem" id="export-excel-btn"><b>Excel workbook</b><span>Findings, citations and the reference list, a sheet each</span></button>
+              <button type="button" role="menuitem" id="download-results-btn"><b>Web page</b><span>The whole result in one file that opens in any browser</span></button>
+              <button type="button" role="menuitem" id="download-rule-summary-btn"><b>Rule summary (CSV)</b><span>A row for each rule, with examples and places</span></button>
+              <button type="button" role="menuitem" id="rule-pack-export"><b>The rules in use (JSON)</b><span>A rule pack for a colleague, or for another project</span></button>
             </div>
           </div>
-        </details>
-        <details id="rule-packs">
-          <summary id="rule-pack-summary">Rule packs</summary>
-          <div class="settings-panel">
-            <p class="settings-heading">Active rule sets</p>
-            <ul id="rule-pack-list" class="rule-pack-list"></ul>
-            <div class="settings-actions">
-              <input type="file" id="rule-pack-input" accept=".json,application/json" multiple hidden>
-              <button id="rule-pack-load" class="zotero-row-btn" type="button">Load rule pack…</button>
-              <button id="rule-pack-export" class="zotero-row-btn" type="button">Export active rules</button>
-              <span id="rule-pack-status"></span>
+          <div id="progress-track" role="progressbar" aria-label="How far the checking has come" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
+          <div id="status-bar" class="sr-status" role="status"><span id="status-msg">No report is open.</span></div>
+        </div>
+      </aside>
+
+      <div class="sr-resize" id="side-resize" role="separator" aria-orientation="vertical" aria-label="Width of the settings" tabindex="0"></div>
+
+      <main class="sr-main" id="main">
+        <div class="sr-tabbar">
+          <span class="kvot-fullwin-home"></span>
+          <div class="sr-tabs-wrap">
+            <button type="button" class="sr-tabs-go back" id="tabs-back" tabindex="-1" aria-label="The tabs before these" hidden><span aria-hidden="true">‹</span></button>
+            <div class="sr-tabs" id="tabs" role="tablist" aria-label="What was found">
+              <button type="button" role="tab" id="tab-overview" aria-controls="pane-overview" aria-selected="true" class="active" data-tab="overview">Overview</button>
+              <button type="button" role="tab" id="tab-findings" aria-controls="pane-findings" aria-selected="false" tabindex="-1" data-tab="findings">Findings<span class="sr-count" id="count-findings" hidden></span></button>
+              <button type="button" role="tab" id="tab-citations" aria-controls="pane-citations" aria-selected="false" tabindex="-1" data-tab="citations">Citations<span class="sr-count" id="count-citations" hidden></span></button>
+              <button type="button" role="tab" id="tab-list" aria-controls="pane-list" aria-selected="false" tabindex="-1" data-tab="list">Reference list<span class="sr-count" id="count-list" hidden></span></button>
+              <button type="button" role="tab" id="tab-document" aria-controls="pane-document" aria-selected="false" tabindex="-1" data-tab="document">Document</button>
+              <button type="button" role="tab" id="tab-rules" aria-controls="pane-rules" aria-selected="false" tabindex="-1" data-tab="rules">Rules</button>
+              <button type="button" role="tab" id="tab-help" aria-controls="pane-help" aria-selected="false" tabindex="-1" data-tab="help">Help</button>
             </div>
-            <div class="settings-note">
-              The three official SKB guides are built in and always apply. A rule pack is a JSON file holding
-              project-specific terminology and preferences, either a bare array of rules or
-              <code>{ "name": …, "description": …, "rules": [ … ] }</code>, where each rule is
-              <code>{ "pattern": "\\bflux\\b", "description": "Use release", "enabled": true }</code>.
-              Packs are remembered in this browser and the document is re-analysed when one is added or removed.
+            <button type="button" class="sr-tabs-go on" id="tabs-on" tabindex="-1" aria-label="The tabs after these" hidden><span aria-hidden="true">›</span></button>
+          </div>
+          <span class="kvot-fullwin"></span>
+        </div>
+
+        <section class="sr-pane" id="pane-overview" role="tabpanel" aria-labelledby="tab-overview">
+          <div class="sr-scroll">
+            <div id="dropzone" class="sr-start">
+              <input type="file" id="file-input" accept=".docx,.pdf" hidden aria-label="Report to check">
+              <h2>Check a report against SKB’s guides</h2>
+              <p>Its citations against its reference list, the list against the reference guide, the numbers of its figures, tables and sections, and its units, wording and typography.</p>
+              <div class="sr-start-drop">
+                <p><b>Drop a Word or PDF file here</b></p>
+                <p><button type="button" class="sr-btn" id="choose-file-btn">Open a report…</button> <button type="button" class="sr-btn secondary" id="example-btn">Try it on an example</button></p>
+                <p class="sr-about">.docx or .pdf. The file is read by this page, in your browser, and is not sent anywhere.</p>
+              </div>
+              <ol class="sr-steps">
+                <li><b>Read what was found.</b> Each rule is explained once, with the places that break it under it. What needs correcting comes first.</li>
+                <li><b>Correct the report in Word.</b> Copy a finding’s words to search for them there, or save a copy of the report with every finding as a comment at its place.</li>
+                <li><b>Read the report again.</b> The page says what is solved and what is new. What you ticked off stays ticked off.</li>
+              </ol>
+            </div>
+            <div id="format-notice"></div>
+            <div id="summary-cards" class="sr-cards"></div>
+            <div id="results"></div>
+          </div>
+        </section>
+
+        <section class="sr-pane" id="pane-findings" role="tabpanel" aria-labelledby="tab-findings" hidden></section>
+        <section class="sr-pane" id="pane-citations" role="tabpanel" aria-labelledby="tab-citations" hidden></section>
+        <section class="sr-pane" id="pane-list" role="tabpanel" aria-labelledby="tab-list" hidden></section>
+        <section class="sr-pane" id="pane-document" role="tabpanel" aria-labelledby="tab-document" hidden></section>
+        <section class="sr-pane" id="pane-rules" role="tabpanel" aria-labelledby="tab-rules" hidden></section>
+        <section class="sr-pane" id="pane-help" role="tabpanel" aria-labelledby="tab-help" hidden>
+          <div class="sr-help" id="help">
+            <nav class="sr-help-list" id="help-list" aria-label="Sections of the Help"></nav>
+            <div class="sr-help-text" id="help-text">
+              <h2>Help</h2>
+
+              <h3 id="help-start">What the page checks</h3>
+              <p>The page reads a report written by SKB’s guides and says where it does not follow them. It checks four things:</p>
+              <ul>
+                <li><b>The citations against the reference list.</b> A source that is cited and not listed, an entry that is never cited, a year, a name or a report number that is one thing in the text and another in the list, and two entries that would be cited alike.</li>
+                <li><b>The citations and the list as they are written:</b> the form, the order and the punctuation the reference guide gives.</li>
+                <li><b>Figures, tables, sections and appendices.</b> Those the text refers to and the report does not have, those with the same number, and figures and tables the text never mentions.</li>
+                <li><b>Numbers, units, chemistry, typography and wording,</b> by the two other guides, parentheses that lack their other half, and terminology, by the <a href="#help-packs">rule packs</a>.</li>
+              </ul>
+              <p>To work through a report:</p>
+              <ol>
+                <li>Open it: drop it anywhere on the page, or press <b>Open a report…</b> To see the page at work first, press <b>Try it on an example</b>.</li>
+                <li>Go through the <a href="#help-findings">findings</a>, those to correct first.</li>
+                <li>Correct the report in Word. <b>Copy the words</b> gives you what to search for there, and a <a href="#help-word">Word copy with comments</a> has every finding at its place.</li>
+                <li>Press <b>Read again</b>. The page says <a href="#help-again">what is solved and what is new</a>.</li>
+              </ol>
+              <p>The page looks for patterns. It does not know what a sentence means, and some of what it finds is right as it stands. Tick that off, and it stays ticked off.</p>
+
+              <h3 id="help-files">What is read of a file</h3>
+              <p><b>A Word file (.docx).</b> The running text with its tables and text boxes, the footnotes and endnotes, and the headers and footers. What Word’s comments say is read only where <b>Word’s comments too</b> is ticked. Headings and captions have the numbers Word gives them. Tracked changes are read as accepted: what was put in counts, what was taken out does not.</p>
+              <p><b>A PDF.</b> The words as they lie on the pages. Headings are told by their size, and tables are read as running text. Hard spaces, underlining and Zotero’s fields are not in a PDF, and a page may cut a paragraph in two, so some checks are not made. The Overview lists them. If you have the Word file, check that instead. A scanned PDF with no text in it cannot be read.</p>
+              <p>Save a .doc, .odt or .rtf file as .docx first, and a file that has a password without it. A file may be up to 256 MB.</p>
+              <p><b>The language.</b> Some rules are for English text and some for Swedish. The page finds the language of each paragraph from Word’s own marking of it, and from the words where Word says nothing. What the report as a whole is written in decides how its citations and its list should look. If the page takes it for the wrong one, choose the language under <b>Report</b>.</p>
+
+              <h3 id="help-findings">The findings</h3>
+              <p>The Findings tab lists every rule the report breaks at the left, and the places that break the chosen one at the right. With <b>Chapter by chapter</b> they are listed in the order of the report instead.</p>
+              <table>
+                <tr><th scope="row">To correct</th><td>A guide says otherwise, or something does not lead where it should.</td></tr>
+                <tr><th scope="row">To judge</th><td>Often right as it stands: read the place and decide.</td></tr>
+                <tr><th scope="row">Minor</th><td>A small thing about form.</td></tr>
+              </table>
+              <p>For each place:</p>
+              <ul>
+                <li><b>Tick off</b> when it is corrected, or right as it is. It leaves the list, and is counted as ticked off.</li>
+                <li><b>In the document</b> shows it in the report’s text.</li>
+                <li><b>Copy the words</b> copies the words that were found, with enough of the words around them for Word’s search to find that place and no other.</li>
+                <li><b>Under Citations</b> shows a source with every place it is cited at. <b>Look in Zotero</b> looks for one that is missing from the list, when Zotero’s file is open.</li>
+              </ul>
+              <p>The fields over the list choose what is in it: by words, by weight, by chapter, and whether what is ticked off is shown. <b>Don’t use this rule</b> takes a rule and its findings away; it is put back under <a href="#help-rules">Rules</a>.</p>
+              <p>A table that breaks a rule about numbers or typography in many of its cells has one finding, at the first of them, which says how many more there are. To have one for each cell, untick <b>One finding for a table that breaks a rule in many cells</b>.</p>
+
+              <h3 id="help-again">Reading the report again</h3>
+              <p><b>Read again</b> reads the file as it is now. In Chrome and Edge it is read from where it lies, and when you come back to the page after saving the report, the page says that it has changed. Other browsers do not let a page look at a file a second time: choose the file again.</p>
+              <p>The Overview then says how many findings are solved and how many are new, and <b>New since the last reading</b>, on the Findings tab, lists the new ones. A report is compared with the last one of the same file name that was read since the page was opened.</p>
+              <p><b>What is ticked off stays ticked off.</b> A finding is known by its rule, its words and the words around them, so it is found again when it has moved, and also in another version of the report. When its words or those beside them are changed it is a new finding. The ticks are kept in this browser, on this computer.</p>
+
+              <h3 id="help-citations">Citations</h3>
+              <p>The Citations tab has every source the text cites, with the places it is cited at. These are read as citations:</p>
+              <table>
+                <tr><th scope="row">Authors and a year</th><td>Smith (2003), (Smith 2003), (Smith and Jones 2003a, b), (see also Smith et al. 2003), (SKB 2010), (SMHI, n d)</td></tr>
+                <tr><th scope="row">A report by its number</th><td>SKB TR-10-52, (R-08-130)</td></tr>
+                <tr><th scope="row">A document in SKBdoc</th><td>SKBdoc 1234567</td></tr>
+                <tr><th scope="row">A regulation</th><td>SSMFS 2008:37</td></tr>
+                <tr><th scope="row">An abbreviated name</th><td>(Climate report, Section 3), for the names the report lists under “References with abbreviated names”</td></tr>
+                <tr><th scope="row">A number</th><td>[12], [3–5]</td></tr>
+              </table>
+              <p>A name and a year without parentheses, “as Smith 2003 found”, are read where the list has that name and year, and where “et al.” stands between them. A place and a year, (Forsmark 2004), are read only where the list has them.</p>
+              <p>A citation and an entry belong together when the name, the year and any letter after it agree. A report number has to be the same number. For each source the page says one of these:</p>
+              <ul>
+                <li><b>In the list.</b></li>
+                <li><b>Written otherwise in the list.</b> The year agrees, and the name nearly: Anderson 1997 is cited, and the list has Andersson 1997. Or WHO 2010 is cited, and the list has World Health Organization 2010. Or one of the two has a letter after the year and the other has none.</li>
+                <li><b>Not in the list.</b> Where the list has something near, such as the same name with another year, it is shown.</li>
+                <li><b>Given in the text.</b> A personal communication, an internal document given in full, and a source that was read about in another, (Cole 1999, cited in Morris 2001), need no entry in the list.</li>
+                <li><b>No list to compare with.</b> The file has no reference list, as when it is one chapter of a report. That is one finding, and not one for each source. The sources can be looked for in Zotero all the same.</li>
+              </ul>
+              <p>The report’s own number, read from the file’s name or from its first pages, is not taken as a citation.</p>
+
+              <h3 id="help-list-tab">The reference list</h3>
+              <p>The list is found by its heading: References, Referenser, Referenslista, Litteratur or Bibliography. It goes on to the next heading of the same level, or to an appendix. A list divided into “References with abbreviated names” and “Other references” is read as two, each in an order of its own.</p>
+              <p>The Reference list tab shows the entries with the places each is cited at and what was found in it. The filters over the table choose those that are never cited, those with findings, and those that are cited alike.</p>
+              <p><b>When Zotero’s automatic updates are switched off,</b> its notice, “Automatic citation updates are disabled”, stands where the list is to be, and each citation put in since has a dashed line under it. Both are findings. Press <b>Refresh</b> on the Zotero tab in Word, save the report and read it again.</p>
+              <p><b>The order</b> is alphabetical with å, ä and ö last. An author’s own works come first, by year, then those with one other author, by that author’s name, and last those with several, by year. A work without a year may stand before or after the author’s others. An entry out of its place is one finding, which says where it belongs.</p>
+              <p><b>Copy the list in order</b> copies every entry in that order, with the author and the year in bold, to be pasted over the list in Word.</p>
+
+              <h3 id="help-zotero">Looking references up in Zotero</h3>
+              <p>An entry of the list, or a cited source that is missing from it, can be looked for in a Zotero library. Choose the library under <b>Zotero library</b>:</p>
+              <ul>
+                <li><b>SKB’s public group on zotero.org</b> is chosen from the start. Another group and a personal library there need their number, and one that is not public an API key as well.</li>
+                <li><b>Zotero’s file on this computer.</b> Open <code>zotero.sqlite</code> from Zotero’s data directory, and if Zotero is running <code>zotero.sqlite-wal</code> with it, which has the newest items. The whole library is searched at once, and nothing is sent.</li>
+                <li><b>Zotero, running on this computer,</b> through its own local address. Zotero has to allow it: in its settings, under Advanced, tick “Allow other applications on this computer to communicate with Zotero”.</li>
+              </ul>
+              <p><b>Check</b> looks one up, and the button over the table every one. A library on the web is asked with a few searches for each, so a long list takes minutes; the file on this computer takes seconds.</p>
+              <p>When something has been added to the library, press them again: <b>Check</b> asks anew for its source, and the button over the table for every one that was not matched. The file on this computer has to be opened again first.</p>
+              <table>
+                <tr><th scope="row">Matched</th><td>One item fits clearly better than any other.</td></tr>
+                <tr><th scope="row">Choose</th><td>Several items fit equally well.</td></tr>
+                <tr><th scope="row">Year differs</th><td>The authors fit an item from another year.</td></tr>
+                <tr><th scope="row">Possible</th><td>Only looser fits, of any year.</td></tr>
+                <tr><th scope="row">Not found</th><td>Nothing in the library comes near.</td></tr>
+              </table>
+              <p><b>Details</b> shows the items behind the verdict, each written as SKB’s guide has a reference, to compare with the entry or to copy. “Names 97%” by an item says how alike its names are to those looked for, and nothing of its title. <b>Copy the references found</b>, on the Citations tab, copies the missing sources that were matched, in the order of the list.</p>
+
+              <h3 id="help-document">The document</h3>
+              <p>The Document tab shows the report’s text with the findings marked in it, and its headings at the left with how many each has. Press a mark to see what it stands for, and to tick it off. The field over the text chooses what is marked: everything, one weight, one kind, or the citations, coloured by whether the list has them.</p>
+              <p>It is the text only, without pictures and without Word’s layout.</p>
+
+              <h3 id="help-rules">The rules</h3>
+              <p>The Rules tab lists every rule by what it is about, with the guide and the section it comes from. The guides are SKBdoc 1215757 on references, 1469987 on quantities, units, mathematics, chemistry and language, and 1715629, the writing handbook. The checks of figures, tables and sections are the page’s own.</p>
+              <p>Untick a rule to leave it out, or tick the box beside a heading for all under it. What is switched off here is remembered. <b>All as they come</b> puts every rule back as the page has it.</p>
+              <p>A rule about how SKB writes is not used on the titles in the reference list, which are to be given as they were published.</p>
+
+              <h3 id="help-own">Rules of your own</h3>
+              <p><b>New rule…</b> on the Rules tab asks what to look for and what to say about it, and shows as you type where the open report has it. The rule is used at once, in every report, and is kept in this browser. It is changed and removed on the same tab.</p>
+              <p>Words are looked for as they are written. With <b>A regular expression</b> ticked they are read as one, in the form JavaScript has: <code>\bcolou?rs?\b</code> finds color, colour, colors and colours.</p>
+
+              <h3 id="help-packs">Rule packs</h3>
+              <p>A rule pack is a file with rules, for a project’s own terminology or for a colleague. The page comes with one, <b>Project terminology (built in)</b>. Open another under <b>What is checked</b>, or drop it on the page. The box beside a pack says whether it is used, and a pack of the same name takes the place of the one that is open.</p>
+              <p><b>The rules in use (JSON)</b>, under Export, saves the rules of the packs you have ticked, your own among them, and which of the page’s rules you have switched off. Whoever opens that file has the same rules as you.</p>
+              <p>The file is JSON, and can be written by hand:</p>
+              <pre><code>{
+  "name": "The project's words",
+  "description": "What we agreed on in May",
+  "rules": [
+    { "pattern": "\\bcolou?rs?\\b", "description": "Write shade", "flags": "giu" },
+    { "pattern": "\\bapprox\\.", "description": "Write about", "language": "en", "severity": "info" }
+  ]
+}</code></pre>
+              <p><code>pattern</code> is a regular expression, with each backslash doubled. The rest may be left out: <code>flags</code> are the expression’s, <code>gu</code> where there are none; <code>language</code> is <code>en</code> or <code>sv</code>; <code>severity</code> is <code>warning</code> (to correct), <code>review</code> (to judge, as without it) or <code>info</code> (minor); and <code>"enabled": false</code> has the rule switched off until it is ticked on the Rules tab.</p>
+
+              <h3 id="help-word">A Word copy with comments</h3>
+              <p><b>Word copy with comments</b>, under Export, saves a copy of the report with each finding as a comment at its words. The text is not changed, and neither is the file you opened. It is there for a Word file, not for a PDF.</p>
+              <p>You choose which weights to have comments on and how many there may be on one rule. Where a rule is broken at more places than that, the last comment says at how many. What is ticked off is left out.</p>
+              <p>Word has comments in the running text only. One about a footnote stands at the note’s mark in the text, and one about a text box at the paragraph that holds it. What was found in a header or a footer is listed in the comment at the start of the copy. Word’s own <b>Delete All Comments</b> takes them all away, with any others the report has.</p>
+
+              <h3 id="help-exports">The other exports</h3>
+              <table>
+                <tr><th scope="row">Excel workbook</th><td>A sheet each for the findings, the sources cited, the reference list and what the report was read as. For sorting and for sharing out the work.</td></tr>
+                <tr><th scope="row">Web page</th><td>The whole result in one file that opens in any browser and prints well. What is ticked off is left out, and counted.</td></tr>
+                <tr><th scope="row">Rule summary (CSV)</th><td>A row for each rule that was broken, with how many places, examples, and where.</td></tr>
+                <tr><th scope="row">The rules in use (JSON)</th><td>A <a href="#help-packs">rule pack</a>.</td></tr>
+              </table>
+              <p>What Zotero said of the sources and the entries is in the web page and the workbook once they have been looked up.</p>
+
+              <h3 id="help-styles">SKB’s styles for Zotero</h3>
+              <p>With one of the two styles, Zotero itself writes the citations and the list by the reference guide. Save the one for the report’s language, open Zotero’s settings, choose Cite and then Styles, press + and pick the file. In Word, choose the style under Document Preferences on the Zotero tab.</p>
+              <p>What a style writes is only as good as the item: a report without its number in Zotero is without it in the list as well.</p>
+
+              <h3 id="help-keys">The keys</h3>
+              <table>
+                <tr><th scope="row"><kbd>N</kbd> <kbd>J</kbd></th><td>The next finding; in the Document tab, the next mark</td></tr>
+                <tr><th scope="row"><kbd>P</kbd> <kbd>K</kbd></th><td>The one before</td></tr>
+                <tr><th scope="row"><kbd>D</kbd></th><td>Tick it off, or take that back</td></tr>
+                <tr><th scope="row"><kbd>O</kbd></th><td>Show it in the document</td></tr>
+                <tr><th scope="row"><kbd>C</kbd></th><td>Copy its words for Word’s search</td></tr>
+                <tr><th scope="row"><kbd>/</kbd></th><td>To the search field of the tab</td></tr>
+                <tr><th scope="row"><kbd>Esc</kbd></th><td>Close what a mark stands for, a dialog or an (i) panel</td></tr>
+                <tr><th scope="row"><kbd>←</kbd> <kbd>→</kbd></th><td>From tab to tab, with the keyboard on the row of tabs</td></tr>
+              </table>
+
+              <h3 id="help-private">What is sent, and what is kept</h3>
+              <p>The report is read in the browser and is not sent anywhere. The comments, the workbook and the other exports are made here too.</p>
+              <p><b>Zotero is the exception.</b> When you look a reference up in a library on zotero.org or at another address, the names, the year, the title or the report number of that reference are sent there as a search. Nothing is looked up before you press a button, and nothing is sent when the library is Zotero’s file.</p>
+              <p>For some things the page fetches a program from a public server the first time: the reader for PDF files and the one for Zotero’s file. That server is told nothing of the report.</p>
+              <p><b>Kept in this browser</b> until you clear it: the page’s settings, your rules and rule packs, which rules are switched off, and what is ticked off, as numbers worked out from the words and not the words themselves. An API key, a user name and a password are not kept. Neither is anything of the report.</p>
             </div>
           </div>
-        </details>
-        <button id="download-rule-summary-btn" type="button" title="Download the deduplicated rule summary and examples as CSV">Download rule summary CSV</button>
-        <button id="download-results-btn" type="button" title="Download the current document analysis and any completed Zotero results as a standalone HTML file">Download analysis report</button>
-      </div>
-      <div id="results"></div>
+        </section>
+      </main>
+      <div class="sr-drop-over" id="drop-over" hidden><span>Drop the report to check it</span></div>
     </div>
+    <dialog class="sr-dialog" id="dialog" aria-labelledby="dialog-title"></dialog>
     <div id="kvotmap"></div>
   </div>
   <footer></footer>
@@ -216,7 +422,8 @@
   <script src="./resources/js/kvot-actions.js?v=20260902"></script>
   <script src="./resources/js/kvot-icons.js?v=20260902"></script>
   <script src="./resources/js/site.js?v=20261221b"></script>
-  <script src="./skbref/js/skb-pdf.js?v=20261209"></script>
+  <script src="./resources/js/kvot-info.js?v=20261004a"></script>
+  <script src="./skbref/js/skb-pdf.js?v=20261222"></script>
   <script>
     KVOT.renderHeader('SKB Reference Checker');
     KVOT.renderNav('skbref.html');
@@ -226,23 +433,35 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
   <!-- One global scope, in this order: a module's top-level constants may
        use those of the modules above it, and skbref-boot.js, last, runs. -->
-  <script src="./skbref/js/skbref-config.js?v=20261209"></script>
-  <script src="./skbref/js/skbref-util.js?v=20261209c"></script>
-  <script src="./skbref/js/skbref-rules.js?v=20261209c"></script>
-  <script src="./skbref/js/skbref-shell.js?v=20261209"></script>
-  <script src="./skbref/js/skbref-pdf-input.js?v=20261209"></script>
-  <script src="./skbref/js/skbref-analyse.js?v=20261209"></script>
-  <script src="./skbref/js/skbref-docx.js?v=20261209c"></script>
-  <script src="./skbref/js/skbref-references.js?v=20261209c"></script>
-  <script src="./skbref/js/skbref-citations.js?v=20261209c"></script>
+  <script src="./skbref/js/skbref-config.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-util.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-keep.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-rules.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-shell.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-pdf-input.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-analyse.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-places.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-docx.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-references.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-citations.js?v=20261222"></script>
   <script src="./zoterify/js/zoterify-parse.js?v=20261222"></script>
   <script src="./zoterify/js/zoterify-match.js?v=20261222"></script>
   <script src="./zoterify/js/zoterify-zotero.js?v=20261209c"></script>
-  <script src="./skbref/js/skbref-zotero.js?v=20261209c"></script>
-  <script src="./skbref/js/skbref-export.js?v=20261209"></script>
-  <script src="./skbref/js/skbref-checks.js?v=20261209c"></script>
-  <script src="./skbref/js/skbref-rulepacks.js?v=20261209"></script>
-  <script src="./skbref/js/skbref-render.js?v=20261209c"></script>
-  <script src="./skbref/js/skbref-boot.js?v=20261209"></script>
+  <script src="./skbref/js/skbref-zotero.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-checks.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-crossrefs.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-rulepacks.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-findings.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-export.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-frame.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-overview.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-findings-view.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-lists.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-document.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-rules-view.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-word.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-topics.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-example.js?v=20261222"></script>
+  <script src="./skbref/js/skbref-boot.js?v=20261222"></script>
 </body>
 </html>

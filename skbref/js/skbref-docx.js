@@ -12,6 +12,18 @@
 
     const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
     const MC_NS = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+    const MATH_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+
+    const NO_WORD_FILE = 'It is damaged, or no Word file. If Word opens it, save it there under a new name and open that.';
+
+    /* XML as a document. Of a file that breaks off in the middle a browser
+       gives what comes before the break, which would be checked as if it were
+       the whole report. */
+    function parseXml(xml) {
+      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+      if (doc.getElementsByTagName('parsererror').length) throw new Error(NO_WORD_FILE);
+      return doc;
+    }
 
     /* Whether an element lies inside an element of this namespace and name. */
     function within(node, namespace, name) {
@@ -95,7 +107,7 @@
         docDefaultBold: null
       };
       if (!xml) return model;
-      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+      const doc = parseXml(xml);
       const attribute = (node, name) => node.getAttribute(`w:${name}`) || node.getAttributeNS(WORD_NS, name) || '';
       for (const node of doc.getElementsByTagNameNS(WORD_NS, 'style')) {
         const id = attribute(node, 'styleId');
@@ -115,7 +127,10 @@
           language: language.language, rawLanguage: language.raw,
           bold: wToggle(rPr, 'b'),
           outlineLevel: outlineLevelValue(wChild(wChild(node, 'pPr'), 'outlineLvl'))
-            ?? (builtInHeading ? Number(builtInHeading[1]) - 1 : null)
+            ?? (builtInHeading ? Number(builtInHeading[1]) - 1 : null),
+          /* The list a style numbers its paragraphs by (skbref-places.js). */
+          numId: wVal(wChild(wChild(wChild(node, 'pPr'), 'numPr'), 'numId')),
+          numLevel: wordNumber(wChild(wChild(wChild(node, 'pPr'), 'numPr'), 'ilvl'))
         };
         model.styles.set(id, style);
         if (style.isDefault && Object.hasOwn(model.defaultStyles, style.type)) model.defaultStyles[style.type] = id;
@@ -207,6 +222,8 @@
         sub: vertAlign === 'subscript',
         italic: wToggle(sources.rPr, 'i') === true,
         underline: wToggle(sources.rPr, 'u') === true,
+        /* As Zotero underlines a citation it has yet to update. */
+        dashed: wVal(wChild(sources.rPr, 'u')) === 'dash',
         bold: resolveRunBold(sources, model)
       };
     }
@@ -264,16 +281,28 @@
       after the one the text box is anchored in, and are read once: Word
       writes a drawing twice, the second time (mc:Fallback) for programs
       that cannot read the first.
+
+      A paragraph has the number Word writes before it and the table, row and
+      cell it is in (skbref-places.js).
     */
-    function parseDocXml(xml, stylesXml = '') {
-      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    function parseDocXml(xml, stylesXml = '', numberingXml = '') {
+      const doc = parseXml(xml);
       const styleModel = parseWordStyles(stylesXml);
+      const numbering = parseNumbering(numberingXml);
+      const numberOf = createNumberCounter(), tableOf = createTableCounter();
       const nodes = [...doc.getElementsByTagNameNS(WORD_NS, 'p')].filter(node => !within(node, MC_NS, 'Fallback'));
-      const paragraphs = nodes.map((node, index) => {
+      return nodes.map((node, index) => {
         const pPr = wChild(node, 'pPr');
         const extracted = extractTextFromParagraph(node, styleModel);
         const leadingTrim = extracted.text.length - extracted.text.trimStart().length;
         const text = extracted.text.trim();
+        /* Word gives no number to a paragraph whose mark a tracked change took
+           away, which is part of the one after it, nor to one that holds
+           nothing but a section's end. */
+        const unnumbered = wChild(wChild(pPr, 'rPr'), 'del') || !text && wChild(pPr, 'sectPr');
+        const listed = unnumbered ? null : paragraphNumbering(pPr, styleModel, numbering);
+        const table = tableOf(node);
+        const note = wAncestor(node, 'footnote') || wAncestor(node, 'endnote');
         /* Offsets into the text as extracted, moved into the trimmed text,
            and a language range's text with them. */
         const trimmed = ranges => ranges.map(range => {
@@ -281,66 +310,123 @@
           const end = Math.max(0, Math.min(text.length, range.end - leadingTrim));
           return 'text' in range ? { ...range, start, end, text: text.slice(start, end) } : { ...range, start, end };
         }).filter(range => range.end > range.start);
+        const fields = extracted.fields.map(field => ({ ...field, start: Math.max(0, field.start - leadingTrim), end: Math.min(text.length, Math.max(0, field.end - leadingTrim)) }));
         const language = classifyParagraphLanguage(text, { counts: extracted.languageCounts });
         return {
-          text, fields: extracted.fields, formatSpans: trimmed(extracted.formatSpans),
+          text, fields, formatSpans: trimmed(extracted.formatSpans),
+          equations: extracted.equations.map(equation => ({ ...equation, at: Math.max(0, equation.at - leadingTrim) })),
           style: (wVal(wChild(pPr, 'pStyle')) || '').toLowerCase(),
           outlineLevel: resolveOutlineLevel(pPr, styleModel),
-          isInTable: within(node, WORD_NS, 'tbl'),
+          number: listed ? numberOf(listed) : '',
+          isInTable: within(node, WORD_NS, 'tbl'), table,
+          noteId: note ? note.getAttribute('w:id') ?? note.getAttributeNS(WORD_NS, 'id') : null,
           numId: wVal(wChild(wChild(pPr, 'numPr'), 'numId')) || '', index,
           language: language.language, languageConfidence: language.confidence,
           languageEvidence: language.evidence, languageRanges: trimmed(extracted.languageRanges)
         };
       });
-      assignSections(paragraphs);
-      return paragraphs;
     }
 
-    /* The parts of a .docx read besides the main document. */
-    const AUXILIARY_PART_RE = /^word\/(?:(footnotes|endnotes|comments)|(header|footer)(\d+))\.xml$/i;
+    /* The parts of a .docx read besides the main document, in the order they
+       are taken. */
+    const AUXILIARY_PARTS = ['footnotes', 'endnotes', 'comments', 'header', 'footer'];
+    const PARTS_READ = new Set(['officeDocument', 'styles', 'numbering', ...AUXILIARY_PARTS]);
 
-    /* What a finding in such a part says it is in: "Footnotes", "Header 2". */
-    function auxiliaryPartLabel(partName) {
-      const [, whole, numbered, number] = partName.match(AUXILIARY_PART_RE);
-      const name = (whole || numbered).toLowerCase();
-      const label = name[0].toUpperCase() + name.slice(1);
-      return numbered ? `${label} ${number}` : label;
+    /* The archive of a .docx. Word keeps a file that has a password, and one
+       in the form it had before 2007, as a file of another kind. */
+    async function unzipWordFile(bytes) {
+      try {
+        return await JSZip.loadAsync(bytes);
+      } catch (error) {
+        const older = bytes.byteLength > 8 && new DataView(bytes).getUint32(0) === 0xD0CF11E0;
+        throw new Error(older
+          ? 'It is protected by a password, or it is an older Word file (.doc) under another name. In Word, save it without the password as “Word Document (.docx)” and open that.'
+          : NO_WORD_FILE);
+      }
+    }
+
+    /*
+      The parts that one part of a .docx, or the file itself (path ''), names
+      as its own, of those that are read: {type, path}, "styles" and
+      "word/styles.xml". They mostly go by those names, but a file that Word
+      on the web has written may have "word/document2.xml".
+    */
+    async function relatedParts(zip, path) {
+      const folder = path.slice(0, path.lastIndexOf('/') + 1);
+      const xml = await zip.file(`${folder}_rels/${path.slice(folder.length)}.rels`)?.async('string');
+      const parts = [...(xml ? parseXml(xml).getElementsByTagNameNS('*', 'Relationship') : [])]
+        .map(node => ({ type: (node.getAttribute('Type') || '').split('/').at(-1), target: node.getAttribute('Target') || '' }))
+        .filter(({ type }) => PARTS_READ.has(type))
+        .map(({ type, target }) => ({ type, path: new URL(target, `file:///${folder}`).pathname.slice(1) }));
+      return uniqueBy(parts.filter(part => zip.file(part.path)), part => part.path);
+    }
+
+    /*
+      The notes, comments, headers and footers among a document's parts, in
+      order, "Header 2" before "Header 10": each with the name a finding in it
+      says it is in, and the one the page knows it by.
+    */
+    function auxiliaryParts(parts) {
+      return parts.filter(({ type }) => AUXILIARY_PARTS.includes(type)).map(({ type, path }) => {
+        const number = /^(?:header|footer)$/.test(type) ? path.match(/(\d+)\.xml$/i)?.[1] || '' : '';
+        return { type, path, number, sourcePart: `word/${type}${number}.xml`, label: `${type[0].toUpperCase()}${type.slice(1)} ${number}`.trim() };
+      }).sort((a, b) => AUXILIARY_PARTS.indexOf(a.type) - AUXILIARY_PARTS.indexOf(b.type) || a.number - b.number);
+    }
+
+    /* The number Word shows for each footnote or endnote, by its id: the
+       notes are counted by their marks in the text, but for one with a mark
+       of its own. */
+    function noteNumbers(docXml, kind) {
+      const numbers = new Map();
+      for (const [mark] of docXml.matchAll(new RegExp(`<\\w+:${kind}Reference\\b[^>]*>`, 'g'))) {
+        const id = mark.match(/\bid="(-?\d+)"/)?.[1];
+        if (id !== undefined && !numbers.has(id) && !/customMarkFollows="(?:1|true|on)"/.test(mark)) numbers.set(id, numbers.size + 1);
+      }
+      return numbers;
     }
 
     /*
       A .docx as paragraphs: the main document's, and apart from them those
-      of its footnotes, endnotes, comments, headers and footers, in the order
-      the archive lists the parts. Each paragraph knows its part, its place in
-      the part (localIndex) and its place in the whole (index).
+      of its footnotes, endnotes, comments, headers and footers, in that
+      order; and the file's bytes. Each paragraph knows its part, by the name
+      the page has for it (sourcePart) and the file's own (partPath), its place
+      in the part (localIndex) and its place in the whole (index).
     */
     async function readDocxDocument(file) {
-      const zip = await JSZip.loadAsync(await file.arrayBuffer());
+      const bytes = await file.arrayBuffer();
+      const zip = await unzipWordFile(bytes);
       setProgress(15);
-      showStatus('Unzipping .docx…');
-      const docXml = await zip.file('word/document.xml')?.async('string');
-      if (!docXml) throw new Error('word/document.xml not found — is this a valid .docx?');
-      const stylesXml = await zip.file('word/styles.xml')?.async('string') || '';
+      say('Unzipping .docx…');
+      const mainPath = (await relatedParts(zip, '')).find(({ type }) => type === 'officeDocument')?.path || 'word/document.xml';
+      const docXml = await zip.file(mainPath)?.async('string');
+      if (!docXml?.includes(WORD_NS)) {
+        throw new Error(docXml?.includes('http://purl.oclc.org/ooxml/wordprocessingml/main')
+          ? 'It is saved as “Strict Open XML Document”, which this page does not read. In Word, save it as “Word Document (.docx)” and open that.'
+          : NO_WORD_FILE);
+      }
+      const parts = await relatedParts(zip, mainPath);
+      const contentOf = async type => { const part = parts.find(item => item.type === type); return part ? zip.file(part.path).async('string') : ''; };
+      const stylesXml = await contentOf('styles'), numberingXml = await contentOf('numbering');
       setProgress(30);
-      showStatus('Parsing document…');
+      say('Parsing document…');
       await yieldToBrowser();
-      const paragraphs = parseDocXml(docXml, stylesXml);
+      const paragraphs = parseDocXml(docXml, stylesXml, numberingXml);
       for (const paragraph of paragraphs) {
-        Object.assign(paragraph, { localIndex: paragraph.index, sourcePart: 'word/document.xml', sourceLabel: 'Main document' });
+        Object.assign(paragraph, { localIndex: paragraph.index, sourcePart: 'word/document.xml', partPath: mainPath, sourceLabel: 'Main document' });
       }
       const auxiliaryParagraphs = [];
-      for (const partName of Object.keys(zip.files).filter(name => AUXILIARY_PART_RE.test(name))) {
-        const label = auxiliaryPartLabel(partName);
+      for (const { type, path, sourcePart, label } of auxiliaryParts(parts)) {
         const base = paragraphs.length + auxiliaryParagraphs.length;
-        for (const paragraph of parseDocXml(await zip.file(partName).async('string'), stylesXml)) {
+        const numbers = /notes$/.test(type) ? noteNumbers(docXml, type.slice(0, -1)) : new Map();
+        for (const paragraph of parseDocXml(await zip.file(path).async('string'), stylesXml)) {
           Object.assign(paragraph, {
             localIndex: paragraph.index, index: base + paragraph.index,
-            sourcePart: partName, sourceLabel: label,
-            documentRegion: 'auxiliary', regionLabel: label
+            sourcePart, partPath: path, sourceLabel: label, noteNumber: numbers.get(paragraph.noteId) || 0
           });
           auxiliaryParagraphs.push(paragraph);
         }
       }
-      return { paragraphs, auxiliaryParagraphs };
+      return { paragraphs, auxiliaryParagraphs, bytes };
     }
 
     /*
@@ -390,26 +476,37 @@
       return symbolFont && code >= 0x20 && code <= 0xFF ? SYMBOL_FONT[code - 0x20] : '\uFFFC';
     }
 
+    /* What a text can hold that is never seen and would stand between two
+       words: marks of the writing's direction, which some copies of Word put
+       before the number of a cross-reference, and places for a line to break. */
+    const INVISIBLE_CHARACTERS = /[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+
     /*
       A paragraph's text as one string, and, in offsets into it, the field
-      codes in it, the formatting of each run, and the language of each run
-      with the letters in each language. Text and ranges come from one walk,
-      so the ranges cannot drift from the text: a tab is one character in
-      both.
+      codes in it, the formatting of each run, the equations, which are no
+      part of the text, and the language of each run with the letters in each
+      language. Text and ranges come from one walk, so the ranges cannot drift
+      from the text: a tab is one character in both.
     */
     function extractTextFromParagraph(node, styleModel) {
       let text = '';
       const stack = [];
       const extractedFields = [];
       const formatSpans = [];
+      const equations = [];
       const languageRanges = [];
       const languageCounts = { sv: 0, en: 0, other: 0, unknown: 0 };
       let hyperlinkDepth = 0;
       let runDepth = 0;
+      /* Not in a field's code, which Word does not show. */
+      const add = characters => { if (!stack.some(field => field.start === null)) text += characters; };
       (function walk(parent) {
         for (let child = parent.firstChild; child; child = child.nextSibling) {
           if (child.nodeType !== 1) continue;
           if (child.namespaceURI !== WORD_NS) {
+            if (child.namespaceURI === MATH_NS && child.localName === 'oMath') {
+              equations.push({ at: text.length, text: [...child.getElementsByTagNameNS(MATH_NS, 't')].map(({ textContent }) => textContent).join('') });
+            }
             if (child.namespaceURI !== MC_NS || child.localName !== 'Fallback') walk(child);
             continue;
           }
@@ -463,13 +560,13 @@
           } else if (child.localName === 'instrText' && stack.length) {
             stack.at(-1).instruction += child.textContent || '';
           } else if (child.localName === 'sym') {
-            text += symbolCharacter(child);
+            add(symbolCharacter(child));
           } else if (Object.hasOwn(RUN_CHARACTERS, child.localName)) {
-            text += RUN_CHARACTERS[child.localName];
+            add(RUN_CHARACTERS[child.localName]);
           } else if (child.localName === 't') {
-            text += child.textContent || '';
+            add((child.textContent || '').replace(INVISIBLE_CHARACTERS, ''));
           } else walk(child);
         }
       })(node);
-      return { text, fields: extractedFields, formatSpans, languageRanges, languageCounts };
+      return { text, fields: extractedFields, formatSpans, equations, languageRanges, languageCounts };
     }
