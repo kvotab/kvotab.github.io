@@ -7,4 +7,5 @@ run: python3 resources/tests/serve.py 8000
 open: http://127.0.0.1:8000/gitarr.html
 
 gitarr.html
+gitarr-sw.js
 gitarr/

@@ -1,30 +1,25 @@
 /* ==========================================================================
-   GITARR - WHICH STRING IS PLAYED, AND HOW FAR OUT IT IS
+   GITARR - PITCHES, AND WHAT IS SHOWN OF THEM
 
-   Everything gitarr.html knows about sound lives here, apart from the page,
-   so it can be tested in Node (gitarr/tests) with plucks made in
-   the test:
+   No page in here, so all of it is tested in Node (gitarr/tests):
 
      STRINGS          the six strings of standard tuning, low E first;
+     noteFreq, centsBetween
+     createTracker    what gitarr.html shows from one reading per frame: the
+                      string, the cents (a median of the last few), whether
+                      it is live, and when it counts as in tune;
+     turn             which way a key turns to bring a string to its pitch.
+
+   and, for piano.html, which listens for one note at a time,
+
      createDetector   the pitch of one window of microphone samples (YIN, on
                       a copy brought down to about 12 kHz), with the periods
                       at two, three and four times the one it found;
-     interpret        which string a reading belongs to, and how many cents
-                      out it is;
-     createTracker    what the page shows from one reading per frame: the
-                      string, the cents (a median of the last few), whether
-                      it is live, and when it counts as in tune.
+     createGate       whether a reading is loud and clear enough to count.
 
-   THE OCTAVE TRAP. A phone's microphone hears little of the low E string's
-   82 Hz: its second harmonic is often the loudest part, so the waveform
-   nearly repeats every half period and YIN can take E3 (165 Hz) for the
-   note. E3 lies between D and G, 200 cents from D, so the low E would be
-   read as a very sharp D. interpret() therefore also weighs the periods at
-   two to four times YIN's: one of them (E2 at 0 cents) lies on a string
-   where the first does not. The reverse also holds - the high E repeats
-   at every three periods, and three periods of E4 make an A2 (2 cents
-   apart) - so a longer period has to be closer to a string by PENALTY
-   cents before it wins.
+   gitarr.html itself hears its strings with GT_EAR (gitarr-ear.js), which
+   tells the string just plucked from those that ring on; one period for the
+   whole sound cannot.
    ========================================================================== */
 
 const GT_PITCH = (() => {
@@ -257,80 +252,6 @@ const GT_PITCH = (() => {
     }
   }
 
-  /* ── Which string ─────────────────────────────────────────────────────── */
-
-  /* A period at k > 1 times YIN's must be this many cents closer to a
-     string before it is believed (see THE OCTAVE TRAP above). */
-  const PENALTY = 35;
-  /* ... must itself lie within this many cents of a string - otherwise a
-     G string two semitones flat (F3, 200 cents from G) would be heard as
-     F2, a low E 100 cents sharp ... */
-  const SUB_REACH = 80;
-  /* ... and its dip may be this much shallower than the first one's. */
-  const DIP_SLACK = 0.1;
-  /* Out of range for the automatic choice: further than this from the
-     lowest or the highest string. Inside the range every note lies within
-     250 cents of some string. */
-  const AUTO_RANGE = 300;
-
-  function nearestString(f, a4) {
-    let best = 0, bestAbs = Infinity, bestCents = 0;
-    for (let i = 0; i < STRINGS.length; i++) {
-      const c = centsBetween(f, noteFreq(STRINGS[i].midi, a4));
-      if (Math.abs(c) < bestAbs) { best = i; bestAbs = Math.abs(c); bestCents = c; }
-    }
-    return { i: best, cents: bestCents };
-  }
-
-  /**
-   * Which string a reading is, and how many cents from it.
-   *
-   * With `string` (an index into STRINGS) the string is given - the player
-   * picked it - and the choice is only between YIN's period and twice it.
-   * Returns { i, cents, freq, k } or null.
-   */
-  function interpret(reading, opts) {
-    if (!reading || !(reading.freq > 0) || !reading.cands || !reading.cands.length) return null;
-    const o = opts || {};
-    const a4 = o.a4 || A4;
-    const first = reading.cands[0];
-    const fixed = Number.isInteger(o.string) ? o.string : null;
-    let best = null;
-    for (const c of reading.cands) {
-      if (c.k > 1 && c.d > Math.max(first.d + DIP_SLACK, 0.2)) continue;
-      if (fixed !== null && c.k > 2) continue;
-      const pos = fixed === null
-        ? nearestString(c.freq, a4)
-        : { i: fixed, cents: centsBetween(c.freq, noteFreq(STRINGS[fixed].midi, a4)) };
-      if (c.k > 1 && Math.abs(pos.cents) > SUB_REACH) continue;
-      const score = Math.abs(pos.cents) + (c.k > 1 ? PENALTY : 0);
-      if (!best || score < best.score) best = { i: pos.i, cents: pos.cents, freq: c.freq, k: c.k, score };
-    }
-    if (!best) return null;
-    if (fixed === null && Math.abs(best.cents) > AUTO_RANGE) return null;
-    if (fixed !== null && Math.abs(best.cents) > 1200) return null;
-    return { i: best.i, cents: best.cents, freq: best.freq, k: best.k };
-  }
-
-  /**
-   * One frame of sound, start to end: the reading, which string it is, and
-   * its cents from the second pass. Returns { reading, hit }, hit null when
-   * no string is heard.
-   */
-  function hear(detector, x, opts) {
-    const reading = detector.analyse(x);
-    const hit = interpret(reading, opts);
-    if (!hit) return { reading, hit: null };
-    const f = detector.refineFreq(x, hit.freq);
-    // The second pass only ever nudges; a big move means it lost its way.
-    const moved = centsBetween(f, hit.freq);
-    if (Math.abs(moved) < 30) {
-      hit.freq = f;
-      hit.cents += moved;
-    }
-    return { reading, hit };
-  }
-
   /* ── Loud and clear enough ────────────────────────────────────────────── */
 
   /* A reading counts when it is periodic enough (clarity, 1 minus YIN's
@@ -358,9 +279,8 @@ const GT_PITCH = (() => {
   /* ── What the page shows ──────────────────────────────────────────────── */
 
   const TRACKER = Object.freeze({
-    switchMs: 120,     // a new string must hold this long before it is shown...
-    switchHits: 3,     // ...over at least this many readings
-    quietMs: 250,      // unless the shown one has been silent this long
+    strings: 6,        // how many there are to be marked tuned
+    quietMs: 250,      // no reading for this long, and the string is not live
     holdMs: 1600,      // a silent string stays on screen, dimmed, this long
     historyMs: 450,    // the median runs over readings this recent...
     historyN: 7,       // ...and at most this many
@@ -377,8 +297,9 @@ const GT_PITCH = (() => {
   }
 
   /**
-   * Turns one hit per frame ({ i, cents, freq } from interpret, or null)
-   * into what the page shows. update(now, hit) returns a snapshot:
+   * Turns one hit per frame (GT_EAR's { i, cents, freq }, or null) into what
+   * the page shows; another string takes over at its first reading, for the
+   * ear has made sure of it already. update(now, hit) returns a snapshot:
    *
    *   string   the string on screen, or null before the first one;
    *   cents    the median of its recent readings;
@@ -392,8 +313,8 @@ const GT_PITCH = (() => {
    */
   function createTracker(options) {
     const o = Object.assign({}, TRACKER, options || {});
-    const tuned = STRINGS.map(() => false);
-    let string = null, hist = [], lastAt = -Infinity, cand = null;
+    const tuned = Array.from({ length: o.strings }, () => false);
+    let string = null, hist = [], lastAt = -Infinity;
     let inTuneSince = null, offSince = null, inTune = false;
     let cents = null, freq = null;
 
@@ -403,47 +324,35 @@ const GT_PITCH = (() => {
       inTuneSince = null;
       offSince = null;
       inTune = false;
-      cand = null;
       lastAt = now;
     }
 
     function update(now, hit) {
       let justTuned = null;
       if (hit) {
-        if (string === null) {
-          show(hit.i, now);
-        } else if (hit.i === string) {
-          cand = null;
+        if (hit.i !== string) show(hit.i, now);
+        lastAt = now;
+        hist.push({ t: now, cents: hit.cents, freq: hit.freq });
+        while (hist.length > o.historyN || (hist.length > 1 && now - hist[0].t > o.historyMs)) hist.shift();
+        cents = median(hist.map(h => h.cents));
+        const ref = hist[0].freq / Math.pow(2, hist[0].cents / 1200);
+        freq = ref * Math.pow(2, cents / 1200);
+        if (Math.abs(cents) <= o.inTuneCents) {
+          offSince = null;
+          if (inTuneSince === null) inTuneSince = now;
+          if (!inTune && now - inTuneSince >= o.inTuneMs) {
+            inTune = true;
+            if (!tuned[string]) justTuned = string;
+            tuned[string] = true;
+          }
         } else {
-          if (!cand || cand.i !== hit.i) cand = { i: hit.i, since: now, n: 0 };
-          cand.n++;
-          const quiet = now - lastAt > o.quietMs;
-          if (quiet || (now - cand.since >= o.switchMs && cand.n >= o.switchHits)) show(hit.i, now);
-        }
-        if (hit.i === string) {
-          lastAt = now;
-          hist.push({ t: now, cents: hit.cents, freq: hit.freq });
-          while (hist.length > o.historyN || (hist.length > 1 && now - hist[0].t > o.historyMs)) hist.shift();
-          cents = median(hist.map(h => h.cents));
-          const ref = hist[0].freq / Math.pow(2, hist[0].cents / 1200);
-          freq = ref * Math.pow(2, cents / 1200);
-          if (Math.abs(cents) <= o.inTuneCents) {
-            offSince = null;
-            if (inTuneSince === null) inTuneSince = now;
-            if (!inTune && now - inTuneSince >= o.inTuneMs) {
-              inTune = true;
-              if (!tuned[string]) justTuned = string;
-              tuned[string] = true;
-            }
+          inTuneSince = null;
+          inTune = false;
+          if (Math.abs(cents) > o.offTuneCents) {
+            if (offSince === null) offSince = now;
+            if (now - offSince >= o.offTuneMs) tuned[string] = false;
           } else {
-            inTuneSince = null;
-            inTune = false;
-            if (Math.abs(cents) > o.offTuneCents) {
-              if (offSince === null) offSince = now;
-              if (now - offSince >= o.offTuneMs) tuned[string] = false;
-            } else {
-              offSince = null;
-            }
+            offSince = null;
           }
         }
       }
@@ -465,7 +374,6 @@ const GT_PITCH = (() => {
     function reset() {
       string = null;
       hist = [];
-      cand = null;
       inTuneSince = null;
       offSince = null;
       inTune = false;
@@ -488,10 +396,10 @@ const GT_PITCH = (() => {
    * front of the headstock with the headstock up.
    *
    * On a 3 + 3 headstock the bass strings (E A D) have their tuners on the
-   * left and the treble strings (G B E) on the right; a left-handed guitar
-   * is the mirror image. Every string leaves its post on the inside, so a
-   * post on the left turns anticlockwise to tighten and one on the right
-   * clockwise.
+   * left and the treble strings (G B E) on the right; with six in a row
+   * (`row`) all of them are on the left. A left-handed guitar is the mirror
+   * image. Every string leaves its post on the inside, so a post on the left
+   * turns anticlockwise to tighten and one on the right clockwise.
    *
    * The keys are another matter: tuner makers cut the same worm gear for
    * both sides, so every key tightens anticlockwise seen from its own end -
@@ -505,8 +413,8 @@ const GT_PITCH = (() => {
    */
   function turn(i, cents, opts) {
     const o = opts || {};
-    const bass = i < 3;
-    const side = (bass !== !!o.lefty) ? 'left' : 'right';
+    const onLeft = o.row || i < 3;
+    const side = (onLeft !== !!o.lefty) ? 'left' : 'right';
     const tighten = cents < 0;
     let up = (side === 'left') === tighten;
     if (o.reverse) up = !up;
@@ -515,9 +423,9 @@ const GT_PITCH = (() => {
   }
 
   return {
-    A4, STRINGS, DETECTOR, TRACKER, GATE, PENALTY, SUB_REACH,
-    noteFreq, centsBetween, nearestString, lowpassTaps,
-    createDetector, interpret, hear, createGate, createTracker, turn, median,
+    A4, STRINGS, DETECTOR, TRACKER, GATE,
+    noteFreq, centsBetween, lowpassTaps,
+    createDetector, createGate, createTracker, turn, median,
   };
 })();
 

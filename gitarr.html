@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Gitarrstämmare — kvot ab</title>
-  <meta name="description" content="Stäm en akustisk gitarr i standardstämning, E A D G B E, med mikrofonen i mobilen eller datorn. Sidan hör vilken sträng du slår an och visar på gitarrhuvudet vilken stämskruv du ska vrida, och åt vilket håll.">
+  <meta name="description" content="Stäm gitarren med mikrofonen i mobilen eller datorn. Sidan hör vilken sträng du slår an, också när de andra klingar, och visar vilken stämskruv du ska vrida och åt vilket håll. Standard, Drop D, DADGAD, öppna stämningar, en egen, capo och alla toner.">
   <link rel="canonical" href="https://kvotab.se/gitarr.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./gitarr/css/gitarr.css?v=20261124b">
+  <link rel="stylesheet" href="./gitarr/css/gitarr.css?v=20261222">
   <!-- The page's own mark, in the kvot mark's language (see gitarr-icon.svg): a
        tuning fork. The 32 px PNG comes first, for a browser that will not take
        an SVG (Safari before version 26); Chrome and Firefox take the SVG, which
@@ -66,11 +66,19 @@
     </div>
   </div>
 
-  <!-- The headstock, drawn by gitarr.js. Each key is a button: tapping one
-       tunes that string only. -->
+  <!-- The headstock, drawn by gitarr-head.js. Each key is a button: tapping
+       one tunes that string only. With "Alla toner" chosen a ring of the
+       twelve notes stands in its place. -->
   <div class="gt-stage" id="gt-stage">
-    <svg class="gt-guitar" id="gt-guitar" viewBox="0 26 400 562" role="group"
+    <svg class="gt-guitar" id="gt-guitar" viewBox="-40 26 480 562" role="group"
          aria-label="Gitarrhuvudet framifrån, med en stämskruv för varje sträng"></svg>
+    <button type="button" class="gt-tuning" data-on-click="gt:tunings" aria-haspopup="dialog">
+      <span class="gt-sr">Stämning: </span>
+      <span class="gt-tuning-name"><span id="gt-tuning-name">Standard</span><svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" fill="none"
+        stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l4 4 4-4"/></svg></span>
+      <span class="gt-tuning-notes" id="gt-tuning-notes">E A D G B E</span>
+      <span class="gt-tuning-more" id="gt-tuning-more"></span>
+    </button>
     <div class="gt-done" id="gt-done" role="status" hidden>
       <span>Alla sex strängar är stämda!</span>
       <button type="button" class="gt-btn gt-btn-quiet" data-on-click="gt:again">Stäm igen</button>
@@ -89,23 +97,43 @@
         <div class="gt-mark" id="gt-mark"><span id="gt-mark-note"></span></div>
       </div>
       <div class="gt-scale"><span>för lågt</span><span>rätt</span><span>för högt</span></div>
+      <!-- the last seconds' pitch, the newest at the top -->
+      <canvas class="gt-trace" id="gt-trace"></canvas>
     </div>
-    <p class="gt-msg" id="gt-msg">Tryck på Starta och tillåt mikrofonen.</p>
+    <div class="gt-words">
+      <p class="gt-msg" id="gt-msg">Tryck på Starta och tillåt mikrofonen.</p>
+      <p class="gt-hint" id="gt-hint"></p>
+    </div>
+    <!-- what to do on the left, how the string is chosen on the right -->
     <div class="gt-controls">
       <button type="button" class="gt-btn gt-btn-go" id="gt-start" data-on-click="gt:start">
         <svg class="gt-mic" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"
              stroke-linecap="round" stroke-linejoin="round"><rect x="5.6" y="1.6" width="4.8" height="8" rx="2.4"/><path d="M3.4 7.6a4.6 4.6 0 0 0 9.2 0M8 12.2v2.2"/></svg>
         <span id="gt-start-label">Starta</span>
+        <span class="gt-level" id="gt-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
       </button>
-      <button type="button" class="gt-chip" id="gt-auto" data-on-click="gt:auto" aria-pressed="true"
-              title="Sidan väljer själv strängen den hör">Auto</button>
-      <span class="gt-level" id="gt-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <button type="button" class="gt-btn" id="gt-tone" data-on-click="gt:tone" aria-pressed="false" aria-label="Hör tonen">
+        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 12.4V3.2l7-1.6v9"/><path d="M6.2 5.8l7-1.6"/><ellipse cx="4.3" cy="12.5" rx="2" ry="1.6" fill="currentColor"/><ellipse cx="11.3" cy="10.8" rx="2" ry="1.6" fill="currentColor"/></svg>
+        <span class="gt-tone-label">Hör tonen</span>
+      </button>
+      <div class="gt-modes" id="gt-modes" role="group" aria-label="Hur strängen väljs">
+        <button type="button" id="gt-auto" data-on-click="gt:auto" aria-pressed="true">Auto</button>
+        <button type="button" id="gt-order" data-on-click="gt:order" aria-pressed="false">I ordning</button>
+      </div>
     </div>
-    <ol class="gt-howto">
+    <ol class="gt-howto" id="gt-howto">
       <li>Tryck på <b>Starta</b> och tillåt mikrofonen.</li>
-      <li>Slå an <b>en</b> lös sträng i taget och låt den klinga.</li>
+      <li>Slå an <b>en</b> lös sträng i taget. De andra får gärna klinga.</li>
       <li>Skruven som lyser är strängens. Vrid lite i taget åt pilens håll och slå an igen.</li>
       <li>När markören står i mitten och skruven blir <b>grön</b> är strängen stämd.</li>
+    </ol>
+    <!-- any note: a ring in the headstock's place, and no pegs to turn -->
+    <ol class="gt-howto" id="gt-howto-notes" hidden>
+      <li>Tryck på <b>Starta</b> och tillåt mikrofonen.</li>
+      <li>Spela <b>en</b> ton i taget, på gitarren eller ett annat instrument.</li>
+      <li>Tonen lyser i ringen. När pilen pekar rakt på den och blir <b>grön</b> är tonen ren.</li>
+      <li>Tryck på en ton i ringen för att höra den.</li>
     </ol>
     <p class="gt-sr" id="gt-say" aria-live="polite"></p>
   </section>
@@ -113,51 +141,119 @@
 </main>
 </div>
 
+<dialog class="gt-dialog" id="gt-tunings" aria-labelledby="gt-tunings-title">
+  <div class="gt-dialog-head">
+    <h2 id="gt-tunings-title">Stämning</h2>
+    <button type="button" class="gt-iconbtn" data-on-click="gt:close" aria-label="Stäng">
+      <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>
+    </button>
+  </div>
+  <div class="gt-dialog-body">
+    <div class="gt-tunings" id="gt-tuning-list"></div>
+    <div class="gt-own" id="gt-own" hidden>
+      <p class="gt-small">Strängarna från den tjocka till den tunna. En halvton i taget.</p>
+      <div class="gt-own-strings" id="gt-own-strings"></div>
+    </div>
+    <p class="gt-caution" id="gt-caution" hidden></p>
+    <div class="gt-steppers">
+      <div class="gt-stepper" id="gt-capo-row">
+        <span>Capo</span>
+        <button type="button" class="gt-step" data-on-click="gt:capo" data-by="-1" aria-label="Capo ett band lägre">−</button>
+        <b id="gt-capo" aria-live="polite">Inget</b>
+        <button type="button" class="gt-step" data-on-click="gt:capo" data-by="1" aria-label="Capo ett band högre">+</button>
+      </div>
+      <div class="gt-stepper">
+        <span>Kammarton A</span>
+        <button type="button" class="gt-step" data-on-click="gt:a4" data-by="-1" aria-label="Kammartonen en hertz lägre">−</button>
+        <b id="gt-a4" aria-live="polite">440 Hz</b>
+        <button type="button" class="gt-step" data-on-click="gt:a4" data-by="1" aria-label="Kammartonen en hertz högre">+</button>
+      </div>
+    </div>
+    <div class="gt-dialog-foot">
+      <button type="button" class="gt-btn gt-btn-go" data-on-click="gt:close">Klar</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog class="gt-dialog" id="gt-help" aria-labelledby="gt-help-title">
   <div class="gt-dialog-head">
     <h2 id="gt-help-title">Så här stämmer du</h2>
-    <button type="button" class="gt-iconbtn" data-on-click="gt:close" aria-label="Stäng">✕</button>
+    <button type="button" class="gt-iconbtn" data-on-click="gt:close" aria-label="Stäng">
+      <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>
+    </button>
   </div>
   <div class="gt-dialog-body">
     <ol>
       <li>Tryck på <b>Starta</b> och tillåt sidan att använda mikrofonen.</li>
-      <li>Slå an <b>en</b> lös sträng i taget och låt den klinga.</li>
+      <li>Slå an <b>en</b> lös sträng i taget. De andra får gärna klinga: sidan följer den du slog an sist.</li>
       <li>Sidan hör vilken sträng det är och lyser upp dess stämskruv. Pilen runt skruven visar åt vilket håll du ska vrida.</li>
       <li>Vrid lite i taget och slå an igen. När markören står i mitten och skruven blir <b>grön</b> är strängen stämd.</li>
     </ol>
     <h3>Bra att veta</h3>
     <ul>
-      <li><b>Bilden visar gitarren framifrån</b>, med huvudet uppåt. E, A och D har sina skruvar till vänster och G, B och E till höger. B kallas också H.</li>
+      <li><b>Bilden visar gitarren framifrån</b>, med huvudet uppåt. E, A och D har sina skruvar till vänster och G, B och E till höger. Sitter alla sex på rad på din gitarr,
+        välj det under inställningarna. B kallas också H.</li>
       <li><b>Pilen runt skruven</b> visar åt vilket håll skruvens framsida ska röra sig. Den lilla pilen runt stiftet, där strängen är lindad, visar hur stiftet snurrar.
         På de flesta gitarrer spänns strängen när skruven vrids moturs, sett från skruvens ände. Går tonen åt fel håll när du vrider, så vrid tillbaka och kryssa i
         <i>Mina skruvar går åt andra hållet</i> under inställningarna.</li>
+      <li><b>Siffran bredvid en skruv</b> är vad strängen låg på när den senast hördes, i cent. Det går hundra cent på en halvton.</li>
+      <li><b>Strimman under markören</b> visar hur tonen har rört sig de senaste sekunderna, det nyaste överst.</li>
       <li><b>Stäm upp mot tonen.</b> Är strängen för hög, släpp efter så att den hamnar lite under, och spänn den sedan upp till rätt ton. Då håller stämningen bättre.</li>
       <li><b>Långt från rätt ton?</b> En ny sträng kan ligga flera toner fel, och då kan sidan ta den för en annan sträng. Tryck på strängens skruv i bilden, så lyssnar sidan bara efter den. Tryck på <b>Auto</b> för att gå tillbaka.</li>
       <li>När en sträng stäms ändras spänningen i halsen lite. Gå gärna igenom strängarna en gång till.</li>
     </ul>
+    <h3>En sträng i taget</h3>
+    <p>Med <b>I ordning</b> tar sidan strängarna från den tjocka till den tunna och går själv vidare när en sträng är stämd, så att du kan ha händerna på gitarren.
+      Tryck på en skruv för att hoppa dit.</p>
+    <h3>Stämma efter gehör</h3>
+    <p><b>Hör tonen</b> spelar tonen för strängen på skärmen om och om igen, tills du trycker en gång till. Finns ingen sträng på skärmen spelas alla sex, en i taget.
+      Sidan lyssnar inte medan en ton ljuder.</p>
+    <h3>Andra stämningar</h3>
+    <p>Tryck på stämningens namn ovanför gitarren. Där finns Drop D, DADGAD, öppna stämningar och lägre stämningar, och <b>Egen</b>, där du själv väljer varje sträng.
+      Ställ in <b>Capo</b> om du stämmer med capot på, och <b>Kammarton</b> om du spelar med ett instrument som inte har A = 440 Hz.</p>
+    <p><b>Alla toner</b> visar vilken ton som helst i en ring: för att kontrollera tonen vid tolfte bandet, för capo, och för andra instrument.</p>
     <h3>Strängarna</h3>
     <table class="gt-table">
-      <thead><tr><th>Sträng</th><th>Ton</th><th>Frekvens</th></tr></thead>
+      <thead><tr><th>Sträng</th><th>Namn</th><th>Ton</th><th>Frekvens</th></tr></thead>
       <tbody id="gt-table-body"></tbody>
     </table>
-    <p class="gt-small">Standardstämning med kammartonen A = 440 Hz.</p>
+    <h3>Tangenter</h3>
+    <p>Mellanslag startar och stoppar. <b>1</b> till <b>6</b> väljer sträng, där 1 är den tunnaste, och <b>0</b> går tillbaka till Auto. <b>T</b> spelar tonen.</p>
     <h3>Mikrofonen</h3>
     <p>Ljudet analyseras bara här i webbläsaren. Inget spelas in och inget skickas någonstans. Mikrofonen stängs när du trycker på Stoppa,
       när du byter flik eller app, och efter tre minuter utan gitarrljud.</p>
-    <p>Hör sidan ingenting? Medan mikrofonen är på står det under inställningarna hur ljudet kommer in.</p>
+    <p>Hör sidan ingenting? Medan mikrofonen är på står det under inställningarna hur ljudet kommer in, och där kan du välja en annan mikrofon om det finns flera.</p>
   </div>
 </dialog>
 
 <dialog class="gt-dialog" id="gt-settings" aria-labelledby="gt-settings-title">
   <div class="gt-dialog-head">
     <h2 id="gt-settings-title">Inställningar</h2>
-    <button type="button" class="gt-iconbtn" data-on-click="gt:close" aria-label="Stäng">✕</button>
+    <button type="button" class="gt-iconbtn" data-on-click="gt:close" aria-label="Stäng">
+      <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>
+    </button>
   </div>
   <div class="gt-dialog-body">
+    <h3>Gitarren</h3>
+    <div class="gt-pair" role="radiogroup" aria-label="Skruvarna">
+      <label><input type="radio" name="head" value="3+3" data-on-change="gt:setting"><span>Tre skruvar på var sida</span></label>
+      <label><input type="radio" name="head" value="6" data-on-change="gt:setting"><span>Alla sex på rad</span></label>
+    </div>
     <label class="gt-check"><input type="checkbox" name="reverse" data-on-change="gt:setting">
       <span>Mina skruvar går åt andra hållet<small>Vänder pilen runt skruven, för gitarrer där skruven spänner strängen medurs.</small></span></label>
     <label class="gt-check"><input type="checkbox" name="lefty" data-on-change="gt:setting">
-      <span>Vänsterhänt gitarr<small>Spegelvänder gitarrhuvudet: E, A och D till höger.</small></span></label>
+      <span>Vänsterhänt gitarr<small>Spegelvänder gitarrhuvudet.</small></span></label>
+    <h3>Stämningen</h3>
+    <label class="gt-check"><input type="checkbox" name="fine" data-on-change="gt:setting">
+      <span>Stäm noggrannare<small>En sträng är stämd inom 2 cent från tonen i stället för inom 5.</small></span></label>
+    <label class="gt-check"><input type="checkbox" name="chime" data-on-change="gt:setting">
+      <span>Pling när en sträng är stämd<small>Så att du inte behöver titta på skärmen. Mobiler som kan vibrerar också.</small></span></label>
+    <label class="gt-check"><input type="checkbox" name="h" data-on-change="gt:setting">
+      <span>Skriv H i stället för B<small>Det svenska namnet på tonen strax under C.</small></span></label>
+    <div class="gt-field" id="gt-microw" hidden>
+      <label for="gt-mic">Mikrofon</label>
+      <select id="gt-mic" data-on-change="gt:mic"></select>
+    </div>
     <!-- While the microphone is on: how its sound comes in. -->
     <p class="gt-small" id="gt-micinfo" hidden></p>
     <div class="gt-dialog-foot">
@@ -175,8 +271,12 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261221b"></script>
-<script src="./gitarr/js/gitarr-pitch.js?v=20261003"></script>
-<script src="./gitarr/js/gitarr.js?v=20261119"></script>
+<script src="./gitarr/js/gitarr-pitch.js?v=20261222"></script>
+<script src="./gitarr/js/gitarr-ear.js?v=20261222"></script>
+<script src="./gitarr/js/gitarr-tunings.js?v=20261222"></script>
+<script src="./gitarr/js/gitarr-tone.js?v=20261222"></script>
+<script src="./gitarr/js/gitarr-head.js?v=20261222"></script>
+<script src="./gitarr/js/gitarr.js?v=20261222"></script>
 <script>
   KVOT.renderHeader('Gitarrstämmare');
   KVOT.renderNav('gitarr.html');

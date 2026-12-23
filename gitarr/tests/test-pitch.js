@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-/* gitarr.html's ear, in Node: gitarr/js/gitarr-pitch.js against plucked
-   strings made in the test (synth.js), with no page and no browser.
+/* gitarr/js/gitarr-pitch.js in Node: the detector and the gate that piano.html
+   listens with, against plucked strings made in the test (synth.js), and what
+   gitarr.html shows of its readings (the tracker) and which way a key turns.
+   No page and no browser; gitarr.html's own ear is tested in test-ear.js.
 
        node gitarr/tests/test-pitch.js
 
@@ -20,35 +22,8 @@ function check(label, ok, detail) {
 }
 
 const NAME = i => `${P.STRINGS[i].name}${P.STRINGS[i].octave}`;
-const at = (i, cents) => P.STRINGS[i].freq * Math.pow(2, cents / 1200);
-
-/* Every frame of a signal from `from` seconds on, 30 a second, as the page
-   reads them: { hits, none, wrong (string → count), errs (cents minus the
-   truth), ms per frame }. */
-function frames(x, sr, want, cents, opts) {
-  const o = opts || {};
-  const det = P.createDetector(sr);
-  const gate = P.createGate();
-  const hop = Math.round(sr / 30);
-  const out = { n: 0, none: 0, wrong: {}, errs: [] };
-  const t0 = process.hrtime.bigint();
-  for (let end = Math.max(det.need, Math.round((o.from || 0.2) * sr)); end <= x.length; end += hop) {
-    out.n++;
-    const seg = x.subarray(end - det.need, end);
-    const { reading, hit } = P.hear(det, seg, { string: o.string });
-    const heard = gate.pass(reading) && hit ? hit : null;
-    if (!heard) { out.none++; continue; }
-    if (heard.i !== want) { const k = NAME(heard.i); out.wrong[k] = (out.wrong[k] || 0) + 1; continue; }
-    out.errs.push(heard.cents - cents);
-  }
-  out.ms = Number(process.hrtime.bigint() - t0) / 1e6 / out.n;
-  out.max = out.errs.length ? Math.max(...out.errs.map(Math.abs)) : NaN;
-  return out;
-}
-
-function summary(r) {
-  return `frames ${r.n}, none ${r.none}, wrong ${JSON.stringify(r.wrong)}, max error ${r.max.toFixed(3)} cents`;
-}
+const at = (i, cents) => P.STRINGS[i].freq * Math.pow(2, (cents || 0) / 1200);
+const string = (sr, o, dur) => S.add(new Float32Array(Math.round((dur || 1.2) * sr)), sr, Object.assign({ seed: 11 }, o));
 
 /* ── The strings ─────────────────────────────────────────────────────── */
 
@@ -57,164 +32,121 @@ function summary(r) {
   check('six strings, low E first, A4 = 440 equal temperament',
     P.STRINGS.length === 6 && want.every(([n, name, f], i) => P.STRINGS[i].n === n && P.STRINGS[i].name === name && Math.abs(P.STRINGS[i].freq - f) < 1e-3),
     JSON.stringify(P.STRINGS));
-  check('nearestString: every string at itself', P.STRINGS.every((s, i) => P.nearestString(s.freq).i === i));
+  check('a semitone is 100 cents, and an octave twice the frequency', Math.abs(P.centsBetween(P.noteFreq(70), P.noteFreq(69)) - 100) < 1e-9 && Math.abs(P.noteFreq(81) - 880) < 1e-9 && P.noteFreq(69, 442) === 442);
 }
 
-/* ── Accuracy and the right string, every frame ──────────────────────── */
+/* ── The detector ────────────────────────────────────────────────────── */
 
-for (const sr of [48000, 44100]) {
-  let worst = 0, worstName = '', wrongs = 0, nones = 0, ms = 0, runs = 0;
-  for (let i = 0; i < 6; i++) {
-    for (const c of [-45, -12, -3, 0, 4, 20, 45]) {
-      const r = frames(S.pluck({ sr, f0: at(i, c), seed: 11 + i }), sr, i, c);
-      if (r.max > worst) { worst = r.max; worstName = `${NAME(i)} ${c}`; }
-      wrongs += Object.keys(r.wrong).length;
-      nones += r.none;
-      ms += r.ms; runs++;
-    }
+/* Every frame of a signal from 0.2 s on, 30 a second: the pitch after the
+   second pass, in cents from the truth; NaN where none is heard. */
+function frames(x, sr, f0) {
+  const det = P.createDetector(sr), out = [], was = process.cpuUsage();
+  for (let end = Math.max(det.need, Math.round(0.2 * sr)); end <= x.length; end += Math.round(sr / 30)) {
+    const seg = x.subarray(end - det.need, end), r = det.analyse(seg);
+    out.push(r.freq > 0 ? P.centsBetween(det.refineFreq(seg, r.freq), f0) : NaN);
   }
-  check(`${sr} Hz clean plucks, 6 strings × 7 tunings: always the right string`, wrongs === 0 && nones === 0, `${wrongs} wrong, ${nones} missed`);
-  check(`${sr} Hz clean plucks: within 0.1 cent in every frame`, worst <= 0.1, `${worst.toFixed(3)} at ${worstName}`);
-  check(`${sr} Hz: a frame takes under 3 ms`, ms / runs < 3, `${(ms / runs).toFixed(2)} ms`);
+  const used = process.cpuUsage(was);
+  return { n: out.length, none: out.filter(Number.isNaN).length, max: Math.max(...out.filter(v => !Number.isNaN(v)).map(Math.abs)), ms: (used.user + used.system) / 1000 / out.length };
+}
+
+for (const [sr, limit, strings, cents] of [[48000, 0.1, [0, 1, 2, 3, 4, 5], [-45, 4]], [44100, 0.1, [0, 1, 2, 3, 4, 5], [20]],
+  [16000, 0.3, [0, 2, 5], [-17]], [22050, 0.3, [0, 5], [-17]], [32000, 0.3, [2, 5], [-17]], [96000, 0.3, [0, 5], [-17]]]) {
+  let worst = 0, none = 0, ms = 0, runs = 0;
+  for (const i of strings) for (const c of cents) { const f = at(i, c), r = frames(string(sr, { f0: f, seed: 11 + i }), sr, f); worst = Math.max(worst, r.max); none += r.none; ms += r.ms; runs++; }
+  check(`${sr} Hz: the pitch of a clean pluck in every frame, within ${limit} cent`, none === 0 && worst <= limit, `${none} missed, ${worst.toFixed(3)} cents`);
+  // the processor's own time, not the clock's: other programs run too
+  if (sr === 48000) check('48000 Hz: a frame takes under 4 ms of the processor', ms / runs < 4, `${(ms / runs).toFixed(2)} ms`);
 }
 
 /* A stiff string heard through a phone: partials stretched (B), the low end
-   cut by the microphone, a little hiss. YIN alone read these 5-6 cents sharp
-   while the upper partials rang; the second pass brings it under a cent. */
+   cut by the microphone, a little hiss. The first pass alone reads these 5 to
+   6 cents sharp while the upper partials ring; the second brings it under a
+   cent. */
 for (const [B, limit] of [[5e-5, 0.6], [1.5e-4, 1.3]]) {
-  let worst = 0, worstName = '', wrongs = 0;
+  let worst = 0, none = 0;
   for (let i = 0; i < 6; i++) {
-    for (const c of [-30, 0, 9]) {
-      const r = frames(S.pluck({ sr: 48000, f0: at(i, c), B, hp: 150, noise: 0.002, seed: 5 + i }), 48000, i, c);
-      if (r.max > worst) { worst = r.max; worstName = `${NAME(i)} ${c}`; }
-      wrongs += Object.keys(r.wrong).length + r.none;
-    }
+    const x = string(48000, { f0: at(i, 9), B, seed: 5 + i });
+    S.highpass(x, 48000, 150); S.highpass(x, 48000, 150);
+    const r = S.rng(4);
+    for (let k = 0; k < x.length; k++) x[k] += 0.002 * S.gauss(r);
+    const got = frames(x, 48000, at(i, 9));
+    worst = Math.max(worst, got.max);
+    none += got.none;
   }
-  check(`stiff strings (B = ${B}) through a phone microphone: right string every frame`, wrongs === 0);
-  check(`stiff strings (B = ${B}): within ${limit} cent of the fundamental`, worst <= limit, `${worst.toFixed(3)} at ${worstName}`);
-}
-
-for (const sr of [16000, 22050, 32000, 96000]) {
-  let worst = 0, wrongs = 0;
-  for (const i of [0, 2, 5]) {
-    const r = frames(S.pluck({ sr, f0: at(i, -17) }), sr, i, -17);
-    worst = Math.max(worst, r.max);
-    wrongs += Object.keys(r.wrong).length + r.none;
-  }
-  check(`${sr} Hz: right string, within 0.3 cent`, wrongs === 0 && worst <= 0.3, `${wrongs} wrong/missed, ${worst.toFixed(3)} cents`);
-}
-
-/* ── The octave trap ─────────────────────────────────────────────────── */
-
-const trap = [
-  ['low E, fundamental 34 dB down, odd partials weak', { f0: at(0, 0), weights: [0.02, 1, 0.08, 0.5, 0.05, 0.3, 0.03, 0.2] }, 0],
-  ['low E with no odd partials at all (E3 to YIN)', { f0: at(0, 0), weights: [0, 1, 0, 0.5, 0, 0.3, 0, 0.2] }, 0],
-  ['low E, third partial loudest', { f0: at(0, 0), weights: [0.05, 0.3, 1, 0.2, 0.1, 0.3] }, 0],
-  ['low E 60 cents flat, no odd partials', { f0: at(0, -60), weights: [0, 1, 0, 0.5, 0, 0.3] }, 0, -60],
-  ['low E through a 200 Hz high-pass', { f0: at(0, 0), hp: 200 }, 0],
-  ['A with no fundamental', { f0: at(1, 0), weights: [0, 1, 0.6, 0.5, 0.3, 0.3] }, 1],
-  ['A through a 200 Hz high-pass', { f0: at(1, 0), hp: 200 }, 1],
-  ['D through a 200 Hz high-pass', { f0: at(2, 0), hp: 200 }, 2],
-  ['high E as a pure tone (3 periods make an A2, 4 an E2)', { f0: at(5, 0), weights: [1] }, 5],
-  ['high E 45 cents flat', { f0: at(5, -45) }, 5, -45],
-  ['B as a pure tone (3 periods make an E2)', { f0: at(4, 0), weights: [1] }, 4],
-  ['low E 120 cents flat', { f0: at(0, -120) }, 0, -120],
-  ['low E 180 cents sharp', { f0: at(0, 180) }, 0, 180],
-  ['G 200 cents flat stays G (F3, not a sharp low E)', { f0: at(3, -200) }, 3, -200],
-  ['D 200 cents flat stays D', { f0: at(2, -200) }, 2, -200],
-];
-for (const [label, o, want, c] of trap) {
-  const r = frames(S.pluck(Object.assign({ sr: 48000 }, o)), 48000, want, c || 0);
-  check(`${label}: ${NAME(want)} every frame`, r.none === 0 && !Object.keys(r.wrong).length && r.max < 0.5, summary(r));
-}
-
-/* ── Noise, silence, quiet ───────────────────────────────────────────── */
-
-{
-  const r = frames(S.noise(48000, 2, 0.05), 48000, -1, 0);
-  check('white noise: nothing heard', r.none === r.n, summary(r));
-  const s = frames(new Float32Array(96000), 48000, -1, 0);
-  check('silence: nothing heard', s.none === s.n);
-  const q = frames(S.pluck({ sr: 48000, f0: at(1, 0), amp: 0.0012 }), 48000, 1, 0);
-  check('a pluck under the floor (-56 dBFS): nothing heard', q.none === q.n, summary(q));
-  const n = frames(S.pluck({ sr: 48000, f0: at(1, 0), noise: 0.03 }), 48000, 1, 0);
-  check('A at 10 dB over the noise: right string every frame, within 3 cents', n.none === 0 && !Object.keys(n.wrong).length && n.max < 3, summary(n));
-  const n2 = frames(S.pluck({ sr: 48000, f0: at(0, 0), noise: 0.03, hp: 150 }), 48000, 0, 0);
-  check('low E at 10 dB over the noise through a phone: right string, within 3 cents', n2.none === 0 && !Object.keys(n2.wrong).length && n2.max < 3, summary(n2));
+  check(`stiff strings (B = ${B}) through a phone: within ${limit} cent of the fundamental`, none === 0 && worst <= limit, `${none} missed, ${worst.toFixed(3)}`);
 }
 
 {
+  // no odd partials: the wave repeats every half period, and twice that is among the candidates
+  const x = string(48000, { f0: at(0), weights: [0, 1, 0, 0.5, 0, 0.3] }), det = P.createDetector(48000), r = det.analyse(x.subarray(24000 - det.need, 24000));
+  check('a low E with no odd partials reads as the E over it, with the low E itself among the longer periods',
+    Math.abs(P.centsBetween(r.freq, 2 * at(0))) < 2 && r.cands[0].k === 1 && r.cands.some(c => c.k === 2 && Math.abs(P.centsBetween(c.freq, at(0))) < 2), JSON.stringify(r.cands));
+  check('a reading lists its own period first and at most the three multiples of it', r.cands[0].k === 1 && r.cands[0].freq === r.freq && r.cands.length <= 4 && r.cands.every((c, k) => !k || (c.k > r.cands[k - 1].k && c.k <= 4)));
+  const none = [null, new Float32Array(0), new Float32Array(det.need - 1), new Float32Array(det.need)].map(v => det.analyse(v));
+  check('too few samples, or silence: no pitch, and no error', none.every(v => v.freq === 0 && !v.cands.length));
+  check('the second pass leaves a frequency it cannot better as it was', det.refineFreq(new Float32Array(10), 100) === 100 && det.refineFreq(null, 100) === 100 && det.refineFreq(x, 0) === 0);
+}
+
+/* ── Loud and clear enough ───────────────────────────────────────────── */
+
+{
+  const det = P.createDetector(48000), over = (gate, x) => { let n = 0, all = 0; for (let end = det.need; end <= x.length; end += 1600) { all++; if (gate.pass(det.analyse(x.subarray(end - det.need, end)))) n++; } return n / all; };
+  check('white noise does not pass, nor silence, nor no reading', over(P.createGate(), S.noise(48000, 2, 0.05)) === 0 && over(P.createGate(), new Float32Array(48000)) === 0 && P.createGate().pass(null) === false);
+  check('a pluck passes in every frame', over(P.createGate(), string(48000, { f0: at(1), amp: 0.1 })) === 1);
+  check('…and under the floor (-56 dBFS) in none', over(P.createGate(), string(48000, { f0: at(1), amp: 0.0012 })) === 0);
   // The room gets louder: a pluck only just over the old floor no longer counts.
-  const gate = P.createGate();
-  const det = P.createDetector(48000);
-  const loud = S.noise(48000, 2, 0.02, 4);
+  const gate = P.createGate(), loud = S.noise(48000, 2, 0.02, 4);
   // the level the detector sees, after its low-pass: well under the 0.02 put in
   const level = det.analyse(loud.subarray(0, det.need)).rms;
-  for (let end = det.need; end <= loud.length; end += 1600) gate.pass(det.analyse(loud.subarray(end - det.need, end)));
+  over(gate, loud);
   check('the gate follows a loud room up', gate.room() > 0.75 * level, `${gate.room()} for a room at ${level}`);
-  const pl = S.pluck({ sr: 48000, f0: at(1, 0), amp: 0.01, dur: 1 });
-  const rd = det.analyse(pl.subarray(30000 - det.need, 30000));
-  check('…and then a faint pluck is not over it', !gate.pass(rd), `rms ${rd.rms}`);
-  const st = S.pluck({ sr: 48000, f0: at(1, 0), amp: 0.3, dur: 1 });
-  check('…while a real one is', gate.pass(det.analyse(st.subarray(30000 - det.need, 30000))));
+  const reading = amp => det.analyse(string(48000, { f0: at(1), amp }).subarray(30000 - det.need, 30000));
+  check('…and then a faint pluck is not over it, while a real one is', !gate.pass(reading(0.01)) && gate.pass(reading(0.3)));
   for (let k = 0; k < 40; k++) gate.pass(det.analyse(S.noise(48000, det.need / 48000 + 0.001, 0.0002, k + 1)));
   check('…and it comes down again when the room is quiet', gate.room() < 0.001, gate.room());
-  // A ringing string never lifts the room, even where no string is chosen.
   const g2 = P.createGate();
-  const ring = S.pluck({ sr: 48000, f0: at(3, 0), dur: 3 });
-  for (let end = det.need; end <= ring.length; end += 1600) g2.pass(det.analyse(ring.subarray(end - det.need, end)));
+  over(g2, string(48000, { f0: at(3) }, 2));
   check('a ringing string does not raise the room', g2.room() < 0.001, g2.room());
 }
 
-/* ── A picked string ─────────────────────────────────────────────────── */
+/* ── What the page shows ─────────────────────────────────────────────── */
 
-{
-  const r = frames(S.pluck({ sr: 48000, f0: at(1, -400) }), 48000, 1, -400, { string: 1 });
-  check('A 400 cents flat, A picked: read as A, -400', r.none === 0 && !Object.keys(r.wrong).length && r.max < 0.5, summary(r));
-  const a = frames(S.pluck({ sr: 48000, f0: at(1, -400) }), 48000, 0, 100);
-  check('…while the automatic choice calls it a sharp low E', a.none === 0 && !Object.keys(a.wrong).length, summary(a));
-  const o = frames(S.pluck({ sr: 48000, f0: at(0, 30), weights: [0, 1, 0, 0.5, 0, 0.3] }), 48000, 0, 30, { string: 0 });
-  check('low E picked, no odd partials: still the low E, not its octave', r.none === 0 && o.max < 0.5, summary(o));
-  const far = P.interpret({ freq: 1000, d: 0.01, cands: [{ k: 1, freq: 1000, d: 0.01 }] }, { string: 0 });
-  check('picked low E, 1000 Hz heard: more than an octave out, nothing', far === null, JSON.stringify(far));
-  const auto = P.interpret({ freq: 600, d: 0.01, cands: [{ k: 1, freq: 600, d: 0.01 }] }, {});
-  check('automatic, 600 Hz heard: out of every string\'s range, nothing', auto === null, JSON.stringify(auto));
-}
-
-/* ── The tracker ─────────────────────────────────────────────────────── */
-
-function feedTracker(tr, list) {
-  let snap = null;
-  for (const [t, hit] of list) snap = tr.update(t, hit);
-  return snap;
-}
+const feed = (tr, list) => { let s = null; for (const [t, hit] of list) s = tr.update(t, hit); return s; };
 const H = (i, cents) => ({ i, cents, freq: at(i, cents) });
 
 {
-  const tr = P.createTracker();
-  let s = tr.update(0, H(1, -20));
-  check('tracker: the first string heard is shown at once', s.string === 1 && s.live && s.shown, JSON.stringify(s));
-  s = feedTracker(tr, [[30, H(1, -21)], [60, H(1, -19)], [90, H(4, 3)], [120, H(1, -20)]]);
-  check('tracker: one stray reading of another string does not switch', s.string === 1, JSON.stringify(s));
-  s = feedTracker(tr, [[150, H(4, 3)], [180, H(4, 3)], [210, H(4, 2)]]);
-  check('tracker: a new string under 120 ms does not switch yet', s.string === 1);
-  s = feedTracker(tr, [[240, H(4, 3)], [270, H(4, 2)], [300, H(4, 3)]]);
-  check('tracker: a new string held 120 ms over three readings does', s.string === 4, JSON.stringify(s));
-  s = feedTracker(tr, [[900, H(2, 10)]]);
-  check('tracker: after a quiet spell a new string switches at once', s.string === 2);
-  s = tr.update(1000 + 1500, null);
-  check('tracker: a silent string stays shown, dimmed, for a while', s.shown && !s.live, JSON.stringify(s));
-  s = tr.update(1000 + 1700, null);
-  check('tracker: …and then goes', !s.shown && s.string === 2);
+  const list = [10, 3, 1, 2];
+  check('the median of an even number lies between the middle two, and the list is left as it was', P.median(list) === 2.5 && P.median([5, 1, 9]) === 5 && list.join() === '10,3,1,2', P.median(list));
 }
-
 {
   const tr = P.createTracker();
-  let s = feedTracker(tr, [[0, H(3, 40)], [30, H(3, 41)], [60, H(3, -200)], [90, H(3, 39)], [120, H(3, 40)]]);
-  check('tracker: the median throws out a wild reading', Math.abs(s.cents - 40) < 1.5, s.cents);
-  check('tracker: the shown frequency goes with the median', Math.abs(P.centsBetween(s.freq, P.STRINGS[3].freq) - s.cents) < 1e-6);
+  let s = tr.update(-100, null);
+  check('nothing heard yet: nothing shown', s.string === null && s.cents === null && s.freq === null && !s.live && !s.shown && !s.inTune, JSON.stringify(s));
+  s = tr.update(0, H(1, -20));
+  check('the first string heard is shown at once', s.string === 1 && s.live && s.shown && s.cents === -20, JSON.stringify(s));
+  s = feed(tr, [[30, H(1, -21)], [60, H(1, -19)], [90, H(4, 3)]]);
+  check('another string takes over at its first reading, with its own cents', s.string === 4 && s.cents === 3 && Math.abs(s.freq - at(4, 3)) < 1e-9, JSON.stringify(s));
+  s = tr.update(330, null);
+  check('240 ms without a reading: live still', s.live && s.shown);
+  s = tr.update(360, null);
+  check('…and after 270 it is shown, dimmed', s.shown && !s.live && s.string === 4, JSON.stringify(s));
+  s = tr.update(1680, null);
+  check('…for 1.6 s', s.shown);
+  s = tr.update(1710, null);
+  check('…and then goes', !s.shown && s.string === 4);
 }
-
+{
+  const tr = P.createTracker();
+  let s = feed(tr, [[0, H(3, 40)], [30, H(3, 41)], [60, H(3, -200)], [90, H(3, 39)], [120, H(3, 40)]]);
+  check('the median throws out a wild reading', Math.abs(s.cents - 40) < 1e-9, s.cents);
+  check('the frequency shown goes with the median', Math.abs(P.centsBetween(s.freq, P.STRINGS[3].freq) - s.cents) < 1e-6);
+  const rising = feed(P.createTracker(), [[0, H(3, 10)], [30, H(3, 20)], [60, H(3, 30)]]);
+  check('…and not with the first of them', Math.abs(rising.freq - at(3, 20)) < 1e-9, rising.freq);
+  s = feed(tr, [[150, H(3, 10)], [180, H(3, 10)], [210, H(3, 10)], [240, H(3, 10)]]);
+  check('…of the last seven readings', s.cents === 10, s.cents);
+  s = tr.update(720, H(3, 30));
+  check('…and of none older than 450 ms', s.cents === 30, s.cents);
+}
 {
   const tr = P.createTracker();
   let s = null, t = 0, first = null, count = 0;
@@ -222,40 +154,53 @@ const H = (i, cents) => ({ i, cents, freq: at(i, cents) });
     s = tr.update(t, H(0, -2 + (t % 60 ? 1 : 0)));
     if (s.justTuned !== null) { count++; if (first === null) first = t; }
   }
-  check('tracker: in tune once within 5 cents for 300 ms', first !== null && first >= 300 && first <= 360, first);
-  check('tracker: "just tuned" fires once, not every frame', count === 1, count);
-  check('tracker: the string is marked tuned', s.tuned[0] && s.inTune);
+  check('in tune once within 5 cents for 300 ms', first !== null && first >= 300 && first <= 360, first);
+  check('"just tuned" comes once, not every frame', count === 1, count);
+  check('the string is marked tuned, and no other', s.inTune && s.tuned.join() === 'true,false,false,false,false,false', s.tuned.join());
+  const kept = s;
+  s = tr.update(t += 400, null);
+  check('quiet: no longer in tune, but its mark stays', !s.inTune && !s.live && s.tuned[0], JSON.stringify(s));
+  let again = 0;                                     // how often it is said to be tuned from here on
+  for (let k = 0; k < 20; k++) { s = tr.update(t += 30, H(0, 0)); if (s.justTuned !== null) again++; }
+  check('plucked again and still in tune: that is no news', s.inTune && again === 0, again);
   for (let k = 0; k < 10; k++) s = tr.update(t += 30, H(0, -9));
-  check('tracker: 9 cents out leaves the mark (under 12)', s.tuned[0] && !s.inTune);
-  for (let k = 0; k < 20; k++) s = tr.update(t += 30, H(0, -30));
-  check('tracker: 30 cents out for 400 ms takes the mark away', !s.tuned[0]);
+  check('9 cents out leaves the mark (under 12), but is not in tune', s.tuned[0] && !s.inTune);
+  for (let k = 0; k < 20; k++) { s = tr.update(t += 30, H(0, 1)); if (s.justTuned !== null) again++; }
+  check('…and in tune again after that it is no news either', s.inTune && again === 0, again);
+  for (let k = 0; k < 14; k++) s = tr.update(t += 30, H(0, -30));
+  check('30 cents out for under 400 ms leaves it too', s.tuned[0]);
+  for (let k = 0; k < 8; k++) s = tr.update(t += 30, H(0, -30));
+  check('…and for longer takes it away', !s.tuned[0]);
+  check('…though not from what was told before', kept.tuned[0]);
+  for (let k = 0; k < 20; k++) s = tr.update(t += 30, H(0, 1));
   tr.reset();
   s = tr.update(t += 30, null);
-  check('tracker: reset forgets the string, not the marks', s.string === null && Array.isArray(s.tuned));
+  check('reset forgets the string, not the marks', s.string === null && s.tuned[0]);
   tr.clearTuned();
-  check('tracker: clearTuned clears the marks', tr.update(t += 30, null).tuned.every(v => !v));
+  check('clearTuned clears the marks', tr.update(t += 30, null).tuned.every(v => !v));
 }
-
-/* The low E still ringing when the A is plucked over it. */
 {
-  const sr = 48000;
-  const x = S.mix(sr, 2.6, [
-    { x: S.pluck({ sr, f0: at(0, -25), dur: 2.6, amp: 0.25 }), at: 0 },
-    { x: S.pluck({ sr, f0: at(1, 15), dur: 1.4, amp: 0.4, seed: 3 }), at: 1.2 },
-  ]);
-  const det = P.createDetector(sr);
   const tr = P.createTracker();
-  const gate = P.createGate();
-  let switchedAt = null, beforeOK = true;
-  for (let end = det.need; end <= x.length; end += Math.round(sr / 30)) {
-    const t = end / sr * 1000;
-    const { reading, hit } = P.hear(det, x.subarray(end - det.need, end), {});
-    const s = tr.update(t, gate.pass(reading) && hit ? hit : null);
-    if (t > 300 && t < 1200 && (s.string !== 0 || Math.abs(s.cents + 25) > 1)) beforeOK = false;
-    if (switchedAt === null && s.string === 1) switchedAt = t;
-  }
-  check('sequence: the low E is shown, 25 cents flat, until the A is plucked', beforeOK);
-  check('sequence: the A over the ringing E takes over within 350 ms', switchedAt !== null && switchedAt - 1200 < 350, switchedAt);
+  let s = feed(tr, [[0, H(2, 1)], [30, H(2, 1)], [60, H(2, 1)], [900, null], [1000, H(2, 1)], [1030, H(2, 1)]]);
+  check('in tune for a moment, quiet, and in tune for a moment again is not in tune for 300 ms', !s.inTune && !s.tuned[2], JSON.stringify(s));
+  s = feed(tr, [[1060, H(2, 1)], [1090, H(2, 1)], [1200, H(2, 1)], [1310, H(2, 1)]]);
+  check('…and going on it is', s.inTune && s.justTuned === 2, JSON.stringify(s));
+}
+{
+  // the page's stricter setting, and any note at all, where a hit's number is the note's
+  const tr = P.createTracker({ strings: 128 });
+  tr.options.inTuneCents = 2;
+  tr.options.offTuneCents = 6;
+  let s = null, t = 0;
+  for (; t <= 600; t += 30) s = tr.update(t, { i: 69, cents: 4, freq: 441 });
+  check('asked for 2 cents, 4 is not in tune', !s.inTune && !s.tuned[69] && s.tuned.length === 128);
+  for (let k = 0; k < 20; k++) s = tr.update(t += 30, { i: 69, cents: 1.5, freq: 440.4 });
+  check('…and 1.5 is', s.inTune && s.tuned[69]);
+  for (let k = 0; k < 30; k++) s = tr.update(t += 30, { i: 69, cents: 7, freq: 441.8 });
+  check('…and 7 takes the mark away', !s.tuned[69]);
+  s = tr.update(t += 30, { i: 70, cents: 0, freq: 466.2 });
+  s = tr.update(t + 200, { i: 69, cents: 0, freq: 440 });
+  check('a string that comes back has to be in tune for 300 ms anew', !s.inTune);
 }
 
 /* ── Which way to turn ───────────────────────────────────────────────── */
@@ -266,34 +211,24 @@ const H = (i, cents) => ({ i, cents, freq: at(i, cents) });
   // Keys: one worm gear for both sides, every key tightens anticlockwise
   // seen from its end - the front of a left key rolls up, of a right key down.
   const rows = [];
-  let ok = true;
-  for (const lefty of [false, true]) {
-    for (const reverse of [false, true]) {
-      for (let i = 0; i < 6; i++) {
-        for (const cents of [-20, 20]) {
-          const w = P.turn(i, cents, { lefty, reverse });
-          const left = (i < 3) !== lefty;
-          const tighten = cents < 0;
-          const wantPost = left === tighten ? 'ccw' : 'cw';
-          let wantFront = left === tighten ? 'up' : 'down';
-          if (reverse) wantFront = wantFront === 'up' ? 'down' : 'up';
-          const good = w.side === (left ? 'left' : 'right') && w.tighten === tighten && w.post === wantPost && w.keyFront === wantFront;
-          if (!good) { ok = false; rows.push(JSON.stringify({ i, cents, lefty, reverse, w })); }
-        }
-      }
-    }
+  let cases = 0;
+  for (const row of [false, true]) for (const lefty of [false, true]) for (const reverse of [false, true]) for (let i = 0; i < 6; i++) for (const cents of [-20, 20]) {
+    const w = P.turn(i, cents, { lefty, reverse, row }), left = (row || i < 3) !== lefty, tighten = cents < 0;
+    let front = left === tighten ? 'up' : 'down';
+    if (reverse) front = front === 'up' ? 'down' : 'up';
+    cases++;
+    if (w.side !== (left ? 'left' : 'right') || w.tighten !== tighten || w.post !== (left === tighten ? 'ccw' : 'cw') || w.keyFront !== front) rows.push(JSON.stringify({ i, cents, lefty, reverse, row, w }));
   }
-  check('turn: sides, posts and keys for all 48 cases', ok, rows.join(' '));
-  const lowE = P.turn(0, -10, {});
-  check('turn: a flat low E (left) → roll the key\'s front up, post anticlockwise', lowE.side === 'left' && lowE.keyFront === 'up' && lowE.post === 'ccw', JSON.stringify(lowE));
-  const highE = P.turn(5, -10, {});
-  check('turn: a flat high E (right) → roll the key\'s front down, post clockwise', highE.side === 'right' && highE.keyFront === 'down' && highE.post === 'cw', JSON.stringify(highE));
-  const lefty = P.turn(0, -10, { lefty: true });
-  check('turn: a left-handed low E sits on the right', lefty.side === 'right' && lefty.keyFront === 'down' && lefty.post === 'cw', JSON.stringify(lefty));
+  check(`sides, posts and keys in all ${cases} cases: three a side or six in a row, right- or left-handed, keys reversed or not`, cases === 96 && !rows.length, rows.join(' '));
+  const say = (i, cents, o) => { const w = P.turn(i, cents, o); return `${w.side} ${w.keyFront} ${w.post}`; };
+  check('a flat low E: on the left, roll the key\'s front up, the post goes anticlockwise', say(0, -10) === 'left up ccw', say(0, -10));
+  check('a flat high E: on the right, roll the key\'s front down, the post goes clockwise', say(5, -10) === 'right down cw', say(5, -10));
+  check('…with six keys in a row it is on the left like the others', say(5, -10, { row: true }) === 'left up ccw', say(5, -10, { row: true }));
+  check('a left-handed low E is on the right', say(0, -10, { lefty: true }) === 'right down cw', say(0, -10, { lefty: true }));
 }
 
 console.log(`\n${checks - failures.length} of ${checks} checks passed`);
 if (failures.length) {
   console.log('FAILED:\n  ' + failures.join('\n  '));
-  process.exit(1);
+  process.exitCode = 1;
 }

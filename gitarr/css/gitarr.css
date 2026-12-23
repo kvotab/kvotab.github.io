@@ -143,6 +143,33 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 /* ── The headstock ────────────────────────────────────────────────────── */
 
 .gt-stage { grid-area: stage; position: relative; min-height: 0; min-width: 0; }
+/* The tuning, over the empty corner beside the headstock: a button. */
+.gt-tuning {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 7px 12px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.gt-tuning:hover { border-color: var(--accent-line); }
+.gt-tuning:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.gt-tuning-name { display: inline-flex; align-items: center; gap: 7px; font-weight: bold; font-size: 1rem; line-height: 1.3; text-wrap: balance; }
+.gt-tuning-notes { font-size: .88rem; line-height: 1.3; color: var(--text-secondary); white-space: nowrap; }
+.gt-tuning-more { font-size: .82rem; line-height: 1.3; color: var(--accent-text); }
+.gt-tuning-notes:empty, .gt-tuning-more:empty { display: none; }
+
 .gt-guitar {
   display: block;
   width: 100%;
@@ -160,6 +187,11 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .gt-key-ring { fill: none; stroke: transparent; stroke-width: 5; transition: stroke .15s; }
 .gt-key:focus-visible .gt-key-ring { stroke: var(--accent-line); stroke-dasharray: 6 5; }
 .gt-key-letter { font: 700 24px var(--font-sans); fill: #262b30; pointer-events: none; }
+.gt-sign { font-size: .72em; }
+/* What a string last read, beside its key. */
+.gt-last { font: 600 21px var(--font-sans); font-variant-numeric: tabular-nums; fill: var(--gt-off); pointer-events: none; }
+.gt-last[data-state="near"] { fill: var(--gt-near); }
+.gt-last[data-state="ok"] { fill: var(--gt-ok); }
 .gt-key-check { display: none; pointer-events: none; }
 .gt-key-check circle { fill: var(--gt-green); stroke: #0d3a19; stroke-width: 1.2; }
 .gt-key-check path { fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -187,6 +219,11 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 /* A sounding string trembles below the nut. */
 .gt-string.is-live .gt-string-neck { animation: gt-tremble 90ms linear infinite alternate; }
 @keyframes gt-tremble { from { transform: translateX(-0.7px); } to { transform: translateX(0.7px); } }
+
+/* A string whose tone the page plays. */
+.gt-key.is-sounding .gt-key-ring { stroke: var(--gt-picked); stroke-dasharray: none; stroke-width: 4; }
+.gt-key.is-sounding .gt-key-halo { fill: var(--gt-picked); opacity: .8; }
+.gt-string-glow.is-active:not(.is-near):not(.is-ok).is-live { opacity: .5; }
 
 /* The turning arrows. A key turns about its own shaft, which runs across
    the picture, so its arrow is a loop around the key: the stroke in front
@@ -232,12 +269,42 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 @keyframes gt-pulse { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(1.7); } }
 .gt-pulse { transform-box: fill-box; transform-origin: center; }
 
-/* All six in tune. */
+/* ── Any note: the ring ───────────────────────────────────────────────── */
+
+.gt-ring-path { fill: none; stroke: var(--border-color); stroke-width: 2; }
+.gt-ring-ticks { fill: none; stroke: var(--text-muted); opacity: .6; }
+.gt-ring-hand path { fill: var(--gt-off); }
+.gt-ring-hand[data-state="near"] path { fill: var(--gt-near); }
+.gt-ring-hand[data-state="ok"] path { fill: var(--gt-ok); }
+.gt-ring-hand[data-state="idle"] { display: none; }
+.gt-ring-letter { font: 700 100px var(--font-sans); fill: var(--gt-off); pointer-events: none; }
+.gt-ring-letter[data-state="near"] { fill: var(--gt-near); }
+.gt-ring-letter[data-state="ok"] { fill: var(--gt-ok); }
+.gt-ring-letter .gt-sign { font-size: 54px; }
+.gt-octave { font-size: 34px; font-weight: 400; fill: var(--text-secondary); }
+.gt-note { cursor: pointer; outline: none; }
+.gt-note-face { fill: var(--bg-surface); stroke: var(--input-border); stroke-width: 1.8; transition: fill .12s; }
+.gt-note.is-between .gt-note-face { fill: var(--bg-secondary); }
+.gt-note-letter { font: 600 27px var(--font-sans); fill: var(--text-primary); pointer-events: none; }
+.gt-note-halo { fill: transparent; pointer-events: none; }
+.gt-note:hover .gt-note-face { stroke: var(--accent-line); }
+.gt-note:focus-visible .gt-note-face { stroke: var(--accent-line); stroke-width: 4; stroke-dasharray: 6 5; }
+.gt-note.is-active .gt-note-face { fill: var(--gt-off); stroke: var(--gt-off); }
+.gt-note.is-active .gt-note-halo { fill: var(--gt-arrow); opacity: .5; }
+.gt-note.is-active.is-near .gt-note-face { fill: var(--gt-near); stroke: var(--gt-near); }
+.gt-note.is-active.is-near .gt-note-halo { fill: var(--gt-arrow-near); }
+.gt-note.is-active.is-ok .gt-note-face { fill: var(--gt-ok); stroke: var(--gt-ok); }
+.gt-note.is-active.is-ok .gt-note-halo { fill: var(--gt-green); }
+.gt-note.is-active .gt-note-letter { fill: #fff; }
+[data-theme="dark"] .gt-note.is-active .gt-note-letter { fill: #0d1015; }
+.gt-note.is-quiet { opacity: .6; }
+
+/* All six in tune: a line over the neck. */
 .gt-done {
   position: absolute;
   left: 0;
   right: 0;
-  top: 4px;
+  bottom: 4px;
   width: max-content;
   margin: 0 auto;
   display: flex;
@@ -261,14 +328,18 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 .gt-panel { grid-area: panel; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding-top: 6px; }
 
-.gt-readout { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-height: 1.6em; }
-.gt-what { font-size: 1.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.gt-what b { font-size: 1.35rem; }
-.gt-cents { font-size: 1.05rem; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-secondary); }
+.gt-readout { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; }
+.gt-what { display: flex; align-items: center; gap: 12px; min-width: 0; font-size: 1.12rem; white-space: nowrap; }
+.gt-what b { font-size: 2.6rem; line-height: 1.1; min-width: .75em; }
+.gt-which { display: flex; flex-direction: column; line-height: 1.3; font-size: 1rem; min-width: 0; }
+.gt-hz { color: var(--text-secondary); font-size: .92rem; font-variant-numeric: tabular-nums; }
+.gt-cents { font-size: 1rem; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-secondary); }
+.gt-cents b { font-size: 2.2rem; line-height: 1.1; color: var(--text-primary); }
 .gt-panel.is-quiet .gt-what, .gt-panel.is-quiet .gt-cents { opacity: .6; }
 
-/* The meter: −50 to +50 cents, the middle ±5 in green, and a round mark
-   with the note's name that slides along it. */
+/* The meter: −50 to +50 cents, the middle in green as wide as counts as in
+   tune (--gt-within), and a round mark with the note's name that slides
+   along it. */
 .gt-meter { --gt-mark: 38px; }
 .gt-track {
   position: relative;
@@ -290,10 +361,10 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .gt-zone {
   position: absolute;
   top: 50%;
-  left: 45%;
-  width: 10%;
+  left: 50%;
+  width: var(--gt-within, 10%);
   height: 18px;
-  transform: translateY(-50%);
+  transform: translate(-50%, -50%);
   border-radius: 4px;
   background: var(--gt-ok-soft);
   border: 1.5px solid var(--gt-ok);
@@ -303,13 +374,13 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   position: absolute;
   inset: 0;
   background-image: linear-gradient(to right, var(--text-muted) 1px, transparent 1px);
-  background-size: 10% 100%;
+  background-size: calc((100% - 1px) / 10) 100%;
   background-position: 0 0;
   background-repeat: repeat-x;
+  right: -1px;                 /* the last tick, at +50 */
   -webkit-mask: linear-gradient(to bottom, transparent 0 24%, #000 24% 36%, transparent 36% 64%, #000 64% 76%, transparent 76%);
   mask: linear-gradient(to bottom, transparent 0 24%, #000 24% 36%, transparent 36% 64%, #000 64% 76%, transparent 76%);
   opacity: .7;
-  width: calc(100% + 1px);
 }
 .gt-mark {
   position: absolute;
@@ -337,28 +408,30 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .gt-meter[data-state="ok"] .gt-mark { background: var(--gt-ok); border-color: var(--gt-ok); color: #fff; }
 [data-theme="dark"] .gt-meter[data-state] .gt-mark { color: #0d1015; }
 .gt-meter[data-state="idle"] .gt-mark, .gt-panel.is-quiet .gt-mark { opacity: .55; }
-.gt-scale { display: flex; justify-content: space-between; margin-top: 2px; font-size: .78rem; color: var(--text-muted); }
+.gt-scale { display: flex; justify-content: space-between; margin-top: 2px; font-size: .82rem; color: var(--text-muted); }
+/* The last seconds' readings, straight under the mark. */
+.gt-trace { display: block; width: 100%; height: 84px; margin-top: 4px; border-radius: 8px;
+  background: linear-gradient(to right, transparent calc(50% - .5px), var(--border-color) 0 calc(50% + .5px), transparent 0); }
 
+.gt-words { min-height: 3.9em; }
 .gt-msg {
   margin: 0;
-  min-height: 2.6em;
-  font-size: 1.12rem;
+  font-size: 1.2rem;
   line-height: 1.3;
   font-weight: bold;
   color: var(--text-primary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  text-wrap: balance;
 }
+.gt-hint { margin: 3px 0 0; font-size: .95rem; line-height: 1.35; color: var(--text-secondary); text-wrap: pretty; }
+.gt-hint:empty { display: none; }
 .gt-msg[data-state="off"] { color: var(--gt-off); }
 .gt-msg[data-state="near"] { color: var(--gt-near); }
 .gt-msg[data-state="ok"] { color: var(--gt-ok); }
 .gt-msg[data-state="error"] { color: var(--accent-text); font-weight: normal; font-size: .98rem; }
-.gt-msg[data-state="info"] { font-weight: normal; color: var(--text-secondary); }
-.gt-panel.is-quiet .gt-msg { opacity: .65; }
+.gt-msg[data-state="info"] { font-weight: normal; font-size: 1.05rem; color: var(--text-secondary); }
+.gt-panel.is-quiet .gt-words { opacity: .65; }
 
-.gt-controls { display: flex; align-items: center; gap: 10px; }
+.gt-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 
 .gt-btn {
   display: inline-flex;
@@ -383,32 +456,39 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .gt-btn-quiet { background: transparent; border-color: var(--border-color); }
 #gt-start { min-width: 132px; }
 #gt-start.is-on { background: transparent; color: var(--text-primary); border-color: var(--input-border); font-weight: normal; }
+#gt-start.is-on .gt-mic { display: none; }
+#gt-tone[aria-pressed="true"] { background: var(--gt-picked); border-color: var(--gt-picked); color: #2a1406; }
 
-.gt-chip {
+/* How the string is chosen: one of two. */
+.gt-modes { display: inline-flex; border: 1px solid var(--input-border); border-radius: 10px; overflow: hidden; flex: none; }
+.gt-modes[hidden] { display: none; }
+.gt-modes button {
   font: inherit;
-  font-size: .95rem;
-  min-height: 40px;
-  padding: 6px 14px;
-  border-radius: 20px;
-  border: 1px solid var(--border-color);
+  font-size: 1rem;
+  min-height: 44px;
+  padding: 6px 16px;
+  border: 0;
   background: transparent;
   color: var(--text-secondary);
+  white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
 }
-.gt-chip[aria-pressed="true"] { background: var(--bg-secondary); color: var(--text-primary); border-color: var(--input-border); }
-.gt-chip[aria-pressed="true"]::before { content: '✓ '; }
-.gt-chip:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.gt-modes button + button { border-left: 1px solid var(--input-border); }
+.gt-modes button:hover { color: var(--text-primary); }
+.gt-modes button[aria-pressed="true"] { background: var(--bg-secondary); color: var(--text-primary); font-weight: bold; }
+.gt-modes button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -3px; }
 
-/* What the microphone hears: five bars, lit by level. */
-.gt-level { display: inline-flex; align-items: flex-end; gap: 3px; height: 22px; margin-left: auto; opacity: .35; transition: opacity .2s; }
-.gt-level.is-on { opacity: 1; }
-.gt-level i { display: block; width: 5px; border-radius: 2px; background: var(--border-color); }
-.gt-level i:nth-child(1) { height: 6px; }
-.gt-level i:nth-child(2) { height: 9px; }
-.gt-level i:nth-child(3) { height: 13px; }
-.gt-level i:nth-child(4) { height: 17px; }
-.gt-level i:nth-child(5) { height: 21px; }
+/* What the microphone hears: five bars, lit by level, in the button that
+   turns it off. */
+.gt-level { display: none; align-items: flex-end; gap: 3px; height: 20px; }
+#gt-start.is-on .gt-level { display: inline-flex; }
+.gt-level i { display: block; width: 4px; border-radius: 2px; background: var(--border-color); }
+.gt-level i:nth-child(1) { height: 5px; }
+.gt-level i:nth-child(2) { height: 8px; }
+.gt-level i:nth-child(3) { height: 12px; }
+.gt-level i:nth-child(4) { height: 16px; }
+.gt-level i:nth-child(5) { height: 20px; }
 .gt-level i.is-lit { background: var(--accent-success); }
 
 .gt-howto {
@@ -460,6 +540,53 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .gt-check small { display: block; margin-top: 3px; font-size: .85rem; color: var(--text-secondary); }
 .gt-dialog-foot { display: flex; justify-content: flex-end; margin-top: 16px; }
 
+/* The tunings. */
+.gt-tunings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 22px; }
+.gt-group { border: 0; margin: 0; padding: 0; min-width: 0; }
+.gt-group legend { padding: 8px 0 2px; font-size: .88rem; color: var(--text-secondary); }
+.gt-choice { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 2px 8px; margin: 0 -8px; border-radius: 8px; cursor: pointer; }
+.gt-choice:hover { background: var(--bg-secondary); }
+.gt-choice input { flex: none; margin: 0; }
+.gt-choice-notes { margin-left: auto; color: var(--text-secondary); font-size: .9rem; white-space: nowrap; }
+.gt-choice:has(input:checked) .gt-choice-name { font-weight: bold; }
+.gt-own { margin-top: 10px; padding: 8px 12px 12px; border: 1px solid var(--border-color); border-radius: 10px; }
+.gt-own .gt-small { margin: 0 0 8px; }
+.gt-own-strings { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; max-width: 420px; }
+.gt-own-string { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.gt-own-n { font-size: .85rem; color: var(--text-secondary); }
+.gt-own-note { font-size: 1.25rem; min-width: 2em; text-align: center; }
+.gt-step { width: 44px; max-width: 100%; height: 44px; padding: 0; border: 1px solid var(--input-border); border-radius: 8px; background: var(--bg-surface);
+  color: var(--text-primary); font: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer; touch-action: manipulation; }
+.gt-step:hover:not(:disabled) { border-color: var(--accent-line); }
+.gt-step:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.gt-step:disabled { opacity: .4; cursor: default; }
+.gt-caution { margin: 12px 0 0; padding: 8px 12px; border-left: 3px solid var(--gt-near); background: var(--bg-secondary); border-radius: 0 8px 8px 0; font-size: .92rem; }
+.gt-caution[hidden], .gt-own[hidden], .gt-stepper[hidden], .gt-field[hidden] { display: none; }
+.gt-steppers { display: flex; flex-wrap: wrap; gap: 10px 26px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-color); }
+.gt-stepper { display: flex; align-items: center; gap: 8px; }
+.gt-stepper > span { margin-right: 4px; }
+.gt-stepper b { min-width: 4.2em; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* The settings. */
+.gt-dialog-body > h3:first-child { margin-top: 4px; }
+.gt-pair { display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 4px 0 8px; border-bottom: 1px solid var(--border-color); }
+.gt-pair label { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
+.gt-pair input { margin: 0; flex: none; }
+.gt-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 0; border-bottom: 1px solid var(--border-color); }
+.gt-field select { flex: 1 1 200px; min-width: 0; max-width: 100%; min-height: 42px; padding: 6px 10px; border: 1px solid var(--input-border); border-radius: 8px; font: inherit; font-size: 1rem; }
+
+/* ── Low windows ──────────────────────────────────────────────────────── */
+
+/* A small laptop's: the list of what to do, which the help has too, gives
+   way, and lower still the trace. */
+@media (min-width: 681px) and (max-height: 765px) {
+  .gt-howto { display: none; }
+}
+@media (min-width: 681px) and (max-height: 580px) {
+  .gt { min-height: 420px; }
+  .gt-trace { display: none; }
+}
+
 /* ── Phones ───────────────────────────────────────────────────────────── */
 
 /* Stacked - the guitar above the panel - on phones upright, and on a
@@ -476,44 +603,109 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   }
   .gt-panel { gap: 6px; padding-top: 0; width: 100%; max-width: 560px; justify-self: center; }
   .gt-howto { display: none; }
+  .gt-trace { height: 48px; }
+  /* one row: what to do, and at its end how the string is chosen */
+  .gt-controls { flex-wrap: nowrap; gap: 8px; }
+  .gt-modes { margin-left: auto; }
 }
 
 @media (max-width: 680px) {
-  .gt-msg { font-size: 1.05rem; }
+  /* a long name takes two lines rather than reach over the headstock */
+  .gt-tuning { padding: 5px 10px 6px; max-width: 118px; box-sizing: border-box; }
+  .gt-tuning-name { font-size: .95rem; line-height: 1.2; }
+  .gt-tuning-notes { font-size: .82rem; }
+  .gt-readout { min-height: 46px; }
+  .gt-what b { font-size: 2.3rem; }
+  .gt-cents b { font-size: 2rem; }
+  .gt-msg { font-size: 1.12rem; }
+  .gt-msg[data-state="info"] { font-size: 1rem; }
+  .gt-hint { font-size: .9rem; }
+  .gt-words { min-height: 3.6em; }
   .gt-meter { --gt-mark: 34px; }
   .gt-btn { min-height: 44px; }
+  #gt-start { min-width: 116px; padding: 8px 14px; }
+  #gt-tone { width: 46px; padding: 0; flex: none; }
+  .gt-tone-label { display: none; }
+  .gt-modes button { padding: 6px 12px; font-size: .95rem; }
+  .gt-tunings { grid-template-columns: minmax(0, 1fr); }
+  .gt-dialog-body { padding: 10px 16px 16px; }
 }
 
 /* A phone on its side: the guitar on the left, the rest on the right. */
 @media (max-height: 500px) and (orientation: landscape) {
   .gt {
     min-height: 0;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
     grid-template-rows: auto minmax(0, 1fr);
     grid-template-areas: "stage top" "stage panel";
     gap: 4px 18px;
     padding: 6px max(14px, env(safe-area-inset-right, 0px)) 8px max(10px, env(safe-area-inset-left, 0px));
   }
-  .gt-panel { gap: 6px; padding-top: 0; justify-content: center; }
-  .gt-howto { display: none; }
-  .gt-msg { font-size: 1rem; min-height: 2.6em; }
+  .gt-panel { gap: 5px; padding-top: 0; justify-content: center; }
+  .gt-tuning { padding: 4px 9px 5px; }
+  .gt-tuning-name { font-size: .92rem; }
+  .gt-tuning-notes { font-size: .78rem; }
+  .gt-readout { min-height: 42px; }
+  .gt-what b { font-size: 2.1rem; }
+  .gt-cents b { font-size: 1.9rem; }
+  .gt-words { min-height: 3.4em; }
+  .gt-msg { font-size: 1.08rem; }
+  .gt-msg[data-state="info"] { font-size: .98rem; }
+  .gt-hint { font-size: .88rem; }
   .gt-meter { --gt-mark: 32px; }
   .gt-btn { min-height: 42px; }
+  .gt-controls { flex-wrap: nowrap; gap: 8px; }
+  .gt-modes { margin-left: auto; }
+  .gt-modes button { min-height: 40px; padding: 6px 12px; font-size: .95rem; }
+  #gt-start { min-width: 112px; padding: 8px 14px; }
+  #gt-tone { width: 46px; padding: 0; flex: none; }
+  .gt-tone-label { display: none; }
 }
 
-/* Narrow phones: the frequency gives way before the string's name does. */
-@media (max-width: 380px) {
-  .gt-hz { display: none; }
-  .gt-title { font-size: 1.2rem; }
+/* Small phones, either way up: the picture to the right, so that the tuning's
+   button has the room beside it and lies over no key. */
+@media (max-width: 380px), (max-height: 500px) and (orientation: landscape) {
+  .gt-guitar { width: auto; max-width: 100%; margin-left: auto; }
+}
+@media (max-height: 339px) and (orientation: landscape) {
+  .gt-tuning-notes { display: none; }          /* the letters are on the keys */
 }
 
-/* Short phones upright (an iPhone SE in Safari is 375 × 548). */
+/* Low screens upright: the trace gives way to the guitar, and on the lowest
+   (an iPhone SE in Safari is 375 × 548) the meter's words too. */
+@media (max-width: 680px) and (max-height: 700px) {
+  .gt-trace { height: 26px; }
+}
 @media (max-width: 680px) and (max-height: 600px) {
   .gt-title { font-size: 1.25rem; }
   .gt-iconbtn, .gt-top-end > .theme-toggle { width: 36px; height: 36px; }
   .gt-homelink img { width: 24px; height: 24px; }
-  .gt-scale { display: none; }
-  .gt-msg { font-size: 1rem; }
+  .gt-scale, .gt-trace { display: none; }
+  .gt-readout { min-height: 40px; }
+  .gt-what b { font-size: 1.9rem; }
+  .gt-cents b { font-size: 1.7rem; }
+  .gt-words { min-height: 3.3em; }
+  .gt-msg { font-size: 1.02rem; }
+}
+
+/* Narrow phones. */
+@media (max-width: 380px) {
+  .gt-title { font-size: 1.2rem; }
+  .gt-tuning { max-width: 112px; }
+  #gt-start { min-width: 0; padding: 8px 11px; gap: 6px; }
+  .gt-modes button { padding: 6px 9px; font-size: .9rem; }
+  .gt-own-strings { gap: 4px; }
+}
+@media (max-width: 340px) {
+  .gt-title { font-size: 1.04rem; }
+  .gt-brand { gap: 7px; }
+  .gt-top { gap: 6px; }
+  .gt-top-end { gap: 6px; }
+  .gt-tuning-name { font-size: .88rem; gap: 5px; }
+  /* the letters are on the keys */
+  .gt-tuning-notes { display: none; }
+  .gt-stepper { gap: 4px; }
+  .gt-stepper b { min-width: 3.6em; }
 }
 
 @media (prefers-reduced-motion: reduce) {
