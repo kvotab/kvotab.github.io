@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Blockmodellen — kvot ab</title>
-  <meta name="description" content="Lär dig blockmodellen, Singaporemetoden för textuppgifter i matte: korta förklaringar, exempel att stega igenom och uppgifter där du ritar modellen själv, steg för steg. Del och helhet, jämförelse, gånger så många, bråk, före och efter, förhållande och procent.">
+  <meta name="description" content="Lär dig blockmodellen, Singaporemetoden för textuppgifter i matte: korta förklaringar, exempel att stega igenom och uppgifter där du ritar modellen själv, steg för steg. Del och helhet, jämförelse, gånger så många, bråk, före och efter, förhållande och procent. Prov, arbetsblad och en tavla för egna modeller.">
   <link rel="canonical" href="https://kvotab.se/blockmodellen.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./blockmodellen/css/blockmodellen.css?v=20261125">
+  <link rel="stylesheet" href="./blockmodellen/css/blockmodellen.css?v=20261222">
   <!-- The page's own mark, in the kvot mark's language (see
        blockmodellen-icon.svg): a block model of a comparison, two bars and
        the bit that sticks out. The 32 px PNG comes first, for a browser
@@ -71,15 +71,18 @@
     </div>
   </div>
 
-  <!-- Home: the chapters and their lessons, practice, the cheat sheet. -->
+  <!-- Home: the chapters and their lessons, practice, models of one's own,
+       the cheat sheet. -->
   <section class="bm-home" id="bm-home">
     <div class="bm-tabs" id="bm-tabs" role="tablist" aria-label="Blockmodellen">
       <button type="button" role="tab" id="bm-tab-path" aria-controls="bm-path" aria-selected="true" data-on-click="bm:tab" data-tab="path">Lektioner</button>
       <button type="button" role="tab" id="bm-tab-train" aria-controls="bm-train" aria-selected="false" data-on-click="bm:tab" data-tab="train" tabindex="-1">Träna</button>
+      <button type="button" role="tab" id="bm-tab-own" aria-controls="bm-own" aria-selected="false" data-on-click="bm:tab" data-tab="own" tabindex="-1">Rita</button>
       <button type="button" role="tab" id="bm-tab-sheet" aria-controls="bm-sheet" aria-selected="false" data-on-click="bm:tab" data-tab="sheet" tabindex="-1">Fusklapp</button>
     </div>
     <div class="bm-panel" id="bm-path" role="tabpanel" aria-labelledby="bm-tab-path"></div>
     <div class="bm-panel" id="bm-train" role="tabpanel" aria-labelledby="bm-tab-train" hidden></div>
+    <div class="bm-panel" id="bm-own" role="tabpanel" aria-labelledby="bm-tab-own" hidden></div>
     <div class="bm-panel" id="bm-sheet" role="tabpanel" aria-labelledby="bm-tab-sheet" hidden></div>
   </section>
 
@@ -90,11 +93,14 @@
       <div class="bm-lbar-mid">
         <div class="bm-lbar-row"><span class="bm-ltitle" id="bm-ltitle"></span><span class="bm-counter" id="bm-counter"></span></div>
         <div class="bm-progress" id="bm-progress" role="progressbar" aria-label="Så långt har du kommit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bm-progress-fill"></i></div>
+        <div class="bm-testnav" id="bm-testnav" role="group" aria-label="Provets uppgifter" hidden></div>
       </div>
+      <button type="button" class="bm-btn bm-btn-quiet bm-btn-small" id="bm-cheat" data-on-click="bm:cheat" hidden>Fusklapp</button>
     </div>
     <div class="bm-screen" id="bm-screen"></div>
     <div class="bm-foot" id="bm-foot">
       <p class="bm-feedback" id="bm-feedback" role="status" aria-live="polite"></p>
+      <div class="bm-keys" id="bm-keys" hidden></div>
       <div class="bm-footbtns">
         <button type="button" class="bm-btn bm-btn-quiet" id="bm-hint" data-on-click="bm:hint" hidden>Ledtråd</button>
         <button type="button" class="bm-btn bm-btn-quiet" id="bm-alt" data-on-click="bm:alt" hidden></button>
@@ -103,7 +109,7 @@
     </div>
   </section>
 
-  <!-- A lesson is over. -->
+  <!-- A lesson, a practice or a test is over. -->
   <section class="bm-finish" id="bm-finish" aria-label="Klart" hidden></section>
 </main>
 </div>
@@ -117,22 +123,28 @@
     <p>Blockmodellen är ett sätt att lösa textuppgifter genom att rita dem. Du ritar block som visar hur mycket något är, och ser sedan hur du ska räkna. Metoden kommer från Singapore och används i många svenska skolor.</p>
     <h3>Så använder du sidan</h3>
     <ul>
-      <li><b>Lektioner.</b> Börja med <i>Kom igång</i>, eller gå direkt till det ni håller på med i skolan. Varje kapitel har tre lektioner: <i>Så funkar det</i> förklarar och visar ett exempel steg för steg, i <i>Rita själv</i> gör du alla stegen och sidan kollar vart och ett, och i <i>Lös uppgifter</i> svarar du först och ritar modellen om du behöver hjälp.</li>
-      <li><b>Träna.</b> Nya uppgifter varje gång, av en sort eller blandade. Talen slumpas, så uppgifterna tar aldrig slut.</li>
-      <li><b>Fusklapp.</b> De åtta stegen, alla modellerna, vanliga misstag och ord att kunna på en sida. Skriv gärna ut den.</li>
+      <li><b>Lektioner.</b> Börja med <i>Kom igång</i>, eller gå direkt till det ni håller på med i skolan. <i>Så funkar det</i> förklarar och visar ett exempel steg för steg. I <i>Rita själv</i> gör du alla stegen och sidan kollar vart och ett. I <i>Lös uppgifter</i> svarar du först, och tar det steg för steg om du behöver hjälp. <i>Svårare uppgifter</i> kan du spara till sist.</li>
+      <li><b>Träna.</b> Nya uppgifter varje gång, av en sort eller blandade. Talen slumpas, så uppgifterna tar aldrig slut. Under <i>Kluriga uppgifter</i> kommer de sorter du har missat, med nya tal, tills du klarar dem. <i>Prov</i> är sex uppgifter utan ledtrådar: du kan gå fram och tillbaka mellan dem, och får veta hur det gick när du lämnar in.</li>
+      <li><b>Rita.</b> En tavla för uppgifterna i matteboken. Rita blocken, skriv in talen du vet och sätt ett frågetecken där det du söker ska stå. Sidan säger om modellen räcker för att räkna ut svaret, och om ditt svar stämmer med den. Dina 30 senaste modeller sparas.</li>
+      <li><b>Fusklapp.</b> De åtta stegen, alla modellerna, vanliga misstag och ord att kunna. Skriv gärna ut den: den ryms på de två sidorna av ett papper. I en lektion finns den högst upp.</li>
     </ul>
     <h3>Tips</h3>
     <ul>
       <li>Rita på papper också. Det är så du gör i skolan och på proven.</li>
+      <li>När du löser en uppgift kan du rita modellen bredvid den. Tryck på <b>Kolla modellen</b> om du vill veta om den stämmer med uppgiften. Det räknas inte som hjälp.</li>
       <li>Kör du fast? Tryck på <b>Ledtråd</b>. Steget räknas då inte som rätt direkt, men du lär dig lika mycket.</li>
+      <li>Lämnar du en lektion mitt i kan du fortsätta där du var. Knappen finns överst bland lektionerna.</li>
       <li>Skriver du ditt namn under inställningarna är det ibland du som är med i uppgifterna.</li>
-      <li>Knappen med högtalaren läser upp uppgiften, om webbläsaren har en svensk röst.</li>
+      <li>Knappen med högtalaren läser upp uppgiften, om webbläsaren har en svensk röst. Tryck en gång till för att sluta.</li>
     </ul>
+    <h3>Med tangentbordet</h3>
+    <p>Enter kollar svaret och går vidare. Med Tab kommer du till nästa knapp eller plats i modellen, och med piltangenterna väljer du bland flikarna.</p>
     <h3>Stjärnor, märken och dagar i rad</h3>
-    <p>Varje lektion ger en till tre stjärnor, efter hur mycket som blev rätt på första försöket. En lektion går inte att misslyckas med, och den går alltid att göra om. Övar du varje dag växer raden av dagar. Tryck på siffrorna högst upp för att se dina märken.</p>
+    <p>Varje lektion ger en till tre stjärnor, efter hur mycket som blev rätt på första försöket. En lektion går inte att misslyckas med, och den går alltid att göra om. Övar du varje dag växer raden av dagar. Tryck på siffrorna högst upp för att se vilka dagar du har övat, hur det går för varje sort och dina märken.</p>
     <h3>För vuxna</h3>
     <p>Sidan följer den arbetsgång i åtta steg som många svenska skolor använder (se länkarna nedan). Hjälpen trappas ner: först ett exempel som sidan visar, sedan uppgifter där blocken redan är ritade, sedan uppgifter där eleven gör alla stegen själv, och sist uppgifter där eleven svarar först och ritar bara om det behövs. Uppgifterna är skrivna för sidan, och talen slumpas fram så att varje uppgift går jämnt ut.</p>
-    <p>Stjärnor, märken, dagar i rad, namn och inställningar sparas bara i den här webbläsaren. Inget skickas någonstans.</p>
+    <p>Under <b>Träna</b> finns arbetsblad att skriva ut, med plats att rita och ett facit med modeller. Webbläsarens egen utskrift ger det som visas: uppgiften med sin modell, den egna modellen eller fusklappen.</p>
+    <p>Stjärnor, märken, dagar i rad, egna modeller, namn och inställningar sparas bara i den här webbläsaren. Inget skickas någonstans. Vill du flytta det som är gjort till en annan enhet finns en länk under <b>Inställningar</b>. En länk till en egen modell innehåller hela modellen, och det som står i den är allt som följer med.</p>
     <h3>Läs mer</h3>
     <ul>
       <li><a href="https://ncm.gu.se/2023blockmodellen/arbetsgang" target="_blank" rel="noopener">Blockmodellen: arbetsgång</a>, NCM. Ur Cecilia Christiansen och Doris Lindberg, <i>En hel del textuppgifter – Singaporemetoden</i>.</li>
@@ -159,12 +171,19 @@
       </div>
     </fieldset>
     <fieldset class="bm-set">
-      <legend>Uppläsning</legend>
-      <label class="bm-check"><input type="checkbox" id="bm-set-speech" name="bm-speech" data-on-change="bm:setting"><span>Knapp som läser upp uppgiften<small id="bm-speech-note"></small></span></label>
+      <legend>Hjälpmedel</legend>
+      <label class="bm-tick"><input type="checkbox" id="bm-set-speech" name="bm-speech" data-on-change="bm:setting"><span>Knapp som läser upp uppgiften<small id="bm-speech-note"></small></span></label>
+      <div class="bm-radios" role="radiogroup" aria-labelledby="bm-pad-label">
+        <span id="bm-pad-label">Siffror på skärmen<small>Så att skärmens tangentbord inte täcker modellen.</small></span>
+        <label><input type="radio" name="bm-pad" value="auto" data-on-change="bm:setting"><span>på pekskärm</span></label>
+        <label><input type="radio" name="bm-pad" value="on" data-on-change="bm:setting"><span>alltid</span></label>
+        <label><input type="radio" name="bm-pad" value="off" data-on-change="bm:setting"><span>aldrig</span></label>
+      </div>
     </fieldset>
     <fieldset class="bm-set">
-      <legend>För vuxna</legend>
+      <legend>Det du har gjort</legend>
       <div class="bm-setrow">
+        <button type="button" class="bm-btn bm-btn-quiet" data-on-click="bm:move">Flytta till en annan enhet …</button>
         <button type="button" class="bm-btn bm-btn-quiet" data-on-click="bm:reset">Börja om från början …</button>
       </div>
     </fieldset>
@@ -176,7 +195,7 @@
 
 <dialog class="bm-dialog" id="bm-badges" aria-labelledby="bm-badges-title">
   <div class="bm-dialog-head">
-    <h2 id="bm-badges-title">Dina märken</h2>
+    <h2 id="bm-badges-title">Så går det</h2>
     <button type="button" class="bm-iconbtn" data-on-click="bm:close" aria-label="Stäng">✕</button>
   </div>
   <div class="bm-dialog-body" id="bm-badge-body"></div>
@@ -193,6 +212,44 @@
   </div>
 </dialog>
 
+<!-- The cheat sheet beside a problem. -->
+<dialog class="bm-dialog" id="bm-cheatbox" aria-labelledby="bm-cheat-title">
+  <div class="bm-dialog-head">
+    <h2 id="bm-cheat-title">Fusklapp</h2>
+    <button type="button" class="bm-iconbtn" data-on-click="bm:close" aria-label="Stäng">✕</button>
+  </div>
+  <div class="bm-dialog-body" id="bm-cheat-body"></div>
+</dialog>
+
+<!-- Problems on paper. -->
+<dialog class="bm-dialog" id="bm-work" aria-labelledby="bm-work-title">
+  <div class="bm-dialog-head">
+    <h2 id="bm-work-title">Arbetsblad</h2>
+    <button type="button" class="bm-iconbtn" data-on-click="bm:close" aria-label="Stäng">✕</button>
+  </div>
+  <div class="bm-dialog-body" id="bm-work-body"></div>
+</dialog>
+
+<!-- A link to copy or to send. -->
+<dialog class="bm-dialog" id="bm-link" aria-labelledby="bm-link-title">
+  <div class="bm-dialog-head">
+    <h2 id="bm-link-title"></h2>
+    <button type="button" class="bm-iconbtn" data-on-click="bm:close" aria-label="Stäng">✕</button>
+  </div>
+  <div class="bm-dialog-body">
+    <p id="bm-link-text"></p>
+    <input type="text" class="bm-linkurl" id="bm-link-url" readonly aria-label="Länken" spellcheck="false">
+    <p class="bm-link-say" id="bm-link-say" role="status"></p>
+    <div class="bm-dialog-foot">
+      <button type="button" class="bm-btn bm-btn-quiet" id="bm-link-share" data-on-click="bm:shareLink">Skicka …</button>
+      <button type="button" class="bm-btn bm-btn-go" data-on-click="bm:copyLink">Kopiera länken</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- What a printer gets, and nobody sees on the screen. -->
+<div id="bm-paper" class="bm-light" aria-hidden="true"></div>
+
 <div id="kvotmap"></div>
 
 <footer></footer>
@@ -202,10 +259,17 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261221b"></script>
-<script src="./blockmodellen/js/blockmodellen-problems.js?v=20261125"></script>
-<script src="./blockmodellen/js/blockmodellen-draw.js?v=20261125"></script>
-<script src="./blockmodellen/js/blockmodellen-game.js?v=20261125"></script>
-<script src="./blockmodellen/js/blockmodellen.js?v=20261125"></script>
+<script src="./blockmodellen/js/blockmodellen-problems.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-draw.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-game.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-own.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-dom.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-sheet.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-results.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-board.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-paper.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-rita.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen.js?v=20261222"></script>
 <script>
   KVOT.renderHeader('Blockmodellen');
   KVOT.renderNav('blockmodellen.html');

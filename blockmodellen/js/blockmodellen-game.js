@@ -9,9 +9,11 @@
      blank, validate
                     what is kept between visits, and a check of what was
                     read back (localStorage can hold anything);
-     solved, finishLesson
-                    a problem solved, a lesson done: the counts, the days
-                    in a row, the badges.
+     solved, finishLesson, finishTest
+                    a problem solved, a lesson or a test done: the counts,
+                    the days in a row, the badges;
+     carry, merge   what has been done, made short enough for a link, and
+                    put together with what another device has.
 
    Nothing here is hard on the pupil: a lesson cannot be failed, a step can
    be tried again until it is right, and the days in a row only ever say
@@ -42,35 +44,100 @@ const BM_GAME = (() => {
 
   const SETTINGS = Object.freeze({
     name: '',          // the pupil's name, used in some of the problems
-    pron: 'hen',       // what the problems call her: 'hon', 'han' or 'hen'
+    pron: 'hen',       // what the problems call the pupil: 'hon', 'han' or 'hen'
     speech: true,      // a button that reads the problem aloud, where a Swedish voice exists
-    level: 1,          // practice: 1 the first problems of each kind, 2 all of them
+    level: 1,          // practice: 1 the first problems of each kind, 2 those and the next, 3 the next and the hardest
+    way: 'solve',      // practice of one kind: 'solve' the answer first, 'draw' every step of the model
+    pad: 'auto',       // number keys on the page: 'auto' where a finger is what points, 'on', 'off'
   });
+  const WAYS = ['solve', 'draw'], PADS = ['auto', 'on', 'off'];
 
   function blank() {
     return {
       v: 1,
       lessons: {},                         // id -> { stars, times }
+      last: null,                          // the lesson done last: what comes next is after it
       types: {},                           // kind -> { tries, right }: answered first, right the first time
       solved: 0,                           // problems solved, in all
       days: {},                            // day -> problems solved that day
       streak: { count: 0, last: null, best: 0 },
       run: { now: 0, best: 0 },            // right the first time, in a row
       badges: {},                          // id -> the day it was earned
-      flags: {},                           // steps: the eight steps in order without a slip; built: a model drawn alone; mixed
+      flags: {},                           // FLAGS below: what a badge is for that no count tells
+      tricky: {},                          // template -> the day it was missed: solved since without help, it is gone
+      tests: [],                           // { day, right, of }: the tests handed in, the last twenty
+      open: null,                          // the lesson, practice or test under way, to go on with
       settings: Object.assign({}, SETTINGS),
     };
   }
 
+  /* steps: the eight steps in order without a slip; built: a model drawn
+     alone; mixed, hard: such a lesson done; again: a kind of problem once
+     missed, now solved; allright: a test without a fault; own: a model of
+     the pupil's own that gave the pupil's answer. */
+  const FLAGS = ['steps', 'built', 'mixed', 'hard', 'again', 'allright', 'own'];
+
   const count = (v, max) => (Number.isFinite(v) && v >= 0 ? Math.min(max, Math.floor(v)) : 0);
   const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
   const ID = /^[\w-]{1,40}$/;
+  const PRONS = ['hon', 'han', 'hen'];
 
   /* A name for the problems: letters, spaces and hyphens, at most 20. */
   function cleanName(s) {
     if (typeof s !== 'string') return '';
     const t = s.normalize('NFC').replace(/[^\p{L}\p{M} '-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 20);
     return t ? t[0].toUpperCase() + t.slice(1) : '';
+  }
+
+  /*
+     The run under way, as it is kept:
+
+       { kind: 'lesson' | 'practice' | 'test', id, type, level, way, day,
+         screens: [{ k: 'card', n } | { k: 'order' } | { k: 'problem', mode, tid, seed, own }],
+         i        the screen to go on with; one past the last: all are done
+         items    of the steps done, right the first time or not
+         results  of the problems done, { n: its screen, how, answer }
+         answers  a test's answers so far, { screen: number }
+         sketches the pupil's own drawings beside its problems, { screen:
+                  a model as blockmodellen-own.js writes it for a link } }
+
+     own is the name the problem was made with, { name, pron } or null: the
+     same seed with another name is another problem. Only its shape is
+     looked at here; the page asks BM_PROBLEMS whether there still is such a
+     problem.
+  */
+  const MODES = ['demo', 'fill', 'guided', 'solve', 'mixed', 'test'];
+  const HOWS = ['first', 'later', 'help', 'shown', 'wrong', 'none'];
+  function cleanOpen(raw) {
+    if (!isObject(raw) || !['lesson', 'practice', 'test'].includes(raw.kind) || !Array.isArray(raw.screens)) return null;
+    const id = v => (typeof v === 'string' && ID.test(v) ? v : null);
+    const n = raw.screens.length;
+    if (!n || n > 40 || !Number.isInteger(raw.i) || raw.i < 0 || raw.i > n) return null;
+    const screens = [];
+    for (const s of raw.screens) {
+      if (!isObject(s)) return null;
+      if (s.k === 'card' && Number.isInteger(s.n) && s.n >= 0) screens.push({ k: 'card', n: s.n });
+      else if (s.k === 'order') screens.push({ k: 'order' });
+      else if (s.k === 'problem' && MODES.includes(s.mode) && id(s.tid) && Number.isInteger(s.seed) && s.seed > 0) {
+        const name = isObject(s.own) ? cleanName(s.own.name) : '';
+        screens.push({ k: 'problem', mode: s.mode, tid: s.tid, seed: s.seed, own: name ? { name, pron: PRONS.includes(s.own.pron) ? s.own.pron : 'hen' } : null });
+      } else return null;
+    }
+    if (raw.kind === 'lesson' && !id(raw.id)) return null;
+    const answers = {};
+    if (isObject(raw.answers)) for (let j = 0; j < n; j++) if (Number.isFinite(raw.answers[j])) answers[j] = raw.answers[j];
+    const sketches = {};
+    if (isObject(raw.sketches)) for (let j = 0; j < n; j++) if (typeof raw.sketches[j] === 'string' && /^[\w-]{1,6000}$/.test(raw.sketches[j])) sketches[j] = raw.sketches[j];
+    return {
+      kind: raw.kind, id: id(raw.id), type: id(raw.type), level: [1, 2, 3].includes(raw.level) ? raw.level : 1, way: WAYS.includes(raw.way) ? raw.way : 'solve',
+      day: typeof raw.day === 'string' && DAY.test(raw.day) ? raw.day : null,
+      screens, i: raw.i,
+      items: (Array.isArray(raw.items) ? raw.items : []).slice(0, 400).map(v => v === true),
+      results: (Array.isArray(raw.results) ? raw.results : []).slice(0, 40)
+        .filter(q => isObject(q) && HOWS.includes(q.how) && Number.isInteger(q.n) && screens[q.n] && screens[q.n].k === 'problem')
+        .map(q => ({ n: q.n, how: q.how, answer: Number.isFinite(q.answer) ? q.answer : null })),
+      answers, sketches,
+    };
   }
 
   /* Whatever was stored, made into a store the page can trust. */
@@ -97,6 +164,7 @@ const BM_GAME = (() => {
         s.lessons[k] = { stars: Math.max(0, Math.min(3, count(e.stars, 3))), times: count(e.times, 1e6) };
       }
     }
+    if (typeof raw.last === 'string' && s.lessons[raw.last]) s.last = raw.last;
     if (isObject(raw.types)) {
       for (const k of KINDS) {
         const e = raw.types[k];
@@ -111,14 +179,24 @@ const BM_GAME = (() => {
       }
     }
     if (isObject(raw.flags)) {
-      for (const k of ['steps', 'built', 'mixed']) if (raw.flags[k] === true) s.flags[k] = true;
+      for (const k of FLAGS) if (raw.flags[k] === true) s.flags[k] = true;
     }
+    if (isObject(raw.tricky)) {
+      for (const k of Object.keys(raw.tricky).slice(0, 200)) if (ID.test(k) && typeof raw.tricky[k] === 'string' && DAY.test(raw.tricky[k])) s.tricky[k] = raw.tricky[k];
+    }
+    if (Array.isArray(raw.tests)) {
+      s.tests = raw.tests.filter(t => isObject(t) && typeof t.day === 'string' && DAY.test(t.day) && count(t.of, 100) > 0)
+        .map(t => ({ day: t.day, right: Math.min(count(t.right, 100), count(t.of, 100)), of: count(t.of, 100) })).slice(-20);
+    }
+    s.open = cleanOpen(raw.open);
     if (isObject(raw.settings)) {
       const t = raw.settings;
       s.settings.name = cleanName(t.name);
-      if (['hon', 'han', 'hen'].includes(t.pron)) s.settings.pron = t.pron;
+      if (PRONS.includes(t.pron)) s.settings.pron = t.pron;
       if (typeof t.speech === 'boolean') s.settings.speech = t.speech;
-      if (t.level === 1 || t.level === 2) s.settings.level = t.level;
+      if ([1, 2, 3].includes(t.level)) s.settings.level = t.level;
+      if (WAYS.includes(t.way)) s.settings.way = t.way;
+      if (PADS.includes(t.pad)) s.settings.pad = t.pad;
     }
     return s;
   }
@@ -130,9 +208,13 @@ const BM_GAME = (() => {
     return last === today || last === addDays(today, -1) ? store.streak.count : 0;
   }
 
-  /* Something was done today: the days in a row go on (or start again). */
+  /* Something was done today: the day is noted, and the days in a row go on
+     (or start again). */
   function touch(store, today) {
     const before = streakNow(store, today);
+    if (!store.days[today]) store.days[today] = 0;
+    const days = Object.keys(store.days).sort();
+    for (const d of days.slice(0, Math.max(0, days.length - 400))) delete store.days[d];
     if (store.streak.last !== today) {
       store.streak.count = before + 1;
       store.streak.last = today;
@@ -178,6 +260,11 @@ const BM_GAME = (() => {
     { id: 'brak', title: 'Bråkproffs', how: 'Få tre stjärnor på alla lektioner om bråk', icon: 'pie',
       test: c => { const ids = c.units.filter(u => u.id === 'brak' || u.id === 'rest').flatMap(u => u.lessons); return ids.length > 0 && ids.every(id => c.store.lessons[id] && c.store.lessons[id].stars === 3); } },
     { id: 'stars50', title: 'Stjärnhimmel', how: 'Samla 50 stjärnor', icon: 'star', test: c => totalStars(c.store) >= 50 },
+    { id: 'hard', title: 'Utmanaren', how: 'Klara en lektion med svårare uppgifter', icon: 'peak', test: c => !!c.store.flags.hard },
+    { id: 'again', title: 'Revansch', how: 'Lös en klurig uppgift som du missat förut', icon: 'again', test: c => !!c.store.flags.again },
+    { id: 'test', title: 'Provdags', how: 'Lämna in ett prov', icon: 'sheet', test: c => c.store.tests.length > 0 },
+    { id: 'allright', title: 'Alla rätt', how: 'Få alla rätt på ett prov', icon: 'trophy', test: c => !!c.store.flags.allright },
+    { id: 'own', title: 'Egen modell', how: 'Rita en egen modell och räkna ut svaret', icon: 'pencil', test: c => !!c.store.flags.own },
   ];
 
   /* Badges earned now and not before: marked in the store, and returned. */
@@ -194,18 +281,24 @@ const BM_GAME = (() => {
   /* ── What happened ────────────────────────────────────────────────────── */
 
   /*
-     A problem solved. info: { type, counts, first, built } - counts: it
-     was answered first (solve or mixed), so it says how well the pupil
-     knows its kind; first: right the first time, without help; built: the
-     whole model was drawn by the pupil.
+     A problem solved. info: { type, tid, counts, first, built, wrong } -
+     counts: it was answered first (solve, mixed or test), so it says how
+     well the pupil knows its kind; first: right the first time, without
+     help; built: the whole model was drawn by the pupil; wrong: it was
+     handed in wrong in a test, so it is tried and not solved. A template
+     missed is noted, and forgotten when it is solved without help.
   */
   function solved(store, today, info, ctx) {
     const i = info || {};
-    store.solved++;
-    store.days[today] = (store.days[today] || 0) + 1;
-    const days = Object.keys(store.days).sort();
-    for (const d of days.slice(0, Math.max(0, days.length - 400))) delete store.days[d];
     const streak = touch(store, today);
+    if (!i.wrong) {
+      store.solved++;
+      store.days[today]++;
+    }
+    if (i.counts && i.tid && ID.test(i.tid)) {
+      if (!i.first) store.tricky[i.tid] = store.tricky[i.tid] || today;
+      else if (store.tricky[i.tid]) { delete store.tricky[i.tid]; store.flags.again = true; }
+    }
     if (i.counts && KINDS.includes(i.type)) {
       const t = store.types[i.type] || (store.types[i.type] = { tries: 0, right: 0 });
       t.tries++;
@@ -222,15 +315,110 @@ const BM_GAME = (() => {
     const n = stars(accuracy);
     const old = store.lessons[id];
     store.lessons[id] = { stars: Math.max(n, old ? old.stars : 0), times: (old ? old.times : 0) + 1 };
+    store.last = id;
     if (e.steps) store.flags.steps = true;
     if (e.mixed) store.flags.mixed = true;
+    if (e.hard) store.flags.hard = true;
     const streak = touch(store, today);
     return { stars: n, best: store.lessons[id].stars, firstTime: !old, streak, badges: award(store, today, ctx) };
   }
 
+  /* A test handed in, its problems counted one by one with solved(). */
+  function finishTest(store, right, of, today, ctx) {
+    store.tests.push({ day: today, right, of });
+    store.tests = store.tests.slice(-20);
+    if (of > 0 && right === of) store.flags.allright = true;
+    const streak = touch(store, today);
+    return { streak, badges: award(store, today, ctx) };
+  }
+
+  /* The templates missed, the one missed longest ago first. */
+  const trickyList = store => Object.keys(store.tricky).sort((a, b) => (store.tricky[a] < store.tricky[b] ? -1 : store.tricky[a] > store.tricky[b] ? 1 : a < b ? -1 : 1));
+
+  /* ── To another device and back ───────────────────────────────────────── */
+
+  const CARRY_DAYS = 90;
+  /* What has been done, short: { v, l: lessons, t: kinds, s: solved, d: the
+     last ninety days, r: streak and run, b: badges, f: flags, k: tricky,
+     p: tests }. The name and the settings stay where they are. */
+  function carry(store) {
+    const days = Object.keys(store.days).sort().slice(-CARRY_DAYS);
+    return {
+      v: 1,
+      l: Object.entries(store.lessons).map(([k, e]) => `${k}.${e.stars}.${e.times}`),
+      t: Object.entries(store.types).map(([k, e]) => `${k}.${e.tries}.${e.right}`),
+      s: store.solved,
+      d: days.map(k => `${k.replace(/-/g, '')}.${store.days[k]}`),
+      r: [store.streak.count, store.streak.last, store.streak.best, store.run.now, store.run.best],
+      b: Object.entries(store.badges).map(([k, d]) => `${k}.${d.replace(/-/g, '')}`),
+      f: FLAGS.filter(k => store.flags[k]),
+      k: Object.entries(store.tricky).map(([k, d]) => `${k}.${d.replace(/-/g, '')}`),
+      p: store.tests.map(t => [t.day, t.right, t.of]),
+    };
+  }
+  /* And read again: a store, or null when it is none. */
+  function uncarry(raw) {
+    if (!isObject(raw) || raw.v !== 1) return null;
+    const list = v => (Array.isArray(v) ? v.filter(s => typeof s === 'string').map(s => s.split('.')) : []);
+    const day = s => (/^\d{8}$/.test(s || '') ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : null);
+    const r = Array.isArray(raw.r) ? raw.r : [];
+    const from = (v, fn) => Object.fromEntries(list(v).map(fn));
+    return validate({
+      lessons: from(raw.l, a => [a[0], { stars: Number(a[1]), times: Number(a[2]) }]),
+      types: from(raw.t, a => [a[0], { tries: Number(a[1]), right: Number(a[2]) }]),
+      solved: raw.s,
+      days: from(raw.d, a => [day(a[0]), Number(a[1])]),
+      streak: { count: r[0], last: r[1], best: r[2] }, run: { now: r[3], best: r[4] },
+      badges: from(raw.b, a => [a[0], day(a[1])]),
+      flags: Object.fromEntries((Array.isArray(raw.f) ? raw.f : []).map(k => [k, true])),
+      tricky: from(raw.k, a => [a[0], day(a[1])]),
+      tests: (Array.isArray(raw.p) ? raw.p : []).filter(Array.isArray).map(a => ({ day: a[0], right: a[1], of: a[2] })),
+    });
+  }
+
+  /* The days in a row that end at `last`, and the longest there have been. */
+  function rows(days) {
+    const keys = Object.keys(days).sort();
+    let now = 0, best = 0, prev = null;
+    for (const k of keys) {
+      now = prev && addDays(prev, 1) === k ? now + 1 : 1;
+      best = Math.max(best, now);
+      prev = k;
+    }
+    return { count: now, last: prev, best };
+  }
+
+  /* What two devices have, put together: of each thing the most, so that
+     the same link opened twice adds nothing the second time. The name, the
+     settings and the run under way are this one's. */
+  function merge(store, other, today, ctx) {
+    const out = validate(JSON.parse(JSON.stringify(store)));
+    for (const [k, e] of Object.entries(other.lessons)) {
+      const mine = out.lessons[k] || { stars: 0, times: 0 };
+      out.lessons[k] = { stars: Math.max(mine.stars, e.stars), times: Math.max(mine.times, e.times) };
+    }
+    for (const [k, e] of Object.entries(other.types)) if (!out.types[k] || e.tries > out.types[k].tries) out.types[k] = { tries: e.tries, right: e.right };
+    const days = Object.assign({}, out.days);
+    for (const [k, n] of Object.entries(other.days)) days[k] = Math.max(days[k] || 0, n);
+    out.days = Object.fromEntries(Object.entries(days).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-400));
+    out.solved = Math.max(out.solved, other.solved, Object.values(out.days).reduce((a, b) => a + b, 0));
+    const r = rows(out.days);
+    const both = [store.streak, other.streak].filter(s => s.last).sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : b.count - a.count))[0];
+    if (both) out.streak = both.last === r.last && r.count > both.count ? { count: r.count, last: r.last, best: 0 } : { count: both.count, last: both.last, best: 0 };
+    out.streak.best = Math.max(out.streak.count, store.streak.best, other.streak.best, r.best);
+    out.run.best = Math.max(out.run.best, other.run.best);
+    for (const [k, d] of Object.entries(other.badges)) if (!out.badges[k] || d < out.badges[k]) out.badges[k] = d;
+    for (const k of FLAGS) if (other.flags[k]) out.flags[k] = true;
+    for (const [k, d] of Object.entries(other.tricky)) if (!out.tricky[k] || d < out.tricky[k]) out.tricky[k] = d;
+    const seen = new Set(out.tests.map(t => JSON.stringify(t)));
+    out.tests = out.tests.concat(other.tests.filter(t => !seen.has(JSON.stringify(t)))).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)).slice(-20);
+    award(out, today, ctx);
+    return out;
+  }
+
   return {
-    stars, dayKey, addDays, SETTINGS, KINDS, blank, validate, cleanName, streakNow, touch, totalStars,
-    weakTypes, BADGES, award, solved, finishLesson,
+    stars, dayKey, addDays, SETTINGS, WAYS, PADS, KINDS, FLAGS, blank, validate, cleanName, streakNow, touch, totalStars,
+    weakTypes, trickyList, BADGES, award, solved, finishLesson, finishTest, carry, uncarry, merge,
   };
 })();
 

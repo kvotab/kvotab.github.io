@@ -10,18 +10,26 @@
      3 draw the block or blocks          7 work it out
      4 read it again                     8 answer; is it reasonable?
 
-   A problem is shown in one of five ways, the help fading as the pupil
+   A problem is shown in one of six ways, the help fading as the pupil
    goes on:
 
      demo     a worked example: the page does each step and says why;
      fill     the blocks are drawn, the pupil does the rest (5 to 8);
      guided   the pupil does every step, the page checking each;
-     solve    the answer first; drawing the model step by step is help;
-     mixed    which model fits, then as solve.
+     solve    the answer first; the pupil may draw a model of their own
+              beside it, and the page's steps, one by one, are help;
+     mixed    which model fits, then as solve;
+     test     the answer only, and no word on it until all are handed in.
 
-   The problems are in blockmodellen-problems.js, the drawing in
-   blockmodellen-draw.js, what is kept between visits in
-   blockmodellen-game.js. This file is the page.
+   A run is a lesson, a practice or a test: its screens, one at a time. It
+   is kept as it goes (store.open), and has an address, so that the
+   browser's Back leaves it, and a page loaded again goes on with it.
+
+   What the other files have: blockmodellen-problems.js the problems, -draw
+   the drawing, -game what is kept between visits, -own the pupil's own
+   models, -dom the small tools, -sheet the cheat sheet, -results how it is
+   going, -board the board a model is drawn on, -rita the tab for models of
+   one's own, -paper what is printed. This file is the page.
    ========================================================================== */
 
 const BM = (() => {
@@ -30,8 +38,12 @@ const BM = (() => {
   const P = BM_PROBLEMS;
   const D = BM_DRAW;
   const G = BM_GAME;
+  const O = BM_OWN;
+  const S = BM_SHEET;
+  const R = BM_RESULTS;
+  const { h, rich, fracEl, mascot, starsEl, lineEl, workEl, answerEl, seg, setSeg, rowKeys, pad, sizedSvg, fitSoon, refit } = BM_DOM;
   const KEY = 'blockmodellen.v1';
-  const UNITS_CTX = P.UNITS.map(u => ({ id: u.id, lessons: u.lessons.map(l => l.id) }));
+  const CTX = { units: P.UNITS.map(u => ({ id: u.id, lessons: u.lessons.map(l => l.id) })) };
   const typeOf = id => P.TYPES.find(t => t.id === id);
 
   let store = G.blank();
@@ -40,6 +52,11 @@ const BM = (() => {
   let tab = 'path';
   let run = null;           // the lesson or practice under way
   let play = null;          // the problem on screen
+  let rita = null;          // the tab for the pupil's own models
+  let lastField = null;     // the number field written in last: the number keys write there
+  let leaving = false;      // Back has been asked for by the page itself
+  let speaking = null;      // what is being read aloud
+  let printing = 0;         // when a button put something on the paper
   let clock = null;         // the tests' day
   let seedSeq = null;       // the tests' seeds
   let voice = null;         // a Swedish voice to read aloud with
@@ -54,85 +71,7 @@ const BM = (() => {
   const today = () => clock || G.dayKey(new Date());
   const own = () => (store.settings.name ? { name: store.settings.name, pron: store.settings.pron } : null);
 
-  /* ── Small tools ──────────────────────────────────────────────────────── */
-
-  function h(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v === null || v === undefined || v === false) continue;
-      if (k === 'class') e.className = v;
-      else if (k === 'text') e.textContent = v;
-      else if (k === 'icon') e.innerHTML = ICON[v] || '';
-      else e.setAttribute(k, v === true ? '' : v);
-    }
-    for (const kid of kids.flat()) {
-      if (kid === null || kid === undefined || kid === false) continue;
-      e.append(kid);
-    }
-    return e;
-  }
-
-  /* A fraction as it is printed: the numerator over the denominator. */
-  function fracEl(n, d) {
-    return h('span', { class: 'bm-frac', role: 'img', 'aria-label': P.fracWords(n, d) },
-      h('span', { class: 'bm-frac-n', text: String(n), 'aria-hidden': 'true' }),
-      h('span', { class: 'bm-frac-d', text: String(d), 'aria-hidden': 'true' }));
-  }
-
-  /* The page's own markup in its texts: **bold** and [3/5]. */
-  function rich(text) {
-    const frag = document.createDocumentFragment();
-    const re = /\*\*(.+?)\*\*|\[(\d+)\/(\d+)\]/g;
-    let at = 0;
-    let m;
-    while ((m = re.exec(text))) {
-      if (m.index > at) frag.append(text.slice(at, m.index));
-      if (m[1] !== undefined) frag.append(h('b', {}, rich(m[1])));
-      else frag.append(fracEl(Number(m[2]), Number(m[3])));
-      at = re.lastIndex;
-    }
-    if (at < text.length) frag.append(text.slice(at));
-    return frag;
-  }
-
-  const svgIcon = (body, more) => `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"${more || ''}>${body}</svg>`;
-  const ICON = {
-    star: svgIcon('<path fill="currentColor" stroke-width="1.4" d="M12 2.9l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.3l-5.6 3 1.1-6.3L2.9 9.6l6.3-.9z"/>'),
-    flame: svgIcon('<path fill="currentColor" stroke-width="1.2" d="M12.4 2.6c.5 3.2 5 5.3 5 10.4a5.4 5.4 0 0 1-10.8 0c0-2 .8-3.5 2-4.7.1 1.5.7 2.5 1.7 3 .1-3.3.7-6.3 2.1-8.7z"/>'),
-    check: svgIcon('<path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2.6"/>'),
-    book: svgIcon('<path d="M4 5.5c2.8-1 5.5-.8 8 1 2.5-1.8 5.2-2 8-1v13c-2.8-1-5.5-.8-8 1-2.5-1.8-5.2-2-8-1z"/><path d="M12 6.5v13"/>'),
-    steps: svgIcon('<path d="M4 6h3M4 12h3M4 18h3"/><path d="M10 6h10M10 12h10M10 18h10"/>'),
-    pencil: svgIcon('<path d="M4 20l1-4.5L16.2 4.3a2 2 0 0 1 2.8 0l.7.7a2 2 0 0 1 0 2.8L8.5 19z"/><path d="M14.5 6l3.5 3.5"/>'),
-    target: svgIcon('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.6"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>'),
-    mix: svgIcon('<path d="M3 7h4c5 0 6 10 11 10h3M3 17h4c2 0 3-1.5 4-3.5M15 9.5C16 8 17 7 18 7h3"/><path d="M19 4.5L21.5 7 19 9.5M19 14.5l2.5 2.5-2.5 2.5"/>'),
-    flag: svgIcon('<path d="M6 21V4"/><path d="M6 4.5c4-2 7 2 11 0v8c-4 2-7-2-11 0"/>'),
-    blocks: svgIcon('<rect x="3" y="5" width="7" height="5" rx="1"/><rect x="10" y="5" width="7" height="5" rx="1"/><rect x="3" y="14" width="7" height="5" rx="1"/><rect x="10" y="14" width="11" height="5" rx="1"/>'),
-    trophy: svgIcon('<path d="M7.5 4h9v5.5a4.5 4.5 0 0 1-9 0z"/><path d="M7.5 5.5H4.3c0 3 1.3 4.7 3.7 5M16.5 5.5h3.2c0 3-1.3 4.7-3.7 5M12 14v3.5M8.5 20h7M9.5 17.5h5"/>'),
-    bolt: svgIcon('<path fill="currentColor" stroke-width="1.2" d="M13.5 2.5L5 13.5h6l-1.5 8 8.5-11h-6z"/>'),
-    map: svgIcon('<path d="M3.5 6.5l5.5-2.5 6 2.5 5.5-2.5v13.5L15 20l-6-2.5-5.5 2.5z"/><path d="M9 4v13.5M15 6.5V20"/>'),
-    pie: svgIcon('<path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12z"/><path d="M15 2.8A8.5 8.5 0 0 1 21.2 9H15z" fill="currentColor"/>'),
-    speak: svgIcon('<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke-width="1.4"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'),
-    print: svgIcon('<path d="M7 9V3.5h10V9"/><rect x="3.5" y="9" width="17" height="8" rx="2"/><path d="M7 14h10v6.5H7z"/>'),
-    help: svgIcon('<circle cx="12" cy="12" r="9"/><path d="M9.3 9.3a2.8 2.8 0 0 1 5.4.9c0 1.9-2.7 2.3-2.7 4.1"/><path d="M12 17.3v.2"/>'),
-    gear: svgIcon('<circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/>'),
-    arrow: svgIcon('<path d="M5 12h14M13 6l6 6-6 6"/>'),
-    plus: svgIcon('<path d="M12 5v14M5 12h14" stroke-width="2.4"/>'),
-    minus: svgIcon('<path d="M5 12h14" stroke-width="2.4"/>'),
-  };
   const KIND_ICON = { learn: 'book', steps: 'steps', build: 'pencil', solve: 'target', mixed: 'mix' };
-
-  /* The page's friend: a block with two bits, a face and feet. */
-  const MASCOT = '<svg viewBox="0 0 120 96" aria-hidden="true">'
-    + '<rect class="bm-mz-foot" x="30" y="76" width="16" height="10" rx="4"/><rect class="bm-mz-foot" x="74" y="76" width="16" height="10" rx="4"/>'
-    + '<rect class="bm-mz-a" x="10" y="20" width="50" height="58" rx="12"/><rect class="bm-mz-b" x="60" y="20" width="50" height="58" rx="12"/>'
-    + '<rect class="bm-mz-a" x="40" y="20" width="22" height="58"/><rect class="bm-mz-b" x="60" y="20" width="22" height="58"/>'
-    + '<rect class="bm-mz-line" x="10" y="20" width="100" height="58" rx="12"/><line class="bm-mz-line" x1="60" y1="20" x2="60" y2="78"/>'
-    + '<circle cx="44" cy="45" r="8" class="bm-mz-eye"/><circle cx="76" cy="45" r="8" class="bm-mz-eye"/>'
-    + '<circle cx="46" cy="46" r="3.6" class="bm-mz-pupil"/><circle cx="78" cy="46" r="3.6" class="bm-mz-pupil"/>'
-    + '<path d="M49 60q11 10 22 0" class="bm-mz-mouth"/><circle cx="34" cy="58" r="4" class="bm-mz-cheek"/><circle cx="86" cy="58" r="4" class="bm-mz-cheek"/>'
-    + '</svg>';
-  const mascot = cls => h('span', { class: `bm-mascot${cls ? ` ${cls}` : ''}` }, (() => { const s = h('span'); s.innerHTML = MASCOT; return s.firstChild; })());
-
   const RIGHT = ['Rätt!', 'Snyggt!', 'Precis!', 'Ja, det stämmer!', 'Bra!'];
   const praise = () => RIGHT[Math.floor(Math.random() * RIGHT.length)];
 
@@ -161,35 +100,6 @@ const BM = (() => {
     forh: 'Förhållandet säger hur många lika stora bitar var och en ska ha.',
   };
 
-  /* The cheat sheet's line for each kind. */
-  const SHEET = {
-    delhel: { pic: ['delhel', 0], when: 'tillsammans, sammanlagt, totalt, kvar, resten', how: 'Vet du delarna: lägg ihop. Vet du helheten och en del: ta bort delen.' },
-    jmf: { pic: ['jmf', 0], when: 'fler än, färre än, mer än, mindre än, skillnad', how: 'Blocken börjar på samma ställe. Skillnaden är biten som sticker ut.' },
-    lika: { pic: ['lika', 0], when: 'varje, var, per, styck, dela lika', how: 'En bit · antalet bitar = helheten. Helheten / antalet bitar = en bit.' },
-    ggr: { pic: ['ggr', 1], when: 'gånger så många, dubbelt så, hälften så', how: 'Räkna bitarna. 4 bitar → 48, då är 1 bit → 12.' },
-    sumdiff: { pic: ['sumdiff', 0], when: 'tillsammans … och … mer än', how: 'Ta bort skillnaden, så blir blocken lika långa. Dela sedan.' },
-    brak: { pic: ['brak', 2], when: '[3/5] av …', how: 'Nämnaren: så många lika stora bitar. Täljaren: så många markerade.' },
-    rest: { pic: ['rest', 0], when: '… av resten', how: 'Rita ett extrablock under resten och dela det i delar.' },
-    fore: { pic: ['fore', 0], when: 'från början, sedan, nu, kvar', how: 'Ett block före och ett efter. Leta efter det som är lika.' },
-    forh: { pic: ['forh', 0], when: 'förhållandet 2 : 3, procent', how: '2 : 3 är 2 bitar mot 3. Hela blocket är 100 %.' },
-  };
-  const MISTAKES = [
-    '**Svara på rätt sak.** Har du räknat ut 1 bit? Kolla om frågan gäller 1 bit eller flera.',
-    '**Fler än är inte gånger.** 17 fler är en bit till, inte dubbelt så långt.',
-    '**Låt blocken börja på samma ställe** när du jämför, annars syns inte skillnaden.',
-    '**Lika stora bitar ska se lika stora ut.** Annars lurar bilden dig.',
-    '**Av vad?** [3/7] av pärlorna är inte samma sak som [3/7] av de blå pärlorna.',
-    '**Dela inte summan mitt itu** när blocken är olika långa. Ta först bort skillnaden.',
-  ];
-  const WORDLIST = [
-    ['Helhet', 'allt tillsammans: hela blocket.'],
-    ['Del', 'en bit av helheten. Delar kan vara olika stora.'],
-    ['Bit', 'en av flera lika stora delar. Alla bitar i en modell är lika stora.'],
-    ['Skillnad', 'hur mycket mer det ena är än det andra: biten som sticker ut.'],
-    ['Täljare och nämnare', 'i [3/5] är 3 täljaren och 5 nämnaren.'],
-    ['Förhållande', '2 : 3 betyder 2 lika stora bitar mot 3.'],
-  ];
-
   /* ── What is kept ─────────────────────────────────────────────────────── */
 
   function load() {
@@ -209,6 +119,7 @@ const BM = (() => {
 
   /* What step 2's blocks are, said: one, one each, or one before and one after. */
   function blocksSay(p) {
+    if (p.blocks) return p.blocks;
     const tops = p.rows.filter(rw => !rw.under);
     if (tops.length < 2) return 'Vi ritar ett block.';
     if (p.who.length === 1 && tops.length === 2) return `Vi ritar ett block för ${tops[0].label.toLowerCase()} och ett för ${tops[1].label.toLowerCase()}.`;
@@ -226,12 +137,80 @@ const BM = (() => {
     dom.content.scrollTop = 0;
   }
 
-  function goHome() {
+  function goHome(o) {
     stopSpeech();
     run = null;
     play = null;
     show('home');
     renderHome();
+    if (!o || !o.stay) leaveAddress();
+    document.title = TITLE;
+  }
+
+  /* ── Addresses ────────────────────────────────────────────────────────── */
+
+  /*
+     #jmf-2                    a lesson
+     #ova-jmf -blandat -kluriga, #prov    practice, and a test
+     #trana #rita #fusklapp    the tabs (none: the lessons)
+     #rita=...                 a model of somebody's own, in a link
+     #flytta=...               what has been done on another device
+
+     A run stands one step of the browser's history over the page it was
+     begun from: Back leaves it as the cross does, and the cross takes that
+     step back. What stands after the # is never sent anywhere.
+  */
+  const TITLE = 'Blockmodellen — kvot ab';
+  const TABS = [
+    { id: 'path', hash: '' }, { id: 'train', hash: 'trana' }, { id: 'own', hash: 'rita' }, { id: 'sheet', hash: 'fusklapp' },
+  ];
+  const PRACTICE = { mix: 'blandat', tricky: 'kluriga', missed: 'igen' };
+  const tabHash = () => TABS.find(t => t.id === tab).hash;
+  const runHash = r => (r.kind === 'lesson' ? r.id : r.kind === 'test' ? 'prov' : `ova-${PRACTICE[r.type] || r.type}`);
+  const isOver = () => !!(history.state && history.state.bm === 'run');
+
+  function setAddress(hash, how) {
+    const url = hash ? `#${hash}` : `${location.pathname}${location.search}`;
+    try {
+      if (how === 'push') history.pushState({ bm: 'run' }, '', url);
+      else history.replaceState({ bm: how === 'keep' && history.state ? history.state.bm : 'home' }, '', url);
+    } catch (e) { /* a page opened from a file has no addresses of its own */ }
+  }
+  function enterAddress() { setAddress(runHash(run), isOver() ? 'keep' : 'push'); }
+  function leaveAddress() {
+    if (isOver()) { leaving = true; history.back(); } else setAddress(tabHash());
+  }
+  function onPop() {
+    if (leaving) {
+      leaving = false;
+      // a run begun before the browser had taken the step back is put over the page again
+      if (run) setAddress(runHash(run), 'push');
+      else if (location.hash.slice(1) !== tabHash()) setAddress(tabHash());
+      return;
+    }
+    closeDialogs();
+    route();
+  }
+  /* The page the address names. */
+  function route() {
+    let hash = '';
+    try { hash = decodeURIComponent(location.hash.slice(1)); } catch (e) { /* no address of this page's */ }
+    const own1 = /^rita=(.+)$/.exec(hash), move = /^flytta=(.+)$/.exec(hash);
+    if (own1) { takeModel(own1[1]); return; }
+    if (move) { goHome({ stay: true }); setAddress(''); takeProgress(move[1]); return; }
+    // A run that is opened by its address stands over the tab it belongs to,
+    // so that Back has somewhere to go.
+    const under = t => { tab = t; if (!isOver()) setAddress(tabHash()); };
+    if (P.lessonById[hash]) { under('path'); startLesson(hash); return; }
+    const m = /^(?:ova-(\w+)|prov)$/.exec(hash);
+    if (m) {
+      const type = !m[1] ? 'test' : Object.keys(PRACTICE).find(k => PRACTICE[k] === m[1]) || (typeOf(m[1]) ? m[1] : null);
+      if (type) { under('train'); if (startPractice(type, { resume: true })) return; }
+    }
+    const t = TABS.find(x => x.hash && x.hash === hash);
+    tab = t ? t.id : m && tab === 'train' ? 'train' : 'path';
+    goHome({ stay: true });
+    setAddress(tabHash());
   }
 
   /* ── Home ─────────────────────────────────────────────────────────────── */
@@ -257,237 +236,284 @@ const BM = (() => {
       b.setAttribute('aria-selected', String(on));
       b.tabIndex = on ? 0 : -1;
     }
-    dom.path.hidden = tab !== 'path';
-    dom.train.hidden = tab !== 'train';
-    dom.sheet.hidden = tab !== 'sheet';
+    for (const t of TABS) dom[t.id].hidden = tab !== t.id;
     if (tab === 'path') renderPath();
     if (tab === 'train') renderTrain();
-    if (tab === 'sheet') renderSheet();
+    if (tab === 'own') rita.show();
+    if (tab === 'sheet') dom.sheet.replaceChildren(...S.full());
+  }
+  function openTab(t) {
+    tab = t;
+    renderHome();
+    setAddress(tabHash());
+    dom.content.scrollTop = 0;
   }
 
-  /* A kind's small picture: its model without words or numbers. Before
-     and after is drawn as a block, an arrow and the block it became. */
-  function miniPic(type) {
-    const NS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('class', 'bm-svg bm-mini is-mini');
-    svg.setAttribute('aria-hidden', 'true');
-    if (type === 'fore') {
-      svg.setAttribute('viewBox', '0 0 72 24');
-      svg.setAttribute('width', '72');
-      svg.setAttribute('height', '24');
-      svg.innerHTML = '<g class="bm-row bm-c0"><rect class="bm-pc is-bit" x="2" y="6" width="22" height="14" rx="2.5"/><rect class="bm-outline" x="2" y="6" width="22" height="14" rx="2.5"/></g>'
-        + '<path d="M29 13h9M35 9.5l3.5 3.5-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
-        + '<g class="bm-row bm-c0"><rect class="bm-pc is-bit" x="43" y="6" width="22" height="14"/><rect class="bm-pc is-del" x="54" y="6" width="16" height="14"/>'
-        + '<line class="bm-div is-del" x1="54" y1="6" x2="54" y2="20"/><rect class="bm-outline" x="43" y="6" width="27" height="14" rx="2.5"/></g>';
-      return svg;
-    }
-    const s = SHEET[type] || SHEET.jmf;
-    const card = P.LEARN[s.pic[0]][s.pic[1]];
-    D.render(svg, Object.assign({}, card.pic, { mini: true, values: {}, miniTotal: type === 'sumdiff' }), { width: 72 });
-    return svg;
-  }
-
-  function starsEl(n, max) {
-    const box = h('span', { class: 'bm-stars', role: 'img', 'aria-label': `${n} av ${max || 3} stjärnor` });
-    for (let i = 0; i < (max || 3); i++) box.append(h('span', { class: `bm-star${i < n ? ' is-on' : ''}`, icon: 'star' }));
-    return box;
-  }
-
+  /* What to do next: the first lesson not done after the one done last, so
+     that a pupil who began with what the class is doing goes on from there;
+     then those before it; those of harder problems when the others are done. */
   function nextLesson() {
-    return P.LESSONS.find(l => !store.lessons[l.id]) || null;
+    const left = l => !store.lessons[l.id];
+    const at = P.LESSONS.findIndex(l => l.id === store.last);
+    return P.LESSONS.find((l, i) => i > at && !l.hard && left(l))
+      || P.LESSONS.find(l => !l.hard && left(l)) || P.LESSONS.find(left) || null;
+  }
+  const unitOf = l => P.UNITS.find(u => u.id === l.unit);
+  /* Can the run that was left be gone on with, and has anything been done in it? */
+  function openRun() {
+    const o = store.open;
+    return o && (o.i > 0 || o.results.length || Object.keys(o.answers).length) && reviveRun(o) ? o : null;
+  }
+
+  function runTitle(r) {
+    if (r.kind === 'lesson') { const l = P.lessonById[r.id]; return l ? `${unitOf(l).title}: ${l.title}` : ''; }
+    if (r.kind === 'test') return 'Prov';
+    return { mix: 'Blandade uppgifter', tricky: 'Kluriga uppgifter', missed: 'En gång till' }[r.type] || (typeOf(r.type) || { title: '' }).title;
+  }
+  /* "uppgift 2 av 5", or "sida 2 av 6" where the screens are not all problems. */
+  function runPlace(r) {
+    const probs = r.screens.filter(s => s.k === 'problem').length;
+    const n = Math.min(r.i, r.screens.length - 1);
+    const k = r.screens.slice(0, n + 1).filter(s => s.k === 'problem').length;
+    return r.screens[n].k === 'problem' ? `uppgift ${k} av ${probs}` : `sida ${n + 1} av ${r.screens.length}`;
+  }
+
+  /* On top of the lessons: where to go on. */
+  function nextCard() {
+    const open = openRun();
+    const tricky = G.trickyList(store).filter(t => P.templateById[t]).length;
+    const next = nextLesson();
+    const fresh = !Object.keys(store.lessons).length && !store.solved && !open;
+    if (fresh) {
+      return h('div', { class: 'bm-next is-welcome' }, mascot(),
+        h('div', { class: 'bm-next-text' },
+          h('h2', { text: 'Hej! Här tränar du blockmodellen.' }),
+          h('p', { text: 'Börja med Kom igång, eller hoppa till det ni gör i skolan just nu. Varje kapitel har en förklaring, uppgifter där du ritar själv och uppgifter du löser.' })),
+        h('div', { class: 'bm-next-btns' }, h('button', { type: 'button', class: 'bm-btn bm-btn-go', 'data-on-click': 'bm:lesson', 'data-id': next.id, text: 'Börja här' })));
+    }
+    const more = tricky ? h('button', { type: 'button', class: 'bm-btn bm-btn-quiet', 'data-on-click': 'bm:practice', 'data-type': 'tricky', text: `Kluriga uppgifter (${tricky})` }) : null;
+    if (open) {
+      return h('div', { class: 'bm-next' },
+        h('div', { class: 'bm-next-text' }, h('p', { class: 'bm-next-lead', text: 'Fortsätt där du var' }), h('h2', { text: runTitle(open) }), h('p', { text: P.cap(runPlace(open)) })),
+        h('div', { class: 'bm-next-btns' },
+          h('button', { type: 'button', class: 'bm-btn bm-btn-go', 'data-on-click': 'bm:resume', text: 'Fortsätt' }),
+          h('button', { type: 'button', class: 'bm-btn bm-btn-quiet', 'data-on-click': 'bm:restart', text: 'Börja om' }), more));
+    }
+    if (!next) {
+      return h('div', { class: 'bm-next' }, mascot('is-cheer'),
+        h('div', { class: 'bm-next-text' }, h('h2', { text: 'Du har klarat alla lektioner!' }), h('p', { text: 'Håll i gång det med blandade uppgifter, eller pröva ett prov.' })),
+        h('div', { class: 'bm-next-btns' }, h('button', { type: 'button', class: 'bm-btn bm-btn-go', 'data-on-click': 'bm:practice', 'data-type': 'mix', text: 'Blandade uppgifter' }), more));
+    }
+    return h('div', { class: 'bm-next' },
+      h('div', { class: 'bm-next-text' }, h('p', { class: 'bm-next-lead', text: 'Nästa lektion' }), h('h2', { text: `${unitOf(next).title}: ${next.title}` })),
+      h('div', { class: 'bm-next-btns' }, h('button', { type: 'button', class: 'bm-btn bm-btn-go', 'data-on-click': 'bm:lesson', 'data-id': next.id, text: 'Starta' }), more));
   }
 
   function renderPath() {
     const next = nextLesson();
-    const box = h('div', { class: 'bm-units' });
-    if (!Object.keys(store.lessons).length) {
-      box.append(h('div', { class: 'bm-welcome' },
-        mascot(),
-        h('div', {},
-          h('h2', { text: 'Hej! Här tränar du blockmodellen.' }),
-          h('p', { text: 'Börja med Kom igång, eller hoppa till det ni gör i skolan just nu. Varje kapitel har en förklaring, uppgifter där du ritar själv och uppgifter du löser.' }))));
-    }
+    const open = openRun();
+    const box = h('div', { class: 'bm-units' }, nextCard());
     for (const u of P.UNITS) {
       const done = u.lessons.filter(l => store.lessons[l.id]).length;
       const t = u.type ? typeOf(u.type) : null;
       const list = h('ol', { class: 'bm-lessons' });
       for (const l of u.lessons) {
         const rec = store.lessons[l.id];
+        const going = !!open && open.kind === 'lesson' && open.id === l.id;
         const state = rec ? 'done' : next && next.id === l.id ? 'current' : 'open';
         list.append(h('li', {}, h('button', {
-          type: 'button', class: 'bm-node', 'data-state': state, 'data-kind': l.kind,
+          type: 'button', class: `bm-node${going ? ' is-going' : ''}`, 'data-state': state, 'data-kind': l.kind,
           'data-on-click': 'bm:lesson', 'data-id': l.id,
         },
-        h('span', { class: 'bm-node-dot', icon: rec ? 'check' : KIND_ICON[l.kind] }),
+        h('span', { class: 'bm-node-dot', icon: rec ? 'check' : l.hard ? 'peak' : KIND_ICON[l.kind] }),
         h('span', { class: 'bm-node-text' },
           h('span', { class: 'bm-node-title', text: l.title }),
-          rec ? starsEl(rec.stars) : state === 'current' ? h('span', { class: 'bm-node-go', text: 'Börja här' }) : null))));
+          going ? h('span', { class: 'bm-node-at', text: P.cap(runPlace(open)) }) : rec ? starsEl(rec.stars) : null))));
       }
       box.append(h('section', { class: 'bm-unit', 'data-unit': u.id },
         h('div', { class: 'bm-unit-head' },
-          h('span', { class: 'bm-unit-pic' }, u.type ? miniPic(u.type) : mascot('bm-mascot-mini')),
+          h('span', { class: 'bm-unit-pic' }, u.type ? S.miniPic(u.type) : mascot('bm-mascot-mini')),
           h('div', { class: 'bm-unit-text' },
             h('h2', { text: u.title }),
             h('p', { text: u.lead || (t && t.short) || '' })),
-          h('span', { class: 'bm-unit-count', text: `${done}/${u.lessons.length}` })),
+          h('span', { class: 'bm-unit-count', role: 'img', 'aria-label': `${done} av ${u.lessons.length} lektioner klara`, text: `${done}/${u.lessons.length}` })),
         list));
     }
     dom.path.replaceChildren(box);
   }
 
+  const LEVELS = [[1, 'Lättare'], [2, 'Lagom'], [3, 'Svårare']];
+
+  /* Practice: all kinds mixed, what was missed, a test; or one kind. */
   function renderTrain() {
-    const level = store.settings.level;
+    const s = store.settings;
     const weak = G.weakTypes(store);
-    const kids = [
-      h('div', { class: 'bm-trainbar' },
-        h('p', { text: 'Nya uppgifter varje gång. Välj en sort, eller blanda.' }),
-        h('div', { class: 'bm-seg', role: 'radiogroup', 'aria-label': 'Svårighet' },
-          h('button', { type: 'button', role: 'radio', 'aria-checked': String(level === 1), 'data-on-click': 'bm:level', 'data-level': '1', text: 'Lättare' }),
-          h('button', { type: 'button', role: 'radio', 'aria-checked': String(level === 2), 'data-on-click': 'bm:level', 'data-level': '2', text: 'Alla' }))),
-      h('button', { type: 'button', class: 'bm-mixcard', 'data-on-click': 'bm:practice', 'data-type': 'mix' },
-        h('span', { class: 'bm-mixcard-icon', icon: 'mix' }),
-        h('span', { class: 'bm-mixcard-text' },
-          h('b', { text: 'Blandade uppgifter' }),
-          h('span', { text: 'Du väljer själv vilken modell som passar. Det är så det blir på proven.' })),
-        h('span', { class: 'bm-mixcard-go', icon: 'arrow' })),
-    ];
-    if (weak.length) {
-      kids.push(h('div', { class: 'bm-weak' },
-        h('span', { text: 'Öva mer på:' }),
-        ...weak.slice(0, 3).map(k => h('button', { type: 'button', class: 'bm-chip', 'data-on-click': 'bm:practice', 'data-type': k, text: typeOf(k).title }))));
-    }
+    const tricky = G.trickyList(store).filter(t => P.templateById[t]).length;
+    const last = store.tests[store.tests.length - 1];
+    const open = openRun();
+    const card = (type, icon, title, text, more) => h('button', Object.assign({ type: 'button', class: 'bm-mixcard', 'data-on-click': 'bm:practice', 'data-type': type }, more),
+      h('span', { class: 'bm-mixcard-icon', icon }),
+      h('span', { class: 'bm-mixcard-text' }, h('b', { text: title }), h('span', { text })));
     const grid = h('div', { class: 'bm-typegrid' });
     for (const t of P.TYPES) {
       const st = store.types[t.id];
-      grid.append(h('div', { class: `bm-type${weak.includes(t.id) ? ' is-weak' : ''}` },
-        h('span', { class: 'bm-type-pic' }, miniPic(t.id)),
+      const isWeak = weak.includes(t.id);
+      grid.append(h('div', { class: `bm-type${isWeak ? ' is-weak' : ''}` },
+        h('span', { class: 'bm-type-pic' }, S.miniPic(t.id)),
         h('h3', { text: t.title }),
         h('p', { text: t.short }),
-        h('p', { class: 'bm-type-stat', text: st && st.tries ? `${st.right} av ${st.tries} rätt direkt` : 'Inte övat än' }),
-        h('button', { type: 'button', class: 'bm-btn bm-btn-quiet', 'data-on-click': 'bm:practice', 'data-type': t.id, text: 'Öva' })));
+        h('p', { class: 'bm-type-stat', text: st && st.tries ? `${st.right} av ${st.tries} rätt direkt${isWeak ? '. Öva mer på den!' : ''}` : 'Inte övat än' }),
+        h('button', { type: 'button', class: 'bm-btn bm-btn-quiet', 'data-on-click': 'bm:practice', 'data-type': t.id, 'aria-label': `Öva ${t.title}`, text: 'Öva' })));
     }
-    kids.push(grid);
-    dom.train.replaceChildren(...kids);
-  }
-
-  function modelSvg(model, cls, width) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', `bm-svg${cls ? ` ${cls}` : ''}`);
-    svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', D.describe(model));
-    svg.__model = model;
-    if (width) D.render(svg, model, { width });
-    return svg;
-  }
-
-  /* Pictures drawn at the width of their box, once it has one, and again
-     when it changes. */
-  const sized = new Set();
-  let fitQueued = false;
-  function fitSoon() {
-    if (fitQueued) return;
-    fitQueued = true;
-    requestAnimationFrame(() => { fitQueued = false; fitPictures(); });
-  }
-  function fitPictures() {
-    for (const svg of sized) {
-      if (!svg.isConnected) { sized.delete(svg); continue; }
-      const box = svg.parentElement;
-      const w = Math.floor(box.clientWidth);
-      if (w > 0 && w !== svg.__w) { svg.__w = w; D.render(svg, svg.__model, { width: w }); }
-    }
-  }
-  function sizedSvg(model, cls) {
-    const svg = modelSvg(model, cls);
-    sized.add(svg);
-    fitSoon();
-    return svg;
-  }
-
-  function renderSheet() {
-    const steps = h('ol', { class: 'bm-sheet-steps' }, ...P.STEPS.map(s => h('li', {}, h('span', { class: 'bm-stepnum', text: String(s.n) }), h('span', { text: s.title }))));
-    const models = h('div', { class: 'bm-sheet-models' });
-    for (const t of P.TYPES) {
-      const s = SHEET[t.id];
-      const card = P.LEARN[s.pic[0]][s.pic[1]];
-      models.append(h('section', { class: 'bm-sheet-model' },
-        h('h3', { text: t.title }),
-        h('div', { class: 'bm-sheet-pic' }, sizedSvg(Object.assign({}, card.pic), 'bm-sheet-svg')),
-        h('p', {}, h('b', { text: 'Känn igen: ' }), rich(s.when)),
-        h('p', {}, h('b', { text: 'Räkna: ' }), rich(s.how))));
-    }
-    dom.sheet.replaceChildren(
-      h('div', { class: 'bm-sheet-head' },
-        h('h2', { text: 'Fusklapp' }),
-        h('button', { type: 'button', class: 'bm-btn bm-btn-quiet', 'data-on-click': 'bm:print' }, h('span', { icon: 'print' }), 'Skriv ut')),
-      h('section', { class: 'bm-sheet-sec' }, h('h3', { text: 'Arbetsgången' }), steps),
-      h('section', { class: 'bm-sheet-sec' }, h('h3', { text: 'Modellerna' }), models),
-      h('div', { class: 'bm-sheet-two' },
-        h('section', { class: 'bm-sheet-sec' }, h('h3', { text: 'Vanliga misstag' }), h('ul', { class: 'bm-sheet-list' }, ...MISTAKES.map(t => h('li', {}, rich(t))))),
-        h('section', { class: 'bm-sheet-sec' }, h('h3', { text: 'Ord att kunna' }), h('dl', { class: 'bm-sheet-words' }, ...WORDLIST.flatMap(([w, d]) => [h('dt', { text: w }), h('dd', {}, rich(d))])))));
+    dom.train.replaceChildren(
+      h('div', { class: 'bm-trainbar' },
+        h('p', { text: 'Nya uppgifter varje gång.' }),
+        seg({ label: 'Svårighet', name: 'level', value: s.level, action: 'bm:level', options: LEVELS })),
+      h('div', { class: 'bm-mixcards' },
+        card('mix', 'mix', 'Blandade uppgifter', 'Du väljer själv vilken modell som passar. Det är så det blir på proven.'),
+        card('tricky', 'again', 'Kluriga uppgifter', tricky ? `${tricky === 1 ? 'En sort' : `${tricky} sorter`} som du missat förut, med nya tal.` : 'Missar du en uppgift hamnar den här, med nya tal.', { disabled: !tricky }),
+        card('test', 'sheet', 'Prov', open && open.kind === 'test' ? 'Du har börjat på ett prov. Fortsätt där du var.' : `Sex uppgifter utan ledtrådar. ${last ? `Senast: ${last.right} av ${last.of} rätt.` : 'Du får veta hur det gick när du lämnar in.'}`)),
+      h('div', { class: 'bm-trainbar is-second' },
+        h('h2', { text: 'En sort i taget' }),
+        seg({ label: 'Hur du vill öva', name: 'way', value: s.way, action: 'bm:way', options: [['solve', 'Svara direkt'], ['draw', 'Rita alla steg']] })),
+      grid,
+      h('div', { class: 'bm-trainbar is-second' },
+        h('p', { text: 'Hellre på papper? Skriv ut ett arbetsblad med plats att rita, och facit om du vill.' }),
+        h('button', { type: 'button', class: 'bm-btn bm-btn-quiet', 'data-on-click': 'bm:sheet' }, h('span', { icon: 'print' }), 'Arbetsblad …')));
   }
 
   /* ── Lessons and practice ─────────────────────────────────────────────── */
 
-  function startLesson(id) {
-    const L = P.lessonById[id];
-    if (!L) return;
-    const screens = [];
-    if (L.cards) for (const c of P.LEARN[L.cards]) screens.push({ kind: 'card', card: c });
-    if (L.kind === 'steps') screens.push({ kind: 'order' });
-    if (L.demo) screens.push({ kind: 'problem', mode: 'demo', item: L.demo });
-    for (const it of L.fill || []) screens.push({ kind: 'problem', mode: 'fill', item: it });
-    for (const it of L.items || []) screens.push({ kind: 'problem', mode: L.kind === 'build' ? 'guided' : 'solve', item: it });
-    if (L.kind === 'mixed') for (const it of P.mixed(P.rng(newSeed()), L.count, L.level)) screens.push({ kind: 'problem', mode: 'mixed', item: it });
-    run = { kind: 'lesson', id, lesson: L, screens, i: 0, items: [], solved: 0, first: 0, problems: 0, steps: null };
-    show('lesson');
-    showScreen();
-  }
-
-  function startPractice(type) {
-    const level = store.settings.level;
+  /* A problem of a run is settled when the run begins: its template, its
+     numbers and the name in it, so that it is the same one after a reload. */
+  const prob = (mode, item) => ({ k: 'problem', mode, tid: item[0], seed: item[1] || newSeed(), own: own() });
+  /* n problems of a kind, or of all: every template of the kind once before
+     one comes again, and never the same twice in a row. */
+  function pickItems(type, n, level) {
     const r = P.rng(newSeed());
-    let items;
-    if (type === 'mix') items = P.mixed(r, 6, level);
-    else {
-      const tids = P.templatesOf(type, level);
-      items = [];
-      let last = null;
-      while (items.length < 5) {
-        const t = r.pick(tids);
-        if (t === last && tids.length > 1) continue;
-        items.push([t]);
-        last = t;
+    if (type === 'mix') return P.mixed(r, n, level);
+    const tids = P.templatesOf(type, level), out = [];
+    let left = [];
+    while (tids.length && out.length < n) {
+      if (!left.length) {
+        left = r.shuffle(tids);
+        if (out.length && left.length > 1 && left[0] === out[out.length - 1][0]) left.push(left.shift());
       }
+      out.push([left.shift()]);
     }
-    const screens = items.map(it => ({ kind: 'problem', mode: type === 'mix' ? 'mixed' : 'solve', item: it }));
-    run = { kind: 'practice', type, screens, i: 0, items: [], solved: 0, first: 0, problems: 0 };
-    show('lesson');
-    showScreen();
+    return out;
   }
 
+  /* A run that was kept, or null where the page no longer has its screens. */
+  function reviveRun(o) {
+    const L = o.kind === 'lesson' ? P.lessonById[o.id] : null;
+    if (o.kind === 'lesson' && !L) return null;
+    const ok = o.screens.every(s => (s.k === 'problem' ? !!P.templateById[s.tid]
+      : s.k === 'card' ? !!(L && L.cards && P.LEARN[L.cards][s.n]) : !!(L && L.kind === 'steps')));
+    return ok ? JSON.parse(JSON.stringify(o)) : null;
+  }
+  function begin(r) {
+    stopSpeech();
+    run = Object.assign({ id: null, type: null, i: 0, items: [], results: [], answers: {}, typed: {}, sketches: {}, badges: [], steps: null }, r);
+    closeDialogs();
+    show('lesson');
+    enterAddress();
+    document.title = `${runTitle(run)} — Blockmodellen`;
+    if (run.i >= run.screens.length) finishRun(); else showScreen();
+    return true;
+  }
+  /* The run as far as it has come: a screen begun is begun again, one that
+     is done is not. */
+  function keepRun() {
+    if (!run) return;
+    const past = !!(play && play.answered && play.mode !== 'demo');
+    store.open = {
+      kind: run.kind, id: run.id, type: run.type, level: run.level, way: run.way, day: today(), screens: run.screens,
+      i: run.kind === 'test' ? run.i : run.i + (past ? 1 : 0), items: past ? run.items : run.items.slice(0, run.itemsAt || 0), results: run.results, answers: run.answers, sketches: run.sketches,
+    };
+    save();
+  }
+  const resume = () => { const r = store.open && reviveRun(store.open); return r ? begin(r) : false; };
+  /* The run left is the one asked for: it goes on. */
+  const goesOn = hash => !!store.open && runHash(store.open) === hash && resume();
+
+  function startLesson(id, fresh) {
+    const L = P.lessonById[id];
+    if (!L) return false;
+    if (!fresh && goesOn(id)) return true;
+    const screens = [];
+    if (L.cards) P.LEARN[L.cards].forEach((_, n) => screens.push({ k: 'card', n }));
+    if (L.kind === 'steps') screens.push({ k: 'order' });
+    if (L.demo) screens.push(prob('demo', L.demo));
+    for (const it of L.fill || []) screens.push(prob('fill', it));
+    for (const it of L.items || []) screens.push(prob(L.kind === 'build' ? 'guided' : 'solve', it));
+    if (L.kind === 'mixed') for (const it of P.mixed(P.rng(newSeed()), L.count, L.level)) screens.push(prob('mixed', it));
+    return begin({ kind: 'lesson', id, level: store.settings.level, way: store.settings.way, screens });
+  }
+
+  /*
+     Practice of one kind, or of 'mix' (all), 'tricky' (what was missed
+     before) or 'missed' (o.tids, what was missed just now); 'test' is a
+     test. o: { resume, level, way, tids }.
+  */
+  function startPractice(type, o) {
+    const opt = o || {};
+    if (opt.resume && goesOn(runHash({ kind: type === 'test' ? 'test' : 'practice', type }))) return true;
+    const level = opt.level || store.settings.level, way = opt.way || store.settings.way;
+    let items = [];
+    if (type === 'test') items = pickItems('mix', 6, level);
+    else if (type === 'tricky') items = G.trickyList(store).filter(t => P.templateById[t]).slice(0, 5).map(t => [t]);
+    else if (type === 'missed') items = (opt.tids || []).map(t => [t]);
+    else if (type === 'mix') items = pickItems('mix', 6, level);
+    else if (typeOf(type)) items = pickItems(type, 5, level);
+    if (!items.length) return false;
+    const mode = type === 'test' ? 'test' : type === 'mix' ? 'mixed' : typeOf(type) && way === 'draw' ? 'guided' : 'solve';
+    return begin({ kind: type === 'test' ? 'test' : 'practice', type: type === 'test' ? null : type, level, way, screens: items.map(it => prob(mode, it)) });
+  }
+
+  /* How much of the problem on screen is done, 0 to 1: the bar goes on with
+     every step, not only with every problem. */
+  function share() {
+    if (!play || !run) return 0;
+    if (play.answered) return 1;
+    const p = play.p;
+    const parts = { build: p.build.length, place: p.facts.length, calc: play.mode === 'demo' ? 1 : p.calc.filter(l => !l.given).length };
+    const inside = { build: play.sub, place: play.fi, calc: p.calc.slice(0, play.ci).filter(l => !l.given).length };
+    let done = 0, all = 0;
+    play.steps.forEach((s, i) => {
+      if (s === 'done') return;
+      const n = parts[s] || 1;
+      all += n;
+      done += i < play.si ? n : i === play.si ? Math.min(n, inside[s] || 0) : 0;
+    });
+    return play.from + (1 - play.from) * (all ? done / all : 0);
+  }
   function setProgress() {
-    const n = run.screens.length;
-    const pct = Math.round(100 * run.i / n);
+    const pct = Math.min(100, Math.round(100 * (run.i + share()) / run.screens.length));
     dom.progressFill.style.width = `${pct}%`;
     dom.progress.setAttribute('aria-valuenow', String(pct));
-    const probs = run.screens.filter(s => s.kind === 'problem');
-    const k = run.screens.slice(0, run.i + 1).filter(s => s.kind === 'problem').length;
     const sc = run.screens[run.i];
-    dom.counter.textContent = sc && sc.kind === 'problem' ? `${k} av ${probs.length}` : '';
-    dom.ltitle.textContent = run.kind === 'lesson' ? run.lesson.title : run.type === 'mix' ? 'Blandat' : typeOf(run.type).title;
+    const probs = run.screens.filter(s => s.k === 'problem').length;
+    const k = run.screens.slice(0, run.i + 1).filter(s => s.k === 'problem').length;
+    dom.counter.textContent = sc && sc.k === 'problem' && run.kind !== 'test' ? `${k} av ${probs}` : '';
+    dom.ltitle.textContent = runTitle(run);
+    dom.progress.hidden = run.kind === 'test';
+    dom.testNav.hidden = run.kind !== 'test';
+    if (run.kind === 'test') renderTestNav();
+    dom.cheat.hidden = !sc || sc.k !== 'problem' || sc.mode === 'test';
   }
 
   function showScreen() {
     stopSpeech();
     play = null;
-    setProgress();
-    const sc = run.screens[run.i];
+    run.itemsAt = run.items.length;
     dom.content.scrollTop = 0;
-    if (sc.kind === 'card') showCard(sc.card);
-    else if (sc.kind === 'order') showOrder();
+    const sc = run.screens[run.i];
+    if (sc.k === 'card') showCard(P.LEARN[P.lessonById[run.id].cards][sc.n]);
+    else if (sc.k === 'order') showOrder();
     else startProblem(sc);
+    setProgress();
+    keepRun();
   }
 
   function nextScreen() {
@@ -496,17 +522,77 @@ const BM = (() => {
     else showScreen();
   }
 
+  /*
+     The footer: what the page says back, and its three buttons. o: { text,
+     state: 'good' | 'bad', go, alt, hint }; go and alt are { label, strong,
+     disabled, fn }. A worked example can always be gone back in.
+  */
   function setFoot(o) {
     dom.feedback.textContent = o.text || '';
     dom.feedback.setAttribute('data-state', o.state || '');
     dom.foot.setAttribute('data-state', o.state || '');
+    const alt = o.alt || (play && play.mode === 'demo' && (play.demoN > 0 || run.i > 0) ? { label: 'Tillbaka', fn: demoBack } : null);
     const btn = (b, spec) => {
       b.hidden = !spec;
       if (spec) { b.textContent = spec.label; b.disabled = !!spec.disabled; b.classList.toggle('is-strong', !!spec.strong); }
     };
     btn(dom.go, o.go);
-    btn(dom.alt, o.alt);
+    btn(dom.alt, alt);
     btn(dom.hint, o.hint ? { label: 'Ledtråd' } : null);
+    if (alt && alt.fn) altFn = alt.fn;
+    Promise.resolve().then(settle);
+  }
+  /* When what was pressed has been dealt with: the number keys are shown
+     where there is a number to write, what there is to press is brought in
+     sight, and a focus that was lost with what it stood on goes to the
+     button that goes on, so that Enter does. */
+  function settle() {
+    if (view !== 'lesson') return;
+    showKeys();
+    bringUp();
+    const a = document.activeElement;
+    const lost = !a || a === document.body || !a.isConnected || !a.getClientRects().length;
+    if (lost && !dom.go.hidden && !dom.go.disabled && !document.querySelector('dialog[open]')) dom.go.focus({ preventScroll: true });
+  }
+  /* On a small screen the model, and what there is to press, can end under
+     the footer. They are brought up, but never so far that the problem's
+     text begins to leave: what gives way is the bar over it. */
+  function bringUp() {
+    const first = dom.screen.querySelector('.bm-task, .bm-order > h2');
+    if (!first) return;
+    const at = e => e.getBoundingClientRect();
+    const low = [...dom.screen.querySelectorAll('.bm-right > .bm-stage, .bm-work, .bm-order-pool')].filter(e => e.childElementCount && e.getClientRects().length).map(e => at(e).bottom);
+    const by = Math.min(Math.max(...low) - at(dom.foot).top + 6, at(first).top - at(dom.content).top - 6);
+    if (by > 0) dom.content.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+  /* The button that goes on, pressed: by hand, by Enter, or by the page
+     when a worked example is gone back in. */
+  function press() {
+    if (!goFn) return;
+    if (play && play.mode === 'demo') play.demoN++;
+    goFn();
+  }
+
+  /* ── Number keys ──────────────────────────────────────────────────────── */
+
+  const wantsKeys = () => store.settings.pad === 'on' || (store.settings.pad === 'auto' && matchMedia('(pointer: coarse)').matches);
+  /* The field a number goes in: the one written in last, or the first there is. */
+  function numberField() {
+    if (lastField && lastField.isConnected && lastField.getClientRects().length) return lastField;
+    return dom.screen.querySelector('input.bm-input');
+  }
+  function showKeys() {
+    const on = view === 'lesson' && wantsKeys();
+    const f = on ? numberField() : null;
+    // and are out of the way while blocks are drawn
+    dom.keys.hidden = !f || !!(play && play.drawing);
+    dom.foot.classList.toggle('has-keys', !dom.keys.hidden);
+    // what is scrolled to stops above the footer, not under it
+    dom.content.style.scrollPaddingBottom = view === 'lesson' ? `${dom.foot.offsetHeight + 10}px` : '';
+    for (const i of dom.screen.querySelectorAll('input.bm-input')) {
+      i.setAttribute('inputmode', on ? 'none' : 'numeric');
+      i.classList.toggle('is-target', i === f);
+    }
   }
 
   /* ── A card that explains ─────────────────────────────────────────────── */
@@ -519,13 +605,19 @@ const BM = (() => {
     if (card.steps) kids.push(h('ol', { class: 'bm-card-steps' }, ...P.STEPS.map(s => h('li', {}, h('span', { class: 'bm-stepnum', text: String(s.n) }), h('span', { text: s.title })))));
     if (card.mascot) kids.push(h('div', { class: 'bm-card-pic is-mascot' }, mascot('is-cheer')));
     dom.screen.replaceChildren(h('article', { class: 'bm-card' }, ...kids, body));
-    setFoot({ go: { label: 'Nästa', strong: true } });
     goFn = nextScreen;
-    altFn = null;
     hintFn = null;
+    setFoot({ go: { label: 'Nästa', strong: true }, alt: run.i > 0 ? { label: 'Tillbaka', fn: lastScreen } : null });
+  }
+  function lastScreen() {
+    run.i--;
+    showScreen();
   }
 
   /* ── The eight steps in order ─────────────────────────────────────────── */
+
+  /* Back to the card before them: what was done here is not counted. */
+  const orderBack = () => (run.i > 0 ? { label: 'Tillbaka', fn: () => { run.items = run.items.slice(0, run.itemsAt); lastScreen(); } } : null);
 
   function showOrder() {
     const order = P.rng(newSeed()).shuffle(P.STEPS.map(s => s.n));
@@ -539,10 +631,9 @@ const BM = (() => {
       h('h2', { text: 'Sätt stegen i rätt ordning' }),
       h('p', { class: 'bm-sub', text: 'Tryck på det steg som kommer först, sedan på nästa, ända till det åttonde.' }),
       placed, pool));
-    setFoot({ text: '' });
     goFn = nextScreen;
-    altFn = null;
     hintFn = null;
+    setFoot({ alt: orderBack() });
   }
 
   function orderTap(n) {
@@ -554,10 +645,10 @@ const BM = (() => {
       st.wrongHere = true;
       if (card) { card.classList.remove('is-wrong'); void card.offsetWidth; card.classList.add('is-wrong'); }
       const before = P.STEPS[st.next - 2];
-      setFoot({ text: st.next === 1 ? 'Inte det. Vad gör du allra först?' : `Inte det. Vad gör du efter ”${before.title.replace(/\.$/, '')}”?`, state: 'bad' });
+      setFoot({ text: st.next === 1 ? 'Inte det. Vad gör du allra först?' : `Inte det. Vad gör du efter ”${before.title.replace(/\.$/, '')}”?`, state: 'bad', alt: orderBack() });
       return;
     }
-    run.items.push({ first: !st.wrongHere });
+    run.items.push(!st.wrongHere);
     st.wrongHere = false;
     const slot = dom.screen.querySelector(`.bm-order-slot[data-n="${n}"]`);
     slot.querySelector('.bm-order-text').textContent = P.STEPS[n - 1].title;
@@ -565,9 +656,9 @@ const BM = (() => {
     if (card) card.remove();
     st.next++;
     if (st.next > 8) {
-      setFoot({ text: st.slips ? 'Alla åtta på plats! Läs dem en gång till högt.' : 'Alla åtta rätt utan ett enda fel!', state: 'good', go: { label: 'Nästa', strong: true } });
+      setFoot({ text: st.slips ? 'Alla åtta på plats! Läs dem en gång till högt.' : 'Alla åtta rätt utan ett enda fel!', state: 'good', go: { label: 'Nästa', strong: true }, alt: orderBack() });
     } else {
-      setFoot({ text: `${praise()} Steg ${n}.`, state: 'good' });
+      setFoot({ text: `${praise()} Steg ${n}.`, state: 'good', alt: orderBack() });
     }
   }
 
@@ -577,15 +668,16 @@ const BM = (() => {
   const GUIDED = ['read', 'who', 'build', 'place', 'ask', 'calc', 'answer', 'done'];
 
   function startProblem(sc) {
-    const [tid, seed] = sc.item;
-    const p = P.make(tid, seed || newSeed(), own());
+    const p = P.make(sc.tid, sc.seed, sc.own);
     play = {
       p, mode: sc.mode, sc,
       steps: sc.mode === 'fill' ? ['read', 'place', 'ask', 'calc', 'answer', 'done']
         : sc.mode === 'solve' ? ['solve', 'done']
           : sc.mode === 'mixed' ? ['choose', 'solve', 'done']
-            : GUIDED.slice(),
+            : sc.mode === 'test' ? ['test']
+              : GUIDED.slice(),
       si: 0,
+      from: 0,              // how much of it was done before these steps were begun
       found: new Set(),
       shape: {},
       sub: 0,
@@ -603,6 +695,9 @@ const BM = (() => {
       firstAnswer: true,
       scoring: sc.mode !== 'demo',
       counts: sc.mode === 'solve' || sc.mode === 'mixed',
+      demoN: 0,             // a worked example: how many times its button has been pressed
+      touched: false,       // step 3: has anything been drawn yet?
+      board: null,          // the pupil's own drawing beside the problem
       askedAt: null,
       answered: false,
       calcShown: {},
@@ -635,8 +730,14 @@ const BM = (() => {
     const task = h('div', { class: 'bm-task' },
       h('div', { class: 'bm-taskhead' }, h('span', { class: 'bm-tasklabel', text: play.mode === 'demo' ? 'Exempel' : 'Uppgift' }), speakBtn),
       text);
-    dom.screen.replaceChildren(h('div', { class: `bm-player is-${play.mode}`, 'data-type': p.type }, task, stepsEl, head, narr, stage, work));
-    Object.assign(dom.pl, { text, speakBtn, stepsEl, svg, stage, work, head, narr, title: head.querySelector('.bm-steptitle'), help: head.querySelector('.bm-stephelp'), bubble: narr.querySelector('.bm-bubble') });
+    // Two columns on a wide screen, one after the other on a narrow one: what
+    // is read and answered, and what is drawn.
+    const caption = h('h2', { class: 'bm-caption', hidden: true, text: 'Så här kan modellen se ut' });
+    const sketchBox = h('section', { class: 'bm-sketch', hidden: true, 'aria-label': 'Din modell' });
+    const left = h('div', { class: 'bm-left' }, task, stepsEl, head, narr);
+    const right = h('div', { class: 'bm-right' }, caption, stage, work, sketchBox);
+    dom.screen.replaceChildren(h('div', { class: `bm-player is-${play.mode}`, 'data-type': p.type }, left, right));
+    Object.assign(dom.pl, { text, speakBtn, stepsEl, svg, stage, work, head, narr, left, right, caption, sketch: sketchBox, title: head.querySelector('.bm-steptitle'), help: head.querySelector('.bm-stephelp'), bubble: narr.querySelector('.bm-bubble') });
     text.addEventListener('click', onTextTap);
     text.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.bm-w.is-tap')) { e.preventDefault(); onTextTap(e); } });
     svg.addEventListener('click', onSvgTap);
@@ -645,16 +746,31 @@ const BM = (() => {
     });
     if (stageObserver) stageObserver.disconnect();
     if (typeof ResizeObserver !== 'undefined') {
-      stageObserver = new ResizeObserver(() => requestAnimationFrame(() => { if (play && dom.pl.stage.clientWidth !== dom.pl.stageW) drawModel(); }));
+      stageObserver = new ResizeObserver(() => requestAnimationFrame(() => { if (play && dom.pl.stage.clientWidth !== dom.pl.stageW) { drawModel(); bringUp(); } }));
       stageObserver.observe(stage);
     }
     renderSpeak();
   }
 
-  function renderSpeak() {
-    if (!dom.pl || !dom.pl.speakBtn) return;
-    dom.pl.speakBtn.hidden = !(store.settings.speech && voice);
+  /* The working stands under the drawing while the model is made, and under
+     the problem where that is answered beside a drawing of the pupil's own. */
+  function placeWork(left) {
+    if (left) dom.pl.left.append(dom.pl.work); else dom.pl.right.insertBefore(dom.pl.work, dom.pl.sketch);
   }
+
+  function renderSpeak() {
+    const b = dom.pl && dom.pl.speakBtn;
+    if (!b) return;
+    b.hidden = !(store.settings.speech && voice);
+    const label = speaking ? 'Sluta läsa' : 'Läs upp uppgiften';
+    b.innerHTML = BM_DOM.ICON[speaking ? 'stop' : 'speak'];
+    b.setAttribute('aria-label', label);
+    b.title = label;
+  }
+
+  /* Step 2: can the words be pressed? Not in a worked example, and not when
+     all of them are found: there is only to go on then. */
+  const seeking = () => step() === 'who' && play.mode !== 'demo' && play.found.size < play.p.who.length;
 
   /* The problem's text: words, numbers, fractions, with what has been
      found and placed marked in it. */
@@ -662,8 +778,11 @@ const BM = (() => {
     const p = play.p;
     const s0 = step();
     const box = dom.pl.text;
+    const seek = seeking();
+    const on = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null;
+    const word = on && `.bm-w[data-s="${on.getAttribute('data-s')}"][data-t="${on.getAttribute('data-t')}"]`;
     box.replaceChildren();
-    box.classList.toggle('is-who', s0 === 'who');
+    box.classList.toggle('is-who', seek);
     const curSentence = s0 === 'place' && play.fi < p.facts.length ? p.facts[play.fi].s : s0 === 'ask' ? p.q : -1;
     p.text.forEach((sent, si) => {
       const se = h('span', { class: `bm-sent${si === curSentence ? ' is-cur' : ''}`, 'data-s': String(si) });
@@ -682,21 +801,22 @@ const BM = (() => {
           const row = P.rowOf(p, p.who[tok.who].rows[0]);
           cls.push('is-found', `bm-tc${row ? row.color : 0}`);
         }
-        if (s0 === 'who') cls.push('is-tap');
+        if (seek) cls.push('is-tap');
         if (play.pulseWho !== undefined && tok.who === play.pulseWho) cls.push('is-pulse');
         const attrs = { class: cls.join(' '), 'data-s': String(si), 'data-t': String(ti), text: tok.s };
-        if (s0 === 'who') { attrs.role = 'button'; attrs.tabindex = '0'; }
+        if (seek) { attrs.role = 'button'; attrs.tabindex = '0'; }
         se.append(h('span', attrs));
       });
       if (si > 0) box.append(' ');
       box.append(se);
     });
+    // the words were drawn anew: the keyboard stays where it was among them
+    if (word && seek) { const again = box.querySelector(word); if (again) again.focus({ preventScroll: true }); }
   }
 
   function renderSteps() {
     const s0 = step();
-    const hidden = play.steps.includes('solve') && !play.helped;
-    dom.pl.stepsEl.hidden = hidden || s0 === 'choose';
+    dom.pl.stepsEl.hidden = ['choose', 'solve', 'test'].includes(s0) || (play.steps.includes('solve') && !play.helped);
     const now = STEP_OF[s0] || [];
     const order = GUIDED.slice(0, -1);
     const at = order.indexOf(s0);
@@ -744,14 +864,20 @@ const BM = (() => {
     });
     const shown = new Set(rows.map(rw => rw.key));
     const groups = p.groups.filter(g => shown.has(g.row) && (play.committed[g.id] || (g.link && shown.has(g.link))));
-    return { rows, groups, values: {}, schematic: true, markRow: sub && sub.do === 'mark' ? sub.row : null };
+    const marking = !!sub && sub.do === 'mark';
+    return {
+      rows, groups, like: p.rows, values: {}, schematic: true, markRow: marking && !play.committed[sub.group] ? sub.row : null,
+      low: !marking && p.rows.filter(rw => !rw.under).length > 1 && matchMedia('(max-width: 680px), (max-height: 520px)').matches,
+    };
   }
 
   function drawModel() {
     if (!play) return;
     const m = modelNow();
-    const visible = m.rows.length > 0 && !(step() === 'solve' || step() === 'choose') || (play.answered && play.steps.includes('solve'));
+    const answered = play.answered && play.steps.includes('solve');
+    const visible = m.rows.length > 0 && !['solve', 'choose', 'test'].includes(step()) || answered;
     dom.pl.stage.hidden = !visible;
+    dom.pl.caption.hidden = !answered;
     if (!visible) return;
     const cs = getComputedStyle(dom.pl.stage);
     const w = Math.floor(dom.pl.stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
@@ -769,6 +895,7 @@ const BM = (() => {
   }
 
   function setHead(title, helpText) {
+    dom.pl.head.hidden = false;
     dom.pl.title.textContent = title;
     dom.pl.help.replaceChildren();
     if (helpText) dom.pl.help.append(typeof helpText === 'string' ? rich(helpText) : helpText);
@@ -781,7 +908,7 @@ const BM = (() => {
   }
 
   function itemDone() {
-    if (play.scoring && run) run.items.push({ first: play.wrong === 0 && play.hints === 0 });
+    if (play.scoring && run) run.items.push(play.wrong === 0 && play.hints === 0);
     play.wrong = 0;
     play.hints = 0;
     play.hl = null;
@@ -800,13 +927,15 @@ const BM = (() => {
     renderText();
     renderSteps();
     dom.pl.work.replaceChildren();
+    dom.pl.sketch.hidden = true;
+    placeWork(['solve', 'test'].includes(s0));
     const stepTitle = n => `${n}. ${P.STEPS[n - 1].title}`;
     switch (s0) {
       case 'choose': {
         setHead('Vilken modell passar?', 'Läs uppgiften och välj den sortens modell du skulle rita.');
         dom.pl.work.append(h('div', { class: 'bm-choices' }, ...play.choices.map(t => h('button', {
           type: 'button', class: 'bm-choice', 'data-on-click': 'bm:choose', 'data-type': t,
-        }, h('span', { class: 'bm-choice-pic' }, miniPic(t)), h('span', { class: 'bm-choice-title', text: typeOf(t).title })))));
+        }, h('span', { class: 'bm-choice-pic' }, S.miniPic(t)), h('span', { class: 'bm-choice-title', text: typeOf(t).title })))));
         setFoot({ hint: true });
         hintFn = () => {
           play.hints++;
@@ -879,8 +1008,8 @@ const BM = (() => {
       case 'solve':
         enterSolve();
         return;
-      case 'done':
-        enterDone();
+      case 'test':
+        enterTest();
         return;
       default:
         break;
@@ -890,7 +1019,19 @@ const BM = (() => {
 
   function nextStep() {
     play.si++;
+    if (step() === 'done') { nextScreen(); return; }
     enterStep();
+    setProgress();
+  }
+
+  /* One step back in a worked example: it is begun again, and gone on with
+     to the step before. From its beginning, back to the last screen. */
+  function demoBack() {
+    const n = play.demoN - 1;
+    if (n < 0) { lastScreen(); return; }
+    startProblem(run.screens[run.i]);
+    for (let i = 0; i < n; i++) press();
+    setProgress();
   }
 
   /* Step 2: the words that say who or what. */
@@ -903,7 +1044,7 @@ const BM = (() => {
   }
 
   function onTextTap(e) {
-    if (!play || step() !== 'who' || play.mode === 'demo') return;
+    if (!play || !seeking()) return;
     const el = e.target.closest ? e.target.closest('.bm-w') : null;
     if (!el) {
       const num = e.target.closest ? e.target.closest('.bm-num, .bm-frac') : null;
@@ -945,6 +1086,7 @@ const BM = (() => {
     play.wrong = 0;
     play.hints = 0;
     play.badRow = null;
+    play.touched = false;
     const title = `3. ${P.STEPS[2].title}`;
     if (sub.do === 'shape') {
       for (const k of Object.keys(sub.rows)) if (!play.shape[k]) play.shape[k] = { bits: 1, x: 0 };
@@ -961,7 +1103,7 @@ const BM = (() => {
         setFoot({ go: { label: 'Nästa steg', strong: true } });
         goFn = () => subDone();
       } else {
-        setHead(title, sub.ask || 'Ge varje block rätt antal bitar. **Lika stora bitar** är lika mycket. En **annan bit** har en egen storlek, som en skillnad eller en del.');
+        setHead(title, sub.ask || h('span', {}, h('span', { class: 'bm-roomy' }, rich('**Lika stora bitar** är lika mycket. ')), rich('En **annan bit** är en skillnad eller en del.')));
         renderShapeControls(sub);
         setFoot({ go: { label: 'Kolla' }, hint: true });
         goFn = () => checkSub();
@@ -975,14 +1117,12 @@ const BM = (() => {
     } else {
       play.marks[sub.row] = new Set();
       if (demo) {
-        const g = p.groups.find(gr => gr.id === sub.group);
         play.committed[sub.group] = true;
         setHead(title, null);
         narrate(sub.why);
         dom.pl.work.replaceChildren();
         setFoot({ go: { label: 'Nästa steg', strong: true } });
         goFn = () => subDone();
-        void g;
       } else {
         setHead(title, sub.ask || 'Tryck på bitarna som ska markeras.');
         renderMarkCount(sub);
@@ -1002,19 +1142,21 @@ const BM = (() => {
 
   function renderShapeControls(sub) {
     const p = play.p;
-    const list = h('div', { class: 'bm-shapes' });
+    const list = h('div', { class: 'bm-shapes is-step' });
     for (const k of Object.keys(sub.rows)) {
       const rw = P.rowOf(p, k);
       const sh = play.shape[k];
       const stepper = (kind, n, label, min, max) => h('div', { class: 'bm-stepper' },
         h('span', { class: 'bm-stepper-label', text: label }),
-        h('button', { type: 'button', class: 'bm-stepbtn', 'data-on-click': 'bm:shape', 'data-row': k, 'data-kind': kind, 'data-d': '-1', 'aria-label': `${label}: en färre`, disabled: n <= min ? true : null, icon: 'minus' }),
-        h('output', { class: 'bm-stepper-n', text: String(n), 'aria-live': 'polite' }),
-        h('button', { type: 'button', class: 'bm-stepbtn', 'data-on-click': 'bm:shape', 'data-row': k, 'data-kind': kind, 'data-d': '1', 'aria-label': `${label}: en till`, disabled: n >= max ? true : null, icon: 'plus' }));
-      list.append(h('div', { class: `bm-shape bm-c${rw.color}${play.badRow === k ? ' is-bad' : ''}`, 'data-row': k },
+        h('span', { class: 'bm-stepper-in' },
+          h('button', { type: 'button', class: 'bm-stepbtn', 'data-on-click': 'bm:shape', 'data-row': k, 'data-kind': kind, 'data-d': '-1', 'aria-label': `${label}: en färre`, disabled: n <= min ? true : null, icon: 'minus' }),
+          h('output', { class: 'bm-stepper-n', text: String(n), 'aria-live': 'polite' }),
+          h('button', { type: 'button', class: 'bm-stepbtn', 'data-on-click': 'bm:shape', 'data-row': k, 'data-kind': kind, 'data-d': '1', 'aria-label': `${label}: en till`, disabled: n >= max ? true : null, icon: 'plus' })));
+      list.append(h('div', { class: `bm-shape bm-c${rw.color}${play.badRow === k ? ' is-bad' : ''}`, 'data-row': k, role: 'group', 'aria-label': rw.label },
         h('span', { class: 'bm-shape-name', text: rw.label }),
-        stepper('bits', sh.bits, rw.under ? 'Lika stora delar' : 'Lika stora bitar', 1, 10),
-        rw.under ? null : stepper('x', sh.x, 'Annan bit', 0, 2)));
+        h('div', { class: 'bm-steppers' },
+          stepper('bits', sh.bits, rw.under ? 'Lika stora delar' : 'Lika stora bitar', 1, 10),
+          rw.under ? null : stepper('x', sh.x, 'Andra bitar', 0, 2))));
     }
     dom.pl.work.replaceChildren(list);
   }
@@ -1025,6 +1167,7 @@ const BM = (() => {
     if (sub.do !== 'shape' || !sub.rows[k]) return;
     const sh = play.shape[k];
     sh[kind] = Math.max(kind === 'bits' ? 1 : 0, Math.min(kind === 'bits' ? 10 : 2, sh[kind] + d));
+    play.touched = true;
     play.badRow = null;
     renderShapeControls(sub);
     drawModel();
@@ -1053,7 +1196,7 @@ const BM = (() => {
 
   function markTap(pid) {
     const sub = play.p.build[play.sub];
-    if (!sub || sub.do !== 'mark') return;
+    if (!sub || sub.do !== 'mark' || play.committed[sub.group]) return;
     const [k, j] = pid.split('.');
     if (k !== sub.row) return;
     const i = Number(j);
@@ -1061,6 +1204,7 @@ const BM = (() => {
     if (taken) { setFoot({ text: 'Den biten är redan markerad för något annat.', hint: true, go: { label: 'Kolla' } }); return; }
     const set = play.marks[k] || (play.marks[k] = new Set());
     if (set.has(i)) set.delete(i); else set.add(i);
+    play.touched = true;
     renderMarkCount(sub);
     drawModel();
   }
@@ -1069,6 +1213,11 @@ const BM = (() => {
     const p = play.p;
     const sub = p.build[play.sub];
     const res = sub.do === 'shape' ? P.checkShape(p, sub, play.shape) : P.checkMark(p, sub, (play.marks[sub.row] || new Set()).size);
+    if (!res.ok && !play.touched) {
+      // Pressed before anything was drawn: that is no answer to count.
+      setFoot({ text: sub.do === 'shape' ? 'Rita först: ge blocken rätt antal bitar med plus och minus.' : 'Tryck först på bitarna som ska markeras.', go: { label: 'Kolla' }, hint: true });
+      return;
+    }
     if (!res.ok) {
       play.wrong++;
       play.badRow = res.row || null;
@@ -1087,7 +1236,7 @@ const BM = (() => {
   function subDone() {
     const p = play.p;
     play.sub++;
-    if (play.sub < p.build.length) { enterSub(); return; }
+    if (play.sub < p.build.length) { enterSub(); setProgress(); return; }
     play.built = true;
     if (play.mode !== 'demo' && play.scoring) play.builtAlone = true;
     nextStep();
@@ -1110,7 +1259,7 @@ const BM = (() => {
       play.values[placeOf(f)] = P.fmt(f.v);
       narrate(`${P.plain(p.text[f.s])} Vi skriver ${P.fmt(f.v)} ${P.slotAt(p, f.slot)}.`);
       setFoot({ go: { label: 'Nästa steg', strong: true } });
-      goFn = () => { play.fi++; enterPlace(); };
+      goFn = () => { play.fi++; enterPlace(); setProgress(); };
     } else {
       setFoot(said ? { text: said, state: 'good', hint: true } : { hint: true });
       goFn = null;
@@ -1123,23 +1272,9 @@ const BM = (() => {
     drawModel();
   }
 
-  /* Where a fact is drawn: its place's one name ('A.bit': the first bit). */
-  function placeOf(f) {
-    const p = play.p;
-    if (/\.bit$/.test(f.slot)) {
-      const row = P.rowOf(p, f.slot[0]);
-      return row.pieces.length === 1 ? row.key : `${row.key}.${row.pieces.findIndex(pc => pc.k === 'bit')}`;
-    }
-    return drawnSlot(f.slot);
-  }
-  /* The name a place has in the drawing: a group of one piece is that
-     piece, a group of a whole row is the row. */
-  function drawnSlot(id) {
-    const c = P.canon(play.p, id);
-    return /\[/.test(c) ? id : c;
-  }
-  /* Where the question mark stands: where the pupil put it, or else its
-     place's one name ('A.bit': the first bit). */
+  /* Where a number is drawn, and the question mark: where the pupil put it,
+     or else its place's one name. */
+  const placeOf = f => P.drawnAt(play.p, f.slot);
   const canonAsk = () => play.askedAt || placeOf(play.p.ask);
 
   function slotTap(sid) {
@@ -1148,11 +1283,12 @@ const BM = (() => {
     if (step() === 'place') {
       const f = p.facts[play.fi];
       if (!f) return;
-      if (P.sameSlot(p, f.slot, sid)) {
+      if (P.fits(p, f, sid)) {
         play.values[sid] = P.fmt(f.v);
         play.bad = null;
         itemDone();
         play.fi++;
+        setProgress();
         renderText();
         const where = P.slotNoun(p, sid);
         if (play.fi < p.facts.length) {
@@ -1170,7 +1306,7 @@ const BM = (() => {
     }
     if (step() === 'ask') {
       if (play.askedAt) return;
-      if (P.sameSlot(p, p.ask.slot, sid)) {
+      if (P.fits(p, p.ask, sid)) {
         play.values[sid] = '?';
         play.askedAt = sid;
         play.bad = null;
@@ -1230,27 +1366,28 @@ const BM = (() => {
     const list = h('div', { class: 'bm-calc' });
     p.calc.forEach((ln, i) => {
       if (i > play.ci) return;
-      const done = i < play.ci || ln.given;
-      const row = h('div', { class: `bm-cline${ln.given ? ' is-given' : ''}${done ? ' is-done' : ' is-now'}` },
+      if (i < play.ci || ln.given) { list.append(lineEl(ln, ln.given ? ' is-given' : '')); return; }
+      const row = h('div', { class: 'bm-cline is-now' },
         h('span', { class: 'bm-cleft', text: ln.left }),
         h('span', { class: 'bm-carrow', text: '→', 'aria-hidden': 'true' }));
-      if (done) {
-        if (!ln.given) row.append(h('span', { class: 'bm-cshow', text: `${ln.show} =` }));
-        row.append(h('span', { class: 'bm-cval', text: P.fmt(ln.v) }));
-      } else {
-        if (play.calcShown[i]) row.append(h('span', { class: 'bm-cshow', text: `${ln.show} =` }));
-        const inp = h('input', { type: 'text', class: 'bm-input', inputmode: 'numeric', autocomplete: 'off', 'aria-label': `${ln.left}: skriv vad det blir`, 'data-line': String(i), spellcheck: 'false' });
-        inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkCalc(); } });
-        row.append(inp);
-      }
+      if (play.calcShown[i]) row.append(h('span', { class: 'bm-cshow', text: `${ln.show} =` }));
+      const inp = h('input', { type: 'text', class: 'bm-input', inputmode: 'numeric', maxlength: '12', autocomplete: 'off', 'aria-label': `${ln.left}: skriv vad det blir`, 'data-line': String(i), spellcheck: 'false' });
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) checkCalc(); } });
+      row.append(inp);
       list.append(row);
     });
     dom.pl.work.replaceChildren(list);
   }
 
+  /* To the field at once, where that brings up no keyboard over the model;
+     and the field clear of the footer. */
   function focusInput() {
+    play.drawing = false;
+    showKeys();
     const inp = dom.pl.work.querySelector('input.bm-input');
-    if (inp && matchMedia('(pointer: fine)').matches) inp.focus({ preventScroll: true });
+    if (!inp) return;
+    if (wantsKeys() || matchMedia('(pointer: fine)').matches) inp.focus({ preventScroll: true });
+    inp.scrollIntoView({ block: 'nearest' });
   }
 
   function checkCalc() {
@@ -1264,6 +1401,7 @@ const BM = (() => {
       itemDone();
       play.ci++;
       while (play.ci < p.calc.length && p.calc[play.ci].given) play.ci++;
+      setProgress();
       renderCalc();
       if (play.ci >= p.calc.length) {
         setFoot({ text: `${praise()} Nu har du räknat klart.`, state: 'good', go: { label: 'Nästa', strong: true } });
@@ -1287,19 +1425,11 @@ const BM = (() => {
     setFoot({ text: play.wrong === 1 ? `Inte riktigt. ${ln.hint || 'Titta på modellen igen.'}` : `Inte riktigt. Räkna ${ln.show}.`, state: 'bad', go: { label: 'Kolla' }, hint: true });
   }
 
-  /* Step 8: the answer, in a sentence. */
-  function answerLine(withInput) {
-    const p = play.p;
-    const a = p.answer;
-    const kids = [h('b', { class: 'bm-answer-lead', text: 'Svar: ' })];
-    if (a.pre) kids.push(`${a.pre} `);
-    if (withInput) {
-      const inp = h('input', { type: 'text', class: 'bm-input bm-answer-input', inputmode: 'numeric', autocomplete: 'off', 'aria-label': 'Svaret', spellcheck: 'false' });
-      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (goFn) goFn(); } });
-      kids.push(inp);
-    } else kids.push(h('b', { class: 'bm-answer-val', text: P.fmt(a.v) }));
-    kids.push(` ${a.post}`);
-    return h('p', { class: 'bm-answer' }, ...kids);
+  /* Step 8: the answer, in a sentence, with a field where its number goes. */
+  function answerField() {
+    const inp = h('input', { type: 'text', class: 'bm-input bm-answer-input', inputmode: 'numeric', maxlength: '12', autocomplete: 'off', 'aria-label': 'Svaret', spellcheck: 'false' });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) press(); } });
+    return answerEl(play.p, inp);
   }
 
   function enterAnswer() {
@@ -1309,14 +1439,14 @@ const BM = (() => {
     if (demo) {
       play.answered = true;
       play.values[canonAsk()] = P.fmt(p.answer.v);
-      dom.pl.work.replaceChildren(answerLine(false), h('p', { class: 'bm-check', text: p.check }));
+      dom.pl.work.replaceChildren(answerEl(p), checkLine(p));
       narrate(`Frågetecknet blev ${P.fmt(p.answer.v)}. Är det rimligt? ${p.check}`);
       setFoot({ go: { label: 'Nästa', strong: true } });
       goFn = () => nextStep();
       drawModel();
       return;
     }
-    dom.pl.work.replaceChildren(calcSummary(), answerLine(true));
+    dom.pl.work.replaceChildren(workEl(p), answerField());
     setFoot({ go: { label: 'Kolla' }, hint: true });
     goFn = () => checkAnswer();
     hintFn = () => {
@@ -1328,12 +1458,7 @@ const BM = (() => {
     focusInput();
   }
 
-  function calcSummary() {
-    const p = play.p;
-    return h('div', { class: 'bm-calc is-summary' }, ...p.calc.map(ln => h('div', { class: 'bm-cline is-done' },
-      h('span', { class: 'bm-cleft', text: ln.left }), h('span', { class: 'bm-carrow', text: '→', 'aria-hidden': 'true' }),
-      ln.given ? null : h('span', { class: 'bm-cshow', text: `${ln.show} =` }), h('span', { class: 'bm-cval', text: P.fmt(ln.v) }))));
-  }
+  const checkLine = p => h('p', { class: 'bm-check' }, h('span', { icon: 'check' }), h('span', { text: p.check }));
 
   function readAnswer() {
     const inp = dom.pl.work.querySelector('input.bm-answer-input');
@@ -1363,45 +1488,67 @@ const BM = (() => {
     setFoot({ text: `Inte riktigt. ${trap || 'Läs frågan igen och titta var frågetecknet står i modellen.'}`, state: 'bad', go: { label: 'Kolla' }, hint: true });
   }
 
-  /* The answer is right: the question mark becomes the answer, the
-     problem counts as solved, and the check is shown. */
-  function answeredRight() {
+  /* A problem of the run is over: how it went is noted, and it counts. how:
+     as blockmodellen-game.js has it; answer: what was answered. */
+  function noteResult(how, answer) {
     const p = play.p;
     play.answered = true;
     play.values[canonAsk()] = P.fmt(p.answer.v);
-    const counts = play.counts;
-    const first = counts && play.firstAnswer && !play.helped;
-    const res = G.solved(store, today(), { type: p.type, counts, first, built: !!play.builtAlone && play.mode === 'guided' }, { units: UNITS_CTX });
-    if (run) { run.problems++; run.solved++; if (first) run.first++; run.badges = (run.badges || []).concat(res.badges); }
-    save();
+    run.results.push({ n: run.i, how, answer });
+    const res = G.solved(store, today(), {
+      type: p.type, tid: p.tid, counts: play.counts, first: play.counts && how === 'first', built: !!play.builtAlone && play.mode === 'guided',
+    }, CTX);
+    run.badges = run.badges.concat(res.badges);
     renderStats();
-    dom.pl.work.replaceChildren(calcSummary(), answerLine(false), h('p', { class: 'bm-check' }, h('span', { icon: 'check' }), p.check));
-    dom.pl.help.hidden = true;
-    setFoot({ text: `${praise()} ${p.answer.pre ? `${p.answer.pre} ${P.fmt(p.answer.v)} ${p.answer.post}` : `${P.fmt(p.answer.v)} ${p.answer.post}`}`, state: 'good', go: { label: run && run.i + 1 >= run.screens.length ? 'Klar' : 'Nästa uppgift', strong: true } });
-    goFn = () => nextScreen();
+    setProgress();
+    keepRun();
+  }
+  const goOn = () => ({ label: run.i + 1 >= run.screens.length ? 'Klar' : 'Nästa uppgift', strong: true });
+
+  /* The answer is right: the question mark becomes the answer, the working
+     and the check are shown. */
+  function answeredRight() {
+    const p = play.p, a = p.answer;
+    const clean = run.items.slice(run.itemsAt).every(Boolean);
+    noteResult(play.helped ? 'help' : (play.counts ? play.firstAnswer : clean) ? 'first' : 'later', a.v);
+    showWorked();
+    setFoot({ text: `${praise()} ${a.pre ? `${a.pre} ` : ''}${P.fmt(a.v)} ${a.post}`, state: 'good', go: goOn() });
+    goFn = nextScreen;
     hintFn = null;
-    altFn = null;
+  }
+  /* The whole of a problem that has its answer: the model as it can be
+     drawn, the working, the answer and the check; and the pupil's own
+     drawing, where there is one, to hold beside it. */
+  function showWorked() {
+    const p = play.p;
+    const alone = play.steps.includes('solve');
+    dom.pl.head.hidden = alone;
+    dom.pl.help.hidden = true;
+    dom.pl.work.replaceChildren(...(alone ? [h('h2', { class: 'bm-caption', text: 'Så här kan du räkna' })] : []), workEl(p), answerEl(p), checkLine(p));
+    const mine = O.decode(run.sketches[run.i] || '');
+    play.board = null;
+    dom.pl.sketch.hidden = !mine || O.isBlank(mine);
+    if (!dom.pl.sketch.hidden) dom.pl.sketch.replaceChildren(h('h3', { text: 'Din modell' }), h('div', { class: 'bm-stage' }, sizedSvg(O.view(mine), 'bm-model')));
     renderText();
     drawModel();
-    const mz = dom.screen.querySelector('.bm-mascot');
-    if (mz) mz.classList.add('is-cheer');
   }
 
-  /* Answer first; drawing the model is the help. */
+  /* ── The answer first ─────────────────────────────────────────────────── */
+
+  const solveFoot = o => setFoot(Object.assign({ go: { label: 'Kolla' }, hint: true }, o, { alt: { label: 'Steg för steg', fn: startHelp, strong: !!o.strong } }));
+
   function enterSolve() {
     const p = play.p;
-    setHead('Lös uppgiften', play.mode === 'mixed' ? `Modellen: ${typeOf(p.type).title}. Rita gärna på papper, och skriv svaret i meningen.` : 'Rita gärna modellen på papper. Skriv svaret i meningen.');
-    dom.pl.work.replaceChildren(answerLine(true));
-    setFoot({ go: { label: 'Kolla' }, alt: { label: 'Rita modellen' }, hint: true });
-    goFn = () => checkSolve();
-    altFn = () => startHelp();
+    setHead('Lös uppgiften', play.mode === 'mixed' ? `Modellen: **${typeOf(p.type).title}**. Rita den, här eller på papper, och skriv svaret i meningen.` : 'Rita modellen, här eller på papper, och skriv svaret i meningen.');
+    dom.pl.work.replaceChildren(answerField());
+    openSketch(roomy());
+    solveFoot({});
+    goFn = checkSolve;
     hintFn = () => {
       play.hints++;
       play.firstAnswer = false;
-      if (play.hints === 1) setFoot({ text: SOLVE_HINT[p.type], hint: true, go: { label: 'Kolla' }, alt: { label: 'Rita modellen' } });
-      else setFoot({ text: 'Tryck på Rita modellen, så går vi igenom stegen tillsammans.', hint: true, go: { label: 'Kolla' }, alt: { label: 'Rita modellen', strong: true } });
+      solveFoot(play.hints === 1 ? { text: p.tip || SOLVE_HINT[p.type] } : { text: 'Tryck på Steg för steg, så går vi igenom det tillsammans.', strong: true });
     };
-    renderSteps();
     drawModel();
     focusInput();
   }
@@ -1409,75 +1556,46 @@ const BM = (() => {
   function checkSolve() {
     const p = play.p;
     const val = readAnswer();
-    if (val === null) { setFoot({ text: 'Skriv ett tal i svaret.', go: { label: 'Kolla' }, alt: { label: 'Rita modellen' }, hint: true }); return; }
+    if (val === null) { solveFoot({ text: 'Skriv ett tal i svaret.' }); return; }
     if (val === p.answer.v) {
-      if (run) run.items.push({ first: play.firstAnswer && play.wrong === 0 });
-      if (play.wrong) play.firstAnswer = false;
-      solvedShowModel();
+      play.firstAnswer = play.firstAnswer && play.wrong === 0;
+      run.items.push(play.firstAnswer);
+      drawWhole();
+      answeredRight();
       return;
     }
     play.wrong++;
     play.firstAnswer = false;
-    const trap = trapFor(val);
     if (play.wrong >= 3) {
-      if (run) run.items.push({ first: false });
-      setFoot({ text: `Svaret är ${P.fmt(p.answer.v)}. Så här ser modellen ut.`, state: 'bad' });
-      solvedShowModel(true);
+      run.items.push(false);
+      drawWhole();
+      noteResult('shown', val);
+      showWorked();
+      setFoot({ text: `Svaret är ${P.fmt(p.answer.v)}. Titta på modellen och räkningen, så går det bättre nästa gång.`, state: 'bad', go: goOn() });
+      goFn = nextScreen;
+      hintFn = null;
       return;
     }
-    setFoot({ text: `Inte riktigt. ${trap || (play.wrong === 1 ? 'Försök igen, eller rita modellen.' : 'Rita modellen, steg för steg. Det brukar hjälpa.')}`, state: 'bad', go: { label: 'Kolla' }, alt: { label: 'Rita modellen', strong: play.wrong >= 2 }, hint: true });
+    solveFoot({ text: `Inte riktigt. ${trapFor(val) || (play.wrong === 1 ? 'Försök igen, eller rita modellen.' : 'Ta det steg för steg. Det brukar hjälpa.')}`, state: 'bad', strong: play.wrong >= 2 });
   }
-
-  /* The answer is in (or given): the whole model is drawn as it would be
-     on paper, with the working under it. */
-  function solvedShowModel(given) {
+  /* The model as it would be on paper, all of it written in. */
+  function drawWhole() {
     const p = play.p;
-    play.helped = play.helped || !!given;
     play.built = true;
     p.who.forEach((_, i) => play.found.add(i));
     for (const f of p.facts) play.values[placeOf(f)] = P.fmt(f.v);
-    play.si = play.steps.indexOf('done') - 1;
-    if (given) {
-      play.answered = true;
-      play.values[canonAsk()] = P.fmt(p.answer.v);
-      const res = G.solved(store, today(), { type: p.type, counts: true, first: false }, { units: UNITS_CTX });
-      if (run) { run.problems++; run.solved++; run.badges = (run.badges || []).concat(res.badges); }
-      save();
-      renderStats();
-      dom.pl.work.replaceChildren(h('p', { class: 'bm-sub', text: 'Så här kan modellen se ut:' }), calcSummary(), answerLine(false), h('p', { class: 'bm-check', text: p.check }));
-      renderText();
-      dom.pl.stage.hidden = false;
-      drawModel();
-      setFoot({ text: `Svaret är ${P.fmt(p.answer.v)}. Titta på modellen och räkningen, så går det bättre nästa gång.`, state: 'bad', go: { label: run && run.i + 1 >= run.screens.length ? 'Klar' : 'Nästa uppgift', strong: true } });
-      goFn = () => nextScreen();
-      altFn = null;
-      return;
-    }
-    answeredRight();
-    dom.pl.work.prepend(h('p', { class: 'bm-sub', text: 'Så här kan modellen se ut:' }));
   }
 
-  /* "Rita modellen": the steps from 2, then the answer. */
+  /* "Steg för steg": the steps from 2, and then the answer. */
   function startHelp() {
-    play.helped = true;
-    play.firstAnswer = false;
-    play.scoring = false;
-    play.steps = ['who', 'build', 'place', 'ask', 'calc', 'answer', 'done'];
-    play.si = 0;
-    play.found = new Set();
-    play.shape = {};
-    play.sub = 0;
-    play.marks = {};
-    play.committed = {};
-    play.built = false;
-    play.values = {};
-    play.fi = 0;
-    play.ci = 0;
-    play.askedAt = null;
-    play.calcShown = {};
-    altFn = null;
-    if (run) run.items.push({ first: false });
+    Object.assign(play, {
+      helped: true, firstAnswer: false, scoring: false, from: share(),
+      steps: ['who', 'build', 'place', 'ask', 'calc', 'answer', 'done'], si: 0,
+      found: new Set(), shape: {}, sub: 0, marks: {}, committed: {}, built: false, values: {}, fi: 0, ci: 0, askedAt: null, calcShown: {}, board: null,
+    });
+    run.items.push(false);
     enterStep();
+    setProgress();
   }
 
   function chooseModel(type) {
@@ -1485,60 +1603,169 @@ const BM = (() => {
     if (step() !== 'choose') return;
     const btn = dom.pl.work.querySelector(`.bm-choice[data-type="${type}"]`);
     if (type === p.type) {
-      if (run) run.items.push({ first: play.wrong === 0 && play.hints === 0 });
+      run.items.push(play.wrong === 0 && play.hints === 0);
       if (btn) btn.classList.add('is-right');
       setFoot({ text: `${praise()} ${typeOf(type).title}: ${TYPE_HINT[type]}`, state: 'good', go: { label: 'Nästa', strong: true } });
-      goFn = () => nextStep();
+      goFn = nextStep;
       for (const b of dom.pl.work.querySelectorAll('.bm-choice')) b.disabled = true;
       return;
     }
     play.wrong++;
     if (btn) { btn.classList.add('is-wrong'); btn.disabled = true; }
-    const msg = play.wrong >= 2 ? `${TYPE_HINT[p.type]}` : 'Inte den. Läs uppgiften igen: vad är det som händer?';
-    setFoot({ text: msg, state: 'bad', hint: true });
+    setFoot({ text: play.wrong >= 2 ? TYPE_HINT[p.type] : 'Inte den. Läs uppgiften igen: vad är det som händer?', state: 'bad', hint: true });
   }
 
-  function enterDone() {
-    nextScreen();
+  /* ── The pupil's own drawing beside a problem ─────────────────────────── */
+
+  const roomy = () => matchMedia('(min-width: 1000px) and (min-height: 600px)').matches;
+
+  /* The board, open where there is room for it beside the problem and where
+     something has been drawn already; else a button that opens it. What is
+     drawn is never counted, neither for nor against. */
+  function openSketch(on) {
+    const mine = O.decode(run.sketches[run.i] || '');
+    const box = dom.pl.sketch;
+    box.hidden = false;
+    if (!on && !mine) {
+      play.board = null;
+      box.replaceChildren(h('button', { type: 'button', class: 'bm-btn bm-btn-quiet bm-sketch-open', 'data-on-click': 'bm:sketch' }, h('span', { icon: 'pencil' }), 'Rita modellen här'));
+      return;
+    }
+    play.board = BM_BOARD.create({
+      own: mine, keys: () => (wantsKeys() ? 'page' : false),
+      change: m => { if (run) { run.sketches[run.i] = O.encode(m); keepRun(); } },
+    });
+    box.replaceChildren(h('div', { class: 'bm-sketch-head' }, h('h3', { text: 'Din modell' }),
+      play.mode === 'test' ? null : h('button', { type: 'button', class: 'bm-btn bm-btn-quiet bm-btn-small', 'data-on-click': 'bm:checkSketch', text: 'Kolla modellen' })), play.board.el);
+  }
+  function checkSketch() {
+    if (!play || !play.board || step() !== 'solve') return;
+    const s = BM_BOARD.sayBeside(play.board.own(), play.p);
+    solveFoot({ text: s.text, state: s.state });
   }
 
-  /* ── The end of a lesson ──────────────────────────────────────────────── */
+  /* ── A test ───────────────────────────────────────────────────────────── */
+
+  /* The answer and nothing else, and no word on it: what is written is kept
+     as it is typed, and any of the problems can be gone back to until the
+     test is handed in. */
+  function enterTest() {
+    const i = run.i;
+    setHead(`Uppgift ${i + 1}`, 'Skriv svaret i meningen. Rita modellen om du vill, här eller på papper.');
+    const line = answerField();
+    const inp = line.querySelector('input');
+    inp.value = run.typed[i] !== undefined ? run.typed[i] : run.answers[i] !== undefined ? O.show(run.answers[i]) : '';
+    inp.addEventListener('input', () => {
+      run.typed[i] = inp.value;
+      const v = P.parseNumber(inp.value);
+      if (v === null) delete run.answers[i]; else run.answers[i] = v;
+      testFoot();
+      renderTestNav();
+      keepRun();
+    });
+    dom.pl.work.replaceChildren(line);
+    openSketch(roomy());
+    testFoot();
+    drawModel();
+    focusInput();
+  }
+  function testFoot() {
+    const i = run.i, last = i === run.screens.length - 1;
+    const odd = (run.typed[i] || '').trim() !== '' && run.answers[i] === undefined;
+    setFoot({
+      text: odd ? 'Det där går inte att läsa som ett tal.' : '',
+      go: last ? { label: 'Lämna in', strong: true } : { label: 'Nästa' },
+      alt: i > 0 ? { label: 'Förra', fn: () => goTo(i - 1) } : null,
+    });
+    goFn = last ? askHandIn : () => goTo(i + 1);
+    hintFn = null;
+  }
+  function renderTestNav() {
+    dom.testNav.replaceChildren(...run.screens.map((_, i) => {
+      const has = run.answers[i] !== undefined;
+      return h('button', {
+        type: 'button', class: `bm-navno${has ? ' is-done' : ''}`, 'aria-current': i === run.i ? 'step' : null,
+        'data-on-click': 'bm:goto', 'data-i': String(i), 'aria-label': `Uppgift ${i + 1}${has ? ', har ett svar' : ''}`, text: String(i + 1),
+      });
+    }));
+  }
+  function goTo(i) {
+    if (!run || run.kind !== 'test' || !run.screens[i]) return;
+    run.i = i;
+    showScreen();
+  }
+  function askHandIn() {
+    const left = run.screens.filter((_, i) => run.answers[i] === undefined).length;
+    ask('Lämna in provet?', left ? `${left === 1 ? 'En uppgift har' : `${left} uppgifter har`} inget svar än. Du får veta hur det gick när du har lämnat in.` : 'Alla uppgifter har ett svar. Du får veta hur det gick när du har lämnat in.', 'Lämna in', 'Inte än', handIn);
+  }
+  function handIn() {
+    if (!run || run.kind !== 'test') return;
+    run.results = [];
+    run.items = [];
+    run.screens.forEach((sc, n) => {
+      const p = P.make(sc.tid, sc.seed, sc.own);
+      const v = run.answers[n];
+      const right = v === p.answer.v;
+      run.items.push(right);
+      run.results.push({ n, how: right ? 'first' : v === undefined ? 'none' : 'wrong', answer: v === undefined ? null : v });
+      run.badges = run.badges.concat(G.solved(store, today(), { type: p.type, tid: p.tid, counts: true, first: right, wrong: !right }, CTX).badges);
+    });
+    finishRun();
+  }
+
+  /* ── The end of a run ─────────────────────────────────────────────────── */
 
   function finishRun() {
+    stopSpeech();
     const r = run;
-    const n = r.items.length;
-    const firstN = r.items.filter(it => it.first).length;
-    const acc = n ? firstN / n : 1;
-    let out = { kind: r.kind, items: n, first: firstN, problems: r.problems, badges: (r.badges || []).slice() };
+    const n = r.items.length, firstN = r.items.filter(Boolean).length;
+    const right = r.results.filter(q => q.how === 'first').length;
+    // what was answered first, and not right the first time, can be practised again
+    const missed = r.results.filter(q => q.how !== 'first' && ['solve', 'mixed', 'test'].includes(r.screens[q.n].mode)).map(q => r.screens[q.n].tid);
+    const out = {
+      kind: r.kind, id: r.id, type: r.type, level: r.level, way: r.way, title: runTitle(r), items: n, first: firstN, right,
+      problems: r.results.length, missed, results: r.results, screens: r.screens, badges: r.badges.slice(),
+    };
+    store.open = null;
+    let res = { badges: [] };
     if (r.kind === 'lesson') {
-      const res = G.finishLesson(store, r.id, acc, today(), {
-        steps: r.lesson.kind === 'steps' && r.steps && r.steps.slips === 0,
-        mixed: r.lesson.kind === 'mixed',
-      }, { units: UNITS_CTX });
-      out = Object.assign(out, res, { badges: out.badges.concat(res.badges), id: r.id, title: r.lesson.title });
-    } else {
-      G.touch(store, today());
-      out.title = r.type === 'mix' ? 'Blandat' : typeOf(r.type).title;
-      out.type = r.type;
-    }
+      const L = P.lessonById[r.id];
+      res = G.finishLesson(store, r.id, n ? firstN / n : 1, today(), {
+        steps: L.kind === 'steps' && n >= 8 && r.items.slice(0, 8).every(Boolean), mixed: L.kind === 'mixed', hard: !!L.hard,
+      }, CTX);
+    } else if (r.kind === 'test') res = G.finishTest(store, right, r.screens.length, today(), CTX);
+    else res.streak = G.touch(store, today());
     save();
-    lastFinish = out;
-    renderFinish(out);
+    lastFinish = Object.assign(out, res, { badges: out.badges.concat(res.badges) });
+    play = null;
+    // the address of a run that is over would begin it again
+    setAddress(tabHash(), 'keep');
+    renderFinish(lastFinish);
+    renderStats();
     show('finish');
+    dom.finish.querySelector('h2').focus({ preventScroll: true });
+    fitSoon();
   }
 
   function renderFinish(f) {
-    const kids = [h('div', { class: 'bm-confetti', 'aria-hidden': 'true' }, ...Array.from({ length: 26 }, (_, i) => {
-      const c = h('i');
-      c.style.setProperty('--x', `${(i * 37) % 100}%`);
-      c.style.setProperty('--d', `${(i % 9) * 0.12}s`);
-      c.style.setProperty('--r', `${(i * 47) % 360}deg`);
-      return c;
-    }))];
+    const lesson = f.kind === 'lesson', test = f.kind === 'test';
+    const btn = (cls, action, text, more) => h('button', Object.assign({ type: 'button', class: `bm-btn ${cls}`, 'data-on-click': action, text }, more));
+    const tile = (big, small, isNew) => h('div', { class: `bm-tile${isNew ? ' is-new' : ''}` }, h('span', { class: 'bm-tile-big', text: big }), h('small', { text: small }));
+    const kids = [];
+    if (!test || f.right === f.problems) {
+      kids.push(h('div', { class: 'bm-confetti', 'aria-hidden': 'true' }, ...Array.from({ length: 26 }, (_, i) => {
+        const c = h('i');
+        c.style.setProperty('--x', `${(i * 61.8) % 100}%`);
+        c.style.setProperty('--d', `${((i * 7) % 13) * 0.09}s`);
+        c.style.setProperty('--t', `${2.2 + ((i * 5) % 11) * 0.11}s`);
+        c.style.setProperty('--r', `${(i * 47) % 360}deg`);
+        return c;
+      })));
+    }
     kids.push(mascot('is-cheer'));
-    kids.push(h('h2', { text: f.kind === 'lesson' ? (f.stars === 3 ? 'Toppen!' : 'Bra jobbat!') : 'Bra tränat!' }));
+    kids.push(h('h2', { tabindex: '-1', text: lesson ? (f.stars === 3 ? 'Toppen!' : 'Bra jobbat!') : test ? (f.right === f.problems ? 'Alla rätt!' : `${f.right} av ${f.problems} rätt`) : 'Bra tränat!' }));
     kids.push(h('p', { class: 'bm-finish-sub', text: f.title }));
-    if (f.kind === 'lesson') {
+    if (lesson) {
       const st = h('div', { class: 'bm-finish-stars', role: 'img', 'aria-label': `${f.stars} av 3 stjärnor` });
       for (let i = 0; i < 3; i++) {
         const s = h('span', { class: `bm-star${i < f.stars ? ' is-on' : ''}`, icon: 'star' });
@@ -1547,58 +1774,64 @@ const BM = (() => {
       }
       kids.push(st);
     }
-    const tiles = h('div', { class: 'bm-finish-tiles' });
-    if (f.items) tiles.append(h('div', { class: 'bm-tile' }, h('span', { class: 'bm-tile-big', text: `${f.first}/${f.items}` }), h('small', { text: 'rätt på första försöket' })));
     const streak = G.streakNow(store, today());
-    tiles.append(h('div', { class: `bm-tile${f.streak && f.streak.grew ? ' is-new' : ''}` }, h('span', { class: 'bm-tile-big', text: String(streak) }), h('small', { text: streak === 1 ? 'dag i rad' : 'dagar i rad' })));
-    if (f.problems) tiles.append(h('div', { class: 'bm-tile' }, h('span', { class: 'bm-tile-big', text: String(f.problems) }), h('small', { text: f.problems === 1 ? 'löst uppgift' : 'lösta uppgifter' })));
-    kids.push(tiles);
-    if (f.kind === 'lesson' && f.best > f.stars) kids.push(h('p', { class: 'bm-finish-note', text: `Ditt bästa på den här lektionen är ${f.best} stjärnor.` }));
+    kids.push(h('div', { class: 'bm-finish-tiles' },
+      f.items && !test ? tile(`${f.first}/${f.items}`, 'rätt på första försöket') : null,
+      tile(String(streak), streak === 1 ? 'dag i rad' : 'dagar i rad', f.streak && f.streak.grew),
+      f.problems ? tile(String(test ? f.right : f.problems), (test ? f.right : f.problems) === 1 ? 'löst uppgift' : 'lösta uppgifter') : null));
+    if (lesson && f.best > f.stars) kids.push(h('p', { class: 'bm-finish-note', text: `Ditt bästa på den här lektionen är ${f.best} stjärnor.` }));
     if (f.badges.length) {
       kids.push(h('p', { class: 'bm-finish-note', text: f.badges.length === 1 ? 'Nytt märke!' : 'Nya märken!' }));
-      kids.push(h('div', { class: 'bm-finish-badges' }, ...f.badges.map(b => badgeEl(b, true, true))));
+      kids.push(h('div', { class: 'bm-finish-badges' }, ...f.badges.map(b => R.badgeEl(b, today(), true, today()))));
     }
-    const btns = h('div', { class: 'bm-finish-btns' });
-    btns.append(h('button', { type: 'button', class: 'bm-btn bm-btn-quiet', 'data-on-click': 'bm:again', text: 'Igen' }));
-    const nx = nextLesson();
-    if (f.kind === 'lesson' && nx && nx.id !== f.id) btns.append(h('button', { type: 'button', class: 'bm-btn bm-btn-go', 'data-on-click': 'bm:lesson', 'data-id': nx.id, text: `Nästa: ${nx.title}` }));
-    btns.append(h('button', { type: 'button', class: 'bm-btn bm-btn-quiet', 'data-on-click': 'bm:home', text: 'Till start' }));
-    kids.push(btns);
-    dom.finish.replaceChildren(...kids);
-  }
-
-  function badgeEl(b, got, fresh) {
-    return h('div', { class: `bm-badge${got ? ' is-got' : ''}${fresh ? ' is-new' : ''}` },
-      h('span', { class: 'bm-badge-mark', icon: b.icon }),
-      h('b', { text: b.title }),
-      h('small', { text: got ? (store.badges[b.id] ? `Fick ${store.badges[b.id]}` : '') : b.how }));
+    const nx = lesson ? nextLesson() : null;
+    const missed = f.missed.length;
+    const again = lesson ? 'Igen' : test ? 'Ett nytt prov' : 'Fler uppgifter';
+    // one of them is what to do next
+    const main = nx ? 'next' : missed ? 'missed' : lesson ? null : 'again';
+    kids.push(h('div', { class: 'bm-finish-btns' },
+      main === 'again' ? null : btn('bm-btn-quiet', 'bm:again', again),
+      missed ? btn(main === 'missed' ? 'bm-btn-go' : 'bm-btn-quiet', 'bm:missed', `Öva på ${missed === 1 ? 'den' : 'dem'} du missade`) : null,
+      nx ? btn('bm-btn-go', 'bm:lesson', `Nästa: ${nx.unit === P.lessonById[f.id].unit ? nx.title : unitOf(nx).title}`, { 'data-id': nx.id }) : null,
+      main === 'again' ? btn('bm-btn-go', 'bm:again', again) : null,
+      btn(main ? 'bm-btn-quiet' : 'bm-btn-go', 'bm:home', 'Till start')));
+    if (f.results.length) {
+      kids.push(R.review(f.results.map(q => { const sc = f.screens[q.n]; return { p: P.make(sc.tid, sc.seed, sc.own), how: q.how, answer: q.answer }; }), test));
+    }
+    dom.finish.replaceChildren(...kids.filter(Boolean));
   }
 
   /* ── Dialogs ──────────────────────────────────────────────────────────── */
 
   function openDialog(d) {
     if (typeof d.showModal === 'function') { if (!d.open) d.showModal(); } else d.setAttribute('open', '');
+    fitSoon();
   }
   function closeDialogs() {
     for (const d of document.querySelectorAll('.bm-dialog[open]')) { if (typeof d.close === 'function') d.close(); else d.removeAttribute('open'); }
   }
 
-  function renderBadges() {
+  /* How it is going: the days, the kinds, the tests, the badges. */
+  function renderProgress() {
     const streak = G.streakNow(store, today());
     const got = Object.keys(store.badges).length;
+    const tile = (big, small) => h('div', { class: 'bm-tile' }, h('span', { class: 'bm-tile-big', text: String(big) }), h('small', { text: small }));
     dom.badgeBody.replaceChildren(
       h('div', { class: 'bm-summary' },
-        h('div', { class: 'bm-tile' }, h('span', { class: 'bm-tile-big', text: String(streak) }), h('small', { text: `dagar i rad (bästa: ${store.streak.best})` })),
-        h('div', { class: 'bm-tile' }, h('span', { class: 'bm-tile-big', text: String(G.totalStars(store)) }), h('small', { text: 'stjärnor' })),
-        h('div', { class: 'bm-tile' }, h('span', { class: 'bm-tile-big', text: String(store.solved) }), h('small', { text: 'lösta uppgifter' }))),
+        tile(streak, `${streak === 1 ? 'dag' : 'dagar'} i rad${store.streak.best > streak ? ` (bästa: ${store.streak.best})` : ''}`),
+        tile(G.totalStars(store), 'stjärnor'), tile(store.solved, store.solved === 1 ? 'löst uppgift' : 'lösta uppgifter')),
+      h('h3', { text: 'Dagar du har övat' }), R.calendar(store, today()),
+      h('h3', { text: 'Rätt på första försöket' }), R.kinds(store),
+      ...(store.tests.length ? [h('h3', { text: 'Dina senaste prov' }), R.tests(store, today())] : []),
       h('h3', { text: `Märken (${got} av ${G.BADGES.length})` }),
-      h('div', { class: 'bm-badgegrid' }, ...G.BADGES.map(b => badgeEl(b, !!store.badges[b.id], false))));
+      h('div', { class: 'bm-badgegrid' }, ...G.BADGES.map(b => R.badgeEl(b, store.badges[b.id], false, today()))));
   }
 
   function renderSettings() {
     const s = store.settings;
     dom.setName.value = s.name;
     for (const r of document.querySelectorAll('input[name="bm-pron"]')) r.checked = r.value === s.pron;
+    for (const r of document.querySelectorAll('input[name="bm-pad"]')) r.checked = r.value === s.pad;
     dom.setSpeech.checked = s.speech;
     dom.speechNote.textContent = voice ? '' : 'Den här webbläsaren har ingen svensk röst, så knappen syns inte.';
   }
@@ -1608,17 +1841,124 @@ const BM = (() => {
     const name = el.getAttribute('name');
     if (name === 'bm-name') s.name = G.cleanName(el.value);
     else if (name === 'bm-pron') s.pron = el.value;
-    else if (name === 'bm-speech') { s.speech = el.checked; renderSpeak(); }
+    else if (name === 'bm-pad') { s.pad = el.value; showKeys(); if (tab === 'own' && view === 'home') rita.board().refresh(); }
+    else if (name === 'bm-speech') { s.speech = el.checked; if (!s.speech) stopSpeech(); renderSpeak(); }
     save();
   }
 
+  /* A question with two answers; with one, a word from the page. */
   function ask(title, text, yes, no, fn) {
     dom.askTitle.textContent = title;
     dom.askText.textContent = text;
     dom.askYes.textContent = yes;
-    dom.askNo.textContent = no;
-    askFn = fn;
+    dom.askNo.textContent = no || '';
+    dom.askNo.hidden = !no;
+    askFn = fn || null;
     openDialog(dom.ask);
+  }
+
+  /* The cheat sheet beside a problem: the kind it is of. Where the kind is
+     what is asked for, or was not said, all nine of them in short. */
+  function openCheat() {
+    const all = !play || step() === 'choose' || (run && run.kind === 'practice' && !typeOf(run.type) && run.type !== 'mix');
+    dom.cheatBody.replaceChildren(all ? S.choosing() : S.beside(play.p.type));
+    openDialog(dom.cheatBox);
+  }
+
+  /* ── A link to be sent ────────────────────────────────────────────────── */
+
+  function showLink(title, text, url) {
+    dom.linkTitle.textContent = title;
+    dom.linkText.textContent = text;
+    dom.linkUrl.value = url;
+    dom.linkSay.textContent = '';
+    dom.linkShare.hidden = typeof navigator.share !== 'function';
+    openDialog(dom.link);
+    dom.linkUrl.focus();
+    dom.linkUrl.select();
+  }
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(dom.linkUrl.value);
+      dom.linkSay.textContent = 'Länken är kopierad.';
+    } catch (e) {
+      dom.linkUrl.focus();
+      dom.linkUrl.select();
+      dom.linkSay.textContent = 'Webbläsaren lät inte sidan kopiera. Länken är markerad: kopiera den själv.';
+    }
+  }
+  async function shareLink() {
+    try { await navigator.share({ title: dom.linkTitle.textContent, url: dom.linkUrl.value }); } catch (e) { /* the pupil thought better of it */ }
+  }
+
+  /* What has been done, to another device: it stands in the link itself. */
+  function moveLink() {
+    const text = btoa(JSON.stringify(G.carry(store))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    closeDialogs();
+    showLink('Flytta till en annan enhet', 'Öppna länken på den andra datorn, plattan eller telefonen. Stjärnor, märken och dagar läggs ihop med det som finns där. Namnet och dina egna modeller följer inte med.', `${location.href.split('#')[0]}#flytta=${text}`);
+  }
+  function takeProgress(text) {
+    let other = null;
+    try { other = G.uncarry(JSON.parse(atob(text.replace(/-/g, '+').replace(/_/g, '/')))); } catch (e) { /* cut short, or none of the page's */ }
+    if (!other) { ask('Länken gick inte att läsa', 'Den kan ha blivit avklippt på vägen. Gör en ny på den andra enheten, under Inställningar.', 'Stäng'); return; }
+    const n = Object.keys(other.lessons).length, b = Object.keys(other.badges).length;
+    ask('Hämta det du gjort på en annan enhet?', `I länken finns ${n} ${n === 1 ? 'klar lektion' : 'klara lektioner'}, ${other.solved} ${other.solved === 1 ? 'löst uppgift' : 'lösta uppgifter'} och ${b} ${b === 1 ? 'märke' : 'märken'}. Det läggs ihop med det som finns här, och inget försvinner.`, 'Hämta', 'Avbryt', () => {
+      store = G.merge(store, other, today(), CTX);
+      save();
+      renderHome();
+    });
+  }
+  function takeModel(text) {
+    tab = 'own';
+    goHome({ stay: true });
+    setAddress(tabHash());
+    rita.take(text);
+  }
+
+  /* ── On paper ─────────────────────────────────────────────────────────── */
+
+  /* A button puts something on the paper and asks for the printer; where
+     the browser's own menu is used, it is what is on screen. */
+  function printNow(fill) {
+    closeDialogs();
+    fill();
+    printing = Date.now();
+    setTimeout(() => window.print(), 60);
+  }
+  function fillPaper() {
+    if (printing && Date.now() - printing < 60000) return;
+    if (view === 'lesson' && play) {
+      const mine = play.board ? play.board.own() : null;
+      const model = play.answered ? P.doneModel(play.p, true)
+        : mine && !O.isBlank(mine) ? O.view(mine)
+          : ['solve', 'choose', 'test'].includes(step()) ? null : Object.assign(modelNow(), { targets: false, hl: null, bad: null });
+      BM_PAPER.task(play.p, { title: runTitle(run), model, done: play.answered });
+    } else if (view === 'home' && tab === 'own' && rita.drawn()) BM_PAPER.own(rita.own());
+    else BM_PAPER.sheet();
+  }
+
+  /* New problems on paper: which, how many, how hard, and the answers. */
+  const sheet = { type: 'mix', n: 3, level: null, key: true };
+  function openWork() {
+    if (!sheet.level) sheet.level = store.settings.level;
+    const pick = h('select', { id: 'bm-work-type', class: 'bm-select' }, h('option', { value: 'mix', text: 'Blandade uppgifter' }), ...P.TYPES.map(t => h('option', { value: t.id, text: t.title })));
+    pick.value = sheet.type;
+    pick.addEventListener('change', () => { sheet.type = pick.value; });
+    const key = h('input', { type: 'checkbox', id: 'bm-work-key' });
+    key.checked = sheet.key;
+    key.addEventListener('change', () => { sheet.key = key.checked; });
+    dom.workBody.replaceChildren(
+      h('p', { text: 'Nya uppgifter att lösa med penna, med plats att rita modellen till varje.' }),
+      h('label', { class: 'bm-field', for: 'bm-work-type' }, h('span', { text: 'Sort' }), pick),
+      h('div', { class: 'bm-field' }, h('span', { text: 'Antal' }), seg({ label: 'Antal', name: 'work-n', value: sheet.n, action: 'bm:workN', options: [[3, '3'], [6, '6'], [9, '9']] })),
+      h('div', { class: 'bm-field' }, h('span', { text: 'Svårighet' }), seg({ label: 'Svårighet', name: 'work-level', value: sheet.level, action: 'bm:workLevel', options: LEVELS })),
+      h('label', { class: 'bm-tick' }, key, h('span', {}, 'Facit på ett eget blad', h('small', { text: 'Med modell, uträkning och svar till varje uppgift.' }))),
+      h('div', { class: 'bm-dialog-foot' }, h('button', { type: 'button', class: 'bm-btn bm-btn-go', 'data-on-click': 'bm:printWork' }, h('span', { icon: 'print' }), 'Skriv ut')));
+    openDialog(dom.work);
+  }
+  function printWork() {
+    const list = pickItems(sheet.type, sheet.n, sheet.level).map(it => P.make(it[0], it[1] || newSeed(), own()));
+    printNow(() => BM_PAPER.work(list, { title: sheet.type === 'mix' ? 'Blandade uppgifter' : typeOf(sheet.type).title, key: sheet.key }));
   }
 
   /* ── Reading aloud ────────────────────────────────────────────────────── */
@@ -1631,45 +1971,77 @@ const BM = (() => {
     const voices = api.getVoices() || [];
     voice = voices.find(v => /^sv[-_]SE/i.test(v.lang)) || voices.find(v => /^sv\b/i.test(v.lang)) || null;
     renderSpeak();
-    if (dom.setSpeech && document.querySelector('#bm-settings[open]')) renderSettings();
+    if (dom.setSpeech && dom.settings.open) renderSettings();
   }
 
+  /* The problem read aloud; pressed again while it is, it stops. */
   function speak() {
     const api = speechApi();
     if (!api || !play || !voice) return;
+    if (speaking) { stopSpeech(); return; }
     api.cancel();
     const u = new SpeechSynthesisUtterance(P.plainText(play.p, true));
     try { u.voice = voice; } catch (e) { /* a voice the browser did not make: the language will do */ }
     u.lang = voice.lang;
     u.rate = 0.92;
+    const over = () => { if (speaking === u) { speaking = null; renderSpeak(); } };
+    u.onend = over;
+    u.onerror = over;
+    speaking = u;
+    renderSpeak();
     api.speak(u);
   }
   function stopSpeech() {
     const api = speechApi();
+    speaking = null;
     try { if (api) api.cancel(); } catch (e) { /* nothing to stop */ }
+    renderSpeak();
   }
 
   /* ── Actions ──────────────────────────────────────────────────────────── */
 
+  const data = (el, name) => el.getAttribute(`data-${name}`);
+  /* The run that was left, or the one just done, from the beginning. */
+  function anew(r, fresh) {
+    if (r.kind === 'lesson') return startLesson(r.id, fresh);
+    if (r.kind === 'test') return startPractice('test');
+    return startPractice(r.type, { level: r.level, way: r.way, tids: r.screens.map(s => s.tid) });
+  }
+
   const actions = {
-    'bm:tab': (e, el) => { tab = el.getAttribute('data-tab'); renderHome(); },
-    'bm:lesson': (e, el) => { closeDialogs(); startLesson(el.getAttribute('data-id')); },
-    'bm:practice': (e, el) => startPractice(el.getAttribute('data-type')),
-    'bm:level': (e, el) => { store.settings.level = Number(el.getAttribute('data-level')) === 2 ? 2 : 1; save(); renderTrain(); },
+    'bm:tab': (e, el) => openTab(data(el, 'tab')),
+    'bm:lesson': (e, el) => { closeDialogs(); startLesson(data(el, 'id')); },
+    'bm:practice': (e, el) => { closeDialogs(); startPractice(data(el, 'type'), { resume: data(el, 'type') === 'test' }); },
+    'bm:resume': () => resume(),
+    'bm:restart': () => { if (store.open) anew(store.open, true); },
+    'bm:level': (e, el) => { store.settings.level = Number(data(el, 'value')); setSeg('level', store.settings.level); save(); },
+    'bm:way': (e, el) => { store.settings.way = data(el, 'value') === 'draw' ? 'draw' : 'solve'; setSeg('way', store.settings.way); save(); },
     'bm:quit': () => goHome(),
-    'bm:go': () => { if (goFn) goFn(); },
+    'bm:go': () => press(),
     'bm:alt': () => { if (altFn) altFn(); },
     'bm:hint': () => { if (hintFn) hintFn(); },
     'bm:speak': () => speak(),
-    'bm:shape': (e, el) => shapeStep(el.getAttribute('data-row'), el.getAttribute('data-kind'), Number(el.getAttribute('data-d'))),
-    'bm:choose': (e, el) => chooseModel(el.getAttribute('data-type')),
-    'bm:order': (e, el) => orderTap(Number(el.getAttribute('data-n'))),
+    'bm:shape': (e, el) => shapeStep(data(el, 'row'), data(el, 'kind'), Number(data(el, 'd'))),
+    'bm:choose': (e, el) => chooseModel(data(el, 'type')),
+    'bm:order': (e, el) => orderTap(Number(data(el, 'n'))),
+    'bm:goto': (e, el) => goTo(Number(data(el, 'i'))),
+    // The board takes the place of the button, and of the number keys.
+    'bm:sketch': () => {
+      if (!play) return;
+      openSketch(true);
+      play.drawing = true;
+      showKeys();
+      dom.pl.sketch.querySelector('[data-mode="shape"]').focus({ preventScroll: true });
+      dom.pl.sketch.scrollIntoView({ block: 'nearest' });
+    },
+    'bm:checkSketch': () => checkSketch(),
+    'bm:cheat': () => openCheat(),
     'bm:help': () => openDialog(dom.help),
     'bm:settings': () => { renderSettings(); openDialog(dom.settings); },
-    'bm:badges': () => { renderBadges(); openDialog(dom.badges); },
+    'bm:badges': () => { renderProgress(); openDialog(dom.badges); },
     'bm:close': () => closeDialogs(),
     'bm:setting': setting,
-    'bm:reset': () => ask('Börja om från början?', 'Alla stjärnor, märken och dagar i rad tas bort. Namnet och inställningarna finns kvar.', 'Börja om', 'Avbryt', () => {
+    'bm:reset': () => ask('Börja om från början?', 'Alla stjärnor, märken och dagar i rad tas bort. Namnet, inställningarna och dina egna modeller finns kvar.', 'Börja om', 'Avbryt', () => {
       const settings = store.settings;
       store = G.blank();
       store.settings = settings;
@@ -1677,61 +2049,102 @@ const BM = (() => {
       closeDialogs();
       goHome();
     }),
+    'bm:move': () => moveLink(),
+    'bm:copyLink': () => copyLink(),
+    'bm:shareLink': () => shareLink(),
     'bm:askYes': () => { const fn = askFn; askFn = null; if (dom.ask.open) dom.ask.close(); if (fn) fn(); },
     'bm:askNo': () => { askFn = null; if (dom.ask.open) dom.ask.close(); },
-    'bm:print': () => { tab = 'sheet'; renderHome(); setTimeout(() => window.print(), 50); },
-    'bm:again': () => {
-      if (!lastFinish) return;
-      if (lastFinish.kind === 'lesson') startLesson(lastFinish.id);
-      else startPractice(lastFinish.type);
-    },
+    'bm:printSheet': () => printNow(() => BM_PAPER.sheet()),
+    'bm:sheet': () => openWork(),
+    'bm:workN': (e, el) => { sheet.n = Number(data(el, 'value')); setSeg('work-n', sheet.n); },
+    'bm:workLevel': (e, el) => { sheet.level = Number(data(el, 'value')); setSeg('work-level', sheet.level); },
+    'bm:printWork': () => printWork(),
+    'bm:again': () => { if (lastFinish) anew(lastFinish, true); },
+    'bm:missed': () => { if (lastFinish) startPractice('missed', { level: lastFinish.level, tids: lastFinish.missed }); },
     'bm:home': () => goHome(),
   };
 
   /* ── Start-up ─────────────────────────────────────────────────────────── */
+
+  /* Enter goes on, wherever the keyboard is, unless it is on something that
+     has a use for Enter of its own. A key held down goes on once. */
+  function onKey(e) {
+    if (e.defaultPrevented || rowKeys(e)) return;
+    if (e.key !== 'Enter' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || document.querySelector('dialog[open]')) return;
+    const main = view === 'lesson' ? dom.go : view === 'finish' ? dom.finish.querySelector('.bm-finish-btns .bm-btn-go') : null;
+    if (!main) return;
+    const on = e.target.closest ? e.target.closest('button, a, input, select, textarea, summary, [role="button"], [data-slot], [data-piece]') : null;
+    if (on === main) { if (e.repeat) e.preventDefault(); return; }
+    if (on || main.hidden || main.disabled) return;
+    e.preventDefault();
+    if (!e.repeat) main.click();
+  }
 
   function init() {
     const id = x => document.getElementById(x);
     dom = {
       content: document.querySelector('.bm-content'),
       home: id('bm-home'), lesson: id('bm-lesson'), finish: id('bm-finish'),
-      tabs: id('bm-tabs'), path: id('bm-path'), train: id('bm-train'), sheet: id('bm-sheet'),
+      tabs: id('bm-tabs'), path: id('bm-path'), train: id('bm-train'), own: id('bm-own'), sheet: id('bm-sheet'),
       statStreak: id('bm-stat-streak'), statStars: id('bm-stat-stars'), statSolved: id('bm-stat-solved'),
-      progress: id('bm-progress'), progressFill: id('bm-progress-fill'), counter: id('bm-counter'), ltitle: id('bm-ltitle'),
-      screen: id('bm-screen'), foot: id('bm-foot'), feedback: id('bm-feedback'), go: id('bm-go'), alt: id('bm-alt'), hint: id('bm-hint'),
+      progress: id('bm-progress'), progressFill: id('bm-progress-fill'), counter: id('bm-counter'), ltitle: id('bm-ltitle'), testNav: id('bm-testnav'), cheat: id('bm-cheat'),
+      screen: id('bm-screen'), foot: id('bm-foot'), feedback: id('bm-feedback'), go: id('bm-go'), alt: id('bm-alt'), hint: id('bm-hint'), keys: id('bm-keys'),
       help: id('bm-help'), settings: id('bm-settings'), badges: id('bm-badges'), badgeBody: id('bm-badge-body'),
+      cheatBox: id('bm-cheatbox'), cheatBody: id('bm-cheat-body'), work: id('bm-work'), workBody: id('bm-work-body'),
       ask: id('bm-ask'), askTitle: id('bm-ask-title'), askText: id('bm-ask-text'), askYes: id('bm-ask-yes'), askNo: id('bm-ask-no'),
+      link: id('bm-link'), linkTitle: id('bm-link-title'), linkText: id('bm-link-text'), linkUrl: id('bm-link-url'), linkSay: id('bm-link-say'), linkShare: id('bm-link-share'),
       setName: id('bm-set-name'), setSpeech: id('bm-set-speech'), speechNote: id('bm-speech-note'),
     };
     load();
+    rita = BM_RITA.create({
+      host: dom.own, today, keys: wantsKeys, ask, link: showLink, paper: printNow,
+      right() {
+        store.flags.own = true;
+        G.touch(store, today());
+        const fresh = G.award(store, today(), CTX);
+        save();
+        renderStats();
+        return fresh;
+      },
+    });
     registerActions(actions);
-    show('home');
-    renderHome();
+    dom.keys.append(pad(numberField));
+    route();
+
     for (const d of document.querySelectorAll('.bm-dialog')) {
       d.addEventListener('click', e => { if (e.target === d && typeof d.close === 'function') d.close(); });
     }
-    document.addEventListener('keydown', e => {
-      if (view !== 'home' || e.target.closest('input, textarea, select')) return;
-      const tabsEl = e.target.closest('[role="tablist"]');
-      if (tabsEl && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
-        const order = ['path', 'train', 'sheet'];
-        tab = order[(order.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : 2)) % 3];
-        renderHome();
-        const b = dom.tabs.querySelector(`[data-tab="${tab}"]`);
-        if (b) b.focus();
+    window.addEventListener('popstate', onPop);
+    document.addEventListener('keydown', onKey);
+    // The number keys write in the field that was in use last.
+    dom.lesson.addEventListener('focusin', e => {
+      if (e.target.matches && e.target.matches('input.bm-input')) {
+        lastField = e.target;
+        if (play) play.drawing = false;
       }
+      showKeys();
     });
+    dom.lesson.addEventListener('click', e => {
+      if (!play || !play.board) return;
+      const way = e.composedPath();
+      if (way.some(n => n.matches && n.matches('input.bm-input'))) play.drawing = false;
+      else if (way.includes(play.board.el)) play.drawing = !play.board.el.querySelector('input.bm-input');
+      else return;
+      showKeys();
+    });
+    // The pictures of a problem that is folded out at the end of a run.
+    dom.finish.addEventListener('toggle', fitSoon, true);
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fitSoon).observe(dom.content);
     window.addEventListener('resize', fitSoon);
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { for (const s of sized) s.__w = 0; fitPictures(); if (play) drawModel(); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { refit(); if (play) drawModel(); });
     const api = speechApi();
     if (api) {
       pickVoice();
       if (typeof api.addEventListener === 'function') api.addEventListener('voiceschanged', pickVoice);
     }
     window.addEventListener('pagehide', stopSpeech);
-    window.addEventListener('afterprint', () => { for (const s of sized) s.__w = 0; fitPictures(); });
-    window.addEventListener('beforeprint', () => { for (const s of sized) { s.__w = 0; } });
+    window.addEventListener('beforeprint', fillPaper);
+    window.addEventListener('afterprint', () => { printing = 0; refit(); });
   }
 
   /* ── For the tests ────────────────────────────────────────────────────── */
@@ -1740,7 +2153,10 @@ const BM = (() => {
     const p = play && play.p;
     return JSON.parse(JSON.stringify({
       view, tab,
-      run: run && { kind: run.kind, id: run.id || null, type: run.type || null, i: run.i, count: run.screens.length, screens: run.screens.map(s => s.kind === 'problem' ? `${s.mode}:${s.item[0]}` : s.kind), items: run.items, solved: run.solved },
+      run: run && {
+        kind: run.kind, id: run.id, type: run.type, i: run.i, count: run.screens.length, screens: run.screens.map(s => (s.k === 'problem' ? `${s.mode}:${s.tid}` : s.k)),
+        items: run.items, results: run.results, answers: run.answers,
+      },
       play: play && {
         mode: play.mode, step: step(), steps: play.steps, tid: p.tid, type: p.type, seed: p.seed,
         text: P.plainText(p), answer: p.answer.v, found: [...play.found], who: p.who.length,
@@ -1749,17 +2165,20 @@ const BM = (() => {
         facts: p.facts.map(f => ({ v: f.v, slot: f.slot, at: placeOf(f) })), ask: canonAsk(),
         build: p.build, calc: p.calc.map(l => ({ v: l.v, given: !!l.given })), answered: play.answered,
         helped: play.helped, firstAnswer: play.firstAnswer, choices: play.choices, marks: Object.fromEntries(Object.entries(play.marks).map(([k, s]) => [k, [...s]])),
-        committed: Object.keys(play.committed), slots: play.layout ? play.layout.slots.map(s => s.id) : [],
+        committed: Object.keys(play.committed), slots: play.layout ? play.layout.slots.map(s => s.id) : [], board: play.board && { own: play.board.own(), mode: play.board.mode(), at: play.board.at() },
       },
       feedback: dom.feedback.textContent,
       feedbackState: dom.feedback.getAttribute('data-state'),
       go: dom.go.hidden ? null : dom.go.textContent,
       alt: dom.alt.hidden ? null : dom.alt.textContent,
       hint: !dom.hint.hidden,
+      keys: !dom.keys.hidden,
       finish: lastFinish,
-      store: { solved: store.solved, lessons: store.lessons, types: store.types, badges: Object.keys(store.badges), streak: store.streak, run: store.run, flags: store.flags, settings: store.settings },
+      store,
       next: (nextLesson() || {}).id || null,
+      shelf: rita.shelf(),
       voice: voice ? voice.lang : null,
+      speaking: !!speaking,
     }));
   }
 
@@ -1768,9 +2187,10 @@ const BM = (() => {
     seed(n) { seedSeq = n === null || n === undefined ? null : (n >>> 0); },
     /* A stand-in for speechSynthesis: { getVoices, speak, cancel, addEventListener }. */
     speech(api) { voiceTest = api || null; pickVoice(); },
-    reload() { load(); goHome(); },
-    /* Every step of the problem on screen done right, as the pupil would. */
+    /* What the browser has kept, read again. */
+    reload() { load(); rita.load(); goHome(); },
     model: () => (play ? modelNow() : null),
+    fillPaper,
   };
 
   return { init, inspect, test };

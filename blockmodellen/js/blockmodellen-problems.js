@@ -26,11 +26,16 @@
      build    step 3, in sub-steps: { do: 'shape', rows: { A: { bits, x } }
               } (x: other bits; { n } instead: any n pieces) or { do:
               'mark', row, group, count }.
-     facts    step 5, { s, v, slot }: the number v of sentence s belongs at
-              slot.
-     ask      step 6, { slot }: where the question mark goes.
+     facts    step 5, { s, v, slot, also }: the number v of sentence s belongs
+              at slot, or as well at one of also (two bits of one size).
+     ask      step 6, { slot, also }: where the question mark goes.
      calc     step 7, lines { left, show, v, given }.
      answer   step 8, { pre, v, post, traps }.
+     tip      how to start drawing, where the kind's own words will not do.
+     blocks   what step 2's blocks are, said, where they are not one each.
+
+   A template has a level: 1 the first problems of its kind, 2 the next, 3
+   the hardest, most of them in two steps or more.
 
    A slot is a place where a number can be written: 'A' the whole of row A,
    'A.1' its second piece, 'A.bit' any one of its bits, 'A:g' a group, 'T'
@@ -234,16 +239,24 @@ const BM_PROBLEMS = (() => {
     return out;
   }
 
-  /* A sentence as text: on the screen ("3/5", "1 200") or to be read aloud
-     ("tre femtedelar"). */
+  /* What is written short and said long. */
+  const SAID = { ':': 'till', '%': 'procent', kr: 'kronor', cm: 'centimeter', dl: 'deciliter', min: 'minuter' };
+
+  /* A sentence as text: on the screen ("3/5", "1 200", "2 : 3") or to be
+     read aloud ("tre femtedelar", "2 till 3"). Half of something is
+     "hälften av", not "en halv av". */
   function plain(sentence, speak) {
     let s = '';
-    for (const tok of sentence) {
-      const txt = tok.t === 'n' ? (speak ? String(tok.v) : fmt(tok.v))
-        : tok.t === 'f' ? (speak ? fracWords(tok.n, tok.d) : `${tok.n}/${tok.d}`)
+    sentence.forEach((tok, i) => {
+      const next = sentence[i + 1];
+      const half = tok.t === 'f' && tok.n === 1 && tok.d === 2 && next && next.s === 'av';
+      let txt = tok.t === 'n' ? (speak ? String(tok.v) : fmt(tok.v))
+        : tok.t === 'f' ? (speak ? (half ? 'hälften' : fracWords(tok.n, tok.d)) : `${tok.n}/${tok.d}`)
           : tok.s;
+      if (speak && tok.t === 'w' && SAID[tok.s]) txt = SAID[tok.s];
+      if (speak && !s) txt = cap(txt);
       s += tok.t === 'p' ? txt : (s ? ' ' : '') + txt;
-    }
+    });
     return s;
   }
   const plainText = (p, speak) => p.text.map(s => plain(s, speak)).join(' ');
@@ -251,7 +264,9 @@ const BM_PROBLEMS = (() => {
   /* ── The parts of a problem ───────────────────────────────────────────── */
 
   const bit = v => ({ k: 'bit', w: v });
-  const del = (v, name) => (name ? { k: 'del', w: v, name } : { k: 'del', w: v });
+  /* same: a mark shared by the other bits that are known to be as large as
+     each other (what both of them bought). */
+  const del = (v, name, same) => Object.assign({ k: 'del', w: v }, name ? { name } : {}, same ? { same } : {});
   const bits = (n, v) => Array.from({ length: n }, () => bit(v));
   const shape = (rows, more) => Object.assign({ do: 'shape', rows }, more || {});
   const mark = (row, group, count, more) => Object.assign({ do: 'mark', row, group, count }, more || {});
@@ -277,8 +292,8 @@ const BM_PROBLEMS = (() => {
   /* Kinds that are drawn so alike that one is no wrong answer for the
      other, when a pupil is asked which model fits. */
   const ALIKE = {
-    delhel: ['fore'], fore: ['delhel', 'jmf'], jmf: ['sumdiff', 'fore'], sumdiff: ['jmf'],
-    lika: ['ggr', 'forh'], ggr: ['lika', 'forh', 'fore'], forh: ['ggr', 'brak', 'lika'], brak: ['rest', 'forh'], rest: ['brak'],
+    delhel: ['fore', 'lika'], fore: ['delhel', 'jmf', 'sumdiff', 'ggr'], jmf: ['sumdiff', 'fore'], sumdiff: ['jmf', 'fore'],
+    lika: ['ggr', 'forh', 'delhel', 'brak'], ggr: ['lika', 'forh', 'fore', 'brak'], forh: ['ggr', 'brak', 'lika'], brak: ['rest', 'forh', 'ggr'], rest: ['brak'],
   };
 
   /* ── The templates ────────────────────────────────────────────────────── */
@@ -441,6 +456,117 @@ const BM_PROBLEMS = (() => {
         [W - y]: 'Du har bara tagit bort den ena delen.',
       } },
       check: sv`Kolla: ${x} + ${y} + ${z} = ${W}. Det stämmer!`,
+    };
+  });
+
+  /* Part and whole: some of the parts alike, the others known. */
+  T('dh-lika', 'delhel', 3, (r, c) => {
+    const [A] = people(r, c, 1);
+    const day = r.chance(0.4);
+    let n, u, p, k, text, names, unit, label, who, pre, post, many, one;
+    if (day) {
+      n = r.int(3, 5); u = r.step(40, 70, 5); p = r.step(30, 50, 5); k = r.step(20, 60, 5);
+      many = `${WORDS[n]} lektioner`; one = 'en lektion';
+      text = [
+        S`En ${tag('skoldag', 0)} är ${n * u + p + k} ${tag('minuter', 0)} lång.`,
+        S`Den har ${WORDS[n]} lika långa lektioner, en lunch på ${p} minuter och raster på sammanlagt ${k} minuter.`,
+        S`Hur lång är varje lektion?`,
+      ];
+      names = ['lunch', 'raster']; unit = 'min'; label = 'Skoldag'; who = 'skoldagen'; pre = 'Varje lektion är'; post = 'minuter lång.';
+    } else {
+      const [g1, g2] = r.shuffle(GOODS);
+      n = r.pick([2, 2, 3]); u = r.step(40, 140, 5); p = r.step(45, 180, 5);
+      k = r.step(250, 800, 50) - n * u - p;
+      many = `${WORDS[n]} ${g1.pl}`; one = `${g1.en} ${g1.sg}`;
+      text = [
+        S`${nm(A, 0)} har ${n * u + p + k} ${tag('kr', 0)}.`,
+        S`${he(A, 0, true)} köper ${g2.en} ${g2.sg} för ${p} ${tag('kr', 0)} och ${WORDS[n]} ${g1.pl} som kostar lika mycket.`,
+        S`Då har ${he(A, 0)} ${k} ${tag('kr', 0)} kvar.`,
+        S`Hur mycket kostar varje ${g1.sg}?`,
+      ];
+      names = [g2.sg, 'kvar']; unit = 'kr'; label = A.name; who = A.name; pre = `Varje ${g1.sg} kostar`; post = 'kr.';
+    }
+    const W = n * u + p + k;
+    if (k < 15 || k > W / 2 || new Set([u, p, k, n]).size < 4) return null;
+    return {
+      text, unit,
+      who: [{ rows: ['A'], label: who }],
+      rows: [{ key: 'A', label, pieces: [...bits(n, u), del(p, names[0]), del(k, names[1])] }],
+      build: [shape({ A: { bits: n, x: 2 } }, {
+        why: `Några av delarna är lika stora: ${many} blir ${n} lika stora bitar. ${day ? 'Lunchen och rasterna' : `Det ${A.he} köpte först och det som är kvar`} blir två andra bitar.`,
+        msg: { A: `Vilka delar är lika stora? ${cap(many)} blir ${n} lika stora bitar. De andra delarna är andra bitar.` },
+      })],
+      facts: [fact(0, W, 'A'), fact(1, p, `A.${n}`), fact(day ? 1 : 2, k, `A.${n + 1}`)],
+      ask: { slot: 'A.bit' },
+      tip: 'Rita ett block för helheten. Delar som är lika stora blir lika stora bitar, de andra delarna blir andra bitar.',
+      calc: [
+        line(`${cap(names[0])} och ${names[1]}`, plus(p, k), p + k, { hint: 'Lägg först ihop de två delar du vet.' }),
+        line(nb(n), minus(W, p + k), n * u, { hint: 'Ta bort dem från helheten. Då är bara de lika stora bitarna kvar.' }),
+        line('1 bit', div(n * u, n), u, { hint: sv`${n} lika stora bitar är ${n * u}.` }),
+      ],
+      answer: { pre, v: u, post, traps: {
+        [n * u]: `Det är ${many} tillsammans. Frågan gäller ${one}.`,
+        [p + k]: `Det är ${names[0]} och ${names[1]} tillsammans.`,
+        [W - p]: `Du har glömt att ta bort ${day ? 'rasterna' : 'det som är kvar'}.`,
+        ...(W % n === 0 ? { [W / n]: 'Ta först bort de delar som inte är lika stora. Dela sedan.' } : {}),
+      } },
+      check: sv`Kolla: ${n} ${DOT} ${u} + ${p} + ${k} = ${W}. Det stämmer!`,
+    };
+  });
+
+  /* Part and whole: one part is so much more than another. */
+  T('dh-fler', 'delhel', 3, (r, c) => {
+    const [A] = people(r, c, 1);
+    const money = r.chance(0.5);
+    let a, d, k, text, names, defs, more, unit, label, who, pre, post;
+    if (money) {
+      const [g1, g2] = r.shuffle(GOODS);
+      a = r.step(45, 160, 5); d = r.step(10, 60, 5);
+      k = r.step(250, 600, 50) - 2 * a - d;
+      text = [
+        S`${nm(A, 0)} hade ${2 * a + d + k} ${tag('kr', 0)}.`,
+        S`${he(A, 0, true)} köpte ${g1.en} ${g1.sg} för ${a} kr och ${g2.en} ${g2.sg} som kostade ${d} kr mer.`,
+        S`Hur mycket ${tag('pengar', 0)} hade ${he(A, 0)} kvar?`,
+      ];
+      names = [g1.sg, g2.sg]; defs = [g1.def, g2.def];
+      more = sv`${cap(g2.def)} kostade lika mycket som ${g1.def} och ${d} kr till`;
+      unit = 'kr'; label = A.name; who = A.name; pre = `${A.name} hade`; post = 'kr kvar.';
+    } else {
+      a = r.int(22, 60); d = r.int(6, 25); k = r.int(30, 150);
+      text = [
+        S`En ${tag('bok', 0)} har ${2 * a + d + k} ${tag('sidor', 0)}.`,
+        S`${nm(A, 0)} läste ${a} sidor på lördagen och ${d} fler sidor på söndagen än på lördagen.`,
+        S`Hur många sidor har ${he(A, 0)} kvar att läsa?`,
+      ];
+      names = ['lördag', 'söndag']; defs = ['lördagen', 'söndagen'];
+      more = sv`På söndagen läste ${A.name} lika många sidor som på lördagen och ${d} till`;
+      unit = ''; label = 'Boken'; who = 'boken'; pre = `${A.name} har`; post = 'sidor kvar att läsa.';
+    }
+    const b = a + d, W = a + b + k;
+    if (k < 20 || new Set([a, d, k, b]).size < 4) return null;
+    return {
+      text, unit,
+      who: [{ rows: ['A'], label: who }],
+      rows: [{ key: 'A', label, pieces: [bit(a), bit(a), del(d), del(k, 'kvar')] }],
+      groups: [group('A:a', 'A', [0], names[0]), group('A:b', 'A', [1, 2], names[1])],
+      build: [shape({ A: { bits: 2, x: 2 } }, {
+        why: `${more}. Det blir två lika stora bitar och en annan bit. Det som är kvar är en annan bit till.`,
+        msg: { A: `${more}. Och så finns det som är kvar. Hur många lika stora bitar blir det, och hur många andra?` },
+      })],
+      facts: [fact(0, W, 'A'), fact(1, a, 'A.bit'), fact(1, d, 'A.2')],
+      ask: { slot: 'A.3' },
+      tip: 'Rita ett block för helheten. Två av delarna börjar lika stora, och den ena är en annan bit längre.',
+      calc: [
+        line(cap(names[1]), plus(a, d), b, { hint: sv`Det är ${d} mer än ${a}.` }),
+        line(`${cap(names[0])} och ${names[1]}`, plus(a, b), a + b, { hint: 'Lägg ihop de två delarna.' }),
+        line('Kvar', minus(W, a + b), k, { hint: 'Ta bort dem från helheten.' }),
+      ],
+      answer: { pre, v: k, post, traps: {
+        [a + b]: `Det är ${defs[0]} och ${defs[1]} tillsammans. Frågan gäller det som är kvar.`,
+        [W - a]: `Du har bara tagit bort ${defs[0]}.`,
+        [W - b]: `Räkna först ut hur mycket ${defs[1]} blir. Ta sedan bort både ${defs[0]} och ${defs[1]}.`,
+      } },
+      check: sv`Kolla: ${a} + ${b} + ${k} = ${W}. Det stämmer!`,
     };
   });
 
@@ -630,6 +756,152 @@ const BM_PROBLEMS = (() => {
     };
   });
 
+  /* Three people, two of them with so many more than the first. */
+  T('jm-tre', 'jmf', 2, (r, c) => {
+    const [A, B, C] = people(r, c, 3);
+    const th = r.pick(COLLECT);
+    const a = r.int(15, 45), d = r.int(4, 18), e = r.int(6, 28);
+    const b = a + d, cc = a + e, W = a + b + cc;
+    if (new Set([a, d, e]).size < 3) return null;
+    return {
+      text: [
+        S`${nm(A, 0)} har ${a} ${th.pl}.`,
+        S`${nm(B, 1)} har ${d} fler ${th.pl} än ${nm(A, 0)}, och ${nm(C, 2)} har ${e} fler än ${nm(A, 0)}.`,
+        S`Hur många ${th.pl} har alla tre tillsammans?`,
+      ],
+      unit: '',
+      who: [{ rows: ['A'], label: A.name }, { rows: ['B'], label: B.name }, { rows: ['C'], label: C.name }],
+      rows: [
+        { key: 'A', label: A.name, pieces: [bit(a)] },
+        { key: 'B', label: B.name, pieces: [bit(a), del(d)] },
+        { key: 'C', label: C.name, pieces: [bit(a), del(e)] },
+      ],
+      build: [shape({ A: { bits: 1 }, B: { bits: 1, x: 1 }, C: { bits: 1, x: 1 } }, {
+        why: `${B.name} och ${C.name} jämförs båda med ${A.name}: lika många som ${A.name}, och en annan bit till för var och en.`,
+        msg: {
+          A: `${A.name} har minst: ett block med en bit räcker.`,
+          B: sv`${B.name} har ${d} fler än ${A.name}. Det är en annan bit.`,
+          C: sv`${C.name} har ${e} fler än ${A.name}, inte än ${B.name}.`,
+        },
+      })],
+      facts: [fact(0, a, 'A'), fact(1, d, 'B.1'), fact(1, e, 'C.1')],
+      ask: { slot: 'T' },
+      calc: [
+        line(B.name, plus(a, d), b, { hint: sv`${B.name} har ${d} fler än ${A.name}.` }),
+        line(C.name, plus(a, e), cc, { hint: sv`${C.name} har ${e} fler än ${A.name}.` }),
+        line('Alla tre', sv`${a} + ${b} + ${cc}`, W, { hint: 'Lägg ihop alla tre blocken.' }),
+      ],
+      answer: { pre: 'De har', v: W, post: `${th.pl} tillsammans.`, traps: {
+        [a + d + e]: sv`${d} och ${e} är bara det de har mer än ${A.name}. Hur många har var och en?`,
+        [b + cc]: `Du har glömt ${A.name}.`,
+        [W + d]: `${C.name} har fler än ${A.name}, inte fler än ${B.name}.`,
+      } },
+      check: sv`Kolla: ${a} + ${b} + ${cc} = ${W}, och ${b} ${MINUS} ${a} = ${d}, ${cc} ${MINUS} ${a} = ${e}. Det stämmer!`,
+    };
+  });
+
+  /* A chain: B is more than A, C more than B, and C is known. */
+  T('jm-kedja', 'jmf', 3, (r, c) => {
+    const [A, B, C] = people(r, c, 3);
+    const tall = r.chance(0.5);
+    const th = r.pick(COLLECT);
+    const a = tall ? r.int(126, 148) : r.int(15, 60);
+    const d = tall ? r.int(3, 12) : r.int(5, 25), e = tall ? r.int(3, 12) : r.int(5, 25);
+    const b = a + d, W = b + e;
+    if (new Set([a, d, e, b]).size < 4) return null;
+    const and = (x, y, v) => (tall ? sv`${x.name} är lika lång som ${y.name} och ${v} cm till` : sv`${x.name} har lika många som ${y.name} och ${v} till`);
+    const more = (x, y, v) => (tall ? sv`${x.name} är ${v} cm längre än ${y.name}` : sv`${x.name} har ${v} fler än ${y.name}`);
+    return {
+      text: tall ? [
+        S`${nm(B, 1)} är ${d} cm längre än ${nm(A, 0)}.`,
+        S`${nm(C, 2)} är ${e} cm längre än ${nm(B, 1)}.`,
+        S`${nm(C, 2)} är ${W} cm lång.`,
+        S`Hur lång är ${nm(A, 0)}?`,
+      ] : [
+        S`${nm(B, 1)} har ${d} fler ${th.pl} än ${nm(A, 0)}.`,
+        S`${nm(C, 2)} har ${e} fler ${th.pl} än ${nm(B, 1)}.`,
+        S`${nm(C, 2)} har ${W} ${th.pl}.`,
+        S`Hur många ${th.pl} har ${nm(A, 0)}?`,
+      ],
+      unit: tall ? 'cm' : '',
+      who: [{ rows: ['A'], label: A.name }, { rows: ['B'], label: B.name }, { rows: ['C'], label: C.name }],
+      rows: [
+        { key: 'A', label: A.name, pieces: [bit(a)] },
+        { key: 'B', label: B.name, pieces: [bit(a), del(d, null, 'd')] },
+        { key: 'C', label: C.name, pieces: [bit(a), del(d, null, 'd'), del(e)] },
+      ],
+      build: [shape({ A: { bits: 1 }, B: { bits: 1, x: 1 }, C: { bits: 1, x: 2 } }, {
+        why: `${B.name} jämförs med ${A.name}, men ${C.name} jämförs med ${B.name}. Blocket för ${C.name} är blocket för ${B.name} och en annan bit till.`,
+        msg: {
+          A: `${A.name} ${tall ? 'är kortast' : 'har minst'}: ett block med en bit räcker.`,
+          B: `${and(B, A, d)}. Hur ritar du det?`,
+          C: `${C.name} jämförs med ${B.name}, inte med ${A.name}. ${and(C, B, e)}. Hur många andra bitar blir det?`,
+        },
+      })],
+      facts: [
+        fact(0, d, 'B.1', { also: ['C.1'] }),
+        fact(1, e, 'C.2'),
+        fact(2, W, 'C'),
+      ],
+      ask: { slot: 'A' },
+      calc: [
+        line(B.name, minus(W, e), b, { hint: `${more(C, B, e)}. Ta bort det.` }),
+        line(A.name, minus(b, d), a, { hint: `${more(B, A, d)}. Ta bort det också.` }),
+      ],
+      answer: { pre: tall ? `${A.name} är` : `${A.name} har`, v: a, post: tall ? 'cm lång.' : `${th.pl}.`, traps: {
+        [b]: `${tall ? 'Så lång är' : 'Så många har'} ${B.name}. Ett steg till.`,
+        [W + d + e]: `${A.name} ${tall ? 'är kortast' : 'har minst'}. Ska du lägga till eller ta bort?`,
+        [W - d]: 'Det finns två skillnader. Ta bort båda.',
+      } },
+      check: sv`Kolla: ${a} + ${d} = ${b} och ${b} + ${e} = ${W}. Det stämmer!`,
+    };
+  });
+
+  /* How much must one give the other for both to have as much? */
+  T('jm-dela', 'jmf', 3, (r, c) => {
+    const [A, B] = people(r, c, 2);
+    const money = r.chance(0.35);
+    const th = r.pick(COLLECT);
+    const h = money ? r.step(10, 60, 5) : r.int(4, 20);
+    const a = money ? r.step(20, 150, 5) : r.int(12, 50);
+    const b = a + 2 * h;
+    if (a === h || a === 2 * h) return null;
+    return {
+      text: money ? [
+        S`${nm(A, 0)} har ${a} kr och ${nm(B, 1)} har ${b} kr.`,
+        S`Hur mycket pengar ska ${nm(B, 1)} ge till ${nm(A, 0)} för att de ska få lika mycket?`,
+      ] : [
+        S`${nm(A, 0)} har ${a} ${th.pl} och ${nm(B, 1)} har ${b} ${th.pl}.`,
+        S`Hur många ${th.pl} ska ${nm(B, 1)} ge till ${nm(A, 0)} för att de ska få lika många?`,
+      ],
+      unit: money ? 'kr' : '',
+      who: [{ rows: ['A'], label: A.name }, { rows: ['B'], label: B.name }],
+      rows: [
+        { key: 'A', label: A.name, pieces: [bit(a)] },
+        { key: 'B', label: B.name, pieces: [bit(a), del(h, 'behåller', 'h'), del(h, 'ger', 'h')] },
+      ],
+      build: [shape({ A: { bits: 1 }, B: { bits: 1, x: 2 } }, {
+        why: `Skillnaden sticker ut. Den delas på mitten: ${B.name} behåller den ena halvan och ger bort den andra. Därför två andra bitar.`,
+        msg: {
+          A: `${A.name} har minst: ett block med en bit räcker.`,
+          B: `${B.name} ska behålla en del av skillnaden och ge bort en del. Hur många andra bitar behövs?`,
+        },
+      })],
+      facts: [fact(0, a, 'A'), fact(0, b, 'B')],
+      ask: { slot: 'B.2', also: ['B.1'] },
+      tip: 'Rita båda blocken. Titta på biten som sticker ut: ska hela flyttas, eller bara en del av den?',
+      calc: [
+        line('Skillnaden', minus(b, a), 2 * h, { hint: 'Hur mycket sticker ut?' }),
+        line('Hälften', div(2 * h, 2), h, { hint: 'Halva skillnaden flyttas och halva stannar.' }),
+      ],
+      answer: { pre: `${B.name} ska ge`, v: h, post: `${money ? 'kr' : th.pl} till ${A.name}.`, traps: {
+        [2 * h]: `Ger ${B.name} bort hela skillnaden får ${A.name} mest i stället. Bara halva ska flyttas.`,
+        [a + h]: 'Så mycket har var och en efteråt. Frågan gäller hur mycket som ges.',
+      } },
+      check: sv`Kolla: ${b} ${MINUS} ${h} = ${b - h} och ${a} + ${h} = ${a + h}. Lika ${money ? 'mycket' : 'många'}. Det stämmer!`,
+    };
+  });
+
   /* Equal bits: one bit is known, the whole is asked for. */
   T('li-ggr', 'lika', 1, (r, c) => {
     const [A] = people(r, c, 1);
@@ -771,6 +1043,87 @@ const BM_PROBLEMS = (() => {
     };
   });
 
+  /* Equal bits and one thing more, whose price is known. */
+  const PLUS = [
+    { sg: 'biobiljett', pl: 'biobiljetter', def: 'biobiljetterna', extra: ['en', 'läsk'], xdef: 'läsken', u: [70, 130, 5], d: [15, 35, 5] },
+    { sg: 'bulle', pl: 'bullar', def: 'bullarna', extra: ['en', 'kopp', 'te'], xdef: 'teet', u: [12, 28, 1], d: [15, 32, 1] },
+    { sg: 'tulpan', pl: 'tulpaner', def: 'tulpanerna', extra: ['ett', 'kort'], xdef: 'kortet', u: [9, 19, 1], d: [20, 45, 5] },
+    { sg: 'penna', pl: 'pennor', def: 'pennorna', extra: ['ett', 'suddgummi'], xdef: 'suddgummit', u: [8, 24, 1], d: [6, 19, 1] },
+  ];
+  T('li-plus', 'lika', 2, (r) => {
+    const t = r.pick(PLUS);
+    const n = r.int(3, 6), u = r.step(...t.u), d = r.step(...t.d);
+    const W = n * u + d;
+    const x = t.extra[t.extra.length - 1];
+    if (new Set([n, u, d]).size < 3) return null;
+    return {
+      text: [
+        S`${n} ${tag(t.pl, 0)} och ${[...t.extra.slice(0, -1).map(s => w(s)), tag(x, 0)]} kostar ${W} kr tillsammans.`,
+        S`${tag(cap(t.xdef), 0)} kostar ${d} kr.`,
+        S`Hur mycket kostar varje ${t.sg}?`,
+      ],
+      unit: 'kr',
+      who: [{ rows: ['A'], label: `${t.def} och ${t.xdef}` }],
+      rows: [{ key: 'A', label: 'Allt', pieces: [...bits(n, u), del(d, x)] }],
+      build: [shape({ A: { bits: n, x: 1 } }, {
+        why: sv`${n} ${t.pl} som kostar lika mycket är ${n} lika stora bitar. ${cap(t.xdef)} kostar något annat och är en annan bit.`,
+        msg: { A: sv`Hur många ${t.pl} är det? En lika stor bit för varje, och en annan bit för ${t.xdef}.` },
+      })],
+      facts: [fact(0, W, 'A'), fact(1, d, `A.${n}`)],
+      ask: { slot: 'A.bit' },
+      tip: `Rita ett block för allt: en lika stor bit för varje ${t.sg}, och en annan bit för ${t.xdef}.`,
+      calc: [
+        line(nb(n), minus(W, d), n * u, { hint: `Ta först bort ${t.xdef}. Då är bara de lika stora bitarna kvar.` }),
+        line('1 bit', div(n * u, n), u, { hint: sv`Dela ${n * u} i ${n} lika stora bitar.` }),
+      ],
+      answer: { pre: `Varje ${t.sg} kostar`, v: u, post: 'kr.', traps: {
+        [n * u]: `Det är vad alla ${t.def} kostar. Frågan gäller en.`,
+        ...(W % n === 0 ? { [W / n]: `Ta först bort ${t.xdef}, dela sedan.` } : {}),
+        ...((W + d) % n === 0 ? { [(W + d) / n]: sv`${cap(t.xdef)} ingår i de ${W} kronorna. Ta bort, lägg inte till.` } : {}),
+      } },
+      check: sv`Kolla: ${n} ${DOT} ${u} + ${d} = ${W}. Det stämmer!`,
+    };
+  });
+
+  /* Equal bits: so many cost so much, what do more of them cost? */
+  T('li-mer', 'lika', 3, (r) => {
+    const th = r.pick(BAKED);
+    const n = r.int(3, 6), m = r.int(n + 1, 10), u = r.int(6, 25);
+    const W = n * u, V = m * u;
+    if (u === n || u === m) return null;
+    return {
+      text: [
+        S`${n} ${tag(th.pl, 0)} kostar ${W} kr.`,
+        S`Hur mycket kostar ${m} ${tag(th.pl, 1)}?`,
+      ],
+      unit: 'kr',
+      who: [{ rows: ['A'], label: sv`${n} ${th.pl}` }, { rows: ['B'], label: sv`${m} ${th.pl}` }],
+      blocks: sv`Vi ritar ett block för ${n} ${th.pl} och ett för ${m}.`,
+      rows: [
+        { key: 'A', label: sv`${n} ${th.pl}`, pieces: bits(n, u) },
+        { key: 'B', label: sv`${m} ${th.pl}`, pieces: bits(m, u) },
+      ],
+      build: [shape({ A: { bits: n }, B: { bits: m } }, {
+        why: sv`Alla ${th.pl} kostar lika mycket: en bit för varje. ${n} bitar i det ena blocket och ${m} i det andra.`,
+        msg: { A: sv`En bit för varje. Hur många ${th.pl} kostar ${W} kr?`, B: `En bit för varje. Hur många ${th.pl} gäller frågan?` },
+      })],
+      facts: [fact(0, W, 'A')],
+      ask: { slot: 'B' },
+      tip: `Rita ett block för de ${th.pl} du vet priset på och ett för dem frågan gäller. En bit för varje.`,
+      calc: [
+        given(nb(n), W),
+        line('1 bit', div(W, n), u, { hint: 'Vad kostar en?' }),
+        line(nb(m), mul(m, u), V, { hint: sv`En bit är ${u}. Hur mycket är ${m} bitar?` }),
+      ],
+      answer: { pre: sv`${m} ${th.pl} kostar`, v: V, post: 'kr.', traps: {
+        [u]: 'Det är vad en kostar.',
+        [W + (m - n)]: sv`${cap(WORDS[m - n])} till kostar mer än ${m - n} kr. Räkna först ut vad en kostar.`,
+        [(m - n) * u]: `Det är vad ${WORDS[m - n]} till kostar. Frågan gäller alla ${m}.`,
+      } },
+      check: sv`Kolla: ${V} / ${m} = ${u} och ${W} / ${n} = ${u}. Lika mycket för varje. Det stämmer!`,
+    };
+  });
+
   /* So many times as many: one bit known. */
   T('gg-hur', 'ggr', 1, (r, c) => {
     const [A, B] = people(r, c, 2);
@@ -892,7 +1245,7 @@ const BM_PROBLEMS = (() => {
       calc,
       answer: { pre: `${X.name} har`, v: askB ? k * u : u, post: `${th.pl}.`, traps: {
         [Math.round(D / k)]: `Hur många bitar är skillnaden? Räkna bitarna som sticker ut.`,
-        [askB ? u : k * u]: askB ? `Det är 1 bit. ${B.name} har ${k} bitar.` : `Det är ${B.name}s ${k} bitar. ${A.name} har 1 bit.`,
+        [askB ? u : k * u]: askB ? `Det är 1 bit. ${B.name} har ${k} bitar.` : `Det är ${possName(B.name)} ${k} bitar. ${A.name} har 1 bit.`,
       } },
       check: sv`Kolla: ${k * u} ${MINUS} ${u} = ${D}. Det stämmer!`,
     };
@@ -937,6 +1290,98 @@ const BM_PROBLEMS = (() => {
         [b + 2 * b]: `${A.name} har ${word} så många, inte ${times(k)} så många.`,
       } },
       check: sv`Kolla: ${u} + ${b} = ${(k + 1) * u}, och ${u} är ${word} av ${b}. Det stämmer!`,
+    };
+  });
+
+  /* So many times as many, and some more. */
+  T('gg-till', 'ggr', 3, (r, c) => {
+    const [A, B] = people(r, c, 2);
+    const th = r.pick(COLLECT);
+    const k = r.int(2, 4), u = r.int(6, 25), d = r.int(3, 15);
+    const b = k * u + d, W = u + b;
+    const askB = r.chance(0.45);
+    const X = askB ? B : A;
+    if (new Set([k, u, d]).size < 3) return null;
+    const calc = [
+      line(nb(k + 1), minus(W, d), (k + 1) * u, { hint: sv`Ta först bort de ${d} extra. Då är bara lika stora bitar kvar.` }),
+      line('1 bit', div((k + 1) * u, k + 1), u, { hint: sv`Det är ${k + 1} lika stora bitar.` }),
+    ];
+    if (askB) calc.push(line(B.name, sv`${k} ${DOT} ${u} + ${d}`, b, { hint: sv`${B.name} har ${k} bitar och ${d} till.` }));
+    return {
+      text: [
+        S`${nm(B, 1)} har ${times(k)} så många ${th.pl} som ${nm(A, 0)}, och ${d} till.`,
+        S`Tillsammans har de ${W} ${th.pl}.`,
+        S`Hur många ${th.pl} har ${nm(X, askB ? 1 : 0)}?`,
+      ],
+      unit: '',
+      who: [{ rows: ['A'], label: A.name }, { rows: ['B'], label: B.name }],
+      rows: [
+        { key: 'A', label: A.name, pieces: [bit(u)] },
+        { key: 'B', label: B.name, pieces: [...bits(k, u), del(d)] },
+      ],
+      build: [shape({ A: { bits: 1 }, B: { bits: k, x: 1 } }, {
+        why: sv`${B.name} har ${times(k)} så många, ${k} bitar, och ${d} till: en annan bit.`,
+        msg: {
+          A: `${A.name} har minst: 1 bit.`,
+          B: sv`${cap(times(k))} så många är ${k} lika stora bitar. Och ${d} till, hur ritar du det?`,
+        },
+      })],
+      facts: [fact(0, d, `B.${k}`), fact(1, W, 'T')],
+      ask: { slot: askB ? 'B' : 'A' },
+      tip: 'Ge den som har minst 1 bit. Den andra får flera lika stora bitar och en annan bit.',
+      calc,
+      answer: { pre: `${X.name} har`, v: askB ? b : u, post: `${th.pl}.`, traps: {
+        [askB ? u : b]: `Det är så många ${askB ? A.name : B.name} har.`,
+        [k * u]: sv`Glöm inte de ${d} extra.`,
+        ...(W % (k + 1) === 0 ? { [W / (k + 1)]: sv`Ta först bort de ${d} extra, dela sedan.` } : {}),
+      } },
+      check: sv`Kolla: ${k} ${DOT} ${u} + ${d} = ${b}, och ${u} + ${b} = ${W}. Det stämmer!`,
+    };
+  });
+
+  /* Times as many twice over: three people. */
+  T('gg-tre', 'ggr', 3, (r, c) => {
+    const ppl = people(r, c, 3);
+    const [A, B, C] = ppl;
+    const th = r.pick(COLLECT);
+    const [k, m] = r.pick([[2, 2], [2, 3], [3, 2]]);
+    const u = r.int(4, 18);
+    const n = [1, k, k * m];
+    const all = n[0] + n[1] + n[2], W = all * u;
+    const x = r.int(0, 2);
+    if ([k, m, all].includes(u)) return null;
+    const calc = [
+      given(nb(all), W),
+      line('1 bit', div(W, all), u, { hint: sv`Räkna bitarna i alla tre blocken: ${all}.` }),
+    ];
+    if (n[x] > 1) calc.push(line(nb(n[x]), mul(n[x], u), n[x] * u, { hint: `${ppl[x].name} har ${nb(n[x])}.` }));
+    const traps = {};
+    if (W % (1 + k + m) === 0) traps[n[x] * W / (1 + k + m)] = `${C.name} har ${times(m)} så många som ${B.name}, inte som ${A.name}.`;
+    ppl.forEach((q, i) => { if (i !== x) traps[n[i] * u] = `Det är så många ${q.name} har.`; });
+    return {
+      text: [
+        S`${nm(B, 1)} har ${times(k)} så många ${th.pl} som ${nm(A, 0)}.`,
+        S`${nm(C, 2)} har ${times(m)} så många som ${nm(B, 1)}.`,
+        S`Tillsammans har de ${W} ${th.pl}.`,
+        S`Hur många ${th.pl} har ${nm(ppl[x], x)}?`,
+      ],
+      unit: '',
+      who: ppl.map((q, i) => ({ rows: ['ABC'[i]], label: q.name })),
+      rows: ppl.map((q, i) => ({ key: 'ABC'[i], label: q.name, pieces: bits(n[i], u) })),
+      build: [shape({ A: { bits: 1 }, B: { bits: k }, C: { bits: k * m } }, {
+        why: `${B.name} har ${nb(k)} mot 1 för ${A.name}. ${C.name} har ${times(m)} så många som ${B.name}: ${m} ${DOT} ${k} = ${k * m} bitar.`,
+        msg: {
+          A: `${A.name} har minst: 1 bit.`,
+          B: `${cap(times(k))} så många som ${A.name}: hur många bitar?`,
+          C: `${C.name} har ${times(m)} så många som ${B.name}, och ${B.name} har ${nb(k)}. Hur många blir det?`,
+        },
+      })],
+      facts: [fact(2, W, 'T')],
+      ask: { slot: 'ABC'[x] },
+      tip: 'Ge den som har minst 1 bit. Ta sedan en person i taget, och se noga efter vem var och en jämförs med.',
+      calc,
+      answer: { pre: `${ppl[x].name} har`, v: n[x] * u, post: `${th.pl}.`, traps },
+      check: sv`Kolla: ${u} + ${k * u} + ${k * m * u} = ${W}. Det stämmer!`,
     };
   });
 
@@ -1000,6 +1445,102 @@ const BM_PROBLEMS = (() => {
   sumDiff('sd-mest', 1, true, false);
   sumDiff('sd-farre', 2, false, true);
 
+  /* Three people, their sum, and how much more two of them have. */
+  T('sd-tre', 'sumdiff', 3, (r, c) => {
+    const ppl = people(r, c, 3);
+    const [A, B, C] = ppl;
+    const money = r.chance(0.4);
+    const th = r.pick(COLLECT);
+    const u = money ? r.step(20, 90, 5) : r.int(10, 40);
+    const d = money ? r.step(10, 45, 5) : r.int(3, 16), e = money ? r.step(10, 60, 5) : r.int(3, 24);
+    const has = [u, u + d, u + e];
+    const W = has[0] + has[1] + has[2];
+    const x = r.pick([0, 0, 1, 2]);
+    if (new Set([u, d, e]).size < 3) return null;
+    const what = money ? 'kr' : th.pl;
+    const calc = [
+      line('Skillnaderna', plus(d, e), d + e, { hint: 'Lägg ihop de två bitarna som sticker ut.' }),
+      line(nb(3), minus(W, d + e), 3 * u, { hint: 'Ta bort dem, så blir de tre blocken lika långa.' }),
+      line('1 bit', div(3 * u, 3), u, { hint: sv`Tre lika stora bitar är ${3 * u}.` }),
+    ];
+    if (x) calc.push(line(ppl[x].name, plus(u, has[x] - u), has[x], { hint: sv`${ppl[x].name} har en bit och ${has[x] - u} till.` }));
+    const traps = { [3 * u]: 'Det är tre bitar. Hur mycket är en bit?' };
+    if (W % 3 === 0) traps[W / 3] = 'Blocken är inte lika långa. Ta först bort det som sticker ut.';
+    ppl.forEach((q, i) => { if (i !== x) traps[has[i]] = `Det är vad ${q.name} har.`; });
+    return {
+      text: [
+        S`${nm(A, 0)}, ${nm(B, 1)} och ${nm(C, 2)} har ${W} ${what} tillsammans.`,
+        S`${nm(B, 1)} har ${d} ${money ? 'kr mer' : 'fler'} än ${nm(A, 0)}, och ${nm(C, 2)} har ${e} ${money ? 'kr mer' : 'fler'} än ${nm(A, 0)}.`,
+        money ? S`Hur mycket pengar har ${nm(ppl[x], x)}?` : S`Hur många ${th.pl} har ${nm(ppl[x], x)}?`,
+      ],
+      unit: money ? 'kr' : '',
+      who: ppl.map((q, i) => ({ rows: ['ABC'[i]], label: q.name })),
+      rows: [
+        { key: 'A', label: A.name, pieces: [bit(u)] },
+        { key: 'B', label: B.name, pieces: [bit(u), del(d)] },
+        { key: 'C', label: C.name, pieces: [bit(u), del(e)] },
+      ],
+      build: [shape({ A: { bits: 1 }, B: { bits: 1, x: 1 }, C: { bits: 1, x: 1 } }, {
+        why: `Alla tre har en lika stor bit. ${B.name} och ${C.name} har en annan bit till var, det de har mer än ${A.name}.`,
+        msg: {
+          A: `${A.name} har minst: ett block med en bit räcker.`,
+          B: `${B.name} har mer än ${A.name}. Behövs det en annan bit?`,
+          C: `${C.name} har mer än ${A.name}. Behövs det en annan bit?`,
+        },
+      })],
+      facts: [fact(0, W, 'T'), fact(1, d, 'B.1'), fact(1, e, 'C.1')],
+      ask: { slot: 'ABC'[x] },
+      tip: 'Rita den som har minst som 1 bit och de andra som 1 bit och en annan bit. Ta bort de andra bitarna från summan.',
+      calc,
+      answer: { pre: `${ppl[x].name} har`, v: has[x], post: money ? 'kr.' : `${th.pl}.`, traps },
+      check: sv`Kolla: ${has[0]} + ${has[1]} + ${has[2]} = ${W}. Det stämmer!`,
+    };
+  });
+
+  /* The sum is known, one gives so many to the other, then they are equal. */
+  T('sd-ger', 'sumdiff', 3, (r, c) => {
+    const [A, B] = people(r, c, 2);
+    const th = r.pick(COLLECT);
+    const u = r.int(8, 40), g = r.int(4, 18);
+    const a = u + 2 * g, W = a + u, half = u + g;
+    const askA = r.chance(0.6);
+    const X = askA ? A : B;
+    if (u === g || u === 2 * g) return null;
+    return {
+      text: [
+        S`${nm(A, 0)} och ${nm(B, 1)} har ${W} ${th.pl} tillsammans.`,
+        S`Om ${nm(A, 0)} ger ${g} ${th.pl} till ${nm(B, 1)} får de lika många.`,
+        S`Hur många ${th.pl} har ${nm(X, askA ? 0 : 1)} nu?`,
+      ],
+      unit: '',
+      who: [{ rows: ['A'], label: A.name }, { rows: ['B'], label: B.name }],
+      rows: [
+        { key: 'A', label: A.name, pieces: [bit(u), del(g, 'behåller', 'g'), del(g, 'ger', 'g')] },
+        { key: 'B', label: B.name, pieces: [bit(u)] },
+      ],
+      build: [shape({ A: { bits: 1, x: 2 }, B: { bits: 1 } }, {
+        why: sv`När ${A.name} ger bort ${g} blir ${possName(A.name)} block ${g} kortare och blocket för ${B.name} ${g} längre. Nu är alltså blocket för ${A.name} två sådana bitar längre.`,
+        msg: {
+          A: `När ${A.name} ger bort en bit får ${B.name} den biten. Hur många sådana bitar längre är blocket för ${A.name} nu?`,
+          B: `${B.name} har minst nu: ett block med en bit räcker.`,
+        },
+      })],
+      facts: [fact(0, W, 'T'), fact(1, g, 'A.2', { also: ['A.1'] })],
+      ask: { slot: askA ? 'A' : 'B' },
+      tip: 'Hur många har var och en när de har lika många? Tänk sedan baklänges.',
+      calc: [
+        line('Var och en efteråt', div(W, 2), half, { hint: sv`Då har de lika många. Dela ${W} i två lika delar.` }),
+        askA ? line(`${A.name} nu`, plus(half, g), a, { hint: sv`${A.name} har inte gett bort sina ${g} än.` })
+          : line(`${B.name} nu`, minus(half, g), u, { hint: sv`${B.name} har inte fått de ${g} än.` }),
+      ],
+      answer: { pre: `${X.name} har`, v: askA ? a : u, post: `${th.pl} nu.`, traps: {
+        [half]: 'Så många har var och en efteråt. Frågan gäller nu.',
+        [askA ? u : a]: `Det är vad ${askA ? B.name : A.name} har nu.`,
+      } },
+      check: sv`Kolla: ${a} + ${u} = ${W}, och ${a} ${MINUS} ${g} = ${half} och ${u} + ${g} = ${half}. Det stämmer!`,
+    };
+  });
+
   /* Fractions. */
   const FRACS = [[1, 3], [2, 3], [1, 4], [3, 4], [2, 5], [3, 5], [4, 5], [5, 6], [3, 8], [5, 8], [2, 7], [4, 7]];
 
@@ -1050,7 +1591,7 @@ const BM_PROBLEMS = (() => {
         }),
         mark('A', 'A:g', a, {
           why: `Täljaren är ${a}: ${a === 1 ? '1 bit markeras' : `${a} bitar markeras`}.`,
-          ask: `Markera bitarna för ${gl}.`,
+          ask: `Markera bitarna för ”${gl}”.`,
           msg: 'Täljaren, talet över strecket, säger hur många bitar du ska markera.',
         }),
       ],
@@ -1111,7 +1652,7 @@ const BM_PROBLEMS = (() => {
         }),
         mark('A', 'A:g', a, {
           why: `Täljaren är ${a}: ${a} bitar markeras, ${gl}.`,
-          ask: `Markera bitarna för ${gl}.`,
+          ask: `Markera bitarna för ”${gl}”.`,
           msg: 'Täljaren, talet över bråkstrecket, säger hur många bitar du ska markera.',
         }),
       ],
@@ -1175,7 +1716,7 @@ const BM_PROBLEMS = (() => {
         }),
         mark('A', 'A:g', a, {
           why: `Täljaren är ${a}: ${a === 1 ? '1 bit' : `${a} bitar`} markeras. Resten är kvar.`,
-          ask: `Markera bitarna för ${gl}.`,
+          ask: `Markera bitarna för ”${gl}”.`,
           msg: 'Täljaren, talet över bråkstrecket, säger hur många bitar du ska markera.',
         }),
       ],
@@ -1187,6 +1728,114 @@ const BM_PROBLEMS = (() => {
         [u]: b - a > 1 ? 'Det är 1 bit. Hur många bitar är kvar?' : null,
       } },
       check: sv`Kolla: ${a * u} + ${v} = ${W}. Det stämmer!`,
+    };
+  });
+
+  /* A fraction is used, what is left is known: the whole is asked for. */
+  T('br-kvarhel', 'brak', 2, (r, c) => {
+    const [A] = people(r, c, 1);
+    const [a, b] = r.pick(FRACS);
+    const money = r.chance(0.5);
+    const u = money ? r.step(15, 90, 5) : r.int(12, 45);
+    const left = b - a, K = left * u, W = b * u;
+    if (u === a || u === b || u === left) return null;
+    const g = r.pick(GOODS);
+    const text = money ? [
+      S`${nm(A, 0)} köpte ${g.en} ${g.sg} för ${fr(a, b)} av sina ${tag('pengar', 0)}.`,
+      S`Sedan hade ${he(A, 0)} ${K} ${tag('kr', 0)} kvar.`,
+      S`Hur mycket ${tag('pengar', 0)} hade ${he(A, 0)} från början?`,
+    ] : [
+      S`${nm(A, 0)} har läst ${fr(a, b)} av en ${tag('bok', 0)}.`,
+      S`${he(A, 0, true)} har ${K} ${tag('sidor', 0)} kvar att läsa.`,
+      S`Hur många sidor har boken?`,
+    ];
+    const gl = money ? g.sg : 'läst';
+    const calc = [given(nb(left), K)];
+    if (left > 1) calc.push(line('1 bit', div(K, left), u, { hint: sv`Det som är kvar är ${left} bitar. Dela ${K} med ${left}.` }));
+    calc.push(line(nb(b), mul(b, u), W, { hint: sv`Hela blocket har ${b} bitar.` }));
+    return {
+      text, unit: money ? 'kr' : '',
+      who: [{ rows: ['A'], label: money ? A.name : 'boken' }],
+      rows: [{ key: 'A', label: money ? A.name : 'Boken', pieces: bits(b, u) }],
+      groups: [
+        group('A:g', 'A', range(0, a - 1), gl, { mark: true }),
+        group('A:kvar', 'A', range(a, b - 1), 'kvar'),
+      ],
+      build: [
+        shape({ A: { bits: b } }, {
+          why: `Nämnaren är ${b}: blocket delas i ${b} lika stora bitar.`,
+          msg: { A: 'Nämnaren, talet under bråkstrecket, säger hur många lika stora bitar blocket ska ha.' },
+        }),
+        mark('A', 'A:g', a, {
+          why: `Täljaren är ${a}: ${a === 1 ? '1 bit markeras' : `${a} bitar markeras`}. ${left === 1 ? 'Biten' : 'Bitarna'} som inte är ${left === 1 ? 'markerad' : 'markerade'} är det som är kvar.`,
+          ask: `Markera bitarna för ”${gl}”.`,
+          msg: 'Täljaren, talet över bråkstrecket, säger hur många bitar du ska markera.',
+        }),
+      ],
+      facts: [fact(1, K, left > 1 ? 'A:kvar' : `A.${b - 1}`, { hint: sv`${K} är det som är kvar: ${left === 1 ? 'biten som inte är markerad' : 'bitarna som inte är markerade'}.` })],
+      ask: { slot: 'A' },
+      tip: 'Nämnaren säger hur många bitar blocket ska ha. Vilka bitar är det som är kvar?',
+      calc,
+      answer: { pre: money ? `${A.name} hade` : 'Boken har', v: W, post: money ? 'kr från början.' : 'sidor.', traps: {
+        [u]: left > 1 ? 'Det är 1 bit. Hur många bitar har hela blocket?' : null,
+        [a * u]: 'Det är de markerade bitarna. Frågan gäller hela blocket.',
+        ...(K * b % a === 0 ? { [K * b / a]: `${fmt(K)} är det som är kvar, inte de markerade bitarna.` } : {}),
+      } },
+      check: sv`Kolla: ${a * u} + ${K} = ${W}, och ${a * u} är ${fracWords(a, b)} av ${W}. Det stämmer!`,
+    };
+  });
+
+  /* One amount is a fraction of another, and both together are known. */
+  T('br-avvad', 'brak', 3, (r) => {
+    const [a, b] = r.pick([[2, 3], [3, 4], [2, 5], [3, 5], [4, 5], [3, 7], [2, 7], [5, 6]]);
+    const beads = r.chance(0.5);
+    const [few, many, fewDef, manyDef] = beads ? ['röda', 'blå', 'de röda', 'de blå'] : ['hundar', 'katter', 'hundarna', 'katterna'];
+    const u = r.int(2, beads ? 9 : 6);
+    const W = (a + b) * u;
+    const askFew = r.chance(0.65);
+    const n = askFew ? a : b;
+    if (u === a || u === b || u === a + b) return null;
+    const noun = beads ? ' kulor' : '';
+    return {
+      text: beads ? [
+        S`I en burk finns det ${tag('röda', 1)} och ${tag('blå', 0)} kulor.`,
+        S`Antalet ${tag('röda', 1)} kulor är ${fr(a, b)} av antalet ${tag('blå', 0)}.`,
+        S`Sammanlagt finns det ${W} kulor i burken.`,
+        S`Hur många ${tag(askFew ? 'röda' : 'blå', askFew ? 1 : 0)} kulor finns det?`,
+      ] : [
+        S`På ett djurhem finns det ${tag('hundar', 1)} och ${tag('katter', 0)}.`,
+        S`Antalet ${tag('hundar', 1)} är ${fr(a, b)} av antalet ${tag('katter', 0)}.`,
+        S`Sammanlagt finns det ${W} djur på djurhemmet.`,
+        S`Hur många ${tag(askFew ? 'hundar' : 'katter', askFew ? 1 : 0)} finns det?`,
+      ],
+      unit: '',
+      who: [{ rows: ['A'], label: manyDef }, { rows: ['B'], label: fewDef }],
+      blocks: `Vi ritar ett block för ${manyDef} och ett för ${fewDef}.`,
+      rows: [
+        { key: 'A', label: cap(many), pieces: bits(b, u) },
+        { key: 'B', label: cap(few), pieces: bits(a, u) },
+      ],
+      build: [shape({ A: { bits: b }, B: { bits: a } }, {
+        why: `Bråket är av ${manyDef}, så de får ${b} bitar. ${cap(fewDef)} får ${a} lika stora bitar.`,
+        msg: {
+          A: `${cap(fracWords(a, b))} av vad? Av ${manyDef}. Nämnaren säger hur många bitar de ska ha.`,
+          B: `Täljaren säger hur många sådana bitar ${fewDef} ska ha.`,
+        },
+      })],
+      facts: [fact(2, W, 'T')],
+      ask: { slot: askFew ? 'B' : 'A' },
+      tip: 'Bråket är av den ena sorten, inte av alla. Rita ett block för var och en: nämnaren säger hur många bitar den ena har, täljaren hur många den andra har.',
+      calc: [
+        given(nb(a + b), W),
+        line('1 bit', div(W, a + b), u, { hint: 'Räkna alla bitarna i båda blocken.' }),
+        line(nb(n), mul(n, u), n * u, { hint: `${cap(askFew ? fewDef : manyDef)} har ${nb(n)}.` }),
+      ],
+      answer: { pre: 'Det finns', v: n * u, post: `${askFew ? few : many}${noun}.`, traps: {
+        [u]: 'Det är 1 bit.',
+        [(a + b - n) * u]: `Det är så många ${askFew ? many : few} det finns.`,
+        ...(W * a % b === 0 ? { [askFew ? W * a / b : W - W * a / b]: `${cap(fracWords(a, b))} av ${beads ? 'alla kulor' : 'alla djur'} är inte samma sak som ${fracWords(a, b)} av ${manyDef}.` } : {}),
+      } },
+      check: sv`Kolla: ${a * u} + ${b * u} = ${W}, och ${a * u} är ${fracWords(a, b)} av ${b * u}. Det stämmer!`,
     };
   });
 
@@ -1246,7 +1895,7 @@ const BM_PROBLEMS = (() => {
         }),
         mark('A', 'A:g', 1, {
           why: `Täljaren är 1: 1 bit markeras, ${gl1}. Resten är ${nb(b - 1)}.`,
-          ask: `Markera biten för ${gl1}.`,
+          ask: `Markera biten för ”${gl1}”.`,
           msg: 'Täljaren i det första bråket säger hur många bitar du ska markera.',
         }),
         shape({ R: { bits: d } }, {
@@ -1256,7 +1905,7 @@ const BM_PROBLEMS = (() => {
         }),
         mark('R', 'R:g', cc, {
           why: `Täljaren är ${cc}: ${nd(cc)} markeras, ${gl2}.`,
-          ask: `Markera delarna för ${gl2}.`,
+          ask: `Markera delarna för ”${gl2}”.`,
           msg: 'Täljaren i det andra bråket säger hur många delar du ska markera.',
         }),
       ],
@@ -1324,6 +1973,136 @@ const BM_PROBLEMS = (() => {
         [cc * u]: `Det är vad ${gDef} kostade.`,
       } },
       check: sv`Kolla: ${u} + ${cc * u} + ${left * u} = ${W}. Det stämmer!`,
+    };
+  });
+
+  /* A fraction, a fraction of the rest, and what is left is known. */
+  T('re-hel', 'rest', 3, (r, c) => {
+    const [A] = people(r, c, 1);
+    const b = r.pick([3, 4, 4, 5]);
+    const d = b - 1;
+    const cc = r.int(1, d - 1);
+    const left = d - cc;
+    const u = r.step(20, 120, 10);
+    const W = b * u, K = left * u;
+    const g = r.pick(['kläder', 'godis', 'böcker', 'spel']);
+    const calc = [given(nb(left), K)];
+    if (left > 1) calc.push(line('1 bit', div(K, left), u, { hint: sv`${left} bitar är ${K}. Dela med ${left}.` }));
+    calc.push(line(nb(b), mul(b, u), W, { hint: sv`Hela blocket har ${b} bitar.` }));
+    return {
+      text: [
+        S`${nm(A, 0)} använde ${fr(1, b)} av sina ${tag('pengar', 0)} till en present och ${fr(cc, d)} av resten till ${g}.`,
+        S`Sedan hade ${he(A, 0)} ${K} ${tag('kr', 0)} kvar.`,
+        S`Hur mycket ${tag('pengar', 0)} hade ${he(A, 0)} från början?`,
+      ],
+      unit: 'kr',
+      who: [{ rows: ['A'], label: A.name }],
+      rows: [{ key: 'A', label: A.name, pieces: bits(b, u) }],
+      groups: [
+        group('A:present', 'A', [0], 'present', { mark: true }),
+        group('A:g', 'A', range(1, cc), g, { mark: true }),
+        group('A:kvar', 'A', range(cc + 1, b - 1), 'kvar'),
+      ],
+      build: [
+        shape({ A: { bits: b } }, {
+          why: `Nämnaren i det första bråket är ${b}: ${b} lika stora bitar.`,
+          msg: { A: 'Nämnaren i det första bråket säger hur många lika stora bitar blocket ska ha.' },
+        }),
+        mark('A', 'A:present', 1, {
+          why: `1 bit är presenten. Resten är ${nb(d)}.`,
+          ask: 'Markera biten för presenten.',
+          msg: 'Täljaren i det första bråket säger hur många bitar presenten är.',
+        }),
+        mark('A', 'A:g', cc, {
+          why: `Resten är ${d} bitar, så ${fracWords(cc, d)} av resten är ${nb(cc)}. Det som är kvar är ${nb(left)}.`,
+          ask: `Markera bitarna för ${g}: ${fracWords(cc, d)} av resten.`,
+          msg: `Resten är ${d} bitar. Hur många av dem är ${fracWords(cc, d)} av resten?`,
+        }),
+      ],
+      facts: [fact(1, K, left > 1 ? 'A:kvar' : `A.${b - 1}`, { hint: `${fmt(K)} är det som är kvar till sist, efter båda köpen.` })],
+      ask: { slot: 'A' },
+      calc,
+      answer: { pre: `${A.name} hade`, v: W, post: 'kr från början.', traps: {
+        [u]: left > 1 ? 'Det är 1 bit. Hur många bitar har hela blocket?' : null,
+        [d * u]: 'Det är resten efter presenten. Lägg till presenten också.',
+        [K * b]: left > 1 ? sv`${K} är ${left} bitar, inte 1.` : null,
+      } },
+      check: sv`Kolla: ${u} + ${cc * u} + ${K} = ${W}. Det stämmer!`,
+    };
+  });
+
+  /* A fraction, a fraction of the rest: how many are neither? */
+  T('re-andra', 'rest', 3, (r) => {
+    const b = r.pick([3, 3, 4, 5]);
+    const d = r.pick([2, 3, 4, 5].filter(x => x !== b - 1));
+    const cc = r.int(1, d - 1);
+    const m = r.int(1, 3);
+    const e = d * m;                    // one bit of the first block
+    const W = b * e, rest = (b - 1) * e, f = rest / d;
+    const over = d - cc, v = over * f;
+    const kind = r.pick(['break', 'club']);
+    const [label, noun, defs, does1, does2, does3, g1, g2, g3] = kind === 'break'
+      ? ['Elever', 'elever', 'eleverna', 'spelar fotboll', 'spelar pingis', 'leker kull', 'fotboll', 'pingis', 'kull']
+      : ['Barn', 'barn', 'barnen', 'spelar handboll', 'dansar', 'simmar', 'handboll', 'dansar', 'simmar'];
+    if (W > 130 || v === e || v === rest) return null;
+    const calc = [
+      given(nb(b), W),
+      line('1 bit', div(W, b), e, { hint: sv`Dela ${W} i ${b} lika stora bitar.` }),
+      line(`Resten, ${nb(b - 1)}`, mul(b - 1, e), rest, { hint: 'Hur många bitar är inte markerade?' }),
+      given(nd(d), rest),
+      line('1 del', div(rest, d), f, { hint: sv`Resten delas i ${d} lika stora delar.` }),
+    ];
+    if (over > 1) calc.push(line(nd(over), mul(over, f), v, { hint: `Hur många delar är inte markerade?` }));
+    return {
+      text: [
+        kind === 'break' ? S`Det går ${W} ${tag('elever', 0)} i årskurs 6.` : S`I en klubb finns det ${W} ${tag('barn', 0)}.`,
+        S`${fr(1, b)} av ${tag(defs, 0)} ${does1}${kind === 'break' ? ' på rasten' : ''}.`,
+        S`${fr(cc, d)} av resten ${does2}, och de andra ${does3}.`,
+        S`Hur många ${tag(noun, 0)} ${does3}?`,
+      ],
+      unit: '',
+      who: [{ rows: ['A'], label: defs }],
+      rows: [
+        { key: 'A', label, pieces: bits(b, e) },
+        { key: 'R', label: 'Resten', pieces: bits(d, f), under: { row: 'A', from: 1, to: b - 1 }, unit: 'del' },
+      ],
+      groups: [
+        group('A:g', 'A', [0], g1, { mark: true }),
+        group('A:rest', 'A', range(1, b - 1), 'resten', { link: 'R' }),
+        group('R:g', 'R', range(0, cc - 1), g2, { mark: true }),
+        group('R:over', 'R', range(cc, d - 1), g3),
+      ],
+      build: [
+        shape({ A: { bits: b } }, {
+          why: `Nämnaren är ${b}: blocket delas i ${b} lika stora bitar.`,
+          msg: { A: 'Titta på det första bråket. Nämnaren säger hur många lika stora bitar blocket ska ha.' },
+        }),
+        mark('A', 'A:g', 1, {
+          why: `Täljaren är 1: 1 bit markeras, ${g1}. Resten är ${nb(b - 1)}.`,
+          ask: `Markera biten för ”${g1}”.`,
+          msg: 'Täljaren i det första bråket säger hur många bitar du ska markera.',
+        }),
+        shape({ R: { bits: d } }, {
+          why: `Resten ska delas i ${d} lika stora delar. Det ritar vi i ett extrablock under resten.`,
+          ask: 'Dela extrablocket under resten i lika stora delar.',
+          msg: { R: 'Titta på det andra bråket. Nämnaren säger hur många lika stora delar resten ska delas i.' },
+        }),
+        mark('R', 'R:g', cc, {
+          why: `Täljaren är ${cc}: ${nd(cc)} markeras, ${g2}. ${over === 1 ? 'Den del som är över' : 'Delarna som är över'} är de andra.`,
+          ask: `Markera delarna för ”${g2}”.`,
+          msg: 'Täljaren i det andra bråket säger hur många delar du ska markera.',
+        }),
+      ],
+      facts: [fact(0, W, 'A')],
+      ask: { slot: over > 1 ? 'R:over' : `R.${d - 1}` },
+      calc,
+      answer: { pre: '', v, post: `${noun} ${does3}.`, traps: {
+        [cc * f]: `Det är de som ${does2}. Frågan gäller de andra.`,
+        [rest]: 'Det är hela resten.',
+        [e]: `Det är de som ${does1}.`,
+        [f]: over > 1 ? 'Det är 1 del. Hur många delar är över?' : null,
+      } },
+      check: sv`Kolla: ${e} + ${cc * f} + ${v} = ${W}. Det stämmer!`,
     };
   });
 
@@ -1440,6 +2219,7 @@ const BM_PROBLEMS = (() => {
       ],
       facts: [fact(1, G, 'A:gav')],
       ask: { slot: 'B' },
+      tip: 'Rita hur det var från början, med 1 bit för den som hade minst. Vilka bitar ska bort för att blocken ska bli lika långa?',
       calc: [
         given(nb(k - 1), G),
         ...(k > 2 ? [line('1 bit', div(G, k - 1), u, { hint: sv`${k - 1} bitar är ${G}. Dela med ${k - 1}.` })] : [line('1 bit', String(G), u, { hint: 'Biten som gavs bort är lika stor som de andra.' })]),
@@ -1449,6 +2229,105 @@ const BM_PROBLEMS = (() => {
         [k * u]: `Det är vad ${A.name} hade från början.`,
       } },
       check: sv`Kolla: ${A.name} hade ${k * u}, gav bort ${G} och fick kvar ${u}, lika många som ${B.name}. Det stämmer!`,
+    };
+  });
+
+  /* So many times as many, some are given to the other, then equal. */
+  T('fo-ger', 'fore', 3, (r, c) => {
+    const [A, B] = people(r, c, 2);
+    const th = r.pick(COLLECT);
+    const k = r.pick([3, 3, 5]);
+    const g = (k - 1) / 2;
+    const u = r.int(5, 20), G = g * u;
+    const askA = g === 1 || r.chance(0.5);
+    const X = askA ? A : B;
+    if (u === k || u === g) return null;
+    const calc = [given(nb(g), G)];
+    if (g > 1) calc.push(line('1 bit', div(G, g), u, { hint: sv`${g} bitar är ${G}. Dela med ${g}.` }));
+    if (askA) calc.push(line(nb(k), mul(k, u), k * u, { hint: `${A.name} hade ${nb(k)} från början.` }));
+    return {
+      text: [
+        S`${nm(A, 0)} hade ${times(k)} så många ${th.pl} som ${nm(B, 1)}.`,
+        S`Sedan gav ${nm(A, 0)} ${G} ${th.pl} till ${nm(B, 1)}.`,
+        S`Då hade de lika många.`,
+        S`Hur många ${th.pl} hade ${nm(X, askA ? 0 : 1)} från början?`,
+      ],
+      unit: '',
+      who: [{ rows: ['A'], label: A.name }, { rows: ['B'], label: B.name }],
+      rows: [
+        { key: 'A', label: A.name, pieces: bits(k, u) },
+        { key: 'B', label: B.name, pieces: [bit(u)] },
+      ],
+      groups: [group('A:gav', 'A', range(k - g, k - 1), 'gav', { mark: true })],
+      build: [
+        shape({ A: { bits: k }, B: { bits: 1 } }, {
+          why: `Från början hade ${A.name} ${times(k)} så många: ${k} bitar mot 1 för ${B.name}.`,
+          msg: {
+            A: `${cap(times(k))} så många: hur många bitar ska ${A.name} ha?`,
+            B: `${B.name} hade minst: 1 bit.`,
+          },
+        }),
+        mark('A', 'A:gav', g, {
+          why: `Det är ${k + 1} bitar sammanlagt. När de har lika många har de ${(k + 1) / 2} var, så ${A.name} gav ${nb(g)}.`,
+          ask: `Markera bitarna som ${A.name} gav till ${B.name}.`,
+          msg: `De bitar ${A.name} ger bort får ${B.name}. Hur många ska flytta för att blocken ska bli lika långa?`,
+        }),
+      ],
+      facts: [fact(1, G, g > 1 ? 'A:gav' : `A.${k - 1}`)],
+      ask: { slot: askA ? 'A' : 'B' },
+      tip: 'Rita hur det var från början. Hur många bitar ska flytta för att blocken ska bli lika långa?',
+      calc,
+      answer: { pre: `${X.name} hade`, v: askA ? k * u : u, post: `${th.pl} från början.`, traps: {
+        [(k + 1) / 2 * u]: 'Så många hade var och en efteråt. Frågan gäller från början.',
+        [askA ? u : k * u]: `Det är vad ${askA ? B.name : A.name} hade från början.`,
+        ...(askA && k * G % (k - 1) === 0 ? { [k * G / (k - 1)]: `Det ${A.name} gav fick ${B.name}. Då är de lika redan när ${A.name} har ${nb((k + 1) / 2)} kvar.` } : {}),
+      } },
+      check: sv`Kolla: ${k * u} ${MINUS} ${G} = ${k * u - G} och ${u} + ${G} = ${u + G}. Lika många. Det stämmer!`,
+    };
+  });
+
+  /* Both spend as much, and then one has so many times as much left. */
+  T('fo-samma', 'fore', 3, (r, c) => {
+    const [A, B] = people(r, c, 2);
+    const k = r.pick([2, 2, 3]);
+    const [g, gDef] = r.pick([['glass', 'glassen'], ['smörgås', 'smörgåsen'], ['tidning', 'tidningen'], ['läsk', 'läsken']]);
+    const u = r.int(8, 45), p = r.int(14, 42);
+    const a = k * u + p, b = u + p;
+    if (u === p || a === 2 * b) return null;
+    const calc = [line('Skillnaden', minus(a, b), (k - 1) * u, { hint: `Båda köpte lika mycket, så skillnaden är densamma före och efter.` })];
+    if (k === 2) calc.push(given('1 bit', u));
+    else calc.push(line('1 bit', div((k - 1) * u, k - 1), u, { hint: sv`Skillnaden är ${k - 1} bitar.` }));
+    calc.push(line(cap(gDef), minus(b, u), p, { hint: sv`${B.name} hade ${b} kr och har 1 bit kvar.` }));
+    return {
+      text: [
+        S`${nm(A, 0)} har ${a} kr och ${nm(B, 1)} har ${b} kr.`,
+        S`De köper var sin likadan ${g}.`,
+        S`Då har ${nm(A, 0)} ${times(k)} så mycket pengar kvar som ${nm(B, 1)}.`,
+        S`Hur mycket kostar en ${g}?`,
+      ],
+      unit: 'kr',
+      who: [{ rows: ['A'], label: A.name }, { rows: ['B'], label: B.name }],
+      rows: [
+        { key: 'A', label: A.name, pieces: [...bits(k, u), del(p, g, 'p')] },
+        { key: 'B', label: B.name, pieces: [bit(u), del(p, g, 'p')] },
+      ],
+      build: [shape({ A: { bits: k, x: 1 }, B: { bits: 1, x: 1 } }, {
+        why: `Det som är kvar är ${nb(k)} för ${A.name} och 1 bit för ${B.name}. ${cap(gDef)} är en annan bit, lika stor i båda blocken.`,
+        msg: {
+          A: `Hur många bitar har ${A.name} kvar? Och så ${gDef}, en annan bit.`,
+          B: `${B.name} har 1 bit kvar. Och så ${gDef}, en annan bit.`,
+        },
+      })],
+      facts: [fact(0, a, 'A'), fact(0, b, 'B')],
+      ask: { slot: 'B.1', also: [`A.${k}`] },
+      tip: 'Rita det som är kvar som bitar. Det de köpte är en annan bit, lika stor för båda.',
+      calc,
+      answer: { pre: `En ${g} kostar`, v: p, post: 'kr.', traps: {
+        [(k - 1) * u]: `Det är skillnaden mellan ${A.name} och ${B.name}.`,
+        [u]: `Det är vad ${B.name} har kvar.`,
+        [k * u]: `Det är vad ${A.name} har kvar.`,
+      } },
+      check: sv`Kolla: ${a} ${MINUS} ${p} = ${k * u} och ${b} ${MINUS} ${p} = ${u}, och ${k * u} är ${times(k)} så mycket som ${u}. Det stämmer!`,
     };
   });
 
@@ -1544,8 +2423,56 @@ const BM_PROBLEMS = (() => {
     };
   });
 
+  /* Ratio: how many more of the one than of the other is known. */
+  T('fh-skill', 'forh', 3, (r) => {
+    const [p, q] = r.pick([[1, 3], [2, 5], [3, 5], [1, 4], [3, 7], [2, 7], [3, 4], [2, 3]]);
+    const D = q - p;
+    const dance = r.chance(0.5);
+    const [few, many, fewDef, manyDef] = dance ? ['pojkar', 'flickor', 'pojkarna', 'flickorna'] : ['hundar', 'katter', 'hundarna', 'katterna'];
+    const u = r.int(2, 7);
+    const askMany = r.chance(0.5);
+    const n = askMany ? q : p;
+    if (u === p || u === q || u === D) return null;
+    const calc = [given(nb(D), D * u)];
+    if (D > 1) calc.push(line('1 bit', div(D * u, D), u, { hint: sv`Skillnaden är ${D} bitar. Dela ${D * u} med ${D}.` }));
+    if (n > 1) calc.push(line(nb(n), mul(n, u), n * u, { hint: `${cap(askMany ? manyDef : fewDef)} har ${nb(n)}.` }));
+    if (calc.length < 2) return null;
+    return {
+      text: [
+        dance ? S`I en dansgrupp är förhållandet mellan antalet ${tag(few, 0)} och ${tag(many, 1)} ${p} : ${q}.`
+          : S`På ett djurhem är förhållandet mellan antalet ${tag(few, 0)} och ${tag(many, 1)} ${p} : ${q}.`,
+        S`Det är ${D * u} fler ${tag(many, 1)} än ${tag(few, 0)}.`,
+        S`Hur många ${tag(askMany ? many : few, askMany ? 1 : 0)} är det?`,
+      ],
+      unit: '',
+      who: [{ rows: ['A'], label: fewDef }, { rows: ['B'], label: manyDef }],
+      rows: [
+        { key: 'A', label: cap(few), pieces: bits(p, u) },
+        { key: 'B', label: cap(many), pieces: bits(q, u) },
+      ],
+      groups: [group('B:diff', 'B', range(p, q - 1), 'fler')],
+      build: [shape({ A: { bits: p }, B: { bits: q } }, {
+        why: `Förhållandet ${p} : ${q} betyder ${nb(p)} mot ${nb(q)}. ${D === 1 ? 'Biten' : 'Bitarna'} som sticker ut är skillnaden.`,
+        msg: {
+          A: `Det första talet i förhållandet säger hur många bitar ${fewDef} ska ha.`,
+          B: `Det andra talet i förhållandet säger hur många bitar ${manyDef} ska ha.`,
+        },
+      })],
+      facts: [fact(1, D * u, D > 1 ? 'B:diff' : `B.${q - 1}`, { hint: 'Hur många fler: det är det som sticker ut.' })],
+      ask: { slot: askMany ? 'B' : 'A' },
+      calc,
+      answer: { pre: 'Det är', v: n * u, post: `${askMany ? many : few}.`, traps: {
+        [u]: 'Det är 1 bit.',
+        [(askMany ? p : q) * u]: `Det är så många ${askMany ? few : many} det är.`,
+        ...(D * u % (p + q) === 0 ? { [D * u / (p + q) * n]: 'Bara bitarna som sticker ut är skillnaden, inte alla bitarna.' } : {}),
+      } },
+      check: sv`Kolla: ${q * u} ${MINUS} ${p * u} = ${D * u}, och ${p * u} : ${q * u} är samma förhållande som ${p} : ${q}. Det stämmer!`,
+    };
+  });
+
   /* Per cent of a price. */
   const PCT = [[10, 10, 1], [20, 5, 1], [25, 4, 1], [50, 2, 1], [30, 10, 3], [40, 5, 2], [60, 5, 3], [75, 4, 3]];
+  const pctTip = n => `Hela blocket är 100 %. Dela det i bitar som är ${100 / n} % var. Hur många blir det?`;
   T('pc-del', 'forh', 1, (r) => {
     const [pc, n, k] = r.pick(PCT);
     const th = r.pick([['jacka', 'jackan'], ['cykelhjälm', 'cykelhjälmen'], ['skateboard', 'skateboarden'], ['ryggsäck', 'ryggsäcken']]);
@@ -1584,11 +2511,61 @@ const BM_PROBLEMS = (() => {
       ],
       facts: [fact(0, W, 'A')],
       ask: { slot: askNow ? (n - k > 1 ? 'A:kvar' : `A.${n - 1}`) : (k > 1 ? 'A:g' : 'A.0') },
+      tip: pctTip(n),
       calc,
       answer: askNow
         ? { pre: `${cap(th[1])} kostar`, v, post: 'kr på rean.', traps: { [k * u]: 'Det är rabatten, hur mycket billigare den blir.', [W - pc]: 'Procent är inte kronor. Räkna med bitarna.' } }
         : { pre: `${cap(th[1])} blir`, v, post: 'kr billigare.', traps: { [(n - k) * u]: 'Det är det nya priset. Frågan gäller rabatten.', [pc]: 'Det är procent. Frågan gäller kronor.' } },
       check: sv`Kolla: ${k * u} + ${(n - k) * u} = ${W}. Det stämmer!`,
+    };
+  });
+
+  /* Per cent: the price in the sale is known, the price before is asked for. */
+  T('pc-hel', 'forh', 3, (r) => {
+    const [pc, n, k] = r.pick(PCT.filter(x => x[0] !== 10 && x[0] !== 30).concat([[30, 10, 3]]));
+    const th = r.pick([['jacka', 'jackan'], ['cykelhjälm', 'cykelhjälmen'], ['skateboard', 'skateboarden'], ['ryggsäck', 'ryggsäcken']]);
+    const u = n === 10 ? r.step(20, 90, 10) : r.step(25, 200, 25);
+    const left = n - k, N = left * u, W = n * u;
+    if (u === n || u === pc || N === pc) return null;
+    const calc = [given(nb(left), N)];
+    if (left > 1) calc.push(line('1 bit', div(N, left), u, { hint: sv`Det nya priset är ${left} bitar. Dela ${N} med ${left}.` }));
+    calc.push(line(nb(n), mul(n, u), W, { hint: sv`Hela blocket är 100 %: ${n} bitar.` }));
+    return {
+      text: [
+        S`På rean sänks priset på en ${tag(th[0], 0)} med ${pc} %.`,
+        S`Nu kostar ${tag(th[1], 0)} ${N} kr.`,
+        S`Hur mycket kostade ${tag(th[1], 0)} före rean?`,
+      ],
+      unit: 'kr',
+      who: [{ rows: ['A'], label: th[1] }],
+      rows: [{ key: 'A', label: 'Priset', pieces: bits(n, u) }],
+      groups: [
+        group('A:g', 'A', range(0, k - 1), 'rabatt', { mark: true }),
+        group('A:kvar', 'A', range(k, n - 1), 'nytt pris'),
+      ],
+      build: [
+        shape({ A: { bits: n } }, {
+          why: `Hela blocket är priset före rean, 100 %. ${100 / n} % är en ${PARTS[n] ? PARTS[n][0] : 'halv'}: blocket delas i ${n} lika stora bitar.`,
+          msg: { A: `Hur många gånger får ${100 / n} % plats i 100 %? Så många bitar behövs.` },
+          ask: `Hela blocket är priset före rean. Dela det i bitar som är ${100 / n} % var.`,
+        }),
+        mark('A', 'A:g', k, {
+          why: `${pc} % är ${nb(k)} av ${n}: det är rabatten. Resten är det nya priset.`,
+          ask: `Markera bitarna för rabatten, ${pc} %.`,
+          msg: `Varje bit är ${100 / n} %. Hur många bitar blir ${pc} %?`,
+        }),
+      ],
+      facts: [fact(1, N, left > 1 ? 'A:kvar' : `A.${n - 1}`, { hint: `${fmt(N)} kr är det nya priset: bitarna som inte är rabatt.` })],
+      ask: { slot: 'A' },
+      tip: pctTip(n),
+      calc,
+      answer: { pre: `${cap(th[1])} kostade`, v: W, post: 'kr före rean.', traps: {
+        [u]: left > 1 ? 'Det är 1 bit. Hur många bitar har hela blocket?' : null,
+        [k * u]: 'Det är rabatten.',
+        ...(N * pc % 100 === 0 ? { [N + N * pc / 100]: `Rabatten är ${pc} % av priset före rean, inte av det nya priset.` } : {}),
+        [N + pc]: 'Procent är inte kronor. Räkna med bitarna.',
+      } },
+      check: sv`Kolla: ${k * u} + ${N} = ${W}, och ${k * u} är ${pc} % av ${W}. Det stämmer!`,
     };
   });
 
@@ -1632,8 +2609,10 @@ const BM_PROBLEMS = (() => {
     throw new Error(`${tid}: no problem from seed ${seed}`);
   }
 
-  /* The templates of a kind, at a level or below. */
-  const templatesOf = (type, level) => TEMPLATES.filter(t => t.type === type && t.level <= (level || 2)).map(t => t.id);
+  /* The templates of a kind for a pupil's level: 1 the first ones, 2 those
+     and the next, 3 the next and the hardest. */
+  const LEVELS = { 1: [1], 2: [1, 2], 3: [2, 3] };
+  const templatesOf = (type, level) => TEMPLATES.filter(t => t.type === type && (LEVELS[level] || LEVELS[2]).includes(t.level)).map(t => t.id);
 
   /* ── Places in the model ──────────────────────────────────────────────── */
 
@@ -1680,9 +2659,36 @@ const BM_PROBLEMS = (() => {
     return canon(p, want) === canon(p, got);
   }
 
+  /* Is `got` a right place for a number (a fact) or for the question mark?
+     Two bits of one size are both right. */
+  const fits = (p, f, got) => [f.slot, ...(f.also || [])].some(want => sameSlot(p, want, got));
+
+  /* The drawing's name for a place: any one of the bits is the first, a run
+     of one piece that piece, a run of a whole block the block. */
+  function drawnAt(p, id) {
+    if (/\.bit$/.test(id)) {
+      const row = rowOf(p, id[0]);
+      return row.pieces.length === 1 ? row.key : `${row.key}.${row.pieces.findIndex(pc => pc.k === 'bit')}`;
+    }
+    const c = canon(p, id);
+    return /\[/.test(c) ? id : c;
+  }
+  /* The model with all that is known written in, and the answer (or its
+     question mark), as blockmodellen-draw.js draws it. */
+  function doneModel(p, answered) {
+    const values = {};
+    for (const f of p.facts) values[drawnAt(p, f.slot)] = fmt(f.v);
+    const q = drawnAt(p, p.ask.slot);
+    values[q] = answered ? fmt(p.answer.v) : '?';
+    return { rows: p.rows, groups: p.groups, values, answer: answered ? q : null };
+  }
+
+  const blocksOf = p => p.rows.filter(rw => !rw.under).length;
+  const theBlocks = p => (blocksOf(p) > 2 ? 'alla blocken' : 'båda blocken');
+
   /* What a place is, as a noun: "Där står ___." */
   function slotNoun(p, id) {
-    if (id === 'T') return p.rows.length > 2 ? 'alla blocken tillsammans' : 'båda blocken tillsammans';
+    if (id === 'T') return `${theBlocks(p)} tillsammans`;
     const sp = slotPieces(p, id);
     if (!sp) return 'den platsen';
     const row = sp.row;
@@ -1694,7 +2700,7 @@ const BM_PROBLEMS = (() => {
     if (sp.pieces.length === 1) {
       const piece = row.pieces[sp.pieces[0]];
       if (piece && piece.name) return `biten ”${piece.name}”`;
-      if (piece && piece.k === 'del') return 'biten som sticker ut';
+      if (piece && piece.k === 'del') return row.pieces.filter(q => q.k === 'del').length > 1 ? 'en av bitarna som sticker ut' : 'biten som sticker ut';
       return row.under ? 'en av delarna i extrablocket' : 'en bit';
     }
     return `${nb(sp.pieces.length)}`;
@@ -1702,7 +2708,7 @@ const BM_PROBLEMS = (() => {
 
   /* Where a number is written, after "Vi skriver 17 ___." */
   function slotAt(p, id) {
-    if (id === 'T') return 'vid klammern runt båda blocken';
+    if (id === 'T') return `vid klammern runt ${theBlocks(p)}`;
     if (/\.bit$/.test(id)) return 'i en av bitarna';
     const noun = slotNoun(p, id);
     if (noun === 'hela blocket') return 'över hela blocket';
@@ -1899,7 +2905,8 @@ const BM_PROBLEMS = (() => {
      example, a problem to finish), build (the pupil draws every step),
      solve (the answer first; drawing is help), mixed (which model, then
      solve) or steps (the eight steps in order). An item is [template] or
-     [template, seed] - without a seed, a new problem every time.
+     [template, seed] - without a seed, a new problem every time. A lesson
+     that is hard is not the one to go on to before the other chapters.
   */
   const UNITS = [
     { id: 'start', title: 'Kom igång', lead: 'Vad blockmodellen är, och de åtta stegen', lessons: [
@@ -1910,50 +2917,60 @@ const BM_PROBLEMS = (() => {
       { id: 'delhel-1', kind: 'learn', title: 'Så funkar det', cards: 'delhel', demo: ['dh-kvar', 7], fill: [['dh-sum']] },
       { id: 'delhel-2', kind: 'build', title: 'Rita själv', items: [['dh-sum'], ['dh-kvar'], ['dh-tre']] },
       { id: 'delhel-3', kind: 'solve', title: 'Lös uppgifter', items: [['dh-kvar'], ['dh-sum'], ['dh-tre'], ['dh-kvar']] },
+      { id: 'delhel-4', kind: 'solve', hard: true, title: 'Svårare uppgifter', items: [['dh-tre'], ['dh-lika'], ['dh-fler']] },
     ] },
     { id: 'jmf', title: 'Jämförelse', type: 'jmf', lessons: [
       { id: 'jmf-1', kind: 'learn', title: 'Så funkar det', cards: 'jmf', demo: ['jm-fler', 5], fill: [['jm-skillnad']] },
       { id: 'jmf-2', kind: 'build', title: 'Rita själv', items: [['jm-fler'], ['jm-farre'], ['jm-skillnad']] },
       { id: 'jmf-3', kind: 'solve', title: 'Lös uppgifter', items: [['jm-farre'], ['jm-fler'], ['jm-skillnad'], ['jm-tills']] },
+      { id: 'jmf-4', kind: 'solve', hard: true, title: 'Svårare uppgifter', items: [['jm-tre'], ['jm-dela'], ['jm-kedja']] },
     ] },
     { id: 'lika', title: 'Lika stora bitar', type: 'lika', lessons: [
       { id: 'lika-1', kind: 'learn', title: 'Så funkar det', cards: 'lika', demo: ['li-dela', 3], fill: [['li-ggr']] },
       { id: 'lika-2', kind: 'build', title: 'Rita själv', items: [['li-ggr'], ['li-dela'], ['li-prop']] },
       { id: 'lika-3', kind: 'solve', title: 'Lös uppgifter', items: [['li-dela'], ['li-ggr'], ['li-prop'], ['li-dela']] },
+      { id: 'lika-4', kind: 'solve', hard: true, title: 'Svårare uppgifter', items: [['li-plus'], ['li-mer'], ['li-prop']] },
     ] },
     { id: 'ggr', title: 'Gånger så många', type: 'ggr', lessons: [
       { id: 'ggr-1', kind: 'learn', title: 'Så funkar det', cards: 'ggr', demo: ['gg-tills', 4], fill: [['gg-hur']] },
       { id: 'ggr-2', kind: 'build', title: 'Rita själv', items: [['gg-hur'], ['gg-tills'], ['gg-skill']] },
       { id: 'ggr-3', kind: 'solve', title: 'Lös uppgifter', items: [['gg-tills'], ['gg-hur'], ['gg-skill'], ['gg-half']] },
+      { id: 'ggr-4', kind: 'solve', hard: true, title: 'Svårare uppgifter', items: [['gg-skill'], ['gg-till'], ['gg-tre']] },
     ] },
     { id: 'sumdiff', title: 'Summa och skillnad', type: 'sumdiff', lessons: [
       { id: 'sumdiff-1', kind: 'learn', title: 'Så funkar det', cards: 'sumdiff', demo: ['sd-minst', 9], fill: [['sd-mest']] },
       { id: 'sumdiff-2', kind: 'build', title: 'Rita själv', items: [['sd-minst'], ['sd-mest'], ['sd-farre']] },
       { id: 'sumdiff-3', kind: 'solve', title: 'Lös uppgifter', items: [['sd-mest'], ['sd-minst'], ['sd-farre'], ['sd-minst']] },
+      { id: 'sumdiff-4', kind: 'solve', hard: true, title: 'Svårare uppgifter', items: [['sd-farre'], ['sd-tre'], ['sd-ger']] },
     ] },
     { id: 'brak', title: 'Bråk', type: 'brak', lessons: [
       { id: 'brak-1', kind: 'learn', title: 'Så funkar det', cards: 'brak', demo: ['br-hel', 6], fill: [['br-del']] },
       { id: 'brak-2', kind: 'build', title: 'Rita själv', items: [['br-del'], ['br-hel'], ['br-kvar']] },
       { id: 'brak-3', kind: 'solve', title: 'Lös uppgifter', items: [['br-hel'], ['br-del'], ['br-kvar'], ['br-hel']] },
+      { id: 'brak-4', kind: 'solve', hard: true, title: 'Svårare uppgifter', items: [['br-kvarhel'], ['br-avvad'], ['br-kvar']] },
     ] },
     { id: 'rest', title: 'Bråk av resten', type: 'rest', lessons: [
       { id: 'rest-1', kind: 'learn', title: 'Så funkar det', cards: 'rest', demo: ['re-resten', 8], fill: [['re-kvar']] },
       { id: 'rest-2', kind: 'build', title: 'Rita själv', items: [['re-resten'], ['re-kvar']] },
       { id: 'rest-3', kind: 'solve', title: 'Lös uppgifter', items: [['re-resten'], ['re-kvar'], ['re-resten']] },
+      { id: 'rest-4', kind: 'solve', hard: true, title: 'Svårare uppgifter', items: [['re-hel'], ['re-andra'], ['re-kvar']] },
     ] },
     { id: 'fore', title: 'Före och efter', type: 'fore', lessons: [
       { id: 'fore-1', kind: 'learn', title: 'Så funkar det', cards: 'fore', demo: ['fo-fick', 2], fill: [['fo-gav']] },
       { id: 'fore-2', kind: 'build', title: 'Rita själv', items: [['fo-fick'], ['fo-gav'], ['fo-lika']] },
       { id: 'fore-3', kind: 'solve', title: 'Lös uppgifter', items: [['fo-gav'], ['fo-fick'], ['fo-lika'], ['fo-lika']] },
+      { id: 'fore-4', kind: 'solve', hard: true, title: 'Svårare uppgifter', items: [['fo-lika'], ['fo-ger'], ['fo-samma']] },
     ] },
     { id: 'forh', title: 'Förhållande och procent', type: 'forh', lessons: [
       { id: 'forh-1', kind: 'learn', title: 'Så funkar det', cards: 'forh', demo: ['fh-del', 3], fill: [['pc-del']] },
       { id: 'forh-2', kind: 'build', title: 'Rita själv', items: [['fh-del'], ['fh-tot'], ['pc-del']] },
       { id: 'forh-3', kind: 'solve', title: 'Lös uppgifter', items: [['fh-del'], ['pc-del'], ['fh-tot'], ['pc-del']] },
+      { id: 'forh-4', kind: 'solve', hard: true, title: 'Svårare uppgifter', items: [['pc-hel'], ['fh-skill'], ['fh-tot']] },
     ] },
     { id: 'mix', title: 'Blandat', lead: 'Välj själv vilken modell som passar', lessons: [
       { id: 'mix-1', kind: 'mixed', title: 'Blandat 1', cards: 'mix', count: 6, level: 1 },
       { id: 'mix-2', kind: 'mixed', title: 'Blandat 2', count: 6, level: 2 },
+      { id: 'mix-3', kind: 'mixed', hard: true, title: 'Blandat och svårare', count: 6, level: 3 },
     ] },
   ];
 
@@ -1990,9 +3007,9 @@ const BM_PROBLEMS = (() => {
 
   return {
     rng, fmt, sv, cap, fracWords, parseNumber, plain, plainText, possName, joinAnd, nb, nd,
-    TYPES, TEMPLATES, LEARN, STEPS, UNITS, LESSONS, lessonById, COLORS,
+    TYPES, TEMPLATES, templateById: byId, LEARN, STEPS, UNITS, LESSONS, lessonById, COLORS,
     make, templatesOf, mixed, modelChoices,
-    canon, sameSlot, slotPieces, slotNoun, slotAt, checkShape, checkMark, rowOf,
+    canon, sameSlot, fits, drawnAt, doneModel, slotPieces, slotNoun, slotAt, theBlocks, checkShape, checkMark, rowOf,
     MINUS, DOT,
   };
 })();

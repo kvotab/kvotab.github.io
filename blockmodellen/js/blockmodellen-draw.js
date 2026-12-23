@@ -17,6 +17,11 @@
        hl, bad: slot                a place pointed at, a place tapped wrong
        markRow: key                 the pieces of this row can be tapped
        mini:    true                a small picture: no words, no numbers
+       like:    [rows]              the blocks of the whole model, where it
+                                    is only begun
+       beside:  true                the names beside the blocks, always
+       low:     true                lower blocks: while they are drawn on a
+                                    small screen, over what draws them
      }
 
    How the parts are placed, as in the books:
@@ -24,9 +29,13 @@
      - one block alone: its whole above it, under a brace;
      - blocks under each other: each block's whole at its end, all of them
        together under a brace at the right;
-     - a block of one piece has its number inside it, and so has a piece;
-     - a named run of pieces (a group) has a brace under it, with its name
-       and number; a run that has an extra block of its own under it
+     - the names beside the blocks, or above them where the blocks have too
+       little room for that: many bits on a phone;
+     - a block of one piece has its number inside it, and so has a piece:
+       smaller where it is narrow, and under it on a small brace where even
+       that will not do;
+     - a run of pieces (a group) with a name or a number has a brace under
+       it, with them; a run that has an extra block of its own under it
        (the rest) has dashed lines down to it instead.
 
    render() returns where everything went: the places a number can go
@@ -39,14 +48,15 @@ const BM_DRAW = (() => {
   const SVGNS = 'http://www.w3.org/2000/svg';
   const FONT = '"IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif';
   const FULL = {
-    pad: 10, barH: 46, gap: 18, underGap: 26, minPiece: 30, labelGap: 10,
-    above: 42, below: 58, belowSmall: 32, brace: 9,
-    labelFont: `600 15px ${FONT}`, valueFont: `600 17px ${FONT}`, smallFont: `500 12.5px ${FONT}`,
+    pad: 10, barH: 46, gap: 18, underGap: 26, minPiece: 30, labelGap: 10, labelH: 22,
+    above: 42, below: 60, belowSmall: 32, brace: 9,
+    labelFont: `600 15px ${FONT}`, valueFont: `600 17px ${FONT}`, tightFont: `600 13px ${FONT}`, smallFont: `500 12.5px ${FONT}`,
   };
+  const LOW = Object.assign({}, FULL, { barH: 34, gap: 10 });
   const MINI = {
     pad: 2, barH: 14, gap: 5, underGap: 6, minPiece: 6, labelGap: 0,
     above: 0, below: 0, belowSmall: 0, brace: 0,
-    labelFont: '', valueFont: '', smallFont: '',
+    labelFont: '', valueFont: '', tightFont: '', smallFont: '',
   };
 
   let uid = 0;
@@ -60,6 +70,15 @@ const BM_DRAW = (() => {
     if (!ctx2d) return String(text).length * 9;
     ctx2d.font = font;
     return ctx2d.measureText(String(text)).width;
+  }
+
+  /* A name cut to the room there is: "Mormor och mo…" */
+  function shorten(text, font, room) {
+    if (measure(text, font) <= room) return text;
+    const all = [...String(text)];
+    let n = all.length;
+    while (n > 1 && measure(`${all.slice(0, n).join('').trim()}…`, font) > room) n--;
+    return `${all.slice(0, n).join('').trim()}…`;
   }
 
   function el(name, attrs, parent, text) {
@@ -97,8 +116,21 @@ const BM_DRAW = (() => {
 
   /* ── Where everything goes ────────────────────────────────────────────── */
 
+  /* The names beside the blocks take their room. Where a piece would come out
+     narrower than this, or a name would be cut, they go above the blocks
+     instead. The blocks of the whole model decide it, with every place for a
+     number shown, so that a model keeps its shape while it is drawn and
+     filled in. */
+  const NARROW = 20;
   function layout(m, W) {
-    const Z = m.mini ? MINI : FULL;
+    const whole = m.like || m.rows || [];
+    if (m.mini || m.beside || whole.filter(rw => !rw.under).length < 2) return lay(m, W, false);
+    const all = lay(Object.assign({}, m, { rows: whole, values: {}, targets: true, schematic: !m.like && m.schematic }), W, false);
+    return lay(m, W, Math.min(...Object.values(all.geo).flatMap(g => g.ws)) < NARROW || whole.some(rw => measure(rw.label, FULL.labelFont) > all.labelW + 1));
+  }
+
+  function lay(m, W, above) {
+    const Z = m.mini ? MINI : m.low ? LOW : FULL;
     const rows = m.rows || [];
     const values = m.values || {};
     const groups = (m.groups || []).filter(g => rows.some(rw => rw.key === g.row));
@@ -106,8 +138,8 @@ const BM_DRAW = (() => {
     const multi = top.length > 1;
     const atEnd = rw => multi || !!rw.under;          // the whole's number at the block's end
 
-    const labelW = m.mini ? 0 : Math.min(W * 0.3, Math.max(0, ...rows.map(rw => measure(rw.label, Z.labelFont))));
-    const x0 = Z.pad + (labelW ? labelW + Z.labelGap : 0);
+    const labelW = m.mini ? 0 : above ? W - 2 * Z.pad : Math.min(W * 0.3, Math.max(0, ...rows.map(rw => measure(rw.label, Z.labelFont))));
+    const x0 = Z.pad + (labelW && !above ? labelW + Z.labelGap : 0);
     let endW = 0;
     if (!m.mini) {
       for (const rw of rows) {
@@ -158,28 +190,73 @@ const BM_DRAW = (() => {
       geo[rw.key] = { xs, ws, end: xb };
     }
 
-    // A number fits inside a piece, or goes under it on a small brace.
-    const fits = (t, w) => measure(t, Z.valueFont) + 10 <= w;
+    // A number inside a piece: 1 at its size, 2 in a smaller one, 0 not at all.
+    const fits = (t, w) => (measure(t, Z.valueFont) + 10 <= w ? 1 : measure(t, Z.tightFont) + 6 <= w ? 2 : 0);
+    // What a run of pieces has under it: its brace, and the line its number is on.
+    const slotOf = gr => {
+      const rw = rows.find(r => r.key === gr.row);
+      return gr.pieces.length === 1 ? `${gr.row}.${gr.pieces[0]}` : gr.pieces.length === rw.pieces.length ? gr.row : gr.id;
+    };
+    const braced = gr => !gr.link && (!!gr.label || slotOf(gr) === gr.id && values[gr.id] !== undefined);
+    /* Where the number of piece j goes when it is not inside it: 1 on its own
+       small brace, 2 under the name of the run it is alone in, 3 under a run
+       of several, below that run's own number. */
+    const under = (rw, j) => {
+      const gr = groups.find(q => q.row === rw.key && braced(q) && q.pieces.includes(j));
+      return !gr ? 1 : gr.pieces.length === 1 ? 2 : 3;
+    };
     let y = Z.pad;
     rows.forEach((rw, i) => {
       const g = geo[rw.key];
       const one = rw.pieces.length === 1 && !rw.under;
-      const above = !m.mini && !multi && !rw.under && rw.pieces.length > 1 && (values[rw.key] !== undefined || m.targets) ? Z.above : 0;
+      const over = !m.mini && !multi && !rw.under && rw.pieces.length > 1 && (values[rw.key] !== undefined || m.targets) ? Z.above : 0;
       const gs = groups.filter(gr => gr.row === rw.key && !gr.link);
       let below = 0;
       if (!m.mini) {
-        if (gs.length) below = Z.below;
+        if (gs.some(gr => braced(gr) || m.targets && slotOf(gr) === gr.id)) below = Z.below;
         rw.pieces.forEach((p, j) => {
           const t = one ? values[rw.key] : values[`${rw.key}.${j}`];
-          if (t !== undefined && !fits(t, g.ws[j])) below = Math.max(below, Z.belowSmall);
+          if (t !== undefined && !fits(t, g.ws[j])) below = Math.max(below, [0, Z.belowSmall, Z.below, Z.below + 20][under(rw, j)]);
         });
       }
       if (i > 0) y += rw.under ? Z.underGap : Z.gap;
-      y += above;
-      g.y = y; g.above = above; g.below = below; g.one = one; g.atEnd = atEnd(rw);
+      y += over + (above && rw.label ? Z.labelH : 0);
+      g.y = y; g.below = below; g.one = one; g.atEnd = atEnd(rw);
       y += Z.barH + below;
     });
-    return { Z, W, H: Math.ceil(y + Z.pad), x0, x1, labelW, geo, multi, totalOn, groups, fits, endW, totalW, miniTotal: !!(m.mini && m.miniTotal) };
+    return { Z, W, H: Math.ceil(y + Z.pad), x0, x1, labelW, above, geo, multi, totalOn, groups, fits, under, braced, slotOf, endW, totalW, miniTotal: !!(m.mini && m.miniTotal) };
+  }
+
+  /* The names under neighbouring runs give each other room: moved apart
+     where they would meet, and cut where the picture ends there. */
+  function placeNames(L, run) {
+    const Z = L.Z, GAP = 7, out = {};
+    const over = (p, q) => p.x + p.w / 2 + GAP - (q.x - q.w / 2);
+    for (const row of new Set(L.groups.map(gr => gr.row))) {
+      const list = L.groups.filter(gr => gr.row === row && gr.label && L.braced(gr) && run(gr))
+        .map(gr => { const [xa, xb] = run(gr); return { id: gr.id, t: gr.label, x: (xa + xb) / 2, w: measure(gr.label, Z.smallFont) }; })
+        .sort((p, q) => p.x - q.x);
+      const keep = p => { p.x = Math.min(Math.max(p.x, 2 + p.w / 2), L.W - 2 - p.w / 2); };
+      for (let pass = 0; pass < 6; pass++) {
+        for (let i = 1; i < list.length; i++) {
+          const d = over(list[i - 1], list[i]);
+          if (d > 0) { list[i - 1].x -= d / 2; list[i].x += d / 2; }
+        }
+        list.forEach(keep);
+      }
+      for (let i = 1; i < list.length; i++) {
+        const d = over(list[i - 1], list[i]);
+        if (d < 1) continue;
+        [[list[i - 1], -1], [list[i], 1]].forEach(([p, side]) => {
+          p.t = shorten(p.t, Z.smallFont, p.w - d / 2);
+          const w = measure(p.t, Z.smallFont);
+          p.x += side * (p.w - w) / 2;
+          p.w = w;
+        });
+      }
+      for (const p of list) out[p.id] = p;
+    }
+    return out;
   }
 
   /* ── Drawing ──────────────────────────────────────────────────────────── */
@@ -225,7 +302,7 @@ const BM_DRAW = (() => {
       const y = g.y, h = Z.barH;
       const xa = g.xs[0], xb = g.end;
       const grow = el('g', { class: `bm-row bm-c${rw.color || 0}`, 'data-row': rw.key }, gRows);
-      if (!m.mini) text(grow, L.x0 - Z.labelGap, y + h / 2, rw.label, 'bm-lab', 'end');
+      if (!m.mini && rw.label) text(grow, L.above ? L.x0 : L.x0 - Z.labelGap, L.above ? y - 12 : y + h / 2, shorten(rw.label, Z.labelFont, L.labelW + 1), 'bm-lab', L.above ? 'start' : 'end');
       const clip = el('clipPath', { id: `${id}-c${rw.key}` }, defs);
       const rad = m.mini ? 2.5 : 7;
       el('rect', { x: r1(xa), y: r1(y), width: r1(xb - xa), height: h, rx: rad }, clip);
@@ -250,13 +327,15 @@ const BM_DRAW = (() => {
         const sid = g.one ? rw.key : `${rw.key}.${j}`;
         const t = values[sid];
         const showName = p.name && w >= measure(p.name, Z.smallFont) + 8;
-        if (showName) text(gNotes, x + w / 2, y + (t !== undefined && L.fits(t, w) ? 12 : h / 2), p.name, 'bm-name');
+        const fit = t !== undefined ? L.fits(t, w) : 0;
+        if (showName) text(gNotes, x + w / 2, y + (fit ? 12 : h / 2), p.name, 'bm-name');
         if (t === undefined) return;
-        if (L.fits(t, w)) {
-          text(gNotes, x + w / 2, y + (showName ? h / 2 + 8 : h / 2), t, valueClass(sid));
+        if (fit) {
+          text(gNotes, x + w / 2, y + (showName ? h / 2 + 8 : h / 2), t, `${valueClass(sid)}${fit === 2 ? ' is-tight' : ''}`);
         } else {
-          el('path', { d: braceH(x + 2, x + w - 2, y + h + 4, 1, 6), class: 'bm-brace' }, gNotes);
-          text(gNotes, x + w / 2, y + h + 20, t, valueClass(sid));
+          const where = L.under(rw, j);
+          if (where === 1) el('path', { d: braceH(x + 2, x + w - 2, y + h + 4, 1, 6), class: 'bm-brace' }, gNotes);
+          text(gNotes, x + w / 2, y + h + [0, 20, 4 + Z.brace + 31, 4 + Z.brace + 51][where], t, valueClass(sid));
         }
       });
 
@@ -275,14 +354,18 @@ const BM_DRAW = (() => {
 
     // Groups: a brace under, with the name and the number; the rest has
     // dashed lines down to its extra block instead.
-    for (const gr of L.groups) {
-      const rw = m.rows.find(r => r.key === gr.row);
+    const run = gr => {
       const g = geo[gr.row];
-      if (!g || !gr.pieces.length) continue;
-      const a = Math.min(...gr.pieces), b = Math.max(...gr.pieces);
-      if (a >= g.xs.length) continue;
-      const xa = g.xs[a], xb = g.xs[Math.min(b, g.xs.length - 1)] + g.ws[Math.min(b, g.ws.length - 1)];
-      if (m.mini) continue;
+      if (!g || !gr.pieces.length) return null;
+      const a = Math.min(...gr.pieces), b = Math.min(Math.max(...gr.pieces), g.xs.length - 1);
+      return a >= g.xs.length ? null : [g.xs[a], g.xs[b] + g.ws[b]];
+    };
+    const names = m.mini ? {} : placeNames(L, run);
+    for (const gr of L.groups) {
+      const g = geo[gr.row];
+      const at = run(gr);
+      if (!at || m.mini) continue;
+      const [xa, xb] = at;
       if (gr.link) {
         const under = geo[gr.link];
         if (!under) continue;
@@ -290,14 +373,14 @@ const BM_DRAW = (() => {
         for (const x of [xa, xb]) el('line', { x1: r1(x), y1: r1(g.y + Z.barH), x2: r1(x), y2: r1(y2), class: 'bm-link' }, gNotes);
         continue;
       }
-      const whole = gr.pieces.length === rw.pieces.length;
-      const sid = gr.pieces.length === 1 ? `${rw.key}.${a}` : whole ? rw.key : gr.id;
-      const t = gr.pieces.length === 1 || whole ? undefined : values[sid];
+      if (!L.braced(gr)) continue;
+      const sid = L.slotOf(gr);
+      const t = sid === gr.id ? values[sid] : undefined;
       const by = g.y + Z.barH + 4;
       el('path', { d: braceH(xa + 2, xb - 2, by, 1, Z.brace), class: 'bm-brace' }, gNotes);
       const mid = (xa + xb) / 2;
-      if (gr.label) text(gNotes, mid, by + Z.brace + 10, gr.label, 'bm-glab');
-      if (t !== undefined) text(gNotes, mid, by + Z.brace + 29, t, valueClass(sid));
+      if (gr.label) text(gNotes, names[gr.id].x, by + Z.brace + 10, names[gr.id].t, 'bm-glab');
+      if (t !== undefined) text(gNotes, mid, by + Z.brace + 31, t, valueClass(sid));
     }
 
     // All the blocks together (a small picture has the brace alone).
@@ -348,16 +431,18 @@ const BM_DRAW = (() => {
           if (values[s.id] !== undefined) continue;
           const isPiece = /\.\d+$/.test(s.id) || (geo[s.id] && geo[s.id].one);
           if (isPiece) {
-            el('rect', { x: r1(s.x + 4), y: r1(s.y + 4), width: r1(Math.max(4, s.w - 8)), height: r1(s.h - 8), rx: 5, class: 'bm-target is-piece' }, gTargets);
+            const side = Math.min(4, s.w / 5);
+            el('rect', { x: r1(s.x + side), y: r1(s.y + 4), width: r1(s.w - 2 * side), height: r1(s.h - 8), rx: 5, class: 'bm-target is-piece' }, gTargets);
           } else {
-            const bw = 40, bh = 26;
+            const under = s.id.includes(':');               // under a run, close to its name
+            const bw = 40, bh = under ? 24 : 26;
             let cx = s.x + s.w / 2, cy = s.y + s.h / 2;
             if (s.id === 'T') cx = s.x + Z.brace + 30;
             else if (geo[s.id] && geo[s.id].atEnd) cx = s.x + 8 + bw / 2;
-            else if (s.id.includes(':')) cy = geo[s.id.split(':')[0]].y + Z.barH + 4 + Z.brace + 29;
+            else if (under) cy = geo[s.id.split(':')[0]].y + Z.barH + 4 + Z.brace + 32;
             else cy = s.y + bh / 2 - 2;
             el('rect', { x: r1(cx - bw / 2), y: r1(cy - bh / 2), width: bw, height: bh, rx: 6, class: 'bm-target bm-target-box' }, gTargets);
-            if (s.id.includes(':')) {
+            if (under) {
               const g = geo[s.id.split(':')[0]];
               el('path', { d: braceH(s.x + 2, s.x + s.w - 2, g.y + Z.barH + 4, 1, Z.brace), class: 'bm-brace is-target' }, gTargets);
             }

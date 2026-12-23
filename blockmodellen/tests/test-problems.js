@@ -70,6 +70,9 @@ const tag = m => `${m.t.id} seed ${m.p.seed}`;
 every('the kinds are the known kinds, and every kind has a template', probs, m => !P.TYPES.some(t => t.id === m.p.type) && `${tag(m)}: kind ${m.p.type}`);
 check('every kind has a template', P.TYPES.every(t => P.templatesOf(t.id, 2).length > 0));
 check('every kind has a template at level 1', P.TYPES.every(t => P.templatesOf(t.id, 1).length > 0));
+check('and one of the hardest, at least', P.TYPES.every(t => P.TEMPLATES.some(tp => tp.type === t.id && tp.level === 3)));
+check('practice: easier is level 1, the middle 1 and 2, harder 2 and 3', [1, 2, 3].map(n => [...new Set(P.TYPES.flatMap(t => P.templatesOf(t.id, n)).map(id => P.templateById[id].level))].sort()), [[1], [1, 2], [2, 3]]);
+check('and every template is met at one of them', P.TEMPLATES.every(t => [1, 2, 3].some(n => P.templatesOf(t.type, n).includes(t.id))));
 
 every('every number is a whole number above 0: in the text, the pieces, the working, the answer', probs, m => {
   const p = m.p;
@@ -130,6 +133,65 @@ every('each number is written where the pieces add up to it', probs, m => {
 every('the question mark stands where the pieces add up to the answer', probs, m => {
   const v = slotValue(m.p, m.p.ask.slot);
   return v !== m.p.answer.v && `${tag(m)}: ${m.p.ask.slot} adds up to ${v}, answer ${m.p.answer.v}`;
+});
+every('where a number or the question mark can stand in two places, both add up, and both are taken', probs, m => {
+  for (const f of [...m.p.facts, Object.assign({ v: m.p.answer.v }, m.p.ask)]) {
+    for (const slot of [f.slot, ...(f.also || [])]) {
+      if (slotValue(m.p, slot) !== f.v) return `${tag(m)}: ${f.v} at ${slot} adds up to ${slotValue(m.p, slot)}`;
+      const at = /\.bit$/.test(slot) ? `${slot[0]}.${P.rowOf(m.p, slot[0]).pieces.findIndex(pc => pc.k === 'bit')}` : slot;
+      if (!P.fits(m.p, f, at)) return `${tag(m)}: ${f.v} refused at ${at}`;
+    }
+  }
+  return null;
+});
+every('where any of the bits will do, a piece that is no bit will not', probs, m => {
+  for (const f of [...m.p.facts, m.p.ask]) for (const slot of [f.slot, ...(f.also || [])].filter(k => /\.bit$/.test(k))) {
+    const j = P.rowOf(m.p, slot[0]).pieces.findIndex(pc => pc.k !== 'bit');
+    if (j >= 0 && P.fits(m.p, f, `${slot[0]}.${j}`)) return `${tag(m)}: ${slot} is taken at ${slot[0]}.${j}`;
+  }
+  return null;
+});
+check('(there are such problems)', probs.some(m => [...m.p.facts, m.p.ask].some(f => /\.bit$/.test(f.slot) && P.rowOf(m.p, f.slot[0]).pieces.some(pc => pc.k !== 'bit'))));
+/* The places a pupil can tap: each piece, each block, each named run, all together. */
+const placesOf = p => [...p.rows.flatMap(rw => [rw.key, ...rw.pieces.map((_, i) => `${rw.key}.${i}`)]), ...p.groups.map(g => g.id), ...(p.multi ? ['T'] : [])];
+every('of two places in one block that are the same amount, and in the same named parts of it, both are taken or none', probs, m => {
+  const named = (rw, i) => m.p.groups.filter(g => g.row === rw.key && g.pieces.includes(i)).map(g => g.id).join();
+  for (const f of [...m.p.facts, m.p.ask]) {
+    for (const at of placesOf(m.p)) {
+      if (P.fits(m.p, f, at)) continue;
+      const sp = P.slotPieces(m.p, at), want = P.slotPieces(m.p, f.slot);
+      if (!sp || !want || !sp.pieces || !want.pieces || sp.row !== want.row) continue;
+      const made = x => x.pieces.map(i => { const pc = x.row.pieces[i]; return pc.k === 'bit' ? `${x.row.under ? 'part' : 'bit'} ${named(x.row, i)}` : pc.same || `${x.row.key}.${i}`; }).sort().join();
+      if (made(sp) === made(want)) return `${tag(m)}: ${f.slot} is taken, ${at} is the same amount and is not (${P.plainText(m.p)})`;
+    }
+  }
+  return null;
+});
+every('pieces said to be alike are', probs, m => {
+  const size = {};
+  for (const rw of m.p.rows) for (const pc of rw.pieces) if (pc.same) { if (size[pc.same] !== undefined && size[pc.same] !== pc.w) return `${tag(m)}: ${pc.same}`; size[pc.same] = pc.w; }
+  return null;
+});
+every('a number of the text that is not written into the model is how many bits there are or are marked, a part of a ratio, or per cent', probs, m => {
+  for (const s of m.p.text) for (let i = 0; i < s.length; i++) {
+    const tk = s[i];
+    if (tk.t !== 'n' || tk.fact !== undefined) continue;
+    const next = s[i + 1] || {}, last = s[i - 1] || {};
+    if (next.s === '%' || next.s === ':' || last.s === ':') continue;
+    if (m.p.facts.some(f => f.v === tk.v) || m.p.build.some(b => b.count === tk.v) || m.p.rows.some(rw => rw.pieces.filter(pc => pc.k === 'bit').length === tk.v)) continue;
+    return `${tag(m)}: ${tk.v} in "${P.plain(s)}"`;
+  }
+  return null;
+});
+every('read aloud, a problem has no signs and no words cut short', probs, m => {
+  const said = P.plainText(m.p, true);
+  return / : |%|\b(kr|cm|dl|min)\b|\d\/\d/.test(said) && `${tag(m)}: ${said}`;
+});
+every('and half of something is "hälften av"', probs, m => { const said = P.plainText(m.p, true); return /\ben halv av\b/i.test(said) && `${tag(m)}: ${said}`; });
+check('(half of something is asked about)', probs.some(m => /\bhälften av\b/i.test(P.plainText(m.p, true)) && /1\/2/.test(P.plainText(m.p))));
+every('a hint and what step 2 says are whole sentences where a problem has its own', probs, m => {
+  for (const k of ['tip', 'blocks']) if (m.p[k] !== undefined && !/^[A-ZÅÄÖ].*[.?]$/.test(m.p[k])) return `${tag(m)}: ${k} "${m.p[k]}"`;
+  return null;
 });
 every('every line of working is the arithmetic it shows', probs, m => {
   for (const l of m.p.calc) {
@@ -235,6 +297,12 @@ const kvar = P.make('br-kvar', 4, null);
 check('a group of all the pieces left is the same place as those pieces', P.canon(kvar, 'A:kvar'), P.canon(kvar, `A[${P.slotPieces(kvar, 'A:kvar').pieces.join(',')}]`));
 check('what a place is called', [P.slotNoun(fler, 'B.1'), P.slotNoun(fler, 'T'), P.slotNoun(dh, 'A')], ['biten som sticker ut', 'båda blocken tillsammans', 'hela blocket']);
 
+const tre = P.make('jm-tre', 3, null);
+check('three blocks are "alla", not "båda"', [P.slotNoun(tre, 'T'), P.theBlocks(tre), P.theBlocks(fler)], ['alla blocken tillsammans', 'alla blocken', 'båda blocken']);
+check('a name in s has no other s', [P.possName('Lukas'), P.possName('Max'), P.possName('Ella')], ['Lukas', 'Max', 'Ellas']);
+const lukas = Array.from({ length: 300 }, (_, i) => P.TEMPLATES.map(t => P.plainText(P.make(t.id, i * 31 + 1, { name: 'Lukas', pron: 'han' })))).flat();
+check('nor in any problem', lukas.some(t => t.includes('Lukas')) && !lukas.some(t => t.includes('Lukass')), true);
+
 /* ── The lessons ────────────────────────────────────────────────────── */
 
 const tids = new Set(P.TEMPLATES.map(t => t.id));
@@ -252,6 +320,9 @@ check('a chapter\'s problems are of its kind', P.UNITS.filter(u => u.type).every
 every('every worked example is made from its seed', P.LESSONS.filter(l => l.demo), l => {
   try { P.make(l.demo[0], l.demo[1], null); return null; } catch (e) { return `${l.id}: ${e.message}`; }
 });
+const levelsIn = l => (l.items || []).map(it => P.templateById[it[0]].level);
+check('a lesson of harder problems has one of the hardest, the others have none', P.LESSONS.filter(l => l.items).every(l => levelsIn(l).includes(3) === !!l.hard), true);
+check('every chapter of a kind ends in one', P.UNITS.filter(u => u.type).every(u => u.lessons.filter(l => l.hard).length === 1 && u.lessons[u.lessons.length - 1].hard), true);
 check('the eight steps', P.STEPS.map(s => s.n), [1, 2, 3, 4, 5, 6, 7, 8]);
 every('every card has a title and text, and its picture\'s numbers are where they can be drawn', Object.entries(P.LEARN).flatMap(([k, cards]) => cards.map(c => [k, c])), ([k, c]) => {
   if (!c.title || !c.text || !c.text.length) return `${k}: ${c.title}`;
@@ -270,7 +341,7 @@ every('a mixed set: six problems, no kind twice in a row, none more than twice',
   return null;
 });
 check('an easy mixed set has only level 1 problems', P.mixed(P.rng(3), 6, 1).every(it => P.TEMPLATES.find(t => t.id === it[0]).level === 1), true);
-every('"which model fits": four kinds, the right one among them, none drawn like it', P.TYPES.flatMap(t => Array.from({ length: 30 }, (_, i) => [t.id, i])), ([type, i]) => {
+every('"which model fits": four kinds, the right one among them', P.TYPES.flatMap(t => Array.from({ length: 30 }, (_, i) => [t.id, i])), ([type, i]) => {
   const ch = P.modelChoices(P.rng(i + 1), type);
   if (ch.length !== 4 || new Set(ch).size !== 4 || !ch.includes(type)) return `${type}: ${ch}`;
   return null;
