@@ -1,14 +1,20 @@
 /* ==========================================================================
    arsred-bygg-ui.js — gränssnittet för del A, att skapa handlingen
 
-   Skild från arsred-bygg.js av samma skäl som resten av sajten skiljer på
-   räkning och ritning: uppställningen går att köra och testa utan en sida
-   omkring sig, och den har testats så, mot en riktig SIE-fil.
+   Bokföringen läses in, räknas om och ritas; det som skrivs i formuläret
+   läggs till; och ur det blir det en modell, en lista på vad som fattas och
+   till slut en handling. Själva räkningen finns i arsred-bygg.js,
+   arsred-noter.js, arsred-modell.js och arsred-rad.js, som inget av dem rör
+   sidan och därför går att köra utan den.
 
-   Det som är värt att veta om formen: kontokopplingen visas alltid, även när
-   förslaget är rätt. Det finns ingen officiell tabell från BAS-konto till
-   taxonomielement, så förslaget är en kvalificerad gissning om var pengarna
-   hör hemma, och en gissning som ingen ser är en gissning ingen kan rätta.
+   Kontokopplingen visas alltid, även när förslaget är rätt. Den kommer till
+   största delen ur taxonomins egen tabell, men några konton har sidan fått
+   placera själv, och en gissning som ingen ser kan ingen rätta.
+
+   Handlingen skrivs när allt som krävs är ifyllt. Därefter följer den med:
+   ändras något skrivs den om, och fattas något igen går den inte att hämta
+   förrän det är tillbaka. En fil som säger något annat än formuläret finns
+   aldrig kvar att hämta.
    ========================================================================== */
 
 const KVOT_ARSRED_BYGG_UI = (() => {
@@ -16,773 +22,801 @@ const KVOT_ARSRED_BYGG_UI = (() => {
 
   const B = KVOT_ARSRED_BYGG;
   const T = KVOT_ARSRED_TAXONOMI;
+  const M = KVOT_ARSRED_MODELL;
+  const R = KVOT_ARSRED_RAD;
+  const S = KVOT_ARSRED_SIDA;
+  const K = KVOT_ARSRED_KALLA;
+  const esc = kvotEscapeHtml;
   const $ = (id) => document.getElementById(id);
 
+  /* Det som räknas ur bokföringen när ingen är inläst. */
+  const TOMT = () => ({ rows: [], omforingar: [], statements: null, noter: [], egetKapital: null });
+  /* Det som rättats för hand. */
+  const EGET = () => ({ koppling: new Map(), egnaRader: [], egnaNoter: {}, minne: {}, olasliga: new Map() });
+
   const state = {
-    book: null,          // bokföringen, från SIE eller CSV
-    rows: [],            // konton med sin koppling
-    omforingar: [],      // vad som flyttats automatiskt, och varför
-    statements: null,    // uppställningen
-    ixbrl: '',           // senast genererade handlingen
+    book: null,            // bokföringen, från SIE eller CSV
+    exempel: false,        // det påhittade bolaget
+    visa: 'alla',          // vilka konton som visas
+    oppna: new Set(),      // poster vars konton visas i uppställningen
+    modell: null,          // det som skrivs ut
+    forsokt: false,        // någon har försökt skriva handlingen
+    skriven: false,        // den är skriven och följer med ändringarna
+    ixbrl: '',             // handlingen, tom när något fattas
     filnamn: '',
+    ...TOMT(),
+    ...EGET(),
   };
 
-  /* Elementen ett konto kan kopplas till, i uppställningens ordning. */
-  const VALBARA = (() => {
-    const groups = [['Resultaträkning', T.IS], ['Balansräkning', T.BS]];
-    return groups.map(([title, layout]) => [title, layout.filter(row => !row.a)]);
-  })();
+  const dagens = () => {
+    const nu = new Date();
+    return new Date(nu.getTime() - nu.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  };
+  const lista = (texter, klass) => (texter.length
+    ? `<ul class="ar-problem ${klass || ''}">${texter.map(text => `<li>${esc(text)}</li>`).join('')}</ul>` : '');
 
   // ── Läsa in ───────────────────────────────────────────────────────────────
 
-  async function loadFile(file) {
-    if (!file) return;
-    const tooLarge = kvotFileTooLarge(file, 64 * 1024 * 1024);
-    if (tooLarge.tooLarge) return showFailureBanner(tooLarge.reason, 'error');
+  const nyckel = (book) => ({ orgnr: book.orgnr.replace(/\D/g, '').slice(-10),
+                              tom: book.rakenskapsar ? book.rakenskapsar.tom : '' });
 
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const sie = /\.si(e|\d)?$/i.test(file.name) || file.name.toLowerCase().endsWith('.se');
-
-    if (sie) {
+  /** En fil med bokföring till en bok, eller ett fel att visa. */
+  async function tolka(fil, tidigare) {
+    const bytes = new Uint8Array(await fil.arrayBuffer());
+    if (/\.(se|si|sie)$/i.test(fil.name) || /^\s*#\w/.test(new TextDecoder('windows-1252').decode(bytes.subarray(0, 64)))) {
       const { text, encoding } = B.decodeSie(bytes);
-      state.book = B.parseSie(text);
-      state.book.kodning = encoding;
+      const book = B.parseSie(text);
+      if (!book.ub.size && !book.res.size) {
+        return { fel: `${fil.name} har inga saldon. Exportera en SIE-fil av typ 4 med hela året, och inte bara verifikationer.` };
+      }
+      book.kodning = encoding;
+      return { book };
+    }
+    /* Spiris skriver balans- och resultaträkningen i var sin fil. Den andra
+       hör ihop med den första när bolaget och året är desamma. */
+    const { text, encoding } = B.decodeSie(bytes);
+    let book = B.parseSpirisCsv(text);
+    if (!book.ub.size && !book.res.size) {
+      return { fel: `${fil.name} innehåller ingen bokföring som sidan känner igen. Den läser SIE-filer, och `
+        + 'balans- och resultaträkningar som CSV från Spiris.' };
+    }
+    const halva = tidigare.find(annan => annan && annan.kalla === 'Spiris CSV'
+      && nyckel(annan).tom === nyckel(book).tom && nyckel(annan).orgnr === nyckel(book).orgnr);
+    if (halva) book = B.parseSpirisCsv(text, halva);
+    book.kodning = encoding;
+    return { book };
+  }
+
+  /**
+   * Läs filerna som släppts eller valts.
+   *
+   * Flera filer på en gång är ett bolags böcker för flera år, eller de två
+   * halvorna av en CSV-export. Ett utkast och förra årets årsredovisning
+   * känns igen och lämnas till den som läser sådana.
+   */
+  async function lasFiler(filer) {
+    const texter = [];
+    let ny = null;
+    for (const fil of filer) {
+      if (/\.json$/i.test(fil.name)) return KVOT_ARSRED_UTKAST.oppnaFil(fil);
+    }
+    for (const fil of filer) {
+      if (/\.(xhtml|html?|xml|docx|pdf)$/i.test(fil.name)) continue;
+      if (S.forStor(fil, 64)) return undefined;
+      const { book, fel } = await tolka(fil, [ny, state.exempel ? null : state.book]);
+      if (fel) { showFailureBanner(fel, 'error'); return undefined; }
+      if (!ny || ny === book) { ny = book; continue; }
+      const samman = B.laggSamman(ny, book);
+      if (samman.annat) {
+        showFailureBanner('Filerna hör till olika bolag. Läs in dem ett bolag i taget.', 'error');
+        return undefined;
+      }
+      ny = samman.book;
+      if (samman.text) texter.push(samman.text);
+    }
+    if (ny) await ta(ny, texter);
+    for (const fil of filer) {
+      if (/\.(xhtml|html?|xml|docx|pdf)$/i.test(fil.name)) await KVOT_ARSRED_TIDIGARE.las(fil);
+    }
+    return undefined;
+  }
+
+  /**
+   * Ta emot en ny bok.
+   *
+   * Samma bolag och år: siffrorna byts och allt som skrivits står kvar. En
+   * äldre fil fyller i flerårsöversikten. Ett nyare år tar med sig det som
+   * brukar vara likadant från år till år. Ett annat bolag börjar från början,
+   * och arbetet med det förra finns kvar bland utkasten.
+   */
+  async function ta(ny, texter = []) {
+    if (state.exempel) tom();
+    if (state.book) KVOT_ARSRED_UTKAST.spara();
+    /* Finns bara förra årets utkast fortsätter arbetet från det. */
+    else if (!KVOT_ARSRED_UTKAST.finns(ny)) KVOT_ARSRED_UTKAST.oppnaForra(ny);
+    const forra = state.book;
+    let besked = texter.join(' ');
+    let nyttArbete = true;
+    if (forra) {
+      const { book, text, annat } = B.laggSamman(forra, ny);
+      nyttArbete = annat || nyckel(book).tom !== nyckel(forra).tom;
+      if (annat) {
+        tom();
+        besked = `${ny.foretagsnamn || 'Bolaget'} är inläst. Arbetet med ${forra.foretagsnamn || 'det förra bolaget'} finns kvar bland utkasten.`;
+      } else if (nyttArbete) {
+        nastaAr();
+        besked = `Räkenskapsåret som slutar ${nyckel(book).tom} är inläst. Texterna från året före följer med, och det som hör till året är tomt.`;
+      } else {
+        KVOT_ARSRED_NOTER_UI.klart();
+        besked = text || 'Siffrorna är uppdaterade. Det du har skrivit står kvar.';
+      }
+      state.book = book;
     } else {
-      /* Spiris skriver sina CSV-exporter som UTF-8 med BOM. */
-      const text = new TextDecoder('utf-8').decode(bytes).replace(/^﻿/, '');
-      state.book = B.parseSpirisCsv(text, state.book && state.book.kalla !== 'SIE'
-        ? state.book : undefined);
-      state.book.kodning = 'UTF-8';
+      state.book = ny;
     }
-
-    state.rows = B.accounts(state.book);
-    state.omforingar = B.reclassify(state.rows);
-    recompute();
-    prefill();
-    render();
+    efterBokforing({ ny: true });
+    const fanns = nyttArbete ? KVOT_ARSRED_UTKAST.fortsatt(state.book) : '';
+    if (fanns || besked) notifyUser([fanns, fanns && nyttArbete && forra ? '' : besked].filter(Boolean).join(' '), { tone: 'success' });
+    KVOT_ARSRED_UTKAST.sparaSnart();
+    await KVOT_ARSRED_TIDIGARE.bokenFinns();
   }
 
-  function recompute() {
-    state.statements = state.rows.length ? B.statements(state.rows) : null;
+  /** Det nya året börjar med det som brukar stå kvar från det förra. */
+  function nastaAr() {
+    const kvar = M.tillNastaAr(falt());
+    const folk = personer().map(person => ({ ...person, datum: '' }));
+    const koppling = state.koppling;
+    tom();
+    state.koppling = koppling;
+    laggIn(kvar, folk, 'forra');
   }
 
-  /** Fyll formuläret med det bokföringen redan svarar på. */
-  function prefill() {
-    const book = state.book;
-    if (!book) return;
-    const set = (id, value, kalla = 'bokforing') => {
-      const el = $(id);
-      if (!el || el.value) return;
-      el.value = value;
-      KVOT_ARSRED_KALLA.satt(id, kalla);
-    };
-    set('bygg-orgnr', book.orgnr || '');
-    set('bygg-foretagsnamn', book.foretagsnamn || '');
-    if (book.rakenskapsar) {
-      set('bygg-ar-from', book.rakenskapsar.from);
-      set('bygg-ar-tom', book.rakenskapsar.tom);
-    }
-    if (book.foregaende) {
-      set('bygg-fg-from', book.foregaende.from);
-      set('bygg-fg-tom', book.foregaende.tom);
-      /* Flerårsöversikten vill ha fyra år; bokföringsfilen bär två. De äldre
-         årens datum härleds genom att flytta perioden ett och två år bakåt,
-         vilket stämmer för ett bolag som inte lagt om sitt räkenskapsår — och
-         syns i fälten, så att den som har lagt om det ser vad som antagits. */
-      for (const steg of [1, 2]) {
-        const index = steg + 1;
-        set(`bygg-ar${index}-from`, skiftAr(book.foregaende.from, -steg), 'harlett');
-        set(`bygg-ar${index}-tom`, skiftAr(book.foregaende.tom, -steg), 'harlett');
-      }
-    }
-    /* Organisationsnumret hör hemma i del B också, och är detsamma. */
-    const orgnrB = $('orgnr');
-    if (orgnrB && !orgnrB.value && book.orgnr) {
-      orgnrB.value = book.orgnr.replace('-', '');
-      orgnrB.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    fyllResultatdisposition();
+  // ── Formuläret ────────────────────────────────────────────────────────────
+
+  const EJ_FALT = new Set(['file', 'button', 'submit', 'reset', 'image']);
+  const arFalt = (el) => /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && !EJ_FALT.has(el.type);
+  const faltlista = () => [...document.querySelectorAll('#del-a-steg [id^="bygg-"]')].filter(arFalt);
+
+  /** Fältens innehåll, id -> text eller ja/nej. Samma form som i ett utkast. */
+  function falt() {
+    return Object.fromEntries(faltlista().map(el => [el.id, el.type === 'checkbox' ? el.checked : el.value]));
   }
 
-  /**
-   * Ett datum flyttat ett helt antal år.
-   *
-   * Dagen och månaden står stilla, vilket är rätt för ett räkenskapsår som
-   * inte lagts om. Ett 29 februari som flyttas till ett år utan skottdag blir
-   * 28 februari, vilket är den enda vettiga tolkningen.
-   *
-   * @param {string} iso - ÅÅÅÅ-MM-DD
-   * @param {number} steg
-   * @returns {string}
-   */
-  function skiftAr(iso, steg) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
-    if (!m) return '';
-    const year = Number(m[1]) + steg;
-    const month = Number(m[2]);
-    const dagarIManaden = new Date(year, month, 0).getDate();
-    const day = Math.min(Number(m[3]), dagarIManaden);
-    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-  }
-
-  /** Förslaget till disposition följer av balansräkningen. */
-  function fyllResultatdisposition() {
-    if (!state.statements) return;
-    const bs = state.statements.bs;
-    const balanserat = bs.get('BalanseratResultat') ?? 0;
-    const arets = bs.get('AretsResultatEgetKapital') ?? 0;
-    const summa = balanserat + arets;
-    const set = (id, value) => {
-      const el = $(id);
-      if (!el || (el.value && el.dataset.auto !== '1')) return;
-      el.value = value;
-      el.dataset.auto = '1';
-      KVOT_ARSRED_KALLA.satt(id, 'beraknat');
-    };
-    set('bygg-disp-balanserat', Math.round(balanserat));
-    set('bygg-disp-arets', Math.round(arets));
-    set('bygg-utdelning-under-aret', Math.round(beraknadUtdelning(state.statements)));
-    const utdelning = Number($('bygg-disp-utdelning') && $('bygg-disp-utdelning').value) || 0;
-    set('bygg-disp-nyrakning', Math.round(summa - utdelning));
-    const summaEl = $('bygg-disp-summa');
-    if (summaEl) summaEl.textContent = B.fmt(summa) + ' kr';
-  }
-
-  // ── Rendering ─────────────────────────────────────────────────────────────
-
-  function render() {
-    renderKalla();
-    renderKoppling();
-    renderUppstallning();
-  }
-
-  function renderKalla() {
-    const box = $('bygg-kalla');
-    if (!box) return;
-    const book = state.book;
-    if (!book) { box.hidden = true; return; }
-    const konton = new Set([...book.ub.keys(), ...book.ubFg.keys(),
-                            ...book.res.keys(), ...book.resFg.keys()]).size;
-    box.hidden = false;
-    box.innerHTML = `
-      <dl class="ar-facts">
-        <dt>Källa</dt><dd>${kvotEscapeHtml(book.kalla)}${book.program
-          ? ' — ' + kvotEscapeHtml(book.program) : ''}
-          ${book.kodning ? `<span class="ar-note-inline">(${kvotEscapeHtml(book.kodning)})</span>` : ''}</dd>
-        <dt>Företag</dt><dd>${kvotEscapeHtml(book.foretagsnamn || '—')}
-          ${kvotEscapeHtml(book.orgnr || '')}</dd>
-        <dt>Räkenskapsår</dt><dd>${book.rakenskapsar
-          ? kvotEscapeHtml(book.rakenskapsar.from + ' – ' + book.rakenskapsar.tom) : '—'}</dd>
-        <dt>Föregående</dt><dd>${book.foregaende
-          ? kvotEscapeHtml(book.foregaende.from + ' – ' + book.foregaende.tom)
-          : 'saknas — jämförelseåret blir tomt'}</dd>
-        <dt>Konton med saldo</dt><dd>${konton}</dd>
-      </dl>
-      ${book.varningar.length ? '<ul class="ar-problem">'
-        + book.varningar.map(v => `<li>${kvotEscapeHtml(v)}</li>`).join('') + '</ul>' : ''}`;
-  }
-
-  function optionsFor(selected) {
-    const groups = VALBARA.map(([title, rows]) => `<optgroup label="${title}">`
-      + rows.map(row => `<option value="${row.n}"${row.n === selected ? ' selected' : ''}>`
-          + `${kvotEscapeHtml(row.l)}</option>`).join('')
-      + '</optgroup>').join('');
-    return `<option value=""${selected ? '' : ' selected'}>— lämnas utanför —</option>` + groups;
-  }
-
-  function renderKoppling() {
-    const box = $('bygg-koppling');
-    if (!box) return;
-    if (!state.rows.length) {
-      box.innerHTML = '<p class="ar-empty">Ingen bokföring inläst ännu.</p>';
-      return;
-    }
-
-    const utan = state.rows.filter(row => !row.element
-      && (row.ub || row.ubFg || row.res || row.resFg));
-    const rader = state.rows.map((row, index) => {
-      const belopp = row.typ === 'resultat' ? row.res : row.ub;
-      const beloppFg = row.typ === 'resultat' ? row.resFg : row.ubFg;
-      return `<tr${row.element ? '' : ' class="bygg-okopplad"'}>
-        <td>${kvotEscapeHtml(row.konto)}</td>
-        <td>${kvotEscapeHtml(row.namn)}</td>
-        <td class="belopp">${B.fmt(belopp)}</td>
-        <td class="belopp">${B.fmt(beloppFg)}</td>
-        <td><select data-index="${index}" data-on-change="bygg:koppla"
-              aria-label="Element för konto ${kvotEscapeHtml(row.konto)}">
-          ${optionsFor(row.element)}</select></td>
-      </tr>`;
-    }).join('');
-
-    box.innerHTML = `
-      ${state.omforingar.length ? '<ul class="ar-problem ar-info-list">'
-        + state.omforingar.map(n => `<li>${kvotEscapeHtml(n)}</li>`).join('') + '</ul>' : ''}
-      ${utan.length ? `<ul class="ar-problem"><li>${utan.length} konto${utan.length === 1 ? '' : 'n'}
-        med saldo saknar koppling och räknas inte med:
-        ${kvotEscapeHtml(utan.map(r => r.konto + ' ' + r.namn).join(', '))}</li></ul>` : ''}
-      <div class="ar-table-wrap"><table class="ar-table bygg-konton">
-        <thead><tr><th>Konto</th><th>Namn</th><th class="belopp">Saldo</th>
-          <th class="belopp">Fg år</th><th>Post i årsredovisningen</th></tr></thead>
-        <tbody>${rader}</tbody>
-      </table></div>`;
-  }
-
-  function renderUppstallning() {
-    const box = $('bygg-uppstallning');
-    if (!box) return;
-    if (!state.statements) { box.innerHTML = ''; return; }
-    const s = state.statements;
-
-    const table = (layout, nu, fg, title, head) => {
-      const keep = new Set();
-      layout.forEach((row, i) => {
-        if (row.a || (!nu.has(row.n) && !fg.has(row.n))) return;
-        keep.add(i);
-        let depth = row.d;
-        for (let j = i - 1; j >= 0 && depth > 0; j--) {
-          if (layout[j].d < depth) { keep.add(j); depth = layout[j].d; }
-        }
-      });
-      const body = layout.map((row, i) => {
-        if (!keep.has(i)) return '';
-        const pad = `padding-left:${Math.max(0, row.d - 1) * 14}px`;
-        if (row.a) return `<tr><th colspan="3" style="${pad}">${kvotEscapeHtml(row.l)}</th></tr>`;
-        return `<tr><td style="${pad}">${kvotEscapeHtml(row.l)}</td>`
-          + `<td class="belopp">${nu.has(row.n) ? B.fmt(nu.get(row.n)) : ''}</td>`
-          + `<td class="belopp">${fg.has(row.n) ? B.fmt(fg.get(row.n)) : ''}</td></tr>`;
-      }).join('');
-      return `<h4>${title}</h4><div class="ar-table-wrap"><table class="ar-table bygg-uppst">
-        <thead><tr><th></th><th class="belopp">${kvotEscapeHtml(head[0])}</th>
-          <th class="belopp">${kvotEscapeHtml(head[1])}</th></tr></thead>
-        <tbody>${body}</tbody></table></div>`;
-    };
-
-    const ar = state.book.rakenskapsar || { from: '', tom: '' };
-    const fg = state.book.foregaende || { from: '', tom: '' };
-    box.innerHTML =
-      (s.avvikelser.length
-        ? '<ul class="ar-problem">' + s.avvikelser.map(a => `<li>${kvotEscapeHtml(a)}</li>`).join('')
-          + '</ul>'
-        : '<p class="ar-ok-mark">Uppställningen går ihop: balansräkningen balanserar och '
-          + 'årets resultat är detsamma i båda räkningarna.</p>')
-      + table(T.IS, s.is, s.isFg, 'Resultaträkning', [ar.from + ' – ' + ar.tom, fg.from + ' – ' + fg.tom])
-      + table(T.BS, s.bs, s.bsFg, 'Balansräkning', [ar.tom, fg.tom]);
-  }
-
-  // ── Modellen som skrivs ut ────────────────────────────────────────────────
-
-  function value(id) { const el = $(id); return el ? el.value.trim() : ''; }
-  function number(id) {
-    const el = $(id);
-    const parsed = Number(String(el ? el.value : '').replace(/\s/g, '').replace(',', '.'));
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-
-  function underskrifter() {
+  function personer() {
     return [...document.querySelectorAll('#bygg-underskrifter .bygg-person')].map(block => ({
-      tilltalsnamn: (block.querySelector('.bygg-tilltalsnamn') || {}).value || '',
-      efternamn: (block.querySelector('.bygg-efternamn') || {}).value || '',
-      roll: (block.querySelector('.bygg-roll') || {}).value || '',
-    })).filter(person => person.efternamn);
+      tilltalsnamn: block.querySelector('.bygg-tilltalsnamn').value,
+      efternamn: block.querySelector('.bygg-efternamn').value,
+      roll: block.querySelector('.bygg-roll').value,
+      datum: block.querySelector('.bygg-person-datum').value,
+    }));
   }
 
-  /**
-   * Soliditet enligt den vanliga definitionen för K2.
-   *
-   * Obeskattade reserver räknas till 78,6 procent som eget kapital, alltså
-   * efter avdrag för den uppskjutna skatt de bär. Satsen är bolagsskatten;
-   * ändras den ändras nyckeltalet, vilket är varför den står här synligt och
-   * inte gömd i ett uttryck.
-   */
-  const SKATTESATS = 0.206;
-
-  function soliditet(bs) {
-    const eget = bs.get('EgetKapital') || 0;
-    const reserver = bs.get('ObeskattadeReserver') || 0;
-    const summa = bs.get('Tillgangar') || 0;
-    if (!summa) return undefined;
-    return Math.round(((eget + reserver * (1 - SKATTESATS)) / summa) * 1000) / 10;
-  }
+  /* Fälten i noterna ritas efter bokföringen: ett per post som skrivs av, ett
+     per anläggningsnot. Deras innehåll minns state.minne tills de finns. */
+  const ritasSenare = (id) => /^bygg-(avskr|exceptionell|not-kommentar)-/.test(id);
 
   /**
-   * Kortnamn för en räkenskapsperiod, som i en flerårsöversikt.
+   * Skriv in värden i fälten, och säg var de kommer ifrån.
    *
-   * Ett brutet år skrivs 2025/26, ett kalenderår bara med sitt årtal.
-   *
-   * @param {{from: string, tom: string}} period
-   * @returns {string}
+   * @param {Object} varden - fältets id -> innehåll
+   * @param {Object[]|null} folk - de som skriver under, eller null
+   * @param {string|Object} kalla - en för alla, eller fältets id -> källa. Ett
+   *   fält utan källa får ingen märkning: det har kvar det sidan började med.
    */
-  function periodEtikett(period) {
-    const from = String(period.from || '');
-    const tom = String(period.tom || '');
-    if (!from || !tom) return tom || from;
-    return from.slice(0, 4) === tom.slice(0, 4) ? tom.slice(0, 4)
-      : `${from.slice(0, 4)}/${tom.slice(2, 4)}`;
-  }
-
-  /**
-   * Den utdelning årsstämman beslutade under året.
-   *
-   * Står inte som en egen post någonstans, men går att räkna ut: det ingående
-   * balanserade resultatet plus föregående års vinst, minus det utgående
-   * balanserade resultatet, är det som lämnat eget kapital. För de allra
-   * flesta mindre bolag är det utdelningen. Har något annat rört sig där —
-   * aktieägartillskott, fondemission — hamnar det i samma differens, och då
-   * behöver siffran rättas för hand. Därför är fältet ifyllt, inte låst.
-   *
-   * @param {Object} s - uppställningen
-   * @returns {number}
-   */
-  function beraknadUtdelning(s) {
-    const g = (map, name) => map.get(name) ?? 0;
-    return g(s.bsFg, 'BalanseratResultat') + g(s.bsFg, 'AretsResultatEgetKapital')
-      - g(s.bs, 'BalanseratResultat');
-  }
-
-  /* Kolumnerna i förändringen av eget kapital, i uppställningens ordning.
-     Totalt står sist och är summan av de andra. */
-  const EK_KOLUMNER = ['Aktiekapital', 'Reservfond', 'Overkursfond',
-                       'BalanseratResultat', 'AretsResultatEgetKapital'];
-
-  /**
-   * Förändringen av eget kapital som en färdig matris.
-   *
-   * @param {Object} s - uppställningen
-   * @param {number} utdelning
-   * @returns {Object|null}
-   */
-  function egetKapitalMatris(s, utdelning) {
-    if (!s) return null;
-    const g = (map, name) => map.get(name) ?? 0;
-    /* En kolumn tas med bara om den bär något: en balansräkning utan
-       reservfond ska inte visa en tom kolumn för den. */
-    const kolumner = EK_KOLUMNER.filter(name => g(s.bs, name) || g(s.bsFg, name));
-    kolumner.push('ForandringEgetKapitalTotalt');
-
-    const celler = (hamta) => {
-      const out = {};
-      for (const name of kolumner) {
-        out[name] = { v: name === 'ForandringEgetKapitalTotalt' ? hamta('EgetKapital') : hamta(name) };
-      }
-      return out;
-    };
-
-    const ingArets = g(s.bsFg, 'AretsResultatEgetKapital');
-    const arets = g(s.bs, 'AretsResultatEgetKapital');
-    const tom = () => Object.fromEntries(kolumner.map(name => [name, {}]));
-
-    const disposition = tom();
-    disposition.BalanseratResultat = { v: ingArets };
-    disposition.AretsResultatEgetKapital = { v: ingArets, minus: true };
-    disposition.ForandringEgetKapitalTotalt = { v: 0 };
-
-    const utdelningsrad = tom();
-    utdelningsrad.BalanseratResultat = { v: Math.abs(utdelning), minus: utdelning > 0 };
-    utdelningsrad.ForandringEgetKapitalTotalt = { v: Math.abs(utdelning), minus: utdelning > 0 };
-
-    const aretsrad = tom();
-    aretsrad.AretsResultatEgetKapital = { v: arets };
-    aretsrad.ForandringEgetKapitalTotalt = { v: arets };
-
-    const rader = [
-      { label: 'Belopp vid årets ingång', year: 1, celler: celler(n => g(s.bsFg, n)) },
-    ];
-    if (ingArets) {
-      rader.push({ label: 'Disposition enligt beslut av årsstämman', year: 0,
-                   suffix: 'BalanserasNyRakning', celler: disposition });
+  function laggIn(varden, folk, kalla) {
+    for (const [id, varde] of Object.entries(varden || {})) {
+      const el = $(id);
+      const varifran = typeof kalla === 'string' ? kalla : kalla[id];
+      /* En härledd avskrivningstid räknas fram på nytt. */
+      if (ritasSenare(id)) { if (varifran !== 'harlett') state.minne[id] = varde; }
+      else if (!el || !arFalt(el)) continue;
+      if (el && el.type === 'checkbox') el.checked = !!varde;
+      else if (el) el.value = varde;
+      if (typeof varde === 'string' && varde.trim() && varifran) K.satt(id, varifran); else K.glomFalt(id);
     }
-    if (utdelning) {
-      rader.push({ label: 'Utdelning', year: 0, suffix: 'Utdelning', celler: utdelningsrad });
-    }
-    rader.push({ label: 'Årets resultat', year: 0, suffix: 'AretsResultat', celler: aretsrad });
-    rader.push({ label: 'Belopp vid årets utgång', year: 0, summa: true,
-                 celler: celler(n => g(s.bs, n)) });
-    return { kolumner, rader };
+    if (folk && folk.length) ritaPersoner(folk);
   }
 
-  /** De extra åren i flerårsöversikten, så långt de är ifyllda. */
-  function tidigareAr() {
-    const out = [];
-    for (const index of [2, 3]) {
-      const from = value(`bygg-ar${index}-from`);
-      const tom = value(`bygg-ar${index}-tom`);
-      if (!from || !tom) continue;
-      /* Fälten är i tusental, som i förra årets årsredovisning, medan modellen
-         genomgående håller kronor och låter utskriften dela med tusen en gång.
-         Utan omräkningen här delades de äldre årens belopp två gånger, och
-         1 849 tkr blev 2. */
-      const tkr = (id) => {
-        const v = number(id);
-        return v === undefined ? undefined : v * 1000;
-      };
-      out.push({ index, from, tom,
-        Nettoomsattning: tkr(`bygg-ar${index}-netto`),
-        ResultatEfterFinansiellaPoster: tkr(`bygg-ar${index}-resultat`),
-        Soliditet: number(`bygg-ar${index}-soliditet`) });
-    }
-    return out;
-  }
-
-  function model() {
-    const s = state.statements;
+  /**
+   * Fyll i det bokföringen svarar på. Det som skrivits för hand rörs inte, och
+   * ett fält som någon tömt fylls inte i igen förrän en ny bok läses in.
+   */
+  function fyllUrBokforingen(ny) {
     const book = state.book;
-    const ar = { from: value('bygg-ar-from'), tom: value('bygg-ar-tom') };
-    const fg = value('bygg-fg-from') && value('bygg-fg-tom')
-      ? { from: value('bygg-fg-from'), tom: value('bygg-fg-tom') } : null;
-
-    const anstallda = number('bygg-anstallda');
-    const anstalldaFg = number('bygg-anstallda-fg');
-    const extra = tidigareAr();
-
-    const flerarsoversikt = [
-      /* Flerårsöversikten bär nettoomsättning, resultat efter finansiella
-         poster och soliditet. Balansomslutning och medelantalet anställda
-         hör hemma i balansräkningen respektive i not 2, inte här. */
-      { ar: 0, rubrik: periodEtikett(ar), varden: {
-        Nettoomsattning: s.is.get('Nettoomsattning'),
-        ResultatEfterFinansiellaPoster: s.is.get('ResultatEfterFinansiellaPoster'),
-        Soliditet: soliditet(s.bs) } },
-    ];
-    if (fg) {
-      flerarsoversikt.push({ ar: 1, rubrik: periodEtikett(fg), varden: {
-        Nettoomsattning: s.isFg.get('Nettoomsattning'),
-        ResultatEfterFinansiellaPoster: s.isFg.get('ResultatEfterFinansiellaPoster'),
-        Soliditet: soliditet(s.bsFg) } });
-    }
-    /* De äldre åren finns inte i bokföringsfilen och skrivs in för hand; de
-       får egna kontexter i handlingen, numrerade efter sin plats. */
-    extra.forEach((year, offset) => {
-      flerarsoversikt.push({ ar: 2 + offset, rubrik: periodEtikett(year), varden: {
-        Nettoomsattning: year.Nettoomsattning,
-        ResultatEfterFinansiellaPoster: year.ResultatEfterFinansiellaPoster,
-        Soliditet: year.Soliditet } });
-    });
-
-    const balanserat = number('bygg-disp-balanserat') ?? 0;
-    const arets = number('bygg-disp-arets') ?? 0;
-    const utdelning = number('bygg-disp-utdelning') ?? 0;
-    const antalAktier = number('bygg-antal-aktier');
-    const utdelningUnderAret = number('bygg-utdelning-under-aret') ?? 0;
-
-    const intygDatum = value('bygg-intyg-arsstamma');
-    return {
-      orgnr: value('bygg-orgnr') || book.orgnr,
-      foretagsnamn: value('bygg-foretagsnamn') || book.foretagsnamn,
-      sate: value('bygg-sate'),
-      rakenskapsar: ar,
-      foregaende: fg,
-      tidigareAr: extra.map(year => ({ from: year.from, tom: year.tom })),
-      avgivande: value('bygg-avgivande') || 'styrelsen',
-      verksamhet: value('bygg-verksamhet'),
-      vasentligaHandelser: value('bygg-handelser'),
-      flerarsoversikt,
-      kommentarFlerarsoversikt: value('bygg-kommentar-flerar'),
-      egetKapital: egetKapitalMatris(s, utdelningUnderAret),
-      resultatdisposition: {
-        balanserat, aretsResultat: arets, summa: balanserat + arets,
-        utdelning, balanserasINyRakning: balanserat + arets - utdelning,
-        antalAktier: antalAktier && antalAktier > 0 ? antalAktier : undefined,
-      },
-      yttrandeVinstutdelning: utdelning ? value('bygg-yttrande') : '',
-      redovisningsprinciper: value('bygg-principer'),
-      nyckeltalsdefinitioner: value('bygg-nyckeltal'),
-      medelantalAnstallda: anstallda,
-      medelantalAnstalldaFg: anstalldaFg,
-      /* Fylls fältet inte i är innehållet rimligen klart vid stämman — och
-         har ingen stämma hållits ännu, vid underskriften. Härledningen görs
-         här och inte genom att skriva i fältet, så att det står tomt så länge
-         ingen tagit ställning. */
-      klartDatum: value('bygg-klart-datum') || intygDatum || value('bygg-datum'),
-      ort: value('bygg-ort'),
-      datum: value('bygg-datum'),
-      underskrifter: underskrifter(),
-      faststallelseintyg: intygDatum ? {
-        datumArsstamma: intygDatum,
-        tilltalsnamn: value('bygg-intyg-tilltalsnamn'),
-        efternamn: value('bygg-intyg-efternamn'),
-        roll: value('bygg-intyg-roll'),
-        datum: value('bygg-intyg-datum') || intygDatum,
-      } : null,
-      is: s.is, isFg: s.isFg, bs: s.bs, bsFg: s.bsFg,
-      programversion: '1',
+    const satt = (id, varde, kalla = 'bokforing') => {
+      const el = $(id);
+      const egen = !['bokforing', 'harlett'].includes(K.kalla(id));
+      if (egen && (el.value.trim() || !ny)) return;
+      el.value = varde || '';
+      if (varde) K.satt(id, kalla); else K.glomFalt(id);
     };
+    satt('bygg-orgnr', B.orgnummer(book.orgnr) || book.orgnr);
+    satt('bygg-foretagsnamn', book.foretagsnamn);
+    for (const [namn, period] of [['ar', book.rakenskapsar], ['fg', book.foregaende]]) {
+      satt(`bygg-${namn}-from`, period && period.from);
+      satt(`bygg-${namn}-tom`, period && period.tom);
+    }
+    M.aldreAr(book, state.rows).forEach((year, index) => {
+      for (const del of ['from', 'tom']) satt(`bygg-ar${index + 2}-${del}`, year[del], year.bokfort ? 'bokforing' : 'harlett');
+      for (const del of ['netto', 'resultat', 'soliditet']) satt(`bygg-ar${index + 2}-${del}`, year[del]);
+    });
+    /* Kontrollen i del B jämför med samma nummer. */
+    const iB = $('orgnr');
+    if (iB && (!iB.value || iB.dataset.ifylld === '1') && book.orgnr) {
+      iB.value = nyckel(book).orgnr;
+      iB.dataset.ifylld = '1';
+      iB.dispatchEvent(new Event('input', { bubbles: true }));
+    }
   }
 
+  // ── Räkna om och rita ─────────────────────────────────────────────────────
+
   /**
-   * Vad som fattas innan handlingen går att skriva ut.
+   * Bokföringen, eller något rättat i den, har ändrats.
    *
-   * Varje brist bär fältets id, så att listan inte bara kan berätta vad som
-   * saknas utan också visa var. En lista med åtta rader hjälper inte den som
-   * inte hittar det åttonde fältet.
-   *
-   * @returns {Array<{text: string, id: string}>}
+   * @param {Object} [vad] - { ny: true } när en bok just lästs in, { konto }
+   *   när bara en rads koppling är ändrad
    */
-  function brister() {
-    const problems = [];
-    if (!state.statements) problems.push({ text: 'Ingen bokföring inläst.', id: 'bygg-drop' });
-    if (!value('bygg-ar-from')) {
-      problems.push({ text: 'Räkenskapsårets första dag saknas.', id: 'bygg-ar-from' });
+  function efterBokforing(vad = {}) {
+    Object.assign(state, state.book ? M.rakna(state.book, state) : TOMT());
+    const steg = $('del-a-steg');
+    steg.hidden = !state.book;
+    $('ar-steg').hidden = !state.book;
+    $('bygg-inget-an').hidden = !!state.book;
+    if (state.book) fyllUrBokforingen(vad.ny);
+    ritaBoken();
+    if (vad.konto) ritaRad(vad.konto); else ritaKoppling();
+    ritaUppstallning();
+    KVOT_ARSRED_NOTER_UI.rita();
+    KVOT_ARSRED_TIDIGARE.jamfor();
+    efterFalt();
+  }
+
+  /** Något i formuläret har ändrats. */
+  function efterFalt() {
+    const m = M.modell(state, falt(), personer());
+    if (m) for (const [id, text] of state.olasliga) m.olasliga.push({ id, text });
+    state.modell = m;
+    const saknas = R.brister(m);
+    visaRaknat(m);
+    renderBrister(saknas);
+    const rad = m ? R.rad(m, state, dagens()) : [];
+    $('bygg-rad-ruta').hidden = !rad.length;
+    $('bygg-rad').innerHTML = rad.map(radpunkt).join('');
+    S.kvar(m ? saknas.map(s => s.id) : []);
+    skriv(saknas);
+    visaSnart();
+  }
+
+  /** Det som räknas fram bredvid fälten. */
+  function visaRaknat(m) {
+    const visa = (id, text) => { $(id).textContent = text; };
+    const d = m ? m.resultatdisposition : {};
+    const kr = (v) => (v === undefined ? '' : B.fmt(v));
+    $('bygg-disp-overkursfond-rad').hidden = !d.overkursfond;
+    visa('bygg-disp-overkursfond', kr(d.overkursfond));
+    visa('bygg-disp-balanserat', kr(d.balanserat));
+    visa('bygg-disp-arets', kr(d.aretsResultat));
+    visa('bygg-disp-summa', kr(d.summa));
+    visa('bygg-disp-nyrakning', kr(d.balanserasINyRakning));
+    const perAktie = d.antalAktier && d.utdelning > 0 ? d.utdelning / d.antalAktier : 0;
+    visa('bygg-per-aktie', perAktie ? `${B.belopp(perAktie, Number.isInteger(perAktie) ? 0 : 2)} kronor per aktie.` : '');
+    $('bygg-yttrande-ruta').hidden = !(d.utdelning > 0);
+    const nekad = $('bygg-intyg-godkant').value === 'nej';
+    $('bygg-intyg-beslut-ruta').hidden = !nekad;
+    $('bygg-intyg-ruta').hidden = !$('bygg-intyg-arsstamma').value;
+
+    for (const index of [0, 1]) {
+      const y = m && m.flerarsoversikt[index];
+      const v = y ? y.varden : {};
+      const tkr = (tal) => (tal === undefined ? '' : B.fmt(tal / 1000));
+      visa(`bygg-fler${index}-ar`, y ? y.rubrik : '');
+      visa(`bygg-fler${index}-netto`, tkr(v.Nettoomsattning));
+      visa(`bygg-fler${index}-resultat`, tkr(v.ResultatEfterFinansiellaPoster));
+      visa(`bygg-fler${index}-soliditet`, v.Soliditet === undefined ? '' : B.belopp(v.Soliditet, 1));
+      $(`bygg-fler${index}`).hidden = !y;
     }
-    if (!value('bygg-ar-tom')) {
-      problems.push({ text: 'Räkenskapsårets sista dag saknas.', id: 'bygg-ar-tom' });
+
+    const dagar = m && R.datum(m);
+    $('bygg-dagar').innerHTML = dagar ? `Årsstämman ska hållas senast <b>${dagar.stamma}</b>. Handlingen ska ha kommit in till `
+      + `Bolagsverket inom en månad från stämman${dagar.inlamning ? `, alltså senast <b>${dagar.inlamning}</b>` : ''}. `
+      + `Kommer den in efter <b>${dagar.avgift}</b> tas en förseningsavgift ut.` : '';
+  }
+
+  const radpunkt = ({ text, id }) => `<li>${esc(text)}${id && $(id)
+    ? ` <button type="button" class="ar-lank" data-on-click="bygg:till-falt" data-falt="${esc(id)}">Visa</button>` : ''}</li>`;
+
+  /** Listan på vad som fattas, och markeringen av fälten: när någon försökt,
+      och direkt när det som står där inte går att läsa. */
+  function renderBrister(saknas = R.brister(state.modell)) {
+    const nagot = !!state.book;
+    $('bygg-brister-ruta').hidden = !nagot || !saknas.length;
+    $('bygg-brister').innerHTML = nagot ? saknas.map(radpunkt).join('') : '';
+    $('bygg-komplett').hidden = !nagot || !!saknas.length;
+    const ids = new Set([...(state.forsokt ? saknas : []), ...(state.modell ? state.modell.olasliga : [])].map(s => s.id));
+    for (const el of document.querySelectorAll('#del-a-steg .saknas')) {
+      if (ids.has(el.id)) continue;
+      el.classList.remove('saknas');
+      el.removeAttribute('aria-invalid');
     }
-    if (!value('bygg-orgnr')) problems.push({ text: 'Organisationsnummer saknas.', id: 'bygg-orgnr' });
-    if (!value('bygg-foretagsnamn')) {
-      problems.push({ text: 'Företagsnamn saknas.', id: 'bygg-foretagsnamn' });
+    for (const id of ids) {
+      const el = $(id);
+      if (!el || !el.closest('#del-a-steg')) continue;
+      el.classList.add('saknas');
+      if (arFalt(el)) el.setAttribute('aria-invalid', 'true');
     }
-    if (!value('bygg-verksamhet')) {
-      problems.push({ text: 'Allmänt om verksamheten är obligatoriskt i förvaltningsberättelsen.',
-                      id: 'bygg-verksamhet' });
+  }
+
+  function ritaBoken() {
+    const ruta = $('bygg-kalla');
+    const book = state.book;
+    ruta.hidden = !book;
+    $('bygg-forra-ruta').hidden = !book;
+    $('bygg-arbete').hidden = !book;
+    $('exempel-knapp').hidden = !!book;
+    $('exempel-besked').hidden = !state.exempel;
+    if (!book) { ruta.innerHTML = ''; return; }
+    const period = (p) => (p ? `${p.from} – ${p.tom}` : '');
+    ruta.innerHTML = `
+      <dl class="ar-facts">
+        <dt>Företag</dt><dd>${esc(book.foretagsnamn || '—')} ${esc(B.orgnummer(book.orgnr) || book.orgnr)}</dd>
+        <dt>Räkenskapsår</dt><dd>${esc(period(book.rakenskapsar) || '—')}</dd>
+        <dt>Året före</dt><dd>${esc(period(book.foregaende) || 'finns inte i filen')}</dd>
+        ${book.aldre.length ? `<dt>Äldre år</dt><dd>${esc(book.aldre.map(period).join(', '))}</dd>` : ''}
+        <dt>Konton med saldo</dt><dd>${state.rows.length}</dd>
+        <dt>Källa</dt><dd>${esc([book.kalla, book.program].filter(Boolean).join(', '))}${
+          book.kodning ? ` <span class="ar-note-inline">${esc(book.kodning)}</span>` : ''}</dd>
+      </dl>
+      ${lista(book.varningar)}`;
+  }
+
+  // ── Kontona ───────────────────────────────────────────────────────────────
+
+  const KALLA = { b: 'taxonomin', s: 'INK2', e: 'sidans förslag' };
+  const harSaldo = (row) => row.ub || row.ubFg || row.res || row.resFg;
+  const utanPost = (row) => !row.element && !B.arResultatrad(row.konto) && !!harSaldo(row);
+  const URVAL = {
+    alla: ['Alla', () => true],
+    /* Programmets egen resultatrad räknas fram i varje bolag, och är inget att ta ställning till. */
+    se: ['Att se över', row => utanPost(row) || (row.kalla === 'e' && !row.egen && !B.arResultatrad(row.konto))],
+    egna: ['Ändrade', row => row.egen],
+  };
+
+  /* Posterna ett konto kan höra till, i uppställningens ordning, under den
+     rubrik de står. Två poster kan heta lika — Övriga fordringar är både lång-
+     och kortfristiga — och då är det rubriken som skiljer dem. */
+  const VALBARA = (() => {
+    const grupper = (layout) => {
+      const ut = [];
+      const rubriker = [];
+      for (const row of layout) {
+        if (row.a) { rubriker.length = row.d; rubriker[row.d] = row.l; continue; }
+        if (!B.POSTER.has(row.n)) continue;
+        const rubrik = rubriker.slice(1, row.d).filter(Boolean).slice(-1)[0] || rubriker[0];
+        if (!ut.length || ut[ut.length - 1].rubrik !== rubrik) ut.push({ rubrik, poster: [] });
+        ut[ut.length - 1].poster.push(row);
+      }
+      return ut;
+    };
+    return { resultat: grupper(T.IS), balans: grupper(T.BS) };
+  })();
+
+  const alternativ = (row) => `<option value="">— lämnas utanför —</option>` + VALBARA[row.typ].map(({ rubrik, poster }) =>
+    `<optgroup label="${esc(rubrik)}">${poster.map(post =>
+      `<option value="${post.n}">${esc(post.l)}</option>`).join('')}</optgroup>`).join('');
+
+  /* En lista har alla sina val först när den öppnas. Hundra konton med femtio
+     val vardera är femtusen element som ingen tittar på. */
+  function fyllVal(select) {
+    if (!select || select.dataset.fylld) return;
+    const row = state.rows.find(r => r.konto === select.dataset.konto);
+    if (!row) return;
+    select.innerHTML = alternativ(row);
+    select.value = row.element;
+    select.dataset.fylld = '1';
+  }
+
+  function kontorad(row) {
+    const [nu, fg] = row.typ === 'resultat' ? [row.res, row.resFg] : [row.ub, row.ubFg];
+    const post = row.element ? B.labelOf(row.element) : B.arResultatrad(row.konto) ? 'räknas fram' : '— lämnas utanför —';
+    return `<tr data-konto="${esc(row.konto)}"${utanPost(row) ? ' class="bygg-okopplad"' : ''}>
+      <td class="konto">${esc(row.konto)}</td>
+      <td class="namn">${esc(row.namn)}</td>
+      <td class="belopp">${B.fmt(nu)}</td>
+      <td class="belopp">${B.fmt(fg)}</td>
+      <td class="post"><select data-konto="${esc(row.konto)}" data-on-change="bygg:koppla"
+            aria-label="Post för konto ${esc(row.konto)} ${esc(row.namn)}"><option value="${esc(row.element)}">${esc(post)}</option></select></td>
+      <td class="kalla">${row.egen
+        ? `ditt val <button type="button" class="ar-lank" data-on-click="bygg:forslaget" data-konto="${esc(row.konto)}">återställ</button>`
+        : B.arResultatrad(row.konto) ? '' : KALLA[row.kalla] || ''}</td>
+    </tr>`;
+  }
+
+  function ritaKoppling() {
+    const ruta = $('bygg-koppling');
+    if (!state.rows.length) { ruta.innerHTML = ''; return; }
+    const antal = Object.fromEntries(Object.entries(URVAL).map(([namn, [, galler]]) => [namn, state.rows.filter(galler).length]));
+    if (!antal[state.visa]) state.visa = 'alla';
+    ruta.innerHTML = `
+      <div id="bygg-omforingar"></div>
+      <div class="ar-verktyg">
+        <div class="ar-val" role="group" aria-label="Vilka konton som visas">
+          ${Object.entries(URVAL).map(([namn, [text]]) => `<button type="button" data-visa="${namn}" data-on-click="bygg:visa"
+            aria-pressed="${namn === state.visa}"><span class="text">${text}</span> <span class="antal">${antal[namn]}</span></button>`).join('')}
+        </div>
+      </div>
+      <div class="ar-table-wrap ar-rulle" tabindex="0" role="region" aria-label="Kontona och deras poster">
+        <table class="ar-table bygg-konton">
+          <thead><tr><th>Konto</th><th>Namn</th><th class="belopp">Saldo</th><th class="belopp">Året före</th>
+            <th>Post i årsredovisningen</th><th>Förslaget från</th></tr></thead>
+          <tbody>${state.rows.filter(URVAL[state.visa][1]).map(kontorad).join('')}</tbody>
+        </table>
+      </div>`;
+    ritaOmforingar();
+  }
+
+  function ritaOmforingar() {
+    const utan = state.rows.filter(utanPost);
+    $('bygg-omforingar').innerHTML = lista(state.omforingar, 'ar-info-list')
+      + (utan.length ? lista([`${utan.map(row => `${row.konto} ${row.namn}`.trim()).join(', ')} har saldo men ingen post, och räknas inte med.`]) : '');
+  }
+
+  /* En ändrad rad ritas om där den står, också när den inte längre hör till
+     urvalet: den som ändrat den ska se vad det blev. */
+  function ritaRad(konto) {
+    const rad = document.querySelector(`#bygg-koppling tr[data-konto="${CSS.escape(konto)}"]`);
+    if (!rad) return ritaKoppling();
+    const hadeFokus = rad.contains(document.activeElement);
+    rad.outerHTML = kontorad(state.rows.find(row => row.konto === konto));
+    if (hadeFokus) document.querySelector(`#bygg-koppling select[data-konto="${CSS.escape(konto)}"]`).focus({ preventScroll: true });
+    for (const knapp of document.querySelectorAll('#bygg-koppling [data-visa]')) {
+      knapp.querySelector('.antal').textContent = state.rows.filter(URVAL[knapp.dataset.visa][1]).length;
     }
-    if (!value('bygg-principer')) {
-      problems.push({ text: 'Redovisningsprinciper saknas.', id: 'bygg-principer' });
+    ritaOmforingar();
+    return undefined;
+  }
+
+  // ── Uppställningen ────────────────────────────────────────────────────────
+
+  /** Kontona bakom en post, med sina belopp i postens riktning. */
+  function kontonFor(post) {
+    const tecken = B.BALANCE.get(post) === 'credit' ? -1 : 1;
+    return state.rows.map(row => {
+      const [nu, fg] = row.typ === 'resultat' ? [row.res, row.resFg] : [row.ub, row.ubFg];
+      return { konto: row.konto, namn: row.namn,
+               nu: B.postFor(row, 'nu') === post ? nu * tecken : 0,
+               fg: B.postFor(row, 'fg') === post ? fg * tecken : 0 };
+    }).filter(rad => rad.nu || rad.fg);
+  }
+
+  /** Vilka rader i en uppställning som visas: de med belopp, och rubrikerna över dem. */
+  function synliga(layout, nu, fg) {
+    const visas = new Set();
+    layout.forEach((row, i) => {
+      if (row.a || (!nu.has(row.n) && !fg.has(row.n))) return;
+      visas.add(i);
+      let djup = row.d;
+      for (let j = i - 1; j >= 0 && djup > 0; j--) {
+        if (layout[j].d < djup) { visas.add(j); djup = layout[j].d; }
+      }
+    });
+    return layout.filter((row, i) => visas.has(i) && !(row.a && row.d === 0));
+  }
+
+  function rakning(layout, nu, fg, titel, huvud) {
+    const rader = synliga(layout, nu, fg).map(row => {
+      const djup = `style="--djup:${Math.max(0, row.d - 1)}"`;
+      if (row.a) return `<tr class="rubrik"><th colspan="3" ${djup}>${esc(row.l)}</th></tr>`;
+      const tecken = B.displaySign(row.n);
+      const cell = (karta) => `<td class="belopp">${karta.has(row.n) ? B.fmt(karta.get(row.n) * tecken) : ''}</td>`;
+      const konton = B.POSTER.has(row.n) ? kontonFor(row.n) : [];
+      const oppen = state.oppna.has(row.n);
+      const namn = konton.length ? `<button type="button" class="ar-oppna" aria-expanded="${oppen}" data-post="${row.n}"
+        data-on-click="bygg:konton">${esc(row.l)}</button>` : esc(row.l);
+      return `<tr class="${T.CALC[row.n] ? 'summa' : ''}"><td ${djup}>${namn}</td>${cell(nu)}${cell(fg)}</tr>`
+        + (oppen ? konton.map(rad => `<tr class="konton"><td ${djup}>${esc(rad.konto)} ${esc(rad.namn)}</td>
+            <td class="belopp">${rad.nu ? B.fmt(rad.nu * tecken) : ''}</td><td class="belopp">${rad.fg ? B.fmt(rad.fg * tecken) : ''}</td></tr>`).join('') : '');
+    }).join('');
+    return `<div><h4>${titel}</h4><div class="ar-table-wrap"><table class="ar-table bygg-uppst">
+      <thead><tr><th></th><th class="belopp">${esc(huvud[0])}</th><th class="belopp">${esc(huvud[1])}</th></tr></thead>
+      <tbody>${rader}</tbody></table></div></div>`;
+  }
+
+  function ritaUppstallning() {
+    const ruta = $('bygg-uppstallning');
+    const s = state.statements;
+    if (!s) { ruta.innerHTML = ''; return; }
+    const { rakenskapsar: ar, foregaende: fg } = state.book;
+    const dag = (p) => (p ? p.tom : '');
+    ruta.innerHTML = `
+      ${s.avvikelser.length ? lista(s.avvikelser)
+        : '<p class="ar-ok-mark">Räkningarna går ihop: tillgångarna är lika med eget kapital och skulder, och årets resultat är detsamma i båda.</p>'}
+      ${lista(s.avvikelserFg.map(text => `Året före: ${text}`), 'ar-info-list')}
+      ${lista(s.noteringar, 'ar-info-list')}
+      <div class="bygg-rakningar">
+        ${rakning(T.IS, s.is, s.isFg, 'Resultaträkning', [dag(ar), dag(fg)])}
+        ${rakning(T.BS, s.bs, s.bsFg, 'Balansräkning', [dag(ar), dag(fg)])}
+      </div>`;
+  }
+
+  /** Kontona under sina poster, som en Excel-fil. */
+  async function underlag() {
+    await S.skript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
+                   'sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG');
+    await S.skript('./resources/js/xlsxwrite.js?v=20261004');
+    const bok = new XlsxWriter('underlag.xlsx');
+    const fet = bok.addFormat({ bold: true });
+    const oren = bok.addFormat({ num_format: '#,##0.00' });
+    const kronor = bok.addFormat({ num_format: '#,##0', bold: true });
+    /* En cell som börjar med ett likhetstecken blir en formel i Excel. */
+    const text = (varde) => (/^=/.test(varde) ? ` ${varde}` : varde);
+    const s = state.statements;
+    const { rakenskapsar: ar, foregaende: fg } = state.book;
+    for (const [flik, layout, nu, forra] of [['Resultaträkning', T.IS, s.is, s.isFg], ['Balansräkning', T.BS, s.bs, s.bsFg]]) {
+      let nummer = 0;
+      const rad = (celler, ...format) => {
+        celler.forEach((cell, kolumn) => bok.write(nummer, kolumn, cell, format[Math.min(kolumn, format.length - 1)], flik));
+        nummer++;
+      };
+      const kol = (karta, name, tecken) => (karta.has(name) ? karta.get(name) * tecken : '');
+      rad(['Post', 'Konto', 'Namn', ar ? ar.tom : '', fg ? fg.tom : ''], fet);
+      for (const row of synliga(layout, nu, forra)) {
+        if (row.a) { rad([row.l], fet); continue; }
+        const tecken = B.displaySign(row.n);
+        for (const konto of B.POSTER.has(row.n) ? kontonFor(row.n) : []) {
+          rad([row.l, Number(konto.konto), text(konto.namn), konto.nu * tecken, konto.fg * tecken], null, null, null, oren);
+        }
+        rad([row.l, '', '', kol(nu, row.n, tecken), kol(forra, row.n, tecken)], fet, fet, fet, kronor);
+      }
+      [38, 8, 38, 16, 16].forEach((bredd, kolumn) => bok.setColumn(kolumn, kolumn, bredd, null, {}, flik));
+      bok.freezePanes(flik, 1);
     }
-    if (!underskrifter().length) {
-      problems.push({ text: 'Minst en underskrift behövs.', id: 'bygg-underskrifter' });
-    }
-    if (!value('bygg-ort')) problems.push({ text: 'Ort för underskrift saknas.', id: 'bygg-ort' });
-    if (!value('bygg-datum')) {
-      problems.push({ text: 'Datum för underskrift saknas.', id: 'bygg-datum' });
-    }
-    if (state.statements && state.statements.avvikelser.length) {
-      problems.push({ text: 'Uppställningen går inte ihop — se steg A2.', id: '' });
-    }
-    return problems;
+    S.spara(new Blob([await bok.save()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+            `${M.filnamn(state.modell)}-konton.xlsx`);
+  }
+
+  // ── Handlingen ────────────────────────────────────────────────────────────
+
+  let visning = null;
+  let vantar = 0;
+
+  /**
+   * Håll filen lika med formuläret: skriven om när något ändrats, och borta
+   * när något fattas.
+   */
+  function skriv(saknas) {
+    const klar = state.skriven && !saknas.length;
+    state.ixbrl = klar ? B.buildIxbrl(state.modell) : '';
+    state.filnamn = klar ? M.filnamn(state.modell) + '.xhtml' : '';
+    for (const id of ['bygg-hamta-knapp', 'bygg-anvand']) $(id).disabled = !klar;
+    const ruta = $('bygg-resultat');
+    ruta.hidden = !state.skriven;
+    const en = saknas.length === 1;
+    ruta.innerHTML = !state.skriven ? '' : klar
+      ? `<p class="ar-ok-mark">Handlingen är skriven: ${esc(state.filnamn)}, ${kvotFormatBytes(new Blob([state.ixbrl]).size)}.</p>
+        <p class="ar-note-inline">Ändrar du något ovan skrivs den om.</p>`
+      : `<p class="ar-bad-mark">Handlingen är inte komplett längre. Den går att hämta igen när ${en ? 'uppgiften'
+        : `de ${saknas.length} uppgifterna`} ovan är ${en ? 'ifylld' : 'ifyllda'}.</p>`;
+  }
+
+  /** Förhandsvisningen, som går att öppna långt innan handlingen är klar. */
+  function visaHandlingen() {
+    clearTimeout(vantar);
+    if (state.modell && $('bygg-visning').open) visning.visa(state.ixbrl || B.buildIxbrl(state.modell));
+  }
+
+  function visaSnart() {
+    clearTimeout(vantar);
+    vantar = setTimeout(visaHandlingen, 250);
+  }
+
+  const nullstallHandling = () => Object.assign(state, { forsokt: false, skriven: false, ixbrl: '', filnamn: '' });
+
+  // ── Personerna ────────────────────────────────────────────────────────────
+
+  let nummer = 0;
+
+  function personBlock(person = {}) {
+    const id = `person${++nummer}`;
+    const ruta = (klass, etikett, falt2) => `<div class="ar-field"><label for="${id}-${klass}">${etikett}</label>${falt2}</div>`;
+    const text = (klass, varde, extra = '') => `<input type="text" id="${id}-${klass}" class="bygg-${klass}" value="${esc(varde || '')}"
+      data-on-input="bygg:falt" autocomplete="off" ${extra}>`;
+    return `<div class="bygg-person">
+      ${ruta('tilltalsnamn', 'Tilltalsnamn', text('tilltalsnamn', person.tilltalsnamn))}
+      ${ruta('efternamn', 'Efternamn', text('efternamn', person.efternamn))}
+      ${ruta('roll', 'Roll', text('roll', person.roll, 'list="bygg-roller"'))}
+      ${ruta('person-datum', 'Datum, om ett annat', `<input type="date" id="${id}-person-datum" class="bygg-person-datum"
+        value="${esc(person.datum || '')}" data-on-input="bygg:falt">`)}
+      <button type="button" class="ar-btn" data-on-click="bygg:ta-bort-person" aria-label="Ta bort underskriften">Ta bort</button>
+    </div>`;
+  }
+
+  function ritaPersoner(folk) {
+    $('bygg-underskrifter').innerHTML = (folk.length ? folk : [{}]).map(personBlock).join('');
+  }
+
+  /* Den som skriver under intyget är oftast den som skriver under först. */
+  function fyllIntygare() {
+    const [forst] = personer().filter(person => person.efternamn.trim());
+    if (!forst || !$('bygg-intyg-arsstamma').value) return;
+    if ($('bygg-intyg-efternamn').value || $('bygg-intyg-tilltalsnamn').value) return;
+    const roll = [...$('bygg-intyg-roll').options].find(val => val.value.toLowerCase() === forst.roll.trim().toLowerCase());
+    laggIn({ 'bygg-intyg-tilltalsnamn': forst.tilltalsnamn.trim(), 'bygg-intyg-efternamn': forst.efternamn.trim(),
+             ...(roll ? { 'bygg-intyg-roll': roll.value } : {}) }, null, 'harlett');
   }
 
   // ── Handlingar ────────────────────────────────────────────────────────────
 
-  registerActions({
-    'bygg:pick': () => $('bygg-file-input').click(),
-
-    'bygg:pick-key': (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      $('bygg-file-input').click();
+  S.handlingar({
+    'bygg:koppla': (event, select) => {
+      const row = state.rows.find(r => r.konto === select.dataset.konto);
+      if (select.value === row.forslag) state.koppling.delete(row.konto);
+      else state.koppling.set(row.konto, select.value);
+      efterBokforing({ konto: row.konto });
     },
-
-    'bygg:file': (event) => loadFile(event.target.files && event.target.files[0]),
-
-    'bygg:koppla': (event, element) => {
-      const row = state.rows[Number(element.dataset.index)];
-      if (!row) return;
-      row.element = element.value;
-      recompute();
-      fyllResultatdisposition();
-      renderKoppling();
-      renderUppstallning();
+    'bygg:forslaget': (event, knapp) => {
+      const { konto } = knapp.dataset;
+      state.koppling.delete(konto);
+      efterBokforing({ konto });
+      document.querySelector(`#bygg-koppling select[data-konto="${CSS.escape(konto)}"]`).focus({ preventScroll: true });
     },
-
-    /* Röring i formuläret ändrar inte siffrorna, bara texten runt dem — utom
-       utdelningen, som styr vad som balanseras i ny räkning. */
-    'bygg:falt': () => {
-      const utdelning = number('bygg-disp-utdelning') ?? 0;
-      const summa = (number('bygg-disp-balanserat') ?? 0) + (number('bygg-disp-arets') ?? 0);
-      const nyrakning = $('bygg-disp-nyrakning');
-      if (nyrakning && nyrakning.dataset.auto === '1') nyrakning.value = Math.round(summa - utdelning);
-      const summaEl = $('bygg-disp-summa');
-      if (summaEl) summaEl.textContent = B.fmt(summa) + ' kr';
-      renderBrister();
+    'bygg:visa': (event, knapp) => {
+      state.visa = knapp.dataset.visa;
+      ritaKoppling();
+      const vald = document.querySelector(`#bygg-koppling [data-visa="${state.visa}"]`);
+      if (vald) vald.focus({ preventScroll: true });
     },
-
-    'bygg:manuellt': (event, element) => { element.dataset.auto = '0'; },
-
-    'bygg:till-falt': (event, element) => {
-      const target = $(element.dataset.falt);
-      if (!target) return;
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      if (typeof target.focus === 'function') target.focus({ preventScroll: true });
+    'bygg:konton': (event, knapp) => {
+      const { post } = knapp.dataset;
+      if (!state.oppna.delete(post)) state.oppna.add(post);
+      ritaUppstallning();
+      document.querySelector(`#bygg-uppstallning [data-post="${post}"]`).focus({ preventScroll: true });
     },
+    'bygg:underlag': underlag,
+
+    'bygg:falt': () => efterFalt(),
+    'bygg:minne': (event, el) => {
+      state.minne[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+      efterFalt();
+    },
+    'bygg:stamma': () => { fyllIntygare(); efterFalt(); },
+    'bygg:till-falt': (event, knapp) => S.tillFalt(knapp.dataset.falt),
 
     'bygg:lagg-till-person': () => {
-      const list = $('bygg-underskrifter');
-      if (!list) return;
-      list.insertAdjacentHTML('beforeend', personBlock());
-      renderBrister();
+      $('bygg-underskrifter').insertAdjacentHTML('beforeend', personBlock());
+      $('bygg-underskrifter').lastElementChild.querySelector('input').focus();
+      efterFalt();
     },
-
-    'bygg:ta-bort-person': (event, element) => {
-      const block = element.closest('.bygg-person');
-      if (block) block.remove();
-      renderBrister();
+    'bygg:ta-bort-person': (event, knapp) => {
+      knapp.closest('.bygg-person').remove();
+      if (!document.querySelector('.bygg-person')) ritaPersoner([]);
+      $('bygg-lagg-till').focus();
+      efterFalt();
+      KVOT_ARSRED_UTKAST.sparaSnart();
     },
 
     'bygg:generera': () => {
-      const problems = brister();
-      renderBrister(problems);
-      if (problems.length) {
-        return showFailureBanner(`Fyll i det som saknas innan handlingen skrivs ut — `
-          + `${problems.length} sak${problems.length === 1 ? '' : 'er'} återstår.`, 'error');
-      }
-      state.ixbrl = B.buildIxbrl(model());
-      state.filnamn = `arsredovisning-${value('bygg-orgnr').replace(/\D/g, '')}-`
-        + `${value('bygg-ar-tom')}.xhtml`;
-      const preview = $('bygg-resultat');
-      if (preview) {
-        preview.hidden = false;
-        preview.innerHTML = `<p class="ar-ok-mark">Handlingen är skriven:
-          ${kvotEscapeHtml(state.filnamn)}, ${new Blob([state.ixbrl]).size} byte.</p>
-          <p class="ar-note-inline">Läs in den i steg B1 så granskas den mot samma kontroller
-          som vilken annan fil som helst — den får ingen gräddfil för att sidan skrev den.</p>`;
-      }
-      for (const id of ['bygg-hamta', 'bygg-anvand', 'bygg-docx', 'bygg-pdf']) {
-        const button = $(id);
-        if (button) button.disabled = false;
-      }
+      state.forsokt = true;
+      const saknas = R.brister(state.modell);
+      if (!saknas.length) state.skriven = true;
+      renderBrister(saknas);
+      skriv(saknas);
+      if (saknas.length) $('bygg-brister-rubrik').focus();
+      else $('bygg-visning').open = true;
     },
+    'bygg:taggar': (event, ruta) => visning.taggar(ruta.checked),
 
-    'bygg:hamta': () => {
-      if (!state.ixbrl) return;
-      const blob = new Blob([state.ixbrl], { type: 'application/xhtml+xml;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = state.filnamn;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-    },
-
-    /* Lämnar handlingen till del B genom sidans egen filinmatning, så den går
-       exakt samma väg som en fil från disk. */
-    'bygg:anvand': () => {
-      if (!state.ixbrl) return;
-      const file = new File([state.ixbrl], state.filnamn,
-                            { type: 'application/xhtml+xml' });
-      const transfer = new DataTransfer();
-      transfer.items.add(file);
-      const input = $('file-input');
-      input.files = transfer.files;
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      const target = document.getElementById('del-b');
-      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    },
-
+    'bygg:hamta': () => S.spara(new Blob([state.ixbrl], { type: 'application/xhtml+xml;charset=utf-8' }), state.filnamn),
     'bygg:docx': () => KVOT_ARSRED_EXPORT.exportDocument(state.ixbrl, 'docx', state.filnamn),
     'bygg:pdf': () => KVOT_ARSRED_EXPORT.exportDocument(state.ixbrl, 'pdf', state.filnamn),
 
+    /* Del B får handlingen som en fil, precis som om den kommit från disken. */
+    'bygg:anvand': async () => {
+      await KVOT_ARSRED.las(new File([state.ixbrl], state.filnamn, { type: 'application/xhtml+xml' }));
+      S.tillFalt('del-b', 'start');
+    },
+
     'bygg:rensa': () => {
-      state.book = null; state.rows = []; state.omforingar = [];
-      state.statements = null; state.ixbrl = ''; state.filnamn = '';
-      if ($('bygg-file-input')) $('bygg-file-input').value = '';
-      if ($('bygg-resultat')) $('bygg-resultat').hidden = true;
-      for (const id of ['bygg-hamta', 'bygg-anvand', 'bygg-docx', 'bygg-pdf']) {
-        const button = $(id);
-        if (button) button.disabled = true;
-      }
-      render();
-      renderBrister();
+      if (!state.exempel) KVOT_ARSRED_UTKAST.spara();
+      tom();
+      KVOT_ARSRED_UTKAST.ritaLista();
+      $('bygg-drop').focus();
     },
   });
 
-  function personBlock() {
-    return `<div class="bygg-person">
-      <input type="text" class="bygg-tilltalsnamn" placeholder="Tilltalsnamn"
-             data-on-input="bygg:falt" autocomplete="off">
-      <input type="text" class="bygg-efternamn" placeholder="Efternamn"
-             data-on-input="bygg:falt" autocomplete="off">
-      <input type="text" class="bygg-roll" placeholder="Roll, t.ex. Styrelseledamot"
-             data-on-input="bygg:falt" autocomplete="off">
-      <button type="button" class="ar-btn" data-on-click="bygg:ta-bort-person"
-              aria-label="Ta bort underskrift">×</button>
-    </div>`;
-  }
-
-  function renderBrister(problems) {
-    const box = $('bygg-brister');
-    if (!box) return;
-    const list = problems || brister();
-    box.hidden = !list.length;
-    box.innerHTML = list.map(p =>
-      `<li>${kvotEscapeHtml(p.text)}${p.id
-        ? ` <button type="button" class="ar-lank" data-on-click="bygg:till-falt"` +
-          ` data-falt="${kvotEscapeHtml(p.id)}">visa fältet</button>` : ''}</li>`).join('');
-
-    /* Fälten som saknas får sin röda markering först när listan visas, alltså
-       när någon försökt skriva ut handlingen. Att färga dem vid sidladdning
-       vore att skälla på någon som inte hunnit börja. */
-    const saknas = new Set(list.map(p => p.id).filter(Boolean));
-    for (const el of document.querySelectorAll('#arsred [data-kravs]')) {
-      el.classList.toggle('saknas', saknas.has(el.id));
+  /** Töm sidan: inget inläst, och fälten som när den öppnades. */
+  function tom() {
+    Object.assign(state, { book: null, exempel: false, visa: 'alla', oppna: new Set(), modell: null }, TOMT(), EGET());
+    nullstallHandling();
+    for (const el of faltlista()) {
+      if (el.type === 'checkbox') el.checked = el.defaultChecked;
+      else if (el.tagName === 'SELECT') el.selectedIndex = Math.max(0, [...el.options].findIndex(val => val.defaultSelected));
+      else el.value = el.defaultValue;
     }
-  }
-
-  function mountDropZone() {
-    const zone = $('bygg-drop');
-    if (!zone) return;
-    for (const type of ['dragenter', 'dragover']) {
-      zone.addEventListener(type, (event) => {
-        event.preventDefault(); zone.classList.add('dragging');
-      });
+    /* Numret i del B går samma väg som det kom. */
+    if ($('orgnr').dataset.ifylld) {
+      $('orgnr').value = '';
+      delete $('orgnr').dataset.ifylld;
+      $('orgnr').dispatchEvent(new Event('input', { bubbles: true }));
     }
-    for (const type of ['dragleave', 'drop']) {
-      zone.addEventListener(type, (event) => {
-        event.preventDefault(); zone.classList.remove('dragging');
-      });
-    }
-    zone.addEventListener('drop', (event) => {
-      const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
-      if (file) loadFile(file).catch(error => reportFailure('arsred-bygg.drop', error));
-    });
-  }
-
-  function init() {
-    mountDropZone();
-    const list = $('bygg-underskrifter');
-    if (list && !list.children.length) list.innerHTML = personBlock();
-    render();
-    renderBrister();
+    ritaPersoner([]);
+    K.borja();
+    KVOT_ARSRED_TIDIGARE.tom();
+    $('bygg-visning').open = false;
+    visning.tom();
+    efterBokforing();
   }
 
   // ── Utkast ────────────────────────────────────────────────────────────────
 
   /*
-    Bokföringen och kontokopplingen är det enda i del A som inte står i ett
-    formulärfält, så det är det enda utkastmodulen behöver hämta härifrån.
-    Map-objekten blir arrayer på vägen ut och Map igen på vägen in; JSON kan
-    inte bära en Map, och att låta bli att nämna det hade gjort ett återläst
-    utkast till en bok utan saldon.
+    Bokföringen och det som rättats i den står inte i fälten, så det är vad
+    utkastet hämtar härifrån. En Map blir en lista på vägen ut och en Map igen
+    på vägen in: JSON kan inte bära en Map.
   */
-  const KARTOR = ['kontonamn', 'ub', 'ubFg', 'res', 'resFg'];
+  const KARTOR = ['kontonamn', 'ib', 'ub', 'ubFg', 'res', 'resFg'];
 
   function snapshot() {
     if (!state.book) return null;
-    const book = {};
-    for (const [key, value] of Object.entries(state.book)) {
-      book[key] = KARTOR.includes(key) ? [...value] : value;
+    const book = { ...state.book };
+    for (const namn of KARTOR) book[namn] = [...(state.book[namn] || [])];
+    book.aldre = state.book.aldre.map(year => ({ ...year, ub: [...year.ub], res: [...year.res] }));
+    return { book, koppling: state.rows.map(row => [row.konto, row.element]),
+             egnaRader: M.rattadeRader(state.book, state), egnaNoter: M.rattadeNoter(state.book, state) };
+  }
+
+  /**
+   * Det som rättats för hand i ett utkast, så långt det hör hemma här.
+   *
+   * Utkastet kan komma ur en fil som någon annan skrivit. Bara det sidan själv
+   * kunde ha sparat tas med.
+   */
+  function rattat(data, book) {
+    const from = book.rakenskapsar ? book.rakenskapsar.from : '';
+    const heltal = (celler, finns) => Object.fromEntries(Object.entries(celler || {})
+      .filter(([namn, varde]) => finns(namn) && Number.isFinite(varde)).map(([namn, varde]) => [namn, Math.round(varde)]));
+    const egnaNoter = {};
+    for (const [post, delar] of Object.entries(data.egnaNoter || {})) {
+      const mall = KVOT_ARSRED_NOTER.POST.get(post);
+      if (!mall || !delar) continue;
+      egnaNoter[post] = Object.fromEntries(mall.delar.filter(del => delar[del.slag]).map(del => [del.slag, {
+        ib: Math.round(Number(delar[del.slag].ib) || 0),
+        rorelser: heltal(delar[del.slag].rorelser, element => del.rorelser.some(r => r.element === element)),
+      }]));
     }
     return {
-      book,
-      /* Bara kontonumret och vad det kopplats till: resten går att räkna om,
-         och ett utkast ska inte bära dubbletter av sina egna siffror. */
-      koppling: state.rows.map(row => [row.konto, row.element]),
+      koppling: new Map((data.koppling || []).filter(([konto, element]) =>
+        element !== B.defaultElement(konto, from) && (!element || B.POSTER.has(element)))),
+      egnaRader: (data.egnaRader || []).filter(rad => rad && T.RORELSER.some(([namn]) => namn === rad.nyckel))
+        .map(rad => ({ nyckel: rad.nyckel, borta: rad.borta === true, celler: heltal(rad.celler, kolumn => B.EK.has(kolumn)) })),
+      egnaNoter,
     };
   }
 
+  /** Bokföringen ur ett utkast, och det som rättats i den. */
   function restore(data) {
-    if (!data || !data.book) return false;
-    const book = {};
-    for (const [key, value] of Object.entries(data.book)) {
-      book[key] = KARTOR.includes(key) ? new Map(value) : value;
-    }
-    state.book = book;
-    state.rows = B.accounts(book);
-    const koppling = new Map(data.koppling || []);
-    for (const row of state.rows) {
-      if (koppling.has(row.konto)) row.element = koppling.get(row.konto);
-    }
-    /* Omföringen räknas om i stället för att läsas in: den beror på saldon,
-       och saldon kommer med boken. */
-    state.omforingar = B.reclassify(state.rows);
-    recompute();
-    render();
-    /* Bristlistan är en bedömning av vad som fyllts i, så den måste räknas om
-       när något fylls i åt användaren snarare än av hen. */
-    renderBrister();
-    return true;
+    const book = { program: '', orgnr: '', foretagsnamn: '', varningar: [], verifikationer: [], ...data.book };
+    for (const namn of KARTOR) book[namn] = new Map(data.book[namn] || []);
+    /* Utkast från sidans första version har inga ingående balanser. */
+    if (!book.ib.size) book.ib = new Map(book.ubFg);
+    book.aldre = (data.book.aldre || []).map(year => ({ ...year, ub: new Map(year.ub), res: new Map(year.res) }));
+    Object.assign(state, { book }, rattat(data, book));
   }
 
-  return { init, state, snapshot, restore, render, recompute,
-           fyllResultatdisposition, personBlock, renderBrister };
+  // ── Start ─────────────────────────────────────────────────────────────────
+
+  function init() {
+    visning = S.visning('bygg-ram');
+    S.slappyta('bygg-drop', 'bygg-file-input', lasFiler);
+    for (const type of ['pointerdown', 'focusin']) {
+      $('bygg-koppling').addEventListener(type, (event) => {
+        if (event.target.matches && event.target.matches('select[data-konto]')) fyllVal(event.target);
+      });
+    }
+    $('bygg-visning').addEventListener('toggle', visaHandlingen);
+    ritaPersoner([]);
+    efterBokforing();
+  }
+
+  return { init, state, falt, personer, laggIn, tom, snapshot, restore, rattat, lasFiler, ta, efterBokforing, efterFalt };
 })();

@@ -247,4 +247,6 @@ redistributed here.
   `proj/data/marine-regions-sweden.json`.
 - **Swedish taxonomy and SRU field definitions** (`arsred-taxonomi.js`,
   `sru-data.js`) are generated from Bolagsverket's and Skatteverket's public
-  specifications.
+  specifications. The accounts' rows in `sru-data.js`, and in
+  `arsred-taxonomi.js` those that the taxonomy's own table lacks, are from the
+  mapping tables that BAS publishes (https://www.bas.se/kontoplaner/sru/).
