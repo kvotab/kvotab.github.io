@@ -5,7 +5,9 @@
    a link or a song's name, the songs sung before. The stage: YouTube's
    player in a frame of neon tubes, the words under it on a dark screen,
    the controls under those, and, when the words are to be changed, the
-   editor beside the show (under it in a narrow window).
+   editor beside the show (under it in a narrow window). In the same place,
+   while somebody sings, the evening's list, with the foyer's field and
+   songs moved there.
 
    The look is a karaoke bar's. The sign over the door (the bar at the top),
    the board with the sign, the frame and the screen with the words are the
@@ -388,7 +390,10 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka-pickrow { display: flex; gap: 8px; }
 .ka-pickrow .ka-field { flex: 1 1 auto; min-width: 0; min-height: 48px; padding: 9px 16px; border-radius: 999px; font-size: 1.05rem; }
 .ka-pickrow .ka-btn { flex: none; min-height: 48px; padding: 8px 24px; font-size: 1.05rem; }
-.ka-ytfind { margin-top: 10px; }
+.ka-pickrow .ka-qadd { width: 48px; padding: 0; }
+.ka .ka-ytfind, .ka-dialog .ka-ytfind { margin-top: 10px; }
+.ka-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+#ka-mine-hint { margin: -4px 0 8px; }
 .ka-list h3 { margin-bottom: 8px; font-size: 1.05rem; font-weight: 600; color: var(--ka-ink-2); letter-spacing: 0.02em; }
 .ka-songs { display: grid; gap: 6px; }
 .ka-song {
@@ -423,8 +428,9 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka-song-by { grid-area: by; color: var(--text-secondary); font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: start; }
 .ka-song-go > .ka-song-name:nth-last-child(1) { grid-row: 1 / 3; align-self: center; }
 .ka-song-rm { margin-right: 6px; }
+.ka-song-add:last-child { margin-right: 6px; }
+.ka-tags { grid-area: tag; display: grid; justify-items: end; gap: 3px; }
 .ka-tag {
-  grid-area: tag;
   padding: 2px 9px;
   border: 1px solid var(--border-color);
   border-radius: 999px;
@@ -448,7 +454,7 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka-song:nth-child(3n) .ka-disc { background: radial-gradient(circle, #12071f 0 9%, var(--ka-gold) 10% 30%, #12071f 31% 34%, rgba(255, 255, 255, 0.14) 35% 36%, #12071f 37% 52%, rgba(255, 255, 255, 0.12) 53% 54%, #12071f 55% 100%); }
 .ka-song-go:hover .ka-disc { animation: ka-play 1.6s linear infinite; }
 @keyframes ka-play { to { transform: rotate(360deg); } }
-.ka-filerow { font-size: 0.95rem; }
+.ka-filerow { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 0.95rem; }
 .ka-credit { color: var(--text-muted); font-size: 0.85rem; }
 
 /* ── The stage ──────────────────────────────────────────────────────────── */
@@ -518,6 +524,7 @@ html { background: #0d0519; touch-action: manipulation; }
   position: absolute;
   inset: 0;
   overflow: hidden;
+  overflow: clip;                                  /* no scrolling at all: the browser's own Find would leave the lines off their middle */
   /* the lines above and below fade into the dark */
   -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 22%, #000 78%, transparent 100%);
   mask-image: linear-gradient(180deg, transparent 0%, #000 22%, #000 78%, transparent 100%);
@@ -532,8 +539,6 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka-line {
   position: relative;
   box-sizing: border-box;
-  margin: 0;
-  padding: 0.16em 5%;
   color: #cdbff0;
   font-weight: 600;
   line-height: 1.18;
@@ -544,26 +549,32 @@ html { background: #0d0519; touch-action: manipulation; }
   transform: scale(0.66);
   transition: transform 0.35s ease, opacity 0.35s ease, color 0.35s ease;
 }
+.ka .ka-line { padding: 0 5%; }                    /* .ka: said over the page's own zero for every paragraph */
 .ka-line[data-far="1"] { opacity: 0.82; }
 .ka-line.is-past { opacity: 0.32; }                /* sung already */
 .ka-line.is-focus { color: var(--ka-s-text); opacity: 1; transform: scale(1); filter: drop-shadow(0 0 0.16em rgba(255, 79, 216, 0.5)); }
-.ka-w { display: inline-block; }
-/* The line being sung fills, word by word, as far as the song has come. */
+/* A word's box goes as far as its letters do, with the ring of an Å and the hook of a ď, and takes no more room for it:
+   nothing outside the box is given the colour that fills the word. */
+.ka-w { display: inline-block; padding: 0.2em 0.14em 0.08em 0.06em; margin: -0.2em -0.14em -0.08em -0.06em; }
+/* The line being sung fills, word by word, as far as the song has come: from where the word begins to where it ends. */
 .ka-line.is-focus .ka-w {
   --p: 0%;
+  background-color: #ffffff;
   background-image: linear-gradient(90deg, var(--ka-gold) 0%, var(--ka-pink) var(--p), #ffffff var(--p), #ffffff 100%);
+  background-origin: content-box;
+  background-repeat: repeat-y;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
 }
-.ka-line.is-focus .ka-w.is-sung { --p: 100%; background-image: linear-gradient(90deg, var(--ka-gold) 0%, var(--ka-pink) 100%); }
+.ka-line.is-focus .ka-w.is-sung { --p: 100%; background-image: linear-gradient(90deg, var(--ka-gold) 0%, var(--ka-pink) 100%); background-origin: padding-box; }
 .ka-line.is-focus[data-state="done"] { filter: none; opacity: 0.8; }
 /* Three dots count a line in. */
 .ka-dots {
   position: absolute;
   left: 50%;
-  top: -0.42em;
+  top: -0.28em;
   display: none;
   gap: 0.36em;
   transform: translateX(-50%);
@@ -579,12 +590,55 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka-line[data-count="2"] .ka-dots i:nth-child(-n + 2),
 .ka-line[data-count="1"] .ka-dots i:nth-child(1) { background: var(--ka-gold); box-shadow: 0 0 0.3em var(--ka-gold); }
 /* A break in the song. */
-.ka-line-break { color: var(--ka-cyan); letter-spacing: 0.5em; padding-left: calc(5% + 0.5em); }
+.ka-line-break { color: var(--ka-cyan); letter-spacing: 0.5em; }
+.ka .ka-line-break:not(.ka-line-card) { padding-left: calc(5% + 0.5em); }
 .ka-line-break.is-focus { filter: drop-shadow(0 0 0.16em rgba(60, 230, 255, 0.55)); }
-.ka-line-break.is-focus span { display: inline-block; animation: ka-bob 1.2s ease-in-out infinite; }
-.ka-line-break.is-focus .ka-note-2 { animation-delay: -0.4s; }
-.ka-line-break.is-focus .ka-note-3 { animation-delay: -0.8s; }
+.ka-line-break:not(.ka-line-card).is-focus span { display: inline-block; animation: ka-bob 1.2s ease-in-out infinite; }
+.ka-line-break:not(.ka-line-card).is-focus .ka-note-2 { animation-delay: -0.4s; }
+.ka-line-break:not(.ka-line-card).is-focus .ka-note-3 { animation-delay: -0.8s; }
 @keyframes ka-bob { 0%, 100% { transform: translateY(0.08em); } 50% { transform: translateY(-0.12em); } }
+/* The one before the first line: what is to be sung, and whose song it is. */
+.ka-line-card { display: grid; color: var(--ka-s-text); letter-spacing: 0; }
+.ka-line-card span { padding: 0.2em 0 0.08em; margin: -0.2em 0 -0.08em; }      /* as a word's: a name cut short on a low screen keeps its rings */
+.ka-card-by { color: var(--ka-cyan); font-size: 0.62em; font-weight: 400; }
+.ka-card-who { color: var(--ka-gold); font-size: 0.55em; font-weight: 400; font-style: italic; }
+/* A line can be gone to. */
+.ka-line:not(.ka-line-break) { cursor: pointer; }
+.ka[data-tap="1"] .ka-line { cursor: default; }
+@media (hover: hover) {
+  .ka[data-tap="0"] .ka-line:not(.ka-line-break):not(.is-focus):hover { opacity: 1; color: var(--ka-gold); }
+}
+/* The lines that are repeated have a bar beside them: at the same place in the room for the lines that are drawn smaller. */
+.ka-line.is-loop::before { content: ''; position: absolute; left: -22.7%; top: 0.08em; bottom: 0.08em; width: 0.2em; border-radius: 0.1em; background: var(--ka-gold); }
+.ka-line.is-loop.is-focus::before { left: 2%; width: 0.13em; }
+
+/* In a silence: how long it is until there is singing, and a way past it. */
+.ka-wait { position: absolute; left: 0; right: 0; top: 8px; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 12px; pointer-events: none; }
+.ka-wait .ka-btn { min-height: 34px; padding: 4px 16px; font-size: 0.92rem; pointer-events: auto; }
+.ka-wait-time { color: var(--ka-cyan); font-family: var(--font-mono); font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+
+/* Words with no times: all of them, to be read as they roll by, and what there is to say of them in a row below. */
+.ka-words.is-plain { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.ka-plain {
+  display: grid;
+  align-content: safe center;                /* a few lines are in the middle, more begin at the top */
+  min-height: 0;
+  padding: 16px 5%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: clamp(1.15rem, min(5.2cqw, 11cqh), 2.4rem);
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
+}
+.ka-stage.is-big .ka-plain { font-size: clamp(1.4rem, min(7cqw, 14cqh), 4rem); }
+.ka-plain p { margin: 0 0 0.3em; text-wrap: balance; overflow-wrap: anywhere; }
+.ka-plain:focus-visible { outline: 2px solid var(--ka-gold); outline-offset: -4px; border-radius: 16px; }
+.ka-words.is-plain .ka-wordsmsg { position: static; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; padding: 7px 12px 9px; border-top: 1px solid var(--ka-s-line); background: rgba(13, 5, 25, 0.6); }
+.ka-words.is-plain .ka-wordsmsg p { color: var(--ka-s-text-2); font-size: 0.92rem; }
+.ka-words.is-plain .ka-wordsmsg .ka-btn { min-height: 34px; padding: 4px 16px; font-size: 0.92rem; }
 
 .ka-wordsmsg, .ka-encore {
   position: absolute;
@@ -613,6 +667,7 @@ html { background: #0d0519; touch-action: manipulation; }
   color: #fff8d6;
   text-shadow: 0 0 5px #fff, 0 0 14px var(--ka-gold), 0 0 32px #ff9d2e;
 }
+.ka-encore .ka-btn { text-wrap: balance; }       /* whose turn it is, and what they sing, may take two lines */
 .ka-confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .ka-confetti i {
   position: absolute;
@@ -629,11 +684,22 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka-confetti i[data-c="2"] { background: var(--ka-gold); }
 .ka-confetti i[data-c="3"] { background: var(--ka-violet); }
 @keyframes ka-fall { from { transform: translateY(0) rotate(var(--r)); opacity: 1; } to { transform: translateY(105cqh) rotate(calc(var(--r) + 540deg)); opacity: 0.2; } }
+/* A low screen: a long name on one line, clear of the way past the wait, and the words without what is said of them. */
+@container (max-height: 240px) {
+  .ka-card-name, .ka-card-by, .ka-card-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ka-wait { top: 5px; }
+}
+@container (max-height: 240px) and (max-width: 700px) {
+  .ka-words.is-plain .ka-wordsmsg p { display: none; }
+}
 
 /* ── The controls ───────────────────────────────────────────────────────── */
 .ka-ctl { display: grid; gap: 6px; min-width: 0; }
 .ka-ctl-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.ka-ctl-set { flex-wrap: wrap; row-gap: 6px; }
+/* What is set of the music, and of the words: side by side where there is room for both, or each on its own row. */
+.ka-ctl-set { flex-wrap: wrap; gap: 6px 22px; }
+.ka-set { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.ka-set-words { flex: 1 1 auto; }
 .ka-round {
   display: inline-flex;
   align-items: center;
@@ -686,6 +752,30 @@ html { background: #0d0519; touch-action: manipulation; }
 }
 .ka-range::-moz-range-thumb { width: 14px; height: 14px; border: 2px solid #fff; border-radius: 50%; background: var(--ka-go); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 10px rgba(255, 79, 216, 0.7); }
 .ka-range:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; border-radius: 6px; }
+/* The bar that moves in the song has a map under it: where there is singing, and the part that is repeated. */
+.ka-seekbox { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
+.ka-map { position: absolute; left: 9px; right: 9px; bottom: 0; height: 4px; pointer-events: none; }
+.ka-map i { position: absolute; top: 0; height: 100%; min-width: 2px; border-radius: 2px; background: var(--ka-ink-2); }
+.ka-map i.is-loop { top: -1px; height: 6px; border-radius: 3px; background: var(--ka-go); }
+/* And what is at the place pointed at, or held: over the bar, on the screen with the words. */
+.ka-seektip {
+  position: absolute;
+  bottom: calc(100% + 1px);
+  z-index: 4;
+  max-width: min(420px, 100%);
+  padding: 4px 11px;
+  overflow: hidden;
+  border: 1px solid var(--ka-violet);
+  border-radius: 9px;
+  background: var(--ka-night-3);
+  color: var(--ka-s-text);
+  font-size: 0.88rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.ka-seektip b { margin-right: 5px; font-family: var(--font-mono); font-weight: 600; color: var(--ka-gold); }
 .ka-vol { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--text-secondary); }
 .ka-vol .ka-range { width: 96px; flex: none; }
 .ka-seg, .ka-shift {
@@ -723,6 +813,22 @@ html { background: #0d0519; touch-action: manipulation; }
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.ka-shift .ka-tuneval {
+  width: auto;
+  min-width: 6.4em;
+  padding: 0 6px;
+  border-left: 1px solid var(--border-color);
+  border-right: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#ka-keyval { min-width: 5.2em; }
+.ka-shift .ka-tuneval:disabled { background: none; cursor: default; }
+.ka-shift .ka-tuneval.is-moved { background: var(--ka-now-bg); color: var(--text-primary); font-weight: 600; }
+.ka-tune button:disabled:not(.ka-tuneval) { background: none; opacity: 0.4; cursor: default; }
 .ka-pill {
   flex: none;
   min-height: 36px;
@@ -788,6 +894,8 @@ html { background: #0d0519; touch-action: manipulation; }
   cursor: pointer;
 }
 .ka-menu button:hover { background: var(--bg-secondary); }
+.ka-menu button:disabled { opacity: 0.55; cursor: default; }
+.ka-linkfield { margin-top: 6px; font-size: 1rem; }
 .ka-menu button span { color: var(--text-secondary); font-size: 0.84rem; }
 .ka-tap {
   display: grid;
@@ -881,15 +989,16 @@ html { background: #0d0519; touch-action: manipulation; }
   .ka-stage.is-editing .ka-screenbox { container-type: inline-size; }
   .ka-stage.is-editing .ka-screen { width: min(100cqw - 12px, 560px); }
   .ka-edit { border-left: 0; border-top: 1px solid var(--ka-card-line); grid-template-rows: none; min-height: auto; }
-  .ka-rows { overflow: visible; }
+  .ka-rows, .ka-listplace { overflow: visible; }
   .ka-tap { position: sticky; top: 0; z-index: 1; }
 }
 @media (max-width: 640px) {
   .ka-bar { gap: 6px; }
   .ka-now { display: none; }
-  .ka-barbtn { padding: 0 9px; }
-  #ka-songsbtn span { display: none; }
+  .ka-barbtn:not(.ka-barbtn-icon) { padding: 0 9px; }
+  #ka-songsbtn span, #ka-listbtn span { display: none; }
   #ka-songsbtn { width: 32px; padding: 0; justify-content: center; }
+  .ka-turn-btns .ka-iconbtn { width: 34px; }
   .ka-show { padding-left: 8px; padding-right: 8px; gap: 6px; }
   .ka-screenbox { padding: 10px 8px; }
   .ka-ctl-row { gap: 6px; }
@@ -898,7 +1007,7 @@ html { background: #0d0519; touch-action: manipulation; }
   .ka-vol .ka-range { width: 72px; }
   #ka-editbtn { margin-left: 0; }
   .ka-edit-name { grid-template-columns: 1fr; }
-  .ka-pickrow .ka-btn { padding: 8px 18px; }
+  .ka-pickrow .ka-btn:not(.ka-qadd) { padding: 8px 18px; }
 }
 @media (max-width: 420px) {
   /* the sign's word steps aside for the buttons while a song is on; the microphone stays */
@@ -934,6 +1043,7 @@ html { background: #0d0519; touch-action: manipulation; }
   .ka-stage:not(.is-editing) .ka-ctl { grid-column: 1; grid-row: 2; align-content: start; }
   .ka-stage:not(.is-editing) .ka-words { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 8px; align-self: start; height: calc(100cqh - 16px); min-height: 8.5rem; }
   .ka-stage:not(.is-editing) #ka-editbtn { margin-left: 0; }
+  .ka-stage:not(.is-editing) .ka-seektip { bottom: auto; top: calc(100% + 1px); }      /* the bar is right under the video: nothing over that */
 }
 @media (min-width: 901px) and (min-aspect-ratio: 3/2) and (min-height: 521px) {
   .ka-stage.is-big:not(.is-editing) .ka-show { grid-template-columns: clamp(392px, 30vw, 520px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 12px; }
@@ -943,7 +1053,68 @@ html { background: #0d0519; touch-action: manipulation; }
   .ka-stage.is-big:not(.is-editing) .ka-words { grid-column: 2; grid-row: 1 / span 2; }
   .ka-stage.is-big:not(.is-editing) .ka-lines { font-size: clamp(1.5rem, min(8.6cqw, 19cqh), 7rem); }
   .ka-stage.is-big:not(.is-editing) #ka-editbtn { margin-left: 0; }
+  .ka-stage.is-big:not(.is-editing) .ka-seektip { bottom: auto; top: calc(100% + 1px); }
 }
+
+/* ── The evening's list ─────────────────────────────────────────────────── */
+.ka-count { min-width: 1.45em; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: var(--ka-go); color: var(--ka-go-text); font-size: 0.8rem; font-weight: 600; line-height: 1.5; text-align: center; font-variant-numeric: tabular-nums; }
+.ka-barbtn[aria-pressed="true"] { border-color: var(--ka-pink); background: var(--ka-s-btn-hi); }
+.ka-list-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ka-tonight { container-type: inline-size; padding: 11px 13px 13px; border: 1px solid var(--ka-card-line); border-radius: 16px; background: var(--ka-card); box-shadow: var(--ka-card-shadow); }
+.ka-turns { display: grid; gap: 6px; }
+.ka-turn {
+  display: grid;
+  grid-template-columns: 1.5em minmax(8em, 1fr) minmax(0, 1.7fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 5px 4px 5px 6px;
+  border: 1px solid var(--ka-card-line);
+  border-radius: 12px;
+}
+.ka-turn:first-child { border-color: var(--accent-line); background: var(--ka-now-bg); }      /* whose turn it is next */
+.ka-turn-no { color: var(--ka-ink); font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+.ka-turn-who { min-height: 38px; padding: 5px 10px; }
+.ka-turn-go {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.ka-turn-go:hover { background: var(--bg-secondary); }
+.ka-turn-go:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.ka-turn-go svg { grid-row: 1 / 3; color: var(--ka-ink); }
+.ka-turn-name, .ka-turn-by { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ka-turn-name { font-weight: 600; }
+.ka-turn-by { color: var(--text-secondary); font-size: 0.88rem; }
+.ka-turn-by:empty { display: none; }
+.ka-turn-btns { display: flex; }
+.ka-turn-btns .ka-iconbtn { width: 32px; }
+.ka-turn-btns .ka-iconbtn:disabled { background: none; opacity: 0.35; cursor: default; }
+@media (pointer: coarse) {        /* a finger wants more room than a mouse, most of all where three buttons stand side by side */
+  .ka-turn-btns .ka-iconbtn, .ka-song-add, .ka-song-rm { width: 40px; height: 40px; }
+}
+@container (max-width: 560px) {
+  .ka-turn { grid-template-columns: 1.5em minmax(0, 1fr) auto; }
+  .ka-turn-go { grid-column: 2 / -1; grid-row: 2; padding-left: 2px; }
+}
+/* Beside the show: the field and the songs, and a press puts one on the list. */
+.ka-listpane { grid-template-rows: auto minmax(0, 1fr); }
+.ka-listplace { min-height: 0; min-width: 0; padding: 2px; overflow-y: auto; overscroll-behavior: contain; }
+.ka-listplace .ka-lead, .ka-listplace .ka-musicrow, .ka-listplace .ka-song-rm, .ka-listplace #ka-tonight-h { display: none; }
+.ka-listplace .ka-list-head { justify-content: flex-end; }
+.ka-listplace .ka-song-add { margin-right: 6px; }
+.ka-listplace .ka-picker { gap: 14px; }
+.ka-listplace .ka-pickrow .ka-field { min-height: 42px; }
+.ka-listplace .ka-pickrow .ka-btn { min-height: 42px; padding: 6px 18px; font-size: 1rem; }
 
 /* ── A music file ───────────────────────────────────────────────────────── */
 /* In the foyer: the button that opens one, and what it is for. */
@@ -1050,7 +1221,7 @@ html { background: #0d0519; touch-action: manipulation; }
 /* ── Less movement, where asked for ─────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   /* !important: a letter that flickers, a beam that sweeps are named by rules more particular than these */
-  .ka-sign-word b, .ka-ball i, .ka-beam, .ka-star, .ka-line-break.is-focus span, .ka-wordsmsg[data-kind="looking"] p, .ka-blocked,
+  .ka-sign-word b, .ka-ball i, .ka-beam, .ka-star, .ka-line-break:not(.ka-line-card).is-focus span, .ka-wordsmsg[data-kind="looking"] p, .ka-blocked,
   .ka-song-go:hover .ka-disc, .ka[data-play="playing"] .ka-deck-disc, .ka[data-play="blocked"] #ka-playbtn { animation: none !important; }
   .ka-lines, .ka-line { transition: none; }
   .ka-confetti { display: none; }

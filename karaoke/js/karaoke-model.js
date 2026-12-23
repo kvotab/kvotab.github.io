@@ -14,13 +14,24 @@
      KA_MODEL.fit(ranked, dur)           the same, once the video's length is known
      KA_MODEL.firstSung(lines)           when the first line is sung
      KA_MODEL.parseLrc(text)             timed words (LRC), or plain ones
-     KA_MODEL.toLrc(song)                and back
+     KA_MODEL.toLrc(song, byWord)        and back
+     KA_MODEL.wordFile(text)             the words with a time for each word, as
+                                         the lyrics database keeps them
+     KA_MODEL.answerLines(answer)        the lines of one of its answers
      KA_MODEL.compile(lines, opts)       the lines as they are sung: rows
      KA_MODEL.at(rows, t)                what is sung at a moment
+     KA_MODEL.stretches(rows, join)      where in the song there is singing
+     KA_MODEL.repeatEnd(rows, i, dur)    until when lines sung over and over
+                                         are played, the row i the last of them
      KA_MODEL.song(obj)                  a song as the page keeps it, from
                                          anything (storage, a file)
-     KA_MODEL.fromFile(text)             a song file, or a file of words
+     KA_MODEL.fromFile(text)             a song file, a file of all the songs of
+                                         a list, or a file of words
      KA_MODEL.toFile(song)
+     KA_MODEL.toBook(songs)              all of them in one file
+     KA_MODEL.sift(songs, typed)         the songs that a few words are in
+     KA_MODEL.turns(list)                the evening's list, from anything: who
+                                         sings what, each turn with a number
      KA_MODEL.wav(channels, rate)        sound in hand as a WAV file
      KA_MODEL.voicelessName(by, name)    what to call a song's music without
                                          its singer, as a file
@@ -32,9 +43,12 @@
 
    A song's words are lines: {t, text}. t is when the line begins, in
    seconds from the video's start, or null for a line that has no time yet;
-   a timed line with no text marks where the singing stops. The database
-   (LRCLIB) times lines, not words: how a line's time is shared between its
-   words is worked out here, by their syllables.
+   a timed line with no text marks where the singing stops. A line may also
+   have w, when each of its words begins, and e, when the last of them has
+   been sung, both in seconds from t. The database (LRCLIB) has them for
+   some songs; for the others how a line's time is shared between its words
+   is worked out here, by their syllables. A song may also be moved in key
+   (key, in semitones: a music file's only) and in pace (tempo, 100 its own).
    ========================================================================== */
 
 const KA_MODEL = (() => {
@@ -329,7 +343,8 @@ const KA_MODEL = (() => {
 
   // The database's answers, the likeliest first. want: {track, artist, dur}.
   // Timed words before plain ones; then the song's name, who sings it, and
-  // a length near the video's (a recording of another length has other times).
+  // a length near the video's (a recording of another length has other times);
+  // and between two as likely the one that has a time for each word (byWord).
   // An answer says of itself whether it is the song (fits; good where its
   // words are timed too): only such an answer is taken unasked. Where the
   // performer is known, its name and the performer both have to be like
@@ -353,6 +368,10 @@ const KA_MODEL = (() => {
     return off === null ? 0 : off <= 2 ? 25 : off <= 5 ? 18 : off <= 10 ? 8 : off <= 30 ? 0 : -15;
   }
 
+  // A recording with a time for each word goes before one that is as likely and has them for its lines
+  // only. It is worth less than any step of the length's, or of a name that has more words around it.
+  const BY_WORD_WORTH = 3;
+
   function rank(answers, want) {
     const w = want || {};
     const noBrackets = (s) => String(s || '').replace(/[([][^)\]]*[)\]]/g, ' ');
@@ -362,7 +381,8 @@ const KA_MODEL = (() => {
     for (const r of answers || []) {
       if (!r || typeof r !== 'object' || seen.has(r.id)) continue;
       seen.add(r.id);
-      const timed = typeof r.syncedLyrics === 'string' && /\[\d+:\d/.test(r.syncedLyrics);
+      const byWord = r.hasWordSync === true && typeof r.lyricsfile === 'string' && /^\s+words:/m.test(r.lyricsfile);
+      const timed = byWord || (typeof r.syncedLyrics === 'string' && /\[\d+:\d/.test(r.syncedLyrics));
       const plain = typeof r.plainLyrics === 'string' && r.plainLyrics.trim().length > 0;
       if (!timed && !plain) continue;
       let name, who, sure = null;
@@ -383,11 +403,11 @@ const KA_MODEL = (() => {
       const off = lengthOff(Number(r.duration) || 0, Number(w.dur) || 0);
       out.push({
         id: r.id, track: String(r.trackName || ''), artist: String(r.artistName || ''), album: String(r.albumName || ''),
-        dur: Number(r.duration) || 0, timed, name, who, off, blind: sure !== null,
-        score: (timed ? 50 : 10) + 30 * name + 20 * who + lengthWorth(off),
+        dur: Number(r.duration) || 0, timed, byWord, name, who, off, blind: sure !== null,
+        score: (timed ? 50 : 10) + (byWord ? BY_WORD_WORTH : 0) + 30 * name + 20 * who + lengthWorth(off),
         good: timed && (sure === null ? name >= 0.6 && who >= 0.4 : sure),
         fits: sure === null ? name >= 0.5 && who >= 0.3 : sure,
-        text: timed ? r.syncedLyrics : r.plainLyrics,
+        text: (timed ? r.syncedLyrics : r.plainLyrics) || '', file: byWord ? r.lyricsfile : '',
       });
     }
     return out.sort((a, b) => b.score - a.score);
@@ -430,6 +450,52 @@ const KA_MODEL = (() => {
 
   // ── LRC: timed words as text ─────────────────────────────────────────────
   const cleanText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const cents = (x) => Math.round(x * 100) / 100;
+
+  // ── Words with times of their own ────────────────────────────────────────
+  // w holds for as many words as it was made for. A line whose words are others but as many keeps it, word
+  // for word; in a line with more words or fewer they share the line's time by their syllables.
+  const LONGEST = 600;                      // seconds from a line's start: no line is longer
+  const wordsIn = (s) => cleanText(s).split(' ').filter(Boolean);
+  function ownTimes(l, n) {
+    const w = l && l.w;
+    if (!Array.isArray(w) || !w.length || w.length !== n) return null;
+    for (let k = 0; k < n; k++) if (typeof w[k] !== 'number' || !(w[k] >= (k ? w[k - 1] : 0)) || w[k] > LONGEST) return null;
+    return w;
+  }
+  const ownEnd = (l) => (l && typeof l.e === 'number' && l.e > 0 && l.e <= LONGEST ? l.e : 0);
+  const byWord = (lines) => (lines || []).some((l) => l && !!ownTimes(l, wordsIn(l.text).length));
+
+  // When each word of a text begins, from the pieces ({text, t}) that a file cuts it into, in the order they
+  // are sung: a word begins with the piece its first letter is in. A piece is a word as a rule; it may be
+  // less (a syllable), or more. null where the pieces do not make up the text, or do not come in order.
+  function wordTimes(s, pieces) {
+    const at = [];
+    let all = '', last = 0;
+    for (const p of pieces) {
+      if (!(p.t >= last)) return null;
+      last = p.t;
+      const own = String(p.text).replace(/\s+/g, '');
+      for (let i = 0; i < own.length; i++) at.push(p.t);
+      all += own;
+    }
+    const words = wordsIn(s);
+    if (!words.length || all !== words.join('')) return null;
+    let k = 0;
+    return words.map((w) => { const t = at[k]; k += w.length; return t; });
+  }
+
+  // A line that begins at t, or, where its pieces say when each word does, when its first word does; end is
+  // when its last word has been sung, 0 where nothing says.
+  function lineOf(t, s, pieces, end) {
+    const words = cleanText(s);
+    const at = pieces && pieces.length ? wordTimes(words, pieces) : null;
+    const line = { t: cents(at ? at[0] : t), text: words };
+    if (at) line.w = at.map((x) => cents(Math.max(0, x - line.t)));
+    const e = end > 0 ? cents(end - line.t) : 0;
+    if (e > 0 && !(at && e < line.w[line.w.length - 1])) line.e = e;
+    return line;
+  }
 
   function parseLrc(text) {
     const meta = {};
@@ -450,28 +516,170 @@ const KA_MODEL = (() => {
         if (t) plain.push({ t: null, text: t });
         continue;
       }
-      // times inside a line (<00:12.30>) time its words: a line's own time is all that is kept
-      const words = cleanText(s.replace(/<\d{1,3}:\d{1,2}(?:[.:,]\d{1,3})?>/g, ' '));
-      for (const t of times) timed.push({ t, text: words });
+      // times inside a line, each before a word ([00:12.00] <00:12.30> one <00:12.80> two <00:13.10>); one at
+      // the end is when the last word has been sung
+      const cut = s.split(/<(\d{1,3}):(\d{1,2})(?:[.:,](\d{1,3}))?>/);
+      const words = cleanText(cut.filter((x, k) => k % 4 === 0).join(' '));
+      if (cut.length === 1) { for (const t of times) timed.push({ t, text: words }); continue; }
+      const pieces = [{ text: cut[0], t: times[0] }];
+      for (let k = 1; k + 3 < cut.length; k += 4) pieces.push({ text: cut[k + 3], t: Number(cut[k]) * 60 + Number(cut[k + 1]) + (cut[k + 2] ? Number('0.' + cut[k + 2]) : 0) });
+      const tail = pieces[pieces.length - 1];
+      const l = lineOf(times[0], words, cleanText(pieces[0].text) ? pieces : pieces.slice(1), cleanText(tail.text) ? 0 : tail.t);
+      // a line sung more than once has a time for each: its words come as they do the first time
+      for (const t of times) timed.push(Object.assign({}, l, { t: Math.max(0, l.t + t - times[0]) }));
     }
     if (!timed.length) return { lines: plain, meta, timed: false };
     const shift = Number(meta.offset);       // [offset:+500]: the words half a second sooner
     if (Number.isFinite(shift) && shift) for (const l of timed) l.t = Math.max(0, l.t - shift / 1000);
     timed.forEach((l, i) => { l.n = i; });
     timed.sort((a, b) => a.t - b.t || a.n - b.n);
-    for (const l of timed) { l.t = Math.round(l.t * 100) / 100; delete l.n; }
+    for (const l of timed) { l.t = cents(l.t); delete l.n; }
     return { lines: timed, meta, timed: true };
   }
 
-  function toLrc(song) {
+  // byWord: with a time before each word where a line has them. Players that know such times fill the words by
+  // them; one that does not may show them as they stand, so they are written only where they are asked for.
+  function toLrc(song, byWord) {
     const out = [];
     if (song.name) out.push('[ti:' + song.name + ']');
     if (song.artist) out.push('[ar:' + song.artist + ']');
     if (song.dur > 0) out.push('[length:' + clock(song.dur) + ']');
     for (const l of song.lines || []) {
-      out.push(typeof l.t === 'number' ? '[' + stamp(l.t) + ']' + (l.text ? ' ' + l.text : '') : l.text);
+      const words = wordsIn(l.text);
+      const w = byWord && typeof l.t === 'number' ? ownTimes(l, words.length) : null;
+      if (w) {
+        const end = ownEnd(l);
+        out.push('[' + stamp(l.t) + '] ' + words.map((x, k) => '<' + stamp(l.t + w[k]) + '> ' + x).join(' ') + (end ? ' <' + stamp(l.t + end) + '>' : ''));
+      } else out.push(typeof l.t === 'number' ? '[' + stamp(l.t) + ']' + (l.text ? ' ' + l.text : '') : l.text);
     }
     return out.join('\n') + '\n';
+  }
+
+  // ── Word files ───────────────────────────────────────────────────────────
+  // The database keeps the words of some songs with a time for each word, as a file in YAML (a "lyricsfile",
+  // version 1.0). Read here is as much of YAML as such a file is written in: names with values, lists of them,
+  // and texts that are plain, between quotes, or a block of lines after | or >. Everything read is a text, a
+  // list or an object of those. Whatever else there is (a name twice, an anchor, a tag, a text between quotes
+  // that goes on over the line's end, more depth or length than a song has) and the file is refused whole.
+  const YAML_MOST = 2e6, YAML_DEEP = 6;
+  function yaml(str) {
+    const src = String(str == null ? '' : str).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    if (src.length > YAML_MOST) throw new Error('too long');
+    const lines = src.split('\n');
+    let n = 0;
+    if (/^---\s*$/.test(lines[0])) n = 1;
+    const bad = (why) => { throw new Error('line ' + (n + 1) + ': ' + why); };
+    // the next line that says something: the column it begins in, and what it says
+    const next = () => {
+      while (n < lines.length && /^\s*(?:#.*)?$/.test(lines[n])) n++;
+      if (n >= lines.length) return null;
+      const at = lines[n].search(/[^ ]/);
+      return { at, s: lines[n].slice(at) };
+    };
+    const ESC = { n: '\n', t: '\t', r: '\r', 0: '\0', a: '\x07', b: '\b', e: '\x1b', f: '\f', v: '\v', ' ': ' ', '"': '"', '/': '/', '\\': '\\', N: '\x85', _: '\xa0', L: '\u2028', P: '\u2029' };
+    const scalar = (v) => {
+      if (v[0] === "'") {
+        const m = v.match(/^'((?:[^']|'')*)'\s*(?:\s#.*)?$/);
+        return m ? m[1].replace(/''/g, "'") : bad('a quote that does not end');
+      }
+      if (v[0] === '"') {
+        const m = v.match(/^"((?:[^"\\]|\\.)*)"\s*(?:\s#.*)?$/);
+        if (!m) bad('a quote that does not end');
+        return m[1].replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(.))/g, (all, x, u, U, c) => {
+          if (c !== undefined) return ESC[c] === undefined ? bad('an escape') : ESC[c];
+          const code = parseInt(x || u || U, 16);
+          return code <= 0x10ffff ? (U ? String.fromCodePoint(code) : String.fromCharCode(code)) : bad('an escape');
+        });
+      }
+      const plain = v.replace(/\s+#.*$/, '').trim();
+      if (plain === '[]') return [];
+      if (plain === '{}') return {};
+      if (/^[[\]{}&*!|>%@`,]/.test(plain) || /^[?:-](\s|$)/.test(plain) || /:(\s|$)/.test(plain)) bad('no plain text');
+      return plain === '~' || plain === 'null' ? '' : plain;
+    };
+    // the lines after | (kept as they are) or > (put together into one)
+    const block = (head, parent) => {
+      const m = head.match(/^([|>])(?:([1-9])?([+-])?|([+-])([1-9]))\s*(?:\s#.*)?$/);
+      if (!m) bad('no block');
+      const got = [];
+      let at = m[2] || m[5] ? parent + Number(m[2] || m[5]) : -1;
+      for (; n < lines.length; n++) {
+        if (/^ *$/.test(lines[n])) { got.push(''); continue; }
+        const from = lines[n].search(/[^ ]/);
+        if (at < 0) { if (from <= parent) break; at = from; }
+        if (from < at) break;
+        got.push(lines[n].slice(at));
+      }
+      while (got.length && !got[got.length - 1]) got.pop();
+      return m[1] === '|' ? got.join('\n') : got.map((l, k) => (k === 0 ? l : !l ? '\n' : got[k - 1] ? ' ' + l : l)).join('');
+    };
+    // what stands after "name:" or "-" on a line of its own column, that line being read already
+    const value = (rest, parent, list, deep) => {
+      const v = rest.trim();
+      if (v && v[0] !== '#') return /^[|>]/.test(v) ? block(v, parent) : scalar(v);
+      const l = next();
+      if (l && l.at > parent) return node(l.at, deep + 1);
+      if (l && list && l.at === parent && /^-(\s|$)/.test(l.s)) return node(l.at, deep + 1);      // a list may begin in its name's own column
+      return '';
+    };
+    const node = (at, deep) => {
+      if (deep > YAML_DEEP) bad('too deep');
+      const list = /^-(\s|$)/.test(next().s);
+      const out = list ? [] : Object.create(null);
+      for (;;) {
+        const l = next();
+        if (!l || l.at < at) return out;
+        if (l.at > at) bad('further in than the line before it');
+        if (list) {
+          const m = l.s.match(/^-(\s+)?(.*)$/);
+          if (!m || (m[2] && !m[1])) return deep > 0 ? out : bad('no item of the list');      // the list was a name's, in that name's column: another name follows
+          if (/^[A-Za-z_][\w-]*:(\s|$)/.test(m[2])) {
+            const to = at + 1 + m[1].length;
+            lines[n] = ' '.repeat(to) + m[2];      // an item that is an object: its first name, in the column of the others
+            out.push(node(to, deep + 1));
+          } else { n++; out.push(value(m[2] || '', at, false, deep)); }
+        } else {
+          const m = l.s.match(/^([A-Za-z_][\w-]*):(?:\s+(.*))?$/);
+          if (!m) bad('no name');
+          if (m[1] in out) bad('a name twice');
+          n++;
+          out[m[1]] = value(m[2] || '', at, true, deep);
+        }
+      }
+    };
+    const first = next();
+    const all = first ? node(first.at, 0) : null;
+    if (next()) bad('more than one thing');
+    return all;
+  }
+
+  // Such a file's lines, those that have a time: {lines, timed, byWord}; null where it cannot be read, is of
+  // another version than 1.0 (which may mean another thing by the same words), or has no timed line.
+  function wordFile(str) {
+    let o = null;
+    try { o = yaml(str); } catch (e) { return null; }
+    if (!o || Array.isArray(o) || o.version !== '1.0' || !Array.isArray(o.lines)) return null;
+    if (o.metadata && o.metadata.instrumental === 'true') return null;
+    const secs = (v) => (typeof v === 'string' && /^\d{1,8}$/.test(v) ? Number(v) / 1000 : null);
+    const lines = [];
+    for (const l of o.lines) {
+      const t = l && typeof l === 'object' && typeof l.text === 'string' ? secs(l.start_ms) : null;
+      if (t === null) continue;
+      const parts = Array.isArray(l.words) ? l.words.map((x) => ({ text: x && typeof x.text === 'string' ? x.text : '', t: x ? secs(x.start_ms) : null })) : [];
+      lines.push(lineOf(t, l.text, parts.every((p) => p.t !== null) ? parts : [], parts.length ? secs(l.end_ms) || 0 : 0));
+    }
+    if (!lines.length) return null;
+    lines.forEach((l, i) => { l.n = i; });
+    lines.sort((a, b) => a.t - b.t || a.n - b.n);
+    lines.forEach((l) => { delete l.n; });
+    return { lines, timed: true, byWord: byWord(lines) };
+  }
+
+  // The lines of one of the database's answers (KA_MODEL.rank): word by word where it has them so, or else line
+  // by line, or with no times at all.
+  function answerLines(r) {
+    const p = r && r.file ? wordFile(r.file) : null;
+    return p && p.byWord ? p : Object.assign({ byWord: false }, parseLrc(r ? r.text : ''));
   }
 
   // ── How a line is sung ───────────────────────────────────────────────────
@@ -514,23 +722,35 @@ const KA_MODEL = (() => {
   const BREAK_GAP = 9;      // a silence this long is shown as a break in the song
   const LEAD = 3;           // a line is shown this long before it begins, at the most
 
+  // A word with a time of its own fills until the next one begins, and no longer than this: what is left is
+  // a pause, not a note held (nothing says when a word ends).
+  const wordMost = (w) => 0.6 + 0.9 * Math.max(1, syllables(w));
+  // The words of a line sung in span seconds, by their own times: each with the part of the span it is sung in.
+  function wordsAt(words, w, span) {
+    return words.map((x, k) => {
+      const to = k + 1 < words.length ? Math.min(w[k + 1], w[k] + wordMost(x)) : span;
+      return { text: x, a: Math.min(1, w[k] / span), e: Math.min(1, to / span) };
+    });
+  }
+
   // The lines as rows to sing: those with a time, in order of time. A row
   // of kind 'line' has when it begins (t0), when its last word has been sung
   // (t1) and its words; a row of kind 'break' is a silence long enough to
-  // show. opts.shift moves every time; opts.dur is the video's length.
+  // show, before the singing begins as well as in it. opts.shift moves every
+  // time; opts.dur is the video's length.
   function compile(lines, opts) {
     const shift = Number(opts && opts.shift) || 0;
     const dur = Number(opts && opts.dur) || 0;
     const timed = [];
     (lines || []).forEach((l, i) => {
-      if (l && typeof l.t === 'number' && Number.isFinite(l.t)) timed.push({ i, t: Math.max(0, l.t + shift), text: cleanText(l.text) });
+      if (l && typeof l.t === 'number' && Number.isFinite(l.t)) timed.push({ i, t: Math.max(0, l.t + shift), text: cleanText(l.text), w: ownTimes(l, wordsIn(l.text).length), e: ownEnd(l) });
     });
     timed.sort((a, b) => a.t - b.t || a.i - b.i);
     // seconds a syllable in this song: from the lines that the next follows closely
     const per = [];
     for (let k = 0; k + 1 < timed.length; k++) {
       if (!timed[k].text) continue;
-      const r = (timed[k + 1].t - timed[k].t) / syllablesOf(timed[k].text);
+      const r = (timed[k].e || timed[k + 1].t - timed[k].t) / syllablesOf(timed[k].text);
       if (r >= 0.12 && r <= 0.9) per.push(r);
     }
     const sps = per.length >= 3 ? median(per) : 0.36;
@@ -542,24 +762,52 @@ const KA_MODEL = (() => {
       const next = k + 1 < timed.length ? timed[k + 1].t : (dur > a.t ? dur : Infinity);
       const room = next - a.t;
       const need = Math.max(1, syllablesOf(a.text) * sps);
+      const words = wordsIn(a.text);
+      // the words' own times, where they all come before the next line does (in a line timed again by hand they may not)
+      const last = a.w ? a.w[a.w.length - 1] : 0;
+      const w = a.w && last < room - 0.05 ? a.w : null;
       let t1;
-      if (!Number.isFinite(room)) t1 = a.t + need * 1.25;
+      if (w) t1 = a.t + Math.min(room, Math.max(last + 0.2, a.e || last + Math.max(0.3, syllablesOf(words[words.length - 1]) * sps * 1.25)));
+      else if (a.e && a.e < room) t1 = a.t + Math.max(0.3, a.e);                   // when the line's last word has been sung is known, if not each word's time
+      else if (!Number.isFinite(room)) t1 = a.t + need * 1.25;
       else if (room > need * 1.6 + 1) t1 = a.t + need * 1.25;                    // a pause after the line: it is not sung all the way to the next
       else t1 = a.t + Math.max(Math.min(room, 0.3), room - Math.min(0.35, room * 0.12));
       const gap = a.t - end;
-      if (rows.length && gap >= BREAK_GAP) rows.push({ kind: 'break', i: -1, t0: end + 1, t1: a.t - LEAD, text: '', words: [], gap: 0, count: false });
-      rows.push({ kind: 'line', i: a.i, t0: a.t, t1, text: a.text, words: wordsOf(a.text), gap, count: gap >= COUNT_GAP });
+      if (gap >= BREAK_GAP) rows.push({ kind: 'break', i: -1, t0: rows.length ? end + 1 : 0, t1: a.t - LEAD, text: '', words: [], gap: 0, count: false });
+      rows.push({ kind: 'line', i: a.i, t0: a.t, t1, text: a.text, words: w ? wordsAt(words, w, t1 - a.t) : wordsOf(a.text), gap, count: gap >= COUNT_GAP });
       end = t1;
     }
     return rows;
   }
 
+  // Where in the song there is singing: its lines put together into stretches ({t0, t1}), those with no more
+  // than join seconds of silence between them in one.
+  function stretches(rows, join) {
+    const out = [];
+    for (const r of rows || []) {
+      if (r.kind !== 'line') continue;
+      const last = out[out.length - 1];
+      if (last && r.t0 - last.t1 <= join) last.t1 = r.t1;
+      else out.push({ t0: r.t0, t1: r.t1 });
+    }
+    return out;
+  }
+
+  // Until when the last of some lines sung over and over is played: a moment after it, but not into the line that
+  // follows it closely, nor to the song's very end (dur, where it is known), where a player would stop.
+  function repeatEnd(rows, i, dur) {
+    const r = rows[i], next = rows[i + 1];
+    const to = Math.min(r.t1 + 0.4, next ? Math.max(r.t1, next.t0 - 0.05) : Infinity);
+    return dur > 0 ? Math.min(to, dur - 0.4) : to;
+  }
+
   // What is sung at time t. focus is the row to look at: the one being
   // sung, or the next one once it is near. state says which: 'up' (not yet
   // begun; count is 3, 2, 1 where it is counted in), 'now' (frac of it sung,
-  // word and wfrac the word and how much of it), 'done', or 'break'.
+  // word and wfrac the word and how much of it), 'done', or 'break'. left is
+  // how long it is, in a break or before a line, until there is singing again.
   function at(rows, t) {
-    const none = { focus: -1, state: 'none', frac: 0, word: -1, wfrac: 0, count: 0 };
+    const none = { focus: -1, state: 'none', frac: 0, word: -1, wfrac: 0, count: 0, left: 0 };
     if (!rows || !rows.length) return none;
     let lo = 0, hi = rows.length - 1, i = -1;
     while (lo <= hi) {
@@ -578,19 +826,19 @@ const KA_MODEL = (() => {
     const row = rows[f];
     if (row.kind === 'break') {
       const span = Math.max(0.01, row.t1 - row.t0);
-      return { focus: f, state: 'break', frac: Math.min(1, Math.max(0, (t - row.t0) / span)), word: -1, wfrac: 0, count: 0 };
+      return { focus: f, state: 'break', frac: Math.min(1, Math.max(0, (t - row.t0) / span)), word: -1, wfrac: 0, count: 0, left: rows[f + 1] ? Math.max(0, rows[f + 1].t0 - t) : 0 };
     }
     if (t < row.t0) {
       const left = row.t0 - t;
-      return { focus: f, state: 'up', frac: 0, word: -1, wfrac: 0, count: row.count && left <= COUNT_SECS ? Math.max(1, Math.ceil(left)) : 0 };
+      return { focus: f, state: 'up', frac: 0, word: -1, wfrac: 0, count: row.count && left <= COUNT_SECS ? Math.max(1, Math.ceil(left)) : 0, left };
     }
-    if (t >= row.t1) return { focus: f, state: 'done', frac: 1, word: row.words.length, wfrac: 0, count: 0 };
+    if (t >= row.t1) return { focus: f, state: 'done', frac: 1, word: row.words.length, wfrac: 0, count: 0, left: 0 };
     const frac = (t - row.t0) / Math.max(0.01, row.t1 - row.t0);
     let word = 0;
     while (word + 1 < row.words.length && row.words[word + 1].a <= frac) word++;
     const w = row.words[word];
     const wfrac = w ? Math.min(1, Math.max(0, (frac - w.a) / Math.max(1e-6, w.e - w.a))) : 0;
-    return { focus: f, state: 'now', frac, word, wfrac, count: 0 };
+    return { focus: f, state: 'now', frac, word, wfrac, count: 0, left: 0 };
   }
 
   // ── A song, as the page keeps it ─────────────────────────────────────────
@@ -603,7 +851,13 @@ const KA_MODEL = (() => {
     for (const l of list.slice(0, 2000)) {
       if (!l || typeof l !== 'object') continue;
       const t = l.t === null || l.t === undefined || l.t === '' ? null : Number(l.t);
-      out.push({ t: t !== null && Number.isFinite(t) ? Math.round(Math.min(86400, Math.max(0, t)) * 100) / 100 : null, text: text(l.text, 300) });
+      const line = { t: t !== null && Number.isFinite(t) ? cents(Math.min(86400, Math.max(0, t))) : null, text: text(l.text, 300) };
+      if (line.t !== null && line.text) {
+        const w = ownTimes(l, wordsIn(line.text).length), e = ownEnd(l);
+        if (w) line.w = w.map(cents);
+        if (e && !(w && cents(e) < line.w[line.w.length - 1])) line.e = cents(e);
+      }
+      out.push(line);
     }
     return out;
   }
@@ -618,6 +872,10 @@ const KA_MODEL = (() => {
     return first;
   }
 
+  // How far a song's key can be moved, in semitones, and how slow and how fast it can be, in parts of a hundred.
+  const KEY_MOST = 6, TEMPO_LEAST = 50, TEMPO_MOST = 150;
+  const tempoOf = (v) => Math.round(num(v, TEMPO_LEAST, TEMPO_MOST, 100));
+
   // Whatever is handed in (kept storage, a file somebody made) becomes a
   // song with every field of the right kind, or null without a video's id
   // or a music file's. A music file's song has, beside what a video's has:
@@ -626,9 +884,14 @@ const KA_MODEL = (() => {
   // where a second file is the song without the singer), pair {name, lag}
   // (that second file, and by how many samples it begins later than the
   // first), model (which model told the singer from the music: 'spleeter'
-  // or 'demucs', and '' where none has) and singer (0 to 100: how much of
-  // the singer is heard).
+  // or 'demucs', and '' where none has), singer (0 to 100: how much of
+  // the singer is heard) and key (by how many semitones it is moved).
+  // A file from anywhere may also hold what no text and no number can be
+  // made of ({"toString": 1}): that is no song.
   function song(o) {
+    try { return asSong(o); } catch (e) { return null; }
+  }
+  function asSong(o) {
     if (!o || typeof o !== 'object') return null;
     const file = FILE_ID.test(String(o.v || ''));
     if (!file && !ID.test(String(o.v || ''))) return null;
@@ -636,13 +899,14 @@ const KA_MODEL = (() => {
       ? { v: String(o.alt.v), title: text(o.alt.title, 200), shift: num(o.alt.shift, -600, 600, 0) } : null;
     const src = o.src && typeof o.src === 'object'
       ? { from: text(o.src.from, 20), id: num(o.src.id, 0, 1e12, 0), track: text(o.src.track, 200), artist: text(o.src.artist, 200),
-        dur: num(o.src.dur, 0, 86400, 0), chosen: o.src.chosen === true }     // the recording's length; chosen: by somebody, not by the page
+        dur: num(o.src.dur, 0, 86400, 0), chosen: o.src.chosen === true,     // the recording's length; chosen: by somebody, not by the page
+        by: o.src.by === 'word' || o.src.by === 'line' ? o.src.by : '' }        // what the database times in it: each word, or each line ('' where nobody has asked)
       : null;
     const orig = Array.isArray(o.orig) ? linesOf(o.orig) : null;
     const out = {
       v: String(o.v), title: text(o.title, 200), by: text(o.by, 200),
       name: text(o.name, 200), artist: text(o.artist, 200),
-      dur: num(o.dur, 0, 86400, 0), shift: num(o.shift, -600, 600, 0),
+      dur: num(o.dur, 0, 86400, 0), shift: num(o.shift, -600, 600, 0), tempo: tempoOf(o.tempo),
       lines: linesOf(o.lines), orig: orig && orig.length ? orig : null, src,
       alt, useAlt: !!(alt && o.useAlt), at: num(o.at, 0, 1e15, 0),
     };
@@ -654,6 +918,7 @@ const KA_MODEL = (() => {
       out.pair = out.voice === 'file' && o.pair && typeof o.pair === 'object' ? { name: text(o.pair.name, 200), lag: Math.round(num(o.pair.lag, -441000, 441000, 0)) } : null;
       if (out.voice === 'file' && !out.pair) out.voice = '';
       out.singer = Math.round(num(o.singer, 0, 100, 100));
+      out.key = Math.round(num(o.key, -KEY_MOST, KEY_MOST, 0));
     }
     return out;
   }
@@ -668,14 +933,20 @@ const KA_MODEL = (() => {
     });
   }
 
-  // A file opened: a song of this page ({kind: 'song'}), or words alone,
-  // LRC or plain ({kind: 'words'}); null for a file with neither.
+  // A file opened: a song of this page ({kind: 'song'}), all the songs of a
+  // list ({kind: 'songs'}), or words alone, LRC or plain ({kind: 'words'});
+  // null for a file with none of them.
   function fromFile(str) {
     const s = String(str == null ? '' : str).replace(/^\uFEFF/, '');
     if (/^\s*\{/.test(s)) {
       let o = null;
       try { o = JSON.parse(s); } catch (e) { return null; }
       if (o && Array.isArray(o.lyricRows)) { const sg = fromOld(o); return sg ? { kind: 'song', song: sg } : null; }
+      if (o && o.kvotKaraoke && Array.isArray(o.songs)) {
+        const songs = [];
+        for (const x of o.songs) { const sg = song(x && x.orig === 'lines' ? Object.assign({}, x, { orig: x.lines }) : x); if (sg && !songs.some((s) => s.v === sg.v)) songs.push(sg); }
+        return songs.length ? { kind: 'songs', songs } : null;
+      }
       if (o && o.kvotKaraoke && o.song) { const sg = song(o.song); return sg ? { kind: 'song', song: sg } : null; }
       return null;
     }
@@ -683,11 +954,46 @@ const KA_MODEL = (() => {
     return p.lines.length ? { kind: 'words', lines: linesOf(p.lines), timed: p.timed, meta: p.meta } : null;
   }
 
+  // All the songs of a list in one file, each with everything the page keeps of it. The music of a music file is not in it.
+  function toBook(songs) {
+    const same = (s) => !!s.orig && JSON.stringify(s.orig) === JSON.stringify(s.lines);      // words as they came are not written twice
+    return JSON.stringify({ kvotKaraoke: 2, songs: songs.map(song).filter(Boolean).map((s) => (same(s) ? Object.assign({}, s, { orig: 'lines' }) : s)) }) + '\n';
+  }
+
+  // ── The evening's list ───────────────────────────────────────────────────
+  // A turn: who sings, and what. The song is told by its video or its music file, and by what it was called
+  // where the turn was taken: a song that was found, and not sung yet, is in no other list. Checked as a song is.
+  const TURNS_MOST = 100;
+  function turn(o) {
+    const v = String((o && typeof o === 'object' && o.v) || '');
+    if (!FILE_ID.test(v) && !ID.test(v)) return null;
+    return { id: Math.round(num(o.id, 0, 1e9, 0)), v, who: text(o.who, 60), name: text(o.name, 200), artist: text(o.artist, 200), title: text(o.title, 200), by: text(o.by, 200) };
+  }
+  // All of them, a hundred at the most, each with a number that no other has.
+  function turns(list) {
+    const out = (Array.isArray(list) ? list : []).map(turn).filter(Boolean).slice(0, TURNS_MOST);
+    const taken = new Set();
+    let top = out.reduce((m, x) => Math.max(m, x.id), 0);
+    for (const x of out) {
+      if (!x.id || taken.has(x.id)) x.id = ++top;
+      taken.add(x.id);
+    }
+    return out;
+  }
+  // The songs that a few typed words are in: each of the words, in what a song is called, who sings it, what its
+  // video is called or its file. A word half typed is found; no word at all is in every song.
+  function sift(songs, q) {
+    const words = fold(q).split(' ').filter(Boolean);
+    if (!words.length) return songs;
+    return songs.filter((s) => { const all = fold([s.name, s.artist, s.title, s.by, s.file ? s.file.name : ''].join(' ')); return words.every((w) => all.includes(w)); });
+  }
+
+  // A song as a file: opened again it is the same song.
   function toFile(sg) {
     const s = song(sg);
-    const o = { v: s.v, title: s.title, by: s.by, name: s.name, artist: s.artist, dur: s.dur, shift: s.shift, alt: s.alt, src: s.src, lines: s.lines };
-    // a music file's song: the words and the file's name. The music is not in it, nor the singer's voice told from it.
-    if (s.file) { delete o.alt; o.file = s.file; }
+    const o = { v: s.v, title: s.title, by: s.by, name: s.name, artist: s.artist, dur: s.dur, shift: s.shift, tempo: s.tempo, alt: s.alt, src: s.src, lines: s.lines };
+    // a music file's song: the words, its key and the file's name. The music is not in it, nor the singer's voice told from it.
+    if (s.file) { delete o.alt; o.file = s.file; o.key = s.key; }
     return JSON.stringify({ kvotKaraoke: 2, song: o }, null, 1) + '\n';
   }
 
@@ -789,9 +1095,9 @@ const KA_MODEL = (() => {
 
   return {
     ID, FILE_ID, isFile, fileId, fileTitle, audioTags, fold, videoId, stripJunk, channelName, guessSong, lyricQueries, likeness, rank, fit, firstSung, VOICELESS,
-    clock, stamp, shortStamp, parseTime, parseLrc, toLrc,
-    syllables, syllablesOf, wordsOf, compile, at, COUNT_SECS, LEAD,
-    song, linesOf, fromOld, fromFile, toFile, wav, voicelessName, wikidataHits, wikidataNames,
+    clock, stamp, shortStamp, parseTime, parseLrc, toLrc, yaml, wordFile, answerLines, byWord,
+    syllables, syllablesOf, wordsOf, compile, at, stretches, repeatEnd, COUNT_SECS, LEAD, KEY_MOST, TEMPO_LEAST, TEMPO_MOST,
+    song, linesOf, fromOld, fromFile, toFile, toBook, turn, turns, TURNS_MOST, sift, wav, voicelessName, wikidataHits, wikidataNames,
   };
 })();
 

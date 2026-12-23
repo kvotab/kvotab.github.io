@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
-"""karaoke.html in Safari's engine, on macOS: a music file of one's own.
+"""karaoke.html in Safari's engine, on macOS.
 
 A page in Safari's engine is a WKWebView: the program of the drawing game's
 tests (cyklar/tests/webkit-phone.swift, built here with swiftc), a window off
-every screen that does what it is told over its pipes. Two sections:
+every screen that does what it is told over its pipes. Three sections:
+
+song     A video's song on a phone's screen, with test-ui.py's stand-ins for
+         YouTube's player and the lyrics database: its words found and
+         filled by a time for each word, the wait before the singing and the
+         way past it, a line gone to and in the middle of its box whatever
+         the browser scrolls, the bar with its map and its tip, lines
+         repeated, every control on the screen; a link to it packed and
+         read there, and one that was packed elsewhere opened; tonight's
+         list; and the worklet that moves a music file's key, given a tone
+         and rendered to memory, where nothing sounds. Run by default.
 
 file     A music file, made in the page (tones, as test-ui.py's are), is
          handed to the page's own field for one. Checked: Safari's engine
@@ -88,6 +98,27 @@ QUIET = r"""
   window.__quiet = true;
 })();
 """
+# A link to Lamplight with words of somebody's own, packed by the page's own code in Node: seven lines, deflated.
+LINK = ('v=vWORDS00001&w=d.Tc69DcIwFATgVZ6ufkKIX5ENkEKHaKIUBqwE_OIg20mDGIOaJtR0LOCFGAGZiu503xV3hUWGXDUXOVV1AEMhw7bWlCtnPBiCrCgmM0Z-7jxd4pNMfBu_b91RB_o87i-UXExW'
+        'jPZQUxc0xcFRMqtCSDadMna6IW8UeYnDwaifn8j0cRD5bZaMta20JSXiUzMbj-aMlBYLxqZ1VWspvnvt_g8kX44ZzZ8rkYCyvH0B.aedd0407')
+LINES = [[24, 'Ljus på köksbordet \U0001F56F'], [29, 'och ute är det natt'], [33, 'Vem ska släcka det i kväll'], [37, 'Ingen alls'], [40.5, ''], [66, 'Morgon över köksbordet'], [70, 'morgon överallt']]
+# A tone (hertz) through the worklet that moves the key, rendered to memory and never played: how loud it is where it was and where it is
+# to be (ratio times as high), a second after it has begun, and by how many samples what comes out is late.
+SHIFT = r"""((hz, ratio) => (async () => {
+  const ctx = new OfflineAudioContext(2, 44100 * 3, 44100), tone = ctx.createBuffer(1, 44100 * 3, 44100), d = tone.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = 0.25 * Math.sin(2 * Math.PI * hz * i / 44100);
+  await ctx.audioWorklet.addModule('./karaoke/js/karaoke-shift.js');
+  await ctx.audioWorklet.addModule('data:text/javascript,' + encodeURIComponent("registerProcessor('echo', class extends AudioWorkletProcessor { constructor() { super(); this.port.onmessage = (e) => this.port.postMessage(e.data); } process() { return true; } })"));
+  const node = new AudioWorkletNode(ctx, 'ka-shift', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }), echo = new AudioWorkletNode(ctx, 'echo'), src = ctx.createBufferSource();
+  const said = (n) => new Promise((r) => { n.port.onmessage = (e) => r(e.data); }), late = said(node), back = said(echo);
+  node.port.postMessage({ flush: true, ratio });
+  echo.port.postMessage('read');
+  await back;      // the sound's side reads what it is told in order: when this has come back the worklet knows its ratio, before anything is rendered
+  src.buffer = tone; src.connect(node); node.connect(ctx.destination); src.start();
+  const { delay } = await late, out = await ctx.startRendering();
+  const loud = (f, ch) => { const x = out.getChannelData(ch); let s = 0, c = 0; for (let i = 0; i < 44100; i++) { const a = 2 * Math.PI * f * i / 44100; s += x[44100 + i] * Math.sin(a); c += x[44100 + i] * Math.cos(a); } return Math.round(2 * Math.hypot(s, c) / 44100 * 1000) / 1000; };
+  return [delay, [0, 1].map((ch) => [loud(hz, ch), loud(hz * ratio, ch)])];
+})())"""
 # The file handed to the page's own field for a music file, as a chosen one is.
 OPEN = "((f) => { const dt = new DataTransfer(); dt.items.add(f); const i = document.getElementById('ka-audiofile'); i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true })); return true; })"
 
@@ -318,6 +349,96 @@ async def file():
             await w.quit()
 
 
+# ── A video's song in Safari's engine ───────────────────────────────────────
+
+async def moved(w, t):
+    """The video, which stands still, is at t, the page has drawn that, and the lines have slid to their places."""
+    await w.js(f"(__yt.players[0].pauseVideo(), __yt.players[0].t = {t}, 1)")
+    ok = await w.until(f"KA.inspect().time === {t} && KA.inspect().goal === -1", 5)
+    await w.js("(s => (s.value = s.value > 500 ? 0 : 1000, 1))(document.getElementById('ka-seek'))")      # the bar, put elsewhere: the page puts it right as it draws
+    ok = await w.until(f"Number(document.getElementById('ka-seek').value) === Math.round({t} / KA.inspect().dur * 1000)", 5) and ok
+    if not (await w.until(T.AT_REST, 5) and ok):
+        raise RuntimeError(f'{w.name}: the page has not drawn {t} s')
+
+
+async def song():
+    w = None
+    try:
+        w = await Webkit.open(build(), T.URL, '390x664', 'safari song')
+        check('Safari\'s engine has what a song and its link are made with', await w.js("[typeof CompressionStream, typeof AudioWorkletNode, 'wakeLock' in navigator, CSS.supports('overflow', 'clip'), typeof HTMLElement.prototype.showPopover]"),
+              ['function', 'function', True, True, 'function'])
+        await stand_ins(w)
+        await w.run(T.TUBE + '\nKA.test.YT = window.__YT; return "1";')
+        await w.js(f"(q => {{ q.value = 'https://youtu.be/{T.WORDS}'; q.form.requestSubmit(); return 1; }})(document.getElementById('ka-q'))")
+        ok = await w.until("KA.inspect().words === 'ok' && KA.inspect().play === 'playing'", 10)
+        await moved(w, 3)
+        s = await w.state()
+        check('a video\'s song, its words timed one by one: before the singing what is to be sung, how long it is until then, and a way past it; under the bar where there is singing',
+              [ok, s['timedBy'], s['byWord'], await w.js("[...document.querySelectorAll('.ka-line-card.is-focus span')].map(e => e.textContent)"), await w.text('#ka-wait-time'), await w.shown('#ka-skip'), await w.js(T.MAP)],
+              [True, 'word', True, ['Lamplight', 'The Larks', ''], '0:21', True, [['', 30, 20], ['', 82.5, 10]]])
+        await w.shot()
+        await w.click('#ka-skip')
+        a = [(await w.state())['time'], await w.js("document.querySelector('.ka-line.is-focus').dataset.count")]
+        fills = []
+        for t in (24.3, 25.35, 27.7):
+            await moved(w, t)
+            fills.append(await w.js(T.FILLED))
+        check('the way past it goes to the count-in, and each word fills by its own time', [a, fills], [[21, '3'], [[0, [50]], [1, [50]], [3, [50]]]])
+        await w.click('.ka-line:nth-child(5)')
+        s = await w.state()
+        a = [s['time'], await w.until(T.AT_REST, 5), await w.js("[...document.querySelectorAll('.ka-line.is-focus .ka-w')].map(e => e.textContent).join(' ')")]
+        await w.js("(document.querySelector('.ka-line:last-child').scrollIntoView({ block: 'nearest' }), 1)")
+        check('a line pressed is gone to, and stays in the middle though the browser brings another into sight', [a, await w.js(T.AT_REST)], [[36.4, True, 'Nobody at all'], True])
+        await w.js("(s => { s.value = 420; s.dispatchEvent(new Event('input', { bubbles: true })); return 1; })(document.getElementById('ka-seek'))")
+        a = [await w.js(T.TIP), await w.js("(t => t.left >= 0 && t.right <= innerWidth)(document.getElementById('ka-seektip').getBoundingClientRect())")]
+        await w.js("(document.getElementById('ka-seek').dispatchEvent(new Event('change', { bubbles: true })), 1)")
+        check('the bar held says what is sung there, on the screen; let go, the song goes there', [a, await w.js(T.TIP), round((await w.state())['time'], 1)], [['0:33 Who will put it out tonight', True], None, 33.6])
+        await w.click('#ka-repeatbtn')
+        await w.click('#ka-repeatbtn')
+        check('and a line is repeated', [(await w.state())['loop'], await w.text('#ka-repeatbtn')], [[3, 3], 'Stop repeating'])
+        await w.shot()
+        await w.click('#ka-repeatbtn')
+        check('every control is on the screen, and nothing is wider than it', [await w.off_screen(['#ka-playbtn', '#ka-seek', '#ka-vol', '#ka-voice-off', '#ka-tempodown', '#ka-tempoval', '#ka-tempoup', '#ka-repeatbtn', '#ka-sooner', '#ka-later', '#ka-syncbtn', '#ka-sizebtn', '#ka-listbtn', '#ka-editbtn']),
+              await w.js("document.documentElement.scrollWidth <= innerWidth + 1")], [[], True])
+
+        # links
+        check('a link to the song is packed and read again there: the words by their number; words that somebody has changed line by line, deflated',
+              await w.js(r"""(async () => {
+                const by = await KA_LINK.pack(KA.song()), a = await KA_LINK.read('#' + by);
+                const own = KA_MODEL.song(JSON.parse(JSON.stringify(KA.song())));
+                own.lines.forEach((l, i) => { l.text = l.text && 'Ljus på köksbordet \u{1F56F} ' + i; });
+                const packed = await KA_LINK.pack(own), b = await KA_LINK.read('#' + packed);
+                return [a.v, a.number, /&w=d\./.test(packed), b.song.lines.length === own.lines.length && b.song.lines.every((l, i) => l.t === own.lines[i].t && l.text === own.lines[i].text)];
+              })()"""), [T.WORDS, 42, True, True])
+        await w.js(f"(location.hash = {json.dumps('#' + LINK)}, 1)")
+        a = [await w.until("document.getElementById('ka-ask').open", 5), await w.text('#ka-ask-title')]
+        await w.click('#ka-ask-yes')
+        await w.until("KA.song().lines.length === 7", 3)
+        check('one packed elsewhere, opened there: the page asks, since the song is in the list with other words, and takes them', [a, await w.js("KA.song().lines.map(l => [l.t, l.text])"), await w.js('location.hash')],
+              [[True, 'Other words to Lamplight'], LINES, '#v=' + T.WORDS])
+        await w.shot()
+
+        # tonight's list
+        await w.click('#ka-songsbtn')
+        await w.click('#ka-minelist [data-add]')
+        await w.js("(i => { i.value = 'Anna'; i.dispatchEvent(new Event('input', { bubbles: true })); return 1; })(document.querySelector('.ka-turn-who'))")
+        a = [await w.js(T.TURNS), await w.off_screen(['.ka-turn-who', '.ka-turn-go', '#ka-turns [data-turn="off"]', '#ka-qadd'])]
+        await w.shot()
+        await w.click('.ka-turn-go')
+        await w.until("KA.inspect().view === 'stage'", 5)
+        check('tonight\'s list: a song put on it with a name, on the screen, and its turn taken', [a, (await w.state())['who'], await w.text('#ka-now'), len((await w.state())['tonight'])], [[[['Anna', 'Lamplight', 'The Larks']], []], 'Anna', 'Anna: Lamplight · The Larks', 0])
+
+        # a music file's key
+        up = 2 ** (3 / 12)
+        late, sides = await w.js(SHIFT + f"(440, {up})", 60)
+        check('the worklet that moves the key, in Safari\'s sound: a tone three semitones higher, as loud as it was, on both sides, and nothing left where it was', [0 < late < 11025, [[x < 0.005, abs(y - 0.25) < 0.005] for x, y in sides]], [True, [[True, True]] * 2])
+        check('no box of the browser\'s own was shown', await w.js("__boxes"), 0)
+        await w.ended('a video\'s song')
+    finally:
+        if w:
+            await w.quit()
+
+
 # ── The voice told from the music by the real thing, in Safari's engine ─────
 
 async def real():
@@ -376,10 +497,10 @@ async def real():
 
 
 async def main():
-    which = sys.argv[1:] or ['file']
+    which = sys.argv[1:] or ['song', 'file']
     for name in which:
-        if name not in ('file', 'real'):
-            sys.exit(f'no section {name}: file, real')
+        if name not in ('song', 'file', 'real'):
+            sys.exit(f'no section {name}: song, file, real')
     for name in which:
         print(f'\n== {name}')
         try:

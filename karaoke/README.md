@@ -5,8 +5,10 @@ own. A song is picked by its link (from YouTube or YouTube Music) or by a
 search, or its file is opened; the page finds the song's words, shows them in
 time with the music, the line to sing filling word by word, and lets the
 singer change the words, line by line or all at once, to sing something else.
-In a music file the singer's voice can be turned down, or off. The page is in
-English and Swedish.
+A song can be slowed down and some of its lines repeated. In a music file the
+singer's voice can be turned down, or off, and the song moved to another key.
+When several want to sing, a list says who sings what, one after the other.
+The page is in English and Swedish.
 
 **Page:** [`karaoke.html`](../karaoke.html) · **On the web:** <https://kvotab.se/karaoke.html>
 
@@ -18,18 +20,30 @@ have a music video, the best known first, and always offers YouTube's own
 search beside what it found (in a new tab: the link of the video wanted is
 then pasted here). A page cannot search YouTube itself without a key from
 Google that each visitor would have to bring. The songs sung before are listed
-under the search, and a song can be given to somebody else as a link
-(`karaoke.html#v=<the video's id>`) or as a file.
+under the search, and while something is being typed, those that it is in.
 
 **The words** are looked up by the video's title: YouTube is asked what the
 video is called, the title is taken apart into a performer and a song, and
 [LRCLIB](https://lrclib.net/), an open database of song lyrics with times, is
-asked for that song. The times say when each line begins; the page spreads a
-line's words over its time by their syllables, which is what fills the line. A
-line after a silence is counted in with three dots, and a long silence is
-shown as a break. Words found without times, or not found at all, are said to
-be so, with the ways on: search the database by hand, or write the words and
-time them.
+asked for that song. The times say when each line begins, and for many songs
+when each word does. A line after a silence is counted in with three dots.
+Words found without times are shown whole and roll by with the song, until
+somebody scrolls them; that nothing says when they are sung, or that no words
+were found at all, is said with the ways on: search the database by hand, or
+write the words and time them.
+
+**A time for each word.** Of some recordings the database has the words in a
+format of its own as well, a small YAML file (its "lyricsfile") with a time
+for each word: of 42 in a hundred of the 479 recordings looked at for this
+page, and for 16 of 24 well-known songs. The page reads as much of YAML as
+such a file has in it. Each word then fills from its own time to the next
+one's, or for as long as its syllables take where the next one is further
+off. Of recordings that fit a song alike, the one with such times is taken,
+"Other words…" says which have them, and so does the line under the controls.
+Where there are none a line's words share its time by their syllables. A song
+in the list that says nothing of it is asked about once, by the number that
+its words have in the database; words that somebody has changed or moved are
+left as they are.
 
 **Which answer is the song.** The database answers a question with songs
 that are only something like what was asked for, and the page takes words
@@ -50,29 +64,96 @@ the database answered all the same, for somebody to choose from.
 
 **The words against the video's own time.** The database often has a song in
 several recordings, the record's and the video's among them, and a video with
-a minute of film before the song has every line a minute later than the
-record has. Of the database's answers the page therefore takes the one whose
-length is the video's. YouTube's player tells a video's length only once the
-video plays, which may be after the words were taken (a browser that lets
-nothing play before a press, a slow line): the answers are then ranked again,
-and where the words are still as the page took them, with nothing chosen,
-changed or moved by anybody, those of the recording that is as long as the
-video take their place. "Other words…" lists every recording with its length
-and the time of its first line, the one of the video's length first and
-marked. Where no recording fits, the line under the controls says by how much
-the one taken is shorter or longer than the video, and "First line now" puts
-it right: pressed at the moment the first line is sung, it moves every line by
-as much as that line has to move, and can be undone for a quarter of a
-minute. The − and + beside it move the words a tenth of a second at a press,
-and go on for as long as they are held.
+a minute of film before the song has every line a minute later than the record
+has. Of the database's answers the page therefore takes the one whose length
+is the video's. YouTube's player tells a video's length only some time after
+it was handed the video, which may be after the words were taken (on a slow
+line): the answers are then ranked again, and where the words are still as the
+page took them, with nothing chosen, changed or moved by anybody, those of the
+recording that is as long as the video take their place. "Other words…" lists
+every recording with its length and the time of its first line, the one of the
+video's length first and marked. Where no recording fits, the line under the
+controls says by how much the one taken is shorter or longer than the video,
+and "First line now" puts it right: pressed at the moment the first line is
+sung, it moves every line by as much as that line has to move, and can be
+undone for a quarter of a minute. The − and + beside it move the words a tenth
+of a second at a press, and go on for as long as they are held.
+
+**Getting about in a song.** Where a song begins with nine seconds of music or
+more, the words' screen says what is to be sung and whose song it is, and as
+long a silence in the middle of it is shown as a break. Either is counted
+down, and "Skip to the singing", or the key S, goes to three seconds before
+the next line. A press on a line goes to it, and the arrows up and down to the
+line before or after. Under the bar that moves in the song a thinner one shows
+where there is singing, and the bar pointed at, or dragged, says what is sung
+there. "Repeat from here", or the key R, pressed at one line and again at
+another, plays the lines from the one to the other over and over, for whoever
+is practising. While a song plays the browser is asked to leave the screen lit
+(the Screen Wake Lock API, where there is one).
+
+**The player's time and the page's.** YouTube's player tells its time a few
+times a second, and between the tellings the page counts on by itself, so
+that a line fills evenly. What the player is asked to do it does a moment
+later, and until then it goes on telling the time it had: for ten to thirty
+milliseconds while it plays, for a tenth of a second and up to more than one
+while it is paused. Then it stands at the new place and loads, for up to a
+second and a half, before it plays on; and handed another video to lay ready,
+it tells for a tenth of a second of the one before. Until it has answered (for
+two and a half seconds at the most) the page therefore takes the song to be
+where the player was asked to be, it counts nothing while the video loads, and
+it takes no other video's length for a song's. So a line gone to is the only
+one drawn from the press on, the last line of those repeated is followed by
+the first and by nothing between them, the bar stays where it is let go, and
+three presses on → are fifteen seconds.
+
+**Tempo and key.** Of a video, YouTube's player sets the tempo, and the page
+asks it for the one chosen: from half the song's own to one and a half times
+that, in steps of five per cent. A tempo chosen in the player's own menu is
+followed. It has no setting for the key. Of a music file the page sets both,
+the key by as much as six semitones up or down. The sound then goes through an
+audio worklet written here (`js/karaoke-shift.js`): for another tempo the file
+is played faster or slower, which moves its pitch as well, and the worklet, a
+phase vocoder, moves the pitch to where it is to be. It turns each peak of the
+spectrum together with what surrounds it, and both channels alike, and lets a
+drum's stroke through as it is, in its place. What comes out is a fifth of a
+second late, which the page reckons with, so that the words stay in time with
+what is heard; the work takes about one and a half per cent of the time that
+the music lasts, on an Apple M1 Max. A song in its own key and tempo does not
+go through it. Each song keeps what was chosen for it.
+
+**Tonight's list.** The button with a plus at a song puts it on a list of who
+sings what, and the one beside the field does the same with a link. The list
+is in the foyer and, while somebody sings, in a column beside the show, with
+the same field and songs: there a press on a song puts it on the list, and the
+one that is on goes on. When a song is over the page says whose turn it is,
+and one press starts it; a turn leaves the list when it is taken. Another's
+turn pressed while a song plays is asked about first. The names are offered
+again as they are written, until the list is cleared. The list is this
+browser's own: nobody puts a song on it from another device.
 
 **Other words** are written under "Change the words": each line has its time
 and its text; a line can be written over, moved in time, added or removed;
 "New words…" takes a whole text at once (with as many lines as the song has,
 each keeps its time); "Time the lines" plays the song while Space is pressed
-at the start of each line; and the original words are a press away. A song
-with its words can be saved as a file and opened again, and the words alone as
-an `.lrc` file, which other karaoke programs read too.
+at the start of each line; and the original words are a press away.
+
+**A song given to somebody else.** "Save or send…", under "Change the words",
+has a link to the song as it stands
+(`karaoke.html#v=<the video's id>&w=<the song>`). The song is in the part of
+the address that a browser does not send when it asks for the page. Words
+that are as the database gave them are in the link only by their number
+there; words that somebody has changed or written are in it line by line,
+deflated (`js/karaoke-link.js`). A check of what it holds goes with it: a
+link that has lost something on the way is told from a whole one, and the
+page says so, as it does where the browser is too old to unpack one (Safari
+before 16.4). Where the song is in the list already with other words, the
+page asks before the link's take their place. A music file has no link, since
+the music is only with its owner. The song can also be written to a file, to
+be opened here again, or its words alone to an `.lrc` file, which other
+karaoke programs read too: with a time for each line, or for each word where
+there are such times. "Save all your songs in a file", in the foyer, writes
+the whole list to one file; opened, it adds the songs that are not in the
+list there and leaves the others alone.
 
 **Without the singer.** A page cannot take the voice out of a YouTube video:
 the sound plays inside YouTube's player, where a page cannot reach it, and
@@ -135,12 +216,12 @@ and Help say what its author says.
 
 **The music, saved.** What a model has left of a song, the file less the
 voice, can be saved as a file of its own: by "Save the music without the
-singer" in the singer's dialog, or by "Save…" under "Change the words". It
-is a WAV file of two channels, 16 bits a sample at 44.1 kHz (about 10 MB a
-minute), written by the page itself (`KA_MODEL.wav`) and always with the
-singer at nought, wherever the slider stands. It is called "Performer - Song
-(instrumental).wav": a name that the page reads back as that song when the
-file is opened here, so that its words are found again. Opened by itself it
+singer" in the singer's dialog, or by "Save or send…" under "Change the
+words". It is a WAV file of two channels, 16 bits a sample at 44.1 kHz (about
+10 MB a minute), written by the page itself (`KA_MODEL.wav`) and always with
+the singer at nought, wherever the slider stands. It is called "Performer -
+Song (instrumental).wav": a name that the page reads back as that song when
+the file is opened here, so that its words are found again. Opened by itself it
 is the song with nobody singing; opened as the second file of the song it
 was made from, it gives that song its slider back with nothing fetched or
 worked out. A second file opened in the singer's place is a file already,
@@ -151,17 +232,18 @@ Apple M1 Max, one of twenty minutes nine tenths): where a device has not got
 it, the page says so where the file was asked for.
 
 **What is kept**, in the browser and nowhere else: the songs sung (80 at the
-most) with their words as found and as changed, the volume, the size of the
-words, the language and the model chosen for the singer, in the browser's
-storage; a music file's bytes, the
-voice told from it and a second file, in the browser's database (600 MB at
-the most: beyond that the songs sung longest ago lose their music, stay in
-the list and ask for their file when picked); and the models fetched, in the
-browser's cache. A song saved as a file holds its words and the video's
-address or the music file's name, never the music (the music without its
-singer is saved as a file of its own, as above). A song kept by this
-page's first version (one song, in Swedish) is taken over the first time,
-and a file saved by it opens as a song.
+most, and those on tonight's list besides) with their words as found and as
+changed and the tempo and key chosen for each, tonight's list and the names
+written on it until it is cleared, the volume, the size of the words, the
+language and the model chosen for the singer, in the browser's storage; a
+music file's bytes, the voice told from it and a second file, in the
+browser's database (600 MB at the most: beyond that the songs sung longest
+ago lose their music, stay in the list and ask for their file when picked);
+and the models fetched, in the browser's cache. A song saved as a file holds
+its words and the video's address or the music file's name, never the music
+(the music without its singer is saved as a file of its own, as above). A
+song kept by this page's first version (one song, in Swedish) is taken over
+the first time, and a file saved by it opens as a song.
 
 ## Where it all comes from
 
@@ -176,8 +258,9 @@ song is picked or searched for.
 - **A video's title and channel** are asked of YouTube's oEmbed address, and
   of the player where that does not answer.
 - **The words and their times** are from [LRCLIB](https://lrclib.net/), asked
-  as the song is picked. They are kept in the visitor's browser with the song,
-  and are not in this repository.
+  as the song is picked, by the song's name and performer, or by the number
+  that its words have there where a link or the song itself says it. They are
+  kept in the visitor's browser with the song, and are not in this repository.
 - **The search** asks [Wikidata](https://www.wikidata.org/) (CC0) for entries
   with a YouTube video and a performer whose words match what was typed.
 - **A music file** is the visitor's own. It is read in the browser, kept
@@ -237,20 +320,26 @@ What YouTube asks of a page that shows its player, and how the page meets it:
 - The player keeps its own controls. Its full-screen button is turned off,
   since the words are outside it: the page's own button puts the whole stage
   on the full screen, and Help says that this is the page's doing.
-- The sound is YouTube's, untouched: see "Without the singer" above.
+- The sound is YouTube's, untouched: see "Without the singer" above. The
+  tempo is a setting of the player's own, asked for as its API lets a page
+  ask.
 
 ## The files
 
 | Path | What it is |
 | --- | --- |
-| `js/karaoke-model.js` | What can be worked out without a page: a video's id from a link, a title taken apart into performer and song, the database's answers ranked, LRC read and written, a line's words spread over its time, which line is on at a moment, a song tidied from anything a file or the storage may hold, Wikidata's answers read; of a music file its id, the title in its name, and its tags; and sound written as a WAV file, with what to call it. Runs in Node too. |
+| `js/karaoke-model.js` | What can be worked out without a page: a video's id from a link, a title taken apart into performer and song, the database's answers ranked, LRC read and written, the database's file with a time for each word read, a line's words spread over its time, which line is on at a moment and where in the song there is singing, a song tidied from anything a file, a link or the storage may hold, all the songs in one file, tonight's list, Wikidata's answers read; of a music file its id, the title in its name, and its tags; and sound written as a WAV file, with what to call it. Runs in Node too. |
 | `js/karaoke.js` | The page: the two languages' texts, the storage, the requests, YouTube's player, a music file's own player with its tracks and what is kept of it, the foyer, the stage and its clock, the editor, the dialogs. `KA.inspect()` tells the tests what is on. |
+| `js/karaoke-link.js` | A song in a link: packed, and read back with its check. Runs in Node too. |
+| `js/karaoke-shift.js` | An audio worklet that moves a music file's key, or keeps it where the tempo is another: a phase vocoder. Runs in Node too. |
 | `js/karaoke-split-worker.js` | A worker that tells the singer's voice from the music of a song: it fetches the model asked for and its engine, checks each file against the SHA-256 the page names, and does Spleeter's steps around its two networks, or Demucs's around its one. |
 | `css/karaoke.css` | The look: a karaoke bar at night, with a neon sign on a brick wall, a mirror ball, a neon frame around the video (or around a music file's strip) and a dark screen for the words. The site's light theme is the bar with the lights up. No image is fetched; less movement where the device asks for it. |
 | `karaoke-editor-state-femman.json` | A song saved by the page's first version. The page opens such a file, and a test reads this one. |
 | `tests/test-model.js` | Node: the model, on made-up songs and on music files made byte by byte. |
+| `tests/test-link.js` | Node: a song into a link and out of it again, held against Node's own zlib, and links that are not whole. |
+| `tests/test-shift.js` | Node: what comes out of the worklet for tones, noise and drums made there: the pitch, the loudness, the time, both channels. |
 | `tests/test-ui.py` | The page in Chrome, with stand-ins for YouTube's player, for the network and for the work of telling a voice from its music; the music files are tones and noise that the test makes. |
-| `tests/test-webkit.py` | A music file in Safari's engine (macOS): the file read, its song on the stage on a phone's screen, and, by name only, the two real models run there. |
+| `tests/test-webkit.py` | The page in Safari's engine (macOS), on a phone's screen: a video's song, with the stand-ins of `test-ui.py`, a music file and, by name only, the two real models run there. |
 
 ## Running it
 
@@ -275,27 +364,39 @@ with the browser's own SHA-256.
 
 ```sh
 node karaoke/tests/test-model.js
+node karaoke/tests/test-link.js
+node karaoke/tests/test-shift.js
 python3 karaoke/tests/test-ui.py
 python3 karaoke/tests/test-webkit.py
 ```
 
-`test-model.js` needs Node only. `test-ui.py` needs the `websockets` package, a
+The first three need Node only. `test-ui.py` needs the `websockets` package, a
 server on the repository's top folder and a headless Chrome started with
 `--mute-audio`; its own text says how to start both, and on which ports.
-Nothing outside is asked for by either: the browser test hands the page a
+Nothing outside is asked for by any of them: the browser test hands the page a
 stand-in for YouTube's player, whose clock the test sets, and one for the
 network, with a handful of songs made up for it. Its sections: the foyer, the
 words in time, words found or not (a video called by the song's name alone
-among them), the words against the video's own time
-(which recording is taken, with a length told late; "First line now"), the
-words changed, a version without the singer, YouTube's rules (nothing over
-the player at nine window sizes and in
-every state, measured and probed, and at each size a box laid over the player
-by the test itself, to see that the search finds one), the layouts from a small
-phone to a television, the two languages, the look (every text against its
-ground, less movement), and what is kept.
+among them), the words against the video's own time (which recording is taken,
+with a length told late; "First line now"), the words changed, a version
+without the singer, YouTube's rules (nothing over the player at nine window
+sizes and in every state, measured and probed, and at each size a box laid
+over the player by the test itself, to see that the search finds one), the
+layouts from a small phone to a television, the two languages, the look (every
+text against its ground, less movement), the letters (`letters`: no ring,
+accent or hook of one cut off, told from pictures of the lines), what is kept,
+the words' own times (`byword`), the wait, the lines gone to, the bar and the
+screen kept lit (`about`), lines repeated (`repeat`), what is drawn, frame by
+frame, when the player answers as late as YouTube's does (`late`), words with
+no times (`roll`), the tempo of a video, asked of the player, and a browser
+that has no audio worklet for a music file's (`tune`), tonight's list
+(`tonight`), and links and the file of all the songs, with the menu they are
+in as an older browser has it (`send`); `about-sizes` and `tonight-sizes` are
+the same at the nine window sizes. It takes ten minutes or more in one
+browser, and a section at a time can be run by name, in several browsers at
+once.
 
-Three sections are a music file's. The test makes its music itself: a tone
+Four sections are a music file's. The test makes its music itself: a tone
 of 440 Hz for a song's music and one of 1320 Hz for its singer (and a third
 in the second half of the long song, which tells where in the song the sound
 is), written as WAV files in a folder of the test's own, so that what the
@@ -332,9 +433,14 @@ want of memory, said where the file was asked for. `deck`: the layouts of a
 music file's song at the nine window sizes, the singer's dialog with its two
 models there and its three buttons when the voice is told, the save menu
 with its three choices, the look in both themes, the bars at rest when the
-song is paused, and less movement.
+song is paused, and less movement. `key`: a song's key and tempo, by the
+tones that the meter hears: the pitch asked for, at the pace asked for, with
+no gap and no jump where they are changed, the pace and what makes up for it
+in the pitch both at one moment of the sound's own clock; that the third tone
+is heard when the page's clock says so, in every key and at every tempo tried;
+paused, played on, heard to its end, kept; and with the singer turned down.
 
-A fourth, `real`, runs by name only (`python3 karaoke/tests/test-ui.py real`),
+A fifth, `real`, runs by name only (`python3 karaoke/tests/test-ui.py real`),
 since it asks the network as the page does: Spleeter's model and its engine
 are fetched from their own hosts, checked and run on a song of noise, and a
 second song is done from what the browser kept; that song is then done again
@@ -357,13 +463,19 @@ what the two differ by). The worker is also given a graphics processor that
 answers by name and fails when the model is put on it, and must then do the
 song in WebAssembly, with the same voice for an answer.
 
-`test-webkit.py` is a music file in Safari's engine, on macOS (it needs
-`swiftc`, and the same server; no Chrome): the page in a window off every
-screen that does what it is told, as in the drawing game's tests, whose
-program it builds. A scripted call counts as a press in that engine, which
-has no switch for silence, so the test first shuts the page's way out for
-sound; no sound is made. Its section `real`, by name only, runs the two real
-models there (Demucs on the graphics processor, on the Mac it was tried on).
+`test-webkit.py` is the page in Safari's engine, on macOS (it needs
+`swiftc`, and the same server; no Chrome): a window off every screen that
+does what it is told, as in the drawing game's tests, whose program it
+builds. Its section `song` is a video's song on a phone's screen, with the
+stand-ins of `test-ui.py`: the words filled by their own times, the wait and
+the way past it, a line gone to, the bar and its tip, lines repeated, a link
+packed and read there and one that was packed elsewhere, tonight's list, and
+the worklet that moves the key, given a tone and rendered to memory. `file`
+is a music file, from the reading of it to the saving of its music without
+the singer. A scripted call counts as a press in that engine, which has no
+switch for silence, so the test first shuts the page's way out for sound; no
+sound is made. `real`, by name only, runs the two real models there (Demucs
+on the graphics processor, on the Mac it was tried on).
 
 ### Only this tool
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /* What the karaoke page knows without a browser (karaoke/js/karaoke-model.js):
-   links, titles, the lyrics database's answers, LRC, how a line is sung, a
-   song as it is kept and filed, a music file (its id, what its tags and
-   its name say of it, its song), and sound written as a WAV file.
+   links, titles, the lyrics database's answers, LRC and word files, how a
+   line is sung, a song as it is kept and filed, all of them in one file, the
+   evening's list, a music file (its id, what its tags and its name say of
+   it, its song), and sound written as a WAV file.
 
        node karaoke/tests/test-model.js
 
@@ -151,12 +152,30 @@ check('one name in another counts by whole words: “Rain” is not in “Train�
 check('accents and capitals do not matter', M.rank([{ id: 9, trackName: 'SÅNG TILL VÅREN', artistName: 'Trastarna', duration: 0, syncedLyrics: LRC }], { track: 'Sang till varen', artist: 'trastarna' })[0].good, true);
 check('no answers, no ranking', [M.rank([], {}), M.rank(null, {}), M.rank([{ id: 1 }], {})], [[], [], []]);
 
+// ── answers with a time for each word ──────────────────────────────────────
+const byWords = (o) => Object.assign({ trackName: 'Morning Train', artistName: 'The Larks', duration: 60, plainLyrics: 'Up at five', syncedLyrics: '[00:10.00] Up at five', hasWordSync: true,
+  lyricsfile: "version: '1.0'\nlines:\n- text: 'Up at five'\n  start_ms: 10000\n  end_ms: 11800\n  words:\n  - text: 'Up '\n    start_ms: 10000\n  - text: 'at '\n    start_ms: 10600\n  - text: five\n    start_ms: 11000\n" }, o);
+const byLines = (o) => byWords(Object.assign({ hasWordSync: false, lyricsfile: null }, o));
+const larks = { track: 'Morning Train', artist: 'The Larks', dur: 60 };
+const ids = (list, want) => M.rank(list, want || larks).map((r) => r.id);
+check('of two as likely, the one with a time for each word goes first, whichever the database gave first', [ids([byLines({ id: 1 }), byWords({ id: 2 })]), ids([byWords({ id: 2 }), byLines({ id: 1 })])], [[2, 1], [2, 1]]);
+check('but not before one whose length is nearer the video’s, or whose name is the song’s', [ids([byWords({ id: 2, duration: 64 }), byLines({ id: 1 })]), ids([byWords({ id: 2, trackName: 'Morning Train Again' }), byLines({ id: 1 })])], [[1, 2], [1, 2]]);
+check('an answer says that it has them; one that says so with no such file in it does not', M.rank([byWords({ id: 1 }), byWords({ id: 2, lyricsfile: null }), byWords({ id: 3, lyricsfile: "version: '1.0'\nlines: []\n" }), byWords({ id: 4, hasWordSync: false })], larks).map((r) => [r.id, r.byWord, !!r.file]).sort((a, b) => a[0] - b[0]),
+  [[1, true, true], [2, false, false], [3, false, false], [4, false, false]]);
+check('with the file alone, and no lines timed beside it, it is timed all the same', M.rank([byWords({ id: 1, syncedLyrics: null })], larks).map((r) => [r.timed, r.good, r.byWord]), [[true, true, true]]);
+check('its lines are the file’s, word by word', M.answerLines(M.rank([byWords({ id: 1 })], larks)[0]), { lines: [{ t: 10, text: 'Up at five', w: [0, 0.6, 1], e: 1.8 }], timed: true, byWord: true });
+check('where the file cannot be read, or has no word’s time after all, its lines are the timed ones beside it', ["version: '2.0'\nlines:\n- words:\n", "version: '1.0'\nlines:\n- text: 'Up at five'\n  start_ms: 9000\n  words:\n  - text: 'Down'\n    start_ms: 9000\n"].map((lyricsfile) => M.answerLines(M.rank([byWords({ id: 1, lyricsfile })], larks)[0])),
+  Array(2).fill({ byWord: false, lines: [{ t: 10, text: 'Up at five' }], meta: {}, timed: true }));
+check('an answer without such a file: its timed lines, or plain ones', [M.answerLines(M.rank([byLines({ id: 1 })], larks)[0]).lines, M.answerLines(M.rank([byLines({ id: 1, syncedLyrics: null })], larks)[0]), M.answerLines(null).lines],
+  [[{ t: 10, text: 'Up at five' }], { byWord: false, lines: [{ t: null, text: 'Up at five' }], meta: {}, timed: false }, []]);
+check('ranked again with the video’s length, they keep what they have', M.fit(M.rank([byWords({ id: 1 }), byLines({ id: 2, duration: 90 })], { track: 'Morning Train', artist: 'The Larks', dur: 0 }), 90).map((r) => [r.id, r.byWord, !!r.file]), [[2, false, false], [1, true, true]]);
+
 // ── LRC ────────────────────────────────────────────────────────────────────
 const p = M.parseLrc('[ti: Morning Train]\n[ar:The Larks]\n[length: 3:20]\n\n[00:17.37] Up at five\n[00:21.5]Out the door\n[00:25:10]   Down   the  street \n[00:30.00]\n[01:02.003] Again\n');
 check('LRC: the lines with their times', p.lines, [{ t: 17.37, text: 'Up at five' }, { t: 21.5, text: 'Out the door' }, { t: 25.1, text: 'Down the street' }, { t: 30, text: '' }, { t: 62, text: 'Again' }]);
 check('LRC: what it says of the song', [p.meta.ti, p.meta.ar, p.meta.length, p.timed], ['Morning Train', 'The Larks', '3:20', true]);
 check('LRC: a line of two times is two lines, in order of time', M.parseLrc('[00:40.00][00:10.00] Chorus\n[00:20.00] Verse').lines, [{ t: 10, text: 'Chorus' }, { t: 20, text: 'Verse' }, { t: 40, text: 'Chorus' }]);
-check('LRC: times inside a line are taken out of its words', M.parseLrc('[00:10.00] <00:10.00> Up <00:10.60> at <00:11.00> five').lines, [{ t: 10, text: 'Up at five' }]);
+check('LRC: times inside a line are its words’ own, counted from the line’s start', M.parseLrc('[00:10.00] <00:10.00> Up <00:10.60> at <00:11.00> five').lines, [{ t: 10, text: 'Up at five', w: [0, 0.6, 1] }]);
 check('LRC: [offset] moves the times', M.parseLrc('[offset:+500]\n[00:10.00] a\n[00:00.20] b').lines, [{ t: 0, text: 'b' }, { t: 9.5, text: 'a' }]);
 check('LRC: Windows’ line ends', M.parseLrc('[00:01.00] a\r\n[00:02.00] b\r\n').lines.length, 2);
 check('LRC: a line with no time among timed ones is no line', M.parseLrc('Words by somebody\n[00:01.00] a').lines, [{ t: 1, text: 'a' }]);
@@ -190,41 +209,126 @@ const verse = [
   { t: null, text: 'A line with no time yet' },
 ];
 const rows = M.compile(verse, { dur: 60 });
-check('the rows: the timed lines with words, a long silence as a break', rows.map((r) => r.kind + ':' + r.i), ['line:0', 'line:1', 'line:2', 'line:3', 'break:-1', 'line:5', 'line:6']);
-check('a line sung up to the next ends a little before it', rows[0].t1 < 13 && rows[0].t1 > 12.5, true);
-check('a line before a silence is not sung through the silence', rows[3].t1 < 23 && rows[3].t1 > 20, true);
-check('the last line ends by its own length, not the video’s', rows[6].t1 < 47, true);
+check('the rows: the timed lines with words, a long silence as a break, before the first line as well', rows.map((r) => r.kind + ':' + r.i), ['break:-1', 'line:0', 'line:1', 'line:2', 'line:3', 'break:-1', 'line:5', 'line:6']);
+check('the break before the song is from its start to three seconds before the first line', [rows[0].t0, rows[0].t1], [0, 7]);
+check('a song whose first line comes sooner than nine seconds has no such break', [8.9, 9].map((t) => M.compile([{ t, text: 'One' }], {})[0].kind), ['line', 'break']);
+check('a line sung up to the next ends a little before it', rows[1].t1 < 13 && rows[1].t1 > 12.5, true);
+check('a line before a silence is not sung through the silence', rows[4].t1 < 23 && rows[4].t1 > 20, true);
+check('the last line ends by its own length, not the video’s', rows[7].t1 < 47, true);
 check('the first line and the one after the silence are counted in, the others not', rows.filter((r) => r.kind === 'line').map((r) => r.count), [true, false, false, false, true, false]);
-check('the break is from after the singing to three seconds before the next line', [near(rows[4].t0, rows[3].t1 + 1), rows[4].t1], [true, 37]);
+check('the break is from after the singing to three seconds before the next line', [near(rows[5].t0, rows[4].t1 + 1), rows[5].t1], [true, 37]);
 check('the rows are in order of time and none begins before the one before it ends', rows.every((r, i) => r.t1 > r.t0 && (!i || r.t0 >= rows[i - 1].t1 - 1e-9)), true);
 
 const at = (t) => M.at(rows, t);
-check('before the song: the first line to look at, not yet counted', [at(0).focus, at(0).state, at(0).count], [0, 'up', 0]);
+check('before the song: the wait, and how long it is to the first line', [at(0).focus, at(0).state, at(0).count, at(0).left, at(4).left], [0, 'break', 0, 10, 6]);
+check('three seconds before it the first line, counted in', [at(6.99).focus, at(7).focus, at(7).state, at(7).left], [0, 1, 'up', 3]);
+check('before a first line that comes soon: that line, not yet counted', (() => { const a = M.at(M.compile([{ t: 8, text: 'One two' }], {}), 1); return [a.focus, a.state, a.count, a.left]; })(), [0, 'up', 0, 7]);
 check('counted in: 3, 2, 1', [7.2, 8.2, 9.2, 9.99].map((t) => at(t).count), [3, 2, 1, 1]);
 check('as it begins: sung from its first word', [at(10).state, at(10).word, at(10).frac], ['now', 0, 0]);
 const mid = at(11.4);
-check('in the middle: some of it sung, a word under way', [mid.focus, mid.state, mid.frac > 0.3 && mid.frac < 0.7, mid.word > 0 && mid.word < 6, mid.wfrac >= 0 && mid.wfrac <= 1], [0, 'now', true, true, true]);
-check('the words are sung in order, never back', (() => { let last = -1, ok = true; for (let t = 10; t < rows[0].t1; t += 0.05) { const a = at(t); const pos = a.word + a.wfrac; if (pos < last - 1e-9) ok = false; last = pos; } return ok; })(), true);
-check('a line sung to its end stays until the next is near', [at(rows[0].t1 + 0.02).focus, at(rows[0].t1 + 0.02).state], [0, 'done']);
-check('the next line takes over a moment before it begins, and is sung from when it does', [at(12.99).focus, at(12.99).state, at(13).focus, at(13).state], [1, 'up', 1, 'now']);
-check('after the verse the last line stays, sung', [at(rows[3].t1 + 0.2).focus, at(rows[3].t1 + 0.2).state], [3, 'done']);
-check('then the break', [at(30).focus, at(30).state, at(30).frac > 0 && at(30).frac < 1], [4, 'break', true]);
-check('three seconds before the next verse its first line, counted in', [at(37.01).focus, at(37.01).state, at(37.01).count, at(39.5).count], [5, 'up', 3, 1]);
-check('after the last line: it stays, sung', [at(59).focus, at(59).state], [6, 'done']);
+check('in the middle: some of it sung, a word under way', [mid.focus, mid.state, mid.frac > 0.3 && mid.frac < 0.7, mid.word > 0 && mid.word < 6, mid.wfrac >= 0 && mid.wfrac <= 1], [1, 'now', true, true, true]);
+check('the words are sung in order, never back', (() => { let last = -1, ok = true; for (let t = 10; t < rows[1].t1; t += 0.05) { const a = at(t); const pos = a.word + a.wfrac; if (pos < last - 1e-9) ok = false; last = pos; } return ok; })(), true);
+check('a line sung to its end stays until the next is near', [at(rows[1].t1 + 0.02).focus, at(rows[1].t1 + 0.02).state], [1, 'done']);
+check('the next line takes over a moment before it begins, and is sung from when it does', [at(12.99).focus, at(12.99).state, at(13).focus, at(13).state], [2, 'up', 2, 'now']);
+check('after the verse the last line stays, sung', [at(rows[4].t1 + 0.2).focus, at(rows[4].t1 + 0.2).state], [4, 'done']);
+check('then the break', [at(30).focus, at(30).state, at(30).frac > 0 && at(30).frac < 1, at(30).left], [5, 'break', true, 10]);
+check('three seconds before the next verse its first line, counted in', [at(37.01).focus, at(37.01).state, at(37.01).count, at(39.5).count], [6, 'up', 3, 1]);
+check('after the last line: it stays, sung', [at(59).focus, at(59).state], [7, 'done']);
 check('a short silence: the next line is shown before it begins, but not counted', (() => {
-  const r = M.compile([{ t: 10, text: 'One two three' }, { t: 16, text: 'Four five six' }], {});
+  const r = M.compile([{ t: 8, text: 'One two three' }, { t: 14, text: 'Four five six' }], {});
   const free = r[1].t0 - r[0].t1;
-  return [r.length, r[1].count, M.at(r, r[0].t1 + 0.1).focus, M.at(r, 16 - Math.min(3, free * 0.6) + 0.01).focus, M.at(r, 15.9).state, M.at(r, 15.9).count];
+  return [r.length, r[1].count, M.at(r, r[0].t1 + 0.1).focus, M.at(r, 14 - Math.min(3, free * 0.6) + 0.01).focus, M.at(r, 13.9).state, M.at(r, 13.9).count];
 })(), [2, false, 0, 1, 'up', 0]);
 check('no rows: nothing to look at', [M.at([], 5).focus, M.at(null, 5).state, M.compile([], {}), M.compile(null, {})], [-1, 'none', [], []]);
-check('lines given out of order are sung in order of time', M.compile([{ t: 20, text: 'b' }, { t: 10, text: 'a' }], {}).map((r) => r.text), ['a', 'b']);
-check('every time moved: later', M.compile(verse, { shift: 1.5 })[0].t0, 11.5);
+check('lines given out of order are sung in order of time', M.compile([{ t: 20, text: 'b' }, { t: 5, text: 'a' }], {}).filter((r) => r.kind === 'line').map((r) => r.text), ['a', 'b']);
+check('every time moved: later', M.compile(verse, { shift: 1.5 })[1].t0, 11.5);
 check('and sooner, never before the start', M.compile([{ t: 1, text: 'a' }, { t: 5, text: 'b' }], { shift: -2 }).map((r) => r.t0), [0, 3]);
 check('a song timed tightly keeps its own pace for a line before a silence', (() => {
-  const fast = [0, 1, 2, 3].map((k) => ({ t: 10 + k, text: 'one two three four five' })).concat([{ t: 30, text: 'x' }]);
+  const fast = [0, 1, 2, 3].map((k) => ({ t: 5 + k, text: 'one two three four five' })).concat([{ t: 30, text: 'x' }]);
   const r = M.compile(fast, {});
   return r[3].t1 - r[3].t0 < 2;
 })(), true);
+
+// ── words with times of their own ──────────────────────────────────────────
+const lrcw = (s) => M.parseLrc(s).lines;
+check('LRC: a time at a line’s end is when its last word has been sung', lrcw('[00:10.00] <00:10.00> Up <00:10.60> at <00:11.00> five <00:11.80>'), [{ t: 10, text: 'Up at five', w: [0, 0.6, 1], e: 1.8 }]);
+check('LRC: a first word that comes after its line’s time is when the line begins', lrcw('[00:10.00] <00:10.40> Up <00:11.00> at'), [{ t: 10.4, text: 'Up at', w: [0, 0.6] }]);
+check('LRC: words before the first time begin with the line', lrcw('[00:10.00] Up <00:10.60> at five'), [{ t: 10, text: 'Up at five', w: [0, 0.6, 0.6] }]);
+check('LRC: a line sung twice has its words’ times both times', lrcw('[00:10.00][00:40.00] <00:10.00> Up <00:10.60> at <00:11.50>'), [{ t: 10, text: 'Up at', w: [0, 0.6], e: 1.5 }, { t: 40, text: 'Up at', w: [0, 0.6], e: 1.5 }]);
+check('LRC: words’ times out of order are no times', lrcw('[00:10.00] <00:11.00> Up <00:10.60> at'), [{ t: 10, text: 'Up at' }]);
+check('LRC: [offset] moves a line, and its words with it', lrcw('[offset:+500]\n[00:10.00] <00:10.00> Up <00:10.60> at'), [{ t: 9.5, text: 'Up at', w: [0, 0.6] }]);
+const sungBy = { lines: [{ t: 10, text: 'Up at five', w: [0, 0.6, 1], e: 1.8 }, { t: 13, text: 'Out the door' }, { t: 15, text: '' }] };
+check('written as LRC: the lines’ times alone, as every player reads them', M.toLrc(sungBy), '[00:10.00] Up at five\n[00:13.00] Out the door\n[00:15.00]\n');
+check('and asked for, the words’ own as well', M.toLrc(sungBy, true), '[00:10.00] <00:10.00> Up <00:10.60> at <00:11.00> five <00:11.80>\n[00:13.00] Out the door\n[00:15.00]\n');
+check('which read back are the same lines', M.parseLrc(M.toLrc(sungBy, true)).lines, sungBy.lines);
+
+const wfile = (lines, more) => "version: '1.0'\nmetadata:\n  title: 'Morning Train'\n  artist: The Larks\n  duration_ms: 60000\n  instrumental: false\nlines:\n" + lines + (more === undefined ? 'plain: |-\n  Up at five\n\n  Don\'t: stop #now\n' : more);
+const two5 = "- text: 'Up at five'\n  start_ms: 10000\n  end_ms: 11800\n  words:\n  - text: 'Up '\n    start_ms: 10000\n  - text: 'at '\n    start_ms: 10600\n  - text: five\n    start_ms: 11000\n- text: Out the door\n  start_ms: 13000\n  end_ms: 15000\n";
+check('a word file: its lines, with their words’ times and when the last word has been sung', M.wordFile(wfile(two5)), { lines: [{ t: 10, text: 'Up at five', w: [0, 0.6, 1], e: 1.8 }, { t: 13, text: 'Out the door' }], timed: true, byWord: true });
+check('its lists may stand further in than their names, as its makers write them', M.wordFile(wfile(two5.replace(/^/gm, '  ').replace(/^ {4}(- text|  start)/gm, (all, x) => '      ' + x).replace(/ +$/, ''))).lines[0], { t: 10, text: 'Up at five', w: [0, 0.6, 1], e: 1.8 });
+check('a line’s end is taken only where its words have times: elsewhere it is but where the next line begins', M.wordFile(wfile("- text: a\n  start_ms: 1000\n  end_ms: 9000\n")), { lines: [{ t: 1, text: 'a' }], timed: true, byWord: false });
+check('pieces less than a word: a word begins with its first', M.wordFile(wfile("- text: 'La-la  day'\n  start_ms: 1000\n  words:\n  - text: 'La'\n    start_ms: 1000\n  - text: '-la '\n    start_ms: 1300\n  - text: 'day'\n    start_ms: 1900\n")).lines, [{ t: 1, text: 'La-la day', w: [0, 0.9] }]);
+check('pieces that do not make up the line, and pieces out of order: a line with its own time only', [
+  "- text: 'Up at'\n  start_ms: 1000\n  words:\n  - text: 'Up'\n    start_ms: 1000\n",
+  "- text: 'Up at'\n  start_ms: 1000\n  words:\n  - text: 'Up '\n    start_ms: 1900\n  - text: 'at'\n    start_ms: 1000\n",
+  "- text: 'Up at'\n  start_ms: 1000\n  words:\n  - text: 'Up '\n    start_ms: 1000\n  - text: 'at'\n",
+].map((x) => M.wordFile(wfile(x)).lines), [[{ t: 1, text: 'Up at' }], [{ t: 1, text: 'Up at' }], [{ t: 1, text: 'Up at' }]]);
+check('a first word with no time, and lines with none or with one that is no number: the line has its own time, and those lines are left out', M.wordFile(wfile(
+  "- text: 'Up at'\n  start_ms: 1000\n  words:\n  - text: 'Up '\n  - text: 'at'\n    start_ms: 1300\n" + ['', 'soon', '-5', '2e3', "''"].map((x) => '- text: no\n' + (x ? '  start_ms: ' + x + '\n' : '')).join(''))).lines, [{ t: 1, text: 'Up at' }]);
+check('an end before its last word begins is none', M.wordFile(wfile(two5.replace('11800', '10900'))).lines[0], { t: 10, text: 'Up at five', w: [0, 0.6, 1] });
+check('words’ times in a file of LRC may begin a little before the line’s own, which is then the first word’s', M.parseLrc('[00:12.00] <00:11.90> Up <00:12.50> at\n').lines, [{ t: 11.9, text: 'Up at', w: [0, 0.6] }]);
+check('two voices at once: the lines in order of when they begin', M.wordFile(wfile("- text: b\n  start_ms: 5000\n  end_ms: 9000\n- text: a\n  start_ms: 3000\n  end_ms: 8000\n")).lines.map((l) => l.text), ['a', 'b']);
+check('no word file: another version, an instrumental, no lines, and what is no file of the kind', [
+  wfile(two5).replace("'1.0'", "'1.1'"), wfile(two5).replace('instrumental: false', 'instrumental: true'), wfile('').replace('lines:\n', 'lines: []\n'), '', null, 'hello', '- a\n- b\n', '{"version":"1.0"}', '[00:10.00] Up',
+].map((x) => M.wordFile(x)), [null, null, null, null, null, null, null, null, null]);
+
+const yes = (s) => { try { return JSON.parse(JSON.stringify(M.yaml(s))); } catch (e) { return 'refused'; } };
+check('YAML: texts plain, between quotes and as blocks', yes("a: Rock 'n' roll\nb: 'Don''t: stop # now'\nc: \"\\u00e5 \\\"x\\\"\\ty\"\nd: |\n  one\n\n    two\ne: >-\n  one\n  two\n\n  three\nf: 12 # twelve\ng: ~\nh:\ni: []\nj: {}\n"),
+  { a: "Rock 'n' roll", b: "Don't: stop # now", c: 'å "x"\ty', d: 'one\n\n  two', e: 'one two\nthree', f: '12', g: '', h: '', i: [], j: {} });
+check('YAML: a block that says how far in it stands, and the empty lines after one, which are no part of it', yes('a: |2\n    two further in\n  not\n\n\nb: >1-\n  one\n two\n\n'), { a: '  two further in\nnot', b: ' one two' });
+check('YAML: lists in lists and objects, with blank lines and remarks between', yes('---\n# a remark\na:\n- b: 1\n  c:\n  - 2\n  - 3\n\n- b: 4\nd:\n    e: 5\n'), { a: [{ b: '1', c: ['2', '3'] }, { b: '4' }], d: { e: '5' } });
+check('YAML: Windows’ line ends', yes('a: 1\r\nb:\r\n- c\r\n'), { a: '1', b: ['c'] });
+check('YAML: refused whole: a name twice, an anchor, an alias, a tag, a list on one line, a text of quotes that does not end, words after it, a colon in a plain text, a tab, a line too far in, one too far out, depth no song has, an escape there is not, a name further out than the first', [
+  'a: 1\na: 2\n', 'a: &x 1\n', 'a: *x\n', 'a: !!binary x\n', 'a: [1, 2]\n', "a: 'x\n  y'\n", "a: 'x' y\n", 'a: b: c\n', 'a:\n\t- b\n', 'a: 1\n  b: 2\n', 'a:\n    b: 1\n  c: 2\n', 'a:\n b:\n  c:\n   d:\n    e:\n     f:\n      g:\n       h: 1\n',
+  'a: "\\q"\n', '  a: 1\nb: 2\n',
+].map(yes), Array(14).fill('refused'));
+check('YAML: nor is a file of two million characters read', yes('a: ' + 'x'.repeat(2e6)), 'refused');
+check('YAML: names that an object has already are names like any other', (() => { const o = M.yaml('constructor: 1\n__proto__: 2\n'); return [o.constructor, Object.keys(o), ({}).x === undefined]; })(), ['1', ['constructor', '__proto__'], true]);
+
+const own = [{ t: 10, text: 'Up at five', w: [0, 0.6, 1.4], e: 2 }, { t: 14, text: 'Out the door' }];
+const ownRows = M.compile(own, {}).filter((r) => r.kind === 'line');
+const when = (r) => r.words.map((w) => [Math.round((r.t0 + w.a * (r.t1 - r.t0)) * 100) / 100, Math.round((r.t0 + w.e * (r.t1 - r.t0)) * 100) / 100]);
+check('a line with its words’ times is sung by them: each word from its time to the next one’s, the last to the line’s end', [when(ownRows[0]), ownRows[0].t1], [[[10, 10.6], [10.6, 11.4], [11.4, 12]], 12]);
+check('and what is sung at a moment goes by them', [10.59, 10.61, 11.39, 11.41].map((t) => M.at(M.compile(own, {}), t).word), [0, 1, 1, 2]);
+check('a word with a long pause after it is not drawn out through the pause', when(M.compile([{ t: 1, text: 'Hey you there', w: [0, 5, 5.5], e: 6 }], {})[0])[0], [1, 2.5]);
+check('with no end, the last word lasts as long as such a word does in the song', (() => { const r = M.compile([{ t: 1, text: 'Up at five', w: [0, 0.6, 1.4] }], {})[0]; return near(r.t1, 2.4 + 2 * 0.36 * 1.25); })(), true);
+check('and how long that is goes by the lines whose end is known, not by the silence after them', M.compile([0, 10, 20].map((t) => ({ t, text: 'la la la la', e: 2 })).concat([{ t: 30, text: 'la la la la' }]), {}).filter((r) => r.kind === 'line').pop().t1, 30 + 4 * 0.5 * 1.25);
+check('an end that says the last word takes no time gives it a moment', M.compile([{ t: 1, text: 'Up at', w: [0, 0.6], e: 0.6 }], {})[0].t1, 1.8);
+check('the next line takes over where the line’s end is after it begins (two voices)', (() => { const r = M.compile([{ t: 1, text: 'Up at', w: [0, 0.6], e: 4 }, { t: 3, text: 'and on' }], {}); return [r[0].t1, r[1].t0]; })(), [3, 3]);
+check('words’ times that do not fit before the next line are let go', (() => { const r = M.compile([{ t: 1, text: 'Up at five', w: [0, 0.6, 2.4], e: 3 }, { t: 3, text: 'and on' }], {}); return JSON.stringify(r[0].words) === JSON.stringify(M.wordsOf('Up at five')); })(), true);
+check('a line changed to as many words keeps their times; to more or fewer, the line’s end alone', [['Up at nine', 3], ['Up nine', 2], ['Up at half past nine', 5]].map(([text, n]) => {
+  const l = Object.assign({}, own[0], { text }), r = M.compile([l, own[1]], {}).filter((x) => x.kind === 'line')[0];
+  return [r.words.length === n, r.t1, M.linesOf([l])[0].w || null, M.linesOf([l])[0].e];
+}), [[true, 12, [0, 0.6, 1.4], 2], [true, 12, null, 2], [true, 12, null, 2]]);
+check('all times moved, the words’ go along', when(M.compile(own, { shift: 1.5 }).filter((r) => r.kind === 'line')[0])[1], [12.1, 12.9]);
+check('lines kept: words’ times of the right number, in order and within reason, or none', [
+  { t: 1, text: 'a b', w: [0, 0.456], e: 1.239 }, { t: 1, text: 'a b', w: [0] }, { t: 1, text: 'a b', w: [0.5, 0.2], e: 1 }, { t: 1, text: 'a b', w: ['0', 1] }, { t: 1, text: 'a b', w: [0, 9999] }, { t: 1, text: 'a b', w: 'x', e: 'y' },
+  { t: 1, text: 'a b', w: [0, 0.5], e: 0.2 }, { t: null, text: 'a b', w: [0, 0.5], e: 1 }, { t: 1, text: '', e: 2 }, { t: 1, text: 'a b', e: 601 }, { t: 1, text: 'a b', e: 600 },
+].map((l) => M.linesOf([l])[0]), [{ t: 1, text: 'a b', w: [0, 0.46], e: 1.24 }, { t: 1, text: 'a b' }, { t: 1, text: 'a b', e: 1 }, { t: 1, text: 'a b' }, { t: 1, text: 'a b' }, { t: 1, text: 'a b' },
+  { t: 1, text: 'a b', w: [0, 0.5] }, { t: null, text: 'a b' }, { t: 1, text: '' }, { t: 1, text: 'a b' }, { t: 1, text: 'a b', e: 600 }]);
+check('a song with its words’ times, filed and opened again, has them', M.fromFile(M.toFile(M.song({ v: V, lines: own }))).song.lines, own);
+check('whether any line has its words’ times', [M.byWord(own), M.byWord([own[1]]), M.byWord([Object.assign({}, own[0], { text: 'Up five' })]), M.byWord(null)], [true, false, false, false]);
+
+check('where there is singing: lines with little between them are one stretch', M.stretches(rows, 3), [{ t0: 10, t1: rows[4].t1 }, { t0: 40, t1: rows[7].t1 }]);
+check('no rows, no stretches', [M.stretches([], 3), M.stretches(null, 3)], [[], []]);
+{
+  // three lines and a silence: 0-3, 3.2-6, 6-9 (the second is held until the third begins), and 20-23, the song 23.1 s or 60
+  const line = (t0, t1) => ({ kind: 'line', t0, t1 }), some = [line(0, 3), line(3.2, 6), line(6, 9), { kind: 'break', t0: 10, t1: 17 }, line(20, 23)];
+  const to = (i, dur) => Math.round(M.repeatEnd(some, i, dur) * 100) / 100;
+  check('lines sung over and over are played until a moment after the last word of the last of them, but not into the next line: not when it begins sooner than that, nor when it begins as that word ends',
+    [to(2, 60), to(0, 60), to(1, 60)], [9.4, 3.15, 6]);
+  check('and never to the song’s very end, as far as that is known', [to(4, 60), to(4, 23.1), to(4, 0), to(4, NaN), to(2, 23.1)], [23.4, 22.7, 23.4, 23.4, 9.4]);
+}
 
 // ── a song, kept and filed ─────────────────────────────────────────────────
 check('no song without a video', [M.song(null), M.song({}), M.song({ v: 'short' }), M.song({ v: V + 'x' })], [null, null, null, null]);
@@ -248,6 +352,46 @@ const raw = JSON.parse(kept);
 check('the first version’s saved state opens as a song', [old.kind, old.song.v, old.song.shift, old.song.lines.length, old.song.src.from], ['song', raw.videoId, raw.timeShift, raw.lyricRows.length, 'own']);
 check('its rows of two lines are one line each', [old.song.lines[3].text, old.song.lines.some((l) => /\n/.test(l.text))], ['Är du som jag? / går till skolan varje dag?', false]);
 check('its empty rows mark where the singing stops, and it can be sung', (() => { const r = M.compile(old.song.lines, {}); return [old.song.lines[0].text, r.length > 20, r.every((x) => x.kind === 'break' || x.text.length > 0)]; })(), ['', true, true]);
+check('a value in a file that neither text nor number can be made of makes it no song, and is no fault of the page’s', [{ v: V, name: { toString: 1 } }, { v: { toString: 1 } }, { v: V, shift: { valueOf: 1, toString: 1 } }, { v: V, lines: [{ t: 1, text: { toString: 1 } }] }]
+  .map((x) => [M.song(x), M.fromFile(JSON.stringify({ kvotKaraoke: 2, song: x }))]), Array(4).fill([null, null]));
+
+// ── all the songs in one file ──────────────────────────────────────────────
+{
+  const F = 'file-0123456789abcdef';
+  const words = [{ t: 1, text: 'Up at five', w: [0, 0.6, 1.4], e: 2 }, { t: 5, text: 'Out the door' }];
+  const mine = [
+    M.song({ v: V, title: 'The Larks - Morning Train', by: 'The Larks', name: 'Morning Train', artist: 'The Larks', dur: 60, shift: 0.4, tempo: 85, lines: words, orig: words, src: { from: 'lrclib', id: 11, dur: 60, by: 'word' }, alt: { v: 'vKARAOKE001', shift: 2 }, useAlt: true, at: 1700000000000 }),
+    M.song({ v: F, name: 'Lamplight', lines: [{ t: 2, text: 'Mine' }], orig: words, file: { name: 'Lamplight.mp3', size: 99 }, voice: 'split', model: 'demucs', singer: 20, key: -2, at: 5 }),
+    M.song({ v: 'vEMPTY00001' }),
+  ];
+  const text = M.toBook(mine), back = M.fromFile(text);
+  check('all the songs of a list in one file come back as they were, each with everything the page keeps of it', [back.kind, JSON.stringify(back.songs) === JSON.stringify(mine)], ['songs', true]);
+  check('words that are as they came are written once', [text.split('Up at five').length - 1, text.split('Out the door').length - 1, JSON.parse(text).songs.map((s) => (Array.isArray(s.orig) ? 'their own' : s.orig))], [2, 2, ['lines', 'their own', null]]);
+  check('a song that is in the file twice is taken once, the first time; what is no song is left out', M.fromFile(JSON.stringify({ kvotKaraoke: 2, songs: [{ v: V, name: 'one' }, null, 7, { v: 'short' }, { v: V, name: 'two' }, { v: 'vEMPTY00001', name: { toString: 1 } }] })).songs.map((s) => s.name), ['one']);
+  check('a file of none is no file of songs', [M.fromFile('{"kvotKaraoke":2,"songs":[]}'), M.fromFile('{"kvotKaraoke":2,"songs":"x"}'), M.fromFile('{"songs":[{"v":"' + V + '"}]}'), M.fromFile(M.toBook([]))], [null, null, null, null]);
+  check('and a file of one song is one song, as before', M.fromFile(M.toFile(mine[0])).kind, 'song');
+}
+
+// ── a song picked out of the list ──────────────────────────────────────────
+{
+  const list = [{ v: 'a', name: 'Morning Train', artist: 'The Larks' }, { v: 'b', name: 'Åsas låt', artist: 'Lärkorna' }, { v: 'c', title: 'Lamplight (Official Video)', by: 'TheLarksVEVO' }, { v: 'file-1', name: 'Hum', file: { name: 'Demo take 7.wav' } }];
+  const has = (q) => M.sift(list, q).map((s) => s.v);
+  check('the songs that a word is in: in the name, the performer, the video’s title or channel, or the file’s name', ['train', 'lark', 'official', 'vevo', 'demo'].map(has), [['a'], ['a', 'b', 'c'], ['c'], ['c'], ['file-1']]);
+  check('half a word finds it, whatever the capitals and accents', ['mor', 'ASAS', 'åsas', 'LÅT'].map(has), [['a'], ['b'], ['b'], ['b']]);
+  check('several words must all be in one song, in any order', ['larks train', 'train larks', 'larks lamplight', 'train lamplight'].map(has), [['a'], ['a'], ['c'], []]);
+  check('nothing typed is in every song, and so is what is no word', ['', '  ', '!?', null].map((q) => has(q).length), [4, 4, 4, 4]);
+}
+
+// ── the evening's list ─────────────────────────────────────────────────────
+{
+  const F = 'file-0123456789abcdef';
+  check('a turn: who sings, and what, with a number of its own', M.turns([{ v: V, who: ' Anna ', name: 'Morning Train', artist: 'The Larks', title: 't', by: 'b', extra: 1 }]), [{ id: 1, v: V, who: 'Anna', name: 'Morning Train', artist: 'The Larks', title: 't', by: 'b' }]);
+  check('a music file’s song has its turn too; what is no song has none', M.turns([{ v: F }, { v: 'short' }, null, 'x', {}, { who: 'Anna' }]).map((x) => x.v), [F]);
+  check('the numbers that turns have they keep, and those with none or another’s get new ones, higher than any', M.turns([{ v: V, id: 7 }, { v: V }, { v: F, id: 7 }, { v: V, id: 3 }, { v: V, id: 'x' }]).map((x) => x.id), [7, 8, 9, 3, 10]);
+  check('one song may be sung by several', M.turns([{ v: V, who: 'Anna' }, { v: V, who: 'Björn' }]).map((x) => [x.id, x.who]), [[1, 'Anna'], [2, 'Björn']]);
+  check('no more than a hundred, and a name no longer than sixty characters', [M.turns(Array(130).fill({ v: V, who: 'x'.repeat(99) })).length, M.TURNS_MOST, M.turns([{ v: V, who: 'x'.repeat(99) }])[0].who.length], [100, 100, 60]);
+  check('no list is an empty one', [undefined, null, {}, 'x'].map((x) => M.turns(x)), [[], [], [], []]);
+}
 
 // ── a search's answers from Wikidata ───────────────────────────────────────
 const claim = (value, rank) => ({ rank: rank || 'normal', mainsnak: { snaktype: 'value', datavalue: { value } } });
@@ -271,11 +415,15 @@ check('Wikidata: names by id', M.wikidataNames({ Q10: { labels: { en: { value: '
 check('Wikidata: nothing gives nothing', [M.wikidataHits(null, null), M.wikidataHits(['Q1'], {}), M.wikidataNames(null)], [[], [], {}]);
 
 // what is kept of the words' recording
-check('a song keeps its words’ recording: which, how long, and whether somebody chose it',
-  [M.song({ v: V, src: { from: 'lrclib', id: 22, track: 'Night Bus', artist: 'The Larks', dur: 120, chosen: true } }).src, M.song({ v: V, src: { from: 'lrclib', id: 21, track: 'Night Bus', artist: 'The Larks' } }).src,
-    M.song({ v: V, src: { from: 'lrclib', id: 21, dur: 'long', chosen: 'yes' } }).src, M.fromFile(M.toFile(M.song({ v: V, src: { from: 'lrclib', id: 22, track: 'a', artist: 'b', dur: 120, chosen: true } }))).song.src],
-  [{ from: 'lrclib', id: 22, track: 'Night Bus', artist: 'The Larks', dur: 120, chosen: true }, { from: 'lrclib', id: 21, track: 'Night Bus', artist: 'The Larks', dur: 0, chosen: false },
-    { from: 'lrclib', id: 21, track: '', artist: '', dur: 0, chosen: false }, { from: 'lrclib', id: 22, track: 'a', artist: 'b', dur: 120, chosen: true }]);
+check('a song keeps its words’ recording: which, how long, whether somebody chose it, and whether its words or its lines are timed',
+  [M.song({ v: V, src: { from: 'lrclib', id: 22, track: 'Night Bus', artist: 'The Larks', dur: 120, chosen: true, by: 'word' } }).src, M.song({ v: V, src: { from: 'lrclib', id: 21, track: 'Night Bus', artist: 'The Larks' } }).src,
+    M.song({ v: V, src: { from: 'lrclib', id: 21, dur: 'long', chosen: 'yes', by: 'letter' } }).src, M.fromFile(M.toFile(M.song({ v: V, src: { from: 'lrclib', id: 22, track: 'a', artist: 'b', dur: 120, chosen: true, by: 'line' } }))).song.src],
+  [{ from: 'lrclib', id: 22, track: 'Night Bus', artist: 'The Larks', dur: 120, chosen: true, by: 'word' }, { from: 'lrclib', id: 21, track: 'Night Bus', artist: 'The Larks', dur: 0, chosen: false, by: '' },
+    { from: 'lrclib', id: 21, track: '', artist: '', dur: 0, chosen: false, by: '' }, { from: 'lrclib', id: 22, track: 'a', artist: 'b', dur: 120, chosen: true, by: 'line' }]);
+check('how fast a song goes is kept with it, a video’s and a file’s, and a file’s key: whole numbers, within what can be sung',
+  [M.song({ v: V }).tempo, M.song({ v: V, tempo: 80.4, key: 3 }).tempo, M.song({ v: V, key: 3 }).key, [10, 400, 'x'].map((tempo) => M.song({ v: V, tempo }).tempo),
+    [undefined, 2.4, -9, 9, 'x'].map((key) => M.song({ v: 'file-0123456789abcdef', key }).key)],
+  [100, 80, undefined, [50, 150, 100], [0, 2, -6, 6, 0]]);
 
 // ── a music file ───────────────────────────────────────────────────────────
 // Files made here, byte by byte: a few tags each and no sound.
@@ -385,13 +533,13 @@ check('a music file’s song has no second video, and a video’s song none of a
   [M.song({ v: FID, alt: { v: V, title: 'x' }, useAlt: true }).alt, M.song({ v: FID, alt: { v: V }, useAlt: true }).useAlt,
     ['file', 'voice', 'pair', 'singer', 'model'].filter((k) => k in M.song({ v: V, file: { name: 'a.mp3', size: 1 }, voice: 'split', model: 'demucs', singer: 0 }))],
   [null, false, []]);
-check('filed, a music file’s song is its words and the file’s name: no sound, and nothing of the singer told from it', (() => {
-  const sg = M.song({ v: FID, title: 'Morning Train', by: 'The Larks', dur: 40, shift: 1.5, file: { name: 'Morning Train.mp3', size: 99 }, voice: 'split', model: 'demucs', singer: 0, lines: [{ t: 1, text: 'a' }, { t: 2, text: 'b' }], src: { from: 'own' } });
+check('filed, a music file’s song is its words, its key and pace and the file’s name: no sound, and nothing of the singer told from it', (() => {
+  const sg = M.song({ v: FID, title: 'Morning Train', by: 'The Larks', dur: 40, shift: 1.5, key: -2, tempo: 90, file: { name: 'Morning Train.mp3', size: 99 }, voice: 'split', model: 'demucs', singer: 0, lines: [{ t: 1, text: 'a' }, { t: 2, text: 'b' }], src: { from: 'own' } });
   const text = M.toFile(sg);
   const o = JSON.parse(text).song;
   const back = M.fromFile(text);
-  return [Object.keys(o).sort(), back.kind, back.song.v, back.song.file, back.song.voice, back.song.model, back.song.singer, back.song.shift, back.song.lines];
-})(), [['artist', 'by', 'dur', 'file', 'lines', 'name', 'shift', 'src', 'title', 'v'], 'song', FID, { name: 'Morning Train.mp3', size: 99 }, '', '', 100, 1.5, [{ t: 1, text: 'a' }, { t: 2, text: 'b' }]]);
+  return [Object.keys(o).sort(), back.kind, back.song.v, back.song.file, back.song.voice, back.song.model, back.song.singer, back.song.key, back.song.tempo, back.song.shift, back.song.lines];
+})(), [['artist', 'by', 'dur', 'file', 'key', 'lines', 'name', 'shift', 'src', 'tempo', 'title', 'v'], 'song', FID, { name: 'Morning Train.mp3', size: 99 }, '', '', 100, -2, 90, 1.5, [{ t: 1, text: 'a' }, { t: 2, text: 'b' }]]);
 
 // ── sound as a file ────────────────────────────────────────────────────────
 const whole = (parts) => Buffer.concat(parts.map((b) => Buffer.from(b)));
