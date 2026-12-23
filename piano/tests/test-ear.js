@@ -153,6 +153,16 @@ check('what is kept for next time is as given: a floor between -70 and -50 dBFS'
   check('while the page sounds, the listener is deaf', keys(r), [60, 62]);
 }
 {
+  // The page's note was to last until 1.45 s and was stopped at 0.8 s: the
+  // pupil's first key, at 1.04 s, is heard as it is struck.
+  const sig = S.melody([[72, 1], [null, 0.4], [60, 1], [62, 1]], { bpm: 100, lead: 0.2 });
+  const deaf = listen(sig, {}, (ear, now) => { if (now < 400) ear.deaf(1450); });
+  const freed = listen(sig, {}, (ear, now) => { if (now < 400) ear.deaf(1450); else if (now > 780 && now < 820) ear.hearFrom(900); });
+  check('the page stopped sooner than it was to: the listener hears again at once', [keys(freed), freed.out[0].t < 1200, deaf.out[0].t < 1200], [[60, 62], true, false]);
+  const later = listen(sig, {}, (ear, now) => { if (now < 400) { ear.deaf(500); ear.hearFrom(5000); } });
+  check('being let hear from later on makes it no deafer', keys(later), [72, 60, 62]);
+}
+{
   const sig = S.melody(JB, { bpm: 104, pedal: true });
   const r = listen(sig);
   check('with the pedal down the repeated key is still followed (the notes after it blur: the help says no pedal)', keys(r).slice(0, 6), [64, 64, 64, 64, 64, 64]);

@@ -7,9 +7,14 @@
    keyboard and a MIDI keyboard do the same job.
 
    What is taught is in piano-songs.js, what counts as right and what is
-   kept between visits in piano-game.js, what the microphone hears in
-   piano-ear.js and what the page sounds like in piano-sound.js. This file
-   draws: the path, the staff, the keyboard, and one exercise at a time.
+   kept between visits in piano-game.js, what to practise in piano-train.js,
+   what the microphone hears in piano-ear.js, what the page sounds like in
+   piano-sound.js and what it draws in piano-draw.js. This file runs it: the
+   path, and one exercise at a time. Four parts of the page have files of
+   their own, made from what this one hands them (kit): a song's own page
+   (piano-songpage.js), the player's own songs (piano-own.js), the practice
+   tab with its games (piano-practice.js), and what is sent to somebody else
+   or moved to another device (piano-share.js).
 
      info    a card that explains, with the keys or the notes it is about
      find    "play C": one key
@@ -17,7 +22,10 @@
      echo    the page plays a few notes, the pupil plays them back
      play    a melody from the staff at the pupil's own pace: the page
              waits for the right key
-     tempo   the same melody in time, after a count-in
+     tempo   the same melody in time, after a count-in - or time after time,
+             a step faster when it went well (the tempo ladder)
+     chase   notes to find for a minute     } piano-practice.js
+     copy    a tune to copy, longer and longer }
 
    THE PAGE HEARS ITSELF. Every sound the page makes would come back through
    the microphone as a key played, so the listener is deaf while the page
@@ -30,13 +38,20 @@ const PN = (() => {
 
   const S = PN_SONGS;
   const G = PN_GAME;
+  const T = PN_TRAIN;
+  const D = PN_DRAW;
+  const { h, sv, starRow } = D;
   const KEY = 'piano.v1';
   /* From a key going down to the listener's clock: the sound's way through
      the microphone and the browser, on top of what the listener allows for. */
   const MIC_LAG = 40;
   const FRAME_MS = 18;
   const IDLE_STOP_MS = 5 * 60 * 1000;
-  const SVGNS = 'http://www.w3.org/2000/svg';
+  /* A sound is asked for this many seconds before it is to be heard, so that
+     the audio clock and not a late timer decides when it comes. */
+  const AHEAD = 0.1;
+  /* The tempo ladder's next time begins by itself after this long. */
+  const NEXT_MS = 6000;
 
   let store = G.blank();
   let dom = {};
@@ -50,8 +65,7 @@ const PN = (() => {
   let timers = [];
   let staff = null;
   let keys = null;
-  let speed = 0.8;         // the song list's tempo, as a share of the song's own
-  let ownId = null;        // the own song being edited
+  const folded = new Map();    // unit -> whether it is folded, where a press has said so
   let wakeLock = null;
   let clock = null;        // the tests' day
   let tempoScale = 1;      // the tests' hurry
@@ -64,56 +78,6 @@ const PN = (() => {
   const fill = text => S.fillNames(text, style());
 
   /* ── Small tools ──────────────────────────────────────────────────────── */
-
-  function h(tag, attrs, ...kids) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v === null || v === undefined || v === false) continue;
-      if (k === 'class') e.className = v;
-      else if (k === 'text') e.textContent = v;
-      else if (k === 'icon') e.innerHTML = ICON[v] || '';
-      else e.setAttribute(k, v === true ? '' : v);
-    }
-    for (const kid of kids.flat()) {
-      if (kid === null || kid === undefined || kid === false) continue;
-      e.append(kid);
-    }
-    return e;
-  }
-
-  function sv(name, attrs, ...kids) {
-    const e = document.createElementNS(SVGNS, name);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v === null || v === undefined || v === false) continue;
-      if (k === 'text') e.textContent = v;
-      else e.setAttribute(k, v);
-    }
-    for (const kid of kids.flat()) if (kid) e.append(kid);
-    return e;
-  }
-
-  /* The page's pictures: 24 by 24, drawn with the text's colour. */
-  const svgIcon = (body, more) => `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"${more || ''}>${body}</svg>`;
-  const ICON = {
-    star: svgIcon('<path fill="currentColor" stroke-width="1.4" d="M12 2.9l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.3l-5.6 3 1.1-6.3L2.9 9.6l6.3-.9z"/>'),
-    flame: svgIcon('<path fill="currentColor" stroke-width="1.2" d="M12.4 2.6c.5 3.2 5 5.3 5 10.4a5.4 5.4 0 0 1-10.8 0c0-2 .8-3.5 2-4.7.1 1.5.7 2.5 1.7 3 .1-3.3.7-6.3 2.1-8.7z"/>'),
-    lock: svgIcon('<rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>'),
-    mic: svgIcon('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>'),
-    note: svgIcon('<ellipse cx="8.5" cy="17.5" rx="3.4" ry="2.6" fill="currentColor" transform="rotate(-20 8.5 17.5)"/><path d="M11.7 16.8V4.5c2.6.6 4.8 2.2 5 5.3"/>'),
-    notes: svgIcon('<ellipse cx="6.8" cy="18" rx="2.9" ry="2.2" fill="currentColor" transform="rotate(-20 6.8 18)"/><ellipse cx="16.8" cy="16" rx="2.9" ry="2.2" fill="currentColor" transform="rotate(-20 16.8 16)"/><path d="M9.5 17.4V6.5l10-2v11"/><path d="M9.5 9.7l10-2" stroke-width="2.6"/>'),
-    keys: svgIcon('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14M15 5v14"/><path d="M9 5v8M15 5v8" stroke-width="3.4" stroke-linecap="butt"/>'),
-    eye: svgIcon('<path d="M2.5 12s3.5-6.2 9.5-6.2S21.5 12 21.5 12s-3.5 6.2-9.5 6.2S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/>'),
-    hand: svgIcon('<path d="M7.5 12.5V6.3a1.5 1.5 0 0 1 3 0v4.2V4.8a1.5 1.5 0 0 1 3 0v5.7V6a1.5 1.5 0 0 1 3 0v5.5V8.8a1.4 1.4 0 0 1 2.8 0v5.7c0 3.8-2.7 6.5-6.3 6.5-2.9 0-4.4-1.2-5.8-3.5l-2.5-4.2a1.5 1.5 0 0 1 2.5-1.6z"/>'),
-    trophy: svgIcon('<path d="M7.5 4h9v5.5a4.5 4.5 0 0 1-9 0z"/><path d="M7.5 5.5H4.3c0 3 1.3 4.7 3.7 5M16.5 5.5h3.2c0 3-1.3 4.7-3.7 5M12 14v3.5M8.5 20h7M9.5 17.5h5"/>'),
-    target: svgIcon('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.6"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>'),
-    tree: svgIcon('<path d="M12 2.8l4 5.2h-2.2l3.7 4.8h-2.3l3.8 5H5l3.8-5H6.5l3.7-4.8H8z"/><path d="M12 17.8V21"/>'),
-    gift: svgIcon('<rect x="4" y="10" width="16" height="10.5" rx="1.5"/><path d="M3 7h18v3H3zM12 7v13.5M12 7c-1.5-3.5-5.5-3.7-5.5-1.5S9 7 12 7zm0 0c1.5-3.5 5.5-3.7 5.5-1.5S15 7 12 7z"/>'),
-    pen: svgIcon('<path d="M4 20l1-4.5L16.2 4.3a2 2 0 0 1 2.8 0l.7.7a2 2 0 0 1 0 2.8L8.5 19z"/><path d="M14.5 6l3.5 3.5"/>'),
-    check: svgIcon('<path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2.6"/>'),
-    play: svgIcon('<path fill="currentColor" d="M8 5.5v13l10.5-6.5z"/>'),
-    ear: svgIcon('<path d="M7 9.5a5.5 5.5 0 0 1 11 0c0 3.5-3.2 4.2-3.2 7.3a3.3 3.3 0 0 1-6 1.7"/><path d="M10 10a2.6 2.6 0 0 1 5 .5"/>'),
-    plus: svgIcon('<path d="M12 5v14M5 12h14" stroke-width="2.4"/>'),
-  };
 
   function later(fn, ms) {
     const id = setTimeout(() => {
@@ -164,363 +128,62 @@ const PN = (() => {
     deafen();
   }
 
+  /* The page falls silent at once, and hears again as soon as the room does. */
+  function hush() {
+    PN_SOUND.hush();
+    if (mic.ear) mic.ear.hearFrom(PN_SOUND.busyUntil());
+  }
+
+  /* fn(delay) called in good time for a sound that is to be heard at `at`
+     on the page's clock: delay is the seconds to ask the sound to wait. */
+  function soundAt(at, fn) {
+    const late = PN_SOUND.latency();
+    return later(() => fn(Math.max(0, (at - performance.now()) / 1000 - late)), at - performance.now() - (late + AHEAD) * 1000);
+  }
+
   /**
-   * Play notes as the page: each sounds at its moment (so that stopping
-   * stops it), onNote(i) as it does, onEnd() after the last. Returns the
-   * function that stops it.
+   * Play notes as the page: onNote(i) as each is heard, onEnd() after the
+   * last. Returns the function that stops it, there and then.
    */
   function playback(notes, bpm, onNote, onEnd) {
-    const beat = 60 / bpm;
+    const beat = 60 / (bpm * tempoScale);
     const first = notes.length ? notes[0].start : 0;
+    const t0 = performance.now() + 60 + (PN_SOUND.latency() + AHEAD) * 1000;
     const ids = [];
-    let end = 0;
+    let end = t0;
     notes.forEach((n, i) => {
-      const at = (n.start - first) * beat;
+      const at = t0 + (n.start - first) * beat * 1000;
       const dur = n.beats * beat;
-      ids.push(later(() => {
-        if (!n.rest) sound(n.midi, { dur: Math.max(0.12, dur * 0.9) });
-        onNote(i, n);
-      }, at * 1000 + 60));
-      end = at + dur;
+      if (!n.rest) ids.push(soundAt(at, delay => sound(n.midi, { delay, dur: Math.max(0.12, dur * 0.9) })));
+      ids.push(later(() => onNote(i, n), at - performance.now()));
+      end = at + dur * 1000;
     });
-    ids.push(later(() => onEnd(), end * 1000 + 200));
-    return () => { for (const id of ids) clearTimeout(id); };
-  }
-
-  /* ── The staff ────────────────────────────────────────────────────────── */
-
-  const yOf = step => 80 - (step - 30) * 5;
-
-  /* The G clef, drawn as one line: staff's top line at y 0, the G line at 30. */
-  const CLEF = 'M-5.5 47.5c-.3 5.4 7.9 6.3 8.3.3.2-3-1-9.5-2.3-17.8C-1 20.5-3.2 8.5-3 1.5-2.8-5.5 0-11.5 3-12.5c2.3-.8 3.8 3 3.3 7.5C5.5 2.5-9.5 10-9.5 22.5c0 7 4.7 12.3 10.8 12.3 5 0 8.5-3.5 8.5-7.8 0-4.3-3.3-7.2-7-7.2-3.5 0-6 2.5-6 5.6 0 2.3 1.5 4.1 3.4 4.6';
-
-  /* A box of notes whose size changes - a card appears beside it, the phone
-     is turned - puts its notes back in sight. */
-  const fitWatch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
-    for (const e of entries) if (e.target.pnFit) e.target.pnFit();
-  });
-
-  function shape(beats) {
-    if (beats >= 4) return { open: true, stem: false, flags: 0, dot: beats >= 6 };
-    if (beats >= 2) return { open: true, stem: true, flags: 0, dot: beats >= 3 };
-    if (beats >= 1) return { open: false, stem: true, flags: 0, dot: beats >= 1.5 };
-    if (beats >= 0.5) return { open: false, stem: true, flags: 1, dot: beats >= 0.75 };
-    return { open: false, stem: true, flags: 2, dot: false };
-  }
-
-  function drawRest(g, n, x) {
-    if (n.beats >= 3) g.append(sv('rect', { x: x - 7, y: 50, width: 14, height: 5, class: 'pn-ink' }));
-    else if (n.beats >= 2) g.append(sv('rect', { x: x - 7, y: 55, width: 14, height: 5, class: 'pn-ink' }));
-    else if (n.beats >= 1) g.append(sv('path', { d: `M${x - 3} 46l6 8-5 6 6 8c-5-2-8.5 1-5.5 6`, class: 'pn-line' }));
-    else g.append(sv('path', { d: `M${x + 3.5} 54l-4.5 15M${x + 3.5} 54c-1.5 2.5-4 3.5-6.5 2.5`, class: 'pn-line' }));
-  }
-
-  /**
-   * Draw notes on a staff inside `host`. opts: time, letters, fingers (the
-   * key under the thumb), fing (a finger per sounding note, as a string),
-   * plain (whole notes with no rhythm, for explaining).
-   *
-   * The drawing is only as tall as what is on it - the staff and its clef,
-   * the highest and the lowest note, the rows of fingers and letters where
-   * there are any - so that a low box (a phone on its side) is filled with
-   * notes and not with empty paper.
-   *
-   * Returns { now, mark, shake, clear, playhead, fit }.
-   */
-  function drawStaff(host, notes, opts) {
-    const o = opts || {};
-    host.textContent = '';
-    const per = o.time || 4;
-    const xs = [];
-    const barXs = [];
-    let x = o.plain ? 62 : 78;
-    notes.forEach((n, i) => {
-      if (i > 0 && !o.plain && n.bar !== notes[i - 1].bar) { barXs.push(x + 1); x += 13; }
-      xs.push(x + 11);
-      x += o.plain ? 46 : 18 + 16 * Math.min(4, n.beats);
-    });
-    const W = x + (o.plain ? 14 : 20);
-
-    // Two eighth notes that share a beat share a beam.
-    const beamWith = new Map();
-    if (!o.plain) {
-      for (let i = 0; i + 1 < notes.length; i++) {
-        const a = notes[i], b = notes[i + 1];
-        if (a.rest || b.rest || a.beats !== 0.5 || b.beats !== 0.5 || !Number.isInteger(a.beat) || a.bar !== b.bar) continue;
-        const up = (a.step + b.step) / 2 < 34;
-        const y = up ? Math.min(yOf(a.step), yOf(b.step)) - 29 : Math.max(yOf(a.step), yOf(b.step)) + 29;
-        beamWith.set(i, { up, y, first: true, other: i + 1 });
-        beamWith.set(i + 1, { up, y, first: false, other: i });
-        i++;
-      }
-    }
-
-    // Each note's shape, and where its stem ends.
-    const geo = notes.map((n, i) => {
-      if (n.rest) return null;
-      const y = yOf(n.step);
-      const sh = o.plain ? { open: true, stem: false, flags: 0, dot: false } : shape(n.beats);
-      const beam = beamWith.get(i) || null;
-      const up = beam ? beam.up : n.step < 34;
-      const end = !sh.stem ? y : beam ? beam.y : up ? y - 31 : y + 31;
-      return { y, sh, beam, up, end };
-    });
-
-    // How high and how low the drawing reaches: the clef, then the notes.
-    const thumb = o.fingers ? S.fromMidi(o.fingers).step : null;
-    let top = 26;
-    let bottom = 97;
-    notes.forEach((n, i) => {
-      const q = geo[i];
-      if (!q) return;
-      top = Math.min(top, q.y - (n.acc < 0 ? 14 : n.acc > 0 ? 11 : 6), q.end - 1);
-      bottom = Math.max(bottom, q.y + (n.acc > 0 ? 10 : 6), q.end + 1);
-    });
-    const fingerY = o.fing || thumb !== null ? top - 5 : null;
-    if (fingerY !== null) top = fingerY - 10;
-    const letterY = o.letters ? bottom + 14 : null;
-    if (letterY !== null) bottom = letterY + 3;
-    top -= 4;
-    bottom += 4;
-    const H = bottom - top;
-
-    const root = sv('svg', { class: 'pn-staff', viewBox: `0 ${top} ${W} ${H}`, role: 'img', 'aria-label': o.label || 'Noter' });
-    root.style.aspectRatio = `${W} / ${H}`;
-    // The stylesheet sizes the drawing by its own height, so that a note is
-    // as large in a tall drawing as in a low one.
-    root.style.setProperty('--pn-h', String(H));
-    const cursor = sv('rect', { class: 'pn-cursor', x: -14, y: top + 2, width: 28, height: H - 4, rx: 9, visibility: 'hidden' });
-    root.append(cursor);
-    for (let k = 0; k < 5; k++) root.append(sv('line', { x1: 4, x2: W - 4, y1: 40 + 10 * k, y2: 40 + 10 * k, class: 'pn-staffline' }));
-    root.append(sv('path', { d: CLEF, transform: 'translate(24 40)', class: 'pn-clef' }));
-    if (!o.plain) {
-      root.append(sv('text', { x: 56, y: 59, class: 'pn-timesig', text: String(per) }));
-      root.append(sv('text', { x: 56, y: 79, class: 'pn-timesig', text: '4' }));
-      for (const bx of barXs) root.append(sv('line', { x1: bx, x2: bx, y1: 40, y2: 80, class: 'pn-barline' }));
-      root.append(sv('line', { x1: W - 10, x2: W - 10, y1: 40, y2: 80, class: 'pn-barline' }));
-      root.append(sv('line', { x1: W - 5.5, x2: W - 5.5, y1: 40, y2: 80, class: 'pn-barline pn-barline-end' }));
-    }
-
-    let sounding = 0;
-    const groups = notes.map((n, i) => {
-      const g = sv('g', { class: 'pn-n' });
-      const nx = xs[i];
-      if (n.rest) {
-        drawRest(g, n, nx);
-        root.append(g);
-        return g;
-      }
-      const { y, sh, beam, up, end } = geo[i];
-      for (let e = 28; e >= n.step; e -= 2) g.append(sv('line', { x1: nx - 10, x2: nx + 10, y1: yOf(e), y2: yOf(e), class: 'pn-staffline pn-ledger' }));
-      for (let e = 40; e <= n.step; e += 2) g.append(sv('line', { x1: nx - 10, x2: nx + 10, y1: yOf(e), y2: yOf(e), class: 'pn-staffline pn-ledger' }));
-      if (n.acc < 0) g.append(sv('path', { d: `M${nx - 15.5} ${y - 13}v17c4-2 6.5-4.5 6.5-7.5 0-3.5-4.5-3.5-6.5-.5`, class: 'pn-line' }));
-      if (n.acc > 0) g.append(sv('path', { d: `M${nx - 16} ${y - 8}v17M${nx - 11.5} ${y - 9.5}v17M${nx - 18.5} ${y - 1.5}l9.5-3M${nx - 18.5} ${y + 5}l9.5-3`, class: 'pn-line pn-sharp' }));
-      const wide = !sh.stem;
-      g.append(sv('ellipse', {
-        cx: nx, cy: y, rx: wide ? 7.2 : 6.4, ry: 4.6, transform: `rotate(-22 ${nx} ${y})`,
-        class: sh.open ? 'pn-head pn-head-open' : 'pn-head',
-      }));
-      const sx = up ? nx + 5.7 : nx - 5.7;
-      if (sh.stem) {
-        g.append(sv('line', { x1: sx, x2: sx, y1: up ? y - 1.5 : y + 1.5, y2: end, class: 'pn-stem' }));
-        if (beam && beam.first) {
-          const ox = beam.up ? xs[beam.other] + 5.7 : xs[beam.other] - 5.7;
-          g.append(sv('rect', { x: Math.min(sx, ox) - 0.7, y: beam.up ? beam.y - 0.5 : beam.y - 4, width: Math.abs(ox - sx) + 1.4, height: 4.5, class: 'pn-ink' }));
-        }
-        if (!beam) {
-          for (let f = 0; f < sh.flags; f++) {
-            const fy = up ? end + 7 * f : end - 7 * f;
-            g.append(sv('path', {
-              d: up ? `M${sx} ${fy}c1 7 9 8.5 7.5 18.5-1-5.5-4.5-8-7.5-9.5z` : `M${sx} ${fy}c1-7 9-8.5 7.5-18.5-1 5.5-4.5 8-7.5 9.5z`,
-              class: 'pn-ink',
-            }));
-          }
-        }
-      }
-      if (sh.dot) g.append(sv('circle', { cx: nx + 11.5, cy: n.step % 2 === 0 ? y - 5 : y, r: 1.9, class: 'pn-ink' }));
-      if (o.letters) g.append(sv('text', { x: nx, y: letterY, class: 'pn-letter', text: nameOf(n) }));
-      let finger = null;
-      if (o.fing) finger = o.fing[sounding] || null;
-      else if (thumb !== null && n.step - thumb >= 0 && n.step - thumb <= 4) finger = String(n.step - thumb + 1);
-      if (finger) g.append(sv('text', { x: nx, y: fingerY, class: 'pn-finger', text: finger }));
-      sounding++;
-      root.append(g);
-      return g;
-    });
-
-    const head = sv('line', { class: 'pn-playhead', x1: 0, x2: 0, y1: top + 4, y2: bottom - 4, visibility: 'hidden' });
-    root.append(head);
-    host.append(root);
-
-    const STATES = ['is-right', 'is-missed', 'is-now', 'is-shake'];
-    let lastX = xs.length ? xs[0] : 0;
-
-    /* Keep x in sight: the notes scroll under the window of the box. */
-    function follow(fx, smooth) {
-      lastX = fx;
-      const scale = root.getBoundingClientRect().height / H;
-      if (!(scale > 0)) return;
-      const total = W * scale;
-      const room = host.clientWidth;
-      const tx = total <= room ? (room - total) / 2 : Math.max(room - total, Math.min(0, room * 0.36 - fx * scale));
-      root.style.transition = smooth ? 'transform .28s ease' : 'none';
-      root.style.transform = `translateX(${Math.round(tx)}px)`;
-    }
-
-    function xAt(beat) {
-      if (!notes.length) return 0;
-      if (beat <= notes[0].start) return xs[0] + (beat - notes[0].start) * 34;
-      for (let i = 0; i + 1 < notes.length; i++) {
-        if (beat < notes[i + 1].start) return xs[i] + (xs[i + 1] - xs[i]) * (beat - notes[i].start) / (notes[i + 1].start - notes[i].start);
-      }
-      const lastNote = notes[notes.length - 1];
-      return xs[xs.length - 1] + Math.min(1, (beat - lastNote.start) / lastNote.beats) * (W - 12 - xs[xs.length - 1]);
-    }
-
-    follow(lastX, false);
-    host.pnFit = () => follow(lastX, false);
-    if (fitWatch) fitWatch.observe(host);
-    return {
-      now(i) {
-        for (const g of groups) g.classList.remove('is-now');
-        if (i === null || i === undefined || !groups[i]) { cursor.setAttribute('visibility', 'hidden'); return; }
-        groups[i].classList.add('is-now');
-        cursor.setAttribute('visibility', 'visible');
-        cursor.setAttribute('transform', `translate(${xs[i]} 0)`);
-        follow(xs[i], true);
-      },
-      mark(i, cls) {
-        if (!groups[i]) return;
-        groups[i].classList.remove(...STATES);
-        if (cls) groups[i].classList.add(cls);
-      },
-      shake(i) {
-        const g = groups[i];
-        if (!g) return;
-        g.classList.remove('is-shake');
-        void g.getBoundingClientRect();
-        g.classList.add('is-shake');
-      },
-      clear() {
-        for (const g of groups) g.classList.remove(...STATES);
-        cursor.setAttribute('visibility', 'hidden');
-        head.setAttribute('visibility', 'hidden');
-      },
-      playhead(beat) {
-        if (beat === null) { head.setAttribute('visibility', 'hidden'); return; }
-        const px = xAt(beat);
-        head.setAttribute('visibility', 'visible');
-        head.setAttribute('transform', `translate(${px.toFixed(1)} 0)`);
-        follow(px, false);
-      },
-      fit: () => follow(lastX, false),
-      states: () => groups.map(g => STATES.find(s => g.classList.contains(s)) || ''),
-      count: notes.length,
+    ids.push(later(() => { ids.length = 0; onEnd(); }, end + 200 - performance.now()));
+    return () => {
+      if (!ids.length) return;
+      for (const id of ids) clearTimeout(id);
+      ids.length = 0;
+      hush();
     };
   }
 
-  const NO_STAFF = { now() {}, mark() {}, shake() {}, clear() {}, playhead() {}, fit() {}, states: () => [], count: 0 };
+  /* ── The notes and the keys on screen ─────────────────────────────────── */
 
   function showStaff(notes, opts) {
     dom.staff.hidden = false;
-    staff = drawStaff(dom.staff, notes, opts);
+    staff = D.staff(dom.staff, notes, opts);
     return staff;
   }
 
   function hideStaff() {
     dom.staff.hidden = true;
     dom.staff.textContent = '';
-    staff = NO_STAFF;
-  }
-
-  /* ── The keyboard ─────────────────────────────────────────────────────── */
-
-  const isBlack = midi => [1, 3, 6, 8, 10].includes(((midi % 12) + 12) % 12);
-
-  /* The keys to draw for some notes: from middle C, a whole octave at least. */
-  function rangeFor(midis) {
-    const list = midis.filter(m => m !== null && m !== undefined);
-    const min = list.length ? Math.min(...list) : 60;
-    const max = list.length ? Math.max(...list) : 72;
-    const lo = min >= 60 ? 60 : min >= 55 ? 55 : 48;
-    const hi = max <= 72 ? 72 : max <= 77 ? 77 : max <= 84 ? 84 : 89;
-    return [lo, hi];
-  }
-
-  /* What a key says on itself: short, so that it fits a black key. */
-  function keyLabel(midi, spelled) {
-    const n = spelled || S.fromMidi(midi);
-    if (n.acc === 0) return nameOf(n);
-    if (n.letter === 'B' && n.acc < 0 && style() !== 'b') return 'B';
-    return n.letter + (n.acc > 0 ? '♯' : '♭');
-  }
-
-  /**
-   * Draw the keys from lo to hi inside `host`. opts.named: the names show;
-   * opts.spell: notes whose spelling names their keys (F sharp, not G flat).
-   */
-  function drawKeys(host, lo, hi, opts) {
-    const o = opts || {};
-    host.textContent = '';
-    const spell = new Map((o.spell || []).filter(n => !n.rest).map(n => [n.midi, n]));
-    const whites = [];
-    for (let m = lo; m <= hi; m++) if (!isBlack(m)) whites.push(m);
-    const box = h('div', { class: 'pn-keys' + (o.named ? ' is-named' : ''), style: `--n: ${whites.length}`, role: 'group', 'aria-label': 'Tangenter' });
-    const byMidi = new Map();
-    function make(m, black) {
-      const b = h('button', {
-        type: 'button', class: `pn-key ${black ? 'pn-black' : 'pn-white'}`, 'data-midi': m, tabindex: '-1',
-        'aria-label': sayName(spell.get(m) || S.fromMidi(m)),
-      }, h('span', { class: 'pn-keyfinger' }), h('span', { class: 'pn-keyname', text: keyLabel(m, spell.get(m)) }));
-      if (m === 60) b.classList.add('pn-middle');
-      byMidi.set(m, b);
-      return b;
-    }
-    for (const m of whites) box.append(make(m, false));
-    for (let m = lo + 1; m < hi; m++) {
-      if (!isBlack(m)) continue;
-      const b = make(m, true);
-      b.style.left = `calc(5px + (100% - 10px) * ${whites.indexOf(m - 1) + 1} / var(--n))`;
-      box.append(b);
-    }
-    host.append(box);
-    return {
-      lo, hi,
-      has: m => byMidi.has(m),
-      named(show) { box.classList.toggle('is-named', !!show); },
-      hint(midi) {
-        for (const b of byMidi.values()) b.classList.remove('is-hint');
-        if (midi !== null && midi !== undefined && byMidi.has(midi)) byMidi.get(midi).classList.add('is-hint');
-      },
-      show(midis) {
-        for (const b of byMidi.values()) b.classList.remove('is-show');
-        for (const m of midis || []) if (byMidi.has(m)) byMidi.get(m).classList.add('is-show');
-      },
-      fingers(thumbMidi) {
-        for (const b of byMidi.values()) b.querySelector('.pn-keyfinger').textContent = '';
-        if (!thumbMidi) return;
-        const base = S.fromMidi(thumbMidi).step;
-        for (const [m, b] of byMidi) {
-          const n = spell.get(m) || S.fromMidi(m);
-          const f = n.step - base + 1;
-          if (f >= 1 && f <= 5 && (n.acc === 0 || spell.has(m))) b.querySelector('.pn-keyfinger').textContent = String(f);
-        }
-      },
-      light(midi, cls) {
-        const b = byMidi.get(midi);
-        if (!b) return;
-        b.classList.remove('is-down', 'is-right', 'is-wrong');
-        void b.getBoundingClientRect();
-        b.classList.add(cls);
-        setTimeout(() => b.classList.remove(cls), 420);
-      },
-      classes: m => (byMidi.has(m) ? [...byMidi.get(m).classList] : []),
-    };
+    staff = D.NO_STAFF;
   }
 
   function showKeys(midis, opts) {
-    const [lo, hi] = rangeFor(midis);
-    keys = drawKeys(dom.keys, lo, hi, opts);
+    const [lo, hi] = D.rangeFor(midis, !!(opts && opts.left));
+    keys = D.keys(dom.keys, lo, hi, opts);
     return keys;
   }
 
@@ -539,8 +202,11 @@ const PN = (() => {
       mic.heardAt = performance.now();
       if (run) run.real = true;
     }
-    // Not while a dialog is open: notes played to test the microphone are no answers.
-    const answer = ctl && ctl.hear && !document.querySelector('dialog[open]') ? ctl.hear(ev) : null;
+    // Not while a dialog is open: notes played to test the microphone are no
+    // answers - but the own songs' editor may be writing them down.
+    const dialog = document.querySelector('dialog[open]');
+    const answer = !dialog && ctl && ctl.hear ? ctl.hear(ev) : null;
+    if (dialog) own.hear(ev);
     if (keys) keys.light(ev.midi, answer === 'right' ? 'is-right' : answer === 'wrong' ? 'is-wrong' : 'is-down');
     if (dom.heard) {
       dom.heard.textContent = nameOf(S.fromMidi(ev.midi));
@@ -553,16 +219,20 @@ const PN = (() => {
   }
   let last = null;
 
-  /* The computer's keys: the home row is the white keys from middle C. */
+  /* The computer's keys: the home row is the white keys from middle C, the
+     row under it the white keys of the octave below. */
   const CODES = {
     KeyA: 60, KeyW: 61, KeyS: 62, KeyE: 63, KeyD: 64, KeyF: 65, KeyT: 66, KeyG: 67, KeyY: 68, KeyH: 69, KeyU: 70, KeyJ: 71,
     KeyK: 72, KeyO: 73, KeyL: 74, KeyP: 75, Semicolon: 76, Quote: 77,
+    KeyZ: 48, KeyX: 50, KeyC: 52, KeyV: 53, KeyB: 55, KeyN: 57, KeyM: 59,
   };
 
   function onKeyDown(e) {
     if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (document.querySelector('dialog[open]')) return;
     const t = e.target;
+    if (t && t.getAttribute && t.getAttribute('role') === 'tab') { tabKey(e, t); if (e.defaultPrevented) return; }
+    if (e.key === 'Escape' && view !== 'home') { e.preventDefault(); goBack(); return; }
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (view !== 'lesson') return;
     if (e.key === 'Enter') {
@@ -773,7 +443,7 @@ const PN = (() => {
 
   function setLevel(v) {
     const shown = Math.max(0, Math.min(1, v));
-    for (const b of [dom.mic, dom.mic2]) if (b) b.style.setProperty('--pn-level', shown.toFixed(2));
+    for (const b of dom.mics) b.style.setProperty('--pn-level', shown.toFixed(2));
   }
 
   function micFrame(now) {
@@ -833,8 +503,7 @@ const PN = (() => {
 
   function renderMic() {
     const label = mic.starting ? 'Startar …' : mic.on ? 'Lyssnar' : 'Lyssna på pianot';
-    for (const b of [dom.mic, dom.mic2]) {
-      if (!b) continue;
+    for (const b of dom.mics) {
       b.textContent = '';
       b.append(h('span', { class: 'pn-micicon', icon: 'mic' }), h('span', { class: 'pn-miclabel', text: label }), h('span', { class: 'pn-miclevel', 'aria-hidden': 'true' }, h('i')));
       b.setAttribute('aria-pressed', mic.on ? 'true' : 'false');
@@ -845,7 +514,7 @@ const PN = (() => {
     dom.micnote.hidden = !text;
     dom.micnote.textContent = text || '';
     dom.micnote.setAttribute('data-state', mic.error ? 'error' : 'note');
-    if (text && view === 'lesson') toast(text);
+    if (text && view !== 'home') toast(text);
     renderMicTest();
   }
 
@@ -910,8 +579,10 @@ const PN = (() => {
     return parts.join(' · ');
   }
 
-  function toast(text) {
+  /* kind 'good': something went well, and not a warning. */
+  function toast(text, kind) {
     dom.toast.textContent = text;
+    dom.toast.setAttribute('data-state', kind || '');
     dom.toast.hidden = false;
     clearTimeout(toast.id);
     toast.id = setTimeout(() => { dom.toast.hidden = true; }, 6000);
@@ -924,17 +595,27 @@ const PN = (() => {
         micStop('hidden');
       }
       if (ctl && ctl.pause) ctl.pause();
-    } else if (mic.resume) {
-      mic.resume = false;
-      micStart();
+      songPage.halt();
+      own.pause();
+      hush();
+    } else {
+      // The browser lets the screen sleep again when a page is hidden.
+      if (view !== 'home') wake();
+      if (mic.resume) {
+        mic.resume = false;
+        micStart();
+      }
     }
   }
 
   async function wake() {
     try {
       if (!wakeLock && navigator.wakeLock && document.visibilityState === 'visible') {
-        wakeLock = await navigator.wakeLock.request('screen');
-        wakeLock.addEventListener('release', () => { wakeLock = null; });
+        const lock = await navigator.wakeLock.request('screen');
+        // Home again meanwhile, or asked for twice and given already.
+        if (view === 'home' || wakeLock) { lock.release().catch(() => {}); return; }
+        wakeLock = lock;
+        lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
       }
     } catch (e) { /* not granted (battery saver, an old browser): the screen may dim */ }
   }
@@ -962,7 +643,18 @@ const PN = (() => {
         if ((status & 0xf0) === 0x90 && velocity > 0) noteIn({ midi: key, source: 'midi', t: performance.now(), again: false });
       };
     }
-    midiState(n ? `${n === 1 ? 'En klaviatur' : `${n} klaviaturer`} ansluten.` : 'Ingen klaviatur hittades. Koppla in den och tryck igen.');
+    midiState(n ? `${n === 1 ? 'En klaviatur ansluten' : `${n} klaviaturer anslutna`}.` : 'Ingen klaviatur hittades. Koppla in den och tryck igen.');
+    if (n && !store.settings.midi) { store.settings.midi = true; save(); }
+  }
+
+  /* Connected once, a keyboard is looked for on the next visit too - where
+     the browser says that the page may, so that nobody is asked anything. */
+  async function midiAgain() {
+    if (!store.settings.midi || !navigator.requestMIDIAccess || !navigator.permissions) return;
+    try {
+      const p = await navigator.permissions.query({ name: 'midi' });
+      if (p.state === 'granted') await midiStart();
+    } catch (e) { /* a browser that does not know the question: the button is there */ }
   }
 
   async function midiStart() {
@@ -982,14 +674,11 @@ const PN = (() => {
   /* ── Home ─────────────────────────────────────────────────────────────── */
 
   const KIND_ICON = { notes: 'keys', read: 'eye', patterns: 'hand', phrase: 'note', song: 'notes', concert: 'trophy' };
+  const SONG_ICON = { jama: 'cake', happy: 'cake' };
 
-  function isOpen(entry) {
-    return store.settings.openAll || entry.index === 0 || !!store.lessons[S.ORDER[entry.index - 1].id] || !!store.lessons[entry.id];
-  }
-
-  function nextLesson() {
-    return S.ORDER.find(e => !store.lessons[e.id]) || null;
-  }
+  const isDone = id => !!store.lessons[id];
+  const isOpen = entry => store.settings.openAll || !entry.after || isDone(entry.after) || isDone(entry.id);
+  const nextLesson = () => S.nextLesson(isDone, store.at, today());
 
   /* The Christmas songs whose concert has been played. */
   function xmasCount(s) {
@@ -1002,10 +691,19 @@ const PN = (() => {
     return n;
   }
 
-  function starRow(n, cls) {
-    const row = h('span', { class: `pn-stars ${cls || ''}`, role: 'img', 'aria-label': `${n} av 3 stjärnor` });
-    for (let k = 1; k <= 3; k++) row.append(h('span', { class: k <= n ? 'pn-star is-on' : 'pn-star', icon: 'star' }));
-    return row;
+  /* The places of a song missed the last time it was played in time, as long
+     as the song is the one they were missed in. */
+  function hardOf(song) {
+    const got = song && store.songs[song.id];
+    return got && got.hard && got.key === S.hash(song.text) ? got.hard : [];
+  }
+
+  function stat(el, icon, value, lit, label) {
+    el.textContent = '';
+    el.append(icon, h('b', { text: value }));
+    el.classList.toggle('is-lit', lit);
+    el.setAttribute('aria-label', label);
+    el.setAttribute('title', label);
   }
 
   function renderStats() {
@@ -1013,85 +711,110 @@ const PN = (() => {
     const streak = G.streakNow(store, day);
     const xp = store.days[day] || 0;
     const goal = store.settings.goal;
-    dom.statStreak.textContent = '';
-    dom.statStreak.append(h('span', { class: 'pn-stat-icon', icon: 'flame' }), h('b', { text: String(streak) }));
-    dom.statStreak.classList.toggle('is-lit', store.streak.last === day);
-    dom.statStreak.setAttribute('aria-label', `${streak} ${streak === 1 ? 'dag' : 'dagar'} i rad`);
-    dom.statStreak.setAttribute('title', `${streak} ${streak === 1 ? 'dag' : 'dagar'} i rad`);
+    const stars = G.totalStars(store);
     const share = Math.min(1, xp / goal);
     const ring = sv('svg', { viewBox: '0 0 24 24', width: 24, height: 24, 'aria-hidden': 'true', class: 'pn-ring' },
       sv('circle', { cx: 12, cy: 12, r: 9, class: 'pn-ring-track' }),
       share > 0 ? sv('circle', { cx: 12, cy: 12, r: 9, class: 'pn-ring-fill', 'stroke-dasharray': `${(share * 56.55).toFixed(2)} 56.55`, transform: 'rotate(-90 12 12)' }) : null);
-    dom.statGoal.textContent = '';
-    dom.statGoal.append(h('span', { class: 'pn-stat-icon' }, ring), h('b', { text: `${xp}/${goal}` }));
-    dom.statGoal.classList.toggle('is-lit', xp >= goal);
-    dom.statGoal.setAttribute('aria-label', `Dagens mål: ${xp} av ${goal} poäng`);
-    dom.statGoal.setAttribute('title', `Dagens mål: ${xp} av ${goal} poäng`);
-    const stars = G.totalStars(store);
-    dom.statStars.textContent = '';
-    dom.statStars.append(h('span', { class: 'pn-stat-icon', icon: 'star' }), h('b', { text: String(stars) }));
-    dom.statStars.classList.toggle('is-lit', stars > 0);
-    dom.statStars.setAttribute('aria-label', `${stars} ${stars === 1 ? 'stjärna' : 'stjärnor'}`);
-    dom.statStars.setAttribute('title', `${stars} ${stars === 1 ? 'stjärna' : 'stjärnor'}`);
+    stat(dom.statStreak, h('span', { class: 'pn-stat-icon', icon: 'flame' }), String(streak), store.streak.last === day, `${streak} ${streak === 1 ? 'dag' : 'dagar'} i rad`);
+    stat(dom.statGoal, h('span', { class: 'pn-stat-icon' }, ring), `${xp}/${goal}`, xp >= goal, `Dagens mål: ${xp} av ${goal} poäng`);
+    stat(dom.statStars, h('span', { class: 'pn-stat-icon', icon: 'star' }), String(stars), stars > 0, `${stars} ${stars === 1 ? 'stjärna' : 'stjärnor'}`);
+  }
+
+  /* A unit is folded to its heading while there is nothing to do in it: all
+     of it done, or none of it open yet. A press on the heading says otherwise
+     for as long as the page is open. */
+  function isFolded(unit, entries) {
+    if (folded.has(unit.id)) return folded.get(unit.id);
+    return entries.every(e => isDone(e.id)) || !entries.some(isOpen);
+  }
+
+  function unitNode(unit, next) {
+    const entries = S.ORDER.filter(e => e.unit === unit);
+    const done = entries.filter(e => isDone(e.id));
+    const stars = done.reduce((n, e) => n + store.lessons[e.id].stars, 0);
+    const open = entries.some(isOpen);
+    const shut = isFolded(unit, entries);
+    const list = h('ol', { class: 'pn-lessons', id: `pn-unit-${unit.id}`, hidden: shut });
+    entries.forEach((e, k) => {
+      const got = store.lessons[e.id];
+      const ready = isOpen(e);
+      const current = !!next && next.id === e.id;
+      const state = got ? 'done' : current ? 'current' : ready ? 'open' : 'locked';
+      list.append(h('li', { style: `--k: ${k}` }, h('button', {
+        type: 'button', class: 'pn-node', 'data-id': e.id, 'data-state': state, 'data-kind': e.lesson.kind,
+        'data-on-click': 'pn:lesson', disabled: !ready,
+        title: ready ? null : 'Öppnas när lektionen före är klar',
+      },
+      h('span', { class: 'pn-node-dot', icon: ready ? (got ? 'check' : KIND_ICON[e.lesson.kind]) : 'lock' }),
+      h('span', { class: 'pn-node-text' },
+        h('span', { class: 'pn-node-title', text: fill(e.lesson.title) }),
+        got ? starRow(got.stars) : current ? h('span', { class: 'pn-node-go', text: 'Starta' }) : null))));
+    });
+    const before = S.UNITS.find(u => u.id === unit.needs);
+    return h('section', { class: 'pn-unit' + (unit.xmas ? ' is-xmas' : '') + (open ? '' : ' is-locked'), 'data-unit': unit.id },
+      h('h2', { class: 'pn-unit-h' }, h('button', {
+        type: 'button', class: 'pn-unit-head', 'aria-expanded': shut ? 'false' : 'true', 'aria-controls': list.id,
+        'data-on-click': 'pn:fold', 'data-unit': unit.id,
+      },
+      h('span', { class: 'pn-unit-mark', icon: open ? (unit.xmas ? 'tree' : 'keys') : 'lock' }),
+      h('span', { class: 'pn-unit-text' },
+        h('span', { class: 'pn-unit-title', text: unit.title }),
+        h('span', { class: 'pn-unit-sub', text: open || !before ? unit.sub : `Öppnas efter ”${before.title}”` })),
+      stars ? h('span', { class: 'pn-unit-stars', role: 'img', 'aria-label': `${stars} av ${3 * entries.length} stjärnor` }, h('span', { icon: 'star' }), String(stars)) : null,
+      h('span', { class: 'pn-unit-count', role: 'img', 'aria-label': `${done.length} av ${entries.length} lektioner klara`, text: `${done.length}/${entries.length}` }),
+      h('span', { class: 'pn-unit-fold', icon: 'chevron' }))),
+      list);
+  }
+
+  function fold(elem) {
+    const list = document.getElementById(elem.getAttribute('aria-controls'));
+    list.hidden = !list.hidden;
+    folded.set(elem.getAttribute('data-unit'), list.hidden);
+    elem.setAttribute('aria-expanded', list.hidden ? 'false' : 'true');
   }
 
   function renderPath() {
     const next = nextLesson();
     dom.path.textContent = '';
-    for (const unit of S.UNITS) {
-      const entries = S.ORDER.filter(e => e.unit === unit);
-      const done = entries.filter(e => store.lessons[e.id]).length;
-      const list = h('ol', { class: 'pn-lessons' });
-      entries.forEach((e, k) => {
-        const got = store.lessons[e.id];
-        const open = isOpen(e);
-        const current = next && next.id === e.id && open;
-        const state = got ? 'done' : current ? 'current' : open ? 'open' : 'locked';
-        const b = h('button', {
-          type: 'button', class: 'pn-node', 'data-id': e.id, 'data-state': state, 'data-kind': e.lesson.kind,
-          'data-on-click': 'pn:lesson', disabled: !open,
-          title: open ? null : 'Öppnas när lektionen före är klar',
-        },
-        h('span', { class: 'pn-node-dot', icon: open ? (got ? 'check' : KIND_ICON[e.lesson.kind]) : 'lock' }),
-        h('span', { class: 'pn-node-text' },
-          h('span', { class: 'pn-node-title', text: fill(e.lesson.title) }),
-          got ? starRow(got.stars) : current ? h('span', { class: 'pn-node-go', text: 'Starta' }) : null));
-        list.append(h('li', { style: `--k: ${k}` }, b));
-      });
-      dom.path.append(h('section', { class: 'pn-unit' + (unit.xmas ? ' is-xmas' : ''), 'data-unit': unit.id },
-        h('div', { class: 'pn-unit-head' },
-          h('span', { class: 'pn-unit-mark', icon: unit.xmas ? 'tree' : 'keys' }),
-          h('div', { class: 'pn-unit-text' }, h('h2', { text: unit.title }), h('p', { text: unit.sub })),
-          h('span', { class: 'pn-unit-count', text: `${done}/${entries.length}`, 'aria-label': `${done} av ${entries.length} lektioner klara` })),
-        list));
-    }
+    for (const unit of S.UNITS) dom.path.append(unitNode(unit, next));
+    // The day's repetition stands before the lesson that is next: what is
+    // known already is what a day's playing begins with.
+    const card = practice.todayCard();
+    const current = dom.path.querySelector('.pn-node[data-state="current"]');
+    if (card && current) current.closest('li').before(h('li', { class: 'pn-today' }, card));
+    else if (card) dom.path.prepend(h('div', { class: 'pn-today' }, card));
+  }
+
+  function levelDots(song) {
+    const dots = h('span', { class: 'pn-level', role: 'img', 'aria-label': `Svårighet ${song.level} av 3` });
+    for (let k = 1; k <= 3; k++) dots.append(h('i', { class: k <= song.level ? 'is-on' : '' }));
+    return dots;
+  }
+
+  function songCard(song) {
+    const got = store.songs[song.id];
+    return h('button', { type: 'button', class: 'pn-song' + (song.xmas ? ' is-xmas' : ''), 'data-song': song.id, 'data-on-click': 'pn:song' },
+      h('span', { class: 'pn-song-mark', icon: SONG_ICON[song.id] || (song.xmas ? 'tree' : song.own ? 'pen' : 'note') }),
+      h('span', { class: 'pn-song-text' },
+        h('span', { class: 'pn-song-title', text: song.title }),
+        h('span', { class: 'pn-song-by', text: song.own ? 'Egen låt' : song.by })),
+      h('span', { class: 'pn-song-meta' },
+        starRow(got ? got.stars : 0),
+        got && got.top ? h('span', { class: 'pn-song-top', role: 'img', 'aria-label': `Klarad i ${got.top} procent av låtens tempo`, text: `${got.top} %` }) : null,
+        song.own ? null : levelDots(song)));
   }
 
   function renderSongs() {
+    const group = (id, title, songs, more) => h('section', { class: 'pn-songgroup', 'data-group': id },
+      h('h2', { class: 'pn-h', text: title }), h('div', { class: 'pn-songgrid' }, ...songs.map(songCard), more || null));
+    const xmas = group('xmas', 'Julsånger', S.SONGS.filter(s => s.xmas));
+    const year = group('year', 'Året runt', S.SONGS.filter(s => !s.xmas));
+    const mine = group('own', 'Egna låtar', store.own, h('button', { type: 'button', class: 'pn-song pn-song-new', 'data-on-click': 'pn:own' },
+      h('span', { class: 'pn-song-mark', icon: 'plus' }),
+      h('span', { class: 'pn-song-text' }, h('span', { class: 'pn-song-title', text: 'Ny egen låt' }), h('span', { class: 'pn-song-by', text: 'Skriv av noter, eller spela in den i takt' }))));
     dom.songs.textContent = '';
-    const pick = h('select', { id: 'pn-speed', 'data-on-change': 'pn:speed', 'aria-label': 'Tempo när du spelar i takt' },
-      ...[[0.6, 'Lugnt'], [0.8, 'Lagom'], [1, 'Fullt tempo']].map(([v, t]) => h('option', { value: v, text: t, selected: v === speed })));
-    dom.songs.append(h('div', { class: 'pn-songbar' },
-      h('p', { text: 'Spela vilken låt du vill, i din egen takt eller i takt med sidan.' }),
-      h('label', { class: 'pn-field' }, h('span', { text: 'I takt' }), pick)));
-    const grid = h('div', { class: 'pn-songgrid' });
-    for (const song of [...S.SONGS, ...store.own]) {
-      const got = store.songs[song.id];
-      const dots = h('span', { class: 'pn-level', role: 'img', 'aria-label': `Svårighet ${song.level || 1} av 3` });
-      for (let k = 1; k <= 3; k++) dots.append(h('i', { class: k <= (song.level || 1) ? 'is-on' : '' }));
-      grid.append(h('article', { class: 'pn-song' + (song.xmas ? ' is-xmas' : ''), 'data-song': song.id },
-        h('div', { class: 'pn-song-head' },
-          h('span', { class: 'pn-song-mark', icon: song.xmas ? 'tree' : song.own ? 'pen' : 'note' }),
-          h('div', {}, h('h3', { text: song.title }), h('p', { text: song.own ? 'Egen låt' : song.by }))),
-        h('div', { class: 'pn-song-meta' }, song.own ? h('span') : dots, starRow(got ? got.stars : 0)),
-        h('div', { class: 'pn-song-btns' },
-          h('button', { type: 'button', class: 'pn-btn pn-btn-quiet', 'data-on-click': 'pn:song', 'data-song': song.id, 'data-mode': 'play', text: 'Öva' }),
-          h('button', { type: 'button', class: 'pn-btn pn-btn-go', 'data-on-click': 'pn:song', 'data-song': song.id, 'data-mode': 'tempo', text: 'I takt' }),
-          song.own ? h('button', { type: 'button', class: 'pn-btn pn-btn-quiet', 'data-on-click': 'pn:own', 'data-song': song.id, text: 'Ändra' }) : null)));
-    }
-    grid.append(h('button', { type: 'button', class: 'pn-song pn-song-new', 'data-on-click': 'pn:own' },
-      h('span', { class: 'pn-song-mark', icon: 'plus' }), h('span', { text: 'Egen låt' }), h('small', { text: 'Skriv in en melodi ur en notbok' })));
-    dom.songs.append(grid);
+    dom.songs.append(...(S.isXmas(today()) ? [xmas, year] : [year, xmas]), mine);
   }
 
   const WEEKDAYS = ['sö', 'må', 'ti', 'on', 'to', 'fr', 'lö'];
@@ -1129,35 +852,113 @@ const PN = (() => {
   function renderHome() {
     renderStats();
     renderPath();
+    practice.render(dom.practice);
     renderSongs();
     renderBadges();
     showTab(tab);
   }
 
+  const TABS = ['path', 'practice', 'songs', 'badges'];
+  const places = {};       // tab -> how far down it was left
+
   function showTab(name) {
-    tab = ['path', 'songs', 'badges'].includes(name) ? name : 'path';
-    for (const t of ['path', 'songs', 'badges']) {
-      document.getElementById(`pn-tab-${t}`).setAttribute('aria-selected', t === tab ? 'true' : 'false');
+    tab = TABS.includes(name) ? name : 'path';
+    for (const t of TABS) {
+      const b = document.getElementById(`pn-tab-${t}`);
+      b.setAttribute('aria-selected', t === tab ? 'true' : 'false');
+      b.tabIndex = t === tab ? 0 : -1;
       dom[t].hidden = t !== tab;
     }
+    if (view === 'home') D.refit(dom[tab]);
+  }
+
+  function keepPlace() {
+    if (view === 'home') places[tab] = dom.scroller.scrollTop;
+  }
+
+  /* Where a tab was left - and on the path, the lesson to do next. */
+  function findPlace() {
+    const b = tab === 'path' ? dom.path.querySelector('.pn-node[data-state="current"]') : null;
+    if (b) b.scrollIntoView({ block: 'center' });
+    else dom.scroller.scrollTop = places[tab] || 0;
+  }
+
+  function openTab(name) {
+    keepPlace();
+    showTab(name);
+    findPlace();
+  }
+
+  /* Left, Right, Home and End along the row of tabs. */
+  function tabKey(e, t) {
+    const k = TABS.indexOf(t.getAttribute('data-tab'));
+    const to = { ArrowLeft: k - 1, ArrowRight: k + 1, Home: 0, End: TABS.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    openTab(TABS[(to + TABS.length) % TABS.length]);
+    document.getElementById(`pn-tab-${tab}`).focus();
   }
 
   function show(name) {
+    keepPlace();
+    if (view === 'song' && name !== 'song') songPage.leave();
+    // However a lesson is left - a song sent to somebody may be opened in the
+    // middle of one - nothing of it goes on.
+    if (name !== 'lesson') { stopCtl(); run = null; }
     view = name;
-    dom.home.hidden = name !== 'home';
-    dom.lesson.hidden = name !== 'lesson';
-    dom.finish.hidden = name !== 'finish';
+    for (const v of ['home', 'lesson', 'finish', 'song']) dom[v].hidden = v !== name;
     document.documentElement.classList.toggle('pn-deep', name !== 'home');
     if (name === 'home') {
       renderHome();
+      findPlace();
       sleepOK();
+      pastLeave();
+    } else {
+      wake();
+      pastEnter();
     }
   }
 
-  /* The lesson to do next, brought into sight. */
-  function seeCurrent() {
-    const b = dom.path.querySelector('.pn-node[data-state="current"]');
-    if (b && tab === 'path') b.scrollIntoView({ block: 'center' });
+  /* ── The browser's Back ───────────────────────────────────────────────── */
+
+  /* Away from home the page has an entry of its own in the browser's history.
+     Back - on a phone a swipe from the edge, easily made by mistake at the
+     piano - then does what the page's own way back does, and in the middle of
+     a lesson asks first, and does not leave the page. */
+  const past = { mine: false, leaving: false };
+
+  function pastEnter() {
+    if (past.mine || past.leaving) return;
+    history.pushState({ pn: true }, '');
+    past.mine = true;
+  }
+
+  function pastLeave() {
+    if (!past.mine) return;
+    past.mine = false;
+    past.leaving = true;
+    history.back();
+  }
+
+  function onPop() {
+    if (past.leaving) {
+      past.leaving = false;            // the page's own step, taken
+      if (view !== 'home') pastEnter();
+      return;
+    }
+    past.mine = !!(history.state && history.state.pn);
+    if (past.mine || view === 'home') return;
+    const d = document.querySelector('dialog[open]');
+    if (d) d.close();
+    else goBack();
+    if (view !== 'home') pastEnter();
+  }
+
+  /* What a view's own way back does. */
+  function goBack() {
+    if (view === 'lesson') quit();
+    else if (view === 'finish') leaveFinish();
+    else goHome();
   }
 
   /* ── A lesson ─────────────────────────────────────────────────────────── */
@@ -1168,27 +969,20 @@ const PN = (() => {
     const got = store.lessons[id];
     const ex = S.buildLesson(id, { seed: got ? got.times : 0, own: store.own });
     if (!ex.length) return;
-    begin({ kind: 'lesson', id, title: fill(entry.lesson.title), ex, concert: entry.lesson.kind === 'concert' });
+    begin({
+      kind: 'lesson', id, title: fill(entry.lesson.title), ex, concert: entry.lesson.kind === 'concert', left: !!entry.lesson.left,
+      songId: ex.some(x => x.songId) ? entry.lesson.song : null,
+    });
   }
 
-  function startSong(id, mode) {
-    const song = S.songById(id, store.own);
-    if (!song) return;
-    const notes = S.partNotes(song);
-    if (!S.sounding(notes).length) return;
-    const base = { notes, time: song.time || 4, fingers: song.fingers ? S.pitch(song.fingers).midi : null, letters: true };
-    const ex = mode === 'tempo'
-      ? [Object.assign({ type: 'tempo', bpm: Math.round(song.bpm * speed), grade: true }, base)]
-      : [Object.assign({ type: 'play', whole: true, hint: false }, base)];
-    begin({ kind: 'song', id, title: song.title, ex, mode });
-  }
-
+  /* r: kind - 'lesson', 'song' (all of one, or part), 'drill' (its hard
+     places), 'review' or 'game' - id, title and ex; back, the way out of it
+     (null: home); songId, the song it has been about. */
   function begin(r) {
     PN_SOUND.context();
-    run = Object.assign(r, { i: 0, items: 0, right: 0, notes: 0, real: false, graded: null });
+    run = Object.assign({ i: 0, items: 0, right: 0, notes: 0, real: false, graded: null, back: null, songId: null }, r);
     show('lesson');
     if (store.settings.mic && !mic.on) micStart();
-    wake();
     showExercise();
   }
 
@@ -1203,16 +997,22 @@ const PN = (() => {
   function showExercise() {
     stopCtl();
     const ex = run.ex[run.i];
-    const share = Math.round(100 * run.i / run.ex.length);
-    dom.progressFill.style.width = `${share}%`;
-    dom.progress.setAttribute('aria-valuenow', String(share));
+    progress(run.i / run.ex.length);
     dom.card.hidden = true;
     dom.card.textContent = '';
+    dom.after.hidden = true;
+    dom.after.textContent = '';
     dom.lesson.setAttribute('data-type', ex.type);
     feedback('', '');
     setGo(null);
     setAlt(null);
     ctl = CONTROL[ex.type](ex);
+  }
+
+  function progress(share) {
+    const v = Math.round(100 * share);
+    dom.progressFill.style.width = `${v}%`;
+    dom.progress.setAttribute('aria-valuenow', String(v));
   }
 
   function advance() {
@@ -1264,7 +1064,9 @@ const PN = (() => {
   const PRAISE = ['Rätt!', 'Snyggt!', 'Bra jobbat!', 'Precis!', 'Just det!', 'Strålande!', 'Vad fint!'];
   const praise = () => PRAISE[(run.i * 3 + run.right) % PRAISE.length];
 
-  const wantLetters = ex => (store.settings.letters === 'always' ? true : store.settings.letters === 'never' ? false : !!ex.letters);
+  /* Letters under the notes: as the exercise says, unless the settings say
+     otherwise - or as chosen on the song's own page (exact). */
+  const wantLetters = ex => (ex.exact || store.settings.letters === 'auto' ? !!ex.letters : store.settings.letters === 'always');
 
   /* The page's companion: a note with a face (and a red cap in winter). */
   function mascot(mood) {
@@ -1290,6 +1092,55 @@ const PN = (() => {
 
   const soundingIndex = notes => notes.map((n, i) => (n.rest ? -1 : i)).filter(i => i >= 0);
 
+  /* How an exercise's notes are drawn, on the strip and on the sheet. */
+  const look = ex => ({ time: ex.time, clef: ex.clef, left: ex.left, letters: wantLetters(ex), fingers: ex.fingers, fing: ex.fing });
+
+  function drawMelody(ex) {
+    showStaff(ex.notes, look(ex));
+    showKeys(ex.notes.map(n => n.midi), { named: store.settings.keyNames, spell: ex.notes, left: ex.left });
+  }
+
+  /* One note by itself on the staff. */
+  function drawNote(ex, letters) {
+    showStaff(T.plainNotes([ex.note]), { plain: true, letters, clef: ex.clef });
+  }
+
+  /* A note read from the staff with no letter under it says how well it is
+     known: what the day's repetition and the note hunt choose by. */
+  function readOne(ex, ok) {
+    T.answer(store.skill, T.keyOf(ex.note.midi, ex.clef), ok, today());
+  }
+
+  /**
+   * The button "Lyssna", which plays a melody, and is "Stopp" while it does;
+   * after() is called when it is over or has been stopped. Returns
+   * { start, on, pause, stop }: pause ends it as the button does, stop is for
+   * leaving and only makes it silent.
+   */
+  function listenButton(notes, bpm, after) {
+    let halt = null;
+    function over() {
+      halt = null;
+      staff.now(null);
+      setAlt('Lyssna', start);
+      if (after) after();
+    }
+    function pause() {
+      if (!halt) return;
+      halt();
+      over();
+    }
+    function start() {
+      if (halt) return;
+      staff.clear();
+      keys.hint(null);
+      setAlt('Stopp', pause);
+      halt = playback(notes, bpm, (i, n) => { staff.now(i); if (!n.rest) keys.light(n.midi, 'is-down'); }, over);
+    }
+    setAlt('Lyssna', start);
+    return { start, pause, on: () => !!halt, stop() { if (halt) halt(); halt = null; } };
+  }
+
   /**
    * A melody at the pupil's own pace, on the staff and keys already drawn.
    * opts: hint (the next key is lit from the start), onDone(wait).
@@ -1306,7 +1157,11 @@ const PN = (() => {
     point();
     return {
       wait: w,
-      point,
+      /* The place in the melody, as it was before something else was shown. */
+      restore() {
+        for (let k = 0; k < w.index(); k++) staff.mark(idx[k], 'is-right');
+        point();
+      },
       hear(ev) {
         const r = w.hear(ev);
         if (r.kind === 'right') {
@@ -1332,13 +1187,8 @@ const PN = (() => {
     score(w.total, w.total - w.mistakes(), w.total);
     feedback(w.mistakes() === 0 ? `${praise()} Alla toner rätt.` : `${praise()} ${w.total - w.mistakes()} av ${w.total} toner rätt på första försöket.`, 'good');
     effect('right');
+    setAlt(null);
     autoNext(1500);
-  }
-
-  function drawMelody(ex) {
-    const midis = ex.notes.map(n => n.midi);
-    showStaff(ex.notes, { time: ex.time, letters: wantLetters(ex), fingers: ex.fingers, fing: ex.fing });
-    showKeys(midis, { named: store.settings.keyNames, spell: ex.notes });
   }
 
   const CONTROL = {
@@ -1346,41 +1196,35 @@ const PN = (() => {
       setPrompt(fill(ex.title), '');
       dom.card.hidden = false;
       dom.card.append(h('div', { class: 'pn-info' }, mascot('calm'), h('p', { class: 'pn-bubble', text: fill(ex.text) })));
-      let stop = null;
+      let player = null;
       if (ex.listen) {
-        showStaff(ex.listen, { time: ex.time, letters: true, fingers: ex.fingers });
-        showKeys(ex.listen.map(n => n.midi), { named: store.settings.keyNames, spell: ex.listen });
-        const bpm = 92;
-        const listen = () => {
-          if (stop) stop();
-          staff.clear();
-          stop = playback(ex.listen, bpm, (i, n) => { staff.now(i); if (!n.rest) keys.light(n.midi, 'is-down'); }, () => { staff.now(null); stop = null; });
-        };
-        setAlt('Lyssna', listen);
-        later(listen, 500);
+        showStaff(ex.listen, Object.assign(look(ex), { letters: true }));
+        showKeys(ex.listen.map(n => n.midi), { named: store.settings.keyNames, spell: ex.listen, left: ex.left });
+        player = listenButton(ex.listen, 92);
+        later(player.start, 500);
       } else {
-        if (ex.staff.length) showStaff(ex.staff.map((n, i) => Object.assign({}, n, { beats: 4, start: 4 * i, bar: i, beat: 0, rest: false })), { plain: true, letters: true });
+        if (ex.staff.length) showStaff(T.plainNotes(ex.staff), { plain: true, letters: true, clef: ex.clef });
         else hideStaff();
         const shown = ex.keys.length ? ex.keys : ex.staff;
-        showKeys(shown.map(n => n.midi), { named: true, spell: shown });
+        showKeys(shown.map(n => n.midi), { named: true, spell: shown, left: ex.left });
         keys.show(ex.keys.map(n => n.midi));
-        keys.fingers(ex.fingers);
+        keys.fingers(ex.fingers, ex.left);
       }
       setGo('Fortsätt', advance);
-      return { hear: () => null, stop() { if (stop) stop(); } };
+      return player ? { hear: () => null, pause: player.pause, stop: player.stop } : { hear: () => null };
     },
 
     find(ex) {
       const target = ex.note;
       setPrompt(`Spela ${sayName(target)}`, ex.hint ? 'Tangenten lyser. Tryck ner den på pianot.' : ex.staff ? 'Vilken tangent hör till noten?' : 'Var sitter den?');
       if (ex.staff) {
-        showStaff([Object.assign({}, target, { beats: 4, start: 0, bar: 0, beat: 0, rest: false })], { plain: true, letters: wantLetters(ex) });
+        drawNote(ex, wantLetters(ex));
       } else {
         hideStaff();
         dom.card.hidden = false;
         dom.card.append(h('div', { class: 'pn-bigname', text: nameOf(target) }));
       }
-      showKeys([target.midi], { named: store.settings.keyNames && ex.hint, spell: [target] });
+      showKeys([target.midi], { named: store.settings.keyNames && ex.hint, spell: [target], left: ex.clef === 'bass' });
       keys.hint(ex.hint ? target.midi : null);
       let wrong = 0;
       let done = false;
@@ -1391,6 +1235,7 @@ const PN = (() => {
           if (G.matches(target.midi, ev, { anyOctave: store.settings.anyOctave })) {
             done = true;
             score(1, wrong ? 0 : 1, 1);
+            if (ex.staff && !ex.hint && !wantLetters(ex)) readOne(ex, !wrong);
             keys.hint(null);
             staff.mark(0, 'is-right');
             feedback(`${praise()} Det är ${sayName(target)}.`, 'good');
@@ -1416,9 +1261,9 @@ const PN = (() => {
       const row = h('div', { class: 'pn-choices', role: 'group', 'aria-label': 'Välj tonens namn' });
       dom.card.hidden = false;
       dom.card.append(row);
-      if (ex.from === 'staff') showStaff([Object.assign({}, target, { beats: 4, start: 0, bar: 0, beat: 0, rest: false })], { plain: true, letters: false });
+      if (ex.from === 'staff') drawNote(ex, false);
       else hideStaff();
-      showKeys(ex.choices.map(n => n.midi), { named: false, spell: ex.choices });
+      showKeys(ex.choices.map(n => n.midi), { named: false, spell: ex.choices, left: ex.clef === 'bass' });
       if (ex.from === 'key') keys.hint(target.midi);
       let wrong = 0;
       let done = false;
@@ -1429,6 +1274,7 @@ const PN = (() => {
           if (button) button.classList.add('is-right');
           else for (const b of row.children) if (Number(b.getAttribute('data-midi')) === target.midi) b.classList.add('is-right');
           score(1, wrong ? 0 : 1, 0);
+          if (ex.from === 'staff') readOne(ex, !wrong);
           staff.mark(0, 'is-right');
           keys.named(true);
           keys.hint(target.midi);
@@ -1463,127 +1309,138 @@ const PN = (() => {
       drawMelody(ex);
       let stop = null;
       let w = null;
-      const bpm = 84;
       function listen() {
-        if (stop) stop();
         w = null;
         staff.clear();
         keys.hint(null);
         feedback('', '');
         setPrompt('Lyssna och härma', 'Först spelar jag …');
         setAlt(null);
-        stop = playback(ex.notes, bpm, (i, n) => { staff.now(i); if (!n.rest) keys.light(n.midi, 'is-down'); }, () => {
-          stop = null;
-          setPrompt('Lyssna och härma', '… och nu är det din tur!');
-          setAlt('Lyssna igen', listen);
-          w = waitRun(ex, { hint: ex.hint, onDone: melodyDone });
-        });
+        stop = playback(ex.notes, 84, (i, n) => { staff.now(i); if (!n.rest) keys.light(n.midi, 'is-down'); }, turn);
+      }
+      function turn() {
+        stop = null;
+        setPrompt('Lyssna och härma', '… och nu är det din tur!');
+        setAlt('Lyssna igen', listen);
+        w = waitRun(ex, { hint: ex.hint, onDone: melodyDone });
       }
       setPrompt('Lyssna och härma', 'Först spelar jag …');
       later(listen, 350);
       return {
         hear: ev => (w ? w.hear(ev) : null),
+        pause() { if (stop) { stop(); turn(); } },
         stop() { if (stop) stop(); },
       };
     },
 
     play(ex) {
       drawMelody(ex);
-      setPrompt(ex.again ? 'En gång till!' : ex.whole ? 'Hela vägen' : 'Spela noterna',
+      setPrompt(ex.again ? 'En gång till!' : ex.song || (ex.whole ? 'Hela vägen' : 'Spela noterna'),
         ex.again ? 'Nu utan lika mycket hjälp. Ta det lugnt.' : 'Spela i din egen takt. Jag väntar på rätt ton.');
-      let stop = null;
-      let w = waitRun(ex, { hint: ex.hint, onDone: melodyDone });
-      function listen() {
-        if (stop) { stop(); stop = null; }
-        staff.clear();
-        keys.hint(null);
-        const held = w;
-        w = null;
-        stop = playback(ex.notes, 92, (i, n) => { staff.now(i); if (!n.rest) keys.light(n.midi, 'is-down'); }, () => {
-          stop = null;
-          w = held;
-          // What was already played stays played.
-          const idx = soundingIndex(ex.notes);
-          for (let k = 0; k < w.wait.index(); k++) staff.mark(idx[k], 'is-right');
-          w.point();
-        });
-      }
-      setAlt('Lyssna', listen);
-      return {
-        hear: ev => (w ? w.hear(ev) : null),
-        stop() { if (stop) stop(); },
-      };
+      const w = waitRun(ex, { hint: ex.hint, onDone: melodyDone });
+      // Listening in the middle of it: what was already played stays played.
+      const player = listenButton(ex.notes, ex.bpm || 92, w.restore);
+      return { hear: ev => (player.on() ? null : w.hear(ev)), pause: player.pause, stop: player.stop };
     },
 
+    /*
+       In time: a count-in and a line that moves over the notes, and then
+       each note as it came - right, early, late or not at all - on a sheet,
+       and what was heard, for the player to hear.
+
+       ex.grade: a concert, whose stars are this one's. ex.full: the song's
+       own tempo, of which ex.step is the share to play in, in per cent. With
+       ex.ladder it is played time after time, the next time a step faster
+       when it went well, until it has gone well at full tempo, nobody plays
+       or "Klar" is pressed.
+    */
     tempo(ex) {
-      drawMelody(ex);
       const idx = soundingIndex(ex.notes);
-      const tnotes = idx.map(i => ({ midi: ex.notes[i].midi, start: ex.notes[i].start }));
-      const bpm = Math.round(ex.bpm * tempoScale);
-      const beatMs = 60000 / bpm;
+      const wanted = idx.map(i => ({ midi: ex.notes[i].midi, start: ex.notes[i].start }));
       const firstNote = ex.notes[idx[0]];
       const lastNote = ex.notes[ex.notes.length - 1];
       const per = ex.time || 4;
       // The count-in: a whole bar, or the bar up to where the melody begins.
       const lead = firstNote.beat > 0 ? (firstNote.beat >= 2 ? firstNote.beat : firstNote.beat + per) : per;
       const length = lastNote.start + lastNote.beats - firstNote.start;
-      const count = h('div', { class: 'pn-count', 'aria-hidden': 'true' });
-      dom.staff.append(count);
+      const title = ex.ladder ? 'Tempotrappan' : ex.song || 'Spela i takt';
+      let step = ex.step || 0;
+      const tempoNow = () => Math.round((step ? ex.full * step / 100 : ex.bpm) * tempoScale);
+      let bpm = tempoNow();
       let state = 'ready';
-      let T = null;
+      let take = null;
       let t0 = 0;
       let raf = 0;
-      let best = null;
-      let stopListen = null;
-      let ticks = [];
+      let best = null;           // the best time's result, and its step on the ladder
+      let hits = 0;              // the notes that came, in every time
+      let heard = [];            // what was heard: { midi, t, i }, t in seconds from the first note
+      let count = null;
+      let player = null;
+      let ids = [];
 
       function halt() {
         if (raf) cancelAnimationFrame(raf);
         raf = 0;
-        for (const id of ticks) clearTimeout(id);
-        ticks = [];
-        if (stopListen) { stopListen(); stopListen = null; }
-        count.textContent = '';
+        for (const id of ids) clearTimeout(id);
+        ids = [];
+        if (player) player.stop();
+        if (count) count.textContent = '';
+      }
+
+      function draw() {
+        drawMelody(ex);
+        dom.after.hidden = true;
+        count = h('div', { class: 'pn-count', 'aria-hidden': 'true' });
+        dom.staff.append(count);
+      }
+
+      /* The ladder's steps, the one being played marked. */
+      function showStep(text) {
+        dom.sub.textContent = '';
+        if (ex.ladder) {
+          dom.sub.append(h('span', { class: 'pn-steps', 'aria-hidden': 'true' }, ...T.LADDER.map(s =>
+            h('i', { class: s === step ? 'is-now' : best && best.step >= s && best.accuracy >= 0.9 ? 'is-done' : '' }))));
+        }
+        dom.sub.append(h('span', { text }));
       }
 
       function ready() {
         halt();
         state = 'ready';
-        staff.clear();
-        setPrompt('Spela i takt', 'Lyssna på inräkningen och följ strecket. Fortsätt framåt även om en ton blir fel.');
-        setAlt('Lyssna', listen);
+        draw();
+        feedback('', '');
+        dom.prompt.textContent = title;
+        showStep(ex.ladder ? `${step} % av tempot. Ett steg upp när det går bra.` : 'Följ strecket, och spela vidare även om en ton blir fel.');
         setGo(best ? 'En gång till' : 'Starta', start);
+        player = listenButton(ex.notes, tempoNow());
         if (best) setAlt('Fortsätt', commit, true);
-      }
-
-      function listen() {
-        halt();
-        staff.clear();
-        stopListen = playback(ex.notes, bpm, (i, n) => { staff.now(i); if (!n.rest) keys.light(n.midi, 'is-down'); }, () => { stopListen = null; staff.now(null); });
       }
 
       function start() {
         halt();
-        staff.clear();
+        draw();
         feedback('', '');
-        T = G.createTempo(tnotes, bpm, { anyOctave: store.settings.anyOctave });
+        bpm = tempoNow();
+        const beatMs = 60000 / bpm;
+        take = G.createTempo(wanted, bpm, { anyOctave: store.settings.anyOctave });
+        heard = [];
         t0 = performance.now() + lead * beatMs + 400;
         state = 'running';
         setGo(null);
         setAlt('Börja om', ready);
-        setPrompt('Spela i takt', `Räkna med: ${Array.from({ length: per }, (_, k) => k + 1).join(', ')} …`);
+        dom.prompt.textContent = title;
+        showStep(`${ex.ladder ? `${step} %. ` : ''}Räkna med: ${Array.from({ length: per }, (_, k) => k + 1).join(', ')} …`);
         for (let k = 0; k < lead + length; k++) {
-          const at = t0 + (k - lead) * beatMs - performance.now();
-          ticks.push(setTimeout(() => {
-            if (store.settings.tick) PN_SOUND.tick(k % per === 0);
+          const at = t0 + (k - lead) * beatMs;
+          if (store.settings.tick) ids.push(soundAt(at, delay => PN_SOUND.tick(k % per === 0, delay)));
+          ids.push(later(() => {
             count.textContent = k < lead ? String((k % per) + 1) : '';
-            count.classList.remove('is-beat');
-            void count.getBoundingClientRect();
-            count.classList.add('is-beat');
-            dom.lesson.classList.remove('is-beat');
-            void dom.lesson.getBoundingClientRect();
-            dom.lesson.classList.add('is-beat');
-          }, at));
+            for (const [el, on] of [[count, 'is-beat'], [dom.lesson, 'is-beat']]) {
+              el.classList.remove(on);
+              void el.getBoundingClientRect();
+              el.classList.add(on);
+            }
+          }, at - performance.now()));
         }
         raf = requestAnimationFrame(frame);
       }
@@ -1592,34 +1449,110 @@ const PN = (() => {
         raf = 0;
         if (state !== 'running') return;
         const t = (now - t0) / 1000;
-        staff.playhead(firstNote.start + t / T.beat);
-        for (const j of T.sweep(t)) staff.mark(idx[j], 'is-missed');
-        if (t > length * T.beat + T.window + 0.15) { over(); return; }
+        staff.playhead(firstNote.start + t / take.beat);
+        for (const j of take.sweep(t)) staff.mark(idx[j], 'is-missed');
+        if (t > length * take.beat + take.window + 0.15) { over(); return; }
         raf = requestAnimationFrame(frame);
       }
 
       function over() {
         halt();
         state = 'done';
-        T.sweep(Infinity);
-        const res = T.result();
-        if (!best || res.accuracy > best.accuracy) best = res;
-        staff.playhead(null);
+        take.sweep(Infinity);
+        const res = Object.assign(take.result(), { step });
+        const how = T.timing(take.state());
+        hits += res.hits;
+        // On the ladder the highest step that went well counts, else the best try.
+        const well = r => (ex.ladder && r.accuracy >= 0.9 ? 1000 + r.step : 0) + r.accuracy;
+        if (!best || well(res) > well(best)) best = res;
+        showTake(how);
+        if (ex.songId && res.hits) {
+          const song = S.songById(ex.songId, store.own);
+          const at = idx.map(i => ex.notes[i].i);
+          G.markHard(store, song.id, at, at.filter((_, k) => how.notes[k] === 'missed'), S.hash(song.text));
+          save();
+        }
         const n = G.stars(res.accuracy);
         let text = `${res.hits} av ${res.total} toner i takt.`;
         if (res.accuracy >= 0.9) text = `${praise()} ${text}`;
         else if (res.hits >= 3 && res.late > 0.12) text += ' Du kommer lite efter takten – våga spela på slaget.';
         else if (res.hits >= 3 && res.late < -0.12) text += ' Du har lite bråttom – vänta in slaget.';
         else if (res.accuracy < 0.5) text += ' Pröva en gång till, eller lyssna först.';
-        feedback(text, res.accuracy >= 0.5 ? 'good' : '');
         effect(n === 3 ? 'done' : 'star');
+        if (ex.ladder) { climbOn(res, text); return; }
+        feedback(text, res.accuracy >= 0.5 ? 'good' : '');
         if (res.accuracy >= 0.5) { setAlt('En gång till', start); setGo('Fortsätt', commit); }
         else { setAlt('Fortsätt ändå', commit); setGo('En gång till', start); }
       }
 
+      /* The ladder's next step. It begins by itself after a while, as long as
+         somebody plays: the hands are on the keys. */
+      function climbOn(res, text) {
+        const next = T.climb(step, res.accuracy);
+        const from = step;
+        step = next.step;
+        if (next.move === 'top') {
+          feedback(`Hela vägen upp! ${text}`, 'good');
+          setAlt('En gång till', start);
+          setGo('Klar', commit);
+          return;
+        }
+        const say = next.move === 'up' ? `Upp till ${step} %!` : next.move === 'down' ? `Ner till ${step} %.` : `Kvar på ${step} %.`;
+        feedback(`${text} ${say}`, res.accuracy >= 0.5 ? 'good' : '');
+        showStep(next.move === 'up' ? `${from} % klarat.` : `Det var ${from} %.`);
+        setAlt('Klar', commit);
+        setGo('Nästa varv', start);
+        if (!res.hits) return;
+        state = 'next';
+        ids.push(later(start, NEXT_MS / tempoScale));
+      }
+
+      /* The whole of it on a sheet, each note as it came. */
+      function showTake(how) {
+        const marks = ex.notes.map(() => null);
+        how.notes.forEach((v, k) => { marks[idx[k]] = v; });
+        showStep('Så gick det, ton för ton.');
+        dom.staff.textContent = '';
+        staff = D.sheet(dom.staff, ex.notes, Object.assign(look(ex), { fingers: null, fing: null, marks, label: 'Så gick det' }));
+        how.notes.forEach((v, k) => staff.mark(idx[k], v === 'missed' ? 'is-missed' : 'is-right'));
+        const said = [['missed', '×', 'kom inte'], ['early', '‹', 'lite för tidigt'], ['late', '›', 'lite för sent']].filter(([v]) => how.notes.includes(v));
+        dom.after.textContent = '';
+        dom.after.append(
+          h('p', { class: 'pn-legend' }, ...said.map(([v, sign, t]) => h('span', {}, h('b', { class: `is-${v}`, text: sign }), ` ${t}`))),
+          heard.length ? h('button', { type: 'button', class: 'pn-btn pn-btn-quiet', 'data-on-click': 'pn:replay', text: 'Hör dig själv' }) : null);
+        dom.after.hidden = !dom.after.querySelector('span, button');
+      }
+
+      /* What was heard, as it was heard, over the beat. */
+      function replay(button) {
+        const on = player && player.on();
+        halt();
+        if (on) return;
+        if (state === 'next') state = 'done';
+        const beat = take.beat;
+        const from = Math.min(0, heard[0].t);
+        const begins = performance.now() + 60 + (PN_SOUND.latency() + AHEAD) * 1000;
+        const at = t => begins + (t - from) * 1000;
+        const mine = [];
+        heard.forEach((e, k) => {
+          const until = k + 1 < heard.length ? heard[k + 1].t : e.t + beat;
+          mine.push(soundAt(at(e.t), delay => sound(e.midi, { delay, dur: Math.max(0.12, Math.min(beat * 1.5, until - e.t) * 0.9) })));
+          mine.push(later(() => { staff.now(e.i); keys.light(e.midi, e.i === null ? 'is-wrong' : 'is-down'); }, at(e.t) - performance.now()));
+        });
+        if (store.settings.tick) for (let k = 0; k < length; k++) mine.push(soundAt(at(k * beat), delay => PN_SOUND.tick((firstNote.beat + k) % per === 0, delay)));
+        const end = Math.max(length * beat, heard[heard.length - 1].t + beat);
+        const done = () => { player = null; staff.now(null); button.textContent = 'Hör dig själv'; };
+        mine.push(later(done, at(end) + 200 - performance.now()));
+        button.textContent = 'Stopp';
+        const stop = () => { for (const id of mine) clearTimeout(id); hush(); done(); };
+        player = { on: () => true, stop, pause: stop };
+      }
+
       function commit() {
-        score(best.total, best.hits, best.hits);
-        if (ex.grade) run.graded = best.accuracy;
+        halt();
+        score(best.total, best.hits, ex.ladder ? hits : best.hits);
+        if (ex.grade || ex.step) run.graded = best.accuracy;
+        if (ex.step) run.share = best.step;
         advance();
       }
 
@@ -1627,14 +1560,22 @@ const PN = (() => {
       return {
         hear(ev) {
           if (state !== 'running') return null;
-          const r = T.hear(ev, (ev.t - t0) / 1000);
+          const t = (ev.t - t0) / 1000;
+          const r = take.hear(ev, t);
+          if (t > -take.window) heard.push({ midi: ev.midi, t, i: r.kind === 'hit' ? idx[r.index] : null });
           if (r.kind !== 'hit') return null;
           staff.mark(idx[r.index], 'is-right');
           return 'right';
         },
-        pause() { if (state === 'running') ready(); },
+        pause() {
+          if (state === 'running') { ready(); return; }
+          if (state === 'next') state = 'done';
+          if (player) player.pause();
+          halt();
+        },
         stop: halt,
-        info: () => ({ state, bpm, lead, t0, times: T ? T.times.slice() : [], midis: tnotes.map(n => n.midi), best }),
+        replay,
+        info: () => ({ state, bpm, lead, t0, step, times: take ? take.times.slice() : [], midis: wanted.map(n => n.midi), best, heard: heard.length, replaying: !!player && state !== 'ready' && player.on() }),
       };
     },
   };
@@ -1651,71 +1592,114 @@ const PN = (() => {
     setTimeout(() => box.remove(), 4200);
   }
 
+  const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+  /* The places of a song to practise by themselves: how many, from its notes missed. */
+  const hardPlaces = song => (song ? T.chunks(S.songNotes(song).notes, hardOf(song), 4).length : 0);
+
+  /* What each kind of ending says: its heading and the line under it. */
+  function endingWords(was, out) {
+    if (was.kind === 'lesson') return [out.stars === 3 ? 'Strålande!' : out.stars === 2 ? 'Bra jobbat!' : 'Lektionen är klar!', was.title];
+    if (was.kind === 'review') return ['Repetitionen är klar!', 'Det du kan sitter lite bättre nu.'];
+    if (was.kind === 'game') return [out.record ? 'Nytt rekord!' : 'Bra spelat!', was.title];
+    if (was.kind === 'drill') {
+      const left = hardPlaces(S.songById(was.id, store.own));
+      return ['Bra övat!', left ? `${many(left, 'ställe', 'ställen')} kvar att öva på.` : 'Alla svåra ställen satt den här gången.'];
+    }
+    if (was.ladder) return [was.title, was.graded < 0.9 ? 'Nästa gång börjar trappan där du är.' : was.share >= 100 ? 'Hela vägen upp, till fullt tempo!' : `Du klarade ${was.share} % av låtens tempo.`];
+    return [was.title, out.stars === 3 ? 'Strålande spelat!' : 'Bra spelat!'];
+  }
+
+  let ended = null;        // the run that is over: what "again" and "back" are about
+
   function finish() {
-    stopCtl();
-    const accuracy = run.graded !== null ? run.graded : run.items ? run.right / run.items : 1;
-    const result = { accuracy, notes: run.notes, real: run.real };
-    const day = today();
-    const out = run.kind === 'lesson'
-      ? G.finishLesson(store, run.id, result, day, { concert: run.concert, xmas: xmasCount })
-      : G.finishSong(store, run.id, result, day, { xmas: xmasCount });
-    save();
     const was = run;
+    stopCtl();
     run = null;
-    lastFinish = { id: was.id, kind: was.kind, stars: out.stars, xp: out.xp, accuracy, streak: out.streak.after, badges: out.badges.map(b => b.id) };
+    ended = was;
+    const accuracy = was.graded !== null ? was.graded : was.items ? was.right / was.items : 1;
+    const result = { accuracy, notes: was.notes, real: was.real };
+    const day = today();
+    const ctx = { xmas: xmasCount, concert: was.concert, left: was.left, part: was.part, share: was.share, ladder: was.ladder };
+    const out = was.kind === 'lesson' ? G.finishLesson(store, was.id, result, day, ctx)
+      : was.kind === 'review' ? G.finishReview(store, result, day, ctx)
+        : was.kind === 'game' ? G.finishGame(store, was.id, was.score, result, day, ctx)
+          : G.finishSong(store, was.id, result, day, ctx);
+    save();
+    lastFinish = {
+      id: was.id, kind: was.kind, stars: out.stars === undefined ? null : out.stars, xp: out.xp, accuracy, streak: out.streak.after,
+      badges: out.badges.map(b => b.id), score: was.kind === 'game' ? out.score : null, record: !!out.record,
+    };
     show('finish');
-    const next = was.kind === 'lesson' ? nextLesson() : null;
-    const stars = h('div', { class: 'pn-finish-stars', role: 'img', 'aria-label': `${out.stars} av 3 stjärnor` });
-    for (let k = 1; k <= 3; k++) stars.append(h('span', { class: k <= out.stars ? 'pn-star is-on' : 'pn-star', icon: 'star', style: `--k: ${k}` }));
+
+    const [title, sub] = endingWords(was, out);
+    const game = was.kind === 'game';
+    const stars = game ? null : h('div', { class: 'pn-finish-stars', role: 'img', 'aria-label': `${out.stars} av 3 stjärnor` });
+    for (let k = 1; stars && k <= 3; k++) stars.append(h('span', { class: k <= out.stars ? 'pn-star is-on' : 'pn-star', icon: 'star', style: `--k: ${k}` }));
+    const tile = (value, text, isNew) => h('div', { class: 'pn-tile' + (isNew ? ' is-new' : '') }, h('span', { class: 'pn-tile-big', text: value }), h('small', { text }));
     const tiles = h('div', { class: 'pn-finish-tiles' },
-      h('div', { class: 'pn-tile' }, h('span', { class: 'pn-tile-big', text: `+${out.xp}` }), h('small', { text: 'poäng' })),
-      h('div', { class: 'pn-tile' }, h('span', { class: 'pn-tile-big', text: `${Math.round(accuracy * 100)} %` }), h('small', { text: 'rätt' })),
-      h('div', { class: 'pn-tile' + (out.streak.grew ? ' is-new' : '') }, h('span', { class: 'pn-tile-big', text: String(out.streak.after) }), h('small', { text: `${out.streak.after === 1 ? 'dag' : 'dagar'} i rad` })));
+      game ? tile(String(out.score), was.unit, out.record) : null,
+      game && !out.record ? tile(String(store.best[was.id] || 0), 'rekord') : null,
+      tile(`+${out.xp}`, 'poäng'),
+      game ? null : tile(`${Math.round(accuracy * 100)} %`, 'rätt'),
+      tile(String(out.streak.after), `${out.streak.after === 1 ? 'dag' : 'dagar'} i rad`, out.streak.grew));
     const notes = [];
     if (out.goal.reached) notes.push(h('p', { class: 'pn-finish-note', text: `Dagens mål är nått: ${out.goal.after} poäng!` }));
     else if (out.goal.after < out.goal.target) notes.push(h('p', { class: 'pn-finish-note', text: `${out.goal.target - out.goal.after} poäng kvar till dagens mål.` }));
     if (out.level > out.levelBefore) notes.push(h('p', { class: 'pn-finish-note', text: `Du har nått nivå ${out.level}!` }));
     const badges = out.badges.length ? h('div', { class: 'pn-finish-badges' }, ...out.badges.map(b => h('div', { class: 'pn-badge is-got is-new' },
       h('span', { class: 'pn-badge-mark', icon: b.icon }), h('b', { text: b.title }), h('small', { text: 'Nytt märke!' })))) : null;
-    const title = was.kind === 'song' ? was.title : out.stars === 3 ? 'Strålande!' : out.stars === 2 ? 'Bra jobbat!' : 'Lektionen är klar!';
+
+    // What to do now: the same again, what went wrong, and on.
+    const quiet = (text, attrs) => h('button', Object.assign({ type: 'button', class: 'pn-btn pn-btn-quiet', text }, attrs));
+    const next = was.kind === 'lesson' ? nextLesson() : null;
+    const hard = was.kind === 'drill' ? 0 : hardPlaces(S.songById(was.songId, store.own));
     dom.finish.textContent = '';
     dom.finish.append(
-      mascot('cheer'),
-      h('h2', { text: title }),
-      h('p', { class: 'pn-finish-sub', text: was.kind === 'song' ? (out.stars === 3 ? 'Strålande spelat!' : 'Bra spelat!') : was.title }),
-      stars, tiles, ...notes, badges,
+      mascot('cheer'), h('h2', { text: title }), h('p', { class: 'pn-finish-sub', text: sub }),
+      ...[stars, tiles, ...notes, badges].filter(Boolean),
       h('div', { class: 'pn-finish-btns' },
-        was.kind === 'song'
-          ? h('button', { type: 'button', class: 'pn-btn pn-btn-quiet', 'data-on-click': 'pn:song', 'data-song': was.id, 'data-mode': was.mode, text: 'En gång till' })
-          : h('button', { type: 'button', class: 'pn-btn pn-btn-quiet', 'data-on-click': 'pn:lesson', 'data-id': was.id, text: 'Gör om' }),
-        next && isOpen(next) && next.id !== was.id
-          ? h('button', { type: 'button', class: 'pn-btn pn-btn-quiet', 'data-on-click': 'pn:home', text: 'Till lektionerna' }) : null,
-        next && isOpen(next) && next.id !== was.id
-          ? h('button', { type: 'button', class: 'pn-btn pn-btn-go', id: 'pn-next', 'data-on-click': 'pn:lesson', 'data-id': next.id, text: 'Nästa lektion' })
-          : h('button', { type: 'button', class: 'pn-btn pn-btn-go', id: 'pn-next', 'data-on-click': 'pn:home', text: was.kind === 'song' ? 'Till låtarna' : 'Till lektionerna' })));
-    effect(out.stars === 3 ? 'fanfare' : 'done');
-    if (out.stars === 3 || out.badges.length) confetti(dom.finish);
+        was.kind === 'review' || (was.kind === 'drill' && !hardPlaces(S.songById(was.id, store.own))) ? null
+          : quiet(was.kind === 'lesson' ? 'Gör om' : 'En gång till', { 'data-on-click': 'pn:again' }),
+        hard ? quiet(`Öva det svåra (${many(hard, 'ställe', 'ställen')})`, { id: 'pn-drill', 'data-on-click': 'pn:drill', 'data-song': was.songId }) : null,
+        next ? quiet('Till lektionerna', { 'data-on-click': 'pn:home' }) : null,
+        h('button', Object.assign({ type: 'button', class: 'pn-btn pn-btn-go', id: 'pn-next' }, next
+          ? { 'data-on-click': 'pn:lesson', 'data-id': next.id, text: 'Nästa lektion' }
+          : { 'data-on-click': 'pn:home', text: was.backTo || 'Till lektionerna' }))));
+    effect(out.stars === 3 || out.record ? 'fanfare' : 'done');
+    if (out.stars === 3 || out.record || out.badges.length) confetti(dom.finish);
   }
   let lastFinish = null;
 
-  function goHome() {
-    stopCtl();
-    run = null;
-    show('home');
-    seeCurrent();
+  const goHome = () => show('home');
+
+  /* Out of what was played, to where it was begun. */
+  function leaveTo(was) {
+    if (was && was.back) was.back();
+    else goHome();
+  }
+  const leaveFinish = () => leaveTo(ended);
+
+  /* The same once more: a lesson with its draws made anew. */
+  function again() {
+    const was = ended;
+    if (!was || view !== 'finish') return;
+    if (was.kind === 'lesson') startLesson(was.id);
+    else if (was.again) was.again();
   }
 
   function quit() {
     if (view !== 'lesson') return;
-    if (!run || run.i === 0) { goHome(); return; }
-    ask('Avsluta?', run.kind === 'lesson' ? 'Lektionen räknas inte förrän den är klar.' : 'Låten räknas inte förrän den är klar.', 'Avsluta', 'Fortsätt spela', goHome);
+    if (!run || run.i === 0) { leaveTo(run); return; }
+    const was = run;
+    const what = { lesson: 'Lektionen', review: 'Repetitionen' }[run.kind] || 'Låten';
+    ask('Avsluta?', `${what} räknas inte förrän den är klar.`, 'Avsluta', 'Fortsätt spela', () => leaveTo(was));
   }
 
   /* ── Dialogs ──────────────────────────────────────────────────────────── */
 
   function openDialog(id) {
     const d = document.getElementById(id);
-    if (!d) return;
+    if (!d || d.open) return;
     if (typeof d.showModal === 'function') d.showModal();
     else d.setAttribute('open', '');
   }
@@ -1749,14 +1733,20 @@ const PN = (() => {
     const t = store.settings;
     const k = elem.name;
     if (k === 'names' && (elem.value === 'h' || elem.value === 'b')) t.names = elem.value;
-    else if (k === 'letters' && ['auto', 'always', 'never'].includes(elem.value)) t.letters = elem.value;
+    else if (k === 'letters' && ['auto', 'always', 'never'].includes(elem.value)) { t.letters = elem.value; t.songLetters = null; }
     else if (k === 'goal' && [20, 40, 60].includes(Number(elem.value))) t.goal = Number(elem.value);
     else if (['keyNames', 'sound', 'tick', 'anyOctave', 'openAll'].includes(k)) t[k] = !!elem.checked;
     else return;
     PN_SOUND.setOn(t.sound);
     save();
     fillHelp();
+    redraw();
+  }
+
+  /* What is on screen, once more, with what has changed. */
+  function redraw() {
     if (view === 'home') renderHome();
+    else if (view === 'song') songPage.render();
     else if (view === 'lesson' && run) showExercise();
   }
 
@@ -1767,92 +1757,46 @@ const PN = (() => {
     for (const e of document.querySelectorAll('.pn-hname')) e.textContent = nameOf(S.pitch('B4'));
   }
 
-  /* ── Own songs ────────────────────────────────────────────────────────── */
+  /* ── What the page's other files are given ────────────────────────────── */
 
-  /* The notation as it is typed in the chosen style: H and B, or B and Bb. */
-  function toTyped(text) {
-    if (style() === 'b') return text;
-    return text.split(/\s+/).map(t => (/^Bb/.test(t) ? `B${t.slice(2)}` : /^B/.test(t) ? `H${t.slice(1)}` : t)).join(' ');
-  }
-
-  function ownRead() {
-    const typed = S.fromUser(document.getElementById('pn-own-text').value, style());
-    const time = Number(document.getElementById('pn-own-time').value) === 3 ? 3 : 4;
-    const pickup = Number(document.getElementById('pn-own-pickup').value) || 0;
-    const bpm = Number(document.getElementById('pn-own-bpm').value) || 90;
-    const parsed = S.parse(typed.text, { time, pickup });
-    const problems = [...typed.problems, ...parsed.problems];
-    const low = parsed.notes.filter(n => !n.rest && (n.midi < 48 || n.midi > 89));
-    return { title: document.getElementById('pn-own-name').value.trim(), text: typed.text, time, pickup, bpm, parsed, problems, low };
-  }
-
-  function ownPreview() {
-    const r = ownRead();
-    const msg = document.getElementById('pn-own-msg');
-    const host = document.getElementById('pn-own-staff');
-    const sounding = S.sounding(r.parsed.notes).length;
-    let text = '';
-    let bad = false;
-    if (r.problems.length) { text = `Förstår inte: ${r.problems.slice(0, 6).join(' ')}`; bad = true; }
-    else if (r.low.length) { text = 'En ton ligger utanför tangenterna som sidan lyssnar efter (låga C till höga F).'; bad = true; }
-    else if (sounding) text = `${sounding} toner, ${Math.ceil((r.parsed.total - r.pickup) / r.time) + (r.pickup ? 1 : 0)} takter.`;
-    msg.textContent = text;
-    msg.setAttribute('data-state', bad ? 'bad' : '');
-    if (r.parsed.notes.length) drawStaff(host, r.parsed.notes, { time: r.time, letters: true, label: 'Din melodi' });
-    else host.textContent = '';
-    document.getElementById('pn-own-save').disabled = bad || sounding < 2 || !r.title;
-    return r;
-  }
-
-  function ownOpen(id) {
-    const song = id ? store.own.find(s => s.id === id) : null;
-    ownId = song ? song.id : null;
-    document.getElementById('pn-own-name').value = song ? song.title : '';
-    document.getElementById('pn-own-text').value = song ? toTyped(song.text) : '';
-    document.getElementById('pn-own-time').value = String(song ? song.time : 4);
-    document.getElementById('pn-own-pickup').value = String(song ? song.pickup : 0);
-    document.getElementById('pn-own-bpm').value = String(song && [70, 90, 110].includes(song.bpm) ? song.bpm : 90);
-    document.getElementById('pn-own-delete').hidden = !song;
-    openDialog('pn-own');
-    ownPreview();
-  }
-
-  function ownSave() {
-    const r = ownPreview();
-    if (document.getElementById('pn-own-save').disabled) return;
-    const old = ownId ? store.own.find(s => s.id === ownId) : null;
-    const song = { id: old ? old.id : `own-${Date.now().toString(36)}`, title: r.title.slice(0, 60), text: r.text, time: r.time, pickup: r.pickup, bpm: r.bpm, own: true };
-    if (old) store.own[store.own.indexOf(old)] = song;
-    else store.own.push(song);
-    G.award(store, { xmas: xmasCount(store) }, today());
-    save();
-    closeDialog(null, document.getElementById('pn-own'));
-    renderHome();
-  }
-
-  function ownDelete() {
-    if (!ownId) return;
-    const id = ownId;
-    ask('Ta bort låten?', 'Den går inte att få tillbaka.', 'Ta bort', 'Behåll', () => {
-      store.own = store.own.filter(s => s.id !== id);
-      delete store.songs[id];
-      save();
-      closeDialog(null, document.getElementById('pn-own'));
-      renderHome();
-    });
-  }
+  const kit = {
+    get store() { return store; },
+    set store(s) { store = s; PN_SOUND.setOn(store.settings.sound); },
+    get dom() { return dom; },
+    get view() { return view; },
+    get run() { return run; },
+    get tab() { return tab; },
+    set tab(name) { showTab(name); },
+    get listening() { return mic.on || !!(midiAccess && midiAccess.inputs.size); },
+    get hurry() { return tempoScale; },
+    today, style, nameOf, sayName, save, xmasCount, isDone, hardOf, hardPlaces, many, mascot, praise,
+    sound, effect, hush, soundAt, later, playback, micStart,
+    showStaff, hideStaff, showKeys, staff: () => staff, keys: () => keys,
+    show, begin, finish, goHome, redraw, progress, score, setPrompt, setGo, setAlt, feedback, readOne,
+    openDialog, closeDialog, ask, toast,
+  };
+  const songPage = PN_SONGPAGE(kit);
+  const own = PN_OWN(kit);
+  const practice = PN_PRACTICE(kit);
+  const share = PN_SHARE(kit);
+  Object.assign(kit, { songPage, own, share });
+  Object.assign(CONTROL, practice.controls);
 
   /* ── Actions ──────────────────────────────────────────────────────────── */
 
-  const actions = {
-    'pn:tab': (e, elem) => { showTab(elem.getAttribute('data-tab')); if (tab === 'path') seeCurrent(); },
+  const actions = Object.assign({
+    'pn:tab': (e, elem) => openTab(elem.getAttribute('data-tab')),
+    'pn:fold': (e, elem) => fold(elem),
     'pn:lesson': (e, elem) => startLesson(elem.getAttribute('data-id')),
-    'pn:song': (e, elem) => startSong(elem.getAttribute('data-song'), elem.getAttribute('data-mode')),
-    'pn:speed': (e, elem) => { const v = Number(elem.value); if ([0.6, 0.8, 1].includes(v)) speed = v; },
-    'pn:home': () => { if (lastFinish && lastFinish.kind === 'song') tab = 'songs'; goHome(); },
+    'pn:song': (e, elem) => songPage.open(elem.getAttribute('data-song')),
+    // After a lesson back to the lessons, after a song back to the song.
+    'pn:drill': (e, elem) => songPage.drill(elem.getAttribute('data-song'), ended && ended.kind === 'lesson' ? { back: null, backTo: 'Till lektionerna' } : null),
+    'pn:again': again,
+    'pn:home': () => (view === 'finish' ? leaveFinish() : goHome()),
     'pn:quit': quit,
     'pn:go': () => { if (goFn) goFn(); },
     'pn:alt': () => { if (altFn) altFn(); },
+    'pn:replay': (e, elem) => { if (ctl && ctl.replay) ctl.replay(elem); },
     'pn:mic': () => (mic.on ? (store.settings.mic = false, save(), micStop('user')) : micStart()),
     'pn:midi': midiStart,
     'pn:mictest': () => micStart(),
@@ -1865,41 +1809,42 @@ const PN = (() => {
       store = G.blank();
       store.settings = Object.assign(store.settings, settings, { mic: false, openAll: false });
       save();
+      folded.clear();
       closeDialog(null, document.getElementById('pn-settings'));
       goHome();
     }),
-    'pn:askYes': (e, elem) => { const fn = askFn; askFn = null; closeDialog(e, elem); if (fn) fn(); },
+    'pn:askYes': (e, elem) => { const fn = askFn; askFn = null; closeDialog(e, elem); return fn ? fn() : undefined; },
     'pn:askNo': (e, elem) => { askFn = null; closeDialog(e, elem); },
-    'pn:own': (e, elem) => ownOpen(elem.getAttribute('data-song')),
-    'pn:ownEdit': () => ownPreview(),
-    'pn:ownSave': ownSave,
-    'pn:ownDelete': ownDelete,
-  };
+  }, songPage.actions, own.actions, practice.actions, share.actions);
 
   /* ── Start-up ─────────────────────────────────────────────────────────── */
 
   function init() {
     const id = x => document.getElementById(x);
     dom = {
-      home: id('pn-home'), lesson: id('pn-lesson'), finish: id('pn-finish'),
-      path: id('pn-path'), songs: id('pn-songs'), badges: id('pn-badges'),
+      home: id('pn-home'), lesson: id('pn-lesson'), finish: id('pn-finish'), song: id('pn-songpage'),
+      path: id('pn-path'), practice: id('pn-practice'), songs: id('pn-songs'), badges: id('pn-badges'),
+      scroller: document.querySelector('.pn-content'),
       statStreak: id('pn-stat-streak'), statGoal: id('pn-stat-goal'), statStars: id('pn-stat-stars'),
-      mic: id('pn-mic'), mic2: id('pn-mic2'), micnote: id('pn-micnote'), toast: id('pn-toast'),
+      mics: [id('pn-mic'), id('pn-mic2'), id('pn-mic3')], micnote: id('pn-micnote'), toast: id('pn-toast'),
       progress: id('pn-progress'), progressFill: id('pn-progress-fill'), heard: id('pn-heard'),
-      prompt: id('pn-prompt'), sub: id('pn-sub'), card: id('pn-card'), staff: id('pn-staff'), keys: id('pn-keys'),
+      prompt: id('pn-prompt'), sub: id('pn-sub'), card: id('pn-card'), staff: id('pn-staff'), after: id('pn-after'), keys: id('pn-keys'),
       foot: id('pn-foot'), feedback: id('pn-feedback'), go: id('pn-go'), alt: id('pn-alt'),
       mt: {
         dialog: id('pn-settings'), btn: id('pn-mictest-btn'), hint: id('pn-mictest-hint'), live: id('pn-mictest-live'),
         now: id('pn-mictest-now'), bar: id('pn-mictest-bar'), mark: id('pn-mictest-mark'), tech: id('pn-mictest-tech'),
       },
     };
-    staff = NO_STAFF;
+    D.use({ style });
+    staff = D.NO_STAFF;
     load();
     registerActions(actions);
     fillHelp();
     renderMic();
+    songPage.init();
+    own.init();
+    past.mine = !!(history.state && history.state.pn);
     show('home');
-    seeCurrent();
     // A key goes down at the touch, not when the finger lifts.
     dom.keys.addEventListener('pointerdown', e => {
       const k = e.target.closest ? e.target.closest('.pn-key') : null;
@@ -1910,11 +1855,15 @@ const PN = (() => {
     dom.keys.addEventListener('contextmenu', e => e.preventDefault());
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('popstate', onPop);
+    window.addEventListener('hashchange', share.fromAddress);
     window.addEventListener('resize', () => { if (staff) staff.fit(); });
     window.addEventListener('pagehide', () => { if (mic.on) micStop('hidden'); });
     for (const d of document.querySelectorAll('.pn-dialog')) {
       d.addEventListener('click', e => { if (e.target === d && typeof d.close === 'function') d.close(); });
     }
+    share.fromAddress();
+    midiAgain();
   }
 
   /* ── For the tests ────────────────────────────────────────────────────── */
@@ -1929,9 +1878,10 @@ const PN = (() => {
         midis: ex.notes ? ex.notes.filter(n => !n.rest).map(n => n.midi) : ex.note ? [ex.note.midi] : [],
         note: ex.note ? ex.note.midi : null,
         choices: ex.choices ? ex.choices.map(n => n.midi) : null,
-        from: ex.from || null, hint: !!ex.hint, letters: !!ex.letters, bpm: ex.bpm || null, grade: !!ex.grade,
+        from: ex.from || null, hint: !!ex.hint, letters: !!ex.letters, bpm: ex.bpm || null, grade: !!ex.grade, clef: ex.clef || 'treble', staff: !!ex.staff,
       },
-      tempo: ctl && ctl.info ? ctl.info() : null,
+      tempo: ctl && ctl.info && ex.type === 'tempo' ? ctl.info() : null,
+      game: ctl && ctl.info && ex.type !== 'tempo' ? ctl.info() : null,
       prompt: dom.prompt.textContent,
       sub: dom.sub.textContent,
       feedback: dom.feedback.textContent,
@@ -1945,10 +1895,18 @@ const PN = (() => {
       mic: {
         on: mic.on, starting: mic.starting, error: mic.error, note: mic.note, tune: mic.ear ? mic.ear.tune() : null,
         own: mic.own, rate: mic.ctx ? mic.ctx.sampleRate : null, state: mic.ctx ? mic.ctx.state : null, alive: mic.alive, tries: mic.tries,
+        deaf: mic.ear ? Math.max(0, Math.round(mic.ear.deafTo() - performance.now())) : null,
       },
-      store: { xp: store.xp, streak: store.streak, lessons: store.lessons, songs: store.songs, notes: store.notes, badges: Object.keys(store.badges), days: store.days, settings: store.settings, own: store.own.length, tune: store.tune, loudness: store.loudness },
+      store: {
+        xp: store.xp, streak: store.streak, lessons: store.lessons, at: store.at, songs: store.songs, skill: store.skill, best: store.best, review: store.review,
+        notes: store.notes, badges: Object.keys(store.badges), days: store.days, settings: store.settings, own: store.own, tune: store.tune, loudness: store.loudness,
+      },
       next: (nextLesson() || {}).id || null,
       sounds: PN_SOUND.log(),
+      sounding: PN_SOUND.sounding(),
+      awake: !!wakeLock,
+      songPage: songPage.inspect(),
+      own: own.inspect(),
     }));
   }
 
@@ -1983,7 +1941,7 @@ const PN = (() => {
     micContext: () => mic.ctx,
     today(day) { clock = day || null; if (view === 'home') renderHome(); },
     hurry(k) { tempoScale = k > 0 ? k : 1; },
-    reload() { load(); goHome(); },
+    reload() { load(); folded.clear(); goHome(); },
   };
 
   return { init, inspect, test };

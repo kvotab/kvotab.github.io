@@ -17,7 +17,14 @@
    THE MICROPHONE HEARS THE PAGE. Whatever is played here comes back through
    the microphone as if the pupil had played it. Every sound therefore says
    how long it lasts (busyUntil, on the page's clock), and piano.js keeps the
-   listener deaf until then.
+   listener deaf until then. hush() cuts short what sounds, and what was yet
+   to sound, and busyUntil with it.
+
+   LATE LOUDSPEAKERS. A sound is heard some time after it is asked for: a
+   hundredth of a second from the device's own loudspeaker, a quarter of one
+   from one without a wire. latency() is what the browser says of it. Notes
+   and beats that must come with something on the screen are asked for that
+   much sooner (piano.js), and busyUntil counts it.
    ========================================================================== */
 
 const PN_SOUND = (() => {
@@ -29,6 +36,8 @@ const PN_SOUND = (() => {
   let on = true;
   let busy = 0;                 // performance.now() until which the page sounds
   const played = [];
+  const voices = new Set();     // what sounds, or is about to: { osc, gain }
+  const LATE_MOST = 0.4;        // seconds: a latency said to be longer is not believed
 
   /* The context, made on first use: from a tap or a key. */
   function context() {
@@ -57,7 +66,37 @@ const PN_SOUND = (() => {
   }
 
   function claim(seconds) {
-    busy = Math.max(busy, performance.now() + seconds * 1000);
+    busy = Math.max(busy, performance.now() + (seconds + latency()) * 1000);
+  }
+
+  /* Seconds from a sound being asked for to its being heard. */
+  function latency() {
+    const t = ctx ? ctx.outputLatency || ctx.baseLatency || 0 : 0;
+    return t > 0 ? Math.min(LATE_MOST, t) : 0;
+  }
+
+  function voice(osc, gain) {
+    const v = { osc, gain };
+    voices.add(v);
+    osc.onended = () => voices.delete(v);
+  }
+
+  /* Everything stops within a few hundredths of a second. */
+  function hush() {
+    if (!ctx || !voices.size) return;
+    const t = ctx.currentTime;
+    for (const v of voices) {
+      try {
+        const g = v.gain.gain;
+        const now = Math.max(0.0001, g.value);
+        g.cancelScheduledValues(t);
+        g.setValueAtTime(now, t);
+        g.exponentialRampToValueAtTime(0.0001, t + 0.03);
+        v.osc.stop(t + 0.04);
+      } catch (e) { /* it has ended by itself */ }
+    }
+    voices.clear();
+    busy = Math.min(busy, performance.now() + 40 + latency() * 1000);
   }
 
   const freqOf = midi => 440 * Math.pow(2, (midi - 69) / 12);
@@ -93,6 +132,7 @@ const PN_SOUND = (() => {
     osc.connect(tone).connect(g).connect(master);
     osc.start(t0);
     osc.stop(t0 + dur + 0.26);
+    voice(osc, g);
     const total = delay + dur + 0.26;
     claim(total);
     return total;
@@ -110,6 +150,7 @@ const PN_SOUND = (() => {
     osc.connect(g).connect(master);
     osc.start(t0);
     osc.stop(t0 + dur + 0.03);
+    voice(osc, g);
   }
 
   const C5 = 523.25, E5 = 659.25, G5 = 783.99, C6 = 1046.5, E6 = 1318.5, G6 = 1567.98;
@@ -155,7 +196,7 @@ const PN_SOUND = (() => {
   }
 
   return {
-    context, note, effect, tick, setOn, freqOf,
+    context, note, effect, tick, hush, latency, setOn, freqOf,
     isOn: () => on,
     /* performance.now() until which the page itself is heard, with room for the echo. */
     busyUntil: () => busy + 220,
@@ -163,6 +204,7 @@ const PN_SOUND = (() => {
     /* For the tests: what has been played, and whether the audio exists. */
     log: () => played.slice(),
     clearLog: () => { played.length = 0; },
+    sounding: () => voices.size,
     state: () => (ctx ? ctx.state : 'none'),
     /* The sounds' sample rate, 0 before the first sound. */
     rate: () => (ctx ? ctx.sampleRate : 0),

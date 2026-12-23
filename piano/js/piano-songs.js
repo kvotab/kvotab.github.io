@@ -11,7 +11,12 @@
                        it, the rest of the world B and B flat;
      parse             a melody written as text (see THE NOTATION);
      SONGS             the melodies;
-     UNITS             the path: units of lessons, in the order they open;
+     UNITS             the path: units of lessons, in the order they are shown,
+                       each with the unit that opens it;
+     nextLesson        the lesson to do next: on with the unit under way, then
+                       what the season asks for;
+     taught            the keys and the notes that some finished lessons have
+                       taught;
      buildLesson       the exercises of one lesson.
 
    THE NOTATION. A melody is tokens with spaces between them:
@@ -317,6 +322,67 @@ const PN_SONGS = (() => {
              Bb- Bb- D'- Bb- Bb | A- A- C'- A- A- A- | G- A- Bb- G- F- E- | G F R //
              Bb- Bb- D'- Bb- Bb | A- A- C'- A- A- A- | G- A- Bb- G- F- E- | G F R`,
     },
+    {
+      id: 'ode',
+      title: 'Ode till glädjen',
+      by: 'Ludwig van Beethoven, 1824',
+      time: 4, bpm: 104, level: 1,
+      // Checked against the score in Wikipedia's "Ode to Joy" (there in G
+      // major). The tie by which the last line comes in a beat early there is
+      // left out: here it comes in on the beat, as in most piano books.
+      text: `E E F G | G F E D | C C D E | E. D- D2 //
+             E E F G | G F E D | C C D E | D. C- C2 //
+             D D E C | D E- F- E C | D E- F- E D | C D G,2 //
+             E E F G | G F E D | C C D E | D. C- C2`,
+    },
+    {
+      id: 'jakob',
+      title: 'Broder Jakob',
+      by: 'Fransk kanon, 1700-talet',
+      time: 4, bpm: 104, level: 1,
+      // Checked against the score in Wikipedia's "Frère Jacques", in its key, F.
+      text: `F G A F | F G A F //
+             A Bb C'2 | A Bb C'2 //
+             C'- D'- C'- Bb- A F | C'- D'- C'- Bb- A F //
+             F C F2 | F C F2`,
+    },
+    {
+      id: 'jama',
+      title: 'Ja, må hon leva',
+      by: 'Svensk melodi, 1700-talet',
+      time: 4, bpm: 100, level: 2,
+      // Checked against "Ja må han leva.png", Wikimedia Commons, example B: the
+      // tune as it is sung lately (there in E flat; here a tone higher). Its
+      // dotted pairs are even eighths here.
+      text: `F F- F- F C | A A- A- A F | C' C'- C'- D'- C'- Bb- A- | A G- G- G. A- //
+             Bb Bb- A- G G- G- | A A- G- F F- F- | G G- G- F- E- D- E- | F A- C'- F2`,
+    },
+    {
+      id: 'happy',
+      title: 'Happy Birthday',
+      by: 'Mildred och Patty Hill, 1893',
+      time: 3, pickup: 1, bpm: 96, level: 2,
+      // Checked against the score in Wikipedia's "Happy Birthday to You" (there
+      // in G major). Its dotted pairs are even eighths here.
+      text: `C- C- | D C F | E2 //
+             C- C- | D C G | F2 //
+             C- C- | C' A F | E D //
+             Bb- Bb- | A F G | F2`,
+    },
+    {
+      id: 'elise',
+      title: 'Till Elise',
+      by: 'Ludwig van Beethoven, 1810',
+      time: 3, pickup: 1, bpm: 108, level: 3,
+      // The first section, the right hand alone. Checked against the Mutopia
+      // Project's edition, no. 931 (written there in 3/8; here every note is
+      // written twice as long). Where the melody rests, the left hand plays
+      // in the original.
+      text: `E'- D#'- | E'- D#'- E'- B- D'- C'- | A //
+             R- C- E- A- | B R- E- G#- B- | C' //
+             R- E- E'- D#'- | E'- D#'- E'- B- D'- C'- | A //
+             R- C- E- A- | B R- E- C'- B- | A2`,
+    },
   ];
 
   const parsed = new Map();
@@ -345,6 +411,16 @@ const PN_SONGS = (() => {
   /*
      stage says how much help a unit gives: 0 letters under the notes and the
      next key lit, 1 letters only, 2 the letters only the first time through.
+
+     needs is the unit that opens this one, when its last lesson is done; the
+     units after the first few hang on what they need and not on one another,
+     so that somebody may take the songs in the order they like. The list is
+     the order they are shown in.
+
+     A lesson for the left hand has clef: 'bass' and left: true; octave: -1
+     plays a song's notes an octave lower than they are written above. fingers
+     is always the lowest key of the hand: under the thumb of the right hand,
+     under the little finger of the left.
 
      Lesson kinds:
        notes     new keys: fresh, beside the known ones (staff: also read)
@@ -396,7 +472,7 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u2', title: 'Bjällerklang', sub: 'Din första julsång', stage: 0, xmas: true,
+      id: 'u2', needs: 'u1', title: 'Bjällerklang', sub: 'Din första julsång', stage: 0, xmas: true,
       lessons: [
         { id: 'bj1', title: 'Bjällerklang, början', kind: 'phrase', song: 'bjallerklang', parts: [0] },
         { id: 'bj2', title: 'Bjällerklang, fortsättningen', kind: 'phrase', song: 'bjallerklang', parts: [1] },
@@ -406,7 +482,7 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u3', title: 'Läsa noter', sub: 'Linjer, mellanrum och en stjärna', stage: 2,
+      id: 'u3', needs: 'u1', title: 'Läsa noter', sub: 'Linjer, mellanrum och en stjärna', stage: 2,
       lessons: [
         {
           id: 'r1', title: 'Noterna C, D och E', kind: 'read', notes: ['C4', 'D4', 'E4'], pool: ['C4', 'D4', 'E4'],
@@ -439,7 +515,64 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u4', title: 'Upp till höga C', sub: 'En hel oktav och O du saliga', stage: 2, xmas: true,
+      id: 'u14', needs: 'u3', title: 'Ode till glädjen', sub: 'Beethovens mest kända melodi', stage: 2,
+      lessons: [
+        {
+          id: 'lg', title: 'Låga G', kind: 'notes', staff: true, fresh: ['G3'], known: ['C4', 'D4', 'E4'],
+          info: {
+            title: 'Under mellersta C',
+            text: 'Tangenterna fortsätter till vänster om mellersta C: först {H}, sedan A och sedan G. Det är låga G. I noterna hänger det under två egna små streck.',
+            keys: ['G3'], staff: ['G3', 'C4'],
+          },
+        },
+        { id: 'od1', title: 'Ode till glädjen, början', kind: 'phrase', song: 'ode', parts: [0, 1] },
+        { id: 'od2', title: 'Ode till glädjen, mitten', kind: 'phrase', song: 'ode', parts: [2] },
+        { id: 'od3', title: 'Hela Ode till glädjen', kind: 'song', song: 'ode' },
+        { id: 'od4', title: 'Konsert: Ode till glädjen', kind: 'concert', song: 'ode' },
+      ],
+    },
+    {
+      id: 'u15', needs: 'u3', title: 'Vänster hand', sub: 'Basklaven och de låga tonerna', stage: 2,
+      lessons: [
+        {
+          id: 'lcde', title: 'Låga C, D och E', kind: 'notes', staff: true, clef: 'bass', left: true, fresh: ['C3', 'D3', 'E3'], known: [],
+          info: {
+            title: 'Basklaven',
+            text: 'Vänster hand spelar de låga tonerna, längre till vänster. De skrivs med en egen klav: basklaven. Låga C bor i det andra mellanrummet, D på linjen i mitten och E i mellanrummet ovanför.',
+            keys: ['C3', 'D3', 'E3'], staff: ['C3', 'D3', 'E3'],
+          },
+        },
+        {
+          id: 'lfg', title: 'Låga F och G', kind: 'notes', staff: true, clef: 'bass', left: true, fresh: ['F3', 'G3'], known: ['C3', 'D3', 'E3'],
+          info: {
+            title: 'Prickarna visar F',
+            text: 'Basklaven har två prickar, en på var sida om en linje. På den linjen bor låga F. G sitter i mellanrummet ovanför.',
+            keys: ['F3', 'G3'], staff: ['E3', 'F3', 'G3'],
+          },
+        },
+        {
+          id: 'lhand', title: 'Vänster hands fem fingrar', kind: 'patterns', fingers: 'C3', clef: 'bass', left: true,
+          info: {
+            title: 'Händerna är spegelbilder',
+            text: 'Lägg vänster hand så att lillfingret vilar på låga C och tummen på låga G. Tummen är finger 1 och lillfingret finger 5 på den här handen också. Därför räknar siffrorna baklänges när du spelar uppåt.',
+            keys: ['C3', 'D3', 'E3', 'F3', 'G3'], fingers: 'C3',
+          },
+          items: [
+            ['play', 'C, D, E, F, G,2'],
+            ['play', 'G, F, E, D, C,2'],
+            ['echo', 'C, E, G,2'],
+            ['play', 'C, E, G, E, | C,4'],
+            ['play', 'C, D, E, F, | G, F, E, D, | C,4'],
+            ['tempo', 'C, D, E, F, | G, F, E, D, | C,4', { bpm: 72 }],
+          ],
+        },
+        { id: 'ln1', title: 'Gubben Noak med vänster hand', kind: 'phrase', song: 'noak', parts: [0], octave: -1, clef: 'bass', left: true },
+        { id: 'ln2', title: 'Hela Gubben Noak med vänster hand', kind: 'phrase', song: 'noak', parts: [1], whole: true, octave: -1, clef: 'bass', left: true },
+        { id: 'ln3', title: 'Konsert för vänster hand: Gubben Noak', kind: 'concert', song: 'noak', octave: -1, clef: 'bass', left: true },
+      ],
+    },
+    {
+      id: 'u4', needs: 'u3', title: 'Upp till höga C', sub: 'En hel oktav och O du saliga', stage: 2, xmas: true,
       lessons: [
         {
           id: 'hc', title: '{H} och höga C', kind: 'notes', staff: true, fresh: ['B4', "C5"], known: ['G4', 'A4'],
@@ -473,7 +606,7 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u5', title: 'Den första svarta tangenten', sub: 'Nu tändas tusen juleljus', stage: 2, xmas: true,
+      id: 'u5', needs: 'u4', title: 'Den första svarta tangenten', sub: 'Nu tändas tusen juleljus', stage: 2, xmas: true,
       lessons: [
         {
           id: 'bb', title: 'Tonen {Bb}', kind: 'notes', staff: true, fresh: ['Bb4'], known: ['G4', 'A4', 'C5'],
@@ -506,7 +639,7 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u6', title: 'En julsång i tretakt', sub: 'We Wish You a Merry Christmas', stage: 2, xmas: true,
+      id: 'u6', needs: 'u5', title: 'En julsång i tretakt', sub: 'We Wish You a Merry Christmas', stage: 2, xmas: true,
       lessons: [
         {
           id: 'atta', title: 'Åttondelar och tretakt', kind: 'patterns', time: 3,
@@ -531,7 +664,7 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u7', title: 'Stilla natt', sub: 'Högre upp och noter med punkt', stage: 2, xmas: true,
+      id: 'u7', needs: 'u6', title: 'Stilla natt', sub: 'Högre upp och noter med punkt', stage: 2, xmas: true,
       lessons: [
         {
           id: 'hog', title: 'Höga D, E och F', kind: 'notes', staff: true, fresh: ['D5', 'E5', 'F5'], known: ['B4', 'C5'],
@@ -565,7 +698,46 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u8', title: 'Sankta Lucia', sub: 'En svart tangent till', stage: 2, xmas: true,
+      id: 'u12', needs: 'u7', title: 'Sånger för ett kalas', sub: 'Ja, må hon leva och Happy Birthday', stage: 2,
+      lessons: [
+        { id: 'jm1', title: 'Ja, må hon leva, början', kind: 'phrase', song: 'jama', parts: [0] },
+        { id: 'jm2', title: 'Ja, må hon leva, slutet', kind: 'phrase', song: 'jama', parts: [1] },
+        { id: 'jm3', title: 'Hela Ja, må hon leva', kind: 'song', song: 'jama' },
+        { id: 'jm4', title: 'Konsert: Ja, må hon leva', kind: 'concert', song: 'jama' },
+        { id: 'hb1', title: 'Happy Birthday, början', kind: 'phrase', song: 'happy', parts: [0, 1] },
+        { id: 'hb2', title: 'Happy Birthday, slutet', kind: 'phrase', song: 'happy', parts: [2, 3] },
+        { id: 'hb3', title: 'Hela Happy Birthday', kind: 'song', song: 'happy' },
+        { id: 'hb4', title: 'Konsert: Happy Birthday', kind: 'concert', song: 'happy' },
+      ],
+    },
+    {
+      id: 'u13', needs: 'u7', title: 'Broder Jakob', sub: 'En kanon från Frankrike', stage: 2,
+      lessons: [
+        { id: 'bk1', title: 'Broder Jakob, början', kind: 'phrase', song: 'jakob', parts: [0, 1] },
+        { id: 'bk2', title: 'Broder Jakob, slutet', kind: 'phrase', song: 'jakob', parts: [2, 3] },
+        { id: 'bk3', title: 'Hela Broder Jakob', kind: 'song', song: 'jakob' },
+        { id: 'bk4', title: 'Konsert: Broder Jakob', kind: 'concert', song: 'jakob' },
+      ],
+    },
+    {
+      id: 'u16', needs: 'u7', title: 'Till Elise', sub: 'Två svarta tangenter och en berömd början', stage: 2,
+      lessons: [
+        {
+          id: 'diss', title: 'Tonerna {D#} och {G#}', kind: 'notes', staff: true, fresh: ['D#5', 'G#4'], known: ['D5', 'E5', 'A4'],
+          info: {
+            title: 'Två svarta tangenter till',
+            text: 'Mellan höga D och E sitter {D#}, och mellan G och A sitter {G#}. Tecknet ♯ framför en not säger att du ska ta den svarta tangenten till höger. Tecknet ♮ säger att det är den vita som gäller igen.',
+            keys: ['D#5', 'G#4'], staff: ['D5', 'D#5', 'G4', 'G#4'],
+          },
+        },
+        { id: 'el1', title: 'Till Elise, början', kind: 'phrase', song: 'elise', parts: [0, 1] },
+        { id: 'el2', title: 'Till Elise, slutet', kind: 'phrase', song: 'elise', parts: [2, 3] },
+        { id: 'el3', title: 'Hela början av Till Elise', kind: 'song', song: 'elise' },
+        { id: 'el4', title: 'Konsert: Till Elise', kind: 'concert', song: 'elise' },
+      ],
+    },
+    {
+      id: 'u8', needs: 'u7', title: 'Sankta Lucia', sub: 'En svart tangent till', stage: 2, xmas: true,
       lessons: [
         {
           id: 'fiss', title: 'Tonen {F#}', kind: 'notes', staff: true, fresh: ['F#4'], known: ['E4', 'F4', 'G4'],
@@ -584,7 +756,7 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u9', title: 'Räven raskar över isen', sub: 'En sånglek runt granen', stage: 2, xmas: true,
+      id: 'u9', needs: 'u8', title: 'Räven raskar över isen', sub: 'En sånglek runt granen', stage: 2, xmas: true,
       lessons: [
         { id: 'ra1', title: 'Räven raskar över isen, början', kind: 'phrase', song: 'raven', parts: [0] },
         { id: 'ra2', title: 'Räven raskar över isen, mitten', kind: 'phrase', song: 'raven', parts: [1] },
@@ -594,7 +766,7 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u10', title: 'Hej tomtegubbar', sub: 'En polska till jul', stage: 2, xmas: true,
+      id: 'u10', needs: 'u9', title: 'Hej tomtegubbar', sub: 'En polska till jul', stage: 2, xmas: true,
       lessons: [
         { id: 'ht1', title: 'Hej tomtegubbar, början', kind: 'phrase', song: 'tomtegubbar', parts: [0] },
         { id: 'ht2', title: 'Hej tomtegubbar, mitten', kind: 'phrase', song: 'tomtegubbar', parts: [2] },
@@ -603,7 +775,7 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u11', title: 'Nu är det jul igen', sub: 'Ner under mellersta C', stage: 2, xmas: true,
+      id: 'u11', needs: 'u10', title: 'Nu är det jul igen', sub: 'Ner under mellersta C', stage: 2, xmas: true,
       lessons: [
         {
           id: 'laga', title: 'Låga A', kind: 'notes', staff: true, fresh: ['A3'], known: ['C4', 'D4', 'E4'],
@@ -637,14 +809,69 @@ const PN_SONGS = (() => {
     },
   ];
 
-  /* Every lesson in the order it opens: { id, unit, lesson, index }. */
+  /* Every lesson in the order they are shown: { id, unit, lesson, index,
+     after } - after is the lesson that opens it (null: always open). */
   const ORDER = [];
   for (const unit of UNITS) {
-    for (const lesson of unit.lessons) ORDER.push({ id: `${unit.id}-${lesson.id}`, unit, lesson, index: ORDER.length });
+    unit.lessons.forEach((lesson, k) => {
+      const before = k > 0 ? unit : UNITS.find(u => u.id === unit.needs) || null;
+      const last = !before ? null : k > 0 ? unit.lessons[k - 1] : before.lessons[before.lessons.length - 1];
+      ORDER.push({ id: `${unit.id}-${lesson.id}`, unit, lesson, index: ORDER.length, after: last ? `${before.id}-${last.id}` : null });
+    });
   }
 
   function lessonById(id) {
     return ORDER.find(e => e.id === id) || null;
+  }
+
+  /* Christmas songs belong to the days from the middle of November to
+     Knut, the thirteenth of January. day: '2026-12-22'. */
+  function isXmas(day) {
+    const d = String(day).slice(5);
+    return d >= '11-15' || d <= '01-13';
+  }
+
+  /**
+   * The lesson to do next. done(id): whether a lesson is finished; at: the
+   * lesson finished last; day: today. On with the unit under way; when that
+   * is finished, a unit of the season - Christmas songs before Christmas,
+   * the others the rest of the year - and then whatever is open.
+   */
+  function nextLesson(done, at, day) {
+    const waiting = ORDER.filter(e => !done(e.id) && (!e.after || done(e.after)));
+    const here = lessonById(at);
+    const wants = isXmas(day);
+    return (here && waiting.find(e => e.unit === here.unit))
+      || waiting.find(e => !!e.unit.xmas === wants)
+      || waiting[0] || null;
+  }
+
+  /**
+   * What the finished lessons have taught: { keys, read }, each a list of
+   * { note, clef } from low to high - keys to find by name, and those of
+   * them that are read from the staff too.
+   */
+  function taught(done) {
+    const keys = new Map();
+    const read = new Map();
+    for (const e of ORDER) {
+      const l = e.lesson;
+      if (!done(e.id) || (l.kind !== 'notes' && l.kind !== 'read')) continue;
+      const clef = l.clef || 'treble';
+      for (const p of l.fresh || l.notes) {
+        const n = pitch(p);
+        if (!keys.has(n.midi)) keys.set(n.midi, { note: n, clef });
+        if (l.kind === 'read' || l.staff) read.set(`${clef}${n.midi}`, { note: n, clef });
+      }
+    }
+    const byKey = (a, b) => a.note.midi - b.note.midi;
+    return { keys: [...keys.values()].sort(byKey), read: [...read.values()].sort(byKey) };
+  }
+
+  /* Notes an octave (or more) higher or lower. */
+  function shifted(notes, octaves) {
+    if (!octaves) return notes;
+    return notes.map(n => (n.rest ? n : Object.assign({}, n, { octave: n.octave + octaves, midi: n.midi + 12 * octaves, step: n.step + 7 * octaves })));
   }
 
   /* ── The exercises of a lesson ────────────────────────────────────────── */
@@ -740,6 +967,10 @@ const PN_SONGS = (() => {
    *   { type: 'echo' | 'play', notes, letters, hint, fingers, fing, time }
    *   { type: 'tempo', notes, bpm, letters, fingers, fing, time, grade }
    *
+   * and in a lesson for the left hand each of them has clef: 'bass' and
+   * left: true besides. Those made of a song's notes have its songId, and each
+   * note its place in the song (i), unless they are played in another octave.
+   *
    * opts.seed varies the random parts (the page passes how many times the
    * lesson has been done); opts.own is the list of the player's own songs.
    */
@@ -759,6 +990,9 @@ const PN_SONGS = (() => {
       staff: (lesson.info.staff || []).map(pitch),
       fingers: lesson.info.fingers ? pitch(lesson.info.fingers).midi : null,
     } : null;
+    const hand = {};
+    if (lesson.clef) hand.clef = lesson.clef;
+    if (lesson.left) hand.left = true;
 
     if (lesson.kind === 'notes') {
       const fresh = lesson.fresh.map(pitch);
@@ -810,17 +1044,19 @@ const PN_SONGS = (() => {
       const song = songById(lesson.song, o.own);
       if (!song) return [];
       const time = song.time || 4;
-      const fingers = song.fingers ? pitch(song.fingers).midi : null;
-      const base = { time, fingers };
-      const all = partNotes(song);
+      const octave = lesson.octave || 0;
+      const fingers = song.fingers ? pitch(song.fingers).midi + 12 * octave : null;
+      // Which song it is, where the notes are the song's own and not an octave off.
+      const base = { time, fingers, songId: octave ? null : song.id };
+      const all = shifted(partNotes(song), octave);
       if (lesson.kind === 'phrase') {
-        const joined = partNotes(song, lesson.parts);
+        const joined = shifted(partNotes(song, lesson.parts), octave);
         ex.push({
           type: 'info', title: lesson.title, listen: joined, time, fingers, keys: [], staff: [],
           text: 'Lyssna först på hur det låter. Sedan spelar du en liten bit i taget.',
         });
         for (const p of lesson.parts) {
-          const notes = partNotes(song, [p]);
+          const notes = shifted(partNotes(song, [p]), octave);
           const cut = halves(notes);
           if (cut) {
             ex.push(Object.assign({ type: 'echo', notes: cut[0], letters: true, hint: stage === 0 }, base));
@@ -851,7 +1087,7 @@ const PN_SONGS = (() => {
         ex.push(Object.assign({ type: 'tempo', notes: all, letters: stage < 2, bpm: song.bpm, grade: true }, base));
       }
     }
-    return ex.filter(Boolean);
+    return ex.filter(Boolean).map(x => Object.assign(x, hand));
   }
 
   /* The notes of a list of exercises that are played: for counting. */
@@ -862,7 +1098,7 @@ const PN_SONGS = (() => {
   return {
     pitch, fromMidi, nameOf, sayName, fillNames, parse, fromUser, userToken,
     SONGS, UNITS, ORDER, songById, songNotes, partNotes, lessonById, buildLesson,
-    line, halves, sounding, rng, hash,
+    isXmas, nextLesson, taught, shifted, line, walk, choices, shuffled, halves, sounding, rng, hash,
   };
 })();
 

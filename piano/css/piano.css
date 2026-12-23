@@ -1,11 +1,12 @@
 /* ==========================================================================
    PIANO - Pianoskolan (piano.html)
 
-   Two kinds of screen. Home - the path of lessons, the songs, the badges -
-   scrolls between the site's header and footer like any page. A lesson, and
-   the screen that ends it, take the whole window on any device (the root
-   class pn-deep): the notes and the keys share the height, nothing scrolls,
-   and nothing but the exercise is there to look at.
+   Two kinds of screen. Home - the path of lessons, the practice, the songs,
+   the badges - scrolls between the site's header and footer like any page. A
+   lesson, the screen that ends it and a song's own page take the whole window
+   on any device (the root class pn-deep): the notes and what is pressed share
+   the height, nothing but a sheet of notes scrolls, and nothing but the
+   exercise is there to look at.
 
    The piano's keys are white and black in both themes: they are a picture
    of a thing, and the thing does not change with the page.
@@ -17,6 +18,7 @@
   --pn-bad: #c2491d;
   --pn-bad-soft: rgba(194, 73, 29, 0.12);
   --pn-gold: #d99a00;
+  --pn-amber: #9a6200;
   --pn-flame: #e2581f;
   --pn-pine: #2f7046;
   --pn-ink: #161b22;
@@ -31,6 +33,7 @@
   --pn-bad: #f08b5c;
   --pn-bad-soft: rgba(240, 139, 92, 0.15);
   --pn-gold: #f1c04a;
+  --pn-amber: #f1c04a;
   --pn-flame: #ff8a4c;
   --pn-pine: #7cc795;
   --pn-ink: #e4e8ec;
@@ -223,11 +226,50 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   box-shadow: 0 10px 30px var(--shadow-color);
   font-size: .95rem;
   line-height: 1.4;
+  color: var(--text-primary);
   z-index: 20;
   /* Taps go through: on a phone it lies over the lesson's bar, and what it
      says is often to tap the microphone button under it. */
   pointer-events: none;
 }
+.pn-toast[data-state="good"] { border-color: var(--pn-ok); }
+
+/* ── Choices ──────────────────────────────────────────────────────────── */
+
+/* One of several: radio buttons in the shape of pills. */
+.pn-pick { display: flex; flex-wrap: wrap; gap: 8px; }
+.pn-chip { position: relative; display: inline-flex; }
+.pn-chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pn-chip span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 5px 15px;
+  border: 1px solid var(--input-border);
+  border-radius: 20px;
+  background: var(--bg-surface);
+  font-size: .98rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.pn-chip input:hover:not(:disabled) + span { border-color: var(--accent-line); }
+.pn-chip input:checked + span { border-color: var(--color-kvot-accent); background: var(--pn-cursor); font-weight: 600; box-shadow: inset 0 0 0 1px var(--color-kvot-accent); }
+.pn-chip input:focus-visible + span { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.pn-chip input:disabled { cursor: default; }
+.pn-chip input:disabled + span { opacity: .45; box-shadow: none; font-weight: 400; border-color: var(--input-border); background: var(--bg-surface); }
+.pn-chip-note span { padding: 2px 9px; }
+.pn-chip-note svg { width: 24px; height: 30px; --pn-ink: currentColor; --pn-paper: var(--bg-surface); }
+.pn-switch { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+.pn-switch input { width: 20px; height: 20px; margin: 0; accent-color: var(--color-kvot-accent); }
+
+/* The signs over the notes after a run in time, and what they mean. */
+.pn-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: .95rem; line-height: 1.4; color: var(--text-secondary); }
+.pn-legend b { font-weight: 700; }
+.is-missed, .is-weak { color: var(--pn-bad); }
+.is-early, .is-late, .is-fair { color: var(--pn-amber); }
+.is-strong { color: var(--pn-ok); }
 
 /* ── Home ─────────────────────────────────────────────────────────────── */
 
@@ -251,15 +293,38 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pn-panel { display: flex; flex-direction: column; gap: 16px; }
 .pn-h { margin: 8px 0 0; font-size: 1.1rem; font-weight: 600; }
 
-/* A unit: its heading, and its lessons winding down the page. */
+/* A unit: its heading, which folds it, and its lessons winding down the page. */
 .pn-unit { border: 1px solid var(--border-color); border-radius: 16px; background: var(--bg-surface); overflow: hidden; }
-.pn-unit-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; background: var(--bg-secondary); border-bottom: 1px solid var(--border-color); }
+.pn-unit-h { margin: 0; font: inherit; color: inherit; }
+.pn-unit-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14px 16px 14px 18px;
+  border: 0;
+  background: var(--bg-secondary);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pn-unit-head[aria-expanded="true"] { box-shadow: 0 1px 0 var(--border-color); }
+.pn-unit-head:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -4px; border-radius: 16px; }
 .pn-unit-mark { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; background: var(--bg-primary); color: var(--text-secondary); flex: none; }
 .pn-unit.is-xmas .pn-unit-mark { color: var(--pn-pine); }
-.pn-unit-text { min-width: 0; }
-.pn-unit-head h2 { margin: 0; font-size: 1.15rem; font-weight: 600; line-height: 1.25; }
-.pn-unit-head p { margin: 2px 0 0; font-size: .92rem; color: var(--text-secondary); }
-.pn-unit-count { margin-left: auto; font-family: var(--font-mono); font-size: .9rem; color: var(--text-muted); flex: none; }
+.pn-unit-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-right: auto; }
+.pn-unit-title { font-size: 1.15rem; font-weight: 600; line-height: 1.25; }
+.pn-unit-sub { font-size: .92rem; line-height: 1.35; color: var(--text-secondary); }
+.pn-unit.is-locked .pn-unit-title { color: var(--text-secondary); }
+.pn-unit-stars { display: inline-flex; align-items: center; gap: 3px; flex: none; font-family: var(--font-mono); font-size: .9rem; color: var(--text-secondary); }
+.pn-unit-stars svg { width: 17px; height: 17px; color: var(--pn-gold); }
+.pn-unit-count { font-family: var(--font-mono); font-size: .9rem; color: var(--text-muted); flex: none; }
+.pn-unit-fold { flex: none; color: var(--text-muted); }
+.pn-unit-fold svg { width: 20px; height: 20px; transition: transform .15s; }
+.pn-unit-head[aria-expanded="false"] .pn-unit-fold svg { transform: rotate(-90deg); }
 
 .pn-lessons { list-style: none; margin: 0; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 4px; }
 .pn-lessons li { display: flex; }
@@ -313,32 +378,82 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pn-node-title { font-size: 1.05rem; line-height: 1.25; }
 .pn-node[data-state="current"] .pn-node-title { font-weight: 600; }
 .pn-node-go { align-self: flex-start; padding: 2px 12px; border-radius: 12px; background: var(--accent-fill); color: #fff; font-size: .85rem; font-weight: 600; }
+/* The day's repetition, before the lesson that is next. */
+.pn-lessons li.pn-today { padding-left: 0; }
+.pn-today { margin: 2px 0 6px; }
+.pn-review {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  max-width: 520px;
+  box-sizing: border-box;
+  padding: 7px 16px 7px 7px;
+  border: 1px solid var(--pn-gold);
+  border-radius: 34px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pn-review:hover { background: var(--bg-secondary); }
+.pn-review:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.pn-review-mark { display: flex; align-items: center; justify-content: center; width: 50px; height: 50px; border-radius: 50%; background: var(--pn-gold); color: #2a1d00; flex: none; }
+.pn-review-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-right: auto; }
+.pn-review-text b { font-size: 1.05rem; font-weight: 600; line-height: 1.25; }
+.pn-review-text small { font-size: .88rem; line-height: 1.3; color: var(--text-secondary); }
+.pn-review .pn-node-go { align-self: center; flex: none; }
 @keyframes pn-beckon { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
 
 .pn-stars { display: inline-flex; gap: 1px; color: var(--border-color); }
 .pn-star svg { width: 18px; height: 18px; }
 .pn-star.is-on { color: var(--pn-gold); }
 
-/* The songs. */
-.pn-songbar { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
-.pn-songbar p { margin: 0; color: var(--text-secondary); }
-.pn-songgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
-.pn-song { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--border-color); border-radius: 16px; background: var(--bg-surface); }
-.pn-song-head { display: flex; gap: 12px; align-items: flex-start; }
+/* The songs: each a button to its own page. */
+.pn-songgroup { display: flex; flex-direction: column; gap: 10px; }
+.pn-songgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.pn-song {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 12px;
+  align-content: space-between;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pn-song:hover { border-color: var(--accent-line); }
+.pn-song:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .pn-song-mark { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; background: var(--bg-secondary); color: var(--text-secondary); flex: none; }
 .pn-song.is-xmas .pn-song-mark { color: var(--pn-pine); }
-.pn-song h3 { margin: 0; font-size: 1.08rem; font-weight: 600; line-height: 1.25; }
-.pn-song p { margin: 2px 0 0; font-size: .88rem; color: var(--text-secondary); }
-.pn-song-meta { display: flex; align-items: center; justify-content: space-between; }
-.pn-level { display: inline-flex; gap: 4px; }
+.pn-song-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pn-song-title { font-size: 1.08rem; font-weight: 600; line-height: 1.25; }
+.pn-song-by { font-size: .88rem; line-height: 1.35; color: var(--text-secondary); }
+.pn-song-meta { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; }
+.pn-song-top { font-family: var(--font-mono); font-size: .82rem; color: var(--pn-ok); }
+.pn-level { display: inline-flex; gap: 4px; margin-left: auto; }
 .pn-level i { width: 9px; height: 9px; border-radius: 50%; background: var(--border-color); }
 .pn-level i.is-on { background: var(--text-secondary); }
-.pn-song-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
-.pn-song-btns .pn-btn { flex: 1 1 0; min-height: 44px; padding: 6px 12px; font-size: 1rem; }
-.pn-song-new { align-items: center; justify-content: center; text-align: center; gap: 6px; border-style: dashed; color: var(--text-secondary); font: inherit; font-size: 1.05rem; cursor: pointer; min-height: 150px; }
-.pn-song-new:hover { border-color: var(--accent-line); color: var(--text-primary); }
-.pn-song-new:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
-.pn-song-new small { font-size: .88rem; color: var(--text-muted); }
+.pn-song-new { border-style: dashed; align-content: center; }
+
+/* The practice: what there is to do, and how well each note is known. */
+.pn-traingrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+.pn-train { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--border-color); border-radius: 16px; background: var(--bg-surface); }
+.pn-train-text { flex: 1 1 0; min-width: 160px; }
+.pn-train h2 { margin: 0; font-size: 1.08rem; font-weight: 600; line-height: 1.25; }
+.pn-train p { margin: 4px 0 0; font-size: .95rem; line-height: 1.4; color: var(--text-secondary); }
+.pn-train .pn-record { font-weight: 600; color: var(--text-primary); }
+.pn-train-btns { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; margin-top: auto; }
+.pn-train-btns .pn-btn { flex: 1 1 0; min-height: 44px; padding: 6px 12px; font-size: 1rem; white-space: nowrap; }
+.pn-yournotes { display: flex; flex-direction: column; gap: 8px; }
+.pn-staffbox.pn-notesbox { flex: none; min-height: 0; }
 
 /* The badges and the numbers. */
 .pn-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
@@ -444,6 +559,27 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pn-mascot.is-cheer { animation: pn-hop .9s ease-in-out 2; }
 @keyframes pn-hop { 0%, 100% { transform: translateY(0) rotate(0); } 40% { transform: translateY(-12px) rotate(-6deg); } 70% { transform: translateY(0) rotate(4deg); } }
 
+/* The copying game: how long the tune is by now, and the hearts left. */
+.pn-copy { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.pn-copyunit { font-size: 1.3rem; color: var(--text-secondary); }
+.pn-hearts { display: flex; gap: 6px; margin-top: 8px; color: var(--border-color); }
+.pn-hearts i.is-on { color: var(--pn-bad); }
+.pn-hearts svg { width: 30px; height: 30px; }
+
+/* The tempo ladder: its steps, the one being played marked. */
+.pn-steps { display: inline-flex; align-items: flex-end; gap: 3px; height: 20px; margin-right: 10px; vertical-align: -3px; }
+.pn-steps i { width: 9px; height: 7px; border-radius: 2px; background: var(--border-color); }
+.pn-steps i:nth-child(2) { height: 10px; }
+.pn-steps i:nth-child(3) { height: 13px; }
+.pn-steps i:nth-child(4) { height: 16px; }
+.pn-steps i:nth-child(5) { height: 20px; }
+.pn-steps i.is-done { background: var(--pn-ok); }
+.pn-steps i.is-now { background: var(--color-kvot-accent); }
+
+/* Under the sheet of a run in time: the signs, and what was heard. */
+.pn-after { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
+.pn-after .pn-btn { min-height: 42px; padding: 5px 16px; font-size: 1rem; margin-left: auto; }
+
 /* The staff: a strip of notes that scrolls under the box. */
 .pn-staffbox {
   position: relative;
@@ -455,11 +591,14 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   border: 1px solid var(--border-color);
   border-radius: 16px;
   background: var(--pn-paper);
+  /* The letters are nothing to copy: two quick presses bring up no menu. */
+  user-select: none;
+  -webkit-user-select: none;
 }
 /* The notes grow with the box, but only so far - beyond that the paper
    does - and never so large that a narrow screen shows only a few of them.
    The drawing is as tall as its notes need (--pn-h, in the staff's own
-   units, set by piano.js), so the limits are per unit: a note is the same
+   units, set by piano-draw.js), so the limits are per unit: a note is the same
    size whether or not letters and finger numbers stand around it. */
 .pn-staff {
   flex: none;
@@ -469,9 +608,25 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   will-change: transform;
   overflow: visible;
 }
+/* The clef at the left edge, over the notes that have passed. */
+.pn-clefpin { position: absolute; left: 0; top: 50%; transform: translateY(-50%); background: var(--pn-paper); -webkit-mask-image: linear-gradient(to right, #000 82%, transparent); mask-image: linear-gradient(to right, #000 82%, transparent); visibility: hidden; pointer-events: none; will-change: auto; }
+.pn-clefpin.is-on { visibility: visible; }
+/* The sheet: a whole melody, line under line, each drawn as wide as its
+   notes ask for (set by piano-draw.js). Only the paper scrolls. */
+.pn-staffbox.is-sheet { flex-direction: column; align-items: flex-start; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 6px 8px; }
+.is-sheet .pn-staff, .pn-paper .pn-staff { display: block; height: auto; will-change: auto; }
+/* In the middle of a box with room to spare; from the top of one without. */
+.is-sheet > :first-child { margin-top: auto; }
+.is-sheet > :last-child { margin-bottom: auto; }
+.pn-n.is-dim { opacity: .22; }
 .pn-staffline { stroke: var(--pn-rule); stroke-width: 1; }
 .pn-ledger { stroke: currentColor; stroke-width: 1.3; }
 .pn-clef { fill: none; stroke: var(--pn-ink); stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+.pn-clef-f { stroke-width: 3; }
+.pn-clefdot { fill: var(--pn-ink); stroke: none; }
+.pn-partmark circle { fill: none; stroke: var(--text-muted); stroke-width: 1; }
+.pn-partmark text { font: 600 11px var(--font-sans); text-anchor: middle; fill: var(--text-secondary); }
+.pn-verdict { font: 700 17px var(--font-sans); text-anchor: middle; fill: currentColor; }
 .pn-timesig { font: 700 23px var(--font-sans); text-anchor: middle; fill: var(--pn-ink); }
 .pn-barline { stroke: var(--pn-ink); stroke-width: 1.1; }
 .pn-barline-end { stroke-width: 3.2; }
@@ -481,13 +636,17 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pn-stem { stroke: currentColor; stroke-width: 1.5; }
 .pn-ink { fill: currentColor; }
 .pn-line { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.pn-sharp { stroke-width: 1.5; }
+.pn-sharp, .pn-natural { stroke-width: 1.5; }
 .pn-letter { font: 600 12px var(--font-sans); text-anchor: middle; fill: var(--text-secondary); }
 .pn-finger { font: 500 10.5px var(--font-mono); text-anchor: middle; fill: var(--color-kvot-accent); }
 [data-theme="dark"] .pn-finger { fill: var(--color-kvot-bright); }
 .pn-n.is-right { color: var(--pn-ok); }
 .pn-n.is-right .pn-letter { fill: var(--pn-ok); }
-.pn-n.is-missed { color: var(--pn-bad); opacity: .7; }
+.pn-n.is-missed, .pn-n.is-weak { color: var(--pn-bad); }
+.pn-n.is-missed:not(.is-dim) { opacity: .75; }
+.pn-n.is-fair { color: var(--pn-amber); }
+.pn-n.is-strong { color: var(--pn-ok); }
+.is-sheet .pn-n.is-now .pn-letter { font-weight: 800; }
 .pn-n.is-shake { animation: pn-shake .3s; }
 .pn-cursor { fill: var(--pn-cursor); }
 .pn-playhead { stroke: var(--color-kvot-accent); stroke-width: 2.6; stroke-linecap: round; }
@@ -602,12 +761,33 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   background: var(--bg-surface);
   transition: background-color .15s, border-color .15s;
 }
+/* With nothing in it, only its room is kept, so that the keys stay put. */
+.pn-foot:not(:has(.pn-btn:not([hidden]))):not(:has(.pn-feedback:not(:empty))) { background: none; border-color: transparent; }
 .pn-foot[data-state="good"] { background: var(--pn-ok-soft); border-color: var(--pn-ok); }
 .pn-foot[data-state="bad"] { background: var(--pn-bad-soft); border-color: var(--pn-bad); }
 .pn-feedback { margin: 0; flex: 1 1 0; min-width: 0; font-size: 1.1rem; font-weight: 600; line-height: 1.3; }
 .pn-feedback[data-state="good"] { color: var(--pn-ok); }
 .pn-feedback[data-state="bad"] { color: var(--pn-bad); }
 .pn-footbtns { display: flex; gap: 8px; flex: none; }
+
+/* ── A song's own page ────────────────────────────────────────────────── */
+
+.pn-songpage { display: flex; flex-direction: column; gap: 12px; flex: 1 1 0; min-height: 0; }
+.pn-sbar { flex: none; display: flex; align-items: center; gap: 12px; }
+.pn-sname { flex: 1 1 0; min-width: 0; }
+.pn-sname h2 { margin: 0; font-size: 1.4rem; font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-sname p { margin: 2px 0 0; font-size: .9rem; line-height: 1.35; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-spanel { flex: none; display: flex; align-items: flex-end; gap: 12px 24px; }
+.pn-schoice { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+/* The five paces in one row beside the buttons, on an iPad held upright. */
+.pn-songpage .pn-pick { gap: 6px; }
+.pn-songpage .pn-chip span { padding: 5px 12px; }
+.pn-howline { margin: 0; font-size: .95rem; line-height: 1.4; color: var(--text-secondary); }
+.pn-sopts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pn-sopts .pn-btn { min-height: 40px; padding: 4px 14px; font-size: .98rem; }
+.pn-switch { margin-right: 6px; }
+.pn-sgo { flex: none; display: flex; gap: 10px; }
+.pn-sgo .pn-btn { min-width: 120px; min-height: 52px; font-size: 1.1rem; }
 
 /* ── A lesson is over ─────────────────────────────────────────────────── */
 
@@ -682,6 +862,7 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pn-dialog[open] { display: flex; flex-direction: column; }
 .pn-dialog::backdrop { background: var(--overlay-bg); }
 .pn-dialog-small { width: min(420px, calc(100vw - 24px)); }
+.pn-dialog-wide { width: min(760px, calc(100vw - 24px)); }
 .pn-dialog-small h2 { margin: 8px 0 6px; font-size: 1.3rem; font-weight: 600; }
 .pn-dialog-small p { margin: 0; color: var(--text-secondary); }
 .pn-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 10px 20px; border-bottom: 1px solid var(--border-color); }
@@ -715,6 +896,14 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   background: var(--input-bg);
   color: var(--input-text);
 }
+/* Drawn here: Safari gives its own a height of its own, too low for a finger. */
+.pn-field select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 32px;
+  background: linear-gradient(45deg, transparent 50%, var(--text-secondary) 50%) calc(100% - 17px) 55% / 6px 6px no-repeat,
+    linear-gradient(135deg, var(--text-secondary) 50%, transparent 50%) calc(100% - 11px) 55% / 6px 6px no-repeat, var(--input-bg);
+}
 .pn-field-wide { flex-direction: column; align-items: stretch; gap: 4px; }
 .pn-field-wide textarea { font-family: var(--font-mono); line-height: 1.5; resize: vertical; }
 .pn-setrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 0; }
@@ -732,9 +921,24 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pn-ownrow .pn-field { flex-direction: column; align-items: stretch; gap: 4px; }
 .pn-own-msg { margin: 2px 0 8px; min-height: 1.4em; font-size: .92rem; color: var(--text-secondary); }
 .pn-own-msg[data-state="bad"] { color: var(--pn-bad); }
-.pn-own-staff { display: block; height: 130px; flex: none; overflow-x: auto; overflow-y: hidden; }
-.pn-own-staff .pn-staff { height: 100%; }
-.pn-own-staff .pn-staff { transform: none !important; }
+.pn-own-msg[data-state="rec"] { font-size: 1.3rem; font-weight: 700; color: var(--pn-bad); }
+.pn-ownname { flex: 1 1 200px; }
+.pn-writebar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.pn-writebar .pn-pick { gap: 6px; margin-right: auto; }
+.pn-writebar .pn-btn { min-height: 40px; padding: 4px 14px; font-size: .98rem; }
+.pn-ownkeysrow { display: flex; align-items: center; gap: 8px; }
+.pn-keysbox.pn-own-keys { flex: 1 1 0; min-width: 0; height: 116px; }
+.pn-ownbtns { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 6px; }
+.pn-ownbtns .pn-btn { min-height: 42px; padding: 5px 16px; font-size: 1rem; }
+.pn-btn[aria-pressed="true"] { border-color: var(--pn-ok); background: var(--pn-ok-soft); font-weight: 600; }
+#pn-own-record[aria-pressed="true"] { border-color: var(--pn-bad); background: var(--pn-bad-soft); }
+#pn-own-record.is-beat { animation: pn-pop .2s ease-out; }
+.pn-staffbox.pn-own-staff { flex: none; min-height: 0; max-height: 200px; }
+.pn-dialog .pn-field input[readonly] { font-family: var(--font-mono); font-size: 1rem; }
+/* A copy of what has been done. */
+.pn-copy-set { border-bottom: 1px solid var(--border-color); padding: 10px 0 0; }
+.pn-copy-set p { margin: 0; }
+.pn-copy-set small { display: block; margin-top: 2px; font-size: .86rem; color: var(--text-secondary); }
 .pn-own-how { margin-top: 12px; }
 .pn-own-how summary { cursor: pointer; color: var(--text-secondary); }
 
@@ -762,7 +966,6 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .pn-tabs { flex: 1 1 auto; }
   .pn-tabs button { flex: 1 1 0; padding: 6px 8px; }
   .pn-homebar .pn-micbtn { margin-left: 0; flex: 1 1 100%; justify-content: center; }
-  .pn-unit-head { padding: 12px 14px; }
   .pn-lessons { padding: 8px 8px 10px; }
   .pn-lessons li:nth-child(4n + 2), .pn-lessons li:nth-child(4n + 4) { padding-left: 14px; }
   .pn-lessons li:nth-child(4n + 3) { padding-left: 26px; }
@@ -788,6 +991,50 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .pn-finish-stars .pn-star svg { width: 48px; height: 48px; }
   .pn-finish-stars .pn-star:nth-child(2) svg { width: 60px; height: 60px; }
   .pn-ownrow .pn-field { flex: 1 1 28%; }
+  .pn-ownrow .pn-ownname { flex-basis: 100%; }
+  .pn-dialog-body { padding: 10px 14px 16px; }
+  .pn-ownbtns .pn-btn { flex: 1 1 auto; padding: 5px 12px; }
+  .pn-unit-head { gap: 10px; padding: 12px 12px; }
+  .pn-unit-title { font-size: 1.08rem; }
+  .pn-review { gap: 12px; padding-right: 12px; }
+  .pn-review-mark { width: 44px; height: 44px; }
+  .pn-songgrid { grid-template-columns: 1fr; }
+  .pn-songpage { gap: 8px; }
+  .pn-sbar { gap: 8px; }
+  .pn-sbar .pn-miclabel { display: none; }
+  .pn-sbar .pn-micbtn { padding: 5px 10px; }
+  .pn-sname h2 { font-size: 1.2rem; }
+  .pn-spanel { flex-direction: column; align-items: stretch; gap: 10px; }
+  .pn-schoice { flex: none; gap: 8px; }
+  .pn-songpage .pn-pick { gap: 5px; }
+  .pn-songpage .pn-chip span { min-height: 38px; padding: 4px 8px; font-size: .92rem; }
+  .pn-sgo .pn-btn { flex: 1 1 0; min-height: 48px; }
+  .pn-after .pn-btn { flex: 1 1 auto; }
+}
+
+/* Where a melody is written, on a phone held upright: the keys take the whole
+   width, and the two buttons that move them stand over their ends. */
+@media (max-width: 560px) {
+  .pn-sname h2, .pn-sname p { white-space: normal; text-wrap: balance; overflow-wrap: anywhere; }
+  .pn-write { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .pn-writebar, .pn-ownkeysrow { display: contents; }
+  .pn-writebar .pn-pick { flex: 1 0 100%; gap: 4px; }
+  #pn-own-down { order: 1; }
+  .pn-writebar > .pn-btn { order: 2; margin-left: auto; }
+  .pn-writebar > .pn-iconbtn { order: 3; margin-right: auto; }
+  #pn-own-up { order: 4; }
+  .pn-keysbox.pn-own-keys { order: 5; flex: 1 0 100%; }
+}
+
+/* A song's page on a low phone held upright: less air, and never less than a
+   line of notes. What then has no room is scrolled to, past the two buttons,
+   which stand still. */
+@media (max-width: 560px) and (max-height: 620px) {
+  .pn-songpage { gap: 6px; margin: 0 -4px; padding: 0 4px; overflow-y: auto; }
+  .pn-songpage > .pn-staffbox { min-height: 128px; }
+  .pn-spanel, .pn-schoice { gap: 6px; }
+  .pn-songpage .pn-chip span { min-height: 36px; }
+  .pn-sgo { position: sticky; bottom: 0; background: var(--bg-primary); }
 }
 
 /* A phone on its side, or any short window. Height is what there is
@@ -795,7 +1042,8 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
    everything else makes room for them:
 
      - one row on top: close, what to do, how far, what was heard, the
-       microphone (the bar's parts and the prompt become cells of one grid);
+       microphone (the bar's parts and the prompt become cells of one grid,
+       and what to do is two lines there, so that none of it is cut off);
      - the notes take all the height that is left, beside the card when
        there is one;
      - the keys are a low strip - on a phone at the piano they are there to
@@ -803,6 +1051,10 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
      - what the page says back lies over the top row, where it hides nothing
        that is being read. */
 @media (max-height: 520px) {
+  .pn-dialog { max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); }
+  .pn-dialog-head { padding: 5px 8px 5px 18px; }
+  .pn-dialog-head h2 { font-size: 1.15rem; }
+  .pn-dialog-head .pn-iconbtn { width: 38px; height: 38px; }
   :root.pn-deep .pn { padding-top: 6px; padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)); gap: 6px; }
   .pn-lesson {
     position: relative;
@@ -814,9 +1066,10 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   }
   .pn-lbar { display: contents; }
   .pn-lbar > .pn-iconbtn { grid-area: 1 / 1; width: 36px; height: 36px; }
-  .pn-prompt { grid-area: 1 / 2; display: flex; align-items: baseline; gap: 10px; min-width: 0; max-width: 58vw; white-space: nowrap; }
-  .pn-prompt h2 { flex: none; max-width: 100%; font-size: 1.2rem; overflow: hidden; text-overflow: ellipsis; }
-  .pn-prompt p { flex: 0 1 auto; min-width: 0; min-height: 0; margin: 0; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; }
+  .pn-prompt { grid-area: 1 / 2; min-width: 0; max-width: 66vw; white-space: nowrap; }
+  .pn-prompt h2, .pn-prompt p { margin: 0; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; }
+  .pn-prompt h2 { font-size: 1.12rem; }
+  .pn-prompt p { min-height: 0; font-size: .96rem; }
   .pn-progress { grid-area: 1 / 3; }
   .pn-heard { grid-area: 1 / 4; }
   .pn-lbar > .pn-micbtn { grid-area: 1 / 5; min-height: 36px; padding: 2px 10px; }
@@ -873,6 +1126,34 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .pn-feedback[data-state="good"] { border-color: var(--pn-ok); }
   .pn-feedback[data-state="bad"] { border-color: var(--pn-bad); }
 
+  .pn-after { flex: 0 0 150px; flex-direction: column; align-items: stretch; justify-content: center; flex-wrap: nowrap; }
+  .pn-legend { flex-direction: column; font-size: .92rem; }
+  .pn-after .pn-btn { min-height: 40px; padding: 4px 8px; margin-left: 0; }
+  .pn-copy { flex-direction: row; gap: 14px; }
+  .pn-hearts { margin: 0; }
+  .pn-steps { height: 16px; }
+  .pn-steps i:nth-child(4) { height: 14px; }
+  .pn-steps i:nth-child(5) { height: 16px; }
+
+  /* A song: its notes beside what to do with them. */
+  .pn-songpage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(236px, 34%); grid-template-rows: auto minmax(0, 1fr); gap: 6px 10px; }
+  .pn-sbar { grid-area: 1 / 1 / 2 / -1; }
+  .pn-sbar .pn-iconbtn { width: 36px; height: 36px; }
+  .pn-sbar .pn-micbtn { min-height: 36px; padding: 2px 10px; }
+  .pn-sbar .pn-miclabel { display: none; }
+  .pn-sname { display: flex; align-items: baseline; gap: 12px; }
+  .pn-sname h2 { flex: 0 1 auto; min-width: 0; font-size: 1.2rem; }
+  .pn-sname p { flex: 0 1000 auto; min-width: 0; margin: 0; }
+  .pn-songpage > .pn-staffbox { align-self: stretch; }
+  .pn-spanel { flex-direction: column; align-items: stretch; gap: 6px; min-height: 0; }
+  .pn-schoice { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; gap: 7px; }
+  .pn-songpage .pn-pick { gap: 5px; }
+  .pn-songpage .pn-chip span { min-height: 34px; padding: 3px 10px; font-size: .9rem; }
+  .pn-howline { font-size: .88rem; }
+  .pn-sopts .pn-btn { min-height: 34px; padding: 2px 11px; font-size: .9rem; }
+  .pn-sgo { gap: 6px; }
+  .pn-sgo .pn-btn { flex: 1 1 0; min-width: 0; min-height: 42px; padding: 4px 8px; font-size: 1.02rem; }
+
   .pn-finish { gap: 6px; }
   .pn-finish .pn-mascot { display: none; }
   .pn-finish h2 { font-size: 1.4rem; }
@@ -885,10 +1166,33 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 @media (prefers-reduced-motion: reduce) {
   .pn-node[data-state="current"] .pn-node-dot, .pn-key.is-hint, .pn-mascot.is-cheer, .pn-count.is-beat,
   .pn-finish-stars .pn-star.is-on, .pn-badge.is-new, .pn-n.is-shake, .pn-choice.is-wrong { animation: none !important; }
-  .pn-progress i { transition: none; }
+  #pn-own-record.is-beat { animation: none; }
+  .pn-progress i, .pn-unit-fold svg { transition: none; }
 }
 
+/* ── On paper ─────────────────────────────────────────────────────────── */
+
+/* A song's notes, black on white whatever the page's theme; anything else is
+   printed as it stands. */
+.pn-print { display: none; }
 @media print {
   html { overflow: visible; }
   body.pn-body { position: static; }
+  :root.pn-on-paper, .pn-on-paper body.pn-body { background: #fff; overflow: visible; }
+  .pn-on-paper body.pn-body > * { display: none !important; }
+  .pn-on-paper body.pn-body > .pn-print {
+    display: block !important;
+    --pn-ink: #000;
+    --pn-rule: #555;
+    --pn-paper: #fff;
+    --text-secondary: #333;
+    --text-muted: #555;
+    color: #000;
+    font-family: var(--font-sans);
+  }
+  .pn-print h1 { margin: 0; font-size: 20pt; font-weight: 600; line-height: 1.2; color: #000; }
+  .pn-print p { display: flex; justify-content: space-between; gap: 16px; margin: 2pt 0 10pt; font-size: 10pt; color: #333; }
+  .pn-print .pn-staff { margin: 0 0 9pt; break-inside: avoid; }
+  .pn-print .pn-finger { fill: #333; }
+  .pn-print .pn-print-foot { margin: 12pt 0 0; font-size: 8pt; }
 }

@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./piano/css/piano.css?v=20261124">
+  <link rel="stylesheet" href="./piano/css/piano.css?v=20261222">
   <!-- The page's own mark, in the kvot mark's language (see piano-icon.svg):
        two eighth notes on one beam. The 32 px PNG comes first, for a browser
        that will not take an SVG (Safari before version 26); Chrome and Firefox
@@ -72,11 +72,12 @@
     </div>
   </div>
 
-  <!-- Home: the path of lessons, the songs, the badges. -->
+  <!-- Home: the path of lessons, the practice, the songs, the badges. -->
   <section class="pn-home" id="pn-home">
     <div class="pn-homebar">
       <div class="pn-tabs" role="tablist" aria-label="Pianoskolan">
         <button type="button" role="tab" id="pn-tab-path" aria-controls="pn-path" aria-selected="true" data-on-click="pn:tab" data-tab="path">Lektioner</button>
+        <button type="button" role="tab" id="pn-tab-practice" aria-controls="pn-practice" aria-selected="false" data-on-click="pn:tab" data-tab="practice">Träna</button>
         <button type="button" role="tab" id="pn-tab-songs" aria-controls="pn-songs" aria-selected="false" data-on-click="pn:tab" data-tab="songs">Låtar</button>
         <button type="button" role="tab" id="pn-tab-badges" aria-controls="pn-badges" aria-selected="false" data-on-click="pn:tab" data-tab="badges">Märken</button>
       </div>
@@ -84,8 +85,40 @@
     </div>
     <p class="pn-micnote" id="pn-micnote" hidden></p>
     <div class="pn-panel" id="pn-path" role="tabpanel" aria-labelledby="pn-tab-path"></div>
+    <div class="pn-panel" id="pn-practice" role="tabpanel" aria-labelledby="pn-tab-practice" hidden></div>
     <div class="pn-panel" id="pn-songs" role="tabpanel" aria-labelledby="pn-tab-songs" hidden></div>
     <div class="pn-panel" id="pn-badges" role="tabpanel" aria-labelledby="pn-tab-badges" hidden></div>
+  </section>
+
+  <!-- A song: its notes, and what of it to play and how. -->
+  <section class="pn-songpage" id="pn-songpage" aria-labelledby="pn-song-title" hidden>
+    <div class="pn-sbar">
+      <button type="button" class="pn-iconbtn" data-on-click="pn:songBack" aria-label="Till alla låtar" title="Till alla låtar">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>
+      </button>
+      <div class="pn-sname"><h2 id="pn-song-title"></h2><p id="pn-song-by"></p></div>
+      <span id="pn-song-stars"></span>
+      <button type="button" class="pn-micbtn" id="pn-mic3" data-on-click="pn:mic" aria-pressed="false"></button>
+    </div>
+    <div class="pn-staffbox" id="pn-song-sheet"></div>
+    <div class="pn-spanel">
+      <div class="pn-schoice">
+        <div class="pn-pick" id="pn-song-parts" role="radiogroup" aria-label="Vad du vill spela"></div>
+        <div class="pn-pick" id="pn-song-paces" role="radiogroup" aria-label="Hur fort"></div>
+        <p class="pn-howline" id="pn-song-how" role="status"></p>
+        <div class="pn-sopts">
+          <label class="pn-switch"><input type="checkbox" id="pn-song-letters" data-on-change="pn:songLetters"><span>Bokstäver</span></label>
+          <button type="button" class="pn-btn pn-btn-quiet" data-on-click="pn:songPrint">Skriv ut</button>
+          <button type="button" class="pn-btn pn-btn-quiet" id="pn-song-edit" data-on-click="pn:own" hidden>Ändra</button>
+          <button type="button" class="pn-btn pn-btn-quiet" id="pn-song-share" data-on-click="pn:songShare" hidden>Dela</button>
+        </div>
+      </div>
+      <div class="pn-sgo">
+        <button type="button" class="pn-btn pn-btn-quiet" id="pn-song-listen" data-on-click="pn:songListen">Lyssna</button>
+        <button type="button" class="pn-btn pn-btn-go" id="pn-song-play" data-on-click="pn:songPlay">Spela</button>
+      </div>
+    </div>
   </section>
 
   <!-- A lesson: one exercise at a time. -->
@@ -106,6 +139,8 @@
     <div class="pn-stage">
       <div class="pn-card" id="pn-card" hidden></div>
       <div class="pn-staffbox" id="pn-staff" hidden></div>
+      <!-- After a time through in time: what the signs mean, and what was heard. -->
+      <div class="pn-after" id="pn-after" hidden></div>
     </div>
     <div class="pn-bottom">
       <div class="pn-keysbox" id="pn-keys"></div>
@@ -141,10 +176,29 @@
     <h3>Bra att veta</h3>
     <ul>
       <li><b>En ton i taget.</b> Sidan hör melodier, inte ackord. Släpp tangenten innan du tar nästa, och använd inte pedalen.</li>
-      <li><b>Utan piano</b> går det också: tryck på tangenterna på skärmen. På en dator fungerar tangentbordet: A S D F G H J K är de vita tangenterna från C, och W E T Y U de svarta.</li>
-      <li><b>Elpiano med USB?</b> Koppla in det och tryck på <i>Anslut MIDI-klaviatur</i> under inställningarna. Då behövs ingen mikrofon. (Fungerar i Chrome och Edge.)</li>
-      <li><b>Spela i takt.</b> I slutet av en lektion får du spela i takt. Lyssna på inräkningen, följ strecket som rör sig över noterna och fortsätt framåt även om en ton blir fel.</li>
+      <li><b>Utan piano</b> går det också: tryck på tangenterna på skärmen. På en dator fungerar tangentbordet: A S D F G H J K är de vita tangenterna från C, W E T Y U de svarta, och Z X C V B N M de vita i oktaven under.</li>
+      <li><b>Elpiano med USB?</b> Koppla in det och tryck på <i>Anslut MIDI-klaviatur</i> under inställningarna. Då behövs ingen mikrofon, och nästa gång hittar sidan pianot själv. (Fungerar i Chrome och Edge.)</li>
+      <li><b>Hörs inget från sidan?</b> Höj ljudet. På en iPhone eller iPad tystnar sidans toner också i ljudlöst läge.</li>
+      <li><b>Spela i takt.</b> I slutet av en lektion får du spela i takt. Lyssna på inräkningen, följ strecket som rör sig över noterna och fortsätt framåt även om en ton blir fel.
+        Efteråt visar noterna hur det gick: × kom inte, ‹ kom lite för tidigt och › lite för sent. Med <i>Hör dig själv</i> spelar sidan upp det den hörde.</li>
+      <li><b>Vänster hand</b> har sina egna lektioner, i basklaven. De öppnas när du har lärt dig läsa noter.</li>
       <li><b>H eller B?</b> I Sverige heter den vita tangenten under C oftast H, och den svarta före den B. Vill du hellre ha B och B♭ kan du byta under inställningarna.</li>
+    </ul>
+    <h3>Låtar</h3>
+    <p>Tryck på en låt så visas alla noter. Välj hela låten eller en av delarna, och hur du vill spela:</p>
+    <ul>
+      <li><b>Egen takt:</b> sidan väntar tills du hittar rätt ton.</li>
+      <li><b>Lugnt, Lagom, Fullt tempo:</b> i takt med sidan.</li>
+      <li><b>Tempotrappan:</b> i takt, gång på gång. Går det bra blir nästa varv ett steg fortare, ända upp till fullt tempo.</li>
+      <li><b>Det svåra:</b> tonerna som inte kom förra gången har ett × över sig. Här övar du bara på de ställena.</li>
+    </ul>
+    <p>Noterna går att skriva ut, med eller utan bokstäver. Under <b>Egna låtar</b> skriver du in en melodi, eller spelar in den i takt, och kan skicka den som en länk till någon annan.</p>
+    <h3>Träna</h3>
+    <ul>
+      <li><b>Dagens repetition</b> är några minuter med det du redan kan. Den väljer noterna som sitter sämst och ställen i låtarna som gick snett.</li>
+      <li><b>Notjakten:</b> hur många noter hittar du på en minut?</li>
+      <li><b>Härmapan:</b> en melodi som växer med en ton varje gång. På gehör lyser inga tangenter.</li>
+      <li><b>Dina noter</b> visar vilka noter som sitter och vilka som behöver övas.</li>
     </ul>
     <h3>Om sidan hör fel</h3>
     <ul>
@@ -158,16 +212,18 @@
     <h3>Poäng, stjärnor och dagar i rad</h3>
     <p>Varje lektion ger poäng och en till tre stjärnor, efter hur många toner som kom rätt på första försöket. En lektion går aldrig att misslyckas med, och den går alltid att göra om för fler stjärnor.
       Spelar du varje dag växer raden av dagar. Under <b>Märken</b> finns det du har samlat.</p>
-    <h3>Låtarna</h3>
+    <h3>Var låtarna kommer ifrån</h3>
     <p>Alla melodier är så gamla att de är fria att använda. Texterna finns inte med.</p>
     <table class="pn-table">
       <thead><tr><th>Låt</th><th>Ursprung</th></tr></thead>
       <tbody id="pn-songtable"></tbody>
     </table>
-    <p>Saknar du en låt? Under <b>Låtar</b> kan du skriva in en egen melodi.</p>
     <h3>Mikrofonen</h3>
     <p>Ljudet analyseras bara här i webbläsaren. Inget spelas in och inget skickas någonstans. Mikrofonen stängs när du stänger av den, när du byter flik eller app,
-      och efter fem minuter utan pianoljud. Det du har klarat sparas bara i den här webbläsaren.</p>
+      och efter fem minuter utan pianoljud.</p>
+    <h3>Flera skärmar</h3>
+    <p>Det du har klarat sparas bara i den här webbläsaren. Under <i>För vuxna</i> i inställningarna finns en länk och en fil som tar med det till en annan skärm.
+      Där förs det ihop med det som redan finns, och det bästa från båda behålls.</p>
   </div>
 </dialog>
 
@@ -229,6 +285,17 @@
     <fieldset class="pn-set">
       <legend>För vuxna</legend>
       <label class="pn-check"><input type="checkbox" name="openAll" data-on-change="pn:setting"><span>Alla lektioner öppna<small>Annars öppnas en lektion när den före är klar.</small></span></label>
+      <!-- What has been done is kept in this browser only: a copy, or the way to another screen. -->
+      <div class="pn-copy-set">
+        <p>Flytta eller spara det som är klarat<small>Allt sparas bara i den här webbläsaren. En länk eller en fil tar med det till en annan skärm, där det bästa från båda behålls.</small></p>
+        <div class="pn-setrow">
+          <button type="button" class="pn-btn pn-btn-quiet" data-on-click="pn:copyLink">Länk till en annan skärm …</button>
+          <button type="button" class="pn-btn pn-btn-quiet" data-on-click="pn:copySave">Spara som fil</button>
+          <button type="button" class="pn-btn pn-btn-quiet" data-on-click="pn:copyOpen">Hämta från fil …</button>
+          <input type="file" id="pn-copy-file" accept=".json,application/json" data-on-change="pn:copyFile" hidden>
+          <span class="pn-small" id="pn-copy-state" role="status"></span>
+        </div>
+      </div>
       <div class="pn-setrow">
         <button type="button" class="pn-btn pn-btn-quiet" data-on-click="pn:reset">Börja om från början …</button>
       </div>
@@ -250,36 +317,77 @@
   </div>
 </dialog>
 
-<dialog class="pn-dialog" id="pn-own" aria-labelledby="pn-own-title">
+<dialog class="pn-dialog" id="pn-share" aria-labelledby="pn-share-title">
+  <div class="pn-dialog-head">
+    <h2 id="pn-share-title"></h2>
+    <button type="button" class="pn-iconbtn" data-on-click="pn:close" aria-label="Stäng">✕</button>
+  </div>
+  <div class="pn-dialog-body">
+    <p id="pn-share-text"></p>
+    <label class="pn-field pn-field-wide"><span>Länken</span>
+      <input type="text" id="pn-share-link" readonly></label>
+    <p class="pn-own-msg" id="pn-share-state" role="status"></p>
+    <div class="pn-dialog-foot">
+      <button type="button" class="pn-btn pn-btn-quiet" id="pn-share-send" data-on-click="pn:shareSend">Skicka …</button>
+      <button type="button" class="pn-btn pn-btn-go" data-on-click="pn:shareCopy">Kopiera</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="pn-dialog pn-dialog-wide" id="pn-own" aria-labelledby="pn-own-title">
   <div class="pn-dialog-head">
     <h2 id="pn-own-title">Egen låt</h2>
     <button type="button" class="pn-iconbtn" data-on-click="pn:close" aria-label="Stäng">✕</button>
   </div>
   <div class="pn-dialog-body">
-    <label class="pn-field pn-field-wide"><span>Låtens namn</span>
-      <input type="text" id="pn-own-name" maxlength="60" autocomplete="off" data-on-input="pn:ownEdit"></label>
     <div class="pn-ownrow">
+      <label class="pn-field pn-ownname"><span>Låtens namn</span>
+        <input type="text" id="pn-own-name" maxlength="60" autocomplete="off" data-on-input="pn:ownEdit"></label>
       <label class="pn-field"><span>Taktart</span>
         <select id="pn-own-time" data-on-change="pn:ownEdit"><option value="4">4/4</option><option value="3">3/4</option></select></label>
       <label class="pn-field"><span>Upptakt</span>
-        <select id="pn-own-pickup" data-on-change="pn:ownEdit"><option value="0">Ingen</option><option value="0.5">En åttondel</option><option value="1">Ett slag</option><option value="2">Två slag</option></select></label>
+        <select id="pn-own-pickup" data-on-change="pn:ownEdit"><option value="0">Ingen</option><option value="0.5">Ett halvt slag</option><option value="1">Ett slag</option><option value="1.5">Ett och ett halvt</option><option value="2">Två slag</option></select></label>
       <label class="pn-field"><span>Tempo</span>
         <select id="pn-own-bpm" data-on-change="pn:ownEdit"><option value="70">Lugnt</option><option value="90">Lagom</option><option value="110">Raskt</option></select></label>
     </div>
-    <label class="pn-field pn-field-wide"><span>Melodin</span>
-      <textarea id="pn-own-text" rows="4" spellcheck="false" autocapitalize="characters" autocomplete="off" data-on-input="pn:ownEdit"
-                placeholder="E E E2 | E E E2 | E G C. D- | E4"></textarea></label>
+    <!-- Written with buttons: how long the next note is, and which. -->
+    <div class="pn-write">
+    <div class="pn-writebar">
+      <div class="pn-pick" id="pn-own-lengths" role="radiogroup" aria-label="Hur lång nästa ton är"></div>
+      <button type="button" class="pn-btn pn-btn-quiet" data-on-click="pn:ownRest" title="Paus, lika lång som längden du valt">Paus</button>
+      <button type="button" class="pn-iconbtn" data-on-click="pn:ownErase" aria-label="Ta bort tonen före" title="Ta bort tonen före">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h10.5a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H9l-6-6z"/><path d="M11.5 9.5l5 5M16.5 9.5l-5 5"/></svg>
+      </button>
+    </div>
+    <div class="pn-ownkeysrow">
+      <button type="button" class="pn-iconbtn" id="pn-own-down" data-on-click="pn:ownDown" aria-label="Lägre tangenter" title="Lägre tangenter">‹</button>
+      <div class="pn-keysbox pn-own-keys" id="pn-own-keys"></div>
+      <button type="button" class="pn-iconbtn" id="pn-own-up" data-on-click="pn:ownUp" aria-label="Högre tangenter" title="Högre tangenter">›</button>
+    </div>
+    </div>
+    <div class="pn-ownbtns">
+      <button type="button" class="pn-btn pn-btn-quiet" id="pn-own-piano" aria-pressed="false" data-on-click="pn:ownPiano">Skriv från pianot</button>
+      <button type="button" class="pn-btn pn-btn-quiet" id="pn-own-record" aria-pressed="false" data-on-click="pn:ownRecord">Spela in i takt</button>
+      <button type="button" class="pn-btn pn-btn-quiet" id="pn-own-listen" data-on-click="pn:ownListen">Lyssna</button>
+    </div>
     <p class="pn-own-msg" id="pn-own-msg" role="status"></p>
-    <div class="pn-staffbox pn-own-staff" id="pn-own-staff"></div>
+    <div class="pn-staffbox pn-own-staff" id="pn-own-staff" hidden></div>
+    <label class="pn-field pn-field-wide"><span>Melodin som text</span>
+      <textarea id="pn-own-text" rows="3" spellcheck="false" autocapitalize="characters" autocomplete="off"
+                data-on-input="pn:ownText" data-on-keyup="pn:ownAt" data-on-click="pn:ownAt"></textarea></label>
     <details class="pn-own-how">
       <summary>Så skriver du</summary>
       <ul>
-        <li>Skriv tonernas namn med mellanslag emellan: <code>C D E F G A <span class="pn-hname">H</span></code>. Tonerna ligger från mitten-C och uppåt.</li>
+        <li><b>Med knapparna:</b> välj hur lång tonen är och tryck på tangenten. Tryck på en not i notraden för att fortsätta skriva efter den.</li>
+        <li><b>Skriv från pianot:</b> välj längd, och spela en ton i taget på pianot.</li>
+        <li><b>Spela in i takt:</b> sidan räknar in en takt och lyssnar medan du spelar till taktslagen. Den räknar ut längderna, till närmaste åttondel, och slutar när du har varit tyst i två takter.</li>
+        <li><b>Som text:</b> tonernas namn med mellanslag emellan, <code>C D E F G A <span class="pn-hname">H</span></code>. Tonerna ligger från mitten-C och uppåt.</li>
         <li>En oktav upp: <code>C'</code>. En oktav ner: <code>A,</code>.</li>
         <li>Svarta tangenter: <code>F#</code> eller <code>Fiss</code>, <code>Eb</code> eller <code>Ess</code>, <code>Bb</code>.</li>
         <li>Längd i slag efter tonen: <code>E2</code> är två slag, <code>E4</code> fyra. En vanlig fjärdedel behöver ingen siffra.</li>
         <li>Kortare och längre: <code>E-</code> är en åttondel, <code>E.</code> en fjärdedel med punkt.</li>
-        <li>Paus: <code>R</code>. Taktstreck <code>|</code> får du gärna skriva, men de behövs inte.</li>
+        <li>Paus: <code>R</code>. Taktstreck <code>|</code> får du gärna skriva, men de behövs inte. Med <code>//</code> börjar en ny del av låten.</li>
       </ul>
     </details>
     <div class="pn-dialog-foot">
@@ -288,6 +396,9 @@
     </div>
   </div>
 </dialog>
+
+<!-- A song on paper: filled when it is printed. -->
+<div class="pn-print" id="pn-print"></div>
 
 <div id="kvotmap"></div>
 
@@ -299,11 +410,18 @@
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261221b"></script>
 <script src="./gitarr/js/gitarr-pitch.js?v=20261003"></script>
-<script src="./piano/js/piano-songs.js?v=20261119b"></script>
-<script src="./piano/js/piano-game.js?v=20261119c"></script>
-<script src="./piano/js/piano-ear.js?v=20261119c"></script>
-<script src="./piano/js/piano-sound.js?v=20261119c"></script>
-<script src="./piano/js/piano.js?v=20261119d"></script>
+<script src="./piano/js/piano-songs.js?v=20261222"></script>
+<script src="./piano/js/piano-game.js?v=20261222"></script>
+<script src="./piano/js/piano-train.js?v=20261222"></script>
+<script src="./piano/js/piano-write.js?v=20261222"></script>
+<script src="./piano/js/piano-ear.js?v=20261222"></script>
+<script src="./piano/js/piano-sound.js?v=20261222"></script>
+<script src="./piano/js/piano-draw.js?v=20261222"></script>
+<script src="./piano/js/piano-songpage.js?v=20261222"></script>
+<script src="./piano/js/piano-own.js?v=20261222"></script>
+<script src="./piano/js/piano-practice.js?v=20261222"></script>
+<script src="./piano/js/piano-share.js?v=20261222"></script>
+<script src="./piano/js/piano.js?v=20261222"></script>
 <script>
   KVOT.renderHeader('Pianoskolan');
   KVOT.renderNav('piano.html');

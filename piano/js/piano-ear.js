@@ -274,6 +274,9 @@ const PN_EAR = (() => {
       need: det.need,
       /* Hear nothing until `until` (the page is making a sound itself). */
       deaf(until) { deafTo = Math.max(deafTo, until); },
+      /* The page has stopped sounding: hear again from `from`, if that is sooner. */
+      hearFrom(from) { deafTo = Math.min(deafTo, from); },
+      deafTo: () => deafTo,
       reset,
       level: () => level,
       current: () => cur,

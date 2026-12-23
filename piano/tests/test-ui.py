@@ -21,260 +21,32 @@ ports too:
       --user-data-dir=/tmp/pntest --disable-gpu \\
       --autoplay-policy=no-user-gesture-required --mute-audio about:blank
 
-    python3 piano/tests/test-ui.py
+    python3 piano/tests/test-ui.py              # every part, one after another
+    python3 piano/tests/test-ui.py mic phones   # only these
+
+This is the path, the lessons, the settings, the microphone and the screens;
+test-ui-songs.py and test-ui-practice.py have the songs and the practice, and
+page.py what the three share.
 
 With PN_SHOTS=<folder> it saves screenshots. Exit status is 0 when every
 check passes.
 """
-import asyncio
-import atexit
-import base64
-import json
-import os
-import sys
-import urllib.request
-
-import websockets
-
-HTTP = int(os.environ.get('PN_HTTP_PORT', '8851'))
-CDP = int(os.environ.get('PN_CDP_PORT', '9351'))
-ORIGIN = f'http://127.0.0.1:{HTTP}'
-URL = f'{ORIGIN}/piano.html'
-SHOTS = os.environ.get('PN_SHOTS')
-HERE = os.path.dirname(os.path.abspath(__file__))
-SYNTH = (open(os.path.join(HERE, '..', '..', 'gitarr', 'tests', 'synth.js'), encoding='utf-8').read()
-         + open(os.path.join(HERE, 'synth.js'), encoding='utf-8').read())
-
-failures = []
-checks = 0
-LESSONS = SONGS = XMAS = BADGES = 0      # read from the page by main_suite
+from page import CUT, MIC_STUB, OPEN, SHOWN, check, finish, next_exercise, play_in_time, run, settle, solve, start, walk
 
 
-def check(label, got, want=True):
-    global checks
-    checks += 1
-    ok = got == want
-    print(f'{"ok  " if ok else "FAIL"}  {label}' + ('' if ok else f': {got!r} (expected {want!r})'))
-    if not ok:
-        failures.append(label)
-
-
-class Page:
-    def __init__(self, bws):
-        self.bws = bws
-        self.n = 0
-        self.pending = {}
-        self.sid = None
-        self.errors = []
-        self.console = []
-
-    async def call(self, method, params=None, timeout=60):
-        self.n += 1
-        i = self.n
-        msg = {'id': i, 'method': method, 'params': params or {}}
-        if self.sid and not method.startswith('Target.'):
-            msg['sessionId'] = self.sid
-        fut = asyncio.get_event_loop().create_future()
-        self.pending[i] = fut
-        await self.bws.send(json.dumps(msg))
-        return await asyncio.wait_for(fut, timeout)
-
-    async def pump(self):
-        async for raw in self.bws:
-            r = json.loads(raw)
-            if r.get('method') == 'Runtime.exceptionThrown':
-                d = r['params']['exceptionDetails']
-                self.errors.append(str(d.get('exception', {}).get('description') or d.get('text', ''))[:300])
-            if r.get('method') == 'Runtime.consoleAPICalled' and r['params']['type'] == 'error':
-                self.console.append(' '.join(str(a.get('value', a.get('description', ''))) for a in r['params']['args'])[:300])
-            if 'id' in r and r['id'] in self.pending and not self.pending[r['id']].done():
-                self.pending[r['id']].set_result(r)
-
-    async def ev(self, expr):
-        r = await self.call('Runtime.evaluate', {'expression': expr, 'returnByValue': True, 'awaitPromise': True})
-        res = r.get('result', {})
-        if 'exceptionDetails' in res:
-            return 'EXCEPTION: ' + str(res['exceptionDetails'].get('exception', {}).get('description', ''))[:300]
-        return res.get('result', {}).get('value')
-
-    async def js(self, expr):
-        """A JSON-returning expression, parsed."""
-        v = await self.ev(f'JSON.stringify({expr})')
-        if isinstance(v, str) and v.startswith('EXCEPTION'):
-            raise RuntimeError(v)
-        return json.loads(v) if v is not None else None
-
-    async def state(self):
-        return await self.js('PN.inspect()')
-
-    async def click_xy(self, x, y):
-        for kind in ('mousePressed', 'mouseReleased'):
-            await self.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
-
-    async def click(self, selector):
-        """A real click, with the mouse: unlike element.click(), it counts as
-        the tap after which a browser lets a page use sound."""
-        xy = await self.js("(e => { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect();"
-                           f" return [r.left + r.width / 2, r.top + r.height / 2]; }})(document.querySelector({json.dumps(selector)}))")
-        await self.click_xy(*xy)
-
-    async def tap(self, selector):
-        """A finger on a touch screen."""
-        xy = await self.js(f"(e => {{ const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height * 0.8]; }})(document.querySelector({json.dumps(selector)}))")
-        await self.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': xy[0], 'y': xy[1]}]})
-        await self.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
-
-    async def key(self, k, code, vk):
-        down = {'type': 'keyDown', 'key': k, 'code': code, 'windowsVirtualKeyCode': vk}
-        if len(k) == 1:
-            down['text'] = k
-        await self.call('Input.dispatchKeyEvent', down)
-        await self.call('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': k, 'code': code, 'windowsVirtualKeyCode': vk})
-
-    async def load(self, width=1280, height=800, theme='light', mobile=False, store=None):
-        """A fresh page; what it has stored as given (None: nothing)."""
-        await self.call('Emulation.setDeviceMetricsOverride',
-                        {'width': width, 'height': height, 'deviceScaleFactor': 1, 'mobile': mobile})
-        await self.call('Emulation.setTouchEmulationEnabled', {'enabled': mobile, 'maxTouchPoints': 5 if mobile else 0})
-        await self.call('Page.navigate', {'url': f'{ORIGIN}/robots.txt'})
-        await settle(self, 'document.readyState', 'complete')
-        await self.ev(f"localStorage.clear(); localStorage.setItem('kvot-theme', {json.dumps(theme)});"
-                      + (f"localStorage.setItem('piano.v1', {json.dumps(json.dumps(store))});" if store is not None else ''))
-        await self.reload()
-
-    async def reload(self):
-        await self.call('Page.navigate', {'url': URL})
-        # typeof, not window.PN: a top-level const is not a property of window
-        await settle(self, "typeof PN !== 'undefined' && document.querySelectorAll('.pn-node').length > 10", True)
-        await self.ev(SYNTH)
-        await asyncio.sleep(0.15)
-
-    async def shot(self, name):
-        if not SHOTS:
-            return
-        os.makedirs(SHOTS, exist_ok=True)
-        await asyncio.sleep(0.35)
-        r = await self.call('Page.captureScreenshot', {'format': 'png'})
-        with open(os.path.join(SHOTS, name), 'wb') as f:
-            f.write(base64.b64decode(r['result']['data']))
-
-
-async def settle(page, expr, want, tries=60, pause=0.1):
-    got = None
-    for _ in range(tries):
-        got = await page.ev(expr)
-        if got == want:
-            return got
-        await asyncio.sleep(pause)
-    return got
-
-
-def close_at_exit(port, target_id):
-    """Close the test's tab however the run ends: a tab left open goes on
-    playing what the suite played into it, and keeps its page running."""
-    def close():
-        try:
-            urllib.request.urlopen(f'http://127.0.0.1:{port}/json/close/{target_id}', timeout=5).read()
-        except Exception:
-            pass   # closed already
-    atexit.register(close)
-
-
-async def attach(port):
-    ver = json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/version'))
-    bws = await websockets.connect(ver['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024)
-    page = Page(bws)
-    asyncio.create_task(page.pump())
-    tid = (await page.call('Target.createTarget', {'url': 'about:blank'}))['result']['targetId']
-    close_at_exit(port, tid)
-    page.sid = (await page.call('Target.attachToTarget', {'targetId': tid, 'flatten': True}))['result']['sessionId']
-    for m in ('Runtime.enable', 'Page.enable', 'Network.enable'):
-        await page.call(m)
-    await page.call('Network.setCacheDisabled', {'cacheDisabled': True})
-    return bws, page, tid
-
-
-OPEN = {'v': 1, 'settings': {'openAll': True}}
-
-# Every note of a melody in time, played at its moment inside the page:
-# `skip` leaves out notes by index, `late` (ms) delays one.
-PLAY_IN_TIME = """(() => {
-  const i = PN.inspect().tempo, skip = %s, late = %s;
-  i.midis.forEach((m, k) => { if (!skip.includes(k)) setTimeout(() => PN.test.hear(m), i.t0 + i.times[k] * 1000 - performance.now() + 15 + (late[k] || 0)); });
-  return i.midis.length;
-})()"""
-
-
-async def next_exercise(page, i, tries=80):
-    """Wait until the lesson has moved past exercise i (or ended)."""
-    return await settle(page, f"(g => g.view !== 'lesson' || g.run.i !== {i})(PN.inspect())", True, tries=tries, pause=0.05)
-
-
-async def solve(page, wrong=0):
-    """Answer the exercise on screen right (after `wrong` wrong keys), and
-    wait for the next one. Returns the exercise's type."""
-    g = await page.state()
-    ex = g['ex']
-    i = g['run']['i']
-    kind = ex['type']
-    if kind == 'info':
-        await page.click('#pn-go')
-    elif kind == 'find':
-        for _ in range(wrong):
-            await page.ev(f"PN.test.hear({ex['note'] + 2})")
-        await page.ev(f"PN.test.hear({ex['note']})")
-        await page.click('#pn-go')
-    elif kind == 'name':
-        for m in [c for c in ex['choices'] if c != ex['note']][:wrong]:
-            await page.click(f'.pn-choice[data-midi="{m}"]')
-        await page.click(f'.pn-choice[data-midi="{ex["note"]}"]')
-        await page.click('#pn-go')
-    elif kind in ('echo', 'play'):
-        if kind == 'echo':
-            await settle(page, 'PN.inspect().alt', 'Lyssna igen', tries=200, pause=0.05)
-        for k, m in enumerate(ex['midis']):
-            if k < wrong:
-                await page.ev(f"PN.test.hear({m + 1})")
-            await page.ev(f"PN.test.hear({m})")
-        await page.click('#pn-go')
-    elif kind == 'tempo':
-        await page.click('#pn-go')
-        await page.ev(PLAY_IN_TIME % ('[]', '{}'))
-        await settle(page, 'PN.inspect().tempo.state', 'done', tries=400, pause=0.05)
-        await page.click('#pn-go')
-    await next_exercise(page, i)
-    return kind
-
-
-async def start(page, lesson):
-    await page.click(f'.pn-node[data-id="{lesson}"]')
-    await settle(page, 'PN.inspect().view', 'lesson')
-
-
-async def walk(page, lesson, until=None):
-    """A lesson from its start, every answer right, to its end - or until an
-    exercise for which until(ex) holds is on screen."""
-    await start(page, lesson)
-    for _ in range(40):
-        g = await page.state()
-        if g['view'] != 'lesson' or (until and until(g['ex'])):
-            return g
-        await solve(page)
-    return await page.state()
-
-
-SHOWN = "(s => { const e = document.querySelector(s); return !!e && e.checkVisibility(); })"
+async def counts(page):
+    """How many lessons, songs, Christmas songs and badges there are is for
+    piano-songs.js and piano-game.js to say (their own tests pin the numbers):
+    here the page is checked against them."""
+    return await page.js('[PN_SONGS.ORDER.length, PN_SONGS.SONGS.length, PN_SONGS.SONGS.filter(s => s.xmas).length, PN_GAME.BADGES.length]')
 
 
 async def main_suite(page):
     await page.load()
+    LESSONS, SONGS, XMAS, BADGES = await counts(page)
     g = await page.state()
     check('home: the page opens on the path', [g['view'], g['tab'], await page.ev('document.title')], ['home', 'path', 'Pianoskolan — kvot ab'])
-    # How many lessons and songs there are is piano-songs.js's to say (its own
-    # test pins the numbers): here the page is checked against it.
-    global LESSONS, SONGS, XMAS, BADGES
-    LESSONS, SONGS, XMAS, BADGES = await page.js('[PN_SONGS.ORDER.length, PN_SONGS.SONGS.length, PN_SONGS.SONGS.filter(s => s.xmas).length, PN_GAME.BADGES.length]')
-    check('home: there are lessons and songs to show', [LESSONS >= 49, SONGS >= 8, XMAS >= 6], [True, True, True])
+    check('home: there are lessons and songs to show', [LESSONS >= 92, SONGS >= 16, XMAS >= 9], [True, True, True])
     nodes = await page.js("[...document.querySelectorAll('.pn-node')].map(b => [b.dataset.id, b.dataset.state, b.disabled])")
     check('home: every lesson, the first one waiting, the rest locked',
           [len(nodes), nodes[0], sum(1 for n in nodes if n[1] == 'locked' and n[2])], [LESSONS, ['u1-cde', 'current', False], LESSONS - 1])
@@ -284,7 +56,7 @@ async def main_suite(page):
     await page.shot('home.png')
     await page.click('#pn-tab-songs')
     check('home: the songs, and a card for an own one',
-          await page.js("[document.getElementById('pn-songs').hidden, document.querySelectorAll('article.pn-song').length, document.querySelectorAll('.pn-song.is-xmas').length, !!document.querySelector('.pn-song-new')]"),
+          await page.js("[document.getElementById('pn-songs').hidden, document.querySelectorAll('.pn-song[data-song]').length, document.querySelectorAll('[data-group=xmas] .pn-song').length, !!document.querySelector('.pn-song-new')]"),
           [False, SONGS, XMAS, True])
     await page.shot('songs.png')
     await page.click('#pn-tab-badges')
@@ -352,7 +124,7 @@ async def main_suite(page):
     check('echo: the page plays first', [g['ex']['type'], g['prompt'], g['sub']], ['echo', 'Lyssna och härma', 'Först spelar jag …'])
     await page.ev(f"PN.test.hear({g['ex']['midis'][0]})")
     check('echo: a key played meanwhile does not count', (await page.state())['staff'].count('is-right'), 0)
-    await settle(page, 'PN.inspect().alt', 'Lyssna igen', tries=200, pause=0.05)
+    await settle(page, 'PN.inspect().alt', 'Lyssna igen')
     g = await page.state()
     check('echo: then it is the pupil\'s turn, the first note marked', [g['sub'], g['staff'][0]], ['… och nu är det din tur!', 'is-now'])
     await page.ev(f"PN.test.hear({g['ex']['midis'][0]})")
@@ -370,7 +142,13 @@ async def main_suite(page):
           [g['ex']['type'], g['ex']['midis'], g['ex']['hint'], await page.ev("document.querySelector('.pn-key.is-hint').dataset.midi")], ['play', [60, 62, 64, 62, 60], True, '60'])
     check('play: letters under the notes in the first unit', await page.ev("[...document.querySelectorAll('.pn-letter')].map(t => t.textContent).join('')"), 'CDEDC')
     await page.shot('lesson-play.png')
-    await solve(page)
+    lit = []
+    for m in g['ex']['midis']:
+        lit.append(await page.js("[...document.querySelectorAll('.pn-key.is-hint')].map(k => Number(k.dataset.midi))"))
+        await page.ev(f'PN.test.hear({m})')
+    check('play: and so on to its end, one key at a time', lit, [[m] for m in g['ex']['midis']])
+    await page.click('#pn-go')
+    await next_exercise(page, g['run']['i'])
     g = await page.state()
     check('finish: the lesson is over, with two stars for 80 % (16 of 20 right the first time)',
           [g['view'], g['finish']['stars'], g['finish']['xp'], round(g['finish']['accuracy'], 2), g['finish']['badges']], ['finish', 2, 25, 0.8, ['first', 'real']])
@@ -411,7 +189,13 @@ async def main_suite(page):
     check('keys: Enter goes on', await next_exercise(page, 1), True)
     await page.key('x', 'KeyX', 88)
     check('keys: a key that is no piano key does nothing', (await page.state())['last'], {'midi': 60, 'source': 'keys', 'answer': 'right'})
-    check('main: no errors', page.errors + page.console, [])
+
+    # A card with a melody plays it by itself after half a second.
+    await page.load(store=OPEN)
+    await page.ev("PN.test.hurry(6); document.querySelector('.pn-node[data-id=\"u1-noak1\"]').click(); document.getElementById('pn-alt').click()")
+    await settle(page, "PN.inspect().alt === 'Lyssna' && !PN.inspect().sounding", True)
+    check('card: its melody asked for before it has begun by itself is played once',
+          await page.js("PN.inspect().sounds.filter(x => x.startsWith('note:')).map(x => Number(x.slice(5)))"), await page.js("PN_SONGS.buildLesson('u1-noak1', { seed: 0, own: [] })[0].listen.filter(n => !n.rest).map(n => n.midi)"))
 
 
 async def tempo_suite(page):
@@ -423,18 +207,18 @@ async def tempo_suite(page):
     await page.click('#pn-go')
     g = await page.state()
     check('tempo: a bar is counted in', [g['tempo']['state'], g['tempo']['lead'], g['go'], g['alt']], ['running', 4, None, 'Börja om'])
-    count = await settle(page, "document.querySelector('.pn-count').textContent !== ''", True, tries=40, pause=0.03)
+    count = await settle(page, "document.querySelector('.pn-count').textContent !== ''", True)
     check('tempo: the count shows', count, True)
-    await page.ev(PLAY_IN_TIME % ('[3]', '{"5": 420}'))
-    await settle(page, 'PN.inspect().tempo.state', 'done', tries=300, pause=0.05)
+    await play_in_time(page, skip=[3], late={5: 420})
+    await settle(page, 'PN.inspect().tempo.state', 'done')
     g = await page.state()
     check('tempo: seven of nine - one left out, one far too late', [g['feedback'], g['staff'][3], g['staff'][5], g['staff'].count('is-right')],
           ['7 av 9 toner i takt.', 'is-missed', 'is-missed', 7])
     check('tempo: again, or on', [g['go'], g['alt']], ['Fortsätt', 'En gång till'])
     await page.shot('tempo-done.png')
     await page.click('#pn-alt')
-    await page.ev(PLAY_IN_TIME % ('[]', '{}'))
-    await settle(page, 'PN.inspect().tempo.state', 'done', tries=300, pause=0.05)
+    await play_in_time(page)
+    await settle(page, 'PN.inspect().tempo.state', 'done')
     g = await page.state()
     check('tempo: the second time all nine', [g['feedback'].endswith('9 av 9 toner i takt.'), g['tempo']['best']['hits']], [True, 9])
     await page.click('#pn-go')
@@ -442,20 +226,89 @@ async def tempo_suite(page):
     g = await page.state()
     check('tempo: the best try is the one that counts', [g['finish']['stars'], g['finish']['accuracy']], [3, 1])
 
+    # Where the fingers stand, on the keys: the thumb is 1 on either hand.
+    hands = []
+    for lesson in ('u1-hand', 'u15-lhand'):
+        await page.ev('PN.test.reload()')
+        await start(page, lesson)
+        hands.append(await page.js("[...document.querySelectorAll('.pn-key')].map(k => [Number(k.dataset.midi), k.querySelector('.pn-keyfinger').textContent]).filter(k => k[1])"))
+    check('fingers: from the thumb up on the right hand, down to it on the left', hands, [[[60, '1'], [62, '2'], [64, '3'], [65, '4'], [67, '5']], [[48, '5'], [50, '4'], [52, '3'], [53, '2'], [55, '1']]])
+
     # A concert: its stars are the stars of how the song went in time.
     await page.ev('PN.test.reload()')
     g = await walk(page, 'u2-bj5', lambda ex: ex['type'] == 'tempo')
     check('concert: the whole of Bjällerklang at its own tempo', [len(g['ex']['midis']), g['ex']['grade'], g['ex']['bpm']], [51, True, 104])
     await page.click('#pn-go')
-    await page.ev(PLAY_IN_TIME % ('[4, 9, 14, 19, 24, 29, 34, 39, 44, 49]', '{}'))
-    await settle(page, 'PN.inspect().tempo.state', 'done', tries=600, pause=0.05)
+    await play_in_time(page, skip=range(4, 50, 5))
+    await settle(page, 'PN.inspect().tempo.state', 'done')
     await page.click('#pn-go')
     await settle(page, 'PN.inspect().view', 'finish')
     g = await page.state()
     check('concert: 41 of 51 is two stars, and the badges of a first Christmas concert',
           [g['finish']['stars'], round(g['finish']['accuracy'], 3), [b for b in g['finish']['badges'] if b in ('concert', 'xmas1', 'perfect')]], [2, 0.804, ['concert', 'xmas1']])
     await page.shot('concert-finish.png')
-    check('tempo: no errors', page.errors + page.console, [])
+
+    await page.ev('PN.test.reload(); PN.test.hurry(5)')
+    g = await walk(page, 'u15-ln3')
+    check('concert: the badge for one with the left hand', [g['view'], 'left' in g['finish']['badges']], ['finish', True])
+
+    # From the end of one to what went wrong in it: the way back from there is
+    # to the lessons, the second time too.
+    await page.ev('PN.test.reload()')
+    await walk(page, 'u3-bl4', lambda ex: ex['type'] == 'tempo')
+    while True:
+        g = await page.state()
+        if g['view'] != 'lesson':
+            break
+        if g['ex']['type'] == 'tempo':
+            await page.click('#pn-go')
+            await play_in_time(page, skip=[1])
+            await settle(page, 'PN.inspect().tempo.state', 'done')
+            await page.click('#pn-go')
+            await next_exercise(page, g['run']['i'])
+        else:
+            await solve(page)
+        g = await page.state()
+        if g['view'] == 'finish' and g['finish']['kind'] == 'lesson':
+            await page.click('#pn-drill')
+            await settle(page, 'PN.inspect().view', 'lesson')
+    check('concert: what went wrong, practised by itself', [g['finish']['kind'], await page.texts('#pn-finish .pn-finish-sub'), await page.ev("document.getElementById('pn-next').textContent")], ['drill', ['1 ställe kvar att öva på.'], 'Till lektionerna'])
+    await page.click('[data-on-click="pn:again"]')
+    await settle(page, 'PN.inspect().view', 'lesson')
+    await page.click('[data-on-click="pn:quit"]')
+    check('concert: and from there back to the lessons', [(await page.state())[k] for k in ('view', 'tab')], ['home', 'path'])
+
+    # A melody that begins in the middle of a bar is counted in up to there.
+    await page.ev("PN.test.reload(); PN.test.hurry(6)")
+    await page.click('#pn-tab-songs')
+    leads = {}
+    for name in ('happy', 'lucia', 'saliga'):
+        await page.click(f'.pn-song[data-song="{name}"]')
+        await page.click('#pn-song-paces label:has(input[value="100"])')
+        await page.click('#pn-song-play')
+        await settle(page, 'PN.inspect().tempo && PN.inspect().tempo.state', 'ready')
+        g = await page.state()
+        leads[name] = g['tempo']['lead']
+        await page.click('[data-on-click="pn:quit"]')
+        await page.click('[data-on-click="pn:songBack"]')
+    check('tempo: counted in up to where the melody begins', leads, {'happy': 2, 'lucia': 3, 'saliga': 4})
+
+    # Loudspeakers that are a quarter of a second late, as those without a
+    # wire are: each beat is asked for that much sooner, and so heard with
+    # what is on the screen.
+    await page.ev("PN.test.reload(); PN.test.hurry(1); PN_SOUND.latency = () => 0.25; window.__ticks = [];"
+                  "PN_SOUND.tick = (strong, delay) => { window.__ticks.push([performance.now() + delay * 1000, strong]); }")
+    await page.click('#pn-tab-songs')
+    await page.click('.pn-song[data-song="noak"]')
+    await page.click('#pn-song-paces label:has(input[value="100"])')
+    await page.click('#pn-song-play')
+    await settle(page, 'PN.inspect().tempo && PN.inspect().tempo.state', 'ready')
+    await page.click('#pn-go')
+    await settle(page, 'window.__ticks.length >= 7', True)
+    off = await page.js("(t => window.__ticks.slice(0, 7).map(([at], k) => Math.round(at + 250 - t.t0 - (k - t.lead) * 60000 / t.bpm)).sort((a, b) => a - b))(PN.inspect().tempo)")
+    # A timer may be late on a busy computer, and then its beat is; not most of them.
+    check(f'tempo: the beat is asked for as much sooner as the loudspeakers are late ({off} ms off)', abs(off[3]) <= 5, True)
+    check('tempo: the first beat of a bar is the strong one', await page.js('window.__ticks.slice(0, 5).map(t => t[1])'), [True, False, False, False, True])
 
 
 async def days_suite(page):
@@ -466,13 +319,18 @@ async def days_suite(page):
         check(f'days: {day} makes {want} in a row', [g['view'], g['finish']['streak']], ['finish', want])
     g = await page.state()
     check('days: the badge for three days was earned on the third', 'streak3' in g['store']['badges'], True)
+    await page.click('[data-on-click="pn:again"]')
+    g = await page.state()
+    check('finish: the same lesson once more', [g['view'], g['run'] and [g['run'][k] for k in ('kind', 'id', 'i')]], ['lesson', ['lesson', 'u1-cde', 0]])
+    await page.click('[data-on-click="pn:quit"]')
+    lit = "document.getElementById('pn-stat-streak').classList.contains('is-lit')"
+    check('days: the flame burns on a day that has been played', await page.ev(lit), True)
     await page.ev("PN.test.today('2026-12-07'); PN.test.reload()")
-    check('days: two days later the count shows as none', await page.ev("document.getElementById('pn-stat-streak').textContent"), '0')
+    check('days: two days later the count shows as none, and it is out', [await page.ev("document.getElementById('pn-stat-streak').textContent"), await page.ev(lit)], ['0', False])
     await page.click('#pn-tab-badges')
     check('days: the numbers under Märken', await page.js("[...document.querySelectorAll('#pn-badges .pn-tile-big')].map(e => e.textContent)"), ['Nivå 2', '0', '72'])
     check('days: the week shows the day that was played', await page.js("[...document.querySelectorAll('.pn-day')].map(d => d.className.replace('pn-day', '').trim())"),
           ['is-some', 'is-some', 'is-some', '', 'is-some', '', 'is-today'])
-    check('days: no errors', page.errors + page.console, [])
 
 
 async def settings_suite(page):
@@ -503,94 +361,26 @@ async def settings_suite(page):
     await page.ev('PN.test.reload()')
     await page.click('[data-on-click="pn:settings"]')
     await page.click('#pn-settings input[name="openAll"]')
-    check('settings: lessons lock again, one at a time', await page.ev("document.querySelectorAll('.pn-node:disabled').length"), LESSONS - 1)
+    check('settings: lessons lock again, one at a time', await page.ev("document.querySelectorAll('.pn-node:disabled').length"), (await counts(page))[0] - 1)
     await page.click('[data-on-click="pn:reset"]')
     check('settings: starting over asks first', await page.js("[document.getElementById('pn-ask').open, document.getElementById('pn-ask-yes').textContent]"), [True, 'Börja om'])
     await page.click('#pn-ask-no')
-
-    # An own song.
-    await page.click('#pn-settings input[name="names"][value="h"]')
     await page.click('#pn-settings .pn-btn-go')
-    await page.click('#pn-tab-songs')
-    await page.click('.pn-song-new')
-    check('own: the editor opens, nothing to save yet and nothing to delete',
-          await page.js(f"[document.getElementById('pn-own').open, document.getElementById('pn-own-save').disabled, {SHOWN}('#pn-own-delete')]"), [True, True, False])
-    await page.ev("(e => { e.value = 'Min låt'; e.dispatchEvent(new Event('input', { bubbles: true })); })(document.getElementById('pn-own-name'))")
-    await page.ev("(e => { e.value = 'c d e2 | h b a2 | zz'; e.dispatchEvent(new Event('input', { bubbles: true })); })(document.getElementById('pn-own-text'))")
-    check('own: what is not a note is pointed out', await page.js("[document.getElementById('pn-own-msg').textContent, document.getElementById('pn-own-save').disabled]"), ['Förstår inte: zz', True])
-    await page.ev("(e => { e.value = 'c d e2 | h b a2'; e.dispatchEvent(new Event('input', { bubbles: true })); })(document.getElementById('pn-own-text'))")
-    check('own: the melody is counted and drawn',
-          await page.js("[document.getElementById('pn-own-msg').textContent, document.querySelectorAll('#pn-own-staff .pn-n').length, document.getElementById('pn-own-save').disabled]"),
-          ['6 toner, 2 takter.', 6, False])
-    await page.shot('own.png')
-    await page.click('#pn-own-save')
-    g = await page.state()
-    check('own: saved, with its badge', [g['store']['own'], 'own' in g['store']['badges'], await page.ev("document.querySelectorAll('article.pn-song').length")], [1, True, SONGS + 1])
-    own = await page.ev("document.querySelector('article.pn-song:last-of-type').dataset.song")
-    await page.click(f'article[data-song="{own}"] [data-mode="play"]')
-    await settle(page, 'PN.inspect().view', 'lesson')
-    g = await page.state()
-    check('own: it plays - in Swedish a bare B is the black key', [g['run']['kind'], g['ex']['type'], g['ex']['midis']], ['song', 'play', [60, 62, 64, 71, 70, 69]])
-    await solve(page)
-    g = await page.state()
-    check('own: a song from the list gives points too', [g['view'], g['finish']['kind'], g['finish']['xp'], g['store']['songs'][own]['stars']], ['finish', 'song', 10, 3])
-    await page.click('#pn-next')
-    check('own: back to the songs', [(await page.state())['tab'], await page.ev("document.getElementById('pn-songs').hidden")], ['songs', False])
-    await page.click(f'article[data-song="{own}"] [data-on-click="pn:own"]')
-    check('own: opened again, it reads as it was typed', await page.ev("document.getElementById('pn-own-text').value"), 'C D E2 | H B A2')
-    await page.click('#pn-own-delete')
+
+    # Started over: nothing is left but the way the page is set.
+    own = {'id': 'own-a', 'title': 'Min', 'text': 'C D E', 'time': 4, 'pickup': 0, 'bpm': 90}
+    await page.load(store={'v': 1, 'xp': 90, 'lessons': {'u1-cde': {'stars': 3, 'times': 1}}, 'songs': {'noak': {'stars': 2, 'times': 1}}, 'own': [own], 'settings': {'openAll': True, 'mic': True, 'names': 'b', 'goal': 20}})
+    first = "(u => [u.dataset.unit, u.querySelector('.pn-unit-head').getAttribute('aria-expanded')])(document.querySelector('.pn-unit'))"
+    await page.click('.pn-unit .pn-unit-head')
+    folded = await page.js(first)
+    await page.click('[data-on-click="pn:settings"]')
+    await page.click('[data-on-click="pn:reset"]')
     await page.click('#pn-ask-yes')
     g = await page.state()
-    check('own: deleted', [g['store']['own'], await page.ev("document.querySelectorAll('article.pn-song').length"), await page.ev("document.getElementById('pn-own').open")], [0, SONGS, False])
+    check('settings: starting over takes everything away', [folded, g['view'], await page.ev("document.getElementById('pn-settings').open"), [g['store'][k] for k in ('xp', 'lessons', 'songs', 'own', 'badges')], await page.js(first)],
+          [['u1', 'false'], 'home', False, [0, {}, {}, [], []], ['u1', 'true']])
+    check('settings: ... but how the page is set, with the lessons one at a time and the microphone off', [g['store']['settings'][k] for k in ('names', 'goal', 'openAll', 'mic')], ['b', 20, False, False])
 
-    # A song in time, from the list.
-    await page.ev('PN.test.hurry(4)')
-    await page.click('article[data-song="blinka"] [data-mode="tempo"]')
-    await settle(page, 'PN.inspect().view', 'lesson')
-    g = await page.state()
-    check('songs: Blinka lilla stjärna in time, at the list\'s tempo', [g['ex']['type'], g['ex']['bpm'], len(g['ex']['midis'])], ['tempo', 77, 42])
-    await solve(page)
-    g = await page.state()
-    check('songs: its stars are kept with the song', [g['finish']['kind'], g['store']['songs']['blinka']['stars']], ['song', 3])
-    check('settings: no errors', page.errors + page.console, [])
-
-
-# getUserMedia answers with a MediaStream from an AudioContext of its own (or
-# refuses, as a visitor who says no), and remembers what it was asked for.
-# The stream hisses at about -70 dBFS, as every real microphone does, or with
-# __silent is exact zeros (its gain at 0: a microphone that gives nothing,
-# until the test turns the gain up). Its track says its rate is __rate, as a
-# real microphone's does, and that the browser does nothing to its sound.
-MIC_STUB = """(() => {
-  window.__gum = [];
-  window.__refuse = false;
-  window.__silent = false;
-  window.__rate = 44100;
-  const AC0 = window.AudioContext;
-  navigator.mediaDevices.getUserMedia = async constraints => {
-    if (window.__refuse) throw new DOMException('no', 'NotAllowedError');
-    const ctx = new AC0({ sampleRate: 48000 });
-    const dest = ctx.createMediaStreamDestination();
-    const hiss = ctx.createBuffer(1, 48000, 48000);
-    const d = hiss.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * 0.0005;
-    const src = ctx.createBufferSource();
-    src.buffer = hiss;
-    src.loop = true;
-    const gain = ctx.createGain();
-    gain.gain.value = window.__silent ? 0 : 1;
-    src.connect(gain).connect(dest);
-    src.start();
-    await ctx.resume();
-    const track = dest.stream.getAudioTracks()[0];
-    const own = track.getSettings.bind(track);
-    const rate = window.__rate;
-    track.getSettings = () => Object.assign(own(), { sampleRate: rate, echoCancellation: false, noiseSuppression: false, autoGainControl: false });
-    window.__gum.push({ constraints, track, gain });
-    return dest.stream;
-  };
-  return true;
-})()"""
 
 # A held A4 as a piano plays it, through the page's real audio path.
 HELD_A = "PN.test.play(PN_SYNTH.melody([[69, 3]], { bpm: 60, lead: 0.3, sr: 48000 }).x, 48000)"
@@ -615,17 +405,17 @@ async def mic_suite(page):
     g = await walk(page, 'u2-bj1', lambda ex: ex['type'] == 'play')
     check('microphone: the exercise is the beginning of Bjällerklang', g['ex']['midis'], [64, 64, 64, 64, 64, 64, 64, 67, 60, 62, 64])
     check('microphone: the sound runs', await page.ev(MELODY % '{}'), 'running')
-    ok = await next_exercise(page, g['run']['i'], tries=300)
+    ok = await next_exercise(page, g['run']['i'])
     g2 = await page.state()
     check('microphone: a piano playing it is heard, every note, and the page moves on',
           [ok, g2['run']['i'], g2['run']['right'] - g['run']['right'], g2['run']['real'], g2['last']['source']], [True, g['run']['i'] + 1, 11, True, 'mic'])
     await page.shot('mic-after.png')
     # The same on a piano a third of a semitone flat, through a phone.
     await page.ev('PN.test.stopMic()')
-    await asyncio.sleep(0.3)
+    await settle(page, 'PN.inspect().mic.on', False)
     check('microphone: the next exercise is the same notes', g2['ex']['midis'], g['ex']['midis'])
     await page.ev(MELODY % '{ cents: -30, hp: 220, noise: 0.003 }')
-    ok = await next_exercise(page, g2['run']['i'], tries=300)
+    ok = await next_exercise(page, g2['run']['i'])
     g3 = await page.state()
     check('microphone: a flat piano through a phone is followed too', [ok, g3['run']['right'] - g2['run']['right'], g3['mic']['tune'] < -8], [True, 11, True])
     await page.ev('PN.test.stopMic()')
@@ -638,7 +428,7 @@ async def mic_suite(page):
     g = await walk(page, 'u2-bj1', lambda ex: ex['type'] == 'play')
     await page.ev("(b => { window.__bar = 0; setInterval(() => { window.__bar = Math.max(window.__bar, parseFloat(b.style.getPropertyValue('--pn-level')) || 0); }, 20); return true; })(document.getElementById('pn-mic2'))")
     check('microphone, quiet: the sound runs', await page.ev(MELODY % '{ amp: 0.005 }'), 'running')
-    ok = await next_exercise(page, g['run']['i'], tries=300)
+    ok = await next_exercise(page, g['run']['i'])
     g2 = await page.state()
     check('microphone, quiet: every note is heard all the same, and the page moves on', [ok, g2['run']['right'] - g['run']['right']], [True, 11])
     check('microphone, quiet: the bar on the button moves', await page.ev('window.__bar') > 0.3, True)
@@ -652,16 +442,42 @@ async def mic_suite(page):
     check('microphone: off to begin with', await page.js("[PN.inspect().mic.on, document.getElementById('pn-mic').getAttribute('aria-pressed'), document.querySelector('#pn-mic .pn-miclabel').textContent]"),
           [False, 'false', 'Lyssna på pianot'])
     await page.click('#pn-mic')
-    ok = await settle(page, 'PN.inspect().mic.on', True, tries=50)
+    ok = await settle(page, 'PN.inspect().mic.on', True)
     check('microphone: the button opens it', ok, True)
     check('microphone: asked for without echo cancelling, noise suppression or gain control',
           await page.js('window.__gum[0].constraints'), {'audio': {'echoCancellation': False, 'noiseSuppression': False, 'autoGainControl': False}})
     check('microphone: heard in a context of its own, at the rate the microphone gives',
           await page.js('(m => [m.own, m.rate, m.state])(PN.inspect().mic)'), [True, 44100, 'running'])
-    check('microphone: its sound comes in', await settle(page, 'PN.inspect().mic.alive', True, tries=30), True)
+    check('microphone: its sound comes in', await settle(page, 'PN.inspect().mic.alive', True), True)
     check('microphone: the button says it listens, and it is remembered',
           await page.js("[document.getElementById('pn-mic').getAttribute('aria-pressed'), document.querySelector('#pn-mic .pn-miclabel').textContent, PN.inspect().store.settings.mic]"), ['true', 'Lyssnar', True])
     await page.shot('mic-on-phone.png')
+    await page.click('#pn-tab-songs')
+    await page.click('.pn-song[data-song="stilla"]')
+    await page.click('#pn-song-listen')
+    deaf = await page.ev("""(async () => {
+      const deaf = () => PN.inspect().mic.deaf;
+      for (let k = 0; k < 600 && deaf() < 900; k++) await new Promise(r => setTimeout(r, 10));
+      const before = deaf();
+      document.getElementById('pn-song-listen').click();
+      return [before, deaf()];
+    })()""")
+    check(f'microphone: deaf while the page itself sounds, and no longer than that ({deaf} ms)', [deaf[0] >= 900, deaf[1] < 700], [True, True])
+    # Loudspeakers without a wire: heard later, by as much as the browser says.
+    late = await page.js("""(() => {
+      Object.defineProperty(AudioContext.prototype, 'outputLatency', { configurable: true, get: () => window.__late });
+      return [0.25, 3].map(s => {
+        window.__late = 0; PN_SOUND.hush(); window.__late = s;
+        const lasts = PN_SOUND.note(60, { dur: 0.1 });
+        const deaf = (PN_SOUND.busyUntil() - performance.now()) / 1000 - lasts;
+        window.__late = 0; PN_SOUND.hush();
+        return [PN_SOUND.busyUntil() - performance.now() < 400, Math.round(deaf * 10) / 10];
+      });
+    })()""")
+    check('microphone: ... and as much longer as the loudspeakers are late, up to a time that can be believed', late, [[True, 0.5], [True, 0.6]])
+    await page.ev('delete AudioContext.prototype.outputLatency')
+    await page.click('[data-on-click="pn:songBack"]')
+    await page.click('#pn-tab-path')
     await start(page, 'u1-cde')
     await solve(page)
     await page.click('.pn-key[data-midi="60"]')
@@ -670,7 +486,7 @@ async def mic_suite(page):
     await page.ev("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'))")
     check('microphone: page hidden, it closes and the track is stopped', [(await page.state())['mic']['on'], await page.ev('window.__gum[0].track.readyState')], [False, 'ended'])
     await page.ev("Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange'))")
-    ok = await settle(page, 'PN.inspect().mic.on', True, tries=50)
+    ok = await settle(page, 'PN.inspect().mic.on', True)
     check('microphone: shown again, it opens again by itself', [ok, await page.ev('window.__gum.length')], [True, 2])
     await page.click('#pn-mic2')
     g = await page.state()
@@ -678,12 +494,11 @@ async def mic_suite(page):
           [g['mic']['on'], g['store']['settings']['mic'], await page.ev('window.__gum[1].track.readyState')], [False, False, 'ended'])
     await page.ev('window.__refuse = true')
     await page.click('#pn-mic2')
-    await settle(page, 'PN.inspect().mic.error !== null', True, tries=30)
+    await settle(page, 'PN.inspect().mic.error !== null', True)
     g = await page.state()
     check('microphone: refused, the page says what to do and goes on without',
           [g['mic']['on'], g['mic']['error'], await page.ev("document.getElementById('pn-toast').hidden"), g['view']],
           [False, 'Sidan fick inte använda mikrofonen. Tillåt mikrofonen för den här sidan i webbläsarens inställningar och tryck igen.', False, 'lesson'])
-    check('microphone: no errors', page.errors + page.console, [])
 
     # The microphone test in the settings: what the page hears, live.
     await page.load(width=390, height=664, mobile=True, store=OPEN)
@@ -694,9 +509,9 @@ async def mic_suite(page):
           await page.js(f"[{live}('pn-mictest-btn'), document.getElementById('pn-mictest-btn').textContent, {live}('pn-mictest-live')]"),
           [True, 'Testa mikrofonen', False])
     await page.click('#pn-mictest-btn')
-    ok = await settle(page, f"{live}('pn-mictest-live') && PN.inspect().mic.alive", True, tries=50)
+    ok = await settle(page, f"{live}('pn-mictest-live') && PN.inspect().mic.alive", True)
     check('microphone test: the button opens the microphone, and what it hears is shown', ok, True)
-    await asyncio.sleep(0.4)
+    await settle(page, "document.getElementById('pn-mictest-now').textContent", 'Tyst. Spela en ton på pianot.')
     g = await page.js("['pn-mictest-btn', 'pn-mictest-now', 'pn-mictest-tech'].map(id => document.getElementById(id)).map(e => [!e.hidden, e.textContent])")
     check('microphone test: the button gives way, and a microphone that only hisses is quiet', [g[0][0], g[1][1]], [False, 'Tyst. Spela en ton på pianot.'])
     tech = plain(g[2][1])
@@ -704,7 +519,7 @@ async def mic_suite(page):
           [x in tech for x in ('Mikrofonen: 44 100 Hz', 'lyssnar i 44 100 Hz', 'sidans ljud: ', 'en ton behöver -50 dB')], [True] * 4)
     await page.shot('mictest-quiet.png')
     await page.ev(HELD_A)
-    ok = await settle(page, "document.getElementById('pn-mictest-now').textContent", 'Hör A.', tries=40)
+    ok = await settle(page, "document.getElementById('pn-mictest-now').textContent", 'Hör A.')
     check("microphone test: a piano's A is heard as A", ok, 'Hör A.')
     level = await page.ev("parseFloat(document.getElementById('pn-mictest-bar').style.getPropertyValue('--pn-level'))")
     mark = await page.ev("parseFloat(document.getElementById('pn-mictest-mark').style.left)")
@@ -726,16 +541,12 @@ async def mic_suite(page):
 
     # A context that stops - a call, another app - is started again; one
     # that will not start again makes the page ask for a tap.
-    # (The lesson opened the microphone by itself: the test above left it on.)
-    if not await settle(page, 'PN.inspect().mic.on', True, tries=30):
-        await page.click('#pn-mic2')
-        await settle(page, 'PN.inspect().mic.on', True, tries=50)
-    check('microphone: on again in the lesson, in its own context', (await page.state())['mic']['own'], True)
+    check('microphone: left on, a lesson opens it by itself, in its own context', [await settle(page, 'PN.inspect().mic.on', True), (await page.state())['mic']['own']], [True, True])
     await page.ev('PN.test.micContext().suspend()')
     check('microphone: a context that stops is started again',
-          await settle(page, "(m => m.on && m.state === 'running')(PN.inspect().mic)", True, tries=30), True)
+          await settle(page, "(m => m.on && m.state === 'running')(PN.inspect().mic)", True), True)
     await page.ev('(c => { c.resume = () => new Promise(() => {}); return c.suspend(); })(PN.test.micContext())')
-    ok = await settle(page, 'PN.inspect().mic.on', False, tries=40)
+    ok = await settle(page, 'PN.inspect().mic.on', False)
     g = await page.state()
     check('microphone: one that will not start again: the page stops listening and asks for a tap',
           [ok, g['mic']['note'], await page.ev("document.getElementById('pn-toast').textContent")], [False, MIC_TAP, MIC_TAP])
@@ -746,10 +557,10 @@ async def mic_suite(page):
     await page.ev('window.__silent = true')
     n = await page.ev('window.__gum.length')
     await page.click('#pn-mic2')
-    ok = await settle(page, f"window.__gum.length === {n + 2} && PN.inspect().mic.on", True, tries=80)
+    ok = await settle(page, f"window.__gum.length === {n + 2} && PN.inspect().mic.on", True)
     g = await page.state()
     check('microphone: nothing coming in, it is opened again, in the sounds\' context', [ok, g['mic']['own']], [True, False])
-    ok = await settle(page, 'PN.inspect().mic.note', MIC_DEAD, tries=60)
+    ok = await settle(page, 'PN.inspect().mic.note', MIC_DEAD)
     g = await page.state()
     check('microphone: and nothing again: the page says so, and listens on',
           [ok, g['mic']['on'], await page.ev("document.getElementById('pn-toast').textContent"),
@@ -757,8 +568,7 @@ async def mic_suite(page):
           [MIC_DEAD, True, MIC_DEAD, ['ended', 'live']])
     await page.ev(f'window.__gum[{n + 1}].gain.gain.value = 1')
     check('microphone: sound comes after all: the note goes',
-          await settle(page, '(m => m.alive && m.note === null && m.on)(PN.inspect().mic)', True, tries=30), True)
-    check('microphone test: no errors', page.errors + page.console, [])
+          await settle(page, '(m => m.alive && m.note === null && m.on)(PN.inspect().mic)', True), True)
 
 
 # What of the site's chrome is on screen, and whether the lesson fits it.
@@ -797,11 +607,11 @@ async def phones_suite(page):
             await page.shot('phone-home.png')
         g = await walk(page, 'u2-bj2', lambda ex: ex['type'] == 'play')
         f = await page.js(FIT)
-        check(f'{name}: a melody fits the screen - bar, prompt, notes, keys and foot',
-              [f['bar'], f['prompt'], f['staff'], f['keys'], f['foot'], f['wide']], [True, True, True, True, True, False])
+        check(f'{name}: a melody fits the screen - bar, prompt, notes, keys and foot - and all that is said over it can be read',
+              [f['bar'], f['prompt'], f['staff'], f['keys'], f['foot'], f['wide'], await page.js(CUT)], [True, True, True, True, True, False, []])
         # Read from a music stand: a staff's lines at least 13 px apart, 16 on a
-        # phone on its side (they were 8 there, and a child could not read
-        # them: the user's daughter, 2026-11-19), the letters as tall as text.
+        # phone on its side (at 8 they cannot be read from there), the letters
+        # as tall as text.
         check(f'{name}: the notes are large enough to read from the piano (lines {f["gap"]}px apart, letters {f["letter"]}px) and the keys to see ({f["key"]}px)',
               [f['gap'] >= (16 if side else 13), f['letter'] >= 16, f['key'] >= 38], [True, True, True])
         if name in ('iPhone', 'iPhone 16 on its side'):
@@ -818,7 +628,7 @@ async def phones_suite(page):
         await page.ev('PN.test.reload()')
         await walk(page, 'u3-r1', lambda ex: ex['type'] == 'name')
         f = await page.js(FIT)
-        check(f'{name}: a question with its choices fits too, the note in the middle of its box', [f['card'], f['staff'], f['keys'], f['foot'], f['wide'], f['centred']], [True, True, True, True, False, True])
+        check(f'{name}: a question with its choices fits too, the note in the middle of its box', [f['card'], f['staff'], f['keys'], f['foot'], f['wide'], f['centred'], await page.js(CUT)], [True, True, True, True, False, True, []])
         if side:
             check(f'{name}: the choices stand beside the note, not over it',
                   await page.js("(r => r('#pn-card').right <= r('#pn-staff').left && Math.abs(r('#pn-card').top - r('#pn-staff').top) < 1)(s => document.querySelector(s).getBoundingClientRect())"), True)
@@ -836,22 +646,8 @@ async def phones_suite(page):
     check('staff: Sankta Lucia has its sharps, beams and dots', await page.js("[document.querySelectorAll('.pn-sharp').length, document.querySelectorAll('.pn-staff rect.pn-ink').length >= 8, document.querySelectorAll('.pn-staff circle.pn-ink').length >= 4]"),
           [2, True, True])
     await page.shot('dark-lucia.png')
-    check('phones: no errors', page.errors + page.console, [])
 
 
-async def main():
-    bws, page, _ = await attach(CDP)
-    await main_suite(page)
-    await tempo_suite(page)
-    await days_suite(page)
-    await settings_suite(page)
-    await mic_suite(page)
-    await phones_suite(page)
-    await bws.close()
-    print(f'\n{checks - len(failures)} of {checks} checks passed')
-    if failures:
-        print('FAILED:\n  ' + '\n  '.join(failures))
-        sys.exit(1)
-
-
-asyncio.run(main())
+PARTS = {'main': main_suite, 'tempo': tempo_suite, 'days': days_suite, 'settings': settings_suite, 'mic': mic_suite, 'phones': phones_suite}
+if __name__ == '__main__':
+    run(PARTS)

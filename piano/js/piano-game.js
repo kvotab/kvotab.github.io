@@ -9,9 +9,13 @@
      createTempo   a melody played in time: each note has its moment, and a
                    window around it;
      stars         one to three, from the share played right;
-     blank, validate, finishLesson, finishSong
-                   what is remembered between visits: points per day, the
-                   days in a row, stars per lesson, badges.
+     blank, validate, merge
+                   what is remembered between visits, checked when it is read,
+                   and two of them made into one;
+     finishLesson, finishSong, finishReview, finishGame
+                   what a lesson, a song, a repetition or a game leaves
+                   behind: points per day, the days in a row, stars, records,
+                   the notes missed, badges.
 
    A heard note is { midi, source, t, again }: source 'mic', 'midi',
    'screen' or 'keys', t the moment it was struck on the page's clock, again
@@ -187,6 +191,8 @@ const PN_GAME = (() => {
     anyOctave: false,    // the microphone: the right note in another octave counts
     openAll: false,      // every lesson open
     mic: false,          // listen at once when a lesson starts
+    songLetters: null,   // letters under a song's notes: null as `letters` has it, true, false
+    midi: false,         // a MIDI keyboard has been connected: look for it again
   });
 
   function blank() {
@@ -196,7 +202,11 @@ const PN_GAME = (() => {
       days: {},                       // day -> points that day
       streak: { count: 0, last: null, best: 0 },
       lessons: {},                    // id -> { stars, times }
-      songs: {},                      // id -> { stars, best, times }
+      at: null,                       // the lesson finished last
+      songs: {},                      // id -> { stars, best, times, top, hard, key }: see finishSong
+      skill: {},                      // 't67' -> { s, n, day }: how well a note is read (piano-train.js)
+      best: {},                       // game -> the best score
+      review: { last: null, times: 0 },   // the day's repetition
       notes: 0,                       // keys played right, in all
       badges: {},                     // id -> the day it was earned
       flags: {},                      // small facts the badges ask about
@@ -206,6 +216,11 @@ const PN_GAME = (() => {
       settings: Object.assign({}, SETTINGS),
     };
   }
+
+  /* The games of the practice tab that keep a record. */
+  const GAMES = Object.freeze(['chase', 'chaseBass', 'copy', 'ear']);
+  /* The player's own songs: as many as this are kept. */
+  const MOST_OWN = 40;
 
   const count = (v, max) => (Number.isFinite(v) && v >= 0 ? Math.min(max, Math.floor(v)) : 0);
   const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -231,7 +246,26 @@ const PN_GAME = (() => {
         if (!isObject(e) || !/^[\w-]{1,40}$/.test(k)) continue;
         to[k] = { stars: Math.max(0, Math.min(3, count(e.stars, 3))), times: count(e.times, 1e6) };
         if (Number.isFinite(e.best)) to[k].best = Math.max(0, Math.min(1, e.best));
+        if (to !== s.songs) continue;
+        if (count(e.top, 100)) to[k].top = count(e.top, 100);
+        if (Array.isArray(e.hard) && Number.isInteger(e.key)) {
+          const hard = [...new Set(e.hard.filter(i => Number.isInteger(i) && i >= 0 && i < 2000))].sort((a, b) => a - b).slice(0, 400);
+          if (hard.length) { to[k].hard = hard; to[k].key = e.key; }
+        }
       }
+    }
+    if (typeof raw.at === 'string' && /^[\w-]{1,40}$/.test(raw.at)) s.at = raw.at;
+    if (isObject(raw.skill)) {
+      for (const k of Object.keys(raw.skill).filter(x => /^[tb]\d{2,3}$/.test(x)).slice(0, 200)) {
+        const e = raw.skill[k];
+        if (!isObject(e) || !Number.isFinite(e.s) || typeof e.day !== 'string' || !DAY.test(e.day)) continue;
+        s.skill[k] = { s: Math.max(0, Math.min(1, e.s)), n: count(e.n, 1e6), day: e.day };
+      }
+    }
+    if (isObject(raw.best)) for (const k of GAMES) if (count(raw.best[k], 1e4)) s.best[k] = count(raw.best[k], 1e4);
+    if (isObject(raw.review)) {
+      s.review.last = typeof raw.review.last === 'string' && DAY.test(raw.review.last) ? raw.review.last : null;
+      s.review.times = count(raw.review.times, 1e6);
     }
     for (const [from, to] of [[raw.badges, s.badges], [raw.flags, s.flags]]) {
       if (!isObject(from)) continue;
@@ -240,7 +274,7 @@ const PN_GAME = (() => {
       }
     }
     if (Array.isArray(raw.own)) {
-      for (const e of raw.own.slice(0, 40)) {
+      for (const e of raw.own.slice(0, MOST_OWN)) {
         if (!isObject(e) || typeof e.text !== 'string' || typeof e.title !== 'string') continue;
         s.own.push({
           id: /^own-[\w]{1,20}$/.test(e.id) ? e.id : `own-${s.own.length + 1}`,
@@ -263,9 +297,77 @@ const PN_GAME = (() => {
       if (t.names === 'h' || t.names === 'b') s.settings.names = t.names;
       if (['auto', 'always', 'never'].includes(t.letters)) s.settings.letters = t.letters;
       if ([20, 40, 60].includes(t.goal)) s.settings.goal = t.goal;
-      for (const k of ['keyNames', 'sound', 'tick', 'anyOctave', 'openAll', 'mic']) {
+      for (const k of ['keyNames', 'sound', 'tick', 'anyOctave', 'openAll', 'mic', 'songLetters', 'midi']) {
         if (typeof t[k] === 'boolean') s.settings[k] = t[k];
       }
+    }
+    return s;
+  }
+
+  /* The longest run of days with points, and the one the last day ends. */
+  function runs(days) {
+    let best = 0;
+    let n = 0;
+    let last = null;
+    for (const d of Object.keys(days).filter(k => days[k] > 0).sort()) {
+      n = last && addDays(last, 1) === d ? n + 1 : 1;
+      last = d;
+      best = Math.max(best, n);
+    }
+    return { last, count: n, best };
+  }
+
+  /**
+   * What two devices remember, as one: of each thing the better, so that
+   * nothing is lost and doing it twice changes nothing. mine keeps its
+   * settings, and how the piano sounds in its microphone; both are validated
+   * stores and neither is changed.
+   */
+  function merge(mine, other) {
+    const s = validate(JSON.parse(JSON.stringify(mine)));
+    const o = validate(JSON.parse(JSON.stringify(other)));
+    for (const d of Object.keys(o.days)) s.days[d] = Math.max(s.days[d] || 0, o.days[d]);
+    // Points won on different days, on two devices, are all somebody's own.
+    s.xp = Math.max(s.xp, o.xp, Object.values(s.days).reduce((a, b) => a + b, 0));
+    s.notes = Math.max(s.notes, o.notes);
+    const run = runs(s.days);
+    const late = [s.streak, o.streak].filter(x => x.last).sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : b.count - a.count))[0];
+    s.streak = {
+      count: Math.max(late ? late.count : 0, !late || run.last === late.last ? run.count : 0),
+      last: late ? late.last : run.last,
+      best: 0,
+    };
+    s.streak.best = Math.max(mine.streak.best, o.streak.best, s.streak.count, run.best);
+    for (const k of Object.keys(o.lessons)) {
+      const a = s.lessons[k];
+      const b = o.lessons[k];
+      s.lessons[k] = a ? { stars: Math.max(a.stars, b.stars), times: Math.max(a.times, b.times) } : b;
+    }
+    for (const k of Object.keys(o.songs)) {
+      const a = s.songs[k];
+      const b = o.songs[k];
+      // The notes missed are those of the one played more.
+      s.songs[k] = a ? Object.assign({}, b.times > a.times ? b : a, { stars: Math.max(a.stars, b.stars), times: Math.max(a.times, b.times), best: Math.max(a.best || 0, b.best || 0) }) : b;
+      const top = Math.max((a && a.top) || 0, b.top || 0);
+      if (top) s.songs[k].top = top;
+    }
+    for (const k of Object.keys(o.skill)) if (!s.skill[k] || o.skill[k].n > s.skill[k].n) s.skill[k] = o.skill[k];
+    for (const k of Object.keys(o.best)) s.best[k] = Math.max(s.best[k] || 0, o.best[k]);
+    for (const k of Object.keys(o.badges)) if (!s.badges[k] || o.badges[k] < s.badges[k]) s.badges[k] = o.badges[k];
+    for (const k of Object.keys(o.flags)) s.flags[k] = s.flags[k] || o.flags[k];
+    if (!s.at || (o.at && Object.keys(o.lessons).length > Object.keys(mine.lessons).length)) s.at = o.at;
+    s.review.times = Math.max(s.review.times, o.review.times);
+    if (o.review.last && (!s.review.last || o.review.last > s.review.last)) s.review.last = o.review.last;
+    for (const e of o.own) {
+      const same = s.own.find(x => x.title === e.title && x.text === e.text);
+      if (same) continue;
+      // Two different songs may have been given one id on two devices.
+      let id = e.id;
+      if (s.own.some(x => x.id === id)) {
+        if (s.own.some(x => x.id === id && x.title === e.title)) continue;
+        for (let k = 2; s.own.some(x => x.id === id); k++) id = `${e.id.slice(0, 20)}_${k}`;
+      }
+      if (s.own.length < MOST_OWN) s.own.push(Object.assign({}, e, { id }));
     }
     return s;
   }
@@ -330,7 +432,14 @@ const PN_GAME = (() => {
     { id: 'xmas6', title: 'Julstjärna', how: 'Spela sex julsånger på konsert', icon: 'tree', test: c => c.xmas >= 6 },
     { id: 'xmas9', title: 'Hela julen', how: 'Spela alla nio julsångerna på konsert', icon: 'tree', test: c => c.xmas >= 9 },
     { id: 'own', title: 'Egen låt', how: 'Skriv in en egen låt', icon: 'pen', test: c => c.store.own.length >= 1 },
+    { id: 'left', title: 'Vänster hand', how: 'Spela en konsert med vänster hand', icon: 'hand', test: c => !!c.store.flags.left },
+    { id: 'ladder', title: 'Högst upp', how: 'Klara en låt i fullt tempo i tempotrappan', icon: 'stairs', test: c => !!c.store.flags.ladder },
+    { id: 'review5', title: 'Minnesmästare', how: 'Gör dagens repetition fem olika dagar', icon: 'repeat', test: c => c.store.review.times >= 5 },
+    { id: 'chase15', title: 'Notjägare', how: 'Hitta 15 noter på en minut', icon: 'eye', test: c => hunted(c.store) >= 15 },
+    { id: 'chase30', title: 'Notfalk', how: 'Hitta 30 noter på en minut', icon: 'eye', test: c => hunted(c.store) >= 30 },
+    { id: 'copy7', title: 'Härmapa', how: 'Härma sju toner i rad', icon: 'ear', test: c => Math.max(c.store.best.copy || 0, c.store.best.ear || 0) >= 7 },
   ];
+  const hunted = store => Math.max(store.best.chase || 0, store.best.chaseBass || 0);
 
   /* Badges earned now and not before: marked in the store, and returned. */
   function award(store, ctx, today) {
@@ -373,9 +482,9 @@ const PN_GAME = (() => {
    * A lesson finished. result: { accuracy, notes, real } - the share right
    * the first time, the keys played right, and whether a real piano was
    * heard (microphone or MIDI). ctx is what the badges ask about beyond the
-   * store: { concertOf, xmas }, the song this lesson is the concert of, and
-   * a function giving the number of Christmas concerts played once this
-   * lesson is counted.
+   * store: { concert, left, xmas } - whether this lesson is a concert, and
+   * one for the left hand, and a function giving the number of Christmas
+   * concerts played once this lesson is counted.
    */
   function finishLesson(store, id, result, today, ctx) {
     const c = ctx || {};
@@ -383,37 +492,97 @@ const PN_GAME = (() => {
     const old = store.lessons[id];
     const xp = lessonXp(n, !old);
     store.lessons[id] = { stars: Math.max(n, old ? old.stars : 0), times: (old ? old.times : 0) + 1 };
+    store.at = id;
     store.notes += result.notes || 0;
     if (result.real) store.flags.real = true;
     if (c.concert) {
       store.flags.concert = true;
       if (result.accuracy >= 1) store.flags.perfect = true;
+      if (c.left) store.flags.left = true;
     }
     const out = addPoints(store, xp, today);
     out.stars = n;
     out.best = store.lessons[id].stars;
     out.firstTime = !old;
-    out.levelBefore = level(store.xp - xp).level;
-    out.level = level(store.xp).level;
-    out.badges = award(store, { xmas: typeof c.xmas === 'function' ? c.xmas(store) : 0 }, today);
-    return out;
+    return after(store, out, c, today);
   }
 
-  /* A song played from the song list: fewer points than a lesson. */
+  const blankSong = () => ({ stars: 0, best: 0, times: 0 });
+
+  /**
+   * The notes of a song missed the last time they were played in time, by
+   * their place in the song. played: the places this run went over; missed:
+   * those of them that did not come; key: S.hash of the song's text, so that
+   * a song written over does not keep the marks of the old one.
+   */
+  function markHard(store, id, played, missed, key) {
+    const e = store.songs[id] || (store.songs[id] = blankSong());
+    const old = e.key === key ? e.hard || [] : [];
+    const seen = new Set(played);
+    const hard = [...new Set([...old.filter(i => !seen.has(i)), ...missed])].sort((a, b) => a - b);
+    if (hard.length) { e.hard = hard; e.key = key; }
+    else { delete e.hard; delete e.key; }
+    return hard;
+  }
+
+  /**
+   * A song played from the song list: fewer points than a lesson. ctx:
+   * { xmas } as for a lesson; part: only some of the song was played, which
+   * gives points but no stars; share: it was played in time, at this many
+   * per cent of its own tempo - the highest that went well is the song's
+   * top; ladder: on the tempo ladder.
+   */
   function finishSong(store, id, result, today, ctx) {
     const c = ctx || {};
     const n = stars(result.accuracy);
     const old = store.songs[id];
-    store.songs[id] = {
-      stars: Math.max(n, old ? old.stars : 0),
-      best: Math.max(result.accuracy, old && old.best ? old.best : 0),
-      times: (old ? old.times : 0) + 1,
-    };
+    if (!c.part) {
+      const e = store.songs[id] = Object.assign(blankSong(), old, {
+        stars: Math.max(n, old ? old.stars : 0),
+        best: Math.max(result.accuracy, old && old.best ? old.best : 0),
+        times: (old ? old.times : 0) + 1,
+      });
+      if (c.share && result.accuracy >= 0.9) {
+        e.top = Math.max(e.top || 0, c.share);
+        if (c.ladder && c.share >= 100) store.flags.ladder = true;
+      }
+    }
     store.notes += result.notes || 0;
     if (result.real) store.flags.real = true;
     const out = addPoints(store, 4 + 2 * n, today);
     out.stars = n;
-    out.best = store.songs[id].stars;
+    out.best = c.part ? n : store.songs[id].stars;
+    return after(store, out, c, today);
+  }
+
+  /* The day's repetition: worth a lesson the first time each day. */
+  function finishReview(store, result, today, ctx) {
+    const first = store.review.last !== today;
+    if (first) store.review = { last: today, times: store.review.times + 1 };
+    store.notes += result.notes || 0;
+    if (result.real) store.flags.real = true;
+    const out = addPoints(store, first ? 20 : 8, today);
+    out.stars = stars(result.accuracy);
+    out.firstToday = first;
+    return after(store, out, ctx || {}, today);
+  }
+
+  /* A game with a score: a point for each four notes hunted or each one
+     copied, besides five for playing. */
+  function finishGame(store, game, score, result, today, ctx) {
+    const before = store.best[game] || 0;
+    if (score > before) store.best[game] = score;
+    store.notes += result.notes || 0;
+    if (result.real) store.flags.real = true;
+    const out = addPoints(store, 5 + Math.min(10, Math.floor(/^chase/.test(game) ? score / 4 : score)), today);
+    out.score = score;
+    out.before = before;
+    out.record = score > before;
+    return after(store, out, ctx || {}, today);
+  }
+
+  /* What every ending has in common: the level, and the badges earned. */
+  function after(store, out, c, today) {
     out.levelBefore = level(store.xp - out.xp).level;
     out.level = level(store.xp).level;
     out.badges = award(store, { xmas: typeof c.xmas === 'function' ? c.xmas(store) : 0 }, today);
@@ -422,8 +591,8 @@ const PN_GAME = (() => {
 
   return {
     matches, createWait, createTempo, stars, WINDOW, RING_MS, HINT_AFTER,
-    dayKey, addDays, SETTINGS, blank, validate, streakNow, week, level, totalStars,
-    BADGES, award, lessonXp, finishLesson, finishSong,
+    dayKey, addDays, SETTINGS, GAMES, MOST_OWN, blank, validate, merge, streakNow, week, level, totalStars,
+    BADGES, award, lessonXp, finishLesson, finishSong, finishReview, finishGame, markHard,
   };
 })();
 
