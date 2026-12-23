@@ -466,15 +466,19 @@ class Build:
         """The lines of this repository's .gitignore that apply here: those for any folder, and those under
         a folder this repository holds whole, each with the note above it."""
         held = {r.rstrip('/') for r in self.m.roots if r.endswith('/')}
-        out, note = [], []
+        out, note, after_a_line = [], [], False
         for line in self.c.text('.gitignore').splitlines():
             s = line.strip()
             if not s:
                 note = []
                 continue
             if s.startswith('#'):
+                if after_a_line:
+                    note = []       # it is about what follows; the one before was about that line
                 note.append(line)
+                after_a_line = False
                 continue
+            after_a_line = True
             path = s.lstrip('!').lstrip('/')
             inner = path.rstrip('/')
             if '/' not in inner or any(inner == h or inner.startswith(h + '/') for h in held):

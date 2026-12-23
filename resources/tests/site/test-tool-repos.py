@@ -13,6 +13,7 @@ For each list, scripts/tool-repos/<tool>.txt, build.py works out the tool's repo
     none of it is the site's own (CNAME, robots.txt, sitemap.xml, 404.html);
   * what comes along as a licence or a notice is a text, not a script or a style that only has the
     word in its name;
+  * each line in its .gitignore stands under the note that it has in the site's, and under no other;
   * each page it holds loads, by its own tags and its styles' url(), only files it holds, read
     from the page's folder;
   * each relative import, export from, import(), require() and importScripts() of a literal path,
@@ -63,7 +64,22 @@ def text(data):
     return data.decode('utf-8', errors='replace')
 
 
+def notes_of(gitignore):
+    """The lines of a .gitignore, each with the note it stands under: the comment above it, or above the
+    lines it follows; '' for none."""
+    notes, note, after_a_line = {}, [], False
+    for line in gitignore.splitlines():
+        if not line.strip():
+            note, after_a_line = [], False
+        elif line.startswith('#'):
+            note, after_a_line = ([] if after_a_line else note) + [line], False
+        else:
+            notes[line], after_a_line = '\n'.join(note), True
+    return notes
+
+
 commit = build.Commit('HEAD')
+ignored = notes_of(commit.text('.gitignore'))
 readme = (build.HERE / 'README.md').read_text(encoding='utf-8')
 for list_file in sorted(build.HERE.glob('*.txt')):
     tool = list_file.stem
@@ -83,6 +99,9 @@ for list_file in sorted(build.HERE.glob('*.txt')):
     stray = sorted(f for f, why in b.why.items()
                    if why.startswith('terms of') and f.endswith(('.js', '.mjs', '.cjs', '.css', '.py', '.jl', '.sh')))
     check(f'{name}: what it holds as a licence or a notice is a text', not stray, ', '.join(stray[:5]))
+    strange = [f'{line} is under {note!r}' for line, note in notes_of(text(files['.gitignore'][0])).items()
+               if ignored.get(line) != note]
+    check(f'{name}: each line in its .gitignore is under its own note', not strange, '; '.join(strange[:5]))
 
     missing = []
     for page in sorted(f for f in files if f.endswith('.html') and f not in WRITTEN):

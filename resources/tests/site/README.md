@@ -184,7 +184,7 @@ README that a sparse checkout left out is skipped.
 
 ## test-tool-repos.py
 
-    python3 resources/tests/site/test-tool-repos.py    # expect 150/150
+    python3 resources/tests/site/test-tool-repos.py    # expect 165/165
 
 Each list in `scripts/tool-repos/` still makes its tool's repository from
 `HEAD`, and that repository holds what it loads. For each list, `build.py`
@@ -194,7 +194,8 @@ rewrites, `site.js`'s menu is written as the build expects); that what it
 holds comes from git, but for the README, `index.html` and `.gitignore` it
 writes, and none of it is the site's own; that what comes along as a licence
 or a notice is a text, not a script or a style that only has the word in its
-name; that its pages and styles load, and its scripts import, only files it
+name; that each line of its `.gitignore` stands under its own note and no
+other's; that its pages and styles load, and its scripts import, only files it
 holds; that its Markdown links reach files it holds, GitHub or kvotab.se; that
 its pages, and the HTML its scripts write, link a page at the top that it does
 not hold only on kvotab.se; that it holds no Google API key (the Data
