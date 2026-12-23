@@ -31,12 +31,12 @@ export function digest(values) {
   return out;
 }
 
-/** A distribution's spec (dist.js) as a string, its data by their digest. */
+/** A distribution's spec (dist.js) as a string, its data by their digest and a mixture's parts by their own keys. */
 export function specKey(spec) {
   const known = keys.get(spec);
   if (known) return known;
-  const { data, ...rest } = spec;
-  const out = JSON.stringify(rest) + (data ? `|${digest(data)}` : '');
+  const { data, parts, ...rest } = spec;
+  const out = JSON.stringify(rest) + (data ? `|${digest(data)}` : '') + (parts ? `|[${parts.map((p) => `${p.w}*${specKey(p.spec)}`).join('|')}]` : '');
   keys.set(spec, out);
   return out;
 }

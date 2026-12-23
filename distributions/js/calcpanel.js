@@ -9,11 +9,13 @@
    have a tab of their own (samplepanel.js).
    ========================================================================== */
 
-import { probabilities, centralInterval, shortestInterval, tailStats, compare } from './calcmath.js';
+import { probabilities, centralInterval, shortestInterval, tailStats, compare, compareEffort, COMPARE_LONG } from './calcmath.js';
 import { fmt, parseNum, parseNumberList } from './format.js';
 import { parseExpression } from './expr.js';
 import { theme, colourKey } from './chart.js';
+import { copyText, tableText } from './dom.js';
 import { SCHEMES } from './sampling.js';
+import { specKey } from './signature.js';
 
 export function setupCalc(app) {
   const $ = (id) => document.getElementById(id);
@@ -21,7 +23,7 @@ export function setupCalc(app) {
 
   function restore() {
     const s = c();
-    $('dsCalcX').value = s.x; $('dsCalcA').value = s.a; $('dsCalcB').value = s.b; $('dsCalcShade').checked = !!s.shade;
+    $('dsCalcX').value = s.x; $('dsCalcA').value = s.a; $('dsCalcB').value = s.b;
     $('dsCalcPcts').value = s.pcts; $('dsCalcCover').value = s.cover;
     $('dsCalcT').value = s.t; $('dsCalcLevel').value = s.level;
     $('dsCalcMcExpr').value = s.mcExpr; $('dsCalcMcN').value = s.mcN; $('dsCalcMcSeed').value = s.mcSeed;
@@ -31,7 +33,7 @@ export function setupCalc(app) {
   }
   function store() {
     const s = c();
-    s.x = $('dsCalcX').value; s.a = $('dsCalcA').value; s.b = $('dsCalcB').value; s.shade = $('dsCalcShade').checked;
+    s.x = $('dsCalcX').value; s.a = $('dsCalcA').value; s.b = $('dsCalcB').value;
     s.pcts = $('dsCalcPcts').value; s.cover = $('dsCalcCover').value;
     s.t = $('dsCalcT').value; s.level = $('dsCalcLevel').value;
     s.cx = $('dsCalcCX').value || null; s.cy = $('dsCalcCY').value || null;
@@ -140,6 +142,25 @@ export function setupCalc(app) {
     }
   }
 
+  /* The comparison last asked for, by what the two are: whatever field is typed in, every table is drawn again. */
+  let compared = {};
+  function compareNow(X, Y) {
+    const specs = [X, Y].map((it) => app.derived(it.key).spec);
+    const key = specs.map(specKey).join(' || ');
+    if (compared.key === key) return;
+    if (compared.running) app.stopJobs('compare');
+    const me = compared = { key };
+    if (compareEffort(X.D, Y.D) <= COMPARE_LONG) {
+      try { me.r = compare(X.D, Y.D); } catch (e) { me.failed = true; }
+      return;
+    }
+    me.running = true;
+    app.runJob('compare', { x: specs[0], y: specs[1] }).then((r) => { me.r = r; }, () => { me.failed = true; }).then(() => {
+      me.running = false;
+      if (me === compared && app.state.tab === 'calc') renderCompare(app.items());
+    });
+  }
+
   function renderCompare(its) {
     const t = $('dsCalcCompareTable');
     t.replaceChildren();
@@ -150,11 +171,12 @@ export function setupCalc(app) {
     const rowOf = (label, value) => { const tr = body.insertRow(); tr.insertCell().textContent = label; tr.insertCell().textContent = value; };
     if (!X.D || !Y.D) { rowOf('', `${!X.D ? X.letter : Y.letter} has an error.`); return; }
     if (X.key === Y.key) { rowOf('', 'Choose two different distributions.'); return; }
-    let r;
-    try { r = compare(X.D, Y.D); } catch (e) { rowOf('', 'The comparison failed.'); return; }
+    compareNow(X, Y);
+    const { r, failed } = compared;
+    if (!r) { rowOf('', failed ? 'The comparison failed.' : 'Comparing…'); return; }
     rowOf(`P(${X.letter} > ${Y.letter}), independent`, fmt(r.pGreater, 5));
     rowOf(`P(${X.letter} < ${Y.letter})`, fmt(r.pLess, 5));
-    if (X.D.kind === 'discrete' && Y.D.kind === 'discrete') rowOf(`P(${X.letter} = ${Y.letter})`, fmt(r.pEqual, 5));
+    if (r.pEqual > 0 || (X.D.kind === 'discrete' && Y.D.kind === 'discrete')) rowOf(`P(${X.letter} = ${Y.letter})`, fmt(r.pEqual, 5));
     rowOf('Overlap of the densities', fmt(r.overlap, 5));
     rowOf('Largest gap between the CDFs (K–S)', fmt(r.ks, 5));
     rowOf('Wasserstein distance', fmt(r.wasserstein, 5));
@@ -204,11 +226,14 @@ export function setupCalc(app) {
       clearTimeout(timer);
       timer = setTimeout(render, 120);
     },
+    'ds:calcShade': () => app.shadeInterval($('dsCalcA').value.trim(), $('dsCalcB').value.trim()),
+    'ds:calcCopy': (ev, b) => copyText(tableText($(b.dataset.table)))
+      .then(() => app.status('The table is copied, as it is shown.'), () => app.status('The browser did not let the page copy.', 'error')),
     'ds:mcAdd': () => addMc(),
   });
   for (const id of ['dsCalcMcExpr', 'dsCalcMcN', 'dsCalcMcSeed', 'dsCalcMcScheme']) {
     $(id).addEventListener('change', store);
   }
   restore();
-  return { render };
+  return { render, reset() { restore(); if (app.state.tab === 'calc') render(); } };
 }

@@ -7,15 +7,18 @@
    from a stream of its own (the seed and the distribution's letter make the
    stream, so changing one distribution leaves the others' draws as they
    were; in the sequences the letter is the dimension, so the draws of the
-   letters fill their joint probabilities evenly), the expression is
-   evaluated draw by draw, and the results that are not finite numbers are
-   counted and left out. Runs in the page's worker, or in the page when
+   letters fill their joint probabilities evenly), in an order that has the
+   rank correlations asked for between them (correlate.js), the expression
+   is evaluated draw by draw, and the results that are not finite numbers
+   are counted and left out. Each distribution's rank correlation with the
+   result comes with them. Runs in the page's worker, or in the page when
    there is none.
    ========================================================================== */
 
 import { makeDistribution } from './dist.js';
 import { parseExpression, evaluateExpression } from './expr.js';
-import { drawSample, SCHEMES } from './sampling.js';
+import { uniformsFor, drawAt, SCHEMES } from './sampling.js';
+import { inputRanks } from './correlate.js';
 
 export const MC_MAX = 1000000;
 
@@ -25,21 +28,22 @@ export const MC_MAX = 1000000;
  * @param {number} n
  * @param {number} seed
  * @param {string} [scheme]   one of sampling.js's SCHEMES
- * @returns {{values: Float64Array, dropped: number}}
+ * @param {Array<{a: string, b: string, r: number}>} [pairs]   the rank correlations asked for
+ * @returns {{values: Float64Array, dropped: number, inputs: Array<{letter: string, rho: number}>}}
  */
-export function runMonteCarlo(specs, expr, n, seed, scheme = 'random') {
+export function runMonteCarlo(specs, expr, n, seed, scheme = 'random', pairs = []) {
   if (!SCHEMES.some(([k]) => k === scheme)) throw new Error(`Unknown sampling scheme ${scheme}.`);
   if (!(Number.isInteger(n) && n >= 2 && n <= MC_MAX)) throw new Error(`The number of draws must be a whole number from 2 to ${MC_MAX.toLocaleString('en')}.`);
   const { tree, variables } = parseExpression(expr, (name) => Object.prototype.hasOwnProperty.call(specs, name));
   if (!variables.length) throw new Error('The expression names no distribution.');
   const env = {};
-  for (const letter of variables) {
-    const D = makeDistribution(specs[letter]);
-    env[letter] = drawSample(D, scheme, n, seed, letter).values;
-  }
+  const drawn = uniformsFor(scheme, n, seed, pairs);
+  for (const letter of variables) env[letter] = drawAt(makeDistribution(specs[letter]), drawn(letter)).values;
   const raw = evaluateExpression(tree, env, n);
-  const all = typeof raw === 'number' ? new Float64Array(n).fill(raw) : raw;
+  /* the expression of one letter alone is its draws themselves, which are still wanted below */
+  const all = typeof raw === 'number' ? new Float64Array(n).fill(raw) : Float64Array.from(raw);
+  const inputs = inputRanks(env, all);
   let kept = 0;
   for (let i = 0; i < n; i++) if (Number.isFinite(all[i])) all[kept++] = all[i];
-  return { values: all.slice(0, kept), dropped: n - kept };
+  return { values: all.slice(0, kept), dropped: n - kept, inputs };
 }

@@ -110,6 +110,10 @@
 .ds-remove:hover { color: var(--accent-text); background: color-mix(in srgb, var(--accent-text) 12%, transparent); }
 .ds-remove:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .ds-list-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.ds-iconbtn { display: inline-grid; place-items: center; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--text-secondary); cursor: pointer; }
+.ds-iconbtn:hover:not(:disabled) { background: var(--bg-secondary); color: var(--text-primary); }
+.ds-iconbtn:disabled { opacity: 0.35; cursor: default; }
+.ds-iconbtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 
 /* ---- the editor ------------------------------------------------------------- */
 .ds-row { margin: 0 0 9px; }
@@ -129,7 +133,7 @@
 .ds-row textarea, textarea.ds-input { font: 12px/1.45 var(--font-mono); resize: vertical; min-height: 6.5em; }
 .ds-row input.num, .ds-input.num { font-family: var(--font-mono); }
 .ds-row input[aria-invalid="true"], .ds-input[aria-invalid="true"] { border-color: var(--accent-text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-text) 15%, transparent); }
-.ds-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px 10px; margin: 0 0 8px; }
+.ds-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px 10px; align-items: end; margin: 0 0 8px; }
 .ds-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ds-field > span { font-size: 11.5px; color: var(--text-secondary); line-height: 1.3; }
 .ds-field > span small { color: var(--text-muted); font-size: 10.5px; }
@@ -151,14 +155,39 @@
 .ds-facts dd { margin: 0; font-family: var(--font-mono); overflow-wrap: anywhere; }
 .ds-sub { margin: 8px 0 6px; padding: 6px 0 0; border-top: 1px dashed var(--border-color); }
 .ds-sub-title { display: block; margin: 0 0 6px; font-weight: 600; font-size: 12px; color: var(--text-secondary); }
+.kvot-info-line > .ds-sub-title { margin: 0; }
 details.ds-sub > summary.ds-sub-title { list-style: none; position: relative; padding-left: 14px; cursor: pointer; }
 details.ds-sub > summary.ds-sub-title::-webkit-details-marker { display: none; }
 details.ds-sub > summary.ds-sub-title::before { content: '▸'; position: absolute; left: 0; color: var(--text-muted); transition: transform 0.15s; }
 details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); }
 .ds-inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); }
+.ds-inline[hidden] { display: none; }
 .ds-inline input[type="text"], .ds-inline input[type="number"], .ds-inline select { width: auto; min-width: 0; }
 .ds-check { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; font-size: 12px; color: var(--text-primary); }
 .ds-hint { margin: 2px 0 6px; font-size: 11px; line-height: 1.45; color: var(--text-muted); }
+.ds-hint.error { color: var(--accent-text); }
+/* a list with a button beside it, and what belongs to the field above it */
+.ds-withbtn { display: flex; gap: 6px; align-items: stretch; }
+.ds-withbtn select { flex: 1 1 auto; min-width: 0; }
+.ds-withbtn .ds-btn { flex: none; }
+.ds-under { margin: -4px 0 9px; }
+.ds-under .ds-hint { margin: 0; }
+/* a mixture: the other distributions, the weight of each, and the share it comes to */
+.ds-mix { display: grid; gap: 4px; }
+.ds-mix-row { display: grid; grid-template-columns: minmax(0, 1fr) 6.2em 4.2em; gap: 8px; align-items: center; }
+.ds-mix-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-mix-name .ds-key { margin-right: 3px; }
+.ds-mix-share { font-family: var(--font-mono); font-size: 11.5px; text-align: right; color: var(--text-secondary); }
+/* which input matters: a bar from the middle for each, to the right with the result and to the left against it */
+.ds-inputs { margin: 0 0 9px; }
+.ds-inputs[hidden] { display: none; }
+.ds-inputs .kvot-info-line { margin: 0 0 3px; }
+.ds-input-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 3.2em; gap: 8px; align-items: center; font-size: 11.5px; line-height: 1.7; }
+.ds-input-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-input-row .num { font-family: var(--font-mono); text-align: right; }
+.ds-input-bar { position: relative; height: 9px; border-radius: 2px; background: linear-gradient(var(--input-border), var(--input-border)) center / 1px 100% no-repeat, var(--bg-secondary); }
+.ds-input-bar i { position: absolute; top: 0; bottom: 0; left: 50%; border-radius: 0 2px 2px 0; background: var(--ds-colour, var(--text-muted)); }
+.ds-input-bar i.neg { right: 50%; left: auto; border-radius: 2px 0 0 2px; }
 
 /* ---- buttons and segmented choices -------------------------------------------- */
 .ds-btn {
@@ -185,10 +214,69 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-seg input:checked + span { background: var(--accent-fill); color: #fff; }
 .ds-seg input:focus-visible + span { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 
+/* ---- menus ---------------------------------------------------------------------- */
+/* The File, Marks and Export menus: popovers, shut by a press elsewhere or
+   Escape and drawn above everything; menus.js puts one at its button. A
+   list's few words at the right come from data-hint. */
+.ds-menu-btn::after { content: ''; display: inline-block; margin: 0 0 2px 6px; border: 3.5px solid transparent; border-top-color: currentColor; border-bottom: 0; }
+/* something in this menu is on */
+.ds-btn.ds-menu-btn.on { border-color: var(--accent-line); background: color-mix(in srgb, var(--accent-line) 12%, var(--bg-primary)); }
+.ds-menu, .ds-pop { position: fixed; inset: auto; margin: 0; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font: 12px var(--font-sans); box-shadow: 0 8px 24px var(--shadow-color); }
+.ds-menu { min-width: 13.5rem; padding: 4px; }
+.ds-menu-item { display: flex; align-items: baseline; width: 100%; padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: inherit; font: 12px var(--font-sans); text-align: left; white-space: nowrap; cursor: pointer; }
+.ds-menu-item::after { content: attr(data-hint); margin-left: auto; padding-left: 18px; color: var(--text-muted); font-size: 11px; }
+.ds-menu-item:hover:not(:disabled), .ds-menu-item:focus-visible { background: var(--bg-secondary); outline: none; }
+.ds-menu-item:focus-visible { box-shadow: inset 2px 0 0 var(--accent-line); }
+.ds-menu-item:disabled { color: var(--text-muted); cursor: default; }
+.ds-menu-sep { height: 1px; margin: 4px 6px; background: var(--border-color); }
+.ds-pop { width: 19rem; max-width: calc(100vw - 8px); box-sizing: border-box; padding: 10px 12px 12px; }
+.ds-pop-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-weight: 600; }
+.ds-pop .ds-inline + .ds-pop-head { margin-top: 12px; }
+.ds-pop .ds-inline { min-height: 26px; }
+.ds-pop input[type="text"] { box-sizing: border-box; width: 5.6em; height: 25px; padding: 2px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12px var(--font-mono); }
+.ds-pop input[aria-invalid="true"] { border-color: var(--accent-text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-text) 15%, transparent); }
+.ds-pop #dsMarkP { flex: 1 1 8em; }
+/* a browser without popovers has no menus: they are not left lying in the page */
+@supports not selector(:popover-open) { .ds-menu, .ds-pop { display: none; } }
+
+/* ---- windows -------------------------------------------------------------------- */
+.ds-dialog { box-sizing: border-box; width: min(1000px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-primary); color: var(--text-primary); font: 13px var(--font-sans); box-shadow: 0 18px 50px var(--shadow-color); }
+.ds-dialog[open] { display: flex; flex-direction: column; }
+.ds-dialog::backdrop { background: var(--overlay-bg); }
+.ds-dialog-head { display: flex; flex: none; align-items: center; gap: 8px; padding: 12px 12px 8px 18px; }
+.ds-dialog-head h2 { margin: 0; font: 700 1.05rem var(--font-sans); }
+.ds-dialog > .ds-toolbar { flex: none; margin: 0; padding: 0 18px 10px; }
+.ds-dialog > .ds-hint { flex: none; margin: 0; padding: 0 18px 10px; font-size: 11.5px; }
+.ds-toolbar input.ds-search, .ds-search { box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--input-border); border-radius: 5px; background: var(--input-bg); color: var(--input-text); font: 12.5px var(--font-sans); }
+.ds-dialog .ds-search { flex: 1 1 18em; min-width: 0; }
+.ds-search:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 0; }
+
+/* the families by their shapes */
+.ds-pick-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); grid-auto-rows: max-content; gap: 8px; align-items: stretch; overflow-y: auto; padding: 2px 18px 18px; }
+.ds-pick { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px 9px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); color: inherit; font: 12px/1.4 var(--font-sans); text-align: left; cursor: pointer; }
+.ds-pick[hidden] { display: none; }
+.ds-pick:hover { border-color: var(--accent-line); }
+.ds-pick:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.ds-pick[aria-current] { border-color: var(--accent-line); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.ds-pick b { font-weight: 600; font-size: 12.5px; }
+.ds-pick-shape { display: block; height: 52px; margin: 0 0 5px; }
+.ds-pick-range { font-size: 11px; color: var(--text-muted); }
+.ds-pick-words { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 7; line-clamp: 7; font-size: 11.5px; color: var(--text-secondary); }
+.ds-pick-grid .ds-empty { grid-column: 1 / -1; }
+.ds-sketch { display: block; width: 100%; height: 100%; }
+.ds-sketch-axis { stroke: var(--border-color); stroke-width: 1; vector-effect: non-scaling-stroke; }
+
+/* the distributions as code */
+.ds-code { flex: 1 1 auto; min-height: 10em; margin: 0 18px 18px; padding: 10px 12px; overflow: auto; border: 1px solid var(--border-color); border-radius: 6px; background: var(--code-bg); color: var(--code-text); font: 11.5px/1.5 var(--font-mono); tab-size: 4; }
+.ds-code:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -1px; }
+.ds-code-wrap { flex: 0 1 auto; min-height: 0; margin: 0 18px 18px; }
+.ds-code-table code { font-family: var(--font-mono); user-select: all; }
+.ds-code-table td.dim { white-space: normal; }
+
 /* ---- the work area -------------------------------------------------------------- */
 .ds-main { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; margin-left: -8px; padding-left: 8px; }
-/* The bar: the tabs scroll sideways when they do not fit; the buttons at its
-   end stay put. */
+/* The bar: the tabs scroll sideways when they do not fit, and fade out where
+   they are cut off; the buttons at its end stay put. */
 .ds-tabbar {
   display: flex;
   align-items: stretch;
@@ -205,10 +293,14 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
   padding: 6px 10px 0;
   overflow-x: auto;
   overflow-y: hidden;
-  /* a tab cut off where the buttons begin fades out (only its padding when all fit) */
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 14px);
-  mask-image: linear-gradient(to left, transparent, #000 14px);
+  scrollbar-width: none;
+  /* a tab gone to is brought clear of the fade */
+  scroll-padding-inline: 24px;
+  /* only the row's own padding fades when all the tabs fit */
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 14px), transparent);
 }
+.ds-tabs::-webkit-scrollbar { display: none; }
 .ds-tabs button {
   padding: 6px 12px;
   border: 1px solid transparent;
@@ -243,19 +335,34 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 :root.ds-full .ds-tabbar .ds-fullonly { display: inline-flex; }
 .ds-fullbtn .ds-full-in, :root.ds-full .ds-fullbtn .ds-full-out { display: none; }
 :root.ds-full .ds-fullbtn .ds-full-in { display: inline; }
+/* a link's set, over one of the reader's own: to be opened or left */
+.ds-offer { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 16px; border-bottom: 1px solid var(--border-color); background: color-mix(in srgb, var(--color-kvot-bright) 18%, var(--bg-primary)); font-size: 12px; line-height: 1.45; }
+.ds-offer[hidden] { display: none; }
+.ds-offer > span { flex: 0 1 auto; }
+.ds-phoneonly { display: none; }
+.ds-preview[hidden] { display: none; }
 .ds-pane { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 16px 28px; background: var(--bg-primary); }
 .ds-pane[hidden] { display: none; }
 .ds-toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 10px; font-size: 12px; color: var(--text-secondary); }
-.ds-toolbar label { display: inline-flex; gap: 5px; align-items: center; }
+.ds-toolbar label { display: inline-flex; gap: 5px; align-items: center; max-width: 100%; }
 .ds-toolbar select, .ds-toolbar input[type="text"], .ds-toolbar input[type="number"] {
   padding: 2px 5px;
   border: 1px solid var(--input-border);
   border-radius: 4px;
   background: var(--input-bg);
   color: var(--input-text);
-  font-size: 12px;
+  font: 12px var(--font-sans);
 }
 .ds-toolbar input.num { width: 6.5em; font-family: var(--font-mono); }
+/* the fields and the buttons of a row are one height */
+.ds-toolbar select, .ds-toolbar input[type="text"], .ds-toolbar input[type="search"] { box-sizing: border-box; height: 25px; }
+.ds-toolbar .ds-btn.small { box-sizing: border-box; height: 25px; padding-top: 0; padding-bottom: 0; }
+/* the second row: how it is drawn, under what is */
+.ds-toolbar.quiet { gap: 6px 12px; margin-top: -2px; color: var(--text-muted); font-size: 11.5px; }
+.ds-toolbar.quiet select, .ds-toolbar.quiet input[type="text"] { height: 23px; font-size: 11.5px; }
+.ds-toolbar.quiet input.num { width: 5.2em; }
+.ds-toolbar input.ds-xname { width: 11em; }
+.ds-pair { display: inline-flex; align-items: center; gap: 5px; }
 .ds-spacer { flex: 1 1 auto; }
 .ds-empty { margin: 0; padding: 24px 4px 40px; color: var(--text-muted); font-size: 12px; }
 .ds-empty[hidden] { display: none; }
@@ -300,7 +407,14 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-table th.sortable { cursor: pointer; }
 .ds-table th.sortable:hover { text-decoration: underline dotted; }
 .ds-table th.sorted::after { content: ' ▴'; color: var(--text-muted); }
+/* on a card the rows are the page's paper, so that a table is one piece */
+.ds-card .ds-table tbody td { background: var(--bg-primary); }
+.ds-card .ds-table tbody tr:nth-child(even) td { background: var(--table-stripe); }
+.ds-card .ds-table tbody tr:hover td { background: var(--bg-secondary); }
 .ds-table td.err { color: var(--accent-text); font-family: var(--font-sans); white-space: normal; text-align: left; }
+
+/* one that a search or a sort can be asked of by the keyboard shows where it is */
+.ds-table th.sortable:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 
 /* ---- the sample tab ------------------------------------------------------------------ */
 .ds-sample-which-bar { align-items: flex-start; }
@@ -314,6 +428,23 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-table td .ds-exact { display: block; font-size: 10.5px; color: var(--text-muted); }
 .ds-sample-head { margin: 14px 0 6px; font: 700 1rem var(--font-sans); color: var(--text-primary); }
 .ds-trunc-by { margin: 0 0 6px; }
+/* the pairs whose draws go together */
+.ds-corr { margin: 0 0 10px; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); }
+.ds-corr > .kvot-info-slot { top: 6px; right: 10px; }
+.ds-corr > details > summary { display: flex; align-items: center; gap: 8px; list-style: none; font-size: 12px; color: var(--text-primary); cursor: pointer; }
+.ds-corr > details > summary::-webkit-details-marker { display: none; }
+.ds-corr > details > summary::before { content: '▸'; color: var(--text-muted); transition: transform 0.15s; }
+.ds-corr > details[open] > summary::before { transform: rotate(90deg); }
+.ds-corr > details[open] > summary { margin: 0 0 8px; }
+.ds-corr-row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0 0 6px; font-size: 12px; color: var(--text-secondary); }
+.ds-corr-row select, .ds-corr-row input { box-sizing: border-box; height: 25px; padding: 2px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12px var(--font-sans); }
+.ds-corr-row select { max-width: 15em; }
+.ds-corr-row input { width: 6em; font-family: var(--font-mono); }
+.ds-corr-row input[aria-invalid="true"] { border-color: var(--accent-text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-text) 15%, transparent); }
+.ds-corr-had { font-size: 11.5px; color: var(--text-muted); }
+.ds-corr-had.error { color: var(--accent-text); }
+.ds-corr .ds-msg { margin: 8px 0 2px; }
+.ds-sample-fit { margin-top: 12px; }
 
 /* ---- the fit tab -------------------------------------------------------------------- */
 .ds-fit-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 22px; align-items: start; }
@@ -329,6 +460,22 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-summary span { font-size: 10.5px; color: var(--text-muted); }
 .ds-fit-settings { display: grid; grid-template-columns: 1fr; gap: 8px; font-size: 12px; }
 .ds-fit-settings .ds-inline > span:first-child { min-width: 8.5em; color: var(--text-secondary); }
+.ds-card .ds-inline select, .ds-card .ds-inline input.num { box-sizing: border-box; height: 25px; padding: 2px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12px var(--font-sans); }
+.ds-card .ds-inline input.num { font-family: var(--font-mono); }
+/* from percentiles: a few short lines, no wider than they need */
+.ds-points { max-width: 34rem; }
+.ds-points .ds-drop textarea { min-height: 7em; }
+/* how sure a fit is */
+.ds-boot { margin: 14px 0 0; }
+.ds-boot[hidden] { display: none; }
+.ds-boot .ds-card-sub { max-width: 62rem; }
+.ds-boot .ds-inline label { display: inline-flex; gap: 5px; align-items: center; }
+.ds-boot .ds-inline select { max-width: 18em; }
+.ds-boot .ds-inline input.num { width: 5.6em; }
+.ds-boot .ds-inline .ds-hint { margin: 0; }
+.ds-boot-words { max-width: 62rem; margin: 10px 0 8px; font-size: 12.5px; line-height: 1.55; }
+.ds-boot-words:empty { display: none; }
+.ds-boot-tables { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: flex-start; }
 .ds-families { display: grid; grid-template-columns: repeat(auto-fill, minmax(11em, 1fr)); gap: 3px 10px; margin: 6px 0 2px; }
 .ds-families label { display: flex; gap: 5px; align-items: center; font-size: 11.5px; cursor: pointer; }
 .ds-families label.unavailable { color: var(--text-muted); }
@@ -338,6 +485,8 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 /* results of data or settings that have since changed, until the next fit replaces them */
 #dsFitResults.stale { opacity: 0.45; }
 .ds-results-head { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 16px 0 8px; font-size: 12px; color: var(--text-secondary); }
+.ds-results-head select, .ds-results-head input[type="text"] { box-sizing: border-box; height: 25px; padding: 2px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12px var(--font-sans); }
+.ds-results-head input.num { width: 5.2em; font-family: var(--font-mono); }
 .ds-results-head h3 { margin: 0; font: 700 1rem var(--font-sans); color: var(--text-primary); }
 
 /* ---- the calculate tab ------------------------------------------------------------------- */
@@ -345,12 +494,32 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-calc .ds-card { overflow: hidden; }
 .ds-calc .ds-table-wrap { margin-top: 6px; }
 .ds-calc .ds-inline { margin: 0 0 6px; }
-.ds-calc .ds-inline input.num { width: 7.5em; padding: 3px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12.5px var(--font-mono); }
+.ds-calc .ds-inline input.num { width: 7.5em; }
 .ds-calc .ds-inline input.wide { width: 100%; flex: 1 1 14em; }
-.ds-calc .ds-inline select { padding: 3px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font-size: 12px; max-width: 100%; }
+.ds-calc .ds-inline select { max-width: 100%; }
+.ds-calc .ds-card-head .ds-link { font-weight: 400; }
 
 /* ---- help ----------------------------------------------------------------------------------- */
-.ds-help { max-width: 62rem; font-size: 13px; line-height: 1.6; color: var(--text-primary); }
+/* The sections beside the text. The pane scrolls, and is a size container so
+   that the list, which stays in view, can be as tall as it and no taller. */
+.ds-help { display: grid; grid-template-columns: 15.5rem minmax(0, 62rem); gap: 0 30px; align-items: start; container-type: size; font-size: 13px; line-height: 1.6; color: var(--text-primary); }
+.ds-help-nav { position: sticky; top: 0; display: flex; flex-direction: column; max-height: calc(100cqh - 4px); font-size: 12px; line-height: 1.4; }
+.ds-help-nav .ds-search { flex: none; width: 100%; }
+.ds-help-nav .ds-hint { flex: none; margin: 6px 0 2px; }
+.ds-help .ds-help-toc, .ds-help .ds-help-hits { flex: 0 1 auto; min-height: 0; margin: 8px 0 0; padding: 0; overflow-y: auto; list-style: none; overscroll-behavior: contain; }
+.ds-help .ds-help-toc[hidden], .ds-help .ds-help-hits[hidden] { display: none; }
+.ds-help .ds-help-toc li, .ds-help .ds-help-hits li { margin: 0; }
+.ds-help-toc a, .ds-help-hits a { display: block; padding: 3px 8px; border-left: 2px solid var(--border-color); color: var(--text-secondary); text-decoration: none; }
+.ds-help-toc li.sub a { padding-left: 20px; font-size: 11.5px; }
+.ds-help-toc a:hover, .ds-help-hits a:hover { background: var(--bg-surface); color: var(--text-primary); }
+.ds-help-toc a[aria-current], .ds-help-hits a[aria-current] { border-left-color: var(--accent-line); background: var(--bg-surface); color: var(--text-primary); font-weight: 600; }
+.ds-help-hits a { padding: 5px 8px 6px; overflow-wrap: anywhere; }
+.ds-help-hits a[aria-current] { font-weight: 400; }
+.ds-help-hits b { display: block; font-size: 11px; color: var(--text-muted); font-weight: 400; }
+.ds-help-hits mark { padding: 0 1px; border-radius: 2px; background: color-mix(in srgb, var(--color-kvot-bright) 45%, transparent); color: inherit; }
+.ds-help-toc a:focus-visible, .ds-help-hits a:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+/* a word looked for, where it stands */
+::highlight(ds-found) { background-color: #f3b87b; color: #161b22; }
 .ds-help h2 { margin: 4px 0 10px; font: 700 1.3rem var(--font-sans); }
 .ds-help h3 { margin: 24px 0 6px; font: 700 1.08rem var(--font-sans); scroll-margin-top: 8px; }
 .ds-help h4 { margin: 18px 0 4px; font: 700 0.95rem var(--font-sans); color: var(--color-kvot-accent); scroll-margin-top: 8px; }
@@ -361,7 +530,7 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-help table.ds-ref { border-collapse: collapse; margin: 4px 0 14px; font-size: 12px; }
 .ds-help table.ds-ref td, .ds-help table.ds-ref th { padding: 4px 14px 4px 0; vertical-align: top; text-align: left; border-bottom: 1px solid var(--table-border); }
 .ds-help table.ds-ref th { font-weight: 600; }
-.ds-help .ds-fam { margin: 0 0 6px; padding: 10px 14px 6px; border: 1px solid var(--border-color); border-radius: 9px; background: var(--bg-surface); }
+.ds-help .ds-fam { margin: 0 0 6px; padding: 10px 14px 6px; border: 1px solid var(--border-color); border-radius: 9px; background: var(--bg-surface); scroll-margin-top: 8px; }
 .ds-help .ds-fam h4 { margin-top: 2px; }
 .ds-help .ds-fam dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 6px 0 8px; font-size: 12.5px; }
 .ds-help .ds-fam dt { color: var(--text-secondary); }
@@ -374,21 +543,65 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 @media (max-width: 860px) {
   .ds-fit-top { grid-template-columns: 1fr; }
 }
+@media (max-width: 900px) {
+  /* no room for a column of sections: they come first, and shut when one is gone to */
+  .ds-help { display: block; container-type: normal; }
+  .ds-help-nav { position: static; max-height: none; margin: 0 0 14px; }
+  .ds-help .ds-help-toc { max-height: 13rem; border: 1px solid var(--border-color); border-radius: 6px; }
+  .ds-help .ds-help-hits { max-height: 45vh; border: 1px solid var(--border-color); border-radius: 6px; }
+  .ds-help-toc a, .ds-help-hits a { border-left-color: transparent; }
+}
+/* A phone: one column that scrolls, the tabs at its top. The list of
+   distributions with its editor is a tab of its own, the first, with the
+   distributions drawn small above it. */
 @media (max-width: 760px) {
-  .ds { grid-template-columns: 1fr; grid-template-rows: auto 1fr; overflow: auto; height: auto; min-height: 100%; }
-  .ds-side { height: auto; border-right: 0; border-bottom: 1px solid var(--border-color); }
-  .ds-side-scroll { overflow: visible; }
+  .content { overflow-x: hidden; overflow-y: auto; }
+  .ds { display: flex; flex-direction: column; height: auto; min-height: 100%; overflow: visible; }
+  .ds-side, .ds-main { display: contents; }
   .ds-resize { display: none; }
-  .ds-main { margin-left: 0; padding-left: 0; height: auto; min-height: 70vh; overflow: visible; }
-  .ds-tabbar { margin-left: 0; padding-left: 0; }
-  .ds-pane { padding: 10px 10px 24px; overflow: visible; }
+  .ds-tabbar { order: -2; position: sticky; top: 0; z-index: 6; margin-left: 0; padding-left: 0; }
+  .ds-offer { order: -1; }
+  .ds-phoneonly { display: inline-block; }
+  .ds-side-scroll { display: none; overflow: visible; padding: 10px 14px 24px; background: var(--bg-primary); }
+  .ds.side-open .ds-side-scroll { display: block; }
+  .ds-preview { height: 92px; margin: 0 0 4px; padding: 6px 8px 4px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); }
+  /* the line that says what was done: at the foot of the screen, while it says something */
+  .ds-side-foot { order: 9; position: sticky; bottom: 0; z-index: 6; margin-top: auto; }
+  .ds-side-foot:has(.ds-status:empty) { display: none; }
+  .ds-pane { flex: none; padding: 10px 12px 24px; overflow: visible; }
+  /* a place of the Help gone to comes under the tabs, not behind them */
+  .ds-help h3, .ds-help h4, .ds-help .ds-fam { scroll-margin-top: 52px; }
   .ds-plot { height: 330px; }
   .ds-plot.small { height: 250px; }
+  /* the chart first, then how it is drawn */
+  #pane-chart:not([hidden]) { display: flex; flex-direction: column; }
+  #pane-chart > * { flex: none; }
+  #pane-chart > .ds-toolbar.quiet { order: 1; margin-top: 8px; }
+  #pane-chart > .ds-strip { order: 2; }
+  .ds-calc .ds-card { padding: 10px; }
+  /* what a finger presses */
+  .ds-swatch, .ds-remove { width: 30px; height: 30px; }
+  .ds-iconbtn { width: 34px; height: 30px; }
+  .ds-btn.small, .ds-toolbar .ds-btn.small { height: 30px; padding: 0 11px; font-size: 12.5px; }
+  .ds-tabs button { padding: 9px 12px; font-size: 13px; }
+  .ds-menu-item { padding: 10px 12px; font-size: 14px; }
+  .ds-pop { width: 22rem; }
+  .ds-pop input[type="text"] { width: 5em; height: 30px; }
+  .ds-seg span { padding: 6px 10px; font-size: 12.5px; }
   /* no zoom on iOS: fields of 16px */
   .ds-row input[type="text"], .ds-row input[type="number"], .ds-row select, .ds-row textarea,
   .ds-field input, .ds-known-row select, .ds-known-row input, .ds-drop textarea,
-  .ds-toolbar select, .ds-toolbar input[type="text"], .ds-toolbar input[type="number"],
-  .ds-calc .ds-inline input.num, .ds-calc .ds-inline select, .ds-input,
+  .ds-toolbar select, .ds-toolbar input[type="text"], .ds-toolbar input[type="search"], .ds-toolbar.quiet select, .ds-toolbar.quiet input[type="text"],
+  .ds-card .ds-inline input.num, .ds-card .ds-inline select, .ds-input,
   .ds-results-head select, .ds-results-head input[type="text"],
+  .ds-corr-row select, .ds-corr-row input, .ds-pop input[type="text"], .ds-search,
   .ds-fit-top select, .ds-fit-top input[type="text"] { font-size: 16px; }
+  .ds-toolbar select, .ds-toolbar input[type="text"], .ds-toolbar input[type="search"], .ds-toolbar.quiet select, .ds-toolbar.quiet input[type="text"],
+  .ds-card .ds-inline input.num, .ds-card .ds-inline select, .ds-corr-row select, .ds-corr-row input { height: 32px; }
+  /* a window takes the screen */
+  .ds-dialog { width: 100vw; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
+  .ds-dialog-head { padding: 10px 8px 6px 14px; }
+  .ds-dialog > .ds-toolbar, .ds-dialog > .ds-hint { padding-left: 14px; padding-right: 14px; }
+  .ds-pick-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); padding: 2px 14px 18px; }
+  .ds-code { margin: 0 14px 14px; }
 }

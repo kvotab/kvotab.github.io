@@ -18,14 +18,24 @@
    The first, the histogram and the cumulative table are one object
    (piecewiseLinear); the ecdf and the probability table another
    (pointMasses). Each returns the same functions a family has, with the
-   parameters bound in.
+   parameters bound in, and a continuous one the panels between which its
+   density is smooth, for the integrals of expect.js.
    ========================================================================== */
 
-import { normCdf, normSf, normPdf } from './special.js';
+import { normCdf, normSf, normPdf, LN_SQRT_2PI } from './special.js';
 import { brentRoot, integrate } from './numeric.js';
 import { sampleQuantile, fromRawMoments } from './kit.js';
 
 /* ---- piecewise-linear cumulative curves -------------------------------------- */
+
+/* Increasing values, those that are the same but for the rounding of a sum
+   (0.1 + 0.2 and 0.3) made the same: between them there is no other value
+   to speak of, and no density. */
+function tied(values) {
+  const xs = Array.from(values);
+  for (let i = 1; i < xs.length; i++) if (xs[i] - xs[i - 1] <= 1e-14 * Math.abs(xs[i])) xs[i] = xs[i - 1];
+  return xs;
+}
 
 /**
  * The distribution whose CDF is the straight lines through (xs[i], Fs[i]),
@@ -33,21 +43,25 @@ import { sampleQuantile, fromRawMoments } from './kit.js';
  * jumps: that is a mass at the point (an atom), which the density leaves
  * out and everything else includes.
  */
-export function piecewiseLinear(xs, Fs) {
+export function piecewiseLinear(values, Fs) {
+  const xs = tied(values);
   const n = xs.length;
   const lo = xs[0];
   const hi = xs[n - 1];
-  /* the last index i with xs[i] <= x */
+  /* the last index i with xs[i] <= x: who asks for many values asks for them in order, so most are in the piece of the
+     one before or in the next */
+  let latest = 0;
   const locate = (x) => {
     let a = 0;
     let b = n - 1;
-    if (x < xs[0]) return -1;
-    if (x >= xs[b]) return b;
+    if (x < lo) return -1;
+    if (x >= hi) return b;
+    for (let i = latest; i < latest + 2 && i < b; i++) if (xs[i] <= x && x < xs[i + 1]) return (latest = i);
     while (b - a > 1) {
       const m = (a + b) >> 1;
       if (xs[m] <= x) a = m; else b = m;
     }
-    return a;
+    return (latest = a);
   };
   const cdf = (x) => {
     if (x < lo) return 0;
@@ -107,6 +121,49 @@ export function piecewiseLinear(xs, Fs) {
   const m2 = centralMoment(2, mean);
   const m3 = centralMoment(3, mean);
   const m4 = centralMoment(4, mean);
+  /* the mean and the variance of ln x, over the pieces the same way; none
+     when a value is below zero, and an infinite mean with a mass at zero */
+  const logMoments = () => {
+    if (!(lo >= 0)) return undefined;
+    const over = (of) => {
+      let s = 0;
+      for (let i = 0; i < n - 1; i++) { const m = Fs[i + 1] - Fs[i]; if (m > 0) s += m * of(xs[i], xs[i + 1]); }
+      return s;
+    };
+    const el = over(meanLog);
+    return [el, over((a, b) => meanSquaredLog(a, b, el))];
+  };
+  /* E[X; from < X <= to] */
+  const partOfMean = (from, to) => {
+    let s = 0;
+    for (let i = 0; i < n - 1; i++) {
+      const m = Fs[i + 1] - Fs[i];
+      const w = xs[i + 1] - xs[i];
+      if (!(w > 0)) { if (xs[i] > from && xs[i] <= to) s += m * xs[i]; continue; }
+      const a = Math.max(xs[i], from);
+      const b = Math.min(xs[i + 1], to);
+      if (b > a) s += m * ((b - a) / w) * (a + (b - a) / 2);
+    }
+    return s;
+  };
+  /* the distribution between two bounds, one of the same kind, and how much
+     of this one it holds: a mass at a bound is kept */
+  const within = (from, to) => {
+    const a = Math.max(from, lo);
+    const b = Math.min(to, hi);
+    if (!(b >= a)) return null;
+    const F0 = cdfLeft(a);
+    const mass = cdf(b) - F0;
+    if (!(mass > 0)) return null;
+    const x = [a];
+    const F = [F0];
+    const then = (v, f) => { if (v > x[x.length - 1] || f > F[F.length - 1]) { x.push(v); F.push(f); } };
+    then(a, cdf(a));
+    for (let i = 0; i < n; i++) if (xs[i] > a && xs[i] < b) then(xs[i], Fs[i]);
+    then(b, cdfLeft(b));
+    then(b, cdf(b));
+    return { mass, e: piecewiseLinear(x, F.map((f) => (f - F0) / mass)) };
+  };
   let entropy = 0;
   let hasAtom = false;
   let modeX = lo;
@@ -124,9 +181,31 @@ export function piecewiseLinear(xs, Fs) {
     logpdf: (x) => Math.log(pdf(x)), quantile, isf: (q) => quantile(1 - q),
     moments: { mean, variance: m2, skewness: m3 / Math.pow(m2, 1.5), kurtosis: m4 / (m2 * m2) - 3 },
     entropy: hasAtom ? NaN : entropy,
+    logMoments: logMoments(),
     mode: modeX,
     atoms: hasAtom,
+    panels: () => ({ xs, smooth: false }),
+    partOfMean,
+    within,
+    moved: (s) => piecewiseLinear(xs.map((x) => x + s), Fs),
   };
+}
+
+/* The mean of ln x and of (ln x - c)^2 over [a, b], x uniform there: from
+   the antiderivatives, and where a and b are nearly the same, so that those
+   cancel, by three nodes. */
+const NODES3 = [[0.5 - Math.sqrt(0.15), 5 / 18], [0.5, 8 / 18], [0.5 + Math.sqrt(0.15), 5 / 18]];
+const near = (a, b) => b - a <= 0.003 * b;
+function meanLog(a, b) {
+  if (!(b > a)) return Math.log(a);
+  if (near(a, b)) return NODES3.reduce((s, [t, w]) => s + w * Math.log(a + (b - a) * t), 0);
+  return (b * Math.log(b) - (a > 0 ? a * Math.log(a) : 0)) / (b - a) - 1;
+}
+function meanSquaredLog(a, b, c) {
+  if (!(b > a)) return (Math.log(a) - c) ** 2;
+  if (near(a, b)) return NODES3.reduce((s, [t, w]) => s + w * (Math.log(a + (b - a) * t) - c) ** 2, 0);
+  const G = (x) => { const l = Math.log(x) - c; return x * (l * l - 2 * l + 2); };
+  return (G(b) - (a > 0 ? G(a) : 0)) / (b - a);
 }
 
 /** The interpolated empirical distribution of a sorted sample. */
@@ -251,15 +330,28 @@ export function kde(sorted, h, log = false) {
   const wt = (i) => (weights ? weights[i] : 1 / n);
   const cutoff = 9;
   /* the kernels within reach of y, found by binary search on the sorted centres */
-  const span = (y) => {
+  const span = (y, reach = cutoff * h) => {
     let a = 0; let b = m;
-    const left = y - cutoff * h;
+    const left = y - reach;
     while (a < b) { const mid = (a + b) >> 1; if (centres[mid] < left) a = mid + 1; else b = mid; }
     const start = a;
     a = start; b = m;
-    const right = y + cutoff * h;
+    const right = y + reach;
     while (a < b) { const mid = (a + b) >> 1; if (centres[mid] <= right) a = mid + 1; else b = mid; }
     return [start, a];
+  };
+  /* ln of the density: the kernels that count beside the nearest one, as
+     parts of it, so that it is there however far off y is */
+  const logDensityY = (y) => {
+    if (!Number.isFinite(y)) return -Infinity;
+    const [i] = span(y, 0);   // the first centre at or above y
+    const near = i === m || (i > 0 && y - centres[i - 1] < centres[i] - y) ? i - 1 : i;
+    const z0 = Math.abs(y - centres[near]) / h;
+    const [s, e] = span(y, h * Math.sqrt(z0 * z0 + cutoff * cutoff));
+    let f = 0;
+    /* very far out rounding may leave even the nearest one out of reach */
+    for (let k = Math.min(s, near); k < Math.max(e, near + 1); k++) { const z = Math.abs(y - centres[k]) / h; f += wt(k) * Math.exp((z0 - z) * (z0 + z) / 2); }
+    return Math.log(f / h) - z0 * z0 / 2 - LN_SQRT_2PI;
   };
   const densityY = (y) => {
     const [s, e] = span(y);
@@ -337,6 +429,23 @@ export function kde(sorted, h, log = false) {
     moments.variance *= scale * scale;
     moments.mean = scale;
   }
+  /* the panels: two bandwidths wide over all the kernels reach (of ln x no
+     wider than a half, since they are used in x), and one over each gap
+     beyond that */
+  let panels = null;
+  const panelsOf = () => {
+    const step = log ? Math.min(2 * h, 0.5) : 2 * h;
+    const ys = [];
+    for (let i = 0; i < m;) {
+      const from = centres[i] - cutoff * h;
+      while (i + 1 < m && centres[i + 1] - centres[i] <= 2 * cutoff * h) i++;
+      const wide = centres[i] + cutoff * h - from;
+      const k = Math.ceil(wide / step);
+      for (let j = 0; j <= k; j++) ys.push(from + wide * j / k);
+      i++;
+    }
+    return { xs: log ? ys.map(Math.exp) : ys, smooth: true };
+  };
   const d = log ? {
     kind: 'continuous',
     support: [0, Infinity],
@@ -355,7 +464,8 @@ export function kde(sorted, h, log = false) {
     quantile: (u) => quantileY(u, false),
     isf: (q) => quantileY(q, true),
   };
-  d.logpdf = (x) => Math.log(d.pdf(x));
+  d.logpdf = log ? (x) => (x > 0 ? logDensityY(Math.log(x)) - Math.log(x) : -Infinity) : logDensityY;
+  d.panels = () => (panels || (panels = panelsOf()));
   d.moments = moments;
   d.h = h;
   /* For draws: the inverse of a table of the CDF at 8,192 points across the

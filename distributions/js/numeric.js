@@ -449,17 +449,165 @@ export function integrate(f, a, b, opts = {}) {
  * largest of its own magnitude and `scale[i]`). `breaks` splits (0, 1)
  * where the integrand has a kink or a jump (a quantile function at a
  * density's corner), so that each piece is smooth inside, which is what
- * the method needs. At t = 6 the points are 1e-275 from the ends: far
- * enough for a heavy tail's share of a moment, and still a double.
+ * the method needs. The last points are 1e-275 from the ends, still a
+ * double; what a moment that hardly exists has beyond them (the mean of a
+ * Pareto tail of 1.01) is added by the power it goes to the end with.
  */
 export function integrate01Vec(f, dims, opts = {}) {
-  const rtol = opts.rtol ?? 1e-10;
-  const maxLevel = opts.maxLevel ?? 8;
-  const tmax = opts.tmax ?? 6;
-  const scale = opts.scale || new Array(dims).fill(0);
   const cuts = [0, ...(opts.breaks || []).filter((b) => b > 1e-12 && b < 1 - 1e-12).sort((a, b) => a - b), 1];
-  const pieces = [];
-  for (let i = 0; i + 1 < cuts.length; i++) if (cuts[i + 1] > cuts[i]) pieces.push([cuts[i], cuts[i + 1]]);
+  return overPieces({ cuts, unit: true }, f, dims, opts);
+}
+
+/**
+ * Integrals over [cuts[0], cuts[n]] of a vector of integrands at once,
+ * f(x) giving them, piece by piece between the increasing cuts, by the same
+ * rule, or with `smooth` set by a few nodes in each piece and in the halves
+ * of those where they are not enough. With `weights`, one for each piece, f
+ * counts so many times there, and is given it as its third argument; a piece
+ * of no weight is left out.
+ */
+export function integrateCutsVec(f, cuts, dims, opts = {}) {
+  return overPieces({ cuts, weights: opts.weights }, f, dims, opts);
+}
+
+/* As good as the ends of a piece, and inside it. */
+const END = 1e-6;
+
+/* A rule on (0, 1) from half its nodes and their weights: the nodes from either end, their weights, what each adds to
+   the coefficients of `orders` in the integrand's sum of Legendre polynomials, and its part in what the polynomial
+   through them all is at the two ends (none for a rule with nodes there). The first order that the rule has wrong is
+   `steps` steps on from the last of `orders`, of two orders each where there are four of them, of one where three. */
+function ruleOf(half, orders, steps) {
+  const legendre = (k, x) => { let [p, q] = [1, x]; for (let j = 1; j < k; j++) [p, q] = [q, ((2 * j + 1) * x * q - j * p) / (j + 1)]; return q; };
+  const all = half.flatMap(([t, w]) => [[t, 1 - t, w], [1 - t, t, w]]);
+  const at = (x, t) => all.reduce((s, [v]) => (v === t ? s : s * (x - v) / (t - v)), 1);
+  return {
+    t: all.map(([t]) => t), tc: all.map(([, tc]) => tc), w: all.map(([, , w]) => w), first: half[0][0], orders: orders.length, steps,
+    terms: all.map(([t, , w]) => orders.map((k) => (2 * k + 1) * w * legendre(k, 2 * t - 1))),
+    ends: half[0][0] > END ? all.map(([t]) => [at(END, t), at(1 - END, t)]) : null,
+  };
+}
+/* Gauss and Legendre's with eight nodes, and Lobatto's with four, of which two are the ends, or as good as: the weights
+   are those that nodes there have. */
+const GAUSS = ruleOf([[0.019855071751231884, 0.05061426814518813], [0.10166676129318664, 0.11119051722668724], [0.2372337950418355, 0.15685332293894364], [0.4082826787521751, 0.181341891689181]], [4, 5, 6, 7], 5);
+const OUTER = 1 / 15 / ((1 - 2 * END) ** 2 - 0.2);
+const LOBATTO = ruleOf([[END, OUTER], [0.5 - Math.sqrt(0.05), 0.5 - OUTER]], [1, 2, 3], 4);
+
+/* The integrals over one piece by a rule, and how far off each may be, into
+   `values` and `offs` from `to` on: the highest terms of the integrand there,
+   and what is left of them where the rule goes wrong, at the rate at which
+   they fall (if they fall slowly, as at a corner, that is no rate to go by:
+   then what is left after one step more). A corner or a jump between an end
+   and the node next to it is in no term, but the integrand is then not at the
+   end what the nodes make it. What the rounding of the integrand can make of
+   any of that is nothing. */
+function byRule(rule, [a, b, rest, weight], f, dims, { size, sums, missed }, values, offs, to) {
+  const len = b - a;
+  /* one so short that a value next to an end is the end has no room for a corner */
+  const short = len <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+  const { t, tc, w, steps, first, orders, terms, ends } = short ? GAUSS : rule;
+  for (const work of [size, sums, missed]) work.fill(0);
+  for (let i = 0; i < t.length; i++) {
+    const vals = f(a + len * t[i], rest + len * tc[i], weight);
+    for (let k = 0; k < dims; k++) {
+      const v = len * weight * vals[k];
+      if (!Number.isFinite(v)) continue;
+      values[to + k] += w[i] * v;
+      size[k] += w[i] * Math.abs(v);
+      for (let j = 0; j < orders; j++) sums[4 * k + j] += terms[i][j] * v;
+      if (ends) { missed[2 * k] += ends[i][0] * v; missed[2 * k + 1] += ends[i][1] * v; }
+    }
+  }
+  if (ends && !short) {
+    for (let i = 0; i < 2; i++) {
+      const vals = i ? f(b - len * END, rest + len * END, weight) : f(a + len * END, rest + len * (1 - END), weight);
+      for (let k = 0; k < dims; k++) missed[2 * k + i] = Math.abs(len * weight * vals[k] - missed[2 * k + i]);
+    }
+  } else missed.fill(0);
+  for (let k = 0; k < dims; k++) {
+    const term = (j) => Math.abs(sums[4 * k + j]);
+    /* two by two; of three, the middle one may by chance be next to nothing */
+    const high = orders === 4 ? term(2) + term(3) : Math.max(term(1), term(2));
+    const fall = orders === 4 ? high / (term(0) + term(1)) : Math.max(term(1) / term(0), Math.sqrt(term(2) / term(0)));
+    const rate = fall < 1 ? fall : 1;
+    let e = high * rate ** (rate < 0.05 ? steps : 1);
+    for (let i = 0; i < 2; i++) { const d = missed[2 * k + i]; if (d > 10 * high * rate && d < Infinity) e = Math.max(e, first * d); }
+    offs[to + k] = e > 1e-12 * size[k] ? e : 0;
+  }
+}
+
+/* The integrals over `count` pieces, many, or few within which little
+   changes: a few nodes in each, and as many in either half of one where they
+   are not enough (a corner of the integrand, a logarithm at 0). There are
+   only so many halvings, and the pieces that are off by most come first, so
+   that what no halving settles does not take them from what one does. */
+function byPieces(piece, count, f, dims, rtol, scale) {
+  const work = { size: new Float64Array(dims), sums: new Float64Array(4 * dims), missed: new Float64Array(2 * dims) };
+  /* what one piece may be off by, for the errors of all to come to rtol */
+  const each = rtol / Math.sqrt(count);
+  /* over the pieces that are done, and those that are not */
+  const sum = new Float64Array(dims);
+  const open = [];
+  const look = (rule, n, at) => {
+    const values = new Float64Array(n * dims);
+    const offs = new Float32Array(n * dims);
+    const whole = sum.slice();
+    for (const { value } of open) for (let k = 0; k < dims; k++) whole[k] += value[k];
+    for (let i = 0; i < n; i++) {
+      byRule(rule, at(i), f, dims, work, values, offs, i * dims);
+      for (let k = 0; k < dims; k++) whole[k] += values[i * dims + k];
+    }
+    const limit = Array.from(whole, (v, k) => each * Math.max(Math.abs(v), scale[k]) || 1e-300);
+    for (let i = 0; i < n; i++) {
+      let by = 0;
+      for (let k = 0; k < dims; k++) by = Math.max(by, offs[i * dims + k] / limit[k]);
+      if (by > 1) open.push({ by, piece: at(i), value: values.slice(i * dims, (i + 1) * dims) });
+      else for (let k = 0; k < dims; k++) sum[k] += values[i * dims + k];
+    }
+  };
+  look(count > 1000 ? LOBATTO : GAUSS, count, piece);
+  for (let left = 4000; open.length && left > 0;) {
+    const n = Math.min(open.length, Math.ceil(left / 4));
+    if (n < open.length) open.sort((p, q) => q.by - p.by);
+    left -= n;
+    const halves = open.splice(0, n).flatMap(({ piece: [a, b, rest, weight] }) => {
+      const m = (a + b) / 2;
+      return [[a, m, rest + (b - m), weight], [m, b, rest, weight]];
+    });
+    look(GAUSS, halves.length, (i) => halves[i]);
+  }
+  for (const { value } of open) for (let k = 0; k < dims; k++) sum[k] += value[k];
+  return sum;
+}
+
+/* The integrals over the pieces between the cuts, each with the weight f has
+   there; `unit` says that they are of (0, 1), and what is left above a piece
+   is then known too. A few are refined all together; many (data joined by
+   lines), and those said to be `smooth`, one by one, except the two at the
+   ends of (0, 1), where the integrand may have no bound. */
+const MANY = 40;
+/* The last node of the rule, and where what is beyond it ends; and minus the
+   logarithm of what is left to the end of a piece at a node. */
+const LAST = 6;
+const FAR = 20;
+const left = (t) => Math.PI * Math.sinh(t);
+
+function overPieces({ cuts, weights, unit = false }, f, dims, opts) {
+  const rtol = opts.rtol ?? 1e-10;
+  const scale = opts.scale || new Array(dims).fill(0);
+  const piece = (i) => [cuts[i], cuts[i + 1], unit ? 1 - cuts[i + 1] : 0, weights ? weights[i] : 1];
+  const all = [];
+  for (let i = 0; i + 1 < cuts.length; i++) if (cuts[i + 1] > cuts[i] && !(weights && !(weights[i] > 0))) all.push(i);
+  if (!all.length) return new Array(dims).fill(0);
+  let pieces = all;
+  let settled = null;
+  if (opts.smooth || all.length > MANY) {
+    pieces = unit ? [all[0], ...(all.length > 1 ? [all[all.length - 1]] : [])] : [];
+    const inside = unit ? all.slice(1, -1) : all;
+    settled = byPieces((i) => piece(inside[i]), inside.length, f, dims, rtol, scale);
+    if (!pieces.length) return Array.from(settled);
+  }
+  pieces = pieces.map(piece);
   let h = 0.5;
   const sum = new Float64Array(dims);
   const add = (vals, w) => {
@@ -468,36 +616,48 @@ export function integrate01Vec(f, dims, opts = {}) {
       if (Number.isFinite(v)) sum[i] += v;
     }
   };
-  /* a node t of (0, 1) and its complement, in each piece [a, b] */
-  const at = (t, tc, w) => {
-    for (const [a, b] of pieces) {
-      const len = b - a;
-      add(f(a + len * t, (1 - b) + len * tc), w * len);
-    }
-  };
+  /* a node t of (0, 1) and its complement, in each piece [a, b]: what the integrands are there */
+  const at = (t, tc, w) => pieces.map(([a, b, rest, weight]) => {
+    const len = b - a;
+    const vals = f(a + len * t, rest + len * tc, weight);
+    add(vals, w * len * weight);
+    return vals;
+  });
   at(0.5, 0.5, Math.PI / 4);
   const term = (t) => {
     const s = 0.5 * Math.PI * Math.sinh(t);
     const e = Math.exp(-2 * s);
     const small = e / (1 + e);
-    if (small === 0) return;
     const large = 1 / (1 + e);
     const w = Math.PI * Math.cosh(t) * e / ((1 + e) * (1 + e));
-    at(small, large, w);
-    at(large, small, w);
+    return [at(small, large, w), at(large, small, w)];
   };
-  for (let k = 1; k * h <= tmax; k++) term(k * h);
+  const first = [];
+  for (let k = 1; k * h <= LAST; k++) first.push(term(k * h));
+  /* one that goes to an end like what is left to it to a power near -1 has more beyond the last node than rounding:
+     there it goes on as it went from the node before to that one */
+  const [before, last] = first.slice(-2);
+  const onward = [];
+  last.forEach((ends, side) => ends.forEach((vals, i) => vals.forEach((v, k) => {
+    const power = Math.log(v / before[side][i][k]) / (left(LAST) - left(LAST - h));
+    const [a, b, , weight] = pieces[i];
+    if (power < 1 && (1 - power) * left(LAST) < 36) onward.push({ k, power, v: v * (b - a) * weight });
+  })));
+  const beyond = (t) => { for (const { k, power, v } of onward) sum[k] += v * Math.PI * Math.cosh(t) * Math.exp((power - 1) * left(t) - power * left(LAST)); };
+  const end = onward.length ? FAR : LAST;
+  for (let k = LAST / h + 1; k * h <= end; k++) beyond(k * h);
   let estimate = Array.from(sum, (v) => v * h);
-  for (let level = 1; level <= maxLevel; level++) {
+  for (let level = 1; level <= 8; level++) {
     h /= 2;
-    for (let k = 1; k * h <= tmax; k += 2) term(k * h);
+    for (let k = 1; k * h <= end; k += 2) (k * h <= LAST ? term : beyond)(k * h);
     const next = Array.from(sum, (v) => v * h);
     let done = true;
     for (let i = 0; i < dims; i++) {
-      if (Math.abs(next[i] - estimate[i]) > rtol * Math.max(Math.abs(next[i]), scale[i])) done = false;
+      const whole = settled ? next[i] + settled[i] : next[i];
+      if (Math.abs(next[i] - estimate[i]) > rtol * Math.max(Math.abs(whole), scale[i])) done = false;
     }
     estimate = next;
     if (done && level >= 2) break;
   }
-  return estimate;
+  return settled ? estimate.map((v, i) => v + settled[i]) : estimate;
 }

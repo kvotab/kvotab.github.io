@@ -1,17 +1,22 @@
 /* ==========================================================================
-   distributions.html: THE FAMILIES IN THE HELP
+   distributions.html: THE HELP
 
-   One card per family, made from its own definition (families.js), so that
-   the Help cannot disagree with what the page computes: its parameters,
-   density and distribution function, mean and variance, its
+   The families: one card each, made from its own definition (families.js),
+   so that the Help cannot disagree with what the page computes: its
+   parameters, density and distribution function, mean and variance, its
    parameterisations, how it is fitted, and the same distribution in SciPy.
    The formulas are typeset by MathJax, which is fetched the first time the
    Help is opened.
+
+   And the way about in it: the sections listed beside the text, the one
+   being read marked, a search over all of it (helpfind.js), and an address
+   for every section and family (distributions.html#help-fit, #fam-gamma).
    ========================================================================== */
 
 import { FAMILIES, GROUPS, parameterisationsOf } from './families.js';
 import { DOMAINS, symbolOf } from './kit.js';
 import { el, loadScript } from './dom.js';
+import { search, wordsOf, found } from './helpfind.js';
 
 const MATHJAX = {
   src: 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js',
@@ -75,8 +80,8 @@ function card(fam) {
   return box;
 }
 
-/** The family cards, grouped, into a container; then typeset. */
-export function buildHelp(container) {
+/* The family cards, grouped, into a container; then typeset. */
+function buildFamilies(container) {
   container.replaceChildren();
   const toc = el('ul', { class: 'ds-toc' });
   for (const [g, glabel] of GROUPS) {
@@ -96,7 +101,146 @@ export function buildHelp(container) {
     }
   }
   container.prepend(toc);
-  loadMathJax().then((MJ) => MJ.typesetPromise([container])).catch(() => {
+  return loadMathJax().then((MJ) => MJ.typesetPromise([container])).catch(() => {
     container.prepend(el('p', { class: 'ds-hint', text: 'The formulas are shown as TeX: MathJax, which draws them, could not be loaded.' }));
   });
+}
+
+/**
+ * The Help's list of sections, its search and its addresses.
+ *
+ * @param {function()} show   opens the Help tab
+ */
+export function setupHelp(show) {
+  const $ = (id) => document.getElementById(id);
+  const pane = $('pane-help');
+  const text = $('dsHelpText');
+  const box = $('dsHelpSearch');
+  let typeset = null;        // when the formulas are drawn, from the first time the Help is opened
+  let links = [];            // [{ a, h }] of the list, in the text's order
+  let blocks = null;         // what the search looks through: { title, text, heading, node }
+  let hits = [];
+  let moved = false;         // whether the reader has scrolled since the last place was gone to
+  let open = false;          // whether the Help is the tab that is open
+
+  /** Everything that is made the first time the Help is opened. */
+  function build() {
+    open = true;
+    if (typeset) return;
+    typeset = buildFamilies($('dsHelpFamilies'));
+    links = [...text.querySelectorAll('h3[id], h4[id^="help-"]')].map((h) => {
+      const a = el('a', { href: `#${h.id}`, 'data-on-click': 'ds:helpLink', text: h.textContent });
+      $('dsHelpToc').append(el('li', { class: h.tagName === 'H4' ? 'sub' : '' }, a));
+      return { a, h };
+    });
+    /* the pane scrolls, or, on a phone, what holds it */
+    for (const box of [pane, pane.closest('.content')]) if (box) box.addEventListener('scroll', spy, { passive: true });
+    for (const what of ['wheel', 'touchmove', 'keydown', 'pointerdown']) pane.addEventListener(what, () => { moved = true; }, { passive: true });
+    spy();
+  }
+
+  /* The section at the top of the pane, under the tabs, marked in the list. */
+  function spy() {
+    if (!links.length || pane.hidden) return;
+    const top = Math.max(pane.getBoundingClientRect().top, document.querySelector('.ds-tabbar').getBoundingClientRect().bottom) + 60;
+    let at = links[0];
+    for (const l of links) if (l.h.getBoundingClientRect().top <= top) at = l;
+    if (pane.scrollTop > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) at = links[links.length - 1];
+    for (const l of links) { if (l === at) l.a.setAttribute('aria-current', 'true'); else l.a.removeAttribute('aria-current'); }
+  }
+
+  const setAddress = (id) => window.history.replaceState(null, '', `${location.pathname}${location.search}${id ? `#${id}` : ''}`);
+
+  /** Go to a heading or a family by its id; false when there is none. */
+  function go(id) {
+    show();
+    const h = document.getElementById(id);
+    if (!h || !text.contains(h)) return false;
+    const there = () => { h.scrollIntoView({ block: 'start' }); spy(); };
+    there();
+    setAddress(id);
+    /* the formulas, once drawn, move what is below them */
+    moved = false;
+    typeset.then(() => { if (!moved && !pane.hidden) there(); });
+    return true;
+  }
+
+  /* ---- the search ---- */
+  function readBlocks() {
+    if (blocks) return;
+    blocks = [];
+    let title = '';
+    for (const node of text.querySelectorAll('h2, h3, h4, p, li, tr, .ds-fam dd')) {
+      const heading = /^H[234]$/.test(node.tagName);
+      if (heading) title = node.textContent;
+      if (node.closest('.ds-toc') || node.querySelector('p, li, mjx-container')) continue;
+      const words = (node.tagName === 'TR' ? [...node.cells].map((c) => c.textContent).join(' — ') : node.textContent).replace(/\s+/g, ' ').trim();
+      if (words && !words.startsWith('\\(')) blocks.push({ title, text: words, heading, node });
+    }
+  }
+
+  const mark = typeof window.Highlight === 'function' && window.CSS && CSS.highlights;
+  function unmark() { if (mark) CSS.highlights.delete('ds-found'); }
+
+  /* The words where they stand in a place, by the browser's own highlights. */
+  function markIn(node) {
+    unmark();
+    if (!mark) return;
+    const words = wordsOf(box.value);
+    const ranges = [];
+    const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      for (const w of words) for (const [a, b] of found(walk.currentNode.data, [w]) || []) { const r = new Range(); r.setStart(walk.currentNode, a); r.setEnd(walk.currentNode, b); ranges.push(r); }
+    }
+    if (ranges.length) CSS.highlights.set('ds-found', new window.Highlight(...ranges));
+  }
+
+  function find() {
+    readBlocks();
+    const typed = box.value.trim();
+    const { total, hits: got } = search(blocks, typed);
+    hits = got;
+    $('dsHelpToc').hidden = !!typed;
+    $('dsHelpHits').hidden = !typed;
+    $('dsHelpFound').hidden = !typed;
+    if (!typed) unmark();
+    $('dsHelpFound').textContent = !total ? 'Nothing in the Help has all these words.' : `${total} place${total === 1 ? '' : 's'}${total > hits.length ? `, the first ${hits.length} listed` : ''}`;
+    $('dsHelpHits').replaceChildren(...hits.map((h, i) => el('li', {}, el('a', { href: '#', 'data-i': i, 'data-on-click': 'ds:helpHit' },
+      h.heading ? null : el('b', { text: h.title }), ...h.line.map(([t, on]) => (on ? el('mark', { text: t }) : t))))));
+  }
+
+  registerActions({
+    'ds:helpLink': (ev, a) => { ev.preventDefault(); go(a.getAttribute('href').slice(1)); },
+    'ds:helpSearch': find,
+    'ds:helpHit': (ev, a) => {
+      ev.preventDefault();
+      const { node } = blocks[hits[Number(a.dataset.i)].index];
+      node.scrollIntoView({ block: /^H/.test(node.tagName) ? 'start' : 'center' });
+      moved = true;
+      markIn(node);
+      for (const x of $('dsHelpHits').querySelectorAll('[aria-current]')) x.removeAttribute('aria-current');
+      a.setAttribute('aria-current', 'true');
+    },
+  });
+  box.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && box.value) { ev.preventDefault(); box.value = ''; find(); }
+    if (ev.key === 'Enter' && hits.length) { ev.preventDefault(); $('dsHelpHits').querySelector('a').click(); }
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== '/' || pane.hidden || ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.closest('input, textarea, select, dialog')) return;
+    ev.preventDefault();
+    box.focus();
+    box.select();
+  });
+
+  return {
+    build, go,
+    /** The Help is left: its address goes too. */
+    leave() {
+      if (!open) return;
+      open = false;
+      unmark();
+      if (/^#(help|fams?)-/.test(location.hash)) setAddress('');
+    },
+  };
 }

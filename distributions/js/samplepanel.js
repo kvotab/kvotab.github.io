@@ -7,19 +7,24 @@
    histograms in the chart when asked, and saved as CSV or Excel, copied, or
    handed to the Fit tab.
 
-   A sample is a function of its distribution, n, the scheme, the seed and
-   the distribution's letter, so it is not stored: it is drawn again when
-   the page opens. Draws are taken only while this tab is open or the chart
-   shows them, by themselves up to 200,000 values in all and with Draw
-   above that; a sample whose distribution or settings have changed since is
-   not shown.
+   The draws of different distributions are independent, or in an order that
+   has the rank correlations asked for between them (corrpanel.js).
+
+   A sample is a function of its distribution, n, the scheme, the seed, the
+   distribution's letter and the correlations it is in, so it is not
+   stored: it is drawn again when the page opens. Draws are taken only while
+   this tab is open or the chart shows them, by themselves up to 200,000
+   values in all and with Draw above that; a sample whose distribution or
+   settings have changed since is not shown.
    ========================================================================== */
 
 import { SCHEMES, SAMPLE_MAX, SAMPLE_TOTAL_MAX, SEQUENCE_DIMENSIONS, SEQUENCE_LIMIT, SAMPLE_PERCENTILES } from './sampling.js';
-import { fmt, parseNum, csvText, download } from './format.js';
+import { fmt, fmtTook, parseNum, csvText, download } from './format.js';
 import { theme, colourKey } from './chart.js';
-import { loadScript } from './dom.js';
+import { loadScript, copyText } from './dom.js';
 import { specKey } from './signature.js';
+import { pairsTouching, groupsOf } from './correlate.js';
+import { setupCorr } from './corrpanel.js';
 
 /** Up to this many draws in all are taken by themselves; above it, Draw takes them. */
 export const SAMPLE_AUTO_MAX = 200000;
@@ -34,6 +39,7 @@ export function setupSample(app) {
   let job = null;             // the job in the worker: { id, keys }
   let timer = null;
   let jobCounter = 0;
+  const corr = setupCorr(app);
 
   /* the settings in the boxes, read and checked */
   function settings() {
@@ -52,7 +58,8 @@ export function setupSample(app) {
   function sigOf(it, set) {
     const r = app.derived(it.key);
     if (!r.spec) return null;
-    return `${specKey(r.spec)}|${set.n}|${set.scheme}|${set.seed}|${it.letter}`;
+    const tied = pairsTouching(corr.pairs(), [it.letter]);
+    return `${specKey(r.spec)}|${set.n}|${set.scheme}|${set.seed}|${it.letter}${tied.length ? `|${JSON.stringify(tied)}` : ''}`;
   }
 
   /** Each chosen distribution with the signature its sample must have now. */
@@ -96,7 +103,7 @@ export function setupSample(app) {
     render();
     const payload = {
       items: todo.map((w) => ({ key: w.it.key, letter: w.it.letter, spec: app.derived(w.it.key).spec })),
-      n: set.n, scheme: set.scheme, seed: set.seed,
+      n: set.n, scheme: set.scheme, seed: set.seed, pairs: corr.pairs(),
     };
     const t0 = performance.now();
     try {
@@ -116,7 +123,7 @@ export function setupSample(app) {
       if (job && job.id === id) {
         const ms = performance.now() - t0;
         const k = out.columns.filter((c) => c.values).length;
-        $('dsSampleState').textContent = `${set.n.toLocaleString('en')} draws of ${k === 1 ? 'one distribution' : `each of ${k} distributions`} in ${ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`}.`;
+        $('dsSampleState').textContent = `${set.n.toLocaleString('en')} draws of ${k === 1 ? 'one distribution' : `each of ${k} distributions`} in ${fmtTook(ms)}.`;
       }
     } catch (e) {
       for (const w of todo) {
@@ -165,6 +172,15 @@ export function setupSample(app) {
     $('dsSampleShow').checked = !!app.state.chart.showSamples;
   }
 
+  /* The pairs' rows, made again when the distributions they choose from are others: not while one is typed in. */
+  let corrFor = null;
+  function renderCorr() {
+    const key = JSON.stringify([app.items().map((it) => it.name), st().corr.map((p) => [p.a, p.b]), st().corr.length]);
+    if (key === corrFor) return;
+    corrFor = key;
+    corr.render();
+  }
+
   function renderWhich() {
     const box = $('dsSampleWhich');
     box.replaceChildren();
@@ -189,6 +205,7 @@ export function setupSample(app) {
     $('dsSampleN').setAttribute('aria-invalid', String(!set.nOk));
     $('dsSampleSeed').setAttribute('aria-invalid', String(!set.seedOk));
     renderWhich();
+    renderCorr();
     const its = chosen();
     const msgs = [];
     if (!set.nOk) msgs.push(`The number of draws must be a whole number from 1 to ${SAMPLE_MAX.toLocaleString('en')}.`);
@@ -204,8 +221,9 @@ export function setupSample(app) {
     note.hidden = !msgs.length;
     renderTable(its, set);
     renderPreview(its, set);
+    corr.state((letter) => { const it = its.find((x) => x.letter === letter); const r = it && it.D ? current(it, set) : null; return r ? r.values : null; });
     const any = its.some((it) => current(it, set));
-    for (const id of ['dsSampleCsv', 'dsSampleExcel', 'dsSampleCopy', 'dsSampleFit']) $(id).disabled = !any;
+    for (const id of ['dsSampleCsv', 'dsSampleExcel', 'dsSampleCopy', 'dsSampleFit', 'dsSampleExportBtn']) $(id).disabled = !any;
     const fitSel = $('dsSampleFitWhich');
     const keep = fitSel.value;
     fitSel.replaceChildren(...its.filter((it) => current(it, set)).map((it) => new Option(it.name, it.key)));
@@ -333,7 +351,7 @@ export function setupSample(app) {
     'ds:sampleCsv': () => { if (columns().length) download(`${fileStem()}.csv`, csvText(tableRows())); },
     'ds:sampleCopy': async () => {
       const text = tableRows().map((r) => r.join('\t')).join('\n');
-      try { await navigator.clipboard.writeText(text); app.status('The draws are copied, a column for each distribution.'); } catch (e) { app.status('The browser did not let the page copy; save them as CSV instead.', 'error'); }
+      try { await copyText(text); app.status('The draws are copied, a column for each distribution.'); } catch (e) { app.status('The browser did not let the page copy; save them as CSV instead.', 'error'); }
     },
     'ds:sampleExcel': () => saveExcel(),
     'ds:sampleToFit': () => {
@@ -343,8 +361,7 @@ export function setupSample(app) {
       const set = settings();
       const scheme = SCHEMES.find(([k]) => k === set.scheme)[1].toLowerCase();
       app.fitPanel.setData(Array.from(c.r.values), `${set.n.toLocaleString('en')} draws of ${c.it.name} (${scheme}, seed ${set.seed})`);
-      app.state.tab = 'fit';
-      app.refresh();
+      app.openTab('fit');
     },
   });
 
@@ -373,7 +390,7 @@ export function setupSample(app) {
     const data = [];
     for (let i = 0; i < n; i++) data.push(cols.map((c) => c.r.values[i]));
     const scheme = SCHEMES.find(([k]) => k === set.scheme)[1];
-    const about = [['Scheme', scheme, ''], ['Draws of each', n, ''], ['Seed', set.seed, '']];
+    const about = [['Scheme', scheme, ''], ['Draws of each', n, ''], ['Seed', set.seed, ''], ...groupsOf(corr.pairs()).flatMap((g) => [...g.pairs.map((p) => [`Rank correlation of ${p.a} and ${p.b}, asked for`, p.asked, '']), ...g.moved.map((p) => [`Rank correlation of ${p.a} and ${p.b}, used in its place`, p.used, ''])])];
     for (const c of cols) { const s = c.it.D.stats(); about.push([c.it.name, s.mean, s.sd]); }
     try {
       const xlsx = new window.XlsxWriter(`${fileStem()}.xlsx`);
@@ -387,13 +404,16 @@ export function setupSample(app) {
   }
 
   restore();
+  corr.reset();
 
   return {
     update,
+    /** The rank correlations asked for, as numbers. */
+    pairs: corr.pairs,
     render,
     sortedSample,
     summaryFor,
-    reset() { runs.clear(); restore(); render(); },
+    reset() { runs.clear(); restore(); corrFor = null; corr.reset(); render(); },
     syncShow() { $('dsSampleShow').checked = !!app.state.chart.showSamples; },
   };
 }

@@ -1,10 +1,10 @@
 /* ==========================================================================
    distributions.html: ELEMENTS AND SCRIPTS
 
-   The two DOM helpers the page's modules share: an element made from a
-   tag, its attributes and its children, and a script added to the page
-   when it is first wanted (MathJax for the Help, JSZip and the Excel
-   writer for the Sample tab).
+   The DOM helpers the page's modules share: an element made from a tag, its
+   attributes and its children, a script added to the page when it is first
+   wanted (MathJax for the Help, JSZip and the Excel writer for the Sample
+   tab), and a text or a table of the page put on the clipboard.
    ========================================================================== */
 
 /**
@@ -41,4 +41,23 @@ export function loadScript(src, integrity = '') {
     s.onerror = () => reject(new Error(`${src} could not be loaded`));
     document.head.append(s);
   });
+}
+
+/**
+ * A text on the clipboard; rejects when the browser does not let the page.
+ * One still being made (a promise) is announced at the press itself, which
+ * is when Safari asks what is coming.
+ */
+export async function copyText(text) {
+  const clip = navigator.clipboard;
+  if (!clip) throw new Error('no clipboard');
+  if (typeof text !== 'string' && typeof window.ClipboardItem === 'function' && clip.write) {
+    return clip.write([new window.ClipboardItem({ 'text/plain': Promise.resolve(text).then((t) => new Blob([t], { type: 'text/plain' })) })]);
+  }
+  return clip.writeText(await text);
+}
+
+/** A table of the page as text, a tab between its cells: what a spreadsheet pastes into cells. */
+export function tableText(table) {
+  return [...table.rows].map((r) => [...r.cells].map((c) => c.textContent.replace(/\s+/g, ' ').trim()).join('\t')).join('\n');
 }

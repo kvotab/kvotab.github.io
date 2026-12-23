@@ -1,205 +1,82 @@
 /* ==========================================================================
    distributions.html: THE PAGE
 
-   The state is a list of distributions as the user typed them (strings, so
-   that a half-typed number stays as typed), the selected one, and the
-   settings of each tab; it is kept in this browser's storage. Everything
-   shown is worked out from it: each distribution's spec (dist.js), from the
-   spec the evaluated distribution, from those the list, the editor, the
-   charts and the tables.
+   The state (state.js) is a list of distributions as the user typed them
+   (strings, so that a half-typed number stays as typed), the selected one,
+   and the settings of each tab; it is kept in this browser's storage.
+   Everything shown is worked out from it: each distribution's spec
+   (dist.js), from the spec the evaluated distribution, from those the list,
+   the editor, the charts and the tables. After every change the state is
+   shown to the history (history.js), which makes a step of what differs.
 
-   Four kinds of distribution share one list:
+   Five kinds of distribution share one list:
      family      a parametric family in one of its parameterisations
      empirical   made from data (interpolated, kernel density, histogram, ECDF)
      table       a cumulative or probability table typed in
+     mix         a mixture of other distributions, by letter and weight
      mc          a Monte Carlo expression of other distributions, by letter
 
    A Monte Carlo distribution's draws are made in the page's worker and kept
    with a signature of everything they depend on, so they are redrawn only
-   when one of their distributions changes. The fits run in the same worker.
+   when one of their distributions changes. The fits run in the same worker;
+   the samples that say how sure a fit is have one to themselves, as they can
+   take minutes.
+
+   On a phone the column on the left is a tab of its own, the first.
    ========================================================================== */
 
 import { FAMILIES, familyById, GROUPS, parameterisationsOf, KNOWN, fixedKeys } from './families.js';
+import { MAX_DISTS, KINDS, letterOf, valuesFor, blankDist, initialState, exampleDists, readState } from './state.js';
+import { makeHistory } from './history.js';
 import { makeDistribution } from './dist.js';
 import { DOMAINS, PROPERTIES, propertyById } from './kit.js';
 import { solveKnown, matchFamily, KNOWN_TIME_MS } from './solve.js';
 import { EMPIRICAL_METHODS, BIN_RULES, BANDWIDTH_RULES } from './empirical.js';
 import { parseExpression } from './expr.js';
 import { MC_MAX } from './mc.js';
-import { SCHEMES, SCHEME_SHORT, LETTERS, knownScheme } from './sampling.js';
+import { SCHEMES, SCHEME_SHORT, LETTERS } from './sampling.js';
+import { pairsTouching, groupsOf } from './correlate.js';
+import { probBetween } from './calcmath.js';
 import { runJobHere } from './jobs.js';
 import { specKey } from './signature.js';
 import { setupSample } from './samplepanel.js';
-import { fmt, fmtField, fmtStat, parseNum, parseNumberList, parsePairs, csvText, download } from './format.js';
-import { figure, theme, slotStyle, colourKey, curveRows, describeParams, PLOT_CONFIG, fillBins, syncBinsField, HIST_BINS } from './chart.js';
+import { fmt, fmtField, fmtStat, parseNum, parseNumberList, parsePairs, looksDecimalComma, csvText, download } from './format.js';
+import { figure, plot, theme, slotStyle, colourKey, curveRows, describeParams, fillBins, syncBinsField } from './chart.js';
+import { sketch } from './sketch.js';
 import { renderStatsTable, statsCsvRows } from './statstable.js';
 import { setupFit } from './fitpanel.js';
 import { setupCalc } from './calcpanel.js';
-import { buildHelp } from './help.js';
-import { el } from './dom.js';
+import { setupHelp } from './help.js';
+import { setupFile } from './filemenu.js';
+import { setupCode } from './codepanel.js';
+import { setupPicker } from './picker.js';
+import { setupPictures } from './pictures.js';
+import { setupMenus } from './menus.js';
+import { setupKeys } from './keys.js';
+import { el, copyText } from './dom.js';
 import { infoTopics } from './info.js';
 
 /* ---- constants ------------------------------------------------------------------- */
 
 const STORAGE_KEY = 'kvot-distributions';
-/* a distribution's letter is its slot's: as many as the letters, which are as many as the sequences' dimensions */
-const MAX_DISTS = LETTERS.length;
-const KINDS = [['empirical', 'Empirical, from data'], ['table', 'Table, typed in'], ['mc', 'Monte Carlo of an expression']];
 const SHOW_DATA_MAX = 5000;
 
 const $ = (id) => document.getElementById(id);
 
 /* ---- the state --------------------------------------------------------------------- */
 
-function uid() { return 'd' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4); }
-
-/* A distribution as a new one starts, all but its slot: a stored one lacking a part takes it from here too. */
-function distDefaults() {
-  return {
-    id: uid(), name: '', visible: true, kind: 'family', family: 'normal', param: '', values: {},
-    known: [], shift: '', trunc: { lo: '', hi: '', by: 'value' },
-    data: null, dataLabel: '', fitInfo: null,
-    emp: { method: 'kde', bw: 'silverman', bwValue: '', log: false, bins: 'sturges', binCount: '' },
-    table: { mode: 'cdf', text: '0 0\n1 0.25\n3 0.75\n4 1' },
-    mc: { expr: '', n: '10000', seed: '1', scheme: 'random', method: 'kde' },
-  };
-}
+let state = initialState();
+state.dists = exampleDists();
 
 /** A new distribution in the first free slot, or null when every slot is taken. */
-function blankDist(kind = 'family', family = 'normal') {
-  const taken = new Set(state.dists.map((d) => d.slot));
-  let slot = 0;
-  while (taken.has(slot)) slot++;
-  if (slot >= MAX_DISTS) return null;
-  const fam = familyById(family) || familyById('normal');
-  const par = parameterisationsOf(fam)[0];
-  return { ...distDefaults(), slot, kind, family: fam.id, param: par.id, values: { [par.id]: valuesFor(par, fam.defaults) } };
-}
-
-function initialState() {
-  return {
-    v: 1, dists: [], active: null, tab: 'chart', sideWidth: null,
-    chart: { top: 'pdf', bottom: 'cdf', logx: false, logy: false, showData: true, showSamples: false, pmin: '0.1', pmax: '99.9', xmin: '', xmax: '', bins: { rule: 'fd', value: '' } },
-    stats: { digits: 5, percentiles: '1, 5, 10, 25, 50, 75, 90, 95, 99' },
-    fit: { text: '', fileLabel: '', comma: false, column: 0, kind: 'auto', mle: true, mom: false, criterion: 'aic', trials: '', families: null, plot: 'pdf', plotLogx: false, bins: { rule: 'fd', value: '' } },
-    calc: { x: '', a: '', b: '', shade: false, pcts: '0.1, 2.5, 50, 97.5, 99.9', cover: '95', t: '', level: '95', cx: null, cy: null, mcExpr: '', mcN: '10000', mcSeed: '1', mcScheme: 'random' },
-    sample: { n: '1000', scheme: 'random', seed: '1', skip: [] },
-  };
-}
-
-/* The page as a first visit finds it: a lognormal and the gamma with the
-   same mean and standard deviation, to show that two numbers do not fix a
-   shape. */
-function exampleDists() {
-  const a = blankDist('family', 'lognormal');
-  a.param = 'gm-gsd';
-  a.values = { 'gm-gsd': { gm: '10', gsd: '2' } };
-  state.dists.push(a);
-  const s2 = Math.log(2) ** 2;
-  const mean = 10 * Math.exp(s2 / 2);
-  const sd = mean * Math.sqrt(Math.expm1(s2));
-  const b = blankDist('family', 'gamma');
-  b.param = 'mean-sd';
-  b.values = { 'mean-sd': { mean: fmtField(mean), sd: fmtField(sd) } };
-  state.dists.push(b);
-  state.active = a.id;
-}
-
-let state = initialState();
+const newDist = (kind, family) => blankDist(state.dists, kind, family);
 
 function load() {
-  let raw = null;
-  try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) { raw = null; }
-  if (!raw) return false;
-  try {
-    const got = JSON.parse(raw);
-    if (!got || got.v !== 1 || !Array.isArray(got.dists)) return false;
-    const base = initialState();
-    const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-    /* every stored setting takes the type of its default (text stays text,
-       a number written as one becomes text, anything else the default), and
-       a choice is one of its choices */
-    const like = (def, v) => {
-      if (typeof def === 'string') return typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : def;
-      if (typeof def === 'boolean') return typeof v === 'boolean' ? v : def;
-      if (typeof def === 'number') return typeof v === 'number' && Number.isFinite(v) ? v : def;
-      return typeof v === 'string' ? v : def;   // a distribution's id, or none
-    };
-    const section = (name) => {
-      const g = obj(got[name]);
-      return Object.fromEntries(Object.entries(base[name]).map(([k, def]) => [k, k in g ? like(def, g[k]) : def]));
-    };
-    const oneOf = (v, list, def) => (list.includes(v) ? v : def);
-    /* built aside: a stored state that fails half way leaves the page's as it was */
-    const next = {
-      ...base,
-      active: typeof got.active === 'string' ? got.active : null,
-      tab: oneOf(got.tab, ['chart', 'stats', 'sample', 'fit', 'calc', 'help'], 'chart'),
-      sideWidth: Number.isFinite(got.sideWidth) && got.sideWidth > 0 ? got.sideWidth : null,
-      chart: section('chart'), stats: section('stats'), fit: section('fit'), calc: section('calc'), sample: section('sample'),
-    };
-    next.sample.scheme = knownScheme(next.sample.scheme);
-    next.calc.mcScheme = knownScheme(next.calc.mcScheme);
-    /* a histogram's bins: a rule, or a number or width typed */
-    const binsOf = (b) => ({ rule: oneOf(obj(b).rule, HIST_BINS.map(([k]) => k), 'fd'), value: typeof obj(b).value === 'string' ? obj(b).value : '' });
-    next.chart.bins = binsOf(obj(got.chart).bins);
-    next.fit.bins = binsOf(obj(got.fit).bins);
-    const skip = obj(got.sample).skip;
-    next.sample.skip = Array.isArray(skip) ? skip.filter((x) => typeof x === 'string') : [];
-    const FNS = ['pdf', 'cdf', 'sf', 'quantile', 'hazard'];
-    next.chart.top = oneOf(next.chart.top, FNS, base.chart.top);
-    next.chart.bottom = oneOf(next.chart.bottom, [...FNS, 'none'], base.chart.bottom);
-    next.stats.digits = oneOf(next.stats.digits, [3, 4, 5, 6, 8, 10, 15], base.stats.digits);
-    next.fit.kind = oneOf(next.fit.kind, ['auto', 'continuous', 'discrete'], 'auto');
-    next.fit.plot = oneOf(next.fit.plot, ['pdf', 'cdf', 'pp', 'qq'], 'pdf');
-    next.fit.column = Number.isInteger(next.fit.column) && next.fit.column >= 0 ? next.fit.column : 0;
-    const fams = obj(got.fit).families;
-    const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null);
-    next.fit.families = fams && typeof fams === 'object' && !Array.isArray(fams) ? { continuous: names(fams.continuous), discrete: names(fams.discrete) } : null;
-    const seen = new Set();
-    next.dists = got.dists.filter((d) => d && typeof d === 'object' && Number.isInteger(d.slot) && d.slot >= 0 && d.slot < MAX_DISTS && !seen.has(d.slot) && seen.add(d.slot)).map(repairDist);
-    if (!next.dists.find((d) => d.id === next.active)) next.active = next.dists.length ? next.dists[0].id : null;
-    state = next;
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
-
-/* A stored distribution with any part it lacks filled in (and an unknown family replaced). */
-function repairDist(d) {
-  const blank = distDefaults();
-  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-  const out = { ...blank, ...d, emp: { ...blank.emp, ...obj(d.emp) }, table: { ...blank.table, ...obj(d.table) }, mc: { ...blank.mc, ...obj(d.mc) }, trunc: { ...blank.trunc, ...obj(d.trunc) } };
-  /* what a field holds is text, whatever the storage held */
-  const text = (v) => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
-  out.id = typeof out.id === 'string' && out.id ? out.id : uid();
-  out.name = text(out.name);
-  out.visible = out.visible !== false;
-  const kept = obj(out.trunc.kept);
-  out.trunc = {
-    lo: text(out.trunc.lo), hi: text(out.trunc.hi), by: out.trunc.by === 'percentile' ? 'percentile' : 'value',
-    ...(kept.by === 'value' || kept.by === 'percentile' ? { kept: { by: kept.by, lo: text(kept.lo), hi: text(kept.hi) } } : {}),
-  };
-  out.dataLabel = text(out.dataLabel);
-  out.table.text = text(out.table.text);
-  out.table.mode = out.table.mode === 'pmf' ? 'pmf' : 'cdf';
-  for (const k of ['expr', 'n', 'seed']) out.mc[k] = text(out.mc[k]);
-  out.mc.scheme = knownScheme(out.mc.scheme);
-  out.shift = text(out.shift);
-  out.emp.log = !!out.emp.log;
-  for (const k of ['bwValue', 'binCount']) out.emp[k] = text(out.emp[k]);
-  if (!['family', 'empirical', 'table', 'mc'].includes(out.kind)) out.kind = 'family';
-  if (!familyById(out.family)) { out.family = 'normal'; out.param = ''; out.values = {}; }
-  const pars = parameterisationsOf(familyById(out.family));
-  if (!pars.find((p) => p.id === out.param)) out.param = pars[0].id;
-  out.values = obj(out.values);
-  for (const [k, v] of Object.entries(out.values)) out.values[k] = Object.fromEntries(Object.entries(obj(v)).map(([f, x]) => [f, text(x)]));
-  if (out.param !== KNOWN && !out.values[out.param]) out.values[out.param] = valuesFor(pars.find((p) => p.id === out.param), familyById(out.family).defaults);
-  out.known = Array.isArray(out.known) ? out.known.filter((r) => r && typeof r === 'object' && typeof r.prop === 'string').map((r) => ({ prop: r.prop, p: text(r.p), value: text(r.value) })) : [];
-  if (out.data && !Array.isArray(out.data)) out.data = null;
-  if (out.data) out.data = out.data.filter(Number.isFinite);
-  return out;
+  let next = null;
+  try { next = readState(JSON.parse(localStorage.getItem(STORAGE_KEY))); } catch (e) { next = null; }
+  if (!next) return false;
+  state = next;
+  return true;
 }
 
 let saveTimer = null;
@@ -232,7 +109,6 @@ function save() {
 
 const activeDist = () => state.dists.find((d) => d.id === state.active) || null;
 const distById = (id) => state.dists.find((d) => d.id === id) || null;
-const letterOf = (d) => LETTERS[d.slot];
 const distByLetter = (letter) => state.dists.find((d) => letterOf(d) === letter) || null;
 const isLetter = (name) => name.length === 1 && LETTERS.includes(name);
 /* Two numbers the same to nine figures: what was typed is kept while it still gives what is there. */
@@ -241,6 +117,7 @@ const closeTo = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.a
 function kindLabel(d) {
   if (d.kind === 'empirical') return `Empirical (${(EMPIRICAL_METHODS.find((m) => m[0] === d.emp.method) || ['', 'interpolated'])[1].split(' (')[0].toLowerCase()})`;
   if (d.kind === 'table') return d.table.mode === 'pmf' ? 'Probability table' : 'Cumulative table';
+  if (d.kind === 'mix') { const l = mixLetters(d); return l.length ? `Mixture of ${l.length > 1 ? `${l.slice(0, -1).join(', ')} and ` : ''}${l[l.length - 1]}` : 'Mixture'; }
   if (d.kind === 'mc') return d.mc.expr ? `Monte Carlo: ${d.mc.expr}` : 'Monte Carlo';
   const fam = familyById(d.family);
   return fam ? fam.label : 'Distribution';
@@ -250,14 +127,25 @@ function kindLabel(d) {
 function distName(d) { return (d.name || '').trim() || kindLabel(d); }
 const fullName = (d) => `${letterOf(d)}: ${distName(d)}`;
 
-/* ---- parameterisation values --------------------------------------------------------------- */
+/* ---- what a distribution is made of --------------------------------------------------------- */
 
-function valuesFor(par, params, previous) {
-  const out = {};
-  let v;
-  try { v = par.from(params, previous ? Object.fromEntries(Object.entries(previous).map(([k, x]) => [k, parseNum(x)])) : undefined); } catch (e) { v = {}; }
-  for (const f of par.fields) out[f.key] = fmtField(v[f.key]);
-  return out;
+/* The letters a mixture has a weight for that is not zero. */
+function mixLetters(d) {
+  return Object.keys(d.mix.weights).filter((l) => String(d.mix.weights[l]).trim() !== '' && parseNum(d.mix.weights[l]) !== 0).sort();
+}
+
+/** The letters of the distributions another is made of: none, for most kinds. */
+function lettersOf(d) {
+  if (d.kind === 'mix') return mixLetters(d);
+  if (d.kind !== 'mc') return [];
+  try { return parseExpression(String(d.mc.expr || ''), isLetter).variables; } catch (e) { return []; }
+}
+
+/** Whether a distribution is made of another, directly or through others. */
+function madeOf(d, other, seen = new Set()) {
+  if (seen.has(d.id)) return false;
+  seen.add(d.id);
+  return lettersOf(d).some((l) => { const x = distByLetter(l); return !!x && (x.id === other.id || madeOf(x, other, seen)); });
 }
 
 /** The current canonical parameters of a family distribution, if it resolves. */
@@ -393,9 +281,32 @@ function buildSpec(d, specs) {
   }
 
   if (d.kind === 'table') {
-    const { rows, bad } = parsePairs(d.table.text);
-    if (!rows.length) return fail('Type the table, one pair of numbers per line.');
-    return done({ family: 'table', mode: d.table.mode, rows, trunc }, bad ? `${bad} line${bad > 1 ? 's' : ''} without exactly two numbers ${bad > 1 ? 'are' : 'is'} left out.` : '');
+    const { rows, bad } = parsePairs(d.table.text, d.table.comma);
+    const commas = !d.table.comma && looksDecimalComma(d.table.text) ? ' Its commas look like decimal marks: tick decimal comma.' : '';
+    if (!rows.length) return fail(`Type the table, one pair of numbers per line.${commas}`);
+    return done({ family: 'table', mode: d.table.mode, rows, trunc }, bad ? `${bad} line${bad > 1 ? 's' : ''} without exactly two numbers ${bad > 1 ? 'are' : 'is'} left out.${commas}` : commas.trim());
+  }
+
+  if (d.kind === 'mix') {
+    if (d._cycle) return fail('The mixture is a part of itself, through another distribution.');
+    const parts = [];
+    for (const letter of LETTERS) {
+      const typed = String(d.mix.weights[letter] ?? '').trim();
+      if (typed === '') continue;
+      const bad = (why, words) => { fieldErrors[`mix.weights.${letter}`] = why; return fail(words); };
+      const w = parseNum(typed);
+      if (!Number.isFinite(w)) return bad('not a number', `The weight of ${letter} is not a number.`);
+      if (w < 0) return bad('below zero', `The weight of ${letter} is below zero.`);
+      if (w === 0) continue;
+      const part = distByLetter(letter);
+      if (!part) return bad('removed', `There is no distribution ${letter} any more: empty its weight, or bring it back with Undo.`);
+      const got = specs.get(part.id);
+      if (got && got.pending) return { spec: null, error: '', fieldErrors, note: '', pending: true };
+      if (!got || !got.spec) return fail(`${letter} has an error; it cannot be a part of the mixture.`);
+      parts.push({ w, letter, spec: got.spec });
+    }
+    if (!parts.length) return fail('Give a weight to at least one distribution.');
+    return done({ family: 'mixture', parts, trunc });
   }
 
   if (d.kind === 'mc') {
@@ -472,7 +383,7 @@ function describeRow(row, value) {
 
 /* ---- Monte Carlo runs ------------------------------------------------------------------------- */
 
-const mcRuns = new Map();   // id -> { sig, status, values, dropped, error }
+const mcRuns = new Map();   // id -> { sig, status, values, dropped, inputs, error }
 
 /** What a Monte Carlo distribution's draws depend on, or why it cannot be drawn. */
 function mcSignature(d, specs) {
@@ -496,71 +407,90 @@ function mcSignature(d, specs) {
     deps[letter] = s.spec;
   }
   const scheme = d.mc.scheme;
-  const sig = JSON.stringify([expr, n, seed, scheme]) + Object.keys(deps).sort().map((k) => `|${k}:${specKey(deps[k])}`).join('');
-  return { sig, deps, expr, n, seed, scheme };
+  /* the rank correlations that bear on its letters */
+  const pairs = pairsTouching(samplePanel ? samplePanel.pairs() : [], vars);
+  const sig = JSON.stringify([expr, n, seed, scheme, pairs]) + Object.keys(deps).sort().map((k) => `|${k}:${specKey(deps[k])}`).join('');
+  return { sig, deps, expr, n, seed, scheme, pairs };
 }
 
-let worker = null;
 let workerBroken = false;
 let jobId = 0;
-const jobs = new Map();
 
-function getWorker() {
-  if (workerBroken) return null;
-  if (worker) return worker;
-  try {
-    worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-    worker.onmessage = (ev) => {
-      const m = ev.data;
-      const job = jobs.get(m.id);
-      if (!job) return;
-      if (m.type === 'progress') { if (job.progress) job.progress(m.done, m.total, m.label); return; }
-      jobs.delete(m.id);
-      if (m.type === 'error') job.reject(new Error(m.message));
-      else job.resolve(m.result);
-    };
-    worker.onerror = () => {
+/* A worker, made when the first job comes, and what it has been given. */
+function makeCrew() {
+  let worker = null;
+  const jobs = new Map();
+  function get() {
+    if (workerBroken) return null;
+    if (worker) return worker;
+    try {
+      worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+      worker.onmessage = (ev) => {
+        const m = ev.data;
+        const job = jobs.get(m.id);
+        if (!job) return;
+        if (m.type === 'progress') { if (job.progress) job.progress(m.done, m.total, m.label); return; }
+        jobs.delete(m.id);
+        if (m.type === 'error') job.reject(new Error(m.message));
+        else job.resolve(m.result);
+      };
+      worker.onerror = () => {
+        workerBroken = true;
+        for (const [, job] of jobs) job.reject(new Error('worker failed'));
+        jobs.clear();
+        worker = null;
+      };
+    } catch (e) {
       workerBroken = true;
-      for (const [, job] of jobs) job.reject(new Error('worker failed'));
-      jobs.clear();
       worker = null;
-    };
-  } catch (e) {
-    workerBroken = true;
-    worker = null;
+    }
+    return worker;
   }
-  return worker;
+  return {
+    /** A job in the worker, or in the page when there is no worker. */
+    run(type, payload, progress) {
+      const w = get();
+      if (!w) return Promise.resolve().then(() => runJobHere(type, payload, progress));
+      return new Promise((resolve, reject) => {
+        const id = ++jobId;
+        jobs.set(id, { resolve, reject, progress });
+        w.postMessage({ id, type, payload });
+      }).catch((e) => {
+        if (e.message === 'worker failed') return runJobHere(type, payload, progress);
+        throw e;
+      });
+    },
+    /** Stop everything it has been given. */
+    stop() {
+      if (worker) { worker.terminate(); worker = null; }
+      for (const [, job] of jobs) job.reject(new Error('stopped'));
+      jobs.clear();
+    },
+  };
 }
 
-/** A job in the worker, or in the page when there is no worker. */
-function runJob(type, payload, progress) {
-  const w = getWorker();
-  if (!w) return Promise.resolve().then(() => runJobHere(type, payload, progress));
-  return new Promise((resolve, reject) => {
-    const id = ++jobId;
-    jobs.set(id, { resolve, reject, progress });
-    w.postMessage({ id, type, payload });
-  }).catch((e) => {
-    if (e.message === 'worker failed') return runJobHere(type, payload, progress);
-    throw e;
-  });
-}
+/* One worker for the fits and the draws, one after the other, and one of its
+   own for the samples of "How sure a fit is", which can take minutes, and for
+   the comparisons, of which only the last is wanted: nothing else waits for
+   those or is stopped with them. */
+const crews = { most: makeCrew(), bootstrap: makeCrew(), compare: makeCrew() };
+const crewOf = (type) => crews[type] || crews.most;
+const runJob = (type, payload, progress) => crewOf(type).run(type, payload, progress);
 
-/** Stop every job in the worker (a fit the user stopped). */
-function stopJobs() {
-  if (worker) { worker.terminate(); worker = null; }
-  for (const [, job] of jobs) job.reject(new Error('stopped'));
-  jobs.clear();
-}
+/** Stop every job in the worker (a fit the user stopped), or the one of a kind that has a worker to itself. */
+const stopJobs = (type) => crewOf(type).stop();
 
 function requestMc(d, want) {
   mcRuns.set(d.id, { sig: want.sig, status: 'running', values: null, dropped: 0, error: '' });
-  status(`Drawing ${fullName(d)}…`);
-  runJob('mc', { specs: want.deps, expr: want.expr, n: want.n, seed: want.seed, scheme: want.scheme }).then((res) => {
+  const drawing = `Drawing ${fullName(d)}…`;
+  status(drawing);
+  /* what was said in the meantime of something else stays */
+  const drawn = () => { if ($('dsStatus').textContent === drawing) status(''); };
+  runJob('mc', { specs: want.deps, expr: want.expr, n: want.n, seed: want.seed, scheme: want.scheme, pairs: want.pairs }).then((res) => {
     const run = mcRuns.get(d.id);
     if (!run || run.sig !== want.sig) return;
-    mcRuns.set(d.id, { sig: want.sig, status: 'done', values: Array.from(res.values), dropped: res.dropped, error: '' });
-    status('');
+    mcRuns.set(d.id, { sig: want.sig, status: 'done', values: Array.from(res.values), dropped: res.dropped, inputs: res.inputs, pairs: want.pairs, error: '' });
+    drawn();
     refresh();
   }).catch((e) => {
     const run = mcRuns.get(d.id);
@@ -568,7 +498,7 @@ function requestMc(d, want) {
     /* stopped with the fits it shared the worker with: drawn again */
     if (e.message === 'stopped') { mcRuns.delete(d.id); setTimeout(() => refresh(), 0); return; }
     mcRuns.set(d.id, { sig: want.sig, status: 'error', values: null, dropped: 0, error: e.message });
-    status('');
+    drawn();
     refresh();
   });
 }
@@ -577,25 +507,22 @@ function requestMc(d, want) {
 
 const derived = new Map();   // id -> { spec, D, error, note, fieldErrors, pending }
 
-/* The Monte Carlo distributions after the ones they use. */
+/* Those made of others after the ones they are made of. */
 function evaluationOrder() {
-  const plain = state.dists.filter((d) => d.kind !== 'mc');
-  const mc = state.dists.filter((d) => d.kind === 'mc');
-  const order = [...plain];
-  const placed = new Set(plain.map((d) => d.id));
-  let progress = true;
-  while (mc.some((d) => !placed.has(d.id)) && progress) {
-    progress = false;
-    for (const d of mc) {
-      if (placed.has(d.id)) continue;
-      let uses = [];
-      try { uses = parseExpression(String(d.mc.expr || ''), isLetter).variables; } catch (e) { uses = []; }
-      const ready = uses.every((l) => { const dep = distByLetter(l); return !dep || dep.kind !== 'mc' || placed.has(dep.id) || dep.id === d.id; });
-      if (ready) { order.push(d); placed.add(d.id); progress = true; }
+  const order = [];
+  const placed = new Set();
+  const place = (d) => { order.push(d); placed.add(d.id); };
+  for (const d of state.dists) if (d.kind !== 'mc' && d.kind !== 'mix') place(d);
+  const left = () => state.dists.filter((d) => !placed.has(d.id));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const d of left()) {
+      if (lettersOf(d).every((l) => { const x = distByLetter(l); return !x || placed.has(x.id) || x.id === d.id; })) { place(d); grew = true; }
     }
   }
-  for (const d of mc) if (!placed.has(d.id)) { d._cycle = true; order.push(d); } else d._cycle = false;
-  return order;
+  const round = left();
+  for (const d of state.dists) d._cycle = round.includes(d);
+  return [...order, ...round];
 }
 
 function recompute() {
@@ -641,13 +568,16 @@ export function items() {
 /* ---- the status line ---------------------------------------------------------------------------- */
 
 let statusTimer = null;
-function status(text, tone = '') {
+/** A line at the foot of the column; `then` is a button after it, { label, action }. */
+function status(text, tone = '', then = null) {
   const line = $('dsStatus');
   if (!line) return;
   line.textContent = text || '';
+  if (text && then) line.append(' ', el('button', { type: 'button', class: 'ds-link', 'data-on-click': then.action, text: then.label }));
   line.classList.toggle('error', tone === 'error');
   clearTimeout(statusTimer);
-  if (text && tone !== 'sticky') statusTimer = setTimeout(() => { if (line.textContent === text) line.textContent = ''; }, 9000);
+  const shown = line.textContent;
+  if (text) statusTimer = setTimeout(() => { if (line.textContent === shown) line.textContent = ''; }, then ? 15000 : 9000);
 }
 
 /* ---- the list ------------------------------------------------------------------------------------ */
@@ -702,6 +632,10 @@ function renderList() {
   $('dsCount').textContent = `${state.dists.length} of ${MAX_DISTS}`;
   $('dsAdd').disabled = state.dists.length >= MAX_DISTS;
   $('dsDuplicate').disabled = state.dists.length >= MAX_DISTS || !activeDist();
+  for (const [id, can, label, word] of [['dsUndo', steps.canUndo(), steps.undoLabel(), 'Undo'], ['dsRedo', steps.canRedo(), steps.redoLabel(), 'Redo']]) {
+    $(id).disabled = !can;
+    $(id).setAttribute('aria-label', can ? `${word}: ${label}` : word);
+  }
 }
 
 function describeItem(d, r) {
@@ -713,9 +647,16 @@ function describeItem(d, r) {
     return label + describeParams(r.D) + tr;
   }
   const st = r.D.stats();
+  if (d.kind === 'mix') return `${sharesOf(r.spec).map(([l, share]) => `${fmt(100 * share, 3)} % ${l}`).join(', ')}; mean ${fmt(st.mean, 4)}, SD ${fmt(st.sd, 4)}${tr}`;
   const moved = r.D.shift ? `, shifted by ${fmt(r.D.shift, 4)}` : '';
   if (d.kind === 'empirical' || d.kind === 'mc') return `n = ${(d.kind === 'mc' ? (mcRuns.get(d.id)?.values?.length ?? 0) : d.data.length).toLocaleString('en')}, mean ${fmt(st.mean, 4)}, SD ${fmt(st.sd, 4)}${moved}${tr}`;
   return `mean ${fmt(st.mean, 4)}, SD ${fmt(st.sd, 4)}${moved}${tr}`;
+}
+
+/* The share of each part of a mixture's spec: its weight over the sum of them. */
+function sharesOf(spec) {
+  const sum = spec.parts.reduce((a, p) => a + p.w, 0);
+  return spec.parts.map((p) => [p.letter, p.w / sum]);
 }
 
 /* ---- the editor ------------------------------------------------------------------------------------ */
@@ -756,10 +697,11 @@ function renderEditor() {
     return;
   }
   box.append(row('Name', 'set:name', el('input', { type: 'text', id: 'dsName', 'data-path': 'name', 'data-on-input': 'ds:edit', value: d.name, placeholder: kindLabel(d), maxlength: '60', autocomplete: 'off' }), 'dsName'));
-  box.append(row('Family', 'set:family', kindSelect(d), 'dsFamily'));
+  box.append(row('Family', 'set:family', el('div', { class: 'ds-withbtn' }, kindSelect(d), el('button', { type: 'button', class: 'ds-btn small secondary', 'data-on-click': 'ds:pick', 'aria-label': 'Browse the families by their shapes', text: 'Browse…' })), 'dsFamily'));
   if (d.kind === 'family') renderFamilyEditor(box, d);
   else if (d.kind === 'empirical') renderEmpiricalEditor(box, d);
   else if (d.kind === 'table') renderTableEditor(box, d);
+  else if (d.kind === 'mix') renderMixEditor(box, d);
   else renderMcEditor(box, d);
   box.append(el('p', { class: 'ds-msg error', id: 'dsEditorError', hidden: true }));
   box.append(el('p', { class: 'ds-msg note', id: 'dsEditorNote', hidden: true }));
@@ -768,6 +710,7 @@ function renderEditor() {
   const sh = el('details', { class: 'ds-sub', id: 'dsShiftBox' });
   if (String(d.shift ?? '').trim() !== '') sh.open = true;
   sh.append(el('summary', { class: 'ds-sub-title', style: 'cursor: pointer' }, 'Shift'));
+  if (d.kind === 'family' && d.fitInfo) box.append(el('p', { class: 'ds-hint', id: 'dsFitInfo' }));
   const wholeOnly = d.kind === 'family' && (familyById(d.family) || {}).kind === 'discrete';
   sh.append(el('div', { class: 'ds-fields' },
     el('label', { class: 'ds-field' }, el('span', { text: 'Added to every value' }), inputField('shift', d.shift, 'Shift: a number added to every value', { placeholder: '0' }))));
@@ -794,9 +737,9 @@ function renderEditor() {
   box.append(tr);
   if (d.kind === 'family' && d.data && d.data.length) {
     const att = el('div', { class: 'ds-sub' },
-      el('span', { class: 'ds-sub-title', text: 'Data' }),
+      el('div', { class: 'kvot-info-line' }, el('span', { class: 'ds-sub-title', text: 'Data' }), KvotInfo.slot('set:famData')),
       el('p', { class: 'ds-hint', text: `${d.dataLabel || 'Data'}: ${d.data.length.toLocaleString('en')} values, drawn behind the curves when Data is ticked in the chart.` }),
-      el('div', { class: 'ds-inline' }, el('button', { type: 'button', class: 'ds-btn small secondary', 'data-on-click': 'ds:detachData', text: 'Remove the data' })));
+      el('div', { class: 'ds-inline' }, fitButton(), el('button', { type: 'button', class: 'ds-btn small secondary', 'data-on-click': 'ds:detachData', text: 'Remove the data' })));
     box.append(att);
   }
   KvotInfo.mount(box);
@@ -878,10 +821,53 @@ function renderEmpiricalEditor(box, d) {
   }
   const n = d.data ? d.data.length : 0;
   const ta = el('textarea', { id: 'dsEmpData', 'data-on-input': 'ds:empData', spellcheck: 'false', rows: '6', 'aria-label': 'Data' });
-  if (n && n <= SHOW_DATA_MAX) ta.value = d.data.join('\n');
+  const typed = n ? typedData.get(d.data) : null;
+  if (typed) ta.value = typed.text;
+  else if (n && n <= SHOW_DATA_MAX) ta.value = d.data.join('\n');
   else if (n) ta.placeholder = `${n.toLocaleString('en')} values${d.dataLabel ? ' from ' + d.dataLabel : ''}, too many to show here. Paste values to replace them.`;
   else ta.placeholder = 'Paste or type the values, separated by spaces, commas, semicolons or new lines.';
   box.append(row('Data', 'set:empData', ta, 'dsEmpData'));
+  box.append(el('div', { class: 'ds-inline ds-under' }, el('label', { class: 'ds-check' }, el('input', { type: 'checkbox', id: 'dsEmpComma', 'data-on-change': 'ds:empComma', checked: d.emp.comma }), 'decimal comma (1,5)'), el('span', { class: 'ds-hint', id: 'dsEmpRead' }), fitButton()));
+}
+
+/* What a distribution has that can be fitted, the draws of its expression or its data, and the button that hands them to the Fit tab. */
+const valuesOf = (d) => (d.kind === 'mc' ? mcRuns.get(d.id)?.values : d.data) || [];
+const fitButton = () => el('button', { type: 'button', class: 'ds-btn small secondary', id: 'dsToFit', 'data-on-click': 'ds:toFit', text: 'Fit these' });
+
+/* What was typed or pasted for a list of values, for as long as the list is there: the box shows it as it was. */
+const typedData = new WeakMap();
+
+function readTyped(d, text) {
+  const { values, skipped } = parseNumberList(text, d.emp.comma);
+  d.data = values;
+  d.dataLabel = '';
+  typedData.set(values, { text, skipped });
+}
+
+/* The line under the data box: how many values were read, and what was not. */
+function readWords(d) {
+  const n = d.data ? d.data.length : 0;
+  const typed = n || d.data ? typedData.get(d.data) : null;
+  if (!n && !(typed && typed.text.trim())) return '';
+  const out = [`${n.toLocaleString('en')} value${n === 1 ? '' : 's'}`];
+  if (typed && typed.skipped) out.push(`, ${typed.skipped.toLocaleString('en')} that ${typed.skipped === 1 ? 'is no number' : 'are no numbers'} left out`);
+  if (typed && !d.emp.comma && looksDecimalComma(typed.text)) out.push('. The commas look like decimal marks: tick the box');
+  return `${out.join('')}.`;
+}
+
+/* A mixture: a weight for each of the other distributions, the ones with none left empty. */
+function renderMixEditor(box, d) {
+  const others = state.dists.filter((x) => x.id !== d.id && !madeOf(x, d)).map(letterOf);
+  const letters = [...new Set([...others, ...Object.keys(d.mix.weights).filter((l) => String(d.mix.weights[l]).trim() !== '')])].sort();
+  const th = theme();
+  const grid = el('div', { class: 'ds-mix', id: 'dsMix' });
+  for (const l of letters) {
+    const x = distByLetter(l);
+    const input = inputField(`mix.weights.${l}`, d.mix.weights[l] ?? '', `Weight of ${x ? fullName(x) : l}`, { placeholder: 'none' });
+    grid.append(el('label', { class: 'ds-mix-row' }, el('span', { class: 'ds-mix-name' }, x ? colourKey(x.slot, th) : null, ` ${x ? fullName(x) : `${l}: removed`}`), input, el('span', { class: 'ds-mix-share', 'data-share': l })));
+  }
+  if (!letters.length) grid.append(el('p', { class: 'ds-hint', text: 'A mixture is made of other distributions: add them first, with + Add.' }));
+  box.append(row('Weights', 'set:mix', grid));
 }
 
 function renderTableEditor(box, d) {
@@ -892,6 +878,7 @@ function renderTableEditor(box, d) {
   const ta = el('textarea', { id: 'dsTableText', 'data-path': 'table.text', 'data-on-input': 'ds:edit', spellcheck: 'false', rows: '7', 'aria-label': 'Table rows' });
   ta.value = d.table.text;
   box.append(row(d.table.mode === 'pmf' ? 'Rows: x  p' : 'Rows: x  F(x)', 'set:tableRows', ta, 'dsTableText'));
+  box.append(el('label', { class: 'ds-check ds-under' }, el('input', { type: 'checkbox', id: 'dsTableComma', 'data-path': 'table.comma', 'data-on-change': 'ds:edit', checked: d.table.comma }), 'decimal comma (0,5)'));
 }
 
 function renderMcEditor(box, d) {
@@ -906,7 +893,36 @@ function renderMcEditor(box, d) {
   const msel = el('select', { id: 'dsMcMethod', 'data-path': 'mc.method', 'data-on-change': 'ds:editStructure' });
   for (const [k, label] of EMPIRICAL_METHODS) msel.append(el('option', { value: k, text: label }));
   msel.value = d.mc.method;
-  box.append(row('The draws as', 'set:mcMethod', msel, 'dsMcMethod'));
+  box.append(row('The draws as', 'set:mcMethod', el('div', { class: 'ds-withbtn' }, msel, fitButton()), 'dsMcMethod'));
+  box.append(el('div', { class: 'ds-inputs', id: 'dsMcInputs', hidden: true }));
+}
+
+/* Which input matters: the rank correlation of the result with each distribution of the expression, strongest first. */
+function renderInputs(box, d, D) {
+  const run = mcRuns.get(d.id);
+  const list = D && run && run.status === 'done' ? run.inputs.filter((x) => Number.isFinite(x.rho)).sort((a, b) => Math.abs(b.rho) - Math.abs(a.rho)) : [];
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const th = theme();
+  const line = el('div', { class: 'kvot-info-line' }, el('span', { class: 'ds-label', text: 'Which input matters' }), KvotInfo.slot('set:mcInputs'));
+  box.replaceChildren(line, ...list.map(({ letter, rho }) => {
+    const x = distByLetter(letter);
+    const bar = el('i', { class: rho < 0 ? 'neg' : '' });
+    bar.style.width = `${Math.round(50 * Math.abs(rho))}%`;
+    if (x) bar.style.setProperty('--ds-colour', slotStyle(x.slot, th).colour);
+    return el('div', { class: 'ds-input-row' }, el('span', { class: 'ds-input-name', text: x ? fullName(x) : letter }), el('span', { class: 'ds-input-bar' }, bar), el('span', { class: 'num', text: fmt(rho, 2) }));
+  }), run.pairs.length ? el('p', { class: 'ds-hint', text: `Drawn with the rank correlations of the Sample tab: ${groupsOf(run.pairs).flatMap((g) => g.pairs.map((p) => `${p.a} and ${p.b} ${fmt(p.used, 3)}${g.moved.includes(p) ? ` (${fmt(p.asked, 3)} asked for)` : ''}`)).join('; ')}.` }) : '');
+  KvotInfo.mount(box);
+}
+
+/* Where a fitted distribution came from, and whether it is still the fit. */
+function fitWords(d, D) {
+  const f = d.fitInfo;
+  const how = f.method === 'points' ? `Fitted to ${f.n} percentiles${f.rms === null ? '' : f.rms < 1e-6 ? ', going through them all' : `, ${fmt(100 * f.rms, 2)} percentage points off them`}` : `Fitted by ${f.method === 'mle' ? 'maximum likelihood' : 'the method of moments'}${f.n ? ` to ${f.n.toLocaleString('en')} values` : ''}${f.logL !== null ? `, log-likelihood ${fmt(f.logL, 5)}` : ''}`;
+  if (!f.params || !D || !D.params) return `${how}.`;
+  const fam = familyById(d.family);
+  if (fam.params.every((p) => f.params[p.key] === undefined || closeTo(D.params[p.key], f.params[p.key]))) return `${how}.`;
+  return `${how}; its parameters have been changed since. The fit gave ${describeParams({ family: fam, params: { ...D.params, ...f.params } }, 5)}.`;
 }
 
 /* What changes while typing: messages, red fields, facts. The editor itself is not rebuilt. */
@@ -922,6 +938,14 @@ function updateEditorState() {
     const bad = r.fieldErrors && r.fieldErrors[input.dataset.path];
     input.setAttribute('aria-invalid', bad ? 'true' : 'false');
   }
+  const readLine = $('dsEmpRead');
+  if (readLine) readLine.textContent = readWords(d);
+  if ($('dsToFit')) $('dsToFit').disabled = !valuesOf(d).length;
+  const fitLine = $('dsFitInfo');
+  if (fitLine) fitLine.textContent = d.fitInfo ? fitWords(d, r.D) : '';
+  const shares = new Map(d.kind === 'mix' && r.spec ? sharesOf(r.spec) : []);
+  for (const span of document.querySelectorAll('#dsMix [data-share]')) span.textContent = shares.has(span.dataset.share) ? `${fmt(100 * shares.get(span.dataset.share), 3)} %` : '';
+  if ($('dsMcInputs')) renderInputs($('dsMcInputs'), d, r.D);
   const facts = $('dsEditorFacts');
   if (facts) {
     facts.replaceChildren();
@@ -940,6 +964,8 @@ function updateEditorState() {
   const tn = $('dsTruncNote');
   if (tn) tn.textContent = truncNote(d, r.D);
   $('dsEditorTitle').textContent = fullName(d);
+  /* left empty, the name is what the distribution is made of, as it is now */
+  $('dsName').placeholder = kindLabel(d);
 }
 
 /* The line under the bounds: what they hold, and where percentiles cut. */
@@ -988,8 +1014,13 @@ function setFamily(d, value) {
       d.data = Array.from({ length: n }, (_, i) => +prev.quantile((i + 0.5) / n).toPrecision(8));
       d.dataLabel = 'percentiles of the previous distribution';
     }
+    if (kind === 'mix' && !mixLetters(d).length) {
+      /* a start: the first two others, in equal parts */
+      const others = state.dists.filter((x) => x.id !== d.id && !madeOf(x, d)).slice(0, 2);
+      d.mix.weights = Object.fromEntries(others.map((x) => [letterOf(x), others.length > 1 ? '0.5' : '1']));
+    }
     if (kind === 'mc' && !d.mc.expr) {
-      const others = state.dists.filter((x) => x.id !== d.id && x.kind !== 'mc').map(letterOf);
+      const others = state.dists.filter((x) => x.id !== d.id && x.kind !== 'mc' && !madeOf(x, d)).map(letterOf);
       d.mc.expr = others.length >= 2 ? `${others[0]} + ${others[1]}` : others.length ? `2 * ${others[0]}` : '';
     }
     return;
@@ -1103,12 +1134,52 @@ function refreshSoon() {
 
 function refresh({ editor = false } = {}) {
   clearTimeout(refreshTimer);
+  steps.see(state);
   recompute();
   renderList();
   if (editor) renderEditor(); else updateEditorState();
   renderPane();
+  if (codePanel) codePanel.render();
   saveSoon();
   if (typeof KvotInfo !== 'undefined') KvotInfo.refresh();
+}
+
+/* ---- undo and redo ------------------------------------------------------------------------------------- */
+
+const steps = makeHistory({ nameOf: fullName });
+
+/* The boxes and the panels of the tabs, after the settings came from somewhere else. */
+function settingsChanged() {
+  applySettingsToControls();
+  if (fitPanel) fitPanel.reset();
+  if (samplePanel) samplePanel.reset();
+  if (calcPanel) calcPanel.reset();
+}
+
+/** A step taken back or made again. */
+function travel(way) {
+  /* what is still being typed is a step first */
+  clearTimeout(refreshTimer);
+  steps.see(state);
+  const got = way === 'undo' ? steps.undo() : steps.redo();
+  if (!got) return;
+  state.dists = got.dists;
+  state.active = got.active;
+  if (got.settings) { Object.assign(state, got.settings); settingsChanged(); }
+  refresh({ editor: true });
+  status(`${way === 'undo' ? 'Undone' : 'Done again'}: ${got.label}.`);
+}
+
+/** A whole set, with its settings, in the place of the one there is: one step. */
+function replaceState(next, label) {
+  clearTimeout(refreshTimer);
+  steps.see(state);
+  const was = state;
+  state = { ...next, tab: was.tab, sideWidth: was.sideWidth };
+  if (!state.dists.find((d) => d.id === state.active)) state.active = state.dists.length ? state.dists[0].id : null;
+  steps.see(state, { label, was });
+  settingsChanged();
+  refresh({ editor: true });
 }
 
 /* ---- the panes ---------------------------------------------------------------------------------------- */
@@ -1116,22 +1187,44 @@ function refresh({ editor = false } = {}) {
 let fitPanel = null;
 let calcPanel = null;
 let samplePanel = null;
-let helpBuilt = false;
+let codePanel = null;
+let help = null;
+
+/* On a phone the column on the left is a tab beside the others. */
+const phone = window.matchMedia('(max-width: 760px)');
+let sideOpen = false;
+const onSide = () => sideOpen && phone.matches;
+
+/** Open a tab: one of the state's, or, on a phone, the column of distributions. */
+function openTab(tab) {
+  sideOpen = tab === 'dists';
+  if (!sideOpen) state.tab = tab;
+  renderPane();
+  saveSoon();
+  const b = document.querySelector(`.ds-tabs [data-tab="${tab}"]`);
+  if (b) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (phone.matches) document.querySelector('.content').scrollTop = 0;
+}
 
 function renderPane() {
-  const tab = state.tab;
+  const tab = onSide() ? 'dists' : state.tab;
+  $('dsRoot').classList.toggle('side-open', onSide());
   for (const b of document.querySelectorAll('.ds-tabs [data-tab]')) {
     const on = b.dataset.tab === tab;
     b.classList.toggle('active', on);
     b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
   }
   for (const p of document.querySelectorAll('.ds-pane')) p.hidden = p.id !== `pane-${tab}`;
-  if (tab === 'chart') drawCharts();
+  if (help && tab !== 'help') help.leave();
+  $('dsPreview').hidden = tab !== 'dists';
+  if (tab === 'dists') drawPreview();
+  else if (tab === 'chart') drawCharts();
   else if (tab === 'stats') renderStatsTable($('dsStatsTable'), items(), statsSettings());
   else if (tab === 'fit' && fitPanel) fitPanel.render();
   else if (tab === 'calc' && calcPanel) calcPanel.render();
   else if (tab === 'sample' && samplePanel) samplePanel.render();
-  else if (tab === 'help' && !helpBuilt) { helpBuilt = true; buildHelp($('dsHelpFamilies')); }
+  else if (tab === 'help' && help) help.build();
   /* the draws follow the distributions, while anything shows them */
   if (samplePanel) samplePanel.update();
 }
@@ -1152,18 +1245,48 @@ function statsSettings() {
   return { digits: Number(state.stats.digits) || 5, percentiles: pcts };
 }
 
+/* What is shaded, from a to b, an empty end being none; null for nothing. */
 function shading() {
-  const c = state.calc;
-  if (!c.shade) return null;
-  const a = parseNum(c.a);
-  const b = parseNum(c.b);
-  return Number.isFinite(a) && Number.isFinite(b) && b > a && state.active ? { key: state.active, a, b } : null;
+  const c = state.chart;
+  const end = (text, none) => (String(text).trim() === '' ? none : parseNum(text));
+  const a = end(c.sa, -Infinity);
+  const b = end(c.sb, Infinity);
+  return c.shade && state.active && b > a && (Number.isFinite(a) || Number.isFinite(b)) ? { key: state.active, a, b } : null;
+}
+
+const percentilesOf = (text, most) => parseNumberList(text).values.filter((p) => p > 0 && p < 100).slice(0, most);
+
+/* What the charts have besides their curves. */
+function chartExtras() {
+  const c = state.chart;
+  return {
+    shade: shading(), named: state.active, xname: c.xname,
+    marks: { mean: c.markMean, median: c.markMedian, mode: c.markMode, pcts: c.markPct ? percentilesOf(c.markP, 12) : [] },
+  };
+}
+
+/** The charts as Plotly takes them, in a theme's colours, for a picture of them. */
+function figures(th) {
+  const its = items();
+  if (!its.some((it) => it.visible && it.D)) return [];
+  return [['dsPlotTop', state.chart.top], ['dsPlotBottom', state.chart.bottom]].filter(([, fn]) => fn !== 'none')
+    .map(([id, fn]) => ({ id, fn, fig: figure(its, fn, chartSettings(), th, chartExtras()) }));
+}
+
+/* The distributions above their editor on a phone, the selected one on top. */
+function drawPreview() {
+  const th = theme();
+  const shown = items().filter((it) => it.visible && it.D);
+  const strong = (it) => it.key === state.active;
+  const list = [...shown.filter((it) => !strong(it)), ...shown.filter(strong)].map((it) => ({ D: it.D, ...slotStyle(it.slot, th), strong: strong(it) }));
+  $('dsPreview').replaceChildren(sketch(list, { width: 360, height: 92, logx: !!state.chart.logx }));
 }
 
 function drawCharts() {
   const its = items();
   const s = chartSettings();
   const th = theme();
+  const extras = chartExtras();
   const visible = its.filter((it) => it.visible && it.D);
   $('dsChartEmpty').hidden = visible.length > 0;
   const plots = [['dsPlotTop', state.chart.top], ['dsPlotBottom', state.chart.bottom]];
@@ -1175,9 +1298,9 @@ function drawCharts() {
       continue;
     }
     div.hidden = false;
-    const fig = figure(its, fn, s, th, { shade: fn === 'pdf' ? shading() : null });
-    Plotly.react(div, fig.data, fig.layout, PLOT_CONFIG);
-    if (!div._dsLegend) {
+    const fig = figure(its, fn, s, th, { ...extras, size: [div.clientWidth, div.clientHeight] });
+    plot(div, fig);
+    if (div.on && !div._dsLegend) {
       div._dsLegend = true;
       div.on('plotly_legendclick', (ev) => {
         const trace = ev.data[ev.curveNumber];
@@ -1203,22 +1326,24 @@ function renderStrip(its) {
   if (!its.length) return;
   const digits = statsSettings().digits;
   const th = theme();
+  const shade = shading();
+  const between = shade && (shade.a === -Infinity ? `P(X ≤ ${fmt(shade.b, 4)})` : shade.b === Infinity ? `P(X ≥ ${fmt(shade.a, 4)})` : `P(${fmt(shade.a, 4)} ≤ X ≤ ${fmt(shade.b, 4)})`);
   const table = el('table', { class: 'ds-table ds-below', id: 'dsBelowTable' });
   const head = table.createTHead().insertRow();
-  for (const label of ['', 'Mean', 'SD', 'Median', 'Mode', '5th percentile', '95th percentile']) head.append(el('th', { text: label }));
+  for (const label of ['', 'Mean', 'SD', 'Median', 'Mode', '5th percentile', '95th percentile', ...(shade ? [between] : [])]) head.append(el('th', { text: label }));
   const body = table.createTBody();
   for (const it of its) {
     const st = it.D.stats();
     const tr = body.insertRow();
     if (it.key === state.active) tr.classList.add('active');
     tr.insertCell().append(colourKey(it.slot, th), document.createTextNode(it.name));
-    for (const v of [fmtStat(st.mean, digits), fmtStat(st.sd, digits), fmt(st.median, digits), st.modeText || fmt(st.mode, digits), fmt(it.D.quantile(0.05), digits), fmt(it.D.isf(0.05), digits)]) tr.insertCell().textContent = v;
+    for (const v of [fmtStat(st.mean, digits), fmtStat(st.sd, digits), fmt(st.median, digits), st.modeText || fmt(st.mode, digits), fmt(it.D.quantile(0.05), digits), fmt(it.D.isf(0.05), digits), ...(shade ? [fmt(probBetween(it.D, shade.a, shade.b), digits)] : [])]) tr.insertCell().textContent = v;
     const sm = samplePanel ? samplePanel.summaryFor(it.key, it.letter) : null;
     if (sm) {
       const dr = body.insertRow();
       dr.className = 'ds-below-draws';
       dr.insertCell().append(colourKey(it.slot, th, true), document.createTextNode(`its ${sm.n.toLocaleString('en')} draws (${SCHEME_SHORT[state.sample.scheme] || state.sample.scheme})`));
-      for (const v of [fmt(sm.mean, digits), fmt(sm.sd, digits), fmt(sm.q[2], digits), '—', fmt(sm.q[1], digits), fmt(sm.q[3], digits)]) dr.insertCell().textContent = v;
+      for (const v of [fmt(sm.mean, digits), fmt(sm.sd, digits), fmt(sm.q[2], digits), '—', fmt(sm.q[1], digits), fmt(sm.q[3], digits), ...(shade ? ['—'] : [])]) dr.insertCell().textContent = v;
     }
   }
   strip.append(el('div', { class: 'ds-table-wrap' }, table));
@@ -1237,7 +1362,7 @@ function addDist(d) {
 
 /** A new distribution from a fit or a sample, for the other panels. */
 function addFromPanel(make) {
-  const d = blankDist('family');
+  const d = newDist('family');
   if (!d) { status(`At most ${MAX_DISTS} distributions. Remove one first.`, 'error'); return null; }
   make(d);
   return addDist(d);
@@ -1269,15 +1394,78 @@ function fullState() {
 }
 
 function resizeCharts() {
-  for (const id of ['dsPlotTop', 'dsPlotBottom', 'dsFitPlot']) {
+  for (const id of ['dsPlotTop', 'dsPlotBottom', 'dsFitPlot', 'dsPointsPlot']) {
     const div = $(id);
     if (div && div.data && !div.hidden && div.offsetParent) Plotly.Plots.resize(div);
   }
 }
 
+/* The middle half of the selected distribution, as something to shade. */
+function middleHalf() {
+  const D = state.active ? (derived.get(state.active) || {}).D : null;
+  if (!D) return;
+  const c = state.chart;
+  c.sa = String(+D.quantile(0.25).toPrecision(3));
+  c.sb = String(+D.quantile(0.75).toPrecision(3));
+  $('dsSa').value = c.sa;
+  $('dsSb').value = c.sb;
+}
+
+/* The Marks button says when something is marked; ends the wrong way round are red. */
+function marksState() {
+  const c = state.chart;
+  $('dsMarksBtn').classList.toggle('on', c.markMean || c.markMedian || c.markMode || c.markPct || c.shade);
+  const end = (t) => String(t).trim() === '' || Number.isFinite(parseNum(t));
+  const cross = Number.isFinite(parseNum(c.sa)) && Number.isFinite(parseNum(c.sb)) && !(parseNum(c.sb) > parseNum(c.sa));
+  $('dsSa').setAttribute('aria-invalid', String(!end(c.sa) || cross));
+  $('dsSb').setAttribute('aria-invalid', String(!end(c.sb) || cross));
+}
+
+/* The chart's settings, read from their boxes. */
+function readChartBoxes() {
+  const c = state.chart;
+  c.top = $('dsTop').value;
+  c.bottom = $('dsBottom').value;
+  c.logx = $('dsLogX').checked;
+  c.logy = $('dsLogY').checked;
+  c.showData = $('dsShowData').checked;
+  c.showSamples = $('dsShowSamples').checked;
+  if (samplePanel) samplePanel.syncShow();
+  c.bins = { rule: $('dsBins').value, value: $('dsBinsValue').value };
+  syncBinsField($('dsBins'), $('dsBinsValue'), c.bins);
+  c.pmin = $('dsPmin').value;
+  c.pmax = $('dsPmax').value;
+  c.xmin = $('dsXmin').value;
+  c.xmax = $('dsXmax').value;
+  c.xname = $('dsXname').value;
+  c.markMean = $('dsMarkMean').checked;
+  c.markMedian = $('dsMarkMedian').checked;
+  c.markMode = $('dsMarkMode').checked;
+  c.markPct = $('dsMarkPct').checked;
+  c.markP = $('dsMarkP').value;
+  c.sa = $('dsSa').value;
+  c.sb = $('dsSb').value;
+  /* the first time, the middle half of the selected distribution */
+  if ($('dsShade').checked && !c.shade && !c.sa.trim() && !c.sb.trim()) middleHalf();
+  c.shade = $('dsShade').checked;
+  marksState();
+  const bad = (id, v, ok) => $(id).setAttribute('aria-invalid', ok(v) ? 'false' : 'true');
+  bad('dsPmin', parseNum(c.pmin), (v) => v > 0 && v < 50);
+  bad('dsPmax', parseNum(c.pmax), (v) => v > 50 && v < 100);
+  bad('dsXmin', c.xmin, (v) => String(v).trim() === '' || Number.isFinite(parseNum(v)));
+  bad('dsXmax', c.xmax, (v) => String(v).trim() === '' || Number.isFinite(parseNum(v)));
+  if (state.tab === 'chart') drawCharts();
+  /* samples just asked for are drawn: what the chart lacks comes after a pause */
+  if (samplePanel) samplePanel.update();
+  saveSoon();
+  KvotInfo.refresh();
+}
+
 registerActions({
   'ds:full': () => setFull(!document.documentElement.classList.contains('ds-full')),
-  'ds:tab': (ev, b) => { state.tab = b.dataset.tab; renderPane(); saveSoon(); },
+  'ds:tab': (ev, b) => openTab(b.dataset.tab),
+  'ds:undo': () => travel('undo'),
+  'ds:redo': () => travel('redo'),
   'ds:select': (ev, b) => { if (state.active !== b.dataset.id) { state.active = b.dataset.id; refresh({ editor: true }); } },
   'ds:toggleVisible': (ev, b) => { const d = distById(b.dataset.id); if (d) { d.visible = !d.visible; refresh(); } },
   'ds:remove': (ev, b) => {
@@ -1285,12 +1473,12 @@ registerActions({
     if (i < 0) return;
     const [gone] = state.dists.splice(i, 1);
     if (state.active === gone.id) state.active = state.dists.length ? state.dists[Math.min(i, state.dists.length - 1)].id : null;
-    status(`${fullName(gone)} removed.`);
     refresh({ editor: true });
+    status(`${fullName(gone)} removed.`, '', { label: 'Undo', action: 'ds:undo' });
   },
   'ds:add': () => {
     const src = activeDist();
-    const d = blankDist('family', 'normal');
+    const d = newDist('family', 'normal');
     if (!d) return addDist(null);
     /* a normal with the mean and SD of the selected distribution, so that it starts near it */
     const D = src ? (derived.get(src.id) || {}).D : null;
@@ -1303,7 +1491,7 @@ registerActions({
   'ds:duplicate': () => {
     const src = activeDist();
     if (!src) return;
-    const d = blankDist();
+    const d = newDist();
     if (!d) return addDist(null);
     const copy = JSON.parse(JSON.stringify(src));
     addDist({ ...copy, id: d.id, slot: d.slot, name: src.name ? `${src.name} (copy)` : '' });
@@ -1358,41 +1546,38 @@ registerActions({
   'ds:empData': (ev, ta) => {
     const d = activeDist();
     if (!d) return;
-    const { values } = parseNumberList(ta.value);
-    d.data = values;
-    d.dataLabel = '';
+    readTyped(d, ta.value);
     refreshSoon();
   },
-  'ds:detachData': () => { const d = activeDist(); if (d) { d.data = null; d.dataLabel = ''; d.fitInfo = null; refresh({ editor: true }); } },
-  'ds:chartSetting': () => {
-    const c = state.chart;
-    c.top = $('dsTop').value;
-    c.bottom = $('dsBottom').value;
-    c.logx = $('dsLogX').checked;
-    c.logy = $('dsLogY').checked;
-    c.showData = $('dsShowData').checked;
-    c.showSamples = $('dsShowSamples').checked;
-    if (samplePanel) samplePanel.syncShow();
-    c.bins = { rule: $('dsBins').value, value: $('dsBinsValue').value };
-    syncBinsField($('dsBins'), $('dsBinsValue'), c.bins);
-    c.pmin = $('dsPmin').value;
-    c.pmax = $('dsPmax').value;
-    c.xmin = $('dsXmin').value;
-    c.xmax = $('dsXmax').value;
-    const bad = (id, v, ok) => $(id).setAttribute('aria-invalid', ok(v) ? 'false' : 'true');
-    bad('dsPmin', parseNum(c.pmin), (v) => v > 0 && v < 50);
-    bad('dsPmax', parseNum(c.pmax), (v) => v > 50 && v < 100);
-    bad('dsXmin', c.xmin, (v) => String(v).trim() === '' || Number.isFinite(parseNum(v)));
-    bad('dsXmax', c.xmax, (v) => String(v).trim() === '' || Number.isFinite(parseNum(v)));
-    drawCharts();
-    /* samples just asked for are drawn: what the chart lacks comes after a pause */
-    if (samplePanel) samplePanel.update();
-    saveSoon();
-    KvotInfo.refresh();
+  'ds:empComma': (ev, cb) => {
+    const d = activeDist();
+    if (!d) return;
+    d.emp.comma = cb.checked;
+    /* read again as it was typed; values too many to show are not there to be read */
+    const text = $('dsEmpData').value;
+    if (text.trim()) readTyped(d, text);
+    refresh();
   },
+  'ds:toFit': () => {
+    const d = activeDist();
+    const values = d ? valuesOf(d) : [];
+    if (!values.length) return;
+    app.fitPanel.setData(values, d.kind === 'mc' ? `${values.length.toLocaleString('en')} draws of ${fullName(d)}` : d.dataLabel || fullName(d));
+    openTab('fit');
+  },
+  'ds:detachData': () => { const d = activeDist(); if (d) { d.data = null; d.dataLabel = ''; d.fitInfo = null; refresh({ editor: true }); } },
+  'ds:chartSetting': readChartBoxes,
   'ds:curvesCsv': () => {
-    const rows = curveRows(items(), state.chart.top, chartSettings());
-    download('distribution-curves.csv', csvText(rows));
+    const its = items();
+    const s = chartSettings();
+    const top = curveRows(its, state.chart.top, s);
+    const below = state.chart.bottom === 'none' ? [] : curveRows(its, state.chart.bottom, s);
+    download('distribution-curves.csv', csvText(below.length ? [...top, [], ...below] : top));
+  },
+  /* an end typed ticks the shading, and both emptied take it off */
+  'ds:shadeEnd': () => {
+    $('dsShade').checked = !!($('dsSa').value.trim() || $('dsSb').value.trim());
+    readChartBoxes();
   },
   'ds:statsSetting': () => {
     state.stats.digits = Number($('dsDigits').value);
@@ -1400,26 +1585,9 @@ registerActions({
     renderStatsTable($('dsStatsTable'), items(), statsSettings());
     saveSoon();
   },
+  'ds:statsCopy': () => copyText(statsCsvRows(items(), statsSettings()).map((r) => r.join('\t')).join('\n'))
+    .then(() => status('The table is copied.'), () => status('The browser did not let the page copy; save it as CSV instead.', 'error')),
   'ds:statsCsv': () => download('distribution-statistics.csv', csvText(statsCsvRows(items(), statsSettings()))),
-  'ds:reset': (ev) => {
-    ev.preventDefault();
-    if (!window.confirm('Start again? Every distribution, the data and the settings on this page are cleared.')) return;
-    try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* nothing kept */ }
-    state = initialState();
-    exampleDists();
-    mcRuns.clear();
-    applySettingsToControls();
-    if (fitPanel) fitPanel.reset();
-    if (samplePanel) samplePanel.reset();
-    refresh({ editor: true });
-    status('Started again.');
-  },
-  'ds:helpLink': (ev, a) => {
-    ev.preventDefault();
-    const id = a.getAttribute('href').slice(1);
-    const h = document.getElementById(id);
-    if (h) h.scrollIntoView({ block: 'start' });
-  },
 });
 
 /* ---- the column's width ---------------------------------------------------------------------------------- */
@@ -1470,6 +1638,16 @@ function applySettingsToControls() {
   $('dsPmax').value = c.pmax;
   $('dsXmin').value = c.xmin;
   $('dsXmax').value = c.xmax;
+  $('dsXname').value = c.xname;
+  $('dsMarkMean').checked = c.markMean;
+  $('dsMarkMedian').checked = c.markMedian;
+  $('dsMarkMode').checked = c.markMode;
+  $('dsMarkPct').checked = c.markPct;
+  $('dsMarkP').value = c.markP;
+  $('dsShade').checked = c.shade;
+  $('dsSa').value = c.sa;
+  $('dsSb').value = c.sb;
+  marksState();
   $('dsDigits').value = String(state.stats.digits);
   $('dsPercentiles').value = state.stats.percentiles;
 }
@@ -1477,11 +1655,38 @@ function applySettingsToControls() {
 /** What the other panels need of the page. */
 export const app = {
   get state() { return state; },
-  items, refresh, status, saveSoon, addFromPanel, runJob, stopJobs, fullName, activeDist,
+  items, refresh, refreshSoon, status, saveSoon, addFromPanel, runJob, stopJobs, fullName, activeDist, letterOf, replaceState, openTab, figures,
   derived: (id) => derived.get(id) || {},
   /** The most values the data box shows; a larger set is kept but not shown. */
   showDataMax: SHOW_DATA_MAX,
   redraw: () => renderPane(),
+  /** A family, or one of the kinds that are none, for the selected distribution. */
+  chooseFamily(value) { const d = activeDist(); if (d) { setFamily(d, value); refresh({ editor: true }); const sel = $('dsFamily'); if (sel) sel.focus({ preventScroll: true }); } },
+  /** The Help at a heading or a family. */
+  openHelp(id) { if (help) help.go(id); },
+  /** The rank correlations asked for between the distributions' draws. */
+  pairs: () => (samplePanel ? samplePanel.pairs() : []),
+  /** The interval of the Calculate tab, shaded in the chart. */
+  shadeInterval(a, b) {
+    Object.assign(state.chart, { shade: true, sa: a, sb: b });
+    if (state.chart.top !== 'pdf' && state.chart.bottom !== 'pdf') state.chart.top = 'pdf';
+    applySettingsToControls();
+    openTab('chart');
+  },
+  /** The distributions for code.js: those others are made of first, the letters left out for an error, and those still being drawn. */
+  codeItems() {
+    const list = [];
+    const left = [];
+    const pending = [];
+    const letters = state.dists.map(letterOf);
+    for (const d of evaluationOrder()) {
+      const r = derived.get(d.id) || {};
+      if (!r.D) { (r.pending ? pending : left).push(letterOf(d)); continue; }
+      const mc = d.kind === 'mc' ? { expr: String(d.mc.expr).trim(), n: parseNum(d.mc.n), seed: parseNum(d.mc.seed), scheme: d.mc.scheme, pairs: app.pairs(), letters } : null;
+      list.push({ letter: letterOf(d), title: distName(d), spec: r.spec, D: r.D, mc });
+    }
+    return { items: list, left, pending };
+  },
   /** Samples in the chart, on or off, from either place that sets it. */
   setShowSamples(on) {
     state.chart.showSamples = !!on;
@@ -1493,19 +1698,21 @@ export const app = {
 };
 
 function boot() {
-  if (!load()) exampleDists();
-  if (!state.dists.length) exampleDists();
+  load();
+  if (!state.dists.length) state.dists = exampleDists();
+  if (!state.active) state.active = state.dists[0].id;
   /* a stored state the page cannot start from is put aside, not left to stop it */
   const restart = () => {
-    state = initialState();
-    exampleDists();
+    state = { ...initialState(), dists: exampleDists() };
+    state.active = state.dists[0].id;
     try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* nothing kept */ }
   };
   try { applySettingsToControls(); } catch (e) { restart(); applySettingsToControls(); }
   setupResize();
+  help = setupHelp(() => { if (state.tab !== 'help' || onSide()) openTab('help'); });
   KvotInfo.setup({
     topics: infoTopics(app),
-    onMore: () => { state.tab = 'help'; renderPane(); },
+    onMore: () => openTab('help'),
   });
   let fresh = false;
   try {
@@ -1517,7 +1724,7 @@ function boot() {
     restart();
     applySettingsToControls();
     if (!fitPanel) fitPanel = setupFit(app); else fitPanel.reset();
-    if (!calcPanel) calcPanel = setupCalc(app);
+    if (!calcPanel) calcPanel = setupCalc(app); else calcPanel.reset();
     if (!samplePanel) samplePanel = setupSample(app); else samplePanel.reset();
     refresh({ editor: true });
     fresh = true;
@@ -1526,7 +1733,23 @@ function boot() {
   if (fresh) status('What this browser had kept for the page could not be read; the page started again.', 'error');
   document.documentElement.addEventListener('kvot-theme-change', () => { renderList(); renderPane(); });
   window.addEventListener('resize', resizeCharts);
+  phone.addEventListener('change', () => renderPane());
   fullState();
+  setupMenus();
+  setupPictures(app);
+  setupPicker(app);
+  codePanel = setupCode(app);
+  setupKeys({ openTab });
+  /* undo and redo, but in a field the browser's own, of what is typed there */
+  document.addEventListener('keydown', (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+    const key = ev.key.toLowerCase();
+    const way = key === 'z' ? (ev.shiftKey ? 'redo' : 'undo') : key === 'y' && !ev.shiftKey ? 'redo' : '';
+    if (!way || ev.target.closest('input:not([type="checkbox"], [type="radio"]), textarea, dialog')) return;
+    ev.preventDefault();
+    travel(way);
+  });
+  setupFile(app).readAddress();
 }
 
 boot();

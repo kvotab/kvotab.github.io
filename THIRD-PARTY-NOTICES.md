@@ -102,9 +102,20 @@ redistributed here.
   parameter much larger than the other, or one at most 1, the sums of
   incomplete gamma functions and the series of Algorithm 708
   (A. R. DiDonato and A. H. Morris, *ACM Transactions on Mathematical
-  Software* 18, 1992); and the random numbers, xoshiro128** (D. Blackman and
-  S. Vigna, 2021). Each is cited in the file that uses it. The code is
-  written for this site; none is copied from an implementation.
+  Software* 18, 1992); the random numbers, xoshiro128** (D. Blackman and
+  S. Vigna, 2021); draws with a rank correlation, the reordering of R. L. Iman
+  and W. J. Conover (*Communications in Statistics – Simulation and
+  Computation* 11, 1982), with K. Pearson's relation between the correlation
+  of normal scores and that of ranks (1907), the nearest correlation matrix by
+  alternating projections (N. J. Higham, *IMA Journal of Numerical Analysis*
+  22, 2002), and the correlations nobody gave by covariance selection
+  (A. P. Dempster, *Biometrics* 28, 1972); how sure a fit is, the parametric
+  bootstrap (W. Stute, W. González Manteiga and M. Presedo Quindimil,
+  *Metrika* 40, 1993; A. C. Davison and D. V. Hinkley, *Bootstrap Methods and
+  Their Application*, 1997); and fits to percentiles, the measure of the
+  Sheffield Elicitation Framework (J. E. Oakley and A. O'Hagan). Each is
+  cited in the file that uses it. The code is written for this site; none is
+  copied from an implementation.
 
 ## Data
 

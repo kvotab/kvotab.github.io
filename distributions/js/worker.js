@@ -2,10 +2,10 @@
    distributions.html: THE WORKER
 
    The jobs that can take seconds (jobs.js), off the page's thread.
-   Messages: { id, type: 'fit' | 'mc' | 'sample', payload } in;
-   { id, type: 'progress' | 'result' | 'error', ... } out. A fit reports
-   its progress after each family, the Sample tab before each distribution;
-   the worker passes it on at most every 60 ms, and a fit's end always.
+   Messages: { id, type, payload } in, type one of jobs.js's;
+   { id, type: 'progress' | 'result' | 'error', ... } out. A job reports its
+   progress as it likes (after a family, before a distribution, every few
+   samples); the worker passes it on at most every 60 ms, and its end always.
    ========================================================================== */
 
 import { runJobHere, transferables } from './jobs.js';

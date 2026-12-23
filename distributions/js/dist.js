@@ -7,23 +7,28 @@
      spec = { family, params }                     a family with its canonical parameters
           | { family: 'empirical', method, data, bw, log, bins }
           | { family: 'table', mode: 'cdf' | 'pmf', rows: [[x, v], ...] }
+          | { family: 'mixture', parts: [{ w, letter, spec }, ...] }
      plus, for any of them, shift: s (X + s; a whole number for a
      distribution on whole numbers), and trunc: { lo, hi } (either null),
      values, or { by: 'p', lo, hi }, probabilities whose values are the
      bounds. The shift comes first, so the bounds are shifted values.
 
    What a family leaves out is worked out here: a quantile by root finding,
-   moments, entropy and log-moments by tanh-sinh integration over the
-   quantile function (or by summation over the probabilities of a discrete
-   one), a mode by search. A truncated distribution always goes that way,
-   with the moments that exist decided from the family's tails and the
-   bounds.
+   moments, entropy and log-moments by integration (expect.js; for a family,
+   tanh-sinh over the quantile function) or by summation over the
+   probabilities of a discrete one, a mode by search. A truncated family
+   always goes that way, with the moments that exist decided from its tails
+   and the bounds. Data joined by lines, a histogram and a cumulative table
+   between two bounds are of the same kind again, and a mixture is the
+   mixture of its parts between them, so those keep their formulas.
    ========================================================================== */
 
 import { familyById } from './families.js';
 import { DOMAINS } from './kit.js';
-import { rootIncreasing, brentRoot, integrate01Vec } from './numeric.js';
+import { rootIncreasing, brentRoot } from './numeric.js';
+import { expectation } from './expect.js';
 import { interpolated, histogram, kde, ecdf, pointMasses, piecewiseLinear, bandwidth } from './empirical.js';
+import { mixture } from './mixture.js';
 
 /* ---- checking a spec ------------------------------------------------------------ */
 
@@ -113,8 +118,10 @@ function fromTable(spec) {
   return wrapPrepared(piecewiseLinear(sorted.map((r) => r[0]), sorted.map((r) => r[1])));
 }
 
-/* An empirical or table object, whose statistics are already worked out. */
-function wrapPrepared(e) {
+/* An empirical or table object, whose statistics are already worked out.
+   `data` is the one it was made from, where the page finds the bandwidth and
+   the bins, for a part of it and for all of it moved too. */
+function wrapPrepared(e, data = e) {
   const base = {
     kind: e.kind,
     integer: false,
@@ -134,13 +141,24 @@ function wrapPrepared(e) {
       entropy: () => e.entropy,
       mode: () => e.mode,
     },
-    prepared: e,
+    prepared: data,
   };
   if (e.logMoments) base.closed.logMoments = () => e.logMoments;
   if (e.cdfLeft) base.cdfLeft = e.cdfLeft;
   if (e.fastAt) base.fastAt = e.fastAt;
+  if (e.panels) base.panels = e.panels;
+  if (e.partOfMean) base.partOfMean = e.partOfMean;
+  if (e.within) {
+    base.within = (lo, hi) => {
+      if (!(hi >= lo)) throw new Error(WRONG_ORDER);
+      const part = e.within(lo, hi);
+      if (!part) throw new Error(NOTHING_LEFT);
+      return { ...wrapPrepared(part.e, data), truncated: { lo, hi, mass: part.mass } };
+    };
+  }
+  if (e.moved) base.moved = (s) => wrapPrepared(e.moved(s), data);
   if (e.atoms && typeof e.atoms === 'function') base.atomsExact = e.atoms;
-  if (e.atoms === true) base.note = 'Tied values make steps (masses) in this distribution; the density leaves them out.';
+  if (e.atoms === true) { base.masses = true; base.note = 'Tied values make steps (masses) in this distribution; the density leaves them out.'; }
   return base;
 }
 
@@ -175,11 +193,16 @@ function shiftBy(base, s) {
   if (base.logsf) out.logsf = (x) => base.logsf(x - s);
   if (base.cdfLeft) out.cdfLeft = (x) => base.cdfLeft(x - s);
   if (base.fastAt) out.fastAt = (u) => base.fastAt(u) + s;
+  if (base.panels) out.panels = () => { const p = base.panels(); return { ...p, xs: Array.from(p.xs, (x) => x + s) }; };
+  if (base.truncated) out.truncated = { ...base.truncated, lo: base.truncated.lo + s, hi: base.truncated.hi + s };
   if (base.atomsExact) out.atomsExact = () => { const [xs, ps] = base.atomsExact(); return [xs.map((x) => x + s), ps]; };
   return out;
 }
 
 /* ---- truncation ---------------------------------------------------------------------- */
+
+const WRONG_ORDER = 'The upper bound of the truncation must be above the lower one.';
+const NOTHING_LEFT = 'The truncation leaves no probability: the bounds lie where the distribution has none.';
 
 /**
  * X conditioned on lo <= X <= hi. Each of F and 1 - F is used where it is
@@ -195,29 +218,29 @@ function truncate(base, lo, hi) {
     if (Number.isFinite(L)) L = Math.ceil(L);
     if (Number.isFinite(H)) H = Math.floor(H);
   }
-  if (!(H >= L)) throw new Error(discrete ? 'No value lies between the bounds.' : 'The upper bound of the truncation must be above the lower one.');
-  /* P(X < L) and P(X >= L), P(X <= H) and P(X > H). A continuous
-     distribution with a mass at L (tied data, a jump in a cumulative table)
-     keeps that mass: its cdf from the left is used. */
+  if (!(H >= L)) throw new Error(discrete ? 'No value lies between the bounds.' : WRONG_ORDER);
+  /* P(X < L) and P(X >= L), P(X <= H) and P(X > H) */
   let FL; let SL;
   if (!Number.isFinite(L) || L <= s0) { FL = 0; SL = 1; } else if (discrete) {
     const below = base.integer ? L - 1 : prevAtom(base, L);
     FL = below === null ? 0 : base.cdf(below);
     SL = below === null ? 1 : base.sf(below);
-  } else if (base.cdfLeft) { FL = base.cdfLeft(L); SL = 1 - FL; } else { FL = base.cdf(L); SL = base.sf(L); }
+  } else { FL = base.cdf(L); SL = base.sf(L); }
   let FU; let SU;
   if (!Number.isFinite(H) || H >= s1) { FU = 1; SU = 0; } else { FU = base.cdf(H); SU = base.sf(H); }
   let Z;
   if (FL <= 0.5 && SU <= 0.5) Z = 1 - FL - SU;
   else if (FL > 0.5) Z = SL - SU;
   else Z = FU - FL;
-  if (!(Z > 1e-300)) throw new Error('The truncation leaves no probability: the bounds lie where the distribution has none.');
+  if (!(Z > 1e-300)) throw new Error(NOTHING_LEFT);
   const lnZ = Math.log(Z);
   const support = [Math.max(s0, L), Math.min(s1, H)];
   const inside = (x) => x >= support[0] && x <= support[1];
   const t = {
     ...base,
     fastAt: null,
+    logcdf: null,
+    logsf: null,
     truncated: { lo: L, hi: H, mass: Z },
     support,
     logpdf: (x) => (inside(x) ? base.logpdf(x) - lnZ : -Infinity),
@@ -258,6 +281,14 @@ function truncate(base, lo, hi) {
      table, does not have its truncated mode at the bound nearest its own */
   return t;
 }
+
+/* A distribution between two bounds, and moved: in its own way when it has
+   one, as a mixture and a piecewise-linear one do. */
+const bound = (v, none) => (Number.isFinite(v) ? v : none);
+const between = (base, lo, hi) => (base.within
+  ? { ...base.within(bound(lo, -Infinity), bound(hi, Infinity)), shift: base.shift || 0 }
+  : truncate(base, lo, hi));
+const moved = (base, s) => (base.moved ? { ...base.moved(s), shift: s } : shiftBy(base, s));
 
 /* The atom just below x of a finite discrete distribution, or null. */
 function prevAtom(base, x) {
@@ -316,6 +347,7 @@ export function makeDistribution(spec) {
   let base;
   if (spec.family === 'empirical') base = fromEmpirical(spec);
   else if (spec.family === 'table') base = fromTable(spec);
+  else if (spec.family === 'mixture') base = mixture((spec.parts || []).map((p) => ({ w: p.w, letter: p.letter, D: makeDistribution(p.spec) })));
   else {
     const fam = familyById(spec.family);
     if (!fam) throw new Error('Unknown distribution family.');
@@ -324,7 +356,7 @@ export function makeDistribution(spec) {
   const shift = Number(spec.shift);
   if (Number.isFinite(shift) && shift !== 0) {
     if (base.kind === 'discrete' && base.integer && !Number.isInteger(shift)) throw new Error('A distribution on whole numbers can only be shifted by a whole number.');
-    base = shiftBy(base, shift);
+    base = moved(base, shift);
   }
   const tr = spec.trunc || {};
   let lo = tr.lo;
@@ -345,9 +377,13 @@ export function makeDistribution(spec) {
     hi = ph === null ? null : valueAt(ph);
     atP = { lo: pl, hi: ph };
   }
-  if (Number.isFinite(lo) || Number.isFinite(hi)) base = truncate(base, lo, hi);
+  if (Number.isFinite(lo) || Number.isFinite(hi)) base = between(base, lo, hi);
   if (atP && base.truncated) base.truncated = { ...base.truncated, plo: atP.lo, phi: atP.hi };
+  return evaluated(base);
+}
 
+/* The distribution of a base object: what makeDistribution returns. */
+function evaluated(base) {
   const quantile = quantileOf(base);
   const isf = isfOf(base);
   const D = {
@@ -366,13 +402,26 @@ export function makeDistribution(spec) {
     pdf: (x) => Math.exp(base.logpdf(x)),
     cdf: base.cdf,
     sf: base.sf,
-    logcdf: base.logcdf && !base.truncated ? base.logcdf : (x) => Math.log(base.cdf(x)),
-    logsf: base.logsf && !base.truncated ? base.logsf : (x) => Math.log(base.sf(x)),
+    logcdf: base.logcdf || ((x) => Math.log(base.cdf(x))),
+    logsf: base.logsf || ((x) => Math.log(base.sf(x))),
     quantile: (u) => (u <= 0.5 ? quantile(u) : isf(1 - u)),
     isf: (q) => (q <= 0.5 ? isf(q) : quantile(1 - q)),
     /* the value at a probability given with its complement */
     at: (u, uc) => (u <= 0.5 ? quantile(u) : isf(uc)),
     fastAt: base.fastAt || null,
+    /* how an expectation over it is taken (expect.js): the probabilities at
+       which a family's quantile function has a corner; the panels of one
+       from data or a table, whether it has masses, its CDF from the left and
+       its mean between two values; the parts of a mixture */
+    breaks: base.breaks || null,
+    panels: base.panels || null,
+    masses: !!base.masses,
+    cdfLeft: base.cdfLeft || null,
+    partOfMean: base.partOfMean || null,
+    parts: base.parts || null,
+    /* the same distribution between two bounds and moved, for a mixture it is a part of */
+    within: (lo, hi) => evaluated(between(base, lo, hi)),
+    moved: (s) => evaluated(moved(base, s)),
   };
   D.hazard = (x) => {
     if (D.kind === 'discrete') {
@@ -426,8 +475,8 @@ function missingMoment(support, tails, k, odd) {
   return rightHeavy ? Infinity : -Infinity;
 }
 
+/* a statistic with a formula; a truncated distribution has none, but for a mixture, whose parts give it */
 function closedValue(base, name) {
-  if (base.truncated) return undefined;
   const f = base.closed[name];
   return f ? f() : undefined;
 }
@@ -453,7 +502,7 @@ function statistics(D, base) {
   const positive = support[0] >= 0;
   const needNumeric = Object.values(want).some((v) => v === undefined) || (positive && lm === undefined);
   let num = null;
-  if (needNumeric) num = D.kind === 'discrete' ? discreteNumeric(D) : continuousNumeric(D, support, tails, s.median, base.breaks);
+  if (needNumeric) num = D.kind === 'discrete' ? discreteNumeric(D) : continuousNumeric(D, support, tails, s.median);
   const pick = (name) => (want[name] !== undefined ? want[name] : num ? num[name] : NaN);
   s.mean = pick('mean');
   s.variance = pick('variance');
@@ -482,22 +531,20 @@ function statistics(D, base) {
   return s;
 }
 
-/* Moments, entropy and log-moments by one tanh-sinh pass over the quantile
-   function, with the powers taken about the median to keep the central
-   moments clear of cancellation. */
-function continuousNumeric(D, support, tails, median, breaks) {
+/* Moments, entropy and log-moments in one pass, with the powers taken about
+   the median to keep the central moments clear of cancellation. */
+function continuousNumeric(D, support, tails, median) {
   const c = Number.isFinite(median) ? median : 0;
   const positive = support[0] >= 0;
   const orders = [1, 2, 3, 4].map((k) => exists(support, tails, k));
-  const f = (u, uc) => {
-    const x = D.at(u, uc);
+  const f = (x) => {
     const d = x - c;
     const out = [d, d * d, d * d * d, d * d * d * d, -D.logpdf(x), NaN, NaN];
     for (let k = 0; k < 4; k++) if (!orders[k]) out[k] = 0;
     if (positive) { const l = Math.log(x); out[5] = l; out[6] = l * l; }
     return out;
   };
-  const r = integrate01Vec(f, 7, { scale: [0, 0, 0, 0, 1, 1, 1], breaks });
+  const r = expectation(D, f, 7, { scale: [0, 0, 0, 0, 1, 1, 1] });
   const out = {};
   if (orders[0]) out.mean = c + r[0]; else out.mean = missingMoment(support, tails, 1, true);
   if (orders[0] && orders[1]) {

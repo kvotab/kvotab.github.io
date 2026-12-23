@@ -11,15 +11,22 @@
    and an answer that arrives after the data have changed again is dropped.
    Results that no longer match the data and settings are dimmed and inert
    until the next fit replaces them, and cleared when no fit comes by itself.
+
+   Two parts of the tab have files of their own: the families fitted to
+   percentiles instead of values (pointpanel.js), and the card that samples a
+   fit to say how sure it is (bootpanel.js).
    ========================================================================== */
 
 import { CRITERIA, rankFits, whyNot, fittable, FIT_MIN_SAMPLE } from './fit.js';
 import { familyById, parameterisationsOf } from './families.js';
 import { describeSample, sampleQuantile, symbolOf } from './kit.js';
 import { makeDistribution } from './dist.js';
-import { fmt, parseNum, parseNumberList, parseColumns, csvText, download } from './format.js';
-import { fitFigure, theme, PLOT_CONFIG, fillBins, syncBinsField } from './chart.js';
+import { drawSample } from './sampling.js';
+import { fmt, fmtTook, parseNum, parseNumberList, parseColumns, looksDecimalComma, csvText, download } from './format.js';
+import { fitFigure, plot, theme, fillBins, syncBinsField } from './chart.js';
 import { digest } from './signature.js';
+import { setupPoints } from './pointpanel.js';
+import { setupBoot } from './bootpanel.js';
 
 /** Up to this many values a fit is redone by itself; above it, Fit and rank starts it. */
 export const FIT_AUTO_MAX = 20000;
@@ -64,6 +71,13 @@ export function setupFit(app) {
     $('dsFitPlotLogX').checked = !!f.plotLogx;
     fillBins($('dsFitBins'), $('dsFitBinsValue'), f.bins || { rule: 'fd', value: '' });
     fileLabel = f.fileLabel;
+    for (const r of document.querySelectorAll('input[name="dsFitFrom"]')) r.checked = r.value === f.from;
+    showFrom();
+  }
+  /* what the families are fitted to: values, or percentiles */
+  function showFrom() {
+    $('dsFitValues').hidden = st().from === 'percentiles';
+    $('dsFitPoints').hidden = st().from !== 'percentiles';
   }
 
   /* ---- the data ---- */
@@ -95,7 +109,8 @@ export function setupFit(app) {
     sample = parsed.values.length ? describeSample(parsed.values) : null;
     const hint = $('dsFitParse');
     if (!text.trim()) hint.textContent = 'No data yet.';
-    else hint.textContent = `${parsed.values.length.toLocaleString('en')} value${parsed.values.length === 1 ? '' : 's'} read` + (parsed.skipped ? `; ${parsed.skipped.toLocaleString('en')} entr${parsed.skipped === 1 ? 'y' : 'ies'} that ${parsed.skipped === 1 ? 'is' : 'are'} not a number skipped` : '') + '.';
+    else hint.textContent = `${parsed.values.length.toLocaleString('en')} value${parsed.values.length === 1 ? '' : 's'} read` + (parsed.skipped ? `; ${parsed.skipped.toLocaleString('en')} entr${parsed.skipped === 1 ? 'y' : 'ies'} that ${parsed.skipped === 1 ? 'is' : 'are'} not a number skipped` : '') + '.'
+      + (!comma && looksDecimalComma(text) ? ' The commas look like decimal marks: tick decimal comma.' : '');
     renderSummary();
   }
 
@@ -215,6 +230,8 @@ export function setupFit(app) {
     clearTimeout(autoTimer);
     sigNow = signature(options());
     const current = !!(last && last.sig === sigNow);
+    /* samples of a fit that is no longer the data's are of no use to anyone */
+    if (!current) boot.drop();
     if (!current && !fitsByItself()) {
       last = null;
       chosen = [];
@@ -242,6 +259,7 @@ export function setupFit(app) {
     const opts = options();
     const sig = signature(opts);
     sigNow = sig;
+    boot.drop();
     if (!opts.methods.length || !opts.families.length) {
       state.textContent = opts.methods.length ? 'Choose at least one family.' : 'Choose a method.';
       last = null;
@@ -275,7 +293,7 @@ export function setupFit(app) {
       else {
         last = { sig, kind: out.kind, results: out.results, values: Float64Array.from(values).sort(), label };
         const ok = out.results.filter((r) => !r.why).length;
-        state.textContent = `${ok} fit${ok === 1 ? '' : 's'} in ${((performance.now() - t0) / 1000).toFixed(1)} s.`;
+        state.textContent = `${ok} fit${ok === 1 ? '' : 's'} in ${fmtTook(performance.now() - t0)}.`;
         chosen = [];
       }
     } catch (e) {
@@ -290,6 +308,7 @@ export function setupFit(app) {
 
   /* ---- the results ---- */
   const keyOf = (r) => `${r.family}|${r.method}`;
+  const nameOf = (r) => `${r.label} (${r.method.toUpperCase()})`;
 
   function paramText(r, sig = 5) {
     const fam = familyById(r.family);
@@ -305,6 +324,8 @@ export function setupFit(app) {
     const table = $('dsFitTable');
     if (!last) { box.hidden = true; table.replaceChildren(); return; }
     box.hidden = false;
+    /* drawn again under the keyboard: the heading it was on keeps it */
+    const headAt = document.activeElement && table.contains(document.activeElement) && document.activeElement.dataset.criterion;
     const stale = last.sig !== sigNow;
     box.inert = stale;
     box.classList.toggle('stale', stale);
@@ -330,7 +351,7 @@ export function setupFit(app) {
         th.dataset.criterion = sortKey;
         th.dataset.onClick = 'ds:fitSortBy';
         th.tabIndex = 0;
-        if (sortKey === criterion) th.classList.add('sorted');
+        if (sortKey === criterion) { th.classList.add('sorted'); th.setAttribute('aria-sort', sortKey === 'logL' || sortKey === 'chi2p' ? 'descending' : 'ascending'); }
       }
       if (key === 'params' || key === 'name' || key === 'note') th.classList.add('text');
       head.append(th);
@@ -385,11 +406,12 @@ export function setupFit(app) {
         else if (key === 'chi2') td.textContent = Number.isFinite(r.chi2) ? `${fmt(r.chi2, 4)} (${r.chi2df}) ${Number.isFinite(r.chi2p) ? fmt(r.chi2p, 3) : '—'}` : '—';
       }
     }
+    if (headAt) { const th = table.querySelector(`th[data-criterion="${headAt}"]`); if (th) th.focus(); }
+    boot.render();
     drawPlot();
   }
 
   function drawPlot() {
-    const div = $('dsFitPlot');
     if (!last || $('dsFitResults').hidden) return;
     const kind = (document.querySelector('input[name="dsFitPlot"]:checked') || {}).value || 'pdf';
     const th = theme();
@@ -398,7 +420,7 @@ export function setupFit(app) {
       const r = ranked.find((x) => keyOf(x) === key);
       if (!r || r.why || i >= 8) return;
       try {
-        fits.push({ key, name: `${r.label} (${r.method.toUpperCase()})`, colour: th.series[i], D: makeDistribution({ family: r.family, params: r.params }) });
+        fits.push({ key, name: nameOf(r), colour: th.series[i], D: makeDistribution({ family: r.family, params: r.params }), band: boot.band(key) });
       } catch (e) { /* not drawable */ }
     });
     const bins = { rule: $('dsFitBins').value, value: $('dsFitBinsValue').value };
@@ -406,8 +428,7 @@ export function setupFit(app) {
     /* the bins matter to the density plot only */
     $('dsFitBinsWrap').hidden = kind !== 'pdf';
     if (kind !== 'pdf') $('dsFitBinsValue').hidden = true;
-    const fig = fitFigure(last.values, fits, kind, th, $('dsFitPlotLogX').checked, bins);
-    Plotly.react(div, fig.data, fig.layout, PLOT_CONFIG);
+    plot($('dsFitPlot'), fitFigure(last.values, fits, kind, th, $('dsFitPlotLogX').checked, bins));
   }
 
   /* ---- adding ---- */
@@ -425,8 +446,8 @@ export function setupFit(app) {
       x.values = { [par.id]: values };
       x.data = Array.from(last.values);
       x.dataLabel = last.label;
-      x.name = `${r.label} (${r.method.toUpperCase()})`;
-      x.fitInfo = { method: r.method, n: last.values.length, logL: r.logL, aic: r.aic, se: r.se || null };
+      x.name = nameOf(r);
+      x.fitInfo = { method: r.method, n: last.values.length, logL: r.logL, aic: r.aic, rms: null, se: r.se || null, params: { ...r.params } };
     });
     if (d) app.status(`Added as ${app.fullName(d)}.`);
   }
@@ -475,9 +496,18 @@ export function setupFit(app) {
   });
 
   registerActions({
+    'ds:fitFrom': (ev, r) => { st().from = r.value; showFrom(); app.saveSoon(); app.redraw(); },
     'ds:fitData': () => { fileLabel = ''; changed(); },
     'ds:fitOpen': () => $('dsFitFile').click(),
     'ds:fitFile': (ev, input) => { const f = input.files && input.files[0]; input.value = ''; readFile(f); },
+    'ds:fitExample': () => {
+      /* made up here: draws of a lognormal, to three figures */
+      const D = makeDistribution({ family: 'lognormal', params: { mu: Math.log(10), sigma: Math.log(2) } });
+      $('dsFitText').value = Array.from(drawSample(D, 'random', 120, 5, 'A').values, (v) => String(+v.toPrecision(3))).join('\n');
+      $('dsFitComma').checked = false;
+      fileLabel = 'the example';
+      changed();
+    },
     'ds:fitClear': () => { $('dsFitText').value = ''; fileLabel = ''; changed(); },
     'ds:fitSetting': () => { changed(); },
     'ds:fitRank': () => { saveSettings(); renderResults(); KvotInfo.refresh(); },
@@ -520,6 +550,11 @@ export function setupFit(app) {
     },
   });
 
+  const points = setupPoints(app);
+  const boot = setupBoot(app, {
+    now: () => (last && last.sig === sigNow ? { sig: last.sig, values: last.values, results: ranked, trials: trials() ?? undefined } : null),
+    keyOf, nameOf, redraw: drawPlot,
+  });
   restore();
   readData();
   renderFamilies();
@@ -527,6 +562,7 @@ export function setupFit(app) {
 
   return {
     render() {
+      if (st().from === 'percentiles') { points.render(); return; }
       if (fitsByItself() && !running && !(last && last.sig === sigNow)) run(false);
       else renderResults();
     },
@@ -539,9 +575,14 @@ export function setupFit(app) {
       sigNow = signature(options());
       $('dsFitState').textContent = '';
       renderResults();
+      boot.reset();
+      points.reset();
     },
     /** Data handed over by another panel (a random sample). */
     setData(values, label) {
+      st().from = 'values';
+      for (const r of document.querySelectorAll('input[name="dsFitFrom"]')) r.checked = r.value === 'values';
+      showFrom();
       $('dsFitText').value = values.join('\n');
       fileLabel = label;
       $('dsFitComma').checked = false;

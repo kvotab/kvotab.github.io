@@ -24,12 +24,16 @@
    expression takes (mc.js). In the two sequences the letter is also the
    dimension (A the first), so that samples taken together fill the unit
    cube of their probabilities evenly.
+
+   Where a rank correlation is asked for between two distributions, the
+   uniforms of both are put in an order that has it (correlate.js).
    ========================================================================== */
 
 import { makeRng, streamSeed } from './rng.js';
 import { makeDistribution } from './dist.js';
 import { ksDistance, ksPValue } from './fit.js';
 import { sampleQuantile } from './kit.js';
+import { correlated } from './correlate.js';
 
 export const SCHEMES = [
   ['random', 'Simple random (Monte Carlo)'],
@@ -260,12 +264,21 @@ export function dimensionOf(letter) {
  * @returns {{values: Float64Array, u: Float64Array}}
  */
 export function drawSample(D, scheme, n, seed, letter) {
-  const { u, uc } = uniforms(scheme, n, seed, letter);
+  return drawAt(D, uniforms(scheme, n, seed, letter));
+}
+
+/** Uniforms by letter for one run of draws: a scheme's, with the rank correlations asked for between them. */
+export function uniformsFor(scheme, n, seed, pairs) {
+  return correlated(pairs, (letter) => uniforms(scheme, n, seed, letter));
+}
+
+/** The draws of D at given uniforms. */
+export function drawAt(D, { u, uc }) {
   /* a kernel density draws from its table of quantiles, which is exact to
      far below its bandwidth and needs no root finding per draw */
   const at = D.fastAt ? (p, q) => D.fastAt(p <= 0.5 ? p : 1 - q) : D.at;
-  const values = new Float64Array(n);
-  for (let i = 0; i < n; i++) values[i] = at(u[i], uc[i]);
+  const values = new Float64Array(u.length);
+  for (let i = 0; i < u.length; i++) values[i] = at(u[i], uc[i]);
   return { values, u };
 }
 
@@ -297,7 +310,7 @@ export function summarise(D, values, u) {
 /**
  * The job the worker runs: each item drawn and summarised.
  *
- * @param {{items: Array<{key, letter, spec}>, n, scheme, seed}} payload
+ * @param {{items: Array<{key, letter, spec}>, n, scheme, seed, pairs}} payload   pairs: the rank correlations asked for
  * @param {function(number, number, string)} [progress]
  * @returns {{columns: Array<{key, values?: Float64Array, summary?: Object, error?: string}>}}
  */
@@ -306,11 +319,12 @@ export function sampleJob(payload, progress) {
   if (!(Number.isInteger(n) && n >= 1 && n <= SAMPLE_MAX)) throw new Error(`The number of draws must be a whole number from 1 to ${SAMPLE_MAX.toLocaleString('en')}.`);
   if (n * items.length > SAMPLE_TOTAL_MAX) throw new Error(`At most ${SAMPLE_TOTAL_MAX.toLocaleString('en')} draws in all.`);
   const columns = [];
+  const drawn = uniformsFor(scheme, n, seed, payload.pairs);
   items.forEach((item, k) => {
     if (progress) progress(k, items.length, item.letter);
     try {
       const D = makeDistribution(item.spec);
-      const { values, u } = drawSample(D, scheme, n, seed, item.letter);
+      const { values, u } = drawAt(D, drawn(item.letter));
       columns.push({ key: item.key, values, summary: summarise(D, values, u) });
     } catch (e) {
       columns.push({ key: item.key, error: e.message });

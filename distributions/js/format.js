@@ -25,6 +25,12 @@ export function fmtStat(v, sig = 5) {
   return Number.isNaN(v) ? 'undefined' : fmt(v, sig);
 }
 
+/** How long a job took, given in milliseconds: '40 ms', '2.3 s'. */
+export function fmtTook(ms) {
+  const whole = Math.max(1, Math.round(ms));
+  return whole < 1000 ? `${whole} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
 /** A number written into a field: twelve figures, which is what a person would type, without the noise of the last bits. */
 export function fmtField(v) {
   if (!Number.isFinite(v)) return '';
@@ -64,6 +70,15 @@ export function parseNumberList(text, decimalComma = false) {
     else skipped++;
   }
   return { values, skipped };
+}
+
+/**
+ * Whether the commas of a block of text look like decimal marks: each inside
+ * a number of its own ("1,5 2,25"), and no number written with a point.
+ */
+export function looksDecimalComma(text) {
+  const tokens = String(text ?? '').split(/[\s;]+/).filter((t) => t.includes(','));
+  return tokens.length > 0 && tokens.every((t) => /^[-+−–]?\d+,\d+([eE][-+]?\d+)?$/.test(t)) && !/\d\.\d/.test(text);
 }
 
 /**

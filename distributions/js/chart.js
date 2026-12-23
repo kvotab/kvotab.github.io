@@ -11,6 +11,10 @@
    of its support is drawn with its edge. A discrete distribution is drawn
    as stems (its probabilities) or steps (its cumulative curves).
 
+   On the curves, when asked for: the mean, the median, the mode and chosen
+   percentiles of each distribution, and the area between two values under
+   the selected one.
+
    Marks follow the page's chart rules: 2px lines, a 10 % wash under a
    density, hairline solid grid, the legend above the plot whenever there are
    two or more distributions, one tooltip listing every curve at the x under
@@ -32,6 +36,12 @@ export const FUNCTIONS = {
 
 /* ---- theme ------------------------------------------------------------------------- */
 
+/** The colours of the light theme, as distributions.css and kvot.css have them: what a saved picture is drawn in. */
+export const LIGHT = {
+  series: ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7', '#e34948'],
+  data: '#798490', bg: '#ffffff', text: '#161b22', text2: '#454e59', muted: '#5d6773', grid: '#dbe0e6',
+};
+
 /** The colours of the page's theme as it is drawn now. */
 export function theme() {
   const root = document.querySelector('.ds') || document.documentElement;
@@ -39,13 +49,13 @@ export function theme() {
   const doc = getComputedStyle(document.documentElement);
   const v = (name, fallback) => (cs.getPropertyValue(name) || doc.getPropertyValue(name) || fallback).trim() || fallback;
   return {
-    series: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => v(`--ds-c${i}`, '#2a78d6')),
-    data: v('--ds-data', '#798490'),
-    bg: v('--bg-primary', '#ffffff'),
-    text: v('--text-primary', '#161b22'),
-    text2: v('--text-secondary', '#454e59'),
-    muted: v('--text-muted', '#5d6773'),
-    grid: v('--border-color', '#dbe0e6'),
+    series: LIGHT.series.map((c, i) => v(`--ds-c${i + 1}`, c)),
+    data: v('--ds-data', LIGHT.data),
+    bg: v('--bg-primary', LIGHT.bg),
+    text: v('--text-primary', LIGHT.text),
+    text2: v('--text-secondary', LIGHT.text2),
+    muted: v('--text-muted', LIGHT.muted),
+    grid: v('--border-color', LIGHT.grid),
   };
 }
 
@@ -387,6 +397,111 @@ function layoutBase(th, several, b) {
   };
 }
 
+/* ---- marks on the curves ------------------------------------------------------------------------------- */
+
+/** The marks asked for that a distribution has, along x: [{ label, x }]. */
+export function marksOf(D, m) {
+  const out = [];
+  const add = (label, x) => { if (Number.isFinite(x)) out.push({ label, x }); };
+  const st = D.stats();
+  if (m.mean) add('mean', st.mean);
+  if (m.median) add('median', st.median);
+  if (m.mode) add('mode', st.mode);
+  for (const p of m.pcts || []) add(`P${+p}`, p <= 50 ? D.quantile(p / 100) : D.isf(1 - p / 100));
+  return out.sort((a, b) => a.x - b.x);
+}
+
+/* The height of a curve at x, as it is drawn; a mark between two values of a count stands on the lower. */
+function heightAt(D, fn, x, logx) {
+  if (fn === 'cdf') return D.cdf(x);
+  if (fn === 'sf') return D.sf(x);
+  const f = fn === 'hazard' ? (v) => D.hazard(v) : (v) => D.pdf(v);
+  if (D.kind === 'discrete') return f(D.pdf(x) > 0 ? x : D.quantile(D.cdf(x)));
+  return logx && fn === 'pdf' ? f(x) * x * LN10 : f(x);
+}
+
+/* Where the word of a mark may stand, the first choice first: before a curve that rises, after one that falls, over a
+   top. Never right under the mark, where its hairline is. */
+const PLACES = {
+  1: ['top left', 'bottom right', 'middle left', 'top center', 'middle right'],
+  0: ['top center', 'bottom right', 'bottom left', 'top right', 'top left'],
+  '-1': ['top right', 'bottom left', 'middle right', 'top center', 'middle left'],
+};
+
+/* The room a word takes in a place, in pixels from its mark, as Plotly sets it: left, top, right, bottom. */
+function roomOf(place, text) {
+  const [w, h, off] = [6.2 * text.length, 11, 5.5];
+  const x = place.endsWith('left') ? -off - w : place.endsWith('right') ? off : -w / 2;
+  const y = place.startsWith('top') ? -off - h : place.startsWith('bottom') ? off : -h / 2;
+  return [x, y, x + w, y + h];
+}
+
+/**
+ * A place for each word: the first of those it may have where no mark is and
+ * no word before it, inside the chart; the first of all where there is none.
+ *
+ * @param {Array<{x, y, text, places}>} words   in pixels, y downwards
+ * @param {Array<{x, y}>} dots                  every mark in the chart, the words' own among them
+ * @param {number} width                        of the chart
+ */
+export function placeWords(words, dots, width) {
+  const taken = [];
+  return words.map(({ x, y, text, places }) => {
+    const box = (place) => roomOf(place, text).map((v, i) => v + (i % 2 ? y : x));
+    const free = ([l, t, r, b]) => l >= 0 && r <= width
+      && !dots.some((d) => d.x > l - 4 && d.x < r + 4 && d.y > t - 4 && d.y < b + 4)
+      && !taken.some((o) => o[0] < r && o[2] > l && o[1] < b && o[3] > t);
+    const place = places.find((p) => free(box(p))) || places[0];
+    taken.push(box(place));
+    return place;
+  });
+}
+
+/* One distribution's marks: a hairline from the axis to the curve, a dot on
+   it and, on the distribution that is named, words, each with the places it
+   may have. */
+function markTraces(D, marks, fn, { lo, hi, logx, logy, pRange, colour, key, name, th, named }) {
+  const pts = marks.map((m) => (fn === 'quantile' ? { ...m, px: D.cdf(m.x), py: m.x } : { ...m, px: m.x, py: heightAt(D, fn, m.x, logx) }))
+    .filter((p) => Number.isFinite(p.py) && (!logy || p.py > 0) && (fn === 'quantile' ? p.px >= pRange[0] && p.px <= pRange[1] : p.px >= lo && p.px <= hi && (!logx || p.px > 0)));
+  if (!pts.length) return { traces: [], pts };
+  const traces = [];
+  if (!logy && fn !== 'quantile') {
+    const x = [];
+    const y = [];
+    for (const p of pts) { x.push(p.px, p.px, null); y.push(0, p.py, null); }
+    traces.push({ type: 'scatter', mode: 'lines', x, y, line: { color: colour, width: 1, dash: 'dot' }, hoverinfo: 'skip', showlegend: false, legendgroup: key });
+  }
+  const near = (x, way) => (logx ? x * (hi / lo) ** (way / 100) : x + (way * (hi - lo)) / 100);
+  const lean = (p) => {
+    if (fn === 'cdf' || fn === 'quantile') return 1;
+    if (fn === 'sf') return -1;
+    if (D.kind === 'discrete') return 0;
+    const d = heightAt(D, fn, near(p.px, 1), logx) - heightAt(D, fn, near(p.px, -1), logx);
+    return Math.abs(d) < 0.02 * p.py || Number.isNaN(d) ? 0 : Math.sign(d);
+  };
+  for (const p of pts) p.places = PLACES[lean(p)];
+  traces.push({
+    type: 'scatter', mode: named ? 'markers+text' : 'markers', x: pts.map((p) => p.px), y: pts.map((p) => p.py),
+    text: pts.map((p) => p.label), textposition: pts.map((p) => p.places[0]), textfont: { size: 10.5, color: th.text2 }, cliponaxis: false,
+    marker: { size: 7, color: colour, line: { color: th.bg, width: 1.5 } }, customdata: pts.map((p) => fmt(p.x, 5)),
+    hovertemplate: `<b>%{customdata}</b>  %{text}, ${name}<extra></extra>`, showlegend: false, legendgroup: key, name: `${name}, marks`,
+  });
+  return { traces, pts };
+}
+
+/* Where a point of a chart is, in pixels, y downwards: the axes from the first value to the last, or their logarithms. */
+function toPixels([w, h], [x0, x1], [y0, y1], logx, logy) {
+  const along = (v, a, b, log) => (log ? Math.log(v / a) / Math.log(b / a) : (v - a) / (b - a));
+  return (p) => ({ ...p, text: p.label, x: w * along(p.px, x0, x1, logx), y: h * (1 - along(p.py, y0, y1, logy)) });
+}
+
+/* The least and the largest of what some traces draw; above zero, for a logarithmic axis. */
+function heights(traces, above = -Infinity) {
+  let [least, most] = [Infinity, -Infinity];
+  for (const { y } of traces) for (const v of y) if (v !== null && v > above && Number.isFinite(v)) { least = Math.min(least, v); most = Math.max(most, v); }
+  return [least, most];
+}
+
 /* ---- one figure --------------------------------------------------------------------------------------- */
 
 /**
@@ -396,7 +511,10 @@ function layoutBase(th, several, b) {
  * @param {string} fn         one of FUNCTIONS
  * @param {Object} s          { logx, logy, showData, showSamples, pmin, pmax, xmin, xmax }
  * @param {Object} th         theme()
- * @param {Object} [opts]     { shade: {key, a, b}, height }
+ * @param {Object} [opts]     { shade: {key, a, b}: an infinite one is no bound,
+ *                            marks: {mean, median, mode, pcts}, named: the key of the
+ *                            distribution whose marks have words, xname: the x-axis' title,
+ *                            size: [width, height] of the chart in pixels }
  */
 export function figure(items, fn, s, th, opts = {}) {
   const shown = items.filter((it) => it.visible && it.D);
@@ -410,6 +528,18 @@ export function figure(items, fn, s, th, opts = {}) {
      each value, a little apart, so that one does not hide another; the
      tooltip keeps the true value. */
   const stemmed = (fn === 'pdf' || fn === 'hazard') ? shown.filter((it) => it.D.kind === 'discrete') : [];
+  const marks = opts.marks && (opts.marks.mean || opts.marks.median || opts.marks.mode || (opts.marks.pcts || []).length) ? opts.marks : null;
+  const onTop = [];
+  const dots = [];
+  let worded = null;
+  const markWith = (it, colour, name) => {
+    if (!marks) return;
+    const named = shown.length === 1 || opts.named === it.key;
+    const made = markTraces(it.D, marksOf(it.D, marks), fn, { lo, hi, logx, logy: s.logy, pRange: probRange(s), colour, key: it.key, name, th, named });
+    dots.push(...made.pts);
+    if (named && made.pts.length) worded = made;
+    else onTop.push(...made.traces);
+  };
   const dodge = stemmed.length > 1 && hi - lo < 300 ? Math.min(0.12, 0.36 / stemmed.length) : 0;
   const offsetOf = (it) => (dodge ? (stemmed.indexOf(it) - (stemmed.length - 1) / 2) * dodge : 0);
   for (const it of items) {
@@ -431,8 +561,13 @@ export function figure(items, fn, s, th, opts = {}) {
       else if (fn === 'quantile') t = quantileMarkers(values, colour, key, what);
       if (t) fills.push(t);
     }
+    markWith(it, colour, name);
     if (c.stems) {
       const off = offsetOf(it);
+      if (fn === 'pdf' && opts.shade && opts.shade.key === key) {
+        const inside = c.x.map((x, i) => i).filter((i) => c.x[i] >= opts.shade.a && c.x[i] <= opts.shade.b);
+        if (inside.length) fills.push({ type: 'scatter', mode: 'lines', ...stemLines({ x: inside.map((i) => c.x[i]), y: inside.map((i) => c.y[i]) }, off), line: { color: withAlpha(colour, 0.38), width: c.x.length > 300 ? 3 : 10 }, hoverinfo: 'skip', showlegend: false, legendgroup: key });
+      }
       traces.push({ type: 'scatter', mode: 'lines', ...stemLines(c, off), line: { color: colour, width: c.x.length > 300 ? 1 : 2, dash }, hoverinfo: 'skip', name, legendgroup: key, showlegend: several });
       traces.push({
         type: 'scatter', mode: 'markers', x: off ? c.x.map((v) => v + off) : c.x, y: c.y, customdata: c.x, name, legendgroup: key, showlegend: false,
@@ -452,10 +587,11 @@ export function figure(items, fn, s, th, opts = {}) {
       const xs = [];
       const ys = [];
       const at = (x) => { const f = D.pdf(x); return s.logx ? f * x * LN10 : f; };
-      if (Number.isFinite(a) && Number.isFinite(b) && b > a) {
-        xs.push(a); ys.push(at(a));
+      if (b > a) {
+        /* an open end goes as far as the curve is drawn */
+        if (Number.isFinite(a)) { xs.push(a); ys.push(at(a)); }
         for (let i = 0; i < c.x.length; i++) if (c.x[i] > a && c.x[i] < b) { xs.push(c.x[i]); ys.push(c.y[i]); }
-        xs.push(b); ys.push(at(b));
+        if (Number.isFinite(b)) { xs.push(b); ys.push(at(b)); }
         fills.push({ type: 'scatter', mode: 'lines', x: xs, y: ys.map(clean), fill: 'tozeroy', fillcolor: withAlpha(colour, 0.38), line: { width: 0, color: colour }, hoverinfo: 'skip', showlegend: false, legendgroup: key });
       }
     }
@@ -464,12 +600,13 @@ export function figure(items, fn, s, th, opts = {}) {
   const anyDiscrete = shown.some((it) => it.D.kind === 'discrete');
   const ytitle = {
     pdf: anyDiscrete && anyContinuous ? (logx ? 'Density per decade / probability' : 'Density / probability') : anyDiscrete ? 'Probability' : logx ? 'Density per decade, x·f(x)·ln 10' : 'Density',
-    cdf: 'P(X ≤ x)', sf: 'P(X > x)', quantile: 'Value', hazard: 'Hazard rate',
+    cdf: 'P(X ≤ x)', sf: 'P(X > x)', quantile: escapeHtml(String(opts.xname ?? '').trim()) || 'Value', hazard: 'Hazard rate',
   }[fn];
   const axis = { ...axisBase(th), showspikes: false };
+  const xname = escapeHtml(String(opts.xname ?? '').trim());
   const xaxis = {
     ...axis,
-    title: { text: fn === 'quantile' ? 'Cumulative probability p' : 'x', font: { size: 12, color: th.text2 }, standoff: 6 },
+    title: { text: fn === 'quantile' ? 'Cumulative probability p' : xname || 'x', font: { size: 12, color: th.text2 }, standoff: 6 },
     type: logx ? 'log' : 'linear',
     range: fn === 'quantile' ? undefined : (logx ? [Math.log10(lo), Math.log10(hi)] : [lo, hi]),
     hoverformat: '.5~g',
@@ -484,6 +621,15 @@ export function figure(items, fn, s, th, opts = {}) {
   };
   if (fn === 'cdf' && !s.logy) yaxis.range = [0, 1.02];
   const base = layoutBase(th, several, 40);
+  if (worded) {
+    /* beside the others' marks, and drawn over them */
+    const { l, r, t, b } = base.margin;
+    const size = opts.size && opts.size[0] > 200 ? [opts.size[0] - l - r, opts.size[1] - t - b] : [900, 300];
+    const [least, most] = heights([...fills, ...traces], s.logy ? 0 : -Infinity);
+    const at = toPixels(size, fn === 'quantile' ? probRange(s) : [lo, hi], fn === 'cdf' && !s.logy ? [0, 1.02] : [s.logy || fn === 'quantile' ? least : 0, most], logx, s.logy);
+    worded.traces[worded.traces.length - 1].textposition = placeWords(worded.pts.map(at), dots.map(at), size[0]);
+    onTop.push(...worded.traces);
+  }
   const layout = {
     ...base,
     showlegend: several,
@@ -491,16 +637,28 @@ export function figure(items, fn, s, th, opts = {}) {
     hovermode: 'x unified',
     xaxis, yaxis,
   };
-  return { data: [...fills, ...traces], layout, range: [lo, hi] };
+  return { data: [...fills, ...traces, ...onTop], layout, range: [lo, hi] };
 }
 
 /** Plotly's options for every chart on the page. */
-export const PLOT_CONFIG = {
+const PLOT_CONFIG = {
   responsive: true,
   displaylogo: false,
   modeBarButtonsToRemove: ['lasso2d', 'select2d', 'autoScale2d', 'toggleSpikelines', 'hoverCompareCartesian', 'hoverClosestCartesian'],
   toImageButtonOptions: { format: 'png', filename: 'distributions', scale: 2 },
 };
+
+/**
+ * A chart put in its place on the page, as wide as that is now. In a tab that
+ * is not open a place has no width, and Plotly would take one of its own: the
+ * chart waits until the tab is opened, which draws what is in it.
+ */
+export function plot(div, fig) {
+  if (!div.offsetParent) return;
+  Plotly.react(div, fig.data, fig.layout, PLOT_CONFIG);
+  /* the window may have been turned, or made wider, while another tab was open */
+  if (Math.abs(div._fullLayout.width - div.clientWidth) > 1) Plotly.Plots.resize(div);
+}
 
 /* ---- the fit diagnostics ------------------------------------------------------------------------------- */
 
@@ -509,7 +667,8 @@ export const PLOT_CONFIG = {
  * empirical one, P-P or Q-Q.
  *
  * @param {Float64Array} data sorted
- * @param {Array<{key, name, colour, D}>} fits
+ * @param {Array<{key, name, colour, D, band}>} fits   band: [{p, lo, hi}], where samples of
+ *   the fit put its percentiles, drawn in the cumulative plot
  */
 export function fitFigure(data, fits, kind, th, logx, bins) {
   const n = data.length;
@@ -540,6 +699,13 @@ export function fitFigure(data, fits, kind, th, logx, bins) {
     });
     ytitle = discrete ? 'Probability (circles: the data)' : s.logx ? 'Density per decade (shaded: the data)' : 'Density (shaded: the data)';
   } else if (kind === 'cdf') {
+    for (const f of fits.filter((x) => x.band)) {
+      const there = f.band.filter((b) => Number.isFinite(b.lo) && Number.isFinite(b.hi) && (!s.logx || b.lo > 0));
+      traces.push({
+        type: 'scatter', mode: 'lines', x: [...there.map((b) => b.lo), ...there.map((b) => b.hi).reverse()], y: [...there.map((b) => b.p), ...there.map((b) => b.p).reverse()],
+        fill: 'toself', fillcolor: withAlpha(f.colour, 0.18), line: { width: 0, color: f.colour }, hoverinfo: 'skip', name: '95 % band',
+      });
+    }
     traces.push({ ...ecdfTrace(data, lo, hi, 'cdf', th.data, 'data'), name: 'data', line: { color: th.data, width: 2, shape: 'hv' } });
     for (const f of fits) {
       const c = curve(f.D, 'cdf', lo, hi, s);
@@ -589,6 +755,38 @@ export function fitFigure(data, fits, kind, th, logx, bins) {
       hovermode: kind === 'pp' || kind === 'qq' ? 'closest' : 'x unified',
       xaxis: { ...axis, title: { text: xtitle, font: { size: 12, color: th.text2 } }, type: logAxes ? 'log' : 'linear', range: kind === 'pdf' || kind === 'cdf' ? (logAxes ? [Math.log10(lo), Math.log10(hi)] : [lo, hi]) : undefined, hoverformat: '.5~g' },
       yaxis: { ...axis, title: { text: ytitle, font: { size: 12, color: th.text2 } }, type: kind === 'qq' && logAxes ? 'log' : 'linear', rangemode: kind === 'pdf' ? 'tozero' : 'normal' },
+    },
+  };
+}
+
+/**
+ * Percentiles given, as points, and the cumulative curves fitted to them.
+ *
+ * @param {number[][]} rows   [percentile, value]
+ * @param {Array<{key, name, colour, D}>} fits
+ */
+export function pointFigure(rows, fits, th, logx) {
+  const pts = rows.slice().sort((a, b) => a[0] - b[0]);
+  const [x0, x1] = [pts[0][1], pts[pts.length - 1][1]];
+  const s = { logx: logx && x0 > 0, showData: false, pmin: 0.5, pmax: 99.5, xmin: NaN, xmax: NaN };
+  /* as far as the curves go, but the points keep the middle of the chart: a heavy tail runs out of it */
+  const [a, b] = fits.length ? axisRange(fits, s) : [x0, x1];
+  const [lo, hi] = s.logx
+    ? [Math.max(a, x0 / (x1 / x0) ** 0.6), Math.min(b, x1 * (x1 / x0) ** 0.6)]
+    : [Math.max(a, x0 - 0.6 * (x1 - x0)), Math.min(b, x1 + 0.6 * (x1 - x0))];
+  const range = s.logx ? [Math.min(lo, x0 / 1.1), Math.max(hi, x1 * 1.1)] : [Math.min(lo, x0 - 0.05 * (x1 - x0)), Math.max(hi, x1 + 0.05 * (x1 - x0))];
+  const traces = fits.map((f) => {
+    const c = curve(f.D, 'cdf', range[0], range[1], s);
+    return { type: 'scatter', mode: 'lines', x: c.x, y: c.y, name: escapeHtml(f.name), line: { color: f.colour, width: 2 }, hovertemplate: `<b>%{y:.4~g}</b>  ${escapeHtml(f.name)}<extra></extra>` };
+  });
+  traces.push({ type: 'scatter', mode: 'markers', x: pts.map((p) => p[1]), y: pts.map((p) => p[0] / 100), name: 'the percentiles given', marker: { size: 10, color: th.data, line: { color: th.bg, width: 2 } }, hovertemplate: 'P%{customdata} is %{x}<extra></extra>', customdata: pts.map((p) => p[0]) });
+  const axis = axisBase(th);
+  return {
+    data: traces,
+    layout: {
+      ...layoutBase(th, true, 42), showlegend: true, hovermode: 'x unified',
+      xaxis: { ...axis, title: { text: 'x', font: { size: 12, color: th.text2 } }, type: s.logx ? 'log' : 'linear', range: s.logx ? range.map(Math.log10) : range, hoverformat: '.5~g' },
+      yaxis: { ...axis, title: { text: 'P(X ≤ x)', font: { size: 12, color: th.text2 } }, range: [0, 1.02] },
     },
   };
 }

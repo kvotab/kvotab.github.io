@@ -1470,6 +1470,22 @@ function zOfT(t, nu) {
   return x;
 }
 
+/* The probability beyond |z| on one side, and the |t| that has the
+   probability p beyond it on the two together. Past 1e150, where the square
+   of z is no number, and for a p so small that nu / (nu + t^2) is none, a
+   tail is the power of z that it begins with. */
+const T_FAR = 1e150;
+const lnPower = (nu) => nu / 2 * Math.log(nu) - Math.log(nu / 2) - lbeta(nu / 2, 0.5);
+function tailOfT(z, nu) {
+  if (Math.abs(z) > T_FAR) return 0.5 * Math.exp(lnPower(nu) - nu * Math.log(Math.abs(z)));
+  const t2 = z * z;
+  return 0.5 * betaInc(nu / 2, 0.5, nu / (nu + t2), t2 / (nu + t2))[0];
+}
+function beyondT(p, nu) {
+  const [x, y] = betaIncInv(nu / 2, 0.5, p, 1 - p);
+  return x > 1e-300 ? Math.sqrt(nu * y / x) : Math.exp((lnPower(nu) - Math.log(p)) / nu);
+}
+
 export const studentt = locationScale({
   id: 'studentt', label: 'Student’s t', kind: 'continuous', group: 'General',
   blurb: 'A normal with heavier tails, the fewer the degrees of freedom the heavier; the normal as ν grows.',
@@ -1516,35 +1532,29 @@ export const studentt = locationScale({
   },
   scipy: 't(df=ν, loc=μ, scale=σ)',
 }, {
-  logpdf: (z, nu) => (nu > 1e15 ? normLogPdf(z) : -lbeta(nu / 2, 0.5) - 0.5 * Math.log(nu) - (nu + 1) / 2 * Math.log1p(z * z / nu)),
+  logpdf: (z, nu) => (nu > 1e15 ? normLogPdf(z) : -lbeta(nu / 2, 0.5) - 0.5 * Math.log(nu) - (nu + 1) / 2 * (Math.abs(z) > T_FAR ? 2 * Math.log(Math.abs(z)) - Math.log(nu) : Math.log1p(z * z / nu))),
   cdf: (z, nu) => {
     if (nu > NU_ASYMP) return normCdf(zOfT(z, nu));
-    const t2 = z * z;
-    const tail = 0.5 * betaInc(nu / 2, 0.5, nu / (nu + t2), t2 / (nu + t2))[0];
+    const tail = tailOfT(z, nu);
     return z < 0 ? tail : 1 - tail;
   },
   sf: (z, nu) => {
     if (nu > NU_ASYMP) return normSf(zOfT(z, nu));
-    const t2 = z * z;
-    const tail = 0.5 * betaInc(nu / 2, 0.5, nu / (nu + t2), t2 / (nu + t2))[0];
+    const tail = tailOfT(z, nu);
     return z > 0 ? tail : 1 - tail;
   },
   quantile: (u, nu) => {
     if (nu > NU_ASYMP) return tOfZ(normQuantile(u), nu);
     if (u === 0.5) return 0;
     const lower = u < 0.5;
-    const p = 2 * (lower ? u : 1 - u);
-    const [x, y] = betaIncInv(nu / 2, 0.5, p, 1 - p);
-    const t = Math.sqrt(nu * y / x);
+    const t = beyondT(2 * (lower ? u : 1 - u), nu);
     return lower ? -t : t;
   },
   isf: (q, nu) => {
     if (nu > NU_ASYMP) return tOfZ(normIsf(q), nu);
     if (q === 0.5) return 0;
     const upper = q < 0.5;
-    const p = 2 * (upper ? q : 1 - q);
-    const [x, y] = betaIncInv(nu / 2, 0.5, p, 1 - p);
-    const t = Math.sqrt(nu * y / x);
+    const t = beyondT(2 * (upper ? q : 1 - q), nu);
     return upper ? t : -t;
   },
   mean: (nu) => (nu > 1 ? 0 : NaN),

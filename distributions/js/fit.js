@@ -175,7 +175,7 @@ function genericMle(fam, s) {
  * @param {Object} fam
  * @param {Object} s       describeSample(values)
  * @param {'mle'|'mom'} method
- * @param {Object} opts    { trials } for the binomial and beta-binomial
+ * @param {Object} opts    { trials } for the binomial and beta-binomial; { errors: false } leaves the standard errors out
  */
 export function fitFamily(fam, s, method, opts = {}) {
   const base = { family: fam.id, label: fam.label, kind: fam.kind, method };
@@ -198,7 +198,7 @@ export function fitFamily(fam, s, method, opts = {}) {
   const result = { ...base, params, k, note, edges: !!out.edges, ...score };
   /* no standard errors at a bound: a parameter that ran to its limit (a t's
      ν, a negative binomial's r, an F's degrees of freedom) has none */
-  if (method === 'mle' && fam.fit.regular !== false && !out.atLimit && Number.isFinite(score.logL)) {
+  if (method === 'mle' && opts.errors !== false && fam.fit.regular !== false && !out.atLimit && Number.isFinite(score.logL)) {
     result.se = standardErrors(fam, s, params, out);
   }
   return result;

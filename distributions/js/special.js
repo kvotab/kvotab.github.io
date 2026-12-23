@@ -1403,6 +1403,11 @@ function betaSolve(a, b, p, x0, upper = false) {
   return x;
 }
 
+/* Far out in a tail a normal is no guide to x (it may be off by a hundred
+   powers of ten), and x^a / (a B(a, b)), which I_x(a, b) begins with, is next
+   to exact: the x that it makes p, or 0 for a p that is not so small. */
+const farStart = (a, b, p) => (p < 1e-20 ? Math.exp((Math.log(p) + Math.log(a) + lbeta(a, b)) / a) : 0);
+
 /* x with I_x(a, b) = p; returns [x, 1 - x] with the smaller of the two
    computed directly, so that quantiles near 1 keep their precision. */
 export function betaIncInv(a, b, p, q = 1 - p) {
@@ -1460,10 +1465,10 @@ export function betaIncInv(a, b, p, q = 1 - p) {
      whose I rounds to 1. Each side starts from its own variable, which stays
      a good start when its complement rounds to 1. */
   if (p <= q) {
-    const xs = betaSolve(a, b, p, x > 0 && x < 1 ? x : a / (a + b));
+    const xs = betaSolve(a, b, p, farStart(a, b, p) || (x > 0 && x < 1 ? x : a / (a + b)));
     return [xs, 1 - xs];
   }
-  const ys = betaSolve(b, a, q, y > 0 && y < 1 ? y : b / (a + b));
+  const ys = betaSolve(b, a, q, farStart(b, a, q) || (y > 0 && y < 1 ? y : b / (a + b)));
   return [1 - ys, ys];
 }
 
