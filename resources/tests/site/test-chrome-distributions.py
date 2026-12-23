@@ -1,401 +1,285 @@
 """logn.html holds several distributions at once, and each has to stay its own.
 
-Only the selected distribution has panels in the DOM, so every other one is
-computed from a store of what was typed into it. Three things about that store
-are easy to get wrong and silent when they are:
+Only the selected distribution has fields on the page, so every other one is
+worked out from a store of what was typed into it. What is easy to get wrong
+about that store is silent when it is wrong:
 
   - a distribution must come back exactly as it was left. Rebuilding its input
     from its own result looks harmless and turns a typed 50 into the 50 that
     comes back out of exp(ln(50));
 
-  - swapping one metric for another passes through a moment where only one
-    metric is selected and the distribution is undetermined. Treating that as
+  - taking a metric out and choosing another passes through a moment where one
+    metric is chosen and the distribution is undetermined. Treating that as
     "no result" throws away the μ and σ that the newly chosen metric's starting
-    value is derived from, and it silently offers a template default instead;
+    value is derived from;
 
   - one distribution that does not resolve must not take the others off the
-    chart.
+    chart, and one that a product is made of must not take the page with it
+    when it goes.
 
-The chart with a single distribution is checked against the exact trace list it
-had before there could be several, because that is the case every existing user
-of the page is in.
+What a single distribution draws is written out here, and is what is left when
+the others are removed again.
 
-Needs a static server on 127.0.0.1:8765 and Chrome on 127.0.0.1:9222.
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 resources/tests/site/test-chrome-distributions.py
+
+Needs a static server and a headless Chrome on those ports, which are the ones
+it takes where they are not given.
 """
 import asyncio
 import json
 import math
+import os
 import sys
-import time
 import urllib.request
 
 import websockets
 
+HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
+CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
+
 PROBE = r"""(async () => {
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const out = {};
-  const set = (slot, field, value) => {
-    const el = document.querySelector(`#metric${slot}-content [data-field="${field}"]`);
-    if (!el) throw new Error(`no ${field} in panel ${slot}`);
-    el.value = value;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+  const byId = (id) => document.getElementById(id), out = {};
+  /* The page asked until a thing is so. */
+  const until = async (what, ask) => {
+    const end = performance.now() + 20000;
+    for (;;) {
+      const got = ask();
+      if (got) return got;
+      if (performance.now() > end) throw new Error(`waited in vain for ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
   };
-  const get = (slot, field) => {
-    const el = document.querySelector(`#metric${slot}-content [data-field="${field}"]`);
-    return el ? el.value : null;
-  };
-  const metric = label => [...document.querySelectorAll('#tabs-header a[data-id]')]
-    .find(a => a.textContent.trim() === label).click();
-  const chart = document.getElementById('chart');
-  const traceNames = () => (chart.data || []).map(trace => trace.name);
+  const field = (slot, name) => document.querySelector(`#metric-panels [data-slot="${slot}"][data-field="${name}"]`);
+  const type = (element, value) => { element.value = value; element.dispatchEvent(new Event('input', { bubbles: true })); };
+  const set = (slot, name, value) => { if (!field(slot, name)) throw new Error(`no ${name} in panel ${slot}`); type(field(slot, name), value); };
+  const typed = () => [...document.querySelectorAll('#metric-panels [data-field]')].map((e) => e.value);
+  const metric = (id) => document.querySelector(`#metrics .pill[data-id="${id}"]`).click();
+  const chosen = () => [...document.querySelectorAll('#metrics .pill[aria-pressed="true"]')].map((e) => e.dataset.id);
+  const traces = () => byId('chart').data.map((t) => t.meta);
+  const drawn = () => [...new Set(traces().map((t) => t.letter))].join('');
+  const parts = () => traces().map((t) => t.part).join(' ');
+  const shown = (id) => byId(id).getClientRects().length > 0;
+  const result = (id, text) => until(`${id} to be ${text}`, () => byId(`res-${id}`).textContent === text);
+  const select = (letter) => document.querySelector(`.dist-name[data-letter="${letter}"]`).click();
+  const heads = () => [...document.querySelectorAll('#compare-table .compare-name')].map((e) => e.textContent);
+  const tick = (id, on) => { byId(id).checked = on; byId(id).dispatchEvent(new Event('change', { bubbles: true })); };
 
-  /* Before anything is touched: the chart is open and has already drawn.
-     drawChart() refuses to run against a closed <details>, because it has no
-     dimensions to size to, so opening by default and drawing at boot are two
-     claims and not one. */
-  out.boot = { chartOpen: document.getElementById('chart-details').open,
-               traces: traceNames(),
-               plotted: !!chart.querySelector('.plot-container'),
-               sized: chart.layout && chart.layout.width === Math.round(chart.getBoundingClientRect().width) };
+  await until('the page', () => document.querySelector('.dist-tab') && byId('chart').data && byId('chart').data.length);
+  out.boot = { open: byId('chart-details').open, drawn: drawn(), parts: parts(), legend: shown('legend'), comparison: shown('compare-sec'),
+               sized: byId('chart').layout.width === byId('chart-frame').clientWidth };
 
-  document.getElementById('chart-details').open = true;
-  document.getElementById('chart-details').dispatchEvent(new Event('toggle'));
-  await wait(500);
+  /* The same percentiles on each of the three axes. */
+  const axis = async (value) => { const e = byId('axis'); e.value = value; e.dispatchEvent(new Event('change', { bubbles: true })); await until(`the axis ${value}`, () => byId('chart').layout.xaxis.type === (value === 'log' ? 'log' : 'linear') && (value === 'log10') === /log/.test(byId('chart').layout.xaxis.title.text)); return byId('chart').layout.xaxis.range.slice(); };
+  out.axes = { log: byId('chart').layout.xaxis.range.slice(), log10: await axis('log10'), linear: await axis('linear') };
+  out.axes.again = await axis('log');
 
-  /* One distribution draws what it always drew, and names none of it. */
-  out.singleTraces = traceNames();
-  out.singleLegend = chart.layout.showlegend;
-  out.singleHasComparison = getComputedStyle(document.getElementById('compare-details')).display !== 'none';
-
-  /* The chart opens on the log10 scale. Unticking it must give the same
-     distribution over the same percentiles on a linear axis, which is ten to
-     the power of the same range — the linear branch is no longer the default
-     and would otherwise go uncovered. */
-  const lnBox = document.getElementById('logViewToggle');
-  out.lnIsDefault = lnBox.checked;
-  out.lnRange = chart.layout.xaxis.range.slice();
-  out.lnTitle = chart.layout.xaxis.title.text;
-  lnBox.checked = false;
-  lnBox.dispatchEvent(new Event('change'));
-  await wait(400);
-  out.linearTraces = traceNames();
-  out.linearRange = chart.layout.xaxis.range.slice();
-  out.linearTitle = chart.layout.xaxis.title.text;
-  lnBox.checked = true;
-  lnBox.dispatchEvent(new Event('change'));
-  await wait(400);
-
-  /* A metric swap carries the distribution across rather than resetting. */
+  /* A metric taken out and another chosen: the distribution is not forgotten between the two. */
   set(1, 'mu', '1.5'); set(2, 'sigma', '0.7');
-  await wait(150);
-  metric('σ'); metric('gsd');
-  await wait(200);
-  out.swappedGsd = get(2, 'GSD');
-  out.swappedGsdWanted = String(Math.exp(0.7));
+  await result('sigma', '0.7');
+  metric('sigma');
+  await until('one metric', () => chosen().join() === 'mu');
+  metric('GSD');
+  await until('gsd', () => field(2, 'GSD'));
+  out.gsd = Number(field(2, 'GSD').value);
+  metric('sigma');
+  await until('σ', () => field(2, 'sigma'));
+  out.back = typed();
 
-  /* Back to μ and σ, then a second distribution with its own parameters. */
-  metric('gsd'); metric('σ');
-  await wait(200);
-  set(1, 'mu', '1.5'); set(2, 'sigma', '0.7');
-  await wait(150);
-  document.getElementById('dist-add').click();
-  await wait(250);
-  out.copiedFromFirst = [get(1, 'mu'), get(2, 'sigma')];
+  /* A second on the same two metrics, and a third on two others. */
+  byId('dist-add').click();
+  await until('B', () => document.querySelectorAll('.dist-tab').length === 2);
+  out.copied = typed();
   set(1, 'mu', '3'); set(2, 'sigma', '0.25');
-  await wait(250);
-
-  /* A third, on a different pair of metrics entirely. */
-  document.getElementById('dist-add').click();
-  await wait(250);
-  metric('μ'); metric('σ'); metric('mean'); metric('gsd');
-  await wait(250);
+  byId('dist-add').click();
+  await until('C', () => document.querySelectorAll('.dist-tab').length === 3);
+  metric('mean'); metric('GSD');
+  await until('mean and gsd', () => chosen().join() === 'mean,GSD');
   set(1, 'mean', '50'); set(2, 'GSD', '3');
-  await wait(300);
+  await until('three curves', () => drawn() === 'ABC');
+  await result('mean', '50');
+  out.legend = [...document.querySelectorAll('#legend .key')].map((e) => e.textContent);
+  out.heads = heads();
 
-  out.chartTraces = traceNames();
-  out.legendEntries = (chart.data || []).filter(trace => trace.showlegend).map(trace => trace.name);
-  out.legend = chart.layout.showlegend;
-  const table = document.getElementById('compare-table');
-  out.compareHeaders = [...table.rows[0].cells].map(cell => cell.textContent);
+  /* Each comes back as it was left. */
+  out.left = {};
+  for (const letter of ['A', 'B', 'C']) { select(letter); await until(letter, () => byId('computed-for-name').textContent === letter); out.left[letter] = [chosen(), typed()]; }
 
-  /* Each distribution comes back as it was left, verbatim. */
-  const nameButtons = () => [...document.querySelectorAll('#dist-tabs button.dist-name')];
-  nameButtons()[0].click();
-  await wait(300);
-  out.first = { metrics: [...document.querySelectorAll('#tabs-header a.selected')].map(a => a.textContent.trim()),
-                values: [get(1, 'mu'), get(2, 'sigma')] };
-  nameButtons()[0].click();
-  await wait(300);
-  out.second = { values: [get(1, 'mu'), get(2, 'sigma')] };
-  nameButtons().at(-1).click();
-  await wait(300);
-  out.third = { metrics: [...document.querySelectorAll('#tabs-header a.selected')].map(a => a.textContent.trim()),
-                values: [get(1, 'mean'), get(2, 'GSD')] };
-
-  /* One that does not resolve must not take the others with it. */
+  /* One that does not resolve leaves the others drawn. */
   set(1, 'mean', '-5');
-  await wait(300);
-  out.whileInvalid = { drawn: (chart.data || []).filter(t => t.showlegend).map(t => t.name),
-                       flagged: document.querySelectorAll('#dist-tabs .dist-tab.invalid').length,
-                       message: document.getElementById('result-error').textContent };
+  field(1, 'mean').dispatchEvent(new Event('focusout', { bubbles: true }));
+  await until('C to go', () => drawn() === 'AB');
+  out.wrong = { tabs: document.querySelectorAll('.dist-tab.is-wrong').length, says: byId('input-status').textContent };
   set(1, 'mean', '50');
-  await wait(250);
+  await until('C again', () => drawn() === 'ABC');
 
   /* Hidden in the chart, still in the comparison. */
-  [...document.querySelectorAll('#dist-tabs .dist-swatch')][1].click();
-  await wait(250);
-  out.hiddenTraces = traceNames();
-  out.hiddenStillCompared = [...document.getElementById('compare-table').rows[0].cells].map(c => c.textContent);
+  document.querySelector('.dot[data-letter="B"]').click();
+  await until('B hidden', () => drawn() === 'AC');
+  out.hidden = heads();
+  document.querySelector('.dot[data-letter="B"]').click();
+  await until('B again', () => drawn() === 'ABC');
 
-  /* Data fits a distribution of its own, so it shares one with nothing: it is
-     disabled while a metric is selected, every metric is disabled while it is,
-     and neither silently displaces the other. What deselecting must not throw
-     away is the pasted values — losing a data set to a mis-click would be
-     worse than offering it again. */
-  const panelFields = () => [...document.querySelectorAll('#metric-panels .metric-panel')]
-    .map(panel => panel.style.display === 'none' ? '-'
-      : [...panel.querySelectorAll('[data-field]')].map(el => el.dataset.field).join(','));
-  const selected = () => [...document.querySelectorAll('#tabs-header a.selected')]
-    .map(a => a.textContent.trim());
-  const pill = label => [...document.querySelectorAll('#tabs-header a[data-id]')]
-    .find(a => a.textContent.trim() === label);
-
-  out.dataDisabledBesideMetrics = { selection: selected(),
-                                    disabled: pill('data').classList.contains('disabled') };
-  metric('data');                               // refused, and must change nothing
-  await wait(300);
-  out.dataRefused = selected();
-
-  metric('mean'); metric('gsd');                // clear the way for it
-  await wait(300);
+  /* A data set fixes a distribution by itself; what was pasted is kept when it is left for two numbers. */
   metric('data');
-  await wait(300);
-  out.dataAlone = { selected: selected(), panels: panelFields(),
-                    metricsDisabled: ['μ', 'mean', 'gsd'].map(l => pill(l).classList.contains('disabled')) };
-  const textarea = document.querySelector('#metric1-content [data-field="data"]');
-  textarea.value = '2 3 4 6 9 13 20 31 48';
-  textarea.dispatchEvent(new Event('input', { bubbles: true }));
-  await wait(350);
-  out.dataFit = { mu: document.getElementById('res-mu').textContent,
-                  sigma: document.getElementById('res-sigma').textContent };
-  metric('mean');                               // refused in turn
-  await wait(300);
-  out.metricRefusedBesideData = selected();
-  metric('data');                               // deselect, then back
-  await wait(250);
+  await until('the data field', () => field(1, 'data'));
+  out.alone = chosen();
+  set(1, 'data', '2 3 4 6 9 13 20 31 48');
+  await result('mu', '2.2259');
+  out.sigma = byId('res-sigma').textContent;
+  metric('mean');
+  await until('the mean', () => field(1, 'mean'));
+  out.fromData = [chosen(), byId('res-mu').textContent];
   metric('data');
-  await wait(350);
-  out.dataKeptItsValues = document.querySelector('#metric1-content [data-field="data"]').value;
+  await until('the data', () => field(1, 'data'));
+  out.kept = field(1, 'data').value;
 
-  /* The raw data can be switched off without taking the fit with it. */
-  const raw = document.getElementById('showRawData');
-  raw.checked = false; raw.dispatchEvent(new Event('change'));
-  await wait(350);
-  out.rawOff = traceNames();
-  raw.checked = true; raw.dispatchEvent(new Event('change'));
-  await wait(350);
-  out.rawOn = traceNames();
+  /* The chart's settings: the data off and on, a band nobody draws, the line. */
+  if (!shown('chart-settings')) byId('chart-more').click();
+  const has = (part) => traces().some((t) => t.part === part);
+  await until('the bars', () => has('data') && has('steps'));
+  tick('raw-on', false);
+  await until('no bars', () => !has('data') && !has('steps'));
+  tick('raw-on', true);
+  await until('the bars again', () => has('data') && has('steps'));
+  type(byId('band-from'), '0.001');
+  out.stale = [await until('a warning', () => shown('chart-warning'))];
+  tick('band-on', false);
+  await until('no band', () => !has('band') && has('pdf'));
+  out.stale.push(shown('chart-warning'), byId('band-from').disabled, byId('band-to').disabled);
+  type(byId('band-from'), '5');
+  tick('band-on', true);
+  await until('the band', () => has('band'));
+  tick('line-on', false);
+  await until('no line', () => !has('reference') && !has('mark'));
+  out.lineOff = byId('line-at').disabled;
+  tick('line-on', true);
+  await until('the line', () => has('reference'));
 
-  metric('data'); metric('μ'); metric('σ');
-  await wait(350);
+  /* A product follows what it is made of, and says so when that goes. */
+  byId('dist-add').click();
+  await until('D', () => document.querySelectorAll('.dist-tab').length === 4);
+  metric('product');
+  await until('the product', () => field(1, 'product'));
+  set(1, 'product', 'A^2 / B');
+  await result('mu', '0');
+  select('A');
+  await until('A', () => field(1, 'mu'));
+  set(1, 'mu', '2');
+  const row = (name) => [...document.querySelectorAll('#compare-table tbody tr')].find((r) => r.cells[0].textContent === name);
+  out.product = await until('the product to follow', () => row('μ').cells[4].textContent === '1');
+  document.querySelector('.dist-close[data-letter="A"]').click();
+  await until('A gone', () => document.querySelectorAll('.dist-tab').length === 3);
+  out.without = [...document.querySelectorAll('.compare-state')].map((e) => e.textContent).filter(Boolean);
+  out.drawnWithout = await until('the rest drawn', () => drawn() === 'BC' && drawn());
+  [...document.querySelectorAll('#message .btn')].find((b) => b.textContent === 'Undo').click();
+  await until('A back', () => document.querySelectorAll('.dist-tab').length === 4 && drawn() === 'ABCD');
+  out.undone = row('μ').cells[4].textContent;
 
-  /* The band and the reference line can be switched off, and the percentiles
-     that only describe them stop being required when they are — otherwise a
-     shade range left over from earlier blocks every redraw while the band it
-     describes is not being drawn. */
-  const band = document.getElementById('shadeBand');
-  const reference = document.getElementById('referenceLine');
-  const warning = () => document.getElementById('chartSettingsWarning').classList.contains('show');
-  const lower = document.getElementById('shadeLower');
-  lower.value = '0.001';                       // below the chart minimum of P0.1
-  lower.dispatchEvent(new Event('input'));
-  await wait(300);
-  out.staleShade = { blockedWithBandOn: warning() };
-  band.checked = false; band.dispatchEvent(new Event('change'));
-  await wait(350);
-  out.staleShade.blockedWithBandOff = warning();
-  out.staleShade.inputsDisabled = [lower.disabled, document.getElementById('shadeUpper').disabled];
-  out.bandOffTraces = traceNames();
-  lower.value = '5'; lower.dispatchEvent(new Event('input'));
-  band.checked = true; band.dispatchEvent(new Event('change'));
-  await wait(350);
-
-  reference.checked = false; reference.dispatchEvent(new Event('change'));
-  await wait(350);
-  out.referenceOff = { traces: traceNames(),
-                       pctDisabled: document.getElementById('referencePct').disabled };
-  reference.checked = true; reference.dispatchEvent(new Event('change'));
-  await wait(350);
-
-  /* And removing them puts the page back where it started. */
-  while (document.querySelectorAll('#dist-tabs .dist-close').length) {
-    document.querySelector('#dist-tabs .dist-close').click();
-    await wait(250);
-  }
-  out.backToOneTraces = traceNames();
-  out.backToOneLegend = chart.layout.showlegend;
-  out.backToOneComparison = getComputedStyle(document.getElementById('compare-details')).display !== 'none';
+  /* The others removed, what is left is what there was. */
+  for (const letter of ['B', 'C', 'D']) { document.querySelector(`.dist-close[data-letter="${letter}"]`).click(); await until(`${letter} gone`, () => !document.querySelector(`.dist-close[data-letter="${letter}"]`)); }
+  await until('A alone', () => drawn() === 'A');
+  out.end = { drawn: drawn(), parts: parts(), legend: shown('legend'), comparison: shown('compare-sec'), typed: typed() };
   return JSON.stringify(out);
 })()"""
 
-ORIGINAL_TRACES = ['Outer PDF', 'Shaded PDF', 'Outer PDF', 'P50', 'CDF (theoretical)']
+ONE = 'tail band tail cdf reference mark'
 
 
 async def main():
-    version = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
-    async with websockets.connect(version['webSocketDebuggerUrl'], max_size=100 * 1024 * 1024) as bws:
-        async def call(request_id, method, params=None, session=None):
-            message = {'id': request_id, 'method': method, 'params': params or {}}
+    version = json.load(urllib.request.urlopen(f'http://127.0.0.1:{CDP}/json/version'))
+    errors = []
+    async with websockets.connect(version['webSocketDebuggerUrl'], max_size=100 * 1024 * 1024) as ws:
+        number = 0
+
+        async def call(method, params=None, session=None):
+            nonlocal number
+            number += 1
+            message = {'id': number, 'method': method, 'params': params or {}}
             if session:
                 message['sessionId'] = session
-            await bws.send(json.dumps(message))
+            await ws.send(json.dumps(message))
             while True:
-                reply = json.loads(await bws.recv())
-                if reply.get('id') == request_id:
+                reply = json.loads(await ws.recv())
+                if reply.get('method') == 'Runtime.exceptionThrown':
+                    errors.append(reply['params']['exceptionDetails'].get('exception', {}).get('description', '')[:300])
+                if reply.get('id') == number:
                     return reply
 
-        target = (await call(1, 'Target.createTarget', {'url': 'about:blank'}))['result']['targetId']
-        session = (await call(2, 'Target.attachToTarget',
-                              {'targetId': target, 'flatten': True}))['result']['sessionId']
-        await call(3, 'Network.enable', None, session)
-        await call(4, 'Network.setCacheDisabled', {'cacheDisabled': True}, session)
-        await call(5, 'Page.navigate',
-                   {'url': 'http://127.0.0.1:8765/logn.html?n=%d' % int(time.time() * 1000)}, session)
-        await asyncio.sleep(6)
-        reply = await call(6, 'Runtime.evaluate',
-                           {'expression': PROBE, 'awaitPromise': True,
-                            'returnByValue': True, 'timeout': 60000}, session)
-        result = reply.get('result', {})
-        if 'exceptionDetails' in result:
-            print('EXCEPTION', json.dumps(result['exceptionDetails'])[:500])
+        # a context of its own: what the page keeps is nobody else's, and nobody's is found in it
+        context = (await call('Target.createBrowserContext', {'disposeOnDetach': True}))['result']['browserContextId']
+        target = (await call('Target.createTarget', {'url': 'about:blank', 'browserContextId': context}))['result']['targetId']
+        session = (await call('Target.attachToTarget', {'targetId': target, 'flatten': True}))['result']['sessionId']
+        await call('Runtime.enable', None, session)
+        await call('Emulation.setDeviceMetricsOverride', {'width': 1500, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False}, session)
+        await call('Page.navigate', {'url': f'http://127.0.0.1:{HTTP}/logn.html'}, session)
+        for _ in range(600):
+            ready = await call('Runtime.evaluate', {'expression': "document.readyState === 'complete' && location.pathname.endsWith('/logn.html')", 'returnByValue': True}, session)
+            if ready['result'].get('result', {}).get('value') is True:
+                break
+            await asyncio.sleep(0.1)
+        reply = (await call('Runtime.evaluate', {'expression': PROBE, 'awaitPromise': True, 'returnByValue': True}, session)).get('result', {})
+        await call('Target.disposeBrowserContext', {'browserContextId': context})
+        if 'exceptionDetails' in reply:
+            print('EXCEPTION', reply['exceptionDetails'].get('exception', {}).get('description', '')[:500])
             sys.exit(1)
-        report = json.loads(result['result']['value'])
+        report = json.loads(reply['result']['value'])
 
-    failures = []
+    checks, failures = 0, []
 
-    def check(condition, message):
-        if not condition:
-            failures.append(message)
+    def check(what, got, want=True):
+        nonlocal checks
+        checks += 1
+        if got != want:
+            failures.append(f'{what}: {got!r}, not {want!r}')
 
-    check(report['boot']['chartOpen'] is True, 'the chart should be open when the page loads')
-    check(report['boot']['traces'] == ORIGINAL_TRACES,
-          'the chart should have drawn before anything was touched, got %r'
-          % (report['boot']['traces'],))
-    check(report['boot']['plotted'] is True and report['boot']['sized'] is True,
-          'the chart drawn at boot should be sized to the panel it is in')
+    def near(what, got, want):
+        nonlocal checks
+        checks += 1
+        if not abs(got - want) <= 1e-9 * max(1, abs(want)):
+            failures.append(f'{what}: {got!r}, not {want!r}')
 
-    check(report['singleTraces'] == ORIGINAL_TRACES,
-          'one distribution no longer draws the traces it drew before there could be several: %s'
-          % report['singleTraces'])
-    check(report['singleLegend'] is False, 'one distribution should need no legend')
+    boot = report['boot']
+    check('the chart is open and drawn before anything is touched', [boot['open'], boot['drawn'], boot['parts']], [True, 'A', ONE])
+    check('at the width of its frame', boot['sized'])
+    check('one distribution has no legend and is no comparison', [boot['legend'], boot['comparison']], [False, False])
+    axes = report['axes']
+    for at in (0, 1):
+        near('log₁₀ x covers what the logarithmic axis covers', axes['log10'][at], axes['log'][at])
+        near('and so does the logarithmic axis when it is chosen again', axes['again'][at], axes['log'][at])
+    near('a linear axis starts at 0 where the first percentile is near it', axes['linear'][0], 0)
+    near('and ends where the others do', math.log10(axes['linear'][1]), axes['log'][1])
 
-    check(report['lnIsDefault'] is True, 'the chart should open on the log scale')
-    check(report['lnTitle'] == 'log₁₀(x)' and report['linearTitle'] == 'x',
-          'the axis should say which scale it is on, got %r and %r'
-          % (report['lnTitle'], report['linearTitle']))
-    check(report['linearTraces'] == ORIGINAL_TRACES,
-          'the linear view should draw the same traces, got %r' % (report['linearTraces'],))
-    for got, wanted in zip(report['lnRange'], [math.log10(v) for v in report['linearRange']]):
-        check(abs(got - wanted) < 1e-9,
-              'the log scale should cover the same percentiles as the linear one: '
-              'log10(%r) is %r, not %r' % (report['linearRange'], wanted, got))
-    check(report['singleHasComparison'] is False, 'one distribution is not a comparison')
+    near('gsd, chosen after σ was taken out, starts at e^σ', report['gsd'], math.exp(0.7))
+    check('and σ again at what it was', report['back'], ['1.5', '0.7'])
+    check('a new distribution starts as a copy of the selected one', report['copied'], ['1.5', '0.7'])
+    check('the first comes back as it was left', report['left']['A'], [['mu', 'sigma'], ['1.5', '0.7']])
+    check('the second', report['left']['B'], [['mu', 'sigma'], ['3', '0.25']])
+    check('the third, on metrics of its own', report['left']['C'], [['mean', 'GSD'], ['50', '3']])
+    check('each has its name in the legend', report['legend'][:3], ['A', 'B', 'C'])
+    check('and in the comparison', report['heads'], ['A', 'B', 'C'])
+    check('one that does not resolve is the one marked, and says why', report['wrong'], {'tabs': 1, 'says': 'The mean must be above 0.'})
+    check('one hidden in the chart stays in the comparison', report['hidden'], ['A', 'B', 'C'])
 
-    check(report['swappedGsd'] == report['swappedGsdWanted'],
-          'choosing GSD after working in sigma offered %r, not e^sigma = %r — the distribution was '
-          'forgotten while only one metric was selected'
-          % (report['swappedGsd'], report['swappedGsdWanted']))
+    check('data fix a distribution alone', report['alone'], ['data'])
+    check('and are fitted', report['sigma'], '1.0214')
+    check('left for a metric, the fit is what that starts from', report['fromData'], [['mean', 'SD'], '2.2259'])
+    check('and the values are kept', report['kept'], '2 3 4 6 9 13 20 31 48')
+    check('a band outside the range is reported while it is drawn, not when it is off, and its fields are greyed out then', report['stale'], [True, False, True, True])
+    check('so is the field of the line', report['lineOff'])
 
-    check(report['copiedFromFirst'] == ['1.5', '0.7'],
-          'a new distribution should start as a copy of the current one, got %r' % (report['copiedFromFirst'],))
+    check('a product follows what it is made of', report['product'])
+    check('and says so when that is gone', report['without'], ['There is no distribution A on the page.'])
+    check('which leaves the others drawn', report['drawnWithout'], 'BC')
+    check('Undo brings both back', report['undone'], '1')
+    end = report['end']
+    check('the others removed, one distribution draws what it drew', [end['drawn'], end['parts'], end['legend'], end['comparison'], end['typed']], ['A', ONE, False, False, ['2', '0.7']])
+    check('no script error', errors, [])
 
-    check(report['first']['values'] == ['1.5', '0.7'],
-          'the first distribution came back as %r, not as it was left' % (report['first']['values'],))
-    check(report['second']['values'] == ['3', '0.25'],
-          'the second distribution came back as %r, not as it was left' % (report['second']['values'],))
-    check(report['third']['values'] == ['50', '3'],
-          'the third distribution came back as %r — a value was rebuilt from its own result rather '
-          'than kept as typed' % (report['third']['values'],))
-    check(report['third']['metrics'] == ['mean', 'gsd'],
-          'each distribution keeps its own metric selection, got %r' % (report['third']['metrics'],))
-
-    check(report['legendEntries'] == ['A', 'B', 'C'],
-          'the chart should carry one legend entry per distribution, got %r' % (report['legendEntries'],))
-    check(report['legend'] is True, 'several distributions need a legend to tell them apart')
-    check(report['compareHeaders'] == ['Statistic', 'A', 'B', 'C'],
-          'the comparison should list every distribution, got %r' % (report['compareHeaders'],))
-
-    check(report['whileInvalid']['drawn'] == ['A', 'B'],
-          'one distribution that does not resolve should leave the other two drawn, got %r'
-          % (report['whileInvalid']['drawn'],))
-    check(report['whileInvalid']['flagged'] == 1,
-          'the distribution that does not resolve should be the one marked')
-    check('positive' in report['whileInvalid']['message'],
-          'the message should say what is wrong, got %r' % report['whileInvalid']['message'])
-
-    check('B' not in report['hiddenTraces'],
-          'hiding a distribution should take it off the chart, traces %r' % (report['hiddenTraces'],))
-    check('B' in report['hiddenStillCompared'],
-          'hiding a distribution should not take it out of the comparison')
-
-    check(report['dataDisabledBesideMetrics']['disabled'] is True,
-          'data should be disabled while %r is selected'
-          % (report['dataDisabledBesideMetrics']['selection'],))
-    check(report['dataRefused'] == ['mean', 'gsd'],
-          'clicking the disabled data pill should change nothing, got %r'
-          % (report['dataRefused'],))
-    check(report['dataAlone']['selected'] == ['data']
-          and report['dataAlone']['panels'] == ['data,data_method', '-'],
-          'data should take the first panel and leave no room beside it, got %r / %r'
-          % (report['dataAlone']['selected'], report['dataAlone']['panels']))
-    check(report['dataAlone']['metricsDisabled'] == [True, True, True],
-          'every metric should be disabled while data is selected, got %r'
-          % (report['dataAlone']['metricsDisabled'],))
-    check(report['dataFit']['mu'] == '2.2259' and report['dataFit']['sigma'] == '1.0214',
-          'the data should still be fitted, got mu %r sigma %r'
-          % (report['dataFit']['mu'], report['dataFit']['sigma']))
-    check(report['metricRefusedBesideData'] == ['data'],
-          'clicking a disabled metric while data is selected should change nothing, got %r'
-          % (report['metricRefusedBesideData'],))
-    check(report['dataKeptItsValues'] == '2 3 4 6 9 13 20 31 48',
-          'going back to data should not have lost what was pasted into it, got %r'
-          % report['dataKeptItsValues'])
-    check(not any('data' in name for name in report['rawOff']),
-          'switching the raw data off should take the histogram and the step CDF '
-          'off the chart, got %r' % (report['rawOff'],))
-    check(any('data' in name for name in report['rawOn']),
-          'switching it back on should return them, got %r' % (report['rawOn'],))
-
-    check(report['staleShade']['blockedWithBandOn'] is True,
-          'a shade percentile outside the chart bounds should be reported while the band is drawn')
-    check(report['staleShade']['blockedWithBandOff'] is False,
-          'a shade percentile that describes a band nobody is drawing should not block the chart')
-    check(report['staleShade']['inputsDisabled'] == [True, True],
-          'the shade percentiles should be disabled along with the band they describe')
-    check(len(report['bandOffTraces']) < len(ORIGINAL_TRACES) + 4,
-          'switching the band off should collapse each PDF from three segments to one, got %r'
-          % (report['bandOffTraces'],))
-    check(report['referenceOff']['pctDisabled'] is True,
-          'the reference percentile should be disabled along with its line')
-    check(not any(name.endswith('P50') for name in report['referenceOff']['traces']),
-          'switching the reference line off should take it off the chart, got %r'
-          % (report['referenceOff']['traces'],))
-
-    check(report['backToOneTraces'] == ORIGINAL_TRACES,
-          'removing the extra distributions should leave the original chart, got %r'
-          % (report['backToOneTraces'],))
-    check(report['backToOneLegend'] is False, 'the legend should go with the extra distributions')
-    check(report['backToOneComparison'] is False, 'the comparison should go with them too')
-
-    print('single distribution :', report['singleTraces'])
-    print('three distributions :', report['legendEntries'], '/', report['compareHeaders'])
-    print('values on return    :', report['first']['values'], report['second']['values'], report['third']['values'])
     if failures:
-        print('%d failure(s):' % len(failures))
+        print('%d of %d checks failed:' % (len(failures), checks))
         for failure in failures:
             print('  - ' + failure)
         sys.exit(1)
-    print('%d checks passed: each distribution stays its own, and one of them is still the page it was.'
-          % (42 - len(failures)))
+    print('%d checks passed: each distribution stays its own.' % checks)
 
 asyncio.run(main())

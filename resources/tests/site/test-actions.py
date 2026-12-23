@@ -21,9 +21,8 @@ actions), and the spy replaces it in KVOT_ACTIONS, the registry
 kvot-actions.js dispatches from. Either way the real handler never runs:
 several open a file picker or start a download.
 
-A handler that calls a local function of its own name, as logn.html's
-addDistribution does, reads as a forward to a global that is not there, so the
-test is not for logn.html.
+A handler that calls a local function of its own name reads as a forward to a
+global that is not there, so a page with such handlers cannot be tested here.
 
 It also checks that a name with no handler is reported, and that a throwing
 handler is caught, reported, and shows the failure banner. It prints what it

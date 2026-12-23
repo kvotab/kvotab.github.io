@@ -44,7 +44,7 @@ Per page, additionally:
 |---|---|
 | index | project cards, contact icons and their titles, copy buttons, links, meta description |
 | 404 | cards, `<base>` resolution, robots |
-| logn | distribution tabs, metric tab set, input count, the computed result text before and after entering μ and σ |
+| logn | the metrics and the chosen ones, input count, the computed results before and after entering μ and σ |
 | proj | a WGS 84 → RT 90 → SWEREF 99 conversion field by field, bulk conversion, zone tables, `fmt_dms`, point-in-zone |
 | rdc | element tree, cytoscape/jQuery/Plotly readiness, decay data loaded, selecting an element |
 | skbref | rule counts, the guide fixture (loaded into the page from `../../../skbref/tests/suite-rules.js`), SKB collation, chemical-formula detection, rule packs |
@@ -68,10 +68,11 @@ controls, or what failed, and then exits with 1.
 
     python3 test-actions.py rb.html
     python3 test-actions.py proj.html
+    python3 test-actions.py logn.html
 
-It is written for these two pages: logn.html's handlers call local functions
-of their own names, which the test reads as forwards to globals that are not
-there. `SITE_HTTP_PORT` and `SITE_CDP_PORT` choose ports other than 8765 and
+A handler that calls a local function of its own name reads as a forward to a
+global that is not there, so a page with such handlers cannot be tested here.
+`SITE_HTTP_PORT` and `SITE_CDP_PORT` choose ports other than 8765 and
 9222.
 
 ## Determinism
@@ -340,67 +341,44 @@ logn.html holding several distributions at once.
 
     python3 resources/tests/serve.py 8765
     "$CHROME" --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/p
-    python3 resources/tests/site/test-chrome-distributions.py
+    python3 resources/tests/site/test-chrome-distributions.py    # expect 31 checks passed
 
-Only the selected distribution has panels in the DOM. Every other one is
-computed from a store of what was typed into it, and the three ways that store
-can go wrong are all silent:
+`SITE_HTTP_PORT` and `SITE_CDP_PORT` choose other ports. It runs in a browser
+context of its own and waits for each thing it looks at.
 
-**One distribution's values written into another's store.** The panels are
-cleared and rebuilt when the selection changes, so what is on screen is kept
-first. After a *distribution* switch the panels still hold the outgoing one's
-values while the incoming one is already active — and the fields line up
-exactly whenever the two were built from the same metrics. Selecting B after A
-copied A's numbers into B and destroyed B's own. The store is now written only
-from panels being typed into or just built for the selected distribution, and
-a change of selection rebuilds them at once, so nothing reads the outgoing
-one's panels. The test builds A and B on μ and σ and C on mean and GSD,
-precisely so that A and B collide and C does not.
+Only the selected distribution has fields on the page. Every other one is
+worked out from a store of what was typed into it, and the ways that store can
+go wrong are all silent:
 
-**A typed value rebuilt from its own result.** Filling each panel from the
-distribution's μ and σ is what lets a metric swap carry the distribution
-across, and applying it to a value the user typed turns 50 into the 50 that
-comes back out of `exp(ln(50))`. A stored value now wins, and the derived value
-fills only what has none.
+**One distribution's values written into another's store.** The fields are made
+anew when another distribution is selected, and they line up exactly where the
+two are given by the same metrics: a store written from the screen after the
+change would copy A's numbers into B and destroy B's own. The test gives A and
+B by μ and σ and C by the mean and gsd, precisely so that A and B collide and C
+does not, and reads each again after going round all three.
 
-**The distribution forgotten between two metrics.** Swapping σ for GSD passes
-through a moment where only one metric is selected and the distribution is
-undetermined. Treating that as "no result" threw away the μ and σ that GSD's
-starting value is derived from, so it offered the template default of 1 instead
-of e^σ. A half-filled form is no longer a reason to forget; a contradictory one
-still is.
+**A typed value rebuilt from its own result.** A metric newly chosen starts at
+the value the distribution has. Applying that to a value the visitor typed
+turns 50 into the 50 that comes back out of `exp(ln(50))`; what is typed is
+kept as it was typed.
 
-It also asserts that one distribution that does not resolve leaves the others
-on the chart, and that with a single distribution the chart draws the exact
-five traces it drew before there could be several — that being the case every
-existing user of the page is in.
+**The distribution forgotten between two metrics.** Taking σ out and choosing
+gsd passes through a moment where one metric is chosen and the distribution is
+undetermined. gsd still has to start at e^σ.
 
-The chart opens on the log₁₀ scale, so the linear branch is no longer reached
-by simply loading the page. Unticking `log₁₀(x) view` has to give the same
-distribution over the same percentiles, which is ten to the power of the same
-axis range, and that is checked rather than assumed.
+It also checks that a distribution that does not resolve leaves the others on
+the chart and is the one that is marked; that one hidden in the chart stays in
+the comparison; that a data set, left for two numbers and chosen again, is
+still there; that a product follows a distribution it is made of, says so when
+that is removed, and is whole again after Undo; and that with the others
+removed a single distribution draws what a new page draws, with no legend and
+no comparison.
 
-Data is fitted to a distribution of its own, so it shares one with nothing: it
-is disabled while a metric is selected and every metric is disabled while it
-is. Both directions are asserted, and so is the pair of clicks that should
-change nothing. What deselecting must not throw away is the pasted values — the
-store keeps what μ and σ cannot reconstruct, and losing a data set to a
-mis-click would be worse than offering it again. The raw-data switch is checked
-to take the histogram and the step CDF off the chart without taking the fit
-with them.
-
-The chart is open when the page loads, which is two claims rather than one:
-`drawChart()` refuses to run against a closed `<details>` because it has no
-dimensions to size to, so the test reads the trace list and the plot width
-before touching anything.
-
-Finally the two chart switches, because switching a thing off must also switch
-off what validates it. The shade percentiles describe the band and nothing
-else; leaving them validated meant a range left over from an earlier chart
-blocked every redraw while the band it described was not being drawn at all.
-The test puts a shade percentile outside the chart bounds, confirms it is
-reported while the band is on, and confirms it stops blocking — and that the
-fields grey out — once the band is off.
+The three x-axes have to cover the same percentiles. Switching a thing off has
+to switch off what validates it: a percentile of the band outside the range is
+reported while the band is drawn, and neither reported nor in the way once it
+is off, its fields greyed out. The bars and the steps of a data set go and come
+with their switch, and the fit stays.
 
 ## test-chrome-rdc-mobile.py
 

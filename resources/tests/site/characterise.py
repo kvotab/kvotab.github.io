@@ -266,20 +266,11 @@ PAGES = {
     'logn.html': [
         ('lognormal.math', """(async () => {
           const out = {};
-          const setTab = name => {
-            const a = [...document.querySelectorAll('#tabs-header a')].find(x => x.textContent.trim() === name);
-            if (a) a.click();
-          };
-          const read = () => {
-            const cells = {};
-            document.querySelectorAll('#results .stat-card, #results .stat-row').forEach(() => {});
-            [...document.querySelectorAll('[id^="out-"], .metric-value, .stat-value')].forEach((el, i) => {
-              cells[el.id || ('v' + i)] = el.textContent.trim();
-            });
-            return cells;
-          };
-          out.tabs = [...document.querySelectorAll('#tabs-header a')].map(a => a.textContent.trim());
-          out.selectedTabs = [...document.querySelectorAll('#tabs-header a.selected')].map(a => a.textContent.trim());
+          /* The page as new: what an earlier visit left in this browser is not part of it. */
+          document.getElementById('start-again').click();
+          const read = () => Object.fromEntries([...document.querySelectorAll('#results .value-number')].filter(el => el.offsetParent).map((el, i) => [el.id || 'v' + i, el.textContent.trim()]));
+          out.metrics = [...document.querySelectorAll('#metrics .pill')].map(a => a.textContent.trim());
+          out.chosenMetrics = [...document.querySelectorAll('#metrics .pill[aria-pressed=true]')].map(a => a.textContent.trim());
           const inputs = [...document.querySelectorAll('#logn input[type=text], #logn input[type=number]')];
           out.inputCount = inputs.length;
           out.initialOutputs = read();

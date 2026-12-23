@@ -17,544 +17,271 @@
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
+  <link rel="stylesheet" href="./logn/css/logn.css?v=20261222">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <title>Lognormal Conversions — kvot ab</title>
-  <meta name="description" content="Convert between lognormal parameterisations — mu and sigma, geometric mean and GSD, percentiles — with plots and the underlying equations.">
+  <meta name="description" content="Convert between lognormal parameterisations — mu and sigma, geometric mean and GSD, mean and sd, percentiles — one at a time or a whole table, with fits to data, plots and the underlying equations.">
   <link rel="canonical" href="https://kvotab.se/logn.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
   <meta property="og:title" content="Lognormal Conversions — kvot ab">
-  <meta property="og:description" content="Convert between lognormal parameterisations — mu and sigma, geometric mean and GSD, percentiles — with plots and the underlying equations.">
+  <meta property="og:description" content="Convert between lognormal parameterisations — mu and sigma, geometric mean and GSD, mean and sd, percentiles — one at a time or a whole table, with fits to data, plots and the underlying equations.">
   <meta property="og:url" content="https://kvotab.se/logn.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
-  <style>
-    /* Layout */
-    header  { position:fixed;top:0;left:0;right:0;z-index:20;background:var(--footer-bg);box-shadow:0 2px 8px rgba(0,0,0,.12); }
-    footer  { z-index:25; }
-    /* .content is already positioned below the header by kvot.css (top:
-       var(--header-height)), so padding-top adds breathing room only — adding
-       the header height here again left 43px of dead space. padding-bottom
-       keeps the content clear of the fixed footer. */
-    .content{ padding-top:13px;padding-bottom:48px;min-height:calc(100vh - var(--header-height) - 61px); }
-    #logn   { width:100%;max-width:980px;margin:0 auto;padding:28px 28px 56px;box-sizing:border-box; }
-
-    /* Distribution bar */
-    #dist-bar { display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 0 2px; }
-    .dist-bar-label { font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--text-muted); }
-    #dist-tabs { list-style:none;padding:0;margin:0;display:flex;gap:6px;flex-wrap:wrap; }
-    .dist-tab { display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 8px;border-radius:20px;
-                border:1px solid var(--border-color);background:var(--bg-secondary);transition:border-color .15s,box-shadow .15s,background .15s; }
-    .dist-tab.selected { background:var(--bg-surface);border-color:var(--color-kvot-bright);box-shadow:0 2px 8px rgba(243,184,123,.28); }
-    .dist-tab.invalid { border-color:#b4473a; }
-    .dist-swatch { width:12px;height:12px;flex:0 0 12px;padding:0;border-radius:50%;cursor:pointer;
-                   border:2px solid var(--dist-colour,var(--color-kvot-bright));background:var(--dist-colour,var(--color-kvot-bright)); }
-    .dist-tab.chart-hidden .dist-swatch { background:transparent; }
-    .dist-tab.chart-hidden .dist-name { opacity:.5; }
-    .dist-name { font-size:.84rem;font-weight:600;font-family:inherit;color:var(--text-primary); }
-    button.dist-name { background:none;border:none;cursor:pointer;padding:2px;color:var(--text-secondary); }
-    button.dist-name:hover { color:var(--text-primary); }
-    input.dist-name { background:var(--input-bg);border:1px solid transparent;border-radius:5px;padding:2px 5px;min-width:3ch; }
-    input.dist-name:focus { outline:none;border-color:var(--color-kvot-bright); }
-    .dist-close { background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:1rem;line-height:1;padding:0 3px;border-radius:4px; }
-    .dist-close:hover { color:#b4473a;background:color-mix(in srgb,#b4473a 12%,transparent); }
-    #dist-add { padding:4px 12px;border-radius:20px;cursor:pointer;font-size:.8rem;font-weight:600;font-family:inherit;
-                color:var(--text-secondary);background:var(--bg-secondary);border:1px dashed var(--border-color);transition:all .15s ease; }
-    #dist-add:hover:not(:disabled) { border-style:solid;border-color:var(--color-kvot-bright);color:var(--text-primary);background:var(--bg-surface); }
-    #dist-add:disabled { opacity:.4;cursor:not-allowed; }
-    .dist-swatch:focus-visible,.dist-close:focus-visible,button.dist-name:focus-visible,#dist-add:focus-visible { outline:2px solid var(--color-kvot-bright);outline-offset:2px; }
-
-    /* The (i) of kvot-info.js sits at the right-hand end of its line. The
-       two above the panels keep the 17px that a section heading's border and
-       padding put between its (i) and the edge, so the column of (i)s lines
-       up down the page. */
-    /* The full window's buttons (kvot-fullwin.js) go before it, and the two
-       wrap together, so the (i) keeps its place at the line's end; in the
-       full window the kvot mark, home, is at the line's start. */
-    #dist-bar > .dist-bar-end { display:flex;align-items:center;gap:8px;margin-left:auto;margin-right:17px; }
-    .metric-line { display:flex;align-items:flex-start;gap:8px; }
-    .metric-line > #tabs-header { flex:1 1 auto;min-width:0; }
-    .metric-line > .kvot-info-slot { margin:7px 17px 0 0; }
-
-    /* Comparison table */
-    .cmp-scroll { overflow-x:auto; }
-    .cmp-table { border-collapse:collapse;font-size:.88rem;min-width:100%; }
-    .cmp-table td { padding:6px 14px;border-bottom:1px solid var(--border-color);white-space:nowrap; }
-    /* No text-transform: these are names the user typed, and their casing is
-       theirs. */
-    .cmp-table thead td { font-size:.78rem;font-weight:700;letter-spacing:.02em;color:var(--text-secondary); }
-    .cmp-table thead td.cmp-active { color:var(--text-primary);box-shadow:inset 0 -2px 0 var(--dist-colour,var(--color-kvot-bright)); }
-    .cmp-table tbody td { font-family:var(--font-mono);color:var(--text-primary); }
-    .cmp-table thead td:first-child,.cmp-table tbody td:first-child { font-family:inherit;font-weight:600;color:var(--text-muted);position:sticky;left:0;background:var(--bg-secondary); }
-    .cmp-swatch { display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px; }
-    .cmp-state td { font-family:inherit;font-size:.76rem;color:var(--text-muted);border-bottom:none;padding-top:2px;padding-bottom:8px; }
-    .cmp-state td.cmp-error { color:#b4473a;white-space:normal;max-width:260px; }
-    .cmp-csv { margin-top:12px;padding:6px 14px;border-radius:8px;cursor:pointer;font-size:.82rem;font-family:inherit;
-               color:var(--text-secondary);background:var(--bg-secondary);border:1px solid var(--border-color); }
-    .cmp-csv:hover { border-color:var(--color-kvot-bright);color:var(--text-primary); }
-
-    /* The controls scroll with everything else rather than pinning under the
-       header: pinned, they stayed put while the results slid up beneath them. */
-    #tabs { margin-bottom:20px; }
-
-    /* Pill tabs */
-    #combined-tabs-header { padding:12px 0 10px; }
-    #tabs-header { list-style:none;padding:0;margin:0;display:flex;gap:6px;flex-wrap:wrap; }
-    #tabs-header li { display:inline-block; }
-    #tabs-header a {
-      display:inline-block;padding:6px 14px;border-radius:20px;cursor:pointer;text-decoration:none;
-      font-size:.84rem;font-weight:500;letter-spacing:.01em;
-      color:var(--text-secondary);background:var(--bg-secondary);border:1px solid var(--border-color);
-      transition:all .15s ease;user-select:none;-webkit-user-select:none;
-    }
-    #tabs-header a:hover:not(.disabled):not(.selected) { background:var(--bg-surface);border-color:var(--color-kvot-bright);color:var(--text-primary);box-shadow:0 1px 6px rgba(0,0,0,.06); }
-    #tabs-header a.selected { background:var(--color-kvot-bright);color:var(--on-bright);border-color:var(--color-kvot-bright);box-shadow:0 2px 8px rgba(243,184,123,.3);font-weight:600; }
-    #tabs-header a.disabled { opacity:.35;cursor:not-allowed; }
-    #tabs-header a.disabled-flash { box-shadow:inset 0 0 0 2px rgba(255,0,0,.15); }
-    #tabs-header a:focus-visible { outline:2px solid var(--color-kvot-bright);outline-offset:2px; }
-    #metric-note { font-size:.82rem;color:var(--text-muted);margin-top:8px;line-height:1.5; }
-    #metric-note strong { color:var(--text-secondary); }
-    #metric-info { display:none;margin-top:8px;color:var(--color-kvot-accent);background:var(--bg-secondary);padding:8px 12px;border-radius:8px;border:1px solid var(--border-color);font-size:.88rem;line-height:1.4; }
-    #metric-info.show { display:block;animation:fadeIn .2s ease-out; }
-
-    /* Metric panels */
-    #metric-panels { display:flex;flex-wrap:wrap;gap:14px;margin-bottom:20px; }
-    .metric-panel { flex:1;min-width:220px;border:1px solid var(--border-color);padding:16px 18px;border-radius:12px;background:var(--bg-secondary);box-shadow:0 1px 3px rgba(0,0,0,.03);transition:box-shadow .2s ease; }
-    .metric-panel:hover { box-shadow:0 3px 12px rgba(0,0,0,.07); }
-    .metric-panel h4 { display:flex;align-items:center;gap:6px;font-size:.74rem;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--text-muted);margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--border-color); }
-    /* The heading's (i) is about the metric the panel holds. The negative
-       margins keep the 17px button from making the heading taller, and move
-       it out by the 2px that the panel's padding exceeds a section
-       heading's, so it lines up with theirs. */
-    .metric-panel h4 .metric-title { flex:1 1 auto;min-width:0; }
-    .metric-panel h4 .kvot-info-slot { margin:-3px -2px -3px 0; }
-    .metric-content { color:var(--text-muted);font-size:.92rem;line-height:1.55; }
-
-    /* Form controls */
-    .metric-content .arg { width:100%;padding:9px 12px;border:1px solid var(--border-color);border-radius:8px;font-size:.93rem;color:var(--text-primary);background:var(--input-bg);box-sizing:border-box;transition:box-shadow .12s,border-color .12s;font-family:inherit; }
-    .metric-content .arg:focus { outline:none;box-shadow:0 0 0 3px rgba(243,184,123,.15);border-color:var(--color-kvot-bright); }
-    .metric-content textarea.arg { min-height:130px;resize:vertical;font-family:var(--font-mono);font-size:.84rem; }
-    .metric-content p,.metric-content .tab-desc { color:var(--text-secondary);font-size:.87rem;line-height:1.5;margin:0 0 8px; }
-    .metric-content label { color:var(--text-secondary);font-size:.87rem; }
-    .tab-fields { display:flex;gap:4%;flex-wrap:wrap;margin:0; }
-    .tab-field  { flex:1;min-width:90px; }
-    /* "Fit method" with its (i) at the right-hand end, the select under both.
-       The label stays round the select, which it names; display:contents
-       lets its two parts take their places in the line. */
-    .tab-fit-method { display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px; }
-    .tab-fit-method > label { display:contents; }
-    .tab-fit-method .tab-fit-text { flex:1 1 auto;order:1; }
-    .tab-fit-method > .kvot-info-slot { order:2; }
-    .tab-fit-method select.arg { order:3;flex:1 1 100%; }
-    input[type="number"]::-webkit-outer-spin-button,
-    input[type="number"]::-webkit-inner-spin-button { -webkit-appearance:none;margin:0; }
-    input[type="number"] { -moz-appearance:textfield;appearance:textfield; }
-
-    /* Collapsible sections */
-    details { margin-top:22px;border-radius:10px; }
-    details summary.eq-summary { cursor:pointer;padding:11px 16px;background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:10px;font-weight:600;font-size:.88rem;color:var(--text-primary);transition:background .12s,border-color .12s;display:flex;align-items:center;gap:8px;user-select:none;-webkit-user-select:none;list-style:none; }
-    details summary.eq-summary::-webkit-details-marker { display:none; }
-    details summary.eq-summary::before { content:'▸';font-size:.72em;color:var(--text-muted);transition:transform .2s ease;flex-shrink:0; }
-    details[open]>summary.eq-summary::before { transform:rotate(90deg); }
-    details summary.eq-summary:hover { background:var(--bg-surface);border-color:var(--color-kvot-bright); }
-    details[open]>summary.eq-summary { border-radius:10px 10px 0 0;border-bottom-color:transparent; }
-    /* A heading's (i) is in a slot before its <details>, drawn over the room
-       the summary keeps at its right-hand end (kvot-info.css, kvot-info.js). */
-    .section-body { padding:18px 20px;background:var(--bg-secondary);border:1px solid var(--border-color);border-top:none;border-radius:0 0 10px 10px; }
-
-    /* Result summary cards */
-    #result-summary { display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px; }
-    .stat-card { background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:10px;padding:14px 16px;text-align:center;transition:box-shadow .2s; }
-    .stat-card:hover { box-shadow:0 3px 12px rgba(0,0,0,.08); }
-    .stat-card.primary { border-color:var(--color-kvot-bright);background:color-mix(in srgb,var(--color-kvot-bright) 8%,var(--bg-secondary)); }
-    .stat-card-label { font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--text-muted);margin-bottom:6px; }
-    .stat-card.primary .stat-card-label { color:var(--color-kvot-accent); }
-    .stat-card-value { font-size:1.3rem;font-weight:700;color:var(--text-primary);font-family:var(--font-mono);letter-spacing:-.01em;min-height:1.8rem;line-height:1.3; }
-    .stat-card.primary .stat-card-value { color:var(--color-kvot-background); }
-    [data-theme="dark"] .stat-card.primary .stat-card-value { color:var(--color-kvot-bright); }
-    .stat-card-sub { font-size:.68rem;color:var(--text-muted);margin-top:4px;line-height:1.3; }
-
-    /* Error message */
-    #result-error { display:none;padding:12px 16px;background:color-mix(in srgb,var(--color-kvot-accent) 10%,var(--bg-secondary));border:1px solid color-mix(in srgb,var(--color-kvot-accent) 30%,var(--border-color));border-radius:8px;color:var(--accent-text);font-size:.9rem;margin-bottom:14px; }
-
-    /* Chart */
-    /* No padding: Plotly positions its plot against this element's padding
-       box, so the 100px that used to be here moved nothing and only made the
-       element wider than the column holding it. */
-    #chart { position:relative;width:100%;height:420px;background:var(--bg-primary);box-sizing:border-box; }
-
-    .settings-body{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:end}
-
-    /* Which distribution Computed results is showing */
-    .computed-for{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:20px;font-size:.76rem;font-weight:600;color:var(--text-secondary);background:var(--bg-primary);border:1px solid var(--dist-colour,var(--border-color))}
-    .computed-for[hidden]{display:none}
-    .computed-for-swatch{width:9px;height:9px;border-radius:50%;background:var(--dist-colour,var(--color-kvot-bright))}
-    #computed-details.has-active-dist>summary.eq-summary,
-    #computed-details.has-active-dist>.section-body{border-left:4px solid var(--active-dist-colour,var(--color-kvot-bright))}
-    .setting-field{display:grid;gap:3px;min-width:105px}.setting-field label{font-size:.7rem;color:var(--text-muted)}.setting-field input{width:120px;padding:5px 7px;border-radius:6px;border:1px solid var(--border-color);background:var(--input-bg);color:var(--input-text);font:inherit}
-    /* A field is as wide as its label line with the (i) on it, and fills that
-       width, so the (i) stands over the field's right-hand end. The 100% only
-       counts once the column is sized, so the column is still set by the
-       label and the fields' own widths. Border-box, or an input's padding
-       comes on top of the 100% and overhangs the column: 136px is the 120px
-       and padding it always had. */
-    .setting-field > input:not([type="checkbox"]){box-sizing:border-box;min-width:max(136px,100%)}
-    /* One height for a field of either kind, the 32px a checkbox field is built
-       to: the row is aligned on its bottom edge, and Chrome makes a select
-       2px taller than a text field in the same face and padding, which lifted
-       the labels (and their (i)s) over the selects out of line. */
-    .setting-field > input:not([type="checkbox"]),.setting-field > select{box-sizing:border-box;height:32px}
-    /* A select is sized by its widest option, not cropped to the width of an
-       input: "PDF and CDF" did not fit in 120px and read as "PDF and CDI". */
-    .setting-field select{width:auto;min-width:120px;padding:5px 7px;border-radius:6px;border:1px solid var(--border-color);background:var(--input-bg);color:var(--input-text);font:inherit}
-    .setting-group{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:end}
-    .setting-field input:disabled{opacity:.4;cursor:not-allowed}.setting-field:has(input:disabled) label{opacity:.5}
-    /* The switch takes the height of the fields beside it (32px), so its label
-       line, and the (i) on it, sit level with theirs. */
-    .setting-field.setting-check{align-self:end}.setting-field.setting-check input[type="checkbox"]{width:auto;justify-self:start;margin:9px 0 10px;accent-color:var(--color-kvot-bright)}
-    .setting-note{flex:1 1 100%;margin:0;color:var(--text-muted);font-size:.72rem;line-height:1.4}.setting-field input[aria-invalid="true"]{border-color:#b4473a!important;box-shadow:0 0 0 2px rgba(180,71,58,.12)!important}
-    .chart-settings-warning{display:none;flex:1 1 100%;padding:8px 10px;border:1px solid #b4473a;border-radius:7px;background:color-mix(in srgb,#b4473a 9%,var(--bg-secondary));color:#b4473a;font-size:.76rem;font-weight:600;line-height:1.4}.chart-settings-warning.show{display:block}
-    @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
-    /* Stats grid */
-    .stats-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--border-color);border:1px solid var(--border-color);border-radius:10px;overflow:hidden;margin-bottom:12px; }
-    .sg-item { background:var(--bg-secondary);padding:10px 14px;display:flex;justify-content:space-between;align-items:baseline;gap:8px; }
-    .sg-label { font-size:.78rem;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);white-space:nowrap; }
-    .sg-value { font-size:.92rem;font-weight:600;color:var(--text-primary);font-family:var(--font-mono);text-align:right;overflow-wrap:anywhere; }
-
-    /* Percentile band */
-    .pct-band { border:1px solid var(--border-color);border-radius:10px;overflow:hidden;margin-bottom:12px; }
-    .pct-band-header { font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--text-muted);background:var(--bg-secondary);padding:8px 14px;border-bottom:1px solid var(--border-color); }
-    .pct-row { display:grid;grid-template-columns:repeat(5,1fr);gap:1px;background:var(--border-color); }
-    .pct-cell { background:var(--bg-secondary);padding:10px 12px;text-align:center; }
-    .pct-cell.is-median { background:color-mix(in srgb,var(--color-kvot-bright) 8%,var(--bg-secondary)); }
-    .pct-p { font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);margin-bottom:4px; }
-    .pct-cell.is-median .pct-p { color:var(--color-kvot-accent); }
-    .pct-v { font-size:.92rem;font-weight:600;color:var(--text-primary);font-family:var(--font-mono); }
-
-    /* Data stats */
-    #result-data-stats { padding:10px 14px;background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:8px;font-size:.84rem;color:var(--text-secondary);line-height:1.6; }
-    #result-data-stats strong { color:var(--text-primary); }
-
-    /* Equations table */
-    .eq-scroll { overflow-x:auto; }
-    .eq-table { width:100%;border-collapse:collapse;font-size:.92rem; }
-    .eq-table td { padding:5px 12px;vertical-align:middle;line-height:1.5; }
-    .eq-table td:first-child { text-align:right;white-space:nowrap;width:120px;font-weight:600; }
-    .eq-table tr.eq-section td { padding-top:14px;padding-bottom:3px;font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--text-muted);border-bottom:1px solid var(--border-color); }
-    /* An (i)'s "Read more" scrolls one of these to the top, clear of the
-       fixed header. */
-    #equations-details,.eq-table tr.eq-section { scroll-margin-top:calc(var(--header-height) + 12px); }
-
-    /* Animations */
-    .attach-anim { animation:popIn .22s ease-out; }
-    @keyframes popIn  { from{opacity:0;transform:translateY(5px) scale(.997)} to{opacity:1;transform:none} }
-    @keyframes fadeIn { from{opacity:0;transform:translateY(-3px)}           to{opacity:1;transform:none} }
-
-    /* Responsive */
-    @media (max-width:900px) { #logn{max-width:none;padding:20px 18px 40px} }
-    @media (max-width:700px) {
-      #result-summary{grid-template-columns:1fr 1fr}
-      .stats-grid{grid-template-columns:1fr 1fr}
-      #metric-panels{flex-direction:column}
-      .metric-panel{min-width:0}
-      /* One column well before the fields would collide: two columns of long
-         labels and short numbers wrap raggedly, and the wrap had been putting
-         "shade to percentile" on the line below the switch that governs it. */
-      .settings-body,.setting-group{flex-direction:column;align-items:stretch;gap:12px}
-      .setting-field input,.setting-field select{width:100%;min-width:0}
-      /* The switch reads beside its label rather than under it, and
-         align-self is reset: in a column its axis is the horizontal one. */
-      .setting-field.setting-check{align-self:stretch;grid-template-columns:auto 1fr;align-items:center;gap:9px}
-      .setting-field.setting-check .kvot-info-line{order:2}
-      .setting-field.setting-check input[type="checkbox"]{order:1;width:auto;margin:0}
-    }
-    @media (max-width:480px) {
-      #logn{padding:14px 12px 32px}
-      .metric-panel{padding:14px}
-      #result-summary{grid-template-columns:1fr 1fr;gap:8px}
-      .stat-card-value{font-size:1.1rem}
-      #chart{height:300px}
-      .pct-cell{padding:8px 4px}
-      .pct-v{font-size:.8rem}
-      #tabs-header a{padding:5px 10px;font-size:.8rem}
-      details summary.eq-summary{padding:10px 12px;font-size:.85rem}
-      /* In line with the headings' (i)s, which move in with their padding. */
-      #dist-bar > .dist-bar-end{margin-right:13px}
-      .metric-line > .kvot-info-slot{margin-right:13px}
-      /* At two columns "excess kurtosis" leaves so little room that the number
-         beside it breaks between digits. */
-      .stats-grid{grid-template-columns:1fr}
-      .eq-table td{padding:5px 8px}
-      .eq-table td:first-child{width:auto}
-      .dist-bar-label{font-size:.68rem}
-      .cmp-table td{padding:6px 10px}
-    }
-  </style>
   <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous"></script>
-  <script src="https://cdn.plot.ly/plotly-2.27.0.min.js" integrity="sha384-Hl48Kq2HifOWdXEjMsKo6qxqvRLTYqIGbvlENBmkHAxZKIGCXv43H6W1jA671RzC" crossorigin="anonymous"></script>
-  <script src="./resources/js/erf.js?v=20261004"></script>
+  <!-- the page does without it until it is there: only the chart waits -->
+  <script id="plotly" defer src="https://cdn.plot.ly/plotly-2.27.0.min.js" integrity="sha384-Hl48Kq2HifOWdXEjMsKo6qxqvRLTYqIGbvlENBmkHAxZKIGCXv43H6W1jA671RzC" crossorigin="anonymous"></script>
 </head>
 <body>
   <header></header>
   <div class="content">
-    <div id="logn">
+    <main id="logn">
 
-      <div id="tabs">
-        <div id="dist-bar">
-          <span class="kvot-fullwin-home"></span>
-          <span class="dist-bar-label">Distributions</span>
-          <ul id="dist-tabs" aria-label="Distributions"></ul>
-          <button type="button" id="dist-add" data-on-click="addDistribution">+ add</button>
-          <span class="dist-bar-end"><span class="kvot-fullwin"></span><span class="kvot-info-slot" data-info-key="set:dists"></span></span>
-        </div>
-
-        <div id="combined-tabs-header">
-          <div class="metric-line">
-            <ul id="tabs-header" role="tablist" aria-label="Metric selector">
-              <li><a href="#" data-id="mu">&#956;</a></li>
-              <li><a href="#" data-id="mean">mean</a></li>
-              <li><a href="#" data-id="GM">gm</a></li>
-              <li><a href="#" data-id="mode">mode</a></li>
-              <li><a href="#" data-id="percentile">percentile</a></li>
-              <li><a href="#" data-id="minmax">min/max</a></li>
-              <li><a href="#" data-id="sigma">&#963;</a></li>
-              <li><a href="#" data-id="SD">sd</a></li>
-              <li><a href="#" data-id="GSD">gsd</a></li>
-              <li><a href="#" data-id="CV">CV</a></li>
-              <li><a href="#" data-id="error">error factor</a></li>
-              <li><a href="#" data-id="data">data</a></li>
-            </ul>
-            <span class="kvot-info-slot" data-info-key="set:metrics"></span>
-          </div>
-          <div id="metric-note">Select up to <strong>two</strong> metrics for the selected distribution, or <strong>data</strong> on its own — a data set is fitted to a distribution of its own. Click a selected metric to deselect it.</div>
-          <div id="metric-info" role="status" aria-live="polite"></div>
-        </div>
-
-        <div id="metric-panels">
-          <div class="metric-panel" id="metric1-panel" role="region" aria-labelledby="metric1-title">
-            <h4><span class="metric-title" id="metric1-title">Primary metric</span><span class="kvot-info-slot metric-info"></span></h4>
-            <div id="metric1-content" class="metric-content">No metric selected.</div>
-          </div>
-          <div class="metric-panel" id="metric2-panel" role="region" aria-labelledby="metric2-title">
-            <h4><span class="metric-title" id="metric2-title">Secondary metric</span><span class="kvot-info-slot metric-info"></span></h4>
-            <div id="metric2-content" class="metric-content">No metric selected.</div>
-          </div>
-        </div>
+      <!-- The distributions, and what is done with all of them -->
+      <div id="dist-bar">
+        <span class="kvot-fullwin-home"></span>
+        <span class="bar-title">Distributions</span>
+        <ul id="dist-tabs" aria-label="Distributions"></ul>
+        <button type="button" class="btn" id="dist-add" data-on-click="addDistribution">+ add</button>
+        <span class="bar-end">
+          <button type="button" class="btn" id="copy-link" data-on-click="copyLink">Copy link</button>
+          <button type="button" class="btn" id="start-again" data-on-click="startAgain">Start again</button>
+          <span class="kvot-fullwin"></span>
+          <span class="kvot-info-slot" data-info-key="set:dists"></span>
+        </span>
+      </div>
+      <div id="link-note" hidden>
+        <span id="link-text"></span>
+        <button type="button" class="btn small" id="link-back">Bring it back</button>
+        <button type="button" class="message-close" id="link-close" aria-label="Close">×</button>
       </div>
 
-      <!-- Computed results -->
-      <div class="kvot-info-sec">
-        <span class="kvot-info-slot" data-info-key="sec:results"></span>
-        <details id="computed-details" open>
-          <summary class="eq-summary">Computed results<span class="computed-for" id="computed-for" hidden><span class="computed-for-swatch"></span><span id="computed-for-name"></span></span></summary>
-          <div class="section-body" id="logn-output">
-            <div id="result-summary">
-              <div class="stat-card primary">
-                <div class="stat-card-label">&#956;</div>
-                <div class="stat-card-value" id="res-mu">&#8212;</div>
-                <div class="stat-card-sub">log-mean</div>
-              </div>
-              <div class="stat-card primary">
-                <div class="stat-card-label">&#963;</div>
-                <div class="stat-card-value" id="res-sigma">&#8212;</div>
-                <div class="stat-card-sub">log-std dev</div>
-              </div>
-              <div class="stat-card">
-                <div class="stat-card-label">Mean</div>
-                <div class="stat-card-value" id="res-mean">&#8212;</div>
-                <div class="stat-card-sub">arithmetic</div>
-              </div>
-              <div class="stat-card">
-                <div class="stat-card-label">Median</div>
-                <div class="stat-card-value" id="res-median">&#8212;</div>
-                <div class="stat-card-sub">= geom. mean</div>
-              </div>
+      <div id="columns">
+        <div class="column">
+
+          <!-- What the selected distribution is given by -->
+          <section id="inputs" aria-label="What the selected distribution is given by">
+            <div class="metric-line">
+              <div id="metrics" role="toolbar" aria-label="Metrics"></div>
+              <span class="kvot-info-slot" data-info-key="set:metrics"></span>
             </div>
-            <div id="result-error"></div>
-            <div id="result-details">
-              <div class="stats-grid">
-                <div class="sg-item"><span class="sg-label">Mode</span><span class="sg-value" id="res-mode">&#8212;</span></div>
-                <div class="sg-item"><span class="sg-label">Std dev</span><span class="sg-value" id="res-sd">&#8212;</span></div>
-                <div class="sg-item"><span class="sg-label">Variance</span><span class="sg-value" id="res-variance">&#8212;</span></div>
-                <div class="sg-item"><span class="sg-label">GSD</span><span class="sg-value" id="res-gsd">&#8212;</span></div>
-                <div class="sg-item"><span class="sg-label">CV</span><span class="sg-value" id="res-cv">&#8212;</span></div>
-                <div class="sg-item"><span class="sg-label">Error factor</span><span class="sg-value" id="res-ef">&#8212;</span></div>
-                <div class="sg-item"><span class="sg-label">Skewness</span><span class="sg-value" id="res-skew">&#8212;</span></div>
-                <div class="sg-item"><span class="sg-label">Excess kurtosis</span><span class="sg-value" id="res-kurt">&#8212;</span></div>
-                <div class="sg-item"><span class="sg-label">Entropy</span><span class="sg-value" id="res-entropy">&#8212;</span></div>
-              </div>
-              <div class="pct-band">
-                <div class="pct-band-header">Percentiles</div>
-                <div class="pct-row">
-                  <div class="pct-cell"><div class="pct-p">5%</div><div class="pct-v" id="res-p5">&#8212;</div></div>
-                  <div class="pct-cell"><div class="pct-p">25%</div><div class="pct-v" id="res-p25">&#8212;</div></div>
-                  <div class="pct-cell is-median"><div class="pct-p">50%</div><div class="pct-v" id="res-p50">&#8212;</div></div>
-                  <div class="pct-cell"><div class="pct-p">75%</div><div class="pct-v" id="res-p75">&#8212;</div></div>
-                  <div class="pct-cell"><div class="pct-p">95%</div><div class="pct-v" id="res-p95">&#8212;</div></div>
+            <div id="metric-panels"></div>
+            <div id="input-status" role="status"></div>
+          </section>
+
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:results"></span>
+            <details id="results-details" open>
+              <summary>Computed results<span id="computed-for" hidden><span class="dot"></span><span id="computed-for-name"></span></span></summary>
+              <div class="section-body" id="results">
+                <div class="bar">
+                  <label>Digits <select id="digits"><option>3</option><option selected>5</option><option>7</option><option>10</option></select></label>
+                  <label>Unit <input id="unit" type="text" class="field" maxlength="20" placeholder="e.g. mg/L" autocomplete="off" spellcheck="false"></label>
+                  <span class="bar-end" id="results-end"></span>
                 </div>
+                <div id="numbers">
+                  <div class="values" id="cards"></div>
+                  <div class="values" id="others"></div>
+                </div>
+                <div class="band" id="percentile-band">
+                  <div class="band-head">
+                    <label for="percentiles">Percentiles</label>
+                    <input id="percentiles" type="text" class="field" maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="percentile-note">
+                    <span class="kvot-info-slot" data-info-key="set:percentiles"></span>
+                  </div>
+                  <p class="band-note" id="percentile-note" role="status" hidden></p>
+                  <div class="values" id="percentile-values"></div>
+                </div>
+                <div class="band" id="share-band">
+                  <div class="band-head"><span>Share of the distribution</span><span class="band-lead">below a value, above it or between two</span><span class="kvot-info-slot" data-info-key="set:shares"></span></div>
+                  <p class="band-note" id="share-note" role="status" hidden></p>
+                  <!-- as along the axis: below, a value, between, a value, above -->
+                  <div id="share-values">
+                    <span class="share" id="share-below"></span>
+                    <input id="share-a" type="text" class="field" data-range="positive" autocomplete="off" spellcheck="false" placeholder="a value" aria-label="A value: the share below it" aria-describedby="share-note">
+                    <span class="share" id="share-between"></span>
+                    <input id="share-b" type="text" class="field" data-range="positive" autocomplete="off" spellcheck="false" placeholder="another" aria-label="A second value: the share above it, and between the two" aria-describedby="share-note">
+                    <span class="share" id="share-above"></span>
+                  </div>
+                </div>
+                <div class="band" id="data-band" hidden>
+                  <div class="band-head"><span>The data and the fit</span></div>
+                  <div class="values" id="data-values"></div>
+                </div>
+                <div class="band" id="product-band" hidden>
+                  <div class="band-head"><span>Where σ² comes from</span></div>
+                  <div class="values" id="product-values"></div>
+                </div>
+                <span id="copy-hint" hidden>Press to copy it with all its digits.</span>
               </div>
-              <div id="result-data-stats" style="display:none;"></div>
-            </div>
+            </details>
           </div>
-        </details>
+
+        </div>
+        <div class="column">
+
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:chart"></span>
+            <details id="chart-details" open>
+              <summary>Distribution chart</summary>
+              <div class="section-body">
+                <div class="bar">
+                  <label>x-axis <select id="axis"><option value="log">logarithmic</option><option value="log10">log₁₀ x</option><option value="linear">linear</option></select></label>
+                  <label>Show <select id="curves"><option value="both">PDF over CDF</option><option value="one">PDF + CDF</option><option value="pdf">PDF</option><option value="cdf">CDF</option><option value="plot">probability plot</option></select></label>
+                  <button type="button" class="btn" id="chart-more" aria-expanded="false" aria-controls="chart-settings">Settings</button>
+                  <span class="bar-end" id="chart-end"></span>
+                </div>
+                <div id="chart-settings" role="group" aria-label="Chart settings" hidden>
+                  <div class="setting">
+                    <span class="setting-name">Range<span class="kvot-info-slot" data-info-key="set:range"></span></span>
+                    <label>from P <input id="pct-min" type="text" class="field tiny" data-range="percent" data-kind="percent" inputmode="decimal" autocomplete="off"></label>
+                    <label>to P <input id="pct-max" type="text" class="field tiny" data-range="percent" data-kind="percent" inputmode="decimal" autocomplete="off"></label>
+                  </div>
+                  <div class="setting">
+                    <span class="setting-name"><label><input id="band-on" type="checkbox"> Shaded band</label><span class="kvot-info-slot" data-info-key="set:band"></span></span>
+                    <label>from P <input id="band-from" type="text" class="field tiny" data-range="percent" data-kind="percent" inputmode="decimal" autocomplete="off"></label>
+                    <label>to P <input id="band-to" type="text" class="field tiny" data-range="percent" data-kind="percent" inputmode="decimal" autocomplete="off"></label>
+                  </div>
+                  <div class="setting">
+                    <span class="setting-name"><label><input id="line-on" type="checkbox"> Line</label><span class="kvot-info-slot" data-info-key="set:line"></span></span>
+                    <label>at P <input id="line-at" type="text" class="field tiny" data-range="percent" data-kind="percent" inputmode="decimal" autocomplete="off"></label>
+                  </div>
+                  <div class="setting">
+                    <span class="setting-name"><label><input id="raw-on" type="checkbox"> Data</label><span class="kvot-info-slot" data-info-key="set:raw"></span></span>
+                  </div>
+                  <button type="button" class="btn" id="chart-defaults">Defaults</button>
+                  <p id="chart-warning" role="alert" hidden></p>
+                </div>
+                <div id="legend" hidden></div>
+                <div id="chart-frame" role="group" aria-label="The chart. The left and right arrows read the curves off.">
+                  <div id="chart" role="img"></div>
+                  <div id="cross" hidden></div>
+                  <div id="readout" hidden></div>
+                  <p id="chart-empty" hidden></p>
+                </div>
+                <span id="readout-said" class="off-screen" role="status"></span>
+              </div>
+            </details>
+          </div>
+
+        </div>
       </div>
 
-      <!-- Chart -->
-      <div class="kvot-info-sec">
-        <span class="kvot-info-slot" data-info-key="sec:chart"></span>
-        <details id="chart-details" open>
-          <summary class="eq-summary">Distribution chart</summary>
-          <div class="section-body" style="padding:0;overflow:hidden;">
-            <div id="chart" aria-label="Lognormal distribution chart"></div>
-          </div>
-        </details>
-      </div>
-
-      <!-- Settings. A section of their own because they govern the results,
-           the chart and the comparison alike, not the results on their own. -->
-      <div class="kvot-info-sec">
-        <span class="kvot-info-slot" data-info-key="sec:settings"></span>
-        <details id="settings-details">
-          <summary class="eq-summary">Display and chart settings</summary>
-          <div class="section-body">
-            <div class="settings-body">
-              <div class="setting-field">
-                <div class="kvot-info-line"><label for="precisionSelect">Significant digits</label><span class="kvot-info-slot" data-info-key="set:digits"></span></div>
-                <select id="precisionSelect"><option>3</option><option selected>5</option><option>7</option><option>10</option></select>
-              </div>
-              <div class="setting-field">
-                <div class="kvot-info-line"><label for="unitInput">Optional unit</label><span class="kvot-info-slot" data-info-key="set:unit"></span></div>
-                <input id="unitInput" type="text" maxlength="20" placeholder="e.g. mg/L">
-              </div>
-              <div class="setting-field setting-check">
-                <div class="kvot-info-line"><label for="logViewToggle">log₁₀(x) view</label><span class="kvot-info-slot" data-info-key="set:logview"></span></div>
-                <input id="logViewToggle" type="checkbox" checked>
-              </div>
-              <div class="setting-field">
-                <div class="kvot-info-line"><label for="curveMode">Curves</label><span class="kvot-info-slot" data-info-key="set:curves"></span></div>
-                <select id="curveMode"><option value="both">PDF and CDF</option><option value="pdf">PDF only</option><option value="cdf">CDF only</option></select>
-              </div>
-              <div class="setting-field setting-check">
-                <div class="kvot-info-line"><label for="showRawData">Raw data</label><span class="kvot-info-slot" data-info-key="set:raw"></span></div>
-                <input id="showRawData" type="checkbox" checked>
-              </div>
-              <div class="setting-field">
-                <div class="kvot-info-line"><label for="chartMinPct">Chart minimum percentile</label><span class="kvot-info-slot" data-info-key="set:chartMin"></span></div>
-                <input id="chartMinPct" type="number" min="0.001" max="99.997" step="any" value="0.1">
-              </div>
-              <div class="setting-field">
-                <div class="kvot-info-line"><label for="chartMaxPct">Chart maximum percentile</label><span class="kvot-info-slot" data-info-key="set:chartMax"></span></div>
-                <input id="chartMaxPct" type="number" min="0.002" max="99.999" step="any" value="99.9">
-              </div>
-              <div class="setting-group">
-                <div class="setting-field setting-check">
-                  <div class="kvot-info-line"><label for="shadeBand">Shaded band</label><span class="kvot-info-slot" data-info-key="set:band"></span></div>
-                  <input id="shadeBand" type="checkbox" checked>
-                </div>
-                <div class="setting-field">
-                  <div class="kvot-info-line"><label for="shadeLower">Shade from percentile</label><span class="kvot-info-slot" data-info-key="set:shadeFrom"></span></div>
-                  <input id="shadeLower" type="number" min="0.001" max="99.998" step="any" value="5">
-                </div>
-                <div class="setting-field">
-                  <div class="kvot-info-line"><label for="shadeUpper">Shade to percentile</label><span class="kvot-info-slot" data-info-key="set:shadeTo"></span></div>
-                  <input id="shadeUpper" type="number" min="0.002" max="99.999" step="any" value="95">
-                </div>
-              </div>
-              <div class="setting-group">
-                <div class="setting-field setting-check">
-                  <div class="kvot-info-line"><label for="referenceLine">Reference line</label><span class="kvot-info-slot" data-info-key="set:ref"></span></div>
-                  <input id="referenceLine" type="checkbox" checked>
-                </div>
-                <div class="setting-field">
-                  <div class="kvot-info-line"><label for="referencePct">Reference-line percentile</label><span class="kvot-info-slot" data-info-key="set:refPct"></span></div>
-                  <input id="referencePct" type="number" min="0.001" max="99.999" step="any" value="50">
-                </div>
-              </div>
-              <p class="setting-note">Significant digits apply to the results and the comparison, the unit only titles the chart’s x-axis, and the rest apply to the chart. Chart bounds set the x-axis range, which covers every distribution shown, and the shaded band and reference line must lie within it. The band, the reference line and the raw data can each be switched off, which is worth doing once several distributions overlap. The log₁₀(x) view plots log₁₀ x, where each step of 1 is a factor of ten, a lognormal is a symmetric bell and distributions of different size can be read against each other — untick it for a linear x-axis.</p>
-              <div id="chartSettingsWarning" class="chart-settings-warning" role="alert" aria-live="assertive"></div>
-            </div>
-          </div>
-        </details>
-      </div>
-
-      <!-- Comparison across distributions; hidden while there is only one -->
-      <div class="kvot-info-sec">
+      <!-- there while the page holds two distributions or more -->
+      <div class="kvot-info-sec" id="compare-sec" hidden>
         <span class="kvot-info-slot" data-info-key="sec:compare"></span>
-        <details id="compare-details" open style="display:none;">
-          <summary class="eq-summary">Comparison</summary>
+        <details id="compare-details" open>
+          <summary>Comparison</summary>
           <div class="section-body">
-            <div class="cmp-scroll"><table id="compare-table" class="cmp-table"></table></div>
-            <button type="button" class="cmp-csv" data-on-click="downloadComparison">Download as CSV</button>
+            <div class="bar"><span class="bar-end" id="compare-end"></span></div>
+            <div class="scroll"><table id="compare-table"></table></div>
           </div>
         </details>
       </div>
 
-      <!-- Equations -->
+      <div class="kvot-info-sec">
+        <span class="kvot-info-slot" data-info-key="sec:code"></span>
+        <details id="code-details">
+          <summary>In other programs</summary>
+          <div class="section-body">
+            <div class="bar">
+              <label>Program <select id="program"></select></label>
+              <span class="bar-end"><button type="button" class="btn" id="copy-code">Copy the lines</button></span>
+            </div>
+            <div id="code-lines"></div>
+            <p class="note" id="code-note"></p>
+          </div>
+        </details>
+      </div>
+
+      <div class="kvot-info-sec">
+        <span class="kvot-info-slot" data-info-key="sec:table"></span>
+        <details id="table-details">
+          <summary>Convert a table</summary>
+          <div class="section-body">
+            <p class="note" id="table-lead">Paste rows from a spreadsheet, or drop a text file: a name, if there is one, and two numbers that fix the lognormal of each row.</p>
+            <textarea id="table-text" class="field" rows="6" spellcheck="false" autocapitalize="off" aria-label="The rows" aria-describedby="table-lead" placeholder="Element&#9;Median&#9;GSD&#10;Cs&#9;0.11&#9;2.5"></textarea>
+            <div class="bar">
+              <button type="button" class="btn" id="table-example">Example</button>
+              <button type="button" class="btn" id="table-clear">Clear</button>
+              <span id="table-state" role="status"></span>
+              <span class="bar-end" id="table-end" hidden></span>
+            </div>
+            <div class="scroll"><table id="table-out"></table></div>
+          </div>
+        </details>
+      </div>
+
       <div class="kvot-info-sec">
         <span class="kvot-info-slot" data-info-key="sec:equations"></span>
         <details id="equations-details">
-          <summary class="eq-summary">Equations &amp; formulas</summary>
+          <summary>Equations &amp; formulas</summary>
           <div class="section-body">
-            <div class="eq-scroll">
-            <table class="eq-table">
-              <tr class="eq-section" id="eq-logspace"><td colspan="2">Log-space parameters</td></tr>
-              <tr><td>\(\mu =\)</td><td>\(\ln\mu_g = \ln\bigl(\mu_a^2/\sqrt{\mu_a^2+\sigma_a^2}\bigr)\)</td></tr>
-              <tr><td>\(\sigma =\)</td><td>\(\ln\sigma_g = \sqrt{\ln\bigl(1+\sigma_a^2/\mu_a^2\bigr)}\)</td></tr>
-              <tr class="eq-section" id="eq-central"><td colspan="2">Central tendency</td></tr>
-              <tr><td>\(\mu_g =\)</td><td>\(e^\mu\quad\) (geometric mean = median)</td></tr>
-              <tr><td>\(\mu_a =\)</td><td>\(e^{\mu+\sigma^2/2}\)</td></tr>
-              <tr><td>mode \(=\)</td><td>\(e^{\mu-\sigma^2}\)</td></tr>
-              <tr class="eq-section" id="eq-spread"><td colspan="2">Spread</td></tr>
-              <tr><td>\(\sigma_g =\)</td><td>\(e^\sigma\)</td></tr>
-              <tr><td>\(\sigma_a =\)</td><td>\(\mu_a\sqrt{e^{\sigma^2}-1}\)</td></tr>
-              <tr><td>\(\mathrm{CV} =\)</td><td>\(\sqrt{e^{\sigma^2}-1}\)</td></tr>
-              <tr><td>EF \(=\)</td><td>\(e^{1.645\,\sigma}\) (central 90% coverage)</td></tr>
-              <tr class="eq-section"><td colspan="2">Higher moments</td></tr>
-              <tr><td>skewness \(=\)</td><td>\(\mathrm{CV}^3+3\,\mathrm{CV}\)</td></tr>
-              <tr><td>excess kurtosis \(=\)</td><td>\(\mathrm{CV}^8+6\,\mathrm{CV}^6+15\,\mathrm{CV}^4+16\,\mathrm{CV}^2\)</td></tr>
-              <tr><td>entropy \(=\)</td><td>\(\tfrac{1}{2}(1+\ln 2\pi\sigma^2)+\mu\)</td></tr>
-              <tr class="eq-section" id="eq-percentile"><td colspan="2">Percentile inversion</td></tr>
-              <tr><td>\(x_p =\)</td><td>\(\exp\bigl(\mu + \sigma\,\Phi^{-1}(p)\bigr)\)</td></tr>
-            </table>
+            <div id="equations">
+              <section class="eq-group" id="eq-density">
+                <h3>The distribution</h3>
+                <table>
+                  <tr><td>\(f(x) =\)</td><td>\(\dfrac{1}{x\,\sigma\sqrt{2\pi}}\,\exp\Bigl(-\dfrac{(\ln x-\mu)^2}{2\sigma^2}\Bigr)\quad\) (PDF)</td></tr>
+                  <tr><td>\(F(x) =\)</td><td>\(\Phi\Bigl(\dfrac{\ln x-\mu}{\sigma}\Bigr)\quad\) (CDF, the share below \(x\))</td></tr>
+                  <tr><td>\(f_{10}(\log_{10}x) =\)</td><td>\(x\,\ln(10)\,f(x)\quad\) (PDF of \(\log_{10}x\))</td></tr>
+                </table>
+              </section>
+              <section class="eq-group" id="eq-logspace">
+                <h3>Log-space parameters</h3>
+                <table>
+                  <tr><td>\(\mu =\)</td><td>\(\ln\mu_g = \ln\bigl(\mu_a^2/\sqrt{\mu_a^2+\sigma_a^2}\bigr)\)</td></tr>
+                  <tr><td>\(\sigma =\)</td><td>\(\ln\sigma_g = \sqrt{\ln\bigl(1+\sigma_a^2/\mu_a^2\bigr)}\)</td></tr>
+                </table>
+              </section>
+              <section class="eq-group" id="eq-central">
+                <h3>Central tendency</h3>
+                <table>
+                  <tr><td>\(\mu_g =\)</td><td>\(e^\mu\quad\) (geometric mean = median)</td></tr>
+                  <tr><td>\(\mu_a =\)</td><td>\(e^{\mu+\sigma^2/2}\)</td></tr>
+                  <tr><td>mode \(=\)</td><td>\(e^{\mu-\sigma^2}\)</td></tr>
+                </table>
+              </section>
+              <section class="eq-group" id="eq-spread">
+                <h3>Spread</h3>
+                <table>
+                  <tr><td>\(\sigma_g =\)</td><td>\(e^\sigma\)</td></tr>
+                  <tr><td>\(\sigma_a =\)</td><td>\(\mu_a\sqrt{e^{\sigma^2}-1}\)</td></tr>
+                  <tr><td>\(\mathrm{CV} =\)</td><td>\(\sqrt{e^{\sigma^2}-1}\)</td></tr>
+                  <tr><td>EF \(=\)</td><td>\(e^{1.645\,\sigma}\) (central 90% coverage)</td></tr>
+                </table>
+              </section>
+              <section class="eq-group">
+                <h3>Higher moments</h3>
+                <table>
+                  <tr><td>skewness \(=\)</td><td>\(\mathrm{CV}^3+3\,\mathrm{CV}\)</td></tr>
+                  <tr><td>excess kurtosis \(=\)</td><td>\(\mathrm{CV}^8+6\,\mathrm{CV}^6+15\,\mathrm{CV}^4+16\,\mathrm{CV}^2\)</td></tr>
+                  <tr><td>entropy \(=\)</td><td>\(\tfrac{1}{2}(1+\ln 2\pi\sigma^2)+\mu\)</td></tr>
+                </table>
+              </section>
+              <section class="eq-group" id="eq-percentile">
+                <h3>Percentiles</h3>
+                <table>
+                  <tr><td>\(x_p =\)</td><td>\(\exp\bigl(\mu + \sigma\,\Phi^{-1}(p)\bigr)\)</td></tr>
+                </table>
+              </section>
+              <section class="eq-group" id="eq-product">
+                <h3>Products of independent lognormals, \(Y = c\,X_1^{a_1}X_2^{a_2}\cdots\)</h3>
+                <table>
+                  <tr><td>\(\mu_Y =\)</td><td>\(\ln c + a_1\mu_1 + a_2\mu_2 + \cdots\)</td></tr>
+                  <tr><td>\(\sigma_Y^2 =\)</td><td>\(a_1^2\sigma_1^2 + a_2^2\sigma_2^2 + \cdots\quad\) (so \(c\,X\), a change of unit, moves \(\mu\) by \(\ln c\) and leaves \(\sigma\))</td></tr>
+                </table>
+              </section>
             </div>
           </div>
         </details>
       </div>
 
-      <!-- The metric panels' fields, copied into a panel when the metric is chosen -->
-      <div id="tabs-mu" hidden><p class="tab-desc">\(\mu\) &#8712; (&#8722;&#8734;, +&#8734;) &mdash; mean of the natural logarithm</p><input class="arg" data-field="mu" type="number" step="any" inputmode="decimal" value="0" aria-label="Mean of the natural logarithm"></div>
-      <div id="tabs-mean" hidden><p class="tab-desc">Arithmetic mean &gt; 0</p><input class="arg" data-field="mean" type="number" min="0" step="any" inputmode="decimal" value="1" aria-label="Arithmetic mean (positive)"></div>
-      <div id="tabs-GM" hidden><p class="tab-desc">Geometric mean &gt; 0 (equals the median)</p><input class="arg" data-field="GM" type="number" min="0" step="any" inputmode="decimal" value="1" aria-label="Geometric mean (positive)"></div>
-      <div id="tabs-mode" hidden><p class="tab-desc">Mode &gt; 0 &mdash; most probable value</p><input class="arg" data-field="mode" type="number" min="0" step="any" inputmode="decimal" value="1" aria-label="Mode (positive)"></div>
-      <div id="tabs-percentile" hidden>
-        <p class="tab-desc">Enter a percentile (0&ndash;100) and its corresponding positive value.</p>
-        <div class="tab-fields">
-          <label class="tab-field">Percentile (%)<br><input class="arg" data-field="p" type="number" min="0.000001" max="99.999999" step="any" inputmode="decimal" value="5" placeholder="e.g. 95"></label>
-          <label class="tab-field">Value (&gt;0)<br><input class="arg" data-field="x" type="number" min="0" step="any" inputmode="decimal" value="1" placeholder="e.g. 10"></label>
-        </div>
-      </div>
-      <div id="tabs-minmax" hidden>
-        <p class="tab-desc">Confidence interval: min, max (both &gt; 0) and a two-tailed probability (0&ndash;100 %).</p>
-        <div class="tab-fields">
-          <label class="tab-field">Min (&gt;0)<br><input class="arg" data-field="min" type="number" min="0" step="any" inputmode="decimal" value="1"></label>
-          <label class="tab-field">Max (&gt;0)<br><input class="arg" data-field="max" type="number" min="0" step="any" inputmode="decimal" value="2"></label>
-          <label class="tab-field">Probability (%)<br><input class="arg" data-field="p" type="number" min="0.000001" max="99.999999" step="any" inputmode="decimal" value="97.5"></label>
-        </div>
-      </div>
-      <div id="tabs-data" hidden>
-        <textarea class="arg" data-field="data" inputmode="decimal" placeholder="Enter positive values separated by commas, spaces or newlines&#8230;" rows="6"></textarea>
-        <p class="tab-fit-method"><label><span class="tab-fit-text">Fit method</span><select class="arg" data-field="data_method"><option value="MLE">Maximum likelihood (MLE)</option><option value="MOM">Method of moments (MOM)</option></select></label><span class="kvot-info-slot" data-info-key="set:fitMethod"></span></p>
-      </div>
-      <div id="tabs-sigma" hidden><p class="tab-desc">\(\sigma\) &gt; 0 &mdash; standard deviation of the natural logarithm</p><input class="arg" data-field="sigma" type="number" min="0" step="any" inputmode="decimal" value="1" aria-label="Standard deviation of the natural logarithm (positive)"></div>
-      <div id="tabs-SD" hidden><p class="tab-desc">Arithmetic standard deviation &gt; 0</p><input class="arg" data-field="SD" type="number" min="0" step="any" inputmode="decimal" value="1" aria-label="Arithmetic standard deviation (positive)"></div>
-      <div id="tabs-GSD" hidden><p class="tab-desc">Geometric standard deviation &#8805; 1</p><input class="arg" data-field="GSD" type="number" min="1" step="any" inputmode="decimal" value="1" aria-label="Geometric standard deviation (at least 1)"></div>
-      <div id="tabs-CV" hidden><p class="tab-desc">Coefficient of variation &gt; 0</p><input class="arg" data-field="CV" type="number" min="0" step="any" inputmode="decimal" value="1" aria-label="Coefficient of variation (positive)"></div>
-      <div id="tabs-error" hidden><p class="tab-desc">Error factor &#8805; 1 (central 90% coverage interval)</p><input class="arg" data-field="error_factor" type="number" min="1" step="any" inputmode="decimal" value="1" aria-label="Error factor (at least 1)"></div>
-
-    </div>
+    </main>
     <div id="kvotmap"></div>
   </div>
+  <div id="message" role="status"></div>
   <footer></footer>
 
   <script src="./resources/js/kvot-errors.js?v=20260921"></script>
@@ -563,14 +290,26 @@
   <script src="./resources/js/kvot-icons.js?v=20260902"></script>
   <script src="./resources/js/site.js?v=20261221b"></script>
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
-  <script src="./logn/js/logn-info.js?v=20261209"></script>
   <script>
     KVOT.renderHeader('Lognormal Conversions');
     KVOT.renderNav('logn.html');
     KVOT.renderFooter();
     KVOT.initMap('kvotmap');
   </script>
-  <script src="./logn/js/logn-model.js?v=20261209"></script>
-  <script src="./logn/js/logn-ui.js?v=20261209"></script>
+  <script src="./resources/js/erf.js?v=20261004"></script>
+  <script src="./logn/js/logn-number.js?v=20261222"></script>
+  <script src="./logn/js/logn-model.js?v=20261222"></script>
+  <script src="./logn/js/logn-code.js?v=20261222"></script>
+  <script src="./logn/js/logn-link.js?v=20261222"></script>
+  <script src="./logn/js/logn-chart.js?v=20261222"></script>
+  <script src="./logn/js/logn-table.js?v=20261222"></script>
+  <script src="./logn/js/logn-info.js?v=20261222"></script>
+  <script src="./logn/js/logn-ui-parts.js?v=20261222"></script>
+  <script src="./logn/js/logn-ui-results.js?v=20261222"></script>
+  <script src="./logn/js/logn-ui-chart.js?v=20261222"></script>
+  <script src="./logn/js/logn-ui-table.js?v=20261222"></script>
+  <script src="./logn/js/logn-ui-keep.js?v=20261222"></script>
+  <script src="./logn/js/logn-ui-paper.js?v=20261222"></script>
+  <script src="./logn/js/logn-ui.js?v=20261222"></script>
 </body>
 </html>
