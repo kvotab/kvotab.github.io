@@ -26,6 +26,8 @@ KIND = r"""window.__kinds = (from, to = Infinity) => { const n = { all: 0 };
   for (const [at, url] of __asked) { if (at < from || at >= to) continue; const s = /sites\/(\d+)\//.exec(url);
     const kind = s ? s[1] : url.includes('workers.dev') ? 'positions' : url.includes('journeyplanner') ? 'planner' : 'notices'; n[kind] = (n[kind] || 0) + 1; n.all++; }
   return n; };"""
+# Answers of the stations that take 0.4 s.
+LATE = r"""(() => { const fetch = window.fetch; window.fetch = (...a) => fetch(...a).then((r) => (/sites/.test(String(a[0])) ? new Promise((ok) => setTimeout(() => ok(r), 400)) : r)); })();"""
 HIDDEN = "(() => { Object.defineProperty(document, 'hidden', { get: () => %s, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); return document.hidden; })()"
 
 
@@ -87,6 +89,58 @@ async def out_of_sight():
         r = await read(t)
         check('seen again it asks everything at once', all(n.get(s) == 1 for s in ('9509', '9117', '9508', '1080', '9507', 'positions')) and r['live'] == 'Live' and not await t.js("$1('#board').classList.contains('sl-paused')"), (n, r['live']))
         nothing_wrong(check, t, 'out of sight')
+    # One of the others refused, and to be asked again soon: not while nobody looks.
+    async with board(before=KIND, setup={'fail': {'departures:9507': 9999}}, first=0) as t:
+        await t.live(3)
+        before = await t.js('__kinds(0)')
+        await t.js(HIDDEN % 'true')
+        n = await asked(t, 1)
+        await t.js(HIDDEN % 'false')
+        soon = await asked(t, 3.4)
+        check('a station that was refused is asked again two seconds after the board is seen again, and not before', before['9507'] == 2 and n['all'] == 0 and soon.get('9507') == 1, (before, n, soon))
+        await t.js(HIDDEN % 'true')
+        n = await asked(t, 600)
+        check('... and not for as long as it is out of sight', n['all'] == 0, n)
+        await t.js(HIDDEN % 'false')
+        n = await asked(t, 4)
+        check('... after which every station is asked at once, and that one two seconds later again', n['9507'] == 2 and n['9508'] == 1, n)
+        await t.js("$1('#board').__slBoard.stop(); 1")
+        n = await asked(t, 600)
+        check('... but not by a board that is stopped', n['all'] == 0, n)
+        nothing_wrong(check, t, 'out of sight, one refused', ['429'])
+    # The refusals come when the board is out of sight already.
+    async with board(before=KIND + LATE, setup={'fail': {'departures:9507': 9999, 'departures:1080': 9999}}, first=0) as t:
+        await t.live(.2)
+        await t.js(HIDDEN % 'true')
+        n = await asked(t, 600)
+        check('refused when it is out of sight already, a station is not asked again', n['all'] == 0, n)
+        async def out():
+            """Until one of the two is asked on its own; the answer takes 0.4 s, so the question is out then."""
+            both = "__count('sites/1080/') + __count('sites/9507/')"
+            await t.live(.5)
+            k = await t.js(both)
+            for _ in range(60):
+                await t.live(.1)
+                if await t.js(both) > k:
+                    return
+            raise RuntimeError('neither was asked again')
+
+        await t.js(HIDDEN % 'false')
+        await out()
+        await t.js(HIDDEN % 'true')
+        n = await asked(t, 600)
+        check('... nor the next one, when the question that is out comes back', n['all'] == 0, n)
+        # Out of sight and back while a question is out: what was going on goes on once, not twice.
+        await t.js(HIDDEN % 'false')
+        await out()
+        start = await t.js('__sl.now()')
+        await t.js(HIDDEN % 'true')
+        await t.js(HIDDEN % 'false')
+        await t.live(62)
+        n = await t.js("""(() => { const now = __asked.filter(([at]) => at > %d), rounds = new Set(now.filter(([, u]) => u.includes('sites/9509/')).map(([at]) => at));
+          return now.filter(([at, u]) => /sites\\/(1080|9507)/.test(u) && !rounds.has(at)).map(([at]) => Math.round((at - %d) / 100) / 10); })()""" % (start, start))
+        check('out of sight for a moment while a question is out, the board goes on with one row of questions, not two', 4 <= len(n) <= 6, n)
+        nothing_wrong(check, t, 'out of sight, two refused', ['429'])
 
 
 async def noticed(t, paused):

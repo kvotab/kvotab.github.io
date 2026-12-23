@@ -55,7 +55,10 @@ answer with an empty list where there are trains. Neither is taken for news: the
 last times stand, with when they are from once they are older than half a minute,
 and the board asks again after 2 seconds, then 4, 8 and so on up to a minute. That
 there are no trains it says only when it knows of none and has been told so five
-times in a row.
+times in a row. Until one of the line's other stations has answered, a train that
+only it lists is missing from the line. So such a station is asked again after 2
+seconds too, one station at a time, with longer waits up to the half minute in
+which each has its turn.
 
 What a visitor has set (the way to the station, the screen kept on, the last
 *Another time*) is kept in their browser and sent nowhere. So is the last answer

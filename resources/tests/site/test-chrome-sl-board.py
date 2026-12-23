@@ -9,6 +9,7 @@ browser context of its own:
   all day        the list, at a thousand moments of a day and at both nights the clocks change
   second by second   the last two minutes; and what a quiet minute writes in the page
   what is wrong  refused, unanswered, no network, an old answer
+  the others     one of the line's other stations refused, or all of them
   clocks         a device whose clock is wrong, or keeps another country's time
   later trains, another time
   other ways     when the next train is long in coming, or cancelled; SL's messages; the arrows in the head
@@ -248,6 +249,101 @@ async def empty_answers():
             check('trains known from the visit before stand against empty answers too', r['next'] and r['next']['times']['Scheduled'] == '21:04' and not r['empty'] and r['old'].startswith('These times are from 20:36. ' + nothing), (r['next'], r['empty'], r['old']))
             quiet(t, 'kept from before', ['a list of nothing'])
     await asyncio.gather(at_the_start(), on_the_way(), a_day_without(), kept_from_before())
+
+
+async def others_refused():
+    """A station further along the line that SL refuses: a train that only it lists is not on the diagram until it has answered."""
+    EVEN = 'Math.random = () => .9;\n'      # what is a little more or less is then always 1.12 times
+    SLOW = r"""(() => { const fetch = window.fetch; window.__out = []; let n = 0;
+      window.fetch = (...a) => { const s = /sites\/(\d+)/.exec(String(a[0])); if (!s) return fetch(...a); __out.push([__sl.now(), s[1], ++n]);
+        return fetch(...a).then((r) => new Promise((ok) => setTimeout(() => { n--; ok(r); }, 400))); }; })();"""
+    trains = "Object.fromEntries([...document.querySelectorAll('.sl-train')].map((g) => [String(Number(g.dataset.key.slice(8))), g.querySelector('title').textContent]))"
+
+    async def after(t, began, site):
+        return [round((ms - began) / 1000, 2) for ms in await asked_at(t, 'sites/%s/' % site)]
+
+    async def besides_its_turns(t, began, site):
+        """When a station was asked on its own, not in a round with the board's own station."""
+        rounds = set(await after(t, began, '9509'))
+        return [s for s in await after(t, began, site) if s not in rounds]
+
+    async def once(page, at, site, how):
+        what = '%s, %s %s once' % (page[:-5], site, {'fail': 'refused', 'empty': 'answering with an empty list'}[how])
+        async with board(page, at, setup={how: {'departures:' + site: 1}}, first=0) as t:
+            began = await t.js('__sl.now()')
+            await t.live(1)
+            before = await t.js(trains)
+            await t.live(1.6)
+            now = await t.js(trains)
+            came = [now[n] for n in now if n not in before]
+            if page == 'uppsala.html':
+                check(what + ': the train that only this station lists is on the diagram after two seconds', len(came) == 1 and 'between Arlanda C and Knivsta' in came[0], (came, before))
+            await t.live(59.4)
+            times = await after(t, began, site)
+            check(what + ': it is asked again after two seconds, and then in its turn', len(times) == 4 and 1.6 <= times[1] <= 2.4 and [round(s / 10) for s in times[2:]] == [1, 4], times)
+            await t.js("__sl.%s = { 'departures:%s': 1 }; 1" % (how, site))
+            await t.live(45)
+            times = (await after(t, began, site))[4:]
+            check('... and so when it happens later on', len(times) == 3 and round(times[0] / 10) == 7 and 1.6 <= times[1] - times[0] <= 2.4 and round(times[2] / 10) == 10, times)
+            quiet(t, what, ['429'])
+
+    async def all_of_them():
+        async with board(setup={'fail': {'departures:' + s: 1 for s in ('1080', '9117', '9508', '9507')}}, before=SLOW, first=0) as t:
+            began = await t.js('__sl.now()')
+            await t.live(6)
+            out = [(round((ms - began) / 1000, 2), s, n) for ms, s, n in await t.js('__out')]
+            again = out[5:]
+            check('all four refused at the start: they are asked again one at a time, and the next as soon as one has answered',
+                  [s for _, s, _ in again] == ['1080', '9117', '9508', '9507'] and all(n == 1 for *_, n in again) and 2 <= again[0][0] <= 2.8 and again[3][0] - again[0][0] <= 1.4, out)
+            handed = await t.js('__handed[__handed.length - 1][1].map((l) => l && l.length)')
+            check('... and in four and a half seconds the diagram has them all', again and again[-1][0] + .4 < 4.5 and all(handed), (again[-1:], handed))
+            quiet(t, 'all four refused', ['429'])
+
+    async def for_long():
+        async with board(setup={'fail': {'departures:9507': 9999}}, before=EVEN, first=0) as t:
+            began = await t.js('__sl.now()')
+            await t.live(125)
+            again = await besides_its_turns(t, began, '9507')
+            waits, right = [round(b - a, 1) for a, b in zip([0] + again, again)], [1.12 * s for s in (2, 4, 8, 16, 30, 30)]
+            check('a station that goes on being refused is asked again after 2, 4, 8, 16 and then every 30 seconds', len(waits) == 6 and all(abs(a - b) < .15 for a, b in zip(waits, right)), waits)
+            turns = [s for s in await after(t, began, '9507') if s not in again]
+            check('... besides its turns, which stay what they were', [round(s / 10) for s in turns] == [0, 1, 4, 7, 10], turns)
+            await t.js('__sl.fail = {}; 1')
+            await t.live(35)
+            n = len(await besides_its_turns(t, began, '9507'))
+            await t.live(300)
+            check('... and once it has answered, in its turn alone', len(await besides_its_turns(t, began, '9507')) == n and (await t.js('__handed[__handed.length - 1][1][4]')), (n, await besides_its_turns(t, began, '9507')))
+            quiet(t, 'refused for long, one of the others', ['429'])
+
+    async def answered_in_its_turn():
+        async with board(setup={'fail': {'departures:9507': 3}}, before=EVEN, first=0) as t:
+            began = await t.js('__sl.now()')
+            await t.live(45)
+            times = await after(t, began, '9507')
+            check('one that answers in its turn before it would be asked again is not asked again', len(times) == 5 and all(abs(a - b) < .6 for a, b in zip(times, (0, 2.2, 6.7, 10, 40))), times)
+
+    async def two_for_long():
+        """Whoever is asked again and refused again goes to the end of the row."""
+        async with board(setup={'fail': {'departures:1080': 9999, 'departures:9117': 1, 'departures:9507': 9999}}, before=EVEN, first=0) as t:
+            began = await t.js('__sl.now()')
+            await t.live(300)
+            row = sorted([(at, s) for s in ('1080', '9117', '9507') for at in await besides_its_turns(t, began, s)])
+            check('one that is refused for ever does not keep the next one waiting', [s for _, s in row][:3] == ['1080', '9117', '9507'] and row[1][0] < 7, row[:4])
+            names = [s for _, s in row][2:]
+            check('... and two that are take turns', len(names) >= 8 and all(a != b for a, b in zip(names, names[1:])), row)
+            quiet(t, 'two refused for long', ['429'])
+
+    async def everything():
+        async with board(setup={'fail': {'departures': 9999}}, first=0) as t:
+            await t.live(30)
+            soon = await t.js("__count('/departures')")
+            await t.live(270)
+            n = await t.js("__count('/departures')")
+            check('refused everywhere for five minutes it asks no more than a board that is answered', soon <= 18 and n <= 5 * 14, (soon, n))
+            quiet(t, 'refused everywhere', ['429', 'sl-board:refresh'])
+
+    await asyncio.gather(once('uppsala.html', '2026-12-22T17:37:30', '6092', 'fail'), once('solna.html', '2026-12-22T20:36:00', '9507', 'fail'), once('uppsala.html', '2026-12-22T17:37:30', '6092', 'empty'),
+                         all_of_them(), for_long(), answered_in_its_turn(), two_for_long(), everything())
 
 
 async def overdue():
@@ -1055,7 +1151,7 @@ async def every_width():
     await asyncio.gather(*[one(page, w, h, theme) for page in ('solna.html', 'uppsala.html') for w, h, theme in ((320, 568, 'light'), (360, 720, 'light'), (390, 1100, 'dark'), (620, 800, 'light'), (765, 900, 'dark'), (1280, 900, 'light'))])
 
 
-PARTS = {'day': [lambda: all_day('solna.html'), lambda: all_day('uppsala.html')], 'seconds': [second_by_second], 'wrong': [refused, no_answer, old_answer, empty_answers, overdue, handed_on, no_network],
+PARTS = {'day': [lambda: all_day('solna.html'), lambda: all_day('uppsala.html')], 'seconds': [second_by_second], 'wrong': [refused, no_answer, old_answer, empty_answers, overdue, handed_on, no_network], 'others': [others_refused],
          'clocks': [clocks], 'later': [later_trains], 'when': [another_time], 'ways': [other_ways, messages, the_head], 'walk': [the_way_there], 'train': [one_train, by_address, on_the_diagram, brought_into_view],
          'reminder': [a_reminder, when_reminded, reminded_of_another_time, reminders, out_of_sight, after_a_reload], 'screen': [the_screen], 'last': [the_last_answer], 'read': [read_aloud, by_keyboard], 'width': [every_width]}
 

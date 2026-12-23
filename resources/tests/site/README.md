@@ -860,12 +860,12 @@ The boards' list and all that opens in it, in a browser.
     python3 resources/tests/serve.py 8765
     "$CHROME" --headless=new --mute-audio --remote-debugging-port=9222 --user-data-dir=/tmp/p \
         --disable-backgrounding-occluded-windows --disable-renderer-backgrounding
-    python3 resources/tests/site/test-chrome-sl-board.py          # expect 364/364
+    python3 resources/tests/site/test-chrome-sl-board.py          # expect 388/388
     python3 resources/tests/site/test-chrome-sl-board.py train    # one part of it
 
 SITE_HTTP_PORT and SITE_CDP_PORT choose other ports. The parts are day, seconds,
-wrong, clocks, later, when, ways, walk, train, reminder, screen, last, read and
-width; all of them side by side take about a quarter of a minute.
+wrong, others, clocks, later, when, ways, walk, train, reminder, screen, last,
+read and width; all of them side by side take about a quarter of a minute.
 
 The pages run in the made-up world of `sl-world.js`, whose timetable says which
 trains go when. What a board shows is held against that timetable, written out a
@@ -896,6 +896,16 @@ last looks like an answer: taken at its word it made a live board say that there
 were no trains. The made-up world gives each of these when it is told to (`fail`,
 `hang`, `empty`), and so also a day that really has no trains. The network that
 goes and comes back is there too.
+
+The part "others" is the same for the line's other stations. The list does not
+need them, but a train that only one of them lists is not on the diagram until
+that one has answered: on 23 December 2026 a train on its way from Arlanda to
+Uppsala was missing from the published page for at least forty seconds, with
+Knivsta refused twice. Such a station is asked again after two seconds, and the
+test holds that the train is there then, that several refused are asked one at a
+time, that one refused for good keeps none of them waiting, and that a service
+with too much to do is not pressed: on solna.html, all answered is 75 questions
+in five minutes, all refused 45.
 
 ### Stand-ins
 
@@ -940,7 +950,9 @@ trains by the drawing's. 23 of them were caught only after a check had been adde
 or tightened. The other two change nothing that can be seen: a line of the list
 that keeps its first copy of its train, which is looked up again before anything
 of it is shown, and an answer about another time that comes after its list has
-been closed, which is asked for anew when it opens.
+been closed, which is asked for anew when it opens. Of 20 more in how a station
+that was refused is asked again, all are caught, 16 here and 4 by the idle test,
+two of them only after a check had been added.
 
 A fault can also be caught for the wrong reason. A question that was counted a
 moment too early failed now and then whatever the fault was, and seven faults
@@ -952,7 +964,7 @@ asks until it is so.
 What the SL boards ask of the network, and that they ask nothing while nobody
 could be looking.
 
-    python3 resources/tests/site/test-chrome-sl-idle.py    # expect 53/53
+    python3 resources/tests/site/test-chrome-sl-idle.py    # expect 62/62
 
 The server, the browser and the ports are as for test-chrome-sl-board.py.
 
@@ -974,7 +986,8 @@ The requests are counted, not the board's own word taken for it. A paused board
 says that it has paused and why, since one that shows minutes it no longer
 checks is the one failure a departure board must never have, and it asks at once
 when it is seen again. With a reminder set it goes on asking about its own
-station, once a minute.
+station, once a minute. A station that was refused, and would be asked again two
+seconds later, is left alone too until the board is seen again.
 
 While somebody is looking, the board's own station is asked every ten seconds,
 each of the others every thirty and never all of them at the same moment, the

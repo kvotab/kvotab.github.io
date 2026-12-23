@@ -57,7 +57,8 @@
      a minute: 2, 4, 8, 16, 32, 60 seconds. SL refuses one request in thirty
      or so for no reason that concerns the next one, and a board that then
      waited twenty seconds with nothing to show was the first thing half its
-     visitors saw. */
+     visitors saw. The corridor's other stations are asked again the same way,
+     up to their half minute: askAgain(). */
   const AGAIN_MS = 2 * 1000, AGAIN_MAX_MS = 60 * 1000;
   /*
     With too much to do SL's departures also answer "200" with a list of
@@ -157,7 +158,8 @@
     let fetchedAt = null;       // when the home station last answered, by the device's clock
     let lastError = null, failures = 0;
     let round = null, roundAt = -Infinity, homeAsking = null;
-    let refreshTimer = null, tickTimer = null, gpsTimer = null, watchTimer = null;
+    let refreshTimer = null, tickTimer = null, gpsTimer = null, watchTimer = null, againTimer = null;
+    const missed = new Set();   // the other stations that did not answer when they were last asked
     let trains = [], fixesAt = null, fixesAsking = false;
     let later = [], laterWanted = 0, laterAsking = false, laterFrom = 0, laterSaid = '';
     let open = null;            // the train opened: { key, d, where, from, askAt, fix, fixAt }
@@ -288,6 +290,41 @@
       }), now());
     }
 
+    /* One of the others; true if it has answered. */
+    function askOther(s) {
+      return askStation(s).then(() => {
+        missed.delete(s);
+        return true;
+      }, (err) => {
+        missed.add(s);
+        quiet('sl-board:station')(err);
+        return false;
+      });
+    }
+
+    /*
+      Until a station has answered, a train that only it lists is not on the
+      diagram: between Arlanda and Uppsala those that go north are listed at
+      Knivsta alone. So one that was refused, or sent a list of nothing, is not
+      left until its turn. It is asked again two seconds later, one station at a
+      time, and as soon as it has answered the next. Refused again it goes to the
+      end of the row, and the wait is twice as long, up to the half minute in
+      which every station has its turn.
+    */
+    function askAgain(wait = AGAIN_MS) {
+      if (againTimer || !missed.size || tickTimer === null) return;
+      const timer = againTimer = setTimeout(() => {
+        const [s] = missed;
+        missed.delete(s);
+        Promise.resolve(s && askOther(s)).then((answered) => {
+          if (againTimer !== timer) return;             // stopped while the question was out
+          againTimer = null;
+          if (answered) { handOver(); render(); }
+          askAgain(answered ? 0 : Math.min(OTHERS_MS, Math.max(AGAIN_MS, wait * 2)));
+        });
+      }, wait * (0.85 + Math.random() * 0.3));
+    }
+
     /* One round: the home station, and those of the others whose turn it is.
        The list does not wait for the diagram: it is painted as soon as the
        home station has answered. The promise is kept when all have. */
@@ -314,7 +351,7 @@
       others.forEach((s, i) => {
         if (at < s.due - 1000) return;
         s.due = at + (fresh ? cfg.refreshMs * (1 + i % 3) : OTHERS_MS);
-        asked.push(askStation(s).catch(quiet('sl-board:station')));
+        asked.push(askOther(s).then(() => askAgain()));
       });
       if (notices) notices.poll(now());
       round = Promise.all(asked).then(() => { if (asked.length > 1) { handOver(); render(); } });
@@ -832,6 +869,7 @@
       root.classList.remove('sl-paused');
       tickTimer = setInterval(tick, TICK_MS);
       refresh();
+      askAgain();
       if (cfg.trainsUrl) {
         refreshTrains();
         gpsTimer = setInterval(refreshTrains, GPS_MS);
@@ -842,7 +880,8 @@
       if (tickTimer) clearInterval(tickTimer);
       if (gpsTimer) clearInterval(gpsTimer);
       if (watchTimer) clearTimeout(watchTimer);
-      refreshTimer = null; tickTimer = null; gpsTimer = null; watchTimer = null;
+      if (againTimer) clearTimeout(againTimer);
+      refreshTimer = null; tickTimer = null; gpsTimer = null; watchTimer = null; againTimer = null;
     }
 
     function paintPaused() {
