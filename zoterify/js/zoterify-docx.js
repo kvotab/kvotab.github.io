@@ -30,7 +30,10 @@
        them and the writer replaces the whole field;
      - tabs are "\t", line breaks "\n", non-breaking hyphens "-" to the
        parser; model.shown, the text as Word shows it and what a new field
-       displays, keeps the non-breaking hyphen as U+2011.
+       displays, keeps the non-breaking hyphen as U+2011;
+     - the number Word gives a paragraph of a numbered list, which is
+       nowhere in the text, is counted as Word counts it (readNumbering),
+       so that "[12]" finds its entry in a reference list numbered so.
    Text boxes, which live inside a paragraph's runs, are not read.
 
    A replacement is refused, with the reason, when it would have to cut
@@ -203,8 +206,9 @@
     pkg.settingsPath = partFor('settings');
     pkg.commentsPath = partFor('comments');
     pkg.stylesPath = partFor('styles');
+    pkg.numberingPath = partFor('numbering');
     pkg.peoplePath = partFor('people');
-    for (const p of [pkg.footnotesPath, pkg.endnotesPath, pkg.settingsPath, pkg.stylesPath]) if (p) await readPart(pkg, p);
+    for (const p of [pkg.footnotesPath, pkg.endnotesPath, pkg.settingsPath, pkg.stylesPath, pkg.numberingPath]) if (p) await readPart(pkg, p);
 
     // Revision ids must be unique: start above every w:id in every part
     // that can carry one.
@@ -410,7 +414,16 @@
      the style levels; here a style that sets it simply sets it, which is
      right unless styles are stacked against each other. The parser uses
      this to tell an abbreviated name in bold from the same words in prose.
+
+     The list a paragraph is in: its own w:numPr, else its style's.
      --------------------------------------------------------------------- */
+  const wVal = (el) => (el ? el.getAttributeNS(W, 'val') : null);
+  /** What a w:numPr says: the list, '0' for none, and the level in it. */
+  const listIn = (numPr) => {
+    const [id, level] = [wVal(childW(numPr, 'numId')), wVal(childW(numPr, 'ilvl'))];
+    return { id, level: level === null ? null : Number(level) };
+  };
+
   function readStyles(pkg) {
     const part = pkg.stylesPath && pkg.parts.get(pkg.stylesPath);
     const styles = new Map(); // "type:styleId" -> what the style sets itself
@@ -432,6 +445,7 @@
           outline: lvl ? Number(lvl.getAttributeNS(W, 'val')) : null,
           name: name ? name.getAttributeNS(W, 'val') : '',
           bold: bold ? onOff(bold) : null,
+          list: listIn(childW(childW(st, 'pPr'), 'numPr')),
           basedOn: based ? based.getAttributeNS(W, 'val') : null,
         });
       }
@@ -476,6 +490,48 @@
         const byPara = inherited('paragraph', styleOf(childW(p, 'pPr')), ownBold);
         return byPara !== null ? byPara : docBold;
       },
+      /** The list paragraph `p` is in, as { id, level }, or null. */
+      list(p) {
+        const pPr = childW(p, 'pPr');
+        const own = listIn(childW(pPr, 'numPr'));
+        const of = (key) => (own[key] !== null ? own[key] : inherited('paragraph', styleOf(pPr), (st) => (st.list[key] !== null ? st.list[key] : undefined)));
+        const id = of('id');
+        return id === null || id === '0' ? null : { id, level: of('level') || 0 };
+      },
+    };
+  }
+
+  /**
+   * The number Word gives a paragraph, in the first level of a list
+   * numbered 1, 2, 3, or null: a function to ask of the body's paragraphs
+   * in order. Lists made from one definition (w:abstractNum) count on from
+   * one another, unless a list says where it starts.
+   */
+  function readNumbering(pkg, styles) {
+    const part = pkg.numberingPath && pkg.parts.get(pkg.numberingPath);
+    const all = (name) => (part ? Array.from(part.doc.getElementsByTagNameNS(W, name)) : []);
+    const first = (el, local) => kids(el).find((c) => isW(c, local) && c.getAttributeNS(W, 'ilvl') === '0');
+    const starts = new Map(); // definition -> the first number, where it is numbered 1, 2, 3
+    const lists = new Map();
+    for (const a of all('abstractNum')) {
+      const lvl = first(a, 'lvl');
+      const shown = lvl && (wVal(childW(lvl, 'numFmt')) || 'decimal') === 'decimal' && (wVal(childW(lvl, 'lvlText')) || '').includes('%1');
+      if (shown) starts.set(a.getAttributeNS(W, 'abstractNumId'), Number(wVal(childW(lvl, 'start')) || 0));
+    }
+    for (const n of all('num')) {
+      const from = wVal(childW(first(n, 'lvlOverride'), 'startOverride'));
+      lists.set(n.getAttributeNS(W, 'numId'), { definition: wVal(childW(n, 'abstractNumId')), from: from === null ? null : Number(from), begun: false });
+    }
+    const last = new Map(); // definition -> the last number given
+    return (p) => {
+      const at = styles.list(p);
+      const list = at && at.level === 0 ? lists.get(at.id) : null;
+      if (!list || !starts.has(list.definition)) return null;
+      const restarts = list.from !== null && !list.begun;
+      list.begun = true;
+      const number = restarts ? list.from : last.has(list.definition) ? last.get(list.definition) + 1 : starts.get(list.definition);
+      last.set(list.definition, number);
+      return number;
     };
   }
 
@@ -495,7 +551,8 @@
    *
    * @param {Object} pkg
    * @param {{recode?: {endnote?: boolean, mendeley?: boolean, zotero?: boolean}}} options
-   * @returns {{paras: Array<{text: string, story: string, level: number|null, bold: Array, fixed: Array}>, models: Array, fields: Array}}
+   * @returns {{paras: Array<{text: string, story: string, level: number|null, number: number|null, bold: Array, fixed: Array}>, models: Array, fields: Array}}
+   *          number: the one Word gives a paragraph of a numbered list;
    *          bold: where the text is bold; fixed: where it is the result of
    *          a field that is not a citation to convert (a table of contents,
    *          a cross-reference), as [start, end) ranges
@@ -506,6 +563,7 @@
     const fields = [];
     const fieldSerial = { next: 1 };
     const styles = readStyles(pkg);
+    const numberOf = readNumbering(pkg, styles);
     for (const s of stories(pkg)) {
       const stack = [];
       for (const p of s.paragraphs) {
@@ -518,7 +576,7 @@
         models.push(model);
         fields.push(...model.fields);
         paras.push({
-          text: model.text, story: s.story, level: s.story === 'body' ? styles.level(p) : null,
+          text: model.text, story: s.story, level: s.story === 'body' ? styles.level(p) : null, number: s.story === 'body' ? numberOf(p) : null,
           bold: rangesWhere(model, (rec) => styles.bold(rec.run, p)),
           fixed: rangesWhere(model, (rec) => rec.stack.some((e) => !e.field.recode)),
         });

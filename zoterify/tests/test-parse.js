@@ -39,6 +39,8 @@ const found = (text) => P.findInParagraph(text).map(describe);
 
 const CASES = [
   // ---- parenthetical, one reference
+  ['(SSMFS 2008:37, 5 §)', [['parenthesis', '(SSMFS 2008:37, 5 §)', 'SSMFS 2008:37 @section:5']]],
+  ['(SFS 1984:3, 10–12 §§; Smith 2020)', [['parenthesis', '(SFS 1984:3, 10–12 §§; Smith 2020)', 'SFS 1984:3 @section:10–12', 'Smith 2020']]],
   ['Erosion is slow (Smith, 2020) in most holes.', [['parenthesis', '(Smith, 2020)', 'Smith 2020']]],
   ['(Smith 2020)', [['parenthesis', '(Smith 2020)', 'Smith 2020']]],
   ['(Smith & Jones, 2020)', [['parenthesis', '(Smith & Jones, 2020)', 'Smith & Jones 2020']]],
@@ -100,6 +102,17 @@ const CASES = [
   ['(the basis of justification in Boltanski and Thévenot 2006, 141–2)',
     [['parenthesis', '(the basis of justification in Boltanski and Thévenot 2006, 141–2)', 'Boltanski & Thévenot 2006 @page:141–2 <the basis of justification in>']]],
   ['(Smith 2020, for a review)', [['parenthesis', '(Smith 2020, for a review)', 'Smith 2020 >for a review<']]],
+  ['(Smith 2020-45-12; Jones 2020-09-45)', [['parenthesis', '(Smith 2020-45-12; Jones 2020-09-45)', 'Smith 2020 >-45-12<', 'Jones 2020 >-09-45<']]],
+  ['(Smith 2019, PSAR_2020)', [['parenthesis', '(Smith 2019, PSAR_2020)', 'Smith 2019 >PSAR_2020<']]],
+  // ---- ... a date among them: its day is no page, and its year needs no author
+  ['(Smith 2019, 28 September 2020)', [['parenthesis', '(Smith 2019, 28 September 2020)', 'Smith 2019 >28 September 2020<']]],
+  ['(Smith 2019, 28/9/2020)', [['parenthesis', '(Smith 2019, 28/9/2020)', 'Smith 2019 >28/9/2020<']]],
+  ['(Smith 2019, 28)', [['parenthesis', '(Smith 2019, 28)', 'Smith 2019 @page:28']]],
+  ['(Smith 2019, 141 March 2020)', [['parenthesis', '(Smith 2019, 141 March 2020)', 'Smith 2019 @page:141 >March 2020<']]],
+  ['(SKB 2015, hämtad 28 sept. 2020)', [['parenthesis', '(SKB 2015, hämtad 28 sept. 2020)', 'SKB 2015 >hämtad 28 sept. 2020<']]],
+  ['(SKB 2015, accessed May 28, 2020)', [['parenthesis', '(SKB 2015, accessed May 28, 2020)', 'SKB 2015 >accessed May 28, 2020<']]],
+  ['(Brown et al. 2008, public release: November 2021)', [['parenthesis', '(Brown et al. 2008, public release: November 2021)', 'Brown et al. 2008 >public release: November 2021<']]],
+  ['(Smith 2019, updated in 2021)', [['parenthesis', '(Smith 2019, updated in 2021)', 'Smith 2019 >updated in 2021<', '! a year in it has no author']]],
   // ---- narrative
   ['As Smith (2020) showed.', [['narrative', '(2020)', 'Smith 2020 [a]']]],
   ['As Smith (2020, p. 4) showed.', [['narrative', '(2020, p. 4)', 'Smith 2020 @page:4 [a]']]],
@@ -162,7 +175,32 @@ const CASES = [
   ['(Aquilonius (ed) 2010)', [['parenthesis', '(Aquilonius (ed) 2010)', 'Aquilonius 2010']]],
   ['(SKB, 2008, 2009)', [['parenthesis', '(SKB, 2008, 2009)', 'SKB 2008', 'SKB 2009']]],
   ['(Smith 2020, sec. 2.3.1)', [['parenthesis', '(Smith 2020, sec. 2.3.1)', 'Smith 2020 @section:2.3.1']]],
+  // ---- surnames that are words too
+  ['Shown before (He et al. 2019).', [['parenthesis', '(He et al. 2019)', 'He et al. 2019']]],
+  ['As in He et al. (2019) and May et al. (2001).', [['narrative', '(2019)', 'He et al. 2019 [a]'], ['narrative', '(2001)', 'May et al. 2001 [a]']]],
+  ['By Anderson & May (1991).', [['narrative', '(1991)', 'Anderson & May 1991 [a]']]],
+  ['(May and Anderson 1987; Han & Li 2012; see You 2011)', [['parenthesis', '(May and Anderson 1987; Han & Li 2012; see You 2011)', 'May & Anderson 1987', 'Han & Li 2012', 'You 2011 <see>']]],
+  ['As He, Zhang and Ren (2016) say.', [['narrative', '(2016)', 'He, Zhang & Ren 2016 [a]']]],
+  ['As Das (2015) shows.', [['narrative', '(2015)', 'Das 2015 [a]']]],
+  ['However, Smith et al. (2019) show.', [['narrative', '(2019)', 'Smith et al. 2019 [a]']]],
+  ['In May, Smith et al. (2019) show.', [['narrative', '(2019)', 'Smith et al. 2019 [a]']]],
+  ['Given Smith (2019), both Lind and Berg (2020) hold.', [['narrative', '(2019)', 'Smith 2019 [a]'], ['narrative', '(2020)', 'Lind & Berg 2020 [a]']]],
+  ['(National Audit Office 2019)', [['parenthesis', '(National Audit Office 2019)', 'National Audit Office 2019']]],
+  ['(He Y 2019)', [['parenthesis', '(He Y 2019)', 'He 2019']]],
   // ---- not citations
+  ['(12 March 2020)', []],
+  ['(May 2019)', []],
+  ['(April and May 2019)', []],
+  ['(Winter 2005)', []],
+  ['(MAY 2019)', []],
+  ['(In 2017)', []],
+  ['(Given 2019 prices)', []],
+  ['(Box A 2019)', []],
+  ['Both A and B (2019) hold.', []],
+  ['(Das 2019 erschienene Buch)', []],
+  ['(Version 2019)', []],
+  ['(Updated 2019)', []],
+  ['The (2019) value', []],
   ['This happened in 2020.', []],
   ['(which happened in 2020)', []],
   ['(approximately 1999 samples)', []],
@@ -191,7 +229,10 @@ check('an unattributed year is a problem', P.findInParagraph('(The value in 2020
   const ref = (text) => P.findInParagraph(text)[0].refs[0];
   check('a report number, with the year it implies', [ref('(SKB TR-11-01)').report, ref('(SKB TR-11-01)').yearKey, ref('(SKB R-99-12)').yearKey], ['TR-11-01', '2011', '1999']);
   check('a designation keeps its year apart', [ref('(SSMFS 2008:37)').designation, ref('(SSMFS 2008:37)').yearKey, ref('(SSMFS 2008:37)').locator], ['SSMFS 2008:37', '2008', '']);
+  check('... also where the number in it looks like a year', [ref('(SFS 2010:1969)').designation, ref('(SFS 2010:1969)').yearKey], ['SFS 2010:1969', '2010']);
   check('initials are kept for telling authors apart', ref('Vallery C (2001) showed it.').initials, ['C']);
+  check('... and those in front of a name; in running text not with a word in front of them, which may be the given name or begin the sentence',
+    [ref('As J. Smith (2020) says.').given, ref('(Clay J. Smith 2020)').given, ref('Clay J. Smith (2020) says.').given], ['J', 'Clay J', '']);
   check('two designations of one year are two decisions', P.refKey(ref('(SSMFS 2008:37)')) === P.refKey(ref('(SSMFS 2008:21)')), false);
   check('... and the author-year reading is not one of them', P.refKey(ref('(SSMFS 2008:37)')) === P.refKey(ref('(SSMFS 2008)')), false);
   check('a report number cited two ways is one decision', P.refKey(ref('(SKB TR-11-01)')), P.refKey(ref('(SKB 2011, TR-11-01)')));
@@ -211,6 +252,19 @@ check('designations found in a text', P.designationsIn('Svensk författningssaml
   check('a narrative group knows where its author starts', text.slice(gs[1].authorStart, gs[1].end), 'Brown (2018)');
 }
 
+/* ---- where each reference stands --------------------------------------------- */
+{
+  const at = (text, options) => { const d = P.parseDocument([{ text, story: 'body' }], options); return d.refs.map((r) => text.slice(...r.span)); };
+  check('a reference stands from its first name to the end of its locator', at('It is (see Smith 2020, p. 4; van der Berg & Jones 2019; cf. SKB 2011, TR-11-01).'),
+    ['Smith 2020, p. 4', 'van der Berg & Jones 2019', 'SKB 2011, TR-11-01']);
+  check('... each of several years where it stands, and from its year on where the author is outside', at('As Smith (2019, 2020a, b) and (Jones 2018, 2021, p. 7) say.'),
+    ['2019', '2020a', 'b', 'Jones 2018', '2021, p. 7']);
+  check('... in a cell, in running text, a designation, a number and a range of them',
+    [at('Smith et al. 2020; Jones 2019'), at('As SKB TR-11-01 shows here.'), at('Limits (SSMFS 2008:37, 5 §).'), at('Shown [2, 4–6] and [1].')],
+    [['Smith et al. 2020', 'Jones 2019'], ['TR-11-01'], ['SSMFS 2008:37, 5 §'], ['2', '4–6', '4–6', '4–6', '1']]);
+  check('... and a listed name', at('As the Data report shows (Data report, Section 3).', { names: P.readNameList('Data report: SKB TR-10-52').names }), ['Data report', 'Data report, Section 3']);
+}
+
 /* ---- names for comparing ---------------------------------------------------- */
 check('fold unfolds accents and drops particles', ['Öhman', 'Bååth', 'van der Berg', 'Straße', 'Łukasiewicz', 'O’Gorman'].map(P.fold),
   ['ohman', 'baath', 'berg', 'strasse', 'lukasiewicz', 'ogorman']);
@@ -227,6 +281,11 @@ check('numbered', entry('12. Smith J, Jones A. A title. Journal. 2020;12:3-4.'),
 check('bracketed number, no year', entry('[3] Smith J. A title without a year.'), [3, [], '']);
 check('a sentence is not an entry', entry('The results (Smith, 2020) show a trend.'), null);
 check('nor prose that starts with a name', entry('Last paragraph (Brown, 2018).'), null);
+check('surnames that are words too: before initials, or before a given name or a year for the likely ones',
+  ['He Y, Zhang X, 2019. A title.', 'May, Robert M., 1973. A title.', 'So K, 2019. A title.', 'In, J., 2017. A title.', 'Andra, 2005. A title.', 'Box, G. E. P., & Cox, D. R. (1964). A title.'].map((t) => entry(t)),
+  [[null, ['He', 'Zhang'], '2019'], [null, ['May', 'Robert'], '1973'], [null, ['So'], '2019'], [null, ['In'], '2017'], [null, ['Andra'], '2005'], [null, ['Box', 'Cox'], '1964']]);
+check('... but no caption, no sentence and no month', ['Table A, 2019. A caption.', 'However, Smith, 2020. No.', 'In 2019, Smith found it.', 'In May, 2019, it rained.', 'May, 2019. No.', 'Version 2, 2019. No.'].map((t) => entry(t)),
+  [null, null, null, null, null, null]);
 check('nor an abbreviated series name', entry('Post-closure safety report, 2023. Post-closure safety for SFR.'), null);
 const field = (t, k) => { const e = P.readEntry(t); return e && e[k]; };
 check('an entry keeps its SKB report number',
@@ -268,8 +327,10 @@ check('headings', ['References', 'Referenser', '7 References', 'Litteraturförte
   check('the list begins at its heading and ends at the next of its level, past its two parts', [doc.list.start, doc.list.end], [5, 15]);
   check('its entries, the abbreviated name among them', doc.list.entries.map(who), ['Smith', 'Jones', 'Data report', 'Brown', 'SKB', 'SSMFS', 'Uncited']);
   check('citations before and after it, none inside', doc.groups.map((g) => [g.para, g.text]),
-    [[1, '(Smith, 2020; Jones 2019)'], [2, '(2018)'], [2, '[1]'], [3, '(Data report, Section 2.1; SKB 2011)'], [4, '(SSMFS 2008:37)'], [16, '(Smith, 2020)']]);
-  check('an abbreviated name in a parenthesis is a reference, with its locator', doc.groups[3].refs.map((r) => [r.label, r.locatorLabel, r.locator]),
+    [[1, '(Smith, 2020; Jones 2019)'], [2, '(2018)'], [3, '(Data report, Section 2.1; SKB 2011)'], [4, '(SSMFS 2008:37)'], [16, '(Smith, 2020)']]);
+  check('a number in brackets is none where the list has no numbers, and is put aside', doc.aside.map((x) => [x.why, x.para, x.text, texts[x.para].slice(x.start, x.end)]),
+    [['number', 2, '[1]', '[1]']]);
+  check('an abbreviated name in a parenthesis is a reference, with its locator', doc.groups[2].refs.map((r) => [r.label, r.locatorLabel, r.locator]),
     [['Data report', 'section', '2.1'], ['SKB 2011', '', '']]);
   check('each reference tied to its entry -- a designation only to its own', doc.refs.filter((r) => r.num === null).map((r) => who(r.entry)),
     ['Smith', 'Jones', 'Brown', 'Data report', 'SKB', null, 'Smith']);
@@ -292,6 +353,187 @@ check('headings', ['References', 'Referenser', '7 References', 'Litteraturförte
   check('a run of prose with citations is not a reference list', P.parseDocument(prose.map((text) => ({ text, story: 'body' }))).list, null);
   const notes = P.parseDocument([{ text: 'Body.', story: 'body' }, { text: 'A note (Smith 2020).', story: 'footnote' }]);
   check('footnotes are read', notes.groups.map((g) => [g.story, g.text]), [['footnote', '(Smith 2020)']]);
+}
+
+/* ---- years that are none ------------------------------------------------------ */
+{
+  const body = (...texts) => texts.map((text) => ({ text, story: 'body' }));
+  const seen = (doc) => doc.groups.map((g) => describe(g));
+  const aside = (doc) => doc.aside.map((x) => [x.why, x.text]);
+  for (const text of ['Heights are given in the system RH 2000 (RH 2000).', 'It was funded by the EU (Horizon 2020).',
+    'The shoreline (Forsmark, 2000 AD) and later (Forsmark, 5000 BC).', 'In Swedish (Birka, 800 e.Kr.; Birka 1700 f.Kr.).',
+    'The file is SDM2026.zip (see SDM2026.zip).', 'In the workbook (Model_2020_08.xlsx, PSAR\\2020\\Main).', 'On that day (Forsmark, 28/9/2020).']) {
+    check(`no citation in ${JSON.stringify(text)}`, found(text), []);
+  }
+  check('a standard is a designation, with the year of its edition', P.findInParagraph('Concrete (SS-EN 1992-1-1:2005) and quality (ISO 9001:2015).').map((g) => [g.refs[0].designation, g.refs[0].yearKey]),
+    [['SS-EN 1992-1-1:2005', '2005'], ['ISO 9001:2015', '2015']]);
+  check('... and is found in a title by its number', P.designationsIn('Eurocode 2, SS-EN 1992-1-1:2005, Design of concrete structures').map((k) => k[1]), ['SSEN 1992-1-1:2005']);
+
+  const list = ['References', 'Lindmark L, Öhman J, 2025. Updated site description.', 'Smith J, 2020. Buffer erosion.', 'Jones A, 2019. Sulphide transport.', 'Brown P, 2018. Groundwater flow.'];
+  const doubtful = P.parseDocument(body(
+    'The updated description (UHSD2025; Lindmark and Öhman, 2025) is used.', 'Its files (AHn 2020-09-28, Smith 2020) are kept.',
+    'The model times [2500, 2750, 3000] of the figure (Plan 2085).', 'The model UHSD2025 alone (UHSD2025).', ...list));
+  check('a model\'s name, a date, a year to come and a list of numbers are no citations; the words stay with the citation beside them',
+    seen(doubtful), [['parenthesis', '(UHSD2025; Lindmark and Öhman, 2025)', 'Lindmark & Öhman 2025 <UHSD2025>'],
+      ['parenthesis', '(AHn 2020-09-28, Smith 2020)', 'Smith 2020 <AHn 2020-09-28>']]);
+  check('... but are put aside, each with why', aside(doubtful),
+    [['name', 'UHSD2025'], ['date', 'AHn 2020-09-28'], ['future', 'Plan 2085'], ['number', '[2500, 2750, 3000]'], ['number', '[2500, 2750, 3000]'],
+      ['number', '[2500, 2750, 3000]'], ['name', 'UHSD2025']].filter((x, k) => k < 4 || k > 5));
+  check('... unless the list has the work', seen(P.parseDocument(body('The model (UHSD2025).', ...list.slice(0, 1), 'UHSD, 2025. Updated description of the site.', ...list.slice(2)))),
+    [['parenthesis', '(UHSD2025)', 'UHSD 2025']]);
+  const key = doubtful.aside.find((x) => x.why === 'name').ref;
+  check('... or the user says that it is one', seen(P.parseDocument(body('The model (UHSD2025).', ...list), { cited: new Set([P.refKey(key)]) })), [['parenthesis', '(UHSD2025)', 'UHSD 2025']]);
+  const [next, later] = [1, 2].map((k) => new Date().getFullYear() + k);
+  const coming = P.parseDocument(body(`The report (Plan ${next}; Plan ${later}).`, ...list));
+  check('the year to come may be printed on what is out already, the one after it may not', [seen(coming), aside(coming)],
+    [[['parenthesis', `(Plan ${next}; Plan ${later})`, `Plan ${next} >Plan ${later}<`]], [['future', `Plan ${later}`]]]);
+  const file = P.parseDocument(body('The model (Lager B2020; Smith 2019).', ...list));
+  check('a letter and four digits are no year at all, and nothing is put aside', [seen(file), aside(file)], [[['parenthesis', '(Lager B2020; Smith 2019)', 'Smith 2019 <Lager B2020>']], []]);
+  const programs = P.parseDocument(body('Excel 2019', 'It was made (Excel 2019, 2021).'));
+  check('a program is put aside with every year after it, and a cell of a table with where it stands', [seen(programs), programs.aside.map((x) => [x.why, x.para, x.text, x.start, x.end])],
+    [[], [['name', 0, 'Excel 2019', 0, 10], ['name', 1, 'Excel 2019', 13, 23], ['name', 1, '2021', 25, 29]]]);
+  const three = ['References', '[1] Smith J, 2020. A title.', '[2] Jones A, 2019. A title.', '[3] Brown P, 2018. A title.'];
+  const far = P.parseDocument(body('As shown [3], [16] and [17].', ...three));
+  check('a number a little past the list is a citation without an entry, one far past it is none', [seen(far), aside(far)],
+    [[['numbered', '[3]', '[3]'], ['numbered', '[16]', '[16]']], [['number', '[17]']]]);
+  const [low, high] = ['As [1] and [2, 3] show.', 'The masses [500] and [44].'].map((t) => P.parseDocument(body(t)));
+  check('without a list, numbers cite where most of those up to the greatest occur', [seen(low).length, aside(low), seen(high), aside(high)], [2, [], [], [['number', '[500]'], ['number', '[44]']]]);
+  // Words that may be names: what the list says, and what is put aside without it.
+  const words = ['It thawed (May 1973; March 1991) and froze (In 2017), as Smith and In (2017) say.', 'He (2019) saw it (Page 2005), and used it (Excel 2019; Microsoft Office 2016).',
+    'On that day (12 March 1991), or later (May 1974).', 'The first (So & Lee 2019).'];
+  const named = ['May R M, 1973. Stability of model ecosystems.', 'March J, 1991. Exploration and exploitation.', 'Smith J, In J, 2017. Pilot studies.', 'He Y, Li X, 2019. Sorption on clay.', 'So K, Lee J, 2019. Ice on lakes.',
+    'Page L, 2005. A title in full.', 'Excel A, 2019. A work of that name.'];
+  const by = P.parseDocument(body(...words, 'References', ...named));
+  check('a word that the list has as an author of that year is one, the first where no other is cited, but no date', seen(by), [
+    ['parenthesis', '(May 1973; March 1991)', 'May 1973', 'March 1991'], ['narrative', '(2017)', 'Smith & In 2017 [a]'], ['narrative', '(2019)', 'He 2019 [a]'], ['parenthesis', '(Page 2005)', 'Page 2005'],
+    ['parenthesis', '(Excel 2019; Microsoft Office 2016)', 'Excel 2019 >Microsoft Office 2016<'], ['parenthesis', '(So & Lee 2019)', 'So & Lee 2019']]);
+  check('... each tied to its entry', by.refs.map((r) => r.entry && r.entry.authors[0]), ['May', 'March', 'Smith', 'He', 'Page', 'Excel', 'So']);
+  const bare = P.parseDocument(body(...words));
+  check('without a list, what may be the person before, a page or a program is put aside', aside(bare), [['word', 'He (2019)'], ['word', 'Page 2005'], ['name', 'Excel 2019'], ['name', 'Microsoft Office 2016']]);
+  const plain = body('Erosion (Smith 2020; Jones 2019), and as Smith (2020) says.', ...list);
+  const without = P.parseDocument(plain, { aside: new Set(['smith|2020']) });
+  check('what the user says is no citation is put aside wherever it stands, its words kept with its neighbour', [seen(without), aside(without)],
+    [[['parenthesis', '(Smith 2020; Jones 2019)', 'Jones 2019 <Smith 2020>']], [['user', 'Smith 2020'], ['user', 'Smith (2020)']]]);
+  check('... and the next year of the same authors stays, with the words of the first', seen(P.parseDocument(body('Erosion (Smith 2020, 2021).', ...list), { aside: new Set(['smith|2020']) })),
+    [['parenthesis', '(Smith 2020, 2021)', 'Smith 2021 <Smith 2020>']]);
+  check('... after another citation too', seen(P.parseDocument(body('Erosion (Berg 2018; Smith 2020, 2021).', ...list), { aside: new Set(['smith|2020']) })),
+    [['parenthesis', '(Berg 2018; Smith 2020, 2021)', 'Berg 2018', 'Smith 2021 <Smith 2020>']]);
+  check('an address of what is put aside is one of the text', without.aside.map((x) => plain[x.para].text.slice(x.start, x.end)), ['Smith 2020', 'Smith (2020)']);
+}
+
+/* ---- names ------------------------------------------------------------------ */
+{
+  const body = (...texts) => texts.map((text) => ({ text, story: 'body' }));
+  const list = ['References', 'Hedin A, 2020. Corrosion calculations.', 'Petrone J, Sohlenius G, Ising J, 2020. Depth of regolith.', 'Kruseman G, de Ridder N, 1994. Pumping test data.', 'van Loon L, 2010. Diffusion.'];
+  const doc = P.parseDocument(body('See the calculations in the PSAR in Hedin (2020).', 'Regolith (Petrone et al. 2020). Consult Petrone et al. (2020) for it.',
+    'It is found in Kruseman G, de Ridder N (1994).', 'As van Loon (2010) shows (see also van Loon 2010).', ...list));
+  check('words in front of a name go back to the text, or into the prefix, when the document cites what is left', doc.groups.map((g) => describe(g)), [
+    ['narrative', '(2020)', 'Hedin 2020 [a]'], ['parenthesis', '(Petrone et al. 2020)', 'Petrone et al. 2020'], ['narrative', '(2020)', 'Petrone et al. 2020 [a]'],
+    ['narrative', '(1994)', 'Kruseman & de Ridder 1994 [a]'], ['narrative', '(2010)', 'van Loon 2010 [a]'], ['parenthesis', '(see also van Loon 2010)', 'van Loon 2010 <see also>']]);
+  const texts = body('See the calculations in the PSAR in Hedin (2020).', 'Regolith (Petrone et al. 2020). Consult Petrone et al. (2020) for it.');
+  check('... and the author begins after them', [doc.groups[0], doc.groups[2]].map((g) => texts[g.para].text.slice(g.authorStart, g.end)), ['Hedin (2020)', 'Petrone et al. (2020)']);
+  check('every one of them is tied to its entry', doc.refs.every((r) => !!r.entry), true);
+  const two = P.parseDocument(body('Two of a name (Ray D. Lloyd et al., 1972; R.D. Evans et al., 1972; J. Lloyd et al., 1972).', 'And Evans et al. (1972).'));
+  check('given names and initials tell namesakes apart, in the label only where there is another', two.refs.map((r) => r.label),
+    ['Ray D Lloyd et al. 1972', 'R D Evans et al. 1972', 'J Lloyd et al. 1972', 'Evans et al. 1972']);
+  check('... and in the key', new Set(two.refs.map((r) => r.key)).size, 4);
+  check('... initials alone too', P.parseDocument(body('Two (M Nilsson 2020; K Nilsson 2020).')).refs.map((r) => [r.label, r.key]), [['M Nilsson 2020', 'nilsson~m|2020'], ['K Nilsson 2020', 'nilsson~k|2020']]);
+  check('without a list, what the text cites elsewhere tells where a name begins', P.parseDocument(texts).refs.map((r) => r.label), ['PSAR in Hedin 2020', 'Petrone et al. 2020', 'Petrone et al. 2020']);
+  check('... in a parenthesis the words in front of it are the prefix', P.parseDocument(body('Corrosion (Consult Hedin 2020).', ...list)).groups.map((g) => describe(g)), [['parenthesis', '(Consult Hedin 2020)', 'Hedin 2020 <Consult>']]);
+}
+
+/* ---- a citation and its entry ------------------------------------------------- */
+{
+  const body = (...texts) => texts.map((text) => ({ text, story: 'body' }));
+  const list = ['References', 'Öhman J, Vidstrand P, 2014. SR-PSU Bedrock hydrogeology. TD12 – Water-supply wells in rock. SKB P-14-05, Svensk Kärnbränslehantering AB.',
+    'Öhman J, Follin S, Odén M, 2014. SR-PSU Hydrogeological modelling. TD11 – Temperate climate conditions. SKB P-14-04, Svensk Kärnbränslehantering AB.',
+    'Smith J, 2020. The first work of that year on erosion.', 'Smith J, 2020. Quite another work, about sulphide.',
+    'Lloyd, Ray D., Jee W, Atherton D, 1972. Americium in beagles.', 'Lloyd, John, Bruenger F, Mays C, 1972. Californium in hamsters.',
+    'Jones A, 2019. Sulphide transport in clay.', 'Jones A, 2019. Sulphide transport in clay. Journal of Hydrology 5.'];
+  const reports = (text) => P.parseDocument(body(text, ...list)).refs.map((r) => (r.entry ? r.entry.para : (r.entries || []).map((e) => e.para)));
+  check('of two works by one first author in one year, the one whose other authors are cited', reports('(Öhman et al. 2014); (Öhman & Vidstrand 2014); (Öhman, Follin & Odén 2014)'), [3, 2, 3]);
+  check('... with a slip in the second name', reports('(Öhman & Vistrand 2014)'), [2]);
+  check('... and both where the citation does not tell', [reports('(Öhman 2014)'), reports('(Smith 2020)')], [[[2, 3]], [[4, 5]]]);
+  check('... none where the cited authors are others', reports('(Öhman & Selroos 2014); (Smith et al. 2020)'), [[], []]);
+  check('the given name tells two of a surname apart', reports('(Ray D. Lloyd et al., 1972); (R. D. Lloyd et al., 1972); (J. Lloyd et al., 1972); (Lloyd et al. 1972)'), [6, 6, 7, [6, 7]]);
+  check('one work entered twice is one entry', reports('(Jones 2019)'), [8]);
+  const fits = (text, ...entries) => P.parseDocument(body(text, 'References', ...entries, 'Holm L, 2016. A title.', 'Lind M, 2015. A title.')).refs.map((r) => (r.entry ? r.entry.para : (r.entries || []).map((e) => e.para)));
+  check('... two reports of like titles are two by their numbers', fits('(SKB 2010)', 'SKB, 2010. Data report for the safety assessment. SKB TR-10-52, Svensk Kärnbränslehantering AB.',
+    'SKB, 2010. Data report for the safety assessment. SKB TR-10-53, Svensk Kärnbränslehantering AB.'), [[2, 3]]);
+  check('a name alone is rather the work of that author alone, two names the work of those two',
+    fits('(Berg 2020); (Berg & Lund 2020)', 'Berg A, Lund B, Dahl C, 2020. Copper in clay.', 'Berg A, 2020. Sulphide in rock.', 'Berg A, Lund B, 2020. Uranium in water.'), [3, 4]);
+  check('"et al." is the entry that has it, a name alone the one that has not',
+    fits('(Hursh et al. 1969; Hursh 1969)', 'Hursh J B, et al., 1969. Oral ingestion of uranium by man.', 'Hursh J B, 1969. The loss of thorium from the skeleton.'), [2, 3]);
+  check('two of a surname with the same first initial are told apart by all of them',
+    fits('(R. D. Lloyd et al. 1972); (R.P. Lloyd et al. 1972)', 'Lloyd, R.D., Jee W, Atherton D, 1972. Americium in beagles.', 'Lloyd, R.P., Bruenger F, Mays C, 1972. Californium in hamsters.'), [2, 3]);
+  const apart = P.parseDocument(['(Dang, Jaiswal, et al., 1992); (Dang, Pullat et al. 1992); (Dang et al. 1992); (Dang, Jaiswal, Murthy, et al. 1992); (Dang, Smith, et al. 1992); (Berg, Lund, et al. 2001)', 'References',
+    'Dang H S, Pullat V R, Pillai K C, 1992. Uranium in urine.', 'Dang H S, Jaiswal D D, Murthy K B S, Sunta C M, 1992. Thorium in bio-assay.', 'Berg A, Lund B, 2001. A work of two.', 'Smith J, 2020. A title.'].map((text) => ({ text, story: 'body' })));
+  check('co-authors named before "et al." tell the entries apart, and are in the label', apart.refs.map((r) => [r.label, r.entry ? r.entry.para : (r.entries || []).map((e) => e.para)]),
+    [['Dang, Jaiswal et al. 1992', 3], ['Dang, Pullat et al. 1992', 2], ['Dang et al. 1992', [2, 3]], ['Dang, Jaiswal, Murthy et al. 1992', 3], ['Dang, Smith et al. 1992', []], ['Berg, Lund et al. 2001', 4]]);
+  check('entries that a citation may point to are not uncited', P.uncitedEntries(P.parseDocument(body('(Öhman 2014; Smith 2020; Lloyd et al. 1972; Jones 2019)', ...list))).length, 1);
+}
+
+/* ---- more than one list, and lists that are not plain --------------------------- */
+{
+  const at = (rows) => rows.map(([text, level, number]) => ({ text, story: 'body', level: Number.isInteger(level) ? level : null, number }));
+  const works = (n, name) => Array.from({ length: n }, (_, k) => [`${name}${'abcdefgh'[k]} A, 20${10 + k}. The title of number ${k} in full.`]);
+  const spans = (doc) => doc.lists.map((l) => [l.start, l.end, l.entries.length]);
+  const two = P.parseDocument(at([['Main text (Alfaa 2010; Betaa 2010).', null], ['References', 0], ...works(5, 'Alfa'), ['Appendix A', 0], ['More (Betaa 2010; Alfaa 2010; Betaz 2011).'],
+    ['References', 1], ...works(3, 'Beta'), ['Appendix B', 0], ['Last (Betab 2011).']]));
+  check('an appendix has a list of its own', spans(two), [[1, 7, 5], [9, 13, 3]]);
+  check('... the longest is the document\'s', two.list.start, 1);
+  check('... and a citation is looked for in the list it is under, then in the others', two.refs.map((r) => (r.entry ? r.entry.para : null)), [2, 10, 10, 2, null, 11]);
+  const numbers = P.parseDocument(at([['Main [1] and [2, 3].', null], ['References', 0], ['[1] Smith J, 2020. A title.'], ['[2] Jones A, 2019. A title.'], ['[3] Brown P, 2018. A title.'],
+    ['Appendix', 0], ['Its own [1].'], ['References', 1], ['[1] Berg K, 2017. A title.'], ['[2] Holm L, 2016. A title.'], ['[3] Lind M, 2015. A title.']]));
+  check('a number means what it means in the list it is under', numbers.refs.map((r) => [r.label, r.entry.para]), [['[1]', 2], ['[2]', 3], ['[3]', 4], ['[1] (list 2)', 8]]);
+  check('... so there are two decisions for it', numbers.refs[0].key === numbers.refs[3].key, false);
+  check('what no citation points to in the list of an appendix is uncited too', P.uncitedEntries(two).map((e) => e.authors[0]), ['Alfab', 'Alfac', 'Alfad', 'Alfae', 'Betac']);
+  const theirs = (skb) => at([['Main (SKB 2011; Smith 2020).', null], ['References', 0], ['SKB, 2011. Long-term safety for the final repository. SKB TR-11-01, Svensk Kärnbränslehantering AB.'], ['Smith J, 2020. A title of one work.'], ['Brown P, 2018. Groundwater flow.'],
+    ['Appendix', 0], ['Its own (SKB 2011; Smith 2020).'], ['References', 1], [skb], ['Smith J, 2020. A title of one work.'], ['Lind M, 2015. A third title.']]);
+  const other = P.parseDocument(theirs('SKB, 2011. Groundwater chemistry at the repository depth. SKB R-11-05, Svensk Kärnbränslehantering AB.'));
+  check('an author and year that means another work in the list of an appendix is another reference', other.refs.map((r) => [r.label, r.key, r.entry.report]),
+    [['SKB 2011', 'skb|2011', 'TR-11-01'], ['Smith 2020', 'smith|2020', ''], ['SKB 2011 (list 2)', 'skb|2011@2', 'R-11-05'], ['Smith 2020', 'smith|2020', '']]);
+  check('... and one where both lists have the same work', P.parseDocument(theirs('SKB, 2011. Long-term safety for the final repository. SKB TR-11-01.')).refs.map((r) => r.label), ['SKB 2011', 'Smith 2020', 'SKB 2011', 'Smith 2020']);
+  check('... either is put aside by what the user says of it', P.parseDocument(theirs('SKB, 2011. Groundwater chemistry. SKB R-11-05.'), { aside: new Set(['skb|2011@2']) }).refs.map((r) => r.label), ['Smith 2020', 'Smith 2020']);
+  const auto = P.parseDocument(at([['As shown [2].', null], ['1. A numbered paragraph of the text, which is no entry.'], ['References', 0], ['Smith J, 2020. A title.', null, 1], ['Jones A, 2019. A title.', null, 2], ['Brown P, 2018. A title.', null, 3]]));
+  check('the numbers Word gives the entries are theirs', auto.refs.map((r) => [r.label, r.entry && r.entry.authors[0]]), [['[2]', 'Jones']]);
+  const heads = P.parseDocument(at([['Intro (Smith 2020).'], ['References', 0], ['SKB reports', 1], ...works(3, 'Alfa'), ['Other', 1], ['Smith J, 2020. A title.'], ['Appendix', 0], ['Text.']]));
+  check('headings below the list\'s own divide it', [spans(heads), heads.refs[0].entry && heads.refs[0].entry.para], [[[1, 8, 4]], 7]);
+  const short = P.parseDocument(at([['Intro (Smith 2020).'], ['References', 0], ['Smith J, 2020. A title.'], ['Jones A, 2019. A title.'], ['Appendix', 0], ['Text.']]));
+  check('a short list is one where it is all there is under its heading', spans(short), [[1, 4, 2]]);
+  check('... but a chapter of that name is not', P.parseDocument(at([['References', 0], ['Smith J, 2020. A title is discussed here.'], ['The next is prose.'], ['And so is this.'], ['And this.'], ['Text', 0]])).lists.length, 0);
+  const chapter = P.parseDocument(at([['Intro (Alfaa 2010).'], ['References', 0], ['1. The reports that this work rests on are listed last.'], ['2. They are ordered by the name of the author.'], ['3. The standards stand in a table of their own.'],
+    ['Text', 0], ['References', 0], ...works(5, 'Alfa')]));
+  check('... nor one of numbered paragraphs, beside the list', [spans(chapter), chapter.refs[0].entry.para], [[[6, null, 5]], 7]);
+  const inside = P.parseDocument(at([['Intro (Betaa 2010).'], ['References', 0], ...works(3, 'Alfa'), ['Literature', 1], ...works(3, 'Beta'), ['The reports may be had of SKB (Alfaa 2010).'], ['Appendix', 0], ['Text.']]));
+  check('a heading of that name within the list begins no other, and what stands below the last entry is not read', [spans(inside), inside.refs.length, inside.refs[0].entry.para], [[[1, 10, 6]], 1, 6]);
+  const headless = P.parseDocument(at([...Array.from({ length: 6 }, (_, k) => [`Paragraph ${'abcdef'[k]} of the text says nothing of anybody.`]), ['It cites (Alfab 2011).'], ...works(7, 'Alfa')]));
+  check('without a heading, a long dense run of entries after the text is the list', [spans(headless), headless.refs.map((r) => r.entry.para)], [[[7, null, 7]], [8]]);
+  const ends = P.parseDocument(at([['Intro (Smith 2020).'], ['References', 0], ['Smith J, 2020. A page about clay. https://example.org/clay'], ['The address is that of the first edition.'], ['Jones A, 2019. A title without its full stop'], ['Reports', 1],
+    ['Brown P, 2018. A title.'], ['End', 0]]));
+  check('an entry that ends in an address is whole, and none goes on past a heading', ends.list.entries.map((e) => e.text),
+    ['Smith J, 2020. A page about clay. https://example.org/clay', 'Jones A, 2019. A title without its full stop', 'Brown P, 2018. A title.']);
+  const broken = P.parseDocument(at([['Intro (Öhman 2008; Smith 2020).'], ['References', 0], ['Öhman J, 2008. Site investigation of the area at'], ['Forsmark, stage 2.3 of the work.'], ['SKB R-08-95, Svensk Kärnbränslehantering AB.'],
+    ['Smith J, 2020. A title.'], ['Jones A, 2019. A title.'], ['End', 0]]));
+  check('an entry broken over lines is one, and has the number on its last line', broken.list.entries.map((e) => [e.para, e.authors[0], e.report, e.text]),
+    [[2, 'Öhman', 'R-08-95', 'Öhman J, 2008. Site investigation of the area at Forsmark, stage 2.3 of the work. SKB R-08-95, Svensk Kärnbränslehantering AB.'], [5, 'Smith', '', 'Smith J, 2020. A title.'], [6, 'Jones', '', 'Jones A, 2019. A title.']]);
+  const appendix = P.parseDocument(at([['Intro (Alfaa 2010).'], ['References', 0], ...works(4, 'Alfa'), ...Array.from({ length: 45 }, (_, k) => [`A paragraph of the appendix, number ${'abcdefghij'[k % 10]}, without a heading.`]), ['It cites (Alfab 2011).']]));
+  check('what follows the last entry at length is no part of the list', [spans(appendix), appendix.refs.length], [[[1, 6, 4]], 2]);
+  const long = 'Gosling S, Müller Schmied H, ' + Array.from({ length: 40 }, (_, k) => `Author${'abcdefghijklmnopqrst'[k % 20]}${'xy'[k >> 5]} A`).join(', ') + ', 2019. A title.';
+  check('an entry of forty authors', P.readEntry(long).authors.length, 42);
+  check('initials with full stops and a hyphen, and a particle with a capital', [entry('Omberg, L.-G., & Norden, S. (2011). A title.'), entry('La Pointe P R, 1995. A title of it.')],
+    [[null, ['Omberg', 'Norden'], '2011'], [null, ['La Pointe'], '1995']]);
+}
+
+/* ---- citations the list has no entry for ------------------------------------------ */
+{
+  const doc = P.parseDocument(['(Smith 2019; Jonas 2019; Brown & Lind 2017; Zzyzx 1999; SKB TR-11-01; Smith 2020)', 'References', 'Smith J, 2020. A title.', 'Smith J, 2012. A title.', 'Jones A, 2019. A title.',
+    'Brown P, 2017. A title.', 'Brown P, Lind M, 2018. A title.'].map((text) => ({ text, story: 'body' })));
+  const near = doc.refs.map((r) => P.nearestEntries(doc, r).map((e) => e.text.slice(0, -10)));
+  check('the nearest entries: another year of the author, a name a letter off in the same year; co-authors before years',
+    near, [['Smith J, 2020', 'Smith J, 2012'], ['Jones A, 2019'], ['Brown P, Lind M, 2018', 'Brown P, 2017'], [], [], []]);
+  check('... as many as asked for', P.nearestEntries(doc, doc.refs[0], 1).length, 1);
+  check('... none by another name in another year', P.nearestEntries(doc, P.findInParagraph('(Jonas 2017)')[0].refs[0]), []);
 }
 
 /* ---- the user's list of abbreviated names ------------------------------------ */

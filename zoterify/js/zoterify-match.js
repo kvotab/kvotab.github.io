@@ -21,11 +21,13 @@
    ("SSMFS 2008:37") found in its number or title, whether the citation
    gives it or its reference-list entry does ("SKB, 2011. ... SKB
    TR-11-01"). A citation by number that no item carries is only offered
-   items, never matched: "SSMFS 2008:37" is not "SSMFS 2008:21", nor any
-   other SKB report of 2011 "TR-11-01". An abbreviated name ("Data report")
-   has no author; its entry's title words find it. A name from the user's
-   list is found by what the list gives for it alone: a report number,
-   designation, item key, author and year, or words.
+   items, never matched -- those by the same name and of the same year
+   without a number, and any with the title of its entry: "SSMFS 2008:37"
+   is not "SSMFS 2008:21", nor any other SKB report of 2011 "TR-11-01". An
+   abbreviated name ("Data report") has no author; its entry's title words
+   find it. A name from the user's list is found by what the list gives for
+   it alone: a report number, designation, item key, author and year, or
+   words.
 
    From these a reference is
      matched    one item fits the name and the year, clearly better than any
@@ -36,6 +38,18 @@
                 does: the user confirms;
      possible   only looser fits, of any year, to offer;
      none       nothing near.
+
+   With the option byTitle the title in the entry decides more. Of several
+   items that fit the authors and the year, the one whose title the entry
+   has word for word is linked, however much of its subject the others share.
+   An item whose authors and year fit is not linked against the title, but
+   offered; items that fit loosely and have another title are no longer
+   offers for this work but `near` it, other works of the same authors; and
+   the title is looked for in the whole library, where the work may be under
+   another first name or another year. A citation that several entries of the
+   list fit equally well (ref.entries) is linked only where all of them lead
+   to one item by its title or number: otherwise what each leads to is
+   offered.
 
    The thresholds are calibrated on 500 citations whose true items are
    known, from Word documents already coded with Zotero (see
@@ -49,59 +63,11 @@
 }(typeof self !== 'undefined' ? self : this, function (ZFParse) {
   'use strict';
 
-  const { fold, reportsIn, designationsIn, designationKey } = ZFParse;
+  const { fold, reportsIn, designationsIn, designationKey, jaroWinkler, nameSimilarity } = ZFParse;
 
   /* ---------------------------------------------------------------------
-     Similarity
+     Titles, numbers and designations of an item
      --------------------------------------------------------------------- */
-
-  /** Jaro–Winkler similarity, 0–1, with the usual prefix scale 0.1 over at
-      most four characters. */
-  function jaroWinkler(a, b) {
-    if (a === b) return 1;
-    const s = Array.from(a);
-    const t = Array.from(b);
-    if (!s.length || !t.length) return 0;
-    const range = Math.max(0, Math.floor(Math.max(s.length, t.length) / 2) - 1);
-    const sFlags = new Uint8Array(s.length);
-    const tFlags = new Uint8Array(t.length);
-    let matches = 0;
-    for (let i = 0; i < s.length; i++) {
-      const lo = Math.max(0, i - range);
-      const hi = Math.min(t.length - 1, i + range);
-      for (let j = lo; j <= hi; j++) {
-        if (tFlags[j] || s[i] !== t[j]) continue;
-        sFlags[i] = 1;
-        tFlags[j] = 1;
-        matches++;
-        break;
-      }
-    }
-    if (!matches) return 0;
-    let transpositions = 0;
-    let k = 0;
-    for (let i = 0; i < s.length; i++) {
-      if (!sFlags[i]) continue;
-      while (!tFlags[k]) k++;
-      if (s[i] !== t[k]) transpositions++;
-      k++;
-    }
-    const m = matches;
-    const jaro = (m / s.length + m / t.length + (m - transpositions / 2) / m) / 3;
-    let prefix = 0;
-    while (prefix < 4 && prefix < s.length && prefix < t.length && s[prefix] === t[prefix]) prefix++;
-    return jaro + prefix * 0.1 * (1 - jaro);
-  }
-
-  /** Two names, folded: equal, one the other plus words ("Svensk
-      Kärnbränslehantering AB" and "Svensk Kärnbränslehantering"), or as
-      similar as Jaro–Winkler says. */
-  function nameSimilarity(a, b) {
-    if (!a || !b) return 0;
-    if (a === b) return 1;
-    if (b.startsWith(`${a} `) || a.startsWith(`${b} `)) return 0.97;
-    return jaroWinkler(a, b);
-  }
 
   const TITLE_STOP = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'upon', 'about', 'under', 'over', 'between',
     'och', 'med', 'för', 'från', 'till', 'inom', 'samt', 'der', 'die', 'das', 'und', 'mit', 'von', 'les', 'des', 'une',
@@ -138,6 +104,15 @@
     return keys;
   }
 
+  /** The first word of a name, folded: "Berg" of "van der Berg K". */
+  const firstWord = (name) => fold(name).split(' ')[0];
+
+  /** Whether all of `items` are one work, entered more than once. */
+  function oneWork(items) {
+    const work = (item) => `${fold(item.title || '')}|${item.year || ''}`;
+    return items.length > 1 && !!fold(items[0].title || '') && items.every((it) => work(it) === work(items[0]));
+  }
+
   /* ---------------------------------------------------------------------
      The matcher
      --------------------------------------------------------------------- */
@@ -153,16 +128,22 @@
   /** No item for the reference; `note` says why when that is not plain. */
   const nothing = (ref, note) => Object.assign({ ref, status: 'none', item: null, confidence: 0, candidates: [] }, note ? { note } : {});
 
-  /** The items that carry the number, key or words a reference gives, `by`
-      which of them: matched when there is one, else ambiguous. */
-  const carrying = (ref, items, by) => ({
-    ref, status: items.length === 1 ? 'matched' : 'ambiguous', item: items[0], confidence: 1, entryConfirmed: false, by,
-    candidates: items.slice(0, 6).map((item) => ({ item, confidence: 1, entryConfirmed: false, by })),
-  });
-
+  /**
+   * options: level ('lenient', 'balanced', 'strict'), yearTolerance (0, 1 or
+   * 2 years), all (every item that fits is among the candidates, not only
+   * the first few) and byTitle (see above).
+   */
   function createMatcher(library, options = {}) {
     const level = LEVELS[options.level] || LEVELS.balanced;
     const tolerance = Number.isInteger(options.yearTolerance) ? options.yearTolerance : 1;
+    const first = (list, n) => (options.all ? list : list.slice(0, n));
+
+    /** The items that carry the number, key or words a reference gives, `by`
+        which of them: matched when there is one, else ambiguous. */
+    const carrying = (ref, items, by) => ({
+      ref, status: items.length === 1 ? 'matched' : 'ambiguous', item: items[0], confidence: 1, entryConfirmed: false, by,
+      candidates: first(items, 6).map((item) => ({ item, confidence: 1, entryConfirmed: false, by })),
+    });
 
     const prepared = library.map((item) => {
       const names = (item.authors.length ? item.authors : item.editors).map((n) => ({ raw: n, folded: fold(n) }));
@@ -202,7 +183,11 @@
         if (p.acronyms.has(a) || p.names[0].folded === fold(a)) n1 = 1;
       }
       const count = p.names.length;
-      if (etAl) return n1 - (count === 1 ? 0.25 : count === 2 ? 0.08 : 0);
+      if (etAl) {
+        // "Smith, Jones, et al.": Jones is named to tell this work from another of Smith's.
+        const second = authors.length > 1 && count > 1 ? nameSimilarity(fold(authors[1]), p.names[1].folded) : 1;
+        return n1 - (count === 1 ? 0.25 : count === 2 ? 0.08 : 0) - (second < 0.85 ? 0.2 : 0);
+      }
       if (authors.length === 1) return n1 - (count === 2 ? 0.06 : count > 2 ? 0.04 : 0);
       const n2 = count > 1 ? nameSimilarity(fold(authors[1]), p.names[1].folded) : 0;
       return 0.7 * n1 + 0.3 * n2 - 0.04 * Math.min(2, Math.abs(count - authors.length));
@@ -210,6 +195,7 @@
 
     /** Distance in years; 0 when both are undated, null when unknown. */
     function yearDistance(ref, p) {
+      if (!ref.yearKey) return null; // "SKBdoc 1175208" says nothing of its year
       if (/^\d{4}$/.test(ref.yearKey)) return p.year === null ? null : Math.abs(Number(ref.yearKey) - p.year);
       if (ref.yearKey === 'nd') return p.year === null ? 0 : null;
       return p.year === null || p.year >= new Date().getFullYear() - 2 ? 0 : null; // in press, unpublished
@@ -240,6 +226,9 @@
       return false;
     }
 
+    /** The entries of the reference list that `ref` is or may be. */
+    const entriesOf = (ref) => ref.entries || (ref.entry ? [ref.entry] : []);
+
     function score(ref) {
       let authors = ref.authors;
       let aliases = ref.aliases || [];
@@ -251,20 +240,21 @@
         yearRef = ref.entry;
       }
       if (!authors.length) return [];
-      const first = fold(authors[0]);
-      if (!first) return [];
-      const pool = new Set(byInitial.get(Array.from(first)[0]) || []);
+      const name1 = fold(authors[0]);
+      if (!name1) return [];
+      const pool = new Set(byInitial.get(Array.from(name1)[0]) || []);
       for (const a of [aliases[0], authors[0]]) for (const p of byAcronym.get(a) || []) pool.add(p);
-      const entryWords = ref.entry ? titleWords(ref.entry.text) : null;
-      // "Vallery C": the initial written after the name against the given name
-      const initial = ref.num === null && ref.initials && ref.initials[0] ? Array.from(fold(ref.initials[0]))[0] : '';
+      const entries = entriesOf(ref).map((e) => titleWords(e.text));
+      // "Vallery C", "C. Vallery": the initial written beside the name against the given name
+      const initial = ref.num === null ? Array.from(fold((ref.initials && ref.initials[0]) || ref.given || ''))[0] || '' : '';
       const out = [];
       for (const p of pool) {
         if (ruledOut(ref, p)) continue;
         let name = nameFit(authors, aliases, ref.etAl, p);
         if (initial && p.given) name += p.given === initial ? 0.03 : -0.15;
         if (name < level.name - 0.12) continue;
-        const e = entryFit(entryWords, p);
+        const fits = entries.map((words) => entryFit(words, p)).filter((f) => f !== null);
+        const e = fits.length ? Math.max(...fits) : null;
         const bonus = e === null ? 0 : e >= 0.7 ? 0.06 : e < 0.25 ? -0.06 : 0;
         out.push({ item: p.item, name, dy: yearDistance(yearRef, p), entry: e, conf: Math.max(0, Math.min(1, name + bonus)) });
       }
@@ -299,6 +289,40 @@
       return null;
     }
 
+    // The items each title word is in, for finding a title in the library.
+    let withWord = null;
+    function indexWords() {
+      withWord = new Map();
+      prepared.forEach((p, k) => { if (p.title.size >= 3) for (const w of p.title) add(withWord, w, k); });
+    }
+
+    /**
+     * The items whose title is in the entry, whoever's name and whatever
+     * year they are under: at least three words, all but a few of them in
+     * the entry, and a creator or the year in it too, so that a title of
+     * common words does not turn up.
+     */
+    const titled = new Map();
+    function itemsTitled(entry) {
+      if (titled.has(entry.text)) return titled.get(entry.text);
+      if (!withWord) indexWords();
+      const hits = new Map();
+      for (const w of titleWords(entry.text)) for (const k of withWord.get(w) || []) hits.set(k, (hits.get(k) || 0) + 1);
+      const words = new Set(fold(entry.text).split(' '));
+      const out = [];
+      for (const [k, n] of hits) {
+        const p = prepared[k];
+        const fit = n / p.title.size;
+        if (fit < 0.8) continue;
+        const dy = yearDistance(entry, p);
+        const named = p.names.some((nm) => nm.folded && words.has(firstWord(nm.folded)));
+        if (named || dy === 0) out.push({ item: p.item, entry: fit, dy: dy === null ? 99 : dy, conf: fit, size: p.title.size, named });
+      }
+      out.sort((a, b) => (Number(b.named && b.dy === 0) - Number(a.named && a.dy === 0)) || (b.size * b.entry - a.size * a.entry) || (a.dy - b.dy) || (a.item.itemId - b.item.itemId));
+      titled.set(entry.text, out);
+      return out;
+    }
+
     /** An abbreviated name: the items whose title is in the entry. */
     const titleCache = new Map();
     function byTitle(ref) {
@@ -318,11 +342,11 @@
       const exact = scored.filter((s) => s.dy === 0 && s.entry >= 0.8);
       let result;
       if (exact.length && (exact.length === 1 || exact[0].conf - exact[1].conf >= 0.1)) {
-        result = { status: 'matched', item: exact[0].item, confidence: exact[0].conf, entryConfirmed: true, candidates: exact.slice(0, 6).map(candidate) };
+        result = { status: 'matched', item: exact[0].item, confidence: exact[0].conf, entryConfirmed: true, candidates: first(exact, 6).map(candidate) };
       } else if (exact.length) {
-        result = { status: 'ambiguous', item: exact[0].item, confidence: exact[0].conf, candidates: exact.filter((s) => exact[0].conf - s.conf < 0.1).slice(0, 6).map(candidate) };
+        result = { status: 'ambiguous', item: exact[0].item, confidence: exact[0].conf, candidates: first(exact.filter((s) => exact[0].conf - s.conf < 0.1), 6).map(candidate) };
       } else if (scored.length) {
-        result = { status: 'possible', item: null, confidence: 0, candidates: scored.slice(0, 5).map(candidate) };
+        result = { status: 'possible', item: null, confidence: 0, candidates: first(scored, 5).map(candidate) };
       } else {
         result = nothing(null);
       }
@@ -330,25 +354,91 @@
       return Object.assign({}, result, { ref });
     }
 
+    /** Of items that fit the authors and the year equally well, the one
+        whose title stands in the entry word for word, or null. Five words
+        at the least: a short title may be the beginning of another's. Of
+        two such titles the longer is meant when it has the other in it. */
+    function wordForWord(ref, exact) {
+      if (!options.byTitle || !ref.entry || exact.length < 2) return null;
+      const text = ` ${fold(ref.entry.text)} `;
+      const said = exact.filter((s) => s.entry === 1).map((s) => ({ s, title: fold(s.item.title || '') }))
+        .filter(({ title }) => title.split(' ').length >= 5 && text.includes(` ${title} `))
+        .sort((a, b) => b.title.length - a.title.length);
+      return said.length && said.slice(1).every(({ title }) => title !== said[0].title && said[0].title.includes(title)) ? said[0].s : null;
+    }
+
     function byName(ref) {
       const scored = score(ref);
       const fits = scored.filter((s) => s.name >= level.name);
       const exact = fits.filter((s) => s.dy === 0).sort(byConf);
+      const said = wordForWord(ref, exact);
+      if (said) {
+        return { ref, status: 'matched', item: said.item, confidence: said.conf, entryConfirmed: true, fit: said.entry,
+          candidates: first([said, ...exact.filter((s) => s !== said)], 6).map(candidate) };
+      }
       if (exact.length) {
         const [top, second] = exact;
         const confirmed = top.entry !== null && top.entry >= 0.7 && (!second || second.entry === null || second.entry < 0.5);
         if (!second || confirmed || top.conf - second.conf >= level.margin) {
-          return { ref, status: 'matched', item: top.item, confidence: top.conf, entryConfirmed: confirmed, candidates: exact.slice(0, 6).map(candidate) };
+          return { ref, status: 'matched', item: top.item, confidence: top.conf, entryConfirmed: confirmed, fit: top.entry, candidates: first(exact, 6).map(candidate) };
         }
-        const close = exact.filter((s) => top.conf - s.conf < 0.1).slice(0, 6);
-        return { ref, status: 'ambiguous', item: top.item, confidence: top.conf, candidates: close.map(candidate) };
+        const close = first(exact.filter((s) => top.conf - s.conf < 0.1), 6);
+        return { ref, status: 'ambiguous', item: top.item, confidence: top.conf, fit: top.entry, candidates: close.map(candidate) };
       }
       const off = fits.filter((s) => s.dy !== null && s.dy > 0 && s.dy <= tolerance)
         .sort((a, b) => (a.dy - b.dy) || byConf(a, b));
-      if (off.length) return { ref, status: 'year', item: off[0].item, confidence: off[0].conf * 0.85, candidates: off.slice(0, 4).map(candidate) };
+      if (off.length) return { ref, status: 'year', item: off[0].item, confidence: off[0].conf * 0.85, fit: bestFit(off), candidates: first(off, 4).map(candidate) };
       const loose = scored.filter((s) => s.name >= level.name - 0.06).sort((a, b) => (b.name - a.name) || ((a.dy === null ? 99 : a.dy) - (b.dy === null ? 99 : b.dy)));
-      if (loose.length) return { ref, status: 'possible', item: null, confidence: 0, candidates: loose.slice(0, 5).map(candidate) };
+      if (loose.length) return { ref, status: 'possible', item: null, confidence: 0, fit: bestFit(loose), candidates: first(loose, 5).map(candidate) };
       return nothing(ref);
+    }
+
+    /** How well the best of the scored items fits the entry's title; null with no entry to go by. */
+    const bestFit = (scored) => scored.reduce((best, s) => (s.entry === null ? best : Math.max(best === null ? 0 : best, s.entry)), null);
+
+    /**
+     * What the title in the entry makes of a result by name (`byTitle`).
+     * `result.fit` says how much of the title of the item linked, or of the
+     * best one offered, the entry has: with too little of it that item is
+     * another work, whoever wrote it and when.
+     */
+    const OTHER_TITLE = 0.34; // no more than chance and a common subject put in an entry
+    function judgedByTitle(ref, result) {
+      const { entry } = ref;
+      if (!entry || titleWords(entry.text).size < 4) return result; // nothing to judge by
+      const judged = Number.isFinite(result.fit);
+      const itsTitle = judged && result.fit >= OTHER_TITLE;
+      if (itsTitle && result.status !== 'possible') return result;
+      const offered = (candidates, note) => Object.assign({ ref, status: 'possible', item: null, confidence: 0, candidates }, note ? { note } : {});
+      const has = result.candidates.filter((c) => c.entryConfirmed);
+      const others = result.candidates.filter((c) => !c.entryConfirmed);
+      const found = first(itemsTitled(entry).filter((s) => !has.some((c) => c.item === s.item)), 5)
+        .map((s) => ({ item: s.item, confidence: s.conf, entryConfirmed: true, by: 'title' }));
+      if (found.length) {
+        return offered([...has, ...found, ...others.filter((c) => !found.some((f) => f.item === c.item))],
+          has.length ? '' : 'Its title in the reference list is that of an item under another name or year.');
+      }
+      if (has.length) return offered([...has, ...others]);
+      if (!judged || itsTitle) return result;
+      if (result.status === 'matched') return offered(result.candidates, 'The authors and the year fit an item, but the title in the reference list is another.');
+      if (result.status === 'ambiguous') return Object.assign(result, { note: 'None of the items has the title that the reference list gives.' });
+      return Object.assign(nothing(ref), { near: result.candidates });
+    }
+
+    /** A citation that several entries fit: what each leads to is offered. */
+    function bySeveral(ref) {
+      const each = ref.entries.map((entry) => match(Object.assign({}, ref, { entry, entries: null })));
+      const linked = each.filter((r) => r.status === 'matched');
+      // One item for all of them, with the title of each: the list has the work twice.
+      if (linked.length === each.length && linked.every((r) => r.item === linked[0].item && (r.entryConfirmed || r.by))) return Object.assign({}, linked[0], { ref });
+      const candidates = [];
+      const take = (c) => { if (!candidates.some((o) => o.item === c.item)) candidates.push(c); };
+      for (const r of linked) take(r.candidates.find((c) => c.item === r.item) || { item: r.item, confidence: r.confidence, entryConfirmed: !!r.entryConfirmed });
+      const others = each.filter((r) => r.status !== 'matched');
+      for (const r of [...others, byName(ref)]) for (const c of r.candidates) take(c);
+      const note = `The reference list has ${ref.entries.length} works that this may be.`;
+      if (!candidates.length) return nothing(ref, note);
+      return { ref, status: linked.length ? 'ambiguous' : 'possible', item: linked.length ? linked[0].item : null, confidence: 0, candidates, note };
     }
 
     /** A name from the user's list: the items that carry the report number
@@ -376,27 +466,43 @@
       return nothing(ref, `No item in the library has ${what}, which your list gives for “${ref.abbrev}”.`);
     }
 
+    /** `result`, saying so when the choice is between records of one work. */
+    function noted(result) {
+      if (result.status === 'ambiguous' && !result.note && oneWork(result.candidates.map((c) => c.item))) result.note = 'One work, which the library has more than once.';
+      return result;
+    }
+
     function match(ref) {
-      if (ref.target) return byTarget(ref);
+      if (ref.target) return noted(byTarget(ref));
+      if (options.byTitle && ref.entries) return bySeveral(ref);
       const numbered = byNumber(ref);
-      if (numbered) return numbered;
+      if (numbered) return noted(numbered);
       const e = ref.entry || {};
       const own = ref.report || ref.designation;
       const listed = e.report || e.designation;
-      const result = ref.abbrev && !(e.authors && e.authors.length) ? byTitle(ref) : byName(ref);
-      if (!own && !listed) return result;
+      let result = ref.abbrev && !(e.authors && e.authors.length) ? byTitle(ref) : byName(ref);
+      if (options.byTitle) result = judgedByTitle(ref, result);
+      noted(result);
+      if (own) return byOwnNumber(ref, own, result);
+      if (!listed) return result;
       const present = (e.report && byReport.has(e.report)) || (e.designation && byDesignation.has(designationKey(e.designation)));
-      let note = `No item in the library has the number ${own}; items by the same name and year are only offered.`;
-      if (!own) {
-        note = present
-          ? `The reference list gives the number ${listed}, but the item with that number has other authors or another year.`
-          : `No item in the library has the number ${listed} that the reference list gives.`;
-      }
-      // A citation by number is not matched to an item without that number.
-      if (own && (result.status === 'matched' || result.status === 'ambiguous' || result.status === 'year')) {
-        return { ref, status: 'possible', item: null, confidence: 0, candidates: result.candidates, note };
-      }
-      return Object.assign(result, { note });
+      const note = present
+        ? `The reference list gives the number ${listed}, but the item with that number has other authors or another year.`
+        : `No item in the library has the number ${listed} that the reference list gives.`;
+      return Object.assign(result, { note: result.note ? `${result.note} ${note}` : note });
+    }
+
+    /** A citation by a number that no item has: it is not matched to an item
+        without that number. Offered are those that have the title its entry
+        gives, and those by the same name whose year fits, but none for
+        looking a little like it. */
+    function byOwnNumber(ref, own, result) {
+      const without = `No item in the library has the number ${own}`;
+      const fits = result.status !== 'possible' && result.status !== 'none';
+      const candidates = fits ? result.candidates : result.candidates.filter((c) => c.entryConfirmed);
+      if (!candidates.length) return nothing(ref, `${without}.`);
+      const note = fits ? `${without}; items by the same name and year are only offered.` : `${without}, but one has the title that the reference list gives.`;
+      return { ref, status: 'possible', item: null, confidence: 0, candidates, note };
     }
 
     return { match };
@@ -407,6 +513,21 @@
      creators, year, title or number ("TR-11-01", "SSMFS 2008:21");
      creators count for more, and earlier hits.
      --------------------------------------------------------------------- */
+
+  // What each item of a library is looked for in, made once for each library:
+  // in a large one it takes a moment, so the page has it made (prepareSearch)
+  // before anybody types.
+  const searched = new WeakMap();
+  function searchTexts(library) {
+    if (!searched.has(library)) {
+      searched.set(library, library.map((item) => {
+        const names = fold([...item.authors, ...item.editors].join(' '));
+        return { item, names: names.length, text: `${names} ${item.year || ''} ${fold(item.title || '')} ${fold((item.csl && item.csl.number) || '')}` };
+      }));
+    }
+    return searched.get(library);
+  }
+
   function searchLibrary(library, query, limit = 8) {
     const words = fold(query).split(' ').filter(Boolean);
     if (!words.length) return [];
@@ -417,20 +538,18 @@
         .sort((a, b) => a.itemId - b.itemId).slice(0, limit);
     }
     const scored = [];
-    for (const item of library) {
-      const names = fold([...item.authors, ...item.editors].join(' '));
-      const hay = `${names} ${item.year || ''} ${fold(item.title || '')} ${fold((item.csl && item.csl.number) || '')}`;
+    for (const { item, names, text } of searchTexts(library)) {
       let score = 0;
       let ok = true;
       for (const w of words) {
-        const at = hay.indexOf(w);
+        const at = text.indexOf(w);
         if (at < 0) { ok = false; break; }
-        score += (at < names.length ? 3 : 1) + w.length / 10;
+        score += (at < names ? 3 : 1) + w.length / 10;
       }
       if (ok) scored.push([item, score]);
     }
     return scored.sort((a, b) => (b[1] - a[1]) || (a[0].itemId - b[0].itemId)).slice(0, limit).map(([item]) => item);
   }
 
-  return { createMatcher, searchLibrary, jaroWinkler, nameSimilarity, LEVELS };
+  return { createMatcher, searchLibrary, prepareSearch: searchTexts, jaroWinkler, nameSimilarity, LEVELS };
 }));

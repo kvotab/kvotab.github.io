@@ -42,8 +42,12 @@ folder.
 | `js/zoterify-match.js` | matching each citation to the item of the library it means, and how sure that is |
 | `js/zoterify-zotero.js` | reading Zotero's database (`zotero.sqlite`, with its write-ahead log) through sql.js |
 | `js/zoterify-docx.js` | editing the Word document in place, as Track Changes would |
-| `js/zoterify-ui.js` | the page: the analysis, the choices made while reviewing, and saving |
+| `js/zoterify-entry.js` | an entry of the reference list read as an item, for the file of missing works that Zotero imports |
+| `js/zoterify-choices.js` | what is decided in a review: what each decision means for the library as it is, the way back from it, and which of those kept are for a document |
+| `js/zoterify-keep.js` | what the browser keeps for the next visit: the decisions, and the way to the two files |
+| `js/zoterify-ui-*.js`, `js/zoterify-ui.js` | the page, in nine files; the first of them, `zoterify-ui-core.js`, says what is in each and how they share it |
 | `css/zoterify.css` | the page's layout |
+| `example/` | the example the page opens: an invented report and a library to go with it, and `build-example.py`, which makes them |
 | `tests/` | the tests, with a fixture document and Zotero library in `tests/fixtures/` |
 
 The SKB Reference Checker (`skbref.html`) uses `zoterify-parse.js`,
@@ -54,6 +58,9 @@ The SKB Reference Checker (`skbref.html`) uses `zoterify-parse.js`,
 ```sh
 node zoterify/tests/test-parse.js
 node zoterify/tests/test-match.js
+node zoterify/tests/test-entry.js
+node zoterify/tests/test-choices.js
+node zoterify/tests/test-ui-files.js # the page script's files against their rules
 (cd zoterify/tests && npm install --no-save sql.js@1.14.2 && node test-zotero.js)
 python3 zoterify/tests/test-ui.py    # needs a server and a headless Chrome
 ```

@@ -64,6 +64,7 @@ check('an editor stands in for authors', result(balanced, ref(['Eriksson'], '200
 check('an acronym for an organisation', result(balanced, ref(['IPCC'], '2022')), ['matched', 'IPCC22', ['IPCC22']]);
 check('an organisation with its acronym given', result(balanced, ref(['Intergovernmental Panel on Climate Change'], '2022', { aliases: ['IPCC'] })), ['matched', 'IPCC22', ['IPCC22']]);
 check('two items fit: ambiguous', result(balanced, ref(['Jones'], '2020')), ['ambiguous', 'JONES20A', ['JONES20A', 'JONES20B']]);
+check('... of two titles, they are not said to be one work', balanced.match(ref(['Jones'], '2020')).note || '', '');
 check('the reference list entry names one: matched to it',
   result(balanced, ref(['Jones'], '2020', { entry: { authors: ['Jones'], text: 'Jones A, 2020. Copper corrosion under reducing conditions. Corrosion Science 5.' } })),
   ['matched', 'JONES20B', ['JONES20B', 'JONES20A']]);
@@ -124,7 +125,10 @@ const LIB2 = [
   check('SKB 2011 alone could be any of three', how(first('(SKB 2011)')), ['ambiguous', 'SR11', ['SR11', 'R1105', 'SKBX11']]);
   check('a number no item has: only an item without a number is offered, not other SKB reports of 2011',
     how(first('(SKB TR-11-09)')), ['possible', null, ['SKBX11']]);
-  check('... with a note saying so', /TR-11-09/u.test(skb.match(first('(SKB TR-11-09)')).note), true);
+  check('... with a note saying so', skb.match(first('(SKB TR-11-09)')).note, 'No item in the library has the number TR-11-09; items by the same name and year are only offered.');
+  check('... and nothing for looking a little like it: an item of another year, or of any where the number tells none',
+    [how(first('(SKB TR-05-11)')), how(first('(SKBdoc 1282959)')), skb.match(first('(SKBdoc 1282959)')).note], [['none', null, []], ['none', null, []], 'No item in the library has the number SKBdoc 1282959.']);
+  check('... nor one just out, which only a work in press may be', M.createMatcher([...LIB2, item('NEW', ['SKB'], String(new Date().getFullYear()), 'A report just out')], { all: true, byTitle: true }).match(first('(SKBdoc 1282959)')).candidates, []);
   check('another organisation\'s report of the same number is not SKB\'s', how(first('(SKB TR-12-01)'))[1], null);
   check('a designation names its item', how(first('(SSMFS 2008:21)')), ['matched', 'SSM0821', ['SSM0821']]);
   check('... also written "SSMFS (2008:21)"', how(first('as in SSMFS (2008:21).')), ['matched', 'SSM0821', ['SSM0821']]);
@@ -185,12 +189,114 @@ const LIB2 = [
       'Other references', 'Smith J, 2020. Buffer erosion.'])[1], 'SR11');
 }
 
+/* ---- the title in the reference list (byTitle), and every candidate (all) --------- */
+{
+  const lib = [
+    item('HURST69', ['Hurst', 'Clark', 'Brauer'], '1969', 'The skin effect in producing wells'),
+    item('CHEN11', ['Chen', 'Brouwers'], '2011', 'A method for predicting the alkali concentrations in pore solution'),
+    item('NILS15', ['Nilsson'], '2015', 'Bentonite swelling pressure in saline water'),
+    item('NILS15B', ['Nilsson'], '2015', 'Copper corrosion by sulphide in repository groundwater'),
+    item('PAQUET15', ['Paquet', 'Etherington', 'Bailey'], '2015', 'ICRP Publication 130: Occupational Intakes of Radionuclides: Part 1'),
+    item('IAEA96', [], '1996', 'International basic safety standards for protection against ionizing radiation'),
+    item('OHM1404', ['Öhman', 'Follin', 'Odén'], '2014', 'SR-PSU Hydrogeological modelling. TD11 – Temperate climate conditions', { csl: Object.assign({ number: 'P-14-04' }, SKB_) }),
+    item('OHM1405', ['Öhman', 'Vidstrand'], '2014', 'SR-PSU Bedrock hydrogeology. TD12 – Water-supply wells in rock', { csl: Object.assign({ number: 'P-14-05' }, SKB_) }),
+    item('LUND12', ['Lund'], '2012', 'Diffusion of helium through bentonite'),
+    item('LUND13', ['Lund'], '2013', 'Swelling of montmorillonite under load in dilute water'),
+    ...Array.from({ length: 12 }, (_, k) => item(`BERG${k}`, ['Bergman'], String(2001 + k), `Work number ${'abcdefghijkl'[k]} on the chemistry of deep groundwater`)),
+    item('TWICE1', ['Holm'], '2010', 'One and the same work on copper'),
+    item('TWICE2', ['Holm'], '2010', 'One and the same work on copper'),
+  ];
+  const wide = M.createMatcher(lib, { level: 'balanced', yearTolerance: 1, all: true, byTitle: true });
+  const plain = M.createMatcher(lib, { level: 'balanced', yearTolerance: 1 });
+  const list = ['References', 'Hursh J, Neuman W, Toribara T, 1969. Oral ingestion of uranium by man. Health Physics 17.', 'Chen J, Lariviere D, Timmins R, 2011. Estimation of uranium GI absorption fractions for children and adults.',
+    'Nilsson M, 2015. Copper corrosion by sulphide in repository groundwater. Corrosion Science.', 'ICRP, 2015. Occupational Intakes of Radionuclides: Part 1. ICRP Publication 130.',
+    'IAEA, 1996. International basic safety standards for protection against ionizing radiation. Vienna.', 'Öhman J, Follin S, Odén M, 2014. SR-PSU Hydrogeological modelling. TD11 – Temperate climate conditions. SKB P-14-04, Svensk Kärnbränslehantering AB.',
+    'Öhman J, Vidstrand P, 2014. SR-PSU Bedrock hydrogeology. TD12 – Water-supply wells in rock. SKB P-14-05, Svensk Kärnbränslehantering AB.',
+    'Lund A, 2011. Colloid transport in fractures of crystalline rock. Journal of Hydrology.', 'Lund A, 2013. Diffusion of helium through bentonite. Clays.', 'Holm L, 2010. One and the same work on copper.'];
+  const refsIn = (text, entries = list) => P.parseDocument([text, ...entries].map((t) => ({ text: t, story: 'body' }))).refs;
+  const seen = (m, text, entries) => refsIn(text, entries).map((r) => m.match(r)).map((x) => [x.status, x.item ? x.item.key : null, x.candidates.map((c) => c.item.key)]);
+  const says = (text) => refsIn(text).map((r) => wide.match(r).note || '');
+  check('without the option an item of another title is linked, by its name and year', seen(plain, 'Uranium (Hursh et al. 1969).'), [['matched', 'HURST69', ['HURST69']]]);
+  check('with it, it is only offered', seen(wide, 'Uranium (Hursh et al. 1969; Chen et al. 2011).'), [['possible', null, ['HURST69']], ['possible', null, ['CHEN11']]]);
+  check('... with a note that says why', says('Uranium (Hursh et al. 1969).'), ['The authors and the year fit an item, but the title in the reference list is another.']);
+  check('... and linked where there is no entry to go by', seen(wide, 'Uranium (Hursh et al. 1969).', []), [['matched', 'HURST69', ['HURST69']]]);
+  check('the right title of two still links', seen(wide, 'Corrosion (Nilsson 2015).'), [['matched', 'NILS15B', ['NILS15B', 'NILS15']]]);
+  check('a work under another first name, or under none, is found by its title and offered first',
+    refsIn('Doses (ICRP 2015; IAEA 1996).').map((r) => { const x = wide.match(r); return [x.status, x.candidates[0].item.key, x.candidates[0].by, x.note]; }),
+    [['possible', 'PAQUET15', 'title', 'Its title in the reference list is that of an item under another name or year.'],
+      ['possible', 'IAEA96', 'title', 'Its title in the reference list is that of an item under another name or year.']]);
+  check('... and under another year', seen(wide, 'Helium (Lund 2013).'), [['possible', null, ['LUND12', 'LUND13']]]);
+  check('items that fit loosely and have another title are near it, not offers for it',
+    refsIn('Colloids (Lund 2011).').map((r) => { const x = wide.match(r); return [x.status, x.candidates.length, x.near.map((c) => c.item.key)]; }), [['none', 0, ['LUND12']]]);
+  // The entries of one citation, its list otherwise of no use to it.
+  const others = ['Holm L, 2010. One and the same work on copper.', 'Bergman L, 2003. Work number c on the chemistry of deep groundwater.'];
+  const one = (text, ...entries) => { const x = wide.match(refsIn(text, ['References', ...entries, ...others])[0]); return [x.status, x.item ? x.item.key : null, x.candidates.map((c) => c.item.key), x.note || '']; };
+  const ANOTHER = 'The authors and the year fit an item, but the title in the reference list is another.';
+  check('one word of five in common is still another title', one('(Lund 2013)', 'Lund A, 2013. Filtration of dilute suspensions by crystalline rock.'), ['possible', null, ['LUND13'], ANOTHER]);
+  check('... an entry of hardly a word says nothing of the title', one('(Lund 2013)', 'Lund A, 2013. In press.'), ['matched', 'LUND13', ['LUND13'], '']);
+  check('several items of which none has the title: a choice that says so', one('(Nilsson 2015)', 'Nilsson M, 2015. Colloid transport in fractures of crystalline rock. Journal of Hydrology.'),
+    ['ambiguous', 'NILS15', ['NILS15', 'NILS15B'], 'None of the items has the title that the reference list gives.']);
+  check('a title in the library under neither the name nor the year is not offered, nor is half a title',
+    [one('(Smith 1999)', 'Smith J, 1999. Diffusion of helium through bentonite. Clays.'), one('(Smith 2012)', 'Smith J, 2012. Diffusion of radon through concrete. Building Research.')], [['none', null, [], ''], ['none', null, [], '']]);
+  check('what the title says and what the number says are both told', one('(Hursh et al. 1969)', 'Hursh J, Neuman W, Toribara T, 1969. Oral ingestion of uranium by man. SKB TR-69-01, Svensk Kärnbränslehantering AB.'),
+    ['possible', null, ['HURST69'], `${ANOTHER} No item in the library has the number TR-69-01 that the reference list gives.`]);
+  check('a citation by a number that no item has is offered the item with the title its entry gives',
+    one('(SKB TR-12-30)', 'Smith J, 2012. Diffusion of helium through bentonite. SKB TR-12-30, Svensk Kärnbränslehantering AB.'),
+    ['possible', null, ['LUND12'], 'No item in the library has the number TR-12-30, but one has the title that the reference list gives.']);
+  const deep = M.createMatcher([item('DEEP1', ['Norden'], '2010', 'Copper in deep groundwater at Forsmark'), item('DEEP2', ['Holm'], '2010', 'Copper in deep groundwater')], { level: 'balanced', yearTolerance: 1, all: true, byTitle: true });
+  check('of two such titles the one with a name and the year of the entry comes first', seen(deep, '(Berg & Holm 2010)', ['References', 'Berg A, Holm B, 2010. Copper in deep groundwater at Forsmark. Report.', ...others]), [['possible', null, ['DEEP2', 'DEEP1']]]);
+  check('one work twice in the library: a choice that says so', [seen(wide, '(Holm 2010)'), says('(Holm 2010)')], [[['ambiguous', 'TWICE1', ['TWICE1', 'TWICE2']]], ['One work, which the library has more than once.']]);
+  check('a citation that two entries fit is not linked: what each leads to is offered', [seen(wide, 'Flow (Öhman 2014).'), says('Flow (Öhman 2014).')],
+    [[['ambiguous', 'OHM1404', ['OHM1404', 'OHM1405']]], ['The reference list has 2 works that this may be.']]);
+  check('... but by its co-authors it is one of them', seen(wide, 'Flow (Öhman & Vidstrand 2014; Öhman et al. 2014).'), [['matched', 'OHM1405', ['OHM1405']], ['matched', 'OHM1404', ['OHM1404']]]);
+  check('... and where only one of the two is in the library, that is offered and not linked', seen(wide, 'Sorption (Lund 2012).', ['References', 'Lund A, 2012. Diffusion of helium through bentonite.',
+    'Lund A, 2012. Colloid transport in fractures of crystalline rock.', 'Holm L, 2010. One and the same work on copper.']), [['ambiguous', 'LUND12', ['LUND12']]]);
+  const HELIUM = 'Lund A, 2012. Diffusion of helium through bentonite. Report of the University of Lund, Sweden.';
+  check('... two entries that lead to one item are linked to it where it has the title of both', one('(Lund 2012)', HELIUM, 'Lund A, 2012. Diffusion of helium through bentonite. Clays and Clay Minerals, Boulder.'), ['matched', 'LUND12', ['LUND12'], '']);
+  const DATA = 'Data report for the safety assessment SR-Site';
+  check('... or where it has the number of one and the title of the other', P.parseDocument(['(SKB 2010)', 'References', `SKB, 2010. ${DATA}. SKB TR-10-52, Svensk Kärnbränslehantering AB.`, `SKB, 2010. ${DATA}. Main volume, with every appendix, figure and table, printed at Stockholm in two colours.`, ...others]
+    .map((text) => ({ text, story: 'body' }))).refs.map((r) => { const x = M.createMatcher(LIB2, { all: true, byTitle: true }).match(r); return [r.entries.length, x.status, x.item.key]; }), [[2, 'matched', 'DATA10']]);
+  check('... and where it has half of the title of one, it is offered', one('(Lund 2012)', HELIUM, 'Lund A, 2012. Diffusion of radon through concrete walls. Building Research.'),
+    ['ambiguous', 'LUND12', ['LUND12'], 'The reference list has 2 works that this may be.']);
+  check('... with what the other entry may be', one('(Lund 2012)', HELIUM, 'Lund A, Nilsson M, 2012. Copper corrosion by sulphide in repository groundwater.', 'Lund A, 2012. Copper corrosion by sulphide in repository groundwater. With Nilsson, M.')[2], ['LUND12', 'NILS15B']);
+  // Two works of the same authors and year on the same subject: the entry has one's title word for word.
+  const pair = [
+    item('ISA1', ['Loon', 'Glaus', 'Stall'], '1997', 'Sorption of isosaccharinic acid. A cellulose degradation product, on cement'),
+    item('ISA2', ['Loon', 'Glaus', 'Stall'], '1997', 'Alkaline degradation of cellulose: concentration of isosaccharinic acid in cement'),
+    item('SITE1', ['Norden'], '2008', 'Site investigation'),
+    item('SITE2', ['Norden'], '2008', 'Groundwater flow in the rock at Forsmark'),
+    item('LONG1', ['Omberg'], '2009', 'Water flow in a deep borehole at Laxemar'),
+    item('LONG2', ['Omberg'], '2009', 'Water flow in a deep borehole at Laxemar, with the results of 2008'),
+  ];
+  const [asked, linked] = [{ all: true }, { all: true, byTitle: true }].map((o) => M.createMatcher(pair, Object.assign({ level: 'balanced', yearTolerance: 1 }, o)));
+  const isa = ['References', 'van Loon L R, Glaus M A, Stall S, 1997. Sorption of isosaccharinic acid, a cellulose degradation product, on cement. Environmental Science 31.',
+    'Norden S, 2008. Site investigation of groundwater flow in the rock at Laxemar and Forsmark. Report.', 'Omberg A, 2009. Water flow in a deep borehole at Laxemar, with the results of 2008. Report.'];
+  check('of two on one subject, without the option: a choice', seen(asked, '(Loon et al. 1997)', isa), [['ambiguous', 'ISA1', ['ISA1', 'ISA2']]]);
+  check('... with it, the one whose title the entry has word for word', seen(linked, '(Loon et al. 1997)', isa), [['matched', 'ISA1', ['ISA1', 'ISA2']]]);
+  check('... a title of a few words does not settle it: it may be the beginning of another', seen(linked, '(Norden 2008)', isa)[0][0], 'ambiguous');
+  check('... of a title and a longer one that begins with it, the longer', seen(linked, '(Omberg 2009)', isa)[0].slice(0, 2), ['matched', 'LONG2']);
+  check('... one work entered twice is still a choice', seen(wide, '(Holm 2010)')[0][0], 'ambiguous');
+
+  // "Lund, Berg, et al. 2015": the co-author is named to tell it from another of Lund's.
+  const lunds = M.createMatcher([item('LB15', ['Lund', 'Berg', 'Holm'], '2015', 'Thorium in urine'), item('LN15', ['Lund', 'Norden', 'Lind'], '2015', 'Uranium in urine')], { level: 'balanced', yearTolerance: 1, all: true, byTitle: true });
+  check('a co-author named before "et al." tells two works apart in the library too', ['(Lund, Berg, et al. 2015)', '(Lund, Norden, et al. 2015)', '(Lund et al. 2015)'].map((t) => seen(lunds, t, [])[0].slice(0, 2)),
+    [['matched', 'LB15'], ['matched', 'LN15'], ['ambiguous', 'LB15']]);
+
+  check('the first few candidates, or all of them', [plain, wide].map((m) => m.match(refsIn('(Bergman 1980)', [])[0]).candidates.length), [5, 12]);
+  check('a given name in front tells namesakes apart as one after does', [P.findInParagraph('(C. Vallery 2001)'), P.findInParagraph('(Marc Q. Vallery 2001)')]
+    .map((g) => M.createMatcher(LIB2).match(g[0].refs[0]).item.key), ['VALLC01', 'VALLM01']);
+}
+
 /* ---- picking by hand -------------------------------------------------------- */
 check('by report number', M.searchLibrary(LIB2, 'TR-11-01').map((i) => i.key), ['SR11']);
 check('by author and title words', M.searchLibrary(LIB, 'jones copper').map((i) => i.key), ['JONES20B']);
 check('with accents or without', M.searchLibrary(LIB, 'ohman sfr').map((i) => i.key), ['OHMAN14']);
 check('by year', M.searchLibrary(LIB, 'smith 2020').map((i) => i.key), ['SMITH20']);
 check('every word must be found', M.searchLibrary(LIB, 'jones nothing'), []);
+check('as many as asked for', [M.searchLibrary(LIB, 'in', 2).length, M.searchLibrary(LIB, 'in', Infinity).length], [2, 8]);
+check('... eight unasked', M.searchLibrary(Array.from({ length: 12 }, (_, k) => item(`M${k}`, ['Lind'], '2001', 'Ice')), 'lind').length, 8);
+check('by the number of any organisation', ['posiva 12-01', 'report 2008:12'].map((q) => M.searchLibrary(LIB2, q).map((i) => i.key)), [['POS12'], ['SKI0812']]);
+check('authors before titles', M.searchLibrary([item('ICE', ['Lind'], '2001', 'The berg of ice'), item('BERG', ['Berg'], '2001', 'Lakes')], 'berg').map((i) => i.key), ['BERG', 'ICE']);
 
 console.log(`${checks} checks`);
 if (failures.length) {

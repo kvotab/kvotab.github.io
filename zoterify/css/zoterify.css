@@ -46,7 +46,8 @@
   z-index: 1;
 }
 .zf-resize::after { content: ''; width: 3px; border-radius: 2px; transition: background 0.15s; }
-.zf-resize:hover::after, .zf-resize.active::after { background: var(--color-kvot-accent); }
+.zf-resize:hover::after, .zf-resize.active::after, .zf-resize:focus-visible::after { background: var(--color-kvot-accent); }
+.zf-resize:focus-visible { outline: none; }
 
 /* ---- a folding section -------------------------------------------------- */
 .zf-sec { margin: 0 0 4px; }
@@ -99,7 +100,14 @@
 
 .zf-slider { margin: 0 0 8px; }
 .zf-slider label { display: block; margin: 0 0 1px; }
-.zf-slider input[type="range"] { width: 100%; margin: 2px 0 0; }
+/* Drawn here: beside the accent colour the browser gives a dark page a white
+   track. It is not filled up to the knob: these are choices, not amounts. */
+.zf-slider input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 18px; margin: 2px 0 0; background: none; cursor: pointer; }
+.zf-slider input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--input-border); }
+.zf-slider input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--input-border); }
+.zf-slider input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%; background: var(--color-kvot-accent); }
+.zf-slider input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--color-kvot-accent); }
+.zf-slider input[type="range"]:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 1px; border-radius: 9px; }
 .zf-ticks { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--text-muted); }
 
 /* ---- the (i): at the right-hand end of a heading, a label or a checkbox --
@@ -110,7 +118,6 @@
 .zf-label-line label { margin: 0; }
 .zf-check-line { align-items: flex-start; margin: 0 0 6px; }
 .zf-check-line .zf-check { margin: 0; }
-.zf-actions .kvot-info-slot { margin-left: auto; }
 
 .zf-drop {
   border: 1px dashed var(--input-border);
@@ -123,6 +130,9 @@
   line-height: 1.5;
   transition: border-color 0.15s, background 0.15s;
 }
+/* With a file open its box comes first, and the way to another is a line. */
+.zf-sec.has-file .zf-drop { padding: 4px 8px; border-color: transparent; text-align: left; }
+.zf-sec.has-file .zf-drop > span:first-child { color: var(--text-muted); }
 .zf.dragging .zf-drop { border-color: var(--color-kvot-accent); background: var(--bg-secondary); color: var(--text-primary); }
 
 .zf-file {
@@ -137,10 +147,47 @@
 }
 .zf-file .zf-file-name { font-weight: 600; color: var(--text-primary); }
 .zf-file .zf-file-meta { color: var(--text-secondary); }
+.zf-file .zf-btn { margin-top: 5px; }
 .zf-file .zf-file-warn { color: var(--text-primary); border-left: 3px solid var(--color-kvot-bright); padding-left: 6px; margin-top: 3px; }
 
 /* ---- buttons ------------------------------------------------------------ */
-.zf-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+/* At the foot of the column: the two steps, the exports and the (i), in one
+   line as narrow as the column goes. */
+.zf-actions { position: relative; display: flex; gap: 6px; align-items: center; }
+.zf-actions .zf-btn { padding-left: 9px; padding-right: 9px; white-space: nowrap; }
+.zf-actions > .kvot-info-slot { margin-left: auto; }
+.zf-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 15;
+  box-sizing: border-box;
+  max-width: 22rem;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  box-shadow: 0 6px 22px var(--shadow-color);
+}
+.zf-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  font: 12px/1.4 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.zf-menu button b { display: block; font-weight: 600; }
+.zf-menu button span { color: var(--text-secondary); font-size: 11px; }
+.zf-menu button:hover:not(:disabled), .zf-menu button:focus-visible { background: var(--bg-secondary); outline: none; }
+.zf-menu button:focus-visible { box-shadow: inset 0 0 0 2px var(--color-kvot-bright); }
+.zf-menu button:disabled { opacity: 0.55; cursor: default; }
+.zf-menu-head { margin: 4px 0 2px; padding: 6px 8px 2px; border-top: 1px solid var(--border-color); color: var(--text-muted); font-size: 11px; line-height: 1.4; }
 .zf-btn {
   padding: 5px 14px;
   border: 1px solid transparent;
@@ -154,7 +201,20 @@
 .zf-btn.small { padding: 3px 8px; font-size: 11px; font-weight: 400; }
 .zf-btn.tiny { padding: 1px 7px; font-size: 11px; font-weight: 400; border-radius: 4px; }
 .zf-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.zf-btn:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 1px; }
+.zf-btn:focus-visible, .zf-link:focus-visible, .zf-chip:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 1px; }
+/* A button that reads as a link: a place to go to, a list to unfold. */
+.zf-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link-color);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.zf-link:hover { text-decoration-color: currentColor; }
 
 .zf-progress { height: 4px; margin-top: 8px; border-radius: 2px; background: var(--border-color); overflow: hidden; }
 .zf-progress > div { height: 100%; width: 0; background: var(--color-kvot-accent); transition: width 0.15s; }
@@ -188,9 +248,10 @@
   margin-left: -8px;
   padding-left: 8px;
 }
-/* The bar: the tabs scroll sideways when they do not fit; the full window's
-   buttons at its end stay put (kvot-fullwin.css), and in the full window
-   the kvot mark goes home from its start. */
+/* The bar: the tabs move sideways when they do not fit, by a button at an end
+   while there are more that way, the row faded under it; the full window's
+   buttons at the bar's end stay put (kvot-fullwin.css), and in the full
+   window the kvot mark goes home from its start. */
 .zf-tabbar {
   display: flex;
   align-items: stretch;
@@ -210,10 +271,36 @@
   padding: 6px 10px 0;
   overflow-x: auto;
   overflow-y: hidden;
-  /* a tab cut off where the buttons begin fades out (only its padding when all fit) */
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 14px);
-  mask-image: linear-gradient(to left, transparent, #000 14px);
+  scrollbar-width: none;
 }
+.zf-tabs::-webkit-scrollbar { display: none; }
+.zf-tabs.more-back, .zf-tabs.more-on {
+  --back: transparent 16px, #000 46px;
+  --on: #000 calc(100% - 46px), transparent calc(100% - 16px);
+}
+.zf-tabs.more-back { -webkit-mask-image: linear-gradient(to right, var(--back)); mask-image: linear-gradient(to right, var(--back)); }
+.zf-tabs.more-on { -webkit-mask-image: linear-gradient(to right, var(--on)); mask-image: linear-gradient(to right, var(--on)); }
+.zf-tabs.more-back.more-on { -webkit-mask-image: linear-gradient(to right, var(--back), var(--on)); mask-image: linear-gradient(to right, var(--back), var(--on)); }
+.zf-tabs-wrap { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
+.zf-tabs-go {
+  position: absolute;
+  top: 6px;
+  bottom: 2px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.zf-tabs-go.back { left: 0; }
+.zf-tabs-go.on { right: 0; }
+.zf-tabs-go:hover { background: var(--bg-primary); color: var(--text-primary); }
 .zf-tabbar > .kvot-fullwin, .zf-tabbar > .kvot-fullwin-home { padding: 3px 0 1px; }
 .zf-tabbar > .kvot-fullwin { padding-right: 8px; }
 .zf-tabbar > .kvot-fullwin > button:hover { background: var(--bg-primary); }
@@ -248,37 +335,97 @@
   text-align: center;
 }
 .zf-tabs .zf-count.attention { background: var(--color-kvot-bright); color: var(--on-bright); }
+/* A tab's page: its bar at the top stays, what is under it scrolls. */
 .zf-pane {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
-  padding: 10px 14px 24px;
+  display: flex;
+  flex-direction: column;
   background: var(--bg-primary);
 }
-/* The line at the top of a result tab, with its (i) at the right: of the
-   tables in Resolved and All citations, and in the other two over the
-   right-hand edge of a card's content (64rem inside 4px border + 10px). */
-.zf-toolbar { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 10px; }
-.zf-toolbar.zf-measure { max-width: calc(64rem + 14px); }
-.zf-toolbar .zf-summary { margin: 0; }
-.zf-empty { margin: 0; padding: 24px 12px 40px; color: var(--text-muted); font-size: 12px; line-height: 1.6; max-width: 46rem; }
+.zf-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 14px 24px; }
+.zf-toolbar { flex: 0 0 auto; display: flex; align-items: flex-start; gap: 10px; min-height: 18px; padding: 8px 14px 6px; }
+.zf-toolbar:has(> :not(.zf-spacer, .kvot-info-slot):not([hidden])) { border-bottom: 1px solid var(--border-color); }
+.zf-toolbar > .kvot-info-slot { margin-top: 3px; }
+.zf-bar-main { flex: 1 1 26rem; min-width: 0; }
+.zf-bar-main:not([hidden]) ~ .zf-spacer { display: none; } /* the bar takes the room itself */
+.zf-empty { margin: 0; padding: 24px 14px 40px; color: var(--text-muted); font-size: 12px; line-height: 1.6; max-width: 46rem; }
+.zf-scroll .zf-empty { padding-left: 0; }
 
-/* ---- summary ------------------------------------------------------------ */
-.zf-summary {
+/* The filters over a table. */
+.zf-filters { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 12px; color: var(--text-secondary); }
+.zf-filters input, .zf-filters select { padding: 3px 6px; border: 1px solid var(--input-border); border-radius: 4px; font-size: 12px; max-width: 100%; }
+.zf-filters input { width: 17rem; }
+
+/* ---- how far the review has come ------------------------------------------ */
+.zf-summary { max-width: 44rem; font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
+.zf-summary b { font-weight: 700; color: var(--text-primary); }
+.zf-far { font-size: 13px; }
+.zf-bar { display: flex; height: 5px; margin: 4px 0; border-radius: 3px; background: var(--border-color); overflow: hidden; }
+.zf-bar .ok { background: var(--accent-success); }
+.zf-bar .stays { background: var(--text-muted); }
+.zf-far-note { font-size: 11px; color: var(--text-muted); }
+
+.zf-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.zf-summary + .zf-chips { margin: 7px 0 2px; }
+.zf-chip {
+  padding: 2px 5px 2px 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 11px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: 11.5px/1.5 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.zf-chip:hover { color: var(--text-primary); border-color: var(--input-border); }
+.zf-chip[aria-pressed="true"] { background: var(--bg-secondary); border-color: var(--input-border); color: var(--text-primary); font-weight: 600; }
+.zf-chip.apart { border-style: dashed; }
+.zf-chip .zf-count { margin-left: 5px; font-weight: 600; font-size: 10.5px; color: var(--text-primary); padding: 0 5px; border-radius: 8px; background: var(--border-color); }
+
+.zf-undo { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; color: var(--text-secondary); }
+.zf-undo > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 18rem; }
+.zf-offer {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 12px;
-}
-.zf-stat {
-  padding: 6px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
+  gap: 6px 10px;
+  align-items: center;
+  margin: 8px 14px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--color-kvot-bright);
+  border-radius: 6px;
   background: var(--bg-surface);
-  min-width: 7em;
+  font-size: 12px;
+  line-height: 1.45;
+  max-width: 64rem;
 }
-.zf-stat b { display: block; font: 700 1.2rem var(--font-mono); color: var(--text-primary); }
-.zf-stat span { font-size: 11px; color: var(--text-secondary); }
+
+/* ---- the start of a visit --------------------------------------------------- */
+.zf-steps { list-style: none; counter-reset: step; margin: 8px 0 14px; padding: 0; max-width: 40rem; }
+.zf-steps li { counter-increment: step; display: grid; grid-template-columns: 2.1rem minmax(0, 1fr); gap: 0 10px; padding: 12px 0; border-top: 1px solid var(--border-color); }
+.zf-steps li:first-child { border-top: 0; }
+.zf-steps li::before {
+  content: counter(step);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 1.9rem;
+  height: 1.9rem;
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  color: var(--text-muted);
+  font: 600 13px var(--font-sans);
+}
+.zf-steps li.now::before { background: var(--accent-fill); border-color: transparent; color: #fff; }
+.zf-steps li.done::before { content: '✓'; border-color: var(--accent-success); color: var(--accent-success); }
+.zf-steps b { font-size: 14px; color: var(--text-primary); }
+.zf-steps li:not(.now, .done) b { color: var(--text-secondary); }
+.zf-steps p { margin: 2px 0 0; color: var(--text-secondary); font-size: 12.5px; line-height: 1.55; }
+.zf-steps p b { font-size: inherit; }
+.zf-step-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.zf-example { max-width: 40rem; margin: 0 0 6px; color: var(--text-secondary); font-size: 12.5px; line-height: 1.55; }
 
 /* ---- a citation to review ----------------------------------------------- */
 .zf-group-title { margin: 14px 0 6px; font: 700 0.95rem var(--font-sans); color: var(--text-primary); }
@@ -292,15 +439,26 @@
   border-radius: 6px;
   background: var(--bg-primary);
   max-width: 64rem;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 11rem;
 }
-.zf-item.amb { border-left-color: var(--color-kvot-primary); }
-[data-theme="dark"] .zf-item.amb { border-left-color: var(--color-kvot-bright); }
-.zf-item.sug { border-left-color: var(--color-kvot-bright); }
+.zf-item:focus { outline: none; }
+.zf-item:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 1px; }
+.zf-item.ok { border-left-color: var(--accent-success); }
+.zf-item.amb, .zf-item.sug { border-left-color: var(--color-kvot-bright); }
 .zf-item.none { border-left-color: var(--color-kvot-accent); }
 .zf-item-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
 .zf-cite { font-weight: 700; color: var(--text-primary); }
 .zf-kind { font-size: 11px; color: var(--text-secondary); }
 .zf-where { font-size: 11px; color: var(--text-muted); }
+.zf-quiet { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+/* The places a reference is cited, unfolded; and a list's entry in a card. */
+.zf-places { list-style: none; margin: 6px 0 0; padding: 6px 8px; max-height: 15rem; overflow-y: auto; border-radius: 5px; background: var(--bg-surface); font-size: 11.5px; line-height: 1.5; color: var(--text-secondary); }
+.zf-places li { display: grid; grid-template-columns: 4.2rem minmax(0, 1fr); gap: 8px; padding: 2px 0; }
+.zf-places li > button { text-align: left; align-self: start; }
+.zf-places mark { background: none; color: var(--text-primary); font-weight: 600; }
+.zf-entry { display: block; margin: 2px 0 0 10px; overflow-wrap: anywhere; }
+td .zf-entry { margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(--text-secondary); }
 .zf-spacer { flex: 1 1 auto; }
 .zf-context {
   margin: 5px 0 0;
@@ -315,7 +473,7 @@
 .zf-cands { list-style: none; margin: 6px 0 0; padding: 0; }
 .zf-cands li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: 1.1rem minmax(0, 1fr) auto auto;
   gap: 8px;
   align-items: baseline;
   padding: 3px 0;
@@ -324,10 +482,17 @@
   line-height: 1.4;
 }
 .zf-cands li:first-child { border-top: 0; }
+.zf-cands li.zf-morerow { display: block; padding-left: calc(1.1rem + 8px); }
+/* The figure that takes an item from the keyboard. */
+.zf-digit { font: 11px var(--font-mono); color: var(--text-muted); }
+.zf-none { display: grid; grid-template-columns: 1.1rem auto; gap: 8px; align-items: baseline; justify-content: start; margin-top: 4px; }
+.zf-unfold { display: inline-block; margin-top: 6px; font-size: 11.5px; }
 .zf-conf { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); white-space: nowrap; }
 .zf-itemline { overflow-wrap: anywhere; }
 .zf-itemline .zf-year { color: var(--text-secondary); }
-.zf-itemline .zf-key { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); }
+.zf-itemline .zf-key { font-family: var(--font-mono); font-size: 10.5px; }
+.zf-facts { display: block; font-size: 11px; line-height: 1.45; color: var(--text-muted); }
+.zf-facts a { color: var(--link-color); }
 .zf-search { margin-top: 6px; display: flex; gap: 6px; align-items: center; }
 .zf-search input {
   flex: 1 1 auto;
@@ -338,8 +503,42 @@
   font-size: 12px;
 }
 
+/* ---- the document's text, its citations marked ------------------------------ */
+.zf-text { padding-left: 0; }
+.zf-p {
+  position: relative;
+  max-width: 52rem;
+  margin: 0;
+  padding: 3px 14px 3px 5.2rem;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 2.6rem;
+}
+.zf-p::before { content: attr(data-label); position: absolute; left: 14px; top: 5px; font-size: 10.5px; color: var(--text-muted); }
+.zf-p::before { font-weight: 400; }
+.zf-p.head { font-weight: 700; padding-top: 10px; }
+.zf-p.head::before { top: 12px; }
+.zf-p.list::before { top: 4px; }
+.zf-p.list { font-size: 12px; color: var(--text-secondary); }
+.zf-text .zf-group-title { margin-left: 14px; }
+.zf-uncited { padding: 0 5px; border-radius: 3px; background: var(--bg-secondary); color: var(--text-muted); font-size: 10.5px; white-space: nowrap; }
+.zf-m { border-bottom: 2px solid transparent; border-radius: 2px 2px 0 0; }
+.zf-text .zf-m { cursor: pointer; }
+.zf-m.ok { border-bottom-color: var(--accent-success); }
+.zf-m.sug { border-bottom-color: var(--color-kvot-bright); background: color-mix(in srgb, var(--color-kvot-bright) 24%, transparent); }
+.zf-m.none { border-bottom-color: var(--color-kvot-accent); background: color-mix(in srgb, var(--color-kvot-accent) 13%, transparent); }
+.zf-m.stays { border-bottom: 2px dashed var(--text-muted); }
+.zf-m.aside { border-bottom: 2px dotted var(--input-border); }
+.zf-text .zf-m:hover, .zf-m.open { background: color-mix(in srgb, var(--color-kvot-bright) 45%, transparent); }
+.zf-m:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 1px; }
+.zf-here { max-width: 52rem; padding: 4px 14px 8px 5.2rem; box-sizing: border-box; }
+.zf-here .zf-item { margin: 0; background: var(--bg-surface); content-visibility: visible; }
+
 /* ---- tables ------------------------------------------------------------- */
-.zf-table-wrap { overflow: auto; max-width: 100%; }
+.zf-table-wrap { max-width: 100%; }
 .zf-table { border-collapse: collapse; font-size: 12px; width: 100%; }
 .zf-table th, .zf-table td {
   padding: 4px 10px 4px 6px;
@@ -349,7 +548,7 @@
 }
 .zf-table th {
   position: sticky;
-  top: 0;
+  top: -10px; /* the room over the table in what scrolls */
   background: var(--bg-secondary);
   color: var(--text-primary);
   font-weight: 600;
@@ -363,7 +562,8 @@
 .zf-status-tag.ok { color: var(--accent-success); }
 .zf-status-tag.amb { color: var(--text-primary); }
 .zf-status-tag.sug { color: var(--text-primary); }
-.zf-status-tag.none { color: var(--color-kvot-accent); }
+.zf-status-tag.none { color: var(--accent-text); }
+.zf-status-tag.stays { color: var(--text-muted); }
 
 .zf-report {
   margin: 0 0 12px;
@@ -383,12 +583,22 @@
 /* ---- reference list ----------------------------------------------------- */
 .zf-refs h3 { margin: 14px 0 6px; font: 700 1rem var(--font-sans); color: var(--text-primary); }
 .zf-refs h3:first-child { margin-top: 2px; }
+.zf-refs h3:focus { outline: none; }
 .zf-refs p { font-size: 12px; line-height: 1.55; max-width: 64rem; }
 .zf-reflist { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.55; max-width: 64rem; }
 .zf-reflist li { margin: 0 0 4px; overflow-wrap: anywhere; }
 
 /* ---- help --------------------------------------------------------------- */
-.zf-help { max-width: 64rem; line-height: 1.65; }
+.zf-help { display: grid; grid-template-columns: 13rem minmax(0, 1fr); overflow: hidden; line-height: 1.65; }
+.zf-help-list { overflow-y: auto; padding: 14px 8px 24px 14px; border-right: 1px solid var(--border-color); font-size: 12px; line-height: 1.45; }
+.zf-help-list a { display: block; padding: 3px 6px; border-radius: 4px; color: var(--text-secondary); text-decoration: none; }
+.zf-help-list a:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.zf-help-text { overflow-y: auto; padding: 10px 20px 40px; }
+.zf-help-text > * { max-width: 50rem; }
+.zf-help-text h3:focus, .zf-help-text p:focus { outline: none; }
+.zf-help kbd { padding: 0 5px; border: 1px solid var(--border-color); border-bottom-width: 2px; border-radius: 4px; background: var(--bg-surface); font: 11px var(--font-mono); }
+.zf-help table { border-collapse: collapse; margin: 0 0 12px; font-size: 12.5px; }
+.zf-help td { padding: 3px 14px 3px 0; vertical-align: top; }
 .zf-help h2 { margin: 4px 0 10px; font: 700 1.3rem var(--font-sans); color: var(--text-primary); }
 .zf-help h3 { margin: 22px 0 6px; font: 700 1.05rem var(--font-sans); color: var(--text-primary); }
 .zf-help p { margin: 0 0 10px; }
@@ -396,12 +606,54 @@
 .zf-help code { padding: 1px 4px; border-radius: 3px; background: var(--code-bg); font-size: 0.92em; overflow-wrap: anywhere; }
 
 /* ---- narrow screens ----------------------------------------------------- */
+@media (max-width: 1000px) {
+  /* the list of sections stands over the text, and scrolls away with it */
+  .zf-help { display: block; overflow-y: auto; }
+  .zf-help-list { display: flex; flex-wrap: wrap; gap: 0 4px; padding: 8px 14px; border-right: 0; border-bottom: 1px solid var(--border-color); }
+  .zf-help-list, .zf-help-text { overflow: visible; }
+}
+/* The panel, and under it the work area, as high as the window: one scrolls
+   from the one to the other, the panel's buttons in view as long as it is. */
 @media (max-width: 760px) {
-  .zf { grid-template-columns: 1fr; grid-template-rows: auto 1fr; overflow: auto; }
-  .zf-side { height: auto; max-height: 55vh; border-right: 0; border-bottom: 1px solid var(--border-color); }
+  .zf { display: block; overflow-y: auto; }
+  .zf-side { display: flow-root; height: auto; border-right: 0; overflow: visible; }
+  .zf-side-scroll { overflow: visible; }
+  .zf-side-foot { position: sticky; bottom: 0; z-index: 2; border-bottom: 1px solid var(--border-color); }
+  .zf-side .zf-status { height: auto; max-height: 4.4em; }
   .zf-resize { display: none; }
   .zf-main { margin-left: 0; padding-left: 0; }
   .zf-tabbar { margin-left: 0; padding-left: 0; }
-  .zf-cands li { grid-template-columns: minmax(0, 1fr) auto; }
-  .zf-cands li .zf-conf { grid-column: 1; }
+  /* its button alone, which would stand out of a narrower box, over the (i) */
+  .zf-undo { flex: none; }
+  .zf-undo > span { display: none; }
+  .zf-cands li { grid-template-columns: 1.1rem minmax(0, 1fr) auto; }
+  .zf-cands li .zf-conf { grid-column: 2; grid-row: 2; }
+  .zf-p { padding-left: 14px; }
+  .zf-p::before { position: static; display: block; }
+  .zf-here { padding-left: 14px; }
+  /* under 16px a tap on a field makes an iPhone zoom the page */
+  .zf-search input, .zf-filters input, .zf-filters select, .zf-row input, .zf-row select, .zf-row textarea { font-size: 16px; }
+}
+
+/* On a phone a row of a table is a paragraph: its cells one after the other. */
+@media (max-width: 560px) {
+  .zf-table, .zf-table tbody { display: block; }
+  .zf-table thead { display: none; }
+  .zf-table tr { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 9px 6px; border-bottom: 1px solid var(--table-border); }
+  .zf-table td { padding: 0; border: 0; }
+  .zf-table td br { display: none; }
+  .zf-table td br + .zf-link { margin-left: 10px; }
+  .zf-table td:has(.zf-itemline) { flex: 1 0 100%; }
+}
+
+/* ---- a finger in place of a pointer ------------------------------------- */
+@media (max-width: 760px), (pointer: coarse) {
+  .zf-btn { min-height: 36px; }
+  .zf-btn.tiny, .zf-btn.small, .zf-chip { min-height: 30px; padding: 4px 11px; font-size: 12px; }
+  .zf-tabs button { min-height: 36px; }
+  .zf-link.zf-unfold, .zf-morerow .zf-link { padding-top: 6px; padding-bottom: 6px; }
+  .zf-cands { gap: 6px; }
+  .zf-item-head { row-gap: 6px; }
+  .zf-quiet { gap: 6px; }
+  .zf-check input { width: 18px; height: 18px; }
 }

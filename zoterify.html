@@ -29,7 +29,7 @@
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./zoterify/css/zoterify.css?v=20261209">
+  <link rel="stylesheet" href="./zoterify/css/zoterify.css?v=20261222">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
@@ -46,12 +46,12 @@
             <span class="kvot-info-slot" data-info-key="sec:doc"></span>
             <details class="zf-sec" id="sec-doc" open>
               <summary><span class="zf-sec-title">Word document</span></summary>
-              <p class="zf-about">The .docx whose citations are plain text. It is read here, in the browser; nothing is uploaded.</p>
-              <div class="zf-drop" id="zfDocDrop">Drop a .docx here, or
-                <button type="button" class="zf-btn secondary small" data-on-click="zf:openDoc">Open…</button>
+              <div class="zf-file" id="zfDocInfo" hidden></div>
+              <div class="zf-drop" id="zfDocDrop"><span id="zfDocLead">Drop a .docx here, or</span>
+                <button type="button" class="zf-btn secondary small" id="zfDocOpen" data-on-click="zf:openDoc">Open…</button>
+                <span id="zfDocAgain"></span>
               </div>
               <input type="file" id="zfDocFile" accept=".docx,.docm,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden data-on-change="zf:filesChosen">
-              <div class="zf-file" id="zfDocInfo" hidden></div>
             </details>
           </div>
 
@@ -59,12 +59,14 @@
             <span class="kvot-info-slot" data-info-key="sec:db"></span>
             <details class="zf-sec" id="sec-db" open>
               <summary><span class="zf-sec-title">Zotero library</span></summary>
-              <p class="zf-about"><b>zotero.sqlite</b> from your Zotero data directory: <code>~/Zotero</code> on a Mac or Linux, <code>C:\Users\<i>you</i>\Zotero</code> on Windows, or Zotero → Settings → Advanced → Files and Folders → Show Data Directory. If Zotero is running, pick <b>zotero.sqlite-wal</b> from the same folder as well, or the newest items may be missing.</p>
-              <div class="zf-drop" id="zfDbDrop">Drop zotero.sqlite here, or
-                <button type="button" class="zf-btn secondary small" data-on-click="zf:openDb">Open…</button>
+              <div class="zf-file" id="zfDbInfo" hidden></div>
+              <div class="zf-drop" id="zfDbDrop">
+                <span id="zfDbLead">Drop the Zotero folder or its zotero.sqlite here, or</span>
+                <button type="button" class="zf-btn secondary small" id="zfDbFolder" data-on-click="zf:openFolder" hidden>Open the Zotero folder…</button>
+                <button type="button" class="zf-btn secondary small" id="zfDbOpen" data-on-click="zf:openDb">Open…</button>
+                <span id="zfDbAgain"></span>
               </div>
               <input type="file" id="zfDbFile" multiple hidden data-on-change="zf:filesChosen">
-              <div class="zf-file" id="zfDbInfo" hidden></div>
               <div class="zf-row">
                 <div class="kvot-info-line zf-label-line"><label for="zfScope">Look for items in</label><span class="kvot-info-slot" data-info-key="set:scope"></span></div>
                 <select id="zfScope" data-on-change="zf:optionChanged" disabled>
@@ -88,7 +90,7 @@
                 <input type="range" id="zfYearTolerance" min="0" max="2" step="1" value="1" data-on-change="zf:optionChanged">
                 <div class="zf-ticks"><span>nothing</span><span>1 year</span><span>2 years</span></div>
               </div>
-              <p class="zf-about">Lenient links more on its own and asks less; strict asks whenever two items are near. A changed setting takes effect on the next Analyse.</p>
+              <p class="zf-about">Lenient links more on its own and asks less; strict asks whenever two items are near.</p>
             </details>
           </div>
 
@@ -140,13 +142,25 @@
               <p class="zf-about">A citation is left as text when a reference in it was not found in the library or not decided, or when it cannot be replaced safely. The summary says what was converted, what was left and why, and which reference-list entries nothing cites. Comments are by the author named above and are not tracked changes.</p>
             </details>
           </div>
+
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:keep"></span>
+            <details class="zf-sec" id="sec-keep" open>
+              <summary><span class="zf-sec-title">For the next visit</span></summary>
+              <label class="zf-check"><input type="checkbox" id="zfKeep" checked data-on-change="zf:keepChanged"><span>Keep my decisions, and the way to my files, in this browser</span></label>
+              <div class="zf-names-add" id="zfKeptInfo" hidden></div>
+            </details>
+          </div>
         </div>
 
         <div class="zf-side-foot">
           <div class="zf-actions">
             <button type="button" class="zf-btn" id="zfAnalyse" data-on-click="zf:analyse" disabled>Analyse</button>
-            <button type="button" class="zf-btn" id="zfSave" data-on-click="zf:save" disabled>Save document</button>
-            <button type="button" class="zf-btn secondary small" id="zfExport" data-on-click="zf:export" disabled>Report as CSV</button>
+            <button type="button" class="zf-btn secondary" id="zfSave" data-on-click="zf:save" disabled>Save document</button>
+            <div class="zf-menu-box">
+              <button type="button" class="zf-btn secondary" id="zfExport" data-on-click="zf:export" aria-haspopup="menu" aria-expanded="false" aria-controls="zfExportMenu" disabled>Export ▾</button>
+              <div class="zf-menu" id="zfExportMenu" role="menu" aria-label="Export" data-on-keydown="zf:menuKey" hidden></div>
+            </div>
             <span class="kvot-info-slot" data-info-key="act:run"></span>
           </div>
           <div class="zf-progress" id="zfProgressTrack" hidden><div id="zfProgress"></div></div>
@@ -154,174 +168,294 @@
         </div>
       </aside>
 
-      <div class="zf-resize" id="zfResize" role="separator" aria-orientation="vertical" aria-label="Drag to resize the panel; double-click to reset"></div>
+      <div class="zf-resize" id="zfResize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="The width of the settings: drag it, or press the arrow keys; Enter or a double-click puts it back"></div>
 
       <!-- ========================= the work area ======================== -->
       <main class="zf-main">
         <div class="zf-tabbar">
           <span class="kvot-fullwin-home"></span>
-          <div class="zf-tabs" role="tablist">
-            <button type="button" class="active" data-tab="review" data-on-click="zf:tab">To review</button>
-            <button type="button" data-tab="linked" data-on-click="zf:tab">Resolved</button>
-            <button type="button" data-tab="all" data-on-click="zf:tab">All citations</button>
-            <button type="button" data-tab="refs" data-on-click="zf:tab">Reference list</button>
-            <button type="button" data-tab="help" data-on-click="zf:tab">Help</button>
+          <!-- The two buttons are for a pointer, while tabs lie out of sight that way: the keyboard goes along the tabs themselves. -->
+          <div class="zf-tabs-wrap">
+          <button type="button" class="zf-tabs-go back" id="zfTabsBack" data-on-click="zf:tabsOn" data-by="-1" tabindex="-1" aria-label="The tabs before these" hidden>
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>
+          </button>
+          <div class="zf-tabs" role="tablist" aria-label="What to show" data-on-keydown="zf:tabKey">
+            <button type="button" role="tab" id="zfTab-review" aria-controls="zfPane-review" aria-selected="true" data-tab="review" data-on-click="zf:tab">To review</button>
+            <button type="button" role="tab" id="zfTab-doc" aria-controls="zfPane-doc" aria-selected="false" tabindex="-1" data-tab="doc" data-on-click="zf:tab">Document</button>
+            <button type="button" role="tab" id="zfTab-linked" aria-controls="zfPane-linked" aria-selected="false" tabindex="-1" data-tab="linked" data-on-click="zf:tab">Resolved</button>
+            <button type="button" role="tab" id="zfTab-all" aria-controls="zfPane-all" aria-selected="false" tabindex="-1" data-tab="all" data-on-click="zf:tab">All citations</button>
+            <button type="button" role="tab" id="zfTab-refs" aria-controls="zfPane-refs" aria-selected="false" tabindex="-1" data-tab="refs" data-on-click="zf:tab">Reference list</button>
+            <button type="button" role="tab" id="zfTab-help" aria-controls="zfPane-help" aria-selected="false" tabindex="-1" data-tab="help" data-on-click="zf:tab">Help</button>
+          </div>
+          <button type="button" class="zf-tabs-go on" id="zfTabsOn" data-on-click="zf:tabsOn" data-by="1" tabindex="-1" aria-label="The tabs after these" hidden>
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3 5 5-5 5"/></svg>
+          </button>
           </div>
           <span class="kvot-fullwin"></span>
         </div>
 
-        <section class="zf-pane" data-pane="review">
-          <div class="zf-toolbar zf-measure">
-            <div class="zf-summary" id="zfSummary" hidden></div>
+        <section class="zf-pane" id="zfPane-review" role="tabpanel" aria-labelledby="zfTab-review">
+          <div class="zf-toolbar">
+            <div class="zf-bar-main" id="zfReviewBar" hidden>
+              <div class="zf-summary" id="zfSummary"></div>
+              <div class="zf-chips" id="zfChips" role="group" aria-label="Which to show"></div>
+            </div>
             <span class="zf-spacer"></span>
+            <div class="zf-undo" id="zfUndo" hidden><span id="zfUndoWhat"></span><button type="button" class="zf-btn small secondary" data-on-click="zf:undo">Undo</button></div>
             <span class="kvot-info-slot" data-info-key="pane:review"></span>
           </div>
-          <div id="zfReview"></div>
-          <p class="zf-empty" id="zfReviewEmpty">Open a Word document and your zotero.sqlite, then press Analyse. Citations that need a decision from you are listed here.</p>
+          <div class="zf-offer" id="zfOffer" hidden></div>
+          <div class="zf-scroll zf-cardlist" id="zfReview" data-on-keydown="zf:cardKey"></div>
+          <div class="zf-scroll zf-start" id="zfReviewEmpty"></div>
         </section>
 
-        <section class="zf-pane" data-pane="linked" hidden>
+        <section class="zf-pane" id="zfPane-doc" role="tabpanel" aria-labelledby="zfTab-doc" hidden>
           <div class="zf-toolbar">
+            <div class="zf-chips" id="zfMarks" role="group" aria-label="Go to the next" hidden></div>
+            <span class="zf-spacer"></span>
+            <span class="kvot-info-slot" data-info-key="pane:doc"></span>
+          </div>
+          <div class="zf-scroll zf-text" id="zfDocText" data-on-keydown="zf:docKey"></div>
+          <p class="zf-empty" id="zfDocEmpty">After an analysis: the text of the document, with every citation in it marked by where it stands.</p>
+        </section>
+
+        <section class="zf-pane" id="zfPane-linked" role="tabpanel" aria-labelledby="zfTab-linked" hidden>
+          <div class="zf-toolbar">
+            <div class="zf-filters" id="zfLinkedBar" hidden>
+              <input type="search" id="zfLinkedText" placeholder="Filter: reference, creator, title" aria-label="Show only the links with these words" autocomplete="off" spellcheck="false" data-on-input="zf:filterLinked">
+              <label>Rests on <select id="zfLinkedKind" data-on-change="zf:filterLinkedKind"></select></label>
+            </div>
             <span class="zf-spacer"></span>
             <span class="kvot-info-slot" data-info-key="pane:linked"></span>
           </div>
-          <div id="zfSaveReport"></div>
-          <div class="zf-table-wrap" id="zfLinked"></div>
-          <p class="zf-empty" id="zfLinkedEmpty">Citations resolved to a Zotero item are listed here: matched outright, or by a choice you made.</p>
+          <div class="zf-scroll">
+            <div id="zfSaveReport"></div>
+            <div class="zf-table-wrap" id="zfLinked"></div>
+            <p class="zf-empty" id="zfLinkedEmpty">After an analysis: the references linked to a Zotero item, matched outright or by a choice you made, and what each link rests on.</p>
+          </div>
         </section>
 
-        <section class="zf-pane" data-pane="all" hidden>
+        <section class="zf-pane" id="zfPane-all" role="tabpanel" aria-labelledby="zfTab-all" hidden>
           <div class="zf-toolbar">
+            <div class="zf-filters" id="zfAllBar" hidden>
+              <input type="search" id="zfAllText" placeholder="Filter: place, reference, creator, title" aria-label="Show only the citations with these words" autocomplete="off" spellcheck="false" data-on-input="zf:filterAll">
+              <label>State <select id="zfAllKind" data-on-change="zf:filterAllKind"></select></label>
+            </div>
             <span class="zf-spacer"></span>
             <span class="kvot-info-slot" data-info-key="pane:all"></span>
           </div>
-          <div class="zf-table-wrap" id="zfAll"></div>
-          <p class="zf-empty" id="zfAllEmpty">Every citation found in the document, in order.</p>
+          <div class="zf-scroll">
+            <div class="zf-table-wrap" id="zfAll"></div>
+            <p class="zf-empty" id="zfAllEmpty">After an analysis: every citation found in the document, in order.</p>
+          </div>
         </section>
 
-        <section class="zf-pane" data-pane="refs" hidden>
-          <div class="zf-toolbar zf-measure">
+        <section class="zf-pane" id="zfPane-refs" role="tabpanel" aria-labelledby="zfTab-refs" hidden>
+          <div class="zf-toolbar">
+            <div class="zf-chips" id="zfRefsBar" role="group" aria-label="Go to" hidden></div>
             <span class="zf-spacer"></span>
             <span class="kvot-info-slot" data-info-key="pane:refs"></span>
           </div>
-          <div id="zfRefs"></div>
-          <p class="zf-empty" id="zfRefsEmpty">After an analysis: where the reference list was found, which of its entries no citation points to, and the Zotero citations already in the document.</p>
+          <div class="zf-scroll">
+            <div id="zfRefs"></div>
+            <p class="zf-empty" id="zfRefsEmpty">After an analysis: where the reference list is, what the text cites that is not in it, which of its entries nothing cites, and which of the works cited your library lacks.</p>
+          </div>
         </section>
 
-        <section class="zf-pane zf-help" data-pane="help" hidden>
-          <h2>Plain-text citations to Zotero citations, in your own document</h2>
-          <p>A report written without a reference manager, converted from another format, or received from
-            someone who uses a different one has its citations as text: “(Smith, 2020; Jones et al. 2019,
-            p. 4)”, “Smith (2020)”, “[3]”. This page finds them, looks each one up in your Zotero library and
-            puts a live Zotero citation in its place, so that the document behaves as if the citations had been
-            inserted with Zotero from the start: you can change the citation style, update the references, and
-            let Zotero build the bibliography.</p>
-          <p>Your document is not rebuilt. It is opened, the citations are replaced where they stand, and each
-            replacement is recorded as a tracked change: the old text struck through, the Zotero citation
-            inserted, both by the author you name. Everything else — formatting, comments, images, other
-            people’s tracked changes — is left as it was. Nothing is uploaded: the document and the database
-            are read by this page, in your browser.</p>
-          <p>The four corners at the right end of the tabs give the page the full window, without the site’s
-            header and footer; the kvot mark at the left of the tabs then goes to the home page, and the
-            light/dark switch stands beside the corners.</p>
+        <section class="zf-pane zf-help" id="zfPane-help" role="tabpanel" aria-labelledby="zfTab-help" hidden>
+          <nav class="zf-help-list" aria-label="Sections of the Help">
+            <a href="#help-about" data-on-click="zf:helpTo">What it does</a>
+            <a href="#help-working" data-on-click="zf:helpTo">Working through a document</a>
+            <a href="#help-decisions" data-on-click="zf:helpTo">Your decisions</a>
+            <a href="#help-keys" data-on-click="zf:helpTo">The keys</a>
+            <a href="#help-found" data-on-click="zf:helpTo">What is found</a>
+            <a href="#help-names" data-on-click="zf:helpTo">Abbreviated names</a>
+            <a href="#help-aside" data-on-click="zf:helpTo">What is not a citation</a>
+            <a href="#help-reflist" data-on-click="zf:helpTo">The reference list</a>
+            <a href="#help-missing" data-on-click="zf:helpTo">Works the library lacks</a>
+            <a href="#help-written" data-on-click="zf:helpTo">What is written</a>
+            <a href="#help-refused" data-on-click="zf:helpTo">When a citation is not written</a>
+            <a href="#help-comments" data-on-click="zf:helpTo">Comments in the document</a>
+            <a href="#help-private" data-on-click="zf:helpTo">What stays on your computer</a>
+          </nav>
+          <div class="zf-help-text">
+            <h2 id="help-about">Plain-text citations to Zotero citations, in your own document</h2>
+            <p>A report written without a reference manager, converted from another format, or received from
+              someone who uses a different one has its citations as text: “(Smith, 2020; Jones et al. 2019,
+              p. 4)”, “Smith (2020)”, “[3]”. This page finds them, looks each one up in your Zotero library and
+              puts a live Zotero citation in its place, so that the document behaves as if the citations had been
+              inserted with Zotero from the start: you can change the citation style, update the references, and
+              let Zotero build the bibliography.</p>
+            <p>Your document is not rebuilt. It is opened, the citations are replaced where they stand, and each
+              replacement is recorded as a tracked change: the old text struck through, the Zotero citation
+              inserted, both by the author you name. Everything else — formatting, comments, images, other
+              people’s tracked changes — is left as it was.</p>
+            <p>The four corners at the right end of the tabs give the page the full window, without the site’s
+              header and footer; the kvot mark at the left of the tabs then goes to the home page, and the
+              light/dark switch stands beside the corners.</p>
 
-          <h3 id="help-working">Working through a document</h3>
-          <ol>
-            <li>Open the <b>.docx</b>, and <b>zotero.sqlite</b> from your Zotero data directory. If Zotero is
-              running, add <b>zotero.sqlite-wal</b> from the same folder: Zotero keeps its most recent changes
-              there, and this page replays them.</li>
-            <li id="help-analyse">Press <b>Analyse</b>. Each reference in the document comes out as one of these:
-              <ul>
-                <li><b>matched</b> — one item fits the authors and the year clearly better than any other, or its
-                  title is in the document’s own reference list entry; it goes straight to <em>Resolved</em>;</li>
-                <li><b>choose</b> — several items fit equally well (the same authors twice in a year, say);
-                  pick one;</li>
-                <li><b>year differs</b> — the authors fit an item a year or two off; confirm it or not;</li>
-                <li><b>possible</b> — only looser fits, of any year, to offer;</li>
-                <li><b>not found</b> — search the library and pick an item yourself, or leave it as text.</li>
-              </ul>
-              A choice holds for every place the same reference is cited. A match can be unlinked if it is
-              wrong.</li>
-            <li id="help-save">Press <b>Save document</b>. You get <code><i>name</i>_zotero.docx</code>; your original is not
-              changed. <em>Report as CSV</em> lists every reference, where it stands and what it resolved to.</li>
-            <li id="help-review">Open the document in Word. Review the changes (Review → Show Markup → Specific People lets you see
-              only this page’s), then <b>accept them</b>.</li>
-            <li>In Word’s Zotero tab press <b>Refresh</b>. Zotero asks for a citation style the first time,
-              formats every citation, and <em>Add/Edit Bibliography</em> builds the reference list.</li>
-          </ol>
-          <p id="help-accept">Accept before you refresh. Zotero’s own advice is not to work with its citations while they sit in
-            tracked changes: it turns Track Changes off while it edits citations, and tracked citations can
-            confuse it. Once accepted, the citations are ordinary Zotero fields.</p>
+            <h3 id="help-working">Working through a document</h3>
+            <ol>
+              <li>Open the <b>.docx</b>, and your Zotero library: the folder with <b>zotero.sqlite</b> in it, or
+                that file, and <b>zotero.sqlite-wal</b> beside it if there is one. Zotero may be running: it keeps
+                its most recent changes in the second file, and this page replays them.</li>
+              <li id="help-analyse">Press <b>Analyse</b>. Each reference in the document comes out as one of these:
+                <ul>
+                  <li><b>matched</b> — one item fits the authors and the year clearly better than any other, or its
+                    title is in the document’s own reference list entry; it goes straight to <em>Resolved</em>;</li>
+                  <li><b>choose</b> — several items fit equally well (the same authors twice in a year, say);
+                    pick one;</li>
+                  <li><b>year differs</b> — the authors fit an item a year or two off; confirm it or not;</li>
+                  <li><b>possible</b> — only looser fits, of any year, or the title in the reference list under
+                    another name or year;</li>
+                  <li><b>not found</b> — search the library and pick an item yourself, or leave it as text.</li>
+                </ul>
+                Work through them under <em>To review</em>, or in the text itself under <em>Document</em>. Look the
+                matches over under <em>Resolved</em>, first those that rest on a name and a year alone.</li>
+              <li id="help-save">Press <b>Save document</b>. You get <code><i>name</i>_zotero.docx</code>; your original is not
+                changed.</li>
+              <li id="help-review">Open the document in Word. Review the changes (Review → Show Markup → Specific People lets you see
+                only this page’s), then <b>accept them</b>.</li>
+              <li>In Word’s Zotero tab press <b>Refresh</b>. Zotero asks for a citation style the first time,
+                formats every citation, and <em>Add/Edit Bibliography</em> builds the reference list.</li>
+            </ol>
+            <p id="help-accept">Accept before you refresh. Zotero’s own advice is not to work with its citations while they sit in
+              tracked changes: it turns Track Changes off while it edits citations, and tracked citations can
+              confuse it. Once accepted, the citations are ordinary Zotero fields.</p>
 
-          <h3 id="help-found">What is found</h3>
-          <p>Author–year citations in parentheses, with any number of references separated by semicolons or
-            commas — “(Smith, 2020; Jones et al. 2019, p. 4)”, “(Andersson 2010, Berglund and Lindborg 2017)”;
-            further years of the same authors — “(Smith 2019, 2020a, b)”; undated and forthcoming works —
-            “(SKB, n.d.)”, “(Jones, in press)”, “(Nilsson u.å.)”; organisations — “(Svensk
-            Kärnbränslehantering AB 2010)”, “(Intergovernmental Panel on Climate Change (IPCC) 2022)”.
-            Narrative citations — “Smith (2020)”, “Öhman et al. (2014)”, “Smith &amp; Jones (2020, s. 12)” —
-            and a narrative author followed by more references — “Lane (2014, 20; cf. Bildtgård 2010)”.
-            Numbered citations — “[3]”, “[2–4, 7]” — tied to the numbered reference list. A table cell that
-            holds nothing but a citation. Citations inside a parenthesis of prose, as in “(see Annex D of
-            Publication 100 (ICRP, 2006))”, are found on their own.</p>
-          <p>The forms of SKB’s reports too. A report number — “(SKB TR-11-01)”, “SKB (R-09-20)”, “(SKB
-            TR-10-52, Section 3.2)”, “(SKBdoc 1175208)” — is looked up in the items’ <em>Report Number</em>;
-            in running text, “SKB TR-11-01” keeps “SKB” as text and the number becomes the citation. A
-            designation — “(SSMFS 2008:37)”, “SSMFS (2008:21)”, “(SFS 1984:3; SOU 2010:6)”, “(SS-EN
-            1936:1999)” — is looked up in the items’ number and title; the number after the colon names the
-            regulation, so it is not read as a page. A work cited by a number that no item carries is only
-            offered, never linked: another SSMFS of 2008 is not SSMFS 2008:37. A name entered under
-            “References with abbreviated names” — “(Data report, Section 6.1)” — is found through its entry.
-            Initials after a name, “Vallery C (2001)”, choose between two authors of one surname, and
-            “Aquilonius (ed) (2010)” is read with its editor’s mark.</p>
-          <p id="help-names">Abbreviated names can also be listed under <em>Abbreviated names</em>, each with the work it stands
-            for: “Data report: SKB TR-10-52”. A listed name is a citation of that work wherever it stands —
-            “(Data report, Section 6.1)”, and in running text too: in “as the <b>Data report</b> shows”, the
-            name itself becomes the citation. SKB writes such names in bold. A name in bold is taken when it
-            begins as listed: “input data report”, in another report’s name, is not the Data report. One not
-            in bold is taken only when it is written exactly as listed and stands inside a sentence — not at
-            the start of a line, where it may begin a title (“Initial state report for the safety assessment
-            SR-PSU”), nor after a qualifier such as “SR-Site”, which makes it another work’s name. So the bold
-            may be forgotten, while “the data report” in ordinary prose is left alone, as are headings, a table
-            of contents, and a name alone on its line, which labels something rather than cites it. The work
-            can be given by an SKB report number, a designation, a Zotero item key (or the item’s link), an
-            author and year — “SKB 2010” — or words of its title. After an analysis, <em>Add them</em> copies
-            the names of the document’s own “References with abbreviated names” into the list.</p>
-          <p id="help-reflist">The reference list is found under its heading (“References”, “Referenser”, “Litteratur” and their
-            like in other languages) or as a long run of entries, and it ends at the next heading of its level,
-            so citations in appendices after it are found too. Each citation is tied to its entry, and an item
-            whose title appears in the entry is taken over its namesakes; an entry’s own report number (“SKB,
-            2011. … SKB TR-11-01, Svensk Kärnbränslehantering AB.”) settles which item “(SKB 2011)” means. An
-            abbreviated name or a designation mentioned in running text — “the Data report”, “SSMFS 2008:21” —
-            is left as text unless the name is in your list, and its entry is not counted as uncited.</p>
+            <h3 id="help-decisions">Your decisions</h3>
+            <p>A decision is made for a reference and holds for every place it is cited: that it is this item, that
+              it is none of those offered, that it is to stay text, or that it is not a citation at all. <b>Undo</b>
+              takes back the last one, then the one before it.</p>
+            <p>The decisions stay when you press Analyse again — after another setting, an edit in Word, or a work
+              added in Zotero. A reference you found no item for comes up again when the library has one it had not
+              when you decided. With <em>For the next visit</em> ticked they are there another day too, and when you
+              open the document’s next version the page offers to use them again.</p>
+            <p id="help-keys">Under <em>To review</em> and in an open card under <em>Document</em>, the keyboard does it all:</p>
+            <table>
+              <tbody>
+                <tr><td><kbd>↓</kbd> <kbd>↑</kbd></td><td>the next card, the one before</td></tr>
+                <tr><td><kbd>1</kbd> – <kbd>9</kbd></td><td>use the item with that figure</td></tr>
+                <tr><td><kbd>0</kbd></td><td>none of these items</td></tr>
+                <tr><td><kbd>/</kbd></td><td>search the library; <kbd>↓</kbd> goes to what is found, <kbd>Esc</kbd> back to the card</td></tr>
+                <tr><td><kbd>T</kbd></td><td>leave it as text</td></tr>
+                <tr><td><kbd>X</kbd></td><td>it is not a citation; under Not citations: it is one</td></tr>
+                <tr><td><kbd>U</kbd></td><td>undo the last decision</td></tr>
+              </tbody>
+            </table>
 
-          <h3>What is written</h3>
-          <p>Each citation becomes one Zotero citation with one item per reference, the page, chapter or section
-            as its locator. Nothing in the parenthesis is lost: words that are not a reference — “see”, “cf.”,
-            or a whole clause — become the prefix or suffix of the reference beside them, so Zotero prints them
-            too. A narrative citation keeps the author’s name as text and only the parenthesis becomes a Zotero
-            citation with the author omitted, as Zotero’s own <em>Omit Author</em> does it.</p>
-          <p id="help-names-kept">A citation by abbreviated name keeps its text. No citation style prints the name, so a Refresh
-            would turn “the Data report” into “the (SKB 2010)”. Instead the citation is marked the way Zotero
-            marks one whose text you edited in Word and chose to keep: Refresh leaves it as written, and the
-            work is still in the bibliography. The names in it are made bold unless you untick <em>Write the
-            names in bold</em>. Opening such a citation in Zotero’s citation dialog hands it back to the style,
-            after a warning.</p>
-          <p id="help-refused">A citation is written only when every reference in it is resolved. A replacement is also refused —
-            and listed with the reason under <em>Resolved</em> — when the text runs into a footnote reference, a
-            comment, a picture, a hyperlink or another Word field, a content control, moved text, or a citation
-            that is already a Zotero field. Citations in footnotes and endnotes are converted as well; text
-            boxes are not read. EndNote and Mendeley citations can be converted to Zotero ones.</p>
-          <p id="help-comments">Under <em>Comments in the document</em>, each citation left as text can get a Word comment over it
-            saying why — which references were not found in the library or not decided, or what stopped the
-            replacement — and the document can get a comment at its start summing up the run: what was found
-            and converted, what was left as text and why, and which reference-list entries nothing cites.
-            Comments are not tracked changes, so rejecting the page’s changes leaves them; delete them in Word
-            with <em>Review → Delete → Delete All Comments in Document</em> if you do not want them.</p>
-          <p>Each Zotero citation carries the item’s URI, which is how Zotero finds the item on refresh:
-            <code>http://zotero.org/users/…/items/…</code> for your own library,
-            <code>http://zotero.org/groups/…/items/…</code> for a group library. It also carries the item’s data
-            in CSL-JSON, so the citation still formats for someone who does not have the item.</p>
+            <h3 id="help-found">What is found</h3>
+            <p>Author–year citations in parentheses, with any number of references separated by semicolons or
+              commas — “(Smith, 2020; Jones et al. 2019, p. 4)”, “(Andersson 2010, Berglund and Lindborg 2017)”;
+              further years of the same authors — “(Smith 2019, 2020a, b)”; undated and forthcoming works —
+              “(SKB, n.d.)”, “(Jones, in press)”, “(Nilsson u.å.)”; organisations — “(Svensk
+              Kärnbränslehantering AB 2010)”, “(Intergovernmental Panel on Climate Change (IPCC) 2022)”.
+              Narrative citations — “Smith (2020)”, “Öhman et al. (2014)”, “Smith &amp; Jones (2020, s. 12)” —
+              and a narrative author followed by more references — “Lane (2014, 20; cf. Bildtgård 2010)”.
+              Numbered citations — “[3]”, “[2–4, 7]” — tied to the numbered reference list, whose numbers may be
+              typed or Word’s own. A table cell that holds nothing but a citation. Citations inside a parenthesis
+              of prose, as in “(see Annex D of Publication 100 (ICRP, 2006))”, are found on their own.</p>
+            <p>The forms of SKB’s reports too. A report number — “(SKB TR-11-01)”, “SKB (R-09-20)”, “(SKB
+              TR-10-52, Section 3.2)”, “(SKBdoc 1175208)” — is looked up in the items’ <em>Report Number</em>;
+              in running text, “SKB TR-11-01” keeps “SKB” as text and the number becomes the citation. A
+              designation — “(SSMFS 2008:37)”, “SSMFS (2008:21)”, “(SFS 1984:3; SOU 2010:6)”, “(SS-EN
+              1936:1999)” — is looked up in the items’ number and title; the number after the colon names the
+              regulation, so it is not read as a page. A work cited by a number that no item carries is never
+              linked: another SSMFS of 2008 is not SSMFS 2008:37. Offered for it are an item of the same name and
+              year that has no number, and one with the title that its entry gives. A name entered under
+              “References with abbreviated names” — “(Data report, Section 6.1)” — is found through its entry.
+              Initials after a name, “Vallery C (2001)”, choose between two authors of one surname, and
+              “Aquilonius (ed) (2010)” is read with its editor’s mark.</p>
+            <p id="help-names">Abbreviated names can also be listed under <em>Abbreviated names</em>, each with the work it stands
+              for: “Data report: SKB TR-10-52”. A listed name is a citation of that work wherever it stands —
+              “(Data report, Section 6.1)”, and in running text too: in “as the <b>Data report</b> shows”, the
+              name itself becomes the citation. SKB writes such names in bold. A name in bold is taken when it
+              begins as listed: “input data report”, in another report’s name, is not the Data report. One not
+              in bold is taken only when it is written exactly as listed and stands inside a sentence — not at
+              the start of a line, where it may begin a title (“Initial state report for the safety assessment
+              SR-PSU”), nor after a qualifier such as “SR-Site”, which makes it another work’s name. So the bold
+              may be forgotten, while “the data report” in ordinary prose is left alone, as are headings, a table
+              of contents, and a name alone on its line, which labels something rather than cites it. The work
+              can be given by an SKB report number, a designation, a Zotero item key (or the item’s link), an
+              author and year — “SKB 2010” — or words of its title. After an analysis, <em>Add them</em> copies
+              the names of the document’s own “References with abbreviated names” into the list.</p>
+            <p id="help-aside">A date in words, “(12 March 2020)”, is read past. What may be a citation but most likely
+              is none is put aside: a date in figures, “(PAS 2020-09-28)”; a name with a year in it, “(Windows 2019)”;
+              a surname that is a word as well, “He (2019)”; a year still to come; a number in brackets far
+              beyond the last of the reference list, or where the list has no numbers. When the reference list has
+              such a work, it is a citation all the same. <em>Not citations</em>, over the list under To review, shows what was put aside, and
+              <b>It is a citation</b> puts one back; <b>Not a citation</b> does the opposite for what was read as
+              one.</p>
+
+            <h3 id="help-reflist">The reference list</h3>
+            <p>It is found under its heading (“References”, “Referenser”, “Litteratur” and their like in other
+              languages) or as a long run of entries, and it ends at the next heading of its level, so citations in
+              appendices after it are found too. A document may have several lists: a citation is looked for in the
+              next one after it, and then in the others.</p>
+            <p>Each citation is tied to its entry, and the entry decides what the work is. An item whose title is in
+              it is taken over its namesakes. An item with another title is not linked, even if the name and the
+              year fit; the entry’s title is then looked for in the whole library, and what has it is offered. An
+              entry’s own report number (“SKB, 2011. … SKB TR-11-01, Svensk Kärnbränslehantering AB.”) settles
+              which item “(SKB 2011)” means. When several entries fit a citation and its co-authors do not tell
+              them apart, all of them are shown and nothing is linked.</p>
+            <p>An abbreviated name or a designation mentioned in running text — “the Data report”, “SSMFS 2008:21” —
+              is left as text unless the name is in your list, and its entry is not counted as uncited.</p>
+            <p>The <em>Reference list</em> tab compares the two: what the text cites and the list lacks, with the
+              entries nearest to it, and what the list has and nothing cites.</p>
+
+            <h3 id="help-missing">Works the library lacks</h3>
+            <p>The entries of the works not found are what Zotero needs to get them. Three ways, under
+              <em>Export</em>:</p>
+            <ul>
+              <li><b>Copy the DOIs</b>, and paste them into Zotero’s <em>Add Item by Identifier</em>. Zotero fetches
+                each work with all its data: the best way for those that have a DOI in the list. A card of a work not
+                found has the same for its own DOI.</li>
+              <li><b>For Zotero</b> saves the entries as items, <code><i>name</i>_missing.json</code>: in Zotero,
+                File → Import → A file. An entry says less than a database, with initials for given names and
+                short names for journals, and it is read by its form: look the new items over in Zotero.</li>
+              <li><b>Copy the entries</b> gives them as text.</li>
+            </ul>
+            <p>Then read the library again. In Chrome and Edge <em>Read it again</em> does it, if the folder was opened
+              there; elsewhere open or drop the folder anew. The works are matched, and your decisions stay.</p>
+
+            <h3 id="help-written">What is written</h3>
+            <p>Each citation becomes one Zotero citation with one item per reference, the page, chapter or section
+              as its locator. Nothing in the parenthesis is lost: words that are not a reference — “see”, “cf.”,
+              or a whole clause — become the prefix or suffix of the reference beside them, so Zotero prints them
+              too. A narrative citation keeps the author’s name as text and only the parenthesis becomes a Zotero
+              citation with the author omitted, as Zotero’s own <em>Omit Author</em> does it.</p>
+            <p id="help-names-kept">A citation by abbreviated name keeps its text. No citation style prints the name, so a Refresh
+              would turn “the Data report” into “the (SKB 2010)”. Instead the citation is marked the way Zotero
+              marks one whose text you edited in Word and chose to keep: Refresh leaves it as written, and the
+              work is still in the bibliography. The names in it are made bold unless you untick <em>Write the
+              names in bold</em>. Opening such a citation in Zotero’s citation dialog hands it back to the style,
+              after a warning.</p>
+            <p id="help-refused">A citation is written only when every reference in it is resolved. A replacement is also refused —
+              and listed with the reason under <em>Resolved</em> — when the text runs into a footnote reference, a
+              comment, a picture, a hyperlink or another Word field, a content control, moved text, or a citation
+              that is already a Zotero field. Citations in footnotes and endnotes are converted as well; text
+              boxes are not read. EndNote and Mendeley citations can be converted to Zotero ones.</p>
+            <p>Each Zotero citation carries the item’s URI, which is how Zotero finds the item on refresh:
+              <code>http://zotero.org/users/…/items/…</code> for your own library,
+              <code>http://zotero.org/groups/…/items/…</code> for a group library. It also carries the item’s data
+              in CSL-JSON, so the citation still formats for someone who does not have the item.</p>
+
+            <h3 id="help-comments">Comments in the document</h3>
+            <p>Each citation left as text can get a Word comment over it saying why — which references were not found
+              in the library or not decided, or what stopped the replacement — and the document can get a comment
+              at its start summing up the run: what was found and converted, what was left as text and why, which
+              reference-list entries nothing cites, and what is cited and not in the list. A citation that you left
+              as text on purpose gets no comment. Comments are not tracked changes, so rejecting the page’s changes
+              leaves them; delete them in Word with <em>Review → Delete → Delete All Comments in Document</em> if
+              you do not want them.</p>
+
+            <h3 id="help-private">What stays on your computer</h3>
+            <p>Everything. The document and the library are read by this page, in your browser, and nothing is
+              uploaded. <em>Show in Zotero</em> is a link to the Zotero program on your computer. What the browser
+              keeps for the next visit — the settings, your decisions, and where your files are — it keeps in its own
+              storage. <em>Forget all</em>, under <em>For the next visit</em>, forgets the decisions and the files;
+              the settings stay.</p>
+          </div>
         </section>
       </main>
     </div>
@@ -344,14 +478,28 @@
       zoterify-match    matching them to library items
       zoterify-zotero   reading zotero.sqlite through sql.js, with the -wal file
       zoterify-docx     reading the document and writing Zotero fields as tracked changes
+      zoterify-entry    a reference-list entry as an item Zotero can import
+      zoterify-choices  what a decision means, and when it still holds
+      zoterify-keep     what the browser keeps for the next visit
       kvot-info         the (i) beside each setting and its panel (shared by the tool pages)
-      zoterify-ui       this page
+      zoterify-ui-*     this page (zoterify-ui-core.js says which file is what)
   -->
-  <script src="./zoterify/js/zoterify-parse.js?v=20261209"></script>
-  <script src="./zoterify/js/zoterify-match.js?v=20261209"></script>
+  <script src="./zoterify/js/zoterify-parse.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-match.js?v=20261222"></script>
   <script src="./zoterify/js/zoterify-zotero.js?v=20261209c"></script>
-  <script src="./zoterify/js/zoterify-docx.js?v=20261209c"></script>
+  <script src="./zoterify/js/zoterify-docx.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-entry.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-choices.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-keep.js?v=20261222"></script>
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
-  <script src="./zoterify/js/zoterify-ui.js?v=20261209"></script>
+  <script src="./zoterify/js/zoterify-ui-core.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-ui-cards.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-ui-review.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-ui-views.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-ui-files.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-ui-run.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-ui-save.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-ui-topics.js?v=20261222"></script>
+  <script src="./zoterify/js/zoterify-ui.js?v=20261222"></script>
 </body>
 </html>

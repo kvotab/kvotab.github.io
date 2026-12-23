@@ -5,20 +5,68 @@ citations, as tracked changes in the document itself.
 
 | file | what it checks | needs |
 | --- | --- | --- |
-| `test-parse.js` | the citation finder on 120 paragraphs written out by hand -- parenthetical, narrative, numbered, nested and bare citations, years and locators, the words kept around references, what is not a citation, and SKB's forms: report numbers, designations ("SSMFS 2008:37"), initials after a name -- then reference-list entries with their report numbers, abbreviated names, headings, and whole documents with SKB's two-part list; the user's list of abbreviated names -- how each line is read, and a listed name found in running text in bold or written as listed, not in a heading, a field's result or another citation, nor alone on its line | Node |
-| `test-match.js` | Jaro–Winkler against Winkler's published values; the matcher on a small library: folding, co-authors and "et al.", acronyms, year tolerance, the reference list settling a choice, numbered and undated references, the three strictness levels; on a second, SKB library: report numbers and designations in items' numbers and titles, a number no item has, another regulation of the same year, an entry's number settling "SKB 2011", abbreviated names, initials; names from the user's list by report number (SKB's alone when the list says so), designation, item key or URI, author and year, or title words | Node |
+| `test-parse.js` | the citation finder on 156 paragraphs written out by hand -- parenthetical, narrative, numbered, nested and bare citations, years and locators, the words kept around references, what is not a citation, and SKB's forms: report numbers, designations ("SSMFS 2008:37"), initials after a name -- with what of them is put aside and why: a date in figures, a program with its year, a word of the sentence, a year still to come, a number the list has nothing near; the surnames that are words as well ("He et al. 2019"), and what the user says is a citation or is none; then reference-list entries with their report numbers, abbreviated names, headings, and whole documents with SKB's two-part list; the user's list of abbreviated names -- how each line is read, and a listed name found in running text in bold or written as listed, not in a heading, a field's result or another citation, nor alone on its line; and an entry's number where Word gives it and the text does not have it, the entries nothing cites, and those nearest to a reference that has none | Node |
+| `test-match.js` | Jaro–Winkler against Winkler's published values; the matcher on a small library: folding, co-authors and "et al.", acronyms, year tolerance, the reference list settling a choice, numbered and undated references, the three strictness levels; on a second, SKB library: report numbers and designations in items' numbers and titles, a number no item has, another regulation of the same year, an entry's number settling "SKB 2011", abbreviated names, initials; names from the user's list by report number (SKB's alone when the list says so), designation, item key or URI, author and year, or title words; and, as the page asks for it, the title in the reference list: an item by the right name and year with another title is offered and not linked, the title under another name or year is found, and of several entries that a citation fits each is offered | Node |
+| `test-entry.js` | an entry of a reference list taken apart -- 27 of them, reports, articles, books, chapters, meeting papers, laws and web pages, in the forms real lists have -- and the CSL-JSON made of them for Zotero to import | Node |
+| `test-choices.js` | a decision: what it means when the library is another one, when it no longer holds, the way back from it one step at a time, and which of those kept are used for a document, offered for it, or neither | Node |
+| `test-ui-files.js` | the page script's nine files against the rules they share (`../../resources/tests/ui-files.js`): what each takes and gives, that every action in the markup is registered, that nothing is left unused | Node |
 | `test-zotero.js` | reading `zotero.sqlite`, the `-wal` replay (clean, torn, foreign, empty), URIs, CSL-JSON, collections and scopes; opening a database as both pages do (`openDatabase`, which closes an SQLite file that is not Zotero's), what the box under it says about the `-wal` (`walStatus`), the citable libraries and the values of the scope list; the items a Zotero citation field names, as both pages read them (`readCitationField`) | Node, `sql.js` |
-| `test-ui.py` | the page in Chrome: loads the fixtures, analyses, decides, saves, then takes the saved `.docx` apart (see below); on the way, the (i) beside each section, setting and tab -- every slot has a topic and every "Read more in Help" a target (`KvotInfo.audit()`), each (i) opens its own topic, the ×, the same (i) and Escape close it, a list of choices marks the current setting, the panel sits between header and footer, no `title` tooltip is left, and no control is inside a `<summary>` (a section heading's (i) is in the slot before its `<details>`, centred on its line: Chrome reports any control inside a summary); a file that is no database resets the scope list, and the analysis before it can still be seen and saved | Python `websockets`, Chrome |
+| `test-ui.py` | the page in Chrome, in fourteen parts (below) | Python `websockets`, Chrome |
 
     node zoterify/tests/test-parse.js
     node zoterify/tests/test-match.js
+    node zoterify/tests/test-entry.js
+    node zoterify/tests/test-choices.js
+    node zoterify/tests/test-ui-files.js
     (cd zoterify/tests && npm install --no-save sql.js@1.14.2 && node test-zotero.js)
-    python3 zoterify/tests/test-ui.py
+    python3 zoterify/tests/test-ui.py                # all of it, or
+    python3 zoterify/tests/test-ui.py review keep    # the parts named
 
 `test-ui.py` wants a server at the repository root and a headless Chrome, as
 in `../../rb/tests/README.md`; `ZF_PORT` and `ZF_CDP` choose other ports, and
-`ZF_KEEP=path` keeps the saved document for a look in Word. Each test exits
-non-zero on a failure. `build-fixtures.py` rebuilds `fixtures/`.
+`ZF_KEEP=path` keeps the saved document for a look in Word. Start that Chrome
+with `--disable-renderer-backgrounding`,
+`--disable-backgrounding-occluded-windows` and
+`--disable-background-timer-throttling`: without them it gives a tab that is
+not in front next to nothing of a busy machine, and a file that opens in half a
+second takes half a minute. Each test exits non-zero on a failure.
+`build-fixtures.py` rebuilds `fixtures/`.
+
+## The parts of test-ui.py
+
+Each has a page of its own in a browser storage of its own, so that what one
+keeps for the next visit is not there for another, and four run at a time
+(`driver.py`; `ZF_AT_ONCE` for another number). Nothing is given a length of
+time to happen in: the page is asked until the thing is so, for a minute at the
+most (`ZF_WAIT`), and a press waits for its target to stand still and to be
+what the pointer reaches. `ZF_SLOW` slows the page's thread so many times and
+`ZF_LAG` adds milliseconds to every request, to try that. The page's saves, its
+copies and its file dialogs are stand-ins: the dialogs answer with files of the
+page's own private folder, whose handles are as real to the page as any; the
+file fields and the drops are given real files and folders. A link to Zotero is
+noted and not followed. After every part: no error of the page's, nothing on
+the console, and no box of the browser's own.
+
+| part | what it checks |
+| --- | --- |
+| `start` | the steps a visit starts with and which button is the one to press; the empty tabs, which say what will be there; the example, with one of each thing the page asks about; that nothing about it is kept, that its items do not lead to the reader's Zotero, and that a file of one's own puts both of its files away; a document with no citation in it, which is said to have none and where else to look |
+| `write` | the fixtures analysed, decided and saved, and the saved `.docx` taken apart (below) |
+| `info` | the (i) beside each section, setting and tab: every slot has a topic and every "Read more in Help" a target (`KvotInfo.audit()`), each opens its own topic, the ×, the same (i) and Escape close it, a list of choices marks the current setting, the panel sits between header and footer, no `title` tooltip, and no control inside a `<summary>` (a section heading's (i) is in the slot before its `<details>`: Chrome reports any control inside a summary) |
+| `names` | the list of abbreviated names as it is typed, used and written, and that its names are not said to be missing in the reference list; the names of a document's own list, offered and added; and a file that is no database, which resets the scope list, the analysis before it still there to be seen and saved |
+| `review` | the groups and their chips, every key, where the keyboard goes after a decision, each decision and the way back from it, what is said to be no citation, and that a card is left alone when another is decided |
+| `long` | a card with seventy items: five of them, then all; a search with more hits than are shown; an item with another title than the entry's, offered or folded away |
+| `document` | the text with a mark for each reference, the card under its paragraph, the keyboard, the way from mark to mark, and the place in the text kept when the document is read again |
+| `tables` | what each link rests on, the filters, all the places of a reference, unlinking, and the reference list's own page |
+| `keep` | the decisions through another analysis, over a reload, through the analysis of another document that failed, offered for another document, when an item is gone and when one has come, and forgotten |
+| `files` | the two fields, the dialogs, files and folders dropped, a `-wal` file before its database; a file changed on the disk noticed and read again; one opened while another is analysed or saved, which waits for its turn; one written to after it was chosen, which the browser does not read; the way to both kept for the next visit |
+| `exports` | the menu under Export by mouse and by keys; the table; the works not found as a file for Zotero, as DOIs and as text; a browser that lets no page copy |
+| `settings` | what is kept of the settings and what is not taken; the panel's width by drag, by keys and back, and how it gives way in a narrow window and comes back in a wide one; the tabs as one stop of the Tab key; the Help's contents |
+| `numbers` | a reference list whose numbers Word makes and the text does not have |
+| `looks` | nothing wider than the window and no control on another at 1400, 1000, 850, 700, 390 and 320 px, asked once the tab is drawn (a card off the screen has no layout of its own until then); no text under a contrast of 4.5 in either theme; on a phone, fields that do not make it zoom and buttons a finger can hit; the row of tabs where it does not fit; the full window |
+
+`docx_read.py` takes a `.docx` apart for them -- its text with a revision
+accepted or rejected, the Zotero fields and their JSON, the comments and what
+they cover -- and makes small ones.
 
 ## What test-ui.py asserts about the saved document
 
@@ -123,6 +171,40 @@ saved documents whose parts were the same once the random `citationID`s,
 the revision dates and the summary's time were set aside. The computed
 style of every element was compared the same way, with each version of
 `zoterify.css` in turn on the same page.
+
+On 2026-12-22, when the page came to match by the titles in the reference
+list and to ask where several entries fit, on fifteen documents (2,932
+references) and the same library:
+
+- **Accuracy.** On the same two reports the page links 741 of the 758
+  references to the right item unasked and offers the right one in a choice
+  for 8; one gets no item and one is not found. Seven are scored as linked to
+  another: five are the R-19-20 record above, two the right paper, whose title
+  one record spells "Kd" and the other "K d". Scored the same way, the page
+  before that day has 721, 27, 3 and 6. As `skbref.html` calls the matcher,
+  without `byTitle` and `all`, it is 724, 26, none and 7.
+- **Links to the wrong work.** That check cannot show them all: the items cited
+  are added to the library first. With the library as it is, the page before
+  that day links 1,590 of the 2,932, and 45 of these links, in five of the
+  documents, are ones the page no longer makes. For 32 the list gives another
+  work by the same first author of the same year than the one linked; that one
+  is linked now. For 12 the only item by the name and of the year has another
+  title, or other authors, than what is cited; it is offered now, and why it is
+  not linked is said. One fits two entries of the list, and is asked about.
+- **Entries for Zotero.** For 499 entries whose item in the library is known,
+  `zoterify-entry.js` reads the authors rightly in 98.5 %, the journal or the
+  book in 94 %, the volume in 93 %, the pages in 91 % and the title in 92 %; in
+  another 7 % the title is that of the library's record in other words. The
+  kind is right for 93 % of the articles, 90 % of the reports and all 26
+  chapters, for 9 of 14 meeting papers and 2 of 7 books.
+- **Speed.** The longest, 462 citations of 108 works, is analysed in 1.3 s; a
+  letter typed in a card's search of the 22,554 items takes 1 to 12 ms.
+- **Safari's engine**, WebKit's web view without a window, on 2026-12-23: the
+  example and the fixtures are read, matched and saved as in Chrome; the keys,
+  the Document tab, a decision kept over a reload and the Export menu do as
+  they do there; at 1400, 850 and 390 px nothing is wider than the window and
+  no control lies on another. Safari itself, with its dialogs and downloads,
+  was not tried, and neither was Firefox.
 
 To repeat the accuracy check: take a `.docx` coded with Zotero, analyse it
 with `ZFDocx.analyse(pkg, { recode: { zotero: true } })` so the fields read
