@@ -4,6 +4,9 @@
 | --- | --- | --- |
 | `test-engine.mjs` | The engines in Node: decay data add up, beta spectra integrate to their mean energies, the S coefficients equal brute-force PCHIP, the Pu-239 alpha self-dose is 20·E/M, the first-year weight, deposition, catalogues, chains, the ICRP 60 remainder tissues' parts adding up to the remainder (by mass as a child grows, or split), the detriment-adjusted risk coefficients of Publications 60 and 103 recalculated (Tables B-20, 3, 4; A.4.1, 1) and applied to a uniform dose, radon and thoron in homes against Publication 158 (Tables 32.7, 32.8, C.7–C.9), pinned results; then the coefficients against the ICRP's own | `local/` for the comparisons |
 | `test-ui.py` | The page in headless Chrome: no script error, the tab icon (its SVG, PNG and touch icon decode; the kvot mark's three tones only), catalogues, every (i), a calculation in each system and an injection, every tab draws (the charts in either theme, with an opaque hover box and no white band at the pointer; the model with the body beside it, numbered alike and lit together; an arrow and its row of the transfer table lit together, and a box with its transfers in and out; after a run, Show fills the boxes as buckets of the activity in the body or of the effective dose (received or its rate, from the member or the whole chain) over time, with what is not drawn listed beside them and the drawing staying put as the time moves; the Risk tab's recalculated Tables 1 and 3 and the nominal detriment of a calculated intake; Radon at home for both gases, recombining at once when F changes), the nuclide field's own suggestions (under the field, keys, reopening), a disabled route that just looks disabled, progeny models of the OIR sections in the chain and model tabs, a link calculates on load, external exposure in both systems (the geometry and ages on the side, e alone and with the progeny, per second or hour, the Retention, Model and Decay chain tabs, a nuclide with no model of intakes, a batch), the tissue table's bars of each tissue's share of e (terms adding up to e at every age, the remainder's tissues to its share, each sex's half in the Male and Female views, kept for the next visit), no sideways scroll on a phone, the full window (no site header or footer) by its button, kept for the next visit | a server and Chrome (below) |
+| `test-ui-aids.py` | What stands around the coefficients, in headless Chrome with real keys, a real mouse and a finger's touches: the Help's contents and search, the row of tabs, the page's keys, what e is made of, the dose of an intake or a stay, the menus that save and copy (what a file, a workbook and the clipboard are handed, read back), the Retention tab's numbers and axes, the chain and the drawing of a model, Compare, the batch's table, addresses, a tab on paper, a phone and a tablet, what is drawn anew while it is being used, and what is told to who hears the page. The numbers are worked out again from the tables the page saves | the network once, for JSZip |
+| `test-webkit.py` with `webkit-page.swift` | The same parts and checks in Safari's engine, a WKWebView on no screen, with real presses, keys and turns of the wheel, all but what Chrome's accessibility tree is asked; and three parts more: that a row's heading looks as the cells beside it do, the page's own copying, onto a clipboard of the test's, and scroll bars that take room | macOS with Xcode's command line tools; no Chrome |
+| `test-numbers.mjs`, `test-link.mjs`, `test-forms.mjs`, `test-help-find.mjs`, `test-retention.mjs` | The page's rules that need no page, in Node, each file's head saying what it checks: numbers as people type them, units and the source regions' words; the address of a result; the nearest form in the other system; the Help's search, over the page's own Help too; and the Retention tab's curves read between their times, a day's excreta, and what a measurement means | `local/oir.json` for the last one's comparison |
 | `test-external.mjs` | External exposure (`external.js`): the FGR 12 and FGR 15 data complete, the photon interpolant through its points, the weights of e (and of FGR 12's H_E) adding up to one, a 1 MeV photon giving the table's column, nothing under 10 keV, electrons to the skin only, progeny in equilibrium (secular, transient, never), parts and shares adding up, ages and depths in order, ENSDF decay data within 5 %, pinned results; then every nuclide, geometry, age and tissue against the reports. About 15 s | `local/fgr15.json`, `local/fgr12.json` for the comparisons |
 | `test-buckets.mjs` | The page's worker in Node over one nuclide of every element and some long chains, each route, both systems: the places the worker sums each member's activity by add up to its whole-body activity, the effective dose by place adds up to e(t) and to the coefficient, and every place holding activity or dose is a box the Model tab draws or one it lists beside them (the airways, the mouth and oesophagus, where a progeny is formed outside its own model). `--quick`: a dozen cases, seconds; otherwise about five minutes | nothing |
 | `test-ensdf.mjs` | The ENSDF processor (`dose_coefficients/js/ensdf-*.js` with `beta-spectrum.js` and `atomic-relax.js`) on ICRP 107's own inputs, run as EDISTR04 ran it (`ensdf-icrp107.mjs`), against ICRP 107: every beta branch's shape and mean energy against EDISTR04's printout; alpha, recoil, annihilation, gamma, conversion-electron, X-ray and Auger energy per decay against ICRP-07.RAD; daughters and branching against the index. About 3 s | your copy of ICRP 107's supplementary data and `local/eadl1991` (below) |
@@ -48,6 +51,12 @@ They are the ICRP's and not ours to publish, so they live in `local/` (in
   names mapped to the page's (`Eu-150a` is Eu-150m, and Rh-102 and Ta-180
   swap with their m states, as in `gen-dose-icrp60.mjs`); and the E row of
   its monoenergetic tables. `DFFULINF.GRD` writes H-3's zero as `0.0oE+00`.
+- `local/oir.json`: the activity in the whole body and in a day's urine and
+  faeces after an injection of 1 Bq of twelve nuclides, for workers, at 262
+  times to 6,000 days, from the ICRP's OIR Data Viewer (the electronic annex
+  of Publications 134, 137 and 141), read from the zip itself. The viewer's
+  files do not say which times their curves are at: `oir_times()` in the
+  script says how those were found.
 
 ```sh
 python3 dose_coefficients/tests/make-local-fixtures.py \
@@ -56,7 +65,8 @@ python3 dose_coefficients/tests/make-local-fixtures.py \
     --icrp119 ~/Downloads/ICRP/eckerman-et-al-2013-icrp-publication-119-compendium-of-dose-coefficients-based-on-icrp-publication-60.pdf \
     --inmop "$HOME/Downloads/ICRP/InMoP Electronic Annex 2025.08-3.25/InMoPdata" \
     --fgr15 ~/Downloads/fgr/fgr15_data_2025_05_28.zip \
-    --fgr12 ~/Downloads/icrp-dc/ornl/x/DCAL01_setup/out/app/DAT/EXT
+    --fgr12 ~/Downloads/icrp-dc/ornl/x/DCAL01_setup/out/app/DAT/EXT \
+    --oir ~/Downloads/ICRP/oir_data_viewer_for_p134-p137-p141.zip
 node dose_coefficients/tests/test-external.mjs        # 15 s
 node dose_coefficients/tests/test-engine.mjs          # about eight minutes: checks and a sample
 node dose_coefficients/tests/test-engine.mjs --all    # a few hours: every case of both systems
@@ -70,11 +80,20 @@ Check the ports first; other sessions use 8765 and 9222:
 lsof -nP -iTCP:8791 -sTCP:LISTEN; lsof -nP -iTCP:9241 -sTCP:LISTEN
 python3 resources/tests/serve.py 8791 &
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --mute-audio \
-    --remote-debugging-port=9241 --no-first-run --user-data-dir=/tmp/dctest --disable-gpu about:blank &
+    --remote-debugging-port=9241 --no-first-run --user-data-dir=/tmp/dctest --disable-gpu \
+    --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
+    --disable-background-timer-throttling about:blank &
 DC_HTTP_PORT=8791 DC_CDP_PORT=9241 python3 dose_coefficients/tests/test-ui.py
+DC_HTTP_PORT=8791 DC_CDP_PORT=9241 python3 dose_coefficients/tests/test-ui-aids.py                # all of it
+DC_HTTP_PORT=8791 DC_CDP_PORT=9241 python3 dose_coefficients/tests/test-ui-aids.py compare batch  # or the parts named
+DC_HTTP_PORT=8791 python3 dose_coefficients/tests/test-webkit.py                                   # in Safari's engine, all or the parts named
 ```
 
-Stop the two by the PIDs you started, not by pattern.
+Stop the two by the PIDs you started, not by pattern. The last three flags
+matter when several tabs are open at once: only one of them is in front, and
+Chrome gives the others so low a priority that on a busy Mac they hardly run.
+Three parts of test-ui-aids.py took 14 s with the flags and more than two
+minutes without, at the same time on the same Mac.
 
 Each run starts from a clean origin: the page's saved settings and its
 databases are deleted before its scripts run, both `kvot-dose-decay` and
@@ -6178,3 +6197,274 @@ test-buckets.mjs 7 of 7 quick and in full. The browser test's check that
 hovering a box shows its label at once failed in one of four runs and in
 none of 25 hovers repeated alone: the tooltip waits 80 ms, and any scroll
 hides it.
+
+## What stands around a coefficient, and how it was checked (2026-12-23)
+
+The page gave coefficients with their tables and charts. It now also takes
+the next steps with them:
+
+- **Coefficients**: what e is made of, by tissue, member of the chain, source
+  region or, for external exposure, radiation; the dose of an intake of so
+  many becquerels, the intake for a dose, and the dose of a stay in a field;
+- **Retention**: half-times, the activity in the body, in the lungs and in a
+  day's urine or faeces at a time, and the intake and the dose that a
+  measurement means;
+- **Decay chain** and **Model**: each member's share of the dose, the source
+  regions in words, and the drawing saved as SVG or PNG;
+- **Compare**: calculations side by side with their ratios, across systems,
+  forms, routes, aerosol sizes and decay data;
+- **Batch**: rows found and put in order, each name a link to the row's own
+  calculation;
+- on every tab, tables saved as an Excel workbook or a CSV file, copied or
+  printed; an address for a result with its ages and settings; keys; and the
+  Help's contents and search.
+
+The rules with no page in them are modules of their own, tested in Node:
+`numbers.js`, `link.js`, `forms.js`, `retention.js`, `region-names.js` and
+`help-find.js`. `ui-base.js` lists the rest.
+
+### The engines are as they were
+
+No coefficient has changed. The worker gives two things more with its
+answers: the part of e that each member gives from each place
+(`transformations[].E`), and the fraction of each ingested form that is
+absorbed (`ingestion[].fA`). Eleven inhaled forms that were listed as
+"Type S: —", with nothing after the type, are listed by the type alone.
+
+The worker as committed and as it is now were asked the same 284 questions,
+in both systems and by every route: 3,751,079 values, none differing. The
+parts of e add up to e within 4.0e-13 of its value in all of 145 results.
+The suites pass as before: test-engine.mjs 387 of 387, test-external.mjs 42
+of 42, test-decay-data.mjs 23, test-ensdf.mjs 10, test-buckets.mjs 7 of 7
+quick, test-ui.py 171 of 171.
+
+### Between the output times
+
+A calculation gives its curves at ten times to a decade, and the Retention
+tab has to say what a curve is at any time. `retention.js` reads it off a
+cubic through the four nearest points, in the logarithms of time and value.
+Against the 262 times of the OIR Data Viewer (`local/oir.json`: twelve
+nuclides injected, whole body, a day's urine and a day's faeces), of 7,067
+values
+
+| within | share of the values |
+| --- | --- |
+| 0.1 % | 90.4 % |
+| 0.5 % | 98.1 % |
+| 1 % | 99.3 % |
+
+and the largest difference is 2.7 %, carbon-14 in faeces at 56 d. The
+differences hold both the reading between the times and the two programs'
+calculations.
+
+### The nearest form in the other system
+
+No publication says which form of one system answers to which of the other.
+Compare chooses by rules of this page's own (`forms.js`, and in the Help):
+inhaled, the form of the same type, or a gas for a gas; ingested, the one of
+the same kind where both systems tell kinds apart, and else the one of which
+an adult absorbs the most nearly equal fraction. test-forms.mjs holds the
+rules to pairs written out by hand and runs them over every form of every
+radionuclide that both systems have.
+
+### The browser test
+
+test-ui-aids.py has 396 checks in eighteen parts, each in a tab of its own,
+three at a time (`DC_AT_ONCE`), in one to three minutes.
+It has four pauses of a fixed length: three wait for something that must *not*
+happen, and one is the time between a finger lifted and its click. Everything
+else waits for what should be there, for at most `DC_WAIT` seconds (60);
+`DC_SLOW=4` slows the page's own thread fourfold, to find what holds only on a
+fast one. What the page saves is read back, and the numbers in it are worked
+out again from other tables of the same page.
+
+It compares strictly: in Python `1 == True`, and a check that wanted `True`
+and got a count of one had passed for that reason.
+
+### In Safari's engine
+
+test-webkit.py puts the same questions to the page in a WKWebView, 407 checks
+in twenty parts. Its program gives the window real events, so that what gets
+the keyboard, and what a page may do only from a press, is the engine's own
+answer. Five things that only it could show, all of them put right:
+
+- **Scroll bars that take room**, which a Mac has with a mouse: the row of
+  routes was cut at "External", and a chart was as much wider than its place
+  as the bar.
+- **What follows a wide table lay over the table's scroll bar**, or as far
+  below it when the bar had gone, until the next layout. That came with the
+  first press, which moved what was pressed away from under it: the press was
+  lost, in five of nine tries. The engine counts such a bar into the height
+  of what is round it one layout late. The page now has that layout at once
+  (`settle()` in `ui-base.js`), and nine tries of nine arrive.
+- **A menu's button** had not the keyboard after a press, so the arrows did
+  nothing.
+- **Colours on their way**: a page put in the light theme for the paper was
+  printed while its colours were still fading from the dark one.
+- **A chart's values stayed** where the mouse left the chart within a tenth of
+  a second of a press on it. Plotly lays a cover over the window while a chart
+  is pressed, and the engine never tells it that the mouse has gone. The page
+  now looks for itself whether the pointer is still over the chart.
+
+Not everything can be asked there. A list is not pressed but set, because its
+menu is the system's and would open on somebody's screen; and the paper is
+not turned, which is Chrome's part.
+
+### By a finger
+
+Much of what the page says it says to a pointer that rests on something: the
+tips, a box or an arrow of the drawing and its row of the table, a part of the
+body, a chart's values at a time. A finger does not rest, so on a phone or a
+tablet none of it could be read. A tap says it now, and a tap beside it puts it
+away (`ui-touch.js`; the parts phone, touch and tablet). Chrome is given real
+touches. Safari's engine has none on a Mac, and is sent the events a finger
+would have sent.
+
+Safari itself was tried on a simulated iPhone 17e and iPad (A16), iOS 27.3,
+with the phone's own keyboard and a finger's own gestures, by a program that is
+not kept here. It showed what neither of the others could:
+
+- the fields for numbers brought up the letters, because they take text so that
+  a comma is read. They ask for digits now (`inputmode="decimal"`), and `0,02`
+  typed on that keyboard is read as it should be;
+- the edge of the settings did not follow a finger, whose drag is taken for
+  scrolling unless what it drags says otherwise (`touch-action: none`).
+
+And two ways in which the browsers differ: Chrome gives a touch to the nearest
+thing that can be used, Safari to what is under it; and a page scrolled under a
+finger puts its values away by itself, so that a check of that kind passes for
+the wrong reason when something else has scrolled.
+
+### What is drawn anew while it is being used
+
+A press does what it is for only if what it began on is there when it ends, and
+the keyboard is on a control only as long as that control is there. The page
+draws its tabs anew as results come and settings change, and lost both:
+
+- **Calculate on the notice "Not for the current settings"** did nothing at the
+  first press when a radionuclide had just been typed: the press begins with
+  leaving the field, and the field's change drew the notice anew under it. So
+  it was on Coefficients, Retention and Risk, and in the page as published. The
+  notice is drawn now when it says something else, and not whenever the
+  settings are read. Where settings were changed during a calculation, its
+  button stayed dead when that had ended.
+- **The arrow keys** went one step along the Batch's systems or routes and no
+  further, and a result ticked there lost the keyboard, as did the list of ages
+  on Risk and the controls of Compare as results came.
+- **A cross in Compare** pressed as a result came removed nothing.
+- **Two lines of the settings came late**, the radionuclide's and the model's.
+  In a narrow window all else is under them, and they moved it by 47 px while
+  the page started: a press on the row of tabs went down on its button and came
+  up on the settings. Their room is there from the start now.
+
+Two rules in `ui-base.js` answer for the first three, in every tab. `redraw()`
+puts the keyboard on the control that is, in what is new, the one that had it,
+wherever its row has gone, without scrolling to it, and leaves a table as far
+to the side. `afterPress()` lets results wait until a press is over. That end
+is not always told: a finger's click comes some time after the finger is
+lifted, and nothing comes after a press that opens a menu or a list, or that
+turns into scrolling. The part `redrawn` holds results back and lets them go
+one by one, so that each comes in the middle of what it is to disturb.
+
+### On paper
+
+A tab is laid out for the paper when the browser says it will print, and the
+checks look at it then. The PDFs of both engines were looked at too, from the
+dark theme, and showed what no check had asked:
+
+- the charts kept the screen's width, so that Chrome made the whole page
+  smaller to fit them. A chart is now told its width each time it is drawn;
+- the lists' values were in another face, and larger than the words beside
+  them: paper is narrower than a telephone on its side, and the rules that
+  keep a telephone from zooming held there too;
+- in a table made smaller to fit, Safari left the type at 9 px and made only
+  what is round it smaller. Such a table is set in smaller type first;
+- a table much wider than the paper goes on its long side. A page can ask
+  Chrome for that; in Safari it is chosen in the settings for printing.
+
+### Who hears the page
+
+A program that reads a page aloud goes by names, and by the headings of
+columns and rows. The tables had no names and their rows no headings, Risk's
+list of ages had no name, and a chart was a hundred loose numbers and words.
+Now every table is called after what is in it. The cells that say *which* row
+it is are its headings (`rowHead()` in `ui-base.js`): where from and where to
+for a transfer, radionuclide, form and size in the batch, all that differs in
+Compare. A chart is one picture, called what its title says, with nothing told
+of its insides. And the small arrows that the stylesheet draws, on a menu's
+button, before a section and after the heading a table is ordered by, have no
+words.
+
+The part `heard` asks Chrome's accessibility tree, on every tab and with every
+kind of table and chart there is: is anything without a name, has a row no
+heading, are two tables beside each other called the same? What Safari tells
+was read on the simulated iPhone, and that is where the arrows were found: a
+button was called "Save or copy ▾", and is "Save or copy" now.
+
+None of this is to be seen. 250 pictures, of every tab in the states where its
+tables look different, in a wide window, on a phone and on paper, light and
+dark, were the same to the pixel before and after; and `heard` holds each
+row's heading to the look of the cells beside it.
+
+### Faults planted
+
+Whether a check can fail is seen only by letting it. 513 faults were planted
+one at a time, each a copy of one file with one expression changed, served
+in that file's place:
+
+| planted in | faults | caught at once | caught after a check was added or sharpened | never seen |
+| --- | --- | --- | --- | --- |
+| the rules (the five Node tests) | 79 | 75 | 4 | 0 |
+| the page (test-ui-aids.py) | 391 | 281 | 109 | 1 |
+| what Safari and paper asked for, and the fields of Radon at home (test-webkit.py) | 43 | 38 | 5 | 0 |
+
+The one never seen changes nothing that shows: the (i) panel scrolls to the
+Help's heading itself, whether the page has done so or not. Three more showed
+nothing because the code they changed did nothing, and it is gone: an option
+of the workbooks, the size given to a drawing that has it already, and how far
+from the pointer a chart's line may be.
+
+A fault run on a busy machine needs its own suspicion: with a short wait some
+faults were "caught" only because the page had not loaded in time. Such a run
+is made again with a longer one, and three copies without a fault ran among the
+others and had to pass. A quick machine shows what a busy one hides: a check
+of the row of tabs passed with its fault in place, because the scroll of the
+step before had the row measured, and one of the print failed without any,
+because the test's own change of theme was still fading. Each now waits for
+the step before it to be over. And a fault has to be a script still: one that had
+become a syntax error when the line beside it changed was "caught" because
+no page came at all. One of Safari's, the layout asked for when the
+Coefficients tab is opened, is a matter of timing and was seen in four runs
+of five.
+
+### Found on the way and put right
+
+- **Radon at home, commas**: `0,2` for the unattached fraction was taken for
+  2, and so for the most there can be, 1; `1,5e2` for 1500. A browser's
+  number field drops a comma it does not expect. The fields now take text
+  and read it as the rest of the page does.
+- **Radon at home, Reference values** left the hours as they were. The three
+  fractions stayed empty until the doses were there, and what had been typed
+  meanwhile was then written over. They are filled at once now, and what is
+  typed stays with its gas, whichever decay data are chosen.
+- **A link followed while a calculation ran** started a second beside the
+  first, and the page kept whichever ended last. The first now gives way.
+- **The Model tab for external exposure**: the chart lay over the top of the
+  table under it, and kept its width when the settings were dragged wider.
+- **On a phone** the charts' buttons lay over their titles.
+- **The edge of the settings** jumped to the pointer when it was taken hold of,
+  also by the mouse's other button, and there was no way back to its own width
+  (a double click now, or Enter). A width kept from a large window filled a
+  small one.
+- **A chart on a linear axis** gave its values only close to a time that had
+  been calculated, and most of it lies far from any.
+- **test-ui.py** cleared the last run's settings from a page that could still
+  be starting, which then saved them again: on a busy Mac the next page now
+  and then began with them, and a check failed for it. They are cleared
+  before the page's scripts run.
+
+### Not tried
+
+Firefox; Safari itself on a Mac, its engine aside; a real phone or tablet, the
+simulated ones aside; a screen reader; and a printer (what is printed was
+looked at as PDF).

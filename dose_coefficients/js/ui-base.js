@@ -4,18 +4,39 @@
   The page is ui.js and the ui-*.js modules beside it, in layers, each
   importing only from those under it:
 
-    ui.js          the start: the tabs, the links, the actions of the controls
+    ui.js          the start: the links, the actions of the controls
     ui-topics.js   the (i) panels
+    ui-help.js     the Help's contents and its search
+    ui-tabs.js, ui-keys.js, ui-print.js
+                   the row of tabs, the page's keys, a tab on paper
     ui-batch.js    the Batch tab (with ui-picker.js, its radionuclide picker)
-    ui-coef.js, ui-charts.js, ui-model.js (with ui-view.js), ui-chain.js,
-    ui-risk.js, ui-radon.js          one tab each (ui-model.js draws its
-                                     chart as ui-charts.js draws theirs)
+    ui-compare.js  the Compare tab
+    ui-coef.js     the Coefficients tab (with ui-parts.js, what e is made of,
+                   and ui-amount.js, the dose of an intake or a stay)
+    ui-model.js    the Model tab (with ui-view.js, and ui-figure.js, its
+                   drawing saved); its chart is drawn as ui-charts.js draws
+    ui-charts.js   the Retention tab (with ui-reading.js, what it says in
+                   numbers)
+    ui-chain.js, ui-risk.js, ui-radon.js
+                   one tab each
     ui-settings.js the settings column, the calculation it asks for and the
                    result it leaves (with ui-suggest.js, the nuclide field)
+    ui-save.js     a tab's tables saved and copied (with ui-menu.js, the menus)
+    ui-fields.js   the fields for typed numbers
+    ui-touch.js    pointing with a finger: a tap, and what it was meant for
     ui-decay.js    the decay data at hand
     ui-pool.js     the workers that calculate (worker.js)
     ui-base.js     this file: the page's elements, its state, what it keeps
                    between visits, and how numbers, times and units are written
+
+  Rules with no page in them, which the tests also run in Node:
+
+    numbers.js       numbers as people type them, and the units that suit them
+    link.js          what stands after the # of the page's address
+    forms.js         the form of the other system nearest to one
+    retention.js     what a curve is at a time, and when it comes to a level
+    region-names.js  the source regions in words
+    help-find.js     where the Help has the words looked for
 
   A module reaches those above it only through what they register here as a
   part of the page (part(), below). Everything that comes from data is put
@@ -35,6 +56,8 @@ export const h = (tag, attrs = {}, ...kids) => {
   for (const c of kids.flat()) if (c != null && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return e;
 };
+/** A cell that says which row it is: a heading to who hears the page, to who sees it a cell like the others (the stylesheet: th[scope="row"]). */
+export const rowHead = (attrs, ...kids) => h('th', { scope: 'row', ...attrs }, ...kids);
 /** The value of the radio button that is checked in a group. */
 export const checked = (name, otherwise) => document.querySelector(`input[name="${name}"]:checked`)?.value || otherwise;
 /** The radio button of a value in a group, or null. */
@@ -67,6 +90,8 @@ export const FGR = { 60: 'FGR 12', 103: 'FGR 15' };
 /* ---- the parts of the page -------------------------------------------------- */
 /* What a module lets the others ask of it without knowing it, each optional:
      tab, draw()   its tab, drawn from the result or the choice shown
+     tables()      what its tab shows as tables, to be saved or copied
+                   (ui-save.js says how they are given), or null
      saved()       what it keeps between visits, as {key: value}
      restore(kept) what it kept at the last visit, taken up again at the start
      decayMenu()   its menu of decay data refilled (the releases at hand changed)
@@ -75,9 +100,54 @@ export const FGR = { 60: 'FGR 12', 103: 'FGR 15' };
 const PARTS = [];
 export const part = (p) => { PARTS.push(p); };
 export const tell = (what, ...args) => { for (const p of PARTS) p[what]?.(...args); };
-export const drawTab = (tab) => { PARTS.find((p) => p.tab === tab)?.draw(); };
+export const drawTab = (tab) => { redraw($(`pane-${tab}`), () => PARTS.find((p) => p.tab === tab)?.draw()); settle(tab); };
+/* Safari counts a scroll bar that has just come under a table, or gone, into the height of what is
+   round it only with the layout after that: until then what follows lies over the bar, or too far
+   down, and it moves away under the first press. So that layout is had at once, where a bar takes
+   room. */
+const hadBar = new WeakSet();
+export function settle(tab) {
+  const pane = $(`pane-${tab}`);
+  const barred = [...pane.querySelectorAll('.dc-table-wrap, .dc-diagram')].filter((e) => {
+    const was = hadBar.has(e), is = e.offsetHeight > e.clientHeight + 4;
+    if (is) hadBar.add(e); else hadBar.delete(e);
+    return was || is;
+  });
+  for (const px of barred.length ? ['1px', ''] : []) { for (const e of barred) e.style.paddingBottom = px; void pane.offsetHeight; }
+}
+export const tablesOf = (tab) => PARTS.find((p) => p.tab === tab)?.tables?.() ?? null;
 /** Draw the open tab again; given tabs, only if it is one of them. */
 export const drawOpen = (...tabs) => { if (!tabs.length || tabs.includes(state.tab)) drawTab(state.tab); };
+
+/* ---- what is drawn anew while it is in use ------------------------------------- */
+/* What is drawn anew is there as it was left: the keyboard on the control that is, in the new, the
+   one that had it, and a table scrolled as far to the side. */
+const nameOf = (e) => JSON.stringify([e.id, e.name, e.getAttribute('href'), { ...e.dataset }]);
+export function redraw(box, draw) {
+  const had = box.contains(document.activeElement) ? document.activeElement : null, name = had && nameOf(had);
+  const alike = () => [...box.querySelectorAll(had.tagName)].filter((e) => nameOf(e) === name), tables = () => [...box.querySelectorAll('.dc-table-wrap')];
+  const at = had ? alike().indexOf(had) : 0, along = tables().map((e) => e.scrollLeft);
+  draw();
+  if (had && !had.isConnected) alike()[at]?.focus({ preventScroll: true });
+  tables().forEach((e, i) => { if (along[i]) e.scrollLeft = along[i]; });
+}
+/* A press does what it is for only where what it began on is there when it ends: what comes meanwhile,
+   the results of calculations, waits for that. (A finger's click comes some time after it is lifted; a
+   list opened takes the end of the press with it.) */
+let pressing = false, over = 0;
+const waiting = new Set();
+const ended = (wait) => {
+  clearTimeout(over);
+  over = setTimeout(() => { pressing = false; for (const f of [...waiting]) { waiting.delete(f); f(); } }, wait);
+};
+addEventListener('pointerdown', (e) => {
+  clearTimeout(over);
+  pressing = !e.button && !!e.target.closest?.('a, button, input, label, summary, select')?.matches(':not(select)');
+}, true);
+addEventListener('pointerup', () => ended(400), true);
+for (const type of ['click', 'pointercancel', 'contextmenu']) addEventListener(type, () => ended(0), true);
+/** draw() at once, or, while something is being pressed, once that is over. */
+export const afterPress = (draw) => { if (pressing) waiting.add(draw); else draw(); };
 
 /* ---- kept between visits ----------------------------------------------------- */
 const STORE = 'kvot.dose';
@@ -99,6 +169,19 @@ export function progress(frac) {
   if (!bar) { bar = h('div', { class: 'dc-progress' }, h('div')); s.append(bar); }
   bar.firstChild.style.width = `${Math.round(100 * frac)}%`;
 }
+
+/* ---- the title of the browser's tab ------------------------------------------- */
+/* While something is calculated it says how far that has come, the batch before anything shorter; where that
+   ends with the page out of sight, how it ended, until the page is looked at again. */
+const TITLE = document.title, busy = new Map();
+export function titleProgress(what, frac, how = 'Done') {
+  if (frac == null) busy.delete(what); else busy.set(what, frac);
+  const now = busy.get('batch') ?? [...busy.values()][0];
+  const said = now != null ? `${Math.floor(100 * now)} %` : document.hidden ? how : '';
+  const title = said ? `${said} · ${TITLE}` : TITLE;
+  if (document.title !== title) document.title = title;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy.size) document.title = TITLE; });
 
 /* ---- formatting ---------------------------------------------------------- */
 export function sci(x, d = 2) {

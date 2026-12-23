@@ -8,7 +8,7 @@
 
 .dc {
   display: grid;
-  grid-template-columns: var(--dc-side-width, 330px) 8px minmax(0, 1fr);
+  grid-template-columns: min(var(--dc-side-width, 330px), 60vw) 8px minmax(0, 1fr); /* (a width kept from a wider window leaves the results their room) */
   height: 100%;
   overflow: hidden;
   font-family: var(--font-sans);
@@ -35,6 +35,7 @@
 }
 .dc-resize {
   cursor: col-resize;
+  touch-action: none; /* (else a finger that drags it is taken to scroll, and the drag ends) */
   display: flex;
   align-items: stretch;
   justify-content: center;
@@ -44,6 +45,7 @@
 .dc-resize::after { content: ''; width: 3px; border-radius: 2px; transition: background 0.15s; }
 .dc-resize:hover::after, .dc-resize.active::after, .dc-resize:focus-visible::after { background: var(--color-kvot-accent); }
 .dc-resize:focus-visible { outline: none; }
+@media (pointer: coarse) { .dc-resize::before { content: ''; position: absolute; inset: 48px -8px 0; } } /* room for a finger, under the row of tabs */
 
 /* ---- a folding section -------------------------------------------------- */
 .dc-sec { margin: 0 0 4px; }
@@ -61,7 +63,8 @@
   position: relative;
 }
 .dc-sec > summary::-webkit-details-marker { display: none; }
-.dc-sec > summary::before { content: '▸'; position: absolute; left: 0; transition: transform 0.15s; color: var(--text-muted); }
+/* A mark that is only drawn is given no words (after the /, where a browser knows that), or a screen reader says it with the name it stands beside. */
+.dc-sec > summary::before { content: '▸'; content: '▸' / ''; position: absolute; left: 0; transition: transform 0.15s; color: var(--text-muted); }
 .dc-sec[open] > summary::before { transform: rotate(90deg); }
 .dc-sec > summary .dc-sec-title { flex: 1 1 auto; min-width: 0; }
 .dc-count { font: 11px var(--font-sans); color: var(--text-muted); }
@@ -95,6 +98,7 @@
 .dc-desc { display: block; font-size: 11px; color: var(--text-muted); line-height: 1.4; }
 .dc-muted { margin: 4px 0 0; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
 .dc-muted:empty { display: none; }
+#dcNuclideNote:empty { display: block; height: 1.5em; } /* (filled when the list has come: nothing moves then) */
 /* Decay data: opening a release of ENSDF, NNDC's archive, files dropped on the page. */
 .dc-decay-tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
 .dc-get { width: min(34rem, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 14px 18px; border: 1px solid var(--border-color); border-radius: 10px;
@@ -112,6 +116,8 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
 
 /* Decay data made from ENSDF: a member's name there, and what the making had to decide. */
 .dc-other-name { color: var(--text-muted); }
+.dc-piece { white-space: nowrap; }
+@media (max-width: 1200px) { .dc-words { min-width: 9rem; } } /* a column of words, where the table is wider than its place anyway: not a word to a line */
 .dc-chain-decay { margin: 10px 0 4px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
 .dc-chain-decay p { margin: 0 0 4px; }
 .dc-chain-decay ul { margin: 0; padding-left: 18px; }
@@ -134,6 +140,9 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
 .dc-seg input:checked + span { background: var(--accent-fill); color: #fff; }
 .dc-seg input:focus-visible + span { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 .dc-seg.small span { padding: 3px 9px; font-size: 11px; }
+.dc-side .dc-seg { display: flex; } /* as wide as the fields under it, whatever width the settings have */
+.dc-side .dc-seg label { flex: 1 1 auto; }
+.dc-side .dc-seg span { padding-inline: 4px; text-align: center; }
 
 /* ---- buttons and status ------------------------------------------------- */
 .dc-actions { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -174,8 +183,11 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
 
 /* ---- the work area ------------------------------------------------------ */
 .dc-main { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; margin-left: -8px; padding-left: 8px; }
-/* The bar: the tabs scroll sideways when they do not fit; the buttons at its
-   end stay put. */
+/* The bar: the tabs scroll sideways when they do not fit, without a scroll
+   bar, which would stand under them and take the place of the line they stand
+   on; the buttons at its end stay put. Where tabs lie out of sight at an end
+   of the row it fades out towards that end (.more-back, .more-on, set by
+   ui-tabs.js) and a button for them stands over the fade. */
 .dc-tabbar {
   display: flex;
   align-items: stretch;
@@ -192,10 +204,22 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
   padding: 6px 10px 0;
   overflow-x: auto;
   overflow-y: hidden;
-  /* a tab cut off where the buttons begin fades out (only its padding when all fit) */
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 14px);
-  mask-image: linear-gradient(to left, transparent, #000 14px);
+  scrollbar-width: none;
 }
+.dc-tabs::-webkit-scrollbar { display: none; }
+.dc-tabs.more-on { -webkit-mask-image: linear-gradient(to left, transparent 16px, #000 46px); mask-image: linear-gradient(to left, transparent 16px, #000 46px); }
+.dc-tabs.more-back { -webkit-mask-image: linear-gradient(to right, transparent 16px, #000 46px); mask-image: linear-gradient(to right, transparent 16px, #000 46px); }
+.dc-tabs.more-back.more-on {
+  -webkit-mask-image: linear-gradient(to right, transparent 16px, #000 46px, #000 calc(100% - 46px), transparent calc(100% - 16px));
+  mask-image: linear-gradient(to right, transparent 16px, #000 46px, #000 calc(100% - 46px), transparent calc(100% - 16px));
+}
+.dc-tabs-wrap { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
+.dc-tabs-go { position: absolute; top: 6px; bottom: 2px; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 22px; padding: 0; border: 0; border-radius: 5px;
+  background: none; color: var(--text-secondary); cursor: pointer; }
+.dc-tabs-go[hidden] { display: none; }
+.dc-tabs-go.back { left: 0; }
+.dc-tabs-go.on { right: 0; }
+.dc-tabs-go:hover { background: var(--bg-primary); color: var(--text-primary); }
 .dc-tabs button {
   padding: 6px 12px;
   border: 1px solid transparent;
@@ -230,7 +254,7 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
 :root.dc-full .dc-tabbar .dc-fullonly { display: inline-flex; }
 .dc-fullbtn .dc-full-in, :root.dc-full .dc-fullbtn .dc-full-out { display: none; }
 :root.dc-full .dc-fullbtn .dc-full-in { display: inline; }
-.dc-pane { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 16px 24px; background: var(--bg-primary); }
+.dc-pane { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 10px 16px 24px; background: var(--bg-primary); } /* (a chart is drawn once at the width there is: a scroll bar that takes room must not come after it) */
 .dc-pane[hidden] { display: none; }
 .dc-empty { margin: 0; padding: 24px 4px 40px; color: var(--text-muted); font-size: 12px; }
 .dc-empty[hidden] { display: none; }
@@ -245,7 +269,30 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
   color: var(--input-text);
   font-size: 12px;
 }
-.dc-spacer { flex: 1 1 auto; }
+/* A toolbar's right end: what is set and done there keeps together, beside what stands before it or on a row of its own. */
+.dc-end { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; margin-left: auto; }
+.dc-toolbar > .dc-headline { flex: 1 1 18rem; min-width: 0; }
+/* A button that opens a short menu under it (ui-menu.js), what came of a choice said beside it. */
+.dc-menu { position: relative; display: flex; align-items: center; gap: 8px; }
+.dc-menu[hidden] { display: none; }
+.dc-menu > [aria-haspopup="menu"]::after { content: '▾'; content: '▾' / ''; margin-left: 5px; color: var(--text-muted); }
+.dc-menu-list { position: absolute; z-index: 6; right: 0; top: calc(100% + 4px); display: flex; flex-direction: column; min-width: 13rem; max-width: min(22rem, calc(100vw - 24px)); padding: 4px;
+  border: 1px solid var(--input-border); border-radius: 6px; background: var(--bg-primary); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); }
+.dc-menu-list[hidden] { display: none; }
+.dc-menu.from-left .dc-menu-list { left: 0; right: auto; }
+.dc-menu-list button { padding: 6px 10px; border: 0; border-radius: 4px; background: none; color: var(--text-primary); font: 12px/1.35 var(--font-sans); text-align: left; cursor: pointer; }
+.dc-menu-list button[hidden] { display: none; }
+.dc-menu-list button:hover, .dc-menu-list button:focus-visible { background: var(--bg-secondary); outline: none; }
+.dc-menu-list button:focus-visible { box-shadow: inset 2px 0 0 var(--accent-line); }
+.dc-menu-list button:disabled { opacity: 0.5; cursor: not-allowed; }
+.dc-menu-list small { display: block; color: var(--text-muted); font-size: 11px; }
+.dc-menu-list .dc-menu-head { margin: 0; padding: 5px 10px 3px; color: var(--text-muted); font-size: 11px; line-height: 1.4; }
+.dc-menu-list hr { width: calc(100% - 12px); margin: 4px 6px; border: 0; border-top: 1px solid var(--border-color); }
+.dc-menu-part { display: flex; flex-direction: column; }
+.dc-menu-part[hidden] { display: none; }
+.dc-menu-said { color: var(--text-muted); font-size: 11px; }
+.dc-menu-said.bad { color: var(--accent-text); }
+.dc-menu-said:empty { display: none; }
 .dc-headline { font-size: 13px; line-height: 1.5; color: var(--text-primary); }
 .dc-headline b { font-family: var(--font-mono); font-size: 15px; }
 .dc-headline .dc-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 9px; background: var(--bg-secondary); color: var(--text-secondary); font-size: 11px; }
@@ -256,13 +303,20 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
 .dc-table-wrap { overflow: auto; max-width: 100%; }
 .dc-table { border-collapse: collapse; font-size: 12px; white-space: nowrap; }
 .dc-table th, .dc-table td { padding: 3px 12px 3px 6px; text-align: right; border-bottom: 1px solid var(--table-border); }
-.dc-table td { font-family: var(--font-mono); }
-.dc-table th { background: var(--bg-secondary); color: var(--text-primary); font-weight: 600; position: sticky; top: 0; z-index: 1; }
+.dc-table td, .dc-table th:where([scope="row"]) { font-family: var(--font-mono); }
+/* A cell that says which row it is (rowHead in ui-base.js) is a heading to who hears the page; it looks as the row's other cells do. */
+.dc-table th:where([scope="row"]) { font-weight: inherit; }
+.dc-table th:where(:not([scope="row"])) { background: var(--bg-secondary); color: var(--text-primary); font-weight: 600; position: sticky; top: 0; z-index: 1; }
 .dc-table th:first-child, .dc-table td:first-child { text-align: left; font-family: var(--font-sans); }
 .dc-table td.text, .dc-table th.text { text-align: left; font-family: var(--font-sans); white-space: normal; }
 .dc-table tbody tr:nth-child(even) { background: var(--table-stripe); }
 .dc-table tbody tr:hover { background: var(--bg-surface); }
-.dc-table tr.sum td { font-weight: 700; }
+.dc-table tbody a { color: var(--accent-text); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+/* A table that can be taller than the window scrolls in itself, its heading, of one row or two, staying. */
+.dc-table-wrap.tall { max-height: max(16rem, calc(100vh - var(--header-height, 0px) - var(--footer-height, 0px) - 8rem)); }
+.dc-table-wrap.tall thead { position: sticky; top: 0; z-index: 2; box-shadow: 0 1px 0 var(--table-border); }
+.dc-table-wrap.tall th { position: static; }
+.dc-table tr.sum :is(td, th) { font-weight: 700; }
 /* Each tissue's share of e as a bar behind its number (the Coefficients tab's
    switch): --share is the part of the cell's width to fill, the whole cell
    being all of e; solid for a term of e, light for a part of one. */
@@ -271,16 +325,72 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
   background-position: 0 50%; background-repeat: no-repeat; }
 .dc-table td.dc-share.part { background-image: linear-gradient(var(--dc-share-part), var(--dc-share-part)); }
 .dc-hbar { gap: 8px 20px; }
+/* e at each age, and beside it what it is made of: a bar for each age, in a
+   row as high as the table's, the whole bar being all of e. The six colours
+   were tried on the page's two backgrounds for eyes that miss a colour; the
+   others' grey is no part's own. */
+.dc { --dc-s0: #8a94a0; --dc-s1: #257de0; --dc-s2: #f47230; --dc-s3: #00b894; --dc-s4: #f2a600; --dc-s5: #ee7fac; --dc-s6: #008a17; --dc-s6-ink: #fff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dc { --dc-s1: #338ced; --dc-s2: #e76624; --dc-s3: #00a888; --dc-s4: #d28e05; --dc-s5: #e24d8b; --dc-s6: #0aac23; --dc-s6-ink: #0d1015; } }
+:root[data-theme="dark"] .dc { --dc-s1: #338ced; --dc-s2: #e76624; --dc-s3: #00a888; --dc-s4: #d28e05; --dc-s5: #e24d8b; --dc-s6: #0aac23; --dc-s6-ink: #0d1015; }
+.dc-e-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 36px; }
+.dc-e-row > .dc-table-wrap { flex: 0 1 auto; }
+.dc-e-row .dc-table th, .dc-e-row .dc-table td { box-sizing: border-box; height: 27px; }
+.dc-parts { flex: 1 1 22rem; min-width: min(20rem, 100%); max-width: 46rem; margin: 0; }
+.dc-parts-head { display: flex; align-items: center; gap: 6px; min-height: 27px; font-size: 12px; font-weight: 600; color: var(--text-primary); }
+.dc-parts-head select { padding: 1px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12px var(--font-sans); }
+.dc-parts-row { display: flex; align-items: center; gap: 10px; height: 27px; }
+.dc-parts-age { flex: none; width: 4.6rem; color: var(--text-secondary); font-size: 12px; }
+.dc-parts-bar { display: flex; flex: 1 1 auto; gap: 2px; min-width: 0; height: 19px; overflow: hidden; border-radius: 4px; }
+.dc-parts-bar > span { flex: 0 1 0; min-width: 0; overflow: hidden; color: #0d1015; font-size: 11px; line-height: 19px; text-align: center; white-space: nowrap; }
+.dc-parts-bar > span b { font-weight: 600; }
+.dc-parts-bar > span, .dc-parts-key .dc-parts-dot { forced-color-adjust: none; }
+.dc-parts :is(.dc-parts-bar > .s0, .s0 > .dc-parts-dot) { background: var(--dc-s0); }
+.dc-parts :is(.dc-parts-bar > .s1, .s1 > .dc-parts-dot) { background: var(--dc-s1); }
+.dc-parts :is(.dc-parts-bar > .s2, .s2 > .dc-parts-dot) { background: var(--dc-s2); }
+.dc-parts :is(.dc-parts-bar > .s3, .s3 > .dc-parts-dot) { background: var(--dc-s3); }
+.dc-parts :is(.dc-parts-bar > .s4, .s4 > .dc-parts-dot) { background: var(--dc-s4); }
+.dc-parts :is(.dc-parts-bar > .s5, .s5 > .dc-parts-dot) { background: var(--dc-s5); }
+.dc-parts :is(.dc-parts-bar > .s6, .s6 > .dc-parts-dot) { background: var(--dc-s6); }
+.dc-parts-bar > .s6 { color: var(--dc-s6-ink); }
+.dc-parts-key { display: flex; flex-wrap: wrap; gap: 3px 14px; margin: 6px 0 0; padding: 0 0 0 calc(4.6rem + 10px); list-style: none; color: var(--text-secondary); font-size: 12px; }
+.dc-parts-dot { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; }
+/* A part pointed at in the key: it alone in every bar. */
+.dc-parts:has(.s0:is(li):hover) .dc-parts-bar > :not(.s0), .dc-parts:has(.s1:is(li):hover) .dc-parts-bar > :not(.s1), .dc-parts:has(.s2:is(li):hover) .dc-parts-bar > :not(.s2),
+.dc-parts:has(.s3:is(li):hover) .dc-parts-bar > :not(.s3), .dc-parts:has(.s4:is(li):hover) .dc-parts-bar > :not(.s4), .dc-parts:has(.s5:is(li):hover) .dc-parts-bar > :not(.s5),
+.dc-parts:has(.s6:is(li):hover) .dc-parts-bar > :not(.s6) { opacity: 0.25; }
+/* The row under the table of e: an amount typed, and the table has the doses of it. */
+.dc-amount { gap: 6px 8px; margin: 12px 0 0; color: var(--text-secondary); }
+.dc-num { box-sizing: border-box; width: 7.5rem; padding: 2px 6px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12px/1.35 var(--font-mono); }
+.dc-num.short { width: 4.5rem; }
+.dc-num::placeholder { font-family: var(--font-sans); color: var(--text-muted); }
+.dc-find { box-sizing: border-box; width: 15rem; max-width: 100%; padding: 3px 6px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12px/1.35 var(--font-sans); }
+.dc-find::placeholder { color: var(--text-muted); }
+.dc-amount-stay { display: inline-flex; align-items: center; gap: 6px; }
+.dc-amount-stay[hidden] { display: none; }
+.dc-amount .dc-field-said { margin: 0; }
+.dc-table th.dc-amount-head { max-width: 13rem; white-space: normal; }
+/* The Retention tab's numbers over its charts (ui-reading.js). */
+.dc-marks { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.dc-marks b, .dc-says b { color: var(--text-primary); font-weight: 600; }
+.dc-reading { margin: 0 0 12px; padding: 7px 10px; border: 1px solid var(--border-color); border-radius: 6px; }
+.dc-reading .dc-amount { margin: 0; }
+.dc-reading .dc-amount + .dc-amount { margin-top: 6px; }
+.dc-says { display: inline-flex; flex-wrap: wrap; gap: 2px 14px; }
+#dcMeasuredSays { display: inline; }
+.dc-toolbar.quiet { margin-bottom: 4px; font-size: 11px; }
+.dc-toolbar .dc-muted { margin: 0; }
+.dc-table td.dc-amount-cell { color: var(--text-primary); font-weight: 600; }
 .dc-table tr.group td { background: var(--bg-surface); font-weight: 600; font-family: var(--font-sans); color: var(--text-secondary); }
 .dc-table td.dim { color: var(--text-muted); }
 .dc-table td.big { font-size: 14px; font-weight: 700; color: var(--text-primary); }
 .dc-table .dc-w { color: var(--text-muted); font-size: 11px; }
+.dc-table :is(sub, sup) { line-height: 0; } /* a row with one is no taller than the others */
 /* The risk tab: printed values beside the calculated ones, a deviation marked. */
 .dc-table td.dc-off { color: var(--accent-text); font-weight: 700; text-decoration: underline dotted; cursor: help; }
-.dc-risk-sum th { position: static; text-align: center; }
+.dc-risk-sum thead th { position: static; text-align: center; }
 .dc-risk-sum th[rowspan] { text-align: left; }
 .dc-formula { max-width: 60rem; margin: 10px 0 4px; font-size: 12px; line-height: 1.6; color: var(--text-primary); }
-.dc-risk-steps th { white-space: normal; max-width: 6.5rem; vertical-align: bottom; line-height: 1.3; }
+.dc-risk-steps thead th { white-space: normal; max-width: 6.5rem; vertical-align: bottom; line-height: 1.3; }
 .dc-risk-steps th.nw { white-space: nowrap; max-width: none; }
 .dc-notes.dc-steps { padding-left: 1.6em; }
 .dc-h3 select { margin-left: 4px; font: 12px var(--font-sans); }
@@ -299,12 +409,44 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
 .dc-plot-tip td.pct { padding-left: 6px; text-align: right; color: var(--text-muted); white-space: nowrap; }
 .dc-plot-key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; }
 
+/* A heading that sorts its table: the one it is sorted by has the arrow. */
+.dc-sort { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
+.dc-sort:hover { text-decoration: underline; text-underline-offset: 2px; }
+.dc-sort:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+[aria-sort='descending'] > .dc-sort::after { content: ' ▾'; content: ' ▾' / ''; }
+[aria-sort='ascending'] > .dc-sort::after { content: ' ▴'; content: ' ▴' / ''; }
+.dc-code { margin-left: 4px; color: var(--text-muted); font: 11px var(--font-mono); white-space: nowrap; }
+.dc-link { padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
+.dc-link:hover { text-decoration-thickness: 2px; }
+.dc-link:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+li > .dc-link { vertical-align: top; } /* (a button stands on its last line, and the bullet with it: this is its first) */
+/* The Compare tab: a coefficient with its ratio to the reference's under it. */
+.dc-offer { max-width: 52rem; padding: 14px 4px 30px; font-size: 13px; line-height: 1.55; color: var(--text-primary); }
+.dc-offer p { margin: 0 0 8px; }
+.dc-offer ul { margin: 0 0 12px; padding-left: 1.4em; }
+.dc-offer li { margin: 0 0 6px; }
+.dc-cmp-common { margin: 0 0 8px; font-size: 12px; }
+.dc-cmp .dc-cmp-v, .dc-cmp .dc-cmp-r { display: block; }
+.dc-cmp .dc-cmp-r { color: var(--text-muted); font: 11px var(--font-mono); }
+.dc-cmp th .dc-cmp-r { font: 400 11px var(--font-sans); }
+.dc-cmp :is(td, th:where([scope="row"])) { vertical-align: top; }
+.dc-table.dc-cmp tbody .text:not([colspan]):not(.dc-cmp-form) { white-space: nowrap; }
+.dc-cmp tbody a { font-family: var(--font-mono); }
+.dc-cmp tbody .dc-cmp-form { min-width: 10rem; max-width: 19rem; line-height: 1.35; }
+.dc-cmp th.dc-cmp-item { min-width: 6.5rem; max-width: 13rem; vertical-align: bottom; white-space: normal; font-weight: 400; line-height: 1.3; }
+.dc-table.dc-cmp tr.dc-cmp-ref :is(td, th) { font-weight: 600; }
+.dc-x { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: 16px; line-height: 1; cursor: pointer; }
+.dc-x:hover, .dc-x:focus-visible { background: var(--bg-secondary); color: var(--text-primary); }
+#dcCompareResult { max-width: min(34rem, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* Radon at home: its inputs in a wrapping row. */
 .dc-radon-inputs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; margin: 4px 0 10px; font-size: 12px; color: var(--text-secondary); }
 .dc-radon-inputs label { display: flex; flex-direction: column; gap: 2px; }
 .dc-radon-inputs label[hidden] { display: none; }
 .dc-radon-inputs input { width: 8.5rem; padding: 3px 6px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 13px var(--font-mono); }
-.dc-radon-main th { white-space: normal; max-width: 8rem; vertical-align: bottom; line-height: 1.3; }
+input[aria-invalid="true"] { border-color: var(--color-kvot-accent) !important; box-shadow: 0 0 0 1px var(--color-kvot-accent); }
+.dc-field-said { margin: 0 0 8px; color: var(--text-primary); }
+.dc-radon-main thead th { white-space: normal; max-width: 8rem; vertical-align: bottom; line-height: 1.3; }
 .dc-notes { margin: 14px 0 0; max-width: 60rem; font-size: 12px; line-height: 1.55; color: var(--text-secondary); }
 .dc-note { font-size: 12px; color: var(--text-secondary); }
 .dc-notes li { margin: 0 0 4px; }
@@ -324,6 +466,8 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
 .dc-model-figs > [hidden] { display: none; }
 .dc-diagram { overflow: auto; width: fit-content; max-width: 100%; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); }
 .dc-diagram svg { display: block; }
+.dc-diagram:has(> .plot) { box-sizing: border-box; width: 100%; max-width: 60rem; overflow: hidden; background: var(--bg-primary); }
+.dc-diagram > .plot { margin: 0; }
 .dc-diagram .node rect { fill: var(--bg-primary); stroke: var(--input-border); stroke-width: 1; }
 .dc-diagram .node.blood rect { fill: color-mix(in srgb, var(--color-kvot-accent) 16%, var(--bg-primary)); stroke: var(--color-kvot-accent); }
 .dc-diagram .node.bone rect { fill: color-mix(in srgb, var(--color-kvot-bright) 22%, var(--bg-primary)); }
@@ -336,7 +480,7 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
 .dc-diagram .edge.out { stroke: var(--accent-line); }
 /* The alimentary tract and bladder models around the systemic one. */
 .dc-diagram .edge.tract { stroke-dasharray: 5 3; }
-.dc-table tr.tract td { color: var(--text-secondary); }
+.dc-table tr.tract :is(td, th) { color: var(--text-secondary); }
 .dc-diagram .hit { fill: none; stroke: transparent; stroke-width: 9; pointer-events: stroke; }
 .dc-diagram :is(.edge-g, .entry-g):hover .edge { stroke-width: 2.2; opacity: 1; }
 /* Arrows into the drawing from outside it, from the name of where the activity comes from. */
@@ -361,16 +505,16 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
 .dc-diagram .edge-g.tout .edge, .dc-model-figs.dc-lit .dc-diagram .edge-g.tout .edge { stroke: var(--color-kvot-accent); stroke-width: 2.4; opacity: 1; marker-end: url(#dcArrowLit); }
 .dc-nlit .dc-diagram .node.nsel rect, .dc-nlit .dc-model-figs.dc-lit .dc-diagram .node.nsel.lit rect { stroke: var(--text-primary); stroke-width: 2.4; }
 .dc-table tbody tr.tin { background: color-mix(in srgb, var(--dc-in) 20%, transparent); }
-.dc-table tbody tr.tin td:first-child { box-shadow: inset 3px 0 0 var(--dc-in); }
+.dc-table tbody tr.tin th:first-child { box-shadow: inset 3px 0 0 var(--dc-in); }
 .dc-table tbody tr.tout { background: color-mix(in srgb, var(--color-kvot-accent) 22%, transparent); }
-.dc-table tbody tr.tout td:first-child { box-shadow: inset 3px 0 0 var(--color-kvot-accent); }
+.dc-table tbody tr.tout th:first-child { box-shadow: inset 3px 0 0 var(--color-kvot-accent); }
 .dc-table tbody tr.tlit, .dc-table tbody tr.tlit:hover { background: color-mix(in srgb, var(--color-kvot-accent) 26%, transparent); }
 .dc-diagram .arrow { fill: var(--text-muted); }
 .dc-diagram .arrow.out { fill: var(--accent-line); }
 .dc-diagram .lane { fill: var(--text-muted); font: 700 10px var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; }
 /* A figure's groups of boxes (soft tissue, bone, liver, kidneys, gut), framed as the ICRP's figures frame them. */
 .dc-diagram .group rect { fill: none; stroke: var(--border-color); stroke-width: 1; stroke-dasharray: 4 3; }
-.dc-diagram .node .badge .disc, .dc-body-svg .bp-num .disc { fill: var(--accent-fill); stroke: var(--bg-primary); stroke-width: 1; }
+.dc-diagram .node .badge .disc, .dc-body-svg .bp-num .disc { fill: var(--accent-fill); stroke: var(--bg-primary); stroke-width: 1; stroke-dasharray: none; }
 .dc-diagram .node .badge text { fill: #fff; font: 700 8.5px var(--font-sans); }
 .dc-model-figs.dc-lit .dc-diagram .node:not(.lit):not(.sink), .dc-model-figs.dc-lit .dc-diagram .edge { opacity: 0.35; }
 .dc-model-figs.dc-lit .dc-diagram .node.lit rect { stroke: var(--color-kvot-accent); stroke-width: 2.2; }
@@ -450,10 +594,57 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
 .dc-kv td.num { font-family: var(--font-mono); white-space: nowrap; }
 
 /* ---- help --------------------------------------------------------------- */
+/* The text, and beside it (.with-contents) a column with the box that looks
+   through it and the list of its sections (ui-help.js), each scrolling by
+   itself. Where the page is narrow the column goes over the text and stays
+   there while the page scrolls, its list of sections behind a button. */
 .dc-help { line-height: 1.65; }
-.dc-help > * { max-width: 64rem; }
+.dc-pane.dc-help.with-contents { padding: 0; }
+.dc-help.with-contents { display: flex; overflow: hidden; scrollbar-gutter: auto; container: dchelp / inline-size; } /* (its text scrolls, not itself) */
+.dc-help.with-contents[hidden] { display: none; }
+.dc-help-cols { flex: 1 1 auto; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(12rem, 17rem) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.dc-help-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 10px 0 0 14px; border-right: 1px solid var(--border-color); line-height: 1.4; }
+.dc-help-find { display: flex; align-items: center; gap: 6px; margin-right: 10px; }
+.dc-help-find input { flex: 1 1 auto; box-sizing: border-box; min-width: 0; padding: 4px 6px; border: 1px solid var(--input-border); border-radius: 4px;
+  background: var(--input-bg); color: var(--input-text); font: 13px var(--font-sans); }
+.dc-help .dc-help-said { min-height: 1.5em; margin: 4px 10px 0 0; }
+.dc-help .dc-help-said:empty { display: block; }
+.dc-help-toc, .dc-help-hits { flex: 1 1 auto; min-height: 0; overflow: auto; margin-top: 2px; padding: 0 8px 14px 0; }
+.dc-help-toc[hidden], .dc-help-hits[hidden] { display: none; }
+.dc-help-toc a, .dc-hit { display: block; padding: 3px 6px; border-left: 2px solid transparent; border-radius: 0 4px 4px 0; color: var(--text-secondary); font-size: 12px; text-decoration: none; }
+.dc-help-toc a.dc-toc-section { margin-top: 3px; color: var(--text-primary); font-weight: 600; }
+/* What the list items of a section name: under it while it is the one being read. */
+.dc-help-toc a.dc-toc-lead { display: none; padding: 2px 6px 2px 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-help-toc a.dc-toc-lead.open { display: block; }
+.dc-help-toc a:hover, .dc-hit:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.dc-help-toc a[aria-current], .dc-hit[aria-current] { border-left-color: var(--accent-line); background: var(--bg-secondary); color: var(--text-primary); }
+.dc-help-toc a:focus-visible, .dc-hit:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.dc-help-toc-toggle { display: none; }
+.dc-hit { padding: 5px 6px; }
+.dc-hit + .dc-hit { margin-top: 2px; }
+.dc-hit-path { display: block; color: var(--text-primary); font-size: 11px; font-weight: 600; }
+.dc-hit.section .dc-hit-path { font-size: 12px; }
+.dc-hit-text { display: block; overflow-wrap: anywhere; }
+.dc-hit-text mark { border-radius: 2px; background: color-mix(in srgb, var(--color-kvot-bright) 50%, transparent); color: inherit; }
+.dc-help-text { min-width: 0; overflow: auto; padding: 10px 18px 28px; }
+.dc-help-text:focus { outline: none; }
+:is(.dc-help-text, .dc-help:not(.with-contents)) > * { max-width: 64rem; }
+/* The words a search found, where they stand in the text; those of the place gone to, stronger. */
+::highlight(dc-help-find) { background-color: color-mix(in srgb, var(--color-kvot-bright) 45%, transparent); }
+::highlight(dc-help-at) { background-color: var(--color-kvot-bright); color: var(--on-bright); }
+@container dchelp (max-width: 700px) {
+  .dc-help-cols { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(45%) minmax(0, 1fr); }
+  .dc-help-side { padding: 8px 12px 6px; border-right: 0; border-bottom: 1px solid var(--border-color); }
+  .dc-help-find, .dc-help .dc-help-said { margin-right: 0; }
+  .dc-help .dc-help-said:empty { display: none; }
+  .dc-help-toc-toggle { display: inline-block; align-self: flex-start; margin: 6px 0 0; }
+  .dc-help-side:not(.toc-open) .dc-help-toc { display: none; }
+  .dc-help-toc, .dc-help-hits { padding-bottom: 4px; }
+  .dc-help-text { padding: 8px 12px 24px; }
+}
 .dc-help h2 { margin: 4px 0 10px; font: 700 1.3rem var(--font-sans); color: var(--text-primary); }
 .dc-help h3 { margin: 22px 0 6px; font: 700 1.05rem var(--font-sans); color: var(--text-primary); }
+.dc-help-text h3 { scroll-margin-top: 8px; }
 .dc-help h4 { margin: 16px 0 4px; font: 700 0.95rem var(--font-sans); color: var(--color-kvot-accent); }
 .dc-help p { margin: 0 0 10px; }
 .dc-help ul { margin: 0 0 10px; padding-left: 1.4em; }
@@ -462,13 +653,53 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
 .dc-help table.dc-ref { border-collapse: collapse; margin: 4px 0 14px; font-size: 12px; }
 .dc-help table.dc-ref td, .dc-help table.dc-ref th { padding: 4px 16px 4px 0; vertical-align: top; text-align: left; border-bottom: 1px solid var(--table-border); }
 .dc-help table.dc-ref th { font-weight: 600; }
+.dc-help table.dc-ref:not(.dc-named) th[scope="row"] { font-weight: inherit; }
+.dc-help kbd { display: inline-block; min-width: 1.5em; padding: 0 5px; border: 1px solid var(--border-color); border-bottom-width: 2px; border-radius: 4px; background: var(--bg-surface); color: var(--text-primary); font: 11px/1.55 var(--font-sans); text-align: center; white-space: nowrap; }
+.dc-help .dc-keys td > span { white-space: nowrap; } /* keys pressed together, or of one kind, and the comma after them */
 .dc-help table.dc-ref td.num { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
 /* The ratio tables: a column per age at intake under one heading. */
 .dc-help table.dc-ratios th.group { text-align: center; padding-right: 0; border-bottom: 0; }
 .dc-help table.dc-ratios th.age { text-align: right; font-weight: normal; color: var(--text-secondary); white-space: nowrap; padding-right: 10px; }
 .dc-help table.dc-ratios td.num { padding-right: 10px; }
-.dc-help table.dc-ratios tbody td:not(.num):not(:last-child) { white-space: nowrap; }
+.dc-help table.dc-ratios tbody th { white-space: nowrap; }
 .dc-help table.dc-ratios td:last-child, .dc-help table.dc-ratios thead tr:first-child th:last-child { padding-left: 14px; }
+
+/* ---- on paper ------------------------------------------------------------- */
+/* The open tab as the browser's own Print has it (ui-print.js, which gives the page these classes for as long as that takes). */
+:root.dc-printing { --header-height: 0px; --footer-height: 0px; }
+:root.dc-still :is(*, *::before, *::after) { transition: none !important; animation: none !important; } /* nothing fades, to the paper’s colours or back: Safari prints at once, a colour as it began to */
+:root.dc-printing :is(html, body, .content, .dc, .dc-main, .dc-pane, .dc-help-text) { position: static; height: auto; min-height: 0; max-height: none; overflow: visible; }
+:root.dc-printing :is(body > :not(.content, #js-plotly-tester), .dc-side, .dc-resize, .dc-tabbar) { display: none; } /* (the charts' texts are measured in the tester) */
+:root.dc-printing :is(.dc, .dc-main) { display: block; }
+:root.dc-printing .dc-main { width: 680px; margin: 0; padding: 0; }
+:root.dc-printing.dc-long .dc-main { width: 960px; } /* (on the paper’s long side) */
+:root.dc-printing .dc-pane { padding: 0; }
+/* What there is only to press or to type in. */
+:root.dc-printing :is(.dc-menu, .kvot-info-slot, .dc-toolbar.quiet, .dc-btn, .dc-find, .dc-help-side, #dcCompareStart, #dcBatchForm, #dcBatchShow, .dc-shares-check, .modebar) { display: none; }
+:root.dc-printing :is(.dc-link, .dc-table tbody a) { color: inherit; text-decoration: none; }
+:root.dc-printing .dc-cmp td > button { display: none; }
+:root.dc-printing label:has(> :is(#dcDigits, #dcCompareDigits, #dcRate)) { display: none; }
+:root.dc-printing .dc-amount:has(.dc-num:placeholder-shown) { display: none; } /* nothing typed: nothing to say */
+:root.dc-printing select { appearance: none; padding: 0; border: 0; background: none; color: var(--text-primary); font-family: inherit; font-weight: 600; opacity: 1; field-sizing: content; }
+:root.dc-printing :is(select, .dc-num, .dc-radon-inputs input) { font-size: 12px; } /* (paper is as narrow as a phone, where these are larger) */
+/* A table goes on over the page's end, its heading on each page; a row, a chart and a heading are not cut in two. */
+:root.dc-printing .dc-table-wrap { max-height: none; overflow: visible; }
+:root.dc-printing .dc-table :is(thead, th, td) { position: static; }
+:root.dc-printing .dc-words { min-width: 9rem; }
+/* A table that has to be much smaller (ui-print.js): Safari makes no type of 9px or more smaller than 9px by zoom, and any that is under it already as small as asked. */
+:root.dc-printing .dc-fit .dc-table { font-size: 8.9px; }
+:root.dc-printing .dc-fit .dc-table :is(th, td) { padding: 2px 9px 2px 4px; }
+:root.dc-printing .dc-fit .dc-table :is(td.big, input) { font-size: 8.9px; }
+:root.dc-printing .dc-fit .dc-table :is(.dc-w, .dc-code, .dc-cmp-r, sub, sup) { font-size: 8px; }
+:root.dc-printing :is(tr, .plot, .dc-parts, .dc-body, figure) { break-inside: avoid; }
+:root.dc-printing :is(h2, h3, h4) { break-after: avoid; }
+:root.dc-printing .dc-help-cols { display: block; }
+:root.dc-printing .dc-diagram { overflow: visible; }
+:root.dc-printing * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.dc-print-about { margin-top: 18px; font-size: 11px; line-height: 1.5; break-inside: avoid; }
+.dc-print-about dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; margin: 0; }
+.dc-print-about dt { color: var(--text-muted); }
+.dc-print-about dd { margin: 0; overflow-wrap: anywhere; }
 
 /* ---- narrow screens ----------------------------------------------------- */
 @media (max-width: 760px) {
@@ -477,17 +708,32 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
   .dc-side-scroll { overflow: visible; }
   .dc-resize { display: none; }
   .dc-main { margin-left: 0; padding-left: 0; height: auto; min-height: 70vh; }
-  .dc-tabbar { margin-left: 0; padding-left: 0; }
-  .dc-pane { padding: 10px 10px 24px; }
+  /* The page scrolls, not its parts: clipped, a part holds nothing that stays at the top of it back from staying at the top of the window. */
+  .dc, .dc-main { overflow: clip; }
+  .dc-help.with-contents, .dc-help-text { overflow: visible; }
+  .dc-help-cols { display: block; }
+  .dc-help-side { position: sticky; top: var(--header-height, 0px); z-index: 2; background: var(--bg-primary); }
+  .dc-help-side.toc-open .dc-help-toc, .dc-help-hits { max-height: 38vh; }
+  .dc-help-find input { font-size: 16px; } /* no zoom on iOS */
+  .dc-help-text h3 { scroll-margin-top: calc(var(--header-height, 0px) + 6.5rem); }
+  .dc-tabbar { margin-left: 0; padding-left: 0; scroll-margin-top: var(--header-height, 0px); } /* (where Calculate brings it: ui.js) */
+  /* A table wider than the screen moves sideways under its first column, which says what a row is. */
+  .dc-table:not(.dc-cmp) tbody tr { background: var(--bg-primary); }
+  .dc-table:not(.dc-cmp) tbody tr:nth-child(even) { background: var(--table-stripe); }
+  .dc-table:not(.dc-cmp) :is(thead tr:first-child th:first-child, tbody :is(td, th):first-child:not([colspan])) { position: sticky; left: 0; z-index: 1; }
+  .dc-table:not(.dc-cmp) tbody :is(td, th:where([scope="row"])):first-child { background: inherit; }
+  .dc-table:not(.dc-cmp) thead tr:first-child th:first-child { z-index: 2; }
+  .dc-table tr.group td > span { position: sticky; left: 6px; display: inline-block; max-width: calc(100vw - 32px); white-space: normal; }
+  .dc-pane { padding: 10px 10px 24px; scrollbar-gutter: auto; }
   .plot { height: 340px; }
   .dc-body figcaption { max-width: none; }
-  .dc-radon-inputs input, #dcRadonDecay { font-size: 16px; } /* no zoom on iOS */
+  .dc-radon-inputs input, .dc-num, .dc-find, .dc-toolbar select, .dc-parts-head select, .dc-h3 select { font-size: 16px; } /* no zoom on iOS */
   .dc-row input[type="text"], .dc-row select, .dc-row input#dcNuclide { font-size: 16px; } /* no zoom on iOS */
 }
 
 /* What Calculate will solve, above the button: a line, and the details under it. */
 .dc-size { margin: 0 0 8px; font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
-.dc-size[hidden] { display: none; }
+.dc-size[hidden] { display: block; visibility: hidden; } /* (its line has its room before it comes: in a narrow window all else is under it) */
 .dc-size summary { cursor: pointer; list-style-position: outside; margin-left: 1em; }
 .dc-size-kicker { font-weight: bold; color: var(--text-primary); }
 .dc-size-body dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 6px 0 0; max-height: 14rem; overflow-y: auto; }
@@ -503,7 +749,7 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
   font-size: 12.5px; line-height: 1.5; }
 .dc-stale-note[hidden] { display: none; }
 .dc-stale-note .dc-btn { flex: none; }
-.dc-stale .dc-table-wrap, .dc-stale .plot, .dc-stale .dc-notes, .dc-table-wrap.dc-dim { opacity: 0.5; filter: grayscale(0.5); transition: opacity 0.15s; }
+.dc-stale .dc-table-wrap, .dc-stale .dc-parts, .dc-stale .plot, .dc-stale .dc-notes, .dc-table-wrap.dc-dim { opacity: 0.5; filter: grayscale(0.5); transition: opacity 0.15s; }
 /* ---- the Batch tab ----------------------------------------------------------- */
 .dc-batch-form { display: flex; flex-direction: column; gap: 12px; max-width: 62rem; margin: 0 0 12px; padding: 12px 14px;
   border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); }
@@ -569,6 +815,7 @@ body.dc-dropping .dc { outline: 2px dashed var(--color-kvot-accent); outline-off
   .dc-picker-filters input[type="search"], .dc-picker-filters select, .dc-picker-col select, .dc-batch-select select, #dcBatchDecay { font-size: 16px; } /* no zoom on iOS */
 }
 .dc-batch-table th.group { text-align: center; border-bottom: 1px solid var(--border-color); }
+.dc-batch-table tbody .text:nth-child(3) { min-width: 13rem; }
 @media (max-width: 760px) {
   .dc-batch-nuclides textarea, .dc-batch-view select { font-size: 16px; } /* no zoom on iOS */
 }

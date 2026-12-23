@@ -7,7 +7,7 @@ when they are missing.
 
     python3 dose_coefficients/tests/make-local-fixtures.py \
         [--mdb PATH/icrp72.mdb] [--elements PATH/elements] [--inmop PATH/InMoPdata]
-        [--icrp119 PATH/icrp-119.pdf] [--icrpdose PATH/app/DATA]
+        [--icrp119 PATH/icrp-119.pdf] [--icrpdose PATH/app/DATA] [--oir PATH/viewer.zip]
 
   --mdb       icrp72.mdb from ORNL's Radiological Toolbox (app/data), the
               ICRP 72 dose coefficients with every organ dose to two
@@ -49,6 +49,11 @@ when they are missing.
               seven geometries, with the ICRP 38 names that the page writes
               otherwise (as dose_coefficients/scripts/gen-dose-icrp60.mjs's RENAME_38). Writes
               local/fgr12.json.
+  --oir       oir_data_viewer_for_p134-p137-p141.zip, the ICRP's OIR Data
+              Viewer (the electronic annex of Publications 134, 137 and 141,
+              for workers), read from the zip itself: for some nuclides the
+              activity in the whole body and in a day's urine and faeces at
+              the times after an injection of 1 Bq. Writes local/oir.json.
 
 Any may be left out; what is given is written.
 """
@@ -60,6 +65,7 @@ import os
 import struct
 import subprocess
 import sys
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOCAL = os.path.join(HERE, 'local')
@@ -71,6 +77,7 @@ DEFAULT_119 = os.path.join(HOME, 'Downloads/ICRP/eckerman-et-al-2013-icrp-public
 DEFAULT_FGR15 = os.path.join(HOME, 'Downloads/fgr/fgr15_data_2025_05_28.zip')
 DEFAULT_FGR12 = os.path.join(HOME, 'Downloads/icrp-dc/ornl/x/DCAL01_setup/out/app/DAT/EXT')
 DEFAULT_ICRPDOSE = os.path.join(HOME, 'Downloads/icrp-dc/icrpcd/DATA')
+DEFAULT_OIR = os.path.join(HOME, 'Downloads/ICRP/oir_data_viewer_for_p134-p137-p141.zip')
 
 AGES = {'Newborn': 100, '1 yr-old': 365, '5 yr-old': 1825, '10 yr-old': 3650, '15 yr-old': 5475, 'Adult': 7300}
 # The database's column names, as the tests name the tissues. Some of its
@@ -434,6 +441,47 @@ def icrpdose(folder):
     return rows
 
 
+# Nuclides whose curves are kept: water, a pool that turns over slowly, bone and
+# liver seekers, the thyroid, muscle, short half-lives and long.
+OIR_NUCLIDES = ('H-3', 'C-14', 'Co-60', 'Sr-90', 'Tc-99m', 'Ru-106', 'I-131', 'Cs-137', 'Ra-226', 'U-238', 'Pu-239', 'Am-241')
+
+
+def oir_times():
+    """The times of the viewer's curves, days. They are not in its files, but
+    they are round: a day's excreta have a value at the whole days only, and
+    the values of an exponential give the others."""
+    out = [0.0]
+    for end, step in ((1 / 8, 1 / 24), (2, 1 / 8), (5, 1 / 4), (10, 1 / 2), (100, 1), (360, 10), (370, 5), (1090, 10), (1100, 5), (3600, 100), (3650, 50), (4000, 350), (6000, 1000)):
+        first = out[-1]
+        out += [first + k * step for k in range(1, round((end - first) / step) + 1)]
+    return out
+
+
+def oir(path):
+    """{times, nuclides: {name: {body, urine, faeces}}}, Bq per Bq injected.
+    A nuclide's .ird file has, for each intake, a label ("Injection", after
+    its length), 62 doses (float32), nine bytes of names and codes, and curves
+    one after another, each a count (uint16) and so many float32: some organs,
+    and last the whole body, a day's urine and a day's faeces. A curve ends
+    where nothing is left, and later times than these are left out."""
+    times, out = oir_times(), {}
+    whole = [i for i, t in enumerate(times) if t >= 1 and t == int(t)]
+    with zipfile.ZipFile(path) as z:
+        files = {os.path.basename(n)[:-4]: n for n in z.namelist() if n.lower().endswith('.ird')}
+        for name in OIR_NUCLIDES:
+            b = z.read(files[name])
+            at = b.index(b'\x09Injection') + 10 + 4 * 62 + 9
+            curves = []
+            while 1 <= (n := struct.unpack_from('<H', b, at)[0]) <= 400:
+                curves.append(struct.unpack_from(f'<{n}f', b, at + 2))
+                at += 2 + 4 * n
+            body, urine, faeces = curves[-3:]
+            if body[0] != 1 or any(c[i] for c in (urine, faeces) for i in range(min(len(c), len(times))) if i not in whole):
+                raise ValueError(f'{files[name]}: the curves after the injection do not parse')
+            out[name] = {k: [float(f'{v:.7g}') for v in c[:len(times)]] for k, c in (('body', body), ('urine', urine), ('faeces', faeces))}
+    return {'times': times, 'nuclides': out}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--mdb', default=DEFAULT_MDB)
@@ -443,6 +491,7 @@ def main():
     ap.add_argument('--fgr15', default=DEFAULT_FGR15)
     ap.add_argument('--fgr12', default=DEFAULT_FGR12)
     ap.add_argument('--icrpdose', default=DEFAULT_ICRPDOSE)
+    ap.add_argument('--oir', default=DEFAULT_OIR)
     a = ap.parse_args()
     os.makedirs(LOCAL, exist_ok=True)
     wrote = 0
@@ -509,6 +558,14 @@ def main():
         wrote += 1
     else:
         print(f'no {a.icrpdose}: local/icrpdose.json not written', file=sys.stderr)
+    if a.oir and os.path.exists(a.oir):
+        data = oir(a.oir)
+        with open(os.path.join(LOCAL, 'oir.json'), 'w', encoding='utf-8') as f:
+            json.dump(data, f)
+        print(f'local/oir.json: the curves of {len(data["nuclides"])} nuclides at {len(data["times"])} times from {a.oir}')
+        wrote += 1
+    else:
+        print(f'no {a.oir}: local/oir.json not written', file=sys.stderr)
     return 0 if wrote else 1
 
 

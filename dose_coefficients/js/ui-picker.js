@@ -45,7 +45,7 @@ export function openPicker(o) {
       h('button', { type: 'button', class: 'dc-picker-x', 'aria-label': 'Close without using them', 'data-pick': 'cancel' }, '×')),
     h('div', { class: 'dc-picker-filters' },
       h('label', { class: 'dc-picker-search' }, h('span', {}, 'Search'),
-        h('input', { type: 'search', id: 'dcPickSearch', placeholder: 'Cs, 137, cs-13…', autocomplete: 'off', spellcheck: 'false' })),
+        h('input', { type: 'search', id: 'dcPickSearch', placeholder: 'Cs, 137, cs-13…', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false' })),
       h('label', {}, h('span', {}, 'Element'),
         h('select', { id: 'dcPickElement' }, h('option', { value: '' }, 'all'), ...elements.map(([el, k]) => h('option', { value: el }, `${el} (${k})`)))),
       h('label', {}, h('span', {}, 'Half-life from'), select('dcPickFrom', LOWER, '0')),

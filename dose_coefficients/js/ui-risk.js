@@ -5,7 +5,7 @@
   calculated from the ICRP's inputs step by step (risk.js), beside the
   values it printed, and applied to the result calculated.
 */
-import { $, h, checked, state, part, sci, supText, noteList, unitSpan, external, ageLabel, digits, progenyView, PER_TEXT } from './ui-base.js';
+import { $, h, rowHead, checked, state, part, sci, supText, noteList, unitSpan, external, ageLabel, digits, progenyView, PER_TEXT } from './ui-base.js';
 import { staleNote, headlineText } from './ui-settings.js';
 import { detriment103, detriment60, nominalDetriment, DOSE_LABEL, P103, P60 } from './risk.js';
 
@@ -61,7 +61,7 @@ function riskApplied(pop) {
   const d = digits();
   const coef = `${(100 * n.coefficient).toFixed(1)} × 10⁻² Sv⁻¹`;
   const sixty = r.system === '60';
-  const sel = h('select', { id: 'dcRiskAge', 'data-on-change': 'dc:redraw' }, n.ages.map((a, k) => h('option', { value: k }, ageLabel(a.age, ext))));
+  const sel = h('select', { id: 'dcRiskAge', 'aria-label': 'Age of the tissues’ detriments', 'data-on-change': 'dc:redraw' }, n.ages.map((a, k) => h('option', { value: k }, ageLabel(a.age, ext))));
   const k = Math.min(Number(riskAge ?? n.ages.length - 1), n.ages.length - 1);
   sel.value = String(k);
   sel.addEventListener('change', () => { riskAge = sel.value; });
@@ -74,18 +74,18 @@ function riskApplied(pop) {
     h('p', { class: 'dc-formula' }, ...supText(ext
       ? `${r.entry.name}, ${headlineText(r)}${withP ? ', with its progeny in equilibrium' : ', the nuclide alone'} (as the Coefficients tab shows it); coefficients for the ${pop === 'whole' ? 'whole population' : 'adult workers'} (the toggle above). Two ways: the effective dose rate e times the total coefficient, ${coef}; and tissue by tissue, each tissue’s detriment per sievert times its equivalent dose rate. Per second of exposure to a unit concentration.`
       : `${r.entry.name}, ${headlineText(r)}; coefficients for the ${pop === 'whole' ? 'whole population' : 'adult workers'} (the toggle above). Two ways: the committed effective dose e times the total coefficient, ${coef}; and tissue by tissue, each tissue’s detriment per sievert times its committed equivalent dose, which follows where the dose actually goes.`)),
-    h('div', { class: note ? 'dc-table-wrap dc-dim' : 'dc-table-wrap' }, h('table', { class: 'dc-table' },
+    h('div', { class: note ? 'dc-table-wrap dc-dim' : 'dc-table-wrap' }, h('table', { class: 'dc-table', 'aria-label': 'Nominal detriment by age' },
       h('thead', {}, h('tr', {}, h('th', {}, ext ? 'Age' : 'Age at intake'), h('th', {}, ...supText(ext ? `e, Sv s⁻¹ ${PER_TEXT[r.out[0].per]}` : 'e, Sv per Bq')), h('th', {}, ...supText(`e × ${coef}`)), h('th', {}, 'Tissue by tissue'),
         h('th', {}, sixty ? 'of which hereditary' : 'of which heritable'), h('th', {}, 'Ratio'), h('th', {}, sixty ? 'Fatal cancers, Σ H F' : 'Cancer cases, Σ H R'))),
-      h('tbody', {}, n.ages.map((x) => h('tr', {}, h('td', {}, ageLabel(x.age, ext)), h('td', {}, sci(x.E, d)), h('td', {}, sci(x.fromE, d)), h('td', { class: 'big' }, sci(x.organ, d)),
+      h('tbody', {}, n.ages.map((x) => h('tr', {}, rowHead({}, ageLabel(x.age, ext)), h('td', {}, sci(x.E, d)), h('td', {}, sci(x.fromE, d)), h('td', { class: 'big' }, sci(x.organ, d)),
         h('td', {}, sci(x.heritable, d)), h('td', {}, x.fromE > 0 ? (x.organ / x.fromE).toFixed(2) : '–'), h('td', {}, sci(x.risk, d))))))),
     h('h3', { class: 'dc-h3' }, 'Tissue by tissue at ', sel, unitSpan(per)),
-    h('div', { class: note ? 'dc-table-wrap dc-dim' : 'dc-table-wrap' }, h('table', { class: 'dc-table' },
+    h('div', { class: note ? 'dc-table-wrap dc-dim' : 'dc-table-wrap' }, h('table', { class: 'dc-table', 'aria-label': `Nominal detriment tissue by tissue, ${ageLabel(a.age, ext).toLowerCase()}` },
       h('thead', {}, h('tr', {}, h('th', {}, sixty ? 'Organ' : 'Tissue'), h('th', { class: 'text' }, ext ? 'Equivalent dose rate of' : 'Equivalent dose of'), h('th', {}, ...supText(ext ? `H, Sv s⁻¹ ${PER_TEXT[r.out[0].per]}` : 'H, Sv per Bq')), h('th', {}, ...supText('Detriment, 10⁻² Sv⁻¹')),
         h('th', {}, ext ? 'Detriment rate' : 'Detriment per Bq'), h('th', {}, 'Share'))),
-      h('tbody', {}, a.parts.map((t) => h('tr', {}, h('td', {}, t.tissue), h('td', { class: 'text dim' }, labels[t.tissue] || t.tissue.toLowerCase()), h('td', {}, sci(t.H, d)),
+      h('tbody', {}, a.parts.map((t) => h('tr', {}, rowHead({}, t.tissue), h('td', { class: 'text dim' }, labels[t.tissue] || t.tissue.toLowerCase()), h('td', {}, sci(t.H, d)),
         h('td', {}, (100 * t.D).toFixed(3)), h('td', { class: 'big' }, sci(t.detriment, d)), h('td', {}, `${(100 * t.share).toFixed(1)} %`))),
-        h('tr', { class: 'sum' }, h('td', {}, 'Total'), h('td', {}), h('td', {}), h('td', {}, (100 * a.parts.reduce((s, t) => s + t.D, 0)).toFixed(3)), h('td', {}, sci(a.organ, d)), h('td', {}, '100 %'))))),
+        h('tr', { class: 'sum' }, rowHead({}, 'Total'), h('td', {}), h('td', {}), h('td', {}, (100 * a.parts.reduce((s, t) => s + t.D, 0)).toFixed(3)), h('td', {}, sci(a.organ, d)), h('td', {}, '100 %'))))),
     noteList([
       'The two ways agree for a dose spread evenly through the body (a ratio of 1, apart from the rounding of the printed coefficient); where the dose gathers in a few tissues they part, because the tissue weighting factors are rounded from the relative detriments and grouped (Publication 60 para 98 makes the same point for its coefficients).',
       `The doses: sex-averaged in the ICRP 103 system, except the ovaries (the female dose: ovarian cancer is averaged over both sexes in R) and heritable effects (the mean of testes and ovaries); other solid cancers take the remainder dose. ${sixty ? 'In the ICRP 60 system severe hereditary effects take the mean of testes and ovaries (its effective dose takes the higher), and the remainder its dose as in effective dose.' : ''}`,
@@ -99,11 +99,12 @@ function riskBases(sixty, pop) {
   const rows = sixty
     ? [...d.rows.map((r, i) => [r.organ, P60.basis[i], r.rel, P60.wT[i]]), [d.gonads.organ, P60.hereditaryBasis, d.gonads.rel, P60.hereditaryWT]]
     : d.rows.map((r, i) => [r.tissue, P103.basis[i], r.rel, P103.wT[i]]);
+  const title = `Where each ${sixty ? 'F' : 'R'} comes from, and the weighting factor that follows`;
   return [
-    h('h3', { class: 'dc-h3' }, sixty ? 'Where each F comes from, and the weighting factor that follows' : 'Where each R comes from, and the weighting factor that follows'),
-    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table' },
+    h('h3', { class: 'dc-h3' }, title),
+    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table', 'aria-label': title },
       h('thead', {}, h('tr', {}, h('th', {}, sixty ? 'Organ' : 'Tissue'), h('th', { class: 'text' }, sixty ? 'Basis of F, per 10 000 per Sv' : 'Basis of R (excess relative : excess absolute risk model)'), h('th', {}, 'Relative detriment'), h('th', { class: 'text' }, ...supText('w_T')))),
-      h('tbody', {}, rows.map(([t, b, rel, w]) => h('tr', {}, h('td', {}, t), h('td', { class: 'text' }, ...supText(b)), h('td', {}, rel.toFixed(3)), h('td', { class: 'text' }, w)))))),
+      h('tbody', {}, rows.map(([t, b, rel, w]) => h('tr', {}, rowHead({}, t), h('td', { class: 'text' }, ...supText(b)), h('td', {}, rel.toFixed(3)), h('td', { class: 'text' }, w)))))),
     h('p', { class: 'dc-formula' }, ...supText(sixty
       ? 'The relative contributions were rounded into four groups, keeping each within about a factor of 2 of its weighting factor: 0.01 bone surface and skin, 0.05 bladder, breast, liver, oesophagus, thyroid and remainder, 0.12 bone marrow, colon, lung and stomach, 0.20 gonads (para B120).'
       : 'The relative detriments were grouped, keeping each within about a factor of 2 of its weighting factor, with three judgements: cancer and heritable effects in the gonads together (0.08); thyroid at 0.04 for the sensitivity of young children; brain and salivary glands 0.01 each, from the remainder, which keeps 0.12 for its 13 tissues (paras A 157–A 162).')),
@@ -122,13 +123,13 @@ const kText = (k) => (k < 0.01 ? k.toFixed(3) : k.toFixed(2));
 function risk103(pop) {
   const d = detriment103(pop);
   const both = { whole: pop === 'whole' ? d : detriment103('whole'), adult: pop === 'adult' ? d : detriment103('adult') };
-  const sumRow = (label, r) => h('tr', {}, h('td', {}, label),
+  const sumRow = (label, r) => h('tr', {}, rowHead({}, label),
     ...['cancer', 'heritable', 'total'].flatMap((k) => [h('td', { class: 'big' }, r.table1[k].toFixed(2)), printed(r.table1[k], r.published.table1[k], 1), h('td', { class: 'dim' }, r.p60[k].toFixed(1))]));
   const sub = () => [h('th', {}, 'calculated'), h('th', {}, 'Publ. 103'), h('th', {}, 'Publ. 60')];
   const P = d.published.totals;
   return [
     h('h3', { class: 'dc-h3' }, 'Detriment-adjusted nominal risk coefficients', unitSpan('10⁻² Sv⁻¹ (per cent per Sv), Publication 103 Table 1')),
-    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table dc-risk-sum' },
+    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table dc-risk-sum', 'aria-label': 'Detriment-adjusted nominal risk coefficients' },
       h('thead', {},
         h('tr', {}, h('th', { rowspan: 2 }, 'Exposed population'), h('th', { colspan: 3 }, 'Cancer'), h('th', { colspan: 3 }, 'Heritable effects'), h('th', { colspan: 3 }, 'Total')),
         h('tr', {}, sub(), sub(), sub())),
@@ -136,19 +137,19 @@ function risk103(pop) {
     h('p', { class: 'dc-formula' }, 'For each tissue: detriment D = R · (k + q (1 − k)) · l, with the non-fatal weight q = q', h('sub', {}, 'min'), ' + (1 − q', h('sub', {}, 'min'), ') k',
       ' (Publication 103 Annex A, paras A 141–A 147). Cancer = ΣD over the cancers; heritable effects = R · (k + q (1 − k)) of the gonads; total = ΣD.'),
     h('h3', { class: 'dc-h3' }, `Tissue by tissue: ${d.label}`, unitSpan('cases per 10 000 persons per Sv, Annex A Table A.4.1')),
-    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table dc-risk-steps' },
+    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table dc-risk-steps', 'aria-label': `Tissue by tissue: ${d.label}` },
       h('thead', {}, h('tr', {}, h('th', {}, 'Tissue'), h('th', {}, 'Nominal risk R'), h('th', {}, 'Lethality k'), h('th', {}, 'Non-fatal weight q'),
         h('th', { class: 'nw' }, 'R · (k + q (1 − k))'), h('th', {}, 'Relative life lost l'), h('th', {}, 'Detriment D'), h('th', {}, 'Relative'), h('th', {}, 'Publ. 103 D'), h('th', {}, 'Publ. 103 relative'))),
       h('tbody', {},
-        d.rows.map((r) => h('tr', {}, h('td', {}, r.tissue), h('td', {}, pop === 'whole' ? r.R.toFixed(1) : String(r.R)), h('td', { 'data-tip': `printed ${r.kPrinted}` }, r.k.toFixed(3)), h('td', {}, r.q.toFixed(3)),
+        d.rows.map((r) => h('tr', {}, rowHead({}, r.tissue), h('td', {}, pop === 'whole' ? r.R.toFixed(1) : String(r.R)), h('td', { 'data-tip': `printed ${r.kPrinted}` }, r.k.toFixed(3)), h('td', {}, r.q.toFixed(3)),
           h('td', {}, r.adjusted.toFixed(1)), h('td', {}, r.l.toFixed(2)), h('td', { class: 'big' }, r.D.toFixed(1)), h('td', {}, r.rel.toFixed(3)),
           printed(r.D, r.published.D, 1), printed(r.rel, r.published.rel, 3))),
-        h('tr', { class: 'sum' }, h('td', {}, 'Total'), h('td', {}, d.total.R.toFixed(pop === 'whole' ? 1 : 0)), h('td', {}), h('td', {}), h('td', {}, d.total.adjusted.toFixed(1)), h('td', {}),
+        h('tr', { class: 'sum' }, rowHead({}, 'Total'), h('td', {}, d.total.R.toFixed(pop === 'whole' ? 1 : 0)), h('td', {}), h('td', {}), h('td', {}, d.total.adjusted.toFixed(1)), h('td', {}),
           h('td', {}, d.total.D.toFixed(1)), h('td', {}, '1.000'), printed(d.total.D, P.D, 0), h('td', { class: 'dim' }, '1.000'))))),
     noteList([
       ['The nominal risks R are lifetime risks of cancer incidence from models fitted to the atomic bomb survivors (excess relative and excess absolute risk), averaged over the sexes, divided by a dose and dose-rate effectiveness factor of 2 (leukaemia: its linear-quadratic model), weighted between the two models (breast and bone marrow absolute only, thyroid and skin relative only, lung 30:70, others 50:50) and averaged over Asian and Euro-American populations; bone and skin are taken from Publication 60, heritable effects are 20 cases per 10 000 per Sv over two generations, 60 % of that for adults (Box A.1, paras A 105–A 124). The life tables and age weights of those averages are not in Annex A, so the calculation here starts from R: ',
         pop === 'whole' ? 'the one-decimal values of Table A.4.2.' : 'Table A.4.1b gives them as whole numbers, which is why single tissues differ from the printed detriment by a few per cent.'],
-      'Lethality k from the survival statistics of the US SEER programme (para A 122). Table A.4.5 prints q with a digit more than Table A.4.1 prints k, so k is taken as (q − qmin)/(1 − qmin); qmin is 0.1, 0.2 for thyroid and 0 for skin (para A 145). Pointing at k shows the printed value.',
+      'Lethality k from the survival statistics of the US SEER programme (para A 122). Table A.4.5 prints q with a digit more than Table A.4.1 prints k, so k is taken as (q − qmin)/(1 − qmin); qmin is 0.1, 0.2 for thyroid and 0 for skin (para A 145). Pointing at k, or tapping it, shows the printed value.',
       'Relative life lost l: the average years of life lost from the cancer, relative to the average over all cancers (para A 147).',
       'Table 1 lists for heritable effects the lethality-adjusted risk (0.2 and 0.1, para A 164), not its detriment (0.25 and 0.15), while its total includes the detriment. The relative detriments are the basis of the tissue weighting factors, grouped and adjusted by judgement (paras A 157–A 162).',
       'The ICRP intends these coefficients for populations, not for estimating the risk of an individual (para A 164).',
@@ -158,30 +159,30 @@ function risk103(pop) {
 function risk60(pop) {
   const d = detriment60(pop);
   const both = { whole: pop === 'whole' ? d : detriment60('whole'), adult: pop === 'adult' ? d : detriment60('adult') };
-  const sumRow = (label, r) => h('tr', {}, h('td', {}, label),
+  const sumRow = (label, r) => h('tr', {}, rowHead({}, label),
     ...['fatal', 'nonfatal', 'hereditary', 'total'].flatMap((k) => [h('td', { class: 'big' }, r.table3[k].toFixed(2)), printed(r.table3[k], r.published.table3[k], 1)]));
   const sub = () => [h('th', {}, 'calculated'), h('th', {}, 'Publ. 60')];
   const whole = pop === 'whole';
   const g = d.gonads;
   return [
     h('h3', { class: 'dc-h3' }, 'Nominal probability coefficients for stochastic effects', unitSpan('10⁻² Sv⁻¹ (per cent per Sv), Publication 60 Table 3')),
-    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table dc-risk-sum' },
+    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table dc-risk-sum', 'aria-label': 'Nominal probability coefficients for stochastic effects' },
       h('thead', {},
         h('tr', {}, h('th', { rowspan: 2 }, 'Exposed population'), h('th', { colspan: 2 }, 'Fatal cancer'), h('th', { colspan: 2 }, 'Non-fatal cancer'), h('th', { colspan: 2 }, 'Severe hereditary effects'), h('th', { colspan: 2 }, 'Total')),
         h('tr', {}, sub(), sub(), sub(), sub())),
       h('tbody', {}, sumRow('Adult workers', both.adult), sumRow('Whole population', both.whole)))),
     h('p', { class: 'dc-formula' }, 'For each organ: detriment D = F · (l / l̄) · (2 − k): the fatal cancers F, plus the non-fatal ones, (1 − k) F / k, weighted by the lethality k, both times the relative length of life lost l / l̄ with l̄ = 15.0 years (Publication 60 Annex B, paras B115–B119). Fatal = ΣF; non-fatal = Σ F (1 − k) l / l̄; hereditary = the severe hereditary effects times 20 / 15.'),
     h('h3', { class: 'dc-h3' }, `Organ by organ: ${d.label}`, unitSpan(`per 10 000 persons per Sv, Annex B Table B-20${whole ? '' : ' with 80 % of F; Table 4 in 10⁻² Sv⁻¹'}`)),
-    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table dc-risk-steps' },
+    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table dc-risk-steps', 'aria-label': `Organ by organ: ${d.label}` },
       h('thead', {}, h('tr', {}, h('th', {}, 'Organ'), h('th', {}, 'Fatal cancer F'), h('th', {}, 'Life lost l, years'), h('th', {}, 'l / l̄'), h('th', {}, 'Lethality k'), h('th', {}, '2 − k'),
         h('th', {}, 'Detriment D'), h('th', {}, 'Relative'), ...(whole ? [h('th', {}, 'Publ. 60 D'), h('th', {}, 'Publ. 60 relative')] : []), h('th', {}, 'Publ. 60 Table 4'))),
       h('tbody', {},
-        d.rows.map((r) => h('tr', {}, h('td', {}, r.organ), h('td', {}, String(+r.F.toFixed(2))), h('td', {}, r.lYears.toFixed(1)), h('td', {}, r.lRel.toFixed(3)), h('td', {}, kText(r.k)),
+        d.rows.map((r) => h('tr', {}, rowHead({}, r.organ), h('td', {}, String(+r.F.toFixed(2))), h('td', {}, r.lYears.toFixed(1)), h('td', {}, r.lRel.toFixed(3)), h('td', {}, kText(r.k)),
           h('td', {}, r.twoMinusK.toFixed(3)), h('td', { class: 'big' }, r.D.toFixed(1)), h('td', {}, r.rel.toFixed(3)),
           ...(whole ? [printed(r.D, r.published.product, 1), printed(r.rel, r.published.rel, 3)] : []), printed(r.D, r.published.table4, 2, 0.01))),
-        h('tr', {}, h('td', {}, 'Gonads (severe hereditary)'), h('td', { 'data-tip': 'severe hereditary effects, not fatal cancer' }, `(${g.H})`), h('td', {}, g.lYears.toFixed(1)), h('td', {}, g.lRel.toFixed(3)), h('td', {}), h('td', {}),
+        h('tr', {}, rowHead({}, 'Gonads (severe hereditary)'), h('td', { 'data-tip': 'severe hereditary effects, not fatal cancer' }, `(${g.H})`), h('td', {}, g.lYears.toFixed(1)), h('td', {}, g.lRel.toFixed(3)), h('td', {}), h('td', {}),
           h('td', { class: 'big' }, g.D.toFixed(1)), h('td', {}, g.rel.toFixed(3)), ...(whole ? [printed(g.D, g.published.product, 1), printed(g.rel, g.published.rel, 3)] : []), printed(g.D, g.published.table4, 2, 0.01)),
-        h('tr', { class: 'sum' }, h('td', {}, 'Total'), h('td', {}, String(+d.sumF.toFixed(2))), h('td', {}), h('td', {}), h('td', {}), h('td', {}), h('td', {}, d.total.toFixed(1)), h('td', {}, '1.000'),
+        h('tr', { class: 'sum' }, rowHead({}, 'Total'), h('td', {}, String(+d.sumF.toFixed(2))), h('td', {}), h('td', {}), h('td', {}), h('td', {}), h('td', {}, d.total.toFixed(1)), h('td', {}, '1.000'),
           ...(whole ? [printed(d.total, d.published.total, 1), h('td', { class: 'dim' }, '1.000')] : []), printed(d.total, d.published.table4.total, 1, 0.01))))),
     noteList([
       'F (Table B-17): the distribution of fatal cancers over the organs (Table B-15: five national populations, multiplicative and additive transfer) times 5 × 10⁻² Sv⁻¹, which is about 10 × 10⁻² Sv⁻¹ for high doses divided by a dose and dose-rate effectiveness factor of 2 (para B113); thyroid, bone surface, skin and liver come from other studies and are taken out of the remainder (paras B107–B114).',

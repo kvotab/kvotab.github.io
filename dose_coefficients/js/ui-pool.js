@@ -6,11 +6,11 @@
   (worker.js), one for each core the machine can spare and six at most, each
   of which loads the data once and keeps it. A worker does one request at a
   time; those waiting are taken by rank (what the settings show first, then
-  runs, then radon, then batches) and in the order asked.
+  runs, then comparisons, then radon, then batches) and in the order asked.
 */
 
 export const POOL_SIZE = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 2) - 1));
-export const RANK = { show: 0, run: 1, radon: 2, batch: 3 };
+export const RANK = { show: 0, run: 1, compare: 2, radon: 3, batch: 4 };
 const pool = []; // {worker, job}
 const queue = [];
 let seq = 0;

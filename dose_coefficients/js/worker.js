@@ -146,8 +146,26 @@ function summarise(sys, data, r, withSystem, ms) {
   const out = { age: r.age, intakeAge: r.intakeAge, E: r.E, H: r.H, ms, transformations: r.transformations, notes: S.notes || [] };
   if (sys === '60') Object.assign(out, { split: r.split, remainderShares: r.remainderShares });
   if (withSystem) Object.assign(out, systemSummary(sys, data, S));
-  if (r.series) out.series = seriesSummary(sys, r);
+  if (r.series) {
+    out.series = seriesSummary(sys, r);
+    out.transformations = withDose(r);
+  }
   return out;
+}
+
+/* The transformations of each member in each source region, with the part of
+   the committed effective dose their radiation gives (E, Sv per Bq): the dose
+   groups' shares at the last output, the end of the commitment period
+   (solve.js), which add up to e. */
+function withDose(r) {
+  const last = r.series[r.series.length - 1];
+  if (!r.doseGroups || !last?.parts) return r.transformations;
+  const E = new Map(), keyOf = (member, region) => `${member}|${region}`;
+  r.doseGroups.forEach((g, gi) => {
+    const k = keyOf(r.system.members[g.member].name, g.region);
+    E.set(k, (E.get(k) || 0) + last.parts[gi]);
+  });
+  return r.transformations.map((t) => ({ ...t, E: E.get(keyOf(t.member, t.region)) ?? 0 }));
 }
 
 /* A member's name in the decay data used, where it is not the system's (decay-names.js). */

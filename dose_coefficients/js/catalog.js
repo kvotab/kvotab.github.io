@@ -102,7 +102,7 @@ export function catalog103(data) {
     const forms = (list) => list.map((f) => ({ key: f.id, label: f.label, default: !!f.default }));
     out.push({
       name, Z: Z[el] || 0, t: n.t, T: n.T, m: n.m || '',
-      ingestion: E ? (E.ingestion || []).map((f) => ({ key: f.id, label: `${f.label} (adult fA ${fmt(f.fA[5])})`, spec: { form: f.id } })) : [],
+      ingestion: E ? (E.ingestion || []).map((f) => ({ key: f.id, label: `${f.label} (adult fA ${fmt(f.fA[5])})`, fA: f.fA[5], spec: { form: f.id } })) : [],
       inhalation: E ? [
         ...forms(E.inhalation?.particulate || []).map((f) => ({ ...f, spec: { form: f.key }, aerosol: true })),
         ...forms(E.inhalation?.gases || []).map((f) => ({ ...f, spec: { form: f.key }, aerosol: false })),

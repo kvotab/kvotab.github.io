@@ -12,16 +12,18 @@
   it is not of. A link carries a result's choices.
 */
 import {
-  $, h, checked, radio, dl, state, SYSTEM_LABEL, FGR, part, tell, drawTab, drawOpen, load, save, status, progress,
-  halfLife, count, listText, sigText, durationText, nuclideName, external, geometryLabel,
+  $, h, checked, radio, dl, state, SYSTEM_LABEL, FGR, part, tell, drawTab, drawOpen, afterPress, load, save, status, progress,
+  halfLife, count, listText, sigText, durationText, nuclideName, external, geometryLabel, titleProgress,
 } from './ui-base.js';
-import { ask, RANK, POOL_SIZE } from './ui-pool.js';
+import { ask, stopRank, RANK, POOL_SIZE } from './ui-pool.js';
 import {
   OWN_DECAY, decayRelease, openedOf, decayLabel, decayValid, openedDate, decayOptions, refreshDecayMenus, ensureDecay, openRelease, forgetRelease,
 } from './ui-decay.js';
 import { hideSuggest } from './ui-suggest.js';
+import { PAGE, calculatedAt } from './ui-save.js';
 import { note72 } from './names72.js';
 import { commitment } from './tissues.js';
+import { linkOf } from './link.js';
 
 export const route = () => checked('dcRoute', 'ingestion');
 // The ages ticked that the route and system have (FGR 12: the adult only).
@@ -110,7 +112,7 @@ export function nuclideChanged() {
   if (!e) {
     note.textContent = $('dcNuclide').value.trim() ? `Not a radionuclide of ${decayLabel(state.decay, state.system)}, the decay data chosen.${as72(false, false)}` : '';
     $('dcForm').replaceChildren();
-    $('dcRun').disabled = true;
+    ready();
     describeSoon();
     return;
   }
@@ -142,7 +144,7 @@ export function populateForms(keep) {
   sel.replaceChildren(...forms.map((f) => h('option', { value: f.key }, f.label + (f.default ? ' (default)' : ''))));
   const def = forms.find((f) => f.key === prev) || forms.find((f) => f.default) || forms[0];
   if (def) sel.value = def.key;
-  $('dcRun').disabled = !forms.length;
+  ready();
   formChanged();
 }
 
@@ -196,7 +198,7 @@ export function describeSoon() {
    compared with the next; until then it says which settings it is not of,
    and its numbers and charts are dimmed. */
 const formOf = (spec) => JSON.stringify(Object.keys(spec).filter((k) => !['nuclide', 'route', 'cutoff', 'amad'].includes(k)).sort().map((k) => [k, spec[k]]));
-const ROUTE_WORD = { ingestion: 'ingestion', inhalation: 'inhalation', injection: 'injection', external: 'external exposure' };
+export const ROUTE_WORD = { ingestion: 'ingestion', inhalation: 'inhalation', injection: 'injection', external: 'external exposure' };
 /** The settings changed since r was calculated, in words; none when it is of the current ones. */
 function changesSince(r) {
   const out = [];
@@ -229,8 +231,13 @@ export function staleNote(r) {
       `since they were calculated, ${listText(changed)} ${changed.length === 1 ? 'has' : 'have'} changed.`),
     h('button', { type: 'button', class: 'dc-btn small', 'data-on-click': 'dc:run', disabled: state.running || !currentSpec() || !ages().length }, 'Calculate'));
 }
+/* It is drawn when it says something else than it does, and not each time the settings are read: Calculate
+   on it, pressed with the keyboard still in the field of the radionuclide, begins with that field left. */
+let marked = null;
 function markStale() {
-  const note = staleNote(state.result);
+  const note = staleNote(state.result), now = `${state.system} ${note?.outerHTML}`; // (the risk tab is the system's)
+  if (now === marked) return;
+  marked = now;
   for (const [slot, body] of [['dcCoefStale', 'dcCoef'], ['dcRetStale', 'dcRet']]) {
     $(slot).replaceChildren(...(note ? [note.cloneNode(true)] : []));
     $(slot).hidden = !note;
@@ -264,7 +271,7 @@ async function describeNow() {
   refreshShown();
   tell('settings'); // the cut-off's count of nuclides
 }
-const refreshShown = () => drawOpen('model', 'chain');
+const drawShown = () => drawOpen('model', 'chain'), refreshShown = () => afterPress(drawShown);
 /* What the Model and Decay chain tabs show: the run if it is of the current
    choice (it has the numbers of transformations too), else the current choice
    as described, else the last run. */
@@ -361,13 +368,29 @@ function currentSpec() {
   if (!$('dcAmadRow').hidden) spec.amad = Number($('dcAmad').value);
   return spec;
 }
+/** The same as an address has it (link.js), with the ages and what is under Calculation; null while they ask for none, or for no age. */
+export function settingsChoice() {
+  const e = state.entry, f = currentForm(), as = ages();
+  if (!e || !f || !as.length) return null;
+  return {
+    system: state.system, decay: state.decay, nuclide: e.name, route: route(), form: f.key, amad: $('dcAmadRow').hidden ? null : Number($('dcAmad').value),
+    ages: as, cutoff: Number($('dcCutoff').value), rtol: Number($('dcRtol').value),
+  };
+}
 const choiceKey = (system, spec, decay = '') => JSON.stringify([system, spec, decay || '']);
 
-export async function run() {
+/** Whether the settings name a radionuclide and a form of it, and nothing is being calculated: Calculate works then, and only then. */
+export const settled = () => !state.running && !!currentForm();
+const ready = () => { $('dcRun').disabled = !settled(); };
+
+/** The calculation the settings ask for; true once its result is there, false where it has none or another is on. */
+let on = null; // the calculation that is on: a promise of its end
+export const run = () => (on ? Promise.resolve(false) : (on = solve().finally(() => { on = null; })));
+async function solve() {
   const e = state.entry, f = currentForm();
-  if (!e || !f) { status('Choose a radionuclide and a form first.', 'error'); return; }
+  if (!e || !f) { status('Choose a radionuclide and a form first.', 'error'); return false; }
   const as = ages();
-  if (!as.length) { status('Tick at least one age at intake.', 'error'); return; }
+  if (!as.length) { status('Tick at least one age at intake.', 'error'); return false; }
   const spec = currentSpec();
   const system = state.system, decay = state.decay;
   state.running = true;
@@ -375,6 +398,7 @@ export async function run() {
   $('dcStop').hidden = false;
   status(`Calculating ${e.name}…`);
   progress(0);
+  titleProgress('run', 0);
   const t0 = performance.now();
   try {
     // One request per age, to as many workers as there are; the first age's
@@ -389,31 +413,36 @@ export async function run() {
           done++;
           status(`Calculating ${e.name}: ${done} of ${as.length} ages done…`);
           progress(done / as.length);
+          titleProgress('run', done / as.length);
           return o;
         })));
-    state.result = { system, decay, spec, form: f, entry: e, ages: as, rtol, out, amad: spec.amad, key: choiceKey(system, spec, decay) };
+    state.result = { system, decay, spec, form: f, entry: e, ages: as, rtol, out, amad: spec.amad, when: new Date(), key: choiceKey(system, spec, decay) };
     progress(null);
     const ms = performance.now() - t0;
     status(`${e.name}: done in ${ms < 100 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`}. ${SYSTEM_LABEL[system]}${spec.route === 'external' ? `, external exposure as ${FGR[system]}` : ''}${decay ? `, decay data ${decayLabel(decay, system)}` : ''}.`, 'ok');
+    titleProgress('run', null);
     renderAll();
     writeHash();
     save();
+    return true;
   } catch (err) {
     progress(null);
+    titleProgress('run', null, err.message === 'stopped' ? 'Stopped' : 'Failed');
     status(err.message === 'stopped' ? 'Stopped.' : `Could not calculate: ${err.message}`, err.message === 'stopped' ? '' : 'error');
   } finally {
     state.running = false;
-    $('dcRun').disabled = false;
+    ready();
+    markStale(); // of settings changed meanwhile: its Calculate works from now on
     $('dcStop').hidden = true;
   }
+  return false;
 }
 
-export function headlineText(r) {
-  if (external(r)) return `external exposure · ${geometryLabel(r)}`;
-  const what = { ingestion: 'ingested', inhalation: 'inhaled', injection: 'taken into blood' }[r.spec.route];
-  const amad = r.spec.route === 'inhalation' && r.amad ? `, ${r.amad} µm` : '';
-  return `${what} · ${r.form.label}${amad}`;
-}
+const TAKEN = { ingestion: 'ingested', inhalation: 'inhaled', injection: 'taken into blood' };
+/** What is calculated, as it follows the radionuclide's name: 'inhaled · Type M, 5 µm', 'external exposure · Submersion in air'. */
+export const intakeWords = (routeName, label, amad) => (routeName === 'external' ? `external exposure · ${label}`
+  : `${TAKEN[routeName]} · ${label}${routeName === 'inhalation' && amad ? `, ${amad} µm` : ''}`);
+export const headlineText = (r) => intakeWords(r.spec.route, geometryLabel(r), r.amad);
 export function headline(r) {
   return h('div', { class: 'dc-headline' }, h('b', {}, r.entry.name), ` ${headlineText(r)}`,
     h('span', { class: 'dc-tag' }, `ICRP ${r.system}`),
@@ -484,21 +513,68 @@ function renderAll() {
 }
 
 /* ---- links -------------------------------------------------------------------- */
-/* The address carries the choices of the last result, and a link with choices sets them and calculates. */
-function writeHash() {
-  const r = state.result;
-  if (!r) return;
-  const p = new URLSearchParams({ system: r.system, nuclide: r.entry.name, route: r.spec.route, form: r.form.key });
-  if (r.decay) p.set('decay', r.decay);
-  if (r.amad) p.set('amad', String(r.amad));
-  history.replaceState(null, '', `#${p}`);
+/* The address carries the choices of the last result and the open tab (link.js), and a link with choices sets them and calculates. */
+/** A result's choices, as an address has them. */
+export const choicesOf = (r) => ({
+  system: r.system, nuclide: r.entry.name, route: r.spec.route, form: r.form.key, decay: r.decay, amad: r.amad, ages: r.ages, cutoff: r.spec.cutoff, rtol: r.rtol,
+});
+export function writeHash() {
+  const link = linkOf({ ...(state.result ? choicesOf(state.result) : {}), tab: state.tab });
+  history.replaceState(null, '', link ? `#${link}` : location.pathname + location.search);
 }
-export function readHash() {
-  try {
-    const p = new URLSearchParams(location.hash.slice(1));
-    if (!p.get('nuclide')) return null;
-    return { system: p.get('system'), decay: p.get('decay') || '', nuclide: p.get('nuclide'), route: p.get('route'), form: p.get('form'), amad: p.get('amad'), run: true };
-  } catch { return null; }
+/** The link to the result and the open tab, in full. */
+export const resultLink = () => `${location.origin}${location.pathname}#${linkOf({ ...choicesOf(state.result), tab: state.tab })}`;
+
+/* What a file says of the result it is of: rows of [what, text]. */
+export const SYSTEM_TEXT = {
+  60: 'ICRP 60: the models of Publications 56–71 and the dosimetry of Publication 60, as DCAL holds them (the coefficients of Publication 72)',
+  103: 'ICRP 103: Publication 158 and the consultation drafts of its Parts 2 and 3, with the specific absorbed fractions of Publications 133 and 155',
+};
+const REPORT_TEXT = { 60: 'Federal Guidance Report 12 (1993)', 103: 'Federal Guidance Report 15 (revision of July 2025)' };
+export const externalMethod = (system) => `${REPORT_TEXT[system]}: its monoenergetic coefficients for photons and its electron skin doses and bremsstrahlung, added up over each nuclide's radiations (the page's Help: External exposure)`;
+export const decayText = (decay, system) => (decay ? `${decayLabel(decay, system)}, made from the decay data sets of that release of ENSDF (the page's Help: Decay data)` : `${decayLabel('', system)}, the system's own`);
+export function aboutResult(r) {
+  const ext = external(r);
+  const size = r.amad ? AMAD_SIZES[r.system].find(([v]) => Number(v) === Number(r.amad))?.[1] || `${r.amad} µm` : null;
+  return [
+    ['Radionuclide', `${r.entry.name}${r.entry.T ? `, half-life ${halfLife(r.entry.T)}` : ''}`],
+    ['System', SYSTEM_TEXT[r.system]],
+    ['Decay data', decayText(r.decay, r.system)],
+    ['Route', ROUTE_WORD[r.spec.route]],
+    [ext ? 'Geometry' : 'Form', r.form.label],
+    size ? ['Aerosol size', size] : null,
+    ...(ext ? [['Method', externalMethod(r.system)]] : [
+      ['Commitment period', '50 years for adults, to age 70 for children'],
+      r.system === '103' ? ['Decay chain cut-off', cutoffText(r.spec.cutoff)] : ['Decay chains', 'as Publication 72’s coefficients have them'],
+      ['Relative tolerance', r.rtol.toExponential(0).toUpperCase()],
+    ]),
+    ['Calculated', calculatedAt(r.when)],
+    ['Link', `${PAGE}#${linkOf(choicesOf(r))}`],
+  ].filter(Boolean);
+}
+/** What the Model and Decay chain tabs show, in the same words: of a run, or of the choice before any. */
+export function aboutShown(s) {
+  if (s.run) return aboutResult(s.run);
+  return [
+    ['Radionuclide', `${s.entry.name}${s.entry.T ? `, half-life ${halfLife(s.entry.T)}` : ''}`],
+    ['System', SYSTEM_TEXT[s.system]],
+    ['Decay data', decayText(s.decay, s.system)],
+    ['Route', ROUTE_WORD[s.spec.route]],
+    [s.first?.external ? 'Geometry' : 'Form', s.form.label],
+    ['Written', calculatedAt()],
+  ];
+}
+/** A cut-off as the settings' list has it, without the count of nuclides that the list adds. */
+export function cutoffText(value) {
+  const o = [...$('dcCutoff').options].find((x) => Number(x.value) === Number(value));
+  return o ? o.dataset.text ?? o.textContent : String(value);
+}
+
+/* The ages ticked and the settings under Calculation, as a link or the last visit has them. */
+function setCalculation(c) {
+  if (Array.isArray(c.ages)) for (const i of $('dcAges').querySelectorAll('input')) i.checked = c.ages.includes(Number(i.value));
+  if (c.cutoff) $('dcCutoff').value = c.cutoff;
+  if (c.rtol) $('dcRtol').value = c.rtol;
 }
 /* Set the panel from a link's choices and calculate. */
 export async function applyChoices(c, runIt) {
@@ -513,11 +589,15 @@ export async function applyChoices(c, runIt) {
     await ensureDecay(state.decay);
     await loadCatalog(state.system);
   }
+  setCalculation(c);
   if (c.nuclide) { $('dcNuclide').value = c.nuclide; nuclideChanged(); }
   if (c.route) { const r = radio('dcRoute', c.route); if (r && !r.disabled) r.checked = true; }
   populateForms(c.form || undefined);
   if (c.amad && [...$('dcAmad').options].some((o) => o.value === c.amad)) $('dcAmad').value = c.amad;
-  if (runIt && state.entry) run();
+  if (!runIt || !state.entry) return;
+  // A calculation still on gives way: two at once would leave the one that ends last.
+  if (on) { stopRank(RANK.run); await on; }
+  run();
 }
 
 /* ---- kept between visits ------------------------------------------------------- */
@@ -532,9 +612,7 @@ part({
     populateDecay();
     if (kept.nuclide) $('dcNuclide').value = kept.nuclide;
     if (kept.route) { const r = radio('dcRoute', kept.route); if (r) r.checked = true; }
-    if (Array.isArray(kept.ages)) for (const i of $('dcAges').querySelectorAll('input')) i.checked = kept.ages.includes(Number(i.value));
-    if (kept.cutoff) $('dcCutoff').value = kept.cutoff;
-    if (kept.rtol) $('dcRtol').value = kept.rtol;
+    setCalculation(kept);
   },
   decayMenu: populateDecay,
 });

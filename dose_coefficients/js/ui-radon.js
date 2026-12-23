@@ -5,16 +5,27 @@
   (radon.js, ICRP 103): the inhalations run once per gas in the workers; the
   aerosol, the equilibrium factor and the exposure only recombine them. The
   tab has its own choice of decay data.
+
+  The numbers typed are used while each is one the field can have; where a
+  field has none, the last it had stays in use, and the tab says so. Each gas
+  has its own, but for the hours, whichever decay data are chosen.
 */
-import { $, h, checked, state, part, save, status, progress, sci, supText, noteList, unitSpan } from './ui-base.js';
+import { $, h, rowHead, checked, state, part, drawTab, drawOpen, save, status, progress, sci, supText, noteList, unitSpan } from './ui-base.js';
 import { ask, RANK } from './ui-pool.js';
 import { decayLabel, decayValid, decayOptions, ensureDecay, archiveChosen } from './ui-decay.js';
+import { fieldValue, fieldLimits } from './ui-fields.js';
+import { calculatedAt } from './ui-save.js';
 import { AGES, AGE_LABEL } from './tissues.js';
 import { radonDoses, radonAssemble, radonJobText, KINDS as RADON_KINDS, MODE_LABEL, PAE_PER_BQ, EEC_J_PER_BQ, MJ_PER_WLM } from './radon.js';
 
-/* The coefficients that have come, by gas and decay data; the one being calculated and how far it is; the failures; the tab's decay data. */
-const RADON = { co: {}, running: null, progress: null, error: {}, decay: '' };
-let shownKey = null; // whose defaults the fields hold
+/* The coefficients that have come, by gas and decay data, and the publication's values, which come before any; the one being calculated and how far it is; the failures; the tab's decay data. */
+const RADON = { co: {}, inputs: null, running: null, progress: null, error: {}, decay: '' };
+/* The numbers in use, by field: what is typed, where it is one the field can have. */
+const FIELDS = { dcRadonFp: 'fp', dcRadonFpn: 'fpn', dcRadonF: 'F', dcRadonC: 'C', dcRadonHours: 'hours' };
+const HOURS = 7000; // a year at home, as the ICRP takes it
+const used = { fp: 0, fpn: 0, F: 0.4, C: 300, hours: HOURS };
+let shownKind = null; // the gas whose numbers the fields hold
+const typed = {}; // those of the other, for when it is shown again
 const radonKind = () => checked('dcRadonKind', 'radon');
 // Results are kept per gas and decay data (the tab's own choice, ICRP 107 or a release of ENSDF).
 const radonKey = (kind) => `${kind}|${RADON.decay}`;
@@ -29,50 +40,72 @@ export async function chooseRadonDecay(sel) {
   RADON.decay = decayValid(sel.value) ? sel.value : '';
   save();
   try { await ensureDecay(RADON.decay); } catch (err) { status(`Could not make the decay data: ${err.message}`, 'error'); }
-  renderRadon();
+  drawTab('radon');
 }
-/* The fields as Publication 158 has them for the gas. */
+const set = (id, v) => { $(id).value = v; $(id).removeAttribute('aria-invalid'); used[FIELDS[id]] = v; };
+/* The fields as Publication 158 has them for the gas; the hours stay as they are typed, or where that is no number as they are in use. */
 function radonDefaults(kind) {
-  const co = RADON.co[radonKey(kind)];
-  if (!co) return;
-  const A = co.inputs.aerosol[kind];
-  const set = (id, v) => { $(id).value = v ?? ''; };
+  const A = RADON.inputs?.aerosol[kind];
+  if (!A) return;
+  if ($('dcRadonHours').hasAttribute('aria-invalid')) set('dcRadonHours', used.hours);
   set('dcRadonFp', A.fp);
   set('dcRadonFpn', A.modes.find((m) => m.mode === 'n').fpi);
-  set('dcRadonF', A.F ?? '');
+  if (A.F != null) set('dcRadonF', A.F);
   // Radon: the upper reference level for homes (Publication 158 para 536);
   // thoron: an example EEC.
   set('dcRadonC', kind === 'radon' ? 300 : 1);
-  shownKey = radonKey(kind);
+  $('dcRadonSaid').textContent = '';
 }
-/* The button that puts them back. */
+/* The other gas: its numbers, as they were when it was last shown, or the publication's. */
+function showGas(kind) {
+  const { hours, ...own } = used;
+  if (shownKind) typed[shownKind] = own;
+  shownKind = kind;
+  radonDefaults(kind);
+  for (const [id, name] of Object.entries(FIELDS)) if (typed[kind] && name in typed[kind]) set(id, typed[kind][name]);
+}
+/** A number typed (left: and its field left): in use where it is one the field can have. */
+export function radonTyped(el, left) {
+  const v = fieldValue(el, left), name = FIELDS[el.id];
+  if (v !== null && Number.isFinite(v)) { used[name] = v; $('dcRadonSaid').textContent = ''; }
+  else if (left) {
+    el.setAttribute('aria-invalid', 'true');
+    const what = el.closest('label').querySelector('span').textContent;
+    $('dcRadonSaid').textContent = `${what}: ${el.value.trim() ? `“${el.value.trim()}” is not a number ${fieldLimits(el)}` : 'nothing is typed'}. The results are for ${used[name]}.`;
+  }
+  drawTab('radon');
+}
+/* The button that puts them back, and the hours. */
 export function radonReset() {
   radonDefaults(radonKind());
-  renderRadon();
+  set('dcRadonHours', HOURS);
+  drawTab('radon');
 }
 /* After a failure: once more. */
 export function radonRetry() {
   delete RADON.error[radonKey(radonKind())];
-  renderRadon();
+  drawTab('radon');
 }
 async function ensureRadon(kind) {
   // After a failure, only the Try again button starts it again.
   const key = radonKey(kind), decay = RADON.decay;
   if (RADON.co[key] || RADON.running || RADON.error[key]) return;
   RADON.running = key;
-  try { await ensureDecay(decay); } catch (err) { RADON.running = null; RADON.error[key] = err.message; renderRadon(); return; }
+  try { await ensureDecay(decay); } catch (err) { RADON.running = null; RADON.error[key] = err.message; drawTab('radon'); return; }
   const name = kind === 'radon' ? 'radon' : 'thoron';
   status(`Calculating the doses per exposure to ${name} in a home…`);
   progress(0);
   try {
     // The plan from one worker, then its inhalations in the pool, in parallel.
     const plan = await ask({ type: 'radon-plan', kind, decay }, null, RANK.radon);
+    RADON.inputs = plan.inputs;
+    drawOpen('radon');
     let done = 0;
     const values = await Promise.all(plan.jobs.map((job) => ask({ type: 'radon-job', job, decay }, null, RANK.radon).then((v) => {
       RADON.progress = { done: ++done, total: plan.jobs.length, text: radonJobText(job, plan.ages) };
       status(`${name[0].toUpperCase()}${name.slice(1)} at home: ${done} of ${plan.jobs.length} inhalations…`);
       progress(done / plan.jobs.length);
-      if (state.tab === 'radon' && !RADON.co[key]) renderRadon();
+      if (state.tab === 'radon' && !RADON.co[key]) drawTab('radon');
       return v;
     })));
     RADON.co[key] = { ...radonAssemble(plan, values), inputs: plan.inputs, decay };
@@ -84,7 +117,7 @@ async function ensureRadon(kind) {
     RADON.running = null;
     RADON.progress = null;
     progress(null);
-    if (state.tab === 'radon') renderRadon();
+    drawOpen('radon');
   }
 }
 function renderRadon() {
@@ -95,6 +128,8 @@ function renderRadon() {
   const box = $('dcRadon');
   const key = radonKey(kind);
   const co = RADON.co[key];
+  $('dcRadonSave').hidden = !co;
+  if (shownKind !== kind && RADON.inputs) showGas(kind);
   if (!co && RADON.error[key]) {
     box.replaceChildren(...radonContext(kind), h('p', { class: 'dc-muted' }, `The calculation failed: ${RADON.error[key]}`),
       h('button', { type: 'button', class: 'dc-btn secondary', 'data-on-click': 'dc:radonRetry' }, 'Try again'));
@@ -108,18 +143,8 @@ function renderRadon() {
     ensureRadon(kind);
     return;
   }
-  if (shownKey !== key) radonDefaults(kind);
-  const num = (id) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : null; };
-  const fp = Math.min(1, Math.max(0, num('dcRadonFp') ?? 0)), fpn = Math.min(1, Math.max(0, num('dcRadonFpn') ?? 0));
-  const F = radon ? Math.min(1, Math.max(0.01, num('dcRadonF') ?? 0.4)) : null;
-  const C = Math.max(0, num('dcRadonC') ?? 0), hours = Math.max(0, num('dcRadonHours') ?? 0);
-  const r = radonDoses({ radon: co.inputs }, co, { fp, fpn, F });
+  const { fp, fpn, F, C, hours, r, rec, eec, annual, annualRec } = radonResult(kind);
   const g3 = (x) => (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2));
-  const rec = co.inputs.recommended[kind];
-  const eec = EEC_J_PER_BQ[kind];
-  // Annual dose, mSv: exposure (Bq h m^-3 of gas, or of EEC for thoron) times the dose per exposure.
-  const annual = radon ? r.total.map((x) => x * C * hours * 1e3) : r.perEEC.map((x) => x * C * hours * 1e3);
-  const annualRec = radon ? rec * C * F * hours * eec * 1e3 : rec * C * hours * eec * 1e3;
   const head = radon
     ? ['Age', 'Progeny, mSv per mJ h m⁻³', 'Progeny, nSv per Bq h m⁻³ EEC', 'Progeny, mSv per WLM', 'Gas, mSv per Bq h m⁻³', `Gas and progeny at F = ${F}, mSv per Bq h m⁻³`, 'Gas and progeny, mSv per mJ h m⁻³', `Year at ${C} Bq m⁻³, ${hours} h: mSv`]
     : ['Age', 'Progeny, mSv per mJ h m⁻³', 'Progeny, nSv per Bq h m⁻³ EEC', 'Progeny, mSv per WLM', 'Thoron gas alone, mSv per Bq h m⁻³', `Year at ${C} Bq m⁻³ EEC, ${hours} h: mSv`];
@@ -131,24 +156,63 @@ function renderRadon() {
   return box.replaceChildren(
     ...radonContext(kind),
     h('h3', { class: 'dc-h3' }, 'Effective dose per exposure', unitSpan(`f_p ${fp}, f_pn ${fpn}${radon ? `, F ${F}` : ''}; breathing at home, Tables 2.1 and 2.2`)),
-    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table dc-radon-main' },
+    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table dc-radon-main', 'aria-label': 'Effective dose per exposure' },
       h('thead', {}, h('tr', {}, head.map((t, i) => h('th', { class: i ? '' : 'text' }, ...supText(t))))),
-      h('tbody', {}, rows.map((cells) => h('tr', {}, cells.map((c, i) => h('td', { class: i === (radon ? 7 : 5) ? 'big' : '' }, ...supText(c))))),
-        h('tr', { class: 'sum' }, h('td', {}, 'ICRP recommendation, all ages'), h('td', {}, String(rec)), h('td', {}, g3(rec * eec * 1e9)), h('td', {}, g3(rec * MJ_PER_WLM)),
+      h('tbody', {}, rows.map((cells) => h('tr', {}, cells.map((c, i) => (i ? h('td', { class: i === (radon ? 7 : 5) ? 'big' : null }, ...supText(c)) : rowHead({}, c))))),
+        h('tr', { class: 'sum' }, rowHead({}, 'ICRP recommendation, all ages'), h('td', {}, String(rec)), h('td', {}, g3(rec * eec * 1e9)), h('td', {}, g3(rec * MJ_PER_WLM)),
           ...(radon ? [h('td', {}, '–'), h('td', {}, sci(rec * eec * F * 1e3, 2)), h('td', {}, String(rec))] : [h('td', {}, '–')]), h('td', { class: 'big' }, g3(annualRec)))))),
     h('h3', { class: 'dc-h3' }, 'By aerosol mode', unitSpan('mSv per mJ h m⁻³; E = f_p · unattached + (1 − f_p) [f_pn · nucleation + (1 − f_pn) · accumulation]')),
-    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table' },
+    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table', 'aria-label': 'Effective dose by aerosol mode' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Age'), h('th', {}, `Unattached (weight ${+weights[0].toFixed(3)})`), h('th', {}, `Nucleation (${+weights[1].toFixed(3)})`),
         h('th', {}, `Accumulation (${+weights[2].toFixed(3)})`), h('th', {}, 'E, progeny'), h('th', {}, ...supText('Breathing rate, m³ h⁻¹')))),
-      h('tbody', {}, AGES.map((age, a) => h('tr', {}, h('td', {}, AGE_LABEL[age]), h('td', {}, g3(r.D.u[a])), h('td', {}, g3(r.D.n[a])), h('td', {}, g3(r.D.a[a])),
+      h('tbody', {}, AGES.map((age, a) => h('tr', {}, rowHead({}, AGE_LABEL[age]), h('td', {}, g3(r.D.u[a])), h('td', {}, g3(r.D.n[a])), h('td', {}, g3(r.D.a[a])),
         h('td', { class: 'big' }, g3(r.progeny[a])), h('td', {}, r.breathing[a].toFixed(3))))))),
     h('h3', { class: 'dc-h3' }, 'Each progeny nuclide in each mode', unitSpan('effective dose coefficient e, Sv per Bq inhaled (Annex C, Table C.8)')),
-    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table' },
+    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table', 'aria-label': 'Each progeny nuclide in each mode' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Nuclide'), h('th', { class: 'text' }, 'Mode'), AGES.map((age) => h('th', {}, AGE_LABEL[age])))),
-      h('tbody', {}, K.progeny.flatMap((nuc) => Object.entries(co.e[nuc] || {}).map(([mode, e]) => h('tr', {}, h('td', {}, nuc), h('td', { class: 'text' }, MODE_LABEL[mode]),
+      h('tbody', {}, K.progeny.flatMap((nuc) => Object.entries(co.e[nuc] || {}).map(([mode, e]) => h('tr', {}, rowHead({}, nuc), rowHead({ class: 'text' }, MODE_LABEL[mode]),
         e.map((x) => h('td', {}, sci(x, 2))))))))),
     noteList(radonNotes(kind, co, r)),
   );
+}
+/* The doses for the numbers in use: per exposure (radonDoses), and of a year, mSv: the exposure (Bq h m^-3 of the gas,
+   or of the progeny's EEC for thoron) times the dose per exposure, and the same with the ICRP's recommended coefficient. */
+function radonResult(kind) {
+  const radon = kind === 'radon', co = RADON.co[radonKey(kind)];
+  const { fp, fpn, C, hours } = used, F = radon ? used.F : null;
+  const r = radonDoses({ radon: co.inputs }, co, { fp, fpn, F });
+  const rec = co.inputs.recommended[kind], eec = EEC_J_PER_BQ[kind];
+  return {
+    fp, fpn, F, C, hours, r, rec, eec, co,
+    annual: (radon ? r.total : r.perEEC).map((x) => x * C * hours * 1e3),
+    annualRec: rec * C * (radon ? F : 1) * hours * eec * 1e3,
+  };
+}
+/* The tab's tables, for a file or the clipboard. */
+function radonTables() {
+  const kind = radonKind(), radon = kind === 'radon';
+  if (!RADON.co[radonKey(kind)]) return null;
+  const { fp, fpn, F, C, hours, r, rec, eec, co, annual, annualRec } = radonResult(kind);
+  const gas = radon ? 'Radon' : 'Thoron';
+  return {
+    file: `dose-${kind}-at-home`,
+    about: [
+      ['What', `${gas} and its progeny in a home: effective dose per exposure`], ['Calculated', calculatedAt()],
+      ['Method', 'ICRP Publication 158, Section 32 and Annex C, with the method of Publication 137, Annex A'],
+      ['Decay data', decayLabel(RADON.decay, '103')], ['Unattached fraction fp', fp], ['Nucleation share of the attached, fpn', fpn],
+      ...(radon ? [['Equilibrium factor F', F]] : []), [radon ? 'Radon concentration, Bq/m3' : 'Thoron progeny, EEC, Bq/m3', C], ['Hours a year at home', hours],
+    ],
+    sheets: [
+      { name: 'Dose per exposure', widths: [30, 22], head: ['Age', 'Progeny, mSv per mJ h/m3', 'Progeny, mSv per Bq h/m3 of EEC', 'Progeny, mSv per WLM', `${gas} gas, mSv per Bq h/m3`,
+        ...(radon ? ['Gas and progeny, mSv per Bq h/m3 of gas', 'Gas and progeny, mSv per mJ h/m3'] : []), 'Dose of a year, mSv'],
+      rows: [...AGES.map((age, a) => [AGE_LABEL[age], r.progeny[a], r.perEEC[a] * 1e3, r.perWLM[a], r.gas[a] * 1e3, ...(radon ? [r.total[a] * 1e3, r.totalPerPAE[a]] : []), annual[a]]),
+        ['ICRP recommendation, all ages', rec, rec * eec * 1e3, rec * MJ_PER_WLM, null, ...(radon ? [rec * eec * F * 1e3, rec] : []), annualRec]] },
+      { name: 'By aerosol mode', widths: [14, 24], head: ['Age', 'Unattached, mSv per mJ h/m3', 'Nucleation, mSv per mJ h/m3', 'Accumulation, mSv per mJ h/m3', 'Progeny, mSv per mJ h/m3', 'Breathing rate, m3/h'],
+        rows: AGES.map((age, a) => [AGE_LABEL[age], r.D.u[a], r.D.n[a], r.D.a[a], r.progeny[a], r.breathing[a]]) },
+      { name: 'Each nuclide', widths: [12, 16, 14], freeze: 2, head: ['Nuclide', 'Mode', ...AGES.map((age) => `e, ${AGE_LABEL[age]} (Sv/Bq inhaled)`)],
+        rows: RADON_KINDS[kind].progeny.flatMap((nuc) => Object.entries(co.e[nuc] || {}).map(([mode, e]) => [nuc, MODE_LABEL[mode], ...e])) },
+    ],
+  };
 }
 function radonContext(kind) {
   const p = (...kids) => h('p', { class: 'dc-formula' }, ...kids.flatMap(supText));
@@ -183,6 +247,7 @@ function radonNotes(kind, co, r) {
 part({
   tab: 'radon',
   draw: renderRadon,
+  tables: radonTables,
   saved: () => ({ radonDecay: RADON.decay }),
   restore(kept) { RADON.decay = decayValid(kept.radonDecay) ? kept.radonDecay || '' : ''; populateRadonDecay(); },
   decayMenu: populateRadonDecay,

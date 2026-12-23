@@ -8,9 +8,12 @@
   drawing's boxes show is ui-view.js. For external exposure the model is
   the report's dose per photon and per electron: a chart.
 */
-import { $, h, refill, part, sci, percent, supText, ageLabel, ageWords, geometryLabel, PER_TEXT } from './ui-base.js';
-import { shownSystem, paneHead } from './ui-settings.js';
-import { plotTheme, layout, logRange } from './ui-charts.js';
+import { $, h, rowHead, refill, part, sci, percent, supText, ageLabel, ageWords, geometryLabel, PER_TEXT } from './ui-base.js';
+import { shownSystem, paneHead, aboutShown } from './ui-settings.js';
+import { saveDrawing } from './ui-figure.js';
+import { byFinger, onTap } from './ui-touch.js';
+import { regionName, regionCoded } from './region-names.js';
+import { plotTheme, layout, logRange, asImage, fit, readByTap } from './ui-charts.js';
 import { VIEW, fillable, viewShown, renderView } from './ui-view.js';
 import { AGES, AGE_LABEL } from './tissues.js';
 import { lerp } from './interp.js';
@@ -70,6 +73,7 @@ function renderModel() {
   const ext = !!r.first?.external;
   for (const id of ['dcModelMember', 'dcModelShow']) $(id).closest('label').hidden = ext;
   $('dcModelAge').closest('label').firstChild.textContent = ext ? 'Age ' : 'Age at intake ';
+  $('dcModelDrawing').hidden = ext;
   $('dcModelDose').hidden ||= ext;
   $('dcModelFrom').hidden ||= ext;
   $('dcBuckets').hidden ||= ext;
@@ -133,7 +137,7 @@ function renderModel() {
   const figure = figureFor(model) || (comps.length
     ? chooseFigure({ compartments: comps, transfers: links.map(([from, to]) => ({ from, to })), links }, similarFigures(model)) : null);
   const routeName = r.spec.route, entries = model.entries || [];
-  if (model.compartments.length) text.push(h('p', {}, `${entrySentences(entries, routeName)}${layoutSentence(model, figure)}Hover over an arrow for its transfer coefficient at ${ageWords(chosen)}.`));
+  if (model.compartments.length) text.push(h('p', {}, `${entrySentences(entries, routeName)}${layoutSentence(model, figure)}Point at an arrow, or tap it, for its transfer coefficient at ${ageWords(chosen)}.`));
   if (model.onward?.length) text.push(h('p', {}, 'Dashed arrows: what the alimentary tract and urinary bladder models, which the calculation adds around every systemic model, do with the activity that reaches the gut or the bladder — swallowed, cleared from the airways or sent there by this model: down the tract to faeces, back to blood by absorption, out in urine.'));
   $('dcModelText').replaceChildren(...text);
   const diagram = $('dcDiagram'), body = $('dcBody');
@@ -155,19 +159,19 @@ function renderModel() {
         h('ol', { class: 'dc-body-key' }, [...used].map(([id, n]) => h('li', { 'data-part': id, tabindex: 0 },
           h('span', { class: 'num' }, String(n)),
           h('span', {}, PARTS.find((p) => p.id === id).label, h('span', { class: 'names' }, ` · ${namesOf(id).join(', ')}`))))),
-        h('p', { class: 'dc-note' }, 'Schematic, not to scale. Point at a box, an organ or a line to see the others it goes with; at a box of the model to see the transfers into it (blue) and out of it (red).')));
+        h('p', { class: 'dc-note' }, 'Schematic, not to scale. Point at a box, an organ or a line, or tap it, to see the others it goes with; at a box of the model to see the transfers into it (blue) and out of it (red).')));
     body.hidden = used.size === 0;
   } else { diagram.replaceChildren(); diagram.hidden = true; body.replaceChildren(); body.hidden = true; }
   // The transfer table, all ages.
   const tt = $('dcTransfers');
   const agesHead = (model.ages || []).map((a) => h('th', {}, AGE_LABEL[a] || `${a} d`));
   const onwardRows = (model.onward || []).length ? [
-    h('tr', { class: 'group' }, h('td', { colspan: 2 + Math.max(1, agesHead.length) }, 'Around the systemic model: the alimentary tract and the urinary bladder, as the calculation adds them')),
-    ...model.onward.map((t) => h('tr', { class: 'tract', 'data-t': transferKey(t.from, t.to) }, h('td', {}, t.from), h('td', { class: 'text' }, t.to), t.rates.map((x) => h('td', {}, fmtRate(x))))),
+    h('tr', { class: 'group' }, h('td', { colspan: 2 + Math.max(1, agesHead.length) }, h('span', {}, 'Around the systemic model: the alimentary tract and the urinary bladder, as the calculation adds them'))),
+    ...model.onward.map((t) => h('tr', { class: 'tract', 'data-t': transferKey(t.from, t.to) }, rowHead({}, t.from), rowHead({ class: 'text' }, t.to), t.rates.map((x) => h('td', {}, fmtRate(x))))),
   ] : [];
   tt.replaceChildren(
     h('thead', {}, h('tr', {}, h('th', {}, 'From'), h('th', { class: 'text' }, 'To'), agesHead)),
-    h('tbody', {}, model.transfers.map(([a, b, rates]) => h('tr', { 'data-t': transferKey(a, b) }, h('td', {}, a), h('td', { class: 'text' }, b), rates.map((x) => h('td', {}, fmtRate(x))))), onwardRows));
+    h('tbody', {}, model.transfers.map(([a, b, rates]) => h('tr', { 'data-t': transferKey(a, b) }, rowHead({}, a), rowHead({ class: 'text' }, b), rates.map((x) => h('td', {}, fmtRate(x))))), onwardRows));
   renderIntakeModel(r, first);
   renderView();
 }
@@ -208,10 +212,13 @@ function renderModelExternal(r) {
   const lines = r.run?.out.find((o) => o.age === chosen)?.lines || [];
   if (lines.length) traces.push({ x: lines.map((l) => l[0]), y: lines.map((l) => l[2] / l[1]), name: `${r.entry.name} photon lines`, mode: 'markers', marker: { size: 9, symbol: 'diamond' } });
   if (typeof Plotly !== 'undefined') {
-    const lay = layout(`Dose rate per particle emitted, ${ageLabel(chosen, true).toLowerCase()}`, `Sv s<sup>−1</sup> per Bq m<sup>${per === 'm2' ? '−2' : '−3'}</sup>, per particle`, 'Energy (MeV)');
+    const title = `Dose rate per particle emitted, ${ageLabel(chosen, true).toLowerCase()}`, lay = layout(title, `Sv s<sup>−1</sup> per Bq m<sup>${per === 'm2' ? '−2' : '−3'}</sup>, per particle`, 'Energy (MeV)');
     lay.yaxis.range = logRange(traces, 8);
-    lay.hovermode = 'closest';
-    Plotly.react($('dcPlotMono'), traces, lay, { responsive: true, displaylogo: false });
+    Object.assign(lay, { hovermode: 'closest', hoverdistance: 20 });
+    const el = $('dcPlotMono');
+    Plotly.react(el, traces, fit(lay, traces, el), { responsive: true, displaylogo: false });
+    asImage(el, title);
+    readByTap(el);
   }
   // After a calculation: the lines that give the most of e.
   const box = $('dcIntakeModel');
@@ -219,14 +226,16 @@ function renderModelExternal(r) {
   const o = r.run.out.find((x2) => x2.age === chosen);
   box.replaceChildren(
     h('h3', { class: 'dc-h3' }, `The photon lines of ${r.entry.name} that give the most of e`, h('span', { class: 'dc-unit' }, `${ageLabel(chosen, true).toLowerCase()}, the nuclide alone`)),
-    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table' },
+    h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table', 'aria-label': `The photon lines of ${r.entry.name} that give the most of e` },
       h('thead', {}, h('tr', {}, h('th', {}, 'Energy, keV'), h('th', {}, 'Yield per decay'), h('th', {}, ...supText(`e, Sv s⁻¹ ${PER_TEXT[per]}`)), h('th', {}, 'Share of e'))),
-      h('tbody', {}, lines.map(([E, y, e]) => h('tr', {}, h('td', {}, (1000 * E).toFixed(E < 0.1 ? 2 : 1)), h('td', {}, sci(y, 3)), h('td', {}, sci(e, 3)), h('td', {}, percent(100 * e / o.E))))))),
+      h('tbody', {}, lines.map(([E, y, e]) => h('tr', {}, rowHead({}, (1000 * E).toFixed(E < 0.1 ? 2 : 1)), h('td', {}, sci(y, 3)), h('td', {}, sci(e, 3)), h('td', {}, percent(100 * e / o.E))))))),
   );
 }
 
 /* Pointing at a box of the model, a part of the body or a line of the key
-   lights the others that stand for the same organ or tissue. */
+   lights the others that stand for the same organ or tissue. A finger's tap
+   does too, and here and below what it lit stays lit until the next: the
+   table is under the drawing, and the page is moved to see it. */
 export function linkParts(box) {
   const light = (ids) => {
     box.classList.toggle('dc-lit', !!ids);
@@ -234,10 +243,11 @@ export function linkParts(box) {
       e.classList.toggle('lit', !!ids && e.getAttribute('data-part').split(' ').some((x) => ids.includes(x)));
     }
   };
-  const from = (ev) => { const t = ev.target.closest?.('[data-part]'); light(t ? t.getAttribute('data-part').split(' ') : null); };
-  box.addEventListener('pointerover', from);
-  box.addEventListener('focusin', from);
-  box.addEventListener('pointerleave', () => light(null));
+  const at = (e) => { const t = e.closest?.('[data-part]'); light(t ? t.getAttribute('data-part').split(' ') : null); };
+  box.addEventListener('pointerover', (ev) => { if (!byFinger(ev)) at(ev.target); });
+  box.addEventListener('focusin', (ev) => at(ev.target));
+  box.addEventListener('pointerleave', (ev) => { if (!byFinger(ev)) light(null); });
+  onTap(at);
   box.addEventListener('focusout', () => light(null));
 }
 
@@ -273,28 +283,30 @@ export function linkTransfers(box) {
     }
     for (const n of nodes()) if (n !== node && namesOf(n).some((x) => ends.has(x))) n.classList.add('nend');
   };
-  box.addEventListener('pointerover', (ev) => {
-    const t = ev.target.closest?.('[data-t]');
-    const n = t ? null : ev.target.closest?.('.dc-diagram .node[data-names]');
+  const at = (e) => {
+    const t = e.closest?.('[data-t], .dc-diagram .node[data-names]');
     clear();
-    if (t) lightTransfer(t.getAttribute('data-t'));
-    else if (n) lightNode(n);
-  });
-  box.addEventListener('pointerleave', clear);
+    if (t?.hasAttribute('data-t')) lightTransfer(t.getAttribute('data-t'));
+    else if (t) lightNode(t);
+  };
+  box.addEventListener('pointerover', (ev) => { if (!byFinger(ev)) at(ev.target); });
+  box.addEventListener('pointerleave', (ev) => { if (!byFinger(ev)) clear(); });
+  onTap(at);
 }
 
-function kvTable(rows) {
-  return h('table', { class: 'dc-kv' }, h('tbody', {}, rows.filter(Boolean).map(([k, v, num]) => h('tr', {}, h('th', {}, k), h('td', { class: num ? 'num' : '' }, ...supText(v))))));
+function kvTable(name, rows) {
+  return h('table', { class: 'dc-kv', 'aria-label': name }, h('tbody', {}, rows.filter(Boolean).map(([k, v, num]) => h('tr', {}, rowHead({}, k), h('td', { class: num ? 'num' : '' }, ...supText(v))))));
 }
 function renderIntakeModel(r, first) {
   const box = $('dcIntakeModel');
   const it = first.intake || {};
-  const parts = [];
+  const title = r.system === '103' ? { inhalation: 'Respiratory tract', ingestion: 'Alimentary tract', injection: 'Direct uptake to blood' }[r.spec.route]
+    : r.spec.route === 'inhalation' ? 'Respiratory and gastrointestinal tracts' : 'Gastrointestinal tract';
+  const parts = [h('h3', { class: 'dc-h3' }, title)];
   if (r.system === '103') {
     const f = it.form || {};
-    parts.push(h('h3', { class: 'dc-h3' }, { inhalation: 'Respiratory tract', ingestion: 'Alimentary tract', injection: 'Direct uptake to blood' }[r.spec.route]));
     if (r.spec.route === 'injection') {
-      parts.push(kvTable([['Intake', 'All of it enters blood at once: the systemic model’s entry compartment (where absorption from the respiratory tract enters, for polonium Plasma 2)']]));
+      parts.push(kvTable(title, [['Intake', 'All of it enters blood at once: the systemic model’s entry compartment (where absorption from the respiratory tract enters, for polonium Plasma 2)']]));
     } else if (r.spec.route === 'inhalation') {
       const a = it.absorb;
       const rows = [['Form', f.label]];
@@ -308,27 +320,77 @@ function renderIntakeModel(r, first) {
         const tot = ['ET1', 'ET2', 'BB', 'bb', 'AI'].reduce((s, k) => s + (dpos[k] || 0), 0);
         rows.push(['Deposition', ['ET1', 'ET2', 'BB', 'bb', 'AI'].map((k) => `${k} ${(100 * (dpos[k] || 0)).toFixed(2)} %`).join(', ') + `; total ${(100 * tot).toFixed(1)} % (at the age of the first intake)`, true]);
       }
-      parts.push(kvTable(rows));
+      parts.push(kvTable(title, rows));
       parts.push(h('p', { class: 'dc-model-text' }, ...supText('Particle transport (Publication 130, the same at every age): ET1 → environment 0.6, ET1 → ET2 1.5, ET2 → oesophagus 100, BB → ET2 10, bb → BB 0.2, ALV → bb 0.002, ALV → INT 0.001, INT → LN(TH) 0.00003, and from the sequestered compartments to the lymph nodes 0.001 d⁻¹; 0.2 % of the deposit in ET2, BB and bb is sequestered.')));
-    } else parts.push(kvTable([['Form', f.label]]));
+    } else parts.push(kvTable(title, [['Form', f.label]]));
     const fa = it.fA || {};
     const ageHead = AGES.map((a) => h('th', {}, AGE_LABEL[a]));
-    parts.push(h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table' },
+    parts.push(h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table', 'aria-label': 'Absorption from the alimentary tract' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Absorption from the alimentary tract'), ageHead)),
       h('tbody', {},
-        fa.intake ? h('tr', {}, h('td', {}, r.spec.route === 'inhalation' ? 'fA of material cleared from the lungs' : 'fA of the intake'), fa.intake.map((x) => h('td', {}, fmtRate(x)))) : null,
-        fa.secretions ? h('tr', {}, h('td', {}, 'fA of secreted activity (highest reference value)'), fa.secretions.map((x) => h('td', {}, fmtRate(x)))) : null))));
+        fa.intake ? h('tr', {}, rowHead({}, r.spec.route === 'inhalation' ? 'fA of material cleared from the lungs' : 'fA of the intake'), fa.intake.map((x) => h('td', {}, fmtRate(x)))) : null,
+        fa.secretions ? h('tr', {}, rowHead({}, 'fA of secreted activity (highest reference value)'), fa.secretions.map((x) => h('td', {}, fmtRate(x)))) : null))));
     parts.push(h('p', { class: 'dc-model-text' }, ...supText('Human Alimentary Tract Model (Publication 100), transit rates of Publication 158 Table 2.10; absorption from the small intestine to blood at fA/(1 − fA) times the small intestine’s emptying rate; urinary bladder emptied at 40, 32 and 12 d⁻¹ at 3 months, 1 year and from 5 years.')));
   } else {
-    parts.push(h('h3', { class: 'dc-h3' }, r.spec.route === 'inhalation' ? 'Respiratory and gastrointestinal tracts' : 'Gastrointestinal tract'));
     const rows = [['Progeny kinetics', it.kinetics === 'I' ? 'independent (element-specific models)' : 'shared with the parent']];
     if (it.lung) rows.push(['Respiratory tract model', `${it.lung.name}: ${it.lung.title || ''}`]);
     if (it.deposition) rows.push(['Initial deposition', Object.entries(it.deposition).map(([k, v]) => `${k} ${(100 * v).toFixed(2)} %`).join(', '), true]);
     if (it.f1) rows.push(['f1', `${it.f1.values.map((v, k) => `${AGE_LABEL[it.f1.ages[k]] || it.f1.ages[k] + ' d'} ${fmtRate(v)}`).join(', ')} (${it.f1.file})`, true]);
-    parts.push(kvTable(rows));
+    parts.push(kvTable(title, rows));
     parts.push(h('p', { class: 'dc-model-text' }, ...supText('ICRP 30 gastrointestinal tract: stomach → small intestine 24, small intestine → upper large intestine 6, → lower large intestine 1.8, → faeces 1 d⁻¹; absorption from the small intestine at f1/(1 − f1) × 6 d⁻¹ (f1 capped at 0.99). Urinary bladder emptied at 40, 32 and 12 d⁻¹ at 3 months, 1 year and from 5 years (Publication 67).')));
   }
   box.replaceChildren(...parts);
 }
 
-part({ tab: 'model', draw: renderModel });
+/* ---- the model as tables, and its drawing, to save ------------------------------------ */
+/* What the model is called in a file's name. */
+const fileOf = (r) => `model-${r.entry.name}-${r.first?.external ? `external-${r.spec.geometry}` : r.spec.route}-${r.system}`;
+/* The tables under the drawing that say how the intake enters: their rows as the page has them, numbers as numbers. */
+function intakeRows() {
+  const cell = (c) => { const t = c.textContent.trim(); return /^[\d.]+(E[+-]?\d+)?$/i.test(t) ? Number(t) : t; };
+  return [...$('dcIntakeModel').querySelectorAll('table')].flatMap((t) => [...t.rows].map((r) => [...r.cells].map(cell)));
+}
+/** Every member's transfer coefficients at the six ages, its compartments and their source regions, and how the intake enters; for external exposure the report's dose per photon and per electron. */
+function modelTables() {
+  const r = shownSystem();
+  if (!r) return null;
+  const first = r.first, about = aboutShown(r);
+  if (first.external) {
+    const per = GEOMETRY[r.spec.geometry]?.per || 'm3', unit = `Sv/s per Bq/${per}, per particle`, ages = first.mono.map((m) => ageLabel(m.age, true));
+    const lines = (r.run?.out || []).flatMap((o) => (o.lines || []).map(([E, y, e]) => [ageLabel(o.age, true), 1000 * E, y, e, 100 * e / o.E]));
+    return {
+      file: fileOf(r), about,
+      sheets: [
+        { name: 'Per photon', head: ['Energy (MeV)', ...ages.map((a) => `e, ${a} (${unit})`), ...ages.map((a) => `Skin, ${a} (${unit})`)], widths: [14, 24],
+          rows: first.mono[0].points.map((q, i) => [q.E, ...first.mono.map((m) => m.points[i].e), ...first.mono.map((m) => m.points[i].skin)]) },
+        { name: 'Skin per electron', head: ['Energy (MeV)', `Skin (${unit})`], rows: first.electronSkin.E.map((E, i) => [E, first.electronSkin.h[i]]), widths: [14, 34] },
+        ...(lines.length ? [{ name: 'Photon lines', head: ['Age', 'Energy (keV)', 'Yield per decay', `e (Sv/s per Bq/${per})`, '% of e'], rows: lines, widths: [12, 16], freeze: 2 }] : []),
+      ],
+    };
+  }
+  const adult = first.spec.adultAge || 7300, at = (m, rates) => AGES.map((a) => rateAt(m.ages, rates, a === 7300 ? adult : a));
+  const rows = [], comps = [];
+  for (const m of first.models) {
+    for (const [from, to, rates] of m.transfers) rows.push([m.member, from, to, 'systemic model', ...at(m, rates)]);
+    for (const t of m.onward || []) rows.push([m.member, t.from, t.to, 'alimentary tract and bladder', ...at(m, t.rates)]);
+    for (const c of [...m.compartments, ...(m.tract || [])]) comps.push([m.member, c.name, c.region ?? '', c.region && regionCoded(c.region) ? regionName(c.region) : c.region ?? '']);
+  }
+  const intake = intakeRows(), wide = Math.max(1, ...intake.map((x) => x.length));
+  return {
+    file: fileOf(r),
+    sheets: [
+      { name: 'Transfer coefficients', head: ['Member', 'From', 'To', 'Part', ...AGES.map((a) => `${AGE_LABEL[a]} (per day)`)], rows, widths: [10, 24, 24, 27, 16], freeze: 3 },
+      { name: 'Compartments', head: ['Member', 'Compartment', 'Source region', 'In words'], rows: comps, widths: [10, 28, 16, 40], freeze: 2 },
+      ...(intake.length ? [{ name: 'Intake', head: ['What', ...Array.from({ length: wide - 1 }, (_, i) => (i ? '' : 'Value'))], rows: intake, widths: [40, 16] }] : []),
+    ],
+    about: [...about, ['Models', first.models.map((m) => `${m.member}: ${m.label || m.kind}`).join('; ')], ['The adult', `${adult / 365} years at the intake`]],
+  };
+}
+/** The drawing saved as a picture, as it is shown: the member, the age and what fills its boxes. */
+export function saveModelDrawing(as, el) {
+  const r = shownSystem(), svg = $('dcDiagram').querySelector('svg');
+  const member = r?.first?.models?.[Number($('dcModelMember').value)]?.member;
+  return saveDrawing(r?.first?.external ? null : svg, r ? `${fileOf(r)}${member && member !== r.entry.name ? `-${member}` : ''}` : 'model', as, el);
+}
+
+part({ tab: 'model', draw: renderModel, tables: modelTables });

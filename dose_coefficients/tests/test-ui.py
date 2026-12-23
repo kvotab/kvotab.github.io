@@ -20,9 +20,11 @@ lsof -nP -iTCP:<port> -sTCP:LISTEN; other sessions may use 8765 and 9222):
     python3 resources/tests/serve.py 8791
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \\
       --headless=new --mute-audio --remote-debugging-port=9241 --no-first-run \\
-      --user-data-dir=/tmp/dctest --disable-gpu about:blank
+      --user-data-dir=/tmp/dctest --disable-gpu \\
+      --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \\
+      --disable-background-timer-throttling about:blank
 
-then
+(the last three keep Chrome from slowing the tabs that are not in front), then
 
     DC_HTTP_PORT=8791 DC_CDP_PORT=9241 python3 dose_coefficients/tests/test-ui.py
 
@@ -200,18 +202,17 @@ async def main():
         # earlier run's copies would otherwise stay in the profile's cache.
         await p.call('Network.clearBrowserCache')
         await p.call('Emulation.setDeviceMetricsOverride', {'width': 1400, 'height': 1000, 'deviceScaleFactor': 1, 'mobile': False})
-        # Start from no saved settings: clear them on the page's own origin, then reload. And from
-        # no decay data or ENSDF releases another run left on this origin ('kvot-ensdf' is the
-        # Chart of Nuclides' too): deleted once per tab, before the page's scripts open them.
+        # Start from no saved settings, and from no decay data or ENSDF releases another run left on
+        # this origin ('kvot-ensdf' is the Chart of Nuclides' too): deleted once per tab, before the
+        # page's scripts read or open them. (Cleared from a page that is still starting, the settings
+        # of the last run could be saved again by it.)
         await p.call('Page.addScriptToEvaluateOnNewDocument', {'source': """
           try { if (!sessionStorage.getItem('dc-test-started')) {
             sessionStorage.setItem('dc-test-started', '1');
+            for (const key of ['kvot.dose', 'kvot.dose.full']) localStorage.removeItem(key);
             for (const name of ['kvot-dose-decay', 'kvot-ensdf'])
               indexedDB.deleteDatabase(name).onblocked = () => sessionStorage.setItem('dc-test-blocked', name);
           } } catch (e) {}"""})
-        await p.call('Page.navigate', {'url': URL})
-        await p.until("document.readyState === 'complete'", 30)
-        await p.ev("try { localStorage.removeItem('kvot.dose'); localStorage.removeItem('kvot.dose.full') } catch (e) {}")
         await p.call('Page.navigate', {'url': URL})
         await p.until("document.readyState === 'complete'", 30)
         blocked = await p.ev("sessionStorage.getItem('dc-test-blocked')")
@@ -709,7 +710,7 @@ async def main():
                 check('the age at intake also sets the age of the rates on the arrows', 'transfer coefficient at the age of 5 years' in (await p.ev("document.getElementById('dcModelText').textContent") or ''))
                 await model_age(7300)
             if tab == 'chain':
-                check('the chain lists Cs-137 and Ba-137m', await p.ev("[...document.querySelectorAll('#dcChainTable tbody tr td:first-child')].map(t => t.textContent).join(',')"), 'Cs-137,Ba-137m')
+                check('the chain lists Cs-137 and Ba-137m', await p.ev("[...document.querySelectorAll('#dcChainTable tbody tr > :first-child')].map(t => t.textContent).join(',')"), 'Cs-137,Ba-137m')
 
         # External exposure (FGR 15 in the ICRP 103 system): geometries for forms, the newborn's phantom, the nuclide
         # alone and with its progeny in equilibrium, and what each tab has to say about it.
@@ -966,7 +967,7 @@ async def main():
         await p.ev("""(() => { const i = document.getElementById('dcNuclide'); i.value = 'Ta-178m'; i.dispatchEvent(new Event('change', { bubbles: true })); })()""")
         await p.ev("document.querySelector('.dc-tabs button[data-tab=\"chain\"]').click()")
         await p.until("/Ta-178m/.test(document.getElementById('dcChainHead').textContent) && document.querySelector('#dcChainTable tbody tr')", 30)
-        chain = await p.ev("""[document.querySelector('#dcChainTable tbody tr td').textContent, !document.getElementById('dcChainDecay').hidden,
+        chain = await p.ev("""[document.querySelector('#dcChainTable tbody tr').cells[0].textContent, !document.getElementById('dcChainDecay').hidden,
           document.getElementById('dcChainDecay').textContent]""")
         check('Ta-178m keeps its ICRP name with ENSDF, which calls it Ta-178; the tab names the decay data',
               bool(chain) and chain[0] == 'Ta-178m (Ta-178)' and chain[1] and 'ENSDF 2026-09-01' in chain[2])
@@ -1130,8 +1131,8 @@ async def main():
         rows = await p.ev("[...document.querySelectorAll('#dcBatchTable tbody tr')].map(r => [...r.cells].map(c => c.textContent))")
         cs = next((r for r in rows or [] if r[0] == 'Cs-137' and 'chloride' in r[2]), None)
         check('it fills a row for each nuclide and form, Cs-137 chloride as the single calculation (1.4E-08)', ok and len(rows) == 4 and cs is not None and cs[3] in ('1.3E-08', '1.4E-08'))
-        await p.ev("document.querySelector('[data-on-click=\"dc:batchCsv\"]').click()")
-        await p.ev("document.querySelector('[data-on-click=\"dc:batchExcel\"]').click()")
+        await p.ev("document.querySelector('#dcBatchMenu [data-as=\"csv\"]').click()")
+        await p.ev("document.querySelector('#dcBatchMenu [data-as=\"xlsx\"]').click()")
         files = {}
         for _ in range(100):
             await asyncio.sleep(0.2)

@@ -29,7 +29,7 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./dose_coefficients/css/dose_coefficients.css?v=20261031">
+  <link rel="stylesheet" href="./dose_coefficients/css/dose_coefficients.css?v=20261222">
   <!-- The page's own mark: the four letters of the ICRP's logotype in the kvot
        mark's language (see dose-icon.svg). The 32 px PNG comes first, for a
        browser that will not take an SVG (Safari before version 26); Chrome and
@@ -77,7 +77,7 @@
               <div class="dc-row">
                 <div class="kvot-info-line dc-label-line"><label for="dcNuclide">Nuclide</label><span class="kvot-info-slot" data-info-key="set:nuclide"></span></div>
                 <div class="dc-combo">
-                  <input id="dcNuclide" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="dcNuclideList" autocomplete="off" spellcheck="false" placeholder="e.g. Cs-137" data-on-change="dc:nuclideChanged" data-on-input="dc:nuclideTyped">
+                  <input id="dcNuclide" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="dcNuclideList" autocomplete="off" autocorrect="off" enterkeyhint="go" spellcheck="false" placeholder="e.g. Cs-137" data-on-change="dc:nuclideChanged" data-on-input="dc:nuclideTyped">
                   <ul id="dcNuclideList" class="dc-suggest" role="listbox" aria-label="Radionuclides" hidden></ul>
                 </div>
                 <p class="dc-muted" id="dcNuclideNote"></p>
@@ -170,16 +170,23 @@
              and the site's theme switch is beside the button (site.js keeps its icon and title). -->
         <div class="dc-tabbar">
           <a class="dc-homelink dc-fullonly" href="./index.html" title="kvot ab: the home page"><img src="./resources/images/kvot-logotype.svg" alt="kvot ab: the home page" width="20" height="20"></a>
+          <!-- The row moves sideways where it does not fit: a button at an end while tabs lie out of sight that way
+               (ui-tabs.js). The two are a pointer's: the keyboard goes along the tabs themselves. -->
+          <div class="dc-tabs-wrap">
+          <button type="button" class="dc-tabs-go back" id="dcTabsBack" data-on-click="dc:tabsOn" data-by="-1" tabindex="-1" aria-label="The tabs before these" hidden><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg></button>
           <nav class="dc-tabs" role="tablist" aria-label="Results">
             <button type="button" role="tab" class="active" data-tab="coef" data-on-click="dc:tab">Coefficients</button>
             <button type="button" role="tab" data-tab="retention" data-on-click="dc:tab">Retention</button>
             <button type="button" role="tab" data-tab="model" data-on-click="dc:tab">Model</button>
             <button type="button" role="tab" data-tab="chain" data-on-click="dc:tab">Decay chain</button>
+            <button type="button" role="tab" data-tab="compare" data-on-click="dc:tab">Compare</button>
             <button type="button" role="tab" data-tab="batch" data-on-click="dc:tab">Batch</button>
             <button type="button" role="tab" data-tab="risk" data-on-click="dc:tab">Risk</button>
             <button type="button" role="tab" data-tab="radon" data-on-click="dc:tab">Radon at home</button>
             <button type="button" role="tab" data-tab="help" data-on-click="dc:tab">Help</button>
           </nav>
+          <button type="button" class="dc-tabs-go on" id="dcTabsOn" data-on-click="dc:tabsOn" data-by="1" tabindex="-1" aria-label="The tabs after these" hidden><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3 5 5-5 5"/></svg></button>
+          </div>
           <span class="dc-tabend">
             <button type="button" class="theme-toggle dc-fullonly" data-on-click="kvot:toggleTheme" title="Switch to dark mode" aria-label="Switch to dark mode">🌙</button>
             <button type="button" class="dc-fullbtn" id="dcFull" data-on-click="dc:full" aria-pressed="false" aria-label="Full window" title="Full window: the page without the site’s header and footer">
@@ -195,13 +202,42 @@
           <div id="dcCoef" hidden>
             <div class="dc-toolbar">
               <div class="dc-headline" id="dcHeadline"></div>
-              <span class="dc-spacer"></span>
-              <label id="dcRateLabel" hidden data-tip="The dose rate per second, as the Federal Guidance Reports give it, per hour or per year">Rate per <select id="dcRate" data-on-change="dc:redraw"><option value="s" selected>second</option><option value="h">hour</option><option value="y">year</option></select></label>
-              <label>Digits <select id="dcDigits" data-on-change="dc:redraw"><option value="2" selected>2, as ICRP</option><option value="3">3</option><option value="4">4</option></select></label>
-              <button type="button" class="dc-btn secondary small" data-on-click="dc:csv">Save as CSV</button>
-              <span class="kvot-info-slot" data-info-key="tab:coef"></span>
+              <div class="dc-end">
+                <label id="dcRateLabel" hidden data-tip="The dose rate per second, as the Federal Guidance Reports give it, per hour or per year">Rate per <select id="dcRate" data-on-change="dc:redraw"><option value="s" selected>second</option><option value="h">hour</option><option value="y">year</option></select></label>
+                <label>Digits <select id="dcDigits" data-on-change="dc:redraw"><option value="2" selected>2, as ICRP</option><option value="3">3</option><option value="4">4</option></select></label>
+                <div class="dc-menu">
+                  <span class="dc-menu-said" role="status"></span>
+                  <button type="button" class="dc-btn secondary small" data-on-click="dc:menu" aria-haspopup="menu" aria-expanded="false" aria-controls="dcCoefMenu">Save or copy</button>
+                  <div class="dc-menu-list" id="dcCoefMenu" role="menu" hidden>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="coef" data-as="xlsx">Excel workbook</button>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="coef" data-as="csv">CSV file</button>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="coef" data-as="copy">Copy the tables</button>
+                    <button type="button" role="menuitem" data-on-click="dc:copyLink">Copy the link to this result</button>
+                  </div>
+                </div>
+                <span class="kvot-info-slot" data-info-key="tab:coef"></span>
+              </div>
             </div>
-            <div class="dc-table-wrap"><table class="dc-table" id="dcETable"></table></div>
+            <!-- e at each age, and beside it (under it where there is no room) what it is made of (ui-parts.js) -->
+            <div class="dc-e-row">
+              <div class="dc-table-wrap"><table class="dc-table" id="dcETable" aria-label="The effective dose by age"></table></div>
+              <figure class="dc-parts">
+                <figcaption class="dc-parts-head">What e is made of, by <select id="dcPartsBy" aria-label="What e is made of, by" data-on-change="dc:partsBy"></select><span class="kvot-info-slot" data-info-key="fig:parts"></span></figcaption>
+                <div id="dcPartsBars"></div>
+                <ul class="dc-parts-key" id="dcPartsKey"></ul>
+              </figure>
+            </div>
+            <!-- a number typed here gives the table above one more column (ui-amount.js) -->
+            <div class="dc-toolbar dc-amount" role="group" aria-label="The dose of an intake">
+              <span>With this e:</span>
+              <select id="dcAmountWhat" aria-label="What to work out" data-on-change="dc:amount"></select>
+              <input type="text" inputmode="decimal" id="dcAmount" class="dc-num" autocomplete="off" spellcheck="false" aria-label="How much" placeholder="a number" data-min="0" data-on-input="dc:amount" data-on-change="dc:amount">
+              <select id="dcAmountUnit" aria-label="Its unit" data-on-change="dc:amount"></select>
+              <span class="dc-amount-stay" id="dcAmountStay" hidden><span id="dcStayWord">for</span> <input type="text" inputmode="decimal" id="dcStay" class="dc-num short" autocomplete="off" spellcheck="false" aria-label="How long a stay" value="1" data-min="0" data-on-input="dc:amount" data-on-change="dc:amount">
+                <select id="dcStayUnit" aria-label="The unit of the stay" data-on-change="dc:amount"><option value="hours">hours</option><option value="days">days</option><option value="years" selected>years</option></select></span>
+              <span class="kvot-info-slot" data-info-key="set:amount"></span>
+              <span class="dc-muted dc-field-said" id="dcAmountSaid" role="status"></span>
+            </div>
             <h3 class="dc-h3" id="dcHHead">Committed equivalent dose <span class="dc-unit">Sv per Bq</span></h3>
             <!-- One row above the tissues: the sex (ICRP 103 intakes) or the progeny (external
                  exposure), and the bars of each tissue's share of e. -->
@@ -217,7 +253,7 @@
               </div>
               <label class="dc-check dc-shares-check" data-tip="A bar in each cell, as long as the tissue’s share of the effective dose at that age (the whole cell being all of e): solid for the terms of e (the weighted tissues and the remainder), light for their parts (the remainder’s tissues; the testes and ovaries of the gonads; the halves of the colon)"><input type="checkbox" id="dcShares" data-on-change="dc:shares"><span>Bars: each tissue’s share of e</span></label>
             </div>
-            <div class="dc-table-wrap"><table class="dc-table" id="dcHTable"></table></div>
+            <div class="dc-table-wrap"><table class="dc-table" id="dcHTable" aria-labelledby="dcHHead"></table></div>
             <div class="dc-notes" id="dcNotes"></div>
           </div>
         </section>
@@ -241,8 +277,40 @@
                 <option value="tissue">tissue receiving it</option>
                 <option value="none">nothing: the total only</option>
               </select></label>
-              <span class="dc-spacer"></span>
-              <span class="kvot-info-slot" data-info-key="tab:retention"></span>
+              <div class="dc-end">
+                <div class="dc-menu">
+                  <span class="dc-menu-said" role="status"></span>
+                  <button type="button" class="dc-btn secondary small" data-on-click="dc:menu" aria-haspopup="menu" aria-expanded="false" aria-controls="dcRetMenu">Save or copy</button>
+                  <div class="dc-menu-list" id="dcRetMenu" role="menu" hidden>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="retention" data-as="xlsx">Excel workbook</button>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="retention" data-as="csv">CSV file</button>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="retention" data-as="copy">Copy the tables</button>
+                    <button type="button" role="menuitem" data-on-click="dc:copyLink">Copy the link to this result</button>
+                  </div>
+                </div>
+                <span class="kvot-info-slot" data-info-key="tab:retention"></span>
+              </div>
+            </div>
+            <!-- The curves in numbers (ui-reading.js): when they come to a half, what there is at one time, and what a measurement then says. -->
+            <p class="dc-marks" id="dcRetMarks"></p>
+            <div class="dc-reading" role="group" aria-label="The values at one time, and what a measurement then says of the intake">
+              <div class="dc-toolbar dc-amount">
+                <label for="dcAtTime">At</label> <input type="text" inputmode="decimal" id="dcAtTime" class="dc-num short" value="1" autocomplete="off" spellcheck="false" aria-label="The time after the intake" data-min="0" data-on-input="dc:reading" data-on-change="dc:reading">
+                <select id="dcAtUnit" aria-label="The unit of the time" data-on-change="dc:reading"><option value="hours">hours</option><option value="days" selected>days</option><option value="years">years</option></select>
+                <span>after the intake, per Bq taken in:</span>
+                <span class="dc-says" id="dcAtSays" role="status"></span>
+              </div>
+              <div class="dc-toolbar dc-amount">
+                <label for="dcMeasured">Measured then</label> <input type="text" inputmode="decimal" id="dcMeasured" class="dc-num" autocomplete="off" spellcheck="false" placeholder="a number" data-min="0" data-on-input="dc:reading" data-on-change="dc:reading">
+                <select id="dcMeasuredUnit" aria-label="Its unit" data-on-change="dc:reading"></select>
+                <select id="dcMeasuredIn" aria-label="What was measured" data-on-change="dc:reading"></select>
+                <span class="kvot-info-slot" data-info-key="set:measure"></span>
+                <span class="dc-says" id="dcMeasuredSays" role="status"></span>
+              </div>
+            </div>
+            <div class="dc-toolbar quiet">
+              <label>Time axis <select id="dcRetTime" data-on-change="dc:retAxes"><option value="log" selected>logarithmic</option><option value="linear">linear</option></select></label>
+              <label>Values <select id="dcRetValues" data-on-change="dc:retAxes"><option value="log" selected>logarithmic</option><option value="linear">linear</option></select></label>
             </div>
             <div class="plot" id="dcPlotRet"></div>
             <div class="plot" id="dcPlotExc"></div>
@@ -270,8 +338,24 @@
                 <option value="member">from this member</option>
                 <option value="chain">from the whole chain</option>
               </select>
-              <span class="dc-spacer"></span>
-              <span class="kvot-info-slot" data-info-key="tab:model"></span>
+              <div class="dc-end">
+                <div class="dc-menu">
+                  <span class="dc-menu-said" role="status"></span>
+                  <button type="button" class="dc-btn secondary small" data-on-click="dc:menu" aria-haspopup="menu" aria-expanded="false" aria-controls="dcModelMenu">Save or copy</button>
+                  <div class="dc-menu-list" id="dcModelMenu" role="menu" hidden>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="model" data-as="xlsx">Excel workbook</button>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="model" data-as="csv">CSV file</button>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="model" data-as="copy">Copy the tables</button>
+                    <button type="button" role="menuitem" data-on-click="dc:copyLink">Copy the link to this result</button>
+                    <div class="dc-menu-part" id="dcModelDrawing">
+                      <hr>
+                      <button type="button" role="menuitem" data-on-click="dc:saveDrawing" data-as="png">The drawing as a picture (PNG)</button>
+                      <button type="button" role="menuitem" data-on-click="dc:saveDrawing" data-as="svg">The drawing as SVG</button>
+                    </div>
+                  </div>
+                </div>
+                <span class="kvot-info-slot" data-info-key="tab:model"></span>
+              </div>
             </div>
             <div class="dc-model-text" id="dcModelText"></div>
             <div class="dc-buckets" id="dcBuckets" hidden>
@@ -287,8 +371,8 @@
               <div class="dc-diagram" id="dcDiagram"></div>
               <figure class="dc-body" id="dcBody" hidden></figure>
             </div>
-            <h3 class="dc-h3">Transfer coefficients <span class="dc-unit">per day</span></h3>
-            <div class="dc-table-wrap"><table class="dc-table" id="dcTransfers"></table></div>
+            <h3 class="dc-h3" id="dcTransfersHead">Transfer coefficients <span class="dc-unit">per day</span></h3>
+            <div class="dc-table-wrap"><table class="dc-table" id="dcTransfers" aria-labelledby="dcTransfersHead"></table></div>
             <div id="dcIntakeModel"></div>
           </div>
         </section>
@@ -300,34 +384,92 @@
             <div class="dc-stale-note" id="dcChainStale" role="status" hidden></div>
             <div class="dc-toolbar">
               <div class="dc-muted" id="dcChainNote"></div>
-              <span class="dc-spacer"></span>
-              <label>Transformations at age <select id="dcChainAge" data-on-change="dc:redraw"></select></label>
-              <span class="kvot-info-slot" data-info-key="tab:chain"></span>
+              <div class="dc-end">
+                <label>Transformations at age <select id="dcChainAge" data-on-change="dc:redraw"></select></label>
+                <div class="dc-menu">
+                  <span class="dc-menu-said" role="status"></span>
+                  <button type="button" class="dc-btn secondary small" data-on-click="dc:menu" aria-haspopup="menu" aria-expanded="false" aria-controls="dcChainMenu">Save or copy</button>
+                  <div class="dc-menu-list" id="dcChainMenu" role="menu" hidden>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="chain" data-as="xlsx">Excel workbook</button>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="chain" data-as="csv">CSV file</button>
+                    <button type="button" role="menuitem" data-on-click="dc:save" data-save="chain" data-as="copy">Copy the tables</button>
+                    <button type="button" role="menuitem" data-on-click="dc:copyLink">Copy the link to this result</button>
+                  </div>
+                </div>
+                <span class="kvot-info-slot" data-info-key="tab:chain"></span>
+              </div>
             </div>
-            <div class="dc-table-wrap"><table class="dc-table" id="dcChainTable"></table></div>
+            <div class="dc-table-wrap"><table class="dc-table" id="dcChainTable" aria-label="The members of the chain"></table></div>
             <div class="dc-chain-decay" id="dcChainDecay" hidden></div>
-            <h3 class="dc-h3">Nuclear transformations in source regions <span class="dc-unit">per Bq taken in, over the commitment period</span></h3>
-            <div class="dc-table-wrap"><table class="dc-table" id="dcUTable"></table></div>
+            <h3 class="dc-h3" id="dcUHead">Nuclear transformations in source regions, and the dose they give <span class="dc-unit">per Bq taken in, over the commitment period</span></h3>
+            <div class="dc-table-wrap tall"><table class="dc-table" id="dcUTable" aria-labelledby="dcUHead"></table></div>
           </div>
+        </section>
+
+        <section class="dc-pane" id="pane-compare" role="tabpanel" hidden>
+          <div class="dc-toolbar">
+            <div class="dc-headline">Compare <span class="dc-head-note">calculations side by side: systems, forms, routes, aerosol sizes, decay data, radionuclides</span></div>
+            <div class="dc-end">
+              <div class="dc-menu" id="dcCompareSave" hidden>
+                <span class="dc-menu-said" role="status"></span>
+                <button type="button" class="dc-btn secondary small" data-on-click="dc:menu" aria-haspopup="menu" aria-expanded="false" aria-controls="dcCompareMenu">Save or copy</button>
+                <div class="dc-menu-list" id="dcCompareMenu" role="menu" hidden>
+                  <button type="button" role="menuitem" data-on-click="dc:save" data-save="compare" data-as="xlsx">Excel workbook</button>
+                  <button type="button" role="menuitem" data-on-click="dc:save" data-save="compare" data-as="csv">CSV file</button>
+                  <button type="button" role="menuitem" data-on-click="dc:save" data-save="compare" data-as="copy">Copy the tables</button>
+                </div>
+              </div>
+              <span class="kvot-info-slot" data-info-key="tab:compare"></span>
+            </div>
+          </div>
+          <!-- What can be added, in words and one press each (ui-compare.js): all of it while the list is empty, a menu after. -->
+          <div id="dcCompareStart"></div>
+          <div class="dc-toolbar" id="dcCompareTools" hidden>
+            <button type="button" class="dc-btn small" id="dcCompareResult" data-on-click="dc:compareAdd" data-add="settings" hidden></button>
+            <div class="dc-menu from-left">
+              <button type="button" class="dc-btn secondary small" data-on-click="dc:menu" aria-haspopup="menu" aria-expanded="false" aria-controls="dcCompareAdd">Add</button>
+              <div class="dc-menu-list" id="dcCompareAdd" role="menu" hidden></div>
+            </div>
+            <button type="button" class="dc-btn secondary small" id="dcCompareStop" data-on-click="dc:compareStop" hidden>Stop</button>
+            <span class="dc-muted" id="dcCompareSaid" role="status"></span>
+            <div class="dc-end">
+              <label id="dcCompareProgeny" hidden>External exposure of <select id="dcCompareWith" data-on-change="dc:redraw"><option value="alone">the nuclide alone</option><option value="with">it with its progeny in equilibrium</option></select></label>
+              <label>Digits <select id="dcCompareDigits" data-on-change="dc:redraw"><option value="2" selected>2, as ICRP</option><option value="3">3</option><option value="4">4</option></select></label>
+              <button type="button" class="dc-btn secondary small" data-on-click="dc:compareClear">Clear the list</button>
+            </div>
+          </div>
+          <div id="dcCompareTables"></div>
         </section>
 
         <section class="dc-pane" id="pane-batch" role="tabpanel" hidden>
           <div class="dc-toolbar">
             <div class="dc-headline">Batch calculation <span class="dc-head-note">many radionuclides, forms, aerosol sizes and ages at once, in one table</span></div>
-            <span class="dc-spacer"></span>
-            <span class="kvot-info-slot" data-info-key="tab:batch"></span>
+            <div class="dc-end">
+              <span class="kvot-info-slot" data-info-key="tab:batch"></span>
+            </div>
           </div>
           <form class="dc-batch-form" id="dcBatchForm" autocomplete="off"></form>
           <div class="dc-batch-show" id="dcBatchShow"></div>
           <div class="dc-stale-note" id="dcBatchNotice" role="status" hidden></div>
           <div class="dc-toolbar" id="dcBatchTools" hidden>
             <span class="dc-muted dc-batch-caption" id="dcBatchCaption"></span>
-            <span class="dc-spacer"></span>
-            <button type="button" class="dc-btn secondary small" data-on-click="dc:batchCsv">Save as CSV</button>
-            <button type="button" class="dc-btn secondary small" data-on-click="dc:batchExcel">Save as Excel</button>
+            <div class="dc-end">
+              <div class="dc-menu">
+                <span class="dc-menu-said" role="status"></span>
+                <button type="button" class="dc-btn secondary small" data-on-click="dc:menu" aria-haspopup="menu" aria-expanded="false" aria-controls="dcBatchMenu">Save or copy</button>
+                <div class="dc-menu-list" id="dcBatchMenu" role="menu" hidden>
+                  <button type="button" role="menuitem" data-on-click="dc:save" data-save="batch" data-as="xlsx">Excel workbook</button>
+                  <button type="button" role="menuitem" data-on-click="dc:save" data-save="batch" data-as="csv">CSV file</button>
+                  <button type="button" role="menuitem" data-on-click="dc:save" data-save="batch" data-as="copy">Copy the table</button>
+                </div>
+              </div>
+            </div>
           </div>
-          <p class="dc-muted" id="dcBatchFileNote" aria-live="polite"></p>
-          <div class="dc-table-wrap"><table class="dc-table dc-batch-table" id="dcBatchTable"></table></div>
+          <div class="dc-toolbar quiet" id="dcBatchLook" hidden>
+            <label>Find in the table <input type="search" class="dc-find" id="dcBatchFind" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="cs-137, chloride, adult" data-on-input="dc:batchFind"></label>
+            <span class="dc-muted" id="dcBatchRows" role="status"></span>
+          </div>
+          <div class="dc-table-wrap tall"><table class="dc-table dc-batch-table" id="dcBatchTable" aria-label="The batch’s results" aria-describedby="dcBatchCaption"></table></div>
         </section>
 
         <section class="dc-pane" id="pane-risk" role="tabpanel" hidden>
@@ -336,8 +478,9 @@
               <label><input type="radio" name="dcRiskPop" value="whole" checked data-on-change="dc:redraw"><span>Whole population</span></label>
               <label><input type="radio" name="dcRiskPop" value="adult" data-on-change="dc:redraw"><span>Adult workers</span></label>
             </div>
-            <span class="dc-spacer"></span>
-            <span class="kvot-info-slot" data-info-key="tab:risk"></span>
+            <div class="dc-end">
+              <span class="kvot-info-slot" data-info-key="tab:risk"></span>
+            </div>
           </div>
           <div id="dcRisk"></div>
         </section>
@@ -349,17 +492,28 @@
               <label><input type="radio" name="dcRadonKind" value="thoron" data-on-change="dc:radonKind"><span>Thoron, <sup>220</sup>Rn</span></label>
             </div>
             <label class="dc-radon-decay">Decay data <select id="dcRadonDecay" data-on-change="dc:radonDecay"><option value="">ICRP 107, the system’s own</option></select></label>
-            <span class="dc-spacer"></span>
-            <span class="kvot-info-slot" data-info-key="tab:radon"></span>
+            <div class="dc-end">
+              <div class="dc-menu" id="dcRadonSave" hidden>
+                <span class="dc-menu-said" role="status"></span>
+                <button type="button" class="dc-btn secondary small" data-on-click="dc:menu" aria-haspopup="menu" aria-expanded="false" aria-controls="dcRadonMenu">Save or copy</button>
+                <div class="dc-menu-list" id="dcRadonMenu" role="menu" hidden>
+                  <button type="button" role="menuitem" data-on-click="dc:save" data-save="radon" data-as="xlsx">Excel workbook</button>
+                  <button type="button" role="menuitem" data-on-click="dc:save" data-save="radon" data-as="csv">CSV file</button>
+                  <button type="button" role="menuitem" data-on-click="dc:save" data-save="radon" data-as="copy">Copy the tables</button>
+                </div>
+              </div>
+              <span class="kvot-info-slot" data-info-key="tab:radon"></span>
+            </div>
           </div>
           <div class="dc-radon-inputs">
-            <label><span>Unattached fraction f<sub>p</sub></span><input type="number" id="dcRadonFp" step="0.01" min="0" max="1" data-on-input="dc:radonParams"></label>
-            <label><span>Nucleation share of the attached, f<sub>pn</sub></span><input type="number" id="dcRadonFpn" step="0.01" min="0" max="1" data-on-input="dc:radonParams"></label>
-            <label id="dcRadonFLabel"><span>Equilibrium factor F</span><input type="number" id="dcRadonF" step="0.05" min="0.01" max="1" data-on-input="dc:radonParams"></label>
-            <label><span id="dcRadonCLabel">Radon concentration, Bq m<sup>−3</sup></span><input type="number" id="dcRadonC" step="10" min="0" value="300" data-on-input="dc:radonParams"></label>
-            <label><span>Hours a year at home</span><input type="number" id="dcRadonHours" step="100" min="0" max="8766" value="7000" data-on-input="dc:radonParams"></label>
+            <label><span>Unattached fraction f<sub>p</sub></span><input type="text" inputmode="decimal" id="dcRadonFp" data-step="0.01" data-min="0" data-max="1" data-on-input="dc:radonParams" data-on-change="dc:radonParams"></label>
+            <label><span>Nucleation share of the attached, f<sub>pn</sub></span><input type="text" inputmode="decimal" id="dcRadonFpn" data-step="0.01" data-min="0" data-max="1" data-on-input="dc:radonParams" data-on-change="dc:radonParams"></label>
+            <label id="dcRadonFLabel"><span>Equilibrium factor F</span><input type="text" inputmode="decimal" id="dcRadonF" data-step="0.05" data-min="0.01" data-max="1" data-on-input="dc:radonParams" data-on-change="dc:radonParams"></label>
+            <label><span id="dcRadonCLabel">Radon concentration, Bq m<sup>−3</sup></span><input type="text" inputmode="decimal" id="dcRadonC" data-step="10" data-min="0" value="300" data-on-input="dc:radonParams" data-on-change="dc:radonParams"></label>
+            <label><span>Hours a year at home</span><input type="text" inputmode="decimal" id="dcRadonHours" data-step="100" data-min="0" data-max="8784" value="7000" data-on-input="dc:radonParams" data-on-change="dc:radonParams"></label>
             <button type="button" class="dc-btn secondary" data-on-click="dc:radonDefaults">Reference values</button>
           </div>
+          <p class="dc-muted dc-field-said" id="dcRadonSaid" role="status"></p>
           <div id="dcRadon"></div>
         </section>
 
@@ -372,8 +526,24 @@
           </div>
         </dialog>
 
-        <section class="dc-pane dc-help" id="pane-help" role="tabpanel" hidden>
-          <h2>Dose coefficients for members of the public</h2>
+        <!-- The Help: the text is the article; the column beside it (over it in a narrow window) is made
+             of it by ui-help.js: the sections, from its headings and the bold words its list items begin
+             with, and the places a search finds. -->
+        <section class="dc-pane dc-help with-contents" id="pane-help" role="tabpanel" hidden>
+          <div class="dc-help-cols">
+          <div class="dc-help-side" id="dcHelpSide">
+            <div class="dc-help-find">
+              <input type="search" id="dcHelpFind" placeholder="Search the Help" aria-label="Search the Help" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"
+                aria-controls="dcHelpHits" data-on-input="dc:helpTyped" data-on-keydown="dc:helpKey">
+              <span class="kvot-info-slot" data-info-key="help:search"></span>
+            </div>
+            <p class="dc-muted dc-help-said" id="dcHelpSaid" role="status"></p>
+            <button type="button" class="dc-btn secondary small dc-help-toc-toggle" id="dcHelpTocToggle" data-on-click="dc:helpToc" aria-expanded="false" aria-controls="dcHelpToc">Sections</button>
+            <nav class="dc-help-toc" id="dcHelpToc" aria-label="The Help’s sections"></nav>
+            <div class="dc-help-hits" id="dcHelpHits" role="group" aria-label="The places found" hidden></div>
+          </div>
+          <article class="dc-help-text" id="dcHelpText" tabindex="-1">
+          <h2 id="help-top">Dose coefficients for members of the public</h2>
           <p>A dose coefficient is the committed dose per becquerel taken into the body: the equivalent dose to an
             organ or tissue, or the effective dose, received over the 50 years after an adult’s intake, or up to age
             70 after a child’s. This page calculates them the way the ICRP does, from the ICRP’s biokinetic models
@@ -385,6 +555,71 @@
             water or soil, as the US Federal Guidance Reports 12 and 15 calculate it (see External exposure below). The button at the right end of the tabs gives the page the whole window,
             without the site’s header and footer; the kvot mark at the left of the tabs then goes to the home page, and
             the switch beside the button changes between light and dark. The page remembers the choice.</p>
+
+          <h3 id="help-tabs">What is on each tab</h3>
+          <ul>
+            <li><b>Coefficients</b>: the effective dose e and the equivalent dose of every tissue at each age; what e is
+              made of (<a href="#help-parts">What e is made of</a>); and the dose of an intake of so many becquerels
+              (<a href="#help-amount">The dose of an intake or a stay</a>).</li>
+            <li><b>Retention</b>: where the activity is at any time after the intake, what leaves in urine and faeces and
+              how the dose builds up, as curves and in numbers; and what a measurement says of the intake
+              (<a href="#help-retention">Retention, excretion and a measurement</a>).</li>
+            <li><b>Model</b>: the models behind the calculation, drawn, and as tables of their transfer coefficients;
+              for external exposure, what photons of each energy give.</li>
+            <li><b>Decay chain</b>: the radionuclides that form from the one chosen, how much of the dose each gives, and
+              the parts of the body they decay in. A member’s name opens it on the Chart of Nuclides page.</li>
+            <li><b>Compare</b>: calculations side by side, with their ratios
+              (<a href="#help-compare">Comparing calculations</a>).</li>
+            <li><b>Batch</b>: the coefficients of many radionuclides, forms and aerosol sizes in one table
+              (<a href="#help-batch">Batch calculations</a>).</li>
+            <li><b>Risk</b>: the ICRP’s risk coefficients worked out step by step, and the nominal detriment per becquerel
+              (<a href="#help-risk">Risk coefficients</a>).</li>
+            <li><b>Radon at home</b>: the doses of radon and thoron indoors, per exposure and for a year
+              (<a href="#help-radon">Radon and thoron at home</a>).</li>
+          </ul>
+          <p>An (i) opens a panel on what it stands beside, with a link to the section of this Help that says more. What
+            shows when you point at something, a finger’s tap on it shows too, until the next tap. The tables and drawings
+            can be saved, copied, sent as a link and printed (<a href="#help-save">Saving, links and printing</a>).</p>
+
+          <h3 id="help-find">Finding something in this Help</h3>
+          <p>The list beside the text has its sections, with the one being read marked; each is a link with an address of
+            its own. The box over the list looks through the whole text as you type: every heading, paragraph, list item
+            and table row that has all the words is listed in place of the sections, with the words in their sentence, and
+            the words are marked where they stand.</p>
+          <ul>
+            <li><b>A word</b> is found by any part of it: retent finds retention. Capitals and accents make no
+              difference, and a small digit is a digit: H2O finds H<sub>2</sub>O.</li>
+            <li><b>A radionuclide</b> is found whichever way it is written: Cs-137 finds <sup>137</sup>Cs, and 137Cs
+              finds Cs-137.</li>
+            <li><b>Several words</b> must all be in one place, in any order. Words between double quotes are looked for as
+              they stand.</li>
+            <li><b>The order</b>: the sections named after the words, then the list items that begin with them, then the
+              other places as they come in the text. The first hundred are listed, and all are counted.</li>
+          </ul>
+
+          <h3 id="help-keys">The keys</h3>
+          <div class="dc-table-wrap"><table class="dc-ref dc-keys" aria-labelledby="help-keys">
+            <thead><tr><th>Where</th><th>Key</th><th>What it does</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Anywhere</th><td><span><kbd>Ctrl</kbd> + <kbd>Enter</kbd>,</span> <span><kbd>⌘</kbd> + <kbd>Enter</kbd></span></td><td>calculates what the settings ask for; on the Batch tab, the batch</td></tr>
+              <tr><th scope="row">Anywhere but in a field</th><td><kbd>/</kbd></td><td>goes to the radionuclide’s field; on the Batch tab to its radionuclides, on the Help tab to the search</td></tr>
+              <tr><th scope="row">The radionuclide’s field</th><td><kbd>Enter</kbd></td><td>calculates what is typed; where the arrows have gone to one of the suggestions, takes that one</td></tr>
+              <tr><th scope="row">The radionuclide’s field</th><td><span><kbd>↑</kbd> <kbd>↓</kbd>,</span> <kbd>Esc</kbd></td><td>go along the suggestions; closes them</td></tr>
+              <tr><th scope="row">The row of tabs</th><td><span><kbd>←</kbd> <kbd>→</kbd>,</span> <span><kbd>Home</kbd> <kbd>End</kbd></span></td><td>the tab beside, round the ends of the row; the first and the last</td></tr>
+              <tr><th scope="row">A button that opens a menu</th><td><kbd>↓</kbd></td><td>opens it, with the keyboard on its first line</td></tr>
+              <tr><th scope="row">An open menu</th><td><span><kbd>↑</kbd> <kbd>↓</kbd>,</span> <span><kbd>Home</kbd> <kbd>End</kbd>,</span> <span><kbd>Enter</kbd>,</span> <kbd>Esc</kbd></td><td>go along its lines; the first and the last; chooses; closes it</td></tr>
+              <tr><th scope="row">The search of this Help</th><td><span><kbd>Enter</kbd>,</span> <span><kbd>Shift</kbd> + <kbd>Enter</kbd>,</span> <kbd>Esc</kbd></td><td>the next place found; the one before; empties the box</td></tr>
+              <tr><th scope="row">A field of the Radon at home tab</th><td><span><kbd>↑</kbd> <kbd>↓</kbd></span></td><td>a step up, a step down</td></tr>
+              <tr><th scope="row">The lists of the Batch tab’s <b>Choose from the list</b></th><td><kbd>Enter</kbd></td><td>moves the radionuclides selected to the other list; in the search over them, all that are shown</td></tr>
+              <tr><th scope="row">The list of the chosen ones there</th><td><span><kbd>Delete</kbd>,</span> <kbd>Backspace</kbd></td><td>takes the radionuclides selected out of it</td></tr>
+              <tr><th scope="row">The time over the Model tab’s drawing</th><td><span><kbd>←</kbd> <kbd>→</kbd></span></td><td>an output time earlier, one later</td></tr>
+              <tr><th scope="row">The edge of the settings</th><td><span><kbd>←</kbd> <kbd>→</kbd>,</span> <kbd>Enter</kbd></td><td>makes the settings narrower, wider; gives them the width they began with. A mouse or a finger drags the edge, and a double click does what <kbd>Enter</kbd> does</td></tr>
+              <tr><th scope="row">An open (i) panel or window</th><td><kbd>Esc</kbd></td><td>closes it</td></tr>
+            </tbody>
+          </table></div>
+          <p>A screen reader finds each table by its name, with a heading for every row and column, and each chart as one
+            picture, called what its title says. The numbers behind a chart are in the tables its tab copies and saves,
+            and over the charts of the <b>Retention</b> tab those at one time are said in words.</p>
 
           <h3 id="help-systems">The two systems</h3>
           <p>The <b>ICRP 60 system</b> is the one of the ICRP’s 1990 Recommendations: the age-dependent models of
@@ -1430,17 +1665,17 @@
             and gases, with the equivalent doses to the organs of the reference male and female.<sup>*</sup> The ICRP rounds its
             printed coefficients to two significant figures, so a perfect calculation agrees with them to within about ±2.5–5 %;
             the annex gives more digits.</p>
-            <div class="dc-table-wrap"><table class="dc-ref"><thead><tr><th>Committed effective dose</th><th>values</th><th>within 5 %</th><th>within 10 %</th><th>within 20 %</th></tr></thead><tbody>
-            <tr><td>ICRP 60, ingestion, against Publication 119 Table F.1</td><td class="num">4558</td><td class="num">99.6 %</td><td class="num">99.8 %</td><td class="num">100.0 %</td></tr>
-            <tr><td>ICRP 60, inhalation (Types F, M, S), against Table G.1</td><td class="num">9890</td><td class="num">99.7 %</td><td class="num">99.8 %</td><td class="num">99.9 %</td></tr>
-            <tr><td>ICRP 103, ingestion, against Publication 158 and the Part 2 draft</td><td class="num">744</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
-            <tr><td>ICRP 103, inhalation, against Publication 158 and the Part 2 draft</td><td class="num">2214</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
-            <tr><td>ICRP 103, ingestion, against the Part 3 draft</td><td class="num">342</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
-            <tr><td>ICRP 103, inhalation (and gases), against the Part 3 draft</td><td class="num">804</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
-            <tr><td>ICRP 103, ingestion, against the annex of Publication 158</td><td class="num">2526</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
-            <tr><td>ICRP 103, inhalation (1 µm) and gases, against the annex</td><td class="num">5760</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
-            <tr><td>ICRP 103, injection, against the annex</td><td class="num">1740</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
-            <tr><td>ICRP 103, equivalent doses to organs (male and female), against the annex</td><td class="num">536798</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
+            <div class="dc-table-wrap"><table class="dc-ref" aria-label="Committed effective doses here against the printed ones"><thead><tr><th>Committed effective dose</th><th>values</th><th>within 5 %</th><th>within 10 %</th><th>within 20 %</th></tr></thead><tbody>
+            <tr><th scope="row">ICRP 60, ingestion, against Publication 119 Table F.1</th><td class="num">4558</td><td class="num">99.6 %</td><td class="num">99.8 %</td><td class="num">100.0 %</td></tr>
+            <tr><th scope="row">ICRP 60, inhalation (Types F, M, S), against Table G.1</th><td class="num">9890</td><td class="num">99.7 %</td><td class="num">99.8 %</td><td class="num">99.9 %</td></tr>
+            <tr><th scope="row">ICRP 103, ingestion, against Publication 158 and the Part 2 draft</th><td class="num">744</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
+            <tr><th scope="row">ICRP 103, inhalation, against Publication 158 and the Part 2 draft</th><td class="num">2214</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
+            <tr><th scope="row">ICRP 103, ingestion, against the Part 3 draft</th><td class="num">342</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
+            <tr><th scope="row">ICRP 103, inhalation (and gases), against the Part 3 draft</th><td class="num">804</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
+            <tr><th scope="row">ICRP 103, ingestion, against the annex of Publication 158</th><td class="num">2526</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
+            <tr><th scope="row">ICRP 103, inhalation (1 µm) and gases, against the annex</th><td class="num">5760</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
+            <tr><th scope="row">ICRP 103, injection, against the annex</th><td class="num">1740</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
+            <tr><th scope="row">ICRP 103, equivalent doses to organs (male and female), against the annex</th><td class="num">536798</td><td class="num">100.0 %</td><td class="num">100.0 %</td><td class="num">100.0 %</td></tr>
             </tbody></table></div>
             <p class="dc-note"><sup>*</sup> ICRP InMoP Electronic Annex v.1.23.2.2, dataset v.1.2 (2025.08.25), © ICRP, accompanying the ICRP
             publication series on dose coefficients for intakes of radionuclides by members of the public. The comparisons read it
@@ -1470,15 +1705,103 @@
             polonium isotopes (“Progeny” above).
             Between 5 and 10 % lie the values of <sup>193m</sup>Ir, whose radiations here are not those the ICRP
             calculated with (“Decay data” under the ICRP 60 system).</p>
-            <div class="dc-table-wrap"><table class="dc-ref dc-ratios"><thead><tr><th rowspan="2">Intake</th><th colspan="6" class="group">Ratio, this page / Publication 119</th><th rowspan="2">Why</th></tr>
+            <div class="dc-table-wrap"><table class="dc-ref dc-ratios" aria-label="The intakes that differ, and why"><thead><tr><th rowspan="2">Intake</th><th colspan="6" class="group">Ratio, this page / Publication 119</th><th rowspan="2">Why</th></tr>
             <tr><th class="age">3 months</th><th class="age">1 year</th><th class="age">5 years</th><th class="age">10 years</th><th class="age">15 years</th><th class="age">Adult</th></tr></thead><tbody>
-            <tr><td>Pu-246 ingestion (f1 0.0005)</td><td class="num">–</td><td class="num">0.84</td><td class="num">0.83</td><td class="num">0.85</td><td class="num">0.86</td><td class="num">0.86</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
-            <tr><td>Pu-246 inhalation (Type F)</td><td class="num">0.89</td><td class="num">0.85</td><td class="num">0.85</td><td class="num">0.87</td><td class="num">0.87</td><td class="num">0.91</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
-            <tr><td>Pu-246 inhalation (Type M)</td><td class="num">0.68</td><td class="num">0.66</td><td class="num">0.64</td><td class="num">0.60</td><td class="num">0.59</td><td class="num">0.60</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
-            <tr><td>Pu-246 inhalation (Type S)</td><td class="num">0.65</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">0.59</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
+            <tr><th scope="row">Pu-246 ingestion (f1 0.0005)</th><td class="num">–</td><td class="num">0.84</td><td class="num">0.83</td><td class="num">0.85</td><td class="num">0.86</td><td class="num">0.86</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
+            <tr><th scope="row">Pu-246 inhalation (Type F)</th><td class="num">0.89</td><td class="num">0.85</td><td class="num">0.85</td><td class="num">0.87</td><td class="num">0.87</td><td class="num">0.91</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
+            <tr><th scope="row">Pu-246 inhalation (Type M)</th><td class="num">0.68</td><td class="num">0.66</td><td class="num">0.64</td><td class="num">0.60</td><td class="num">0.59</td><td class="num">0.60</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
+            <tr><th scope="row">Pu-246 inhalation (Type S)</th><td class="num">0.65</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">0.59</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
             </tbody></table></div><p>In the ICRP 103 system single radionuclides, and chains whose members are isotopes of one element or short-lived,
             agree within the rounding of the tables, and no coefficient differs from the ICRP’s by more than 10 % at any age.</p>
           </div>
+
+          <h3 id="help-parts">What e is made of</h3>
+          <p>The effective dose is a sum over the tissues, of each one’s equivalent dose times its weighting factor and of
+            the remainder’s. It is as well a sum over the radionuclides that give the dose, and over the parts of the body
+            their activity is in, since every transformation adds its own. The figure beside the table of e parts it in
+            one of these ways: a bar for each age, the whole bar being all of e at that age. The bars show how the parts
+            change with age; how e does, the table shows.</p>
+          <ul>
+            <li><b>By tissue</b>: where the dose is received. A tissue’s part is the bar beside it in the table of tissues.</li>
+            <li><b>By chain member</b>: which radionuclide’s transformations give it, the one taken in or one formed from
+              it in the body.</li>
+            <li><b>By source region</b>: which part of the body the activity is in when it gives it. Alpha and beta
+              particles leave most of their energy near where they start; photons carry theirs further, so the tissue that
+              receives the dose may be another. A region without a dose of its own, such as the contents of the gut, gives
+              its dose to the walls and tissues around it.</li>
+            <li><b>By radiation</b>, for external exposure to the radionuclide alone: photons, bremsstrahlung, and electrons
+              to the skin. With its progeny in equilibrium: by chain member.</li>
+          </ul>
+          <p>The six largest parts have a colour each, the same at every age, and the others together are grey. Pointing at
+            a part gives its share and its dose. The workbook, the CSV file and the copied tables have every part at every
+            age. The Decay chain tab gives the same shares for each member and, at one age, for each source region.</p>
+
+          <h3 id="help-amount">The dose of an intake or a stay</h3>
+          <p>A number typed under the table of e gives the table one more column: the committed effective dose at each age
+            of an intake of so many becquerels, e × I, or the intake that gives a dose, E / e. For external exposure it is
+            the dose of a stay of some length in a concentration, e × C × t, or the concentration that gives a dose in it,
+            a year being 365.25 days. The coefficient enters in full, not as it is rounded in the table, and with the
+            progeny in equilibrium where the table shows that.</p>
+          <p>The dose of an intake is what is received over the 50 years after it, or up to age 70, counted at once. The
+            same intake is taken at every age, while the same food or air gives people of different ages different
+            intakes. The dose of a stay is for a concentration that stays the same, and a person in the open without
+            shielding (<a href="#help-external">External exposure</a>).</p>
+          <p>Numbers are read as people write them: 1200, 1 200, 3.7E4, 3.7 × 10<sup>4</sup>. One comma is a decimal mark, so
+            that 1,5 is one and a half; marks that can only part thousands are read so, as in 1,000,000 and 12,500.5.</p>
+
+          <h3 id="help-retention">Retention, excretion and a measurement</h3>
+          <p>The curves of the <b>Retention</b> tab are the calculation’s own, at output times ten to a decade: the activity
+            of each chain member in each part of the body, the rates at which it leaves in urine and in faeces, and the
+            effective dose received so far, parted by where the activity is, by chain member or by the tissue that receives
+            it. Over the curves are the numbers one asks of them:</p>
+          <ul>
+            <li><b>Half and nine tenths of the dose</b>: when so much of the committed effective dose has been received; and
+              when the activity in the body is down to a half and to a tenth of its highest, to stay under it.</li>
+            <li><b>At a time</b>: what there is then for each becquerel taken in, as Publication 130 defines its bioassay
+              functions m(t): the activity in the body, in the lungs (the bronchi, the bronchioles and the alveolar region
+              with the lymph nodes of the chest, para 285) and in the thyroid, where the models follow them; and the
+              activity in 24 hours’ urine and in 24 hours’ faeces, collected over the day that ends at that time and as it
+              is at the end of it. In the first day the collection begins with the intake.</li>
+            <li><b>A measurement</b>: an activity M measured at that time tells of an intake of M / m(t) (para 286), whose
+              committed effective dose is e times as much.</li>
+          </ul>
+          <p>That is so for one intake, all at once and at a known time, by the route, in the form and with the aerosol size
+            calculated, with nothing left of earlier ones, in a person as the ICRP’s reference person of the age shown.
+            People differ, most of all in what they excrete from one day to the next. An assessment of someone’s dose weighs
+            several measurements, with their uncertainties and what is known of the exposure, and is not what this tab does.
+            The excreta are given for the radionuclide taken in only: what a sample holds of its progeny depends on what
+            grows in after it has left the body.</p>
+          <p>Between the output times a value is read off the cubic through the four nearest of them, in the logarithms of the
+            activity and the time, the exponential fall between the two beside it taken off first and put back after. The
+            OIR Data Viewer (<a href="#help-checks">Checking it</a>) has the activity in the whole body and in a day’s urine
+            and faeces after an injection into a worker’s blood, at up to 262 times to 6000 days. For twelve nuclides
+            (<sup>3</sup>H, <sup>14</sup>C, <sup>60</sup>Co, <sup>90</sup>Sr, <sup>99m</sup>Tc, <sup>106</sup>Ru,
+            <sup>131</sup>I, <sup>137</sup>Cs, <sup>226</sup>Ra, <sup>238</sup>U, <sup>239</sup>Pu and <sup>241</sup>Am),
+            90 % of the 7,067 values that are above 10<sup>−7</sup> of the activity injected are within 0.1 % of the
+            viewer’s, 99 % within 1 % and all within 3 %; furthest off are those where a curve turns from a fast fall to a
+            slow one between two output times.</p>
+
+          <h3 id="help-compare">Comparing calculations</h3>
+          <p>The <b>Compare</b> tab sets calculations side by side: e at every age, and below it the equivalent dose of every
+            tissue at one age, each with its ratio to that of one of them, the reference. The list starts with what the
+            settings ask for. One press adds the same in the other system, the radionuclide’s other forms or geometries,
+            the other routes, other aerosol sizes or other decay data; anything else, another radionuclide say, is chosen in
+            the settings and added from there. What the calculations share is said once, over the table, and the columns are
+            those in which they differ.</p>
+          <p>The two systems name different forms. Beside a form of the one is set the nearest of the other:</p>
+          <ul>
+            <li><b>Inhaled</b>: the form of the same type, F, M or S; beside a gas or vapour the same one, or another where
+              the system has not that. Material with absorption values of its own is set beside Type M, an oxide beside
+              Type S, and what lies between two types beside the slower one.</li>
+            <li><b>Ingested</b>: where both systems tell organic from inorganic matter, or tritiated water from other
+              forms, the same kind; and among those the form of which an adult absorbs the most nearly equal fraction,
+              f<sub>1</sub> in the ICRP 60 system and f<sub>A</sub> in the ICRP 103 system.</li>
+          </ul>
+          <p>A ratio between the systems is therefore of two models and of two forms, and the names of both forms are in the
+            table. External exposure is a dose rate in a concentration and not a dose per becquerel taken in, so it has
+            tables of its own, one per volume and one per area of ground, each with its own reference; <b>Add</b> has what
+            goes beside each. A radionuclide’s name opens that calculation on the other tabs. The list is kept until the
+            page is closed or loaded again.</p>
 
           <h3 id="help-batch">Batch calculations</h3>
           <p>The <b>Batch</b> tab calculates many coefficients at once, for one system and one route: the radionuclides
@@ -1500,9 +1823,34 @@
           <p>Under the bar is what the table shows, which calculates nothing again when changed: the committed effective
             dose, and if chosen the committed equivalent doses of the tissues weighted in it, of the remainder’s tissues
             and of the others, in the ICRP 103 system for each sex as well; a row for each radionuclide, form and aerosol
-            size with the ages as columns, or a row for each age as well; and the digits. <b>Save as CSV</b> and <b>Save
-            as Excel</b> write the whole table, six significant figures in CSV and the full values in Excel, the
-            workbook with a second sheet of the settings.</p>
+            size with the ages as columns, or a row for each age as well; and the digits. A heading sorts the rows by its
+            column: the largest first, pressed again the smallest, and a third time as they were calculated. <b>Find in the
+            table</b> leaves the rows that have every word typed, in the radionuclide’s name, the form, the aerosol size or
+            the age: cs-137 type s. A radionuclide’s name opens that row’s own calculation, while the batch stays on its
+            tab. <b>Save or copy</b> gives the rows shown, in their order: the workbook with the full values and a second
+            sheet of the settings, the CSV file with six significant figures and one row of headings, as other programs
+            read it.</p>
+
+          <h3 id="help-save">Saving, links and printing</h3>
+          <ul>
+            <li><b>Save or copy</b>, on each tab with results, gives its tables and the numbers behind its figures. An
+              <b>Excel workbook</b> has a sheet for each table, the numbers in full, and a sheet, About, that says what they
+              are of. A <b>CSV file</b> has the tables under one another, below what they are of, with six figures. On the
+              <b>clipboard</b> they are ready to paste into a spreadsheet or a document.</li>
+            <li><b>A link to a result</b>, from the same menu, or the page’s own address after a calculation, has the
+              choices in it: the system, the radionuclide, route, form and aerosol size, the ages and the settings under
+              Calculation where they are not the usual ones, the decay data, and the tab. Opened on any device it
+              calculates the result again. It does not carry what is typed under the table of e or on the Retention tab,
+              nor the list of the Compare tab, and decay data opened from a file are only in the browser they were opened
+              in.</li>
+            <li><b>The Model tab’s drawing</b> is saved as it is on the screen, its boxes filled where they are: as a
+              picture (PNG), or as SVG, which a drawing program opens and which stays sharp at any size. The camera over a
+              chart saves the chart as a picture.</li>
+            <li><b>Printing</b>, with the browser’s own Print or its Save as PDF, puts the open tab on paper without the
+              settings and the buttons, in the light theme, with what the numbers are of below them. What is wider than
+              the paper is made smaller. A table much wider than it is printed in landscape; in Safari, which leaves
+              that to you, choose landscape among the settings for printing.</li>
+          </ul>
 
           <h3 id="help-risk">Risk coefficients</h3>
           <p>The <b>Risk</b> tab recalculates the ICRP’s detriment-adjusted nominal risk coefficients from the inputs its
@@ -1626,11 +1974,11 @@
           </ul>
           <p>Checked against the reports’ own coefficients, read from local copies (none of their nuclide tables are part of
             the page), with the system’s own decay data:</p>
-          <div class="dc-table-wrap"><table class="dc-ref"><thead><tr><th>External exposure</th><th>values</th><th>within 1 %</th><th>within 2 %</th><th>within 5 %</th></tr></thead><tbody>
-            <tr><td>ICRP 103 system, e, against FGR 15 (2025): 1252 nuclides, 7 geometries, 6 ages</td><td class="num">51576</td><td class="num">99.90 %</td><td class="num">99.95 %</td><td class="num">100.00 %</td></tr>
-            <tr><td>… the equivalent dose rates of its 29 tissues</td><td class="num">1495704</td><td class="num">99.89 %</td><td class="num">99.94 %</td><td class="num">99.97 %</td></tr>
-            <tr><td>ICRP 60 system, H<sub>E</sub>, against FGR 12: 825 nuclides, 7 geometries, the adult</td><td class="num">5628</td><td class="num">99.82 %</td><td class="num">100.00 %</td><td class="num">100.00 %</td></tr>
-            <tr><td>… the dose rates of its 25 organs</td><td class="num">140700</td><td class="num">99.78 %</td><td class="num">99.99 %</td><td class="num">100.00 %</td></tr>
+          <div class="dc-table-wrap"><table class="dc-ref" aria-label="External exposure here against the printed coefficients"><thead><tr><th>External exposure</th><th>values</th><th>within 1 %</th><th>within 2 %</th><th>within 5 %</th></tr></thead><tbody>
+            <tr><th scope="row">ICRP 103 system, e, against FGR 15 (2025): 1252 nuclides, 7 geometries, 6 ages</th><td class="num">51576</td><td class="num">99.90 %</td><td class="num">99.95 %</td><td class="num">100.00 %</td></tr>
+            <tr><th scope="row">… the equivalent dose rates of its 29 tissues</th><td class="num">1495704</td><td class="num">99.89 %</td><td class="num">99.94 %</td><td class="num">99.97 %</td></tr>
+            <tr><th scope="row">ICRP 60 system, H<sub>E</sub>, against FGR 12: 825 nuclides, 7 geometries, the adult</th><td class="num">5628</td><td class="num">99.82 %</td><td class="num">100.00 %</td><td class="num">100.00 %</td></tr>
+            <tr><th scope="row">… the dose rates of its 25 organs</th><td class="num">140700</td><td class="num">99.78 %</td><td class="num">99.99 %</td><td class="num">100.00 %</td></tr>
           </tbody></table></div>
           <p>The few beyond 2 % are in FGR 15, where tritium’s dose rate hangs on the ends of the data: its 18.6 keV beta
             particles give bremsstrahlung above 10 keV only from the top of their spectrum (up to 3 % in e, more in single
@@ -1640,16 +1988,16 @@
             the other way round from later data; the comparison pairs them by half-life, as the page’s names do.</p>
 
           <h3 id="help-data">Data and where they come from</h3>
-          <div class="dc-table-wrap"><table class="dc-ref">
+          <div class="dc-table-wrap"><table class="dc-ref dc-named" aria-labelledby="help-data">
             <tbody>
-              <tr><th>ICRP 60 system</th><td>The biokinetic models, specific absorbed fractions (Cristy–Eckerman phantoms), absorbed fractions, ICRP 38 decay data and batch files of DCAL (Eckerman and Leggett, ORNL/TM-2001/190), distributed by Oak Ridge National Laboratory; read by <code>dose_coefficients/scripts/gen-dose-icrp60.mjs</code>. The airways’ absorbed fractions for alpha particles and electrons are the algebraic functions of ICRP Publication 66, Annex H (Tables H.7 to H.9); the deposition in the thorax at 1 µm is Publication 71’s table of regional deposition. The form of Publication 38’s printed tables – the figures, the three categories, the 0.1 % and the 32 and 175 radiations, the series and groups – as Endo, Tamura and Yamaguchi describe it (JAERI-Data/Code 99-035, 1999, Appendix A); the page makes the tables’ lines from the file’s.</td></tr>
-              <tr><th>ICRP 103 decay data</th><td>ICRP Publication 107 (Endo and Eckerman): the data files of its <a href="https://www.icrp.org/publication.asp?id=ICRP%20Publication%20107" target="_blank" rel="noopener">supplementary data</a> on the ICRP’s site, with the index file as corrected in the corrigenda of Publication 107 (2021; only atomic masses changed, which the page does not use). Copyright © 2008 A. Endo and K.F. Eckerman, used for non-profit purposes under their licence, whose notices accompany the data (<code>LICENSE.TXT</code> and <code>LICENSE_DECDATA.TXT</code> in <code>dose_coefficients/data/icrp103/decay/</code>).</td></tr>
-              <tr><th>Decay data from ENSDF</th><td>Made by <code>dose_coefficients/scripts/gen-dose-ensdf.mjs</code> from the release of ENSDF named in the Decay data setting, kept by the National Nuclear Data Center for the Nuclear Structure and Decay Data network (<a href="https://www.nndc.bnl.gov/ensdf/" target="_blank" rel="noopener">nndc.bnl.gov/ensdf</a>), into <code>dose_coefficients/data/ensdf/</code>; with the atomic relaxation data of ENDF/B-VIII.0 (EPICS2017; <code>dose_coefficients/data/atomic/</code>), conversion coefficients fitted to those EDISTR04 printed in the supplementary data of Publication 107 (<code>dose_coefficients/data/icc/</code>, under the licence of the ICRP-07 data files, whose notice goes with them) and capture fractions fitted to the release’s own (<code>capture.json</code>).</td></tr>
-              <tr><th>Specific absorbed fractions</th><td>The supplementary data of ICRP Publications 133 and 155 (© ICRP), for the twelve reference individuals; Publication 155’s adult files revise Publication 133’s for electrons and alphas.</td></tr>
-              <tr><th>External exposure</th><td>The monoenergetic dose rate coefficients of Federal Guidance Report 15 (EPA-402-R-19-002, revised July 2025; the Mono_Coefficients of its data files, fgr15_data_2025_05_28.zip) and Federal Guidance Report 12 (EPA-402-R-93-081; Tables II.4–II.6 and II.12–II.15, as distributed with DCAL), with FGR 12’s electron skin doses (Figs. II.24–II.26) and bremsstrahlung spectra (Tables C.1–C.3), all from the US Environmental Protection Agency and Oak Ridge National Laboratory; read by <code>dose_coefficients/scripts/gen-dose-external.mjs</code> into <code>dose_coefficients/data/external/</code>. The reports’ tables of each nuclide are not part of this page; the tests compare with local copies.</td></tr>
-              <tr><th>Radon at home</th><td>Transcribed from Publication 158 (Tables 32.1, 32.2, 32.3, C.1 and the lung-air volumes of Table C.3, the hours at home of Table 2.2 and the ventilation rates of Table 2.1; <code>dose_coefficients/data/icrp103/radon.json</code>), Publication 137 (potential alpha energies, Table A.1; activity ratios of the progeny, paras A80–A81; the adult male’s volume of lung air, para 639; <code>dose_coefficients/js/radon.js</code>) and Publication 66 (functional residual capacities, Table 15), © ICRP. The deposition of thoron progeny’s accumulation mode is this site’s, by the deposition model of Publication 66 with the reference values of its Table 15 (<code>dose_coefficients/scripts/lib/hrtm-deposition.mjs</code>). The ICRP’s own tables of doses per exposure are not part of this page; the tests compare with local copies.</td></tr>
-              <tr><th>Risk coefficients</th><td>Transcribed from Publication 60 (Annex B Tables B-17 to B-20, Tables 3 and 4) and Publication 103 (Annex A Tables A.4.1, A.4.2 and A.4.5, Table 1), © ICRP: the nominal risks and the lethality, quality-of-life and life-lost factors the calculation uses, and the printed results it is compared with (<code>dose_coefficients/js/risk.js</code>).</td></tr>
-              <tr><th>ICRP 103 models</th><td>Transcribed from Publication 158 and the consultation drafts of Parts 2 and 3: absorption parameters, f<sub>A</sub> values and systemic transfer coefficients of each element, the deposition of Table A.1, the respiratory and alimentary tract models of Chapter 2; and from the progeny sections of Publications 134, 137, 141 and 151, the models of progeny formed in the body. The ICRP’s own dose coefficient tables are not part of this page; the tests compare with local copies.</td></tr>
+              <tr><th scope="row">ICRP 60 system</th><td>The biokinetic models, specific absorbed fractions (Cristy–Eckerman phantoms), absorbed fractions, ICRP 38 decay data and batch files of DCAL (Eckerman and Leggett, ORNL/TM-2001/190), distributed by Oak Ridge National Laboratory; read by <code>dose_coefficients/scripts/gen-dose-icrp60.mjs</code>. The airways’ absorbed fractions for alpha particles and electrons are the algebraic functions of ICRP Publication 66, Annex H (Tables H.7 to H.9); the deposition in the thorax at 1 µm is Publication 71’s table of regional deposition. The form of Publication 38’s printed tables – the figures, the three categories, the 0.1 % and the 32 and 175 radiations, the series and groups – as Endo, Tamura and Yamaguchi describe it (JAERI-Data/Code 99-035, 1999, Appendix A); the page makes the tables’ lines from the file’s.</td></tr>
+              <tr><th scope="row">ICRP 103 decay data</th><td>ICRP Publication 107 (Endo and Eckerman): the data files of its <a href="https://www.icrp.org/publication.asp?id=ICRP%20Publication%20107" target="_blank" rel="noopener">supplementary data</a> on the ICRP’s site, with the index file as corrected in the corrigenda of Publication 107 (2021; only atomic masses changed, which the page does not use). Copyright © 2008 A. Endo and K.F. Eckerman, used for non-profit purposes under their licence, whose notices accompany the data (<code>LICENSE.TXT</code> and <code>LICENSE_DECDATA.TXT</code> in <code>dose_coefficients/data/icrp103/decay/</code>).</td></tr>
+              <tr><th scope="row">Decay data from ENSDF</th><td>Made by <code>dose_coefficients/scripts/gen-dose-ensdf.mjs</code> from the release of ENSDF named in the Decay data setting, kept by the National Nuclear Data Center for the Nuclear Structure and Decay Data network (<a href="https://www.nndc.bnl.gov/ensdf/" target="_blank" rel="noopener">nndc.bnl.gov/ensdf</a>), into <code>dose_coefficients/data/ensdf/</code>; with the atomic relaxation data of ENDF/B-VIII.0 (EPICS2017; <code>dose_coefficients/data/atomic/</code>), conversion coefficients fitted to those EDISTR04 printed in the supplementary data of Publication 107 (<code>dose_coefficients/data/icc/</code>, under the licence of the ICRP-07 data files, whose notice goes with them) and capture fractions fitted to the release’s own (<code>capture.json</code>).</td></tr>
+              <tr><th scope="row">Specific absorbed fractions</th><td>The supplementary data of ICRP Publications 133 and 155 (© ICRP), for the twelve reference individuals; Publication 155’s adult files revise Publication 133’s for electrons and alphas.</td></tr>
+              <tr><th scope="row">External exposure</th><td>The monoenergetic dose rate coefficients of Federal Guidance Report 15 (EPA-402-R-19-002, revised July 2025; the Mono_Coefficients of its data files, fgr15_data_2025_05_28.zip) and Federal Guidance Report 12 (EPA-402-R-93-081; Tables II.4–II.6 and II.12–II.15, as distributed with DCAL), with FGR 12’s electron skin doses (Figs. II.24–II.26) and bremsstrahlung spectra (Tables C.1–C.3), all from the US Environmental Protection Agency and Oak Ridge National Laboratory; read by <code>dose_coefficients/scripts/gen-dose-external.mjs</code> into <code>dose_coefficients/data/external/</code>. The reports’ tables of each nuclide are not part of this page; the tests compare with local copies.</td></tr>
+              <tr><th scope="row">Radon at home</th><td>Transcribed from Publication 158 (Tables 32.1, 32.2, 32.3, C.1 and the lung-air volumes of Table C.3, the hours at home of Table 2.2 and the ventilation rates of Table 2.1; <code>dose_coefficients/data/icrp103/radon.json</code>), Publication 137 (potential alpha energies, Table A.1; activity ratios of the progeny, paras A80–A81; the adult male’s volume of lung air, para 639; <code>dose_coefficients/js/radon.js</code>) and Publication 66 (functional residual capacities, Table 15), © ICRP. The deposition of thoron progeny’s accumulation mode is this site’s, by the deposition model of Publication 66 with the reference values of its Table 15 (<code>dose_coefficients/scripts/lib/hrtm-deposition.mjs</code>). The ICRP’s own tables of doses per exposure are not part of this page; the tests compare with local copies.</td></tr>
+              <tr><th scope="row">Risk coefficients</th><td>Transcribed from Publication 60 (Annex B Tables B-17 to B-20, Tables 3 and 4) and Publication 103 (Annex A Tables A.4.1, A.4.2 and A.4.5, Table 1), © ICRP: the nominal risks and the lethality, quality-of-life and life-lost factors the calculation uses, and the printed results it is compared with (<code>dose_coefficients/js/risk.js</code>).</td></tr>
+              <tr><th scope="row">ICRP 103 models</th><td>Transcribed from Publication 158 and the consultation drafts of Parts 2 and 3: absorption parameters, f<sub>A</sub> values and systemic transfer coefficients of each element, the deposition of Table A.1, the respiratory and alimentary tract models of Chapter 2; and from the progeny sections of Publications 134, 137, 141 and 151, the models of progeny formed in the body. The ICRP’s own dose coefficient tables are not part of this page; the tests compare with local copies.</td></tr>
             </tbody>
           </table></div>
 
@@ -1665,31 +2013,33 @@
           </ul>
 
           <h3 id="help-refs">References</h3>
-          <div class="dc-table-wrap"><table class="dc-ref">
+          <div class="dc-table-wrap"><table class="dc-ref" aria-labelledby="help-refs">
             <tbody>
-              <tr><td>ICRP 30, 38</td><td>Limits for intakes of radionuclides by workers (1979–1988); Radionuclide transformations (1983).</td></tr>
-              <tr><td>ICRP 56, 67, 69, 71, 72</td><td>Age-dependent doses to members of the public from intake of radionuclides, Parts 1–5 (1990–1996); Part 5 compiles the coefficients.</td></tr>
-              <tr><td>ICRP 60, 103</td><td>The 1990 and 2007 Recommendations of the ICRP.</td></tr>
-              <tr><td>ICRP 66, 130</td><td>Human respiratory tract model (1994); Occupational intakes of radionuclides Part 1, with the revised model (2015).</td></tr>
-              <tr><td>ICRP 89, 100, 107, 110, 143</td><td>Reference values (2002); Human alimentary tract model (2006); Nuclear decay data (2008; corrigenda 2021); Adult and paediatric reference computational phantoms (2009, 2020).</td></tr>
-              <tr><td>ICRP 119</td><td>Compendium of dose coefficients based on ICRP Publication 60 (2012; corrected version with the corrigenda of Publication 123, 2013).</td></tr>
-              <tr><td>ICRP 133, 155</td><td>Specific absorbed fractions for reference adults (2016) and reference paediatric individuals (2023).</td></tr>
-              <tr><td>ICRP 134, 137, 141, 151</td><td>Occupational intakes of radionuclides, Parts 2–5 (2016–2022); the element sections give the models of progeny formed in the body.</td></tr>
-              <tr><td>ICRP 158</td><td>Dose coefficients for intakes of radionuclides by members of the public: Part 1. Ann. ICRP 53(4–5), 2024.</td></tr>
-              <tr><td>EIR Part 2</td><td>Dose coefficients for intakes of radionuclides by members of the public: Part 2. ICRP draft for consultation.</td></tr>
-              <tr><td>EIR Part 3</td><td>Dose coefficients for intakes of radionuclides by members of the public: Part 3. ICRP draft for consultation.</td></tr>
-              <tr><td>InMoP annex</td><td>ICRP InMoP Electronic Annex v.1.23.2.2, dataset v.1.2 (2025), accompanying the series on dose coefficients for intakes of radionuclides by members of the public; used here only to check the results.</td></tr>
-              <tr><td>Samuels, Marsh and Leggett 2023</td><td>An age- and sex-specific biokinetic model for radon. J. Radiol. Prot. 43, 041502; its adult male’s organ doses after radon, thoron and actinon, with Publication 137’s radon model and with Publication 158’s, used here only to check the results.</td></tr>
-              <tr><td>FGR 12</td><td>Eckerman KF, Ryman JC. External exposure to radionuclides in air, water, and soil. Federal Guidance Report No. 12, EPA-402-R-93-081 (1993).</td></tr>
-              <tr><td>FGR 15</td><td>Bellamy MB, Dewji SA, Leggett RW et al. External exposure to radionuclides in air, water, and soil. Federal Guidance Report No. 15, EPA-402-R-19-002 (2019; revised July 2025), and ORNL/SPR-2025/3803, the review behind the revision.</td></tr>
-              <tr><td>ORNL/TM-2001/190</td><td>Eckerman KF, Leggett RW et al. User’s guide to the DCAL system (2006).</td></tr>
-              <tr><td>ORNL/TM-8381, ORNL/TM-12351</td><td>Cristy M, Eckerman KF. Specific absorbed fractions of energy at various ages from internal photon sources (1987); SEECAL (1993).</td></tr>
-              <tr><td>Fell, Phipps and Smith 2007</td><td>The internal dosimetry code PLEIADES. Radiat. Prot. Dosim. 124(4), 327–338.</td></tr>
-              <tr><td>JAERI-Data/Code 99-035</td><td>Endo A, Tamura T, Yamaguchi Y. Compilation of nuclear decay data used for dose calculations: data for radionuclides not listed in ICRP Publication 38 (1999); its Appendix A describes the form of Publication 38’s tables.</td></tr>
-              <tr><td>ICRP database</td><td>The ICRP Database of Dose Coefficients: Workers and Members of the Public (ICRP CD 1), with the coefficients of Publications 68 and 72 for each tissue and ten integration times; used here only to check the results.</td></tr>
-              <tr><td>Fritsch and Carlson 1980</td><td>Monotone piecewise cubic interpolation. SIAM J. Numer. Anal. 17, 238–246.</td></tr>
+              <tr><th scope="row">ICRP 30, 38</th><td>Limits for intakes of radionuclides by workers (1979–1988); Radionuclide transformations (1983).</td></tr>
+              <tr><th scope="row">ICRP 56, 67, 69, 71, 72</th><td>Age-dependent doses to members of the public from intake of radionuclides, Parts 1–5 (1990–1996); Part 5 compiles the coefficients.</td></tr>
+              <tr><th scope="row">ICRP 60, 103</th><td>The 1990 and 2007 Recommendations of the ICRP.</td></tr>
+              <tr><th scope="row">ICRP 66, 130</th><td>Human respiratory tract model (1994); Occupational intakes of radionuclides Part 1, with the revised model (2015).</td></tr>
+              <tr><th scope="row">ICRP 89, 100, 107, 110, 143</th><td>Reference values (2002); Human alimentary tract model (2006); Nuclear decay data (2008; corrigenda 2021); Adult and paediatric reference computational phantoms (2009, 2020).</td></tr>
+              <tr><th scope="row">ICRP 119</th><td>Compendium of dose coefficients based on ICRP Publication 60 (2012; corrected version with the corrigenda of Publication 123, 2013).</td></tr>
+              <tr><th scope="row">ICRP 133, 155</th><td>Specific absorbed fractions for reference adults (2016) and reference paediatric individuals (2023).</td></tr>
+              <tr><th scope="row">ICRP 134, 137, 141, 151</th><td>Occupational intakes of radionuclides, Parts 2–5 (2016–2022); the element sections give the models of progeny formed in the body.</td></tr>
+              <tr><th scope="row">ICRP 158</th><td>Dose coefficients for intakes of radionuclides by members of the public: Part 1. Ann. ICRP 53(4–5), 2024.</td></tr>
+              <tr><th scope="row">EIR Part 2</th><td>Dose coefficients for intakes of radionuclides by members of the public: Part 2. ICRP draft for consultation.</td></tr>
+              <tr><th scope="row">EIR Part 3</th><td>Dose coefficients for intakes of radionuclides by members of the public: Part 3. ICRP draft for consultation.</td></tr>
+              <tr><th scope="row">InMoP annex</th><td>ICRP InMoP Electronic Annex v.1.23.2.2, dataset v.1.2 (2025), accompanying the series on dose coefficients for intakes of radionuclides by members of the public; used here only to check the results.</td></tr>
+              <tr><th scope="row">Samuels, Marsh and Leggett 2023</th><td>An age- and sex-specific biokinetic model for radon. J. Radiol. Prot. 43, 041502; its adult male’s organ doses after radon, thoron and actinon, with Publication 137’s radon model and with Publication 158’s, used here only to check the results.</td></tr>
+              <tr><th scope="row">FGR 12</th><td>Eckerman KF, Ryman JC. External exposure to radionuclides in air, water, and soil. Federal Guidance Report No. 12, EPA-402-R-93-081 (1993).</td></tr>
+              <tr><th scope="row">FGR 15</th><td>Bellamy MB, Dewji SA, Leggett RW et al. External exposure to radionuclides in air, water, and soil. Federal Guidance Report No. 15, EPA-402-R-19-002 (2019; revised July 2025), and ORNL/SPR-2025/3803, the review behind the revision.</td></tr>
+              <tr><th scope="row">ORNL/TM-2001/190</th><td>Eckerman KF, Leggett RW et al. User’s guide to the DCAL system (2006).</td></tr>
+              <tr><th scope="row">ORNL/TM-8381, ORNL/TM-12351</th><td>Cristy M, Eckerman KF. Specific absorbed fractions of energy at various ages from internal photon sources (1987); SEECAL (1993).</td></tr>
+              <tr><th scope="row">Fell, Phipps and Smith 2007</th><td>The internal dosimetry code PLEIADES. Radiat. Prot. Dosim. 124(4), 327–338.</td></tr>
+              <tr><th scope="row">JAERI-Data/Code 99-035</th><td>Endo A, Tamura T, Yamaguchi Y. Compilation of nuclear decay data used for dose calculations: data for radionuclides not listed in ICRP Publication 38 (1999); its Appendix A describes the form of Publication 38’s tables.</td></tr>
+              <tr><th scope="row">ICRP database</th><td>The ICRP Database of Dose Coefficients: Workers and Members of the Public (ICRP CD 1), with the coefficients of Publications 68 and 72 for each tissue and ten integration times; used here only to check the results.</td></tr>
+              <tr><th scope="row">Fritsch and Carlson 1980</th><td>Monotone piecewise cubic interpolation. SIAM J. Numer. Anal. 17, 238–246.</td></tr>
             </tbody>
           </table></div>
+          </article>
+          </div>
         </section>
       </main>
     </div>
@@ -1706,13 +2056,13 @@
     KVOT.renderFooter();
   </script>
   <!--
-      dose_coefficients/js/ui.js      this page's script, which starts the ui-*.js modules beside it (ui-base.js lists them)
+      dose_coefficients/js/ui.js      this page's script, which starts the modules beside it (ui-base.js lists them)
       dose_coefficients/js/worker.js  the calculations, in module workers (dose60.js and dose103.js with their models, external.js, radon.js)
       kvot-info.js                    the (i) next to each setting and its panel (its topics: dose_coefficients/js/ui-topics.js)
       ensdf/js/ensdf-sources.js       the releases of ENSDF opened in this browser, which the ENSDF pages share
   -->
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
   <script src="./ensdf/js/ensdf-sources.js?v=20261006"></script>
-  <script type="module" src="./dose_coefficients/js/ui.js?v=20261209a"></script>
+  <script type="module" src="./dose_coefficients/js/ui.js?v=20261222"></script>
 </body>
 </html>

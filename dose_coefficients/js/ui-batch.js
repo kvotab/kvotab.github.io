@@ -14,8 +14,10 @@
   The workers return the effective dose and every equivalent dose of each
   age, so what the table shows -- the results, the ages as columns or a row
   for each age, the digits -- is set apart, under the progress bar, and
-  changing it calculates nothing. The table saves as CSV or as an Excel
-  workbook (xlsxwrite.js and JSZip, loaded when first needed).
+  changing it calculates nothing. Nor does the order of the rows (a heading
+  pressed) or which of them are shown (Find in the table), and what is saved
+  or copied (ui-save.js) is what is found, in that order. A radionuclide's
+  name in the table is a link to its own calculation, with every tab of it.
 
   External exposure (external.js) has geometries in place of forms, one
   request for all the ages of a nuclide in a geometry, and dose rates per
@@ -25,20 +27,18 @@
   Everything that comes from data or from the field is put in the page as
   text nodes.
 */
-import { $, h, state, part, load, save, sci, halfLife, nuclideName, ageLabel, download, csvLine, saveCsv } from './ui-base.js';
+import { $, h, rowHead, state, part, redraw, afterPress, load, save, sci, halfLife, nuclideName, nameKey, ageLabel, count, titleProgress } from './ui-base.js';
 import { ask, stopRank, RANK, POOL_SIZE } from './ui-pool.js';
 import { decayLabel, decayValid, decayOptions, ensureDecay, archiveChosen } from './ui-decay.js';
-import { catalogOf, aerosolOf, AMAD_SIZES } from './ui-settings.js';
+import { catalogOf, aerosolOf, AMAD_SIZES, SYSTEM_TEXT, externalMethod, decayText } from './ui-settings.js';
 import { openPicker } from './ui-picker.js';
+import { calculatedAt } from './ui-save.js';
+import { linkOf } from './link.js';
 import { AGES, TISSUE_ROWS } from './tissues.js';
 import { externalForms } from './external.js';
 import { elementOf } from './chain.js';
 
 const MAX_SHOWN = 1000; // rows drawn in the page; the files hold them all
-const JSZIP = {
-  src: 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
-  integrity: 'sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG',
-};
 const ROUTES = [['ingestion', 'Ingestion'], ['inhalation', 'Inhalation'], ['injection', 'Injection'], ['external', 'External']];
 // The cut-offs and the tolerances to choose from are those of the settings' Calculation section, which the page's markup
 // lists. (The settings add a count of nuclides to a cut-off's text, and keep the text itself in data-text.)
@@ -212,7 +212,7 @@ function buildForm() {
       h('div', { class: 'dc-batch-label-row' },
         h('label', { class: 'dc-batch-label', for: 'dcBatchText' }, 'Radionuclides'),
         h('button', { type: 'button', class: 'dc-btn secondary small', id: 'dcBatchPick' }, 'Choose from the list…')),
-      h('textarea', { id: 'dcBatchText', rows: 2, spellcheck: 'false', autocomplete: 'off', placeholder: 'Cs-137, Sr-90, I-131 — names separated by commas, spaces or lines; an element’s symbol, such as Cs, for all its nuclides' })),
+      h('textarea', { id: 'dcBatchText', rows: 2, spellcheck: 'false', autocomplete: 'off', autocorrect: 'off', placeholder: 'Cs-137, Sr-90, I-131 — names separated by commas, spaces or lines; an element’s symbol, such as Cs, for all its nuclides' })),
     h('p', { class: 'dc-muted dc-batch-parsed', id: 'dcBatchParsed', 'aria-live': 'polite' }),
     h('fieldset', { id: 'dcBatchSizes', hidden: B.route !== 'inhalation' }, h('legend', {}, 'Aerosol sizes (a gas or vapour has none)'),
       h('div', { class: 'dc-batch-checks' }, ...AMAD_SIZES[B.system].map(([v, l]) => check('dcBatchSize', v, l, B.sizes.has(v))))),
@@ -277,17 +277,11 @@ function buildShow() {
 }
 function onChange(e) {
   const t = e.target;
-  if (t.name === 'dcBatchSystem') {
-    B.system = t.value;
+  if (t.name === 'dcBatchSystem' || t.name === 'dcBatchRoute') {
+    B[t.name === 'dcBatchSystem' ? 'system' : 'route'] = t.value;
     if (B.system === '60' && B.route === 'injection') B.route = 'ingestion';
     B.parsed = null;
-    buildForm();
-    buildShow();
-  } else if (t.name === 'dcBatchRoute') {
-    B.route = t.value;
-    B.parsed = null;
-    buildForm(); // the geometries, the ages and the forms follow the route
-    buildShow();
+    redraw($('pane-batch'), () => { buildForm(); buildShow(); }); // the geometries, the ages and the forms follow the route
   }
   else if (t.id === 'dcBatchDecay') {
     if (archiveChosen(t, B.decay)) return;
@@ -312,7 +306,7 @@ function onShowChange(e) {
   const t = e.target;
   if (t.name === 'dcBatchShown') {
     if (t.checked) B.shown.add(t.value); else B.shown.delete(t.value);
-    if (DOSES.includes(t.value)) buildShow(); // male and female follow the equivalent doses
+    if (DOSES.includes(t.value)) redraw($('dcBatchShow'), buildShow); // male and female follow the equivalent doses
   } else if (t.id === 'dcBatchLayout') B.layout = t.value;
   else if (t.id === 'dcBatchDigits') B.digits = Number(t.value);
   else return;
@@ -366,10 +360,16 @@ async function refresh() {
 }
 
 /* ---- running ------------------------------------------------------------------------ */
+/* The table is drawn again as results come. */
 let drawTimer = 0;
+function drawRun() {
+  renderProgress();
+  if (state.tab === 'batch') redraw($('dcBatchTable'), renderTable);
+}
+function drawSoon() { if (!drawTimer) drawTimer = setTimeout(() => { drawTimer = 0; afterPress(drawRun); }, 300); }
 function progressSoon() {
-  if (drawTimer) return;
-  drawTimer = setTimeout(() => { drawTimer = 0; renderProgress(); if (state.tab === 'batch') renderTable(); }, 300);
+  titleProgress('batch', B.run.done / B.run.total);
+  drawSoon();
 }
 async function run() {
   if (B.run?.running) return;
@@ -384,6 +384,7 @@ async function run() {
     total: p.jobs, done: 0, failed: 0, when: new Date(), t0: performance.now(), ms: 0, running: true, stopped: false,
   };
   B.run = R;
+  titleProgress('batch', 0);
   $('dcBatchStop').hidden = false;
   refresh();
   renderProgress();
@@ -418,12 +419,12 @@ async function run() {
   await Promise.all(tasks);
   R.running = false;
   R.ms = performance.now() - R.t0;
+  titleProgress('batch', null, R.stopped ? 'Stopped' : R.failed ? `${R.failed} failed` : 'Done');
   clearTimeout(drawTimer);
   drawTimer = 0;
   $('dcBatchStop').hidden = true;
   refresh();
-  renderProgress();
-  renderTable();
+  afterPress(drawRun);
 }
 function stop() {
   if (!B.run?.running) return;
@@ -460,6 +461,9 @@ function renderProgress() {
 }
 
 /* ---- the table ---------------------------------------------------------------------- */
+/* How the table is looked at, for as long as the page is open: the column it is ordered by (null: as calculated), and what is looked for in it. */
+const look = { by: null, down: true, find: '' };
+
 // The values of a row of the table: per column, per age (the 'ages'
 // layout), or the row's ages one by one ('rows').
 function tableRows(R, cols, layout) {
@@ -471,47 +475,98 @@ function tableRows(R, cols, layout) {
   }
   return out;
 }
-function header(R, layout) {
+/* The columns before the values: what heads each, and what the rows are ordered by in it. */
+function leading(R, layout) {
   const ext = R.route === 'external';
-  const lead = ['Nuclide', 'Half-life', ext ? 'Geometry' : 'Form'];
-  if (R.route === 'inhalation') lead.push('Aerosol');
-  if (ext) lead.push('Per');
-  if (layout === 'rows') lead.push(ext ? 'Age' : 'Age at intake');
-  return lead;
+  return [
+    { key: 'nuclide', label: 'Nuclide', of: (r) => r.nuclide.name },
+    { key: 'T', label: 'Half-life', of: (r) => r.nuclide.T || null },
+    { key: 'form', label: ext ? 'Geometry' : 'Form', text: true, of: (r) => r.form.label },
+    R.route === 'inhalation' ? { key: 'size', label: 'Aerosol', of: (r) => (r.size == null ? null : Number(r.size)) } : null,
+    ext ? { key: 'per', label: 'Per', of: (r) => perOf(r.row) } : null,
+    layout === 'rows' ? { key: 'age', label: ext ? 'Age' : 'Age at intake', of: (r) => r.age } : null,
+  ].filter(Boolean);
 }
 const perOf = (row) => (row.form.key === 'surface' ? 'Bq/m2' : 'Bq/m3');
 const ageText = (R, a) => ageLabel(a, R.route === 'external');
+/* The columns of values, one by one as they stand: each column's own key, whatever others are shown. */
+const valueKeys = (R, cols, layout) => (layout === 'ages' ? cols.flatMap((c) => R.ages.map((a) => `${c.label}|${a}`)) : cols.map((c) => c.label));
+
+const inOrder = new Intl.Collator('en', { numeric: true }).compare; // Cs-134 before Cs-137, Te-99 before Te-125m
+const missing = (v) => v == null || Number.isNaN(v);
+/** The rows with every word looked for (in the radionuclide's name, the form, the aerosol size or the age), in the order chosen; a row without a value there last. */
+function rowsShown(R, cols) {
+  const lead = leading(R, B.layout), at = valueKeys(R, cols, B.layout).indexOf(look.by);
+  let rows = tableRows(R, cols, B.layout);
+  const words = look.find.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length) {
+    rows = rows.filter((r) => {
+      const text = [r.nuclide.name, r.form.label, R.route === 'inhalation' ? sizeLabel(R.system, r.size) : '', r.age ? ageText(R, r.age) : ''].join(' ').toLowerCase(), name = nameKey(r.nuclide.name);
+      return words.every((w) => text.includes(w) || name.includes(nameKey(w) || w));
+    });
+  }
+  const of = lead.find((c) => c.key === look.by)?.of ?? (at >= 0 ? (r) => r.cells[at] : null);
+  if (!of) return rows;
+  const way = look.down ? -1 : 1;
+  return rows.sort((p, q) => {
+    const x = of(p), y = of(q);
+    if (missing(x) || missing(y)) return missing(x) - missing(y);
+    return way * (typeof x === 'number' ? x - y : inOrder(x, y));
+  });
+}
+/** A heading pressed: the largest first (a name: A first), pressed again the other way round, and then as calculated. */
+export function batchSort(by) {
+  const first = !['nuclide', 'form', 'per'].includes(by);
+  if (look.by !== by) Object.assign(look, { by, down: first });
+  else if (look.down === first) look.down = !first;
+  else look.by = null;
+  renderTable();
+  [...$('dcBatchTable').querySelectorAll('.dc-sort')].find((b) => b.dataset.by === by)?.focus();
+}
+export function batchFind(text) { look.find = text; renderTable(); }
+
+/* The address of a row's own calculation: at every age of the batch, or at the row's. */
+const linkTo = (R, r) => `#${linkOf({
+  system: R.system, decay: R.decay, nuclide: r.nuclide.name, route: R.route, form: r.form.key, amad: r.size == null ? null : Number(r.size),
+  ages: R.ages, cutoff: R.cutoff, rtol: R.rtol,
+})}`;
+
 function renderTable() {
   const R = B.run;
   const table = $('dcBatchTable');
-  $('dcBatchTools').hidden = !R;
+  $('dcBatchTools').hidden = $('dcBatchLook').hidden = !R;
   if (!R) { table.replaceChildren(); $('dcBatchCaption').textContent = ''; return; }
   const cols = columns(R.system, B.shown, R.route);
   $('dcBatchCaption').textContent = caption(R);
   if (!cols.length) {
     table.replaceChildren(h('tbody', {}, h('tr', {}, h('td', { class: 'dim' }, 'Tick a result above to show it.'))));
+    $('dcBatchLook').hidden = true;
     renderNotice();
     return;
   }
-  const lead = header(R, B.layout);
-  const rows = tableRows(R, cols, B.layout);
+  const lead = leading(R, B.layout), keys = valueKeys(R, cols, B.layout), wide = lead.length + keys.length + 1;
+  const rows = rowsShown(R, cols), all = R.rows.length * (B.layout === 'rows' ? R.ages.length : 1);
+  $('dcBatchRows').textContent = rows.length === all ? count(all, 'row') : `${rows.length.toLocaleString('en')} of ${count(all, 'row')}`;
   const d = B.digits;
   const pending = R.running && !R.stopped;
   const value = (v, row) => (v != null && Number.isFinite(v) ? sci(v, d) : row.error ? '–' : pending ? '…' : '–');
+  const sorted = (key) => (look.by === key ? (look.down ? 'descending' : 'ascending') : 'none');
+  const heading = (key, label, attrs = {}) => h('th', { ...attrs, 'aria-sort': sorted(key) }, h('button', { type: 'button', class: 'dc-sort', 'data-on-click': 'dc:batchSort', 'data-by': key }, label));
+  const leads = (attrs) => lead.map((c) => heading(c.key, c.label, { ...attrs, class: c.text ? 'text' : null }));
   const head = B.layout === 'ages'
-    ? [h('tr', {}, ...lead.map((l) => h('th', { rowspan: 2, class: l === 'Form' || l === 'Geometry' ? 'text' : null }, l)), ...cols.map((c) => h('th', { colspan: R.ages.length, class: 'group' }, c.label)), h('th', { rowspan: 2, class: 'text' }, 'Note')),
-      h('tr', {}, ...cols.flatMap(() => R.ages.map((a) => h('th', {}, ageText(R, a)))))]
-    : [h('tr', {}, ...lead.map((l) => h('th', { class: l === 'Form' || l === 'Geometry' ? 'text' : null }, l)), ...cols.map((c) => h('th', {}, c.label)), h('th', { class: 'text' }, 'Note'))];
+    ? [h('tr', {}, ...leads({ rowspan: 2 }), ...cols.map((c) => h('th', { colspan: R.ages.length, class: 'group' }, c.label)), h('th', { rowspan: 2, class: 'text' }, 'Note')),
+      h('tr', {}, ...cols.flatMap((c) => R.ages.map((a) => heading(`${c.label}|${a}`, ageText(R, a)))))]
+    : [h('tr', {}, ...leads({}), ...cols.map((c) => heading(c.label, c.label)), h('th', { class: 'text' }, 'Note'))];
   const body = rows.slice(0, MAX_SHOWN).map((r) => h('tr', {},
-    h('td', {}, r.nuclide.name), h('td', {}, r.nuclide.T ? halfLife(r.nuclide.T) : ''), h('td', { class: 'text' }, r.form.label),
-    R.route === 'inhalation' ? h('td', {}, sizeLabel(R.system, r.size)) : null,
+    rowHead({}, h('a', { href: linkTo(R, r) }, r.nuclide.name)), h('td', {}, r.nuclide.T ? halfLife(r.nuclide.T) : ''), rowHead({ class: 'text' }, r.form.label),
+    R.route === 'inhalation' ? rowHead({}, sizeLabel(R.system, r.size)) : null,
     R.route === 'external' ? h('td', {}, perOf(r.row)) : null,
-    B.layout === 'rows' ? h('td', {}, ageText(R, r.age)) : null,
+    B.layout === 'rows' ? rowHead({}, ageText(R, r.age)) : null,
     ...r.cells.map((v) => h('td', {}, value(v, r.row))),
     h('td', { class: 'text dim' }, r.row.error || '')));
   if (rows.length > MAX_SHOWN) {
-    body.push(h('tr', {}, h('td', { colspan: lead.length + rows[0].cells.length + 1, class: 'dim' }, `The first ${MAX_SHOWN.toLocaleString('en')} of ${rows.length.toLocaleString('en')} rows; the CSV and Excel files hold them all.`)));
-  }
+    body.push(h('tr', {}, h('td', { colspan: wide, class: 'dim' }, `The first ${MAX_SHOWN.toLocaleString('en')} of ${rows.length.toLocaleString('en')} rows; what is saved or copied has them all.`)));
+  } else if (!rows.length) body.push(h('tr', {}, h('td', { colspan: wide, class: 'dim' }, `No row has “${look.find.trim()}”.`)));
   table.replaceChildren(h('thead', {}, ...head), h('tbody', {}, ...body));
   renderNotice();
 }
@@ -534,105 +589,73 @@ function renderNotice() {
   if (changed) box.replaceChildren(h('b', {}, 'Not for the current settings. '), 'The table is of the settings in its caption; those above it have changed since it was calculated.');
 }
 
-/* ---- files ------------------------------------------------------------------------------ */
-// One header row and the values in full (six figures in CSV, as they are in Excel).
-function fileTable(R) {
-  const cols = columns(R.system, B.shown, R.route);
-  const lead = ['System', 'Route', ...header(R, B.layout)];
-  const u = R.route === 'external' ? 'Sv/s per Bq/m3, or Bq/m2' : 'Sv/Bq';
+/* ---- the table, to save ------------------------------------------------------------------ */
+/** The rows found, in their order, with the values in full, and the settings they were calculated with; in a CSV file one header row and nothing over it, for a program to read. */
+function batchTables() {
+  const R = B.run;
+  if (!R) return null;
+  const ext = R.route === 'external', cols = columns(R.system, B.shown, R.route), lead = leading(R, B.layout).map((c) => c.label);
+  const u = ext ? 'Sv/s per Bq/m3, or Bq/m2' : 'Sv/Bq';
   const units = B.layout === 'ages' ? cols.flatMap((c) => R.ages.map((a) => `${c.label}, ${ageText(R, a)} (${u})`)) : cols.map((c) => `${c.label} (${u})`);
-  const rows = tableRows(R, cols, B.layout).map((r) => [
-    `ICRP ${R.system}${R.decay ? ` (decay data ${decayLabel(R.decay, R.system)})` : ''}`, R.route, r.nuclide.name, r.nuclide.T ? halfLife(r.nuclide.T) : '', r.form.label,
+  const system = `ICRP ${R.system}${R.decay ? ` (decay data ${decayLabel(R.decay, R.system)})` : ''}`;
+  const found = rowsShown(R, cols), all = R.rows.length * (B.layout === 'rows' ? R.ages.length : 1);
+  const rows = found.map((r) => [
+    system, R.route, r.nuclide.name, r.nuclide.T ? halfLife(r.nuclide.T) : '', r.form.label,
     ...(R.route === 'inhalation' ? [sizeLabel(R.system, r.size)] : []),
-    ...(R.route === 'external' ? [perOf(r.row)] : []),
+    ...(ext ? [perOf(r.row)] : []),
     ...(B.layout === 'rows' ? [ageText(R, r.age)] : []),
     ...r.cells.map((v) => (v != null && Number.isFinite(v) ? v : null)),
     r.row.error || '',
   ]);
-  return { head: [...lead, ...units, 'Note'], rows, lead };
-}
-const fileName = (R, ext) => `dose-batch-icrp${R.system}${R.decay ? `-${R.decay.replace(/\W+/g, '')}` : ''}-${R.route}.${ext}`;
-export function batchCsv() {
-  const R = B.run;
-  if (!R) return;
-  const { head, rows } = fileTable(R);
-  saveCsv([csvLine(head), ...rows.map((r) => csvLine(r.map((v) => (v == null ? '' : typeof v === 'number' ? v.toPrecision(6) : v))))], fileName(R, 'csv'));
-}
-const loadScript = (src, integrity) => new Promise((resolve, reject) => {
-  const s = document.createElement('script');
-  s.src = src;
-  if (integrity) { s.integrity = integrity; s.crossOrigin = 'anonymous'; }
-  s.onload = resolve;
-  s.onerror = () => reject(new Error(`${src.split('/').pop()} did not load`));
-  document.head.append(s);
-});
-export async function batchExcel() {
-  const R = B.run;
-  if (!R) return;
-  const note = $('dcBatchFileNote');
-  note.textContent = '';
-  try {
-    if (typeof window.JSZip === 'undefined') await loadScript(JSZIP.src, JSZIP.integrity);
-    if (typeof window.XlsxWriter === 'undefined') await loadScript(new URL('../../resources/js/xlsxwrite.js?v=20261004', import.meta.url).href);
-  } catch (err) {
-    note.textContent = `The Excel writer could not be loaded (${err.message}); the CSV file has the same table.`;
-    return;
-  }
-  const { head, rows, lead } = fileTable(R);
-  // A text that begins with = would be read as a formula.
-  const text = (v) => (typeof v === 'string' && /^[=+\-@]/.test(v) ? ` ${v}` : v);
-  // A bold header; the values in full, shown with the table's digits.
-  const x = new window.XlsxWriter(fileName(R, 'xlsx'));
-  const bold = x.addFormat({ bold: true });
-  const num = x.addFormat({ numFormat: `0.${'0'.repeat(B.digits - 1)}E+00` });
-  x.writeRow(0, 0, head.map(text), bold, 'Results');
-  rows.forEach((r, i) => r.forEach((v, j) => x.write(i + 1, j, typeof v === 'number' ? v : text(v ?? ''), typeof v === 'number' ? num : undefined, 'Results')));
-  // The header and the nuclide stay in view; System, Route, Nuclide, Half-life, Form, then the rest.
-  x.freezePanes('Results', 1, 3);
-  x.setColumn(0, 3, 10, undefined, {}, 'Results');
-  x.setColumn(4, 4, 44, undefined, {}, 'Results');
-  if (lead.length > 5) x.setColumn(5, lead.length - 1, 14, undefined, {}, 'Results');
-  x.setColumn(lead.length, head.length - 2, 13, undefined, {}, 'Results');
-  x.setColumn(head.length - 1, head.length - 1, 40, undefined, {}, 'Results');
-  const calc = [
-    ['Calculated', `${R.when.toISOString().slice(0, 16).replace('T', ' ')} UTC, in a web browser, by https://kvotab.se/dose_coefficients.html`],
-    ['System', R.system === '60' ? 'ICRP 60: the models of Publications 56–71 and the dosimetry of Publication 60, as DCAL holds them (the coefficients of Publication 72)'
-      : 'ICRP 103: Publication 158 and the consultation drafts of its Parts 2 and 3, with the specific absorbed fractions of Publications 133 and 155'],
-    ['Decay data', R.decay ? `${decayLabel(R.decay, R.system)}, made on this site from the decay data sets of that release of ENSDF (the page's Help: Decay data)`
-      : `${decayLabel('', R.system)}, the system's own`],
-    ['Route', R.route],
-    ...(R.route === 'external' ? [
-      ['Geometries', externalForms(R.system).filter((f) => R.geometries.includes(f.key)).map((f) => f.label).join('; ')],
-      ['Method', `${R.system === '60' ? 'Federal Guidance Report 12 (1993)' : 'Federal Guidance Report 15 (revision of July 2025)'}: its monoenergetic coefficients for photons and its electron skin doses and bremsstrahlung, added up over each nuclide's radiations (the page's Help: External exposure)`],
-      ['Ages', R.ages.map((a) => ageText(R, a)).join(', ')],
-      ['Progeny', 'with the progeny: each member in equilibrium with the parent at its activity per Bq of the parent'],
-      ['Values', `${R.done} of ${R.total}${R.failed ? `, ${R.failed} failed` : ''}${R.stopped ? ' (stopped)' : ''}`],
-      ['Unit', 'Sv per s per Bq per m3 (per m2 on the ground surface)'],
-    ] : [
-      ['Forms', R.forms === 'all' ? 'all forms of each radionuclide' : 'the default form of each radionuclide'],
-      ...(R.route === 'inhalation' ? [['Aerosol sizes', R.sizes.map((s) => sizeLabel(R.system, s)).join(', ')]] : []),
-      ['Ages at intake', R.ages.map((a) => ageLabel(a)).join(', ')],
-      ['Commitment period', '50 years for adults, to age 70 for children'],
-      R.system === '103' ? ['Decay chain cut-off', R.cutoffText] : ['Decay chains', 'as Publication 72’s coefficients have them'],
-      ['Relative tolerance', R.rtolText],
-      ['Calculations', `${R.done} of ${R.total}${R.failed ? `, ${R.failed} failed` : ''}${R.stopped ? ' (stopped)' : ''}`],
-      ['Unit', 'Sv per Bq taken in'],
-    ]),
-  ];
-  calc.forEach(([k, v], i) => { x.write(i, 0, k, bold, 'Settings'); x.write(i, 1, text(v), undefined, 'Settings'); });
-  x.setColumn(0, 0, 22, undefined, {}, 'Settings');
-  x.setColumn(1, 1, 110, undefined, {}, 'Settings');
-  download(await x.save(), fileName(R, 'xlsx'));
+  const some = found.length < all ? `${found.length.toLocaleString('en')} of ${count(all, 'row')}` : '';
+  const done = `${R.done} of ${R.total}${R.failed ? `, ${R.failed} failed` : ''}${R.stopped ? ' (stopped)' : R.running ? ' (not finished)' : ''}`;
+  return {
+    file: `dose-batch-icrp${R.system}${R.decay ? `-${R.decay.replace(/\W+/g, '')}` : ''}-${R.route}`,
+    said: some, digits: B.digits, tableOnly: true, aboutName: 'Settings',
+    // System, Route, Nuclide and Half-life, the form, the rest of what comes before the values, the values, the note.
+    sheets: [{ name: 'Results', head: ['System', 'Route', ...lead, ...units, 'Note'], rows, freeze: 3,
+      widths: [10, 10, 10, 10, 44, ...lead.slice(3).map(() => 14), ...units.map(() => 13), 40] }],
+    about: [
+      ['Calculated', calculatedAt(R.when)],
+      ['System', SYSTEM_TEXT[R.system]],
+      ['Decay data', decayText(R.decay, R.system)],
+      ['Route', R.route],
+      ...(ext ? [
+        ['Geometries', externalForms(R.system).filter((f) => R.geometries.includes(f.key)).map((f) => f.label).join('; ')],
+        ['Method', externalMethod(R.system)],
+        ['Ages', R.ages.map((a) => ageText(R, a)).join(', ')],
+        ['Progeny', 'with the progeny: each member in equilibrium with the parent at its activity per Bq of the parent'],
+        ['Values', done],
+        ['Unit', 'Sv per s per Bq per m3 (per m2 on the ground surface)'],
+      ] : [
+        ['Forms', R.forms === 'all' ? 'all forms of each radionuclide' : 'the default form of each radionuclide'],
+        ...(R.route === 'inhalation' ? [['Aerosol sizes', R.sizes.map((s) => sizeLabel(R.system, s)).join(', ')]] : []),
+        ['Ages at intake', R.ages.map((a) => ageLabel(a)).join(', ')],
+        ['Commitment period', '50 years for adults, to age 70 for children'],
+        R.system === '103' ? ['Decay chain cut-off', R.cutoffText] : ['Decay chains', 'as Publication 72’s coefficients have them'],
+        ['Relative tolerance', R.rtolText],
+        ['Calculations', done],
+        ['Unit', 'Sv per Bq taken in'],
+      ]),
+      ...(some ? [['Rows', `${some}: those with “${look.find.trim()}”`]] : []),
+    ],
+  };
 }
 
 /* ---- the tab ------------------------------------------------------------------------------ */
-export function renderBatch() {
-  if (!B.built) { buildForm(); buildShow(); }
+function renderBatch() {
+  if (!B.built) {
+    buildForm();
+    buildShow();
+  }
   refresh();
   renderProgress();
   renderTable();
 }
 part({
+  tab: 'batch',
+  draw: renderBatch,
+  tables: batchTables,
   // Asked before the start has made the tab's settings: those kept stay.
   saved: () => ({ batch: B ? settings() : load().batch ?? null }),
   restore(kept) { setupBatch(kept.batch || {}); },

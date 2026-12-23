@@ -9,6 +9,13 @@ exposure to radionuclides in air, water and soil, as Federal Guidance Reports
 12 and 15 calculate them, the dose from radon and thoron at home, and the
 detriment-adjusted risk coefficients.
 
+Around a coefficient the page shows what it is made of (tissues, chain members,
+source regions), the activity in the body and the excretion over time, the
+intake and the dose that a measurement means, the models drawn, and the same
+calculation beside others: the other system, other forms, routes, aerosol sizes
+or decay data. Tables are saved as Excel workbooks and CSV files, or copied; an
+address leads to a result; and a tab can be printed.
+
 **Page:** [`dose_coefficients.html`](../dose_coefficients.html) · **On the web:** <https://kvotab.se/dose_coefficients.html>
 
 ## Running it
@@ -52,6 +59,7 @@ Serve it as above. The other pages come along, but each needs its own folder.
 | `js/decay38.js` | the radiations of ICRP Publication 38 as its tables printed them, from which the coefficients of the ICRP 60 system were calculated |
 | `js/names72.js` | the names that ICRP Publication 72 gives nuclides of the ICRP 60 system, where they differ from the page's |
 | `js/ui*.js`, `js/diagram.js`, `js/figures.js`, `js/body.js` | the page, in layers (`ui-base.js` lists them), and the drawings of the models |
+| `js/numbers.js`, `js/link.js`, `js/forms.js`, `js/retention.js`, `js/region-names.js`, `js/help-find.js` | the page's rules that need no page: numbers as people type them, the address of a result, the nearest form in the other system, reading the curves, the source regions in words, the Help's search |
 | `js/worker.js`, `js/data.js`, `js/catalog.js` | the calculations in a pool of workers, and the data they read |
 | `js/package.json` | tells Node that the scripts here are ES modules (the tests import them) |
 | `data/icrp60/`, `data/icrp103/` | each system's models, decay data and specific absorbed fractions |
@@ -69,7 +77,10 @@ the shared ODE solver in `../resources/js/ode/`.
 ```sh
 node dose_coefficients/tests/test-engine.mjs
 node dose_coefficients/tests/test-external.mjs
-python3 dose_coefficients/tests/test-ui.py      # needs a server and a headless Chrome
+for t in numbers link forms help-find retention; do node dose_coefficients/tests/test-$t.mjs; done
+python3 dose_coefficients/tests/test-ui.py       # these two need a server and a headless Chrome
+python3 dose_coefficients/tests/test-ui-aids.py
+python3 dose_coefficients/tests/test-webkit.py   # the page in Safari's engine: a server, and macOS
 ```
 
 The ICRP's own tables of dose coefficients are theirs to publish, not ours, so

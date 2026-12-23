@@ -1,64 +1,26 @@
 /*
   dose_coefficients.html: the Coefficients tab.
 
-  The effective dose at each age, the equivalent dose of every tissue (with
-  each tissue's share of e as a bar, when asked for), the notes, and the CSV
-  file of them; for external exposure the dose rates, of the nuclide alone
-  and with its progeny in equilibrium.
+  The effective dose at each age, with a column of the doses of an intake
+  typed under it (ui-amount.js) and a figure of what e is made of beside it
+  (ui-parts.js); the equivalent dose of every tissue, with each tissue's share
+  of e as a bar, when asked for; the notes; and all of it as tables to save.
+  For external exposure the dose rates, of the nuclide alone and with its
+  progeny in equilibrium.
 */
 import {
-  $, h, checked, state, SYSTEM_LABEL, part, sci, percent, sigText, durationText, supText,
-  external, ageLabel, digits, rateOf, rateUnit, progenyView, geometryLabel, csvLine, saveCsv,
+  $, h, rowHead, checked, state, part, sci, percent, sigText, durationText, supText,
+  external, ageLabel, digits, rateOf, rateUnit, progenyView,
 } from './ui-base.js';
-import { decayLabel } from './ui-decay.js';
-import { headline } from './ui-settings.js';
-import { AGE_LABEL, TISSUE_ROWS, W_60, W_REMAINDER_60, W_103, W_REMAINDER_103, REMAINDER_103, commitment } from './tissues.js';
+import { headline, aboutResult } from './ui-settings.js';
+import { eSharesOf, partsOfE, waysOf, partsBy, choosePartsBy, renderParts } from './ui-parts.js';
+import { renderAmount, amountColumn } from './ui-amount.js';
+import { AGE_LABEL, TISSUE_ROWS, W_REMAINDER_60, W_REMAINDER_103, commitment } from './tissues.js';
+import { regionCoded } from './region-names.js';
 import { elementOf } from './chain.js';
 
 const sexView = () => checked('dcSex', 'avg');
 
-/* What each row of the tissue table adds to e, as a fraction of it: the
-   weighted tissues and the remainder are its terms (solid bars, adding up to
-   the whole); the remainder's tissues, and the testes and ovaries behind the
-   gonads, the two halves of the colon and the prostate and uterus, are parts
-   of a term (light bars). The remainder's tissues share it equally in the
-   ICRP 103 system, by mass in the ICRP 60 system (the engines' shares, by
-   the masses at the age of the intake and the splitting rule). In the ICRP 103
-   system's Male and Female views each bar is that sex's half of the term, as
-   e averages the sexes. Rows outside e (eye lens, ureters, gallbladder,
-   heart) and the gonad not taken in the ICRP 60 system get none. */
-function eSharesOf(r, o, view = 'avg', withProgeny = false) {
-  const out = new Map();
-  const ext = external(r), sixty = r.system === '60';
-  const src = ext && withProgeny ? o.progeny : o;
-  const E = src.E;
-  if (!(E > 0)) return out;
-  const order = ext ? TISSUE_ROWS.ext[r.system] : TISSUE_ROWS[r.system];
-  const byView = !ext && !sixty;
-  const H = byView ? o.H[view] : src.H;
-  const half = byView && view !== 'avg' ? 0.5 : 1;
-  const set = (name, v, part = null) => { if (v > 0) out.set(name, { v: half * v / E, part }); };
-  for (const [n, w] of order.weighted) set(n, w * H[n]);
-  const wRem = sixty ? W_REMAINDER_60 : W_REMAINDER_103;
-  set('Remainder', wRem * H.Remainder);
-  for (const n of order.remainder) set(n, wRem * (sixty ? src.remainderShares?.[n] : H[n] / order.remainder.length), 'the remainder');
-  if (sixty) {
-    const g = src.gonads || (H.Testes >= H.Ovaries ? 'Testes' : 'Ovaries');
-    set(g, W_60.Gonads * H[g], 'the gonads');
-    // The colon's halves: 0.57 and 0.43 (FGR 12's organs), to three figures for an intake (dose60.js).
-    const upper = ext ? 0.57 : 0.568;
-    set('Upper large intestine', W_60.Colon * upper * H['Upper large intestine'], 'the colon');
-    set('Lower large intestine', W_60.Colon * (1 - upper) * H['Lower large intestine'], 'the colon');
-  } else if (ext) {
-    // The hermaphrodite phantoms: each gonad half of the gonads' weight, the prostate and the uterus each half of one tissue of the remainder.
-    const wGonad = W_103.Gonads / 2, wHalf = W_REMAINDER_103 / 2 / REMAINDER_103.length;
-    set('Testes', wGonad * H.Testes, 'the gonads');
-    set('Ovaries', wGonad * H.Ovaries, 'the gonads');
-    set('Prostate', wHalf * H.Prostate, 'the remainder (prostate/uterus)');
-    set('Uterus', wHalf * H.Uterus, 'the remainder (prostate/uterus)');
-  }
-  return out;
-}
 /* The tissue table's shares at each age, when the switch is on; a bar fills
    as much of its cell as its tissue's share of e, the whole cell being all
    of e. */
@@ -75,7 +37,7 @@ function shareCell(td, shares, k, name) {
   return td;
 }
 const sharesOn = () => $('dcShares').checked;
-const SHARES_NOTE = 'Bars: each tissue’s share of e at that age, the cell’s width being all of e (pointing at a cell gives its share); solid for the terms of e (the weighted tissues and the remainder, which add up to the whole), light for their parts (the remainder’s tissues; the testes and ovaries of the gonads; the halves of the colon).';
+const SHARES_NOTE = 'Bars: each tissue’s share of e at that age, the cell’s width being all of e (pointing at a cell, or tapping it, gives its share); solid for the terms of e (the weighted tissues and the remainder, which add up to the whole), light for their parts (the remainder’s tissues; the testes and ovaries of the gonads; the halves of the colon).';
 
 function renderCoef() {
   const r = state.result;
@@ -85,22 +47,25 @@ function renderCoef() {
   $('dcHeadline').replaceWith(Object.assign(headline(r), { id: 'dcHeadline' }));
   $('dcRateLabel').hidden = !external(r);
   $('dcProgenyBar').hidden = !external(r);
+  renderAmount(r);
+  renderParts(r);
   if (external(r)) { renderCoefExternal(r); return; }
   $('dcHHead').replaceChildren('Committed equivalent dose ', h('span', { class: 'dc-unit' }, 'Sv per Bq'));
   const d = digits();
   const out = r.out;
   // Effective dose by age.
-  const period = (o) => (o.intakeAge < 7300 ? `to age 70 (${+(commitment(o.intakeAge) / 365).toFixed(2)} y)` : '50 years');
-  const et = $('dcETable');
+  const period = (o) => (o.intakeAge < 7300 ? `to age 70 (${+(commitment(o.intakeAge) / 365).toFixed(2)}\u00a0y)` : '50 years');
+  const et = $('dcETable'), amount = amountColumn(r);
   et.replaceChildren(
-    h('thead', {}, h('tr', {}, h('th', {}, 'Age at intake'), h('th', {}, 'e(τ), Sv per Bq'), h('th', { class: 'text' }, 'Commitment period'),
-      r.system === '60' ? h('th', { class: 'text' }, 'Remainder') : null, h('th', {}, 'Time'))),
-    h('tbody', {}, out.map((o) => h('tr', {},
-      h('td', {}, AGE_LABEL[o.age] + (o.intakeAge !== o.age ? ` (${o.intakeAge / 365} y)` : '')),
+    h('thead', {}, h('tr', {}, h('th', {}, 'Age at intake'), h('th', {}, 'e(τ), Sv per Bq'), amount?.head, h('th', { class: 'text' }, 'Commitment period'),
+      r.system === '60' ? h('th', { class: 'text' }, 'Remainder') : null, h('th', {}, 'Calculated in'))),
+    h('tbody', {}, out.map((o, k) => h('tr', {},
+      rowHead({}, AGE_LABEL[o.age] + (o.intakeAge !== o.age ? ` (${o.intakeAge / 365} y)` : '')),
       h('td', { class: 'big' }, sci(o.E, d)),
+      amount ? h('td', { class: 'dc-amount-cell' }, amount.cells[k]) : null,
       h('td', { class: 'text' }, period(o)),
       r.system === '60' ? h('td', { class: 'text dim' }, o.split ? `split: ${o.split} takes half` : 'mass-weighted') : null,
-      h('td', { class: 'dim' }, `${(o.ms / 1000).toFixed(1)} s`)))));
+      h('td', { class: 'dim' }, o.ms < 100 ? `${Math.max(1, Math.round(o.ms))} ms` : `${(o.ms / 1000).toFixed(1)} s`)))));
   // Equivalent doses.
   const sex = sexView();
   $('dcSexBar').hidden = r.system !== '103';
@@ -109,7 +74,7 @@ function renderCoef() {
     age: (o) => AGE_LABEL[o.age],
     H: (o, name) => (r.system === '60' ? o.H[name] : o.H[sex][name]),
     E: (o) => o.E,
-    remainder: r.system === '60' ? 'Remainder (wT 0.05: mass-weighted mean, or the splitting rule)' : 'Remainder (wT 0.12: arithmetic mean of the 13 tissues of each sex)',
+    remainder: r.system === '60' ? 'Remainder (w_T 0.05: mass-weighted mean, or the splitting rule)' : 'Remainder (w_T 0.12: arithmetic mean of the 13 tissues of each sex)',
     sum: 'Effective dose',
   });
   // Notes.
@@ -138,9 +103,9 @@ function renderCoef() {
    dose of a tissue in it and its e, and the texts that differ. */
 function tissueTable(r, order, shares, o) {
   const d = digits(), out = r.out;
-  const row = (name, w, cls) => h('tr', { class: cls }, h('td', {}, name, w != null ? h('span', { class: 'dc-w' }, `  wT ${w}`) : null),
+  const row = (name, w, cls) => h('tr', { class: cls }, rowHead({}, name, w != null ? h('span', { class: 'dc-w' }, '  ', ...supText(`w_T ${w}`)) : null),
     out.map((x, k) => shareCell(h('td', {}, sci(o.H(x, name), d)), shares, k, name)));
-  const group = (text) => h('tr', { class: 'group' }, h('td', { colspan: out.length + 1 }, text));
+  const group = (text) => h('tr', { class: 'group' }, h('td', { colspan: out.length + 1 }, h('span', {}, ...supText(text))));
   $('dcHTable').replaceChildren(
     h('thead', {}, h('tr', {}, h('th', {}, 'Tissue'), out.map((x) => h('th', {}, o.age(x))))),
     h('tbody', {},
@@ -151,7 +116,7 @@ function tissueTable(r, order, shares, o) {
       row('Remainder', r.system === '60' ? W_REMAINDER_60 : W_REMAINDER_103, 'sum'),
       group('Other tissues'),
       order.other.map((n) => row(n)),
-      h('tr', { class: 'sum' }, h('td', {}, o.sum), out.map((x) => h('td', {}, sci(o.E(x), d))))));
+      h('tr', { class: 'sum' }, rowHead({}, o.sum), out.map((x) => h('td', {}, sci(o.E(x), d))))));
 }
 
 /* External exposure: the effective dose rate at each age, of the nuclide alone
@@ -159,22 +124,25 @@ function tissueTable(r, order, shares, o) {
    H_E), what it comes from, and the tissues' equivalent dose rates. */
 function renderCoefExternal(r) {
   const d = digits(), [f] = rateOf(), out = r.out, sixty = r.system === '60';
-  const unit = rateUnit(out[0].per);
+  const unit = rateUnit(out[0].per), withP = progenyView() === 'with';
+  const amount = amountColumn(r); // beside the e it is of
+  const cell = (k) => h('td', { class: 'dc-amount-cell' }, amount.cells[k]);
   const share = (x, tot) => (tot > 0 ? percent(100 * x / tot) : '–');
   $('dcETable').replaceChildren(
-    h('thead', {}, h('tr', {}, h('th', {}, 'Age'), h('th', {}, ...supText(`e, ${unit}`)), h('th', {}, 'with its progeny'),
+    h('thead', {}, h('tr', {}, h('th', {}, 'Age'), h('th', {}, ...supText(`e, ${unit}`)), amount && !withP ? amount.head : null, h('th', {}, 'with its progeny'), amount && withP ? amount.head : null,
       sixty ? h('th', { 'data-tip': 'The effective dose equivalent of ICRP 26, which Federal Guidance Report 12 tabulates' }, 'H', h('sub', {}, 'E'), ', as FGR 12') : null,
       sixty ? h('th', {}, 'with its progeny') : null,
       h('th', {}, 'Skin'), h('th', { class: 'text' }, 'e from photons · bremsstrahlung · electrons'))),
-    h('tbody', {}, out.map((o) => h('tr', {},
-      h('td', {}, ageLabel(o.age, true)),
+    h('tbody', {}, out.map((o, k) => h('tr', {},
+      rowHead({}, ageLabel(o.age, true)),
       h('td', { class: 'big' }, sci(o.E * f, d)),
+      amount && !withP ? cell(k) : null,
       h('td', {}, sci(o.progeny.E * f, d)),
+      amount && withP ? cell(k) : null,
       sixty ? h('td', {}, sci(o.HE * f, d)) : null,
       sixty ? h('td', {}, sci(o.progeny.HE * f, d)) : null,
       h('td', {}, sci(o.H.Skin * f, d)),
       h('td', { class: 'text dim' }, `${share(o.parts.photon.E, o.E)} · ${share(o.parts.brems.E, o.E)} · ${share(o.parts.electron.E, o.E)}`)))));
-  const withP = progenyView() === 'with';
   $('dcSexBar').hidden = true;
   $('dcHHead').replaceChildren(`Equivalent dose rate${withP ? ', with the progeny in equilibrium' : ''} `, h('span', { class: 'dc-unit' }, ...supText(unit)));
   const shares = tableShares(r, out, 'avg', withP);
@@ -182,7 +150,7 @@ function renderCoefExternal(r) {
     age: (o) => ageLabel(o.age, true),
     H: (o, name) => (withP ? o.progeny.H : o.H)[name] * f,
     E: (o) => (withP ? o.progeny.E : o.E) * f,
-    remainder: sixty ? 'Remainder (wT 0.05: mass-weighted mean, or the splitting rule; no extrathoracic airways in the phantom)' : 'Remainder (wT 0.12: arithmetic mean of the 13 tissues)',
+    remainder: sixty ? 'Remainder (w_T 0.05: mass-weighted mean, or the splitting rule; no extrathoracic airways in the phantom)' : 'Remainder (w_T 0.12: arithmetic mean of the 13 tissues)',
     sum: 'Effective dose rate',
   });
   // Notes: the method, the progeny, the units.
@@ -205,44 +173,54 @@ function renderCoefExternal(r) {
 }
 const GEOMETRY_PLACE = { air: 'the air', water: 'the water', surface: 'the ground’s surface', soil1: 'the top 1 cm of soil', soil5: 'the top 5 cm of soil', soil15: 'the top 15 cm of soil', soilInf: 'soil, to any depth' };
 
-/* The result as a CSV file: e and every tissue's dose at every age, six figures. */
-export function coefCsv() {
+/* ---- the tab's tables, to save or copy --------------------------------------------- */
+/* e and every tissue's dose at every age, each sex's too where they differ;
+   for external exposure the rates, alone and with the progeny, in the unit
+   the tab shows; the column of an intake typed; and what e is made of, each
+   way it can be parted. */
+function coefTables() {
   const r = state.result;
-  if (!r) return;
-  if (external(r)) { csvExternal(r); return; }
-  const lines = [
-    csvLine(['Nuclide', r.entry.name, 'Route', r.spec.route, 'Form', r.form.label, 'System', SYSTEM_LABEL[r.system], 'Decay data', decayLabel(r.decay, r.system)]),
-    csvLine(['Quantity', ...r.out.map((o) => AGE_LABEL[o.age])]),
-    csvLine(['Committed effective dose (Sv/Bq)', ...r.out.map((o) => o.E.toPrecision(6))]),
-  ];
-  const names = r.system === '60' ? Object.keys(r.out[0].H) : Object.keys(r.out[0].H.avg);
-  for (const n of names) {
-    if (r.system === '60') lines.push(csvLine([`H ${n} (Sv/Bq)`, ...r.out.map((o) => o.H[n].toPrecision(6))]));
-    else for (const s of ['avg', 'M', 'F']) lines.push(csvLine([`H ${n}${s === 'avg' ? '' : s === 'M' ? ' male' : ' female'} (Sv/Bq)`, ...r.out.map((o) => o.H[s][n].toPrecision(6))]));
+  if (!r) return null;
+  const ext = external(r), out = r.out, ages = out.map((o) => ageLabel(o.age, ext));
+  const [f, per] = rateOf(), unit = ext ? `Sv/${per} per Bq/${out[0].per === 'm2' ? 'm2' : 'm3'}` : 'Sv/Bq';
+  const rows = [], row = (text, get) => rows.push([text, ...out.map(get)]);
+  if (ext) {
+    row(`Effective dose rate e (${unit})`, (o) => o.E * f);
+    row(`Effective dose rate e with the progeny in equilibrium (${unit})`, (o) => o.progeny.E * f);
+    if (r.system === '60') {
+      row(`Effective dose equivalent HE, ICRP 26 (${unit})`, (o) => o.HE * f);
+      row(`Effective dose equivalent HE with the progeny (${unit})`, (o) => o.progeny.HE * f);
+    }
+    for (const n of Object.keys(out[0].H)) {
+      row(`H ${n} (${unit})`, (o) => o.H[n] * f);
+      row(`H ${n} with the progeny (${unit})`, (o) => o.progeny.H[n] * f);
+    }
+  } else {
+    row(`Committed effective dose e (${unit})`, (o) => o.E);
+    if (r.system === '60') for (const n of Object.keys(out[0].H)) row(`H ${n} (${unit})`, (o) => o.H[n]);
+    else for (const n of Object.keys(out[0].H.avg)) for (const [s, said] of [['avg', ''], ['M', ' male'], ['F', ' female']]) row(`H ${n}${said} (${unit})`, (o) => o.H[s][n]);
   }
-  saveCsv(lines, `dose-${r.entry.name}-${r.spec.route}-${r.system}.csv`);
+  const amount = amountColumn(r);
+  if (amount) rows.splice(1, 0, [`${amount.title}${ext && progenyView() === 'with' ? ', with the progeny' : ''} (${amount.si})`, ...amount.values.map((v) => (Number.isFinite(v) ? v : null))]);
+  const parts = [];
+  for (const withP of ext ? [false, true] : [false]) {
+    for (const [by, name] of waysOf(r, withP)) {
+      const { parts: list, total } = partsOfE(r, by, withP);
+      for (const p of list) parts.push([`${name[0].toUpperCase()}${name.slice(1)}${withP ? ', with the progeny' : ''}`, p.name, by === 'region' && regionCoded(p.key) ? p.key : null, ...p.values.map((v) => v * f), ...p.values.map((v, k) => (total[k] > 0 ? 100 * v / total[k] : null))]);
+    }
+  }
+  return {
+    file: `dose-${r.entry.name}-${ext ? `external-${r.spec.geometry}` : r.spec.route}-${r.system}`,
+    sheets: [
+      { name: 'Coefficients', head: ['Quantity', ...ages], rows, widths: [ext ? 66 : 46, 12] },
+      { name: 'What e is made of', head: ['Parted by', 'Part', 'Region code', ...ages.map((a) => `${a} (${unit})`), ...ages.map((a) => `${a} (% of e)`)], rows: parts, widths: [22, 38, 13, 20], freeze: 2 },
+    ],
+    about: aboutResult(r),
+  };
 }
 
-/* External exposure: e and every tissue's dose rate at every age, alone and
-   with the progeny, in the unit the tab shows. */
-function csvExternal(r) {
-  const [f, per] = rateOf(), unit = `Sv/${per} per Bq/${r.out[0].per === 'm2' ? 'm2' : 'm3'}`;
-  const lines = [
-    csvLine(['Nuclide', r.entry.name, 'Route', 'external exposure', 'Geometry', geometryLabel(r), 'System', SYSTEM_LABEL[r.system], 'Decay data', decayLabel(r.decay, r.system), 'Unit', unit]),
-    csvLine(['Quantity', ...r.out.map((o) => ageLabel(o.age, true))]),
-  ];
-  const num = (x) => (x * f).toPrecision(6);
-  lines.push(csvLine([`Effective dose rate e (${unit})`, ...r.out.map((o) => num(o.E))]));
-  lines.push(csvLine([`Effective dose rate e with the progeny in equilibrium (${unit})`, ...r.out.map((o) => num(o.progeny.E))]));
-  if (r.system === '60') {
-    lines.push(csvLine([`Effective dose equivalent HE, ICRP 26 (${unit})`, ...r.out.map((o) => num(o.HE))]));
-    lines.push(csvLine([`Effective dose equivalent HE with the progeny (${unit})`, ...r.out.map((o) => num(o.progeny.HE))]));
-  }
-  for (const n of Object.keys(r.out[0].H)) {
-    lines.push(csvLine([`H ${n} (${unit})`, ...r.out.map((o) => num(o.H[n]))]));
-    lines.push(csvLine([`H ${n} with the progeny (${unit})`, ...r.out.map((o) => num(o.progeny.H[n]))]));
-  }
-  saveCsv(lines, `dose-${r.entry.name}-external-${r.spec.geometry}-${r.system}.csv`);
-}
-
-part({ tab: 'coef', draw: renderCoef, saved: () => ({ shares: sharesOn() }), restore(kept) { if (kept.shares) $('dcShares').checked = true; } });
+part({
+  tab: 'coef', draw: renderCoef, tables: coefTables,
+  saved: () => ({ shares: sharesOn(), parts: partsBy() }),
+  restore(kept) { if (kept.shares) $('dcShares').checked = true; if (kept.parts) choosePartsBy(kept.parts); },
+});

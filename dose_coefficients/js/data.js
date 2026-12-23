@@ -79,6 +79,8 @@ export async function loadSystem(system, io, decayIO = null) {
   }
   const [elements, hrtm, safIndex, progeny, radon] = await Promise.all([io.json('icrp103/elements.json'), io.json('icrp103/hrtm.json'),
     io.json('icrp103/saf/index.json'), io.json('icrp103/progeny.json'), io.json('icrp103/radon.json')]);
+  // A dash is what the ICRP's tables have where they name no material: "Type S: —" is Type S.
+  for (const E of Object.values(elements)) for (const f of E.inhalation?.particulate || []) f.label = f.label.replace(/: —$/, '');
   const phantoms = {};
   await Promise.all(safIndex.phantoms.map(async (p) => { phantoms[p.id] = new SafPhantom(safIndex, p.id, await io.bin(`icrp103/saf/${p.file}`)); }));
   // Neutron SAFs only when a chain has a spontaneously fissioning nuclide.
