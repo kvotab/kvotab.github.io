@@ -1,55 +1,37 @@
 /* ==========================================================================
-   sru.js — bygg SRU-filerna till Skatteverkets filöverföring
+   sru.js — blanketterna, perioderna, numren och de två filerna
 
    Två filer ska lämnas, och båda måste stämma:
 
      INFO.SRU        vem som skickar, och vilken datafil som följer med
      BLANKETTER.SRU  ett blankettblock per blankett, med fältkod och värde
 
-   Posternas ordning är föreskriven, teckenuppsättningen är ISO 8859-1, och
-   organisationsnumret skrivs med sekelsiffra — 16 för juridiska personer, så
-   att 559162-0306 blir 165591620306. Saknas något av det avvisas hela filen,
-   och felet syns först i e-tjänsten.
+   Posternas ordning är föreskriven och teckenuppsättningen är ISO 8859-1.
+   Person- och organisationsnummer skrivs med tolv siffror. Är något av det
+   fel avvisas hela filen.
 
-   Tecknen är den andra fällan. En bokföring är debetpositiv; blanketten är
-   det inte. Nettoomsättningen står som ett kreditsaldo i SIE-filen och som
-   ett positivt belopp på blanketten, medan en kostnad står positivt i båda —
-   raden på blanketten har redan ett minustecken tryckt framför sig. Vilket
-   som gäller står i Skatteverkets egen fältnamnstabell, i kolumnen för
-   förtryckt tecken, och det är den som får bestämma här.
-
-   Några rader hör ihop två och två: årets resultat är antingen en vinst på
-   3.26 eller en förlust på 3.27, aldrig båda. BAS markerar paret med + och –
-   framför kontointervallet, och då avgör nettot i kreditriktning vilken av
-   raderna som ska lämnas.
+   Reglerna står i "Teknisk information om filöverföring" på skatteverket.se.
+   Uppgifterna om varje blankett kommer ur sru-data.js. Filen har ingen sida i
+   sig: den går att köra i Node, vilket proven gör.
    ========================================================================== */
 
 const KVOT_SRU = (() => {
   'use strict';
 
-  const D = KVOT_SRU_DATA;
+  const D = typeof KVOT_SRU_DATA === 'undefined' ? require('./sru-data.js') : KVOT_SRU_DATA;
+
+  // ── Beskattningsperioderna ────────────────────────────────────────────────
 
   /*
-    Beskattningsperioden bestäms av när räkenskapsåret slutar, inte av vilket
-    år det slutar. Skatteförfarandelagen delar in kalenderåret i fyra perioder
-    efter räkenskapsårets sista dag, och tabellen står i varje utgåva av
-    Skatteverkets tekniska beskrivning:
-
-      P1   1 januari – 30 april
-      P2   1 maj – 30 juni
-      P3   1 juli – 31 augusti
-      P4   1 september – 31 december
-
-    Att gissa "årets siffra plus P4" gav 2026P4 för ett bokslut per den 30
-    juni 2026, vilket är perioden för bokslut i september till december. Den
-    var inte öppen, och Skatteverkets testtjänst svarade att blankettypen var
-    ogiltig — ett besked som inte säger vad som är fel med den.
+    Perioden bestäms av när räkenskapsåret slutar, inte av vilket år det är.
+    Skatteförfarandelagen delar kalenderåret i fyra delar efter räkenskaps-
+    årets sista dag.
   */
   const PERIODER = Object.freeze([
-    { p: 'P1', fran: '01-01', till: '04-30', text: '1 januari – 30 april' },
-    { p: 'P2', fran: '05-01', till: '06-30', text: '1 maj – 30 juni' },
-    { p: 'P3', fran: '07-01', till: '08-31', text: '1 juli – 31 augusti' },
-    { p: 'P4', fran: '09-01', till: '12-31', text: '1 september – 31 december' },
+    { p: 'P1', fran: '01-01', till: '04-30', text: '1 januari – 30 april', kort: 'jan–apr' },
+    { p: 'P2', fran: '05-01', till: '06-30', text: '1 maj – 30 juni', kort: 'maj–juni' },
+    { p: 'P3', fran: '07-01', till: '08-31', text: '1 juli – 31 augusti', kort: 'juli–aug' },
+    { p: 'P4', fran: '09-01', till: '12-31', text: '1 september – 31 december', kort: 'sep–dec' },
   ]);
 
   /**
@@ -65,413 +47,368 @@ const KVOT_SRU = (() => {
     return del ? m[1] + del.p : '';
   }
 
+  /** Perioden ett antal steg senare; ett negativt antal är tidigare. */
+  function stega(period, antal) {
+    const m = /^(\d{4})P([1-4])$/.exec(period || '');
+    if (!m) return '';
+    const n = Number(m[1]) * 4 + Number(m[2]) - 1 + antal;
+    return `${Math.floor(n / 4)}P${(n % 4) + 1}`;
+  }
+
   /**
-   * När en period öppnar för inlämning.
+   * Datumen Skatteverket har publicerat för en period.
    *
-   * Datumen står i utgåvans egen tabell: perioderna P1 till P3 öppnar samma
-   * vår, medan P4 öppnar strax efter årsskiftet. Mönstret är extrapolerat
-   * från den publicerade tabellen och är en vägledning, inte ett löfte —
-   * Skatteverket är den som avgör när en period faktiskt är öppen.
-   *
-   * @param {string} period - till exempel 2026P2
-   * @returns {{test: string, produktion: string}|null}
+   * @param {string} period
+   * @returns {Object|null} { test, produktion, fysisk, juridisk }: när test-
+   *   ingången och inlämningen öppnar och sista dag att lämna, för en fysisk
+   *   person (Inkomstdeklaration 1) och en juridisk. null när perioden inte
+   *   står i någon av utgåvorna.
    */
-  function oppning(period) {
-    const m = /^(\d{4})(P[1-4])$/.exec(String(period || ''));
-    if (!m) return null;
-    const ar = Number(m[1]);
-    if (m[2] === 'P4') return { test: `${ar}-12-15`, produktion: `${ar + 1}-01-07` };
-    return { test: `${ar}-03-10`, produktion: `${ar}-04-24` };
+  function tider(period) {
+    const rad = D.PERIODER.find(p => p[0] === period);
+    return rad ? { test: rad[1], produktion: rad[2], fysisk: rad[3], juridisk: rad[4] } : null;
   }
 
-  /** Perioderna att välja bland för ett givet räkenskapsårsslut. */
-  function perioder(sistaDagen) {
-    const egen = periodFor(sistaDagen);
-    const ar = new Date().getFullYear();
-    const alla = [];
-    for (const y of [ar + 1, ar, ar - 1, ar - 2]) {
-      for (const del of PERIODER) alla.push(y + del.p);
-    }
-    /* Den period räkenskapsåret faktiskt hör till först, sedan de övriga i
-       fallande ordning, så att rätt val är det som redan står. */
-    const ut = egen ? [egen] : [];
-    for (const p of alla) if (p !== egen) ut.push(p);
-    return ut;
-  }
-
-  /** Blanketterna i en deklaration, i den ordning de ska lämnas. */
-  function deklaration(id) {
-    return D.DEKLARATIONER.find(d => d.id === id) || null;
-  }
-
-  function blankett(namn) { return D.BLANKETTER[namn] || null; }
-
-  /** Vad blanketten heter, vad den innehåller och vem som lämnar den. */
-  function beskrivning(namn) {
-    return (D.BESKRIVNING && D.BESKRIVNING[namn]) || null;
-  }
-
-  /** Fältkodens rad i blankettens fältnamnstabell. */
-  function faltkod(blankettNamn, kod) {
-    const b = blankett(blankettNamn);
-    return b ? b.falt.find(f => f.kod === String(kod)) || null : null;
-  }
-
-  // ── Kontona till fältkoder ────────────────────────────────────────────────
+  // ── Utgåvorna ─────────────────────────────────────────────────────────────
 
   /*
-    Resultatkontot är vänt åt andra hållet än alla andra resultatkonton. Vid
-    vinst *debiteras* 8999 med årets resultat, för att nolla resultaträkningen
-    mot 2099 som krediteras. Ett positivt saldo på 899x är alltså en vinst,
-    medan ett positivt saldo på ett vanligt intäktskonto vore en minuspost.
-
-    Det gör skillnad, eftersom BAS markerar raderna 3.26 vinst och 3.27
-    förlust som ett par och låter nettot avgöra vilken som lämnas. Utan det
-    här undantaget blev varje vinst en förlust — vilket var precis vad som
-    hände på första försöket, och som inte syntes på något annat sätt än att
-    fel fältkod stod i filen.
+    Skatteverket ger ut fältkoderna en gång om året, och en utgåva gäller i
+    fyra perioder: 2026P4 till och med 2027P3. Datafilen har varje utgåva som
+    en ändring av den före; här blir de hela.
   */
-  const RESULTATKONTO = Object.freeze({ fran: 8990, till: 8999 });
+  const SIDOR = [[/^Tillgångar/, 'T'], [/^Eget kapital och skulder/, 'S'], [/^Resultaträkning/, 'R'],
+    [/^Skattemässiga justeringar/, 'J'], [/^(Övriga uppgifter|Upplysningar)/, '']];
 
-  /**
-   * Beloppet i den riktning BAS menar när tabellen säger "om netto +".
-   *
-   * Kreditpositivt för allt utom resultatkontot: en intäkt, en skuld och ett
-   * eget kapital är positiva där.
-   *
-   * @param {number} konto
-   * @param {number} saldo - debetpositivt, som i SIE-filen
-   * @returns {number}
-   */
-  function netto(konto, saldo) {
-    return konto >= RESULTATKONTO.fran && konto <= RESULTATKONTO.till ? saldo : -saldo;
-  }
-
-  /**
-   * Åt vilket håll ett konto räknas för en viss fältkod.
-   *
-   * Konton i klass 1 är tillgångar och står debetpositivt både i bokföringen
-   * och på blanketten. Klass 2 är eget kapital och skulder, som står
-   * kreditpositivt på blanketten. För resultatkonton avgör det förtryckta
-   * tecknet: en rad med + är en intäktsrad och vänder saldot, en rad med −
-   * är en kostnadsrad och behåller det, eftersom minustecknet redan står på
-   * blanketten.
-   *
-   * @param {number} konto
-   * @param {Object|null} falt - raden ur fältnamnstabellen
-   * @returns {number} 1 eller -1
-   */
-  function riktning(konto, falt) {
-    if (konto < 2000) return 1;
-    if (konto < 3000) return -1;
-    return falt && falt.tecken === '-' ? 1 : -1;
-  }
-
-  /**
-   * Vilka fältkoder ett konto hör till.
-   *
-   * Flertalet konton hör till en enda rad, men de som ingår i ett par hör
-   * till båda: konto 8999 är både "årets resultat, vinst" och "årets
-   * resultat, förlust", och vilken av dem som lämnas avgörs först när
-   * beloppet är känt. Att lämna bara den sista träffen gjorde varje vinst
-   * till en förlust.
-   *
-   * @param {string|number} konto
-   * @param {Object[]} tabell - BAS-kopplingen för deklarationen
-   * @returns {Object[]} { kod, villkor }
-   */
-  function kopplingarFor(konto, tabell) {
-    const nummer = Number(konto);
-    if (!Number.isFinite(nummer)) return [];
-    const traffar = [];
-    for (const [fran, till, kod, vikt, villkor] of tabell) {
-      if (nummer < fran || nummer > till) continue;
-      /* En post utan fältkod är ett undantag: kontot ska räknas bort ur det
-         intervall som står närmast före. */
-      if (!kod) { traffar.pop(); continue; }
-      traffar.push({ kod, villkor: villkor || '' });
-    }
-    return traffar;
-  }
-
-  /**
-   * Summera kontona till fältkoder.
-   *
-   * @param {Object[]} rader - konton från KVOT_ARSRED_BYGG.accounts()
-   * @param {string} deklarationId
-   * @returns {{varden: Map, okopplade: Object[]}}
-   */
-  function faltvarden(rader, deklarationId) {
-    const d = deklaration(deklarationId);
-    if (!d) return { varden: new Map(), okopplade: [] };
-    const tabell = D.BAS[d.bas] || [];
-    const schema = d.rakenskapsschema;
-
-    /*
-      Summorna hålls per fältkod *och* villkor, inte bara per fältkod. En rad
-      kan bestå av både en villkorad och en ovillkorad del — återföring av
-      periodiseringsfond är "8810 (Om netto +), 8819" — och då ska den
-      ovillkorade delen alltid med medan den villkorade prövas för sig.
-
-      summa är beloppet som ska stå på blanketten, räknat åt radens håll.
-      nettosumma är samma konton i den riktning BAS menar med "om netto +":
-      kreditpositivt, utom för resultatkontot enligt undantaget ovan.
-    */
-    const summa = new Map();
-    const nettosumma = new Map();
-    const okopplade = [];
-
-    for (const rad of rader) {
-      const saldo = rad.typ === 'resultat' ? rad.res : rad.ub;
-      if (!saldo) continue;
-      const kopplingar = kopplingarFor(rad.konto, tabell);
-      if (!kopplingar.length) { okopplade.push(rad); continue; }
-      for (const koppling of kopplingar) {
-        const nyckel = `${koppling.kod}|${koppling.villkor}`;
-        const falt = faltkod(schema, koppling.kod);
-        summa.set(nyckel, (summa.get(nyckel) || 0)
-          + saldo * riktning(Number(rad.konto), falt));
-        nettosumma.set(nyckel, (nettosumma.get(nyckel) || 0) + netto(Number(rad.konto), saldo));
+  function byggBlankett(namn, skv, rader, forra) {
+    const om = D.BESKRIVNING[namn] || { titel: '', om: '', vem: 'bada' };
+    const rubriker = D.RUBRIKER[namn] || {};
+    const grupper = D.GRUPPER[namn] || {};
+    const andraKolumnen = new Map(Object.entries(D.KOLUMNPAR[namn] || {}).map(([a, b]) => [b, a]));
+    let sida = '';
+    const falt = rader.map(rad => {
+      const f = typeof rad === 'string' ? forra.get(rad) : rad;
+      const [kod, punkt = '', text = '', typ = '', tecken = '', obl = 0, regel = ''] = f;
+      const rubrik = rubriker[kod] || '';
+      if (rubrik) {
+        const traff = SIDOR.find(([uttryck]) => uttryck.test(rubrik));
+        if (traff) sida = traff[1];
+      }
+      const bas = /^(\d+(?:\.\d+)?)[a-g]$/.exec(punkt);
+      return {
+        kod, punkt, text, typ, tecken, obl: !!obl, regel, rubrik, sida,
+        grupp: bas ? grupper[bas[1]] || '' : '', bas: bas ? bas[1] : '',
+        /* INK3R:s andra kolumn, "som ska tas upp/dras av": koden i den första. */
+        forsta: andraKolumnen.get(kod) || '',
+      };
+    });
+    const avKod = new Map(falt.map(f => [f.kod, f]));
+    for (const f of falt) {
+      /* Ja och Nej på samma fråga: två kryssrutor som utesluter varandra. */
+      const m = /^!(\d{4})$/.exec(f.regel);
+      const andra = m && avKod.get(m[1]);
+      if (andra && f.typ === 'Str_X' && andra.typ === 'Str_X') {
+        const svar = /(?:: | - )(Ja|Nej)$/.exec(f.text);
+        f.par = andra.kod;
+        f.svar = svar ? svar[1] : '';
+        f.fraga = svar ? f.text.slice(0, -svar[0].length) : f.text;
       }
     }
-
-    const varden = new Map();
-    const lagg = (kod, belopp) => {
-      if (!Math.round(belopp)) return;
-      varden.set(kod, Math.round((varden.get(kod) || 0) + belopp));
-    };
-    for (const [nyckel, belopp] of summa) {
-      const [kod, villkor] = nyckel.split('|');
-      const n = nettosumma.get(nyckel) || 0;
-      if (!villkor) lagg(kod, belopp);
-      else if (villkor === '+' && n > 0) lagg(kod, n);
-      else if (villkor === '-' && n < 0) lagg(kod, -n);
-    }
-    /* En rad som summerat till noll hör inte hemma i filen. */
-    for (const [kod, v] of [...varden]) if (!v) varden.delete(kod);
-    return { varden, okopplade };
+    return Object.freeze({ namn, skv, titel: om.titel, om: om.om, vem: om.vem, falt, avKod, rader });
   }
 
-  // ── Skattemässiga justeringar ─────────────────────────────────────────────
-
-  /*
-    BAS kopplingstabell säger ingenting om de skattemässiga justeringarna, och
-    det är riktigt: de flesta raderna är bedömningar, inte summor. Vilka
-    kostnader som inte får dras av går inte att läsa ur ett kontosaldo.
-
-    Tre saker är ändå mekaniska, och dem ska ingen behöva räkna för hand.
-  */
-
-  /* Rader som bara flyttas från räkenskapsschemat till justeringssidan.
-     Blanketten säger det själv: 3.26 "flyttas till p. 4.1". */
-  const OVERFORING = Object.freeze({
-    INK2: [
-      { fran: '7450', till: '7650', text: 'Årets resultat, vinst' },
-      { fran: '7550', till: '7750', text: 'Årets resultat, förlust' },
-      { fran: '7528', till: '7651', text: 'Skatt på årets resultat' },
-    ],
-    /* Ett handelsbolag beskattas hos delägarna, så det finns ingen bokförd
-       skatt att återföra. */
-    INK4: [
-      { fran: '7450', till: '7650', text: 'Årets resultat, vinst' },
-      { fran: '7550', till: '7750', text: 'Årets resultat, förlust' },
-    ],
-  });
-
-  /*
-    Huvudblanketten hämtar två tal från justeringssidan och inget annat.
-    Blanketten skriver ut vart de ska: 4.15 "flyttas till p. 1.1 på sid. 1"
-    och 4.16 till p. 1.2. Resten av sidan — riskskatt, underlag för särskild
-    löneskatt, de utländska försäkringarna — är egna beräkningar som inte går
-    att läsa ur vare sig bokföringen eller de andra blanketterna.
-
-    Bara INK2 har en huvudblankett bland de blankettblock som lämnas med fil.
-    INK3 och INK4 lämnar sina förstasidor på annat sätt, och NE:s överskott
-    går till INK1, som inte hör till den här inlämningen.
-  */
-  const HUVUDBLANKETT = Object.freeze({
-    INK2: {
-      blankett: 'INK2',
-      fran: 'INK2S',
-      poster: [
-        { fran: '7670', till: '7104', text: 'Överskott av näringsverksamhet' },
-        { fran: '7770', till: '7114', text: 'Underskott av näringsverksamhet' },
-      ],
-    },
-  });
-
-  /*
-    Räkenskapsårets början och slut har egna fältkoder, och samma två koder på
-    nästan varje blankett i utgåvan. De är därför inget att fråga om en gång
-    per blankett — men de är heller inget att lämna in ensamma: ett block som
-    bara bär sitt räkenskapsår har inget att säga och ska inte med i filen.
-  */
-  const DATUMKODER = Object.freeze(['7011', '7012']);
-
-  /*
-    Sista raden på justeringssidan är summan av alla rader ovanför, med det
-    tecken blanketten trycker framför var och en. Fält utan förtryckt tecken —
-    datum, och upplysningarna längst ned — står utanför summan, vilket är
-    precis vad en asterisk i fältnamnstabellen betyder.
-
-    Paret är kontrollerat blankett för blankett; NE räknar på samma sätt fast
-    dess räkenskapsschema står på samma sida.
-  */
-  const SUMMERING = Object.freeze({
-    INK2S: { overskott: '7670', underskott: '7770' },
-    INK3S: { overskott: '8695', underskott: '8795' },
-    INK4S: { overskott: '7670', underskott: '7770' },
-    NE: { overskott: '7630', underskott: '7730' },
-  });
+  const utgavor = [];
+  function allaUtgavor() {
+    if (utgavor.length) return utgavor;
+    let fore = new Map();
+    let rakader = new Map();
+    for (const { id, blanketter } of D.UTGAVOR) {
+      const nu = new Map(fore);
+      const ra = new Map(rakader);
+      for (const [namn, [skv, rader]] of Object.entries(blanketter)) {
+        const forra = rakader.get(namn) || new Map();
+        nu.set(namn, byggBlankett(namn, skv, rader, forra));
+        ra.set(namn, new Map(rader.map(r => (typeof r === 'string' ? [r, forra.get(r)] : [r[0], r]))));
+      }
+      utgavor.push({ id, till: stega(id, 3), blanketter: nu });
+      fore = nu;
+      rakader = ra;
+    }
+    return utgavor;
+  }
 
   /**
-   * Summera en justeringssida till dess överskott eller underskott.
+   * Utgåvan en period hör till.
    *
-   * @param {string} namn - blankettens namn
-   * @param {Map} varden - fältkod -> värde
-   * @returns {{kod: string, belopp: number, summa: number}|null}
+   * @param {string} [period] - utan period gäller den senaste utgåvan
+   * @returns {{id: string, till: string, exakt: boolean}} exakt är falskt för
+   *   en period före den första eller efter den sista utgåvan; då är det den
+   *   närmaste som svarar
    */
-  function summera(namn, varden) {
-    const par = SUMMERING[namn];
-    const def = blankett(namn);
-    if (!par || !def) return null;
+  function utgavaFor(period) {
+    const alla = allaUtgavor();
+    const p = period || alla[alla.length - 1].id;
+    let vald = alla[0];
+    for (const u of alla) if (u.id <= p) vald = u;
+    return { id: vald.id, till: vald.till, exakt: p >= vald.id && p <= vald.till };
+  }
+
+  function blankettkarta(period) {
+    const id = utgavaFor(period).id;
+    return allaUtgavor().find(u => u.id === id).blanketter;
+  }
+
+  /** Blanketterna i utgåvan, i bokstavsordning. */
+  function blanketter(period) {
+    return [...blankettkarta(period).keys()].sort((a, b) => a.localeCompare(b, 'sv', { numeric: true }));
+  }
+
+  /**
+   * En blankett: { namn, skv, titel, om, vem, falt, avKod }, eller null.
+   *
+   * Ett fält är { kod, punkt, text, typ, tecken, obl, regel, rubrik, grupp,
+   * sida, forsta }. sida är T för tillgångar, S för eget kapital och skulder,
+   * R för resultaträkningen och J för skattemässiga justeringar.
+   */
+  function blankett(namn, period) { return blankettkarta(period).get(namn) || null; }
+
+  /** Fältets rad på blanketten, eller null. */
+  function faltkod(namn, kod, period) {
+    const b = blankett(namn, period);
+    return (b && b.avKod.get(String(kod))) || null;
+  }
+
+  /** Vad blanketten heter, vad den innehåller och vem som lämnar den. */
+  function beskrivning(namn) { return D.BESKRIVNING[namn] || null; }
+
+  /** Inlämningen: dess blanketter, räkenskapsschema och BAS-tabell. */
+  function deklaration(id) { return D.DEKLARATIONER.find(d => d.id === id) || null; }
+
+  /**
+   * Perioderna att välja bland: de utgåvorna gäller för och tre år bakåt, den
+   * senaste först, och räkenskapsårets egen om den ligger utanför.
+   */
+  function perioder(sistaDagen) {
+    const alla = allaUtgavor();
+    const ut = [];
+    for (let p = alla[alla.length - 1].till; p >= stega(alla[0].id, -12); p = stega(p, -1)) ut.push(p);
+    const egen = periodFor(sistaDagen);
+    if (egen && !ut.includes(egen)) ut.push(egen);
+    return ut.sort().reverse();
+  }
+
+  // ── Person- och organisationsnummer ───────────────────────────────────────
+
+  /** Stämmer kontrollsiffran? Luhn-algoritmen över de tio sista siffrorna. */
+  function kontrollsiffra(tio) {
     let summa = 0;
-    for (const falt of def.falt) {
-      if (falt.kod === par.overskott || falt.kod === par.underskott) continue;
-      if (falt.tecken !== '+' && falt.tecken !== '-') continue;
-      const varde = Number(String(varden.get(falt.kod) ?? '').replace(/\s/g, ''));
-      if (!Number.isFinite(varde)) continue;
-      summa += falt.tecken === '-' ? -varde : varde;
+    for (let i = 0; i < 10; i++) {
+      const n = Number(tio[i]) * (i % 2 ? 1 : 2);
+      summa += n > 9 ? n - 9 : n;
     }
-    return summa >= 0
-      ? { kod: par.overskott, belopp: Math.round(summa), summa }
-      : { kod: par.underskott, belopp: Math.round(-summa), summa };
+    return summa % 10 === 0;
   }
 
-  /* Pensionskostnaderna som ingår i personalkostnaderna. Kontogruppen är
-     pensionskostnader i BAS, men kopplingen står inte i någon tabell — den
-     är en läsning av kontoplanen och märks därför som härledd, inte som
-     hämtad. */
-  const PENSIONSKONTON = Object.freeze({ fran: 7400, till: 7499 });
+  const datumFinns = (ar, manad, dag) => {
+    const d = new Date(Date.UTC(ar, manad - 1, dag));
+    d.setUTCFullYear(ar);
+    return d.getUTCMonth() === manad - 1 && d.getUTCDate() === dag;
+  };
 
   /**
-   * Summa pensionskostnader ur bokföringen, till upplysningsraden.
+   * Tolka ett person-, samordnings- eller organisationsnummer.
    *
-   * @param {Object[]} rader - konton
-   * @returns {number}
+   * Filen vill ha tolv siffror: 16 först för en juridisk person, födelse-
+   * seklet för en fysisk. Ett organisationsnummer känns igen på att tredje
+   * och fjärde siffran är minst 20, vilket ingen månad är. Med två siffror
+   * för året gäller det senaste år som passar, och ett plustecken i stället
+   * för bindestreck säger att personen har fyllt hundra.
+   *
+   *   111111-1116 → 201111111116     030910+1416 → 190309101416
+   *   640823-3234 → 196408233234     556000-0100 → 165560000100
+   *
+   * @param {string} text
+   * @param {Date} [idag]
+   * @returns {{id: string, slag: string, fel: string}} slag är 'org',
+   *   'person', 'samordning', 'dodsbo' eller ''. id är '' när numret inte har
+   *   rätt form, men ifyllt när bara kontrollsiffran är fel.
    */
-  function pensionskostnader(rader) {
-    let summa = 0;
-    for (const rad of rader) {
-      const konto = Number(rad.konto);
-      if (konto < PENSIONSKONTON.fran || konto > PENSIONSKONTON.till) continue;
-      summa += rad.res || 0;
+  function nummer(text, idag = new Date()) {
+    let ren = String(text ?? '').replace(/[\s\u00a0]/g, '').replace(/[–—−]/g, '-');
+    if (!ren) return { id: '', slag: '', fel: 'numret saknas' };
+    /* Momsregistreringsnumret är organisationsnumret med SE före och 01 efter. */
+    const moms = /^SE(\d{10})01$/i.exec(ren);
+    if (moms) ren = moms[1];
+    const m = /^(\d{2})?(\d{6})([-+]?)(\d{4})$/.exec(ren);
+    if (!m) {
+      return { id: '', slag: '', fel: 'numret ska ha tio eller tolv siffror, som 556000-0100' };
     }
-    return Math.round(summa);
+    const tio = m[2] + m[4];
+    const org = Number(tio.slice(2, 4)) >= 20;
+    let sekel = m[1] || '';
+    let slag = 'org';
+    if (sekel === '16' || (!sekel && org)) {
+      if (!org) return { id: '', slag: '', fel: '16 står först bara i ett organisationsnummer' };
+      sekel = '16';
+      /* Dödsbon har nummer som börjar på 1, det gemensamma distriktet på 3. */
+      if (/^[13]/.test(tio)) slag = 'dodsbo';
+    } else {
+      if (org) return { id: '', slag: '', fel: 'ett organisationsnummer skrivs med 16 först' };
+      const yy = Number(tio.slice(0, 2));
+      const manad = Number(tio.slice(2, 4));
+      const dag = Number(tio.slice(4, 6));
+      slag = dag > 60 ? 'samordning' : 'person';
+      const fodd = dag > 60 ? dag - 60 : dag;
+      if (!sekel) {
+        const nu = Date.UTC(idag.getFullYear(), idag.getMonth(), idag.getDate());
+        let ar = 2000 + yy;
+        if (Date.UTC(ar, manad - 1, fodd) > nu) ar -= 100;
+        if (m[3] === '+') ar -= 100;
+        sekel = String(ar).slice(0, 2);
+      }
+      if (!/^(18|19|20)$/.test(sekel)) {
+        return { id: '', slag: '', fel: 'numret ska börja med 16, 18, 19 eller 20' };
+      }
+      if (!datumFinns(Number(sekel + tio.slice(0, 2)), manad, fodd)) {
+        return { id: '', slag: '', fel: 'numret börjar inte med ett datum som finns' };
+      }
+    }
+    return { id: sekel + tio, slag,
+      fel: kontrollsiffra(tio) ? '' : 'kontrollsiffran, den sista, stämmer inte' };
   }
 
-  // ── Filerna ───────────────────────────────────────────────────────────────
+  /** Numret med tolv siffror; siffrorna som de är när de inte går att tolka. */
+  function identitet(text) {
+    return nummer(text).id || String(text ?? '').replace(/\D/g, '');
+  }
+
+  /** Tolv siffror som man läser dem: 556000-0100, 19640823-3234. */
+  function visaNummer(id) {
+    const s = String(id || '');
+    if (!/^\d{12}$/.test(s)) return s;
+    return s.startsWith('16') ? `${s.slice(2, 8)}-${s.slice(8)}` : `${s.slice(0, 8)}-${s.slice(8)}`;
+  }
+
+  // ── Tecknen ───────────────────────────────────────────────────────────────
+
+  /* Tecken som ordbehandlare och telefoner sätter in av sig själva och som
+     inte finns i ISO 8859-1, med det man menade. */
+  const BYT = new Map(Object.entries({
+    '–': '-', '—': '-', '−': '-', '‑': '-', '‘': "'", '’': "'", '‚': "'", '“': '"', '”': '"',
+    '„': '"', '…': '...', '•': '-', '€': 'EUR', '\u00a0': ' ', '\u202f': ' ', '\u2009': ' ',
+    '\u200b': '', '\ufeff': '', '\t': ' ', '™': '(TM)',
+  }));
 
   /**
-   * Organisations- eller personnummer på Skatteverkets form.
+   * Text för filen: ISO 8859-1, på en rad.
    *
-   * Tolv siffror med sekelsiffra först: 16 för juridiska personer, 19 eller
-   * 20 för fysiska. Utan den inledande siffran avvisas filen.
-   *
-   * @param {string} value
-   * @returns {string}
+   * @param {string} text
+   * @returns {{text: string, frammande: string[]}} frammande är de tecken som
+   *   varken finns i teckenuppsättningen eller har en motsvarighet
    */
-  function identitet(value) {
-    const siffror = String(value || '').replace(/\D/g, '');
-    if (siffror.length === 12) return siffror;
-    if (siffror.length !== 10) return siffror;
-    /* Ett organisationsnummer har 20-99 som tredje och fjärde siffra — inget
-       giltigt födelsedatum har månad 20 eller högre. */
-    const manad = Number(siffror.slice(2, 4));
-    if (manad > 12) return '16' + siffror;
-    /* En fysisk person: sekelsiffran beror på födelseåret, och den som är
-       född 00-25 antas vara född på 2000-talet. */
-    const ar = Number(siffror.slice(0, 2));
-    const nu = new Date().getFullYear() % 100;
-    return (ar <= nu ? '20' : '19') + siffror;
+  function filtext(text) {
+    const frammande = [];
+    let ut = '';
+    for (const c of String(text ?? '').normalize('NFC').replace(/\r\n|[\r\n\u2028]/g, ' ')) {
+      const byt = BYT.get(c);
+      if (byt !== undefined) { ut += byt; continue; }
+      const kod = c.codePointAt(0);
+      if ((kod >= 0x20 && kod < 0x7f) || (kod >= 0xa0 && kod <= 0xff)) { ut += c; continue; }
+      if (!frammande.includes(c)) frammande.push(c);
+      ut += '?';
+    }
+    return { text: ut.replace(/ {2,}/g, ' ').trim(), frammande };
   }
 
-  function idag() {
-    const d = new Date();
-    const p = (n) => String(n).padStart(2, '0');
-    return {
-      datum: `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`,
-      tid: `${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`,
-    };
+  /** Filens byte. Text som gått genom filtext() ryms alltid. */
+  function latin1(text) {
+    const bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) {
+      const kod = text.charCodeAt(i);
+      bytes[i] = kod <= 0xff ? kod : 0x3f;
+    }
+    return bytes;
   }
 
-  /** Ett fält i INFO.SRU, utelämnat när det saknar värde. */
-  function post(namn, varde) {
-    const text = String(varde ?? '').trim();
-    return text ? `${namn} ${text}` : null;
+  /** Text ur en fil: ISO 8859-1 som föreskrivet, eller UTF-8 när den är det. */
+  function avkoda(bytes) {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      return new TextDecoder('windows-1252').decode(bytes);
+    }
+  }
+
+  // ── Skriva filerna ────────────────────────────────────────────────────────
+
+  const tva = (n) => String(n).padStart(2, '0');
+
+  /** Datum och klockslag som filerna vill ha dem: ÅÅÅÅMMDD och TTMMSS. */
+  function stampel(d = new Date()) {
+    return { datum: `${d.getFullYear()}${tva(d.getMonth() + 1)}${tva(d.getDate())}`,
+      tid: `${tva(d.getHours())}${tva(d.getMinutes())}${tva(d.getSeconds())}` };
   }
 
   /**
    * INFO.SRU — vem som skickar, och vilken datafil som följer.
    *
-   * Posternas ordning är föreskriven och kontrolleras av Skatteverket, så den
-   * här funktionen bygger dem i ordning och hoppar bara över de frivilliga.
-   *
-   * @param {Object} u - uppgiftslämnaren
+   * @param {Object} u - uppgiftslämnaren: { orgnr, namn, adress, postnr,
+   *   postort, avdelning, kontakt, email, telefon, fax }, och datum och tid
    * @returns {string}
    */
   function infoSru(u) {
-    const nu = idag();
-    const rader = [
+    const nu = stampel();
+    const post = (namn, varde, max = 250) => {
+      const text = filtext(varde).text.slice(0, max);
+      return text ? `${namn} ${text}` : null;
+    };
+    return [
       '#DATABESKRIVNING_START',
       '#PRODUKT SRU',
       post('#MEDIAID', u.mediaid),
       `#SKAPAD ${u.datum || nu.datum} ${u.tid || nu.tid}`,
-      post('#PROGRAM', u.program || 'kvot ab inkomstdeklaration.html'),
+      '#PROGRAM kvot ab inkomstdeklaration.html',
       '#FILNAMN BLANKETTER.SRU',
       '#DATABESKRIVNING_SLUT',
       '#MEDIELEV_START',
       `#ORGNR ${identitet(u.orgnr)}`,
-      `#NAMN ${u.namn || ''}`,
+      `#NAMN ${filtext(u.namn).text.slice(0, 250)}`,
       post('#ADRESS', u.adress),
-      `#POSTNR ${String(u.postnr || '').replace(/\s/g, '')}`,
-      `#POSTORT ${u.postort || ''}`,
+      `#POSTNR ${String(u.postnr || '').replace(/\D/g, '')}`,
+      `#POSTORT ${filtext(u.postort).text.slice(0, 250)}`,
       post('#AVDELNING', u.avdelning),
       post('#KONTAKT', u.kontakt),
       post('#EMAIL', u.email),
-      post('#TELEFON', u.telefon),
-      post('#FAX', u.fax),
+      post('#TELEFON', u.telefon, 15),
+      post('#FAX', u.fax, 15),
       '#MEDIELEV_SLUT',
-    ].filter(Boolean);
-    return rader.join('\r\n') + '\r\n';
+    ].filter(Boolean).join('\r\n') + '\r\n';
   }
 
   /**
    * BLANKETTER.SRU — ett block per blankett.
    *
-   * @param {Object[]} blanketter - { namn, period, varden: Map }
-   * @param {Object} ident - { orgnr, namn, datum, tid }
+   * @param {Object[]} block - { namn, period, varden: Map(kod -> filvärde),
+   *   ident: { orgnr, namn } }; ident är null när blanketten avser den
+   *   deklarationen gäller
+   * @param {Object} ident - den deklarationen avser: { orgnr, namn, datum, tid }
    * @returns {string}
    */
-  function blanketterSru(blanketter, ident) {
-    const nu = idag();
-    const datum = ident.datum || nu.datum;
-    const tid = ident.tid || nu.tid;
+  function blanketterSru(block, ident) {
+    const nu = stampel();
     const rader = [];
-    for (const b of blanketter) {
+    for (const b of block) {
       if (!b.varden || !b.varden.size) continue;
+      const vem = b.ident || ident;
       rader.push(`#BLANKETT ${b.namn}-${b.period}`);
-      rader.push(`#IDENTITET ${identitet(ident.orgnr)} ${datum} ${tid}`);
-      if (ident.namn) rader.push(`#NAMN ${ident.namn}`);
-      /* Fältkoderna i blankettens egen ordning, inte i den ordning de råkade
-         räknas fram — en fil som går att läsa uppifrån och ned bredvid
-         pappersblanketten är lättare att stämma av. */
-      const ordning = (blankett(b.namn) || { falt: [] }).falt.map(f => f.kod);
-      const koder = [...b.varden.keys()].sort((a, c) => {
-        const ia = ordning.indexOf(a);
-        const ic = ordning.indexOf(c);
-        return (ia < 0 ? 9999 : ia) - (ic < 0 ? 9999 : ic);
-      });
+      rader.push(`#IDENTITET ${identitet(vem.orgnr)} ${ident.datum || nu.datum} ${ident.tid || nu.tid}`);
+      const namn = filtext(vem.namn).text.slice(0, 250);
+      if (namn) rader.push(`#NAMN ${namn}`);
+      /* Blankettens egen ordning, så att filen går att läsa bredvid pappret.
+         En kod som inte finns på blanketten kommer sist. */
+      const def = blankett(b.namn, b.period);
+      const plats = new Map((def ? def.falt : []).map((f, i) => [f.kod, i]));
+      const koder = [...b.varden.keys()]
+        .sort((x, y) => (plats.get(x) ?? 9999) - (plats.get(y) ?? 9999));
       for (const kod of koder) rader.push(`#UPPGIFT ${kod} ${b.varden.get(kod)}`);
       rader.push('#BLANKETTSLUT');
     }
@@ -479,161 +416,104 @@ const KVOT_SRU = (() => {
     return rader.join('\r\n') + '\r\n';
   }
 
-  /*
-    Skatteverket föreskriver ISO 8859-1. TextEncoder kan bara UTF-8, så
-    byten sätts här: latin-1 är de första 256 kodpunkterna rakt av, och det
-    som faller utanför blir en frågetecken snarare än att tyst försvinna.
-  */
-  function latin1(text) {
-    const bytes = new Uint8Array(text.length);
-    for (let i = 0; i < text.length; i++) {
-      const code = text.codePointAt(i);
-      bytes[i] = code <= 0xff ? code : 0x3f;
+  /** Fritextbrevet på en rad: radbrytningar som \n och inga citattecken. */
+  function brevtext(text) {
+    return String(text ?? '').replace(/\r\n?/g, '\n').split('\n')
+      .map(rad => filtext(rad).text.replace(/"/g, "'")).join('\\n');
+  }
+
+  // ── Läsa filerna ──────────────────────────────────────────────────────────
+
+  const somText = (indata) => (typeof indata === 'string' ? indata : avkoda(indata));
+
+  /** Posterna i en SRU-fil som [namn, resten]. */
+  function* poster(text) {
+    for (const ra of text.split(/\r\n|\n|\r/)) {
+      const rad = ra.trim();
+      if (!rad) continue;
+      const m = /^(\S+)\s*(.*)$/.exec(rad);
+      yield [m[1].toUpperCase(), m[2]];
     }
-    return bytes;
   }
 
   /**
-   * Läs tillbaka en BLANKETTER.SRU.
+   * Vad är det för fil?
    *
-   * Nyttig i två fall: att fortsätta på något som redan lämnats, och att se
-   * efter vad som faktiskt står i en fil som ett annat program skrivit. Filen
-   * är ISO 8859-1, men eftersom posterna är rena ASCII utom i namn och
-   * fritext duger det att avkoda latin-1 rakt av.
+   * @param {string} text
+   * @returns {string} 'info', 'blanketter', 'utkast', 'sie' eller ''
+   */
+  function filslag(text) {
+    const borjan = text.slice(0, 20000);
+    if (/^\s*\{/.test(borjan)) return 'utkast';
+    if (/^\s*#(DATABESKRIVNING_START|MEDIELEV_START)/m.test(borjan)) return 'info';
+    if (/^\s*#BLANKETT\s/m.test(borjan)) return 'blanketter';
+    if (/^\s*#(FLAGGA|SIETYP|KONTO|UB|IB|RES|VER|FNAMN)\b/m.test(borjan)) return 'sie';
+    return '';
+  }
+
+  /**
+   * Läs en BLANKETTER.SRU, den man själv skrivit eller en från ett annat
+   * program. Varje block har sitt eget nummer: samma fil kan bära blanketter
+   * för flera personer.
    *
    * @param {Uint8Array|string} indata
-   * @returns {{block: Object[], identitet: Object|null, fel: string[]}}
+   * @returns {{block: Object[], fel: string[]}} ett block är { namn, period,
+   *   orgnr, vem, varden: Map }
    */
   function lasBlanketterSru(indata) {
-    const text = typeof indata === 'string' ? indata
-      : Array.from(indata, b => String.fromCharCode(b)).join('');
     const block = [];
     const fel = [];
-    let identitet = null;
-    let aktuellt = null;
-
-    for (const rad of text.split(/\r?\n/)) {
-      const rent = rad.trim();
-      if (!rent) continue;
-      const mellanslag = rent.indexOf(' ');
-      const post = mellanslag < 0 ? rent : rent.slice(0, mellanslag);
-      const rest = mellanslag < 0 ? '' : rent.slice(mellanslag + 1).trim();
-
+    let nu = null;
+    for (const [post, rest] of poster(somText(indata))) {
       switch (post) {
         case '#BLANKETT': {
-          const m = /^([A-Z0-9]+)\s*-\s*(\d{4}P[1-4])$/.exec(rest);
-          if (!m) { fel.push(`Kunde inte tolka blankettypen "${rest}".`); aktuellt = null; break; }
-          aktuellt = { namn: m[1], period: m[2], varden: new Map() };
-          block.push(aktuellt);
+          const m = /^([A-Z0-9]+)\s*-\s*(\d{4}P[1-4])$/.exec(rest.toUpperCase());
+          nu = m ? { namn: m[1], period: m[2], orgnr: '', vem: '', varden: new Map() } : null;
+          if (nu) block.push(nu);
+          else fel.push(`Blankettypen "${rest}" går inte att tolka.`);
           break;
         }
-        case '#IDENTITET': {
-          const delar = rest.split(/\s+/);
-          if (!identitet) identitet = { orgnr: delar[0] || '', datum: delar[1] || '',
-                                        tid: delar[2] || '' };
-          break;
-        }
-        case '#NAMN':
-          if (identitet && !identitet.namn) identitet.namn = rest;
-          break;
+        case '#IDENTITET': if (nu) nu.orgnr = rest.split(/\s+/)[0] || ''; break;
+        case '#NAMN': if (nu) nu.vem = rest; break;
         case '#UPPGIFT': {
-          if (!aktuellt) { fel.push(`#UPPGIFT utanför ett blankettblock: ${rest}`); break; }
-          const kod = rest.slice(0, rest.indexOf(' ') < 0 ? rest.length : rest.indexOf(' '));
-          const varde = rest.slice(kod.length).trim();
-          if (!/^\d{4}$/.test(kod)) { fel.push(`Ogiltig fältkod "${kod}".`); break; }
-          aktuellt.varden.set(kod, varde);
+          const m = /^(\d{2,4})(?:\s+(.*))?$/.exec(rest);
+          if (!nu) { fel.push(`En uppgift står utanför blankettblocken: ${rest}`); break; }
+          if (!m) { fel.push(`Fältkoden i "${rest}" går inte att tolka.`); break; }
+          if (nu.varden.has(m[1])) {
+            fel.push(`${nu.namn} har fältkoden ${m[1]} två gånger. Den första gäller.`);
+            break;
+          }
+          nu.varden.set(m[1], m[2] || '');
           break;
         }
-        case '#BLANKETTSLUT':
-          aktuellt = null;
-          break;
-        case '#SYSTEMINFO': case '#FIL_SLUT':
-          break;
-        default:
-          if (post.startsWith('#')) fel.push(`Okänd post ${post}.`);
+        case '#BLANKETTSLUT': nu = null; break;
+        case '#SYSTEMINFO': case '#FIL_SLUT': break;
+        default: if (post[0] === '#') fel.push(`Okänd post ${post}.`);
       }
     }
     if (!block.length) fel.push('Filen innehåller inga blankettblock.');
-    return { block, identitet, fel };
+    return { block, fel };
   }
 
-  // ── Kontroll ──────────────────────────────────────────────────────────────
+  const INFOPOSTER = { '#ORGNR': 'orgnr', '#NAMN': 'namn', '#ADRESS': 'adress', '#POSTNR': 'postnr',
+    '#POSTORT': 'postort', '#AVDELNING': 'avdelning', '#KONTAKT': 'kontakt', '#EMAIL': 'email',
+    '#TELEFON': 'telefon' };
 
-  /**
-   * Vad Skatteverket skulle klaga på.
-   *
-   * Värdeförrådet säger vad varje datatyp tillåter, och en fältkod som är
-   * obligatorisk måste finnas. Kontrollen är inte uttömmande — e-tjänsten
-   * kör sina egna mot skattedatabasen — men den fångar det som går att se
-   * utan att skicka något.
-   *
-   * @param {Object[]} blanketter
-   * @returns {Object[]} { niva, text }
-   */
-  function kontrollera(blanketter) {
-    const ut = [];
-    for (const b of blanketter) {
-      const def = blankett(b.namn);
-      if (!def) {
-        ut.push({ niva: 'error', text: `Okänd blankett ${b.namn}.` });
-        continue;
-      }
-      if (!b.varden || !b.varden.size) continue;
-
-      for (const falt of def.falt) {
-        const finns = b.varden.has(falt.kod);
-        if (falt.obl && !finns) {
-          ut.push({ niva: 'error',
-            text: `${b.namn} ${falt.kod} är obligatorisk och saknas: ${falt.text}` });
-        }
-        if (!finns) continue;
-        const fel = strider(b.varden.get(falt.kod), falt);
-        if (fel) ut.push({ niva: 'error', text: `${b.namn} ${falt.kod}: ${fel}` });
-      }
-      for (const [kod, varde] of b.varden) {
-        const falt = def.falt.find(f => f.kod === kod);
-        /* BAS kopplar till exempel hela 25xx till skatteskulder, utan villkor.
-           Står företaget på plus mot Skatteverket blir raden negativ, vilket
-           datatypen tillåter men som är värt att titta efter innan filen
-           lämnas. */
-        if (falt && varde < 0 && falt.tecken === '*') {
-          ut.push({ niva: 'info',
-            text: `${b.namn} ${kod} är negativ (${varde}): ${falt.text}` });
-        }
-        if (!def.falt.some(f => f.kod === kod)) {
-          ut.push({ niva: 'warn',
-            text: `${b.namn} ${kod} finns inte i blankettens fältnamnstabell.` });
-        }
-      }
+  /** Uppgiftslämnaren ur en INFO.SRU. */
+  function lasInfoSru(indata) {
+    const ut = {};
+    for (const [post, rest] of poster(somText(indata))) {
+      if (INFOPOSTER[post] && rest) ut[INFOPOSTER[post]] = rest;
     }
     return ut;
   }
 
-  /** Bryter värdet mot sin datatyp? Returnerar felet, eller ''. */
-  function strider(varde, falt) {
-    const text = String(varde ?? '').trim();
-    if (!text) return 'värdet är tomt';
-    const typ = falt.typ || '';
-    if (/^Numeriskt/.test(typ)) {
-      if (!/^-?\d+$/.test(text)) return `${text} är inte ett heltal`;
-      const tal = Number(text);
-      if (/_B$|_10$|_13$/.test(typ) && tal < 0) {
-        return `${text} är negativt, men fältet tar bara noll eller mer`;
-      }
-    } else if (/^Datum/.test(typ)) {
-      if (!/^\d{8}$/.test(text)) return `${text} ska skrivas ÅÅÅÅMMDD`;
-    } else if (/^Orgnr/.test(typ)) {
-      if (!/^\d{12}$/.test(text)) return `${text} ska vara tolv siffror med sekelsiffra`;
-    }
-    return '';
-  }
-
   return {
-    deklaration, blankett, faltkod, riktning, netto, kopplingarFor,
-    periodFor, oppning, perioder, PERIODER, lasBlanketterSru,
-    OVERFORING, HUVUDBLANKETT, DATUMKODER, SUMMERING, summera, pensionskostnader,
-    beskrivning,
-    faltvarden, identitet, infoSru, blanketterSru, latin1, kontrollera, strider,
+    PERIODER, periodFor, stega, tider, perioder,
+    utgavaFor, blanketter, blankett, faltkod, beskrivning, deklaration,
+    nummer, identitet, visaNummer,
+    filtext, latin1, avkoda, stampel, infoSru, blanketterSru, brevtext,
+    filslag, lasBlanketterSru, lasInfoSru,
   };
 })();
 

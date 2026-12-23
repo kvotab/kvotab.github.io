@@ -1,0 +1,515 @@
+/* ==========================================================================
+   inkomstdeklaration.css — sidan inkomstdeklaration.html
+
+   Färgerna, typsnitten och kryssrutorna är webbplatsens (resources/css/kvot.css).
+   Sidans egna lager ligger under 10, så att sidfoten täcker dem; det som ska
+   ligga över sidfoten har 20 eller mer.
+   ========================================================================== */
+
+#sru {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 24px 28px 64px;
+  font-size: .9rem;
+  line-height: 1.5;
+}
+body { overflow-x: hidden; }
+.content { min-height: calc(100vh - var(--header-height) - var(--footer-height)); }
+
+/* display på en klass vinner annars över webbläsarens egen regel för hidden. */
+#sru [hidden], .sru-besked[hidden] { display: none; }
+
+#sru p { margin: 0; color: var(--text-secondary); }
+#sru h2 { display: flex; align-items: center; margin: 0; font-size: 1.15rem; font-weight: 600; }
+#sru h3 { margin: 0; font-size: .95rem; font-weight: 600; }
+#sru h4 { margin: 12px 0 4px; font: 500 .8rem/1.4 var(--font-mono); color: var(--text-secondary); }
+#sru code { padding: 0 4px; border-radius: var(--radius-sm); background: var(--code-bg); font: .92em var(--font-mono); }
+#sru pre { max-height: 22rem; margin: 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--border-color);
+  border-radius: var(--radius); font: .78rem/1.5 var(--font-mono); }
+#sru a:hover, .sru-lank:hover { text-decoration: underline; }
+#sru > .kvot-fullwin { float: right; margin: -4px -8px 8px 16px; }
+#sru .sru-ingress { max-width: 54rem; font-size: 1rem; line-height: 1.6; }
+#sru .sru-stilla, #sru .sru-liten { font-size: .82rem; color: var(--text-muted); }
+
+/* ── Knappar, fält och rutor ─────────────────────────────────────────────── */
+
+.sru-knapp {
+  box-sizing: border-box;
+  display: inline-block;
+  padding: 7px 14px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 500 .88rem/1.35 var(--font-sans);
+  text-align: center;
+  cursor: pointer;
+}
+.sru-knapp:hover:not(:disabled) { border-color: var(--accent-line); background: var(--bg-surface); }
+.sru-knapp:disabled { opacity: .5; cursor: not-allowed; }
+.sru-knapp.liten { padding: 3px 10px; border-color: var(--border-color); font-size: .8rem; }
+.sru-knapp.primar { border-color: var(--accent-fill); background: var(--accent-fill); color: #fff; }
+.sru-knapp.primar:hover:not(:disabled) { border-color: var(--accent-fill-hover); background: var(--accent-fill-hover); }
+.sru-knappar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.sru-lank { padding: 0; border: 0; background: none; color: var(--link-color); font: inherit; text-align: left; cursor: pointer; }
+
+#sru :is(button, select, input, textarea, summary, a, pre):focus-visible,
+.sru-fraga button:focus-visible, .sru-besked button:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+#sru :is([tabindex="-1"]):focus { outline: none; }
+
+#sru :is(input[type="text"], input[type="search"], select, textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+  font: .88rem/1.35 var(--font-sans);
+}
+/* Webbläsaren lägger till några punkter före texten i en lista. Safari bortser från luften ovanför och under den,
+   så höjden skrivs ut: en rad text, samma luft som i ett fält och kanterna. */
+#sru select { height: calc(1.35em + 14px); padding: 0 9px 0 5px; }
+#sru ::placeholder { color: var(--text-muted); opacity: 1; }
+#sru :is(input, select, textarea):disabled { opacity: .65; }
+#sru :is(input[type="text"], select, textarea)[aria-invalid="true"] { border-color: var(--accent-text); }
+
+.sru-falt { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.sru-falt, .sru-falt > legend { font-size: .8rem; font-weight: 500; color: var(--text-secondary); }
+.sru-falt > legend { padding: 0; margin-bottom: 4px; }
+.sru-falt > :is(input, select) { width: 100%; }
+.sru-ar { display: flex; align-items: center; gap: 6px; }
+.sru-ar input { flex: 1 1 0; width: 100%; }
+.sru-uppgifter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; align-content: start; }
+.sru-uppgifter > .bred { grid-column: 1 / -1; }
+
+.sru-ruta { display: inline-flex; align-items: flex-start; gap: 7px; font-size: .88rem; color: var(--text-primary); cursor: pointer; }
+.sru-ruta > input { margin: .25em 0 0; }
+.sru-radfel { display: block; color: var(--accent-text); font-size: .8rem; }
+
+/* ── Sidans tre delar ────────────────────────────────────────────────────── */
+
+.sru-del { margin-top: 34px; scroll-margin-top: calc(var(--header-height) + 12px); }
+.sru-del-huvud { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 14px; }
+.sru-del-huvud h2 { margin-right: auto !important; }
+.sru-nr { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; margin-right: .6rem; border-radius: 50%;
+  background: var(--color-kvot-bright); color: var(--on-bright); font-size: .88rem; }
+
+/* Påbörjade arbeten */
+.sru-aterta { margin-top: 18px; padding: 12px 16px; border-left: 3px solid var(--color-kvot-bright); background: var(--bg-surface); }
+#sru .sru-aterta h2 { font-size: .95rem; }
+.sru-aterta ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.sru-aterta li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0; }
+.sru-aterta li > span { flex: 0 1 auto; margin-right: 8px; color: var(--text-secondary); }
+.sru-aterta b { font-weight: 600; color: var(--text-primary); }
+
+/* ── 1. Underlaget ───────────────────────────────────────────────────────── */
+
+.sru-underlag { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 24px 32px; }
+.sru-filerna { display: flex; flex-direction: column; gap: 10px; }
+.sru-drop { display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 20px 22px; flex: 1 1 auto;
+  border: 1px dashed var(--input-border); border-radius: 8px; background: var(--bg-surface); }
+.sru-drop.liten { order: 2; flex: 0 0 auto; flex-flow: row wrap; align-items: center; justify-content: flex-start;
+  gap: 8px 14px; padding: 10px 14px; }
+.sru-drop.liten > p { flex: 1 1 14rem; }
+.sru-drop:not(.liten) .sru-om-bok, .sru-drop.liten .sru-om-tom { display: none; }
+
+.sru-kallor { display: flex; flex-direction: column; gap: 10px; }
+.sru-kallkort { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 14px; padding: 12px 14px;
+  border: 1px solid var(--border-color); border-radius: 8px; }
+.sru-kallkort > div:first-child { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.sru-kallkort .sru-knappar { align-self: flex-start; }
+#sru .sru-kallkort p { font-size: .84rem; }
+.sru-varningar { flex-basis: 100%; margin: 0; padding: 0 0 0 1.1em; color: var(--text-secondary); font-size: .82rem; }
+
+.sru-kontona:not(:empty) { margin-top: 20px; }
+.sru-konton-huvud { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 6px; }
+.sru-konton-huvud .sru-knapp { margin-left: auto; }
+.sru-rulla { overflow-x: auto; }
+.sru-kontona .sru-rulla { max-height: 26rem; overflow: auto; border: 1px solid var(--border-color); border-radius: var(--radius); }
+table.sru-konton { width: 100%; border-collapse: collapse; font-size: .84rem; }
+.sru-konton :is(td, th) { padding: 4px 10px; border-bottom: 1px solid var(--table-border); text-align: left; }
+.sru-konton tbody:last-child tr:last-child td { border-bottom: 0; }
+.sru-konton th { position: sticky; top: 0; z-index: 1; background: var(--bg-secondary); color: var(--text-secondary); font-size: .78rem; font-weight: 500; }
+.sru-konton .b { text-align: right; white-space: nowrap; }
+.sru-konton .kto, .sru-delkonton .kto { font-family: var(--font-mono); }
+.sru-konton .v { width: min(21rem, 36vw); }
+.sru-konton td.t { min-width: 7rem; }
+.sru-konton .g { color: var(--text-muted); font-size: .8rem; }
+.sru-konton tr.fel td { background: color-mix(in srgb, var(--color-kvot-bright) 16%, transparent); }
+#sru select.sru-flytta { width: 100%; height: calc(1.35em + 8px); padding: 0 6px; border-color: var(--border-color); font-size: .82rem; }
+
+/* ── 2. Blanketterna ─────────────────────────────────────────────────────── */
+
+/* Läget och panelen delar kolumn, och båda följer med när bladet rullar. */
+.sru-arbete { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
+.sru-blanketter { grid-area: 1 / 1; min-width: 0; }
+.sru-genvagar { grid-area: 1 / 2; position: sticky; top: calc(var(--header-height) + 8px); z-index: 5; display: flex; gap: 14px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color); background: var(--bg-primary); }
+.sru-genvagar:empty { visibility: hidden; }
+.sru-genvagar button { display: flex; align-items: center; gap: 6px; margin-left: -6px; padding: 5px 9px 5px 6px; border: 0; border-radius: var(--radius-sm); background: none;
+  color: var(--text-primary); font: .84rem/1.3 var(--font-sans); white-space: nowrap; cursor: pointer; }
+.sru-genvagar button:hover { background: var(--bg-secondary); }
+
+/* Den valda fliken har bladets färg och är öppen nedåt mot det. */
+.sru-flikrad { position: sticky; top: var(--header-height); z-index: 6; display: flex; align-items: flex-end; gap: 12px;
+  padding-top: 8px; background: var(--bg-primary); box-shadow: inset 0 -1px var(--border-color); }
+.sru-flikar { display: flex; flex: 1 1 auto; gap: 3px; min-width: 0; padding-top: 2px; overflow-x: auto; scrollbar-width: thin; }
+.sru-flik { position: relative; flex: 0 1 auto; min-width: 5.5rem; max-width: 15rem; padding: 6px 14px 8px; border: 1px solid transparent;
+  border-bottom: 0; border-radius: 6px 6px 0 0; background: var(--bg-secondary); box-shadow: inset 0 -1px var(--border-color);
+  color: var(--text-secondary); font: .88rem/1.3 var(--font-sans); text-align: left; cursor: pointer; }
+.sru-flik:hover { color: var(--text-primary); }
+.sru-flik[aria-selected="true"] { border-color: var(--border-color); background: var(--bg-primary); box-shadow: none; color: var(--text-primary); }
+#sru .sru-flik:focus-visible { outline-offset: -3px; }
+.sru-flik b { display: block; font-weight: 600; }
+.sru-flik span { display: block; overflow: hidden; font-size: .76rem; text-overflow: ellipsis; white-space: nowrap; }
+.sru-flik i { position: absolute; top: 6px; right: 8px; min-width: 1.15rem; padding: 0 3px; box-sizing: border-box; border-radius: 1rem;
+  background: var(--accent-fill); color: #fff; font: 600 .7rem/1.15rem var(--font-sans); text-align: center; }
+.sru-flik:has(i) b { padding-right: 1.3rem; }
+#sru select#sru-lagg-till { flex: 0 0 auto; width: 11.5rem; height: calc(1.35em + 10px); margin-bottom: 6px; padding: 0 8px; border-color: var(--border-color); font-size: .82rem; }
+
+.sru-blad { container: blad / inline-size; padding: 16px 18px 20px; border: 1px solid var(--border-color); border-top: 0; border-radius: 0 0 8px 8px;
+  scroll-margin-top: calc(var(--header-height) + 70px); }
+.sru-blad-huvud { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; }
+.sru-blad-huvud > div:first-child { flex: 1 1 18rem; }
+.sru-blad-huvud .sru-knappar { align-self: flex-start; }
+#sru .sru-blad-huvud p { font-size: .84rem; }
+.sru-blad-huvud h3 span { font-weight: 400; }
+.sru-annan { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 14px; margin-top: 12px; padding: 10px 12px; background: var(--bg-surface); border-radius: var(--radius); }
+.sru-annan label { display: flex; flex-direction: column; gap: 3px; font-size: .8rem; color: var(--text-secondary); }
+.sru-annan .sru-radfel { flex-basis: 100%; }
+.sru-verktyg { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 14px 0 4px; }
+#sru #sru-sok { flex: 0 1 18rem; padding: 4px 9px; }
+.sru-antal { margin-left: auto; font-size: .8rem; color: var(--text-muted); }
+#sru .sru-tomt { padding: 28px 0; text-align: center; }
+
+.sru-tabell { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.sru-tabell :is(td, th) { padding: 3px 8px; text-align: left; vertical-align: top; }
+.sru-tabell thead th { border-bottom: 1px solid var(--border-color); color: var(--text-muted); font-size: .76rem; font-weight: 500; }
+.sru-tabell :is(td, th).p { width: 2.6rem; padding-right: 0; }
+.sru-tabell :is(td, th).k { width: 2.6rem; }
+.sru-tabell :is(td, th).f { width: 6.2rem; text-align: right; }
+.sru-tabell :is(td, th).b { width: 9.2rem; text-align: right; }
+.sru-tabell.tva :is(td, th).b { width: 7rem; }
+.sru-tabell.tva :is(td, th).s { width: 6.4rem; }
+.sru-tabell :is(td, th).s { width: 8.4rem; }
+.sru-tabell td.p, .sru-tabell td.k { font: .8rem/1.7 var(--font-mono); color: var(--text-muted); }
+.sru-tabell td.p { padding-top: 5px; }
+.sru-tabell td.k { padding-bottom: 4px; }
+.sru-tabell td.f { color: var(--text-muted); font-size: .84rem; line-height: 1.75; }
+.sru-tabell td.s { overflow-wrap: anywhere; color: var(--text-muted); font-size: .78rem; line-height: 1.85; }
+/* Beloppet står på textens sista rad, som på blanketten. */
+.sru-rad :is(td.k, td.f, td.b, td.s) { vertical-align: bottom; }
+.sru-rad td { border-bottom: 1px solid var(--table-border); }
+.sru-rad.oppen td { border-bottom-color: transparent; }
+.sru-rad:hover td { background: var(--bg-surface); }
+.sru-rad:focus-within td { background: var(--bg-secondary); }
+
+.sru-rubrik th { padding: 22px 8px 6px; border-bottom: 1px solid var(--input-border); font-size: 1rem; font-weight: 600; }
+.sru-under th { padding: 12px 8px 4px; color: var(--text-secondary); font-size: .84rem; font-weight: 600; }
+.sru-rubrik + .sru-under th { padding-top: 8px; }
+.sru-grupp td { padding-top: 8px; color: var(--text-secondary); }
+.sru-grupp td:first-child { font: .8rem/1.8 var(--font-mono); color: var(--text-muted); }
+
+/* Radens text är en knapp som fäller ut vad beloppet består av. */
+.sru-mer { padding: 1px 16px 1px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+/* Pilen tar ingen plats på raden, så den hamnar aldrig ensam på nästa. */
+.sru-mer::after { content: ''; display: inline-block; box-sizing: border-box; width: 6px; height: 6px; margin: 0 -13px 3px 7px;
+  border: solid var(--text-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); opacity: .55; }
+.sru-rad.oppen .sru-mer::after { margin-bottom: 0; transform: rotate(-135deg); }
+.sru-rad:is(:hover, .oppen, :focus-within) .sru-mer::after { opacity: 1; }
+.sru-rad.tom .sru-mer { color: var(--text-muted); }
+.sru-rad.summa .sru-mer { font-weight: 600; color: var(--text-primary); }
+
+/* Fältets understreck är radens linje i den kolumnen. */
+.sru-rad > td.b { position: relative; white-space: nowrap; }
+.sru-rad > td.skriv { padding-bottom: 0; border-bottom: 0; }
+#sru .sru-rad > td.skriv > :is(input[type="text"], select) { display: block; width: 100%; padding: 1px 5px 4px; border-color: transparent; border-bottom-color: var(--input-border);
+  border-radius: 0; background: transparent; font-size: .9rem; line-height: 1.5; }
+#sru .sru-rad > td.skriv > select { height: calc(1.5em + 7px); }
+#sru .sru-rad td.b > input[type="text"] { text-align: right; }
+#sru .sru-rad td.b > input[type="text"]:focus { border-color: var(--accent-line); border-radius: var(--radius-sm); outline: 1px solid var(--accent-line); outline-offset: 0;
+  background: var(--input-bg); }
+#sru .sru-rad.summa td.b > input { font-weight: 600; }
+#sru .sru-rad td.bred > input[type="text"] { text-align: left; }
+.sru-rad td.b > input[type="checkbox"] { margin: 0 5px; vertical-align: middle; }
+.sru-rad td.b .sru-ruta { margin-left: 16px; }
+/* Tecknet är förtryckt på blanketten och skrivs aldrig i fältet. */
+.sru-tecken { position: absolute; bottom: 4px; left: 12px; color: var(--text-muted); font-size: .88rem; pointer-events: none; }
+/* Det egna värdet: strecket syns också utan färg, och ordet står bredvid. */
+.sru-rad.eget td.b { box-shadow: inset 3px 0 var(--accent-line); }
+.sru-rad.fel td.b > input { border-bottom-color: var(--accent-text) !important; }
+#sru .sru-tabell.tva .sru-rad > td.skriv > input[type="text"] { padding-right: 10px; }
+.sru-lika { position: absolute; left: -9px; bottom: 5px; width: 18px; height: 18px; padding: 0; border: 1px solid var(--border-color); border-radius: 50%;
+  background: var(--bg-primary); color: var(--text-secondary); font: .76rem/1 var(--font-sans); cursor: pointer; }
+.sru-lika::before { content: ''; position: absolute; inset: -5px; }
+.sru-lika:hover { border-color: var(--accent-line); color: var(--text-primary); }
+
+.sru-delsumma td { padding-top: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--input-border); font-weight: 600; }
+.sru-delsumma td:first-child { font: .8rem/1.8 var(--font-mono); color: var(--text-muted); }
+.sru-delsumma td.b { padding-right: 14px; }
+
+.sru-detalj td { padding: 0 8px 12px; border-bottom: 1px solid var(--table-border); background: var(--bg-surface); }
+#sru .sru-detalj p { max-width: 44rem; margin: 6px 0 0; font-size: .84rem; }
+#sru .sru-detalj p.sru-kod { color: var(--text-muted); font-size: .78rem; }
+.sru-delkonton { width: 100%; margin-top: 6px; border-collapse: collapse; font-size: .84rem; }
+#sru .sru-delkonton td { padding: 2px 8px 2px 0; border: 0; background: none; }
+.sru-delkonton td.kto { width: 3.2rem; }
+.sru-delkonton td.b { width: 7rem; text-align: right; white-space: nowrap; }
+.sru-delkonton td:last-child { width: 15rem; }
+
+.sru-brev label { font-weight: 500; }
+#sru .sru-brev textarea { display: block; width: 100%; margin: 6px 0; line-height: 1.5; resize: vertical; }
+.dold { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ── Panelen bredvid ─────────────────────────────────────────────────────── */
+
+.sru-panel { grid-area: 1 / 2; margin-left: -6px; padding-left: 6px; position: sticky; top: calc(var(--header-height) + 46px); margin-top: 38px;
+  max-height: calc(100vh - var(--header-height) - var(--footer-height) - 52px); max-height: calc(100dvh - var(--header-height) - var(--footer-height) - 52px);
+  overflow-y: auto; scrollbar-width: thin; }
+.sru-kort { padding: 14px 6px 16px 0; scroll-margin-top: calc(var(--header-height) + 70px); }
+.sru-kort:not([hidden]) ~ .sru-kort { border-top: 1px solid var(--border-color); }
+.sru-kort h3 { margin-bottom: 6px !important; }
+.sru-kort h3 span { font-size: .82rem; font-weight: 400; color: var(--text-muted); }
+
+.sru-utfall { margin: 0; font-size: .86rem; }
+.sru-utfall > div { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; }
+.sru-utfall dd { margin: 0; white-space: nowrap; }
+.sru-utfall .summa { margin: 2px 0 6px; padding: 4px 0; border-top: 1px solid var(--input-border); font-weight: 600; }
+.sru-utfall dt { color: var(--text-secondary); }
+.sru-utfall .summa :is(dt, .sru-lank) { color: var(--text-primary); }
+
+.sru-lage { display: inline-grid; place-items: center; flex: none; width: 1.15rem; height: 1.15rem; border-radius: 50%; font: 600 .72rem/1 var(--font-sans); }
+.sru-avstamning, .sru-noter { margin: 0; padding: 0; list-style: none; }
+.sru-avstamning li { display: grid; grid-template-columns: 1.15rem minmax(0, 1fr) auto; gap: 0 8px; align-items: center; padding: 3px 0; font-size: .86rem; }
+.sru-avstamning li > b { font-weight: 400; white-space: nowrap; }
+.sru-avstamning li:not(.ok) > b { font-weight: 600; }
+.sru-avstamning :is(dl, p) { grid-column: 2 / -1; }
+.sru-avstamning dl { margin: 2px 0; font-size: .82rem; color: var(--text-secondary); }
+.sru-avstamning dl > div { display: flex; justify-content: space-between; gap: 12px; }
+.sru-avstamning dd { margin: 0; white-space: nowrap; }
+#sru .sru-avstamning p { margin-bottom: 4px; font-size: .82rem; }
+:is(.ok, .info) > .sru-lage, .info .sru-lage { background: var(--bg-secondary); color: var(--text-secondary); }
+.ok > .sru-lage { color: var(--accent-success); }
+:is(.obs, .varning) .sru-lage { background: var(--color-kvot-bright); color: var(--on-bright); }
+.fel .sru-lage { background: var(--accent-fill); color: #fff; }
+
+.sru-forslag { margin: 10px 0 0; padding: 0; border: 0; min-width: 0; }
+.sru-forslag legend { padding: 0; font-size: .86rem; font-weight: 600; }
+.sru-forslag legend .sru-lank { margin-left: 4px; font-weight: 400; }
+#sru .sru-forslag p { margin: 1px 0 4px; font-size: .82rem; }
+.sru-forslag .sru-ruta { display: flex; padding: 3px 0; font-size: .85rem; }
+.sru-forslag .sru-ruta span { flex: 1 1 auto; min-width: 0; }
+.sru-forslag .sru-ruta b { font-weight: 500; white-space: nowrap; }
+
+.sru-noter button { display: flex; gap: 8px; width: calc(100% + 8px); margin: 0 -4px; padding: 5px 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-primary);
+  font: .84rem/1.4 var(--font-sans); text-align: left; cursor: pointer; }
+.sru-noter button:hover { background: var(--bg-secondary); }
+.sru-noter .info button { color: var(--text-secondary); }
+
+/* Dit man blir ledd av en länk eller en anmärkning. */
+@keyframes sru-blink { from { background-color: color-mix(in srgb, var(--color-kvot-bright) 60%, transparent); } }
+.blink, .blink > td { animation: sru-blink 1.8s ease-out; }
+
+/* ── 3. Filerna ──────────────────────────────────────────────────────────── */
+
+.sru-skicka { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 40px; }
+.sru-skicka h3 { margin-bottom: 8px !important; }
+.sru-skicka > div > .sru-ruta { margin-bottom: 12px; }
+.sru-mera { margin-top: 14px; }
+.sru-mera > summary { width: fit-content; color: var(--link-color); font-size: .86rem; cursor: pointer; }
+.sru-mera > .sru-uppgifter { margin-top: 10px; }
+#sru .sru-klart { margin-bottom: 12px; padding-left: 12px; border-left: 3px solid var(--accent-success); color: var(--text-primary); }
+#sru .sru-klart.inte { border-left-color: var(--color-kvot-bright); }
+
+.sru-meny { position: relative; }
+.sru-meny > summary { list-style: none; }
+.sru-meny > summary::-webkit-details-marker { display: none; }
+.sru-meny > summary::after { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 1px 3px 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.sru-meny > div { position: absolute; right: 0; z-index: 8; width: max-content; max-width: min(20rem, calc(100vw - 32px)); margin-top: 4px; padding: 5px;
+  border: 1px solid var(--border-color); border-radius: 8px; background: var(--modal-bg); box-shadow: 0 8px 24px var(--shadow-color); }
+.sru-meny > div > button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-primary);
+  font: .86rem/1.4 var(--font-sans); text-align: left; cursor: pointer; }
+.sru-meny > div > button:hover:not(:disabled) { background: var(--bg-secondary); }
+.sru-meny > div > button:disabled { opacity: .5; cursor: not-allowed; }
+.sru-meny b { display: block; font-weight: 500; }
+.sru-meny span { display: block; color: var(--text-muted); font-size: .78rem; }
+
+#sru #filerna-steg { margin-top: 28px; }
+.sru-steg { max-width: 50rem; margin: 8px 0 0; padding-left: 1.5rem; color: var(--text-secondary); }
+.sru-steg li { padding: 3px 0; }
+.sru-steg b { font-weight: 600; color: var(--text-primary); }
+
+/* ── Att slå upp ─────────────────────────────────────────────────────────── */
+
+.sru-uppslag > details { border-bottom: 1px solid var(--border-color); }
+.sru-uppslag > h2 { padding-bottom: 10px; border-bottom: 1px solid var(--border-color); }
+.sru-uppslag > details > summary { padding: 9px 0; font-weight: 500; cursor: pointer; }
+#sru .sru-uppslag > details > :not(summary) { max-width: 54rem; margin: 0 0 14px 1.1rem; }
+.sru-uppslag ul { padding-left: 1.1rem; color: var(--text-secondary); }
+.sru-uppslag li { padding: 2px 0; }
+.sru-uppslag li b { font-weight: 600; color: var(--text-primary); }
+table.sru-perioder { border-collapse: collapse; font-size: .84rem; }
+.sru-perioder :is(td, th) { padding: 4px 18px 4px 0; border-bottom: 1px solid var(--table-border); text-align: left; white-space: nowrap; }
+/* Perioden står kvar när tabellen dras i sidled. */
+.sru-perioder :is(td, th):first-child { position: sticky; left: 0; background: var(--bg-primary); }
+.sru-perioder th { color: var(--text-muted); font-size: .78rem; font-weight: 500; }
+
+/* ── Över sidan: besked, frågor och filer som dras in ────────────────────── */
+
+.sru-besked { position: fixed; bottom: calc(var(--footer-height) + 14px); left: 50%; z-index: 30; display: flex; align-items: center; gap: 14px; box-sizing: border-box;
+  max-width: calc(100vw - 24px); padding: 9px 10px 9px 16px; transform: translateX(-50%); border-radius: 8px; background: var(--header-bg); color: var(--header-text);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .3); font-size: .88rem; line-height: 1.4; }
+.sru-besked button { flex: none; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-kvot-bright); font: 600 .88rem/1.2 var(--font-sans); cursor: pointer; }
+.sru-besked button:last-child { color: inherit; font-size: 1.1rem; }
+.sru-besked button:hover { background: rgba(255, 255, 255, .12); }
+.sru-besked button:focus-visible { outline-color: var(--color-kvot-bright); }
+
+.sru-fraga { box-sizing: border-box; width: min(30rem, calc(100vw - 32px)); padding: 20px 22px; border: 1px solid var(--border-color); border-radius: 10px;
+  background: var(--modal-bg); color: var(--text-primary); box-shadow: 0 12px 40px rgba(0, 0, 0, .3); font-size: .92rem; line-height: 1.5; }
+.sru-fraga::backdrop { background: var(--overlay-bg); }
+.sru-fraga h2 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; overflow-wrap: anywhere; }
+.sru-fraga p { margin: 0 0 16px; color: var(--text-secondary); overflow-wrap: anywhere; }
+
+html.sru-slapp::after { content: 'Släpp filerna för att öppna dem'; position: fixed; inset: calc(var(--header-height) + 10px) 10px calc(var(--footer-height) + 10px); z-index: 40;
+  display: grid; place-items: center; border: 2px dashed var(--accent-line); border-radius: 12px; background: color-mix(in srgb, var(--bg-primary) 86%, transparent);
+  color: var(--text-primary); font: 600 1.2rem var(--font-sans); pointer-events: none; }
+
+/* ── Smalare fönster ─────────────────────────────────────────────────────── */
+
+/* Bladet är smalt på en platta som står upp, och bredvid panelen på en liten
+   skärm. Där förra året står med får radens text sin plats först: varifrån
+   beloppet kommer, och på INK3R koden, står när raden fälls ut. Kolumnerna finns
+   kvar utan bredd, för rubrikerna spänner över dem. */
+@container blad (max-width: 755px) {
+  .sru-tabell.med-forra :is(td, th).s, .sru-tabell.tva :is(td, th).k { width: 0; padding: 0; overflow: hidden; font-size: 0; white-space: nowrap; }
+}
+
+@media (max-width: 1060px) {
+  .sru-arbete { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .sru-arbete > * { grid-area: auto; }
+  .sru-genvagar { position: static; flex-wrap: wrap; padding: 0; border: 0; }
+  .sru-genvagar:empty { display: none; }
+  .sru-panel { position: static; margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 0 32px; max-height: none; overflow: visible; }
+  .sru-kort, .sru-kort:not([hidden]) ~ .sru-kort { border-top: 1px solid var(--border-color); }
+}
+
+/* Smalare än så får årets två datum inte plats bredvid filerna. */
+@media (max-width: 960px) {
+  .sru-underlag { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 800px) {
+  .sru-skicka { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 720px) {
+  #sru { padding: 16px 14px 48px; }
+  .sru-drop { padding: 16px; }
+  #sru-sparat { order: 1; flex: 1 0 100%; }
+  .sru-uppgifter { grid-template-columns: minmax(0, 1fr); }
+  .sru-ruta { padding: 4px 0; }
+  #sru .sru-ruta > input, .sru-rad td.b > input[type="checkbox"] { width: 18px; height: 18px; background-size: 15px 15px; }
+  .sru-knapp, .sru-knapp.liten { padding: 8px 14px; font-size: .88rem; }
+  .sru-mera > summary { padding: 4px 0; }
+  .sru-meny { flex: 1 1 100%; }
+  .sru-meny > div { left: 0; width: auto; max-width: none; }
+
+  /* Bara flikarna följer med när bladet rullar. */
+  .sru-blanketter { display: flex; flex-direction: column; }
+  .sru-flikrad { display: contents; }
+  #sru select#sru-lagg-till { order: -1; width: 100%; margin: 0 0 4px; }
+  .sru-flikar { position: sticky; top: var(--header-height); z-index: 6; flex: none; margin: 0 -14px; padding: 6px 14px 0; background: var(--bg-primary); scrollbar-width: none;
+    box-shadow: inset 0 -1px var(--border-color); }
+  .sru-flik { flex: 0 0 auto; max-width: 11rem; }
+  .sru-blad { margin: 0 -14px; padding: 14px 14px 20px; border-width: 0 0 1px; border-radius: 0; }
+  #sru #sru-sok { flex: 1 1 100%; }
+
+  /* En rad i tre kolumner: punkten, texten och beloppet. Koden och varifrån
+     beloppet kommer står när raden fälls ut. */
+  .sru-tabell, .sru-tabell tbody, .sru-delkonton, .sru-delkonton tbody { display: block; }
+  .sru-tabell thead { display: none; }
+  .sru-tabell tr { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr) 8.2rem; align-items: start; }
+  .sru-tabell :is(td, th) { width: auto !important; padding: 6px 4px; }
+  .sru-rad > :is(td.k, td.s), .sru-detalj > td:first-child, .sru-tabell .sru-delsumma td:empty { display: none; }
+  .sru-tabell :is(.sru-rubrik, .sru-under) th, .sru-detalj > td:last-child, .sru-tabell td.sru-brev { grid-column: 1 / -1; }
+  .sru-tabell .sru-rubrik th { padding-top: 20px; }
+  .sru-tabell .sru-grupp td:last-child { grid-column: 2 / -1; }
+  .sru-rad > td { border-bottom: 0; }
+  .sru-rad:not(.oppen), .sru-detalj { border-bottom: 1px solid var(--table-border); }
+  .sru-rad > td.p { padding-top: 7px; }
+  .sru-rad > td.f { grid-area: 2 / 2; padding-top: 0; text-align: left; font-size: .78rem; }
+  .sru-rad > td.f:not(:empty)::before { content: 'Förra året '; }
+  .sru-rad > td.f:empty { display: none; }
+  .sru-rad > td.b { grid-area: 1 / 3 / span 2; align-self: end; }
+  .sru-rad > td.skriv { margin-bottom: -1px; }
+  .sru-rad.fraga > td.b { grid-area: 2 / 2 / auto / -1; padding-top: 0; text-align: left; }
+  .sru-rad.fraga > td.b .sru-ruta { margin: 0 24px 0 0; }
+  .sru-rad > td.bred { grid-area: 2 / 2 / auto / -1; padding-top: 0; }
+  /* INK3R: två belopp på samma rad står under texten, var och en med sin rubrik. */
+  .sru-tabell.tva .sru-rad > td.b:empty { display: none; }
+  .sru-rad.par { grid-template-columns: 2.4rem minmax(0, 1fr) minmax(0, 1fr); }
+  .sru-rad.par > :is(td.t, td.f) { grid-column: 2 / -1; }
+  .sru-rad.par > td.b { grid-area: 3 / 3; }
+  .sru-rad.par > td:not(.b) + td.b { grid-column: 2; }
+  .sru-rad.par > td.b::before { content: 'Tas upp eller dras av'; display: block; padding-right: 10px; color: var(--text-muted); font-size: .74rem; line-height: 1.3; }
+  .sru-rad.par > td:not(.b) + td.b::before { content: 'Bokfört'; }
+  /* Bara långa ord delas. */
+  .sru-mer { hyphens: auto; hyphenate-limit-chars: 14 4 4; overflow-wrap: anywhere; }
+  /* Cellerna är olika höga, så raden får färgen. */
+  .sru-rad:is(:hover, :focus-within) > td { background: none; }
+  .sru-rad:focus-within { background: var(--bg-secondary); }
+
+  /* Kontona: väljaren på en egen rad, i stället för en tabell att dra i sidled. */
+  table.sru-konton, .sru-konton tbody { display: block; }
+  .sru-konton thead { display: none; }
+  .sru-konton tr { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr) auto; padding: 8px 10px; border-bottom: 1px solid var(--table-border); }
+  .sru-konton tbody:last-child tr:last-child { border-bottom: 0; }
+  .sru-konton td { width: auto !important; padding: 0 4px 0 0; border: 0; }
+  .sru-konton td:is(.v, .g) { grid-column: 1 / -1; padding: 6px 0 0; }
+  .sru-konton tr.fel { background: color-mix(in srgb, var(--color-kvot-bright) 16%, transparent); }
+  .sru-konton tr.fel td { background: none; }
+  .sru-tecken { left: 6px; }
+  .sru-delkonton tr { grid-template-columns: 3rem minmax(0, 1fr) auto; }
+  #sru .sru-delkonton td { padding: 2px 6px 2px 0; }
+  #sru .sru-delkonton td:last-child { grid-column: 1 / -1; padding-bottom: 8px; }
+}
+
+/* Under 16 px zoomar Safari in sidan när man går in i ett fält på en telefon, också när den ligger ned. */
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
+  #sru :is(input[type="text"], input[type="search"], select, textarea), #sru select#sru-lagg-till, #sru select.sru-flytta,
+  #sru .sru-rad > td.skriv > :is(input[type="text"], select) { font-size: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blink, .blink > td { animation-timing-function: step-end; }
+}
+
+/* ── På papper: bara underlaget ──────────────────────────────────────────── */
+
+.sru-papper { display: none; }
+@media print {
+  body > :not(.sru-papper) { display: none !important; }
+  /* Utan övergång: annars skrivs sidan ut med det mörka temats färger. */
+  html, body { background: #fff !important; color: #000 !important; transition: none !important; }
+  .sru-papper { display: block; font: 9.5pt/1.4 var(--font-sans); }
+  .sru-papper h2 { margin: 16pt 0 4pt; color: #000; font-size: 11.5pt; break-after: avoid; }
+  .sru-papper p { margin: 0 0 4pt; }
+  .sru-papper .nar { color: #555; }
+  .sru-papper table { width: 100%; border-collapse: collapse; color: #000; }
+  .sru-papper table.smal { width: auto; min-width: 60%; }
+  .sru-papper table:not(.smal) { font-size: 8.5pt; }
+  .sru-papper :is(td, th) { padding: 1.5pt 9pt 1.5pt 0; border-bottom: .5pt solid #bbb; text-align: left; vertical-align: top; }
+  .sru-papper :is(td, th):last-child { padding-right: 0; }
+  .sru-papper th { font-weight: 600; }
+  .sru-papper .b { text-align: right; }
+  .sru-papper :is(.b, td:first-child) { white-space: nowrap; }
+  .sru-papper tr { break-inside: avoid; }
+  .sru-papper tr.rubrik :is(td, th) { padding-top: 8pt; border-bottom-color: #000; font-weight: 600; break-after: avoid; }
+  .sru-papper tr.summa td { font-weight: 600; }
+  @page { size: A4; margin: 16mm 15mm; }
+}

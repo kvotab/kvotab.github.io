@@ -1,768 +1,854 @@
 /* ==========================================================================
-   sru-ui.js — gränssnittet för inkomstdeklaration.html
+   sru-ui.js — sidan: knapparna, fälten och filerna
 
-   Formen är en tabell per blankett, inte ett formulär: en inkomstdeklaration
-   är en lista av fältkoder med belopp, och det är så den ska gå att läsa
-   bredvid pappersblanketten. Varje rad visar sin fältkod, blankettens egen
-   punktnumrering, vad raden heter och var beloppet kommer ifrån.
+   Arbetet ligger i `arbete` och ändras bara genom sru-arbete.js, som ger ett
+   nytt varje gång. Efter varje ändring räknas allt om och sidan ritas, i den
+   ordningen: uppdatera() är det enda stället där det sker.
 
-   Räkenskapsschemat fylls ur bokföringen via BAS kopplingstabell. Resten —
-   skattemässiga justeringar, uppgifterna på huvudblanketten — finns inte i
-   bokföringen och skrivs in. Båda sorternas rader ser likadana ut och går
-   att ändra; skillnaden syns i källkolumnen.
+   Handlingarna hör till data-on-* i sidan (resources/js/kvot-actions.js).
    ========================================================================== */
 
 const KVOT_SRU_UI = (() => {
   'use strict';
 
   const S = KVOT_SRU;
-  const D = KVOT_SRU_DATA;
-  const B = KVOT_ARSRED_BYGG;
+  const A = KVOT_SRU_ARBETE;
+  const U = KVOT_SRU_UTKAST;
+  const V = KVOT_SRU_VISA;
+  const { byt } = KVOT_SRU_DOM;
   const $ = (id) => document.getElementById(id);
 
-  const state = {
-    deklaration: 'INK2',
-    period: '',
-    book: null,
-    rader: [],            // konton
-    okopplade: [],
-    /*
-      Blankettblocken som en lista, inte en karta per blankettnamn. Samma
-      blankett kan förekomma flera gånger — Skatteverket kräver ett eget
-      #BLANKETT per delägare på INK4DU — och en fil som läses in kan
-      innehålla vad som helst i vilken ordning som helst.
-    */
-    block: [],            // { id, namn, varden: Map, kallor: Map(kod -> källa) }
-    nastaId: 1,
-    filer: null,
-    visaAlla: false,
+  const STORST = 20 * 1024 * 1024;
+  /* Skatteverket tar emot högst 5 MB. */
+  const STORST_FIL = 5 * 1000 * 1000;
+  /* Safari, och andra webbläsare med samma motor som i en iPhone, slänger det
+     en sida har sparat sju dagar efter det senaste besöket
+     (webkit.org/tracking-prevention). */
+  const SJU_DAGAR = /^Apple/.test(navigator.vendor);
+
+  let arbete = null;
+  let underlag = null;
+  let resultat = null;
+  let noter = [];
+  /* Hur sidan visas: vald flik, sökningen, vilka rader som är utfällda och
+     fältet man står i, som inte får anmärkningar medan man skriver. */
+  const vy = { flik: '', sok: '', ifyllda: false, oppna: new Set(), allaKonton: false, allaNoter: false, i: '' };
+  let fokus = null;
+  let angra = null;
+  let sparas = 0;
+  let sparat = '';
+  /* De andra sparade arbetena, uppackade. */
+  let andra = [];
+  /* Arbeten som en annan flik också har öppna, med platsen de sparas på härifrån. */
+  const egenPlats = new Map();
+
+  const idag = () => {
+    const d = new Date();
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
   };
 
-  /** Beskattningsperioder att välja bland, den rätta först. */
-  function perioder() {
-    const tom = state.book && state.book.rakenskapsar && state.book.rakenskapsar.tom;
-    return S.perioder(tom || '');
-  }
-
-  /** Fyll periodlistan på nytt, med rätt period förvald. */
-  function ritaPerioder() {
-    const valj = $('sru-period');
-    if (!valj) return;
-    const lista = perioder();
-    const tidigare = valj.value;
-    valj.innerHTML = lista.map(p => `<option value="${p}">${p}</option>`).join('');
-    /* Ett eget val står kvar; annars väljs den period räkenskapsåret hör
-       till, vilken alltid ligger först i listan. */
-    valj.value = valj.dataset.rord && lista.includes(tidigare) ? tidigare : lista[0];
-    state.period = valj.value;
-    ritaPeriodnot();
-  }
+  // ── Räkna och rita ────────────────────────────────────────────────────────
 
   /**
-   * Vad den valda perioden betyder, och om den är öppen.
+   * Sätt arbetet, räkna om och rita.
    *
-   * Skatteverkets besked när perioden är fel säger bara att blankettypen är
-   * ogiltig, vilket inte hjälper någon att förstå varför. Regeln och datumen
-   * står därför här i stället.
+   * @param {Object} [nytt] - det nya arbetet; utelämnat ritas det gamla om
+   * @param {Object} [val] - { spara: false } när inget har ändrats av den som
+   *   använder sidan, { behall: true } när ett besked med Ångra ska stå kvar
    */
-  function ritaPeriodnot() {
-    const box = $('sru-periodnot');
-    if (!box) return;
-    const vald = state.period;
-    const tom = state.book && state.book.rakenskapsar && state.book.rakenskapsar.tom;
-    const ratt = tom ? S.periodFor(tom) : '';
-    const oppnar = S.oppning(vald);
-    const idag = new Date().toISOString().slice(0, 10);
-    const rader = [];
-
-    const del = S.PERIODER.find(p => vald.endsWith(p.p));
-    if (del) {
-      rader.push({ niva: 'info',
-        text: `${vald} är för räkenskapsår som slutar ${del.text}. Perioden bestäms av `
-          + 'räkenskapsårets sista dag, inte av vilket år det är.' });
-    }
-    if (ratt && vald !== ratt) {
-      rader.push({ niva: 'warn',
-        text: `Bokslutet per ${tom} hör till ${ratt}, inte ${vald}.` });
-    }
-    if (oppnar && idag < oppnar.produktion) {
-      rader.push({ niva: idag < oppnar.test ? 'error' : 'warn',
-        text: `${vald} öppnar för test ${oppnar.test} och för inlämning ${oppnar.produktion}. `
-          + 'Lämnas filen före dess svarar Skatteverket att blankettypen är ogiltig.' });
-    }
-    box.hidden = !rader.length;
-    box.innerHTML = rader.map(r => `
-      <div class="ar-finding ar-${r.niva}">
-        <span class="ar-badge">${r.niva === 'error' ? 'Fel' : r.niva === 'warn' ? 'Varning' : 'Info'}</span>
-        <div><div class="ar-finding-title">${kvotEscapeHtml(r.text)}</div></div>
-      </div>`).join('');
-  }
-
-  function blanketterI(id) {
-    const d = S.deklaration(id);
-    return d ? d.blanketter : [];
-  }
-
-  function nyttBlock(namn, varden) {
-    return { id: state.nastaId++, namn, varden: varden || new Map(), kallor: new Map() };
-  }
-
-  function blockMed(namn) { return state.block.filter(b => b.namn === namn); }
-
-  /** Sätt listan till deklarationens egna blanketter, utan att tappa det ifyllda. */
-  function fyllListan(id) {
-    const onskade = blanketterI(id);
-    /* Räkenskapsåret ensamt räknas inte som ifyllt här heller: annars skulle
-       ett byte av deklaration i steg 1 släpa med sig den förra inlämningens
-       tomma blanketter, eftersom varje block bär sina två datum. */
-    const behallna = state.block.filter(b => egnaVarden(b) || onskade.includes(b.namn));
-    for (const namn of onskade) {
-      if (!behallna.some(b => b.namn === namn)) behallna.push(nyttBlock(namn));
-    }
-    /* Deklarationens egna först, i sin ordning; tillagda bilagor efter. */
-    state.block = behallna.sort((a, b) => {
-      const ia = onskade.indexOf(a.namn);
-      const ib = onskade.indexOf(b.namn);
-      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-    });
-  }
-
-  // ── Bokföringen ───────────────────────────────────────────────────────────
-
-  async function lasSie(file) {
-    if (!file) return;
-    const tooLarge = kvotFileTooLarge(file, 64 * 1024 * 1024);
-    if (tooLarge.tooLarge) return showFailureBanner(tooLarge.reason, 'error');
-
-    const { text, encoding } = B.decodeSie(new Uint8Array(await file.arrayBuffer()));
-    state.book = B.parseSie(text);
-    state.book.kodning = encoding;
-    state.rader = B.accounts(state.book);
-    rakna();
-    forifyll();
+  function uppdatera(nytt = arbete, { spara = true, behall = false } = {}) {
+    const andrat = nytt !== arbete;
+    if (andrat && !behall) stangBesked();
+    if (arbete && nytt.id !== arbete.id) lamnaArbetet();
+    arbete = andrat && egenPlats.has(nytt.id) ? { ...nytt, id: egenPlats.get(nytt.id) } : nytt;
+    if (!arbete.block.some(b => b.id === vy.flik)) vy.flik = arbete.block.length ? arbete.block[0].id : '';
+    underlag = A.underlag(arbete, idag());
+    resultat = KVOT_SRU_RAKNA.rakna(underlag);
+    noter = KVOT_SRU_KONTROLL.kontrollera(underlag, resultat).filter(n => !vy.i
+      || (n.mal !== vy.i && `${n.block}/${n.kod}` !== vy.i));
     rita();
+    U.minns(arbete.id, arbete.block.findIndex(b => b.id === vy.flik));
+    if (spara && andrat) sparaSnart();
   }
 
-  /** Räkna om räkenskapsschemat ur kontona. */
-  function rakna() {
-    const d = S.deklaration(state.deklaration);
-    if (!d || !state.rader.length) return;
-    const { varden, okopplade } = S.faltvarden(state.rader, state.deklaration);
-    state.okopplade = okopplade;
-
-    /* Finns flera block av samma schema fylls det första; de andra är då
-       tillagda för hand och ska inte skrivas över. */
-    const mal = blockMed(d.rakenskapsschema)[0];
-    if (!mal) return;
-    for (const [kod, belopp] of varden) {
-      /* Ett värde som skrivits in för hand står kvar: en rättelse ska inte
-         försvinna för att filen läses om. */
-      if (mal.varden.has(kod) && !mal.kallor.has(kod)) continue;
-      mal.varden.set(kod, belopp);
-      mal.kallor.set(kod, 'bokföringen');
-    }
-    justeringar(mal);
+  /* Ett annat arbete tar över sidan. */
+  function lamnaArbetet() {
+    if (sparas) sparaNu();
+    vy.oppna.clear();
+    for (const falt of ['fran', 'till']) $(`sru-ar-${falt}`).removeAttribute('aria-invalid');
   }
 
-  /**
-   * Det som går att fylla på justeringssidan utan att tolka något.
-   *
-   * BAS kopplingstabell slutar vid räkenskapsschemat, och det är riktigt —
-   * vilka kostnader som inte får dras av är en bedömning, inte ett saldo. Men
-   * tre saker är mekaniska: årets resultat flyttas dit blanketten själv säger,
-   * den bokförda skatten återförs, och sista raden är summan av allt ovanför.
-   *
-   * @param {Object} schema - blocket med räkenskapsschemat
-   */
-  function justeringar(schema) {
-    const overforing = S.OVERFORING[state.deklaration];
-    if (!overforing) return;
-    const d = S.deklaration(state.deklaration);
-    const justering = d.blanketter.map(n => blockMed(n)[0])
-      .find(b => b && S.SUMMERING[b.namn]);
-    if (!justering) return;
-
-    for (const { fran, till } of overforing) {
-      const varde = schema.varden.get(fran);
-      /* Ett handpåskrivet värde rörs inte. */
-      if (justering.varden.has(till) && !justering.kallor.has(till)) continue;
-      if (varde === undefined) {
-        if (justering.kallor.has(till)) {
-          justering.varden.delete(till);
-          justering.kallor.delete(till);
-        }
-        continue;
-      }
-      justering.varden.set(till, varde);
-      justering.kallor.set(till, 'räkenskapsschemat');
-    }
-
-    /* Pensionskostnaderna är en upplysningsrad som behövs för särskild
-       löneskatt. Kontogruppen är pensionskostnader i BAS, men kopplingen står
-       inte i någon officiell tabell, så den märks som härledd. */
-    const pension = S.pensionskostnader(state.rader);
-    const pensionKod = S.faltkod(justering.namn, '8022') ? '8022' : null;
-    if (pensionKod && pension
-        && (!justering.varden.has(pensionKod) || justering.kallor.has(pensionKod))) {
-      justering.varden.set(pensionKod, pension);
-      justering.kallor.set(pensionKod, 'härlett ur 74xx');
-    }
-    summeraBlock(justering);
-    huvudblankett();
+  function kort(id, html) {
+    $(id).hidden = !html;
+    byt($(id), html);
   }
-
-  /**
-   * De två tal huvudblanketten hämtar från justeringssidan.
-   *
-   * Blanketten skriver ut vart de ska: INK2S 4.15 "flyttas till p. 1.1 på
-   * sid. 1", och 4.16 till p. 1.2. Resten av förstasidan — riskskatt,
-   * underlaget för särskild löneskatt, de utländska försäkringarna — är egna
-   * beräkningar som varken bokföringen eller de andra blanketterna innehåller.
-   *
-   * @returns {{block: Object, koder: string[]}|null} blocket som skrevs om
-   */
-  function huvudblankett() {
-    const regel = S.HUVUDBLANKETT[state.deklaration];
-    if (!regel) return null;
-    const kalla = blockMed(regel.fran)[0];
-    const mal = blockMed(regel.blankett)[0];
-    if (!kalla || !mal) return null;
-    for (const { fran, till } of regel.poster) {
-      /* Ett handpåskrivet värde rörs inte. */
-      if (mal.varden.has(till) && !mal.kallor.has(till)) continue;
-      const varde = kalla.varden.get(fran);
-      if (varde === undefined) {
-        mal.varden.delete(till);
-        mal.kallor.delete(till);
-      } else {
-        mal.varden.set(till, varde);
-        mal.kallor.set(till, 'justeringarna');
-      }
-    }
-    return { block: mal, koder: regel.poster.map(p => p.till) };
-  }
-
-  /** Räkna om en justeringssidas sista rad. */
-  function summeraBlock(block) {
-    const par = S.SUMMERING[block.namn];
-    if (!par) return;
-    const svar = S.summera(block.namn, block.varden);
-    for (const kod of [par.overskott, par.underskott]) {
-      if (block.kallor.get(kod) === 'summa') {
-        block.varden.delete(kod);
-        block.kallor.delete(kod);
-      }
-    }
-    if (!svar || !svar.belopp) return;
-    /* Ett handpåskrivet värde på summaraden får stå kvar. */
-    if (block.varden.has(svar.kod) && !block.kallor.has(svar.kod)) return;
-    block.varden.set(svar.kod, svar.belopp);
-    block.kallor.set(svar.kod, 'summa');
-  }
-
-  /** Uppgifter som går att läsa ur bokföringen snarare än att fråga om. */
-  function forifyll() {
-    const book = state.book;
-    if (!book) return;
-    const set = (id, v) => { const el = $(id); if (el && !el.value && v) el.value = v; };
-    set('sru-orgnr', book.orgnr || '');
-    set('sru-namn', book.foretagsnamn || '');
-    set('lev-orgnr', book.orgnr || '');
-    set('lev-namn', book.foretagsnamn || '');
-
-    fyllDatum();
-    /* Perioden följer räkenskapsårets sista dag: ett bokslut per den 30 juni
-       2026 hör till 2026P2. */
-    ritaPerioder();
-  }
-
-  /**
-   * Räkenskapsårets början och slut på varje blankett som har koderna.
-   *
-   * Nästan varje blankett i utgåvan bär 7011 och 7012, och det är samma två
-   * datum på alla — att fråga en gång per blankett vore att fråga om samma
-   * sak trettio gånger. Ett block som bara bär sitt räkenskapsår räknas
-   * däremot inte som ifyllt och kommer inte med i filen.
-   */
-  function fyllDatum() {
-    const book = state.book;
-    if (!book || !book.rakenskapsar) return;
-    const iso = (v) => String(v || '').replace(/-/g, '');
-    const datum = [[S.DATUMKODER[0], iso(book.rakenskapsar.from)],
-                   [S.DATUMKODER[1], iso(book.rakenskapsar.tom)]];
-    for (const block of state.block) {
-      for (const [kod, varde] of datum) {
-        if (!varde || !S.faltkod(block.namn, kod)) continue;
-        /* Ett handpåskrivet datum står kvar. */
-        if (block.varden.has(kod) && !block.kallor.has(kod)) continue;
-        block.varden.set(kod, varde);
-        block.kallor.set(kod, 'bokföringen');
-      }
-    }
-  }
-
-  /** Värden utöver räkenskapsåret — det som gör blanketten värd att lämna. */
-  function egnaVarden(block) {
-    let n = 0;
-    for (const kod of block.varden.keys()) if (!S.DATUMKODER.includes(kod)) n++;
-    return n;
-  }
-
-  // ── Rendering ─────────────────────────────────────────────────────────────
 
   function rita() {
-    ritaKalla();
-    ritaPeriodnot();
-    ritaBlanketter();
-    ritaOkopplade();
-    ritaKontroll();
+    const c = { u: underlag, r: resultat, noter, vy, tomt: !A.harInnehall(arbete) };
+    ritaUnderlaget(c);
+    byt($('sru-konton'), V.kontona(c));
+    byt($('sru-flikar'), V.flikarna(c));
+    byt($('sru-lagg-till'), V.attLaggaTill(underlag));
+    $('sru-blad').setAttribute('aria-labelledby', vy.flik ? `flik-${vy.flik}` : '');
+    byt($('sru-blad'), V.blad(c));
+    byt($('sru-genvagar'), V.genvagar(c));
+    kort('sru-kort-utfall', V.utfallet(c));
+    kort('sru-kort-avstamning', V.avstamningen(c));
+    kort('sru-kort-forslag', V.forslagen(c));
+    kort('sru-kort-kontroll', V.kontrollen(c));
+    kort('sru-kort-forain', V.attForaIn(c));
+    ritaFilerna(c);
   }
 
-  function ritaKalla() {
-    const box = $('sru-kalla');
-    if (!box) return;
-    const book = state.book;
-    if (!book) { box.hidden = true; return; }
-    box.hidden = false;
-    box.innerHTML = `
-      <dl class="ar-facts">
-        <dt>Källa</dt><dd>${kvotEscapeHtml(book.kalla)}${book.program
-          ? ' — ' + kvotEscapeHtml(book.program) : ''}
-          <span class="ar-note-inline">(${kvotEscapeHtml(book.kodning || '')})</span></dd>
-        <dt>Företag</dt><dd>${kvotEscapeHtml(book.foretagsnamn || '—')}
-          ${kvotEscapeHtml(book.orgnr || '')}</dd>
-        <dt>Räkenskapsår</dt><dd>${book.rakenskapsar
-          ? kvotEscapeHtml(book.rakenskapsar.from + ' – ' + book.rakenskapsar.tom) : '—'}</dd>
-        <dt>Konton med saldo</dt><dd>${state.rader.length}</dd>
-      </dl>`;
+  /* Ett fält man står i får inte sin text utbytt. */
+  function visaFalt(el, varde) {
+    if (el !== document.activeElement && el.value !== varde) el.value = varde;
   }
 
-  function ritaBlanketter() {
-    const box = $('sru-blanketter');
-    if (!box) return;
-    const d = S.deklaration(state.deklaration);
-    const egna = d ? d.blanketter : [];
+  function ritaUnderlaget(c) {
+    const { u } = c;
+    const dek = S.deklaration(u.deklaration);
+    const fysisk = dek.krets === 'fysisk';
+    const kallor = V.kallkort(c);
+    $('sru-kallor').hidden = !kallor;
+    byt($('sru-kallor'), kallor);
+    $('sru-drop').classList.toggle('liten', !!u.bok);
+    $('sru-drop').hidden = !!(u.bok && u.forraFil);
+    $('sru-valj').classList.toggle('primar', !u.bok);
+    $('sru-exempel').hidden = !c.tomt;
+    ritaForraArbetet();
+    $('sru-deklaration').value = u.deklaration;
+    byt($('sru-period'), S.perioder(u.ar.till).map(p => {
+      const del = S.PERIODER.find(x => p.endsWith(x.p));
+      return `<option value="${p}"${p === u.period ? ' selected' : ''}>${p}, året slutar ${del.kort}</option>`;
+    }).join(''));
+    byt($('sru-orgnr-text'), fysisk ? 'Personnummer' : 'Organisationsnummer');
+    visaFalt($('sru-orgnr'), u.ident.orgnr);
+    visaFalt($('sru-namn'), u.ident.namn);
+    ritaAret(u.ar);
+    $('sru-k1-rad').hidden = u.deklaration !== 'NE';
+    $('sru-k1').checked = u.k1;
+    byt($('sru-periodnot'), V.esc(V.periodtext(u, u.idag)));
+    const l = arbete.leverantor;
+    $('lev-samma').checked = l.samma;
+    for (const k of A.LEVERANTOR) visaFalt($(`lev-${k}`), u.leverantor[k]);
+    $('lev-orgnr').disabled = $('lev-namn').disabled = l.samma;
+    $('sru-borja-om').hidden = c.tomt;
+    byt($('sru-underskrift'), V.underskriften(u.deklaration));
+  }
 
-    box.innerHTML = state.block.map(block => {
-      const def = S.blankett(block.namn);
-      if (!def) return '';
-      const schema = d && block.namn === d.rakenskapsschema;
-      const flera = blockMed(block.namn).length > 1;
+  /** Samma företags arbete för förra året, när det inte redan är med. */
+  const forraArbetet = () => (arbete.forraFil ? null : andra.find(d => A.arForegangare(arbete, d)) || null);
 
-      const rader = def.falt.map(falt => {
-        const varde = block.varden.has(falt.kod) ? block.varden.get(falt.kod) : '';
-        const kalla = block.kallor.get(falt.kod) || (varde !== '' ? 'ifyllt' : '');
-        const punkt = /^(\d+\.\d+|[A-Z]\d+|R\d+)\s/.exec(falt.text);
-        return `<tr${falt.obl ? ' class="sru-obl"' : ''}>
-          <td class="sru-kod">${kvotEscapeHtml(falt.kod)}</td>
-          <td class="sru-punkt">${punkt ? kvotEscapeHtml(punkt[1]) : ''}</td>
-          <td>${kvotEscapeHtml(falt.text.replace(/^(\d+\.\d+|[A-Z]\d+|R\d+)\s/, '')
-            .replace(/\s+/g, ' '))}${falt.obl ? ' <b title="Obligatorisk">*</b>' : ''}
-            ${falt.tecken === '-' ? '<span class="ar-note-inline">(minus förtryckt)</span>'
-              : falt.tecken === '+' ? '<span class="ar-note-inline">(plus förtryckt)</span>' : ''}</td>
-          <td class="belopp"><input type="text" value="${kvotEscapeHtml(String(varde))}"
-            data-block="${block.id}" data-kod="${kvotEscapeHtml(falt.kod)}"
-            data-on-input="sru:falt" aria-label="${kvotEscapeHtml(falt.kod)}"></td>
-          <td class="ar-note-inline">${kvotEscapeHtml(kalla)}</td>
-        </tr>`;
-      }).join('');
+  function ritaForraArbetet() {
+    const forra = forraArbetet();
+    $('sru-forra-arbetet').hidden = !forra;
+    $('sru-forra-arbetet').textContent = forra ? `Hämta ur arbetet för ${forra.period}` : '';
+  }
 
-      const om = S.beskrivning(block.namn);
-      const ifyllda = egnaVarden(block);
-      // Ta bort står inte i summary utan bredvid den, i en ruta före
-      // <details> (kvot-summary-tools.js): en knapp i en <summary> når inte
-      // alla tangentbord och skärmläsare, och Chrome varnar för varje.
-      // Summary behåller platsen där knappen stod, så att raden ser ut som förut.
-      const tabort = egna.includes(block.namn) && !flera ? '' :
-        `<button type="button" class="ar-btn sru-ta-bort" data-on-click="sru:ta-bort"
-               data-block="${block.id}">Ta bort</button>`;
+  /* Ett datum som inte går att läsa står kvar tills det är rättat. */
+  function ritaAret(ar) {
+    for (const falt of ['fran', 'till']) {
+      const el = $(`sru-ar-${falt}`);
+      if (ar[falt]) el.removeAttribute('aria-invalid');
+      if (!el.hasAttribute('aria-invalid')) visaFalt(el, ar[falt]);
+    }
+    const fel = !!document.querySelector('.sru-ar [aria-invalid]');
+    $('sru-ar-fel').textContent = fel ? 'Skriv datumet som 2026-12-31.' : '';
+    $('sru-ar-fel').hidden = !fel;
+  }
 
-      const blankett = `<details class="sru-blankett"${schema || ifyllda ? ' open' : ''}>
-        <summary><b>${kvotEscapeHtml(block.namn)}</b>${om
-            ? `<span class="sru-titel">${kvotEscapeHtml(om.titel)}</span>` : ''}${flera
-            ? `<span class="sru-nummer">block ${blockMed(block.namn).indexOf(block) + 1}`
-              + ` av ${blockMed(block.namn).length}</span>` : ''}
-          ${tabort ? '<span class="kvot-summary-room sru-ta-bort-plats" aria-hidden="true"></span>' : ''}
-          <div class="ar-note-inline sru-om">${om ? kvotEscapeHtml(om.om) + ' — ' : ''}
-            ${kvotEscapeHtml(def.skv)} · ${def.falt.length} fältkoder ·
-            ${ifyllda} ifyll${ifyllda === 1 ? 'd' : 'da'}${ifyllda
-              ? '' : ' · kommer inte med i filen'}${schema
-              ? ' · fylls ur bokföringen' : ''}</div></summary>
-        <div class="ar-table-wrap"><table class="ar-table sru-falt">
-          <thead><tr><th>Fältkod</th><th>Punkt</th><th>Benämning</th>
-            <th class="belopp">Värde</th><th>Källa</th></tr></thead>
-          <tbody>${rader}</tbody>
-        </table></div>
-      </details>`;
-      return tabort
-        ? `<div class="kvot-summary-box"><span class="kvot-summary-tools">${tabort}</span>${blankett}</div>`
-        : blankett;
-    }).join('');
-    if (typeof KvotSummaryTools !== 'undefined') KvotSummaryTools.mount(box);
+  function ritaFilerna({ tomt }) {
+    const saknas = KVOT_SRU_KONTROLL.hinder(underlag, resultat);
+    for (const id of ['sru-hamta', 'sru-hamta-info', 'sru-hamta-blanketter', 'sru-mapp']) $(id).disabled = !!saknas.length;
+    const fel = noter.filter(n => n.niva === 'fel').length;
+    const { bytes } = filerna();
+    let text = '';
+    if (tomt) text = 'Filerna görs av det som står på blanketterna. När de är ifyllda går filerna att hämta här.';
+    else if (saknas.length) text = `Filerna kan inte skapas än. Det som fattas är ${KVOT_SRU_KONTROLL.uppraknat(saknas)}.`;
+    else if (bytes.length > STORST_FIL) text = 'BLANKETTER.SRU är större än 5 MB, och Skatteverket tar inte emot den.';
+    else if (fel) {
+      text = `Filerna går att hämta, men Skatteverket avvisar dem så länge ${fel === 1 ? 'ett fel är kvar' : `${fel} fel är kvar`} i kontrollen.`;
+    } else text = 'Filerna är klara att hämta.';
+    byt($('sru-klart'), V.esc(text));
+    $('sru-klart').className = saknas.length || fel ? 'sru-klart inte' : 'sru-klart';
+    ritaForhandsvisning();
+  }
 
-    ritaValjaren();
+  /** De två filerna, som text och som byte. */
+  function filerna() {
+    const stampel = S.stampel();
+    const info = S.infoSru({ ...underlag.leverantor, ...stampel });
+    const blanketter = S.blanketterSru(KVOT_SRU_RAKNA.filblock(resultat), { ...underlag.ident, ...stampel });
+    return { info, blanketter, bytes: S.latin1(blanketter) };
+  }
+
+  /* Texten skrivs bara när den syns: den är lång och ändras vid varje tecken. */
+  function ritaForhandsvisning() {
+    if (!$('sru-visa-filer').open) return;
+    const { info, blanketter } = filerna();
+    $('sru-text-info').textContent = info;
+    $('sru-text-blanketter').textContent = blanketter;
+  }
+
+  // ── Spara i webbläsaren ───────────────────────────────────────────────────
+
+  function sparaSnart() {
+    clearTimeout(sparas);
+    sparas = setTimeout(sparaNu, 800);
+  }
+
+  function sparaNu() {
+    clearTimeout(sparas);
+    sparas = 0;
+    const svar = U.spara(arbete);
+    sparat = svar;
+    const klocka = new Date().toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
+    byt($('sru-sparat'), V.esc(svar === 'sparat' ? (SJU_DAGAR ? `Sparat ${klocka}. Webbläsaren behåller det i sju dagar.` : `Sparat i webbläsaren ${klocka}`)
+      : svar === 'nej' ? 'Webbläsaren tillåter inte att arbetet sparas här. Spara ett utkast som fil.' : ''));
+    return svar;
+  }
+
+  /* Samma arbete i två flikar: den som ändrar något efter att den andra har
+     sparat får en egen plats, så att ingen skriver över den andra. */
+  function annanFlik(e) {
+    if (e.key !== U.PLATS + arbete.id || !e.newValue) return;
+    egenPlats.set(arbete.id, A.nytt(arbete.deklaration, arbete.period).id);
+    if (sparas) uppdatera({ ...arbete });
+  }
+
+  function ritaUtkasten() {
+    const lista = U.sparade().filter(p => p.id !== arbete.id);
+    const html = V.utkasten(lista);
+    $('sru-aterta').hidden = !html;
+    byt($('sru-aterta'), html);
+    andra = lista.flatMap(p => { try { return [U.packaUpp(p)]; } catch { return []; } });
+    ritaForraArbetet();
+  }
+
+  // ── Besked och frågor ─────────────────────────────────────────────────────
+
+  /**
+   * Ett besked längst ned. Med `fore` går det att ångra, tills nästa ändring:
+   * { arbete, flik, ny } är det som ska vara framme igen, där ny säger att det
+   * som är framme nu inte fanns innan, och { ater } är en funktion.
+   */
+  function besked(text, fore = null) {
+    angra = fore;
+    $('sru-angra').hidden = !fore;
+    $('sru-besked-text').textContent = text;
+    $('sru-besked').hidden = false;
+  }
+
+  function stangBesked() {
+    angra = null;
+    $('sru-besked').hidden = true;
+  }
+
+  /** Byt till ett nytt arbete, med ett besked om det och Ångra. */
+  function byta(nytt, text, flik = vy.flik) {
+    const fore = { arbete, flik: vy.flik, ny: !U.sparade().some(p => p.id === nytt.id) };
+    vy.flik = flik;
+    uppdatera(nytt);
+    besked(text, fore);
   }
 
   /**
-   * Blanketterna som kan bli aktuella för den valda inlämningen.
+   * Fråga något. En ruta på sidan och inte webbläsarens egen, som inte går att
+   * visa i helskärm och bara har två svar.
    *
-   * Två steg. En blankett som hör till en *annan* deklaration hör inte hit —
-   * INK3R har inget med ett aktiebolag att göra. Av de återstående visas de
-   * som lämnas av samma krets: ett aktiebolag har inte K6 att lämna, och en
-   * enskild näringsidkare har inte N9.
-   *
-   * Indelningen är en hjälp att hitta rätt, inte en regel om vad som får
-   * lämnas — därför finns valet att visa alla ändå.
-   *
-   * @returns {{egna: string[], nara: string[], ovriga: string[]}}
+   * @param {string} titel
+   * @param {string} text
+   * @param {Array[]} svar - [[id, text]]; Avbryt finns alltid
+   * @returns {Promise<string>} det valda id:t, eller '' för avbrutet
    */
-  function valjbara() {
-    const d = S.deklaration(state.deklaration);
-    const egna = d ? d.blanketter.slice() : [];
-    const andras = new Set();
-    for (const annan of D.DEKLARATIONER) {
-      if (annan.id === state.deklaration) continue;
-      for (const namn of annan.blanketter) andras.add(namn);
-    }
-    for (const namn of egna) andras.delete(namn);
-
-    const nara = [];
-    const ovriga = [];
-    for (const namn of Object.keys(D.BLANKETTER).sort()) {
-      if (egna.includes(namn)) continue;
-      const om = S.beskrivning(namn);
-      const hor = om && !andras.has(namn)
-        && (om.vem === 'bada' || om.vem === (d ? d.krets : ''));
-      (hor ? nara : ovriga).push(namn);
-    }
-    return { egna, nara, ovriga };
-  }
-
-  /** Fyll väljaren på nytt. Den beror på steg 1 och ritas därför om. */
-  function ritaValjaren() {
-    const valj = $('sru-lagg-till');
-    if (!valj) return;
-    const d = S.deklaration(state.deklaration);
-    const { egna, nara, ovriga } = valjbara();
-    const rad = (namn) => {
-      const om = S.beskrivning(namn);
-      return `<option value="${namn}">${kvotEscapeHtml(namn)}${om
-        ? ' — ' + kvotEscapeHtml(om.titel) : ''}</option>`;
-    };
-    const grupp = (etikett, namn) => namn.length
-      ? `<optgroup label="${kvotEscapeHtml(etikett)}">${namn.map(rad).join('')}</optgroup>`
-      : '';
-    valj.innerHTML = '<option value="">Lägg till blankett…</option>'
-      + grupp(d ? d.namn : 'Inlämningen', egna)
-      + grupp('Bilagor som kan höra till', nara)
-      + (state.visaAlla ? grupp('Övriga blanketter i utgåvan', ovriga) : '');
-
-    const not = $('sru-valj-not');
-    if (not) {
-      not.textContent = state.visaAlla
-        ? `Alla ${Object.keys(D.BLANKETTER).length} blankettblock i utgåvan visas.`
-        : `${egna.length + nara.length} av ${Object.keys(D.BLANKETTER).length} blankettblock `
-          + `visas — de som hör till ${d ? d.namn : 'inlämningen'}.`;
-    }
-  }
-
-  /**
-   * Skriv om enstaka rader utan att röra resten.
-   *
-   * Att rita hela tabellen vid varje tangenttryckning skulle flytta markören
-   * ur fältet man skriver i, och summan ska ändå följa med direkt.
-   *
-   * @param {Object} block
-   * @param {string[]} koder
-   */
-  function ritaVarden(block, koder) {
-    const box = $('sru-blanketter');
-    if (!box) return;
-    for (const kod of koder) {
-      const falt = box.querySelector(`input[data-kod="${kod}"][data-block="${block.id}"]`);
-      if (!falt) continue;
-      const varde = block.varden.has(kod) ? String(block.varden.get(kod)) : '';
-      falt.value = varde;
-      const rad = falt.closest('tr');
-      if (rad) rad.lastElementChild.textContent = block.kallor.get(kod)
-        || (varde ? 'ifyllt' : '');
-    }
-  }
-
-  function ritaOkopplade() {
-    const box = $('sru-okopplade');
-    if (!box) return;
-    const kvar = state.okopplade.filter(r => (r.typ === 'resultat' ? r.res : r.ub));
-    if (!kvar.length) { box.hidden = true; return; }
-    box.hidden = false;
-    box.innerHTML = `<ul class="ar-problem"><li>${kvar.length}
-      konto${kvar.length === 1 ? '' : 'n'} med saldo saknar koppling i BAS tabell och
-      räknas inte med: ${kvotEscapeHtml(kvar.map(r => r.konto + ' ' + r.namn).join(', '))}</li></ul>`;
-  }
-
-  function ritaKontroll() {
-    const box = $('sru-kontroll');
-    if (!box) return;
-    const blanketter = aktivaBlanketter();
-    if (!blanketter.length) {
-      box.innerHTML = '<p class="ar-empty">Inga ifyllda blanketter ännu.</p>';
-      return;
-    }
-    const utfall = S.kontrollera(blanketter);
-    const summering = `${utfall.filter(u => u.niva === 'error').length} fel · `
-      + `${utfall.filter(u => u.niva === 'warn').length} varningar · `
-      + `${utfall.filter(u => u.niva === 'info').length} noteringar`;
-    box.innerHTML = `<p class="ar-note-inline">${kvotEscapeHtml(summering)}</p>`
-      + (utfall.length ? utfall.map(u => `
-        <div class="ar-finding ar-${u.niva}">
-          <span class="ar-badge">${u.niva === 'error' ? 'Fel'
-            : u.niva === 'warn' ? 'Varning' : 'Info'}</span>
-          <div><div class="ar-finding-title">${kvotEscapeHtml(u.text)}</div></div>
-        </div>`).join('')
-      : '<p class="ar-ok-mark">Inget att anmärka på i det som går att kontrollera här.</p>');
-  }
-
-  /**
-   * Blanketterna som faktiskt har något att lämna.
-   *
-   * Räkenskapsåret ensamt räknas inte: det fylls i på varje blankett som har
-   * koderna, och ett block som bara bär sina två datum har inget att säga.
-   */
-  function aktivaBlanketter() {
-    return state.block
-      .filter(b => egnaVarden(b))
-      .map(b => ({ namn: b.namn, period: state.period, varden: b.varden }));
-  }
-
-  // ── Filerna ───────────────────────────────────────────────────────────────
-
-  function bygg() {
-    const ident = {
-      orgnr: ($('sru-orgnr') || {}).value || '',
-      namn: ($('sru-namn') || {}).value || '',
-    };
-    const lev = {
-      orgnr: ($('lev-orgnr') || {}).value || ident.orgnr,
-      namn: ($('lev-namn') || {}).value || ident.namn,
-      adress: ($('lev-adress') || {}).value || '',
-      postnr: ($('lev-postnr') || {}).value || '',
-      postort: ($('lev-postort') || {}).value || '',
-      kontakt: ($('lev-kontakt') || {}).value || '',
-      email: ($('lev-email') || {}).value || '',
-      telefon: ($('lev-telefon') || {}).value || '',
-    };
-    const blanketter = aktivaBlanketter();
-    const brister = [];
-    if (!ident.orgnr) brister.push('Organisationsnummer för den deklarationen avser saknas.');
-    if (!lev.namn) brister.push('Uppgiftslämnarens namn saknas.');
-    if (!lev.postnr) brister.push('Uppgiftslämnarens postnummer saknas.');
-    if (!lev.postort) brister.push('Uppgiftslämnarens postort saknas.');
-    if (!blanketter.length) brister.push('Ingen blankett har några värden.');
-    return { info: S.infoSru(lev), blanketter: S.blanketterSru(blanketter, ident), brister };
-  }
-
-  function ritaFiler(filer) {
-    const box = $('sru-filer');
-    if (!box) return;
-    box.hidden = false;
-    box.innerHTML = `
-      <div class="ar-code-head"><h4>INFO.SRU</h4></div>
-      <pre class="ar-code">${kvotEscapeHtml(filer.info)}</pre>
-      <div class="ar-code-head"><h4>BLANKETTER.SRU</h4></div>
-      <pre class="ar-code">${kvotEscapeHtml(filer.blanketter)}</pre>`;
-  }
-
-  // ── Handlingar ────────────────────────────────────────────────────────────
-
-  registerActions({
-    'sru:deklaration': (event, element) => {
-      state.deklaration = element.value;
-      fyllListan(state.deklaration);
-      rakna();
-      forifyll();
-      rita();
-    },
-
-    'sru:period': (event, element) => {
-      element.dataset.rord = '1';
-      state.period = element.value;
-      ritaPeriodnot();
-    },
-
-    'sru:pick': () => $('sru-file-input').click(),
-
-    'sru:pick-key': (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      $('sru-file-input').click();
-    },
-
-    'sru:fil': (event) => lasSie(event.target.files && event.target.files[0]),
-
-    'sru:falt': (event, element) => {
-      const block = state.block.find(b => String(b.id) === element.dataset.block);
-      if (!block) return;
-      const kod = element.dataset.kod;
-      const text = element.value.trim();
-      if (!text) block.varden.delete(kod);
-      else block.varden.set(kod, text);
-      /* Röra vid ett fält gör det till en egen uppgift, inte en avläsning. */
-      block.kallor.delete(kod);
-      const cell = element.closest('tr');
-      if (cell) cell.lastElementChild.textContent = text ? 'ifyllt' : '';
-      /* Summan följer med direkt — den är en följd av det som står ovanför,
-         och att behöva trycka på något för att se den vore att be någon räkna
-         efter i huvudet. Detsamma gäller huvudblankettens 1.1 och 1.2, som
-         bara är justeringssidans sista rad flyttad dit blanketten hänvisar. */
-      if (S.SUMMERING[block.namn]) {
-        summeraBlock(block);
-        const par = S.SUMMERING[block.namn];
-        ritaVarden(block, [par.overskott, par.underskott]);
-        const huvud = huvudblankett();
-        if (huvud) ritaVarden(huvud.block, huvud.koder);
-      }
-      ritaKontroll();
-    },
-
-    'sru:lagg-till': (event, element) => {
-      const namn = element.value;
-      element.value = '';
-      if (!namn || !S.blankett(namn)) return;
-      state.block.push(nyttBlock(namn));
-      fyllDatum();
-      rita();
-      const om = S.beskrivning(namn);
-      notifyUser(`${namn}${om ? ' — ' + om.titel : ''} tillagd. Flera block av samma `
-        + 'blankett går att lägga till — delägaruppgifter lämnas ett block per delägare.',
-        { tone: 'success' });
-    },
-
-    'sru:alla': (event, element) => {
-      state.visaAlla = !!element.checked;
-      ritaValjaren();
-    },
-
-    'sru:ta-bort': (event, element) => {
-      state.block = state.block.filter(b => String(b.id) !== element.dataset.block);
-      rita();
-    },
-
-    'sru:importera': () => $('sru-import-input').click(),
-
-    'sru:import-fil': async (event) => {
-      const file = event.target.files && event.target.files[0];
-      event.target.value = '';
-      if (!file) return;
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const last = S.lasBlanketterSru(bytes);
-      if (last.fel.length && !last.block.length) {
-        return showFailureBanner(last.fel[0], 'error');
-      }
-      /*
-        Ett inläst block fyller ett tomt block av samma sort om det finns ett,
-        och läggs annars till. Utan det första fick man ett tomt INK2R bredvid
-        det inlästa, och två block av samma blankett i filen är en dubblett
-        som Skatteverket inte vill ha. Utan det andra gick det inte att läsa
-        in flera delägaruppgifter.
-      */
-      for (const b of last.block) {
-        const tomt = state.block.find(x => x.namn === b.namn && !egnaVarden(x));
-        if (tomt) { tomt.varden = b.varden; tomt.kallor = new Map(); }
-        else state.block.push(nyttBlock(b.namn, b.varden));
-      }
-      fyllDatum();
-      if (last.block[0] && last.block[0].period) {
-        const valj = $('sru-period');
-        if (valj) {
-          valj.dataset.rord = '1';
-          if (![...valj.options].some(o => o.value === last.block[0].period)) {
-            valj.insertAdjacentHTML('afterbegin',
-              `<option value="${last.block[0].period}">${last.block[0].period}</option>`);
-          }
-          valj.value = last.block[0].period;
-          state.period = valj.value;
-        }
-      }
-      if (last.identitet) {
-        const set = (id, v) => { const el = $(id); if (el && !el.value && v) el.value = v; };
-        set('sru-orgnr', last.identitet.orgnr);
-        set('sru-namn', last.identitet.namn);
-      }
-      rita();
-      notifyUser(`${last.block.length} blankettblock inlästa ur ${file.name}.`,
-                 { tone: 'success' });
-      if (last.fel.length) showFailureBanner(last.fel[0], 'error');
-    },
-
-    'sru:bygg': () => {
-      const filer = bygg();
-      if (filer.brister.length) {
-        showFailureBanner(filer.brister[0], 'error');
-        return;
-      }
-      state.filer = filer;
-      ritaFiler(filer);
-      for (const id of ['sru-hamta-info', 'sru-hamta-blanketter']) {
-        const knapp = $(id);
-        if (knapp) knapp.disabled = false;
-      }
-    },
-
-    'sru:hamta-info': () => hamta('INFO.SRU', state.filer && state.filer.info),
-    'sru:hamta-blanketter': () => hamta('BLANKETTER.SRU', state.filer && state.filer.blanketter),
-
-    'sru:rensa': () => {
-      state.book = null; state.rader = []; state.okopplade = [];
-      state.block = []; state.filer = null;
-      fyllListan(state.deklaration);
-      if ($('sru-file-input')) $('sru-file-input').value = '';
-      if ($('sru-filer')) $('sru-filer').hidden = true;
-      for (const id of ['sru-hamta-info', 'sru-hamta-blanketter']) {
-        const knapp = $(id);
-        if (knapp) knapp.disabled = true;
-      }
-      rita();
-    },
-  });
-
-  /*
-    Filerna ska vara ISO 8859-1 och heta precis INFO.SRU och BLANKETTER.SRU —
-    döps de om fungerar inte överföringen, vilket Skatteverket säger rakt ut.
-  */
-  function hamta(namn, text) {
-    if (!text) return;
-    KVOT_ARSRED_EXPORT.saveAs(
-      new Blob([S.latin1(text)], { type: 'text/plain' }), namn);
-  }
-
-  function mountDropZone() {
-    const zone = $('sru-drop');
-    if (!zone) return;
-    for (const type of ['dragenter', 'dragover']) {
-      zone.addEventListener(type, (e) => { e.preventDefault(); zone.classList.add('dragging'); });
-    }
-    for (const type of ['dragleave', 'drop']) {
-      zone.addEventListener(type, (e) => { e.preventDefault(); zone.classList.remove('dragging'); });
-    }
-    zone.addEventListener('drop', (event) => {
-      const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
-      if (file) lasSie(file).catch(error => reportFailure('sru.drop', error));
+  function fraga(titel, text, svar) {
+    const ruta = $('sru-fraga');
+    $('sru-fraga-titel').textContent = titel;
+    $('sru-fraga-text').textContent = text;
+    byt($('sru-fraga-svar'), `${svar.map(([id, ord], i) => `<button type="button" class="sru-knapp${i ? '' : ' primar'}" data-svar="${id}">${V.esc(ord)}</button>`).join('')}
+      <button type="button" class="sru-knapp" data-svar="">Avbryt</button>`);
+    ruta.returnValue = '';
+    ruta.showModal();
+    return new Promise(klar => {
+      const klick = (e) => {
+        const knapp = e.target.closest('[data-svar]');
+        if (knapp) ruta.close(knapp.dataset.svar);
+      };
+      ruta.addEventListener('click', klick);
+      ruta.addEventListener('close', () => {
+        ruta.removeEventListener('click', klick);
+        klar(ruta.returnValue);
+      }, { once: true });
     });
   }
 
-  function init() {
-    const valj = $('sru-deklaration');
-    if (valj) {
-      valj.innerHTML = D.DEKLARATIONER.map(d =>
-        `<option value="${d.id}">${kvotEscapeHtml(d.namn)} — ${kvotEscapeHtml(d.vem)}</option>`)
-        .join('');
-      state.deklaration = valj.value;
+  // ── Öppna filer ───────────────────────────────────────────────────────────
+
+  const hamtatUr = (gammalt, vad) => (vad.length ? `Hämtat ur arbetet för ${gammalt.period}: ${KVOT_SRU_KONTROLL.uppraknat(vad)}.`
+    : `Arbetet för ${gammalt.period} har inga belopp att hämta.`);
+
+  /* Utkastet först, sedan bokföringen: det som kommer efter läggs till det. */
+  const ORDNING = { utkast: 0, sie: 1, blanketter: 2, info: 3, '': 4 };
+
+  async function oppna(filer) {
+    const lasta = [];
+    for (const fil of filer) {
+      if (fil.size > STORST) {
+        showFailureBanner(`${fil.name} är större än 20 MB och öppnas inte.`);
+        continue;
+      }
+      const bytes = new Uint8Array(await fil.arrayBuffer());
+      const text = S.avkoda(bytes);
+      lasta.push({ namn: fil.name, bytes, text, slag: S.filslag(text) });
     }
-    ritaPerioder();
-    fyllListan(state.deklaration);
-    mountDropZone();
-    rita();
+    lasta.sort((a, b) => ORDNING[a.slag] - ORDNING[b.slag]);
+    for (const fil of lasta) await OPPNA[fil.slag](fil);
   }
 
-  return { init, state, bygg, rakna, perioder };
+  const OPPNA = {
+    '': (fil) => showFailureBanner(`${fil.namn} är inte en fil som sidan känner igen. Den läser SIE-filer, `
+      + 'BLANKETTER.SRU, INFO.SRU och utkast som är sparade härifrån.'),
+
+    utkast(fil) {
+      if (sparas) sparaNu();
+      let nytt;
+      try {
+        nytt = U.fristaende(U.packaUpp(JSON.parse(fil.text)));
+      } catch (fel) {
+        showFailureBanner(fel instanceof SyntaxError ? `${fil.namn} går inte att läsa som ett utkast.` : fel.message);
+        return;
+      }
+      byta(nytt, `${fil.namn} är öppnad.`);
+      ritaUtkasten();
+    },
+
+    async sie(fil) {
+      const { text, kodning } = KVOT_SRU_SIE.avkoda(fil.bytes);
+      const bok = KVOT_SRU_SIE.las(text);
+      if (bok.fel) {
+        showFailureBanner(`${fil.namn}: ${bok.fel}`);
+        return;
+      }
+      const konton = KVOT_SRU_SIE.konton(bok);
+      let grund = arbete;
+      let forra = null;
+      const skillnad = A.skiljer(arbete, bok);
+      if (skillnad) {
+        const ny = { ...A.nytt(skillnad === 'ar' ? arbete.deklaration : 'INK2', arbete.period), leverantor: arbete.leverantor };
+        const foljer = A.arForegangare(A.medBok(ny, bok, konton, fil.namn), arbete);
+        const svar = await fraga(skillnad === 'annan' ? 'Filen är från ett annat företag' : 'Filen är för ett annat år',
+          `${fil.namn} gäller ${[bok.namn, bok.ar && `året som slutar ${bok.ar.till}`].filter(Boolean).join(', ')}. `
+          + `Det du har påbörjat gäller ${[arbete.ident.namn, `året som slutar ${arbete.ar.till}`].filter(Boolean).join(', ')}.`
+          + (foljer ? ' Börjar du på en ny visas de beloppen som förra årets, och raderna du har valt för kontona gäller också i år.' : ''),
+          [['nytt', 'Börja på en ny deklaration'], ['behall', 'Behåll det jag har skrivit']]);
+        if (!svar) return;
+        /* Numret och namnet kommer ur filen: det är den som gäller. */
+        grund = svar === 'nytt' ? ny : { ...arbete, ident: { orgnr: '', namn: '' } };
+        if (svar === 'nytt' && foljer) forra = arbete;
+      }
+      const hade = !!arbete.bok || A.harEget(arbete);
+      let nytt = A.medBok(grund, bok, konton, fil.namn, kodning);
+      let hamtat = '';
+      if (forra) {
+        const { arbete: med, med: vad } = A.medForraArbetet(nytt, forra);
+        nytt = med;
+        hamtat = hamtatUr(forra, vad);
+      }
+      const schema = nytt.block.find(b => b.namn === S.deklaration(nytt.deklaration).rakenskapsschema);
+      const flik = schema ? schema.id : vy.flik;
+      if (hade) byta(nytt, [`${fil.namn} är inläst.`, hamtat].filter(Boolean).join(' '), flik);
+      else {
+        vy.flik = flik;
+        uppdatera(nytt);
+      }
+      ritaUtkasten();
+    },
+
+    async blanketter(fil) {
+      const { block, fel } = S.lasBlanketterSru(fil.text);
+      if (!block.length) {
+        showFailureBanner(`${fil.namn}: ${fel[0]}`);
+        return;
+      }
+      const perioder = [...new Set(block.map(b => b.period))].sort();
+      const aldre = perioder[perioder.length - 1] < arbete.period;
+      const paborjat = A.harInnehall(arbete);
+      let svar = 'oppna';
+      if (aldre || paborjat) {
+        svar = await fraga(`${fil.namn} är en deklaration för ${perioder.join(', ')}`,
+          aldre ? `Använd den som förra årets, så visas beloppen bredvid årets och det som ska föras vidare till ${arbete.period} föreslås. `
+            + 'Eller öppna den för att fortsätta på den.'
+            : sparaNu() === 'sparat' ? 'Det du har påbörjat ligger kvar som ett utkast om du öppnar filen.'
+              : 'Det du har påbörjat går förlorat om du öppnar filen. Spara det först som ett utkast, under Spara mer.',
+          aldre ? [['forra', 'Använd som förra årets'], ['oppna', 'Öppna den']] : [['oppna', 'Öppna den']]);
+      }
+      if (!svar) return;
+      if (svar === 'forra') {
+        byta(A.medForra(arbete, block, fil.namn), `${fil.namn} används som förra årets deklaration.`);
+        return;
+      }
+      const { arbete: nytt, utanfor } = A.oppnaBlanketter(block);
+      const leverantor = paborjat ? nytt.leverantor : arbete.leverantor;
+      byta({ ...nytt, leverantor }, [`${fil.namn} är öppnad.`,
+        utanfor.length ? `Den har också ${KVOT_SRU_KONTROLL.uppraknat(utanfor)}, som inte är med här.` : '', ...fel.slice(0, 2)].filter(Boolean).join(' '));
+      ritaUtkasten();
+    },
+
+    info(fil) {
+      byta(A.medInfo(arbete, S.lasInfoSru(fil.text)), `Uppgifterna om den som skickar är hämtade ur ${fil.namn}.`);
+    },
+  };
+
+  /* En fil som släpps var som helst på sidan öppnas. Utan det här går
+     webbläsaren till filen, och sidan är borta. */
+  function lyssnaPaSlapp() {
+    const harFiler = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    let slut = 0;
+    /* dragover kommer flera gånger i sekunden så länge filen är över sidan.
+       Att den har lämnat fönstret, eller att man ångrat sig, sägs inte alltid. */
+    const over = (ja) => {
+      clearTimeout(slut);
+      document.documentElement.classList.toggle('sru-slapp', ja);
+      if (ja) slut = setTimeout(over, 700, false);
+    };
+    document.addEventListener('dragover', (e) => {
+      if (!harFiler(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      over(true);
+    });
+    document.addEventListener('drop', (e) => {
+      if (!harFiler(e)) return;
+      e.preventDefault();
+      over(false);
+      if ($('sru-fraga').open) return;
+      oppna([...e.dataTransfer.files]).catch(fel => reportFailure('sru:oppna', fel));
+    });
+  }
+
+  // ── Fälten på bladet ──────────────────────────────────────────────────────
+
+  const falten = () => [...$('sru-blad').querySelectorAll('.sru-tabell input[type="text"], .sru-tabell select:not(.sru-flytta)')];
+  const cellen = (id, kod) => resultat.hamta(resultat.block.find(b => b.id === id), kod);
+  const auto = (kod) => (cellen(vy.flik, kod) || {}).auto || '';
+
+  function kommerIn(e) {
+    const el = e.target;
+    if (!/^(INPUT|TEXTAREA)$/.test(el.tagName) || el.type === 'checkbox' || el.type === 'radio') return;
+    const kod = el.closest('#sru-blad') && el.dataset.kod;
+    const b = arbete.block.find(x => x.id === vy.flik);
+    fokus = { el, kod, flik: vy.flik, fore: kod && b ? b.egna[kod] : undefined };
+  }
+
+  function lamnar(e) {
+    if (!fokus || e.target !== fokus.el) return;
+    const { el, kod, flik } = fokus;
+    fokus = null;
+    if (!vy.i) return;
+    vy.i = '';
+    if (kod && arbete.block.some(b => b.id === flik)) {
+      uppdatera(A.lamna(arbete, flik, kod, cellen(flik, kod)), { behall: true });
+      /* Texten är uppdaterad utom i ett fält som fortfarande har fokus, som när
+         man byter fönster. */
+      const cell = cellen(flik, kod);
+      const f = S.faltkod(arbete.block.find(b => b.id === flik).namn, kod, arbete.period);
+      if (cell && f && el.isConnected && el !== document.activeElement) el.value = V.visat(f, cell);
+      return;
+    }
+    uppdatera(arbete);
+  }
+
+  /** Visa en blankett. Sökningen gällde den förra, om inget annat sägs. */
+  function visaBlankett(id, { sok = '' } = {}) {
+    vy.flik = id;
+    vy.sok = sok;
+    uppdatera(arbete);
+    if ($('sru-sok')) $('sru-sok').value = sok;
+  }
+
+  /** Gå till ett fält, på vilken blankett det än står. */
+  function gaTill(block, kod) {
+    vy.ifyllda = false;
+    visaBlankett(block);
+    /* En kod som inte finns på blanketten har ingen ruta, bara en knapp. */
+    const el = $(`f-${block}-${kod}`) || document.querySelector(`#sru-blad [data-kod="${kod}"]`);
+    if (el) fram(el);
+  }
+
+  /** Visa ett element mitt i fönstret, sätt fokus och låt det synas. */
+  function fram(el) {
+    const gomd = el.closest('details');
+    if (gomd) gomd.open = true;
+    el.scrollIntoView({ block: 'center' });
+    el.focus({ preventScroll: true });
+    if (el.matches('input[type="text"]')) el.select();
+    const rad = el.closest('tr, .sru-falt, .sru-kort') || el;
+    rad.classList.remove('blink');
+    void rad.offsetWidth;
+    rad.classList.add('blink');
+  }
+
+  /* Vart en anmärkning leder när den inte gäller ett fält på en blankett. */
+  const MAL = { orgnr: 'sru-orgnr', period: 'sru-period', ar: 'sru-ar-till', k1: 'sru-k1', underlag: 'sru-valj',
+    blanketter: 'sru-lagg-till' };
+
+  function gaTillNot(n) {
+    if (n.block && n.block !== vy.flik) visaBlankett(n.block);
+    if (n.kod) gaTill(n.block, n.kod);
+    else if (n.mal === 'konton') {
+      const rad = document.querySelector('#sru-konton tr.fel select') || $('sru-konton');
+      rad.scrollIntoView({ block: 'center' });
+      rad.focus({ preventScroll: true });
+    } else if (n.mal === 'avstamning') $('sru-kort-avstamning').scrollIntoView({ block: 'nearest' });
+    else if (n.mal) {
+      const el = $(MAL[n.mal] || n.mal);
+      if (el) fram(el);
+    } else $('sru-blad').scrollIntoView({ block: 'start' });
+  }
+
+  // ── Hämta och spara ───────────────────────────────────────────────────────
+
+  function ner(namn, innehall, typ) {
+    const url = URL.createObjectURL(innehall instanceof Blob ? innehall : new Blob([innehall], { type: typ }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = namn;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  const TYP = 'application/octet-stream';
+
+  /* Safari hoppar över den andra av två nedladdningar i samma ögonblick. */
+  function hamta(vad) {
+    const { info, bytes } = filerna();
+    if (vad !== 'blanketter') ner('INFO.SRU', S.latin1(info), TYP);
+    if (vad === 'info') return;
+    if (vad === 'blanketter') ner('BLANKETTER.SRU', bytes, TYP);
+    else setTimeout(() => ner('BLANKETTER.SRU', bytes, TYP), 400);
+  }
+
+  /* En mapp: filerna får rätt namn även när det redan finns två med samma
+     namn, där en vanlig nedladdning blir "INFO (1).SRU". */
+  async function tillMapp() {
+    let mapp;
+    try {
+      mapp = await window.showDirectoryPicker({ id: 'sru', mode: 'readwrite' });
+    } catch (fel) {
+      if (fel.name === 'AbortError') return;
+      throw fel;
+    }
+    const { info, bytes } = filerna();
+    for (const [namn, data] of [['INFO.SRU', S.latin1(info)], ['BLANKETTER.SRU', bytes]]) {
+      const skriv = await (await mapp.getFileHandle(namn, { create: true })).createWritable();
+      await skriv.write(data);
+      await skriv.close();
+    }
+    besked(`INFO.SRU och BLANKETTER.SRU ligger i mappen ${mapp.name}.`);
+  }
+
+  const filnamn = (slut) => {
+    const namn = (arbete.ident.namn || 'deklaration').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+    return `${namn || 'deklaration'}-${arbete.period}${slut}`;
+  };
+
+  const skript = new Map();
+  function ladda(src, integrity) {
+    if (!skript.has(src)) {
+      skript.set(src, new Promise((klar, fel) => {
+        const s = document.createElement('script');
+        s.src = src;
+        if (integrity) { s.integrity = integrity; s.crossOrigin = 'anonymous'; }
+        s.onload = klar;
+        s.onerror = () => { skript.delete(src); fel(new Error(`${src} gick inte att hämta`)); };
+        document.head.append(s);
+      }));
+    }
+    return skript.get(src);
+  }
+
+  async function tillExcel() {
+    try {
+      /* xlsxwrite.js läser JSZip när den laddas, så ordningen är given. */
+      await ladda('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
+        'sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG');
+      await ladda('./resources/js/xlsxwrite.js?v=20261004');
+    } catch (fel) {
+      showFailureBanner('Excelfilen kunde inte skapas: det som skriver den gick inte att hämta. Är datorn uppkopplad?');
+      ignoreFailure('sru:excel', fel);
+      return;
+    }
+    ner(filnamn('.xlsx'), await KVOT_SRU_UNDERLAG.excel(underlag, resultat, noter, XlsxWriter));
+  }
+
+  const tillPapper = () => { $('sru-papper').innerHTML = KVOT_SRU_UNDERLAG.html(underlag, resultat, noter, idag()); };
+
+  const stangMenyn = () => { $('sru-spara-meny').open = false; };
+
+  // ── Handlingarna ──────────────────────────────────────────────────────────
+
+  registerActions({
+    // Underlaget
+    'sru:valj-fil': () => $('sru-fil').click(),
+    'sru:filer': (e, el) => {
+      const filer = [...el.files];
+      el.value = '';
+      return oppna(filer);
+    },
+    'sru:exempel': () => {
+      const { deklaration, period } = arbete;
+      const text = KVOT_SRU_EXEMPEL.sie(deklaration, period);
+      return OPPNA.sie({ namn: 'exempel.se', bytes: new TextEncoder().encode(text) });
+    },
+    'sru:ta-bort-fil': () => byta(A.utanBok(arbete), 'Bokföringen är borttagen. Det du har skrivit själv är kvar.'),
+    'sru:forra-arbetet': () => {
+      const gammalt = forraArbetet();
+      if (!gammalt) return;
+      const { arbete: nytt, med } = A.medForraArbetet(arbete, gammalt);
+      byta(nytt, hamtatUr(gammalt, med));
+    },
+    'sru:ta-bort-forra': () => byta({ ...arbete, forraFil: null }, 'Förra årets deklaration är borttagen.'),
+    'sru:deklaration': (e, el) => {
+      const nytt = A.medDeklaration(arbete, el.value);
+      if (A.harEget(arbete)) byta(nytt, 'Blanketterna är utbytta mot dem för den valda deklarationen.');
+      else uppdatera(nytt);
+    },
+    'sru:period': (e, el) => uppdatera(A.medPeriod(arbete, el.value)),
+    'sru:ident': (e, el) => {
+      vy.i = el.dataset.falt === 'orgnr' ? 'orgnr' : el.id;
+      uppdatera({ ...arbete, ident: { ...arbete.ident, [el.dataset.falt]: el.value } });
+    },
+    'sru:ar': (e, el) => {
+      const nytt = A.medAr(arbete, el.dataset.falt, el.value);
+      const datum = nytt.ar[el.dataset.falt];
+      if (datum) el.value = datum;
+      if (datum || !el.value.trim()) el.removeAttribute('aria-invalid');
+      else el.setAttribute('aria-invalid', 'true');
+      uppdatera(nytt);
+    },
+    'sru:k1': (e, el) => uppdatera({ ...arbete, k1: el.checked }),
+    'sru:flytta': (e, el) => uppdatera(A.flytta(arbete, el.dataset.konto, el.value)),
+    'sru:folj': (e, el) => uppdatera(A.flytta(arbete, el.dataset.konto, el.dataset.kod)),
+    'sru:alla-konton': () => { vy.allaKonton = !vy.allaKonton; uppdatera(arbete); },
+
+    // Blanketterna
+    'sru:flik': (e, el) => visaBlankett(el.dataset.block),
+    'sru:flik-tangent': (e, el) => {
+      const flikar = [...$('sru-flikar').children];
+      const i = flikar.indexOf(el);
+      const till = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: flikar.length - 1 }[e.key];
+      if (till === undefined) return;
+      e.preventDefault();
+      const mal = flikar[(till + flikar.length) % flikar.length];
+      visaBlankett(mal.dataset.block);
+      mal.focus();
+      mal.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    },
+    'sru:lagg-till': (e, el) => {
+      const namn = el.value;
+      el.value = '';
+      if (!namn) return;
+      const { arbete: nytt, id } = A.laggTill(arbete, namn);
+      vy.flik = id;
+      uppdatera(nytt);
+      $(`flik-${id}`).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    },
+    'sru:ta-bort-blankett': () => {
+      const b = resultat.block.find(x => x.id === vy.flik);
+      const i = arbete.block.findIndex(x => x.id === vy.flik);
+      const namn = V.namnet(resultat, b);
+      const fore = { arbete, flik: vy.flik };
+      const nytt = A.taBort(arbete, vy.flik);
+      vy.flik = (nytt.block[Math.min(i, nytt.block.length - 1)] || { id: '' }).id;
+      uppdatera(nytt);
+      besked(`${namn} är borttagen.`, fore);
+    },
+    'sru:annan': () => {
+      uppdatera(A.medIdent(arbete, vy.flik, { orgnr: '', namn: '' }));
+      $('blad-orgnr').focus();
+    },
+    'sru:annan-bort': () => uppdatera(A.medIdent(arbete, vy.flik, null)),
+    'sru:annan-skriv': (e, el) => {
+      vy.i = el.id;
+      const b = arbete.block.find(x => x.id === vy.flik);
+      uppdatera(A.medIdent(arbete, vy.flik, { ...b.ident, [el.dataset.falt]: el.value }));
+    },
+    'sru:sok': (e, el) => { vy.sok = el.value; uppdatera(arbete); },
+    'sru:sok-dar': (e, el) => {
+      visaBlankett(el.dataset.block, { sok: vy.sok });
+      $('sru-sok').focus();
+    },
+    'sru:ifyllda': (e, el) => { vy.ifyllda = el.checked; uppdatera(arbete); },
+    'sru:skriv': (e, el) => {
+      const { kod } = el.dataset;
+      if (el.tagName !== 'SELECT') vy.i = `${vy.flik}/${kod}`;
+      uppdatera(A.skriv(arbete, vy.flik, kod, el.value, auto(kod)));
+    },
+    'sru:kryss': (e, el) => uppdatera(A.kryssa(arbete, vy.flik, el.dataset.kod, el.checked, auto(el.dataset.kod))),
+    'sru:tangent': (e, el) => {
+      if (e.key === 'Escape' && fokus && vy.i) {
+        const { kod, flik, fore } = fokus;
+        e.preventDefault();
+        vy.i = '';
+        uppdatera(fore === undefined ? A.aterstall(arbete, flik, kod) : A.skriv(arbete, flik, kod, fore, auto(kod)));
+        const cell = cellen(flik, kod);
+        el.value = V.visat(S.faltkod(arbete.block.find(b => b.id === flik).namn, kod, arbete.period), cell);
+        el.select();
+        return;
+      }
+      const steg = { Enter: e.shiftKey ? -1 : 1, ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (!steg || e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      /* I samma kolumn: INK3R har två. */
+      const kolumn = (x) => x.closest('td').cellIndex;
+      const alla = falten().filter(x => kolumn(x) === kolumn(el));
+      const nasta = alla[alla.indexOf(el) + steg];
+      if (!nasta) return;
+      nasta.focus();
+      if (nasta.select) nasta.select();
+    },
+    'sru:mer': (e, el) => vaxla(el.dataset.kod),
+    'sru:rad': (e, el) => {
+      /* Raden runt fältet är också en knapp, för musen. */
+      if (e.target.closest('input, select, textarea, button, a, label') || String(getSelection())) return;
+      vaxla(el.dataset.kod);
+    },
+    'sru:ga': (e, el) => gaTill(el.dataset.block, el.dataset.kod),
+    'sru:aterstall': (e, el) => uppdatera(A.aterstall(arbete, vy.flik, el.dataset.kod)),
+    'sru:lika': (e, el) => uppdatera(A.kopieraKolumn(arbete, resultat, vy.flik, el.dataset.kod)),
+    'sru:kopiera-kolumn': () => byta(A.kopieraKolumn(arbete, resultat, vy.flik),
+      'Beloppen är kopierade till den andra kolumnen, där den var tom.'),
+
+    // Panelen
+    'sru:forslag': (e, el) => {
+      const { id, grupp } = el.dataset;
+      const godtagna = { ...arbete.godtagna };
+      if (el.type === 'radio') for (const p of resultat.forslag.find(g => g.id === grupp).poster) delete godtagna[p.id];
+      if (el.checked) godtagna[id] = true;
+      else delete godtagna[id];
+      uppdatera({ ...arbete, godtagna });
+    },
+    'sru:forslag-bort': (e, el) => {
+      const { [el.dataset.id]: _, ...godtagna } = arbete.godtagna;
+      uppdatera({ ...arbete, godtagna });
+    },
+    'sru:forslag-inget': (e, el) => {
+      const godtagna = { ...arbete.godtagna };
+      for (const p of resultat.forslag.find(g => g.id === el.dataset.grupp).poster) delete godtagna[p.id];
+      uppdatera({ ...arbete, godtagna });
+    },
+    'sru:not': (e, el) => gaTillNot(noter[Number(el.dataset.nr)]),
+    'sru:alla-noter': () => { vy.allaNoter = !vy.allaNoter; uppdatera(arbete); },
+    'sru:till-kort': (e, el) => $(el.dataset.mal).scrollIntoView({ block: 'start' }),
+
+    // Filerna
+    'sru:samma': (e, el) => {
+      const l = arbete.leverantor;
+      /* När rutan kryssas ur står det gemensamma numret kvar att ändra. */
+      uppdatera({ ...arbete, leverantor: el.checked ? { ...l, samma: true }
+        : { ...l, samma: false, orgnr: arbete.ident.orgnr, namn: arbete.ident.namn } });
+    },
+    'sru:lev': (e, el) => {
+      vy.i = el.id;
+      uppdatera({ ...arbete, leverantor: { ...arbete.leverantor, [el.dataset.falt]: el.value } });
+    },
+    'sru:hamta': (e, el) => { stangMenyn(); hamta(el.dataset.vad); },
+    'sru:mapp': tillMapp,
+    'sru:excel': () => { stangMenyn(); return tillExcel(); },
+    'sru:skriv-ut': () => { stangMenyn(); tillPapper(); window.print(); },
+    'sru:spara-utkast': () => {
+      stangMenyn();
+      ner(filnamn('.json'), JSON.stringify(U.packa(arbete, true), null, 1), 'application/json');
+    },
+    'sru:ateruppta': (e, el) => {
+      const p = U.sparade().find(x => x.id === el.dataset.id);
+      if (!p) { ritaUtkasten(); return; }
+      /* Det som är framme finns kvar bland utkasten, om det gick att spara. */
+      const fore = A.harInnehall(arbete) && sparaNu() !== 'sparat' ? { arbete, flik: vy.flik } : null;
+      ateruppta(p);
+      if (fore) besked('Det du höll på med gick inte att spara.', fore);
+    },
+    'sru:slang': (e, el) => {
+      const { id } = el.dataset;
+      const kvar = U.slang(id);
+      ritaUtkasten();
+      if (kvar) besked('Utkastet är slängt.', { ater: () => U.laggTillbaka(id, kvar) });
+    },
+    'sru:borja-om': () => {
+      const kvar = sparaNu() === 'sparat';
+      byta(A.nytt(arbete.deklaration, arbete.period),
+        `Sidan är tom igen.${kvar ? ' Det du höll på med ligger kvar som ett utkast.' : ''}`);
+      ritaUtkasten();
+      window.scrollTo(0, 0);
+    },
+    'sru:angra': () => {
+      if (!angra) return;
+      const { arbete: fore, flik, ny, ater } = angra;
+      if (ater) {
+        ater();
+        stangBesked();
+      } else {
+        const { id } = arbete;
+        vy.flik = flik;
+        uppdatera(fore);
+        /* Det ångrade arbetet ska inte ligga kvar bland utkasten. */
+        if (ny && id !== arbete.id) U.slang(id);
+      }
+      ritaUtkasten();
+    },
+    'sru:stang-besked': stangBesked,
+  });
+
+  /** Fortsätt på ett sparat arbete, med räkenskapsschemat eller den blankett som var framme. */
+  function ateruppta(p, flik = -1) {
+    const nytt = U.packaUpp(p);
+    const forst = nytt.block[flik] || nytt.block.find(b => b.namn === S.deklaration(nytt.deklaration).rakenskapsschema);
+    vy.flik = forst ? forst.id : '';
+    uppdatera(nytt, { spara: false });
+    ritaUtkasten();
+    if (nytt.deklaration === 'NE' && !nytt.ident.orgnr) besked('Personnummer sparas inte. Skriv det igen.');
+  }
+
+  function vaxla(kod) {
+    const id = `${vy.flik}/${kod}`;
+    if (!vy.oppna.delete(id)) vy.oppna.add(id);
+    uppdatera(arbete);
+  }
+
+  // ── Starten ───────────────────────────────────────────────────────────────
+
+  function init() {
+    byt($('sru-deklaration'), KVOT_SRU_DATA.DEKLARATIONER.map(d => `<option value="${d.id}">${V.esc(`${d.namn}: ${d.vem.charAt(0).toLowerCase()}${d.vem.slice(1)}`)}</option>`).join(''));
+    byt($('sru-perioder'), V.perioderna());
+    $('sru-mapp').hidden = typeof window.showDirectoryPicker !== 'function';
+    const forra = U.framme();
+    uppdatera(A.nytt('INK2', A.standardperiod(idag())), { spara: false });
+    if (forra) ateruppta(forra.utkast, forra.flik);
+    else ritaUtkasten();
+    lyssnaPaSlapp();
+    document.addEventListener('focusin', kommerIn);
+    document.addEventListener('focusout', lamnar);
+    $('sru-visa-filer').addEventListener('toggle', ritaForhandsvisning);
+    window.addEventListener('beforeprint', tillPapper);
+    window.addEventListener('storage', annanFlik);
+    window.addEventListener('pagehide', () => { if (sparas) sparaNu(); });
+    window.addEventListener('beforeunload', (e) => {
+      if (sparas) sparaNu();
+      /* Bara när arbetet verkligen går förlorat. */
+      if (sparat === 'nej' && A.harInnehall(arbete)) e.preventDefault();
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#sru-spara-meny')) stangMenyn();
+    });
+    $('sru-spara-meny').addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !$('sru-spara-meny').open) return;
+      stangMenyn();
+      $('sru-spara-meny').querySelector('summary').focus();
+    });
+  }
+
+  return { init, get arbete() { return arbete; }, get resultat() { return resultat; }, filerna };
 })();

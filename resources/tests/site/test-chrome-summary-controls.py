@@ -48,9 +48,9 @@ CONTROLS_IN_SUMMARIES = r"""(() => {
 FRAME = "document.getElementById('komp-frame').contentDocument"
 STEPS = {
     'inkomstdeklaration.html': [
-        # an extra form and a second INK2: both carry Ta bort
+        # an extra form and a second INK2
         "(() => { for (const n of ['N3B', 'INK2']) { const s = document.getElementById('sru-lagg-till'); s.value = n;"
-        " s.dispatchEvent(new Event('change', { bubbles: true })); } return document.querySelectorAll('.sru-ta-bort').length; })()",
+        " s.dispatchEvent(new Event('change', { bubbles: true })); } return document.querySelectorAll('.sru-flik').length; })()",
     ],
     'smui.html?example=students': [
         "(async () => { for (let i = 0; i < 600 && !(window.SM && SM.engine && ['ready', 'error'].includes(SM.engine.state)); i++)"

@@ -675,25 +675,17 @@ ${p('Styrelseledamot')}
 
     'inkomstdeklaration.html': [
         ('sru.static', """(() => ({
-          modul: typeof KVOT_SRU,
           deklarationer: [...document.querySelectorAll('#sru-deklaration option')].map(o => o.value),
-          perioder: document.querySelectorAll('#sru-period option').length,
-          /* Blanketterna i den valda deklarationen, med sina fältkodsantal ur
+          perioder: [...document.querySelectorAll('#sru-period option')].map(o => o.value),
+          flikar: [...document.querySelectorAll('.sru-flik b')].map(e => e.textContent),
+          /* Blanketterna i varje utgåva, med sina fältkodsantal ur
              Skatteverkets egna fältnamnstabeller. */
-          blanketter: [...document.querySelectorAll('.sru-blankett summary')]
-            .map(s => s.textContent.replace(/\\s+/g, ' ').trim()),
-          scopeItems: document.querySelectorAll('.ar-scope li').length,
-          /* Väljaren följer valet i steg 1: en enskild näringsidkares K6 har
-             inget i ett aktiebolags inlämning att göra, och INK3R hör till en
-             annan deklaration. Kryssrutan visar hela utgåvan ändå. */
+          blanketter: KVOT_SRU_DATA.UTGAVOR.map(u => u.id + ': ' + KVOT_SRU.blanketter(u.id)
+            .map(n => n + ' ' + KVOT_SRU.blankett(n, u.id).falt.length).join(', ')),
+          /* Deklarationens egna blanketter först, sedan de andra i två grupper. */
           valjare: [...document.querySelectorAll('#sru-lagg-till optgroup')]
             .map(g => g.label + ': ' + [...g.querySelectorAll('option')]
               .map(o => o.value).join(',')),
-          valjNot: document.getElementById('sru-valj-not').textContent,
-          /* Blankettnamnen är skrivna för hand i generatorn — fältnamns-
-             tabellen bär bara SKV-numret. */
-          beskrivningar: Object.keys(KVOT_SRU_DATA.BESKRIVNING).length,
-          ink2r: KVOT_SRU.beskrivning('INK2R'),
           /* Sekelsiffran är den tysta fällan: ett aktiebolag skrivs med 16
              först, en fysisk person med 19 eller 20. Utan den avvisas filen. */
           identitet: {
@@ -701,162 +693,131 @@ ${p('Styrelseledamot')}
             person: KVOT_SRU.identitet('8001019812'),
             redan: KVOT_SRU.identitet('165591620306')
           },
-          /* Konto 8999 hör till både vinst- och förlustraden; uppslagningen
-             måste lämna båda och låta beloppet avgöra. */
-          resultatkontot: KVOT_SRU.kopplingarFor('8999', KVOT_SRU_DATA.BAS.INK2),
           /* Beskattningsperioden bestäms av räkenskapsårets sista dag enligt
-             skatteförfarandelagen, inte av årtalet. Att gissa årtalet plus P4
-             gav en period som inte var öppen, och Skatteverkets besked var
-             bara att blankettypen var ogiltig. */
-          perioder: ['2026-04-30', '2026-06-30', '2026-08-31', '2026-09-01', '2025-12-31']
+             skatteförfarandelagen, inte av årtalet. En period som inte är
+             öppen avvisas med beskedet att blankettypen är ogiltig. */
+          periodFor: ['2026-04-30', '2026-06-30', '2026-08-31', '2026-09-01', '2025-12-31']
             .map(d => d + '=' + KVOT_SRU.periodFor(d)),
-          oppning: KVOT_SRU.oppning('2026P2'),
-          hamtaAvstangd: document.getElementById('sru-hamta-info').disabled
+          tider: KVOT_SRU.tider('2026P2'),
+          uppslag: [...document.querySelectorAll('.sru-uppslag summary')].map(e => e.textContent),
+          hamtaAvstangd: document.getElementById('sru-hamta').disabled
         }))()"""),
 
         ('sru.bygg', """(async () => {
           const sie = %s;
+          const nar = async (vad) => {
+            for (let i = 0; i < 200 && !vad(); i++) await new Promise(r => setTimeout(r, 50));
+          };
+          const rent = (t) => (t || '').replace(/\\s+/g, ' ').trim();
+          const lista = (s) => [...document.querySelectorAll(s)]
+            .map(e => e.className + ': ' + rent(e.textContent));
+
           const dt = new DataTransfer();
           dt.items.add(new File([sie], 'bok.se', { type: 'text/plain' }));
-          const input = document.getElementById('sru-file-input');
+          const input = document.getElementById('sru-fil');
           input.files = dt.files;
           input.dispatchEvent(new Event('change', { bubbles: true }));
-          await new Promise(r => setTimeout(r, 600));
+          await nar(() => KVOT_SRU_UI.arbete.bok);
 
-          const schema = [...document.querySelectorAll('.sru-blankett')]
-            .find(d => d.querySelector('summary b').textContent === 'INK2R');
-          const rader = [...schema.querySelectorAll('tbody tr')]
-            .filter(tr => tr.querySelector('input').value)
-            .map(tr => tr.children[0].textContent + '=' + tr.querySelector('input').value
-                       + ' (' + tr.children[4].textContent + ')');
-
-          const set = (id, v) => { const el = document.getElementById(id); el.value = v;
-            el.dispatchEvent(new Event('input', { bubbles: true })); };
-          set('lev-adress', 'Valhallagatan 16');
-          set('lev-postnr', '75334');
-          set('lev-postort', 'Uppsala');
-          set('lev-kontakt', 'Anna Andersson');
-
-          document.querySelector('[data-on-click="sru:bygg"]').click();
-          await new Promise(r => setTimeout(r, 200));
-          const filer = [...document.querySelectorAll('#sru-filer pre')].map(p => p.textContent);
-
-          /* Filen ska vara ISO 8859-1 med CRLF, inte UTF-8 — ett ö som blir
-             två byte gör filen oläslig för Skatteverket. */
-          const bytes = KVOT_SRU.latin1('Ekström\\r\\n');
-
-          /* Vinst eller förlust på 3.26/3.27 var fel på första försöket, och
-             felet syntes inte på annat sätt än att en annan fältkod stod i
-             filen. Konto 8999 debiteras vid vinst, tvärtemot alla andra
-             resultatkonton, så båda utfallen prövas med belopp. */
-          const par = (saldo) => {
-            const v = KVOT_SRU.faltvarden(
-              [{ konto: '8999', namn: 'Årets resultat', typ: 'resultat', res: saldo, ub: 0 }],
-              'INK2').varden;
-            return [...v].map(([k, b]) => k + '=' + b).join(',') || 'inget';
+          /* De ifyllda raderna på en blankett, med varifrån beloppen kommer. */
+          const visa = (namn) => [...document.querySelectorAll('.sru-flik')]
+            .find(e => e.querySelector('b').textContent === namn).click();
+          const varden = (tr) => [...tr.querySelectorAll('td.b :is(input, select)')]
+            .map(e => (e.type === 'checkbox' ? (e.checked ? 'X' : '') : e.value))
+            .filter(Boolean).join('|');
+          const blad = (namn) => {
+            visa(namn);
+            return [...document.querySelectorAll('#sru-blad .sru-rad')].filter(varden)
+              .map(tr => rent(tr.querySelector('.p').textContent) + ' ' + tr.dataset.kod + '='
+                + rent(varden(tr)) + ' (' + rent((tr.querySelector('.s') || {}).textContent) + ')');
           };
+          const falt = (kod) => document.querySelector('#sru-blad input[data-kod="' + kod + '"]');
+          const skriv = (el, v) => {
+            el.focus();
+            el.value = v;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.blur();
+          };
+          const blanketter = { INK2: blad('INK2'), INK2R: blad('INK2R'), INK2S: blad('INK2S') };
+          const avstamning = lista('.sru-avstamning > li');
 
-          /*
-            Justeringssidan fylls så långt det går mekaniskt: årets resultat
-            och den bokförda skatten flyttas från räkenskapsschemat, och sista
-            raden summeras ur de andra med blankettens egna tecken. Resten är
-            bedömningar och ska stå tomma.
-          */
-          const s2 = [...document.querySelectorAll('.sru-blankett')]
-            .find(d => d.querySelector('summary b').textContent === 'INK2S');
-          const justering = [...s2.querySelectorAll('tbody tr')]
-            .filter(tr => tr.querySelector('input').value)
-            .map(tr => tr.children[0].textContent + '=' + tr.querySelector('input').value
-                       + ' (' + tr.children[4].textContent + ')');
-          /* Och summan ska följa med när något skrivs in ovanför. */
-          const ejAvdragsgill = s2.querySelector('input[data-kod="7653"]');
-          ejAvdragsgill.value = '5000';
-          ejAvdragsgill.dispatchEvent(new Event('input', { bubbles: true }));
-          const efterJustering = s2.querySelector('input[data-kod="7670"]').value;
+          skriv(document.getElementById('lev-adress'), 'Valhallagatan 16');
+          skriv(document.getElementById('lev-postnr'), '75334');
+          skriv(document.getElementById('lev-postort'), 'Uppsala');
+          skriv(document.getElementById('lev-kontakt'), 'Anna Andersson');
+          const anmarkningar = lista('.sru-noter li');
 
-          /*
-            Huvudblanketten hämtar två tal ur justeringssidan — INK2S 4.15
-            säger själv att överskottet flyttas till punkt 1.1 — och ska följa
-            med samma tangenttryckning. Räkenskapsårets datum fylls på varje
-            blankett som har fältkoderna, men ett block som bara bär sina två
-            datum har inget att lämna och ska inte komma med i filen.
-          */
-          const s1 = [...document.querySelectorAll('.sru-blankett')]
-            .find(d => d.querySelector('summary b').textContent === 'INK2');
-          const huvud = [...s1.querySelectorAll('tbody tr')]
-            .filter(tr => tr.querySelector('input').value)
-            .map(tr => tr.children[0].textContent + '=' + tr.querySelector('input').value
-                       + ' (' + tr.children[4].textContent + ')');
+          /* Klockslaget i filerna är när de gjordes. */
+          const utanTid = (t) => t.replace(/ \\d{8} \\d{6}(?=\\r)/g, ' (tid)');
+          const filer = KVOT_SRU_UI.filerna();
 
-          /*
-            Delägaruppgifter ska lämnas ett #BLANKETT per delägare, vilket
-            Skatteverket är uttrycklig med. Blanketterna hålls därför som en
-            lista och inte som en karta per namn — en karta kan inte bära två
-            av samma.
-          */
-          const valjTill = document.getElementById('sru-lagg-till');
-          /* INK4DU hör till en annan deklaration och syns inte i urvalet för
-             INK2 — hela utgåvan måste visas först. */
-          const utanAlla = !!valjTill.querySelector('option[value="INK4DU"]');
-          const kryss = document.getElementById('sru-alla');
-          kryss.checked = true;
-          kryss.dispatchEvent(new Event('change', { bubbles: true }));
-          for (let i = 0; i < 2; i++) {
-            valjTill.value = 'INK4DU';
-            valjTill.dispatchEvent(new Event('change', { bubbles: true }));
+          /* Summan i 4.15 och beloppet som förs till huvudblanketten följer med
+             det som skrivs på justeringssidan. */
+          visa('INK2S');
+          skriv(falt('7653'), '5000');
+          const efter = { ink2s: falt('7670').value };
+          visa('INK2');
+          efter.ink2 = falt('7104').value;
+
+          /* Delägaruppgifter ska lämnas ett #BLANKETT per delägare. */
+          const valj = document.getElementById('sru-lagg-till');
+          for (const belopp of ['1000', '1001']) {
+            valj.value = 'INK4DU';
+            valj.dispatchEvent(new Event('change', { bubbles: true }));
+            skriv(falt('8101'), belopp);
           }
-          const duBlock = [...document.querySelectorAll('.sru-blankett')]
-            .filter(d => d.querySelector('summary b').textContent === 'INK4DU');
-          duBlock.forEach((d, i) => {
-            const inp = d.querySelector('tbody input');
-            inp.value = String(1000 + i);
-            inp.dispatchEvent(new Event('input', { bubbles: true }));
-          });
-
-          /* Filen byggdes innan blocken fanns, så den måste byggas om. */
-          document.querySelector('[data-on-click="sru:bygg"]').click();
-          await new Promise(r => setTimeout(r, 200));
-          const filerEfter = [...document.querySelectorAll('#sru-filer pre')].map(p => p.textContent);
-
-          /* Och en fil ska gå att läsa tillbaka. */
-          const rad = ['#BLANKETT INK2S-2025P4', '#IDENTITET 165591620306 20251101 090000',
-                       '#UPPGIFT 7650 12000', '#BLANKETTSLUT', '#FIL_SLUT'].join('\\r\\n');
-          const last = KVOT_SRU.lasBlanketterSru(rad);
-          const inlast = last.block.map(b => b.namn + '-' + b.period + ':'
-            + [...b.varden].map(([k, v]) => k + '=' + v).join(','));
+          const flikar = [...document.querySelectorAll('.sru-flik b')].map(e => e.textContent);
+          const duIFilen = (KVOT_SRU_UI.filerna().blanketter.match(/#BLANKETT INK4DU/g) || []).length;
 
           /* Fel period ska påpekas här, inte av Skatteverket. */
-          const valj = document.getElementById('sru-period');
-          valj.value = '2026P4';
-          valj.dispatchEvent(new Event('change', { bubbles: true }));
-          const felPeriod = document.getElementById('sru-periodnot').textContent
-            .replace(/\\s+/g, ' ').trim();
-          valj.value = KVOT_SRU.periodFor('2026-06-30');
-          valj.dispatchEvent(new Event('change', { bubbles: true }));
+          const period = document.getElementById('sru-period');
+          const ratt = period.value;
+          period.value = '2026P4';
+          period.dispatchEvent(new Event('change', { bubbles: true }));
+          const felPeriod = lista('.sru-noter li.fel');
+          period.value = ratt;
+          period.dispatchEvent(new Event('change', { bubbles: true }));
+
+          /* Konto 8999 debiteras vid vinst, tvärtemot alla andra resultat-
+             konton, och hör till både vinst- och förlustraden: saldot avgör. */
+          const par = (saldo) => [...KVOT_SRU_KOPPLING.koppla(
+            [{ konto: '8999', namn: 'Årets resultat', slag: 'resultat', saldo, forra: 0, sru: [] }],
+            { deklaration: 'INK2', period: '2026P4', k1: false, kontoval: {} }).varden]
+            .map(([k, v]) => k + '=' + v.belopp).join(',') || 'inget';
+
+          /* En fil ska gå att läsa tillbaka. */
+          const last = KVOT_SRU.lasBlanketterSru(['#BLANKETT INK2S-2025P4',
+            '#IDENTITET 165591620306 20251101 090000', '#UPPGIFT 7650 12000',
+            '#BLANKETTSLUT', '#FIL_SLUT'].join('\\r\\n'));
+
+          /* Arbetet ligger kvar i webbläsaren, tills provet tar bort det. */
+          const plats = KVOT_SRU_UTKAST.PLATS + KVOT_SRU_UI.arbete.id;
+          await nar(() => localStorage.getItem(plats));
+          await new Promise(r => setTimeout(r, 1000));
+          const sparat = !!localStorage.getItem(plats);
+          localStorage.removeItem(plats);
 
           return {
+            arbete: [KVOT_SRU_UI.arbete.deklaration, ratt, KVOT_SRU_UI.arbete.ident.orgnr],
+            blanketter,
+            avstamning,
+            anmarkningar,
+            info: utanTid(filer.info),
+            blanketterSru: utanTid(filer.blanketter),
+            /* ISO 8859-1 med CRLF: ett ö som blir två byte gör filen oläslig
+               för Skatteverket. */
+            latin1: [...KVOT_SRU.latin1('Ekström\\r\\n')].join(','),
+            efter,
+            flikar,
+            duIFilen,
+            felPeriod,
             vinst: par(120000),
             forlust: par(-45000),
-            felPeriod,
-            justering,
-            efterJustering,
-            huvud,
-            utanAlla,
-            inlast,
+            inlast: last.block.map(b => b.namn + '-' + b.period + ':'
+              + [...b.varden].map(([k, v]) => k + '=' + v).join(',')),
             inlastFel: last.fel,
-            delagarblock: duBlock.length,
-            period: document.getElementById('sru-period').value,
-            rader,
-            okopplade: document.getElementById('sru-okopplade').hidden
-              ? 'inga' : document.getElementById('sru-okopplade').textContent.trim(),
-            kontroll: document.getElementById('sru-kontroll').textContent
-              .replace(/\\s+/g, ' ').trim(),
-            info: filer[0],
-            blanketter: filer[1],
-            latin1: [...bytes].join(','),
-            hamtaAvstangd: document.getElementById('sru-hamta-info').disabled,
-            /* Varje delägare ska ha ett eget blankettblock i filen. */
-            duIFilen: (filerEfter[1].match(/#BLANKETT INK4DU/g) || []).length
+            hamtaAvstangd: document.getElementById('sru-hamta').disabled,
+            sparat
           };
         })()""" % json.dumps(SIE_FIXTURE)),
     ],
