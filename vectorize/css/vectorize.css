@@ -3,7 +3,8 @@
 
    Wide: the image and the settings in a column on the left, the two panes
    (original, vector) side by side on the right. Narrow: the image, then the
-   panes one above the other, then the settings, and the page scrolls.
+   panes one above the other, then the settings, and the page scrolls, with the
+   vector staying in view over the settings.
    ========================================================================== */
 
 .vz-content { overflow: hidden; }
@@ -22,6 +23,8 @@
 /* The checker stands for a transparent page, and the result is usually dark
    lines: it stays light in the dark theme too, only a little dimmer. */
 [data-theme="dark"] .vz { --vz-ck-a: #e4e7ea; --vz-ck-b: #d3d8dd; }
+/* Hidden is hidden, also for what is laid out as a row or a grid. */
+.vz [hidden], .vz-dialog [hidden] { display: none !important; }
 
 .vz-input, .vz-settings {
   background: var(--bg-surface);
@@ -29,13 +32,15 @@
   padding: 14px 16px;
 }
 .vz-input { grid-area: input; border-bottom: 1px solid var(--border-color); }
-.vz-settings { grid-area: settings; overflow-y: auto; padding-bottom: 22px; }
-.vz-main { grid-area: main; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.vz-settings { grid-area: settings; overflow-y: auto; padding: 12px 16px 20px; }
+.vz-main { grid-area: main; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.vz-panes { grid-row: 3; }
 
 .vz-h { font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-secondary); margin: 0 0 8px; }
-/* The column's first line: its heading and, at its right, the full window's
-   buttons (kvot-fullwin.js); in the full window the kvot mark, home, before it. */
-.vz-head { display: flex; align-items: center; gap: 4px; min-height: 28px; margin: -6px -8px 2px 0; }
+/* The column's first line: its heading and, at its right, the (i) and the
+   full window's buttons (kvot-fullwin.js); in the full window the kvot mark,
+   home, before it. */
+.vz-head { display: flex; align-items: center; gap: 6px; min-height: 28px; margin: -6px -8px 4px 0; }
 .vz-head > .vz-h { flex: 1 1 auto; margin: 0; }
 .vz-head > .kvot-fullwin-home { margin-left: -4px; }
 .vz-lead { margin: 0 0 10px; color: var(--text-secondary); line-height: 1.45; }
@@ -58,7 +63,12 @@ kbd {
   background: var(--input-bg); color: var(--input-text);
 }
 .vz-url input:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.vz-source { margin: 10px 0 0; color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
+.vz-source { margin-top: 10px; }
+.vz-source p { margin: 0 0 8px; color: var(--text-secondary); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+/* With a picture open, how to get one in is said shorter. */
+.vz-has .vz-input > .vz-lead { display: none; }
+.vz-has .vz-url { margin-top: 8px; }
+.vz-has .vz-url label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ── Buttons ─────────────────────────────────────────────────────────────── */
 
@@ -69,7 +79,7 @@ kbd {
   background: var(--bg-primary); color: var(--text-primary); cursor: pointer;
 }
 .vz-btn:hover:not(:disabled) { border-color: var(--accent-line); }
-.vz-btn:focus-visible, .vz-iconbtn:focus-visible, .vz-zoomval:focus-visible, .vz-seg button:focus-visible {
+.vz-btn:focus-visible, .vz-iconbtn:focus-visible, .vz-zoomval:focus-visible, .vz-seg button:focus-visible, .vz-strip:focus-visible {
   outline: 2px solid var(--accent-line); outline-offset: 2px;
 }
 .vz-btn:disabled { opacity: .5; cursor: default; }
@@ -77,62 +87,156 @@ kbd {
 .vz-btn-go:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
 .vz-btn-quiet { background: transparent; border-color: var(--border-color); }
 .vz-btn-sm { min-height: 30px; padding: 2px 11px; }
+.vz-btn[aria-pressed="true"] { border-color: var(--accent-line); color: var(--accent-text); font-weight: 600; }
+.vz-linkbtn {
+  font: inherit; border: 0; padding: 0; background: none; cursor: pointer;
+  color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px;
+}
+.vz-linkbtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.vz-linkbtn:disabled { color: var(--text-muted); text-decoration: none; cursor: default; }
+
+/* A button that opens a menu. */
+.vz-menu-btn::after {
+  content: ""; border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; flex: none;
+}
+
+/* ── Menus ───────────────────────────────────────────────────────────────── */
+
+/* Popovers: over everything, and shut by a press elsewhere. vectorize.js puts
+   each by its button; until then it is not to be seen. */
+.vz-menu {
+  position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 200px; max-width: calc(100vw - 12px); box-sizing: border-box;
+  border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary);
+  box-shadow: 0 8px 24px var(--shadow-color); font: 14px var(--font-sans);
+}
+.vz-menu:not(.vz-menu-placed) { visibility: hidden; }
+.vz-menu:not(.vz-menu-swatches) button {
+  display: flex; align-items: baseline; width: 100%; padding: 7px 10px; border: 0; border-radius: 5px;
+  background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer;
+}
+.vz-menu button[data-hint]::after { content: attr(data-hint); margin-left: auto; padding-left: 22px; color: var(--text-muted); font-size: 12.5px; }
+.vz-menu:not(.vz-menu-swatches) button:hover:not(:disabled), .vz-menu:not(.vz-menu-swatches) button:focus-visible { background: var(--bg-surface); outline: none; }
+.vz-menu button:disabled { opacity: .5; cursor: default; }
+.vz-menu-sep { height: 1px; margin: 4px 6px; background: var(--border-color); }
+.vz-menu-swatches { min-width: 0; max-width: 236px; padding: 9px; }
+.vz-menu-swatches:popover-open { display: flex; flex-wrap: wrap; gap: 7px; }
 
 /* ── Settings ────────────────────────────────────────────────────────────── */
 
-.vz-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.vz-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .vz-settings-head .vz-h { margin: 0; }
 .vz select {
   font: inherit; height: 30px; padding: 0 6px; max-width: 100%;
   border: 1px solid var(--input-border); border-radius: var(--radius);
   background: var(--input-bg); color: var(--input-text);
 }
-#vz-preset { min-width: 0; flex: 0 1 190px; }
+#vz-preset { min-width: 0; flex: 0 1 196px; }
 
-.vz-group { border: 0; padding: 0; margin: 14px 0 0; min-width: 0; }
-.vz-trace .vz-check { margin: 0 0 6px; }
-.vz-trace .vz-check:has(input:checked) { font-weight: 600; }
-/* A setting the chosen way of tracing does not use. */
-.vz-field.vz-off > label, .vz-field.vz-off > input { opacity: .5; }
-.vz-group legend {
-  padding: 0; margin-bottom: 6px; font-weight: 600; color: var(--text-primary);
-}
-.vz-field { margin: 0 0 10px; }
-.vz-field label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-.vz-field output { font-family: var(--font-mono); font-size: 12.5px; color: var(--text-secondary); }
-.vz-field input[type="range"] { width: 100%; margin: 4px 0 0; }
+.vz-group { margin: 13px 0 0; }
+.vz-group-h { margin: 0 0 5px; font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--text-primary); }
+.vz-group > .vz-check { margin: 0 0 5px; }
+.vz-group > .vz-check:has(input[type="radio"]:checked) { font-weight: 600; }
+.vz-line { margin-bottom: 6px; }
+/* A setting: its name and value, with the (i) at the end, over its slider. */
+.vz-field { margin: 0 0 7px; }
+.vz-field output, .vz-strip output { font-family: var(--font-mono); font-size: 12.5px; color: var(--text-secondary); }
+.vz-field .vz-linkbtn { font-size: 13px; margin-right: 4px; }
+.vz-field input[type="range"] { display: block; width: 100%; margin: 3px 0 0; }
+/* On a dark page a lighter accent: too near the slider's dark track, and the
+   browser draws the whole slider as on a light page, its track white. */
+[data-theme="dark"] .vz input[type="range"] { accent-color: var(--accent-text); }
 .vz-hint { margin: 2px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--text-muted); }
 .vz-check { display: flex; align-items: center; gap: 7px; cursor: pointer; }
-.vz-out-row { gap: 14px; }
+.vz-check input { flex: none; margin: 0; }
+.vz-out-row { gap: 8px 14px; margin-bottom: 8px; }
 .vz-inline { display: inline-flex; align-items: center; gap: 7px; }
 .vz input[type="color"] {
   width: 38px; height: 28px; padding: 1px; cursor: pointer;
   border: 1px solid var(--input-border); border-radius: var(--radius); background: var(--input-bg);
 }
-#vz-reset { margin-top: 16px; }
+.vz input[type="color"]:disabled { opacity: .4; cursor: default; }
+.vz-size-row { gap: 6px; margin-bottom: 8px; }
+.vz-size-row input {
+  font: inherit; width: 90px; height: 30px; padding: 0 8px; box-sizing: border-box;
+  border: 1px solid var(--input-border); border-radius: var(--radius); background: var(--input-bg); color: var(--input-text);
+}
+.vz-size-row input:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.vz-size-row input[aria-invalid="true"] { border-color: #d6322c; outline-color: #d6322c; }
+.vz-size-row output { color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+#vz-reset { margin-top: 14px; }
+
+/* ── The colours of a picture ────────────────────────────────────────────── */
+
+.vz-colours { margin: 10px 0 0; padding: 10px 0 12px; border-block: 1px solid var(--border-color); }
+.vz-count { display: flex; align-items: center; gap: 6px; }
+.vz-count > :first-child { margin-right: auto; font-weight: 600; }
+.vz-count output { min-width: 56px; text-align: center; font-family: var(--font-mono); font-size: 12.5px; color: var(--text-secondary); white-space: nowrap; }
+.vz-count .vz-iconbtn { width: 28px; min-height: 28px; font-size: 16px; }
+.vz-count .vz-btn { min-height: 28px; padding: 1px 9px; }
+.vz-swatches { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.vz-swatches:empty { display: none; }
+.vz-swatch {
+  position: relative; flex: none; box-sizing: border-box; width: 30px; height: 30px; padding: 0; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--c, #000) 60%, #7d8894); border-radius: 7px; background: var(--c, #000);
+}
+.vz-swatch:hover { border-color: var(--accent-line); }
+.vz-swatch:focus-visible, .vz-swatch[aria-pressed="true"] { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+/* The black lines: a line on the paper. */
+.vz-swatch-lines { background: #fff; }
+.vz-swatch-lines::before { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 5px; margin-top: -2.5px; border-radius: 3px; background: var(--c, #000); transform: rotate(-38deg); }
+/* The paper: a corner of it folded. */
+.vz-swatch-paper::after {
+  content: ""; position: absolute; right: -1px; bottom: -1px; border: 5.5px solid; border-radius: 0 0 6px 0;
+  border-color: #9aa3ad var(--bg-surface) var(--bg-surface) #9aa3ad;
+}
+/* One left out: nothing there, and a stroke of what it was. */
+.vz-swatch-out { background: repeating-conic-gradient(#fff 0 25%, #dfe3e7 0 50%) 0 0 / 10px 10px; }
+.vz-swatch-out::before { content: ""; position: absolute; left: -1px; right: -1px; top: 50%; height: 3px; margin-top: -1.5px; background: var(--c, #000); outline: 1px solid rgba(255, 255, 255, .8); transform: rotate(-45deg); }
+.vz-swatch-box { margin-top: 10px; }
+.vz-swatch-box p { margin: 0 0 7px; font-size: 13px; color: var(--text-secondary); }
+.vz-swatch-box .vz-row { gap: 7px; }
+.vz-swatch-box input[type="color"] { height: 30px; }
 
 /* ── The bar over the panes ──────────────────────────────────────────────── */
 
 .vz-bar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
   padding: 8px 12px; border-bottom: 1px solid var(--border-color); background: var(--bg-primary);
 }
+.vz-save { margin-left: auto; flex-wrap: nowrap; }
 .vz-spacer { flex: 1 1 auto; }
 .vz-seg { display: inline-flex; border: 1px solid var(--input-border); border-radius: var(--radius); overflow: hidden; }
 .vz-seg button {
-  font: inherit; min-height: 30px; padding: 2px 11px; border: 0; cursor: pointer;
+  font: inherit; min-height: 30px; padding: 2px 11px; border: 0; cursor: pointer; white-space: nowrap;
   background: transparent; color: var(--text-primary);
 }
+.vz-seg button:focus-visible { outline-offset: -3px; }
 .vz-seg button + button { border-left: 1px solid var(--input-border); }
 .vz-seg button[aria-pressed="true"] { background: var(--accent-fill); color: #fff; }
+.vz-seg button[aria-pressed="true"]:focus-visible { outline-color: #fff; }
 .vz-zoom { display: inline-flex; align-items: center; gap: 4px; }
+.vz-zoom .kvot-info-slot, .vz-save .kvot-info-slot { margin-left: 4px; }
 .vz-iconbtn, .vz-zoomval {
   font: inherit; min-height: 30px; border: 1px solid var(--border-color); border-radius: var(--radius);
   background: transparent; color: var(--text-primary); cursor: pointer;
 }
-.vz-iconbtn { width: 30px; font-size: 17px; line-height: 1; }
-.vz-zoomval { min-width: 62px; font-family: var(--font-mono); font-size: 12.5px; }
-.vz-iconbtn:hover, .vz-zoomval:hover { border-color: var(--accent-line); }
+.vz-iconbtn { width: 30px; padding: 0; font-size: 17px; line-height: 1; }
+.vz-iconbtn:disabled { opacity: .45; cursor: default; }
+.vz-zoomval { min-width: 58px; font-family: var(--font-mono); font-size: 12.5px; }
+.vz-iconbtn:hover:not(:disabled), .vz-zoomval:hover { border-color: var(--accent-line); }
+.vz-iconbtn svg, .vz-seg-tools svg {
+  width: 15px; height: 15px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* What would suit the picture: one line, with a button or two and a cross. */
+.vz-offer {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--border-color); background: color-mix(in oklab, var(--accent-fill) 9%, var(--bg-primary)); color: var(--text-primary);
+}
+.vz-offer-close { margin-left: auto; width: 28px; height: 28px; padding: 0; border: 0; background: none; font-size: 18px; line-height: 1; color: var(--text-secondary); cursor: pointer; }
+.vz-offer-close:hover { color: var(--text-primary); }
+.vz-offer-close:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 
 /* ── The panes ───────────────────────────────────────────────────────────── */
 
@@ -140,6 +244,8 @@ kbd {
   position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
   background: var(--border-color); min-height: 0;
 }
+.vz-panes.vz-solo { grid-template-columns: 1fr; }
+.vz-panes.vz-solo > #vz-pane-src { display: none; }
 .vz-pane {
   position: relative; overflow: hidden; min-height: 0;
   background: var(--bg-secondary); touch-action: none; cursor: grab;
@@ -147,6 +253,7 @@ kbd {
 }
 .vz-pane.vz-grabbing { cursor: grabbing; }
 .vz-pane > canvas, .vz-pane > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.vz-pane > #vz-dots { pointer-events: none; }
 .vz-ck-a { fill: var(--vz-ck-a); }
 .vz-ck-b { fill: var(--vz-ck-b); }
 .vz-pane-label {
@@ -164,72 +271,92 @@ kbd {
 @media (prefers-reduced-motion: reduce) { .vz-busy::before { animation: none; } }
 
 .vz-empty {
-  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 4px; padding: 24px; text-align: center; background: var(--bg-secondary); color: var(--text-secondary);
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center;
+  gap: 4px; padding: 24px; overflow-y: auto; text-align: center; background: var(--bg-secondary); color: var(--text-secondary);
 }
-.vz-empty[hidden] { display: none; }
-.vz-empty > svg { color: var(--text-muted); margin-bottom: 6px; }
-.vz-empty p { margin: 0 0 6px; max-width: 30em; line-height: 1.5; }
-.vz-empty-title { font-size: 20px; font-weight: 600; color: var(--text-primary); }
+.vz-empty > svg { flex: none; color: var(--text-muted); margin-bottom: 6px; }
+.vz-empty p { margin: 0 0 6px; max-width: 32em; line-height: 1.5; }
+.vz-empty .vz-empty-title { font-size: 20px; font-weight: 600; color: var(--text-primary); }
 .vz-empty .vz-row { margin-top: 8px; }
+.vz-empty .vz-try { margin-top: 14px; }
+/* What was left the last time. */
+.vz-kept { margin-top: 16px; padding: 12px 18px 14px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-surface); }
+.vz-kept p { margin: 0; overflow-wrap: anywhere; }
+.vz-kept b { color: var(--text-primary); font-weight: 600; }
 
+/* One line, so that the panes keep their height: where the figures do not fit
+   beside what is said they are not shown. A fault is said in full. */
 .vz-foot {
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px;
-  padding: 6px 12px; min-height: 30px; box-sizing: border-box;
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 16px;
+  padding: 6px 12px; height: 32px; overflow: hidden; box-sizing: border-box; grid-row: 4;
   border-top: 1px solid var(--border-color); background: var(--bg-primary); font-size: 13px;
 }
+.vz-foot:has(.vz-error) { height: auto; min-height: 32px; row-gap: 4px; }
 .vz-status { color: var(--text-secondary); }
 .vz-status.vz-error { color: var(--accent-text); }
-.vz-status .vz-linkbtn { margin-left: 4px; }
 .vz-stats { color: var(--text-muted); font-family: var(--font-mono); font-size: 12.5px; }
 .vz-edits { color: var(--text-secondary); margin-left: auto; }
-.vz-edits[hidden] { display: none; }
-.vz-linkbtn {
-  font: inherit; border: 0; padding: 0; margin-left: 6px; background: none; cursor: pointer;
-  color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px;
-}
-.vz-linkbtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.vz-edits .vz-linkbtn { margin-left: 6px; }
 
 /* ── Editing the vector ──────────────────────────────────────────────────── */
 
 /* The tools sit over the vector's top right corner, clear of the pane's
-   name (the brush size wraps under them); in a narrow pane, at its foot. */
+   name, and what is shown with the vector at its foot; in a narrow pane, the
+   other way round. What a tool has to set comes before the tools or, where
+   there is no room, on a line further in, so that the tools themselves stay
+   where they are when one is chosen. */
 #vz-pane-vec { container-type: inline-size; }
 .vz-tools {
-  position: absolute; top: 6px; right: 6px; z-index: 2; max-width: calc(100% - 200px);
-  display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px;
+  position: absolute; top: 6px; right: 6px; z-index: 2; max-width: calc(100% - 100px);
+  display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; align-items: center; gap: 6px;
   cursor: default;
 }
-.vz-tools[hidden] { display: none; }
-@container (max-width: 560px) { .vz-tools { top: auto; bottom: 6px; max-width: calc(100% - 12px); } }
-.vz-tools svg {
-  width: 15px; height: 15px; flex: none;
-  fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round;
+.vz-tools-main { display: flex; flex: none; align-items: center; gap: 6px; }
+.vz-strip { order: -1; }
+.vz-views {
+  position: absolute; left: 6px; bottom: 6px; z-index: 2; display: flex; gap: 14px; padding: 5px 10px;
+  border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--bg-primary); color: var(--text-secondary);
+  font-size: 13px; cursor: default;
+}
+@container (max-width: 620px) {
+  .vz-tools { top: auto; bottom: 6px; max-width: calc(100% - 12px); flex-wrap: wrap; }
+  .vz-views { left: auto; bottom: auto; right: 6px; top: 6px; gap: 10px; padding: 3px 8px; font-size: 12.5px; }
+}
+/* The words alone, where words and icons do not fit. */
+@container (max-width: 430px) {
+  .vz-seg-tools svg { display: none; }
+  .vz-seg-tools button { padding: 2px 9px; }
 }
 .vz-seg-tools { background: var(--bg-primary); }
 .vz-seg-tools button { display: inline-flex; align-items: center; gap: 5px; }
 .vz-tools .vz-iconbtn { display: inline-flex; align-items: center; justify-content: center; background: var(--bg-primary); }
 /* Over the drawing, a button stays opaque when it cannot be used: only its
    icon fades. */
-.vz-tools .vz-iconbtn:disabled { cursor: default; }
+.vz-tools .vz-iconbtn:disabled { opacity: 1; }
 .vz-tools .vz-iconbtn:disabled svg { opacity: .35; }
-.vz-tools .vz-iconbtn:disabled:hover { border-color: var(--border-color); }
-.vz-brushsize {
+.vz-over-info { display: inline-flex; flex: none; padding: 6px; border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--bg-primary); }
+/* How wide the brush or the pen is, and the pen's colour. */
+.vz-strip {
   display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 9px; box-sizing: border-box;
   border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--bg-primary);
-  font-size: 12.5px; color: var(--text-secondary);
+  font: 12.5px var(--font-sans); color: var(--text-secondary);
 }
-.vz-brushsize[hidden] { display: none; }
-.vz-brushsize input { width: 96px; margin: 0; }
+.vz-strip input { width: 96px; margin: 0; }
+.vz-strip output { min-width: 46px; text-align: right; }
+button.vz-strip { padding: 0 8px; cursor: pointer; }
+button.vz-strip:hover { border-color: var(--accent-line); }
+.vz-strip .vz-swatch { width: 18px; height: 18px; border-radius: 4px; pointer-events: none; }
 
 .vz-pane[data-edit="remove"] { cursor: crosshair; }
-/* The brush's own circle shows where it erases. */
-.vz-pane[data-edit="erase"] { cursor: none; }
+/* The brush's own circle shows where it erases or draws. */
+.vz-pane[data-edit="erase"], .vz-pane[data-edit="draw"] { cursor: none; }
 .vz-pane[data-edit].vz-panning { cursor: grab; }
 .vz-pane[data-edit].vz-panning.vz-grabbing { cursor: grabbing; }
 
 /* The vector's pane stays light in either theme, so these are fixed. */
+.vz-strokes { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .vz-hl { fill: #e5484d; fill-opacity: .9; pointer-events: none; }
+.vz-hl-wide { fill-opacity: .42; }
 .vz-boxsel {
   fill: rgba(26, 111, 217, .08); stroke: #1a6fd9; stroke-width: 1px; stroke-dasharray: 4 3;
   vector-effect: non-scaling-stroke; pointer-events: none;
@@ -248,7 +375,7 @@ kbd {
 }
 .vz-dragging .vz-dropveil { display: flex; }
 
-/* ── The poster dialog ───────────────────────────────────────────────────── */
+/* ── Dialogs ─────────────────────────────────────────────────────────────── */
 
 .vz-dialog {
   width: min(760px, calc(100vw - 24px));
@@ -275,10 +402,12 @@ kbd {
   padding: 10px 20px 14px; border-top: 1px solid var(--border-color);
 }
 
+/* ── The poster ──────────────────────────────────────────────────────────── */
+
 .vz-pp { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 18px; align-items: start; margin: 4px 0 12px; }
 .vz-pp-view { padding: 10px; border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--bg-secondary); }
-/* As tall as the poster's shape needs (vectorize.js sets the aspect ratio),
-   up to a limit. */
+/* As tall as the poster's shape needs (vectorize-save.js sets the aspect
+   ratio), up to a limit. */
 .vz-pp-view svg { display: block; width: 100%; height: auto; max-height: min(46vh, 420px); }
 /* The poster is printed on white paper, in either theme. */
 .vz-pp-bg { fill: #ffffff; stroke: #9aa3ad; stroke-width: 1px; vector-effect: non-scaling-stroke; }
@@ -306,31 +435,93 @@ kbd {
   .vz-pp-opts { grid-template-columns: 1fr 1fr; }
 }
 
+/* ── Crop and turn ───────────────────────────────────────────────────────── */
+
+.vz-cr { width: min(900px, calc(100vw - 24px)); height: min(92vh, 780px); height: min(92dvh, 780px); }
+.vz-cr-body { flex: 1 1 auto; display: flex; flex-direction: column; padding-bottom: 14px; overflow: hidden; }
+.vz-cr-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.vz-cr-turns { gap: 4px; }
+.vz-cr-turns .vz-iconbtn { display: inline-flex; align-items: center; justify-content: center; }
+.vz-cr-body > .vz-hint { margin: 8px 0; min-height: 1.4em; color: var(--text-secondary); }
+.vz-cr-stage {
+  position: relative; flex: 1 1 auto; min-height: 180px; overflow: hidden;
+  border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--bg-secondary);
+}
+.vz-cr-stage > canvas:first-child, .vz-cr-stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.vz-cr-stage > svg { touch-action: none; }
+.vz-cr-shade { fill: rgba(16, 22, 30, .55); }
+.vz-cr-inside { fill: transparent; cursor: move; }
+.vz-cr-edge { fill: none; stroke: #ffffff; stroke-width: 1.5px; pointer-events: none; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .8)); }
+.vz-cr-side { stroke: transparent; stroke-width: 18px; }
+.vz-cr-side-x { cursor: ew-resize; }
+.vz-cr-side-y { cursor: ns-resize; }
+.vz-cr-corner { cursor: grab; outline: none; }
+.vz-cr-corner:active { cursor: grabbing; }
+.vz-cr-touch { fill: transparent; }
+.vz-cr-dot { fill: #ffffff; stroke: #1a6fd9; stroke-width: 2.5px; }
+.vz-cr-corner:focus-visible .vz-cr-dot { fill: #1a6fd9; stroke: #ffffff; }
+.vz-cr-lens {
+  position: absolute; top: 8px; width: 128px; height: 128px; pointer-events: none;
+  border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 2px 10px rgba(0, 0, 0, .5);
+}
+.vz-cr-size { color: var(--text-secondary); font-family: var(--font-mono); font-size: 13px; }
+
 /* ── Narrow screens ──────────────────────────────────────────────────────── */
 
 @media (max-width: 880px) {
   .vz-content { overflow-y: auto; -webkit-overflow-scrolling: touch; }
-  .vz {
-    height: auto; display: grid;
-    grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto;
-    grid-template-areas: "input" "main" "settings";
-  }
+  /* One column, in this order. The panes are children of it, as it were, so
+     that the vector can stay at the top while the settings under it scroll. */
+  .vz { height: auto; display: flex; flex-direction: column; --vz-pane: min(62vw, 34vh); }
+  .vz-main, .vz-panes { display: contents; }
+  .vz-input { order: 1; }
+  .vz-bar { order: 2; }
+  .vz-offer { order: 3; }
+  #vz-pane-src { order: 4; }
+  #vz-pane-vec { order: 5; border-top: 1px solid var(--border-color); }
+  .vz-foot { order: 6; height: auto; min-height: 32px; row-gap: 4px; }
+  .vz-settings { order: 7; }
+  .vz-empty { order: 5; }
   .vz-input, .vz-settings { border-right: 0; }
   .vz-settings { overflow: visible; border-top: 1px solid var(--border-color); }
-  .vz-main { display: block; }
-  .vz-panes { grid-template-columns: minmax(0, 1fr); }
   /* Dragging on a pane moves the picture, not the page, so the two panes
      together are kept short enough to leave room above or below them to
      scroll the page by. */
-  .vz-pane { height: min(62vw, 34vh); min-height: 190px; }
-  .vz-empty { position: relative; grid-row: 1 / span 2; }
+  .vz-pane { flex: none; height: var(--vz-pane); min-height: 190px; }
+  .vz-solo > #vz-pane-vec { height: min(100vw, 56vh); }
+  .vz-empty { position: relative; }
   .vz-panes:has(.vz-empty:not([hidden])) .vz-pane { display: none; }
-  .vz-check-bar { order: 5; }
+}
+@media (max-width: 880px) and (min-height: 560px) {
+  #vz-pane-vec { position: sticky; top: 0; z-index: 3; }
 }
 /* A touch screen has no key to paste with; the Paste button is there. */
 @media (pointer: coarse) { .vz-keyhint { display: none; } }
+/* A field smaller than this is zoomed in on when it is tapped. */
+@media (pointer: coarse) and (max-width: 880px) {
+  .vz-url input, .vz-size-row input, .vz select, .vz-pp-opts input, .vz-pp-opts select { font-size: 16px; }
+}
 
 @media (max-width: 520px) {
   .vz-save { width: 100%; }
   .vz-save .vz-btn { flex: 1 1 0; }
+  .vz-bar .vz-seg { width: 100%; }
+  .vz-bar .vz-seg button { flex: 1 1 auto; }
+  #vz-preset { flex-basis: 240px; }
+}
+
+/* ── On paper ────────────────────────────────────────────────────────────── */
+
+.vz-print { display: none; }
+/* Here and not with the sheet's way round, which is set as the page is printed:
+   Safari has worked out its lengths by then. */
+@page { margin: 10mm; }
+@media print {
+  .vz-printing, .vz-printing body { height: auto; min-height: 0; margin: 0; padding: 0; background: #fff; overflow: visible; }
+  .vz-printing body > :not(.vz-print) { display: none !important; }
+  .vz-printing .vz-print { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .vz-print svg { display: block; max-width: 100%; max-height: 100%; }
+  /* Safari prints nothing that is fixed to the window. */
+  .vz-printing .vz-print-flow { position: static; display: block; }
+  .vz-print-flow svg { margin: 0 auto; max-height: none; break-inside: avoid; }
 }

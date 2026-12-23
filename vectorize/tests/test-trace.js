@@ -9,6 +9,7 @@
 
 const path = require('path');
 const V = require(path.join(__dirname, '../js/vectorize-trace.js'));
+const { image, parse, samples, rasterise, rng, doodle, grain, colourImage, chromaBleed, jpeg, inside } = require('./pictures.js');
 
 let checks = 0;
 const failures = [];
@@ -18,24 +19,6 @@ function check(label, ok, detail) {
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${label}${detail === undefined ? '' : ': ' + detail}`);
 }
 
-/* An RGBA image whose grey is 1 - coverage, coverage from inkAt(x, y) on an
-   ss × ss grid inside each pixel (ss = 1: hard pixel edges, no antialiasing). */
-function image(w, h, inkAt, ss = 4, grey = 0) {
-  const rgba = new Uint8ClampedArray(w * h * 4);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let c = 0;
-      for (let j = 0; j < ss; j++) for (let i = 0; i < ss; i++) {
-        if (inkAt(x + (i + 0.5) / ss, y + (j + 0.5) / ss)) c++;
-      }
-      const v = Math.round(255 - (255 - grey) * c / (ss * ss));
-      const o = 4 * (y * w + x);
-      rgba[o] = rgba[o + 1] = rgba[o + 2] = v; rgba[o + 3] = 255;
-    }
-  }
-  return { width: w, height: h, rgba };
-}
-
 const BASE = { detail: 2, smooth: 0.5, faint: 0, invert: false, threshold: 0.5, specks: 0, tolerance: 0.25, corners: 0 };
 
 function trace(img, p) {
@@ -43,97 +26,6 @@ function trace(img, p) {
   const F = V.buildField(img, q, 10e6);
   const loops = V.traceContours(F.P, F.GW, F.GH, q.threshold);
   return Object.assign(V.fitLoops(loops, q, F.sx, F.sy), { loops, F });
-}
-
-/* The path's subpaths, each a list of Béziers [x0,y0,x1,y1,x2,y2,x3,y3]. */
-function parse(d) {
-  const tok = d.match(/[MCZ]|-?\d*\.?\d+(?:e-?\d+)?/g) || [];
-  const subs = [];
-  let i = 0, cur = null, x = 0, y = 0;
-  while (i < tok.length) {
-    const t = tok[i++];
-    if (t === 'M') { x = +tok[i++]; y = +tok[i++]; cur = []; subs.push(cur); }
-    else if (t === 'C') {
-      const c = [x, y, +tok[i++], +tok[i++], +tok[i++], +tok[i++], +tok[i++], +tok[i++]];
-      cur.push(c); x = c[6]; y = c[7];
-    }
-  }
-  return subs;
-}
-
-function at(c, t) {
-  const v = 1 - t;
-  return [v * v * v * c[0] + 3 * v * v * t * c[2] + 3 * v * t * t * c[4] + t * t * t * c[6],
-          v * v * v * c[1] + 3 * v * v * t * c[3] + 3 * v * t * t * c[5] + t * t * t * c[7]];
-}
-
-function samples(subs, per = 24) {
-  const out = [];
-  for (const s of subs) for (const c of s) for (let k = 0; k < per; k++) out.push(at(c, k / per));
-  return out;
-}
-
-/* Rasterise the path at pixel centres with the nonzero rule, as a browser
-   fills it. */
-function rasterise(d, w, h) {
-  const edges = [];
-  for (const s of parse(d)) for (const c of s) {
-    let p = at(c, 0);
-    for (let k = 1; k <= 16; k++) { const q = at(c, k / 16); edges.push([p[0], p[1], q[0], q[1]]); p = q; }
-  }
-  const ink = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) {
-    const yc = y + 0.5, xs = [];
-    for (const [x0, y0, x1, y1] of edges) {
-      if ((y0 <= yc) === (y1 <= yc)) continue;
-      xs.push([x0 + (yc - y0) * (x1 - x0) / (y1 - y0), y1 > y0 ? 1 : -1]);
-    }
-    xs.sort((a, b) => a[0] - b[0]);
-    let wind = 0, k = 0;
-    for (let x = 0; x < w; x++) {
-      const xc = x + 0.5;
-      while (k < xs.length && xs[k][0] < xc) wind += xs[k++][1];
-      if (wind !== 0) ink[y * w + x] = 1;
-    }
-  }
-  return ink;
-}
-
-/* A seeded random source, so the doodle is the same every run. */
-function rng(seed) {
-  return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-}
-
-/* A doodle of wavy strokes and rings, lines about `lw` px wide, drawn on a
-   2× grid and averaged down, the way a scanned or exported drawing is. */
-function doodle(w, h, n, lw, seed) {
-  const r = rng(seed), W = 2 * w, H = 2 * h;
-  const hi = new Uint8Array(W * H);
-  const stamp = (cx, cy, rad) => {
-    for (let y = Math.max(0, Math.floor(cy - rad)); y <= Math.min(H - 1, Math.ceil(cy + rad)); y++)
-      for (let x = Math.max(0, Math.floor(cx - rad)); x <= Math.min(W - 1, Math.ceil(cx + rad)); x++)
-        if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= rad * rad) hi[y * W + x] = 1;
-  };
-  for (let s = 0; s < n; s++) {
-    const cx = r() * W, cy = r() * H, size = (0.03 + r() * 0.15) * W, rad = lw;
-    if (r() < 0.4) {
-      for (let a = 0; a < 2 * Math.PI; a += 0.5 / size) stamp(cx + size * Math.cos(a), cy + size * 0.7 * Math.sin(a), rad);
-    } else {
-      const ang = r() * Math.PI, f = 1 + r() * 3, amp = size * 0.2 * r();
-      for (let t = -1; t <= 1; t += 0.5 / size) {
-        const along = t * size, off = amp * Math.sin(f * t * Math.PI);
-        stamp(cx + along * Math.cos(ang) - off * Math.sin(ang), cy + along * Math.sin(ang) + off * Math.cos(ang), rad);
-      }
-    }
-  }
-  const rgba = new Uint8ClampedArray(w * h * 4);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = 2 * y * W + 2 * x;
-    const c = hi[i] + hi[i + 1] + hi[i + W] + hi[i + W + 1];
-    const o = 4 * (y * w + x);
-    rgba[o] = rgba[o + 1] = rgba[o + 2] = 255 - Math.round(255 * c / 4); rgba[o + 3] = 255;
-  }
-  return { width: w, height: h, rgba };
 }
 
 // ── A ring: two outlines, wound opposite ways, on the right radii ─────────────
@@ -168,16 +60,27 @@ function doodle(w, h, n, lw, seed) {
     `${smooth.mean.toFixed(3)} px`);
 }
 
-// ── Faint lines: kept unbroken, at their own width, on grainy grey paper ─────
-/* Grain of ±amp grey levels over the whole image, the same every run. */
-function grain(img, amp, seed) {
-  const r = rng(seed);
-  for (let i = 0; i < img.rgba.length; i += 4) {
-    const v = Math.max(0, Math.min(255, img.rgba[i] + Math.round((r() * 2 - 1) * amp)));
-    img.rgba[i] = img.rgba[i + 1] = img.rgba[i + 2] = v;
+// ── The largest and the smallest value near by, against looking at them all ───
+{
+  const rnd = rng(5), wrong = [];
+  for (let k = 0; k < 400; k++) {
+    const w = 1 + Math.floor(rnd() * 24), h = 1 + Math.floor(rnd() * 24), r = Math.floor(rnd() * (k % 3 ? 5 : 40));
+    const Kind = k % 2 ? Uint8Array : Float32Array, a = Kind.from({ length: w * h }, () => (k % 2 ? rnd() * 256 : rnd()));
+    for (const [pass, best] of [['maxPass', Math.max], ['minPass', Math.min]]) for (const along of [true, false]) {
+      const got = new Kind(w * h);
+      V[pass](a, got, w, h, r, along);
+      const right = got.every((v, i) => {
+        const x = i % w, y = Math.floor(i / w), near = [];
+        for (let d = -r; d <= r; d++) { const u = along ? x + d : x, t = along ? y : y + d; if (u >= 0 && u < w && t >= 0 && t < h) near.push(a[t * w + u]); }
+        return v === best(...near);
+      });
+      if (!right) wrong.push(`${pass} ${along ? 'along' : 'down'} ${w} x ${h}, r ${r}`);
+    }
   }
-  return img;
+  check('the largest and the smallest value within r, along rows and down columns, however wide r is', !wrong.length, wrong.length ? `${wrong.length} wrong, ${wrong[0]}` : '1,600 fields');
 }
+
+// ── Faint lines: kept unbroken, at their own width, on grainy grey paper ─────
 {
   // A 1.2 px line at grey 200 -- a fifth of black -- with grain on it.
   const img = grain(image(80, 40, (x, y) => Math.abs((y - 20) - 0.3 * (x - 40)) < 0.6 && x > 10 && x < 70, 4, 200), 10, 3);
@@ -241,44 +144,6 @@ function grain(img, amp, seed) {
 }
 
 // ── Black lines only: a coloured cartoon ──────────────────────────────────────
-
-/* A colour image from colourAt(x, y) -> [r, g, b] averaged on an ss × ss grid
-   in each pixel, with the share of each pixel that is black ink (truth). */
-function colourImage(w, h, colourAt, ss = 4) {
-  const rgba = new Uint8ClampedArray(w * h * 4), truth = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let r = 0, g = 0, b = 0, k = 0;
-    for (let j = 0; j < ss; j++) for (let i = 0; i < ss; i++) {
-      const c = colourAt(x + (i + 0.5) / ss, y + (j + 0.5) / ss);
-      r += c[0]; g += c[1]; b += c[2];
-      if (c.black) k++;
-    }
-    const o = 4 * (y * w + x), n = ss * ss;
-    rgba[o] = Math.round(r / n); rgba[o + 1] = Math.round(g / n); rgba[o + 2] = Math.round(b / n); rgba[o + 3] = 255;
-    truth[y * w + x] = k / n;
-  }
-  return { width: w, height: h, rgba, truth };
-}
-
-/* The colour of a JPEG with 4:2:0 subsampling: brightness kept pixel by
-   pixel, colour averaged over 2 × 2 blocks. */
-function chromaBleed(img) {
-  const { width: w, height: h, rgba } = img, out = new Uint8ClampedArray(rgba);
-  const Y = (o) => 0.299 * rgba[o] + 0.587 * rgba[o + 1] + 0.114 * rgba[o + 2];
-  for (let by = 0; by < h; by += 2) for (let bx = 0; bx < w; bx += 2) {
-    let cb = 0, cr = 0, n = 0;
-    for (let y = by; y < Math.min(h, by + 2); y++) for (let x = bx; x < Math.min(w, bx + 2); x++) {
-      const o = 4 * (y * w + x), yy = Y(o);
-      cb += 0.564 * (rgba[o + 2] - yy); cr += 0.713 * (rgba[o] - yy); n++;
-    }
-    cb /= n; cr /= n;
-    for (let y = by; y < Math.min(h, by + 2); y++) for (let x = bx; x < Math.min(w, bx + 2); x++) {
-      const o = 4 * (y * w + x), yy = Y(o);
-      out[o] = yy + 1.402 * cr; out[o + 1] = yy - 0.344 * cb - 0.714 * cr; out[o + 2] = yy + 1.772 * cb;
-    }
-  }
-  return Object.assign({}, img, { rgba: out });
-}
 
 const BLACK = Object.assign([0, 0, 0], { black: true });
 /* A cartoon: flat fills of every kind with black outlines, a solid black
@@ -364,6 +229,66 @@ function cartoonAt(x, y) {
   // where it is half black; against the floor, it came out 6.5 % small.
   check('cartoon: a solid black disc keeps its area (within 5 %)', disc.length === 1 && Math.abs(area / (Math.PI * 64) - 1) < 0.05,
     `${area.toFixed(0)} px² against ${(Math.PI * 64).toFixed(0)}`);
+  // Lines that cross on a colour, so close together that little of it is clear
+  // of them, as a JPEG keeps them: whole, at the crossings too. And a line
+  // in a colour, which has smeared it over the white beside it, is still let go.
+  const grid = colourImage(120, 60, (x, y) => ((x + 4) % 12 < 2 || (y + 6) % 12 < 2) ? BLACK : x < 60 ? [217, 65, 43] : [47, 111, 208]);
+  for (const quality of [90, 75, 50]) {
+    const G = V.buildField(jpeg(grid, quality, false), q, 10e6);
+    let open = 0, n = 0;
+    for (let y = 7; y < 54; y += 0.5) for (let x = 9; x < 110; x += 0.5) {
+      if ((x + 4) % 12 !== 1 && (y + 6) % 12 !== 1) continue;
+      n++;
+      if (!(G.P[Math.round(y * G.sy + 0.5) * G.GW + Math.round(x * G.sx + 0.5)] > q.threshold)) open++;
+    }
+    check(`cartoon, JPEG of quality ${quality}: black lines that cross on red and on blue come out unbroken`, n > 500 && !open, `open at ${open} of ${n} places`);
+  }
+  // The fill a line is measured against is what is as bright as it is round
+  // about, which a darker band beside it is not, and no line itself.
+  const bands = [[[125, 15, 155], [65, 200, 15], 15, 20, 1.3, 1, 45], [[37, 75, 80], [255, 255, 255], 20, 15, 1.1, 0.3, 90]].map(([a, b, across, down, lw, slant, quality]) => {
+    const im = colourImage(96, 72, (x, y) => (x + slant * y) % across > across / 2 - lw / 2 && (x + slant * y) % across < across / 2 + lw / 2 || Math.abs(y % down - down / 2) < lw / 2 ? BLACK : Math.floor((y + slant * x) / 10) % 2 ? a : b);
+    const f = V.blackOf(jpeg(im, quality).rgba, 96, 72);
+    let open = 0, n = 0;
+    for (let y = 3; y < 69; y++) for (let x = 3; x < 93; x++) if (im.truth[y * 96 + x] >= 0.99) { n++; if (!(f[y * 96 + x] > 0.5)) open++; }
+    return open / n;
+  });
+  check('cartoon, JPEG: thin black lines over bands of two colours, and of one on white, are black (over 0.95 of them)', bands.every(v => v < 0.05), bands.map(v => (1 - v).toFixed(3)).join(', '));
+  const pens = colourImage(120, 60, (x, y) => Math.abs(y - 12) < 1 ? [26, 63, 174] : Math.abs(y - 30) < 1.5 ? [20, 105, 44] : Math.abs(y - 48) < 2 ? [179, 32, 42] : [255, 255, 255]);
+  const pen = trace(jpeg(pens, 75, false), q).shapes;
+  check('cartoon, JPEG of quality 75: lines in blue, green and red on white are not black', pen === 0, `${pen} outlines`);
+  // Solid black that a JPEG has smeared a colour into, its grey as it was: no
+  // hole. A dark blue as dark in grey is no black, though.
+  const blot = colourImage(60, 60, (x, y) => Math.hypot(x - 30, y - 30) < 20 ? [20, 20, 20] : [255, 210, 31]);
+  for (let y = 26; y < 31; y++) for (let x = 24; x < 29; x++) blot.rgba.set([44, 12, 0], 4 * (y * 60 + x));
+  check('cartoon: solid black with a colour smeared into it has no hole', trace(blot, q).shapes === 1, `${trace(blot, q).shapes} outlines`);
+  const dusk = colourImage(60, 60, (x, y) => Math.hypot(x - 30, y - 30) < 20 ? [10, 10, 110] : [255, 255, 255]);
+  check('cartoon: a wide dark blue, as dark as black in grey, is not black', trace(dusk, q).shapes === 0, `${trace(dusk, q).shapes} outlines`);
+  // A felt pen's black is no darker than this in a photograph, and its lines
+  // are wide. What is a little lighter, or as dark in a colour, is not black.
+  const PEN = Object.assign([58, 57, 62], { black: true }), PAPER = [246, 243, 236];
+  const pens2 = colourImage(260, 150, (x, y) => (Math.abs(Math.hypot(x - 90, y - 75) - 50) < 7 || Math.abs(y - 75 - 0.3 * (x - 90)) < 7 || Math.abs(x - 170) < 11 ? PEN
+    : Math.hypot(x - 90, y - 75) < 50 ? [250, 205, 50] : x > 200 && y < 40 ? [118, 118, 120] : x > 200 && y > 112 ? [28, 31, 78] : x > 200 && y > 50 && y < 100 ? [78, 43, 29] : PAPER), 2);
+  const overlap = (img, F) => {
+    let both = 0, either = 0, other = 0;
+    for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) {
+      const ink = F.P[(Math.round((y + 0.5) * F.sy - 0.5) + 1) * F.GW + Math.round((x + 0.5) * F.sx - 0.5) + 1] > q.threshold, tr = img.truth[y * img.width + x] > 0.5;
+      if (ink && tr) both++;
+      if (ink || tr) either++;
+      if (ink && x > 203 && Math.abs(y - 75 - 0.3 * (x - 90)) > 12) other++;
+    }
+    return { share: both / either, other };
+  };
+  const r2 = rng(5), grainy = { width: pens2.width, height: pens2.height, rgba: pens2.rgba.map((v, i) => (i % 4 === 3 ? v : v + 12 * r2() - 6)) };
+  const got = [pens2, jpeg(pens2, 80, false), grainy].map(im => overlap(Object.assign(im, { truth: pens2.truth }), V.buildField(im, q, 10e6)));
+  check('felt pen, clean, as a JPEG and grainy: lines 14 and 22 px wide are solid, though no darker than a quarter of white (overlap over 0.95)', got.every(o => o.share > 0.95), got.map(o => o.share.toFixed(3)).join(', '));
+  check('felt pen: a dark grey, a dark blue and a brown beside them are not black', got.every(o => o.other < 5), got.map(o => o.other + ' px inked').join(', '));
+  // Nor is a wide area for a speck that is as dark.
+  const speck = colourImage(700, 500, (x, y) => (Math.hypot(x - 60, y - 60) < 2.6 ? [56, 56, 56] : x > 200 && x < 600 && y > 100 && y < 400 ? [68, 68, 70] : [255, 255, 255]), 1);
+  check('felt pen: a speck does not say what the black of a picture is', trace(speck, Object.assign({}, q, { detail: 1, specks: 4 })).shapes === 1, `${trace(speck, Object.assign({}, q, { detail: 1, specks: 4 })).shapes} outlines`);
+  // As wide on the paper, in a photograph of 3000 pixels: a line still.
+  const large = colourImage(3000, 90, (x, y) => (Math.abs(y - 45 - 8 * Math.sin(x / 200)) < 9 ? Object.assign([75, 75, 80], { black: true }) : PAPER), 1);
+  const wide = overlap(large, V.buildField(large, Object.assign({}, q, { detail: 1 }), 10e6)).share;
+  check('felt pen: what is wide goes by the size of the picture', wide > 0.95, wide.toFixed(3));
   // Transparency is paper, in this mode too.
   const clear = image(40, 40, (x, y) => Math.hypot(x - 20, y - 20) < 8);
   for (let i = 0; i < clear.rgba.length; i += 4) if (clear.rgba[i] > 128) clear.rgba[i + 3] = 0;
@@ -403,7 +328,32 @@ function cartoonAt(x, y) {
     T4.count === 1 && outer4 === 1 && loops4.every(l => T4.labels[l.ink] === 1), `${T4.count} pieces, ${outer4} outer outlines, ${loops4.length} in all`);
 }
 
-// ── The runner: removing pieces and erasing ───────────────────────────────────
+// ── How wide the lines are ─────────────────────────────────────────────────────
+{
+  // Lines at five angles and a ring, all as wide; with them two black areas
+  // and dust, which have no say in it.
+  const segs = [[20, 30, 180, 30], [20, 60, 170, 105], [30, 120, 150, 240], [230, 20, 262, 180], [285, 20, 285, 200]];
+  const off = (x, y, [a, b, c, d]) => { const u = Math.max(0, Math.min(1, ((x - a) * (c - a) + (y - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2))); return Math.hypot(x - a - u * (c - a), y - b - u * (d - b)); };
+  const wide = (w, areas) => {
+    const img = image(400, 300, (x, y) => segs.some(s => off(x, y, s) <= w / 2) || Math.abs(Math.hypot(x - 210, y - 235) - 40) <= w / 2 ||
+      (areas && (Math.hypot(x - 345, y - 70) <= 45 || (x > 270 && x < 390 && y > 215 && y < 285))) || (areas && x < 200 && y > 250 && x % 20 < 1 && y % 10 < 1), 6);
+    const posts = [], run = V.makeRunner(m => posts.push(m));
+    run({ type: 'source', width: 400, height: 300, buffer: img.rgba.slice().buffer });
+    run({ type: 'run', id: 1, maxWork: 10e6, params: Object.assign({}, BASE, { detail: 2 }) });
+    return posts.find(m => m.type === 'result').stroke;
+  };
+  const got = [2, 3.5, 6].map(w => [w, wide(w, false), wide(w, true)]);
+  check('width: of the drawing\'s lines, whichever way they run, within 5 %', got.every(([w, a]) => Math.abs(a / w - 1) < 0.05), got.map(([w, a]) => `${w}: ${a.toFixed(2)}`).join(', '));
+  // A short line among large black areas, and one among a scan's dust: more of
+  // the picture's rows cross those than the line.
+  const width = (at) => { const im = image(400, 300, at, 4), posts = [], run = V.makeRunner(m => posts.push(m)); run({ type: 'source', width: 400, height: 300, buffer: im.rgba.slice().buffer }); run({ type: 'run', id: 1, maxWork: 10e6, params: Object.assign({}, BASE, { detail: 2 }) }); return posts.find(m => m.type === 'result').stroke; };
+  const blobs = width((x, y) => [[70, 80], [200, 80], [330, 80], [70, 220]].some(([u, v]) => Math.hypot(x - u, y - v) <= 55) || Math.abs(y - 230) <= 1.75 && x > 180 && x < 330);
+  const dusty = width((x, y) => Math.abs(Math.hypot(x - 200, y - 150) - 60) <= 1.75 || Math.hypot(x - 200, y - 150) > 70 && x % 6 < 1.2 && y % 6 < 1.2);
+  check('width: a short line among large black areas, and one among dust, is as wide as it is (within 8 %)', [blobs, dusty].every(v => Math.abs(v / 3.5 - 1) < 0.08), `${blobs.toFixed(2)}, ${dusty.toFixed(2)} for 3.5`);
+  check('width: black areas and dust beside them make no difference, within 5 %', got.every(([w, , b]) => Math.abs(b / w - 1) < 0.05), got.map(([w, , b]) => `${w}: ${b.toFixed(2)}`).join(', '));
+}
+
+// ── The runner: removing pieces, erasing and drawing ──────────────────────────
 {
   const posts = [];
   const run = V.makeRunner((m) => posts.push(m));
@@ -435,19 +385,20 @@ function cartoonAt(x, y) {
   const ringD = first.d.slice(first.cuts[ring], first.cuts[ring + 1]);
   check('runner: a piece\'s path is its outline and its hole', (ringD.match(/M/g) || []).length === 2, ringD.slice(0, 40) + '…');
   const seed = [first.seeds[2 * ring], first.seeds[2 * ring + 1]];
-  const removed = go({ removed: [seed] }, 2);
+  const removed = go({ ops: [{ id: 1, remove: seed }] }, 2);
   check('runner: removing by the seed takes the ring, hole and all, and leaves the disc in it', removed.res.n === 3 &&
     removed.res.removed === 1 && !removed.res.d.includes(ringD) && pieceOf(removed.res, 40, 45) >= 0, `${removed.res.n} pieces`);
   check('runner: removing a piece only puts the drawing together again', removed.stages.join() === 'Fitting curves', removed.stages.join(', '));
-  const nearEdge = go({ removed: [[40 + 22.4, 45]] }, 3).res;
+  const nearEdge = go({ ops: [{ id: 2, remove: [40 + 22.4, 45] }] }, 3).res;
   check('runner: a point at the edge of the ink finds the piece too', nearEdge.n === 3 && nearEdge.removed === 1, `${nearEdge.n} pieces`);
-  check('runner: a point on the paper removes nothing', go({ removed: [[60, 10]] }, 4).res.n === 4);
-  const thinner = go({ removed: [seed], threshold: 0.8 }, 5).res;
+  check('runner: a point on the paper removes nothing', go({ ops: [{ id: 3, remove: [60, 10] }] }, 4).res.n === 4);
+  const thinner = go({ ops: [{ id: 1, remove: seed }], threshold: 0.8 }, 5).res;
   check('runner: the removed piece stays removed with thinner lines', thinner.n === 3 && thinner.removed === 1, `${thinner.n} pieces`);
   // Erase a band across the bar: it falls in two, cut where the stroke ran.
   const before = go({}, 6).res;
   const keep = before.d.slice(before.cuts[pieceOf(before, 40, 45)], before.cuts[pieceOf(before, 40, 45) + 1]);
-  const cut = go({ erase: [{ r: 3, pts: [96, 30, 96, 60] }], eraseKey: 'a' }, 7);
+  const band = { id: 4, erase: { r: 3, pts: [96, 30, 96, 60] } };
+  const cut = go({ ops: [band] }, 7);
   const bars = [];
   for (let k = 0; k < cut.res.n; k++) if (cut.res.boxes[4 * k + 1] >= 38 && cut.res.boxes[4 * k + 3] <= 52) bars.push(cut.res.boxes.slice(4 * k, 4 * k + 4));
   bars.sort((a, b) => a[0] - b[0]);
@@ -457,6 +408,40 @@ function cartoonAt(x, y) {
   check('runner: an outline the stroke did not touch keeps its curves exactly', cut.res.d.includes(keep));
   const back = go({}, 8).res;
   check('runner: no strokes, the bar whole again', back.n === 4 && back.d === before.d);
+  // The order of the edits. The ring is taken out and a stroke then goes
+  // through the point it is found by: it must not come back for that. And a
+  // line drawn where it was is no part of it.
+  const through = go({ ops: [{ id: 1, remove: seed }, { id: 5, erase: { r: 2, pts: [seed[0], seed[1]] } }] }, 20).res;
+  check('runner: a piece taken out stays out when its place is erased after', through.n === 3 && pieceOf(through, 40, 20) < 0, `${through.n} pieces`);
+  const line = { id: 6, draw: { r: 2, pts: [40, 5, 40, 85] } };
+  const after = go({ ops: [{ id: 1, remove: seed }, line] }, 21).res;
+  check('runner: a line drawn over the place of a piece taken out is there, and the piece is not',
+    after.n === 3 && after.boxes[4 * pieceOf(after, 40, 7) + 1] < 3.5 && !inside(after.d, 16, 45) && inside(after.d, 40, 20), `${after.n} pieces`);
+  const under = go({ ops: [line, { id: 7, remove: seed }] }, 22).res;
+  check('runner: drawn before, the line joins the ring and goes out with it', under.n === 2 && !inside(under.d, 40, 20), `${under.n} pieces`);
+  // Drawing: as wide as the stroke, at both ends round, and joined to what it
+  // touches.
+  const drawn = go({ ops: [{ id: 8, draw: { r: 3, pts: [10, 90, 60, 90] } }] }, 23).res;
+  const dk = pieceOf(drawn, 12, 90), dp = samples(parse(drawn.d.slice(drawn.cuts[dk], drawn.cuts[dk + 1])), 32);
+  const db = [Math.min(...dp.map(q => q[0])), Math.min(...dp.map(q => q[1])), Math.max(...dp.map(q => q[0])), Math.max(...dp.map(q => q[1]))];
+  check('runner: a drawn stroke is a piece as wide as its brush (within 0.3 px)', drawn.n === 5 && Math.abs(db[0] - 7) < 0.3 && Math.abs(db[1] - 87) < 0.3 &&
+    Math.abs(db[2] - 63) < 0.3 && Math.abs(db[3] - 93) < 0.3, db.map(v => v.toFixed(2)).join(' '));
+  const over = go({ ops: [{ id: 13, draw: { r: 2, pts: [36, 45, 44, 45] } }] }, 25).res;
+  check('runner: a stroke drawn within a black area changes nothing', over.d === first.d);
+  const mended = go({ ops: [band, { id: 9, draw: { r: 5, pts: [90, 45, 102, 45] } }] }, 24).res;
+  check('runner: a gap that is drawn over is one piece again', mended.n === 4 && pieceOf(mended, 85, 45) === pieceOf(mended, 108, 45), `${mended.n} pieces`);
+  // Edits added one at a time come out as all at once, and one taken back as
+  // if it had never been.
+  const all = [band, { id: 1, remove: seed }, line, { id: 10, remove: [100, 85] }, { id: 11, erase: { r: 4, pts: [40, 60] } }];
+  const steps = [];
+  for (let i = 0; i <= all.length; i++) steps.push(go({ ops: all.slice(0, i) }, 30 + i).res.d);
+  const fresh = V.makeRunner((m) => { if (m.type === 'result') steps.push(m.d); });
+  fresh({ type: 'source', width: img.width, height: img.height, buffer: img.rgba.slice().buffer });
+  fresh({ type: 'run', id: 1, maxWork: 10e6, params: params({ ops: all }) });
+  check('runner: edits made one by one and all at once give the same drawing', steps[all.length + 1] === steps[all.length] && new Set(steps.slice(0, -1)).size === all.length + 1);
+  check('runner: an edit taken back leaves the drawing as before it', go({ ops: all.slice(0, 3) }, 40).res.d === steps[3] && go({}, 41).res.d === steps[0]);
+  const tidy = go({ ops: all }, 42).stages, more = go({ ops: all.concat([{ id: 12, remove: [40, 30] }]) }, 43).stages;
+  check('runner: a piece taken out after strokes only puts the drawing together again', tidy.includes('Tracing outlines') && more.join() === 'Fitting curves', more.join(', '));
   const loose = go({ tolerance: 2 }, 9).res;
   check('runner: a looser curve fit refits every outline', loose.curves < back.curves && !loose.d.includes(keep), `${loose.curves} curves against ${back.curves}`);
 }
@@ -468,7 +453,7 @@ function cartoonAt(x, y) {
   const img = image(100, 100, (x, y) => x >= 20 && x <= 80 && y >= 20 && y <= 80);
   run({ type: 'source', width: 100, height: 100, buffer: img.rgba.slice().buffer });
   const R = 4, x0 = 0, y0 = 70, x1 = 100, y1 = 70 - 100 * Math.tan(25 * Math.PI / 180);
-  run({ type: 'run', id: 1, maxWork: 10e6, params: Object.assign({}, BASE, { erase: [{ r: R, pts: [x0, y0, x1, y1] }], eraseKey: 's' }) });
+  run({ type: 'run', id: 1, maxWork: 10e6, params: Object.assign({}, BASE, { ops: [{ id: 1, erase: { r: R, pts: [x0, y0, x1, y1] } }] }) });
   const res = posts.find(m => m.type === 'result');
   const nx = y0 - y1, ny = x1 - x0, nl = Math.hypot(nx, ny);
   let worst = 0, n = 0;
@@ -484,10 +469,11 @@ function cartoonAt(x, y) {
 // ── The whole picture: the fill matches the drawing, and in good time ─────────
 {
   const img = doodle(1080, 810, 160, 1.6, 7);
-  const t0 = Date.now();
+  // By the processor's own clock: on a busy computer the wall's says little.
+  const t0 = process.cpuUsage();
   // The line-art preset's settings (line weight 45 %).
   const r = trace(img, { detail: 3, smooth: 0.7, faint: 70, threshold: 0.55, specks: 4, tolerance: 0.5, corners: 15 });
-  const ms = Date.now() - t0;
+  const used = process.cpuUsage(t0), ms = (used.user + used.system) / 1000;
   const ink = rasterise(r.d, 1080, 810);
   // The drawing's own ink: pixels at least half covered.
   let both = 0, either = 0;
@@ -498,7 +484,7 @@ function cartoonAt(x, y) {
   }
   const iou = both / either;
   check('doodle: filled area matches the drawing (overlap over 0.84)', iou > 0.84, iou.toFixed(3));
-  check('doodle: 1080 × 810 at 3× detail in under 15 s', ms < 15000, `${(ms / 1000).toFixed(1)} s, ${r.shapes} shapes, ${r.curves} curves, ${(r.d.length / 1024).toFixed(0)} kB`);
+  check('doodle: 1080 × 810 at 3× detail in under 15 s of work', ms < 15000, `${(ms / 1000).toFixed(1)} s, ${r.shapes} shapes, ${r.curves} curves, ${(r.d.length / 1024).toFixed(0)} kB`);
 }
 
 console.log(`\n${checks - failures.length}/${checks} checks passed`);

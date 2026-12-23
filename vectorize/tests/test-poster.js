@@ -25,7 +25,8 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 {
   const a = P.parse('M10 20C10 30 20 40 30 40C40 40 50 30 50 20Z M60 60C70 60 70 70 60 70Z');
   check('M, C and Z become m, c and h', a.ops.split('\n').map(l => l.split(' ').pop()).join('') === 'mcchmch', a.ops);
-  check('the bounds take every point', a.bounds.x0 === 10 && a.bounds.y0 === 20 && a.bounds.x1 === 70 && a.bounds.y1 === 70,
+  // The second curve's control points are at 70, the curve itself turns at 67.5.
+  check('the bounds are those of the curves, not of their control points', a.bounds.x0 === 10 && a.bounds.y0 === 20 && near(a.bounds.x1, 67.5) && a.bounds.y1 === 70,
     JSON.stringify(a.bounds));
   const b = P.parse('m10 10l5 0h5v5c0 1 1 2 2 2z');
   check('relative commands and L, H, V are read', b.ops === '10 10 m\n15 10 l\n20 10 l\n20 15 l\n20 16 21 17 22 17 c\nh', JSON.stringify(b.ops));
@@ -73,6 +74,26 @@ const bez = (c, t) => {
   check('radii too small for the endpoints are scaled up to reach', Math.abs(small[small.length - 1][6] - 100) < 1e-9 &&
     Math.abs(bez(small[0], 1)[0] - 50) < 1e-3 && Math.abs(bez(small[0], 1)[1] + 50) < 1e-3, String(bez(small[0], 1)));
   check('an arc of radius 0 is a line', P.parse('M0 0A0 5 0 0 1 10 10').ops === '0 0 m\n10 10 l');
+
+  // The bounds against points close together along the curves: for curves
+  // whose control points lie anywhere, as they are and through a matrix.
+  {
+    let seed = 11, off = 0, wider = 0;
+    const dice = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 * 200 - 100; };
+    for (let n = 0; n < 400; n++) {
+      const v = Array.from({ length: 8 }, dice), m = n % 2 ? { a: dice() / 50, b: dice() / 50, c: dice() / 50, d: dice() / 50, e: dice(), f: dice() } : null;
+      const b = P.parse(`M${v[0]} ${v[1]}C${v.slice(2).join(' ')}`, m).bounds, box = [Infinity, Infinity, -Infinity, -Infinity], hull = box.slice();
+      const grow = (to, [x, y]) => { const u = m ? m.a * x + m.c * y + m.e : x, w = m ? m.b * x + m.d * y + m.f : y; to[0] = Math.min(to[0], u); to[1] = Math.min(to[1], w); to[2] = Math.max(to[2], u); to[3] = Math.max(to[3], w); };
+      for (let k = 0; k <= 2000; k++) grow(box, bez(v, k / 2000));
+      for (let k = 0; k < 8; k += 2) grow(hull, [v[k], v[k + 1]]);
+      const got = [b.x0, b.y0, b.x1, b.y1];
+      off = Math.max(off, ...got.map((q, i) => Math.abs(q - box[i])));
+      if (got.some((q, i) => Math.abs(q - hull[i]) > 1)) wider++;
+    }
+    check('and of any curve, also through a matrix, to the last bit seen', off < 1e-3 && wider > 200, `${off.toExponential(1)} off at most; in ${wider} of 400 the control points reach further`);
+    const round = P.parse('M90 50A40 40 0 0 1 10 50A40 40 0 0 1 90 50Z').bounds;
+    check('a circle\'s are its own', [[round.x0, 10], [round.y0, 10], [round.x1, 90], [round.y1, 90]].every(([p, q]) => near(p, q, 0.02)), JSON.stringify(round));
+  }
 
   const q = cubics(P.parse('M0 0Q10 20 20 0T40 0').ops);
   check('Q is the same curve as a cubic, and T mirrors its control point',
@@ -172,6 +193,9 @@ function readPdf(buf) {
   return { s, objs, count: +xr[1] - 1, trailer: xr[3], badOffsets };
 }
 
+/* A PDF's title, out of its UTF-16. */
+const titleOf = (s) => Buffer.from(/\/Title <FEFF([0-9A-F]*)>/.exec(s)[1], 'hex').swap16().toString('utf16le');
+
 (async () => {
   const opt = { art, color: '#336699', name: 'test å drawing', paper: 'a4', orient: 'portrait', by: 'across', n: 3 };
   const L = P.layout(art.bounds, opt);
@@ -194,6 +218,11 @@ function readPdf(buf) {
   // The pages' contents, in page order.
   const contents = pages.map(p => pdf.objs[+/\/Contents (\d+) 0 R/.exec(p.dict)[1]].stream);
   check('the first page explains, with the 10 cm bar', /\(Poster: \d+ sheets of A4\) Tj/.test(contents[0]) && /\(10 cm\) Tj/.test(contents[0]));
+  // When to colour the drawing in, where it is one to be coloured in.
+  const guideOf = (r) => { const p = Object.values(r.objs).find(o => /\/Type \/Page /.test(o.dict)); return r.objs[+/\/Contents (\d+) 0 R/.exec(p.dict)[1]].stream; };
+  const toColour = async (colours) => /Colour it in sheet by sheet/.test(guideOf(readPdf(Buffer.from(await (await P.build({ art: P.layersArt(colours.map(color => ({ color, d: 'M0 0L10 0L10 10L0 10Z' }))), by: 'across', n: 2 })).arrayBuffer()))));
+  const tips = [/Colour it in sheet by sheet/.test(contents[0]), await toColour(['#ffffff', '#14120f', '#8a8f94']), await toColour(['#ffffff', '#000000', '#d9412a'])];
+  check('and says when to colour the drawing in, unless it is in colour already', tips.join() === 'true,true,false', tips.join());
   check('every sheet draws the drawing through a clip', contents.slice(1).every(c => /re W n [^\n]* cm \/Art Do Q/.test(c)));
   const b2 = contents[1 + L.cols + 1];
   check('B2 is named, cut on two sides, and glued on two', /\(B2\) Tj/.test(b2) && /cut off the left and top margins/.test(b2) &&
@@ -217,8 +246,42 @@ function readPdf(buf) {
   const one = await P.build({ art, by: 'across', n: 1, paper: 'a4', orient: 'portrait' });
   const onePdf = readPdf(Buffer.from(await one.arrayBuffer()));
   const onePages = Object.values(onePdf.objs).filter(o => /\/Type \/Page /.test(o.dict));
-  const sheet = onePdf.objs[+/\/Contents (\d+) 0 R/.exec(onePages[1].dict)[1]].stream;
-  check('a single sheet has no cut lines, glue or labels', onePages.length === 2 && !/ d |Tj|GLUE/.test(sheet) && /\/Art Do/.test(sheet), sheet);
+  const sheet = onePdf.objs[+/\/Contents (\d+) 0 R/.exec(onePages[0].dict)[1]].stream;
+  check('a single sheet is the whole file, with no cut lines, glue or labels', onePages.length === 1 && /\/Count 1 /.test(onePdf.s) &&
+    !/ d |Tj|GLUE/.test(sheet) && /\/Art Do/.test(sheet), `${onePages.length} pages: ${sheet}`);
+  check('and its title says one sheet', /, 1 sheet of A4$/.test(titleOf(onePdf.s)), titleOf(onePdf.s));
+
+  // A drawing in several colours: each colour's shape in its paint, one over
+  // the other, and nothing of a colour with no shape.
+  const layers = [{ color: '#ff0000', d: 'M0 0L10 0L10 10L0 10Z' }, { color: '#0000ff', d: '' }, { color: '#00ff00', d: 'M5 5L30 5L30 20Z' }];
+  const many = P.layersArt(layers);
+  check('several colours: bounds of them all', JSON.stringify(many.bounds) === JSON.stringify({ x0: 0, y0: 0, x1: 30, y1: 20 }), JSON.stringify(many.bounds));
+  check('each in its own paint, from the bottom up', many.painted && /^1 0 0 rg\n0 0 m\n[^]*h\nf\n0 1 0 rg\n5 5 m\n[^]*h\nf$/.test(many.ops) && !/0 0 1 rg/.test(many.ops), many.ops);
+  const mp = readPdf(Buffer.from(await (await P.build({ art: many, by: 'across', n: 2 })).arrayBuffer()));
+  const mform = Object.values(mp.objs).find(o => /\/Subtype \/Form/.test(o.dict || ''));
+  check('and the poster has them so', mform.stream === many.ops + '\n', mform.stream);
+
+  // One page as large as the drawing.
+  const PT = P.MM, dims = (p) => /\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(p.dict).slice(1).map(Number);
+  const pageOf = async (D) => {
+    const r = readPdf(Buffer.from(await (await P.page(D)).arrayBuffer())), ps = Object.values(r.objs).filter(o => /\/Type \/Page /.test(o.dict));
+    return { r, n: ps.length, p: ps[0], c: r.objs[+/\/Contents (\d+) 0 R/.exec(ps[0].dict)[1]].stream };
+  };
+  const pg = await pageOf({ layers, view: [0, 0, 40, 20], width: 200, background: null, name: 'two shapes' });
+  check('one page of the size asked for', pg.n === 1 && near(dims(pg.p)[0], 200 * PT, 1e-2) && near(dims(pg.p)[1], 100 * PT, 1e-2) && pg.r.badOffsets === 0, String(dims(pg.p)));
+  const pcm = /q ([-\d. ]+) cm\n/.exec(pg.c)[1].split(' ').map(Number), to = (x, y) => [pcm[0] * x + pcm[4], pcm[3] * y + pcm[5]];
+  check('the view fills it: its corners are the page\'s', near(to(0, 0)[0], 0, 1e-2) && near(to(0, 0)[1], 100 * PT, 1e-2) && near(to(40, 20)[0], 200 * PT, 1e-2) && near(to(40, 20)[1], 0, 1e-2), pcm.join(' '));
+  check('with no ground unless one is asked for', !/re f/.test(pg.c));
+  const pb2 = await pageOf({ layers, view: [10, 4, 30, 14], width: 50, background: '#ffff00', name: 'x' });
+  const cm2 = /q ([-\d. ]+) cm\n/.exec(pb2.c)[1].split(' ').map(Number);
+  check('a ground first, and a view that starts inside the picture', /^1 1 0 rg 0 0 [\d.]+ [\d.]+ re f\nq /.test(pb2.c) &&
+    near(cm2[0] * 10 + cm2[4], 0, 1e-2) && near(cm2[3] * 14 + cm2[5], 0, 1e-2) && near(cm2[0] * 30 + cm2[4], 50 * PT, 1e-2), pb2.c.slice(0, 90));
+  const big = await pageOf({ layers, view: [0, 0, 10, 30], width: 2500, background: null, name: 'wide' });
+  const u = +/\/UserUnit (\d+)/.exec(big.p.dict)[1];
+  check('a page past what a PDF can have counts in larger units', u === 2 && dims(big.p).every(v => v <= 14400) && near(dims(big.p)[1] * u, 7500 * PT, 0.1), `${u} ${dims(big.p)}`);
+  let none = '';
+  try { await P.page({ layers: [{ color: '#000000', d: '' }], view: [0, 0, 10, 10], width: 10 }); } catch (err) { none = err.message; }
+  check('a drawing of nothing is refused', /no drawing/.test(none), none);
 
   // An SVG's own drawing brings its paint, and the states its opacities need.
   const painted = { ops: '0.2 0.4 0.6 rg\n/A0 gs\n0 0 m\n10 0 l\n10 10 l\nh\nf', bounds: { x0: 0, y0: 0, x1: 10, y1: 10 }, painted: true,

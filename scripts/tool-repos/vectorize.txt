@@ -2,7 +2,7 @@
 # The paths it starts from come after the "key: value" lines: a file, or a
 # folder with a closing /. What they use comes along by itself (README.md here).
 repo: kvotab/vectorize
-description: Vectorize: a drawing, scan or logo traced into a smooth SVG in the browser, or printed as a poster over many sheets. Made from kvotab/kvotab.github.io
+description: Vectorize: a drawing, scan, photograph or logo traced into a smooth SVG in the browser, in one colour or a shape for each, edited there, and saved, or printed as a poster over many sheets. Made from kvotab/kvotab.github.io
 run: python3 resources/tests/serve.py 8000
 open: http://127.0.0.1:8000/vectorize.html
 

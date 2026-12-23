@@ -17,7 +17,11 @@
   image's pixels, and each sheet draws it through a clip: the file stays
   small however many sheets there are, and the lines stay sharp at any size,
   as nothing is turned into pixels. The first page tells how to put the
-  sheets together, with a picture of the whole poster and its sheets.
+  sheets together, with a picture of the whole poster and its sheets; a
+  poster of one sheet is that sheet alone.
+
+  page() makes the other PDF of vectorize.html: one page exactly as large as
+  the drawing is to be, with nothing else on it.
 
   The PDF is written here without a library, as arsred-export.js writes its
   own: the text uses three of PDF's fourteen standard fonts, which need no
@@ -118,31 +122,58 @@ const KVOT_POSTER = (() => {
   const CMD = /[\s,]*([MmZzLlHhVvCcSsQqTtAa])/y;
   const END = /[\s,]*$/y;
 
+  /* Whether a colour, its parts from 0 to 255, is more than a grey. */
+  const isColour = (r, g, b) => Math.max(r, g, b) - Math.min(r, g, b) > 24;
+
+  /* Where a cubic curve turns back in one direction, x or y: its values there,
+     from p to q with a and b its control points, where they lie beyond both. */
+  function turns(p, a, b, q) {
+    const lo = Math.min(p, q), hi = Math.max(p, q);
+    if (a >= lo && a <= hi && b >= lo && b <= hi) return [];
+    // Its slope is A t² + B t + C, three times over.
+    const A = q - p + 3 * (a - b), B = 2 * (p - 2 * a + b), C = a - p, ts = [];
+    if (Math.abs(A) < 1e-9 * (Math.abs(B) + Math.abs(C))) ts.push(-C / B);
+    else { const D = B * B - 4 * A * C; if (D > 0) { const r = Math.sqrt(D); ts.push((r - B) / (2 * A), (-r - B) / (2 * A)); } }
+    return ts.filter(t => t > 0 && t < 1).map(t => { const u = 1 - t; return u * u * u * p + 3 * u * u * t * a + 3 * u * t * t * b + t * t * t * q; });
+  }
+
   /*
     SVG path data as PDF path operators (m, l, c, h, one to a line), with
-    the bounds of its points. All of SVG's path language is read: the
+    the bounds of what it draws. All of SVG's path language is read: the
     quadratic and smooth curves become cubic ones, and arcs cubic ones of at
-    most a quarter turn each. The bounds include the control points, so they
-    may be a little wider than the ink, never narrower.
+    most a quarter turn each. The bounds are those of the curves themselves,
+    not of their control points, which may lie well outside them.
 
-    With a matrix m ({a, b, c, d, e, f}) the bounds are of the points so
+    With a matrix m ({a, b, c, d, e, f}) the bounds are of the path so
     transformed; with apply, so are the operators' coordinates.
   */
   function parse(d, m = null, apply = false) {
     const s = String(d || '');
     const out = [];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    let lx = 0, ly = 0;           // the last point, transformed
     const f = (v) => {
       const r = Math.round(v * 1e4) / 1e4;
       return Object.is(r, -0) ? '0' : String(r);
     };
-    const pt = (px, py) => {
-      const tx = m ? m.a * px + m.c * py + m.e : px, ty = m ? m.b * px + m.d * py + m.f : py;
+    const to = (px, py) => (m ? [m.a * px + m.c * py + m.e, m.b * px + m.d * py + m.f] : [px, py]);
+    const word = (px, py, t) => (apply ? f(t[0]) + ' ' + f(t[1]) : f(px) + ' ' + f(py));
+    const grow = (tx, ty) => {
       if (tx < x0) x0 = tx; if (tx > x1) x1 = tx;
       if (ty < y0) y0 = ty; if (ty > y1) y1 = ty;
-      return apply ? f(tx) + ' ' + f(ty) : f(px) + ' ' + f(py);
     };
-    const curve = (a, b, c, e, px, py) => out.push(`${pt(a, b)} ${pt(c, e)} ${pt(px, py)} c`);
+    const pt = (px, py) => {
+      const t = to(px, py);
+      grow(t[0], t[1]);
+      lx = t[0]; ly = t[1];
+      return word(px, py, t);
+    };
+    const curve = (a, b, c, e, px, py) => {
+      const p = to(a, b), q = to(c, e), fx = lx, fy = ly, words = `${word(a, b, p)} ${word(c, e, q)}`;
+      out.push(`${words} ${pt(px, py)} c`);
+      for (const u of turns(fx, p[0], q[0], lx)) grow(u, ly);
+      for (const u of turns(fy, p[1], q[1], ly)) grow(lx, u);
+    };
     const bad = () => new Error('The drawing\'s path data could not be read.');
     let i = 0;
     const read = (re) => {
@@ -495,7 +526,9 @@ const KVOT_POSTER = (() => {
 
   // ── The first page ────────────────────────────────────────────────────────
 
-  function guidePage(L, name) {
+  /* How to put the sheets together. Of a drawing that is coloured already it
+     does not say when to colour it in. */
+  function guidePage(L, name, coloured) {
     const g = canvas(L.pw, L.ph);
     const m = 15, cw = L.pw - 2 * m;
     const land = L.pw > L.ph;
@@ -537,7 +570,7 @@ const KVOT_POSTER = (() => {
     const tips = !many ? [] : [
       [{ t: 'A glue stick or double-sided tape works best: wet glue wrinkles paper.' }],
       [{ t: 'Line the sheets up by the grey lines and the drawing, not by the paper’s edges, which a printer seldom places exactly.' }],
-      [{ t: 'Colour it in sheet by sheet before gluing, or all at once after.' }],
+      ...(coloured ? [] : [[{ t: 'Colour it in sheet by sheet before gluing, or all at once after.' }]]),
     ];
 
     // The text goes under the picture on an upright page, beside it on one
@@ -1012,8 +1045,9 @@ const KVOT_POSTER = (() => {
       preview = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" preserveAspectRatio="none">` +
         `<defs>${defs.join('')}</defs>${body.join('')}</svg>`;
     }
+    const inColour = (list) => list.some(it => (it.clip ? inColour(it.items) : [it.fill, it.stroke].some(c => c && isColour(c.r, c.g, c.b))));
     return {
-      ops: pdf.join('\n'), bounds, painted: true, preview, notes: [...notes],
+      ops: pdf.join('\n'), bounds, painted: true, coloured: inColour(items), preview, notes: [...notes],
       gstates: [...gstates].map(([key, name]) => ({ name, ca: key.split(' ')[0], CA: key.split(' ')[1] })),
     };
   }
@@ -1073,16 +1107,54 @@ const KVOT_POSTER = (() => {
     };
   }
 
-  function rgb(hex) {
-    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
-    return m ? m.slice(1).map(h => num(parseInt(h, 16) / 255)).join(' ') : '0 0 0';
+  const bytesOfHex = (hex) => { const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || ''); return m ? m.slice(1).map(h => parseInt(h, 16)) : [0, 0, 0]; };
+  const rgb = (hex) => bytesOfHex(hex).map(v => num(v / 255)).join(' ');
+
+  /* A drawing in several colours, [{ color: '#rrggbb', d }] from the bottom
+     up, as art that brings its own paint; coloured is whether any is more
+     than a grey. */
+  function layersArt(layers) {
+    const ops = [];
+    let b = null, coloured = false;
+    for (const l of layers) {
+      const p = parse(l.d);
+      if (!p.bounds) continue;
+      ops.push(`${rgb(l.color)} rg`, p.ops, 'f');
+      if (isColour(...bytesOfHex(l.color))) coloured = true;
+      b = b ? { x0: Math.min(b.x0, p.bounds.x0), y0: Math.min(b.y0, p.bounds.y0), x1: Math.max(b.x1, p.bounds.x1), y1: Math.max(b.y1, p.bounds.y1) } : p.bounds;
+    }
+    return { ops: ops.join('\n'), bounds: b, painted: true, coloured, notes: [], gstates: [] };
+  }
+
+  const info = (w, title) => w.add(`<< /Title ${infoStr(title)} /Producer (kvot ab) /Creator (kvotab.se/vectorize.html) >>`);
+
+  /*
+    A PDF Blob of one page as large as the drawing is to be.
+
+    D: layers, as for layersArt; view, [x0, y0, x1, y1], the part of their
+    coordinates that the page shows; width, the page's in mm; background,
+    '#rrggbb' or null for none; and name, for the title.
+  */
+  async function page(D) {
+    const [x0, y0, x1, y1] = D.view, art = layersArt(D.layers);
+    if (!art.bounds || !(x1 > x0 && y1 > y0 && D.width > 0)) throw new Error('There is no drawing to save.');
+    // A page is at most 14400 units long, and a unit a point unless more.
+    const long = Math.max(1, (y1 - y0) / (x1 - x0)) * D.width * MM, unit = Math.max(1, Math.ceil(long / 14400));
+    const W = D.width * MM / unit, k = W / (x1 - x0), H = k * (y1 - y0);
+    const w = writer(), catalog = w.reserve(), pages = w.reserve();
+    const c = await w.stream((D.background ? `${rgb(D.background)} rg 0 0 ${num(W)} ${num(H)} re f\n` : '') +
+      `q ${num(k, 8)} 0 0 ${num(-k, 8)} ${num(-k * x0, 5)} ${num(H + k * y0, 5)} cm\n${art.ops}\nQ\n`);
+    const p = w.add(`<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${num(W)} ${num(H)}]${unit > 1 ? ` /UserUnit ${unit}` : ''} /Resources << >> /Contents ${c} 0 R >>`);
+    w.set(pages, `<< /Type /Pages /Kids [${p} 0 R] /Count 1 >>`);
+    w.set(catalog, `<< /Type /Catalog /Pages ${pages} 0 R /ViewerPreferences << /PrintScaling /None >> >>`);
+    return new Blob(w.finish(catalog, info(w, String(D.name || 'drawing'))), { type: 'application/pdf' });
   }
 
   /*
     The poster as a PDF Blob.
 
-    opt: art (from parse) or d; color '#rrggbb'; name, for the title; and
-    the layout's paper, orient, by and n.
+    opt: art (from parse or layersArt) or d; color '#rrggbb'; name, for the
+    title; and the layout's paper, orient, by and n.
   */
   async function build(opt) {
     const art = opt.art || parse(opt.d);
@@ -1095,7 +1167,8 @@ const KVOT_POSTER = (() => {
     const catalog = w.reserve(), pages = w.reserve();
     const fonts = ['Helvetica /Encoding /WinAnsiEncoding', 'Helvetica-Bold /Encoding /WinAnsiEncoding', 'ZapfDingbats']
       .map(f => w.add(`<< /Type /Font /Subtype /Type1 /BaseFont /${f} >>`));
-    // A traced drawing is one shape in one colour; an SVG brings its own paint.
+    // A drawing traced as ink is one shape in one colour; one in several, and
+    // an SVG, bring their own paint.
     const pad = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.01;
     const states = (art.gstates || []).map(s => `/${s.name} << /ca ${s.ca} /CA ${s.CA} >>`).join(' ');
     const form = await w.stream(art.painted ? `${art.ops}\n` : `${rgb(opt.color)} rg\n${art.ops}\nf\n`,
@@ -1103,23 +1176,22 @@ const KVOT_POSTER = (() => {
       `/Resources << ${states ? `/ExtGState << ${states} >>` : ''} >>`);
     const res = `/Resources << /Font << /F1 ${fonts[0]} 0 R /F2 ${fonts[1]} 0 R /F3 ${fonts[2]} 0 R >> /XObject << /Art ${form} 0 R >> >>`;
     const kids = [];
-    const page = async (content) => {
+    const add = async (content) => {
       const c = await w.stream(content);
       kids.push(w.add(`<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${num(L.pw * MM)} ${num(L.ph * MM)}] ${res} /Contents ${c} 0 R >>`));
     };
-    await page(guidePage(L, name));
-    for (let r = 0; r < L.rows; r++) for (let c = 0; c < L.cols; c++) await page(sheetPage(L, r, c));
+    if (L.sheets > 1) await add(guidePage(L, name, art.coloured));
+    for (let r = 0; r < L.rows; r++) for (let c = 0; c < L.cols; c++) await add(sheetPage(L, r, c));
     w.set(pages, `<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`);
     // Asking the print dialog for 100 % and one side, where it listens.
     w.set(catalog, `<< /Type /Catalog /Pages ${pages} 0 R /ViewerPreferences << /PrintScaling /None /Duplex /Simplex >> >>`);
-    const info = w.add(`<< /Title ${infoStr(`${name} – poster, ${L.cols} × ${L.rows} sheets of ${L.paper}`)} ` +
-      `/Producer (kvot ab) /Creator (kvotab.se/vectorize.html) >>`);
-    return new Blob(w.finish(catalog, info), { type: 'application/pdf' });
+    const title = `${name} – poster, ${L.sheets > 1 ? `${L.cols} × ${L.rows} sheets` : '1 sheet'} of ${L.paper}`;
+    return new Blob(w.finish(catalog, info(w, title)), { type: 'application/pdf' });
   }
 
   const api = {
     MM, MARGIN, OVERLAP, BLEED, CUT_IN, BORDER, MAX_SHEETS, PAPERS,
-    parse, arcCurves, fromSvg, layout, build, rowName, sheetName, textWidth, pdfStr,
+    parse, arcCurves, fromSvg, layersArt, layout, build, page, rowName, sheetName, textWidth, pdfStr,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

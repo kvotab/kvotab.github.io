@@ -1,55 +1,67 @@
 /*
-  vectorize.js -- the page of vectorize.html: getting an image in (a dropped
-  or chosen file, a pasted image, a web address), the settings, the two panes
-  and the download. The tracing itself is vectorize-trace.js, in a worker, so
-  the page stays responsive while it works.
+  vectorize.js -- the page of vectorize.html: getting a picture in (a dropped
+  or chosen file, a pasted picture, a web address, a sample), the settings, the
+  worker that traces, and the two panes. The rest of the page has files of its
+  own, each set up here with core, what it may use of this one:
 
-  The two panes share one view -- a zoom and the source point at their centre
-  -- so the original and the vector always show the same part of the picture.
-  Coordinates throughout are the source image's pixels; the SVG's viewBox is
-  that image's size, and its width and height the size of the file as given.
+    vectorize-edit.js      the tools over the vector, the edits, Undo
+    vectorize-palette.js   the colours of a picture traced in colour
+    vectorize-crop.js      the Crop and turn dialog
+    vectorize-save.js      the files, their size, printing, the poster
+    vectorize-keep.js      the last picture, kept in the browser
+    vectorize-samples.js   pictures to try the page on
+    vectorize-topics.js    what the (i)s say
 
-  The vector can be edited: Remove takes whole parts out (each kept as a
-  point inside it, its seed), Erase paints parts away (each stroke kept as
-  its points and radius). The worker applies both on every trace, so they
-  hold as the settings change; Undo and Redo step through them.
+  The tracing itself is vectorize-trace.js, in a worker, so the page stays
+  responsive while it works. The two panes share one view -- a zoom and the
+  point at their centre -- so the original and the vector always show the same
+  part of the picture. Coordinates are the pixels of what is traced: the whole
+  picture, or the part of it that Crop and turn cut out.
 */
 'use strict';
 
 (function () {
-  const ENGINE = './vectorize/js/vectorize-trace.js?v=20261124';
+  const ENGINE = './vectorize/js/vectorize-trace.js?v=20261222';
   // Larger images are scaled down on the way in; the tracer works on at most
   // MAX_WORK pixels after the Detail enlargement (a phone gets fewer).
   const MAX_SOURCE = 16e6;
   const MAX_WORK = (navigator.deviceMemory && navigator.deviceMemory < 4) ? 4e6 : 10e6;
   const STORE = 'vectorize.settings';
-  const PASTE_KEY = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘V' : 'Ctrl+V';
+  const { MAC, TOUCH, UNDO_KEY, REDO_KEY } = KVOT_VZ_EDIT;
+  const PASTE_KEY = MAC ? '⌘V' : 'Ctrl+V', SAVE_KEY = MAC ? '⌘S' : 'Ctrl+S', PRINT_KEY = MAC ? '⌘P' : 'Ctrl+P';
+  const NARROW = matchMedia('(max-width: 880px)');
 
-  // ink: what is traced -- 'dark' (whatever is darker than the paper),
-  // 'black' (black lines only, not colours) or 'light' (light lines on dark).
-  const INKS = ['dark', 'black', 'light'];
+  // What is traced: 'dark' (whatever is darker than the paper), 'black' (black
+  // lines only, not colours), 'light' (light lines on dark) or 'colour' (every
+  // colour, a shape for each).
+  const INKS = ['dark', 'black', 'light', 'colour'];
   const PRESETS = {
     lineart: { detail: 2, smooth: 0.7, faint: 70, weight: 45, ink: 'dark', specks: 4, tolerance: 0.5, corners: 15 },
     cartoon: { detail: 2, smooth: 0.7, faint: 70, weight: 45, ink: 'black', specks: 6, tolerance: 0.5, corners: 15 },
+    colour: { detail: 2, smooth: 0.5, faint: 70, weight: 45, ink: 'colour', specks: 8, tolerance: 0.4, corners: 30 },
     logo: { detail: 3, smooth: 0.5, faint: 30, weight: 50, ink: 'dark', specks: 8, tolerance: 0.3, corners: 60 },
     sketch: { detail: 2, smooth: 1.1, faint: 85, weight: 45, ink: 'dark', specks: 16, tolerance: 0.7, corners: 0 },
     shape: { detail: 1, smooth: 2, faint: 0, weight: 50, ink: 'dark', specks: 60, tolerance: 1, corners: 25 },
   };
-  const INK_HINTS = {
-    dark: 'Whatever is darker than the paper, in any colour.',
-    black: 'Only the black lines and black areas: the colours are left out, however dark. For a coloured cartoon or picture with black outlines.',
-    light: 'White or pale lines on a dark ground, as chalk on a blackboard.',
-  };
-  // preset reads 'custom' once a setting is moved; base keeps the preset it
-  // was moved from, for Reset. The poster is posterN sheets across or down
-  // (posterBy), on paper (Letter where that is the usual size) laid orient.
-  const POSTER_MAX = 30;
+  // The preset that goes with a way of tracing; with any other goes the one
+  // everything dark was last traced with.
+  const PRESET_OF = { black: 'cartoon', colour: 'colour' };
+  let darkly = 'lineart';
+  // preset is 'custom' while a setting is not as the preset has it; base is
+  // the preset it was moved from, for Reset. The poster is posterN sheets
+  // across or down (posterBy), on paper (Letter where that is the usual size)
+  // laid orient.
   const DEFAULTS = Object.assign({
-    preset: 'lineart', base: 'lineart', color: '#000000', background: 'transparent',
+    preset: 'lineart', base: 'lineart', color: '#000000', background: 'transparent', unit: 'px', trim: false,
     posterBy: 'across', posterN: 4, orient: 'portrait', brush: 28,
     paper: /-(US|CA|MX|PH|CL|CO|VE)$/i.test(navigator.language || '') ? 'letter' : 'a4',
   }, PRESETS.lineart);
-  const BRUSH = { min: 6, max: 120 };  // the eraser's width on screen, px
+  const ONE_OF = {
+    ink: INKS, background: ['transparent', 'white'], unit: Object.keys(KVOT_VZ_OUT.UNITS),
+    base: Object.keys(PRESETS), posterBy: ['across', 'down'], paper: ['a4', 'letter'], orient: ['portrait', 'landscape'], trim: [true, false],
+  };
+  // What of the settings a picture is kept with.
+  const KEPT = ['detail', 'smooth', 'faint', 'weight', 'ink', 'specks', 'tolerance', 'corners', 'base', 'color', 'background', 'unit', 'trim'];
 
   // Each slider: its range (also in the HTML) and how its value reads.
   const SLIDERS = {
@@ -61,149 +73,150 @@
     tolerance: { min: 0.1, max: 3, fmt: v => `${v.toFixed(2)} px` },
     corners: { min: 0, max: 100, fmt: v => (v === 0 ? 'off' : `${Math.round(v)} %`) },
   };
-  // What the black-and-white view depends on (the curve settings do not
-  // change it), beside the edits.
-  const FIELD_KEYS = ['detail', 'smooth', 'faint', 'ink', 'weight'];
 
-  const $ = id => document.getElementById(id);
-  const el = {
-    file: $('vz-file'), urlForm: $('vz-url-form'), url: $('vz-url'), source: $('vz-source'),
-    preset: $('vz-preset'), inks: Array.from(document.querySelectorAll('input[name="vz-ink"]')), inkHint: $('vz-ink-hint'),
-    faint: $('vz-faint'), faintField: $('vz-faint-field'), faintHint: $('vz-faint-hint'),
-    color: $('vz-color'), background: $('vz-background'),
-    auto: $('vz-auto'), reset: $('vz-reset'),
-    modeOriginal: $('vz-mode-original'), modePrepared: $('vz-mode-prepared'), under: $('vz-under'),
-    zoomIn: $('vz-zoom-in'), zoomOut: $('vz-zoom-out'), zoomVal: $('vz-zoom-val'), fit: $('vz-fit'),
-    copy: $('vz-copy'), download: $('vz-download'), poster: $('vz-poster'),
-    pp: $('vz-pp'), ppView: $('vz-pp-view'), ppSvg: $('vz-pp-svg'), ppBg: $('vz-pp-bg'), ppArt: $('vz-pp-art'),
-    ppImg: $('vz-pp-img'), ppGrid: $('vz-pp-grid'), ppFromRow: $('vz-pp-from-row'), ppFrom: $('vz-pp-from'),
-    ppAcross: $('vz-pp-across'), ppDown: $('vz-pp-down'), ppPaper: $('vz-pp-paper'), ppOrient: $('vz-pp-orient'),
-    ppSize: $('vz-pp-size'), ppCount: $('vz-pp-count'), ppNote: $('vz-pp-note'), ppMsg: $('vz-pp-msg'),
-    ppGo: $('vz-pp-go'), ppClose: $('vz-pp-close'), ppCancel: $('vz-pp-cancel'),
-    paneSrc: $('vz-pane-src'), paneVec: $('vz-pane-vec'), canvas: $('vz-canvas'), srcLabel: $('vz-src-label'),
-    svg: $('vz-svg'), page: $('vz-page'), underimg: $('vz-underimg'), path: $('vz-path'),
-    checker: $('vz-checker'), ck1: $('vz-ck-1'), ck2: $('vz-ck-2'),
-    hl: $('vz-hl'), boxsel: $('vz-boxsel'), brush: $('vz-brush'),
-    erasingAll: $('vz-erasing-all'), erasingStrokes: $('vz-erasing-strokes'),
-    tools: $('vz-tools'), toolBtns: Array.from(document.querySelectorAll('#vz-tools [data-tool]')),
-    brushSize: $('vz-brushsize'), brushInput: $('vz-brush-size'), undo: $('vz-undo'), redo: $('vz-redo'),
-    edits: $('vz-edits'), editsText: $('vz-edits-text'), restore: $('vz-restore'),
-    empty: $('vz-empty'), busy: $('vz-busy'), status: $('vz-status'), stats: $('vz-stats'),
-  };
+  // The page's elements, each by its id without the vz-: vz-zoom-in is
+  // el.zoomIn.
+  const el = {};
+  for (const node of document.querySelectorAll('[id^="vz-"]')) el[node.id.slice(3).replace(/-(\w)/g, (m, c) => c.toUpperCase())] = node;
+  el.root = document.getElementById('vz');
+  el.inks = [...document.querySelectorAll('input[name="vz-ink"]')];
+  el.toolBtns = [...document.querySelectorAll('#vz-tools [data-tool]')];
 
-  let settings = loadSettings();
-  let src = null;        // { name, w, h, natW, natH, canvas, url }
-  // The trace as shown: d, and its n pieces -- piece k is d.slice(cuts[k],
-  // cuts[k + 1]), in boxes[4k..4k + 3], removed by its seed (seeds[2k], seeds[2k + 1]).
-  let result = null;     // { d, n, cuts, boxes, seeds, shapes, curves, ms, scale, eraseKey }
-  let preview = null;    // the black-and-white field, as a canvas
-  let previewKey = '';
-  let mode = 'original';
+  const settings = loadSettings();
+  /*
+    The picture: name; blob, the file as it was given, and url, its address;
+    sample, which sample it is, if one; svgText, and svgArt for the poster,
+    where it is an SVG; full, the picture as a canvas, natW by natH where the
+    file is larger; and of what is traced, all of it or a part: canvas, w by h,
+    outW by outH in the file's own pixels. What is chosen for it alone: even,
+    whether its light is evened out, null until chosen; colours, how many, 0
+    for as many as it takes; pen, how wide the pen is, and width, of the file,
+    null until given. sheet is the sheet of paper that lies askew in what is
+    traced, if one does: then it is a photograph. look is what the worker said
+    it is like, and settled what is not to be offered for it any more
+    (consider).
+  */
+  let src = null;
+  /*
+    The trace on show: d, and its n pieces -- piece k is d.slice(cuts[k],
+    cuts[k + 1]), in the box boxes[4k..4k + 3], and has the point seeds[2k],
+    seeds[2k + 1] in it; ops, how far among the edits it goes; and in colour
+    layers and palette (vectorize-palette.js). edits is what it was given.
+  */
+  let result = null;
+  let preview = null, previewKey = '';   // what was read from the picture, as a canvas, and the settings it is of
+  let mode = 'original';                 // the left pane: 'original', 'prepared', or 'vector' without it
   let autoWeight = null;
-  let worker = null, busy = false, pending = false, jobId = 0, jobKey = '', timer = 0;
   const view = { z: 1, cx: 0, cy: 0, minZ: 0.05, fitted: true };
-
-  // The edits to the vector: removed, the seeds of the parts taken out;
-  // erase, the erased strokes { id, r, pts } (source pixels), named by
-  // eraseKey. An edits object is never changed: each change makes a new
-  // one, and the old goes on past, for Undo.
-  const NO_EDITS = Object.freeze({ removed: Object.freeze([]), erase: Object.freeze([]), eraseKey: '' });
-  let edits = NO_EDITS, past = [], future = [], editsVersion = 0, strokeId = 0;
-  let jobEdits = NO_EDITS;   // the edits the trace under way was given
-  let tool = 'move';         // 'move', 'remove' or 'erase'
-  let gesture = null;        // a Remove click or box, or an Erase stroke, under way
-  let panKey = false;        // the space bar held: a drag moves the picture, whatever the tool
-  const FAINT_HINT = el.faintHint.textContent;
 
   // ── Settings ──────────────────────────────────────────────────────────────
 
+  /* What is right of saved, over into s. */
+  function takeSettings(s, saved) {
+    for (const k of Object.keys(SLIDERS)) {
+      const v = saved[k] === null || saved[k] === '' ? NaN : +saved[k];
+      if (Number.isFinite(v)) s[k] = Math.min(SLIDERS[k].max, Math.max(SLIDERS[k].min, v));
+    }
+    for (const [k, all] of Object.entries(ONE_OF)) if (all.includes(saved[k])) s[k] = saved[k];
+    if (!INKS.includes(saved.ink) && saved.invert === true) s.ink = 'light';
+    if (/^#[0-9a-f]{6}$/i.test(saved.color || '')) s.color = saved.color;
+    if (Number.isFinite(+saved.brush) && +saved.brush >= 6) s.brush = Math.round(Math.min(120, +saved.brush));
+    if (Number.isInteger(saved.posterN) && saved.posterN >= 1 && saved.posterN <= KVOT_VZ_SAVE.POSTER_MAX) s.posterN = saved.posterN;
+    s.preset = isPreset(s) ? s.base : 'custom';
+    return s;
+  }
+
+  /* Whether s is as its preset has it; the way of tracing is not asked after
+     where but is 'ink'. */
+  function isPreset(s, but) { return Object.entries(PRESETS[s.base]).every(([k, v]) => k === but || s[k] === v); }
+
   function loadSettings() {
     const s = Object.assign({}, DEFAULTS);
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORE) || '{}');
-      for (const k of Object.keys(SLIDERS)) {
-        const v = +saved[k];
-        if (Number.isFinite(v)) s[k] = Math.min(SLIDERS[k].max, Math.max(SLIDERS[k].min, v));
-      }
-      if (INKS.includes(saved.ink)) s.ink = saved.ink;
-      else if (saved.invert === true) s.ink = 'light';
-      if (Number.isFinite(+saved.brush)) s.brush = Math.round(Math.min(BRUSH.max, Math.max(BRUSH.min, +saved.brush)));
-      if (/^#[0-9a-f]{6}$/i.test(saved.color || '')) s.color = saved.color;
-      if (saved.background === 'white' || saved.background === 'transparent') s.background = saved.background;
-      if (saved.preset === 'custom' || PRESETS[saved.preset]) s.preset = saved.preset;
-      if (PRESETS[saved.base]) s.base = saved.base;
-      if (saved.posterBy === 'across' || saved.posterBy === 'down') s.posterBy = saved.posterBy;
-      if (Number.isInteger(saved.posterN) && saved.posterN >= 1 && saved.posterN <= POSTER_MAX) s.posterN = saved.posterN;
-      if (saved.paper === 'a4' || saved.paper === 'letter') s.paper = saved.paper;
-      if (saved.orient === 'portrait' || saved.orient === 'landscape') s.orient = saved.orient;
-    } catch (e) { /* storage unavailable or unreadable: the defaults stand */ }
+    try { takeSettings(s, JSON.parse(localStorage.getItem(STORE) || '{}') || {}); } catch (e) { /* storage unavailable or unreadable: the defaults stand */ }
     return s;
   }
 
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* not kept, harmless */ }
+    keep();
   }
 
   function showSettings() {
     for (const [k, def] of Object.entries(SLIDERS)) {
-      $(`vz-${k}`).value = settings[k];
-      $(`vz-${k}-out`).textContent = def.fmt(settings[k]);
+      el[k].value = settings[k];
+      el[k + 'Out'].textContent = def.fmt(settings[k]);
     }
-    for (const r of el.inks) r.checked = r.value === settings.ink;
-    showInk();
     el.color.value = settings.color;
     el.background.value = settings.background;
     el.preset.value = settings.preset;
-    el.brushInput.value = settings.brush;
+    showTrace();
     applyLook();
   }
 
-  /* What the chosen way of tracing does, and the setting it has no use for. */
-  function showInk() {
-    el.inkHint.textContent = INK_HINTS[settings.ink];
-    const black = settings.ink === 'black';
-    el.faint.disabled = black;
-    el.faintField.classList.toggle('vz-off', black);
-    el.faintHint.textContent = black ? 'Not used for black lines only: a line that is not black is left out.' : FAINT_HINT;
-    // The offer of black lines only (suggestBlack) is spent once another way is chosen.
-    if (settings.ink !== 'dark' && el.status.querySelector('.vz-linkbtn')) setStatus('');
+  /* The way of tracing chosen, and with it only the settings it uses. */
+  function showTrace() {
+    const t = settings.ink, colour = t === 'colour', other = el.root.dataset.trace !== t;
+    for (const r of el.inks) r.checked = r.value === t;
+    el.root.dataset.trace = t;
+    el.faintField.hidden = t === 'black' || colour;
+    // In colour the weight is that of the black lines, if the picture has any.
+    el.weightField.hidden = colour && !!result && !!result.palette && !result.palette.some(c => c.of === 'lines');
+    el.auto.hidden = colour;
+    el.colorField.hidden = colour;
+    el.modePrepared.textContent = colour ? 'As read' : 'Black & white';
+    if (mode === 'prepared') el.srcLabel.textContent = el.modePrepared.textContent;
+    palette.show();
+    edit.show();
+    showEven();
+    // An open (i) says which way is the one chosen.
+    if (other && typeof KvotInfo !== 'undefined') KvotInfo.refresh();
   }
 
-  function setInk(ink) {
+  function usePreset(name) {
+    Object.assign(settings, PRESETS[name], { base: name });
+    chosen();
+  }
+
+  /* A setting has been moved: whether it is a preset still. */
+  function moved() {
+    settings.preset = isPreset(settings) ? settings.base : 'custom';
+    el.preset.value = settings.preset;
+    saveSettings();
+  }
+
+  /* Trace in another way; its preset with it, unless the settings have been
+     moved from the one there was. */
+  function trace(ink) {
     if (!INKS.includes(ink) || ink === settings.ink) return;
+    if (isPreset(settings, 'ink')) {
+      settings.base = PRESET_OF[ink] || darkly;
+      Object.assign(settings, PRESETS[settings.base]);
+    }
     settings.ink = ink;
-    for (const r of el.inks) r.checked = r.value === ink;
-    edited();
-    showInk();
+    chosen();
+  }
+
+  /* A way of tracing has been chosen: no other is to be offered. */
+  function chosen() {
+    if (PRESETS[settings.base].ink === 'dark') darkly = settings.base;
+    moved();
+    showSettings();
+    if (src) src.settled.add('trace');
+    consider();
     schedule(0);
     draw();
   }
 
-  function usePreset(name) {
-    Object.assign(settings, PRESETS[name] || PRESETS.lineart);
-    settings.preset = settings.base = PRESETS[name] ? name : 'lineart';
-    showSettings();
-    saveSettings();
-    schedule(0);
-  }
-
-  function edited() {
-    settings.preset = 'custom';
-    el.preset.value = 'custom';
-    saveSettings();
-  }
-
   for (const [k, def] of Object.entries(SLIDERS)) {
-    const input = $(`vz-${k}`), out = $(`vz-${k}-out`);
-    input.addEventListener('input', () => {
-      settings[k] = +input.value;
-      out.textContent = def.fmt(settings[k]);
-      edited();
+    el[k].addEventListener('input', () => {
+      settings[k] = +el[k].value;
+      el[k + 'Out'].textContent = def.fmt(settings[k]);
+      moved();
       // The curve settings only refit, which is quick; the rest retrace.
       schedule(k === 'tolerance' || k === 'corners' || k === 'specks' ? 60 : 150);
     });
   }
-  for (const r of el.inks) r.addEventListener('change', () => { if (r.checked) setInk(r.value); });
+  for (const r of el.inks) r.addEventListener('change', () => { if (r.checked) trace(r.value); });
   el.color.addEventListener('input', () => { settings.color = el.color.value; saveSettings(); applyLook(); });
   el.background.addEventListener('change', () => { settings.background = el.background.value; saveSettings(); applyLook(); });
   el.preset.addEventListener('change', () => usePreset(el.preset.value));
@@ -211,137 +224,222 @@
   el.auto.addEventListener('click', () => {
     if (autoWeight == null) return;
     settings.weight = autoWeight;
-    edited();
+    moved();
     showSettings();
     schedule(0);
   });
 
   /* Colour and background change only how the result is drawn. */
   function applyLook() {
-    el.path.setAttribute('fill', settings.color);
+    palette.fill();
     el.page.setAttribute('fill', settings.background === 'white' ? '#ffffff' : 'url(#vz-checker)');
+    if (save) save.changed();
   }
+
+  // ── Uneven light ──────────────────────────────────────────────────────────
+
+  /* Whether the light is evened out: as chosen for this picture or, until
+     then, where it is uneven and ink is traced, and for a sheet photographed
+     on a table, whose lines come out the better for it in any light. In a
+     silhouette or a picture in colour, a shade may belong to what is to be
+     seen. */
+  function isEven() {
+    if (!src) return false;
+    if (src.even !== null) return src.even;
+    if (!src.look || settings.ink === 'colour' || settings.base === 'shape') return false;
+    return isUneven() || (!!src.sheet && settings.ink !== 'light');
+  }
+  const isUneven = () => !!src.look && (settings.ink === 'light' ? src.look.uneven.ground : src.look.uneven.paper);
+
+  function showEven() {
+    el.even.checked = isEven();
+    el.even.disabled = !src;
+  }
+
+  function setEven(on) {
+    if (!src) return;
+    src.even = on;
+    showEven();
+    consider();
+    keep();
+    schedule(0);
+  }
+  el.even.addEventListener('change', () => setEven(el.even.checked));
 
   // ── The worker ────────────────────────────────────────────────────────────
 
+  let worker = null;
+  let busy = false;          // a trace is under way,
+  let job = null;            // this one: { id, edits, key, wants }
+  let pending = false;       // and another is wanted when it is done
+  let looking = 0;           // the number of the look at a new picture, until it is answered
+  let halted = false;        // the engine stopped on this picture: not again until something is changed
+  let jobId = 0, timer = 0;
+  let waiting = [];
+
   function startWorker() {
+    if (worker) worker.terminate();
+    busy = false; pending = false; looking = 0;
+    let mine;
     try {
-      worker = new Worker(ENGINE);
+      mine = new Worker(ENGINE);
     } catch (e) {
       worker = null;
       setStatus('This browser could not start the tracing engine.', true);
       return;
     }
-    worker.onmessage = onWorker;
-    worker.onerror = (e) => {
+    worker = mine;
+    mine.onmessage = (e) => { if (mine === worker) onWorker(e.data); };
+    mine.onerror = (e) => {
       e.preventDefault();
+      if (mine !== worker) return;
       // Most likely out of memory on a large image at high detail.
-      const msg = 'The tracing stopped part-way, probably for lack of memory. Try a lower Detail.';
-      busy = false; pending = false;
-      worker.terminate();
-      setBusy(false);
-      setStatus(msg, true);
+      halted = true;
       startWorker();
+      setBusy(false);
+      setStatus('The tracing stopped part-way, probably for lack of memory. Try a lower Detail.', true);
+      tellIdle();
     };
-    if (src) sendSource();
+    if (src) giveSource();
   }
 
-  function sendSource() {
+  /* The picture to the worker, which first says what it is like: of a
+     photographed sheet, what the sheet is like, and not the table under it.
+     Whatever it is at with the one before is of no use any more. */
+  function giveSource() {
+    if (!worker) return;
+    if (busy || looking) { startWorker(); return; }
     const data = src.canvas.getContext('2d').getImageData(0, 0, src.w, src.h).data;
     worker.postMessage({ type: 'source', width: src.w, height: src.h, buffer: data.buffer }, [data.buffer]);
+    looking = ++jobId;
+    worker.postMessage({ type: 'look', id: looking, of: src.sheet ? src.sheet.view() : null });
+    if (!halted) setBusy(true, 'Looking at the picture');
+    tellIdle();
   }
-
-  function fieldKey() { return FIELD_KEYS.map(k => settings[k]).join('|'); }
 
   function schedule(delay) {
+    halted = false;
     clearTimeout(timer);
-    timer = setTimeout(run, delay == null ? 120 : delay);
+    timer = setTimeout(() => { timer = 0; run(); }, delay == null ? 120 : delay);
+    tellIdle();
   }
+
+  const params = () => ({
+    detail: settings.detail, smooth: settings.smooth, faint: settings.faint,
+    invert: settings.ink === 'light', black: settings.ink === 'black', colour: settings.ink === 'colour',
+    threshold: 1 - settings.weight / 100, specks: settings.specks,
+    tolerance: settings.tolerance, corners: settings.corners,
+    even: isEven(), colours: src.colours, ops: edit.mapped(), paints: edit.now.paints,
+  });
+
+  /* What the picture of what was read depends on: all but the curves. */
+  const readKey = () => JSON.stringify(Object.assign(params(), { tolerance: 0, corners: 0, ops: edit.version, paints: 0 }));
 
   /* One trace at a time; a change made meanwhile runs when it is done, with
      the settings as they are then. */
   function run() {
-    if (!src || !worker) return;
-    if (busy) { pending = true; return; }
+    if (!src || !worker) { tellIdle(); return; }
+    if (busy || looking) { pending = true; return; }
     busy = true;
-    jobKey = fieldKey() + '|' + editsVersion;
-    jobEdits = edits;
-    const want = mode === 'prepared';
+    job = { id: ++jobId, edits: edit.now, key: readKey(), wants: mode === 'prepared' };
     setBusy(true, 'Working');
-    worker.postMessage({
-      type: 'run', id: ++jobId, maxWork: MAX_WORK, wantPreview: want,
-      params: {
-        detail: settings.detail, smooth: settings.smooth, faint: settings.faint,
-        invert: settings.ink === 'light', black: settings.ink === 'black',
-        threshold: 1 - settings.weight / 100, specks: settings.specks,
-        tolerance: settings.tolerance, corners: settings.corners,
-        removed: edits.removed, erase: edits.erase, eraseKey: edits.eraseKey,
-      },
-    });
+    worker.postMessage({ type: 'run', id: job.id, maxWork: MAX_WORK, wantPreview: job.wants, params: params() });
   }
 
-  function onWorker(e) {
-    const m = e.data;
+  function onWorker(m) {
     if (m.type === 'progress') { setBusy(true, m.stage); return; }
+    if (looking) {
+      if (m.id !== looking) return;
+      looking = 0; pending = false;
+      src.look = m.type === 'look' ? m : null;
+      showEven();
+      consider();
+      if (halted) { setBusy(false); tellIdle(); } else run();
+      return;
+    }
     busy = false;
     if (m.type === 'result') showResult(m);
     else if (m.type === 'error') setStatus(m.message, true);
     if (pending) { pending = false; run(); } else setBusy(false);
+    tellIdle();
+  }
+
+  const idle = () => !src || !worker || (!busy && !looking && !pending && !timer);
+  /* A promise that all asked for has been traced. */
+  const settled = () => (idle() ? Promise.resolve() : new Promise(done => waiting.push(done)));
+  /* To those who wait, that it has; and on the drawing itself, whether more is
+     to come. */
+  function tellIdle() {
+    if (!idle()) { el.svg.setAttribute('aria-busy', 'true'); return; }
+    el.svg.removeAttribute('aria-busy');
+    const all = waiting;
+    waiting = [];
+    all.forEach(done => done());
   }
 
   function showResult(m) {
     result = {
-      d: m.d, n: m.n, cuts: m.cuts, boxes: m.boxes, seeds: m.seeds, shapes: m.shapes, curves: m.curves,
-      ms: m.ms, scale: m.scale, eraseKey: m.eraseKey,
+      d: m.d, n: m.n, cuts: m.cuts, boxes: m.boxes, seeds: m.seeds, curves: m.curves, ops: m.ops,
+      ms: m.ms, scale: m.scale, stroke: m.stroke, layers: m.layers, palette: m.palette, edits: job.edits,
     };
-    hitPaths = new Map();
-    autoWeight = Math.min(95, Math.max(5, Math.round((1 - m.auto) * 100)));
-    el.auto.disabled = false;
-    // Parts removed while this was traced go at once; the next trace has them.
-    const later = edits.removed.filter(s => !jobEdits.removed.includes(s));
-    if (later.length) dropPieces(piecesAtSeeds(later), true);
-    el.path.setAttribute('d', result.d);
+    autoWeight = m.auto == null ? null : Math.min(95, Math.max(5, Math.round((1 - m.auto) * 100)));
+    el.auto.disabled = autoWeight == null;
     if (m.preview) {
       const c = document.createElement('canvas');
       c.width = m.preview.width; c.height = m.preview.height;
       c.getContext('2d').putImageData(new ImageData(m.preview.data, m.preview.width, m.preview.height), 0, 0);
       preview = c;
-      previewKey = jobKey;
+      previewKey = job.key;
     }
-    if (el.pp.open) showPoster();
-    showErasing();
+    points = null;
+    palette.drawn();
+    showTrace();
+    edit.drawn();
     showStats(m.ms);
+    save.changed();
     if (result.d && m.scale < settings.detail - 0.05) setStatus(`Detail held at ${m.scale.toFixed(1)}× for an image this size.`);
     else if (result.d && (el.status.classList.contains('vz-error') || /^Detail held/.test(el.status.textContent))) setStatus('');
-    if (gesture === null && lastHover) hover(lastHover);
     draw();
   }
 
-  /* The figures under the panes, and the buttons that need a drawing. */
-  function showStats(ms) {
-    const d = result && result.d;
-    el.copy.disabled = el.download.disabled = !d;
-    el.poster.disabled = !(d || (src && src.svgText)) || typeof KVOT_POSTER === 'undefined';
-    if (!d) {
-      el.stats.textContent = '';
-      if (result && !edits.removed.length && !edits.erase.length) {
-        setStatus(settings.ink === 'black'
-          ? 'Nothing came out as black. Raise Line weight, or choose Everything dark under Trace.'
-          : 'Nothing came out as ink. Raise Line weight or Faint lines, or, for light lines on a dark background, choose that under Trace.', true);
-      }
-      return;
-    }
-    const parts = [
-      `${result.n.toLocaleString('en')} ${result.n === 1 ? 'shape' : 'shapes'}`,
-      `${result.curves.toLocaleString('en')} curves`,
-      size(svgText().length),
-    ];
-    if (ms != null) parts.push(`${(ms / 1000).toFixed(1)} s`);
-    el.stats.textContent = parts.join(' · ');
+  /* The drawing without what an edit has just taken out of it. */
+  function show(r) {
+    result = r;
+    points = null;
+    palette.draw();
+    showStats();
+    save.changed();
+    draw();
   }
 
-  function size(bytes) {
-    return bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1024))} kB` : `${(bytes / 1048576).toFixed(1)} MB`;
+  /* No drawing: a new picture, or another part of it. */
+  function clear() {
+    result = preview = points = null;
+    previewKey = ''; autoWeight = null;
+    el.auto.disabled = true;
+    el.stats.textContent = '';
+    palette.draw();
+    showTrace();
+    save.changed();
+  }
+
+  const count = (n, one, many) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+  const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1024))} kB` : `${(bytes / 1048576).toFixed(1)} MB`);
+
+  /* The figures under the panes. */
+  function showStats(ms) {
+    if (!result.d) {
+      el.stats.textContent = '';
+      if (edit.said()) return;
+      setStatus(settings.ink === 'black' ? 'Nothing came out as black. Raise Line weight, or choose Everything dark under Trace.'
+        : settings.ink === 'colour' ? 'Nothing is there to trace.'
+          : 'Nothing came out as ink. Raise Line weight or Faint lines, or, for light lines on a dark background, choose that under Trace.', true);
+      return;
+    }
+    const parts = [count(result.n, 'shape', 'shapes'), count(result.curves, 'curve', 'curves'), size(save.bytes())];
+    if (result.layers) parts.unshift(count(result.layers.length, 'colour', 'colours'));
+    if (ms != null) parts.push(`${(ms / 1000).toFixed(1)} s`);
+    el.stats.textContent = parts.join(' · ');
   }
 
   function setBusy(on, stage) {
@@ -354,7 +452,55 @@
     el.status.classList.toggle('vz-error', !!isError && !!text);
   }
 
-  // ── Getting an image in ───────────────────────────────────────────────────
+  // ── What the page has to offer ────────────────────────────────────────────
+
+  /* A line over the panes with what would suit the picture, one at a time: a
+     text, and buttons that do it. of is what it is about: once it has been
+     answered, or closed, nothing more is offered of that for this picture. */
+  let offers = [];
+
+  function showOffer() {
+    const o = offers[0];
+    el.offer.hidden = !o;
+    if (!o) return;
+    el.offerText.textContent = o.text;
+    el.offerActs.replaceChildren(...o.acts.map(([label, act]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'vz-btn vz-btn-sm';
+      b.textContent = label;
+      b.addEventListener('click', () => { answered(o); act(); });
+      return b;
+    }));
+  }
+
+  function answered(o) {
+    src.settled.add(o.of);
+    offers = offers.filter(q => q !== o);
+    showOffer();
+  }
+  el.offerClose.addEventListener('click', () => answered(offers[0]));
+
+  /* What there is to say of the picture, by the worker's look at it: the sheet
+     first, as the rest is judged by that, then what to trace, and last the
+     light, which where ink is traced has been seen to. */
+  function consider() {
+    const l = src && src.look, t = settings.ink, all = [];
+    if (l) {
+      const dark = ['Trace everything dark', () => trace('dark')], colours = ['Trace its colours', () => trace('colour')], black = ['Black lines only', () => trace('black')];
+      if (src.sheet && !edit.now.frame) all.push({ of: 'sheet', text: 'A sheet of paper, photographed.', acts: [['Straighten it', () => edit.change({ frame: Object.freeze(src.sheet.frame) })]] });
+      if (t === 'dark' && l.dark) all.push({ of: 'trace', text: 'Light lines on a dark ground?', acts: [['Trace the light lines', () => trace('light')]] });
+      else if (t === 'light' && !l.dark) all.push({ of: 'trace', text: 'This picture is not light lines on a dark ground.', acts: [dark, ...(l.colour > 0.08 ? [colours] : [])] });
+      else if (t === 'dark' && l.colour > 0.08) all.push({ of: 'trace', text: 'A picture in colour.', acts: [colours, ...(l.lines > 0.002 ? [black] : [])] });
+      else if (t === 'black' && l.lines < 0.0005) all.push({ of: 'trace', text: 'There are no black lines in this picture.', acts: [dark, ...(l.colour > 0.02 ? [colours] : [])] });
+      if (src.even === null && isEven() && isUneven()) all.push({ of: 'even', text: 'The light on this picture is uneven, so it was evened out.', acts: [['Trace it as it is', () => setEven(false)]] });
+      else if (src.even === null && t === 'colour' && isUneven()) all.push({ of: 'uneven', text: 'The light on this picture is uneven.', acts: [['Even it out', () => setEven(true)]] });
+    }
+    offers = all.filter(o => !src.settled.has(o.of));
+    showOffer();
+  }
+
+  // ── Getting a picture in ──────────────────────────────────────────────────
 
   async function decode(blob) {
     if (typeof createImageBitmap === 'function' && !/svg/i.test(blob.type)) {
@@ -380,22 +526,31 @@
 
   function baseName(name) {
     const b = String(name || '').split(/[\\/]/).pop().replace(/\.[a-z0-9]{1,5}$/i, '')
-      .replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+      .replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 60);
     return b || 'image';
   }
 
-  async function loadBlob(blob, name) {
+  let loads = 0;
+
+  /* A picture from a file's contents. Of two asked for close together the
+     later is the one opened, whichever is ready first: turn is the number it
+     was asked for with. kept is what it was left with (keepNow); note is said
+     when it is open. */
+  async function loadBlob(blob, name, { turn = ++loads, kept = null, sample = '', note = '' } = {}) {
     setStatus('Opening the image…');
-    const pic = await decode(blob);
+    let pic;
+    try { pic = await decode(blob); } catch (e) { if (turn !== loads) return; throw e; }
+    if (turn !== loads) { pic.done(); return; }
     let w = pic.w, h = pic.h;
     const natW = w, natH = h;
     if (w * h > MAX_SOURCE) {
       const f = Math.sqrt(MAX_SOURCE / (w * h));
       w = Math.max(1, Math.round(w * f)); h = Math.max(1, Math.round(h * f));
     }
-    const canvas = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const full = document.createElement('canvas');
+    full.width = w; full.height = h;
+    const ctx = full.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(pic.img, 0, 0, w, h);
     pic.done();
 
@@ -404,101 +559,98 @@
     if (blob.size <= 64e6 && (/svg/i.test(blob.type) || /\.svg$/i.test(name || '') || /<svg[\s>]/i.test(await blob.slice(0, 2048).text()))) {
       try { svgText = await blob.text(); } catch (e) { svgText = null; }
     }
+    if (turn !== loads) return;
 
-    if (el.pp.open) el.pp.close();
-    if (src && src.url) URL.revokeObjectURL(src.url);
-    if (src && src.svgArt && src.svgArt.previewUrl) URL.revokeObjectURL(src.svgArt.previewUrl);
-    src = { name: baseName(name), w, h, natW, natH, canvas, url: URL.createObjectURL(blob), svgText, svgArt: null };
-    posterFrom = svgText ? 'svg' : 'trace';
-    result = null; preview = null; previewKey = ''; autoWeight = null;
-    el.auto.disabled = true;
-    el.path.setAttribute('d', '');
-    el.copy.disabled = el.download.disabled = true;
-    el.poster.disabled = !svgText || typeof KVOT_POSTER === 'undefined';
-    el.stats.textContent = '';
-    el.page.setAttribute('width', w); el.page.setAttribute('height', h);
-    el.underimg.setAttribute('width', w); el.underimg.setAttribute('height', h);
-    el.underimg.setAttribute('href', src.url);
-    // The erasing mask reaches well past the picture.
-    for (const node of [el.erasingAll, el.erasingAll.parentNode]) {
-      node.setAttribute('x', -w); node.setAttribute('y', -h); node.setAttribute('width', 3 * w); node.setAttribute('height', 3 * h);
+    for (const dialog of [el.pp, el.cr]) if (dialog.open) dialog.close();
+    if (src) {
+      URL.revokeObjectURL(src.url);
+      if (src.underUrl) URL.revokeObjectURL(src.underUrl);
+      if (src.svgArt && src.svgArt.previewUrl) URL.revokeObjectURL(src.svgArt.previewUrl);
     }
-    // A new picture starts with no edits, and nothing to undo.
-    cancelGesture();
-    past = []; future = [];
-    edits = NO_EDITS; jobEdits = NO_EDITS;
-    showEdits();
+    src = {
+      name: baseName(name), blob, sample, url: URL.createObjectURL(blob), underUrl: '', svgText, svgArt: null, full, natW, natH, look: null,
+      sheet: null, settled: new Set(), even: null, colours: 0, pen: null, width: null,
+    };
+    if (kept) {
+      // All there was to offer has been answered.
+      Object.assign(src, { even: kept.even, colours: kept.colours, pen: kept.pen, width: kept.width, settled: new Set(['sheet', 'even', 'uneven', 'trace']) });
+      takeSettings(settings, kept.settings);
+      showSettings();
+    }
+    halted = false;
+    palette.reset();
+    edit.reset(kept && kept.edits);
     el.empty.hidden = true;
-    el.tools.hidden = false;
-    el.source.hidden = false;
-    el.source.textContent = `${src.name} — ${natW} × ${natH} px` + (w !== natW ? ` (traced at ${w} × ${h})` : '') +
-      (svgText ? '. An SVG: Poster PDF can print it as it is, in vectors.' : '');
-    setStatus('');
-    suggestBlack(canvas);
-
-    if (!worker) startWorker(); else sendSource();
-    fit();
-    schedule(0);
+    el.root.classList.add('vz-has');
+    for (const node of [el.tools, el.views, el.sourceRow]) node.hidden = false;
+    setStatus(note);
+    takeFrame();
+    edit.setTool('move');
+    // A phone's window has room for the panes alone.
+    if (NARROW.matches) el.bar.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    if (!kept) keep();
   }
 
-  /* A picture in colour traced by darkness comes out with its darker
-     colours as solid shapes; offer to trace its black lines alone. */
-  function suggestBlack(canvas) {
-    if (settings.ink !== 'dark') return;
-    const n = 160, c = document.createElement('canvas');
-    const k = Math.min(1, n / Math.max(canvas.width, canvas.height));
-    c.width = Math.max(1, Math.round(canvas.width * k)); c.height = Math.max(1, Math.round(canvas.height * k));
-    const g = c.getContext('2d', { willReadFrequently: true });
-    g.drawImage(canvas, 0, 0, c.width, c.height);
-    const px = g.getImageData(0, 0, c.width, c.height).data;
-    let coloured = 0, all = 0;
-    for (let i = 0; i < px.length; i += 4) {
-      if (px[i + 3] < 128) continue;
-      all++;
-      const mx = Math.max(px[i], px[i + 1], px[i + 2]), mn = Math.min(px[i], px[i + 1], px[i + 2]);
-      if (mx - mn > 60 && mx > 60) coloured++;
+  /* What is traced from here on: the picture, or the part of it that the
+     edits' frame says. */
+  function takeFrame() {
+    const frame = edit.now.frame, c = KVOT_VZ_CROP.cut(src.full, frame), k = src.natW / src.full.width;
+    Object.assign(src, { canvas: c, w: c.width, h: c.height, outW: frame ? Math.max(1, Math.round(c.width * k)) : src.natW, outH: frame ? Math.max(1, Math.round(c.height * k)) : src.natH, look: null });
+    src.sheet = src.svgText ? null : crop.askew();
+    if (src.underUrl) { URL.revokeObjectURL(src.underUrl); src.underUrl = ''; }
+    consider();
+    clear();
+    for (const node of [el.page, el.underimg]) { node.setAttribute('width', src.w); node.setAttribute('height', src.h); }
+    showUnder();
+    // The masks reach well past the picture.
+    for (const mask of [el.maskUpper, el.maskLower]) for (const node of [mask, mask.firstElementChild]) {
+      node.setAttribute('x', -src.w); node.setAttribute('y', -src.h); node.setAttribute('width', 3 * src.w); node.setAttribute('height', 3 * src.h);
     }
-    if (!all || coloured < 0.08 * all) return;
-    setStatus('A picture in colour: to leave its colours out, ');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'vz-linkbtn';
-    b.textContent = 'trace black lines only';
-    b.addEventListener('click', () => { setStatus(''); setInk('black'); });
-    el.status.append(b, '.');
+    el.source.textContent = `${src.name} — ${src.outW} × ${src.outH} px` + (frame ? ` of ${src.natW} × ${src.natH}` : '') +
+      (src.w < src.outW ? ` (traced at ${src.w} × ${src.h})` : '') +
+      (src.svgText ? '. An SVG: the poster can be printed from it as it is, in vectors.' : '');
+    if (worker) giveSource(); else startWorker();
+    fit();
   }
+
+  function expected(message) { const e = new Error(message); e.expected = true; return e; }
 
   function fail(err) {
     setStatus((err && err.message) || String(err), true);
     if (typeof reportFailure === 'function' && !(err && err.expected)) reportFailure('vectorize', err);
   }
 
-  function expected(message) { const e = new Error(message); e.expected = true; return e; }
-
   async function loadUrl(raw) {
     let url = String(raw || '').trim();
     if (!url) return;
+    const turn = ++loads;
     if (!/^(https?:|data:|blob:)/i.test(url)) url = 'https://' + url;
     setStatus('Fetching the image…');
     let res;
     try {
       res = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (!res.ok) throw expected(`The address answered ${res.status}${res.statusText ? ' ' + res.statusText : ''}.`);
+      const blob = await res.blob();
+      let name = 'image';
+      try { name = decodeURIComponent(new URL(url, location.href).pathname.split('/').pop()) || name; } catch (e) { /* keep 'image' */ }
+      try { await loadBlob(blob, name, { turn }); } catch (e) { throw expected(e.message); }
     } catch (e) {
+      if (turn !== loads) return;   // another picture was asked for meanwhile
+      if (e.expected) throw e;
       throw expected('The image could not be fetched. Many sites do not let other pages read their images: ' +
         `save it and drop the file here, or copy the image itself and paste it with ${PASTE_KEY}.`);
     }
-    if (!res.ok) throw expected(`The address answered ${res.status}${res.statusText ? ' ' + res.statusText : ''}.`);
-    const blob = await res.blob();
-    let name = 'image';
-    try { name = decodeURIComponent(new URL(url, location.href).pathname.split('/').pop()) || name; } catch (e) { /* keep 'image' */ }
-    try { await loadBlob(blob, name); } catch (e) { throw expected(e.message); }
   }
 
-  function loadFile(file) {
-    if (!file) return;
-    const isImage = /^image\//.test(file.type) || /\.(png|jpe?g|gif|webp|avif|bmp|svg|ico|tiff?|heic)$/i.test(file.name || '');
-    if (!isImage) { fail(expected(`${file.name || 'That file'} is not an image.`)); return; }
-    loadBlob(file, file.name).catch(e => fail(expected(e.message)));
+  const isImage = (file) => /^image\//.test(file.type) || /\.(png|jpe?g|gif|webp|avif|bmp|svg|ico|tiff?|heic)$/i.test(file.name || '');
+
+  /* The first image among files. */
+  function loadFiles(files) {
+    const all = [...files], images = all.filter(isImage);
+    if (!all.length) return;
+    if (!images.length) { fail(expected(`${all[0].name || 'That file'} is not an image.`)); return; }
+    const note = images.length > 1 ? `The first of ${images.length} images is open: the page takes one at a time.` : '';
+    loadBlob(images[0], images[0].name, { note }).catch(e => fail(expected(e.message)));
   }
 
   async function pasteFromClipboard() {
@@ -525,124 +677,18 @@
     }
   }
 
-  /* A drawing to try the page on: drawn here, then saved as a small, fairly
-     compressed JPEG, so it has the soft edges and noise of a real one. */
-  function sample() {
-    const w = 560, h = 380;
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const g = c.getContext('2d');
-    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#1e1e1e'; g.fillStyle = '#1e1e1e';
-    g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = 2.2;
-    const line = (pts) => { g.beginPath(); g.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 6) g.bezierCurveTo(...pts.slice(i, i + 6)); g.stroke(); };
-    // The sun and its rays.
-    g.beginPath(); g.arc(92, 82, 34, 0, 2 * Math.PI); g.stroke();
-    for (let i = 0; i < 12; i++) {
-      const a = i * Math.PI / 6;
-      g.beginPath(); g.moveTo(92 + 44 * Math.cos(a), 82 + 44 * Math.sin(a)); g.lineTo(92 + 60 * Math.cos(a), 82 + 60 * Math.sin(a)); g.stroke();
-    }
-    // Hills.
-    line([0, 292, 120, 238, 220, 330, 340, 278, 430, 244, 500, 268, w, 252]);
-    line([150, 380, 210, 330, 300, 330, 360, 380]);
-    // A flower: stem, leaf, seven petals and a solid centre.
-    line([402, 300, 396, 250, 412, 210, 402, 168]);
-    g.beginPath(); g.moveTo(404, 246); g.bezierCurveTo(430, 224, 456, 230, 466, 240); g.bezierCurveTo(446, 260, 422, 260, 404, 246); g.stroke();
-    for (let i = 0; i < 7; i++) {
-      g.save(); g.translate(402, 136); g.rotate(i * 2 * Math.PI / 7);
-      g.beginPath(); g.ellipse(0, -32, 13, 23, 0, 0, 2 * Math.PI); g.stroke();
-      g.restore();
-    }
-    g.beginPath(); g.arc(402, 136, 13, 0, 2 * Math.PI); g.fill();
-    // A faint pencil spiral, for the Faint lines setting.
-    g.strokeStyle = '#a2a2a2'; g.lineWidth = 1.1;
-    g.beginPath();
-    for (let t = 0; t <= 6 * Math.PI; t += 0.05) {
-      const r = 4 + t * 3.1, x = 236 + r * Math.cos(t), y = 128 + 0.8 * r * Math.sin(t);
-      if (t) g.lineTo(x, y); else g.moveTo(x, y);
-    }
-    g.stroke();
-    // Outlined lettering, for the corners.
-    g.strokeStyle = '#1e1e1e'; g.lineWidth = 2;
-    g.font = `bold 70px ${getComputedStyle(document.body).fontFamily}`;
-    g.strokeText('kvot', 446 - g.measureText('kvot').width / 2 + 0, 362);
-    return new Promise((resolve, reject) => c.toBlob(b => (b ? resolve(b) : reject(new Error('The sample could not be drawn.'))), 'image/jpeg', 0.6));
-  }
-
-  /* For black lines only, a coloured cartoon: flat colours, light and dark,
-     outlined in black, a black cat, and colour meeting colour with no line
-     between (the sky and the grass), saved as a JPEG for its colour noise. */
-  function cartoon() {
-    const w = 560, h = 380;
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const g = c.getContext('2d');
-    const INK = '#161616';
-    g.lineJoin = 'round'; g.lineCap = 'round';
-    const shape = (fill, lw, path) => {
-      g.beginPath(); path();
-      if (fill) { g.fillStyle = fill; g.fill(); }
-      if (lw) { g.lineWidth = lw; g.strokeStyle = INK; g.stroke(); }
-    };
-    const horizon = () => { g.moveTo(-5, 262); g.bezierCurveTo(150, 236, 380, 276, w + 5, 250); };
-    g.fillStyle = '#9fd0f5'; g.fillRect(0, 0, w, h);
-    shape('#6cbf4a', 0, () => { horizon(); g.lineTo(w + 5, h + 5); g.lineTo(-5, h + 5); g.closePath(); });
-    // The sun, and a cloud.
-    shape('#ffd21f', 3, () => g.arc(482, 66, 34, 0, 2 * Math.PI));
-    shape('#ffffff', 2.5, () => { g.arc(300, 70, 20, Math.PI * 0.9, Math.PI * 1.9); g.arc(330, 62, 24, Math.PI * 1.15, Math.PI * 0.05); g.arc(352, 84, 16, -Math.PI / 2, Math.PI / 2); g.lineTo(290, 100); g.arc(290, 86, 14, Math.PI / 2, Math.PI * 1.5); g.closePath(); });
-    // The house: red walls, a dark roof, a brown door, blue windows.
-    shape('#d9412b', 3, () => g.rect(84, 172, 176, 128));
-    shape('#5b2a1e', 3, () => { g.moveTo(68, 178); g.lineTo(172, 94); g.lineTo(276, 178); g.closePath(); });
-    shape('#6b3b1c', 3, () => g.rect(152, 226, 42, 74));
-    shape('#2f6fd0', 3, () => g.rect(104, 196, 36, 30));
-    shape('#2f6fd0', 3, () => g.rect(206, 196, 36, 30));
-    shape(null, 2, () => { g.moveTo(122, 196); g.lineTo(122, 226); g.moveTo(104, 211); g.lineTo(140, 211); g.moveTo(224, 196); g.lineTo(224, 226); g.moveTo(206, 211); g.lineTo(242, 211); });
-    shape('#f2c14e', 2, () => g.arc(184, 266, 3.5, 0, 2 * Math.PI));
-    // The tree: a brown trunk and a dark green crown, with lines for leaves.
-    shape('#7a4a22', 3, () => { g.moveTo(388, 300); g.lineTo(394, 206); g.lineTo(414, 206); g.lineTo(420, 300); g.closePath(); });
-    shape('#2c7a33', 3, () => {
-      g.moveTo(352, 214);
-      g.bezierCurveTo(318, 206, 322, 160, 352, 160); g.bezierCurveTo(350, 120, 400, 108, 412, 136);
-      g.bezierCurveTo(440, 112, 478, 136, 466, 166); g.bezierCurveTo(492, 180, 476, 222, 450, 216);
-      g.bezierCurveTo(430, 232, 380, 232, 352, 214); g.closePath();
-    });
-    shape(null, 1.6, () => { g.moveTo(372, 182); g.quadraticCurveTo(382, 172, 394, 176); g.moveTo(420, 154); g.quadraticCurveTo(430, 146, 442, 150); g.moveTo(428, 196); g.quadraticCurveTo(440, 188, 452, 192); });
-    shape(null, 3, horizon);
-    // Flowers, pink with yellow middles.
-    for (const [x, y] of [[300, 318], [332, 336], [470, 326], [510, 344]]) {
-      shape(null, 2, () => { g.moveTo(x, y + 8); g.lineTo(x + 2, y + 34); });
-      for (let i = 0; i < 5; i++) {
-        const a = i * 2 * Math.PI / 5;
-        shape('#f07fb0', 1.8, () => g.arc(x + 8 * Math.cos(a), y + 8 * Math.sin(a), 6, 0, 2 * Math.PI));
-      }
-      shape('#ffd21f', 1.8, () => g.arc(x, y, 5, 0, 2 * Math.PI));
-    }
-    // A black cat on the grass.
-    g.fillStyle = INK;
-    g.beginPath(); g.ellipse(120, 334, 30, 17, 0, 0, 2 * Math.PI); g.fill();
-    g.beginPath(); g.arc(150, 312, 14, 0, 2 * Math.PI); g.fill();
-    g.beginPath(); g.moveTo(139, 304); g.lineTo(141, 288); g.lineTo(150, 299); g.lineTo(159, 288); g.lineTo(162, 304); g.closePath(); g.fill();
-    g.lineWidth = 6; g.strokeStyle = INK;
-    g.beginPath(); g.moveTo(92, 330); g.bezierCurveTo(70, 326, 72, 300, 84, 296); g.stroke();
-    g.fillStyle = '#ffd21f';
-    g.beginPath(); g.arc(146, 310, 2.6, 0, 2 * Math.PI); g.arc(156, 310, 2.6, 0, 2 * Math.PI); g.fill();
-    return new Promise((resolve, reject) => c.toBlob(b => (b ? resolve(b) : reject(new Error('The sample could not be drawn.'))), 'image/jpeg', 0.75));
-  }
-
   document.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => {
-    const act = b.dataset.act;
-    if (act === 'pick') el.file.click();
-    else if (act === 'paste') pasteFromClipboard().catch(fail);
-    else if (act === 'sample') {
-      const coloured = settings.ink === 'black';
-      (coloured ? cartoon() : sample()).then(blob => loadBlob(blob, coloured ? 'sample-cartoon' : 'sample-drawing')).catch(fail);
-    }
+    if (b.dataset.act === 'pick') el.file.click(); else pasteFromClipboard().catch(fail);
   }));
-  el.file.addEventListener('change', () => { loadFile(el.file.files[0]); el.file.value = ''; });
+  document.querySelectorAll('[data-sample]').forEach(b => b.addEventListener('click', () => {
+    const which = b.dataset.sample, turn = ++loads;
+    KVOT_VZ_SAMPLES[which]().then(blob => loadBlob(blob, `sample-${which}`, { turn, sample: which })).catch(fail);
+  }));
+  el.file.addEventListener('change', () => { loadFiles(el.file.files); el.file.value = ''; });
   el.urlForm.addEventListener('submit', (e) => { e.preventDefault(); loadUrl(el.url.value).catch(fail); });
 
   // Paste anywhere: an image is loaded; a web address too, unless it is being
-  // pasted into the address field, where it is just text.
+  // pasted into a field, where it is just text.
   document.addEventListener('paste', (e) => {
     const dt = e.clipboardData;
     if (!dt) return;
@@ -653,8 +699,7 @@
         return;
       }
     }
-    const t = e.target;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (isTyping(e.target)) return;
     const text = (dt.getData('text/plain') || '').trim();
     if (/^(https?:\/\/|data:image\/)\S+$/i.test(text)) {
       e.preventDefault();
@@ -679,7 +724,7 @@
     e.preventDefault();
     dragDepth = 0; veil(false);
     const dt = e.dataTransfer;
-    if (dt.files && dt.files.length) { loadFile(dt.files[0]); return; }
+    if (dt.files && dt.files.length) { loadFiles(dt.files); return; }
     const html = dt.getData('text/html') || '';
     const m = html.match(/<img[^>]+src\s*=\s*["']([^"']+)["']/i);
     const list = (dt.getData('text/uri-list') || '').split(/\r?\n/).find(l => l && l[0] !== '#');
@@ -687,28 +732,101 @@
     if (url) { el.url.value = url.trim(); loadUrl(url).catch(fail); }
   });
 
+  // ── The last picture, kept in this browser ────────────────────────────────
+
+  let keepTimer = 0;
+
+  /* Something of the picture's has changed: soon it is kept as it is then. */
+  function keep() {
+    if (!src) return;
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(keepNow, 600);
+  }
+
+  function keepNow() {
+    clearTimeout(keepTimer);
+    keepTimer = 0;
+    if (!src) return;
+    const { ops, paints, frame } = edit.now;
+    // A sample is worth keeping only when something has been done to it.
+    if (src.blob.size > KVOT_VZ_KEEP.MOST || (src.sample && !ops.length && !paints.length && !frame)) return;
+    KVOT_VZ_KEEP.put({
+      at: Date.now(), name: src.name, sample: src.sample, blob: src.blob, edits: { ops, paints, frame },
+      even: src.even, colours: src.colours, pen: src.pen, width: src.width,
+      settings: Object.fromEntries(KEPT.map(k => [k, settings[k]])),
+    });
+  }
+
+  // A page that is left may not come back: a phone's most of all.
+  document.addEventListener('visibilitychange', () => { if (document.hidden && keepTimer) keepNow(); });
+
+  /* When it was kept, as one says it. */
+  function whenOf(at) {
+    const d = new Date(at), now = new Date(), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const days = Math.round((day(now) - day(d)) / 864e5), time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    if (days <= 0) return `today at ${time}`;
+    if (days === 1) return `yesterday at ${time}`;
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+  }
+
+  async function offerKept() {
+    const work = await KVOT_VZ_KEEP.get();
+    if (!work || src || loads) return;
+    const done = [edit.said(work.edits, work.settings.ink), work.edits.frame ? 'cropped' : ''].filter(Boolean).join(', ');
+    el.keptText.textContent = `${work.name}${done ? `, ${done}` : ''}, from ${whenOf(work.at)}.`;
+    el.kept.hidden = false;
+    el.keptGo.onclick = async () => {
+      el.kept.hidden = true;
+      const turn = ++loads, blob = await KVOT_VZ_KEEP.file(work);
+      if (!blob) { if (turn === loads) setStatus('That picture is not kept any more.', true); return; }
+      loadBlob(blob, work.name, { turn, kept: work, sample: work.sample || '' }).catch(e => fail(expected(e.message)));
+    };
+    el.keptDrop.onclick = () => { el.kept.hidden = true; KVOT_VZ_KEEP.drop(); };
+  }
+
   // ── The two panes ─────────────────────────────────────────────────────────
 
   let raf = 0;
   function draw() {
-    if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawSource(); drawVector(); });
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawSource(); drawVector(); drawPoints(); });
   }
 
-  function drawSource() {
-    const c = el.canvas, r = el.paneSrc.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  /* A pane's canvas as large as the pane, cleared, and its context. */
+  function canvasOf(c, pane) {
+    const r = pane.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     const W = Math.max(1, Math.round(r.width * dpr)), H = Math.max(1, Math.round(r.height * dpr));
     if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
     const g = c.getContext('2d');
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, W, H);
+    return { g, W, H, dpr, z: view.z * dpr };
+  }
+
+  /* A light checker, of 8 px on the screen: nothing is there. */
+  let checks = null;
+  function checker(g, dpr) {
+    if (!checks || checks.dpr !== dpr) {
+      const s = Math.round(8 * dpr), c = document.createElement('canvas'), p = c.getContext('2d');
+      c.width = c.height = 2 * s;
+      p.fillStyle = '#ffffff'; p.fillRect(0, 0, 2 * s, 2 * s);
+      p.fillStyle = '#e4e7ea'; p.fillRect(0, 0, s, s); p.fillRect(s, s, s, s);
+      checks = { dpr, c };
+    }
+    return g.createPattern(checks.c, 'repeat');
+  }
+
+  function drawSource() {
     el.zoomVal.textContent = src ? `${Math.round(view.z * 100)} %` : '–';
+    if (mode === 'vector') return;
+    const { g, W, H, dpr, z } = canvasOf(el.canvas, el.paneSrc);
     if (!src) return;
-    const z = view.z * dpr;
-    g.setTransform(z, 0, 0, z, W / 2 - view.cx * z, H / 2 - view.cy * z);
-    // Transparent pixels are traced as background, so they are shown as it.
-    g.fillStyle = settings.ink === 'light' ? '#000' : '#fff';
-    g.fillRect(0, 0, src.w, src.h);
-    const img = mode === 'prepared' && preview ? preview : src.canvas;
+    const read = mode === 'prepared' && preview, x0 = W / 2 - view.cx * z, y0 = H / 2 - view.cy * z;
+    // Transparent pixels are traced as background, so they are shown as it;
+    // in what was read in colour they are what is left out.
+    g.fillStyle = read && settings.ink === 'colour' ? checker(g, dpr) : settings.ink === 'light' ? '#000' : '#fff';
+    g.fillRect(x0, y0, src.w * z, src.h * z);
+    g.setTransform(z, 0, 0, z, x0, y0);
+    const img = read ? preview : src.canvas;
     // Zoomed in, the pixels are shown as pixels: the steps the smoothing is
     // there to remove.
     g.imageSmoothingEnabled = z * (img.width / src.w) < 2;
@@ -722,24 +840,44 @@
     const w = r.width / view.z, h = r.height / view.z;
     el.svg.setAttribute('viewBox', `${view.cx - w / 2} ${view.cy - h / 2} ${w} ${h}`);
     // Checker squares 8 screen pixels whatever the zoom.
-    const s = 8 / view.z;
-    el.checker.setAttribute('width', 2 * s); el.checker.setAttribute('height', 2 * s);
-    el.checker.firstElementChild.setAttribute('width', 2 * s); el.checker.firstElementChild.setAttribute('height', 2 * s);
+    const s = 8 / view.z, ground = el.checker.firstElementChild;
+    for (const node of [el.checker, ground]) { node.setAttribute('width', 2 * s); node.setAttribute('height', 2 * s); }
     for (const [ck, o] of [[el.ck1, 0], [el.ck2, s]]) {
       ck.setAttribute('x', o); ck.setAttribute('y', o); ck.setAttribute('width', s); ck.setAttribute('height', s);
     }
-    // The brush is as wide on screen whatever the zoom.
-    el.brush.setAttribute('r', settings.brush / 2 / view.z);
+    edit.zoomed();
   }
 
-  function paneRect() {
-    const r = el.paneVec.getBoundingClientRect();
-    return r.width && r.height ? r : el.paneSrc.getBoundingClientRect();
+  /* The points the curves go through, over the vector. */
+  let points = null;
+  function drawPoints() {
+    const on = el.points.checked && !!result && !!result.d;
+    el.dots.hidden = !on;
+    if (!on) return;
+    if (!points) {
+      const out = [];
+      for (const m of result.d.matchAll(/([MC])([^MCZ]*)/g)) { const v = m[2].match(/-?\d*\.?\d+/g); out.push(+v[v.length - 2], +v[v.length - 1]); }
+      points = new Float32Array(out);
+    }
+    const { g, W, H, dpr, z } = canvasOf(el.dots, el.paneVec), x0 = W / 2 - view.cx * z, y0 = H / 2 - view.cy * z;
+    const seen = [];
+    for (let i = 0; i < points.length; i += 2) {
+      const x = points[i] * z + x0, y = points[i + 1] * z + y0;
+      if (x > -9 && y > -9 && x < W + 9 && y < H + 9) seen.push(x, y);
+    }
+    // Small squares, smaller where they are many.
+    const r = (seen.length > 8000 ? 1.5 : seen.length > 2000 ? 2 : 3) * dpr;
+    g.fillStyle = '#1a6fd9';
+    for (let i = 0; i < seen.length; i += 2) g.fillRect(seen[i] - r, seen[i + 1] - r, 2 * r, 2 * r);
+    if (r < 3 * dpr) return;
+    g.fillStyle = '#ffffff';
+    for (let i = 0; i < seen.length; i += 2) g.fillRect(seen[i] - r + dpr, seen[i + 1] - r + dpr, 2 * (r - dpr), 2 * (r - dpr));
   }
+  el.points.addEventListener('change', draw);
 
   function fit() {
     if (!src) return;
-    const r = paneRect();
+    const r = el.paneVec.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const z = Math.min(r.width / src.w, r.height / src.h) * 0.94;
     Object.assign(view, { z, cx: src.w / 2, cy: src.h / 2, minZ: z / 4, fitted: true });
@@ -756,133 +894,115 @@
     draw();
   }
 
+  function shift(dx, dy) {
+    view.cx -= dx / view.z; view.cy -= dy / view.z;
+    view.fitted = false;
+    draw();
+  }
+
+  /* The point of the picture under a pointer on the vector. */
+  function toPicture(e) {
+    const r = el.paneVec.getBoundingClientRect();
+    return { x: view.cx + (e.clientX - r.left - r.width / 2) / view.z, y: view.cy + (e.clientY - r.top - r.height / 2) / view.z };
+  }
+
   /* Drag to move, scroll or pinch to zoom, double-click to fit. On the
-     vector, with Remove or Erase chosen, a drag (or a click) is the tool's;
+     vector, with another tool than Move, a drag (or a click) is the tool's;
      the picture then moves with the space bar held, the middle button, or
      two fingers. */
   function panes(pane) {
     const pts = new Map();
-    const vec = pane === el.paneVec;
+    const vec = pane === el.paneVec, own = (e) => !!(vec && e.target.closest && e.target.closest('.vz-over'));
+    let press = null;        // where a press began that may be a click
+    const about = (x, y, k) => { const r = pane.getBoundingClientRect(); zoomAt(x - r.left - r.width / 2, y - r.top - r.height / 2, k); };
     pane.addEventListener('wheel', (e) => {
       if (!src) return;
       e.preventDefault();
-      const r = pane.getBoundingClientRect();
-      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * r.height : e.deltaY;
-      zoomAt(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)));
+      const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? pane.clientHeight : 1);
+      about(e.clientX, e.clientY, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)));
     }, { passive: false });
+    // Two fingers on a trackpad are a wheel with Ctrl, but in Safari events of
+    // their own. A phone sends those as well, beside the fingers themselves,
+    // which are followed below.
+    let scale = 1;
+    const pinched = (e) => {
+      if (!src) return;
+      e.preventDefault();
+      if (e.type === 'gesturechange' && !pts.size && !edit.gesture) about(e.clientX, e.clientY, e.scale / scale);
+      scale = e.scale;
+    };
+    for (const kind of ['gesturestart', 'gesturechange', 'gestureend']) pane.addEventListener(kind, pinched);
     pane.addEventListener('pointerdown', (e) => {
       if (!src || (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1)) return;
-      // The tools' own buttons and slider.
-      if (vec && e.target.closest && e.target.closest('.vz-tools')) return;
+      if (own(e)) return;
       if (e.button === 1) e.preventDefault();
-      if (vec && tool !== 'move' && !panKey && e.button === 0 && !pts.size && !gesture) {
+      if (vec && edit.tool !== 'move' && !edit.panning && e.button === 0 && !pts.size && !edit.gesture) {
         pane.setPointerCapture(e.pointerId);
-        startGesture(e);
+        edit.start(e);
         return;
       }
-      if (vec && gesture) {
+      if (vec && edit.gesture) {
         // A second finger: the stroke or box is let go, and the two fingers
         // move and zoom the picture.
-        const g = gesture;
-        cancelGesture();
+        const g = edit.gesture;
+        edit.cancel();
         pts.set(g.pointerId, g.last);
       }
       pane.setPointerCapture(e.pointerId);
+      press = pts.size ? null : { x: e.clientX, y: e.clientY };
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       pane.classList.add('vz-grabbing');
     });
     pane.addEventListener('pointermove', (e) => {
-      if (vec && gesture && e.pointerId === gesture.pointerId) { moveGesture(e); return; }
+      if (vec && edit.gesture && e.pointerId === edit.gesture.pointerId) { edit.move(e); return; }
       const prev = pts.get(e.pointerId);
-      if (!prev) { if (vec) hover(e); return; }
+      if (!prev) { if (vec) edit.hover(e); return; }
       const now = { x: e.clientX, y: e.clientY };
+      if (press && Math.hypot(now.x - press.x, now.y - press.y) >= 4) press = null;
       if (pts.size === 1) {
-        view.cx -= (now.x - prev.x) / view.z; view.cy -= (now.y - prev.y) / view.z;
-        view.fitted = false;
-        draw();
+        shift(now.x - prev.x, now.y - prev.y);
       } else if (pts.size === 2) {
         // Pinch: follow the midpoint, and zoom by the change in spread.
         const other = [...pts.entries()].find(([id]) => id !== e.pointerId)[1];
         const m0 = { x: (prev.x + other.x) / 2, y: (prev.y + other.y) / 2 }, m1 = { x: (now.x + other.x) / 2, y: (now.y + other.y) / 2 };
         const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(now.x - other.x, now.y - other.y);
-        view.cx -= (m1.x - m0.x) / view.z; view.cy -= (m1.y - m0.y) / view.z;
-        const r = pane.getBoundingClientRect();
-        if (d0 > 0) zoomAt(m1.x - r.left - r.width / 2, m1.y - r.top - r.height / 2, d1 / d0);
+        shift(m1.x - m0.x, m1.y - m0.y);
+        if (d0 > 0) about(m1.x, m1.y, d1 / d0);
       }
       pts.set(e.pointerId, now);
     });
     const end = (e) => {
-      if (vec && gesture && e.pointerId === gesture.pointerId) {
-        if (e.type === 'pointerup') endGesture(e); else cancelGesture();
+      if (vec && edit.gesture && e.pointerId === edit.gesture.pointerId) {
+        if (e.type === 'pointerup') edit.end(e); else edit.cancel();
         return;
       }
+      if (vec && press && e.type === 'pointerup' && pts.has(e.pointerId) && edit.tool === 'move' && e.button === 0) pickColour(e);
+      press = null;
       pts.delete(e.pointerId);
       if (!pts.size) pane.classList.remove('vz-grabbing');
     };
     pane.addEventListener('pointerup', end);
     pane.addEventListener('pointercancel', end);
-    if (vec) {
-      pane.addEventListener('pointerleave', () => {
-        lastHover = null;
-        if (!gesture) { showHover(null); el.brush.setAttribute('display', 'none'); }
-      });
-    }
+    if (vec) pane.addEventListener('pointerleave', () => edit.leave());
     pane.addEventListener('dblclick', (e) => {
-      if (vec && (tool !== 'move' || (e.target.closest && e.target.closest('.vz-tools')))) return;
+      if (vec && (edit.tool !== 'move' || own(e))) return;
       fit();
     });
   }
   panes(el.paneSrc);
   panes(el.paneVec);
 
+  /* A click on the vector with Move: the colour there opens its swatch. */
+  function pickColour(e) {
+    if (!result || !result.layers) return;
+    const p = toPicture(e), k = edit.pieceAt(p.x, p.y, 3 / view.z), l = k >= 0 && edit.layerOf(k);
+    palette.select(l ? l.of : null);
+  }
+
   el.zoomIn.addEventListener('click', () => zoomAt(0, 0, 1.5));
   el.zoomOut.addEventListener('click', () => zoomAt(0, 0, 1 / 1.5));
   el.zoomVal.addEventListener('click', () => zoomAt(0, 0, 1 / view.z));
   el.fit.addEventListener('click', fit);
-  document.addEventListener('keydown', (e) => {
-    const t = e.target;
-    if (!src || el.pp.open) return;
-    // Text being typed keeps the browser's own undo.
-    const typing = t && (t.tagName === 'TEXTAREA' || t.isContentEditable ||
-      (t.tagName === 'INPUT' && !/^(range|radio|checkbox|color|button)$/.test(t.type)));
-    const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
-    if (mod && !typing && (e.key === 'z' || e.key === 'Z' || (e.key === 'y' && !e.metaKey))) {
-      e.preventDefault();
-      if (e.key === 'y' || e.shiftKey) redo(); else undo();
-      return;
-    }
-    if (e.key === 'Escape' && (gesture || tool !== 'move') && !typing) {
-      e.preventDefault();
-      if (gesture) cancelGesture(); else setTool('move');
-      return;
-    }
-    if (e.metaKey || e.ctrlKey || e.altKey || (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName))) return;
-    if (e.key === ' ' && tool !== 'move') {
-      // Held, the space bar lets a drag move the picture.
-      e.preventDefault();
-      if (!panKey) { panKey = true; el.paneVec.classList.add('vz-panning'); el.brush.setAttribute('display', 'none'); showHover(null); }
-      return;
-    }
-    if ((e.key === '[' || e.key === ']') && tool === 'erase') {
-      e.preventDefault();
-      setBrush(settings.brush * (e.key === ']' ? 1.25 : 0.8));
-      return;
-    }
-    if (e.key === '+' || e.key === '=') zoomAt(0, 0, 1.5);
-    else if (e.key === '-') zoomAt(0, 0, 1 / 1.5);
-    else if (e.key === '0') fit();
-    else if (e.key === '1') zoomAt(0, 0, 1 / view.z);
-    else return;
-    e.preventDefault();
-  });
-  const spaceUp = () => {
-    if (!panKey) return;
-    panKey = false;
-    el.paneVec.classList.remove('vz-panning');
-  };
-  // The space bar's release is prevented too, so a focused button is not pressed by it.
-  document.addEventListener('keyup', (e) => { if (e.key === ' ' && panKey) { e.preventDefault(); spaceUp(); } });
-  window.addEventListener('blur', spaceUp);
 
   if (typeof ResizeObserver === 'function') {
     new ResizeObserver(() => { if (view.fitted) fit(); else draw(); }).observe(el.paneVec);
@@ -892,556 +1012,154 @@
 
   function setMode(m) {
     mode = m;
-    el.modeOriginal.setAttribute('aria-pressed', String(m === 'original'));
-    el.modePrepared.setAttribute('aria-pressed', String(m === 'prepared'));
-    el.srcLabel.textContent = m === 'prepared' ? 'Black & white' : 'Original';
-    if (m === 'prepared' && src && (!preview || previewKey !== fieldKey())) schedule(0);
-    draw();
+    for (const [name, b] of [['original', el.modeOriginal], ['prepared', el.modePrepared], ['vector', el.modeVector]]) b.setAttribute('aria-pressed', String(m === name));
+    el.panes.classList.toggle('vz-solo', m === 'vector');
+    el.srcLabel.textContent = m === 'prepared' ? el.modePrepared.textContent : 'Original';
+    if (m === 'prepared' && src && previewKey !== readKey()) schedule(0);
+    if (view.fitted) fit(); else draw();
   }
   el.modeOriginal.addEventListener('click', () => setMode('original'));
   el.modePrepared.addEventListener('click', () => setMode('prepared'));
-  el.under.addEventListener('change', () => el.underimg.setAttribute('display', el.under.checked ? 'inline' : 'none'));
+  el.modeVector.addEventListener('click', () => setMode('vector'));
 
-  // ── Editing the vector ────────────────────────────────────────────────────
-
-  const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-  const UNDO_KEY = MAC ? '⌘Z' : 'Ctrl+Z';
-  el.undo.title = `Undo (${UNDO_KEY})`;
-  el.redo.title = `Redo (${MAC ? '⇧⌘Z' : 'Ctrl+Y'})`;
-  const TOUCH = matchMedia('(pointer: coarse)').matches;
-  const TOOL_HINTS = TOUCH ? {
-    remove: 'Tap a part to take it out, or drag a box round several.',
-    erase: 'Paint over what should go.',
-  } : {
-    remove: 'Click a part to take it out, or drag a box round several.',
-    erase: 'Paint over what should go; [ and ] size the brush.',
-  };
-  const MOVE_HINT = TOUCH ? 'Two fingers move the picture.' : `Hold the space bar to move the picture; ${UNDO_KEY} undoes.`;
-  let hitPaths = new Map(), hitCtx = null, lastHover = null, hoverFrame = 0, boxFrame = 0;
-  const r2 = (v) => Math.round(v * 100) / 100;
-
-  /* The source point under a pointer on the vector. */
-  function toSource(e) {
-    const r = el.paneVec.getBoundingClientRect();
-    return { x: view.cx + (e.clientX - r.left - r.width / 2) / view.z, y: view.cy + (e.clientY - r.top - r.height / 2) / view.z };
+  /* The picture faintly behind the vector: the file itself, or a copy of the
+     part that is traced, made when it is first wanted. */
+  function showUnder() {
+    const on = el.under.checked && !!src;
+    el.underimg.setAttribute('display', on ? 'inline' : 'none');
+    if (!on) return;
+    if (!edit.now.frame) { el.underimg.setAttribute('href', src.url); return; }
+    if (src.underUrl) { el.underimg.setAttribute('href', src.underUrl); return; }
+    const mine = src, c = src.canvas;
+    el.underimg.removeAttribute('href');
+    c.toBlob(b => {
+      if (!b || mine !== src || c !== src.canvas) return;
+      src.underUrl = URL.createObjectURL(b);
+      el.underimg.setAttribute('href', src.underUrl);
+    }, 'image/png');
   }
+  el.under.addEventListener('change', showUnder);
 
-  function setTool(t) {
-    cancelGesture();
-    const before = tool;
-    tool = t;
-    for (const b of el.toolBtns) b.setAttribute('aria-pressed', String(b.dataset.tool === t));
-    if (t === 'move') el.paneVec.removeAttribute('data-edit'); else el.paneVec.dataset.edit = t;
-    el.brushSize.hidden = t !== 'erase';
-    el.brush.setAttribute('display', 'none');
-    showHover(null);
-    if (TOOL_HINTS[t]) setStatus(`${TOOL_HINTS[t]} ${MOVE_HINT}`);
-    else if (TOOL_HINTS[before] && el.status.textContent.startsWith(TOOL_HINTS[before])) setStatus('');
+  // ── The keys ──────────────────────────────────────────────────────────────
+
+  /* Whether what is typed goes into t, a field for text or a list. */
+  function isTyping(t) {
+    return !!t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ||
+      (t.tagName === 'INPUT' && !/^(range|radio|checkbox|color|button)$/.test(t.type)));
   }
-  for (const b of el.toolBtns) b.addEventListener('click', () => setTool(b.dataset.tool));
+  const TOOL_KEYS = { m: 'move', r: 'remove', e: 'erase', d: 'draw' };
+  const WAYS = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 
-  function setBrush(v) {
-    settings.brush = Math.round(Math.min(BRUSH.max, Math.max(BRUSH.min, v)));
-    el.brushInput.value = settings.brush;
-    el.brush.setAttribute('r', settings.brush / 2 / view.z);
-    saveSettings();
-  }
-  el.brushInput.addEventListener('input', () => setBrush(+el.brushInput.value));
-
-  /* Piece k of the drawing as a path the canvas can test points against. */
-  function piecePath(k) {
-    let p = hitPaths.get(k);
-    if (!p) { p = new Path2D(result.d.slice(result.cuts[k], result.cuts[k + 1])); hitPaths.set(k, p); }
-    return p;
-  }
-
-  /* The piece at (x, y): the smallest whose fill holds the point, or else
-     whose outline passes within slop of it; -1 for none. */
-  function pieceAt(x, y, slop) {
-    if (!result || !result.n) return -1;
-    const B = result.boxes, cand = [];
-    for (let k = 0; k < result.n; k++) {
-      if (x >= B[4 * k] - slop && x <= B[4 * k + 2] + slop && y >= B[4 * k + 1] - slop && y <= B[4 * k + 3] + slop) cand.push(k);
-    }
-    if (!cand.length) return -1;
-    const area = (k) => (B[4 * k + 2] - B[4 * k]) * (B[4 * k + 3] - B[4 * k + 1]);
-    cand.sort((a, b) => area(a) - area(b));
-    const g = hitCtx || (hitCtx = document.createElement('canvas').getContext('2d'));
-    for (const k of cand) if (g.isPointInPath(piecePath(k), x, y)) return k;
-    if (slop > 0) {
-      g.lineWidth = 2 * slop;
-      for (const k of cand) if (g.isPointInStroke(piecePath(k), x, y)) return k;
-    }
-    return -1;
-  }
-
-  /* The pieces wholly inside the box [x0, y0, x1, y1]. */
-  function piecesIn(b) {
-    const out = [];
-    if (!result) return out;
-    const B = result.boxes;
-    for (let k = 0; k < result.n; k++) {
-      if (B[4 * k] >= b[0] && B[4 * k + 1] >= b[1] && B[4 * k + 2] <= b[2] && B[4 * k + 3] <= b[3]) out.push(k);
-    }
-    return out;
-  }
-
-  /* The pieces the seeds are in. */
-  function piecesAtSeeds(seeds) {
-    const out = new Set();
-    for (const s of seeds) { const k = pieceAt(s[0], s[1], 0); if (k >= 0) out.add(k); }
-    return out;
-  }
-
-  /* The pieces about to go, in red. */
-  function showHover(list) {
-    el.hl.setAttribute('d', list && list.length && result ? list.map(k => result.d.slice(result.cuts[k], result.cuts[k + 1])).join('') : '');
-  }
-
-  function showBrush(p) {
-    el.brush.setAttribute('cx', p.x);
-    el.brush.setAttribute('cy', p.y);
-    el.brush.setAttribute('r', settings.brush / 2 / view.z);
-    el.brush.setAttribute('display', 'inline');
-  }
-
-  /* A pointer over the vector, no button down: the brush follows it, or the
-     part under it is shown in red. */
-  function hover(e) {
-    if (e.target && e.target.closest && e.target.closest('.vz-tools')) {
-      lastHover = null;
-      showHover(null);
-      el.brush.setAttribute('display', 'none');
-      return;
-    }
-    lastHover = { clientX: e.clientX, clientY: e.clientY };
-    if (!src || panKey || gesture) return;
-    if (tool === 'erase') { showBrush(toSource(e)); return; }
-    if (tool !== 'remove' || hoverFrame) return;
-    hoverFrame = requestAnimationFrame(() => {
-      hoverFrame = 0;
-      if (!lastHover || tool !== 'remove' || gesture || panKey) return;
-      const p = toSource(lastHover);
-      const k = pieceAt(p.x, p.y, 5 / view.z);
-      showHover(k >= 0 ? [k] : null);
-    });
-  }
-
-  function startGesture(e) {
-    const p = toSource(e);
-    gesture = { pointerId: e.pointerId, tool, x0: e.clientX, y0: e.clientY, p0: p, last: { x: e.clientX, y: e.clientY }, moved: false };
-    if (tool === 'erase') {
-      gesture.r = settings.brush / 2 / view.z;
-      gesture.pts = [r2(p.x), r2(p.y)];
-      gesture.el = strokeEl(gesture);
-      el.erasingStrokes.appendChild(gesture.el);
-      el.path.setAttribute('mask', 'url(#vz-erasing)');
-      showBrush(p);
-    }
-  }
-
-  function moveGesture(e) {
-    const g = gesture, p = toSource(e);
-    g.last = { x: e.clientX, y: e.clientY };
-    if (g.tool === 'erase') {
-      showBrush(p);
-      const n = g.pts.length;
-      if (Math.hypot(p.x - g.pts[n - 2], p.y - g.pts[n - 1]) * view.z >= 2) {
-        g.pts.push(r2(p.x), r2(p.y));
-        g.el.setAttribute('d', strokeD(g.pts));
+  document.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (!src || el.pp.open || el.cr.open || e.defaultPrevented) return;
+    const typing = isTyping(t), key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+      if (key === 's' && !e.shiftKey) {
+        e.preventDefault();
+        if (!el.download.disabled) save.saveAs('svg');
+      } else if (!typing && (key === 'z' || (key === 'y' && !e.metaKey))) {
+        // Text being typed keeps the browser's own undo.
+        e.preventDefault();
+        if (key === 'y' || e.shiftKey) edit.redo(); else edit.undo();
       }
       return;
     }
-    // Remove: past a few pixels, a click becomes a box.
-    if (!g.moved && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < 5) return;
-    g.moved = true;
-    g.box = [Math.min(g.p0.x, p.x), Math.min(g.p0.y, p.y), Math.max(g.p0.x, p.x), Math.max(g.p0.y, p.y)];
-    if (boxFrame) return;
-    boxFrame = requestAnimationFrame(() => {
-      boxFrame = 0;
-      if (gesture !== g) return;
-      const b = g.box;
-      el.boxsel.setAttribute('x', b[0]); el.boxsel.setAttribute('y', b[1]);
-      el.boxsel.setAttribute('width', b[2] - b[0]); el.boxsel.setAttribute('height', b[3] - b[1]);
-      el.boxsel.setAttribute('display', 'inline');
-      g.inside = piecesIn(b);
-      showHover(g.inside);
-    });
-  }
-
-  function endGesture(e) {
-    const g = gesture;
-    gesture = null;
-    if (g.tool === 'erase') {
-      const stroke = { id: ++strokeId, r: r2(g.r), pts: g.pts };
-      const erase = edits.erase.concat([stroke]);
-      changeEdits({ removed: edits.removed, erase, eraseKey: erase.map(s => s.id).join(',') });
-      if (e.pointerType !== 'mouse') el.brush.setAttribute('display', 'none');
+    if (typing || e.altKey) return;
+    if (key === 'Escape') {
+      if (!edit.gesture && edit.tool === 'move') return;
+      e.preventDefault();
+      if (edit.gesture) edit.cancel(); else edit.setTool('move');
       return;
     }
-    el.boxsel.setAttribute('display', 'none');
-    let hit = [];
-    if (g.moved) hit = g.box ? piecesIn(g.box) : [];
-    else {
-      const p = toSource(e);
-      const k = pieceAt(p.x, p.y, (e.pointerType === 'mouse' ? 5 : 12) / view.z);
-      if (k >= 0) hit = [k];
+    if (key === ' ') {
+      if (edit.tool === 'move') return;
+      // Held, the space bar lets a drag move the picture.
+      e.preventDefault();
+      edit.pan(true);
+      return;
     }
-    showHover(null);
-    if (hit.length) removePieces(hit);
-    if (e.pointerType === 'mouse') hover(e);
-  }
+    if (WAYS[key]) {
+      // A slider, a list of choices and a menu have the arrows for themselves.
+      if (t && t.closest && t.closest('input, [role="menu"], .info-panel')) return;
+      shift(WAYS[key][0] * 48, WAYS[key][1] * 48);
+    } else if (TOOL_KEYS[key]) { if (!e.repeat) edit.setTool(TOOL_KEYS[key]); } else if (key === '[' || key === ']') edit.resize(key === ']');
+    else if (key === '+' || key === '=') zoomAt(0, 0, 1.5);
+    else if (key === '-') zoomAt(0, 0, 1 / 1.5);
+    else if (key === '0') fit();
+    else if (key === '1') zoomAt(0, 0, 1 / view.z);
+    else return;
+    e.preventDefault();
+  });
+  // The space bar's release is prevented too, so a focused button is not pressed by it.
+  document.addEventListener('keyup', (e) => { if (e.key === ' ' && edit.panning) { e.preventDefault(); edit.pan(false); } });
+  window.addEventListener('blur', () => edit.pan(false));
 
-  function cancelGesture() {
-    const g = gesture;
-    gesture = null;
-    if (!g) return;
-    if (g.el) { g.el.remove(); showErasing(); }
-    el.boxsel.setAttribute('display', 'none');
-    showHover(null);
-  }
+  // ── The menus ─────────────────────────────────────────────────────────────
 
-  function strokeD(pts) {
-    const d = ['M', pts[0], pts[1]];
-    if (pts.length === 2) d.push('l', 0.01, 0);  // a dab: round caps make it a dot
-    for (let i = 2; i < pts.length; i += 2) d.push('L', pts[i], pts[i + 1]);
-    return d.join(' ');
-  }
-
-  function strokeEl(s) {
-    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    p.setAttribute('d', strokeD(s.pts));
-    p.setAttribute('stroke-width', 2 * s.r);
-    return p;
-  }
-
-  /* Strokes the trace does not have yet are hidden at once, through a mask
-     on the drawing; the stroke being painted too. */
-  function showErasing() {
-    const g = el.erasingStrokes, live = gesture && gesture.el;
-    g.textContent = '';
-    if (edits.erase.length && (!result || result.eraseKey !== edits.eraseKey)) {
-      for (const s of edits.erase) g.appendChild(strokeEl(s));
+  /* Each .vz-menu is a popover with a button that opens it: put under the
+     button, or over it low down in the window; the arrow keys go through it,
+     and a choice, a press elsewhere, Escape and scrolling its button away
+     shut it. The event of a scroll comes a frame later, so one from before the
+     menu was opened, where the button stands still, is none of its business. */
+  function setupMenus() {
+    const menus = [...document.querySelectorAll('.vz-menu[popover]')], open = new Map();
+    if (typeof HTMLElement.prototype.showPopover !== 'function') return;
+    const items = (menu) => [...menu.querySelectorAll('button')].filter(b => !b.hidden && !b.disabled);
+    for (const menu of menus) {
+      const button = document.querySelector(`[popovertarget="${menu.id}"]`);
+      menu.addEventListener('toggle', (e) => {
+        button.setAttribute('aria-expanded', String(e.newState === 'open'));
+        open.delete(menu);
+        if (e.newState !== 'open') return;
+        const r = button.getBoundingClientRect(), m = menu.getBoundingClientRect(), W = document.documentElement.clientWidth;
+        const left = menu.dataset.align === 'right' ? r.right - m.width : r.left, H = window.innerHeight;
+        const over = r.top - 4 - m.height >= 4 && (r.bottom > 0.7 * H || r.bottom + 4 + m.height > H - 4);
+        menu.style.left = `${Math.round(Math.max(6, Math.min(W - 6 - m.width, left)))}px`;
+        menu.style.top = `${Math.round(over ? r.top - 4 - m.height : Math.max(4, Math.min(H - 4 - m.height, r.bottom + 4)))}px`;
+        menu.classList.add('vz-menu-placed');
+        open.set(menu, () => { const q = button.getBoundingClientRect(); return Math.max(Math.abs(q.left - r.left), Math.abs(q.top - r.top)) > 1; });
+        const first = items(menu)[0];
+        if (first) first.focus({ preventScroll: true });
+      });
+      menu.addEventListener('beforetoggle', () => menu.classList.remove('vz-menu-placed'));
+      menu.addEventListener('click', (e) => { if (e.target.closest('button')) menu.hidePopover(); });
+      menu.addEventListener('keydown', (e) => {
+        const list = items(menu), at = list.indexOf(document.activeElement);
+        const to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: list.length - 1 }[e.key];
+        if (to === undefined || !list.length) return;
+        e.preventDefault();
+        list[(to + list.length) % list.length].focus();
+      });
     }
-    if (live) g.appendChild(live);
-    if (g.firstChild) el.path.setAttribute('mask', 'url(#vz-erasing)');
-    else el.path.removeAttribute('mask');
+    document.addEventListener('scroll', () => { for (const [menu, moved] of open) if (moved()) menu.hidePopover(); }, true);
   }
 
-  function removePieces(list) {
-    if (!result || !list.length) return;
-    const seeds = list.map(k => [r2(result.seeds[2 * k]), r2(result.seeds[2 * k + 1])]);
-    changeEdits({ removed: edits.removed.concat(seeds), erase: edits.erase, eraseKey: edits.eraseKey });
-    dropPieces(new Set(list));
-  }
+  // ── The parts of the page ─────────────────────────────────────────────────
 
-  /* The drawing at once without the pieces in drop; the next trace agrees.
-     quiet: only the result, not the picture or the figures. */
-  function dropPieces(drop, quiet) {
-    if (!result || !drop.size) return;
-    const keep = [];
-    for (let k = 0; k < result.n; k++) if (!drop.has(k)) keep.push(k);
-    const n = keep.length, parts = [];
-    const cuts = new Int32Array(n + 1), boxes = new Float32Array(4 * n), seeds = new Float32Array(2 * n);
-    let len = 0;
-    keep.forEach((k, j) => {
-      const s = result.d.slice(result.cuts[k], result.cuts[k + 1]);
-      cuts[j] = len;
-      len += s.length;
-      parts.push(s);
-      boxes.set(result.boxes.subarray(4 * k, 4 * k + 4), 4 * j);
-      seeds.set(result.seeds.subarray(2 * k, 2 * k + 2), 2 * j);
-    });
-    cuts[n] = len;
-    result = Object.assign({}, result, { d: parts.join(''), n, cuts, boxes, seeds, shapes: n });
-    hitPaths = new Map();
-    if (quiet) return;
-    el.path.setAttribute('d', result.d);
-    showStats();
-    if (el.pp.open) showPoster();
-  }
-
-  function changeEdits(next) {
-    past.push(edits);
-    if (past.length > 500) past.shift();
-    future = [];
-    edits = next;
-    editsChanged();
-  }
-
-  function undo() {
-    if (!src || !past.length) return;
-    cancelGesture();
-    future.push(edits);
-    edits = past.pop();
-    editsChanged();
-  }
-
-  function redo() {
-    if (!src || !future.length) return;
-    cancelGesture();
-    past.push(edits);
-    edits = future.pop();
-    editsChanged();
-  }
-
-  function editsChanged() {
-    editsVersion++;
-    showEdits();
-    showErasing();
-    schedule(0);
-  }
-
-  function showEdits() {
-    el.undo.disabled = !past.length;
-    el.redo.disabled = !future.length;
-    const n = edits.removed.length, m = edits.erase.length, parts = [];
-    if (n) parts.push(`${n.toLocaleString('en')} ${n === 1 ? 'part' : 'parts'} removed`);
-    if (m) parts.push(`${m.toLocaleString('en')} ${m === 1 ? 'stroke' : 'strokes'} erased`);
-    el.edits.hidden = !parts.length;
-    el.editsText.textContent = parts.join(', ') + '.';
-  }
-
-  el.undo.addEventListener('click', undo);
-  el.redo.addEventListener('click', redo);
-  el.restore.addEventListener('click', () => { if (edits.removed.length || edits.erase.length) changeEdits(NO_EDITS); });
-
-  // ── Saving ────────────────────────────────────────────────────────────────
-
-  function svgText() {
-    const bg = settings.background === 'white' ? `<rect width="${src.w}" height="${src.h}" fill="#ffffff"/>\n` : '';
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' +
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${src.natW}" height="${src.natH}" viewBox="0 0 ${src.w} ${src.h}">\n` +
-      `${bg}<path fill="${settings.color}" d="${result.d}"/>\n</svg>\n`;
-  }
-
-  function save(blob, filename) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    // Inside the dialog while it is open, as the page behind it is inert.
-    (el.pp.open ? el.pp : document.body).appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  }
-
-  el.download.addEventListener('click', () => {
-    if (!result || !result.d) return;
-    save(new Blob([svgText()], { type: 'image/svg+xml' }), `${src.name}.svg`);
-  });
-
-  el.copy.addEventListener('click', () => {
-    if (!result || !result.d) return;
-    if (!navigator.clipboard) { setStatus('This browser does not let the page copy. Use Download SVG.', true); return; }
-    navigator.clipboard.writeText(svgText()).then(() => {
-      el.copy.textContent = 'Copied';
-      setTimeout(() => { el.copy.textContent = 'Copy SVG'; }, 1500);
-    }, () => setStatus('The browser did not let the page copy. Use Download SVG.', true));
-  });
-
-  // ── The poster ────────────────────────────────────────────────────────────
-
-  /* The drawing printed large over many sheets of paper, to cut and glue
-     together. vectorize-poster.js lays the sheets out and writes the PDF;
-     here are its dialog, and the picture of the poster with its sheets. An
-     SVG file can go on the poster as it is, in its own vectors and colours,
-     or as traced. */
-  const SVG_NS = 'http://www.w3.org/2000/svg';
-  const LEFT_OUT = {
-    text: 'text', pictures: 'pictures inside it', filters: 'filter effects', masks: 'masks',
-    clipping: 'some clipping', patterns: 'pattern fills', paints: 'some fills',
+  const core = {
+    el, settings, view, setStatus, fail, saveSettings, schedule, idle, settled, size, show, toPicture, keep,
+    get src() { return src; },
+    get result() { return result; },
+    /* Another part of the picture is traced from now on. */
+    frameChanged() { takeFrame(); },
+    /* The edits have changed. */
+    editsChanged() { palette.fill(); palette.show(); keep(); schedule(0); },
   };
-  let posterArt = null;      // KVOT_POSTER.parse of result.d, with that d
-  let posterFrom = 'trace';  // or 'svg': an SVG file as it is
-  let posterBusy = false;
-  let ppArtD = null;         // the path data the dialog's picture has
-
-  function posterOpts() {
-    return { paper: settings.paper, orient: settings.orient, by: settings.posterBy, n: settings.posterN };
-  }
-
-  const svgMode = () => !!(src && src.svgText && posterFrom === 'svg');
-
-  /* The drawing the poster is of, or null while there is none to print. */
-  function posterDrawing() {
-    if (!src) return null;
-    if (svgMode()) {
-      const a = src.svgArt;
-      return a && a.bounds ? a : null;
-    }
-    if (!result || !result.d) return null;
-    if (!posterArt || posterArt.d !== result.d) posterArt = Object.assign(KVOT_POSTER.parse(result.d), { d: result.d });
-    return posterArt.bounds ? posterArt : null;
-  }
-
-  function openPoster() {
-    if (!src || typeof KVOT_POSTER === 'undefined') return;
-    el.ppFromRow.hidden = !src.svgText;
-    el.ppFrom.value = posterFrom;
-    el.ppMsg.textContent = '';
-    el.pp.showModal();
-    showPoster();
-  }
-
-  /* The SVG read for the poster, once a file, when first wanted. */
-  async function readSvg() {
-    const mine = src;
-    mine.svgArt = { pending: true };
-    let art;
-    try {
-      art = await KVOT_POSTER.fromSvg(mine.svgText);
-      if (art.preview) art.previewUrl = URL.createObjectURL(new Blob([art.preview], { type: 'image/svg+xml' }));
-    } catch (e) {
-      art = { error: (e && e.message) || String(e) };
-      if (typeof reportFailure === 'function' && !/could not be read/.test(art.error)) reportFailure('vectorize', e);
-    }
-    if (mine !== src) {
-      if (art.previewUrl) URL.revokeObjectURL(art.previewUrl);
-      return;
-    }
-    mine.svgArt = art;
-    if (el.pp.open) showPoster();
-  }
-
-  const listed = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-
-  /* What printing the SVG as it is leaves out, or why it cannot. */
-  function svgNote(a) {
-    if (!a || a.pending) return '';
-    if (a.error) return `${a.error} “The traced drawing” can still be printed.`;
-    if (!a.bounds) return 'Nothing in this SVG has a fill or a stroke to print. “The traced drawing” can still be printed.';
-    const out = a.notes.filter(k => LEFT_OUT[k]).map(k => LEFT_OUT[k]);
-    let s = out.length ? `Left out of the poster: ${listed(out)}.` : '';
-    if (a.notes.includes('text')) s += ' To keep text, turn it into outlines (paths) in the program that made the SVG.';
-    if (a.notes.includes('gradients')) s += ' Gradients are printed as one colour each.';
-    return s.trim();
-  }
-
-  /* The dialog as the settings stand; `typing` is the box being typed in,
-     which is left as it is. */
-  function showPoster(typing) {
-    if (svgMode() && !src.svgArt) readSvg();
-    el.ppNote.textContent = svgMode() ? svgNote(src.svgArt) : '';
-    const art = posterDrawing();
-    if (!art) {
-      el.ppView.hidden = true;
-      el.ppGo.disabled = true;
-      el.ppSize.textContent = '';
-      el.ppCount.textContent = svgMode() ? (src.svgArt && src.svgArt.pending ? 'Reading the SVG…' : '')
-        : busy ? 'The drawing is being traced…' : 'There is no traced drawing to print.';
-      return;
-    }
-    el.ppView.hidden = false;
-    const L = KVOT_POSTER.layout(art.bounds, posterOpts());
-    if (typing !== 'across') el.ppAcross.value = L.cols;
-    if (typing !== 'down') el.ppDown.value = L.rows;
-    el.ppPaper.value = settings.paper;
-    el.ppOrient.value = settings.orient;
-    el.ppSize.textContent = `${Math.round(L.FW / 10)} × ${Math.round(L.FH / 10)} cm`;
-    const tooMany = L.sheets > KVOT_POSTER.MAX_SHEETS;
-    el.ppCount.textContent = tooMany
-      ? `${L.sheets.toLocaleString('en')} sheets of ${L.paper}, more than the ${KVOT_POSTER.MAX_SHEETS} a poster can have. Choose fewer.`
-      : `${L.cols} × ${L.rows} = ${L.sheets} ${L.sheets === 1 ? 'sheet' : 'sheets'} of ${L.paper}, ` +
-        `and a first page on putting ${L.sheets === 1 ? 'it' : 'them'} together.`;
-    el.ppGo.disabled = tooMany || posterBusy;
-    drawPoster(L, art);
-  }
-
-  /* The finished poster in millimetres: the paper, the drawing on it, the
-     seams where one sheet's cut edge lies on the next, and the sheets'
-     names where they are large enough to read. */
-  function drawPoster(L, art) {
-    const pad = Math.max(L.FW, L.FH) * 0.02, vw = L.FW + 2 * pad, vh = L.FH + 2 * pad;
-    const set = (node, attrs) => { for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v); };
-    el.ppSvg.setAttribute('viewBox', `${L.fx0 - pad} ${L.fy0 - pad} ${vw} ${vh}`);
-    el.ppSvg.style.aspectRatio = `${vw} / ${vh}`;
-    set(el.ppBg, { x: L.fx0, y: L.fy0, width: L.FW, height: L.FH });
-    if (art.painted) {
-      // The SVG as it will be printed: its shapes as read, not the file.
-      el.ppArt.setAttribute('display', 'none');
-      set(el.ppImg, { href: art.previewUrl || '', x: L.ox, y: L.oy, width: L.dw, height: L.dh });
-      el.ppImg.removeAttribute('display');
-    } else {
-      el.ppImg.setAttribute('display', 'none');
-      if (ppArtD !== art.d) { el.ppArt.setAttribute('d', art.d); ppArtD = art.d; }
-      const b = art.bounds;
-      set(el.ppArt, { fill: settings.color, transform: `translate(${L.ox} ${L.oy}) scale(${L.s}) translate(${-b.x0} ${-b.y0})` });
-      el.ppArt.removeAttribute('display');
-    }
-    const grid = el.ppGrid;
-    grid.textContent = '';
-    const add = (tag, attrs, text) => {
-      const e = document.createElementNS(SVG_NS, tag);
-      set(e, attrs);
-      if (text) e.textContent = text;
-      grid.appendChild(e);
-    };
-    const cut = KVOT_POSTER.CUT_IN;
-    for (let c = 1; c < L.cols; c++) add('line', { class: 'vz-pp-seam', x1: c * L.sx - cut, y1: L.fy0, x2: c * L.sx - cut, y2: L.fy0 + L.FH });
-    for (let r = 1; r < L.rows; r++) add('line', { class: 'vz-pp-seam', x1: L.fx0, y1: r * L.sy - cut, x2: L.fx0 + L.FW, y2: r * L.sy - cut });
-    const box = el.ppSvg.getBoundingClientRect();
-    const pxPerMm = Math.min(box.width / vw, box.height / vh);
-    const fs = Math.min(L.sx, L.sy) * 0.13;
-    if (L.sheets > 1 && fs * pxPerMm >= 9) {
-      for (let r = 0; r < L.rows; r++) {
-        for (let c = 0; c < L.cols; c++) {
-          const x = (c ? c * L.sx - cut : L.fx0) + fs * 0.45, y = (r ? r * L.sy - cut : L.fy0) + fs * 1.2;
-          add('text', { class: 'vz-pp-name', x, y, 'font-size': fs }, KVOT_POSTER.sheetName(r, c));
-        }
-      }
-    }
-  }
-
-  function posterNumber(which) {
-    const input = which === 'across' ? el.ppAcross : el.ppDown;
-    const v = +input.value;
-    if (input.value === '' || !Number.isInteger(v) || v < 1 || v > POSTER_MAX) return;
-    settings.posterBy = which;
-    settings.posterN = v;
-    saveSettings();
-    showPoster(which);
-  }
-
-  el.poster.addEventListener('click', openPoster);
-  el.ppFrom.addEventListener('change', () => { posterFrom = el.ppFrom.value; showPoster(); });
-  el.ppAcross.addEventListener('input', () => posterNumber('across'));
-  el.ppDown.addEventListener('input', () => posterNumber('down'));
-  // Leaving a box puts back the number the poster is made with.
-  el.ppAcross.addEventListener('change', () => showPoster());
-  el.ppDown.addEventListener('change', () => showPoster());
-  el.ppPaper.addEventListener('change', () => { settings.paper = el.ppPaper.value; saveSettings(); showPoster(); });
-  el.ppOrient.addEventListener('change', () => { settings.orient = el.ppOrient.value; saveSettings(); showPoster(); });
-  el.ppClose.addEventListener('click', () => el.pp.close());
-  el.ppCancel.addEventListener('click', () => el.pp.close());
-  // A click on the shade round the dialog closes it too.
-  el.pp.addEventListener('click', (e) => { if (e.target === el.pp) el.pp.close(); });
-
-  el.ppGo.addEventListener('click', async () => {
-    const art = posterDrawing();
-    if (posterBusy || !art) return;
-    posterBusy = true;
-    el.ppGo.disabled = true;
-    el.ppMsg.textContent = 'Making the PDF…';
-    try {
-      const opts = posterOpts();
-      const L = KVOT_POSTER.layout(art.bounds, opts);
-      const blob = await KVOT_POSTER.build(Object.assign({ art, color: settings.color, name: src.name }, opts));
-      save(blob, `${src.name}-poster-${L.cols}x${L.rows}-${L.paper}.pdf`);
-      el.ppMsg.textContent = `Saved: ${L.sheets + 1} pages, ${size(blob.size)}.`;
-    } catch (e) {
-      el.ppMsg.textContent = (e && e.message) || String(e);
-      if (typeof reportFailure === 'function') reportFailure('vectorize', e);
-    } finally {
-      posterBusy = false;
-      if (el.pp.open) showPoster();
-    }
-  });
+  let save = null;
+  const palette = core.palette = KVOT_VZ_PALETTE.setup(core);
+  const edit = core.edit = KVOT_VZ_EDIT.setup(core);
+  const crop = KVOT_VZ_CROP.setup(core);
+  save = KVOT_VZ_SAVE.setup(core);
 
   // ── Start ─────────────────────────────────────────────────────────────────
 
   document.querySelectorAll('.vz-pastekey').forEach(k => { k.textContent = PASTE_KEY; });
+  el.print.dataset.hint = PRINT_KEY;
+  if (typeof KvotInfo !== 'undefined') KvotInfo.setup({ topics: KVOT_VZ_TOPICS.make({ settings, keys: { undo: UNDO_KEY, redo: REDO_KEY, save: SAVE_KEY, print: PRINT_KEY }, touch: TOUCH }) });
+  setupMenus();
   showSettings();
   startWorker();
+  offerKept();
   draw();
 })();
