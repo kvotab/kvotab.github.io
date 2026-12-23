@@ -1,12 +1,17 @@
 # facsimile.html — tests
 
-Seven of them: `run.js` checks the numbers against the reference results,
+Eleven of them: `run.js` checks the numbers against the reference results,
 `test-features.js` checks what the model language gained from the FACSIMILE
 manuals, `test-limits.js` checks that a long run stays bounded, `test-lu.js`
-checks the sparse LU that keeps its pivots against the dense LU, `test-hdf5.py`
-checks the HDF5 file the page writes with the real library, `test-ui.py` checks
-the page in a real browser, and `test-worker.py` checks where the work is put.
-None of them needs the network.
+checks the sparse LU that keeps its pivots against the dense LU,
+`test-results.js` checks what is worked out of a run once it has ended,
+`test-runs.js` checks the rules of comparing runs and of reading results from
+elsewhere, `test-hdf5.py` checks the HDF5 file the page writes with the real
+library, `test-ui.py` checks the page in a real browser, `test-ui-aids.py`
+checks there what stands round a run (the tabs, Reactions, Compare, the
+editor's aids, the Help), `test-webkit.py` runs the same checks in Safari's
+engine, and `test-worker.py` checks where the work is put. None of them needs
+the network.
 
 ## The sparse LU that keeps its pivots
 
@@ -105,17 +110,24 @@ Against the delivered results the engine agrees on the quantities the study
 reports to between 2e-4 and 6e-3 for most cases: pressure, total water,
 nitrogen, ammonia and hydrogen. For case 13g the end of the 500-year run is
 
-| quantity | FACSIMILE | this engine |
-|---|---|---|
-| water (g) | 65.955 | 65.933 |
-| H2 (mol) | 29.069 | 29.071 |
-| NH3 (mol) | 0.29914 | 0.29902 |
-| N2 (mol) | 0.76402 | 0.76367 |
-| pressure (atm) | 0.7531 | 0.7535 |
+| quantity | FACSIMILE | this engine, rtol 1e-8 | at the scenario's own 1e-5 |
+|---|---|---|---|
+| water (g) | 65.955 | 65.936 | 49.216 |
+| H2 (mol) | 29.069 | 29.070 | 29.999 |
+| NH3 (mol) | 0.29914 | 0.29902 | 0.29902 |
+| N2 (mol) | 0.76402 | 0.76367 | 0.76367 |
+| pressure (atm) | 0.7531 | 0.7535 | 0.7535 |
 
 which also settles a question the page's own Help raises: the 500-year water
-figure is 65.96 g, and the engine's 65.93 at its default tolerance is right
-to four parts in ten thousand rather than merely self-consistent.
+figure is 65.96 g, and what the engine's comes to as its tolerance is tightened
+is right to three parts in ten thousand rather than merely self-consistent. At
+the scenario's own tolerance it is a quarter short. That is so for the four
+cases whose corrosion needs more than 60 % relative humidity, 10a, 13f, 13g and
+13g-fac: their water at 500 years is off by 13, 20, 25 and 4 % at 1e-5 and
+their hydrogen by 0.5 to 3 %, and both stay where they are from 1e-8 on. The
+other 35 cases are within 0.04 % at their own tolerance (some highest amounts
+of NH3 within 0.12 %). The Compare tab's row of tolerances shows it for any
+case.
 
 **Nitric acid is the exception, and it is a real difference.** Up to about
 15 hours all three agree to under 1 %. After that FACSIMILE keeps HNO3 alive
@@ -182,11 +194,15 @@ differences at the initial state and at a state with every species present;
 Through the oxygen-consumption and gas-chemistry phase (the first 1e5 hours)
 the engine agrees with the Python port to 0.1–0.2 % on every amount. In the
 phase where the anoxic corrosion is throttled by the relative-humidity switch
-the water curve follows the reference to within a few per cent and the two
-agree, together with the FACSIMILE run, on the water left after 500 years
-(64.9 g FACSIMILE, 65.8 g Python, 65.6 g here for 13g). Larger local
-differences at single times in that phase are also seen between FACSIMILE and
-the Python port, and reflect how sharply each integrator resolves the switch.
+the water depends on the tolerance. With `--rtol 1e-8` 13g's curve follows the
+Python port's within 6.4 % at every time and FACSIMILE's within 13 %, and the
+three agree on the water left after 500 years (65.96 g FACSIMILE, 65.83 g
+Python, 65.94 g here). At the scenario's own 1e-5, which is what `run.js 13g`
+uses, the curve is within 4 % of the Python port's for the first two million
+hours and then falls below it, to 49.2 g at the end: a difference of 38 % there
+is what to expect. Local differences at single times in that phase are also
+seen between FACSIMILE and the Python port, and reflect how sharply each
+integrator resolves the switch.
 
 Runs take about a second each; the Python port needed 2–30 minutes per case
 because it differenced its Jacobian.
@@ -195,9 +211,18 @@ because it differenced its Jacobian.
 
 `test-ui.py` drives facsimile.html in headless Chrome over the DevTools
 protocol, reusing the driver the Data Browser tests use. Start the server and
-the browser as in ../../rb/tests/README.md, then
+the browser as in ../../rb/tests/README.md, the browser with two flags more,
+
+    --disable-renderer-backgrounding --disable-backgrounding-occluded-windows
+
+then
 
     python3 facsimile/tests/test-ui.py
+
+Without the two, Chrome holds back the pages that nobody looks at, which all of
+a test's are. On a Mac with much else to do a worker of theirs then took 13 to
+60 seconds to begin, and a test that waited for it seemed to hang; with them it
+did not in 40 rounds.
 
 When another session has ports 8765 and 9222, `FAC_HTTP_PORT` and
 `FAC_CDP_PORT` give this test and `test-worker.py` others:
@@ -212,12 +237,14 @@ also checks the other three charts, the table, the Jacobian view and the
 console. Where the model has a `<TIMES>` section, the table's row control
 offers those times: the checks are that the option appears only then, that
 choosing it changes the rows, that the times in the table are the ones the
-model asked for and in order, and that the CSV button stops saying "all
-steps" while it is selected -- a button that named one thing and wrote
-another would be the kind of quiet wrongness nothing else here would catch.
-Download Excel is pressed and its file caught on the disk (downloads go to a
-temporary folder): the workbook has the SETTINGS, DATA and STATES sheets and a
-row for every solver step under the headings. Until 2026-10-04 the button
+model asked for and in order, and that the entries of the table's Export menu
+say *the output times* while it is selected, where they say *every solver step*
+otherwise -- an entry that named one thing and wrote another would be the kind
+of quiet wrongness nothing else here would catch.
+Excel in that menu is pressed and its file caught on the disk (downloads go to
+a temporary folder): it is named after the case that was run, and the workbook
+has the SETTINGS, DATA and STATES sheets and a row for every solver step under
+the headings. Until 2026-10-04 the button
 built the workbook and never handed it over, so it did nothing at all, and
 nothing here pressed it. Its SETTINGS sheet is the run's, as the HDF5 file is:
 a tolerance typed after the run is not the one the sheet records (until
@@ -271,8 +298,8 @@ what is asserted, from a listener on the window. The checks are that the
 overlay comes up for a file and not for text, that a file dropped on the
 charts or on the editor itself replaces the model text and is compiled, that
 text dragged into the editor still goes in where it is let go, that a file
-that is not a model, two files at once and a file far larger than any model
-are refused with a reason and leave the text alone, and that an overlay left
+that is neither a model nor results, two models at once and a file far larger
+than any model are refused with a reason and leave the text alone, and that an overlay left
 up by a drag the page never heard leave goes at the next mouse movement.
 Open… is checked through the same reading. So is a file dropped during a run:
 it is compiled once the run is over or stopped, and the HDF5 file of that run,
@@ -574,6 +601,310 @@ of the text, painted a line at a time (`kvot-line-painter.js`), and which rows
 of the Solver section a method reads, with what the page says of it
 (`facsimile-solver-panel.js`). A change to one of them is checked by this
 test and by `../../rtm/tests/test-ui.py`.
+
+## What is worked out of a run
+
+    node facsimile/tests/test-results.js
+
+`test-results.js`, 99 checks, is on `facsimile-results.js`: what the page works
+out of a run once the solver is done with it. The solver vouches for none of
+it, so each thing is held against an answer that is known some other way.
+
+* **The outputs, with the constants as they stood.** An event may change a
+  constant on the way, and an output that reads it has to have, at each time,
+  the value it had then. Case 11b lets water in until an event shuts it off:
+  its inflow is the case's up to that point and nought after it. (Until
+  2026-12-23 the whole of a run was worked out with the values it ended with,
+  and that inflow was nought throughout.)
+* **Which points are kept.** A run of thousands of points is thinned before
+  its reactions are added up. Both ends stay, and every event with the point
+  after it; the early decades and the crowd of steps at the end have half
+  each; and there are never more than asked for.
+* **What a turn of a reaction does** to a species: two of it used is two, and
+  one that takes part and comes out again is none.
+* **The account**: how much each reaction has turned over by each time kept.
+  It is held against closed forms -- a chain, a second-order reaction, a
+  reversible one, a rate that two events change -- and, for a dozen reactions
+  of case 16a, against species put into the model to count their turns as the
+  solver integrates them: the same at every time kept, to 6e-9 of the whole.
+* **A rate put right by the balance.** Where a reaction's rate is the little
+  that is left of two large ones, adding it up over the steps is not good
+  enough, and its amount is taken from the balance of a species it touches.
+  The checks hand the account a rate the run did not go by, and ask which
+  reaction is put right and from which species, that it then has what the
+  reaction did, that every other is left alone, and that what closes neither
+  way is left as its rates have it and is reported as off.
+* **What made a species and what used it**, between any two times: the largest
+  first, in the species' own count, the parts adding up to the whole.
+* **The canister model**: every species' balance closes over 500 years in
+  cases 1, 13g and 16a, to 2e-4 at the worst.
+
+## The rules of comparing runs
+
+    node facsimile/tests/test-runs.js
+
+`test-runs.js`, 105 checks, is on `facsimile-runs.js`: the rules behind the
+Compare tab, and the names that runs and their files go by.
+
+* **What a run is called.** Each of the 39 scenarios is known by its settings,
+  a number written some other way being the same number. A scenario with a
+  setting of one's own is named for both, with up to four of them listed and
+  more counted; and it goes by the scenario it was made from, though another
+  is as near by now. A model that was edited is said to be, and one without
+  the scenarios' settings goes by its file.
+* **What is read off a series**: the start, the end, the highest and the
+  lowest, and when each was first there; the value at any time, by a curve
+  through the points that never passes a turning point; and when it is down to
+  a share of its highest. Points that are no numbers are passed over.
+* **From which tolerance on a figure stays where it is.** The others are held
+  against the tightest run, and a figure is settled from the first tolerance
+  after which none strays. One that agrees by chance before one that does not
+  is not settled there; one that is as good as none in every run is said to be
+  gone; and where not even the last two agree nothing is known.
+* **The values of a sweep as they are typed**: a list, a range in even steps
+  or evenly in the logarithm, the names of tables; and what is said of each
+  that will not do.
+* **Results from elsewhere.** Numbers with a decimal comma, and FACSIMILE's
+  own, whose exponents lose their letter past 99 (`1.234-105`); a heading put
+  to the column it stands over; columns separated by commas, tabs, semicolons
+  or blanks; a time in seconds, hours or years; a second run after the first
+  in one file; several print streams that are one run, by their times; a
+  workbook whose sheets are one run. A model text is told from a table, though
+  it speaks of time and has tables of its own.
+
+The files are made in the test. What FACSIMILE writes is copied in its form
+and not in its content, and nobody's results are in the repository.
+
+## The aids round a run, in the page
+
+    python3 facsimile/tests/test-ui-aids.py                 # all of it
+    python3 facsimile/tests/test-ui-aids.py compare find    # the parts named
+
+`test-ui-aids.py`, 554 checks, has the same server and browser as `test-ui.py`
+(`FAC_HTTP_PORT` and `FAC_CDP_PORT` where the usual ports are taken), and real
+keys and a real mouse. The two tests above prove the rules, which have no page
+in them. This one proves that what is pressed reaches the rule, that what the
+rule answers is what the page then shows, and that the numbers shown are the
+run's: they are worked out again in Python from the run's own points, taken
+out of the solver's arrays, and those on Compare are held against the page's
+own run of the same case.
+
+It has fifteen parts, each in a browser profile of its own with nothing kept
+from elsewhere, so that several can be at work at once (`FAC_SIDE` of them,
+four where nothing is said):
+
+- **tabs**, 38: the row is a list of tabs to a screen reader, one of them a
+  stop of the Tab key; the arrows, Home and End go round it; in a window too
+  narrow for it a button at either end moves it, the row faded under the
+  button, and a tab opened is brought clear of the fade. The Export menu:
+  where it opens, its keys, and what shuts it. The panel's edge, by the mouse,
+  a finger and the keys.
+- **charts**, 67: what Charts says before a run; *In figures* against the
+  run's points; the line that says what the results are of, once a setting,
+  the solver or the model has changed; the table's rows, columns and files, and
+  every figure in it; the axes, and what is ticked, kept for a later visit; an
+  event's line on each chart, and the name a picture of one is saved by; Run
+  pressed as soon as something is typed, and three times in a row; each chart
+  as wide as its box from the moment its tab is shown, though it was drawn, or
+  the panel widened, while another was open.
+- **reactions**, 57: what was made less what was used is the change in the
+  species, over the whole run and between two times, for every species there
+  is; the chart in the list's colours; the way to a reaction's line in the
+  text, and when it is not offered; the files; a species that goes round and
+  round; an amount taken from a balance; and an example whose answer is known
+  exactly.
+- **compare**, 62: scenarios side by side; the figures at the end, at their
+  highest and lowest, at a time typed, and when they are down to a share; one
+  run held against the others; the charts; the list put in order, ticked,
+  renamed and shortened; a model without the scenarios' settings.
+- **series**, 44: a setting at several values and what is drawn against it;
+  several tolerances and what is said of them; 24 scenarios at once, with some
+  taken off on the way, Stop and Clear; a run that gives up; the workbook; a
+  browser whose worker does not start; another visit.
+- **files**, 21: the page's own CSV and Excel files read back to the figures
+  they were saved with; print streams; decimal commas; a second run in a file;
+  files that are refused, and why; results dropped on the page.
+- **inline**, 9: a browser without workers, where all of it is done on the
+  page.
+- **title**, 20: the title of the browser's tab while a run is on and when it
+  ends, looked at or not, and the status line's words for how far a run is.
+- **find**, 59: each match where Python finds it, and the marks; F3; match
+  case and whole words; Replace, one and all, taken back by one undo and made
+  again by redo, with the browser's own steps before and after them.
+- **settings**, 17: the case settings typed one after another while the text is
+  compiled behind them; other settings put in the text meanwhile, and where the
+  keyboard is then; values that do not compile; comments after a `;`, as
+  FACSIMILE has them.
+- **edit**, 38: the numbers beside the lines; the list of sections, from which
+  the one the cursor is in can be chosen too; Ctrl+/, and every other key, each
+  where it is the page's and where it is the browser's.
+- **aside**, 29: the texts put aside when another is opened or the page is
+  reset, brought back with what went with them, and forgotten, with what the
+  tabs were set to for them, or not after all; a browser that keeps less.
+- **press**, 32: what is pressed while the page would draw it anew. A run comes
+  in, a name or a field is left by the press itself, or the text is compiled,
+  each between the button going down and coming up; by the mouse, the space bar
+  and a finger; and where the button is let go somewhere else.
+- **help**, 44: the list of its sections, the search and its marks, the links
+  the (i)s have to it, an address with a section's name, a narrow window.
+- **narrow**, 17: every tab at ten widths from 1,500 px to 320; the menus in a
+  small window; the panel folded; type that a phone does not zoom in on; the
+  names under a chart.
+
+Each ends with two checks more: that the page raised no error and wrote nothing
+on the console, and that no box of the browser's own was opened.
+
+Nothing of the test's reaches the real clipboard or a real file. Every document
+of it begins with stand-ins (`STANDINS`): the clipboard keeps what it is handed
+(`window.__clip`) and can be told to refuse, a file saved is kept
+(`window.__saved`), and the browser is told to deny any download that slips
+past. The same script keeps every key with whether the page took it
+(`window.__keys`), what the workers were asked and how many of them are left
+(`window.__sent`, `window.__workers`), every line the status line and the
+banner were given (`window.__said`, `window.__told`), and how each change
+reached the model text (`window.__inputs`). What a worker is asked can be held
+back and let through later, all of it or what is of one kind, a run or a
+compile, and one at a time (`window.__hold`, `window.__let`): a key pressed
+while the page waits, or a run that comes in under a button held down, is that
+on any machine.
+
+### It waits, it does not pause
+
+It goes about it as rtm.html's does
+([rtm/tests/README.md](../../rtm/tests/README.md)): the page is asked until the
+thing is so, at once where it is and for `LIMIT` seconds at the most (90, or
+`FAC_WAIT`), and a wait that was in vain is a line in the part's list. A
+compile is waited for by the text it was of (`state.compiledText`), a run by
+the lines the status line was given since Run was pressed, a press by its
+target standing still and being what a press there reaches. That nothing
+happened is asked once a compile has been answered: the worker answers in turn,
+so a run that had been started would have been sent before it.
+
+It takes about a minute with four parts at once. `FAC_SLOW=6` slows the page's
+thread six times and `FAC_LAG=40` adds 40 ms to every request; all of it passes
+then too, in under three minutes.
+
+### What writing it showed
+
+- **A key sent without its character opens *About Google Chrome*.** On a Mac a
+  key that a page leaves alone goes to the browser's menus, and one sent by
+  `Input.dispatchKeyEvent` with no `text` matches the first entry that has no
+  key of its own. The window it opens lies over whatever the browser is
+  looking at, and everything after it stands still. Each key that types
+  nothing is sent with the character a Mac gives it (`MUTE`).
+- **A field too narrow for its text scrolls it back as the keyboard leaves
+  it**, and that is a `scroll` event like any other. A menu that shut at every
+  scroll shut 60 ms after it was opened, where the field had been typed in last
+  and the press on the menu's button is what took the keyboard away. It shuts
+  only where its button has moved.
+- **A worker stopped while it still loads its scripts reports an error
+  afterwards**: 35 of 160 did that were stopped within 40 ms of their start, an
+  `error` event at the worker and, unless it is dealt with there, one at the
+  window too, where the page's banner says that something has stopped working.
+  Stop on Compare did that at times. The test makes sure of it: a stand-in
+  sends the event for every worker that is let go.
+- **Two workers that fail are two errors.** Each put its runs back and began to
+  make them on the page, and one run was left *running* for good.
+- **One undo serves all of a page's fields** in Chrome: an undo in the model
+  text, where the text has nothing to take back, takes back what was typed last
+  in Find or in Replace. The test types those again after it.
+- **A name is not a look.** As it first stood the test read many things off a
+  class or an attribute -- a tab's fade, a mark, which row is sorted -- and
+  taking away the rule that draws them changed nothing for it. Those are read
+  off the screen now, by what is drawn and where. Asked in the same way whether
+  anything sticks out of a tab, and not only of the window, it found that
+  Reactions' chart was squeezed to a hundred pixels in a window of 861 px, and
+  that the Jacobian's map ran out of a phone's.
+- **Pictures of the tabs, looked at, had two faults that no check had seen.**
+  On the Table tab 948060 ppm of water read 94806: the noughts at the end of a
+  whole number were taken off as if they followed a decimal point, and had been
+  since the page was first made. (The files and the clipboard have the numbers
+  themselves.) And the list of sections named the last one over the text's
+  first lines, the browser leaving the cursor at the end of a text it is given;
+  that section could then not be chosen, being chosen already.
+- **A wait in vain, noted in a part that passed, was the page's worst fault.**
+  Every compile made the rows of the case settings anew, some 200 ms after a
+  setting was changed, and by then the next one is being typed: it went back to
+  its old value with the rest of the letters after it, 30.5 typed over 27.8
+  becoming 27.830.5, and 30 becoming 27.830, which is a number like any other.
+  No check had seen it, since each waited for the compile before it went on, as
+  a hand does not.
+- **A button that is written anew while it is held down gets no click.** A
+  press on it takes the keyboard out of the field that was typed in, and what
+  the page does with the field may draw that very button again: *go to line N*
+  did nothing when it was pressed straight from the model text, nor did the
+  link to the Help in an open (i) straight from the solver's fields. The new
+  Stop, the crosses and the ticks on Compare lost presses while runs came in.
+  A list or a line is now left as it is while something in it is held
+  (`underPress` in `facsimile-ui.js`), and drawn as soon as it is let go. No
+  test had pressed anything in the middle of such a change; one that failed now
+  and then in Safari's engine is what showed it.
+- **A press that missed its tick was the tab getting shorter.** Plotly keeps the
+  width a chart had, and one drawn on a tab that is out of sight has 700 px.
+  Charts was shown with each chart lying over the next, and with a scroll bar
+  along the bottom, until the charts were measured a fifth of a second later;
+  as the bar went, the list of series moved down by its height. Each chart is
+  now measured as it is drawn (`autosize` in `baseLayout`). It took a Mac with
+  much else to do, and the one check in some thousands that pressed just then.
+
+### Faults put in on purpose
+
+The page's new code, its style sheet and the rules under it were broken in some
+780 ways, one at a time and in a copy: a condition turned round, a line left
+out, a limit moved, a rule of the style sheet taken away. As the tests first
+stood, those of the rules saw 140 of the first 141 and the one in the browser
+305 of 494. What was missed was a list of what nobody had looked at, and the
+checks were written on until all are caught but nine, which change nothing that
+can be seen. Thirty runs with a change that is none, a word in a comment, pass,
+so that it is the fault that is caught and not a slow machine.
+
+A slow machine can catch one as well. With the two flags for Chrome (above, at
+`test-ui.py`) the pages had their full speed, and four faults that had been
+caught got away: the run that was to be stopped had ended before the press on
+Stop, both runs were in before a name had been typed, a chart of the wrong
+height was put right by a timer of the tab's that had not run out yet, and a
+menu had been used before the scroll that would have shut it. Those checks hold
+the page at the moment they are about, or bring that moment about themselves.
+
+## In Safari's engine
+
+    python3 -u facsimile/tests/test-webkit.py               # all of it
+    python3 -u facsimile/tests/test-webkit.py find edit     # the parts named
+
+`test-webkit.py` runs the parts of `test-ui-aids.py`, and so its checks, on a
+Mac in the engine that Safari has: in WKWebViews that are on no screen. They
+are in a program of its own, `webkit-page.swift`, which it builds with `swiftc`
+(Xcode's command line tools) and tells what to do over a pipe. A press, a key
+and the wheel are events of the page's own window, so that the engine does with
+them what it always does, and nobody else's mouse or keyboard is touched. It
+needs the server as the others do (`FAC_HTTP_PORT`), and no Chrome; `FAC_SIDE`
+and `FAC_WAIT` are as there, and `FAC_SHOTS=<folder>` keeps a picture of the
+page as each part leaves it. It takes a little over a minute.
+
+551 of the 554 checks are made. A Mac has no finger, and the mouse's right
+button would open the engine's own menu on the screen, so the three that need
+them are left out; and what a phone's styles are is asked for, there being no
+phone. One part more, **clipboard**, 5, is only here: the page's own copying,
+with no stand-in before it, since this engine lets a page copy only in the
+press that asks for it. The program has a clipboard of its own for that, and
+the one of whoever runs the test is left alone. It is the engine that is tried,
+and neither Safari's own windows nor an iPhone.
+
+The page had passed all of it in Chrome. What was put right for this engine:
+
+- **A live range that marks something is gone through again whenever anything
+  is taken off the page.** *Replace all* in 6,000 places, each marked by one,
+  took more than five minutes, and with `StaticRange` a fifth of a second.
+- **A press on a button takes the keyboard out of a field and gives it to
+  nothing.** The cross that shuts Find left it nowhere; it gives it back to the
+  model text.
+- **Any new text in a button that is held down loses the click**, be it the same
+  word again. In Chrome only another button in its place does.
+- **A scroll goes to whole pixels, and drops what is over.** A tab brought
+  clear of the row's fade was half a pixel under it.
+- **Quotes and dashes are made pretty as they are typed**, unless a field says
+  that its spelling is not to be looked at. All that hold the model's own
+  language say so.
 
 ## Solver notes that came out of these tests
 

@@ -1189,9 +1189,11 @@
    * @param {object} [options]
    * @param {object} [options.settings]  name -> value or expression string; overrides the <SETTINGS> values
    * @param {boolean} [options.clampNegative=true]  species read as max(0, y) in every expression
+   * @param {boolean} [options.reactionRates=false]  also generate reactionRates(t, y, out): every reaction's net rate
    */
   function compile(text, options = {}) {
     const clamp = options.clampNegative !== false;
+    const wantFlux = !!options.reactionRates;
     const m = parseModelText(text);
     const warnings = [];
 
@@ -1515,7 +1517,7 @@
       species, speciesIndex, nspecies, P, Pindex, Pmeta, tableList, tableIndex, stringValues,
       equations, eqIndex, eqDeps, subst, reactions, pattern, pos, outputs, events, rates,
       algebraic, algebraicIndex,
-      initial: m.initial, initialConstNames, clamp, thermo: m.thermo,
+      initial: m.initial, initialConstNames, clamp, wantFlux, thermo: m.thermo,
     });
 
     const H = { T: tableList.map((t) => ({ x: Float64Array.from(t.x), y: Float64Array.from(t.y) })), interp: interpTable, slope: slopeTable };
@@ -1596,6 +1598,8 @@
       jac(t, y, V) { return fns.jac(t, y, this.P, this.H, V); },
       /** Equations followed by outputs (see observeNames). */
       observe(t, y, out) { return fns.observe(t, y, this.P, this.H, out || new Float64Array(observeNames.length)); },
+      /** Every reaction's net rate, forward less backward, in the order of `reactions`; null unless compiled with reactionRates. */
+      reactionRates: fns.flux ? function (t, y, out) { return fns.flux(t, y, this.P, this.H, out || new Float64Array(reactions.length)); } : null,
       /** Event expressions. */
       eventValues(t, y, out) { return fns.events(t, y, this.P, this.H, out || new Float64Array(events.length)); },
       nevents: events.length,
@@ -1729,7 +1733,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     generateCode: the five functions as source text
+     generateCode: the five functions as source text, and a sixth on request
      ------------------------------------------------------------------------ */
   function generateCode(c) {
     const { species, speciesIndex, nspecies, Pindex, tableIndex, stringValues, equations, eqIndex, subst, reactions, pattern, pos, outputs, events, rates, algebraic, algebraicIndex, initial, clamp } = c;
@@ -2008,6 +2012,21 @@
       c.observeNames = names;
     }
 
+    // ---- flux: every reaction's net rate, only when asked for ------------------
+    //
+    // What an account of a species is made of: which reactions make it and which
+    // consume it. A run has no use for it, so it is not in an ordinary compile.
+    if (c.wantFlux) {
+      const ctx = makeEmitter('flux');
+      const { em } = ctx;
+      emitEquations(ctx, 'flux');
+      const body = reactions.map((r, k) => {
+        const net = netRate(em, ctx, r);
+        return `out[${k}] = ${net === null ? 0 : net.v};`;
+      });
+      programs.flux = layOut(em.lines, body);
+    }
+
     // ---- events ---------------------------------------------------------------
     {
       const ctx = makeEmitter('events');
@@ -2155,5 +2174,5 @@
     return { checked, discrepancies, outsidePattern: outside, nnz: model.nnz };
   }
 
-  return { compile, parseModelText, parseExpression, sectionOf, ModelError, interpTable, slopeTable, FUNCTIONS, evalAst };
+  return { compile, parseModelText, parseExpression, sectionOf, stripComment, ModelError, interpTable, slopeTable, FUNCTIONS, evalAst };
 });

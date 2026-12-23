@@ -8,8 +8,9 @@
      { type: 'compile', id, text, clampNegative }
      { type: 'run',     id, text, clampNegative, solver: {...} }
      { type: 'verify',  id, text, clampNegative }
+     { type: 'account', id, text, clampNegative, t, states, events, most }
 
-   and out: { type: 'capabilities' | 'compiled' | 'progress' | 'result' | 'verified' | 'error', id, ... }.
+   and out: { type: 'capabilities' | 'compiled' | 'progress' | 'result' | 'verified' | 'accounted' | 'error', id, ... }.
 
    The page terminates the worker to abort a run, so there is no cancel message.
 
@@ -18,7 +19,7 @@
    to onmessage. The split is so that a page with no Worker at all can call
    this directly.
    ========================================================================== */
-/* global FacsimileModel, FacsimileODE, FacsimileOdeJulia */
+/* global FacsimileModel, FacsimileODE, FacsimileOdeJulia, FacsimileResults */
 (function () {
   'use strict';
 
@@ -77,28 +78,10 @@
     return out;
   }
 
-  /**
-   * Stored points with the model's observables at each, as the page reads them:
-   * the times, and the states and the observables a row per point, flat. An
-   * observable that cannot be worked out at a point is NaN there.
-   */
-  function observeAll(model, T, Ys) {
-    const names = model.observeNames;
-    const n = T.length;
-    const obs = new Float64Array(names.length);
-    const observed = new Float64Array(n * names.length);
-    const states = new Float64Array(n * model.nspecies);
-    for (let k = 0; k < n; k++) {
-      try { model.observe(T[k], Ys[k], obs); } catch (_) { obs.fill(NaN); }
-      observed.set(obs, k * names.length);
-      states.set(Ys[k], k * model.nspecies);
-    }
-    return { t: T, states, observed, n };
-  }
-
-  /** A run's grid of the model's own output times, observed; null where it has none. */
-  function observeGrid(model, grid) {
-    return grid && grid.t.length ? observeAll(model, grid.t, grid.y) : null;
+  /** The length of a run in years: the model's own TEND, or the study's 500 where it has none. */
+  function yearsOf(model) {
+    const line = model.settings.find((x) => x.name === 'TEND');
+    return line && Number(line.value) > 0 ? Number(line.value) : 500;
   }
 
   /**
@@ -117,7 +100,7 @@
     }
     let model;
     try {
-      model = FacsimileModel.compile(msg.text, { clampNegative: msg.clampNegative !== false });
+      model = FacsimileModel.compile(msg.text, { clampNegative: msg.clampNegative !== false, reactionRates: msg.type === 'account' });
     } catch (e) {
       post({ type: 'error', id, stage: 'compile', error: errorMessage(e) });
       return;
@@ -145,9 +128,20 @@
       }
       return;
     }
+    if (msg.type === 'account') {
+      // What each reaction has turned over in a run already made: its points
+      // come with the question, since the run may have been another worker's.
+      try {
+        const acc = FacsimileResults.account(model, msg.t, msg.states, FacsimileResults.constantsOf(model), msg.events, msg.most);
+        post({ type: 'accounted', id, ...acc }, [acc.t.buffer, acc.points.buffer, acc.amounts.buffer, acc.off.buffer]);
+      } catch (e) {
+        post({ type: 'error', id, stage: 'account', error: errorMessage(e) });
+      }
+      return;
+    }
     if (msg.type === 'run') {
       const s = msg.solver || {};
-      const tend = (s.tendYears > 0 ? s.tendYears : 500) * 365.25 * 86400;
+      const tend = yearsOf(model) * 365.25 * 86400;
       const method = s.method || 'ndf';
       // Every solver here is ordinary JavaScript and needs nothing fetched, so
       // the run starts at once.
@@ -155,6 +149,14 @@
         ? FacsimileOdeJulia.solver(method) : method;
       let lastReport = 0;
       const started = Date.now();
+      // The constants as the case sets them. An event may change some during
+      // the run, and what is worked out of the run afterwards needs them as
+      // they stood at each of its points: see facsimile-results.js.
+      const start = FacsimileResults.constantsOf(model);
+      const observed = (run) => FacsimileResults.observe(model, run.t, run.y, start, run.events);
+      // A run's grid of the model's own output times, observed; null where it has none.
+      const observedGrid = (run) => (run.grid && run.grid.t.length
+        ? FacsimileResults.observe(model, run.grid.t, run.grid.y, start, run.events) : null);
       try {
         const res = FacsimileODE.runModel(model, {
           solver,
@@ -198,8 +200,8 @@
           maxPoints: s.maxPoints,
         });
         // Observables at every stored point, computed here so the page only draws.
-        const main = observeAll(model, res.t, res.y);
-        const grid = observeGrid(model, res.grid);
+        const main = observed(res);
+        const grid = observedGrid(res);
         const payload = {
           type: 'result', id,
           ...main, nspecies: model.nspecies, observeNames: model.observeNames, species: model.species,
@@ -214,9 +216,9 @@
         const out = { type: 'error', id, stage: 'run', error: errorMessage(e), trace: e.trace || null };
         if (e.partial && e.partial.t && e.partial.t.length > 1) {
           // Hand the page what was integrated before the failure.
-          const grid = observeGrid(model, e.partial.grid);
+          const grid = observedGrid(e.partial);
           out.partial = {
-            ...observeAll(model, e.partial.t, e.partial.y),
+            ...observed(e.partial),
             nspecies: model.nspecies, observeNames: model.observeNames, species: model.species,
             grid, events: e.partial.events, constants: model.constantValues(),
           };

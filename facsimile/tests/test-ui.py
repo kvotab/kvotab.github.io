@@ -16,7 +16,11 @@ Start the server and the browser first (as in ../../rb/tests/README.md):
     python3 resources/tests/serve.py 8765
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \\
       --headless=new --remote-debugging-port=9222 --no-first-run \\
+      --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \\
       --user-data-dir=/tmp/factest --disable-gpu about:blank
+
+(the two flags about the background: on a busy computer Chrome otherwise gives
+the worker of a page nobody looks at so little time that it seems to hang)
 
 then
 
@@ -229,21 +233,20 @@ async def main():
         try:
             await page.send('Emulation.setDeviceMetricsOverride',
                             {'width': 1600, 'height': 1000, 'deviceScaleFactor': 1, 'mobile': False})
+            # Nothing kept from an earlier visit: the text, the settings, the
+            # series ticked, the tab, the full window. Taken away from another
+            # document of the same address, since the page writes its state as
+            # it is left and a removal made in it does not last.
+            await page.send('Page.navigate', {'url': f'{SITE}facsimile/css/facsimile.css'})
+            await settle(page, "location.pathname.endsWith('.css') && document.readyState === 'complete'", True)
+            await page.ev("Object.keys(localStorage).filter((k) => k.startsWith('kvot-facsimile') || k.startsWith('kvot.facsimile'))"
+                          ".forEach((k) => localStorage.removeItem(k))")
+            await page.send('Page.navigate', {'url': URL})
             check('the page boots', await settle(
-                page, "document.getElementById('facStatus').textContent !== 'Loading…'", True), True)
-            # The full window is kept in the browser, and this profile keeps it
-            # from run to run: a run stopped in the middle of its full-window
-            # checks would leave the next one without the site's header and
-            # footer. Removed here, and again after those checks.
-            if await page.ev("localStorage.getItem('kvot.facsimile.full') !== null"):
-                await page.ev("localStorage.removeItem('kvot.facsimile.full')")
-                await reload(page)
+                page, "!!document.getElementById('facStatus') && document.getElementById('facStatus').textContent !== 'Loading…'", True), True)
 
-            # Whatever a previous session left in localStorage -- including a
-            # half-written draft, which the page restores rather than discard --
-            # Reset puts it back on the built-in model and the 13g settings.
-            # (Clearing the storage key would not do it: the page writes its
-            # live state back on unload, so a removal never survives a reload.)
+            # Reset puts the model and the settings of the solver back as they
+            # come, whatever is in them.
             await click(page, '[data-on-click="fac:resetModel"]')
             check('Reset gives a model that compiles', await settle(
                 page, "document.getElementById('facStatus').textContent.slice(0, 15)", 'Model compiled:'),
@@ -266,7 +269,7 @@ async def main():
             await page.ev("(() => { const b = document.getElementById('facSmoothEst'); b.checked = false;"
                           " b.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await click(page, '[data-on-click="fac:resetModel"]')
-            defaults = ('ndf false 0.00001 1e-30  max false 5 1 0 0 auto analytic 1e-3 20 2000000 5 0 20000 '
+            defaults = ('ndf false 1e-5 1e-30  max false 5 1 0 0 auto analytic 1e-3 20 2000000 5 0 20000 '
                         'false true true true')
             check('Reset puts every solver setting back to its default', await settle(page, """(() => {
               const v = (id) => { const el = document.getElementById(id);
@@ -302,9 +305,8 @@ async def main():
                 "(() => { const ta = document.getElementById('facModelText');"
                 r" ta.value = ta.value.replace(/^STEELAREA(\s*=\s*)[^#]*/m, 'STEELAREA$142    ');"
                 " ta.dispatchEvent(new Event('input', { bubbles: true })); })()")
-            await asyncio.sleep(1.6)
-            check('a setting typed in the text reaches the panel', await page.ev(
-                "document.querySelector('[data-setting=\"STEELAREA\"]').value"), '42')
+            check('a setting typed in the text reaches the panel', await settle(page,
+                "document.querySelector('[data-setting=\"STEELAREA\"]').value", '42'), '42')
 
             # A scenario writes itself into the text, and is then recognised in it.
             await set_control(page, '#facPreset', '16a')
@@ -734,9 +736,9 @@ async def main():
             # --- the model's own output times -----------------------------------
             # A <TIMES> section asks for values at times of its own, between
             # the solver's steps. The option appears only when the model has
-            # one, the table switches to it, and the CSV button stops saying
-            # "all steps" -- which it would otherwise be doing while writing
-            # something else.
+            # one, the table switches to it, and the entries of the Export menu
+            # stop saying "every solver step" -- which they would otherwise be
+            # doing while writing something else.
             check('the output-times option is offered', await page.ev(
                 "!document.querySelector('#facTableRows option[value=times]').hidden"), True)
             check('and says how many there are', await page.ev(
@@ -748,8 +750,9 @@ async def main():
             check('choosing it changes the rows', grid_rows not in (0, steps_rows), True)
             check('and the note says where they came from', await page.ev(
                 "document.getElementById('facTableNote').textContent.includes('the model asks for')"), True)
-            check('and the CSV button says what it will write', await page.ev(
-                "document.getElementById('facCsvBtn').textContent"), 'Download CSV (output times)')
+            check('and the entries of the Export menu say what they will write', await page.ev(
+                "['facCsvBtn', 'facXlsxBtn'].map((id) => document.getElementById(id).dataset.hint).join(' | ')"),
+                'these columns, the output times | everything, the output times')
             # The run is a hundredth of a year, so most of the grid is past its
             # end; the times that are there have to be the ones asked for, in
             # order. The clock is TIMH, which is not the first column -- the
@@ -757,7 +760,7 @@ async def main():
             # its heading rather than by position.
             check('the times are the ones the model asked for, in order', await page.ev(
                 "(() => { const heads = [...document.querySelectorAll('#facTable thead th')]"
-                ".map(h => h.textContent);"
+                ".map(h => h.dataset.name);"
                 " const k = heads.indexOf('TIMH');"
                 " if (k < 0) return 'no TIMH column';"
                 " const r = [...document.querySelectorAll('#facTable tbody tr')]"
@@ -769,10 +772,11 @@ async def main():
                 " return missing.length ? 'missing ' + missing.join(',') : 'ok'; })()"), 'ok')
             await set_control(page, '#facTableRows', '200')
             await asyncio.sleep(0.4)
-            check('and going back restores the label', await page.ev(
-                "document.getElementById('facCsvBtn').textContent"), 'Download CSV (all steps)')
+            check('and going back they say so again', await page.ev(
+                "['facCsvBtn', 'facXlsxBtn'].map((id) => document.getElementById(id).dataset.hint).join(' | ')"),
+                'these columns, every solver step | everything, every solver step')
 
-            # --- Download Excel --------------------------------------------------
+            # --- Export, Excel ---------------------------------------------------
             # It built the workbook and never handed it over (save() only
             # makes the file), so the button did nothing at all from the day
             # it was added until 2026-10-04. Read back with the standard
@@ -796,7 +800,7 @@ async def main():
                     if got:
                         break
                     await asyncio.sleep(0.25)
-                check('Download Excel downloads a workbook', [f.startswith('canister_') for f in got], [True])
+                check('Excel saves a workbook named after the case that was run', got, [f'canister_13g_TEND-{TEND_YEARS}.xlsx'])
                 if got:
                     with zipfile.ZipFile(os.path.join(downloads, got[0])) as z:
                         ns = {'m': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
@@ -854,10 +858,10 @@ async def main():
                 else:
                     rb, rb_tid = opened
                     try:
-                        # Named for the case, and the case stopped being the
-                        # preset the moment a setting was typed over.
+                        # Named for the case, which is the preset with the
+                        # one setting that was typed over.
                         check('it holds the file it was handed', await rb.ev(
-                            "Object.keys(loadedFiles)[0] || ''"), 'canister_custom.h5')
+                            "Object.keys(loadedFiles)[0] || ''"), f'canister_13g_TEND-{TEND_YEARS}.h5')
                         tree = await rb.ev("document.getElementById('tree').textContent")
                         for name in ('Results', 'Species', 'Equations', 'Settings', 'Model', 'time'):
                             check(f'and shows /{name} in the tree', name in tree, True)
@@ -1418,13 +1422,13 @@ async def main():
                 page, "document.getElementById('facStatus').textContent.slice(0, 27)",
                 'Model compiled: 64 species,'), 'Model compiled: 64 species,')
 
-            # Refused, and saying why: what is not a model, more than one file,
-            # and a file far larger than any model. Each would otherwise have
-            # replaced the text in the editor.
-            await drop_in(page, tx, ty, files=[os.path.join(REPO, 'facsimile', 'tests', 'ref', 'fac_1.csv')])
+            # Refused, and saying why: what is neither a model nor results, more
+            # than one file, and a file far larger than any model. Each would
+            # otherwise have replaced the text in the editor.
+            await drop_in(page, tx, ty, files=[os.path.join(REPO, 'facsimile', 'tests', 'README.md')])
             check('a file that is not a model is refused', await page.ev(banner),
-                  'fac_1.csv was not opened: only a .fac, .txt or .in file is read as a model. '
-                  'Rename it if it is one.')
+                  'README.md was not opened: a model is a .fac, .txt or .in file, and results to compare with are a '
+                  '.prn, .csv or .tsv file or an Excel workbook. Rename it if it is one of these.')
             await drop_in(page, tx, ty, files=[langmuir, canister])
             check('and so are two files at once', await page.ev(banner),
                   'Drop one model file at a time: that was 2 files.')
@@ -1689,12 +1693,12 @@ async def main():
             check('the site’s header, menu and footer are round the page; the mark and the bar’s theme switch are not shown',
                   (before['on'], before['site'], before['top'], before['mine'], before['pressed'], before['corners']),
                   (False, [True, True, True], 43, [False, False], 'false', ['inline', 'none']))
-            check('the full-window button ends the tab bar, outside the tablist, which holds the six tabs',
+            check('the full-window button ends the tab bar, outside the tablist, which holds the eight tabs',
                   await page.ev("""(() => { const bar = document.querySelector('.fac-tabbar'), end = document.querySelector('.fac-tabend');
                     return [document.getElementById('facFull') === [...bar.querySelectorAll('button')].pop(),
                       Math.abs(end.getBoundingClientRect().right - bar.getBoundingClientRect().right) <= 1,
                       [...document.querySelector('[role=tablist]').children].map((t) => t.dataset.tab).join(',')]; })()"""),
-                  [True, True, 'charts,table,model,jacobian,code,help'])
+                  [True, True, 'charts,table,reactions,compare,model,jacobian,code,help'])
             await press(page, '#facFull')
             full = json.loads(await page.ev(full_state))
             check('the button: no site header, menu or footer, and the page has the whole window',
@@ -1871,16 +1875,16 @@ async def main():
 
             await page.ev("(() => { const c = document.getElementById('facSyntax');"
                           " c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })); })()")
-            await asyncio.sleep(0.3)
             check('turning it off hides the copy', await page.ev(
                 "(() => { const box = document.getElementById('facCodeBox');"
                 " const pre = document.getElementById('facHighlight');"
                 " return !box.classList.contains('hl') && getComputedStyle(pre).display === 'none'; })()"), True)
             # Reported as the colour itself rather than as a yes or no: when
-            # this goes wrong the value is the whole diagnosis.
-            check('and gives the box its own text back', await page.ev(
+            # this goes wrong the value is the whole diagnosis. The colour
+            # comes over a moment, by the transition the site's fields have.
+            check('and gives the box its own text back', await settle(page,
                 "(() => { const c = getComputedStyle(document.getElementById('facModelText')).color;"
-                " return /^rgba?\\([^)]*,\\s*0\\)$/.test(c) ? 'transparent: ' + c : 'opaque'; })()"), 'opaque')
+                " return /^rgba?\\([^)]*,\\s*0\\)$/.test(c) ? 'transparent: ' + c : 'opaque'; })()", 'opaque', tries=80), 'opaque')
             check('the choice is written to storage at once', await page.ev(
                 "JSON.parse(localStorage.getItem('kvot-facsimile-v1') || '{}').syntax"), False)
 

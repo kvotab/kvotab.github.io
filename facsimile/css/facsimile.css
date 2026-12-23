@@ -47,6 +47,8 @@
   background: var(--bg-secondary);
 }
 .fac-side-foot .fac-actions { margin: 0 0 6px; }
+/* Settings, for a narrow window: at the end of this file. */
+.fac-side-more { display: none; }
 
 /* ---- the drag handle ---------------------------------------------------- */
 .fac-resize {
@@ -72,7 +74,11 @@
   transition: background 0.15s;
 }
 .fac-resize:hover::after,
-.fac-resize.active::after { background: var(--color-kvot-accent); }
+.fac-resize.active::after,
+.fac-resize:focus-visible::after { background: var(--color-kvot-accent); }
+.fac-resize:focus-visible { outline: none; }
+/* A finger on it moves it, and not the page. */
+.fac-resize { touch-action: none; }
 
 /* ---- a collapsible section ---------------------------------------------- */
 .fac-sec { margin: 0 0 4px; }
@@ -170,6 +176,7 @@
   text-underline-offset: 2px;
 }
 .fac-more:hover { filter: brightness(1.15); }
+.fac-more[hidden] { display: none; }
 .fac-more:focus-visible { outline: 2px solid var(--color-kvot-accent); outline-offset: 2px; }
 #facSolverAdvanced[hidden] { display: none; }
 
@@ -332,6 +339,11 @@
   and the buttons stay put. Because the row of tabs scrolls, it clips whatever
   reaches out of it, so the line under the tabs is the bar's background rather
   than a border, and the open tab covers it from inside the row.
+
+  The row scrolls without a scroll bar, which would stand under the tabs and
+  take the place of the line they stand on. Where tabs lie out of sight at an
+  end of the row, the row fades out towards that end (.more-back, .more-on,
+  set by facsimile-ui-panel.js) and a button for them stands over the fade.
 */
 .fac-tabbar {
   display: flex;
@@ -344,6 +356,7 @@
   padding-left: 8px;
   background: linear-gradient(var(--border-color), var(--border-color)) left bottom / 100% 1px no-repeat, var(--bg-secondary);
 }
+.fac-tabs-wrap { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
 .fac-tabs {
   display: flex;
   gap: 2px;
@@ -352,10 +365,41 @@
   padding: 6px 10px 0;
   overflow-x: auto;
   overflow-y: hidden;
-  /* a tab cut off where the buttons begin fades out (only the padding when all fit) */
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 14px);
-  mask-image: linear-gradient(to left, transparent, #000 14px);
+  scrollbar-width: none;
 }
+.fac-tabs::-webkit-scrollbar { display: none; }
+.fac-tabs.more-on {
+  -webkit-mask-image: linear-gradient(to left, transparent 16px, #000 46px);
+  mask-image: linear-gradient(to left, transparent 16px, #000 46px);
+}
+.fac-tabs.more-back {
+  -webkit-mask-image: linear-gradient(to right, transparent 16px, #000 46px);
+  mask-image: linear-gradient(to right, transparent 16px, #000 46px);
+}
+.fac-tabs.more-back.more-on {
+  -webkit-mask-image: linear-gradient(to right, transparent 16px, #000 46px, #000 calc(100% - 46px), transparent calc(100% - 16px));
+  mask-image: linear-gradient(to right, transparent 16px, #000 46px, #000 calc(100% - 46px), transparent calc(100% - 16px));
+}
+.fac-tabs-go {
+  position: absolute;
+  top: 6px;
+  bottom: 2px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.fac-tabs-go[hidden] { display: none; }
+.fac-tabs-go.back { left: 0; }
+.fac-tabs-go.on { right: 0; }
+.fac-tabs-go:hover { background: var(--bg-primary); color: var(--text-primary); }
 .fac-tabs button {
   padding: 6px 12px;
   border: 1px solid transparent;
@@ -365,6 +409,19 @@
   color: var(--text-secondary);
   font: 12px var(--font-sans);
   cursor: pointer;
+  white-space: nowrap;
+}
+/* The first tab of a group stands apart from the tab before it, a short line between them. */
+.fac-tabs button.fac-tabgroup { position: relative; margin-left: 11px; }
+.fac-tabs button.fac-tabgroup::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 8px;
+  bottom: 7px;
+  width: 1px;
+  background: var(--border-color);
+  pointer-events: none;
 }
 .fac-tabs button:hover { color: var(--text-primary); }
 .fac-tabs button.active {
@@ -419,10 +476,46 @@
 }
 .fac-pane[hidden] { display: none; }
 
+/*
+  Under the tabs, on those that show a run's results: that they are of
+  another case than the panel now has. Part of neither pane, so that it stays
+  in sight while a pane scrolls.
+*/
+.fac-stale {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--color-kvot-bright) 22%, var(--bg-primary));
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.fac-stale[hidden] { display: none; }
+
+/* Before the first run, in the place of the charts. */
+.fac-start {
+  max-width: 62ch;
+  margin: 6vh auto 0;
+  padding: 20px 24px 22px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.fac-start[hidden] { display: none; }
+.fac-start p { margin: 0 0 14px; }
+.fac-start b, .fac-start span { color: var(--text-primary); }
+.fac-start span { font-weight: 600; }
+
 /* charts */
 .fac-chart-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
   gap: 12px;
 }
 .fac-chart {
@@ -431,6 +524,7 @@
   padding: 4px;
   background: var(--bg-surface);
 }
+.fac-chart { min-width: 0; }
 .fac-chart .plot { width: 100%; height: 360px; }
 .fac-chart h3 {
   margin: 4px 8px;
@@ -446,16 +540,45 @@
   font-size: 12px;
   color: var(--text-secondary);
 }
-.fac-toolbar label { display: inline-flex; gap: 4px; align-items: center; }
+.fac-toolbar[hidden] { display: none; }
+.fac-toolbar label { display: inline-flex; gap: 4px; align-items: center; min-width: 0; }
+/* What a bar does, at its right end; what is shown is at its left. */
+.fac-end { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+/* How it is drawn: a second, quieter row. */
+.fac-toolbar.fac-how { gap: 6px 18px; margin-top: -4px; color: var(--text-muted); }
 /* An author `display` beats the browser's own [hidden] { display: none }, so
    anything hidden from script needs saying again here. */
 .fac-toolbar label[hidden] { display: none; }
+/* A list of long names is no wider than the smallest phone. */
+.fac-toolbar select { min-width: 0; }
 .fac-toolbar select, .fac-toolbar input[type="text"] {
   padding: 3px 5px;
   border: 1px solid var(--input-border);
   border-radius: 4px;
   font-size: 12px;
 }
+/* The run in figures, beside the charts it is read off. */
+.fac-figures { display: flex; flex-direction: column; }
+.fac-figures .fac-table-wrap { flex: 0 1 auto; margin: 2px 8px 0; }
+.fac-figures > p { margin: 8px 8px 6px; }
+.fac-figures .fac-more { margin: 0 0 0 4px; }
+table.fac-figtable { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.fac-figtable th, table.fac-figtable td { padding: 4px 0 4px 14px; border-bottom: 1px solid var(--border-color); text-align: right; white-space: nowrap; }
+table.fac-figtable tr > :first-child { padding-left: 0; text-align: left; font-weight: 400; }
+table.fac-figtable thead th { color: var(--text-muted); font-weight: 400; font-size: 11px; }
+table.fac-figtable td { font-family: var(--font-mono); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+table.fac-figtable td.when { color: var(--text-muted); font-family: var(--font-sans); font-size: 11px; }
+table.fac-figtable tbody tr:last-child > * { border-bottom: 0; }
+
+/* The names to pick from beside the chart they are drawn on, over the whole width; over the chart where the tab has no room for both. */
+.fac-own { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.fac-own-pick { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; max-height: 430px; }
+.fac-own-plot { flex: 99 1 440px; min-width: 0; }
+.fac-own-pick > .fac-toolbar { margin: 2px 8px 6px; }
+.fac-own-pick input[type="text"] { flex: 1 1 90px; min-width: 0; }
+.fac-own-pick > .fac-series { flex: 1 1 auto; margin: 0 4px 4px; max-height: none; min-height: 120px; resize: none; }
+.fac-own-plot > .fac-toolbar { margin: 6px 8px 0; justify-content: flex-end; }
+
 /*
   THE SERIES PICKER
 
@@ -596,25 +719,193 @@
 .fac-empty[hidden] { display: none; }
 
 /* table */
-.fac-table-wrap { overflow: auto; max-height: calc(100% - 44px); }
+/* The bar and what it is over fill the pane, and the table alone scrolls. */
+.fac-pane-tall { display: flex; flex-direction: column; }
+.fac-pane-tall > .fac-toolbar, .fac-pane-tall > p { flex: none; }
+.fac-pane-tall > .fac-table-wrap { flex: 1 1 auto; min-height: 160px; }
+.fac-table-wrap { overflow: auto; }
 table.fac-table {
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-family: var(--font-mono);
   font-size: 11px;
   white-space: nowrap;
 }
 table.fac-table th, table.fac-table td {
   padding: 2px 8px;
-  border: 1px solid var(--table-border);
+  border: 0 solid var(--table-border);
+  border-width: 0 1px 1px 0;
   text-align: right;
 }
 table.fac-table th {
   position: sticky;
   top: 0;
+  z-index: 1;
+  border-top-width: 1px;
   background: var(--bg-secondary);
   color: var(--text-primary);
 }
-table.fac-table tr:nth-child(even) td { background: var(--table-stripe); }
+table.fac-table th .fac-unit { display: block; font-weight: 400; }
+table.fac-table tr > :first-child { border-left-width: 1px; }
+table.fac-table tbody tr td { background: var(--bg-primary); }
+table.fac-table tbody tr:nth-child(even) td { background: var(--table-stripe); }
+/* The first column is the time each row is at: it stays while the others go by. */
+table.fac-table tr > :first-child { position: sticky; left: 0; z-index: 1; }
+table.fac-table thead tr > :first-child { z-index: 2; }
+
+/*
+  A set-up: what to work out in a box of its own, at its foot what that will
+  be in words and, at the right, the button that does it. What came of it is
+  under the box.
+*/
+.fac-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+.fac-setup > .fac-toolbar { margin: 0; }
+.fac-setup p { margin: 0; line-height: 1.45; }
+.fac-setup p.bad { color: var(--color-kvot-accent); }
+.fac-setup-go { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 14px; }
+.fac-setup-go > p { flex: 1 1 20rem; }
+.fac-setup-go .fac-check[hidden] { display: none; }
+.fac-setup-go .fac-btn { min-width: 74px; }
+.fac-toolbar label.fac-wide { flex: 1 1 18rem; min-width: 0; }
+.fac-toolbar label.fac-wide input { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); }
+/* A bar inside a bar: the controls that come and go together. */
+.fac-toolbar > .fac-toolbar { margin: 0; min-width: 0; }
+.fac-with { display: inline-flex; align-items: center; gap: 4px; }
+.fac-with[hidden] { display: none; }
+
+/* The scenarios to choose from. */
+.fac-scn-rows { display: grid; gap: 5px; margin-bottom: 5px; }
+.fac-scn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.fac-scn-kind { width: 34px; color: var(--text-muted); font-size: 11px; }
+.fac-scn {
+  min-width: 34px;
+  padding: 2px 7px;
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 11.5px var(--font-mono);
+  cursor: pointer;
+}
+.fac-scn:hover { border-color: var(--accent-line); }
+.fac-scn[aria-pressed="true"] { border-color: var(--accent-fill); background: var(--accent-fill); color: #fff; }
+.fac-scn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.fac-scn-all { margin: 0 0 0 6px; }
+
+/* The runs side by side: the list is the charts' legend, so its first column is the line each is drawn with. */
+.fac-verdict { margin: 0 0 10px; padding: 7px 12px; border-left: 3px solid var(--color-kvot-bright); background: var(--bg-surface); color: var(--text-primary); font-size: 12.5px; line-height: 1.5; }
+.fac-cmp-wrap { max-height: 46vh; margin: 0 0 12px; }
+table.fac-cmp { border-collapse: separate; border-spacing: 0; font-size: 12px; white-space: nowrap; }
+table.fac-cmp th, table.fac-cmp td { padding: 3px 8px; border-bottom: 1px solid var(--border-color); text-align: right; vertical-align: top; font-weight: 400; }
+table.fac-cmp td { font-family: var(--font-mono); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+table.fac-cmp thead th { position: sticky; top: 0; z-index: 1; background: var(--bg-primary); color: var(--text-muted); font-size: 11px; vertical-align: bottom; }
+table.fac-cmp tbody th { text-align: left; }
+table.fac-cmp thead th[data-name=""] { text-align: left; }
+table.fac-cmp tbody tr:hover > * { background: var(--bg-surface); }
+table.fac-cmp tr.ref > * { border-bottom-color: var(--text-muted); }
+table.fac-cmp .fac-unit, .fac-when, .fac-apart, .fac-run-note { display: block; color: var(--text-muted); font: 10.5px/1.35 var(--font-sans); }
+.fac-apart { color: var(--text-secondary); }
+.fac-run-note { max-width: 46ch; margin: 1px 0 2px 34px; overflow: hidden; text-overflow: ellipsis; }
+.fac-run-tick { width: 14px; }
+.fac-run-tick input { margin: 3px 0 0; }
+.fac-swatch { margin-right: 6px; vertical-align: 1px; }
+table.fac-cmp input.fac-run-name { padding: 1px 3px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--text-primary); font: 12px var(--font-sans); }
+table.fac-cmp input.fac-run-name:hover { border-color: var(--input-border); }
+table.fac-cmp input.fac-run-name:focus { border-color: var(--input-border); background: var(--bg-primary); }
+table.fac-cmp td.fac-run-says { color: var(--text-muted); font-family: var(--font-sans); text-align: left; }
+table.fac-cmp td.fac-run-says.bad { color: var(--color-kvot-accent); white-space: normal; }
+.fac-sort { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
+.fac-sort:hover { color: var(--text-primary); }
+th[aria-sort] .fac-sort { color: var(--text-primary); font-weight: 600; }
+th[aria-sort="ascending"] .fac-sort::before { content: '↑ '; }
+th[aria-sort="descending"] .fac-sort::before { content: '↓ '; }
+.fac-x { padding: 0 5px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font: 14px/1.2 var(--font-sans); cursor: pointer; }
+.fac-x:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.fac-sort:focus-visible, .fac-x:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.fac-cmp-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 12px; }
+.fac-cmp-charts[hidden] { display: none; }
+.fac-cmp-charts .plot { height: 240px; }
+.fac-cmp-charts h3 { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; }
+.fac-cmp-charts h3 .fac-x { margin-left: auto; }
+#facCmpAddQ { max-width: 12rem; }
+
+/* What made a species and what used it: the list, and beside it the chart it is the legend of, or under it where the tab has no room for both. */
+.fac-rxn { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+.fac-rxn-list { flex: 5 1 360px; }
+.fac-rxn-chart { flex: 6 1 420px; }
+.fac-rxn[hidden] { display: none; }
+.fac-rxn-list { padding: 6px 12px 10px; }
+.fac-rxn-list h3 { margin: 4px 0 6px; }
+.fac-rxn-sum { margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.fac-rxn-sum b { color: var(--text-primary); font-family: var(--font-mono); font-weight: 600; }
+.fac-rxn-list .fac-more { margin: 6px 0 0; }
+.fac-rxn-list > p.fac-muted { margin: 8px 0 0; line-height: 1.5; }
+.fac-rxn-chart > .fac-toolbar { margin: 6px 8px 0; }
+.fac-rxn table tr.head > * { padding-top: 12px; border-bottom-color: var(--text-muted); color: var(--text-primary); font-weight: 600; }
+.fac-rxn table tbody th { white-space: normal; overflow-wrap: anywhere; }
+/* The line stands in a column of its own, so an equation on two lines keeps clear of it. */
+.fac-rxn table tr[data-reaction] th { position: relative; padding-left: 32px; }
+.fac-rxn table tr[data-reaction] .fac-swatch { position: absolute; left: 0; top: 7px; }
+.fac-rxn-words { display: block; color: var(--text-muted); font: 10.5px/1.35 var(--font-sans); }
+.fac-rxn table tr.rest > *, .fac-rxn table th.none { color: var(--text-muted); }
+.fac-rxn table tbody .fac-more { margin: 0; font-size: 11px; }
+
+/*
+  Export: one menu at the right end of a tab's bar instead of a button for
+  each format. It is a popover, so a click elsewhere or Escape shuts it and
+  it is drawn above the pane's scrolling; facsimile-ui-panel.js puts it under
+  its button, right edges together, and shuts it once an entry is chosen.
+  Each entry's few words come from data-hint, out of its text, which the (i)s
+  and the tests read as the entry's name.
+*/
+.fac-menu-btn::after {
+  content: "";
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: 2px;
+  border: 4px solid transparent;
+  border-top-color: currentColor;
+  border-bottom: 0;
+}
+.fac-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 15rem;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.fac-menu-item {
+  display: flex;
+  align-items: baseline;
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: 600 12px var(--font-sans);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fac-menu-item::after { content: attr(data-hint); margin-left: auto; padding-left: 18px; color: var(--text-muted); font-weight: 400; font-size: 11px; }
+.fac-menu-item:hover, .fac-menu-item:focus-visible { background: var(--bg-surface); outline: none; }
+.fac-menu-item:disabled { opacity: 0.5; cursor: default; }
+.fac-menu-sep { height: 1px; margin: 4px 6px; background: var(--border-color); }
 
 /* model editor */
 .fac-editor {
@@ -634,20 +925,49 @@ table.fac-table tr:nth-child(even) td { background: var(--table-stripe); }
   flex: 1 1 auto;
   min-height: 300px;
   display: flex;
+  box-sizing: border-box;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background: var(--input-bg, var(--bg-surface));
   /* The box is what the reader drags, not the textarea inside it: resizing
      the textarea alone would leave the coloured copy behind at the old
      height. Both fill the box, so resizing the box moves both. */
   resize: vertical;
   overflow: hidden;
 }
+/* The edge, and the ring that says the keyboard is in it, go round the line
+   numbers and the text together; the copy and the textarea lie in the area
+   beside the numbers, so that text scrolled sideways never passes under them. */
+.fac-code-box:focus-within { outline: 2px solid var(--accent-line); outline-offset: -1px; }
+.fac-code-box:has(textarea.error) { border-color: var(--color-kvot-accent); }
+.fac-code-area { position: relative; flex: 1 1 auto; min-width: 0; display: flex; }
+.fac-code-lines {
+  flex: none;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 8px 8px 8px 10px;
+  border-right: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-muted);
+  font: 12px/1.45 var(--font-mono);
+  font-kerning: none;
+  font-variant-ligatures: none;
+  text-align: right;
+  white-space: pre;
+  user-select: none;
+  pointer-events: none;
+}
+.fac-code-box.no-lines .fac-code-lines { display: none; }
+/* Marked on a tint, in the text's own colour. */
+.fac-code-lines .error { margin-right: -3px; padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--accent-fill) 35%, transparent); color: var(--text-primary); font-weight: 600; }
 .fac-code-box textarea,
 .fac-code-box .fac-code-hl {
   box-sizing: border-box;
   width: 100%;
   margin: 0;
   padding: 8px 10px;
-  border: 1px solid transparent;
-  border-radius: 6px;
+  border: 0;
+  border-radius: 0;
   font: 12px/1.45 var(--font-mono);
   letter-spacing: normal;
   tab-size: 4;
@@ -659,10 +979,10 @@ table.fac-table tr:nth-child(even) td { background: var(--table-stripe); }
   position: relative;
   z-index: 1;
   height: 100%;
-  border-color: var(--input-border);
   resize: none;
   background: var(--input-bg, var(--bg-surface));
 }
+.fac-code-box textarea:focus { outline: none; }
 .fac-code-box.hl textarea {
   /* The coloured copy underneath is what is read; the caret stays visible. */
   color: transparent;
@@ -679,7 +999,6 @@ table.fac-table tr:nth-child(even) td { background: var(--table-stripe); }
   pointer-events: none;
 }
 .fac-code-box.hl .fac-code-hl { display: block; }
-.fac-code-box textarea.error { border-color: var(--color-kvot-accent); }
 /* The copy's <code> in the textarea's own face: left to the browser it takes its monospace, Menlo or Consolas, a hair or
    a tenth of a character off Plex Mono, and the coloured copy drifts from the caret and the selection. */
 .fac-code-box .fac-code-hl code { font: inherit; font-kerning: none; font-variant-ligatures: none; }
@@ -702,6 +1021,66 @@ table.fac-table tr:nth-child(even) td { background: var(--table-stripe); }
   :root:not([data-theme="light"]) .hl-key { color: #58c8c8; }
 }
 .fac-check.inline { display: inline-flex; align-items: center; gap: 6px; margin: 0; white-space: nowrap; }
+/*
+  Find and Replace: a bar over the text, where it is open. What is found is
+  marked on the copy under the text, the match gone to more strongly.
+*/
+.fac-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0 0 6px;
+  padding: 5px 6px 5px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.fac-find[hidden] { display: none; }
+.fac-find > span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.fac-find .fac-btn { white-space: nowrap; }
+.fac-find .fac-check.inline { gap: 4px; }
+.fac-find-field {
+  box-sizing: border-box;
+  flex: 0 1 13rem;
+  min-width: 5rem;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 12px var(--font-mono);
+}
+.fac-find-field::placeholder { font-family: var(--font-sans); }
+.fac-find-field.none { border-color: var(--color-kvot-accent); }
+.fac-find-count { min-width: 5em; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fac-find-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.fac-find-step:hover:not(:disabled) { border-color: var(--accent-line); color: var(--text-primary); }
+.fac-find-step:disabled { opacity: 0.5; cursor: default; }
+::highlight(fac-find) { background-color: color-mix(in srgb, var(--color-kvot-bright) 45%, transparent); }
+::highlight(fac-find-at) { background-color: var(--color-kvot-bright); color: var(--on-bright); }
+
+/* The texts put aside, under the buttons that replaced them. */
+.fac-aside { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--text-secondary); font-size: 12px; }
+.fac-aside[hidden] { display: none; }
+.fac-aside label { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.fac-aside select { flex: 1 1 auto; min-width: 0; }
+
 .fac-editor-info {
   margin: 6px 0 0;
   font-size: 12px;
@@ -711,10 +1090,14 @@ table.fac-table tr:nth-child(even) td { background: var(--table-stripe); }
 .fac-editor-info .err { color: var(--color-kvot-accent); font-weight: 600; }
 
 /* Jacobian */
-.fac-jac { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; }
-.fac-jac canvas { border: 1px solid var(--border-color); background: var(--bg-surface); image-rendering: pixelated; }
+/* The map, no wider than the tab, and what is said of it beside it, or under it where there is no room. */
+.fac-jac { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: flex-start; }
+.fac-jac > div { max-width: 100%; }
+.fac-jac > .legend { flex: 1 1 280px; min-width: 0; }
+.fac-jac canvas { display: block; box-sizing: border-box; max-width: 100%; border: 1px solid var(--border-color); background: var(--bg-surface); image-rendering: pixelated; }
 .fac-jac .legend { font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
-.fac-jac .hover { font-family: var(--font-mono); min-height: 1.4em; }
+/* As wide as the map, however long the line: it does not move what is beside it. */
+.fac-jac .hover { width: 0; min-width: 100%; font-family: var(--font-mono); min-height: 1.4em; }
 
 /* code and help */
 .fac-pre {
@@ -727,8 +1110,76 @@ table.fac-table tr:nth-child(even) td { background: var(--table-stripe); }
   overflow: auto;
   max-height: calc(100% - 50px);
 }
-.fac-help { max-width: 78ch; line-height: 1.55; font-size: 13px; color: var(--text-primary); }
-.fac-help h3 { margin: 18px 0 6px; font: 700 15px var(--font-sans); }
+/*
+  The Help is an article; beside it a column with the box that looks through
+  it and the list of its sections (facsimile-ui-help.js). Each scrolls by
+  itself, so that the list stays beside whatever is read. Where the pane is
+  too narrow for the two -- the pane is the container that is measured -- the
+  column goes over the text, its list behind Sections.
+*/
+.fac-help { display: flex; padding: 0; overflow: hidden; line-height: 1.55; font-size: 13px; color: var(--text-primary); container: fachelp / inline-size; }
+.fac-help-cols {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.fac-help-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 0 0 14px;
+  border-right: 1px solid var(--border-color);
+  line-height: 1.4;
+}
+.fac-help-find { display: flex; align-items: center; gap: 6px; margin-right: 10px; }
+.fac-help-find .fac-find-field { flex: 1 1 auto; min-width: 0; font-family: var(--font-sans); }
+.fac-help-said { min-height: 1.5em; margin: 4px 10px 0 0; }
+.fac-help-toc, .fac-help-hits { flex: 1 1 auto; min-height: 0; overflow: auto; margin-top: 2px; padding: 0 8px 14px 0; }
+.fac-help-toc a, .fac-help-hit {
+  display: block;
+  padding: 2px 6px;
+  border-left: 2px solid transparent;
+  border-radius: 0 4px 4px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-decoration: none;
+}
+.fac-help-toc a.lvl3 { margin-top: 6px; color: var(--text-primary); font-weight: 600; }
+.fac-help-toc a.lvl4 { padding-left: 16px; }
+.fac-help-toc a:hover, .fac-help-hit:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.fac-help-toc a[aria-current], .fac-help-hit[aria-current] { border-left-color: var(--accent-line); background: var(--bg-secondary); color: var(--text-primary); }
+.fac-help-toc a:focus-visible, .fac-help-hit:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.fac-help-toc-toggle, .fac-help-toc-toggle[hidden] { display: none; }
+.fac-help-hit { padding: 5px 6px; }
+.fac-help-hit + .fac-help-hit { margin-top: 2px; }
+.fac-help-path { display: block; color: var(--text-primary); font-size: 11px; font-weight: 600; }
+.fac-help-hit.head .fac-help-path { font-size: 12px; }
+.fac-help-snip { display: block; overflow-wrap: anywhere; }
+.fac-help-snip mark { border-radius: 2px; background: color-mix(in srgb, var(--color-kvot-bright) 50%, transparent); color: inherit; }
+.fac-help-text { min-width: 0; overflow: auto; padding: 4px 18px 28px; }
+.fac-help-text > * { max-width: 78ch; }
+.fac-help-text:focus { outline: none; }
+.fac-help-text a { color: var(--link-color, var(--color-kvot-accent)); }
+/* The words a search found, where they stand in the text; those of the place gone to, stronger. */
+::highlight(fac-help-find) { background-color: color-mix(in srgb, var(--color-kvot-bright) 45%, transparent); }
+::highlight(fac-help-at) { background-color: var(--color-kvot-bright); color: var(--on-bright); }
+@container fachelp (max-width: 700px) {
+  /* The column takes what it needs and never more than 45 % of the pane's height: the text keeps the rest. */
+  .fac-help-cols { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(45%) minmax(0, 1fr); }
+  .fac-help-side { padding: 8px 12px 6px; border-right: 0; border-bottom: 1px solid var(--border-color); }
+  .fac-help-find, .fac-help-said { margin-right: 0; }
+  .fac-help-said:empty { display: none; }
+  .fac-help-toc-toggle { display: inline-block; align-self: flex-start; margin: 4px 0 0; }
+  .fac-help-side:not(.toc-open) .fac-help-toc { display: none; }
+  .fac-help-toc, .fac-help-hits { padding-bottom: 4px; }
+  .fac-help-text { padding: 4px 12px 24px; }
+}
+.fac-help h3 { margin: 22px 0 6px; font: 700 17px var(--font-sans); }
+.fac-help h4 { margin: 18px 0 6px; font: 700 14px var(--font-sans); }
 .fac-help code, .fac-help pre {
   font-family: var(--font-mono);
   font-size: 12px;
@@ -738,6 +1189,8 @@ table.fac-table tr:nth-child(even) td { background: var(--table-stripe); }
 }
 .fac-help code { padding: 1px 4px; }
 .fac-help pre { padding: 8px 10px; overflow-x: auto; }
+/* A table wider than the text -- the sections of a model file on a phone -- is scrolled on its own. */
+.fac-help-text > table { display: block; overflow-x: auto; }
 .fac-help table { border-collapse: collapse; font-size: 12px; margin: 6px 0; }
 .fac-help td, .fac-help th { border: 1px solid var(--table-border); padding: 3px 8px; text-align: left; vertical-align: top; }
 .fac-help .muted { color: var(--text-muted); }
@@ -770,16 +1223,39 @@ table.fac-table tr:nth-child(even) td { background: var(--table-stripe); }
 .fac-drop b { display: block; font: 700 1.1rem var(--font-sans); }
 .fac-drop span { display: block; margin-top: 6px; font: 13px var(--font-sans); color: var(--text-secondary); }
 
-/* narrow screens: stack the columns */
+/*
+  Narrow screens: the columns stacked, the panel over the work area. The panel
+  is the scenario, the buttons and the status line, so that the results have
+  most of the window; Settings, beside Run, opens the rest of it (.side-open,
+  set by facsimile-ui-panel.js), which then takes up to 70 % of the window.
+*/
 @media (max-width: 860px) {
   .fac { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow-y: auto; }
-  .fac-side { height: auto; max-height: 55vh; border-right: none; border-bottom: 1px solid var(--border-color); }
+  .fac-side { height: auto; max-height: 70vh; border-right: none; border-bottom: 1px solid var(--border-color); }
+  .fac:not(.side-open) .fac-side-scroll { flex: none; padding-bottom: 8px; }
+  .fac:not(.side-open) .fac-side-scroll > .kvot-info-sec ~ .kvot-info-sec,
+  .fac:not(.side-open) .fac-preset-desc,
+  .fac:not(.side-open) .fac-preset-ref { display: none; }
+  .fac-side-more { display: inline-flex; align-items: center; margin-left: auto; }
+  .fac-side-more::after { content: ''; margin-left: 6px; border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
+  .fac-side-more[aria-expanded="true"]::after { border-top: 0; border-bottom: 4px solid currentColor; }
+  .fac-status { height: 2.9em; }                /* two lines */
+  /* The model's bar on one row, and Find's (i) and cross on the row of its choices. */
+  .fac-editor > .fac-toolbar > .fac-muted { display: none; }
+  .fac-find > span:nth-child(3) { order: 1; }
   /* A column to drag makes no sense once the columns are stacked. */
   .fac-resize { display: none; }
   /* ...and with no handle to reach under, nothing overhangs to its left. */
   .fac-main { margin-left: 0; padding-left: 0; }
   .fac-tabbar { margin-left: 0; padding-left: 0; }
-  .fac-chart-grid { grid-template-columns: minmax(0, 1fr); }
+  .fac-own-pick { max-height: 300px; }
+}
+
+/* A phone's browser zooms the page in on a field in type under 16 px as it is tapped. The model text, the copy under it
+   and the numbers beside it keep one size between them. */
+@media (max-width: 860px) and (pointer: coarse) {
+  .fac input[type="text"], .fac select, .fac .fac-code-box textarea, .fac .fac-code-hl, .fac .fac-code-lines { font-size: 16px; }
+  .fac-find-field { height: 28px; }
 }
 
 /* A small table inside the Help prose, for a handful of measured numbers. */

@@ -4,10 +4,16 @@
    Settings column, tabs, charts, table, editor. The numerical work is done by
    facsimile-worker.js in a Web Worker; when a Worker cannot be created (the
    page opened from file://) the same handler runs inline.
+
+   What the other parts of the page need of this one is in window.FacsimileUI
+   (at the end): facsimile-ui-panel.js has the row of tabs, the menus and the
+   panel's edge, -compare.js the Compare tab, -reactions.js the Reactions tab,
+   -edit.js what is around the model text, -help.js the Help. They are loaded
+   after this file and before the page starts, which it does once all are in.
    ========================================================================== */
 /* global Plotly, JSZip, XlsxWriter, registerActions, reportFailure, notifyUser, kvotEscapeHtml, kvotCsvCell,
           kvotFormatBytes, FACSIMILE_DEFAULT_MODEL, FACSIMILE_PRESETS, FacsimileModel, FacsimileODE, FacsimileOdeJulia,
-          FacsimileHDF5, FacsimileSolverPanel, KvotLinePainter, RbHandoff, KvotInfo, handleFacsimileMessage */
+          FacsimileHDF5, FacsimileRuns, FacsimileSolverPanel, KvotLinePainter, RbHandoff, KvotInfo, handleFacsimileMessage */
 (function () {
   'use strict';
 
@@ -17,7 +23,7 @@
   // an entry whose imports changed while its own URL did not is served from
   // cache with the old import list, and the symptom is a solver that the page
   // offers and the worker has never heard of.
-  const WORKER_URL = 'facsimile/js/facsimile-worker-entry.js?v=20261216';
+  const WORKER_URL = 'facsimile/js/facsimile-worker-entry.js?v=20261222';
   const YEAR_S = 365.25 * 86400;
 
   const $ = (id) => document.getElementById(id);
@@ -47,13 +53,92 @@
     syntax: true,            // colour the model text in the editor
     compiled: null,          // summary from the worker
     compileError: null,
+    compiledText: null,      // the text those two are of: the one in the editor may have moved on since
     result: null,            // last run payload (or partial)
     ran: null,               // the model, settings and text that result came from
     running: false,
     verify: null,
+    basedOn: '13g',          // the scenario last chosen or typed, which a changed case is named after
+    source: '',              // what a model opened from a file is called: the file's name
+    caseName: '',            // what the text in the editor is called, once it has compiled
     sideWidth: null,         // px, when the reader has dragged the panel
     sections: {},            // which of the panel's sections are open
+    // How the results are looked at, kept between visits as the settings are.
+    view: {
+      tab: 'charts', x: 'TIMH', xMin: '1e-4', logY: true, yMin: '',
+      series: [], customLog: true, cols: 'outputs', rows: '200', lines: true,
+      side: false,           // in a narrow window: whether the whole panel is shown, or the scenario and the buttons
+    },
+    kept: {},                // what each of the page's other parts keeps, by its own name
+    findOpen: false,         // whether Find's bar is over the model text (facsimile-ui-edit.js)
   };
+
+  /**
+   * What the page's other parts are told of: a run ended; the text compiled,
+   * or a run begun or ended, or the solver changed, any of which can put the
+   * results and the page out of step or in it again (stale); the theme
+   * changed, the state about to be stored, the text about to be replaced by
+   * another ({ solver }: whether the solver's settings go with it); and of the
+   * editor: its copy painted, the line at fault marked or not, the cursor
+   * moved. Each a list of functions.
+   */
+  const on = { result: [], stale: [], theme: [], save: [], replace: [], forget: [], painted: [], marked: [], caret: [] };
+  const tell = (what, ...args) => on[what].forEach((fn) => {
+    try { fn(...args); } catch (e) { reportFailure(`facsimile ${what}`, e); }
+  });
+
+  /* ---------------------------------------------------------------------
+     Nothing drawn anew under a press
+
+     A click is what the browser makes of a press and a release on one and the
+     same element. Where a button is drawn anew in between there is no click:
+     the reader has pressed it, and nothing happens. In Safari it is enough
+     that the button's word is written again, be it the same word. And it is
+     often the press that has it drawn, for it leaves the field that was typed
+     in, whose `change` is told while the pointer is still down.
+
+     So what has buttons in it and can be drawn at such a moment -- as a
+     compile comes back, a run ends, or a field is left -- asks underPress
+     first, and waits for its turn. What pushes the buttons down the page, a
+     line that comes and goes over them, waits for the same reason.
+     --------------------------------------------------------------------- */
+  let pressed = null;          // what the pointer, or the space bar, is down on
+  let pressTimer = 0;
+  const putOff = new Set();    // what is to be drawn once it is up
+
+  /** Whether something in `box` is being pressed: `draw` is then called when that is over, and is not to go on now. */
+  function underPress(box, draw) {
+    const wait = !!pressed && box.contains(pressed);
+    if (wait) putOff.add(draw); else putOff.delete(draw);
+    return wait;
+  }
+  function endPress(ms) {
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(() => {
+      pressed = null;
+      const draws = [...putOff];
+      putOff.clear();
+      draws.forEach((draw) => draw());
+    }, ms);
+  }
+  function startPress(el) {
+    clearTimeout(pressTimer);
+    pressed = el;
+  }
+  const PRESS = {
+    // A select opens its list at once: there is no click to wait for, and the list may keep the release to itself.
+    pointerdown: (ev) => { if (ev.isPrimary && !ev.button && !ev.target.closest('select')) startPress(ev.target); },
+    keydown: (ev) => { if (ev.key === ' ' && ev.target.matches('button, input[type="checkbox"]')) startPress(ev.target); },
+    // The click comes with the release, but a finger's a moment after it.
+    pointerup: (ev) => endPress(ev.pointerType === 'mouse' ? 0 : 400),
+    keyup: () => { if (pressed) endPress(0); },
+    pointercancel: () => endPress(0),
+    // What the click itself has drawn is drawn at once.
+    click: () => { pressed = null; endPress(0); },
+    // A release the page was not told of, such as one over the browser's own menu.
+    pointermove: (ev) => { if (pressed && !ev.buttons) endPress(0); },
+  };
+  for (const [type, does] of Object.entries(PRESS)) window.addEventListener(type, does, { capture: true, passive: true });
 
   /** A cheap, stable fingerprint of a text. Not a checksum: only equality. */
   function stampOf(text) {
@@ -69,7 +154,7 @@
     return sec && sec.name;
   }
 
-  /** The <SETTINGS> lines of a text, in order: name -> { value as written, comment }. */
+  /** The <SETTINGS> lines of a text, in order: name -> { value as written, comment }, the two parted as the compiler parts them. */
   function settingLines(text) {
     const out = new Map();
     let inSettings = false;
@@ -77,8 +162,9 @@
       const section = sectionName(raw);
       if (section) { inSettings = section === 'SETTINGS'; continue; }
       if (!inSettings) continue;
-      const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^#]*?)\s*(?:#\s*(.*?))?\s*$/.exec(raw);
-      if (m) out.set(m[1], { value: m[2].trim(), comment: (m[3] || '').trim() });
+      const { code, comment } = FacsimileModel.stripComment(raw);
+      const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(code);
+      if (m) out.set(m[1], { value: m[2], comment });
     }
     return out;
   }
@@ -131,8 +217,8 @@
     if (edited) {
       state.textNote = 'Note: the built-in model has been updated since the text in the editor was '
         + 'saved, and that text is what you are looking at -- it is kept in this browser and a '
-        + 'reload does not touch it. Reset, at the foot of the Model file section, takes the new '
-        + 'one (and loses the text shown here, so save it first if you want it).';
+        + 'reload does not touch it. Reset, under Model file in the panel, takes the new one and '
+        + 'puts this text aside.';
       return;
     }
     let next = FACSIMILE_DEFAULT_MODEL;
@@ -146,11 +232,31 @@
     state.textNote = 'The built-in model has been updated; your settings were carried over to it.';
   }
 
+  /**
+   * What a text is to a run: the settings by their values, 1 and 1.0 the
+   * same, and the rest of it as it is written. Two texts with the same key
+   * give the same run.
+   */
+  function runKey(text) {
+    const settings = [...settingLines(text)].map(([name, { value }]) => [name, value !== '' && Number.isFinite(Number(value)) ? Number(value) : value]);
+    return `${JSON.stringify(settings)}\n${modelBody(text)}`;
+  }
+
+  let builtInBody = null;
+  /** Whether a text's model is another than the built-in one: its settings are not asked about. */
+  function bodyEdited(text) {
+    if (builtInBody === null) builtInBody = modelBody(FACSIMILE_DEFAULT_MODEL);
+    return text !== FACSIMILE_DEFAULT_MODEL && modelBody(text) !== builtInBody;
+  }
+
   function saveState() {
+    readView();
+    tell('save');
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         text: state.text, presetId: state.presetId, solver: state.solver,
         sideWidth: state.sideWidth, sections: state.sections, syntax: state.syntax,
+        basedOn: state.basedOn, source: state.source, view: state.view, kept: state.kept,
         // Which built-in model this text was written against. Without it a
         // stored text shadows the built-in one for ever: the page restores it
         // on every visit, so a hard reload with an empty cache changes
@@ -161,7 +267,7 @@
         // the built-in model of THAT session. Asking the question later, of a
         // built-in model that has since moved on, cannot tell an edit from an
         // update -- which is the whole difficulty.
-        textEdited: modelBody(state.text) !== modelBody(FACSIMILE_DEFAULT_MODEL),
+        textEdited: bodyEdited(state.text),
       }));
     } catch (e) { /* storage unavailable: nothing to do */ }
   }
@@ -187,12 +293,43 @@
       if (Number.isFinite(s.sideWidth)) state.sideWidth = s.sideWidth;
       if (s.sections && typeof s.sections === 'object') state.sections = s.sections;
       if (typeof s.syntax === 'boolean') state.syntax = s.syntax;
+      if (typeof s.basedOn === 'string') state.basedOn = s.basedOn;
+      if (typeof s.source === 'string') state.source = s.source;
+      if (s.view && typeof s.view === 'object') {
+        for (const [k, v] of Object.entries(s.view)) if (typeof v === typeof state.view[k]) state.view[k] = v;
+        if (!Array.isArray(state.view.series)) state.view.series = [];
+      }
+      if (s.kept && typeof s.kept === 'object') state.kept = s.kept;
     } catch (e) { /* a corrupt entry: start fresh */ }
+  }
+
+  /** The controls of the Charts and the Table tab as `state.view` has them. */
+  function writeView() {
+    const v = state.view;
+    const choose = (id, value) => { const el = $(id); if ([...el.options].some((o) => o.value === value)) el.value = value; };
+    choose('facXAxis', v.x);
+    choose('facTableCols', v.cols);
+    choose('facTableRows', v.rows);
+    $('facXMin').value = v.xMin;
+    $('facYMin').value = v.yMin;
+    $('facLogY').checked = v.logY;
+    $('facCustomLog').checked = v.customLog;
+    pickedSeries = v.series.filter((nm) => typeof nm === 'string');
+  }
+  /** ... and `state.view` as the controls now are. Which tab is open is noted as it is opened. */
+  function readView() {
+    if (!booted) return;
+    Object.assign(state.view, {
+      x: $('facXAxis').value, xMin: $('facXMin').value, logY: $('facLogY').checked, yMin: $('facYMin').value,
+      series: selectedSeries(), customLog: $('facCustomLog').checked,
+      cols: $('facTableCols').value, rows: $('facTableRows').value,
+    });
   }
 
   /* ---------------------------------------------------------------------
      Worker (or inline fallback)
      --------------------------------------------------------------------- */
+  let booted = false;             // set once the controls hold what was stored
   let worker = null;
   let workerBroken = false;
   let workerKind = 'none';        // 'worker' | 'inline'
@@ -218,6 +355,8 @@
       workerKind = 'worker';
       worker.onmessage = (ev) => dispatch(ev.data);
       worker.onerror = (ev) => {
+        // Said here, and in the status line: the page goes on without it.
+        ev.preventDefault();
         reportFailure('facsimile worker', ev.message || ev);
         try { worker.terminate(); } catch (e) { /* ignore */ }
         worker = null;
@@ -303,15 +442,17 @@
    * The line is found by name inside <SETTINGS> rather than by the line number
    * the compiler reported, so it still works when the text has been edited
    * since and the compile is a moment behind. Everything else on the line --
-   * the name, the padding, the comment -- is left exactly as it was, and a
-   * shorter value is padded so the comments stay in their column.
+   * the name, the padding, the comment -- is left exactly as it was, the
+   * comment in its column for as long as the value leaves a blank before it:
+   * a setting changed and changed back is the text there was. A comment is
+   * what the compiler takes for one: from a '#', a ';' or '!!' on.
    *
    * @returns {string|null} the new text, or null when there is no such line
    */
   function textWithSetting(text, name, value) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(name))) return null;
     const lines = String(text).split('\n');
-    const line = new RegExp(`^(\\s*${name}\\s*=\\s*)([^#]*?)(\\s*(?:#.*)?)$`);
+    const line = new RegExp(`^(\\s*${name}\\s*=\\s*)([^#;]*?)(\\s*(?:(?:#|;|!!).*)?)$`);
     let inSettings = false;
     for (let i = 0; i < lines.length; i++) {
       const section = sectionName(lines[i]);
@@ -328,8 +469,12 @@
       const a = Number(current);
       const b = Number(next);
       if (Number.isFinite(a) && Number.isFinite(b) && a === b) return String(text);
-      if (m[3].trim().startsWith('#') && next.length < m[2].length) next = next.padEnd(m[2].length);
-      lines[i] = m[1] + next + m[3];
+      const gap = /^\s+(?=\S)/.exec(m[3]);
+      if (gap) {
+        const column = m[2].length + gap[0].length;
+        next = next.length < column ? next.padEnd(column) : `${next} `;
+        lines[i] = m[1] + next + m[3].slice(gap[0].length);
+      } else lines[i] = m[1] + next + m[3];
       return lines.join('\n');
     }
     return null;
@@ -364,24 +509,35 @@
   }
 
   /**
-   * Which preset these settings are, if any.
+   * What a case is called, by its settings and its text: the scenario it is,
+   * the one it is nearest to with what is different, or the file a model of
+   * one's own came from.
    *
    * Asked after every compile, so the scenario list answers for what the text
    * currently says however the text got that way -- typed into the panel,
    * typed into the model, or loaded from a file.
    */
-  function matchingPreset(settings) {
-    const byName = new Map((settings || []).map((s) => [s.name, s]));
-    return FACSIMILE_PRESETS.find((p) => Object.entries(p.settings).every(([name, want]) => {
-      const s = byName.get(name);
-      if (!s) return false;
-      // A table name or an expression is compared as it is written; a number
-      // as a number, so that 1 and 1.0 are the same setting.
-      if (typeof want === 'string' && !Number.isFinite(Number(want))) {
-        return String(s.isTable ? s.value : s.expr).trim() === want.trim();
-      }
-      return Number(s.value) === Number(want);
-    }));
+  function caseOf(settings, text) {
+    const near = FacsimileRuns.nearest(settings, FACSIMILE_PRESETS, state.basedOn);
+    return {
+      id: near && !near.changes.length ? near.preset.id : '',
+      near,
+      name: FacsimileRuns.caseName(near, { edited: bodyEdited(text), source: state.source }),
+    };
+  }
+
+  /**
+   * What the text in the editor is called as it stands. What the last compile
+   * said of it is of the text as it was then; for one changed since, or one
+   * that does not compile, the settings are taken as they are written.
+   */
+  function nameNow() {
+    if (state.compiledText === state.text && !state.compileError) return state.caseName;
+    return caseOf(settingsNow(), state.text).name;
+  }
+  function settingsNow() {
+    if (state.compiledText === state.text && !state.compileError) return state.compiled.settings;
+    return [...settingLines(state.text)].map(([name, { value }]) => ({ name, value, expr: value }));
   }
 
   function presetOptions() {
@@ -389,7 +545,8 @@
     sel.innerHTML = '<option value="">— custom —</option>' + FACSIMILE_PRESETS.map((p) => `<option value="${esc(p.id)}">${esc(p.id)}</option>`).join('');
     sel.value = state.presetId || '';
     const p = FACSIMILE_PRESETS.find((x) => x.id === state.presetId);
-    $('facPresetDesc').textContent = p ? p.label : 'Settings as typed below.';
+    $('facPresetDesc').textContent = p ? p.label
+      : state.caseName ? `${state.caseName}. Settings as typed below.` : 'Settings as typed below.';
     // Where the case is defined. Only the presets have one: settings typed by
     // hand are nobody's case, and claiming a citation for them would be wrong.
     const ref = $('facPresetRef');
@@ -397,39 +554,65 @@
     ref.hidden = !ref.textContent;
   }
 
+  /*
+    THE CASE SETTINGS: a row to each line of <SETTINGS>, a view of those lines.
+
+    The rows stay for as long as the settings are the same ones, and only what
+    the text says is written into their fields. A row made anew is a field
+    taken from under the reader's hands: with a value typed, Tab, and the next
+    one begun, the compile of the first left the second at its old value with
+    the new letters after it, 27.830 for 30. For the same reason nothing is
+    written into a field that is being typed in, and where the settings are
+    others than before the new rows wait until it has been left.
+
+    What a field shows is what its line says now, which the last compile need
+    not have seen; what the value works out to is the compile's to say, and is
+    on the field as data-value, which is what the tests wait on. Each row ends
+    in an (i) whose topic is made from the line (caseTopic).
+  */
+  let rowsDrawn = '';          // the settings the rows are of
   function renderSettings() {
     const box = $('facSettings');
     const m = state.compiled;
     if (!m) { box.innerHTML = '<p class="fac-muted">The model text does not compile; see the Model tab.</p>'; return; }
-    // What the text says, always: this panel is a view of those lines. Each
-    // row ends in an (i) whose topic is made from the line (caseTopic). What
-    // the value works out to is in that topic, where a tooltip used to carry
-    // it, and on the field as data-value, which is what the tests wait on.
+    const at = document.activeElement;
+    const typing = at.tagName === 'INPUT' && box.contains(at) && at.value !== at.defaultValue;
+    const rows = JSON.stringify([m.settings.map((s) => [s.name, s.comment, !!s.isTable]), m.tableNames]);
+    if (rows !== rowsDrawn) {
+      // Once it has been left, and the keyboard is where it was going.
+      if (typing) { at.addEventListener('blur', () => setTimeout(renderSettings), { once: true }); return; }
+      if (underPress(box, renderSettings)) return;
+      makeRows(box, m);
+      rowsDrawn = rows;
+    }
+    const lines = settingLines(state.text);
+    for (const s of m.settings) {
+      const field = box.querySelector(`[data-setting="${CSS.escape(s.name)}"]`);
+      const says = lines.has(s.name) ? lines.get(s.name).value : s.expr;
+      if (field.value !== says && !(typing && field === at)) field.value = says;
+      field.defaultValue = says;
+      field.dataset.value = String(s.value);
+    }
+    refreshInfo();
+  }
+  function makeRows(box, m) {
     const html = m.settings.map((s) => {
-      const value = s.expr;
-      const label = s.comment ? s.comment : s.name;
       const id = `facSet-${s.name}`;
       const control = s.isTable
-        ? `<select id="${esc(id)}" data-setting="${esc(s.name)}" data-value="${esc(String(s.value))}" data-on-change="fac:settingChanged">${m.tableNames.map((t) => `<option value="${esc(t)}"${t === value ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`
-        : `<input type="text" id="${esc(id)}" data-setting="${esc(s.name)}" data-value="${esc(String(s.value))}" value="${esc(value)}" data-on-change="fac:settingChanged">`;
-      return `<div class="fac-row"><label for="${esc(id)}">${esc(label)}<span class="fac-name">${esc(s.name)}</span></label>${control}`
+        ? `<select id="${esc(id)}" data-setting="${esc(s.name)}" data-on-change="fac:settingChanged">${m.tableNames.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>`
+        : `<input type="text" id="${esc(id)}" data-setting="${esc(s.name)}" spellcheck="false" data-on-change="fac:settingChanged">`;
+      return `<div class="fac-row"><label for="${esc(id)}">${esc(s.comment || s.name)}<span class="fac-name">${esc(s.name)}</span></label>${control}`
         + `<span class="kvot-info-slot" data-info-key="${esc(`case:${s.name}`)}"></span></div>`;
     }).join('');
-    // Rebuilding the panel takes the focus out of the field that was just
-    // edited, which on Enter is the field the reader is still in.
-    const focused = document.activeElement;
-    const was = focused && focused.dataset ? focused.dataset.setting : null;
+    // The keyboard stays on what it is on: a field, or the (i) beside it.
+    const at = document.activeElement;
+    const which = box.contains(at) && ['data-setting', 'data-info'].find((a) => at.hasAttribute(a));
+    const was = which && `[${which}="${CSS.escape(at.getAttribute(which))}"]`;
     box.innerHTML = html || '<p class="fac-muted">The model has no &lt;SETTINGS&gt; section.</p>';
-    // The rows are new, and so may be the settings: the topics are registered
-    // again, with one for each setting there now, and the new slots filled.
+    // The topics are registered again, with one for each setting there is now, and the new slots filled.
     setupInfo();
-    if (was) {
-      const again = box.querySelector(`[data-setting="${CSS.escape(was)}"]`);
-      if (again) {
-        again.focus();
-        try { again.setSelectionRange(again.value.length, again.value.length); } catch (e) { /* a select */ }
-      }
-    }
+    const again = was && box.querySelector(was);
+    if (again) again.focus();
   }
 
   function readSolverControls() {
@@ -562,79 +745,42 @@
     bar.firstElementChild.style.width = `${pct.toFixed(1)}%`;
   }
 
-  /* ---------------------------------------------------------------------
-     The panel itself: how wide it is, and which of it is open
-     --------------------------------------------------------------------- */
-
-  /** Between these the settings still fit and the charts still have a page. */
-  const SIDE_MIN = 260;
-  const sideMax = () => Math.max(SIDE_MIN, document.querySelector('.fac').getBoundingClientRect().width * 0.6);
-
-  function applySideWidth(px) {
-    const grid = document.querySelector('.fac');
-    if (px == null) grid.style.removeProperty('--fac-side-width');
-    else grid.style.setProperty('--fac-side-width', `${Math.round(px)}px`);
+  /*
+    The browser's own tab, while something runs: its title says how far it has
+    come, so that runs can be left for another tab and still be followed. Where
+    they end out of sight it says how they ended, until the page is looked at
+    again. `what` is 'run', or 'compare' for the Compare tab's; with both at
+    work it is the one with more left to do.
+  */
+  const PAGE_TITLE = document.title;
+  const atWork = new Map();
+  function titleProgress(what, frac, how = '') {
+    if (frac == null) atWork.delete(what); else atWork.set(what, frac);
+    const says = atWork.size ? `${Math.floor(100 * Math.min(...atWork.values()))} %` : document.hidden ? how : '';
+    document.title = says ? `${says} · ${PAGE_TITLE}` : PAGE_TITLE;
   }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !atWork.size) document.title = PAGE_TITLE; });
+
+  /* ---------------------------------------------------------------------
+     The panel itself: which of it is open. How wide it is, is
+     facsimile-ui-panel.js's.
+     --------------------------------------------------------------------- */
 
   /**
    * Charts do not notice that their container changed width; they notice the
-   * window changing. Plotly's `responsive` option listens for that, so the
-   * drag ends by saying it happened -- which is what rb.html does too -- and
-   * the charts on a tab that was hidden at the time are measured again when it
-   * comes back.
+   * window changing. So whatever changes their width says so here: the drag of
+   * the panel's edge, the full window, a tab coming back that was hidden when
+   * the width changed. Every chart of the page, whichever file draws it.
    */
   function resizeCharts() {
     if (typeof Plotly === 'undefined') return;
-    for (const id of ['chart1', 'chart2', 'chart3', 'chart4']) {
-      const el = $(id);
-      if (!el || !el.classList.contains('js-plotly-plot') || el.hidden) continue;
+    for (const el of document.querySelectorAll('.fac-pane .plot.js-plotly-plot')) {
+      if (el.hidden) continue;
       // A chart on a tab that is not the one on screen has no width to be
       // measured against; it is measured when that tab comes back.
       if (!(el.getBoundingClientRect().width > 0)) continue;
       try { Plotly.Plots.resize(el); } catch (e) { /* not laid out yet */ }
     }
-  }
-
-  function initSideResize() {
-    const handle = $('facResize');
-    const side = $('facSide');
-    let startX = 0;
-    let startWidth = 0;
-
-    const onMove = (ev) => {
-      ev.preventDefault();
-      const wanted = startWidth + (ev.clientX - startX);
-      state.sideWidth = Math.max(SIDE_MIN, Math.min(wanted, sideMax()));
-      applySideWidth(state.sideWidth);
-    };
-    const onUp = () => {
-      handle.classList.remove('active');
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      saveState();
-      window.dispatchEvent(new Event('resize'));
-      resizeCharts();
-    };
-    handle.addEventListener('mousedown', (ev) => {
-      ev.preventDefault();
-      startX = ev.clientX;
-      startWidth = side.getBoundingClientRect().width;
-      handle.classList.add('active');
-      document.body.style.cursor = 'col-resize';
-      document.body.style.userSelect = 'none';
-      document.addEventListener('mousemove', onMove);
-      document.addEventListener('mouseup', onUp);
-    });
-    handle.addEventListener('dblclick', () => {
-      state.sideWidth = null;
-      applySideWidth(null);
-      saveState();
-      window.dispatchEvent(new Event('resize'));
-      resizeCharts();
-    });
-    if (state.sideWidth) applySideWidth(state.sideWidth);
   }
 
   /**
@@ -712,6 +858,9 @@
     }, delay);
   }
 
+  /** So many of a thing: 1 reaction, 264 reactions. */
+  const counted = (n, thing) => `${n} ${thing}${n === 1 ? '' : 's'}`;
+
   /** Whether a tab's pane is the one on screen. */
   const paneVisible = (name) => !$(`pane-${name}`).hidden;
 
@@ -723,6 +872,8 @@
    * Only the first may move the caret to the line at fault. See `markLine`.
    */
   async function compile({ reveal = false } = {}) {
+    // This is the text as it stands, so one still waiting on its timer has nothing left to do.
+    clearTimeout(compileTimer);
     saveState();
     // Read before the attempt, and reported whichever way it goes: a text kept
     // from an older built-in model often does not compile against the new one,
@@ -730,13 +881,18 @@
     // stored one rather than being left with "X is not defined".
     const note = state.textNote ? ` ${state.textNote}` : '';
     state.textNote = null;
+    // What comes back is of this text, whatever has been typed by then.
+    const { text } = state;
     try {
-      const reply = await request({ type: 'compile', text: state.text, clampNegative: state.solver.clamp });
+      const reply = await request({ type: 'compile', text, clampNegative: state.solver.clamp });
       state.compiled = reply.model;
       state.compileError = null;
+      state.compiledText = text;
       // The scenario the text now describes, whoever changed it.
-      const preset = matchingPreset(reply.model.settings);
-      state.presetId = preset ? preset.id : '';
+      const named = caseOf(reply.model.settings, text);
+      state.presetId = named.id;
+      state.caseName = named.name;
+      if (named.id) state.basedOn = named.id;
       presetOptions();
       renderSettings();
       renderModelInfo();
@@ -749,13 +905,17 @@
       // panes are hidden, and switching to one redraws it anyway.
       if (paneVisible('jacobian')) drawJacobian();
       if (paneVisible('code')) showCode();
-      if (!state.running) setStatus(`Model compiled: ${reply.model.nspecies} species, ${reply.model.nreactions} reactions, Jacobian with ${reply.model.nnz} non-zeros (${(100 * reply.model.density).toFixed(1)} % of the matrix). Ready to run.${note}`, 'ok');
+      renderStale();
+      if (!state.running) setStatus(`Model compiled: ${reply.model.nspecies} species, ${counted(reply.model.nreactions, 'reaction')}, Jacobian with ${reply.model.nnz} non-zeros (${(100 * reply.model.density).toFixed(1)} % of the matrix). Ready to run.${note}`, 'ok');
       return true;
     } catch (e) {
       // Stopped on the way, not refused: the model text is whatever it was.
       if (e.stopped) return false;
       state.compileError = e;
+      state.compiledText = text;
+      renderSettings();
       renderModelInfo();
+      renderStale();
       if (!state.running) {
         if (editingErrorLine()) setStatus(`Line ${e.line} is not finished yet.`, 'info');
         else setStatus(`The model text does not compile: ${e.message}${note}`, 'error');
@@ -783,12 +943,14 @@
 
   function renderModelInfo() {
     const el = $('facModelInfo');
+    if (underPress(el, renderModelInfo)) return;
     const ta = $('facModelText');
     const e = state.compileError;
     if (e) {
       const editing = editingErrorLine();
       // The red border, like the wording, waits until the line is left alone.
       ta.classList.toggle('error', !editing);
+      tell('marked');
       el.innerHTML = editing
         ? `<span class="fac-muted">Line ${e.line} is not finished yet — ${esc(e.message.replace(/^Line \d+: /, ''))}</span>`
         : `<span class="err">${esc(e.message)}</span>`
@@ -796,14 +958,18 @@
       return;
     }
     ta.classList.remove('error');
+    tell('marked');
     const m = state.compiled;
     if (!m) { el.textContent = ''; return; }
     const warn = m.warnings.length ? `<br>Notes: ${esc(m.warnings.join('; '))}` : '';
-    const extra = `${(m.rateNames || []).length ? `, ${m.rateNames.length} named reaction rate${m.rateNames.length === 1 ? '' : 's'}` : ''}`
-      + `${m.nalgebraic ? `, ${m.nalgebraic} algebraic variable${m.nalgebraic === 1 ? '' : 's'}` : ''}`
-      + `${(m.outputTimes || []).length ? `, ${m.outputTimes.length} output times` : ''}`;
-    el.innerHTML = `${m.nspecies} species, ${m.nreactions} reactions, ${m.equations.length} equations, ${m.outputs.length} outputs, ${m.events.length} event${m.events.length === 1 ? '' : 's'}${extra}. `
-      + `Jacobian: ${m.nnz} structurally non-zero entries of ${m.nspecies * m.nspecies} (${(100 * m.density).toFixed(1)} %), ${m.colours} column groups.${warn}`;
+    const has = [`${m.nspecies} species`, counted(m.nreactions, 'reaction'), counted(m.equations.length, 'equation'),
+      counted(m.outputs.length, 'output'), counted(m.events.length, 'event')];
+    const named = (m.rateNames || []).length, times = (m.outputTimes || []).length;
+    if (named) has.push(counted(named, 'named reaction rate'));
+    if (m.nalgebraic) has.push(counted(m.nalgebraic, 'algebraic variable'));
+    if (times) has.push(counted(times, 'output time'));
+    el.innerHTML = `${has.join(', ')}. Jacobian: ${m.nnz} structurally non-zero ${m.nnz === 1 ? 'entry' : 'entries'} of ${m.nspecies * m.nspecies} (${
+      (100 * m.density).toFixed(1)} %), ${counted(m.colours, 'column group')}.${warn}`;
   }
 
   /* ---------------------------------------------------------------------
@@ -870,7 +1036,14 @@
     as they were are coloured again, by kvot-line-painter.js, which rtm.html's
     editor shares. What a line's section is (lineSections) and how a line is
     coloured (highlightLine) are this page's own.
+
+    With the colouring off the box shows its own text and there is no copy --
+    except while Find's bar is open, whose marks need something to lie on: the
+    copy is then drawn as the text is, uncoloured. A line drawn plain is told
+    from the same line coloured by what stands for its section.
   */
+  const PLAIN = '(as it is)';
+  const copyDrawn = () => !!state.syntax || state.findOpen;
 
   /** Each line's section, resolved from the top down. */
   function lineSections(lines) {
@@ -883,7 +1056,10 @@
     return secs;
   }
 
-  const painter = KvotLinePainter.create({ sectionsOf: lineSections, markup: highlightLine });
+  const painter = KvotLinePainter.create({
+    sectionsOf: (lines) => (state.syntax ? lineSections(lines) : new Array(lines.length).fill(PLAIN)),
+    markup: (line, section) => (section === PLAIN ? esc(line) : highlightLine(line, section)),
+  });
 
   /** Repaints the coloured copy and keeps it under the same part of the text. */
   function renderHighlight() {
@@ -891,18 +1067,20 @@
     const ta = $('facModelText');
     if (!pre || !ta) return;
     const code = pre.firstElementChild;
-    if (!state.syntax) { painter.clear(code); return; }
-    painter.paint(code, ta.value);
-    pre.scrollTop = ta.scrollTop;
-    pre.scrollLeft = ta.scrollLeft;
+    if (copyDrawn()) {
+      painter.paint(code, ta.value);
+      pre.scrollTop = ta.scrollTop;
+      pre.scrollLeft = ta.scrollLeft;
+    } else painter.clear(code);
+    tell('painted');
   }
 
-  /** Turns the colouring on or off, and remembers which. */
+  /** Turns the colouring on or off, as the state has it. */
   function applySyntaxMode() {
     const box = $('facCodeBox');
     const check = $('facSyntax');
     if (check) check.checked = !!state.syntax;
-    if (box) box.classList.toggle('hl', !!state.syntax);
+    if (box) box.classList.toggle('hl', copyDrawn());
     renderHighlight();
   }
 
@@ -1059,23 +1237,42 @@
     return null;
   }
 
-  async function run() {
-    if (state.running) return;
+  /**
+   * What a run is of: the text as it is when Run is pressed, compiled, and the
+   * solver's settings; null where it cannot be run, and the status line says
+   * why. It is kept beside the result, since the text can be edited while the
+   * run is going, or replaced by opening a file, and what is recorded about
+   * the run -- the model the HDF5 file carries -- has to be what produced it.
+   *
+   * The compile comes first. How long the run is, and which species there are,
+   * is the compiled text's to say, and a setting typed just before Run was
+   * pressed is in the text and in no compile yet. It also calls off a compile
+   * still waiting on its timer, which would queue behind the run in the
+   * worker, its "Model compiled" replacing the run's "Done".
+   */
+  async function caseToRun() {
+    const { text } = state;
+    if (!(await compile({ reveal: true }))) return null;
     let solver;
-    try { solver = solverPayload(); } catch (e) { setStatus(e.message, 'error'); return; }
+    try { solver = solverPayload(); } catch (e) { setStatus(e.message, 'error'); return null; }
     const refusal = methodRefusal(solver.method);
-    if (refusal) { setStatus(refusal, 'error'); return; }
-    // The run compiles the text itself, so a compile still waiting on its
-    // timer -- a setting changed a moment ago -- has nothing left to do. Left
-    // to fire, it queued behind the run in the worker and its "Model
-    // compiled" replaced the run's "Done".
-    clearTimeout(compileTimer);
-    if (!(await compile({ reveal: true }))) return;
-    // The text as it was run. It can be edited while the run is going, or
-    // replaced by opening a file, and what is recorded about this run --
-    // the model the HDF5 file carries -- has to be the text that produced it.
-    const text = state.text;
+    if (refusal) { setStatus(refusal, 'error'); return null; }
+    return { model: state.compiled, solver, clamp: state.solver.clamp, text, scenario: state.presetId || 'custom', name: state.caseName };
+  }
+
+  /** Between a press on Run and the run itself, while the text is compiled: another press then is not another run. */
+  let starting = false;
+
+  async function run() {
+    if (state.running || starting) return;
+    starting = true;
+    // Said at once: until the compile is back the line would still have the last run's end on it.
+    setStatus('Compiling the model text…');
+    const ran = await caseToRun().finally(() => { starting = false; });
+    if (!ran) return;
+    const { solver, text } = ran;
     state.running = true;
+    renderStale();
     $('facRun').disabled = true;
     // The worker is about to be busy for as long as this takes; a Jacobian
     // check sent now would only queue behind it.
@@ -1083,18 +1280,21 @@
     $('facStop').disabled = false;
     $('facStats').textContent = 'Running…';
     setProgress(0);
+    titleProgress('run', 0);
+    let how = 'Done';
     setStatus(`Running ${methodLabel()}…`);
     const started = Date.now();
     try {
       const reply = await request(
-        { type: 'run', text, clampNegative: state.solver.clamp, solver },
+        { type: 'run', text, clampNegative: ran.clamp, solver },
         (p) => {
           setProgress(p.frac);
+          titleProgress('run', p.frac);
           // What it has solved, of what was asked, and what that has cost so
           // far. A reader watching 13 of 500 years go by in a minute knows
           // what to do about it; a bar on its own does not tell them.
           const years = p.t / YEAR_S;
-          setStatus(`Running ${methodLabel()}: ${years < 1 ? fmtTime(p.t) : `${years.toPrecision(3)} years`}`
+          setStatus(`Running ${methodLabel()}: ${years < 1 ? fmtTime(p.t) : `${years < 999.5 ? years.toPrecision(3) : Math.round(years)} years`}`
             + ` of ${solver.tendYears}, ${p.nsteps.toLocaleString()} steps, ${p.seconds.toFixed(0)} s`);
         },
       );
@@ -1102,7 +1302,7 @@
       // What this result came out of, kept beside it. The text and the settings
       // can be edited straight afterwards, and a file describing the run has to
       // describe the run that happened rather than the page as it now stands.
-      state.ran = { model: state.compiled, solver, text, scenario: state.presetId || 'custom' };
+      state.ran = ran;
       const st = reply.stats;
       setStatus(st.stoppedBy
         ? `Done in ${reply.seconds.toFixed(2)} s: the event “${st.stoppedBy.expr}” stopped the run at ${fmtTime(st.stoppedBy.t)}.`
@@ -1110,6 +1310,7 @@
       $('facStats').innerHTML = statsHtml(st, reply.events);
       afterResult();
     } catch (e) {
+      how = e.message === 'stopped' ? 'Stopped' : 'Failed';
       if (e.message === 'stopped') {
         setStatus('Stopped.', 'info');
         // The footer was set to "Running…" when the run began, and nothing
@@ -1124,7 +1325,7 @@
           : '';
         if (e.partial) {
           state.result = { ...e.partial, stats: null, partialFailure: e.message, seconds: (Date.now() - started) / 1000 };
-          state.ran = { model: state.compiled, solver, text, scenario: state.presetId || 'custom' };
+          state.ran = ran;
           afterResult();
           const reached = e.partial.t && e.partial.n ? e.partial.t[e.partial.n - 1] : null;
           $('facStats').innerHTML = `<b>${esc(solver.method)}</b>: the run did not finish. `
@@ -1138,18 +1339,58 @@
         }
       }
     } finally {
-      setIdle();
+      setIdle(how);
       if (compileWanted) { compileWanted = false; scheduleCompile(50); }
     }
   }
 
-  /** The buttons and the bar as they are while nothing runs. */
-  function setIdle() {
+  /** The buttons and the bar as they are while nothing runs; `how` the run ended. */
+  function setIdle(how) {
     state.running = false;
     $('facRun').disabled = false;
     $('facVerify').disabled = false;
     $('facStop').disabled = true;
     setProgress(null);
+    titleProgress('run', null, how);
+    renderStale();
+  }
+
+  /** The tabs that show what a run gave, where the line below says so when it is no longer the page's case. */
+  const RESULT_TABS = ['charts', 'table', 'reactions'];
+  function placeStale() {
+    // The line pushes what is under it down.
+    if (underPress(document.querySelector('.fac-main'), placeStale)) return;
+    const says = staleText();
+    $('facStaleText').textContent = says;
+    $('facStale').hidden = !says || !RESULT_TABS.includes(state.view.tab);
+  }
+
+  /**
+   * What the results on show are of, when the page has moved on since the run:
+   * a scenario chosen, a setting typed or the solver changed leaves the charts
+   * and the table as they were, under a panel that says something else.
+   */
+  function staleText() {
+    const { ran } = state;
+    if (!state.result || !ran || state.running) return '';
+    if (ran.text !== state.text && runKey(ran.text) !== runKey(state.text)) {
+      return state.compiled && !state.compileError && state.caseName !== ran.name
+        ? `These results are of ${ran.name}. The settings are now ${state.caseName}.`
+        : `These results are of ${ran.name}, before the model text was last changed.`;
+    }
+    let same = false;
+    try { same = ran.clamp === state.solver.clamp && JSON.stringify(solverPayload()) === JSON.stringify(ran.solver); } catch (e) { /* a setting that cannot be run */ }
+    return same ? '' : `These results are of ${ran.name}, before the solver’s settings were last changed.`;
+  }
+
+  function renderStale() {
+    placeStale();
+    // The start box names what Run would solve, for as long as there is nothing to show.
+    $('facStart').hidden = !!state.result;
+    $('facChartGrid').hidden = !state.result;
+    $('facStartCase').textContent = state.compileError || !state.compiled ? 'the model' : state.caseName;
+    document.querySelectorAll('[data-runs]').forEach((b) => { b.disabled = state.running; });
+    tell('stale');
   }
 
   function statsHtml(st, events) {
@@ -1204,15 +1445,21 @@
   function stop() {
     if (!state.running) return;
     restartWorker();
-    setIdle();
+    setIdle('Stopped');
     setStatus('Stopped.', 'info');
   }
 
   function fmtTime(tSeconds) {
-    if (tSeconds < 3600) return `${tSeconds.toPrecision(3)} s`;
-    if (tSeconds < 30 * 86400) return `${(tSeconds / 3600).toPrecision(4)} h`;
-    return `${(tSeconds / YEAR_S).toPrecision(4)} years`;
+    if (tSeconds < 120) return `${figures(tSeconds, 3)} s`;
+    if (tSeconds < 7200) return `${figures(tSeconds / 60, 3)} min`;
+    if (tSeconds < 30 * 86400) return `${figures(tSeconds / 3600, 4)} h`;
+    const years = figures(tSeconds / YEAR_S, 4);
+    return `${years} year${years === '1' ? '' : 's'}`;
   }
+  /** A number to so many figures, without the noughts at its end: 500 and not 500.0. */
+  const figures = (v, n) => String(Number(v.toPrecision(n)));
+  /** A tolerance as it is spoken of: 1e-5, where a number of its own accord is 0.00001. */
+  const fmtTol = (v) => Number(v).toExponential();
 
   /* ---------------------------------------------------------------------
      Results: accessors
@@ -1227,14 +1474,14 @@
   const seriesShortName = (name) => (name.startsWith(STATE_TAG) ? name.slice(STATE_TAG.length) : name);
 
   /**
-   * One named series, from the solver's own steps or from the output grid.
+   * One named series of a run, from the solver's own steps or from the output
+   * grid.
    *
    * The names -- which observable is in which column -- belong to the run and
    * are the same for both; only the rows differ, so `src` carries the numbers
-   * and `state.result` carries the headings.
+   * and `r` carries the headings.
    */
-  function column(name, src) {
-    const r = state.result;
+  function columnOf(r, name, src) {
     if (!r) return null;
     const d = src || r;
     const k = r.observeNames.indexOf(name);
@@ -1259,6 +1506,14 @@
     if (name === 'TIMY') return Float64Array.from(d.t, (v) => v / YEAR_S);
     return null;
   }
+  /** One named series of the last run. */
+  const column = (name, src) => columnOf(state.result, name, src);
+
+  /**
+   * The model behind what is on show: the last run's, which the text in the
+   * editor may have moved on from, and before a run the one compiled.
+   */
+  const shownModel = () => (state.result && state.ran ? state.ran.model : state.compiled);
 
   /** Whether the reader has asked for the model's own output times. */
   function wantsGrid() {
@@ -1280,26 +1535,60 @@
    * comment in the model text put in brackets -- the same rule the HDF5 export
    * uses for its `unit` attributes, so the two cannot drift apart.
    */
-  function seriesUnit(name) {
+  function seriesUnit(name, model = shownModel()) {
     if (name.startsWith(STATE_TAG)) {
       // An algebraic variable is whatever its constraint makes it, so its
       // unit comes off that line's comment rather than being assumed.
       const bare = seriesShortName(name);
-      const alg = ((state.compiled && state.compiled.algebraic) || []).find((a) => a.name === bare);
+      const alg = ((model && model.algebraic) || []).find((a) => a.name === bare);
       return alg ? unitFromComment(alg.comment) : 'mol/cm³';
     }
-    const model = state.compiled;
     if (!model) return '';
     const entry = (model.outputs || []).find((o) => o.name === name)
       || (model.equations || []).find((e) => e.name === name)
       || (model.rates || []).find((x) => x.name === name);
-    return entry ? unitFromComment(entry.comment) : '';
+    return entry ? unitFromComment(entry.comment) : { TIMH: 'h', TIMY: 'years' }[name] || '';
   }
 
-  /** `NAME (unit)`, or just the name when there is no unit to give. */
+  /** `NAME (unit)`, or just the name when there is no unit to give; a species by its name, its unit telling it from an output called the same. */
   function seriesLabel(name) {
-    const unit = seriesUnit(name);
-    return unit ? `${name} (${unit})` : name;
+    const unit = seriesUnit(name), bare = seriesShortName(name);
+    return unit ? `${bare} (${unit})` : bare;
+  }
+
+  /**
+   * What the canister model's outputs are in words, for the charts and the
+   * lists that have room for a word: the name, the unit, and what to multiply
+   * the output by to have it in that unit. A model that has no such output
+   * has no such word either.
+   */
+  const WORDS = {
+    TMP: ['temperature', '°C'], PRESSP: ['pressure', 'atm'], DOSRP: ['dose rate', 'Gy/h'],
+    H2ORH: ['relative humidity', '%', 100],
+    H2OTOTAL: ['all water', 'g'], H2OMASSL: ['liquid water', 'g'], H2OMASSG: ['water vapour', 'g'], H2OADDED: ['water from failed rods', 'g'],
+    O2MOL: ['O₂', 'mol'], H2MOL: ['H₂', 'mol'], N2MOL: ['N₂', 'mol'], NH3MOL: ['NH₃', 'mol'],
+    HNO3MOL: ['HNO₃', 'mol'], HNO2MOL: ['HNO₂', 'mol'], H2O2MOL: ['H₂O₂', 'mol'], H2OMOL: ['water vapour', 'mol'],
+    dDUMO2: ['O₂ used by corrosion', 'mol cm⁻³ s⁻¹'], dDUMH2: ['H₂ made by corrosion', 'mol cm⁻³ s⁻¹'],
+  };
+  /** Whether a model is the canister's or one made from it: it reports the water and the pressure by the canister's names. */
+  const isCanister = (model) => !!model && ['TMP', 'PRESSP', 'H2OTOTAL', 'H2ORH'].every((n) => model.observeNames.includes(n));
+
+  /** A series in words: { name, label, unit, factor }. */
+  function quantity(name, model = shownModel()) {
+    const w = isCanister(model) ? WORDS[name] : null;
+    if (w) return { name, label: w[0], unit: w[1], factor: w[2] || 1 };
+    return { name, label: seriesShortName(name), unit: seriesUnit(name, model), factor: 1 };
+  }
+
+  /** The series a model is best told by, the few of them that a table or a set of charts has room for. */
+  function mainSeries(model) {
+    if (!model) return [];
+    if (isCanister(model)) {
+      return ['TMP', 'PRESSP', 'H2ORH', 'H2OTOTAL', 'O2MOL', 'H2MOL', 'N2MOL', 'HNO3MOL', 'HNO2MOL', 'NH3MOL', 'H2O2MOL']
+        .filter((n) => model.observeNames.includes(n));
+    }
+    const outputs = model.outputs.map((o) => o.name).filter((n) => n !== 'TIMH' && n !== 'TIMY');
+    return (outputs.length ? outputs : [...model.rateNames, ...model.species.map(stateSeries)]).slice(0, 12);
   }
 
   /* ---------------------------------------------------------------------
@@ -1314,14 +1603,45 @@
       surface: cs.getPropertyValue('--bg-surface').trim() || '#fff',
     };
   }
+  /*
+    The lines' colours, in the order they are given out: eight that are told
+    apart by a reader who is colour blind too, beside one another in this
+    order, on the page's light and dark grounds (each its own steps). The
+    first eight lines of a chart are solid and the next eight dashed, so that
+    a colour used again is not a line used again.
+  */
+  const COLOURS = {
+    light: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'],
+    dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'],
+  };
+  const DASHES = ['solid', 'dash', 'dot', 'dashdot', 'longdash'];
+  const isDark = () => {
+    const t = document.documentElement.getAttribute('data-theme');
+    return t ? t === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+  };
+  /** The k-th line's looks: { color, dash }. */
+  const lineLook = (k) => {
+    const list = COLOURS[isDark() ? 'dark' : 'light'];
+    return { color: list[k % list.length], dash: DASHES[Math.floor(k / list.length) % DASHES.length] };
+  };
+
   function baseLayout(title) {
     const c = themeColors();
     return {
       title: title ? { text: title, font: { size: 12 } } : undefined,
+      // Measured each time it is drawn. Said, because Plotly otherwise keeps
+      // the width it had: of a chart drawn on a tab out of sight, 700 pixels,
+      // which lay over the chart beside it and gave the tab a scroll bar until
+      // resizeCharts came round to it, a fifth of a second after it was shown.
+      autosize: true,
       margin: { l: 60, r: 60, t: 10, b: 45 },
       paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
       font: { color: c.text, size: 11 },
-      legend: { orientation: 'h', y: -0.22, font: { size: 10 } },
+      colorway: COLOURS[isDark() ? 'dark' : 'light'],
+      // In two columns under the chart, which a legend as long as the water's
+      // otherwise took half the chart's height for, one name to a line. At the
+      // bottom of the box, and underLegend gives it the room.
+      legend: { orientation: 'h', yref: 'container', y: 0, yanchor: 'bottom', x: 0, font: { size: 10 }, entrywidthmode: 'fraction', entrywidth: 0.49, tracegroupgap: 0 },
       xaxis: { gridcolor: c.grid, zeroline: false, linecolor: c.grid },
       yaxis: { gridcolor: c.grid, zeroline: false, linecolor: c.grid },
       hovermode: 'x unified',
@@ -1335,13 +1655,29 @@
       },
     };
   }
-  const PLOT_CONFIG = { responsive: true, displaylogo: false, modeBarButtonsToRemove: ['select2d', 'lasso2d'] };
+  /**
+   * Room under a chart for its axis's title and, below that, a legend of so
+   * many names: two to a line, or one where the chart is as narrow as on a
+   * phone, which would cut the second short, and the names are few enough to
+   * leave the chart its height.
+   */
+  function underLegend(layout, names, plot) {
+    const across = plot.clientWidth > 0 && plot.clientWidth < 420 && names <= 6 ? 1 : 2;
+    if (across === 1) layout.legend.entrywidth = 0.98;
+    layout.margin.b = 46 + 19 * Math.ceil(names / across);
+  }
+  /** Plotly's own buttons, less two that do nothing here; the camera's file is named after the run and the chart. */
+  const plotConfig = (what) => ({
+    responsive: true, displaylogo: false, modeBarButtonsToRemove: ['select2d', 'lasso2d'],
+    toImageButtonOptions: { format: 'png', scale: 2, filename: `${fileStem()}_${what}` },
+  });
 
-  function xChoice() {
-    const v = $('facXAxis').value;
+  /** The time axis as it is chosen: on the Charts tab, or by another tab's own two controls. */
+  function xChoice(axis = 'facXAxis', from = 'facXMin') {
+    const v = $(axis).value;
     const years = v.startsWith('TIMY');
     const log = !v.endsWith('-lin');
-    const typed = parseFloat($('facXMin').value);
+    const typed = parseFloat($(from).value);
     return {
       name: years ? 'TIMY' : 'TIMH',
       log,
@@ -1377,28 +1713,43 @@
     const v = $('facXAxis').value;
     $('facXMinWrap').hidden = v.endsWith('-lin');
     $('facXMinUnit').textContent = v.startsWith('TIMY') ? 'years' : 'h';
+    $('facYMinWrap').hidden = !$('facLogY').checked && !$('facCustomLog').checked;
   }
   /** Title, scale and -- on a log axis with a lower end asked for -- range. */
   function applyX(layout, x, xcol) {
     layout.xaxis.title = { text: x.title };
     if (!x.log) return;
     layout.xaxis.type = 'log';
+    layout.xaxis.exponentformat = 'power';
+    layout.xaxis.tickfont = POWERS;
     if (!(x.min > 0) || !xcol || !xcol.length) return;
     let hi = 0;
     for (let i = 0; i < xcol.length; i++) if (xcol[i] > hi) hi = xcol[i];
     if (hi > x.min) layout.xaxis.range = [Math.log10(x.min), Math.log10(hi)];
   }
-  function eventShapes(xname) {
+  /**
+   * The run's events on a time axis: a dotted line at each, and over the plot,
+   * where no curve runs through it, what it changed -- to the right of the
+   * line, or to its left where the axis is near its end and the words would
+   * run out of the chart.
+   */
+  function markEvents(layout, { name, log = false }) {
     const r = state.result;
-    if (!r || !r.events || !r.events.length) return { shapes: [], annotations: [] };
-    const c = themeColors();
-    const shapes = [], annotations = [];
-    r.events.forEach((ev) => {
-      const x = xname === 'TIMY' ? ev.t / YEAR_S : ev.t / 3600;
-      shapes.push({ type: 'line', x0: x, x1: x, y0: 0, y1: 1, yref: 'paper', line: { color: c.muted, width: 1, dash: 'dot' } });
-      annotations.push({ x, y: 1, yref: 'paper', text: ev.changed.join(', '), showarrow: false, font: { size: 9, color: c.muted }, xanchor: 'left', yanchor: 'top' });
-    });
-    return { shapes, annotations };
+    if (!r || !r.events || !r.events.length) return;
+    const { muted } = themeColors();
+    const unit = name === 'TIMY' ? YEAR_S : 3600;
+    // Plotly has a line at the value whatever the axis, and an annotation on a logarithmic one at its logarithm.
+    const place = (t) => (log ? Math.log10(t / unit) : t / unit);
+    const [a, b] = layout.xaxis.range || [place(log ? r.t.find((t) => t > 0) : 0), place(r.t[r.n - 1])];
+    const events = r.events.filter((ev) => !log || ev.t > 0);
+    layout.shapes = events.map(({ t }) => ({
+      type: 'line', x0: t / unit, x1: t / unit, y0: 0, y1: 1, yref: 'paper', line: { color: muted, width: 1, dash: 'dot' },
+    }));
+    layout.annotations = events.filter((ev) => ev.changed.length).map((ev) => ({
+      x: place(ev.t), y: 1, yref: 'paper', text: ev.changed.join(', '), showarrow: false, font: { size: 9, color: muted },
+      xanchor: (place(ev.t) - a) / (b - a) > 0.7 ? 'right' : 'left', yanchor: 'bottom',
+    }));
+    if (layout.annotations.length) layout.margin.t = 20;
   }
   /**
    * A column times a constant, or null if there is no column.
@@ -1411,6 +1762,35 @@
    */
   function scaled(col, f) { return col ? Float64Array.from(col, (v) => v * f) : null; }
 
+  /** The labels of a logarithmic axis: Plotly draws a power of ten a quarter larger than it is asked to. */
+  const POWERS = { size: 9 };
+  /** The powers of ten a logarithmic axis of amounts spans below its highest value, where nothing is typed. */
+  const DECADES = 24;
+
+  /**
+   * The lower end of a logarithmic axis of amounts.
+   *
+   * The state is integrated down to 1e-30 mol/cm³ and a species on its way in
+   * or out passes through less than that, so an axis left to the data went
+   * down to 1e-65 mol and drew everything that matters in its top quarter.
+   * One molecule is 1.7e-24 mol. Where nothing is typed the axis stops 24
+   * powers of ten under the highest value drawn, or as many as the caller has
+   * use for, and where a value is typed, there.
+   */
+  function logFloor(axis, traces, typed = parseFloat($('facYMin').value), decades = DECADES) {
+    axis.type = 'log';
+    axis.exponentformat = 'power';
+    axis.tickfont = POWERS;
+    let hi = 0, lo = Infinity;
+    for (const t of traces) for (const v of t.y) if (v > 0) { if (v > hi) hi = v; if (v < lo) lo = v; }
+    if (!(hi > 0)) return;
+    const asked = typed > 0 && typed < hi;
+    const floor = asked ? typed : hi * 10 ** -decades;
+    if (!asked && lo >= floor) return;
+    const a = Math.log10(floor), b = Math.log10(hi);
+    axis.range = [a, b + 0.04 * (b - a)];
+  }
+
   function drawCharts() {
     syncXControls();
     const r = state.result;
@@ -1419,10 +1799,10 @@
     const X = column(x.name);
     const logY = $('facLogY').checked;
     const note = $('facChartNote');
-    note.textContent = r.partialFailure ? `Partial result: ${r.partialFailure}` : `${r.n} points.`;
+    note.textContent = r.partialFailure ? `Partial result: ${r.partialFailure}` : `${r.n.toLocaleString()} points.`;
     /** A chart's add(name, column, axis, factor): a line against the chosen x, none for a column the run lacks. */
     const adder = (traces) => (name, col, axis, factor = 1) => {
-      if (col) traces.push({ name, ...xy(X, factor === 1 ? col : scaled(col, factor), x.log, x.min), mode: 'lines', yaxis: axis });
+      if (col) traces.push({ name, ...xy(X, factor === 1 ? col : scaled(col, factor), x.log, x.min), mode: 'lines', line: { width: 2 }, yaxis: axis });
     };
 
     // 1. temperature, pressure x100, dose rate against years (linear)
@@ -1440,14 +1820,15 @@
       $('chart1Empty').hidden = traces.length > 0;
       const layout = baseLayout();
       layout.xaxis.title = { text: 'time (years)' };
-      Object.assign(layout, eventShapes('TIMY'));
-      Plotly.react('chart1', traces, layout, PLOT_CONFIG);
+      markEvents(layout, { name: 'TIMY' });
+      underLegend(layout, traces.length, $('chart1'));
+      Plotly.react('chart1', traces, layout, plotConfig('temperature'));
     }
     // 2. water, RH, oxygen, corrosion rates
     {
       const traces = [];
       const add = adder(traces);
-      add('total water (g)', column('H2OTOTAL'), 'y');
+      add('all water (g)', column('H2OTOTAL'), 'y');
       add('liquid water (g)', column('H2OMASSL'), 'y');
       // Drawn once any has come out. Not Math.max(...added): a run keeps as
       // many points as asked, and past some 125,000 that overflows the stack.
@@ -1455,16 +1836,18 @@
       if (added && added.some((g) => g > 0)) add('released from rods (g)', added, 'y');
       add('relative humidity (%)', column('H2ORH'), 'y', 100);
       add('O₂ (mol)', column('O2MOL'), 'y2');
-      add('oxic corrosion, O₂ used (mol cm⁻³ s⁻¹)', column('dDUMO2'), 'y2');
-      add('anoxic corrosion, H₂ made (mol cm⁻³ s⁻¹)', column('dDUMH2'), 'y2');
+      add('O₂ used by corrosion', column('dDUMO2'), 'y2');
+      add('H₂ made by corrosion', column('dDUMH2'), 'y2');
       const layout = baseLayout();
       applyX(layout, x, X);
       layout.yaxis.title = { text: 'water (g), RH (%)' };
-      layout.yaxis2 = { title: { text: 'O₂ (mol), rates' }, overlaying: 'y', side: 'right', type: logY ? 'log' : 'linear', gridcolor: 'rgba(0,0,0,0)', exponentformat: 'power' };
-      Object.assign(layout, eventShapes(x.name));
+      layout.yaxis2 = { title: { text: 'O₂ (mol), corrosion (mol cm⁻³ s⁻¹)' }, overlaying: 'y', side: 'right', gridcolor: 'rgba(0,0,0,0)' };
       const drawn = traces.filter((t) => t.y.length);
+      if (logY) logFloor(layout.yaxis2, drawn.filter((t) => t.yaxis === 'y2'));
+      markEvents(layout, x);
       $('chart2Empty').hidden = drawn.length > 0;
-      Plotly.react('chart2', drawn, layout, PLOT_CONFIG);
+      underLegend(layout, drawn.length, $('chart2'));
+      Plotly.react('chart2', drawn, layout, plotConfig('water'));
     }
     // 3. species amounts
     {
@@ -1477,23 +1860,89 @@
       add('H₂O₂', column('H2O2MOL'), 'y');
       add('H₂', column('H2MOL'), 'y');
       add('O₂', column('O2MOL'), 'y');
-      add('water vapour (mol)', column('H2OMOL'), 'y2');
-      add('liquid water (mol)', column('H2OMASSL'), 'y2', 1 / 18);
-      add('all water (mol)', column('H2OTOTAL'), 'y2', 1 / 18);
+      add('water vapour, right', column('H2OMOL'), 'y2');
+      add('liquid water, right', column('H2OMASSL'), 'y2', 1 / 18);
+      add('all water, right', column('H2OTOTAL'), 'y2', 1 / 18);
       const layout = baseLayout();
       applyX(layout, x, X);
-      layout.yaxis.title = { text: 'amount (mol)' }; layout.yaxis.type = logY ? 'log' : 'linear'; layout.yaxis.exponentformat = 'power';
+      layout.yaxis.title = { text: 'amount (mol)' };
       layout.yaxis2 = { title: { text: 'water (mol)' }, overlaying: 'y', side: 'right', gridcolor: 'rgba(0,0,0,0)' };
-      Object.assign(layout, eventShapes(x.name));
       const drawn3 = traces.filter((t) => t.y.length);
+      drawn3.forEach((t, k) => { t.line = { ...lineLook(k), width: 2 }; });
+      if (logY) logFloor(layout.yaxis, drawn3.filter((t) => t.yaxis === 'y'));
+      markEvents(layout, x);
       $('chart3Empty').hidden = drawn3.length > 0;
-      Plotly.react('chart3', drawn3, layout, PLOT_CONFIG);
+      underLegend(layout, drawn3.length, $('chart3'));
+      Plotly.react('chart3', drawn3, layout, plotConfig('amounts'));
     }
+    drawFigures();
     drawCustom();
   }
 
+  /* ---------------------------------------------------------------------
+     The run in figures
+     --------------------------------------------------------------------- */
+  /** A figure to four digits, as a reader takes it in; the table and the files have the rest. */
+  function fmtFig(v) {
+    if (!Number.isFinite(v)) return '–';
+    if (v === 0) return '0';
+    const a = Math.abs(v);
+    return a >= 1e-3 && a < 1e5 ? String(Number(v.toPrecision(4))) : v.toExponential(2);
+  }
+
+  /**
+   * Each of the main quantities at the start, at its highest and at the end:
+   * what the charts are most often read for, and cannot be read off them to
+   * more than a figure or so on an axis of twenty powers of ten.
+   */
+  function drawFigures() {
+    const r = state.result;
+    const model = shownModel();
+    const rows = mainSeries(model).map((name) => {
+      const f = FacsimileRuns.figuresOf(r.t, column(name));
+      return f && { ...quantity(name, model), f };
+    }).filter(Boolean);
+    const show = (q, v) => fmtFig(v * q.factor);
+    $('facFigures').innerHTML = `<thead><tr><th></th><th>at the start</th><th>highest</th><th>when</th><th>at the end</th></tr></thead><tbody>${
+      rows.map((q) => {
+        // Highest at one end says so rather than giving that end's time again.
+        const when = q.f.tmax === r.t[0] ? 'at the start' : q.f.max === q.f.end ? 'at the end' : fmtTime(q.f.tmax);
+        return `<tr data-name="${esc(q.name)}"><th>${esc(q.label)}${q.unit ? ` <span class="fac-unit">${esc(q.unit)}</span>` : ''}</th><td>${
+          show(q, q.f.start)}</td><td>${show(q, q.f.max)}</td><td class="when">${when}</td><td>${show(q, q.f.end)}</td></tr>`;
+      }).join('')}</tbody>`;
+    const last = r.t[r.n - 1];
+    $('facFiguresNote').textContent = `${state.ran.name}, from closure to ${fmtTime(last)}, at a relative tolerance of ${fmtTol(state.ran.solver.rtol)}.`;
+  }
+
+  // What is picked, by name. Kept here as well as in the ticks, because a
+  // name can be picked that the list does not have: the list is the model's,
+  // and what was picked for one is there again when that one is back.
+  let pickedSeries = [];
+  /** The picked series that the model on show has, in the order they were picked. */
   function selectedSeries() {
-    return Array.from(document.querySelectorAll('#facSeries input:checked')).map((el) => el.value);
+    return pickedSeries.slice();
+  }
+  const shownSeries = () => { const all = new Set(seriesGroups().flatMap(([, list]) => list)); return pickedSeries.filter((nm) => all.has(nm)); };
+  function pickSeries(name, picked) {
+    pickedSeries = pickedSeries.filter((nm) => nm !== name);
+    if (picked) pickedSeries.push(name);
+    drawCustom();
+  }
+  /**
+   * What the page keeps by a name that the model text does not have: a series
+   * picked here, what Compare and Reactions were set to. It is another text's,
+   * and is forgotten with it.
+   */
+  function forgetNames() {
+    const words = new Set(state.text.split(/[^A-Za-z0-9_]+/));
+    const inText = (name) => words.has(seriesShortName(name));
+    if (!pickedSeries.every(inText)) {
+      pickedSeries = pickedSeries.filter(inText);
+      renderSeriesList();
+      drawCustom();
+    }
+    tell('forget', inText);
+    saveState();
   }
   /**
    * The fourth chart is the only one that is emptied and rebuilt while the
@@ -1513,7 +1962,7 @@
     const plot = $('chart4');
     const empty = $('chart4Empty');
     const r = state.result;
-    const names = selectedSeries();
+    const names = shownSeries();
     // Before the early return below, not after it: clearing the last series
     // takes that path, and the chips have to go with it.
     syncSeriesMarks();
@@ -1528,12 +1977,18 @@
     plot.hidden = false;
     const x = xChoice();
     const X = column(x.name);
-    const traces = names.map((nm) => ({ name: seriesLabel(nm), ...xy(X, column(nm), x.log, x.min), mode: 'lines' })).filter((t) => t.y.length);
+    const traces = names.map((nm, k) => ({ name: seriesLabel(nm), ...xy(X, column(nm), x.log, x.min), mode: 'lines', line: { ...lineLook(k), width: 2 }, showlegend: true }))
+      .filter((t) => t.y.length);
     const layout = baseLayout();
     applyX(layout, x, X);
-    layout.yaxis.type = $('facCustomLog').checked ? 'log' : 'linear'; layout.yaxis.exponentformat = 'power';
-    Object.assign(layout, eventShapes(x.name));
-    Plotly.react(plot, traces, layout, PLOT_CONFIG);
+    layout.yaxis.exponentformat = 'power';
+    if ($('facCustomLog').checked) logFloor(layout.yaxis, traces);
+    // One unit between them is the axis's title.
+    const units = new Set(names.map((nm) => seriesUnit(nm)));
+    if (units.size === 1 && [...units][0]) layout.yaxis.title = { text: [...units][0] };
+    markEvents(layout, x);
+    underLegend(layout, traces.length, plot);
+    Plotly.react(plot, traces, layout, plotConfig('selection'));
   }
   /**
    * The series by kind: the outputs the model was written to report, the
@@ -1548,7 +2003,7 @@
     const r = state.result || (state.compiled
       && { observeNames: state.compiled.observeNames, species: state.compiled.species });
     if (!r) return [];
-    const model = state.compiled;
+    const model = shownModel();
     const isEquation = new Set(((model && model.equations) || [])
       .filter((e) => !e.substitution).map((e) => e.name));
     const isRate = new Set((model && model.rateNames) || []);
@@ -1568,7 +2023,8 @@
 
   function renderSeriesList() {
     const box = $('facSeries');
-    const current = new Set(selectedSeries());
+    if (underPress(box, renderSeriesList)) return;
+    const current = new Set(pickedSeries);
     const filter = ($('facSeriesFilter').value || '').trim().toLowerCase();
     // Matched against what is shown, not the internal value: the `[state] `
     // tag is not on screen any more, so filtering by it would hide and show
@@ -1583,7 +2039,7 @@
         // three as well is a few hundred thousand points of wasted work per tick.
         return `<label class="fac-item${current.has(nm) ? ' on' : ''}"${hidden(nm) ? ' hidden' : ''} title="${
           esc(label + (unit ? ` (${unit})` : ''))}"><input type="checkbox" value="${esc(nm)}"${
-          current.has(nm) ? ' checked' : ''} data-on-change="fac:redrawCustom"><span class="fac-nm">${
+          current.has(nm) ? ' checked' : ''} data-on-change="fac:pickSeries"><span class="fac-nm">${
           esc(label)}</span>${unit ? `<span class="fac-unit">${esc(unit)}</span>` : ''}</label>`;
       }).join('');
       const shown = names.filter((nm) => !hidden(nm)).length;
@@ -1601,8 +2057,8 @@
    */
   function renderSeriesChips() {
     const box = $('facSeriesChips');
-    if (!box) return;
-    const picked = selectedSeries();
+    if (underPress(box, renderSeriesChips)) return;
+    const picked = shownSeries();
     box.hidden = !picked.length;
     box.innerHTML = picked.map((nm) => {
       const unit = seriesUnit(nm);
@@ -1623,14 +2079,44 @@
   /* ---------------------------------------------------------------------
      Table and exports
      --------------------------------------------------------------------- */
+  /**
+   * The table's columns: the time first, whatever is asked for.
+   *
+   * The outputs come before the equations behind them. They are the other way
+   * round in the run -- an output is worked out from the equations -- and a
+   * table in that order opened on forty Gibbs energies and rate constants,
+   * with the time and the water out of sight to the right of them.
+   */
   function tableColumns() {
     const r = state.result;
     const mode = $('facTableCols').value;
-    const outputs = r.observeNames;
+    const model = shownModel();
+    const clocks = ['TIMH', 'TIMY'].filter((nm) => nm === 'TIMH' || r.observeNames.includes(nm));
+    const behind = new Set([...model.equations.filter((e) => !e.substitution).map((e) => e.name), ...model.rateNames]);
+    const outputs = r.observeNames.filter((nm) => !behind.has(nm));
     const species = r.species.map(stateSeries);
-    if (mode === 'species') return ['TIMH', ...species];
-    if (mode === 'all') return [...outputs, ...species];
-    return outputs;
+    const list = {
+      main: () => mainSeries(model),
+      ticked: () => shownSeries(),
+      outputs: () => [...outputs, ...r.observeNames.filter((nm) => behind.has(nm))],
+      species: () => species,
+      all: () => [...outputs, ...r.observeNames.filter((nm) => behind.has(nm)), ...species],
+    }[mode]();
+    return [...clocks, ...list.filter((nm) => !clocks.includes(nm))];
+  }
+  /**
+   * The columns as the files have them. The outputs, the species and
+   * everything are in the order the run has them in, which is the order these
+   * files have always had: a script that reads a column by its place goes on
+   * reading that column.
+   */
+  function fileColumns() {
+    const r = state.result;
+    const mode = $('facTableCols').value;
+    if (mode === 'outputs') return r.observeNames;
+    if (mode === 'species') return ['TIMH', ...r.species.map(stateSeries)];
+    if (mode === 'all') return [...r.observeNames, ...r.species.map(stateSeries)];
+    return tableColumns();
   }
   function rowIndices(mode, src) {
     const r = src || state.result;
@@ -1638,8 +2124,12 @@
     if (mode === 'all' || r.n <= Number(mode)) return Array.from({ length: r.n }, (_, i) => i);
     const want = Number(mode);
     const t = r.t;
+    // From a third of a second, or a millionth of a shorter run: a solver's
+    // first steps are of a femtosecond, and two rows in three were spent
+    // before anything had happened.
+    const from = Math.min(0.36, t[r.n - 1] / 1e6);
     let first = 1;
-    while (first < r.n && !(t[first] > 0)) first++;
+    while (first < r.n - 1 && !(t[first] >= from)) first++;
     const idx = new Set([0]);
     if (first < r.n) {
       const a = Math.log10(t[first]), b = Math.log10(t[r.n - 1]);
@@ -1661,21 +2151,25 @@
     const cols = tableColumns();
     const rows = rowIndices($('facTableRows').value, src);
     const data = cols.map((c) => column(c, src));
-    let html = '<thead><tr>' + cols.map((c) => `<th>${esc(c)}</th>`).join('') + '</tr></thead><tbody>';
+    // The unit under the name: "2.3e-9" is a mass fraction in one column and
+    // an amount in the next.
+    let html = '<thead><tr>' + cols.map((c) => `<th data-name="${esc(c)}">${esc(seriesShortName(c))}<span class="fac-unit">${esc(seriesUnit(c)) || '&nbsp;'}</span></th>`).join('') + '</tr></thead><tbody>';
     for (const i of rows) {
       html += '<tr>' + data.map((col) => `<td>${fmtNum(col[i])}</td>`).join('') + '</tr>';
     }
     table.innerHTML = html + '</tbody>';
-    $('facTableNote').textContent = wantsGrid()
+    $('facTableNote').textContent = (wantsGrid()
       ? `${rows.length} of the ${r.gridWanted || src.n} times the model asks for, interpolated between solver steps.`
-      : `${rows.length} of ${src.n} rows shown.`;
+      : `${rows.length} of ${src.n} rows shown.`)
+      + ($('facTableCols').value === 'ticked' && !shownSeries().length ? ' Nothing is ticked under Your own selection on the Charts tab yet.' : '');
     syncRowsControls();
   }
+  /** A cell of the table: six figures. */
   function fmtNum(v) {
     if (!Number.isFinite(v)) return String(v);
     if (v === 0) return '0';
     const a = Math.abs(v);
-    return a >= 1e-3 && a < 1e6 ? v.toPrecision(6).replace(/\.?0+$/, '') : v.toExponential(4);
+    return a >= 1e-3 && a < 1e6 ? figures(v, 6) : v.toExponential(4);
   }
 
   function downloadBlob(blob, filename) {
@@ -1685,25 +2179,49 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
-  function fileStem() { return `canister_${state.presetId || 'custom'}`; }
+  /**
+   * A result file is named after the run it holds, which the panel may have
+   * moved on from: a case run and another chosen used to write the first
+   * one's numbers under the second one's name.
+   */
+  const fileStem = () => `canister_${FacsimileRuns.fileStem(state.ran ? state.ran.name : state.caseName || 'custom')}`;
+  /** ... and a model file after the model in the editor. */
+  const modelStem = () => `canister_${FacsimileRuns.fileStem(nameNow())}`;
 
   function downloadCsv() {
     const r = state.result;
     if (!r) { notifyUser('Run the model first.'); return; }
     const src = tableSource();
-    const cols = tableColumns();
+    const cols = fileColumns();
     const data = cols.map((c) => column(c, src));
     const lines = [['TIMS', ...cols].map(kvotCsvCell).join(',')];
     for (let i = 0; i < src.n; i++) lines.push([src.t[i], ...data.map((col) => col[i])].map((v) => kvotCsvCell(String(v))).join(','));
     downloadBlob(new Blob([lines.join('\n')], { type: 'text/csv' }), `${fileStem()}.csv`);
   }
 
+  /** The rows on show, for pasting into a spreadsheet: the headings with their units, a tab between columns. */
+  async function copyTable() {
+    if (!state.result) { notifyUser('Run the model first.'); return; }
+    const src = tableSource();
+    const cols = tableColumns();
+    const data = cols.map((c) => column(c, src));
+    const lines = [cols.map((c) => { const u = seriesUnit(c); return u ? `${seriesShortName(c)} (${u})` : seriesShortName(c); }).join('\t')];
+    const rows = rowIndices($('facTableRows').value, src);
+    for (const i of rows) lines.push(data.map((col) => col[i]).join('\t'));
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setStatus(`Copied ${rows.length.toLocaleString()} rows of ${cols.length} columns.`, 'ok');
+    } catch (e) {
+      setStatus('The browser did not let the page copy. Export, CSV writes the same columns to a file.', 'error');
+    }
+  }
+
   /**
-   * The row controls say what the buttons beside them will write.
+   * The row control and the menu's CSV say what will be written.
    *
    * The CSV and Excel files hold every solver step unless the model has a
-   * <TIMES> section and the reader has asked for it, and a button that says
-   * "all steps" while writing a hundred interpolated rows would be lying.
+   * <TIMES> section and the reader has asked for it, and an entry that says
+   * "every step" while writing a hundred interpolated rows would be lying.
    */
   function syncRowsControls() {
     const r = state.result;
@@ -1715,8 +2233,9 @@
       opt.textContent = times ? `at the model's output times (${times})` : 'at the model\u2019s output times';
       if (opt.hidden && $('facTableRows').value === 'times') $('facTableRows').value = '200';
     }
-    const csv = $('facCsvBtn');
-    if (csv) csv.textContent = wantsGrid() ? 'Download CSV (output times)' : 'Download CSV (all steps)';
+    const what = wantsGrid() ? 'the output times' : 'every solver step';
+    $('facCsvBtn').dataset.hint = `these columns, ${what}`;
+    $('facXlsxBtn').dataset.hint = `everything, ${what}`;
   }
 
   async function downloadXlsx() {
@@ -1735,7 +2254,7 @@
         ['RTOL', s.rtol, 'Relative tolerance'], ['ATOL', s.atol, 'Absolute tolerance (mol/cm3)'],
         ['ATOLSPECIES', Object.entries(s.atolSpecies).map(([k, v]) => `${k}=${v}`).join('; '), 'Per-species absolute tolerance'],
         ['NORM', s.norm, 'Error norm'],
-        ['SCENARIO', scenario, 'Scenario'],
+        ['SCENARIO', scenario === 'custom' ? state.ran.name : scenario, 'Scenario'],
         ['REFERENCE', (preset && preset.reference) || '', 'Where the case is defined'],
         ['DATE', new Date().toISOString(), 'Time of simulation'], ['SIMULATIONTIME', r.seconds ?? '', 'Seconds'],
         ['ROWS', wantsGrid() ? 'output times' : 'solver steps', 'What the DATA and STATES sheets hold']);
@@ -1762,7 +2281,7 @@
     const ran = state.ran;
     const preset = FACSIMILE_PRESETS.find((x) => x.id === ran.scenario);
     return FacsimileHDF5.resultFile(state.result, ran.model, {
-      scenario: ran.scenario, reference: preset ? preset.reference : '',
+      scenario: ran.scenario === 'custom' ? ran.name : ran.scenario, reference: preset ? preset.reference : '',
       solver: ran.solver, text: ran.text,
     });
   }
@@ -1777,7 +2296,7 @@
     const tab = RbHandoff.open();
     if (!tab) {
       notifyUser('The browser blocked the new tab. Allow pop-ups for this page, or use '
-        + '“Download HDF5” on the Table tab and open the file in the Data Browser yourself.');
+        + '“Export, HDF5” on the Table tab and open the file in the Data Browser yourself.');
       return;
     }
     const name = `${fileStem()}.h5`;
@@ -1789,7 +2308,7 @@
       await tab.send(name, bytes);
       setStatus(`${name} is open in the Data Browser.`, 'ok');
     } catch (e) {
-      setStatus(`The handoff failed: ${e.message}. “Download HDF5” on the Table tab `
+      setStatus(`The handoff failed: ${e.message}. “Export, HDF5” on the Table tab `
         + 'writes the same file.', 'error');
     } finally {
       tab.cancel();
@@ -1915,19 +2434,42 @@
     const which = $('facCodeSelect').value;
     $('facCode').textContent = m && m.sources[which] ? m.sources[which] : '';
   }
+  /**
+   * What each tab does when it is shown. The page's other parts add theirs:
+   * a tab's own drawing is the file's that has the tab.
+   */
+  const TABS = {
+    charts() { drawCharts(); resizeCharts(); },
+    table: () => renderTable(),
+    jacobian: () => drawJacobian(),
+    code: () => showCode(),
+  };
+
+  /** Told of every tab shown, with its button: the row brings it into sight (facsimile-ui-panel.js). */
+  let tabShown = () => {};
+
   function showTab(name) {
-    document.querySelectorAll('.fac-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+    state.view.tab = name;
+    document.querySelectorAll('.fac-tabs button').forEach((b) => {
+      const open = b.dataset.tab === name;
+      b.classList.toggle('active', open);
+      // One stop in the order the Tab key goes: the open tab, the arrow keys
+      // going from it to the others.
+      b.setAttribute('aria-selected', String(open));
+      b.tabIndex = open ? 0 : -1;
+      if (open) tabShown(b);
+    });
     document.querySelectorAll('.fac-pane').forEach((p) => { p.hidden = p.id !== `pane-${name}`; });
-    if (name === 'charts') { drawCharts(); resizeCharts(); }
-    if (name === 'table') renderTable();
-    if (name === 'jacobian') drawJacobian();
-    if (name === 'code') showCode();
+    placeStale();
+    if (TABS[name]) TABS[name]();
   }
   function afterResult() {
     renderSeriesList();
+    renderStale();
     drawCharts();
     renderTable();
     drawJacobian();
+    tell('result');
   }
 
   function applyModelText() {
@@ -1954,6 +2496,8 @@
       return;
     }
     file.text().then((text) => {
+      tell('replace', { solver: false });
+      state.source = file.name.replace(/\.[^.]*$/, '');
       setModelText(text);
       // Held while a run has the worker, as an edit typed into the text is:
       // sent now, the compile would wait behind the run, and be thrown away
@@ -1962,6 +2506,14 @@
       else compile({ reveal: true });
       showTab('model');
     }).catch((e) => reportFailure('loadFile', e, { userMessage: 'The file could not be read' }));
+  }
+
+  /** A model that comes with the page, opened as a file is. */
+  function openExample(name) {
+    fetch(`facsimile/data/${name}`).then((r) => {
+      if (!r.ok) throw new Error(`the site answered ${r.status}`);
+      return r.text();
+    }).then((text) => openModelFile(new File([text], name))).catch((e) => reportFailure('openExample', e, { userMessage: 'The example could not be read' }));
   }
 
   function loadFile() {
@@ -1974,6 +2526,9 @@
     };
     input.click();
   }
+
+  /** Whether what was dropped is results, and is taken as such; the Compare tab says. */
+  let takesResults = () => false;
 
   /** The endings Open… offers, read off the file input so the two agree. */
   function modelFileEndings() {
@@ -1988,6 +2543,8 @@
    * what it replaces is the text in the editor, which may be the only copy.
    */
   function openDropped(files) {
+    // Results from somewhere else are the Compare tab's to read.
+    if (takesResults(files)) return;
     if (files.length > 1) {
       notifyUser(`Drop one model file at a time: that was ${files.length} files.`);
       return;
@@ -1995,8 +2552,8 @@
     const file = files[0];
     const endings = modelFileEndings();
     if (!endings.some((end) => file.name.toLowerCase().endsWith(end))) {
-      notifyUser(`${file.name} was not opened: only a ${listOf(endings, 'or')} file is read as a model. `
-        + 'Rename it if it is one.');
+      notifyUser(`${file.name} was not opened: a model is a ${listOf(endings, 'or')} file, and results to compare with are a `
+        + '.prn, .csv or .tsv file or an Excel workbook. Rename it if it is one of these.');
       return;
     }
     openModelFile(file);
@@ -2055,16 +2612,18 @@
   }
   function saveFile() {
     const text = $('facModelText').value;
-    downloadBlob(new Blob([text], { type: 'text/plain' }), `${fileStem()}.fac`);
+    downloadBlob(new Blob([text], { type: 'text/plain' }), `${modelStem()}.fac`);
   }
   function resetModel() {
     // The built-in text carries the 13g settings, so there is nothing to apply
     // on top of it; the compile below works out that that is the scenario.
+    tell('replace', { solver: true });
+    state.source = '';
     setModelText(FACSIMILE_DEFAULT_MODEL);
     // The solver's defaults, with the tolerance written as choosing the 13g
     // scenario writes it.
     const p = FACSIMILE_PRESETS.find((x) => x.id === '13g');
-    state.solver = { ...SOLVER_DEFAULTS, rtol: String(p.solver.rtol) };
+    state.solver = { ...SOLVER_DEFAULTS, rtol: fmtTol(p.solver.rtol) };
     writeSolverControls();
     compile();
   }
@@ -2086,7 +2645,7 @@
      (optionsFor: FacsimileODE.options, FacsimileOdeJulia.options), so the panel and its (i)s
      cannot disagree about it. The case settings are the model's own, so
      their topics are made from the compiled lines (caseTopic) and registered
-     again after every compile (setupInfo).
+     with their rows (setupInfo, by makeRows).
      --------------------------------------------------------------------- */
   const more = (label, id) => ({ label, id });
 
@@ -2134,7 +2693,8 @@
             'puts `H2OPAIR` back to 0, the water model the published cases were run with',
             'leaves the method and the other solver settings as they were',
           ] },
-          { heading: 'custom', text: 'The list follows the text: after every compile it shows the scenario whose settings the text holds, or custom when it holds none of them. Typing over a setting, in the panel or in the text, makes the case custom.' },
+          { heading: 'custom', text: 'The list follows the text: after every compile it shows the scenario whose settings the text holds, or custom when it holds none of them. A case with a few settings changed is called after the scenario it is nearest to and what is different: 13g, DOSERI 57.' },
+          { heading: 'Several at once', text: 'The Compare tab runs any of them side by side.' },
           { heading: 'Where each is defined', text: 'The line under the description: the case and the results section of TR-22-15, or, for a variant the report does not have, the note or the FACSIMILE file it comes from. It goes with the run into the HDF5 file and the Excel file.' },
           { heading: 'Keep in mind', text: 'A setting is written only where the text has a line for it. One with no line is named and left out, and the case then reads as custom.' },
         ],
@@ -2147,11 +2707,12 @@
       facts: [['Largest file', '16 MB']],
       sections: [
         { list: [
-          '**Open…** reads a model file into the editor and compiles it. Dropping a file anywhere on the page does the same, one file at a time, ending in `.fac`, `.txt` or `.in`.',
-          '**Save as .fac** writes the text in the editor, named after the scenario: `canister_13g.fac`, or `canister_custom.fac` for a case of your own.',
+          '**Open…** reads a model file into the editor and compiles it. Dropping a file anywhere on the page does the same, one file at a time, ending in `.fac`, `.txt` or `.in`. Results dropped on the page, a `.prn`, a `.csv` or an Excel file, go to the Compare tab.',
+          '**Save as .fac** writes the text in the editor, named after the case: `canister_13g.fac`, or `canister_13g_DOSERI_57.fac` with a setting changed.',
           '**Reset** puts back the built-in model text, which carries the settings of 13g, and every solver setting at its default.',
+          '**Bring back** lists the last five texts that Open and Reset replaced, where they were more than a scenario as it comes. The text there now is put aside in turn. **Forget** takes them all out of this browser, with what the tabs were set to for them.',
         ] },
-        { heading: 'Kept between visits', text: 'The text, the settings, the solver settings and which sections are folded are kept in this browser’s storage, not its cache, so a reload does not reset them; Reset does. When the built-in model has changed since, a text you had not edited is moved onto the new one with your settings carried over, and one you had edited is kept, with a word in the status line. Nothing leaves your machine.' },
+        { heading: 'Kept between visits', text: 'The text, the settings, the solver settings and which sections are folded are kept in this browser’s storage, not its cache, so a reload does not reset them; Reset does. A text of your own that Reset replaced is on the Bring back list until it is forgotten there. When the built-in model has changed since, a text you had not edited is moved onto the new one with your settings carried over, and one you had edited is kept, with a word in the status line. Nothing leaves your machine.' },
       ],
       more: more('Files', 'help-files'),
     },
@@ -2210,9 +2771,9 @@
       sections: [
         { heading: 'How it is used', text: 'The error of each species is compared with `rtol·max(|y|, atol/rtol)`: a species above `atol/rtol` is judged against itself, one below it against the absolute tolerance.' },
         { heading: 'Choosing a scenario', text: 'sets it to the tolerance the Python port’s tests ran that case at.' },
-        { heading: 'Keep in mind', text: 'The water left after 500 years is not converged at 1e-5. On 13g, with the NDF and the BDF, it scatters between 20 and 66 g at tolerances from 1e-4 to 1e-7, not even monotonically, and settles at 65.94 g from 1e-8 down. If the number matters, tighten this to 1e-8 and check that it stops moving.' },
+        { heading: 'Keep in mind', text: 'The water left after 500 years is not converged at 1e-5 in the cases that corrode only above 60 % relative humidity. On 13g it scatters between 38 and 76 g at tolerances from 1e-4 to 1e-7, not even monotonically, and settles at 65.94 g from 1e-8 down. If the number matters, run the case at several tolerances on the Compare tab, which says from which one on each figure stays put.' },
       ],
-      more: more('Read the table for cost, not for accuracy', 'help-converged'),
+      more: more('How settled a figure is', 'help-settled'),
     },
     'set:atol': {
       kicker: 'Solver', title: 'Absolute tolerance',
@@ -2465,18 +3026,19 @@
     },
     'pane:charts': {
       kicker: 'Tab', title: 'Charts',
-      lead: 'The last run drawn four ways. The first three are the canister model’s: temperature, pressure and dose rate; water, relative humidity, oxygen and the two corrosion rates; and the amounts of the main species. The fourth draws whatever you tick.',
-      facts: [['from, at first', '1e-4, in the unit of the axis']],
+      lead: 'The last run drawn four ways, and in figures. The first three charts are the canister model’s: temperature, pressure and dose rate; water, relative humidity, oxygen and the two corrosion rates; and the amounts of the main species. The fourth draws whatever you tick.',
       sections: [
-        { heading: 'The toolbar', list: [
+        { heading: 'The bars', list: [
           '**Time axis**: hours or years, log or linear, for every chart but the first, which is always in years on a linear axis',
-          '**from**: the left-hand end of a log time axis, in its unit. The points before it are dropped rather than hidden, so the height of a chart is decided by what is shown; empty starts at the first point of the run. Not offered on a linear axis.',
+          '**time from**: the left-hand end of a log time axis, in its unit. The points before it are dropped rather than hidden, so the height of a chart is decided by what is shown; empty starts at the first point of the run. Not offered on a linear axis.',
           '**log amounts**: a log scale for the oxygen and corrosion axis of the second chart and for the amounts of the third',
+          '**down to**: the lower end of a log axis of amounts, in mol; empty is 24 powers of ten under the highest value',
           '**View in Data Browser**: writes the run as an HDF5 file and opens it in the Data Browser in a second tab. The file is handed across in memory: nothing is written to disk or uploaded.',
         ] },
+        { heading: 'In figures', text: 'The main quantities at the start, at their highest and at the end, and when they were highest. **How settled are these?** goes to the Compare tab, set up to run the case at several tolerances.' },
         { heading: 'Keep in mind', text: 'An event is drawn as a dotted line, labelled with what it changed. A model that reports none of the first three charts’ quantities gets a note there instead; the fourth chart works for any model.' },
       ],
-      more: more('Sending a run to the Data Browser', 'help-hdf5'),
+      more: more('Charts and figures', 'help-charts'),
     },
     'pane:series': {
       kicker: 'Charts', title: 'Your own selection',
@@ -2499,12 +3061,16 @@
         kicker: 'Tab', title: 'Table',
         lead: 'The last run as numbers, and the files to take it away in.',
         sections: [{ list: [
-          '**Columns**: the outputs (the Excel file’s DATA sheet), the species in mol/cm³ (its STATES sheet), or both',
+          '**Columns**: the main quantities, those ticked on Charts, the outputs (the Excel file’s DATA sheet), the species in mol/cm³ (its STATES sheet), or everything',
           `**Rows**: about 200 or 1000 rows spread evenly in log time, every step kept, or the model’s own output times${times ? `, ${times} here` : ', where it has a `<TIMES>` section'}. Those are the cubic through the accepted steps on either side and their derivatives, not a solver’s own interpolant, so every method gives the same grid.`,
-          '**Download CSV**: the chosen columns at every kept step, or at the output times when those are chosen; the button says which',
-          '**Download Excel**: SETTINGS, DATA and STATES sheets in the layout of the Python port, at the same rows',
-          '**Download HDF5**: the file View in Data Browser hands over, with the run, the case and the model text, for h5py or anything else that reads HDF5',
-        ] }],
+        ] },
+        { heading: 'Export', list: [
+          '**CSV**: the chosen columns at every kept step, or at the output times when those are chosen; the menu says which',
+          '**Excel**: SETTINGS, DATA and STATES sheets in the layout of the Python port, at the same rows',
+          '**Copy for a spreadsheet**: the rows on show, with their headings and units',
+          '**HDF5**: the run, the case and the model text, for h5py or anything else that reads HDF5; **View in Data Browser** opens the same in a second tab',
+        ] },
+        { text: 'A file is named after the case that was run, whatever the panel says since.' }],
         more: more('Files', 'help-files'),
       };
     },
@@ -2513,10 +3079,13 @@
       lead: 'The model text itself: settings, constants, species, tables, equations, reactions, events, output times and outputs, in the sections the Help describes.',
       sections: [
         { list: [
+          '**Section** goes to one of the text’s sections, and says which one the cursor is in.',
+          '**Find** looks for a word, and replaces it one place at a time or everywhere.',
           '**Apply changes** compiles the text. It is also compiled a moment after you stop typing, and before every run.',
-          '**colour the syntax** paints comments, section headings, numbers, function names and the words that mean something where they stand: `kf` and `rate` in a reaction, `down` and `stop` in an event, `log` and `lin` in a time list. Turn it off for a very large model. Remembered between visits.',
+          '**colour the syntax** paints comments, section headings, numbers, function names and the words that mean something where they stand: `kf` and `rate` in a reaction, `down` and `stop` in an event, `log` and `lin` in a time list. Turn it off for a very large model. Remembered between visits, as **line numbers** is.',
         ] },
         { text: 'The text is checked as you type. A line you are still writing is reported quietly under the box and never selected; left alone, it becomes an error with a button that takes the caret to it. The line under the box counts what the model compiles to.' },
+        { heading: 'With the keyboard', text: 'Ctrl+Enter runs the model, Ctrl+S saves the text, Ctrl+F opens Find and Ctrl+/ comments lines out or gives them back; on a Mac with ⌘.' },
         { heading: 'Keep in mind', text: 'The Case settings are this text’s `<SETTINGS>` lines: a field typed in rewrites its line, and a line edited here shows in the field. The text is kept in this browser between visits.' },
       ],
       more: more('The model file', 'help-model-file'),
@@ -2673,24 +3242,31 @@
     };
   }
 
+  /** The topics of the page's other parts, by key. */
+  const moreTopics = {};
+
   /**
    * Registers every topic, the fixed ones and one for each case setting of
-   * the model now compiled, and fills the slots. Called at boot and after
-   * each compile: the case settings come and go with the model text, and the
-   * shared module takes its topics in one go.
+   * the model now compiled, and fills the slots. Called at boot and with
+   * every new set of rows: the case settings come and go with the model text,
+   * and the shared module takes its topics in one go.
    */
   function setupInfo() {
-    const topics = Object.assign({}, TOPICS);
+    const topics = Object.assign({}, TOPICS, moreTopics);
     for (const s of (state.compiled && state.compiled.settings) || []) topics[`case:${s.name}`] = caseTopic(s.name);
     KvotInfo.setup({ topics, onMore: () => showTab('help') });
     // A setting's panel left open after its line went away has nothing to show.
     const open = KvotInfo.current();
     if (open && !topics[open]) KvotInfo.close();
-    else KvotInfo.refresh();
+    else refreshInfo();
   }
 
   /** Redraws an open panel whose topic reads the controls. */
-  const refreshInfo = () => KvotInfo.refresh();
+  function refreshInfo() {
+    const panel = document.querySelector('.info-panel');
+    if (panel && underPress(panel, refreshInfo)) return;
+    KvotInfo.refresh();
+  }
 
   /* ---------------------------------------------------------------------
      Actions
@@ -2703,7 +3279,7 @@
       // every change but its settings.
       const { text, missing } = textWithPreset(state.text, p);
       setModelText(text);
-      state.solver.rtol = String(p.solver.rtol);
+      state.solver.rtol = fmtTol(p.solver.rtol);
       $('facRtol').value = state.solver.rtol;
       if (missing.length) {
         notifyUser(`The model text has no line for ${missing.join(', ')} in its `
@@ -2727,26 +3303,36 @@
       updateSolverOptions();
       refreshInfo();
       saveState();
+      renderStale();
       if (!state.running) scheduleCompile(150);
     },
     'fac:run': () => { run(); },
     'fac:stop': () => { stop(); },
     'fac:verify': () => { verify(); },
     'fac:loadFile': () => loadFile(),
+    'fac:openExample': (ev, el) => openExample(el.dataset.file),
     'fac:saveFile': () => saveFile(),
     'fac:resetModel': () => resetModel(),
-    'fac:tab': (ev, el) => showTab(el.dataset.tab),
+    'fac:tab': (ev, el) => { showTab(el.dataset.tab); saveState(); },
     'fac:full': () => setFull(!document.documentElement.classList.contains('fac-full')),
-    'fac:redraw': () => drawCharts(),
-    'fac:redrawCustom': () => drawCustom(),
+    'fac:redraw': () => { drawCharts(); saveState(); },
+    'fac:redrawCustom': () => { syncXControls(); drawCustom(); saveState(); },
     'fac:filterSeries': () => renderSeriesList(),
-    'fac:clearSeries': () => { document.querySelectorAll('#facSeries input:checked').forEach((el) => { el.checked = false; }); drawCustom(); },
+    'fac:pickSeries': (ev, el) => { pickSeries(el.value, el.checked); saveState(); },
+    'fac:clearSeries': () => {
+      document.querySelectorAll('#facSeries input:checked').forEach((el) => { el.checked = false; });
+      pickedSeries = [];
+      drawCustom();
+      saveState();
+    },
     'fac:unpickSeries': (ev, el) => {
       const input = document.querySelector(`#facSeries input[value="${CSS.escape(el.dataset.series)}"]`);
       if (input) input.checked = false;
-      drawCustom();
+      pickSeries(el.dataset.series, false);
+      saveState();
     },
-    'fac:renderTable': () => renderTable(),
+    'fac:renderTable': () => { renderTable(); saveState(); },
+    'fac:copyTable': () => { copyTable(); },
     'fac:downloadCsv': () => downloadCsv(),
     'fac:downloadXlsx': () => { downloadXlsx(); },
     'fac:toHdf5': () => { viewInHdf5Browser(); },
@@ -2763,36 +3349,69 @@
     'fac:syntaxToggle': (ev, el) => { state.syntax = !!el.checked; applySyntaxMode(); saveState(); },
     // Moving the caret changes nothing about the text, but it does change
     // whether the line the compiler objected to is the one being written.
-    'fac:modelCaret': () => { if (state.compileError) renderModelInfo(); },
+    'fac:modelCaret': () => { if (state.compileError) renderModelInfo(); tell('caret'); },
     'fac:gotoError': () => { if (state.compileError && state.compileError.line) markLine(state.compileError.line); },
     'fac:showCode': () => { showCode(); refreshInfo(); },
   });
 
-  document.documentElement.addEventListener('kvot-theme-change', () => { if (state.result) drawCharts(); drawJacobian(); });
+  document.documentElement.addEventListener('kvot-theme-change', () => { if (state.result) drawCharts(); drawJacobian(); tell('theme'); });
   window.addEventListener('beforeunload', saveState);
 
   /* ---------------------------------------------------------------------
-     Boot
+     What the page's other parts are given, and the start
      --------------------------------------------------------------------- */
-  loadState();
-  migrateStoredText();
-  $('facModelText').value = state.text;
-  // scroll does not bubble, so it cannot be delegated like the rest.
-  $('facModelText').addEventListener('scroll', () => {
-    const pre = $('facHighlight');
-    if (pre && state.syntax) { pre.scrollTop = $('facModelText').scrollTop; pre.scrollLeft = $('facModelText').scrollLeft; }
-  }, { passive: true });
-  applySyntaxMode();
-  writeSolverControls();
-  presetOptions();
-  initSideResize();
-  fullState();
-  initSections();
-  initSolverAdvanced();
-  // The (i)s of the fixed rows now, and of the case settings once the model
-  // has compiled and renderSettings has made their rows.
-  setupInfo();
-  initDrop();
-  showTab('charts');
-  compile().then(() => renderSeriesList());
+  window.FacsimileUI = {
+    $, esc, state, on, underPress, TABS, YEAR_S, WORKER_URL, SOLVER_DEFAULTS,
+    saveState, forgetNames, setStatus, titleProgress, showTab, compile, run, request, scheduleCompile, setModelText, renderStale,
+    settingLines, sectionName, textWithSetting, textWithPreset, caseOf, nameNow, settingsNow, bodyEdited, runKey,
+    solverPayload, methodLabel, methodRefusal,
+    columnOf, stateSeries, seriesShortName, seriesUnit, quantity, mainSeries, isCanister, shownModel, seriesGroups,
+    themeColors, isDark, baseLayout, underLegend, plotConfig, lineLook, resizeCharts, xChoice, xy, applyX, logFloor,
+    fmtFig, fmtTime, fmtTol, figures,
+    downloadBlob, fileStem, openModelFile, saveFile, writeSolverControls, refreshInfo, markLine, renderHighlight, applySyntaxMode,
+    more, builtInSettings, settingTitle,
+    /** Topics for the (i)s of another part's controls. */
+    addTopics: (topics) => { Object.assign(moreTopics, topics); },
+    /** The one thing each of these does is another part's to say. */
+    onTabShown: (fn) => { tabShown = fn; },
+    onDropped: (fn) => { takesResults = fn; },
+  };
+
+  /**
+   * The start, once every part of the page is in: the others are loaded after
+   * this file and register themselves with it, and the document is not done
+   * until the last of them has run.
+   */
+  function boot() {
+    loadState();
+    migrateStoredText();
+    $('facModelText').value = state.text;
+    // Where the text is shown from; the browser leaves the cursor at its end.
+    $('facModelText').setSelectionRange(0, 0);
+    // scroll does not bubble, so it cannot be delegated like the rest.
+    $('facModelText').addEventListener('scroll', () => {
+      const pre = $('facHighlight');
+      if (pre && copyDrawn()) { pre.scrollTop = $('facModelText').scrollTop; pre.scrollLeft = $('facModelText').scrollLeft; }
+    }, { passive: true });
+    writeView();
+    applySyntaxMode();
+    writeSolverControls();
+    booted = true;
+    presetOptions();
+    fullState();
+    initSections();
+    initSolverAdvanced();
+    // The (i)s of the fixed rows now, and of the case settings once the model
+    // has compiled and renderSettings has made their rows.
+    setupInfo();
+    initDrop();
+    starts.forEach((fn) => fn());
+    showTab(document.getElementById(`pane-${state.view.tab}`) ? state.view.tab : 'charts');
+    compile().then(() => renderSeriesList());
+  }
+  const starts = [];
+  /** Run at the start, after what was stored is back and before the first tab is shown. */
+  window.FacsimileUI.atStart = (fn) => { starts.push(fn); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
 })();

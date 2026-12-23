@@ -31,7 +31,7 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./facsimile/css/facsimile.css?v=20261209">
+  <link rel="stylesheet" href="./facsimile/css/facsimile.css?v=20261222">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
@@ -84,6 +84,13 @@
                 <button type="button" class="fac-btn secondary small" data-on-click="fac:saveFile">Save as .fac</button>
                 <button type="button" class="fac-btn secondary small" data-on-click="fac:resetModel">Reset</button>
               </div>
+              <!-- The texts Open and Reset replaced, to have back or to be rid of (facsimile-ui-edit.js). -->
+              <div class="fac-aside" id="facAsideWrap" hidden>
+                <label>Bring back <select id="facAside" data-on-change="fac:bringBack"></select></label>
+                <button type="button" class="fac-btn secondary small" id="facAsideForget" data-on-click="fac:forgetAside">Forget</button>
+              </div>
+              <p class="fac-aside" id="facAsideGone" hidden><span></span>
+                <button type="button" class="fac-btn secondary small" id="facAsideUndo" data-on-click="fac:undoForget">Undo</button></p>
               <p class="fac-muted">A .fac file dropped anywhere on the page opens too. The model text, the settings and the solver options are kept in this browser between visits. Nothing leaves your machine.</p>
             </details>
           </div>
@@ -280,6 +287,8 @@
             <button type="button" class="fac-btn" id="facRun" data-on-click="fac:run">Run</button>
             <button type="button" class="fac-btn secondary" id="facStop" data-on-click="fac:stop" disabled>Stop</button>
             <button type="button" class="fac-btn secondary" id="facVerify" data-on-click="fac:verify">Check Jacobian</button>
+            <!-- In a narrow window only, where the panel stands over the work area: the rest of it, shown or folded away. -->
+            <button type="button" class="fac-btn secondary fac-side-more" id="facSideMore" data-on-click="fac:sideMore" aria-expanded="false" aria-controls="facSideScroll">Settings</button>
           </div>
           <div class="fac-progress" id="facProgress" hidden><div></div></div>
           <div class="fac-status" id="facStatus">Loading…</div>
@@ -288,10 +297,10 @@
         <input id="facFileInput" type="file" accept=".fac,.txt,.in" hidden>
       </aside>
 
-      <!-- Drag to give the panel more or less of the page; double-click to
-           put it back where it started. -->
-      <div class="fac-resize" id="facResize" role="separator" aria-orientation="vertical"
-           title="Drag to resize the panel, double-click to reset"></div>
+      <!-- Drag to give the panel more or less of the page, or move it with the
+           arrow keys; double-click, or Enter, puts it back where it started. -->
+      <div class="fac-resize" id="facResize" role="separator" aria-orientation="vertical" tabindex="0"
+           aria-controls="facSide" aria-label="The settings panel’s width"></div>
 
       <!-- ================= work area ================= -->
       <main class="fac-main">
@@ -300,13 +309,27 @@
              The two buttons are outside the tablist, which holds only the tabs. -->
         <div class="fac-tabbar">
           <a class="fac-homelink fac-fullonly" href="./index.html" title="kvot ab: the home page"><img src="./resources/images/kvot-logotype.svg" alt="kvot ab: the home page" width="20" height="20"></a>
-          <div class="fac-tabs" role="tablist">
-            <button type="button" class="active" data-tab="charts" data-on-click="fac:tab">Charts</button>
-            <button type="button" data-tab="table" data-on-click="fac:tab">Table</button>
-            <button type="button" data-tab="model" data-on-click="fac:tab">Model</button>
-            <button type="button" data-tab="jacobian" data-on-click="fac:tab">Jacobian</button>
-            <button type="button" data-tab="code" data-on-click="fac:tab">Code</button>
-            <button type="button" data-tab="help" data-on-click="fac:tab">Help</button>
+          <!-- In the order of the work, a short line between groups: what a run gave, and several beside one another;
+               the model, and what is made of it; the help. The row moves sideways where it does not fit, a button at an
+               end while tabs lie out of sight that way (facsimile-ui-panel.js). Those two are a pointer's: the keyboard
+               goes along the tabs themselves. -->
+          <div class="fac-tabs-wrap">
+            <button type="button" class="fac-tabs-go back" id="facTabsBack" data-on-click="fac:tabsOn" data-by="-1" tabindex="-1" aria-label="The tabs before these" hidden>
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>
+            </button>
+            <div class="fac-tabs" role="tablist" aria-label="The parts of the page" data-on-keydown="fac:tabsKey">
+              <button type="button" class="active" data-tab="charts" data-on-click="fac:tab">Charts</button>
+              <button type="button" data-tab="table" data-on-click="fac:tab">Table</button>
+              <button type="button" data-tab="reactions" data-on-click="fac:tab">Reactions</button>
+              <button type="button" data-tab="compare" data-on-click="fac:tab">Compare</button>
+              <button type="button" class="fac-tabgroup" data-tab="model" data-on-click="fac:tab">Model</button>
+              <button type="button" data-tab="jacobian" data-on-click="fac:tab">Jacobian</button>
+              <button type="button" data-tab="code" data-on-click="fac:tab">Code</button>
+              <button type="button" class="fac-tabgroup" data-tab="help" data-on-click="fac:tab">Help</button>
+            </div>
+            <button type="button" class="fac-tabs-go on" id="facTabsOn" data-on-click="fac:tabsOn" data-by="1" tabindex="-1" aria-label="The tabs after these" hidden>
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3 5 5-5 5"/></svg>
+            </button>
           </div>
           <span class="fac-tabend">
             <button type="button" class="theme-toggle fac-fullonly" data-on-click="kvot:toggleTheme" title="Switch to dark mode" aria-label="Switch to dark mode">🌙</button>
@@ -317,8 +340,20 @@
           </span>
         </div>
 
+        <!-- Under the tabs, on those that show a run's results, once the page's case is no longer the run's. -->
+        <div class="fac-stale" id="facStale" role="status" hidden>
+          <span id="facStaleText"></span>
+          <button type="button" class="fac-btn small" data-runs data-on-click="fac:run">Run</button>
+        </div>
+
         <!-- charts -->
         <section class="fac-pane" id="pane-charts">
+          <!-- Before the first run: what there will be to see, and the button. -->
+          <div class="fac-start" id="facStart">
+            <p><b>Nothing has been run yet.</b> <em>Run</em> solves <span id="facStartCase">the model</span> and draws it here: the temperature, pressure and dose rate, the water and the oxygen, and the amounts of the main species. The built-in cases take a second or so each.</p>
+            <button type="button" class="fac-btn" data-runs data-on-click="fac:run">Run</button>
+          </div>
+          <div id="facChartGrid" hidden>
           <div class="fac-toolbar">
             <label>Time axis
               <select id="facXAxis" data-on-change="fac:redraw">
@@ -328,20 +363,28 @@
                 <option value="TIMY-lin">years, linear</option>
               </select>
             </label>
+            <span class="fac-muted" id="facChartNote"></span>
+            <span class="fac-end">
+              <button type="button" class="fac-btn secondary small" id="facToHdf5" data-on-click="fac:toHdf5">View in Data Browser</button>
+              <span class="kvot-info-slot" data-info-key="pane:charts"></span>
+            </span>
+          </div>
+          <div class="fac-toolbar fac-how">
             <!--
               A log time axis otherwise starts wherever the first stored point
               happens to be, which on this model is a fraction of a second and
               spends half the width on nothing. This is the left-hand end, in
               whatever unit the axis is in; empty lets the data decide again.
             -->
-            <label id="facXMinWrap">from
+            <label id="facXMinWrap">time from
               <input id="facXMin" type="text" value="1e-4" size="6" data-on-change="fac:redraw">
-              <span class="fac-muted" id="facXMinUnit">h</span>
+              <span id="facXMinUnit">h</span>
             </label>
             <label><input type="checkbox" id="facLogY" checked data-on-change="fac:redraw"> log amounts</label>
-            <button type="button" class="fac-btn secondary small" id="facToHdf5" data-on-click="fac:toHdf5">View in Data Browser</button>
-            <span class="kvot-info-slot" data-info-key="pane:charts"></span>
-            <span class="fac-muted" id="facChartNote">Run the model to draw the charts.</span>
+            <!-- The lower end of a log axis of amounts; empty is 24 powers of ten under the highest value. -->
+            <label id="facYMinWrap">down to
+              <input id="facYMin" type="text" value="" size="6" placeholder="auto" data-on-change="fac:redraw">
+            </label>
           </div>
           <div class="fac-chart-grid">
             <div class="fac-chart"><h3>Temperature, pressure and dose rate</h3><div class="plot" id="chart1"></div>
@@ -350,39 +393,52 @@
               <p class="fac-empty" id="chart2Empty" hidden>This model reports none of these. The first three charts are the canister model&rsquo;s; use <em>Your own selection</em> below.</p></div>
             <div class="fac-chart"><h3>Amounts of the main species</h3><div class="plot" id="chart3"></div>
               <p class="fac-empty" id="chart3Empty" hidden>This model reports none of these. The first three charts are the canister model&rsquo;s; use <em>Your own selection</em> below.</p></div>
-            <div class="fac-chart">
-              <h3>Your own selection</h3>
-              <div class="fac-toolbar" style="margin:0 8px 4px">
-                <input type="text" id="facSeriesFilter" placeholder="filter names…" data-on-input="fac:filterSeries" style="width:140px">
-                <label><input type="checkbox" id="facCustomLog" checked data-on-change="fac:redrawCustom"> log y</label>
-                <button type="button" class="fac-btn secondary small" data-on-click="fac:clearSeries">clear</button>
-                <span class="kvot-info-slot" data-info-key="pane:series"></span>
-              </div>
-              <!--
-                What is ticked, above the list rather than buried in it: the
-                list is a scrolling box of a hundred and thirty names, and
-                without this the only way to see what the chart is drawing is
-                to scroll it looking for ticks. Each chip removes its own.
-              -->
-              <div class="fac-chips" id="facSeriesChips" hidden></div>
-              <div class="fac-series" id="facSeries"></div>
-              <!--
-                The placeholder is a sibling of the plot rather than its
-                content: once Plotly owns the plot div, writing into it leaves
-                Plotly patching an SVG that is no longer there. See drawCustom.
-              -->
-              <div class="plot" id="chart4" hidden></div>
-              <p class="fac-empty" id="chart4Empty">Tick series above to draw them here.</p>
+            <div class="fac-chart fac-figures">
+              <h3>In figures</h3>
+              <div class="fac-table-wrap"><table class="fac-figtable" id="facFigures"></table></div>
+              <p class="fac-muted"><span id="facFiguresNote"></span> <button type="button" class="fac-more" data-on-click="fac:cmpSettle">How settled are these?</button></p>
             </div>
+            <!-- The whole width: the names to pick from beside the chart they are drawn on. -->
+            <div class="fac-chart fac-own">
+              <div class="fac-own-pick">
+                <h3>Your own selection</h3>
+                <div class="fac-toolbar">
+                  <input type="text" id="facSeriesFilter" placeholder="filter names…" aria-label="Filter the names" data-on-input="fac:filterSeries">
+                  <button type="button" class="fac-btn secondary small" data-on-click="fac:clearSeries">clear</button>
+                  <span class="fac-end"><span class="kvot-info-slot" data-info-key="pane:series"></span></span>
+                </div>
+                <!--
+                  What is ticked, above the list rather than buried in it: the
+                  list is a scrolling box of a hundred and thirty names, and
+                  without this the only way to see what the chart is drawing is
+                  to scroll it looking for ticks. Each chip removes its own.
+                -->
+                <div class="fac-chips" id="facSeriesChips" hidden></div>
+                <div class="fac-series" id="facSeries"></div>
+              </div>
+              <div class="fac-own-plot">
+                <div class="fac-toolbar fac-how"><label><input type="checkbox" id="facCustomLog" checked data-on-change="fac:redrawCustom"> log y</label></div>
+                <!--
+                  The placeholder is a sibling of the plot rather than its
+                  content: once Plotly owns the plot div, writing into it leaves
+                  Plotly patching an SVG that is no longer there. See drawCustom.
+                -->
+                <div class="plot" id="chart4" hidden></div>
+                <p class="fac-empty" id="chart4Empty">Tick names in the list to draw them here: any output, equation, named rate or species.</p>
+              </div>
+            </div>
+          </div>
           </div>
         </section>
 
         <!-- table -->
-        <section class="fac-pane" id="pane-table" hidden>
+        <section class="fac-pane fac-pane-tall" id="pane-table" hidden>
           <div class="fac-toolbar">
             <label>Columns
               <select id="facTableCols" data-on-change="fac:renderTable">
-                <option value="outputs">outputs (DATA)</option>
+                <option value="main">the main ones</option>
+                <option value="ticked">those ticked on Charts</option>
+                <option value="outputs">outputs and equations (DATA)</option>
                 <option value="species">species, mol/cm³ (STATES)</option>
                 <option value="all">everything</option>
               </select>
@@ -395,28 +451,213 @@
                 <option value="times" hidden>at the model&rsquo;s output times</option>
               </select>
             </label>
-            <button type="button" class="fac-btn secondary small" id="facCsvBtn" data-on-click="fac:downloadCsv">Download CSV (all steps)</button>
-            <button type="button" class="fac-btn secondary small" data-on-click="fac:downloadXlsx">Download Excel</button>
-            <button type="button" class="fac-btn secondary small" data-on-click="fac:downloadHdf5">Download HDF5</button>
-            <span class="kvot-info-slot" data-info-key="pane:table"></span>
             <span class="fac-muted" id="facTableNote"></span>
+            <span class="fac-end">
+              <button type="button" class="fac-btn secondary small fac-menu-btn" id="facExportBtn" popovertarget="facExport" aria-haspopup="menu">Export</button>
+              <div class="fac-menu" id="facExport" popover role="menu" aria-label="Export">
+                <button type="button" class="fac-menu-item" role="menuitem" id="facCsvBtn" data-on-click="fac:downloadCsv" data-hint="these columns, every solver step">CSV</button>
+                <button type="button" class="fac-menu-item" role="menuitem" id="facXlsxBtn" data-on-click="fac:downloadXlsx" data-hint="everything, every solver step">Excel</button>
+                <button type="button" class="fac-menu-item" role="menuitem" data-on-click="fac:copyTable" data-hint="the rows on show">Copy for a spreadsheet</button>
+                <div class="fac-menu-sep" role="separator"></div>
+                <button type="button" class="fac-menu-item" role="menuitem" data-on-click="fac:downloadHdf5" data-hint="the whole run and its case">HDF5</button>
+                <button type="button" class="fac-menu-item" role="menuitem" data-on-click="fac:toHdf5" data-hint="the same, in a new tab">View in Data Browser</button>
+              </div>
+              <span class="kvot-info-slot" data-info-key="pane:table"></span>
+            </span>
           </div>
           <div class="fac-table-wrap"><table class="fac-table" id="facTable"></table></div>
+        </section>
+
+        <!-- reactions -->
+        <section class="fac-pane" id="pane-reactions" hidden>
+          <div class="fac-start" id="facRxnStart">
+            <p><b>Nothing has been run yet.</b> After a run this tab says which reactions made a species and which used it, how much each of them, over the whole run or between two times.</p>
+            <button type="button" class="fac-btn" data-runs data-on-click="fac:run">Run</button>
+          </div>
+          <div id="facRxnBody" hidden>
+            <div class="fac-toolbar">
+              <label>What made and used <select id="facRxnSpecies" data-on-change="fac:rxn"></select></label>
+              <label><select id="facRxnOver" aria-label="Over what time" data-on-change="fac:rxn">
+                <option value="all">over the whole run</option>
+                <option value="between">between two times</option>
+              </select></label>
+              <span class="fac-with" id="facRxnBetween" hidden><input type="text" id="facRxnFrom" size="6" aria-label="From" data-on-input="fac:rxnTimes"> to <input type="text" id="facRxnTo" size="6" aria-label="To" data-on-input="fac:rxnTimes"> <select id="facRxnUnit" aria-label="The times’ unit" data-on-change="fac:rxn"><option value="h">h</option><option value="years">years</option></select></span>
+              <span class="fac-muted" id="facRxnRange" role="status"></span>
+              <span class="fac-end">
+                <button type="button" class="fac-btn secondary small fac-menu-btn" id="facRxnExportBtn" popovertarget="facRxnExport" aria-haspopup="menu" disabled>Export</button>
+                <div class="fac-menu" id="facRxnExport" popover role="menu" aria-label="Export the reactions">
+                  <button type="button" class="fac-menu-item" role="menuitem" data-on-click="fac:rxnCsv" data-hint="every reaction of the species">CSV</button>
+                  <button type="button" class="fac-menu-item" role="menuitem" data-on-click="fac:rxnXlsx" data-hint="and what each had done over time">Excel</button>
+                  <button type="button" class="fac-menu-item" role="menuitem" data-on-click="fac:rxnCopy" data-hint="every reaction of the species">Copy for a spreadsheet</button>
+                </div>
+                <span class="kvot-info-slot" data-info-key="pane:reactions"></span>
+              </span>
+            </div>
+            <p class="fac-empty" id="facRxnSay" role="status" hidden></p>
+            <div class="fac-rxn" id="facRxnResult" hidden>
+              <div class="fac-chart fac-rxn-list">
+                <h3 id="facRxnTitle"></h3>
+                <p class="fac-rxn-sum" id="facRxnSum"></p>
+                <div class="fac-table-wrap"><table class="fac-figtable" id="facRxnTable"></table></div>
+                <button type="button" class="fac-more" id="facRxnEvery" data-on-click="fac:rxnEvery"></button>
+                <p class="fac-muted" id="facRxnNote"></p>
+              </div>
+              <div class="fac-chart fac-rxn-chart">
+                <div class="fac-toolbar fac-how">
+                  <label>Draw <select id="facRxnDraw" data-on-change="fac:rxn">
+                    <option value="total">amounts, added up</option>
+                    <option value="rate">rates</option>
+                  </select></label>
+                  <label>time axis <select id="facRxnX" data-on-change="fac:rxn">
+                    <option value="TIMH">hours, log</option>
+                    <option value="TIMH-lin">hours, linear</option>
+                    <option value="TIMY">years, log</option>
+                    <option value="TIMY-lin">years, linear</option>
+                  </select></label>
+                  <label id="facRxnXMinWrap">from <input type="text" id="facRxnXMin" size="6" data-on-change="fac:rxn"> <span id="facRxnXMinUnit">h</span></label>
+                  <label><input type="checkbox" id="facRxnLog" data-on-change="fac:rxn"> log y</label>
+                </div>
+                <div class="plot" id="facRxnPlot"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <!-- compare -->
+        <section class="fac-pane" id="pane-compare" hidden>
+          <div class="fac-setup">
+            <div class="fac-toolbar">
+              <label>Run
+                <select id="facCmpMode" data-on-change="fac:cmpMode">
+                  <option value="scenarios">several scenarios</option>
+                  <option value="setting">this case at several values of a setting</option>
+                  <option value="tolerance">this case at several tolerances</option>
+                </select>
+              </label>
+              <span class="fac-end"><span class="kvot-info-slot" data-info-key="cmp:setup"></span></span>
+            </div>
+            <!-- The scenarios as buttons, and what the one pointed at is on the line under them. -->
+            <div id="facCmpScenarios">
+              <div class="fac-scn-rows"></div>
+              <p class="fac-muted" id="facCmpSay">Point at a scenario to read what it is.</p>
+            </div>
+            <div class="fac-toolbar" id="facCmpSetting" hidden>
+              <label>Setting <select id="facCmpName" data-on-change="fac:cmpName"></select></label>
+              <label class="fac-wide">values <input type="text" id="facCmpValues" spellcheck="false" autocomplete="off" placeholder="57, 100, 238 or 10 .. 1000 log 5" data-on-input="fac:cmpValues" data-on-keydown="fac:cmpSetupKey"></label>
+            </div>
+            <div class="fac-toolbar" id="facCmpTolerance" hidden>
+              <label class="fac-wide">Relative tolerances <input type="text" id="facCmpTols" spellcheck="false" autocomplete="off" placeholder="1e-5, 1e-6, 1e-7" data-on-input="fac:cmpTols" data-on-keydown="fac:cmpSetupKey"></label>
+            </div>
+            <div class="fac-setup-go">
+              <p class="fac-muted" id="facCmpNote"></p>
+              <span class="fac-muted" id="facCmpProgress" role="status"></span>
+              <label class="fac-check inline" id="facCmpKeepWrap" hidden><input type="checkbox" id="facCmpKeep" data-on-change="fac:cmpKeep"> keep the runs below</label>
+              <button type="button" class="fac-btn" id="facCmpRun" data-on-click="fac:cmpRun">Run</button>
+            </div>
+          </div>
+
+          <div class="fac-toolbar">
+            <span class="fac-toolbar" id="facCmpShown" hidden>
+              <label>Read off <select id="facCmpFigure" data-on-change="fac:cmpFigure">
+                <option value="end">at the end</option>
+                <option value="max">highest, and when</option>
+                <option value="min">lowest, and when</option>
+                <option value="at">at a time</option>
+                <option value="gone">when it is down to a share of its highest</option>
+              </select></label>
+              <span class="fac-with" id="facCmpAtWrap" hidden><input type="text" id="facCmpAt" size="6" aria-label="The time" data-on-input="fac:cmpAt"> <select id="facCmpAtUnit" aria-label="The time’s unit" data-on-change="fac:cmpFigure"><option value="h">h</option><option value="years">years</option></select></span>
+              <span class="fac-with" id="facCmpShareWrap" hidden><input type="text" id="facCmpShare" size="4" aria-label="The share, in per cent" data-on-input="fac:cmpAt"> %</span>
+              <label>compared with <select id="facCmpRef" data-on-change="fac:cmpRef"></select></label>
+            </span>
+            <span class="fac-muted" id="facCmpReading" role="status"></span>
+            <span class="fac-end">
+              <button type="button" class="fac-btn secondary small" id="facCmpAdd" data-on-click="fac:cmpAdd" hidden>Add the run on Charts</button>
+              <button type="button" class="fac-btn secondary small" data-on-click="fac:cmpOpen">Open results…</button>
+              <button type="button" class="fac-btn secondary small" id="facCmpClear" data-on-click="fac:cmpClear" hidden>Clear</button>
+              <button type="button" class="fac-btn secondary small fac-menu-btn" id="facCmpExportBtn" popovertarget="facCmpExport" aria-haspopup="menu" hidden>Export</button>
+              <div class="fac-menu" id="facCmpExport" popover role="menu" aria-label="Export the comparison">
+                <button type="button" class="fac-menu-item" role="menuitem" data-on-click="fac:cmpCsv" data-hint="the list, in full figures">CSV</button>
+                <button type="button" class="fac-menu-item" role="menuitem" data-on-click="fac:cmpXlsx" data-hint="and the settings, and each quantity over time">Excel</button>
+                <button type="button" class="fac-menu-item" role="menuitem" data-on-click="fac:cmpCopy" data-hint="the list">Copy for a spreadsheet</button>
+              </div>
+              <span class="kvot-info-slot" data-info-key="cmp:list"></span>
+            </span>
+          </div>
+          <input type="file" id="facCmpFile" accept=".prn,.csv,.tsv,.txt,.out,.dat,.xlsx,.xlsm,.xlsb,.xls" multiple hidden data-on-change="fac:cmpFiles">
+
+          <p class="fac-verdict" id="facCmpVerdict" hidden></p>
+          <div class="fac-table-wrap fac-cmp-wrap"><table class="fac-cmp" id="facCmpTable" aria-label="The runs side by side"></table></div>
+          <p class="fac-empty" id="facCmpEmpty">Nothing to compare yet. Choose what to run above and press <em>Run</em>, or add what you have: the run that is on <em>Charts</em>, or results made elsewhere, such as FACSIMILE&rsquo;s own print streams, a CSV or an Excel file with a column of times.</p>
+
+          <div class="fac-toolbar fac-how" id="facCmpHow" hidden>
+            <label>Draw <select id="facCmpDraw" data-on-change="fac:cmpDraw">
+              <option value="time">over time</option>
+              <option value="apart">over time, as % off one of them</option>
+              <option value="by">against the setting</option>
+            </select></label>
+            <label id="facCmpXWrap">time axis <select id="facCmpX" data-on-change="fac:cmpDraw">
+              <option value="TIMH">hours, log</option>
+              <option value="TIMH-lin">hours, linear</option>
+              <option value="TIMY">years, log</option>
+              <option value="TIMY-lin">years, linear</option>
+            </select></label>
+            <label id="facCmpXMinWrap">from <input type="text" id="facCmpXMin" size="6" data-on-change="fac:cmpDraw"> <span id="facCmpXMinUnit">h</span></label>
+            <label id="facCmpLogWrap"><input type="checkbox" id="facCmpLog" data-on-change="fac:cmpDraw"> log amounts</label>
+            <span class="fac-end"><select id="facCmpAddQ" aria-label="Add a quantity" data-on-change="fac:cmpAddQ"></select></span>
+          </div>
+          <div class="fac-cmp-charts" id="facCmpCharts" hidden></div>
         </section>
 
         <!-- model -->
         <section class="fac-pane" id="pane-model">
           <div class="fac-editor">
             <div class="fac-toolbar">
-              <button type="button" class="fac-btn small" data-on-click="fac:applyModel">Apply changes</button>
-              <label class="fac-check inline"><input type="checkbox" id="facSyntax" checked data-on-change="fac:syntaxToggle"> colour the syntax</label>
-              <span class="kvot-info-slot" data-info-key="pane:model"></span>
-              <span class="fac-muted">Edit the settings, equations and reactions here; <em>Apply</em> compiles the text (it is also compiled before a run). The text is checked as you type, and a line you are still writing is reported quietly and never selected. Syntax is described under <em>Help</em>.</span>
+              <label>Section <select id="facSection" data-on-change="fac:goSection"></select></label>
+              <button type="button" class="fac-btn secondary small" id="facFindToggle" data-on-click="fac:findToggle" aria-expanded="false" aria-controls="facFind">Find</button>
+              <span class="fac-muted">Edit the settings, the equations and the reactions here. The text is checked as you type.</span>
+              <span class="fac-end">
+                <button type="button" class="fac-btn small" data-on-click="fac:applyModel">Apply changes</button>
+                <span class="kvot-info-slot" data-info-key="pane:model"></span>
+              </span>
+            </div>
+            <div class="fac-toolbar fac-how">
+              <label><input type="checkbox" id="facSyntax" checked data-on-change="fac:syntaxToggle"> colour the syntax</label>
+              <label><input type="checkbox" id="facLines" checked data-on-change="fac:linesToggle"> line numbers</label>
+            </div>
+            <!-- Find and Replace in the model text (facsimile-ui-edit.js): Find on the bar above and Ctrl+F in the text show it. -->
+            <div class="fac-find" id="facFind" role="search" aria-label="Find in the model text" data-on-keydown="fac:findKey" hidden>
+              <span>
+                <input type="text" id="facFindWhat" class="fac-find-field" placeholder="Find" aria-label="Find in the model text"
+                  spellcheck="false" autocomplete="off" autocapitalize="off" data-on-input="fac:findTyped">
+                <span class="fac-find-count" id="facFindCount" role="status"></span>
+                <button type="button" class="fac-find-step" id="facFindPrev" data-on-click="fac:findStep" data-by="-1" aria-label="The match before">
+                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 5-5 5 5"/></svg>
+                </button>
+                <button type="button" class="fac-find-step" id="facFindNext" data-on-click="fac:findStep" data-by="1" aria-label="The next match">
+                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 6 5 5 5-5"/></svg>
+                </button>
+              </span>
+              <span>
+                <label class="fac-check inline"><input type="checkbox" id="facFindCase" data-on-change="fac:findOption"> match case</label>
+                <label class="fac-check inline"><input type="checkbox" id="facFindWord" data-on-change="fac:findOption"> whole words</label>
+              </span>
+              <span>
+                <input type="text" id="facFindBy" class="fac-find-field" placeholder="Replace with" aria-label="Replace with"
+                  spellcheck="false" autocomplete="off" autocapitalize="off">
+                <button type="button" class="fac-btn secondary small" id="facFindReplace" data-on-click="fac:findReplace">Replace</button>
+                <button type="button" class="fac-btn secondary small" id="facFindAll" data-on-click="fac:findAll">Replace all</button>
+              </span>
+              <span class="fac-end">
+                <span class="kvot-info-slot" data-info-key="model:find"></span>
+                <button type="button" class="fac-x" id="facFindClose" data-on-click="fac:findClose" aria-label="Close Find">×</button>
+              </span>
             </div>
             <div class="fac-code-box" id="facCodeBox">
-              <pre class="fac-code-hl" id="facHighlight" aria-hidden="true"><code></code></pre>
-              <textarea id="facModelText" spellcheck="false" wrap="off" data-on-input="fac:modelEdited"
-                data-on-keyup="fac:modelCaret" data-on-click="fac:modelCaret" data-on-blur="fac:modelCaret"></textarea>
+              <div class="fac-code-lines" id="facLineNos" aria-hidden="true"><div></div></div>
+              <div class="fac-code-area">
+                <pre class="fac-code-hl" id="facHighlight" aria-hidden="true"><code></code></pre>
+                <textarea id="facModelText" spellcheck="false" wrap="off" aria-label="The model text" data-on-input="fac:modelEdited"
+                  data-on-keyup="fac:modelCaret" data-on-click="fac:modelCaret" data-on-blur="fac:modelCaret"></textarea>
+              </div>
             </div>
             <div class="fac-editor-info" id="facModelInfo"></div>
           </div>
@@ -431,7 +672,7 @@
           <div class="fac-jac">
             <div>
               <canvas id="facJacCanvas" width="504" height="504"></canvas>
-              <div class="fac-jac legend hover" id="facJacHover">&nbsp;</div>
+              <div class="legend hover" id="facJacHover">&nbsp;</div>
             </div>
             <div class="legend" id="facJacInfo"></div>
           </div>
@@ -457,74 +698,104 @@
 
         <!-- help -->
         <section class="fac-pane fac-help" id="pane-help" hidden>
+          <!-- The sections in a column beside the text, and the places a search finds (facsimile-ui-help.js; what is found is rtm-help-find.js's). -->
+          <div class="fac-help-cols">
+          <div class="fac-help-side" id="facHelpSide">
+            <div class="fac-help-find">
+              <input type="text" id="facHelpFind" class="fac-find-field" placeholder="Search the Help" aria-label="Search the Help"
+                inputmode="search" spellcheck="false" autocomplete="off" autocapitalize="off"
+                aria-controls="facHelpHits" data-on-input="fac:helpTyped" data-on-keydown="fac:helpKey">
+              <span class="kvot-info-slot" data-info-key="help:search"></span>
+            </div>
+            <p class="fac-muted fac-help-said" id="facHelpSaid" role="status"></p>
+            <button type="button" class="fac-more fac-help-toc-toggle" id="facHelpTocToggle" data-on-click="fac:helpToc"
+              aria-expanded="false" aria-controls="facHelpToc">Sections</button>
+            <nav class="fac-help-toc" id="facHelpToc" aria-label="The Help’s sections"></nav>
+            <div class="fac-help-hits" id="facHelpHits" hidden></div>
+          </div>
+          <article class="fac-help-text" id="facHelpText" tabindex="-1">
           <h3 id="help-about">What this page does</h3>
           <p>It integrates the gas-phase radiolysis and steel-corrosion model of an intact spent-fuel canister that was written in FACSIMILE for SKB (report TR-22-15) and later ported to Python. The reaction system, the constants and the case settings are a text file you can edit in the <em>Model</em> tab; the settings column shows the values from its <code>&lt;SETTINGS&gt;</code> section, and the <em>Scenario</em> list fills them with the cases of the study. Choosing one also says where that case is defined: cases 1–22 are Table 3-1 of <a href="https://www.skb.com/publication/2500612/TR-22-15.pdf" target="_blank" rel="noopener noreferrer">SKB TR-22-15</a>, with the section that presents its results; the rest are variants that come with the FACSIMILE model files rather than the report, and say so instead of borrowing a citation. The reference travels with the run into the HDF5 file and the spreadsheet.</p>
           <p>Everything runs in your browser. The text is compiled into JavaScript for the right-hand side and for its Jacobian, and the system of stiff ordinary differential equations is solved with a variable-order multistep method of orders 1–5 — the numerical differentiation formulas, or the plain backward differentiation formulas.</p>
           <p>The button at the right end of the tabs gives the page the whole window, without the site’s header and footer; the kvot mark at the left of the tabs then goes to the home page, and the switch beside the button changes between light and dark. The page remembers the choice.</p>
 
-          <h3 id="help-jacobian">The Jacobian</h3>
-          <p>A stiff solver needs the matrix <code>df/dy</code> repeatedly. Instead of estimating it with finite differences (one evaluation of the whole model per species), it is derived from the equations when the text is compiled: every expression is emitted together with its derivative with respect to each species it depends on, so a rate constant that contains the third-body concentration <code>M</code> contributes to the columns of the six species in <code>M</code>, and a switch such as <code>ramp</code> contributes its true slope rather than the artefact a difference across its kink gives. Which entries can be non-zero is known before any number is computed, so the matrix is stored and factorised as a sparse matrix (compressed column storage, Gilbert–Peierls LU with a reverse Cuthill–McKee ordering). Whether the sparse factorisation is used is decided from its measured fill: for this model of 63 species the factor fills in to more than a third of the dense matrix, and a dense LU is then cheaper. The <em>Jacobian</em> tab shows the pattern, and <em>Check Jacobian</em> compares the analytic entries with finite differences.</p>
-          <p>Two details of the Newton iteration matter for this model. The corrections are computed in variables scaled by <code>max(|y|, atol/rtol)</code>, because the concentrations span forty orders of magnitude and an unscaled factorisation gets the trace species wrong. And at least two Newton iterations are taken per step: the relative-humidity switch on the corrosion rate turns on over one part in 10<sup>7</sup> of the humidity, and a Jacobian formed one step earlier can damp the first correction by a factor 10<sup>6</sup> while the residual is far from zero.</p>
+          <h3 id="help-using">Using the page</h3>
+          <h4 id="help-panel">The panel on the left</h4>
+          <p>The scenario, the model file, the case settings and the solver’s, each under a heading that folds it away. <em>Run</em>, <em>Stop</em> and <em>Check Jacobian</em> sit at the foot and stay there whatever is scrolled past them, with the status line under them. While anything runs, here or on the <em>Compare</em> tab, the title of the browser’s tab says how far it has come; where it ends while you are elsewhere, the title says how it ended until you are back. Drag the edge between the panel and this area to give either more of the page, or move it with the arrow keys once it has the keyboard; a double-click, or Enter, puts it back. Its width and what is folded are remembered between visits. In a narrow window the panel stands over this area and shows the scenario and the buttons; <em>Settings</em> opens the rest of it.</p>
+          <p>The results are always those of the last run. Once the panel or the text says something else, a line over them tells what they are of and what has changed since, with a button that runs the case as it now is.</p>
 
-          <h3>Differences from the FACSIMILE original</h3>
+          <h4 id="help-charts">Charts and figures</h4>
+          <p>The <em>Charts</em> tab draws the last run: temperature, pressure and dose rate; water, relative humidity, oxygen and corrosion; the amounts of the main species; and a selection of your own. On a log axis of time, <em>time from</em> says where it starts, and the points before it are left out. On a log axis of amounts, <em>down to</em> says where it ends; left empty, that is 24 powers of ten under the highest value. An event is a dotted line labelled with what it changed. The button that appears over a chart as it is pointed at saves it as a picture.</p>
+          <p><em>In figures</em> has the main quantities at the start, at their highest and at the end, with when they were highest. <em>How settled are these?</em> sets the Compare tab up to run the case at several tolerances.</p>
+          <p>The <em>Table</em> tab has the same run as numbers: the main quantities, those ticked on Charts, the outputs, the species, or everything, at rows spread evenly in the logarithm of time or at every step. Its heading and its times stay in sight as it is scrolled.</p>
+
+          <h4 id="help-reactions">What each reaction did</h4>
+          <p>The <em>Reactions</em> tab answers a question the curves do not: which reactions made a species in the last run, and which used it. Choose the species, and the whole run or two times in it. The list has every reaction that made it, the largest first, and every one that used it, with how much in moles in the canister and the share of all that was made or used. The chart draws the largest over time, added up or as rates; a whole line makes the species, a broken one uses it.</p>
+          <p>The amounts are the reactions’ rates added up over the steps of the run. What was made less what was used is then the change in what there is of the species, which the page checks, and it says so where the two are more than a thousandth of the turnover apart. A reaction that goes both ways counts by its net.</p>
+          <p>Two things to keep in mind. A pair of reactions that undo one another, such as an ion taking up a water molecule and letting it go again, can each turn over many times what there ever is of the species: it is what is left of the two that matters. And the anoxic corrosion of the steel is switched by the humidity within one part in ten million, finer than the solver settles the humidity, so its rate read off the steps is the full one at some and nothing at the next. For a reaction like that, and for one that goes both ways so fast that its net rate is the little left of two large numbers, the amount is taken from the balance of a species it uses or makes, and the list says so.</p>
+
+          <h4 id="help-compare">Several runs side by side</h4>
+          <p>The <em>Compare</em> tab runs the model in the editor several times over with one thing different each time, and lays the runs side by side. What can differ:</p>
           <ul>
-            <li>Rate constants are evaluated at the current temperature; FACSIMILE computed them once at the initial temperature.</li>
-            <li>Constants carry more digits (Avogadro's number, the gas constants, 365.25 days per year).</li>
-            <li id="help-h2opair"><strong>Liquid water is a setting</strong>, <code>H2OPAIR</code> in the case settings. At <em>0</em>, the default, liquid water is not a separate species: the state <code>H2O</code> holds all water and the part above the saturation concentration <code>H2OEQ</code> is liquid (the <code>@H2O = min(H2O, H2OEQ)</code> line), which asserts saturation directly. At <em>1</em> you get FACSIMILE's own treatment instead: a separate liquid species <code>H2OLIQ</code> and the fast pair it used, condensation first order in the vapour and evaporation zeroth order at <code>1E6·H2OEQ</code>, switched off once the liquid is gone. The two hold <code>H2O</code> at <code>H2OEQ</code> by different means and agree when the answer has converged — on the 500-year 13g case both give 65.94 g of water at <code>rtol</code> 10<sup>−8</sup> — but not before it has: at the tolerance this page starts with they read 65.93 g and 63.00 g, for the reason given under the solver comparison. Choosing a scenario puts <code>H2OPAIR</code> back to 0, because that is the model the published cases were run with.</li>
-            <li>A negative concentration is read as zero in the rate laws (the same as the Python port), and the solver projects a species that a step has left negative back onto zero.</li>
-            <li>The gas density uses FACSIMILE's molar masses for NO<sub>2</sub> (44) and HNO<sub>2</sub> (45) so that the ppm outputs match the reports.</li>
+            <li><strong>the scenario</strong>: each one chosen is the text with that scenario’s settings put in. A model you have edited keeps its edits under every one of them.</li>
+            <li><strong>a setting</strong>: the case in the panel with one of its settings at each value of a list, <code>57, 100, 238</code>, or of a range, <code>10 .. 1000 log 8</code> or <code>0 .. 1 lin 5</code>.</li>
+            <li><strong>the relative tolerance</strong>, to see which figures have settled.</li>
           </ul>
-          <p>Against the Python port the engine agrees to 0.1 % or better for the amounts of O<sub>2</sub>, H<sub>2</sub>, NH<sub>3</sub>, HNO<sub>3</sub>, HNO<sub>2</sub> and H<sub>2</sub>O<sub>2</sub> while oxygen is consumed and the gas chemistry develops. In the phase where corrosion is throttled by the humidity switch the two integrators follow the same water curve to within a few per cent, and both agree with the FACSIMILE run of case 13g on the water left after 500 years. A 500-year case takes one or two seconds here; the Python port needed minutes because it differenced its Jacobian.</p>
+          <p>All of them are run by the method and at the tolerance the panel has, so that a difference between two scenarios is theirs and not the tolerance’s; a scenario chosen in the panel brings a tolerance of its own, and here it does not. Up to four are run at a time, beside the page’s own Run, and at most sixty in one go.</p>
+          <p>The list has a row for each run with the figure asked for: at the end, at its highest or lowest, at a time, or the time it is down to a share of its highest. <em>Compared with</em> takes one of them to hold the others against: how far off it each is stands under every figure, and the charts can draw that over time. There is a chart for each quantity, with an axis of its own, and <em>add a quantity</em> adds another. Where a setting was varied, the charts can draw the figure against the setting instead of the runs against time. A press on a heading puts the runs in order, a tick takes a line off the charts, pointing at a row leaves its line alone, and a name can be typed over.</p>
+          <p><em>Add the run on Charts</em> puts the last Run on the list as it is. <em>Open results…</em>, or dropping files on the page, reads results made elsewhere: the print streams FACSIMILE writes (<code>.prn</code>), a CSV or an Excel file, this page’s own among them. A file has to have a heading and a column of times called <code>TIMS</code>, <code>TIMH</code> or <code>TIMY</code>, for seconds, hours or years; the other columns are matched to the model’s outputs by name. Files with the same times are taken as one run, since FACSIMILE prints one as several. <em>Export</em> writes the list as CSV, or an Excel file that also has the settings of every run and a sheet for each quantity with the runs at the same times. The runs are gone when the page is closed; how the tab is set up is kept.</p>
 
-          <h3 id="help-apply">Which settings apply</h3>
-          <p>The solver settings on the left are not all read by every method, and the ones that are not are hidden with a line underneath saying which. <em>Maximum</em> and <em>minimum order</em> mean nothing to a one-step method such as Rodas5P or KenCarp4 — only the multistep formulas have an order to cap. A Rosenbrock method has no nonlinear iteration to give a <em>Newton tolerance</em> to, and its Jacobian is part of the method rather than an optimisation, so it is re-formed every step and there is no age to set. RadauIIA5 measures its error against Hairer's own transformed tolerances, in a norm of its own. An explicit method — Dormand–Prince, Tsit5, Vern7 — forms no matrix and reads no Jacobian, and FBDF by GMRES forms no matrix either. <em>Norm control</em> is the NDF's alone, and <em>Auto</em> reads what the NDF reads, since the NDF is what it hands the stiff part of a run to.</p>
-          <p>Three settings deserve a word because they are not all-or-nothing.</p>
-          <ul>
-            <li id="help-clamp"><strong>Reading negatives as zero</strong> is not a solver setting at all. It changes the generated rate laws, so it is built into the derivative and the Jacobian that every solver is handed, and it applies to all of them identically.</li>
-            <li><strong>Keeping every species non-negative</strong> is three things at once, and the methods do different amounts of it. <em>NDF</em>, with its BDF formulas or without, and <em>Rosenbrock 2-3</em> do all three: they damp the derivative so that a species at zero cannot be pushed below it, fold the size of any violation into the error test, and project the accepted step back. <em>Dormand–Prince</em> does the last two, since an explicit method's stages would straddle the kink a damped derivative makes. The <em>Julia ports</em> project only, and <em>Auto</em> does that while it is explicit and all three once it is on the NDF. The panel says which you are getting.</li>
-            <li id="help-kappa"><strong>The Newton tolerance</strong> κ is how closely each stage is solved, as a share of one unit of the integration tolerance. It is not a cosmetic knob: at 1/100, which is what SciML uses, the left-over iteration error in an ESDIRK's stages is enough to corrupt its embedded error estimate, and the step-size controller then acts on a corrupted number. The default here is 1/1000, which on the standard stiff test problems is both more accurate and cheaper.</li>
-          </ul>
-          <p>What each method reads is declared in the code that hands the settings over, which is the only place the answer stays honest.</p>
+          <h4 id="help-settled">How settled a figure is</h4>
+          <p>A solver answers to a tolerance, and a figure is known no better than what is left of it when the tolerance is tightened. On <em>Compare</em>, <em>this case at several tolerances</em> runs the case at each and says, for every quantity shown, from which tolerance on it stays within 1 % of the tightest run’s. A quantity that is still off at the last tolerance but one has not settled, however sure its digits look.</p>
+          <p>In this model it matters for the water. Where the steel corrodes only above 60 % relative humidity, as in cases 10a, 13f, 13g and 13g-fac, the canister rests for centuries at the edge of that limit, and the water left after 500 years is settled only from a relative tolerance of 10<sup>−8</sup>; above it the figure can be off by a quarter, and differs from one browser to another. In the other scenarios the main amounts are within a tenth of a per cent of the tightest at the tolerance each comes with. <a href="#help-converged">The numbers for 13g</a> are further down.</p>
 
-          <h3 id="help-julia">The other methods</h3>
-          <p>The method menu is Kompartment's, under each method's own name. Three of them come with the solver core this page shares with Kompartment and the reactive transport page: <em>Auto</em>, <em>Rosenbrock 2-3</em> and <em>Dormand–Prince 4-5</em>. The rest are ported into JavaScript from <a href="https://docs.sciml.ai/DiffEqDocs/stable/" target="_blank" rel="noopener noreferrer">DifferentialEquations.jl</a>: its default algorithm, <em>DefaultODEAlgorithm</em>, and <em>FBDF</em>, <em>FBDF by GMRES</em>, <em>QNDF</em>, <em>Rodas5P</em>, <em>Rosenbrock23</em>, <em>RadauIIA5</em>, <em>KenCarp4</em>, <em>TRBDF2</em>, <em>Tsit5</em> and <em>Vern7</em>. They are a package of their own — the sources are under <code>resources/js/ode/julia/</code> with their own tests and README — and they are plain JavaScript: nothing is downloaded and they work offline exactly as the built-in NDF does.</p>
-          <p id="help-auto"><strong>Auto</strong> starts on an explicit method — Tsit5, or Vern7 below a relative tolerance of 10<sup>−5</sup> — and watches every step for stiffness, as DifferentialEquations.jl's default does. Once it finds it, the NDF takes the rest of the run, and every segment after the next event as well. A model that never turns stiff stays explicit throughout. The explicit start works at a tenth of the tolerances and lands on every corner of the tables the model reads at the clock — here the temperature profile — because its error test is on the ends of its steps and a long step across a change of slope can be right at both ends and wrong between; for the same reason it reads the model's output times off its own interpolant rather than off a cubic between its steps. A model with algebraic variables is the NDF's from the start. <em>DefaultODEAlgorithm</em> is the same start as DifferentialEquations.jl has it, switching to a stiff method of its own — Rosenbrock23 up to 50 species, FBDF up to 500, FBDF by GMRES above — and back when the stiffness passes; it is there to compare with Julia, and Kompartment measured Auto the faster of the two at every size of model.</p>
-          <p><strong>Which does what.</strong> <em>Rosenbrock 2-3</em> is Shampine and Reichelt's Rosenbrock pair, one Jacobian and one factorisation a step and no Newton iteration, and <em>Rosenbrock23</em> is the same method as DifferentialEquations.jl runs it. <em>Dormand–Prince 4-5</em>, <em>Tsit5</em> and <em>Vern7</em> are explicit Runge–Kutta pairs of orders 5, 5 and 7: no Jacobian at all, cheap on a smooth model that is not stiff, and on a stiff one held at the edge of their stability. <em>FBDF by GMRES</em> solves FBDF's Newton iterations without forming a matrix, which is what DifferentialEquations.jl's default does above 500 states. <em>QNDF</em> is the same method as this page's own <em>NDF</em> — the same numerical differentiation formulas, the same κ coefficients and the same backward-difference machinery — written by other people, so it is the most direct check there is on the built-in solver. Both have a <em>BDF formulas</em> switch under Advanced settings, which sets κ to zero throughout, and QNDF then runs as <em>QBDF</em>. That is what turns a numerical differentiation formula back into a plain backward differentiation formula, so running either with the switch on and off shows exactly what those terms are worth on a given problem. <em>FBDF</em> is a close relative: a multistep formula of variable order that reuses one matrix factorisation across many steps, which is what makes it cheap on a system this size. <em>RadauIIA5</em> is fully implicit and suffers the least from stiffness, so it is the one to believe when two others disagree. <em>KenCarp4</em> and <em>TRBDF2</em> are diagonally implicit and cheap at moderate and loose tolerances. <em>Rosenbrock</em> methods like <em>Rodas5P</em> take one linear solve per stage and no nonlinear iteration at all, so there is nothing that can fail to converge.</p>
-          <p><strong>On this model, in particular.</strong> The 500-year case 13g at the page's defaults, timed in Node on the development machine:</p>
-          <table class="fac-table-small">
-            <thead><tr><th>solver</th><th>steps</th><th>rejected</th><th>seconds</th><th>water left (g)</th></tr></thead>
-            <tbody>
-              <tr><td>NDF</td><td>5 665</td><td>1 600</td><td>0.4</td><td>42.18</td></tr>
-              <tr><td>BDF</td><td>5 519</td><td>1 483</td><td>0.4</td><td>65.20</td></tr>
-              <tr><td>Auto</td><td>4 990</td><td>1 295</td><td>0.4</td><td>59.45</td></tr>
-              <tr><td>QNDF</td><td>14 358</td><td>22 002</td><td>10</td><td>65.94</td></tr>
-              <tr><td>KenCarp4</td><td>12 701</td><td>30 846</td><td>15</td><td>65.94</td></tr>
-              <tr><td>TRBDF2</td><td>31 335</td><td>65 838</td><td>31</td><td>65.94</td></tr>
-              <tr><td>DefaultODEAlgorithm</td><td>104 134</td><td>130 442</td><td>70</td><td>65.93</td></tr>
-              <tr><td>FBDF</td><td>109 545</td><td>139 832</td><td>73</td><td>65.94</td></tr>
-            </tbody>
+          <h4 id="help-model-tab">The model text</h4>
+          <p>The <em>Model</em> tab is the whole model as a text: <em>Section</em> goes to one of its sections and says which the cursor is in. It is checked as you type. A line you are still writing is reported quietly; left alone, it is an error, its number is marked and a button takes the cursor to it.</p>
+          <p><em>Colour the syntax</em> paints comments, section headings, numbers, function names and the words that mean something where they stand: <code>kf</code> and <code>rate</code> in a reaction, <code>down</code> and <code>stop</code> in an event, <code>log</code> and <code>lin</code> in a time list. It is a second copy of the text drawn underneath the box you are typing in, which is the only way a plain text area can be coloured while keeping its own undo, selection and cursor; turn it off for a very large model, or if the colours are in the way.</p>
+
+          <h4 id="help-find">Finding and replacing</h4>
+          <p><em>Find</em> on the Model tab, or Ctrl+F (⌘F on a Mac) with the keyboard in the text, opens a bar over it. What is typed is looked for at once and every place that has it is marked; the bar says how many there are and which one the search is at. Enter goes to the next and Shift+Enter to the one before. <em>Match case</em> tells <code>H</code> from <code>h</code>, and <em>whole words</em> finds <code>H2</code> where it stands alone and not in <code>H2O2</code>.</p>
+          <p><em>Replace</em> changes the match the search is at and goes on to the next; <em>Replace all</em> changes every one at once. With <em>match case</em> and <em>whole words</em> on, that is how a constant is given another name everywhere. A species with a line in <code>&lt;THERMO&gt;</code> has a name in the equations as well, <code>DG</code> before its own, for its Gibbs energy: change that one too. Undo in the text takes back Replace all in one step, but what was typed before it can then no longer be undone.</p>
+
+          <h4 id="help-keys">The keys</h4>
+          <p>On a Mac, ⌘ does what Ctrl does here.</p>
+          <table>
+            <tr><th>Keys</th><th>Where</th><th>What they do</th></tr>
+            <tr><td>Ctrl+Enter</td><td>anywhere</td><td>Run</td></tr>
+            <tr><td>Ctrl+S</td><td>anywhere</td><td>save the model text as a .fac file</td></tr>
+            <tr><td>Ctrl+F</td><td>in the model text</td><td>open Find, with what is selected in it</td></tr>
+            <tr><td>Enter, Shift+Enter</td><td>in Find</td><td>the next match, the one before; in <em>Replace with</em>, Enter replaces</td></tr>
+            <tr><td>F3, Shift+F3</td><td>in the model text or Find</td><td>the next match, the one before</td></tr>
+            <tr><td>Esc</td><td>in the model text or Find</td><td>close Find</td></tr>
+            <tr><td>Ctrl+/</td><td>in the model text</td><td>comment the line, or every line selected, or take the comment off again</td></tr>
+            <tr><td>← → Home End</td><td>on a tab</td><td>the other tabs</td></tr>
+            <tr><td>← → Home End, Enter</td><td>on the panel’s edge</td><td>its width; Enter puts it back</td></tr>
+            <tr><td>/</td><td>on the Help tab</td><td>search the Help</td></tr>
           </table>
-          <p>Auto took four Tsit5 steps before it found the model stiff, and DefaultODEAlgorithm fourteen before it went to FBDF. The rest do not finish the case at all. Rosenbrock 2-3 uses up its two million steps 140 years in, Rodas5P and Rosenbrock23 theirs about 13 years in, after ten minutes, and RadauIIA5 had not finished after fifteen. FBDF by GMRES, Dormand–Prince, Tsit5 and Vern7 do not get past the first microsecond: the explicit methods, and GMRES with nothing but a diagonal scaling to help it, are held there by the stiffness of the fast ions.</p>
-          <p><strong>Why the rejections.</strong> The absolute tolerance here is 10<sup>-30</sup> and the trace species sit forty orders of magnitude below the main ones, so the error test is asking for the impossible on components that hold nothing. This page's <code>NDF</code> gets through by accepting, up to five times in a row, a step at its smallest allowed size that has failed the error test anyway. <strong>That is a departure from the published method, not a feature of it</strong>: reaching the same point, a variable-order multistep code raises a tolerance-not-met error and returns the partial solution. Without the departure, three of the presets here stop early; with it, they finish, and the footer says in bold how many such steps were taken. The ported methods are handed the same escape, which is not theirs in Julia. Loosening the absolute tolerance, or choosing the root-mean-square norm instead of the maximum, makes all of them far cheaper and is worth trying before concluding a method is unsuitable.</p>
 
-          <p id="help-converged"><strong>Read the table for cost, not for accuracy.</strong> The water left after 500 years is not converged at the relative tolerance this page starts with. Run the 13g case at a sequence of tolerances and it goes:</p>
-          <table class="fac-table-small">
-            <thead><tr><th>rtol</th><th>10<sup>-4</sup></th><th>10<sup>-5</sup></th><th>10<sup>-6</sup></th><th>10<sup>-7</sup></th><th>10<sup>-8</sup></th><th>10<sup>-9</sup></th></tr></thead>
-            <tbody>
-              <tr><td>NDF</td><td>46.53</td><td>42.18</td><td>40.26</td><td>49.71</td><td>65.94</td><td>65.94</td></tr>
-              <tr><td>BDF</td><td>19.76</td><td>65.20</td><td>65.93</td><td>58.74</td><td>65.94</td><td>65.94</td></tr>
-            </tbody>
+          <h4 id="help-files">Files</h4>
+          <p><em>Save as .fac</em> writes the model text, and <em>Open…</em> reads one back. A file dropped anywhere on the page is opened for what it is: one ending in <code>.fac</code> or <code>.in</code> as a model, one at a time, so that something dropped by mistake does not replace the text; one or more ending in <code>.prn</code>, <code>.csv</code>, <code>.tsv</code>, <code>.out</code>, <code>.dat</code> or <code>.xlsx</code> as results, on the Compare tab. A <code>.txt</code> can be either, and what is in it decides.</p>
+          <p><em>Open…</em> and <em>Reset</em> replace the text there is. If that was more than a scenario as it comes, it is put aside first, and <em>Bring back</em> under the buttons lists the last five. They are kept in this browser between visits, as the text itself is, until <em>Forget</em> beside the list is pressed, which also drops what the tabs were set to for them; <em>Undo</em> has the texts back while the page is open. A text that Reset replaced comes back with the solver settings it had. To leave nothing of a model on a computer others use, press <em>Reset</em>, then <em>Forget</em>.</p>
+          <p>On the Table tab, <em>Export</em> writes the run as <strong>CSV</strong>, the table’s columns at every solver step; as <strong>Excel</strong>, with SETTINGS, DATA (the outputs) and STATES (the species) sheets in the layout of the Python port; or as <strong>HDF5</strong>, the whole run with its case and its model. <em>Copy for a spreadsheet</em> puts the rows on show on the clipboard. Where the model has a <code>&lt;TIMES&gt;</code> section and the tab is set to those times, the CSV and the Excel file have that grid instead, and the menu says so. A file is named after the case that was run: <code>canister_13g.xlsx</code>, or <code>canister_13g_DOSERI_57.xlsx</code> for a scenario with a setting changed.</p>
+
+          <h4 id="help-hdf5">Sending a run to the Data Browser</h4>
+          <p><em>View in Data Browser</em> on the Charts tab writes the run as an HDF5 file and opens it in the <a href="./rb.html">Data Browser</a> in a second tab. The bytes are handed straight across between the two tabs, so nothing is written to disk and nothing is uploaded. <em>Export</em>, <em>HDF5</em> on the Table tab writes the same file, for h5py or anything else that reads HDF5.</p>
+          <p><code>/Settings</code> and <code>/Constants</code> hold the case and what it works out to, a dataset for each setting and each constant, carrying its own <code>unit</code> and <code>description</code> — the same two attributes every other dataset in the file has, read the same way from the comment beside the value in the model text.</p>
+          <p>The file carries the run and the case that produced it:</p>
+          <table>
+            <tr><td><code>/time</code></td><td>the integration clock, in hours, which everything is plotted against</td></tr>
+            <tr><td><code>/Results</code></td><td>one series per <code>&lt;OUTPUTS&gt;</code> line, with the unit read off its comment</td></tr>
+            <tr><td><code>/Equations</code></td><td>one per <code>&lt;EQUATIONS&gt;</code> line: the rate constants, the Gibbs energies, the corrosion switches</td></tr>
+            <tr><td><code>/Rates</code></td><td>one per reaction that names its net rate</td></tr>
+            <tr><td><code>/Species</code></td><td>one per species, in mol/cm³</td></tr>
+            <tr><td><code>/Settings</code>, <code>/Constants</code></td><td>the case, and what it works out to, a dataset per setting and per constant</td></tr>
+            <tr><td><code>/Model</code></td><td>the model text and the reactions, so the file says what produced it</td></tr>
+            <tr><td><code>/Events</code></td><td>when an event fired and what it changed, where the case has one</td></tr>
           </table>
-          <p>From 10<sup>-8</sup> downwards both agree on 65.94 g and stay there, and the ported methods that finish the case land on it already at the defaults. Above it the NDF and the BDF scatter between 20 and 66 g, and not even monotonically. Water at 500 years sits on the far side of the corrosion switch and the relative humidity that drives it; small differences early decide which side of that threshold the run comes down on, and an agreement at a loose tolerance is partly luck. <strong>If the number matters, tighten the relative tolerance to 10<sup>-8</sup> and check it stops moving.</strong></p>
+          <p>Selecting <code>/Results</code>, <code>/Equations</code>, <code>/Rates</code> or <code>/Species</code> draws all of its series together, which is what the <code>IndexLists</code> attribute on it is for. The writer is a small one of the page’s own, so that it does not have to fetch 4.7 MB of WebAssembly in order to write a few hundred kilobytes.</p>
 
-          <h3 id="help-kept">How much of a run is kept</h3>
-          <p>The charts, the table and the exported files hold the solver's own steps, up to twenty thousand of them. Past that the run is thinned as it goes — every second point, then every fourth — so that a solver taking hundreds of thousands of steps cannot fill the machine's memory. The two ends of the run are always kept, and the footer says when it happened: <em>one in 32</em> beside the step count.</p>
-
-          <h3>The model tab</h3>
-          <p><em>Colour the syntax</em> paints comments, section headings, numbers, function names and the words that mean something where they stand — <code>kf</code> and <code>rate</code> in a reaction, <code>down</code> and <code>stop</code> in an event, <code>log</code> and <code>lin</code> in a time list. It is a second copy of the text drawn underneath the box you are typing in, which is the only way a plain text area can be coloured while keeping its own undo, selection and caret; turn it off for a very large model, or if the colours are in the way. The choice is remembered between visits.</p>
-
-          <h3>The panel on the left</h3>
-          <p>Drag the edge between the panel and this area to give either more of the page; double-click it to put it back. Each heading folds away what is under it. The width and what is folded are remembered between visits. <em>Run</em>, <em>Stop</em> and <em>Check Jacobian</em> sit at the foot of the panel and stay there whatever is scrolled past them, with the status line beside them.</p>
+          <h4 id="help-search">Finding something in this Help</h4>
+          <p>The column beside this text lists its sections, the one being read marked, and the box over it looks for words in every paragraph, list item, table row, listing and heading. Part of a word finds the word, capitals make no difference and a small digit is a digit; several words must all be in one place; words between double quotes are looked for as they stand. A section’s link has an address of its own, which opens the page there. In a narrow window a button over the text shows the sections.</p>
 
           <h3 id="help-model-file">The model file</h3>
           <p>A section starts with a line <code>&lt;NAME&gt;</code>. <code>#</code> starts a comment; FACSIMILE's <code>*</code> comment lines and trailing <code>;</code> are accepted. Names are case-sensitive; function names are not.</p>
@@ -555,7 +826,7 @@ RAB%K1%K2 : A + B = C</pre>
 dDUMO2 = 3*ROXID                           # in &lt;OUTPUTS&gt;
 GHNO3  = (deriv(HNO3) + deriv(HNO2) + deriv(NO2) + deriv(NO3) + deriv(NO))/DOSER</pre>
 
-          <h3>Algebraic variables</h3>
+          <h4 id="help-algebraic">Algebraic variables</h4>
           <p>A quantity given by an equation rather than by a rate of change goes in <code>&lt;ALGEBRAIC&gt;</code>, and the model becomes a differential-algebraic system: <em>M y′ = f</em>, with a zero on the diagonal of the mass matrix wherever a variable has a constraint instead of a derivative. Nothing about the method changes. The backward differentiation formulas were extended to these systems by Gear, they are what DASSL and SUNDIALS IDA are built on, and the formulas this page uses solve them in their original home too; substituting the difference quotient for <em>y′</em> leaves a system whose iteration matrix is <em>M − hγJ</em>, which is non-singular whenever the constraints determine the algebraic variables. A model with no <code>&lt;ALGEBRAIC&gt;</code> section hands over a mass matrix of ones and is solved by exactly the same arithmetic as before.</p>
           <pre># Robertson's problem, the usual index-1 test, in this form
 &lt;SPECIES&gt;
@@ -572,17 +843,18 @@ Y2 = , rf = 3.0E7*Y2*Y2</pre>
             <li><strong>Only the NDF</strong>, with its BDF formulas or without — and Auto, which hands such a model to the NDF from the start. The other methods take no mass matrix and would read a constraint residual as a rate of change, so they are refused rather than allowed to produce a wrong answer quietly.</li>
             <li><strong>Index 1.</strong> Each constraint must determine its own variable. If it does not, the iteration matrix is singular and the page says which variable and why, rather than reporting an arithmetic failure.</li>
           </ul>
-          <p>A worked example is in the repository at <code>facsimile/data/facsimile-langmuir.fac</code>: a gas consumed at a fixed rate with a surface whose coverage is in equilibrium with it at every instant. Open it with <em>Open…</em>, or drop it on the page. It uses all of this at once — an algebraic variable, a named rate, an output grid, an event value list and an event that stops the run — and everything in it has an exact answer to check against.</p>
+          <p>There is <button type="button" class="fac-more" data-on-click="fac:openExample" data-file="facsimile-langmuir.fac">an example to open</button>: a gas consumed at a fixed rate with a surface whose coverage is in equilibrium with it at every instant. It uses all of this at once — an algebraic variable, a named rate, an output grid, an event value list and an event that stops the run — and everything in it has an exact answer to check against.</p>
           <p>There is an example of the trade-off in the built-in model already. Setting <em>H2OPAIR</em> to 1 holds water at saturation with FACSIMILE's evaporation and condensation pair at a rate constant of a million, which is the usual way of avoiding a constraint; the default substitutes the saturation expression at compile time instead. An algebraic variable is the third way, and imposes it exactly.</p>
 
-          <h3 id="help-events">Events at a list of values</h3>
+          <h4 id="help-events">Events at a list of values</h4>
           <p>An event trigger written as <code>expression = v1 v2 v3</code> fires wherever the expression passes each of those values, and takes the same forms as <code>&lt;TIMES&gt;</code>, so <code>TIMY = 0 + 50 * 10</code> is every fifty years for five hundred. Adding <code>once</code> makes an event fire one time only. Those two together are FACSIMILE's WHEN and WHENEVER: the same command, differing only in whether the clause survives its first firing. Restarting the integration at an event, which FACSIMILE asked for with RESTART, is what this page always does.</p>
           <p>One limitation is worth stating, because it is shared with FACSIMILE and with most solvers and is invisible when it bites. A crossing is found from the sign of the expression at the two ends of a step, and located by searching the solver's own interpolant between them. When the trigger moves faster than the solution does the step is long while the expression is not, and two things go wrong: an excursion that goes out and comes back inside one step has the same sign at both ends and is not seen at all, and a crossing that is seen can be located on an interpolant too coarse to place it, so the reported time is wrong. On <code>sin(t)</code> against 0.9, left to itself, the second crossing comes out at 3.01 where it belongs at 2.02. The remedy for both is the maximum step size under the advanced solver settings: capping it makes the solver look more often and interpolate over less.</p>
 
-          <h3>Units</h3>
+          <h4 id="help-units">Units</h4>
           <p>Time in seconds, concentrations in mol/cm³, temperature in K, energies in cal/mol; bimolecular rate constants in cm³ mol<sup>−1</sup> s<sup>−1</sup> (the literature values in cm³ molecule<sup>−1</sup> s<sup>−1</sup> are multiplied by <code>NA</code>). Dose rates are given in Gy/h and converted to the 100 eV cm<sup>−3</sup> s<sup>−1</sup> unit the G-values need.</p>
 
-          <h3 id="help-solver">Solver settings</h3>
+          <h3 id="help-solving">The solver</h3>
+          <h4 id="help-solver">Solver settings</h4>
           <ul>
             <li id="help-tolerances"><strong>Tolerances.</strong> The error of each species is compared with <code>rtol·max(|y|, atol/rtol)</code>. The Python port used <code>atol</code> = 10<sup>−100</sup> and below, i.e. purely relative control down to nothing; 10<sup>−30</sup> mol/cm³ leaves species below that unresolved, which is where the physics stops mattering.</li>
             <li id="help-atol-species"><strong>Per-species absolute tolerance.</strong> One <code>SPECIES VALUE</code> a line, for the species that should not be judged against the single number above; everything unlisted keeps it. Every solver on the menu reads it — the error test has always weighed each species separately, and this is the only part of that weight which was one number for all sixty-three. Two things are worth knowing before reaching for it. <em>It does nothing for a species that is never small.</em> The weight is <code>max(|y|, atol/rtol)</code>, so at <code>rtol</code> 10<sup>−5</sup> and <code>atol</code> 10<sup>−30</sup> anything above 10<sup>−25</sup> is judged relatively and its <code>atol</code> never enters: setting water's to 10<sup>−40</sup> or to 10<sup>−12</sup> gives the same 5888 steps, to the step. <em>And relaxing the fast trace species — the obvious thing to do — backfires here.</em> Taking the five ions <code>E</code>, <code>HP</code>, <code>O2M</code>, <code>H3OP</code> and <code>NOP</code> from 10<sup>−30</sup> to 10<sup>−20</sup> costs 71 335 steps against 5888, with the Jacobian re-formed 24 234 times against 698. Raising a tolerance past a species' own magnitude makes it invisible to the error test, the step controller then asks for steps the Newton iteration cannot solve, and the run spends itself failing to converge and cutting back. On this model the error test on the fast ions is what was keeping the step inside the Newton's reach. The cost climbs gently to about 10<sup>−22</sup> and then runs away.</li>
@@ -597,25 +869,71 @@ Y2 = , rf = 3.0E7*Y2*Y2</pre>
             <li id="help-nonneg"><strong>Non-negative.</strong> Three things at once: the derivative of a species at or below zero may not take it lower, a step that leaves a species negative by more than the tolerance is rejected, and what is left below zero is projected back. On by default: with it every scenario of the study integrates in a second or two, whereas a trace species that has drifted a little below zero is exactly where the Newton iteration of a stiff solver comes to grief (the derivative of the clamped rate law is zero on that side). The Python port ran without it and paid in tolerance and time.</li>
           </ul>
 
-          <h3 id="help-files">Files</h3>
-          <p><em>Save as .fac</em> writes the model text; <em>Open…</em> reads one back, and so does dropping the file anywhere on the page. A dropped file is taken as a model only when it ends in <code>.fac</code>, <code>.txt</code> or <code>.in</code>, and only one at a time, so that something dropped by mistake does not replace the text in the editor. <em>Download Excel</em> writes SETTINGS, DATA (the outputs) and STATES (the species) sheets in the layout of the Python port; CSV writes the table's columns at every solver step. Where the model has a <code>&lt;TIMES&gt;</code> section and the Table tab is set to those times, all three write that grid instead, and the buttons say so.</p>
+          <h4 id="help-apply">Which settings apply</h4>
+          <p>The solver settings on the left are not all read by every method, and the ones that are not are hidden with a line underneath saying which. <em>Maximum</em> and <em>minimum order</em> mean nothing to a one-step method such as Rodas5P or KenCarp4 — only the multistep formulas have an order to cap. A Rosenbrock method has no nonlinear iteration to give a <em>Newton tolerance</em> to, and its Jacobian is part of the method rather than an optimisation, so it is re-formed every step and there is no age to set. RadauIIA5 measures its error against Hairer's own transformed tolerances, in a norm of its own. An explicit method — Dormand–Prince, Tsit5, Vern7 — forms no matrix and reads no Jacobian, and FBDF by GMRES forms no matrix either. <em>Norm control</em> is the NDF's alone, and <em>Auto</em> reads what the NDF reads, since the NDF is what it hands the stiff part of a run to.</p>
+          <p>Three settings deserve a word because they are not all-or-nothing.</p>
+          <ul>
+            <li id="help-clamp"><strong>Reading negatives as zero</strong> is not a solver setting at all. It changes the generated rate laws, so it is built into the derivative and the Jacobian that every solver is handed, and it applies to all of them identically.</li>
+            <li><strong>Keeping every species non-negative</strong> is three things at once, and the methods do different amounts of it. <em>NDF</em>, with its BDF formulas or without, and <em>Rosenbrock 2-3</em> do all three: they damp the derivative so that a species at zero cannot be pushed below it, fold the size of any violation into the error test, and project the accepted step back. <em>Dormand–Prince</em> does the last two, since an explicit method's stages would straddle the kink a damped derivative makes. The <em>Julia ports</em> project only, and <em>Auto</em> does that while it is explicit and all three once it is on the NDF. The panel says which you are getting.</li>
+            <li id="help-kappa"><strong>The Newton tolerance</strong> κ is how closely each stage is solved, as a share of one unit of the integration tolerance. It is not a cosmetic knob: at 1/100, which is what SciML uses, the left-over iteration error in an ESDIRK's stages is enough to corrupt its embedded error estimate, and the step-size controller then acts on a corrupted number. The default here is 1/1000, which on the standard stiff test problems is both more accurate and cheaper.</li>
+          </ul>
+          <p>What each method reads is declared in the code that hands the settings over, which is the only place the answer stays honest.</p>
 
-          <h3 id="help-hdf5">Sending a run to the Data Browser</h3>
-          <p><em>View in Data Browser</em> on the Charts tab writes the run as an HDF5 file and opens it in the <a href="./rb.html">Data Browser</a> in a second tab. The bytes are handed straight across between the two tabs, so nothing is written to disk and nothing is uploaded. <em>Download HDF5</em> on the Table tab writes the same file, for h5py or anything else that reads HDF5.</p>
-          <p><code>/Settings</code> and <code>/Constants</code> hold the case and what it works out to, a dataset for each setting and each constant, carrying its own <code>unit</code> and <code>description</code> — the same two attributes every other dataset in the file has, read the same way from the comment beside the value in the model text.</p>
-          <p>The file carries the run and the case that produced it:</p>
-          <table>
-            <tr><td><code>/time</code></td><td>the integration clock, in hours, which everything is plotted against</td></tr>
-            <tr><td><code>/Results</code></td><td>one series per <code>&lt;OUTPUTS&gt;</code> line, with the unit read off its comment</td></tr>
-            <tr><td><code>/Equations</code></td><td>one per <code>&lt;EQUATIONS&gt;</code> line: the rate constants, the Gibbs energies, the corrosion switches</td></tr>
-            <tr><td><code>/Rates</code></td><td>one per reaction that names its net rate</td></tr>
-            <tr><td><code>/Species</code></td><td>one per species, in mol/cm³</td></tr>
-            <tr><td><code>/Settings</code>, <code>/Constants</code></td><td>the case, and what it works out to, a dataset per setting and per constant</td></tr>
-            <tr><td><code>/Model</code></td><td>the model text and the reactions, so the file says what produced it</td></tr>
-            <tr><td><code>/Events</code></td><td>when an event fired and what it changed, where the case has one</td></tr>
+          <h4 id="help-julia">The other methods</h4>
+          <p>The method menu is Kompartment's, under each method's own name. Three of them come with the solver core this page shares with Kompartment and the reactive transport page: <em>Auto</em>, <em>Rosenbrock 2-3</em> and <em>Dormand–Prince 4-5</em>. The rest are ported into JavaScript from <a href="https://docs.sciml.ai/DiffEqDocs/stable/" target="_blank" rel="noopener noreferrer">DifferentialEquations.jl</a>: its default algorithm, <em>DefaultODEAlgorithm</em>, and <em>FBDF</em>, <em>FBDF by GMRES</em>, <em>QNDF</em>, <em>Rodas5P</em>, <em>Rosenbrock23</em>, <em>RadauIIA5</em>, <em>KenCarp4</em>, <em>TRBDF2</em>, <em>Tsit5</em> and <em>Vern7</em>. They are plain JavaScript: nothing is downloaded and they work offline exactly as the built-in NDF does.</p>
+          <p id="help-auto"><strong>Auto</strong> starts on an explicit method — Tsit5, or Vern7 below a relative tolerance of 10<sup>−5</sup> — and watches every step for stiffness, as DifferentialEquations.jl's default does. Once it finds it, the NDF takes the rest of the run, and every segment after the next event as well. A model that never turns stiff stays explicit throughout. The explicit start works at a tenth of the tolerances and lands on every corner of the tables the model reads at the clock — here the temperature profile — because its error test is on the ends of its steps and a long step across a change of slope can be right at both ends and wrong between; for the same reason it reads the model's output times off its own interpolant rather than off a cubic between its steps. A model with algebraic variables is the NDF's from the start. <em>DefaultODEAlgorithm</em> is the same start as DifferentialEquations.jl has it, switching to a stiff method of its own — Rosenbrock23 up to 50 species, FBDF up to 500, FBDF by GMRES above — and back when the stiffness passes; it is there to compare with Julia, and Kompartment measured Auto the faster of the two at every size of model.</p>
+          <p><strong>Which does what.</strong> <em>Rosenbrock 2-3</em> is Shampine and Reichelt's Rosenbrock pair, one Jacobian and one factorisation a step and no Newton iteration, and <em>Rosenbrock23</em> is the same method as DifferentialEquations.jl runs it. <em>Dormand–Prince 4-5</em>, <em>Tsit5</em> and <em>Vern7</em> are explicit Runge–Kutta pairs of orders 5, 5 and 7: no Jacobian at all, cheap on a smooth model that is not stiff, and on a stiff one held at the edge of their stability. <em>FBDF by GMRES</em> solves FBDF's Newton iterations without forming a matrix, which is what DifferentialEquations.jl's default does above 500 states. <em>QNDF</em> is the same method as this page's own <em>NDF</em> — the same numerical differentiation formulas, the same κ coefficients and the same backward-difference machinery — written by other people, so it is the most direct check there is on the built-in solver. Both have a <em>BDF formulas</em> switch under Advanced settings, which sets κ to zero throughout, and QNDF then runs as <em>QBDF</em>. That is what turns a numerical differentiation formula back into a plain backward differentiation formula, so running either with the switch on and off shows exactly what those terms are worth on a given problem. <em>FBDF</em> is a close relative: a multistep formula of variable order that reuses one matrix factorisation across many steps, which is what makes it cheap on a system this size. <em>RadauIIA5</em> is fully implicit and suffers the least from stiffness, so it is the one to believe when two others disagree. <em>KenCarp4</em> and <em>TRBDF2</em> are diagonally implicit and cheap at moderate and loose tolerances. <em>Rosenbrock</em> methods like <em>Rodas5P</em> take one linear solve per stage and no nonlinear iteration at all, so there is nothing that can fail to converge.</p>
+          <p><strong>On this model, in particular.</strong> The 500-year case 13g at the page's defaults, timed in Node on the development machine:</p>
+          <table class="fac-table-small">
+            <thead><tr><th>solver</th><th>steps</th><th>rejected</th><th>seconds</th><th>water left (g)</th></tr></thead>
+            <tbody>
+              <tr><td>NDF</td><td>4 836</td><td>1 188</td><td>0.4</td><td>49.22</td></tr>
+              <tr><td>BDF</td><td>5 386</td><td>1 346</td><td>0.4</td><td>64.52</td></tr>
+              <tr><td>Auto</td><td>5 076</td><td>1 303</td><td>0.5</td><td>65.37</td></tr>
+              <tr><td>QNDF</td><td>14 358</td><td>22 002</td><td>10</td><td>65.94</td></tr>
+              <tr><td>KenCarp4</td><td>12 701</td><td>30 846</td><td>15</td><td>65.94</td></tr>
+              <tr><td>TRBDF2</td><td>31 335</td><td>65 838</td><td>31</td><td>65.94</td></tr>
+              <tr><td>DefaultODEAlgorithm</td><td>104 134</td><td>130 442</td><td>70</td><td>65.93</td></tr>
+              <tr><td>FBDF</td><td>109 545</td><td>139 832</td><td>73</td><td>65.94</td></tr>
+            </tbody>
           </table>
-          <p>Selecting <code>/Results</code>, <code>/Equations</code>, <code>/Rates</code> or <code>/Species</code> draws all of its series together, which is what the <code>IndexLists</code> attribute on it is for. The writer is a small one (<code>resources/js/kvot-hdf5-write.js</code>), so the page does not have to fetch 4.7 MB of WebAssembly in order to write a few hundred kilobytes; what it writes is read back by h5py in the tests.</p>
-          <p class="muted">Sources: the FACSIMILE model files skbcanister11b/13g/16x.fac and the Python port skbcanister.py of the SKB TR-22-15 study; the built-in solver implements the numerical differentiation formulas of Shampine and Reichelt; thermodynamic data from the CHEMKIN data base (SAND87-8215B).</p>
+          <p>Auto took four Tsit5 steps before it found the model stiff, and DefaultODEAlgorithm fourteen before it went to FBDF. The rest do not finish the case at all. Rosenbrock 2-3 uses up its two million steps 140 years in, Rodas5P and Rosenbrock23 theirs about 13 years in, after ten minutes, and RadauIIA5 had not finished after fifteen. FBDF by GMRES, Dormand–Prince, Tsit5 and Vern7 do not get past the first microsecond: the explicit methods, and GMRES with nothing but a diagonal scaling to help it, are held there by the stiffness of the fast ions.</p>
+          <p><strong>Why the rejections.</strong> The absolute tolerance here is 10<sup>-30</sup> and the trace species sit forty orders of magnitude below the main ones, so the error test is asking for the impossible on components that hold nothing. This page's <code>NDF</code> gets through by accepting, up to five times in a row, a step at its smallest allowed size that has failed the error test anyway. <strong>That is a departure from the published method, not a feature of it</strong>: reaching the same point, a variable-order multistep code raises a tolerance-not-met error and returns the partial solution. Without the departure, three of the presets here stop early; with it, they finish, and the footer says in bold how many such steps were taken. The ported methods are handed the same escape, which is not theirs in Julia. Loosening the absolute tolerance, or choosing the root-mean-square norm instead of the maximum, makes all of them far cheaper and is worth trying before concluding a method is unsuitable.</p>
+
+          <p id="help-converged"><strong>Read the table for cost, not for accuracy.</strong> The water left after 500 years is not converged at the relative tolerance this page starts with. Run the 13g case at a sequence of tolerances and it goes:</p>
+          <table class="fac-table-small">
+            <thead><tr><th>rtol</th><th>10<sup>-4</sup></th><th>10<sup>-5</sup></th><th>10<sup>-6</sup></th><th>10<sup>-7</sup></th><th>10<sup>-8</sup></th><th>10<sup>-9</sup></th></tr></thead>
+            <tbody>
+              <tr><td>NDF, in Chrome</td><td>37.82</td><td>58.41</td><td>75.67</td><td>58.51</td><td>65.94</td><td>65.94</td></tr>
+              <tr><td>NDF, in Node</td><td>65.14</td><td>49.22</td><td>65.68</td><td>42.73</td><td>65.94</td><td>65.94</td></tr>
+              <tr><td>BDF, in Chrome</td><td>41.39</td><td>59.46</td><td>65.94</td><td>63.26</td><td>65.94</td><td>65.94</td></tr>
+              <tr><td>BDF, in Node</td><td>52.93</td><td>64.52</td><td>65.13</td><td>56.32</td><td>65.94</td><td>65.94</td></tr>
+            </tbody>
+          </table>
+          <p>From 10<sup>-8</sup> downwards both agree on 65.94 g and stay there, and the ported methods that finish the case land on it already at the defaults. Above it the NDF and the BDF scatter between 38 and 76 g, and not even monotonically. The two rows of each are the same method in two programs whose exponential function differs in the sixteenth digit, and that is enough to move the figure: what your browser gives above 10<sup>-8</sup> may be yet another. Water at 500 years sits on the far side of the corrosion switch and the relative humidity that drives it; small differences early decide which side of that threshold the run comes down on, and an agreement at a loose tolerance is partly luck. <strong>If the number matters, tighten the relative tolerance to 10<sup>-8</sup> and check it stops moving</strong>, which <a href="#help-settled">Compare</a> does in one go.</p>
+
+          <h4 id="help-kept">How much of a run is kept</h4>
+          <p>The charts, the table and the exported files hold the solver's own steps, up to twenty thousand of them. Past that the run is thinned as it goes — every second point, then every fourth — so that a solver taking hundreds of thousands of steps cannot fill the machine's memory. The two ends of the run are always kept, and the footer says when it happened: <em>one in 32</em> beside the step count.</p>
+
+          <h4 id="help-jacobian">The Jacobian</h4>
+          <p>A stiff solver needs the matrix <code>df/dy</code> repeatedly. Instead of estimating it with finite differences (one evaluation of the whole model per species), it is derived from the equations when the text is compiled: every expression is emitted together with its derivative with respect to each species it depends on, so a rate constant that contains the third-body concentration <code>M</code> contributes to the columns of the six species in <code>M</code>, and a switch such as <code>ramp</code> contributes its true slope rather than the artefact a difference across its kink gives. Which entries can be non-zero is known before any number is computed, so the matrix is stored and factorised as a sparse matrix (compressed column storage, Gilbert–Peierls LU with a reverse Cuthill–McKee ordering). Whether the sparse factorisation is used is decided from its measured fill: for this model of 63 species the factor fills in to more than a third of the dense matrix, and a dense LU is then cheaper. The <em>Jacobian</em> tab shows the pattern, and <em>Check Jacobian</em> compares the analytic entries with finite differences.</p>
+          <p>Two details of the Newton iteration matter for this model. The corrections are computed in variables scaled by <code>max(|y|, atol/rtol)</code>, because the concentrations span forty orders of magnitude and an unscaled factorisation gets the trace species wrong. And at least two Newton iterations are taken per step: the relative-humidity switch on the corrosion rate turns on over one part in 10<sup>7</sup> of the humidity, and a Jacobian formed one step earlier can damp the first correction by a factor 10<sup>6</sup> while the residual is far from zero.</p>
+
+          <h3 id="help-model">The built-in model</h3>
+          <h4 id="help-original">Differences from the FACSIMILE original</h4>
+          <ul>
+            <li>Rate constants are evaluated at the current temperature; FACSIMILE computed them once at the initial temperature.</li>
+            <li>Constants carry more digits (Avogadro's number, the gas constants, 365.25 days per year).</li>
+            <li id="help-h2opair"><strong>Liquid water is a setting</strong>, <code>H2OPAIR</code> in the case settings. At <em>0</em>, the default, liquid water is not a separate species: the state <code>H2O</code> holds all water and the part above the saturation concentration <code>H2OEQ</code> is liquid (the <code>@H2O = min(H2O, H2OEQ)</code> line), which asserts saturation directly. At <em>1</em> you get FACSIMILE's own treatment instead: a separate liquid species <code>H2OLIQ</code> and the fast pair it used, condensation first order in the vapour and evaporation zeroth order at <code>1E6·H2OEQ</code>, switched off once the liquid is gone. The two hold <code>H2O</code> at <code>H2OEQ</code> by different means and agree when the answer has converged — on the 500-year 13g case both give 65.94 g of water at <code>rtol</code> 10<sup>−8</sup> — but not before it has: at the tolerance this page starts with the two differ by several grams, and so does either from one browser to another, for the reason given under the solver comparison. Choosing a scenario puts <code>H2OPAIR</code> back to 0, because that is the model the published cases were run with.</li>
+            <li>A negative concentration is read as zero in the rate laws (the same as the Python port), and the solver projects a species that a step has left negative back onto zero.</li>
+            <li>The gas density uses FACSIMILE's molar masses for NO<sub>2</sub> (44) and HNO<sub>2</sub> (45) so that the ppm outputs match the reports.</li>
+          </ul>
+          <p>Against the Python port the engine agrees to 0.1 % or better for the amounts of O<sub>2</sub>, H<sub>2</sub>, NH<sub>3</sub>, HNO<sub>3</sub>, HNO<sub>2</sub> and H<sub>2</sub>O<sub>2</sub> while oxygen is consumed and the gas chemistry develops. In the phase where corrosion is throttled by the humidity switch the two integrators follow the same water curve to within a few per cent, and both agree with the FACSIMILE run of case 13g on the water left after 500 years once it is settled. A 500-year case takes a second or less here; the Python port needed minutes because it differenced its Jacobian.</p>
+
+          <h4 id="help-sources">Sources</h4>
+          <p>The FACSIMILE model files skbcanister11b/13g/16x.fac and the Python port skbcanister.py of the SKB TR-22-15 study; the built-in solver implements the numerical differentiation formulas of Shampine and Reichelt; thermodynamic data from the CHEMKIN data base (SAND87-8215B).</p>
+          </article>
+          </div>
         </section>
       </main>
     </div>
@@ -626,8 +944,8 @@ Y2 = , rf = 3.0E7*Y2*Y2</pre>
          takes no pointer events, so the drop lands on whatever is under it. -->
     <div class="fac-drop" id="facDrop" hidden aria-hidden="true">
       <div>
-        <b>Drop a .fac file to open it</b>
-        <span>It replaces the model text in the editor.</span>
+        <b>Drop a model or results</b>
+        <span>A .fac file replaces the model text. A .prn, .csv or .xlsx file is laid beside the runs on Compare.</span>
       </div>
     </div>
   </div>
@@ -673,21 +991,42 @@ Y2 = , rf = 3.0E7*Y2*Y2</pre>
       kvot-line-painter  the coloured copy of a text, a line at a time
       facsimile-solver-panel  the settings a solver reads, and what the page
                          says of it (these three shared with rtm.html)
-      facsimile-ui       this page
+      facsimile-results  a run gone through again: its outputs, and what each
+                         reaction did
+      facsimile-runs     runs beside one another: names, figures, tolerances,
+                         the values of a sweep, results read from a file
+      rtm-edit, rtm-help-find  Find and Replace in a text, and words found in a
+                         Help: the rules, shared with rtm.html
+      facsimile-ui       this page: the panel, the run, Charts, Table, Jacobian,
+                         Code, the files and the (i)s
+      facsimile-ui-panel      the row of tabs, the menus, the panel's edge
+      facsimile-ui-edit       the model text's aids and the page's keys
+      facsimile-ui-compare    the Compare tab
+      facsimile-ui-reactions  the Reactions tab
+      facsimile-ui-help       the Help tab
   -->
-  <script src="./facsimile/js/facsimile-model.js?v=20261209"></script>
+  <script src="./facsimile/js/facsimile-model.js?v=20261222"></script>
   <script src="./resources/js/ode-core.js?v=20261216"></script>
   <script src="./resources/js/facsimile-solver.js?v=20261117l"></script>
   <script src="./facsimile/js/facsimile-default.js?v=20260921a"></script>
   <script src="./resources/js/ode-julia.js?v=20261123"></script>
   <script src="./facsimile/js/facsimile-ode-julia.js?v=20261209"></script>
-  <script src="./facsimile/js/facsimile-worker.js?v=20261209"></script>
+  <script src="./facsimile/js/facsimile-results.js?v=20261222"></script>
+  <script src="./facsimile/js/facsimile-worker.js?v=20261222"></script>
   <script src="./resources/js/kvot-hdf5-write.js?v=20260917"></script>
   <script src="./facsimile/js/facsimile-hdf5.js?v=20261209"></script>
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
   <script src="./resources/js/rb-handoff-send.js?v=20261208"></script>
   <script src="./resources/js/kvot-line-painter.js?v=20261208"></script>
   <script src="./facsimile/js/facsimile-solver-panel.js?v=20261209"></script>
-  <script src="./facsimile/js/facsimile-ui.js?v=20261216"></script>
+  <script src="./facsimile/js/facsimile-runs.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-edit.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-help-find.js?v=20261222"></script>
+  <script src="./facsimile/js/facsimile-ui.js?v=20261222"></script>
+  <script src="./facsimile/js/facsimile-ui-panel.js?v=20261222"></script>
+  <script src="./facsimile/js/facsimile-ui-edit.js?v=20261222"></script>
+  <script src="./facsimile/js/facsimile-ui-compare.js?v=20261222"></script>
+  <script src="./facsimile/js/facsimile-ui-reactions.js?v=20261222"></script>
+  <script src="./facsimile/js/facsimile-ui-help.js?v=20261222"></script>
 </body>
 </html>

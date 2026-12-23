@@ -20,12 +20,13 @@
    that.
    ========================================================================== */
 importScripts(
-  './facsimile-model.js?v=20261209',
+  './facsimile-model.js?v=20261222',
   '../../resources/js/ode-core.js?v=20261216',
   '../../resources/js/facsimile-solver.js?v=20261117l',
   '../../resources/js/ode-julia.js?v=20261123',
   './facsimile-ode-julia.js?v=20261209',
-  './facsimile-worker.js?v=20261209',
+  './facsimile-results.js?v=20261222',
+  './facsimile-worker.js?v=20261222',
 );
 
 self.onmessage = (ev) => self.handleFacsimileMessage(
