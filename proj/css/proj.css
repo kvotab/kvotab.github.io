@@ -1,8 +1,39 @@
 /* ==========================================================================
    SWEDISH COORDINATE CONVERSIONS  (proj.html)
+
+   Layers, all under the site's footer (10): the map 1, what lies on it 2,
+   the box's list of places 8. Menus are popovers, above everything; toasts
+   are 10000.
    ========================================================================== */
 
-/* ── Accessibility ─────────────────────────────────────────────────────── */
+.proj-container {
+  /* The colours of the two grids' outlines on the map, and of the short line
+     beside Show zone. The dark ones are lifted: the light goldenrod and brick
+     red read well on pale tiles and sink into dark ones. */
+  --zone-rt90: #b8860b;
+  --zone-rt90-cm: #8b6914;
+  --zone-sweref99: #cc3333;
+  --zone-sweref99-cm: #991111;
+  /* What is wrong, in words. */
+  --bad: #b42318;
+  box-sizing: border-box;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 12px 16px calc(var(--footer-height) + 20px);
+  font-size: 14px;
+  line-height: 1.45;
+}
+[data-theme="dark"] .proj-container {
+  --zone-rt90: #e8b13c;
+  --zone-rt90-cm: #c9963a;
+  --zone-sweref99: #ff7a68;
+  --zone-sweref99-cm: #e05a4a;
+  --bad: #ff9a88;
+}
+:root.kvot-full .proj-container { max-width: none; }
+
+/* Several of these are flex boxes when they are shown. */
+.proj-container [hidden] { display: none; }
 
 .skip-link {
   position: fixed; left: 12px; top: 12px; z-index: 10000;
@@ -16,541 +47,483 @@
   padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
 }
-button:focus-visible, select:focus-visible, textarea:focus-visible,
-input:focus-visible, a:focus-visible {
-  outline: 3px solid #f3b87b; outline-offset: 2px;
+
+/* ── Fields and buttons ────────────────────────────────────────────────── */
+
+.proj-container input[type="text"],
+.proj-container input[type="search"],
+.proj-container select {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background-color: var(--input-bg);
+  color: var(--input-text);
+  font: inherit;
+  text-overflow: ellipsis;
 }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
+.proj-container select { padding: 0 4px; cursor: pointer; }
+.btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
 }
-
-/* ── Layout: the converter's panels left, the map right ───────────────── */
-
-.proj-container {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 20px 16px 80px;
-  font-family: var(--font-sans);
+.btn:hover:not(:disabled) { border-color: var(--accent-line); color: var(--text-primary); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn.primary { border-color: var(--accent-fill); background: var(--accent-fill); color: #fff; font-weight: 600; }
+.btn.primary:hover:not(:disabled) { border-color: var(--accent-fill-hover); background: var(--accent-fill-hover); color: #fff; }
+.btn-icon { flex: none; width: 15px; height: 15px; }
+/* Quiet: in every row of the panels. */
+.btn-copy, .btn-link {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
 }
-/* Panels and toolbars shown and hidden with the hidden attribute, some of
-   which are flex boxes when shown. */
-.proj-container [hidden] { display: none; }
+.btn-copy:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.btn-link { padding: 0 2px; color: var(--link-color); text-decoration: underline; text-underline-offset: 2px; }
+.btn-link:hover { color: var(--text-primary); }
 
-/* The full window's buttons (kvot-fullwin.js), at the top right. */
-.proj-top { display: flex; justify-content: flex-end; margin: -14px 0 2px; }
-
-.proj-columns {
-  display: flex;
-  gap: 20px;
-  align-items: stretch;
+.proj-container :is(input, select, button, a, .preview-scroll, .results-scroll):focus-visible,
+.menu-item:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
 }
-.proj-left { flex: 1; min-width: 0; }
-.proj-right { flex: 1; min-width: 320px; display: flex; flex-direction: column; }
-@media (max-width: 740px) {
-  .proj-columns { flex-direction: column; }
-  .proj-right { min-width: 0; }
-}
+.proj-container h2, .proj-container h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.proj-container h2:focus { outline: none; }
 
-/* ── The converter's panels ────────────────────────────────────────────── */
+/* A panel's heading, its (i) at the right end. */
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 
-.proj-card {
-  background: var(--bg-surface);
+/* ── The box at the top ────────────────────────────────────────────────── */
+
+.proj-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.proj-top > .kvot-fullwin { margin-top: 4px; }
+.find { position: relative; flex: 1 1 auto; min-width: 0; max-width: 720px; }
+.find-row { display: flex; align-items: center; gap: 8px; }
+.find-row input[type="search"] { flex: 1 1 auto; height: 36px; padding: 0 10px; }
+.find-row .btn { min-height: 36px; }
+.find-status { min-height: 20px; margin: 4px 2px 8px; font-size: 13px; color: var(--text-secondary); }
+.find-status.error { color: var(--bad); }
+/* Over what is under it, from the line that says what it is. */
+.find-results {
+  position: absolute;
+  z-index: 8;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin: -4px 0 0;
+  padding: 4px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  padding: 14px 16px;
-  margin-bottom: 14px;
-  box-shadow: 0 1px 4px var(--shadow-color);
-  transition: background .3s, border-color .3s;
+  background: var(--bg-primary);
+  box-shadow: 0 8px 24px var(--shadow-color);
+  list-style: none;
 }
-.proj-left .proj-card:last-child { margin-bottom: 0; }
-/* The position is outside the zone selected in the panel. */
-.proj-card.out-of-zone {
-  background: rgba(204, 51, 51, 0.07);
-  border-color: rgba(204, 51, 51, 0.4);
-}
-.proj-card legend {
-  font-weight: 600;
-  font-size: 0.95rem;
-  color: var(--text-primary);
-  padding: 0 6px;
-}
-.proj-card fieldset {
-  border: none;
-  margin: 0;
-  padding: 0;
-}
-
-/* Latitude and longitude, a row per format. */
-.coord-grid {
-  display: grid;
-  grid-template-columns: auto 1fr 1fr;
-  gap: 6px 10px;
-  align-items: center;
-}
-.coord-grid .hdr {
-  font-size: 0.82rem;
-  color: var(--text-muted);
-  text-align: center;
-  padding-bottom: 2px;
-}
-.coord-grid label {
-  font-size: 0.88rem;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-.proj-card input[type="text"] {
+.find-results button {
   width: 100%;
-  box-sizing: border-box;
   padding: 7px 10px;
-  border: 1px solid var(--input-border);
-  border-radius: 6px;
-  font-size: 0.92rem;
-  color: var(--input-text);
-  background: var(--input-bg);
-  transition: box-shadow .12s, border-color .12s;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-.proj-card input[type="text"]:focus {
-  outline: none;
-  box-shadow: 0 0 0 3px rgba(243,184,123,0.12);
-  border-color: #f3b87b;
-}
+.find-results button:hover, .find-results button:focus { background: var(--bg-secondary); outline: none; }
+.find-results b { font-weight: 600; }
+.find-results span { margin-left: 4px; font-size: 13px; color: var(--text-muted); }
+/* The searches that go further, after what was found. */
+.find-more b { font-weight: 400; }
+.find-results li:not(.find-more) + .find-more { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border-color); }
+.find-credit { padding: 5px 10px 3px; font-size: 12px; color: var(--text-muted); }
+.find-credit a { color: inherit; text-decoration: underline; }
 
-/* A grid panel: its projection and zone switch, then X/Y or N/E. */
-.proj-row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-bottom: 8px;
-  flex-wrap: wrap;
-}
-.proj-row label {
-  font-size: 0.88rem;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-.proj-row select {
-  flex: 1;
+/* ── The position, and the map beside it ───────────────────────────────── */
+
+.proj-columns { display: grid; grid-template-columns: minmax(420px, 480px) minmax(0, 1fr); gap: 14px; }
+.proj-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.proj-card, .list-panel {
   min-width: 0;
-  padding: 7px 10px;
-  border: 1px solid var(--input-border);
-  border-radius: 6px;
-  font-size: 0.88rem;
-  color: var(--input-text);
-  background: var(--input-bg);
-  cursor: pointer;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-surface);
 }
-.zone-toggle {
-  font-size: 0.82rem;
-  color: var(--text-muted);
-  white-space: nowrap;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.zone-toggle input { margin: 0; cursor: pointer; }
-.grid-row {
+/* The position is outside the zone selected in the panel. */
+.proj-card.out-of-zone { border-color: rgba(204, 51, 51, 0.45); background: rgba(204, 51, 51, 0.07); }
+
+.coord-rows { display: grid; gap: 6px; }
+.coord-row {
   display: grid;
-  grid-template-columns: auto 1fr auto 1fr;
-  gap: 6px 10px;
+  grid-template-columns: 78px minmax(0, 1fr) minmax(0, 1fr) 46px;
+  gap: 0 8px;
   align-items: center;
 }
-.grid-row label {
-  font-size: 0.88rem;
-  color: var(--text-secondary);
-  font-weight: 600;
-}
-
-/* Help text, shown by the (i) button. */
-.info-text {
-  display: none;
-  margin-top: 10px;
-  font-size: 0.85rem;
-  line-height: 1.55;
-  color: var(--text-secondary);
-}
-.help-open .info-text { display: block; }
-.info-text p { margin: 0 0 8px; }
-.info-text .map-source { margin-top: .6em; font-size: .78rem; color: var(--text-muted); line-height: 1.4; }
-.out-of-zone-word { color: #c33; }
-#map_info { margin-top: 8px; }
-#about_info { margin-top: 14px; }
-
-/* ── The map and its toolbar ───────────────────────────────────────────── */
+.coord-heads { margin-bottom: -4px; font-size: 12.5px; color: var(--text-muted); }
+.coord-heads > :first-child { grid-column: 2; }
+.coord-name { font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
+.coord-row input { font-variant-numeric: tabular-nums; }
+.grid-row { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) 46px; }
+.grid-row label { font-weight: 600; color: var(--text-secondary); }
+.zone-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.zone-row select { flex: 1 1 auto; }
+.zone-toggle { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--text-secondary); white-space: nowrap; cursor: pointer; }
+.zone-toggle input { margin: 0; }
+.zone-line { width: 14px; border-top: 3px solid; }
+#rt90 .zone-line { border-color: var(--zone-rt90); }
+#sweref99 .zone-line { border-color: var(--zone-sweref99); }
+.zone-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-height: 19px; margin: 6px 0 0; font-size: 13px; color: var(--text-secondary); }
+.out-of-zone .note-words { color: var(--bad); }
+/* A field left with what is no coordinate, and its panel's line, which says why. */
+.proj-card input[aria-invalid="true"] { border-color: var(--bad); }
+.proj-card:has([aria-invalid="true"]) .note-words { color: var(--bad); }
+.note-epsg { margin-left: auto; font-size: 12px; color: var(--text-muted); }
 
 .map-card {
-  flex: 1;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  box-shadow: 0 1px 4px var(--shadow-color);
-  overflow: hidden;
+  background: var(--bg-surface);
 }
-#coord-map {
-  position: relative;
-  flex: 1;
-  min-height: 280px;
-  border-radius: 0;
-  z-index: 1;
-}
+.map-box { position: relative; display: flex; flex: 1 1 auto; min-height: 340px; }
+#coord-map { position: relative; z-index: 1; flex: 1; min-width: 0; background: var(--bg-secondary); }
+:root.kvot-full .map-box { min-height: 72vh; }
 /* What the map's box says while Leaflet is slow to come, or when it does not
    (proj-map.js). */
 .map-note {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1.5rem;
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  margin: 0; padding: 1.5rem;
+  color: var(--text-secondary); background: var(--bg-secondary);
   text-align: center;
-  font-size: 0.9rem;
-  color: var(--text-secondary);
-  background: var(--bg-secondary);
 }
-.map-hint {
-  display: flex;
-  gap: 0;
-  border-top: 1px solid var(--border-color);
-}
-.map-hint button {
-  flex: 1;
-  appearance: none;
-  border: none;
-  border-right: 1px solid var(--border-color);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: 0.8rem;
-  font-family: inherit;
-  padding: 6px 0;
-  cursor: pointer;
-  transition: background .15s, color .15s;
-  white-space: nowrap;
-}
-.map-hint button:last-child { border-right: none; }
-/* White on the apricot fill is 1.8:1; --on-bright is 8:1. */
-.map-hint button:hover {
-  background: var(--color-kvot-bright);
-  color: var(--on-bright);
-}
-.map-hint button.compact,
-.map-hint button.btn-info { flex: 0 0 38px; }
-.map-hint button.compact { font-size: 1rem; font-weight: 600; }
-.btn-info {
-  display: flex;
+.map-tools { position: absolute; z-index: 2; top: 10px; right: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.map-tools button {
+  box-sizing: border-box;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  box-shadow: 0 1px 4px var(--shadow-color);
+  cursor: pointer;
 }
-.btn-info.active { color: var(--color-kvot-bright); }
-.btn-info svg { width: 18px; height: 18px; fill: currentColor; }
-.btn-icon { width: 14px; height: 14px; vertical-align: -2px; margin-right: 2px; }
-.pin-icon { width: 12px; height: 18px; vertical-align: -3px; margin-right: 3px; }
-
-/* Leaflet's popups. The panel that carries them is themed in kvot.css; only
-   the type is this page's business. */
-#coord-map .leaflet-popup-content {
-  font-family: var(--font-sans);
-  font-size: 0.82rem;
-  line-height: 1.5;
+.map-tools button:hover:not(:disabled) { border-color: var(--accent-line); color: var(--text-primary); }
+.map-tools button:disabled { color: var(--text-muted); cursor: default; }
+.map-tools button > span { display: inline-flex; align-items: center; gap: 6px; }
+.map-tools [data-on-click^="map_zoom"] { font-size: 18px; line-height: 1; }
+/* Where the pointer is. */
+.map-pointer {
+  position: absolute; z-index: 2; top: 10px; left: 10px;
+  padding: 3px 8px; border-radius: 5px;
+  background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
   color: var(--text-primary);
+  font-size: 12px; font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
-#coord-map .leaflet-popup-content b {
-  font-size: 0.9rem;
-}
+.map-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border-color); }
+.map-bar .kvot-info-slot { margin-left: auto; }
 
-/* The zone outlines (proj-map.js), coloured here so they follow the
-   light/dark switch with no redraw. The dark values are lifted: the light
-   goldenrod and brick red read well on pale tiles and sink into dark ones. */
-#coord-map {
-  --zone-rt90: #b8860b;
-  --zone-rt90-cm: #8b6914;
-  --zone-sweref99: #cc3333;
-  --zone-sweref99-cm: #991111;
-}
-[data-theme="dark"] #coord-map {
-  --zone-rt90: #e8b13c;
-  --zone-rt90-cm: #c9963a;
-  --zone-sweref99: #ff7a68;
-  --zone-sweref99-cm: #e05a4a;
-}
+/* Leaflet's own style sheet comes after this one, so what is changed of it is
+   asked for from the map's box. */
+#coord-map.leaflet-container { font-family: var(--font-sans); }
+#coord-map .leaflet-popup-content { font-size: 13px; line-height: 1.5; color: var(--text-primary); }
+#coord-map .leaflet-popup-content hr { margin: 6px 0; border: 0; border-top: 1px solid var(--border-color); }
+#coord-map .leaflet-control-scale-line { border-color: var(--text-secondary); background: color-mix(in srgb, var(--bg-primary) 75%, transparent); color: var(--text-primary); text-shadow: none; }
 #coord-map .zone-rt90 { stroke: var(--zone-rt90); }
 #coord-map .zone-rt90-cm { stroke: var(--zone-rt90-cm); }
 #coord-map .zone-sweref99 { stroke: var(--zone-sweref99); }
 #coord-map .zone-sweref99-cm { stroke: var(--zone-sweref99-cm); }
-
-/* A bulk conversion's pins, red outside the zones. */
-.bulk-pin {
+#coord-map .map-accuracy { stroke: #2a81cb; stroke-width: 1.5; fill: #2a81cb; fill-opacity: 0.12; }
+/* A pin of the list, red outside a zone. */
+#coord-map .bulk-pin {
+  box-sizing: border-box;
   display: flex; align-items: center; justify-content: center;
-  background: #1a6fb5; color: #fff; border: 2px solid #fff;
-  border-radius: 50%; font-size: 10px; font-weight: 700;
-  line-height: 1; box-shadow: 0 1px 3px rgba(0,0,0,0.4);
-  pointer-events: auto;
+  border: 2px solid #fff; border-radius: 50%;
+  background: #1a6fb5; color: #fff;
+  font: 600 10px/1 var(--font-sans);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
-.bulk-pin-bad {
-  background: #cc2222;
+#coord-map .bulk-pin-bad { background: #cc2222; }
+
+/* ── Menus (init_menus in proj.js) ─────────────────────────────────────── */
+
+.menu-btn::after {
+  content: "";
+  border: 4px solid transparent;
+  border-top-color: currentColor;
+  border-bottom: 0;
 }
-
-/* ── Bulk conversion ───────────────────────────────────────────────────── */
-
-.bulk-panel {
-  background: var(--bg-surface);
+.menu {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  min-width: 13rem;
+  max-width: calc(100vw - 8px);
+  margin: 0;
+  padding: 4px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  padding: 14px 16px;
-  margin-top: 20px;
-  box-shadow: 0 1px 4px var(--shadow-color);
-}
-.bulk-panel legend {
-  font-weight: 600;
-  font-size: 0.95rem;
+  background: var(--bg-primary);
   color: var(--text-primary);
-  padding: 0 6px;
+  font: 13px/1.4 var(--font-sans);
+  box-shadow: 0 8px 24px var(--shadow-color);
 }
-/* min-width: a fieldset's UA min-inline-size is min-content, so a long
-   option inside a select stops it fitting the panel it is in. */
-.bulk-panel fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
-
-.btn-bulk {
-  appearance: none;
-  border: 1px solid var(--border-color);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  padding: 7px 18px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 0.88rem;
-  transition: background .15s, color .15s;
-}
-/* The swap between From and To. */
-.btn-bulk.bulk-arrow {
-  font-size: 1.4rem;
-  line-height: 1;
-  padding: 4px 12px;
-  color: var(--text-muted);
-  user-select: none;
-}
-.btn-bulk:hover { background: var(--color-kvot-bright); color: var(--on-bright); }
-.btn-bulk.primary {
-  background: var(--accent-fill);
-  color: #fff;
-  border-color: var(--accent-fill);
-}
-.btn-bulk.primary:hover { background: var(--color-kvot-background); }
-
-/* From and To, with the swap between them. */
-.bulk-selectors {
-  display: flex;
-  gap: 16px;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-.bulk-sel-group {
-  flex: 1;
-  min-width: 200px;
-}
-.bulk-sel-group label {
-  display: block;
-  font-size: 0.82rem;
-  color: var(--text-muted);
-  margin-bottom: 3px;
-  font-weight: 600;
-}
-.bulk-sel-group select {
-  width: 100%;
-  padding: 7px 10px;
-  border: 1px solid var(--input-border);
-  border-radius: 6px;
-  font-size: 0.88rem;
-  color: var(--input-text);
-  background: var(--input-bg);
-  cursor: pointer;
-}
-
-/* How the input is read, and the output written. */
-.bulk-options {
-  display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;
-  margin: -2px 0 12px;
-}
-.bulk-option { min-width: 135px; }
-.bulk-option label {
-  display: block; font-size: 0.78rem; color: var(--text-muted);
-  margin-bottom: 3px; font-weight: 600;
-}
-.bulk-option select {
-  width: 100%; padding: 6px 9px; border: 1px solid var(--input-border);
-  border-radius: 6px; color: var(--input-text); background: var(--input-bg);
-}
-.import-panel, .results-panel, .test-panel {
-  border: 1px solid var(--border-color); border-radius: 7px; padding: 10px 12px;
-  margin: 10px 0; background: var(--bg-secondary);
-}
-.import-toolbar, .result-toolbar, .progress-row {
-  display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap;
-}
-.import-toolbar label, .result-toolbar label {
-  font-size: .78rem; color: var(--text-muted); font-weight: 600;
-  display: flex; flex-direction: column; gap: 3px;
-}
-.import-toolbar select, .result-toolbar select, .result-toolbar input {
-  padding: 6px 8px; border: 1px solid var(--input-border); border-radius: 6px;
-  color: var(--input-text); background: var(--input-bg);
-}
-
-/* The input, and the result beside it with its line numbers. */
-.bulk-io {
-  display: flex;
-  gap: 14px;
-  margin-bottom: 10px;
-}
-.bulk-drop-active { outline: 3px dashed var(--color-kvot-bright); outline-offset: 4px; }
-.bulk-io-col {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-}
-.bulk-io-col .bulk-label {
-  font-size: 0.82rem;
-  color: var(--text-muted);
-  margin-bottom: 3px;
-  font-weight: 600;
-}
-.bulk-io textarea {
-  width: 100%;
+.menu-item {
   box-sizing: border-box;
-  min-height: 180px;
-  padding: 8px 10px;
+  display: flex;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.menu-item::after { content: attr(data-hint); margin-left: auto; padding-left: 20px; font-size: 12px; font-weight: 400; color: var(--text-muted); }
+.menu-item:hover { background: var(--bg-secondary); }
+.menu-item:focus-visible { outline-offset: -2px; }
+.menu-line { height: 1px; margin: 4px 6px; background: var(--border-color); }
+.menu-note { margin: 0; padding: 6px 10px; color: var(--text-muted); }
+.menu-check { font-weight: 400; }
+.menu-check::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  margin-right: 8px;
   border: 1px solid var(--input-border);
-  border-radius: 6px;
-  font-family: var(--font-mono);
-  font-size: 0.85rem;
-  color: var(--input-text);
-  background: var(--input-bg);
+  border-radius: 3px;
+}
+.menu-check[aria-checked="true"]::before {
+  border-color: var(--check-fill);
+  background: var(--check-fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round' d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E") center / 11px no-repeat;
+}
+
+/* ── The list ──────────────────────────────────────────────────────────── */
+
+.list-panel { margin-top: 14px; scroll-margin-top: 12px; }
+.list-panel.dropping { outline: 3px dashed var(--accent-line); outline-offset: 3px; }
+.list-grids { display: flex; align-items: flex-end; gap: 10px; max-width: 720px; margin-bottom: 12px; }
+.list-grid { flex: 1 1 0; min-width: 0; }
+.list-grid label, .choices label { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--text-muted); }
+.list-grid label { margin-bottom: 3px; }
+.list-grid select { width: 100%; }
+.list-swap { padding: 0 10px; font-size: 17px; line-height: 1; }
+.list-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--color-kvot-bright); border-radius: 4px; background: var(--bg-secondary); }
+
+.list-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+.list-side { min-width: 0; }
+.list-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.list-bar h3 { margin-right: auto; }
+/* The numbers and the text beside them are of one face and one line height, so
+   that a number stands at its line. */
+.list-box {
+  box-sizing: border-box;
+  display: flex;
+  height: 230px;
+  min-height: 110px;
+  overflow: hidden;
   resize: vertical;
-  tab-size: 12;
-}
-.bulk-io textarea:focus {
-  outline: none;
-  box-shadow: 0 0 0 3px rgba(243,184,123,0.12);
-  border-color: #f3b87b;
-}
-.bulk-result-wrap {
-  display: flex;
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 180px;
   border: 1px solid var(--input-border);
   border-radius: 6px;
+  background: var(--input-bg);
+  font: 13px/20px var(--font-mono);
+}
+.list-box:focus-within, .list-result:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.list-lines {
+  flex: none;
+  box-sizing: border-box;
+  min-width: 34px;
+  padding: 8px 6px;
+  border-right: 1px solid var(--border-color);
   background: var(--bg-secondary);
-  overflow: auto;
-  resize: vertical;
-  font-family: var(--font-mono);
-  font-size: 0.85rem;
-}
-.bulk-result-gutter {
-  padding: 8px 6px 8px 8px;
-  text-align: right;
   color: var(--text-muted);
+  text-align: right;
+  white-space: pre;
   user-select: none;
   -webkit-user-select: none;
-  white-space: pre-line;
-  line-height: 1.45;
-  border-right: 1px solid var(--input-border);
-  flex-shrink: 0;
-  min-width: 24px;
 }
-.bulk-result-text {
+/* Room under the last number for the scrollbar the list has there. */
+#bulk_lines { overflow: hidden; padding-bottom: 40px; }
+.list-box textarea {
   flex: 1;
+  min-width: 0;
   margin: 0;
   padding: 8px 10px;
-  white-space: pre;
-  line-height: 1.45;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: none;
   color: var(--input-text);
-  cursor: text;
+  font: inherit;
+  tab-size: 12;
 }
-.bulk-result-text:empty::before { content: 'Converted coordinates will appear here'; color: var(--text-muted); }
+.list-result { overflow: auto; background: var(--bg-secondary); }
+.list-result .list-lines { position: sticky; left: 0; height: max-content; min-height: 100%; }
+.list-text { flex: 1; min-width: max-content; height: max-content; margin: 0; padding: 8px 10px; background: none; color: var(--text-primary); font: inherit; tab-size: 12; }
+.list-text:empty::before { content: "What the list becomes will be here"; color: var(--text-muted); font-family: var(--font-sans); }
+.list-status { min-height: 19px; margin: 6px 0; font-size: 13px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.list-status.error { color: var(--bad); }
 
-.bulk-actions {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-.bulk-actions input[type="file"] { display: none; }
-.bulk-actions .bulk-status {
-  font-size: 0.82rem;
-  color: var(--text-muted);
-}
-.progress-row { margin-top: 10px; }
-.progress-row progress { flex: 1; min-width: 180px; height: 16px; }
+.choices { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; }
+.choices select, .choices input { width: 100%; font-size: 13px; }
+.choices label { flex: 0 1 auto; min-width: 84px; max-width: 160px; }
+.progress-row { display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; font-size: 13px; }
+.progress-row progress { flex: 1; min-width: 80px; height: 10px; }
 
-/* The input's preview and the results, as tables. */
-.preview-scroll, .results-scroll {
-  overflow: auto; max-height: 360px; margin-top: 9px;
-  border: 1px solid var(--border-color); border-radius: 6px;
+.preview-scroll, .results-scroll { margin-top: 8px; overflow: auto; border: 1px solid var(--border-color); border-radius: 6px; }
+.preview-scroll { max-height: 150px; }
+.results-panel { margin-top: 14px; }
+.results-scroll { position: relative; max-height: 380px; }
+.data-table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--bg-primary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.data-table th, .data-table td { padding: 4px 10px; border-bottom: 1px solid var(--border-color); text-align: left; white-space: nowrap; }
+.data-table thead { position: sticky; top: 0; z-index: 1; }
+.data-table th { background: var(--bg-secondary); font-weight: 600; vertical-align: bottom; }
+.data-table tr:last-child td { border-bottom: 0; }
+#import_preview th[data-role]::after {
+  content: attr(data-role);
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: var(--color-kvot-bright);
+  color: var(--on-bright);
+  font-size: 11px;
 }
-.data-table { width: 100%; border-collapse: collapse; font-size: .8rem; background: var(--bg-surface); }
-.data-table th, .data-table td {
-  padding: 6px 8px; border-bottom: 1px solid var(--border-color);
-  text-align: left; white-space: nowrap;
-}
-.data-table th { position: sticky; top: 0; background: var(--bg-secondary); z-index: 1; }
-.data-table tr[data-status="error"] { background: rgba(204,51,51,.08); }
-.data-table tr[data-status="outside"] { background: rgba(214,145,20,.10); }
-.data-table tr.selected { outline: 2px solid var(--color-kvot-bright); outline-offset: -2px; }
-.table-action {
-  border: 1px solid var(--border-color); border-radius: 4px; background: var(--bg-surface);
-  color: var(--text-secondary); cursor: pointer; padding: 3px 7px;
-}
-.test-summary { font-size: .82rem; color: var(--text-muted); }
-.test-summary.pass { color: #18794e; }
-.test-summary.fail { color: #b42318; font-weight: 600; }
+#import_preview td { color: var(--text-muted); }
+#import_preview td.read { color: var(--text-primary); }
+#results_table tr[data-status="error"] td { background: rgba(204, 51, 51, 0.08); }
+#results_table tr[data-status="outside"] td { background: rgba(214, 145, 20, 0.10); }
+#results_table tr.selected td { box-shadow: inset 0 2px var(--accent-line), inset 0 -2px var(--accent-line); }
+.table-action { padding: 2px 9px; border: 1px solid var(--border-color); border-radius: 5px; background: var(--bg-primary); color: var(--text-secondary); font: inherit; cursor: pointer; }
+.table-action:hover { border-color: var(--accent-line); color: var(--text-primary); }
 
-/* ── Notifications ─────────────────────────────────────────────────────── */
+/* ── About ─────────────────────────────────────────────────────────────── */
+
+.about { max-width: 75ch; margin-top: 26px; font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
+.about p { margin: 8px 0 0; }
+.about b { color: var(--text-primary); font-weight: 600; }
+.about a { color: var(--link-color); }
+.about-tests { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.test-summary.pass { color: var(--accent-success); }
+.test-summary.fail { color: var(--bad); font-weight: 600; }
+
+/* ── Notes that come and go, over the footer's edge and not on it ──────── */
 
 .toast-region {
-  position: fixed; right: 16px; bottom: 16px; z-index: 10000;
-  display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+  position: fixed; right: 16px; bottom: calc(var(--footer-height) + 12px); z-index: 10000;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none;
 }
 .toast {
-  max-width: 340px; padding: 10px 14px; border-radius: 7px;
-  color: #fff; background: #333; box-shadow: 0 3px 14px rgba(0,0,0,.25);
+  max-width: min(360px, calc(100vw - 32px)); padding: 9px 14px; border-radius: 7px;
+  color: #fff; background: #2b323a; box-shadow: 0 3px 14px rgba(0, 0, 0, 0.3);
+  font: 13px/1.45 var(--font-sans); overflow-wrap: anywhere;
   animation: toast-in .18s ease-out;
 }
 .toast.error { background: #a32118; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 
-/* ── Touch, and narrow screens ─────────────────────────────────────────── */
+/* ── Narrower ──────────────────────────────────────────────────────────── */
 
-/* Touch, at any width. */
+@media (max-width: 940px) {
+  .proj-columns { grid-template-columns: minmax(0, 1fr); }
+  .map-box { min-height: 380px; }
+  :root.kvot-full .map-box { min-height: 60vh; }
+}
+@media (max-width: 760px) {
+  .list-columns { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+
+/* Fingers. */
 @media (pointer: coarse) {
-  .bulk-option select,
-  .bulk-sel-group select,
-  .import-toolbar select,
-  .result-toolbar select,
-  .result-toolbar input { padding-top: 10px; padding-bottom: 10px; }
-  .map-hint button { padding-top: 12px; padding-bottom: 12px; }
+  .proj-container input[type="text"], .proj-container input[type="search"], .proj-container select, .btn { min-height: 40px; }
+  .find-row input[type="search"], .find-row .btn { height: auto; min-height: 42px; }
+  .btn-copy, .table-action { min-height: 32px; padding: 4px 10px; }
+  .map-tools button { min-width: 42px; height: 42px; }
+  .menu-item, .find-results button { padding-top: 10px; padding-bottom: 10px; }
 }
 
 @media (max-width: 600px) {
-  .bulk-options { align-items: stretch; }
-  .bulk-option { flex: 1 1 120px; }
-  .bulk-actions .btn-bulk { flex: 1 1 auto; }
-  .import-toolbar > *, .result-toolbar > * { flex: 1 1 140px; }
-  .data-table { font-size: .75rem; }
-  .bulk-io { flex-direction: column; }
-  /* align-items reset with the direction: as a column its axis is the
-     horizontal one, and flex-end had both dropdowns against the right
-     edge at whatever width their own text needed. */
-  .bulk-selectors { flex-direction: column; gap: 8px; align-items: stretch; }
-  .btn-bulk.bulk-arrow { transform: rotate(90deg); text-align: center; align-self: center; }
+  /* Under 16 px, an iPhone zooms the page as a field is tapped. */
+  .proj-container input[type="text"], .proj-container input[type="search"], .proj-container select,
+  .list-box textarea { font-size: 16px; }
+  .proj-container { padding: 10px 12px calc(var(--footer-height) + 16px); }
+  .proj-card, .list-panel { padding: 10px 12px 12px; }
 
-  /* Seven buttons whose labels do not fit one row of a phone. Wrapping
-     beats squeezing them below the width of their own text, which cut the
-     end of the row off entirely. */
-  .map-hint { flex-wrap: wrap; }
-  .map-hint button { flex: 1 0 auto; padding: 10px 12px; }
-  .map-hint button.compact,
-  .map-hint button.btn-info { flex: 0 0 46px; padding: 10px 0; }
+  .proj-top { position: relative; }
+  .proj-top > .kvot-fullwin { position: absolute; right: 0; bottom: 4px; margin: 0; }
+  .find-row { flex-wrap: wrap; }
+  .find-row input[type="search"] { flex: 1 0 100%; }
+  .find-row .kvot-info-slot { order: 1; }
+  .find-status { padding-right: 40px; }
+
+  /* A pair's names and Copy on a line of their own over its two fields. */
+  .coord-heads { display: none; }
+  .coord-rows { gap: 8px; }
+  .coord-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 8px; }
+  .coord-row > button { grid-area: 1 / 2; justify-self: end; margin-right: -6px; }
+  .coord-row > :nth-child(1) { grid-area: 1 / 1; }
+  .coord-row > :nth-child(2) { grid-area: 2 / 1; }
+  .coord-row:not(.grid-row) > :nth-child(3) { grid-area: 2 / 2; }
+  .grid-row > :nth-child(3) { grid-area: 1 / 2; }
+  .grid-row > :nth-child(4) { grid-area: 2 / 2; }
+  .zone-row { flex-wrap: wrap; }
+  .zone-row select { flex: 1 0 100%; }
+  .zone-row .btn { margin-left: auto; }
+
+  .map-box { min-height: 330px; }
+  .map-bar { gap: 5px; padding: 8px; }
+  .map-bar .btn { padding: 0 7px; font-size: 13.5px; }
+  .list-grids { flex-direction: column; align-items: stretch; gap: 6px; }
+  .list-swap { align-self: center; transform: rotate(90deg); }
+  .list-bar h3 { flex: 1 0 100%; }
+  .list-box { font-size: 16px; line-height: 22px; }
+  .choices label { flex: 1 1 128px; max-width: none; }
+}
+
+/* Narrower still, one field under the other: side by side, a latitude in
+   degrees, minutes and seconds is cut short. */
+@media (max-width: 350px) {
+  .coord-row > :nth-child(2) { grid-area: 2 / 1 / auto / -1; }
+  .coord-row:not(.grid-row) > :nth-child(3) { grid-area: 3 / 1 / auto / -1; margin-top: 6px; }
+  .grid-row > :nth-child(3) { grid-area: 3 / 1; margin-top: 6px; }
+  .grid-row > :nth-child(4) { grid-area: 4 / 1 / auto / -1; }
 }

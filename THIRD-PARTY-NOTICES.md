@@ -204,6 +204,13 @@ redistributed here.
 - **Map tiles** are © OpenStreetMap contributors (ODbL) via Jawg Maps;
   **transit data** are from Trafiklab (CC BY) and Trafikverket. Both are
   credited on the pages that use them.
+- **Places and addresses that a visitor looks up** in `proj.html` come from
+  Wikidata (https://www.wikidata.org/, CC0) and from OpenStreetMap,
+  © OpenStreetMap contributors, under the Open Database License
+  (https://www.openstreetmap.org/copyright), by way of the Nominatim server of
+  the OpenStreetMap Foundation and under its usage policy
+  (https://operations.osmfoundation.org/policies/nominatim/). None of it is
+  included here; OpenStreetMap is credited beside its answers.
 - **The film list of `premiar.html`** (`premiar/js/premiar-deck.js`: titles,
   years, and where each film's trailer is) is made by
   `premiar/scripts/build-deck.py` from Wikidata (https://www.wikidata.org/,

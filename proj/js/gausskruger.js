@@ -31,7 +31,8 @@
 // parameters, where it used to read globals that swedish_params() had set
 // before, so no call depends on another made earlier. The parameters of
 // the Swedish projections are in proj-grids.js. The arithmetic is the
-// original's, step for step, so every result is the same to the last bit.
+// original's, step for step, so every result is the same to the last bit;
+// geodetic_to_grid() can give its own before it is rounded to the mm.
 //
 // A projection's parameters, as read here:
 //   axis              semi-major axis of the ellipsoid (m)
@@ -41,8 +42,9 @@
 //   false_northing    offset for origo (m)
 //   false_easting     offset for origo (m)
 
-// Conversion from geodetic coordinates to grid coordinates.
-function geodetic_to_grid(projection, latitude, longitude) {
+// Conversion from geodetic coordinates to grid coordinates, rounded to the
+// mm unless unrounded is true.
+function geodetic_to_grid(projection, latitude, longitude, unrounded) {
 	var axis = projection.axis;
 	var flattening = projection.flattening;
 	var central_meridian = projection.central_meridian;
@@ -88,8 +90,8 @@ function geodetic_to_grid(projection, latitude, longitude) {
 					beta3 * Math.cos(6.0*xi_prim) * math_sinh(6.0*eta_prim) +
 					beta4 * Math.cos(8.0*xi_prim) * math_sinh(8.0*eta_prim)) +
 					false_easting;
-	x_y[0] = Math.round(x * 1000.0) / 1000.0;
-	x_y[1] = Math.round(y * 1000.0) / 1000.0;
+	x_y[0] = unrounded ? x : Math.round(x * 1000.0) / 1000.0;
+	x_y[1] = unrounded ? y : Math.round(y * 1000.0) / 1000.0;
 	return x_y;
 }
 

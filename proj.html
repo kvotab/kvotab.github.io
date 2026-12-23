@@ -18,16 +18,17 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./proj/css/proj.css?v=20261209">
+  <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
+  <link rel="stylesheet" href="./proj/css/proj.css?v=20261222">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <title>Swedish Coordinate Conversions — kvot ab</title>
-  <meta name="description" content="Convert coordinates between WGS 84, SWEREF 99 and RT 90, including bulk conversion from a pasted list.">
+  <meta name="description" content="Convert coordinates between WGS 84, SWEREF 99 and RT 90: one point on a map, or a whole list, pasted or from a file.">
   <link rel="canonical" href="https://kvotab.se/proj.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
   <meta property="og:title" content="Swedish Coordinate Conversions — kvot ab">
-  <meta property="og:description" content="Convert coordinates between WGS 84, SWEREF 99 and RT 90, including bulk conversion from a pasted list.">
+  <meta property="og:description" content="Convert coordinates between WGS 84, SWEREF 99 and RT 90: one point on a map, or a whole list, pasted or from a file.">
   <meta property="og:url" content="https://kvotab.se/proj.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
@@ -38,363 +39,328 @@
   <main class="content" id="main-content" tabindex="-1">
     <div class="proj-container">
 
-      <div class="proj-top"><span class="kvot-fullwin"></span></div>
+      <!-- ── The box for a position in any form ──────────────────── -->
+      <div class="proj-top">
+        <div class="find" role="search">
+          <div class="find-row">
+            <label class="sr-only" for="find_text">Coordinates, a link to a map, the name of a place or an address</label>
+            <input type="search" id="find_text" placeholder="Coordinates, a place or an address" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-describedby="find_status" data-on-input="find_typed" data-on-keydown="find_key">
+            <button type="button" class="btn primary" id="find_button" data-on-click="find_go">Go</button>
+            <button type="button" class="btn" id="my_position_btn" data-on-click="use_my_position"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>My position</button>
+            <span class="kvot-info-slot" data-info-key="find"></span>
+          </div>
+          <p class="find-status" id="find_status" role="status"></p>
+          <ul class="find-results" id="find_results" aria-label="To choose from" data-on-keydown="find_list_key" hidden></ul>
+        </div>
+        <span class="kvot-fullwin"></span>
+      </div>
 
       <div class="proj-columns">
 
-        <!-- ── Left: conversion panels ──────────────────────────── -->
+        <!-- ── Left: the position, and in the two grids ──────────── -->
         <div class="proj-left">
 
-          <!-- WGS84 / SWEREF 99 lat-long. A field is read as typed; leaving it
-               writes it out again as it was read. -->
-          <div class="proj-card" id="wgs84">
-            <fieldset><legend>SWEREF 99 (~WGS 84)</legend>
-              <p class="sr-only" id="wgs84_help">Enter latitude and longitude in one of the three supported formats.</p>
-              <div class="coord-grid">
-                <span></span>
-                <span class="hdr" id="hdr_lat">Latitude</span>
-                <span class="hdr" id="hdr_long">Longitude</span>
-
-                <label for="lat_dd" id="lbl_dd">Degrees</label>
-                <input type="text" id="lat_dd" aria-labelledby="hdr_lat lbl_dd" inputmode="decimal" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-blur="angle_left">
-                <input type="text" id="long_dd" aria-labelledby="hdr_long lbl_dd" inputmode="decimal" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-blur="angle_left">
-
-                <label for="lat_dm" id="lbl_dm">Deg/min</label>
-                <input type="text" id="lat_dm" aria-labelledby="hdr_lat lbl_dm" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-blur="angle_left">
-                <input type="text" id="long_dm" aria-labelledby="hdr_long lbl_dm" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-blur="angle_left">
-
-                <label for="lat_dms" id="lbl_dms">Deg/min/sec</label>
-                <input type="text" id="lat_dms" aria-labelledby="hdr_lat lbl_dms" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-blur="angle_left">
-                <input type="text" id="long_dms" aria-labelledby="hdr_long lbl_dms" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-blur="angle_left">
+          <!-- A field is read as it is typed in; leaving it writes it out
+               again as it was read. -->
+          <section class="proj-card" id="wgs84" aria-labelledby="wgs84_title">
+            <div class="card-head">
+              <h2 id="wgs84_title">WGS 84 / SWEREF 99</h2>
+              <span class="kvot-info-slot" data-info-key="wgs84"></span>
+            </div>
+            <div class="coord-rows">
+              <div class="coord-row coord-heads">
+                <span id="name_lat">Latitude</span>
+                <span id="name_long">Longitude</span>
               </div>
-              <div class="info-text" id="wgs84_info">
-                <p>Type or paste a latitude and longitude in any row &mdash; decimal
-                degrees, deg/min, or deg/min/sec. The other rows and every panel
-                on the page update instantly. You can also click the map or use
-                <em>My&nbsp;Position</em> to set the location.</p>
-                <p>SWEREF&nbsp;99 moves with the Eurasian plate and WGS&nbsp;84 does
-                not, so the two drift apart by about 2.5&nbsp;cm a year and now
-                differ by close to a metre; the page treats them as one.
-                GPS receivers typically output WGS&nbsp;84; SWEPOS differential
-                corrections give SWEREF&nbsp;99. Both use the GRS&nbsp;80 ellipsoid
-                (a&nbsp;=&nbsp;6&thinsp;378&thinsp;137&nbsp;m,
-                1/f&nbsp;=&nbsp;298.257222101).</p>
+              <div class="coord-row">
+                <span class="coord-name" id="name_dd">Degrees</span>
+                <input type="text" id="lat_dd" aria-labelledby="name_lat name_dd" inputmode="decimal" aria-errormessage="find_status" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-change="angle_left" data-on-blur="angle_left">
+                <input type="text" id="long_dd" aria-labelledby="name_long name_dd" inputmode="decimal" aria-errormessage="find_status" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-change="angle_left" data-on-blur="angle_left">
+                <button type="button" class="btn-copy" data-on-click="copy_pair" aria-label="Copy the position in degrees">Copy</button>
               </div>
-            </fieldset>
+              <div class="coord-row">
+                <span class="coord-name" id="name_dm">Deg/min</span>
+                <input type="text" id="lat_dm" aria-labelledby="name_lat name_dm" aria-errormessage="find_status" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-change="angle_left" data-on-blur="angle_left">
+                <input type="text" id="long_dm" aria-labelledby="name_long name_dm" aria-errormessage="find_status" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-change="angle_left" data-on-blur="angle_left">
+                <button type="button" class="btn-copy" data-on-click="copy_pair" aria-label="Copy the position in degrees and minutes">Copy</button>
+              </div>
+              <div class="coord-row">
+                <span class="coord-name" id="name_dms">Deg/min/sec</span>
+                <input type="text" id="lat_dms" aria-labelledby="name_lat name_dms" aria-errormessage="find_status" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-change="angle_left" data-on-blur="angle_left">
+                <input type="text" id="long_dms" aria-labelledby="name_long name_dms" aria-errormessage="find_status" autocomplete="off" spellcheck="false" data-on-input="angle_typed" data-on-change="angle_left" data-on-blur="angle_left">
+                <button type="button" class="btn-copy" data-on-click="copy_pair" aria-label="Copy the position in degrees, minutes and seconds">Copy</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="proj-card" id="rt90" aria-labelledby="rt90_title">
+            <div class="card-head">
+              <h2 id="rt90_title">RT 90</h2>
+              <span class="kvot-info-slot" data-info-key="rt90"></span>
+            </div>
+            <div class="zone-row">
+              <select id="proj_rt90" aria-label="Grid" data-remember data-on-change="grid_changed">
+                <option value="rt90_7.5_gon_v">RT 90 7.5 gon V</option>
+                <option value="rt90_5.0_gon_v">RT 90 5 gon V</option>
+                <option value="rt90_2.5_gon_v" selected>RT 90 2.5 gon V (national)</option>
+                <option value="rt90_0.0_gon_v">RT 90 0 gon</option>
+                <option value="rt90_2.5_gon_o">RT 90 2.5 gon O</option>
+                <option value="rt90_5.0_gon_o">RT 90 5 gon O</option>
+              </select>
+              <label class="zone-toggle"><input type="checkbox" id="rt90_show_zone" checked data-on-change="grid_changed"> Show zone <span class="zone-line" aria-hidden="true"></span></label>
+              <button type="button" class="btn" data-on-click="see_zone">Whole zone</button>
+            </div>
+            <div class="coord-row grid-row">
+              <label for="x_rt90">X</label>
+              <input type="text" id="x_rt90" inputmode="decimal" aria-errormessage="rt90_words" autocomplete="off" spellcheck="false" data-on-input="grid_typed" data-on-change="grid_left" data-on-blur="grid_left">
+              <label for="y_rt90">Y</label>
+              <input type="text" id="y_rt90" inputmode="decimal" aria-errormessage="rt90_words" autocomplete="off" spellcheck="false" data-on-input="grid_typed" data-on-change="grid_left" data-on-blur="grid_left">
+              <button type="button" class="btn-copy" data-on-click="copy_pair" aria-label="Copy the position in RT 90">Copy</button>
+            </div>
+            <p class="zone-note" id="rt90_note"><span class="note-words" id="rt90_words"></span> <button type="button" class="btn-link" data-on-click="use_zone" hidden>Use it</button><span class="note-epsg"></span></p>
+          </section>
+
+          <section class="proj-card" id="sweref99" aria-labelledby="sweref99_title">
+            <div class="card-head">
+              <h2 id="sweref99_title">SWEREF 99</h2>
+              <span class="kvot-info-slot" data-info-key="sweref99"></span>
+            </div>
+            <div class="zone-row">
+              <select id="proj_sweref99" aria-label="Grid" data-remember data-on-change="grid_changed">
+                <option value="sweref_99_tm" selected>SWEREF 99 TM (national)</option>
+                <option value="sweref_99_1200">SWEREF 99 12 00</option>
+                <option value="sweref_99_1330">SWEREF 99 13 30</option>
+                <option value="sweref_99_1500">SWEREF 99 15 00</option>
+                <option value="sweref_99_1630">SWEREF 99 16 30</option>
+                <option value="sweref_99_1800">SWEREF 99 18 00</option>
+                <option value="sweref_99_1415">SWEREF 99 14 15</option>
+                <option value="sweref_99_1545">SWEREF 99 15 45</option>
+                <option value="sweref_99_1715">SWEREF 99 17 15</option>
+                <option value="sweref_99_1845">SWEREF 99 18 45</option>
+                <option value="sweref_99_2015">SWEREF 99 20 15</option>
+                <option value="sweref_99_2145">SWEREF 99 21 45</option>
+                <option value="sweref_99_2315">SWEREF 99 23 15</option>
+              </select>
+              <label class="zone-toggle"><input type="checkbox" id="sweref99_show_zone" checked data-on-change="grid_changed"> Show zone <span class="zone-line" aria-hidden="true"></span></label>
+              <button type="button" class="btn" data-on-click="see_zone">Whole zone</button>
+            </div>
+            <div class="coord-row grid-row">
+              <label for="n_sweref99">N</label>
+              <input type="text" id="n_sweref99" inputmode="decimal" aria-errormessage="sweref99_words" autocomplete="off" spellcheck="false" data-on-input="grid_typed" data-on-change="grid_left" data-on-blur="grid_left">
+              <label for="e_sweref99">E</label>
+              <input type="text" id="e_sweref99" inputmode="decimal" aria-errormessage="sweref99_words" autocomplete="off" spellcheck="false" data-on-input="grid_typed" data-on-change="grid_left" data-on-blur="grid_left">
+              <button type="button" class="btn-copy" data-on-click="copy_pair" aria-label="Copy the position in SWEREF 99">Copy</button>
+            </div>
+            <p class="zone-note" id="sweref99_note"><span class="note-words" id="sweref99_words"></span> <button type="button" class="btn-link" data-on-click="use_zone" hidden>Use it</button><span class="note-epsg"></span></p>
+          </section>
+        </div>
+
+        <!-- ── Right: the map ────────────────────────────────────── -->
+        <div class="map-card">
+          <div class="map-box">
+            <div id="coord-map" role="application" aria-label="Map. Click it to choose a position."></div>
+            <div class="map-pointer" id="map_pointer" aria-hidden="true" hidden></div>
+            <div class="map-tools">
+              <button type="button" id="map_layer_btn" data-on-click="map_toggle_layer"><span data-shows="satellite"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></svg>Satellite</span><span data-shows="street" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg>Map</span></button>
+              <button type="button" data-on-click="map_zoom_in" aria-label="Zoom in">+</button>
+              <button type="button" data-on-click="map_zoom_out" aria-label="Zoom out">&minus;</button>
+              <button type="button" data-on-click="map_centre" aria-label="Go to the marker"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+            </div>
           </div>
-
-          <!-- RT 90 -->
-          <div class="proj-card" id="rt90">
-            <fieldset><legend>RT 90</legend>
-              <div class="proj-row">
-                <label for="proj_rt90">Projection:</label>
-                <select id="proj_rt90" data-remember data-on-change="grid_changed">
-                  <option value="rt90_7.5_gon_v">RT90 7.5 gon V 0:-15</option>
-                  <option value="rt90_5.0_gon_v">RT90 5 gon V 0:-15</option>
-                  <option value="rt90_2.5_gon_v" selected>RT90 2.5 gon V 0:-15 (National)</option>
-                  <option value="rt90_0.0_gon_v">RT90 0 gon V 0:-15</option>
-                  <option value="rt90_2.5_gon_o">RT90 2.5 gon O 0:-15</option>
-                  <option value="rt90_5.0_gon_o">RT90 5 gon O 0:-15</option>
-                </select>
-                <label class="zone-toggle"><input type="checkbox" id="rt90_show_zone" checked data-on-change="grid_changed"> Show zone</label>
-              </div>
-              <div class="grid-row">
-                <label for="x_rt90">X:</label>
-                <input type="text" id="x_rt90" inputmode="decimal" autocomplete="off" spellcheck="false" data-on-input="grid_typed">
-                <label for="y_rt90">Y:</label>
-                <input type="text" id="y_rt90" inputmode="decimal" autocomplete="off" spellcheck="false" data-on-input="grid_typed">
-              </div>
-              <div class="info-text" id="rt90_info">
-                <p>Choose a projection zone and enter X/Y (7-digit numbers in
-                metres), or let the page fill them from a lat/long above. The
-                panel turns <span class="out-of-zone-word">red</span> when the
-                current position is outside the selected zone.</p>
-                <p>RT&nbsp;90 was the Swedish national grid until SWEREF&nbsp;99
-                replaced it. It uses Bessel’s ellipsoid 1841. Six zones are
-                available, of which 2.5&nbsp;gon&nbsp;V is the national one;
-                the zone outline and its parameters appear on the map when
-                you change the dropdown. Click the outline for details.
-                A position is in a local zone when it is inside that zone&rsquo;s
-                longitude band <i>and</i> inside Sweden &ndash; a band through
-                Sweden also runs through Norway and Finland.</p>
-                <p>The conversion uses Lantm&auml;teriet’s GRS&nbsp;80
-                approximation, which absorbs the Bessel/GRS&nbsp;80 difference
-                into adjusted projection parameters.</p>
-              </div>
-            </fieldset>
+          <div class="map-bar">
+            <button type="button" class="btn" id="position_back" data-on-click="position_back" disabled>Previous</button>
+            <button type="button" class="btn" id="copy_link" data-on-click="copy_share_link">Copy link</button>
+            <button type="button" class="btn menu-btn" popovertarget="open_menu" aria-haspopup="menu" aria-expanded="false">Open in</button>
+            <button type="button" class="btn" id="add_to_list" data-on-click="addPositionToBulk">Add to list</button>
+            <span class="kvot-info-slot" data-info-key="map"></span>
           </div>
-
-          <!-- SWEREF 99 TM / local zones -->
-          <div class="proj-card" id="sweref99">
-            <fieldset><legend>SWEREF 99 TM, SWEREF 99 dd mm</legend>
-              <div class="proj-row">
-                <label for="proj_sweref99">Projection:</label>
-                <select id="proj_sweref99" data-remember data-on-change="grid_changed">
-                  <option value="sweref_99_tm" selected>SWEREF 99 TM</option>
-                  <option value="sweref_99_1200">SWEREF 99 12 00</option>
-                  <option value="sweref_99_1330">SWEREF 99 13 30</option>
-                  <option value="sweref_99_1500">SWEREF 99 15 00</option>
-                  <option value="sweref_99_1630">SWEREF 99 16 30</option>
-                  <option value="sweref_99_1800">SWEREF 99 18 00</option>
-                  <option value="sweref_99_1415">SWEREF 99 14 15</option>
-                  <option value="sweref_99_1545">SWEREF 99 15 45</option>
-                  <option value="sweref_99_1715">SWEREF 99 17 15</option>
-                  <option value="sweref_99_1845">SWEREF 99 18 45</option>
-                  <option value="sweref_99_2015">SWEREF 99 20 15</option>
-                  <option value="sweref_99_2145">SWEREF 99 21 45</option>
-                  <option value="sweref_99_2315">SWEREF 99 23 15</option>
-                </select>
-                <label class="zone-toggle"><input type="checkbox" id="sweref99_show_zone" checked data-on-change="grid_changed"> Show zone</label>
-              </div>
-              <div class="grid-row">
-                <label for="n_sweref99">N:</label>
-                <input type="text" id="n_sweref99" inputmode="decimal" autocomplete="off" spellcheck="false" data-on-input="grid_typed">
-                <label for="e_sweref99">E:</label>
-                <input type="text" id="e_sweref99" inputmode="decimal" autocomplete="off" spellcheck="false" data-on-input="grid_typed">
-              </div>
-              <div class="info-text" id="sweref99_info">
-                <p>Choose a projection and enter N/E (metres), or let the page
-                compute them. N is typically 7 digits, E is 6. The panel turns
-                <span class="out-of-zone-word">red</span> when the position is outside
-                the selected zone.</p>
-                <p><b>SWEREF&nbsp;99&nbsp;TM</b> covers all of Sweden in one zone
-                (central meridian 15°E, scale 0.9996). <b>Local zones</b> (12)
-                each have scale&nbsp;1.0 and are named by their central meridian.
-                Lantm&auml;teriet assigns each municipality to a local zone, and
-                the map draws the selected zone&rsquo;s municipalities dashed.</p>
-                <p>&ldquo;In Sweden&rdquo;, for SWEREF&nbsp;99&nbsp;TM and for
-                every RT&nbsp;90 zone, means Sweden&rsquo;s land and sea: inside
-                Lantm&auml;teriet&rsquo;s border with Norway and Finland,
-                simplified to about 200&nbsp;m, and at sea out to the edge of
-                Sweden&rsquo;s economic zone, where it meets its
-                neighbours&rsquo;. The map draws that border as the zone&rsquo;s
-                outline, on land and at sea; no line follows the coast, as every
-                island and every stretch of archipelago water is inside it.</p>
-                <p>For a local zone the dashed outline decides: its
-                municipalities, by Lantm&auml;teriet&rsquo;s borders simplified to
-                about 200&nbsp;m, with their lakes and, at the coast, their sea
-                out to the edge of the territorial waters. Beyond that edge the
-                dotted line takes in the sea nearer to the zone than to any
-                other, out to the edge of the economic zone. Each point in
-                Sweden is in one local zone.</p>
-                <p>Projection: Transverse Mercator (Gauss&ndash;Kr&uuml;ger).
-                Click the zone outline on the map for full parameters.</p>
-              </div>
-            </fieldset>
+          <div class="menu" id="open_menu" popover role="menu" aria-label="Open in" data-opening="show_other_maps">
+            <a class="menu-item" role="menuitem" data-map="google" target="_blank" rel="noopener noreferrer">Google Maps</a>
+            <a class="menu-item" role="menuitem" data-map="osm" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
+            <a class="menu-item" role="menuitem" data-map="lantmateriet" data-hint="Lantm&auml;teriet" target="_blank" rel="noopener noreferrer">Min karta</a>
+            <p class="menu-note" id="open_none" hidden>There is no position to open.</p>
           </div>
-        </div><!-- /proj-left -->
-
-        <!-- ── Right: map ───────────────────────────────────────── -->
-        <div class="proj-right">
-          <div class="map-card">
-              <div id="coord-map" role="application" aria-label="Interactive coordinate map. Click the map to choose a position."></div>
-              <div class="map-hint">
-                <button type="button" class="compact" data-on-click="map_zoom_in" title="Zoom in" aria-label="Zoom map in">+</button>
-                <button type="button" class="compact" data-on-click="map_zoom_out" title="Zoom out" aria-label="Zoom map out">&minus;</button>
-                <button type="button" id="map_layer_btn" data-on-click="map_toggle_layer"><span data-shows="satellite"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.8"/><ellipse cx="12" cy="12" rx="4.5" ry="10" fill="none" stroke="currentColor" stroke-width="1.2"/><line x1="2" y1="12" x2="22" y2="12" stroke="currentColor" stroke-width="1.2"/><line x1="3.5" y1="7.5" x2="20.5" y2="7.5" stroke="currentColor" stroke-width="0.8"/><line x1="3.5" y1="16.5" x2="20.5" y2="16.5" stroke="currentColor" stroke-width="0.8"/></svg> Satellite</span><span data-shows="street" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="12" y1="3" x2="12" y2="21"/></svg> Map</span></button>
-                <button type="button" id="my_position_btn" data-on-click="use_my_position"><svg class="pin-icon" viewBox="0 0 25 41" aria-hidden="true"><path d="M12.5 0C5.6 0 0 5.6 0 12.5 0 22 12.5 41 12.5 41S25 22 25 12.5C25 5.6 19.4 0 12.5 0z" fill="#2A81CB"/><circle cx="12.5" cy="12.5" r="5" fill="#fff"/></svg>My Position</button>
-                <button type="button" id="copy_share_link" data-on-click="copy_share_link" title="Copy a link to this position">Copy link</button>
-                <button type="button" data-on-click="addPositionToBulk"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Add to Bulk</button>
-                <button type="button" class="btn-info" id="info_button" data-on-click="toggle_info" title="Toggle help text" aria-label="Toggle help text" aria-expanded="false" aria-controls="wgs84_info rt90_info sweref99_info map_info about_info">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-6h2v6zm0-8h-2V7h2v4z"/></svg>
-                </button>
-              </div>
-          </div>
-          <div class="info-text" id="map_info">
-            <p>Click anywhere on the map to set the position &mdash; all panels
-            update instantly. Use <em>My&nbsp;Position</em> to centre the map on
-            your device's GPS location. Switch between the street map and
-            satellite images with the <em>Satellite</em> button under the map.</p>
-            <p>The outline shows the coverage of the currently selected RT&nbsp;90
-            and SWEREF&nbsp;99 zones, and it decides whether a position is in a
-            zone. For SWEREF&nbsp;99&nbsp;TM and RT&nbsp;90 2.5&nbsp;gon&nbsp;V it
-            is Sweden&rsquo;s border on land and at sea, solid; for another
-            RT&nbsp;90 zone, that border cut to the zone&rsquo;s band of
-            longitude, dashed; for a local SWEREF&nbsp;99 zone, its
-            municipalities, dashed, and dotted the sea beyond them that is
-            nearer to them than to any other zone. Click an outline for
-            projection parameters; the straight dashed line marks the central
-            meridian.</p>
-            <p class="map-source">Municipal borders, and Sweden&rsquo;s border
-            on land and in its territorial waters:
-            <a href="https://geotorget.lantmateriet.se/geodataprodukter/kommun-lan-rike-nedladdning-api"
-            target="_blank" rel="noopener noreferrer">Kommun, L&auml;n och Rike
-            Nedladdning</a>, &copy;&nbsp;Lantm&auml;teriet,
-            <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank"
-            rel="noopener noreferrer">CC&nbsp;BY&nbsp;4.0</a>; joined into the
-            zones and generalised to about 200&nbsp;m. The economic zone beyond:
-            Flanders Marine Institute, Maritime Boundaries Geodatabase &ndash;
-            union of land and EEZ v12,
-            <a href="https://www.marineregions.org/" target="_blank"
-            rel="noopener noreferrer">marineregions.org</a>,
-            <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank"
-            rel="noopener noreferrer">CC&nbsp;BY&nbsp;4.0</a>, generalised to
-            100&nbsp;m.</p>
-          </div>
-        </div><!-- /proj-right -->
+        </div>
 
       </div><!-- /proj-columns -->
 
-      <!-- ── Bulk conversion ─────────────────────────────────── -->
-      <div class="bulk-panel">
-        <fieldset><legend>Bulk conversion</legend>
-          <div class="bulk-selectors">
-            <div class="bulk-sel-group">
-              <label for="bulk_from">From</label>
-              <select id="bulk_from" data-remember data-on-change="bulkFromChanged">
-                <option value="wgs84_dd">WGS 84 / SWEREF 99 (lat, lon degrees)</option>
-                <optgroup label="RT 90">
-                  <option value="rt90_7.5_gon_v">RT90 7.5 gon V</option>
-                  <option value="rt90_5.0_gon_v">RT90 5 gon V</option>
-                  <option value="rt90_2.5_gon_v" selected>RT90 2.5 gon V (National)</option>
-                  <option value="rt90_0.0_gon_v">RT90 0 gon V</option>
-                  <option value="rt90_2.5_gon_o">RT90 2.5 gon O</option>
-                  <option value="rt90_5.0_gon_o">RT90 5 gon O</option>
-                </optgroup>
-                <optgroup label="SWEREF 99">
-                  <option value="sweref_99_tm">SWEREF 99 TM</option>
-                  <option value="sweref_99_1200">SWEREF 99 12 00</option>
-                  <option value="sweref_99_1330">SWEREF 99 13 30</option>
-                  <option value="sweref_99_1500">SWEREF 99 15 00</option>
-                  <option value="sweref_99_1630">SWEREF 99 16 30</option>
-                  <option value="sweref_99_1800">SWEREF 99 18 00</option>
-                  <option value="sweref_99_1415">SWEREF 99 14 15</option>
-                  <option value="sweref_99_1545">SWEREF 99 15 45</option>
-                  <option value="sweref_99_1715">SWEREF 99 17 15</option>
-                  <option value="sweref_99_1845">SWEREF 99 18 45</option>
-                  <option value="sweref_99_2015">SWEREF 99 20 15</option>
-                  <option value="sweref_99_2145">SWEREF 99 21 45</option>
-                  <option value="sweref_99_2315">SWEREF 99 23 15</option>
-                </optgroup>
-              </select>
-            </div>
-            <button type="button" class="btn-bulk bulk-arrow" id="bulk_swap" data-on-click="bulkSwapProjections" title="Swap source and target projections" aria-label="Swap source and target projections">&#8644;</button>
-            <div class="bulk-sel-group">
-              <label for="bulk_to">To</label>
-              <select id="bulk_to" data-remember data-on-change="bulkClearResults">
-                <option value="wgs84_dd">WGS 84 / SWEREF 99 (lat, lon degrees)</option>
-                <optgroup label="RT 90">
-                  <option value="rt90_7.5_gon_v">RT90 7.5 gon V</option>
-                  <option value="rt90_5.0_gon_v">RT90 5 gon V</option>
-                  <option value="rt90_2.5_gon_v">RT90 2.5 gon V (National)</option>
-                  <option value="rt90_0.0_gon_v">RT90 0 gon V</option>
-                  <option value="rt90_2.5_gon_o">RT90 2.5 gon O</option>
-                  <option value="rt90_5.0_gon_o">RT90 5 gon O</option>
-                </optgroup>
-                <optgroup label="SWEREF 99">
-                  <option value="sweref_99_tm" selected>SWEREF 99 TM</option>
-                  <option value="sweref_99_1200">SWEREF 99 12 00</option>
-                  <option value="sweref_99_1330">SWEREF 99 13 30</option>
-                  <option value="sweref_99_1500">SWEREF 99 15 00</option>
-                  <option value="sweref_99_1630">SWEREF 99 16 30</option>
-                  <option value="sweref_99_1800">SWEREF 99 18 00</option>
-                  <option value="sweref_99_1415">SWEREF 99 14 15</option>
-                  <option value="sweref_99_1545">SWEREF 99 15 45</option>
-                  <option value="sweref_99_1715">SWEREF 99 17 15</option>
-                  <option value="sweref_99_1845">SWEREF 99 18 45</option>
-                  <option value="sweref_99_2015">SWEREF 99 20 15</option>
-                  <option value="sweref_99_2145">SWEREF 99 21 45</option>
-                  <option value="sweref_99_2315">SWEREF 99 23 15</option>
-                </optgroup>
-              </select>
-            </div>
-          </div>
+      <!-- ── The list ─────────────────────────────────────────────── -->
+      <section class="list-panel" id="list_panel" aria-labelledby="list_title">
+        <div class="card-head">
+          <h2 id="list_title" tabindex="-1">Convert a list</h2>
+          <span class="kvot-info-slot" data-info-key="list"></span>
+        </div>
 
-          <div class="import-panel" id="import_panel" hidden>
-            <div class="import-toolbar">
-              <label>Delimiter<select id="import_delimiter" data-on-change="buildImportModel"><option value="auto">Auto-detect</option><option value="tab">Tab</option><option value="semicolon">Semicolon</option><option value="comma">Comma</option><option value="space">Spaces</option></select></label>
-              <label><span>Header row</span><select id="import_header" data-on-change="buildImportModel"><option value="auto">Auto-detect</option><option value="yes">Yes</option><option value="no">No</option></select></label>
-              <label>Coordinate 1<select id="import_col1" data-on-change="buildImportModel"></select></label>
-              <label>Coordinate 2<select id="import_col2" data-on-change="buildImportModel"></select></label>
-              <label>ID/name column<select id="import_id" data-on-change="buildImportModel"><option value="">None</option></select></label>
-            </div>
-            <div class="preview-scroll"><table class="data-table" id="import_preview"><caption class="sr-only">Import preview</caption></table></div>
-            <span class="bulk-status" id="import_status" role="status" aria-live="polite"></span>
+        <div class="list-grids">
+          <div class="list-grid">
+            <label for="bulk_from">From</label>
+            <select id="bulk_from" data-remember data-on-change="bulkFromChanged">
+              <option value="wgs84_dd">Latitude, longitude</option>
+                <optgroup label="RT 90">
+                  <option value="rt90_7.5_gon_v">RT 90 7.5 gon V</option>
+                  <option value="rt90_5.0_gon_v">RT 90 5 gon V</option>
+                  <option value="rt90_2.5_gon_v" selected>RT 90 2.5 gon V (national)</option>
+                  <option value="rt90_0.0_gon_v">RT 90 0 gon</option>
+                  <option value="rt90_2.5_gon_o">RT 90 2.5 gon O</option>
+                  <option value="rt90_5.0_gon_o">RT 90 5 gon O</option>
+                </optgroup>
+                <optgroup label="SWEREF 99">
+                  <option value="sweref_99_tm">SWEREF 99 TM (national)</option>
+                  <option value="sweref_99_1200">SWEREF 99 12 00</option>
+                  <option value="sweref_99_1330">SWEREF 99 13 30</option>
+                  <option value="sweref_99_1500">SWEREF 99 15 00</option>
+                  <option value="sweref_99_1630">SWEREF 99 16 30</option>
+                  <option value="sweref_99_1800">SWEREF 99 18 00</option>
+                  <option value="sweref_99_1415">SWEREF 99 14 15</option>
+                  <option value="sweref_99_1545">SWEREF 99 15 45</option>
+                  <option value="sweref_99_1715">SWEREF 99 17 15</option>
+                  <option value="sweref_99_1845">SWEREF 99 18 45</option>
+                  <option value="sweref_99_2015">SWEREF 99 20 15</option>
+                  <option value="sweref_99_2145">SWEREF 99 21 45</option>
+                  <option value="sweref_99_2315">SWEREF 99 23 15</option>
+                </optgroup>
+            </select>
           </div>
-          <div class="bulk-options" aria-label="Output formatting">
-            <div class="bulk-option">
-              <label for="bulk_separator">Output separator</label>
-              <select id="bulk_separator" data-remember>
-                <option value="tab">Tab</option>
-                <option value="semicolon">Semicolon</option>
-                <option value="comma">Comma</option>
-              </select>
-            </div>
-            <div class="bulk-option">
-              <label for="bulk_geo_precision">Geographic decimals</label>
-              <select id="bulk_geo_precision" data-remember>
-                <option>4</option><option>5</option><option selected>6</option><option>7</option><option>8</option>
-              </select>
-            </div>
-            <div class="bulk-option">
-              <label for="bulk_grid_precision">Grid decimals</label>
-              <select id="bulk_grid_precision" data-remember>
-                <option selected>0</option><option>1</option><option>2</option><option>3</option>
-              </select>
-            </div>
+          <button type="button" class="btn list-swap" id="bulk_swap" data-on-click="bulkSwapProjections" aria-label="Swap From and To">&#8644;</button>
+          <div class="list-grid">
+            <label for="bulk_to">To</label>
+            <select id="bulk_to" data-remember data-on-change="bulkToChanged">
+              <optgroup label="Latitude, longitude">
+                <option value="wgs84_dd">Lat, long in degrees</option>
+                <option value="wgs84_dm">Lat, long in deg/min</option>
+                <option value="wgs84_dms">Lat, long in deg/min/sec</option>
+              </optgroup>
+              <optgroup label="RT 90">
+                <option value="rt90_7.5_gon_v">RT 90 7.5 gon V</option>
+                <option value="rt90_5.0_gon_v">RT 90 5 gon V</option>
+                <option value="rt90_2.5_gon_v">RT 90 2.5 gon V (national)</option>
+                <option value="rt90_0.0_gon_v">RT 90 0 gon</option>
+                <option value="rt90_2.5_gon_o">RT 90 2.5 gon O</option>
+                <option value="rt90_5.0_gon_o">RT 90 5 gon O</option>
+              </optgroup>
+              <optgroup label="SWEREF 99">
+                <option value="sweref_99_tm" selected>SWEREF 99 TM (national)</option>
+                <option value="sweref_99_1200">SWEREF 99 12 00</option>
+                <option value="sweref_99_1330">SWEREF 99 13 30</option>
+                <option value="sweref_99_1500">SWEREF 99 15 00</option>
+                <option value="sweref_99_1630">SWEREF 99 16 30</option>
+                <option value="sweref_99_1800">SWEREF 99 18 00</option>
+                <option value="sweref_99_1415">SWEREF 99 14 15</option>
+                <option value="sweref_99_1545">SWEREF 99 15 45</option>
+                <option value="sweref_99_1715">SWEREF 99 17 15</option>
+                <option value="sweref_99_1845">SWEREF 99 18 45</option>
+                <option value="sweref_99_2015">SWEREF 99 20 15</option>
+                <option value="sweref_99_2145">SWEREF 99 21 45</option>
+                <option value="sweref_99_2315">SWEREF 99 23 15</option>
+              </optgroup>
+            </select>
           </div>
-          <div class="bulk-io" id="bulk_drop_zone">
-            <div class="bulk-io-col">
-              <label class="bulk-label" for="bulk_input">Input (column 1, column 2, one row per point)</label>
-              <textarea id="bulk_input" aria-describedby="bulk_format_help" spellcheck="false" data-on-input="bulkInputChanged" data-on-keydown="bulkInputKey" placeholder="6580000&#9;1628000&#10;6590000&#9;1630000&#10;..."></textarea>
-              <span id="bulk_format_help" class="sr-only">Use a tab, semicolon, comma or spaces between the columns, one point per line. A first row of names is read as a header, and names such as lat and lon, or N and E, choose the coordinate columns.</span>
+        </div>
+        <p class="list-hint" id="bulk_hint" role="status" hidden><span></span> <button type="button" class="btn" data-on-click="bulkUseSource"></button></p>
+
+        <div class="list-columns">
+
+          <!-- The list as it is given, and how it is read. -->
+          <div class="list-side">
+            <div class="list-bar">
+              <h3 id="bulk_input_name">The list</h3>
+              <button type="button" class="btn" id="bulk_open" data-on-click="bulkOpenFilePicker">Open a file&hellip;</button>
+              <input type="file" id="bulk_file" aria-label="A file with a list" accept=".csv,.txt,.tsv,.xlsx,.xlsm,.xls,.ods,.gpx,.kml,.geojson,.json,text/csv,text/plain,text/tab-separated-values" data-on-change="bulkLoadFile" hidden>
+              <button type="button" class="btn" id="bulk_example" data-on-click="bulkInsertExample">Example</button>
+              <button type="button" class="btn" id="bulk_clear" data-on-click="bulkClear">Clear</button>
+              <button type="button" class="btn" id="bulk_put_back" data-on-click="bulkPutBack" hidden>Earlier list</button>
             </div>
-            <div class="bulk-io-col">
-              <span class="bulk-label" id="bulk_output_label">Result</span>
-              <div class="bulk-result-wrap" role="region" aria-labelledby="bulk_output_label" tabindex="0">
-                <div class="bulk-result-gutter" id="bulk_gutter"></div>
-                <pre class="bulk-result-text" id="bulk_output"></pre>
+            <div class="list-box">
+              <div class="list-lines" id="bulk_lines" aria-hidden="true"></div>
+              <textarea id="bulk_input" wrap="off" aria-labelledby="bulk_input_name" aria-describedby="import_status" spellcheck="false" autocapitalize="off" autocomplete="off" data-on-input="bulkInputChanged" data-on-blur="bulkInputLeft" data-on-keydown="bulkInputKey" placeholder="One point on each line, for example&#10;6580911&#9;1628831&#10;6404685&#9;1271719"></textarea>
+            </div>
+            <p class="list-status" id="import_status" role="status"></p>
+            <div class="import-panel" id="import_panel" hidden>
+              <div class="choices">
+                <label>Split by<select id="import_delimiter" data-on-change="bulkReadingChanged"><option value="auto">Automatic</option><option value="tab">Tabs</option><option value="semicolon">Semicolons</option><option value="comma">Commas</option><option value="space">Spaces</option></select></label>
+                <label>First row<select id="import_header" data-on-change="bulkReadingChanged"><option value="auto">Automatic</option><option value="yes">A header</option><option value="no">A point</option></select></label>
+                <label><span id="import_col1_name">X</span><select id="import_col1" data-on-change="bulkReadingChanged"></select></label>
+                <label><span id="import_col2_name">Y</span><select id="import_col2" data-on-change="bulkReadingChanged"></select></label>
+                <label>Name<select id="import_id" data-on-change="bulkReadingChanged"><option value="">None</option></select></label>
               </div>
+              <div class="preview-scroll" role="region" aria-label="How the list was read" tabindex="0"><table class="data-table" id="import_preview"><caption class="sr-only">The first rows of the list, split into columns</caption></table></div>
             </div>
           </div>
 
-          <div class="bulk-actions">
-            <button type="button" class="btn-bulk primary" id="bulk_convert" data-on-click="bulkConvert">Convert</button>
-            <button type="button" class="btn-bulk" id="bulk_example" data-on-click="bulkInsertExample">Example</button>
-            <button type="button" class="btn-bulk" data-on-click="bulkOpenFilePicker">Load CSV&hellip;</button>
-            <input type="file" id="bulk_file" aria-label="Choose a CSV, TSV, or text file" accept=".csv,.txt,.tsv,text/csv,text/plain,text/tab-separated-values" data-on-change="bulkLoadFile">
-            <button type="button" class="btn-bulk" id="bulk_copy" data-on-click="bulkCopyResult">Copy result</button>
-            <button type="button" class="btn-bulk" data-on-click="bulkDownload">Download CSV</button>
-            <button type="button" class="btn-bulk" data-on-click="bulkClear">Clear</button>
-            <span class="bulk-status" id="bulk_status" role="status" aria-live="polite"></span>
-          </div>
-          <div class="progress-row" id="bulk_progress_row" hidden>
-            <progress id="bulk_progress" value="0" max="100">0%</progress>
-            <span id="bulk_progress_text">Preparing…</span>
-            <button type="button" class="btn-bulk" id="bulk_cancel" data-on-click="bulkCancel">Cancel</button>
-          </div>
-          <div class="results-panel" id="results_panel" hidden>
-            <div class="result-toolbar">
-              <label>Status filter<select id="result_filter" data-on-change="renderResultsTable"><option value="all">All rows</option><option value="valid">Valid only</option><option value="error">Errors only</option><option value="outside">Outside zone</option></select></label>
-              <label>Search<input id="result_search" type="search" placeholder="Point ID or row content" data-on-input="renderResultsTable"></label>
-              <button type="button" class="btn-bulk" id="export_valid" data-on-click="bulkDownloadValid">Download valid rows</button>
+          <!-- What it becomes, and how that is written. -->
+          <div class="list-side">
+            <div class="list-bar">
+              <h3 id="bulk_output_name">Converted</h3>
+              <button type="button" class="btn primary" id="bulk_convert" data-on-click="bulkConvert">Convert</button>
+              <button type="button" class="btn" id="bulk_copy" data-on-click="bulkCopyResult">Copy</button>
+              <button type="button" class="btn menu-btn" id="bulk_save" popovertarget="save_menu" aria-haspopup="menu" aria-expanded="false">Save as</button>
+              <span class="kvot-info-slot" data-info-key="written"></span>
             </div>
-            <div class="results-scroll"><table class="data-table" id="results_table"><caption class="sr-only">Bulk conversion results</caption></table></div>
+            <div class="list-box list-result" role="region" aria-labelledby="bulk_output_name" tabindex="0">
+              <div class="list-lines" id="bulk_gutter" aria-hidden="true"></div>
+              <pre class="list-text" id="bulk_output"></pre>
+            </div>
+            <p class="list-status" id="bulk_status" role="status"></p>
+            <div class="progress-row" id="bulk_progress_row" hidden>
+              <progress id="bulk_progress" value="0" max="100" aria-label="Rows converted"></progress>
+              <span id="bulk_progress_text"></span>
+              <button type="button" class="btn" id="bulk_cancel" data-on-click="bulkCancel">Cancel</button>
+            </div>
+            <div class="choices">
+              <label>Between columns<select id="bulk_separator" data-remember data-on-change="bulkWritingChanged"><option value="tab">Tab</option><option value="semicolon">Semicolon</option><option value="comma">Comma</option></select></label>
+              <label>Decimal mark<select id="bulk_decimal" data-remember data-on-change="bulkWritingChanged"><option value="point">Point</option><option value="comma">Comma</option></select></label>
+              <label id="bulk_geo_option">Decimals of a degree<select id="bulk_geo_precision" data-remember data-on-change="bulkWritingChanged"><option value="4">4 (10 m)</option><option value="5">5 (1 m)</option><option value="6" selected>6 (0.1 m)</option><option value="7">7 (1 cm)</option><option value="8">8 (1 mm)</option></select></label>
+              <label id="bulk_grid_option">Decimals<select id="bulk_grid_precision" data-remember data-on-change="bulkWritingChanged"><option value="0" selected>0 (1 m)</option><option value="1">1 (0.1 m)</option><option value="2">2 (1 cm)</option><option value="3">3 (1 mm)</option></select></label>
+            </div>
           </div>
-          <div class="test-panel">
-            <button type="button" class="btn-bulk" id="run_self_tests" data-on-click="runSelfTests">Run conversion self-tests</button>
-            <span class="test-summary" id="test_summary" role="status" aria-live="polite">Tests have not been run.</span>
-          </div>
-        </fieldset>
-      </div>
+        </div>
 
-      <div class="info-text" id="about_info">
-        <p>This page converts coordinates between WGS&nbsp;84 / SWEREF&nbsp;99
-        latitude-longitude, the RT&nbsp;90 grid, and SWEREF&nbsp;99 projected
-        coordinates. All conversions run in the browser &mdash; nothing is sent
-        to a server. Use the <b>Bulk conversion</b> panel to convert many
-        points at once: paste or type rows, load or drop a CSV file, or add
-        the current position with <em>Add to Bulk</em>. Columns are separated
-        by tabs, semicolons, commas or spaces (a name with spaces in it then
-        goes in double quotes). The coordinates are read from the columns a
-        header row names &ndash; lat and lon, N and E, or X and Y &ndash; or
-        else from the first two, and you can choose others.</p>
-        <p>Reference data:
-          <a href="https://www.lantmateriet.se/sv/geodata/gps-geodesi-och-swepos/Referenssystem/Tvadimensionella-system/SWEREF-99-projektioner/" target="_blank" rel="noopener noreferrer">SWEREF&nbsp;99 projections</a>,
-          <a href="https://www.lantmateriet.se/sv/geodata/gps-geodesi-och-swepos/Referenssystem/Tvadimensionella-system/RT-90/" target="_blank" rel="noopener noreferrer">RT&nbsp;90</a>
-          &ndash; Lantm&auml;teriet.
-        </p>
-      </div>
+        <div class="menu" id="save_menu" popover role="menu" aria-label="Save as">
+          <button type="button" class="menu-item" role="menuitem" data-on-click="bulkSaveAs" data-kind="csv" data-hint="text, for any program">CSV</button>
+          <button type="button" class="menu-item" role="menuitem" data-on-click="bulkSaveAs" data-kind="xlsx" data-hint="a workbook">Excel</button>
+          <button type="button" class="menu-item" role="menuitem" data-on-click="bulkSaveAs" data-kind="geojson" data-hint="map programs, QGIS">GeoJSON</button>
+          <button type="button" class="menu-item" role="menuitem" data-on-click="bulkSaveAs" data-kind="kml" data-hint="Google Earth">KML</button>
+          <button type="button" class="menu-item" role="menuitem" data-on-click="bulkSaveAs" data-kind="gpx" data-hint="GPS receivers">GPX</button>
+          <div class="menu-line" role="separator"></div>
+          <button type="button" class="menu-item menu-check" role="menuitemcheckbox" aria-checked="false" id="bulk_leave_out" data-on-click="bulkLeaveOutErrors">Leave out rows with errors</button>
+        </div>
+
+        <div class="results-panel" id="results_panel" hidden>
+          <div class="choices">
+            <label>Rows<select id="result_filter" data-on-change="renderResultsTable"><option value="all">All</option><option value="valid">Valid</option><option value="outside">Outside a zone</option><option value="error">Errors</option></select></label>
+            <label>Search<input id="result_search" type="search" placeholder="Name or number" autocomplete="off" spellcheck="false" data-on-input="renderResultsTable"></label>
+          </div>
+          <div class="results-scroll" id="results_scroll" role="region" aria-label="The converted rows" tabindex="0"><table class="data-table" id="results_table"><caption class="sr-only">The converted rows</caption></table></div>
+        </div>
+      </section>
+
+      <!-- ── About ────────────────────────────────────────────────── -->
+      <section class="about" aria-labelledby="about_title">
+        <h2 id="about_title">About</h2>
+        <p><b>How exact it is.</b> Latitude and longitude and the SWEREF&nbsp;99 grids are converted to the millimetre.
+        RT&nbsp;90 rests on other measurements: Lantm&auml;teriet&rsquo;s
+        <a href="https://www.lantmateriet.se/sv/geodata/gps-geodesi-och-swepos/Transformationer/RT-90---SWEREF-99/" target="_blank" rel="noopener noreferrer">direct projection</a>,
+        which is used here, is by its own figures just under 0.07&nbsp;m off on average and just over 0.2&nbsp;m at most.
+        WGS&nbsp;84 is taken for SWEREF&nbsp;99, which it has drifted almost a metre from.</p>
+        <p><b>What is sent.</b> Positions, lists and files are converted in your browser and sent nowhere. The map is fetched
+        from Jawg and the satellite images from Esri, which can see what area you look at. A place or an address that you look
+        for goes to Wikidata or OpenStreetMap, or to both, and Open in gives the position to the map you choose.</p>
+        <p><b>Sources.</b> The grids:
+        <a href="https://www.lantmateriet.se/sv/geodata/gps-geodesi-och-swepos/Referenssystem/Tvadimensionella-system/SWEREF-99-projektioner/" target="_blank" rel="noopener noreferrer">SWEREF&nbsp;99</a> and
+        <a href="https://www.lantmateriet.se/sv/geodata/gps-geodesi-och-swepos/Referenssystem/Tvadimensionella-system/RT-90/" target="_blank" rel="noopener noreferrer">RT&nbsp;90</a>, Lantm&auml;teriet.
+        Municipal borders, and Sweden&rsquo;s border on land and in its territorial waters:
+        <a href="https://geotorget.lantmateriet.se/geodataprodukter/kommun-lan-rike-nedladdning-api" target="_blank" rel="noopener noreferrer">Kommun, L&auml;n och Rike Nedladdning</a>,
+        &copy;&nbsp;Lantm&auml;teriet, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC&nbsp;BY&nbsp;4.0</a>;
+        joined into the zones and generalised to about 200&nbsp;m.
+        The economic zone beyond: Flanders Marine Institute, Maritime Boundaries Geodatabase &ndash; union of land and EEZ v12,
+        <a href="https://www.marineregions.org/" target="_blank" rel="noopener noreferrer">marineregions.org</a>,
+        <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC&nbsp;BY&nbsp;4.0</a>, generalised to 100&nbsp;m.
+        Places: <a href="https://www.wikidata.org/" target="_blank" rel="noopener noreferrer">Wikidata</a>.
+        Addresses: &copy;&nbsp;<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>,
+        looked for with <a href="https://nominatim.org/" target="_blank" rel="noopener noreferrer">Nominatim</a>.</p>
+        <p class="about-tests"><button type="button" class="btn" id="run_self_tests" data-on-click="runSelfTests">Test the page</button>
+        <span class="test-summary" id="test_summary" role="status">Runs a few known conversions in your browser.</span></p>
+      </section>
 
     </div><!-- /proj-container -->
   </main>
@@ -402,24 +368,32 @@
   <div id="kvotmap"></div>
 
   <footer></footer>
-  <div class="toast-region" id="toast_region" aria-live="polite" aria-atomic="true"></div>
+  <div class="toast-region" id="toast_region" aria-live="polite" aria-atomic="false"></div>
 
-  <!-- The grids before the map and the page: proj-grids.js reads what
-       gausskruger.js and sweref99-zones.js define, and the bulk worker
-       imports the same three files from these tags. Leaflet is not among
-       them: proj-map.js loads it once the page has started. -->
+  <!-- The grids and the reading before what uses them: proj-grids.js reads
+       what gausskruger.js and sweref99-zones.js define, and the worker that
+       converts a long list imports the same three files from these tags.
+       Leaflet is not among them, nor is SheetJS: proj-map.js loads the one
+       once the page has started, and proj-files.js the other when an Excel
+       file is opened or saved. -->
   <script src="./resources/js/kvot-errors.js?v=20260921"></script>
   <script src="./resources/js/kvot-safe.js?v=20260911"></script>
   <script src="./resources/js/kvot-actions.js?v=20260902"></script>
   <script src="./resources/js/kvot-icons.js?v=20260902"></script>
   <script src="./resources/js/site.js?v=20261221b"></script>
-  <script src="./proj/js/gausskruger.js?v=20261209"></script>
-  <script src="./proj/js/lat_lon_conv.js?v=20261209"></script>
+  <script src="./resources/js/kvot-info.js?v=20261004a"></script>
+  <script src="./proj/js/gausskruger.js?v=20261222"></script>
+  <script src="./proj/js/lat_lon_conv.js?v=20261222"></script>
   <script src="./proj/js/sweref99-zones.js?v=20261209a"></script>
-  <script src="./proj/js/proj-grids.js?v=20261209"></script>
-  <script src="./proj/js/proj-map.js?v=20261209b"></script>
-  <script src="./proj/js/proj-bulk.js?v=20261209"></script>
-  <script src="./proj/js/proj.js?v=20261209"></script>
+  <script src="./proj/js/proj-grids.js?v=20261222"></script>
+  <script src="./proj/js/proj-read.js?v=20261222"></script>
+  <script src="./proj/js/proj-files.js?v=20261222"></script>
+  <script src="./proj/js/proj-map.js?v=20261222"></script>
+  <script src="./proj/js/proj-bulk.js?v=20261222"></script>
+  <script src="./proj/js/proj-places.js?v=20261222"></script>
+  <script src="./proj/js/proj-find.js?v=20261222"></script>
+  <script src="./proj/js/proj-info.js?v=20261222"></script>
+  <script src="./proj/js/proj.js?v=20261222"></script>
   <script>
     KVOT.renderHeader('Swedish Coordinate Conversions');
     KVOT.renderNav('proj.html');

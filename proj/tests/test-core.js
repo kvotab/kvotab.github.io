@@ -7,77 +7,59 @@
 
    - the grids: six RT 90 zones and thirteen SWEREF 99 ones, the national
      ones marked, the SWEREF 99 parameters;
+   - Lantmäteriet's own control points for RT 90 and SWEREF 99 TM, and its
+     example of a step from one RT 90 zone to another, to the millimetre;
    - SWEREF 99 TM at Stockholm against EPSG:3006, within 2 cm;
    - every grid at four places, to the millimetre (GRID), and back;
-   - every grid there and back over Sweden, within 2e-8 degrees;
+   - every grid there and back over Sweden, within 2e-8 degrees, and pairs
+     typed to the millimetre in every grid back as they were typed;
+   - no pair where a grid does not reach, and no place for numbers that are
+     none (grid_at, place_at);
    - the zones a place is in (ZONES): a national grid's is Swedish territory
      out to the median lines at sea, a local RT 90 zone's its longitude band
      within that territory, a local SWEREF 99 zone's its part of that
-     territory - and those twelve parts fill it, one zone to a point;
+     territory - and those twelve parts fill it, one zone to a point; and
+     the local zones the page names for a place (zones_at);
    - latitudes and longitudes read and written in the three formats (PARSE,
      FORMAT), rounded at the half of the last place shown;
-   - a bulk row's result: valid, outside, or an error and its message;
+   - a bulk row's result: valid, outside and of what, or an error and its
+     message;
    - the bulk worker, as proj-grids.js runs in one: progress after every
      1000 rows, then the same results as convert_rows() on the page.
 
    GRID, ZONES, PARSE and FORMAT hold what the page computed before its
-   scripts were reorganised on 2026-12-09, and the scripts since give the
-   same bit for bit, but for south and west in FORMAT: those were written
-   one unit of the last place too small, and are now rounded as north and
-   east are. And but for the places in ZONES at the coast, on an island or
-   on a lake, which the page put in no local SWEREF 99 zone then, going by
-   the zones' outlines alone; and the exclave, the two places at sea and the
-   four by the border, which were not among them.
+   scripts were reorganised on 2026-12-09, but for this:
+
+   - in GRID, the five local RT 90 zones. The page took them straight from
+     SWEREF 99, up to 18 cm off Lantmäteriet's way there, which goes by the
+     national zone. Their values are worked out that way by a separate
+     implementation (Krüger's series to the sixth order, after Karney, J.
+     Geodesy 85, 2011), which has every grid here within 0.7 mm of the page;
+   - in FORMAT, south and west: those were written one unit of the last
+     place too small, and are now rounded as north and east are;
+   - in ZONES, the places at the coast, on an island or on a lake, which the
+     page put in no local SWEREF 99 zone then, going by the zones' outlines
+     alone; and the exclave, the two places at sea and the four by the
+     border, which were not among them.
+
+   What the page reads and writes as text is test-read.js's.
 
        node proj/tests/test-core.js
 
    Exit status is 0 when every check passes. */
 'use strict';
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { load, check, near, same, done } = require('./node.js');
 
-const JS = path.resolve(__dirname, '../js');
-
-/* The scripts in a context of their own. One given importScripts is a
-   worker's: there the global object is self. */
-function load(files, extra) {
-	const ctx = Object.assign({ console }, extra || {});
-	vm.createContext(ctx);
-	if (ctx.importScripts) ctx.self = ctx;
-	for (const f of files) vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f });
-	return ctx;
-}
-
-const P = load(['gausskruger.js', 'lat_lon_conv.js', 'sweref99-zones.js', 'proj-grids.js']);
-
-let checks = 0;
-const failures = [];
-function check(label, ok, detail) {
-	checks++;
-	if (!ok) {
-		failures.push(label);
-		detail = detail === undefined ? '' : String(detail);
-		if (detail.length > 400) detail = detail.slice(0, 400) + ' ...';
-		console.log('FAIL  ' + label + (detail ? ': ' + detail : ''));
-	}
-}
-function near(label, got, want, tolerance) {
-	check(label, Math.abs(got - want) <= tolerance, got + ', expected ' + want + ' within ' + tolerance);
-}
-function same(label, got, want) {
-	check(label, JSON.stringify(got) === JSON.stringify(want),
-		JSON.stringify(got) + ', expected ' + JSON.stringify(want));
-}
+const P = load(['proj/js/gausskruger.js', 'proj/js/lat_lon_conv.js', 'proj/js/sweref99-zones.js', 'proj/js/proj-grids.js']);
 
 /* Northing and easting of each grid at four places. */
 const GRID = {
-	"rt90_7.5_gon_v": { Stockholm: [6598279.093, 1884546.825], Goteborg: [6398425.573, 1539864.304], Malmo: [6165259.997, 1607014.124], Kiruna: [7556227.458, 1874268.473] },
-	"rt90_5.0_gon_v": { Stockholm: [6587428.407, 1756784.583], Goteborg: [6399328.273, 1405760.55], Malmo: [6164089.436, 1465225.392], Kiruna: [7544301.685, 1780236.214] },
+	"rt90_7.5_gon_v": { Stockholm: [6598279.09, 1884546.906], Goteborg: [6398425.648, 1539864.363], Malmo: [6165260.079, 1607014.091], Kiruna: [7556227.426, 1874268.428] },
+	"rt90_5.0_gon_v": { Stockholm: [6587428.404, 1756784.647], Goteborg: [6399328.311, 1405760.596], Malmo: [6164089.476, 1465225.39], Kiruna: [7544301.688, 1780236.23] },
 	"rt90_2.5_gon_v": { Stockholm: [6580911.174, 1628831.358], Goteborg: [6404684.588, 1271719.236], Malmo: [6167514.336, 1323456.077], Kiruna: [7535815.659, 1685892.816] },
-	"rt90_0.0_gon_v": { Stockholm: [6578721.749, 1500782.627], Goteborg: [6414500.383, 1137829.644], Malmo: [6175539.53, 1181785.428], Kiruna: [7530771.369, 1591343.537] },
-	"rt90_2.5_gon_o": { Stockholm: [6580858.247, 1372733.361], Goteborg: [6428786.396, 1004182.808], Malmo: [6188176.354, 1040294.164], Kiruna: [7529170.024, 1496693.432] },
-	"rt90_5.0_gon_o": { Stockholm: [6587322.542, 1244778.328], Goteborg: [6447558.021, 870872.023], Malmo: [6205442.523, 899065.132], Kiruna: [7531011.9, 1402046.976] },
+	"rt90_0.0_gon_v": { Stockholm: [6578721.771, 1500782.661], Goteborg: [6414500.371, 1137829.688], Malmo: [6175539.51, 1181785.515], Kiruna: [7530771.372, 1591343.639] },
+	"rt90_2.5_gon_o": { Stockholm: [6580858.295, 1372733.385], Goteborg: [6428786.366, 1004182.865], Malmo: [6188176.313, 1040294.313], Kiruna: [7529169.997, 1496693.554] },
+	"rt90_5.0_gon_o": { Stockholm: [6587322.6, 1244778.355], Goteborg: [6447557.939, 870872.074], Malmo: [6205442.403, 899065.328], Kiruna: [7531011.898, 1402047.118] },
 	"sweref_99_tm": { Stockholm: [6580745.518, 674570.668], Goteborg: [6400322.805, 319755.489], Malmo: [6163924.4, 374245.083], Kiruna: [7536069.97, 719583.123] },
 	"sweref_99_1200": { Stockholm: [6595098.92, 495146.706], Goteborg: [6398858.33, 148483.47], Malmo: [6165039.638, 213267.386], Kiruna: [7552806.06, 495281.737] },
 	"sweref_99_1330": { Stockholm: [6588275.773, 409936.576], Goteborg: [6399881.394, 59070.043], Malmo: [6164694.032, 118727.201], Kiruna: [7545181.318, 432546.087] },
@@ -91,6 +73,21 @@ const GRID = {
 	"sweref_99_2015": { Stockholm: [6581388.377, 25835.971], Goteborg: [6429011.356, -342575.512], Malmo: [6188442.104, -306267.146], Kiruna: [7529799.55, 148960.583] },
 	"sweref_99_2145": { Stockholm: [6585146.952, -59497.521], Goteborg: [6440953.579, -431510.439], Malmo: [6199362.06, -400470.695], Kiruna: [7530590.072, 85843.508] },
 	"sweref_99_2315": { Stockholm: [6590830.571, -144761.914], Goteborg: [6454894.994, -520268.718], Malmo: [6212346.097, -494533.394], Kiruna: [7532911.15, 22757.917] },
+};
+
+/* Lantmäteriet's control points for the direct projection (its
+   kontrollpunkter.pdf, 2006-05-03): RT 90 2.5 gon V, latitude and longitude
+   on Bessel's ellipsoid, latitude and longitude in SWEREF 99, and SWEREF 99
+   TM. Angles are degrees, minutes and seconds. */
+const CONTROL_POINTS = {
+	A: { rt90: [7453389.762, 1727060.905], bessel: [[67, 5, 31.562861], [21, 2, 21.178495]],
+		sweref: [[67, 5, 26.452769], [21, 2, 5.101575]], tm: [7454204.638, 761811.242] },
+	B: { rt90: [7047738.415, 1522128.637], bessel: [[63, 32, 18.479016], [16, 15, 11.688015]],
+		sweref: [[63, 32, 14.761735], [16, 14, 59.594626]], tm: [7046077.605, 562140.337] },
+	C: { rt90: [6671665.273, 1441843.186], bessel: [[60, 9, 36.127426], [14, 45, 38.951409]],
+		sweref: [[60, 9, 33.882413], [14, 45, 28.167152]], tm: [6669189.376, 486557.055] },
+	D: { rt90: [6249111.351, 1380573.079], bessel: [[56, 21, 17.776903], [13, 52, 33.749724]],
+		sweref: [[56, 21, 17.199245], [13, 52, 23.754022]], tm: [6246136.458, 430374.835] },
 };
 
 /* The grids each place is in. From Malmo on, places at the coast, on an
@@ -271,6 +268,39 @@ check('an unknown grid is refused', (() => {
 })());
 same('latitude and longitude pass through', P.to_grid('wgs84_dd', 59.329323, 18.068581), [59.329323, 18.068581]);
 
+/* Each grid's EPSG code, by which map programs know it, and its name. */
+same('the grids\' EPSG codes', ALL.map(p => P.grid_params(p).epsg),
+	[3019, 3020, 3021, 3022, 3023, 3024, 3006, 3007, 3008, 3009, 3010, 3011, 3012, 3013, 3014, 3015, 3016, 3017, 3018]);
+same('... and names', ALL.map(P.grid_name), ['RT 90 7.5 gon V', 'RT 90 5 gon V', 'RT 90 2.5 gon V', 'RT 90 0 gon', 'RT 90 2.5 gon O',
+	'RT 90 5 gon O', 'SWEREF 99 TM', 'SWEREF 99 12 00', 'SWEREF 99 13 30', 'SWEREF 99 15 00', 'SWEREF 99 16 30', 'SWEREF 99 18 00',
+	'SWEREF 99 14 15', 'SWEREF 99 15 45', 'SWEREF 99 17 15', 'SWEREF 99 18 45', 'SWEREF 99 20 15', 'SWEREF 99 21 45', 'SWEREF 99 23 15']);
+same('what a pair is called: X and Y in RT 90, N and E in SWEREF 99',
+	[P.axis_names('rt90_0.0_gon_v'), P.axis_names('sweref_99_tm'), P.axis_names('wgs84_dms')], [['X', 'Y'], ['N', 'E'], ['Latitude', 'Longitude']]);
+
+/* ── Lantmäteriet's control points ───────────────────────────────────── */
+
+const angle = ([d, m, s]) => d + m / 60 + s / 3600;
+for (const [name, point] of Object.entries(CONTROL_POINTS)) {
+	const [lat, lon] = point.sweref.map(angle), bessel = point.bessel.map(angle);
+	const place = P.to_latlon('rt90_2.5_gon_v', ...point.rt90), national = P.rt90_zones['rt90_2.5_gon_v'];
+	near('control point ' + name + ': from RT 90 to the latitude', place[0], lat, 1e-9);
+	near('control point ' + name + ': ... and the longitude', place[1], lon, 1e-9);
+	near('control point ' + name + ': to RT 90, X', P.to_grid('rt90_2.5_gon_v', lat, lon)[0], point.rt90[0], 0.0011);
+	near('control point ' + name + ': ... and Y', P.to_grid('rt90_2.5_gon_v', lat, lon)[1], point.rt90[1], 0.0011);
+	near('control point ' + name + ': to SWEREF 99 TM, N', P.to_grid('sweref_99_tm', lat, lon)[0], point.tm[0], 0.0011);
+	near('control point ' + name + ': ... and E', P.to_grid('sweref_99_tm', lat, lon)[1], point.tm[1], 0.0011);
+	const on_bessel = P.grid_to_geodetic(national.bessel, ...point.rt90);
+	near('control point ' + name + ': the latitude on Bessel\'s ellipsoid', on_bessel[0], bessel[0], 1e-9);
+	near('control point ' + name + ': ... and the longitude', on_bessel[1], bessel[1], 1e-9);
+}
+/* Its page on RT 90 has a pair in 2.5 gon V and the same place in 5 gon V. */
+const example = P.to_grid('rt90_5.0_gon_v', ...P.to_latlon('rt90_2.5_gon_v', 6200000, 1300000));
+near('from RT 90 2.5 gon V to 5 gon V: X', example[0], 6195783.588, 0.0011);
+near('... and Y', example[1], 1440736.999, 0.0011);
+const example_back = P.to_grid('rt90_2.5_gon_v', ...P.to_latlon('rt90_5.0_gon_v', 6195783.588, 1440736.999));
+near('... and back: X', example_back[0], 6200000, 0.0011);
+near('... and Y', example_back[1], 1300000, 0.0011);
+
 /* ── SWEREF 99 TM against EPSG:3006 ──────────────────────────────────── */
 
 const stockholm = P.to_grid('sweref_99_tm', 59.329323, 18.068581);
@@ -300,6 +330,40 @@ for (const p of ALL) {
 	check(p + ': there and back over Sweden within 2e-8 degrees', worst <= 2e-8, worst);
 }
 
+/* A pair typed to the millimetre is that pair again: 1,000 in each grid, over
+   Sweden's length and the width it has in the grid. */
+let seed = 1;
+const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+for (const p of ALL) {
+	const moved = [];
+	for (let i = 0; i < 1000; i++) {
+		const place = P.to_grid(p, 55.2 + 13.8 * random(), 11 + 13 * random());
+		const pair = place.map(v => Number((v + random()).toFixed(3)));
+		const back = P.to_grid(p, ...P.to_latlon(p, ...pair));
+		if (back.some((v, k) => v.toFixed(3) !== pair[k].toFixed(3))) moved.push([pair, back]);
+	}
+	check(p + ': pairs typed to the millimetre come back as typed', moved.length === 0, moved.length + ': ' + JSON.stringify(moved[0]));
+}
+
+/* ── Where a grid does not reach ─────────────────────────────────────── */
+
+same('a pair in Oslo and in London', [[59.91, 10.75], [51.5, -0.12]].map(ll => !!P.grid_at('sweref_99_tm', ...ll)), [true, true]);
+same('none in Sydney, on the other side of the earth, or off it',
+	[[-33.9, 151.2], [0, 105], [59, -165], [95, 18], [59, 200], [NaN, 18]].map(ll => P.grid_at('sweref_99_tm', ...ll)), [null, null, null, null, null, null]);
+for (const p of ALL) {
+	const bad = [];
+	for (let lat = -90; lat <= 90; lat += 10) {
+		for (let lon = -180; lon <= 180; lon += 10) {
+			const pair = P.grid_at(p, lat, lon), back = pair && P.to_latlon(p, ...pair);
+			if (pair && !(Math.abs(back[0] - lat) < 1e-5 && Math.abs(back[1] - lon) < 1e-5)) bad.push([lat, lon, pair]);
+		}
+	}
+	check(p + ': over the whole earth, a pair that leads back or none', bad.length === 0, JSON.stringify(bad.slice(0, 3)));
+}
+same('no place for numbers that are none', [[59, 18], [1e300, 1e300], [5e7, 9e7], [6580745, 99999999], [NaN, 1]].map(xy => P.place_at('sweref_99_tm', ...xy) !== null),
+	[true, false, false, false, false]);
+near('a place for a pair in Sweden', P.place_at('sweref_99_tm', 6580745.518, 674570.668)[0], 59.329323, 1e-8);
+
 /* ── Zones ───────────────────────────────────────────────────────────── */
 
 for (const [name, lat, lon, want] of ZONES) {
@@ -312,6 +376,14 @@ const band = P.get_zone_bounds('rt90_0.0_gon_v');
 check('a local RT 90 zone: 2.25 degrees of longitude, within Swedish territory',
 	Math.abs(band.east - band.west - 2.25) < 1e-9 && band.territory === true, JSON.stringify(band));
 same('RT 90 5 gon O ends at 24.35 E', P.get_zone_bounds('rt90_5.0_gon_o').east, 24.35);
+/* Each local zone 1.25 gon to both sides of where its meridian lies in SWEREF 99. */
+for (const [zone, west, east] of [['rt90_7.5_gon_v', 10.18125, 12.43125], ['rt90_5.0_gon_v', 12.43127, 14.68127], ['rt90_0.0_gon_v', 16.9313, 19.1813],
+	['rt90_2.5_gon_o', 19.18132, 21.43132], ['rt90_5.0_gon_o', 21.43133, 24.35]]) {
+	const edges = P.get_zone_bounds(zone);
+	near('the western edge of ' + zone, edges.west, west, 1e-5);
+	near('... and its eastern', edges.east, east, 1e-5);
+}
+same('latitude and longitude have a name too', P.grid_name('wgs84_dd'), 'WGS 84 / SWEREF 99');
 same('a local SWEREF 99 zone: its area', P.get_zone_bounds('sweref_99_1200'), { area: 'sweref_99_1200' });
 same('no zone, no flag', P.point_in_zone_bounds(null, 0, 0), true);
 
@@ -332,6 +404,24 @@ for (let lat = 55.00123; lat < 69.1; lat += 0.05) {
 check('the local SWEREF 99 zones fill Swedish territory, one to a point (' + inSweden +
 	' points in Sweden, ' + outside + ' outside)', astray.length === 0 && inSweden > 10000,
 	astray.length + ' astray: ' + JSON.stringify(astray.slice(0, 5)));
+
+/* The local zones the page names for a place. */
+for (const [name, lat, lon, rt90, sweref99] of [
+	['Stockholm', 59.329323, 18.068581, 'rt90_0.0_gon_v', 'sweref_99_1800'],
+	['Malmo', 55.605, 13.0038, 'rt90_5.0_gon_v', 'sweref_99_1330'],
+	['Norrkoping, in the national zone\'s own band', 58.594, 16.18, 'rt90_2.5_gon_v', 'sweref_99_1630'],
+	['Haparanda', 65.8355, 24.1368, 'rt90_5.0_gon_o', 'sweref_99_2315'],
+]) same('the local zones of ' + name, P.zones_at(lat, lon), { rt90, sweref99 });
+same('... and of Halden, in Norway', P.zones_at(59.12, 11.387), null);
+{
+	const without = [];
+	for (const [name, lat, lon, want] of ZONES) {
+		const zones = P.zones_at(lat, lon);
+		if (!want.length !== (zones === null)) without.push(name);
+		else if (zones && (want.indexOf(zones.rt90) < 0 && zones.rt90 !== 'rt90_2.5_gon_v' || want.indexOf(zones.sweref99) < 0)) without.push(name);
+	}
+	same('zones_at agrees with the zones each place is in', without, []);
+}
 
 /* ── Latitude and longitude, read and written ────────────────────────── */
 
@@ -381,21 +471,31 @@ same('a row keeps where it came from', [r.index, r.sourceLine, r.id, r.fields], 
 near('a row converted: N', r.output1, 6580745.518, 0.0015);
 near('a row converted: E', r.output2, 674570.668, 0.0015);
 same('a row\'s result, field by field', Object.keys(r), ['index', 'sourceLine', 'id', 'fields', 'input1', 'input2',
-	'status', 'error', 'outside', 'lat', 'lon', 'output1', 'output2']);
+	'status', 'error', 'outside', 'outsideOf', 'lat', 'lon', 'output1', 'output2']);
 r = convert('wgs84_dd', 'sweref_99_tm', row(59.12, 11.387));
-same('a row in Norway: outside, and converted', [r.status, r.outside, Number.isFinite(r.output1)], ['outside', true, true]);
+same('a row in Norway: outside Sweden, and converted', [r.status, r.outside, r.outsideOf, Number.isFinite(r.output1)], ['outside', true, 'Sweden', true]);
 r = convert('rt90_2.5_gon_o', 'wgs84_dd', row(GRID['rt90_2.5_gon_o'].Stockholm[0], GRID['rt90_2.5_gon_o'].Stockholm[1]));
-same('a row outside the zone it is read in: outside', [r.status, r.outside], ['outside', true]);
+same('a row outside the zone it is read in: outside that', [r.status, r.outside, r.outsideOf], ['outside', true, 'RT 90 2.5 gon O']);
 near('... and converted all the same', r.output1, 59.329323, 2e-8);
+r = convert('rt90_2.5_gon_o', 'sweref_99_1200', row(...GRID['rt90_2.5_gon_o'].Stockholm));
+same('... and the one it is converted to: outside both', r.outsideOf, 'RT 90 2.5 gon O and SWEREF 99 12 00');
+r = convert('rt90_2.5_gon_o', 'rt90_2.5_gon_o', row(...GRID['rt90_2.5_gon_o'].Stockholm));
+same('... or the same one: once', r.outsideOf, 'RT 90 2.5 gon O');
+r = convert('sweref_99_1200', 'sweref_99_tm', row(...P.to_grid('sweref_99_1200', 59.12, 11.387)));
+same('a row in Norway from a local zone: outside Sweden, which says it', r.outsideOf, 'Sweden');
+r = convert('wgs84_dd', 'sweref_99_tm', row(-33.9, 151.2));
+same('a row in Sydney: too far off for the grid', [r.status, r.error, 'output1' in r], ['error', 'Too far from Sweden for SWEREF 99 TM', false]);
 r = convert('wgs84_dd', 'sweref_99_tm', row(NaN, 18, 'Coordinates must be numeric'));
 same('a row that could not be read: its error, no result', [r.status, r.error, 'output1' in r],
 	['error', 'Coordinates must be numeric', false]);
 r = convert('wgs84_dd', 'sweref_99_tm', row(95, 18));
-same('a latitude over 90: an error', [r.status, r.error], ['error', 'Invalid geographic result']);
+same('a latitude over 90: an error', [r.status, r.error], ['error', 'Latitude 95 is not between -90 and 90']);
 r = convert('wgs84_dd', 'sweref_99_tm', row(59, 200));
-same('a longitude over 180: an error', [r.status, r.error], ['error', 'Invalid geographic result']);
-r = convert('sweref_99_tm', 'wgs84_dd', row(1e300, 1e300));
-same('a grid position off the earth: an error', [r.status, r.error], ['error', 'Invalid geographic result']);
+same('a longitude over 180: an error', [r.status, r.error], ['error', 'Longitude 200 is not between -180 and 180']);
+r = convert('sweref_99_tm', 'wgs84_dd', row(65807450, 67457000));
+same('a grid position off the earth: an error', [r.status, r.error], ['error', 'N 65807450, E 67457000 is no place in SWEREF 99 TM']);
+r = convert('rt90_0.0_gon_v', 'wgs84_dd', row(1628831, 65809110));
+same('... X and Y in RT 90', r.error, 'X 1628831, Y 65809110 is no place in RT 90 0 gon');
 r = convert('wgs84_dd', 'wgs84_dd', row(-33.9, 151.2));
 same('latitude and longitude to themselves, anywhere', [r.status, r.output1, r.output2], ['valid', -33.9, 151.2]);
 
@@ -403,7 +503,7 @@ same('latitude and longitude to themselves, anywhere', [r.status, r.output1, r.o
 
 check('on the page, proj-grids.js answers no messages', P.onmessage === undefined);
 const posts = [];
-const W = load(['gausskruger.js', 'sweref99-zones.js', 'proj-grids.js'],
+const W = load(['proj/js/gausskruger.js', 'proj/js/sweref99-zones.js', 'proj/js/proj-grids.js'],
 	{ importScripts() {}, postMessage: m => posts.push(m) });
 check('in a worker, proj-grids.js answers messages', typeof W.onmessage === 'function');
 const rows = [];
@@ -416,7 +516,4 @@ same('the worker: progress after each 1000 rows, then the results',
 same('the worker\'s results are the page\'s', posts[3] && posts[3].results,
 	P.convert_rows(rows, 'wgs84_dd', 'sweref_99_1800', 0, rows.length, []));
 
-console.log(checks + ' checks, ' + failures.length + ' failed');
-/* Not process.exit(): on macOS a pipe is written asynchronously, and exiting
-   at once can lose the end of a long report. */
-process.exitCode = failures.length ? 1 : 0;
+done();

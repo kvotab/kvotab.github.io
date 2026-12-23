@@ -1,78 +1,93 @@
 # Tests for proj.html (Swedish Coordinate Conversions)
 
-Two suites. The first runs in Node and needs nothing else:
+Four suites. Two run in Node and need nothing else:
 
-    node proj/tests/test-core.js      # the conversions, under a second
+    node proj/tests/test-core.js      # the conversions, about 3 s
+    node proj/tests/test-read.js      # what is read and written as text, under a second
 
-`test-core.js` loads the page's own scripts (`gausskruger.js`,
-`lat_lon_conv.js`, `sweref99-zones.js`, `proj-grids.js`) as the page and its
-bulk worker load them, and checks the grids (six RT 90 zones and thirteen
-SWEREF 99 ones, which are national, the SWEREF 99 parameters), SWEREF 99 TM
-at Stockholm against EPSG:3006, every grid at four places to the millimetre
-and back, every grid there and back over Sweden, the zones a place is in
-(Sweden's land and sea for a national grid, inside Lantmäteriet's border on
+They load the page's own scripts as the page and its worker load them, each
+into a context of its own (`node.js`, which also counts the checks).
+
+`test-core.js` checks the grids (six RT 90 zones and thirteen SWEREF 99 ones,
+which are national, the SWEREF 99 parameters): against Lantmäteriet's own
+control points for RT 90 and SWEREF 99 TM and its example of a step from one
+RT 90 zone to another, to the millimetre; SWEREF 99 TM at Stockholm against
+EPSG:3006; every grid at four places to the millimetre and back; every grid
+there and back over Sweden; and pairs typed to the millimetre in every grid,
+which come back as they were typed. Also that there is no pair where a grid
+does not reach, and no place for numbers that are none; the zones a place is
+in (Sweden's land and sea for a national grid, inside Lantmäteriet's border on
 land and out to the edge of the economic zone at sea, the longitude band
 within it for a local RT 90 zone, its municipalities and the sea beyond them
 for a local SWEREF 99 zone: towns, places at the coast, on islands and on
 lakes, an exclave, the sea beyond the territorial limit, and places on both
-sides of the border where Lantmäteriet and Marine Regions draw it apart),
-that the twelve local SWEREF 99 zones fill the territory one zone to a
-point, latitudes and longitudes read and written in the three formats with
-their rounding, a bulk row's result (valid, outside, or an error and its
-message), and the worker's progress and results. Its tables hold what the page computed before its scripts were
-reorganised; how that was checked, and where the page now gives other
-answers, are in its header.
+sides of the border where Lantmäteriet and Marine Regions draw it apart), and
+which local zones the page names there; that the twelve local SWEREF 99 zones
+fill the territory one zone to a point; latitudes and longitudes read and
+written in the three formats with their rounding; a list's row (valid,
+outside and of what, or an error and its message); and the worker's progress
+and results. Its tables hold what the page computed before its scripts were
+reorganised; how that was checked, and where the page now gives other answers,
+are in its header.
 
-The second drives the page in headless Chrome:
+The five local RT 90 zones are reached by way of the national one, 2.5 gon V,
+as Lantmäteriet prescribes. Their values in the table are not the page's own
+but a separate implementation's (Krüger's series to the sixth order, after
+Karney, J. Geodesy 85, 2011), which has all nineteen grids within 0.7 mm of
+the page.
+
+`test-read.js` checks one number and one angle as people and programs write
+them; some 120 texts pasted into the box at the top (pairs in any notation and
+either order, in a grid with and without its name, links to maps, points as
+GIS programs write them, numbers that are a place in several local zones, and
+what is no position); which words are an address and which a place's name, and
+what the box makes of OpenStreetMap's answers, which are made up here; a list's
+delimiter, header, columns and lines, and the
+grid its numbers are surely in; files opened as a list, in the encodings that
+Windows and Excel write, and what is refused and in what words; and the
+converted list written as CSV, GeoJSON, KML, GPX and a workbook, which is read
+back. GPX and KML are opened in the browser's test, whose parser they need.
+
+The third drives the page in headless Chrome:
 
     python3 resources/tests/serve.py 8874
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
       --headless=new --remote-debugging-port=9374 --no-first-run \
       --user-data-dir=/tmp/pjtest --disable-gpu --mute-audio about:blank
 
-    python3 proj/tests/test-ui.py      # about 40 s
+    python3 proj/tests/test-ui.py            # every part, about 20 s
+    python3 proj/tests/test-ui.py box files  # those parts
+    python3 proj/tests/test-ui.py -v box     # every check said, not only those that fail
 
 Check the ports first with `lsof -nP -iTCP:<port> -sTCP:LISTEN`: other
-sessions use ports too. `PJ_HTTP_PORT` and `PJ_CDP_PORT` choose others. The
-page loads Leaflet (from unpkg, or jsDelivr) and the map tiles from the
-network.
+sessions use ports too. `PJ_HTTP_PORT` and `PJ_CDP_PORT` choose others. Leaflet
+comes from the network (unpkg, or jsDelivr). What else the page would ask
+others for is answered by stand-ins in `page.py`, the driver: the map's
+pictures by a grey one, and Wikidata and OpenStreetMap's Nominatim by what the
+test gives them. The clipboard is a stand-in too, so that yours is left alone. A request to anywhere else is
+an error, and so is any error on the page.
 
-`test-ui.py` uses the page as a visitor does. The position: opened from a
-link (`?lat=&lon=&zoom=&rt90=&sweref=` as Copy link writes it, and the old
-converter's `?latlong=`, `?rt90=` and `?sweref99tm=`), typed or pasted into
-any field (the others follow at once, the field typed in is written as read
-when left, and tabbing through the fields never moves the position), typed in
-a grid (spaces between the thousands, a decimal comma, a field that holds no
-number), and clicked on the map. The grid panels: another projection, Show
-zone, the outline (a national zone Sweden's territory, solid, and no
-coastline; a local RT 90 zone the territory cut to its band, dashed; a
-local SWEREF 99 zone's municipalities dashed, the sea beyond them dotted)
-and the out-of-zone flag, the panel typed in too, and
-Malmö and Ven in 13 30. The map's buttons and the help text, and the site's
-footer kept over the map in a window too short for it. The bulk list:
-the delimiter (spaces too, and decimal commas between them), a header row,
-the columns chosen (by the names a header gives them, the pair the source
-grid reads, chosen again for another source grid until chosen by hand; kept
-while the list is edited, chosen afresh for Example or a file, the same
-column for both an error), a number with a space elsewhere than between
-thousands, comments and blank lines, empty cells, Ctrl+Enter, Add to Bulk
-(as the list's rows are written, an empty field between spaces as `""`), a
-file
-loaded, loaded again, too large, dropped; the worker's progress and the same
-results without a worker, 200 rows at a time; Cancel, Clear, another
-projection and typing each stopping a conversion; 2,000 pins at most, the
-table and its note, the filter and the search, Show, the output's separator
-and decimals, the CSV downloads, Copy result, what is said when there is
-nothing to convert, copy or download, Swap and the page's own self-tests. The
-settings remembered over a visit, and stored settings that do not read. The
-map when Leaflet does not come at once (the test blocks its sources, or holds
-its requests): from jsDelivr when unpkg does not serve it, with nothing
-reported; with neither, the page whole without a map (its box says so, its
-buttons are off, a position typed is converted, Copy link keeps the zoom,
-a bulk list is converted, and Show says there is no map); and held back, the
-box saying after a second that the map is coming, which then opens on the
-marker, the zones and the pins the page shows by then. And no error on the
-page throughout.
+Each part has a browser context of its own, with its own storage and
+permissions, so that they run side by side; `PJ_AT_ONCE` (4) says how many at a
+time. Nothing is given a length of time to happen in: the page is asked until
+the thing is so, for ten seconds and at least ten times, however slow the
+machine is; the map once it has been at rest for three frames; and a control is
+pressed with the mouse where it stands, once it is what the pointer reaches.
+
+| Part | What it does |
+|---|---|
+| `start`, `short_window` | the page as it opens, and the site's footer over the map in a window too short for it |
+| `links` | opened from a link: `?lat=&lon=&zoom=&rt90=&sweref=` as Copy link writes it, and the old converter's `?latlong=`, `?rt90=` and `?sweref99tm=` |
+| `typed`, `pasted` | the position typed into any field, or pasted into one as a pair, a link or lines; the other fields follow, the one typed in is written as read when left (not when it is the window that is left), and tabbing through never moves the position; what cannot be read stays, marked, and why is said |
+| `zones` | another grid, the local zone named and taken, Show zone and Whole zone, the outlines, the fields flagged and what is said in words |
+| `box`, `places`, `addresses` | the box at the top: positions, links, zones to choose among, several lines as a list, its keys; places by name and addresses, each looked for in the other's source when its own has none; Wikidata and Nominatim busy, slow, or out of reach; and Nominatim's rules: asked only on Enter, once for each address, at least a second apart, told which site asks, and credited |
+| `on_the_map`, `my_position`, `menus` | clicked and dragged on the map, its buttons, the pointer's coordinates, a place asked for as the map zooms, Previous; the device's position, given or refused; Open in, and the menus by keyboard |
+| `list_read`, `list_columns`, `list_kept` | the list read and converted as it changes: what splits it, its header, its columns and its line numbers; numbers in another grid; Example, Clear, Earlier list, Add to list, and what is typed in the middle of it |
+| `files`, `saved` | files of each kind opened, dropped, and refused; the converted list saved as each kind, opened again |
+| `runs` | long lists: the worker's progress and the same results without a worker, 200 rows at a time; Cancel, Clear, another grid and another list each stopping a conversion; 2,000 pins at most, and as many rows of the table |
+| `results`, `settings` | the text, the table and the pins; the filter and the search, Show, a pin pressed; how it is written; Copy; the settings remembered over a visit, and stored ones that do not read |
+| `info`, `phones` | the (i) panels, and windows of 390, 375, 360 and 320 dots: nothing cut off, a pair's fields one under the other in the last, no field that makes a phone zoom in, buttons a finger can hit; and a menu in one of 280 |
+| `without_the_map` | Leaflet from jsDelivr when unpkg does not serve it, or serves something else; with neither, the page whole without a map; and held back, the map made later on what the page shows by then |
 
 The page is also in suites of `resources/tests/site/`: `test-actions.py
 proj.html` (every `data-on-*` name wired), `test-chrome-bulk-worker.py` (the
@@ -82,6 +97,23 @@ and the site-wide checks of buttons, full window, the menu and icons. Of
 those, `test-actions.py`, `test-chrome-map-theme.py` and
 `test-chrome-full-window.py` take `SITE_HTTP_PORT` and `SITE_CDP_PORT`; the
 others are on 8765 and 9222.
+
+The fourth, on a Mac with Xcode's command line tools (`swiftc`), has the page
+in Safari's engine, in a wide window and in one as narrow as a phone, side by
+side:
+
+    python3 proj/tests/test-webkit.py            # about 10 s
+    python3 proj/tests/test-webkit.py <folder>   # and keeps a picture of each there
+
+It builds the program of the drawing game's tests
+(`cyklar/tests/webkit-phone.swift`: a WKWebView off every screen) into the
+temporary folder, and starts a server of its own on a free port, which gives
+the map a grey picture and answers in Wikidata's and Nominatim's place. `webkit.js` is what
+runs in the page. It goes through it once, by events of its own making: the
+box, a place and an address, a pair pasted, the map's zooms, Whole zone, a menu, the list, each kind of
+file saved and opened again, the worker, an (i) panel and the page's own
+tests. What each rule of the page is, `test-ui.py` checks; this one is for
+what an engine may do in a way of its own.
 
 ## The territory and the local zones
 
@@ -103,7 +135,7 @@ Sweden's land and economic zone, which is in the repo
 It needs numpy and shapely 2.1, and holds the municipalities of each zone by
 code: if Lantmäteriet's file has a municipality it does not know, or lacks
 one, it stops and names them. Run it again when the borders change, then
-both suites; the generator checks that the zones fill the territory once,
+the suites; the generator checks that the zones fill the territory once,
 and `test-core.js` checks it again as the page tests points.
 
 The borders are simplified to about 200 m: 61 km² of 532,000 change zone,

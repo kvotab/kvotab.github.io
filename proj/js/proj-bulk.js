@@ -1,27 +1,43 @@
 /* ==========================================================================
-   BULK CONVERSION  (proj.html)
+   THE LIST  (proj.html)
 
-   A list of points converted in one go. The input is pasted, typed, loaded
-   or dropped; how it is read - the delimiter, a header row, which columns
-   hold the coordinates and a name - shows in a preview; the conversion runs
-   in a worker, or on the page's own thread where no worker starts; and the
-   results come out as text, as a table to filter and search, as pins on the
-   map and as a CSV file.
+   A list of points converted in one go. It is typed, pasted, opened from a
+   file or dropped on the page; how it is read - what splits its columns, a
+   header row, which columns hold the coordinates and a name - is found from
+   what is in it, and shown under it to be changed; and what it becomes comes
+   out as text beside it, as a table to filter and search, as pins on the map,
+   and as a file.
+
+   A list of up to AUTO_ROWS rows is converted as it changes, on the page's
+   own thread. Convert converts one of any length: in a worker, or on the
+   page's thread where no worker starts.
 
    One row's conversion is convert_row() in proj-grids.js, the same in the
-   worker and here. byId(), show_toast() and read_number() are in proj.js.
+   worker and here. A list is read by proj-read.js, and files are read and
+   written by proj-files.js. byId(), show_toast(), copy_text(), the position
+   and what is remembered are in proj.js.
    ========================================================================== */
 
-/* The input as read, one record per data row (see convert_row), the
-   header the columns were given, and the delimiter that split them. */
+/* The list as read: its text, one record for each row (see convert_row), what
+   its columns are called, and the delimiter that split them. */
+var bulkText = '';
 var bulkRows = [];
 var bulkHeaders = null;
 var bulkDelimiter = '\t';
 
-/* The last conversion: its results, one per row, and the header of the
-   input they came from. */
+/* The columns the page chose last, as the lists' values [coordinate 1,
+   coordinate 2, name]: while the lists still hold them, a change to the list
+   chooses again. */
+var bulkAutoColumns = null;
+
+/* The grid the numbers are surely in when that is not the one chosen for
+   them, or null. */
+var bulkOtherSource = null;
+
+/* The last conversion: its results, one for each row, and what it was of:
+   { from, to, headers, columns }. */
 var bulkResults = [];
-var bulkResultHeaders = null;
+var bulkResultsOf = null;
 
 /* The conversion running: its number, raised for each conversion started
    or dropped, so an answer for another number is ignored; and its worker. */
@@ -29,147 +45,133 @@ var bulkJob = 0;
 var bulkWorker = null;
 var bulkWorkerUrl = null;
 
-/* The columns the page chose last, as the lists' values [coordinate 1,
-   coordinate 2, name]: while the lists still hold them, another source grid
-   chooses again. */
-var bulkAutoColumns = null;
+/* The file the list came from: its name, and what there is to say of it; and
+   how many have been asked for, of which the last one is the list, whichever
+   is read first. */
+var bulkFile = { name: '', note: '' };
+var bulkFilesAsked = 0;
 
-var bulkPreviewTimer = 0;
+/* The list that another one took the place of: { text, from, file }. */
+var bulkBefore = null;
 
-/* ' ' stands for spaces: any run of spaces and tabs between two fields. */
-var DELIMITERS = { tab: '\t', semicolon: ';', comma: ',', space: ' ' };
-var DELIMITER_NAMES = { '\t': 'tab', ';': 'semicolon', ',': 'comma', ' ': 'spaces' };
-var BULK_FILE_LIMIT = 5 * 1024 * 1024;
+/* The line being typed on. What is wrong with it is not said before it is
+   left: it is not finished. 0 for none. */
+var bulkTypingLine = 0;
+
+var bulkTimer = 0;
+var bulkLinesShown = 0;
+
+var AUTO_ROWS = 2000;
+var TYPING_PAUSE = 300;
 var RESULTS_SHOWN = 2000;
 var MAIN_THREAD_CHUNK = 200;
 
-var BULK_EXAMPLES = {
-	wgs84_dd: '59.329323\t18.068581\n57.708870\t11.974560',
-	'rt90_2.5_gon_v': '6580994\t1628294\n6404663\t1271233',
-	sweref_99_tm: '6580822\t674032\n6403688\t319798'
-};
+/* The example's places, written in whichever grid the list is read in. */
+var BULK_EXAMPLE = [['Stockholm', 59.329323, 18.068581], ['G\u00f6teborg', 57.70887, 11.97456], ['Kiruna', 67.8558, 20.22528]];
 
-/* ── Reading the input ─────────────────────────────────────────────────── */
+/* ── Reading the list ──────────────────────────────────────────────────── */
 
-/* One line's fields. A field in double quotes may hold the delimiter, and
-   "" inside it is one quote. Split by spaces, a run of spaces and tabs ends
-   a field, and those at the ends of the line are none. */
-function csvParseLine(line, delimiter) {
-	var spaces = delimiter === ' ';
-	if (spaces) line = line.trim();
-	var out = [], field = '', quoted = false;
-	for (var i = 0; i < line.length; i++) {
-		var ch = line[i];
-		if (ch === '"') {
-			if (quoted && line[i + 1] === '"') { field += '"'; i++; }
-			else quoted = !quoted;
-		} else if (!quoted && (spaces ? ch === ' ' || ch === '\t' : ch === delimiter)) {
-			out.push(field);
-			field = '';
-			while (spaces && (line[i + 1] === ' ' || line[i + 1] === '\t')) i++;
-		} else {
-			field += ch;
-		}
-	}
-	out.push(field);
-	return out;
-}
-
-function isDataLine(line) {
-	var trimmed = line.trim();
-	return trimmed !== '' && !trimmed.startsWith('#');
-}
-
-/* The delimiter that splits the most of the first eight data lines into as
-   many fields as the first, if more than one: a tab, a semicolon, a comma or
-   spaces, the first of those on a tie. But commas that all stand between two
-   digits are decimal commas, as in 59,3 18,0, where spaces split as well. */
-function detectDelimiter(text) {
-	var lines = text.split(/\r?\n/).filter(isDataLine).slice(0, 8);
-	var best = '\t', score = -1, scores = {};
-	['\t', ';', ',', ' '].forEach(function (d) {
-		var counts = lines.map(function (l) { return csvParseLine(l, d).length; });
-		scores[d] = counts.filter(function (n) { return n > 1 && n === counts[0]; }).length;
-		if (scores[d] > score) { score = scores[d]; best = d; }
-	});
-	var decimalCommas = lines.every(function (l) { return !/(^|\D),|,(?!\d)/.test(l); });
-	return best === ',' && decimalCommas && scores[' '] === score ? ' ' : best;
-}
-
-/* A first row with a field that is not a number, as the rows' numbers are
-   read, is a header. */
-function likelyHeader(fields) {
-	return fields.some(function (v) {
-		return v.trim() !== '' && !Number.isFinite(read_number(v));
-	});
-}
-
-/* A column list filled with the input's headers. The choice made in it is
-   kept only for the same headers: another input has its columns chosen
-   afresh (chooseColumns), rather than read from wherever the last one had
-   them. */
+/* A column list filled with the list's headers. The choice made in it is
+   kept only for the same headers: another list has its columns chosen afresh
+   (choose_columns), rather than read from wherever the last one had them. */
 function fillColumnChoice(id, headers, keep, withNone) {
 	var select = byId(id), old = select.value;
 	select.textContent = '';
 	if (withNone) select.add(new Option('None', ''));
 	headers.forEach(function (h, i) { select.add(new Option(h, String(i))); });
-	if (keep && Array.from(select.options).some(function (o) { return o.value === old; })) select.value = old;
+	if (keep && has_option(select, old)) select.value = old;
 }
 
-/* What a header says its column holds, by a word in it, in English or
-   Swedish and in any case: "Lat (°)", "Northing [m]", "X_RT90", "Punkt nr". */
-var COLUMN_WORDS = {
-	lat: ['lat', 'latitude', 'latitud', 'breddgrad'],
-	lon: ['lon', 'long', 'lng', 'longitude', 'longitud', 'längdgrad'],
-	north: ['n', 'north', 'northing', 'nord', 'norr'],
-	east: ['e', 'east', 'easting', 'ö', 'öst', 'ost', 'öster'],
-	x: ['x'],
-	y: ['y'],
-	id: ['id', 'name', 'namn', 'label', 'nr', 'no', 'nummer', 'number', 'punkt', 'point', 'pkt',
-		'station', 'plats', 'place', 'site', 'objekt', 'object', 'beteckning', 'benämning', 'kod', 'code']
-};
+/* Read the list as the choices under it say, into bulkRows, and show how it
+   was read. */
+function buildImportModel() {
+	clearTimeout(bulkTimer);
+	bulkTimer = 0;
+	showLineNumbers();
+	if (isAnotherList(false)) anotherList();
+	bulkText = byId('bulk_input').value;
+	var from = byId('bulk_from').value, mode = byId('import_delimiter').value;
+	var list = split_list(bulkText, mode === 'auto' ? null : DELIMITERS[mode], byId('import_header').value);
+	bulkRows = [];
+	bulkOtherSource = null;
+	if (list) readRows(list, from);
+	else bulkHeaders = null;
+	if (!bulkRows.length) sayOfList('');
+	byId('import_panel').hidden = !bulkRows.length;
+	showSourceHint(from);
+}
 
-function columnRole(header) {
-	var words = header.toLowerCase().split(/[^a-z0-9åäöéü]+/);
-	for (var role in COLUMN_WORDS) {
-		if (words.some(function (w) { return COLUMN_WORDS[role].indexOf(w) >= 0; })) return role;
+function readRows(list, from) {
+	var keep = JSON.stringify(list.headers) === JSON.stringify(bulkHeaders);
+	var choices = [byId('import_col1'), byId('import_col2'), byId('import_id')];
+	var untouched = keep && bulkAutoColumns && choices.every(function (choice, i) { return choice.value === bulkAutoColumns[i]; });
+	bulkHeaders = list.headers;
+	bulkDelimiter = list.delimiter;
+	choices.forEach(function (choice, i) { fillColumnChoice(choice.id, list.headers, keep, i === 2); });
+	/* Lists filled afresh, or holding what the page chose, are chosen for;
+	   the same column chosen for both coordinates is the user's, and an
+	   error. */
+	if (!keep || untouched) {
+		bulkAutoColumns = choose_columns(list.headers, list.rows, list.hasHeader, from);
+		choices.forEach(function (choice, i) { choice.value = bulkAutoColumns[i]; });
 	}
-	return '';
+
+	var names = axis_names(from), columns = choices.map(function (choice) { return choice.value; });
+	var c1 = Number(columns[0]), c2 = Number(columns[1]);
+	var columnError = list.headers.length < 2 ? 'Each row needs two coordinates, with a tab, semicolon, comma or space between them'
+		: c1 === c2 ? names.join(' and ') + ' must be different columns' : null;
+	bulkRows = list.rows.map(function (row) {
+		var pair = [read_coordinate(row.fields[c1], from, 0), read_coordinate(row.fields[c2], from, 1)];
+		var bad = pair.findIndex(function (value) { return !Number.isFinite(value); });
+		return { sourceLine: row.line, fields: row.fields, input1: pair[0], input2: pair[1],
+			id: columns[2] === '' ? '' : (row.fields[Number(columns[2])] || '').trim(),
+			parseError: columnError || (bad < 0 ? null : coordinate_error(row.fields[bad ? c2 : c1], names[bad])) };
+	}).filter(function (row) { return !row.parseError || row.sourceLine !== bulkTypingLine; });
+	if (!bulkRows.length) return;
+
+	if (!columnError) {
+		bulkOtherSource = other_source(look_at_column(list.rows, c1).mean, look_at_column(list.rows, c2).mean, from);
+	}
+	byId('import_col1_name').textContent = names[0];
+	byId('import_col2_name').textContent = names[1];
+	renderImportPreview(list, names, columns);
+	var n = bulkRows.length;
+	sayOfList(columnError ? columnError + '.' : n.toLocaleString('en') + (n === 1 ? ' row' : ' rows') + ', split by ' +
+		DELIMITER_NAMES[list.delimiter] + (list.hasHeader ? ', under a header' : '') + '.' +
+		(bulkFile.note ? ' ' + bulkFile.note : ''), !!columnError);
 }
 
-/* The mean of a column's numbers, over the first thousand rows. */
-function columnMean(rows, column) {
-	var sum = 0, n = 0;
-	rows.slice(0, 1000).forEach(function (r) {
-		var v = read_number(r.fields[column]);
-		if (Number.isFinite(v)) { sum += v; n++; }
+/* The line under the list, after the name of its file. */
+function sayOfList(text, is_error) {
+	var line = byId('import_status');
+	line.textContent = (bulkFile.name && text ? bulkFile.name + ': ' : '') + text;
+	line.classList.toggle('error', !!is_error);
+}
+
+/* The first rows as they were split, the columns that are read marked with
+   what they are read as. */
+function renderImportPreview(list, names, columns) {
+	var table = byId('import_preview');
+	function role(i) {
+		var at = columns.indexOf(String(i));
+		return at < 0 ? '' : [names[0], names[1], 'Name'][at];
+	}
+	clearTable(table);
+	var head = table.createTHead().insertRow(), body = table.createTBody();
+	list.headers.forEach(function (header, i) {
+		var cell = document.createElement('th');
+		cell.textContent = header;
+		if (role(i)) cell.dataset.role = role(i);
+		head.appendChild(cell);
 	});
-	return n ? sum / n : NaN;
-}
-
-/* The columns of a new input, as the lists' values [coordinate 1,
-   coordinate 2, name]. A name from a column called one, or none; the
-   coordinates from the columns a header row names - latitude and longitude,
-   or north and east, the pair the source grid reads first - and else from
-   the first two but the name's. X and Y are north and east, as Swedish
-   grids have them, unless the numbers say otherwise: in Sweden north is the
-   larger, in every grid and in degrees. */
-function chooseColumns(headers, rows, hasHeader, from) {
-	var roles = hasHeader ? headers.map(columnRole) : [];
-	var at = function (role) { return roles.indexOf(role); };
-	var id = at('id');
-	var geo = [at('lat'), at('lon')], grid = [at('north'), at('east')];
-	var x = at('x'), y = at('y');
-	if ((grid[0] < 0 || grid[1] < 0) && x >= 0 && y >= 0) {
-		grid = columnMean(rows, x) < columnMean(rows, y) ? [y, x] : [x, y];
-	}
-	var pairs = from === 'wgs84_dd' ? [geo, grid] : [grid, geo];
-	var pair = pairs.filter(function (p) { return p[0] >= 0 && p[1] >= 0; })[0];
-	if (!pair) {
-		var others = headers.map(function (_, i) { return i; }).filter(function (i) { return i !== id; });
-		pair = [others[0] || 0, others.length > 1 ? others[1] : others[0] || 0];
-	}
-	return [String(pair[0]), String(pair[1]), id >= 0 ? String(id) : ''];
+	list.rows.slice(0, 20).forEach(function (r) {
+		var row = body.insertRow();
+		list.headers.forEach(function (_, i) {
+			var cell = row.insertCell();
+			cell.textContent = r.fields[i] || '';
+			if (role(i)) cell.className = 'read';
+		});
+	});
 }
 
 /* A table emptied for new rows, keeping its caption. */
@@ -178,99 +180,73 @@ function clearTable(table) {
 	while (table.tBodies.length) table.removeChild(table.tBodies[0]);
 }
 
-/* Read the input as the import options say, into bulkRows, and show it. */
-function buildImportModel() {
-	clearTimeout(bulkPreviewTimer);
-	var text = byId('bulk_input').value;
-	var mode = byId('import_delimiter').value;
-	var delimiter = mode === 'auto' ? detectDelimiter(text) : DELIMITERS[mode];
-	bulkDelimiter = delimiter;
-	var raw = [];
-	text.split(/\r?\n/).forEach(function (line, i) {
-		if (isDataLine(line)) raw.push({ line: i + 1, fields: csvParseLine(line, delimiter) });
-	});
-	bulkRows = [];
-	byId('import_panel').hidden = !raw.length;
-	if (!raw.length) return;
-
-	var headerMode = byId('import_header').value;
-	var hasHeader = headerMode === 'yes' || (headerMode === 'auto' && likelyHeader(raw[0].fields));
-	var headers = hasHeader
-		? raw.shift().fields.map(function (v, i) { return v.trim() || ('Column ' + (i + 1)); })
-		: raw[0].fields.map(function (_, i) { return 'Column ' + (i + 1); });
-	var keep = JSON.stringify(headers) === JSON.stringify(bulkHeaders);
-	bulkHeaders = headers;
-	var lists = [byId('import_col1'), byId('import_col2'), byId('import_id')];
-	var untouched = keep && bulkAutoColumns &&
-		lists.every(function (list, i) { return list.value === bulkAutoColumns[i]; });
-	fillColumnChoice('import_col1', headers, keep, false);
-	fillColumnChoice('import_col2', headers, keep, false);
-	fillColumnChoice('import_id', headers, keep, true);
-	/* Lists filled afresh, or holding what the page chose, are chosen for;
-	   the same column chosen for both coordinates is the user's, and an
-	   error. */
-	if (!keep || untouched) {
-		bulkAutoColumns = chooseColumns(headers, raw, hasHeader, byId('bulk_from').value);
-		lists.forEach(function (list, i) { list.value = bulkAutoColumns[i]; });
-	}
-
-	var c1 = Number(lists[0].value), c2 = Number(lists[1].value), idColumn = lists[2].value;
-	var columnError = headers.length < 2
-		? 'Each row needs two coordinates, separated by a tab, semicolon, comma or spaces'
-		: c1 === c2 ? 'Coordinates 1 and 2 must be different columns' : null;
-	bulkRows = raw.map(function (r) {
-		var n1 = read_number(r.fields[c1]), n2 = read_number(r.fields[c2]);
-		return {
-			sourceLine: r.line, fields: r.fields, input1: n1, input2: n2,
-			id: idColumn === '' ? '' : (r.fields[Number(idColumn)] || ''),
-			parseError: columnError ||
-				((!Number.isFinite(n1) || !Number.isFinite(n2)) ? 'Coordinates must be numeric' : null)
-		};
-	});
-	renderImportPreview(headers, raw.slice(0, 20));
-	var n = bulkRows.length;
-	byId('import_status').textContent = n + ' data row' + (n === 1 ? '' : 's') + ' detected using ' +
-		DELIMITER_NAMES[delimiter] + (hasHeader ? ' with header.' : '.') + (columnError ? ' ' + columnError + '.' : '');
+/* What to do about numbers that are surely in another grid than the one they
+   are read in, with a button that does it. */
+function showSourceHint(from) {
+	var hint = byId('bulk_hint'), other = bulkOtherSource;
+	hint.hidden = !other;
+	if (!other) return;
+	var name = is_geographic(other) ? 'latitude and longitude' : grid_name(other);
+	hint.querySelector('span').textContent = 'These numbers look like ' + name + ', not ' +
+		(is_geographic(from) ? 'latitude and longitude' : grid_name(from)) + '.';
+	hint.querySelector('button').textContent = 'Read them as ' + name;
 }
 
-function renderImportPreview(headers, rows) {
-	var table = byId('import_preview');
-	clearTable(table);
-	var head = table.createTHead().insertRow();
-	headers.forEach(function (h) {
-		var th = document.createElement('th');
-		th.textContent = h;
-		head.appendChild(th);
-	});
-	var body = table.createTBody();
-	rows.forEach(function (r) {
-		var row = body.insertRow();
-		r.fields.forEach(function (v) { row.insertCell().textContent = v; });
-	});
+function bulkUseSource() {
+	byId('bulk_from').value = bulkOtherSource;
+	save_preferences();
+	bulkRefresh(true);
 }
 
-/* A new input, from the Example button or a file: what was chosen for the
-   last one's columns does not carry over. */
-function bulkSetInput(text) {
-	byId('bulk_input').value = text;
-	bulkHeaders = null;
-	bulkClearResults();
+/* The numbers of the list's lines, which is what a row is called everywhere
+   on the page. They scroll with it. */
+function showLineNumbers() {
+	var text = byId('bulk_input').value, lines = 1, numbers = '';
+	for (var at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) lines++;
+	if (lines === bulkLinesShown) return;
+	bulkLinesShown = lines;
+	for (var i = 1; i <= lines; i++) numbers += i + '\n';
+	byId('bulk_lines').textContent = numbers;
+}
+
+/* ── The list changed ──────────────────────────────────────────────────── */
+
+/* After any change to the list or to how it is read: what it had become no
+   longer belongs to it, and a list that is short enough is converted at once.
+   fit says whether the map goes to its points. */
+function bulkRefresh(fit) {
+	cancelBulkJob(false);
 	buildImportModel();
+	if (!bulkRows.length || bulkRows.length > AUTO_ROWS) {
+		bulkClearResults();
+		if (bulkRows.length) byId('bulk_status').textContent = 'Press Convert for a list of over ' + AUTO_ROWS.toLocaleString('en') + ' rows.';
+		return;
+	}
+	var of = conversion();
+	finishConversion(convert_rows(bulkRows, of.from, of.to, 0, bulkRows.length, []), of, fit);
 }
 
-/* Another source grid: the results no longer belong to it, and columns the
-   page chose are chosen again for it. */
-function bulkFromChanged() {
-	bulkClearResults();
-	if (!byId('import_panel').hidden) buildImportModel();
+/* What is typed is read when the typing pauses, and what is pasted at once. */
+function bulkInputChanged(event, input) {
+	var pasted = was_pasted(event);
+	bulkTypingLine = pasted ? 0 : input.value.slice(0, input.selectionStart).split('\n').length;
+	showLineNumbers();
+	clearTimeout(bulkTimer);
+	if (pasted) {
+		if (isAnotherList(true)) anotherList();
+		bulkRefresh(true);
+		return;
+	}
+	bulkTimer = setTimeout(bulkRefresh, TYPING_PAUSE);
+	/* Results too many to come again by themselves go at once. */
+	if (bulkResults.length > AUTO_ROWS) bulkClearResults();
 }
 
-/* Typing in the input: the results no longer belong to it, and the preview
-   follows once the typing pauses. */
-function bulkInputChanged() {
-	bulkClearResults();
-	clearTimeout(bulkPreviewTimer);
-	bulkPreviewTimer = setTimeout(buildImportModel, 180);
+/* The list left: the line typed on last is finished. */
+function bulkInputLeft() {
+	if (!bulkTypingLine) return;
+	bulkTypingLine = 0;
+	bulkRefresh(false);
 }
 
 function bulkInputKey(event) {
@@ -278,6 +254,98 @@ function bulkInputKey(event) {
 		event.preventDefault();
 		bulkConvert();
 	}
+}
+
+/* What was typed a moment ago is read before the results are used. */
+function bulkCatchUp() {
+	if (bulkTimer) bulkRefresh(false);
+}
+
+/* Another grid to read the list in, or another way to read it, may move its
+   points; another grid to convert it to does not. */
+function bulkFromChanged() { bulkRefresh(true); }
+function bulkReadingChanged() { bulkRefresh(true); }
+function bulkToChanged() {
+	showWritingChoices();
+	bulkRefresh(false);
+}
+
+/* From and To change places. Degrees and minutes are only a way to write, so
+   they come back as latitude and longitude. */
+function bulkSwapProjections() {
+	var from = byId('bulk_from'), to = byId('bulk_to'), value = from.value;
+	from.value = is_geographic(to.value) ? 'wgs84_dd' : to.value;
+	to.value = value;
+	save_preferences();
+	showWritingChoices();
+	bulkRefresh(true);
+}
+
+/* ── A new list ────────────────────────────────────────────────────────── */
+
+/* Whether the box holds another list than the one last read, and not that one
+   changed: none of its lines is left. A list of one line may be typed on, and
+   is another only when it is pasted over. */
+function isAnotherList(pasted) {
+	var before = bulkText.split('\n').filter(isDataLine), now = new Set(byId('bulk_input').value.split('\n'));
+	return before.length > (pasted ? 0 : 1) && !before.some(function (line) { return now.has(line); });
+}
+
+/* Another list takes the place of the one last read, which can be had back.
+   The choices made for reading that one do not carry over. */
+function anotherList(file) {
+	if (bulkText.trim()) bulkBefore = { text: bulkText, from: byId('bulk_from').value, file: bulkFile };
+	byId('bulk_put_back').hidden = !bulkBefore;
+	bulkFile = file || { name: '', note: '' };
+	bulkText = '';
+	bulkTypingLine = 0;
+	bulkHeaders = null;
+	byId('import_delimiter').value = 'auto';
+	byId('import_header').value = 'auto';
+}
+
+/* A list put in the box, or none. */
+function bulkSetInput(text, file) {
+	var input = byId('bulk_input');
+	bulkText = input.value === text ? '' : input.value;
+	anotherList(file);
+	input.value = text;
+	input.scrollTop = 0;
+}
+
+function bulkClear() {
+	bulkSetInput('');
+	bulkRefresh(false);
+}
+
+/* The list before this one, which is then the one before it. */
+function bulkPutBack() {
+	var before = bulkBefore;
+	bulkBefore = null;
+	bulkSetInput(before.text, before.file);
+	byId('bulk_from').value = before.from;
+	save_preferences();
+	bulkRefresh(true);
+}
+
+function bulkInsertExample() {
+	var from = byId('bulk_from').value;
+	bulkSetInput([['Place'].concat(axis_names(from))].concat(BULK_EXAMPLE.map(function (place) {
+		var pair = to_grid(from, place[1], place[2]);
+		return [place[0]].concat(pair.map(function (value) { return value.toFixed(is_geographic(from) ? 6 : 0); }));
+	})).map(function (row) { return row.join('\t'); }).join('\n'));
+	bulkRefresh(true);
+}
+
+/* Lines pasted into the box at the top, where no grid was chosen for them:
+   they are read in the one their numbers are in. */
+function bulkTakeText(text) {
+	bulkSetInput(text);
+	buildImportModel();
+	if (bulkOtherSource) bulkUseSource();
+	else bulkRefresh(true);
+	byId('list_title').focus({ preventScroll: true });
+	byId('list_panel').scrollIntoView({ block: 'start' });
 }
 
 function bulkOpenFilePicker() {
@@ -290,48 +358,88 @@ function bulkLoadFile(event, input) {
 	bulkReadFile(file);
 }
 
-function bulkReadFile(file) {
+async function bulkReadFile(file) {
 	if (!file) return;
-	var size = kvotFileTooLarge(file, BULK_FILE_LIMIT);
-	if (size.tooLarge) {
-		show_toast(size.reason, true);
+	var list, size = kvotFileTooLarge(file, LIST_FILE_LIMIT), asked = ++bulkFilesAsked;
+	try {
+		if (size.tooLarge) throw new Error(size.reason);
+		list = await read_list_file(file);
+	} catch (err) {
+		ignoreFailure('proj:readFile', err);
+		show_toast(file.name + ' could not be opened. ' + err.message, true);
 		return;
 	}
-	var reader = new FileReader();
-	reader.onload = function () {
-		bulkSetInput(reader.result);
-		show_toast(file.name + ' loaded.');
-	};
-	reader.onerror = function () { show_toast('Could not read ' + file.name + '.', true); };
-	reader.readAsText(file, 'UTF-8');
+	if (asked !== bulkFilesAsked) return;
+	bulkSetInput(list.text, { name: file.name, note: list.note });
+	if (list.from) {
+		byId('bulk_from').value = list.from;
+		save_preferences();
+	}
+	bulkRefresh(true);
 }
 
-/* A file dropped anywhere on the input and result boxes. */
+/* A file dropped anywhere on the page. Text dragged is left to the browser,
+   which puts it in the field it is let go over. */
 function initBulkDrop() {
-	var zone = byId('bulk_drop_zone');
+	var panel = byId('list_panel');
+	function has_file(event) {
+		return event.dataTransfer && Array.from(event.dataTransfer.types).indexOf('Files') >= 0;
+	}
 	['dragenter', 'dragover'].forEach(function (type) {
-		zone.addEventListener(type, function (e) { e.preventDefault(); zone.classList.add('bulk-drop-active'); });
+		document.addEventListener(type, function (event) {
+			if (!has_file(event)) return;
+			event.preventDefault();
+			panel.classList.add('dropping');
+		});
 	});
-	['dragleave', 'drop'].forEach(function (type) {
-		zone.addEventListener(type, function (e) { e.preventDefault(); zone.classList.remove('bulk-drop-active'); });
+	document.addEventListener('dragleave', function (event) {
+		if (!event.relatedTarget) panel.classList.remove('dropping');
 	});
-	zone.addEventListener('drop', function (e) { bulkReadFile(e.dataTransfer.files[0]); });
+	document.addEventListener('drop', function (event) {
+		panel.classList.remove('dropping');
+		if (!has_file(event)) return;
+		event.preventDefault();
+		bulkReadFile(event.dataTransfer.files[0]);
+	});
+}
+
+/* The page's position as a row of the list, in the grid the list is read in.
+   It is written as the list's rows are: with their delimiter, as many fields,
+   and the coordinates in the columns chosen for them, an empty field between
+   spaces as ""; into an empty list, or one with no two columns to put them
+   in, as two fields. */
+function addPositionToBulk() {
+	var from = byId('bulk_from').value;
+	var pair = position_valid() ? grid_at(from, latitude, longitude) : null;
+	if (!pair) {
+		show_toast(position_valid() ? 'The position is too far from Sweden for ' + grid_name(from) + '.' : 'Set a position first.', true);
+		return;
+	}
+	var values = pair.map(function (value) { return String(Number(value.toFixed(is_geographic(from) ? 7 : 3))); });
+	var input = byId('bulk_input'), current = input.value.replace(/\s+$/, ''), fields = values, delimiter = '\t';
+	if (current) {
+		buildImportModel();
+		var c1 = Number(byId('import_col1').value), c2 = Number(byId('import_col2').value);
+		if (bulkHeaders) delimiter = bulkDelimiter;
+		if (bulkHeaders && c1 !== c2) {
+			fields = bulkHeaders.map(function () { return delimiter === ' ' ? '""' : ''; });
+			fields[c1] = values[0];
+			fields[c2] = values[1];
+		}
+	}
+	input.value = (current ? current + '\n' : '') + fields.join(delimiter);
+	bulkTypingLine = 0;
+	bulkRefresh(false);
+	input.scrollTop = input.scrollHeight;
+	show_toast('Added to the list, on line ' + bulkLinesShown.toLocaleString('en') + '.');
 }
 
 /* ── Converting ────────────────────────────────────────────────────────── */
 
-function outputOptions() {
-	return {
-		separator: DELIMITERS[byId('bulk_separator').value] || '\t',
-		geo: Number(byId('bulk_geo_precision').value),
-		grid: Number(byId('bulk_grid_precision').value)
-	};
-}
-
-/* A converted value as shown: degrees to the geographic decimals, metres to
-   the grid decimals. */
-function formatOutput(value, to, opt) {
-	return value.toFixed(to === 'wgs84_dd' ? opt.geo : opt.grid);
+/* What is converted, as it is chosen now. */
+function conversion() {
+	return { from: byId('bulk_from').value, to: byId('bulk_to').value, headers: bulkHeaders,
+		columns: ['import_col1', 'import_col2', 'import_id'].map(function (id) { return byId(id).value; }) };
 }
 
 /* The worker loads the page's own copies of the three files, ?v= and all,
@@ -346,23 +454,23 @@ function bulkWorkerSource() {
 }
 
 function bulkConvert() {
+	bulkTypingLine = 0;
 	buildImportModel();
 	if (!bulkRows.length) {
-		show_toast('Enter at least one coordinate row.', true);
+		show_toast('There are no rows in the list yet.', true);
 		return;
 	}
 	cancelBulkJob(false);
-	var job = bulkJob, rows = bulkRows, headers = bulkHeaders;
-	var from = byId('bulk_from').value, to = byId('bulk_to').value;
+	var job = bulkJob, rows = bulkRows, of = conversion();
 	byId('bulk_progress_row').hidden = false;
 	byId('bulk_progress').value = 0;
-	byId('bulk_progress_text').textContent = 'Preparing ' + rows.length + ' rows…';
-	function done(results) { finishConversion(results, headers); }
+	byId('bulk_progress_text').textContent = 'Preparing ' + rows.length.toLocaleString('en') + ' rows\u2026';
+	function done(results) { finishConversion(results, of, true); }
 	try {
 		bulkWorkerUrl = URL.createObjectURL(new Blob([bulkWorkerSource()], { type: 'text/javascript' }));
 		bulkWorker = new Worker(bulkWorkerUrl);
 		bulkWorker.onmessage = function (e) {
-			if (e.data.job !== job) return;
+			if (e.data.job !== bulkJob) return;
 			if (e.data.type === 'progress') {
 				showProgress(e.data.done, e.data.total);
 			} else if (e.data.type === 'complete') {
@@ -374,13 +482,13 @@ function bulkConvert() {
 			if (job !== bulkJob) return;
 			reportFailure('bulkConvert.worker', error && error.message ? error : new Error('worker failed to start'));
 			stopBulkWorker();
-			convertMainThread(job, rows, from, to, done);
+			convertMainThread(job, rows, of.from, of.to, done);
 		};
-		bulkWorker.postMessage({ job: job, rows: rows, from: from, to: to });
+		bulkWorker.postMessage({ job: job, rows: rows, from: of.from, to: of.to });
 	} catch (error) {
 		reportFailure('bulkConvert.workerSource', error);
 		stopBulkWorker();
-		convertMainThread(job, rows, from, to, done);
+		convertMainThread(job, rows, of.from, of.to, done);
 	}
 }
 
@@ -401,7 +509,7 @@ function convertMainThread(job, rows, from, to, done) {
 
 function showProgress(done, total) {
 	byId('bulk_progress').value = total ? Math.round(done / total * 100) : 0;
-	byId('bulk_progress_text').textContent = done + ' / ' + total;
+	byId('bulk_progress_text').textContent = done.toLocaleString('en') + ' of ' + total.toLocaleString('en');
 }
 
 function stopBulkWorker() {
@@ -423,215 +531,80 @@ function bulkCancel() {
 	cancelBulkJob(true);
 }
 
-function finishConversion(results, headers) {
+function finishConversion(results, of, fit) {
 	byId('bulk_progress_row').hidden = true;
 	bulkResults = results;
-	bulkResultHeaders = headers;
-	var opt = outputOptions(), to = byId('bulk_to').value;
-	var lines = [], pins = [], converted = 0;
-	results.forEach(function (r) {
+	bulkResultsOf = of;
+	showResults(fit);
+}
+
+/* ── What the list became ──────────────────────────────────────────────── */
+
+/* What the results are written in, and how, as proj-files.js takes it. */
+function writingChoices() {
+	return { to: bulkResultsOf.to, opt: {
+		separator: DELIMITERS[byId('bulk_separator').value],
+		comma: byId('bulk_decimal').value === 'comma',
+		geo: Number(byId('bulk_geo_precision').value),
+		grid: Number(byId('bulk_grid_precision').value)
+	} };
+}
+
+/* The decimals' list that goes with what is converted to. */
+function showWritingChoices() {
+	var geographic = is_geographic(byId('bulk_to').value);
+	byId('bulk_geo_option').hidden = !geographic;
+	byId('bulk_grid_option').hidden = geographic;
+}
+
+/* A decimal comma between commas could not be read again: the choice just
+   made stands, and the other gives way. */
+function bulkWritingChanged(event, control) {
+	var separator = byId('bulk_separator'), decimal = byId('bulk_decimal');
+	if (separator.value === 'comma' && decimal.value === 'comma') {
+		if (control === separator) decimal.value = 'point';
+		else separator.value = 'semicolon';
+	}
+	if (bulkResults.length) showResults(false);
+}
+
+/* A row's own pair, as it was given. */
+function givenPair(r) {
+	return bulkResultsOf.columns.slice(0, 2).map(function (column) { return (r.fields[Number(column)] || '').trim(); });
+}
+
+/* The conversion's results, written as the choices for that say: the text,
+   the table and the pins, a row called by its line in the list in all of
+   them. */
+function showResults(fit) {
+	var writing = writingChoices(), lines = [], pins = [], converted = 0;
+	bulkResults.forEach(function (r) {
 		if (r.status === 'error') {
 			lines.push('ERROR line ' + r.sourceLine + ': ' + r.error);
 			return;
 		}
-		var a = formatOutput(r.output1, to, opt), b = formatOutput(r.output2, to, opt);
-		lines.push(a + opt.separator + b);
+		var pair = converted_texts(r, writing);
+		lines.push(pair.join(writing.opt.separator));
 		converted++;
 		if (pins.length < BULK_PIN_LIMIT) {
-			pins.push({ number: converted, lat: r.lat, lon: r.lon, outside: r.outside,
-				input: r.input1 + ', ' + r.input2, output: a + ', ' + b });
+			pins.push({ index: r.index, number: r.sourceLine, name: r.id, lat: r.lat, lon: r.lon, outside: r.outside,
+				input: givenPair(r).join(', '), output: pair.join(', ') });
 		}
 	});
 	byId('bulk_output').textContent = lines.join('\n');
-	byId('bulk_gutter').textContent = lines.map(function (_, i) { return i + 1; }).join('\n');
+	byId('bulk_gutter').textContent = bulkResults.map(function (r) { return r.sourceLine; }).join('\n');
 	renderResultsTable();
-	show_bulk_pins(pins);
-	var errors = results.length - converted;
-	byId('bulk_status').textContent = converted + ' of ' + results.length + ' rows converted' +
-		(errors ? ', ' + errors + ' error' + (errors === 1 ? '' : 's') : '') +
-		(converted > pins.length ? '; the map shows the first ' + pins.length.toLocaleString('en') : '');
-	show_toast('Bulk conversion complete.');
-}
-
-/* ── Results ───────────────────────────────────────────────────────────── */
-
-function filteredResults() {
-	var filter = byId('result_filter').value, q = byId('result_search').value.toLowerCase();
-	return bulkResults.filter(function (r) {
-		return (filter === 'all' || r.status === filter) &&
-			(!q || String(r.id).toLowerCase().includes(q) || String(r.fields).toLowerCase().includes(q));
-	});
-}
-
-function renderResultsTable() {
-	byId('results_panel').hidden = false;
-	var rows = filteredResults(), table = byId('results_table');
-	clearTable(table);
-	var head = table.createTHead().insertRow();
-	['Row', 'ID/name', 'Input 1', 'Input 2', 'Output 1', 'Output 2', 'Status', 'Map'].forEach(function (h) {
-		var th = document.createElement('th');
-		th.textContent = h;
-		head.appendChild(th);
-	});
-	var body = table.createTBody(), opt = outputOptions(), to = byId('bulk_to').value;
-	rows.slice(0, RESULTS_SHOWN).forEach(function (r) {
-		var row = body.insertRow();
-		row.dataset.status = r.status;
-		var failed = r.status === 'error';
-		[r.sourceLine, r.id, r.input1, r.input2,
-			failed ? '' : formatOutput(r.output1, to, opt),
-			failed ? '' : formatOutput(r.output2, to, opt),
-			failed ? r.error : (r.outside ? 'Outside zone' : 'Valid')
-		].forEach(function (v) { row.insertCell().textContent = v; });
-		var cell = row.insertCell();
-		if (!failed) {
-			var button = document.createElement('button');
-			button.type = 'button';
-			button.className = 'table-action';
-			button.textContent = 'Show';
-			button.dataset.onClick = 'bulkShowResult';
-			button.dataset.index = r.index;
-			cell.appendChild(button);
-		}
-	});
-	if (rows.length > RESULTS_SHOWN) {
-		var note = body.insertRow().insertCell();
-		note.colSpan = head.cells.length;
-		note.textContent = 'Showing first ' + RESULTS_SHOWN.toLocaleString('en') + ' of ' +
-			rows.length.toLocaleString('en') + ' matching rows.';
-	}
-}
-
-function bulkShowResult(event, button) {
-	var r = bulkResults[Number(button.dataset.index)];
-	document.querySelectorAll('#results_table tr.selected').forEach(function (x) { x.classList.remove('selected'); });
-	button.closest('tr').classList.add('selected');
-	if (map_set_view(r.lat, r.lon, Math.max(map_zoom(), 14), { animate: true })) {
-		show_toast('Map centred on row ' + r.sourceLine + '.');
-	} else {
-		show_toast('There is no map to show row ' + r.sourceLine + ' on.', true);
-	}
-}
-
-/* A CSV cell, quoted only when it has to be. */
-function quoteCsv(v) {
-	v = String(v == null ? '' : v);
-	return /["\r\n,;\t]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
-}
-
-function downloadText(text, name) {
-	var link = document.createElement('a');
-	link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
-	link.download = name;
-	link.click();
-	setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
-}
-
-/* The input's own columns, with the converted pair, the status and the
-   error after them. */
-function exportStructured(validOnly) {
-	var rows = validOnly ? bulkResults.filter(function (r) { return r.status !== 'error'; }) : bulkResults;
-	var opt = outputOptions(), to = byId('bulk_to').value, sep = opt.separator;
-	var headers = (bulkResultHeaders || []).concat(['converted_1', 'converted_2', 'conversion_status', 'conversion_error']);
-	var lines = [headers.map(quoteCsv).join(sep)];
-	rows.forEach(function (r) {
-		var failed = r.status === 'error';
-		var a = failed ? '' : formatOutput(r.output1, to, opt), b = failed ? '' : formatOutput(r.output2, to, opt);
-		lines.push(r.fields.concat([a, b, r.status, r.error || '']).map(quoteCsv).join(sep));
-	});
-	downloadText('\uFEFF' + lines.join('\n') + '\n', validOnly ? 'converted_valid_rows.csv' : 'converted_coordinates.csv');
-}
-
-function bulkDownload() {
-	if (!bulkResults.length) {
-		show_toast('There is no result to download.', true);
-		return;
-	}
-	exportStructured(false);
-}
-
-function bulkDownloadValid() {
-	exportStructured(true);
-}
-
-async function bulkCopyResult() {
-	var output = byId('bulk_output').textContent;
-	if (!output.trim()) {
-		show_toast('There is no result to copy.', true);
-		return;
-	}
-	try {
-		await navigator.clipboard.writeText(output);
-		show_toast('Result copied to the clipboard.');
-	} catch (err) {
-		var range = document.createRange();
-		range.selectNodeContents(byId('bulk_output'));
-		var selection = window.getSelection();
-		selection.removeAllRanges();
-		selection.addRange(range);
-		show_toast('Result selected. Press Ctrl+C or Command+C to copy.');
-	}
-}
-
-/* ── The panel's other buttons ─────────────────────────────────────────── */
-
-function bulkSwapProjections() {
-	var from = byId('bulk_from'), to = byId('bulk_to'), value = from.value;
-	from.value = to.value;
-	to.value = value;
-	bulkFromChanged();
-	save_preferences();
-	show_toast('Source and target projections swapped.');
-}
-
-/* Example rows in the source grid, or in degrees for a grid with none. */
-function bulkInsertExample() {
-	var from = byId('bulk_from');
-	if (!BULK_EXAMPLES[from.value]) from.value = 'wgs84_dd';
-	bulkSetInput(BULK_EXAMPLES[from.value]);
-	bulkConvert();
-	show_toast('Example coordinates loaded.');
-}
-
-/* The page's position in the source grid as a row of the list, then the list
-   converted. The row is written as the list's rows are read: with their
-   delimiter, as many fields, and the coordinates in the columns chosen for
-   them, an empty field between spaces as ""; into an empty list, or one
-   with no two columns to put them in, as two fields. */
-function addPositionToBulk() {
-	if (latitude == null || longitude == null || isNaN(latitude) || isNaN(longitude)) {
-		show_toast('Set a valid position first.', true);
-		return;
-	}
-	var from = byId('bulk_from').value;
-	var c = to_grid(from, latitude, longitude);
-	var values = from === 'wgs84_dd'
-		? [c[0].toFixed(6), c[1].toFixed(6)]
-		: [String(Math.round(c[0])), String(Math.round(c[1]))];
-	var input = byId('bulk_input');
-	var current = input.value.replace(/\s+$/, '');
-	var fields = values, delimiter = '\t';
-	if (current) {
-		buildImportModel();
-		if (!byId('import_panel').hidden) {	/* the input has rows */
-			delimiter = bulkDelimiter;
-			var c1 = Number(byId('import_col1').value), c2 = Number(byId('import_col2').value);
-			if (c1 !== c2) {
-				fields = bulkHeaders.map(function () { return delimiter === ' ' ? '""' : ''; });
-				fields[c1] = values[0];
-				fields[c2] = values[1];
-			}
-		}
-	}
-	var line = fields.join(delimiter);
-	input.value = current ? current + '\n' + line : line;
-	bulkConvert();
+	show_bulk_pins(pins, fit);
+	var n = bulkResults.length, errors = n - converted;
+	byId('bulk_status').textContent = converted.toLocaleString('en') + ' of ' + n.toLocaleString('en') + (n === 1 ? ' row' : ' rows') + ' converted' +
+		(errors ? ', ' + errors.toLocaleString('en') + (errors === 1 ? ' error' : ' errors') : '') +
+		(converted > pins.length ? '; the map shows the first ' + pins.length.toLocaleString('en') : '') + '.';
 }
 
 function bulkClearResults() {
 	cancelBulkJob(false);
 	bulkResults = [];
-	bulkResultHeaders = null;
+	bulkResultsOf = null;
 	byId('results_panel').hidden = true;
 	byId('bulk_output').textContent = '';
 	byId('bulk_gutter').textContent = '';
@@ -639,13 +612,153 @@ function bulkClearResults() {
 	clear_bulk_pins();
 }
 
-function bulkClear() {
-	bulkClearResults();
-	clearTimeout(bulkPreviewTimer);
-	bulkRows = [];
-	bulkHeaders = null;
-	byId('import_panel').hidden = true;
-	byId('bulk_input').value = '';
+function filteredResults() {
+	var filter = byId('result_filter').value, q = byId('result_search').value.trim().toLowerCase();
+	return bulkResults.filter(function (r) {
+		return (filter === 'all' || r.status === filter) && (!q || r.fields.join('\t').toLowerCase().includes(q));
+	});
+}
+
+/* The rows as a table: the line and the name, the pair as given and as
+   converted under the names of their grids, what became of the row, and a
+   button that goes to it on the map. */
+function renderResultsTable() {
+	var rows = filteredResults(), table = byId('results_table'), of = bulkResultsOf, writing = writingChoices();
+	var named = of.columns[2] !== '';
+	byId('results_panel').hidden = false;
+	clearTable(table);
+	var top = table.createTHead().insertRow(), under = table.tHead.insertRow();
+	function heading(row, text, columns, height) {
+		var cell = document.createElement('th');
+		cell.textContent = text;
+		cell.colSpan = columns;
+		cell.rowSpan = height;
+		cell.scope = columns > 1 ? 'colgroup' : 'col';
+		row.appendChild(cell);
+	}
+	heading(top, 'Line', 1, 2);
+	if (named) heading(top, 'Name', 1, 2);
+	[of.from, of.to].forEach(function (projection) {
+		heading(top, grid_name(projection), 2, 1);
+		axis_names(projection).forEach(function (name) { heading(under, name, 1, 1); });
+	});
+	heading(top, 'Status', 1, 2);
+	heading(top, 'Map', 1, 2);
+	var body = table.createTBody();
+	rows.slice(0, RESULTS_SHOWN).forEach(function (r) {
+		var row = body.insertRow(), failed = r.status === 'error';
+		row.dataset.status = r.status;
+		row.dataset.index = r.index;
+		[r.sourceLine].concat(named ? r.id : [], givenPair(r), failed ? ['', ''] : converted_texts(r, writing),
+			r.status === 'valid' ? 'Valid' : result_note(r)
+		).forEach(function (value) { row.insertCell().textContent = value; });
+		var cell = row.insertCell();
+		if (failed) return;
+		var button = document.createElement('button');
+		button.type = 'button';
+		button.className = 'table-action';
+		button.textContent = 'Show';
+		button.setAttribute('aria-label', 'Show line ' + r.sourceLine + ' on the map');
+		button.dataset.onClick = 'bulkShowResult';
+		cell.appendChild(button);
+	});
+	if (rows.length > RESULTS_SHOWN || !rows.length) {
+		var note = body.insertRow().insertCell();
+		note.colSpan = named ? 8 : 7;
+		note.textContent = rows.length ? 'The first ' + RESULTS_SHOWN.toLocaleString('en') + ' of ' + rows.length.toLocaleString('en') + ' rows. A file has them all.'
+			: 'No row is like that.';
+	}
+}
+
+/* A row of the results taken for the page's position, and marked in the
+   table. */
+function markResult(index) {
+	var table = byId('results_table'), row = table.querySelector('tr[data-index="' + index + '"]');
+	table.querySelectorAll('tr.selected').forEach(function (other) { other.classList.remove('selected'); });
+	if (row) row.classList.add('selected');
+	return row;
+}
+
+/* A pin pressed: its row is brought into view in the table, which scrolls by
+   itself, and the page stays where it is. */
+function bulkPinPressed(index) {
+	var r = bulkResults[index], row = markResult(index), box = byId('results_scroll');
+	set_lat_long(r.lat, r.lon);
+	if (row) box.scrollTop = row.offsetTop - (box.clientHeight - row.offsetHeight) / 2;
+}
+
+/* Show, in the table: the map goes to the row, and the page to the map. */
+function bulkShowResult(event, button) {
+	var row = button.closest('tr'), r = bulkResults[Number(row.dataset.index)];
+	markResult(r.index);
+	go_to(r.lat, r.lon, Math.max(map_zoom() || 0, 14));
+	byId('coord-map').scrollIntoView({ block: 'nearest' });
+	if (!map) show_toast('There is no map to show line ' + r.sourceLine + ' on.', true);
+}
+
+/* ── Copied, and saved as a file ───────────────────────────────────────── */
+
+async function bulkCopyResult() {
+	bulkCatchUp();
+	var output = byId('bulk_output').textContent, n = bulkResults.length;
+	if (!output.trim()) {
+		show_toast('There is nothing converted to copy.', true);
+		return;
+	}
+	try {
+		await navigator.clipboard.writeText(output);
+		show_toast('Copied ' + n.toLocaleString('en') + (n === 1 ? ' row.' : ' rows.'));
+	} catch (err) {
+		var range = document.createRange();
+		range.selectNodeContents(byId('bulk_output'));
+		var selection = window.getSelection();
+		selection.removeAllRanges();
+		selection.addRange(range);
+		show_toast('The browser did not let the page copy. The result is selected: press Ctrl+C or Command+C.', true);
+	}
+}
+
+function bulkLeaveOutErrors(event, item) {
+	item.setAttribute('aria-checked', String(item.getAttribute('aria-checked') !== 'true'));
+}
+
+function download_file(blob, name) {
+	var link = document.createElement('a');
+	link.href = URL.createObjectURL(blob);
+	link.download = name;
+	link.click();
+	setTimeout(function () { URL.revokeObjectURL(link.href); }, 10000);
+}
+
+/* Save as: the results as one of LIST_KINDS, with or without the rows that
+   have errors. The kinds for maps have no place for those. */
+async function bulkSaveAs(event, item) {
+	bulkCatchUp();
+	var kind = item.dataset.kind, on_map = ['geojson', 'kml', 'gpx'].indexOf(kind) >= 0;
+	var rows = on_map || byId('bulk_leave_out').getAttribute('aria-checked') === 'true' ? placed(bulkResults) : bulkResults;
+	if (!rows.length) {
+		show_toast(bulkResults.length ? 'No row could be converted, so there is nothing to save.' : 'There is nothing converted to save.', true);
+		return;
+	}
+	try {
+		var file = await list_file(kind, rows, Object.assign(writingChoices(), { from: bulkResultsOf.from,
+			headers: bulkResultsOf.headers, name: bulkFile.name.replace(/\.[^.]*$/, '') }));
+		download_file(file.blob, file.name);
+	} catch (err) {
+		reportFailure('proj:saveAs', err);
+		show_toast('The file could not be made. ' + err.message, true);
+	}
+}
+
+/* ── Start ─────────────────────────────────────────────────────────────── */
+
+function initBulk() {
+	var input = byId('bulk_input'), numbers = byId('bulk_lines');
+	input.addEventListener('scroll', function () { numbers.scrollTop = input.scrollTop; });
+	initBulkDrop();
+	showWritingChoices();
+	/* A list the browser kept over a reload is read like any other. */
+	bulkRefresh(false);
 }
 
 /* ── Self-tests ────────────────────────────────────────────────────────── */
@@ -655,32 +768,34 @@ function runSelfTests() {
 	function test(name, fn) {
 		try { fn(); tests.push([name, true]); } catch (e) { tests.push([name, false, e.message]); }
 	}
-	function near(a, b, t) { if (Math.abs(a - b) > t) throw Error(a + ' differs from ' + b); }
-	test('Quoted CSV parser', function () {
-		var r = csvParseLine('"A,1";2;3', ';');
-		if (r.length !== 3 || r[0] !== 'A,1') throw Error('quoted field failed');
-	});
+	function near(a, b, t) { if (!(Math.abs(a - b) <= t)) throw Error(a + ' differs from ' + b); }
+	function same(a, b) { if (a !== b) throw Error('got ' + a + ', not ' + b); }
+	test('A field in quotes', function () { same(csvParseLine('"A,1";2;3', ';').join('|'), 'A,1|2|3'); });
 	test('Columns between spaces', function () {
-		var r = csvParseLine('  "A B"  59.3\t18 ', ' ');
-		if (r.join('|') !== 'A B|59.3|18') throw Error('got ' + r.join('|'));
-		if (detectDelimiter('59,3 18,0\n59,4 18,1') !== ' ') throw Error('decimal commas read as a delimiter');
+		same(csvParseLine('  "A B"  59.3\t18 ', ' ').join('|'), 'A B|59.3|18');
+		same(detectDelimiter('59,3 18,0\n59,4 18,1'), ' ');
 	});
-	test('WGS passthrough', function () {
+	test('A pair in degrees, minutes and seconds', function () {
+		var r = read_position('N 59\u00b0 19\' 45.56" E 18\u00b0 4\' 6.89"', null);
+		near(r.lat, 59.329323, 1e-6);
+		near(r.lon, 18.068581, 1e-6);
+	});
+	test('Latitude and longitude left as they are', function () {
 		var r = to_latlon('wgs84_dd', 59.329323, 18.068581);
 		near(r[0], 59.329323, 1e-12);
 		near(r[1], 18.068581, 1e-12);
 	});
-	test('SWEREF 99 TM Stockholm EPSG:3006 reference', function () {
+	test('Stockholm in SWEREF 99 TM (EPSG:3006)', function () {
 		var r = to_grid('sweref_99_tm', 59.329323, 18.068581);
 		near(r[0], 6580745.518, 0.02);
 		near(r[1], 674570.668, 0.02);
 	});
-	test('SWEREF round trip', function () {
+	test('To SWEREF 99 TM and back', function () {
 		var g = to_grid('sweref_99_tm', 59.329323, 18.068581), ll = to_latlon('sweref_99_tm', g[0], g[1]);
 		near(ll[0], 59.329323, 1e-7);
 		near(ll[1], 18.068581, 1e-7);
 	});
-	test('RT90 round trip', function () {
+	test('To RT 90 and back', function () {
 		var g = to_grid('rt90_2.5_gon_v', 59.329323, 18.068581), ll = to_latlon('rt90_2.5_gon_v', g[0], g[1]);
 		near(ll[0], 59.329323, 2e-6);
 		near(ll[1], 18.068581, 2e-6);

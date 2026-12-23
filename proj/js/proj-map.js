@@ -25,8 +25,9 @@
 
    The Leaflet map beside the converter: the street and satellite layers,
    the marker at the position, the outline of each selected zone, and the
-   pins of a bulk conversion. It only draws. What a click on the map means
-   is the page's business: proj.js hands map_init() a function for it.
+   pins of a bulk conversion. It only draws. What a click on the map, a
+   marker dragged or a pin pressed means is the page's business: proj.js
+   hands map_init() a function for each.
 
    Leaflet is loaded here, once the page has started, so nothing on the page
    waits for it. Until it has come, and for good if it never does, the map's
@@ -43,13 +44,36 @@ var map = null;
 var map_layers = null;
 
 var map_marker = null;
+var map_circle = null;
 var zone_layers = { rt90: null, sweref99: null };
 var bulk_pins = null;
 
 /* What the map is to show, kept also while there is no map: the view last
    asked for (a centre and zoom, or corners to fit), the marker's position
-   (null for none), each grid's zone, and the bulk pins. */
-var map_wants = { view: null, marker: null, zones: { rt90: null, sweref99: null }, pins: [] };
+   (null for none), how sure it is in metres (null where that is not known),
+   each grid's zone, and the bulk pins. */
+var map_wants = { view: null, marker: null, accuracy: null, zones: { rt90: null, sweref99: null }, pins: [] };
+
+/* What the page does about the map, by event (map_init). */
+var map_on = {};
+
+/* The least zoom a place is shown at when the map goes to it. */
+var PLACE_ZOOM = 12;
+
+/* How long the map waits before it follows a position being typed. */
+var FOLLOW_TYPING = 700;
+var follow_timer = 0;
+
+/* What the map is to do as soon as it can: go to the view last asked for, a
+   function that takes it there, or else to the zoom that the buttons have
+   asked for. Null when there is nothing to do. */
+var view_wanted = null;
+var zoom_wanted = null;
+
+/* Whether the map is on its way to another zoom, by whatever means, and
+   whether map_next is to be called in the next frame. */
+var map_zooming = false;
+var map_waking = false;
 
 /* Pins for more rows than this stop the page for seconds while Leaflet makes
    a marker for each, and no one could read the map they make. */
@@ -106,15 +130,23 @@ function load_leaflet() {
 
 /* The map's own buttons, which do nothing without a map. */
 function map_buttons_enabled(on) {
-	document.querySelectorAll('[data-on-click="map_zoom_in"], [data-on-click="map_zoom_out"], #map_layer_btn')
-		.forEach(function (button) { button.disabled = !on; });
+	document.querySelectorAll('.map-box button').forEach(function (button) { button.disabled = !on; });
 }
 
 /*
   Start the map at a position and zoom. A load that takes over a second is
-  said in the map's box; one that fails is said there for good.
+  said in the map's box; one that fails is said there for good. on has the
+  page's part:
+
+    pick(lat, lon)     a click on the map
+    unpick()           that click was the first of a double-click, which zooms
+    drag(lat, lon)     the marker is being dragged
+    drop(lat, lon)     ... and is let go there
+    pin(index)         a pin of the list is pressed
+    pointer(lat, lon)  the words for where the pointer is
 */
-function map_init(lat, lon, zoom, on_click) {
+function map_init(lat, lon, zoom, on) {
+	map_on = on;
 	var container = document.getElementById('coord-map');
 	map_wants.view = { center: [lat, lon], zoom: zoom };
 	map_buttons_enabled(false);
@@ -132,7 +164,7 @@ function map_init(lat, lon, zoom, on_click) {
 	load_leaflet().then(function () {
 		clearTimeout(slow);
 		if (note) note.remove();
-		map_make(container, on_click);
+		map_make(container);
 		map_buttons_enabled(true);
 	}, function (err) {
 		clearTimeout(slow);
@@ -142,8 +174,8 @@ function map_init(lat, lon, zoom, on_click) {
 }
 
 /* The map, made when Leaflet has come, on what it is to show by then. */
-function map_make(container, on_click) {
-	map = L.map(container, { zoomControl: false });
+function map_make(container) {
+	map = L.map(container, { zoomControl: false, worldCopyJump: true });
 	/* No link to Leaflet in the corner: it is a courtesy, which Leaflet's
 	   licence does not ask of a page. The tiles' credits stay: Jawg's terms
 	   and OpenStreetMap's want them in a corner of the map, always visible. */
@@ -160,9 +192,38 @@ function map_make(container, on_click) {
 		active: 'street'
 	};
 	map_layers.street.addTo(map);
-	map_marker = L.marker(map_wants.marker || map_wants.view.center || [0, 0]);
+	L.control.scale({ imperial: false }).addTo(map);
+	map_marker = L.marker(map_wants.marker || map_wants.view.center || [0, 0],
+		{ draggable: true, autoPan: true, alt: 'The position. Drag it to move the position.' });
+	map_marker.on('dragstart', draw_accuracy.bind(null, null));
+	map_marker.on('drag', function () { dragged(map_on.drag); });
+	map_marker.on('dragend', function () { dragged(map_on.drop); });
 	if (map_wants.marker) map_marker.addTo(map);
-	map.on('click', function (e) { on_click(e.latlng.lat, e.latlng.lng); });
+	draw_accuracy(map_wants.accuracy);
+	/* The second click of a double-click is not a place: the first was taken
+	   for one, and is given back when the double-click zooms the map. The
+	   second comes within a second of the first by the clicks' own times (a
+	   page with much to do hears of them later): or else its first was on
+	   something that lies on the map. */
+	var first = -Infinity, second = false;
+	map.on('click', function (e) {
+		var click = e.originalEvent, ll = e.latlng.wrap();
+		second = click.detail > 1 && click.timeStamp - first < 1000;
+		if (click.detail > 1) return;
+		first = click.timeStamp;
+		map_on.pick(ll.lat, ll.lng);
+	});
+	map.on('dblclick', function () {
+		if (second) map_on.unpick();
+		second = false;
+	});
+	map.on('zoomstart', function () { map_zooming = true; });
+	map.on('zoomend', function () {
+		map_zooming = false;
+		map_wake();
+	});
+	map.on('mousemove', function (e) { show_pointer(e.latlng.wrap()); });
+	map.on('mouseout', function () { show_pointer(null); });
 	/* The map's box changes with the page around it - the fonts arriving, the
 	   help text, the full window - and Leaflet notices only a change of the
 	   window's size. Only a real change is passed on: invalidateSize() also
@@ -177,18 +238,41 @@ function map_make(container, on_click) {
 	draw_bulk_pins();
 }
 
+/* Leaflet starts a zoom in the frame after the one it is asked for in, and
+   drops any other view asked for while it zooms. So what is wanted waits for
+   the next frame, in which a zoom that was about to start has started, and
+   then for that zoom's end (zoomend). */
+function map_go(there) {
+	view_wanted = there;
+	map_wake();
+}
+
+function map_wake() {
+	if (!map_waking) requestAnimationFrame(map_next);
+	map_waking = true;
+}
+
+function map_next() {
+	map_waking = false;
+	if (map_zooming) return;
+	var there = view_wanted;
+	view_wanted = null;
+	if (there || zoom_wanted === map.getZoom()) zoom_wanted = null;
+	if (there) there();
+	else if (zoom_wanted !== null) zoom_about(zoom_wanted);
+}
+
+/* Corners are fitted clear of what lies on the map: its buttons at the top
+   and the right, the scale and the credits at the bottom. */
 function map_show_view(view) {
-	if (view.corners) map.fitBounds(view.corners, { padding: [30, 30], maxZoom: 15 });
+	if (view.corners) map.fitBounds(view.corners, { paddingTopLeft: [30, 66], paddingBottomRight: [66, 40], maxZoom: 15 });
 	else map.setView(view.center, view.zoom);
 }
 
-/* Show a position at a zoom: on the map, or when the map comes. Whether
-   there was a map to show it on. */
-function map_set_view(lat, lon, zoom, options) {
-	map_wants.view = { center: [lat, lon], zoom: zoom };
-	if (!map) return false;
-	map.setView([lat, lon], zoom, options);
-	return true;
+/* Show a position at a zoom: on the map, or when the map comes. */
+function map_set_view(lat, lon, zoom) {
+	var view = map_wants.view = { center: [lat, lon], zoom: zoom };
+	if (map) map_go(function () { map_show_view(view); });
 }
 
 /* The map's zoom, or the one it is to open at. */
@@ -197,8 +281,43 @@ function map_zoom() {
 	return map_wants.view ? map_wants.view.zoom : null;
 }
 
-function map_zoom_in() { if (map) map.zoomIn(); }
-function map_zoom_out() { if (map) map.zoomOut(); }
+/* The zoom buttons zoom about the marker, which stays where it is on the
+   screen, or about the middle when the marker is out of view. One pressed
+   again on the way adds to where the map is going. */
+function map_zoom_in() { zoom_by(1); }
+function map_zoom_out() { zoom_by(-1); }
+
+function zoom_by(step) {
+	if (!map) return;
+	var on_the_way = zoom_wanted !== null;
+	var zoom = (on_the_way ? zoom_wanted : map.getZoom()) + step;
+	zoom = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), zoom));
+	if (zoom === map.getZoom() && !on_the_way) return;
+	zoom_wanted = zoom;
+	map_wake();
+}
+
+function zoom_about(zoom) {
+	var centre = map.getCenter(), marker = map_wants.marker && L.latLng(map_wants.marker);
+	if (!marker || !map.getBounds().contains(marker)) marker = centre;
+	/* As many pixels from the middle as it is now. Leaflet's setZoomAround
+	   rounds them before it scales them up. */
+	var off = map.project(centre).subtract(map.project(marker));
+	map.setView(map.unproject(map.project(marker, zoom).add(off), zoom), zoom);
+}
+
+/* The map centred on the position, close enough to see where it is. */
+function map_centre() {
+	var marker = map_wants.marker;
+	if (map && marker) map_go(function () { map.setView(marker, Math.max(map.getZoom(), PLACE_ZOOM)); });
+}
+
+/* The whole of a grid's zone in view. */
+function map_show_zone(grid) {
+	if (!map) return;
+	var bounds = zone_layers[grid].getBounds();
+	map_go(function () { map.fitBounds(bounds, { padding: [12, 12] }); });
+}
 
 /* The button names the layer it switches to; its other label waits hidden. */
 function map_toggle_layer() {
@@ -207,16 +326,20 @@ function map_toggle_layer() {
 	map.removeLayer(map_layers[map_layers.active]);
 	map_layers[showing].addTo(map);
 	map_layers.active = showing;
-	var max = map_layers[showing].options.maxZoom;
-	if (map.getZoom() > max) map.setZoom(max);
+	/* It may not go as close as the other did. */
+	zoom_by(0);
 	var labels = document.querySelectorAll('#map_layer_btn [data-shows]');
 	for (var i = 0; i < labels.length; i++) labels[i].hidden = labels[i].dataset.shows === showing;
 }
 
-/* The marker at a position, and the view moved to it; none for no position. */
-function show_map_marker(lat, lon) {
+/* The marker at a position; none for no position. The view stays where it is
+   while the position is well inside it, and goes to one that is not: at once;
+   when the typing rests, for follow 'typing'; or never, for 'stay'. */
+function show_map_marker(lat, lon, follow) {
 	var none = lat == null || lon == null || isNaN(lat) || isNaN(lon);
 	map_wants.marker = none ? null : [lat, lon];
+	draw_accuracy(null);
+	clearTimeout(follow_timer);
 	if (!map) {
 		if (!none) map_wants.view = { center: [lat, lon], zoom: map_zoom() };
 		return;
@@ -225,10 +348,44 @@ function show_map_marker(lat, lon) {
 		map_marker.remove();
 		return;
 	}
-	var ll = L.latLng(lat, lon);
-	map.panTo(ll);
-	map_marker.setLatLng(ll);
+	map_marker.setLatLng([lat, lon]);
 	if (!map.hasLayer(map_marker)) map_marker.addTo(map);
+	if (follow === 'typing') follow_timer = setTimeout(map_follow, FOLLOW_TYPING);
+	else if (follow !== 'stay') map_follow();
+}
+
+function map_follow() {
+	map_go(function () {
+		if (map_wants.marker && !map.getBounds().pad(-0.05).contains(map_wants.marker)) map.panTo(map_wants.marker);
+	});
+}
+
+/* The marker dragged, or let go: where it is, on the map's own copy of the
+   world. The marker moves itself. */
+function dragged(tell) {
+	var ll = map_marker.getLatLng().wrap();
+	map_wants.marker = [ll.lat, ll.lng];
+	tell(ll.lat, ll.lng);
+}
+
+/* A circle about the marker as wide as the position is unsure, for one that
+   the device gave; none for null. */
+function draw_accuracy(metres) {
+	map_wants.accuracy = Number.isFinite(metres) ? metres : null;
+	if (map_circle) {
+		map_circle.remove();
+		map_circle = null;
+	}
+	if (map && map_wants.accuracy !== null && map_wants.marker) {
+		map_circle = L.circle(map_wants.marker, { radius: metres, className: 'map-accuracy', interactive: false }).addTo(map);
+	}
+}
+
+/* Where the pointer is, in the map's corner while it is over the map. */
+function show_pointer(ll) {
+	var box = document.getElementById('map_pointer');
+	box.hidden = !ll;
+	if (ll) box.textContent = map_on.pointer(ll.lat, ll.lng);
 }
 
 /* Decimal degrees as D°MM′SS.S″. */
@@ -239,24 +396,30 @@ function fmt_dms(deg) {
 	return d + '\u00b0' + (m < 10 ? '0' : '') + m + '\u2032' + s.toFixed(1) + '\u2033';
 }
 
-/* What a click on a zone's outline tells. RT 90 is defined on Bessel 1841;
-   the page converts by Lantmäteriet's GRS 80 approximation, whose figures
-   come second. */
+/* What a click on a zone's outline tells: the zone as it is defined and, for
+   RT 90, how it is got from SWEREF 99 (proj-grids.js). */
 function rt90_popup(zone) {
 	return '<b>' + zone.name + '</b>' + (zone.national ? ' (national)' : '') +
-		'<br>Central meridian (Bessel): ' + fmt_dms(zone.bessel_meridian) + 'E' +
+		'<br>EPSG:' + zone.epsg +
+		'<br>Central meridian: ' + fmt_dms(zone.bessel.central_meridian) + 'E' +
 		'<br>Ellipsoid: Bessel 1841' +
 		'<br>a = 6\u2009377\u2009397.155 m' +
 		'<br>1/f = 299.1528128' +
-		'<br>Scale: 1.0' +
+		'<br>Scale factor: 1' +
+		'<br>False northing: 0 m' +
 		'<br>False easting: 1\u2009500\u2009000 m' +
-		'<hr style="margin:4px 0"><i style="font-size:0.85em">GRS 80 approximation<br>' +
-		'Central meridian: ' + fmt_dms(zone.central_meridian) + 'E' +
-		'<br>Scale: ' + zone.scale + '</i>';
+		'<hr><small>' + (zone.national ? 'From SWEREF 99 by the direct projection' +
+			'<br>Central meridian: 15\u00b048\u203222.624306\u2033E' +
+			'<br>Ellipsoid: GRS 80' +
+			'<br>Scale factor: ' + zone.scale +
+			'<br>False northing: \u2212667.711 m' +
+			'<br>False easting: 1\u2009500\u2009064.274 m'
+			: 'From SWEREF 99 by way of 2.5 gon V') + '</small>';
 }
 
 function sweref99_popup(zone) {
 	return '<b>' + zone.name + '</b>' + (zone.national ? ' (national)' : '') +
+		'<br>EPSG:' + zone.epsg +
 		'<br>Central meridian: ' + fmt_dms(zone.central_meridian) + 'E' +
 		'<br>Ellipsoid: GRS 80' +
 		'<br>a = 6\u2009378\u2009137 m' +
@@ -351,20 +514,23 @@ function draw_zone(grid) {
 
 /*
   The rows of a bulk conversion, as numbered pins, red outside the zones:
-  pins = [{ number, lat, lon, outside, input, output }], at most
-  BULK_PIN_LIMIT of them. The map is fitted to them.
+  pins = [{ number, name, lat, lon, outside, input, output, index }], at most
+  BULK_PIN_LIMIT of them. The map is fitted to them if fit is true, and stays
+  where it is otherwise.
 */
-function show_bulk_pins(pins) {
+function show_bulk_pins(pins, fit) {
 	clear_bulk_pins();
 	if (!pins.length) return;
 	map_wants.pins = pins;
-	var corners = pins.map(function (pin) { return [pin.lat, pin.lon]; });
-	map_wants.view = corners.length > 1
-		? { corners: corners, zoom: map_zoom() }
-		: { center: corners[0], zoom: 12 };
+	if (fit) {
+		var corners = pins.map(function (pin) { return [pin.lat, pin.lon]; });
+		map_wants.view = corners.length > 1
+			? { corners: corners, zoom: map_zoom() }
+			: { center: corners[0], zoom: PLACE_ZOOM };
+	}
 	if (!map) return;
 	draw_bulk_pins();
-	map_show_view(map_wants.view);
+	if (fit) map_go(map_show_view.bind(null, map_wants.view));
 }
 
 function draw_bulk_pins() {
@@ -380,11 +546,11 @@ function draw_bulk_pins() {
 			iconSize: [sz, sz],
 			iconAnchor: [sz / 2, sz / 2]
 		});
-		var tip = '<b>#' + num + '</b>' +
-			'<br>Lat: ' + pin.lat.toFixed(6) + '&deg;  Lon: ' + pin.lon.toFixed(6) + '&deg;' +
-			'<br>In: ' + pin.input + '<br>Out: ' + pin.output;
-		L.marker([pin.lat, pin.lon], { icon: icon })
+		var tip = '<b>' + num + (pin.name ? ' ' + kvotEscapeHtml(pin.name) : '') + '</b>' +
+			'<br>' + kvotEscapeHtml(pin.input) + '<br>' + kvotEscapeHtml(pin.output);
+		L.marker([pin.lat, pin.lon], { icon: icon, alt: 'Line ' + num })
 			.bindTooltip(tip, { direction: 'top', offset: [0, -sz / 2] })
+			.on('click', function () { map_on.pin(pin.index); })
 			.addTo(bulk_pins);
 	});
 	bulk_pins.addTo(map);
