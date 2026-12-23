@@ -19,9 +19,9 @@ published, and nothing is changed in them.
 | `sudoku.txt` | [kvotab/sudoku](https://github.com/kvotab/sudoku) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
 | `vectorize.txt` | [kvotab/vectorize](https://github.com/kvotab/vectorize) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
 | `rdc.txt` | [kvotab/rdc](https://github.com/kvotab/rdc) | the Chart of Nuclides' ENSDF scripts, and the site's release of ENSDF with the list of NNDC's archive, which the Database menu offers; its tests, which are among the site's (`resources/tests/site/test-*rdc*`) |
-| `proj.txt` | [kvotab/proj](https://github.com/kvotab/proj) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
+| `proj.txt` | [kvotab/proj](https://github.com/kvotab/proj) | the site's (i) panels; SheetJS, which opens and saves its Excel files; the program from the drawing game's tests (`cyklar/tests/webkit-phone.swift`) with which `tests/test-webkit.py` runs the page in Safari's engine |
 | `logn.txt` | [kvotab/logn](https://github.com/kvotab/logn) | the site's error function (`resources/js/erf.js`), which `tests/test-erf.mjs` checks, and its Excel writer, which saves the tables; the Kompartment modules that `tests/test-code.mjs` reads the lines for Kompartment with |
-| `zoterify.txt` | [kvotab/zoterify](https://github.com/kvotab/zoterify) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
+| `zoterify.txt` | [kvotab/zoterify](https://github.com/kvotab/zoterify) | the site's (i) panels; the rules its page script's files share (`resources/tests/ui-files.js`), which `tests/test-ui-files.js` holds them to |
 | `gitarr.txt` | [kvotab/gitarr](https://github.com/kvotab/gitarr) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
 
 ## What a tool's repository holds

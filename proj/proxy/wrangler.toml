@@ -1,0 +1,28 @@
+# The proxy for the address search of proj.html, as a Cloudflare Worker.
+# README.md says how it is deployed.
+name = "kvot-address-search"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+
+# The one Durable Object that all questions go through (the kind kept in
+# SQLite, which the free plan has).
+[[durable_objects.bindings]]
+name = "ADDRESSES"
+class_name = "Addresses"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Addresses"]
+
+# Unless it is told not to, Cloudflare logs each request to a new Worker for
+# the account to read, and the address that was looked for is in it.
+[observability]
+enabled = false
+
+[vars]
+# The pages that may use the proxy, with commas between.
+ORIGINS = "https://kvotab.se"
+# The server that is asked, and how the proxy says to it whose it is, which its
+# policy demands.
+NOMINATIM = "https://nominatim.openstreetmap.org/search"
+USER_AGENT = "kvot-address-search (+https://kvotab.se/proj.html)"

@@ -1,12 +1,13 @@
 # Tests for proj.html (Swedish Coordinate Conversions)
 
-Four suites. Two run in Node and need nothing else:
+Five suites. Three run in Node and need nothing else:
 
     node proj/tests/test-core.js      # the conversions, about 3 s
     node proj/tests/test-read.js      # what is read and written as text, under a second
+    node proj/tests/test-proxy.mjs    # the proxy for addresses, about 5 s
 
-They load the page's own scripts as the page and its worker load them, each
-into a context of its own (`node.js`, which also counts the checks).
+The first two load the page's own scripts as the page and its worker load them,
+each into a context of its own (`node.js`, which also counts the checks).
 
 `test-core.js` checks the grids (six RT 90 zones and thirteen SWEREF 99 ones,
 which are national, the SWEREF 99 parameters): against Lantmäteriet's own
@@ -48,7 +49,21 @@ Windows and Excel write, and what is refused and in what words; and the
 converted list written as CSV, GeoJSON, KML, GPX and a workbook, which is read
 back. GPX and KML are opened in the browser's test, whose parser they need.
 
-The third drives the page in headless Chrome:
+`test-proxy.mjs` checks the proxy that can ask Nominatim for all of the site's
+visitors (`proj/proxy/`). Its rules run with a clock that the test turns and a
+Nominatim that answers when the test says: never two questions on their way, and
+never less than a second between an answer and the next, also over three days of
+visitors who come at random; what is kept and for how long, that neither the
+words nor the visitor are stored, and what is still known when the object has
+been put away; what each kind of refusal does; and the limits for a day and for
+one visitor. The Worker is spoken to as the page does, with a server in
+Nominatim's place: which pages are let in, what is passed on, and what is
+answered. And what the page asks is held against what the proxy asks for it, and
+the settings in `wrangler.toml` against the page's. With `--cloudflare` the
+Worker runs in Cloudflare's own runtime, by `npx wrangler dev`, which needs no
+account and takes about 20 s.
+
+The fourth drives the page in headless Chrome:
 
     python3 resources/tests/serve.py 8874
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -98,7 +113,7 @@ those, `test-actions.py`, `test-chrome-map-theme.py` and
 `test-chrome-full-window.py` take `SITE_HTTP_PORT` and `SITE_CDP_PORT`; the
 others are on 8765 and 9222.
 
-The fourth, on a Mac with Xcode's command line tools (`swiftc`), has the page
+The fifth, on a Mac with Xcode's command line tools (`swiftc`), has the page
 in Safari's engine, in a wide window and in one as narrow as a phone, side by
 side:
 

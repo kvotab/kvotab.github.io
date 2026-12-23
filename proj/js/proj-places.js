@@ -17,7 +17,14 @@
    ========================================================================== */
 
 var PLACE_SEARCH = 'https://www.wikidata.org/w/api.php';
-var ADDRESS_SEARCH = 'https://nominatim.openstreetmap.org/search';
+
+/* Addresses are asked of Nominatim itself, or of the proxy in proxy/, which
+   asks it for all of the site's visitors together. The proxy answers the page
+   at ADDRESS_PROXY_FOR and no copy of it; while it has no address here,
+   nobody uses it. */
+var ADDRESS_PROXY = '';
+var ADDRESS_PROXY_FOR = 'https://kvotab.se';
+var ADDRESS_SEARCH = ADDRESS_PROXY && location.origin === ADDRESS_PROXY_FOR ? ADDRESS_PROXY : 'https://nominatim.openstreetmap.org/search';
 
 /* In milliseconds: how long an answer is waited for, and the least there is
    between two questions to Nominatim. */

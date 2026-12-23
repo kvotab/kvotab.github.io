@@ -535,6 +535,9 @@ def places_like(*names):
 ADDRESS_TOO, PLACE_TOO = 'Look for a street address in OpenStreetMap', 'Look for a place with this name in Wikidata'
 ABROAD_TOO = 'Look outside Sweden too'
 SILENT = 'does not answer right now. Try again in a while; coordinates and links need no search.'
+# For the page to wait as long as it takes, until its own twelve seconds are
+# what is looked at: a machine with much to do can hold an answer for longer.
+PATIENT = 'SEARCH_WAIT = 600000'
 
 
 async def places(p):
@@ -550,6 +553,7 @@ async def places(p):
         {'index': 4, 'title': 'Q10', 'coordinates': [{'lat': 45.9, 'lon': -93.3, 'globe': 'earth'}]}]
     answers['Mora haswbstatement:P625'] = (200, abroad)
     await p.go()
+    await p.js(PATIENT)
     await p.type_into('#find_text', 'Mora')
     p.check('a name typed: nothing said, and nobody asked', [await p.js(STATUS), p.questions()], ['', []])
     await p.paste_into('#find_text', 'Mora')
@@ -662,6 +666,7 @@ async def addresses(p):
     here = 'Storgatan 5, Provköping'
     answers[here, 'se'] = (200, [an_answer('Storgatan', '5', name='Salong <b>'), an_answer('Storgatan', '5', lat=60.0002)])
     await p.go()
+    await p.js(PATIENT)
     pause = await p.js('ADDRESS_PAUSE')
     await p.js('ADDRESS_PAUSE = 0')     # until the pause is what is looked at
     await p.type_into('#find_text', here)
@@ -1546,6 +1551,7 @@ async def phones(p):
     p.check('... which nothing is wider than', await p.js('document.documentElement.scrollWidth'), 280)
     await p.window(*PHONES[0], phone=True)
     await p.go()
+    await p.js(PATIENT)
     p.wikidata = lambda asked: (200, places_like(*[(f'Ort {i} med ett långt namn', 'tätort i en kommun med ett ännu längre namn, Sverige') for i in range(8)]))
     p.nominatim = lambda asked: (200, [an_answer('Gatan med det allra längsta namnet i hela kommunen', str(i), town='Orten med det långa namnet') for i in range(8)])
     for words, what in (('Ort', 'places'), ('Gatan 1', 'addresses')):

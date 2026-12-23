@@ -35,5 +35,6 @@ smui/tests/local/
 dose_coefficients/tests/local/
 # Paths to real inventories for canister_inventory/tests (make-local-fixtures.py); client data, not public
 canister_inventory/tests/local/
-# wrangler's own files for the games' relay (which account it is deployed to); not public
+# wrangler's own files for the games' relay and the proxy for addresses (which account they are deployed to); not public
 cyklar/relay/.wrangler/
+proj/proxy/.wrangler/
