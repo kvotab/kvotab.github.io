@@ -20,7 +20,7 @@ published, and nothing is changed in them.
 | `vectorize.txt` | [kvotab/vectorize](https://github.com/kvotab/vectorize) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
 | `rdc.txt` | [kvotab/rdc](https://github.com/kvotab/rdc) | the Chart of Nuclides' ENSDF scripts, and the site's release of ENSDF with the list of NNDC's archive, which the Database menu offers; its tests, which are among the site's (`resources/tests/site/test-*rdc*`) |
 | `proj.txt` | [kvotab/proj](https://github.com/kvotab/proj) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
-| `logn.txt` | [kvotab/logn](https://github.com/kvotab/logn) | the site's error function (`resources/js/erf.js`), which `tests/test-erf.mjs` checks |
+| `logn.txt` | [kvotab/logn](https://github.com/kvotab/logn) | the site's error function (`resources/js/erf.js`), which `tests/test-erf.mjs` checks, and its Excel writer, which saves the tables; the Kompartment modules that `tests/test-code.mjs` reads the lines for Kompartment with |
 | `zoterify.txt` | [kvotab/zoterify](https://github.com/kvotab/zoterify) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
 | `gitarr.txt` | [kvotab/gitarr](https://github.com/kvotab/gitarr) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
 
