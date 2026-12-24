@@ -11,7 +11,8 @@
        the ENSDF manual says the record means.
     2. A small hand-made data set with an isomer, a decay that feeds it
        through a cascade, and a level beside the isomer that the XREF says is
-       not it: the case 212Pb/212Bi taught.
+       not it: the case 212Pb/212Bi taught. And another whose data sets are of
+       one state, of two together or of none that is listed.
     3. fixture/ensdf.003 (A = 3 from the 2026-09-01 release) read end to end.
     4. The release under ensdf/data/: the isomer feedings that are
        known well (234Th, 99Mo, 137Cs, 239Pu), whole decay chains, and a
@@ -85,6 +86,10 @@ check('XREF -(AB) excludes', [...P.parseXref('-(AB)').except], ['A', 'B']);
 check('NDS pair 99.9826(6)', P.ndsPair(99.9826, 0.0006), ['99.9826', '6']);
 check('NDS pair keeps two digits up to 25', P.ndsPair(2.13, 0.20), ['2.13', '20']);
 check('NDS pair rounds 28 to 3', P.ndsPair(0.1188, 0.028), ['0.12', '3']);
+check('spins that can be the same: one of several, with the parity of them all or with none given, in brackets of any kind',
+  [['(7/2+)', '7/2+,9/2+'], ['(3)', '(3-,4-)'], ['(3,4)-', '4-'], ['[1/2+]', '1/2+'], ['11/2(-)', '11/2-']].map(([p, q]) => P.sameSpin(p, q)), [true, true, true, true, true]);
+check('... that cannot: another spin, or the other parity', [['(11/2-)', '(7/2-)'], ['(3+)', '(3-,4-)'], ['(3,4)-', '4+']].map(([p, q]) => P.sameSpin(p, q)), [false, false, false]);
+check('... and that nobody can tell', [['', '2+'], ['J1', '2+'], ['(|>6+)', '6+'], ['2+', undefined]].map(([p, q]) => P.sameSpin(p, q)), [null, null, null, null]);
 
 /* ---------------------------------------------------------------- 2 */
 /* Records built column by column, as the manual lays them out. */
@@ -151,6 +156,56 @@ const text = [
   const ru2 = b2.finish({}).summary.nuclides.find((n) => n.z === 44 && n.a === 100);
   const to = new Map(ru2.s[0].br[0][2].map(([z, a, k, f]) => [k, f]));
   check('toy: the cascade shares flux by transition intensity', [+(to.get(1) || 0).toFixed(6), +(to.get(0) || 0).toFixed(6)], [0.85, 0.15]);
+}
+
+/* What a data set is of. 100NB has a ground state, 1.5 s, and two isomers, 3.0 s
+   at an energy that is not known and 12 us at 500 keV; 98ZR goes by fission. */
+{
+  const P1 = (n, nucid, e, de, j, t) => rec(nucid, [[8, 'P'], [9, n], [10, e], [20, de], [22, j], [40, t], [65, '6000']]);
+  const NB = [
+    rec('100NB', [[10, 'ADOPTED LEVELS']]),
+    L('100NB', '0.0', '1+', '1.5 S', '2'), rec('100NB', [[6, '2'], [8, 'L'], [10, '%B-=100']]),
+    L('100NB', '0.0+X', '5+', '3.0 S', '2', 'M1'), rec('100NB', [[6, '2'], [8, 'L'], [10, '%B-=100']]),
+    L('100NB', '500.0', '(8-)', '12 US', '1', 'M2'), '',
+    rec(' 98ZR', [[10, 'ADOPTED LEVELS']]), L(' 98ZR', '0.0', '0+', '30 S', '1'), '',
+    rec('100MO', [[10, 'ADOPTED LEVELS']]), L('100MO', '0.0', '0+', 'STABLE'), L('100MO', '535.6', '2+', '12 PS'), '',
+  ];
+  /* The entries of 100NB, or of another nuclide, with one data set of the decay of these parents, as [state, par, ion]. */
+  const read = (parents, dsid = '100NB B- DECAY', more = []) => {
+    const b = P.createBuilder();
+    b.addText([...NB, rec('100MO', [[10, dsid]]), ...parents, rec('100MO', [[8, 'N'], [10, '1.0'], [32, '1.0'], [42, '1.0']]), ...more,
+      L('100MO', '0.0', '0+'), L('100MO', '535.6', '2+'), rec('100MO', [[8, 'B'], [22, '100']]), G('100MO', '535.6', '100'), ''].join('\n'));
+    const { summary, details } = b.finish({});
+    const rad = (z, a) => ((details.get(a) || { nuc: {} }).nuc[z] || {}).rad || [];
+    return { entries: (z = 41, a = 100) => rad(z, a).map((r) => [r.s, r.par, r.ion]), rad, states: summary.nuclides.find((n) => n.z === 41 && n.a === 100).s };
+  };
+  const one = (...p) => read([P1('', '100NB', ...p)]).entries()[0].slice(0, 2);
+  check('toy: a data set is of the state at the energy its parent record gives', [one('0.0', '', '1+', '1.5 S'), one('501', '', '(8-)', '12 US')], [[0, undefined], [2, undefined]]);
+  check('... or, where that is given another way, of the one that lives as long, and says what it has', one('120', '5', '5+', '3.0 S'), [1, [[1, '120', '5', '5+', '3.0 S']]]);
+  check('... within a factor of two and a half where the spin agrees, and a quarter where there is none to compare', [one('Y', '', '5+', '6.0 S')[0], one('Y', '', '', '3.6 S')[0], one('Y', '', '', '4.0 S')[0]], [1, 1, -1]);
+  check('... not one of another spin, nor one further off than the energies leave room for', [one('Y', '', '4+', '3.3 S')[0], one('480', '', '8-', '15 US')[0], one('480', '2', '8-', '15 US')[0]], [-1, 2, -1]);
+  check('... and where the spin and the half-life speak against the state at that energy, and for one other, of that: the two have changed places', one('0.0', '', '5+', '3.0 S'), [1, [[1, '0.0', '', '5+', '3.0 S']]]);
+  check('... a level that is none of them is told as that', one('900', '1', '7-', '200 NS'), [-1, [[-1, '900', '1', '7-', '200 NS']]]);
+  const both = read([P1('1', '100NB', '0.0', '', '1+', '1.5 S'), P1('2', '100NB', '120', '', '5+', '3.0 S')], '100NB B- DECAY (1.5 S+3.0 S)');
+  check('a data set of two states is of neither by itself, and names both', both.entries(), [[-1, [[0, '0.0', '', '1+', '1.5 S'], [1, '120', '', '5+', '3.0 S']], undefined]]);
+  check('... one that fits two states is of that which the other parent leaves', [one('Y', '', '(1+,5+)', '2.1 S')[0], read([P1('1', '100NB', 'Y', '', '(1+,5+)', '2.1 S'), P1('2', '100NB', '0.0', '', '1+', '1.5 S')]).entries()[0][1].map((p) => p[0])], [-1, [1, 0]]);
+  check('... and no energy per decay is worked out from it, as from one that is of the state alone', [both, read([P1('', '100NB', '0.0', '', '1+', '1.5 S')])].map((r) => (r.states[0].emit || [])[2] > 0), [false, true]);
+  const bare = read([P1('', '100NB', '0.0', '', '1+', '20 S')], '100NB[+41] B- DECAY (20 S)');
+  check('atoms stripped of electrons are not the state, though it is their nucleus', bare.entries(), [[-1, [[0, '0.0', '', '1+', '20 S']], 41]]);
+  const sf = read([P1('1', '98ZR', '0.0', '', '0+', '30 S'), P1('2', '100NB', '0.0', '', '1+', '1.5 S')], '98ZR,100NB SF DECAY');
+  check('fragments of the fission of two nuclides are filed under both, and each entry says which the other is',
+    [sf.entries(40, 98)[0], sf.entries()[0]].map(([s, par]) => [s, par.map((p) => [p[0], p[6], p[7]])]), [[-1, [[0, undefined, undefined], [0, 41, 100]]], [-1, [[0, 40, 98], [0, undefined, undefined]]]]);
+
+  /* Intensities with no normalisation, and what the PN record says they are. */
+  const grel = (opt, ris) => {
+    const b = P.createBuilder();
+    b.addText([...NB, rec('100MO', [[10, '100NB B- DECAY']]), P1('', '100NB', '0.0', '', '1+', '1.5 S'), rec('100MO', [[7, 'P'], [8, 'N'], [78, opt]]),
+      L('100MO', '0.0', '0+'), ...ris.flatMap((of, i) => [L('100MO', String(1000 * (i + 1)), ''), ...of.map((ri, n) => G('100MO', String(500 + 10 * n + i), String(ri)))]), ''].join('\n'));
+    return b.finish({}).details.get(100).nuc[41].rad[0].grel;
+  };
+  check('intensities relative to the others from the same level: the PN record says so and the numbers bear it out, the strongest of a level 100 or all of them together',
+    [grel('6', [[100, 30], [100], [5, 100]]), grel('7', [[70, 30], [100], [40, 60.5]])], [2, 2]);
+  check('... relative to one another where it does not, or where the numbers speak against it', [grel('5', [[100, 30], [100]]), grel(' ', [[100], [100]]), grel('6', [[230, 30], [12], [80]])], [1, 1, 1]);
 }
 
 /* ---------------------------------------------------------------- 3 */

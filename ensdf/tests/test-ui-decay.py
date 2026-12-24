@@ -15,6 +15,11 @@ what pointing, pressing and choosing do to it.
              alpha particles, annihilation, the files saved, the view and the
              tab opened together by a reload, and what is said where a file
              of the release does not arrive
+  others     data sets that are not of the nuclide by itself: of two isomers
+             measured together, of a level that is not listed, of atoms
+             without their electrons; what they are called, how each is shown
+             in place of the nuclide's own and let go again, and what the
+             files saved of them say
   sources    where the data are from: how they are cited and copied, the links
              to other pages and to NNDC, the Data sets tab with its
              references, and a decay data set that opens its decay
@@ -59,9 +64,16 @@ RAYS = "Object.fromEntries([...document.querySelectorAll('#nzSchemeSvg .nz-ray')
 TIP = "document.getElementById('nzTip').hidden ? null : [...document.getElementById('nzTip').firstElementChild.children].map((d) => d.textContent)"
 
 
+async def came(page, expr, what, want=True):
+    """Waits for something the checks after it are about; where it does not come, none of them would be of what they say."""
+    got = await page.until(expr, want, tries=80)
+    if got != want:
+        raise RuntimeError(f'did not come: {what}')
+
+
 async def drawn(page, has):
     """The scheme whose label has these words in it, once it is there."""
-    await page.until("(document.getElementById('nzSchemeSvg').getAttribute('aria-label') || '').includes(%s) && !!document.getElementById('nzSchemeSvg').firstChild" % json.dumps(has), tries=120)
+    await came(page, "(document.getElementById('nzSchemeSvg').getAttribute('aria-label') || '').includes(%s) && !!document.getElementById('nzSchemeSvg').firstChild" % json.dumps(has), has)
     return await page.js(SCHEME)
 
 
@@ -182,7 +194,7 @@ async def part_scheme():
         await page.ev("ENSDFPage.select('U-238'); 1")
         v = await drawn(page, 'Decay scheme of 238U')
         check('... and of 238U’s, which has none', v['notes'][-1], 'Its spontaneous fission is not drawn.')
-        none = 'None of this database’s decay data sets gives radiation that could be tied to this state alone.'
+        none = 'None of this database’s decay data sets lists radiation of '
         said = {}
         for name, who in (('Te-128', '128Te'), ('No-248', '248No'), ('He-9', '9He'), ('Mg-24', '24Mg')):
             await page.ev(f"ENSDFPage.select('{name}'); 1")
@@ -190,9 +202,9 @@ async def part_scheme():
             said[who] = await page.js("[...document.querySelectorAll('#nzSchemeEmpty h2, #nzSchemeEmpty p')].map((e) => e.textContent)")
         lead = 'The decays that lead to it, with its levels and γ rays, are those of '
         check('a nuclide with no decay to draw says so: 128Te, 24Mg, and 248No, whose fission has no data set', {k: v[:2] for k, v in said.items() if k != '9He'},
-              {'128Te': ['No scheme of the decay of 128Te', none], '248No': ['No scheme of the decay of 248No', none], '24Mg': ['24Mg is stable', 'There is no decay to draw.']})
+              {'128Te': ['No scheme of the decay of 128Te', f'{none}128Te.'], '248No': ['No scheme of the decay of 248No', f'{none}248No.'], '24Mg': ['24Mg is stable', 'There is no decay to draw.']})
         check('... and names the decays whose schemes have its levels, the longest lived first, and none where there are none (9He, made by 10He)', [said['128Te'][2:], said['24Mg'][2:], said['9He'][1:]],
-              [[lead + '128Sb, 128I, 128mSb.'], [lead + '24Na, 24Al, 28P, 25Si, 24mAl, 26P, 24mNa.'], [none]])
+              [[lead + '128Sb, 128I, 128mSb.'], [lead + '24Na, 24Al, 28P, 25Si, 24mAl, 26P, 24mNa.'], [f'{none}9He.']])
         await page.ev("ENSDFPage.select('Am-242m1'); 1")
         v = await drawn(page, 'Decay scheme of 242m1Am')
         check('an isomer’s decay to its own ground state is under itself, its intensities said to be relative where they are (242m1Am)',
@@ -227,14 +239,14 @@ RAD = """(() => { const q = (s) => document.querySelector(s), all = (s) => [...d
 
 async def radiation(page, has):
     """The tab for the nuclide whose heading has these words in it, once it has its tables or says why not."""
-    await page.until("""(() => { const h = document.querySelector('#nzPaneRadiation h3'); return !!h && h.textContent === %s && (!!document.querySelector('#nzRadTables li') || !!document.querySelector('#nzPaneRadiation > .nz-dim')); })()""" % json.dumps(f'Radiation from {has}'), tries=120)
+    await came(page, """(() => { const h = document.querySelector('#nzPaneRadiation h3'); return !!h && h.textContent === %s && (!!document.querySelector('#nzRadTables li') || !!document.querySelector('#nzPaneRadiation > .nz-dim')); })()""" % json.dumps(f'Radiation from {has}'), f'radiation from {has}')
     return await page.js(RAD)
 
 
 async def along(page, choice):
     """The daughters taken along, or left: the tab once it has been drawn so, the files of their mass numbers in."""
     await page.choose('#nzRadWith', choice)
-    await page.until("!!document.querySelector('#nzRadTables caption') && document.querySelector('#nzRadTables caption').textContent.includes('per 100 decays of')", choice != '', tries=120)
+    await came(page, "!!document.querySelector('#nzRadTables caption') && document.querySelector('#nzRadTables caption').textContent.includes('per 100 decays of')", f'the daughters taken along: “{choice}”', choice != '')
     return await page.js(RAD)
 
 
@@ -379,11 +391,11 @@ async def part_radiation():
         await page.ev("ENSDFPage.select('Pt-202'); 1")
         await page.until("document.querySelector('#nzPaneRadiation h3').textContent === 'Radiation from 202Pt' && !!document.getElementById('nzRadWith')", tries=120)
         await page.choose('#nzRadWith', '')
-        await page.until("!!document.querySelector('#nzRadTables .nz-dim')", tries=120)
-        said.append(await page.ev("document.querySelector('#nzRadTables .nz-dim').textContent"))
+        await page.until("document.getElementById('nzRadNone').hidden", False, tries=120)
+        said.append(await page.ev("document.getElementById('nzRadNone').textContent"))
         v = await along(page, 'all')
         check('a radioactive one whose data sets give nothing of its own says so: 128Te, and 202Pt, whose daughter 202Au has lines to take along', (said, {r.split('|')[2] for r in v['rows']}),
-              (['None of this database’s decay data sets gives radiation that could be tied to this state alone.', 'None of this database’s decay data sets gives radiation that could be tied to 202Pt alone.'], {'202Au'}))
+              ([f'None of this database’s decay data sets lists radiation of {who}.' for who in ('128Te', '202Pt')], {'202Au'}))
         await page.ev("ENSDFPage.select('Cf-252'); 1")
         v = await radiation(page, '252Cf')
         check('252Cf: the γ rays of its fission fragments are folded away under what it gives off itself', (v['sticks'], await page.js("(() => { const d = document.querySelector('.nz-sf'); return [d.open, d.querySelector('summary').textContent.replace(/\\d+/, 'n')]; })()")), (4, [False, 'Spontaneous fission: γ rays of n fission fragments']))
@@ -435,6 +447,171 @@ async def part_radiation():
         await page.until(f"{LOST} === ''", tries=80)
         v = await page.js(RAD)
         check('... Try again, the file let through, brings them', (v['sticks'] > n + 20, await page.ev(LOST)), (True, ''))
+
+
+# --------------------------------------------------------------------- others
+# Whose radiation can be shown on the tab, what is said of it, and what it is drawn as.
+SETS = """(() => { const q = (s) => document.querySelector(s), all = (s) => [...document.querySelectorAll(s)], vis = (e) => !!e && e.getClientRects().length > 0;
+  return { sets: all('#nzRadSets button').filter(vis).map((b) => [b.textContent, b.getAttribute('aria-pressed')]), whose: vis(q('#nzRadWhose')) ? q('#nzRadWhose').textContent : '', none: vis(q('#nzRadNone')) ? q('#nzRadNone').textContent : '',
+    label: vis(q('.nz-spec-svg')) ? q('.nz-spec-svg').getAttribute('aria-label') : '', with: vis(q('#nzRadWith')), heads: all('#nzRadTables h4').map((h) => h.textContent), cols: all('#nzRadTables th').map((h) => h.textContent),
+    notes: all('#nzRadTables .nz-note').map((c) => c.textContent), saves: all('#nzRadSaves .nz-btn').filter(vis).map((b) => b.textContent), focus: document.activeElement.dataset.i || '' }; })()"""
+
+
+async def shown_sets(page, name, pressed=None):
+    """The Radiation tab for a nuclide, once the button named is the one pressed, or, with none named, once it is there."""
+    await came(page, "(() => { const h = document.querySelector('#nzPaneRadiation h3'); return !!h && h.textContent === %s && (!!document.getElementById('nzRadTables') || !!document.querySelector('#nzPaneRadiation > .nz-dim')); })()" % json.dumps(f'Radiation from {name}'), f'radiation from {name}')
+    if pressed:
+        await came(page, "[...document.querySelectorAll('#nzRadSets button')].some((b) => b.textContent === %s && b.getAttribute('aria-pressed') === 'true')" % json.dumps(pressed), f'“{pressed}” pressed')
+    return await page.js(SETS)
+
+
+async def part_others():
+    together = lambda a, b: f'Measured on {a} and {b} together: what each of them gives off is not told apart.'
+    async with tab() as page:
+        # Two isomers measured together, beside the ground state's own data set.
+        await page.goto(BASE + '#108In')
+        await page.click('[data-tab="radiation"]')
+        own = await shown_sets(page, '108In')
+        check('others: 108In has its own decay data set, and one of it and its isomer together: a button for each, its own on show', (own['sets'], own['whose'], own['label'].startswith('The γ rays of 108In by itself: ')), ([['108In', 'true'], ['ε with 108mIn', 'false']], '', True))
+        await page.click('#nzRadSets button', 1)
+        v = await shown_sets(page, '108In', 'ε with 108mIn')
+        check('... a press shows the other in its place, and says whose lines they are and that their intensities do not compare from level to level', (v['whose'], v['label']),
+              (together('108In', '108mIn'), 'The γ rays of 108In + 108mIn: 656 lines from 105.5 to 4238.8 keV, the strongest at 166.3 keV, intensity 100 relative to the others from the same level. The tables below list them.'))
+        check('... the table is that data set’s alone, its intensities said to be those in the level, and the keyboard stays on the button', (v['heads'], v['cols'][1], any('those from different levels cannot be compared' in n for n in v['notes']), v['focus']),
+              (['ε decay · data set “108IN EC DECAY (58.0 M+39.6 M)”, under 108Cd · branching 1 · Q = 5157 keV 36'], 'Iγ (in its level)', True, '0'))
+        f = await saved(page, lambda: page.click('#nzRadSaves [data-what="radiation"]'))
+        rows = table(f['text'])
+        check('... the file saved is named for the two, and each row says what its data set is of and what its intensity is relative to',
+              (f['name'], rows[0][8], rows[0][-1], {(r[1], r[8], r[-1]) for r in rows[1:] if r[3] == 'gamma'}),
+              ('ensdf-260901-108In-with-108mIn-radiation.csv', 'intensity is', 'the data set is of', {('108IN EC DECAY (58.0 M+39.6 M)', 'relative to the others from the same level', '108In + 108mIn')}))
+        f = await saved(page, lambda: page.click('#nzRadSaves [data-on-click="nz:radSvg"]'))
+        words = [''.join(e.itertext()) for e in ET.fromstring(f['text']).iter('{http://www.w3.org/2000/svg}text')]
+        check('... and so does the chart', (f['name'], words[-1], 'Intensity, relative to the others from the same level' in words), ('ensdf-260901-108In-with-108mIn-gamma.svg', 'The γ rays of 108In + 108mIn. ENSDF 2026-09-01.', True))
+        await page.click('#nzRadSets button', 1)
+        v = await shown_sets(page, '108In', '108In')
+        check('... pressed again, the nuclide’s own are back', (v['whose'], v['label'], v['heads']), ('', own['label'], own['heads']))
+
+        # The same two on the scheme.
+        await page.click('[data-view="scheme"]')
+        v = await drawn(page, 'Decay scheme of 108In:')
+        check('its scheme has the same two on the bar, the state’s own first', (v['decays'], [n for n in v['notes'] if 'together' in n]), ([['ε → 108Cd 100 %', 'true'], ['ε → 108Cd with 108mIn', 'false']], []))
+        await page.click('#nzSchemeDecays button', 1)
+        v = await drawn(page, 'Decay scheme of 108In + 108mIn')
+        check('... a press draws the other: both names at the top with both half-lives, and no share of the decays beside the levels', (v['decays'], [x for x in v['texts'] if '108mIn' in x or 'min' in x][:2]),
+              ([['ε → 108Cd 100 %', 'false'], ['ε → 108Cd with 108mIn', 'true']], ['108In + 108mIn', '58.0 min + 39.6 min']))
+        check('... what it is of, which γ rays are drawn and what their intensities are is said under it, and in the drawing', (v['notes'][:3], v['texts'][-2:]),
+              ([together('108In', '108mIn'), '26 of 688 γ rays and 14 of 194 levels are drawn: the lowest levels, with every γ ray that leaves them.', 'The data set gives each γ ray relative to the others from the same level, and not to the decays: those from different levels cannot be compared.'],
+               ['Energies in keV, γ rays relative to the others from the same level. Levels are not to scale.', 'ENSDF 2026-09-01: 108IN EC DECAY (58.0 M+39.6 M)']))
+        await page.move(*await on_ray(page, '633.0'))
+        check('... pointed at, 633 keV says so too', (await page.js(TIP))[:4], ['γ 633.0 keV', '100 (relative to the others from the level)', 'E2', 'from the level at 632.99 (2+) to 0.0 (0+)'])
+        await page.move(20, 500)
+        f = await saved(page, lambda: page.click('[data-on-click="nz:schemeSvg"]'))
+        check('... and the drawing saved is named for the two', f['name'], 'decay-scheme-108In-with-108mIn.svg')
+        await page.click('#nzSchemeDecays button', 1)
+        v = await drawn(page, 'Decay scheme of 108In:')
+        check('... pressed again, it gives way to the state’s own, the keyboard still on it', (v['decays'], await page.ev("document.activeElement.dataset.i")), ([['ε → 108Cd 100 %', 'true'], ['ε → 108Cd with 108mIn', 'false']], '1'))
+        await page.ev("ENSDFPage.select('In-108m'); 1")
+        v, r = await drawn(page, 'Decay scheme of 108mIn:'), await shown_sets(page, '108mIn')
+        check('the isomer has the same data set beside its own, there called by the ground state’s name', (v['decays'][-1], r['sets']), (['ε → 108Cd with 108In', 'false'], [['108mIn', 'true'], ['ε with 108In', 'false']]))
+
+        # One with no data set of its own opens with the one it shares.
+        await page.ev("ENSDFPage.select('Cs-118'); 1")
+        v, r = await drawn(page, 'Decay scheme of 118Cs + 118m1Cs'), await shown_sets(page, '118Cs')
+        check('118Cs, which has none of its own, opens with the one it shares, and as that is all there is, nothing to press', (v['decays'], v['notes'][0], r['sets'], r['whose'], r['label'].startswith('The γ rays of 118Cs + 118m1Cs: ')),
+              ([['ε → 118Xe with 118m1Cs', None]], together('118Cs', '118m1Cs'), [], together('118Cs', '118m1Cs'), True))
+        await page.ev("ENSDFPage.select('Tl-187'); 1")
+        r = await shown_sets(page, '187Tl', 'ε with 187mTl')
+        await page.click('#nzRadSets button', 0)
+        w = await shown_sets(page, '187Tl', '187Tl')
+        check('187Tl has none of its own either, but daughters to take along: its name is a button too, and says why there is nothing under it by itself', (r['sets'], r['with'], w['none'], w['with'], w['label']),
+              ([['187Tl', 'false'], ['ε with 187mTl', 'true']], False, 'None of this database’s decay data sets gives the radiation of 187Tl by itself.', True, ''))
+        v = await along(page, 'all')
+        check('... with them it has their lines', (v['captions'], len(v['rows'])), lambda g: g[0][0].startswith('γ rays per 100 decays of 187Tl') and g[1] == 4)
+        await along(page, '')
+
+        # A level that is none of the states listed, of a stable nuclide.
+        await page.ev("ENSDFPage.select('Pb-206'); 1")
+        await page.until("document.getElementById('nzSchemeEmpty').textContent.startsWith('206Pb')", tries=120)
+        v, r = await page.js(SCHEME), await shown_sets(page, '206Pb')
+        check('206Pb is stable, and the database has the decay of a level of it: that is offered, not shown for the nuclide', (v['empty'], v['drawn'], r['sets'], r['none'], r['label'], r['heads'], r['saves']),
+              ('206Pb is stableThere is no decay to draw.The database also has:IT from 4027.3 keVThe decays that lead to it, with its levels and γ rays, are those of 210Po, 206Bi, 206Tl.', False, [['IT from 4027.3 keV', 'false']], 'A stable state does not decay. The database also has:', '', [], []))
+        level = 'This is the decay of a level of 206Pb at 4027.3 keV, 12+, T½ 202 ns, which matches none of the states listed here.'
+        await page.click('#nzRadSets button')
+        r = await shown_sets(page, '206Pb', 'IT from 4027.3 keV')
+        await page.click('#nzSchemeEmpty button.nz-decay')
+        v = await drawn(page, 'Decay scheme of 206Pb at 4027.3 keV')
+        check('... a press shows it, on the tab and in the view, and says what it is', (r['whose'], r['label'].split(':')[0], v['notes'][0], v['rays'], v['levels']), (level, 'The γ rays of 206Pb at 4027.3 keV', level, 11, 9))
+        t = v['texts']
+        check('... drawn from that level down by way of the isomer, 803 keV at the end', ([x in t for x in ('IT 100 % from 4027.3 keV', '4027.2', '12+', '202 ns', '7-', '125.1 µs', '803.0499')], t[-2]), ([True] * 7, 'Energies in keV, γ rays per 100 decays of 206Pb at 4027.3 keV. Levels are not to scale.'))
+        await page.click('#nzSchemeDecays button')
+        await page.until("document.getElementById('nzSchemeEmpty').hidden", False)
+        check('... pressed again, it goes, and the keyboard stays on it', (await page.js(SCHEME))['empty'].startswith('206Pb is stable') and await page.ev("document.activeElement.textContent"), 'IT from 4027.3 keV')
+        await page.ev("ENSDFPage.select('Fr-215'); 1")
+        v, r = await drawn(page, 'Decay scheme of 215Fr:'), await shown_sets(page, '215Fr')
+        check('215Fr decays by itself and from four levels above: its own is shown, with a button for each of the others', (v['decays'], r['sets']),
+              ([['α → 211At 100 %', 'true']] + [[f'α → 211At from {e} keV', 'false'] for e in ('835.5', '1121.5', '1440.0', '1573.1')], [['215Fr', 'true']] + [[f'α from {e} keV', 'false'] for e in ('835.5', '1121.5', '1440.0', '1573.1')]))
+
+        # Atoms without their electrons.
+        await page.ev("ENSDFPage.select('Dy-163'); 1")
+        await page.until("document.getElementById('nzSchemeEmpty').textContent.startsWith('163Dy')", tries=120)
+        await shown_sets(page, '163Dy')
+        await page.click('#nzRadSets button')
+        r = await shown_sets(page, '163Dy', 'β− of 163Dy66+')
+        check('163Dy is stable as an atom; that of its bare nuclei is told as theirs', (r['whose'], r['heads'][0].split(',')[0]), ('This is the decay of 163Dy66+, atoms stripped of 66 electrons, with a half-life of 48 d. The Q-value is that of the whole atom.', 'β− decay · data set “163DY[+66] B- DECAY (48 D)”'))
+
+        # Matched by its half-life, and one that nothing gives anything of.
+        await page.ev("ENSDFPage.select('Ru-113m'); 1")
+        v, r = await drawn(page, 'Decay scheme of 113mRu'), await shown_sets(page, '113mRu')
+        near = ['The data set has 113mRu at 130 keV, (11/2-), 510 ms: it is matched by its half-life, not by its energy or spin.', 'The data set has 113mRu at ≈ 120 keV, (7/2-), 0.51 s: it is matched by its spin and half-life, not by its energy.']
+        check('113mRu: over each data set that has it at another energy stands by what it was matched, and under its drawing', (r['notes'][:2], v['notes'][0], r['sets']), (near, near[0], []))
+        await page.ev("ENSDFPage.select('Er-146'); 1")
+        await page.until("document.getElementById('nzSchemeEmpty').textContent.includes('146Er')", tries=120)
+        await shown_sets(page, '146Er')
+        lists = 'None of this database’s decay data sets lists radiation of 146Er.'
+        check('146Er has none of either kind: that is said in both, with the decay that leads to it', ((await page.js(SCHEME))['empty'], await page.ev("document.querySelector('#nzPaneRadiation > .nz-dim').textContent")),
+              (f'No scheme of the decay of 146Er{lists}The decay that leads to it, with its levels and γ rays, is that of 147mTm.', lists))
+
+        # Fission measured on two nuclides at once, in the group of the fragments.
+        await page.ev("ENSDFPage.select('Cf-252'); 1")
+        r = await shown_sets(page, '252Cf')
+        n = [x for x in r['notes'] if x.startswith('Measured on ')]
+        check('252Cf: of its fission fragments those measured on 248Cm at the same time are there too, and said to be', (set(n) >= {together('248Cm', '252Cf')}, len(n) > 5, r['sets']), (True, True, []))
+
+        # From the daughter's list of data sets.
+        for daughter, dsid, label, name in (('Cd-108', '108IN EC DECAY (58.0 M+39.6 M)', 'Decay scheme of 108In + 108mIn', '108In'), ('Pb-206', '206PB IT DECAY', 'Decay scheme of 206Pb at 4027.3 keV', '206Pb')):
+            await page.ev(f"ENSDFPage.select('{daughter}'); 1")
+            await page.click('[data-tab="datasets"]')
+            here = "[...document.querySelectorAll('#nzPaneDatasets tbody button')].find((b) => b.textContent.startsWith(%s))" % json.dumps(dsid)
+            await page.until(f'!!{here}', tries=80)
+            await page.ev(f'{here}.click(); 1')
+            v = await drawn(page, label)
+            check(f'the data set “{dsid}”, pressed in the list of {daughter}, opens {name} with it drawn', (C_name(await page.js('ENSDFPage.state.sel')), [d for d, p in v['decays'] if p == 'true']), lambda g, name=name: g[0] == name and len(g[1]) == 1 and ('with 108mIn' in g[1][0] or 'from 4027.3 keV' in g[1][0]))
+        check('others: no error reached the console', page.errors, [])
+
+    # The daughter of one of them is in a file nothing else here needs, and it does not come: the lines are there all the same.
+    async with tab() as page:
+        await page.goto(BASE + '#60Co')
+        await page.click('[data-tab="radiation"]')
+        await page.call('Network.setBlockedURLs', {'urls': ['*/a/054.js*']})
+        await page.ev("ENSDFPage.select('Ni-58'); 1")
+        v = await shown_sets(page, '58Ni')
+        LOST = "(() => { const p = document.getElementById('nzRadLost'); return p && !p.hidden ? p.textContent : ''; })()"
+        before = await page.ev(LOST)
+        await page.click('#nzRadSets button')
+        name = v['sets'][0][0]
+        w = await shown_sets(page, '58Ni', name)
+        rows = await page.js("document.querySelectorAll('#nzRadTables tbody tr').length")
+        check('58Ni, stable, has an α decay from a level of its own: the daughter’s file is asked for with it, and without it the lines are shown all the same',
+              (name.split(' ')[:2], before, await page.ev(LOST), w['whose'].split(' at ')[0], rows > 0), (['α', 'from'], '', 'The levels of the daughter could not be loaded, so a few γ rays may lack the level they end in. Try again', 'This is the decay of a level of 58Ni', True))
+        await page.call('Network.setBlockedURLs', {'urls': []})
+        await page.click('#nzRadLost button')
+        await page.until(f"{LOST} === ''", tries=80)
+        check('... Try again brings it, the same data set still on show', (await page.ev(LOST), (await page.js(SETS))['sets']), ('', [[name, 'true']]))
+
+
+def C_name(sel):
+    """The nuclide selected, by its mass number and symbol, for the few this part opens."""
+    return f"{sel['a']}{ {49: 'In', 82: 'Pb'}.get(sel['z'], '?') }"
 
 
 # -------------------------------------------------------------------- sources
@@ -505,7 +682,7 @@ async def part_sources():
             seen.append([v['sel'], v['texts'][-1]])
         check('a data set of nitrogen opens nitrogen, “16N” being no neutron, and the neutron’s own “1NN” the neutron', seen,
               [[{'z': 7, 'a': 16, 'k': 0}, 'ENSDF 2026-09-01: 16N B- DECAY'], [{'z': 0, 'a': 1, 'k': 0}, 'ENSDF 2026-09-01: 1NN B- DECAY (613.9 S)']])
-        cannot = lambda dsid: f'The data set {dsid} is not drawn: it lists no radiation, or none that could be tied to one of the states listed here.'
+        cannot = lambda dsid: f'The data set {dsid} is not drawn: it lists no radiation.'
         await press('N-21', '22C B-N DECAY')
         await page.until("/^No scheme of the decay of 22C/.test(document.getElementById('nzSchemeEmpty').textContent)")
         check('one that lists no radiation is said to be not drawn: alone, as 22C’s', await page.js("[...document.querySelectorAll('#nzSchemeEmpty h2, #nzSchemeEmpty p')].map((e) => e.textContent)"), ['No scheme of the decay of 22C', cannot('22C B-N DECAY (6.1 MS)')])
@@ -572,6 +749,19 @@ async def part_small():
             pairs = await page.js(COLOURS % json.dumps({'cite': '.nz-cite', 'copy': '.nz-copy', 'dim': '.nz-cite .nz-dim', 'else': '.nz-elsewhere a', 'what': '.nz-elsewhere .nz-dim'}))
             low = {k: round(contrast(*v), 2) for k, v in pairs.items() if v and contrast(*v) < 4.5}
             check(f'{theme}: and how the data are cited, and where else the nuclide is', (low, sorted(k for k, v in pairs.items() if not v)), ({}, []))
+            # The data sets that are not of a nuclide by itself: offered in the view and on the tab, and one of them on show.
+            await page.ev("ENSDFPage.select('Pb-206'); 1")
+            await page.until("!!document.querySelector('#nzSchemeEmpty button.nz-decay')", tries=120)
+            await page.click('[data-tab="radiation"]')
+            await shown_sets(page, '206Pb')
+            pairs = await page.js(COLOURS % json.dumps({'offered': '#nzSchemeEmpty button.nz-decay', 'button': '#nzRadSets button', 'none': '#nzRadNone'}))
+            await page.click('#nzRadSets button')
+            await shown_sets(page, '206Pb', 'IT from 4027.3 keV')
+            pairs.update(await page.js(COLOURS % json.dumps({'pressed': '#nzRadSets button', 'whose': '#nzRadWhose'})))
+            low = {k: round(contrast(*v), 2) for k, v in pairs.items() if v and contrast(*v) < 4.5}
+            check(f'{theme}: and the names of the data sets that are not of a nuclide by itself, pressed or not', (low, sorted(k for k, v in pairs.items() if not v)), ({}, []))
+            await page.ev("ENSDFPage.select('Ra-226'); 1")
+            await drawn(page, 'Decay scheme of 226Ra')
             if theme == 'light':
                 before = (await page.js(TEXTS % json.dumps('#nzSchemeSvg')))[0]
                 await page.click('footer .theme-toggle')
@@ -595,6 +785,16 @@ async def part_small():
             await page.until("!!document.querySelector('#nzPaneDatasets table')", tries=80)
             s = await page.js("[document.documentElement.scrollWidth <= innerWidth, (() => { const w = document.querySelector('#nzPaneDatasets .nz-table-wrap'); return w.scrollWidth <= w.clientWidth + 1; })()]")
             check('... and the Data sets tab’s table', s, [True, True])
+        for w, h in ((820, 1100), (390, 664), (320, 560)):
+            await page.goto(BASE + '#215Fr', w, h)
+            await page.click('[data-view="scheme"]')
+            await drawn(page, 'Decay scheme of 215Fr')
+            await page.click('[data-tab="radiation"]')
+            await shown_sets(page, '215Fr', '215Fr')
+            await page.click('#nzRadSets button', 4)
+            v = await shown_sets(page, '215Fr', 'α from 1573.1 keV')
+            s = await page.js(SIDEWAYS % json.dumps('.nz-schemeview .nz-decay, #nzRadSets button, #nzRadWhose, .nz-spec-svg'))
+            check(f'{w} × {h}: five decays by name, in the view and on the tab, are all inside the window', (s, len(v['sets'])), ([True, []], 5))
         await page.goto(BASE + '#40K', 390, 664)
         await page.click('[data-view="scheme"]')
         v = await drawn(page, 'Decay scheme of 40K')
@@ -621,6 +821,6 @@ async def part_small():
         check('small, narrow: no error reached the console', page.errors, [])
 
 
-PARTS = {'scheme': part_scheme, 'radiation': part_radiation, 'sources': part_sources, 'small': part_small}
+PARTS = {'scheme': part_scheme, 'radiation': part_radiation, 'others': part_others, 'sources': part_sources, 'small': part_small}
 
 run_parts(PARTS)

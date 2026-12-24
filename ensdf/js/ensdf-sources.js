@@ -33,7 +33,7 @@
   const DATA_DIR = './ensdf/data/';
   /* A Worker does not inherit the page's cache-busting: bump this stamp
      whenever ensdf-worker.js or the scripts it imports change. */
-  const WORKER_URL = './ensdf/js/ensdf-worker.js?v=20260923b';
+  const WORKER_URL = './ensdf/js/ensdf-worker.js?v=20261224k';
   const OPEN_URL = './ensdf/js/ensdf-open.js?v=20260923';
 
   /* ---------------------------------------------------------------------

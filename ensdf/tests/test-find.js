@@ -42,12 +42,14 @@ const near = (x, tol) => (v) => Math.abs(v - x) <= tol;
 /* ---------------------------------------------------------------- 1 */
 /* Two mass numbers. Z = 10, A = 20 decays by beta-minus with three gamma
    rays, one given only as an upper limit and one with no intensity; its
-   isomer by IT; Z = 11, A = 20 has a data set of relative intensities and
-   one under spontaneous fission; Z = 12, A = 24 gives off alpha particles. */
+   isomer by IT; Z = 11, A = 20 has a data set of relative intensities, one
+   under spontaneous fission, and one of two states measured together, which
+   is of neither by itself; Z = 12, A = 24 gives off alpha particles. */
 const MADE = [
   { a: 24, nuc: { 12: { rad: [{ s: 0, mode: 'A', g: [['100.0', '1', '50', '2', 'E2', '100']], al: [['5000.5', '3', '80', '1', '0', '1.0'], ['4900', '', '20', 'LT', '100', '']] }] } } },
   { a: 20, nuc: {
-    11: { rad: [{ s: 0, mode: 'B-', grel: 1, g: [['300', '', '100', '', '', '']] }, { s: 0, mode: 'SF', g: [['310', '', '4', '', '', '']] }] },
+    11: { rad: [{ s: 0, mode: 'B-', grel: 1, g: [['300', '', '100', '', '', '']] }, { s: 0, mode: 'SF', g: [['310', '', '4', '', '', '']] },
+      { s: -1, mode: 'EC', par: [[0, '0'], [1, '50']], g: [['320', '', '60', '', '', '']], al: [['4000', '', '60', '', '0', '']] }] },
     10: { rad: [
       { s: 0, mode: 'B-', g: [['200.25', '2', '12.345678', '5', 'M1', '200'], ['450', '', '3', 'LT', '', ''], ['500', '', '', '', '', ''], ['0', '', '5', '', '', ''], ['600', '', '0.5', 'AP', '', '']] },
       { s: 1, mode: 'IT', g: [['99.9', '', '70', '', 'M4', '99.9']] },
@@ -60,7 +62,7 @@ check('collect: the data sets by mass number, then by Z, each with the state it 
   made.g.map((s) => s.slice(0, 4)), [[10, 20, 0, 'B-'], [10, 20, 1, 'IT'], [12, 24, 0, 'A']]);
 check('... a line is its energy and its intensity, to four figures; no number, no energy, and an upper limit are left out, “about” is kept',
   made.g[0][4], [200.25, 12.35, 600, 0.5]);
-check('... relative intensities and spontaneous fission give no lines', made.g.some((s) => s[0] === 11), false);
+check('... relative intensities, spontaneous fission and a data set that is of no one state give no lines', [...made.g, ...made.a].some((s) => s[0] === 11), false);
 check('... alpha particles are a list of their own, with the same rule for an upper limit', made.a, [[12, 24, 0, 'A', [5000.5, 80]]]);
 check('... and the list says which version of itself it is', made.v, 1);
 

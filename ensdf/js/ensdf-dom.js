@@ -58,22 +58,6 @@
     return frag;
   }
 
-  /**
-   * An energy as the file writes it, "1332.508" or "108+X", without a power
-   * of ten that only moves its point: "8355734E-9", the isomer of 229Th, is
-   * 0.008355734, to the same last figure, which an uncertainty beside it is
-   * one of. "3.1E3" by itself is 3100, and stays as it is beside one.
-   */
-  function energyText(text, unc) {
-    const t = String(text === undefined || text === null ? '' : text).trim();
-    const m = /^(\d+)(?:\.(\d*))?E([+-]?\d+)$/i.exec(t);
-    if (!m) return t;
-    const digits = m[1] + (m[2] || ''), at = m[1].length + Number(m[3]);
-    if (at < -5 || (unc && Number(m[3]) > 0)) return t;
-    if (at <= 0) return `0.${'0'.repeat(-at)}${digits}`;
-    return at < digits.length ? `${digits.slice(0, at)}.${digits.slice(at)}` : digits.padEnd(at, '0');
-  }
-
   /** How wide a text comes out in a drawing's face at `size` px, superscripts and all. */
   let measurer;
   function textWidth(text, size, bold) {
@@ -120,5 +104,5 @@
     });
   }
 
-  window.KVOT_ENSDF_DOM = { FONT, el, richText, supNodes, energyText, textWidth, cssVar, theme, svgFile, drawnSize, drawingFile };
+  window.KVOT_ENSDF_DOM = { FONT, el, richText, supNodes, energyText: C.energyText, textWidth, cssVar, theme, svgFile, drawnSize, drawingFile };
 })();

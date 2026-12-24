@@ -398,7 +398,7 @@
   }
 
   function readProdNorm(ln) {
-    return { nrbr: col(ln, 9, 19), ntbr: col(ln, 21, 29), nbbr: col(ln, 41, 49), np: col(ln, 55, 62) };
+    return { nrbr: col(ln, 9, 19), ntbr: col(ln, 21, 29), nbbr: col(ln, 41, 49), np: col(ln, 55, 62), opt: col(ln, 77, 78) };
   }
 
   function readQ(ln) {
@@ -666,6 +666,47 @@
     const nrbr = Number.isFinite(nr) && hasBr ? nr * br : Number.isFinite(num(pn.nrbr)) ? num(pn.nrbr) : (Number.isFinite(nr) ? nr * br : NaN);
     const nbbr = Number.isFinite(nb) && hasBr ? nb * br : Number.isFinite(num(pn.nbbr)) ? num(pn.nbbr) : (Number.isFinite(nb) ? nb : 1) * br;
     return { nrbr, nbbr };
+  }
+
+  /* "(7/2+,3/2-)" as [['7/2', '+'], ['3/2', '-']], "(3,4)-" with the parity
+     of them all; null for what names no definite spins, "|>7" or "J1". */
+  function spinsOf(text) {
+    let t = (text || '').replace(/\s+/g, '').replace(/^\[(.*)\]$/, '$1');
+    const m = /^\(([^()]*)\)([+-])$/.exec(t);
+    if (m) t = m[1]; else t = t.replace(/[()]/g, '');
+    const out = [];
+    for (const one of t.split(',')) {
+      const x = /^(\d+(?:\/2)?)([+-]?)$/.exec(one);
+      if (!x) return null;
+      out.push([x[1], x[2] || (m ? m[2] : '')]);
+    }
+    return out;
+  }
+
+  /** Whether two spins as the file writes them, "(7/2+)" and "7/2+,9/2+", can be the same; null where one of them names no definite ones. */
+  function sameSpin(j, i) {
+    const a = spinsOf(j), b = spinsOf(i);
+    return !a || !b ? null : a.some(([v, p]) => b.some(([w, q]) => v === w && (!p || !q || p === q)));
+  }
+
+  /*
+    Whether the gamma-ray intensities of a data set are relative to the others
+    from the same level and not to the decays: option 6 or 7 of its PN record,
+    "photon branching from each level". A few that say so give intensities of
+    the decay all the same -- 136Cs's isomer, and 252Cf's fission to 156Sm,
+    whose rays go up to 230 -- so the numbers have to bear it out: of the rays
+    from a level the strongest is 100, or they add up to that.
+  */
+  function perLevel(ds) {
+    if (!/^[67]$/.test((ds.prod || {}).opt || '')) return false;
+    let n = 0, so = 0;
+    for (const l of ds.levels) {
+      const v = l.gam.map((x) => num(x.ri)).filter((x) => x > 0);
+      if (!v.length) continue;
+      n += 1;
+      if (Math.max(...v) === 100 || Math.abs(v.reduce((p, q) => p + q, 0) - 100) <= 2) so += 1;
+    }
+    return so > 0.8 * n;
   }
 
   function createBuilder() {
@@ -994,7 +1035,22 @@
       return cascade(levels, E, stateAt, sIdx[k], null, weightOf, nuc.a);
     }
 
-    /** The adopted state a parent record describes, as an index into the nuclide's states. */
+    /**
+     * The adopted state a parent record describes, as an index into the
+     * nuclide's states, and whether the record has it at that state's energy.
+     *
+     * The state at the record's energy, or, where that is not given the same
+     * way, the one whose half-life is written the same. A data set may be
+     * older than the adopted levels, though, and its isomer has been given
+     * another energy since, or has changed places with the ground state:
+     * 187Pb's 15.2 s and 18.3 s alpha decays are filed the other way round.
+     * So where the spin or the half-life speaks against the state found, and
+     * just one other fits both, it is that one; and where none is found, the
+     * one state that fits, if there is one.
+     *
+     * @returns {{k: number, at: boolean}} k -1 where no state is it: a level
+     *   that is not among them, or one that nothing tells from another
+     */
     function matchParentState(pNuc, pStates, parent) {
       const levels = pNuc.adopted.levels;
       const pe = levelEnergy(parent.e);
@@ -1005,15 +1061,68 @@
         const d = Math.abs((se.n || 0) - (pe.n || 0));
         if (d < bestD) { bestD = d; best = k; }
       });
-      const tol = Math.max(1.0, 0.003 * (pe.n || 0));
-      if (best >= 0 && bestD <= tol) return best;
-      /* Energy not given the same way: fall back to the half-life text. */
-      const t = (parent.t || '').replace(/\s+/g, ' ');
-      if (t) {
-        const k = pStates.findIndex((li) => (levels[li].t || '').replace(/\s+/g, ' ') === t);
-        if (k >= 0) return k;
+      const at = best >= 0 && bestD <= Math.max(1.0, 0.003 * (pe.n || 0));
+      let found = at ? best : -1;
+      if (!at) {
+        const text = (t) => (t || '').replace(/\s+/g, ' ');
+        if (text(parent.t)) found = pStates.findIndex((li) => text(levels[li].t) === text(parent.t));
       }
-      return -1;
+      const like = pStates.map((li) => likeness(parent, levels[li]));
+      const only = (test) => { const fits = like.map((x, k) => k).filter((k) => test(like[k], k)); return fits.length === 1 ? fits[0] : -1; };
+      if (found >= 0) {
+        if (like[found].spin === false || like[found].ratio > 2.5) {
+          const other = only((x, k) => k !== found && x.spin !== false && x.ratio <= 1.25);
+          if (other >= 0) return { k: other, at: false };
+        }
+        return { k: found, at };
+      }
+      return { k: only((x) => !x.far && x.spin !== false && x.ratio <= (x.spin ? 2.5 : 1.25)), at: false };
+    }
+
+    /**
+     * How like a parent record is to a level: whether their spins can be the
+     * same (null where one of them is not told), by what factor their
+     * half-lives differ (NaN where one is not known, or is a limit), and
+     * whether their energies, given the same way, are further apart than the
+     * record's uncertainty leaves room for.
+     */
+    function likeness(parent, lv) {
+      const life = (r) => { const s = /^[LG][TE]$/i.test(r.dt || '') ? NaN : halfLife(r.t).s; return s > 0 ? s : NaN; };
+      const t = life(parent), u = life(lv);
+      const p = levelEnergy(parent.e), q = levelEnergy(lv.e);
+      const unc = uncertainty((parent.e || '').replace(/^[A-Z]\+|\+[A-Z]$/g, ''), parent.de);
+      const far = p.x === q.x && !!unc && unc.abs !== undefined && Math.abs((p.n || 0) - (q.n || 0)) > Math.max(10, 5 * unc.abs);
+      return { spin: sameSpin(parent.j, lv.j), ratio: Math.max(t / u, u / t), far };
+    }
+
+    /**
+     * What a decay data set is of: one of its parent's states, or several of
+     * them together, a level that is not among the states, or an atom
+     * stripped of electrons.
+     *
+     * Two parents are never one state, so with several each takes a state the
+     * others have not; one that fits two states is settled once another has
+     * taken one of them.
+     *
+     * @returns {Array<{id: number, k: number, at: boolean, p: Object}>|null}
+     *   for each parent record the nuclide, its state as matchParentState()
+     *   finds it, and the record; null where a nuclide has no adopted levels
+     */
+    function parentsOf(ds, stateIdx) {
+      const out = ds.parents.map((p) => { const n = parseNucid(p.nucid); return { id: n ? n.z * 1000 + n.a : -1, k: -1, at: false, p }; });
+      if (!out.length || !out.every((x) => stateIdx.has(x.id))) return null;
+      for (let more = true; more;) {
+        more = false;
+        for (const x of out) {
+          if (x.k >= 0) continue;
+          const free = stateIdx.get(x.id).map((li, k) => ({ li, k })).filter(({ k }) => !out.some((y) => y.id === x.id && y.k === k));
+          const got = matchParentState(nuclides.get(x.id), free.map((f) => f.li), x.p);
+          if (got.k < 0) continue;
+          Object.assign(x, { k: free[got.k].k, at: got.at });
+          more = true;
+        }
+      }
+      return out;
     }
 
     /** Families a decay data set's mode can stand for, to match it to a branch. */
@@ -1028,28 +1137,24 @@
       const stateIdx = new Map();    // nuclide id -> [level indices]
       for (const n of list) if (n.adopted && n.adopted.levels.length) stateIdx.set(n.z * 1000 + n.a, statesOf(n.adopted));
 
-      /* Decay data sets by parent state, and the radiation they carry. */
+      /*
+        Decay data sets by parent state, and the radiation they carry. One
+        that is not of a single listed state by itself says nothing of how a
+        state decays, so it is left out of byParent, but its radiation goes
+        with its nuclide's -- with that of each, for the fission fragments
+        measured on two or three at once.
+      */
       const byParent = new Map();    // 'id:k' -> [ds]
       const radiation = new Map();   // id -> [entries]
+      const put = (map, key, x) => { if (!map.has(key)) map.set(key, []); map.get(key).push(x); };
       for (const ds of decays) {
-        if (ds.ionized || ds.parents.length !== 1) continue;
-        const p = ds.parents[0];
-        const pn = parseNucid(p.nucid);
-        if (!pn) continue;
-        const pNuc = nuclides.get(pn.z * 1000 + pn.a);
-        const pStates = pNuc && stateIdx.get(pn.z * 1000 + pn.a);
-        if (!pStates) continue;
-        const k = matchParentState(pNuc, pStates, p);
-        if (k < 0) continue;
-        ds.parentId = pn.z * 1000 + pn.a;
-        ds.parentState = k;
-        const key = ds.parentId + ':' + k;
-        if (!byParent.has(key)) byParent.set(key, []);
-        byParent.get(key).push(ds);
-        const rad = radiationOf(ds, k);
-        if (rad) {
-          if (!radiation.has(ds.parentId)) radiation.set(ds.parentId, []);
-          radiation.get(ds.parentId).push(rad);
+        const from = parentsOf(ds, stateIdx);
+        if (!from) continue;
+        const alone = from.length === 1 && !ds.ionized && from[0].k >= 0;
+        if (alone) put(byParent, `${from[0].id}:${from[0].k}`, ds);
+        for (const id of new Set(from.map((x) => x.id))) {
+          const rad = radiationOf(ds, alone ? from[0].k : -1, alone && from[0].at ? null : from, id);
+          if (rad) put(radiation, id, rad);
         }
       }
 
@@ -1481,8 +1586,20 @@
     /**
      * What a decay data set says its parent emits, per 100 decays of the
      * parent where the normalisation allows it, relative otherwise.
+     *
+     * @param {Object} ds
+     * @param {number} parentState - which state of its nuclide decays: the
+     *   entry's s; -1 where it is not one listed state by itself
+     * @param {Array|null} from - parentsOf(), for an entry whose parent is to
+     *   be told: its par has, for each parent, [state or -1, energy,
+     *   uncertainty, spin, half-life, uncertainty] as the data set gives them,
+     *   then Z and A where it is another nuclide than the one it is filed under
+     * @param {number} id - the nuclide it is filed under
+     * @returns {Object|null} null where it lists none. grel in it: the
+     *   gamma-ray intensities are relative, 1 to one another, 2 only to those
+     *   from the same level
      */
-    function radiationOf(ds, parentState) {
+    function radiationOf(ds, parentState, from, id) {
       const n = ds.norm || {};
       const pn = ds.prod || {};
       const br = Number.isFinite(num(n.br)) ? num(n.br) : 1;
@@ -1522,12 +1639,14 @@
       if (!g.length && !a.length && !b.length && !e.length && !p.length) return null;
       const par = ds.parents[0];
       const out = { s: parentState, dsid: ds.dsid, mode: ds.mode, under: [ds.daughter.z, ds.daughter.a], br: n.br || '', dbr: n.dbr || '', qp: par.qp, dqp: par.dqp };
+      if (from) out.par = from.map((x) => compact([x.k, x.p.e, x.p.de, x.p.j, x.p.t, x.p.dt, ...(x.id === id ? [] : [Math.floor(x.id / 1000), x.id % 1000])]));
+      if (ds.ionized) out.ion = Number((/\[\+?(\d+)/.exec(ds.dsid) || [0, 0])[1]);
       if (g.length) out.g = g;
       if (a.length) out.al = a;
       if (b.length) out.b = b;
       if (e.length) out.ec = e;
       if (p.length) out.p = p;
-      if (g.length && (relative || !Number.isFinite(nrbr))) out.grel = 1;
+      if (g.length && (relative || !Number.isFinite(nrbr))) out.grel = perLevel(ds) ? 2 : 1;
       return out;
     }
 
@@ -1624,7 +1743,7 @@
   }
 
   return {
-    ELEMENTS, parseNucid, num, uncertainty, halfLife, levelEnergy, contFields, modeFromField, parseXref, ndsPair,
+    ELEMENTS, parseNucid, num, uncertainty, halfLife, levelEnergy, contFields, modeFromField, parseXref, ndsPair, sameSpin,
     modeShift, branchesOf, createBuilder, zipEntries, isEnsdfName, YEAR_S,
   };
 });

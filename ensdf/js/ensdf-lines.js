@@ -22,7 +22,9 @@
    given: the gamma rays of a data set that states only relative
    intensities, a line whose intensity is given only as an upper limit, and
    the gamma rays filed under spontaneous fission, which are those of one
-   fission fragment each.
+   fission fragment each. So are the lines of a data set that is not of one
+   state by itself, but of two isomers measured together or of a level that
+   is not among the states: there is no state to find by them.
 
    One global: KVOT_ENSDF_LINES (module.exports under Node). Reads numbers
    with KVOT_ENSDF (ensdf-parse.js) and follows decays with KVOT_ENSDF_CORE
@@ -63,7 +65,7 @@
     for (const d of list) {
       for (const z of Object.keys(d.nuc || {}).map(Number).sort((p, q) => p - q)) {
         for (const r of d.nuc[z].rad || []) {
-          if (r.mode === 'SF') continue;
+          if (r.mode === 'SF' || r.s < 0) continue;
           for (const [kind, spec] of Object.entries(KINDS)) {
             if (kind === 'g' && r.grel) continue;
             const flat = [];
@@ -282,20 +284,24 @@
    *   root.carried has them: {z, a, k, f, more}; none for the state by itself
    * @param {function(number): (Object|null)} detailOf - the details of a mass number
    * @param {string} kind - 'g' or 'a'
-   * @returns {{lines: Array, relative: boolean, left: {limit: number, none: number, relative: number}}}
+   * @param {Object} [set] - one data set to take the lines of, in place of
+   *   those of the state by itself: one that concerns it and others
+   *   (ensdf-scheme.js othersOf())
+   * @returns {{lines: Array, relative: boolean, shares: boolean, left: {limit: number, none: number, relative: number}}}
    *   lines, in the order of their energy: {e, i, from: {z, a, k}, mode, f,
    *     more, row, rad}, i in % of the state's decays, row and rad the line's
    *     row and its data set; for the annihilation of positrons, which is
    *     worked out and not a row, `made` in place of row: two photons for
    *     each, rad the data set that has them (the last of several)
-   *   relative: the state gives only relative intensities, and i is one
+   *   relative: the state gives only relative intensities, and i is one;
+   *     shares: relative only to the others from the same level
    *   left: lines not among them: those given only as an upper limit, those
    *     with no intensity, and those of a data set with relative ones
    */
-  function spectrum(who, carried, detailOf, kind) {
+  function spectrum(who, carried, detailOf, kind, set) {
     const spec = KINDS[kind === 'a' ? 'a' : 'g'];
     const members = [{ z: who.z, a: who.a, k: who.k, f: 1, more: false }].concat(carried || []);
-    const setsOf = (m) => { const d = detailOf(m.a); return ((d && d.nuc && d.nuc[m.z] && d.nuc[m.z].rad) || []).filter((r) => r.s === m.k && r.mode !== 'SF'); };
+    const setsOf = (m) => { if (set) return [set]; const d = detailOf(m.a); return ((d && d.nuc && d.nuc[m.z] && d.nuc[m.z].rad) || []).filter((r) => r.s === m.k && r.mode !== 'SF'); };
     const rowsOf = (r) => r[spec.rows] || [];
     /* Relative intensities will do for a state by itself that has no others. */
     const own = setsOf(members[0]).filter((r) => rowsOf(r).length);
@@ -325,7 +331,7 @@
     const group = { ...who, lines };
     const kept = lines.filter((l) => !twiceTold(l, group));
     kept.sort((p, q) => (p.e - q.e) || (q.i - p.i));
-    return { lines: kept, relative, left };
+    return { lines: kept, relative, shares: relative && own.every((r) => r.grel === 2), left };
   }
 
   /* The orders a list of nuclides found can be put in. Each ends in the

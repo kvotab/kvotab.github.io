@@ -63,16 +63,21 @@ folder.
 | `css/ensdf.css` | the page's layout |
 | `tests/` | the tests |
 
-Radiation is kept under the state that gives it off. A decay data set that is
-not of one of a nuclide's listed states by itself is therefore only named, in
-the daughter's Data sets tab, and what the page shows of the parent says so. In
-the 2026-09-01 release these are 156 of the 4,232 decay data sets, fission
-apart: 62 were measured on two or three isomers together
-(`108IN EC DECAY (58.0 M+39.6 M)`), and 94 are of a state that the adopted
-levels have at another energy (`113RU B- DECAY (0.51 S)`) or that the reader
-does not count as an isomer, which takes the evaluators' mark or a microsecond
-(`43S IT DECAY (415 NS)`). Another 209 list no radiation. `finish()` in
-`js/ensdf-parse.js` gives each data set its state.
+Radiation is kept under the state that gives it off, and every decay data set
+that lists any is shown: in the 2026-09-01 release 4,021 of 4,232, fission
+apart; the other 211 list none. `finish()` in `js/ensdf-parse.js` gives each
+its state, by the energy the data set has for its parent, or, where the adopted
+levels have it at another (`113RU B- DECAY (0.51 S)`), by its half-life and
+spin.
+
+126 of them are not of one of a nuclide's listed states by itself. 62 were
+measured on two or three isomers together (`108IN EC DECAY (58.0 M+39.6 M)`),
+62 are of a level that the reader does not count as an isomer, which takes the
+evaluators' mark or a microsecond (`43S IT DECAY (415 NS)`), and two are of
+atoms stripped of electrons (`163DY[+66] B- DECAY (48 D)`). The Radiation tab
+and the decay scheme offer these beside the state's own (`othersOf()` in
+`js/ensdf-scheme.js`). Nothing is reckoned from them: not the branches, the
+energy per decay or the chains, and Find nuclides leaves them out.
 
 Radionuclide Decay Chains (`rdc.html`), Canister Inventory and Dose
 Coefficients read ENSDF through the scripts in `js/` as well. The data of ICRP

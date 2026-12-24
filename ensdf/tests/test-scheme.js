@@ -9,13 +9,18 @@
 
     1. ensdf-scheme.js on a made-up decay: a level's energy as the file writes
        it, which level each gamma ray ends in, which rays and levels a drawing
-       takes, and which rays can be given off in one decay.
+       takes, and which rays can be given off in one decay. And on one data
+       set of each kind that is not of one listed state by itself: which
+       states it stands under, and what is said of it.
     2. The same on every decay data set of the release under ensdf/data/: how
        many gamma rays find their final level, that none ends above the level
-       it leaves, and that no level is drawn without a way down. And three
-       decays anyone would check by hand: 60Co, 137Cs, 40K.
+       it leaves, that no level is drawn without a way down, and that every
+       data set with radiation in it stands somewhere, under a name of its
+       own. And decays anyone would check by hand: 60Co, 137Cs, 40K, and of
+       the others 108In, 206Pb and 163Dy.
     3. ensdf-lines.js, spectrum(): every line of a state by itself, or with
-       the daughters it carries, at their share of its decays.
+       the daughters it carries, at their share of its decays, or of one
+       data set.
     4. ensdf-cite.js: authors in the ways ENSDF writes them, where an
        evaluation was printed, and the database itself.
 
@@ -95,7 +100,7 @@ check('shown: a few rays are all drawn', what(s, {})[0].length, 6);
 check('... from an intensity up: those rays, and the levels they and the feeds as strong come to', what(s, { min: 50 }), [[500, 700.1], ['0.0', '500.0', '1200.1']]);
 check('... a level fed that strongly has its way down, weaker or not', what(free, { min: 80 }), [[500, 700.1], ['0.0', '500.0', '1200.1']]);
 check('... unless it is an isomer, which lives', what(s, { min: 80 }), [[500], ['0.0', '500.0', '1200.1']]);
-check('... the rays of the state that decays are drawn however weak', what(s, { min: 80, top: 2 }), [[500, 700.1, 1200], ['0.0', '500.0', '1200.1']]);
+check('... the rays of the level an isomeric transition leaves are drawn however weak', what({ ...s, start: 2 }, { min: 80 }), [[500, 700.1, 1200], ['0.0', '500.0', '1200.1']]);
 check('... and a decay to the ground state alone has that level', what(S.scheme({ s: 0, mode: 'B-', under: [40, 100], b: [['', '', '', '100', '', '0.0', '']] }, DAUGHTER), {}), [[], ['0.0']]);
 check('decaysOf: of the state asked for, the largest share first, without fission',
   S.decaysOf({ rad: [rad({ br: '0.2' }), rad({ s: 1 }), rad({ mode: 'SF', br: '0.9' }), rad({ br: '' }), rad({ br: '0.8' })] }, 0).map((d) => Math.round(d.pct)), [80, 20, null]);
@@ -115,6 +120,81 @@ check('... without one it is the ground state, or for an isomeric transition the
   [S.stateNamed(f26, '26F B-N DECAY'), S.stateNamed(sc46, '46SC B- DECAY'), S.stateNamed(sc46, '46SC IT DECAY'), S.stateNamed([{ ts: 5 }], '46SC IT DECAY'), S.stateNamed([{ st: 1 }, {}], '46SC IT DECAY')], [0, 0, 2, 0, 1]);
 check('... and what is no half-life, or like that of no state, tells nothing', ['26F B- DECAY: (7+)+(21+)', '26F B- DECAY (30 S)', '26F B- DECAY (1 US)', '26F B- DECAY:MIXED'].map((t) => S.stateNamed(f26, t)), [0, 0, 0, 0]);
 
+/* Data sets that are not of one listed state by itself. 100Zr with an isomer
+   at 400 keV, and 98Zr; each entry says in par what it is of: the state, or -1,
+   then the energy, spin and half-life of its own, and another nuclide's Z and A. */
+const ZR = { 100: { z: 40, a: 100, s: [{ e: '0.0', j: '0+' }, { e: '400', j: '(4+)' }] }, 98: { z: 40, a: 98, s: [{ e: '0.0', j: '0+' }] } };
+const zr = (z, a) => ZR[a], here = { z: 40, a: 100, k: 0 }, iso = { ...here, k: 1 };
+const GROUND = [0, '0.0', '', '0+', '7.1 S', '4'], ISOMER = [1, '400', '', '(4+)', '2.5 S'];
+const own0 = { s: 0, dsid: 'own', mode: 'B-', under: [41, 100], br: '1' };
+const near1 = { s: 1, dsid: 'near', mode: 'B-', under: [41, 100], qp: '3000', par: [[1, '520', 'AP', '(4+)', '2.4 S', '1']] };
+const both2 = { s: -1, dsid: 'both', mode: 'EC', under: [39, 100], qp: '3000', par: [ISOMER, GROUND], ec: [['', '5', '', '1', '', '', '0.0', '']] };
+const some = { s: -1, dsid: 'some', mode: 'B-N', under: [41, 99], par: [GROUND, [-1, '0+Y', '', '(1+)', '48 MS']] };
+const level4 = { s: -1, dsid: 'level', mode: 'IT', under: [40, 100], qp: '', par: [[-1, '4027.3', '4', '(|>12+)', '202 NS', '3']], g: [g(200, 100, '4027.0')] };
+const bare = { s: -1, dsid: 'bare', mode: 'B-', under: [41, 100], qp: '-2.5', ion: 40, par: [[0, '0', '', '0+', '48 D', '3']] };
+const halves = { s: 0, dsid: 'halves', mode: 'SF', under: [20, 48] };
+const shared = { s: -1, dsid: 'shared', mode: 'SF', under: [20, 50], par: [[0, '0.0', '', '0+', '3 H', '', 40, 98], GROUND] };
+const zrDet = { rad: [level4, bare, some, own0, near1, both2, halves, shared] };
+const ids = (list) => list.map((x) => (x.rad || x).dsid);
+check('othersOf: what concerns a state and is not of it by itself: measured with another state, which comes first; its bare atoms; a level that is not listed',
+  [ids(S.othersOf(zrDet, 0)), S.othersOf(zrDet, 0).map((o) => o.here)], [['some', 'both', 'level', 'bare'], [true, true, false, false]]);
+check('... a level that is not listed stands under every state, bare atoms only under the state they are in', ids(S.othersOf(zrDet, 1)), ['both', 'level', 'some']);
+check('... they are not among the state’s own, which are as before', [ids(S.decaysOf(zrDet, 0)), ids(S.decaysOf(zrDet, 1))], [['own'], ['near']]);
+check('... and nothing concerns a nuclide without data', [S.othersOf(null, 0), S.othersOf({}, 0)], [[], []]);
+check('fissionOf: a data set measured on two nuclides at once is of this one as well as of the other', [ids(S.fissionOf(zrDet, 0)), ids(S.fissionOf(zrDet, 1)), S.fissionOf(null, 0)], [['halves', 'shared'], [], []]);
+check('placeOf: the state a data set stands under first', [own0, near1, both2, some, level4, bare, shared].map(S.placeOf), [0, 1, 1, 0, 0, 0, 0]);
+
+const told = (r, of = here) => S.whose(r, of, zr);
+check('whose: nothing where the data set is of the state, at its energy', told(own0), null);
+check('... one matched by its spin and half-life says so, and the energy it has', [told(near1, iso).text, told(near1, iso).full],
+  ['The data set has ¹⁰⁰ᵐZr at ≈ 520 keV, (4+), 2.4 s: it is matched by its spin and half-life, not by its energy.', '¹⁰⁰ᵐZr, at ≈ 520 keV in the data set']);
+const spun = (j) => told({ ...near1, par: [[1, '520', '10', j, '2.4 S', '1']] }, iso).text.replace(/.*: it is/, 'it is');
+check('... and where the spin is another, or tells nothing, that it was not by that', [spun('(7-)'), spun(''), spun('(4+,5+)')],
+  ['it is matched by its half-life, not by its energy or spin.', 'it is matched by its half-life, not by its energy.', 'it is matched by its spin and half-life, not by its energy.']);
+check('... two states together: named in the order of the states, the other one for a button', [told(both2), told(both2, iso).tag],
+  [{ text: 'Measured on ¹⁰⁰Zr and ¹⁰⁰ᵐZr together: what each of them gives off is not told apart.', name: '¹⁰⁰Zr + ¹⁰⁰ᵐZr', full: '¹⁰⁰Zr + ¹⁰⁰ᵐZr', tag: 'with ¹⁰⁰ᵐZr', spin: '', level: '', life: '7.1 s + 2.5 s' }, 'with ¹⁰⁰Zr']);
+check('... with a level that is not listed: by its energy, last; for a state that is none of them, by them all', [told(some).text, told(some).name, told(some).tag, told(some, iso).tag],
+  ['Measured on ¹⁰⁰Zr and a level at 0+Y keV together: what each of them gives off is not told apart.', '¹⁰⁰Zr + ¹⁰⁰Zr (0+Y keV)', 'with a level at 0+Y keV', 'of ¹⁰⁰Zr and a level at 0+Y keV']);
+const under98 = { ...shared, par: [[0, '0.0', '', '0+', '3 H'], [...GROUND, 40, 100]] };
+check('... another nuclide by its own name, the lighter first, and the other of the two where the data set stands under that one',
+  [told(shared).name, told(shared).tag, told(under98, { z: 40, a: 98, k: 0 }).name, told(under98, { z: 40, a: 98, k: 0 }).tag], ['⁹⁸Zr + ¹⁰⁰Zr', 'with ⁹⁸Zr', '⁹⁸Zr + ¹⁰⁰Zr', 'with ¹⁰⁰Zr']);
+check('... a level that is not listed: its energy, its spin as it is read, its half-life', told(level4),
+  { text: 'This is the decay of a level of ¹⁰⁰Zr at 4027.3 keV, (≥12+), T½ 202 ns, which matches none of the states listed here.', name: '¹⁰⁰Zr', full: '¹⁰⁰Zr at 4027.3 keV', tag: 'from 4027.3 keV', spin: '(≥12+)', level: '4027.3 keV', life: '202 ns' });
+check('... atoms without their electrons: with their charge, and that the Q-value is not theirs', [told(bare).text, told(bare).name, told(bare).tag, told({ ...bare, qp: '' }).text.includes('Q-value')],
+  ['This is the decay of ¹⁰⁰Zr⁴⁰⁺, atoms stripped of 40 electrons, with a half-life of 48 d. The Q-value is that of the whole atom.', '¹⁰⁰Zr⁴⁰⁺', 'of ¹⁰⁰Zr⁴⁰⁺', false]);
+check('tagForFile: the same in a file’s name, in plain characters', [told(both2), told(level4), told(bare), told(some)].map(S.tagForFile), ['-with-100mZr', '-from-4027.3-keV', '-of-100Zr40+', '-with-a-level-at-0+Y-keV']);
+
+const kev = (r, k, st) => { const e = S.energyOf(r, k, st); return Number.isNaN(e) ? 'none' : e; };
+check('energyOf: the Q-value, with the isomer’s energy or the level’s', [kev({ ...own0, qp: '3000' }, 0), kev(near1, 1, { e: '400' }), kev({ ...level4, qp: '50' }, 0)], [3000, 3400, 4077.3]);
+check('... none for two states together, for bare atoms, or where the level’s energy or the Q-value is not known, as for an isomeric transition',
+  [both2, bare, { ...level4, qp: '50', par: [[-1, '0+X']] }, own0, level4].map((r) => kev(r, 0)), ['none', 'none', 'none', 'none', 'none']);
+/* The level a transition leaves, with what is written at it. */
+const start = (r, det) => { const sc = S.scheme(r, det), l = sc.levels[sc.start]; return l ? [l.text, l.j, l.t, l.k] : 'none'; };
+check('scheme: an isomeric transition leaves the state it is of', start(rad({ s: 1, mode: 'IT' }), DAUGHTER), ['1200.1', '6-', '3 M', 1]);
+check('... or the level its data set has that state at, which is then the state: its spin, half-life and number', start(rad({ s: 1, mode: 'IT', par: [[1, '1999.6', '', '6-', '3 M']] }), DAUGHTER), ['2000.0', '6-', '3 M', 1]);
+check('... or a level that is not listed, near enough to the energy given, with what the data set says of it', start(level4, null), ['4027.0', '(|>12+)', '202 NS', -1]);
+check('... and what the adopted data say of it goes before that', start(level4, { lv: [['0.0'], ['4027.2', '', '12+', '201 NS']] }), ['4027.0', '12+', '201 NS', -1]);
+check('... where nothing says which level it leaves there is none, and none for another decay',
+  [start({ ...level4, par: [[-1, '3000', '', '']] }, null), start({ ...both2, mode: 'IT', g: level4.g }, null), start(rad({ s: 1 }), DAUGHTER)], ['none', 'none', 'none']);
+/* An isomer at 500.0 keV that gives off 180.0 keV, and the data set a little off it: a level of the adopted data is nearer. */
+const beside = (e, ray) => start({ s: 1, mode: 'IT', under: [72, 179], g: [g(ray, 40, e), g(320, 50, (e - ray).toFixed(1))] },
+  { lv: [['0.0', '', '9/2+', 'STABLE', '', '', '', '', 0], ['320.0', '', '11/2+'], ['500.0', '', '25/2-', '25 D', '', 'M', '', '', 1], ['501.4', '', '(7/2+)']], gm: [[2, '180.0', '', '9', '', '', '', '', '', '', 1, '']] });
+check('... another adopted level may be nearer than the state is: then it is where a γ ray of the state leaves from', [beside('501.4', '180.4'), beside('504.0', '180.4')], [['501.4', '25/2-', '25 D', 1], ['504.0', '25/2-', '25 D', 1]]);
+check('... and where none does, or the level is further off than a data set would have it, nothing says', [beside('501.4', '181.4'), beside('508.0', '180.4')], ['none', 'none']);
+
+/* Shares of a level, and drawings by the lowest levels: ten levels 100 keV apart, the n:th with n rays of the same intensity, to each below it. */
+const ladder = (grel, last = 100) => S.scheme({ s: 0, mode: 'EC', under: [48, 108], grel, ec: [['', '', '', '100', '', '', '900', '']],
+  g: Array.from({ length: 9 }, (_, n) => Array.from({ length: n + 1 }, (_x, m) => g(100 * (m + 1), n === 8 ? last : 100, String(100 * (n + 1))))).flat() }, null);
+check('scheme: whether the intensities are relative, and then only to the others from the same level', [undefined, 1, 2].map((x) => { const l = ladder(x); return [l.relative, l.shares]; }), [[false, false], [true, false], [true, true]]);
+const cutAt = (l, opt = { most: 20 }) => { const v = S.shown(l, opt); return [v.low, v.min, v.rays.length, v.levels.length]; };
+check('shown: where so many rays are as strong as one another that no cut leaves few enough, the lowest levels are drawn with all their rays', cutAt(ladder(1)), [true, 0, 15, 6]);
+check('... where a cut does, it is made: the nine strong rays, and a way down from each level they come to', cutAt(ladder(1, 1000)), [false, 200, 17, 10]);
+check('... but not among shares of a level, which say nothing of how strong a ray is beside those from another', [cutAt(ladder(2, 1000)), cutAt(ladder(2, 1000), { most: 60 })], [[true, 0, 15, 6], [false, 0, 45, 10]]);
+check('... a cut the reader asks for is made in either', [cutAt(ladder(2, 1000), { min: 500 }), cutAt(ladder(1, 1000), { min: 500 })], [[false, 500, 17, 10], [false, 500, 17, 10]]);
+const isomeric = S.shown({ ...ladder(1), start: 9 }, { most: 20 });
+check('... with the level a transition starts from come all its rays and the way on from where they end', [isomeric.low, isomeric.levels.includes(9), ladder(1).levels[9].out.every((i) => isomeric.rays.includes(i))], [true, true, true]);
+check('... the way down included: no level drawn is a dead end', isomeric.levels.filter((l) => l > 0 && !ladder(1).levels[l].out.some((i) => isomeric.rays.includes(i))), []);
+
 /* ---------------------------------------------------------------- 2 */
 const { releases } = readData('releases.js');
 const REL = releases[0].id;
@@ -133,7 +213,7 @@ function detail(a) {
   return details.get(a);
 }
 const nucOf = (z, a) => { const d = detail(a); return (d && d.nuc[z]) || null; };
-const sum = { sets: 0, rays: 0, lost: 0, up: 0, dead: 0, most: 0, bare: 0, both: 0, other: 0, named: 0 };
+const sum = { sets: 0, rays: 0, lost: 0, up: 0, dead: 0, most: 0, bare: 0, both: 0, other: 0, own: 0, named: 0, low: 0, gap: 0, shares: 0, lowShares: 0, it: 0, start: 0, not: [] };
 /* The rays the adopted data have as well, by the level they leave and their energy: whether they end in the same level here. */
 function againstAdopted(sc, det) {
   const known = ((det && det.lv) || []).map((lv) => S.levelEnergy(lv[0]));
@@ -154,35 +234,105 @@ function againstAdopted(sc, det) {
 for (const f of fs.readdirSync(path.join(ROOT, 'ensdf/data', REL, 'a'))) {
   const det = detail(parseInt(f, 10));
   for (const [z, n] of Object.entries(det.nuc)) {
-    for (const k of new Set((n.rad || []).map((r) => r.s))) {
-      for (const { rad: r } of S.decaysOf(n, k)) {
-        if (S.stateNamed(idx.get(+z, det.a).s, r.dsid) === k) sum.named += 1;
-        const sc = S.scheme(r, nucOf(r.under[0], r.under[1]));
-        againstAdopted(sc, nucOf(r.under[0], r.under[1]));
-        sum.sets += 1;
-        sum.rays += sc.rays.length;
-        sum.lost += sc.lost;
-        sum.up += sc.rays.filter((x) => !(sc.levels[x.to].e < sc.levels[x.from].e)).length;
-        const v = S.shown(sc, {});
-        sum.most = Math.max(sum.most, v.rays.length);
-        if (!v.levels.length) sum.bare += 1;
-        for (const l of v.levels) {
-          const lv = sc.levels[l];
-          if (lv.k < 0 && lv.out.length && !lv.out.some((i) => v.rays.includes(i))) sum.dead += 1;
-        }
+    const states = idx.get(+z, det.a).s;
+    for (const r of (n.rad || []).filter((x) => x.mode !== 'SF')) {
+      if (r.s >= 0) sum.own += 1;
+      if (r.s >= 0 && S.stateNamed(states, r.dsid) === r.s) sum.named += 1;
+      const sc = S.scheme(r, nucOf(r.under[0], r.under[1]));
+      againstAdopted(sc, nucOf(r.under[0], r.under[1]));
+      sum.sets += 1;
+      sum.rays += sc.rays.length;
+      sum.lost += sc.lost;
+      sum.up += sc.rays.filter((x) => !(sc.levels[x.to].e < sc.levels[x.from].e)).length;
+      const v = S.shown(sc, {});
+      sum.most = Math.max(sum.most, v.rays.length);
+      if (!v.levels.length) sum.bare += 1;
+      for (const l of v.levels) {
+        const lv = sc.levels[l];
+        if ((lv.k < 0 || l === sc.start) && lv.out.length && !lv.out.some((i) => v.rays.includes(i))) sum.dead += 1;
+      }
+      if (r.grel === 2) sum.shares += 1;
+      if (v.low) {
+        sum.low += 1;
+        if (sc.shares) sum.lowShares += 1;
+        /* Its levels from the ground state up to the last with a ray from every ray's end: whether one of theirs is left out. */
+        const last = Math.max(...v.levels.filter((l) => l !== sc.start));
+        if (sc.start < 0 && sc.rays.some((x, i) => x.from <= last && !v.rays.includes(i))) sum.gap += 1;
+      }
+      if (r.mode === 'IT') {
+        sum.it += 1;
+        const l = sc.levels[sc.start], st = states[r.s];
+        if (l) sum.start += 1;
+        if (l && st && (l.k !== r.s || l.j !== (st.j || ''))) sum.not.push(`${det.a}${C.ELEMENTS[z][0]} ${r.dsid}: ${l.text} ${l.j} for ${st.e} ${st.j}`);
       }
     }
   }
 }
 check(`${REL}: every decay data set is a scheme with a level at least`, [sum.sets > 3800, sum.bare], [true, 0]);
-check('... whose name alone tells of which state it is in ninety-nine of a hundred', sum.named / sum.sets, (v) => v > 0.99 && v < 1);
+check('... of a listed state by itself, whose name alone tells which it is in ninety-nine of a hundred', [sum.own > 3700, sum.named / sum.own], ([n, v]) => n && v > 0.99 && v < 1);
 check('... of the γ rays the evaluators place, no more than a quarter of a per cent have a final level nothing settles', sum.lost / (sum.rays + sum.lost), (v) => v > 0 && v < 0.0025);
 check('... of those the adopted data have as well, not one in two thousand ends in another level than there', [sum.both > 80000, sum.other / sum.both < 5e-4], [true, true]);
 const th = S.decaysOf(nucOf(92, 233), 0)[0].rad;
 check('... 233U: rays to the ground state of 229Th and to its isomer at 8 eV are told apart as the evaluators have them', [288.50, 465.37].map((e) => S.finals(th, nucOf(90, 229))[th.g.findIndex((x) => Math.abs(x[0] - e) < 0.005)]), ['8355734E-9', '0.0']);
 check('... none ends at the level it leaves or above it', sum.up, 0);
 check('... no level is drawn that has a way down and is not given one', sum.dead, 0);
-check('... and no drawing left to itself has more than a hundred γ rays', sum.most, (v) => v < 100);
+check('... and no drawing left to itself has more γ rays than it has room for', sum.most, (v) => v > 20 && v <= 28);
+check('... a few take the lowest levels, each with every ray that leaves it', [sum.low, sum.gap], ([low, gap]) => low > 5 && low < 40 && gap === 0);
+check('... among them some of the twenty or so whose intensities are shares of a level', [sum.shares, sum.lowShares], ([n, low]) => n > 10 && n < 40 && low > 0 && low < n);
+check('... the level an isomeric transition leaves is known for all but one in thirty', sum.start / sum.it, (v) => v > 0.965 && v < 1);
+check('... and is the state it is of, with that state’s spin', sum.not, []);
+
+/* Every data set that lists radiation stands under a state of its nuclide, those under one state each by a name of its own, and what is said of it is whole. */
+const SAYS = {
+  near: /^The data set has \S+ at (≈ )?[\d.XYZ+E×⁰¹²³⁴⁵⁶⁷⁸⁹]+ keV(, [^:]+)?: it is matched by its (spin and half-life, not by its energy|half-life, not by its energy( or spin)?)\.$/u,
+  both: /^Measured on \S+(,| and) .+ together: what each of them gives off is not told apart\.$/u,
+  level: /^This is the decay of a level of \S+ at ([≈<>≤≥] )?[\d.XYZ+]+ keV(, .+)?, which matches none of the states listed here\.$/u,
+  ion: /^This is the decay of \S+⁺, atoms stripped of \d+ electrons, with a half-life of [\d.]+ \S+\. The Q-value is that of the whole atom\.$/u,
+};
+const met = { near: 0, both: 0, level: 0, ion: 0, fission: 0 }, odd = [], twice = [], nowhere = [];
+let only = 0, sets = 0;
+const nuclide = (z, a) => idx.get(z, a);
+for (const nuc of idx.list) {
+  const { z, a } = nuc, det = nucOf(z, a);
+  const seen = new Set();
+  nuc.s.forEach((st, k) => {
+    const own = S.decaysOf(det, k, st), others = S.othersOf(det, k, st), fission = S.fissionOf(det, k);
+    [...own, ...others].forEach((d) => seen.add(d.rad));
+    fission.forEach((r) => seen.add(r));
+    if (others.length && !own.length && !fission.length) only += 1;
+    const names = others.map((d) => `${d.mode} ${d.rad.under} ${S.whose(d.rad, { z, a, k }, nuclide).tag}`);
+    if (new Set(names).size < names.length) twice.push(`${a}${C.ELEMENTS[z][0]} ${names}`);
+  });
+  for (const r of (det && det.rad) || []) {
+    sets += 1;
+    if (!seen.has(r)) nowhere.push(r.dsid);
+    const who = S.whose(r, { z, a, k: S.placeOf(r) }, nuclide);
+    if (!who) { if (r.par || r.s < 0) odd.push(r.dsid); continue; }
+    const kind = r.mode === 'SF' ? 'fission' : r.s >= 0 ? 'near' : r.ion !== undefined ? 'ion' : r.par.length > 1 ? 'both' : 'level';
+    met[kind] += 1;
+    if (!SAYS[kind === 'fission' ? 'both' : kind].test(who.text) || /undefined|null|NaN/.test(Object.values(who).join(' ')) || (r.s < 0 && (!who.tag || !who.name || !who.full))) odd.push(`${r.dsid}: ${who.text}`);
+  }
+}
+check(`${REL}: every data set that lists radiation stands under a state of its nuclide`, [sets > 4000, nowhere], [true, []]);
+check('... sixty or so are of two states together, as many of a level that is not listed, some of bare atoms, and some fission data sets of two nuclides or three', met, (m) => m.both > 40 && m.both < 90 && m.level > 40 && m.level < 90 && m.ion >= 2 && m.fission > 10);
+check('... what is said of each is a whole sentence of its kind', odd, []);
+check('... those that concern one state are told apart by their names', twice, []);
+check('... and to more than sixty states they are all there is', only, (n) => n > 60 && n < 120);
+
+/* Three to check by hand. */
+const in108 = [0, 1].map((k) => S.othersOf(nucOf(49, 108), k));
+check('108In: its decay by electron capture was measured on the ground state, 58.0 min, and the isomer, 39.6 min, together, and is of both', in108.map((o) => o.map((d) => [d.rad.dsid, d.here])), [0, 1].map(() => [['108IN EC DECAY (58.0 M+39.6 M)', true]]));
+const mixed = S.scheme(in108[0][0].rad, nucOf(48, 108)), lowest = S.shown(mixed);
+check('... its intensities are shares of each level, so the lowest levels are drawn: 633 keV from 2+ to the ground state of 108Cd, and 876 keV from 4+ to 2+',
+  [mixed.shares, lowest.low, ...[633, 875.4].map((e) => { const r = mixed.rays[lowest.rays.find((i) => Math.abs(mixed.rays[i].e - e) < 1)]; return `${mixed.levels[r.from].j} ${mixed.levels[r.to].j}`; })], [true, true, '2+ 0+', '4+ 2+']);
+const pb = S.othersOf(nucOf(82, 206), 0), fromPb = S.scheme(pb[0].rad, nucOf(82, 206));
+check('206Pb: stable, and the database has the decay of its level at 4027 keV, 12+, 202 ns, which is not of the ground state',
+  [idx.get(82, 206).s[0].st, pb.length, pb[0].here, fromPb.levels[fromPb.start].j, fromPb.levels[fromPb.start].t], [1, 1, false, '12+', '202 NS']);
+check('... by way of the 7− isomer, 803 keV from 2+ to the ground state at the end', [fromPb.levels.some((l) => l.k === 1 && l.j === '7-'), S.shown(fromPb).rays.map((i) => fromPb.rays[i]).filter((r) => Math.abs(r.e - 803.1) < 0.2).map((r) => `${fromPb.levels[r.from].j} ${fromPb.levels[r.to].j}`)], [true, ['2+ 0+']]);
+const dy = S.othersOf(nucOf(66, 163), 0);
+check('163Dy: stable as an atom; without its electrons it decays to 163Ho by β⁻, with a half-life of 48 days', [idx.get(66, 163).s[0].st, dy.map((d) => [d.mode, d.rad.under, d.rad.par[0][4], d.here])], [1, [['B-', [67, 163], '48 D', false]]]);
+const hf = S.decaysOf(nucOf(72, 179), 2)[0], fromHf = S.scheme(hf.rad, nucOf(72, 179));
+check('179Hf: its isomer of 25 days leaves a level of 25/2−, and not the one of 7/2+ a tenth of a keV above', [fromHf.levels[fromHf.start].text, fromHf.levels[fromHf.start].j], ['1105.84', '25/2-']);
 
 const of = (z, a, i = 0) => { const { rad: r } = S.decaysOf(nucOf(z, a), 0)[i]; return S.scheme(r, nucOf(r.under[0], r.under[1])); };
 const co = of(27, 60);
@@ -235,6 +385,16 @@ const left = L.spectrum({ z: 1, a: 5, k: 0 }, [], () => ({ nuc: { 1: made } }), 
 check('what cannot be drawn is counted: a limit, a line with no intensity, one of a data set with relative ones', [left.lines.map((l) => l.e), left.left, left.relative], [[100], { limit: 1, none: 1, relative: 1 }, false]);
 const onlyRelative = L.spectrum({ z: 1, a: 5, k: 0 }, [], () => ({ nuc: { 1: { rad: [made.rad[1]] } } }), 'g');
 check('... and a state that has only relative intensities is drawn by them, and says so', [onlyRelative.lines.length, onlyRelative.relative], [1, true]);
+
+/* The lines of one data set, in place of those of the state by itself. */
+const g1 = { s: -1, mode: 'EC', grel: 1, g: [g(700, 30, '')], ec: [['', '5', '', '1', '', '', '0.0', '']] }, g2 = { ...g1, grel: 2 }, g0 = { ...g1, grel: undefined };
+const ofSet = (set, kind = 'g') => L.spectrum({ z: 1, a: 5, k: 0 }, [], () => ({ nuc: { 1: made } }), kind, set);
+check('spectrum: of one data set given, its lines and no others, whatever state it is of', [ofSet(g1).lines.map((l) => l.e), ofSet(g1).lines[0].rad === g1, ofSet(g0).lines.map((l) => l.e), ofSet(made.rad[0]).lines.map((l) => l.e)], [[700], true, [510.999, 700], [100]]);
+check('... whether its intensities are relative, and then only to the others from the same level', [g0, g1, g2].map((x) => [ofSet(x).relative, ofSet(x).shares]), [[false, false], [true, false], [true, true]]);
+check('... α particles of a set that has none are none', ofSet(g1, 'a').lines, []);
+const mixedLines = L.spectrum({ z: 49, a: 108, k: 0 }, [], detail, 'g', in108[0][0].rad), alone108 = L.spectrum({ z: 49, a: 108, k: 0 }, [], detail, 'g');
+check('108In: a hundred lines per 100 decays in its own data set, and hundreds in the one it shares with its isomer, as shares of each level',
+  [alone108.lines.length > 80 && alone108.lines.length < 200, alone108.relative, mixedLines.lines.length > 600, mixedLines.shares, mixedLines.lines.find((l) => Math.abs(l.e - 633) < 1).i], [true, false, true, true, 100]);
 
 /* ---------------------------------------------------------------- 4 */
 const who = (t) => { const p = CITE.people(t); return p.more ? p.names.concat('…') : p.names; };

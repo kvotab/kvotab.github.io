@@ -194,6 +194,22 @@
     return out;
   }
 
+  /**
+   * An energy as the file writes it, "1332.508" or "108+X", without a power
+   * of ten that only moves its point: "8355734E-9", the isomer of 229Th, is
+   * 0.008355734, to the same last figure, which an uncertainty beside it is
+   * one of. "3.1E3" by itself is 3100, and stays as it is beside one.
+   */
+  function energyText(text, unc) {
+    const t = String(text === undefined || text === null ? '' : text).trim();
+    const m = /^(\d+)(?:\.(\d*))?E([+-]?\d+)$/i.exec(t);
+    if (!m) return t;
+    const digits = m[1] + (m[2] || ''), at = m[1].length + Number(m[3]);
+    if (at < -5 || (unc && Number(m[3]) > 0)) return t;
+    if (at <= 0) return `0.${'0'.repeat(-at)}${digits}`;
+    return at < digits.length ? `${digits.slice(0, at)}.${digits.slice(at)}` : digits.padEnd(at, '0');
+  }
+
   /** The absolute uncertainty of a value, as a readable ± string, for a tooltip. */
   function uncertaintyText(value, unc) {
     const u = P.uncertainty(value, unc);
@@ -1152,7 +1168,7 @@
   return {
     ELEMENTS, index, name, plainName, sup, supRuns, asciiText, isomerLabel, parseQuery, stateForLabel, chainEmission, parentsOf,
     decaySystem, decayAt, AVOGADRO, LIFE_OPTIONS, DEFAULT_LIFE, BRANCH_OPTIONS,
-    expText, valueParts, uncertaintyText, halfLifeParts, halfLifeText, halfLifeAlt, halfLifeShort,
+    expText, valueParts, energyText, uncertaintyText, halfLifeParts, halfLifeText, halfLifeAlt, halfLifeShort,
     modeText, modeMeaning, modeStated, pctText, sharePct, isLimit, primaryMode,
     HALF_LIFE_CLASSES, PALETTE, MODE_LEGEND, halfLifeClass, halfLifeColour, inkOn,
     COLOUR_MODES, scaleDomain, scaleColour, nuclideColour, buildChain, YEAR_S,

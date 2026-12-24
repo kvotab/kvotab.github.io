@@ -1106,11 +1106,11 @@ async def part_panel():
         kinds = [[r[3] for r in rd[1:]].count(k) for k in ('gamma', 'beta-, end point')]
         check('radiation: a row a line of the state on show, the six γ rays and the three β end points the tab lists, intensities in per cent of decays',
               (rd[0][:5], rd[1], kinds, len(rd) - 1), (['decay', 'data set', 'filed under', 'radiation', 'energy (keV)'],
-                                                      ['B-', '60CO B- DECAY (1925.28 D)', '60Ni', 'gamma', '1332.492', '4', '99.9826', '6', '% per decay', '', '1332.508', 'E2', '', '', '0.0'], [6, 3], 9))
-        check('... with the level each γ ray ends in, and the end points, which the file has, not said to be worked out',
+                                                      ['B-', '60CO B- DECAY (1925.28 D)', '60Ni', 'gamma', '1332.492', '4', '99.9826', '6', '% per decay', '', '1332.508', 'E2', '', '', '0.0', '', '60Co'], [6, 3], 9))
+        check('... with the level each γ ray ends in, and the end points, which the file has, not said to be worked out; and what the data set is of',
               ([(r[4], r[10], r[14]) for r in rd[1:] if r[3] == 'gamma'], rd[0][14:], [(r[4], r[5], r[10], r[15] if len(r) > 15 else '') for r in rd[1:] if r[3] != 'gamma']),
               ([('1332.492', '1332.508', '0.0'), ('826.10', '2158.612', '1332.508'), ('2158.57', '2158.612', '0.0'), ('347.14', '2505.748', '2158.612'), ('1173.228', '2505.748', '1332.508'), ('2505.692', '2505.748', '0.0')],
-               ['final level (keV) of a gamma ray', 'energy is'], [('1492', '20', '1332.508', ''), ('670', '20', '2158.612', ''), ('317.88', '10', '2505.748', '')]))
+               ['final level (keV) of a gamma ray', 'energy is', 'the data set is of'], [('1492', '20', '1332.508', ''), ('670', '20', '2158.612', ''), ('317.88', '10', '2505.748', '')]))
         ds = table(saved['datasets'][0]['text'])
         listed = await page.js("""(async () => { document.querySelector('[data-tab="datasets"]').click(); await new Promise((r) => setTimeout(r, 400)); return document.querySelectorAll('#nzPaneDatasets table tbody tr').length; })()""")
         check('data sets: a row a data set, as many as the tab lists', (ds[0], ds[1], len(ds) - 1 == listed), (['kind', 'data set', 'references', 'publication', 'entered (YYYYMM)'], ['adopted', 'ADOPTED LEVELS, GAMMAS', '', '13NDS', '201312'], True))

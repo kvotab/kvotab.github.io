@@ -442,7 +442,7 @@
         'X-rays and annihilation radiation, which are not records in ENSDF.',
         'The γ rays of a data set that gives only relative intensities, and those filed under spontaneous fission, which are the γ rays of single fission fragments.',
         'A line whose intensity is given only as an upper limit.',
-        'The lines of a data set measured on two isomers together, or on a state that is not among those listed here.',
+        'The lines of a data set measured on two isomers together, or on a level that is not among the states listed here. The nuclide’s Radiation tab has them.',
       ] },
       { heading: 'On chart and CSV', text: '**On chart** picks the nuclides found out on the chart of nuclides, the others drawn faint, until **Show all** in the box over the legend. **CSV** saves every line found, with the nuclide that gives it off.' },
     ],

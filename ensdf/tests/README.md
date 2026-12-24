@@ -7,18 +7,26 @@ and headless Chrome.
 
     node ensdf/tests/test-parse.js
 
-139 checks in four parts:
+155 checks in four parts:
 
 1. **Fields**, each against what the ENSDF manual says the record means:
    NUCIDs (including `NN` for the neutron and `Z - 100` above Z = 109),
    uncertainties in the last-digit convention, half-lives and widths, level
    energies with an unknown offset (`0+X`, `SN+120`), continuation fields and
    decay modes (`%EC+%B+`, `%B- EQ`, `%A<1E-4`, `%SF=?`), where each mode
-   takes the nucleus, how delayed modes come out of the β or ε branch, XREF.
+   takes the nucleus, how delayed modes come out of the β or ε branch, XREF,
+   and whether two spins can be the same (`(7/2+)` and `7/2+,9/2+`).
 2. **A hand-made data set** in which a picosecond level sits 0.4 keV from an
    isomer: the XREF keeps it from being taken for the isomer (the 212Pb/212Bi
    case), and when the XREF does name it the cascade shares the feeding by
-   transition intensity (85 %).
+   transition intensity (85 %). And a nuclide with two isomers, to see which
+   state a decay data set is taken to be of: the one at its parent record's
+   energy, or the one its spin and half-life fit, two that have changed places
+   told apart by them; of neither for one measured on two states together, for
+   a level that is not among the states or for atoms stripped of electrons,
+   each of which says what it is of; under both nuclides for fission measured
+   on two at once. And γ-ray intensities that are relative only to the others
+   from the same level, where the `PN` record says so and the numbers agree.
 3. **`fixture/ensdf.003`**, A = 3 from the 2026-09-01 release, read end to end.
 4. **The release under `ensdf/data/`**: the isomer feedings that are
    well known (234Th → 234mPa 99.85 %, 99Mo → 99mTc 87.6 %, 137Cs → 137mBa
@@ -76,7 +84,7 @@ installs a release.
 
     node ensdf/tests/test-scheme.js
 
-70 checks in four parts:
+120 checks in four parts:
 
 1. **`ensdf-scheme.js` on a made-up decay**: a level's energy as the file
    writes it (`8355734E-9`, `108+X`, `X+60.58`); the levels its records name,
@@ -87,22 +95,35 @@ installs a release.
    isomer between them ends; how many rays and levels a drawing takes, with
    a way down from every level it reaches; which data sets are of electron
    capture and positrons together, whichever of the two they are called after;
-   and the state a data set's name tells, by the half-life in it.
-2. **The same on the release under `ensdf/data/`**: every decay data set the
-   page has under a state, but those of fission, is a scheme; in ninety-nine of
-   a hundred the name alone tells that state; of the γ rays the evaluators
+   and the state a data set's name tells, by the half-life in it. And one data
+   set of each kind that is not of one listed state by itself: the states it
+   stands under, what is said of it, what a button and a file call it, and what
+   energy there is for its decay; the level an isomeric transition leaves,
+   where its data set has the state a few keV off or another level is nearer
+   than the state is; and a drawing of the lowest levels, where the
+   intensities do not tell which γ rays are the strongest.
+2. **The same on the release under `ensdf/data/`**: every decay data set but
+   those of fission is a scheme; of those that are of one state, the name alone
+   tells which in ninety-nine of a hundred; of the γ rays the evaluators
    place, at most a quarter of a per cent find no final level; of those that
    are in the daughter's adopted data as well, not one in two thousand ends in
    another level than there (the rays of 233U to the ground state of 229Th and
    to its isomer at 8 eV among them); none ends above the level it leaves, and
-   no level is drawn that has a way down and is not given one. 60Co, 137Cs and
-   40K by hand. And each data set is named as its state's branches are.
+   no level is drawn that has a way down and is not given one; no drawing left
+   to itself has more than 28 γ rays; the level an isomeric transition leaves
+   has the spin of the state it is of. Every data set that lists radiation
+   stands under a state of its nuclide, those of one state each by a name of
+   its own, and what is said of it is a whole sentence. 60Co, 137Cs and 40K by
+   hand, and 108In (measured together with its isomer), 206Pb (a level at
+   4027 keV), 163Dy (atoms without electrons) and the 25-day isomer of 179Hf.
+   And each data set is named as its state's branches are.
 3. **`spectrum()` of `ensdf-lines.js`**, the lines the Radiation tab draws:
    those of a state by itself, and with the daughters that live less than a
    half-life, each at the share of the decays that passes through it (226Ra has
    the 609.3 keV of 214Bi at 45.44 %, 232Th the 2614.5 keV of 208Tl at 35.85),
    the 661.7 keV of 137Cs and its isomer told once, two photons of 511 keV for
-   each positron, and what cannot be drawn counted.
+   each positron, and what cannot be drawn counted; and those of one data set
+   given in place of the state's own.
 4. **`ensdf-cite.js`**: authors in the ways ENSDF writes them (all capitals,
    `McCutchan`, `S. -C. WU`, `et al.`, the marks for an address), where an
    evaluation was printed, and the database cited with its date.
@@ -147,8 +168,8 @@ in them:
 
 1. **`ensdf-lines.js` on a made-up database** of four states: which lines are
    collected (not those of a data set with relative intensities only, of
-   spontaneous fission, with no intensity, or with an intensity given as an
-   upper limit; an intensity to four figures), the list made ready in the
+   spontaneous fission or of no one state by itself, with no intensity, or with
+   an intensity given as an upper limit; an intensity to four figures), the list made ready in the
    order of energy, what a reader types read as energies (`661,7`,
    `1173.2,1332.5`, `1173,2;1332,5`, the same energy twice, six at the most,
    what is no energy), and what is found: a line at each of several energies,
@@ -409,8 +430,8 @@ minute. The driver, `cdp.py`, is shared with `test-ui-decay.py`:
 - **panel** (15): specific activity and energy per decay on the Nuclide tab
   (137Cs, 60Co, 137mBa, 238U, 3H, and none for 60Ni), and the Levels,
   Radiation and Data sets tabs saved as CSV, an isomer's under its own name,
-  each γ ray with the level it ends in, each button named by what it saves and
-  with no tooltip.
+  each γ ray with the level it ends in and what its data set is of, each button
+  named by what it saves and with no tooltip.
 - **layout** (22): the four view tabs and the chain settings on one line at
   1280; in both themes the open tab the colour of the bar it stands on and
   every text of the additions at 4.5 to 1 or more against what is under it;
@@ -454,8 +475,8 @@ Three things the test relies on:
     python3 ensdf/tests/test-ui-decay.py scheme sources   the parts named
     python3 ensdf/tests/test-ui-decay.py --jobs 4         side by side
 
-The same server, Chrome, variables and driver as `test-ui-finding.py`. 126
-checks in four parts:
+The same server, Chrome, variables and driver as `test-ui-finding.py`. 161
+checks in five parts:
 
 - **scheme** (36): the Decay scheme view. The levels, γ rays, shares and log ft
   of 60Co as drawn; a γ ray pointed at, with what is said of it and those that
@@ -479,6 +500,17 @@ checks in four parts:
   that does not arrive: said in both, and on the Levels tab, with a way to ask
   again, and not taken for a nuclide with no data; that of a daughter taken
   along: whose lines are missing is said in the tab, the CSV and the picture.
+- **others** (30): data sets that are not of the nuclide by itself. 108In and
+  its isomer, measured together: a button beside the nuclide's own on the tab
+  and on the bar of the view, what is said of it, its intensities as shares of
+  each level in the chart, the table, the hover card, the CSV and the pictures,
+  the names of the files, and the button pressed again. 118Cs, which opens with
+  the one it shares; 187Tl, which has none of its own but daughters to take
+  along; the level of 206Pb, a stable nuclide, offered and not shown at once;
+  the four of 215Fr; the bare nuclei of 163Dy; the two of 113mRu that are
+  matched by their half-lives; 146Er, which has nothing; fission measured on
+  248Cm and 252Cf at once; two opened from their daughter's list of data sets;
+  and 58Ni, whose daughter's file is asked for only then, and does not arrive.
 - **sources** (15): how the evaluation and the database are cited, and copied;
   the links to the site's other pages, each by the name it has there and only
   where it is there (beside this page on the site, and at kvotab.se from the
@@ -488,8 +520,9 @@ checks in four parts:
   of, that of nitrogen or the neutron among them, and say so where they cannot
   be drawn; and the same of a database that was opened, which the site's other pages
   know nothing of.
-- **small** (33): in both themes every text of the drawing, the chart and the
+- **small** (38): in both themes every text of the drawing, the chart and the
   words about them at 4.5 to 1 or more against what is under it, and the
   drawing made again as the theme is switched; at 1024, 820, 390, 360 and
-  320 px nothing past the edge; a tap on a γ ray; and what is saved on a phone
-  with all its words inside the picture.
+  320 px nothing past the edge, the five decays of 215Fr by name among it; a
+  tap on a γ ray; and what is saved on a phone with all its words inside the
+  picture.

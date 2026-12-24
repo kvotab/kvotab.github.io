@@ -510,15 +510,22 @@
     download(`ensdf-${rel}-${who.key}-${what}.csv`, String.fromCharCode(0xFEFF) + rows.map((r) => r.map(cell).join(',')).join('\r\n'), 'text/csv');
   }
 
-  /* A decay data set pressed: the decay of the state it is of. Which state that is, the parent's own file says, or
-     the data set's name where it is not among those the parent has: it lists no radiation, or is not of one state. */
+  /* What is said of a state that no data set gives the radiation of; others: those that concern it all the same (othersOf() in ensdf-scheme.js). */
+  function noRadiation({ z, a, k }, others) {
+    const nuc = state.idx.get(z, a), st = nuc.s[k], who = nameHtml(z, a, k, nuc);
+    if (st && st.st) return 'A stable state does not decay.';
+    return others.some((o) => o.here) ? `None of this database’s decay data sets gives the radiation of ${who} by itself.` : `None of this database’s decay data sets lists radiation of ${who}.`;
+  }
+
+  /* A decay data set pressed: the decay of the state it is of, or of the first of those it was measured on. Which that is,
+     the parent's own file says, or the data set's name where it is not among those the parent has: it lists no radiation. */
   async function showSet({ z, a, dsid }) {
     const under = state.sel, src = state.source;
     let d;
     try { d = await detailFor(+a); } catch (e) { reportFailure('ensdf:setGo', e, { userMessage: 'The detailed data could not be loaded.' }); return; }
     if (state.sel !== under || state.source !== src) return;
     const r = ((d && d.nuc[z] && d.nuc[z].rad) || []).find((x) => x.dsid === dsid && x.under[0] === under.z && x.under[1] === under.a);
-    ui.showDecay({ z: +z, a: +a, k: r ? r.s : SCH.stateNamed(state.idx.get(+z, +a).s, dsid) }, dsid);
+    ui.showDecay({ z: +z, a: +a, k: r ? SCH.placeOf(r) : SCH.stateNamed(state.idx.get(+z, +a).s, dsid) }, dsid);
   }
 
   /* The text copied, and the button says so for a moment. */
@@ -544,6 +551,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    renderPanel, loadDetail, detailFor, notLoadedHtml, welcomeHtml, valUnc, tableValue, csvButton,
+    renderPanel, loadDetail, detailFor, notLoadedHtml, welcomeHtml, noRadiation, valUnc, tableValue, csvButton,
   });
 }(EnsdfUI));

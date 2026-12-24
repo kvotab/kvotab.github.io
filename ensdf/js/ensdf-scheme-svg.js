@@ -9,6 +9,8 @@
    an electron capture or an alpha decay to the left, so that a nuclide that
    goes both ways can have both in one drawing. An isomeric transition has no
    other nuclide to come from: the isomer is the highest of the levels.
+   What decays need not be one state of a nuclide: two of them may have been
+   measured together, and then stand at the top together.
 
    Levels are spaced to be read, not to scale: in proportion to their
    energies, but never closer than a line of text. The gamma rays that leave
@@ -176,7 +178,9 @@
    * Draw one or two decays of a state.
    *
    * @param {SVGElement} svg
-   * @param {{z, a, k, nuc}} parent - the state that decays, nuc its entry in the summary
+   * @param {{z, a, k, nuc, as}} parent - the state that decays, nuc its entry
+   *   in the summary; as: {name, spin, level, life} to stand for it where it is
+   *   not that state by itself (ensdf-scheme.js whose()), or null
    * @param {Array<Object>} blocks - at most one with side 'left' and one with
    *   'right', or one with 'own' for an isomeric transition: {side, rad, pct,
    *   q, z, a, nuc, scheme, view}: the data set and its share of the decays (%),
@@ -197,29 +201,31 @@
     const col = colours(opt.bg);
     const laid = blocks.map((b) => ({ b, L: arrange(b) }));
     const left = laid.find((p) => p.b.side === 'left'), right = laid.find((p) => p.b.side === 'right'), own = laid.find((p) => p.b.side === 'own');
-    const nm = C.plainName(parent.z, parent.a, parent.k, parent.nuc);
     const st = parent.nuc && parent.nuc.s ? parent.nuc.s[parent.k] : null;
-    const spin = (st && st.j) || '';
-    const life = st ? (st.st ? 'stable' : C.halfLifeText(st)) : '';
-    const level = parent.k > 0 && st ? `${energyText(st.e)} keV` : '';
+    const { name: nm, spin, level, life } = parent.as || {
+      name: C.plainName(parent.z, parent.a, parent.k, parent.nuc), spin: (st && st.j) || '',
+      level: parent.k > 0 && st ? `${energyText(st.e)} keV` : '', life: st ? (st.st ? 'stable' : C.halfLifeText(st)) : '',
+    };
 
     /* Across: the left daughter, the lines down to it, the parent over them, the lines to the right one, and that. */
     let x = G.pad;
     const words = Math.max(textWidth(nm, G.name, true), textWidth(spin, G.font) + textWidth(level, G.font) + textWidth(life, G.font) + 34);
     let line = null, busL = 0, busR = 0;
-    if (own) { own.x = x; x += own.L.width; }
+    /* A level's own transition has no line to stand on that says where it starts, unless it is a state with a name. */
+    const from = own && parent.as && level ? ` from ${level}` : '';
+    if (own) { own.x = x; x += Math.max(own.L.width, textWidth(nm, G.name, true) + 10 + textWidth(headOf(own.b)[0] + from, G.font)); }
     if (left) { left.x = x; x += left.L.width + 6; left.feedX = x; x += left.L.feedW; busL = x; }
     if (left || right) {
-      const from = left ? left.feedX : x;
+      const start = left ? left.feedX : x;
       if (right) {
         busR = left ? x + 12 : x + Math.max(0, words - right.L.feedW + 8);
         right.feedX = busR;
         right.x = busR + right.L.feedW;
-        line = { x0: from, x1: right.x - 10 };
+        line = { x0: start, x1: right.x - 10 };
         if (line.x1 - line.x0 < words) { const more = words - (line.x1 - line.x0); right.x += more; right.feedX += more; busR += more; line.x1 += more; }
         x = right.x + right.L.width;
       } else {
-        line = { x0: from, x1: Math.max(busL + 6, from + words) };
+        line = { x0: start, x1: Math.max(busL + 6, start + words) };
         x = line.x1;
       }
     }
@@ -260,7 +266,7 @@
       el('path', { d: `M${f1(line.x0)},${lineY} H${f1(line.x1)}`, stroke: col.ink, 'stroke-width': 2.4 }, top);
     } else {
       put(top, G.pad, nameY, nm, { 'font-size': G.name, 'font-weight': 700 });
-      put(top, G.pad + textWidth(nm, G.name, true) + 10, nameY, headOf(own.b)[0], { fill: col.line });
+      put(top, G.pad + textWidth(nm, G.name, true) + 10, nameY, headOf(own.b)[0] + from, { fill: col.line });
     }
 
     const parts = laid.map((p, bi) => ({ bi, ...block(svg, p, bi, { col, put, name, bus: p === left ? busL : busR, lineY, opt }) }));

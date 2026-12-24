@@ -4,8 +4,11 @@
    How the state selected decays, level by level: its decay data sets put
    together (ensdf-scheme.js) and drawn (ensdf-scheme-svg.js), which of them
    and how many of their gamma rays, the ray or level pointed at with what
-   comes in one decay with it, and the drawing saved. The map of the page's
-   files is in ensdf-ui-core.js.
+   comes in one decay with it, and the drawing saved. The data sets that
+   concern the state and are not of it by itself -- of two isomers measured
+   together, of a level that is not listed -- stand after its own on the bar
+   and are drawn one at a time. The map of the page's files is in
+   ensdf-ui-core.js.
    ========================================================================== */
 (function (ui) {
   'use strict';
@@ -17,11 +20,12 @@
     // ensdf-ui-zoom.js
     backdrop, drawingZoom,
     // ensdf-ui-panel.js
-    detailFor,
+    detailFor, noRadiation,
+    // ensdf-ui-radiation.js
+    relativeText,
   } = ui;
 
   const C = KVOT_ENSDF_CORE;
-  const P = KVOT_ENSDF;
   const DOM = KVOT_ENSDF_DOM;
   const SCH = KVOT_ENSDF_SCHEME;
   const DRAW = KVOT_ENSDF_SCHEME_SVG;
@@ -36,7 +40,9 @@
 
   let job = 0;
   let on = { of: '', list: [], bare: '' };   // which of the state's decays are drawn: places in its list of them; and the data set asked for, where it is not among them
-  let decays = [];                 // {rad, mode, pct, side, q, z, a, nuc, scheme}, as decaysOf() orders them
+  /* {rad, mode, pct, side, q, z, a, nuc, scheme, other, here, who}: the state's own as decaysOf() orders them, then, with `other` set,
+     those of othersOf(); here: the state is what was measured, or one of those; who: what whose() has to say of it. */
+  let decays = [];
   let fission = false;             // whether the state has data sets of its spontaneous fission, which are not among them
   let before = [];                 // for a state with none of its own, those that decay to it and whose scheme has its levels
   let drawn = null;                // what render() gave: {width, height, mark}
@@ -47,9 +53,13 @@
   const NBSP = String.fromCharCode(0xA0);
   const plural = (n, one, many) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
   const keyOf = (s) => `${s.z},${s.a},${s.k}`;
-  const nameHere = (z, a, k) => supHtml(C.plainName(z, a, k, state.idx.get(z, a)));
-  /* The data set asked for and not there: the parent has those that list radiation and are of one of its states by itself. */
-  const bareText = () => `The data set ${esc(on.bare)} is not drawn: it lists no radiation, or none that could be tied to one of the states listed here.`;
+  const nucOf = (z, a) => state.idx.get(z, a);
+  const nameHere = (z, a, k) => supHtml(C.plainName(z, a, k, nucOf(z, a)));
+  const roomNow = () => scroll.clientWidth - 24;
+  /* The data set asked for and not there: the parent has every one that lists radiation. */
+  const bareText = () => `The data set ${esc(on.bare)} is not drawn: it lists no radiation.`;
+  /* What is drawn in place of the state's own decays, in words; null for those. */
+  const otherDrawn = () => (blocks.length && blocks[0].other ? blocks[0].who : null);
 
   /* The side of its parent a daughter stands on: up in charge to the right, down to the left; the parent's own levels under itself. */
   function sideOf(rad, z, a) {
@@ -57,58 +67,64 @@
     return dz === z && da === a ? 'own' : dz < z ? 'left' : 'right';
   }
 
+  /* The data sets of a state's decays, those that are not of it by itself after its own. */
+  const setsOf = (det, k, st) => SCH.decaysOf(det, k, st).map((d) => ({ ...d, other: false, here: true })).concat(SCH.othersOf(det, k, st).map((d) => ({ ...d, other: true })));
+
   /**
    * The state's decays with their daughters' levels, from the details of its
    * mass number and theirs; whether it has data sets of its fission; and for a
    * state with no decays, those that lead to it.
    */
   async function read(sel) {
-    const nuc = state.idx.get(sel.z, sel.a);
-    const own = await detailFor(sel.a);
-    const det = own && own.nuc[sel.z];
-    const list = SCH.decaysOf(det, sel.k, nuc.s[sel.k]);
+    const st = nucOf(sel.z, sel.a).s[sel.k];
+    const file = await detailFor(sel.a);
+    const det = file && file.nuc[sel.z];
+    const list = setsOf(det, sel.k, st);
     const masses = [...new Set(list.map((d) => d.rad.under[1]))];
     const kin = new Map(await Promise.all(masses.map(async (m) => [m, await detailFor(m)])));
-    const above = sel.k > 0 ? P.num(nuc.s[sel.k].e) : 0;
     return {
-      fission: ((det && det.rad) || []).some((r) => r.s === sel.k && r.mode === 'SF'),
-      before: list.length ? [] : await leadingTo(sel),
-      list: list.map(({ rad, mode, pct }) => {
-        const [z, a] = rad.under;
-        const d = kin.get(a);
+      fission: SCH.fissionOf(det, sel.k).length > 0,
+      before: list.some((d) => d.here) ? [] : await leadingTo(sel),
+      list: list.map((d) => {
+        const { rad } = d, [z, a] = rad.under;
+        const daughter = kin.get(a);
         const side = sideOf(rad, sel.z, sel.a);
-        return { rad, mode, pct, side, q: side === 'own' ? NaN : P.num(rad.qp || '') + above, z, a, nuc: state.idx.get(z, a), scheme: SCH.scheme(rad, d && d.nuc[z]) };
+        return { ...d, side, q: side === 'own' ? NaN : SCH.energyOf(rad, sel.k, st), z, a, nuc: nucOf(z, a), scheme: SCH.scheme(rad, daughter && daughter.nuc[z]), who: SCH.whose(rad, sel, nucOf) };
       }),
     };
   }
 
   /* The states that decay to one and have a data set of it, whose scheme so has its levels: the longest lived first.
+     Of the data sets of a state, those it opens with here: its own, or where it has none those it was measured in.
      One whose file does not arrive is left out: it is not what was asked for. */
   async function leadingTo({ z, a, k }) {
-    const st = (p) => state.idx.get(p.z, p.a).s[p.k];
+    const st = (p) => nucOf(p.z, p.a).s[p.k];
     const life = (p) => (st(p).st ? Infinity : st(p).ts || 0);
     const all = [...new Map(C.parentsOf(state.idx, z, a, k).map((p) => [keyOf(p), p])).values()];
     const files = new Map(await Promise.all([...new Set(all.map((p) => p.a))].map(async (m) => [m, await detailFor(m).catch(() => null)])));
-    const leads = (p) => { const d = files.get(p.a); return SCH.decaysOf(d && d.nuc[p.z], p.k, st(p)).some((x) => x.rad.under[0] === z && x.rad.under[1] === a); };
+    const leads = (p) => {
+      const d = files.get(p.a), sets = setsOf(d && d.nuc[p.z], p.k, st(p)).filter((x) => x.here);
+      return sets.some((x) => x.other === sets[0].other && x.rad.under[0] === z && x.rad.under[1] === a);
+    };
     return all.filter(leads).sort((p, q) => life(q) - life(p));
   }
 
   /* One decay with the rays and levels the drawing takes of it. */
-  function blockOf(d, most) {
-    const top = d.side === 'own' ? d.scheme.levels.findIndex((l) => l.k === state.sel.k) : -1;
-    return { ...d, view: SCH.shown(d.scheme, { min: state.scheme.min === null ? null : state.scheme.min, most, top: top >= 0 ? top : undefined }) };
-  }
+  const blockOf = (d, most) => ({ ...d, view: SCH.shown(d.scheme, { min: state.scheme.min, most }) });
 
   function blocksOf(list, room) {
     const most = room < 560 ? MOST.narrow : list.length > 1 ? MOST.two : MOST.one;
     return list.map((i) => blockOf(decays[i], most));
   }
 
-  /* What is drawn before the reader chooses: the largest decay, and with it
-     the largest to the other side where the two have room beside each other. */
+  /* What is drawn before the reader chooses: the state's largest decay, and with
+     it the largest to the other side where the two have room beside each other;
+     of a state with none of its own, the first of those it was measured in. */
   function first(room) {
-    const other = decays.findIndex((d, i) => i > 0 && d.side !== 'own' && decays[0].side !== 'own' && d.side !== decays[0].side && d.pct >= 0.1);
-    return other > 0 && DRAW.widthOf(blocksOf([0, other], room)) <= room * 1.1 ? [0, other] : [0];
+    if (!decays.length || !decays[0].here) return [];
+    if (decays[0].other) return [0];
+    const beside = decays.findIndex((d, i) => i > 0 && !d.other && d.side !== 'own' && decays[0].side !== 'own' && d.side !== decays[0].side && d.pct >= 0.1);
+    return beside > 0 && DRAW.widthOf(blocksOf([0, beside], room)) <= room * 1.1 ? [0, beside] : [0];
   }
 
   /* The view drawn: nothing while another is open. */
@@ -117,6 +133,7 @@
     const my = ++job;
     hideTip();
     if (!state.sel || !state.idx) {
+      decays = [];
       empty('<h2>How does it decay?</h2><p>Choose a nuclide on the chart, or type its name in the search field, and its decay is drawn here: the levels it lands on and the γ rays between them.</p>');
       return;
     }
@@ -126,7 +143,7 @@
     try {
       got = await read(sel);
     } catch (e) {
-      if (my === job) empty('<p>The detailed data could not be loaded.</p><p><button type="button" class="nz-btn secondary" data-on-click="nz:schemeAgain">Try again</button></p>');
+      if (my === job) { decays = []; empty('<p>The detailed data could not be loaded.</p><p><button type="button" class="nz-btn secondary" data-on-click="nz:schemeAgain">Try again</button></p>'); }
       reportFailure('ensdf:scheme', e);
       return;
     }
@@ -140,11 +157,14 @@
     /* The places kept are places in this very list: a file opened again may have another. */
     const of = [here, ...decays.map((d) => d.rad.dsid)].join('|');
     const asked = decays.findIndex((d) => d.rad.dsid === set);
-    const room = scroll.clientWidth - 24;
     if (asked >= 0) on = { of, list: [asked], bare: '' };
-    else if (set || on.of !== of) on = { of, list: decays.length ? first(room) : [], bare: set };
-    if (decays.length) draw(sel, room);
-    else nothing(sel);
+    else if (set || on.of !== of) on = { of, list: first(roomNow()), bare: set };
+    show(sel);
+  }
+
+  /* The decays chosen, drawn, or why there is none. */
+  function show(sel) {
+    if (on.list.length) draw(sel, roomNow()); else nothing(sel);
   }
 
   /** One decay of a state drawn, by its data set: the Data sets tab of the daughter lists it. */
@@ -162,8 +182,8 @@
     pinned = null;
     tools(true);
     drawDecays();
-    const nuc = state.idx.get(sel.z, sel.a);
-    drawn = DRAW.render(svg, { ...sel, nuc }, blocks, {
+    const nuc = nucOf(sel.z, sel.a), other = otherDrawn();
+    drawn = DRAW.render(svg, { ...sel, nuc, as: other }, blocks, {
       bg: backdrop(svg.parentElement),
       caption: caption(sel, nuc),
       onPick: (s) => { if (state.idx.get(s.z, s.a)) ui.select(s, { from: 'panel' }); },
@@ -178,7 +198,7 @@
         if (pinned) showTip(pinned.ray !== undefined ? rayTip(pinned) : levelTip(pinned), ev.clientX, ev.clientY); else hideTip();
       },
     });
-    svg.setAttribute('aria-label', C.asciiText(`Decay scheme of ${C.plainName(sel.z, sel.a, sel.k, nuc)}: ${blocks.map((b) => `${C.modeText(b.mode)} to ${plural(b.view.levels.length, 'level', 'levels')} of ${C.plainName(b.z, b.a, 0, b.nuc)}, ${plural(b.view.rays.length, 'gamma ray', 'gamma rays')} drawn`).join('; ')}`));
+    svg.setAttribute('aria-label', C.asciiText(`Decay scheme of ${other ? other.full : C.plainName(sel.z, sel.a, sel.k, nuc)}: ${blocks.map((b) => `${C.modeText(b.mode)} to ${plural(b.view.levels.length, 'level', 'levels')} of ${C.plainName(b.z, b.a, 0, b.nuc)}, ${plural(b.view.rays.length, 'gamma ray', 'gamma rays')} drawn`).join('; ')}`));
     zoom.fit(drawn, [state.source.key, keyOf(sel), on.list.join('+'), state.scheme.min].join('|'));
     $('nzSchemeNote').innerHTML = `<ul>${notes(nuc).map((n) => `<li>${n}</li>`).join('')}</ul>`;
   }
@@ -193,7 +213,6 @@
 
   function empty(html) {
     drawn = null;
-    decays = [];
     blocks = [];
     pinned = null;
     svg.replaceChildren();
@@ -202,53 +221,60 @@
     $('nzSchemeEmpty').innerHTML = html;
   }
 
-  /* A state with no decay to draw: why, and for a daughter the decays whose schemes have its levels. */
+  /* A state with no decay of its own on show: why, the decays that are not of it by itself, and for a daughter the decays whose schemes have its levels. */
   function nothing({ z, a, k }) {
-    const nuc = state.idx.get(z, a), st = nuc.s[k];
+    const st = nucOf(z, a).s[k];
     const who = nameHere(z, a, k);
     const html = [], also = on.bare ? ` ${bareText()}` : '';
     if (st && st.st) html.push(`<h2>${who} is stable</h2><p>There is no decay to draw.${also}</p>`);
     else {
       html.push(`<h2>No scheme of the decay of ${who}</h2><p>${fission
         ? `This database gives only its spontaneous fission, fragment by fragment: the Radiation tab has the γ rays of each.${also}`
-        : on.bare ? bareText() : 'None of this database’s decay data sets gives radiation that could be tied to this state alone.'}</p>`);
+        : on.bare ? bareText() : noRadiation({ z, a, k }, decays)}</p>`);
     }
+    if (decays.length) html.push(`<p>The database also has:</p><div class="nz-decays" role="group" aria-label="Decays that are not of this state by itself">${decays.map(decayButton).join('')}</div>`);
     if (before.length) html.push(`<p>${before.length === 1 ? 'The decay that leads to it, with its levels and γ rays, is that of' : 'The decays that lead to it, with its levels and γ rays, are those of'} ${before.map((p) => nucLink(p.z, p.a, p.k)).join(', ')}.</p>`);
     empty(html.join(''));
   }
 
-  /* The state's decays, on the bar: names to read, and where there are several, to press. */
+  /* A decay's name: how, to what, and its share; two alike are numbered. One that is not of the state by itself says of what it is. */
+  function decayLabel(d, i) {
+    const to = `<b>${supHtml(C.modeText(d.mode))}</b>${d.side === 'own' ? '' : ` → ${supHtml(C.plainName(d.z, d.a, 0, d.nuc))}`}`;
+    if (d.other) return `${to} ${supHtml(d.who.tag)}`;
+    const alike = decays.filter((x) => !x.other && x.mode === d.mode && x.z === d.z && x.a === d.a);
+    return `${to}${Number.isFinite(d.pct) ? ` ${supHtml(C.pctText(d.pct))}` : ''}${alike.length > 1 ? ` (${alike.indexOf(d) + 1})` : ''}`;
+  }
+  /* Between the state's own and those that are not of it by itself, a gap. */
+  const decayButton = (d, i) => `${d.other && i && !decays[i - 1].other ? '<span class="nz-decay-gap"></span>' : ''}<button type="button" class="nz-decay" data-on-click="nz:schemeDecay" data-i="${i}" aria-pressed="${on.list.includes(i)}">${decayLabel(d, i)}</button>`;
+
+  /* The state's decays, on the bar: names to read, and where there is a choice, to press. */
   function drawDecays() {
-    const box = $('nzSchemeDecays');
-    const same = (d, i) => decays.filter((x, j) => j < i && x.mode === d.mode && x.z === d.z && x.a === d.a).length;
-    const label = (d, i) => {
-      const twice = decays.some((x, j) => j !== i && x.mode === d.mode && x.z === d.z && x.a === d.a);
-      return `<b>${supHtml(C.modeText(d.mode))}</b>${d.side === 'own' ? '' : ` → ${supHtml(C.plainName(d.z, d.a, 0, d.nuc))}`}${Number.isFinite(d.pct) ? ` ${supHtml(C.pctText(d.pct))}` : ''}${twice ? ` (${same(d, i) + 1})` : ''}`;
-    };
-    if (decays.length === 1) { box.innerHTML = `<span class="nz-decay">${label(decays[0], 0)}</span>`; return; }
-    box.innerHTML = decays.map((d, i) => `<button type="button" class="nz-decay" data-on-click="nz:schemeDecay" data-i="${i}" aria-pressed="${on.list.includes(i)}">${label(d, i)}</button>`).join('');
+    $('nzSchemeDecays').innerHTML = decays.length === 1 && decays[0].here ? `<span class="nz-decay">${decayLabel(decays[0], 0)}</span>` : decays.map(decayButton).join('');
   }
 
-  /* A decay pressed: drawn too, in place of one on the same side; pressed again it goes, unless it is the only one. */
+  /* A decay pressed: drawn too, in place of one on the same side; pressed again it goes, unless it is the only one. An isomeric
+     transition is drawn by itself, and so is a decay that is not of the state by itself: pressed again, the state's own are back. */
   function pickDecay(i) {
     const d = decays[i];
     if (!d) return;
     on.bare = '';
-    if (on.list.includes(i)) {
-      if (on.list.length > 1) on.list = on.list.filter((j) => j !== i);
-    } else {
-      on.list = d.side === 'own' ? [i] : on.list.filter((j) => decays[j].side !== d.side && decays[j].side !== 'own').concat(i);
-    }
-    draw(state.sel, scroll.clientWidth - 24);
+    if (!on.list.includes(i)) {
+      on.list = d.other || d.side === 'own' ? [i] : on.list.filter((j) => !decays[j].other && decays[j].side !== d.side && decays[j].side !== 'own').concat(i);
+    } else if (d.other) on.list = first(roomNow());
+    else if (on.list.length > 1) on.list = on.list.filter((j) => j !== i);
+    show(state.sel);
     /* The buttons are drawn again: the keyboard stays on the one pressed. */
-    const again = $('nzSchemeDecays').querySelector(`[data-i="${i}"]`);
+    const again = (on.list.length ? $('nzSchemeDecays') : $('nzSchemeEmpty')).querySelector(`button[data-i="${i}"]`);
     if (again) again.focus();
   }
 
-  /* Said in the drawing itself, so that a saved one says it too. */
+  /* Said in the drawing itself, so that a saved one says it too: of two decays with intensities of two kinds, which is which. */
   function caption(sel, nuc) {
-    const per = blocks.some((b) => b.scheme.relative) ? 'relative γ-ray intensities' : `γ rays per 100 decays of ${C.plainName(sel.z, sel.a, sel.k, nuc)}`;
-    return [`Energies in keV, ${per}. Levels are not to scale.`, `${state.source.label}: ${blocks.map((b) => b.rad.dsid).join('; ')}`];
+    const other = otherDrawn();
+    const per = ({ scheme: s }) => (s.shares ? 'γ rays relative to the others from the same level' : s.relative ? 'relative γ-ray intensities' : `γ rays per 100 decays of ${other ? other.full : C.plainName(sel.z, sel.a, sel.k, nuc)}`);
+    const all = blocks.map(per);
+    const says = new Set(all).size === 1 ? all[0] : blocks.map((b, i) => `${C.modeText(b.mode)}: ${all[i]}`).join('; ');
+    return [`Energies in keV, ${says}. Levels are not to scale.`, `${state.source.label}: ${blocks.map((b) => b.rad.dsid).join('; ')}`];
   }
 
   /* Under the drawing: how much of the decay is in it, and what is not. */
@@ -258,17 +284,23 @@
     for (const b of blocks) {
       const s = b.scheme, v = b.view;
       const who = blocks.length > 1 ? `<b>${supHtml(C.modeText(b.mode))}</b>: ` : '';
+      if (b.who) out.push(`${who}${supHtml(b.who.text)}`);
       const all = s.rays.length, some = v.rays.length;
       if (!all) out.push(`${who}No γ ray is placed in the scheme.`);
       else if (some === all) out.push(`${who}${all === 1 ? 'The only γ ray placed in the scheme is' : `${all === 2 ? 'Both' : `All ${count(all)}`} γ rays placed in the scheme are`} drawn.`);
-      else out.push(`${who}${count(some)} of ${count(all)} γ rays and ${count(v.levels.length)} of ${count(s.levels.length)} levels are drawn: the γ rays of ${s.relative ? `a relative intensity of ${v.min}` : supHtml(`${C.pctText(v.min).replace(' ', NBSP)} of the decays`)} or more, and from every level at least the strongest.`);
+      else {
+        const which = v.low ? 'the lowest levels, with every γ ray that leaves them'
+          : `the γ rays of ${s.relative ? `a relative intensity of ${v.min}` : supHtml(`${C.pctText(v.min).replace(' ', NBSP)} of the decays`)} or more, and from every level at least the strongest`;
+        out.push(`${who}${count(some)} of ${count(all)} γ rays and ${count(v.levels.length)} of ${count(s.levels.length)} levels are drawn: ${which}.`);
+      }
       const more = [];
       if (s.loose.length) more.push(`${plural(s.loose.length, 'γ ray', 'γ rays')} the data set does not place`);
       if (s.lost) more.push(`${plural(s.lost, 'γ ray', 'γ rays')} whose final level the energy does not settle`);
       if (more.length) out.push(`${who}Not in the scheme: ${more.join(', and ')}. The Radiation tab lists them all.`);
-      if (s.relative) out.push(`${who}The data set gives no normalisation for its γ rays, so their intensities are relative.`);
+      if (s.relative) out.push(`${who}${relativeText(s.shares)}`);
     }
     if (blocks.some((b) => b.view.rays.length > 1)) out.push('A thick arrow is a γ ray of at least a tenth of the strongest, a thin one of less than a hundredth; a dashed one has no intensity in the file.');
+    if (otherDrawn()) return out;
     if (fission) out.push('Its spontaneous fission is not drawn: ENSDF files that fragment by fragment, and the Radiation tab has the γ rays of each.');
     else if ((nuc.s[state.sel.k].br || []).some((b) => b[0] === 'SF')) out.push('Its spontaneous fission is not drawn.');
     return out;
@@ -293,7 +325,7 @@
     const r = s.rays[what.ray];
     const [e, de, i, di, mult] = r.row;
     const { box, line } = card(`γ ${withUnc(DOM.energyText(e, de), de)} keV`);
-    line(i ? `${withUnc(i, di)} ${s.relative ? '(relative intensity)' : 'per 100 decays'}` : 'no intensity in the file');
+    line(i ? `${withUnc(i, di)} ${s.shares ? '(relative to the others from the level)' : s.relative ? '(relative intensity)' : 'per 100 decays'}` : 'no intensity in the file');
     if (mult) line(mult);
     line(`from the level at ${levelText(s.levels[r.from])} to ${levelText(s.levels[r.to])}`);
     const c = SCH.cascade(s, what.ray);
@@ -324,7 +356,7 @@
   /* ---------------------------------------------------------------------
      The scheme saved
      --------------------------------------------------------------------- */
-  const fileName = (ext) => `decay-scheme-${C.name(state.sel.z, state.sel.a, state.sel.k, state.idx.get(state.sel.z, state.sel.a)).key}.${ext}`;
+  const fileName = (ext) => `decay-scheme-${C.name(state.sel.z, state.sel.a, state.sel.k, nucOf(state.sel.z, state.sel.a)).key}${otherDrawn() ? SCH.tagForFile(otherDrawn()) : ''}.${ext}`;
 
   function saveSvg() {
     if (drawn) download(fileName('svg'), DOM.drawingFile(svg), 'image/svg+xml');
@@ -364,20 +396,19 @@
       ] },
       { heading: 'Which are drawn', text: [
         'A state may decay in more ways than one. Each is on the bar with its share; two are drawn together where one goes to the left and the other to the right.',
+        'Last on the bar come decays that are not of this state by itself: of two isomers measured together, or of a level that is not among the states listed here. One of them is drawn alone, and the line under the drawing says what it is of. Pressed again, it gives way to the state’s own.',
         '**The strongest** draws as many γ rays as can be read, cut at a round intensity that the line under the drawing names. Every level that is reached has its way down drawn, even where that is weaker.',
+        'Some data sets give each γ ray only relative to the others from the same level, which does not say which are the strongest of the decay. Of those the lowest levels are drawn, with every γ ray that leaves them.',
       ] },
       { heading: 'Where a ray ends', text: 'ENSDF files a γ ray under the level it leaves and seldom says where it ends. That is worked out from its energy, with the recoil of the nucleus, or taken from the same γ ray in the daughter’s adopted data.' },
-      { heading: 'Not drawn', text: [
-        'X-rays and conversion electrons, which are not records in ENSDF; γ rays the evaluators could not place; and spontaneous fission, which has its own data set for each fragment.',
-        'A data set measured on two isomers together, or on a state that is not among those listed here: its radiation cannot be tied to one of them.',
-      ] },
+      { heading: 'Not drawn', text: 'X-rays and conversion electrons, which are not records in ENSDF; γ rays the evaluators could not place; and spontaneous fission, which has its own data set for each fragment.' },
     ],
     more: { label: 'The decay scheme', id: 'nzHelpScheme' },
   };
 
   registerActions({
     'nz:schemeDecay': (ev, el) => pickDecay(+el.dataset.i),
-    'nz:schemeMin': (ev, el) => { state.scheme.min = el.value === '' ? null : +el.value; if (decays.length) draw(state.sel, scroll.clientWidth - 24); saveState(); },
+    'nz:schemeMin': (ev, el) => { state.scheme.min = el.value === '' ? null : +el.value; if (drawn) draw(state.sel, roomNow()); saveState(); },
     'nz:schemeAgain': () => renderScheme(),
     'nz:schemeZoomIn': () => zoom.zoomIn(),
     'nz:schemeZoomOut': () => zoom.zoomOut(),
