@@ -1,13 +1,15 @@
 # Tests for SimpleFunctions.html
 
-Two of them. `test-model.js` is the arithmetic and the file readers and needs
-only Node; `test-ui.py` is the page and needs the server and browser of
-`../../rb/tests/README.md` (other ports with `SF_HTTP_PORT` and `SF_CDP_PORT`).
+Three of them. `test-model.js` is the arithmetic and `test-rules.js` what the
+page does with what is typed, opened and calculated; both need only Node.
+`test-ui.py` is the page itself and needs the server and browser of
+`../../rb/tests/README.md`.
 
     node simplefunctions/tests/test-model.js [--verbose]
-    python3 simplefunctions/tests/test-ui.py
+    node simplefunctions/tests/test-rules.js [--verbose] [part ...]
+    python3 simplefunctions/tests/test-ui.py [part ...]
 
-Both exit 0 when every check passes.
+Each exits 0 when every check passes.
 
 ## What test-model.js checks, and against what
 
@@ -40,7 +42,11 @@ to 2e-14; the Latin hypercube's strata; the same seed giving the same
 realisations and another giving others; editing one constant moving only its
 own draws; the mean and spread of a sampled constant; the groundwater draws;
 fixed constants giving the deterministic answer; percentiles as NumPy's;
-the KS distance and Spearman ρ at their limits; the distribution fits.
+the KS distance and its p-value, and the normal and skew-normal fits, against
+SciPy; Spearman ρ at its limits; the random numbers of a seed, and three runs,
+pinned, so that a seed goes on giving the results it gave.
+
+**A sweep** is the calculation at each of its points.
 
 **Files.** The PSAR groundwater header, semicolons and decimal commas, a
 missing value, a table without the columns; a CSOL MAT file written and read
@@ -61,18 +67,54 @@ writes `local/` (git-ignored), and test-model.js then also checks:
 * the distributions over the 6916 PSAR groundwaters against the PSAR CSOL,
   by the two-sample Kolmogorov–Smirnov test, for all 20 elements.
 
+## What test-rules.js checks
+
+A part to each file of `../js/` that has no page in it; a number after the
+command runs that part only.
+
+1. `sf-number.js`: decimal commas, real minuses, powers of ten, values below
+   a limit; every number printed reads back as itself.
+2. `sf-chem.js`: formulas and reactions, and names that are no formula.
+3. `sf-io.js`: what parts the cells of a text, encodings, remarks, row
+   numbers; an Excel workbook, through a stand-in for the library that unpacks
+   it.
+4. `sf-table.js`: headings as laboratories write them, units given and
+   guessed, what a weight is of, rows left out and why.
+5. `sf-water.js`: ionic strength, free HCO3- and charge balance, against
+   values worked out by hand.
+6. `sf-results.js`: percentiles and their confidence limits, histograms,
+   correlations, comparisons.
+7. `sf-case.js`: a case written and read back, by file and by link; what is
+   refused. Two links are kept as text: they have to stay readable.
+8. `sf-jobs.js`: the long calculations in steps give what they give at once.
+
 ## What test-ui.py checks
 
-That a first visit loads the in-range TR-10-61 waters and runs them in the
-worker; that the variability split adds its two runs, tabulates all 20
-elements and gives uranium's spread to the constants; that every tab draws
-without a script error; that Version A on the
-table 3-1 water shows the report's uranium; that an edit marks the results
-stale, a broken reaction is reported, and reset and a new run bring it back;
-that the seven downloads come out with the right first bytes; that the CSOL
-MAT file written by the page reads back as a reference with a KS distance of
-zero for every element; that an (i) opens and closes its panel; and that no
-control is inside a `<summary>` -- a section heading's (i) is in the slot
-before its `<details>`, centred on its line, since Chrome reports any control
-inside a summary (`An interactive element was found within a <summary>
-element`).
+That what is pressed, typed, dropped or pasted reaches the rule, and that what
+the page shows, saves and copies is what the calculation gave: the
+percentiles, correlations and distances are worked out again in the test, from
+the realisations the page saves. Its eighteen parts, each in a browser context
+of its own, can be named to run only those:
+
+* `first`, `settings`: a first visit; the settings, refusals, Run and Stop
+* `summary`, `dist`, `sens`, `samples`, `compare`, `water`, `sweep`, `table`:
+  the tabs, their views and their files
+* `open`, `long`: tables opened and pasted, the box of their columns; many
+  waters
+* `data`, `case`: the thermodynamic data changed, undone and put back; a case
+  by file, link and reload
+* `panel`, `help`: the keyboard, the menus and the edge; the Help and the (i)
+* `phone`, `alone`: a narrow window and a finger; without a worker
+
+| Variable | What it sets |
+|---|---|
+| `SF_HTTP_PORT`, `SF_CDP_PORT` | the ports of the server (8765) and the browser (9222) |
+| `SF_URL` | another address of the page |
+| `SF_AT_ONCE` | how many parts run at the same time (3) |
+| `SF_WAIT` | the most seconds that anything is waited for (60) |
+| `SF_SLOW` | how many times slower the page's thread is made, to try the waits |
+| `SF_STOP` | a part ends at its first failed check, for faults put in on purpose |
+
+In Safari's engine, started with `python3 rb/tests/webkit.py <port>`, set
+`SF_AT_ONCE=1`; the part `phone` needs a finger and is left out there. The page
+is given stand-ins for the clipboard and for saved files.

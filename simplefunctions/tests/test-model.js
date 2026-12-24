@@ -2,6 +2,7 @@
 /* ==========================================================================
    THE SIMPLE FUNCTIONS, AGAINST WHAT THEY ARE SUPPOSED TO REPRODUCE
 
+   The calculation itself; what the page does around it is test-rules.js's.
    Public references only, so this runs from a clean checkout:
 
    1. TR-10-61 (Grivé et al. 2010), table 3-2: the example water of table
@@ -15,7 +16,7 @@
       activity terms written by hand in the SR-Site workbooks except where
       sf-data.js says they differ; the normal quantile; the Latin hypercube;
       seeds and streams; the sulphate mass balance; the statistics; the
-      file readers and the MAT writer.
+      readers of reference solubilities and the MAT writer.
 
    With the SR-Site files on the machine, `python3 make-local-fixtures.py
    <folder>` writes local/ (git-ignored) and this also checks the SR-Site
@@ -194,6 +195,13 @@ const solidLog = (plan, res, el, id) => {
 {
   const P = [[0.5, 0], [0.975, 1.959963984540054], [0.025, -1.959963984540054], [0.999, 3.090232306167813], [1e-10, -6.361340902404056], [0.84134474606854293, 1.0000000000000000]];
   for (const [p, z] of P) near(`normInv(${p})`, M.normInv(p), z, 2e-14);
+  // Far out, by solving erfc(−z/√2)/2 = p with forty digits.
+  for (const [p, z] of [[1e-300, -37.04709629936119924], [1e-100, -21.2734535609653243], [1e-20, -9.262340089798407574], [1e-12, -7.03448382530113193], [1e-6, -4.753424308822898948], [0.05, -1.644853626951472715], [0.3, -0.524400512708040784]]) near(`normInv(${p})`, M.normInv(p) / z, 1, 1e-14);
+  // A seed stands for the same numbers for ever: what a case is worth that somebody was given. These are from the
+  // published generator (sfc32, its seed by cyrb128) written a second time, in another language.
+  const words = M.makeRng(M.streamSeed(1, 'groundwater'));
+  const drawn = Array.from({ length: 10001 }, () => words.next32());
+  check('the random numbers of a seed are the ones they are', [...drawn.slice(0, 4), drawn[10000]].join() === '458998760,2126038082,3551578471,3904799535,78393570', [...drawn.slice(0, 4), drawn[10000]].join());
   const rng = M.makeRng(M.streamSeed(7, 'x'));
   const u = M.uniforms(rng, 1000, true);
   const strata = new Set(Array.from(u, (x) => Math.floor(x * 1000)));
@@ -205,6 +213,21 @@ const solidLog = (plan, res, el, id) => {
   check('the same seed gives the same realisations', a.S.every((col, e) => col.every((x, i) => x === b.S[e][i])));
   const c = M.run(plan, waters, { n: 2000, seed: 6 });
   check('another seed gives others', a.S[12].some((x, i) => x !== c.S[12][i]));
+  // …and the realisations made of them, to the digits that a browser's own powers and logarithms may differ in.
+  const six = D.TR1061_WATERS.slice(0, 6);
+  for (const [cfg, index, S] of [
+    [{ n: 500, seed: 1 }, '3,2,3,4,4,5,0,2,4,2,2,2', [7.117622782478649e-11, 9.845855924567634e-9, 0.000019271162602016093]],
+    [{ n: 500, seed: 1, lhs: false }, '0,4,2,1,2,4,0,5,3,2,0,3', [9.86907023289655e-9, 3.6326117330480227e-10, 0.00012749532499212909]],
+    [{ n: 5, seed: 7, draw: 'randnorep' }, '0,2,1,4,3', [7.41533093638971e-10, 1.431966078740865e-8, 0.00004321130937464656]],
+  ]) {
+    const r = M.run(plan, six, cfg);
+    const got = [r.S[12][0], r.S[12][cfg.n - 1], r.S[0][3]];
+    check(`a run of ${JSON.stringify(cfg)} is the one it is`, Array.from(r.waterIndex.slice(0, 12)).join() === index && got.every((x, i) => Math.abs(x / S[i] - 1) < 1e-9), `${Array.from(r.waterIndex.slice(0, 12))} ${got}`);
+    const SI = Array.from(r.diag.siCalcite);
+    check('…with what is counted along the way', r.diag.overI === Array.from(r.waterIndex).filter((i) => six[i].I > 0.2).length && r.diag.calciteOver === SI.filter((x) => x > 0).length
+      && Math.abs(r.diag.maxSIcalcite - Math.max(...SI)) < 1e-6 && r.diag.failed === 0, JSON.stringify([r.diag.overI, r.diag.calciteOver, r.diag.maxSIcalcite]));
+  }
+  check('one realisation is a run', M.run(plan, six, { n: 1, seed: 1 }).S[12][0] > 0);
   // Editing one constant leaves the draws of every other constant alone.
   const data2 = D.clone(D.SRSITE);
   data2.elements.find((E) => E.el === 'U').species[0].logK = -5.0;
@@ -232,6 +255,35 @@ const solidLog = (plan, res, el, id) => {
   check('…and not more realisations than waters', /at least as many waters/.test(threw), threw);
   const fixed = M.run(plan, waters, { n: 300, seed: 2, draw: 'fixed', fixedWater: 1 });
   check('one water only draws that water throughout', fixed.waterIndex.every((i) => i === 1));
+  check('…the last there is where it would be past the end', M.run(plan, waters, { n: 3, seed: 2, draw: 'fixed', fixedWater: 99 }).waterIndex.every((i) => i === waters.length - 1));
+  // The species in solution at the controlling solid make up the solubility, whichever way the complexes of several metal atoms are counted.
+  for (const polyStoichiometry of [false, true]) {
+    const p = M.compile(D.SRSITE, { polyStoichiometry });
+    const off = six.flatMap((w) => M.evaluateWater(p, w, p.nominal, true).elements).filter((r) => Math.abs(r.speciation.reduce((s, x) => s + (polyStoichiometry ? x.n : 1) * x.conc, 0) / r.S - 1) > 1e-12 || Math.abs(r.speciation.reduce((s, x) => s + x.frac, 0) - 1) > 1e-12);
+    check(`the species add up to the solubility${polyStoichiometry ? ', counted by metal atoms' : ''}`, off.length === 0, off.map((r) => r.el).join());
+  }
+  // A sweep is the calculation at each of its points, from the one end to the other.
+  for (const [key, from, to, at] of [['pH', 6, 10, (x) => x], ['HCO3', -4, -2, (x) => 10 ** x], ['I', 0, 0.2, (x) => x]]) {
+    const e = 12, sw = M.sweep(plan, six[0], e, key, from, to, 5);
+    const each = [0, 1, 2, 3, 4].map((i) => M.evaluateWater(plan, { ...six[0], [key]: at(from + (to - from) * i / 4) }, plan.nominal).elements[e]);
+    check(`a sweep of ${key}`, sw.x.join() === [0, 1, 2, 3, 4].map((i) => from + (to - from) * i / 4).join() && each.every((r, i) => sw.total[i] === Math.log10(r.S) && sw.control[i] === r.control && sw.solids.every((s, k) => s[i] === Math.log10(r.solids[k]))), sw.x.join());
+  }
+  check('the activity term in words', M.qText([1, -2, 1, 0, 0, 0, 0]) === 'q0 − 2·q1 + q2' && M.qText([-1.5, 0, 0, 0, 1, 0, 0]) === '− 1.5·q0 + q4' && M.qText([0, 0, 0, 0, 0, 0, 0]) === '0', M.qText([1, -2, 1, 0, 0, 0, 0]));
+  const parts = M.analyse(plan, six[0]).elements;
+  check('the shares of the uncertainty are each term’s part of the variance, the largest first', parts.every((r) => {
+    const all = r.terms.reduce((s, t) => s + (t.dlogS * plan.sigma[t.param]) ** 2, 0);
+    return Math.abs(Math.sqrt(all) / r.sigma - 1) < 1e-12 && r.terms.every((t, i) => Math.abs(t.fZ - 100 * (t.dlogS * plan.sigma[t.param]) ** 2 / all) < 1e-9 && (!i || t.fZ <= r.terms[i - 1].fZ));
+  }));
+  // A run draws its constants some hundred realisations at a time: they are those of a column drawn at once.
+  for (const [lhs, how] of [[true, 'stratified'], [false, 'plain']]) {
+    const cfg = { n: 1300, seed: 5, lhs, varyTD: true, draw: 'randrep', maxKeptValues: 900 * plan.sigma.filter((s) => s > 0).length };
+    const whole = M.sampleParams(plan, cfg);
+    const r = M.run(plan, waters, cfg);
+    const given = M.run(plan, waters, cfg, null, { cols: whole });
+    check(`the constants kept of a ${how} run are the first of those columns`, r.inputs.n === 900 && r.inputs.index.length === whole.filter(Boolean).length
+      && r.inputs.index.every((p, s) => r.inputs.values[s].length === 900 && r.inputs.values[s].every((x, i) => x === whole[p][i])));
+    check('…and its solubilities are made of them, to the last realisation', r.S.every((S, e) => S.every((x, i) => x === given.S[e][i] && x > 0)));
+  }
   const noTD = M.run(plan, waters, { n: 50, seed: 2, varyTD: false, draw: 'inorder' });
   const det = M.evaluateWater(plan, waters[3], plan.nominal, false);
   check('with the constants fixed a realisation is the deterministic answer', plan.elements.every((E, e) => noTD.S[e][3] === det.elements[e].S));
@@ -249,6 +301,17 @@ const solidLog = (plan, res, el, id) => {
   check('KS distance of a sample to itself is 0', k.D === 0);
   const k2 = M.ks2([1, 2, 3], [4, 5, 6]);
   check('and of disjoint samples 1', k2.D === 1);
+  // The p-values by scipy.special.kolmogorov at (√e + 0.12 + 0.11/√e)·D, e = nm/(n + m).
+  const run = (n, from, step = 1) => Array.from({ length: n }, (_, i) => from + step * i);
+  for (const [a, b, D0, p] of [[run(200, 0), run(200, 20.5), 0.105, 0.20781055046016542], [run(200, 0), run(200, 60.5), 0.305, 1.018350458286809e-08], [run(300, 0), run(80, 0.1, 3.2), 0.15666666666666662, 0.08105902056253159], [run(200, 0), run(200, 5.5), 0.03, 0.9999869363821157]]) {
+    const got = M.ks2(a, b);
+    check(`the KS distance ${D0.toFixed(3)} of ${a.length} and ${b.length} values, and its p-value`, Math.abs(got.D - D0) < 1e-12 && Math.abs(got.p / p - 1) < 1e-6, JSON.stringify(got));
+  }
+  near('ties share the mean of their ranks', M.ranks([3, 1, 2, 2, 5, 2]).join('') === [5, 1, 3, 3, 6, 3].join('') ? 0 : 1, 0, 0);
+  near('the correlation of samples that lean on each other', M.pearson([1, 2, 3, 4], [1, 3, 2, 5]), 5.5 / Math.sqrt(5 * 8.75), 1e-15);
+  check('…and of one that is the same throughout', M.pearson([1, 1, 1], [1, 2, 3]) === 0 && M.pearson([1, 2, 3], [1, 1, 1]) === 0);
+  for (const [x0, p] of [[-1.959963984540054, 0.025], [-4, 3.167124183311986e-05], [0.5, 0.6914624612740131], [3, 0.9986501019683699]]) near(`the normal distribution at ${x0}`, M.normCdf(x0) / p, 1, 2e-7);
+  for (const [x0, p] of [[-7.5, 0.024937248793239393], [-6.9, 0.6394458645333981], [-6.2, 0.6041102217860073]]) near(`the skew-normal density at ${x0}`, M.skewNormalPdf(x0, -7, 0.8, 3) / p, 1, 2e-7);
   const r = M.spearman([[1, 2, 3, 4, 5], [5, 4, 3, 2, 1]], [1, 4, 9, 16, 25]);
   check('Spearman ρ of a monotone relation is ±1', Math.abs(r[0] - 1) < 1e-15 && Math.abs(r[1] + 1) < 1e-15);
   const rng = M.makeRng(M.streamSeed(1, 'fit'));
@@ -260,24 +323,19 @@ const solidLog = (plan, res, el, id) => {
   const sk = Array.from({ length: 4000 }, () => Math.pow(10, Math.abs(M.normInv(rng.uniform()))));
   const g = M.fitDistribution(sk);
   check('a half-normal sample is fitted as skew-normal, α bounded', g.best === 'skew-normal' && g.skew.alpha > 3 && g.skew.alpha < 50, `${g.best} α=${g.skew.alpha}`);
+  // Two skew-normal samples laid out on a grid, ξ + ω(δ|z1| + √(1 − δ²)·z2), and what SciPy fits to them.
+  for (const [xi, om, al, want] of [[-7, 0.8, 3, [-6.988316254950043, 0.7785244964922998, 2.9031883209676685, -1135.7261059727389, -1187.716172182873]], [-5, 1.3, -1.5, [-5.046924519376537, 1.2485984824950933, -1.3926436631053867, -2180.659923047694, -2188.4138804153417]]]) {
+    const q = Array.from({ length: 40 }, (_, i) => M.normInv((i + 0.5) / 40)), de = al / Math.sqrt(1 + al * al);
+    const h = M.fitDistribution(q.flatMap((a) => q.map((b) => 10 ** (xi + om * (de * Math.abs(a) + Math.sqrt(1 - de * de) * b)))));
+    const got = [h.skew.xi, h.skew.omega, h.skew.alpha, h.skew.ll, h.normal.ll];
+    check(`a sample that leans ${al > 0 ? 'to the right' : 'to the left'} is fitted as SciPy fits it`, h.best === 'skew-normal' && got.every((x0, i) => Math.abs(x0 / want[i] - 1) < (i < 3 ? 1e-3 : 1e-6)) && Math.abs(h.skew.aic - (6 - 2 * want[3])) < 1e-2 && Math.abs(h.normal.aic - (4 - 2 * want[4])) < 1e-2, `${got} for ${want}`);
+  }
 }
 
 /* ------------------------------------------------------------------------
    7. Files
    ------------------------------------------------------------------------ */
 (async () => {
-  const csv = 'X(km),Y(km),Z(km),pH,[Ca]tot (m),[Cl]tot (m),[Na]tot (m),[SO4-2]tot (m)**,[Si]tot (m),IS (mol/kg),[HCO3-] (m)*\n'
-    + '1631.69,6700.83,-0.49,7.268,0.03274,0.1454,0.07807,0.003212,0.0001285,0.1917,0.0006949\n'
-    + '1631.68,6699.84,-0.46,7.019,0.02953,0.1211,0.06259,,0.0001291,0.1618,0.001284\n';
-  const g = await IO.readGroundwater({ name: 'gw.csv', text: csv }, { SFModel: M });
-  check('the PSAR groundwater header is recognised', g.waters.length === 1 && g.waters[0].SO4 === 0.003212 && g.waters[0].HCO3 === 0.0006949 && g.waters[0].I === 0.1917, JSON.stringify(g.waters[0]));
-  check('a row with a missing value is left out and counted', g.skipped.length === 1 && g.skipped[0].missing[0] === 'SO4');
-  const semi = 'pH;Ca;Cl;Na;SO4;Si;I;HCO3;Eh (mV);Fe\n7,2;0,023;0,153;0,089;0,0052;1e-4;0,19;0,0022;-140;3,3e-5\n';
-  const s = await IO.readGroundwater({ name: 'gw.txt', text: semi }, { SFModel: M });
-  check('semicolons and decimal commas', s.waters.length === 1 && s.waters[0].pH === 7.2 && s.waters[0].Eh === -140 && s.waters[0].Fe === 3.3e-5, JSON.stringify(s.waters[0]));
-  let threw = '';
-  try { await IO.readGroundwater({ name: 'x.csv', text: 'pH,Ca,Cl\n7,1,1\n' }, { SFModel: M }); } catch (e) { threw = e.message; }
-  check('a table without the needed columns is refused by name', /no column for Na, SO4, Si, I, HCO3/.test(threw), threw);
   const cols = [Float64Array.from([1e-9, 2e-9, 3e-9]), Float64Array.from([1e-5, 2e-5, 3e-5])];
   const bytes = IO.writeMatStructArray('CSOL', ['U', 'Np'], cols, 3);
   const back = IO.solubilitiesFromMat(await IO.readMat(bytes));

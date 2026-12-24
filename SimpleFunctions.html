@@ -29,7 +29,8 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./simplefunctions/css/simplefunctions.css?v=20261223e">
+  <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
+  <link rel="stylesheet" href="./simplefunctions/css/simplefunctions.css?v=20261223">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
@@ -39,32 +40,39 @@
   <div class="content">
     <div class="sf">
       <!-- ===================== the settings column ===================== -->
-      <aside class="sf-side" id="sfSide">
+      <aside class="sf-side" id="sfSide" aria-label="Settings">
+        <!--
+          Each heading and each setting has an (i) at the right-hand edge that
+          opens a panel of what it is and what its choices do; the texts are
+          in sf-ui-topics.js and the slots are filled by kvot-info.js. A
+          heading's (i) is not in its <summary> but before the <details>, in
+          a box that draws it on the summary's line (kvot-info.css says why).
+        -->
         <div class="sf-side-scroll">
 
-          <div class="sf-info-sec">
-            <span class="sf-info-slot" data-info-key="sec:water"></span>
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:water"></span>
             <details class="sf-sec" id="sec-water" open>
               <summary><span class="sf-sec-title">Groundwater</span><span class="sf-count" id="sfWaterCount"></span></summary>
-              <p class="sf-about">A table of groundwater compositions, one per row: pH, total Ca (with Mg), Cl, Na, SO4 and Si, the ionic strength, and the free HCO3-, in mol/kg. Each realisation draws one row.</p>
-              <div class="sf-drop" id="sfDrop">Drop a CSV or Excel table here, or
-                <button type="button" class="sf-btn secondary small" data-on-click="sf:openWater">Open…</button>
+              <div class="sf-actions">
+                <button type="button" class="sf-btn secondary small" data-on-click="sf:openWater">Open a table…</button>
+                <button type="button" class="sf-btn secondary small" data-on-click="sf:pasteWater">Paste…</button>
               </div>
-              <input type="file" id="sfWaterFile" accept=".csv,.txt,.tsv,.dat,.xlsx,.xlsm,.json" hidden data-on-change="sf:waterChosen">
+              <input type="file" id="sfWaterFile" accept=".csv,.txt,.tsv,.dat,.prn,.sel,.xlsx,.xlsm,.json" hidden data-on-change="sf:filesChosen">
               <div class="sf-row">
-                <div class="sf-label-line"><label for="sfExample">Built-in example</label><span class="sf-info-slot" data-info-key="set:example"></span></div>
+                <div class="sf-label-line"><label for="sfExample">Built-in example</label><span class="kvot-info-slot" data-info-key="set:example"></span></div>
                 <select id="sfExample" data-on-change="sf:chooseExample">
-                  <option value="">— choose —</option>
+                  <option value="">none</option>
                   <option value="tr1061range">TR-10-61 waters in the tool’s range (6)</option>
                   <option value="tr1061">TR-10-61 reference waters (all 12, table A-1)</option>
                   <option value="tr1061ex">TR-10-61 example water (table 3-1)</option>
                 </select>
               </div>
-              <ul class="sf-files" id="sfTableInfo"></ul>
-              <label class="sf-check" id="sfAddMgRow" hidden><input type="checkbox" id="sfAddMg" checked data-on-change="sf:addMgChanged"><span>Add Mg to Ca<span class="sf-desc">The Simple Functions have no Mg: [Ca]tot stands for Ca + Mg.</span></span></label>
+              <div id="sfTableCard"></div>
+              <div class="sf-check-line" id="sfAddMgRow" hidden><label class="sf-check"><input type="checkbox" id="sfAddMg" data-on-change="sf:addMgChanged"><span>Add Mg to Ca</span></label><span class="kvot-info-slot" data-info-key="set:addMg"></span></div>
               <div class="sf-row">
-                <div class="sf-label-line"><label for="sfVersion">Redox and iron</label><span class="sf-info-slot" data-info-key="set:version"></span></div>
-                <select id="sfVersion" data-on-change="sf:optionChanged" data-key="version">
+                <div class="sf-label-line"><label for="sfVersion">Redox and iron</label><span class="kvot-info-slot" data-info-key="set:version"></span></div>
+                <select id="sfVersion" data-on-change="sf:optionChanged" data-option="version">
                   <option value="B">Version B: magnetite/goethite (SR-Site, PSAR)</option>
                   <option value="A">Version A: Eh and [Fe]tot from the table</option>
                 </select>
@@ -72,23 +80,23 @@
             </details>
           </div>
 
-          <div class="sf-info-sec">
-            <span class="sf-info-slot" data-info-key="sec:sampling"></span>
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:sampling"></span>
             <details class="sf-sec" id="sec-sampling" open>
               <summary><span class="sf-sec-title">Sampling</span></summary>
               <div class="sf-inline">
                 <div class="sf-row">
-                  <div class="sf-label-line"><label for="sfN">Realisations</label><span class="sf-info-slot" data-info-key="set:n"></span></div>
-                  <input id="sfN" type="text" inputmode="numeric" data-on-change="sf:runSettingChanged" data-key="n">
+                  <div class="sf-label-line"><label for="sfN">Realisations</label><span class="kvot-info-slot" data-info-key="set:n"></span></div>
+                  <input id="sfN" type="text" inputmode="numeric" autocomplete="off" data-on-change="sf:runSetting" data-setting="n">
                 </div>
                 <div class="sf-row">
-                  <div class="sf-label-line"><label for="sfSeed">Seed</label><span class="sf-info-slot" data-info-key="set:seed"></span></div>
-                  <input id="sfSeed" type="text" inputmode="numeric" data-on-change="sf:runSettingChanged" data-key="seed">
+                  <div class="sf-label-line"><label for="sfSeed">Seed</label><span class="kvot-info-slot" data-info-key="set:seed"></span></div>
+                  <input id="sfSeed" type="text" inputmode="numeric" autocomplete="off" data-on-change="sf:runSetting" data-setting="seed">
                 </div>
               </div>
               <div class="sf-row">
-                <div class="sf-label-line"><label for="sfDraw">Groundwater draw</label><span class="sf-info-slot" data-info-key="set:draw"></span></div>
-                <select id="sfDraw" data-on-change="sf:runSettingChanged" data-key="draw">
+                <div class="sf-label-line"><label for="sfDraw">Groundwater draw</label><span class="kvot-info-slot" data-info-key="set:draw"></span></div>
+                <select id="sfDraw" data-on-change="sf:runSetting" data-setting="draw">
                   <option value="randrep">at random, with replacement (SR-Site)</option>
                   <option value="randnorep">at random, without replacement</option>
                   <option value="inorder">in table order</option>
@@ -96,49 +104,57 @@
                 </select>
               </div>
               <div class="sf-row" id="sfFixedRow" hidden>
-                <div class="sf-label-line"><label for="sfFixedWater">The water</label></div>
-                <select id="sfFixedWater" data-on-change="sf:runSettingChanged" data-key="fixedWater"></select>
+                <label for="sfFixed" id="sfFixedLabel">The water</label>
+                <select id="sfFixed" data-on-change="sf:fixedWater"></select>
+                <input id="sfFixedAt" type="text" inputmode="numeric" autocomplete="off" aria-labelledby="sfFixedLabel" data-on-change="sf:fixedWater" hidden>
               </div>
-              <div class="sf-check-line"><label class="sf-check"><input type="checkbox" id="sfLhs" data-on-change="sf:runSettingChanged" data-key="lhs"><span>Latin hypercube</span></label><span class="sf-info-slot" data-info-key="set:lhs"></span></div>
-              <div class="sf-check-line"><label class="sf-check"><input type="checkbox" id="sfVaryTD" data-on-change="sf:runSettingChanged" data-key="varyTD"><span>Sample the equilibrium constants</span></label><span class="sf-info-slot" data-info-key="set:varyTD"></span></div>
+              <div class="sf-check-line"><label class="sf-check"><input type="checkbox" id="sfLhs" data-on-change="sf:runSetting" data-setting="lhs"><span>Latin hypercube</span></label><span class="kvot-info-slot" data-info-key="set:lhs"></span></div>
+              <div class="sf-check-line"><label class="sf-check"><input type="checkbox" id="sfVaryTD" data-on-change="sf:runSetting" data-setting="varyTD"><span>Sample the equilibrium constants</span></label><span class="kvot-info-slot" data-info-key="set:varyTD"></span></div>
             </details>
           </div>
 
-          <div class="sf-info-sec">
-            <span class="sf-info-slot" data-info-key="sec:data"></span>
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:data"></span>
             <details class="sf-sec" id="sec-data">
               <summary><span class="sf-sec-title">Thermodynamic data</span><span class="sf-count" id="sfDataCount"></span></summary>
               <p class="sf-about" id="sfDataLabel"></p>
               <div class="sf-actions">
                 <button type="button" class="sf-btn secondary small" data-on-click="sf:tab" data-tab="data">Edit…</button>
-                <button type="button" class="sf-btn secondary small" data-on-click="sf:resetData">Reset to SR-Site</button>
-                <button type="button" class="sf-btn secondary small" data-on-click="sf:saveData">Save data</button>
-                <button type="button" class="sf-btn secondary small" data-on-click="sf:openData">Open data…</button>
+                <button type="button" class="sf-btn secondary small" data-on-click="sf:openData">Open…</button>
+                <button type="button" class="sf-btn secondary small" data-on-click="sf:saveData">Save</button>
+                <button type="button" class="sf-btn secondary small" id="sfResetData" data-on-click="sf:resetData" hidden>Back to SR-Site’s</button>
               </div>
-              <input type="file" id="sfDataFile" accept=".json" hidden data-on-change="sf:dataChosen">
-              <p class="sf-muted">The SR-Site workbooks as they calculated, unless you tick:</p>
-              <div class="sf-check-line"><label class="sf-check"><input type="checkbox" id="sfReactionTerms" data-on-change="sf:optionChanged" data-key="reactionTerms"><span>Every term from the reactions</span></label><span class="sf-info-slot" data-info-key="set:reactionTerms"></span></div>
-              <div class="sf-check-line"><label class="sf-check"><input type="checkbox" id="sfPoly" data-on-change="sf:optionChanged" data-key="polyStoichiometry"><span>Count a polynuclear complex by its metal atoms</span></label><span class="sf-info-slot" data-info-key="set:poly"></span></div>
-              <div class="sf-check-line"><label class="sf-check"><input type="checkbox" id="sfRaOH" data-on-change="sf:optionChanged" data-key="singleRaOH"><span>Sample Ra(OH)+ once</span></label><span class="sf-info-slot" data-info-key="set:raoh"></span></div>
-              <div class="sf-check-line"><label class="sf-check"><input type="checkbox" id="sfEh" data-on-change="sf:optionChanged" data-key="ehExact"><span>Eh with RT ln10/F = 0.05916 V</span></label><span class="sf-info-slot" data-info-key="set:eh"></span></div>
-              <div class="sf-check-line"><label class="sf-check"><input type="checkbox" id="sfAnalogue" data-on-change="sf:optionChanged" data-key="analogueDraws"><span>Cm drawn with the Am numbers</span></label><span class="sf-info-slot" data-info-key="set:analogue"></span></div>
+              <input type="file" id="sfDataFile" accept=".json" hidden data-on-change="sf:filesChosen">
+              <p class="sf-muted">As the SR-Site workbooks calculated, unless ticked:</p>
+              <div class="sf-check-line"><label class="sf-check"><input name="reactionTerms" type="checkbox" data-on-change="sf:optionChanged" data-option="reactionTerms"><span>Every term from the reactions</span></label><span class="kvot-info-slot" data-info-key="set:reactionTerms"></span></div>
+              <div class="sf-check-line"><label class="sf-check"><input name="polyStoichiometry" type="checkbox" data-on-change="sf:optionChanged" data-option="polyStoichiometry"><span>Count a polynuclear complex by its metal atoms</span></label><span class="kvot-info-slot" data-info-key="set:poly"></span></div>
+              <div class="sf-check-line"><label class="sf-check"><input name="singleRaOH" type="checkbox" data-on-change="sf:optionChanged" data-option="singleRaOH"><span>Sample Ra(OH)<sup>+</sup> once</span></label><span class="kvot-info-slot" data-info-key="set:raoh"></span></div>
+              <div class="sf-check-line"><label class="sf-check"><input name="ehExact" type="checkbox" data-on-change="sf:optionChanged" data-option="ehExact"><span>Eh with RT ln10/F = 0.05916 V</span></label><span class="kvot-info-slot" data-info-key="set:eh"></span></div>
+              <div class="sf-check-line"><label class="sf-check"><input name="analogueDraws" type="checkbox" data-on-change="sf:optionChanged" data-option="analogueDraws"><span>Cm drawn with the Am numbers</span></label><span class="kvot-info-slot" data-info-key="set:analogue"></span></div>
             </details>
           </div>
 
-          <div class="sf-info-sec">
-            <span class="sf-info-slot" data-info-key="sec:output"></span>
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:output"></span>
             <details class="sf-sec" id="sec-output">
               <summary><span class="sf-sec-title">Output</span></summary>
               <div class="sf-row">
-                <div class="sf-label-line"><label for="sfUnits">Units</label></div>
+                <label for="sfUnits">Solubilities in</label>
                 <select id="sfUnits" data-on-change="sf:unitsChanged">
-                  <option value="molkg">mol/kg water (as the tool and CSOL)</option>
+                  <option value="molkg">mol/kg water</option>
                   <option value="molm3">mol/m³ (× 1000)</option>
                 </select>
               </div>
               <div class="sf-row">
-                <div class="sf-label-line"><label for="sfLimit">“Not solubility limited” above<span class="sf-unit">mol/kg</span></label><span class="sf-info-slot" data-info-key="set:limit"></span></div>
-                <input id="sfLimit" type="text" inputmode="decimal" data-on-change="sf:optionChanged" data-key="limit">
+                <div class="sf-label-line"><label for="sfLimit">“Not solubility limited” above<span class="sf-unit">mol/kg</span></label><span class="kvot-info-slot" data-info-key="set:limit"></span></div>
+                <input id="sfLimit" type="text" inputmode="decimal" autocomplete="off" data-on-change="sf:limitChanged">
+              </div>
+              <div class="sf-row">
+                <div class="sf-label-line"><label for="sfDecimal">Decimal mark in CSV and copies</label><span class="kvot-info-slot" data-info-key="set:decimal"></span></div>
+                <select id="sfDecimal" data-view="output.decimal" data-on-change="sf:view">
+                  <option value="point">point, commas between the cells</option>
+                  <option value="comma">comma, semicolons between the cells</option>
+                </select>
               </div>
             </details>
           </div>
@@ -146,334 +162,705 @@
 
         <div class="sf-side-foot">
           <div class="sf-actions">
-            <button type="button" class="sf-btn" id="sfRun" data-on-click="sf:run">Run</button>
-            <button type="button" class="sf-btn secondary small" id="sfCancel" data-on-click="sf:cancel" hidden>Stop</button>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:saveCase">Save case</button>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:openCase">Open case…</button>
-            <input type="file" id="sfCaseFile" accept=".json" hidden data-on-change="sf:caseChosen">
+            <button type="button" class="sf-btn" id="sfRun" data-on-click="sf:run" title="Ctrl+Enter, ⌘ Enter">Run</button>
+            <button type="button" class="sf-btn secondary" id="sfStop" data-on-click="sf:stop" hidden>Stop</button>
+            <button type="button" class="sf-btn secondary small sf-menu-btn" popovertarget="sfCaseMenu" aria-haspopup="menu">Case</button>
+            <div class="sf-menu" id="sfCaseMenu" popover role="menu" aria-label="Case">
+              <button type="button" class="sf-menu-item" role="menuitem" data-on-click="sf:openCase" data-hint="a file saved here">Open…</button>
+              <button type="button" class="sf-menu-item" role="menuitem" data-on-click="sf:saveCase" data-hint="settings, waters and data">Save to a file</button>
+              <button type="button" class="sf-menu-item" role="menuitem" data-on-click="sf:linkCase" data-hint="opens this page so">Copy a link</button>
+            </div>
+            <span class="kvot-info-slot" data-info-key="side:case"></span>
+            <button type="button" class="sf-btn secondary small sf-side-more" id="sfSideMore" data-on-click="sf:sideMore" aria-expanded="false" aria-controls="sfSide">Settings</button>
           </div>
+          <input type="file" id="sfCaseFile" accept=".json" hidden data-on-change="sf:filesChosen">
           <div class="sf-progress" id="sfProgress" hidden><div class="sf-progress-bar" id="sfProgressBar"></div></div>
           <div class="sf-status" id="sfStatus" role="status" aria-live="polite">Loading…</div>
         </div>
       </aside>
 
-      <div class="sf-resize" id="sfResize" role="separator" aria-orientation="vertical" aria-label="Drag to resize the panel; double-click to reset"></div>
+      <div class="sf-resize" id="sfResize" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="sfSide" aria-label="The width of the settings"></div>
 
       <!-- ========================= the work area ======================== -->
       <main class="sf-main">
         <div class="sf-tabbar">
           <span class="kvot-fullwin-home"></span>
-          <div class="sf-tabs" role="tablist">
-            <button type="button" class="active" data-tab="summary" data-on-click="sf:tab">Summary</button>
-            <button type="button" data-tab="water" data-on-click="sf:tab">One water</button>
-            <button type="button" data-tab="dist" data-on-click="sf:tab">Distributions</button>
-            <button type="button" data-tab="sens" data-on-click="sf:tab">Sensitivity</button>
-            <button type="button" data-tab="sweep" data-on-click="sf:tab">Sweep</button>
-            <button type="button" data-tab="compare" data-on-click="sf:tab">Compare</button>
-            <button type="button" data-tab="data" data-on-click="sf:tab">Data</button>
-            <button type="button" data-tab="samples" data-on-click="sf:tab">Samples</button>
-            <button type="button" data-tab="help" data-on-click="sf:tab">Help</button>
+          <div class="sf-tabs-wrap">
+            <button type="button" class="sf-tabs-go back" id="sfTabsBack" data-on-click="sf:tabsOn" data-by="-1" tabindex="-1" aria-hidden="true" hidden><svg viewBox="0 0 10 14" width="8" height="12" aria-hidden="true"><path d="M8 1 2 7l6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <div class="sf-tabs" role="tablist" aria-label="Views" data-on-keydown="sf:tabsKey">
+              <button type="button" data-tab="summary" data-on-click="sf:tab">Summary</button>
+              <button type="button" data-tab="dist" data-on-click="sf:tab">Distributions</button>
+              <button type="button" data-tab="sens" data-on-click="sf:tab">Sensitivity</button>
+              <button type="button" data-tab="samples" data-on-click="sf:tab">Samples</button>
+              <button type="button" data-tab="compare" data-on-click="sf:tab">Compare</button>
+              <button type="button" class="sf-tabgroup" data-tab="water" data-on-click="sf:tab">One water</button>
+              <button type="button" data-tab="sweep" data-on-click="sf:tab">Sweep</button>
+              <button type="button" class="sf-tabgroup" data-tab="table" data-on-click="sf:tab">Groundwater</button>
+              <button type="button" data-tab="data" data-on-click="sf:tab">Data</button>
+              <button type="button" class="sf-tabgroup" data-tab="help" data-on-click="sf:tab">Help</button>
+            </div>
+            <button type="button" class="sf-tabs-go on" id="sfTabsOn" data-on-click="sf:tabsOn" data-by="1" tabindex="-1" aria-hidden="true" hidden><svg viewBox="0 0 10 14" width="8" height="12" aria-hidden="true"><path d="m2 1 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
           </div>
           <span class="kvot-fullwin"></span>
         </div>
 
-        <!-- ---- summary ---- -->
-        <section class="sf-pane sf-summary" data-pane="summary">
-          <div id="sfSummary"></div>
-        </section>
+        <!-- The results are of other settings than the panel has: said over the tabs that show them. -->
+        <div class="sf-stale" id="sfStale" role="status" hidden><span id="sfStaleText"></span>
+          <button type="button" class="sf-btn small" data-on-click="sf:run" data-idle>Run again</button></div>
 
-        <!-- ---- one water ---- -->
-        <section class="sf-pane" data-pane="water" hidden>
+        <!-- ---- summary ---- -->
+        <section class="sf-pane" id="pane-summary" hidden>
+          <p class="sf-empty">Choose a groundwater table on the left, one of your own or a built-in example, and press <em>Run</em>.</p>
           <div class="sf-toolbar">
-            <label>Row <input type="number" id="sfWaterRow" min="1" step="1" style="width:78px" data-on-change="sf:waterPicked"></label>
-            <span class="sf-muted" id="sfWaterRowNote"></span>
-            <label class="sf-check inline"><input type="checkbox" id="sfWaterCustom" data-on-change="sf:waterCustomChanged"><span>edit the composition</span></label>
-            <span class="sf-info-slot" data-info-key="pane:water"></span>
-            <span class="sf-spacer"></span>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:waterCsv">CSV</button>
+            <div class="sf-seg" role="group" aria-label="Show" data-view="summary.show">
+              <button type="button" data-value="table" data-on-click="sf:view">Table</button>
+              <button type="button" data-value="chart" data-on-click="sf:view">Chart</button>
+            </div>
+            <span class="sf-end">
+              <button type="button" class="sf-btn secondary small" id="sfSplit" data-on-click="sf:split" data-idle>Split the variability</button>
+              <button type="button" class="sf-btn secondary small" data-on-click="sf:keepRun">Keep this run</button>
+              <span data-export="summary"></span>
+              <span class="kvot-info-slot" data-info-key="pane:summary"></span>
+            </span>
           </div>
-          <div id="sfWaterForm" class="sf-water-form"></div>
-          <div id="sfWaterOut"></div>
+          <p class="sf-line" id="sfRunLine"></p>
+          <ul class="sf-notes" id="sfNotes"></ul>
+          <div class="sf-toolbar sf-how" id="sfSumHow">
+            <label>Percentiles <select name="summary-set" data-view="summary.set" data-on-change="sf:view">
+              <option value="3">P5, P50, P95</option>
+              <option value="7">P1 to P99, seven of them</option>
+              <option value="all">least to largest, with mean and sd</option>
+              <option value="own">of my own</option>
+            </select></label>
+            <span class="sf-field" id="sfSumOwnWrap" hidden><input type="text" id="sfSumOwn" size="14" autocomplete="off" aria-label="Percentiles, parted by commas" data-on-change="sf:ownPercentiles"></span>
+            <label>as <select name="summary-as" data-view="summary.as" data-on-change="sf:view">
+              <option value="log">log₁₀ S</option>
+              <option value="value">numbers</option>
+            </select></label>
+            <label class="sf-check inline"><input name="summary-limits" type="checkbox" data-view="summary.limits" data-on-change="sf:view"><span>95 % limits of each</span></label>
+          </div>
+          <div class="sf-table-wrap" id="sfSumTable"></div>
+          <div class="plot tall" id="sfChartSum" hidden></div>
+          <p class="sf-muted" id="sfSumFoot"></p>
         </section>
 
         <!-- ---- distributions ---- -->
-        <section class="sf-pane" data-pane="dist" hidden>
+        <section class="sf-pane" id="pane-dist" hidden>
+          <p class="sf-empty">Press <em>Run</em> to see how the solubilities are distributed.</p>
           <div class="sf-toolbar">
-            <label>Element <select id="sfDistEl" data-on-change="sf:distChanged"></select></label>
-            <label>Show
-              <select id="sfDistKind" data-on-change="sf:distChanged">
-                <option value="hist">histogram</option>
-                <option value="cdf">cumulative (CDF)</option>
-                <option value="ccdf">exceedance (1 − CDF)</option>
-              </select>
-            </label>
-            <label class="sf-check inline"><input type="checkbox" id="sfDistPhase" data-on-change="sf:distChanged"><span>by controlling solid</span></label>
-            <label class="sf-check inline"><input type="checkbox" id="sfDistFit" data-on-change="sf:distChanged"><span>fitted distribution</span></label>
-            <label class="sf-check inline" id="sfDistRefRow" hidden><input type="checkbox" id="sfDistRef" checked data-on-change="sf:distChanged"><span>reference</span></label>
-            <span class="sf-info-slot" data-info-key="pane:dist"></span>
+            <div class="sf-seg" role="group" aria-label="Show" data-view="dist.show">
+              <button type="button" data-value="one" data-on-click="sf:view">One element</button>
+              <button type="button" data-value="all" data-on-click="sf:view">All elements</button>
+            </div>
+            <label id="sfDistElWrap">Element <select id="sfDistEl" data-on-change="sf:element"></select></label>
+            <div class="sf-seg" role="group" aria-label="Drawn as" data-view="dist.kind">
+              <button type="button" data-value="hist" data-on-click="sf:view">Histogram</button>
+              <button type="button" data-value="cdf" data-on-click="sf:view">Cumulative</button>
+              <button type="button" data-value="ccdf" data-on-click="sf:view">Exceedance</button>
+            </div>
+            <span class="sf-end">
+              <span data-export="dist"></span>
+              <span class="kvot-info-slot" data-info-key="pane:dist"></span>
+            </span>
           </div>
-          <div class="plot" id="sfChartDist" hidden></div>
+          <div class="sf-toolbar sf-how">
+            <label class="sf-check inline" id="sfDistPhaseWrap"><input name="dist-phase" type="checkbox" data-view="dist.phase" data-on-change="sf:view"><span>by controlling solid</span></label>
+            <label id="sfDistWidthWrap">bins of <select name="dist-width" data-view="dist.width" data-on-change="sf:view">
+              <option value="0.05">0.05</option><option value="0.1">0.1</option><option value="0.2">0.2</option><option value="0.5">0.5</option>
+            </select> log units</label>
+            <label class="sf-check inline"><input name="dist-fit" type="checkbox" data-view="dist.fit" data-on-change="sf:view"><span>fitted distribution</span></label>
+            <label class="sf-check inline" id="sfDistOthersWrap" hidden><input name="dist-others" type="checkbox" data-view="dist.others" data-on-change="sf:view"><span>kept runs and the reference</span></label>
+          </div>
+          <div class="sf-legend" id="sfDistLegend"></div>
+          <div class="plot" id="sfChartDist"></div>
+          <div id="sfChartDistAll" hidden></div>
+          <div class="sf-toolbar sf-how" id="sfDistRead">
+            <span class="sf-field"><label for="sfDistAt">Share above</label> <input type="text" id="sfDistAt" size="9" inputmode="decimal" autocomplete="off" data-on-input="sf:distRead" data-on-change="sf:distRead"> <span id="sfDistAtUnit"></span> <output id="sfDistAbove" for="sfDistAt"></output></span>
+            <span class="sf-field"><label for="sfDistP">Percentile</label> <input type="text" id="sfDistP" size="5" inputmode="decimal" autocomplete="off" data-on-input="sf:distRead" data-on-change="sf:distRead"> <output id="sfDistValue" for="sfDistP"></output></span>
+          </div>
           <div id="sfDistNote"></div>
-          <p class="sf-empty" id="sfDistEmpty">Run the calculation to see the distributions.</p>
         </section>
 
         <!-- ---- sensitivity ---- -->
-        <section class="sf-pane" data-pane="sens" hidden>
+        <section class="sf-pane" id="pane-sens" hidden>
+          <p class="sf-empty">Press <em>Run</em> to see which constants, and which properties of the water, the solubilities follow.</p>
           <div class="sf-toolbar">
-            <label>Element <select id="sfSensEl" data-on-change="sf:sensChanged"></select></label>
-            <label>Show <select id="sfSensTop" data-on-change="sf:sensChanged"><option value="12">12 largest</option><option value="25">25 largest</option><option value="0">all</option></select></label>
-            <span class="sf-info-slot" data-info-key="pane:sens"></span>
+            <div class="sf-seg" role="group" aria-label="Show" data-view="sens.show">
+              <button type="button" data-value="one" data-on-click="sf:view">One element</button>
+              <button type="button" data-value="all" data-on-click="sf:view">All elements</button>
+              <button type="button" data-value="between" data-on-click="sf:view">Between elements</button>
+            </div>
+            <label id="sfSensElWrap">Element <select id="sfSensEl" data-on-change="sf:element"></select></label>
+            <label id="sfSensTopWrap">the <select name="sens-top" data-view="sens.top" data-on-change="sf:view"><option value="12">12 strongest</option><option value="25">25 strongest</option><option value="all">all</option></select></label>
+            <span class="sf-end">
+              <span data-export="sens"></span>
+              <span class="kvot-info-slot" data-info-key="pane:sens"></span>
+            </span>
           </div>
-          <div class="plot" id="sfChartSens" hidden></div>
-          <div id="sfSensTable"></div>
-          <p class="sf-empty" id="sfSensEmpty">Run the calculation with the equilibrium constants sampled to see which of them, and which properties of the water, the solubility follows.</p>
-        </section>
-
-        <!-- ---- sweep ---- -->
-        <section class="sf-pane" data-pane="sweep" hidden>
-          <div class="sf-toolbar">
-            <label>Element <select id="sfSweepEl" data-on-change="sf:sweepChanged"></select></label>
-            <label>against <select id="sfSweepVar" data-on-change="sf:sweepVarChanged"></select></label>
-            <label>from <input type="text" id="sfSweepFrom" style="width:64px" data-on-change="sf:sweepChanged"></label>
-            <label>to <input type="text" id="sfSweepTo" style="width:64px" data-on-change="sf:sweepChanged"></label>
-            <span class="sf-info-slot" data-info-key="pane:sweep"></span>
+          <p class="sf-line" id="sfSensLine"></p>
+          <div class="sf-two" id="sfSensOut">
+            <div id="sfSensTable" class="sf-table-wrap"></div>
+            <div id="sfScatter">
+              <h3 class="sf-h" id="sfScatterHead"></h3>
+              <div class="sf-legend" id="sfScatterLegend"></div>
+              <div class="plot" id="sfChartScatter"></div>
+            </div>
           </div>
-          <div class="plot" id="sfChartSweep"></div>
-          <p class="sf-muted" id="sfSweepNote"></p>
-        </section>
-
-        <!-- ---- compare ---- -->
-        <section class="sf-pane" data-pane="compare" hidden>
-          <div class="sf-toolbar">
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:openRef">Open reference…</button>
-            <input type="file" id="sfRefFile" accept=".mat,.h5,.hdf5,.csv,.txt,.tsv,.xlsx" hidden data-on-change="sf:refChosen">
-            <label>Its units <select id="sfRefUnits" data-on-change="sf:compareChanged"><option value="molkg">mol/kg</option><option value="molm3">mol/m³</option></select></label>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:clearRef">Remove</button>
-            <span class="sf-info-slot" data-info-key="pane:compare"></span>
-            <span class="sf-muted" id="sfRefNote"></span>
-          </div>
-          <div id="sfCompareTable"></div>
-          <div class="plot tall" id="sfChartCompare" hidden></div>
-          <p class="sf-empty" id="sfCompareEmpty">Open a file of reference solubilities — a MATLAB CSOL file of SR-Site or the PSAR, an HDF5 file with one dataset per element, or a table with one column per element — and run the calculation, to compare the two element by element.</p>
-        </section>
-
-        <!-- ---- data ---- -->
-        <section class="sf-pane" data-pane="data" hidden>
-          <div class="sf-toolbar">
-            <label>Show <select id="sfDataEl" data-on-change="sf:dataElChanged"></select></label>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:addRow" data-kind="species" id="sfAddSpecies">Add species</button>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:addRow" data-kind="solid" id="sfAddSolid">Add solid</button>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:resetElement">Reset this element</button>
-            <span class="sf-info-slot" data-info-key="pane:data"></span>
-            <span class="sf-spacer"></span>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:dataCsv">CSV</button>
-          </div>
-          <div id="sfDataIssues"></div>
-          <div class="sf-table-wrap" id="sfDataTable"></div>
         </section>
 
         <!-- ---- samples ---- -->
-        <section class="sf-pane" data-pane="samples" hidden>
+        <section class="sf-pane" id="pane-samples" hidden>
+          <p class="sf-empty">Press <em>Run</em> to see the realisations one by one.</p>
           <div class="sf-toolbar">
-            <span class="sf-muted" id="sfSamplesNote">One row per realisation.</span>
-            <span class="sf-spacer"></span>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:samplesCsv">CSV</button>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:samplesExcel">Excel</button>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:samplesMat" title="A struct array CSOL(1×N), one field per element, as SR-Site and the PSAR stored it">MATLAB (CSOL)</button>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:samplesJson">JSON</button>
-            <button type="button" class="sf-btn secondary small" data-on-click="sf:inputsCsv">Sampled constants</button>
-            <span class="sf-info-slot" data-info-key="pane:samples"></span>
+            <span class="sf-pager" id="sfSamplesPager"></span>
+            <span class="sf-field"><label for="sfGoTo">Go to realisation</label> <input type="text" id="sfGoTo" size="7" inputmode="numeric" autocomplete="off" data-on-change="sf:goTo"></span>
+            <span class="sf-end">
+              <span data-export="samples"></span>
+              <span class="kvot-info-slot" data-info-key="pane:samples"></span>
+            </span>
+          </div>
+          <div class="sf-toolbar sf-how">
+            <label>S as <select name="samples-as" data-view="samples.as" data-on-change="sf:view"><option value="value">numbers</option><option value="log">log₁₀</option></select></label>
+            <label class="sf-check inline"><input name="samples-solids" type="checkbox" data-view="samples.solids" data-on-change="sf:view"><span>with the controlling solids</span></label>
           </div>
           <div class="sf-table-wrap" id="sfSamplesTable"></div>
-          <p class="sf-empty" id="sfSamplesEmpty">Run the calculation to see the realisations.</p>
+        </section>
+
+        <!-- ---- compare ---- -->
+        <section class="sf-pane" id="pane-compare" hidden>
+          <div class="sf-toolbar">
+            <label id="sfCmpWithWrap">The run beside <select id="sfCmpWith" data-on-change="sf:compareWith"></select></label>
+            <div class="sf-seg" id="sfCmpShow" role="group" aria-label="Show" data-view="compare.show">
+              <button type="button" data-value="table" data-on-click="sf:view">Table</button>
+              <button type="button" data-value="chart" data-on-click="sf:view">Chart</button>
+            </div>
+            <span class="sf-end">
+              <button type="button" class="sf-btn secondary small" data-on-click="sf:keepRun">Keep this run</button>
+              <button type="button" class="sf-btn secondary small" data-on-click="sf:openRef">Open a reference…</button>
+              <span data-export="compare"></span>
+              <span class="kvot-info-slot" data-info-key="pane:compare"></span>
+            </span>
+          </div>
+          <input type="file" id="sfRefFile" accept=".mat,.h5,.hdf5,.csv,.txt,.tsv,.xlsx,.xlsm,.json" hidden data-on-change="sf:refChosen">
+          <ul class="sf-kept" id="sfKept"></ul>
+          <div id="sfCmpOut">
+            <p class="sf-line" id="sfCmpLine"></p>
+            <div class="sf-table-wrap" id="sfCmpTable"></div>
+            <div class="plot tall" id="sfChartCmp" hidden></div>
+            <div id="sfCmpSettings"></div>
+          </div>
+          <p class="sf-none" id="sfCmpNone"></p>
+        </section>
+
+        <!-- ---- one water ---- -->
+        <section class="sf-pane" id="pane-water" hidden>
+          <div class="sf-toolbar">
+            <span class="sf-field sf-step"><label for="sfWaterRow">Water</label>
+              <button type="button" class="sf-btn secondary small" data-on-click="sf:waterStep" data-by="-1" aria-label="The water before">‹</button>
+              <input type="text" id="sfWaterRow" size="5" inputmode="numeric" autocomplete="off" data-on-change="sf:waterPicked">
+              <button type="button" class="sf-btn secondary small" data-on-click="sf:waterStep" data-by="1" aria-label="The next water">›</button>
+              <span id="sfWaterOf"></span></span>
+            <label id="sfWaterKWrap" hidden>Constants <select id="sfWaterK" data-on-change="sf:waterConstants"></select></label>
+            <span class="sf-end">
+              <button type="button" class="sf-btn secondary small" id="sfWaterBack" data-on-click="sf:waterBack" hidden>Back to the table’s values</button>
+              <button type="button" class="sf-btn secondary small" id="sfWaterAdd" data-on-click="sf:waterAdd" hidden>Add it to the table</button>
+              <span data-export="water"></span>
+              <span class="kvot-info-slot" data-info-key="pane:water"></span>
+            </span>
+          </div>
+          <div class="sf-water-form" id="sfWaterForm"></div>
+          <div id="sfWaterSaid"></div>
+          <div class="sf-water-out">
+            <div class="sf-table-wrap" id="sfWaterTable"></div>
+            <div id="sfWaterDetail"></div>
+          </div>
+        </section>
+
+        <!-- ---- sweep ---- -->
+        <section class="sf-pane" id="pane-sweep" hidden>
+          <div class="sf-toolbar">
+            <div class="sf-seg" role="group" aria-label="Show" data-view="sweep.show">
+              <button type="button" data-value="one" data-on-click="sf:view">One element</button>
+              <button type="button" data-value="all" data-on-click="sf:view">All elements</button>
+              <button type="button" data-value="species" data-on-click="sf:view">Species</button>
+              <button type="button" data-value="map" data-on-click="sf:view">Map</button>
+            </div>
+            <label id="sfSweepElWrap">Element <select id="sfSweepEl" data-on-change="sf:element"></select></label>
+            <span class="sf-end">
+              <span data-export="sweep"></span>
+              <span class="kvot-info-slot" data-info-key="pane:sweep"></span>
+            </span>
+          </div>
+          <div class="sf-toolbar sf-how" id="sfSweepHow">
+            <span class="sf-field"><label for="sfSweepV">against</label> <select id="sfSweepV" data-on-change="sf:sweepOver"></select>
+              <label for="sfSweepFrom">from</label> <input type="text" id="sfSweepFrom" size="6" autocomplete="off" data-on-change="sf:sweepRange">
+              <label for="sfSweepTo">to</label> <input type="text" id="sfSweepTo" size="6" autocomplete="off" data-on-change="sf:sweepRange"></span>
+            <span class="sf-field" id="sfSweep2"><label for="sfSweepV2">and</label> <select id="sfSweepV2" data-on-change="sf:sweepOver"></select>
+              <label for="sfSweepFrom2">from</label> <input type="text" id="sfSweepFrom2" size="6" autocomplete="off" data-on-change="sf:sweepRange">
+              <label for="sfSweepTo2">to</label> <input type="text" id="sfSweepTo2" size="6" autocomplete="off" data-on-change="sf:sweepRange"></span>
+            <label class="sf-check inline" id="sfSweepBandWrap"><input name="sweep-band" type="checkbox" data-view="sweep.band" data-on-change="sf:view"><span>± 2σ of the constants</span></label>
+            <label id="sfSweepAmountWrap">as <select name="sweep-amount" data-view="sweep.amount" data-on-change="sf:view"><option value="share">shares of the element</option><option value="log">log₁₀ of the concentrations</option></select></label>
+          </div>
+          <p class="sf-line" id="sfSweepLine"></p>
+          <div class="sf-legend" id="sfSweepLegend"></div>
+          <div class="plot" id="sfChartSweep"></div>
+          <div id="sfSweepAll" hidden></div>
+          <div id="sfSweepNote"></div>
+        </section>
+
+        <!-- ---- groundwater ---- -->
+        <section class="sf-pane" id="pane-table" hidden>
+          <div id="sfTableNone" class="sf-none">No groundwater table is open. Open one, paste one, or choose a built-in example on the left; a file can also be dropped anywhere on the page.</div>
+          <div id="sfTableOut">
+            <div class="sf-toolbar">
+              <div class="sf-seg" role="group" aria-label="Show" data-view="table.show">
+                <button type="button" data-value="waters" data-on-click="sf:view">Table</button>
+                <button type="button" data-value="chart" data-on-click="sf:view">Chart</button>
+              </div>
+              <label id="sfTableFindWrap">Name has <input type="text" id="sfTableFind" size="12" autocomplete="off" data-on-input="sf:tableFilter"></label>
+              <label id="sfTableGroupWrap">Group <select id="sfTableGroup" data-on-change="sf:tableFilter"></select></label>
+              <label class="sf-check inline"><input type="checkbox" id="sfTableRange" data-on-change="sf:tableFilter"><span>in the tool’s range</span></label>
+              <span class="sf-end">
+                <button type="button" class="sf-btn secondary small" id="sfTableUse" data-on-click="sf:tableUse" hidden></button>
+                <button type="button" class="sf-btn secondary small" id="sfTableColumns" data-on-click="sf:columns" hidden>Columns and units…</button>
+                <span data-export="table"></span>
+                <span class="kvot-info-slot" data-info-key="pane:table"></span>
+              </span>
+            </div>
+            <p class="sf-line" id="sfTableLine"></p>
+            <ul class="sf-notes" id="sfTableNotes"></ul>
+            <div class="sf-toolbar sf-how" id="sfTableChartHow">
+              <label>Across <select id="sfTableX" data-view="table.x" data-on-change="sf:view"></select></label>
+              <label>up <select id="sfTableY" data-view="table.y" data-on-change="sf:view"></select></label>
+              <label id="sfTableElWrap">Element <select id="sfTableEl" data-on-change="sf:element"></select></label>
+            </div>
+            <div class="sf-toolbar sf-how" id="sfTablePagerWrap"><span class="sf-pager" id="sfTablePager"></span></div>
+            <div class="sf-table-wrap" id="sfTableTable"></div>
+            <div class="sf-legend" id="sfTableLegend"></div>
+            <div class="plot" id="sfChartTable" hidden></div>
+          </div>
+        </section>
+
+        <!-- ---- data ---- -->
+        <section class="sf-pane" id="pane-data" hidden>
+          <div class="sf-toolbar">
+            <label>Show <select id="sfDataEl" data-on-change="sf:dataElement"></select></label>
+            <button type="button" class="sf-btn secondary small" id="sfAddSpecies" data-on-click="sf:addEntry" data-kind="species">Add a species</button>
+            <button type="button" class="sf-btn secondary small" id="sfAddSolid" data-on-click="sf:addEntry" data-kind="solid">Add a solid</button>
+            <span class="sf-end">
+              <button type="button" class="sf-btn secondary small" id="sfUndo" data-on-click="sf:undo" title="Ctrl+Z, ⌘ Z">Undo</button>
+              <button type="button" class="sf-btn secondary small" id="sfRedo" data-on-click="sf:redo" title="Ctrl+Shift+Z, ⇧⌘ Z">Redo</button>
+              <span data-export="data"></span>
+              <span class="kvot-info-slot" data-info-key="pane:data"></span>
+            </span>
+          </div>
+          <div id="sfDataSaid"></div>
+          <div class="sf-table-wrap" id="sfDataTable"></div>
+          <p class="sf-muted" id="sfDataFoot">q<sub><i>z</i></sub> is log γ of a species of charge <i>z</i>. The activity term is added to log K° to give the constant at the ionic strength of the water. <em>Goes as</em> is what a species, per free ion of the element, or that ion in equilibrium with a solid, is proportional to.</p>
         </section>
 
         <!-- ---- help ---- -->
-        <section class="sf-pane sf-help" data-pane="help" hidden>
-          <h2>Radionuclide solubility by the Simple Functions</h2>
-          <p>When a canister has failed and water has come in, the concentration of a radionuclide in the water
-            inside is limited by the solubility of the least soluble solid it can form. The <em>Simple Functions</em>
-            of Grivé et al. (SKB TR-10-61) turn a groundwater composition into that limit for 20 elements — Sr, Ra,
-            Zr, Nb, Tc, Ni, Pd, Ag, Sn, Se, Th, Pa, U, Np, Pu, Am, Cm, Sm, Ho and Pb — from a small, fixed speciation
-            scheme per element and a few candidate solids chosen by expert judgement. SKB used them in SR-Site, as an
-            Excel workbook sampled with @Risk (SKBdoc 1282962), and in the PSAR: the equilibrium constants are sampled within their uncertainties and the groundwater is drawn from a table
-            of compositions, which gives a distribution of solubilities per element for the transport calculations.
-            This page is that calculation. Nothing is uploaded: the files you open stay in the browser.</p>
-          <p>The four corners at the right end of the tabs give the page the full window, without the site's
-            header and footer; the kvot mark at the left of the tabs then goes to the home page, and the
-            light/dark switch stands beside the corners.</p>
+        <section class="sf-pane sf-help" id="pane-help" hidden>
+          <div class="sf-help-cols">
+            <div class="sf-help-side" id="sfHelpSide">
+              <div class="sf-help-find">
+                <input type="search" id="sfHelpFind" placeholder="Search the Help" aria-label="Search the Help" autocomplete="off" spellcheck="false" data-on-input="sf:helpTyped" data-on-keydown="sf:helpKey">
+                <span class="kvot-info-slot" data-info-key="help:search"></span>
+              </div>
+              <div class="sf-muted sf-help-said" id="sfHelpSaid" role="status"></div>
+              <button type="button" class="sf-btn secondary small sf-help-toc-toggle" id="sfHelpTocToggle" data-on-click="sf:helpToc" aria-expanded="false" aria-controls="sfHelpToc">Sections</button>
+              <nav class="sf-help-toc" id="sfHelpToc" aria-label="Sections of the Help"></nav>
+              <div class="sf-help-hits" id="sfHelpHits" aria-label="Places found" hidden></div>
+            </div>
+            <article class="sf-help-text" id="sfHelpText" tabindex="0" aria-label="Help">
+              <h2>Radionuclide solubility by the Simple Functions</h2>
+              <p>When a canister has failed and water has come in, the concentration of a radionuclide in the water
+                inside is limited by the solubility of the least soluble solid it can form. The <em>Simple Functions</em>
+                of Grivé et al. (SKB TR-10-61) turn a groundwater composition into that limit for 20 elements — Sr, Ra,
+                Zr, Nb, Tc, Ni, Pd, Ag, Sn, Se, Th, Pa, U, Np, Pu, Am, Cm, Sm, Ho and Pb — from a small, fixed speciation
+                scheme per element and a few candidate solids chosen by expert judgement. SKB used them in SR-Site, as an
+                Excel workbook sampled with @Risk (SKBdoc 1282962), and in the PSAR: the equilibrium constants are
+                sampled within their uncertainties and the groundwater is drawn from a table of compositions, which gives
+                a distribution of solubilities per element for the transport calculations. This page is that
+                calculation.</p>
 
-          <h3 id="help-how">How a solubility is calculated</h3>
-          <h4>1. Activity corrections</h4>
-          <p>Every constant is corrected from I = 0 to the ionic strength of the water with the Oelkers &amp; Helgeson
-            form of the Davies equation (TR-10-61, equation 2), for a species of charge <i>z</i>:</p>
-          <p class="sf-eq">log γ<sub><i>z</i></sub> = −<i>z</i>²·0.5091√<i>I</i> / (1 + 1.5√<i>I</i>) − log(1 + 0.0180153 <i>I</i>) + 0.064 <i>I</i></p>
-          <p class="sf-eq">log <i>K</i>′ = log <i>K</i>° + Σ<sub>reactants</sub> ν log γ − Σ<sub>products</sub> ν log γ</p>
-          <p>Water and O<sub>2</sub>(g) count as neutral species in the sums, as they do in the workbooks, and the
-            pH is taken as −log[H<sup>+</sup>], with the H<sup>+</sup> activity coefficient carried in <i>K</i>′. The
-            correction is written here from each reaction as it stands (the Data tab shows it); the SR-Site workbooks
-            wrote it by hand, and where the two differ the workbook's is used unless you tick <em>every term from the
-            reactions</em> (see <a href="#help-srsite">below</a>).</p>
+              <h3 id="help-use">Using the page</h3>
+              <h4 id="help-start">A run in short</h4>
+              <ol>
+                <li>Under <em>Groundwater</em>, open a table of waters, paste one, or choose a built-in example. On a
+                  first visit there is an example already, and a run of it.</li>
+                <li>Under <em>Sampling</em>, say how many realisations there are to be and which water each of them
+                  takes. What stands there at first is how SR-Site did it.</li>
+                <li>Press <em>Run</em>.</li>
+                <li>The tabs from <em>Summary</em> to <em>Compare</em> show the run. <em>One water</em> and
+                  <em>Sweep</em> look at a single water; <em>Groundwater</em> and <em>Data</em> show what goes into a
+                  run, and the data can be changed there.</li>
+                <li><em>Export</em>, at the right on each tab, writes what the tab shows: CSV, an Excel workbook, cells
+                  to paste in a spreadsheet, and the charts as PNG or SVG.</li>
+              </ol>
+              <p>When a setting is changed after a run, the results stay as they are until the next run, and a line over
+                them says what has been changed since. The (i) beside a heading or a setting says what it is and what
+                its choices do.</p>
+              <p>The edge between the settings and the tabs can be dragged. The four corners at the right end of the tabs
+                give the page the full window, without the site's header and footer; the kvot mark at the left of the tabs
+                then goes to the home page, and the light/dark switch stands beside the corners.</p>
 
-          <h4>2. The water: free ligands and the redox state</h4>
-          <p>The input is the total Ca (Ca + Mg), Cl, Na, SO<sub>4</sub> and Si, the ionic strength and the
-            <em>free</em> HCO<sub>3</sub><sup>−</sup>. Carbonate follows from the bicarbonate, [CO<sub>3</sub><sup>2−</sup>] =
-            [HCO<sub>3</sub><sup>−</sup>] / (<i>K</i>′<sub>HCO3</sub>[H<sup>+</sup>]); free sulphate, calcium and sodium are
-            solved together from their mass balances over CaOH<sup>+</sup>, CaCO<sub>3</sub>, CaHCO<sub>3</sub><sup>+</sup>,
-            CaSO<sub>4</sub>, NaCO<sub>3</sub><sup>−</sup>, NaHCO<sub>3</sub>, NaSO<sub>4</sub><sup>−</sup>, HSO<sub>4</sub><sup>−</sup>,
-            FeSO<sub>4</sub> and FeHSO<sub>4</sub><sup>+</sup>; chloride is corrected for FeCl<sup>+</sup>. No carbonate is
-            reduced to methane and no sulphate to sulphide, and calcite is not allowed to precipitate: when the water is
-            oversaturated the Summary says so, as the workbook's warning did.</p>
-          <p><b>Version B</b> (SR-Site, the PSAR): the water inside the canister is taken to be in equilibrium with the
-            corrosion products of the cast-iron insert. The redox state is the magnetite/goethite boundary at the pH of
-            the water,</p>
-          <p class="sf-eq">Eh = (0.059/4)·(−4(−log<i>K</i><sub>mag</sub> − 3(−log<i>K</i><sub>goe</sub>)) + 83.1 − 4 pH)·1000 mV,
-            &nbsp; pe = Eh/59.16, &nbsp; pO<sub>2</sub> = 10<sup>−83.1 + 4 pH + 4 pe</sup></p>
-          <p>with log <i>K</i> = 5.49 for 3Fe<sup>2+</sup> + 3H<sub>2</sub>O + ½O<sub>2</sub> = Fe<sub>3</sub>O<sub>4</sub> + 6H<sup>+</sup>
-            and 8.75 for Fe<sup>2+</sup> + 1.5H<sub>2</sub>O + ¼O<sub>2</sub> = FeOOH + 2H<sup>+</sup> (TR-10-61, equations 14–17), and
-            [Fe<sup>2+</sup>] follows from goethite at that pO<sub>2</sub>. The constants in the Eh are those at I = 0 and
-            the one in [Fe<sup>2+</sup>] is corrected to the ionic strength, as in the workbooks; the 0.059 is theirs too
-            (RT ln10/F is 0.05916 V, an option).</p>
-          <p><b>Version A</b> (TR-10-61, section 3.1): the Eh and the total iron of the water are inputs, pO<sub>2</sub>
-            follows from the Eh, and [Fe<sup>2+</sup>] from the iron mass balance over FeOH<sup>+</sup>, Fe(OH)<sub>3</sub>,
-            Fe(OH)<sub>4</sub><sup>−</sup>, FeCO<sub>3</sub>, FeHCO<sub>3</sub><sup>+</sup>, FeSO<sub>4</sub>, FeHSO<sub>4</sub><sup>+</sup> and
-            FeCl<sup>+</sup>, solved together with the sulphate balance. The table needs columns for Eh (mV) and [Fe]tot.</p>
+              <h4 id="help-files">Files that can be opened</h4>
+              <p>By the button of its kind, or dropped anywhere on the page, which tells by what is in it what a file
+                is.</p>
+              <table class="sf-ref">
+                <tbody>
+                  <tr><th>Groundwater</th><td>A table as CSV or text, or an Excel workbook (.xlsx, .xlsm). Cells copied from a spreadsheet can be pasted anywhere but in a field. See <a href="#help-water">Groundwater tables</a>.</td></tr>
+                  <tr><th>Solubilities to compare with</th><td>A table or a workbook with one column per element, a MATLAB file (.mat), an HDF5 file (.h5), or the JSON results of this page. See <a href="#help-compare">Comparing</a>.</td></tr>
+                  <tr><th>A case</th><td>The JSON file that <em>Save to a file</em> under <em>Case</em> writes. It runs as soon as it is open.</td></tr>
+                  <tr><th>Thermodynamic data</th><td>The JSON file that <em>Save</em> under <em>Thermodynamic data</em> writes.</td></tr>
+                </tbody>
+              </table>
+              <p>Files of up to 400 MB are read. An Excel file of the older kind, .xls, has to be saved as .xlsx first.
+                Nothing is uploaded: the files are read in the browser and stay there. For the first HDF5 file the browser
+                fetches a reader of such files, h5wasm, from jsDelivr.</p>
 
-          <h4>3. One element</h4>
-          <p>Each aqueous species <i>j</i> of the element is a complex of <i>n<sub>j</sub></i> atoms of its master species M
-            (UO<sub>2</sub><sup>2+</sup>, Np<sup>4+</sup>, SeO<sub>4</sub><sup>2−</sup>, …) with the ligands, so its concentration is
-            <i>K</i>′<sub>j</sub>[M]<sup><i>n<sub>j</sub></i></sup>Π[L]<sup>ν</sup>. Summing by nuclearity gives
-            Eq<sub>1</sub> = 1 + Σ<sub>monomers</sub>, Eq<sub>2</sub>, Eq<sub>3</sub>. Each candidate solid fixes the free
-            master species: for a solid that releases <i>m</i> atoms of M,</p>
-          <p class="sf-eq"><i>P</i> = [M] = (<i>K</i>′<sub>s</sub> Π[L]<sup>ν</sup>)<sup>1/<i>m</i></sup>, &nbsp;
-            <i>S</i> = <i>P</i>·Eq<sub>1</sub> + <i>P</i>²·Eq<sub>2</sub> + <i>P</i>³·Eq<sub>3</sub></p>
-          <p>and the solubility of the element is the lowest <i>S</i> over its candidate solids. The candidate that gives it is
-            the <em>controlling solid</em>. Above 0.01 mol/kg the workbooks labelled the element “not solubility limited”
-            (the concentration would then be set by the inventory, not by a solid); the value itself went into the
-            results all the same, and it does here, with the count of such realisations reported.</p>
+              <h4 id="help-kept">What is kept, and where</h4>
+              <table class="sf-ref">
+                <tbody>
+                  <tr><th>In this browser</th><td>The settings, what is changed in the thermodynamic data (a species or solid that is only begun too), which waters of a built-in example the runs draw from, what each tab shows, and the changes made to a water on the One water tab. They are there at the next visit.</td></tr>
+                  <tr><th>Until this tab of the browser is closed</th><td>A groundwater table of your own, with which of its waters the runs draw from: there still when the page is loaded again.</td></tr>
+                  <tr><th>Until the page is left</th><td>The runs kept to compare with, and a reference that is open. The last run is calculated anew when the page is opened, with the same numbers.</td></tr>
+                </tbody>
+              </table>
+              <p>A <em>case</em> is everything a run is made from: the settings, the groundwater and the changes in the
+                data. <em>Save to a file</em> writes it whole. <em>Copy a link</em> puts it in the link itself, after the
+                #, which a browser does not send to the server; whoever opens the link has the case. One or two hundred
+                waters fit in a link. A longer table is left out and only named in it, and the page says so.</p>
 
-          <h3 id="help-uncertainty">Uncertainty</h3>
-          <p>Every constant with an uncertainty ΔlogK is sampled from a normal distribution with mean log<i>K</i>° and
-            standard deviation ΔlogK/2 (so ΔlogK is about a 95 % range), independently of the others, with a Latin hypercube
-            per constant when that box is ticked — as @Risk does. The groundwater of each realisation is drawn
-            from the table: at random with replacement, as SR-Site's RiskIntUniform, or without replacement, or in order,
-            or one water throughout. Unticking <em>sample the equilibrium constants</em> gives the variability from the
-            groundwater alone; choosing <em>one water only</em> gives that from the constants alone. Every constant has its
-            own random stream, keyed on its name, so changing one constant or adding a species does not change the draws of
-            the others, and the same seed gives the same numbers.</p>
-          <p><b>One water.</b> The tab gives the solubility of each element at the nominal constants, the solubility of every
-            candidate solid, the aqueous speciation at the controlling solid, and a linearised uncertainty:
-            σ<sub>log S</sub>² = Σ (∂log<i>S</i>/∂log<i>K</i><sub>i</sub>·σ<sub>i</sub>)² with σ<sub>i</sub> = ΔlogK<sub>i</sub>/2, the
-            derivatives taken by central differences through the whole calculation (the major-ion mass balances
-            included), and the share f<sub>Z</sub> of each constant (TR-10-61, equations 5–13). The ± shown is
-            2σ<sub>log S</sub>, the same confidence as the ΔlogK. <b>TR-10-61's tables quote a ± 2.3 times smaller</b>:
-            its workbooks take ΔK = K·ΔlogK where the propagation of a logarithmic range needs K·ln10·ΔlogK, and
-            report 0.434·ΔS/S. For the example of its table 3-2 this page gives the report's solubilities and controlling
-            solids exactly, and its ± after division by ln 10, except for Nb, Pa and Pd, whose workbook derivatives have
-            slips of their own.</p>
+              <h4 id="help-keys">Keys</h4>
+              <table class="sf-ref">
+                <tbody>
+                  <tr><th><kbd>Ctrl</kbd> <kbd>Enter</kbd></th><td>Run. On a Mac <kbd>⌘</kbd> <kbd>Enter</kbd> too.</td></tr>
+                  <tr><th><kbd>Ctrl</kbd> <kbd>Z</kbd>, <kbd>Ctrl</kbd> <kbd>Y</kbd></th><td>On the Data tab, outside a field: the last change undone, and done again; up to 100 of them. On a Mac <kbd>⌘</kbd> <kbd>Z</kbd> and <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>Z</kbd>.</td></tr>
+                  <tr><th><kbd>←</kbd> <kbd>→</kbd> <kbd>Home</kbd> <kbd>End</kbd></th><td>In the row of tabs: the tab beside, the first, the last. On the edge of the settings: narrower, wider, as narrow and as wide as it goes; <kbd>Enter</kbd>, or a double click, gives it its own width back.</td></tr>
+                  <tr><th><kbd>Esc</kbd></th><td>Shuts a menu, a box, or the panel of an (i).</td></tr>
+                </tbody>
+              </table>
 
-          <h3 id="help-data">The thermodynamic data</h3>
-          <p>The dataset is the one of the SR-Site calculations: the reactions and constants of the SR-Site data report
-            (TR-10-52, tables 3-29 to 3-32) with the digits of the workbooks, and the plutonium correction of February 2011
-            (Pu(CO<sub>3</sub>)<sub>3</sub><sup>3−</sup> has ΔlogK = 1.4; the first workbooks had 10.6, which put the upper tail of
-            the plutonium solubility above 1 mol/kg). The Data tab lists every reaction with its constant, its uncertainty,
-            the activity term and the ligand dependence derived from it, and a check that it balances. Any of them can be
-            edited, species and solids added or removed, and a solid left out of the minimum; <em>Save data</em> writes
-            the dataset as JSON for <em>Open data…</em> to read back. A reaction is written with the master species of the
-            element, the solid (for a solid) and the basis species H<sup>+</sup>, H<sub>2</sub>O, O<sub>2</sub>(g),
-            CO<sub>3</sub><sup>2−</sup>, SO<sub>4</sub><sup>2−</sup>, Cl<sup>−</sup>, Ca<sup>2+</sup>, Na<sup>+</sup>, Fe<sup>2+</sup> and
-            H<sub>4</sub>SiO<sub>4</sub>, charges sign first (<code>Th+4</code>, <code>SO4-2</code>, <code>Fe(OH)4-</code>), and terms
-            separated by “ + ” with spaces.</p>
+              <h3 id="help-how">How a solubility is calculated</h3>
+              <h4 id="help-activity">Activity corrections</h4>
+              <p>Every constant is corrected from I = 0 to the ionic strength of the water with the Oelkers &amp; Helgeson
+                form of the Davies equation (TR-10-61, equation 2), for a species of charge <i>z</i>:</p>
+              <p class="sf-eq">log γ<sub><i>z</i></sub> = −<i>z</i>²·0.5091√<i>I</i> / (1 + 1.5√<i>I</i>) − log(1 + 0.0180153 <i>I</i>) + 0.064 <i>I</i></p>
+              <p class="sf-eq">log <i>K</i>′ = log <i>K</i>° + Σ<sub>reactants</sub> ν log γ − Σ<sub>products</sub> ν log γ</p>
+              <p>Water and O<sub>2</sub>(g) count as neutral species in the sums, as they do in the workbooks, and the
+                pH is taken as −log[H<sup>+</sup>], with the H<sup>+</sup> activity coefficient carried in <i>K</i>′. The
+                correction is written here from each reaction as it stands (the Data tab shows it); the SR-Site workbooks
+                wrote it by hand, and where the two differ the workbook's is used unless <em>Every term from the
+                reactions</em> is ticked (see <a href="#help-srsite">Where the SR-Site workbooks differ</a>).</p>
 
-          <h4 id="help-srsite">Where the SR-Site workbooks differ from their own reactions</h4>
-          <p>Writing every term out from the reactions and comparing with the workbooks cell by cell turned up these. They
-            are kept by default, so that the SR-Site and PSAR numbers come out; each has an option.</p>
-          <table class="sf-ref">
-            <tbody>
-              <tr><td>SmOHCO<sub>3</sub>(s)</td><td>The activity term leaves out the H<sup>+</sup> of the reaction: (−1, 0, −1, −1) for (−1, 1, −1, −1). At I = 0.1 the solubility of the solid that controls samarium in most waters is 0.10 log units high, 0.12 at I = 0.19.</td><td><em>every term from the reactions</em></td></tr>
-              <tr><td>NiCO<sub>3</sub>·5.5H<sub>2</sub>O(s)</td><td>The activity term leaves out the 5.5 H<sub>2</sub>O (0.03 log units at I = 0.1).</td><td><em>every term from the reactions</em></td></tr>
-              <tr><td>PaO<sub>2</sub>OH(aq)</td><td>+2 q<sub>0</sub> in the activity term where the reaction gives 0 (0.01 log units).</td><td><em>every term from the reactions</em></td></tr>
-              <tr><td>(UO<sub>2</sub>)<sub>2</sub>CO<sub>3</sub>(OH)<sub>3</sub><sup>−</sup></td><td>The dimer is multiplied by [CO<sub>3</sub><sup>2−</sup>]³ for its one carbonate. Negligible under the reducing conditions of Version B either way.</td><td><em>every term from the reactions</em></td></tr>
-              <tr><td>Dimers and trimers</td><td>(UO<sub>2</sub>)<sub>2</sub>… and (UO<sub>2</sub>)<sub>3</sub>… enter the total uranium once, not two and three times over.</td><td><em>count a polynuclear complex by its metal atoms</em></td></tr>
-              <tr><td>Ra(OH)<sup>+</sup></td><td>Sampled as three nested normals, RiskNormal(RiskNormal(RiskNormal(…))), which is one normal with √3 times the spread. Ra(OH)<sup>+</sup> never matters.</td><td><em>sample Ra(OH)+ once</em></td></tr>
-              <tr><td>Eh</td><td>0.059 V for RT ln10/F in the magnetite/goethite Eh, then 59.16 mV to go back to pe; pO<sub>2</sub> comes out 0.08 log units off.</td><td><em>Eh with 0.05916 V</em></td></tr>
-              <tr><td>Cm and Am</td><td>The curium constants are the americium constants by analogy, but are sampled independently: for one uncertain number the two elements get unrelated draws. Their own distributions are right; how they go together is not.</td><td><em>Cm drawn with the Am numbers</em></td></tr>
-              <tr><td>Fe(OH)<sub>4</sub><sup>−</sup></td><td>Written with 2.5 H<sub>2</sub>O, which does not balance; here with 3.5 H<sub>2</sub>O and the workbook's activity term. Only Version A uses it.</td><td></td></tr>
-            </tbody>
-          </table>
-          <p>Ticking the first four changes the SR-Site distributions by less than 0.03 log units for every element but Sm (about
-            0.09 lower); the fifth changes no distribution, only how Am and Cm go together.</p>
+              <h4 id="help-ligands">The water: free ligands and the redox state</h4>
+              <p>The input is the total Ca (Ca + Mg), Cl, Na, SO<sub>4</sub> and Si, the ionic strength and the
+                <em>free</em> HCO<sub>3</sub><sup>−</sup>. Carbonate follows from the bicarbonate, [CO<sub>3</sub><sup>2−</sup>] =
+                [HCO<sub>3</sub><sup>−</sup>] / (<i>K</i>′<sub>HCO3</sub>[H<sup>+</sup>]); free sulphate, calcium and sodium are
+                solved together from their mass balances over CaOH<sup>+</sup>, CaCO<sub>3</sub>, CaHCO<sub>3</sub><sup>+</sup>,
+                CaSO<sub>4</sub>, NaCO<sub>3</sub><sup>−</sup>, NaHCO<sub>3</sub>, NaSO<sub>4</sub><sup>−</sup>, HSO<sub>4</sub><sup>−</sup>,
+                FeSO<sub>4</sub> and FeHSO<sub>4</sub><sup>+</sup>; chloride is corrected for FeCl<sup>+</sup>. No carbonate is
+                reduced to methane and no sulphate to sulphide, and calcite is not allowed to precipitate: when the water is
+                oversaturated the Summary says so, as the workbook's warning did. Silicon matters to uranium alone, through
+                coffinite and uranophane.</p>
+              <p><b>Version B</b> (SR-Site, the PSAR): the water inside the canister is taken to be in equilibrium with the
+                corrosion products of the cast-iron insert. The redox state is the magnetite/goethite boundary at the pH of
+                the water,</p>
+              <p class="sf-eq">Eh = (0.059/4)·(−4(−log<i>K</i><sub>mag</sub> − 3(−log<i>K</i><sub>goe</sub>)) + 83.1 − 4 pH)·1000 mV,
+                &nbsp; pe = Eh/59.16, &nbsp; pO<sub>2</sub> = 10<sup>−83.1 + 4 pH + 4 pe</sup></p>
+              <p>with log <i>K</i> = 5.49 for 3Fe<sup>2+</sup> + 3H<sub>2</sub>O + ½O<sub>2</sub> = Fe<sub>3</sub>O<sub>4</sub> + 6H<sup>+</sup>
+                and 8.75 for Fe<sup>2+</sup> + 1.5H<sub>2</sub>O + ¼O<sub>2</sub> = FeOOH + 2H<sup>+</sup> (TR-10-61, equations 14–17), and
+                [Fe<sup>2+</sup>] follows from goethite at that pO<sub>2</sub>. The constants in the Eh are those at I = 0 and
+                the one in [Fe<sup>2+</sup>] is corrected to the ionic strength, as in the workbooks; the 0.059 is theirs too
+                (RT ln10/F is 0.05916 V, an option).</p>
+              <p><b>Version A</b> (TR-10-61, section 3.1): the Eh and the total iron of the water are inputs, pO<sub>2</sub>
+                follows from the Eh, and [Fe<sup>2+</sup>] from the iron mass balance over FeOH<sup>+</sup>, Fe(OH)<sub>3</sub>,
+                Fe(OH)<sub>4</sub><sup>−</sup>, FeCO<sub>3</sub>, FeHCO<sub>3</sub><sup>+</sup>, FeSO<sub>4</sub>, FeHSO<sub>4</sub><sup>+</sup> and
+                FeCl<sup>+</sup>, solved together with the sulphate balance. Every water of the table has to have both.</p>
 
-          <h3 id="help-water">Groundwater tables</h3>
-          <p>One row per water, with a header row naming the columns. The names are recognised loosely: <code>pH</code>,
-            <code>[Ca]tot (m)</code> or <code>Ca</code>, <code>[Cl]tot (m)</code>, <code>[Na]tot (m)</code>,
-            <code>[SO4-2]tot (m)</code>, <code>[Si]tot (m)</code>, <code>IS (mol/kg)</code> or <code>I</code>,
-            <code>[HCO3-] (m)</code>, and for Version A <code>Eh (mV)</code> and <code>[Fe]tot (m)</code>; a column
-            <code>Mg</code> is added to Ca when that box is ticked. CSV, semicolon- or tab-separated text and Excel
-            workbooks are read; from a workbook the sheet called <em>Groundwater</em> is taken if there is one, otherwise
-            the first sheet with such a header, so the parameter workbook of the PSAR can be dropped as it is. Rows with
-            a missing value are left out and counted. Concentrations are mol/kg water; where one is not known the
-            workbooks asked for a very small number rather than zero (10<sup>−20</sup>).</p>
-          <p>The built-in examples are the reference waters of TR-10-61, table A-1 (from TR-06-09), with Mg apart, the
-            more reducing Eh where two are given, and 10<sup>−20</sup> for silicon, which the table does not give; and the
-            example water of its table 3-1. The Simple Functions were built for I ≤ 0.2 mol/kg, 25 °C, 6 &lt; pH &lt; 11
-            and −8 &lt; pe &lt; 14; waters outside are calculated and flagged.</p>
+              <h4 id="help-element">One element</h4>
+              <p>Each aqueous species <i>j</i> of the element is a complex of <i>n<sub>j</sub></i> atoms of its master species M
+                (UO<sub>2</sub><sup>2+</sup>, Np<sup>4+</sup>, SeO<sub>4</sub><sup>2−</sup>, …) with the ligands, so its concentration is
+                <i>K</i>′<sub>j</sub>[M]<sup><i>n<sub>j</sub></i></sup>Π[L]<sup>ν</sup>. Summing by nuclearity gives
+                Eq<sub>1</sub> = 1 + Σ<sub>monomers</sub>, Eq<sub>2</sub>, Eq<sub>3</sub>. Each candidate solid fixes the free
+                master species: for a solid that releases <i>m</i> atoms of M,</p>
+              <p class="sf-eq"><i>P</i> = [M] = (<i>K</i>′<sub>s</sub> Π[L]<sup>ν</sup>)<sup>1/<i>m</i></sup>, &nbsp;
+                <i>S</i> = <i>P</i>·Eq<sub>1</sub> + <i>P</i>²·Eq<sub>2</sub> + <i>P</i>³·Eq<sub>3</sub></p>
+              <p>and the solubility of the element is the lowest <i>S</i> over its candidate solids. The candidate that gives it is
+                the <em>controlling solid</em>. Above 0.01 mol/kg the workbooks labelled the element “not solubility limited”
+                (the concentration would then be set by the inventory, not by a solid); the value itself went into the
+                results all the same, and it does here. The limit can be set under <em>Output</em>, and the Summary says how
+                many of the realisations lie above it.</p>
 
-          <h3 id="help-output">What comes out</h3>
-          <table class="sf-ref">
-            <tbody>
-              <tr><th>Summary</th><td>Per element the percentiles of log<sub>10</sub> of the solubility, the share of each controlling solid, and the share above the “not solubility limited” threshold; a box plot of all 20; the warnings of the workbooks (ionic strength above 0.2 m, calcite oversaturated) counted over the realisations. <em>Split the variability</em> runs the calculation twice more — the groundwater alone with the constants nominal, and the constants alone for the water of the One water tab — and sets the three spreads side by side, with the ratio of the groundwater's P95 − P5 to the constants'.</td></tr>
-              <tr><th>One water</th><td>A single composition at the nominal constants: the free ligands, Eh, pO<sub>2</sub> and [Fe<sup>2+</sup>]; per element every candidate solid, the speciation and the linearised uncertainty with the constants that carry it.</td></tr>
-              <tr><th>Distributions</th><td>Histogram, CDF or exceedance curve of one element or all, split by controlling solid if you like, with a fitted normal or skew-normal distribution of log<sub>10</sub> S (the Akaike criterion decides, as for fits to transport input) and the reference file overlaid.</td></tr>
-              <tr><th>Sensitivity</th><td>Spearman rank correlation of log S with every sampled constant and with the properties of the water drawn. A constant near ±1 carries the uncertainty; the water's pH, carbonate or sulphate near ±1 means the spread comes from the groundwater.</td></tr>
-              <tr><th>Sweep</th><td>The solubility of every candidate solid of an element, and their minimum, against one property of the water held at the composition of the One water tab — where the controlling solid changes, and how steeply.</td></tr>
-              <tr><th>Compare</th><td>A run against reference solubilities: percentiles side by side and the two-sample Kolmogorov–Smirnov distance per element, and the CDFs overlaid.</td></tr>
-              <tr><th>Samples</th><td>Every realisation: the water drawn and every element's solubility and controlling solid, as CSV, Excel, JSON or a MATLAB file holding the struct array CSOL(1×N) with one field per element, the layout the SR-Site and PSAR transport calculations read; and the sampled constants as CSV.</td></tr>
-            </tbody>
-          </table>
+              <h3 id="help-uncertainty">Uncertainty</h3>
+              <h4 id="help-sampling">The sampling</h4>
+              <p>Every constant with an uncertainty ΔlogK is sampled from a normal distribution with mean log<i>K</i>° and
+                standard deviation ΔlogK/2 (so ΔlogK is about a 95 % range), independently of the others, with a Latin hypercube
+                per constant when that box is ticked — as @Risk does. The groundwater of each realisation is drawn
+                from the table: at random with replacement, as SR-Site's RiskIntUniform, or without replacement, or in order,
+                or one water throughout. Every constant has its own random stream, keyed on its name, so changing one constant
+                or adding a species does not change the draws of the others, and the same seed gives the same numbers.</p>
 
-          <h3 id="help-limits">What the method leaves out</h3>
-          <ul>
-            <li>The radionuclide does not act back on the water: pH and ligand concentrations are those of the groundwater
-              whatever dissolves. For elements that reach 10<sup>−3</sup>–10<sup>−2</sup> mol/kg (Ni, Sr in some waters) a
-              full equilibrium calculation would let the dissolution shift the pH and use up ligands.</li>
-            <li>In Version B, [Fe<sup>2+</sup>] is what goethite allows at the fixed pH and pO<sub>2</sub>. It goes as
-              10<sup>12−2pH</sup> roughly: 10<sup>−2</sup> mol/kg at pH 7, 10<sup>−1</sup> at pH 6.5. Such a water would
-              precipitate siderite, and its ionic strength is not updated for the iron; iron sulphate complexes then lower
-              the free sulphate (raising the Sr and Ra solubilities), and the Se solids, whose solubility falls with
-              [Fe<sup>2+</sup>], come out lower. The <em>One water</em> tab shows [Fe<sup>2+</sup>] and the Summary its
-              range.</li>
-            <li>Temperature is 25 °C throughout; TR-10-61 found up to two log units of difference at 0 and 100 °C.</li>
-            <li>Activity corrections are of the Davies type, meant for I ≤ 0.2 mol/kg; TR-10-61 found no significant
-              difference from SIT up to 1.9 mol/kg for U, Th, Se, Np and Ni.</li>
-            <li>Only the species that make up at least 10 % of an element in the range the scheme was built for are
-              present, and only the candidate solids chosen by expert judgement can form.</li>
-          </ul>
+              <h4 id="help-percentiles">Percentiles and how well they are known</h4>
+              <p>A percentile is read between the two realisations nearest to it in order, as Excel's PERCENTILE does. From
+                so many realisations it is known only so well: <em>95 % limits of each</em> on the Summary shows the two
+                realisations between which the percentile of endlessly many would lie in 95 cases of 100, whatever the
+                distribution. For P5 of 6,916 realisations they are the 311th and the 383rd in order. Plain random draws are
+                assumed; with the Latin hypercube the percentiles near the middle are known better than that. More
+                realisations bring the limits together, four times as many to half the distance.</p>
 
-          <h3 id="help-check">Checking it</h3>
-          <p>The arithmetic reproduces the cached results of the SR-Site workbooks (SKBdoc 1282962) for two groundwaters to
-            13 significant digits in every element, solid, ligand and activity coefficient; its distributions over the PSAR groundwater set are indistinguishable from the PSAR solubility data
-            by the two-sample Kolmogorov–Smirnov test for all 20 elements; and in Version A it reproduces the example of
-            TR-10-61 (table 3-2) — every solubility, every controlling solid and the ranking of the constants.
-            <code>node simplefunctions/tests/test-model.js</code> runs the checks that need only public
-            data.</p>
+              <h4 id="help-split">Groundwater or constants</h4>
+              <p>With <em>Sample the equilibrium constants</em> unticked the spread is that of the groundwater alone, and with
+                <em>one water only</em> that of the constants alone. <em>Split the variability</em> on the Summary does both
+                for the run that is shown: the same waters with the constants at their nominal values, and the constants
+                sampled in one water, the one on the One water tab. The three spreads P95 − P5 then stand side by side, and
+                a column says which of the two halves is the wider and how many times; where they are within a quarter of
+                each other they are called alike. The halves do not add up to the whole, and the spread of the constants is
+                that of one water: where another solid controls, or other species carry the element, it may be another.</p>
 
-          <h3 id="help-refs">References</h3>
-          <table class="sf-ref">
-            <tbody>
-              <tr><td>TR-10-61</td><td>Grivé M, Domènech C, Montoya V, Garcia D, Duro L, 2010. Simple Functions Spreadsheet tool presentation. SKB TR-10-61, Svensk Kärnbränslehantering AB. The method, Versions A and B, the validation against PHREEQC and HYDRA-MEDUSA, the reference waters.</td></tr>
-              <tr><td>TR-10-52</td><td>SKB, 2010. Data report for the safety assessment SR-Site. SKB TR-10-52. Tables 3-29 to 3-32: the reactions and constants.</td></tr>
-              <tr><td>TR-10-50</td><td>SKB, 2010. Radionuclide transport report for the safety assessment SR-Site. SKB TR-10-50. Appendix F: the solubilities used.</td></tr>
-              <tr><td>R-10-50</td><td>Grivé M et al., 2010. Determination and assessment of the concentration limits to be used in SR-Can. Supplement to TR-06-32. The choice of solids.</td></tr>
-              <tr><td>TR-06-32</td><td>Duro L et al., 2006. Determination and assessment of the concentration limits to be used in SR-Can.</td></tr>
-              <tr><td>SKBdoc 1282962</td><td>The SR-Site Simple Functions calculations: workbooks, @Risk results and CSOL files per climate domain.</td></tr>
-              <tr><td>Oelkers &amp; Helgeson 1990</td><td>Triple-ion anions and polynuclear complexing in supercritical electrolyte solutions. Geochimica et Cosmochimica Acta 54, 727–738.</td></tr>
-            </tbody>
-          </table>
-          <div id="sfBuild" class="sf-build"></div>
+              <h4 id="help-linear">The uncertainty in one water</h4>
+              <p>The One water tab gives a linearised uncertainty beside each solubility,</p>
+              <p class="sf-eq">σ<sub>log S</sub>² = Σ (∂log <i>S</i>/∂log <i>K</i><sub>i</sub>·σ<sub>i</sub>)², &nbsp; σ<sub>i</sub> = ΔlogK<sub>i</sub>/2</p>
+              <p>the derivatives taken by central differences through the whole calculation (the major-ion mass balances
+                included), and the share of each constant in it, <i>f</i><sub>Z</sub> (TR-10-61, equations 5–13). The ± shown is
+                2σ<sub>log S</sub>, the same confidence as the ΔlogK. <b>TR-10-61's tables quote a ± 2.3 times smaller</b>:
+                its workbooks take ΔK = K·ΔlogK where the propagation of a logarithmic range needs K·ln10·ΔlogK, and
+                report 0.434·ΔS/S. For the example of its table 3-2 this page gives the report's solubilities and controlling
+                solids exactly, and its ± after division by ln 10, except for Nb, Pa and Pd, whose workbook derivatives have
+                slips of their own.</p>
+
+              <h4 id="help-rank">Rank correlations</h4>
+              <p>The Sensitivity tab gives Spearman's ρ, the correlation of the ranks: near 1 where the solubility goes up
+                whenever the input does, near −1 where it goes down, however bent the relation, and near 0 where the one does
+                not follow the other. By chance alone two independent things have a ρ within ±2/√<i>n</i> nineteen times of
+                twenty, ±0.02 for 6,916 realisations. The constants are drawn independently, so a constant with a large ρ
+                does carry the uncertainty. The properties of the water are not independent: a saline water has more of
+                everything, and each of them shows what the others do. Of a long run the constants of the first
+                26,000 realisations or so are kept, and the correlations are over those.</p>
+              <p><em>Between elements</em> is the ρ of two solubilities over the same realisations. Elements that hang on the
+                same ligand or on the redox state go up and down together. A transport calculation that draws each element by
+                itself from its own distribution loses that; one that reads the realisations as they are, a row at a time,
+                keeps it.</p>
+
+              <h3 id="help-water">Groundwater tables</h3>
+              <p>One row per water, under a row that names the columns. A table with the waters side by side, pH and the ions
+                down the left, is turned round. Text may be parted by commas, semicolons, tabs or blanks, the numbers with a
+                decimal point or a decimal comma, and lines that begin with # are remarks. Of a workbook the sheet called
+                <em>Groundwater</em> is taken if there is one, otherwise the one that has most of the columns, so the parameter
+                workbook of the PSAR can be dropped as it is.</p>
+              <h4 id="help-columns">Columns and units</h4>
+              <table class="sf-ref">
+                <tbody>
+                  <tr><th>pH</th><td><code>pH</code></td><td>−log [H<sup>+</sup>].</td></tr>
+                  <tr><th>Ca, Cl, Na, SO<sub>4</sub></th><td><code>Ca</code>, <code>Ca2+ (mg/L)</code>, <code>[Ca]tot (m)</code>, <code>calcium</code>, …</td><td>Totals.</td></tr>
+                  <tr><th>HCO<sub>3</sub><sup>−</sup></th><td><code>HCO3-</code>, <code>alkalinity</code>, <code>DIC</code>, <code>TIC</code></td><td>The free ion, or what it is worked out from.</td></tr>
+                  <tr><th>Ionic strength</th><td><code>IS (mol/kg)</code>, <code>I</code></td><td>Worked out from the ions where there is none.</td></tr>
+                  <tr><th>Si</th><td><code>Si</code>, <code>SiO2</code></td><td>As good as nothing, 10<sup>−20</sup> mol/kg, where there is none.</td></tr>
+                  <tr><th>Mg</th><td><code>Mg</code></td><td>Added to the calcium when that box is ticked, since the Simple Functions have no magnesium.</td></tr>
+                  <tr><th>K</th><td><code>K</code></td><td>Counts in the charges and in the ionic strength that is worked out.</td></tr>
+                  <tr><th>Eh, Fe</th><td><code>Eh (mV)</code>, <code>pe</code>, <code>[Fe]tot (m)</code></td><td>Used in Version A.</td></tr>
+                  <tr><th>Name, group</th><td><code>Name</code>, <code>Borehole</code>, <code>Climate domain</code>, …</td><td>What a water is called, and what it can be chosen by: a site that several waters share is such a group too.</td></tr>
+                </tbody>
+              </table>
+              <p>The names may be English or Swedish. The units may be mol, mmol or µmol to a kilogram or a litre, g, mg or µg
+                to a litre, eq or meq to a litre, and log<sub>10</sub> mol/kg; those of a weight may say of what, as in
+                “mg/L as CaCO3”; an Eh may be in mV, in V, or be a pe. They are read from the headings or from a row of units
+                under them. Where only some columns have a unit the others are taken to have it too. Where none has, numbers
+                that cannot be mol/kg are taken for mg/L or mmol/L, whichever lets the charges of the waters balance better.
+                Whatever was guessed so is shown before the table is used, in a box with a line to each column, where it can
+                be put right; <em>Columns and units…</em> opens the box again. What the calculation uses is mol to a kilogram
+                of water, and a litre of the water is taken for one, which for a brine is some per cent off.</p>
+
+              <h4 id="help-computed">What is worked out</h4>
+              <p>A laboratory gives an alkalinity or the total inorganic carbon, and seldom an ionic strength; the Simple
+                Functions ask for the free HCO<sub>3</sub><sup>−</sup> and the ionic strength. Both are worked out where the
+                table does not have them, together, from all the ions and complexes of the water, with the constants of the
+                major ions on the Data tab and the same activity corrections as above. Three constants are added that the
+                tool itself has no use for: log <i>K</i> = −6.35 for CO<sub>2</sub>(aq) + H<sub>2</sub>O = H<sup>+</sup> +
+                HCO<sub>3</sub><sup>−</sup>, −14.00 for water and −10.89 for siderite. The water is taken as it was sampled,
+                without the iron that Version B adds. An alkalinity given as a weight is taken as HCO<sub>3</sub> unless the
+                heading or the box says CaCO<sub>3</sub>.</p>
+              <p>For anything else that a table has not, the box takes one value for every water.</p>
+
+              <h4 id="help-left">Rows that are left out</h4>
+              <p>A row is left out, and named with the reason on the Groundwater tab, where a value that is needed is missing
+                or is no number, a concentration is below zero or above 10 mol/kg, the pH is not between 0 and 14, the ionic
+                strength not between 0 and 30 mol/kg, or the Eh more than 2,500 mV from zero. A value below a detection limit,
+                “&lt; 0.1”, is taken at the limit, at half of it, or leaves its row out, as the box says. One above a limit,
+                “&gt; 0.1”, is taken at the limit, and one marked as approximate, “~ 0.1” or “ca 0.1”, as it stands. A zero
+                is taken as 10<sup>−20</sup> mol/kg, the very small number the workbooks asked for where a concentration is
+                not known.</p>
+
+              <h4 id="help-checks">What is looked at in a water</h4>
+              <ul>
+                <li><b>Charge balance</b>, 100·(cations − anions)/(cations + anions), over the free ions and the complexes.
+                  More than 10 % off, an ion may be missing or in another unit.</li>
+                <li><b>Ionic strength</b> by the ions beside the one that is stated. The one stated is used; more than 25 %
+                  off, the water is marked.</li>
+                <li><b>Calcite and siderite</b>, their saturation indices: above 0 the water is oversaturated. Neither is let
+                  precipitate.</li>
+                <li><b>The range of the tool</b>. The Simple Functions were built for I ≤ 0.2 mol/kg, 25 °C, 6 &lt; pH &lt; 11
+                  and −8 &lt; pe &lt; 14. Waters outside are marked and calculated all the same. The pe is looked at in
+                  Version A only: in Version B it is not the water's own.</li>
+              </ul>
+              <p>To draw from some of the waters only, choose them by name, by group or by the range of the tool on the
+                Groundwater tab and press <em>Draw only from these</em>.</p>
+
+              <h4 id="help-examples">The built-in waters</h4>
+              <p>They are the reference waters of TR-10-61, table A-1 (from TR-06-09), with Mg apart, the more reducing Eh
+                where two are given, and 10<sup>−20</sup> for silicon, which the table does not give; six of them lie in the
+                range of the tool. The third example is the water of its table 3-1, with which Version A gives the
+                solubilities of table 3-2.</p>
+
+              <h3 id="help-data">The thermodynamic data</h3>
+              <p>The dataset is the one of the SR-Site calculations: the reactions and constants of the SR-Site data report
+                (TR-10-52, tables 3-29 to 3-32) with the digits of the workbooks, and the plutonium correction of February 2011
+                (Pu(CO<sub>3</sub>)<sub>3</sub><sup>3−</sup> has ΔlogK = 1.4; the first workbooks had 10.6, which put the upper tail of
+                the plutonium solubility above 1 mol/kg). The Data tab lists every reaction with its constant, its uncertainty,
+                the activity term and the dependence on the ligands derived from it, and says where it does not balance. All of
+                it can be changed, species and solids added or deleted, and a solid left out of the minimum. What differs from
+                SR-Site's is listed over the table and can be put back one by one, also an element that a data file you
+                opened adds or leaves out, and every step can be undone.
+                <em>Save</em>, under <em>Thermodynamic data</em>, writes the data to a file for <em>Open…</em> to read back.</p>
+              <h4 id="help-reactions">Writing a reaction</h4>
+              <p>A species is made from the master species of the element, on the left, and stands alone on the right. A solid
+                stands on the left and gives the master species on the right. The other terms are H<sup>+</sup>,
+                H<sub>2</sub>O, O<sub>2</sub>(g), CO<sub>3</sub><sup>2−</sup>, SO<sub>4</sub><sup>2−</sup>, Cl<sup>−</sup>,
+                Ca<sup>2+</sup>, Na<sup>+</sup>, Fe<sup>2+</sup> and H<sub>4</sub>SiO<sub>4</sub>. The sign of a charge is written
+                before its number, a number of molecules before the formula, and terms are parted by “ + ” with blanks:</p>
+              <pre>UO2+2 + 2 CO3-2 = UO2(CO3)2-2
+UO2·2H2O(am) + 2 H+ + 0.5 O2(g) = UO2+2 + 3 H2O</pre>
+              <p>A new entry is calculated with from when its reaction balances and it has a constant.</p>
+
+              <h4 id="help-srsite">Where the SR-Site workbooks differ</h4>
+              <p>Writing every term out from the reactions and comparing with the workbooks cell by cell turned up these
+                differences from their own reactions. They are kept by default, so that the SR-Site and PSAR numbers come out;
+                each has a box under <em>Thermodynamic data</em> that puts it right.</p>
+              <table class="sf-ref">
+                <tbody>
+                  <tr><td>SmOHCO<sub>3</sub>(s)</td><td>The activity term leaves out the H<sup>+</sup> of the reaction: (−1, 0, −1, −1) for (−1, 1, −1, −1). At I = 0.1 the solubility of the solid that controls samarium in most waters is 0.10 log units high, 0.12 at I = 0.19.</td><td><em>Every term from the reactions</em></td></tr>
+                  <tr><td>NiCO<sub>3</sub>·5.5H<sub>2</sub>O(s)</td><td>The activity term leaves out the 5.5 H<sub>2</sub>O (0.03 log units at I = 0.1).</td><td><em>Every term from the reactions</em></td></tr>
+                  <tr><td>PaO<sub>2</sub>OH(aq)</td><td>+2 q<sub>0</sub> in the activity term where the reaction gives 0 (0.01 log units).</td><td><em>Every term from the reactions</em></td></tr>
+                  <tr><td>(UO<sub>2</sub>)<sub>2</sub>CO<sub>3</sub>(OH)<sub>3</sub><sup>−</sup></td><td>The dimer is multiplied by [CO<sub>3</sub><sup>2−</sup>]³ for its one carbonate. Negligible under the reducing conditions of Version B either way.</td><td><em>Every term from the reactions</em></td></tr>
+                  <tr><td>Dimers and trimers</td><td>(UO<sub>2</sub>)<sub>2</sub>… and (UO<sub>2</sub>)<sub>3</sub>… enter the total uranium once, not two and three times over.</td><td><em>Count a polynuclear complex by its metal atoms</em></td></tr>
+                  <tr><td>Ra(OH)<sup>+</sup></td><td>Sampled as three nested normals, RiskNormal(<wbr>RiskNormal(<wbr>RiskNormal(…))), which is one normal with √3 times the spread. Ra(OH)<sup>+</sup> never matters.</td><td><em>Sample Ra(OH)<sup>+</sup> once</em></td></tr>
+                  <tr><td>Eh</td><td>0.059 V for RT ln10/F in the magnetite/goethite Eh, then 59.16 mV to go back to pe; pO<sub>2</sub> comes out 0.08 log units off.</td><td><em>Eh with RT ln10/F = 0.05916 V</em></td></tr>
+                  <tr><td>Cm and Am</td><td>The curium constants are the americium constants by analogy, but are sampled independently: for one uncertain number the two elements get unrelated draws. Their own distributions are right; how they go together is not.</td><td><em>Cm drawn with the Am numbers</em></td></tr>
+                  <tr><td>Fe(OH)<sub>4</sub><sup>−</sup></td><td>Written with 2.5 H<sub>2</sub>O, which does not balance; here with 3.5 H<sub>2</sub>O and the workbook's activity term. Only Version A uses it.</td><td></td></tr>
+                </tbody>
+              </table>
+              <p>Ticking the first four changes the SR-Site distributions by less than 0.03 log units for every element but Sm (about
+                0.09 lower); the fifth changes no distribution, only how Am and Cm go together.</p>
+
+              <h3 id="help-output">What each tab shows</h3>
+              <table class="sf-ref">
+                <tbody>
+                  <tr><th>Summary</th><td>Every element on a line: its range on one axis for them all, the percentiles, the spread P95 − P5, and the solids that control it with how often each does. The percentiles are three, seven, all there are, or your own, up to 20 of them, “10, 50, 90”; as log<sub>10</sub> S or as S; with their 95 % limits or without. A column for the share above the “not solubility limited” limit stands there where any realisation is above it. Over the table: how the run was made, and what is worth knowing of its waters, as the warnings of the workbooks did, each with the share of the realisations it holds for. The chart has the same ranges upright.</td></tr>
+                  <tr><th>Distributions</th><td>One element as a histogram, a cumulative curve or an exceedance curve, the histogram in the colours of the solids that control; runs that are kept and a reference that is open are drawn with it. <em>Fitted distribution</em> puts a normal and a skew-normal distribution to log<sub>10</sub> S by maximum likelihood and draws the skew-normal where its Akaike criterion is the lower by more than 2, the normal otherwise; past 20,001 realisations as many quantiles are fitted. Under the chart the share above any solubility and any percentile can be read off. Or all the elements, each small, on the same axis.</td></tr>
+                  <tr><th>Sensitivity</th><td>The rank correlations of one element with every sampled constant and with the properties of the water, the strongest first, and up to 3,000 of the realisations drawn over the one that is pressed; the properties of the water and the four strongest constants for all the elements at once; and the elements with one another.</td></tr>
+                  <tr><th>Samples</th><td>Every realisation with the water it drew, in any order. The number of one leads to its water and its constants on the One water tab. <em>Export</em> writes them as CSV, Excel (up to 100,000 rows), JSON, or a MATLAB file holding the struct array CSOL(1×N) with one field per element, the layout the SR-Site and PSAR transport calculations read; those also expect 1e17 for Ac, C, Ca, Cd, Cl, Cs, Eu, H, I, Mo and Rn, which no solid limits, and <em>MATLAB, CSOL, all</em> writes it. The sampled constants can be had as CSV.</td></tr>
+                  <tr><th>Compare</th><td>The run beside one that was kept, or beside solubilities from a file: see <a href="#help-compare">Comparing</a>.</td></tr>
+                  <tr><th>One water</th><td>A single composition at the nominal constants, or a realisation at its own: the free ligands, Eh, pO<sub>2</sub> and [Fe<sup>2+</sup>], the remarks and the saturation indices; the solubility of every element, its uncertainty, the solid that controls and the one that would be next; and for one element all its solids, its species and the constants its uncertainty comes from. Any number of the water can be changed to see what becomes of the solubilities, and the changed water added to the table.</td></tr>
+                  <tr><th>Sweep</th><td>One property of the water of the One water tab given other values while all else in it stays: every solid of an element with the minimum of them, and where one gives way to another; all the elements; the species in solution; or a map over two properties with the solid that controls in each part of it. The constants are the nominal ones; a band of ±2σ of them can be drawn. The ionic strength and the other ions do not follow what is swept.</td></tr>
+                  <tr><th>Groundwater</th><td>The waters of the table in mol/kg, with what is worked out of each and the remarks on it, and their percentiles; any two quantities over each other, the solubility of an element too.</td></tr>
+                  <tr><th>Data</th><td>Every reaction and constant, to look at and to change.</td></tr>
+                </tbody>
+              </table>
+              <p>Tables sort by the headings that can be pressed. The unit and the decimal mark of what is written are chosen
+                under <em>Output</em>; the MATLAB and JSON files are always in mol/kg.</p>
+
+              <h3 id="help-compare">Comparing</h3>
+              <p><em>Keep this run</em> lays a run aside. Change something, run again, and the Compare tab has the two side by
+                side: P5, P50 and P95 of every element, how far apart they are, the solid that mostly controls where it is
+                another, and what was set otherwise. Since each constant has its own stream of random numbers, two runs with
+                the same seed differ by what was changed and not by chance. Up to eight runs are kept, three of them drawn in
+                the charts of Distributions; <em>Take its settings</em> puts the settings of a kept run back in the panel.</p>
+              <p>A reference is read from a table or an Excel sheet with one column per element, headed <code>U</code> or
+                <code>U (mol/kg)</code>; from a MATLAB file with a struct array of one field per element, as SR-Site's and the
+                PSAR's CSOL, a struct of vectors, or vectors named after the elements; from an HDF5 file with one dataset per
+                element; or from JSON results that this page wrote. It is taken to be in mol/kg unless its headings say
+                mol/m³; the unit can be changed on the tab.</p>
+              <p>The <em>KS distance</em> is that of the two-sample Kolmogorov–Smirnov test, the most the two cumulative curves
+                are apart, and <em>p</em> how often two samples of one distribution would be so far apart by chance. With
+                thousands of realisations a shift of a few hundredths of a log unit gives a p near 0: whether it matters is
+                seen from the percentiles.</p>
+              <p>What a full equilibrium calculation makes of the same waters and constants can be tried on
+                <a href="rtm.html#help-phreeqc-sf">rtm.html</a>, whose Batch tab sets PHREEQC up with these reactions from its
+                <em>Simple Functions</em> menu.</p>
+
+              <h3 id="help-limits">What the method leaves out</h3>
+              <ul>
+                <li>The radionuclide does not act back on the water: pH and ligand concentrations are those of the groundwater
+                  whatever dissolves. For elements that reach 10<sup>−3</sup>–10<sup>−2</sup> mol/kg (Ni, Sr in some waters) a
+                  full equilibrium calculation would let the dissolution shift the pH and use up ligands.</li>
+                <li>In Version B, [Fe<sup>2+</sup>] is what goethite allows at the fixed pH and pO<sub>2</sub>. It goes as
+                  10<sup>12−2pH</sup> roughly: 10<sup>−2</sup> mol/kg at pH 7, 10<sup>−1</sup> at pH 6.5. Such a water would
+                  precipitate siderite, and its ionic strength is not updated for the iron; iron sulphate complexes then lower
+                  the free sulphate (raising the Sr and Ra solubilities), and the Se solids, whose solubility falls with
+                  [Fe<sup>2+</sup>], come out lower. The One water tab shows [Fe<sup>2+</sup>] and the saturation index of
+                  siderite, and the Summary says so where the iron is high.</li>
+                <li>Temperature is 25 °C throughout; TR-10-61 found up to two log units of difference at 0 and 100 °C.</li>
+                <li>Activity corrections are of the Davies type, meant for I ≤ 0.2 mol/kg; TR-10-61 found no significant
+                  difference from SIT up to 1.9 mol/kg for U, Th, Se, Np and Ni.</li>
+                <li>Only the species that make up at least 10 % of an element in the range the scheme was built for are
+                  present, and only the candidate solids chosen by expert judgement can form.</li>
+              </ul>
+
+              <h3 id="help-check">Checking it</h3>
+              <p>The arithmetic reproduces the cached results of the SR-Site workbooks (SKBdoc 1282962) for two groundwaters to
+                13 significant digits in every element, solid, ligand and activity coefficient; its distributions over the PSAR
+                groundwater set are indistinguishable from the PSAR solubility data by the two-sample Kolmogorov–Smirnov test
+                for all 20 elements; and in Version A it reproduces the example of TR-10-61 (table 3-2) — every solubility,
+                every controlling solid and the ranking of the constants. <code>node simplefunctions/tests/test-model.js</code>
+                and <code>node simplefunctions/tests/test-rules.js</code> run the checks that need only public data.</p>
+
+              <h3 id="help-refs">References</h3>
+              <table class="sf-ref">
+                <tbody>
+                  <tr><td>TR-10-61</td><td>Grivé M, Domènech C, Montoya V, Garcia D, Duro L, 2010. Simple Functions Spreadsheet tool presentation. SKB TR-10-61, Svensk Kärnbränslehantering AB. The method, Versions A and B, the validation against PHREEQC and HYDRA-MEDUSA, the reference waters.</td></tr>
+                  <tr><td>TR-10-52</td><td>SKB, 2010. Data report for the safety assessment SR-Site. SKB TR-10-52. Tables 3-29 to 3-32: the reactions and constants.</td></tr>
+                  <tr><td>TR-10-50</td><td>SKB, 2010. Radionuclide transport report for the safety assessment SR-Site. SKB TR-10-50. Appendix F: the solubilities used.</td></tr>
+                  <tr><td>R-10-50</td><td>Grivé M et al., 2010. Determination and assessment of the concentration limits to be used in SR-Can. Supplement to TR-06-32. The choice of solids.</td></tr>
+                  <tr><td>TR-06-32</td><td>Duro L et al., 2006. Determination and assessment of the concentration limits to be used in SR-Can.</td></tr>
+                  <tr><td>SKBdoc 1282962</td><td>The SR-Site Simple Functions calculations: workbooks, @Risk results and CSOL files per climate domain.</td></tr>
+                  <tr><td>Oelkers &amp; Helgeson 1990</td><td>Triple-ion anions and polynuclear complexing in supercritical electrolyte solutions. Geochimica et Cosmochimica Acta 54, 727–738.</td></tr>
+                </tbody>
+              </table>
+              <div id="sfBuild" class="sf-build"></div>
+            </article>
+          </div>
         </section>
       </main>
     </div>
+
+    <!-- What each column of a table holds and in what unit (sf-ui-table.js). -->
+    <dialog class="sf-dialog" id="sfColumns" aria-labelledby="sfColumnsTitle">
+      <div class="sf-dialog-box">
+        <h2 id="sfColumnsTitle">The columns of the table</h2>
+        <div class="sf-dialog-scroll" id="sfColumnsBody"></div>
+        <div class="sf-dialog-foot">
+          <span class="sf-dialog-said" id="sfColumnsSaid" role="status"></span>
+          <button type="button" class="sf-btn secondary" data-on-click="sf:columnsCancel">Cancel</button>
+          <button type="button" class="sf-btn" id="sfColumnsUse" data-on-click="sf:columnsUse">Use these waters</button>
+        </div>
+      </div>
+    </dialog>
+    <dialog class="sf-dialog" id="sfPaste" aria-labelledby="sfPasteTitle">
+      <div class="sf-dialog-box">
+        <h2 id="sfPasteTitle">Paste a groundwater table</h2>
+        <p class="sf-muted">Cells copied from a spreadsheet, or the text of a CSV file, the header with them. Outside a field the page takes a table pasted anywhere.</p>
+        <textarea id="sfPasteText" rows="12" spellcheck="false" aria-label="The table" placeholder="Name	pH	Ca (mg/L)	Mg (mg/L)	Na (mg/L)	…"></textarea>
+        <div class="sf-dialog-foot">
+          <span class="sf-dialog-said" id="sfPasteSaid" role="status"></span>
+          <button type="button" class="sf-btn secondary" data-on-click="sf:pasteCancel">Cancel</button>
+          <button type="button" class="sf-btn" data-on-click="sf:pasteRead">Read it</button>
+        </div>
+      </div>
+    </dialog>
+
+    <div class="sf-drop" id="sfDrop" hidden><div><b>Drop it here</b><span>A groundwater table, a file of reference solubilities, or a case or data saved by this page</span></div></div>
   </div>
 
   <footer></footer>
@@ -489,16 +876,50 @@
     KVOT.renderFooter();
   </script>
   <!--
-      sf-data      the SR-Site dataset and the TR-10-61 waters
-      sf-model     the calculation: reactions, the water, the elements, sampling, statistics
-      sf-io        reading groundwater tables and reference solubilities, writing MAT files
-      xlsxwrite    the Excel writer (needs JSZip, loaded above)
-      sf-ui        this page (the Monte Carlo runs in sf-worker.js)
+      The rules, each a file that runs without a page (simplefunctions/tests/):
+      sf-data       the SR-Site dataset and the TR-10-61 waters
+      sf-model      the calculation: reactions, the water, the elements, sampling, statistics
+      sf-io         reading tables, workbooks, MAT and HDF5 files, writing MAT files
+      sf-number     numbers as people write them
+      sf-chem       formulas as they are printed
+      sf-water      what an analysis says and leaves out
+      sf-table      a groundwater table read, its columns and units
+      sf-results    what a run says
+      sf-case       a case in a file or a link
+      sf-jobs       the long calculations in steps (done in sf-worker.js)
+
+      The page: sf-ui-core is what the tabs share, sf-ui-panel the row of tabs,
+      the menus and the panel's edge, then a file for each tab, the (i) texts,
+      and sf-ui, which starts it. rtm-help-find is the search of the Help,
+      kvot-info the (i) and its panel, xlsxwrite the Excel writer.
   -->
   <script src="./simplefunctions/js/sf-data.js?v=20260925"></script>
-  <script src="./simplefunctions/js/sf-model.js?v=20261114a"></script>
-  <script src="./simplefunctions/js/sf-io.js?v=20261123"></script>
-  <script src="./resources/js/xlsxwrite.js?v=20260902"></script>
-  <script src="./simplefunctions/js/sf-ui.js?v=20261223e"></script>
+  <script src="./simplefunctions/js/sf-model.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-io.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-number.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-chem.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-water.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-table.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-results.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-case.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-jobs.js?v=20261223"></script>
+  <script src="./resources/js/xlsxwrite.js?v=20261004"></script>
+  <script src="./resources/js/kvot-info.js?v=20261004a"></script>
+  <script src="./rtm/js/rtm-help-find.js?v=20261222"></script>
+  <script src="./simplefunctions/js/sf-ui-core.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-panel.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-run.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-table.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-summary.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-dist.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-sens.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-samples.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-compare.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-water.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-sweep.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-data.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-topics.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui-help.js?v=20261223"></script>
+  <script src="./simplefunctions/js/sf-ui.js?v=20261223"></script>
 </body>
 </html>

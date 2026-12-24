@@ -635,13 +635,15 @@
   /**
    * Everything about one groundwater at one parameter vector: ligands and
    * every element's solid solubilities, the controlling solid, and (when
-   * asked) the aqueous speciation at the controlling solid.
+   * asked) the aqueous speciation at the controlling solid. `only`, an
+   * element's place in the plan, has that one calculated and the others null.
    */
-  function evaluateWater(plan, water, K, wantSpeciation) {
+  function evaluateWater(plan, water, K, wantSpeciation, only) {
     const K2 = K || plan.nominal;
     const gw = groundwater(plan, water, K2);
     const logL = logLigands(gw.lig, new Float64Array(LIGANDS.length));
-    const elements = plan.elements.map((E) => {
+    const elements = plan.elements.map((E, e) => {
+      if (only !== undefined && e !== only) return null;
       const sol = new Float64Array(E.solids.length);
       const detail = wantSpeciation ? {} : null;
       const best = evaluateElement(plan, E, K2, gw.q, logL, sol, detail);
@@ -710,16 +712,22 @@
     return [h1 >>> 0, h2 >>> 0, h3 >>> 0, h4 >>> 0];
   }
 
-  /** n uniforms, stratified (Latin hypercube, one column) or plain. */
-  function uniforms(rng, n, lhs) {
-    const u = new Float64Array(n);
-    if (!lhs) { for (let i = 0; i < n; i++) u[i] = rng.uniform(); return u; }
+  /** The numbers 0 to n − 1 in a random order. */
+  function permutation(rng, n) {
     const perm = new Int32Array(n);
     for (let i = 0; i < n; i++) perm[i] = i;
     for (let i = n - 1; i > 0; i--) {
       const j = Math.floor(rng.uniform() * (i + 1));
       const t = perm[i]; perm[i] = perm[j]; perm[j] = t;
     }
+    return perm;
+  }
+
+  /** n uniforms, stratified (Latin hypercube, one column) or plain. */
+  function uniforms(rng, n, lhs) {
+    const u = new Float64Array(n);
+    if (!lhs) { for (let i = 0; i < n; i++) u[i] = rng.uniform(); return u; }
+    const perm = permutation(rng, n);
     for (let i = 0; i < n; i++) u[i] = (perm[i] + rng.uniform()) / n;
     return u;
   }
@@ -784,13 +792,7 @@
     const rng = makeRng(streamSeed(cfg.seed, 'groundwater'));
     if (cfg.draw === 'randnorep') {
       if (n > nWaters) throw new Error(`drawing ${n} realisations without replacement needs at least as many waters (there are ${nWaters})`);
-      const perm = new Int32Array(nWaters);
-      for (let i = 0; i < nWaters; i++) perm[i] = i;
-      for (let i = nWaters - 1; i > 0; i--) {
-        const j = Math.floor(rng.uniform() * (i + 1));
-        const t = perm[i]; perm[i] = perm[j]; perm[j] = t;
-      }
-      for (let i = 0; i < n; i++) idx[i] = perm[i];
+      idx.set(permutation(rng, nWaters).subarray(0, n));
       return idx;
     }
     // With replacement, as @Risk's RiskIntUniform(1, N): stratified on the
@@ -800,30 +802,46 @@
     return idx;
   }
 
+  /** Whether a constant is sampled in a run: it has a spread, and the constants are to vary. */
+  const isSampled = (plan, cfg, p) => !!cfg.varyTD && plan.sigma[p] > 0;
+
+  /**
+   * The logK of a sampled constant, drawn as it is asked for: a call writes
+   * those of the next `m` realisations into `out`. Every constant has random
+   * numbers of its own, so what one is given does not hang on the others.
+   */
+  function sampler(plan, cfg, p) {
+    const par = plan.params[p];
+    // With analogue draws, Cm's constants take the random numbers of the Am
+    // constants of the same reaction: fully correlated, as data carried
+    // over by analogy are.
+    const key = plan.options.analogueDraws && par.analogueKey ? par.analogueKey : par.key;
+    const rng = makeRng(streamSeed(cfg.seed, key));
+    const n = cfg.n, mu = plan.nominal[p], sd = plan.sigma[p];
+    const perm = cfg.lhs ? permutation(rng, n) : null;
+    let i = 0;
+    return (out, m) => {
+      if (perm) for (let k = 0; k < m; k++) out[k] = mu + sd * normInv((perm[i++] + rng.uniform()) / n);
+      else for (let k = 0; k < m; k++) out[k] = mu + sd * normInv(rng.uniform());
+    };
+  }
+
   /** The sampled logK of every parameter: Float64Array per parameter (or null when fixed). */
   function sampleParams(plan, cfg) {
-    const cols = new Array(plan.params.length);
-    for (let p = 0; p < plan.params.length; p++) {
-      const par = plan.params[p];
-      if (!cfg.varyTD || !(plan.sigma[p] > 0)) { cols[p] = null; continue; }
-      // With analogue draws, Cm's constants take the random numbers of the Am
-      // constants of the same reaction: fully correlated, as data carried
-      // over by analogy are.
-      const key = plan.options.analogueDraws && par.analogueKey ? par.analogueKey : par.key;
-      const rng = makeRng(streamSeed(cfg.seed, key));
-      const u = uniforms(rng, cfg.n, cfg.lhs);
+    return plan.params.map((_, p) => {
+      if (!isSampled(plan, cfg, p)) return null;
       const col = new Float64Array(cfg.n);
-      const mu = plan.nominal[p], sd = plan.sigma[p];
-      for (let i = 0; i < cfg.n; i++) col[i] = mu + sd * normInv(u[i]);
-      cols[p] = col;
-    }
-    return cols;
+      sampler(plan, cfg, p)(col, cfg.n);
+      return col;
+    });
   }
 
   /**
-   * The Monte Carlo, in steps: createRunner(...).step(k) evaluates the next k
-   * realisations and returns how many are done; result() hands over the
-   * arrays once all are. waters: [{pH, I, HCO3, SO4, Cl, Ca, Na, Si, Eh, Fe}].
+   * The Monte Carlo, in steps: each call of createRunner(...).step(k) gets
+   * the random numbers of one more constant ready, and, when all are,
+   * evaluates the next k realisations. It returns how many are done;
+   * `progress` is the share of the work, and result() hands over the arrays
+   * once all are. waters: [{pH, I, HCO3, SO4, Cl, Ca, Na, Si, Eh, Fe}].
    * `injected` (tests) replaces the sampled columns: {cols, waterIndex}.
    */
   function createRunner(plan, waters, runCfg = {}, injected) {
@@ -832,7 +850,24 @@
     if (!(cfg.n >= 1)) throw new Error('the number of realisations must be at least 1');
     const n = cfg.n;
     const waterIndex = injected && injected.waterIndex ? Int32Array.from(injected.waterIndex) : drawWaters(waters.length, cfg);
-    const cols = injected && injected.cols ? injected.cols : sampleParams(plan, cfg);
+    const given = injected && injected.cols;
+    const sampled = plan.params.map((_, p) => p).filter((p) => (given ? given[p] : isSampled(plan, cfg, p)));
+    const samplers = [];
+    // Those of the realisations from `behind` to `ahead`, a few hundred at a time: the columns of a long run would take gigabytes.
+    const block = sampled.map(() => new Float64Array(Math.min(n, 512)));
+    let behind = 0, ahead = 0;
+    // What is kept of them: of as many realisations as there is room for.
+    const keepN = cfg.keepInputs ? Math.min(n, Math.floor(cfg.maxKeptValues / Math.max(1, sampled.length))) : 0;
+    const kept = sampled.map(() => new Float64Array(keepN));
+    function sample() {
+      behind = ahead;
+      ahead = Math.min(n, ahead + 512);
+      const m = ahead - behind;
+      for (let s = 0; s < sampled.length; s++) {
+        samplers[s](block[s], m);
+        if (behind < keepN) kept[s].set(block[s].subarray(0, Math.min(m, keepN - behind)), behind);
+      }
+    }
     const nE = plan.elements.length;
     const S = plan.elements.map(() => new Float64Array(n));
     const control = plan.elements.map(() => new Uint8Array(n));
@@ -844,9 +879,17 @@
     const sols = plan.elements.map((E) => new Float64Array(E.solids.length));
     let i = 0;
     function step(k) {
+      if (samplers.length < sampled.length) {
+        const p = sampled[samplers.length];
+        const col = given && given[p];
+        let at = 0;
+        samplers.push(col ? (out, m) => { for (let j = 0; j < m; j++) out[j] = col[at++]; } : sampler(plan, cfg, p));
+        return i;
+      }
       const stop = Math.min(n, i + Math.max(1, k | 0));
       for (; i < stop; i++) {
-        for (let p = 0; p < cols.length; p++) if (cols[p]) K[p] = cols[p][i];
+        if (i === ahead) sample();
+        for (let s = 0; s < sampled.length; s++) K[sampled[s]] = block[s][i - behind];
         const w = waters[waterIndex[i]];
         let gw;
         try {
@@ -874,18 +917,14 @@
       return i;
     }
     function result() {
-      let inputs = null;
-      if (cfg.keepInputs) {
-        const sampled = cols.map((c, p) => (c ? p : -1)).filter((p) => p >= 0);
-        const keepN = Math.min(n, Math.floor(cfg.maxKeptValues / Math.max(1, sampled.length)));
-        inputs = { index: sampled, n: keepN, values: sampled.map((p) => (keepN === n ? cols[p] : cols[p].slice(0, keepN))) };
-      }
       return {
-        n, done: i, cfg, waterIndex, S, control, solidS, diag, inputs,
+        n, done: i, cfg, waterIndex, S, control, solidS, diag,
+        inputs: cfg.keepInputs ? { index: sampled, n: keepN, values: kept } : null,
         elements: plan.elements.map((E) => E.el),
       };
     }
-    return { n, step, result, get done() { return i; } };
+    // Getting the random numbers in order takes about a tenth of the time.
+    return { n, step, result, get done() { return i; }, get progress() { return sampled.length ? 0.1 * samplers.length / sampled.length + 0.9 * i / n : i / n; } };
   }
 
   /** The whole Monte Carlo at once; onProgress(done, total) every 500. */
@@ -907,14 +946,15 @@
    * the whole calculation (the ligand mass balances included). σ_logS² =
    * Σ (∂logS/∂logK_i · σ_i)² with σ_i = ΔlogK_i/2, and fZ_i the share of
    * each term (TR-10-61 equation 13). The derivative is taken with the
-   * controlling solid held, as the workbooks do.
+   * controlling solid held, as the workbooks do. `only` is an element's
+   * place in the plan: that one alone, the others null.
    */
-  function analyse(plan, water, h = 1e-4) {
-    const base = evaluateWater(plan, water, plan.nominal, true);
+  function analyse(plan, water, h = 1e-4, only) {
+    const base = evaluateWater(plan, water, plan.nominal, true, only);
     const K = Float64Array.from(plan.nominal);
     const nE = plan.elements.length;
     const grads = plan.elements.map(() => new Map());
-    const logS0 = base.elements.map((r) => Math.log10(r.S));
+    const logS0 = base.elements.map((r) => (r ? Math.log10(r.S) : NaN));
     const heldSolid = (res, e) => {
       const k = base.elements[e].control;
       return k >= 0 ? res.elements[e].solids[k] : NaN;
@@ -922,18 +962,21 @@
     for (let p = 0; p < plan.params.length; p++) {
       if (!(plan.sigma[p] > 0)) continue;
       const touchesAll = plan.params[p].group === 'Major ions';
+      if (only !== undefined && !touchesAll && plan.params[p].group !== plan.elements[only].el) continue;
       K[p] = plan.nominal[p] + h;
-      const up = evaluateWater(plan, water, K, false);
+      const up = evaluateWater(plan, water, K, false, only);
       K[p] = plan.nominal[p] - h;
-      const dn = evaluateWater(plan, water, K, false);
+      const dn = evaluateWater(plan, water, K, false, only);
       K[p] = plan.nominal[p];
       for (let e = 0; e < nE; e++) {
+        if (!base.elements[e]) continue;
         if (!touchesAll && plan.params[p].group !== plan.elements[e].el) continue;
         const d = (Math.log10(heldSolid(up, e)) - Math.log10(heldSolid(dn, e))) / (2 * h);
         if (Number.isFinite(d) && Math.abs(d) > 1e-12) grads[e].set(p, d);
       }
     }
     const elements = base.elements.map((r, e) => {
+      if (!r) return null;
       const terms = [];
       let v = 0;
       for (const [p, d] of grads[e]) {
@@ -987,8 +1030,10 @@
   }
 
   /** Two-sample Kolmogorov–Smirnov distance and its asymptotic p-value. */
-  function ks2(a, b) {
-    const x = sortedFinite(a), y = sortedFinite(b);
+  function ks2(a, b) { return ksSorted(sortedFinite(a), sortedFinite(b)); }
+
+  /** The same of two samples that are sorted already. */
+  function ksSorted(x, y) {
     const n = x.length, m = y.length;
     if (!n || !m) return { D: NaN, p: NaN };
     let i = 0, j = 0, D = 0;
@@ -1166,20 +1211,10 @@
   }
 
   /* ---------------------------------------------------------------------
-     A sweep: log S of one element's solids against one groundwater variable
+     A sweep: log S of one element's solids against one property of the water
      --------------------------------------------------------------------- */
-  const SWEEP_VARS = {
-    pH: { label: 'pH', log: false },
-    HCO3: { label: 'log [HCO3-] free (m)', log: true },
-    SO4: { label: 'log [SO4]tot (m)', log: true },
-    Cl: { label: 'log [Cl]tot (m)', log: true },
-    Ca: { label: 'log [Ca]tot (m)', log: true },
-    Na: { label: 'log [Na]tot (m)', log: true },
-    Si: { label: 'log [Si]tot (m)', log: true },
-    I: { label: 'Ionic strength (mol/kg)', log: false },
-    Eh: { label: 'Eh (mV), Version A', log: false },
-    Fe: { label: 'log [Fe]tot (m), Version A', log: true },
-  };
+  /** The properties that a sweep takes by the log10 of the concentration. */
+  const SWEPT_BY_LOG = new Set(['HCO3', 'SO4', 'Cl', 'Ca', 'Na', 'Si', 'Fe']);
 
   function sweep(plan, water, elIndex, variable, from, to, points = 121) {
     const xs = [];
@@ -1188,10 +1223,9 @@
     const control = [];
     for (let i = 0; i < points; i++) {
       const x = from + (to - from) * i / (points - 1);
-      const w = { ...water };
-      w[variable] = SWEEP_VARS[variable] && SWEEP_VARS[variable].log ? Math.pow(10, x) : x;
+      const w = { ...water, [variable]: SWEPT_BY_LOG.has(variable) ? Math.pow(10, x) : x };
       let res;
-      try { res = evaluateWater(plan, w, plan.nominal, false); } catch (e) { continue; }
+      try { res = evaluateWater(plan, w, plan.nominal, false, elIndex); } catch (e) { continue; }
       const r = res.elements[elIndex];
       xs.push(x);
       r.solids.forEach((s, k) => solids[k].push(Math.log10(s)));
@@ -1202,25 +1236,31 @@
   }
 
   /* ---------------------------------------------------------------------
-     Groundwater tables: column recognition
+     Groundwater tables: what a header names
      --------------------------------------------------------------------- */
-  // What each column may be called. Matched on a normalised header: lower
-  // case, brackets, spaces and footnote stars removed.
-  const COLUMN_PATTERNS = {
-    pH: [/^ph$/],
-    Ca: [/^\[?ca\]?(tot)?(\(m\)|m|\(mol\/kg\)|molkg|\(mol\/l\))?$/, /^catot/, /^ca$/],
-    Mg: [/^\[?mg\]?(tot)?/, /^mg$/],
-    Cl: [/^\[?cl-?\]?(tot)?/],
-    Na: [/^\[?na\+?\]?(tot)?/],
-    SO4: [/^\[?so4(-2|2-)?\]?(tot)?/, /^sulph?f?ate/],
-    Si: [/^\[?si\]?(tot)?/, /^h4sio4/],
-    I: [/^is(\(mol\/kg\)|molkg)?$/, /^i(\(mol\/kg\))?$/, /^ionicstrength/],
-    HCO3: [/^\[?hco3-?\]?/, /^bicarbonate/, /^alkalinity/],
-    Eh: [/^eh/],
-    Fe: [/^\[?fe\]?(tot)?/],
-    K: [/^\[?k\+?\]?(tot)?$/],
-    id: [/^id/, /^name$/, /^sample/, /^water$/],
-    domain: [/^domain/, /^climate/],
+  /*
+    The names a column may have, each as header() leaves it: small letters,
+    no blanks, brackets, underscores, "tot" or charge, the unit taken off.
+    The first name of a line that a table has is the one used, so a free
+    HCO3- goes before an alkalinity, and total iron before Fe(II). A header
+    is one of these names or it is none: "Name" is not sodium, nor "Site"
+    silicon.
+  */
+  const COLUMN_NAMES = {
+    pH: ['ph', 'phvalue', 'ph-value', 'phfield', 'phlab', 'ph25', 'ph25c', 'ph25°c', 'phfalt', 'phfält'],
+    Ca: ['ca', 'calcium', 'kalcium'],
+    Mg: ['mg', 'magnesium'],
+    Cl: ['cl', 'chloride', 'chlorine', 'klorid'],
+    Na: ['na', 'sodium', 'natrium'],
+    SO4: ['so4', 'sulphate', 'sulfate', 'sulfat', 'mso4', 's(6)', 'so4-s', 's-so4', 'so4s', 's'],
+    Si: ['si', 'h4sio4', 'si(oh)4', 'sio2', 'silicon', 'silica', 'silicate', 'kisel', 'kiselsyra', 'msi'],
+    I: ['is', 'i', 'ionicstrength', 'ionstrength', 'jonstyrka', 'mu'],
+    HCO3: ['hco3', 'bicarbonate', 'hydrogencarbonate', 'vatekarbonat', 'vätekarbonat', 'mhco3', 'alkalinity', 'alk', 'alkalinitet', 'dic', 'tic', 'c(4)', 'c', 'co2t'],
+    Eh: ['eh', 'redox', 'redoxpotential', 'orp', 'pe'],
+    Fe: ['fe', 'iron', 'järn', 'jarn', 'fe(2)', 'fe(ii)', 'feii', 'fe2'],
+    K: ['k', 'potassium', 'kalium'],
+    id: ['id', 'idcode', 'idkod', 'name', 'namn', 'sample', 'water', 'label', 'site', 'borehole', 'borrhål', 'borrhal', 'prov', 'provnr', 'station', 'location', 'lokal', 'groundwater', 'grundvatten', 'soln'],
+    domain: ['domain', 'climatedomain', 'climate', 'klimat', 'klimatdomän', 'group', 'grupp', 'type', 'typ', 'period'],
   };
   const REQUIRED = ['pH', 'Ca', 'Cl', 'Na', 'SO4', 'Si', 'I', 'HCO3'];
 
@@ -1228,74 +1268,108 @@
     return String(h == null ? '' : h).toLowerCase().replace(/[\s*_]+/g, '').replace(/[‐-―]/g, '-');
   }
 
-  /** Map header names to the model's keys; returns {map: {key: col}, missing: [...]}. */
-  function recogniseColumns(headers) {
-    const map = {};
-    const norm = headers.map(normaliseHeader);
-    for (const [key, pats] of Object.entries(COLUMN_PATTERNS)) {
-      for (let c = 0; c < norm.length; c++) {
-        if (Object.values(map).includes(c)) continue;
-        if (pats.some((re) => re.test(norm[c]))) {
-          // "[Ca]tot" must not claim "[Cl]tot" and the like: the first letters must agree.
-          map[key] = c;
-          break;
-        }
-      }
-    }
-    const missing = REQUIRED.filter((k) => !(k in map));
-    return { map, missing };
+  /**
+   * A unit as a header writes it, by one name: 'mol/kg', 'mmol/L', 'mg/L',
+   * 'meq/L', 'mV', … or '' where the text is no unit. What a mass is given
+   * as ("mg/L as CaCO3") is `basis`. ppm is taken for mg/L, and a mass or an
+   * amount per kg of water for one per litre, as they are at these strengths.
+   */
+  function unitOf(text) {
+    let raw = String(text == null ? '' : text).trim().replace(/[‐-―−]/g, '-');
+    let basis = '';
+    const as = /^(.*?[a-z\d)])[\s,]+(?:as\s+|som\s+)?(CaCO3|HCO3|H4SiO4|SiO2|Si|SO4|S|C)-?$/i.exec(raw);
+    if (as && unitOf(as[1]).unit) { raw = as[1]; basis = { caco3: 'CaCO3', hco3: 'HCO3', h4sio4: 'H4SiO4', sio2: 'SiO2', si: 'Si', so4: 'SO4', s: 'S', c: 'C' }[as[2].toLowerCase()]; }
+    if (raw === 'M') return { unit: 'mol/L', basis };
+    if (raw === 'm') return { unit: 'mol/kg', basis };
+    if (raw === 'mM') return { unit: 'mmol/L', basis };
+    if (/^[uµμ]M$/.test(raw)) return { unit: 'umol/L', basis };
+    const t = raw.toLowerCase().replace(/[µμ]/g, 'u').replace(/[\s·.^]+/g, '').replace(/^log(10)?/, '')
+      .replace(/(litre|liter|dm3|l)(-1)?$/, 'l').replace(/kg(w|water|h2o)?(-1)?$/, 'kg').replace(/^(mol|[mu]mol|[mu]?g|m?eq|m?ekv|mval)(l|kg)$/, '$1/$2').replace(/ekv/, 'eq').replace(/mval/, 'meq');
+    const unit = {
+      'mol/kg': 'mol/kg', molal: 'mol/kg', molality: 'mol/kg', 'mmol/kg': 'mmol/kg', 'umol/kg': 'umol/kg',
+      'mol/l': 'mol/L', molar: 'mol/L', 'mmol/l': 'mmol/L', 'mol/m3': 'mmol/L', 'umol/l': 'umol/L', 'mmol/m3': 'umol/L',
+      'g/l': 'g/L', 'g/kg': 'g/L', 'kg/m3': 'g/L', 'mg/l': 'mg/L', 'mg/kg': 'mg/L', 'g/m3': 'mg/L', ppm: 'mg/L',
+      'ug/l': 'ug/L', 'ug/kg': 'ug/L', 'mg/m3': 'ug/L', ppb: 'ug/L', 'meq/l': 'meq/L', 'meq/kg': 'meq/L', 'eq/l': 'eq/L', 'eq/kg': 'eq/L',
+      mv: 'mV', v: 'V', volt: 'V',
+    }[t] || '';
+    return { unit, basis, ...(unit && /^log/i.test(raw) ? { log: true } : {}) };
   }
 
   /**
-   * Rows (arrays) with a header row → waters. Values may carry a decimal
-   * comma. Mg is added to Ca when asked (the SR-Site convention).
+   * A header taken apart: {name, unit, basis, log}, the name as COLUMN_NAMES
+   * has it. The unit stands in brackets at the end, after a comma, or as the
+   * last word.
    */
-  function watersFromRows(rows, opts = {}) {
-    if (!rows.length) throw new Error('the table is empty');
-    let h = 0;
-    // The header is the first row with a pH column in it.
-    for (let r = 0; r < Math.min(rows.length, 30); r++) {
-      if (rows[r].some((c) => normaliseHeader(c) === 'ph')) { h = r; break; }
-    }
-    const headers = rows[h].map((c) => String(c == null ? '' : c).trim());
-    const { map, missing } = recogniseColumns(headers);
-    if (missing.length) {
-      throw new Error(`the table has no column for ${missing.join(', ')} (headers found: ${headers.filter(Boolean).join(', ')})`);
-    }
-    const num = (v) => {
-      if (typeof v === 'number') return v;
-      const s = String(v == null ? '' : v).trim().replace(/−/g, '-');
-      if (!s) return NaN;
-      const t = /^[-+]?\d+,\d+(e[-+]?\d+)?$/i.test(s) ? s.replace(',', '.') : s;
-      return Number(t);
+  function headerParts(h) {
+    let s = String(h == null ? '' : h).replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/[‐-―−]/g, '-')
+      .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/g, (c) => ('0123456789+-'['⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'.indexOf(c)])).replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (c) => String('₀₁₂₃₄₅₆₇₈₉'.indexOf(c)))
+      .replace(/[\s*†‡]+$/, '').trim();
+    let unit = '', basis = '', log = false;
+    const take = (text) => {
+      const u = unitOf(text);
+      if (!u.unit) return false;
+      unit = u.unit; basis = u.basis || basis; log = log || !!u.log;
+      return true;
     };
-    const waters = [];
-    const skipped = [];
-    for (let r = h + 1; r < rows.length; r++) {
-      const row = rows[r];
-      if (!row || row.every((c) => c === '' || c == null)) continue;
-      const w = {};
-      for (const k of ['pH', 'Ca', 'Cl', 'Na', 'SO4', 'Si', 'I', 'HCO3', 'Eh', 'Fe', 'Mg', 'K']) {
-        if (k in map) w[k] = num(row[map[k]]);
+    if (/^log(10)?[\s([]/i.test(s)) { log = true; s = s.replace(/^log(10)?\s*/i, ''); }
+    // PHREEQC heads a molality m_HCO3-, with or without "(mol/kgw)" after it.
+    if (/^m_/.test(s)) unit = 'mol/kg';
+    const bracket = /^(.*?)\s*[([]([^()[\]]*)[)\]]$/.exec(s);
+    if (bracket && bracket[1] && take(bracket[2])) s = bracket[1];
+    else {
+      // The longest end of it that is a unit: "Ca mol kg-1", "Alkalinity mg/L CaCO3".
+      for (const m of s.matchAll(/[\s,;_]+/g)) {
+        if (m.index > 0 && take(s.slice(m.index + m[0].length))) { s = s.slice(0, m.index); break; }
       }
-      if ('id' in map) w.id = String(row[map.id] ?? '');
-      if ('domain' in map) w.domain = String(row[map.domain] ?? '');
-      if (opts.addMg && Number.isFinite(w.Mg)) w.Ca += w.Mg;
-      const bad = REQUIRED.filter((k) => !Number.isFinite(w[k]));
-      if (bad.length) { skipped.push({ row: r + 1, missing: bad }); continue; }
-      waters.push(w);
     }
-    return { waters, headers, map, headerRow: h, skipped };
+    // "Si as SiO2", "SO4 as S": what the number is a weight of.
+    const as = /^(.*\S)\s+(?:as|som)\s+(CaCO3|HCO3|H4SiO4|SiO2|Si|SO4|S|C)-?$/i.exec(s);
+    if (as) { s = as[1]; basis = { caco3: 'CaCO3', hco3: 'HCO3', h4sio4: 'H4SiO4', sio2: 'SiO2', si: 'Si', so4: 'SO4', s: 'S', c: 'C' }[as[2].toLowerCase()]; }
+    const plain = (text) => {
+      let name = text.toLowerCase().replace(/[\s_[\]*^,;:]+/g, '').replace(/^\((.*)\)$/, '$1');
+      for (let again = true; again;) {
+        const n = name.replace(/^(?:totalt?|tot\.?|conc\.?|diss\.?|free)-?(?=.)/, '').replace(/(.)-?\(?(?:totalt?|tot\.?|free|fri|conc\.?|concentration|dissolved|diss\.?|\(aq\)|measured|calc)\)?$/, '$1');
+        again = n !== name && n !== '';
+        if (again) name = n;
+      }
+      const charged = /^(ca|mg|cl|na|k|so4|hco3|mhco3|mso4|fe|si)(?:\d?[+-]\d?|\+\+|--)$/.exec(name);
+      return charged ? (charged[1] === 'fe' ? 'fe2' : charged[1]) : name;
+    };
+    const name = plain(s);
+    // What stands in brackets and is no unit may be a remark, "pH (25 °C)", or a part of the name, "Fe(II)".
+    const remark = /^(.+?)\s*[([][^()[\]]*[)\]]$/.exec(s);
+    return { name, unit, basis, log, ...(remark ? { short: plain(remark[1]) } : {}) };
+  }
+
+  /**
+   * The columns of a table by what they hold: {map: {key: column}, missing,
+   * parts}, `parts` the headers taken apart. A column holds one thing, and a
+   * thing the first of its names that the table has.
+   */
+  function recogniseColumns(headers) {
+    const parts = headers.map(headerParts);
+    const map = {};
+    const taken = new Set();
+    for (const [key, names] of Object.entries(COLUMN_NAMES)) {
+      for (const what of ['name', 'short']) {
+        if (key in map) break;
+        for (const n of names) {
+          const c = parts.findIndex((p, i) => p[what] === n && !taken.has(i));
+          if (c >= 0) { map[key] = c; taken.add(c); break; }
+        }
+      }
+      // A sample's or an identity's own name for itself: "Sample no", "IDCODE".
+      if (key === 'id' && !(key in map)) {
+        const c = parts.findIndex((p, i) => /^(?:id|sample|prov)/.test(p.name) && !taken.has(i));
+        if (c >= 0) { map[key] = c; taken.add(c); }
+      }
+    }
+    return { map, missing: REQUIRED.filter((k) => !(k in map)), parts };
   }
 
   /* ---------------------------------------------------------------------
      Export
      --------------------------------------------------------------------- */
-  function describeReaction(plan, elIndex, which, k) {
-    const E = plan.elements[elIndex];
-    return which === 'solid' ? E.solids[k].rx : E.species[k].rx;
-  }
-
   /** The ligand dependence written out: "[H+]^2 pO2^0.5 / [H4SiO4]". */
   function ligandText(lig) {
     const up = [], down = [];
@@ -1321,14 +1395,14 @@
   }
 
   return {
-    LIGANDS, LIG, LIGAND_LABEL, BASIS, MAJOR_IDS, DEFAULT_OPTIONS, DEFAULT_RUN, SWEEP_VARS, REQUIRED,
+    LIGANDS, LIG, LIGAND_LABEL, BASIS, MAJOR_IDS, DEFAULT_OPTIONS, DEFAULT_RUN, REQUIRED,
     parseReaction, parseTerm, chargeOf, elementCounts, balanceIssues, activityTerm, normaliseFormula, phaseOf,
     compileSpecies, compileSolid, compile,
     activityCorrections, groundwater, evaluateWater, analyse, sweep,
     makeRng, streamSeed, uniforms, normInv, drawWaters, sampleParams, run, createRunner,
-    describe, quantileSorted, sortedFinite, ks2, spearman, ranks, pearson,
+    describe, quantileSorted, sortedFinite, ks2, ksSorted, spearman, ranks, pearson,
     fitDistribution, skewNormalPdf, normCdf,
-    recogniseColumns, watersFromRows, normaliseHeader,
-    ligandText, qText, describeReaction,
+    COLUMN_NAMES, recogniseColumns, headerParts, unitOf, normaliseHeader,
+    ligandText, qText,
   };
 }));

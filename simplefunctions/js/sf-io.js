@@ -1,20 +1,20 @@
 /* ==========================================================================
    SIMPLEFUNCTIONS.HTML: FILES IN AND OUT
 
-   Groundwater tables: CSV, TSV or text (comma, semicolon, tab or blank
-   separated, decimal comma understood), or an Excel workbook, from which
-   the sheet called "Groundwater" is taken if there is one, otherwise the
-   first sheet with a pH column (so the PSAR parameter workbook,
-   SFKParameters.xlsx, can be dropped as it is).
+   Tables: CSV, TSV or text (parted by commas, semicolons, tabs or blanks,
+   with decimal commas or points, in UTF-8, UTF-16 or the older Windows
+   letters), or an Excel workbook, a sheet at a time (openTables). What the
+   columns of a groundwater table are is sf-table.js's to say.
 
    Reference solubilities to compare a run with: a table with one column per
    element (CSV or Excel), a MATLAB file (level 5, as SR-Site and the PSAR
    stored CSOL: a struct array with one field per element, or a struct of
-   arrays, compressed or not), or an HDF5 file with one dataset per element.
-   HDF5 needs h5wasm, fetched from the CDN the first time an .h5 file is
-   opened.
+   arrays, compressed or not), an HDF5 file with one dataset per element, or
+   the results this page wrote. HDF5 needs h5wasm, fetched from the CDN the
+   first time an .h5 file is opened.
 
-   Everything is read in the browser; nothing is sent anywhere.
+   Everything is read in the browser; nothing is sent anywhere. rtm.html uses
+   the readers of MATLAB files and references, and the CSOL writer, too.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -29,48 +29,103 @@
   /* ---------------------------------------------------------------------
      Delimited text
      --------------------------------------------------------------------- */
-  function splitLine(line, sep) {
-    if (sep === 'ws') return line.trim().split(/\s+/);
+  /**
+   * The text of a file's bytes: UTF-8, UTF-16 where it says so (Excel's
+   * "Unicode text"), and otherwise the Windows letters that Excel writes a
+   * CSV in, where Äspö and µg/L are not UTF-8.
+   */
+  function decodeText(bytes) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new TextDecoder('windows-1252').decode(b); }
+  }
+
+  /** The lines of a text cut into cells at `sep`: [{cells, line}]. A quoted cell may hold the mark, and new lines. */
+  function cut(text, sep) {
     const out = [];
-    let cur = '';
-    let q = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (q) {
-        if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch;
-      } else if (ch === '"') q = true;
-      else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch;
+    if (sep === 'blanks' || sep === 'gaps') {
+      text.split(/\r\n|\r|\n/).forEach((l, i) => { if (l.trim()) out.push({ cells: l.trim().split(sep === 'gaps' ? /\s{2,}|\t+/ : /\s+/), line: i + 1 }); });
+      return out;
     }
-    out.push(cur);
-    return out.map((s) => s.trim());
+    let cells = [], cur = '', quoted = false, begun = false, line = 1, from = 1;
+    const endCell = () => { cells.push(begun ? cur : cur.trim()); cur = ''; begun = false; };
+    const endRow = () => { endCell(); if (cells.some((c) => c !== '')) out.push({ cells, line: from }); cells = []; };
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (quoted) {
+        if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else quoted = false; } else { if (ch === '\n') line++; cur += ch; }
+      } else if (ch === '"' && cur.trim() === '') { quoted = true; begun = true; cur = ''; }
+      else if (ch === sep) endCell();
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        endRow();
+        line++;
+        from = line;
+      } else if (!begun || ch.trim()) cur += ch;
+    }
+    endRow();
+    return out;
   }
 
+  const LOOKS_NUMBER = /^[<>≤≥~]?\s*[-+−]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:\s*e[-+−]?\d+)?$/i;
+
+  /**
+   * What parts the cells of a text: the mark that gives the most lines the
+   * same number of cells and leaves numbers in them, so that a decimal comma
+   * is not taken for one. 'gaps' is two blanks or more, for names of two words.
+   */
   function detectSeparator(lines) {
-    const sample = lines.slice(0, 20);
-    const counts = { '\t': 0, ';': 0, ',': 0 };
-    for (const l of sample) for (const s of Object.keys(counts)) counts[s] += l.split(s).length - 1;
-    if (counts['\t'] >= sample.length) return '\t';
-    if (counts[';'] >= sample.length && counts[';'] >= counts[','] / 2) return ';';
-    if (counts[','] >= sample.length) return ',';
-    return 'ws';
+    const sample = lines.slice(0, 40).join('\n');
+    let best = 'blanks', most = 0;
+    for (const sep of ['\t', ';', ',', 'gaps', 'blanks']) {
+      const rows = cut(sample, sep).map((r) => r.cells);
+      const count = {};
+      for (const r of rows) count[r.length] = (count[r.length] || 0) + 1;
+      const mode = Number(Object.keys(count).sort((x, y) => count[y] - count[x] || y - x)[0]);
+      if (!(mode >= 2)) continue;
+      const cells = rows.flat().filter((c) => /\d/.test(c));
+      const numbers = cells.length ? cells.filter((c) => LOOKS_NUMBER.test(c)).length / cells.length : 1;
+      const score = count[mode] / rows.length * (0.2 + numbers);
+      if (score > most * 1.0001) { most = score; best = sep; }
+    }
+    return best;
   }
 
-  /** Text → rows of cells (strings). Numbers are converted later, per column. */
+  /**
+   * Text → rows of cells (strings). Numbers are read later, column by column.
+   * Lines that begin with # are remarks, but for one that names the columns
+   * of the numbers right under it. `numbers` on the result is the line of
+   * the file each row stands on.
+   */
   function parseDelimited(text) {
-    const lines = String(text).replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim() !== '' && !/^\s*#/.test(l));
+    const all = String(text).replace(/^\ufeff/, '');
+    const lines = all.split(/\r\n|\r|\n/).filter((l) => l.trim() !== '' && !/^\s*#/.test(l));
     if (!lines.length) return [];
-    const sep = detectSeparator(lines);
-    return lines.map((l) => splitLine(l, sep));
+    const got = cut(all, detectSeparator(lines));
+    const rows = [], numbers = [];
+    let remark = null;
+    for (const { cells, line } of got) {
+      if (/^\s*#/.test(cells[0])) { remark = { cells: [cells[0].replace(/^\s*#+\s*/, ''), ...cells.slice(1)], line }; if (!remark.cells[0] && remark.cells.length > 1) remark.cells.shift(); continue; }
+      if (!rows.length && remark && remark.cells.length === cells.length && cells.filter((c) => LOOKS_NUMBER.test(c)).length >= cells.length / 2) { rows.push(remark.cells); numbers.push(remark.line); }
+      rows.push(cells);
+      numbers.push(line);
+    }
+    Object.defineProperty(rows, 'numbers', { value: numbers, enumerable: false });
+    return rows;
   }
 
   /* ---------------------------------------------------------------------
      Excel workbooks (needs JSZip)
      --------------------------------------------------------------------- */
-  const XML_ENTITIES = { '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&apos;': "'" };
+  const XML_ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
   function unxml(s) {
     // A character past Unicode's last is no character: the replacement one.
-    return s.replace(/&(lt|gt|amp|quot|apos);/g, (m) => XML_ENTITIES[m])
-      .replace(/&#(\d+);/g, (m, d) => (Number(d) <= 0x10ffff ? String.fromCodePoint(Number(d)) : '�'));
+    return s.replace(/&(?:(lt|gt|amp|quot|apos)|#x([0-9a-f]+)|#(\d+));/gi, (m, name, hex, dec) => {
+      if (name) return XML_ENTITIES[name.toLowerCase()];
+      const code = hex ? parseInt(hex, 16) : Number(dec);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd';
+    });
   }
   function attrs(tag) {
     const out = {};
@@ -89,10 +144,10 @@
     return c - 1;
   }
   function sheetRows(xml, shared) {
-    const rows = [];
-    for (const rowM of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    const rows = [], numbers = [];
+    for (const rowM of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
       const cells = [];
-      for (const cM of rowM[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      for (const cM of rowM[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const a = attrs(cM[1]);
         const inner = cM[2] || '';
         const ci = colIndex(a.r || '');
@@ -106,8 +161,9 @@
         while (cells.length < ci) cells.push('');
         cells[ci] = val;
       }
-      if (cells.some((c) => c !== '')) rows.push(cells);
+      if (cells.some((c) => c !== '')) { rows.push(cells); numbers.push(Number(attrs(rowM[1]).r) || rows.length); }
     }
+    Object.defineProperty(rows, 'numbers', { value: numbers, enumerable: false });
     return rows;
   }
 
@@ -117,10 +173,6 @@
     throw new Error('Reading an Excel file needs JSZip, which did not load. Save the sheet as CSV instead.');
   }
 
-  /**
-   * The first sheet of a workbook, in the order `rank` gives, for which
-   * `accept(rows)` returns something truthy: {name, rows, value, sheets}.
-   */
   // A part of a workbook unpacks to no more than this: a small workbook can
   // unpack to gigabytes, and a string past half a gigabyte is more than the
   // browser makes.
@@ -152,7 +204,8 @@
     });
   }
 
-  async function findSheet(buf, accept, rank) {
+  /** A workbook opened: {names, rows(i)}, the rows of a sheet read when they are asked for. */
+  async function openWorkbook(buf) {
     const zip = await jszip().loadAsync(buf);
     const wbFile = zip.file('xl/workbook.xml');
     if (!wbFile) throw new Error('not an Excel workbook (no xl/workbook.xml)');
@@ -173,54 +226,48 @@
       const ss = await partText(ssFile);
       shared = Array.from(ss.matchAll(/<si>([\s\S]*?)<\/si>/g), (m) => unxml((m[1].match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map((t) => t.replace(/<[^>]+>/g, '')).join('')));
     }
-    const order = sheets.map((s, i) => i);
-    if (rank) order.sort((a, b) => rank(sheets[b].name) - rank(sheets[a].name));
-    const errors = [];
-    for (const i of order) {
-      const f = zip.file(sheets[i].path);
-      if (!f) continue;
-      // A sheet that cannot be read is said, and the next one tried.
-      let rows;
-      try {
-        rows = sheetRows(await partText(f), shared);
-      } catch (e) {
-        errors.push(`${sheets[i].name}: ${e.message}`);
-        continue;
-      }
-      if (!rows.length) continue;
-      try {
-        const value = accept(rows);
-        if (value) return { name: sheets[i].name, rows, value, sheets: sheets.map((s) => s.name), errors };
-      } catch (e) {
-        errors.push(`${sheets[i].name}: ${e.message}`);
-      }
-    }
-    return { name: '', rows: [], value: null, sheets: sheets.map((s) => s.name), errors };
+    return {
+      names: sheets.map((s) => s.name),
+      rows: async (i) => { const f = zip.file(sheets[i].path); return f ? sheetRows(await partText(f), shared) : []; },
+    };
   }
 
-  /* ---------------------------------------------------------------------
-     Groundwater tables
-     --------------------------------------------------------------------- */
   /**
-   * A groundwater table from a File (browser) or {name, text|buffer}.
-   * Returns {waters, headers, map, sheet, skipped, note}.
+   * The first sheet of a workbook for which `accept(rows)` returns something
+   * truthy: {name, value, errors}, the sheets before it that could not be read.
    */
-  async function readGroundwater(file, opts = {}) {
-    const name = file.name || 'table';
-    const SFModel = opts.SFModel || (typeof root !== 'undefined' && root.SFModel) || globalThis.SFModel;
-    if (/\.(xlsx|xlsm)$/i.test(name)) {
-      const buf = file.buffer || await file.arrayBuffer();
-      const got = await findSheet(buf, (rows) => {
-        const res = SFModel.watersFromRows(rows, opts);
-        return res.waters.length ? res : null;
-      }, (n) => (/groundwater|grundvatten/i.test(n) ? 1 : 0));
-      if (!got.value) throw new Error(`no sheet of ${name} has a groundwater table (columns pH, [Ca], [Cl], [Na], [SO4], [Si], IS and [HCO3-]). ${got.errors.slice(0, 3).join(' ')}`);
-      return { ...got.value, sheet: got.name, note: `sheet “${got.name}”` };
+  async function findSheet(buf, accept) {
+    const book = await openWorkbook(buf);
+    const errors = [];
+    for (let i = 0; i < book.names.length; i++) {
+      // A sheet that cannot be read is said, and the next one tried.
+      try {
+        const rows = await book.rows(i);
+        const value = rows.length ? accept(rows) : null;
+        if (value) return { name: book.names[i], value, errors };
+      } catch (e) {
+        errors.push(`${book.names[i]}: ${e.message}`);
+      }
     }
-    const text = typeof file.text === 'function' ? await file.text() : file.text;
-    const rows = parseDelimited(text);
-    const res = SFModel.watersFromRows(rows, opts);
-    return { ...res, sheet: '', note: '' };
+    return { name: '', value: null, errors };
+  }
+
+  /**
+   * A file of tables, from a File or {name, text | buffer}: {name, sheets,
+   * rows(i)}, the sheets' names, or none for a text, which has one table.
+   */
+  async function openTables(file) {
+    const name = file.name || 'table';
+    if (/\.xls$/i.test(name)) throw new Error('this is a workbook of the older kind, .xls; save it as .xlsx or CSV');
+    if (typeof file.text === 'string') { const rows = parseDelimited(file.text); return { name, sheets: [], rows: async () => rows }; }
+    const buf = file.buffer || await file.arrayBuffer();
+    const head = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
+    if (/\.(xlsx|xlsm)$/i.test(name) || (head[0] === 0x50 && head[1] === 0x4b && head[2] === 3)) {
+      const book = await openWorkbook(buf);
+      return { name, sheets: book.names, rows: book.rows };
+    }
+    const rows = parseDelimited(decodeText(buf));
+    return { name, sheets: [], rows: async () => rows };
   }
 
   /* ---------------------------------------------------------------------
@@ -581,24 +628,33 @@
   /* ---------------------------------------------------------------------
      Reference solubilities, any of the formats
      --------------------------------------------------------------------- */
+  /** The element a header names, with or without its unit: "U", "U (mol/kg)", "U [mol/m3]"; '' for any other. */
+  function elementOf(header) {
+    const m = /^([A-Z][a-z]?)(?:\s*[([]\s*(mol\/kg|mol\/m3|mol\/m³|m|mol\/l)\s*[)\]])?$/i.exec(String(header ?? '').trim());
+    return m && ELEMENTS.includes(m[1]) ? { el: m[1], unit: m[2] ? (/m3|m³/i.test(m[2]) ? 'mol/m3' : 'mol/kg') : '' } : { el: '', unit: '' };
+  }
+
   function solubilitiesFromRows(rows) {
     let h = -1;
     for (let r = 0; r < Math.min(rows.length, 30); r++) {
-      if (rows[r].filter((c) => ELEMENTS.includes(String(c).trim())).length >= 2) { h = r; break; }
+      if (rows[r].filter((c) => elementOf(c).el).length >= 2) { h = r; break; }
     }
     if (h < 0) return {};
-    const head = rows[h].map((c) => String(c).trim());
     const found = {};
-    head.forEach((el, c) => {
-      if (!ELEMENTS.includes(el)) return;
+    let unit = '';
+    rows[h].forEach((c, col) => {
+      const { el, unit: u } = elementOf(c);
+      if (!el || found[el]) return;
       const a = [];
       for (let r = h + 1; r < rows.length; r++) {
-        const v = rows[r][c];
-        const x = typeof v === 'number' ? v : Number(String(v ?? '').trim().replace(/^([-+]?\d+),(\d+)/, '$1.$2'));
+        const v = rows[r][col];
+        const x = typeof v === 'number' ? v : String(v ?? '').trim() === '' ? NaN : Number(String(v).trim().replace(/^([-+]?\d+),(\d+)/, '$1.$2'));
         if (Number.isFinite(x)) a.push(x);
       }
-      if (a.length) found[el] = Float64Array.from(a);
+      if (a.length) { found[el] = Float64Array.from(a); unit = unit || u; }
     });
+    // The unit the headers give, beside the elements and not one of them.
+    Object.defineProperty(found, 'unit', { value: unit, enumerable: false });
     return found;
   }
 
@@ -621,6 +677,7 @@
       const text = typeof file.text === 'function' ? await file.text() : new TextDecoder().decode(buf);
       const doc = JSON.parse(text);
       if (doc && doc.S && typeof doc.S === 'object') for (const el of ELEMENTS) if (Array.isArray(doc.S[el])) found[el] = Float64Array.from(doc.S[el], Number);
+      Object.defineProperty(found, 'unit', { value: 'mol/kg', enumerable: false });
       format = 'results of this page';
     } else if (/\.(xlsx|xlsm)$/i.test(name)) {
       const got = await findSheet(buf, (rows) => { const f = solubilitiesFromRows(rows); return Object.keys(f).length ? f : null; });
@@ -628,8 +685,7 @@
       unread = got.errors;
       format = `Excel, sheet “${got.name}”`;
     } else {
-      const text = typeof file.text === 'function' ? await file.text() : new TextDecoder().decode(buf);
-      found = solubilitiesFromRows(parseDelimited(text));
+      found = solubilitiesFromRows(parseDelimited(typeof file.text === 'string' ? file.text : decodeText(buf)));
       format = 'table';
     }
     const els = Object.keys(found);
@@ -638,7 +694,7 @@
       const why = unread.length ? `; ${unread.length === 1 ? what[0] : `${unread.length} ${what[1]}`} could not be read: ${unread.slice(0, 3).join('; ')}` : '';
       throw new Error(`${name}: no element columns or fields found (expected names such as Sr, Ra, U, Np)${why}`);
     }
-    return { name, format, data: found, elements: ELEMENTS.filter((e) => els.includes(e)) };
+    return { name, format, data: found, elements: ELEMENTS.filter((e) => els.includes(e)), unit: found.unit || '' };
   }
 
   /* ---------------------------------------------------------------------
@@ -662,7 +718,6 @@
    * names the page that wrote it in the file's header.
    */
   function writeMatStructArray(varName, fields, columns, n, by = 'SimpleFunctions.html') {
-    const parts = [];
     const pad8 = (len) => (8 - (len % 8)) % 8;
     const elem = (type, bytes) => {
       const out = new Uint8Array(8 + bytes.length + pad8(bytes.length));
@@ -672,41 +727,40 @@
       out.set(bytes, 8);
       return out;
     };
-    const u32 = (arr) => { const b = new Uint8Array(arr.length * 4); const dv = new DataView(b.buffer); arr.forEach((v, i) => dv.setUint32(i * 4, v, true)); return b; };
-    const i32 = (arr) => { const b = new Uint8Array(arr.length * 4); const dv = new DataView(b.buffer); arr.forEach((v, i) => dv.setInt32(i * 4, v, true)); return b; };
+    const ints = (arr) => { const b = new Uint8Array(arr.length * 4); const dv = new DataView(b.buffer); arr.forEach((v, i) => dv.setInt32(i * 4, v, true)); return b; };
     const ascii = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
     const concat = (arrs) => { const len = arrs.reduce((a, b) => a + b.length, 0); const o = new Uint8Array(len); let p = 0; for (const a of arrs) { o.set(a, p); p += a.length; } return o; };
-    const scalar = (x) => {
-      const d = new Uint8Array(8); new DataView(d.buffer).setFloat64(0, x, true);
-      const body = concat([elem(MI.UINT32, u32([MX.DOUBLE, 0])), elem(MI.INT32, i32([1, 1])), elem(MI.INT8, new Uint8Array(0)), elem(MI.DOUBLE, d)]);
-      return elem(MI.MATRIX, body);
-    };
     const flen = Math.max(...fields.map((f) => f.length)) + 1;
     const names = new Uint8Array(flen * fields.length);
     fields.forEach((f, i) => names.set(ascii(f), i * flen));
-    const cells = [];
-    for (let i = 0; i < n; i++) for (let f = 0; f < fields.length; f++) cells.push(scalar(columns[f][i]));
-    const body = concat([
-      elem(MI.UINT32, u32([MX.STRUCT, 0])),
-      elem(MI.INT32, i32([1, n])),
-      elem(MI.INT8, ascii(varName)),
-      elem(MI.INT32, i32([flen])),
-      elem(MI.INT8, names),
-      ...cells,
-    ]);
-    const header = new Uint8Array(128);
-    const text = `MATLAB 5.0 MAT-file, Platform: web, Created on: ${new Date().toUTCString()} by ${by}`;
-    header.set(ascii(text.padEnd(116, ' ').slice(0, 116)), 0);
-    const hdv = new DataView(header.buffer);
-    hdv.setUint16(124, 0x0100, true);
-    header[126] = 'I'.charCodeAt(0);
-    header[127] = 'M'.charCodeAt(0);
-    parts.push(header, elem(MI.MATRIX, body));
-    return concat(parts);
+    const head = concat([elem(MI.UINT32, ints([MX.STRUCT, 0])), elem(MI.INT32, ints([1, n])), elem(MI.INT8, ascii(varName)), elem(MI.INT32, ints([flen])), elem(MI.INT8, names)]);
+    // Every scalar is the same 64 bytes but for its number, the last 8 of them.
+    const scalar = elem(MI.MATRIX, concat([elem(MI.UINT32, ints([MX.DOUBLE, 0])), elem(MI.INT32, ints([1, 1])), elem(MI.INT8, new Uint8Array(0)), elem(MI.DOUBLE, new Uint8Array(8))]));
+    const size = head.length + scalar.length * n * fields.length;
+    if (size > 0xffffffff) throw new Error(`${(n * fields.length).toLocaleString('en')} numbers are more than a MATLAB level 5 file holds`);
+    const out = new Uint8Array(128 + 8 + size);
+    const dv = new DataView(out.buffer);
+    out.set(ascii(`MATLAB 5.0 MAT-file, Platform: web, Created on: ${new Date().toUTCString()} by ${by}`.padEnd(116, ' ').slice(0, 116)), 0);
+    dv.setUint16(124, 0x0100, true);
+    out[126] = 'I'.charCodeAt(0);
+    out[127] = 'M'.charCodeAt(0);
+    dv.setUint32(128, MI.MATRIX, true);
+    dv.setUint32(132, size, true);
+    out.set(head, 136);
+    let at = 136 + head.length;
+    for (let i = 0; i < n; i++) {
+      for (let f = 0; f < fields.length; f++) {
+        out.set(scalar, at);
+        at += scalar.length;
+        dv.setFloat64(at - 8, columns[f][i], true);
+      }
+    }
+    return out;
   }
 
   return {
-    ELEMENTS, parseDelimited, readGroundwater, readReference, readMat, solubilitiesFromMat, solubilitiesFromRows,
+    decodeText, parseDelimited, openTables,
+    readReference, readMat, solubilitiesFromMat, solubilitiesFromRows,
     toCsv, csvCell, writeMatStructArray, inflate,
   };
 }));
