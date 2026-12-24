@@ -186,13 +186,14 @@
 .f31-toolbar .f31-tool > .f31-field-error { position: absolute; top: 100%; left: 0; z-index: 4; width: max-content; max-width: 290px; padding: 4px 8px; border: 1px solid var(--color-kvot-accent); border-radius: 5px; background: var(--bg-surface); box-shadow: 0 3px 12px var(--shadow-color); }
 
 .f31-chart { width: 100%; height: 320px; }
-/* the chart takes what the rest leaves; in Compare the words in its place do too, so that the list stays where it is */
+/* the chart takes what the rest leaves, and so do the words in its place: the list under them stays where it is */
 .f31 .grow { flex: 1 1 0; box-sizing: border-box; height: auto; min-height: 330px; }
 .f31-chart .js-plotly-plot, .f31-chart .plot-container { height: 100%; }
 .f31 .f31-chart { position: relative; }
 .f31 .f31-whole { position: absolute; top: 28px; left: 76px; z-index: 2; }
 .f31-empty { padding: 28px 4px 32px; color: var(--text-muted); }
 .f31-empty > .f31-btn { margin-left: 8px; }
+.f31-empty.grow:has(+ .f31-legend[hidden], + .f31-pairs > :empty) { min-height: auto; }   /* before a run there is no list, and nothing to scroll to */
 
 .f31-warnings li { margin-bottom: 5px; padding: 2px 0 2px 9px; border-left: 3px solid var(--color-kvot-bright); font-size: 12.5px; }
 .f31-warnings li.ok { border-left-color: var(--accent-success); }

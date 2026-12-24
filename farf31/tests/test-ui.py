@@ -1638,6 +1638,64 @@ async def still(p, c):
 
 
 @part
+async def words(p, c):
+    """Release and Unit responses with nothing to draw: the words stand in the whole place of the chart, and the ticks under it where they were."""
+    where = """(() => { const pane = document.querySelector('.f31-pane:not([hidden])'), release = pane.dataset.pane === 'release', at = (e) => e.getBoundingClientRect();
+      const box = document.getElementById(release ? 'f31ChartRelease' : 'f31ChartResp'), said = document.getElementById(`${box.id}Empty`), list = at(document.getElementById(release ? 'f31Figures' : 'f31Pairs'));
+      return { list: Math.round(list.top + pane.scrollTop), high: Math.round(at(box.hidden ? said : box).height), says: box.hidden ? said.firstChild.textContent.trim() : '', more: pane.scrollHeight - pane.clientHeight }; })()"""
+    ticks = {'release': '#f31Figures tbody tr:nth-child(%d) input', 'responses': '#f31Pairs label:nth-child(%d) input'}
+    none = {'release': 'No nuclide is ticked in the table below.', 'responses': 'The responses ticked are all zero, or none is ticked.'}
+
+    async def each(tab):
+        """Every tick taken away and put back: where the list was, and how high the place over it, at each; and what was said with none."""
+        n, seen, says = await p.ev(f"document.querySelectorAll({json.dumps(ticks[tab].replace(':nth-child(%d)', ''))}).length"), [], ''
+        was = await p.ev(where)
+        for _ in range(2):
+            for q in range(1, n + 1):
+                await p.press(ticks[tab] % q)
+                seen.append(await p.ev(where))
+            says = says or seen[-1]['says']
+        return [n, [[s['list'] - was['list'], s['high'] - was['high']] for s in seen if [s['list'], s['high']] != [was['list'], was['high']]], says, seen[-1]['says']]
+    # before there is a run, on a phone on its side: nothing but the words
+    await p.open(width=844, height=390, before='window.__hold = true;', ready="document.querySelector('.f31').dataset.tab !== undefined")
+    alone = []
+    for tab in ('release', 'responses'):
+        await p.show(tab)
+        got = await p.ev(where)
+        alone.append([got['says'], got['more']])
+    c.check('before a run the words are all there is: nothing to scroll to', alone, [['Run the model to draw the release from the stream tube.', 0], ['Run the model to draw the unit response functions.', 0]])
+    await p.press('#f31Stop')
+    await p.ev('window.__hold = false; 0')
+    await p.press('#f31Run')
+    await p.done()
+    for tab, n in (('responses', 10), ('release', 4)):
+        await p.show(tab)
+        got = await p.ev(where)
+        c.check(f'{tab}, on a phone on its side: the chart at its least height, and the tab scrolls', [got['high'], got['more'] > 50], [330, True])
+        c.check('no tick moves another away from under the finger, the last one neither', await each(tab), [n, [], none[tab], ''])
+    for w, h in ((390, 844), (1500, 950)):
+        await p.size(w, h)
+        for tab, n in (('release', 4), ('responses', 10)):
+            await p.show(tab)
+            await p.settle(f'{where}.more', 0, 5)   # the chart follows a window after a moment
+            c.check(f'{tab}, in a window of {w} x {h}', await each(tab), [n, [], none[tab], ''])
+    x, y = await p.at('#f31PairsTools [data-to="none"]')
+    was = await p.ev(where)
+    await p.press_at(x, y)
+    c.check('None: the button is still under the mouse', [await p.ev(where), await p.ev(f"document.elementFromPoint({x}, {y}).dataset.to")], [{**was, 'says': none['responses']}, 'none'])
+    await p.press('#f31PairsTools [data-to="all"]')
+    c.check('and All', await p.ev(where), was)
+    await p.show('release')
+    was = await p.ev(where)
+    await p.choose('#f31Units', 'sv')
+    c.check('a unit that no nuclide has a factor for', await p.ev(where), {**was, 'says': 'No nuclide of the case has a factor (Sv/Bq).'})
+    paper = await p.ev("(() => { dispatchEvent(new Event('beforeprint')); const h = document.getElementById('f31ChartReleaseEmpty').getBoundingClientRect().height; dispatchEvent(new Event('afterprint')); return h; })()")
+    c.check('on paper the words take no more room than they need', 0 < paper < 120)
+    await p.press('#f31ChartReleaseEmpty button')
+    await p.need("document.querySelector('.f31').dataset.tab", 'input')
+
+
+@part
 async def paper(p, c):
     """Every tab on paper, from the dark theme too: light colours, and the page as it was afterwards."""
     # the charts as the paper has left them, seen before the page draws them for the screen again: where the titles of the
