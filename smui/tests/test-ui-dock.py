@@ -13,7 +13,10 @@ tabs; the Help text stays in the page; scroll positions are kept when
 views move; a saved project keeps its groups, and an older one without
 them opens as before; the page's print shows the group in use; a tab let
 go over a text field does not type its name there; at phone width the
-groups stack, no new ones are made, and a tab moves by touch.
+groups stack, no new ones are made, and a tab moves by touch. The bars by
+a finger, on a page as large as a tablet and on a phone: they go as far as
+the finger, can be taken hold of beside them, and a short drag, which to a
+browser is a tap as well, presses nothing.
 
 Start a server on the repository root and headless Chrome (the recipe is in
 ../../rb/tests/README.md) on SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults 8791, 9291),
@@ -26,6 +29,7 @@ Exit status 0 when every check passes.
 import asyncio
 import json
 import sys
+import time
 
 from cdp import BASE, Checks, open_page, wait_engine
 
@@ -59,6 +63,83 @@ window.__end = () => { if (window.__dtTab) window.__dtTab.btn.dispatchEvent(new 
 // the box in a view that scrolls
 window.__scroller = (v) => [v, ...v.querySelectorAll('*')].find(e => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 20);
 '''
+
+# what a finger pressed, how often the browser took one away to scroll, and what can be pressed but lies under a bar
+FINGERS = r'''
+window.__pressed = []; window.__taken = 0;
+for (const kind of ['click', 'dblclick']) addEventListener(kind, (e) => window.__pressed.push(`${kind} ${e.target.className || e.target.tagName}`), true);
+addEventListener('pointercancel', () => { window.__taken += 1; }, true);
+window.__bar = () => { const b = document.querySelector('.sm-sash'), row = getComputedStyle(b.parentElement).flexDirection === 'row', r = b.getBoundingClientRect(), [p, q] = [b.previousElementSibling, b.nextElementSibling].map((e) => e.getBoundingClientRect());
+  return { row, x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, before: row ? p.width : p.height, after: row ? q.width : q.height }; };
+window.__under = () => { const bar = document.querySelector('.sm-sash'), out = [];
+  for (const b of document.querySelectorAll('.sm-group :is(button, a[href], input, select, textarea, summary, label, [role=tab])')) {
+    const r = b.getBoundingClientRect(); if (r.width < 4 || r.height < 4) continue;
+    for (const x of [r.left + 1, r.right - 1]) for (const y of [r.top + 1, (r.top + r.bottom) / 2, r.bottom - 1]) {
+      if (document.elementFromPoint(x, y) !== bar) continue;
+      bar.style.pointerEvents = 'none'; const on = b.contains(document.elementFromPoint(x, y)); bar.style.pointerEvents = '';
+      if (on) out.push(b.getAttribute('aria-label') || b.textContent.trim().slice(0, 20));
+    }
+  }
+  return [...new Set(out)]; };
+'''
+
+
+async def bars_by_finger():
+    """The bars between the groups by a finger's touches: groups side by side and one above the other, on a tablet's page, and stacked on a phone's."""
+    page = await open_page(f'{BASE}/smui.html?example=students')
+    await wait_engine(page)
+    await page.ev(HELPERS + FINGERS)
+    await page.ev('''(async () => { const t = SM.app.tables[0];
+      const rep = SM.app.openReport(SM.platforms.get('distribution'), { roles: { y: ['height (cm)', 'weight (kg)'].map(n => t.col(n).id) }, options: {} }, t);
+      SM.app.tabOf(rep).__key = 'R'; await new Promise(res => rep.on('done', res)); })()''', timeout=200)
+
+    async def size(w, h, touch=True):
+        await page.call('Emulation.setDeviceMetricsOverride', {'width': w, 'height': h, 'deviceScaleFactor': 1, 'mobile': touch}, session=page.sid)
+        await page.call('Emulation.setTouchEmulationEnabled', {'enabled': touch, **({'maxTouchPoints': 5} if touch else {})}, session=page.sid)
+        await frames(6)
+
+    async def frames(n):
+        await page.ev(f'new Promise((r) => {{ let n = {n}; const f = () => (n-- > 0 ? requestAnimationFrame(f) : r(1)); f(); }})')
+
+    async def touch(kind, x=0, y=0, at=None):
+        # (a finger is wide: Chrome looks as far round it for something to press)
+        await page.call('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [] if kind == 'touchEnd' else [{'x': x, 'y': y, 'radiusX': 10, 'radiusY': 10}], **({'timestamp': at} if at else {})}, session=page.sid)
+
+    async def draw(by, beside=0, aside=0, steps=8):
+        """A finger put down so far beside the bar and drawn so far across it (and aside); how far the bar went, and what was pressed or taken away."""
+        b = await page.ev('(window.__pressed.length = 0, window.__taken = 0, __bar())')
+        for k in range(steps + 1):
+            across, along = beside + by * k / steps, aside * k / steps
+            await touch('touchMove' if k else 'touchStart', b['x'] + (across if b['row'] else along), b['y'] + (along if b['row'] else across))
+            await frames(1)
+        await touch('touchEnd')
+        await frames(3)
+        return [round(await page.ev('__bar().before') - b['before']), await page.ev('window.__taken'), await page.ev('window.__pressed')]
+
+    async def two_taps(apart):
+        """Two taps on the bar, so many seconds apart by the times they bear; whether the two parts are equal then, and what was pressed."""
+        b, t = await page.ev('(window.__pressed.length = 0, __bar())'), time.time()
+        for after in (0, apart):
+            await touch('touchStart', b['x'], b['y'], t + after)
+            await touch('touchEnd', at=t + after + 0.04)
+        await frames(3)
+        b = await page.ev('__bar()')
+        return [abs(b['before'] - b['after']) <= 2, await page.ev('window.__pressed')]
+
+    for how, side, wh, beside in (('side by side', 'right', (1180, 820), (-8, 6)), ('one above the other', 'bottom', (1180, 820), (-10, 4)), ('on a phone', 'right', (390, 844), (-10, 6))):
+        await size(1180, 820)
+        await page.ev(f'(SM.app.dock.join(), SM.app.dock.split(__t("R"), __g("R"), {json.dumps(side)}), SM.app.showTab(__t("R")), 1)')
+        await size(*wh)
+        await frames(4)
+        check(f'groups {how}: the bar goes as far as a finger does, also where it wanders, and none is taken away', [await draw(90, aside=40, steps=15), await draw(-70, aside=-30, steps=15)], [[90, 0, []], [-70, 0, []]])
+        check('... it can be taken hold of beside it, and goes from where it is held', [await draw(30 if d < 0 else -30, d) for d in beside], [[30 if d < 0 else -30, 0, []] for d in beside])
+        check('... a short drag moves it so far and presses nothing, and two of them are no double click', [await draw(d) for d in (5, 6, 9, 12, 14, -9, -14)], [[d, 0, []] for d in (5, 6, 9, 12, 14, -9, -14)])
+        check('... two quick taps make the two parts equal, two slow ones do not', [await two_taps(0.12), await draw(40), await two_taps(0.8)], [[True, []], [40, 0, []], [False, []]])
+        check('... and no button, tab or field lies under it', await page.ev('__under()'), [])
+    await size(1500, 950, touch=False)
+    check('for a mouse it is as narrow as it was', await page.ev('''(() => { const b = document.querySelector('.sm-sash'); return [getComputedStyle(b, '::after').content, getComputedStyle(b, '::before').left]; })()'''), ['none', '-4px'])
+    check('no script errors (the bars by a finger)', page.errors, [])
+    await page.close()
 
 
 async def main():
@@ -403,6 +484,7 @@ async def main():
     check('phone: a tab held and moved onto the other strip goes there', await shape(), {'row': [['Home'], [title, 'Students']]})
     check('no script errors (phone)', page.errors, [])
     await page.close()
+    await bars_by_finger()
     sys.exit(check.done())
 
 

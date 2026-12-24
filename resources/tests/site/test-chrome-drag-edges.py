@@ -39,7 +39,8 @@ rtm.html has a second edge, over the area with its Run button, which goes up
 and down. It is held to the same, and is there on a phone as well.
 
 (facsimile.html has an edge of its own making, which is not tried here, and
-smui.html has more of them between the parts of its work area.)
+smui.html has more of them between the parts of its work area, which its own
+smui/tests/test-ui-dock.py tries.)
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
 by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose

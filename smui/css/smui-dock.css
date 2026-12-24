@@ -21,6 +21,12 @@
 .sm-sash.is-col { height: 1px; cursor: row-resize; }
 .sm-sash::before { content: ''; position: absolute; inset: 0 -4px; }
 .sm-sash.is-col::before { inset: -4px 0; }
+/* A finger is wider: more room beside a bar, under the rows of tabs and clear of the buttons there;
+   and over a bar that lies flat, as the tabs of the group below begin 5 px under it. */
+@media (pointer: coarse) {
+  .sm-sash.is-row::after { content: ''; position: absolute; inset: 40px -8px 0; }
+  .sm-sash.is-col::before { inset: -10px 0 -4px; }
+}
 .sm-sash:hover, .sm-sash.is-moving, .sm-sash:focus-visible { outline: none; background: var(--color-kvot-accent); box-shadow: 0 0 0 1px var(--color-kvot-accent); }
 .sm-main.is-resizing { user-select: none; -webkit-user-select: none; }
 .sm-main.is-resizing.is-row { cursor: col-resize; }
@@ -59,8 +65,10 @@
   .sm-split.is-row { flex-direction: column; }
   .sm-sash.is-row, .sm-sash.is-col { width: auto; height: 9px; cursor: row-resize; background: linear-gradient(var(--border-color), var(--border-color)) center / 100% 1px no-repeat, var(--bg-secondary); }
   .sm-sash.is-row::before, .sm-sash.is-col::before { inset: 0; }
+  .sm-sash.is-row::after { content: none; }
   .sm-sash:hover, .sm-sash.is-moving, .sm-sash:focus-visible { background: linear-gradient(var(--color-kvot-accent), var(--color-kvot-accent)) center / 100% 3px no-repeat, var(--bg-secondary); box-shadow: none; }
 }
+@media (max-width: 760px) and (pointer: coarse) { .sm-sash.is-row::before, .sm-sash.is-col::before { inset: -6px 0 -3px; } }
 
 /* On paper: the group in use only, as the one view there was. */
 @media print {

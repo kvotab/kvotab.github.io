@@ -363,9 +363,15 @@
         const na = Math.max(Math.min(MIN, room / 2), Math.min(room - Math.min(MIN, room / 2), pa + d));
         set((w * na) / room, w - (w * na) / room);
       };
+      const even = () => {
+        const w = (split.sizes[i - 1] + split.sizes[i]) / 2;
+        set(w, w);
+      };
+      let moved = 0, tapped = -1e9;   // how far the pointer has gone since it was put down; when a finger last tapped
       s.addEventListener('pointerdown', (ev) => {
         if (ev.button !== 0) return;
         ev.preventDefault();
+        moved = 0;
         const row = across();
         const a = split.children[i - 1], b = split.children[i];
         const pa = px(a, row), pb = px(b, row), w0 = [split.sizes[i - 1], split.sizes[i]];
@@ -374,6 +380,7 @@
         this.host.classList.add('is-resizing', row ? 'is-row' : 'is-col');
         try { s.setPointerCapture(ev.pointerId); } catch (e) { /* a synthetic event has no pointer to capture */ }
         const moveTo = (e) => {
+          moved = Math.max(moved, Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY));
           split.sizes[i - 1] = w0[0];
           split.sizes[i] = w0[1];
           resize(row, pa, pb, (row ? e.clientX : e.clientY) - start);
@@ -389,10 +396,17 @@
         s.addEventListener('pointerup', up);
         s.addEventListener('pointercancel', up);
       });
-      s.addEventListener('dblclick', () => {
-        const w = (split.sizes[i - 1] + split.sizes[i]) / 2;
-        set(w, w);
+      // A finger lifted here is no click: to a browser one that has gone a short way has tapped as
+      // well, and the tap goes to what is nearest (a cell, a tab). And at a double tap Safari zooms
+      // now and then, whatever touch-action says: so two taps are told here, and not left to it.
+      s.addEventListener('touchend', (ev) => {
+        if (!ev.cancelable) return;
+        ev.preventDefault();
+        const again = moved <= 3 && ev.timeStamp - tapped < 500;
+        if (again) even();
+        tapped = moved <= 3 && !again ? ev.timeStamp : -1e9;
       });
+      s.addEventListener('dblclick', even);
       s.addEventListener('keydown', (ev) => {
         const row = across();
         const back = row ? 'ArrowLeft' : 'ArrowUp', fwd = row ? 'ArrowRight' : 'ArrowDown';
