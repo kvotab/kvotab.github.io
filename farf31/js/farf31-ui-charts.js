@@ -265,7 +265,19 @@
     return Math.min(others, first / 100);
   }
 
-  const BELOW = '(below the chart)';   // a line whose top lies under the end of a log axis
+  /* What is said of a line whose top lies under the end of a log axis. That end goes with the highest line that is ticked,
+     but no line is ever under it that would not be with all of them ticked. Those lines have the room for the words at all
+     times, said or not, so that nothing in a list moves at a tick. */
+  const BELOW = ' (below the chart)';
+  function sayBelow(small, said, room) {
+    small.textContent = said ? BELOW : '';
+    if (room) small.dataset.room = BELOW; else delete small.dataset.room;
+  }
+  /** What lies below the chart that `figure` makes, and what would with nothing `hidden`. */
+  function belowOf(fig, figure, hidden) {
+    const below = fig.below || [];
+    return { below, room: Object.keys(hidden).length ? figure(() => true).below || [] : below };
+  }
 
   /* ----------------------------------------------------------------------
      A legend that is a table: which line is which, what is read off it, and
@@ -275,18 +287,18 @@
   /**
    * @param {Element} box
    * @param {Array<string|{text, title}>} head  of the columns after the name
-   * @param {Array<{id, name, note, color, dash, on, set, cells}>} rows
+   * @param {Array<{id, name, below, room, color, dash, on, set, cells}>} rows
    *   `set(on)` is called when the tick is changed; without it there is
-   *   none. `note` is said after the name
+   *   none. `below` and `room`: see sayBelow
    */
   function legend(box, caption, head, rows) {
     box.hidden = !rows.length;
-    const shape = JSON.stringify([caption, head.map((h) => h.text || h), rows.map((r) => [r.id, !!r.set, r.name, r.note])]);
+    const shape = JSON.stringify([caption, head.map((h) => h.text || h), rows.map((r) => [r.id, !!r.set, r.name])]);
     if (box.dataset.shape !== shape) {   // else only what is in the cells changes, and nothing is redrawn under a press
       box.dataset.shape = shape;
       box.replaceChildren(F.table([caption, ...head], rows.map((r) => {
         const box1 = r.set ? el('input', { type: 'checkbox', on: { change: (ev) => r.set(ev.target.checked) } }) : null;
-        const name = el('span', {}, r.name, r.note && el('small', { text: ` ${r.note}` }));
+        const name = el('span', {}, r.name, el('small'));
         return { cells: [r.set ? el('label', { class: 'f31-key' }, box1, el('i'), name) : el('span', { class: 'f31-key' }, el('i'), name), ...r.cells.map(() => '')] };
       }), { caption: 'The lines of the chart, and what is read off them' }));
     }
@@ -295,6 +307,7 @@
       if (tick) tick.checked = r.on;
       tr.classList.toggle('off', !!r.set && !r.on);
       tr.querySelector('i').replaceChildren(F.key(r.color, r.dash));
+      sayBelow(tr.querySelector('small'), r.below, r.room);
       tr.querySelectorAll('td').forEach((td, c) => { const v = r.cells[c]; if (v instanceof Node) { if (td.firstChild !== v) td.replaceChildren(v); } else if (td.textContent !== v) td.textContent = v; });
     });
   }
@@ -316,7 +329,7 @@
 
   const noFactor = () => ['No nuclide of the case has a factor (Sv/Bq). ', el('button', { type: 'button', class: 'f31-btn secondary small', text: 'Give them on the Input tab', on: { click: () => F.showTab('input') } })];
 
-  function releaseFigure() {
+  function releaseFigure(ticked = (name) => !state.hiddenNuclides[name]) {
     const R = state.result, v = state.view, u = v.units, all = v.amounts === 'released', sum = v.sum && u !== 'mol';
     if (!R) return { empty: C.modelInput(state.kase).error || 'Run the model to draw the release from the stream tube.' };
     if (R.empty) return { empty: 'The output is empty: the travel time is negative.' };
@@ -331,7 +344,7 @@
       if (count) { const top = p.y.reduce((a, b) => Math.max(a, b), 0); lines.push(p); tops.push(top); topOf.set(name, top); }
       traces.push(line({ ...p, ...(count ? told(p.y) : {}), ...o }));
     };
-    const drawn = R.names.filter((name) => !state.hiddenNuclides[name]);
+    const drawn = R.names.filter(ticked);
     const before = v.showPrev ? state.previous : null;
     if (before) {
       const f = factorsOf(before);
@@ -339,7 +352,7 @@
       if (sum) add(before, f, '*sum', { name: 'sum, the run before', showlegend: false, hoverinfo: 'skip', opacity: 0.4, line: { color: sumColor(), width: 1.4 } });
     }
     for (const name of drawn) add(R, factors, name, { name: plain(name), line: { color: colorOf(name), dash: dashOf(name) } }, true);
-    if (sum && !state.hiddenNuclides['*sum']) add(R, factors, '*sum', { name: 'sum', line: { color: sumColor(), width: 2.4 } }, true);
+    if (sum && ticked('*sum')) add(R, factors, '*sum', { name: 'sum', line: { color: sumColor(), width: 2.4 } }, true);
 
     // The files read and the releases into the tube are on the chart too, so
     // its axes are laid out from their values as well as from the release.
@@ -347,7 +360,7 @@
     const refs = v.showRef && !all ? state.refs.filter((r) => r.kind === 'release') : [];
     refs.forEach((ref, q) => R.names.forEach((name, i) => {
       const pts = ref.data[F.IO.plainName(name)], f = per(i);
-      if (!pts || f === null || state.hiddenNuclides[name]) return;
+      if (!pts || f === null || !ticked(name)) return;
       const p = xy(pts.map((a) => a[0]), pts.map((a) => (u === 'bq' && a[2] !== undefined ? a[2] : a[1] * f)), v.logX, v.logY);
       if (!p.x.length) return;
       lines.push(p); tops.push(p.y.reduce((a, b) => Math.max(a, b), 0));
@@ -406,12 +419,12 @@
     $('f31RefName').textContent = refs.length === 1 ? refs[0].name : `${refs.length} files`;
     $('f31PrevToggle').hidden = !state.previous;
     const fig = releaseFigure();
-    drawReleaseLegend(R, u, fig.below || []);
+    drawReleaseLegend(R, u, belowOf(fig, releaseFigure, state.hiddenNuclides));
     drawRefNote(refs);
     show('f31ChartRelease', fig);
   }
 
-  function drawReleaseLegend(R, u, below) {
+  function drawReleaseLegend(R, u, { below, room }) {
     const box = $('f31Figures');
     if (!R || R.empty) { legend(box, 'nuclide', [], []); return; }
     const factors = factorsOf(R), v = state.view, t = readAt(), sum = v.sum && u !== 'mol', amount = RES.UNITS[u].amount;
@@ -420,7 +433,7 @@
       const f = RES.scale(R, q.i, u, factors), was = prev && !prev.empty ? prev.names.indexOf(q.name) : -1, pw = was >= 0 ? RES.scale(prev, was, u, pf) : null;
       const cell = (x) => (f === null ? '–' : fmt(x * f));
       return {
-        id: q.name, name: q.name, note: below.includes(q.name) ? BELOW : '', color: colorOf(q.name), dash: dashOf(q.name), on: !state.hiddenNuclides[q.name], set: (on) => hide(q.name, on),
+        id: q.name, name: q.name, below: below.includes(q.name), room: room.includes(q.name), color: colorOf(q.name), dash: dashOf(q.name), on: !state.hiddenNuclides[q.name], set: (on) => hide(q.name, on),
         cells: [cell(q.mol), fmt(q.t), cell(q.released), q.entered === null ? '–' : cell(q.entered), ...(t === null ? [] : [cell(RES.valueAt(R, q.i, t))]),
           ...(prev ? [was < 0 || !(prev.peaks[was].rate * pw > 0) || f === null ? '–' : `× ${fmt((q.mol * f) / (prev.peaks[was].rate * pw), 3)}`] : [])],
       };
@@ -460,13 +473,13 @@
   const pairKey = (r) => `${r.nameI}<${r.nameJ}`;
   const pairName = (r) => (r.i === r.j ? `${r.nameI} (own)` : `${r.nameI} ← ${r.nameJ}`);
 
-  function responsesFigure() {
+  function responsesFigure(ticked = (r) => !state.hiddenPairs[pairKey(r)]) {
     const R = state.result, v = state.view;
     if (!R || !R.responses.length) return { empty: R && R.empty ? 'There are none: the travel time is negative.' : 'Run the model to draw the unit response functions.' };
     const traces = [], lines = [], tops = [], keys = [];
     const files = state.refs.filter((r) => r.kind === 'responses');
     for (const r of R.responses) {
-      if (state.hiddenPairs[pairKey(r)]) continue;
+      if (!ticked(r)) continue;
       const p = xy(r.t, r.h, v.rLogX, v.rLogY);
       if (!p.x.length) continue;
       lines.push(p); tops.push(p.y.reduce((a, b) => Math.max(a, b), 0)); keys.push(pairKey(r));
@@ -486,7 +499,7 @@
   }
 
   function drawResponses() {
-    const R = state.result, box = $('f31Pairs'), list = R ? R.responses : [], fig = responsesFigure(), below = fig.below || [];
+    const R = state.result, box = $('f31Pairs'), list = R ? R.responses : [], fig = responsesFigure(), { below, room } = belowOf(fig, responsesFigure, state.hiddenPairs);
     $('f31PairsTools').hidden = list.length < 3;
     const shape = list.map(pairKey).join('|');
     if (box.dataset.shape !== shape) {
@@ -497,7 +510,7 @@
       const r = list[q];
       label.querySelector('input').checked = !state.hiddenPairs[pairKey(r)];
       label.querySelector('i').replaceChildren(F.key(colorOf(r.nameI), DASH[Math.min(DASH.length - 1, r.i - r.j)]));
-      label.querySelector('small').textContent = below.includes(pairKey(r)) ? ` ${BELOW}` : '';
+      sayBelow(label.querySelector('small'), below.includes(pairKey(r)), room.includes(pairKey(r)));
     });
     $('f31RespNote').replaceChildren(...state.refs.filter((r) => r.kind === 'responses' && r.comparison).map((r) => el('li', { text: r.comparison.length
       ? `Against ${r.name}, the largest relative difference over values above 1e-3 of each peak: ${r.comparison.map((q) => `${q.name} ${fmt(q.w3, 3)}`).join(', ')}.`

@@ -1696,6 +1696,69 @@ async def words(p, c):
 
 
 @part
+async def notes(p, c):
+    """Release and Unit responses: a tick changes of which lines it is said that they lie below the chart, and moves nothing: what was pressed is still under the mouse, and has the keyboard."""
+    lists = {'release': ('f31ChartRelease', '#f31Figures tbody tr'), 'responses': ('f31ChartResp', '#f31Pairs label')}
+
+    async def look(tab):
+        """Where every tick stands and how high the chart is; which lines are said to be below it, and whether they are."""
+        box, rows = lists[tab]
+        return await p.ev("""(() => { const box = document.getElementById('%s'), rows = [...document.querySelectorAll('%s')], pane = box.closest('.f31-pane'), half = (x) => Math.round(2 * x) / 2;
+          const says = rows.filter((r) => r.querySelector('small').textContent === ' (below the chart)').map((r) => r.querySelector('span > small').parentElement.firstChild.data), low = box.hidden ? 0 : 10 ** box.layout.yaxis.range[0];
+          const lies = box.hidden ? [] : box.data.filter((t) => Math.max(...t.y) < low).map((t) => t.name);
+          return { at: rows.map((r) => { const b = r.querySelector('input').getBoundingClientRect(); return [half(b.left), half(b.top + pane.scrollTop)]; }), high: pane.scrollHeight, says, right: JSON.stringify(says.slice().sort()) === JSON.stringify(lies.sort()) }; })()""" % (box, rows))
+
+    async def pressed(tab, which):
+        """These ticks, one after another: whether anything moved, whether what was said was right each time, and how many different things were said."""
+        was, moved, wrong, said = await look(tab), [], [], set()
+        for q in which:
+            await p.press(f'{lists[tab][1]}:nth-child({q}) input')
+            now = await look(tab)
+            said.add(tuple(now['says']))
+            if [now['at'], now['high']] != [was['at'], was['high']]:
+                moved.append(q)
+            if not now['right']:
+                wrong.append([q, now['says']])
+        return [moved, wrong, len(said)]
+    twice = lambda n: 2 * list(range(1, n + 1))
+    await p.open(width=1280, height=720)
+    await p.show('responses')
+    c.check('a window in which the notes make a row more or less', await pressed('responses', twice(10)), [[], [], 2])
+    await p.size(900, 1000)
+    await p.show('release')
+    await p.need("(() => { const e = document.querySelector('#f31Figures .f31-table-wrap'); return e.scrollWidth > e.clientWidth; })()")
+    await p.settle(f"Math.abs({BOX}.querySelector('.main-svg').getBoundingClientRect().height - {BOX}.clientHeight) < 1.5")
+    c.check('one in which the table is wider than the tab with them, and has a scroll bar', await pressed('release', twice(4)), [[], [], 2])
+    for tab in lists:
+        await p.show(tab)
+        first = f"document.querySelector('{lists[tab][1]} input')"
+        await p.ev(f'{first}.focus()')
+        got = []
+        for _ in range(2):
+            await p.key(' ')
+            got.append(await p.ev(f'[document.activeElement === {first}, {first}.checked]'))
+        c.check(f'{tab}: the keyboard stays where it was, though a note goes and comes', got, [[True, False], [True, True]])
+    # as it was left
+    await p.show('release')
+    was = (await look('release'))['at']
+    await p.press(f"{lists['release'][1]}:nth-child(1) input")
+    await p.goto()
+    got = await look('release')
+    c.check('opened again with that line not ticked: nothing is said of it, and there is room for it', [got['at'], got['says']], [was, []])
+    c.check('but none on paper, where nothing is pressed', await p.ev("(() => { const s = document.querySelector('#f31Figures small'), wide = () => Math.round(s.getBoundingClientRect().width); const was = wide(); dispatchEvent(new Event('beforeprint')); const got = [was > 60, wide()]; dispatchEvent(new Event('afterprint')); return got; })()"), [True, 0])
+    # a chain of seven, whose notes take ticks to other rows
+    await p.size(1280, 720)
+    await p.choose('#f31Preset', '4n0')
+    await p.done()
+    await p.show('responses')
+    c.check('twelve of 28 responses lie below the chart', [len(await p.ev("[...document.querySelectorAll('#f31Pairs label')].map((l) => 0)")), len((await look('responses'))['says'])], [28, 12])
+    moved, wrong, said = await pressed('responses', [1, 8, 5, 14, 19, 23, 26, 28, 12, 7, 5, 8, 1, 2, 9, 15, 20, 24])
+    c.check('any of them ticked or not, in any order', [moved, wrong, said > 5], [[], [], True])
+    c.check('there is room at those twelve only, and words that are not said now are not seen', await p.ev("""(() => { const all = [...document.querySelectorAll('#f31Pairs small')], quiet = all.filter((e) => e.dataset.room && !e.textContent);
+      return [all.filter((e) => e.dataset.room).length, quiet.length > 0, quiet.every((e) => getComputedStyle(e, '::after').visibility === 'hidden')]; })()"""), [12, True, True])
+
+
+@part
 async def paper(p, c):
     """Every tab on paper, from the dark theme too: light colours, and the page as it was afterwards."""
     # the charts as the paper has left them, seen before the page draws them for the screen again: where the titles of the
