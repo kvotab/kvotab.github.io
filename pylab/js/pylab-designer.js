@@ -65,6 +65,7 @@
         }
         this.app.name = U.basename(path).replace(/\.m$/, '');
       }
+      this.kept = this.code();
       this.build();
       this.draw();
     }
@@ -216,7 +217,7 @@
         this.btn('Save', () => this.save()),
         this.btn('Run', () => this.run()),
         this.btn('Code', () => this.showCode()),
-        this.btn('Close', () => this.close()));
+        this.btn('Close', () => this.leave()));
       this.nameIn.value = this.app.name;
       this.nameIn.addEventListener('change', () => {
         const v = this.nameIn.value.trim();
@@ -251,6 +252,12 @@
       const b = el('button', { type: 'button' }, label);
       b.addEventListener('click', fn);
       return b;
+    }
+
+    // the Close button: asks first when something was changed since the app was opened or saved
+    async leave() {
+      if (this.code() !== this.kept && !(await U.confirm('Close App Designer', `The changes in ${this.app.name} are not saved.`, 'Close without saving'))) return;
+      this.close();
     }
 
     close() {
@@ -354,7 +361,7 @@
       return box;
     }
 
-    /* Moving or resizing with the mouse, on a grid of 2 pixels. */
+    /* Moving or resizing by the mouse or a finger, on a grid of 2 pixels. */
     grab(ev, c, how) {
       if (ev.button !== 0) return;
       ev.preventDefault();
@@ -377,10 +384,12 @@
       const up = () => {
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
         this.inspect();
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     }
 
     /* ---- the inspector ------------------------------------------------------------- */
@@ -456,8 +465,10 @@
         const exists = await PL.engine.fs('exists', { path });
         if (exists && !(await U.confirm('Replace file', `${this.app.name}.m is there already. Write over it?`, 'Replace'))) return null;
       }
-      await PL.engine.fs('write', { path, data: this.code() });
+      const text = this.code();
+      await PL.engine.fs('write', { path, data: text });
       this.path = path;
+      this.kept = text;
       // an Editor tab on the file takes the new code (the designer read its callbacks from it)
       await PL.app.reloadDoc(path, true);
       await PL.app.folder.refresh();

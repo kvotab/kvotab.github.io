@@ -104,7 +104,7 @@ import sys
 import tempfile
 import time
 
-from cdp import BASE, Checks, open_page, run_parts, wait_engine
+from cdp import BASE, Checks, open_page, run_parts, until, wait_engine
 
 SHOTS = os.environ.get('PYLAB_SHOTS')
 check = Checks()
@@ -115,15 +115,6 @@ async def shot(page, name):
     if SHOTS:
         os.makedirs(SHOTS, exist_ok=True)
         await page.shot(os.path.join(SHOTS, name))
-
-
-async def until(page, expr, secs=30):
-    for _ in range(int(secs * 10)):
-        v = await page.ev(expr)
-        if v and not (isinstance(v, str) and v.startswith('EXCEPTION')):
-            return v
-        await asyncio.sleep(0.1)
-    return None
 
 
 async def idle(page):
@@ -220,8 +211,8 @@ async def desktop(page):
     # in the Help lists whose How it works has two paragraphs or more and whose See also names another, those without a
     # page first (the rounds of pages leave none at the end)
     await page.ev("PL.app.openHelp(); 1")
-    await until(page, "document.querySelector('.pl-help .pl-fnlist a[data-fn]')")
-    await until(page, "document.querySelector('.pl-help .pl-fnlist a.has-doc')", 20)
+    await until(page, "!!document.querySelector('.pl-help .pl-fnlist a[data-fn]')")
+    await until(page, "!!document.querySelector('.pl-help .pl-fnlist a.has-doc')", 20)
     lists = await page.ev("(() => { const a = [...document.querySelectorAll('.pl-help .pl-fnlist a[data-fn]')]; "
                           "return [a.filter((e) => !e.classList.contains('has-doc')).map((e) => e.dataset.fn), a.filter((e) => e.classList.contains('has-doc')).map((e) => e.dataset.fn)]; })()") or [[], []]
     bare = lists[0]
@@ -572,7 +563,8 @@ async def editor_view(page):
     await page.ev(f"PL.engine.fs('remove', {{ path: '/tmp/pylab-ui' }}).then(() => 1)")
 
     # the Command Window's caret, in a line typed at the prompt
-    await asyncio.sleep(0.2)        # (the file shown in the place of the one closed takes the keyboard in the next frame)
+    # (the file shown in the place of the one closed takes the keyboard in the next frame, which comes late on a busy computer)
+    await until(page, '!PL.app.current?.editor || document.activeElement === PL.app.current.editor.ta', 10)
     await page.ev("(() => { const c = PL.app.cmd; c.setLine('x = linspace(0, 2*pi, 100);'); c.ta.setSelectionRange(12, 12); c.scrollEnd(); c.focus(); return 1; })()")
     await asyncio.sleep(0.3)
     x, y, h = await page.ev("(() => { const t = PL.app.cmd.ta, r = t.getBoundingClientRect(); return [r.left, r.top, parseFloat(getComputedStyle(t).lineHeight)]; })()")
@@ -803,9 +795,11 @@ async def parallel(page):
     check('parfor: no script errors', page.errors, [])
 
 
-INK = (f'(() => {{ const c = {WIN}.canvas; const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; '
+# (at one pixel a point, also where the screen has more: thin lines are a smaller share of those)
+INK = (f'(() => {{ let c = {WIN}.canvas; const k = window.devicePixelRatio || 1; '
+       'if (k > 1) { const s = Object.assign(document.createElement("canvas"), { width: Math.round(c.width / k), height: Math.round(c.height / k) }); s.getContext("2d").drawImage(c, 0, 0, s.width, s.height); c = s; } '
+       'const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; '
        'for (let i = 0; i < d.length; i += 4) if (d[i] < 200 || d[i + 1] < 200 || d[i + 2] < 200) n++; return n / (d.length / 4); })()')
-
 
 
 async def ink(page):
@@ -956,7 +950,7 @@ async def user_interfaces(page):
     await page.ev(f"(() => {{ const i = {WAVE}.el.querySelector('.pl-uiedit input'); i.focus(); i.select(); return 1; }})()")
     await page.call('Input.insertText', {'text': 'big'}, session=page.sid)
     await vkey(page, 'Enter', 'Enter', 13, '\r')
-    await until(page, "document.querySelector('.pl-figwin.is-dialog')", 10)
+    await until(page, "!!document.querySelector('.pl-figwin.is-dialog')", 10)
     await idle(page)
     dlg = await page.ev("(() => { const d = document.querySelector('.pl-figwin.is-dialog'); return [d.querySelector('.t').textContent, d.textContent.includes('at most 2'), "
                         "document.activeElement && document.activeElement.textContent]; })()")
@@ -1009,7 +1003,7 @@ async def user_interfaces(page):
     await idle(page)
     check('gui: inputdlg', (await command(page, "fprintf('%s %s\\n', names{:})")).rstrip().endswith('Ada Lovelace'), True)
     await page.ev("PL.app.runCommand(\"[k, ok] = listdlg('ListString', {'red', 'green', 'blue'}, 'SelectionMode', 'single', 'Name', 'Colour');\"); 1")
-    await until(page, "document.querySelector('.pl-dialog select')", 10)
+    await until(page, "!!document.querySelector('.pl-dialog select')", 10)
     await page.ev("(() => { const s = document.querySelector('.pl-dialog select'); s.options[2].selected = true; return 1; })()")
     await click_dialog(page, 'OK')
     await idle(page)
@@ -1102,7 +1096,7 @@ async def user_interfaces(page):
     # a figure saved as a .fig, opened again from the Current Folder
     await command(page, "close all force; f = figure('Name', 'Kept'); plot(1:3, [2 1 3]); title('Kept plot'); savefig(f, 'kept.fig'); close all force")
     row = "document.querySelector('.pl-folder tr[data-name=\"kept.fig\"]')"
-    await until(page, row, 10)
+    await until(page, f'!!{row}', 10)
     check('gui: a .fig shows in the Current Folder as a figure', await page.ev(f"!!{row} && !!{row}.querySelector('svg')"), True)
     await page.ev(f"{row}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }})); 1")
     await until(page, "[...PL.app.figures.wins.values()].some(w => w.fig.name === 'Kept')", 20)
@@ -1396,21 +1390,21 @@ async def docs(page):
     check("docs: a function named in a page's text is a link to its page", bool(got), True)
     # Back and Forward through the views visited, each where it was scrolled: the list at its Mapping functions, then deg2km
     await page.ev("PL.app.openHelp(); 1")
-    await until(page, "document.querySelector('.pl-help .pl-fnlist a.has-doc')", 20)
+    await until(page, "!!document.querySelector('.pl-help .pl-fnlist a.has-doc')", 20)
     at = await page.ev("(() => { const h = document.querySelector('.pl-help'); const t = [...h.querySelectorAll('h3')].find((e) => e.textContent === 'Mapping'); "
                        "h.scrollTop = t.offsetTop - 40; return h.scrollTop; })()")
     await page.ev("document.querySelector('.pl-help .pl-fnlist a[data-fn=\"deg2km\"]').click(); 1")
     await until(page, "document.querySelector('.pl-help h2')?.textContent.split(', ').includes('deg2km')", 20)
     navs = await page.ev("[...document.querySelectorAll('.pl-help .pl-helpnav button')].map((b) => [b.title, b.disabled])")
     await page.ev("document.querySelector('.pl-help .pl-helpnav button[title=\"Back\"]').click(); 1")
-    await until(page, "document.querySelector('.pl-help .pl-fnlist')", 20)
+    await until(page, "!!document.querySelector('.pl-help .pl-fnlist')", 20)
     await asyncio.sleep(0.3)
     back_at = await page.ev("document.querySelector('.pl-help').scrollTop")
     check('docs: Back from a function comes to the list where it was left (the Mapping functions)', abs(back_at - at) <= 2 and at > 1000, True if abs(back_at - at) <= 2 and at > 1000 else (at, back_at))
     await page.ev("document.querySelector('.pl-help .pl-helpnav button[title=\"Forward\"]').click(); 1")
     got = await until(page, "document.querySelector('.pl-help h2')?.textContent.split(', ').includes('deg2km')", 20)
     await page.ev("document.querySelector('.pl-help .pl-helpnav button[title=\"All functions\"]').click(); 1")
-    await until(page, "document.querySelector('.pl-help .pl-fnlist')", 20)
+    await until(page, "!!document.querySelector('.pl-help .pl-fnlist')", 20)
     last = await page.ev("[document.querySelector('.pl-help').scrollTop, document.querySelector('.pl-help .pl-helpnav button[title=\"Forward\"]').disabled]")
     check('docs: Forward goes to the function again; All functions to the top of the list, with nothing ahead',
           (navs, bool(got), last), ([['Back', False], ['Forward', True], ['All functions', False]], True, [0, True]))
@@ -1446,7 +1440,7 @@ async def docs(page):
     await shot(page, 'doc-surf.png')
     # the lists first: a name in them without a page (the last, which the rounds of pages reach last)
     await command(page, "doc")
-    await until(page, "document.querySelector('.pl-help .pl-fnlist a.has-doc')", 20)
+    await until(page, "!!document.querySelector('.pl-help .pl-fnlist a.has-doc')", 20)
     marks = await page.ev("(() => { const a = [...document.querySelectorAll('.pl-help .pl-fnlist a')]; return [a.filter(e => e.classList.contains('has-doc')).map(e => e.dataset.fn), a.filter(e => !e.classList.contains('has-doc')).map(e => e.dataset.fn)]; })()")
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'pylab-docs', 'index.json'), encoding='utf-8') as fh:
         paged = set(json.load(fh)['names'])
@@ -1464,7 +1458,7 @@ async def docs(page):
     check('docs: a function without a page keeps its summary page', old, [True, 0])
     # an app's components are HTML over its stored figure, only to be looked at
     await command(page, "doc uibutton")
-    await until(page, "document.querySelector('.pl-help .pl-doc-uilayer .pl-uictl')", 20)
+    await until(page, "!!document.querySelector('.pl-help .pl-doc-uilayer .pl-uictl')", 20)
     comps = await page.ev("(() => { const l = document.querySelector('.pl-help .pl-doc-uilayer'); return [l.querySelectorAll('.pl-uictl').length, l.hasAttribute('inert'), [...l.querySelectorAll('button')].map(b => b.textContent.trim())]; })()")
     check("docs: an app's components drawn over its figure, inert", comps, [2, True, ['Run', 'Hold']])
     await page.ev("PL.app.closeDoc(PL.app.docs.find(d => d.kind === 'help')); 1")
@@ -1642,7 +1636,7 @@ async def basemaps(page):
         await asyncio.sleep(0.5)
         check('basemaps: geographic axes fetch nothing until a basemap is named', asked, [])
         await command(page, 'geobasemap testtiles')
-        await page.ev(f'{WIN}.ready(1).then(() => 1)', timeout=60)
+        await page.ev(f'{WIN}.ready(window.devicePixelRatio || 1).then(() => 1)', timeout=60)   # (the tiles this screen asks for)
         await asyncio.sleep(0.5)
         zs = {int(u.rsplit('/', 3)[1]) for u in asked}
         check('basemaps: the tiles over the view, at one zoom level, at most 64', (len(zs), 0 < len(asked) <= 64), (1, True))
@@ -1670,7 +1664,7 @@ async def basemaps(page):
         await page.call('Fetch.disable', session=page.sid)
         page.handlers.pop('Fetch.requestPaused', None)
     await command(page, 'geobasemap grayland')
-    await page.ev(f'{WIN}.ready(1).then(() => 1)', timeout=60)
+    await page.ev(f'{WIN}.ready(window.devicePixelRatio || 1).then(() => 1)', timeout=60)
     await asyncio.sleep(0.5)
     px = await page.ev(f"""(() => {{ const w = {WIN}, f = w.renderer.frames.find((q) => q.ax && q.ax.geo), g = w.canvas.getContext('2d'), d = window.devicePixelRatio || 1;
         return [[55.5, 19.0], [57.5, 14.5]].map(([la, lo]) => Array.from(g.getImageData(Math.round(f.fr.fx(lo) * d), Math.round(f.fr.fy(la) * d), 1, 1).data).slice(0, 3)); }})()""")
@@ -2062,8 +2056,12 @@ async def files_and_tools(page):
     got = await page.ev('navigator.clipboard.readText().catch((e) => "ERR " + e.message)')
     check("clipboard('copy') reaches the browser's clipboard", got, 'hello from pylab')
     await page.ev('navigator.clipboard.writeText("pasted text").then(() => 1)')
-    out = await command(page, "t = clipboard('paste')")
-    check("clipboard('paste') reads it", "t =\n\n    'pasted text'" in out[-80:], True)
+    await page.ev('''PL.app.runCommand("t = clipboard('paste')"); 1''')
+    await until(page, "!PL.engine.busy || !!document.querySelector('.pl-dialog')", 20)
+    if await page.ev("!!document.querySelector('.pl-dialog')"):     # (a browser that lets a page read it only at a press)
+        await page.click(*(await middle(page, "document.querySelector('.pl-dialog .is-primary')")))
+    await idle(page)
+    check("clipboard('paste') reads it", "t =\n\n    'pasted text'" in (await tail(page, 80)), True)
     # a figure copied to the clipboard as a picture, from its save button's menu and by copygraphics
     PNG_ON_CLIP = ("navigator.clipboard.read().then(async (items) => { const it = items.find((i) => i.types.includes('image/png')); if (!it) return null; "
                    "const b = await createImageBitmap(await it.getType('image/png')); return [b.width, b.height]; }).catch((e) => 'ERR ' + e.message)")
@@ -2267,7 +2265,8 @@ async def charts_and_more(page):
     await idle(page)
     check('a drawing loop runs until its toggle button is pressed, then closes its figure', [(v1 or 0) > (v0 or 0), bool(closed)], [True, True])
 
-    await command(page, "p = audioplayer(sin(2*pi*440*(0:1/8000:0.5))', 8000); play(p)")
+    # (twenty seconds: on a busy machine the next command may come late)
+    await command(page, "p = audioplayer(sin(2*pi*440*(0:1/8000:20))', 8000); play(p)")
     snd = await page.ev('PL.app.lastSound || null')
     check('audioplayer: play sends its samples to the page, marked as its own', bool(snd) and snd['rate'] == 8000 and bool(snd.get('id')), True)
     out = await command(page, "a = isplaying(p), stop(p); b = isplaying(p)")
@@ -2492,7 +2491,7 @@ async def problem_based(page):
     await until(page, 'PL.app.figures.wins.size === 1')
     await drawn(page, 1)
     await asyncio.sleep(0.6)
-    check("paretosearch's front drawn", (await ink(page)) > 0.02, True)
+    check("paretosearch's front drawn", (await ink(page)) > 0.015, True)      # (its axes alone: 0.012)
     await canvas_shot(page, 'optimprob13-1.png')
     await command(page, 'close all')
 

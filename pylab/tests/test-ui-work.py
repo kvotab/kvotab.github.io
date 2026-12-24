@@ -19,7 +19,8 @@ programs beyond typing commands.
   marks and breakpoints that stay with their lines; a name's value under
   the mouse, in a script and where the debugger has stopped.
 - session: the workspace kept: back when the page is loaded again, offered
-  by a link after a restart of Python and at a later visit, gone once
+  by a link after a restart of Python (out of a calculation that does not
+  stop), whatever has been made since, and at a later visit, gone once
   cleared or turned off.
 - views: Go To's sections and functions, to where a name is defined and
   back; Find Files, a text in the programs and text files of a folder;
@@ -648,6 +649,7 @@ async def sec_checks():
         check('checks: the status bar says what is found at the caret\'s line', await page.ev("PL.app.statusText.textContent"), "Line 12: Nothing in this file calls the function 'lonely'.")
         await page.ev("T.caret('slips.m', 'tmp = 2')")
         check('checks: and nothing where there is nothing', await until(page, "PL.app.statusText.textContent === ''", 4), True)
+        await until(page, f"{ed}.bar.querySelectorAll('.tick').length === 5", 6)       # (drawn with the next frame after the change)
         await page.ev(f"{ed}.bar.querySelectorAll('.tick')[4].click(); 1")
         check('checks: a mark at the edge goes to its line', await page.ev(f"{ed}.cursorLine()"), 12)
         # the marks go with their lines
@@ -732,22 +734,62 @@ async def sec_session():
         await reload(page)
         await asyncio.sleep(0.5)
         check('session: and nothing comes back', await page.ev('PL.app.ws.rows.length'), 0)
-        # Python restarted: offered, not put back
+        # Python restarted, out of a calculation that Stop does not reach: offered, not put back
         await command(page, 'v = 1:5; w = 2;')
         await until(page, f"{KEPT}.then((x) => x.length === 1)", 8)
-        await page.ev("PL.engine.restart(); 1")
+        await page.ev("PL.app.runCommand('v = svd(rand(3000));'); 1")
+        await until(page, 'PL.engine.busy && !PL.app.stopBtn.hidden', 5)
+        await page.ev('PL.app.stopBtn.click(); 1')
+        check('session: a calculation that does not stop: the window says what a restart does, and its button comes',
+              await until(page, f"!PL.app.restartBtn.hidden && {D.OUTPUT}.trim().endsWith('Restart Python to stop it; the workspace from before the program can be brought back then.')", 10), True)
+        await page.ev('PL.app.restartBtn.click(); 1')
+        await until(page, "!!document.querySelector('.pl-dialog')", 4)
+        await page.ev("[...document.querySelectorAll('.pl-dialog button')].find((b) => b.textContent === 'Restart').click(); 1")
+        await until(page, "PL.engine.state === 'loading'", 5)
         await until(page, "PL.engine.state === 'ready'", 90)
         link = "[...PL.app.cmd.out.querySelectorAll('a[data-page]')].pop()"
         check('session: after a restart the workspace is empty, and the one from before is offered', (await until(page, f"!!{link}", 8), await page.ev('PL.app.ws.rows.length'), 'The workspace from before the restart is kept: v, w. Bring it back' in await page.ev(D.OUTPUT)), (True, 0, True))
+        # (as somebody does who types a command first, and has that one's workspace kept too)
         await command(page, 'w = 7;')
+        check('session: what is made after it is kept beside that', await until(page, f"{KEPT}.then((x) => x.length === 2 && x)", 8), [[1, ['w'], True], [2, ['v', 'w'], True]])
+        two = "PL.app.ws.rows.length === 2 && PL.app.ws.rows.map((r) => [r.name, r.value])"
         await page.ev(f"{link}.click(); 1")
-        check('session: the link brings it back; a name in use keeps its value', await until(page, "PL.app.ws.rows.length === 2 && PL.app.ws.rows.map((r) => [r.name, r.value])", 8), [['v', '[1,2,3,4,5]'], ['w', '7']])
+        check('session: the link brings it back; a name in use keeps its value', await until(page, two, 8), [['v', '[1,2,3,4,5]'], ['w', '7']])
+        check('session: ... which the window says', await until(page, f"{D.OUTPUT}.includes('1 variable came back. w has a value by now, which it keeps: clear it, and the same link brings the former one back.')", 4), True)
+        await command(page, 'clear w')
+        await page.ev(f"{link}.click(); 1")
+        check('session: ... and once it is cleared the same link brings that too', (await until(page, two, 8), await until(page, f"{D.OUTPUT}.trim().endsWith('1 variable came back.')", 4)), ([['v', '[1,2,3,4,5]'], ['w', '2']], True))
+        check('session: all of it back, it is the one workspace that is kept', await until(page, f"{KEPT}.then((x) => x.length === 1 && x)", 8), [[2, ['v', 'w'], True]])
+        await page.ev(f"{link}.click(); 1")
+        check('session: ... and pressed once more, the link says that they are there', await until(page, f"{D.OUTPUT}.trim().endsWith('Its variables are back already.')", 8), True)
+        # restarted again, a command that makes nothing, and the page loaded again
+        await page.ev("PL.engine.restart(); 1")
+        await until(page, "PL.engine.state === 'ready'", 90)
+        await command(page, 'disp(1)')
+        await asyncio.sleep(1.6)       # (by then an empty workspace has been seen to)
+        await reload(page)
+        check('session: a command that makes nothing leaves it, and a page loaded again offers it', (await until(page, f"!!{link}", 8), await page.ev('PL.app.ws.rows.length'), 'The workspace from before the restart is kept: v, w. Bring it back' in (await page.ev(D.OUTPUT))), (True, 0, True))
+        await page.ev(f"{link}.click(); 1")
+        check('session: whole again', (await until(page, two, 8), await until(page, f"{D.OUTPUT}.trim().endsWith('The workspace is as you left it: 2 variables.')", 4)), ([['v', '[1,2,3,4,5]'], ['w', '2']], True))
         # another visit: a tab of its own
         await until(page, f"{KEPT}.then((x) => x.length === 1 && x[0][0] === 2)", 8)
         await page.ev("sessionStorage.removeItem('pylab.tab'); 1")
         await reload(page)
         check('session: at a later visit the workspace of the last one is offered', (await until(page, f"!!{link}", 8), await page.ev('PL.app.ws.rows.length')), (True, 0))
         check('session: with when it was, and what is in it', bool(await page.ev(f"/The workspace of your last visit \\(.*\\d.*\\) is kept: v, w\\. Bring it back/.test({D.OUTPUT})")), True)
+        await page.ev(f"{link}.click(); 1")
+        await until(page, two, 8)
+        await page.ev(f"{link}.click(); 1")
+        check('session: a second press says that they are there', await until(page, f"{D.OUTPUT}.trim().endsWith('Its variables are back already.')", 8), True)
+        # restarted (once this tab has them kept as its own), and something made since: the page loaded again has that
+        await until(page, f"{KEPT}.then((x) => x.length === 2)", 8)
+        await page.ev("PL.engine.restart(); 1")
+        await until(page, "PL.engine.state === 'ready'", 90)
+        await command(page, 'x = 3;')
+        check('session: restarted, with something made since: kept beside what was before, and the other tab\'s', await until(page, f"{KEPT}.then((x) => x.length === 3 && x.map((k) => k[1].join()).sort())", 8), ['v,w', 'v,w', 'x'])
+        await reload(page)
+        check('session: loaded again with something made since, the page has that, and what was before is let go',
+              (await until(page, "PL.app.ws.rows.length === 1 && PL.app.ws.rows[0].name", 8), await until(page, f"{KEPT}.then((x) => x.length === 2 && x)", 8)), ('x', [[2, ['v', 'w'], True], [1, ['x'], True]]))
         # turned off
         await page.ev("PL.engine.session('on', { keep: false }).then(() => 1)")
         await command(page, 'q = 1;')
@@ -1074,7 +1116,7 @@ async def sec_typing():
 async def sec_debug():
     page = await fresh()
     try:
-        await page.ev("(async () => { await PL.engine.fs('write', { path: `${T.dir}/outer.m`, data: 'function r = outer(n)\\nk = n + 1;\\nr = inner(k) * 2;\\nend\\n' });"
+        await page.ev("(async () => { await PL.engine.fs('write', { path: `${T.dir}/outer.m`, data: 'function r = outer(n)\\nk = n + 1;\\nr = inner(k) * 2;\\nr = r + 0;\\nend\\n' });"
                       " await PL.engine.fs('write', { path: `${T.dir}/inner.m`, data: 'function y = inner(x)\\nlocal = x * 10;\\ny = local + 1;\\nend\\n' });"
                       " await PL.engine.fs('write', { path: `${T.dir}/bad.m`, data: 'function r = bad(n)\\nm = n + 1;\\nr = [1 2 3](m);\\nq = [1 2 3];\\nr = q(m);\\nend\\n'.replace('r = [1 2 3](m);\\n', '') }); await PL.app.cd(T.dir); return 1; })()")
         await page.ev("PL.app.openFile(`${T.dir}/inner.m`).then((d) => PL.app.toggleBreakpoint(d, 3)).then(() => 1)")
@@ -1095,7 +1137,7 @@ async def sec_debug():
         check('debug: and its file, at the line of the call', await until(page, "PL.app.current.title === 'outer.m' && PL.app.current.editor.cursorLine()", 5), 3)
         async def prompt(text):
             await page.ev(f"PL.app.cmd.enter({json.dumps(text)}); 1")
-            await until(page, 'PL.app.debug && PL.app.debug.waitId && !PL.app.debug.queue.length', 6)
+            await until(page, '!PL.app.debug || PL.app.debug.waitId && !PL.app.debug.queue.length', 6)       # (it may end the stop)
             await asyncio.sleep(0.15)
             return await page.ev(D.OUTPUT)
         out = await prompt('k*100')
@@ -1138,10 +1180,10 @@ async def sec_debug():
         await page.ev("PL.app.dbg('quit'); 1")
         check('debug: Quit Debugging ends the inner one alone', (await until(page, stop + '.join() === "inner.m,3"', 8), await page.ev("W.ws('k')[0]")), (True, '204'))
         await page.ev("PL.app.dbg('stepin'); 1")
-        await until(page, stop + '[1] === 4 || PL.app.debug && PL.app.debug.waitId && PL.app.debug.file.endsWith("outer.m")', 6)
+        check('debug: a step from the last line of a function goes on in the one that called it', await until(page, stop + '.join() === "outer.m,4"', 6), True)
         await page.ev("PL.app.clearAllBreakpoints(); 1")
         r = await page.ev("PL.app.runCommand('t = other(1);', { silent: true }).then((r) => [r.ok, W.ws('t')[0]])")
-        check('debug: after a step, a program run at K>> is not stepped through', r, [True, '202'])
+        check('debug: after a step, a program run at K>> is not stepped through', (r, await until(page, stop, 4)), ([True, '202'], ['outer.m', 4]))
         await page.ev("PL.app.openFile(`${T.dir}/other.m`).then((o) => PL.app.toggleBreakpoint(o, 3)).then(() => PL.app.cmd.enter('t = other(5);')); 1")
         await until(page, 'PL.app.debug && PL.app.debug.waitId && PL.app.debug.line === 3 && PL.app.debug.file.endsWith("other.m")', 8)
         await page.ev('PL.app.interrupt(); 1')
@@ -1251,7 +1293,7 @@ async def sec_import():
         check('import: what the file says itself: its columns, its decimal sign, the lines over them', (await page.ev(labels), await page.ev("document.querySelector('.pl-imp input[type=number]').placeholder")), (['a table', 'found: semicolons', 'found: comma'], '1'))
         check('import: the command that reads it', await page.ev(cmd), "sv = readtable('sv.csv');")
         await page.ev("(() => { const s = document.querySelector('.pl-imp select'); s.value = 'matrix'; s.dispatchEvent(new Event('change')); return 1; })()")
-        check('import: read as numbers instead', await until(page, f"/readmatrix/.test({cmd}) && {cells}.length && {cells}[0].length === 3 && [{cmd}, {cells}[1]]", 6), ["sv = readmatrix('sv.csv');", ['1', '1234.5', 'NaN']])
+        check('import: read as numbers instead', await until(page, f"/readmatrix/.test({cmd}) && {cells}.length && {cells}[1][2] !== 'B' && [{cmd}, {cells}[1]]", 6), ["sv = readmatrix('sv.csv');", ['1', '1234.5', 'NaN']])
         await page.ev("(() => { const s = [...document.querySelectorAll('.pl-imp select')].find((x) => /Decimal/.test(x.getAttribute('aria-label'))); s.value = '.'; s.dispatchEvent(new Event('change')); return 1; })()")
         check('import: what is chosen is in the command', await until(page, f"/Decimal/.test({cmd}) && {cmd}", 6), "sv = readmatrix('sv.csv', 'DecimalSeparator', '.');")
         await page.ev("(() => { for (const s of [...document.querySelectorAll('.pl-imp select')].filter((x) => x.offsetParent)) { s.value = s.options[0].value; s.dispatchEvent(new Event('change')); } const n = document.querySelector('.pl-imp input[type=text]'); n.value = 'flow'; n.dispatchEvent(new Event('input')); return 1; })()")

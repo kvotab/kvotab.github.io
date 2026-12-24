@@ -401,8 +401,10 @@
     }
 
     // A change of layout moves views in the page: those shown after it are
-    // put back where they were scrolled to, the others when next shown.
+    // put back where they were scrolled to, the others when next shown. So is
+    // the column of a phone's windows (Safari takes it back to its top).
     _keepScroll(fn) {
+      const at = this.host.scrollTop;
       for (const g of this.groups) for (const t of g.tabs) if (!t.view.hidden) saveScroll(t.view);
       this._keeping = (this._keeping || 0) + 1;
       try { fn(); } finally { this._keeping--; }
@@ -412,6 +414,7 @@
           else { t.view._moved = false; putScroll(t.view); }
         }
       }
+      if (at) this.host.scrollTop = at;
     }
 
     /* The bar between parts i - 1 and i of a split. At phone width every
@@ -433,9 +436,16 @@
         const na = Math.max(Math.min(MIN, room / 2), Math.min(room - Math.min(MIN, room / 2), pa + d));
         set((w * na) / room, w - (w * na) / room);
       };
+      const even = () => {
+        const w = (split.sizes[i - 1] + split.sizes[i]) / 2;
+        set(w, w);
+        this._changed();
+      };
+      let moved = 0, tapped = -1e9;   // how far the pointer has gone since it was put down; when a finger last tapped
       s.addEventListener('pointerdown', (ev) => {
         if (ev.button !== 0) return;
         ev.preventDefault();
+        moved = 0;
         const row = across();
         const a = split.children[i - 1], b = split.children[i];
         const pa = px(a, row), pb = px(b, row), w0 = [split.sizes[i - 1], split.sizes[i]];
@@ -444,6 +454,7 @@
         this.host.classList.add('is-resizing', row ? 'is-row' : 'is-col');
         try { s.setPointerCapture(ev.pointerId); } catch (e) { /* a synthetic event has no pointer to capture */ }
         const moveTo = (e) => {
+          moved = Math.max(moved, Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY));
           split.sizes[i - 1] = w0[0];
           split.sizes[i] = w0[1];
           resize(pa, pb, (row ? e.clientX : e.clientY) - start);
@@ -460,11 +471,16 @@
         s.addEventListener('pointerup', up);
         s.addEventListener('pointercancel', up);
       });
-      s.addEventListener('dblclick', () => {
-        const w = (split.sizes[i - 1] + split.sizes[i]) / 2;
-        set(w, w);
-        this._changed();
+      // A finger lifted here is no click: to a browser one that has gone a short way has tapped as well, and the tap goes
+      // to what is nearest (a row, a tab). So the two taps that make the sides equal are told here, not left to it.
+      s.addEventListener('touchend', (ev) => {
+        if (!ev.cancelable) return;
+        ev.preventDefault();
+        const again = moved <= 3 && ev.timeStamp - tapped < 500;
+        if (again) even();
+        tapped = moved <= 3 && !again ? ev.timeStamp : -1e9;
       });
+      s.addEventListener('dblclick', even);
       s.addEventListener('keydown', (ev) => {
         const row = across();
         const back = row ? 'ArrowLeft' : 'ArrowUp', fwd = row ? 'ArrowRight' : 'ArrowDown';
@@ -481,7 +497,7 @@
       const groups = this.groups, g = tab.group;
       if (!g) return [];
       const small = U.isPhone(), alone = g.tabs.length === 1;
-      const why = small ? 'Not at phone width, where the groups stack' : alone ? 'The only tab of its group: drag another tab beside it instead' : undefined;
+      const why = small ? 'Not in a window this small, where the groups stack' : alone ? 'The only tab of its group: drag another tab beside it instead' : undefined;
       const side = (label, where) => ({ label, disabled: small || alone, title: why, action: () => this.split(tab, g, where) });
       const items = [side('Split Right', 'right'), side('Split Down', 'bottom'), side('Split Left', 'left'), side('Split Up', 'top')];
       if (groups.length > 1) {

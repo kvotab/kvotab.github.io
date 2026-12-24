@@ -66,8 +66,9 @@
      past BIG, a tenth of a second, goes in at once (setRangeText) and the
      Editor keeps its undo: Ctrl/⌘+Z takes it back when the text is as the
      edit left it, Shift+Ctrl/⌘+Z puts it in again. The browser's own steps
-     from before it no longer apply to the new text (Chrome passes over them),
-     so the typing between two such edits is kept as one step of its own. */
+     from before it no longer apply to the new text (U.guardUndo keeps them
+     from it), so the typing between two such edits is kept as one step of its
+     own. */
   const BIG = 100000;
   const KEEP = 100;          // steps of that undo, at most,
   const KEEP_CHARS = 5e7;    // and the characters of text they hold
@@ -139,6 +140,8 @@
         if (dir && this._history(dir)) ev.preventDefault();
       });
       this.ta.addEventListener('keydown', (ev) => this._key(ev));
+      this._undo = U.guardUndo(this.ta);
+      U.plainSpaces(this.ta);
       this.ta.addEventListener('keyup', () => this._cursor());
       this.ta.addEventListener('click', (ev) => {
         this._cursor();
@@ -146,7 +149,11 @@
         if (U.mod(ev) && !ev.shiftKey && !ev.altKey && this.ta.selectionStart === this.ta.selectionEnd) this.emit('jump');
       });
       this.ta.addEventListener('select', () => this._cursor());
-      this.ta.addEventListener('focus', () => this._marks());
+      // (at once, and in the next frame: Safari puts the caret back where it was only after the event)
+      this.ta.addEventListener('focus', () => {
+        this._marks();
+        requestAnimationFrame(() => { if (document.activeElement === this.ta) this._marks(); });
+      });
       this.ta.addEventListener('blur', () => { this._marks(); this._closeComplete(); this._leaveTip(); if (this.hint) this.hint.close(); });
       this.ta.addEventListener('pointerdown', () => { this._closeComplete(); this._closeTip(); });
       this.el.addEventListener('scroll', () => { this._gutterDraw(); this._closeComplete(); this._closeTip(); if (this.hint) this.hint.close(); if (this._found || this.lint.length) this._marks(); });
@@ -157,12 +164,18 @@
         const line = Math.floor((ev.clientY - r.top - this._pad()) / this._lh()) + 1;
         return line >= 1 && line <= this._lines ? line : 0;
       };
+      // a press sets or clears; a right click (or Ctrl+click on a Mac) opens the breakpoint's menu instead. A finger may
+      // be about to scroll, or be held for that menu: it sets or clears as it is lifted
+      let finger = false;
       this.gutter.addEventListener('pointerdown', (ev) => {
-        // a click sets or clears; a right click (or Ctrl+click on a Mac) opens the breakpoint's menu instead
-        if (ev.button !== 0 || (U.isMac && ev.ctrlKey)) return;
+        finger = U.byFinger(ev);
+        if (finger || ev.button !== 0 || (U.isMac && ev.ctrlKey)) return;
         const line = lineAt(ev);
         if (line) { ev.preventDefault(); this.emit('gutter', line); }
       });
+      this.gutter.addEventListener('click', (ev) => { const line = finger && lineAt(ev); finger = false; if (line) this.emit('gutter', line); });
+      // (the caret stays in the text, and with it a phone's keyboard)
+      this.gutter.addEventListener('mousedown', (ev) => ev.preventDefault());
       this.gutter.addEventListener('contextmenu', (ev) => {
         const line = lineAt(ev);
         if (line) { ev.preventDefault(); this.emit('gutterMenu', line, ev.clientX, ev.clientY); }
@@ -265,10 +278,18 @@
       this.sectionBg.style.height = `${(s.end - s.start + 1) * lh}px`;
     }
 
+    // the line with the caret, in the window
+    lineBox() {
+      const p = this._point(this.ta.selectionEnd);
+      return { top: p.y, bottom: p.y + this._lh() };
+    }
+
     _cursor() {
       this._sections();
       this._marks();
       if (this.hint) this.hint.follow();
+      // (the caret stays above a phone's keyboard; where a selection ends is no concern of the page's)
+      if (document.activeElement === this.ta && this.ta.selectionStart === this.ta.selectionEnd) U.aboveKeys(() => this.lineBox());
       this.emit('cursor', this.cursorLine(), this.cursorCol());
     }
 
@@ -605,8 +626,10 @@
       if (nl >= 2 && nl * (breaks(v) + 1) > BIG) this._bigEdit(a, b, mid, sel);
       else {
         ta.setSelectionRange(a, b);
+        this._undo.look();
         let ok = false;
-        try { ok = document.execCommand('insertText', false, mid); } catch (e) { ok = false; }
+        // (nothing put in is a deletion: Safari's insertText of '' takes the line break before the last line with it)
+        try { ok = mid ? document.execCommand('insertText', false, mid) : document.execCommand('delete'); } catch (e) { ok = false; }
         if (!ok) this._bigEdit(a, b, mid, sel);
       }
       ta.setSelectionRange(caret, caret);

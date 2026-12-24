@@ -39,7 +39,8 @@
 .pl-dk-views > .pl-panel > .pl-panel-head { display: none; }
 
 /* the tabs: as the Editor's */
-.pl-dk-tabs .pl-edtab { position: relative; user-select: none; -webkit-user-select: none; }
+/* (a tab wider than its row: its title is cut short, and its × stays) */
+.pl-dk-tabs .pl-edtab { position: relative; box-sizing: border-box; max-width: 100%; user-select: none; -webkit-user-select: none; }
 .pl-dk-tabs .pl-edtab.is-active { background: var(--pl-panel); border-color: var(--pl-border); color: var(--pl-text); }
 .pl-dk-tabs .pl-edtab.is-active::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--pl-panel); }
 .pl-dk-tabs .pl-tooltab .t { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
@@ -53,6 +54,12 @@
 .pl-dk-sash.is-col { height: 3px; cursor: row-resize; }
 .pl-dk-sash::before { content: ''; position: absolute; inset: 0 -3px; }
 .pl-dk-sash.is-col::before { inset: -3px 0; }
+/* (a finger is wider: more room beside a bar, under the rows of tabs and clear of their buttons, and over one that lies
+   flat, as the tabs of the group below begin just under it) */
+@media (pointer: coarse) {
+  .pl-dk-sash.is-row::after { content: ''; position: absolute; inset: 40px -8px 0; }
+  .pl-dk-sash.is-col::before { inset: -10px 0 -4px; }
+}
 .pl-dk-sash:hover, .pl-dk-sash.is-moving, .pl-dk-sash:focus-visible { outline: none; background: color-mix(in oklab, var(--accent-line) 55%, transparent); }
 .pl-dock.is-resizing { user-select: none; -webkit-user-select: none; }
 .pl-dock.is-resizing.is-row { cursor: col-resize; }
@@ -80,13 +87,19 @@
 .pl-figdock > .pl-figwin.is-docked { position: absolute; inset: 0; width: auto !important; height: auto !important; min-width: 0; min-height: 0; border: none; border-radius: 0; box-shadow: none; z-index: auto !important; }
 .pl-figwin.is-docked .pl-figgrip { display: none; }
 
-/* At phone width the groups stack, each tall enough to use, and the page scrolls. */
-@media (max-width: 760px) {
-  .pl-main.pl-dock { overflow: auto; display: block; }
+/* On a phone the groups stack, each tall enough to use, and the page scrolls. */
+@media (max-width: 760px), (max-height: 480px) and (pointer: coarse) {
+  .pl-main.pl-dock { overflow: auto; display: block; container-type: size; }
   .pl-dock .pl-dk-split, .pl-dock .pl-dk-split.is-row { flex-direction: column; }
-  .pl-dock .pl-dk-group { min-height: calc(60dvh); }
+  /* (no window higher than the room there is under the toolstrip: its last line would be out of sight) */
+  .pl-dock .pl-dk-group { min-height: 60dvh; min-height: min(60dvh, 100cqh); }
+  /* (a split within a split as tall as the windows in it, whatever its share is on a wide screen: none lies over another) */
+  .pl-dock .pl-dk-split > .pl-dk-split { flex: none !important; }
   .pl-dock .pl-dk-sash { display: none; }
-  .pl-dock > .pl-dk-group, .pl-dock > .pl-dk-split { min-height: calc(100dvh - var(--header-height) - var(--footer-height) - 160px); }
+  .pl-dock > .pl-dk-group, .pl-dock > .pl-dk-split { min-height: 100%; box-sizing: border-box; }
+  .pl-dock > .pl-dk-group { margin: 0; }
+  /* (a finger going up or down over a docked figure scrolls the page, unless the figure has a use for it) */
+  .pl-figwin.is-docked:not(.takes-drags) .pl-figcanvas canvas { touch-action: pan-y; }
 }
 @media print {
   .pl-dk-split, .pl-dk-group { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important; position: static !important; }

@@ -10,10 +10,10 @@
                 back walls with their grid, then every face, line and marker
                 sorted far to near (the painter's algorithm)
 
-   In the axes, a drag pans (2-D) or turns (3-D), the wheel zooms, a double
-   click goes back to the view the program set. The toolbar picks zoom by
-   box, pan, rotate or data tips instead. The limits and views a person sets
-   are sent back, so xlim and view report them.
+   In the axes, a drag pans (2-D) or turns (3-D), the wheel or two fingers
+   zoom, a double click goes back to the view the program set. The toolbar
+   picks zoom by box, pan, rotate or data tips instead. The limits and views
+   a person sets are sent back, so xlim and view report them.
 
    A program's own window (MenuBar or ToolBar 'none') has no plot tools and
    none of that: its clicks, keys, wheel and close button go to the program
@@ -30,6 +30,9 @@
   const FONT = 'Helvetica, Arial, "IBM Plex Sans", sans-serif';
   const PT = 1.25;                // points to CSS pixels on screen
   const AXIS_INK = 'rgb(38,38,38)';
+  const NOTCH_PX = 100;           // what a wheel event scrolls for one notch of a mouse, in pixels
+  const NOTCH_MS = 40;            // an event further than this from the others is a notch of its own
+  const PINCH_PX = 14;            // as NOTCH_PX, of the wheel with Ctrl that two fingers parting on a trackpad come as
   /* Line widths are in points, drawn as CSS pixels, but never thinner than a
      pixel of the canvas: half a pixel on a plain screen is a faint grey. */
   let MIN_LW = 1;
@@ -2837,12 +2840,13 @@
     update(fig) {
       this.fig = fig;
       const t = fig.numberTitle ? `Figure ${fig.number}${fig.name ? `: ${fig.name}` : ''}` : (fig.name || (fig.dialog ? '' : `Figure ${fig.number}`));
-      this.title.textContent = t;
+      U.setText(this.title, t);
       this.el.setAttribute('aria-label', t || 'Dialog');
       this.ui.update(fig);
       // a program's own window: no plot tools unless it asks (MenuBar none hides them, as ToolBar none does)
       this.plotTools = fig.toolBar === 'figure' || (fig.toolBar !== 'none' && fig.menuBar !== 'none');
       this.tools.hidden = !this.plotTools;
+      this._drags();
       // (edit mode stays: plotedit turns it on in a program's own window too)
       if (!this.plotTools && this.tool && this.tool !== 'edit') this.setTool(this.tool);
       this.btnSave.hidden = !!fig.dialog;
@@ -3030,12 +3034,20 @@
       U.download(`figure${this.fig.number}.${ext}`, U.bytesOf(await this.fileData(format, 2)), type);
     }
 
+    /* Whether every drag on the figure is its own: with a tool chosen, or a program that follows the pointer. (Where a
+       phone's docked figure stands in the column that scrolls, a finger going up or down moves the column else.) */
+    _drags() {
+      const fl = this.fig.flags || {};
+      this.el.classList.toggle('takes-drags', !!(this.tool || fl.wbdf || fl.wbmf || fl.wbuf));
+    }
+
     setTool(t) {
       const was = this.tool;
       this.tool = this.tool === t ? null : t;
       for (const [k, b] of Object.entries(this.toolBtns)) b.setAttribute('aria-pressed', String(k === this.tool));
       this.stage.style.cursor = this.tool === 'zoomin' ? 'zoom-in' : this.tool === 'zoomout' ? 'zoom-out' : this.tool === 'pan' ? 'grab' : this.tool === 'rotate' ? 'move' : this.tool === 'datatip' ? 'crosshair' : 'default';
       this.el.classList.toggle('is-editing', this.tool === 'edit');
+      this._drags();
       if (!this.tool) this.setPointer();
       if (this.tool !== 'datatip') { this.tips = []; this.redraw(); }
       // edit mode opens the property editor on what was picked last (or the figure); leaving it closes the editor
@@ -3318,8 +3330,35 @@
         last = { t: ev.timeStamp, x: px, y: py, button: ev.button, n };
         return n;
       };
+      // a drag called off (the finger's drag scrolls the page, it was held for a menu, another finger came): as if it
+      // had not been
+      const drop = () => {
+        const d = drag;
+        drag = null;
+        if (!d) return;
+        if (d.box) d.box.remove();
+        if (d.moved) { const ax = d.f.ax; ax.xlim = d.xl; ax.ylim = d.yl; ax.view = d.view; this.redraw(); }
+      };
+      // two fingers on a plot zoom it about the place between them, by as much as they part or close
+      const fingers = new Map();
+      let pinch = null;
+      const between = () => {
+        const [a, b] = fingers.values();
+        return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, apart: Math.max(8, Math.hypot(a[0] - b[0], a[1] - b[1])) };
+      };
+      const zoomable = (px, py) => { const f = this.plotTools ? this.frameAt(px, py) : null; return f && !f.fr.polar ? f : null; };
       this.canvas.addEventListener('pointerdown', (ev) => {
         const [px, py] = pos(ev);
+        if (ev.pointerType === 'touch') {
+          if (ev.isPrimary) { fingers.clear(); pinch = null; }
+          fingers.set(ev.pointerId, [px, py]);
+          if (fingers.size > 1) {
+            const m = between(), f = fingers.size === 2 && this.tool !== 'edit' && !this.mgr.ginput ? zoomable(m.x, m.y) : null;
+            drop();
+            pinch = f ? { ax: f.ax, apart: m.apart } : null;
+            return;
+          }
+        }
         const f = this.frameAt(px, py);
         if (this.mgr.ginput) { if (ev.button === 0) this.mgr.ginputClick(this, f, px, py, ev.button); return; }
         this.el.focus({ preventScroll: true });
@@ -3346,6 +3385,14 @@
         }
       });
       this.canvas.addEventListener('pointermove', (ev) => {
+        if (fingers.has(ev.pointerId)) {
+          fingers.set(ev.pointerId, pos(ev));
+          if (fingers.size > 1) {
+            const f = pinch && this.renderer.frames.find((x) => x.ax === pinch.ax);
+            if (f) { const m = between(); this.zoomAt(f, m.x, m.y, pinch.apart / m.apart); pinch.apart = m.apart; }
+            return;
+          }
+        }
         if (!drag) {
           if (this.fig.flags && this.fig.flags.wbmf && !this._moveRaf) {
             const [mx, my] = pos(ev);
@@ -3385,11 +3432,13 @@
         }
       });
       const end = (ev) => {
+        if (fingers.delete(ev.pointerId) && fingers.size) { pinch = null; return; }
         if (this.pressed) {
           this.pressed = false;
           if (this.fig.flags && this.fig.flags.wbuf) { const [ux, uy] = pos(ev); mouse('up', ev, ux, uy); }
         }
         if (!drag) return;
+        if (ev.type === 'pointercancel') { drop(); return; }
         const [px, py] = pos(ev);
         const d = drag;
         drag = null;
@@ -3411,25 +3460,59 @@
       };
       this.canvas.addEventListener('pointerup', end);
       this.canvas.addEventListener('pointercancel', end);
+      // The wheel in notches, away from the hand below 0. A notch of a mouse is one event of 100 px or so; a trackpad sends
+      // dozens of a few px for one swipe, which count by their length. A Mac's mouse turned slowly sends as little as 4 px
+      // for a notch, but one at a time: an event that stands alone is made a whole one.
+      let turned = -Infinity, alone = 0;
+      const notches = (ev, tell) => {
+        const way = Math.sign(ev.deltaY);
+        // (deltaMode: lines or pages, a notch each; with Ctrl it is two fingers parting on a trackpad, in small numbers)
+        const n = ev.deltaMode ? 1 : Math.min(ev.ctrlKey ? 1 : 3, Math.abs(ev.deltaY) / (ev.ctrlKey ? PINCH_PX : NOTCH_PX));
+        const first = ev.timeStamp - turned > NOTCH_MS;
+        turned = ev.timeStamp;
+        clearTimeout(alone);
+        if (!way) return;
+        if (first && n < 1 && !ev.ctrlKey) alone = setTimeout(() => tell(way * (1 - n)), NOTCH_MS);
+        tell(way * n);
+      };
+      let told = 0;
       this.canvas.addEventListener('wheel', (ev) => {
         const [px, py] = pos(ev);
         if (this.fig.flags && this.fig.flags.scroll) {
           ev.preventDefault();
-          this.mgr.ui({ type: 'scroll', id: this.fig.id, count: Math.sign(ev.deltaY) || 1, fpt: [px, (this.lastSize ? this.lastSize.h : 0) - py] });
+          // (a program hears of whole notches)
+          notches(ev, (n) => {
+            told = told * n < 0 ? n : told + n;
+            const count = Math.trunc(told + Math.sign(told) * 1e-6);
+            if (!count) return;
+            told -= count;
+            this.mgr.ui({ type: 'scroll', id: this.fig.id, count, fpt: [px, (this.lastSize ? this.lastSize.h : 0) - py] });
+          });
           return;
         }
-        if (!this.plotTools) return;
-        const f = this.frameAt(px, py);
-        if (!f || f.fr.polar) return;
+        if (!zoomable(px, py)) return;
         ev.preventDefault();
-        this.zoomAt(f, px, py, ev.deltaY > 0 ? 1.15 : 1 / 1.15);
+        notches(ev, (n) => { const f = zoomable(px, py); if (f) this.zoomAt(f, px, py, 1.15 ** n); });
       }, { passive: false });
+      // Safari on a Mac has events of its own for two fingers parting on a trackpad, and enlarges the page with them
+      // (on a touch screen it sends them beside the fingers' own, which are counted above)
+      let scale = 1;
+      const parted = (ev) => {
+        const [px, py] = pos(ev);
+        const f = fingers.size ? null : zoomable(px, py);
+        if (!f) return;
+        ev.preventDefault();
+        if (ev.type === 'gesturechange') this.zoomAt(f, px, py, scale / ev.scale);
+        scale = ev.type === 'gesturestart' ? 1 : ev.scale;
+      };
+      for (const type of ['gesturestart', 'gesturechange']) this.canvas.addEventListener(type, parted);
       this.canvas.addEventListener('dblclick', () => { if (this.plotTools && this.tool !== 'edit' && !(this.fig.flags && this.fig.flags.wbdf)) this.restoreView(); });
       this.canvas.addEventListener('contextmenu', (ev) => {
         const [px, py] = pos(ev);
         const hit = this.hitTest(px, py);
         if (hit.cmenu && this.ui.showCmenu(hit.cmenu, ev.clientX, ev.clientY)) ev.preventDefault();
-        else if (!this.plotTools || hit.bdf) ev.preventDefault();
+        // (no menu of the program's: the browser's is not wanted either, but a finger held still goes on with its press)
+        else if (!U.byFinger(ev) && (!this.plotTools || hit.bdf)) ev.preventDefault();
       });
     }
 
@@ -3489,6 +3572,7 @@
       let d = null;
       this.titlebar.addEventListener('pointerdown', (ev) => {
         if (ev.target.closest('button') || this.el.classList.contains('is-docked')) return;
+        U.takePress(ev, this.el);
         d = { x: ev.clientX, y: ev.clientY, l: this.el.offsetLeft, t: this.el.offsetTop };
         this.titlebar.setPointerCapture(ev.pointerId);
       });
@@ -3699,6 +3783,7 @@
       if (msg.current && msg.current !== this.engineCurrent && !opened.has(msg.current)) this.setCurrent(msg.current, false);
       this.engineCurrent = msg.current;
       this.updateModal();
+      for (const id of opened) if (!this.wins.get(id).docked) U.restKeys(this.wins.get(id).el);
       if (this.inspector) for (const fig of msg.figures || []) this.inspector.figureChanged(fig.id);
     }
 
@@ -3829,7 +3914,11 @@
 
     raise(id) {
       const w = this.wins.get(id);
-      if (w) { w.el.hidden = false; this.focus(w, false); if (w.docked) this.emit('show', w); }
+      if (!w) return;
+      w.el.hidden = false;
+      this.focus(w, false);
+      if (w.docked) this.emit('show', w);
+      else U.restKeys(w.el);
     }
 
     requestClose(w) {

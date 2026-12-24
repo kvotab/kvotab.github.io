@@ -84,6 +84,9 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl [hidden] { display: none !important; }
 .pl button { font: inherit; color: inherit; }
 .pl input, .pl select, .pl textarea { font: inherit; }
+/* (menus and dialogs stand beside the app in the page; a button with no colour of the page's own is blue on an iPhone) */
+.pl-menu button { font: inherit; color: inherit; }
+.pl-dialog button { font-family: inherit; color: inherit; }
 
 /* full window: no site header or footer */
 :root.pl-full { --header-height: 0px; --footer-height: 0px; }
@@ -239,7 +242,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-panel-head {
   display: flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; height: 26px; background: var(--pl-chrome);
   border-bottom: 1px solid var(--pl-border); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.05em;
-  text-transform: uppercase; color: var(--pl-muted); user-select: none;
+  text-transform: uppercase; color: var(--pl-muted); -webkit-user-select: none; user-select: none;
 }
 .pl-panel-head .pl-ptitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-panel-head .pl-iconbtn { width: 22px; height: 20px; }
@@ -267,7 +270,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-table th {
   position: sticky; top: 0; z-index: 1; background: var(--pl-chrome); text-align: left; font-weight: 500;
   padding: 3px 6px; border-bottom: 1px solid var(--pl-border); font-size: 11.5px; color: var(--pl-muted); cursor: pointer;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-user-select: none; user-select: none;
 }
 .pl-table th:hover { color: var(--pl-text); }
 .pl-table th .pl-sortmark { font-size: 9px; margin-left: 3px; }
@@ -311,7 +314,9 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
    (brackets reach 0.76 em above the baseline, descenders 0.21 em below; the
    font's own box goes 1.025 em up and 0.275 em down). The caret is as tall as
    that box: so it stands centred on the text, and the text in the middle of its
-   line. Other characters come from IBM Plex Mono itself. */
+   line. Other characters come from IBM Plex Mono itself. Safari has no such
+   overrides: there --pl-code puts a face first that is nothing but an ascent and
+   a descent (scripts/gen-caret-face.py makes it, and tells how). */
 @font-face { font-family: 'PL Code'; font-style: normal; font-weight: 400; font-display: swap;
   src: url(../../vendors/font/ibm-plex-mono/IBMPlexMono-Regular-Latin1.woff2) format('woff2');
   unicode-range: U+0020-007E, U+00A0-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030, U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+FB01-FB02;
@@ -321,11 +326,15 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   unicode-range: U+0020-007E, U+00A0-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030, U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+FB01-FB02;
   ascent-override: 92.4%; descent-override: 37.6%; line-gap-override: 0%; }
 
+@font-face { font-family: 'PL Caret'; src: url(data:font/woff;base64,d09GRgABAAAAAAI8AAoAAAAAAmAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABXAAAAC4AAABgJg00PGNtYXAAAAGUAAAAKgAAADQADOBTZ2x5ZgAAAcgAAAABAAAAAQAAAABoZWFkAAAA9AAAADYAAAA2XxZA4GhoZWEAAAEsAAAAGwAAACQDfADAaG10eAAAAYwAAAAGAAAABgJYAABsb2NhAAABwAAAAAYAAAAGAAAAAG1heHAAAAFIAAAAEwAAACAAAwACbmFtZQAAAcwAAABTAAAAYw+kRc9wb3N0AAACIAAAABkAAAArcHRpbwABAAAAAQAAj1iSOF8PPPUAAwPoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwACAAAAAAAAeJxjYGRgYK76l8bAwBTBAAGMDKiAEQBBnQI/AHicY2BkYGBgYoABBAsKAACXAAYAeJxjYGGKYJzAwMrAwkAEEEBi2wMBw4EHDA8YmKv+pTEAScZZaMoVGBgAFmwHngAAAlgAAAAAAAB4nGNgYGBiYGBgBmIRIMkIplkYFIA0CxAC+Q8Y/v+HkAqMYHkGAFmKBj0AAAAAAAAAAAAAAAAAAHicLYixDYAgFAXvI4naqBvIFC5AS0HYgILQUBHYXzBecXnvAM2DMBG2zxPFOt6C6H2Ui/PfioPbO2NjTS2k3EuseBwGS6SSaIThTKfM8gJOGAvCAHicY2BiQAaMDOgAKM/IxJKXn5cKAAUcAb0AAAA=) format('woff'); }
+:root { --pl-code: 'PL Code', var(--font-mono); }
+@supports (font: -apple-system-body) { :root { --pl-code: 'PL Caret', 'PL Code', var(--font-mono); } }
+
 /* ---- the Command Window ---------------------------------------------------------------- */
 /* lines a whole number of pixels apart, so every line has its leading split the
    same way; padding inside the height, or the panel scrolls it under its header */
 .pl-cmd {
-  box-sizing: border-box; height: 100%; overflow: auto; padding: 6px 10px 10px; font-family: 'PL Code', var(--font-mono); font-size: var(--pl-mono-size);
+  box-sizing: border-box; height: 100%; overflow: auto; padding: 6px 10px 10px; font-family: var(--pl-code); font-size: var(--pl-mono-size);
   line-height: 1.35; line-height: round(1.35em, 1px); cursor: text; background: var(--pl-panel);
 }
 .pl-cmd-out { white-space: pre-wrap; word-break: break-word; tab-size: 4; }
@@ -337,12 +346,12 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-cmd-out .o-info { color: var(--pl-muted); }
 .pl-cmd-out a { color: var(--pl-link); text-decoration: underline; cursor: pointer; }
 .pl-cmd-in { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 0; }
-.pl-prompt { white-space: pre; color: var(--pl-text); user-select: none; padding-right: 0; }
+.pl-prompt { white-space: pre; color: var(--pl-text); -webkit-user-select: none; user-select: none; padding-right: 0; }
 .pl-prompt.is-debug { color: var(--pl-bp); }
 .pl-prompt.is-input { color: var(--pl-text); }
 .pl-cmd-ta {
   width: 100%; border: none; outline: none; background: transparent; color: var(--pl-text); resize: none; padding: 0; margin: 0;
-  font-family: 'PL Code', var(--font-mono); font-size: var(--pl-mono-size); line-height: 1.35; line-height: round(1.35em, 1px);
+  font-family: var(--pl-code); font-size: var(--pl-mono-size); line-height: 1.35; line-height: round(1.35em, 1px);
   overflow: hidden; min-height: 1.35em; min-height: round(1.35em, 1px); caret-color: var(--pl-text);
 }
 .pl-cmd.is-busy .pl-cmd-in .pl-prompt { visibility: hidden; }
@@ -366,7 +375,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-edtab:hover { color: var(--pl-text); background: var(--pl-hover); }
 .pl-edtab[aria-selected="true"] { background: var(--pl-panel); border-color: var(--pl-border); color: var(--pl-text); position: relative; }
 .pl-edtab[aria-selected="true"]::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--pl-panel); }
-.pl-edtab .x { width: 18px; height: 18px; border: none; background: none; border-radius: 3px; padding: 0; line-height: 1; font-size: 14px; color: var(--pl-muted); cursor: pointer; }
+.pl-edtab .x { flex: none; width: 18px; height: 18px; border: none; background: none; border-radius: 3px; padding: 0; line-height: 1; font-size: 14px; color: var(--pl-muted); cursor: pointer; }
 .pl-edtab .x:hover { background: var(--pl-hover); color: var(--pl-text); }
 .pl-edtab.is-dirty .t::after { content: ' *'; }
 .pl-edtab.is-var .t { font-style: italic; }
@@ -377,7 +386,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
    the left edge when the code scrolls sideways; the scroll padding keeps the
    caret from going under it. */
 .ple {
-  position: absolute; inset: 0; overflow: auto; font-family: 'PL Code', var(--font-mono); font-size: var(--pl-mono-size);
+  position: absolute; inset: 0; overflow: auto; font-family: var(--pl-code); font-size: var(--pl-mono-size);
   --ple-lh: calc(var(--pl-mono-size) * 1.45); --ple-gutter: 58px; line-height: var(--ple-lh); tab-size: 4;
   scroll-padding-left: calc(var(--ple-gutter) + 10px);
 }
@@ -385,7 +394,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .ple-inner { position: relative; display: flex; width: max-content; min-width: 100%; min-height: 100%; }
 .ple-gutter {
   position: sticky; left: 0; flex: none; box-sizing: border-box; width: var(--ple-gutter); background: var(--pl-chrome); border-right: 1px solid var(--pl-border);
-  color: var(--pl-muted); text-align: right; user-select: none; z-index: 2;
+  color: var(--pl-muted); text-align: right; -webkit-user-select: none; user-select: none; z-index: 2;
 }
 .ple-gl { position: absolute; left: 0; right: 0; height: var(--ple-lh); padding-right: 8px; cursor: pointer; }
 .ple-gl .n { font-size: 0.86em; line-height: 0; }   /* smaller, on the baseline of the code's line */
@@ -563,7 +572,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-imp-set label[hidden] { display: none; }
 .pl-imp-set input[type="text"], .pl-imp-set input[type="number"], .pl-imp-set select { height: 32px; margin-bottom: 0; box-sizing: border-box; }
 .pl-imp-set input[type="text"] { width: 130px; }
-.pl-imp-set input[type="number"] { width: 86px; padding: 5px 8px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono); }
+.pl-imp-set input[type="number"] { width: 86px; padding: 5px 8px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono); font-size: 13px; }
 .pl-imp-said { color: var(--pl-muted); font-size: 12px; }
 .pl-imp-said.is-err { color: var(--pl-err); }
 .pl-imp-grid { position: relative; height: min(290px, 40vh); border: 1px solid var(--pl-border); }
@@ -603,7 +612,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-menu {
   position: fixed; z-index: 10030; min-width: 190px; background: var(--modal-bg); color: var(--pl-text);
   border: 1px solid var(--pl-border); border-radius: var(--radius); box-shadow: var(--pl-shadow); padding: 4px 0; font-size: 12.5px;
-  box-sizing: border-box; max-width: calc(100vw - 8px); max-height: calc(100dvh - 8px); overflow: auto;
+  box-sizing: border-box; max-width: calc(100vw - 8px); max-height: calc(100dvh - 8px); overflow: auto; -webkit-user-select: none; user-select: none;
 }
 .pl-menu button {
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 14px 4px 10px; background: none; border: none; text-align: left; cursor: pointer;
@@ -614,11 +623,14 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-menu button .chk { width: 14px; display: inline-block; text-align: center; }
 .pl-menu hr { border: none; border-top: 1px solid var(--pl-border); margin: 4px 0; }
 .pl-menu .pl-menu-label { padding: 3px 12px; font-size: 11px; color: var(--pl-muted); font-family: var(--font-mono); text-transform: uppercase; letter-spacing: 0.05em; }
+/* (a finger held still has opened a menu: until it is lifted nothing is marked, PL.util.holdPresses) */
+.pl-resting { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
-.pl-modal-back { position: fixed; inset: 0; z-index: 10010; background: var(--overlay-bg); display: grid; place-items: center; }
+/* (dialogs under the site's header, whose menu button lies over everything) */
+.pl-modal-back { position: fixed; inset: 0; z-index: 10010; background: var(--overlay-bg); display: grid; place-items: center; padding-top: var(--header-height); }
 .pl-dialog {
   background: var(--modal-bg); color: var(--pl-text); border: 1px solid var(--pl-border); border-radius: var(--radius);
-  box-shadow: var(--pl-shadow); width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); display: grid;
+  box-shadow: var(--pl-shadow); width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - var(--header-height) - 16px); display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .pl-dialog header { all: unset; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--pl-border); font-weight: 600; }
@@ -631,7 +643,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-prefs legend { padding: 0 5px; color: var(--pl-muted); font-size: 12px; }
 .pl-dlist { margin: 0; padding: 0 0 0 18px; max-height: 180px; overflow: auto; font-family: var(--font-mono); font-size: 12.5px; }
 .pl-dialog input[type="text"], .pl-dialog select {
-  padding: 5px 8px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono);
+  padding: 5px 8px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono); font-size: 13px;
 }
 .pl-btn {
   padding: 5px 14px; border-radius: var(--radius-sm); border: 1px solid var(--input-border); background: var(--pl-bg); cursor: pointer; font-size: 13px;
@@ -663,12 +675,14 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 }
 .pl-figwin > [hidden] { display: none !important; }
 .pl-figwin.is-dialog { min-height: 0; min-width: 160px; }
+/* (this tells which one has the keyboard: no ring of the browser's round it, after a press on a plot) */
 .pl-figwin.is-current { border-color: var(--accent-line); }
+.pl-figwin:focus { outline: none; }
 /* a modal figure: the veil under it takes the clicks meant for the rest of the page */
 .pl-figveil { position: absolute; inset: 0; pointer-events: auto; background: color-mix(in oklab, var(--overlay-bg) 45%, transparent); }
 .pl-figtitle {
   display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 10px; background: var(--pl-chrome); border-bottom: 1px solid var(--pl-border);
-  cursor: move; user-select: none; font-size: 12px; touch-action: none;
+  cursor: move; -webkit-user-select: none; user-select: none; font-size: 12px; touch-action: none;
 }
 .pl-figtitle .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
 .pl-figtitle .pl-iconbtn { width: 22px; height: 20px; cursor: pointer; }
@@ -677,7 +691,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-figtools .pl-iconbtn[aria-pressed="true"] { background: var(--pl-sel-strong); border-color: var(--pl-border); }
 .pl-figtools .gap { flex: 1; }
 .pl-figcanvas { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; background: #f0f0f0; }
-.pl-figcanvas canvas { position: absolute; left: 0; top: 0; display: block; }
+.pl-figcanvas canvas { position: absolute; left: 0; top: 0; display: block; touch-action: none; }
 .pl-figcanvas .pl-zoombox { position: absolute; border: 1px solid #333; background: rgba(80, 120, 200, 0.12); pointer-events: none; }
 .pl-figgrip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; z-index: 4; touch-action: none;
   background: linear-gradient(135deg, transparent 50%, var(--pl-muted) 50%, var(--pl-muted) 58%, transparent 58%, transparent 70%, var(--pl-muted) 70%, var(--pl-muted) 78%, transparent 78%); opacity: 0.6; }
@@ -790,10 +804,13 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-uitabs .bodies { position: relative; flex: 1; pointer-events: none; }
 .pl-uitabbody { position: absolute; inset: 0; }
 .pl-uitable { overflow: auto; background: #fff; border: 1px solid #a3a3a3; }
-.pl-uitable table { border-collapse: collapse; min-width: 100%; }
-.pl-uitable th, .pl-uitable td { border: 1px solid #d4d4d4; padding: 1px 6px; white-space: nowrap; }
+/* (each cell with the lines right of it and under it: shared ones stay behind when a header does not move, and long tables of them are slow in Safari) */
+.pl-uitable table { border-collapse: separate; border-spacing: 0; min-width: 100%; border: solid #d4d4d4; border-width: 1px 0 0 1px; }
+.pl-uitable th, .pl-uitable td { border: solid #d4d4d4; border-width: 0 1px 1px 0; padding: 1px 6px; white-space: nowrap; }
 .pl-uitable thead th { position: sticky; top: 0; z-index: 1; background: #ececec; font-weight: 500; }
-.pl-uitable tbody th { position: sticky; left: 0; background: #ececec; font-weight: 400; text-align: right; }
+.pl-uitable thead th.corner { left: 0; z-index: 2; }
+.pl-uitable tbody th { background: #ececec; font-weight: 400; text-align: right; }
+.pl-uitable tbody tr.is-near th { position: sticky; left: 0; }
 .pl-uitable td.is-num { text-align: right; font-variant-numeric: tabular-nums; }
 .pl-uitable td.is-bool { text-align: center; }
 .pl-uitable td input[type="text"] { width: 100%; min-width: 4em; box-sizing: border-box; padding: 0; border: none; background: transparent; color: inherit; font: inherit; text-align: inherit; }
@@ -802,10 +819,10 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-ask p { margin: 0; white-space: pre-wrap; }
 .pl-ask-list { width: 100%; font: 12.5px var(--font-mono); }
 .pl-dialog.is-menu .pl-dfoot { flex-direction: column; align-items: stretch; }
-.pl-dialog textarea { padding: 5px 8px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono); resize: vertical; }
+.pl-dialog textarea { padding: 5px 8px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono); font-size: 13px; resize: vertical; }
 .pl-dialog .pl-pick-path { font-size: 12px; color: var(--pl-muted); overflow-wrap: anywhere; }
 .pl-dialog .pl-pick-list { height: 240px; overflow: auto; border: 1px solid var(--pl-border); border-radius: var(--radius-sm); }
-.pl-pick-row { display: flex; align-items: center; gap: 6px; padding: 2px 8px; font-size: 12.5px; cursor: default; user-select: none; }
+.pl-pick-row { display: flex; align-items: center; gap: 6px; padding: 2px 8px; font-size: 12.5px; cursor: default; -webkit-user-select: none; user-select: none; }
 .pl-pick-row:hover { background: var(--pl-hover); }
 .pl-pick-row.is-sel { background: var(--pl-sel-strong); }
 
@@ -868,16 +885,48 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-help canvas.pl-doc-fig { display: block; border: 1px solid var(--pl-border); border-radius: var(--radius-sm); }
 
 /* ---- narrow windows and phones --------------------------------------------------------------------- */
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 480px) and (pointer: coarse) {
   .pl-strip { min-height: 0; }
   .pl-big { min-width: 44px; }
   .pl-big span { display: none; }
   .pl-group-label { display: none; }
-  .pl-cmd-ta, .pl-crumbs input, .pl-help .pl-helpfind input, .pl-dialog input[type="text"], .pl-dialog input[type="number"], .pl-dialog select, .pl-findbar input, .pl-insp-find, .pl-insp-row input[type="text"], .pl-insp-row textarea, .pl-insp-row select, .pl-hist-find input, .pl-viewbar input[type="search"], .pl-viewbar select, .pl-varline .whole, .pl-varbar .pages input, .pl-varfields td input, .pl-g.is-editing .pl-g-ta { font-size: 16px; }
+  .pl-cmd-ta, .pl-crumbs input, .pl-help .pl-helpfind input, .pl-dialog input[type="text"], .pl-dialog input[type="number"], .pl-dialog select, .pl-dialog textarea, .pl-findbar input, .pl-insp-find, .pl-insp-row input[type="text"], .pl-insp-row textarea, .pl-insp-row select, .pl-hist-find input, .pl-viewbar input[type="search"], .pl-viewbar select, .pl-varline .whole, .pl-varbar .pages input, .pl-varfields td input, .pl-g.is-editing .pl-g-ta { font-size: 16px; }
   .pl-figwin:not(.is-docked) { left: 4px !important; right: 4px; width: auto !important; }
   /* the find bar from edge to edge, its two fields each on a line of their own with their buttons */
   .pl-findbar { left: 6px; right: 6px; max-width: none; }
   .pl-findbar input { flex: 1 1 110px; min-width: 0; width: auto; }
+}
+/* a finger's room: rows, menus and the windows' small buttons made larger where a finger is the pointer (the variable
+   editor's rows are as high: pylab-vars.js) */
+@media (pointer: coarse) {
+  .pl-folder td, .pl-wspanel td, .pl-hist-item { padding-top: 6px; padding-bottom: 6px; }
+  .pl-menu button { min-height: 34px; }
+  .pl-edtab { min-height: 32px; box-sizing: border-box; }
+  .pl-edtab .x { width: 28px; height: 28px; margin: -2px -6px -2px -4px; }
+  .pl-dk-head .pl-iconbtn { width: 28px; height: 28px; margin: 0; }
+  .pl-figtitle .pl-iconbtn, .pl-figtools .pl-iconbtn { width: 32px; height: 28px; }
+  .pl-figtitle { height: 32px; }
+  .pl-figgrip { width: 24px; height: 24px; }
+  .pl-crumbs button { min-width: 26px; min-height: 26px; padding: 2px 6px; }
+}
+/* (a touch screen keeps a hover where the finger was: a menu's line under a held finger is not chosen by it) */
+@media (hover: none) {
+  .pl-menu button:hover:not(:focus-visible) { background: none; }
+}
+/* a phone on its side: the toolstrip is folded away until one of its tabs is pressed, and lies over the windows then
+   (pressStrip); the address bar stands beside the tabs */
+@media (max-height: 480px) and (pointer: coarse) {
+  .pl { grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr); }
+  .pl-boot { grid-column: 1 / -1; }
+  .pl-tabs { grid-area: 1 / 1; padding-right: 0; align-items: center; }
+  .pl-tabs-end { padding: 0; }
+  .pl-tab { padding: 5px 10px; margin: 0; border: 1px solid transparent; border-radius: var(--radius-sm); }
+  .pl-tab[aria-selected="true"]::after { content: none; }
+  .pl-address { grid-area: 1 / 2; border-top: none; }
+  .pl-main { grid-area: 2 / 1 / auto / -1; }
+  .pl-status { grid-area: 3 / 1 / auto / -1; }
+  .pl-strip { display: none; }
+  .pl-strip.is-called { display: flex; grid-area: 2 / 1 / auto / -1; align-self: start; z-index: 45; box-shadow: var(--pl-shadow); }
 }
 @media print {
   html:has(.pl) { overflow: visible; }
@@ -949,7 +998,8 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-ua-image img { width: 100%; height: 100%; }
 
 /* ---- the app designer (pylab-designer.js) ------------------------------------------------------- */
-.pl-ad { position: fixed; inset: 3vh 3vw; z-index: 900; display: flex; flex-direction: column; background: var(--pl-chrome); color: var(--pl-text);
+/* (between the site's header and footer, which lie over it) */
+.pl-ad { position: fixed; inset: calc(var(--header-height) + 10px) 3vw calc(var(--footer-height) + 10px); z-index: 900; display: flex; flex-direction: column; background: var(--pl-chrome); color: var(--pl-text);
   border: 1px solid var(--pl-border); border-radius: 6px; box-shadow: var(--pl-shadow); font: 13px "IBM Plex Sans", system-ui, sans-serif; }
 .pl-ad-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--pl-border); }
 .pl-ad-bar button { padding: 4px 12px; border: 1px solid var(--pl-border); border-radius: 4px; background: var(--pl-panel); color: inherit; font: inherit; cursor: pointer; }
@@ -963,7 +1013,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-ad-stage { flex: 1; overflow: auto; padding: 24px; background: repeating-conic-gradient(rgba(0, 0, 0, 0.03) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .pl-ad-canvas { position: relative; background: #f0f0f0; border: 1px solid #9aa0a8; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); outline: none; color: #000; color-scheme: light; }
 .pl-ad-canvas:focus-visible { box-shadow: 0 0 0 2px #4a7ab8, 0 4px 14px rgba(0, 0, 0, 0.18); }
-.pl-ad-comp { position: absolute; box-sizing: border-box; cursor: move; font: 12px Helvetica, Arial, sans-serif; user-select: none; }
+.pl-ad-comp { position: absolute; box-sizing: border-box; cursor: move; touch-action: none; font: 12px Helvetica, Arial, sans-serif; -webkit-user-select: none; user-select: none; }
 .pl-ad-comp.is-sel { outline: 1px dashed #2f6db5; outline-offset: 2px; z-index: 2; }
 .pl-ad-comp .pv { width: 100%; height: 100%; box-sizing: border-box; display: flex; align-items: center; overflow: hidden; white-space: nowrap; pointer-events: none; }
 .pv-btn { justify-content: center; border: 1px solid #a9a9a9; border-radius: 4px; background: #f5f5f5; }
@@ -997,8 +1047,22 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-ad-row textarea { resize: vertical; tab-size: 4; }
 .pl-ad-inspector > button { margin: 2px 0 8px; padding: 4px 8px; border: 1px solid var(--pl-border); border-radius: 4px; background: var(--pl-panel); color: inherit; font: inherit; cursor: pointer; }
 .pl-ad-hint { font-size: 12px; opacity: 0.8; line-height: 1.4; }
-@media (max-width: 760px) {
-  .pl-ad { inset: 0; border-radius: 0; }
+@media (pointer: coarse) {
+  .pl-ad-comp .hd::before { content: ''; position: absolute; inset: -9px; }
+}
+@media (max-width: 760px), (max-height: 480px) and (pointer: coarse) {
+  .pl-ad { inset: var(--header-height) 0 var(--footer-height); border-radius: 0; }
+  .pl-ad-bar strong, .pl-ad-grow { display: none; }
+  .pl-ad-name { flex: 1; min-width: 0; font-size: 16px; }
   .pl-ad-palette { width: 110px; }
   .pl-ad-inspector { width: 180px; }
+  .pl-ad-row input[type="text"], .pl-ad-row textarea { font-size: 16px; }
+}
+/* an upright phone: the parts in a row over the app's window, and what is picked under it */
+@media (max-width: 600px) {
+  .pl-ad-body { flex-direction: column; }
+  .pl-ad-palette { width: auto; flex-direction: row; border-right: none; border-bottom: 1px solid var(--pl-border); }
+  .pl-ad-palette button { flex: none; }
+  .pl-ad-stage { padding: 12px; min-height: 0; }
+  .pl-ad-inspector { width: auto; height: 40%; border-left: none; border-top: 1px solid var(--pl-border); }
 }

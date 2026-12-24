@@ -5,11 +5,13 @@
    (pylab/py/plab), which compiles the programs to Python and runs them.
    The user's files live in /home/user, kept in the browser's IndexedDB
    between visits. The workspace's variables are kept too, for each tab (see
-   `keep`): a page loaded again has them back, and a later visit is offered
-   those of the last one.
+   `keep`): a page loaded again has them back, a later visit is offered
+   those of the last one, and those from before Python was restarted are
+   offered then.
 
    Messages in (queued: one runs at a time):
-     { type: 'init', base, version }              load everything, then 'ready'
+     { type: 'init', base, version, again }       load everything, then 'ready'
+                                                  (again: after a restart)
      { type: 'run', id, code, opts }              a command line (opts.silent)
    Messages in (answered at once, also while a program runs, between steps):
      { type: 'interrupt' }                        Ctrl+C
@@ -72,7 +74,9 @@ function scheduleSync() {
    (desk.py) and put into an IndexedDB of their own under the tab's name: what they are, { t,
    names, count }, in one store and the packed bytes in another. Not in the home folder, where a
    program or an unpacked ZIP file could put another in its place: what is packed is unpacked as
-   Python's own objects. Kept for the last three tabs, for 30 days. */
+   Python's own objects. Kept for the last three tabs, for 30 days. When Python is restarted, what
+   the tab had is put aside under another name (aside): the first command after that is kept too,
+   and the page offers what was there before, until it is loaded again with something made since. */
 const keep = {
   LIMIT: 64 * 1024 * 1024,
   on: false,
@@ -80,6 +84,7 @@ const keep = {
   timer: 0,
   took: 0,
   had: false,           // whether something is kept under this tab's name
+  came: new Map(),      // of each kept workspace asked for: the variables that have come back
   db: null,
 
   open() {
@@ -106,18 +111,31 @@ const keep = {
     });
   },
 
-  /* What is kept: this tab's own (own), and the latest of another (last), told without their variables. */
-  async peek(tab) {
-    const out = { own: null, last: null };
+  aside: (tab) => `${tab}.before`,
+
+  /* What the tab had put aside, in place of what was put there at the restart before; when it had nothing, that stays. */
+  async putAside(tab) {
+    const what = await this.store('readonly', (s) => s.get(tab));
+    const data = await this.store('readonly', (s, d) => d.get(tab));
+    if (what && data) await this.store('readwrite', (s, d) => { d.put(data, this.aside(tab)); d.delete(tab); s.put(what, this.aside(tab)); return s.delete(tab); });
+  },
+
+  /* What is kept: this tab's own (own), what it had before Python was restarted (before), and the latest of another tab
+     (last), told without their variables. */
+  async peek(tab, again) {
+    const out = { own: null, before: null, last: null };
+    const mine = [tab, this.aside(tab)];
     try {
+      if (again) await this.putAside(tab);
       const keys = await this.store('readonly', (s) => s.getAllKeys());
       const all = [];
       for (const k of keys) { const r = await this.store('readonly', (s) => s.get(k)); if (r) all.push({ tab: k, t: r.t, names: r.names, count: r.count }); }
       all.sort((a, b) => b.t - a.t);
-      const old = all.filter((r, i) => r.tab !== tab && (i >= 3 || Date.now() - r.t > 30 * 864e5));
+      const old = all.filter((r, i) => !mine.includes(r.tab) && (i >= 3 || Date.now() - r.t > 30 * 864e5));
       for (const r of old) await this.drop(r.tab);
-      out.own = all.find((r) => r.tab === tab) || null;
-      out.last = all.find((r) => r.tab !== tab && !old.includes(r)) || null;
+      [out.own, out.before] = mine.map((name) => all.find((r) => r.tab === name) || null);
+      if (out.own && out.before) { await this.drop(out.before.tab); out.before = null; }       // (the page loaded again has what was made since)
+      out.last = all.find((r) => !mine.includes(r.tab) && !old.includes(r)) || null;
       this.had = !!out.own;
     } catch (e) { /* no IndexedDB: nothing is kept */ }
     return out;
@@ -129,9 +147,10 @@ const keep = {
     this.timer = setTimeout(() => this.save(), Math.max(900, this.took * 15));
   },
 
+  /* True when it is kept. */
   async save() {
-    if (!this.on || !this.tab) return;
-    if (running) { this.soon(); return; }       // (it is asked again when the program has ended)
+    if (!this.on || !this.tab) return false;
+    if (running) { this.soon(); return false; }       // (it is asked again when the program has ended)
     const t0 = performance.now();
     let data = null;
     let what = null;
@@ -140,15 +159,30 @@ const keep = {
       if (p) { data = p.toJs().slice().buffer; p.destroy(); what = JSON.parse(api.session_names()); }
       if (data) { await this.store('readwrite', (s, d) => { d.put(data, this.tab); return s.put({ t: Date.now(), names: what.names, count: what.count }, this.tab); }); this.had = true; }
       else if (this.had) { await this.drop(this.tab); this.had = false; }
-    } catch (e) { /* the browser's room is used up, or it keeps nothing: the workspace is as it always was, of this page */ }
+    } catch (e) { data = null; /* the browser's room is used up, or it keeps nothing: the workspace is as it always was, of this page */ }
     this.took = performance.now() - t0;
+    return !!data;
   },
 
   drop(tab) { return this.store('readwrite', (s, d) => { d.delete(tab); return s.delete(tab); }).catch(() => {}); },
 
+  /* A kept workspace put back: what came (got), what could not (lost) or was not kept (left), the names that have
+     another value by now, which they keep (used), and whether some came at an earlier time (again). Put aside and back
+     whole, it is the tab's own again: asked for once more, it says so as long as they are there. */
   async load(tab) {
+    const what = await this.store('readonly', (s) => s.get(tab));
     const data = await this.store('readonly', (s, d) => d.get(tab));
-    return data ? JSON.parse(await api.session_load(new Uint8Array(data))) : null;
+    const came = this.came.get(tab) || [];
+    if (!what || !data) {
+      const now = JSON.parse(api.session_names()).names;
+      return came.length && came.every((n) => now.includes(n)) ? { got: [], lost: [], left: [], used: [], again: true } : null;
+    }
+    const r = JSON.parse(await api.session_load(new Uint8Array(data)));
+    r.again = came.length > 0;
+    r.used = what.names.filter((n) => ![r.got, r.lost, r.left, came].some((list) => list.includes(n)));
+    this.came.set(tab, [...came, ...r.got]);
+    if (tab === this.aside(this.tab) && !r.used.length && await this.save()) await this.drop(tab); else this.soon();
+    return r;
   },
 
   /* The tab's name, and whether the workspace is kept: it comes in a message of its own, a moment after the start. */
@@ -161,7 +195,7 @@ const keep = {
 keep.named = new Promise((resolve) => { keep.told = resolve; });
 let running = 0;
 
-async function boot(base, version, role, index) {
+async function boot(base, version, role, index, again) {
   BASE = base;
   VERSION = version;
   post({ type: 'status', text: 'Loading Python (Pyodide)…' });
@@ -243,7 +277,7 @@ async function boot(base, version, role, index) {
   info.fresh = fresh;
   // (Python has taken seconds to load: the name is here, or the browser does not give one)
   await Promise.race([keep.named, new Promise((resolve) => { setTimeout(resolve, 1500); })]);
-  info.kept = keep.on ? await keep.peek(keep.tab) : null;
+  info.kept = keep.on ? await keep.peek(keep.tab, again) : null;
   post({ type: 'ready', info, versions });
 }
 
@@ -299,7 +333,8 @@ async function sessionOp(msg) {
     if (msg.op === 'on') {
       keep.on = !!msg.keep;
       if (keep.on) keep.soon(); else { clearTimeout(keep.timer); await keep.store('readwrite', (s, d) => { d.clear(); return s.clear(); }); keep.had = false; }
-    } else if (msg.op === 'load') { result = await keep.load(msg.tab); keep.soon(); } else if (msg.op === 'drop') await keep.drop(msg.tab);
+    } else if (msg.op === 'load') result = await keep.load(msg.tab);
+    else if (msg.op === 'drop') await keep.drop(msg.tab);
     post({ type: 'answer', id: msg.id, result });
   } catch (e) {
     post({ type: 'answer', id: msg.id, error: lastLine(e) });
@@ -582,7 +617,7 @@ self.onmessage = (ev) => {
   switch (msg.type) {
     case 'init':
       if (msg.session) keep.name(msg.session);
-      queue = queue.then(() => boot(msg.base, msg.version, msg.role || 'main', msg.index || 0)).catch((e) => post({ type: 'fatal', message: lastLine(e) }));
+      queue = queue.then(() => boot(msg.base, msg.version, msg.role || 'main', msg.index || 0, !!msg.again)).catch((e) => post({ type: 'fatal', message: lastLine(e) }));
       break;
     case 'job':
       queue = queue.then(() => poolJob(msg));

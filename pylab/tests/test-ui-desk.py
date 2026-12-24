@@ -28,6 +28,17 @@ whoever writes in them.
 - status: the status bar's line and column are those of the file shown;
   the engine's dialog says whether the browser keeps the files; the
   browser is asked to keep them at the first save, once.
+- undo: after a text the page put in (a line recalled, a file read again)
+  undo goes back to that text and no further, and redo comes back from
+  there, by the keys and by the browser's Edit menu; the last line emptied
+  keeps the line break before it.
+- presses: a program's button that is held down while its figure changes
+  (a field just left has a callback, a loop draws and writes on the button)
+  is pressed all the same.
+- asks: what a program asks for when the browser waits for a press (stand-ins
+  for it that do): the clipboard, a page, a sound.
+- boxes: the box for files opens at the press, and what is chosen there
+  comes in: files, a folder, a file to import.
 
 Start a server on the repository root and headless Chrome as README.md
 says, on PYLAB_HTTP_PORT and PYLAB_CDP_PORT (defaults 8811 and 9311), then
@@ -50,7 +61,7 @@ import tempfile
 import time
 import zipfile
 
-from cdp import BASE, Checks, open_page, run_parts, wait_engine
+from cdp import BASE, Checks, open_page, run_parts, until, wait_engine
 
 check = Checks()
 DIR = '/home/user/desktest'
@@ -157,15 +168,6 @@ TIDY = r"""(async () => {
 })()"""
 
 
-async def until(page, expr, secs=30):
-    for _ in range(int(secs * 10)):
-        v = await page.ev(expr)
-        if v and not (isinstance(v, str) and v.startswith('EXCEPTION')):
-            return v
-        await asyncio.sleep(0.1)
-    return None
-
-
 async def idle(page):
     await until(page, '!PL.engine.busy')
     await asyncio.sleep(0.2)
@@ -263,10 +265,12 @@ async def reload(page):
 
 
 # ---- strip --------------------------------------------------------------------------------------
-STRIP = """(() => { const s = PL.app.stripEl; const o = { tabs: [], tops: [], own: [] };
-  for (const k of ['home', 'plots', 'editor']) { PL.app.showStrip(k); o.tabs.push(s.getBoundingClientRect().height); o.tops.push(PL.app.address.getBoundingClientRect().top); }
+# (own: each tab's strip without the height the page gives it, laid out twice: Safari counts a scroll bar one layout late)
+STRIP = """(() => { const s = PL.app.stripEl; const o = { tabs: [], tops: [], cut: [], own: [] };
+  const high = () => s.getBoundingClientRect().height;
+  for (const k of ['home', 'plots', 'editor']) { PL.app.showStrip(k); o.tabs.push(high()); o.tops.push(PL.app.address.getBoundingClientRect().top); o.cut.push(s.scrollHeight - s.clientHeight); }
   const keep = s.style.minHeight; s.style.minHeight = '';
-  for (const k of ['home', 'plots', 'editor']) { PL.app.showStrip(k); o.own.push(s.getBoundingClientRect().height); }
+  for (const k of ['home', 'plots', 'editor']) { PL.app.showStrip(k); s.style.paddingBottom = '9px'; high(); s.style.paddingBottom = ''; o.own.push(high()); }
   s.style.minHeight = keep; PL.app.showStrip('home'); return o; })()"""
 
 
@@ -274,6 +278,7 @@ async def strip_checks(page, where):
     o = await page.ev(STRIP)
     check(f'strip, {where}: its three tabs are of one height', len(set(o['tabs'])) == 1 and o['tabs'][0] > 40, True) or print('   ', o)
     check(f'strip, {where}: what is under it stays where it is', len(set(o['tops'])), 1)
+    check(f'strip, {where}: nothing is cut off at its foot, by a scroll bar or without', o['cut'], [0, 0, 0])
     check(f'strip, {where}: as high as its tallest tab and no higher', abs(o['tabs'][0] - max(o['own'])) < 1, True) or print('   ', o)
 
 
@@ -742,7 +747,7 @@ async def sec_kept():
         a1 += ' % and more'
         check('kept: a page put away keeps the text at once', await page.ev(f"(() => {{ window.dispatchEvent(new Event('pagehide')); return {KEPT}; }})()"), [['a.m', len(a1)]])
         check('kept: the engine starts again after a reload', await reload(page), 'ready')
-        await until(page, "T.doc('a.m') && T.doc('b.m')", 10)
+        await until(page, "!!(T.doc('a.m') && T.doc('b.m'))", 10)
         check('kept: the text is back, marked as not saved', await page.ev("[T.ed('a.m').value, T.doc('a.m').dirty, T.doc('a.m').tab.classList.contains('is-dirty')]"), [a1, True, True])
         check('kept: the other file as it was', await page.ev("[T.ed('b.m').value, T.doc('b.m').dirty]"), [b0, False])
         check('kept: the file on the disk is as it was saved', await page.ev("PL.engine.fs('read', { path: T.dir + '/a.m' })"), a0)
@@ -792,7 +797,7 @@ async def sec_kept():
         await page.ev("(() => { const o = PL.util.store.get('open', {}); o.files = (o.files || []).filter((p) => !p.endsWith('/b.m')); PL.util.store.set('open', o); PL.app.saveDocs = () => {}; return 1; })()")
         await asyncio.sleep(0.6)
         await reload(page)
-        await until(page, "T.doc('a.m') && T.doc('b.m')", 10)
+        await until(page, "!!(T.doc('a.m') && T.doc('b.m'))", 10)
         check('kept: two files are back with their text, the one not in the list of open files too',
               await page.ev("[T.ed('a.m').value, T.doc('a.m').dirty, T.ed('b.m').value, T.doc('b.m').dirty]"), [a0 + 'c = 3;x = 9;', True, b0 + 'x = 9;', True])
         check('kept: a file gone from the disk is not opened, and nothing is kept of it', (await page.ev("!!T.doc('c.m')"), await page.ev(KEPT)), (False, [['a.m', len(a0) + 12], ['b.m', len(b0) + 6]]))
@@ -801,11 +806,11 @@ async def sec_kept():
         await page.ev("PL.engine.fs('write', { path: T.dir + '/b.m', data: T.ed('b.m').value }).then(() => 1)")
         await asyncio.sleep(0.6)
         await reload(page)
-        await until(page, "T.doc('a.m') && T.doc('b.m')", 10)
+        await until(page, "!!(T.doc('a.m') && T.doc('b.m'))", 10)
         check('kept: text that the file has by now is no change, and is kept no longer', (await page.ev("[T.doc('b.m').dirty, T.doc('a.m').dirty]"), await page.ev(KEPT)), ([False, True], [['a.m', len(a0) + 12]]))
         # too long to keep: the browser is asked to hold the page back, and no older text stands in its place
         await page.ev("(() => { const e = T.ed('a.m'); e.value = 'q = 1;\\n'.repeat(150000); T.doc('a.m').setDirty(true); return e.value.length; })()")
-        await asyncio.sleep(0.8)
+        await until(page, f"({KEPT}).length === 0", 10)       # (150,000 lines are drawn first: a second or two in Safari)
         check('kept: a text too long is not kept, and no older text in its place', await page.ev(KEPT), [])
         check('kept: then the browser is asked before the page is left', await page.ev(LEAVE), True)
         await page.ev(f"(() => {{ const e = T.ed('a.m'); e.value = {json.dumps(a0)}; T.doc('a.m').setDirty(true); return 1; }})()")
@@ -912,7 +917,7 @@ async def sec_status():
     try:
         caret = "PL.app.caretEl.textContent"
         check('status: no line and column with no file shown', await page.ev(caret), '')
-        await page.ev("""(() => { window.__kept = { asked: 0, has: false }; const st = navigator.storage;
+        await page.ev("""(() => { const st = navigator.storage; window.__kept = { asked: 0, has: false, st };   // (st held on to: Safari drops what is set on it with its next garbage)
           st.persisted = () => Promise.resolve(window.__kept.has); st.persist = () => { window.__kept.asked += 1; return Promise.resolve(false); }; return 1; })()""")
         await page.ev("T.open('one.m', 'a = 1;\\nb = 2;\\nc = 3;\\n')")
         check('status: a file opened shows them at once', await page.ev(caret), 'Ln 1, Col 1')
@@ -956,7 +961,281 @@ async def sec_status():
         await leave(page, 'status')
 
 
-SECTIONS = {'strip': sec_strip, 'complete': sec_complete, 'marks': sec_marks, 'find': sec_find, 'help': sec_help, 'kept': sec_kept, 'zip': sec_zip, 'status': sec_status}
+# ---- undo ---------------------------------------------------------------------------------------
+async def history(page, redo=False, menu=False):
+    """Ctrl/⌘+Z (redo: with Shift) with the browser's own undo behind it; or the Edit menu's, which comes without that
+    key (here behind one that the page has no use for)."""
+    if menu:
+        key = {'key': 'F7', 'code': 'F7', 'windowsVirtualKeyCode': 118}
+    else:
+        key = {'key': 'Z' if redo else 'z', 'code': 'KeyZ', 'windowsVirtualKeyCode': 90, 'modifiers': (4 if await page.ev('PL.util.isMac') else CTRL) | (SHIFT if redo else 0)}
+    await page.call('Input.dispatchKeyEvent', {'type': 'rawKeyDown', **key, 'commands': ['redo' if redo else 'undo']}, session=page.sid)
+    await page.call('Input.dispatchKeyEvent', {'type': 'keyUp', **key}, session=page.sid)
+    await asyncio.sleep(0.12)
+
+
+async def undone(page, field, put, then, menu):
+    """A field that holds a text put in, and something typed to it since: undo three times, redo four."""
+    got = [await page.ev(f'{field}.value')]
+    for redo in (False, False, False, True, True, True, True):
+        await history(page, redo, menu)
+        got.append(await page.ev(f'{field}.value'))
+    # (what the menu's undo was refused, Safari has first among the things to redo: so the text typed may be some steps away)
+    return (got[0], got[1:4], set(got[4:]) <= {put, then}, got[7]) == (then, [put] * 3, True, then) or got
+
+
+async def sec_undo():
+    page = await fresh()
+    try:
+        await command(page, 'q1 = 1;')
+        for menu in (False, True):
+            how = "the browser's Edit menu" if menu else 'the keys'
+            await page.ev("PL.app.cmd.setLine(''); PL.app.cmd.ta.focus(); 1")
+            await typed(page, 'q')
+            await vkey(page, 'ArrowUp', 'ArrowUp', 38)
+            await typed(page, '%')
+            check(f'undo: a line recalled in the Command Window and typed to, {how}: undo goes back to the line and no further, redo from there',
+                  await undone(page, 'PL.app.cmd.ta', 'q1 = 1;', 'q1 = 1;%', menu))
+        await page.ev("PL.app.cmd.setLine(''); 1")
+        await page.ev("T.open('u.m', 'a = 1;\\nb = 2;\\n')")
+        for menu in (False, True):
+            how = "the browser's Edit menu" if menu else 'the keys'
+            await page.ev("T.reset('u.m', '', 0)")     # (a step made in an empty field is the one that garbles what comes after)
+            await typed(page, 'ab')
+            await page.ev("T.reset('u.m', 'c = 3;\\nd = 4;\\ne = 5;\\n', 'd = 4;')")
+            await typed(page, '%')
+            check(f'undo: a file that was empty, read again in the Editor and typed to, {how}: the same',
+                  await undone(page, "T.ed('u.m').ta", 'c = 3;\nd = 4;\ne = 5;\n', 'c = 3;\nd = 4;%\ne = 5;\n', menu))
+        await page.ev("T.reset('u.m', 'a = 1;\\n% ', 9)")
+        await page.ev("T.ed('u.m').commentLines(false); 1")
+        now = await page.ev("T.ed('u.m').value")
+        await history(page)
+        check('undo: the last line emptied, the line break before it stays; undo puts its text back', (now, await page.ev("T.ed('u.m').value")), ('a = 1;\n', 'a = 1;\n% '))
+    finally:
+        await leave(page, 'undo')
+
+
+# ---- presses ------------------------------------------------------------------------------------
+async def middle(page, selector, text):
+    """The middle of the element there with that text, in the page."""
+    return await until(page, f"(() => {{ const b = [...document.querySelectorAll({json.dumps(selector)})].find((x) => x.textContent.trim() === {json.dumps(text)} && x.getClientRects().length); "
+                             "if (!b) return null; const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()", 8)
+
+
+async def hold(page, at, secs=0.15):
+    """A press as a hand makes it: down for a moment."""
+    await page.mouse('mouseMoved', *at)
+    await page.mouse('mousePressed', *at)
+    await asyncio.sleep(secs)
+    await page.mouse('mouseReleased', *at)
+
+
+async def sec_presses():
+    page = await fresh()
+    try:
+        await command(page, "f = figure('Name', 'Presses', 'Position', [260 260 340 170]); "
+                            "t = uicontrol(f, 'Style', 'text', 'String', 'nothing yet', 'Position', [20 130 200 22]); "
+                            "e = uicontrol(f, 'Style', 'edit', 'String', '', 'Position', [20 90 120 26], 'Callback', @(s, ~) set(t, 'String', ['field ' s.String])); "
+                            "b = uicontrol(f, 'Style', 'pushbutton', 'String', 'Press', 'Position', [20 40 120 26], 'Callback', @(s, ~) disp(['pressed with ' t.String])); "
+                            "c = uicontrol(f, 'Style', 'checkbox', 'String', 'Tick', 'Position', [180 40 120 26], 'Callback', @(s, ~) fprintf('ticked %d\\n', s.Value)); drawnow")
+        field = await until(page, "(() => { const i = document.querySelector('.pl-uictl input[type=text], input.pl-uictl[type=text]'); if (!i) return null; const r = i.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()", 8)
+        for text, name, want in (('one', 'Press', 'pressed with field one'), ('two', 'Tick', 'ticked 1')):
+            await page.click(*field)
+            await page.ev("document.activeElement.select && document.activeElement.select(); 1")
+            await typed(page, text)
+            await hold(page, await middle(page, '.pl-uictl, .pl-uictl *', name))
+            check(f'presses: a field left by the press of {name}: its callback runs, and then the one of {name}',
+                  (bool(await until(page, f"{OUTPUT}.includes({json.dumps(want)})", 8)), await page.ev(f"[...document.querySelectorAll('.pl-uictl')].some((x) => x.textContent.trim() === 'field {text}')")), (True, True))
+        await idle(page)
+        # a loop that draws, and writes on the very button that is to stop it
+        await page.ev("PL.app.cmd.clear(); 1")
+        await page.ev("PL.app.runCommand(" + json.dumps("b.Callback = @(s, ~) set(s, 'UserData', 1); n = 0; k = tic; while isempty(b.UserData) && toc(k) < 12, n = n + 1; b.String = sprintf('Stop %03d', n); t.String = num2str(n); drawnow; end; "
+                                                        "r = {'ran out', 'was stopped'}; fprintf('the loop %s.\\n', r{1 + ~isempty(b.UserData)})") + "); 1")
+        at = await until(page, "(() => { const b = [...document.querySelectorAll('.pl-uictl, .pl-uictl *')].find((x) => /^Stop \\d+$/.test(x.textContent.trim())); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()", 8)
+        await asyncio.sleep(0.5)
+        await hold(page, at)
+        check('presses: a button that a loop writes on while it is held down stops the loop', await until(page, f"(/the loop (\\w+ \\w+)\\./.exec({OUTPUT}) || [])[1]", 15), 'was stopped')
+        await idle(page)
+        await command(page, 'close all')
+        # a window moved by its title from over a tab, its first step so long that the tab lies at the place pressed
+        await command(page, 'plot(1:10); drawnow')
+        await page.ev("PL.app.figures.inspect([...PL.app.figures.wins.values()].pop()); 1")
+        tab = await middle(page, '.pl-edtab .t', 'Workspace')
+        for what, win in (('a figure', '[...PL.app.figures.wins.values()].pop().el'), ('the Property Editor', "document.querySelector('.pl-inspector')")):
+            await until(page, f'{win} && !{win}.hidden', 5)
+            await page.ev(f"(() => {{ const e = {win}, p = e.offsetParent.getBoundingClientRect(); e.style.left = `${{{tab[0]} - 100 - p.left}}px`; e.style.top = `${{{tab[1]} - 12 - p.top}}px`; e.style.zIndex = 10000; return 1; }})()")
+            place = f'(() => {{ const r = {win}.getBoundingClientRect(); return [r.left, r.top]; }})()'
+            x, y = await page.ev(place)
+            await page.ev("T.drags = 0; window.addEventListener('dragstart', () => { T.drags += 1; }, true); getSelection().removeAllRanges(); PL.app.cmd.focus(); 1")
+            await page.mouse('mouseMoved', *tab)
+            await page.mouse('mousePressed', *tab)
+            for k in (1, 2, 3, 4):
+                await page.mouse('mouseMoved', tab[0] - 50 * k, tab[1] + 40 * k)
+            await until(page, f'{place}[0] < {x} - 198', 3)
+            await page.mouse('mouseReleased', tab[0] - 200, tab[1] + 160)
+            to = await page.ev(place)
+            check(f'presses: {what} moved by its title goes where the mouse does, has the keyboard, and nothing under it is dragged or marked',
+                  (round(to[0] - x), round(to[1] - y), await page.ev(f'[T.drags, String(getSelection()), {win} === document.activeElement]')), (-200, 160, [0, '', True]))
+            # (Chrome draws one round what a script gives the keyboard to, once a key has been used)
+            await page.ev('PL.app.cmd.focus(); 1')
+            await vkey(page, 'Shift', 'ShiftLeft', 16, modifiers=SHIFT)
+            await page.ev(f'{win}.focus(); 1')
+            check('presses: ... with no ring of the browser\'s round it', await page.ev(f'[{win} === document.activeElement, getComputedStyle({win}).outlineStyle]'), [True, 'none'])
+            await page.ev(f"{win}.style.zIndex = ''; 1")
+        await command(page, 'close all')
+    finally:
+        await leave(page, 'presses')
+
+
+# ---- asks ---------------------------------------------------------------------------------------
+# A browser that lets the page use the clipboard, open a page and start a sound only at a press, as Safari does: P holds
+# what came of it.
+STRICT = r"""(() => {
+  let over = 0;
+  for (const k of ['pointerdown', 'pointerup', 'click', 'keydown']) addEventListener(k, (e) => { if (e.isTrusted) over = performance.now() + 400; }, true);
+  const may = () => performance.now() < over;
+  const P = window.P = { clip: 'as before', types: null, opened: [], played: [] };
+  const refused = () => Promise.reject(new DOMException('The request is not allowed.', 'NotAllowedError'));
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+    writeText: (t) => { if (!may()) return refused(); P.clip = t; return Promise.resolve(); },
+    readText: () => (may() ? Promise.resolve(P.clip) : refused()),
+    write: (items) => (may() ? Promise.all(items[0].types.map((t) => items[0].getType(t))).then(() => { P.types = [...items[0].types]; }) : refused()),
+  } });
+  window.open = (url, where, how) => { P.opened.push([url, how || '', may()]); return may() && !how ? {} : null; };
+  PL.app.audio = { state: 'suspended', sampleRate: 8000, destination: {},
+    resume() { if (!may()) return new Promise(() => {}); this.state = 'running'; return Promise.resolve(); },
+    createBuffer: (channels, length) => { const d = new Float32Array(length); return { length, getChannelData: () => d }; },
+    createBufferSource: () => ({ connect() {}, start() { P.played.push(this.buffer.length); }, stop() {} }) };
+  return 1; })()"""
+
+
+async def ask(page, code, title):
+    """A command run whose dialog is to come up: whether it did."""
+    await page.ev("PL.app.cmd.clear(); 1")
+    await page.ev(f'PL.app.runCommand({json.dumps(code)}); 1')
+    return await until(page, f"document.querySelector('.pl-dialog')?.textContent.includes({json.dumps(title)})", 8)
+
+
+async def answer(page, label):
+    """A button of the dialog that is up pressed: whether the dialog went, and what the Command Window then says."""
+    at = await middle(page, '.pl-dialog button', label)
+    if not at:
+        return False, await page.ev(OUTPUT)
+    await page.click(*at)
+    await idle(page)
+    await asyncio.sleep(0.6)     # (until that press counts no more)
+    return await page.ev("!document.querySelector('.pl-dialog')"), await page.ev(OUTPUT)
+
+
+async def sec_asks():
+    page = await fresh()
+    try:
+        await page.ev(STRICT)
+        asked = await ask(page, "clipboard('copy', 'from a program'); disp('went on')", 'Copy to the clipboard')
+        waits = await page.ev("[P.clip, PL.engine.busy]")
+        gone, out = await answer(page, 'Copy')
+        check("asks: clipboard('copy') that the browser refuses waits for the press of a button, and the program goes on after it",
+              (asked, waits, gone, await page.ev('P.clip'), out.rstrip('> \n').endswith('went on')), (True, ['as before', True], True, 'from a program', True)) or print('   ', repr(out[-300:]))
+        asked = await ask(page, "clipboard('copy', 'never'); disp('went on')", 'Copy to the clipboard')
+        gone, out = await answer(page, 'Cancel')
+        check('asks: ... Cancel is an error of the program, and nothing is copied', (asked, gone, await page.ev('P.clip'), 'Cancel was pressed.' in out, 'went on\n' in out), (True, True, 'from a program', True, False)) or print('   ', repr(out[-300:]))
+        asked = await ask(page, "t = clipboard('paste')", 'Paste from the clipboard')
+        gone, out = await answer(page, 'Paste')
+        check("asks: clipboard('paste') has the text after the press of Paste", (asked, gone, "'from a program'" in out), (True, True, True)) or print('   ', repr(out[-300:]))
+        asked = await ask(page, "t = clipboard('paste')", 'Paste from the clipboard')
+        told = await page.ev("(() => { const d = new DataTransfer(); d.setData('text/plain', 'by the keys'); const at = document.activeElement; const before = new Event('beforepaste', { bubbles: true, cancelable: true }); at.dispatchEvent(before); "
+                             "at.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); return before.defaultPrevented; })()")
+        await idle(page)
+        check('asks: ... or by the keys for it, and the browser is told that a paste is taken', (asked, told, await page.ev("!document.querySelector('.pl-dialog')"), "'by the keys'" in await page.ev(OUTPUT)), (True, True, True, True))
+        await command(page, 'plot(1:3); drawnow')
+        asked = await ask(page, 'copygraphics(gcf)', 'Copy to the clipboard')
+        gone, out = await answer(page, 'Copy')
+        check('asks: copygraphics too: a picture at the press', (asked, gone, await until(page, 'P.types', 8)), (True, True, ['image/png'])) or print('   ', repr(out[-300:]))
+        # a page: its address as a link, which opens it at the press (with no figure over it)
+        await command(page, 'close all')
+        await page.ev("P.opened.length = 0; PL.app.cmd.clear(); 1")
+        out = await command(page, "web('https://example.com/a?b=1&c=2')")
+        at = await middle(page, '.pl-cmd-out a', 'https://example.com/a?b=1&c=2')
+        first = await page.ev('P.opened.splice(0)')
+        if at:
+            await page.click(*at)
+            await asyncio.sleep(0.6)
+        check('asks: a page that the browser holds back is a link in the Command Window, and the press opens it',
+              (first, 'holds back a page' in out, await page.ev('P.opened.splice(0)')), ([['https://example.com/a?b=1&c=2', '', False]], True, [['https://example.com/a?b=1&c=2', 'noopener', True]]))
+        out = await command(page, "web('javascript:alert(1)')")
+        check('asks: the address of a script is opened only where it can do nothing', (await page.ev('P.opened.splice(0)'), await middle(page, '.pl-cmd-out a', 'javascript:alert(1)') if 'holds back a page that a program opens. Press its address: javascript' in out else None),
+              ([['javascript:alert(1)', 'noopener', False]], None))
+        # sounds: the last of them at the next press
+        await command(page, 'sound(zeros(1, 100), 8000); sound(zeros(1, 300), 8000)')
+        toast = "[...document.querySelectorAll('.pl-toast')].some((x) => /holds back a sound/.test(x.textContent))"
+        said = await until(page, toast, 4)
+        before = await page.ev('P.played.slice()')
+        await vkey(page, 'Shift', 'ShiftLeft', 16, modifiers=SHIFT)
+        played = await until(page, 'P.played.length && P.played.slice()', 4)
+        await asyncio.sleep(0.3)
+        check('asks: a sound that the browser holds back is told of; the last one is heard at the next key, once, and no more is said of it',
+              (said, before, played, await page.ev('P.played.length'), await page.ev(toast)), (True, [], [300], 1, False))
+        await command(page, 'sound(zeros(1, 200), 8000)')
+        check('asks: ... and from then on at once', await until(page, 'P.played[1]', 4), 200)
+    finally:
+        await leave(page, 'asks')
+
+
+# ---- boxes --------------------------------------------------------------------------------------
+async def sec_boxes():
+    page = await fresh()
+    tmp = tempfile.mkdtemp(prefix='pylab-boxes-')
+    try:
+        os.makedirs(os.path.join(tmp, 'kit', 'inner'))
+        for name, text in (('one.m', 'a = 1;\n'), ('two.m', 'b = 2;\n'), ('three.csv', 'x,y\n1,2\n3,4\n'), ('kit/four.m', 'c = 4;\n'), ('kit/inner/five.m', 'd = 5;\n')):
+            with open(os.path.join(tmp, name), 'w') as f:
+                f.write(text)
+        came = []
+
+        async def opened(params):
+            came.append(params['backendNodeId'])
+        page.handlers['Page.fileChooserOpened'] = opened
+        await page.call('Page.setInterceptFileChooserDialog', {'enabled': True}, session=page.sid)
+
+        async def choose(at, *names):
+            """The place pressed, and the files chosen in the box that it opens: whether one was opened."""
+            came.clear()
+            await page.click(*at)
+            for _ in range(40):
+                if came:
+                    break
+                await asyncio.sleep(0.05)
+            if len(came) != 1:
+                return len(came)
+            await page.call('DOM.setFileInputFiles', {'files': [os.path.join(tmp, n) for n in names], 'backendNodeId': came[0]}, session=page.sid)
+            return True
+
+        async def from_menu(panel, label):
+            """A right-click on a panel's empty part, and where the item of its menu is."""
+            at = await page.ev(f"(() => {{ const r = {panel}.getBoundingClientRect(); return [r.left + r.width / 2, r.bottom - 10]; }})()")
+            await page.mouse('mouseMoved', *at)
+            await page.mouse('mousePressed', *at, button='right')
+            await page.mouse('mouseReleased', *at, button='right')
+            return await middle(page, '.pl-menu [role=menuitem]', label)
+
+        async def there(*names):
+            """What is in the files of those names, once they are all there."""
+            return await until(page, 'Promise.all([' + ', '.join(f"PL.engine.fs('read', {{ path: '/home/user/desktest/{n}' }})" for n in names) + '])', 8)
+        await command(page, "mkdir('/home/user/desktest'); cd('/home/user/desktest')")
+        ok = await choose(await middle(page, '.pl-strip button', 'Upload Files…'), 'one.m', 'two.m')
+        check('boxes: Upload Files opens the box at the press, and the files chosen are in the current folder', (ok, await there('one.m', 'two.m')), (True, ['a = 1;\n', 'b = 2;\n']))
+        ok = await choose(await from_menu('PL.app.folder.el', 'Upload a folder…'), 'kit')
+        check("boxes: a folder by the Current Folder's menu, with what is in it", (ok, await there('kit/four.m', 'kit/inner/five.m')), (True, ['c = 4;\n', 'd = 5;\n']))
+        ok = await choose(await from_menu('PL.app.ws.el', 'Import data…'), 'three.csv')
+        check("boxes: a file to import by the Workspace's menu: shown as it would be read", (ok, bool(await until(page, "document.querySelector('.pl-dialog') && /three\\.csv/.test(document.querySelector('.pl-dialog').textContent)", 10))), (True, True))
+        await page.ev("[...document.querySelectorAll('.pl-dialog button')].filter((b) => /Cancel|Close/.test(b.textContent)).forEach((b) => b.click()); 1")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        await leave(page, 'boxes')
+
+
+SECTIONS = {'strip': sec_strip, 'complete': sec_complete, 'marks': sec_marks, 'find': sec_find, 'help': sec_help, 'kept': sec_kept, 'zip': sec_zip, 'status': sec_status,
+            'undo': sec_undo, 'presses': sec_presses, 'asks': sec_asks, 'boxes': sec_boxes}
 
 
 if __name__ == '__main__':

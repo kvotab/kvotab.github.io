@@ -152,7 +152,7 @@
       ];
     }
 
-    setTitle(t) { this.title = t; this.tab.querySelector('.t').textContent = t; }
+    setTitle(t) { this.title = t; U.setText(this.tab.querySelector('.t'), t); }
     // a file's new path (Save As, a rename); what is kept of its unsaved text goes with it at once
     setKey(path) {
       this.key = path;
@@ -190,6 +190,13 @@
       this.version = version;
       this.build();
       this.wire();
+      U.holdPresses();
+      U.keepScale();
+      U.watchKeys((field) => {
+        if (field === this.cmd.ta) return this.cmd.lineBox();
+        const doc = this.docs.find((d) => d.editor && d.editor.ta === field);
+        return doc ? doc.editor.lineBox() : null;
+      });
       PL.engine.start(version);
       this.setState('loading', 'Starting…');
       this.tabName().then((tab) => PL.engine.named({ tab, keep: U.store.get('keepWorkspace', true) }));
@@ -221,7 +228,7 @@
       this.tabsEl.append(homeLink);
       for (const [key, label] of [['home', 'HOME'], ['plots', 'PLOTS'], ['editor', 'EDITOR']]) {
         const t = el('button', { class: 'pl-tab', role: 'tab', type: 'button', 'aria-selected': 'false' }, label);
-        t.addEventListener('click', () => this.showStrip(key));
+        t.addEventListener('click', () => this.pressStrip(key));
         this.stripTabs[key] = t;
         this.tabsEl.append(t);
       }
@@ -290,7 +297,7 @@
       this.versionEl = el('span');
       this.stopBtn = el('button', { type: 'button', hidden: true, title: 'Stop the running program (Ctrl+C)' }, 'Stop');
       this.stopBtn.addEventListener('click', () => this.interrupt());
-      this.restartBtn = el('button', { type: 'button', hidden: true, title: 'Start Python again (the workspace is lost)' }, 'Restart Python');
+      this.restartBtn = el('button', { type: 'button', hidden: true, title: 'Start Python again (the workspace is cleared)' }, 'Restart Python');
       this.restartBtn.addEventListener('click', () => this.restartEngine());
       this.status = el('div', { class: 'pl-status', role: 'status' }, this.stateEl, this.stopBtn, this.restartBtn, this.statusText, this.caretEl, this.versionEl);
 
@@ -301,7 +308,7 @@
       this.figures.on('dock', (w) => this.dockFigure(w));
       this.figures.on('undock', (w) => this.dropFigureTab(w.id));
       this.figures.on('closed', (id) => this.dropFigureTab(id));
-      this.figures.on('show', (w) => { const tb = this.figTabs.get(w.id); if (tb && tb.group) this.dock.show(tb, { focus: false }); });
+      this.figures.on('show', (w) => { const tb = this.figTabs.get(w.id); if (tb && tb.group) { this.dock.show(tb, { focus: false }); this.bringUp(tb); } });
       this.figures.on('retitle', (w) => { const tb = this.figTabs.get(w.id); if (tb) tb.setTitle(w.title.textContent); });
       r.replaceChildren(this.tabsEl, this.stripEl, this.address, this.main, this.status, this.figLayer);
       this.wireDrops();
@@ -423,6 +430,16 @@
       ];
     }
 
+    /* A press on one of the toolstrip's tabs. Where the window is low (a phone on its side) the strip is folded away
+       and its tab brings it down over the windows; it goes again with that tab, with a press on one of its buttons
+       and with one elsewhere (wire). In a higher window it always stands there, called or not. */
+    pressStrip(key) {
+      const called = this.stripEl.classList.contains('is-called') && this.stripKey === key;
+      this.showStrip(key);
+      this.callStrip(!called);
+    }
+    callStrip(on) { this.stripEl.classList.toggle('is-called', on); }
+
     showStrip(key) {
       this.stripKey = key;
       for (const [k, t] of Object.entries(this.stripTabs)) t.setAttribute('aria-selected', String(k === key));
@@ -435,11 +452,13 @@
     fitStrip() {
       const s = this.stripEl;
       const focused = s.contains(document.activeElement) ? document.activeElement : null;
-      s.style.minHeight = '';
+      // (Safari counts a scroll bar that comes or goes with a tab one layout late: another layout first)
+      const layout = (least) => { s.style.minHeight = least; return s.getBoundingClientRect().height; };
       let h = 0;
       for (const k of Object.keys(this.strips)) {
         s.replaceChildren(...this.strips[k]);
-        h = Math.max(h, s.getBoundingClientRect().height);
+        layout('1px');
+        h = Math.max(h, layout(''));
       }
       s.replaceChildren(...this.strips[this.stripKey]);
       if (h) s.style.minHeight = `${Math.ceil(h)}px`;
@@ -718,7 +737,7 @@
           { label: 'Undock', action: () => this.figures.undock(w) },
           { label: 'Close the figure', action: () => this.figures.requestClose(w) },
         ];
-        tb.setTitle = (s) => { tb.title = s; btn.title = s; btn.querySelector('.t').textContent = s; };
+        tb.setTitle = (s) => { tb.title = s; btn.title = s; U.setText(btn.querySelector('.t'), s); };
         this.figTabs.set(w.id, tb);
       }
       tb.view.append(w.el);
@@ -728,6 +747,7 @@
         else this.dock.place(tb, this.docGroup() || (this.toolTabs.cmd.group) || this.dock.groups[0], 'right', 0.45);
       }
       this.dock.show(tb, { focus: false });
+      this.bringUp(tb);
     }
 
     dropFigureTab(id) {
@@ -741,6 +761,9 @@
     /* ---- the engine ------------------------------------------------------------------- */
     wire() {
       const E = PL.engine;
+      // (the toolstrip called down in a low window goes again)
+      window.addEventListener('pointerdown', (ev) => { if (!this.stripEl.contains(ev.target) && !this.tabsEl.contains(ev.target)) this.callStrip(false); }, true);
+      this.stripEl.addEventListener('click', (ev) => { if (ev.target.closest('button')) this.callStrip(false); });
       E.on('status', (t) => this.setState('loading', t));
       E.on('slow', () => this.statusText.textContent = 'Loading is slow: Python and its packages (about 30 MB) come from cdn.jsdelivr.net, which a firewall or a blocker may be holding back.');
       E.on('fatal', (m) => { this.setState('error', 'Python could not start'); this.cmd.write(`The Python engine could not start: ${m}\n`, 'err'); this.restartBtn.hidden = false; });
@@ -755,12 +778,12 @@
       E.on('edit', (m) => (m.path ? this.openFile(m.path) : this.newFile('script')));
       E.on('appdesigner', (m) => PL.designer && PL.designer.open(m.path || null));
       E.on('desktop', (m) => this.desktopAsk(m));
-      E.on('web', (m) => window.open(m.url, '_blank', 'noopener'));
+      E.on('web', (m) => this.openWeb(m.url));
       E.on('input', (m) => this.askInput(m));
       E.on('request', (m) => this.pageRequest(m.request));
       E.on('dbg', (m) => this.onDebug(m));
       E.on('dbgwait', (m) => { if (this.debug) this.debug.waitId = m.id; this.flushDebugQueue(); });
-      E.on('restart', () => { this._restarted = true; this.ws.update([]); this.figures.clear(); this.stopTimers(); this.cmd.write('\nPython was restarted: the workspace is empty and the figures are closed.\n\n', 'warn'); });
+      E.on('restart', () => { this.ws.update([]); this.figures.clear(); this.stopTimers(); this.cmd.write('\nPython was restarted: the workspace is empty and the figures are closed.\n\n', 'warn'); });
       E.on('pool', (m) => this.poolProgress(m));
       E.on('timer', (m) => this.timer(m));
       E.on('movegui', (m) => this.figures.move(m.figure, m.where));
@@ -777,7 +800,10 @@
       this.cmd.on('link', (path, line) => this.openFile(path, line));
       this.cmd.on('help', (name) => this.helpOn(name));
       this.cmd.on('script', (text) => this.newScript(text));
-      this.cmd.on('page', (what) => { if (what.startsWith('workspace ')) this.bringBack(what.slice(10), true); });
+      this.cmd.on('page', (what) => {
+        if (what.startsWith('workspace ')) this.bringBack(what.slice(10), true);
+        if (what.startsWith('open ')) window.open(what.slice(5), '_blank', 'noopener');
+      });
       this.ws.on('selection', (sel) => this.plotGallery.update(sel));
       this.folder.on('select', (p, it) => this.details.show(p, it));
       this.figures.on('event', (ev) => PL.engine.call('figure_event', JSON.stringify(ev)).catch(() => {}));
@@ -828,16 +854,14 @@
 
     /* The workspace kept from before: this tab's own put back when its page was loaded again; after Python was
        restarted, or at a later visit, offered by a link. */
-    offerWorkspace({ own, last }) {
-      const again = this._restarted;
-      this._restarted = false;
-      if (own && !again) { this.bringBack(own.tab, false); return; }
-      const r = own || last;
+    offerWorkspace({ own, before, last }) {
+      if (own) { this.bringBack(own.tab, false); return; }
+      const r = before || last;
       if (!r || !r.count) return;
       const names = r.names.length > 6 ? `${r.names.slice(0, 5).join(', ')} and ${r.count - 5} more` : r.names.join(', ');
       const when = new Date(r.t);
       const day = when.toDateString() === new Date().toDateString() ? '' : `${when.toLocaleDateString([], { day: 'numeric', month: 'short' })} `;
-      this.cmd.write(`${own ? 'The workspace from before the restart' : `The workspace of your last visit (${day}${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`} is kept: ${names}. \x01page:workspace ${r.tab}\x02Bring it back\x03\n\n`, 'info');
+      this.cmd.write(`${before ? 'The workspace from before the restart' : `The workspace of your last visit (${day}${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`} is kept: ${names}. \x01page:workspace ${r.tab}\x02Bring it back\x03\n\n`, 'info');
     }
 
     async bringBack(tab, asked) {
@@ -849,8 +873,11 @@
       const n = r.got.length;
       const out = [...r.lost, ...r.left];
       const list = (a) => (a.length > 5 ? `${a.slice(0, 4).join(', ')} and ${a.length - 4} more` : a.join(', '));
-      if (n || out.length) {
-        this.cmd.write(`${n ? `The workspace is as you left it: ${n} variable${n === 1 ? '' : 's'}.` : 'No variable came back.'}`
+      const many = `${n} variable${n === 1 ? '' : 's'}`;
+      const one = r.used.length === 1;
+      const used = r.used.length ? ` ${list(r.used)} ${one ? 'has' : 'have'} a value by now, which ${one ? 'it keeps' : 'they keep'}${asked ? `: clear ${one ? 'it' : 'them'}, and the same link brings the former one${one ? '' : 's'} back` : ''}.` : '';
+      if (n || out.length || used || r.again) {
+        this.cmd.write(`${!n ? (r.again ? 'Its variables are back already.' : 'No variable came back.') : used || r.again ? `${many} came back.` : `The workspace is as you left it: ${many}.`}${used}`
           + `${out.length ? ` Not kept: ${list(out)} (figures, open files and what is larger than 64 MB in all are not).` : ''}\n\n`, 'info');
       }
       this.refreshVariableViews();
@@ -965,7 +992,8 @@
       clearTimeout(this.stuckTimer);
       this.stuckTimer = setTimeout(() => {
         if (PL.engine.busy) {
-          this.cmd.write('The program does not stop (it is inside a long calculation). Restart Python to stop it; the workspace will be lost.\n', 'warn');
+          const then = U.store.get('keepWorkspace', true) ? 'the workspace from before the program can be brought back then' : 'the workspace will be lost';
+          this.cmd.write(`The program does not stop (it is inside a long calculation). Restart Python to stop it; ${then}.\n`, 'warn');
           this.restartBtn.hidden = false;
         }
       }, 3000);
@@ -1013,12 +1041,7 @@
         this.breakpointsFromEngine(req.path, req.lines || [], req.info || {});
         PL.engine.reply(req.id, true);
       } else if (req.type === 'clipboard') {
-        let answer;
-        try {
-          if (req.op === 'copy') { await navigator.clipboard.writeText(req.text); answer = true; }
-          else answer = { text: await navigator.clipboard.readText() };
-        } catch (e) { answer = { error: (e && e.message) || String(e) }; }
-        PL.engine.reply(req.id, answer);
+        PL.engine.reply(req.id, await this.programClipboard(req));
       } else if (req.type === 'recordstart') {
         PL.engine.reply(req.id, await this.recordStart(req));
       } else if (req.type === 'recordstop' || req.type === 'recorddata') {
@@ -1031,6 +1054,79 @@
         try { answer = await PL.asks[req.type](this, req); } catch (e) { console.error(e); }
         PL.engine.reply(req.id, answer === undefined ? null : answer);
       } else PL.engine.reply(req.id, null);
+    }
+
+    /* ---- what a browser does only at a press of the reader's ------------------------------------ */
+    /* Safari opens a page and reads the clipboard only during a press, and writes to the clipboard or
+       starts a sound only within some seconds of one. A program asks for these whenever it gets there:
+       what the browser refuses then waits here for a press. */
+
+    /* web: a page in a tab of its own, or its address as a link in the Command Window. */
+    openWeb(url) {
+      if (!/^https?:/i.test(url)) { window.open(url, '_blank', 'noopener'); return; }   // (where the address of a script does nothing)
+      const w = window.open(url, '_blank');
+      if (w) w.opener = null;
+      else this.cmd.write(`The browser holds back a page that a program opens. Press its address: \x01page:open ${url}\x02${url}\x03\n`, 'info');
+    }
+
+    /* A dialog whose button is that press: what go gives then, or null. */
+    askPress({ title, text, label, go, onOpen }) {
+      this._waited = true;
+      return U.dialog({ title, body: el('p', { style: { margin: 0 } }, text), onOpen,
+        buttons: [{ label: 'Cancel', value: null }, { label, primary: true, value: go }] });
+    }
+
+    askCopy(what, go) {
+      return this.askPress({ title: 'Copy to the clipboard', label: 'Copy', go,
+        text: `A program has a ${what} for the clipboard. The browser lets it write there when you press Copy.` });
+    }
+
+    /* clipboard('copy', text) and clipboard('paste'). The keys for a paste do as well as its button: they
+       need nobody's leave (nor does Safari's Edit menu, which has Paste outside a field when told that it is taken). */
+    async programClipboard(req) {
+      const told = (e) => ({ error: (e && e.message) || String(e) });
+      const none = { error: 'Cancel was pressed.' };
+      if (req.op === 'copy') {
+        const write = () => navigator.clipboard.writeText(req.text).then(() => true);
+        try { return await write(); } catch (e) { return (await this.askCopy('text', () => write().catch(told))) || none; }
+      }
+      const read = async () => ({ text: await navigator.clipboard.readText() });
+      try { return await read(); } catch (e) { /* asked for */ }
+      let pasted = null, submit = null;
+      const can = (ev) => ev.preventDefault();
+      const keys = (ev) => { ev.preventDefault(); pasted = { text: ev.clipboardData.getData('text/plain') }; submit(); };
+      document.addEventListener('beforepaste', can);
+      document.addEventListener('paste', keys);
+      try {
+        return (await this.askPress({ title: 'Paste from the clipboard', label: 'Paste', go: () => pasted || read().catch(told), onOpen: (body, done) => { submit = done; },
+          text: `A program asks for the text on the clipboard. The browser lets it read there when you press Paste${U.isPhone() ? '' : ` or ${U.modName}V`}.` })) || none;
+      } finally {
+        document.removeEventListener('beforepaste', can);
+        document.removeEventListener('paste', keys);
+      }
+    }
+
+    /* A sound for audio that does not run yet. The browser lets it start now, and it is heard at once; or only at
+       the next press, and then the last of those that came is, when it is not long since. */
+    async holdSound(m) {
+      const sound = { m, t: performance.now() };
+      if (this._held) { this._held.push(sound); return; }
+      this._held = [sound];
+      const ctx = this.audio;
+      const play = (sounds) => { this._held = null; for (const one of sounds) this.playSound(one.m); };
+      await Promise.race([ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
+      if (ctx.state === 'running') { play(this._held); return; }
+      const LONG = 20000;
+      const note = U.toast('The browser holds back a sound until you press something: a click or a key plays it.', LONG / 2);
+      const kinds = ['pointerup', 'click', 'keydown'];
+      const press = async () => {
+        await ctx.resume().catch(() => {});
+        if (ctx.state !== 'running' || !this._held) return;
+        for (const k of kinds) window.removeEventListener(k, press, true);
+        note.remove();
+        play(this._held.slice(-1).filter((one) => performance.now() - one.t < LONG));
+      };
+      for (const k of kinds) window.addEventListener(k, press, true);
     }
 
     /* ---- programs' user interfaces ------------------------------------------------------------ */
@@ -1083,7 +1179,7 @@
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return;
         const ctx = this.audio || (this.audio = new AC());
-        if (ctx.state === 'suspended') ctx.resume();
+        if (ctx.state !== 'running') { this.holdSound(m); return; }
         const all = new Float32Array(U.bytesOf(m.data).buffer);
         const n = all.length / m.channels;
         const len = Math.max(1, Math.round(n * ctx.sampleRate / m.rate));
@@ -1114,6 +1210,7 @@
 
     soundControl(m) {
       const node = this.sounds && this.sounds[m.id];
+      if (this._held && m.op === 'stop') this._held = this._held.filter((one) => one.m.id !== m.id);
       if (node && m.op === 'stop') { try { node.stop(); } catch (e) { /* ended */ } delete this.sounds[m.id]; }
     }
 
@@ -1485,7 +1582,7 @@
     }
 
     async newFolder(dir) {
-      const name = await U.prompt('New folder', 'Name', 'New Folder');
+      const name = await U.prompt('New folder', 'Folder', 'New Folder');
       if (!name) return;
       await PL.engine.fs('mkdir', { path: U.joinPath(dir || this.cwd, name) }).catch((e) => U.toast(e.message));
       this.folder.refresh();
@@ -1689,7 +1786,7 @@
 
     async saveAs(doc = this.current) {
       if (!doc || doc.kind !== 'file') return;
-      const name = await U.prompt('Save As', 'File name (in the folder of the file)', U.basename(doc.key));
+      const name = await U.prompt('Save As', 'File (in the folder of this one)', U.basename(doc.key));
       if (!name) return;
       const path = name.startsWith('/') ? name : U.joinPath(U.dirname(doc.key), /\.\w+$/.test(name) ? name : `${name}.m`);
       if (path === doc.key) { this.save(doc); return; }
@@ -2450,7 +2547,7 @@
     }
 
     async openVariableAsk() {
-      const name = await U.prompt('Open Variable', 'Name (or an expression such as s.data)', this.ws.selected()[0]?.name || '');
+      const name = await U.prompt('Open Variable', 'Variable (or an expression such as s.data)', this.ws.selected()[0]?.name || '');
       if (name) this.openVariable(name);
     }
 
@@ -2471,14 +2568,14 @@
     }
 
     async newVariable() {
-      const name = await U.prompt('New variable', 'Name', this.freeVariable('unnamed'));
+      const name = await U.prompt('New variable', 'Variable', this.freeVariable('unnamed'));
       if (!name || !(await this.mayName(name.trim()))) return;
       await this.runCommand(`${name.trim()} = 0;`, { silent: true });
       this.openVariable(name.trim());
     }
 
     async renameVariable(name) {
-      const nn = ((await U.prompt('Rename variable', 'New name', name)) || '').trim();
+      const nn = ((await U.prompt('Rename variable', `Rename ${name} to`, name)) || '').trim();
       if (nn && nn !== name && (await this.mayName(nn))) this.runCommand(`${nn} = ${name}; clear ${name}`, { silent: true });
     }
 
@@ -2506,7 +2603,7 @@
     }
 
     async saveWorkspace(names) {
-      const fname = await U.prompt('Save workspace', 'MAT-file name (in the current folder)', 'workspace.mat');
+      const fname = await U.prompt('Save workspace', 'MAT-file (in the current folder)', 'workspace.mat');
       if (!fname) return;
       const q = U.mstr(fname);
       if (!q) { U.toast('A file name cannot hold a control character.'); return; }

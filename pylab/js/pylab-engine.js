@@ -45,7 +45,7 @@
       this.startedAt = 0;
     }
 
-    start(version) {
+    start(version, again = false) {
       this.version = version || '';
       if (typeof WebAssembly !== 'object' || !moduleWorkers()) {
         this.state = 'error';
@@ -62,7 +62,7 @@
         this.emit('fatal', `The Python engine failed to start: ${ev.message || 'unknown error'}`);
       };
       const base = new URL('./', location.href).href;
-      w.postMessage({ type: 'init', base, version: this.version, session: this.keeps });
+      w.postMessage({ type: 'init', base, version: this.version, session: this.keeps, again });
       this._slowTimer = setInterval(() => {
         if (this.state !== 'loading') { clearInterval(this._slowTimer); return; }
         const s = (performance.now() - this.startedAt) / 1000;
@@ -84,7 +84,7 @@
       this.runs = 0;
       this.emit('busy', false);
       this.emit('restart');
-      this.start(this.version);
+      this.start(this.version, true);
     }
 
     _message(m) {

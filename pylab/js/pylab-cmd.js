@@ -47,6 +47,8 @@
       this.el.addEventListener('scroll', () => { this.atEnd = this.el.scrollTop + this.el.clientHeight >= this.el.scrollHeight - 4; });
       new ResizeObserver(() => { if (this.atEnd) this.scrollEnd(); }).observe(this.el);
       this.ta.addEventListener('keydown', (ev) => this._key(ev));
+      U.guardUndo(this.ta);
+      U.plainSpaces(this.ta);
       this.ta.addEventListener('input', (ev) => { this._fit(); this.histPos = -1; this._closeComplete(); this.hint.typed(ev.data || ''); });
       // how the function being called is called, over the line
       this.hint = new PL.CallHint({
@@ -129,7 +131,16 @@
 
     scrollEnd() {
       cancelAnimationFrame(this._sraf);
-      this._sraf = requestAnimationFrame(() => { this.el.scrollTop = this.el.scrollHeight; });
+      this._sraf = requestAnimationFrame(() => {
+        this.el.scrollTop = this.el.scrollHeight;
+        if (document.activeElement === this.ta) U.aboveKeys(() => this.lineBox());
+      });
+    }
+
+    // the line with the caret, in the window
+    lineBox() {
+      const p = this._point(this.ta.selectionEnd);
+      return { top: p.y, bottom: p.y + p.h };
     }
 
     /* Output arrives in pieces; it is drawn once per frame. */

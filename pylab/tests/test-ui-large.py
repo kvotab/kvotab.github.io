@@ -13,7 +13,8 @@ lines, it failed so, and each check here did:
 - an axes whose XTick holds 200,000 values, and a right y-axis whose YTick
   does (the labels' size: the axes, or the whole figure, not drawn), and
   their labels, each written on top of the others (minutes);
-- a uitable of 200,000 rows, a listbox, a pop-up menu and a text control of
+- a uitable of 200,000 rows (and one of 20,000 whose row names stay in sight
+  when it is scrolled sideways), a listbox, a pop-up menu and a text control of
   200,000 lines, an app's list box and drop-down, editable or not, of
   200,000 items (the window never showed);
 - listdlg of 200,000 items (no dialog), and uigetfile on a folder of
@@ -46,7 +47,7 @@ import math
 import sys
 import time
 
-from cdp import BASE, Checks, open_page, run_parts, wait_engine
+from cdp import BASE, Checks, open_page, run_parts, until, wait_engine
 
 check = Checks()
 WIN = '[...PL.app.figures.wins.values()].pop()'
@@ -57,15 +58,6 @@ TEXTS = (f'(() => {{ const w = {WIN}, P = CanvasRenderingContext2D.prototype, wr
          'try { w.redraw(); } finally { P.fillText = write; } return seen; })()')
 # The Command Window writes in the next animation frame: write what is pending.
 OUTPUT = '(() => { const c = PL.app.cmd; if (c.pendingRuns && c.pendingRuns.length) { cancelAnimationFrame(c._raf); c._flush(); } return c.out.textContent; })()'
-
-
-async def until(page, expr, secs=30):
-    for _ in range(int(secs * 10)):
-        v = await page.ev(expr)
-        if v and not (isinstance(v, str) and v.startswith('EXCEPTION')):
-            return v
-        await asyncio.sleep(0.1)
-    return None
 
 
 async def idle(page):
@@ -100,9 +92,9 @@ async def click_dialog(page, label):
 
 
 async def window(page, code):
-    """close all, then code, and wait for its window."""
+    """All windows closed (an app's too, which close all leaves), then code, and wait for its window."""
     stack(page)
-    await command(page, f'close all; {code}')
+    await command(page, f'close all force; {code}')
     await until(page, 'PL.app.figures.wins.size === 1', 10)
     await asyncio.sleep(0.5)
 
@@ -156,6 +148,21 @@ async def controls(page):
 
     check('a uitable of 200,000 rows shows them', await shown("uitable(figure, 'Data', rand(200000, 2), 'Units', 'normalized', 'Position', [0 0 1 1]);",
                                                              f"{WIN}.el.querySelectorAll('.pl-uilayer table tbody tr').length"), (200000, []))
+    # scrolled down and sideways: the names of the rows in sight stay at the left edge, and only those of a few hundred
+    # rows around them are made to (a browser keeps account of each of these: in every row, they made Safari crawl)
+    await window(page, "uitable(figure, 'Data', rand(20000, 14), 'Units', 'normalized', 'Position', [0 0 1 1]);")
+    table = f"{WIN}.el.querySelector('.pl-uitable')"
+    await until(page, f"{table}.querySelectorAll('tbody tr').length === 20000", 60)
+    got = await page.ev(f"""(async () => {{ const t = {table}, out = [];
+      for (const y of [0, 100000, 3000, 1e9]) {{
+        t.scrollTop = y; t.scrollLeft = 150;
+        for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+        const b = t.getBoundingClientRect(), left = (h) => Math.abs(h.getBoundingClientRect().left - b.left) < 3;
+        const seen = [...t.querySelectorAll('tbody th')].filter((h) => {{ const q = h.getBoundingClientRect(); return q.bottom > b.top + 30 && q.top < b.bottom - 20; }});
+        out.push(t.scrollLeft > 40 && seen.length > 5 && seen.every(left) && left(t.querySelector('thead th')) && [...t.querySelectorAll('tbody th')].filter((h) => getComputedStyle(h).position === 'sticky').length < 500);
+      }}
+      return out; }})()""")
+    check('... scrolled down and sideways, the names of the rows in sight stay at its left edge, few of them at a time', (got, stack(page)), ([True] * 4, []))
     for style in ('listbox', 'popupmenu'):
         check(f'a {style} of 200,000 items lists them', await shown(f"uicontrol(figure, 'Style', '{style}', 'String', s, 'Units', 'normalized', 'Position', [0 0 0.5 1]);",
                                                                      f"{WIN}.el.querySelectorAll('select option').length"), (200000, []))

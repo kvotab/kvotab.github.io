@@ -7,6 +7,10 @@
                                          # beside=page: in that page's storage)
     await wait_engine(page)              # until PL.engine is ready (or failed)
     value = await page.ev('js expression, may return a promise')
+    value = await until(page, 'js expression', 5)
+                                         # its value once that counts as true,
+                                         # None (and a line that says so) when
+                                         # it did not within 5 s
     await page.shot('file.png')
     await page.close()
 
@@ -21,6 +25,7 @@ on those ports (see README.md).
 """
 import asyncio
 import base64
+import contextvars
 import json
 import os
 import sys
@@ -31,6 +36,9 @@ import websockets
 HTTP = int(os.environ.get('PYLAB_HTTP_PORT', '8811'))
 CDP = int(os.environ.get('PYLAB_CDP_PORT', '9311'))
 BASE = f'http://127.0.0.1:{HTTP}'
+
+
+OPENED = contextvars.ContextVar('opened', default=None)   # the pages opened by the part of a suite that runs
 
 
 class Page:
@@ -45,6 +53,9 @@ class Page:
         self.drags = []       # the drags Chrome intercepts (Input.dragIntercepted), for drag_to()
         self.ctx = None       # the browser context of a page opened with own=True
         self.handlers = {}    # a method's name -> async handler(params), for other events (Fetch.requestPaused)
+        self.closed = False
+        if OPENED.get() is not None:
+            OPENED.get().append(self)
 
     async def call(self, method, params=None, session=None, timeout=120):
         self.n += 1
@@ -91,6 +102,8 @@ class Page:
         """Evaluate in the page; promises are awaited; the value comes back
         as JSON. An exception comes back as a string 'EXCEPTION: ...'."""
         r = await self.call('Runtime.evaluate', {'expression': expr, 'returnByValue': True, 'awaitPromise': True}, session=self.sid, timeout=timeout)
+        if 'reference chain' in r.get('error', {}).get('message', ''):
+            raise TypeError(f'an object that holds itself does not come over from the page: ask for what is wanted of it in {expr[:200]}')
         res = r.get('result', {})
         if 'exceptionDetails' in res:
             return 'EXCEPTION: ' + str(res['exceptionDetails'].get('exception', {}).get('description', ''))[:600]
@@ -142,6 +155,7 @@ class Page:
         await self.call('Input.dispatchKeyEvent', {'type': 'keyUp', **base}, session=self.sid)
 
     async def close(self):
+        self.closed = True
         try:
             await self.call('Target.closeTarget', {'targetId': self.tid}, timeout=10)
             if self.ctx:
@@ -175,14 +189,31 @@ async def open_page(url, width=1500, height=950, dark=False, mobile=False, own=F
     return page
 
 
+async def until(page, expr, secs=30):
+    """The value of expr as soon as that counts as true, asked for ten times a second; None when it did not in time,
+    which is said: a wait in vain takes long, and what is checked after it may not be what the test means."""
+    for _ in range(int(secs * 10)):
+        v = await page.ev(expr)
+        if v == {}:
+            raise TypeError(f'an element does not come over from the page, only {{}}: ask for !!(...) in {expr[:200]}')
+        if v and not (isinstance(v, str) and v.startswith('EXCEPTION')):
+            return v
+        await asyncio.sleep(0.1)
+    print(f'      waited {secs} s in vain for {expr[:200]}')
+    return None
+
+
 async def wait_engine(page, seconds=240):
     """Wait until the Python engine is ready or has failed; return its state."""
     st = None
     for _ in range(int(seconds * 2)):
         st = await page.ev('window.PL && PL.engine && PL.engine.state')
         if st in ('ready', 'error'):
-            return st
+            break
         await asyncio.sleep(0.5)
+    if st != 'ready':
+        said = await page.ev("window.PL && PL.app ? [PL.app.stateEl, PL.app.statusText, PL.app.cmd.out].map((e) => e.textContent.slice(-400)).join(' / ') : document.body.innerText.slice(0, 200)")
+        print(f'      the engine did not start; the page says: {said!r}')
     return st
 
 
@@ -231,9 +262,17 @@ async def run_parts(parts, check, run=None):
     async def one(name):
         async with gate:
             print(f'-- {name}', flush=True)
+            mine = []
+            OPENED.set(mine)
             try:
                 await (run(name) if run else parts[name]())
             except Exception as e:  # noqa: BLE001
                 check(f'{name}: ran to its end', f'{type(e).__name__}: {e}', 'no exception')
+                for page in mine:   # (left open they would go on loading beside the parts that come after)
+                    if not page.closed:
+                        try:
+                            await page.close()
+                        except Exception as left:  # noqa: BLE001
+                            print(f'      a page of {name} was not closed: {type(left).__name__}: {left}')
     await asyncio.gather(*(one(name) for name in args or parts))
     return check.done()

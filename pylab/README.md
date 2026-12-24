@@ -51,6 +51,7 @@ git sparse-checkout add kompartment/src
 | `js/` | the desktop: the dock and its panels, the editor and debugger, the Variables view, the views of Find Files, the profiler and published pages, the figure windows, the Help browser and the property inspector, and the module worker that runs Pyodide (`pylab-worker.mjs`) |
 | `css/` | the desktop's style |
 | `data/pylab-docs/` | the Help browser's function pages: written in `src/`, then built by `tests/pylab_docs.py`, which runs every example in PyLAB and keeps what it prints and draws |
+| `scripts/gen-caret-face.py` | makes `PL Caret`, the font in `css/pylab.css` that has no letters, only an ascent and a descent: it centres the caret on the code in Safari |
 | `scripts/gen-vernertab.py` | writes `py/plab/vernertab.py`, the coefficients of the Verner pairs behind ode78 and ode89 |
 | `tests/` | the tests; [tests/README.md](tests/README.md) also maps where everything is in `py/plab/` |
 
@@ -62,6 +63,8 @@ python3 pylab/tests/test_matfile.py    # MAT-files: needs h5py too
 python3 pylab/tests/test-ui.py         # the desktop: needs a server and a headless Chrome
 python3 pylab/tests/test-ui-desk.py    # the Editor's and the desktop's aids, on the same server and Chrome
 python3 pylab/tests/test-ui-work.py    # variables, files and programs worked on, on the same server and Chrome
+python3 pylab/tests/test-ui-touch.py   # the page by finger and on a phone, on the same server and Chrome
+python3 pylab/tests/webkit.py 9331     # Safari's engine in Chrome's place, for the desktop's tests (on a Mac)
 node pylab/tests/test-desk.js          # the helpers under those aids: needs Node only
 ```
 

@@ -22,7 +22,7 @@
   'use strict';
   const PL = root.PL || (root.PL = {});
   const U = PL.util;
-  const { el } = U;
+  const { el, setText } = U;
 
   const UNIT_PX = { pixels: [1, 1], points: [4 / 3, 4 / 3], inches: [96, 96], centimeters: [96 / 2.54, 96 / 2.54], characters: [5, 13] };
   const MONO = 'ui-monospace, "IBM Plex Mono", Menlo, Consolas, monospace';
@@ -569,6 +569,8 @@
         }
         case 'uitable':
           e = el('div', { class: 'pl-uictl pl-uitable', tabindex: '-1' });
+          e.addEventListener('scroll', () => this.rowNames(rec), { passive: true });
+          new ResizeObserver(() => this.rowNames(rec)).observe(e);
           break;
         default:
           e = el('div', { class: 'pl-uictl' });
@@ -611,14 +613,14 @@
         case 'pushbutton':
         case 'togglebutton': {
           e.disabled = c.enable !== 'on';
-          rec.text.textContent = lines[0] ?? '';
+          setText(rec.text, lines[0]);
           setIcon(rec.img, c.cdata);
           if (style === 'togglebutton') e.setAttribute('aria-pressed', String((c.value || [])[0] === c.max));
           break;
         }
         case 'checkbox':
         case 'radiobutton':
-          rec.text.textContent = lines[0] ?? '';
+          setText(rec.text, lines[0]);
           rec.input.checked = (c.value || [])[0] === c.max;
           rec.input.disabled = c.enable !== 'on';
           break;
@@ -633,7 +635,11 @@
           break;
         }
         case 'text': {
-          setKids(rec.text, lines.map((l) => el('div', null, l || ' ')));
+          const key = lines.join('\n');
+          if (key !== rec.textKey) {
+            rec.textKey = key;
+            setKids(rec.text, lines.map((l) => el('div', null, l || ' ')));
+          }
           setIcon(rec.img, c.cdata);
           break;
         }
@@ -666,7 +672,7 @@
         }
         case 'uipanel':
         case 'uibuttongroup': {
-          rec.title.textContent = c.title || '';
+          setText(rec.title, c.title || '');
           rec.title.hidden = !c.title;
           rec.title.style.color = color(c.fg, '#000');
           rec.title.style.background = color(c.bg, '#f0f0f0');      // the title cuts the border line
@@ -912,7 +918,7 @@
         case 'button':
         case 'statebutton':
         case 'togglebutton':
-          rec.text.textContent = c.text ?? '';
+          setText(rec.text, c.text);
           rec.img.hidden = !c.image;
           if (c.image) rec.img.src = c.image;
           e.disabled = c.enable !== 'on';
@@ -923,7 +929,7 @@
           break;
         case 'label':
         case 'hyperlink':
-          rec.text.textContent = c.text ?? '';
+          setText(rec.text, c.text);
           s.justifyContent = ha;
           s.alignItems = va;
           s.textAlign = c.halign || 'left';
@@ -971,14 +977,14 @@
         }
         case 'checkbox':
         case 'radiobutton':
-          rec.text.textContent = c.text ?? '';
+          setText(rec.text, c.text);
           rec.input.checked = !!c.value;
           rec.input.disabled = c.enable !== 'on';
           break;
         case 'switch': {
           const items = c.items || ['Off', 'On'];
-          rec.off.textContent = items[0] ?? '';
-          rec.on.textContent = items[1] ?? '';
+          setText(rec.off, items[0]);
+          setText(rec.on, items[1]);
           const on = (c.selected || [0])[0] === 1;
           rec.track.setAttribute('aria-checked', String(on));
           rec.track.disabled = c.enable !== 'on';
@@ -1132,13 +1138,14 @@
       const showCols = c.columnName === 'numbered' || (Array.isArray(c.columnName) && c.columnName.length);
       const fmt = (v) => (typeof v === 'number' ? (Number.isInteger(v) ? String(v) : String(+v.toFixed(4))) : String(v ?? ''));
       const t = el('table');
-      if (showCols) t.append(el('thead', null, el('tr', null, showRows ? el('th') : null, ...Array.from({ length: ncol }, (_, j) => el('th', { scope: 'col' }, colName(j))))));
+      if (showCols) t.append(el('thead', null, el('tr', null, showRows ? el('th', { class: 'corner' }) : null, ...Array.from({ length: ncol }, (_, j) => el('th', { scope: 'col' }, colName(j))))));
       const body = el('tbody');
+      const named = [];
       c.data.forEach((row, i) => {
         const tr = el('tr');
         if (c.striping && c.bg.length > 1) tr.style.background = color(c.bg[i % c.bg.length]);
         else if (c.bg.length) tr.style.background = color(c.bg[0]);
-        if (showRows) tr.append(el('th', { scope: 'row' }, rowName(i)));
+        if (showRows) { tr.append(el('th', { scope: 'row' }, rowName(i))); named.push(tr); }
         for (let j = 0; j < ncol; j++) {
           const v = row[j];
           const td = el('td');
@@ -1171,6 +1178,30 @@
       t.style.fontSize = `${fontPx(c)}px`;
       t.style.fontFamily = family(c.fontName);
       rec.el.replaceChildren(t);
+      rec.named = named;
+      rec.near = [0, 0];
+      requestAnimationFrame(() => this.rowNames(rec));
+    }
+
+    /* The names of a table's rows stay in view when it is scrolled sideways: those of the rows in sight, and of
+       many around them so that this is seldom done anew. (Where every row's did, a table of 20,000 took Safari
+       a second more to show, and a tenth of a second for each step of the wheel.) */
+    rowNames(rec) {
+      const rows = rec.named, e = rec.el;
+      if (!rows || !rows.length || !e.clientHeight) return;
+      // the first row that ends below y
+      const at = (y) => {
+        let a = 0, b = rows.length - 1;
+        while (a < b) { const m = (a + b) >> 1; if (rows[m].offsetTop + rows[m].offsetHeight > y) b = m; else a = m + 1; }
+        return a;
+      };
+      const first = at(e.scrollTop), last = at(e.scrollTop + e.clientHeight);
+      const [a, b] = rec.near;
+      if (first >= a && last < b) return;
+      const from = Math.max(0, first - 150), to = Math.min(rows.length, last + 151);
+      for (let i = a; i < b; i++) if (i < from || i >= to) rows[i].classList.remove('is-near');
+      for (let i = from; i < to; i++) if (i < a || i >= b) rows[i].classList.add('is-near');
+      rec.near = [from, to];
     }
 
     /* Where the containers are on the canvas (in its pixels), for the axes
@@ -1271,7 +1302,7 @@
       }));
     };
     if (filterSel) filterSel.addEventListener('change', () => show(dir));
-    const body = [pathEl, list, nameIn ? el('label', null, 'File name', nameIn) : null, filterSel ? el('label', null, 'Files of type', filterSel) : null];
+    const body = [pathEl, list, nameIn ? el('label', null, 'File', nameIn) : null, filterSel ? el('label', null, 'Files of type', filterSel) : null];
     const result = await U.dialog({
       title: req.title || (save ? 'Save as' : dirOnly ? 'Select a folder' : 'Open'),
       body,
@@ -1377,7 +1408,8 @@
     /* copygraphics, and print -dmeta or -dbitmap with no file: the figure to the clipboard, as its menu's Copy. */
     copyfig: async (app, req) => {
       const w = app.figures.wins.get(req.figure);
-      return w ? w.copyPicture() : false;
+      if (!w) return false;
+      return (await w.copyPicture()) || !!(await app.askCopy('figure', () => w.copyPicture()));
     },
   };
 

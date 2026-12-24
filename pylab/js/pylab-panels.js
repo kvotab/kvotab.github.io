@@ -253,7 +253,8 @@
         if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); this.step(ev.key === 'ArrowDown' ? 1 : -1, ev.shiftKey); }
         if (U.mod(ev) && (ev.key === 'a' || ev.key === 'A')) { ev.preventDefault(); this.sel = new Set(this.rows.map((r) => r.name)); this.render(); this.emit('selection', this.selected()); }
       });
-      // a block of cells pasted from a spreadsheet: a variable of its own
+      // a block of cells pasted from a spreadsheet: a variable of its own (told before, or Safari's Edit menu has no Paste here)
+      this.el.addEventListener('beforepaste', (ev) => ev.preventDefault());
       this.el.addEventListener('paste', (ev) => { ev.preventDefault(); this.app.pasteVariable(ev.clipboardData ? ev.clipboardData.getData('text/plain') : ''); });
       this.el.addEventListener('contextmenu', (ev) => {
         if (ev.target.closest('tr[data-name]')) return;
@@ -601,12 +602,12 @@
       else if (it.kind === 'image') this.app.previewImage(p);
       else if (/\.html?$/i.test(it.name)) this.app.openReport(p);
       else if (/\.xls[xm]$/i.test(it.name)) this.app.importFile(p);
-      else if (/\.zip$/i.test(it.name)) U.toast(`${it.name} is a ZIP file: right-click it and choose Unpack here.`, 5000);
+      else if (/\.zip$/i.test(it.name)) U.toast(`${it.name} is a ZIP file: ${U.menuPress().toLowerCase()} it and choose Unpack here.`, 5000);
       else this.app.openFile(p);
     }
 
     async rename(it) {
-      const name = await U.prompt('Rename', 'New name', it.name);
+      const name = await U.prompt('Rename', `Rename ${it.name} to`, it.name);
       if (!name || name === it.name) return;
       if (/[\/\\]/.test(name)) { U.toast('A name cannot hold a slash.'); return; }
       const from = U.joinPath(this.path, it.name), to = U.joinPath(this.path, name);

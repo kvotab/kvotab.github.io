@@ -3,12 +3,19 @@
 
    el(tag, attrs, ...children)     an element (attrs: class, style, on*,
                                    dataset, html, text, any attribute)
+   setText(node, text)             a text written again where it may be pressed
+   guardUndo(field)                the browser's undo kept from texts put in at once
+   plainSpaces(field)              two spaces typed kept from becoming a full stop
    Emitter                         on / off / emit
    icon(name, cls)                 an inline SVG icon (currentColor strokes)
    fileIcon(kind)                  a file's icon in a folder's list
    iconBtn(name, title, fn, opts)  a button with an icon only
    menu(x, y, items)               a context menu; items {label, kbd, title,
                                    action, disabled, checked}, '-' or {heading}
+   byFinger(ev)                    whether a press is a finger's (or a pen's)
+   takePress(ev, win)              the press by which a window is moved, kept from the browser
+   holdPresses()                   a finger held still made into a right-click
+   menuPress()                     what opens a menu here, in words
    dialog({title, body, buttons, onOpen, width})
                                    a modal; resolves with the button's value
    prompt, confirm, toast          a line asked for, a yes or no, a short note
@@ -20,7 +27,11 @@
    zip(entries)                    a ZIP file (a Blob) of files and folders
    bytesOf(b64), base64Of(bytes)   base64 to bytes and back
    hexOf(rgb), rgbOf(hex)          a colour [r g b] (0 to 1) and '#rrggbb'
-   PHONE, isPhone()                the width at which the desktop is a phone's
+   PHONE, isPhone()                the window in which the desktop is a phone's
+   keepScale()                     the page not enlarged by Safari at a field
+   aboveKeys(boxOf)                what is typed at kept above a phone's keyboard,
+   watchKeys(lineOf)               at once, and as the keyboard comes up
+   restKeys(win)                   the keyboard put away under a window that covers what is typed at
    commonStart(strings, fold)      the longest start they all share
    isMac, mod(ev), modName         the platform's command key
    basename, dirname, joinPath     paths
@@ -31,8 +42,13 @@
   'use strict';
   const PL = root.PL || (root.PL = {});
 
+  /* What a phone's keyboard does to a text of its own accord: a capital first, words put right, a contact offered. Here
+     names, numbers and code are typed, in the desktop's fields as in a program's: they stay as they are typed. */
+  const AS_TYPED = { autocapitalize: 'off', autocorrect: 'off', autocomplete: 'off' };
+
   function el(tag, attrs, ...kids) {
     const n = document.createElement(tag);
+    if (tag === 'input' || tag === 'textarea') attrs = Object.assign({}, AS_TYPED, attrs);
     if (attrs) {
       for (const [k, v] of Object.entries(attrs)) {
         if (v === undefined || v === null || v === false) continue;
@@ -51,6 +67,64 @@
       n.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
     }
     return n;
+  }
+
+  /* The text of a button, a tab or a title that is written again as things change: only when it is another,
+     and into the node that is there. Safari gives a button no click when the text under the pointer was put
+     in anew while it was held down (a field just left has a callback; a program draws in a loop). */
+  function setText(node, text) {
+    const t = node.firstChild, want = String(text ?? '');
+    if (!t || t.nodeType !== 3 || t.nextSibling) node.textContent = want;
+    else if (t.data !== want) t.data = want;
+  }
+
+  /* The browser's undo and redo in a field that also gets whole texts from the page (a line recalled in the
+     Command Window, an edit the Editor puts in at once). The steps a browser has from before such a text are
+     of another one, and applied to it they garble it. So undo goes back to the text put in, redo as far as
+     undo went, and no further. Such a text is noticed by itself: the field no longer holds what the browser's
+     last edit left. look() says so before an edit by execCommand, which tells the page only afterwards.
+     To be asked for after the field's own listeners: an undo that one of them makes itself is not the browser's. */
+  function guardUndo(field) {
+    let left = field.value, put = left, typed = false, undone = false, over = 0;
+    const look = () => { if (field.value !== left) { left = put = field.value; typed = undone = false; over = 0; } };
+    // by the keys the browser's undo does not begin
+    field.addEventListener('keydown', (ev) => {
+      const z = mod(ev) && !ev.altKey && (ev.key === 'z' || ev.key === 'Z');
+      const y = !isMac && ev.ctrlKey && !ev.altKey && !ev.shiftKey && (ev.key === 'y' || ev.key === 'Y');
+      if ((!z && !y) || ev.defaultPrevented) return;
+      look();
+      if (y || ev.shiftKey ? !undone : !typed) ev.preventDefault();
+    });
+    // by its menu it does: Safari then holds the step it was refused as one undone, and has it first at a redo
+    field.addEventListener('beforeinput', (ev) => {
+      look();
+      if (ev.inputType === 'historyUndo' && !typed) { ev.preventDefault(); over += 1; }
+      if (ev.inputType === 'historyRedo' && (over || !undone)) { ev.preventDefault(); over = Math.max(0, over - 1); }
+    });
+    field.addEventListener('input', (ev) => {
+      if (!ev.inputType) return;       // (the page's own event)
+      left = field.value;
+      if (ev.inputType === 'historyUndo') { undone = true; typed = left !== put; return; }
+      typed = true;
+      if (ev.inputType !== 'historyRedo') { undone = false; over = 0; }
+    });
+    return { look };
+  }
+
+  /* Two spaces typed are two spaces in a program. The keyboard of a phone, and a Mac's where its settings say so, makes
+     a full stop and a space of them: it puts one in place of the space before, which no key does (a full stop typed over
+     a space that was marked comes as insertText, and alone). */
+  function plainSpaces(field) {
+    field.addEventListener('beforeinput', (ev) => {
+      const both = ev.data === '. ' && /^insert(Replacement)?Text$/.test(ev.inputType);
+      if (!both && !(ev.data === '.' && ev.inputType === 'insertReplacementText')) return;
+      const { selectionStart: a, selectionEnd: b } = field;
+      if (field.value.slice(a, b) !== ' ') return;
+      ev.preventDefault();
+      field.setSelectionRange(b, b);
+      // (where the full stop comes alone, the space comes after it by itself)
+      if (both) document.execCommand('insertText', false, ' ');
+    });
   }
 
   class Emitter {
@@ -225,11 +299,15 @@
       m.append(b);
     }
     document.body.append(m);
-    const r = m.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    // (under the site's header, whose own menu button lies over everything)
+    const head = document.querySelector('body > header');
+    const least = Math.max(0, head ? head.getBoundingClientRect().bottom : 0) + 4;
+    m.style.maxHeight = `${vh - least - 4}px`;
+    const r = m.getBoundingClientRect();
     m.style.left = `${Math.max(4, Math.min(x, vw - r.width - 4))}px`;
-    m.style.top = `${Math.max(4, Math.min(y, vh - r.height - 4))}px`;
+    m.style.top = `${Math.max(least, Math.min(y, vh - r.height - 4))}px`;
     openMenu = m;
     setTimeout(() => {
       document.addEventListener('pointerdown', onAway, true);
@@ -238,6 +316,117 @@
     m.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
     return m;
   }
+
+  /* ---- a finger held still ------------------------------------------------------------ */
+  const HOLD_MS = 500;            // how long it is held before it is a right-click: a phone's own time
+  const HOLD_SLOP = 10;           // how far it may tremble meanwhile, in pixels
+  const SAME_PRESS_MS = 1200;     // the browser's own contextmenu this soon after ours is of the same press
+  const REST_MS = 400;            // how long after the finger is lifted nothing is marked
+  // where a finger held still is the browser's own: text to mark and paste, a link's menu
+  const HOLD_NOT = 'input, textarea, select, option, a[href]';
+
+  // a finger, or a pen, which a screen takes as one
+  const byFinger = (ev) => ev.pointerType === 'touch' || ev.pointerType === 'pen';
+
+  /* A window moved by its title: once it has gone from the place pressed, a browser drags or marks what lies there (a
+     tab, a file), and the window stops. So a mouse's press is not left to it, and the window has the keyboard as it
+     would have had from the press. */
+  function takePress(ev, win) {
+    if (byFinger(ev)) return;
+    ev.preventDefault();
+    win.focus({ preventScroll: true });
+  }
+
+  /* Makes a finger held still a right-click, everywhere in the page. Android's browsers send contextmenu for it
+     themselves; Safari on an iPhone or an iPad sends nothing, and what is on a right-click's menu alone (a file's
+     Download, Rename and Delete, a variable's, a breakpoint's condition) could not be had there at all. What
+     answers to a right-click answers to this one without knowing: a PointerEvent, and its pointerType says that
+     it is a finger's.
+
+     A listener that prevents it has opened a menu, and then the press is called off (pointercancel): what the
+     finger had begun is dropped, not finished, when it is lifted; and what a browser makes of a long press itself
+     (a click, a drag, a word marked with Copy and Look Up over it) is kept back until then. Where none did, the
+     press goes on as it was. */
+  function holdPresses() {
+    let held = null;              // the finger that is down and has not moved: its number, place, target and clock
+    let made = null;              // the right-click made of the last press: when, of which finger, and whether a menu came
+    let rest = 0;
+
+    const forget = () => { if (held) clearTimeout(held.clock); held = null; };
+    // (Safari marks the word under a finger held as long as ours, some of them just after it is lifted)
+    const resting = (on) => {
+      clearTimeout(rest);
+      document.documentElement.classList.toggle('pl-resting', on);
+      const sel = on ? window.getSelection() : null;
+      if (sel && !sel.isCollapsed) sel.removeAllRanges();
+    };
+    const send = (press, type, opts) => {
+      const ev = new PointerEvent(type, Object.assign({ bubbles: true, composed: true, view: window, clientX: press.x, clientY: press.y,
+        pointerId: press.id, pointerType: press.type, isPrimary: true }, opts));
+      press.target.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    const took = (press) => { send(press, 'pointercancel'); resting(true); };
+
+    const fire = () => {
+      const press = held;
+      held = null;
+      // (the Editor's margin, or a list that a program changes, may be drawn anew under the finger: what is there now)
+      if (!press.target.isConnected) press.target = document.elementFromPoint(press.x, press.y);
+      if (!press.target || press.target.closest(HOLD_NOT)) return;
+      made = { at: performance.now(), id: press.id, sending: true, taken: false };
+      made.taken = send(press, 'contextmenu', { cancelable: true, button: 2 });
+      made.sending = false;
+      if (made.taken) took(press);
+    };
+
+    const on = {
+      pointerdown(ev) {
+        // (a second finger makes it a gesture of two)
+        const alone = !held && ev.isPrimary;
+        forget();
+        made = null;
+        resting(false);
+        if (!byFinger(ev) || !alone || !ev.target.closest || ev.target.closest(HOLD_NOT)) return;
+        held = { id: ev.pointerId, type: ev.pointerType, x: ev.clientX, y: ev.clientY, target: ev.target, clock: setTimeout(fire, HOLD_MS) };
+      },
+      pointermove(ev) { if (held && ev.pointerId === held.id && Math.hypot(ev.clientX - held.x, ev.clientY - held.y) > HOLD_SLOP) forget(); },
+      pointerup(ev) {
+        if (held && ev.pointerId === held.id) forget();
+        if (made && made.taken && !made.sending && ev.pointerId === made.id) rest = setTimeout(resting, REST_MS, false);
+      },
+      // the browser's own takes the place of ours; after ours it is the same press again
+      contextmenu(ev) {
+        if (made && made.sending) return;
+        if (made && performance.now() - made.at < SAME_PRESS_MS) {
+          if (made.taken) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+          return;
+        }
+        const press = held;
+        if (!press) return;
+        forget();
+        press.target = ev.target;
+        made = { at: performance.now(), id: press.id, sending: false, taken: false };
+        setTimeout(() => { if (made && ev.defaultPrevented) { made.taken = true; took(press); } }, 0);
+      },
+      // (a click by the keyboard, or by a script, has no count)
+      click(ev) {
+        if (!made || !made.taken || !ev.detail) return;
+        made = null;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+      },
+      dragstart(ev) { if (made && made.taken) { ev.preventDefault(); ev.stopImmediatePropagation(); } },
+      // what scrolls under the finger has moved, whatever the finger did
+      scroll(ev) { if (held && ev.target.contains && ev.target.contains(held.target)) forget(); },
+    };
+    on.pointercancel = on.pointerup;
+    for (const [type, fn] of Object.entries(on)) window.addEventListener(type, fn, true);
+  }
+
+  /* What opens a thing's menu, in words that begin a sentence (by the main pointer: a laptop with a touch screen
+     has a mouse as well). */
+  const menuPress = () => (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 'Hold a finger on' : 'Right-click');
 
   /* ---- dialogs ---------------------------------------------------------------------- */
   /* onOpen(body, submit) once it is shown: submit() answers as the primary button does (a double-click on a
@@ -313,6 +502,7 @@
     document.body.append(t);
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.remove(), ms);
+    return t;
   }
 
   const store = {
@@ -500,9 +690,70 @@
   const hexOf = (rgb) => `#${rgb.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('')}`;
   const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
-  /* At this width and below the desktop is laid out for a phone (the groups stacked, the page scrolling). */
-  const PHONE = '(max-width: 760px)';
+  /* In a window this narrow, or as low as a phone's on its side, the desktop is laid out for a phone: the groups
+     stacked, the page scrolling (the style sheets ask the same question). */
+  const PHONE = '(max-width: 760px), (max-height: 480px) and (pointer: coarse)';
   const isPhone = () => typeof matchMedia === 'function' && matchMedia(PHONE).matches;
+
+  /* Keeps the page at its size when a field is tapped on an iPhone or an iPad. Safari there enlarges the page until the
+     field's text is 16 px high, and leaves it so: with the Editor's 13 px a fifth of the page is past the edge from then
+     on. maximum-scale=1 stops that and nothing else, since two fingers may always enlarge a page there; other browsers
+     would no longer let it be enlarged at all, so it is said to Apple's alone (an iPad calls itself a Macintosh). */
+  function keepScale() {
+    const { userAgent, maxTouchPoints } = navigator;
+    const apples = /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
+    const line = apples && document.querySelector('meta[name="viewport"]');
+    if (line && !/maximum-scale/.test(line.content)) line.content += ', maximum-scale=1';
+  }
+
+  /* ---- a phone's keyboard ------------------------------------------------------------- */
+  const KEYS_LEAST = 100;         // what covers less of the window than this is not a keyboard but a bar of the browser's
+  const KEYS_ROOM = 12;           // the room left between what is typed and the keyboard, in pixels
+  const KEYS_MS = 350;            // how long the browser is given to bring a field into sight itself
+  const TYPED = 'textarea, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=button])';
+
+  // whether a keyboard lies over the page (one that makes the page itself lower covers nothing)
+  const keysUp = () => {
+    const v = window.visualViewport;
+    return !!v && document.documentElement.clientHeight - v.height * v.scale >= KEYS_LEAST;
+  };
+
+  /* The page moved up by as much as the keyboard covers of a box { top, bottom }. Safari does that for a field that is
+     tapped and, most often, for a letter typed; not for a field the page goes to itself, nor for one that moves down
+     behind the keyboard, as the Command Window's line does with every output. A box higher than what is left of the
+     window keeps its top in sight. boxOf() is asked only while there is a keyboard. */
+  function aboveKeys(boxOf) {
+    if (!keysUp()) return;
+    const box = boxOf(), v = window.visualViewport, top = v.pageTop - window.scrollY;     // (top: where what is seen begins, as the box counts)
+    const under = box.bottom + KEYS_ROOM - (top + v.height), room = box.top - KEYS_ROOM - top;
+    if (under > 0 && room > 0) window.scrollBy(0, Math.min(under, room));
+  }
+
+  /* What is typed at kept above the keyboard as this comes up and as another field is gone to: lineOf(field) answers
+     with the box of the line typed at in a field of many lines (null: the whole field; a dialog comes up whole). */
+  function watchKeys(lineOf) {
+    const v = window.visualViewport;
+    if (!v) return;
+    let clock = 0;
+    const look = () => {
+      const f = document.activeElement;
+      if (!f || !f.matches(TYPED)) return;
+      const d = f.closest('.pl-dialog'), whole = d && d.getBoundingClientRect();
+      aboveKeys(() => (whole && whole.height + 2 * KEYS_ROOM < v.height ? whole : lineOf(f) || f.getBoundingClientRect()));
+    };
+    const soon = () => { clearTimeout(clock); if (keysUp()) clock = setTimeout(look, KEYS_MS); };
+    v.addEventListener('resize', soon);
+    document.addEventListener('focusin', soon);
+  }
+
+  /* A window that comes up over the field typed at takes the line out of sight, and with the page moved up for the
+     keyboard its own head too: the field is left, and the keyboard with it. */
+  function restKeys(win) {
+    const f = document.activeElement;
+    if (!keysUp() || !f || !f.matches(TYPED) || win.contains(f)) return;
+    const a = win.getBoundingClientRect(), b = f.getBoundingClientRect();
+    if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) f.blur();
+  }
 
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const mod = (ev) => (isMac ? ev.metaKey : ev.ctrlKey);
@@ -529,7 +780,7 @@
   }
 
   PL.util = {
-    el, Emitter, icon, fileIcon, iconBtn, menu, closeMenu, dialog, prompt, confirm, toast, suggest, store, download, zip,
-    bytesOf, base64Of, hexOf, rgbOf, PHONE, isPhone, commonStart, isMac, mod, modName, basename, dirname, joinPath, mstr, isName, fmtBytes,
+    el, setText, guardUndo, plainSpaces, Emitter, icon, fileIcon, iconBtn, menu, closeMenu, byFinger, takePress, holdPresses, menuPress, dialog, prompt, confirm, toast, suggest, store, download, zip,
+    bytesOf, base64Of, hexOf, rgbOf, PHONE, isPhone, keepScale, aboveKeys, watchKeys, restKeys, commonStart, isMac, mod, modName, basename, dirname, joinPath, mstr, isName, fmtBytes,
   };
 })(window);

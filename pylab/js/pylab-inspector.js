@@ -52,7 +52,7 @@
       this.msg = el('div', { class: 'pl-insp-msg', role: 'alert', hidden: '' });
       this.props = el('div', { class: 'pl-insp-props' });
       this.grip = el('div', { class: 'pl-figgrip', title: 'Drag to resize' });
-      this.el = el('div', { class: 'pl-figwin pl-inspector', role: 'dialog', 'aria-label': 'Property Editor', hidden: '' },
+      this.el = el('div', { class: 'pl-figwin pl-inspector', role: 'dialog', 'aria-label': 'Property Editor', tabindex: '-1', hidden: '' },
         this.titlebar, this.tree, this.head, this.find, this.msg, this.props, this.grip);
       this.el.addEventListener('pointerdown', () => this.raise(), true);
       this.el.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && ev.target === this.el) this.close(); });
@@ -287,7 +287,7 @@
         }
         case 'link': {
           const b = el('button', { type: 'button', class: 'pl-insp-link', id });
-          f.set = (q) => { b.textContent = q.value; b.disabled = q.link == null; };
+          f.set = (q) => { U.setText(b, q.value); b.disabled = q.link == null; };
           b.addEventListener('click', () => { if (f.p.link != null) this.load(f.p.link); });
           r.append(el('div', { class: 'v' }, b));
           break;
@@ -373,6 +373,7 @@
       let d = null;
       this.titlebar.addEventListener('pointerdown', (ev) => {
         if (ev.target.closest('button')) return;
+        U.takePress(ev, this.el);
         d = { x: ev.clientX, y: ev.clientY, l: this.el.offsetLeft, t: this.el.offsetTop };
         this.titlebar.setPointerCapture(ev.pointerId);
       });
