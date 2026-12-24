@@ -22,6 +22,8 @@ import { estimate, MOST_BYTES, MOST_BYTES_ASKED, holdPrecision, slotName } from 
 import { describeCorrelation } from '../domain/correlate.js';
 import { coresRow } from './cores.js';
 import { dialogInfo } from './dialoginfo.js';
+import { readRanges, typedNumber } from './readnum.js';
+import { percentOf } from '../domain/distribution.js';
 
 /** A duration a person would say out loud. */
 export function howLong(ms) {
@@ -336,7 +338,7 @@ export function openProbabilisticDialog({
 					type: 'text', className: 'mono', value: String(get()), spellcheck: false,
 				});
 				input.addEventListener('change', () => {
-					const v = Number(input.value);
+					const v = typedNumber(input.value);
 					if (Number.isFinite(v)) { set(v); modal.refresh(); } else input.value = String(get());
 				});
 				return el('div', { className: 'pdf-row' },
@@ -408,7 +410,7 @@ export function openProbabilisticDialog({
 					all.addEventListener('click', () => { varied = new Set(everything); modal.refresh(); });
 					const none = el('button', { type: 'button', className: 'ghost' }, 'None');
 					none.addEventListener('click', () => { varied = new Set(); modal.refresh(); });
-					body.append(el('div', { className: 'pdf-row pdf-row-wide' },
+					body.append(el('div', { className: 'pdf-row pdf-row-wide is-line' },
 						el('label', {}, 'Varying'), search, all, none));
 
 					const list = el('div', { className: 'prob-list' });
@@ -453,7 +455,7 @@ export function openProbabilisticDialog({
 					const rInput = (c) => {
 						const r = el('input', { type: 'text', className: 'mono corr-r', value: String(c.r ?? 0.8) });
 						r.addEventListener('change', () => {
-							const v = Number(r.value);
+							const v = typedNumber(r.value);
 							if (Number.isFinite(v) && v >= -1 && v <= 1) c.r = v; else r.value = String(c.r);
 						});
 						return r;
@@ -493,7 +495,7 @@ export function openProbabilisticDialog({
 						correlations.push({ group: groupable[0], r: 0.9 });
 						modal.refresh();
 					});
-					body.append(list, el('div', { className: 'pdf-row' }, addPair, addGroup));
+					body.append(list, el('div', { className: 'pdf-row is-line' }, addPair, addGroup));
 					body.append(el('p', { className: 'prob-more' },
 						'Rank (Spearman) correlations. A set that no real inputs could have — A with B '
 						+ 'at 0.9, B with C at 0.9, A with C at −0.9 — is moved to the nearest one that '
@@ -624,11 +626,12 @@ export function openReplayDialog({ iterations, seed, suggested = 1, onRun }) {
 		build: (body) => {
 			const input = el('input', { type: 'text', className: 'mono', value: String(which) });
 			input.addEventListener('change', () => {
-				const v = Math.round(Number(input.value));
+				const v = Math.round(typedNumber(input.value));
 				if (Number.isFinite(v) && v >= 1 && v <= iterations) which = v; else input.value = String(which);
 			});
 			body.append(el('div', { className: 'pdf-row' },
-				el('label', {}, `Realisation (1–${iterations.toLocaleString()})`), input));
+				// Joined on both sides, so that the two of a range stay on one line.
+				el('label', {}, `Realisation (1\u2060–\u2060${iterations.toLocaleString()})`), input));
 			body.append(el('p', { className: 'hint' },
 				'Rebuilt from the seed and the input names, not read back from the run: the same '
 				+ 'settings give the same draws, so this is that realisation to the last digit, and '
@@ -652,14 +655,31 @@ export function openReplayDialog({ iterations, seed, suggested = 1, onRun }) {
  */
 export function parseBands(text) {
 	const out = new Set([0.5]);
-	for (const part of String(text ?? '').split(/[,;]+/)) {
-		const m = part.trim().match(/^(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)$/);
-		if (!m) continue;
-		for (const v of [Number(m[1]) / 100, Number(m[2]) / 100]) {
-			if (v > 0 && v < 1) out.add(v);
-		}
+	for (const v of readRanges(text).pairs.flat()) {
+		if (v > 0 && v < 100) out.add(v / 100);
 	}
 	return [...out].sort((a, b) => a - b);
+}
+
+/**
+ * What the bands typed come to, in words: the ones that will be drawn, and why
+ * not the others. A band leaves as much out above as below, so of `10–80` there
+ * is nothing to draw, and that was nowhere said.
+ */
+export function describeBands(text) {
+	const { pairs, bad } = readRanges(text);
+	const drawn = bandPairs(parseBands(text)).map((pair) => pair.map(percentOf));
+	const has = (pair) => drawn.some((d) => d[0] === Math.min(...pair) && d[1] === Math.max(...pair));
+	const out = [drawn.length
+		? `Drawn: ${drawn.map((d) => d.join('–')).join(', ')} and the median.`
+		: 'No band to draw. Write them as pairs of percentages, 5–95, 25–75.'];
+	const uneven = pairs.filter((pair) => !has(pair)).map((pair) => pair.join('–'));
+	if (uneven.length) {
+		out.push(`${uneven.join(', ')} ${uneven.length > 1 ? 'are no bands' : 'is no band'}: `
+			+ 'one leaves as much out above as below, and more than nothing, as 5–95 does.');
+	}
+	if (bad.length) out.push(`${bad.map((w) => `'${w}'`).join(', ')} ${bad.length > 1 ? 'are not pairs' : 'is not a pair'}.`);
+	return out.join(' ');
 }
 
 /** The pairs a percentile list draws, outermost first: (p, 1−p) for each p below the median. */
@@ -676,7 +696,7 @@ export function bandPairs(percentiles) {
 
 /** The pairs as text, for the field. */
 export function bandsText(percentiles) {
-	return bandPairs(percentiles).map(([a, b]) => `${Math.round(a * 1000) / 10}–${Math.round(b * 1000) / 10}`).join(', ');
+	return bandPairs(percentiles).map(([a, b]) => `${percentOf(a)}–${percentOf(b)}`).join(', ');
 }
 
 export function openBandsDialog({ percentiles, showMean = false, onApply }) {
@@ -688,8 +708,12 @@ export function openBandsDialog({ percentiles, showMean = false, onApply }) {
 		subtitle: 'Which percentiles the probabilistic bands are drawn at',
 		build: (body) => {
 			const input = el('input', { type: 'text', className: 'mono', value: text, placeholder: '5–95, 25–75' });
-			input.addEventListener('input', () => { text = input.value; });
-			body.append(el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Pairs'), input));
+			const said = el('p', { className: 'hint', role: 'status' }, describeBands(text));
+			input.addEventListener('input', () => {
+				text = input.value;
+				said.textContent = describeBands(text);
+			});
+			body.append(el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Pairs'), input), said);
 			const box = el('input', { type: 'checkbox', checked: mean });
 			box.addEventListener('change', () => { mean = box.checked; });
 			body.append(el('div', { className: 'pdf-row' },

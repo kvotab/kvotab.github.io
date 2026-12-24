@@ -82,7 +82,7 @@ import { History, Recorder } from '../src/sim/history.js';
 import { firstCrossing, anyCrossing, crossingTolerance } from '../src/ode/core/events.js';
 import { FarfPath } from '../src/sim/farfield.js';
 import {
-	UndoStack, diff as textDiff, apply as textPatch, describe as describeStep,
+	UndoStack, broughtBack, diff as textDiff, apply as textPatch, describe as describeStep,
 	shapeOf, commonPrefix, commonSuffix,
 } from '../src/ui/undo.js';
 import * as im from '../src/domain/import.js';
@@ -2901,6 +2901,23 @@ test('a columns reply survives the run id moving on', async () => {
 	// on show where it is taken.
 	assert(messageIsCurrent({ type: 'materialized', id: deterministic }, nowRunning),
 		'the run brought over from its engine was dropped because another run had started');
+	// And where the inventory of the run on show went. After a sample the window
+	// said it was working the account out, and waited for ever.
+	assert(messageIsCurrent({ type: 'flows', id: deterministic, seq: 3 }, nowRunning),
+		'the account of the run on show was dropped because a sample had been made since');
+
+	// Every other answer of the kind, found where it is sent: one that says
+	// which question it answers (`seq`, `key`), or that the run it was asked
+	// about is gone, is matched to its question where it is taken, and the run
+	// in flight has nothing to do with it.
+	const { readFileSync } = await import('node:fs');
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	const answers = new Set([...worker.matchAll(/postMessage\(\{\s*type: '([a-z-]+)', id: msg\.id,(?=[^;]*?\b(?:seq|key|gone): )/g)].map((m) => m[1]));
+	for (const type of ['flows', 'holdings', 'profile', 'scene-flows', 'sums', 'scene-spread', 'prob-hist', 'prob-bands']) {
+		assert(answers.has(type), `the answer '${type}' was not found in the worker`);
+	}
+	const dropped = [...answers].filter((type) => !messageIsCurrent({ type, id: deterministic }, nowRunning));
+	assert(!dropped.length, `answers to a question somebody asked are dropped once another run has started: ${dropped}`);
 });
 
 test('a parameter given a distribution per scenario draws from the scenario that runs', async () => {
@@ -7308,7 +7325,7 @@ test('a nuclide the built-in table has never heard of can still be modelled', ()
 	try { run(model()); } catch (e) { caught = e; }
 	assert(caught, 'expected a model with no half-life to be refused');
 	assert(/Foo-1/.test(caught.message), caught.message);
-	assert(/Decay tab/.test(caught.message), caught.message);
+	assert(/under Radionuclides on the Index lists tab/.test(caught.message), caught.message);
 
 	// With one, it decays at exactly the rate given.
 	const p = model();
@@ -9634,12 +9651,13 @@ test('a solver setting does not rebuild the views made of blocks', async () => {
 	const { readFileSync } = await import('node:fs');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 
-	// Short on purpose, and each of the five affects only the solve -- the
-	// fifth, `split`, only how it is divided between cores.
+	// Short on purpose, and each of the six affects only the solve -- `split`
+	// only how it is divided between cores, and `min_change_time` how seldom
+	// the rates that follow the clock are worked out.
 	const list = /const SOLVE_ONLY_SETTINGS = new Set\(\[([^\]]*)\]\)/.exec(app)?.[1];
 	assert(list, 'SOLVE_ONLY_SETTINGS is gone');
 	const keys = [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort();
-	assert(keys.join() === 'abstol,non_negative,rtol,solver,split', keys.join());
+	assert(keys.join() === 'abstol,min_change_time,non_negative,rtol,solver,split', keys.join());
 	// The ones that must *not* be in it, each because it changes what is
 	// drawn: the time unit re-derives every flux unit, the scenario changes
 	// which value an indexed block reads, and the span moves the saved-times
@@ -10792,7 +10810,7 @@ test('a run an engine holds is read an output at a time in its worker, never mad
 		&& /const columns = await seriesOf\(last, indices\);/.test(worker)
 		&& /this\.listed \?\?= this\.page\.outputs \?\? new PackedOutputs\(this\.page\.byBlock\);/.test(
 			readFileSync(new URL('../src/worker/engine-results.js', import.meta.url), 'utf8')), 'a worker makes the list whole');
-	assert((app.match(/labelIndex\(/g) ?? []).length === 6 && /const at = labelIndex\(view\.outputs\);/.test(app)
+	assert((app.match(/labelIndex\(/g) ?? []).length === 10 && /const at = labelIndex\(view\.outputs\);/.test(app)
 		&& /const key = r\.outputs \?\? r;\s+let o = orderCache\.get\(key\);/.test(app)
 		&& /const key = r\.outputs \?\? r;\s+let m = blockSeriesCache\.get\(key\);/.test(app), 'a label index is made at every drawing');
 });
@@ -12687,8 +12705,10 @@ test('a diagram can be saved as a picture', async () => {
 	assert(/label: 'Save as picture',\n\t\t\t\ttitle:/.test(graph),
 		'the item is not at the top level of the canvas menu');
 	assert(/onPick: \(\) => this\.savePicture\(kind\)/.test(graph), 'nothing saves anything');
+	const made = /\n\tpicture\(\) \{([\s\S]*?)\n\t\}/.exec(graph)?.[1];
+	assert(made && /drop: \[this\.overlay\]/.test(made), 'the overlay is exported');
 	const save = /async savePicture\(kind\) \{([\s\S]*?)\n\t\}/.exec(graph)?.[1];
-	assert(save && /drop: \[this\.overlay\]/.test(save), 'the overlay is exported');
+	assert(save && /const made = this\.picture\(\);/.test(save), 'what is saved is not the picture that is made');
 	assert(save && /nothing on this diagram to make a picture of/.test(save),
 		'an empty diagram exports an empty file rather than saying so');
 
@@ -12930,8 +12950,8 @@ test('the selection on the diagram and in the tree takes sub-systems', async () 
 		'nothing warns that a sub-system takes its contents');
 	assert(/ed\.deleteSelection\(this\.project, names\)/.test(graph),
 		'the diagram cannot delete a sub-system');
-	assert(/this\.hooks\.onConfirm/.test(graph) && /onConfirm: \(question\)/.test(app),
-		'deleting a sub-system does not ask first');
+	// That deleting one asks first is in ./asking.js.
+	assert(/onAskYes: askYes,/.test(app), 'the diagram has nobody to ask');
 });
 
 test('a sub-system can be moved into another one', async () => {
@@ -14501,9 +14521,11 @@ test('an index chip is dragged to another place, or moved from the keyboard, as 
 	const ix = readFileSync(new URL('../src/ui/indexlists.js', import.meta.url), 'utf8');
 	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
 	const wire = /function wireMoves\(chips, project, list, hooks\) \{([\s\S]*?)\n\}\n/.exec(ix)?.[1] ?? '';
-	assert(/if \(list\.indices\.length > 1\) wireMoves\(chips, project, list, hooks\);/.test(ix)
-		&& /if \(derived\) return box;\n[^\n]*\n\tif \(list\.indices\.length > 1\) wireMoves/.test(ix),
-	'the chips cannot be moved, or a list worked out from the model can');
+	assert(/const moves = !derived && list\.indices\.length > 1 \? wireMoves\(chips, project, list, hooks\) : null;/.test(ix),
+		'the chips cannot be moved, or a list worked out from the model can');
+	// And from the chip's menu, which a list worked out from the model has none of.
+	assert(/if \(derived\) \{[\s\S]{0,240}?continue;\n\t\t\}/.test(ix) && /items: indexItems\(project, list, idx, hooks, \{ use, rename, remove, moves \}\),/.test(ix),
+		'a chip has no menu, or one of a list that is worked out has');
 	// From a chip's name with the left button and not Ctrl, the Mac's
 	// right-click, nor a finger; a press that moves less than the slack is a
 	// click, which switches the index, and the click a drag's release brings
@@ -14519,9 +14541,11 @@ test('an index chip is dragged to another place, or moved from the keyboard, as 
 	// The keyboard moves it a place at a time and stays on it; the move is a
 	// step to undo with a name of its own.
 	assert(/if \(!ev\.altKey \|\| ev\.ctrlKey \|\| ev\.metaKey \|\| ev\.shiftKey \|\| drag\) return;/.test(wire)
-		&& /move\(wrap\.dataset\.index, earlier \? self - 1 : self \+ 2, shown\);/.test(wire), 'no keyboard way to move one');
-	assert(/if \(!ed\.moveIndex\(project, list\.name, name, to\.before\)\) return false;/.test(wire)
-		&& /refocus = \{ list: list\.name, index: name \};\n\t\thooks\.onChange\?\.\(\{ label: `Move \$\{name\} in \$\{list\.name\}` \}\);\n\t\trefocus = null;/.test(wire),
+		&& /return self >= 0 && move\(name, earlier \? self - 1 : self \+ 2, shown\);/.test(wire)
+		&& /step\(wrap\.dataset\.index, earlier\);/.test(wire), 'no keyboard way to move one');
+	assert(/if \(!ed\.moveIndex\(project, list\.name, name, before\)\) return false;/.test(wire)
+		&& /changedAt\(list, name, hooks, \{ label: `Move \$\{name\} in \$\{list\.name\}` \}\);/.test(wire)
+		&& /function changedAt\(list, name, hooks, opts\) \{\n\trefocus = \{ list: list\.name, index: name \};\n\thooks\.onChange\?\.\(opts\);\n\trefocus = null;\n\}/.test(ix),
 	'a drop does not move it, or is not a step of its own');
 	assert(/if \(refocus\?\.list === picked\) \{/.test(ix), 'the keyboard is lost with the panel');
 	// The hand over the pane while a chip is carried, and no text picked up.
@@ -18875,6 +18899,55 @@ test('the first chain edit materialises the built-ins instead of erasing them', 
 		'a stated chain list should not grow a pair on its own');
 });
 
+test('the decay pairs shown, and written down by the first edit, are the ones a run uses', async () => {
+	// Through a nuclide that is switched off, as through one the model does
+	// not carry; not through one that outlives the ceiling; and however the
+	// file spells its indices. What is not in force here would begin to count,
+	// or what is would stop, because some other pair was edited.
+	const of = (pairs) => pairs.map((c) => `${c[0]}>${c[1]}`).sort().join(' ');
+	const inARun = (m) => {
+		const { names, parents } = new Project(structuredClone(m)).decayModel();
+		return of(parents.flatMap((ps, i) => ps.map((p) => [names[p.index], names[i]])));
+	};
+	const model = (nuclides, more = {}) => {
+		const m = { nuclides, compartments: [{ name: 'C', initial: '1' }], simulation: { start_time: 0, end_time: 1, ...more } };
+		ed.materialiseShorthand(m);
+		return m;
+	};
+	const cs = ['Cs-137', 'Ba-137m'];
+	const check = (m, want, what) => {
+		assert(of(ed.effectiveChains(m)) === want, `${what}: shown ${of(ed.effectiveChains(m))}`);
+		assert(inARun(m) === want, `${what}: the run has ${inARun(m)}`);
+		ed.setDecayRatio(m, ...cs, 0.9);
+		assert(m.chains && of(m.chains) === want && inARun(m) === want, `${what}: after another pair was edited, ${inARun(m)}`);
+	};
+	const off = model(['U-238', 'U-234', 'Th-230', ...cs]);
+	assert(of(ed.effectiveChains(off)) === 'Cs-137>Ba-137m U-234>Th-230 U-238>U-234', of(ed.effectiveChains(off)));
+	ed.setIndexEnabled(off, 'Radionuclides', 'U-234', false);
+	check(off, 'Cs-137>Ba-137m U-238>Th-230', 'a nuclide switched off');
+	assert(of(ed.effectiveChains(model(['U-236', 'Ra-228', ...cs]))) === 'Cs-137>Ba-137m U-236>Ra-228', 'without a ceiling');
+	check(model(['U-236', 'Ra-228', ...cs], { decay_ceiling: 1e10 }), 'Cs-137>Ba-137m', 'a ceiling');
+	const plain = {
+		index_lists: [
+			{ name: 'Contaminants', for_contaminants: true, indices: ['U-234', 'Th-230', ...cs] },
+			{ name: 'Radionuclides', for_nuclides: true, sub_set_of: 'Contaminants', indices: ['U-234', 'Th-230', ...cs] },
+		],
+		compartments: [{ name: 'C', initial: '1', index_lists: ['Radionuclides'] }],
+		simulation: { start_time: 0, end_time: 1 },
+	};
+	ed.materialiseShorthand(plain);
+	check(plain, 'Cs-137>Ba-137m U-234>Th-230', 'indices written as plain names');
+	// And back: worked out again, they follow the nuclides, the one switched
+	// off while they were written down among them.
+	ed.setIndexEnabled(off, 'Radionuclides', 'U-234', true);
+	assert(of(ed.effectiveChains(off)) === 'Cs-137>Ba-137m U-238>Th-230', 'the pairs written down follow the nuclides');
+	ed.resetDecayChains(off);
+	assert(!('chains' in off) && inARun(off) === 'Cs-137>Ba-137m U-234>Th-230 U-238>U-234', `worked out again: ${inARun(off)}`);
+	const { readFileSync } = await import('node:fs');
+	const lists = readFileSync(new URL('../src/ui/indexlists.js', import.meta.url), 'utf8');
+	assert(/if \(stated\) \{[^]*?'Work them out again'\);[^]*?ed\.resetDecayChains\(project\);/.test(lists), 'the page has no way back');
+});
+
 test('chain edits: ratio, removal, loops and bad ratios', () => {
 	const m = { compartments: [{ name: 'C' }] };
 	ed.addMaterialIndexList(m, { nuclides: ['A1', 'B1', 'C1'] });
@@ -20642,7 +20715,8 @@ test('a run on the model: one switch for the diagram and the grid, a strip each,
 	// On the grid its width is said in pixels, a frame after the panel's size
 	// is reported: written in the observer's own turn, the browser raises an
 	// error on the window.
-	assert(/new ResizeObserver\(\(\) => \{\n\t\t\tif \(owed\) return;\n\t\t\towed = requestAnimationFrame\(\(\) => \{/.test(app), 'the strip’s width is written while sizes are being reported');
+	assert(/new ResizeObserver\(\(\) => \{\n\t\tif \(owed\) return;\n\t\towed = requestAnimationFrame\(\(\) => \{/.test(fn(app, 'tellSeen')), 'the strip’s width is written while sizes are being reported');
+	assert(/\n\ttellSeen\(\$\('#panel-matrix'\)\);/.test(app) && /#panel-matrix > \.holdings-bar \{[^}]*max-width: var\(--seen, 100%\);/.test(css), 'the strip is as wide as the grid');
 });
 
 test('the Jacobian check says what it could not judge, and stays affordable', async () => {
@@ -22027,8 +22101,9 @@ test('the chart draws its axes the way the model says, and saves a change with i
 		&& /modelChanged\(\{ layoutOnly: true, label: 'Change the chart’s scales' \}\)/.test(menu),
 	'the scale menu does not write to the model');
 	const travel = /function timeTravel\(back\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
-	assert(/JSON\.stringify\(ed\.chartScales\(state\.raw\)\) !== scalesWere\) renderChart\(\);/.test(travel),
-		'undoing a change of scale leaves the chart as it was');
+	assert(/const drawnFrom = \(\) => JSON\.stringify\(\[ed\.chartScales\(state\.raw\), referencesOf\(state\.raw\)\]\);/.test(travel)
+		&& /if \(drawnFrom\(\) !== drawnWere\) \{/.test(travel) && /renderChart\(\);/.test(travel),
+	'undoing a change of scale, or of a limit, leaves the chart as it was');
 
 	// And no example with a state that may go negative opens on a log value
 	// axis, which cannot draw it.
@@ -22306,8 +22381,8 @@ test('a mistyped name is offered the names it was probably meant to be, and the 
 	assert(/function fixMistypedName\(p, fix, to\) \{\n\tif \(!applyNameFix\(state\.raw, p\.where, p\.field, p\.index, fix, to\)\)[\s\S]*?modelChanged\(\{ label:/.test(app),
 		'the strip’s fix is not an edit');
 	const inspector = readFileSync(new URL('../src/ui/inspector.js', import.meta.url), 'utf8');
-	assert(/const fix = error \? fixFor\(project, error, qname, \{ self, locals \}\) : null;/.test(inspector), 'the settings window offers no fix');
-	assert(/const next = replaceName\(get\(\), fix\.written, to, \{ call: fix\.call \}\);\n\t\t\t\tinput\.value = next;\n\t\t\t\tset\(next\);\n\t\t\t\thooks\.onChange/.test(inspector),
+	assert(/const fix = error \? fixFor\(project, error, qname, \{ self, locals, equation: get\(\) \}\) : null;/.test(inspector), 'the settings window offers no fix');
+	assert(/const next = fixedEquation\(get\(\), fix, to\);\n\t\t\t\tinput\.value = next;\n\t\t\t\tset\(next\);\n\t\t\t\thooks\.onChange/.test(inspector),
 		'the settings window’s fix is not an edit');
 });
 
@@ -27027,6 +27102,7 @@ await (async () => {
 			'expression:Ends', 'function:Zero', 'expression:Calls_nothing', 'expression:Reads_path',
 			'expression:Reads_that', 'distribution:k', 'distribution:Kd', 'correlation group:grouped',
 			'distribution:Spread', 'derived numbers:1 number(s)', 'correlation:1 pair(s)',
+			'limits and measured data:2 of them',
 		]) {
 			assert(skipped.has(key), `${key} is not named: ${[...skipped.keys()].join(', ')}`);
 		}
@@ -34510,10 +34586,12 @@ test('a gesture on the diagram can be abandoned, and costs one render', async ()
 	assert(changed && /this\._renders === before/.test(changed),
 		'an edit renders unconditionally as well as through the host');
 	// A resize moves nothing in the diagram, so it repaints the view and no
-	// more -- noting the size, which says what is in view.
+	// more -- noting the size, which says what is in view. A phone turned on
+	// its side shows the whole of what it showed the whole of.
 	const resized = /new ResizeObserver\(\(\) => \{([\s\S]*?)\n\t\t\}\);/.exec(graph)?.[1] ?? '';
-	assert(/if \(this\.project\) this\._applyView\(\);/.test(resized) && !/render\(/.test(resized),
-		'a resize still rebuilds the whole diagram');
+	assert(/if \(!this\.project\) return;/.test(resized)
+		&& /if \(turned && isCompact\(\) && this\._wholeIn\(was\)\) this\.fit\(\);\n\t+else this\._applyView\(\);/.test(resized)
+		&& !/render\(/.test(resized), 'a resize still rebuilds the whole diagram');
 	// And the influence topology is not re-derived per pointer move.
 	assert(/this\._influenceCache \?\?= ed\.influences\(this\.project\)/.test(graph),
 		'every redraw re-tokenises the model');
@@ -37662,7 +37740,7 @@ test('a run is written in the shape the result browser reads', async () => {
 		'the estimate is not what the export costs');
 	// Counted over every scenario run beside the selected one, since each
 	// adds a column per series to the file.
-	assert(/if \(!confirmHugeExport\(cols\.length \* \(beside\.length \+ 1\), r\.t\.length\)\) return null;/.test(app)
+	assert(/if \(!await confirmHugeExport\(cols\.length \* \(beside\.length \+ 1\), r\.t\.length\)\) return null;/.test(app)
 		&& (app.match(/const made = await exportColumns\(idx, /g) ?? []).length === 2,
 		'only one of the two exports asks');
 	assert(/const HUGE_EXPORT = 512 \* 1024 \* 1024;/.test(app), 'no threshold');
@@ -38608,6 +38686,35 @@ test('a sweep of the colour picker is one step', () => {
 	m3.compartments[0].color = '#111111';
 	s3.record(m3, null, { coalesce: 'c' });
 	assert(!s3.canUndo, 'a sweep that went nowhere left a step to undo');
+});
+
+test('what a step brings back is what it was about: a sub-system for all that is in it', () => {
+	const model = () => structuredClone({
+		name: 'M', systems: ['Near', 'Near.Inner', 'Far'],
+		compartments: [{ name: 'Lake' }, { name: 'Rock', system: 'Near' }, { name: 'Clay', system: 'Near.Inner' }, { name: 'Sea', system: 'Far' }],
+		transfers: [{ name: 'Down', from: 'Lake', to: 'Near.Rock', rate: '1' }],
+	});
+	/** An edit, and what undoing and doing it again bring back. */
+	const step = (change) => {
+		const [was, now] = [model(), model()];
+		change(now);
+		const said = (list) => list.map((b) => `${b.kind} ${b.name}`).join(', ');
+		return `${said(broughtBack(now, was))} | ${said(broughtBack(was, now))}`;
+	};
+	const is = (got, want) => assert(got === want, `${got}, not ${want}`);
+	// Deleted or renamed whole, it comes back whole, with the transfer that went with it left out.
+	is(step((m) => ed.deleteSelection(m, ['Near'])), 'system Near | ');
+	is(step((m) => ed.renameSystem(m, 'Near', 'Close')), 'system Near | system Close');
+	is(step((m) => ed.deleteSelection(m, ['Near.Inner'])), 'system Near.Inner | ');
+	// What was picked beside it is beside it.
+	is(step((m) => ed.deleteSelection(m, ['Near', 'Lake'])), 'system Near, compartment Lake | ');
+	// Blocks moved into a new one are what comes back out of it.
+	is(step((m) => ed.moveIntoNewSystem(m, ['Lake'], 'Deep')), 'compartment Lake | system Deep');
+	// A compartment without the transfer that went with it; the transfer where it is all there is.
+	is(step((m) => ed.deleteSelection(m, ['Lake'])), 'compartment Lake | ');
+	is(step((m) => ed.deleteSelection(m, ['Down'])), 'transfer Down | ');
+	// And an edit that took nothing away brings nothing back.
+	is(step((m) => { m.compartments[0].initial = '3'; }), ' | ');
 });
 
 test('recording clears what was undone', () => {
@@ -41047,7 +41154,7 @@ test('waste packages are drawn, edited and described like the block they are, an
 	assert(/waste_package: \(\) => ed\.addWastePackage\(this\.project, \{ at, system \}\)/.test(graph));
 	assert(/ed\.RELEASING\.has\(ed\.findBlock\(this\.project, from\)\?\.kind\)/.test(graph), 'the one-release rule is not shared');
 	assert(/nothing flows into them, `\n\s*\+ `their release comes out\./.test(graph), 'a drop onto the block is not refused with a reason');
-	assert(/return truncate\(ed\.describeWaste\(n\.block\), 24\)/.test(graph), 'no subtitle');
+	assert(/if \(n\.kind === 'waste_package'\) return ed\.describeWaste\(n\.block\);/.test(graph), 'no subtitle');
 	const inspector = read('../src/ui/inspector.js');
 	assert(/'lookup', 'index_reduction', 'block_reduction', 'farfield', 'waste_package', 'event', 'parameter',/.test(inspector));
 	const panel = /if \(kind === 'waste_package'\) \{[\s\S]*?\n\t\}\n\n\tif \(kind === 'farfield'\)/.exec(inspector)?.[0] ?? '';
@@ -41396,7 +41503,7 @@ test('disruptive events are drawn, edited and described like the block they are'
 	assert(/for \(const d of p\.events \?\? \[\]\) push\(d, 'event'\);/.test(graph));
 	assert(/label: 'Event',[\s\S]*?onPick: \(\) => this\._addNodeAt\('event', at\)/.test(graph));
 	assert(/event: \(\) => ed\.addDisruption\(this\.project, \{ at, system \}\)/.test(graph));
-	assert(/return truncate\(ed\.describeDisruption\(n\.block\), 26\)/.test(graph));
+	assert(/if \(n\.kind === 'event'\) return ed\.describeDisruption\(n\.block\);/.test(graph));
 	const inspector = read('../src/ui/inspector.js');
 	const panel = /if \(kind === 'event'\) \{[\s\S]*?\n\t\}\n\n\tif \(kind === 'waste_package'\)/.exec(inspector)?.[0] ?? '';
 	for (const need of ["selectField('Happens'", 'ed.TIMING_KEYS[timing]', "checkField('Draw the occurrences", "className: 'dis-action'", 'ed.ACTION_LABEL[kd]', "'+ Action'", "row('Does', list",
@@ -42752,7 +42859,7 @@ test('a warning is amber in both themes, and every palette defines the same colo
 	};
 	const names = (text) => new Set((text.match(/^\t*(--[\w-]+):/gm) ?? [])
 		.map((l) => l.trim().replace(':', '')));
-	const light = names(blockAfter('\n:root {'));
+	const light = names(blockAfter('\n:root,\n.is-paper {'));
 	const systemDark = names(blockAfter('@media (prefers-color-scheme: dark)'));
 	const chosenDark = names(blockAfter('\n:root[data-theme="dark"] {'));
 	for (const n of systemDark) {
@@ -42814,7 +42921,7 @@ test('a warning is amber in both themes, and every palette defines the same colo
 		return ((h * 60) + 360) % 360;
 	};
 	const valueIn = (text, name) => new RegExp(`${name}:\\s*(#[0-9a-f]{6})`).exec(text)?.[1];
-	const lightBlock = blockAfter('\n:root {');
+	const lightBlock = blockAfter('\n:root,\n.is-paper {');
 	const warn = valueIn(lightBlock, '--warn');
 	const fill = valueIn(lightBlock, '--warn-fill');
 	const danger = valueIn(lightBlock, '--danger');
@@ -42932,7 +43039,7 @@ test('the second skin is tokens only, and defines the same ones in both modes', 
 		// component is one that has to be kept in step with app.css by hand,
 		// and will not be. The exception is the page-chrome inset, which is a
 		// layout fact about being embedded rather than a colour.
-		const palette = /^:root\[data-brand="[a-z]+"\](:not\(\[data-theme="light"\]\)|\[data-theme="dark"\])?$/;
+		const palette = /^:root\[data-brand="[a-z]+"\](:not\(\[data-theme="light"\]\)|\[data-theme="dark"\]| \.is-paper)?$/;
 		assert(palette.test(sel) || /data-chrome/.test(sel),
 			`a skin rule that is neither a palette nor the chrome inset: ${sel}`);
 	}
@@ -42953,7 +43060,7 @@ test('the second skin is tokens only, and defines the same ones in both modes', 
 	};
 	const names = (text) => new Set((text.match(/^\t*(--[\w-]+):/gm) ?? [])
 		.map((l) => l.trim().replace(':', '')));
-	const light = names(blockAfter(':root[data-brand="kvotab"] {'));
+	const light = names(blockAfter(':root[data-brand="kvotab"],\n:root[data-brand="kvotab"] .is-paper {'));
 	const systemDark = names(blockAfter('@media (prefers-color-scheme: dark)'));
 	const chosenDark = names(blockAfter(':root[data-brand="kvotab"][data-theme="dark"] {'));
 	assert(light.size > 15, `${light.size} tokens in the light skin`);
@@ -42995,9 +43102,9 @@ test('the second skin is tokens only, and defines the same ones in both modes', 
 		const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
 		return (hi + 0.05) / (lo + 0.05);
 	};
-	const appLight = /\n:root \{([\s\S]*?)\n\}/.exec(app)[1];
+	const appLight = /\n:root,\n\.is-paper \{([\s\S]*?)\n\}/.exec(app)[1];
 	for (const [label, block] of [
-		['light', blockAfter(':root[data-brand="kvotab"] {')],
+		['light', blockAfter(':root[data-brand="kvotab"],\n:root[data-brand="kvotab"] .is-paper {')],
 		['dark', blockAfter(':root[data-brand="kvotab"][data-theme="dark"] {')],
 	]) {
 		// A filled control carries a label, so its own ink has to be readable
@@ -43611,10 +43718,10 @@ test('a settings window stays where it is put, and can be moved and sized', asyn
 
 test('a scatter pairs the realisations, and its line is fitted to what is drawn', async () => {
 	const S = await import('../src/domain/sensitivity.js');
+	const { equationOf } = await import('../src/ui/scatterview.js');
 	const { readFileSync } = await import('node:fs');
 	const root = new URL('..', import.meta.url);
 	const worker = readFileSync(new URL('src/worker/sim-worker.js', root), 'utf8');
-	const view = readFileSync(new URL('src/ui/scatterview.js', root), 'utf8');
 	const app = readFileSync(new URL('src/ui/app.js', root), 'utf8');
 
 	// --- the fit -----------------------------------------------------------
@@ -43654,8 +43761,8 @@ test('a scatter pairs the realisations, and its line is fitted to what is drawn'
 
 	// The equation says which fit it is, because `y = a·x^b` and `y = a + b·x`
 	// are different claims.
-	assert(/y = .*·x\^/.test(view.match(/\? `y = [^`]*`/)?.[0] ?? ''), 'no power-law form');
-	assert(/y = \$\{fmtStat\(fit\.a\)\}/.test(view), 'no straight-line form');
+	assert(/^y = 5(\.0+)?·x\^3(\.0+)?$/.test(equationOf(logged)), `no power-law form: ${equationOf(logged)}`);
+	assert(/^y = 3(\.0+)? \+ 2(\.0+)?·x$/.test(equationOf(exact)), `no straight-line form: ${equationOf(exact)}`);
 
 	// --- the pairing -------------------------------------------------------
 	//
@@ -45597,7 +45704,7 @@ test('everything this tool writes is in one room, and everything a file holds is
 	// Each knew about some of the formats and none of them let you say which
 	// series.
 	const keys = KINDS.map((k) => k.key).join(' ');
-	assert(keys === 'model archive results realisations data log', keys);
+	assert(keys === 'model archive report results realisations data log', keys);
 	for (const k of KINDS) {
 		assert(k.formats.length, `${k.key} offers no format`);
 		assert(k.blurb, `${k.key} does not say what it is`);
@@ -45605,7 +45712,7 @@ test('everything this tool writes is in one room, and everything a file holds is
 	// Everything but a whole model is a list of named things, and each of
 	// those offers the list.
 	for (const k of KINDS) {
-		if (k.key === 'model' || k.key === 'archive' || k.key === 'log') continue;
+		if (['model', 'archive', 'report', 'log'].includes(k.key)) continue;
 		assert(k.picks, `${k.key} cannot be narrowed`);
 	}
 	assert(!/id="save-as"/.test(html), 'the old caret menu is still in the markup');
@@ -46215,7 +46322,7 @@ test('an optimised answer can be tried without being taken', async () => {
 	// *before* running anything, so reading it threw on the first click. It
 	// is also the only way an edit made since the last run is the one that
 	// gets optimised.
-	const open = /async function openOptimise\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	const open = /async function openOptimise\([^)]*\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(open, 'the optimiser cannot be opened');
 	assert(!/state\.project/.test(open), 'opening the optimiser reads state.project');
 	const ask = /function askVariables\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
@@ -47956,7 +48063,7 @@ test('whether to split is a setting, with an automatic choice that says why', as
 
 	// The setting is part of what a run is of, so changing it solves again.
 	const fp = readFileSync(new URL('../src/domain/fingerprint.js', import.meta.url), 'utf8');
-	assert(/'split',\n\];/.test(fp), 'the split setting is not in the fingerprint');
+	assert(/const SOLVE_SETTINGS = \[[^\]]*\n\t'split',\n/.test(fp), 'the split setting is not in the fingerprint');
 	// The worker decides from the built system, hands a failed split back to
 	// the whole model, and says in the run's statistics what it did.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
@@ -48665,7 +48772,8 @@ test('every (i) outside the Simulation section has something to say, and its lin
 			assert(!/\*[^*\s][^*]*\*/.test(prose), `${where}: italics the panel cannot show, in ${x}`);
 		}
 	};
-	for (const key of ['model', 'simulation', 'tree', 'information', 'indexlists', 'json', 'canvasbar', 'holdings', 'help']) {
+	for (const key of ['model', 'simulation', 'tree', 'information', 'indexlists', 'json', 'canvasbar', 'holdings', 'help',
+		'distribution', 'scatter']) {
 		for (const ctx of [{}, { systems: true, sample: true, picking: true }]) check(`panel:${key}`, panelTopic(key, ctx));
 	}
 	// The tree's says what is above it only when it is there.
@@ -48701,7 +48809,7 @@ test('the bar over the diagram opens the canvas menu’s own menus, and the menu
 	const menu = g._canvasMenu(at);
 	assert(labels(menu) === JSON.stringify(['Add here', 'Compartment', 'Expression', 'Parameter', 'Inflow',
 		'Other blocks', 'Sub-system', 'Group', '—', 'Paste', 'Import…', '—', 'Show', 'Add shape…', 'Save as picture',
-		'Canvas']), labels(menu));
+		'Copy as picture', 'Canvas']), labels(menu));
 	// Its submenus are the pieces the bar opens, so the two cannot drift.
 	const sub = (label) => menu.find((i) => i.label === label)?.items ?? [];
 	assert(labels(sub('Show')) === labels(g._showItems()), 'Show');
@@ -48711,7 +48819,7 @@ test('the bar over the diagram opens the canvas menu’s own menus, and the menu
 	assert(labels(sub('Canvas')) === labels(g._canvasItems()), 'Canvas');
 	const canvasbar = readFileSync(new URL('../src/ui/canvasbar.js', import.meta.url), 'utf8');
 	for (const piece of ['_inflowItems()', '_otherBlockItems(', '_transportOperationItems(', '_showItems()',
-		'_canvasItems()', '_pictureItems()', '_pickShape(']) {
+		'_canvasItems()', '_pictureItems()', '_copyPictureItem()', '_pickShape(']) {
 		assert(canvasbar.includes(`g.${piece}`), `the bar does not open ${piece}`);
 	}
 	// The one addition: Canvas ▸ Show toolbar, which reads the bar.
@@ -49096,7 +49204,7 @@ test('a drag on the empty canvas keeps the selection, a click there clears it, a
 	const { GraphEditor } = await import('../src/ui/graph.js');
 	const cleared = [];
 	const g = Object.assign(Object.create(GraphEditor.prototype), {
-		project: {}, camera: { x: 0, y: 0, k: 1 }, drag: null, connect: null, picked: new Set(['E09']),
+		project: {}, camera: { x: 0, y: 0, k: 1 }, drag: null, connect: null, picked: new Set(['E09']), fingers: new Map(),
 		root: { setPointerCapture() {}, focus() {} },
 		overlay: { querySelector: () => null },
 		hint: { hidden: true },
@@ -49519,7 +49627,7 @@ test('the model’s facts are the answers of the functions they keep', async () 
 	assert(/facts: modelFacts\(\),/.test(app) && /const facts = hooks\.facts \?\? ed\.modelFacts\(project\);/.test(info),
 		'the Information view works the model out again');
 	// Every edit that is not only a move or a look moves the revision.
-	assert(/if \(!opts\.layoutOnly\) \{\n\t\tstate\.rev \+= 1;/.test(app) && /if \(!step\.layoutOnly\) state\.rev \+= 1;/.test(app),
+	assert(/if \(!opts\.layoutOnly\) \{\n\t\tstate\.rev \+= 1;/.test(app) && /if \(!step\.layoutOnly\) \{\n\t\tstate\.rev \+= 1;/.test(app),
 		'an edit leaves the facts as they were');
 });
 
@@ -49566,7 +49674,7 @@ test('the bar’s Arrange opens the right-click menus’ own Align, Order, Group
 		assert(new RegExp(`this\\.menuButton\\(arrangeIcon\\('[\\w-]+'\\), '${label}', \\(\\) => g\\._arrangeItems\\('${what}'\\)`).test(canvasbar),
 			`no ${label} on the bar`);
 	}
-	assert(/el\('span', \{ className: 'canvas-bar-what' \}, 'Arrange'\),\n\t+this\.align, this\.order, this\.group, this\.flipShapes,/.test(canvasbar),
+	assert(/el\('span', \{ className: 'canvas-bar-what' \}, 'Arrange'\),\n\t+this\.several, this\.align, this\.order, this\.group, this\.flipShapes,/.test(canvasbar),
 		'Arrange is not a group of its own');
 	// The shape menu's Order and Flip are the ones the bar opens.
 	assert(/\{ label: 'Flip', items: this\._flipItems\(ids\) \}/.test(graph) && /items: this\._orderItems\(ids\),/.test(graph),
@@ -49645,14 +49753,19 @@ test('every dialog has an (i) in its title bar, and every dialog topic a dialog 
 	const dir = new URL('../src/ui/', import.meta.url);
 	const used = new Set();
 	const without = [];
+	// The list a series is chosen from is several dialogs in one: whoever
+	// opens it says what it is about.
+	const chosen = new Set();
 	for (const f of readdirSync(dir).filter((n) => n.endsWith('.js') && n !== 'modal.js')) {
 		const src = readFileSync(new URL(f, dir), 'utf8');
+		if (src.includes('chooseSeries(')) for (const m of src.matchAll(/\btopic(?: =|:) '([a-z-]+)'/g)) chosen.add(m[1]);
 		// `info` is the first option, after any comment about it: where it can
 		// be seen to be there, and where this can find it.
 		for (const m of src.matchAll(/openModal\(\{([\s\S]{0,700})/g)) {
 			const opts = m[1].split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n').trim();
 			const id = /^info: dialogInfo\('([a-z-]+)'\)/.exec(opts)?.[1];
 			if (id) used.add(id);
+			else if (f === 'peaksdialog.js' && /^info: dialogInfo\(topic\)/.test(opts)) used.add('peaks-series');
 			// A block's settings are keyed by the window, and the Information
 			// window has the view's own topic.
 			else if (!/^info: \{\n\s*key: `dialog:block:\$\{win\.id\}`,/.test(opts)
@@ -49662,9 +49775,11 @@ test('every dialog has an (i) in its title bar, and every dialog topic a dialog 
 			assert(/^import \{ dialogInfo \} from '\.\/dialoginfo\.js';$/m.test(src), `${f} does not import dialogInfo`);
 		}
 	}
-	// The one without: the box that asks for a shape's text, which is one
-	// text box and a subtitle that says all there is to say about it.
-	assert(without.length === 1 && /^app\.js: title: question,/.test(without[0]), `dialogs with no (i): ${without.join('; ')}`);
+	// The two without: a question, which says all there is to know about it
+	// under its title.
+	assert(without.length === 2 && without.every((w) => /^ask\.js: title,/.test(w)), `dialogs with no (i): ${without.join('; ')}`);
+	assert(used.has('peaks-series') && chosen.has('peaks-series') && chosen.has('references-of'), `the list of series is about ${[...chosen].join(', ')}`);
+	for (const id of chosen) used.add(id);
 	for (const id of DIALOG_TOPICS) assert(used.has(id), `the topic '${id}' is in no dialog`);
 	for (const id of used) assert(DIALOG_TOPICS.includes(id), `a dialog asks for '${id}', which has no topic`);
 });
@@ -50080,7 +50195,14 @@ test('several block settings windows can be open at once, each about its own blo
 	assert(/if \(!floating\) dismissOnBackdrop\(/.test(modal), 'a window is dismissed by the page beside it');
 	assert(/if \(ev\.key !== 'Escape' \|\| ev\.defaultPrevented\) return;/.test(modal), 'Escape does not close a window');
 	assert(/dialog\.addEventListener\('pointerdown', \(\) => raise\(dialog\), true\);/.test(modal), 'a pressed window stays behind');
-	assert(/const step = 28 \* \(before % 8\);/.test(modal), 'windows open on top of each other');
+	const { stepOff } = await import('../src/ui/modal.js');
+	const steps = (room, opened) => opened.map((n) => stepOff(n, room)).join();
+	assert(steps(340, [0, 1, 2, 7, 8, 9]) === '0,28,56,196,0,28', 'windows open on top of each other');
+	// Never over the edge: with room for two steps the fourth starts again,
+	// and a window as wide as a phone's screen opens in its place.
+	assert(steps(72, [1, 2, 3, 4]) === '28,56,0,28', 'a window opens over the edge');
+	assert([12, 35, -40].every((room) => steps(room, [1, 2, 3]) === '0,0,0'), 'a window as wide as the screen is moved off it');
+	assert(/stepOff\(before, box\.right - r\.right\)/.test(modal) && /stepOff\(before, box\.bottom - r\.bottom\)/.test(modal), 'the step does not ask for the room');
 	assert(/\.modal\.is-floating \{\n\tposition: fixed;\n\tinset: 0;\n\tmargin: auto;\n\tz-index: 30;/.test(css), 'a window is not placed');
 	// The block's settings are one, keyed by the block, and asked again for
 	// an open one it comes to the front.
@@ -50261,7 +50383,7 @@ test('the JSON tab offers Apply only for an edit, says what is wrong as it is ty
 	// and Apply's state kept by the editor.
 	const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 	assert(!/The project file\. Blocks are/.test(html), 'the old note is still on the tab');
-	assert(/<input type="checkbox" id="json-syntax" checked> Colour the syntax/.test(html) && /<textarea id="json" spellcheck="false" wrap="off"/.test(html));
+	assert(/<input type="checkbox" id="json-syntax" checked> Colour the syntax/.test(html) && /<textarea id="json" spellcheck="false" autocapitalize="none" autocorrect="off" wrap="off"/.test(html));
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	// `checkableRaw`: with the lists of a model's data file read in, or stood in for where it is not open.
 	assert(/jsonEd = wireJsonEditor\(\{/.test(app) && /validate: \(parsed\) => \{ new Project\(checkableRaw\(ed\.migrateKeys\(unnestBlocks\(parsed\)\)\)\); \},/.test(app),
@@ -50481,7 +50603,7 @@ test('on the transfer grid a transfer is a tile, only a crowded square scrolls, 
 	assert(!/addButton|matrix-add|matrix-more/.test(src) && !/\.matrix-(add|more)\b/.test(css),
 		'a cell still has a + that adds on a click');
 	// A block's name is centred on its tile.
-	assert(/const label = el\('span', \{ className: 'matrix-label' \}, nameOf\(slot\)\);/.test(src) && /\.matrix-label \{ margin: auto; min-width: 0; \}/.test(css));
+	assert(/const label = sized\(el\('span', \{ className: 'matrix-label' \}, \.\.\.breakable\(nameOf\(slot\)\)\),/.test(src) && /\.matrix-label \{ margin: auto; min-width: 0; \}/.test(css));
 	assert(/\.matrix-block \{[\s\S]*?text-align: center;/.test(css));
 	// The diagonal's cell is not called by the tile's class, which moved it.
 	assert(!/matrix-\$\{slot\.kind\}/.test(src) && /matrix-self matrix-slot-\$\{slot\.kind\}/.test(src));
@@ -50501,8 +50623,8 @@ test('the transfer grid is square and zooms', async () => {
 	assert(/\.matrix-self,\n\.matrix-pair,\n\.matrix-fill,\n\.matrix-edge \{\n\tposition: absolute;\n\tleft: calc\(var\(--j\) \* var\(--cell\)\);\n\ttop: calc\(var\(--i\) \* var\(--cell\)\);\n\twidth: calc\(var\(--w, 1\) \* var\(--cell\)\);\n\theight: calc\(var\(--h, 1\) \* var\(--cell\)\);/.test(css), 'the squares are not square');
 	assert(/sheet\.style\.setProperty\('--n', String\(slots\.length\)\);\n\tsheet\.style\.zoom = String\(zoom\);/.test(matrix), 'the sheet is not sized or zoomed');
 	// Zoomed about the pointer by the wheel, wired once per panel.
-	const wheel = /function wireWheel\(host\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
-	assert(/setMatrixZoom\(host, zoom \* f, x, y\)/.test(wheel), 'no wheel zoom');
+	const zoomer = /function zoomer\(host\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
+	assert(/setMatrixZoom\(host, zoom \* p\.factor, p\.x, p\.y\)/.test(zoomer), 'no wheel zoom');
 	assert(/if \(wired\.has\(host\)\) return;/.test(matrix), 'a wheel listener per render');
 	assert(matrixZoom() === 1, `the zoom starts at ${matrixZoom()}`);
 });
@@ -51092,13 +51214,14 @@ test('the wheel zooms the grid at the diagram’s rate, and a drag on its empty 
 	const rate = /const WHEEL_RATE = ([\d.]+);/.exec(matrix)?.[1];
 	const diagram = /_onWheel\(ev\) \{[\s\S]*?wheelPixels\(ev\.deltaY, ev\.deltaMode, r\.height\) \* ([\d.]+)\)/.exec(graph)?.[1];
 	assert(rate && rate === diagram, `the grid zooms ${rate} a pixel, the diagram ${diagram}`);
-	const wheel = /function wireWheel\(host\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
-	assert(!/ctrlKey \|\| ev\.metaKey/.test(wheel), 'the wheel still needs Ctrl to zoom');
+	const wheel = /function wireWheel\(host, zoomed\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
+	const zoomer = /function zoomer\(host\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
+	assert(wheel && !/ctrlKey \|\| ev\.metaKey/.test(wheel), 'the wheel still needs Ctrl to zoom');
 	assert(/if \(!ev\.ctrlKey && Math\.abs\(ev\.deltaX\) > Math\.abs\(ev\.deltaY\)\) return;/.test(wheel),
 		'a sideways wheel zooms too, rather than scrolling along the rows');
 	assert(/wheelPixels\(ev\.deltaY, ev\.deltaMode, host\.clientHeight\) \* WHEEL_RATE/.test(wheel),
 		'a mouse notch is read as three pixels');
-	assert(/requestAnimationFrame\(/.test(wheel) && /pending\.factor \*= factor;/.test(wheel),
+	assert(/requestAnimationFrame\(/.test(zoomer) && /pending\.factor \*= factor;/.test(zoomer),
 		'every wheel event lays the table out again');
 
 	// The drag: from empty space, the middle button from anywhere, never a
@@ -51122,7 +51245,7 @@ test('the wheel zooms the grid at the diagram’s rate, and a drag on its empty 
 	assert(/drag\.moved = true;\n\t+drag\.shield = shieldOver\(host, 'matrix-shield'\);/.test(pan)
 		&& /drag\.shield\?\.remove\(\);\n\t+drag = null;/.test(pan) && !/classList/.test(pan),
 		'the hand does not close while the grid moves');
-	assert(/\.matrix-shield \{\n\tposition: fixed;\n\tz-index: \d+;\n\tcursor: grabbing;\n\tuser-select: none;\n\}/.test(css)
+	assert(/\.matrix-shield \{\n\tposition: fixed;\n\tz-index: \d+;\n\tcursor: grabbing;\n\t-webkit-user-select: none;\n\tuser-select: none;\n\}/.test(css)
 		&& !/#panel-matrix\.is-(?:panning|arranging)/.test(css), 'the hand is still a class on the panel');
 	const gesture = readFileSync(new URL('../src/ui/carry.js', import.meta.url), 'utf8');
 	const shield = /export function shieldOver\(pane, className\) \{([\s\S]*?)\n\}/.exec(gesture)?.[1] ?? '';
@@ -51132,7 +51255,7 @@ test('the wheel zooms the grid at the diagram’s rate, and a drag on its empty 
 
 	// Wired once, whatever the number of redraws, and an edit's redraw leaves
 	// the grid where it was scrolled.
-	assert(/function wire\(host\) \{\n\tif \(wired\.has\(host\)\) return;\n\twired\.add\(host\);\n\twireWheel\(host\);\n\twirePan\(host\);\n\twireArrange\(host\);\n\twireMenu\(host\);\n\twireTips\(host\);\n\}/.test(matrix),
+	assert(/function wire\(host\) \{\n\tif \(wired\.has\(host\)\) return;\n\twired\.add\(host\);\n\tconst zoomed = zoomer\(host\);\n\twireWheel\(host, zoomed\);\n\twirePinch\(host, zoomed\);\n\twirePan\(host\);\n\twireArrange\(host\);\n\twireMenu\(host\);\n\twireTips\(host\);\n\}/.test(matrix),
 		'the gestures are wired with each drawing');
 	assert(/const scrolled = \{ left: host\.scrollLeft, top: host\.scrollTop \};\n\thost\.replaceChildren\(\);/.test(matrix)
 		&& /host\.scrollLeft = scrolled\.left;\n\thost\.scrollTop = scrolled\.top;\n\}/.test(matrix),
@@ -51392,6 +51515,32 @@ test('a fault found by building the model is marked on its block, and said in it
 	}
 	const plain = new BuildError('something', 'Tank');
 	assert(plain.blockName === 'Tank' && plain.setting === null && plain.message === 'Tank: something', plain.message);
+});
+
+test('one mistake is one problem, and what was found of a model goes when another takes its place', async () => {
+	// What the scan finds stops the build too, which has words of its own for it.
+	const { valuesAtStart } = await import('../src/sim/atstart.js');
+	const model = (equation) => ({
+		name: 'm', simulation: { start_time: 0, end_time: 1, output_points: 2, spacing: 'linear', time_unit: 'year', solver: 'ndf' },
+		parameters: [{ name: 'k', value: 0.3 }], expressions: [{ name: 'Half', equation }],
+		compartments: [{ name: 'Lake', initial: 1 }], transfers: [{ name: 'Out', from: 'Lake', to: null, rate: 'Half' }],
+	});
+	for (const equation of ['k * ', 'k * 0,5', 'k * nobody', 'Half * 2']) {
+		const scan = ed.modelFacts(model(equation)).equationProblems();
+		let built = null;
+		try { valuesAtStart(new Project(model(equation))); } catch (e) { built = e; }
+		assert(scan.length === 1 && built?.blockName === 'Half' && built.message !== scan[0].message, `${equation}: ${scan.length}, ${built?.message}`);
+	}
+	const { readFileSync } = await import('node:fs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert(/const next = e && !state\.problems\.length && \(e\.name === 'BuildError' \|\| e\.blockName\) \? \{/.test(app),
+		'the build’s fault is kept beside the scan’s');
+	// A step back or forward, a text applied and a model opened: each is
+	// another model, of which nothing has been found yet.
+	assert(/state\.runProblem = null;\n\t\tif \(startCost\.model === was\) startCost = \{ \.\.\.startCost, model: state\.raw \};\n\t\trecheckBuild\(\);\n\t\}\n\trepublish\(\{ layoutOnly: step\.layoutOnly \}\);/.test(app),
+		'a step of undo leaves what was found of the model it replaced');
+	assert((app.match(/\tforgetFindings\(\);\n\trecheckBuild\(\);/g) ?? []).length === 2, 'a model applied or opened is not looked at anew');
+	assert(/renderProblems\(\);\n\t\/\/ An open block's settings [^\n]*\n\tfillSettingsProblems\(\);/.test(app), 'the open settings are told of the scan before');
 });
 
 test('a sample too large for double is held as float32, and past a gigabyte runs only when the reader says so', async () => {
@@ -51784,6 +51933,79 @@ for (const [name, fn] of (await import('./helpsearch.js')).TESTS) test(name, fn)
 // the examples are written with, in ./keys.js.
 section('the keys');
 for (const [name, fn] of (await import('./keys.js')).TESTS) test(name, fn);
+
+// What a block says on the diagram and a tile on the Matrix, in the room there
+// is -- an outline's width at a line's height, a text cut with a mark, lists
+// that keep their count, a value rounded and never cut, the two lines centred
+// and inside every shape, a name moved under a corner's mark, where a name may
+// end a line, and the faces measured being the ones drawn -- in
+// ./nodelabels.js.
+section('labels');
+for (const [name, fn] of (await import('./nodelabels.js')).TESTS) test(name, fn);
+
+// The times a model changes at: found in its equations, by name or by number and
+// one for each index, declared for the solver, and followed by a realisation, a
+// tornado and an optimiser that have other values than the model's -- in
+// ./corners.js. And every edit of a model that moves its states having them
+// solved again, held to what the runs say -- in ./keptstates.js.
+section('corners, and when a run keeps its states');
+for (const [name, fn] of (await import('./corners.js')).TESTS) test(name, fn);
+for (const [name, fn] of (await import('./keptstates.js')).TESTS) test(name, fn);
+
+// What names a block, a series or an index outside the blocks -- the endpoints,
+// the switch times, what a sample varies, the peaks, a saved view of the chart
+// -- followed through every rename and move, and an index renamed and taken
+// away in every list that holds it, held to the numbers -- in ./mentions.js.
+section('names outside the blocks');
+for (const [name, fn] of (await import('./mentions.js')).TESTS) test(name, fn);
+
+// The numbers a model reads off its finished curves: what the page says is
+// wrong with one held to what a run leaves out, what the window says it comes
+// to held to what the run says, the names they are given and what follows a
+// rename, and their being drawn over the curve they are of -- in ./peaks.js.
+section('peaks and totals');
+for (const [name, fn] of (await import('./peaks.js')).TESTS) test(name, fn);
+
+// Numbers typed and pasted with a decimal comma, in every box that takes one,
+// in a list, in a table's points and in an equation -- in ./typednumbers.js.
+section('typed numbers');
+for (const [name, fn] of (await import('./typednumbers.js')).TESTS) test(name, fn);
+
+// What results are set against: limits and measured data, on the chart, in
+// their window and as the targets of a search -- in ./references.js.
+section('limits and data');
+for (const [name, fn] of (await import('./references.js')).TESTS) test(name, fn);
+
+// A press that leaves a field, on something the field's change has drawn
+// again: what is clicked instead -- in ./presses.js.
+section('presses');
+for (const [name, fn] of (await import('./presses.js')).TESTS) test(name, fn);
+
+// What the page asks before it goes on, in windows of its own -- in ./asking.js.
+section('questions');
+for (const [name, fn] of (await import('./asking.js')).TESTS) test(name, fn);
+
+// The pictures of a sample at one time, the axes they are drawn on, what the
+// pointer reads off them, and a picture put on the clipboard -- in ./pictures.js.
+section('pictures');
+for (const [name, fn] of (await import('./pictures.js')).withWorker(simWorker)) test(name, fn);
+
+// The editor in a small window and under a finger: when a window is one, a bar
+// that slides, a finger held still, one that reads and two that bring closer,
+// on the diagram and on the chart -- in ./phone.js.
+section('a phone');
+for (const [name, fn] of (await import('./phone.js')).TESTS) test(name, fn);
+
+// Equations set as mathematics: which brackets are left, what a name is drawn
+// as and at which index it is read, a compartment's rate of change held to the
+// engine's, and the three ways a layout is written down -- in ./formula.js.
+section('equations as mathematics');
+for (const [name, fn] of (await import('./formula.js')).TESTS) test(name, fn);
+
+// The model written out: what is in it, held to the run it is of, and the Word,
+// web and LaTeX files of it read back -- in ./report.js.
+section('the report');
+for (const [name, fn] of (await import('./report.js')).TESTS) test(name, fn);
 
 // =========================================================================
 await Promise.all(pending);

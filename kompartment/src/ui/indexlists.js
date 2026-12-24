@@ -30,6 +30,9 @@ import { chainGraph } from './chaingraph.js';
 import { summariseIndexList as roleTag, fmtTime } from './summary.js';
 import { el } from './parts.js';
 import { carry, seenOf } from './carry.js';
+import { openMenu } from './menu.js';
+import { menuPress } from './touch.js';
+import { typedNumber } from './readnum.js';
 
 /**
  * Which list the detail pane is showing.
@@ -547,6 +550,8 @@ function renderIndices(project, list, hooks) {
 					: `${on} of ${list.indices.length} enabled`)));
 
 	const chips = el('div', { className: 'chips ix-chips' });
+	// Dragged to another place, or moved from the keyboard or the menu.
+	const moves = !derived && list.indices.length > 1 ? wireMoves(chips, project, list, hooks) : null;
 	for (const idx of list.indices) {
 		const enabled = idx.enabled !== false;
 		if (derived) {
@@ -559,7 +564,7 @@ function renderIndices(project, list, hooks) {
 			className: `chip chip-toggle${enabled ? '' : ' is-off'}`,
 			type: 'button',
 			title: `${enabled ? 'Enabled: click to exclude from the simulation'
-				: 'Disabled: click to include'} · double-click to rename · drag to move`,
+				: 'Disabled: click to include'} · double-click to rename · drag to move · right-click for the rest`,
 		}, idx.name);
 		// The toggle waits to see whether a second click is coming.
 		//
@@ -582,17 +587,15 @@ function renderIndices(project, list, hooks) {
 			// The second click of a double-click: the `dblclick` below owns it.
 			if (ev.detail > 1) { cancelClick(); return; }
 			cancelClick();
-			clickTimer = setTimeout(() => {
-				clickTimer = null;
-				try { ed.setIndexEnabled(project, list.name, idx.name, !enabled); hooks.onChange?.(); }
-				catch (e) { hooks.onStatus?.(e.message, 'warn'); }
-			}, DOUBLE_CLICK_MS);
+			clickTimer = setTimeout(() => { clickTimer = null; use(!enabled); }, DOUBLE_CLICK_MS);
 		});
+		const use = (on) => {
+			try { ed.setIndexEnabled(project, list.name, idx.name, on); changedAt(list, idx.name, hooks); }
+			catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+		};
 		// Renamed in place. Everything keyed on the old name follows, which is
 		// the whole reason this is not delete-and-add-again.
-		chip.addEventListener('dblclick', (ev) => {
-			ev.preventDefault();
-			cancelClick();
+		const rename = () => {
 			const field = el('input', {
 				type: 'text', value: idx.name, className: 'chip-rename', spellcheck: false,
 			});
@@ -613,17 +616,34 @@ function renderIndices(project, list, hooks) {
 			chip.replaceWith(field);
 			field.focus();
 			field.select();
+		};
+		chip.addEventListener('dblclick', (ev) => {
+			ev.preventDefault();
+			cancelClick();
+			rename();
 		});
+		const remove = () => {
+			try { ed.removeIndex(project, list.name, idx.name); hooks.onChange?.(); }
+			catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+		};
 		const x = el('button', {
 			className: 'chip-x', type: 'button', title: `Remove ${idx.name}`,
 		}, '×');
-		x.addEventListener('click', (ev) => {
-			ev.stopPropagation();
-			try { ed.removeIndex(project, list.name, idx.name); hooks.onChange?.(); }
-			catch (e) { hooks.onStatus?.(e.message, 'warn'); }
-		});
+		x.addEventListener('click', (ev) => { ev.stopPropagation(); remove(); });
 		const wrap = el('span', { className: 'chip-wrap' }, chip, x);
 		wrap.dataset.index = idx.name;
+		wrap.addEventListener('contextmenu', (ev) => {
+			// The box of a name being typed keeps the browser's own menu.
+			if (!chip.isConnected) return;
+			ev.preventDefault();
+			cancelClick();
+			openMenu({
+				x: ev.clientX,
+				y: ev.clientY,
+				title: idx.name,
+				items: indexItems(project, list, idx, hooks, { use, rename, remove, moves }),
+			});
+		});
 		chips.append(wrap);
 	}
 	if (!list.indices.length) {
@@ -648,8 +668,6 @@ function renderIndices(project, list, hooks) {
 	if (list.indices.length > FILTER_ABOVE) box.append(chips._note);
 
 	if (derived) return box;
-	// Dragged to another place, or moved a place at a time from the keyboard.
-	if (list.indices.length > 1) wireMoves(chips, project, list, hooks);
 	// A radionuclide is in both built-in lists, and moves in both.
 	const twin = list.for_nuclides ? ed.materialList(project)
 		: list.for_contaminants ? ed.nuclideList(project) : null;
@@ -753,9 +771,70 @@ function renderIndices(project, list, hooks) {
 			+ 'part in a simulation. Double-click one to rename it — everything '
 			+ 'keyed on the old name follows. Drag one to move it: the order here is '
 			+ 'the one the indices are listed in everywhere, and the order of a '
-			+ `block’s values along the list.${twinNote}`));
+			+ `block’s values along the list.${twinNote} ${menuPress()} one for all of `
+			+ 'this by name, and to leave out all the others at once.'));
 	}
 	return box;
+}
+
+/**
+ * The change to an index told to the application, which draws the panel again,
+ * with the keyboard back on that index's chip.
+ */
+function changedAt(list, name, hooks, opts) {
+	refocus = { list: list.name, index: name };
+	hooks.onChange?.(opts);
+	refocus = null;
+}
+
+/**
+ * The menu of an index: what its chip's own gestures do, said in words; its
+ * place in the list, for a finger, which scrolls the panel rather than dragging
+ * a chip; and the whole list round it, left out or taken back in one step where
+ * the chips take a press each.
+ *
+ * @param {{use: (on: boolean) => void, rename: () => void, remove: () => void,
+ *   moves: ReturnType<typeof wireMoves>|null}} does
+ */
+function indexItems(project, list, idx, hooks, { use, rename, remove, moves }) {
+	const isOn = (i) => i.enabled !== false;
+	const on = isOn(idx);
+	const others = list.indices.filter((i) => i !== idx && isOn(i));
+	const off = list.indices.filter((i) => !isOn(i));
+	const all = (names, to, label) => {
+		try { for (const name of names) ed.setIndexEnabled(project, list.name, name, to); }
+		catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+		changedAt(list, idx.name, hooks, { label });
+	};
+	const at = moves?.place(idx.name);
+	return [
+		{ label: 'Rename…', hint: 'double-click', onPick: rename },
+		{ label: on ? 'Leave out of the simulation' : 'Take back into the simulation', hint: 'click', onPick: () => use(!on) },
+		...(list.indices.length > 1 ? [
+			{
+				label: 'Leave out all the others',
+				disabled: on && !others.length,
+				onPick: () => {
+					if (!on) ed.setIndexEnabled(project, list.name, idx.name, true);
+					all(others.map((i) => i.name), false, `Leave out all but ${idx.name} in ${list.name}`);
+				},
+			},
+			{
+				label: 'Take all back',
+				disabled: !off.length,
+				onPick: () => all(off.map((i) => i.name), true, `Take back all of ${list.name}`),
+			},
+		] : []),
+		...(at ? [
+			{ separator: true },
+			{ label: 'Move to the front', disabled: at.first, onPick: () => moves.to(idx.name, 'front') },
+			{ label: 'Move a place earlier', hint: '⌥←', disabled: at.firstShown, onPick: () => moves.to(idx.name, 'earlier') },
+			{ label: 'Move a place later', hint: '⌥→', disabled: at.lastShown, onPick: () => moves.to(idx.name, 'later') },
+			{ label: 'Move to the end', disabled: at.last, onPick: () => moves.to(idx.name, 'end') },
+		] : []),
+		{ separator: true },
+		{ label: 'Remove from the list', danger: true, onPick: remove },
+	];
 }
 
 // --- moving an index ---------------------------------------------------------
@@ -851,6 +930,9 @@ export function chipMove(all, shown, name, at) {
  * it would stay. Near the pane's top or bottom the pane scrolls under it, the
  * wheel scrolls it too, and Escape puts it back. A drawing of the panel under
  * the drag, by an edit made some other way, lets it go.
+ *
+ * What it gives back is for the chip's menu, which moves an index without a
+ * drag (`indexItems`).
  */
 function wireMoves(chips, project, list, hooks) {
 	let drag = null;
@@ -864,19 +946,26 @@ function wireMoves(chips, project, list, hooks) {
 
 	// A step to undo, and the panel drawn again by it, with the keyboard back
 	// on the chip that moved.
-	const move = (name, at, shown) => {
-		const to = chipMove(list.indices.map((i) => i.name), shown, name, at);
-		if (!to) return false;
+	const moveTo = (name, before) => {
 		try {
-			if (!ed.moveIndex(project, list.name, name, to.before)) return false;
+			if (!ed.moveIndex(project, list.name, name, before)) return false;
 		} catch (e) {
 			hooks.onStatus?.(e.message, 'warn');
 			return false;
 		}
-		refocus = { list: list.name, index: name };
-		hooks.onChange?.({ label: `Move ${name} in ${list.name}` });
-		refocus = null;
+		changedAt(list, name, hooks, { label: `Move ${name} in ${list.name}` });
 		return true;
+	};
+	const move = (name, at, shown) => {
+		const to = chipMove(list.indices.map((i) => i.name), shown, name, at);
+		return !!to && moveTo(name, to.before);
+	};
+	const shownNames = () => shownChips().map((w) => w.dataset.index);
+	/** A place among the chips shown, as Alt with an arrow key moves one. */
+	const step = (name, earlier) => {
+		const shown = shownNames();
+		const self = shown.indexOf(name);
+		return self >= 0 && move(name, earlier ? self - 1 : self + 2, shown);
 	};
 
 	chips.addEventListener('pointerdown', (ev) => {
@@ -905,9 +994,7 @@ function wireMoves(chips, project, list, hooks) {
 		const wrap = chipOf(ev.target);
 		if (!wrap) return;
 		ev.preventDefault();
-		const shown = shownChips().map((w) => w.dataset.index);
-		const self = shown.indexOf(wrap.dataset.index);
-		move(wrap.dataset.index, earlier ? self - 1 : self + 2, shown);
+		step(wrap.dataset.index, earlier);
 	});
 
 	/** The chip left faint where it was, its name to follow the pointer, and the line that says where. */
@@ -948,6 +1035,26 @@ function wireMoves(chips, project, list, hooks) {
 		d.mark.style.top = `${top}px`;
 		d.mark.style.height = `${bottom - top}px`;
 	}
+
+	return {
+		/** Whether an index is the first or the last, of the list and of what a filter shows. */
+		place(name) {
+			const all = list.indices.map((i) => i.name);
+			const shown = shownNames();
+			return {
+				first: all[0] === name,
+				last: all[all.length - 1] === name,
+				firstShown: shown[0] === name,
+				lastShown: shown[shown.length - 1] === name,
+			};
+		},
+		/** Moves one: a place among the chips shown, or to an end of the whole list. */
+		to(name, where) {
+			if (where === 'front') return moveTo(name, list.indices[0].name);
+			if (where === 'end') return moveTo(name, null);
+			return step(name, where === 'earlier');
+		},
+	};
 }
 
 /**
@@ -1255,7 +1362,7 @@ function renderHalfLives(project, material, enabled, timeUnit, hooks) {
 				} else if (/^stable$/i.test(raw) || /^inf/i.test(raw)) {
 					ed.setHalfLife(project, nuc, Infinity);
 				} else {
-					const v = Number(raw);
+					const v = typedNumber(raw);
 					if (!Number.isFinite(v)) throw new ed.EditError(`'${raw}' is not a number`);
 					ed.setHalfLife(project, nuc, v);
 				}
@@ -1306,7 +1413,7 @@ function renderHalfLives(project, material, enabled, timeUnit, hooks) {
 				if (raw === '') {
 					ed.setHalfLife(project, nuc, null);
 				} else {
-					const v = Number(raw);
+					const v = typedNumber(raw);
 					if (!Number.isFinite(v)) {
 						throw new ed.EditError(`'${raw}' is not a decay constant`);
 					}
@@ -1395,11 +1502,38 @@ function renderChains(project, material, enabled, hooks) {
 				+ 'the branching is the total probability of reaching each one '
 				+ 'through the short-lived members left out. Add or remove a '
 				+ 'nuclide and they follow.'));
+	if (stated) {
+		// The way back from that: the pairs the nuclides give, from now on.
+		const again = el('button', { className: 'ghost ix-follow', type: 'button' }, 'Work them out again');
+		again.addEventListener('click', () => {
+			ed.resetDecayChains(project);
+			hooks.onChange?.();
+			hooks.onStatus?.('The decay pairs are worked out from ICRP 107 again, and follow the nuclides.', 'info');
+		});
+		box.append(again);
+	}
 	if (inactive) {
 		box.append(el('p', { className: 'hint' },
 			`${inactive} more name a nuclide this model does not carry, so they do `
 			+ 'nothing. Ingrowth needs both parent and daughter present, and both '
 			+ 'enabled.'));
+	}
+	// What the pairs worked out go past: nothing in the table says so, since
+	// what is passed through has no row in it.
+	const off = material.indices.map((i) => i.name).filter((n) => !enabled.has(n));
+	if (!stated && off.length) {
+		box.append(el('p', { className: 'hint' },
+			`${off.length > 6 ? `${off.slice(0, 5).join(', ')} and ${off.length - 5} more` : off.join(', ')} `
+			+ `${off.length === 1 ? 'is' : 'are'} switched off, and the chains pass through `
+			+ `${off.length === 1 ? 'it' : 'them'} as through a nuclide the model does not have. `
+			+ 'A pair edited now writes the pairs down as they stand, without '
+			+ `${off.length === 1 ? 'it' : 'them'}.`));
+	}
+	const ceiling = Number(project.simulation?.decay_ceiling);
+	if (!stated && ceiling > 0 && Number.isFinite(ceiling)) {
+		box.append(el('p', { className: 'hint' },
+			`They stop at a nuclide the model does not have that lives longer than ${fmtSpan(ceiling)}: `
+			+ '\u201cTreat as stable above\u201d in Browse ICRP 107.'));
 	}
 
 	// The table edits one branching ratio at a time, which is the one thing a
@@ -1444,7 +1578,7 @@ function renderChains(project, material, enabled, hooks) {
 			});
 			input.addEventListener('change', () => {
 				try {
-					ed.setDecayRatio(project, parent, daughter, input.value);
+					ed.setDecayRatio(project, parent, daughter, typedNumber(input.value));
 					hooks.onChange?.();
 				} catch (e) {
 					hooks.onStatus?.(e.message, 'warn');
@@ -1494,7 +1628,7 @@ function renderChains(project, material, enabled, hooks) {
 		addBtn.addEventListener('click', () => {
 			try {
 				ed.addDecayPair(project,
-					parentSel.value, daughterSel.value, ratioInput.value);
+					parentSel.value, daughterSel.value, typedNumber(ratioInput.value));
 				hooks.onChange?.();
 				hooks.onStatus?.(
 					`${parentSel.value} now decays to ${daughterSel.value}.`, 'info');

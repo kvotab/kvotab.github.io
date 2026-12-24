@@ -552,9 +552,9 @@ class SensitivityParity(unittest.TestCase):
                               lambda c=cols, mono=mono: S.regression_measures([c[0], c[3]], mono, translate='rank'),
                               call('sensitivity', 'regressionMeasures', [cols[0], cols[3]], mono,
                                    {'translate': 'rank'})))
-            for translate in ('none', 'log'):
-                tol = 1e-10 if translate == 'log' else 1e-12
-                for k in range(len(cols) - (translate == 'log')):  # the constant column on logs: see above
+            for translate in ('none', 'log', 'x', 'y'):
+                tol = 1e-12 if translate == 'none' else 1e-10
+                for k in range(len(cols)):  # the constant column too: no line through it, whatever is translated
                     cases.append(Case(f'lineFit {n} {k} {translate}',
                                       lambda x=cols[k], yy=y_pos, t=translate: S.line_fit(x, yy, translate=t),
                                       call('sensitivity', 'lineFit', cols[k], y_pos, {'translate': translate}),
@@ -1611,8 +1611,19 @@ class KnownAnswers(unittest.TestCase):
         with_zero[1] = -3
         some = S.regression_measures([with_zero], ly, translate='log')
         self.assertTrue(some['ok'] and some['dropped'] == 2 and some['used'] == N - 2)
-        fit = S.line_fit(1 + 0.05 * np.arange(240), 3 + 2 * (1 + 0.05 * np.arange(240)))
+        at = 1 + 0.05 * np.arange(240)
+        fit = S.line_fit(at, 3 + 2 * at)
         self.assertTrue(fit['ok'] and abs(fit['a'] - 3) < 1e-9 and abs(fit['b'] - 2) < 1e-9)
+        # On one logarithmic axis the straight line is another one: an exponential, or so much for each tenfold.
+        for translate, y in (('y', 3 * np.exp(-2 * at)), ('x', 3 - 2 * np.log(at))):
+            fit = S.line_fit(at, y, translate=translate)
+            a = math.log(3) if translate == 'y' else 3
+            self.assertTrue(fit['ok'] and abs(fit['a'] - a) < 1e-9 and abs(fit['b'] + 2) < 1e-9, translate)
+            self.assertAlmostEqual(fit['r2'], 1, delta=1e-12)
+            self.assertEqual((fit['log'], fit['xLog'], fit['yLog']), (False, translate == 'x', translate == 'y'))
+            self.assertLess(S.line_fit(at, y)['r2'], 0.97)
+        # An output of one value has no line, though its mean is not that value to the last bit.
+        self.assertFalse(S.line_fit(at, np.full(240, 0.1))['ok'])
 
     def test_categories(self):
         outputs = [{'label': 'Dose'}, {'label': 'Other'}]

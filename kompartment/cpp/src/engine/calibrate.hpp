@@ -41,9 +41,9 @@ namespace kompartment {
 
 /// One endpoint's value out of a finished run (`reading_of`): `target` is `{"output",
 /// "when", "time"}`, the series labelled `output` read at its highest (`"peak"`), at the end
-/// (`"end"`), or at the output time nearest `time` -- the nearest rather than an
-/// interpolation, since a target is compared against what the model says. NaN when the run
-/// has no such series.
+/// (`"end"`), or at the output time nearest `time`, which in a search is that time itself --
+/// the nearest rather than an interpolation, since a target is compared against what the
+/// model says. NaN when the run has no such series.
 double reading_of(Results& res, const Json& target);
 
 /// The variables of a model, as an optimisation can offer them (`variables_of`): every

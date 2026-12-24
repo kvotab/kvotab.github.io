@@ -135,10 +135,12 @@ export function describeBlock(outputs, block, items, choice = {}) {
  * @param {Map<string, object>} [opts.split]  each block's `choice`, by block
  * @param {Map<string, Map<string, number>>} [opts.order]  see `indexOrder`
  * @param {boolean} [opts.total]  a total line for each block with two or more
+ * @param {Map<string, string>} [opts.over]  the curve each peak or total was
+ *   read off, both by label: one in the curve's unit is drawn over it
  * @returns {{panels: Array<object>, blocks: Array<object>, notes: string[]}}
  */
 export function planChart(outputs, selected, {
-	layout = 'panels', split = new Map(), order = null, total = true,
+	layout = 'panels', split = new Map(), order = null, total = true, over = null,
 } = {}) {
 	const ord = order ?? indexOrder(outputs);
 	const same = layout === 'same';
@@ -165,6 +167,21 @@ export function planChart(outputs, selected, {
 		}
 		return p;
 	};
+	// A line of its own, in the one chart they share.
+	const alone = (i, block) => {
+		const o = outputs[i];
+		const unit = o.unit ?? '';
+		// The same key a shared panel with no cut has, so under *Same
+		// chart* they join the blocks drawn there.
+		const p = panelFor(same ? 'same|' : `loose||${unit}`, '', unit);
+		const at = loose++;
+		p.lines.push({
+			key: o.label, label: o.label, outputs: [i], block, value: null, loose: true, unit,
+			style: { kind: 'palette', color: at % PALETTE, set: Math.floor(at / PALETTE) % SETS },
+		});
+		if (!p.blocks.includes(block)) p.blocks.push(block);
+	};
+	const read = [];
 	for (const [block, items] of groups) {
 		const info = describeBlock(outputs, block, items, split.get(block));
 		blocks.push(info);
@@ -176,17 +193,8 @@ export function planChart(outputs, selected, {
 		if (info.scalar || items.length === 1) {
 			info.loose = true;
 			for (const i of items) {
-				const o = outputs[i];
-				const unit = o.unit ?? '';
-				// The same key a shared panel with no cut has, so under *Same
-				// chart* they join the blocks drawn there.
-				const p = panelFor(same ? 'same|' : `loose||${unit}`, '', unit);
-				const at = loose++;
-				p.lines.push({
-					key: o.label, label: o.label, outputs: [i], block, value: null, loose: true, unit,
-					style: { kind: 'palette', color: at % PALETTE, set: Math.floor(at / PALETTE) % SETS },
-				});
-				if (!p.blocks.includes(block)) p.blocks.push(block);
+				if (over?.has(outputs[i].label)) read.push({ i, block });
+				else alone(i, block);
 			}
 			continue;
 		}
@@ -237,6 +245,24 @@ export function planChart(outputs, selected, {
 			});
 		}
 	}
+	// What was read off a curve is drawn over it, in its colour: a level line
+	// at the peak of a curve is how a peak is read, and in a panel of its own
+	// it is a level line. Only in the curve's unit, and with the curve there.
+	for (const { i, block } of read) {
+		const o = outputs[i];
+		const from = over.get(o.label);
+		let line = null;
+		const panel = [...panels.values()].find((p) => {
+			line = p.lines.find((l) => l.unit === (o.unit ?? '') && l.outputs.length === 1 && outputs[l.outputs[0]].label === from);
+			return line;
+		});
+		if (!panel) { alone(i, block); continue; }
+		panel.lines.push({
+			key: o.label, label: o.label, outputs: [i], block, value: null, loose: true, unit: o.unit ?? '',
+			style: { ...line.style, guise: 1, thin: 1.25 },
+		});
+		if (!panel.blocks.includes(block)) panel.blocks.push(block);
+	}
 	// The totals, a block at a time, ahead of its lines. Only where there is
 	// something to add up: a block of one line is its own total.
 	if (total) {
@@ -277,6 +303,36 @@ export function planChart(outputs, selected, {
 		}
 	}
 	return { panels: list, blocks, notes };
+}
+
+/**
+ * What a panel's lines are set against, out of a model's limits and measured
+ * data (`readReferences` in ../domain/references.js): each limit on a block
+ * the panel draws, or on one of its lines, and the points measured of a line
+ * it draws, with which line that is. A set of points keeps its mark whichever
+ * panel it is in.
+ *
+ * @param {Array<object>} refs
+ * @param {{lines: Array<object>, blocks: string[]}} panel  one of a plan's
+ * @param {Array<{output?: number}>} series  the panel's lines as they are drawn
+ * @param {Array<{label: string}>} outputs
+ * @returns {{limits: Array<{i, name, value}>, data: Array<{i, name, points, si, mark}>}}
+ */
+export function panelRefs(refs, panel, series, outputs) {
+	const limits = [];
+	const data = [];
+	let sets = 0;
+	for (const { i, kind, name, of, value, points } of refs) {
+		if (kind === 'limit') {
+			if (panel.blocks.includes(of)
+				|| panel.lines.some((l) => l.outputs.length === 1 && outputs[l.outputs[0]]?.label === of)) limits.push({ i, name, value });
+			continue;
+		}
+		const mark = sets++;
+		const si = series.findIndex((s) => s.output != null && outputs[s.output]?.label === of);
+		if (si >= 0) data.push({ i, name, points, si, mark });
+	}
+	return { limits, data };
 }
 
 /**

@@ -17,6 +17,7 @@
 import { describeAudit } from './massbalance.js';
 import { inventoryUnit } from './units.js';
 import { describeMethodSteps } from '../ode/solvers.js';
+import { ordinal, percentOf } from './distribution.js';
 
 /**
  * One line per setting, in the order somebody reads them.
@@ -205,7 +206,7 @@ export function probabilisticLogLines(prob) {
 	if (!s.tornado) {
 		out.push(`  seed: ${s.seed}, sampling: ${s.latin === false ? 'independent draws' : 'Latin hypercube'}`);
 	} else {
-		out.push(`  swung to the ${Math.round(s.tornado.low * 100)}th and ${Math.round(s.tornado.high * 100)}th percentiles`);
+		out.push(`  swung to the ${ordinal(percentOf(s.tornado.low))} and ${ordinal(percentOf(s.tornado.high))} percentiles`);
 	}
 	out.push(`  sampled inputs: ${s.sampled ?? prob.plan?.length ?? '?'}`);
 	if (s.correlated) out.push(`  correlated inputs: ${s.correlated}${s.correlationAdjusted > 0 ? `, target matrix moved by up to ${s.correlationAdjusted.toFixed(3)} to be achievable` : ''}`);

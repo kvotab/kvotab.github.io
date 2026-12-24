@@ -22,6 +22,7 @@ import { el, sizeText } from './parts.js';
 import { openModal } from './modal.js';
 import { renderDualTree, dualTreeState } from './dualtree.js';
 import { canBeEndpoint } from '../domain/edit.js';
+import { REPORT_PARTS } from '../domain/reportcontents.js';
 import { dialogInfo } from './dialoginfo.js';
 import { exportReportNodes } from './ecoreport.js';
 
@@ -34,7 +35,8 @@ import { exportReportNodes } from './ecoreport.js';
  * sentence rather than a grey row. `browser` is whether the same file can go
  * straight to the Data Browser instead of the disk; it reads HDF5 and neither
  * CSV nor Excel, so that is the file it gets whichever format is chosen.
- * `holds` is whether it asks which of a sample the file is of -- see `HOLDS`.
+ * `holds` is whether it asks which of a sample the file is of -- see `HOLDS`,
+ * and `parts` whether it asks what is to be in it -- see `REPORT_PARTS`.
  */
 export const KINDS = [
 	{
@@ -61,6 +63,17 @@ export const KINDS = [
 		formats: [['data', 'ZIP', 'The model at the root, the run under results/']],
 		needs: 'fresh',
 		picks: 'endpoints',
+	},
+	{
+		key: 'report',
+		label: 'Report',
+		blurb: 'The model written out to be read: its diagrams, its equations as mathematics, its data and its results.',
+		formats: [
+			['docx', 'Word', 'A document to go on writing in: its equations, numbers and references are Word’s own'],
+			['html', 'Web page', 'One file that every browser opens, and prints: as a PDF too'],
+			['tex', 'LaTeX', 'A ZIP with the text and its figures, to be compiled as it is or taken into another document'],
+		],
+		parts: true,
 	},
 	{
 		key: 'results',
@@ -140,24 +153,26 @@ function refusal(kind, can) {
 
 /**
  * @param {object} opts
- * @param {object} opts.can        `{results, sample, iterations, stale, data, fileName, sampleSave}`;
+ * @param {object} opts.can        `{results, sample, iterations, stale, data, fileName, sampleSave, noResults}`;
  *   `sampleSave` is whether Model with results can carry the probabilistic run --
- *   `{ok, why, bytes, iterations, kept}`, or null with none
+ *   `{ok, why, bytes, iterations, kept}`, or null with none -- and `noResults`
+ *   why a report cannot have the results in it, or null
  * @param {Array} opts.series      pickable result blocks
  * @param {Array} opts.data        pickable parameters and lookup tables
  * @param {string[]} opts.endpoints the model's endpoint list, under Endpoints to start with
  * @param {string} [opts.log]      what Run log would write, to be shown before it is
- * @param {object} opts.chosen     `{kind, format, holds, which}` remembered between openings
+ * @param {object} opts.chosen     `{kind, format, holds, which, parts}` remembered between openings
  * @param {object} [opts.eco]      the Ecolego export, for its report before it is written:
  *   `preview()` resolves to `{report}` -- worked out once, when the format is first
  *   chosen -- and `reveal` is what a block's name in it does when clicked
  *   (see ./ecoreport.js)
- * @param {(choice) => void} opts.onSave  `{kind, format, keys, open, holds, which, sample, withSample}`;
- *   `open` is the Data Browser rather than the disk, and is called from the
- *   click itself, so that the tab can be opened there; `holds` and `which` say
- *   which of a sample a Realisations file is of; `sample` is whether a Model
- *   with results carries the probabilistic run, and `withSample` the box as it
- *   was left, to be remembered
+ * @param {(choice) => void} opts.onSave  `{kind, format, keys, open, holds, which, sample, withSample, parts}`;
+ *   `open` is a tab rather than the disk -- the Data Browser, or for a report a
+ *   tab of its own -- and is called from the click itself, so that the tab can
+ *   be opened there; `holds` and `which` say which of a sample a Realisations
+ *   file is of; `sample` is whether a Model with results carries the
+ *   probabilistic run, and `withSample` the box as it was left, to be
+ *   remembered; `parts` is what is to be in a report
  */
 export function openSaveDialog({
 	can, series = [], data = [], endpoints = [], log = '', chosen = {}, eco = null, onSave,
@@ -177,6 +192,8 @@ export function openSaveDialog({
 	// Whether Model with results takes the probabilistic run with it: yes
 	// unless the reader said no last time.
 	let withSample = chosen.sample !== false;
+	// What a report has in it: everything, less what the reader left out last time.
+	const parts = new Set(chosen.parts ?? REPORT_PARTS.map((p) => p.key));
 
 	// What an endpoint can be chosen from: every series but a parameter's
 	// (`canBeEndpoint`).
@@ -237,6 +254,8 @@ export function openSaveDialog({
 				el('span', { className: 'save-kind-name' }, k.label),
 				el('span', { className: 'save-kind-why' }, why ?? k.blurb));
 				row.addEventListener('click', () => {
+					// The one chosen already keeps the format it has.
+					if (k === what) return;
 					what = k;
 					format = k.formats[0][0];
 					handle.refresh();
@@ -295,6 +314,21 @@ export function openSaveDialog({
 					`${log.split('\n').length.toLocaleString()} lines, all of which are saved.`));
 			}
 
+			// What is to be in a report. The results only where they are this
+			// model's: on paper nothing would tell that they are not.
+			if (what.parts) {
+				const box = el('fieldset', { className: 'save-parts' }, el('legend', {}, 'In the report'));
+				for (const { key, label, says } of REPORT_PARTS) {
+					const why = key === 'results' ? can.noResults : null;
+					const tick = el('input', { type: 'checkbox', checked: parts.has(key) && !why, disabled: !!why });
+					tick.dataset.part = key;
+					tick.addEventListener('change', () => { if (tick.checked) parts.add(key); else parts.delete(key); });
+					box.append(el('label', { className: 'save-sample' }, tick, el('span', {}, el('b', {}, label), ` — ${why ?? says}`)));
+				}
+				box.append(el('p', { className: 'hint' }, 'What the model is in short always stands first, and what has been reviewed last.'));
+				right.append(box);
+			}
+
 			if (what.holds) {
 				const n = iterations.toLocaleString();
 				const sel = el('select', { 'aria-label': 'What the file holds' });
@@ -338,7 +372,9 @@ export function openSaveDialog({
 						+ 'file directly, without saving it first. It reads HDF5, so that is '
 						+ 'what it is sent whichever format is chosen.',
 				}, 'Open in the Data Browser')
-				: null;
+				// A web page can be read, and printed, without being saved.
+				: what.parts && format === 'html' ? el('button', { type: 'button', className: 'ghost save-open' }, 'Open in a new tab')
+					: null;
 			const note = el('span', { className: 'pdf-note' });
 			const noteText = (none) => (none ? 'Nothing is chosen.'
 				: what.key === 'model' && can.fileName && format !== 'eco'
@@ -414,6 +450,7 @@ export function openSaveDialog({
 					which,
 					sample: what.key === 'archive' && !!can.sampleSave?.ok && withSample,
 					withSample,
+					parts: REPORT_PARTS.map((p) => p.key).filter((key) => parts.has(key)),
 					// The export the report was of, so the file is that one.
 					prepared: what.key === 'model' && format === 'eco' && ecoRun ? ecoRun : null,
 				});

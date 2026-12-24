@@ -23,6 +23,15 @@
 
 import * as fdlibm from './fdlibm.js';
 
+/** A probability as a percentage to write, to four decimals: 0.025 is 2.5. */
+export const percentOf = (p) => Math.round(p * 1e6) / 1e4;
+
+/** A percentile by its name, from the percentage: `5th`, `2.5th`, `1st`, `22nd`. */
+export function ordinal(percent) {
+	const teen = percent % 100 >= 11 && percent % 100 <= 13;
+	return `${percent}${(!teen && { 1: 'st', 2: 'nd', 3: 'rd' }[percent % 10]) || 'th'}`;
+}
+
 /**
  * One output at one time, over the realisations, sorted and finite.
  *
@@ -197,4 +206,110 @@ export function histogram(sorted, bins = null, scale = 'auto') {
 		counts[b]++;
 	}
 	return { edges, counts, log, wanted: scale, refused };
+}
+
+/** How many bins several samples share where nobody has said: finer than one's own, being read as curves. */
+const SHARED_BINS = 36;
+
+/**
+ * Several samples counted into the same bins, to be drawn over one another.
+ *
+ * Every realisation is counted, into bins over the bodies of the samples -- the
+ * lowest of their 1st percentiles to the highest of their 99th -- and one
+ * outside them into the bin at that end: one sample's smallest value can be
+ * sixty decades under another's, and an axis run out to it has every sample in
+ * its last bin. Logarithmic by the rule of `histogram`, with every sample
+ * positive.
+ *
+ * @param {Float64Array[]} columns  each sample, ascending
+ * @param {number|null} [bins]
+ * @param {'auto'|'linear'|'log'} [scale]
+ * @returns {{edges: Float64Array, counts: Uint32Array[], log: boolean, refused: boolean,
+ *   under: boolean, over: boolean}|null}  `under` and `over` say whether there
+ *   are values past an end; null where nothing varies
+ */
+export function histogramTogether(columns, bins = null, scale = 'auto') {
+	const held = columns.filter((c) => c.length);
+	const lo = Math.min(...held.map((c) => valueAt(c, 0.01)));
+	const hi = Math.max(...held.map((c) => valueAt(c, 0.99)));
+	if (!held.length || !(hi > lo)) return null;
+	const can = lo > 0 && held.every((c) => c[0] > 0);
+	const log = scale === 'log' ? can : scale === 'linear' ? false : can && hi / lo > 100;
+	const asked = Math.round(Number(bins));
+	const k = Number.isFinite(asked) && asked >= HIST_BINS.min ? Math.min(HIST_BINS.max, asked) : SHARED_BINS;
+	const to = log ? fdlibm.log : (v) => v;
+	const [a, b] = [to(lo), to(hi)];
+	const edges = Float64Array.from({ length: k + 1 }, (_, j) => (log ? fdlibm.exp(a + (b - a) * (j / k)) : a + (b - a) * (j / k)));
+	const counts = columns.map((c) => {
+		const out = new Uint32Array(k);
+		for (let i = 0; i < c.length; i++) out[Math.min(k - 1, Math.max(0, Math.floor(((to(c[i]) - a) / (b - a)) * k)))]++;
+		return out;
+	});
+	return {
+		edges, counts, log, refused: scale === 'log' && !can,
+		under: held.some((c) => c[0] < lo), over: held.some((c) => c[c.length - 1] > hi),
+	};
+}
+
+/** The largest sample a curve has every value of. */
+const CURVE_WHOLE = 2000;
+
+/**
+ * Which of `n` values in order are enough to draw: the ones at both ends, which
+ * is where a limit lies, and further in one in more and more of them, so that a
+ * share of a thousandth is as finely drawn as one of a half.
+ */
+function enoughOf(n) {
+	const apart = Math.ceil(n / CURVE_WHOLE);
+	const half = [];
+	for (let i = 0; i < n / 2; i += Math.min(apart, Math.max(1, Math.floor(i / 50)))) half.push(i);
+	return [...half, ...half.map((i) => n - 1 - i).reverse()];
+}
+
+/**
+ * How much of a sample is at or below each value, as a curve to be drawn and
+ * read: every value of a small sample, and enough of a large one (`enoughOf`).
+ *
+ * A value is there once, with the share of the whole sample at or below it.
+ * One that several realisations have -- a dose that is nought in a third of
+ * them -- is there twice, first with the share below it: it is one step, and
+ * reading between two points is not to smear it.
+ *
+ * @param {Float64Array} sorted  the column, ascending
+ * @returns {{x: Float64Array, below: Float64Array, n: number}}
+ */
+export function cumulativePoints(sorted) {
+	const n = sorted.length;
+	const x = [];
+	const below = [];
+	const put = (v, count) => { x.push(v); below.push(count / n); };
+	let done = -1;
+	for (const at of n > CURVE_WHOLE ? enoughOf(n) : sorted.keys()) {
+		if (at <= done) continue;
+		const v = sorted[at];
+		let [first, last] = [at, at];
+		while (first > done + 1 && sorted[first - 1] === v) first--;
+		while (sorted[last + 1] === v) last++;
+		if (last > first) put(v, first);
+		put(v, last + 1);
+		done = last;
+	}
+	return { x: Float64Array.from(x), below: Float64Array.from(below), n };
+}
+
+/** Whether a curve goes to its point `i` in a step: nothing of the sample is between it and the one before. */
+export const stepsTo = ({ x, below, n }, i) => !i || x[i] === x[i - 1] || (below[i] - below[i - 1]) * n < 1.5;
+
+/** The share of a sample at or below `v`, off its curve. */
+export function shareBelow(curve, v) {
+	const { x, below } = curve;
+	let lo = 0;
+	let hi = x.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (x[mid] <= v) lo = mid + 1; else hi = mid;
+	}
+	const was = lo ? below[lo - 1] : 0;
+	if (lo === x.length || stepsTo(curve, lo)) return was;
+	return was + (below[lo] - was) * ((v - x[lo - 1]) / (x[lo] - x[lo - 1]));
 }

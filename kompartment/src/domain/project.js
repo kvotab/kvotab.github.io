@@ -1515,7 +1515,7 @@ export class Project {
 		const unknown = this.nuclideNames.filter((n) => this.halfLives[n] == null);
 		if (unknown.length) {
 			throw new ValidationError(
-				`No half-life for ${unknown.join(', ')}. Set one on the Decay tab -- `
+				`No half-life for ${unknown.join(', ')}. Set one under Radionuclides on the Index lists tab -- `
 				+ `or type "stable" there for a nuclide that does not decay -- or give `
 				+ `it under "half_lives" in the project file.`,
 			);

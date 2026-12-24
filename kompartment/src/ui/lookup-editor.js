@@ -10,7 +10,8 @@
  * thumbnail of one.
  */
 
-import { el, svg } from './parts.js';
+import { asTyped, el, svg } from './parts.js';
+import { readPair } from './readnum.js';
 
 /** `x, y` per line, which is what the text box holds. */
 export function pointsToText(points) {
@@ -31,8 +32,10 @@ function fmt(v) {
  * Parses the text box back into points.
  *
  * Separators are comma, tab, semicolon or whitespace, so a column pair copied
- * out of Excel, a CSV line and a hand-typed `0 1` all work. A blank line is
- * skipped rather than read as a point at the origin.
+ * out of Excel, a CSV line and a hand-typed `0 1` all work -- and a comma is a
+ * decimal mark where something else parts the two, as in a Swedish spreadsheet:
+ * see `readPair`. A blank line is skipped rather than read as a point at the
+ * origin.
  *
  * @returns {{points: Array<[number, number]>, error: string|null}}
  */
@@ -42,20 +45,18 @@ export function parsePointsText(text) {
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i].trim();
 		if (!line || line.startsWith('#')) continue;
-		const parts = line.split(/[,;\t]|\s+/).map((p) => p.trim()).filter((p) => p !== '');
-		if (parts.length !== 2) {
+		const pair = readPair(line);
+		if (!pair) {
+			const parts = line.split(/[,;\s]+/).filter(Boolean);
 			return {
 				points,
-				error: `Line ${i + 1} has ${parts.length} value(s); each line needs `
-					+ `an x and a y, as "0, 1".`,
+				error: parts.length === 2
+					? `Line ${i + 1} ("${line}") is not a pair of numbers.`
+					: `Line ${i + 1} has ${parts.length} value${parts.length === 1 ? '' : 's'}; each line needs `
+						+ 'an x and a y, as "0, 1".',
 			};
 		}
-		const x = Number(parts[0]);
-		const y = Number(parts[1]);
-		if (!Number.isFinite(x) || !Number.isFinite(y)) {
-			return { points, error: `Line ${i + 1} ("${line}") is not a pair of numbers.` };
-		}
-		points.push([x, y]);
+		points.push(pair);
 	}
 	// Two points at the same x are how a table expresses a step, so they are
 	// allowed; the same x three times is not something to guess at.
@@ -263,13 +264,13 @@ export function pointsBox({
 }) {
 	const box = el('div', { className: 'lk-points' });
 	const preview = el('div', { className: 'lk-preview-wrap' }, pointsPreview(points ?? [], interpolation));
-	const area = el('textarea', {
+	const area = asTyped(el('textarea', {
 		className: 'lk-text mono',
 		rows,
 		spellcheck: false,
 		value: pointsToText(points),
 		placeholder: placeholder || 'x, y\n0, 1\n100, 4',
-	});
+	}));
 	const status = el('p', { className: 'lk-status' });
 
 	const describe = (pts, error) => {

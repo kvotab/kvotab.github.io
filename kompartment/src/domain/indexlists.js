@@ -1012,6 +1012,29 @@ const blockIndexName = (b) => (b?.system ? `${b.system}.${b.name}` : b?.name);
  *   `transfers` arrays of blocks with a name and a sub-system
  */
 /**
+ * What an index list is, in three words: `sub-set of Nuclide`.
+ *
+ * One wording for the Index lists panel, the Information view and a report
+ * (./report.js): a dimension that is "a grouping of Nuclide" in one of them
+ * and something else in another is two vocabularies for one idea.
+ */
+export function summariseIndexList(list) {
+	if (list.for_contaminants) return 'materials';
+	if (list.for_nuclides) {
+		return list.sub_set_of ? `radionuclides of ${list.sub_set_of}` : 'radionuclides';
+	}
+	// The three derived ones say what they are made of: the elements follow
+	// the nuclides, and the other two follow the model's own blocks.
+	if (list.auto === 'compartments') return 'one per compartment';
+	if (list.auto === 'transfers') return 'one per transfer';
+	if (list.derived) return `one per element of ${list.mapping?.to ?? 'the nuclides'}`;
+	if (list.for_scenarios) return 'scenarios';
+	if (list.sub_set_of) return `sub-set of ${list.sub_set_of}`;
+	if (list.mapping) return `grouping of ${list.mapping.to}`;
+	return 'an axis of its own';
+}
+
+/**
  * The list a list is derived from, by name, or null when it is a root.
  *
  * One reader for the two spellings. A mapping is `{ to, pairs }` here and in

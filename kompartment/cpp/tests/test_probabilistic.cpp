@@ -921,6 +921,31 @@ int main() {
         split_memory_forget();
     }
 
+    // A realisation restarts at the times it drew. The year a source opens is drawn, and the
+    // switch times name it: 100 a year for five years, and nothing leaves. Restarted at the
+    // model's own year the solver steps over the source, and every realisation holds nothing.
+    {
+        auto drawn = std::make_shared<const Project>(parse_json(R"json({"name": "Drawn", "simulation": {"start_time": 0, "end_time": 1000, "output_points": 11,
+            "spacing": "linear", "solver": "ndf", "rtol": 1e-6, "abstol": 1e-9, "time_unit": "year",
+            "switch_times": ["t_on", "t_off"]},
+            "parameters": [{"name": "t_on", "value": 400, "pdf": {"kind": "unif", "params": {"min": 100, "max": 900},
+                "values": null, "trmin": null, "trmax": null, "inorder": true, "pos": 0}}],
+            "expressions": [{"name": "t_off", "equation": "t_on + 5"}],
+            "compartments": [{"name": "Lake", "initial": "0"}],
+            "inflows": [{"name": "Leak", "to": "Lake", "rate": "if(time > t_on, if(time <= t_off, 100, 0), 0)"}]})json"));
+        for (const char* tornado : {"", R"({"low": 0.1, "high": 0.9})"}) {
+            ProbabilisticOptions o;
+            o.iterations = 6;
+            o.seed = Json(3);
+            if (*tornado) o.tornado = parse_json(tornado);
+            for (long long k = 0; k < (*tornado ? 3 : 6); k++) {
+                Replay one = run_realisation(drawn, k, o);
+                const double held = one.results.y.back()[0];
+                CHECK_MSG(std::fabs(held / 500.0 - 1.0) < 1e-4, "opened at " + std::to_string(one.values[0].value) + ", and holds " + std::to_string(held));
+            }
+        }
+    }
+
     set_parity(false);
     std::printf("%d cases (%d runs, %d refused, %d run again on more threads)\n", n, runs, refused, threaded);
     return check::summary("test_probabilistic");

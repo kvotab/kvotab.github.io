@@ -79,12 +79,12 @@ export function openNuclidePicker(project, hooks = {}) {
 		subtitle: () => `${db.allUnstable().length} radionuclides, `
 			+ 'their half-lives and their decay pairs — ICRP Publication 107. '
 			+ 'Choose what to model explicitly; the chain follows.',
+		// Two scrolling lists and a chain under them need more room than a form
+		// of short fields, and they need one column rather than two.
+		wide: true,
 		build: render,
 		onClose: () => { ui = null; },
 	});
-	// Two scrolling lists and a chain under them need more room than a form of
-	// short fields, and they need one column rather than two.
-	modal.dialog.classList.add('modal-wide');
 	return modal;
 }
 

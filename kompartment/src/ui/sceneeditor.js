@@ -34,10 +34,11 @@
  * which form is in hand are this tab's**, kept here and saved nowhere.
  */
 
-import { el, svg, enterLeaves } from './parts.js';
+import { asTyped, el, svg, enterLeaves } from './parts.js';
 import { openModal } from './modal.js';
 import { freshCanvas } from './canvasparts.js';
 import { wheelPixels } from './wheel.js';
+import { pinchOf } from './touch.js';
 import { readNumber } from './readnum.js';
 import { dialogInfo } from './dialoginfo.js';
 import * as sc from '../domain/scenes.js';
@@ -51,7 +52,7 @@ import {
 } from './scenepaint.js';
 import { pictureLabel, SPACE } from './sceneview.js';
 import {
-	SpacePicture, lookAt, lookText, pressOf, draggedLook, wheeledLook, keyedLook, spaceTrouble, NO_SPACE,
+	SpacePicture, lookAt, lookText, pressOf, draggedLook, wheeledLook, keyedLook, spaceTrouble, NO_SPACE, pinchedLook,
 } from './scenespace.js';
 import { renderer } from './scene3d.js';
 import { mapPicture, mapFromFile, mapBoxIn, sizeText } from './scenemap.js';
@@ -68,6 +69,8 @@ const SETTLE_MS = 160;
 /** A handle's side, in pixels, and how near it a press takes it. */
 const HANDLE = 7;
 const GRAB = 8;
+/** And how near a finger has to be, which hides what it is put on. */
+const FINGER_GRAB = 20;
 
 /** How many shapes the list on the left names: the rest are chosen on the drawing. */
 const LIST_MAX = 300;
@@ -401,7 +404,7 @@ function drawingColumn() {
 		fit, table, L.kit.info('scene-editor'));
 
 	const canvas = el('canvas', {
-		className: 'scene-edit-canvas', tabIndex: 0, role: 'application',
+		className: 'scene-edit-canvas', tabIndex: 0, role: 'application', 'data-no-menu': true,
 		'aria-label': `The scene ${L.scene.name}, ${spatial ? 'in three dimensions' : VIEWS[st.view].name.toLowerCase()}`,
 	});
 	canvas.dataset.prop = 'scene-canvas';
@@ -728,11 +731,17 @@ function resized(s, side, to) {
 
 // --- the pointer ---------------------------------------------------------------------------
 
+/** The fingers on the drawing, by pointer: where each is, in pixels of the canvas. */
+const fingers = new Map();
+/** What was selected when the first of them was put down, on a shape perhaps. */
+let selectedBefore = [];
+
 function wire(canvas) {
+	fingers.clear();
 	canvas.addEventListener('pointerdown', onDown);
 	canvas.addEventListener('pointermove', onMove);
 	canvas.addEventListener('pointerup', onUp);
-	canvas.addEventListener('pointercancel', () => dropGesture());
+	canvas.addEventListener('pointercancel', (ev) => { fingers.delete(ev.pointerId); dropGesture(); });
 	canvas.addEventListener('dblclick', onDouble);
 	canvas.addEventListener('wheel', onWheel, { passive: false });
 	canvas.addEventListener('keydown', onKey);
@@ -759,9 +768,49 @@ function along(dA, dU) {
 	return by;
 }
 
+/**
+ * A second finger: the two of them move the drawing and bring it closer, and
+ * what the first had begun is given up -- a corner of an outline too, which
+ * its press had put down.
+ */
+function secondFinger() {
+	const L = live;
+	const corners = st.tool === 'outline' && L.draft ? L.draft.points.slice(0, -1) : [];
+	dropGesture();
+	if (selectedBefore.length !== st.selected.size || selectedBefore.some((id) => !st.selected.has(id))) selectOnly(selectedBefore);
+	if (corners.length) L.draft = { form: 'outline', points: corners, at: null };
+	L.gesture = {
+		kind: 'pinch', moved: true, from: [...fingers.values()], view: st.view,
+		zoom0: st.zoom, pan0: [...st.pan], port: L.port, look0: st.look, camera: space?.camera ?? null,
+	};
+}
+
+/** The two of them have moved. */
+function pinched(g) {
+	const to = [...fingers.values()];
+	if (to.length !== 2 || g.view !== st.view) return;
+	if (g.view === SPACE) {
+		if (!g.camera) return;
+		st.look = pinchedLook(g.look0, g.camera, g.from, to);
+	} else {
+		const p = pinchOf(g.from, to);
+		zoomTo(g, p.from, p.to, p.by);
+	}
+	paintSoon();
+}
+
 function onDown(ev) {
 	const L = live;
 	if (!L || (st.view !== SPACE && !L.port)) return;
+	if (ev.pointerType === 'touch') {
+		const box = L.canvas.getBoundingClientRect();
+		// The first of a new touch: whatever was still held to be down is not.
+		if (ev.isPrimary) fingers.clear();
+		fingers.set(ev.pointerId, [ev.clientX - box.left, ev.clientY - box.top]);
+		if (fingers.size === 2) { secondFinger(); return; }
+		if (fingers.size > 2) return;
+		selectedBefore = [...st.selected];
+	}
 	// What a field holds is saved before anything is made of the press, and
 	// the scene read again where that changed it.
 	const typing = document.activeElement?.closest?.('.appd-props, .scene-edit-bar');
@@ -792,13 +841,14 @@ function onDown(ev) {
 	if (ev.button !== 0) return;
 	const free = ev.altKey;
 	const step = gridStep();
+	const reach = ev.pointerType === 'touch' ? FINGER_GRAB : GRAB;
 	const place = (v) => (free ? tidy(v) : snap(v, step));
 
 	if (st.tool === 'outline') {
 		const d = L.draft ?? { form: 'outline', points: [], at: null };
 		const first = d.points[0];
 		// A click on the first corner closes it.
-		if (first && d.points.length >= 3 && Math.hypot(L.port.x(first[0]) - p.x, L.port.y(first[1]) - p.y) <= GRAB) {
+		if (first && d.points.length >= 3 && Math.hypot(L.port.x(first[0]) - p.x, L.port.y(first[1]) - p.y) <= reach) {
 			finishOutline();
 			return;
 		}
@@ -814,7 +864,9 @@ function onDown(ev) {
 		return;
 	}
 
-	const handle = handlesNow().find((hd) => Math.abs(hd.x - p.x) <= GRAB && Math.abs(hd.y - p.y) <= GRAB);
+	const handle = handlesNow()
+		.filter((hd) => Math.abs(hd.x - p.x) <= reach && Math.abs(hd.y - p.y) <= reach)
+		.sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
 	if (handle) {
 		const shape = L.scene.shapes.find((s) => s.id === handle.id);
 		begin(ev, { kind: handle.point != null ? 'corner' : 'size', handle, shape, free, ...p });
@@ -867,6 +919,11 @@ function moveSpace(ev) {
 
 function onMove(ev) {
 	const L = live;
+	if (L && fingers.has(ev.pointerId)) {
+		const box = L.canvas.getBoundingClientRect();
+		fingers.set(ev.pointerId, [ev.clientX - box.left, ev.clientY - box.top]);
+		if (L.gesture?.kind === 'pinch') { pinched(L.gesture); return; }
+	}
 	if (L && st.view === SPACE) {
 		moveSpace(ev);
 		return;
@@ -923,9 +980,15 @@ function onMove(ev) {
 }
 
 function onUp(ev) {
+	fingers.delete(ev.pointerId);
 	const L = live;
 	const g = L?.gesture;
 	if (!g) return;
+	if (g.kind === 'pinch') {
+		// Over once either is lifted: the one left is not a drag begun.
+		if (fingers.size < 2) { L.gesture = null; L.places = null; paintSoon(); }
+		return;
+	}
 	L.gesture = null;
 	try { L.canvas.releasePointerCapture(g.pointer); } catch { /* already released */ }
 	const preview = L.preview;
@@ -1092,20 +1155,28 @@ function onWheel(ev) {
 	const box = L.canvas.getBoundingClientRect();
 	const x = Math.min(Math.max(ev.clientX - box.left, 0), box.width);
 	const y = Math.min(Math.max(ev.clientY - box.top, 0), box.height);
-	const X = L.port.X(x);
-	const Y = L.port.Y(y);
 	const factor = Math.exp(-wheelPixels(ev.deltaY, ev.deltaMode, box.height) * 0.0015);
-	const zoom = Math.min(400, Math.max(0.05, st.zoom * factor));
-	if (zoom === st.zoom) return;
 	// What is under the pointer stays under it.
-	const k = zoom / st.zoom;
-	const s = L.port.s * k;
+	const seen = { port: L.port, zoom0: st.zoom, pan0: st.pan };
+	if (zoomTo(seen, { x, y }, { x, y }, factor)) paintSoon();
+}
+
+/**
+ * The drawing `by` as close as it was in `seen`, with what was at `from` on
+ * the canvas then at `to` now. Says whether that changed anything.
+ */
+function zoomTo({ port, zoom0, pan0 }, from, to, by) {
+	const X = port.X(from.x);
+	const Y = port.Y(from.y);
+	const zoom = Math.min(400, Math.max(0.05, zoom0 * by));
+	if (zoom === st.zoom && from.x === to.x && from.y === to.y) return false;
+	const s = port.s * (zoom / zoom0);
 	const middle = [(st.frame[0] + st.frame[2]) / 2, (st.frame[1] + st.frame[3]) / 2];
-	const ox = L.port.x(middle[0] + st.pan[0]);
-	const oy = L.port.y(middle[1] + st.pan[1]);
-	st.pan = [X - (x - ox) / s - middle[0], Y + (y - oy) / s - middle[1]];
+	const ox = port.x(middle[0] + pan0[0]);
+	const oy = port.y(middle[1] + pan0[1]);
+	st.pan = [X - (to.x - ox) / s - middle[0], Y + (to.y - oy) / s - middle[1]];
 	st.zoom = zoom;
-	paintSoon();
+	return true;
 }
 
 function onKey(ev) {
@@ -1216,7 +1287,7 @@ function shapeSettings(shape) {
 	}
 
 	// Where it is: one number changed, the other two as the model holds them.
-	const placed = (i) => kit.lengthBox(`shape-at-${i}`, shape.at[i], (v) => {
+	const placed = (i) => kit.numberBox(`shape-at-${i}`, shape.at[i], (v) => {
 		if (v == null) { kit.redraw(); return; }
 		const at = [...(shapeNow(id)?.at ?? shape.at)];
 		at[i] = v;
@@ -1225,14 +1296,14 @@ function shapeSettings(shape) {
 	out.push(el('div', { className: 'appd-sub' }, 'Place, in metres', kit.info('scene-place')));
 	out.push(cells(['East', placed(0)], ['North', placed(1)], ['Up', placed(2)]));
 
-	const sized = (key, value, label = 'size a shape') => kit.lengthBox(`shape-${key}`, value, (v) => {
+	const sized = (key, value, label = 'size a shape') => kit.numberBox(`shape-${key}`, value, (v) => {
 		if (v == null) { kit.redraw(); return; }
 		if (key === 'height' && !(shape.axis === 'x' || shape.axis === 'y')) st.height = v;
 		set({ [key]: v }, label);
 	});
 	out.push(el('div', { className: 'appd-sub' }, 'Size, in metres'));
 	if (shape.form === 'box') {
-		const side = (i) => kit.lengthBox(`shape-size-${i}`, shape.size[i], (v) => {
+		const side = (i) => kit.numberBox(`shape-size-${i}`, shape.size[i], (v) => {
 			if (v == null) { kit.redraw(); return; }
 			const size = [...(shapeNow(id)?.size ?? shape.size)];
 			size[i] = v;
@@ -1254,7 +1325,7 @@ function shapeSettings(shape) {
 			[['z', 'upright'], ['x', 'lying east to west'], ['y', 'lying north to south']], shape.axis ?? 'z',
 			(v) => set({ axis: v }, 'turn a shape'))));
 	}
-	out.push(kit.row('Turned', kit.lengthBox('shape-turn', shape.turn ?? null, (v) => set({ turn: v ?? 0 }, 'turn a shape'),
+	out.push(kit.row('Turned', kit.numberBox('shape-turn', shape.turn ?? null, (v) => set({ turn: v ?? 0 }, 'turn a shape'),
 		{ placeholder: '0° anticlockwise' })));
 
 	// What it shows.
@@ -1376,7 +1447,7 @@ function sceneSettings() {
 	out.push(el('p', { className: 'hint appd-note' }, scene.shapes.length
 		? `${scene.shapes.length.toLocaleString()} shape${scene.shapes.length === 1 ? '' : 's'}, ${showing.toLocaleString()} showing something`
 			+ `${lost ? `; ${lost.toLocaleString()} show${lost === 1 ? 's' : ''} what is not in the model` : ''}.`
-		: 'Nothing drawn yet. Choose a form on the left and drag it out on the plan, or paste a table of shapes.'));
+		: 'Nothing drawn yet. Choose a form and drag it out on the plan, or paste a table of shapes.'));
 	const place = kit.formButton('Put it on the app', 'scene-place', () => kit.place(scene.name));
 	place.disabled = !scene.shapes.length;
 	out.push(el('div', { className: 'appd-actions' }, place,
@@ -1451,7 +1522,7 @@ function mapSettings() {
 		return out;
 	}
 	// Each edge changed alone, the other three as the model holds them.
-	const edge = (i) => kit.lengthBox(`scene-map-${i}`, map.box[i], (v) => {
+	const edge = (i) => kit.numberBox(`scene-map-${i}`, map.box[i], (v) => {
 		if (v == null) { kit.redraw(); return; }
 		const box = [...map.box];
 		box[i] = v;
@@ -1499,9 +1570,9 @@ function openTable() {
 		wide: true,
 		className: 'scene-table-dialog',
 		build: (body) => {
-			const area = el('textarea', {
+			const area = asTyped(el('textarea', {
 				className: 'scene-table-text', spellcheck: false, wrap: 'off', 'aria-label': 'The shapes, a row each',
-			});
+			}));
 			area.value = text;
 			area.addEventListener('input', () => { text = area.value; });
 			const said = el('div', { className: 'scene-table-problems', role: 'status' });

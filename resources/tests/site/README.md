@@ -2069,7 +2069,7 @@ After all of it, the page has raised nothing.
 
 Kompartment's index lists, put in order by hand on the Index lists tab.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-index-order.py    # expect 18/18
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-index-order.py    # expect 32/32
 
 A list's order is the order its indices are listed in everywhere and the order
 of a block's values along it. A chip on the Index lists tab can be dragged to
@@ -2910,6 +2910,34 @@ as its Markdown is written, the peaks ordered by the column before the one
 pressed (the same column for Peak, the one pressed here), and a description
 with no least width, which is no sliver at the five widths tried. Between
 them the two catch all 84.
+
+## Twelve more for Kompartment
+
+Each is run as the others are, says at its top what the browser is needed for,
+and opens a browsing context of its own, so it clears nothing another test may
+be using:
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-report.py
+
+| `test-chrome-kompartment-…` | What it holds | Expect |
+| --- | --- | --- |
+| `labels.py` | a block's name and the line under it, inside its outline on every bundled example | 38/38 |
+| `peaks.py` | the window of peaks and totals, and what they come to beside the run | 35/35 |
+| `problems.py` | the strip of what is wrong: one mistake is one problem, gone when it is put right | 17/17 |
+| `rerun.py` | a run solved again where it has to be: another scenario gives its own numbers | 18/18 |
+| `typed-numbers.py` | numbers typed and pasted with a decimal comma | 18/18 |
+| `presses.py` | a button pressed right after typing in a field | 14 passed, 0 failed |
+| `references.py` | limits and measured data: on the chart, in their window, and in Optimise | 55/55 |
+| `asking.py` | the page's own questions, for a name, a comment, yes or no | 41/41 |
+| `pictures.py` | the sample's distribution and scatter, and every picture saved and copied | 72/72 |
+| `phone.py` | the layout of a small window, and the work done with a finger | 342/342 |
+| `mathematics.py` | equations set as mathematics, and copied | 55/55 |
+| `report.py` | Save, Report: the three files, their pictures, and the tab | 56/56 |
+
+`phone`, `pictures`, `references`, `mathematics` and `report` take names of their
+parts, to run those alone. `REPORT_KEEP=DIR` keeps the files `report` saves. A
+scripted press is not one of the reader's to a browser, so a save dialog cannot be
+opened out of it: the tests take the way of a browser that has none.
 
 ## test-chrome-kompartment-generated-copy.py
 

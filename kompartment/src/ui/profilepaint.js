@@ -25,7 +25,7 @@ import {
 	rampOf, positionOn, tintAt, amountText, scaleTokens, SCALE_STOPS, RAMP_STOPS,
 } from './holdings.js';
 import {
-	SERIES_COLORS, logTicks, linTicks, fmtTick, lineLook, legendBand, paintLegendBand,
+	SERIES_COLORS, logTicks, linTicks, tickTexts, lineLook, legendBand, paintLegendBand,
 } from './chart.js';
 import { lengthText } from './scenepaint.js';
 
@@ -123,11 +123,12 @@ function paintAlong(ctx, plot, m) {
 		const ticks = m.places.measured
 			? linTicks(lo, hi, Math.max(2, Math.floor(plot.w / 70)))
 			: linTicks(1, n, Math.max(2, Math.min(n, Math.floor(plot.w / 40)))).filter((v) => Number.isInteger(v) && v >= 1 && v <= n);
-		for (const v of ticks) {
+		const texts = tickTexts(ticks, false);
+		ticks.forEach((v, k) => {
 			const at = X(m.places.measured ? v : x[v - 1]);
 			line(ctx, at + 0.5, base, at + 0.5, base + 3);
-			ctx.fillText(fmtTick(v, false), at, base + 4);
-		}
+			ctx.fillText(texts[k], at, base + 4);
+		});
 	}
 	ctx.font = `600 11px ${c.font}`;
 	ctx.fillText(m.xTitle, plot.x + plot.w / 2, base + 18);
@@ -219,7 +220,7 @@ export function paintCurve(ctx, w, h, m) {
 	const ticks = log
 		? roomy(logTicks(lo, hi), Math.max(2, Math.floor(tall / TICK_ROOM)))
 		: linTicks(lo, hi, Math.max(2, Math.floor(tall / 32)));
-	const lettered = ticks.map((v) => fmtTick(v, log));
+	const lettered = tickTexts(ticks, log);
 	const left = PAD + 14 + Math.max(24, ...lettered.map((s) => ctx.measureText(s).width)) + 6;
 	const plot = {
 		x: left,

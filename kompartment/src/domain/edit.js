@@ -104,6 +104,7 @@ import * as tr from './transport.js';
 import * as gr from './groups.js';
 import { switchTimeProblems } from './switchtimes.js';
 import { derivedProblems } from './derived.js';
+import { referenceProblems } from './references.js';
 import {
 	SPACINGS,
 	SERIES_KINDS,
@@ -148,6 +149,9 @@ import { schemeOf, operandKeys, OPERAND_KEYS } from './availability.js';
 import {
 	retargetAppNames, retargetAppIndexes, renameAppIndex, renameAppIndexList,
 } from './apps.js';
+// And so does everything else that names one outside the blocks: the endpoints,
+// the switch times, what a sample varies, the peaks. See ./mentions.js.
+import { retargetMentions, retargetMentionIndexes, renameMentionList, parted, indicesIn } from './mentions.js';
 
 export {
 	KINDS, SINGULAR, PLURAL, allBlocks, blockIndex, findBlock, blockNames,
@@ -1233,11 +1237,78 @@ function retargetBlockIndexes(project, moves) {
 	}
 	// An app's controls and results are keyed the way entries are.
 	retargetAppIndexes(project, moves);
+	mentionIndexes(project, moves);
 
 	if (![...written.values()].some(Boolean)) return;
 	const rewrite = (text) => rewriteWrittenIndices(text, (n) => written.get(n) ?? null);
 	forEachEquation(project, (text) => rewrite(text));
 	forEachTarget(project, (ref) => rewrite(ref));
+}
+
+/** Index renames followed into what names a series outside the blocks: see ./mentions.js. */
+function mentionIndexes(project, moves) {
+	// Asked once a name: a page has every line of its last run followed too.
+	const known = new Map();
+	retargetMentionIndexes(project, moves, (name) => {
+		if (!known.has(name)) {
+			const found = findBlock(project, name);
+			known.set(name, found ? effectiveDims(project, found.block) : null);
+		}
+		return known.get(name);
+	}, (list) => (findIndexList(project, list)?.indices ?? []).map((i) => i.name));
+}
+
+/** The kinds whose run has series of its own names, after the block's: `Rock held`. */
+const NAMES_ITS_OWN = new Set(['farfield', 'waste_package', 'event']);
+
+/**
+ * Why a run of this model has no series called `label`, or null where it has
+ * one: what is said of a name typed into a file, or kept by one, that is not
+ * the chart's. Read off the model as it stands, which need not build.
+ *
+ * @param {string} label  as the chart spells it: `Dose [I-129]`
+ * @param {{index?: Map, off?: Set}} [known]  `blockIndex` and `leftOutOfRun` of
+ *   the model, where many are asked about
+ */
+export function seriesProblem(project, label, { index = null, off = null } = {}) {
+	const [name, rest] = parted(String(label));
+	const found = findBlock(project, name, index);
+	if (!found) {
+		for (const cut of [name.lastIndexOf(' '), name.lastIndexOf('.')]) {
+			if (cut > 0 && NAMES_ITS_OWN.has(findBlock(project, name.slice(0, cut), index)?.kind)) return null;
+		}
+		return `There is no block called '${name}'.`;
+	}
+	if (found.kind === 'function') return `'${name}' is a function, and only a block that calls it has values.`;
+	if (found.kind === 'inflow') return `'${name}' is an inflow, and what it brings is in the block it goes to.`;
+	if ((off ?? leftOutOfRun(project)).has(name)) return `'${name}' is switched off.`;
+	// A run is of one scenario, which is not written on its series.
+	const chosen = new Set(tr.scenarioDims(project));
+	const dims = effectiveDims(project, found.block).filter((d) => !chosen.has(d));
+	if (!dims.length) return rest ? `'${name}' is one series, without an index.` : null;
+	// The nuclides of a file that gives them no list of their own are one all the same.
+	const lists = dims.map((d) => findIndexList(project, d)?.indices
+		?? (d === materialDimensionName(project) ? (project.nuclides ?? []).map((n) => ({ name: n })) : null));
+	if (lists.some((l) => !l)) return null;
+	const as = `'${name} [${lists.map((l) => l.find((i) => i.enabled !== false)?.name ?? '…').join(', ')}]'`;
+	if (!rest) return `'${name}' has a series for each index of ${dims.join(' and ')}, so say which, as in ${as}.`;
+	const read = rest.startsWith(' ')
+		? indicesIn(rest.slice(2, -1), ', ', dims, (d) => lists[dims.indexOf(d)].map((i) => i.name)) : null;
+	// A point of a lookup table has its time after its indices.
+	if (!read || (read.rest !== null && found.kind !== 'lookup')) return `Its brackets are not an index of ${dims.join(' and one of ')}, as in ${as}.`;
+	const shut = read.found.find((n, k) => lists[k].find((i) => i.name === n)?.enabled === false);
+	return shut === undefined ? null : `The index '${shut}' is switched off.`;
+}
+
+/**
+ * Whether a limit may be of `name` as it stands: a block a run reports, on or
+ * more series. What a run has no series of is asked of `seriesProblem`, which
+ * says why.
+ */
+export function limitable(project, name, { index = null, off = null } = {}) {
+	const found = findBlock(project, name, index);
+	return !!found && found.kind !== 'function' && found.kind !== 'inflow'
+		&& !(off ?? leftOutOfRun(project)).has(name);
 }
 
 /** `Kd[C1]` -> `Kd[C2]`, leaving everything else exactly as written. */
@@ -1414,8 +1485,11 @@ function retargetReferences(project, oldName, newName) {
 			: ref
 	));
 	// And so does an app built on the model: its sliders and its charts name
-	// blocks by their qualified names.
+	// blocks by their qualified names. And so do the lists of names the model
+	// keeps outside its blocks: a switch time that went on naming the old one
+	// was a source stepped over, and a sampled input one that no longer varied.
 	retargetAppNames(project, (n) => (n === oldName ? newName : null));
+	retargetMentions(project, (n) => (n === oldName ? newName : null));
 }
 
 /**
@@ -2200,17 +2274,30 @@ export function modelWarnings(project, { unitProblems = null } = {}) {
 	// A switch time that cannot be resolved, or one outside the run: the model
 	// runs, one corner less accurately than it could. See ./switchtimes.js.
 	for (const p of switchTimeProblems(project)) {
-		out.push({ name: p.name, field: p.field, message: p.message });
-	}
-	// A derived parameter pointing at a series no run produces.
-	for (const p of derivedProblems(project)) {
-		out.push({ name: p.name, field: p.field, message: p.message });
+		out.push({ name: p.name, field: p.field, message: p.message, goto: 'switch-times' });
 	}
 	// None about a block the run leaves out, whatever said it: see
 	// `leftOutOfRun`. What belongs to no block -- a saved time outside the
 	// run -- stays.
 	const off = leftOutOfRun(project);
-	return out.filter((w) => w.name == null || !off.has(w.name));
+	const said = out.filter((w) => w.name == null || !off.has(w.name));
+	// A derived output of a series no run produces, or one that cannot be told
+	// from another: a run leaves it out, and says nothing.
+	if (project?.derived?.length) {
+		const index = blockIndex(project);
+		for (const p of derivedProblems(project, (label) => seriesProblem(project, label, { index, off }), (name) => index.has(name))) {
+			said.push({ name: p.name, field: 'peaks and totals', message: p.message, goto: 'peaks' });
+		}
+	}
+	// A limit or measured data of something no run has is not on the chart,
+	// which draws the rest of it all the same.
+	if (project?.references?.length) {
+		const index = blockIndex(project);
+		for (const p of referenceProblems(project, (label) => seriesProblem(project, label, { index, off }), (name) => limitable(project, name, { index, off }))) {
+			said.push({ name: p.name, field: 'limits and data', message: p.message, goto: 'references' });
+		}
+	}
+	return said;
 }
 
 /**
@@ -3881,7 +3968,7 @@ export function renameIndexList(project, oldName, newName) {
 	if (list.for_contaminants || list.for_nuclides) {
 		throw new EditError(
 			`'${oldName}' is ${list.for_contaminants ? 'the material catalogue' : 'the radionuclide dimension'}`
-			+ ` and keeps its name; the Decay panel and the nuclide table are `
+			+ ` and keeps its name; the half-lives and the decay chains are `
 			+ `written in terms of it.`,
 		);
 	}
@@ -3910,6 +3997,7 @@ export function renameIndexList(project, oldName, newName) {
 		}
 	}
 	renameAppIndexList(project, oldName, newName);
+	renameMentionList(project, oldName, newName);
 }
 
 /** Blocks and lists that depend on an index list. */
@@ -4049,20 +4137,24 @@ export function removeIndex(project, listName, indexName) {
 	}
 	list.indices.splice(at, 1);
 
+	// A sub-set cannot keep an index its root has lost, nor a sub-set of that
+	// one, nor a block a value for it there.
+	const lost = new Set([listName]);
+	for (let before = 0; before !== lost.size;) {
+		before = lost.size;
+		for (const other of indexLists(project)) if (lost.has(other.sub_set_of)) lost.add(other.name);
+	}
+	for (const other of indexLists(project)) {
+		normaliseListIndices(other);
+		if (lost.has(other.name)) other.indices = other.indices.filter((i) => i.name !== indexName);
+		if (lost.has(other.mapping?.to)) {
+			other.mapping.pairs = (other.mapping.pairs ?? []).filter((p) => p.to !== indexName);
+		}
+	}
 	for (const kind of KINDS) {
 		for (const block of project[kind] ?? []) {
 			if (!block.entries) continue;
-			block.entries = block.entries.filter((e) => e.index?.[listName] !== indexName);
-		}
-	}
-	// A sub-set cannot keep an index its root has lost.
-	for (const other of indexLists(project)) {
-		normaliseListIndices(other);
-		if (other.sub_set_of === listName) {
-			other.indices = other.indices.filter((i) => i.name !== indexName);
-		}
-		if (other.mapping?.to === listName) {
-			other.mapping.pairs = (other.mapping.pairs ?? []).filter((p) => p.to !== indexName);
+			block.entries = block.entries.filter((e) => ![...lost].some((n) => e.index?.[n] === indexName));
 		}
 	}
 	if (list.for_contaminants || list.for_nuclides) {
@@ -4102,13 +4194,43 @@ function dropEmptyElement(project, materialName) {
 }
 
 /**
+ * The lists that hold the same indices as this one, itself among them: the
+ * list it is a sub-set of, and so on up, and every sub-set of any of them.
+ *
+ * A material is one material in the catalogue and in the radionuclides,
+ * whatever either is a sub-set of: renaming it in the one renames it in the
+ * other, which is what `materialRenamed` does -- it renames the index of
+ * `allMaterial` and moves the element mapping with it. And so for every list
+ * with a sub-set. Carried into the sub-set's own indices and no further, a
+ * rename left the values keyed on the sub-set under a name it no longer had;
+ * made in the sub-set, it left the list the sub-set is of without the index.
+ * Neither model would load.
+ */
+function sharingIndices(project, list) {
+	const lists = indexLists(project).filter((l) => !l.derived);
+	const kin = new Set([list]);
+	const role = (l) => !!(l.for_contaminants || l.for_nuclides);
+	for (let before = 0; before !== kin.size;) {
+		before = kin.size;
+		const held = [...kin];
+		const names = new Set(held.map((l) => l.name));
+		const above = new Set(held.map((l) => l.sub_set_of).filter(Boolean));
+		const material = held.some(role);
+		for (const l of lists) {
+			if (names.has(l.sub_set_of) || above.has(l.name) || (material && role(l))) kin.add(l);
+		}
+	}
+	return [...kin].map(normaliseListIndices);
+}
+
+/**
  * Renames one index, and follows it everywhere the old name was written.
  *
- * Everywhere is: the entry keys of every block indexed by this list, the
- * sub-sets that select it by name, the mappings that group it, and the
- * `scenario` chosen for the run. Without this a typo could only be fixed by
- * removing the index -- which takes every value keyed on it with it -- and
- * adding it back.
+ * Everywhere is: every list that holds it (`sharingIndices`), the entry keys
+ * of every block indexed by any of them, the mappings that group it, what
+ * names a series of it outside the blocks, and the `scenario` chosen for the
+ * run. Without this a typo could only be fixed by removing the index -- which
+ * takes every value keyed on it with it -- and adding it back.
  */
 export function renameIndex(project, listName, oldName, newName) {
 	assertEditable(project, listName);
@@ -4119,22 +4241,17 @@ export function renameIndex(project, listName, oldName, newName) {
 	const to = String(newName ?? '').trim();
 	if (!to) throw new EditError('An index needs a name');
 	if (to === oldName) return list;
-	// Every list the rename has to be carried into. A material is one
-	// material: renaming it in the radionuclide sub-set renames it in the
-	// catalogue and the other way about, which is what `materialRenamed` does
-	// -- it renames the index of `allMaterial` and moves the element mapping
-	// with it. Every other list is only itself.
-	const kin = (list.for_contaminants || list.for_nuclides)
-		? indexLists(project).filter((l) => l.for_contaminants || l.for_nuclides)
-		: [list];
+	// Every list the rename has to be carried into: see `sharingIndices`.
+	const kin = sharingIndices(project, list);
 	const kinNames = new Set(kin.map((l) => l.name));
-	for (const l of kin) {
-		if (l !== list && l.indices.some((i) => i.name === to)) {
-			throw new EditError(`'${l.name}' already has an index called '${to}'`);
-		}
-	}
+	const material = kin.some((l) => l.for_contaminants || l.for_nuclides);
 	if (list.indices.some((i) => i.name === to)) {
 		throw new EditError(`'${listName}' already has an index called '${to}'`);
+	}
+	for (const l of kin) {
+		if (l.indices.some((i) => i.name === to)) {
+			throw new EditError(`'${l.name}' already has an index called '${to}'`);
+		}
 	}
 	for (const l of kin) {
 		const i = (l.indices ?? []).find((x) => x.name === oldName);
@@ -4165,23 +4282,19 @@ export function renameIndex(project, listName, oldName, newName) {
 			}
 		}
 	}
-	// And every control and result of an app that names one.
+	// And every control and result of an app that names one, and every series
+	// named outside the blocks.
 	renameAppIndex(project, kinNames, oldName, to);
-	// And every list defined against any of them, in both directions.
+	mentionIndexes(project, new Map([...kinNames].map((n) => [n, new Map([[oldName, to]])])));
+	// And every mapping onto any of them, and theirs onto others.
 	for (const other of project.index_lists ?? []) {
-		if (kinNames.has(other.name)) continue;
-		if (kinNames.has(other.sub_set_of)) {
-			for (const i of other.indices ?? []) if (i.name === oldName) i.name = to;
-		}
 		if (kinNames.has(other.mapping?.to)) {
 			for (const p of other.mapping.pairs ?? []) if (p.to === oldName) p.to = to;
 		}
 	}
-	if (list.mapping) {
-		for (const p of list.mapping.pairs ?? []) if (p.from === oldName) p.from = to;
-	}
-	if (list.for_scenarios && project.scenario === oldName) project.scenario = to;
-	if (list.for_contaminants || list.for_nuclides) {
+	for (const l of kin) for (const p of l.mapping?.pairs ?? []) if (p.from === oldName) p.from = to;
+	if (kin.some((l) => l.for_scenarios) && project.scenario === oldName) project.scenario = to;
+	if (material) {
 		syncNuclides(project);
 		// A nuclide's half-life and its decay pairs are keyed by its name too,
 		// and they are the two things a rename used to lose: the override went
@@ -6074,12 +6187,13 @@ function retargetAll(project, newNameOf, newSystemOf, alsoKnown = null) {
 	// move or a sub-system rename changes; and a shape of a scene may name a
 	// sub-system by its path, standing for what it holds, which goes where the
 	// sub-system goes.
-	retargetAppNames(project, (n) => {
+	const followed = (n) => {
 		const to = newNameOf(n);
 		if (to) return to;
 		const where = newSystemOf(n, null);
 		return where && where !== n ? where : null;
-	});
+	};
+	retargetAppNames(project, followed);
 	// A compartment's and a transfer's *qualified* name is an index of the
 	// dimension made of them, so a move or a sub-system rename renames indices
 	// too -- and everything keyed by one has to follow. `renameBlock` has
@@ -6100,6 +6214,9 @@ function retargetAll(project, newNameOf, newSystemOf, alsoKnown = null) {
 		if (m.size) moves.set(listName, m);
 	}
 	retargetBlockIndexes(project, moves);
+	// After the indices, which are read against the lists of the block a text
+	// names: the blocks still have the names they had.
+	retargetMentions(project, followed);
 }
 
 /**
@@ -7710,7 +7827,7 @@ function allBlocksLive(project) {
  * an optional extra -- it is what the tool is for. So they are built in:
  * always present, not renamable and not removable, and what they contain is
  * edited like any other list while the physics behind them (half lives,
- * chains) lives on the Decay panel.
+ * chains) is under Radionuclides on the Index lists tab.
  *
  * There are two of them because Ecolego has two, maintained together in
  * the rule for a new contaminant:
@@ -8033,11 +8150,16 @@ export function hasHalfLifeOverride(project, nuclide) {
 
 // --- decay chains -----------------------------------------------------------
 
-/** The nuclides a raw project carries, whichever way it spells them. */
-export function projectNuclides(project) {
-	const list = materialList(project);
-	if (list) return list.indices.map((i) => i.name);
-	return [...(project?.nuclides ?? [])];
+/**
+ * The nuclides a run of a raw project has, whichever way the file spells them:
+ * those of its materials, or of one list, that are not switched off.
+ */
+export function projectNuclides(project, listName = null) {
+	const list = listName ? findIndexList(project, listName) : materialList(project);
+	return ((list ? list.indices : project?.nuclides) ?? [])
+		.map((i) => (typeof i === 'string' ? { name: i } : i))
+		.filter((i) => i?.name && i.enabled !== false)
+		.map((i) => i.name);
 }
 
 /**
@@ -8053,10 +8175,21 @@ export function projectNuclides(project) {
  * Which means writing `project.chains` is a real decision -- from that moment
  * the model's chains stop following its nuclides -- and it is only ever
  * written by an edit that means exactly that.
+ *
+ * Collapsed as a run collapses them (`decayModelFor` in ./project.js): through
+ * a nuclide that is switched off, as through one the model does not carry, and
+ * not through one that outlives `simulation.decay_ceiling`. The first edit
+ * writes these down, so a pair that is not in force here would begin to count
+ * -- or one that is would stop -- because another one was edited.
+ *
+ * @param {string|null} [listName]  the pairs among one list's own nuclides:
+ *   a run works them out for each list, since a sub-set may lack the members
+ *   between; the catalogue's without it
  */
-export function effectiveChains(project) {
+export function effectiveChains(project, listName = null) {
 	if (project.chains) return project.chains;
-	return defaultChains(projectNuclides(project));
+	const ceiling = Number(project.simulation?.decay_ceiling);
+	return defaultChains(projectNuclides(project, listName), ceiling > 0 ? ceiling : Infinity);
 }
 
 function ownChains(project) {
@@ -8106,6 +8239,11 @@ export function removeDecayPair(project, parent, daughter) {
 	const at = chains.findIndex((c) => c[0] === parent && c[1] === daughter);
 	if (at < 0) throw new EditError(`${parent} to ${daughter} is not in the chain list`);
 	chains.splice(at, 1);
+}
+
+/** Forgets the model's own pairs: they are worked out from its nuclides again, and follow them. */
+export function resetDecayChains(project) {
+	delete project.chains;
 }
 
 export function setDecayRatio(project, parent, daughter, ratio) {
@@ -9912,7 +10050,7 @@ export function addOutputSeries(project, kind = 'log', patch = {}) {
 	const t0 = Number(sim.start_time ?? 0);
 	const t1 = Number(sim.end_time ?? 0);
 	const spec = kind === 'times'
-		? { kind, times: [] }
+		? { kind, times: [], ...patch }
 		: {
 			kind,
 			points: kind === 'log' ? 100 : 11,
@@ -9923,8 +10061,33 @@ export function addOutputSeries(project, kind = 'log', patch = {}) {
 			to: kind === 'linear' ? Math.min(t1, Math.max(t0 + 1, 1)) : null,
 			...patch,
 		};
-	sim.output_times.push(kind === 'times' ? { ...spec, ...patch } : spec);
+	sim.output_times.push(spec);
 	return spec;
+}
+
+/**
+ * Has a run save results at these times as well as at those it saves now: in
+ * the written-out series there is, or one that is added for them. A model that
+ * says how many times and no more keeps those, as the first series of a list.
+ */
+export function saveAtTimesToo(project, times) {
+	const sim = project.simulation ?? (project.simulation = {});
+	const now = SPACINGS.includes(sim.spacing) ? sim.spacing : 'log';
+	if (now === 'solver') { sim.output_times = []; sim.spacing = 'both'; }
+	else if (now === 'log' || now === 'linear') {
+		// The list a model had before it was given a count says nothing of
+		// what a run of it saves.
+		sim.output_times = [];
+		setSpacing(project, 'series');
+		// A logarithmic series that is told no start begins at 1; the grid of
+		// a run that starts at 0 begins at a millionth of its end (`timeGrid`
+		// in ./project.js), and those first times stay saved.
+		if (now === 'log' && !(Number(sim.start_time ?? 0) > 0)) sim.output_times[0].from = Math.max(Number(sim.end_time) || 0, 1) * 1e-6;
+	}
+	const written = outputSeries(project).find((s) => seriesKind(s) === 'times')
+		?? addOutputSeries(project, 'times');
+	written.times = [...new Set([...(written.times ?? []), ...times].map(Number).filter(Number.isFinite))].sort((a, b) => a - b);
+	return written;
 }
 
 /** Changes one series. Unknown keys are refused rather than stored. */
@@ -10648,7 +10811,7 @@ export const CHART_LAYOUTS = ['panels', 'same'];
  * nuclide is one pick rather than forty ticks. Each is
  *
  *   { name, layout, picks: [{ block, labels? }], split: { block: { lines,
- *     others } }, total, peaks, in_view, largest, x_scale, y_scale,
+ *     others } }, total, peaks, in_view, references, largest, x_scale, y_scale,
  *     x_prefix, y_prefix, x_min, x_max, y_min, y_max }
  *
  * where a pick with no `labels` is the whole block -- every series it has when
@@ -10693,6 +10856,7 @@ export function chartViews(project) {
 			total: v.total !== false,
 			peaks: v.peaks === true,
 			in_view: v.in_view !== false,
+			references: v.references !== false,
 			largest: Number.isInteger(v.largest) && v.largest > 0 ? v.largest : 0,
 			x_scale: CHART_SCALES.includes(v.x_scale) ? v.x_scale : null,
 			y_scale: CHART_SCALES.includes(v.y_scale) ? v.y_scale : null,

@@ -13,7 +13,13 @@ function declared_switch_times(project::Project)
     return lst isa AbstractVector ? lst : Any[]
 end
 
-function switch_times(project::Project)
+"""Every such time strictly inside the run, in order.
+
+A run may be of other values than the model's -- a realisation draws the year a cap fails at, a tornado swings
+it, an optimiser moves it -- and `held` says what this run has a parameter at, by qualified name; `nothing` is
+the model's own. Read off the model instead, the solver was restarted at the model's own year in every
+realisation and stepped over the drawn one."""
+function switch_times(project::Project, held=nothing)
     sim = project.simulation
     start = js_number_of(something(get(sim, "start_time", nothing), 0))
     end_ = js_number_of(something(get(sim, "end_time", nothing), 0))
@@ -23,12 +29,12 @@ function switch_times(project::Project)
         push!(out, v)
     end
     for entry in declared_switch_times(project)
-        consider(resolve_switch_time(project, entry))
+        consider(resolve_switch_time(project, entry, held))
     end
     for w in project.blocks["waste_packages"]
         failure = haskey(FAILURE_TIME_KEYS, get(w, "failure", nothing)) ? w["failure"] : "never"
         for key in FAILURE_TIME_KEYS[failure]
-            consider(resolve_switch_time(project, get(w, key, nothing)))
+            consider(resolve_switch_time(project, get(w, key, nothing), held))
         end
     end
     for d in project.blocks["events"]
@@ -36,13 +42,13 @@ function switch_times(project::Project)
         timing = get(d, "timing", nothing) in ("at", "poisson", "trigger") ? d["timing"] : "at"
         keys_ = timing == "at" ? ["at"] : timing == "poisson" ? ["from", "until"] : String[]
         for key in keys_
-            consider(resolve_switch_time(project, get(d, key, nothing)))
+            consider(resolve_switch_time(project, get(d, key, nothing), held))
         end
     end
     return sort!(collect(out))
 end
 
-function resolve_switch_time(project::Project, entry)
+function resolve_switch_time(project::Project, entry, held=nothing)
     if entry isa Real && !(entry isa Bool)
         return isfinite(entry) ? Float64(entry) : nothing
     end
@@ -51,7 +57,7 @@ function resolve_switch_time(project::Project, entry)
     occursin(_SWITCH_NUMBER, name) && return parse(Float64, name)
     found = _find_by_name(project, name)
     found === nothing && return nothing
-    v = constant_value(project, found[1], found[2])
+    v = constant_value(project, found[1], found[2], Set{String}(), held)
     return (v !== nothing && isfinite(v)) ? v : nothing
 end
 
@@ -109,15 +115,17 @@ function _constant_entry(project::Project, block, key, dims)
 end
 
 """A block's value for the run when it has one: a parameter's number, or an
-expression made of numbers and such blocks."""
-function constant_value(project::Project, block, kind, seen=Set{String}())
+expression made of numbers and such blocks. `held` is what a run has a parameter at, where that is not what the
+model says (`switch_times`)."""
+function constant_value(project::Project, block, kind, seen=Set{String}(), held=nothing)
     block === nothing && return nothing
     dims = something(get(block, "index_lists", nothing), String[])
     if kind == "parameter"
         # `Number()` of a value that is there, its text by JavaScript's grammar; a value that
         # is not -- or an index other than the scenarios' -- is not known before the run.
         raw = _constant_entry(project, block, "value", dims)
-        v = raw === nothing ? NaN : js_number_of(raw)
+        now = (held === nothing || raw === nothing) ? nothing : held(qualified_name(block))
+        v = now !== nothing ? Float64(now) : raw === nothing ? NaN : js_number_of(raw)
         return isfinite(v) ? v : nothing
     end
     kind == "expression" || return nothing
@@ -153,7 +161,7 @@ function constant_value(project::Project, block, kind, seen=Set{String}())
             return KLeaf(0.0)
         end
         target = find(q)
-        v = constant_value(project, target[1], target[2], seen ∪ Set([own]))
+        v = constant_value(project, target[1], target[2], seen ∪ Set([own]), held)
         if v === nothing
             ok[] = false
             return KLeaf(0.0)

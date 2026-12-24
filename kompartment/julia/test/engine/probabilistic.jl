@@ -252,6 +252,27 @@ const PROB_EXAMPLES = joinpath(@__DIR__, "..", "..", "..", "examples")
     end
 end
 
+# The year a source opens is drawn, and the switch times name it: 100 a year for five years, and nothing leaves. The
+# solver restarts where this realisation opens. Restarted at the model's own year it steps over the source, and every
+# realisation holds nothing.
+@testset "a realisation restarts at the times it drew" begin
+    m = K.from_json("""{"name": "Drawn", "simulation": {"start_time": 0, "end_time": 1000, "output_points": 11,
+        "spacing": "linear", "solver": "ndf", "rtol": 1e-6, "abstol": 1e-9, "time_unit": "year",
+        "switch_times": ["t_on", "t_off"]},
+        "parameters": [{"name": "t_on", "value": 400, "pdf": {"kind": "unif", "params": {"min": 100, "max": 900},
+            "values": null, "trmin": null, "trmax": null, "inorder": true, "pos": 0}}],
+        "expressions": [{"name": "t_off", "equation": "t_on + 5"}],
+        "compartments": [{"name": "Lake", "initial": "0"}],
+        "inflows": [{"name": "Leak", "to": "Lake", "rate": "if(time > t_on, if(time <= t_off, 100, 0), 0)"}]}""")
+    for tornado in (nothing, Dict("low" => 0.1, "high" => 0.9))
+        r = K.run_probabilistic(m, 6; seed=3, tornado=tornado)
+        k = findfirst(o -> o["block"] == "Lake", r.outputs)
+        held = r.values[k]
+        ends = size(held, 1) == length(r.t) ? held[end, :] : held[:, end]
+        @test length(ends) > 2 && all(v -> abs(v / 500 - 1) < 1e-4, ends)
+    end
+end
+
 @testset "probabilistic runs: progress, slices, refusals" begin
     m = K.load(joinpath(PROB_EXAMPLES, "biosphere.json"))
     heard = Tuple{Int,Int}[]

@@ -21,5 +21,9 @@ std::string series_kind(const Json& spec);
 std::vector<double> series_times(const Json& spec, double t0, double t1);
 /// Every series, sorted, without duplicates; the run's start and end always in.
 std::vector<double> combine_series(const Json& series, double t0, double t1);
+/// A grid with some more times in it: those inside it that it does not have
+/// (`with_times`). Its own stay as they are to the last bit, and one within a hair of one of
+/// them is that one.
+std::vector<double> with_times(std::vector<double> grid, std::vector<double> times);
 
 }  // namespace kompartment

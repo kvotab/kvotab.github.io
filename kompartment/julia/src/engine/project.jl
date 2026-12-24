@@ -1237,8 +1237,9 @@ function validate!(p::Project)
     end
     unknown = [n for n in nuclide_names(p) if get(p.half_lives, n, nothing) === nothing]
     if !isempty(unknown)
-        throw(ValidationError("No half-life for $(join(unknown, ", ")). Set one on the Decay tab -- or type \"stable\" " *
-                              "there for a nuclide that does not decay -- or give it under \"half_lives\" in the project file."))
+        throw(ValidationError("No half-life for $(join(unknown, ", ")). Set one under Radionuclides on the Index lists tab " *
+                              "-- or type \"stable\" there for a nuclide that does not decay -- or give it under " *
+                              "\"half_lives\" in the project file."))
     end
     for b in everything
         for entry in b["entries"]

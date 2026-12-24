@@ -82,6 +82,30 @@ export function shapeInset(shape, w, h) {
 }
 
 /**
+ * How wide the outline is between two heights, at its narrowest there: what a
+ * line of text drawn between them has.
+ *
+ * Every shape here is as wide as its box across the middle and no wider
+ * anywhere, so the narrowest is at whichever of the two is further from it.
+ */
+export function shapeRoom(shape, w, h, y0, y1) {
+	// Nought across the middle, one at the top and at the bottom.
+	const off = Math.min(1, Math.max(Math.abs((2 * y0) / h - 1), Math.abs((2 * y1) / h - 1)));
+	if (shape === 'diamond') return w * (1 - off);
+	if (shape === 'ellipse') return w * Math.sqrt(1 - off * off);
+	if (shape === 'hexagon') return w - 2 * Math.min(h / 2, w * 0.18) * off;
+	return w;
+}
+
+/**
+ * The height a label is centred on: the middle of the box, and on a cylinder
+ * the middle of what is under its lid.
+ */
+export function shapeMiddle(shape, h) {
+	return h / 2 + (shape === 'cylinder' ? Math.min(9, h * 0.2) / 2 : 0);
+}
+
+/**
  * The shape's own bottom-right extremity, for whatever wants to sit there.
  *
  * The resize grip does. Left at the corner of the bounding box it floats in

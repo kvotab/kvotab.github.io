@@ -629,7 +629,7 @@ what the mark is for. A **Copy** calls a pending cut off too, and a cut calls
 off a copy: both answer the same Paste, so the last one asked for is the one
 that is pending.
 | **Leave X · Go to ▸** | Only when there is somewhere to go. |
-| **Show ▸ · Add shape… · Save as picture ▸ · Canvas ▸** | The diagram's toggles, with *Transfer labels* among them since it answers the same question; then a shape to draw, a picture to take, and auto-layout, fit and zoom. |
+| **Show ▸ · Add shape… · Save as picture ▸ · Copy as picture · Canvas ▸** | The diagram's toggles, with *Transfer labels* among them since it answers the same question; then a shape to draw, a picture to save or to copy, and auto-layout, fit and zoom. |
 
 The toggles are ticked in place and leave the menu open, since you rarely
 change only one.
@@ -799,7 +799,8 @@ file they are `chart_time_scale` and `chart_value_scale` under `view`, each
 `log` or `linear`.
 
 **Saving the chart as a picture.** **Save as picture ▸ SVG · PNG · JPEG**, on
-that menu. Both routes *draw the chart again* rather than copy the pixels on
+that menu, and **Copy as picture** under it, which puts the PNG on the clipboard
+to be pasted into a document, a slide or a message. Both routes *draw the chart again* rather than copy the pixels on
 screen: PNG and JPEG onto a canvas at twice the size, because a bitmap scaled
 up is a bitmap scaled up and a figure in a report is read at print resolution;
 SVG through a Canvas2D-shaped surface that writes SVG instead of pixels, so
@@ -876,6 +877,14 @@ inspector; size can also be dragged from the grips on the selected node, and
 double-clicking a grip resets it. Label ink is chosen from the fill's
 luminance, so a dark colour gets white text and a pale one black — a custom
 colour never hides the label.
+
+**What a block says** is its name, and under it what is worth knowing at a
+glance: the index lists it is over and how many combinations that makes, as in
+`Radionuclides x Soils (12)`; the value and unit of a parameter that has one;
+how many blocks a sub-system holds. Both lines are fitted to the outline. Where
+there is not room for everything a name gives up letters, marked with `…`, and
+the count never does; a value gives up its unit first and then its last
+decimals, and is never cut in the middle. Drag the block wider to read it whole.
 
 A **connection** has the three things a line can say with: a **colour**, a
 **weight** (hairline, normal, thick, heavy) and a **style** (solid, dashed,
@@ -1124,7 +1133,8 @@ until the grid was drawn at the same pitch. With snapping off, coordinates are
 still rounded to whole units: sub-pixel positions in a project file are noise.
 
 **Saving the diagram as a picture.** **Save as picture ▸ SVG · PNG · JPEG**, on
-the canvas menu. What it writes is the *whole* diagram of the sub-system you are
+the canvas menu, or **Copy as picture**, which puts the PNG on the clipboard to
+be pasted elsewhere. What it writes is the *whole* diagram of the sub-system you are
 looking at, at 1:1 — the camera is dropped and the viewBox is the bounding box
 of what is drawn, **shapes included**, with a margin. A group box reaches past
 the blocks it is drawn round, and a box measured from the blocks alone cropped
@@ -1208,7 +1218,7 @@ row of its own: what the canvas menu is reached for most for, a click away.
 | **Show ▾** | The canvas menu's *Show*: which kinds of block are drawn, the transfer labels and the influence arrows. |
 | **Results** | The last run shown on the diagram: each block coloured by what it holds of one nuclide and each line as wide as what it carries, at a time you move along the run. Lit while it is on. See [A run on the diagram and the grid](#a-run-on-the-diagram-and-the-grid). |
 | **− 100% + Fit** | The zoom: out, back to the diagram's own size, in, and all of it in view below the bar. |
-| **Grid · Snap · Canvas ▾ · Picture ▾** | The lattice behind the diagram and whether a drag lands on it, each lit while it is on; the rest of the canvas menu's *Canvas*; and the diagram saved as SVG, PNG or JPEG. |
+| **Grid · Snap · Canvas ▾ · Picture ▾** | The lattice behind the diagram and whether a drag lands on it, each lit while it is on; the rest of the canvas menu's *Canvas*; and the diagram saved as SVG, PNG or JPEG, or copied. |
 
 The menus behind its buttons are the canvas menu's own, so the two say the same
 things. Tab reaches the bar once, the arrow keys, Home and End move along it,
@@ -1296,10 +1306,10 @@ Eight views over one model, all editing the same object:
 
 | Tab | What it is |
 |---|---|
-| **Build** | The graph editor. Right-click for everything it can do — the empty-canvas menu adds blocks where you clicked and holds the view settings; a block's menu connects and deletes it. The bar along the top of the canvas has the parts of that menu used most — see [The bar over the diagram](#the-bar-over-the-diagram). **Results**, on that bar, shows the last run on the diagram — each block coloured by what it holds and each line as wide as what it carries, at a time you move along the run: see [A run on the diagram and the grid](#a-run-on-the-diagram-and-the-grid). Drag from a compartment's right edge onto another to connect them; double-click anything to open its settings; right-click a connection for **Straighten**; drag the empty canvas to pan, or drag with the middle button from anywhere — a pan keeps the selection, and a click on the empty canvas clears it; Del to remove. The wheel zooms about wherever the pointer is — a mouse notch by about 7%, a trackpad smoothly, since the two report their scrolling in different units and the difference has to be read off `deltaMode` rather than taken at face value. Anywhere in the tab counts, not only over the canvas itself: there is a frame around it — the panel's padding, the breadcrumb above, the help line below — where a wheel doing nothing would read as a zoom that only works over blocks. Nothing in that tab scrolls, so there is nothing else a wheel there could mean, and a pointer outside the canvas zooms about the nearest point of it. Drag a sub-system onto another to move it in, contents and all. Shift-click, or shift-drag a box over them, to select several blocks — and sub-systems, which are nodes here like any other — at once; they then move together, drop into a sub-system together, and are deleted together, a selected sub-system taking everything inside it after a question. Ctrl/Cmd-A takes everything on the diagram. **Cut** (⌘X) and **Copy** (⌘C) are on every block's menu and on a selection's, and both wait for **Paste** (⌘V), which is on the canvas menu, on a sub-system, and on the block tree's rows — so a copy can be pasted into a different sub-system from the one it was taken from, or into a different model, and a cut moves the blocks there instead. **Copy format** (⌥⌘C) and **Paste format** (⌥⌘V) sit beside them, for how a block looks rather than what it is: a block's colour and shape, a connection's colour, weight and line style, or a sub-system's or a group's colour, taken from one block and put on the selection — one block or several — as far as each can take it, in one step to undo. A colour the block has not set is copied as not set, so the blocks it lands on go back to their kinds' own colours, which follow the theme. A name already used where the copy lands gets a number, and **the connections come along**: a transfer is the arrow between two compartments, so it is copied when both of them are, and left behind when only one is. Every reference *inside* the copy follows the copy — a pasted expression reads the pasted parameter — and every reference *out* of it stays where it pointed. **A sub-system copies as a sub-system**: its own menu has Cut and Copy, and what they carry is its contents — every block in it at every depth, the sub-systems nested in it (empty ones included), and the arrows between them. Several of them, or sub-systems and blocks together, copy as one thing, and the connection rule is read across the whole of it: the arrow between two selected sub-systems comes along, and so does the one from a compartment on the canvas into a sub-system that is coming too. It pastes as a child of wherever you aim it, keeping every name it had, since what it lands in did not exist a moment ago; only its own name gets a number. What moves is the node on the parent's canvas — everything inside is drawn on the sub-system's own canvas and lands looking exactly as it did — and a paste onto a canvas the copy did not come from goes to a clear spot rather than on top of whatever was already there. An end that hangs outside the *view* is marked, and there are three different things it can be. A flow that crosses the model's own boundary gets a dashed cloud — the stock-and-flow convention for what lies beyond it — at whichever end is loose: past the arrowhead where the flow leaves, behind the start where a source term comes in, so the arrow always points the way the material moves. The exception is a source term that carries the **radionuclide dimension**, which wears the standard sign instead, a black trefoil on yellow: the cloud says where the material comes from and the sign says what it is. (The two are alternatives rather than one drawn on the other — a cloud is a wide, flat shape, and a trefoil inside one is a smudge at any size either of them can reasonably be.) **Show ▸ inflow icons** and **▸ outflow icons** turn each direction off separately, both on by default: a model of this kind has an outflow on nearly every compartment and two or three source terms, so the reason to hide the first — the same mark over and over — is not a reason to lose the few that say where the inventory enters. A cloud takes the colour its line was given, so a line styled on the **Appearance** rows is that colour to both its ends; the radiation sign does not, since it is recognised by its colours. And a flow whose far end is a real block in another sub-system gets a **pipe** instead: it has not left the model, it has gone *there*. Each of them is picked up and put down like a block: click to select the connection, drag to place the mark where you want it, right-click for **Straighten** to send it back to where it started. A mark put somewhere is reached from the side of its block that faces it, as a line to a block there would be: a cloud put above a compartment rises from its top. A pipe's place belongs to its canvas: dragging it inside a sub-system leaves the same line on the canvas above as it was, and bending that line leaves the pipe where it is. A pipe carries the name of the block at its far end and where that block lives (`Buffer · in NearField`, `Lake · top level`), points along the flow, and has the boundary it crosses drawn as a bar on the side facing the block on screen; double-click it to go there, with that block selected. **A flux that crosses the model's own boundary is drawn where its block is, and nowhere else**: a source term into a compartment inside `NearField` is on the `NearField` canvas, not on the top level as well pointing at the sub-system node. Such a connection has one end that means anything, so there is one canvas it belongs on — unlike a transfer between two real blocks, which still appears on each canvas that can say something about it. The grid is where they are gathered in one place instead. **Show ▸ Transfer labels** chooses what is written along each line — its `name`, its `rate`, or `none` — and sits beside **▸ Influences** — none, all, or those of the blocks selected, which is the default — the other thing drawn between blocks rather than as one. **Canvas ▸ Show grid** turns the lattice behind the canvas off, **▸ Snap to the grid** turns off landing on it — holding Alt during a drag does the opposite of whatever that setting says, for one placement without changing it — **▸ Show help** turns on the line under the diagram, which costs the diagram the room, and **▸ Show tooltips** turns on what a block, a connection's marks or an influence arrow says when the pointer rests on it; both are off by default. **▸ Show toolbar** puts the bar along the top away, or brings it back, and **▸ Show map** the map in the corner (see [The map of the diagram](#the-map-of-the-diagram)). **Add shape…** and **Save as picture ▸** are the last section: the shapes drawn behind the model, and the diagram written out as SVG, PNG or JPEG. |
+| **Build** | The graph editor. Right-click for everything it can do — the empty-canvas menu adds blocks where you clicked and holds the view settings; a block's menu connects and deletes it. The bar along the top of the canvas has the parts of that menu used most — see [The bar over the diagram](#the-bar-over-the-diagram). **Results**, on that bar, shows the last run on the diagram — each block coloured by what it holds and each line as wide as what it carries, at a time you move along the run: see [A run on the diagram and the grid](#a-run-on-the-diagram-and-the-grid). Drag from a compartment's right edge onto another to connect them; double-click anything to open its settings; right-click a connection for **Straighten**; drag the empty canvas to pan, or drag with the middle button from anywhere — a pan keeps the selection, and a click on the empty canvas clears it; Del to remove. The wheel zooms about wherever the pointer is — a mouse notch by about 7%, a trackpad smoothly, since the two report their scrolling in different units and the difference has to be read off `deltaMode` rather than taken at face value. Anywhere in the tab counts, not only over the canvas itself: there is a frame around it — the panel's padding, the breadcrumb above, the help line below — where a wheel doing nothing would read as a zoom that only works over blocks. Nothing in that tab scrolls, so there is nothing else a wheel there could mean, and a pointer outside the canvas zooms about the nearest point of it. Drag a sub-system onto another to move it in, contents and all. Shift-click, or shift-drag a box over them, to select several blocks — and sub-systems, which are nodes here like any other — at once; they then move together, drop into a sub-system together, and are deleted together, a selected sub-system taking everything inside it after a question. Ctrl/Cmd-A takes everything on the diagram. **Cut** (⌘X) and **Copy** (⌘C) are on every block's menu and on a selection's, and both wait for **Paste** (⌘V), which is on the canvas menu, on a sub-system, and on the block tree's rows — so a copy can be pasted into a different sub-system from the one it was taken from, or into a different model, and a cut moves the blocks there instead. **Copy format** (⌥⌘C) and **Paste format** (⌥⌘V) sit beside them, for how a block looks rather than what it is: a block's colour and shape, a connection's colour, weight and line style, or a sub-system's or a group's colour, taken from one block and put on the selection — one block or several — as far as each can take it, in one step to undo. A colour the block has not set is copied as not set, so the blocks it lands on go back to their kinds' own colours, which follow the theme. A name already used where the copy lands gets a number, and **the connections come along**: a transfer is the arrow between two compartments, so it is copied when both of them are, and left behind when only one is. Every reference *inside* the copy follows the copy — a pasted expression reads the pasted parameter — and every reference *out* of it stays where it pointed. **A sub-system copies as a sub-system**: its own menu has Cut and Copy, and what they carry is its contents — every block in it at every depth, the sub-systems nested in it (empty ones included), and the arrows between them. Several of them, or sub-systems and blocks together, copy as one thing, and the connection rule is read across the whole of it: the arrow between two selected sub-systems comes along, and so does the one from a compartment on the canvas into a sub-system that is coming too. It pastes as a child of wherever you aim it, keeping every name it had, since what it lands in did not exist a moment ago; only its own name gets a number. What moves is the node on the parent's canvas — everything inside is drawn on the sub-system's own canvas and lands looking exactly as it did — and a paste onto a canvas the copy did not come from goes to a clear spot rather than on top of whatever was already there. An end that hangs outside the *view* is marked, and there are three different things it can be. A flow that crosses the model's own boundary gets a dashed cloud — the stock-and-flow convention for what lies beyond it — at whichever end is loose: past the arrowhead where the flow leaves, behind the start where a source term comes in, so the arrow always points the way the material moves. The exception is a source term that carries the **radionuclide dimension**, which wears the standard sign instead, a black trefoil on yellow: the cloud says where the material comes from and the sign says what it is. (The two are alternatives rather than one drawn on the other — a cloud is a wide, flat shape, and a trefoil inside one is a smudge at any size either of them can reasonably be.) **Show ▸ inflow icons** and **▸ outflow icons** turn each direction off separately, both on by default: a model of this kind has an outflow on nearly every compartment and two or three source terms, so the reason to hide the first — the same mark over and over — is not a reason to lose the few that say where the inventory enters. A cloud takes the colour its line was given, so a line styled on the **Appearance** rows is that colour to both its ends; the radiation sign does not, since it is recognised by its colours. And a flow whose far end is a real block in another sub-system gets a **pipe** instead: it has not left the model, it has gone *there*. Each of them is picked up and put down like a block: click to select the connection, drag to place the mark where you want it, right-click for **Straighten** to send it back to where it started. A mark put somewhere is reached from the side of its block that faces it, as a line to a block there would be: a cloud put above a compartment rises from its top. A pipe's place belongs to its canvas: dragging it inside a sub-system leaves the same line on the canvas above as it was, and bending that line leaves the pipe where it is. A pipe carries the name of the block at its far end and where that block lives (`Buffer · in NearField`, `Lake · top level`), points along the flow, and has the boundary it crosses drawn as a bar on the side facing the block on screen; double-click it to go there, with that block selected. **A flux that crosses the model's own boundary is drawn where its block is, and nowhere else**: a source term into a compartment inside `NearField` is on the `NearField` canvas, not on the top level as well pointing at the sub-system node. Such a connection has one end that means anything, so there is one canvas it belongs on — unlike a transfer between two real blocks, which still appears on each canvas that can say something about it. The grid is where they are gathered in one place instead. **Show ▸ Transfer labels** chooses what is written along each line — its `name`, its `rate`, or `none` — and sits beside **▸ Influences** — none, all, or those of the blocks selected, which is the default — the other thing drawn between blocks rather than as one. **Canvas ▸ Show grid** turns the lattice behind the canvas off, **▸ Snap to the grid** turns off landing on it — holding Alt during a drag does the opposite of whatever that setting says, for one placement without changing it — **▸ Show help** turns on the line under the diagram, which costs the diagram the room, and **▸ Show tooltips** turns on what a block, a connection's marks or an influence arrow says when the pointer rests on it; both are off by default. **▸ Show toolbar** puts the bar along the top away, or brings it back, and **▸ Show map** the map in the corner (see [The map of the diagram](#the-map-of-the-diagram)). **Add shape…**, **Save as picture ▸** and **Copy as picture** are the last section: the shapes drawn behind the model, and the diagram written out as SVG, PNG or JPEG or put on the clipboard. |
 | **Matrix** | The transfer grid, laid out the way a Jacobian is drawn: **the blocks are on the diagonal and the flows between them are off it**. A cell is what leaves the name on the diagonal along its row and arrives at the name down its column — so the diagonal is a staircase of names and the grid needs no header band, in either direction. Each filled cell carries the elbow that traces its route: above the diagonal it turns down, below it turns up, which is also how a feedback loop shows itself at a glance. **Sub-systems fold**, and **a tile on the diagonal can be dragged along it** to another place among its neighbours, its row and column with it: see below. Everything in it that stands for a block behaves like one: a click selects it, a double-click opens its settings and a right-click opens the menu it has on the diagram, on the diagonal and off it alike. Nothing is made by a click. **The right-click offers what can be done where it lands**: on an empty cell, the transfer between its two blocks — shown refused, with the reason, where the diagram refuses the same line (nothing goes into waste packages, a release does not go straight into a far-field pathway, a pathway has one release, a folded sub-system has no one block to connect); on a transfer, its own menu and another between the same pair, since a pair may hold several and their fluxes add; on a sub-system's tile, folding it and the blocks that can be made inside it; on a folded count, unfolding it or selecting any one of the fluxes it stands for; on the dashed *outside*, an inflow into a block or an outflow from one; and on the margin round the grid, or the band along an open sub-system, a new compartment, far-field pathway, set of waste packages or sub-system there, **Paste**, folding or unfolding every sub-system and group at once, and the zoom. A block, a sub-system or a group on the diagonal, and a transfer off it, wears the colour it was given on the diagram, with its label picked from that colour rather than from the theme — a model of any size is read by its colours as much as by its names, and two views showing it in different colours made this one a separate thing to learn. An open sub-system or group is framed in its colour and lays a tint of it over everything it frames. A far-field pathway sits on the diagonal like any other block. **The world outside the model gets a row and a column of its own**, at the end and outside the hierarchy — its row is what comes in, its column what leaves — and only when something actually crosses that boundary, since an empty pair in every closed model is furniture. It is the one view that puts every source term and every outflow together, the diagram having drawn each of them beside its own block. Built when this tab is opened rather than on every edit, and a selection that moves within one model moves the highlight rather than rebuilding the grid. Only what is on the grid is drawn — the tiles on the diagonal and the squares that hold a flux — and nothing where a square is empty, so a sub-system of hundreds of blocks opened with all its groups is drawn in a fraction of a second; an empty square still says what it is when the pointer rests on it, and its right-click still offers what it can hold. **Every cell is the same square**, so the grid reads as a pattern — the shape a Jacobian is drawn in — rather than as a table whose columns are as wide as their longest rate; what does not fit a square is on its tooltip. A transfer is a tile like the blocks on the diagonal, with its rate over its name; two share a square between them, and only a third makes the square scroll. The **zoom** above the grid — −, the percentage (back to 100%), +, and **Fit** for the whole grid in view — or the wheel, or a pinch, scales it about the pointer, a notch at a time as on the diagram, and the level is remembered in this browser. **Results**, beside the zoom, shows the last run on the grid — each tile coloured by what its block holds and each transfer's square by what it carries: see [A run on the diagram and the grid](#a-run-on-the-diagram-and-the-grid). **Dragging the grid's empty space moves it**, as dragging the diagram's empty canvas does, and the middle button drags it from anywhere; a click on empty space clears the selection. |
 | **Index lists** | The model's dimensions. One pane lists them, the other is the one you are editing: its name, what it is defined from, its indices in their order, and — for the radionuclide list — half-lives and decay chains. Everything about a list is made, put in order and unmade here. |
-| **Chart** | Results over time, log-log unless the model says otherwise. What is on it is picked in the tree on the left — a box on every block, a box for each index of a block that is opened, the model's endpoints first — and each block is drawn as one thing: a line per nuclide in that nuclide's own colour, with the block's total, in a panel of its own or with the others in one chart. A line above the chart holds the scales, the axes' window, saved axes and what the legend says, and **Views ▾** saves all of it by name; **Find lines…** searches every series across blocks. Drag a rectangle over the chart to zoom, scroll to zoom about the pointer, shift-drag or middle-drag to pan, double-click to go back. Right-click it for the zoom, the drag mode, **Save as picture ▸ SVG · PNG · JPEG**, and the numbers as CSV. See [The chart and the table](#the-chart-and-the-table). |
+| **Chart** | Results over time, log-log unless the model says otherwise. What is on it is picked in the tree on the left — a box on every block, a box for each index of a block that is opened, the model's endpoints first — and each block is drawn as one thing: a line per nuclide in that nuclide's own colour, with the block's total, in a panel of its own or with the others in one chart. A line above the chart holds the scales, the axes' window, saved axes and what the legend says, and **Views ▾** saves all of it by name; **Find lines…** searches every series across blocks. Drag a rectangle over the chart to zoom, scroll to zoom about the pointer, shift-drag or middle-drag to pan, double-click to go back. Right-click it for the zoom, the drag mode, **Save as picture ▸ SVG · PNG · JPEG**, **Copy as picture**, and the numbers as CSV. See [The chart and the table](#the-chart-and-the-table). |
 | **Table** | The same numbers, for reading and copying: picked the same way, beside this tab too, and laid out **over time** — at every output time or at the times you type — as **peaks**, a row of numbers per series, or as a **pivot**, nuclides down and objects or blocks across. **Copy** puts all of it on the clipboard for a spreadsheet. Built when this tab is opened rather than on every run, and two thousand rows at a time with a button for the next two thousand: a run may hold a hundred thousand output times, and a row of the table is a DOM element per column. The CSV export is not bounded by that — it streams the whole run. Right-click it for the table as it stands **as CSV** or **as HDF5**, or to **Open in the Data Browser**; every other file the run can make is in **Save…**. See [Saving the results](#saving-the-results). |
 | **JSON** | The project file itself, or its blocks filed by sub-system. |
 | **Generated code** | Two views of what the builder made. *Derivative code* is the function compiled from the equations — in the three passes it runs as: what reads neither the clock nor the state, worked out once when the model is built; what reads only the clock, once per instant; and the rest, on every call. **Copy**, beside the two views, puts all of that code on the clipboard, and says how many lines it was; it is grey until the model has been run in the browser, a run solved by an engine on this machine having no code of the page's to show. *Jacobian* is the matrix of its partial derivatives, drawn as its sparsity pattern and checked against finite differences — see [Looking at the Jacobian](#looking-at-the-jacobian). |
@@ -1428,10 +1438,6 @@ rather than by position — and 200 of the 506 two-bracket references in these
 files are written in the order the *other* dimension would suggest. Each row
 says which list its index belongs to.
 
-The gesture is the conventional one: the space bar opens the list and Enter
-replaces the word under the caret. What it shows is every name in the model,
-unfiltered, and it refuses to open inside brackets.
-
 **The box opens while you type in it.** An equation's box is one line, like
 the fields around it, until it has the keyboard. Then it opens over the window
 to show the whole equation — wider first, as far as the panel it is in allows,
@@ -1448,6 +1454,18 @@ list. **Enter** keeps what you typed, as leaving the box does; a line break
 is no part of an equation, so one in pasted text becomes a space. An empty box
 in a per-index grid shows the value it inherits, greyed, and opens to show all
 of that too.
+
+**Under the box is the equation as it is read**, set as mathematics and drawn
+again at every key. One line of text leaves things to know by heart: in
+`a / b * c` only *b* is divided by, in `a / (b * c)` both are, `-x^2` is minus
+the square, and `2^3^2` is the square of 2^3. Set, each of them is seen while it
+is typed, and each row of a brace is one case of an `if`. The line is there
+where there is something of the kind to show, a division, a power, a root or a
+condition, and not under a number, a name or a plain sum. While an equation is
+half typed, what could be read last stays, paler; a name that is no block's is
+red in it, as it is in the box. Under a box that has opened over the window it
+goes along, and lies over the window with it. **as typed** in the Information
+view turns it off, here as there.
 
 **The equation is in colour.** A block's name is in the colour of its kind,
 the hue its box has on the diagram: a compartment green, a parameter amber, an
@@ -1817,13 +1835,45 @@ diagram, a link followed here — and stays where it was for one made in the
 tree itself, so a row far down the list can be clicked and then double-clicked
 without the list jumping back to its head between the two.
 
-Every reference here is labelled with the block's **symbol** where it has one,
-inside the equation as well as in the lists: `1 + Kd * rho / theta` reads as
-`1 + k_d * ρ / theta`, and a block with no symbol keeps the identifier exactly
-as the equation spells it — a path written as a path stays one. The name it
-answers to is in the tooltip, and on its own page as *Named*. This is the
-reading view; the equation **field** in the rail still shows the text you
-typed, because that is the text you are editing.
+**Equations are set as mathematics**, as a report prints them: a division has a
+bar, a power is raised, a root is under its sign, and an `if` is a brace with a
+row for each case. Nothing is worked out or rearranged; only the brackets that
+the picture makes needless are left out. A block in one is its **symbol** where
+it has one, and otherwise its name: `Kd_soil` is a *K* with *d* and *soil* below
+it, `rho_b` a *ρ* with a *b*, and a name that is a word, such as `flush_rate`,
+stays a word. After that comes the index the block is read at: *i* for the
+nuclides in every equation of the model, a letter of its own for each other
+list, and an index pinned in brackets by its name. What the letters stand for is
+said under the last equation. Each name is a link here as well, for the mouse
+and for the keyboard, and a right-click on it opens that block's menu.
+
+**Two of them nobody typed.** A transfer has its **Flux**: its rate times what
+its source holds, or times the part of that which is free to move where a
+solubility limit or a sorption says so. And a compartment has its **Rate of
+change**, which is the equation the solver integrates: what each inflow and
+transfer brings, what each transfer takes, the dy/dt term, and decay with what
+grows in from its parents. A rate short enough is written out there; a longer
+one stands by the transfer's name, with what that is below. A compartment with
+more than twelve terms keeps them behind **show all 17 terms**. Blocks the run
+leaves out have no part in it.
+
+At the end of the first equation's label is **as typed**, which shows them the
+way they are typed — with a block's symbol for its name, so that
+`1 + Kd * rho / theta` reads `1 + k_d * ρ / theta` — and then **as
+mathematics**, which puts them back. The browser remembers which. **copy**, or a
+right-click on the equation, gives it as LaTeX, as MathML — which a web page
+takes, and Word when it is pasted as text — or as it is typed; a rate of
+change that names its transfers can be copied with their rates below it. An
+equation too long for the view is wrapped at its signs, a wide fraction is set
+in smaller print, and one wider than that is moved sideways in its row.
+**Information can have a window of its own**, above, gives it more room.
+
+In the lists a reference is labelled with the block's symbol too, and a block
+with no symbol keeps the identifier exactly as the equation spells it — a path
+written as a path stays one. The name it answers to is in the tooltip, and on
+its own page as *Named*. This is the reading view; the equation's **box** in a
+block's settings still shows the text you typed, because that is the text you
+are editing.
 
 It is drawn as a card — its own outline, its own surface, a titled bar with its
 own controls — because everything else in that column *edits* the model and
@@ -1998,6 +2048,12 @@ in is the box's own, except where the list says otherwise.
 | **Del**, **Backspace** | Removes what is selected. |
 | **Esc** | Lets go of the selection. In the search box: empties it, and takes the kinds chosen off. |
 
+**The Information view**, with the keyboard on a name in an equation
+
+| Key | What it does |
+|---|---|
+| **Enter**, **Space** | Goes to that block, as a press on the name does. |
+
 **An equation, and a box with a list of suggestions**
 
 | Key | What it does |
@@ -2051,6 +2107,7 @@ in is the box's own, except where the list says otherwise.
 | Key | What it does |
 |---|---|
 | **Esc** | Closes the (i) panel, where one is open, and otherwise the window the keyboard is in. |
+| **Enter** | In a question the page asks, such as a name: answers it. |
 | **⌘Enter** | In the box for a shape's words, where Enter starts a new line: sets them. |
 | **⌘A** | In a run log or a report: selects all of its text, and none of the page's. |
 
@@ -2106,6 +2163,46 @@ diagram, which lands a block off the grid where Snap is on and on it where Snap
 is off; and ⌘ or Alt with a click in the tree beside a chart, in
 [The chart and the table](#the-chart-and-the-table).
 
+## On a phone, and with a finger
+
+The editor is laid out for a desk. In a window the size of a phone it is laid
+out another way, so that a model can be looked at, run, read and put right from
+one. It goes by the window and not by the device: a window no wider than 640
+pixels is a small one, as on a phone held upright, and so is one no higher than
+500 and no wider than 1,000, as on a phone held on its side. A tablet has the
+layout of a desk.
+
+- **The left panel is a drawer.** **Model**, the first button in the row of
+  tabs, opens it and puts it away. On a phone held upright it lies over the
+  work, and goes by itself when a tab is chosen; on one held on its side it
+  stands beside it.
+- **A bar is one row that slides**: the buttons at the top, the tabs, the bar
+  over the diagram, the settings over the chart and the table. Draw it sideways.
+  An end that fades has more of it further along.
+- **A window takes the whole width**, and scrolls inside.
+
+**What a finger does** is the same on a phone, a tablet and a laptop with a
+screen to touch:
+
+| | |
+|---|---|
+| **Held still** | For half a second, on anything a right-click has a menu for, a finger opens that menu: a block, a line or the background of the diagram, a row of the tree, a cell of the Matrix, an index, the chart. |
+| **Two taps** | Are a double-click: on a block, its settings; on the chart, all of it again; on an index, its name to be typed. |
+| **On the diagram** | One finger moves the view, wherever it is put down, and two bring it closer or take it away. A tap selects a block, and a block that is selected is moved by drawing it along, or joined to another by drawing from its port. |
+| **Select several** | A button of the bar over the diagram, there where there is a screen to touch, and lit while it is on: a tap then adds a block to the selection or takes it out, and a finger drawn over the background draws a box round several, as Shift does with a mouse. |
+| **On the Chart** | One finger reads the lines at the time it is on, as the pointer does. Two, moved apart or together, zoom — along one axis, that axis alone — and moved together they move what is shown. |
+| **On the Matrix** | One finger scrolls, and two zoom. |
+| **On a scene being drawn** | One finger moves the shape it is put on, or the drawing where there is none; two bring the drawing closer and move it. |
+| **On a scene or a profile in an app** | One finger reads the shape or the place it is on, and scrolls the page when it is drawn up or down. In three dimensions one turns the picture, and two bring it closer and move it. |
+
+**When you type**, the field you are in stays in sight above the phone's
+keyboard, and the page keeps its size. A name or an equation is left as you type
+it: it is not begun with a capital letter, and not corrected. A description or a
+comment is, as everywhere else on the phone.
+
+**An app needs none of this**: on a phone its parts stand one under the other,
+at the width there is. See [Running an app](#running-an-app).
+
 ## Settings windows
 
 They open where the browser puts them and stay there. A `<dialog>` is centred
@@ -2130,6 +2227,20 @@ keyboard is in. Asking for a block whose window is open already brings that
 window forward instead of opening a second copy. The other dialogs — Save, the
 probabilistic run, the distribution editor — are still dialogs, and while one
 is open the windows wait behind it.
+
+**A number can be typed with a point or a comma**, in these windows and in
+every other box: `0.5` and `0,5` are the same half, `1,5e-3` is `1.5e-3`, and
+spaces between thousands are passed over, `10 000`. The box then shows the
+number with a point. A comma is never a thousands separator, so `1,500` is one
+and a half — and that is said when it is typed, since somebody used to English
+numbers means fifteen hundred by it. In a list — the times to save at, a
+sample's values — the numbers are parted by semicolons, spaces or new lines, or
+by a comma with a space after it, so a column out of a spreadsheet pastes in
+whichever decimal mark it was written with; `0.1,0.2,0.3`, which is no number
+as it stands, is read as three. A word among them that is no number is named
+and left out. In an **equation** a comma parts a function's arguments, so a
+number there takes a point: `0,5 * k` is refused, and **Change to 0.5** beside
+the message puts it right.
 
 **What is wrong with a block is said at the top of its settings**: the faults
 in the problem strip that name it, including one that stops the model being
@@ -2190,6 +2301,19 @@ allowed to move until they do.
 searchable list the exports use — and for each one: **where** it is read (at a
 time, at its highest, at the end of the run), the **value** it should have, how
 the miss is **measured**, and a **weight**.
+
+A time can be any time of the run. The search has the model solved at it, whether
+results are saved then or not, so the value is the model's own there and not the
+nearest saved one's.
+
+**Add measured points…**, there where the model has [measured
+data](#limits-and-measured-data), puts in every point the run covers, each at its
+own time, and says how many were left out as outside it. They are compared as a
+ratio where all of them are above zero and relative to the measured value where
+not. A point with a bar is weighed by how far the bar reaches: one known twice as
+well counts four times as much. **Fit the model to them…**, beside the points
+under *Limits and data…*, opens the window with them already in it, so that only
+what may vary is left to choose.
 
 How the miss is measured matters more than it looks:
 
@@ -2434,6 +2558,10 @@ approved, needs review, or nothing yet — with a record of who approved it, whe
 and why. The tally in the panel says how far a review has got; clicking it lists
 what is left.
 
+**Approve** and **Needs review** are under *Review* in a block's settings. Each
+asks for your name and a comment, either of which may be left empty, and the
+name is offered again at the next block.
+
 **An approval stops counting when it should.** A parameter approved last month
 is not approved now if somebody has changed it since — and, the part nobody
 tracks by hand, it is not approved now if somebody has changed something it is
@@ -2598,7 +2726,9 @@ A few things behave the way they should rather than the way they are:
   back *selected*, on the diagram it was deleted from — even if you have since
   walked out of that sub-system, in which case the view goes back in. Deleting
   clears the selection on its way out, so honouring what was selected when the
-  edit was recorded would have brought three blocks back and left them lost.
+  edit was recorded would have brought three blocks back and left them lost. A
+  sub-system comes back as itself, selected on the diagram it is on, and not as
+  the blocks inside it.
 - **A colour sweep is one step.** A colour picker reports every colour the
   pointer crosses on the way to the one you meant; the whole sweep folds into a
   single step rather than two hundred.
@@ -3464,7 +3594,8 @@ The line under the chips:
   and its window back; **Auto range** lets go.
 - **Total**, **Peaks** — each line's highest value beside its name in the
   legend — **In view** — the legend names only the lines with something inside
-  the window and counts the rest — and **Lines**.
+  the window and counts the rest — **Limits and data**, where the model has any
+  (see [Limits and measured data](#limits-and-measured-data)), and **Lines**.
 
 **The legend** has an entry per line, and a line drawn in several panels once:
 `I-129` in the lake and in the mire is the same line. The totals come first and
@@ -3524,11 +3655,88 @@ order they had. The order is a way of looking, not part of the model: a pivot
 given another side starts as picked again, and so does a model opened.
 **Copy** takes the rows as they stand.
 
+**A table wider than the panel** scrolls sideways, and what it is read by stays
+where it is: the first column, which is the time or the name of the series, and
+the buttons over the table.
+
 Times are separated by semicolons or spaces, and a comma between two digits is
 a decimal point. **Copy** puts the whole table on the clipboard — every row and
 every column, not only the ones drawn — tab-separated, which a spreadsheet
 pastes straight into cells, and with every digit. A right-click still exports it
 as CSV or HDF5, or opens it in the Data Browser.
+
+## Limits and measured data
+
+A result is seldom read on its own. A dose is read against the limit it has to
+stay under, a concentration against what was measured in the lake. **Limits and
+data…**, on the line above the chart, keeps both with the model, draws them over
+the lines they are of, and says how the run on screen compares.
+
+**A limit** is one value, of a block or of one series: `Dose` at `1e-5`. Of a
+block it holds for every index the block has. **Measured data** are points of
+one series, `Lake [I-129]`, typed or pasted one a line in two to four columns:
+
+| Columns | What they are |
+|---|---|
+| two | the time and the value |
+| three | those, and how far off the value may be, give or take |
+| four | the time and the value, and the lowest and the highest it may be |
+
+Times are in the model's time unit and values in the unit of what they are of.
+Columns out of a spreadsheet paste as they are, with a heading over them or
+without, and with either decimal mark. The line under the box says what was made
+of them: how many points, over which times, and any line that is not a time and a
+value. Each limit and each set of data can say where it is from, and has a name;
+one that nobody has named is called after what it is of, *Limit on Dose*.
+
+**On the chart** a limit is a dashed level line in the text colour, with its name
+and value where the curves leave most room, and measured data are hollow marks in
+the colour of the line they are of, a shape for each set, with a bar from the
+lowest to the highest where a point has them. They are on whichever chart that
+block or series is on, in every panel it is in, in the legend, and in a saved
+picture. The value axis runs out to them for as long as the lines keep a tenth of
+its height: a limit further off than that is named at the edge it is beyond, with
+an arrow, and so is one zoomed away from. Rest the pointer on a point to read it
+beside the model. The tick **Limits and data**, on the line under the chips, puts
+them away and brings them back; a saved view remembers which.
+
+**Under a limit** its row says how high the results come, when, what part of the
+limit that is, and from when to when they are over it. For a block with an index
+it says which index comes highest, and then what all of them come to added up,
+which is what a limit on the dose from every nuclide is about. With a
+probabilistic run on screen it says in how many of the realisations the limit is
+passed at any time.
+
+**Under measured data** the row says how far the model is from them. Where both
+are above zero it is said as a factor, which is how a concentration is compared:
+*On average the model is 1.3 times what was measured, give or take a factor of
+1.6: within a factor of two at 7 of 8 points.* The average is the geometric mean of
+model over measured, and the factor after it the geometric standard deviation.
+Then come how many of the bars the model is inside, and the root mean square of
+the differences. **5 points ▾** opens the points themselves, to be changed there,
+with each beside the model at its time.
+
+The model is read at a measured time as it is anywhere between two saved times,
+along a straight line. Where that is too coarse, **Save results at these times
+too** adds the times to the ones the run saves, and the next run has them.
+**Fit the model to them…** opens *Optimise* with the points as what the model
+should come to; see [Solving for the inputs](#solving-for-the-inputs).
+
+No run reads any of this. A limit typed in is on the chart at once, nothing is
+solved for it and no result goes out of date. The model file has them as
+
+```json
+"references": [
+  { "kind": "limit", "name": "Dose limit", "of": "Dose", "value": 1e-5,
+    "comment": "Set by the authority" },
+  { "kind": "data", "of": "Lake [I-129]", "comment": "Sampled each spring",
+    "points": [[10, 5.2], [20, 4.9, 4.4, 5.4]] }
+]
+```
+
+where a point is `[time, value]` or `[time, value, lowest, highest]`. One of
+something the model does not have, or without a value or a point, is said on the
+strip over the tabs, with a link to its row, and holds up nothing.
 
 ## Two runs side by side
 
@@ -3679,12 +3887,11 @@ model with a **block that remembers**. A peak, a mean from a given year, a value
 a century ago — each is accumulated *during* the integration, so a model that
 carries one is always solved in full.
 
-**And a transport counts as a rate.** How long a chain is, whether a sub-system
-*is* a chain, which sub-systems are switched off: none of those is an equation
-anything reads, so none of them was noticed. Turning a transport off and back
-on used to leave the old curve on screen looking like the new one — the states
-even laid out identically, so nothing downstream could tell. All three are part
-of what the integration depends on now.
+**And so does what no equation reads.** Which scenario is chosen, the half-lives
+and the decay pairs, how long a transport is and whether a sub-system *is* one,
+which sub-systems are switched off, the switch times and the solver's own
+settings: each of them can move the inventories, so a change to any of them is
+solved again.
 
 **How much of a model is free depends on what the model is for.** A chain that
 ends in a dose has a whole tail of post-processing outside the integration:
@@ -3715,15 +3922,29 @@ fits a polynomial through a discontinuity, or it rejects that step and bisects
 its way over at considerable cost.
 
 Neither is necessary, because the model knows where its corners are.
+**Switch times**, under SIMULATION, is the list of them: `t_cap_fails, 1000,
+t_well`. Numbers, or the names of parameters and expressions that come to a
+number before the run starts — a name because a switch time is usually *also* a
+parameter, and writing the year in two places is how the two come to disagree.
+The solver restarts at each of them, exactly as it restarts at a discrete event.
+A name follows the run it is in: a realisation restarts at the year it drew, and
+a tornado or an optimisation at the year it is trying.
+
+**The equations are read for the ones that are missing.** They stand under the
+box — *Equations also switch at t_on, t_off and 700* — with a button that adds
+them: every time the clock is compared with in an `if`, and the two ends of a
+`rampUp` or a `rampDown`. One is added by the name the equation has for it, and
+by its number where it has none. A parameter with a time for each index of a
+list, one a lake or one a canister, is as many corners as it has times, and those
+go in as numbers, since a name in the list stands for one time. What nobody can
+know before the run is not found: a time that depends on an inventory, or a
+comparison that comes round every period.
+
+In the model file it is
 
 ```json
 "simulation": { "switch_times": ["t_cap_fails", 1000, "t_well"] }
 ```
-
-Numbers, or the names of parameters and expressions that come to a number
-before the run starts — a name because a switch time is usually *also* a
-parameter, and writing the year in two places is how the two come to disagree.
-The solver restarts at each of them, exactly as it restarts at a discrete event.
 
 **This is not a nicety.** A source that is on for five years out of a thousand,
 with the corners undeclared, is stepped clean over: the run reports that nothing
@@ -3745,14 +3966,11 @@ recomputed at every step the solver takes. On a long-running model those change
 over centuries while the solver steps in years, so nearly all of that work
 produces a number indistinguishable from the last one.
 
-```json
-"simulation": { "min_change_time": 500 }
-```
-
-says how often they are really worth recomputing; between two such instants they
-are interpolated linearly. It is off unless a model asks for it, an interval
-never spans a declared switch time, and it is an approximation the model chooses
-knowingly — set it larger than the time over which rates actually change and it
+**Rates every**, under SIMULATION in Advanced settings, says how often they are
+really worth recomputing; between two such instants they are interpolated
+linearly. The model file has it as `"simulation": { "min_change_time": 500 }`. It
+is off while the box is empty, an interval never spans a declared switch time, and
+it is an approximation the model chooses knowingly — set it larger than the time over which rates actually change and it
 will smooth away a change that mattered. On a model whose algebra dominates,
 a coarse interval is worth two or three times the speed for a part in a million
 of accuracy.
@@ -4029,6 +4247,42 @@ the file goes wherever downloads go, and the notice says so. A large file — a
 thousand realisations, a whole run with its model — can take longer to make
 than the few seconds a browser allows between a click and its save dialog; a
 small window then says the file is ready, and its **Save…** opens the dialog.
+
+### A report of the model
+
+**Save… → Report** writes the model out to be read by somebody who has not got
+it open: the appendix of a modelling report, or what a reviewer wants beside
+the screen. Nothing in it is written by hand, so it says what the model says on
+the day it is made. Tick what it is to hold:
+
+| Part | What it is |
+| --- | --- |
+| **Diagrams** | The top level and each sub-system, as they are laid out |
+| **Equations** | Every block, sub-system by sub-system: a compartment by its rate of change, the rest by their equations, waste packages and far-field pathways by the equations they stand for. Each is numbered, and below it stands what its symbols are, with a reference to where each is given |
+| **Data** | Parameters with their units, distributions and comments, lookup tables, limits and measured data |
+| **Settings** | Index lists, half-lives and decay pairs, times, solver, tolerances, and how the model is sampled |
+| **Results** | The chart as it stands, the largest value of each line on it, the model's peaks and totals, and how the results stand to the limits and the measured data |
+
+An overview comes first whatever is ticked. Last come what has been reviewed,
+where the model keeps reviews, and the blocks the run leaves out. The numbers are the same in all three formats, so *Equation 7* can
+be spoken of whoever has which file.
+
+- **Word document** (`.docx`): the equations are Word's own and can be edited,
+  the headings and captions are its styles, and references can be followed. The
+  page numbers in the list of contents are Word's to fill in: right-click it and
+  choose **Update Field**.
+- **Web page** (`.html`): one file with its pictures inside. **Open in a new tab**
+  shows it without saving it, and printing it from there gives a PDF.
+- **LaTeX** (`.zip`): the text, and its pictures in a folder beside it. It
+  compiles with pdfLaTeX, XeLaTeX and LuaLaTeX, and is easily taken apart for a
+  document of your own.
+
+*Results* is there while the run on screen is of the model as it stands; after
+an edit it says why it is not, and **Run** brings it back. What is on the chart
+is what is reported, so pick the lines first. After a probabilistic run the
+chart is the one on show — the bands, a distribution or a scatter — with a table
+of the mean and the percentiles, each line at the time its mean is largest. The
+tables that are of the single run of the model's own values say so.
 
 ### Choosing endpoints
 
@@ -4764,7 +5018,12 @@ and the right pane is the one you are editing.
 
 It opens with *Defined as* — an axis of its own, a sub-set of, or a grouping of
 — then the indices themselves as chips: click one to disable it, double-click
-to rename it, drag it to move it, **×** to remove it. A disabled index stays in
+to rename it, drag it to move it, **×** to remove it. A right-click has all of
+that by name, and two things more: **Leave out all the others**, which runs the
+model for that index alone, and **Take all back**. An index that other lists
+hold as well — a sub-set and the list it is taken from — is renamed in all of
+them at once, whichever of them you rename it in, and an index removed from a
+list leaves its sub-sets too. A disabled index stays in
 the file and keeps its values but takes no part in a simulation; a block's
 settings still list those values, greyed and marked **off**. Past 60 indices
 the card grows a filter and shows a windowful at a time, because real lists get
@@ -4773,7 +5032,8 @@ that is one card twenty thousand pixels tall.
 
 **A list's order** is the order its indices are kept in — a new one goes at the
 end — and it is yours to change: drag a chip to another place, or press
-**Alt+←** or **Alt+→** to move the chip that has the focus a place at a time.
+**Alt+←** or **Alt+→** to move the chip that has the focus a place at a time, or
+right-click one to move it a place or to either end.
 With a filter on, a chip moves among the ones shown, and the ones it hides keep
 their places. The order is the one the indices are listed in everywhere — the
 chips, a block's values per index, the series of a run — and the order of a
@@ -5288,9 +5548,12 @@ has no `Infinity`: `JSON.stringify` turns it into `null`, which reads back as
 "no half-life at all". A stable nuclide used to survive only until the file was
 saved.
 
-**Decay chains**, as parent → daughter with a branching ratio. Ingrowth is
-applied only where both members are in the model and enabled, which the Applies
-column shows.
+**Decay chains**, as parent → daughter with a branching ratio: the pairs a run
+uses. A nuclide that is switched off is passed through like one the model does
+not have — without U-234, U-238 grows into Th-230 — and the hint above the
+table names the ones it goes past. Among pairs that are the model's own,
+ingrowth is applied only where both members are in the model and enabled, which
+the Applies column shows.
 
 Beside the table, **the chains drawn**: a box per nuclide with its half-life in
 the unit that suits it, a solid arrow carrying the decay mode (`α`, `β−`) where
@@ -5315,9 +5578,12 @@ special case.
 
 Which makes editing one a real decision. `half_lives` *adds to* the database,
 but `chains` *replaces* the computed set — so the first chain edit writes the
-whole set into the file, and from that moment the model's chains stop following
-its nuclide list. The panel says which of the two states it is in, and the
-editor materialises the computed set on that first edit so nothing is lost.
+whole set into the file, as the table shows it, and from that moment the model's
+chains stop following its nuclide list: a nuclide that was switched off then is
+in none of the pairs, and has no ingrowth when it is switched on again. The panel
+says which of the two states it is in, and **Work them out again** is the way
+back to the first: the pairs of the model's own are forgotten, and the ones ICRP
+107 gives follow the nuclides as before.
 
 ### Editing values per index
 
@@ -5527,10 +5793,10 @@ change or clear like any other.
 
 An import always shows a report: what came across, what was renamed (Ecolego
 names may contain spaces, which this tool's identifiers cannot), and above all
-**what was skipped**. This tool implements five block types out of roughly
-thirty, so a real project will lose blocks. The report says which, because an
-import that quietly dropped them would look like a working model that gives
-the wrong answer.
+**what was skipped**. This tool has an equivalent for some twenty of Ecolego's
+roughly thirty block types, so a real project can still lose blocks. The report
+says which, because an import that quietly dropped them would look like a
+working model that gives the wrong answer.
 
 The importer has been run against every Ecolego file on this machine — 211 of
 them, 162 `.eco` projects and 49 `.eas` assessments. **136 import**; the other
@@ -5958,8 +6224,8 @@ else:
 - the two double-triangular distributions, correlation groups, correlations,
   and a distribution on one point of a lookup table (the point keeps its
   value);
-- numbers read off finished curves, and the solver and analysis settings an
-  Ecolego project has no field for.
+- numbers read off finished curves, limits and measured data, and the solver and
+  analysis settings an Ecolego project has no field for.
 
 The diagram's layout and the shapes drawn on it are not written either: they
 are this tool's own, and Ecolego lays a model out itself. The report says so in
@@ -6213,6 +6479,17 @@ fall back on. So renaming the top-level `Water` to `Lake` while something in
 rewrite the reference to a name that quietly meant a different block, and the
 model ran on with a different number in it. The edit now stops before anything
 has changed and says which block, which reference, and what to rename first.
+
+**A rename reaches everything that names the block**, not only the equations:
+the switch times, the inputs a sample varies and the ones it draws together,
+the endpoints, the series that realisations are sorted by, the peaks and totals
+read off a curve, limits and measured data, the saved views of the chart, the
+parts of an app and the shapes of a scene. So does a move to another sub-system,
+the renaming of a sub-system, and an index or an index list renamed, wherever a
+series or a sampled input is named with its index, as in `Dose [I-129]`. A peak
+or a limit that nobody has given a name is called after its block, and is called
+after the new one from then on. The lines on the chart stay on it: after the next
+run they are there under their new names.
 
 **Where a connection lives.** With its donor. `Sub.C1 → C2` is a transfer
 *out of* `Sub`, so it belongs to `Sub` and its rate is read from inside `Sub` —
@@ -6591,7 +6868,9 @@ points reads as zero.
 
 **Editing.** The inspector shows the curve, then a text box with one `x, y`
 pair per line — separators are comma, tab, semicolon or space, so a pair of
-spreadsheet columns pastes straight in. The preview redraws as you type, and a
+spreadsheet columns pastes straight in, one that writes `0,5` for a half as
+well: where a tab, a semicolon or a space parts the two, a comma is a decimal
+mark, and a line of `0,5` alone is the pair 0 and 5. The preview redraws as you type, and a
 line that is not a pair of numbers is reported by line number and not
 committed. Real tables are long: the ones here average 70 points and the
 largest has 181.
@@ -6939,7 +7218,22 @@ any of them.
 
 The peak dose. The year it peaked. How much arrived altogether. These are the
 numbers an assessment quotes, and they are all reductions of a curve the run has
-already produced — so they cost the solve nothing:
+already produced — so they cost the solve nothing.
+
+**Peaks and totals…**, on the line above the chart and the table, is the list of
+them. The row at its foot adds one: what to read, off which series, and the time
+or the period it needs. It reads off the lines on the chart unless you choose
+others, one series or many, and each gets a line of its own in the list, with a
+name to change and what it comes to in the run on screen. That number is there at
+once. The chart, the table and the files have it after the next run, which keeps
+the curves it has and solves nothing again. The tree beside them lists them under
+**Peaks and totals**, where each is ticked onto the chart as a block is, and
+**Change these…** opens the list. **Peaks and totals** under **Simulation** says
+how many there are and opens it as well.
+
+A peak goes by a name made from what it is — *Peak of Dose I-129* — until
+somebody types another, and a name nobody typed follows its block through a
+rename. The model file has the list as
 
 ```json
 "derived": [
@@ -7099,8 +7393,8 @@ inlet end of the fracture, where the water enters. Three ways to send it there:
 - **a source term**, for an input from outside the model: right-click the
   canvas, **Add source term ▸**, and the path is in the list beside the
   compartments;
-- **the Matrix tab**, where a path is a row and a column both: click the cell
-  where a compartment's row crosses its column.
+- **the Matrix tab**, where a path is a row and a column both: right-click the
+  cell where a compartment's row crosses its column.
 
 **Out.** Drag from the path's own right edge onto a compartment and you get a
 **release**: an ordinary-looking transfer whose rate is **not editable**,
@@ -7111,8 +7405,8 @@ is no donor multiplication either: the mass has already left the path, taken
 off the last cell by the outflow condition, so a release delivers and takes
 nothing.
 
-A path may have several releases, or none. The flux is also the block's own
-value, so `Rock` in any equation is that same number — `Rock / well_flow` is a
+A path has one release, or none. The flux is also the block's own value, so
+`Rock` in any equation is that same number — `Rock / well_flow` is a
 concentration — whether or not it is delivered anywhere.
 
 What a release cannot do is end at another path. A path's inlet takes an
@@ -7130,9 +7424,9 @@ says so rather than letting you.
 needs no radionuclides to have one.
 
 Indexed by the radionuclides it is one path per nuclide, with the decay chain
-running between them inside every cell: the ordinary case. A member of the
-catalogue marked *stable* on the Decay tab — a stable element beside the
-radionuclides — rides the same path and simply does not decay. Indexed by nothing it transports one
+running between them inside every cell: the ordinary case. A nuclide whose
+half-life is *stable* (**Index lists**, under **Radionuclides**) rides the same
+path and simply does not decay. Indexed by nothing it transports one
 quantity with **no decay and no ingrowth** — a tracer, a stable species, or a
 mass — and that is how a path arrives in a model with no radionuclides at all.
 Indexed by a list of chemical species, it carries each of them with its own
@@ -8102,51 +8396,74 @@ means. Where a model carries distributions but has only been run
 deterministically, the line says so too — a probabilistic run is the thing
 nobody knows is available until it is offered.
 
-**The Chart has two pictures of one selection.** *Show* beside the picker
+**The Chart has three pictures of one selection.** *Show* beside the picker
 chooses between them, and it is there only once there are realisations to
 choose about:
 
 - **over time** — the bands described below, with two controls beside them for
   what the line is and what is drawn behind it.
-- **distribution** — each selected series as a histogram of its realisations at
-  one time, with the time beside the control. This is the picture for a
-  quantity that does not move: a sampled parameter is one number per
-  realisation, and a band across the page says only that it is flat.
+- **distribution** — what the realisations of each selected series came to at
+  one time, as a histogram or a cumulative curve, with the time beside the
+  control. This is the picture for a quantity that does not move: a sampled
+  parameter is one number per realisation, and a band across the page says only
+  that it is flat. See [A distribution at one time](#a-distribution-at-one-time).
 - **scatter** — the selection plotted against one of its own members, one point
   per realisation. This is the picture for how two quantities move *together*,
-  which neither of the others can show.
+  which neither of the others can show. See [Scatter](#scatter).
 
-**Draw** above them chooses the arrangement, once there is more than one
-series to arrange. *All in one* is the default: the series ticked together are
-usually the same quantity, and comparing them is why they were ticked together.
-They are drawn as outlines over a shared axis in the chart's own colours, and
-the picture takes the space the time chart would have had. The shared axis is
-built on the *bodies* of the samples (1st to 99th percentile), because one
-series' smallest realisation can be forty decades below another's and an axis
-that reaches it puts everything in the last bin.
+The last two have axes with names and units of their own, the colours the
+series have on the chart, and a row of choices over them, which stay as they are
+set for as long as the page is open.
 
-*One panel each* gives every series its own scale, which is the honest picture
-when they are different quantities — and the only one when the units differ,
-which the overlay says out loud. Under each panel: the median, the 5–95% range
-and how many realisations it is drawn from.
+### A distribution at one time
 
-**Bins** beside the picture is how many, and how they are spaced. Both change
+The row over the picture says how it is drawn:
+
+| | |
+|---|---|
+| **Draw** | *All in one*, the default: the series ticked together are usually the same quantity, and comparing them is why they were ticked together. They are drawn as outlines over a shared axis. *One panel each* gives every series its own scale, which is the honest picture when they are different quantities — and the only one when the units differ, which the line under the picture then says. It is there once there is more than one series. |
+| **As** | A *histogram*, which shows what shape the sample has. *Share at or below* is its cumulative curve: how much of the sample is at or below each value. *Share over* is what is left of it. |
+| **Heights**, of a histogram | *Realisations*, how many there are in each bin, or *share of them*, which compares two samples of different sizes. |
+| **Share**, of a curve | A *linear* axis or a *logarithmic* one. The latter shows the small shares, the one in a thousand a limit is about. |
+
+**A limit is part of the picture.** One set on a series that is drawn — see
+[Limits and measured data](#limits-and-measured-data) — is a dashed line with
+its name, and under the picture is the share of the realisations that is over
+it. Drawn as *share over*, a curve crosses that line at the probability of
+exceeding the limit.
+
+**The strips on top** say where each sample is, whatever is drawn over what: one
+for each series, from its 5th percentile to its 95th, thick over the middle
+half, with a tick at the median. Under a panel of its own a series also has
+them in figures, with the number of realisations it is drawn from.
+
+**Bins** beside the picker is how many, and how they are spaced. Both change
 what shape a sample appears to have, which is why neither is decided for you:
 
 - **how many** — leave it empty for the rule. A panel of its own gets Sturges'
   (about eleven bins for a thousand realisations); the shared axis gets a finer
   count, because outlines over one another read as curves and a curve wants
   more than eleven steps. Type a number between 2 and 200 for your own.
-- **auto / linear / logarithmic** — what the bin *edges* are spaced by.
-  *Auto* uses the logarithm where the sample is positive and spans more than
-  two decades, judged on the body of it rather than its extremes: a dose over a
-  thousand realisations on an even spacing is one tall bin and a tail nobody can
-  see. *Linear* and *logarithmic* overrule that. A sample that reaches zero has
-  no logarithm to bin by, so that request falls back to even spacing and the
-  line under the picture says it did.
+- **auto / linear / logarithmic** — what the bin *edges* are spaced by, and with
+  them the axis. *Auto* uses the logarithm where the sample is positive and spans
+  more than two decades, judged on the body of it rather than its extremes: a
+  dose over a thousand realisations on an even spacing is one tall bin and a tail
+  nobody can see. *Linear* and *logarithmic* overrule that. A sample that reaches
+  zero has no logarithm to bin by, so that request falls back to even spacing and
+  the line under the picture says it did. A curve has no bins; for one, this is
+  the **Axis** the values are on.
+
+Bins shared by several series are laid over the *bodies* of the samples, from
+the lowest of their 1st percentiles to the highest of their 99th, because one
+series' smallest realisation can be forty decades below another's and an axis
+that reaches it puts everything in the last bin. A realisation past either end
+is counted in the bin there, and the line under the picture says so.
 
 The line under the picture always says what it was binned into, so a histogram
 copied into a report can be described.
+
+**Point at it to read it**: at a histogram for the bin and how many realisations
+of each series are in it, at a curve for the value and the share there.
 
 ### Scatter
 
@@ -8158,23 +8475,52 @@ number standing for it — *What drove the spread* reports a rank correlation of
 0.91, and this says whether the 0.91 is a line, a curve, a fan, or two clusters
 with nothing between them.
 
-**regression** draws a least-squares line through each set of points, with its
-equation and R² underneath. The fit is on what is *drawn*: with both axes
-logarithmic — which they are by default when the samples span decades — it is
-the fit to the logarithms, so a power law comes out straight and the equation
-reads `y = 3.2·x^1.4`; on linear axes it is the ordinary fit and reads
-`y = 3.2 + 1.4·x`. The two are different claims, which is why the equation says
-which one it is. R² is of the line as drawn, so a curve fitted straight reports
-the poor number it deserves.
+**Draw** is *all in one* or *one panel each*, as for a distribution: one pair of
+axes for everything, or a panel each so that a small series is not flattened
+against a large one. **Across** and **Up** are the axes: *linear*,
+*logarithmic*, or *auto*, which is logarithmic where the values are all positive
+and span more than a factor of a hundred.
+
+**regression** draws the least-squares line through each set of points, with its
+equation and R² under the picture. The fit is to what is *drawn*, on the axes it
+is drawn on, so it is straight on them, and the axes are part of what it says:
+
+| Logarithmic | The line | |
+|---|---|---|
+| neither | `y = 3.2 + 1.4·x` | so much for each unit of `x` |
+| both | `y = 3.2·x^1.4` | a power law, whose exponent is the slope |
+| **Up** alone | `y = 3.2·e^(1.4·x)` | an exponential |
+| **Across** alone | `y = 3.2 + 1.4·log₁₀ x` | so much for each tenfold of `x` |
+
+R² is of the line as drawn, so a curve fitted straight reports the poor number
+it deserves; try another axis. The **rank correlation** beside it is how
+steadily the one rises with the other whatever the shape — 1 for always, −1 for
+always falling, 0 for neither — and is the same on any axes.
 
 Pairs that cannot be drawn — a zero or a negative under a logarithm — are left
-out of the fit and counted beside it. *All in one* and *one panel each* work
-here as they do for the distributions: one set of axes for everything, or a
-panel each so a small series is not flattened against a large one.
+out of the fit and counted beside it. Limits on either series are lines here too.
+
+**A point is a realisation**, and pointing at one says which, and what both
+series came to in it; the same realisation is marked in every panel.
+**Right-click** it for **Show it in the Table**, which is that realisation over
+time, or **Run it again, in full…** — see
+[Replaying one realisation](#replaying-one-realisation). A sample of more than
+20,000 is drawn one realisation in so many, which the line under the picture
+says, and its lines are fitted to all of them.
+
+### Keeping one of these pictures
+
+Right-click either for **Save as picture ▸ SVG · PNG · JPEG** and **Copy as
+picture**, as on the time chart: the panels, the names of the series, the
+numbers under them and the line that says what the picture is of are all in it.
+**Copy the numbers** puts what is drawn on the clipboard as a table, for a
+spreadsheet, and **Export the numbers to CSV…** in a file: a row for each bin, a
+row for each step of a curve, or for a scatter a row for each realisation, by
+its number.
 
 **A run of nothing but parameters opens as a distribution.** When everything
-selected is a quantity that does not vary over time, the second picture is the
-only one that says anything, so it is the one the tab opens on. Choose *over
+selected is a quantity that does not vary over time, the distribution is the
+picture that says something, so it is the one the tab opens on. Choose *over
 time* and it stays chosen.
 
 ### What the lines are, and what is behind them
@@ -8479,7 +8825,9 @@ the model.
 
 **On the chart**, a series that was part of the run is drawn as its median with
 two bands behind it: 25–75 and 5–95 unless the model says otherwise. **Analyse ▾
-→ Bands…** sets the pairs — `1–99, 10–90`, or a set of six — and can draw the
+→ Bands…** sets the pairs — `1–99, 10–90`, a set of six, or with decimals,
+`2.5–97.5` — and says under the box what will be drawn of them; a band leaves as
+much out above as below, so `10–80` is none. The window can also draw the
 **mean** as a dashed line beside the median. The line is the median of the
 realisations, not the deterministic run — a band around one curve with a line
 from another would be two pictures overlaid; and for a skewed output the mean
@@ -9336,7 +9684,8 @@ to the release point; cells past it go on beyond it at the same stretch each.
 The strip under the picture is the one [a scene has](#a-scene-on-an-app): **▶**
 and the slider over the run's output times, the nuclide, the scale, and
 **Save**. **The picture** is what is on show as SVG, PNG or JPEG, with a line
-over it saying what it is of. **The numbers** has **Table (CSV)**, the same as
+over it saying what it is of, or on the clipboard with **Copy as picture**.
+**The numbers** has **Table (CSV)**, the same as
 a file a spreadsheet opens: a row a place, with a column for each curve, or of
 a map a column for the fracture and one for each layer. Pointing at a place or
 a cell says its name and what it holds — a cell of a path is named as its
@@ -9833,7 +10182,7 @@ The strip under the picture is like the one
 | **The slider** | Goes over the run's output times one by one — by their order, not by the clock. The arrow keys step it, and the time is written beside it. |
 | **The nuclide** | The nuclides the shapes are of, and **All together**. |
 | **The scale** | The part's own setting, for whoever is looking to change. |
-| **Save** | A menu in two parts. **The picture** is what is on show — its time, its nuclide, its scale — as SVG, PNG or JPEG, with a line over it saying what it is of; a picture in three dimensions is saved as PNG or JPEG. **The run** is every time of it, as a picture that moves or as files for ParaView or Tecplot: see [The run saved whole](#the-run-saved-whole). |
+| **Save** | A menu in two parts. **The picture** is what is on show — its time, its nuclide, its scale — as SVG, PNG or JPEG, with a line over it saying what it is of, or on the clipboard with **Copy as picture**; a picture in three dimensions is saved as PNG or JPEG. **The run** is every time of it, as a picture that moves or as files for ParaView or Tecplot: see [The run saved whole](#the-run-saved-whole). |
 | **Cut** | *Seen whole*, or cut — in three dimensions at a level, north or east; a flat view the way it is cut — with a slider that moves the cut through the scene, from one end of it to the other, and beside it where the cut is. It starts as the part cuts the picture. Once the picture has been cut, the slider stays when it is seen whole again, greyed, so that nothing on the strip moves. |
 | **Reset view** | Under a picture in three dimensions: puts it back as it opened. Under a flat one, once its cut has been moved: puts the cut back. |
 
@@ -10125,8 +10474,8 @@ files for ParaView and Tecplot hold every shape.
 where that has room for them — or the name beside it, as on a flat picture —
 and are left off for the moment the picture is being turned. A shape inside another is seen where a cut opens it.
 
-**It is saved as PNG or JPEG**, at twice its size on screen; SVG is for the
-flat views, which are drawings.
+**It is saved as PNG or JPEG**, at twice its size on screen, or copied; SVG is
+for the flat views, which are drawings.
 
 **It needs WebGL 2**, which the browser draws it with. Where that is missing or
 switched off the part says so in the picture's place, and the flat views show
@@ -10296,6 +10645,8 @@ Blocks:
 | `triggers` | The instant `first` crosses `second`, `rising`, `falling` or `both`. The solver stops there. |
 | `index_lists` | The dimensions available to blocks (see above). A list marked `for_scenarios` is not an axis: one of its indices runs at a time. |
 | `scenario` | Which scenario is live, when the model has a scenario list. |
+| `derived` | Numbers read off the finished curves: each a `name`, a `kind` and the series it is `of`, with `at` or `period` where the kind needs one. See [Numbers read off a finished curve](#numbers-read-off-a-finished-curve). |
+| `references` | What the results are set against: a `kind` (`limit` or `data`), what it is `of`, a `value` or `points`, and a `name` and a `comment` where they have one. Ignored by the solver. See [Limits and measured data](#limits-and-measured-data). |
 | `decay_unit` | What a radionuclide inventory is measured in: `Bq` (the default) or `mol`. It decides the ingrowth coefficient — see above — and nothing else. |
 | `layout` | Diagram geometry per block. Ignored by the solver. |
 | `view` | What the diagram shows (`show_parameters`, `show_influences`, `connection_label` and the rest of the **Show** menu), the **Canvas** settings (`show_grid`, `snap_to_grid`, `show_help`, `show_tooltips`) how the chart draws its axes (`chart_time_scale`, `chart_value_scale`: `log` or `linear`), and, where any were saved, the chart's axes by name (`chart_presets`) and its views by name (`chart_views`; see [Saved views](#saved-views)). Ignored by the solver. |
@@ -10511,7 +10862,8 @@ p = m.run_probabilistic(1000, workers=8)         # the same samples, on every co
 ```
 
 It keeps the rules the editor keeps: a rename follows every equation, transfer
-end and value keyed by the name; a delete is refused while something still
+end and value keyed by the name, and every switch time, endpoint and sampled
+input that is given by it; a delete is refused while something still
 reads the block; a name that is taken or reserved is refused. A run agrees
 with this tool's to round-off, and a probabilistic run draws the very same
 samples. *Split into parts* works there too, a part per process (see

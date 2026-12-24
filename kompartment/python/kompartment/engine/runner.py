@@ -22,6 +22,7 @@ from .builder import BuildError, build_system, tuple_by_list
 from .project import Project, value_at
 from .solvers import SolverError
 from .switchtimes import switch_times
+from .timeseries import with_times
 
 MAX_SOLVER_POINTS = 4000
 MAX_EVENTS = 10000
@@ -125,10 +126,28 @@ def jumps_of(system: Any) -> List[Any]:
     return out
 
 
+def _values_of(system: Any) -> Callable[[str], Optional[float]]:
+    """What a run has a parameter at, by its name: the number in its slot, which
+    a realisation, a tornado's point or an optimiser has moved from the model's.
+    ``None`` for one that holds a value for each index of a list, and for a name
+    that is no parameter of this build."""
+    base: Optional[Dict[str, int]] = None
+
+    def held(name: str) -> Optional[float]:
+        nonlocal base
+        if base is None:
+            base = {p.name: p.base for p in system.layout.parameters if p.width == 1}
+        at = base.get(name)
+        return None if at is None else float(system.P[at])
+
+    return held
+
+
 def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float, float], Any]] = None,
         on_grid: bool = False, signal: Any = None, equations: Optional[Dict[str, Any]] = None,
         workers: Optional[int] = None, compiled: Any = 'auto',
-        layers: Optional[Dict[str, Dict[str, Any]]] = None) -> 'Results':
+        layers: Optional[Dict[str, Dict[str, Any]]] = None,
+        also_at: Optional[Iterable[float]] = None) -> 'Results':
     """Runs a project (a :class:`Project`, a model dict, or a :class:`kompartment.Model`).
 
     ``signal`` (an object with ``aborted``, a mapping, or a callable) stops the
@@ -147,6 +166,11 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
     several processes when ``simulation.split`` says so and the plan agrees
     (see :mod:`kompartment.engine.split`); ``workers`` caps the processes
     (every core by default), and ``stats['split']`` says what was done.
+
+    ``also_at`` are times to report beside the grid's own, for a caller that
+    hands in its ``system`` and reads the results at them (a calibration's
+    targets). The solver answers at any time out of its own interpolant, so one
+    more changes none of its steps.
 
     ``compiled`` -- 'auto' (the default), True or False -- is whether the
     solve runs on the compiled path (:mod:`kompartment.engine.compiled`): the
@@ -185,7 +209,7 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
     if restart is not None:
         restart()
     build_ms = (time.perf_counter() - t0) * 1000
-    grid = project.time_grid()
+    grid = with_times(project.time_grid(), also_at) if also_at else project.time_grid()
     eq = equations or {}
     y0 = eq['y0'] if eq.get('y0') is not None else system.initial_state()
     check_initial_state(system, y0)
@@ -329,7 +353,7 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
     def inside(t: float) -> bool:
         return span[0] < t < span[-1]
 
-    breaks = sorted({b for b in [*switch_times(project), *(at for _, at in jumps)] if inside(b)})
+    breaks = sorted({b for b in [*switch_times(project, _values_of(system)), *(at for _, at in jumps)] if inside(b)})
     jumped = [0]
 
     def jump_at(t: float, y: np.ndarray) -> np.ndarray:

@@ -37,7 +37,7 @@
  *    where it has a line to go down to.
  */
 
-import { el, visibleBox } from './parts.js';
+import { asTyped, el, visibleBox } from './parts.js';
 import { completionIsOpen, closeCompletion } from './complete.js';
 
 /** Room for the caret at the end of the longest line. */
@@ -115,12 +115,12 @@ function roomRight(box) {
 export function equationBox({
 	value = '', className = '', placeholder = '', title = '', colour = null, muted = false,
 } = {}) {
-	const field = el('textarea', {
+	const field = asTyped(el('textarea', {
 		className: `eq-field mono${className ? ` ${className}` : ''}`,
 		rows: 1,
 		spellcheck: false,
 		placeholder,
-	});
+	}));
 	if (title) field.title = title;
 	field.value = oneLine(value);
 	const box = el('div', { className: 'eq-box' }, field);

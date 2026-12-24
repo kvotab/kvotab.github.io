@@ -12,11 +12,16 @@
  * somebody who has not opened it yet.
  */
 
+import { canTouch, menuPress } from './touch.js';
+
 const KICKER = 'Left panel';
 const TAB = 'Tab';
 
+/** What a finger does there, said only where there is a screen to touch. */
+const withFinger = (...list) => (canTouch() ? [{ heading: 'With a finger', list }] : []);
+
 /**
- * @param {'model'|'simulation'|'tree'|'information'|'indexlists'|'json'|'chart'|'table'|'canvasbar'|'holdings'|'help'} key
+ * @param {'model'|'simulation'|'tree'|'information'|'indexlists'|'json'|'chart'|'distribution'|'scatter'|'table'|'canvasbar'|'holdings'|'help'} key
  * @param {object} [ctx]
  * @param {boolean} [ctx.systems]  the model has sub-systems
  * @param {boolean} [ctx.sample]   a probabilistic run stands
@@ -141,7 +146,8 @@ export function panelTopic(key, ctx = {}) {
 			}, {
 				text: 'The line between the tree and the Information view divides the height between them: '
 					+ 'drag it, or double-click it to even them up.',
-			}],
+			}, ...withFinger('Held still on a row it opens the row’s menu, as a right-click does. This holds for '
+				+ 'everything here that has one.', 'Two taps are a double-click: on a block, its settings.')],
 			more: 'Asking the model about itself',
 		};
 		case 'information': return {
@@ -162,6 +168,21 @@ export function panelTopic(key, ctx = {}) {
 					+ '**show fewer** puts it back.',
 					'Anything wrong with it that the model’s scan has found, such as a unit that does not '
 					+ 'work out.',
+				],
+			}, {
+				heading: 'Its equations',
+				list: [
+					'They are set as mathematics: a division has a bar, a power is raised, and an `if` is a '
+					+ 'brace with a row for each case. A block in one is its symbol, or its name — `Kd_soil` is '
+					+ 'K with d and soil below it — and after that the index it is read at. What the letters '
+					+ 'stand for is said under the last one.',
+					'A compartment has its **Rate of change**, the equation the solver integrates: what its '
+					+ 'transfers and inflows bring and take, its dy/dt term, and decay with what grows in. A '
+					+ 'transfer has its **Flux**.',
+					'**as typed** shows them as they are typed, and **as mathematics** puts them back. It is '
+					+ 'remembered in this browser, and holds for the line under an equation’s box in a '
+					+ 'block’s settings too.',
+					'**copy** gives one as LaTeX, as MathML for a web page or Word, or as it is typed.',
 				],
 			}, {
 				heading: 'Its title bar',
@@ -205,6 +226,8 @@ export function panelTopic(key, ctx = {}) {
 					'Drag a chip to another place to change the list’s order, or press Alt with an arrow '
 					+ 'key to move the one that has the focus a place at a time. The order is the one the '
 					+ 'indices are listed in everywhere, and the order of a block’s values along the list.',
+					`**${menuPress()}** a chip for all of this by name — and to **leave out all the others**, `
+					+ 'which runs the model for that index alone, or to **take all back**.',
 					'The materials carry what each is measured in, and the radionuclides their '
 					+ 'half-lives, the unit decay is counted in and the chains they decay along.',
 				],
@@ -266,8 +289,8 @@ export function panelTopic(key, ctx = {}) {
 		case 'chart': return {
 			kicker: TAB,
 			title: 'What is charted',
-			lead: 'The series on the chart are picked in the tree on the left, a block at a time, and '
-				+ 'each block is drawn as one thing: a line per index, in that index’s own colour.',
+			lead: 'The series on the chart are picked in the tree of the model’s blocks, a block at a time, '
+				+ 'and each block is drawn as one thing: a line per index, in that index’s own colour.',
 			sections: [{
 				heading: 'Picking',
 				list: [
@@ -315,6 +338,15 @@ export function panelTopic(key, ctx = {}) {
 					'**Views** saves all of this by name with the model, and puts a saved one back.',
 				],
 			}, {
+				heading: 'More on it than the lines',
+				list: [
+					'**Peaks and totals…** reads a number off a curve — its largest value, its value at a time, '
+					+ 'the mean of each year — and draws it as one more line.',
+					'**Limits and data…** sets the lines against a limit or against what was measured: a dashed '
+					+ 'level line with its name on it, and points over the line they are of. They are drawn on '
+					+ 'whichever chart that block or series is on; the tick **Limits and data** puts them away.',
+				],
+			}, {
 				heading: 'On the chart',
 				list: [
 					'**Drag** a rectangle to zoom in on it — along one axis, that axis alone. **Scroll** to '
@@ -323,14 +355,80 @@ export function panelTopic(key, ctx = {}) {
 					+ 'right-click menu swaps the two drags; the menu also has the zoom, the picture and the '
 					+ 'numbers as CSV.',
 				],
-			}],
+			}, ...withFinger('One finger on the chart reads the lines at the time it is on.',
+				'Two fingers apart or together zoom — along one axis, that axis alone — and moved together they '
+				+ 'move what is shown. Two taps show everything again.',
+				'Held still, a finger opens the chart’s menu.')],
 			more: 'Picking from the tree',
+		};
+		case 'distribution': return {
+			kicker: TAB,
+			title: 'A distribution',
+			lead: 'What the realisations of a probabilistic run came to at one time, for each series that is '
+				+ 'picked. The time is chosen above the picture.',
+			sections: [{
+				heading: 'How it is drawn',
+				list: [
+					'**Draw** — every series over one axis, or a panel for each on its own. One axis is for series '
+					+ 'of the same quantity.',
+					'**As** — a **histogram** shows what shape the sample has. **Share at or below** is its '
+					+ 'cumulative curve, and **share over** what is left of it: where that curve crosses a limit is '
+					+ 'how likely the limit is to be exceeded.',
+					'**Heights** — the bars of a histogram as a number of realisations, or as a share of them, '
+					+ 'which is what compares two samples of different sizes. For a curve, whether its shares are on '
+					+ 'a **linear** or a **logarithmic** axis: the latter shows the small ones.',
+					'**Bins** above the picture is how many there are and how they are spaced; for a curve, which '
+					+ 'axis the values are on.',
+				],
+			}, {
+				heading: 'What else is on it',
+				list: [
+					'**The strips** on top, one for each series: from the 5th to the 95th percentile, thick over the '
+					+ 'middle half, with a tick at the median.',
+					'**Limits** on a series, as dashed lines with their names. How many of the realisations are over '
+					+ 'one is said under the picture.',
+				],
+			}, {
+				text: 'Rest the pointer on a bar or a curve to read it. **Right-click** to save or copy the '
+					+ 'picture, or its numbers.',
+			}],
+			more: 'A distribution at one time',
+		};
+		case 'scatter': return {
+			kicker: TAB,
+			title: 'A scatter',
+			lead: 'One series against others, a point for each realisation at one time: whether two of them go '
+				+ 'together, and in what way. The series across the bottom and the time are chosen above the picture.',
+			sections: [{
+				heading: 'How it is drawn',
+				list: [
+					'**Draw** — every series on the same axes, or a panel for each on its own.',
+					'**Across** and **Up** — a linear or a logarithmic axis. **Auto** is logarithmic where the values '
+					+ 'are all positive and span more than a factor of a hundred.',
+					'**Regression** — the straight line that fits the points best on the axes they are drawn on, with '
+					+ 'its equation under the picture. With both axes logarithmic that is a power law, with the upright '
+					+ 'one an exponential, with the other so much for each tenfold.',
+				],
+			}, {
+				heading: 'The numbers under it',
+				list: [
+					'**R²** — how much of the spread the line accounts for, as drawn. A curve with a straight line '
+					+ 'through it gets the poor number it deserves: try another axis.',
+					'**Rank correlation** — how steadily the one rises with the other, whatever the shape: 1 for '
+					+ 'always, −1 for always falling, 0 for neither. It is the same on any axes.',
+				],
+			}, {
+				text: 'Rest the pointer on a point to see which realisation it is, and the same realisation in every '
+					+ 'panel. **Right-click** it to see that realisation in the Table or to run it again; right-click '
+					+ 'anywhere to save or copy the picture, or its numbers.',
+			}],
+			more: 'Scatter',
 		};
 		case 'table': return {
 			kicker: TAB,
 			title: 'What is tabulated',
-			lead: 'The series in the table are the ones on the chart, picked the same way: in the tree '
-				+ 'on the left, beside either tab.',
+			lead: 'The series in the table are the ones on the chart, picked the same way: in the tree of '
+				+ 'the model’s blocks, beside either tab.',
 			sections: [{
 				heading: 'Layouts',
 				choices: [
@@ -349,6 +447,11 @@ export function panelTopic(key, ctx = {}) {
 					+ 'third time, as they were picked. A row with nothing in the column comes last either '
 					+ 'way. The line under the table says what the order is, and **As picked** there gives '
 					+ 'it up.',
+			}, {
+				heading: 'Numbers of its own',
+				text: '**Peaks and totals…**, above the table, reads one off a curve and keeps it with the '
+					+ 'model: its largest value, its value at a time, the mean of each year. After the next run '
+					+ 'it is a series like the others, to be picked here, charted and saved.',
 			}, {
 				heading: 'Taking it elsewhere',
 				list: [
@@ -441,7 +544,12 @@ export function panelTopic(key, ctx = {}) {
 				text: '**×** puts it away, and **Canvas ▸ Show toolbar** on the right-click menu brings it '
 					+ 'back. This browser remembers which, whatever model is open: it is not saved with the '
 					+ 'model.',
-			}, {
+			}, ...withFinger('One finger moves the view, two zoom it. A tap selects a block, and a block that is '
+				+ 'selected is dragged.',
+				'Held still on a block or on the background, a finger opens its menu; two taps on a block open its '
+				+ 'settings.',
+				'**Select several**, a button of the bar, makes each tap add a block to the selection or take it '
+				+ 'out, as Shift-click does.'), {
 				heading: 'The map',
 				list: [
 					'While some of the diagram is out of view, a map of all of it sits in the bottom-right '

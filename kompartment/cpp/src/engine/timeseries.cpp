@@ -84,4 +84,24 @@ std::vector<double> combine_series(const Json& series, double t0, double t1) {
     return out;
 }
 
+std::vector<double> with_times(std::vector<double> grid, std::vector<double> times) {
+    const auto same = [](double a, double b) { return std::fabs(b - a) <= std::fabs(a == 0 ? b : a) * SAME_TIME; };
+    // What is not inside the grid, NaN with it, goes before the rest is put in order.
+    times.erase(std::remove_if(times.begin(), times.end(),
+                               [&](double x) { return !(grid.front() < x && x < grid.back()); }), times.end());
+    std::sort(times.begin(), times.end());
+    std::vector<double> more;
+    std::size_t at = 0;
+    for (double v : times) {
+        // `at` is the last of the grid's times that is not after it.
+        while (grid[at + 1] <= v) at++;
+        if (same(grid[at], v) || same(v, grid[at + 1]) || (!more.empty() && same(more.back(), v))) continue;
+        more.push_back(v);
+    }
+    if (more.empty()) return grid;
+    grid.insert(grid.end(), more.begin(), more.end());
+    std::sort(grid.begin(), grid.end());
+    return grid;
+}
+
 }  // namespace kompartment

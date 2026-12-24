@@ -54,6 +54,7 @@ import kompartment as kp  # noqa: E402
 from kompartment import distributions as dist  # noqa: E402
 from kompartment.groups import split_group_id  # noqa: E402
 from kompartment.jsonio import dumps  # noqa: E402
+from kompartment.mentions import peak_name  # noqa: E402
 from kompartment.names import parent_of  # noqa: E402
 from kompartment.model import IndexList, Shape, View  # noqa: E402
 from kompartment.simulation import OutputSeries, Simulation  # noqa: E402
@@ -796,6 +797,7 @@ def case_decay():
     c.m('add_index', 'Contaminants', 'Steel').mget('nuclides').mget('materials')
     c.m('set_index_enabled', 'Radionuclides', 'U-234', False).mget('nuclides')
     c.m('index_combinations', ['Radionuclides'])
+    c.mget('decay_chains').m('reset_decay_chains').mget('decay_chains')
     c.m('set_index_enabled', 'Contaminants', 'U-234', True).mget('nuclides')
     c.m('rename_index', 'Radionuclides', 'U-238', 'U238').mget('decay_chains').m('half_life', 'U238')
     c.m('move_index', 'Radionuclides', 'Ra-226', 'U-234').mget('nuclides').mget('materials')
@@ -1312,6 +1314,102 @@ def case_apps():
     return c
 
 
+def case_mentions():
+    # What names a block outside the blocks: the endpoints, the switch times,
+    # what a sample varies, the pairs drawn together, the categories, the peaks,
+    # the limits and measured data and the chart's saved views -- as a page
+    # writes them, and as a file might.
+    raw = json.loads((EXAMPLES / 'landscape.json').read_text('utf-8'))
+    raw['index_lists'].append({'name': 'Soils', 'indices': ['Clay', 'Clay, dry', 'Till [north]', 'Lera é']})
+    raw['parameters'].append({'name': 'Kx', 'index_lists': ['Object', 'Soils'], 'value': 1,
+                              'pdf': {'kind': 'unif', 'params': {'min': 1, 'max': 2}}})
+    raw['parameters'].append({'name': 'share', 'index_lists': ['Compartments'], 'value': 1})
+    raw['simulation'].update({
+        'endpoints': ['Water', 'Regolith held', 'Gone', 7, None, ''], 'switch_times': ['discharge', 100],
+        'varied': ['Kd[Tc-99]', 'Kx[Lake][Clay, dry]', 'Kx[Lake][Till [north]]', 'Kx[Lake][Sand]', 'Kx[Lake]', 'Kx[Mire][Lera é]'],
+        'correlations': [{'a': 'Kx[Mire][Clay]', 'b': 'Kx[Lake][Clay, dry]', 'r': 0.5}, {'group': 'Kd', 'r': 0.9}, 5, {'a': 3}],
+        'categories': [{'label': 'High', 'output': 'Water [I-129, Lake]', 'stat': 'max', 'op': '>', 'value': 1}, None]})
+    raw['derived'] = [{'name': 'Water peak', 'kind': 'max', 'of': 'Water [Tc-99, Lake]'},
+                      {'name': 'Top', 'kind': 'max', 'of': 'Water peak'}, {'name': 3, 'of': 4}, 'not one',
+                      {'name': 'Into', 'kind': 'integral', 'of': 'share [Water]'}, {'name': 'Odd', 'of': '[Lake]'},
+                      {'name': 'Odd too', 'of': ' [Lake]'}, {'name': 'Longer', 'of': 'Water [Tc-99, Lake, 100]'}]
+    raw['references'] = [{'kind': 'limit', 'of': 'Water', 'value': 1}, {'kind': 'limit', 'name': 'Set', 'of': 'Water peak', 'value': 2},
+                         {'kind': 'data', 'of': 'Water [Tc-99, Lake]', 'points': [[1, 2], [3, 4, 3, 5]]}, {'of': 5}, 'not one', {}]
+    raw['view'] = {**raw.get('view', {}), 'chart_views': [
+        {'name': 'V', 'picks': [{'block': 'Water', 'labels': ['Water [Tc-99, Lake]', 'Water [I-129, Mire]', 9]},
+                                {'block': 'Water peak'}, 'not a pick'],
+         'split': {'Water': {'lines': 'Object', 'others': {'Object': 'panel', 'Radionuclides': 'Tc-99'}}, 'Kd': 4}},
+        {'name': 'W', 'picks': 'none', 'split': 'none'}, 4]}
+    c = Case('mentions', data=raw)
+    c.m('rename_index', 'Radionuclides', 'Tc-99', 'Tc99').m('rename_index', 'Object', 'Lake', 'Pond')
+    c.m('rename_index', 'Soils', 'Clay, dry', 'Dry clay').m('rename_index', 'Soils', 'Till [north]', 'Till')
+    c.m('rename_index', 'Soils', 'Lera é', 'Lera ö, våt').m('rename_index', 'Soils', 'Lera ö, våt', 'Lera')
+    c.m('rename_index_list', 'Object', 'Site')
+    c.m('rename_block', 'Water', 'Lakewater').m('rename_block', 'Regolith', 'Soil')
+    c.m('add_system', 'Sub').m('move_block', 'Kd', 'Sub').m('move_block', 'Kx', 'Sub').m('move_block', 'discharge', 'Sub')
+    c.m('move_block', 'Lakewater', 'Sub').m('rename_system', 'Sub', 'Params').m('rename_index', 'Site', 'Pond', 'Tarn')
+    c.m('delete_system', 'Params', contents='move')
+    return c
+
+
+def case_named_after():
+    # The peaks and totals that have the name they were given: one nobody named
+    # follows the block and the index in its name, and one named after another
+    # follows that -- the times and the periods written as a name writes them.
+    raw = json.loads((EXAMPLES / 'landscape.json').read_text('utf-8'))
+    raw['simulation']['time_unit'] = 'year'
+    lake, mire = 'Water [Tc-99, Lake]', 'Water [I-129, Mire]'
+    kinds = [{'kind': k, 'of': lake} for k in ('max', 'time_of_max', 'min', 'integral', 'max', 'max')]
+    kinds += [{'kind': 'at_time', 'of': lake, 'at': at} for at in (
+        0, 10000, 99999.96, 100000, 100050, 12345.25, 123456789, 0.001, 0.00098765, 1e-7, 1e21, -250000, '1e4', None, 'x')]
+    kinds += [{'kind': 'at_time', 'of': lake}, {'kind': 'median', 'of': lake}, {'kind': 'max', 'of': '[Lake]'}, {'kind': 'max'}]
+    kinds += [{'kind': k, 'of': mire, 'period': p} for k in (
+        'period_mean', 'period_sum', 'period_change', 'period_rate') for p in (1, 10, 0.5, '100', None)]
+    derived = [{'name': 'Water peak', 'kind': 'max', 'of': lake}, {'name': 7, 'kind': 'max', 'of': lake}, 'not one']
+    for d in kinds:
+        name, n = peak_name(raw, d), 2
+        while any(isinstance(x, dict) and x['name'] == name for x in derived):
+            name, n = f'{peak_name(raw, d)} ({n})', n + 1
+        derived.append({**d, 'name': name})
+    first = 'Peak of Water Tc-99 Lake'
+    derived += [{'name': f'Peak time of {first}', 'kind': 'time_of_max', 'of': first}, {'name': 'The first', 'kind': 'max', 'of': first}]
+    raw['derived'] = derived
+    raw['view'] = {**raw.get('view', {}), 'chart_views': [
+        {'name': 'V', 'picks': [{'block': first, 'labels': [first]}, {'block': 'Water peak'}], 'split': {first: {'lines': 'Object'}}}]}
+    raw['app'] = {'pages': [{'name': 'P', 'components': [
+        {'id': 'c1', 'type': 'chart', 'series': [{'block': first}, {'block': 'Water peak'}, {'block': 'Water held'}, {'block': 3}]}]}]}
+    c = Case('named-after', data=raw)
+    c.m('rename_block', 'Water', 'Lakewater').m('rename_index', 'Radionuclides', 'Tc-99', 'Tc99')
+    c.m('rename_block', 'Regolith', 'Soil').m('add_system', 'Sub').m('move_block', 'Lakewater', 'Sub')
+    c.m('rename_index', 'Object', 'Lake', 'Pond, deep').m('remove_derived', 'Peak of Sub.Lakewater Tc99 Pond deep')
+    c.m('rename_block', 'Soil', 'Ground').m('rename_block', 'Sub.Lakewater', 'Sjö').m('delete_system', 'Sub', contents='move')
+    return c
+
+
+def case_sub_sets():
+    # A list and its sub-sets hold one set of indices, and a value is keyed on
+    # whichever of them its block is indexed by.
+    data = {'name': 'Sub-sets', 'nuclides': ['I-129', 'U-238'],
+            'index_lists': [{'name': 'Objects', 'indices': ['Lake', 'Mire', 'Field']},
+                            {'name': 'Wet', 'sub_set_of': 'Objects', 'indices': ['Lake', 'Mire']},
+                            {'name': 'Open', 'sub_set_of': 'Wet', 'indices': ['Lake']},
+                            {'name': 'Kind', 'indices': ['Water', 'Land'], 'mapping': {'to': 'Objects', 'pairs': [
+                                {'from': 'Water', 'to': 'Lake'}, {'from': 'Land', 'to': 'Field'}]}}],
+            'parameters': [{'name': 'depth', 'index_lists': ['Wet'], 'value': 1, 'entries': [
+                               {'index': {'Wet': 'Lake'}, 'value': 5}, {'index': {'Wet': 'Mire'}, 'value': 0.5}]},
+                           {'name': 'area', 'index_lists': ['Open'], 'value': 2, 'entries': [
+                               {'index': {'Open': 'Lake'}, 'value': 9}]}],
+            'expressions': [{'name': 'deep', 'index_lists': [], 'equation': 'depth[Lake] * area[Lake]'}]}
+    c = Case('sub-sets', data=data)
+    c.m('rename_index', 'Objects', 'Lake', 'Pond').b('depth', 'overrides').b('area', 'overrides').bget('deep', 'equation')
+    c.m('rename_index', 'Wet', 'Pond', 'Tarn').lget('Objects', 'indices').lget('Kind', 'mapping').bget('deep', 'equation')
+    c.m('rename_index', 'Open', 'Tarn', 'Lake').lget('Wet', 'indices').b('area', 'overrides')
+    c.m('rename_index', 'Open', 'Lake', 'Field').m('rename_index', 'Wet', 'Lake', 'Mire').m('rename_index', 'Objects', 'Lake', 'Mire')
+    c.m('remove_index', 'Objects', 'Mire').lget('Wet', 'indices').b('depth', 'overrides')
+    c.m('remove_index', 'Wet', 'Lake').lget('Open', 'indices').lget('Objects', 'indices').b('area', 'overrides')
+    return c
+
+
 def case_put_values():
     c = two_boxes('put-values')
     c.m('add_index_list', 'Object', ['Lake', 'Mire'])
@@ -1364,7 +1462,7 @@ MADE_UP = [case_building, case_names_refused, case_per_index, case_two_dimension
            case_lookups, case_every_kind, case_farfield, case_waste_and_events, case_decay, case_scenarios,
            case_index_lists, case_systems, case_shadowing, case_connections, case_availability, case_reductions,
            case_functions, case_raw_access, case_review, case_view_shapes_derived, case_simulation, case_check,
-           case_apps, case_put_values, case_model_from_dict, case_no_chains]
+           case_apps, case_mentions, case_named_after, case_sub_sets, case_put_values, case_model_from_dict, case_no_chains]
 
 
 def case_elements():

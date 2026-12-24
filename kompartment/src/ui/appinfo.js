@@ -238,7 +238,7 @@ export function appTopic(key) {
 			sections: [{
 				heading: 'Building one',
 				list: [
-					'**Drag** a part from the list on the left onto the page, or click it to add it where there is room.',
+					'**Drag** a part from the list onto the page, or click it to add it where there is room.',
 					'**Drag a parameter from the tree** onto the page for a slider over it, and a compartment or an '
 					+ 'expression for a chart of it.',
 					'**Select** a part to set it up on the right: what it sets or shows, its range, its title.',
@@ -411,13 +411,13 @@ export function appTopic(key) {
 		case 'scene-editor': return {
 			kicker: KICKER,
 			title: 'Drawing a scene',
-			lead: 'The shapes on the left, the drawing in the middle, and the settings of what is selected on '
-				+ 'the right. A shape is drawn on the plan, seen from a side in two more views, and seen as a '
-				+ 'solid in the fourth.',
+			lead: 'The shapes, the drawing, and the settings of what is selected: side by side, or one under the '
+				+ 'other in a narrow window. A shape is drawn on the plan, seen from a side in two more views, and '
+				+ 'seen as a solid in the fourth.',
 			sections: [{
 				heading: 'Drawing',
 				list: [
-					'Choose a form on the left and drag it out on the plan: a **box** from corner to corner, a '
+					'Choose a form and drag it out on the plan: a **box** from corner to corner, a '
 					+ '**cylinder** or a **ring** from its centre outwards.',
 					'An **outline** is clicked corner by corner, and ended by a double click or a click on its '
 					+ 'first corner.',

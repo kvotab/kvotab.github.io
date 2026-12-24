@@ -394,7 +394,8 @@ test('panels share one time axis: a gesture in one moves the others, and the men
 	assert(/import \{ TimeChart, legendBand, paintLegendBand, savePainted \} from '\.\/chart\.js';/.test(s)
 		&& !/toBlob|new SvgCanvas|LEGEND_/.test(s), 'the stack has a legend band or a picture writer of its own');
 	const app = src('../src/ui/app.js');
-	assert(/legend: legendEntries\.filter\(\(e\) => e\.shown !== false\)/.test(app), 'the picture’s legend is not the page’s');
+	assert(/const legendOnPicture = \(\) => \[\.\.\.legendEntries\.filter\(\(e\) => e\.shown !== false\)[\s\S]{0,120}, \.\.\.legendRefs\];/.test(app)
+		&& (app.match(/legend: legendOnPicture\(\)/g) ?? []).length === 2, 'the picture’s legend is not the page’s');
 });
 
 // --- numbers, and the table ------------------------------------------------------
@@ -1330,8 +1331,10 @@ test('the chart opens on a few endpoints, a carried pick keeps its order, and th
 	assert(/const first = \[\.\.\.new Set\(mine\.map\(\(m\) => m\.k\)\)\]\.slice\(0, DEFAULT_ENDPOINTS\);/.test(def),
 		'the chart opens on every endpoint');
 	assert(/const DEFAULT_ENDPOINTS = 3;/.test(app), 'how many endpoints the chart opens on');
-	assert(/for \(const old of state\.selected\) \{\n\t\t\tconst i = at\.get\(state\.prevLabels\[old\]\);/.test(app),
+	assert(/for \(const old of state\.selected\) \{\n\t\t\tconst label = state\.prevLabels\[old\];/.test(app),
 		'a pick carried to the next run is put in the run’s order');
+	assert(/const i = at\.get\(state\.pickNames\.get\(label\)\) \?\? at\.get\(label\);/.test(app),
+		'a pick whose block was renamed is dropped from the chart');
 	assert(/if \(pickingInTree\(\) !== treePicking \|\| \(treePicking && treeRun !== shownRun\(\)\)\) renderRail\(\);/.test(app),
 		'the tree is not drawn again for another run');
 	assert(/toggle: \(indices, ev\) => \{ if \(live\(\)\) toggleSeries\(indices, ev\); \},/.test(app),

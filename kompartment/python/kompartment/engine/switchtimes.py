@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 
 import numpy as np
 
@@ -51,20 +51,28 @@ def _number(v: Any) -> float:
     return js_to_number(v)
 
 
-def switch_times(project: Any) -> List[float]:
+def switch_times(project: Any, held: Optional[Callable[[str], Optional[float]]] = None) -> List[float]:
+    """Every such time strictly inside the run, in order.
+
+    A run may be of other values than the model's -- a realisation draws the
+    year a cap fails at, a tornado swings it, an optimiser moves it -- and
+    ``held`` says what this run has a parameter at, by qualified name; ``None``
+    is the model's own. Read off the model instead, the solver was restarted at
+    the model's own year in every realisation and stepped over the drawn one.
+    """
     sim = _get(project, 'simulation') or {}
     start = _number(sim.get('start_time', 0) if sim.get('start_time') is not None else 0)
     end = _number(sim.get('end_time', 0) if sim.get('end_time') is not None else 0)
     out: Set[float] = set()
     for entry in declared_switch_times(project):
-        v = resolve_switch_time(project, entry)
+        v = resolve_switch_time(project, entry, held)
         if v is None or not (v > start) or not (v < end):
             continue
         out.add(v)
     for w in _blocks(project, 'waste_packages'):
         failure = w.get('failure') if w.get('failure') in FAILURE_TIME_KEYS else 'never'
         for key in FAILURE_TIME_KEYS[failure]:
-            v = resolve_switch_time(project, w.get(key))
+            v = resolve_switch_time(project, w.get(key), held)
             if v is None or not (v > start) or not (v < end):
                 continue
             out.add(v)
@@ -73,14 +81,15 @@ def switch_times(project: Any) -> List[float]:
         timing = d.get('timing') if d.get('timing') in ('at', 'poisson', 'trigger') else 'at'
         keys = ['at'] if timing == 'at' else ['from', 'until'] if timing == 'poisson' else []
         for key in keys:
-            v = resolve_switch_time(project, d.get(key))
+            v = resolve_switch_time(project, d.get(key), held)
             if v is None or not (v > start) or not (v < end):
                 continue
             out.add(v)
     return sorted(out)
 
 
-def resolve_switch_time(project: Any, entry: Any) -> Optional[float]:
+def resolve_switch_time(project: Any, entry: Any,
+                        held: Optional[Callable[[str], Optional[float]]] = None) -> Optional[float]:
     if isinstance(entry, (int, float)) and not isinstance(entry, bool):
         return float(entry) if math.isfinite(entry) else None
     name = str(entry if entry is not None else '').strip(JS_WHITESPACE)
@@ -91,7 +100,7 @@ def resolve_switch_time(project: Any, entry: Any) -> Optional[float]:
     found = _find_by_name(project, name)
     if found is None:
         return None
-    v = constant_value(project, found[0], found[1])
+    v = constant_value(project, found[0], found[1], held=held)
     return v if v is not None and math.isfinite(v) else None
 
 
@@ -149,15 +158,19 @@ def _constant_entry(project: Any, block: Dict[str, Any], key: str, dims: List[st
 
 
 def constant_value(project: Any, block: Optional[Dict[str, Any]], kind: str,
-                   seen: Optional[Set[str]] = None) -> Optional[float]:
+                   seen: Optional[Set[str]] = None,
+                   held: Optional[Callable[[str], Optional[float]]] = None) -> Optional[float]:
     """A block's value for the run when it has one: a parameter's number, or an
-    expression made of numbers and such blocks."""
+    expression made of numbers and such blocks. ``held`` is what a run has a
+    parameter at, where that is not what the model says (:func:`switch_times`)."""
     if not block:
         return None
     seen = seen or set()
     dims = block.get('index_lists') or []
     if kind == 'parameter':
-        v = _number(_constant_entry(project, block, 'value', dims))
+        raw = _constant_entry(project, block, 'value', dims)
+        now = held(qualified_name(block)) if held is not None and raw is not None else None
+        v = float(now) if now is not None else _number(raw)
         return v if math.isfinite(v) else None
     if kind != 'expression':
         return None
@@ -193,7 +206,7 @@ def constant_value(project: Any, block: Optional[Dict[str, Any]], kind: str,
             ok[0] = False
             return Leaf('K', 0.0)
         target = find(q)
-        v = constant_value(project, target[0], target[1], seen | {own})  # type: ignore[index]
+        v = constant_value(project, target[0], target[1], seen | {own}, held)  # type: ignore[index]
         if v is None:
             ok[0] = False
             return Leaf('K', 0.0)

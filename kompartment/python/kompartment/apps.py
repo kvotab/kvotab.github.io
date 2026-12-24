@@ -16,7 +16,7 @@ a model with one round-trips through this package unchanged.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set
 
 _UNSAFE_KEYS = {'__proto__', 'constructor', 'prototype'}
 
@@ -120,12 +120,31 @@ def _follow_name(name: str, new_name_of: Callable[[str], Optional[str]]) -> str:
     return name
 
 
+def derived_names(raw: Mapping[str, Any]) -> Set[str]:
+    """What a run calls its derived outputs, whose names are nobody's block:
+    ``Dose peak`` is not something a run made up after a block called ``Dose``,
+    and does not follow it when that is renamed."""
+    derived = raw.get('derived')
+    return {d['name'] for d in derived if isinstance(d, dict) and isinstance(d.get('name'), str) and d['name']} \
+        if isinstance(derived, list) else set()
+
+
 def retarget_app_names(raw: Mapping[str, Any], new_name_of: Callable[[str], Optional[str]]) -> None:
     """Follows a rename or a move of blocks into the app."""
+    own = derived_names(raw)
+
     def one(ref: Dict[str, Any]) -> None:
         block = ref.get('block')
-        if isinstance(block, str) and block:
+        if isinstance(block, str) and block and block not in own:
             ref['block'] = _follow_name(block, new_name_of)
+    _each_reference(raw, one)
+
+
+def rename_app_name(raw: Mapping[str, Any], old: str, new: str) -> None:
+    """Follows the rename of a derived output, whose name is that and nothing more."""
+    def one(ref: Dict[str, Any]) -> None:
+        if ref.get('block') == old:
+            ref['block'] = new
     _each_reference(raw, one)
 
 

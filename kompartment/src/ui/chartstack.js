@@ -20,7 +20,7 @@
  */
 
 import { TimeChart, legendBand, paintLegendBand, savePainted } from './chart.js';
-import { PICTURE_KINDS, fileName } from './picture.js';
+import { fileName, pictureSpec } from './picture.js';
 import { el } from './parts.js';
 
 export class ChartStack {
@@ -32,6 +32,8 @@ export class ChartStack {
 		this.host.classList.add('chart-stack');
 		/** The panels, in order: `{ key, node, chart }`. */
 		this.panels = [];
+		/** What the panels were last given: see `copyTo`. */
+		this.given = null;
 		this.xLog = true;
 		this.yLog = true;
 		/** The prefixes the axes are lettered in, as powers of ten. */
@@ -41,6 +43,8 @@ export class ChartStack {
 		this.dragPans = false;
 		/** Told `(panel index, window)` whenever a gesture moves a window. */
 		this.onWindow = null;
+		/** Told when the lines get their names at their ends, or lose them: see `namesLines`. */
+		this.onNamed = null;
 	}
 
 	/**
@@ -56,6 +60,7 @@ export class ChartStack {
 	 * @param {{xLabel?: string}} [opts]
 	 */
 	setPanels(t, panels, { xLabel } = {}) {
+		this.given = { t, panels, xLabel };
 		const old = new Map(this.panels.map((p) => [p.key, p]));
 		const shared = this.panels[0]?.chart.isZoomed() ? this.panels[0].chart.window() : null;
 		const next = [];
@@ -71,6 +76,8 @@ export class ChartStack {
 				chart.xExp = this.xExp;
 				chart.yExp = this.yExp;
 				chart.fixed = this.fixed;
+				chart.sharedRoom = (w) => Math.max(...this.panels.map((q) => q.chart.labelRoom(w)));
+				chart.sharedLeft = () => Math.max(...this.panels.map((q) => q.chart.tickRoom()));
 				p = { key: spec.key, node, chart };
 			}
 			next.push(p);
@@ -86,9 +93,19 @@ export class ChartStack {
 			this.host.replaceChildren(...nodes);
 		}
 		this.host.dataset.panels = String(next.length);
+		// Every panel has its lines before the first is drawn, since how wide
+		// each one's plot is depends on the names and the numbers in all of them.
+		const lines = panels.reduce((n, spec) => n + spec.series.length, 0);
+		next.forEach((p, k) => {
+			p.chart.data = { t, series: panels[k].series };
+			p.chart.hasLegend = lines > 1;
+			p.chart.refs = panels[k].refs ?? p.chart.refs;
+			p.chart.yLabel = panels[k].yLabel ?? '';
+		});
 		next.forEach((p, k) => {
 			const spec = panels[k];
 			p.chart.onWindow = (w) => this._moved(k, w);
+			p.chart.onNamed = () => this.onNamed?.();
 			p.chart.setData(t, spec.series, {
 				xLabel,
 				yLabel: spec.yLabel ?? '',
@@ -97,6 +114,7 @@ export class ChartStack {
 				// particular.
 				title: next.length > 1 ? spec.title ?? '' : '',
 				axisX: k === next.length - 1,
+				refs: spec.refs,
 			});
 		});
 		if (shared) {
@@ -174,6 +192,9 @@ export class ChartStack {
 
 	draw() { for (const p of this.panels) p.chart.draw(); }
 
+	/** Whether every line has its name at its end, in every panel, as they were last drawn. */
+	namesLines() { return this.panels.length > 0 && this.panels.every((p) => p.chart.named); }
+
 	/** The window of the first panel: the time axis is everybody's. */
 	window() { return this.panels[0]?.chart.window() ?? null; }
 
@@ -203,8 +224,46 @@ export class ChartStack {
 		for (const p of this.panels) p.chart.setEmphasis(by.get(p.key) ?? null);
 	}
 
+	/**
+	 * What the lines are set against, as a legend names it: each limit and
+	 * each set of measured points once, however many panels it is in.
+	 *
+	 * @param {Array<{refs?: {limits: object[], data: object[]}}>} specs  the
+	 *   panels as they were given to `setPanels`
+	 */
+	refEntries(specs) {
+		const found = new Map();
+		this.panels.forEach((p, k) => {
+			const refs = [...(specs[k]?.refs?.limits ?? []), ...(specs[k]?.refs?.data ?? [])];
+			p.chart.refEntries().forEach((e, n) => { if (!found.has(refs[n].i)) found.set(refs[n].i, e); });
+		});
+		const all = [...found.values()];
+		return [...all.filter((e) => e.limit), ...all.filter((e) => !e.limit)];
+	}
+
 	/** The colours the first panel draws with, for swatches beside it. */
 	colours() { return this.panels[0]?.chart._colors() ?? null; }
+
+	/**
+	 * The same chart in another box, which has a size and colours of its own:
+	 * its lines, its axes and the window each panel is zoomed to. What is only
+	 * for the screen -- a line picked out, a time marked -- stays here.
+	 *
+	 * @param {HTMLElement} host
+	 */
+	copyTo(host) {
+		const copy = new ChartStack(host);
+		copy.setScales(this);
+		copy.setPrefixes({ x: this.xExp, y: this.yExp });
+		copy.setFixed(this.fixed);
+		if (this.given) copy.setPanels(this.given.t, this.given.panels, this.given);
+		copy.panels.forEach((p, k) => {
+			const { zoom } = this.panels[k].chart;
+			p.chart.zoom = zoom && { ...zoom };
+		});
+		copy.draw();
+		return copy;
+	}
 
 	destroy() {
 		for (const p of this.panels) p.chart.destroy();
@@ -218,15 +277,16 @@ export class ChartStack {
 	 * `legend` is its entries, `{ label, series, si }`, each drawn with the
 	 * look its line has.
 	 *
-	 * @param {'svg'|'png'|'jpeg'} kind
-	 * @param {{name?: string, scale?: number, legend?: Array<{label: string, series: object, si: number}>}} [opts]
+	 * @param {'svg'|'png'|'jpeg'|'copy'} kind
+	 * @param {{name?: string, scale?: number, legend?: Array<{label: string, series: object, si: number}>, give?: Function}} [opts]
+	 *   `give`: see `savePainted` in ./chart.js
 	 */
-	async savePicture(kind, { name = '', scale = 2, legend = [] } = {}) {
-		const spec = PICTURE_KINDS[kind];
+	async savePicture(kind, { name = '', scale = 2, legend = [], give } = {}) {
+		const spec = pictureSpec(kind);
 		if (!spec) throw new Error(`'${kind}' is not a picture format`);
 		const panels = this.panels.filter((p) => p.chart.data.series.length);
 		if (!panels.length) throw new Error('There is nothing on the chart to make a picture of.');
-		if (panels.length === 1 && !legend.length) return panels[0].chart.savePicture(kind, { name, scale });
+		if (panels.length === 1 && !legend.length) return panels[0].chart.savePicture(kind, { name, scale, give });
 		const w = Math.max(1, this.host.clientWidth || panels[0].node.clientWidth);
 		const heights = panels.map((p) => Math.max(1, p.node.clientHeight));
 		const c = panels[0].chart._colors();
@@ -250,6 +310,6 @@ export class ChartStack {
 			ctx.restore();
 		};
 
-		return savePainted({ kind, file, width: w, height: total, scale, background, title, paint });
+		return savePainted({ kind, file, width: w, height: total, scale, background, title, paint, give });
 	}
 }

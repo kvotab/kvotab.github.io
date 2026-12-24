@@ -57,7 +57,7 @@ import { openMenu } from './menu.js';
 import { shapesMenu, shapeMenu, partLooks, looksText } from './sceneshapes.js';
 import { freshCanvas, cssZoom, pointerIn } from './canvasparts.js';
 import { savePainted } from './chart.js';
-import { PICTURE_KINDS, fileName, saveBlob } from './picture.js';
+import { COPY, PICTURE_KINDS, copyItem, fileName, pictureSpec, saveBlob } from './picture.js';
 import { RUN_KINDS, animationOf, runFile } from './scenesave.js';
 import { timesSaid } from '../io/scenefiles.js';
 import { whyFailed } from '../io/dataset.js';
@@ -89,6 +89,7 @@ import { renderer } from './scene3d.js';
 import { mapPicture } from './scenemap.js';
 // A run is played at one pace wherever it is played.
 import { PLAY_MS, PLAY_STEPS } from './appclock.js';
+import { pointed } from './touch.js';
 
 /**
  * A run saved as a moving picture has two dots a pixel, as a picture saved of
@@ -295,13 +296,17 @@ export class SceneView {
 	}
 
 	build() {
-		this.canvas = el('canvas', { className: 'scene-canvas', role: 'img' });
+		this.canvas = el('canvas', { className: 'scene-canvas', role: 'img', 'data-no-menu': true });
 		this.wrap = el('div', { className: 'scene-wrap' }, this.canvas);
 		this.canvas.addEventListener('pointermove', (ev) => this.moved(ev));
-		this.canvas.addEventListener('pointerleave', () => { if (!this.gesture) this.point(null, null); });
 		this.canvas.addEventListener('pointerdown', (ev) => this.pressed(ev));
 		this.canvas.addEventListener('pointerup', (ev) => this.released(ev));
 		this.canvas.addEventListener('pointercancel', (ev) => this.released(ev));
+		// After those above, which know whether the picture is being turned.
+		pointed(this.canvas, {
+			point: (ev) => { if (!this.gesture) this.pointAt(ev); },
+			away: () => { if (!this.gesture) this.point(null, null); },
+		});
 		this.canvas.addEventListener('wheel', (ev) => this.wheeled(ev), { passive: false });
 		this.canvas.addEventListener('dblclick', () => { if (this.spatial()) this.home(); });
 		this.canvas.addEventListener('keydown', (ev) => this.keyed(ev));
@@ -359,6 +364,7 @@ export class SceneView {
 						label: spec.label,
 						onPick: () => { this.savePicture(kind).catch(() => {}); },
 					})),
+					copyItem(() => { this.copyPicture(); }),
 					{ separator: true },
 					{ heading: 'The run' },
 					...Object.entries(RUN_KINDS).map(([kind, spec]) => {
@@ -756,7 +762,7 @@ export class SceneView {
 
 	moved(ev) {
 		const g = this.gesture;
-		if (!g) { this.pointAt(ev); return; }
+		if (!g) return;
 		if (g.kind === 'pinch') {
 			if (!this.fingers.has(ev.pointerId)) return;
 			const at = pointerIn(this.canvas, ev);
@@ -1971,11 +1977,17 @@ export class SceneView {
 	}
 
 	/** Until the map under the plan is made, where it is being: a picture saved has it. */
-	async mapMade() {
+	mapMade() {
 		const { cfg } = this;
-		if (!cfg?.map || cfg.view !== 'plan') return;
+		if (!cfg?.map || cfg.view !== 'plan') return null;
 		const pic = mapPicture(cfg.map, (this.colours ??= sceneColours(this.el, this.cfg?.colourScale)).surface);
-		if (pic && !pic.image && !pic.error) await pic.ready;
+		return pic && !pic.image && !pic.error ? pic.ready : null;
+	}
+
+	/** Copies the picture as it stands, and says so on the strip: there is no file to show for it. */
+	async copyPicture() {
+		this.told = await this.savePicture(COPY).then(() => 'Copied the picture.', (e) => `The picture could not be copied: ${e.message}`);
+		this.say();
 	}
 
 	/** What a shape's label is made of, for placing it: its name, and whether a number goes under it. */
@@ -1985,11 +1997,11 @@ export class SceneView {
 	 * Saves the picture as it stands -- its time, its nuclide, its scale --
 	 * with a line over it saying what it is of.
 	 *
-	 * @param {'svg'|'png'|'jpeg'} kind
+	 * @param {'svg'|'png'|'jpeg'|'copy'} kind
 	 * @returns {Promise<{file: string, width: number, height: number}>}
 	 */
 	async savePicture(kind) {
-		const spec = PICTURE_KINDS[kind];
+		const spec = pictureSpec(kind);
 		if (!spec) throw new Error(`'${kind}' is not a picture format`);
 		const w = Math.max(1, this.wrap.clientWidth);
 		const h = Math.max(1, this.wrap.clientHeight) + 20;
@@ -2005,8 +2017,10 @@ export class SceneView {
 		};
 		// A strip of several times is saved as it stands, the pictures side by side under one line.
 		const strip = this.mode === 'times';
-		// The map under the plan is in the picture: waited for where it is still being made.
-		await this.mapMade();
+		// The map under the plan is in the picture: waited for where it is still being made, and only
+		// there, since a copy has to be on its way while the press is still going on (`handOver`).
+		const map = this.mapMade();
+		if (map) await map;
 		if (this.spatial()) {
 			if (kind === 'svg') throw new Error('A picture in three dimensions is saved as PNG or JPEG.');
 			// Where none can be drawn the view says so, and no file is made of the saying.

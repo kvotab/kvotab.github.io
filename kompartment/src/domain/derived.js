@@ -24,6 +24,8 @@
  * assessment is the second.
  */
 
+import { fmtTime } from './timeseries.js';
+
 /** What a derived parameter can be. */
 export const DERIVED_KINDS = [
 	'max', 'min', 'time_of_max', 'at_time', 'integral',
@@ -226,41 +228,110 @@ export function derivedBlocks(project) {
 		&& String(b.of ?? '').trim());
 }
 
-/** What is wrong with them, for the problem strip. */
-export function derivedProblems(project, knownLabels = null) {
+/** `Near.Dose [I-129, Clay]` as a name has it: `Near.Dose I-129 Clay`. */
+const plain = (label) => String(label).replace(/ \[(.*)\]$/, (_, inside) => ` ${inside.replace(/, /g, ' ')}`);
+
+/** `year` and 1 as `each year`, and 10 as `each 10 years`: a unit that is a word takes the plural. */
+function each(period, unit) {
+	const n = Number(period);
+	if (n === 1) return `each ${unit}`;
+	return `each ${fmtTime(n)} ${unit}${/^(second|minute|hour|day|week|month|year)$/.test(unit) ? 's' : ''}`;
+}
+
+/** What one is called where nobody has said: `Peak of Dose I-129`. */
+export function peakName(project, { kind, of, at, period }) {
+	const it = plain(of);
+	const every = each(period, project?.simulation?.time_unit ?? 'year');
+	switch (kind) {
+		case 'max': return `Peak of ${it}`;
+		case 'time_of_max': return `Peak time of ${it}`;
+		case 'min': return `Lowest of ${it}`;
+		case 'at_time': return `${it} at ${fmtTime(Number(at))}`;
+		case 'integral': return `Total of ${it}`;
+		case 'period_mean': return `Mean of ${it}, ${every}`;
+		case 'period_sum': return `Total of ${it}, ${every}`;
+		case 'period_change': return `Change of ${it}, ${every}`;
+		default: return `Rate of change of ${it}, ${every}`;
+	}
+}
+
+/** Whether one still has the name it was given when it was made. */
+export const autoNamed = (project, d) => String(d?.name ?? '').replace(/ \(\d+\)$/, '') === peakName(project, d ?? {});
+
+/**
+ * What a run calls its derived outputs, whose names are nobody's block:
+ * `Dose peak` is not something a run made up after a block called `Dose`, and
+ * does not follow it when that is renamed.
+ */
+export const derivedNames = (raw) => new Set((Array.isArray(raw?.derived) ? raw.derived : [])
+	.map((d) => (typeof d?.name === 'string' ? d.name : '')).filter(Boolean));
+
+/**
+ * What is wrong with them, for the problem strip: whatever keeps one out of the
+ * run, which leaves it out without a word.
+ *
+ * @param {(series: string) => string|null} [problemWith]  why a run has no
+ *   series of that name, null where it has one -- asked about a name that is
+ *   no other derived output's
+ * @param {(name: string) => boolean} [taken]  whether a name is a block's
+ * @returns {Array<{name: string, field: string, message: string, i: number}>}
+ *   `i` is where in the list it is
+ */
+export function derivedProblems(project, problemWith = null, taken = null) {
 	const out = [];
-	for (const b of project?.derived ?? []) {
+	// By name, to follow each to what it is of. A run takes them in passes,
+	// each when what it is of is there, and never gets to those in a circle.
+	const byName = new Map();
+	for (const b of derivedBlocks(project)) if (!byName.has(String(b.name))) byName.set(String(b.name), b);
+	const comesBack = (name) => {
+		const met = new Set();
+		for (let b = byName.get(name); b; b = byName.get(String(b.of))) {
+			if (met.has(b)) return true;
+			met.add(b);
+		}
+		return false;
+	};
+	const met = new Set();
+	const listed = Array.isArray(project?.derived) ? project.derived : [];
+	for (const [i, b] of listed.entries()) {
 		if (!b || typeof b !== 'object') continue;
 		const name = String(b.name ?? '').trim() || '(unnamed)';
 		if (!DERIVED_KINDS.includes(b.kind)) {
 			out.push({
-				name, field: 'kind',
+				i, name, field: 'kind',
 				message: `'${b.kind}' is not one of ${DERIVED_KINDS.join(', ')}.`,
 			});
 			continue;
 		}
 		const of = String(b.of ?? '').trim();
 		if (!of) {
-			out.push({ name, field: 'of', message: 'It does not say which series it is of.' });
+			out.push({ i, name, field: 'of', message: 'It does not say which series it is of.' });
 			continue;
 		}
-		if (knownLabels && !knownLabels.has(of)) {
-			out.push({
-				name, field: 'of',
-				message: `'${of}' is not a series this run produces. Use the name as the `
-					+ 'chart spells it.',
-			});
+		if (met.has(name)) {
+			out.push({ i, name, field: 'name', message: `Another is called '${name}' already, and a run has the first of them only.` });
+			continue;
+		}
+		met.add(name);
+		if (taken?.(name)) {
+			out.push({ i, name, field: 'name', message: `'${name}' is a block's name as well, so the two cannot be told apart in the results.` });
+		}
+		if (byName.has(of)) {
+			if (comesBack(name)) out.push({ i, name, field: 'of', message: `It is of '${of}', which goes round in a circle, so a run can work out neither.` });
+		} else {
+			const why = problemWith?.(of);
+			if (why) out.push({ i, name, field: 'of', message: `It is of '${of}', which no run has. ${why}` });
 		}
 		if (b.kind === 'at_time' && !Number.isFinite(Number(b.at))) {
 			out.push({
-				name, field: 'at',
+				i, name, field: 'at',
 				message: `'${b.at}' is not a time. It has to be a number of ${''
 				}${'the run’s time unit'}.`,
 			});
 		}
 		if (PERIOD_KINDS.includes(b.kind) && !(Number(b.period) > 0)) {
 			out.push({
-				name, field: 'period',
+				i, name, field: 'period',
 				message: `'${b.period}' is not a period. It has to be a length of time `
 					+ 'greater than zero, in the run’s time unit — 1 for an annual mean.',
 			});

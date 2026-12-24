@@ -495,6 +495,7 @@ function rename_index_list!(m::Model, old, new)
         end
     end
     rename_app_index_list!(m.raw, old, new)
+    rename_mention_list!(m.raw, old, new)
     return nothing
 end
 
@@ -604,18 +605,26 @@ function remove_index!(m::Model, list_name, index)
         end
     end
     deleteat!(lst["indices"], findfirst(==(index), names))
-    for b in _ed_all_raw(m)
-        if py_truthy(get(b, "entries", nothing))
-            b["entries"] = Any[e for e in b["entries"] if get(_py_or_dict(get(e, "index", nothing)), list_name, nothing) != index]
+    # A sub-set cannot keep an index its root has lost, nor a sub-set of that one, nor a block a value for it there.
+    lost = Any[list_name]
+    for at in lost
+        for l in _ed_stored_lists(m)
+            (get(l, "sub_set_of", nothing) == at && !(l["name"] in lost)) && push!(lost, l["name"])
         end
     end
     for other in _ed_stored_lists(m)
         other["indices"] = _ed_normalise_indices(get(other, "indices", nothing))
-        get(other, "sub_set_of", nothing) == list_name &&
+        get(other, "name", nothing) in lost &&
             (other["indices"] = Any[i for i in other["indices"] if i["name"] != index])
         mp = get(other, "mapping", nothing)
-        if mp isa AbstractDict && get(mp, "to", nothing) == list_name
+        if mp isa AbstractDict && get(mp, "to", nothing) in lost
             mp["pairs"] = Any[p for p in _py_iter(get(mp, "pairs", nothing)) if get(p, "to", nothing) != index]
+        end
+    end
+    for b in _ed_all_raw(m)
+        if py_truthy(get(b, "entries", nothing))
+            b["entries"] = Any[e for e in b["entries"] if
+                               !any(n -> get(_py_or_dict(get(e, "index", nothing)), n, nothing) == index, lost)]
         end
     end
     if py_truthy(get(lst, "for_contaminants", nothing)) || py_truthy(get(lst, "for_nuclides", nothing))
@@ -639,12 +648,40 @@ function _ed_drop_empty_element!(m::Model, material)
     return
 end
 
+_ed_material_role(l) = py_truthy(get(l, "for_contaminants", nothing)) || py_truthy(get(l, "for_nuclides", nothing))
+
+"""
+The lists that hold the same indices as this one, itself among them: the list it is a sub-set of, and so on up,
+and every sub-set of any of them. A material is one material in both material lists.
+"""
+function _ed_sharing_indices(m::Model, lst)
+    kin = Any[lst]
+    before = 0
+    while before != length(kin)
+        before = length(kin)
+        names = Any[l["name"] for l in kin]
+        above = Any[l["sub_set_of"] for l in kin if py_truthy(get(l, "sub_set_of", nothing))]
+        material = any(_ed_material_role, kin)
+        for l in _ed_stored_lists(m)
+            any(k -> k === l, kin) && continue
+            (get(l, "sub_set_of", nothing) in names || get(l, "name", nothing) in above ||
+             (material && _ed_material_role(l))) && push!(kin, l)
+        end
+    end
+    for l in kin
+        l["indices"] = _ed_normalise_indices(get(l, "indices", nothing))
+    end
+    return kin
+end
+
 """
     rename_index!(m, list_name, old, new)
 
-Renames an index everywhere it is written: per-index values, sub-sets,
-mappings, the live scenario, half-lives, decay pairs, an app's indices and
-`X[old]` in equations (unless another list has an index of that name).
+Renames an index everywhere it is written: every list that holds it (its
+sub-sets, and the list it is a sub-set of), per-index values, mappings, the
+live scenario, half-lives, decay pairs, an app's indices, the series named
+outside the blocks and `X[old]` in equations (unless another list has an
+index of that name).
 """
 function rename_index!(m::Model, list_name, old, new)
     lst = _ed_editable(m, list_name)
@@ -653,16 +690,12 @@ function rename_index!(m::Model, list_name, old, new)
     isempty(to) && throw(EditError("An index needs a name"))
     to == old && return nothing
     _ed_check_index_name(to, list_name)
-    material_roles = py_truthy(get(lst, "for_contaminants", nothing)) || py_truthy(get(lst, "for_nuclides", nothing))
-    kin = material_roles ? Any[l for l in _ed_stored_lists(m) if py_truthy(get(l, "for_contaminants", nothing)) ||
-                                                                 py_truthy(get(l, "for_nuclides", nothing))] : Any[lst]
+    kin = _ed_sharing_indices(m, lst)
     kin_names = Any[l["name"] for l in kin]
+    material_roles = any(_ed_material_role, kin)
     for l in kin
-        if l !== lst && to in _ed_index_names(l)
-            throw(EditError("'$(_py_str(l["name"]))' already has an index called '$to'"))
-        end
+        to in _ed_index_names(l) && throw(EditError("'$(_py_str(l["name"]))' already has an index called '$to'"))
     end
-    to in Any[i["name"] for i in lst["indices"]] && throw(EditError("'$(_py_str(list_name))' already has an index called '$to'"))
     for l in kin
         l["indices"] = Any[(i isa AbstractDict ? (get(i, "name", nothing) == old ? (j = JDict(i); j["name"] = to; j) : i) :
                             (i == old ? to : i)) for i in _py_iter(get(l, "indices", nothing))]
@@ -684,13 +717,8 @@ function rename_index!(m::Model, list_name, old, new)
         end
     end
     rename_app_index!(m.raw, kin_names, old, to)
+    _ed_mention_indexes!(m, [n => JDict(old => to) for n in kin_names])
     for other in _ed_stored_lists(m)
-        other["name"] in kin_names && continue
-        if get(other, "sub_set_of", nothing) in kin_names
-            for i in _py_iter(get(other, "indices", nothing))
-                (i isa AbstractDict && get(i, "name", nothing) == old) && (i["name"] = to)
-            end
-        end
         mp = get(other, "mapping", nothing)
         if mp isa AbstractDict && get(mp, "to", nothing) in kin_names
             for p in _py_iter(get(mp, "pairs", nothing))
@@ -698,13 +726,15 @@ function rename_index!(m::Model, list_name, old, new)
             end
         end
     end
-    mp = get(lst, "mapping", nothing)
-    if mp isa AbstractDict
+    for l in kin
+        mp = get(l, "mapping", nothing)
+        mp isa AbstractDict || continue
         for p in _py_iter(get(mp, "pairs", nothing))
             get(p, "from", nothing) == old && (p["from"] = to)
         end
     end
-    (py_truthy(get(lst, "for_scenarios", nothing)) && get(m.raw, "scenario", nothing) == old) && (m.raw["scenario"] = to)
+    (any(l -> py_truthy(get(l, "for_scenarios", nothing)), kin) && get(m.raw, "scenario", nothing) == old) &&
+        (m.raw["scenario"] = to)
     if material_roles
         _sync_nuclides!(_N(m))
         hl = get(m.raw, "half_lives", nothing)
@@ -1009,11 +1039,19 @@ end
 The decay pairs in force, `(parent, daughter, branching)`: the model's own
 when it states them, otherwise the ones ICRP 107 gives the materials it
 carries (`default_chains`).
+
+Worked out as a run works them out: through a nuclide that is switched off, as
+through one the model does not have, and not through one that outlives
+`simulation["decay_ceiling"]`. The first edit of a pair writes these down.
 """
 function decay_chains(m::Model)
     own = get(m.raw, "chains", nothing)
     chains_stated(own) && return Tuple[(p[1], p[2], length(p) > 2 ? p[3] : 1) for p in own]
-    return Tuple[p for p in default_chains(materials(m))]
+    lst = _ed_material_list_raw(m)
+    names = lst === nothing ? materials(m) : _ed_enabled_names(lst)
+    sim = get(m.raw, "simulation", nothing)
+    ceiling = sim isa AbstractDict ? _model_js_number(get(sim, "decay_ceiling", nothing)) : NaN
+    return Tuple[p for p in default_chains(names; ceiling=ceiling > 0 ? ceiling : Inf)]
 end
 
 """Whether the model states its decay pairs rather than following its nuclides."""
@@ -2129,12 +2167,13 @@ function _ed_retarget_all!(m::Model, new_name_of, new_system_of, also_known=())
     # An app built on the model names blocks by their qualified names too;
     # and a shape of a scene may name a sub-system by its path, standing for
     # what it holds, which goes where the sub-system goes.
-    retarget_app_names!(m.raw, function (n)
+    followed = function (n)
         to = new_name_of(n)
         to === nothing || return to
         where_ = new_system_of(n, nothing)
         return where_ !== nothing && where_ != n ? where_ : nothing
-    end)
+    end
+    retarget_app_names!(m.raw, followed)
     moves = OrderedDict{String,OrderedDict{String,String}}()
     for (collection, list_name) in (("compartments", COMPARTMENT_LIST), ("transfers", TRANSFER_LIST))
         mv = OrderedDict{String,String}()
@@ -2146,7 +2185,25 @@ function _ed_retarget_all!(m::Model, new_name_of, new_system_of, also_known=())
         isempty(mv) || (moves[list_name] = mv)
     end
     _ed_retarget_block_indexes!(m, moves)
+    # And so do the lists of names the model keeps outside its blocks: after the indices, which are read
+    # against the lists of the block a text names, while the blocks still have the names they had.
+    retarget_mentions!(m.raw, followed)
     return
+end
+
+"""Index renames followed into what names a series outside the blocks."""
+function _ed_mention_indexes!(m::Model, moves)
+    dims_of = function (name)
+        for b in _ed_all_raw(m)
+            qualified_name(b) == name && return _effective_dims(_N(m), b)
+        end
+        return nothing
+    end
+    indices_of = function (name)
+        l = _ed_list_any(m, name)
+        return l === nothing ? String[] : String[String(i) for i in _ed_index_names(l)]
+    end
+    return retarget_mention_indexes!(m.raw, moves, dims_of, indices_of)
 end
 
 function _ed_retarget_block_indexes!(m::Model, moves)
@@ -2170,6 +2227,7 @@ function _ed_retarget_block_indexes!(m::Model, moves)
         end
     end
     retarget_app_indexes!(m.raw, moves)
+    _ed_mention_indexes!(m, moves)
     any(v -> _truthy_text(v), values(written)) || return
     mapping = n -> get(written, n, nothing)
     _each_equation(m) do text, system, blk, locals_

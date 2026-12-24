@@ -26,11 +26,13 @@
  */
 
 import { el, svg } from './parts.js';
+import { menuPress } from './touch.js';
 import { storedChoice, storeChoice } from './browserstore.js';
 import { blockIcon, arrangeIcon } from './icons.js';
 import { openMenu } from './menu.js';
 import { infoButton } from './infopanel.js';
 import { panelTopic } from './panelinfo.js';
+import { slide } from './compact.js';
 import * as ed from '../domain/edit.js';
 
 const KEY = 'kompartment.canvasBar';
@@ -55,6 +57,9 @@ const DRAG_SLOP = 4;
 const GLYPHS = {
 	// A shape on the canvas: a box and a disc, the two it is mostly asked for.
 	shape: [['rect', { x: 2, y: 6, width: 7.5, height: 7.5, rx: 1 }], ['circle', { cx: 10.5, cy: 5.5, r: 3.5 }]],
+	// Several picked out: a box drawn round, and a tick in it.
+	several: [['path', { d: 'M2 4.5V3.2A1.2 1.2 0 0 1 3.2 2h1.3M7 2h2M11.5 2h1.3A1.2 1.2 0 0 1 14 3.2v1.3M14 7v2M14 11.5v1.3a1.2 1.2 0 0 1-1.2 1.2h-1.3M9 14H7M4.5 14H3.2A1.2 1.2 0 0 1 2 12.8v-1.3M2 9V7' }],
+		['path', { d: 'M5.2 8.2l2 2 3.7-4.2' }]],
 	// The lattice behind the diagram.
 	grid: [['path', { d: 'M1.5 5.5h13M1.5 10.5h13M5.5 1.5v13M10.5 1.5v13' }]],
 	// A magnet: what a drag is pulled to.
@@ -92,7 +97,7 @@ export class CanvasBar {
 		this.zoomText = '';
 		this.zoomAt = -Infinity;
 		this.zoomTimer = 0;
-		this.el = el('div', { className: 'canvas-bar', role: 'toolbar', 'aria-label': 'Diagram' });
+		this.el = el('div', { className: 'canvas-bar', role: 'toolbar', 'aria-label': 'Diagram', 'data-no-menu': true });
 		this.el.hidden = !this.shown;
 		this.build();
 		this.wireKeys();
@@ -116,6 +121,14 @@ export class CanvasBar {
 			title: 'Shape… — a box to group things in, an arrow to point with, or a picture of what '
 				+ 'the model is about, drawn behind the blocks in the middle of the view',
 		});
+
+		// What the shift key is with a mouse, on a screen that is touched.
+		this.several = this.button(glyph('several'), 'Select several', () => g.setSeveral(!g.several), {
+			pressed: false,
+			title: 'Select several — while it is on, a tap adds a block to the selection or takes it out, '
+				+ 'and a drag over the background draws a box round several',
+		});
+		this.several.hidden = !globalThis.matchMedia?.('(any-pointer: coarse)').matches;
 
 		// What is selected, lined up, stacked, grouped or turned over: a
 		// drawing program's Arrange, each a menu of the right-click menus'
@@ -148,8 +161,8 @@ export class CanvasBar {
 		});
 		const canvas = this.menuButton('Canvas', 'Canvas', () => g._canvasItems(),
 			'The grid, the help line, tooltips, auto-layout and the zoom');
-		const picture = this.menuButton('Picture', 'Save as picture', () => g._pictureItems(),
-			'The whole diagram of this sub-system as SVG, PNG or JPEG, at 1:1');
+		const picture = this.menuButton('Picture', 'Save as picture', () => [...g._pictureItems(), { separator: true }, g._copyPictureItem()],
+			'The whole diagram of this sub-system as SVG, PNG or JPEG, or on the clipboard, at 1:1');
 
 		// What the bar is, behind an (i), as everything else here explains
 		// itself; and the way to put it away.
@@ -174,7 +187,7 @@ export class CanvasBar {
 				),
 				set('Arrange',
 					el('span', { className: 'canvas-bar-what' }, 'Arrange'),
-					this.align, this.order, this.group, this.flipShapes,
+					this.several, this.align, this.order, this.group, this.flipShapes,
 				),
 				set('Show', show, this.run),
 				set('Zoom', zoomOut, this.level, zoomIn, fit),
@@ -182,6 +195,8 @@ export class CanvasBar {
 			),
 			el('div', { className: 'canvas-bar-end' }, about, close),
 		);
+		// On a phone the sets are one row, which slides.
+		slide(this.el.querySelector('.canvas-bar-sets'));
 		// One stop for Tab: the first button until another has been used.
 		this.el.querySelector('button').tabIndex = 0;
 	}
@@ -334,9 +349,11 @@ export class CanvasBar {
 		this.el.hidden = !this.shown;
 		storeChoice(KEY, this.shown);
 		if (this.shown) this.sync();
+		// Its button is the only way out of picking several, and goes with it.
+		else this.graph.setSeveral(false);
 		if (say && !this.shown) {
-			this.graph.hooks.onStatus?.('The bar is put away. Canvas ▸ Show toolbar, on the canvas’s '
-				+ 'right-click menu, brings it back.', 'info');
+			this.graph.hooks.onStatus?.(`The bar is put away. ${menuPress()} the canvas for Canvas ▸ Show `
+				+ 'toolbar, which brings it back.', 'info');
 		}
 	}
 
@@ -363,6 +380,11 @@ export class CanvasBar {
 		this.system.disabled = inTransport;
 		this.syncArrange();
 		this.syncZoom();
+	}
+
+	/** Whether *Select several* is on, which the diagram says. */
+	syncSeveral() {
+		this.several.setAttribute('aria-pressed', String(!!this.graph.several));
 	}
 
 	/**
@@ -418,7 +440,7 @@ export class CanvasBar {
 	 * coming back to the bar comes back to it.
 	 */
 	wireKeys() {
-		const buttons = () => [...this.el.querySelectorAll('button')].filter((b) => !b.disabled);
+		const buttons = () => [...this.el.querySelectorAll('button')].filter((b) => !b.disabled && !b.hidden);
 		this.el.addEventListener('keydown', (ev) => {
 			const list = buttons();
 			const at = list.indexOf(document.activeElement);

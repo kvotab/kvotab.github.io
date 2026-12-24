@@ -151,7 +151,7 @@ const TOPICS = {
 			+ 'fitted to these, and the distribution measures are of these.',
 		sections: [{
 			list: [
-				'Two trees, as in Save…: **Left out** on the left, **In the analysis** on the right. Each '
+				'Two trees, as in Save…: **Left out** and **In the analysis**. Each '
 				+ 'has its own search — a name, or a pattern such as `C*_out` — and a kind filter. What a '
 				+ 'search opens folds away again, and clearing it brings back the tree as it was.',
 				'Select rows and move them across with **›** and **‹**, or everything a side shows with '
@@ -210,6 +210,11 @@ const TOPICS = {
 				'**Realisations** — a probabilistic run’s sample, its mean, or one realisation of it.',
 				'**Data** — the parameters and lookup tables, as a spreadsheet or HDF5.',
 				'**Run log** — what the run was, as text.',
+				'**Report** — the model written out to be read: its diagrams, every equation with '
+				+ 'what its symbols stand for, its data and settings, and the results on the chart. As '
+				+ 'a Word document, a web page or LaTeX; tick what it is to hold. **Open in a new tab** '
+				+ 'shows it without saving. **Results** can be ticked only while the run on screen is of '
+				+ 'the model as it stands.',
 			],
 		}, {
 			text: 'Each asks where to put the file, in the system’s own save dialog. Firefox and Safari '
@@ -238,10 +243,90 @@ const TOPICS = {
 		}],
 		more: 'When results are saved',
 	},
+	peaks: {
+		title: 'Peaks and totals',
+		lead: 'Numbers worked out from the finished curves: the largest dose and the year of it, what had '
+			+ 'arrived altogether, the mean of each year. The run carries each as one more output.',
+		sections: [{
+			heading: 'Adding some',
+			text: 'The row at the bottom reads one thing off one series or many: the lines on the chart, or '
+				+ 'the series you choose. What it comes to stands beside it at once, read off the run on '
+				+ 'screen; the chart, the tables and the files have it after the next run, which keeps the '
+				+ 'curves it has and solves nothing again.',
+		}, {
+			heading: 'What there is',
+			list: [
+				'**Largest value**, **When it is largest**, **Smallest value** and **Value at a time** are '
+				+ 'one number each, drawn as a level line. A time between two saved times is interpolated.',
+				'**Running total** adds the curve up over time, so its unit is the series’ times the time unit.',
+				'The four **over each period** read the curve one period at a time: with a period of 1 and '
+				+ 'years, the mean of each is the annual mean, whatever the saved times are.',
+			],
+		}, {
+			heading: 'One of another',
+			text: 'A series to read off may be another of the list. The **Largest value** of a yearly mean is '
+				+ 'the peak annual mean, which limits are often written against.',
+		}, {
+			text: 'Each keeps the name it is given here unless you type another, and whatever names it follows: '
+				+ 'a saved view, a category of realisation, a part of an app. In a probabilistic run every '
+				+ 'realisation has its own, so a peak has a distribution.',
+		}],
+		more: 'Numbers read off a finished curve',
+	},
+	'peaks-series': {
+		title: 'Choosing series',
+		lead: 'The series a run of this model has, and the curves among its peaks and totals. What does not '
+			+ 'change with time is left out: its largest value is its value.',
+		sections: [{
+			list: [
+				'The search box narrows the list as you type, and matches any part of a name, its index or '
+				+ 'its unit: `I-129`, say. **any kind** filters by the kind of block.',
+				'**All shown** and **None** tick and untick everything the search leaves, where several can '
+				+ 'be chosen. At most 300 rows are listed at once.',
+			],
+		}],
+		more: 'Numbers read off a finished curve',
+	},
+	references: {
+		title: 'Limits and measured data',
+		lead: 'What the results are set against. A **limit** is one value of a block, drawn on the chart as a '
+			+ 'dashed level line; **measured data** are points of one series, drawn over its line.',
+		sections: [{
+			heading: 'A limit',
+			text: 'It is on every chart its block is on. The row says how high the results come, how much of the '
+				+ 'limit that is and when they are over it. For a block with an index, the highest of its lines '
+				+ 'is read and then all of them added up, which is what a limit on a dose from every nuclide is '
+				+ 'about. With a probabilistic run on screen it also says how many realisations go over.',
+		}, {
+			heading: 'Measured data',
+			list: [
+				'One point a line: a time and a value. A third number is how far off the value may be, give or '
+				+ 'take; a third and a fourth are its lowest and its highest. Either is drawn as a bar.',
+				'Columns copied out of a spreadsheet can be pasted as they are, with a heading over them or '
+				+ 'without. A comma between digits is a decimal mark.',
+				'The model is read at each measured time, between two saved times where the run did not save that '
+				+ 'one. **Save results at these times too** has the next run save them.',
+			],
+		}, {
+			text: 'Times are in the time unit of the model and values in the unit of what they are of. No run reads '
+				+ 'any of it, so nothing goes out of date. **Optimise** can take the measured points for its targets.',
+		}],
+		more: 'Limits and measured data',
+	},
+	'references-of': {
+		title: 'What it is of',
+		lead: 'A limit is on a block, with every index it has, or on one of its series; measured data are of one '
+			+ 'series, since a point is set against one line.',
+		sections: [{
+			text: 'The search box narrows the list as you type, and matches any part of a name, its index or its '
+				+ 'unit. What does not change with time is left out.',
+		}],
+		more: 'Limits and measured data',
+	},
 	endpoints: {
 		title: 'Endpoints',
 		lead: 'The blocks whose results a probabilistic run keeps, and a results file carries. Two trees: '
-			+ 'the blocks the run produces on the left, the endpoints on the right.',
+			+ 'the blocks the run produces that are **not kept**, and the **endpoints**, which are.',
 		sections: [{
 			text: 'A block brings every index of it. **Done** saves the list with the model, so the next run '
 				+ 'starts where the last one left off; an imported model arrives with its own.',
@@ -297,7 +382,11 @@ const TOPICS = {
 		sections: [{
 			list: [
 				'**What these should come to** — endpoints, where each is read, the value it should '
-				+ 'have, how the miss is measured, and a weight.',
+				+ 'have, how the miss is measured, and a weight. A time can be any time of the run: the '
+				+ 'model is solved at it, whether results are saved then or not.',
+				'**Add measured points…** — there where the model has measured data: every point the run '
+				+ 'covers becomes an endpoint at its own time, compared as a factor where all of them are '
+				+ 'above zero, and weighed by how far its bar reaches.',
 				'**What may vary** — the parameters, each between two bounds.',
 				'**Method** — how the search goes.',
 			],
@@ -335,7 +424,7 @@ const TOPICS = {
 		lead: 'The questions that come up on a model somebody else built: what uses a block, what it needs, '
 			+ 'what nothing reads, which blocks are only data, which carry a distribution.',
 		sections: [{
-			text: 'The answer is pinned over the tree in the left panel until its × is pressed, and can be '
+			text: 'The answer is pinned over the tree of blocks until its × is pressed, and can be '
 				+ 'searched and filtered like the tree itself.',
 		}],
 		more: 'Asking the model about itself',

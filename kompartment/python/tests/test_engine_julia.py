@@ -1906,7 +1906,10 @@ class BitIdentity(unittest.TestCase):
         models = []
         for name, solver in cases:
             model = example(name)
-            model['simulation']['solver'] = solver
+            # Solved whole, as the application is asked to here: whether `auto`
+            # splits a model is decided by how long its last runs took, which
+            # on a busy machine is no property of the model.
+            model['simulation'].update(solver=solver, split='off')
             models.append(model)
         results = until_known([(lambda m=m: run_project(Project(json.loads(json.dumps(m))))) for m in models])
         for (name, solver), res in zip(cases, results):
@@ -2051,7 +2054,8 @@ class Examples(unittest.TestCase):
                 with self.subTest(example=name, solver=solver):
                     js = engine('run', model=model, overrides={'solver': solver})
                     m = json.loads(json.dumps(model))
-                    m['simulation']['solver'] = solver
+                    # Whole, not in parts, whatever this machine's last runs took.
+                    m['simulation'].update(solver=solver, split='off')
                     try:
                         res = run_project(Project(m))
                     except SolverError as e:

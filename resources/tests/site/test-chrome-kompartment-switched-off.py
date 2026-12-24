@@ -176,14 +176,15 @@ async def main():
             else:
                 failures.append(message)
 
-        target = (await cmd('Target.createTarget', {'url': 'about:blank'}))['result']['targetId']
+        # A context of its own, whose cache is empty: the page as it is on the disk now, whatever this Chrome has loaded before.
+        own = (await cmd('Target.createBrowserContext', {'disposeOnDetach': True}))['result']['browserContextId']
+        target = (await cmd('Target.createTarget', {'url': 'about:blank', 'newWindow': True, 'browserContextId': own}))['result']['targetId']
         session = (await cmd('Target.attachToTarget',
                              {'targetId': target, 'flatten': True}))['result']['sessionId']
         # Without Page.enable the script below is taken and never run: window.__errors was never there, and
         # "the page raised nothing" passed whatever the page raised.
         await cmd('Page.enable', {}, session)
         await cmd('Network.enable', {}, session)
-        await cmd('Network.clearBrowserCache', {}, session)
         await cmd('Network.setCacheDisabled', {'cacheDisabled': True}, session)
         await cmd('Page.addScriptToEvaluateOnNewDocument', {'source': ERRORS}, session)
         await cmd('Emulation.setDeviceMetricsOverride',
@@ -322,7 +323,7 @@ async def main():
         errors = await ev('window.__errors')
         check(not errors, 'the page raised %r' % errors)
 
-        await cmd('Target.closeTarget', {'targetId': target})
+        await cmd('Target.disposeBrowserContext', {'browserContextId': own})
         os.remove(path)
         os.rmdir(folder)
 

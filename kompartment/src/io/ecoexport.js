@@ -74,6 +74,7 @@ import { shorthandPoints } from '../domain/project.js';
 import { ecolegoEquation, readsOf, unsupportedCalls, TO_ROUNDING, WORKED_OTHERWISE } from './ecoequation.js';
 import { countAppParts } from '../domain/apps.js';
 import { countScenes } from '../domain/scenes.js';
+import { referencesOf } from '../domain/references.js';
 
 export class ExportError extends Error {
 	constructor(message) {
@@ -3371,6 +3372,10 @@ function writeSimulation(w, raw, ctx) {
 	}
 	if (Array.isArray(raw.derived) && raw.derived.length) {
 		report.skip('derived numbers', `${raw.derived.length} number(s)`, 'numbers read off finished curves have no Ecolego equivalent');
+	}
+	const against = referencesOf(raw).length;
+	if (against) {
+		report.skip('limits and measured data', `${against} of them`, 'what the results are set against has no Ecolego equivalent');
 	}
 	// The diagram is not the model -- the importer does not read Ecolego's
 	// layout either -- so it is a line in the report rather than a loss. Block,

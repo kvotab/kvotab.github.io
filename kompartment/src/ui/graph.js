@@ -79,15 +79,19 @@ const NUDGE = Object.assign(Object.create(null), {
 import { figureParts, figureSize, figureText, isDiagonal, ROLES } from './figures.js';
 import { wheelPixels } from './wheel.js';
 import {
+	COPY,
 	PICTURE_KINDS,
+	copyItem,
 	diagramSvgText,
-	rasterise,
-	saveBlob,
 	fileName,
+	handOver,
+	pictureSpec,
+	rasterise,
 	unionBox,
 } from './picture.js';
 import { INTERPOLATION_BLURB } from '../domain/lookup.js';
 import { summariseTable, summarise } from './summary.js';
+import { blockLines, fitLists, fitText, fitValue } from './nodelabels.js';
 import { symbolTspans, symbolText, displayName } from './symbol.js';
 import { inkFor } from './ink.js';
 import { HoldingsBar } from './holdingsbar.js';
@@ -95,6 +99,8 @@ import {
 	heldUnder, heldBy, peakOf, scaleFor, positionOn, tintAt, weightAt, amountText,
 } from './holdings.js';
 import { svg, throttled } from './parts.js';
+import { isCompact } from './compact.js';
+import { pinchOf, menuPress, menuPressed } from './touch.js';
 import { hasSymbol } from '../domain/symbol.js';
 import { sparkPath, tablePoints } from './lookup-editor.js';
 import { markPath, MARK_W, MARK_H, arrangeIcon } from './icons.js';
@@ -232,6 +238,18 @@ const REFOLD_MS = 500;
  */
 const PAN_SLACK = 4;
 
+/** The same for a finger, which trembles further, and how far round itself it reaches for a handle. */
+const FINGER_SLACK = 8;
+const FINGER_REACH = 22;
+
+/**
+ * How much further off a block's port may be than a grip and still be the one
+ * meant, in pixels. On a diagram seen whole on a phone the two are closer to
+ * each other than a finger can tell apart, and a block is joined to another far
+ * more often than it is made larger.
+ */
+const PORT_FIRST = 6;
+
 /** What Order is about, on the shape menu and on the bar. */
 const ORDER_TITLE = 'Among the shapes. Every shape is drawn behind every block, which is what '
 	+ 'makes a group box a group box.';
@@ -359,6 +377,12 @@ export class GraphEditor {
 		this.bar = new CanvasBar(this);
 		container.append(this.bar.el);
 
+		/** The fingers on the canvas, by pointer: where each is, in the window's pixels. */
+		this.fingers = new Map();
+		/** Whether the last press was a finger's, which reaches further and trembles more. */
+		this._byFinger = false;
+		/** *Select several*: see `setSeveral`. */
+		this.several = false;
 		this._bind();
 		// How many times the diagram has been drawn; see `_changed`.
 		this._renders = 0;
@@ -373,6 +397,8 @@ export class GraphEditor {
 		// the browser on every step of a pan: asked right after the camera has
 		// moved, the answer would have to be laid out first.
 		this._size = null;
+		// The last size it was seen at: none while another tab is in front.
+		this._shownSize = null;
 		// Whether the canvas is out of sight -- another tab in front: see
 		// `setShown`. A drawing asked for meanwhile is owed, and a fit too.
 		this._hidden = false;
@@ -380,7 +406,14 @@ export class GraphEditor {
 		this._ro = new ResizeObserver(() => {
 			const r = this.root.getBoundingClientRect();
 			this._size = { w: r.width, h: r.height };
-			if (this.project) this._applyView();
+			if (!this.project) return;
+			// A phone turned on its side, or its panel opened beside the canvas:
+			// a diagram that was seen whole is seen whole again.
+			const was = this._shownSize;
+			if (r.width && r.height) this._shownSize = this._size;
+			const turned = !!was && r.width > 0 && (was.w !== r.width || was.h !== r.height);
+			if (turned && isCompact() && this._wholeIn(was)) this.fit();
+			else this._applyView();
 		});
 		this._ro.observe(container);
 
@@ -565,7 +598,7 @@ export class GraphEditor {
 		const plural = (ed.KIND_LABEL[found.kind] ?? found.kind).toLowerCase();
 		this.hooks.onStatus?.(
 			`${found.block.name} is here, but ${plural} are not drawn on the diagram. `
-			+ 'Right-click the canvas for Show.', 'info',
+			+ `${menuPress()} the canvas for Show.`, 'info',
 		);
 	}
 
@@ -936,7 +969,7 @@ export class GraphEditor {
 		const counted = `${count} block${count === 1 ? '' : 's'}`;
 		const room = f.w - 28 - 10 - (f.w >= 160 ? counted.length * 6 + 12 : 0);
 		const name = svg('text', { class: 'ggroup-name', x: 28, y: 16 });
-		name.textContent = fitText(f.name, Math.max(16, room), 7);
+		name.textContent = fitText(f.name, Math.max(16, room), 'group');
 		g.append(name);
 		if (f.w >= 160) {
 			const c = svg('text', { class: 'ggroup-count', x: f.w - 10, y: 16 });
@@ -1191,7 +1224,7 @@ export class GraphEditor {
 		let detail;
 		if (!all.length) {
 			title = 'This model has no blocks yet.';
-			detail = 'Right-click the background to add one — a compartment to '
+			detail = `${menuPress()} the background to add one — a compartment to `
 				+ 'hold an inventory, an expression to work something out, a '
 				+ 'parameter for a constant. Drag the handle on a '
 				+ 'compartment’s right edge onto another to connect them.';
@@ -1200,14 +1233,14 @@ export class GraphEditor {
 			// switched off. Adding another would go the same way.
 			title = `Nothing shown${here ? ` in ${here}` : ''}.`;
 			detail = `${mine.length} block${mine.length === 1 ? '' : 's'} here, `
-				+ 'all of a kind the diagram is not showing. Right-click the '
+				+ `all of a kind the diagram is not showing. ${menuPress()} the `
 				+ 'background and look under Show.';
 		} else {
 			title = here ? `Nothing in ${here} yet.` : 'Nothing at the top level yet.';
 			detail = here
-				? 'Right-click the background to add a block to this sub-system, '
+				? `${menuPress()} the background to add a block to this sub-system, `
 					+ 'or go up to where the rest of the model is.'
-				: 'The model’s blocks are all inside sub-systems. Right-click '
+				: `The model’s blocks are all inside sub-systems. ${menuPress()} `
 					+ 'the background to add one here.';
 		}
 
@@ -2061,53 +2094,61 @@ export class GraphEditor {
 	}
 
 	/**
-	 * Saves what is on the canvas as a picture.
+	 * The whole diagram of the sub-system being shown as SVG, not the part in
+	 * view: see picture.js for what travels with it and what is left behind.
 	 *
-	 * The whole diagram of the sub-system being shown, not the part in view:
-	 * see picture.js for what travels with it and what is left behind.
-	 *
-	 * @param {'svg'|'png'|'jpeg'} kind
+	 * @returns {{text: string, width: number, height: number, opaque: string}|null}
+	 *   `opaque` the ground it is drawn on; null where nothing is drawn
 	 */
-	async savePicture(kind) {
-		const spec = PICTURE_KINDS[kind];
-		if (!spec) return;
+	picture() {
 		// All of it, words included, whatever is in view and at whatever zoom:
 		// a picture is of the diagram, not of the screen. Put back as it was
 		// once the picture's text is made.
 		const hideAgain = this._showEverything();
-		let box;
-		let made;
 		try {
 			// The shapes count: a group box drawn *round* the blocks reaches
 			// past them, and a box taken from the blocks alone cropped its
 			// edges off -- so a diagram whose annotation was the point of the
-			// picture came out with the annotation cut away.
-			box = unionBox([
-				this.decorLayer.getBBox(), this.edgeLayer.getBBox(), this.nodeLayer.getBBox(),
+			// picture came out with the annotation cut away. So do the areas of
+			// the open groups, whose bands stand higher over their blocks than
+			// the picture's margin is wide.
+			const box = unionBox([
+				this.decorLayer.getBBox(), this.groupLayer.getBBox(), this.edgeLayer.getBBox(), this.nodeLayer.getBBox(),
 			]);
-			if (box) {
-				// The ground the canvas is drawn on, so a picture of a dark
-				// diagram is not black shapes on nothing.
-				const background = getComputedStyle(this.root).backgroundColor;
-				const opaque = background && background !== 'rgba(0, 0, 0, 0)'
-					? background
-					: getComputedStyle(this.container).backgroundColor;
-				made = {
-					opaque,
-					...diagramSvgText({
-						root: this.root,
-						viewport: this.viewport,
-						drop: [this.overlay],
-						box,
-						background: opaque,
-						title: [ed.modelName(this.project), this.system ?? ''].filter(Boolean).join(' — '),
-					}),
-				};
-			}
+			if (!box) return null;
+			// The ground the canvas is drawn on, so a picture of a dark
+			// diagram is not black shapes on nothing.
+			const background = getComputedStyle(this.root).backgroundColor;
+			const opaque = background && background !== 'rgba(0, 0, 0, 0)'
+				? background
+				: getComputedStyle(this.container).backgroundColor;
+			return {
+				opaque,
+				...diagramSvgText({
+					root: this.root,
+					viewport: this.viewport,
+					drop: [this.overlay],
+					box,
+					background: opaque,
+					title: [ed.modelName(this.project), this.system ?? ''].filter(Boolean).join(' — '),
+				}),
+			};
 		} finally {
 			hideAgain();
 		}
-		if (!box) {
+	}
+
+	/**
+	 * Saves the diagram as a picture, or puts it on the clipboard, which
+	 * `handOver` has to be asked for at once.
+	 *
+	 * @param {'svg'|'png'|'jpeg'|'copy'} kind
+	 */
+	async savePicture(kind) {
+		const spec = pictureSpec(kind);
+		if (!spec) return;
+		const made = this.picture();
+		if (!made) {
 			this.hooks.onStatus?.(
 				'There is nothing on this diagram to make a picture of.', 'warn',
 			);
@@ -2118,21 +2159,17 @@ export class GraphEditor {
 		const { text, width, height, opaque } = made;
 		const file = fileName([name, where], spec.extension);
 		try {
-			if (kind === 'svg') {
-				saveBlob(file, new Blob([text], { type: spec.mime }));
-			} else {
-				saveBlob(file, await rasterise(text, {
-					width, height, mime: spec.mime, background: opaque,
-				}));
-			}
+			await handOver(kind, file, kind === 'svg'
+				? Promise.resolve(new Blob([text], { type: spec.mime }))
+				: rasterise(text, { width, height, mime: spec.mime, background: opaque }));
 			this.hooks.onStatus?.(
-				`Saved ${file} — the whole ${where ? `${baseName(where)} ` : ''}diagram, `
+				`${kind === COPY ? 'Copied' : `Saved ${file} —`} the whole ${where ? `${baseName(where)} ` : ''}diagram, `
 				+ `${Math.round(width)}×${Math.round(height)}`
 				+ (kind === 'svg' ? '.' : ' at 2× for print.'),
 				'info',
 			);
 		} catch (e) {
-			this.hooks.onStatus?.(`The picture could not be saved: ${e.message}`, 'warn');
+			this.hooks.onStatus?.(`The picture could not be ${kind === COPY ? 'copied' : 'saved'}: ${e.message}`, 'warn');
 		}
 	}
 
@@ -2211,16 +2248,19 @@ export class GraphEditor {
 		// that makes it one.
 		const glyphKind = n.kind === 'system' && n.transport ? 'transport' : n.kind;
 		const glyph = GLYPH_KINDS.has(glyphKind) ? markPath(glyphKind) : null;
-		// What the glyph takes from the label's room, which is nothing unless
-		// one is drawn. A centred name over a glyph in the corner is a name
-		// with a mark through it: `Mean_dose_after` on a 136-wide node reaches
-		// the left edge, which is exactly where the glyph is.
+		// What is in the corner, which the lines keep clear of: nothing unless
+		// a glyph is drawn there. A centred name over a glyph in the corner is
+		// a name with a mark through it: `Mean_dose_after` on a 136-wide node
+		// reaches the left edge, which is exactly where the glyph is.
 		//
-		// Taken from *both* sides rather than shifting the name right. The name
-		// is the thing on the node and it is centred on every other block; a
-		// name that sits off-centre because the block happens to be a kind with
-		// a mark reads as a mistake, and a row of them reads as several.
-		let gutter = 0;
+		// Taken from *both* sides of a line beside it rather than shifting the
+		// name right. The name is the thing on the node and it is centred on
+		// every other block; a name that sits off-centre because the block
+		// happens to be a kind with a mark reads as a mistake, and a row of
+		// them reads as several. A line under the glyph has the whole width,
+		// and a name that would be cut beside it goes there: see
+		// ./nodelabels.js.
+		let corner = null;
 		if (glyph) {
 			const at = shapeInset(n.shape, n.w, n.h) + GLYPH_PAD;
 			const gw = MARK_W * GLYPH_SCALE;
@@ -2234,7 +2274,7 @@ export class GraphEditor {
 					d: glyph,
 					transform: `translate(${at} ${GLYPH_PAD}) scale(${GLYPH_SCALE})`,
 				}));
-				gutter = at + gw + 4;
+				corner = { right: at + gw + 4, bottom: GLYPH_PAD + gh };
 			}
 		}
 
@@ -2259,7 +2299,7 @@ export class GraphEditor {
 			g.append(open);
 			// And the name kept clear of it, from both sides so that it stays
 			// centred, as it is kept clear of a kind's glyph.
-			gutter = Math.max(gutter, FOLD_AT.x + FOLD_SIZE + 4);
+			corner = { right: FOLD_AT.x + FOLD_SIZE + 4, bottom: FOLD_AT.y + FOLD_SIZE };
 			this._tip(g, `Group ${n.label} -- folded up, holding ${n.count} block`
 				+ `${n.count === 1 ? '' : 's'}, which keep their names. Its button, or a double-click, opens it out.`);
 		}
@@ -2303,31 +2343,31 @@ export class GraphEditor {
 				+ `${n.block.argument ? `, read at its argument ${n.block.argument}` : ''}`);
 		}
 
-		// Labels are centred and clipped to the width the shape leaves free --
-		// centred in what is left of it, where a glyph has taken a corner.
-		const inset = shapeInset(n.shape, n.w, n.h);
-		const textW = Math.max(20, n.w - inset * 2 - gutter * 2);
-		const twoLines = n.h >= 44 && !spark;
-
-		const label = svg('text', {
-			class: 'gnode-name',
-			x: n.w / 2,
-			y: spark ? 17 : twoLines ? n.h / 2 - 3 : n.h / 2 + 4,
-		});
 		// A block may be shown under a symbol rather than its name -- `14C` with
-		// the 14 raised. Plain text is still plain text, and still truncated to
-		// the width the shape leaves; a symbol is laid out as tspans, which is
-		// what a superscript is in SVG.
+		// the 14 raised. Plain text is still plain text, and still cut to what
+		// the shape leaves; a symbol is laid out as tspans, which is what a
+		// superscript is in SVG.
 		const shown = n.block ? displayName(n.block) : (n.label ?? n.name);
 		const plain = symbolText(shown);
-		// Fitted on what is *seen*: the markup is not on screen, so counting
-		// its characters would truncate a three-letter label mid-tag.
-		const fitted = fitText(plain, textW, 6.6);
-		if (n.block && hasSymbol(n.block) && fitted === plain) {
+		// The two lines are centred, and fitted to the width the shape leaves
+		// free at the height each is at. Fitted on what is *seen*: the markup
+		// is not on screen, so counting its characters would cut a three-letter
+		// label mid-tag.
+		const lines = blockLines({
+			shape: n.shape, w: n.w, h: n.h, name: plain, corner,
+			sub: n.h >= 44 && !spark ? (room) => this._subtitle(n, room) : null,
+			at: spark ? 17 : null,
+		});
+		const label = svg('text', { class: 'gnode-name', x: n.w / 2, y: lines.name.y });
+		if (n.block && hasSymbol(n.block) && lines.name.text === plain) {
 			label.append(...symbolTspans(shown));
 			this._tip(g, `${n.name} — shown as ${plain}`);
 		} else {
-			label.textContent = fitted;
+			label.textContent = lines.name.text;
+		}
+		if (lines.name.squeeze) {
+			label.setAttribute('textLength', String(Math.floor(lines.name.squeeze)));
+			label.setAttribute('lengthAdjust', 'spacingAndGlyphs');
 		}
 		// A property, like every other colour written here. These two come
 		// from `inkFor` and are safe either way, but one rule for the whole
@@ -2335,13 +2375,9 @@ export class GraphEditor {
 		if (ink) label.style.setProperty('fill', ink.strong);
 		g.append(label);
 
-		if (twoLines) {
-			const sub = svg('text', { class: 'gnode-sub', x: n.w / 2, y: n.h / 2 + 13 });
-			sub.textContent = n.kind === 'system' || n.kind === 'group'
-				? (n.transport
-					? `chain of ${this._chainLength(n.name)}`
-					: `${n.count} block${n.count === 1 ? '' : 's'}${n.kind === 'group' ? ' · group' : ''}`)
-				: fitText(this._subtitle(n), textW, 5.6);
+		if (lines.sub) {
+			const sub = svg('text', { class: 'gnode-sub', x: n.w / 2, y: lines.sub.y });
+			sub.textContent = lines.sub.text;
 			if (ink) sub.style.setProperty('fill', ink.dim);
 			g.append(sub);
 		}
@@ -2438,74 +2474,97 @@ export class GraphEditor {
 		return n ?? 'N';
 	}
 
-	_subtitle(n) {
-		// A path first: its dimensions are in the block list and in the panel,
-		// and what a reader needs from the diagram is that this box is a
-		// hundred cells of rock rather than one compartment.
-		if (n.kind === 'farfield') {
-			// ...or, worked out exactly, no cells at all.
-			if (n.block.method === 'semi-analytical') return 'semi-analytical';
-			return truncate(`${n.block.n_f ?? 20} x ${n.block.n_m ?? 20} cells`, 22);
-		}
-		// Waste packages say how they fail, which is the one thing about them
-		// a reader cannot tell from the box.
-		if (n.kind === 'waste_package') return truncate(ed.describeWaste(n.block), 24);
-		if (n.kind === 'event') return truncate(ed.describeDisruption(n.block), 26);
-		// The parts of a transport that are not compartments say what they
-		// are, since an expression called `i` says nothing on its own.
-		const role = ed.transportOf(this.project, n.block) ? ed.transportRole(n.block) : null;
-		if (role === 'number') return 'length of the chain';
-		if (role === 'counter') return 'element counter';
-		if (role === 'operation') {
-			return truncate(`${n.block.operation ?? 'mean'} over `
-				+ `${{ all: 'the chain', point: 'a point', range: 'a stretch' }[n.block.argument ?? 'all']}`, 22);
-		}
-		const dims = n.block.index_lists ?? [];
-		if (dims.length) {
+	/**
+	 * The line under a block's name, in the room there is for it: '' for a
+	 * block with nothing to add to its name.
+	 */
+	_subtitle(n, room) {
+		const dims = n.block?.index_lists ?? [];
+		if (dims.length && this._saysLists(n)) {
 			const total = dims.reduce((acc, d) => {
 				const list = (this.project.index_lists ?? []).find((l) => l.name === d);
 				return acc * (list
 					? list.indices.filter((i) => i.enabled !== false).length
 					: 1);
 			}, 1);
-			return truncate(`${dims.join(' x ')} (${total})`, 22);
+			return fitLists(dims, total, room);
+		}
+		// A parameter is its value, with the unit where there is room for both.
+		if (n.kind === 'parameter') {
+			return fitValue(summarise('parameters', n.block),
+				n.block.entries?.length ? '' : n.block.unit, room);
+		}
+		return fitText(this._says(n), room, 'sub');
+	}
+
+	/**
+	 * Whether a block's second line is the lists it is over. A far-field path,
+	 * a set of packages, an event and the parts of a transport that are not
+	 * compartments say something of their own instead.
+	 */
+	_saysLists(n) {
+		if (['system', 'group', 'farfield', 'waste_package', 'event'].includes(n.kind)) return false;
+		return !ed.transportOf(this.project, n.block)
+			|| !['number', 'counter', 'operation'].includes(ed.transportRole(n.block));
+	}
+
+	/** What a block's second line says where it is not its lists or its value. */
+	_says(n) {
+		// What a container holds, counted.
+		if (n.kind === 'system' || n.kind === 'group') {
+			return n.transport
+				? `chain of ${this._chainLength(n.name)}`
+				: `${n.count} block${n.count === 1 ? '' : 's'}${n.kind === 'group' ? ' · group' : ''}`;
+		}
+		// A path first: its dimensions are in the block list and in the panel,
+		// and what a reader needs from the diagram is that this box is a
+		// hundred cells of rock rather than one compartment.
+		if (n.kind === 'farfield') {
+			// ...or, worked out exactly, no cells at all.
+			if (n.block.method === 'semi-analytical') return 'semi-analytical';
+			return `${n.block.n_f ?? 20} x ${n.block.n_m ?? 20} cells`;
+		}
+		// Waste packages say how they fail, which is the one thing about them
+		// a reader cannot tell from the box.
+		if (n.kind === 'waste_package') return ed.describeWaste(n.block);
+		if (n.kind === 'event') return ed.describeDisruption(n.block);
+		// The parts of a transport that are not compartments say what they
+		// are, since an expression called `i` says nothing on its own.
+		const role = ed.transportOf(this.project, n.block) ? ed.transportRole(n.block) : null;
+		if (role === 'number') return 'length of the chain';
+		if (role === 'counter') return 'element counter';
+		if (role === 'operation') {
+			return `${n.block.operation ?? 'mean'} over `
+				+ `${{ all: 'the chain', point: 'a point', range: 'a stretch' }[n.block.argument ?? 'all']}`;
 		}
 		if (n.kind === 'compartment') {
 			const entries = n.block.entries ?? [];
 			if (entries.length) return `${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}`;
-			return `init ${truncate(String(n.block.initial ?? '0'), 14)}`;
+			return `init ${n.block.initial ?? '0'}`;
 		}
-		if (n.kind === 'index_reduction') {
-			return truncate(`${n.block.operation ?? 'sum'} ${n.block.target ?? '—'}`, 22);
-		}
+		if (n.kind === 'index_reduction') return `${n.block.operation ?? 'sum'} ${n.block.target ?? '—'}`;
 		// The blocks that remember say what they are watching, since that is
 		// the one thing you need to read one of them.
-		if (n.kind === 'min_max') {
-			return truncate(`${n.block.operation ?? 'max'} of ${n.block.target ?? '—'}`, 22);
-		}
-		if (n.kind === 'running_mean') return truncate(`mean ${n.block.target ?? '—'}`, 22);
-		if (n.kind === 'snapshot') return truncate(`${n.block.target ?? '—'} at event`, 22);
-		if (n.kind === 'delay') {
-			return truncate(`${n.block.target ?? '—'} − ${n.block.delay ?? '0'}`, 22);
-		}
+		if (n.kind === 'min_max') return `${n.block.operation ?? 'max'} of ${n.block.target ?? '—'}`;
+		if (n.kind === 'running_mean') return `mean ${n.block.target ?? '—'}`;
+		if (n.kind === 'snapshot') return `${n.block.target ?? '—'} at event`;
+		if (n.kind === 'delay') return `${n.block.target ?? '—'} − ${n.block.delay ?? '0'}`;
 		if (n.kind === 'trigger') {
 			const arrow = { rising: '↗', falling: '↘', both: '↕' }[n.block.direction] ?? '↗';
-			return truncate(`${n.block.first ?? '0'} ${arrow} ${n.block.second ?? '0'}`, 22);
+			return `${n.block.first ?? '0'} ${arrow} ${n.block.second ?? '0'}`;
 		}
 		if (n.kind === 'block_reduction') {
 			const t = n.block.targets ?? [];
-			return truncate(t.length === 1
+			return t.length === 1
 				? `${n.block.operation ?? 'sum'} ${t[0]}`
-				: `${n.block.operation ?? 'sum'} of ${t.length}`, 22);
+				: `${n.block.operation ?? 'sum'} of ${t.length}`;
 		}
 		// A function's signature, which is the one thing to know about it from
 		// the outside: what it is called with. Its body is on the second line
 		// of every other kind of block, and here it is the part you read in
 		// the panel instead.
-		if (n.kind === 'function') {
-			return truncate(`(${(n.block.parameters ?? []).join(', ')})`, 22);
-		}
-		return truncate(n.block.equation ?? '', 20);
+		if (n.kind === 'function') return `(${(n.block.parameters ?? []).join(', ')})`;
+		return String(n.block.equation ?? '');
 	}
 
 	/** Geometry for one connection: endpoints, the path, and its midpoint. */
@@ -3337,7 +3396,8 @@ export class GraphEditor {
 		this.root.addEventListener('pointerdown', (ev) => this._onDown(ev));
 		this.root.addEventListener('pointermove', (ev) => this._onMove(ev));
 		this.root.addEventListener('pointerup', (ev) => this._onUp(ev));
-		this.root.addEventListener('pointercancel', () => {
+		this.root.addEventListener('pointercancel', (ev) => {
+			this.fingers.delete(ev.pointerId);
 			if (this.connect) { this._endConnect(); this.render(); return; }
 			if (this.drag?.kind === 'reconnect') { this._endReconnect(); this.render(); return; }
 			this._endDrag();
@@ -3371,6 +3431,8 @@ export class GraphEditor {
 
 	_onDown(ev) {
 		if (!this.project) return;
+		const finger = ev.pointerType === 'touch';
+		this._byFinger = finger;
 		// The middle button pans from anywhere -- over a block, a line or a
 		// group as well as over nothing -- and selects nothing and clears
 		// nothing, as on the transfer grid. No autoscroll either, which is what
@@ -3381,6 +3443,7 @@ export class GraphEditor {
 			return;
 		}
 		if (ev.button !== 0) return;
+		if (finger && this._secondFinger(ev)) return;
 		this.root.focus({ preventScroll: true });
 		// A text selection made elsewhere on the page goes, as it does
 		// wherever else a page is pressed. The canvas takes selection away
@@ -3390,17 +3453,18 @@ export class GraphEditor {
 		// changes nothing the panels show no longer draws them.
 		globalThis.getSelection?.()?.removeAllRanges();
 
-		const port = ev.target.closest('[data-port]');
-		const grip = ev.target.closest('[data-grip]');
-		const endHandle = ev.target.closest('[data-endedge]');
-		const waypoint = ev.target.closest('[data-waypoint]');
-		const terminal = ev.target.closest('[data-terminal]');
-		const node = ev.target.closest('.gnode');
-		const edge = ev.target.closest('[data-edge]');
-		const decorGrip = ev.target.closest('[data-decorgrip]');
-		const decor = ev.target.closest('[data-decor]');
-		const groupFold = ev.target.closest('[data-groupfold]');
-		const groupArea = ev.target.closest('[data-group]');
+		const on = finger ? this._underFinger(ev) : ev.target;
+		const port = on.closest('[data-port]');
+		const grip = on.closest('[data-grip]');
+		const endHandle = on.closest('[data-endedge]');
+		const waypoint = on.closest('[data-waypoint]');
+		const terminal = on.closest('[data-terminal]');
+		const node = on.closest('.gnode');
+		const edge = on.closest('[data-edge]');
+		const decorGrip = on.closest('[data-decorgrip]');
+		const decor = on.closest('[data-decor]');
+		const groupFold = on.closest('[data-groupfold]');
+		const groupArea = on.closest('[data-group]');
 
 		// The button on a group's band folds it up, and the one in the same
 		// place on its folded node opens it out: a press rather than the start
@@ -3414,6 +3478,15 @@ export class GraphEditor {
 			if (last?.id === id && now - last.at < REFOLD_MS) return;
 			this._setGroupFolded(id, !ed.isGroupCollapsed(this.project, id));
 			return;
+		}
+
+		// By finger a thing is picked before it is moved. A diagram on a small
+		// screen is blocks from edge to edge, and a finger put down to move the
+		// view would else have taken one of them along: until it is picked, a
+		// drag that begins on it moves the view, and a tap picks it.
+		if (finger && !port && !grip && !endHandle && !waypoint && !decorGrip) {
+			const tap = this._tapFor({ node, edge, terminal, decor, groupArea });
+			if (tap) { this._beginPan(ev, { tap }); return; }
 		}
 
 		if (port) {
@@ -3465,7 +3538,7 @@ export class GraphEditor {
 		// adds to the selection instead of starting a drag.
 		if (decor) {
 			const id = decor.dataset.decor;
-			if (additive(ev)) { this._pickShapeToggle(id); return; }
+			if (!finger && this._adds(ev)) { this._pickShapeToggle(id); return; }
 			if (!this.pickedShapes.has(id)) this._selectShape(id);
 			const m = this._toModel(ev);
 			this.drag = {
@@ -3533,7 +3606,7 @@ export class GraphEditor {
 			// Shift (or the platform's own modifier) adds to the selection
 			// rather than replacing it, and does not begin a drag: you are
 			// picking things out, not moving them yet.
-			if (additive(ev)) { this._pickToggle(name); return; }
+			if (!finger && this._adds(ev)) { this._pickToggle(name); return; }
 			// Clicking something that is already part of the selection keeps
 			// the selection, so the whole group can be dragged. Narrowing to
 			// the one clicked happens on release, if it turns out to have
@@ -3578,7 +3651,7 @@ export class GraphEditor {
 		// group and everything in it, however deep.
 		if (groupArea) {
 			const id = groupArea.dataset.group;
-			if (additive(ev)) { this._pickToggle(id); return; }
+			if (!finger && this._adds(ev)) { this._pickToggle(id); return; }
 			if (!this.picked.has(id)) this._select(id);
 			this._beginGroupDrag(id, ev);
 			return;
@@ -3586,7 +3659,7 @@ export class GraphEditor {
 
 		// On the background: a plain drag pans, and with the modifier held it
 		// draws a box round everything it touches.
-		if (additive(ev)) {
+		if (this._adds(ev)) {
 			const m = this._toModel(ev);
 			const base = new Set(this.picked);
 			this.drag = {
@@ -3608,17 +3681,143 @@ export class GraphEditor {
 	/**
 	 * Starts moving the view with the pointer: a drag on the empty canvas, or
 	 * one with the middle button anywhere. `panned` once it has gone further
-	 * than `PAN_SLACK`; until then the release is a click.
+	 * than `PAN_SLACK`; until then the release is a click. By finger one more
+	 * thing: a press on something that is not picked yet, which `tap` picks
+	 * when the finger is lifted where it was put down.
 	 */
-	_beginPan(ev, { middle = false } = {}) {
+	_beginPan(ev, { middle = false, tap = null, panned = false } = {}) {
 		const cam = { x: this.camera.x, y: this.camera.y };
 		this.drag = {
 			kind: 'pan', sx: ev.clientX, sy: ev.clientY,
-			ox: cam.x, oy: cam.y, middle, panned: false,
+			ox: cam.x, oy: cam.y, middle, panned, tap,
 			undo: () => { this.camera.x = cam.x; this.camera.y = cam.y; },
 		};
 		this.root.setPointerCapture(ev.pointerId);
 		this._shieldFor('pan');
+	}
+
+	/**
+	 * Whether a press adds to the selection rather than replacing it: with the
+	 * modifier held, or with *Select several* on, which is the modifier of a
+	 * screen without a keyboard.
+	 */
+	_adds(ev) {
+		return this.several || additive(ev);
+	}
+
+	/** Switches *Select several*, the bar's button for it, on or off. */
+	setSeveral(on) {
+		this.several = !!on;
+		this.bar?.syncSeveral?.();
+	}
+
+	/**
+	 * What a tap does to the thing under it, where a drag from there is to move
+	 * the view: for a thing that is not picked, and for one that is while
+	 * several are being picked. Null for a press that is that thing's own.
+	 */
+	_tapFor({ node, edge, terminal, decor, groupArea }) {
+		const name = node?.dataset.name ?? terminal?.dataset.terminal ?? (decor ? null : edge?.dataset.edge) ?? null;
+		if (name != null) {
+			if (this.picked.has(name) && !edge) return null;
+			return () => (this.several ? this._pickToggle(name) : this._select(name));
+		}
+		if (decor) {
+			const id = decor.dataset.decor;
+			if (this.pickedShapes.has(id)) return null;
+			return () => (this.several ? this._pickShapeToggle(id) : this._selectShape(id));
+		}
+		if (groupArea) {
+			const id = groupArea.dataset.group;
+			if (this.picked.has(id)) return null;
+			return () => (this.several ? this._pickToggle(id) : this._select(id));
+		}
+		return null;
+	}
+
+	/**
+	 * What a finger is on. It is broader than any handle, and it hides what it
+	 * is about to press: so the handle within its reach is the one it means --
+	 * where that is nearer than the middle of the block it would else move --
+	 * and, on nothing, the line or the block beside it. A compartment's port is
+	 * drawn once the compartment is picked, and is no part of it before that.
+	 */
+	_underFinger({ clientX: x, clientY: y, target }) {
+		const off = (el) => {
+			const b = el.getBoundingClientRect();
+			return Math.hypot(b.left + b.width / 2 - x, b.top + b.height / 2 - y);
+		};
+		const box = target.closest('.gnode, [data-decor]');
+		const picked = [...this.picked].map((name) => this._nodeEl(name)?.querySelector('[data-port]')).filter(Boolean);
+		const handles = [
+			...this.root.querySelectorAll('[data-grip],[data-endedge],[data-waypoint],[data-decorgrip]'), ...picked,
+		];
+		const reach = box ? Math.min(FINGER_REACH, off(box)) : FINGER_REACH;
+		let best = null;
+		let least = Infinity;
+		for (const h of handles) {
+			const d = off(h);
+			const rank = d - (h.dataset.port == null ? 0 : PORT_FIRST);
+			if (d < reach && rank < least) { best = h; least = rank; }
+		}
+		if (best) return best;
+		const port = target.closest('[data-port]');
+		if (port) return port.closest('.gnode') ?? target;
+		if (target.closest('.gnode, [data-edge], [data-terminal], [data-decor], [data-groupfold]')) return target;
+		// Round the finger, nearest first: a line is thinner than what points at it.
+		for (const r of [5, 10, 14]) {
+			for (let a = 0; a < 8; a++) {
+				const el = document.elementFromPoint(x + r * Math.cos(a * Math.PI / 4), y + r * Math.sin(a * Math.PI / 4));
+				if (el && this.root.contains(el) && el.closest('.gnode, [data-edge], [data-terminal]')) return el;
+			}
+		}
+		return target;
+	}
+
+	/**
+	 * A finger more: with two on the canvas the view follows both, and what the
+	 * first had begun is put back, having been the first of two.
+	 *
+	 * @returns {boolean} whether the press is that of such a finger
+	 */
+	_secondFinger(ev) {
+		// The first of a new touch: whatever was still held to be down is not.
+		if (ev.isPrimary) this.fingers.clear();
+		this.fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+		if (this.fingers.size === 1) return false;
+		if (this.fingers.size === 2) {
+			// But for a view already on its way, which goes on from where it is.
+			if (this.drag?.kind === 'pan') this._endDrag();
+			else this.cancelGesture();
+			const cam = { ...this.camera };
+			this.drag = {
+				kind: 'pinch', cam, from: [...this.fingers.values()], undo: () => Object.assign(this.camera, cam),
+			};
+			for (const id of this.fingers.keys()) {
+				try { this.root.setPointerCapture(id); } catch { /* a finger already lifted */ }
+			}
+		}
+		return true;
+	}
+
+	/** Two fingers moved: what was between them stays between them, as much closer as they are further apart. */
+	_pinch() {
+		if (this.fingers.size !== 2) return;
+		const { cam, from } = this.drag;
+		const r = this.root.getBoundingClientRect();
+		const to = pinchOf(from, [...this.fingers.values()]);
+		const k = this._zoomWithin(cam.k * to.by);
+		this.camera.k = k;
+		this.camera.x = to.to.x - r.left - ((to.from.x - r.left - cam.x) * k) / cam.k;
+		this.camera.y = to.to.y - r.top - ((to.from.y - r.top - cam.y) * k) / cam.k;
+		this._applyView();
+	}
+
+	/** One of two fingers lifted: the view goes on with the other. */
+	_pinchEnds() {
+		this._endDrag();
+		const [left] = this.fingers;
+		if (left) this._beginPan({ pointerId: left[0], clientX: left[1][0], clientY: left[1][1] }, { panned: true });
 	}
 
 	/**
@@ -3800,6 +3999,8 @@ export class GraphEditor {
 	}
 
 	_onMove(ev) {
+		if (this.fingers.has(ev.pointerId)) this.fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+		if (this.drag?.kind === 'pinch') { this._pinch(); return; }
 		if (this.connect) {
 			const point = this._toModel(ev);
 			this.connect.point = point;
@@ -3837,8 +4038,18 @@ export class GraphEditor {
 		if (!this.drag) return;
 
 		if (this.drag.kind === 'pan') {
-			const dx = ev.clientX - this.drag.sx;
-			const dy = ev.clientY - this.drag.sy;
+			let dx = ev.clientX - this.drag.sx;
+			let dy = ev.clientY - this.drag.sy;
+			if (this._byFinger && !this.drag.panned) {
+				// A finger trembles further than a mouse: until it is clearly on
+				// its way the view stands still, and it sets off from there.
+				if (Math.hypot(dx, dy) < FINGER_SLACK) return;
+				this.drag.sx = ev.clientX;
+				this.drag.sy = ev.clientY;
+				dx = 0;
+				dy = 0;
+				this.drag.panned = true;
+			}
 			if (Math.hypot(dx, dy) >= PAN_SLACK) this.drag.panned = true;
 			this.camera.x = this.drag.ox + dx;
 			this.camera.y = this.drag.oy + dy;
@@ -3847,6 +4058,10 @@ export class GraphEditor {
 		}
 
 		const m = this._toModel(ev);
+
+		// Nor does it move what it has hold of before that.
+		if (this._byFinger && !this.drag.moved && 'ox' in this.drag
+			&& Math.hypot(m.x - this.drag.ox, m.y - this.drag.oy) * this.camera.k < FINGER_SLACK) return;
 
 		if (this.drag.kind === 'group') {
 			this._moveGroupDrag(m, ev);
@@ -4093,6 +4308,8 @@ export class GraphEditor {
 	}
 
 	_onUp(ev) {
+		this.fingers.delete(ev.pointerId);
+		if (this.drag?.kind === 'pinch') { this._pinchEnds(); return; }
 		if (this.connect) {
 			const point = this._toModel(ev);
 			const over = this._nodeAt(point);
@@ -4120,7 +4337,9 @@ export class GraphEditor {
 			// A click rather than a drag narrows the selection to the one
 			// under the pointer, the way clicking a block does.
 			if (!moved) {
-				if (kind === 'shape') this._selectShape(id);
+				if (kind !== 'shape') return;
+				if (this._byFinger && this.several) this._pickShapeToggle(id);
+				else this._selectShape(id);
 				return;
 			}
 			// Moving a shape changes nothing about the numbers, so the model
@@ -4179,7 +4398,8 @@ export class GraphEditor {
 			this._endDrag();
 			if (!d.moved) {
 				// A click on the band: the group is the selection, and only it.
-				if (!additive(ev) && this.picked.size > 1) this._select(d.id);
+				if (this._byFinger && this.several) this._pickToggle(d.id);
+				else if (!this._adds(ev) && this.picked.size > 1) this._select(d.id);
 				return;
 			}
 			if (into !== undefined && into !== this._groupOfName(d.id)) {
@@ -4216,7 +4436,8 @@ export class GraphEditor {
 			// A click that went nowhere, on a block that was part of a group:
 			// now that it is clearly a click and not the start of a drag, it
 			// narrows the selection to the one under the pointer.
-			if (!additive(ev) && this.picked.size > 1) this._select(name);
+			if (this._byFinger && this.several) this._pickToggle(name);
+			else if (!this._adds(ev) && this.picked.size > 1) this._select(name);
 			return;
 		}
 
@@ -4225,8 +4446,10 @@ export class GraphEditor {
 			// selection. A drag moved the view and nothing else, and a press of
 			// the middle button never clears anything.
 			const clicked = !this.drag.panned && !this.drag.middle;
+			const { tap } = this.drag;
 			this._endDrag();
-			if (clicked) this._select(null);
+			if (clicked && tap) tap();
+			else if (clicked) this._select(null);
 			return;
 		}
 
@@ -4611,8 +4834,17 @@ export class GraphEditor {
 		const r = this.container.getBoundingClientRect();
 		this.hint.textContent = text;
 		this.hint.hidden = false;
-		this.hint.style.left = `${ev.clientX - r.left + 16}px`;
-		this.hint.style.top = `${ev.clientY - r.top + 16}px`;
+		const x = ev.clientX - r.left;
+		const y = ev.clientY - r.top;
+		if (this._byFinger) {
+			// Over the finger, which is on what is beside it, and inside the canvas.
+			const { offsetWidth: w, offsetHeight: h } = this.hint;
+			this.hint.style.left = `${Math.max(4, Math.min(r.width - w - 4, x - w / 2))}px`;
+			this.hint.style.top = `${Math.max(4, y - h - 36)}px`;
+			return;
+		}
+		this.hint.style.left = `${x + 16}px`;
+		this.hint.style.top = `${y + 16}px`;
 	}
 
 	_drawConnectPreview() {
@@ -4717,11 +4949,16 @@ export class GraphEditor {
 	_onContextMenu(ev) {
 		ev.preventDefault();
 		if (!this.project) return;
+		// The keyboard is here afterwards, as after any other press on the
+		// canvas: the menu hands it back to whoever had it when it opened, and
+		// a sub-system renamed from its menu was not to be had back by a key.
+		this.root.focus({ preventScroll: true });
 
 		// The selected connection's own handles -- the two ends and the bend --
 		// sit on top of its line, so a right-click on one of those is still a
 		// right-click on that connection.
-		const onEdge = ev.target.closest(
+		const on = this._byFinger ? this._underFinger(ev) : ev.target;
+		const onEdge = on.closest(
 			'[data-edge],[data-endedge],[data-waypoint],[data-terminal]',
 		);
 		const edgeName = onEdge?.dataset.edge
@@ -4732,7 +4969,7 @@ export class GraphEditor {
 		const node = edgeName ? null : this._nodeAt(this._toModel(ev));
 		// ...and a group's band or outline is the group. Its inside is the
 		// canvas, where the canvas menu adds into the group.
-		const area = edgeName || node ? null : ev.target.closest('[data-group]');
+		const area = edgeName || node ? null : on.closest('[data-group]');
 		const name = edgeName ?? node?.name ?? area?.dataset.group ?? null;
 
 		// A shape, when nothing of the model is over it. Its own handles
@@ -5819,24 +6056,14 @@ export class GraphEditor {
 	 * Asks for a shape's label.
 	 *
 	 * In as many lines as somebody wants to write, because a sticky note is
-	 * written in lines and `window.prompt` cannot hold one: the lines a writer
-	 * types are kept as they were typed, and the words between them are
-	 * wrapped to the page. `onPromptLines` opens a box for that; where the
-	 * host has not given one, the one-line prompt still works.
+	 * written in lines: they are kept as they were typed, and the words
+	 * between them are wrapped to the page.
 	 */
 	_labelShape(ids, sh) {
-		const apply = (next) => {
-			if (next == null) return;
-			try {
-				for (const id of ids) ed.updateShape(this.project, id, { text: next });
-				this._changed({ layoutOnly: true });
-			} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
-		};
-		if (this.hooks.onPromptLines) {
-			this.hooks.onPromptLines('Label', sh?.text ?? '', apply);
-			return;
-		}
-		apply(this.hooks.onPrompt ? this.hooks.onPrompt('Label', sh?.text ?? '') : null);
+		this.hooks.onAskLabel?.(sh?.text ?? '', (text) => {
+			for (const id of ids) ed.updateShape(this.project, id, { text });
+			this._changed({ layoutOnly: true });
+		});
 	}
 
 	/** Puts a shape on the canvas, in the sub-system being shown. */
@@ -5854,7 +6081,7 @@ export class GraphEditor {
 			this._changed({ layoutOnly: true });
 			this.hooks.onStatus?.(
 				'Added a shape. Drag it to move it, its grips to resize it, '
-				+ 'and right-click it for its colours and label.', 'info',
+				+ `and ${menuPressed()} it for its colours and label.`, 'info',
 			);
 		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
 	}
@@ -6120,6 +6347,11 @@ export class GraphEditor {
 		}));
 	}
 
+	/** The diagram on the clipboard, as the same picture. */
+	_copyPictureItem() {
+		return copyItem((kind) => this.savePicture(kind));
+	}
+
 	/** What is about the canvas rather than the model: the menus' *Canvas*. */
 	_canvasItems() {
 		const toggle = (key, label, title) => this._viewToggle(key, label, title);
@@ -6351,6 +6583,7 @@ export class GraphEditor {
 					+ 'are about the editor rather than the model.',
 				items: this._pictureItems(),
 			},
+			this._copyPictureItem(),
 			{ label: 'Canvas', items: this._canvasItems() },
 		];
 	}
@@ -6777,7 +7010,7 @@ export class GraphEditor {
 			this._fileAt([path], at);
 			this._changed();
 			this.hooks.onStatus?.(
-				`Added ${path}. Right-click it to open, rename or dissolve it.`, 'info',
+				`Added ${path}. ${menuPress()} it to open, rename or dissolve it.`, 'info',
 			);
 		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
 	}
@@ -6809,17 +7042,16 @@ export class GraphEditor {
 		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
 	}
 
+	/** What is refused is said in the window the name was typed in, here as in the three below. */
 	_renameSystem(path) {
-		const next = this.hooks.onPrompt
-			? this.hooks.onPrompt(`Rename ${baseName(path)} to`, baseName(path))
-			: null;
-		if (!next || next === baseName(path)) return;
-		try {
+		const was = baseName(path);
+		this.hooks.onAskName?.({ title: `Rename ${was}`, value: was, ok: 'Rename' }, (next) => {
+			if (next === was) return;
 			const to = ed.renameSystem(this.project, path, next);
 			this._changed();
 			if (isWithin(this.system ?? '', path)) this.system = reparentSystem(this.system, path, to);
 			this.hooks.onStatus?.(`Renamed to ${to}.`, 'info');
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		});
 	}
 
 	_dissolveSystem(path) {
@@ -6908,22 +7140,19 @@ export class GraphEditor {
 				+ 'sub-systems.', 'warn');
 			return;
 		}
-		const suggested = ed.nextGroupName(this.project, canvas);
-		const typed = this.hooks.onPrompt
-			? this.hooks.onPrompt(`Put ${this._what(names)} in a new group of `
-				+ `${canvas || 'the top level'}, called`, suggested)
-			: suggested;
-		if (typed == null) return;
 		const what = this._what(names);
-		try {
-			const id = ed.addGroup(this.project, {
-				name: String(typed).trim() || suggested, system: canvas, members: names,
-			});
+		this.hooks.onAskName?.({
+			title: 'Make a group',
+			says: `Of ${what}, ${canvas ? `in ${canvas}` : 'at the top level'}. What is in a group keeps its name.`,
+			value: ed.nextGroupName(this.project, canvas),
+			ok: 'Make it',
+		}, (name) => {
+			const id = ed.addGroup(this.project, { name, system: canvas, members: names });
 			this._pick([id]);
 			this._changed({ layoutOnly: true, grid: true });
 			this.hooks.onStatus?.(`Made group ${ed.groupName(id)} of ${what}. `
 				+ 'What is in a group keeps its name.', 'info');
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		});
 	}
 
 	/** A group with nothing in it yet, where the menu was opened. */
@@ -6936,20 +7165,19 @@ export class GraphEditor {
 			this._pick([id]);
 			this._changed({ layoutOnly: true });
 			this.hooks.onStatus?.(`Added group ${ed.groupName(id)}. Drag blocks into it, `
-				+ 'or right-click a block for Put in group.', 'info');
+				+ `or ${menuPressed()} a block for Put in group.`, 'info');
 		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
 	}
 
 	_renameGroup(id) {
 		const was = ed.groupName(id);
-		const next = this.hooks.onPrompt ? this.hooks.onPrompt(`Rename group ${was} to`, was) : null;
-		if (next == null || next === was) return;
-		try {
-			const to = ed.renameGroup(this.project, id, String(next).trim());
+		this.hooks.onAskName?.({ title: `Rename group ${was}`, value: was, ok: 'Rename' }, (next) => {
+			if (next === was) return;
+			const to = ed.renameGroup(this.project, id, next);
 			this._pick([to]);
 			this._changed({ layoutOnly: true, grid: true });
 			this.hooks.onStatus?.(`Renamed group ${was} to ${ed.groupName(to)}.`, 'info');
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		});
 	}
 
 	/** Takes groups away, leaving what they held where they were. */
@@ -6967,12 +7195,24 @@ export class GraphEditor {
 		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
 	}
 
+	/** Goes on with `then` where the user says so, and at once where there is nobody to ask. */
+	_sure(question, then) {
+		if (!this.hooks.onAskYes) { then(); return; }
+		this.hooks.onAskYes(question).then((yes) => { if (yes) then(); });
+	}
+
 	/** Deletes a group and everything in it, asking first. */
 	_deleteGroup(id) {
 		const count = this._groupCountOf(id);
-		if (count && this.hooks.onConfirm
-			&& !this.hooks.onConfirm(`Delete group ${ed.groupName(id)} and the ${count} block`
-				+ `${count === 1 ? '' : 's'} in it?`)) return;
+		if (!count) { this._deleteGroupNow(id); return; }
+		this._sure({
+			title: `Delete group ${ed.groupName(id)}?`,
+			says: `The ${count === 1 ? 'block in it goes' : `${count} blocks in it go`} too. Undo brings all of it back.`,
+			ok: 'Delete',
+		}, () => this._deleteGroupNow(id));
+	}
+
+	_deleteGroupNow(id) {
 		try {
 			const r = ed.deleteGroup(this.project, id);
 			this._select(null);
@@ -7105,25 +7345,24 @@ export class GraphEditor {
 	/**
 	 * Makes a sub-system where the block already is, and moves it in.
 	 *
-	 * The name is asked for first: creating the sub-system and then finding
-	 * out the question was cancelled would leave an empty one behind.
+	 * The name is asked for first: making the sub-system and then finding
+	 * out that nobody wanted it would leave an empty one behind.
 	 */
 	_moveIntoNewSystem(names) {
 		const wanted = Array.isArray(names) ? names : [names];
 		const found = ed.findBlock(this.project, wanted[0]);
 		if (!found) return;
 		const here = systemOf(found.block);
-		const suggested = ed.nextSystemName(this.project, here);
 		const what = wanted.length === 1 ? found.block.name : `${wanted.length} blocks`;
-		const typed = this.hooks.onPrompt
-			? this.hooks.onPrompt(
-				`Move ${what} into a new sub-system of `
-				+ `${here || 'the top level'}, called`, suggested)
-			: suggested;
-		if (typed == null) return;
-
-		try {
-			const { system, moved, created } = ed.moveIntoNewSystem(this.project, wanted, typed);
+		this.hooks.onAskName?.({
+			title: 'Move into a new sub-system',
+			says: `${what} ${wanted.length === 1 ? 'goes' : 'go'} into it, and it is made ${here ? `in ${here}` : 'at the top level'}.`,
+			value: ed.nextSystemName(this.project, here),
+			ok: 'Move',
+			hint: (name) => (name && (this.project.systems ?? []).some((s) => (s?.name ?? s) === (here ? `${here}.${name}` : name))
+				? `There is a ${name} already: ${what} ${wanted.length === 1 ? 'goes' : 'go'} into that one.` : ''),
+		}, (name) => {
+			const { system, moved, created } = ed.moveIntoNewSystem(this.project, wanted, name);
 			const to = [...moved.values()];
 			this._pick(to);
 			this._changed();
@@ -7133,7 +7372,7 @@ export class GraphEditor {
 					+ 'Double-click it to go in.'
 				: `${system} already existed, so ${subject} went into that one.`,
 			'info');
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		});
 	}
 
 	_connectTo(from, to) {
@@ -7212,7 +7451,9 @@ export class GraphEditor {
 
 		// The handles are not model nodes, so they are found in the document
 		// rather than in the layout -- from the point, again, not the event.
-		const under = document.elementFromPoint?.(ev.clientX, ev.clientY) ?? null;
+		const there = document.elementFromPoint?.(ev.clientX, ev.clientY) ?? null;
+		const under = this._byFinger && there && this.root.contains(there)
+			? this._underFinger({ clientX: ev.clientX, clientY: ev.clientY, target: there }) : there;
 		const at = (selector) => under?.closest?.(selector)
 			?? ev.target?.closest?.(selector)
 			?? null;
@@ -7524,13 +7765,18 @@ export class GraphEditor {
 		// is not on the screen to be looked at first, so this is the one
 		// delete here that asks. Blocks on their own do not: what goes is what
 		// is highlighted, you can see all of it, and Cmd+Z brings it back.
-		if (parts.systems.length && this.hooks.onConfirm) {
-			const ok = this.hooks.onConfirm(
-				`Delete ${naming} and the ${inside} block`
-				+ `${inside === 1 ? '' : 's'} inside?`,
-			);
-			if (!ok) return;
-		}
+		const go = () => this._deleteNow(names, parts, inside, naming);
+		if (!parts.systems.length) { go(); return; }
+		this._sure({
+			title: `Delete ${naming}?`,
+			says: inside ? `The ${inside === 1 ? 'block inside goes' : `${inside.toLocaleString()} blocks inside go`} too. Undo brings all of it back.`
+				: 'There is nothing inside. Undo brings it back.',
+			ok: 'Delete',
+		}, go);
+	}
+
+	/** Deletes what was picked, and says what went with it. */
+	_deleteNow(names, parts, inside, naming) {
 		try {
 			const r = ed.deleteSelection(this.project, names);
 			this._select(null);
@@ -7869,12 +8115,22 @@ export class GraphEditor {
 		this._applyView();
 	}
 
+	/** Whether all of the diagram is within a canvas of this size, as the view stands. */
+	_wholeIn({ w, h }) {
+		const box = this._extentNow();
+		if (!box) return false;
+		const { x, y, k } = this.camera;
+		return box.x0 * k + x > -1 && box.y0 * k + y > -1 && box.x1 * k + x < w + 1 && box.y1 * k + y < h + 1;
+	}
+
 	/** The zoom at which `box` just fits into `seen`, as `fit` leaves it. */
 	_fitZoom(box, seen) {
-		const pad = 28;
+		// Less of it on a canvas as small as a phone's, where 28 a side was a
+		// sixth of the width, and on its side more than all of the height.
+		const pad = (room) => Math.min(28, room * 0.05) * 2;
 		return Math.min(
-			(seen.w - pad * 2) / Math.max(1, box.x1 - box.x0),
-			(seen.h - pad * 2) / Math.max(1, box.y1 - box.y0),
+			(seen.w - pad(seen.w)) / Math.max(1, box.x1 - box.x0),
+			(seen.h - pad(seen.h)) / Math.max(1, box.y1 - box.y0),
 		);
 	}
 
@@ -8237,19 +8493,6 @@ function midOf(p0, p1, bothEnds = true) {
 		x: (p0.x + 3 * c0.x + 3 * c1.x + p1.x) / 8,
 		y: (p0.y + 3 * c0.y + 3 * c1.y + p1.y) / 8,
 	};
-}
-
-/**
- * Truncates to what will fit a given pixel width.
- *
- * Node text used to be clipped at a fixed character count, which is wrong once
- * a node can be any width. `perChar` is an approximate advance for the font
- * size in use -- close enough, and far cheaper than measuring.
- */
-function fitText(text, widthPx, perChar) {
-	const t = String(text ?? '');
-	const max = Math.max(1, Math.floor(widthPx / perChar));
-	return t.length <= max ? t : `${t.slice(0, Math.max(1, max - 1))}…`;
 }
 
 function truncate(s, n) {

@@ -320,3 +320,49 @@ export const PICTURE_KINDS = {
 	png: { label: 'PNG', extension: 'png', mime: 'image/png' },
 	jpeg: { label: 'JPEG', extension: 'jpg', mime: 'image/jpeg' },
 };
+
+/** The kind that is no file: the picture on the clipboard. */
+export const COPY = 'copy';
+
+/**
+ * How a kind is encoded, a copy among them. That is PNG: the one picture every
+ * browser lets a page put on the clipboard, and every program takes from it.
+ */
+export const pictureSpec = (kind) => PICTURE_KINDS[kind === COPY ? 'png' : kind];
+
+/** The menu item that copies a picture, beside the ones that save it. */
+export const copyItem = (save, { disabled = false } = {}) => ({
+	label: 'Copy as picture',
+	disabled,
+	title: 'On the clipboard, at twice the size on screen, to be pasted into a document or a message',
+	onPick: () => save(COPY),
+});
+
+/**
+ * Hands a picture over: a file of it saved, or the picture put on the
+ * clipboard.
+ *
+ * The clipboard is given the making of it and not the picture: a page may
+ * write there only as part of a press, and in Safari what comes after a wait
+ * is no longer that. So a caller gets here without waiting for anything.
+ *
+ * @param {'svg'|'png'|'jpeg'|'copy'} kind
+ * @param {string} file         what a saved one is called
+ * @param {Promise<Blob>} made
+ */
+export async function handOver(kind, file, made) {
+	if (kind !== COPY) {
+		saveBlob(file, await made);
+		return;
+	}
+	// Said where it cannot be done; the picture being made is let go of.
+	if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+		made.catch(() => {});
+		throw new Error('this browser does not let a page copy one. Save it as PNG instead.');
+	}
+	const put = navigator.clipboard.write([new ClipboardItem({ [PICTURE_KINDS.png.mime]: made })]);
+	// One that could not be made fails both: the reason said is its own.
+	put.catch(() => {});
+	await made;
+	await put;
+}

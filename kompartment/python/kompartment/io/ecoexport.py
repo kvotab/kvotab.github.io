@@ -3361,6 +3361,10 @@ def _write_simulation(w: _XmlWriter, raw: Dict[str, Any], ctx: _Context) -> None
     if isinstance(derived, list) and derived:
         report.skip('derived numbers', f'{len(derived)} number(s)', 'numbers read off finished curves have no '
                     'Ecolego equivalent')
+    against = raw.get('references')
+    if isinstance(against, list) and against:
+        report.skip('limits and measured data', f'{len(against)} of them', 'what the results are set against has no '
+                    'Ecolego equivalent')
 
     def drawn(v: Any) -> bool:
         return isinstance(v, (dict, list)) and len(v) > 0

@@ -22,6 +22,8 @@ import { inputName, readingRows, runsFoot, endpointsRow, setupFoot } from './sen
 import { fmtStat } from './distdialog.js';
 import { coresRow } from './cores.js';
 import { dialogInfo } from './dialoginfo.js';
+import { typedNumber } from './readnum.js';
+import { ordinal, percentOf } from '../domain/distribution.js';
 
 /**
  * Prices the runs and asks which probabilities to swing to.
@@ -53,20 +55,20 @@ export function openTornadoSetup({
 			body.append(el('div', { className: 'prob-summary' },
 				el('p', {}, el('b', {}, `${runs.toLocaleString()} runs`),
 					` — one with everything at the model’s values, then each of the `
-					+ `${plan.length.toLocaleString()} sampled inputs at its ${Math.round(low * 100)}th and `
-					+ `${Math.round(high * 100)}th percentile.`),
+					+ `${plan.length.toLocaleString()} sampled inputs at its ${ordinal(percentOf(low))} and `
+					+ `${ordinal(percentOf(high))} percentile.`),
 				total
 					? el('p', {}, 'One integration took ', el('b', {}, howLong(lastSolveMs)),
 						', so this is about ', el('b', { className: total > 30 * 60 * 1000 ? 'is-bad' : '' }, howLong(total)),
 						cores > 1 ? ` over ${cores} cores.` : '.')
 					: el('p', { className: 'hint' }, 'Run the model once first and this will say how long it is likely to take.')));
 			const pctRow = (label, get, set) => {
-				const input = el('input', { type: 'text', className: 'mono', value: String(Math.round(get() * 100)) });
+				const input = el('input', { type: 'text', className: 'mono', value: String(percentOf(get())) });
 				input.addEventListener('change', () => {
-					const v = Number(input.value) / 100;
-					if (Number.isFinite(v) && v > 0 && v < 1) { set(v); modal.refresh(); } else input.value = String(Math.round(get() * 100));
+					const v = typedNumber(input.value) / 100;
+					if (v > 0 && v < 1) { set(v); modal.refresh(); } else input.value = String(percentOf(get()));
 				});
-				return el('div', { className: 'pdf-row' }, el('label', {}, label), input, el('span', { className: 'unit' }, '%'));
+				return el('div', { className: 'pdf-row has-unit' }, el('label', {}, label), input, el('span', { className: 'unit' }, '%'));
 			};
 			body.append(pctRow('Low percentile', () => low, (v) => { low = v; }));
 			body.append(pctRow('High percentile', () => high, (v) => { high = v; }));
@@ -113,7 +115,7 @@ export function openTornadoResult({ outputs = [], t, table, points, timeUnit = '
 		wide: true,
 		title: () => `Tornado for ${view.outputs[view.table.index] ?? ''}`,
 		subtitle: () => `${view.points.toLocaleString()} runs — each input at its `
-			+ `${Math.round(swing.low * 100)}th and ${Math.round(swing.high * 100)}th percentile, the rest held`,
+			+ `${ordinal(percentOf(swing.low))} and ${ordinal(percentOf(swing.high))} percentile, the rest held`,
 		onClose,
 		build: (body) => {
 			const { table: tb } = view;

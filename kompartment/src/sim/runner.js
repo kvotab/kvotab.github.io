@@ -8,6 +8,7 @@
 
 import { Project } from '../domain/project.js';
 import { switchTimes } from '../domain/switchtimes.js';
+import { withTimes } from '../domain/timeseries.js';
 import {
 	derivedBlocks, reduce as reduceDerived, derivedUnit as derivedUnitFor, isSeries as derivedIsSeries,
 } from '../domain/derived.js';
@@ -156,6 +157,20 @@ export function jumpsOf(system) {
 }
 
 /**
+ * What a run has a parameter at, by its name: the number in its slot, which a
+ * realisation, a tornado's point or an optimiser has moved from the model's.
+ * Null for one that holds a value for each index of a list, and for a name that
+ * is no parameter of this build.
+ */
+function valuesOf(system) {
+	let base = null;
+	return (name) => {
+		base ??= new Map(system.layout.parameters.filter((p) => p.width === 1).map((p) => [p.name, p.base]));
+		return base.has(name) ? system.parameterValues[base.get(name)] : null;
+	};
+}
+
+/**
  * @param {object|Project} input  project JSON or a Project
  * @param {object} [opts] { onProgress(fraction), signal }
  * @param {object} [opts.equations]  a system of equations standing over the
@@ -206,7 +221,10 @@ export function run(input, opts = {}) {
 	// the truth halfway. See `onStage` in ../worker/sim-worker.js.
 	opts.onStage?.('solving');
 
-	const grid = project.timeGrid();
+	// `alsoAt`: times to report beside the grid's own, for a caller that reads
+	// the results at them. The solver answers at any time out of its own
+	// interpolant, so one more changes none of its steps.
+	const grid = opts.alsoAt?.length ? withTimes(project.timeGrid(), opts.alsoAt) : project.timeGrid();
 	const y0 = opts.equations?.y0 ?? system.initialState();
 
 	const { nstate, states } = system.layout;
@@ -562,7 +580,7 @@ export function run(input, opts = {}) {
 		}
 	}
 	const inside = (t) => t > span[0] && t < span[span.length - 1];
-	const breaks = [...new Set([...switchTimes(project), ...jumps.map((j) => j.at)])]
+	const breaks = [...new Set([...switchTimes(project, valuesOf(system)), ...jumps.map((j) => j.at)])]
 		.filter(inside).sort((a, b) => a - b);
 	// What happens to the state at a corner: every jump that falls there,
 	// applied to a copy so that the row reported *at* the corner is the one

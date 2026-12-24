@@ -90,6 +90,27 @@ class Running(unittest.TestCase):
         self.assertEqual(release[at - 1], 0.0)
         self.assertTrue(np.all(release[at + 1:] < release[at]))
 
+    def test_a_realisation_restarts_at_the_times_it_drew(self) -> None:
+        # The year a source opens is drawn, and the switch times name it: 100 a year for five
+        # years, and nothing leaves. The solver restarts where this realisation opens. Restarted
+        # at the model's own year it steps over the source, and every realisation holds nothing.
+        m = kp.Model.new('Drawn')
+        m.simulation.update(end_time=1000, output_points=11, spacing='linear', rtol=1e-6, abstol=1e-9, solver='ndf')
+        m.add_parameter('t_on', 400)
+        m.add_expression('t_off', 't_on + 5')
+        m.add_compartment('Lake')
+        m.add_inflow('Lake', 'if(time > t_on, if(time <= t_off, 100, 0), 0)', name='Leak')
+        m['t_on'].distribution = kp.distributions.uniform(100, 900)
+        m.simulation.switch_times = ['t_on', 't_off']
+        for tornado in (None, {'low': 0.1, 'high': 0.9}):
+            r = m.run_probabilistic(6, seed=3, compiled=False, tornado=tornado)
+            held = np.asarray(r.realisations('Lake'))
+            ends = held[:, -1] if held.shape[1] == len(r.t) else held[-1]
+            self.assertGreater(len(ends), 2)
+            np.testing.assert_allclose(ends, 500.0, rtol=1e-4, err_msg=str(tornado))
+        # The model's own year is its own again.
+        self.assertAlmostEqual(m.run(compiled=False)['Lake'][-1] / 500, 1.0, places=4)
+
     def test_which_of_two_rows_at_one_time_is_kept(self) -> None:
         # Two rows within 1e-9 of their time are one row: the one asked for where the other is
         # a step, whichever came first, and the first of two steps or of two times asked for.

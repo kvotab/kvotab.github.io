@@ -54,9 +54,10 @@ export function readingOf(results, target) {
 		return best;
 	}
 	if (target.when === 'end') return v[v.length - 1];
-	// Nearest output time to the one asked for. Interpolating would invent a
-	// value the model never reported, and a target is compared against what
-	// the model says rather than against a line drawn through it.
+	// Nearest output time to the one asked for, which in a search is that time
+	// itself (`alsoAt` in `setUp`). Interpolating would invent a value the
+	// model never reported, and a target is compared against what the model
+	// says rather than against a line drawn through it.
 	const want = Number(target.time);
 	let at = 0;
 	let gap = Infinity;
@@ -234,6 +235,11 @@ function setUp(input, opts) {
 	// optimisation must not leave the system somewhere nobody asked for.
 	const before = vars.map((v) => P[v.slot]);
 
+	// The times the targets name, reported by every run of the search beside
+	// the model's own: what was measured in year 33 is set against year 33, not
+	// against whichever output time is nearest it.
+	const alsoAt = targets.filter((t) => t.when !== 'peak' && t.when !== 'end').map((t) => Number(t.time));
+
 	let lastReadings = null;
 	// `final` is the report's own reading of the best point, which is not
 	// a step of the search and is not stopped: handed the signal, a run with
@@ -243,7 +249,7 @@ function setUp(input, opts) {
 		for (let i = 0; i < vars.length; i++) P[vars[i].slot] = vars[i].space.from(x[i]);
 		system.evaluateInvariant();
 		try {
-			const results = run(project, { system, signal: final ? undefined : opts.signal, onGrid: true });
+			const results = run(project, { system, signal: final ? undefined : opts.signal, onGrid: true, alsoAt });
 			lastReadings = targets.map((t) => readingOf(results, t));
 		} catch {
 			// Not a failure of the optimisation: a corner of the box the

@@ -143,6 +143,10 @@ struct Equations {
 struct RunOptions {
     ProgressFunction on_progress;
     bool on_grid = false;
+    /// Times to report beside the grid's own, for a caller that hands in its system and reads
+    /// the results at them (a calibration's targets): the solver answers at any time out of its
+    /// own interpolant, so one more changes none of its steps.
+    std::vector<double> also_at;
     std::optional<std::string> solver;   // run with this one, whatever the policy says
     RowPool* rows = nullptr;
     /// Far-field layers to hold instead of laying them out, as a split run's parts are given

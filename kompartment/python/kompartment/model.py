@@ -45,6 +45,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optio
 
 from . import decay as _decay
 from .apps import rename_app_index, rename_app_index_list, retarget_app_indexes, retarget_app_names
+from .mentions import rename_mention_list, retarget_mention_indexes, retarget_mentions
 from . import scenes as _scenes
 from .blocks import (
     AGGREGATE_OPERATIONS, DIRECTIONS, EVENT_DEFAULTS, EVENT_EQUATION_KEYS, EXTREMES, FARF_DEFAULTS,
@@ -1653,6 +1654,7 @@ class Model:
                 if isinstance(ix, dict) and old in ix:
                     ix[new] = ix.pop(old)
         rename_app_index_list(self._raw, old, new)
+        rename_mention_list(self._raw, old, new)
 
     def index_list_users(self, name: str) -> List[str]:
         """The lists defined from ``name`` and the blocks indexed by it."""
@@ -1742,16 +1744,21 @@ class Model:
                 self.remove_index(root['name'], index)
                 return
         del lst['indices'][names.index(index)]
-        for b in self._all_raw():
-            if b.get('entries'):
-                b['entries'] = [e for e in b['entries'] if (e.get('index') or {}).get(list_name) != index]
+        # A sub-set cannot keep an index its root has lost, nor a sub-set of that
+        # one, nor a block a value for it there.
+        lost = [list_name]
+        for at in lost:
+            lost.extend(l['name'] for l in self._stored_lists() if l.get('sub_set_of') == at and l['name'] not in lost)
         for other in self._stored_lists():
             other['indices'] = normalise_indices(other.get('indices') or [])
-            if other.get('sub_set_of') == list_name:
+            if other.get('name') in lost:
                 other['indices'] = [i for i in other['indices'] if i['name'] != index]
             m = other.get('mapping')
-            if isinstance(m, dict) and m.get('to') == list_name:
+            if isinstance(m, dict) and m.get('to') in lost:
                 m['pairs'] = [p for p in m.get('pairs') or [] if p.get('to') != index]
+        for b in self._all_raw():
+            if b.get('entries'):
+                b['entries'] = [e for e in b['entries'] if index not in [(e.get('index') or {}).get(n) for n in lost]]
         if lst.get('for_contaminants') or lst.get('for_nuclides'):
             self._sync_nuclides()
             if lst.get('for_contaminants') and isinstance(self._raw.get('half_lives'), dict):
@@ -1770,10 +1777,33 @@ class Model:
             return
         self.remove_index(elements['name'], name)
 
+    def _sharing_indices(self, lst: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """The lists that hold the same indices as this one, itself among them:
+        the list it is a sub-set of, and so on up, and every sub-set of any of
+        them. A material is one material in both material lists."""
+        def role(l: Dict[str, Any]) -> bool:
+            return bool(l.get('for_contaminants') or l.get('for_nuclides'))
+        kin = [lst]
+        before = 0
+        while before != len(kin):
+            before = len(kin)
+            names = {l['name'] for l in kin}
+            above = {l.get('sub_set_of') for l in kin if l.get('sub_set_of')}
+            material = any(role(l) for l in kin)
+            for l in self._stored_lists():
+                if not any(l is k for k in kin) and (l.get('sub_set_of') in names or l.get('name') in above
+                                                     or (material and role(l))):
+                    kin.append(l)
+        for l in kin:
+            l['indices'] = normalise_indices(l.get('indices') or [])
+        return kin
+
     def rename_index(self, list_name: str, old: str, new: str) -> None:
-        """Renames an index everywhere it is written: per-index values, sub-sets,
-        mappings, the live scenario, half-lives, decay pairs and ``X[old]`` in
-        equations (unless another list has an index of that name)."""
+        """Renames an index everywhere it is written: every list that holds it
+        (its sub-sets, and the list it is a sub-set of), per-index values,
+        mappings, the live scenario, half-lives, decay pairs, the series named
+        outside the blocks and ``X[old]`` in equations (unless another list has
+        an index of that name)."""
         lst = self._editable(list_name)
         if old not in [i['name'] for i in lst['indices']]:
             raise EditError(f"'{old}' is not in '{list_name}'")
@@ -1783,15 +1813,12 @@ class Model:
         if to == old:
             return
         self._check_index_name(to, list_name)
-        material_roles = bool(lst.get('for_contaminants') or lst.get('for_nuclides'))
-        kin = ([l for l in self._stored_lists() if l.get('for_contaminants') or l.get('for_nuclides')]
-               if material_roles else [lst])
-        kin_names = {l['name'] for l in kin}
+        kin = self._sharing_indices(lst)
+        kin_names = {l['name']: None for l in kin}
+        material_roles = any(l.get('for_contaminants') or l.get('for_nuclides') for l in kin)
         for l in kin:
-            if l is not lst and to in [index_name(i) for i in l.get('indices') or []]:
+            if to in [i['name'] for i in l['indices']]:
                 raise EditError(f"'{l['name']}' already has an index called '{to}'")
-        if to in [i['name'] for i in lst['indices']]:
-            raise EditError(f"'{list_name}' already has an index called '{to}'")
         for l in kin:
             l['indices'] = [({**i, 'name': to} if i.get('name') == old else i) if isinstance(i, dict)
                             else (to if i == old else i) for i in l.get('indices') or []]
@@ -1808,24 +1835,20 @@ class Model:
                         if ix.get(n) == old:
                             ix[n] = to
         rename_app_index(self._raw, kin_names, old, to)
+        self._mention_indexes({n: {old: to} for n in kin_names})
         for other in self._stored_lists():
-            if other['name'] in kin_names:
-                continue
-            if other.get('sub_set_of') in kin_names:
-                for i in other.get('indices') or []:
-                    if isinstance(i, dict) and i.get('name') == old:
-                        i['name'] = to
             m = other.get('mapping')
             if isinstance(m, dict) and m.get('to') in kin_names:
                 for p in m.get('pairs') or []:
                     if p.get('to') == old:
                         p['to'] = to
-        m = lst.get('mapping')
-        if isinstance(m, dict):
-            for p in m.get('pairs') or []:
-                if p.get('from') == old:
-                    p['from'] = to
-        if lst.get('for_scenarios') and self._raw.get('scenario') == old:
+        for l in kin:
+            m = l.get('mapping')
+            if isinstance(m, dict):
+                for p in m.get('pairs') or []:
+                    if p.get('from') == old:
+                        p['from'] = to
+        if any(l.get('for_scenarios') for l in kin) and self._raw.get('scenario') == old:
             self._raw['scenario'] = to
         if material_roles:
             self._sync_nuclides()
@@ -2071,11 +2094,19 @@ class Model:
     def decay_chains(self) -> List[Tuple[str, str, float]]:
         """The decay pairs in force, ``(parent, daughter, branching)``: the
         model's own when it states them, otherwise the ones ICRP 107 gives the
-        materials it carries (:func:`kompartment.decay.default_chains`)."""
+        materials it carries (:func:`kompartment.decay.default_chains`).
+
+        Worked out as a run works them out: through a nuclide that is switched
+        off, as through one the model does not have, and not through one that
+        outlives ``simulation['decay_ceiling']``. The first edit of a pair
+        writes these down."""
         own = self._raw.get('chains')
         if _decay.chains_stated(own):
             return [(p[0], p[1], p[2] if len(p) > 2 else 1) for p in own]
-        return _decay.default_chains(self.materials)
+        lst = self._material_list_raw()
+        names = IndexList(self, lst).enabled_indices if lst else self.materials
+        ceiling = _js_number((self._raw.get('simulation') or {}).get('decay_ceiling'))
+        return _decay.default_chains(names, ceiling if ceiling > 0 else math.inf)
 
     @property
     def has_own_chains(self) -> bool:
@@ -3319,6 +3350,9 @@ class Model:
             where = new_system_of(n, None)
             return where if where and where != n else None
         retarget_app_names(self._raw, app_name_of)
+        # And so do the lists of names the model keeps outside its blocks: after
+        # the indices, which are read against the lists of the block a text names,
+        # while the blocks still have the names they had.
         moves: Dict[str, Dict[str, str]] = {}
         for collection, list_name in (('compartments', COMPARTMENT_LIST), ('transfers', TRANSFER_LIST)):
             m = {}
@@ -3330,6 +3364,18 @@ class Model:
             if m:
                 moves[list_name] = m
         self._retarget_block_indexes(moves)
+        retarget_mentions(self._raw, app_name_of)
+
+    def _mention_indexes(self, moves: Mapping[str, Mapping[str, str]]) -> None:
+        """Index renames followed into what names a series outside the blocks."""
+        def dims_of(name: str) -> Optional[List[str]]:
+            b = next((b for b in self._all_raw() if qualified_name(b) == name), None)
+            return None if b is None else self._effective_dims(b)
+
+        def indices_of(name: str) -> List[str]:
+            lst = self._list_any(name)
+            return [index_name(i) for i in (lst or {}).get('indices') or []]
+        retarget_mention_indexes(self._raw, moves, dims_of, indices_of)
 
     def _retarget_block_indexes(self, moves: Dict[str, Dict[str, str]]) -> None:
         if not any(moves.values()):
@@ -3352,6 +3398,7 @@ class Model:
                     if was is not None and was in m:
                         ix[list_name] = m[was]
         retarget_app_indexes(self._raw, moves)
+        self._mention_indexes(moves)
         if not any(written.values()):
             return
         mapping = written.get

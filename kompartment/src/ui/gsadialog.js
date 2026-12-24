@@ -18,6 +18,7 @@ import { howLong } from './probdialog.js';
 import { inputName, paintCurves, readingRows, runsFoot, endpointsRow, setupFoot } from './sensdialog.js';
 import { coresRow } from './cores.js';
 import { dialogInfo } from './dialoginfo.js';
+import { typedNumber } from './readnum.js';
 
 /**
  * @param {object} opts
@@ -80,7 +81,7 @@ export function openGsaSetup({
 				} else {
 					input = el('input', { type: 'text', className: 'mono', value: String(o[key]), spellcheck: false });
 					input.addEventListener('change', () => {
-						const v = Number(input.value);
+						const v = typedNumber(input.value);
 						if (Number.isFinite(v)) o[key] = kind === 'int' ? Math.round(v) : v;
 						modal.refresh();
 					});
@@ -90,7 +91,7 @@ export function openGsaSetup({
 
 			const seedBox = el('input', { type: 'text', className: 'mono', value: String(seed), spellcheck: false });
 			seedBox.addEventListener('change', () => {
-				const v = Math.round(Number(seedBox.value));
+				const v = Math.round(typedNumber(seedBox.value));
 				if (Number.isFinite(v)) seed = v;
 				modal.refresh();
 			});

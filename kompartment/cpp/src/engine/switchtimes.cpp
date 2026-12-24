@@ -134,14 +134,16 @@ double evaluate_tree(const TNode& t, double T, double T0, double T1) {
     }
 }
 
-std::optional<double> constant_value(const Project& project, const Json& block, const std::string& kind, const std::set<std::string>& seen) {
+std::optional<double> constant_value(const Project& project, const Json& block, const std::string& kind, const std::set<std::string>& seen,
+                                     const HeldValue& held) {
     if (block.is_null()) return std::nullopt;
     std::vector<std::string> dims = strings_of(block.get("index_lists"));
     if (kind == "parameter") {
         Json raw = constant_entry(project, block, "value", dims);
         // `Number()` of a value that is there, its text by JavaScript's grammar; a value that is
         // not -- or an index other than the scenarios' -- is not known before the run.
-        double v = raw.is_null() ? std::numeric_limits<double>::quiet_NaN() : js_number_of(raw);
+        std::optional<double> now = held && !raw.is_null() ? held(qualified_name(block)) : std::nullopt;
+        double v = now ? *now : raw.is_null() ? std::numeric_limits<double>::quiet_NaN() : js_number_of(raw);
         return std::isfinite(v) ? std::optional<double>(v) : std::nullopt;
     }
     if (kind != "expression") return std::nullopt;
@@ -177,7 +179,7 @@ std::optional<double> constant_value(const Project& project, const Json& block, 
         auto target = find(*q);
         std::set<std::string> deeper = seen;
         deeper.insert(own);
-        std::optional<double> v = constant_value(project, *target.first, target.second, deeper);
+        std::optional<double> v = constant_value(project, *target.first, target.second, deeper, held);
         if (!v) {
             ok = false;
             return k_leaf(0.0);
@@ -201,7 +203,7 @@ std::optional<double> constant_value(const Project& project, const Json& block, 
     return std::isfinite(v) ? std::optional<double>(v) : std::nullopt;
 }
 
-std::optional<double> resolve_switch_time(const Project& project, const Json& entry) {
+std::optional<double> resolve_switch_time(const Project& project, const Json& entry, const HeldValue& held) {
     if (entry.is_number()) {
         double v = entry.as_double();
         return std::isfinite(v) ? std::optional<double>(v) : std::nullopt;
@@ -212,13 +214,13 @@ std::optional<double> resolve_switch_time(const Project& project, const Json& en
     for (const auto& [collection, kind] : {std::pair<const char*, const char*>{"parameters", "parameter"}, {"expressions", "expression"}})
         for (const Json& b : project.blocks_of(collection))
             if (qualified_name(b) == name) {
-                std::optional<double> v = constant_value(project, b, kind);
+                std::optional<double> v = constant_value(project, b, kind, {}, held);
                 return (v && std::isfinite(*v)) ? v : std::nullopt;
             }
     return std::nullopt;
 }
 
-std::vector<double> switch_times(const Project& project) {
+std::vector<double> switch_times(const Project& project, const HeldValue& held) {
     double start = project.start_time(), end = project.end_time();
     std::set<double> out;
     auto consider = [&](const std::optional<double>& v) {
@@ -226,14 +228,14 @@ std::vector<double> switch_times(const Project& project) {
     };
     const Json& declared = project.simulation.get("switch_times");
     if (declared.is_array())
-        for (const Json& entry : declared.arr()) consider(resolve_switch_time(project, entry));
+        for (const Json& entry : declared.arr()) consider(resolve_switch_time(project, entry, held));
     for (const Json& w : project.blocks_of("waste_packages")) {
         const Json& failure = w.get("failure");
         std::vector<std::string> keys;
         if (failure == "at") keys = {"fail_at"};
         else if (failure == "uniform") keys = {"fail_from", "fail_to"};
         else if (failure == "exponential" || failure == "weibull") keys = {"fail_start"};
-        for (const auto& key : keys) consider(resolve_switch_time(project, w.get(key)));
+        for (const auto& key : keys) consider(resolve_switch_time(project, w.get(key), held));
     }
     for (const Json& d : project.blocks_of("events")) {
         // One a trigger sets off has no corner known before the run.
@@ -241,7 +243,7 @@ std::vector<double> switch_times(const Project& project) {
         std::vector<std::string> keys;
         if (timing == "poisson") keys = {"from", "until"};
         else if (!(timing == "trigger")) keys = {"at"};
-        for (const auto& key : keys) consider(resolve_switch_time(project, d.get(key)));
+        for (const auto& key : keys) consider(resolve_switch_time(project, d.get(key), held));
     }
     return std::vector<double>(out.begin(), out.end());
 }

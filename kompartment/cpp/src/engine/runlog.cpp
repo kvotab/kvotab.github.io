@@ -292,6 +292,14 @@ std::vector<std::string> run_log_lines(Results& res, const RunLogOptions& option
 
 std::string run_log(Results& res, const RunLogOptions& options) { return join(run_log_lines(res, options), "\n"); }
 
+/** A percentile by its name, from the probability: `5th`, `2.5th`, `1st`. */
+static std::string percentile_name(double p) {
+    const double percent = round_half_up(p * 1e6) / 1e4;
+    const double tens = std::fmod(percent, 100), ones = std::fmod(percent, 10);
+    const bool teen = tens >= 11 && tens <= 13;
+    return js_text(percent) + (teen ? "th" : ones == 1 ? "st" : ones == 2 ? "nd" : ones == 3 ? "rd" : "th");
+}
+
 std::vector<std::string> probabilistic_log_lines(const ProbabilisticResults& prob) {
     const Json& s = prob.stats;
     const bool tornado = s.has("tornado") && !s.get("tornado").is_null();
@@ -302,9 +310,8 @@ std::vector<std::string> probabilistic_log_lines(const ProbabilisticResults& pro
         out.push_back("  seed: " + js_text(s.get("seed")) + ", sampling: " + (latin.is_bool() && !latin.as_bool() ? "independent draws" : "Latin hypercube"));
     } else {
         const Json& t = s.get("tornado");
-        std::string low = js_text(round_half_up(100 * t.get("low").as_double()));
-        std::string high = js_text(round_half_up(100 * t.get("high").as_double()));
-        out.push_back("  swung to the " + low + "th and " + high + "th percentiles");
+        out.push_back("  swung to the " + percentile_name(t.get("low").as_double()) + " and " + percentile_name(t.get("high").as_double()) +
+                      " percentiles");
     }
     // `"$(v)"` of what the statistics hold: a count, or what the design said.
     auto text = [](const Json& v) { return v.is_string() ? v.as_string() : js_text(v); };

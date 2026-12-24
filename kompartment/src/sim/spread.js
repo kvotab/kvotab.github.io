@@ -99,6 +99,31 @@ export function chanceOver(values, times, iterations, limit, mask = null) {
 }
 
 /**
+ * How many realisations are over a limit at some time, and of how many: those
+ * that ran, as in `chanceOver`.
+ *
+ * @returns {Float64Array} `[over, of]`
+ */
+export function everOver(values, times, iterations, limit, mask = null) {
+	let over = 0;
+	let ran = 0;
+	for (let i = 0; i < iterations; i++) {
+		if (mask && !mask[i]) continue;
+		let has = false;
+		let goes = false;
+		for (let j = 0; j < times && !goes; j++) {
+			const v = values[i * times + j];
+			if (!Number.isFinite(v)) continue;
+			has = true;
+			goes = v > limit;
+		}
+		if (has) ran++;
+		if (goes) over++;
+	}
+	return Float64Array.of(over, ran);
+}
+
+/**
  * One series of a sample added into a running sum, realisation by realisation
  * and time by time: what a shape of a scene holds in each realisation is the
  * sum of its series, as it is in a run (`shapeValues` in
@@ -129,11 +154,13 @@ export function overVolume(sum, volume) {
 
 /**
  * One statistic of a series of a sample at each time, by name: the `mean`, the
- * percentile `q` (`quantiles`), or the chance of being `over` the `limit`.
+ * percentile `q` (`quantiles`), or the chance of being `over` the `limit`. And
+ * one that is of no one time: how many are `ever` over it, and of how many.
  */
 export function sampleStatistic(values, times, iterations, { which, q, limit }, mask = null) {
 	if (which === 'mean') return meanOf(values, times, iterations, mask);
 	if (which === 'over') return chanceOver(values, times, iterations, Number(limit), mask);
+	if (which === 'ever') return everOver(values, times, iterations, Number(limit), mask);
 	return quantiles(values, times, iterations, [Number.isFinite(q) ? q : 0.5], mask)[0].y;
 }
 

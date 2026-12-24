@@ -686,7 +686,7 @@ async def main():
             menu = json.loads(await ev(MENU))
             await key('Escape')
             check(menu and menu['headings'] == ['The picture', 'The run']
-                  and menu['items'] == [[k, False, ''] for k in ('SVG', 'PNG', 'JPEG')] + [[k, True, 'after a run'] for k in ('Animation (GIF)', 'For ParaView', 'For Tecplot')]
+                  and menu['items'] == [[k, False, ''] for k in ('SVG', 'PNG', 'JPEG', 'Copy as picture')] + [[k, True, 'after a run'] for k in ('Animation (GIF)', 'For ParaView', 'For Tecplot')]
                   and not await ev("!!document.querySelector('.menu-layer .menu-panel')"),
                   'before a run Save offers %s' % menu)
             await click(IN % '.appd-scene-tab[data-scene="Scene 1"]')
@@ -852,7 +852,7 @@ async def main():
                 title: (t.match(/<title>([^<]*)<\\/title>/) ?? [])[1] ?? null, texts: [...t.matchAll(/<text[^>]*>([^<]*)<\\/text>/g)].map((m) => m[1]) }); })()"""))
             s = await strip(VIEW)
             check(menu['headings'] == ['The picture', 'The run']
-                  and menu['items'] == [[k, False, ''] for k in ('SVG', 'PNG', 'JPEG', 'Animation (GIF)', 'For ParaView', 'For Tecplot')],
+                  and menu['items'] == [[k, False, ''] for k in ('SVG', 'PNG', 'JPEG', 'Copy as picture', 'Animation (GIF)', 'For ParaView', 'For Tecplot')],
                   'with a run on the picture Save offers %s' % menu)
             check(saved['name'] == 'From the repository to the well - scene.svg' and saved['type'] == 'image/svg+xml'
                   and saved['head'].startswith('<?xml') and '<svg' in saved['head'],

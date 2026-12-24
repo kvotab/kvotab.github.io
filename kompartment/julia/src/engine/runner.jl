@@ -96,6 +96,24 @@ function non_negative_states(project::Project, sys::System)
     return out
 end
 
+"""What a run has a parameter at, by its name: the number in its slot, which a realisation, a tornado's point or
+an optimiser has moved from the model's. `nothing` for one that holds a value for each index of a list, and for
+a name that is no parameter of this build."""
+function values_of(sys::System)
+    at = Dict{String,Int}()
+    known = false
+    return name -> begin
+        if !known
+            for p in sys.builder.param_layout
+                p.width == 1 && (at[p.name] = p.base)
+            end
+            known = true
+        end
+        i = get(at, name, -1)
+        return i < 0 ? nothing : sys.P[i+1]
+    end
+end
+
 """Every jump the state makes in a run: `(jump, at)`."""
 function jumps_of(sys::System)
     out = Tuple{JumpSpec,Float64}[]
@@ -179,7 +197,10 @@ default), and `stats["split"]` says what was done. `layers` are far-field
 layers to hold instead of laying them out, as a split run's parts are given
 the whole model's (`whole_layers`). `rows` (a `RowPool`) is where the solver
 records its output, used again by the next run given it: the caller reads a
-run's series before it starts another.
+run's series before it starts another. `also_at` are times to report beside the
+grid's own, for a caller that hands in its `system` and reads the results at
+them (a calibration's targets): the solver answers at any time out of its own
+interpolant, so one more changes none of its steps.
 
 `equations` is a system of equations standing over the model's own,
 integrated by this run's machinery in its place (Python's `equations`, and
@@ -195,7 +216,7 @@ matrix Newton iterates with: see solvers/ndf.jl).
 """
 function run_project(project::Project; system::Union{Nothing,System}=nothing, on_progress=nothing, on_grid::Bool=false,
                      threads=nothing, nest::Bool=true, layers=nothing, solver::Union{Nothing,String}=nothing,
-                     rows::Union{Nothing,RowPool}=nothing, equations=nothing)
+                     rows::Union{Nothing,RowPool}=nothing, equations=nothing, also_at=())
     system === nothing && equations === nothing && return run_whole_or_split(project; on_progress, on_grid, threads, nest)
     system === nothing && (system = build_system(project))
     t0 = time()
@@ -210,7 +231,7 @@ function run_project(project::Project; system::Union{Nothing,System}=nothing, on
         farfield_restart!(F)
     end
     build_ms = 1000 * (time() - t0)
-    grid = time_grid(project)
+    grid = isempty(also_at) ? time_grid(project) : with_times(time_grid(project), also_at)
     y0 = equations === nothing ? initial_state(sys) : equations.y0
     check_initial_state(sys, y0)
     nstate = sys.nstate
@@ -307,7 +328,7 @@ function run_project(project::Project; system::Union{Nothing,System}=nothing, on
         end
     end
     inside(t) = span[1] < t < span[end]
-    breaks = sort!(unique([b for b in [switch_times(project); [at for (_, at) in jumps]] if inside(b)]))
+    breaks = sort!(unique([b for b in [switch_times(project, values_of(sys)); [at for (_, at) in jumps]] if inside(b)]))
     jumped = Ref(0)
     function jump_at(t, y)
         due = [j for (j, at) in jumps if at == t]

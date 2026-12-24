@@ -15,9 +15,9 @@
  *
  * The mapping is deliberately lossy and says so. Ecolego's data model has
  * around thirty block types and a great deal of presentation state; this tool
- * implements five block types. Anything else is skipped and listed in the
- * report, so the result is either usable or explicitly incomplete -- never
- * silently wrong.
+ * has an equivalent for the ones in `SUPPORTED` below. Anything else is
+ * skipped and listed in the report, so the result is either usable or
+ * explicitly incomplete -- never silently wrong.
  *
  * Two container formats are accepted:
  *   - a ZIP archive with model.xml at its root (Ecolego 6)

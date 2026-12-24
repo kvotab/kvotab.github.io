@@ -134,6 +134,21 @@ const EXAMPLES = joinpath(@__DIR__, "..", "..", "..", "examples")
         end
     end
 
+    @testset "the decay pairs a model names are the ones its run uses" begin
+        in_a_run(m) = (d = K.decay_model(K.project(m)); Set((d.names[p.index+1], n) for (n, ps) in zip(d.names, d.parents) for p in ps))
+        shown(m) = Set((p[1], p[2]) for p in K.decay_chains(m))
+        m = K.Model(K.parse_json("""{"name": "Off", "nuclides": ["U-238", "U-234", "Th-230", "Cs-137", "Ba-137m"]}"""))
+        K.set_index_enabled!(m, "Radionuclides", "U-234", false)
+        @test shown(m) == Set([("U-238", "Th-230"), ("Cs-137", "Ba-137m")]) == in_a_run(m)
+        K.set_decay_ratio!(m, "Cs-137", "Ba-137m", 0.9)
+        @test shown(m) == Set([("U-238", "Th-230"), ("Cs-137", "Ba-137m")]) == in_a_run(m)
+        m = K.Model(K.parse_json("""{"name": "Sink", "nuclides": ["U-236", "Ra-228", "Cs-137", "Ba-137m"],
+            "simulation": {"decay_ceiling": 1e10}}"""))
+        @test shown(m) == Set([("Cs-137", "Ba-137m")]) == in_a_run(m)
+        K.set_decay_ratio!(m, "Cs-137", "Ba-137m", 0.9)
+        @test shown(m) == Set([("Cs-137", "Ba-137m")]) == in_a_run(m)
+    end
+
     @testset "an empty chain list means no decay chains, as the application reads it" begin
         raw = K.parse_json("""{"name": "No chains", "nuclides": ["Sr-90", "Y-90"], "chains": [],
             "simulation": {"end_time": 100, "output_points": 5}, "compartments": [{"name": "Soil", "initial": "1"}]}""")

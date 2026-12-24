@@ -430,7 +430,8 @@ test('a slider’s track and a dial’s needle, on either scale', async () => {
 	assert(W.gaugeFraction(1e-4, 1e-6, 1e-2, 'log') === 0.5 && W.gaugeFraction(5, 0, 10, 'linear') === 0.5);
 	assert(W.gaugeFraction(-1, 1e-6, 1e-2, 'log') === 0 && W.gaugeFraction(99, 0, 10) === 1);
 	assert(W.fmtNumber(1.23456e-5) === '1.235e-5' && W.fmtNumber(0.5) === '0.5' && W.fmtNumber(NaN) === '—');
-	assert(W.parseNumber(' 2e-3 ') === 0.002 && W.parseNumber('−1') === -1 && W.parseNumber('x') === null && W.parseNumber('') === null);
+	const { readNumber } = await import('../src/ui/readnum.js');
+	assert(readNumber(' 2e-3 ') === 0.002 && readNumber('−1') === -1 && readNumber('0,25') === 0.25 && readNumber('x') === null && readNumber('') === null);
 });
 
 test('a dial’s fill runs along its track, however far round it goes', async () => {

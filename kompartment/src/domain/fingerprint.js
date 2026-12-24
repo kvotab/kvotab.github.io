@@ -19,10 +19,13 @@
  * may still cost a re-solve -- which is what happened for every edit before
  * any of this existed. The other error, reporting a model unchanged when its
  * states have moved, leaves a wrong curve on the screen looking like a right
- * one, and nothing downstream catches it. Two of those got through review:
- * `transports`, which is a flag on the side rather than a block, and a
- * `systems=` line that turned out to record only how many sub-systems there
- * were. Both have tests now.
+ * one, and nothing downstream catches it. Those that got through were all of
+ * one kind, something beside the blocks: `transports`, a flag; a `systems=`
+ * line that recorded only how many sub-systems there were; the scenario chosen,
+ * the half-lives and the decay pairs, of which the last two were asked for by
+ * the file's names from a `Project` that has its own; and three settings. So
+ * there is one test over all of it, which edits a model in every way there is
+ * and compares what moved with what the run made of it.
  *
  * Its own file rather than a region of edit.js, which is where it was written:
  * the reasoning above is the whole of what this is, and it deserves to be read
@@ -36,6 +39,7 @@ import { EQUATION_FIELDS, EVENT_FIELDS, RECORDER_COLLECTION, REMEMBERING_KINDS }
 import { FARF_EQUATION_KEYS } from './farfield.js';
 import { WASTE_EQUATION_KEYS } from './wastepackage.js';
 import { DIS_EQUATION_KEYS } from './disruption.js';
+import { switchTimes } from './switchtimes.js';
 import { blockNames, allBlocks, functionLocals } from './blocks.js';
 import * as tr from './transport.js';
 
@@ -82,6 +86,13 @@ const SOLVE_SETTINGS = [
 	// which agrees with the whole to within the tolerance and not to the last
 	// digit. See ../sim/partition.js.
 	'split',
+	// Where the solver is restarted -- a source it would otherwise step over
+	// is there or not -- and how seldom the rates that follow the clock alone
+	// are worked out.
+	'switch_times', 'min_change_time',
+	// The half-life above which a daughter outside the model is an end: it
+	// decides which decay pairs there are.
+	'decay_ceiling',
 ];
 
 /**
@@ -330,7 +341,16 @@ export function integrationFingerprint(project) {
 	// their own decay constants into every compartment's derivative.
 	parts.push(`lists=${JSON.stringify(project.index_lists ?? null)}`);
 	parts.push(`nuclides=${JSON.stringify(project.nuclides ?? null)}`);
-	parts.push(`halflives=${JSON.stringify(project.half_lives ?? null)}`);
+	// By the names a `Project` has for them, and then by the file's: asked for
+	// only by the file's, both were nothing whatever the model said.
+	parts.push(`halflives=${JSON.stringify(project.halfLivesOverride ?? project.half_lives ?? null, canonical)}`);
+	parts.push(`chains=${JSON.stringify(project.chainsOverride ?? project.chains ?? null)}`);
+	// Which scenario it is a run of. The values of all of them are in the
+	// blocks, and which are read is said here and nowhere else.
+	parts.push(`scenario=${JSON.stringify(project.scenario ?? null)}`);
+	// The corners as the numbers they come to. The list may name a parameter
+	// that no rate reads, which is then on no chain below.
+	parts.push(`corners=${JSON.stringify(switchTimes(project))}`);
 	// The sub-systems, by path, and which of them are switched off.
 	//
 	// This used to read `(project.systems ?? []).map((s) => [qualifiedName(s),

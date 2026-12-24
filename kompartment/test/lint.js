@@ -15,6 +15,7 @@
  *   6. No bare browser storage.     `localStorage` is reached through
  *                                   ui/browserstore.js, which never throws.
  *   7. No raw control characters.   Written as escapes, so the file is text.
+ *   8. No boxes of the browser's.   The page asks with ui/ask.js.
  *
  * Rule 4 is the one with a scar. `state.prob` was created by assignment and
  * never appeared in the literal, so the reset list in `setModel` -- which was
@@ -144,6 +145,12 @@ const RULES = [
 		raw: true,
 		find: /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,
 		say: (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`,
+	},
+	{
+		name: 'no-native-boxes',
+		why: 'The browser\'s own boxes stop the page, hold one line, and are gone '
+			+ 'before the answer has been looked at. Ask with ui/ask.js.',
+		find: /(?<![.\w$])(alert|confirm|prompt)\s*\(|\b(window|globalThis)\.(alert|confirm|prompt)\b/g,
 	},
 ];
 

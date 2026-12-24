@@ -1440,7 +1440,7 @@ async def run(http_port, cdp_port):
             await settled()
             on_screen = await pixels(VIEW, places)
             check(menu and menu['headings'] == ['The picture', 'The run']
-                  and menu['items'] == [[k, False, ''] for k in ('PNG', 'JPEG', 'Animation (GIF)', 'For ParaView', 'For Tecplot')],
+                  and menu['items'] == [[k, False, ''] for k in ('PNG', 'JPEG', 'Copy as picture', 'Animation (GIF)', 'For ParaView', 'For Tecplot')],
                   'under a picture in three dimensions with a run on it Save offers %s' % menu)
             check(saved.get('name') == 'From the repository to the well - scene.png' and saved.get('type') == 'image/png'
                   and saved.get('size') == [2 * s['size'][0], 2 * (s['size'][1] + 20)],
@@ -2049,7 +2049,7 @@ async def run(http_port, cdp_port):
             await click(PICK % json.dumps('PNG'))
             await asyncio.sleep(0.6)
             nothing = await ev('window.__blob === null')
-            check(menu and menu['items'] == [[k, False, ''] for k in ('PNG', 'JPEG', 'Animation (GIF)', 'For ParaView', 'For Tecplot')] and nothing,
+            check(menu and menu['items'] == [[k, False, ''] for k in ('PNG', 'JPEG', 'Copy as picture', 'Animation (GIF)', 'For ParaView', 'For Tecplot')] and nothing,
                   'with no WebGL 2 Save offers %s and makes a file of the picture: %s' % (menu, not nothing))
             # No moving picture of a picture that cannot be drawn: the strip says so. The scene's own files are made as ever.
             await click(VIEW + ".querySelector('.scene-save')")

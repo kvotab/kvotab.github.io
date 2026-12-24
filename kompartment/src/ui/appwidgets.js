@@ -24,6 +24,7 @@ import { renderMarkdown } from './markdown.js';
 import { SceneView } from './sceneview.js';
 import { ProfileView } from './profileview.js';
 import { cssZoom } from './canvasparts.js';
+import { readNumber } from './readnum.js';
 import { readScenes, findScene } from '../domain/scenes.js';
 import {
 	COMPONENTS, STATISTICS, SINGLE_SERIES, CURVES, CONTAINER_TYPES, statistic, valueAt, tableTimes, tableRows, stackOrder,
@@ -109,14 +110,6 @@ export function fmtNumber(v, digits = 4) {
 	const n = Number(v.toPrecision(Math.min(12, Math.max(1, digits))));
 	if (Math.abs(n) >= 1e5 || Math.abs(n) < 1e-3) return n.toExponential().replace('e+', 'e');
 	return String(n);
-}
-
-/** A number typed into a box: plain or exponent notation; null for anything else. */
-export function parseNumber(text) {
-	const s = String(text ?? '').trim().replace(/−/g, '-');
-	if (!s) return null;
-	const n = Number(s);
-	return Number.isFinite(n) ? n : null;
 }
 
 // --- slider arithmetic ----------------------------------------------------------------
@@ -326,7 +319,7 @@ function slider(c, ctx) {
 	});
 	range.addEventListener('change', () => ctx.set(c.target, sliderValue(c, Number(range.value), steps), true, c.id));
 	box.addEventListener('change', () => {
-		const v = parseNumber(box.value);
+		const v = readNumber(box.value);
 		if (v == null) { show(); return; }
 		ctx.set(c.target, v, true, c.id);
 		show();
@@ -356,7 +349,7 @@ function numberField(c, ctx) {
 		if (document.activeElement !== box) box.value = Number.isFinite(v) ? fmtNumber(v, 8) : '';
 	};
 	box.addEventListener('change', () => {
-		let v = parseNumber(box.value);
+		let v = readNumber(box.value);
 		if (v == null) { show(); return; }
 		if (c.min != null) v = Math.max(c.min, v);
 		if (c.max != null) v = Math.min(c.max, v);

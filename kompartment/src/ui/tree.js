@@ -28,7 +28,7 @@ import { blockIcon, sampleMark } from './icons.js';
 import { symbolNodes, symbolText } from './symbol.js';
 import { hasSymbol } from '../domain/symbol.js';
 import { summarise } from './summary.js';
-import { el, treeRow, openInAnswer } from './parts.js';
+import { el, svg, treeRow, openInAnswer } from './parts.js';
 import { paintSwatch } from './chart.js';
 
 /** The last block the tree scrolled to, so it only chases a *new* selection. */
@@ -74,6 +74,19 @@ const INDEX_ROWS = 1000;
 
 /** The key the Endpoints section is opened and closed by. */
 const ENDPOINTS_KEY = 'ep:';
+
+/** The same for the peaks and totals under it, and the key of the row of one. */
+const PEAKS_KEY = 'peaks:';
+export const peakKey = (name) => `peak:${name}`;
+
+/** A curve with its top marked: what the peaks and totals are drawn with. */
+function peakGlyph() {
+	const g = svg('svg', {
+		class: 'tpeak-glyph', viewBox: '0 0 12 12', width: 12, height: 12, 'aria-hidden': 'true', focusable: 'false',
+	});
+	g.append(svg('path', { d: 'M1 10.5C3.8 10.5 4 3 6 3s2.2 5 5 6' }), svg('circle', { cx: 6, cy: 3, r: 1.7 }));
+	return g;
+}
 
 /**
  * How many endpoints the list at the top of a chart's tree draws before it
@@ -196,10 +209,15 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				for (const key of revealing) state.searchShut.delete(key);
 			}
 		}
+		// The peaks and totals a search by name answers with, or all of them.
+		// They are of no kind and no pinned answer, and with the star beside
+		// Collapse on the tree is the endpoints and nothing else.
+		const peaks = narrowed || filter?.only || filter?.kinds?.size ? []
+			: (pick?.peaks ?? []).filter((p) => ed.nameMatcher(filter?.query)(p.name));
 		// Expand all and Collapse are not drawn here: they sit in the row of
 		// Add tabs above the tree (`treeTools`), because anything put between
 		// that row and this box parts the tabs from the edge they stand on.
-		if (!root.deep) {
+		if (!root.deep && !peaks.length) {
 			// Inside the tree's own frame, not loose under the toolbar. The
 			// panel is a bordered area with a background, and a model with
 			// nothing in it used to lose that area entirely -- leaving the
@@ -811,9 +829,47 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 			}
 		}
 
+		// Then the peaks and totals the model reads off its curves, which are
+		// lines like any other and in no block, so nothing below holds them.
+		// In a search's answer too, by name: it is the one place they are.
+		if (peaks.length) {
+			const open = filtering || !state.peaksClosed;
+			const flip = (want, redraw = true) => { state.peaksClosed = !want; if (redraw) draw(); };
+			row(1, {
+				key: PEAKS_KEY,
+				glyph: peakGlyph(),
+				name: 'Peaks and totals',
+				count: peaks.length,
+				expandable: true,
+				open,
+				cls: 'trow-system trow-endpoints',
+				onOpen: flip,
+				onPick: () => flip(!open),
+			});
+			if (open) {
+				for (const p of peaks) {
+					row(2, {
+						key: peakKey(p.name),
+						name: p.name,
+						cls: `trow-index${p.i === null ? ' is-away' : ''}`,
+						...(p.i === null ? { sub: 'after a run' } : {
+							tick: { ...pick.tickOf([p.i], p.i), onTick: (ev) => pick.toggle([p.i], ev) },
+							out: p.i,
+						}),
+						onPick: (ev) => { if (p.i !== null) pick.toggle([p.i], ev); },
+					});
+				}
+				if (!filtering) {
+					const change = el('button', { type: 'button', className: 'link-btn' }, 'Change these…');
+					change.addEventListener('click', () => pick.editPeaks());
+					put(el('div', { className: 'trow trow-more', style: `padding-left: ${4 + 2 * 13}px` }, change));
+				}
+			}
+		}
+
 		// A model with no sub-systems has nothing to nest, so it gets neither
 		// an indent nor a root row that would say what the title bar says.
-		if (root.systems.length) addSystem(root, 1);
+		if (!root.deep) { /* nothing but the peaks answered the search */ } else if (root.systems.length) addSystem(root, 1);
 		else addChildren(root, 1);
 
 		host.append(tree);

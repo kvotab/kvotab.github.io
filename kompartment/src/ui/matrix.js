@@ -33,7 +33,9 @@ import { storedText, storeText } from './browserstore.js';
 import { carry, shieldOver, seenOf } from './carry.js';
 import { openMenu } from './menu.js';
 import { wheelPixels } from './wheel.js';
+import { menuPressed, pinches } from './touch.js';
 import { symbolNodes } from './symbol.js';
+import { sizeFor, wordPieces } from './nodelabels.js';
 import { hasSymbol } from '../domain/symbol.js';
 
 const OUTSIDE = 'outside';
@@ -508,7 +510,9 @@ const wired = new WeakSet();
 function wire(host) {
 	if (wired.has(host)) return;
 	wired.add(host);
-	wireWheel(host);
+	const zoomed = zoomer(host);
+	wireWheel(host, zoomed);
+	wirePinch(host, zoomed);
 	wirePan(host);
 	wireArrange(host);
 	wireMenu(host);
@@ -545,31 +549,50 @@ function wireTips(host) {
  * Sideways is left to scroll: a trackpad swiped left or right, or Shift and a
  * mouse wheel, still moves the grid along its rows, since nothing about a
  * zoom is sideways.
- *
- * At most once a frame. A trackpad sends sixty of these a second, and each
- * one lays the sheet out again at its new size, which on a grid of a few
- * thousand fluxes is a frame's work by itself.
  */
-function wireWheel(host) {
-	let pending = null;
+function wireWheel(host, zoomed) {
 	host.addEventListener('wheel', (ev) => {
 		if (!host.querySelector('.matrix')) return;
 		if (!ev.ctrlKey && Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) return;
 		ev.preventDefault();
-		const factor = Math.exp(-wheelPixels(ev.deltaY, ev.deltaMode, host.clientHeight) * WHEEL_RATE);
+		zoomed(Math.exp(-wheelPixels(ev.deltaY, ev.deltaMode, host.clientHeight) * WHEEL_RATE), ev.clientX, ev.clientY);
+	}, { passive: false });
+}
+
+/**
+ * Two fingers do the same about the point between them, and move the grid with
+ * it. One is left to the browser, which scrolls a panel under it.
+ */
+function wirePinch(host, zoomed) {
+	pinches(host, ({ from, to, by }) => {
+		if (!host.querySelector('.matrix')) return;
+		host.scrollLeft -= to.x - from.x;
+		host.scrollTop -= to.y - from.y;
+		zoomed(by, to.x, to.y);
+	});
+}
+
+/**
+ * Zooms by a factor about a point, at most once a frame. A trackpad sends sixty
+ * of these a second, and each one lays the sheet out again at its new size,
+ * which on a grid of a few thousand fluxes is a frame's work by itself.
+ */
+function zoomer(host) {
+	let pending = null;
+	return (factor, x, y) => {
 		if (pending) {
 			pending.factor *= factor;
-			pending.x = ev.clientX;
-			pending.y = ev.clientY;
+			pending.x = x;
+			pending.y = y;
 			return;
 		}
-		pending = { factor, x: ev.clientX, y: ev.clientY };
+		pending = { factor, x, y };
 		requestAnimationFrame(() => {
-			const { factor: f, x, y } = pending;
+			const p = pending;
 			pending = null;
-			setMatrixZoom(host, zoom * f, x, y);
+			setMatrixZoom(host, zoom * p.factor, p.x, p.y);
 		});
-	}, { passive: false });
+	};
 }
 
 /** How far a press may wander and still be a click rather than a drag. */
@@ -1558,7 +1581,7 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 
 	if (!comps.length) {
 		host.append(el('div', { className: 'empty' },
-			'Add a compartment to start building the model: right-click here, or use the '
+			`Add a compartment to start building the model: ${menuPressed()} here, or use the `
 			+ 'buttons beside the search.'));
 		return;
 	}
@@ -1782,7 +1805,7 @@ function diagonalCell(slot, ctx) {
 		const own = isGroup ? ed.groupColor(project, slot.path, groups) : ed.systemColor(project, slot.path);
 		if (own) paint(btn, own);
 		btn.append(el('span', { className: 'matrix-fold' }, isOpen ? '\u25be' : '\u25b8'));
-		btn.append(el('span', { className: 'matrix-system-name' }, slot.local));
+		btn.append(el('span', { className: 'matrix-system-name' }, ...breakable(slot.local)));
 		if (!isOpen && held) btn.append(el('span', { className: 'matrix-system-held' }, held));
 		// A click folds or unfolds it, which is what this view is for -- and
 		// selects it, which is what a click on a sub-system means everywhere
@@ -1803,7 +1826,8 @@ function diagonalCell(slot, ctx) {
 	// The name in one element of its own, so the tile can centre it as one
 	// thing: loose, the name, the bracket and the symbol would each be a flex
 	// item and be laid out side by side as three.
-	const label = el('span', { className: 'matrix-label' }, nameOf(slot));
+	const label = sized(el('span', { className: 'matrix-label' }, ...breakable(nameOf(slot))),
+		nameOf(slot), TILE_ROOM, 'tile');
 	const btn = el('button', {
 		className: 'matrix-block', type: 'button',
 		title: `${fullOf(slot)} \u2014 its row is what flows out of it, its column `
@@ -1956,6 +1980,28 @@ function paint(el2, color) {
 }
 
 /**
+ * A name or a rate for a tile, with the places a line may end marked in it: a
+ * tile is some ten letters wide, and a name with nowhere to break is broken
+ * where the tile runs out. See `wordPieces` in ./nodelabels.js.
+ */
+const breakable = (text) => wordPieces(text).flatMap((piece, i) => (i ? [el('wbr'), piece] : [piece]));
+
+/**
+ * The width a tile has for a block's name, and for a transfer's rate beside its
+ * elbow: a square of 96 less its line, the tile's inset, edge and padding, and
+ * the elbow (`.matrix-block`, `.matrix-flow` and `.matrix-arrow` in app.css).
+ */
+const TILE_ROOM = 77;
+const RATE_ROOM = 59;
+
+/** A text's own size, where the tile's would break its longest word. */
+function sized(box, text, room, face) {
+	const size = sizeFor(text, room, face);
+	if (size) box.style.fontSize = `${size}px`;
+	return box;
+}
+
+/**
  * How many transfers one square holds before it has to scroll: each needs its
  * rate and its name. Two fit; a third is where it gets tight.
  */
@@ -1983,7 +2029,7 @@ function cellStack(here, { selection, hooks, down, from, to }) {
 		// the two names on the diagonal is the donor.
 		flowArrow(down),
 		el('span', { className: 'matrix-flux' },
-			el('span', { className: 'matrix-rate' }, t.rate || '0'),
+			sized(el('span', { className: 'matrix-rate' }, ...breakable(t.rate || '0')), t.rate, RATE_ROOM, 'rate'),
 			el('span', { className: 'matrix-name' }, t.name)));
 		btn.dataset.name = qualifiedName(t);
 		// Its own colour, if it was given one on the diagram. A line's weight

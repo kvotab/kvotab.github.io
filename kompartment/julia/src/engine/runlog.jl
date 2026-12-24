@@ -270,6 +270,13 @@ function describe_method_steps(stats::AbstractDict)
     return "$(join(parts, ", ")); $(js_text(sw)) switch$(sw == 1 ? "" : "es")"
 end
 
+"""A percentile by its name, from the probability: `5th`, `2.5th`, `1st`."""
+function _rl_percentile(p)
+    percent = round_half_up(p * 1e6) / 1e4
+    teen = 11 <= percent % 100 <= 13
+    return js_text(percent) * (teen ? "th" : get(Dict(1 => "st", 2 => "nd", 3 => "rd"), percent % 10, "th"))
+end
+
 """The log of a probabilistic run or a tornado, as lines (`probabilisticLogLines`)."""
 function probabilistic_log_lines(prob)
     s = prob.stats
@@ -280,9 +287,7 @@ function probabilistic_log_lines(prob)
         push!(out, "  seed: $(js_text(get(s, "seed", nothing))), sampling: " *
                    "$(get(s, "latin", true) === false ? "independent draws" : "Latin hypercube")")
     else
-        low = js_text(round_half_up(100 * tornado["low"]))
-        high = js_text(round_half_up(100 * tornado["high"]))
-        push!(out, "  swung to the $(low)th and $(high)th percentiles")
+        push!(out, "  swung to the $(_rl_percentile(tornado["low"])) and $(_rl_percentile(tornado["high"])) percentiles")
     end
     push!(out, "  sampled inputs: $(something(get(s, "sampled", nothing), length(prob.plan)))")
     if js_truthy(get(s, "correlated", nothing))

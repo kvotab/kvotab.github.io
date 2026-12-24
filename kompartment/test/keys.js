@@ -181,13 +181,14 @@ const PLACES = {
 	'The bar over the diagram': ['canvasbar.js'],
 	'A menu': ['menu.js'],
 	'The tree of blocks': ['tree.js', 'app.js'],
+	'The Information view': ['mathview.js'],
 	'An equation, and a box with a list of suggestions': ['complete.js', 'equationbox.js'],
 	'The edges of the panels': ['app.js'],
 	'The transfer grid': ['matrix.js', 'carry.js'],
 	'Index lists': ['indexlists.js', 'chaingraph.js', 'carry.js'],
 	'The Chart and the Table': ['app.js'],
 	'The Help tab': ['help.js'],
-	'A settings window, and an (i) panel': ['modal.js', 'infopanel.js', 'app.js'],
+	'A settings window, and an (i) panel': ['modal.js', 'infopanel.js', 'app.js', 'ask.js'],
 	'A window with two trees': ['dualtree.js'],
 	'The App designer': ['appdesigner.js', 'parts.js'],
 	'A scene being drawn': ['sceneeditor.js', 'scenespace.js'],
@@ -356,11 +357,11 @@ test('the list’s links go somewhere, the Guide and the menus point at keys it 
 
 	// Ctrl or ⌘ with Enter in the box for a shape's words sets them, and is
 	// kept from the page, whose own it is everywhere else: left to go on, the
-	// words are set and the model run as well.
+	// words are set and the model run as well. That a question keeps it is in
+	// ./asking.js; that this box is such a question of several lines, here.
 	const app = src('../src/ui/app.js');
-	const box = /box\.addEventListener\('keydown', \(ev\) => \{\n\t+if \(ev\.key === 'Enter' && \(ev\.metaKey \|\| ev\.ctrlKey\)\) \{\n([\s\S]*?)\n\t+\}\n\t+\}\);/.exec(app)?.[1] ?? '';
-	assert(/ev\.preventDefault\(\);/.test(box) && /ev\.stopPropagation\(\);/.test(box) && /modal\.close\(\);\n\t+then\(box\.value\);/.test(box),
-		'Ctrl or ⌘ with Enter in the box for a shape’s words goes on to the page, which runs the model');
+	assert(/onAskLabel: \(initial, take\) => askFor\(\{[\s\S]{0,260}?fields: \[\{ key: 'text', label: 'Label', value: initial, lines: \d/.test(app),
+		'the box for a shape’s words is no question of several lines');
 	// The page's own does not ask whether another handler has had the key:
 	// that is what lets it run the model from a box whose Enter is taken.
 	const page = /window\.addEventListener\('keydown', \(e\) => \{\n([\s\S]*?)\n\t\}\);/.exec(app)?.[1] ?? '';

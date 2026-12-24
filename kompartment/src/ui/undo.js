@@ -31,8 +31,8 @@
  * is always the one needed next, and one undo is one splice.
  */
 
-import { KINDS, SINGULAR } from '../domain/edit.js';
-import { qualifiedName, systemOf, baseName, parentOf } from '../domain/systems.js';
+import { allBlocks, systems, KINDS, SINGULAR } from '../domain/edit.js';
+import { qualifiedName, systemOf, baseName, isWithin, parentOf } from '../domain/systems.js';
 
 /**
  * How much text to compare at a time while looking for the common ends.
@@ -222,6 +222,32 @@ export function describe(before, after, hint) {
  * setting -- is recognised here and takes no step, because an undo that does
  * nothing visible looks exactly like an undo that is broken.
  */
+/**
+ * What a step has brought back: what is in the model now and was not before it,
+ * which is what the step was about and so what is selected after it.
+ *
+ * One thing for another where one goes with the other. A sub-system stands for
+ * all that is in it, as it did when it was deleted or renamed: selecting the
+ * forty blocks inside instead opened it, and left somebody who had deleted it
+ * from outside looking at the inside. And a deleted compartment took its
+ * transfers along, which come back with it and are not selected beside it.
+ *
+ * @returns {Array<{kind: string, name: string}>}
+ */
+export function broughtBack(was, now) {
+	const hadSystems = new Set(systems(was));
+	const came = systems(now).filter((s) => !hadSystems.has(s));
+	const whole = came.filter((s) => !came.includes(parentOf(s)));
+	const had = new Set(allBlocks(was).map(qualifiedName));
+	const blocks = allBlocks(now).map((b) => ({ kind: b.kind, name: qualifiedName(b) }))
+		.filter((b) => !had.has(b.name) && !whole.some((s) => isWithin(b.name, s)));
+	const nodes = [
+		...whole.map((name) => ({ kind: 'system', name })),
+		...blocks.filter((b) => b.kind !== 'transfer' && b.kind !== 'inflow'),
+	];
+	return nodes.length ? nodes : blocks;
+}
+
 export class UndoStack {
 	constructor({ limit = LIMIT, budget = BUDGET } = {}) {
 		this.limit = limit;

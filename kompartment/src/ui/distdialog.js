@@ -26,12 +26,15 @@
 import { el } from './parts.js';
 import { openModal } from './modal.js';
 import { fmtTime } from '../domain/timeseries.js';
-import { valueAt, probabilityOf, conditionalTailExpectation, histogram } from '../domain/distribution.js';
+import {
+	valueAt, probabilityOf, conditionalTailExpectation, histogram, ordinal, percentOf,
+} from '../domain/distribution.js';
 import { densityAt, cumulativeAt, valueCuts, formatPDF } from '../domain/pdf.js';
 import {
 	FIT_METHODS, FIT_TESTS, FIT_MIN_SAMPLE, fitAll, rankFits, scoreFit, fitText,
 } from '../domain/fit.js';
 import { dialogInfo } from './dialoginfo.js';
+import { typedNumber } from './readnum.js';
 import { freshCanvas, tokensOf } from './canvasparts.js';
 
 /**
@@ -216,11 +219,18 @@ function paint(canvas, sorted, hist, summary, curves = []) {
 		ctx.stroke();
 		ctx.fillStyle = ink;
 		ctx.textAlign = 'left';
-		ctx.fillText(fmtStat(lo), x0, pad.t + ph + 4);
+		const [from, to] = [fmtStat(lo), fmtStat(hi)];
+		ctx.fillText(from, x0, pad.t + ph + 4);
 		ctx.textAlign = 'right';
-		ctx.fillText(fmtStat(hi), x0 + pw, pad.t + ph + 4);
+		ctx.fillText(to, x0 + pw, pad.t + ph + 4);
 		ctx.textAlign = 'center';
-		ctx.fillText(`density${hist.log ? ' (log axis)' : ''}`, x0 + pw / 2, pad.t + ph + 4);
+		// What it is, between the two ends of the axis: as much of it as there
+		// is room for there, which on a narrow window is less than all.
+		const wide = (s) => ctx.measureText(s).width;
+		const free = pw - 2 * Math.max(wide(from), wide(to)) - 12;
+		const says = [`density${hist.log ? ' (log axis)' : ''}`, hist.log ? 'log axis' : '', hist.log ? 'log' : '']
+			.find((s) => s && wide(s) <= free);
+		if (says) ctx.fillText(says, x0 + pw / 2, pad.t + ph + 4);
 	}
 
 	// --- cumulative: the step function with its DKW band.
@@ -632,8 +642,8 @@ export function openDistributionDialog({
 				const vIn = el('input', { type: 'text', className: 'mono', value: askValue, placeholder: 'a value' });
 				const vOut = el('b', { className: 'mono' });
 				const showV = () => {
-					const x = Number(vIn.value);
-					vOut.textContent = vIn.value.trim() && Number.isFinite(x)
+					const x = typedNumber(vIn.value, NaN);
+					vOut.textContent = Number.isFinite(x)
 						? `P(≤ ${fmtStat(x)}) = ${(probabilityOf(col, x) * 100).toFixed(1)}%, `
 							+ `P(> ${fmtStat(x)}) = ${((1 - probabilityOf(col, x)) * 100).toFixed(1)}%`
 						: '';
@@ -643,18 +653,18 @@ export function openDistributionDialog({
 				const pIn = el('input', { type: 'text', className: 'mono', value: askProb, placeholder: '95' });
 				const pOut = el('b', { className: 'mono' });
 				const showP = () => {
-					const p = Number(pIn.value) / 100;
-					pOut.textContent = Number.isFinite(p) && p >= 0 && p <= 1
-						? `the ${pIn.value}th percentile is ${fmtStat(valueAt(col, p))}` : '';
+					const p = typedNumber(pIn.value, NaN) / 100;
+					pOut.textContent = p >= 0 && p <= 1
+						? `the ${ordinal(percentOf(p))} percentile is ${fmtStat(valueAt(col, p))}` : '';
 				};
 				pIn.addEventListener('input', () => { askProb = pIn.value; showP(); });
 				showP();
 				const qIn = el('input', { type: 'text', className: 'mono', value: tailQ, placeholder: '95' });
 				const qOut = el('b', { className: 'mono' });
 				const showQ = () => {
-					const q = Number(qIn.value) / 100;
-					qOut.textContent = Number.isFinite(q) && q >= 0 && q < 1
-						? `the realisations above the ${qIn.value}th percentile average `
+					const q = typedNumber(qIn.value, NaN) / 100;
+					qOut.textContent = q >= 0 && q < 1
+						? `the realisations above the ${ordinal(percentOf(q))} percentile average `
 							+ fmtStat(conditionalTailExpectation(col, q)) : '';
 				};
 				qIn.addEventListener('input', () => { tailQ = qIn.value; showQ(); });

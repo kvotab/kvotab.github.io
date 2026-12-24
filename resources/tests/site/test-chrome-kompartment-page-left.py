@@ -330,14 +330,14 @@ async def main():
     version = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/version' % CDP))
     async with websockets.connect(version['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024) as ws:
         p = Page(ws)
-        target = (await p.cmd('Target.createTarget', {'url': 'about:blank'}, session=False))['result']['targetId']
+        # A context of its own, whose cache is empty: the page as it is on the disk now, whatever this Chrome has loaded before;
+        # rather than the cache switched off, which is no setting of the page's.
+        own = (await p.cmd('Target.createBrowserContext', {'disposeOnDetach': True}, session=False))['result']['browserContextId']
+        target = (await p.cmd('Target.createTarget', {'url': 'about:blank', 'newWindow': True, 'browserContextId': own}, session=False))['result']['targetId']
         p.session = (await p.cmd('Target.attachToTarget', {'targetId': target, 'flatten': True},
                                  session=False))['result']['sessionId']
         await p.cmd('Page.enable')
-        # The page's own files as they are now, whatever this browser loaded before; cleared rather than the cache
-        # switched off, which is no setting of the page's.
         await p.cmd('Network.enable')
-        await p.cmd('Network.clearBrowserCache')
         await p.cmd('Page.addScriptToEvaluateOnNewDocument', {'source': PRELUDE})
         await p.cmd('Emulation.setDeviceMetricsOverride', {'width': 1500, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False})
         try:
@@ -350,7 +350,7 @@ async def main():
                 errors = await p.ev('window.__errors')
                 p.check(not errors, '%s: the page raised %r' % (step.__name__, errors))
         finally:
-            await p.cmd('Target.closeTarget', {'targetId': target}, session=False)
+            await p.cmd('Target.disposeBrowserContext', {'browserContextId': own}, session=False)
     total = p.passed + len(p.failures)
     for f in p.failures:
         print('FAIL', f)

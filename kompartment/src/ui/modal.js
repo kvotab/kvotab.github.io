@@ -152,6 +152,26 @@ function pin(dialog) {
 	dialog.style.top = `${Math.round(r.top)}px`;
 }
 
+/**
+ * Moves a window that has grown past the foot of what can be seen up by what
+ * it grew. Pinned where it opened, one that opened small and was given twenty
+ * rows had its buttons under the edge of the screen, where they could not be
+ * scrolled to. By no more than it grew: one somebody has put half off the
+ * screen is left there.
+ */
+function growInView(dialog) {
+	if (typeof ResizeObserver === 'undefined') return;
+	let height = dialog.getBoundingClientRect().height;
+	new ResizeObserver(() => {
+		const r = dialog.getBoundingClientRect();
+		const grew = r.height - height;
+		height = r.height;
+		const box = visibleBox();
+		const over = Math.min(r.bottom - (box.bottom - 8), grew);
+		if (over > 0) dialog.style.top = `${Math.round(Math.max(Math.min(r.top, box.top + 8), r.top - over))}px`;
+	}).observe(dialog);
+}
+
 /** Keeps it on the screen, whatever was dragged where. */
 function within(x, y, dialog) {
 	const r = dialog.getBoundingClientRect();
@@ -257,6 +277,18 @@ function resizable(dialog, grip, body) {
 const floaters = [];
 const FLOAT_Z = 30;
 
+/**
+ * How far from its place a floating window opens, one way, with so many open
+ * before it and so much room on that side: a step for each, so that a second
+ * block's settings do not land exactly on the first's, and from the start
+ * again where the next would go over the edge. A window as wide as a phone's
+ * screen takes no step at all: one had its × outside.
+ */
+export function stepOff(before, room) {
+	const steps = Math.min(8, 1 + Math.max(0, Math.floor((room - 8) / 28)));
+	return 28 * (before % steps);
+}
+
 /** Brings a floating window to the front of the others. */
 function raise(dialog) {
 	const at = floaters.indexOf(dialog);
@@ -305,14 +337,14 @@ export function openModal({
 	// ./infopanel.js, which opens its panel inside this dialog so that the
 	// dialog's inertness does not reach it.
 	const about = info?.key ? infoButton(info.key, info.topic) : null;
-	const head = el('div', { className: 'modal-head' },
+	const head = el('div', { className: 'modal-head', 'data-no-menu': true },
 		el('div', { className: 'modal-heading' }, heading, sub), about, close);
 	head.title = 'Drag to move this window';
 	// The corner to pull. A native `resize` on the dialog is the obvious way
 	// and cannot be used: `resize` needs `overflow` other than `visible`, and
 	// the dialog clips its own rounded corners with `overflow: hidden`, which
 	// puts the browser's grip under the clip and out of reach.
-	const grip = el('div', { className: 'modal-grip', title: 'Drag to resize' });
+	const grip = el('div', { className: 'modal-grip', title: 'Drag to resize', 'data-no-menu': true });
 	const dialog = el('dialog', {
 		className: `modal${wide ? ' modal-wide' : ''}${floating ? ' is-floating' : ''}${className ? ` ${className}` : ''}`,
 	}, head, body, grip);
@@ -432,17 +464,15 @@ export function openModal({
 	// -- a message appearing under a field, a section opening, a drag -- moves
 	// it only when something asks it to.
 	pin(dialog);
-	// A floating window opens a step down and right of the one before, so a
-	// second block's settings do not land exactly on the first's.
 	if (floating && before) {
-		const step = 28 * (before % 8);
 		const r = dialog.getBoundingClientRect();
-		const at = within(r.left + step, r.top + step, dialog);
-		dialog.style.left = `${Math.round(at.x)}px`;
-		dialog.style.top = `${Math.round(at.y)}px`;
+		const box = visibleBox();
+		dialog.style.left = `${Math.round(r.left + stepOff(before, box.right - r.right))}px`;
+		dialog.style.top = `${Math.round(r.top + stepOff(before, box.bottom - r.bottom))}px`;
 	}
 	draggable(dialog, head);
 	resizable(dialog, grip, body);
+	growInView(dialog);
 
 	const handle = {
 		dialog, refresh, floating, keep, head, body,

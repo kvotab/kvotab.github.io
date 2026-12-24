@@ -28,9 +28,9 @@
 
 One endpoint's value out of a finished run (`readingOf`): `target` is
 `{"output", "when", "time"}`, the series labelled `output` read at its highest
-(`"peak"`), at the end (`"end"`), or at the output time nearest `time` -- the
-nearest rather than an interpolation, since a target is compared against what
-the model says. NaN when the run has no such series.
+(`"peak"`), at the end (`"end"`), or at the output time nearest `time`, which in
+a search is that time itself -- the nearest rather than an interpolation, since a
+target is compared against what the model says. NaN when the run has no such series.
 """
 function reading_of(res::Results, target)
     want_label = _pd_prop(target, "output")
@@ -210,6 +210,10 @@ function _cb_set_up(m, targets, variables, signal)
     # What the model held before any of this, so it can be put back.
     before = Float64[P[v.slot+1] for v in vars_]
     last = Ref{Any}(nothing)
+    # The times the targets name, reported by every run of the search beside the model's own:
+    # what was measured in year 33 is set against year 33, not against whichever output time is
+    # nearest it.
+    also_at = Float64[_pd_to_number(_pd_prop(t, "time")) for t in targets if !(_pd_prop(t, "when") in ("peak", "end"))]
     # A run is not stopped part way: the search stops between evaluations.
     function evaluate(x)
         for (i, v) in enumerate(vars_)
@@ -217,7 +221,7 @@ function _cb_set_up(m, targets, variables, signal)
         end
         evaluate_invariant!(sys)
         last[] = try
-            res = run_project(proj; system=sys, on_grid=true)
+            res = run_project(proj; system=sys, on_grid=true, also_at)
             Float64[reading_of(res, t) for t in targets]
         catch e
             e isa InterruptException && rethrow()

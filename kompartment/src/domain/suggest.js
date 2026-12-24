@@ -27,9 +27,13 @@
  * than read; and a function's parameters first, in its body. For a name
  * called: the library's functions, the model's own, its lookup tables and its
  * transport operations.
+ *
+ * **A number with a decimal comma**, `0,5 * k`, is refused as well, for a comma
+ * is what parts a function's arguments, and is offered the same way: the
+ * number with a point.
  */
 
-import { tokenize } from '../parser/parser.js';
+import { parse, tokenize } from '../parser/parser.js';
 import { FUNCTIONS, FUNCTION_ALIASES } from '../parser/functions.js';
 import { blockNames, findBlock } from './blocks.js';
 import { parentOf, baseName, referenceFrom, qualifiedName, SEPARATOR } from './systems.js';
@@ -152,12 +156,17 @@ export function nameSuggestions(project, written, ownerName, {
  *
  * Read off the message rather than worked out beside it, so that a fix is
  * offered exactly where the check refused a name and for the name it named.
- * Two messages say a name is nobody's: one read as a value, one called.
+ * Two messages say a name is nobody's: one read as a value, one called. A
+ * third kind is of a comma, which `equation` says whether it was a decimal one.
  *
- * @returns {{written: string, call: boolean, to: string[]}|null}
+ * @returns {{written: string, call: boolean, to: string[], numbers?: true}|null}
  */
-export function fixFor(project, message, ownerName, { self = false, locals = null } = {}) {
+export function fixFor(project, message, ownerName, { self = false, locals = null, equation = null } = {}) {
 	const text = String(message ?? '');
+	if (COMMA_REFUSED.test(text)) {
+		const pointed = withPoints(equation);
+		return pointed && { written: pointed.from.join(' and '), call: false, to: [pointed.to.join(' and ')], numbers: true };
+	}
 	let m = /^'([^']+)' is not a block in this model/.exec(text);
 	let call = false;
 	if (!m) {
@@ -168,6 +177,58 @@ export function fixFor(project, message, ownerName, { self = false, locals = nul
 	const written = m[1];
 	const to = nameSuggestions(project, written, ownerName, { self, locals, call });
 	return to.length ? { written, call, to } : null;
+}
+
+/**
+ * What the parser says of a comma it has no use for: one outside every call,
+ * one in brackets, and one that makes an argument too many.
+ */
+const COMMA_REFUSED = /^(?:Unexpected ','|Expected '\)' but found ','|Function '[^']+' takes [^(]+ argument\(s\), got )/;
+
+/**
+ * An equation whose numbers were written with a decimal comma, written with a
+ * point -- or null, where that does not answer what the parser has against its
+ * commas. Outside a call a comma between two digits can be nothing else, and
+ * those alone are changed where that is enough: `0,5 * min(1,2)` is half the
+ * lesser of two numbers.
+ *
+ * @returns {{equation: string, from: string[], to: string[]}|null}
+ */
+function withPoints(equation) {
+	const src = String(equation ?? '');
+	const tokens = tokenize(src, true);
+	const calls = [];
+	const commas = [];
+	tokens.forEach((tok, i) => {
+		const [before, after] = [tokens[i - 1], tokens[i + 1]];
+		if (tok.type === 'lparen') calls.push(before?.type === 'ident');
+		else if (tok.type === 'rparen') calls.pop();
+		else if (tok.type === 'comma' && before?.type === 'number' && after?.type === 'number'
+			&& /^\d+$/.test(before.text) && /^\d+(?:[eE]|$)/.test(after.text)
+			&& before.pos + before.text.length === tok.pos && after.pos === tok.pos + 1) {
+			commas.push({ at: tok.pos, whole: before, part: after, inCall: !!calls.at(-1) });
+		}
+	});
+	for (const chosen of [commas.filter((c) => !c.inCall), commas]) {
+		if (!chosen.length) continue;
+		const at = new Set(chosen.map((c) => c.at));
+		const pointed = src.replace(/,/g, (ch, i) => (at.has(i) ? '.' : ch));
+		try {
+			parse(pointed, { calls: () => true });
+		} catch (e) {
+			if (COMMA_REFUSED.test(e.message)) continue;
+		}
+		const said = (mark) => [...new Set(chosen.map((c) => `${c.whole.text}${mark}${c.part.text}`))];
+		return { equation: pointed, from: said(','), to: said('.') };
+	}
+	return null;
+}
+
+/** An equation with a fix in it: the name, or the numbers, it was offered for changed. */
+export function fixedEquation(equation, fix, to) {
+	return fix.numbers
+		? withPoints(equation)?.equation ?? equation
+		: replaceName(equation, fix.written, to, { call: !!fix.call });
 }
 
 /**
@@ -201,6 +262,19 @@ function sameIndex(a, b) {
 	return ka.length === kb.length && ka.every((k) => String(a[k]) === String(b?.[k]));
 }
 
+/** What holds a field: the block, or its entry at an index. Null where neither does. */
+function holderOf(project, where, field, index) {
+	const block = findBlock(project, where)?.block;
+	const holder = index ? (block?.entries ?? []).find((e) => sameIndex(e?.index, index)) : block;
+	return holder && Object.prototype.hasOwnProperty.call(holder, field) ? holder : null;
+}
+
+/** The equation a problem is in, as it is written; null where the field holds none. */
+export function equationAt(project, where, field, index) {
+	const value = holderOf(project, where, field, index)?.[field];
+	return typeof value === 'string' ? value : null;
+}
+
 /**
  * Puts a fix into the model: the name changed in the one field, and the one
  * entry, the check refused it in.
@@ -209,17 +283,13 @@ function sameIndex(a, b) {
  * @param {string} where         the block's qualified name
  * @param {string} field         the field the equation is in
  * @param {object|null} index    the entry's index, or null for the block's own
- * @param {{written: string, call: boolean}} fix
+ * @param {{written: string, call: boolean, numbers?: true}} fix
  * @param {string} to            the name to write in its place
  * @returns {boolean} whether anything changed
  */
 export function applyNameFix(project, where, field, index, fix, to) {
-	const hit = findBlock(project, where);
-	if (!hit || !fix?.written || !to) return false;
-	const holder = index
-		? (hit.block.entries ?? []).find((e) => sameIndex(e?.index, index))
-		: hit.block;
-	if (!holder || !Object.prototype.hasOwnProperty.call(holder, field)) return false;
+	const holder = holderOf(project, where, field, index);
+	if (!holder || !fix?.written || !to) return false;
 	const value = holder[field];
 	// An aggregate's targets are a list of names, each one a name and nothing
 	// else: changed whole where it is the name refused.
@@ -230,7 +300,7 @@ export function applyNameFix(project, where, field, index, fix, to) {
 		return true;
 	}
 	if (typeof value !== 'string') return false;
-	const next = replaceName(value, fix.written, to, { call: !!fix.call });
+	const next = fixedEquation(value, fix, to);
 	if (next === value) return false;
 	holder[field] = next;
 	return true;

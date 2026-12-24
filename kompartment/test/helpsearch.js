@@ -222,12 +222,15 @@ test('both documents are looked through whole, quickly, and every place is one t
 			const got = findPlaces(index, terms, { most: 5 });
 			assert(got.hits.some((e) => e.kind === 'heading' && e.id === h.id), `${id}: the section “${h.text}” is not found by its name`);
 		}
-		// A query is answered at once: a thousand of them in well under a second.
+		// A query is answered at once: about a millisecond each. By the processor's
+		// time and not the clock's, which on a busy computer is twenty times it.
 		const terms = queryTerms('tolerance solver');
-		const t0 = performance.now();
+		const t0 = process.cpuUsage();
 		let found = 0;
 		for (let k = 0; k < 200; k++) found = findPlaces(index, terms).total;
-		assert(found > 0 && performance.now() - t0 < 2000, `${id}: 200 searches took ${Math.round(performance.now() - t0)} ms`);
+		const { user, system } = process.cpuUsage(t0);
+		const took = (user + system) / 1000;
+		assert(found > 0 && took < 2000, `${id}: 200 searches took ${Math.round(took)} ms`);
 	}
 	// A word of the one document only is found in it and not in the other.
 	const g = searchIndex(docs.guide, 'guide');
@@ -302,5 +305,5 @@ test('header: a model’s name and its description share one row, and the descri
 	const name = rule('.brand-name');
 	assert(/flex: 0 1 auto;/.test(name) && /min-width: 0;/.test(name), name);
 	// The spacer gives its room to the brand.
-	assert(/header > \.spacer \{ flex: none; \}/.test(css), 'the spacer still takes the room');
+	assert(/\.brand ~ \.spacer \{ flex: none; \}/.test(css), 'the spacer still takes the room');
 });

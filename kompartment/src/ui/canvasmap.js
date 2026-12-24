@@ -20,6 +20,7 @@
  */
 
 import { el, svg } from './parts.js';
+import { menuPress } from './touch.js';
 import { storedChoice, storeChoice } from './browserstore.js';
 import { wheelPixels } from './wheel.js';
 
@@ -107,6 +108,7 @@ export class CanvasMap {
 			className: 'canvas-map',
 			role: 'group',
 			'aria-label': 'Map of the whole diagram: press or drag on it to move the view there',
+			'data-no-menu': true,
 		}, this.canvas, close);
 		this.el.hidden = true;
 		this.wire();
@@ -144,8 +146,8 @@ export class CanvasMap {
 		this.stale = true;
 		this.draw();
 		if (say && !this.shown) {
-			this.graph.hooks.onStatus?.('The map is put away. Canvas ▸ Show map, on the canvas’s '
-				+ 'right-click menu, brings it back.', 'info');
+			this.graph.hooks.onStatus?.(`The map is put away. ${menuPress()} the canvas for Canvas ▸ Show `
+				+ 'map, which brings it back.', 'info');
 		}
 	}
 

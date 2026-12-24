@@ -574,11 +574,31 @@ function _app_follow_name(name::AbstractString, new_name_of)
     return name
 end
 
+"""
+What a run calls its derived outputs, whose names are nobody's block: `Dose peak` is not something a run made up
+after a block called `Dose`, and does not follow it when that is renamed.
+"""
+function _derived_names(raw::AbstractDict)
+    derived = get(raw, "derived", nothing)
+    derived isa AbstractVector || return Set{String}()
+    return Set{String}(d["name"] for d in derived if d isa AbstractDict && _truthy_text(get(d, "name", nothing)))
+end
+
 """Follows a rename or a move of blocks into the app, and into the scenes."""
 function retarget_app_names!(raw::AbstractDict, new_name_of)
+    own = _derived_names(raw)
     _app_each_reference(raw) do ref
         b = get(ref, "block", nothing)
-        (b isa AbstractString && !isempty(b)) && (ref["block"] = _app_follow_name(b, new_name_of))
+        (b isa AbstractString && !isempty(b) && !(b in own)) && (ref["block"] = _app_follow_name(b, new_name_of))
+    end
+    return
+end
+
+"""Follows the rename of a derived output, whose name is that and nothing more."""
+function rename_app_name!(raw::AbstractDict, old, new)
+    _app_each_reference(raw) do ref
+        b = get(ref, "block", nothing)
+        (b isa AbstractString && b == old) && (ref["block"] = new)
     end
     return
 end
@@ -608,6 +628,269 @@ function rename_app_index_list!(raw::AbstractDict, old, new)
         if index isa AbstractDict && haskey(index, old)
             v = pop!(index, old)
             index[new] = v
+        end
+    end
+    return
+end
+
+# --- the model named outside its blocks ---------------------------------------------------------------------
+#
+# The equations, the reductions and an app follow a rename where they are. What is left is lists of names,
+# each read by something that takes a name it does not find for one that is not there: the endpoints, the
+# switch times, the inputs a sample varies, the pairs drawn together, the categories, the series a derived
+# output is read off, what a limit or measured data are of, and the saved views of the chart. The same walks
+# as the application's src/domain/mentions.js and the Python package's mentions.py.
+
+const _SPLIT_WAYS = ("panel", "sum")
+
+function _mention_texts!(items, fn)
+    items isa AbstractVector || return
+    for (i, v) in enumerate(items)
+        _truthy_text(v) && (items[i] = fn(v))
+    end
+    return
+end
+
+function _mention_fields!(items, fields, fn)
+    items isa AbstractVector || return
+    for it in items
+        it isa AbstractDict || continue
+        for f in fields
+            v = get(it, f, nothing)
+            _truthy_text(v) && (it[f] = fn(v))
+        end
+    end
+    return
+end
+
+function _mention_views(raw::AbstractDict)
+    view = get(raw, "view", nothing)
+    views = view isa AbstractDict ? get(view, "chart_views", nothing) : nothing
+    return views isa AbstractVector ? Any[v for v in views if v isa AbstractDict] : Any[]
+end
+
+"""An object with its keys as `fn` gives them, in the order they were in."""
+function _rekeyed(object::AbstractDict, fn)
+    out = JDict()
+    for (k, v) in object
+        out[fn(k)] = v
+    end
+    return out
+end
+
+"""Every place that names a block, a series or a sampled input, put back as `fn` gives it."""
+function _each_mention!(raw::AbstractDict, fn)
+    sim = get(raw, "simulation", nothing)
+    if sim isa AbstractDict
+        for key in ("endpoints", "switch_times", "varied")
+            _mention_texts!(get(sim, key, nothing), fn)
+        end
+        _mention_fields!(get(sim, "correlations", nothing), ("a", "b", "group"), fn)
+        _mention_fields!(get(sim, "categories", nothing), ("output",), fn)
+    end
+    _mention_fields!(get(raw, "derived", nothing), ("of",), fn)
+    _mention_fields!(get(raw, "references", nothing), ("of",), fn)
+    for v in _mention_views(raw)
+        picks = get(v, "picks", nothing)
+        _mention_fields!(picks, ("block",), fn)
+        for p in (picks isa AbstractVector ? picks : Any[])
+            p isa AbstractDict && _mention_texts!(get(p, "labels", nothing), fn)
+        end
+        split = get(v, "split", nothing)
+        split isa AbstractDict && (v["split"] = _rekeyed(split, fn))
+    end
+    return
+end
+
+"""A series' label or a sampled input's name as the name and the brackets after it."""
+function _parted(text::AbstractString)
+    k = findfirst('[', text)
+    (k === nothing || k == firstindex(text) || !endswith(text, "]")) && return String(text), ""
+    before = prevind(text, k)
+    text[before] == ' ' && before == firstindex(text) && return String(text), ""
+    cut = text[before] == ' ' ? before : k
+    return String(text[1:prevind(text, cut)]), String(text[cut:end])
+end
+
+"""`fmtTime` of src/domain/timeseries.js: a number short enough for a name."""
+function _fmt_time(n::Float64)
+    isfinite(n) || return js_text(n)
+    (n == 0 || 1e-3 <= abs(n) < 1e5) && return js_number(parse(Float64, js_to_precision(n, 6)))
+    digits, e = shortest_digits(abs(parse(Float64, js_to_precision(n, 4))))
+    return (n < 0 ? "-" : "") * digits[1:1] * (length(digits) > 1 ? "." * digits[2:end] : "") * "e$(e - 1)"
+end
+
+const _UNIT_WORDS = ("second", "minute", "hour", "day", "week", "month", "year")
+
+"""`year` and 1 as `each year`, and 10 as `each 10 years`."""
+_each_period(n::Float64, unit::AbstractString) =
+    n == 1 ? "each $unit" : "each $(_fmt_time(n)) $unit$(unit in _UNIT_WORDS ? "s" : "")"
+
+_derived_said(d::AbstractDict, key) = _pd_js_str(get(d, key, _PD_MISSING))
+_derived_number(d::AbstractDict, key) = _pd_to_number(get(d, key, _PD_MISSING))
+_derived_name(d::AbstractDict) = (n = get(d, "name", nothing)) === nothing ? "" : _pd_js_str(n)
+
+"""What a derived output is called where nobody has said: `Peak of Dose I-129`."""
+function peak_name(raw::AbstractDict, d::AbstractDict)
+    label = _derived_said(d, "of")
+    m = match(r" \[([^\n\r\u2028\u2029]*)\]\z", label)
+    it = m === nothing ? label : label[1:prevind(label, m.offset)] * " " * replace(m.captures[1], ", " => " ")
+    kind = get(d, "kind", nothing)
+    kind == "max" && return "Peak of $it"
+    kind == "time_of_max" && return "Peak time of $it"
+    kind == "min" && return "Lowest of $it"
+    kind == "at_time" && return "$it at $(_fmt_time(_derived_number(d, "at")))"
+    kind == "integral" && return "Total of $it"
+    sim = get(raw, "simulation", nothing)
+    unit = sim isa AbstractDict ? get(sim, "time_unit", nothing) : nothing
+    every = _each_period(_derived_number(d, "period"), unit === nothing ? "year" : _pd_js_str(unit))
+    kind == "period_mean" && return "Mean of $it, $every"
+    kind == "period_sum" && return "Total of $it, $every"
+    kind == "period_change" && return "Change of $it, $every"
+    return "Rate of change of $it, $every"
+end
+
+_derived_of(raw::AbstractDict) =
+    (derived = get(raw, "derived", nothing)) isa AbstractVector ? Any[d for d in derived if d isa AbstractDict] : Any[]
+
+"""Whether one still has the name it was given when it was made."""
+auto_named(raw::AbstractDict, d::AbstractDict) =
+    replace(_derived_name(d), r" \([0-9]+\)\z" => "") == peak_name(raw, d)
+
+"""`wanted`, or that with the first number that makes it no other derived output's."""
+function _free_derived_name(raw::AbstractDict, wanted, own)
+    taken = Set{String}(_derived_name(d) for d in _derived_of(raw) if d !== own)
+    name, n = wanted, 2
+    while name in taken
+        name, n = "$wanted ($n)", n + 1
+    end
+    return name
+end
+
+"""
+Calls a derived output something else, wherever it is named. Another that was named after it, and by nobody -- the
+peak of it -- is named again.
+"""
+function _call_derived!(raw::AbstractDict, d::AbstractDict, name)
+    before = _derived_name(d)
+    name == before && return
+    after = Any[x for x in _derived_of(raw) if x !== d && _derived_said(x, "of") == before && auto_named(raw, x)]
+    d["name"] = name
+    _each_mention!(raw, text -> text == before ? name : text)
+    rename_app_name!(raw, before, name)
+    for x in after
+        _call_derived!(raw, x, _free_derived_name(raw, peak_name(raw, x), x))
+    end
+    return
+end
+
+"""
+The derived outputs that have the name they were given, given it again once what they are of is called something
+else: a `Peak of Well I-129` of what is now `Borehole [I-129]` says a block the model has not got.
+"""
+function _named_again!(follow, raw::AbstractDict)
+    auto = [(d, peak_name(raw, d)) for d in _derived_of(raw) if auto_named(raw, d)]
+    follow()
+    for (d, was) in auto
+        now = peak_name(raw, d)
+        now == was || _call_derived!(raw, d, _free_derived_name(raw, now, d))
+    end
+    return
+end
+
+"""Follows a rename or a move of blocks into everything that names one outside the blocks."""
+function retarget_mentions!(raw::AbstractDict, new_name_of)
+    own = _derived_names(raw)
+    one(text) = text in own ? text : ((name, rest) = _parted(text); _app_follow_name(name, new_name_of) * rest)
+    _named_again!(() -> _each_mention!(raw, one), raw)
+    return
+end
+
+"""
+The indices written in a label's brackets, one per list, with whatever stands after them; nothing where they
+are not the lists' own.
+"""
+function _indices_in(inner::AbstractString, sep::AbstractString, dims, names_of)
+    found = String[]
+    rest = String(inner)
+    over = false
+    for d in dims
+        over && return nothing
+        # The longest that fits, so that `Clay, dry` is not read as `Clay`.
+        hit = nothing
+        for n in names_of(d)
+            (rest == n || startswith(rest, n * sep)) && (hit === nothing || length(n) > length(hit)) && (hit = n)
+        end
+        hit === nothing && return nothing
+        push!(found, hit)
+        if rest == hit
+            over = true
+        else
+            rest = String(SubString(rest, ncodeunits(hit) + ncodeunits(sep) + 1))
+        end
+    end
+    return found, over ? nothing : rest
+end
+
+"""
+Follows index renames: list name => (old index => new). `dims_of` gives the lists a block is indexed by, in their
+order, or nothing for no block; `indices_of` the indices of a list.
+"""
+function retarget_mention_indexes!(raw::AbstractDict, moves, dims_of, indices_of)
+    moves = Dict{String,Any}(String(k) => v for (k, v) in moves)
+    any(!isempty, values(moves)) || return
+    own = _derived_names(raw)
+    known = Dict{String,Vector{String}}()
+    names_of(l) = get!(() -> unique(String[collect(keys(get(moves, l, Dict{String,String}()))); collect(indices_of(l))]),
+                       known, String(l))
+    moved(l) = get(moves, String(l), nothing)
+    function one(text)
+        text in own && return text
+        name, rest = _parted(text)
+        isempty(rest) && return text
+        dims = nothing
+        for n in (name, _before_last(name, ' '), _before_last(name, '.'))
+            dims = isempty(n) ? nothing : dims_of(n)
+            dims === nothing || break
+        end
+        (dims === nothing || !any(d -> (mv = moved(d)) !== nothing && !isempty(mv), dims)) && return text
+        opens, sep = startswith(rest, " ") ? (" [", ", ") : ("[", "][")
+        read_ = _indices_in(chop(rest; head=length(opens), tail=1), sep, dims, names_of)
+        read_ === nothing && return text
+        found, after = read_
+        now = String[(mv = moved(d)) === nothing ? n : get(mv, n, n) for (d, n) in zip(dims, found)]
+        after === nothing || push!(now, after)
+        return name * opens * join(now, sep) * "]"
+    end
+    _named_again!(() -> _each_mention!(raw, one), raw)
+    for v in _mention_views(raw)
+        split = get(v, "split", nothing)
+        for s in (split isa AbstractDict ? values(split) : ())
+            others = s isa AbstractDict ? get(s, "others", nothing) : nothing
+            others isa AbstractDict || continue
+            for (l, how) in collect(others)
+                mv = moved(l)
+                (how isa AbstractString && !(how in _SPLIT_WAYS) && mv !== nothing) && (others[l] = get(mv, how, how))
+            end
+        end
+    end
+    return
+end
+
+function _before_last(name::AbstractString, c::Char)
+    k = findlast(c, name)
+    return k === nothing || k == firstindex(name) ? "" : String(name[1:prevind(name, k)])
+end
+
+"""Follows a list rename: only a saved view of the chart names a list."""
+function rename_mention_list!(raw::AbstractDict, old, new)
+    for v in _mention_views(raw)
+        split = get(v, "split", nothing)
+        for s in (split isa AbstractDict ? values(split) : ())
+            s isa AbstractDict || continue
+            get(s, "lines", nothing) == old && (s["lines"] = new)
+            others = get(s, "others", nothing)
+            others isa AbstractDict && (s["others"] = _rekeyed(others, k -> k == old ? new : k))
         end
     end
     return

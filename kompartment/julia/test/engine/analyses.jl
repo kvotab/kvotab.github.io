@@ -181,6 +181,23 @@ end
     @test err(variables=[Dict("key" => "k", "lower" => "-Infinity", "upper" => "Infinity")]) ==
           "'k' needs finite bounds: -Infinity to Infinity."
     @test [v["key"] for v in K.variables_of(m)] == ["k", "y0"]
+    # What was measured between two output times is set against the model at that time, whatever
+    # times the model saves -- the solver's own steps too, which a search does not run on.
+    measured = [Dict("output" => "Lake", "when" => "at", "time" => t, "value" => exp(-0.03t), "scale" => "log")
+                for t in (10.34, 59.57)]
+    for spacing in ("linear", "log", "solver", "both")
+        lake = K.from_json("""{"name": "Lake", "simulation": {"start_time": 0, "end_time": 100, "output_points": 11,
+            "spacing": "$spacing", "solver": "ndf", "rtol": 1e-8, "abstol": 1e-12}, "parameters": [{"name": "k", "value": 0.05}],
+            "compartments": [{"name": "Lake", "initial": "1"}],
+            "transfers": [{"name": "Out", "from": "Lake", "to": null, "rate": "k"}]}""")
+        got = K.calibrate(lake; targets=measured, max_evals=120,
+                          variables=[Dict("key" => "k", "lower" => 1e-3, "upper" => 1, "space" => "log")])
+        @test got["ok"] && got["matched"] && isapprox(got["values"][1]["value"], 0.03; rtol=1e-4)
+    end
+    # The grid's own times stay to the last bit, and a time that is one of them adds nothing.
+    grid = [0.0, 0.1 + 0.2, 1.0, 10.0]
+    @test all(K.with_times(grid, none) === grid for none in (Float64[], [0, 10, 1], [0.3], [1 + 1e-10, -1, 11, NaN]))
+    @test K.with_times(grid, [5, 0.5, 5, 5 + 1e-10, 9]) == [0.0, 0.1 + 0.2, 0.5, 1.0, 5.0, 9.0, 10.0]
 end
 
 @testset "how well a calibration knows its values" begin

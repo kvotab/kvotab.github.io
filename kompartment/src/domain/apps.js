@@ -43,6 +43,7 @@
  * they are in ./appinputs.js.
  */
 
+import { derivedNames } from './derived.js';
 import { VIEWS as SCENE_VIEW_TABLE } from './scenegeom.js';
 import { lookFrom, CUT_AXES } from './scenecamera.js';
 
@@ -1352,7 +1353,7 @@ function eachReference(raw, fn) {
  * names after a block, such as a far-field path's `Rock held` and
  * `Rock.gravel1` -- the block at the front of it, at a boundary.
  */
-function followName(name, newNameOf) {
+export function followName(name, newNameOf) {
 	const to = newNameOf(name);
 	if (to) return to;
 	for (const cut of [name.lastIndexOf(' '), name.lastIndexOf('.')]) {
@@ -1361,6 +1362,17 @@ function followName(name, newNameOf) {
 		if (head) return head + name.slice(cut);
 	}
 	return name;
+}
+
+/**
+ * Follows the rename of a derived output into the app and the scenes. Its name
+ * is nobody's block and may have spaces in it, so it is that name or it is not:
+ * nothing a run made up after a block (`followName`) is after one of these.
+ */
+export function renameAppName(raw, from, to) {
+	eachReference(raw, (ref) => {
+		if (ref.block === from) ref.block = to;
+	});
 }
 
 /**
@@ -1375,8 +1387,9 @@ function followName(name, newNameOf) {
  * @param {(qualified: string) => string|null} newNameOf
  */
 export function retargetAppNames(raw, newNameOf) {
+	const own = derivedNames(raw);
 	eachReference(raw, (ref) => {
-		if (typeof ref.block === 'string' && ref.block) ref.block = followName(ref.block, newNameOf);
+		if (typeof ref.block === 'string' && ref.block && !own.has(ref.block)) ref.block = followName(ref.block, newNameOf);
 	});
 }
 

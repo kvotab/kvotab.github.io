@@ -460,14 +460,14 @@ async def main():
                 if only and step.__name__ not in only:
                     continue
                 # A tab of its own for each part: nothing of the one before in it.
-                target = (await p.cmd('Target.createTarget', {'url': 'about:blank'}, session=False))['result']['targetId']
+                # A context of its own, whose cache is empty: the page as it is on the disk now, whatever this Chrome has loaded before.
+                own = (await p.cmd('Target.createBrowserContext', {'disposeOnDetach': True}, session=False))['result']['browserContextId']
+                target = (await p.cmd('Target.createTarget', {'url': 'about:blank', 'newWindow': True, 'browserContextId': own}, session=False))['result']['targetId']
                 p.session = (await p.cmd('Target.attachToTarget', {'targetId': target, 'flatten': True},
                                          session=False))['result']['sessionId']
                 try:
                     await p.cmd('Page.enable')
-                    # The page's own files as they are now, whatever this browser loaded before.
                     await p.cmd('Network.enable')
-                    await p.cmd('Network.clearBrowserCache')
                     await p.cmd('Network.setCacheDisabled', {'cacheDisabled': True})
                     await p.cmd('Page.addScriptToEvaluateOnNewDocument', {'source': PRELUDE})
                     await p.size(1500)
@@ -478,7 +478,7 @@ async def main():
                     errors = await p.ev('window.__errors')
                     p.check(not errors, '%s: the page raised %r' % (step.__name__, errors))
                 finally:
-                    await p.cmd('Target.closeTarget', {'targetId': target}, session=False)
+                    await p.cmd('Target.disposeBrowserContext', {'browserContextId': own}, session=False)
                     p.session = None
         finally:
             p.session = None

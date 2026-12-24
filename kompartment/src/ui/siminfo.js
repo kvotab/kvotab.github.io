@@ -209,6 +209,19 @@ export function simTopic(key, ctx) {
 					+ 'out. A series entirely outside the run saves nothing, and is marked so.',
 			}],
 		};
+		case 'peaks': return {
+			kicker: KICKER,
+			title: 'Peaks and totals',
+			lead: 'Numbers read off the finished curves: the largest value and when it is reached, the value '
+				+ 'at a time, a running total, the mean of each year. Click the summary to add or change them.',
+			facts: [['In the model file', '`derived`']],
+			sections: [{
+				text: 'They cost the run nothing, and adding one solves nothing again: the next run keeps the '
+					+ 'curves it has. Beside the **Chart** and the **Table** they have a section of their own '
+					+ 'in the tree, where each is ticked like any other line.',
+			}],
+			more: 'Numbers read off a finished curve',
+		};
 		case 'time_unit': return {
 			kicker: KICKER,
 			title: 'Time unit',
@@ -223,6 +236,57 @@ export function simTopic(key, ctx) {
 				text: 'Changing it re-derives the unit of every flux in the model. It does not rescale '
 					+ 'numbers: a rate of 0.1 per year becomes 0.1 per day.',
 			}],
+		};
+		case 'switch_times': return {
+			kicker: KICKER,
+			title: 'Switch times',
+			lead: 'The times the model changes at, where the solver ends one step and starts afresh '
+				+ 'instead of stepping across: a source that opens, a cap that fails, a well that is drilled.',
+			facts: [
+				['Now', sim.switch_times?.length ? prose(sim.switch_times.map((v) => (typeof v === 'number' ? fmtSetting(v) : `\`${v}\``))) : 'none'],
+				['New model', 'none'],
+				['In the model file', '`simulation.switch_times`'],
+			],
+			sections: [{
+				heading: 'What to write',
+				list: [
+					`Numbers, in ${unit}s, or the names of parameters and expressions that come to a number `
+					+ 'before the run starts, with commas between them: `t_on, 1000`. A name follows its '
+					+ 'parameter when that is changed.',
+					'Under the box stand the times the equations compare the clock with and that are not in '
+					+ 'the list — `if(time > t_on, …)`, and the two ends of a `rampUp` — with a button that '
+					+ 'adds them.',
+				],
+			}, {
+				heading: 'When it matters',
+				text: 'A solver sees a source that is open for five years out of a thousand only if a step '
+					+ 'happens to end inside those years. Undeclared, it can be stepped over whole, and the run '
+					+ 'then reports that nothing was released.',
+			}, {
+				heading: 'What needs none',
+				text: 'A lookup table read at the time, an event at a time, and the times waste packages '
+					+ 'start and finish failing: the solver knows those from the blocks themselves.',
+			}],
+			more: 'Telling the solver where the model changes',
+		};
+		case 'min_change_time': return {
+			kicker: KICKER,
+			title: 'Rates every',
+			lead: 'How often the rates that vary with time and nothing else are worked out again. Between '
+				+ 'two of those times they are read along a straight line.',
+			facts: [
+				['Now', Number(sim.min_change_time) > 0 ? `every ${fmtSetting(Number(sim.min_change_time))} ${unit}` : 'at every step'],
+				['Empty means', 'at every step the solver takes'],
+				['In the model file', '`simulation.min_change_time`'],
+			],
+			sections: [{
+				text: 'For a long run whose climate or flows change over centuries while the solver steps '
+					+ 'in years. Where such equations are most of the model, a coarse interval is worth two '
+					+ 'or three times the speed. It is an approximation: set longer than the time the rates '
+					+ 'really change over, it smooths a change that mattered. It never reaches across a '
+					+ 'switch time.',
+			}],
+			more: 'Working the rates out less often',
 		};
 		case 'solver': return solverTopic(ctx, label);
 		case 'rtol': return {

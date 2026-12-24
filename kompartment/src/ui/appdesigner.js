@@ -35,7 +35,7 @@ import { buildComponent, placeOnGrid } from './appwidgets.js';
 import { pageClock } from './appclock.js';
 import { appTopic } from './appinfo.js';
 import { SCALES as PICTURE_SCALES } from './holdings.js';
-import { readNumber } from './readnum.js';
+import { readNumber, readNumberList } from './readnum.js';
 import { lengthText } from './scenepaint.js';
 import { lookText } from './scenespace.js';
 import {
@@ -188,7 +188,7 @@ function sceneKit() {
 			view.scene = null;
 			addPart('scene', pageWhere(), null, { scene: name });
 		},
-		row, subRow, info, heading, textBox, lengthBox, choice, tick, formButton, seriesPicker,
+		row, subRow, info, heading, textBox, numberBox, choice, tick, formButton, seriesPicker,
 	};
 }
 
@@ -417,8 +417,10 @@ function toolbar(app, scenes = []) {
 	run.addEventListener('click', () => hooks.runApp());
 	return el('div', { className: 'toolbar appd-toolbar' },
 		pages, add, el('span', { className: 'tb-sep', 'aria-hidden': 'true' }), sceneTabs,
-		el('span', { className: 'spacer' }), status, share, run,
-		infoButton('app:designer', () => appTopic('designer')));
+		el('span', { className: 'spacer' }),
+		// What is done with the whole app keeps together where the row wraps.
+		el('span', { className: 'appd-whole' }, status, share, run,
+			infoButton('app:designer', () => appTopic('designer'))));
 }
 
 function sceneMenu(scene, ev) {
@@ -618,7 +620,7 @@ function emptyPage(app) {
 	const any = app && apps.allComponents(app).length;
 	const box = el('div', { className: 'appd-empty' },
 		el('b', {}, any ? 'This page is empty.' : 'This model has no app yet.'),
-		el('span', {}, 'Drag a control or a result from the list on the left onto the page — or drag a '
+		el('span', {}, 'Drag a control or a result from the list of parts onto the page — or drag a '
 			+ 'parameter out of the tree for a slider over it.'));
 	if (!any) {
 		const start = el('button', { type: 'button', className: 'primary' }, 'Start from the model');
@@ -1178,28 +1180,20 @@ function textBox(prop, value, commit, { placeholder = '', area = false } = {}) {
 	return input;
 }
 
-/** A number box: empty is null, and something that is not a number is put back. */
-function numberBox(prop, value, commit, { placeholder = '' } = {}) {
-	return textBox(prop, value == null ? '' : String(value), (text) => {
-		const t = text.trim();
-		if (!t) { commit(null); return; }
-		const n = Number(t.replace(/−/g, '-'));
-		if (!Number.isFinite(n)) {
-			hooks.flash(`'${t}' is not a number.`, 'warn');
-			renderAppDesigner(host, hooks);
-			return;
-		}
-		commit(n);
-	}, { placeholder });
+/** Times typed in a box, parted as in every other: what is no number is left out, and said to be. */
+function typedTimes(text) {
+	const { values, bad } = readNumberList(text);
+	if (bad.length) hooks.flash(`${bad.map((b) => `'${b}'`).join(', ')} ${bad.length > 1 ? 'are not times' : 'is not a time'}.`, 'warn');
+	return values;
 }
 
 /**
  * A box for a number typed as people here type one -- `2,5` is two and a
  * half -- that is put back where it is no number. Empty is null.
  */
-function lengthBox(prop, value, commit, { placeholder = '' } = {}) {
-	return textBox(prop, value == null ? '' : String(value), (typed) => {
-		const t = typed.trim();
+function numberBox(prop, value, commit, { placeholder = '' } = {}) {
+	return textBox(prop, value == null ? '' : String(value), (text) => {
+		const t = text.trim();
 		if (!t) { commit(null); return; }
 		const n = readNumber(t);
 		if (n == null) {
@@ -1256,7 +1250,7 @@ function partSettings(app, c, found) {
 	if (problem) out.push(el('p', { className: 'appd-problem', role: 'status' }, problem));
 	if (c.type === 'time') {
 		out.push(row('Label', textBox('label', c.label, (v) => patch(c, { label: v }), { placeholder: 'Time' })));
-		out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }),
+		out.push(row('Opens at', numberBox('at', c.at, (v) => patch(c, { at: v }),
 			{ placeholder: `the end of the run (${hooks.raw()?.simulation?.time_unit ?? 'year'})` })));
 		out.push(el('p', { className: 'hint appd-note' }, timeNote(currentPage(app).components)));
 	} else if (spec.group === 'input' && c.type !== 'button') {
@@ -1279,7 +1273,7 @@ function partSettings(app, c, found) {
 		out.push(...outputRows(c, app));
 	} else if (c.type === 'panel') {
 		out.push(row('Title', textBox('title', c.title, (v) => patch(c, { title: v }), { placeholder: 'none' })));
-		out.push(el('p', { className: 'hint appd-note' }, 'Drag parts into it, or select it and click one in the list on the left.'));
+		out.push(el('p', { className: 'hint appd-note' }, 'Drag parts into it, or select it and click one in the list of parts.'));
 	} else if (c.type === 'tabs') {
 		out.push(...tabRows(c));
 	} else if (c.type === 'image') {
@@ -1629,7 +1623,7 @@ function scenePartRows(c) {
 	}
 	const reach = scene ? reachOf(scene.shapes, cutAs) : null;
 	const span = reach ? `${lengthText(Math.abs(reach[0]))}${reach[0] < 0 ? ' below' : ''} to ${lengthText(Math.abs(reach[1]))}` : '';
-	out.push(row(CUT_LABEL[cutAs], lengthBox('cut', c.cut, (v) => patch(c, { cut: v }, 'cut a view'),
+	out.push(row(CUT_LABEL[cutAs], numberBox('cut', c.cut, (v) => patch(c, { cut: v }, 'cut a view'),
 		{ placeholder: reach ? `whole (${fmtSpan(reach)} m)` : 'seen whole' }), info('scene-cut')));
 	if (reach && c.cut != null && (c.cut < reach[0] || c.cut > reach[1])) {
 		out.push(el('p', { className: 'hint appd-note' }, `The scene runs from ${span}: a cut outside that meets nothing.`));
@@ -1684,7 +1678,7 @@ function scenePartRows(c) {
 	(v) => patch(c, { shows: v })), info('scene-when')));
 	if (c.shows === 'times') {
 		out.push(row('Times', textBox('times', (c.times ?? []).join(', '), (text) => {
-			const times = text.split(/[,;\s]+/).filter(Boolean).map(Number).filter(Number.isFinite);
+			const times = typedTimes(text);
 			patch(c, { times }, 'choose the times of a scene');
 		}, { placeholder: `up to ${apps.MAX_SCENE_TIMES} (${unit})` })));
 	}
@@ -1720,7 +1714,7 @@ function scenePartRows(c) {
 	} else if (timed) {
 		out.push(el('p', { className: 'hint appd-note' }, 'Shown at the time on the page’s Time slider.'));
 	} else {
-		out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }),
+		out.push(row('Opens at', numberBox('at', c.at, (v) => patch(c, { at: v }),
 			{ placeholder: `the end of the run (${unit})` })));
 	}
 	out.push(el('div', { className: 'appd-actions' },
@@ -1788,7 +1782,7 @@ function profileRows(c) {
 	}
 	out.push(row('Scale', choice('scale', PICTURE_SCALES.map((s) => [s.id, s.label]), c.scale, (v) => patch(c, { scale: v }))));
 	if (named) {
-		out.push(row('Length', lengthBox('length', c.length, (v) => patch(c, { length: v }, 'give a chain a length'),
+		out.push(row('Length', numberBox('length', c.length, (v) => patch(c, { length: v }, 'give a chain a length'),
 			{ placeholder: 'places by number' })));
 		if (c.length != null) {
 			out.push(row('Unit', textBox('length_unit', c.length_unit, (v) => patch(c, { length_unit: v.trim() || 'm' }), { placeholder: 'm' })));
@@ -1797,7 +1791,7 @@ function profileRows(c) {
 	const unit = raw?.simulation?.time_unit ?? 'year';
 	if (!map) {
 		out.push(row('Also at', textBox('times', (c.times ?? []).join(', '), (text) => {
-			const times = text.split(/[,;\s]+/).filter(Boolean).map(Number).filter(Number.isFinite);
+			const times = typedTimes(text);
 			patch(c, { times }, 'choose the times of a profile');
 		}, { placeholder: `no other times (${unit})` })));
 	}
@@ -1813,7 +1807,7 @@ function profileRows(c) {
 	if (apps.timeParts(currentPage(apps.readApp(raw)).components).length) {
 		out.push(el('p', { className: 'hint appd-note' }, 'Shown at the time on the page’s Time slider.'));
 	} else {
-		out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }), { placeholder: `the end of the run (${unit})` })));
+		out.push(row('Opens at', numberBox('at', c.at, (v) => patch(c, { at: v }), { placeholder: `the end of the run (${unit})` })));
 	}
 	return out;
 }
@@ -1920,7 +1914,7 @@ function outputRows(c, app) {
 	if (c.type === 'table') {
 		curve();
 		out.push(row('Times', textBox('times', (c.times ?? []).join(', '), (text) => {
-			const times = text.split(/[,;\s]+/).filter(Boolean).map(Number).filter(Number.isFinite);
+			const times = typedTimes(text);
 			patch(c, { times });
 		}, { placeholder: 'the run’s own' })));
 		if (!c.times?.length) out.push(row('Rows', numberBox('rows', c.rows, (v) => patch(c, { rows: v ?? 10 }))));

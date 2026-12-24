@@ -76,7 +76,7 @@ export function readingRows(view, now, { asking, timeUnit, ask }) {
 	atSel.addEventListener('change', () => ask({ at: Number(atSel.value) }));
 	return [
 		el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Of'), ofSel),
-		el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Reading'), statSel, atSel),
+		el('div', { className: 'pdf-row pdf-row-wide is-line' }, el('label', {}, 'Reading'), statSel, atSel),
 	];
 }
 

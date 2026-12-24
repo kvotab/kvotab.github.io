@@ -24,8 +24,10 @@ import { el } from './parts.js';
 import { openModal } from './modal.js';
 import { renderPicker, pickerState } from './pick.js';
 import { METHODS, SCALES, SPACES } from '../domain/optimise.js';
+import { targetsFrom } from '../domain/references.js';
 import { WHENS } from '../sim/calibrate.js';
 import { dialogInfo } from './dialoginfo.js';
+import { typedText } from './readnum.js';
 
 const fmt = (v) => {
 	if (v == null || !Number.isFinite(v)) return '—';
@@ -33,16 +35,66 @@ const fmt = (v) => {
 	return Math.abs(v) >= 1e5 || Math.abs(v) < 1e-3 ? v.toExponential(4) : String(Number(v.toPrecision(6)));
 };
 
+/** Whether what a box holds is a number, and not empty. */
+const isNumber = (v) => String(v ?? '').trim() !== '' && Number.isFinite(Number(v));
+
+/** What keeps a search from being started, in words, or null when nothing does. */
+export function setupProblem({ targets, variables }, timeUnit = 'year') {
+	const bad = (v) => (isNumber(v) || String(v ?? '').trim() === '' ? null : `\u2018${v}\u2019 is not a number`);
+	for (const t of targets) {
+		const why = bad(t.value) ?? (t.when === 'at' ? bad(t.time) : null) ?? bad(t.weight ?? 1);
+		if (why) return `${why}, at ${t.output}.`;
+		if (t.when === 'at' && !isNumber(t.time)) return `Say at which ${timeUnit} ${t.output} is read.`;
+	}
+	for (const v of variables) {
+		const why = bad(v.lower) ?? bad(v.upper);
+		if (why) return `${why}, at ${v.key}.`;
+		if (!isNumber(v.lower) || !isNumber(v.upper)) return `${v.key} needs both its bounds.`;
+	}
+	if (!targets.length || !variables.length || targets.some((t) => !isNumber(t.value))) {
+		return 'Every endpoint needs a value, and something has to be allowed to vary.';
+	}
+	return null;
+}
+
+/**
+ * The points of measured data a search does not aim at yet, as its targets:
+ * those the run covers, and none twice.
+ *
+ * @param {{of: string, points: object[]}} set  see ../domain/references.js
+ * @param {object[]} targets  what the search aims at already
+ * @param {number[]} span     when the run starts and ends
+ * @returns {{targets: object[], outside: number}}
+ */
+export function measuredTargets(set, targets, [start, end]) {
+	const inside = set.points.filter((p) => p.t >= start && p.t <= end);
+	const has = (t) => targets.some((o) => o.output === t.output && o.when === 'at' && Number(o.time) === t.time);
+	return {
+		targets: targetsFrom(set.of, inside).filter((t) => !has(t)),
+		outside: set.points.length - inside.length,
+	};
+}
+
+/** When a target is read, in the fewest words. */
+const whenSays = (t, unit) => (t.when === 'peak' ? 'highest' : t.when === 'end' ? 'at the end' : `${fmt(Number(t.time))} ${unit}`);
+
 /** A number box that reports what was typed and nothing else. */
-function numberBox(value, onSet, { width = '7em', placeholder = '' } = {}) {
+function numberBox(value, onSet, { width = '7em', placeholder = '', label = '' } = {}) {
 	const box = el('input', {
 		type: 'text', value: value == null ? '' : String(value), placeholder,
 		className: 'opt-num mono',
 	});
+	if (label) box.setAttribute('aria-label', label);
 	box.style.width = width;
-	box.addEventListener('change', () => onSet(box.value.trim()));
+	box.addEventListener('change', () => onSet(typedText(box.value)));
 	return box;
 }
+
+/** A number worked out here, without the digits its working out left at its end. */
+const tidy = (v) => Number(v.toPrecision(12));
+
+/** How many endpoints the window shows before the list of them scrolls by itself. */
+const LONG_LIST = 12;
 
 /** A sub-dialog of tick boxes, for adding rows to either list. */
 function addFrom(items, { title, noun, chosen, onDone }) {
@@ -84,7 +136,11 @@ function addFrom(items, { title, noun, chosen, onDone }) {
  * @param {object} opts
  * @param {Array} opts.outputs    pickable endpoints `{key, name, kind, unit}`
  * @param {Array} opts.variables  pickable parameters, with their values
- * @param {number[]} opts.times   the run's output times, for the *at* control
+ * @param {number[]} [opts.span]  when the run starts and ends
+ * @param {string} [opts.timeUnit]
+ * @param {Array<{name, of, points}>} [opts.measured]  the model's measured
+ *   data that is of one of the endpoints
+ * @param {number|null} [opts.fit]  which of them to aim at from the start
  * @param {object} opts.setup     what was set up last time, kept on the model
  * @param {(setup) => void} opts.onRun        start it
  * @param {() => void} opts.onStop
@@ -94,7 +150,7 @@ function addFrom(items, { title, noun, chosen, onDone }) {
  *   answer that came without it is known -- one from an engine
  */
 export function openOptimiseDialog({
-	outputs = [], variables = [], times = [], setup = null,
+	outputs = [], variables = [], span = [0, Infinity], timeUnit = 'year', measured = [], fit = null, setup = null,
 	onRun, onStop, onApply, onTry, onChange = null, onPrecision = null,
 }) {
 	const byVar = new Map(variables.map((v) => [v.key, v]));
@@ -116,11 +172,26 @@ export function openOptimiseDialog({
 		// thing worse than no answer is one that quietly belongs to the
 		// problem before the one being looked at.
 		ranWith: null,
+		// What was just added, until something else is changed.
+		added: '',
 	};
 
 	let handle = null;
 	const redraw = () => handle?.refresh();
-	const changed = () => { onChange?.(snapshot()); redraw(); };
+	const changed = () => { state.added = ''; onChange?.(snapshot()); redraw(); };
+	/** Takes the points of measured data for targets, and says what came of it. */
+	const aimAt = (sets) => {
+		const said = [];
+		for (const set of sets) {
+			const { targets, outside } = measuredTargets(set, state.targets, span);
+			state.targets.push(...targets);
+			said.push(`${targets.length ? `${targets.length.toLocaleString('en')} of ${set.name} added` : `No more of ${set.name} to add`}`
+				+ (outside ? `, ${outside.toLocaleString('en')} left out: outside the run` : ''));
+		}
+		changed();
+		state.added = `${said.join('. ')}.`;
+		redraw();
+	};
 	const snapshot = () => ({
 		targets: state.targets.map((t) => ({ ...t })),
 		variables: state.variables.map((v) => ({ ...v })),
@@ -155,15 +226,12 @@ export function openOptimiseDialog({
 				row.append(when);
 
 				if (t.when === 'at') {
-					// The run's own times, so a target cannot name an instant
-					// the model never reports.
-					const at = el('select', { className: 'opt-at' });
-					for (const v of times) {
-						at.append(el('option', { value: String(v), selected: Number(t.time) === v },
-							fmt(v)));
-					}
-					at.addEventListener('change', () => { t.time = Number(at.value); changed(); });
-					row.append(at);
+					// Any time of the run: a search has the model solved at
+					// the times its endpoints name, saved ones or not.
+					const at = numberBox(t.time, (v) => { t.time = isNumber(v) ? Number(v) : v; changed(); },
+						{ width: '6em', label: `When ${t.output} is read, in ${timeUnit}` });
+					at.classList.add('opt-at');
+					row.append(at, el('span', { className: 'opt-eq' }, timeUnit));
 				}
 
 				row.append(el('span', { className: 'opt-eq' }, '='));
@@ -186,7 +254,15 @@ export function openOptimiseDialog({
 				row.append(drop);
 				tlist.append(row);
 			});
+			tlist.classList.toggle('is-long', state.targets.length > LONG_LIST);
 			body.append(tlist);
+			const out = state.targets.filter((t) => t.when === 'at' && isNumber(t.time) && (Number(t.time) < span[0] || Number(t.time) > span[1]));
+			if (out.length) {
+				body.append(el('p', { className: 'prob-warn' },
+					`The run is ${fmt(span[0])} to ${fmt(span[1])} ${timeUnit}, so ${out[0].output} at ${fmt(Number(out[0].time))} `
+					+ `${out.length > 1 ? `and ${(out.length - 1).toLocaleString('en')} more are` : 'is'} read at the nearer end of it.`));
+			}
+			if (state.added) body.append(el('p', { className: 'hint', role: 'status' }, state.added));
 			const addT = el('button', { type: 'button', className: 'ghost' }, 'Add endpoints…');
 			addT.addEventListener('click', () => addFrom(outputs, {
 				title: 'Which endpoints',
@@ -195,14 +271,29 @@ export function openOptimiseDialog({
 				onDone: (keys) => {
 					for (const k of keys) {
 						state.targets.push({
-							output: k, when: 'end', time: times[times.length - 1] ?? 0,
+							output: k, when: 'end', time: Number.isFinite(span[1]) ? span[1] : 0,
 							value: '', scale: 'relative', weight: 1,
 						});
 					}
 					changed();
 				},
 			}));
-			body.append(addT);
+			const adds = el('div', { className: 'opt-adds' }, addT);
+			if (measured.length) {
+				const addM = el('button', { type: 'button', className: 'ghost' }, 'Add measured points…');
+				addM.addEventListener('click', () => {
+					if (measured.length === 1) { aimAt(measured); return; }
+					addFrom(measured.map((m, i) => ({
+						key: String(i), name: m.name.includes(m.of) ? m.name : `${m.name} — ${m.of}`,
+						kind: 'measured data', unit: m.unit ?? '', count: m.points.length, system: '',
+					})), {
+						title: 'Which measurements', noun: 'set', chosen: new Set(),
+						onDone: (keys) => aimAt(keys.map((k) => measured[Number(k)])),
+					});
+				});
+				adds.append(addM);
+			}
+			body.append(adds);
 
 			// -------------------------------------------------- the variables
 			body.append(el('h3', { className: 'opt-head' }, 'What may vary'));
@@ -253,8 +344,9 @@ export function openOptimiseDialog({
 						const log = Number.isFinite(at) && at > 0;
 						state.variables.push({
 							key: k,
-							lower: log ? at / 10 : (Number.isFinite(at) ? at - Math.abs(at) - 1 : 0),
-							upper: log ? at * 10 : (Number.isFinite(at) ? at + Math.abs(at) + 1 : 1),
+							// A tenth of 1e-5 is 1.0000000000000002e-6 to a computer.
+							lower: tidy(log ? at / 10 : (Number.isFinite(at) ? at - Math.abs(at) - 1 : 0)),
+							upper: tidy(log ? at * 10 : (Number.isFinite(at) ? at + Math.abs(at) + 1 : 1)),
 							space: log ? 'log' : 'linear',
 						});
 					}
@@ -265,19 +357,16 @@ export function openOptimiseDialog({
 
 			// ----------------------------------------------------- the method
 			body.append(el('h3', { className: 'opt-head' }, 'How'));
-			const how = el('div', { className: 'field' }, el('label', {}, 'Method'));
-			const sel = el('select');
+			const how = el('div', { className: 'opt-how' });
+			const sel = el('select', { 'aria-label': 'Method' });
 			for (const [key, m] of Object.entries(METHODS)) {
 				sel.append(el('option', { value: key, selected: state.method === key }, m.label));
 			}
 			sel.addEventListener('change', () => { state.method = sel.value; changed(); });
-			how.append(sel);
-			how.append(el('label', {}, 'At most'));
-			how.append(numberBox(state.maxEvals, (v) => {
+			how.append(sel, 'at most', numberBox(state.maxEvals, (v) => {
 				state.maxEvals = Math.max(10, Math.round(Number(v) || 300));
 				changed();
-			}, { width: '5em' }));
-			how.append(el('span', { className: 'hint' }, 'evaluations'));
+			}, { width: '5em', label: 'At most this many evaluations' }), 'evaluations');
 			body.append(how);
 			body.append(el('p', { className: 'hint' }, METHODS[state.method]?.blurb ?? ''));
 			body.append(el('p', { className: 'hint' },
@@ -300,6 +389,8 @@ export function openOptimiseDialog({
 			}
 			if (state.result) {
 				body.append(resultBox(state.result, stale, {
+					// What was asked, for when each endpoint was read.
+					asked: (JSON.parse(state.ranWith)?.targets ?? []).filter((t) => t.output).map((t) => whenSays(t, timeUnit)),
 					// An answer that came without its precision -- one an engine
 					// found -- is offered it, worked out here at the values found.
 					onPrecision: onPrecision && !stale ? () => {
@@ -315,11 +406,11 @@ export function openOptimiseDialog({
 
 			// ------------------------------------------------------ the buttons
 			const foot = el('div', { className: 'pdf-foot' });
-			const ready = state.targets.length && state.variables.length
-				&& state.targets.every((t) => String(t.value).trim() !== '');
+			const why = setupProblem(state, timeUnit);
+			const ready = !why;
 			foot.append(el('span', { className: 'pdf-note' },
 				state.running ? 'Running…'
-					: !ready ? 'Every endpoint needs a value, and something has to be allowed to vary.'
+					: why ? why
 						: stale ? 'The setup has changed since that answer.'
 							: 'Nothing is changed until you ask for it.'));
 			if (state.running) {
@@ -367,6 +458,7 @@ export function openOptimiseDialog({
 			body.append(foot);
 		},
 	});
+	if (measured[fit]) aimAt([measured[fit]]);
 
 	return {
 		handle,
@@ -393,7 +485,7 @@ export function openOptimiseDialog({
 }
 
 /** What the answer was, in the words a reader can check it in. */
-function resultBox(r, stale = false, { onPrecision = null, precisionRunning = false, precisionError = null } = {}) {
+function resultBox(r, stale = false, { onPrecision = null, precisionRunning = false, precisionError = null, asked = [] } = {}) {
 	const box = el('div', { className: `opt-result${stale ? ' is-stale' : ''}` });
 	if (stale) {
 		box.append(el('p', { className: 'prob-warn' },
@@ -420,10 +512,10 @@ function resultBox(r, stale = false, { onPrecision = null, precisionRunning = fa
 	}
 
 	const table = el('table', { className: 'opt-table' });
-	table.append(el('thead', {}, el('tr', {},
-		el('th', {}, 'Endpoint'), el('th', {}, 'Wanted'), el('th', {}, 'Got'), el('th', {}, 'Out by'))));
+	table.append(el('thead', {}, el('tr', {}, el('th', {}, 'Endpoint'), el('th', {}, 'Read'),
+		el('th', {}, 'Wanted'), el('th', {}, 'Got'), el('th', {}, 'Out by'))));
 	const tb = el('tbody');
-	for (const t of r.targets) {
+	for (const [i, t] of r.targets.entries()) {
 		// In the terms the target was set in: a log-scaled endpoint is argued
 		// about in factors, and `8301%` says less than `×84` does.
 		const off = !Number.isFinite(t.got) || !Number.isFinite(t.want) || t.want === 0 ? '—'
@@ -432,6 +524,7 @@ function resultBox(r, stale = false, { onPrecision = null, precisionRunning = fa
 				: `${(((t.got - t.want) / Math.abs(t.want)) * 100).toFixed(2)}%`;
 		tb.append(el('tr', {},
 			el('td', { title: t.output }, t.output),
+			el('td', {}, asked[i] ?? ''),
 			el('td', { className: 'mono' }, fmt(t.want)),
 			el('td', { className: 'mono' }, fmt(t.got)),
 			el('td', { className: 'mono' }, off)));

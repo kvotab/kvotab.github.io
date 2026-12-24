@@ -50,7 +50,9 @@ import {
 } from '../domain/gsa.js';
 import { streamFor, uniforms } from '../domain/sample.js';
 import { pawn, discrepancyShares, rankProbabilities } from '../domain/salib.js';
-import { sortedColumn, describeSample, histogram } from '../domain/distribution.js';
+import {
+	sortedColumn, describeSample, histogram, histogramTogether, cumulativePoints, probabilityOf,
+} from '../domain/distribution.js';
 import { calibrate, calibrationPrecision, variablesOf } from '../sim/calibrate.js';
 import { checkRun } from '../sim/checkrun.js';
 import { flowAccount, heldAndCarried } from '../sim/flows.js';
@@ -3073,8 +3075,9 @@ self.onmessage = async (ev) => {
 					self.postMessage({ type: 'prob-hist', id: msg.id, gone: true });
 					return;
 				}
+				const samples = columns.map((c) => sortedColumn(c, 1, result.iterations, 0, mask));
 				const items = ks.map((k, j) => {
-					const sorted = sortedColumn(columns[j], 1, result.iterations, 0, mask);
+					const sorted = samples[j];
 					return {
 						index: k,
 						summary: describeSample(sorted),
@@ -3083,10 +3086,15 @@ self.onmessage = async (ev) => {
 						// appears to have depends on both, and neither can be
 						// guessed well for every output at once.
 						histogram: histogram(sorted, msg.bins ?? null, msg.scale ?? 'auto'),
+						curve: cumulativePoints(sorted),
+						// How many of the sample are over each of the limits on it.
+						over: (msg.limits?.[k] ?? []).map((v) => sorted.length - Math.round(probabilityOf(sorted, v) * sorted.length)),
 					};
 				});
 				self.postMessage({
 					type: 'prob-hist', id: msg.id, at, t: result.t, items, of: result.iterations,
+					// All of them in the same bins, for one picture of them together.
+					together: samples.length > 1 ? histogramTogether(samples, msg.bins ?? null, msg.scale ?? 'auto') : null,
 				});
 			} catch (e) {
 				sampleFailed('prob-hist', msg, e, held);
@@ -3146,10 +3154,13 @@ self.onmessage = async (ev) => {
 					ys.push({ index: Number(k), values: v });
 					move.push(v.buffer);
 				}
+				// Which realisation each of them is: with some left out by a category
+				// the third point need not be the third realisation.
+				const realisations = Int32Array.from(rows);
 				self.postMessage({
-					type: 'prob-points', id: msg.id, at, t: result.t,
+					type: 'prob-points', id: msg.id, at, t: result.t, realisations,
 					x: { index: Number(msg.x), values: x }, ys, of: result.iterations,
-				}, move);
+				}, [...move, realisations.buffer]);
 			} catch (e) {
 				sampleFailed('prob-points', msg, e, held);
 			}

@@ -538,6 +538,10 @@ export const NO_EQUIVALENT = {
 		{ name: 'FromPackages', from: 'Canisters', to: 'Sediment', index_lists: ['Radionuclides'], rate: '1', multiply_by_donor: false },
 	],
 	derived: [{ name: 'peak', kind: 'peak', of: 'Water' }],
+	references: [
+		{ kind: 'limit', of: 'Water', value: 1e9 },
+		{ kind: 'data', of: 'Downstream [I-129]', points: [[10, 5e6], [100, 2e7]] },
+	],
 	layout: { Water: { x: 10, y: 20 } },
 };
 

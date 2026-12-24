@@ -348,7 +348,8 @@ test('a chart marks a time and tells of a click, and a scene on a page with a cl
 	const mark = chart.slice(chart.indexOf('_drawMark(c, ctx = this.ctx) {'), chart.indexOf('_drawHover(c, ctx = this.ctx) {'));
 	assert(/ctx\.strokeStyle = c\.text;\s+ctx\.fillStyle = c\.text;/.test(mark) && /ctx\.setLineDash\(\[\]\);/.test(mark) && !/c\.accent/.test(mark));
 	// A click, not a drag, a press called off or the middle button.
-	assert(/if \(!d\.moved && this\.onPick && ev\.type === 'pointerup' && ev\.button === 0\) \{/.test(chart));
+	assert(/if \(!d\.moved && ev\.type === 'pointerup' && ev\.button === 0\) this\._pickTime\(ev\.clientX\);/.test(chart)
+		&& /_pickTime\(clientX\) \{\s+const i = this\.onPick \? this\._nearestIndex\(clientX\) : null;\s+if \(i == null\) return;/.test(chart));
 	// A double-click shows everything again and leaves the time where it was before the pair.
 	assert(/if \(!this\._picked \|\| at - this\._picked\.at > DOUBLE_MS\) this\._picked = \{ was: this\.mark, at \};/.test(chart)
 		&& /_onDblClick\(\) \{\s+const p = this\._picked;\s+this\._picked = null;\s+if \(p && p\.was != null && this\.onPick && Date\.now\(\) - p\.at <= DOUBLE_MS\) this\.onPick\(p\.was\);\s+this\.resetZoom\(\);/.test(chart));

@@ -1517,8 +1517,8 @@ void Project::validate() {
         for (const auto& n : nuclide_names())
             if (!half_life_of(n)) unknown.push_back(n);
         if (!unknown.empty())
-            throw ValidationError("No half-life for " + join(unknown, ", ") + ". Set one on the Decay tab -- or type \"stable\" there for a nuclide "
-                                  "that does not decay -- or give it under \"half_lives\" in the project file.");
+            throw ValidationError("No half-life for " + join(unknown, ", ") + ". Set one under Radionuclides on the Index lists tab -- or type "
+                                  "\"stable\" there for a nuclide that does not decay -- or give it under \"half_lives\" in the project file.");
     }
     for (const Json& b : everything) {
         std::string bname = js_str(b.get("name"));

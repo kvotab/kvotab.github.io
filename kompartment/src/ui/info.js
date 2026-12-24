@@ -16,6 +16,7 @@
  */
 
 import * as ed from '../domain/edit.js';
+import { menuPress, menuPressed } from './touch.js';
 import { systemOf } from '../domain/systems.js';
 import { blockIcon, popIcon } from './icons.js';
 import {
@@ -32,6 +33,10 @@ import { hasSymbol, symbolText } from '../domain/symbol.js';
 import { section as part, frameOf, toolsOf, roomOf } from './parts.js';
 import { startValueLine, markStartValue, refreshStartValue } from './startvalue.js';
 import { el } from './parts.js';
+import { mathOf } from '../domain/mathmodel.js';
+import {
+	asMathematics, canSet, copyMenu, equationNode, fitEquations, legendNode, mathLink, setAsMathematics,
+} from './mathview.js';
 
 /**
  * How many rows a list shows before it says how many more.
@@ -53,6 +58,22 @@ const MOST = 12;
  * page starts that page's lists afresh.
  */
 let unfolded = { owner: null, lists: new Set() };
+
+/** The layouts that are a single number, name or letter: see ../domain/formula.js. */
+const ONE_THING = new Set(['num', 'name', 'letter', 'word']);
+
+/** How many terms a rate of change is shown with unasked: a compartment thirty fluxes meet in is a page of them. */
+const MOST_TERMS = 12;
+
+/**
+ * The model's own mathematics, kept as long as its other facts are: what each
+ * block is drawn as is worked out from all of them, and a click changes none.
+ */
+const mathematics = new WeakMap();
+function mathFor(project, facts) {
+	if (!mathematics.has(facts)) mathematics.set(facts, mathOf(project, facts.index()));
+	return mathematics.get(facts);
+}
 
 /** The kinds of block joined to the model by fluxes: they have flows in and out. */
 const FLOWING = new Set(['compartment', 'farfield', 'waste_package']);
@@ -493,6 +514,9 @@ export function renderInfo(host, project, selection, hooks = {}) {
 			host.append(line('Chain', why ? 'length not yet known' : `${n} compartment${n === 1 ? '' : 's'}`));
 		}
 	}
+	// Its equations, set as mathematics or as they are typed: `equations`
+	// draws each, and keeps what was set for the legend under them.
+	const equations = equationRows(project, { qname, system, facts, link, hooks, again });
 	const [key, label] = DEFINING[kind] ?? [];
 	if (roleKey === 'counter' || roleKey === 'operation') {
 		// No equation of its own: the run writes it.
@@ -504,10 +528,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 	} else if (kind === 'parameter') {
 		host.append(line('Value', el('code', {}, String(block.value ?? 0))));
 	} else if (key) {
-		host.append(el('div', { className: 'info-equation' },
-			el('span', { className: 'info-label' }, label),
-			el('code', { className: 'info-code' },
-				...equationNodes(project, block[key], system, link))));
+		host.append(equations.row(label, block[key], { key }));
 		for (const w of quiet ? [] : ed.unitProblems(project, block, kind, { known: facts.known(), index: facts.index() })) {
 			// The field by the name the dialog gives it, where that differs
 			// from the key: `dydt` is the "dy/dt term" box.
@@ -516,24 +537,21 @@ export function renderInfo(host, project, selection, hooks = {}) {
 				`Units: ${w.field === key ? '' : `${field} `}${w.detail}.`));
 		}
 		// A discrete event is a comparison, so the other side belongs with it.
-		if (kind === 'trigger') {
-			host.append(el('div', { className: 'info-equation' },
-				el('span', { className: 'info-label' }, 'Second'),
-				el('code', { className: 'info-code' },
-					...equationNodes(project, block.second, system, link))));
-		}
+		if (kind === 'trigger') host.append(equations.row('Second', block.second));
 		// A compartment's explicit dy/dt term, when it has one: the part of
 		// its rate of change that is neither a transfer nor decay, and the
 		// one equation of a compartment that may read the compartment.
 		if (kind === 'compartment' && hasDydt(block)) {
 			const text = typeof block.dydt === 'string' && block.dydt.trim() ? block.dydt : null;
-			host.append(el('div', { className: 'info-equation' },
-				el('span', { className: 'info-label' }, 'dy/dt term'),
-				text
-					? el('code', { className: 'info-code' },
-						...equationNodes(project, text, system, link))
-					: el('span', { className: 'info-dim' }, 'set per index only')));
+			host.append(text ? equations.row('dy/dt term', text)
+				: el('div', { className: 'info-equation' },
+					el('span', { className: 'info-label' }, 'dy/dt term'),
+					el('span', { className: 'info-dim' }, 'set per index only')));
 		}
+		// What its transfers, its own term and decay add up to: the equation
+		// the solver has, which nobody typed and the diagram stands for.
+		if (kind === 'compartment' && !quiet) host.append(...equations.rateOfChange());
+		if (kind === 'transfer') host.append(...equations.flux());
 	}
 
 	if (kind === 'function') {
@@ -555,6 +573,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 				? joinLinks((block.targets ?? []), link)
 				: (block.target ? link(block.target) : '—'),
 			el('span', { className: 'info-dim' }, ` by ${block.operation ?? 'sum'}`)));
+		host.append(...equations.defined('Equation'));
 	}
 
 	if (kind === 'farfield') {
@@ -580,17 +599,13 @@ export function renderInfo(host, project, selection, hooks = {}) {
 			const v = String(block[key] ?? '').trim();
 			if (!v) continue;
 			const perNuclide = ed.FARF_NUCLIDE_KEYS.includes(key);
-			host.append(el('div', { className: 'info-equation' },
-				// Written in symbol markup, so rendered rather than printed.
-				el('span', { className: 'info-label' },
-					...symbolNodes(ed.FARF_LABEL[key])),
-				el('code', { className: 'info-code' },
-					...equationNodes(project, v, system, link)),
-				// Which of them may differ from one nuclide to the next, since
-				// that is the thing a reader cannot tell from the value.
-				perNuclide && (block.entries ?? []).some((e) => key in e)
-					? el('span', { className: 'info-dim' }, ' · and per index below')
-					: null));
+			// The label is written in symbol markup, so rendered rather than
+			// printed. The note says which of them may differ from one nuclide
+			// to the next, since that is the thing a reader cannot tell from
+			// the value.
+			host.append(equations.row(symbolNodes(ed.FARF_LABEL[key]), v, {
+				note: perNuclide && (block.entries ?? []).some((e) => key in e) ? ' · and per index below' : null,
+			}));
 		}
 		host.append(line('Outflow', exact ? ed.OUTFLOW_LABEL[ed.CONTINUES]
 			: ed.OUTFLOW_LABEL[block.o_b ?? 1] ?? String(block.o_b)));
@@ -619,13 +634,9 @@ export function renderInfo(host, project, selection, hooks = {}) {
 			const v = String(block[key] ?? '').trim();
 			if (!v) continue;
 			const perNuclide = ed.WASTE_NUCLIDE_KEYS.includes(key);
-			host.append(el('div', { className: 'info-equation' },
-				el('span', { className: 'info-label' }, ed.WASTE_LABEL[key]),
-				el('code', { className: 'info-code' },
-					...equationNodes(project, v, system, link)),
-				perNuclide && (block.entries ?? []).some((e) => key in e)
-					? el('span', { className: 'info-dim' }, ' · and per nuclide below')
-					: null));
+			host.append(equations.row(ed.WASTE_LABEL[key], v, {
+				note: perNuclide && (block.entries ?? []).some((e) => key in e) ? ' · and per nuclide below' : null,
+			}));
 		}
 		host.append(line('Decay', block.handle_decay === false
 			? 'not applied inside the packages' : 'inside the packages too, along the chain'));
@@ -645,9 +656,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 		for (const key of timing === 'trigger' ? ['trigger'] : ed.TIMING_KEYS[timing]) {
 			const v = String(block[key] ?? '').trim();
 			if (!v) continue;
-			host.append(el('div', { className: 'info-equation' },
-				el('span', { className: 'info-label' }, ed.DIS_LABEL[key]),
-				el('code', { className: 'info-code' }, ...equationNodes(project, v, system, link))));
+			host.append(equations.row(ed.DIS_LABEL[key], v));
 		}
 		const actions = ed.normaliseActions(block.actions);
 		host.append(line('Does', actions.length
@@ -688,6 +697,10 @@ export function renderInfo(host, project, selection, hooks = {}) {
 			}
 		}
 	}
+
+	// What the letters in all of them stand for, once, after the last of them.
+	const letters = equations.legend();
+	if (letters) host.append(letters);
 
 	// What the block is worth at the first instant of a run, between what
 	// defines it and what it is measured in -- which is the order the three
@@ -828,6 +841,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 		host.append(el('p', { className: 'info-none' },
 			'Nothing reads this block, and it reads nothing.'));
 	}
+	if (canSet()) fitEquations(host);
 }
 
 /**
@@ -884,7 +898,7 @@ function renderModelInfo(host, project, hooks, more) {
 	const all = ed.blocksIn(project, '', { deep: true });
 	if (!all.length) {
 		host.append(el('p', { className: 'info-none' },
-			'Empty. Right-click the diagram to add the first block.'));
+			`Empty. ${menuPress()} the diagram to add the first block.`));
 	} else {
 		// `in all` and the split only where there is a split to report: on a
 		// flat model -- most of them -- `13 blocks` is the whole story.
@@ -1378,8 +1392,145 @@ function renderGroupInfo(host, project, id, hooks, more) {
 	}
 	if (!all.length && !deep.groups.length) {
 		host.append(el('p', { className: 'info-none' },
-			'Empty. Drag a block into its area on the diagram, or right-click a block '
+			`Empty. Drag a block into its area on the diagram, or ${menuPressed()} a block `
 			+ 'for Put in group.'));
+	}
+}
+
+/**
+ * The equations of one block's page: each as a row with its label, set as
+ * mathematics where the reader has it so and as it is typed otherwise.
+ *
+ * What cannot be read -- an equation half typed, in a model that is being
+ * worked on -- is shown as it is typed either way, and the page's own line
+ * above says what is wrong with it.
+ *
+ * @param {object} page  the block's `qname` and `system`, the model's `facts`,
+ *   the page's `link` and `hooks`, and `again`, which draws the page anew
+ */
+function equationRows(project, { qname, system, facts, link, hooks, again }) {
+	const set = asMathematics();
+	const math = canSet() ? mathFor(project, facts) : null;
+	const me = math?.ownerOf(qname);
+	const layouts = [];
+	let first = true;
+
+	/** A name in an equation that is set, as a link: what `link` is in one that is typed. */
+	const go = (node, name) => {
+		const target = ed.findBlock(project, name, facts.index());
+		if (!target || name === qname) return;
+		mathLink(node, {
+			label: `${name}, ${target.kind.replace(/_/g, ' ')}`,
+			go: () => hooks.onSelect?.({ kind: target.kind, name }),
+			menu: hooks.onContextMenu && ((ev) => hooks.onContextMenu(name, ev, { kind: target.kind })),
+		});
+	};
+
+	/** The label's row: the label, and at its end the switch and the copying. */
+	const heading = (label, copied, { switched = true } = {}) => {
+		const tools = [];
+		if (switched && first && canSet()) {
+			first = false;
+			const other = el('button', { className: 'info-more', type: 'button' }, set ? 'as typed' : 'as mathematics');
+			other.addEventListener('click', () => { setAsMathematics(!set); again(); });
+			tools.push(other);
+		}
+		if (copied) {
+			const copy = el('button', { className: 'info-more', type: 'button', 'aria-haspopup': 'menu' }, 'copy');
+			copy.addEventListener('click', () => {
+				const b = copy.getBoundingClientRect();
+				copyMenu({ x: b.left, y: b.bottom + 3 }, { say: hooks.onNotice, ...copied });
+			});
+			tools.push(copy);
+		}
+		return el('div', { className: 'info-equation-head' },
+			el('span', { className: 'info-label' }, ...[label].flat()),
+			tools.length ? el('span', { className: 'info-equation-tools' }, ...tools) : null);
+	};
+
+	/** The same menu on the equation itself, where it is not on a name. */
+	const copiedBy = (node, copied) => {
+		node.addEventListener('contextmenu', (ev) => {
+			ev.preventDefault();
+			copyMenu({ x: ev.clientX, y: ev.clientY }, { say: hooks.onNotice, ...copied });
+		});
+		return node;
+	};
+
+	const row = (label, text, { key = null, note = null } = {}) => {
+		const typed = String(text ?? '').trim();
+		const defined = key && math ? math.definitions(qname).find((d) => d.key === key) : null;
+		const right = defined ? defined.right : math && me ? math.equation(typed, me) : null;
+		// A setting that is one number or one name has nothing to set: a page
+		// of them, as a far-field path has, reads better as it is typed.
+		const equation = right && (defined || !ONE_THING.has(right.k)) ? { left: defined?.left ?? null, right } : null;
+		const copied = equation ? { equation, typed } : null;
+		if (equation && set) layouts.push(...Object.values(equation).filter(Boolean));
+		return el('div', { className: 'info-equation' },
+			heading(label, copied),
+			equation && set
+				? copiedBy(equationNode(equation, { link: go }), copied)
+				: el('code', { className: 'info-code' }, ...equationNodes(project, text, system, link)),
+			note ? el('span', { className: 'info-dim' }, note) : null);
+	};
+
+	/** A row that has no typed form: there as mathematics or not at all. */
+	const setRow = (label, equation, more = [], below = []) => {
+		layouts.push(...[equation, ...more].flatMap((e) => [e.left, e.right]).filter(Boolean));
+		const copied = { equation, more };
+		return el('div', { className: 'info-equation' },
+			heading(label, copied, { switched: false }),
+			copiedBy(equationNode(equation, { link: go }), copied), ...below);
+	};
+
+	return {
+		row,
+		/** What gives it its value, where nothing is typed: a sum over an index. */
+		defined: (label) => {
+			const [it] = set && math ? math.definitions(qname) : [];
+			return it ? [setRow(label, it)] : [];
+		},
+		/** What a transfer carries, where that is not its rate itself. */
+		flux: () => {
+			if (!set || !me?.block.from || me.block.multiply_by_donor === false) return [];
+			return [setRow('Flux', { right: math.fluxOf(qname, true).body })];
+		},
+		/** What a compartment's transfers, its own term and decay add up to. */
+		rateOfChange: () => {
+			if (!canSet()) return [];
+			const rate = math.rateOfChange(qname, { leftOut: facts.leftOut() });
+			if (!rate?.terms.length) return [];
+			// The rates it names rather than writes out, each with what it is.
+			const named = rate.named.flatMap((q) => math.definitions(q));
+			const each = rate.named.map((q) => (facts.index().get(q).block.entries ?? []).filter((e) => 'rate' in e).length);
+			const box = el('div', { className: 'info-equation' });
+			const fill = () => {
+				const below = named.map((d, i) => el('div', { className: 'math-where' },
+					equationNode(d, { link: go }),
+					each[i] ? el('span', { className: 'info-dim' }, ` · ${each[i]} set per index`) : null));
+				const whole = setRow('Rate of change', { left: rate.left, right: rate.whole }, named, below);
+				box.replaceChildren(...whole.childNodes);
+			};
+			if (rate.terms.length <= MOST_TERMS) { fill(); return [box]; }
+			const show = el('button', { className: 'info-more', type: 'button' }, `show all ${rate.terms.length} terms`);
+			show.addEventListener('click', () => {
+				fill();
+				const page = box.parentElement;
+				page.querySelector('.info-letters')?.remove();
+				const letters = legend();
+				if (letters) box.after(letters);
+				fitEquations(box);
+			});
+			box.append(el('div', { className: 'info-equation-head' },
+				el('span', { className: 'info-label' }, 'Rate of change'), show));
+			return [box];
+		},
+		legend: () => legend(),
+	};
+
+	function legend() {
+		const letters = math && layouts.length ? math.legend(layouts) : [];
+		return letters.length ? el('div', { className: 'info-letters' }, legendNode(letters)) : null;
 	}
 }
 

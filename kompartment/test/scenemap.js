@@ -627,7 +627,9 @@ test('a part draws its map under the plan alone, in the room between its head an
 	// What saves a picture waits for the map where it is still being made, the still and the moving one alike.
 	const view$ = src('../src/ui/sceneview.js');
 	const save = bodyOf(view$, 'async savePicture(');
-	assert(save.indexOf('await this.mapMade()') >= 0 && save.indexOf('await this.mapMade()') < save.indexOf('savePainted('), 'a picture saved before its map is made');
+	// The still one without a wait where there is none to make: a copy is asked of the clipboard within the press.
+	const waits = save.indexOf('if (map) await map;');
+	assert(save.includes('const map = this.mapMade();') && waits >= 0 && waits < save.indexOf('savePainted('), 'a picture saved before its map is made');
 	const run = bodyOf(view$, 'async saveRun(');
 	assert(count(run, 'await this.mapMade()') === 1, 'a moving picture saved before its map is made');
 });

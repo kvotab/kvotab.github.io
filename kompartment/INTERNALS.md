@@ -70,7 +70,11 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/domain/wastepackage.js` | Packages that fail, a waste form that degrades, an instant release |
 | `src/domain/disruption.js` | Timed and Poisson events with consequences |
 | `src/domain/derived.js` | Quantities worked out from a finished curve, and reporting periods |
-| `src/domain/switchtimes.js` | Parameters that change value at a stated time |
+| `src/domain/peaks.js`, `src/ui/peaksdialog.js` | The list of those quantities as an editor needs it -- names, edits, what each comes to on curves at hand -- and its window. See *Derived parameters* |
+| `src/domain/references.js`, `src/ui/refsdialog.js` | Limits and measured data, what a run says of them, and their window. See *What the results are set against* |
+| `src/domain/switchtimes.js` | The times a model declares it changes at, and what they come to in a run |
+| `src/domain/corners.js` | The times the equations switch at, found in them, and which of those nobody has declared. See *Switch times* |
+| `src/domain/mentions.js` | What names a block, a series or an index outside the blocks and the app, followed through a rename. See *What a rename reaches* |
 | `src/domain/queries.js`, `src/ui/querydialog.js` | Searching the model's parameters |
 | `src/domain/qa.js` | Parameter approvals, computed from the dependency graph |
 | `src/domain/correlate.js` | Correlated sampling, by Iman and Conover's permutation |
@@ -90,6 +94,9 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/domain/pdf.js`, `src/domain/sample.js` | The distributions and the sampler |
 | `src/domain/unitcheck.js` | The unit algebra, the literal conversion and the clash messages |
 | `src/domain/symbol.js` | Sub- and superscripts in a block's display name |
+| `src/domain/formula.js`, `src/domain/mathtext.js`, `src/domain/mathmodel.js` | An equation set as mathematics: what stands over what; written as MathML, LaTeX and Word's own; and what a model's names and indices are drawn as, with a compartment's rate of change. See *Equations set as mathematics* |
+| `src/domain/report.js`, `src/domain/reportcontents.js` | A model written out as a report: a numbered list of headings, equations, tables and figures. See *A report of a model* |
+| `src/io/reporthtml.js`, `src/io/reportdocx.js`, `src/io/reporttex.js`, `src/io/reportparts.js` | That list as a web page, a Word document and LaTeX, and what the three share |
 | `src/domain/layout.js` | Laying an imported diagram out, since a file's positions are not read |
 | `src/ui/app.js` | The shell: tabs, toolbar, settings, notices |
 | `src/ui/scenarios.js` | Which scenarios run beside the selected one, and how their lines share a chart |
@@ -98,6 +105,7 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/ui/siminfo.js` | What each simulation setting is, for that panel |
 | `src/ui/panelinfo.js`, `src/ui/blockinfo.js`, `src/ui/dialoginfo.js` | The same for the left panel's parts and the Index lists and JSON tabs, each kind of block's settings window, and every dialog |
 | `src/ui/graph.js` | The diagram, in SVG |
+| `src/ui/nodelabels.js` | A block's two lines on the diagram and a tile's name on the Matrix, fitted to the room they have. See *What a block says in the room it has* |
 | `src/ui/canvasbar.js` | The bar over the top of the diagram: the canvas menu's most-used parts, a click away. See *The bar over the diagram* |
 | `src/ui/canvasmap.js` | The map in the corner of the diagram, while some of it is out of view. See *A big sub-system on the Build tab* |
 | `src/ui/matrix.js` | The transfer grid. See *A big sub-system on the Matrix tab* |
@@ -105,26 +113,33 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/ui/chartplan.js` | What the Chart draws from what is picked: each block's lines, its panels and its total |
 | `src/ui/chartstack.js` | Panels: a chart each over one time axis, and one picture of all of them |
 | `src/ui/linestyles.js` | The colour and pattern of a line that stands for a known index — the Data Browser's table — and the lightness moved to stand off the chart |
-| `src/ui/tableviews.js`, `src/ui/readnum.js` | The Table's peaks and pivot, their rows in a column's order, and numbers typed with a decimal comma |
+| `src/ui/tableviews.js`, `src/ui/readnum.js` | The Table's peaks and pivot, their rows in a column's order; and numbers typed and pasted with a point or a comma: one, a list, a table's pair, ranges |
 | `src/ui/prefix.js` | A prefix for an axis's unit — kBq, µSv/year, kyear — by the Data Browser's rule |
 | `src/ui/tree.js`, `src/ui/icons.js` | The block tree, and the glyph beside each name |
 | `src/ui/inspector.js` | The settings panel for whatever is selected |
 | `src/ui/equationbox.js` | The box an equation is typed in: one line at rest, the whole equation while it is typed in. See *The box an equation is typed in* |
+| `src/ui/mathview.js` | Equations on the page as MathML, wrapped and fitted to their panel, copied, and read back under the box they are typed in. See *Equations set as mathematics* |
 | `src/ui/indexlists.js` | Index lists, contaminants and decay data, in one panel |
 | `src/ui/jsoneditor.js` | The JSON tab's box: the coloured copy of the lines in view under the textarea, the check as you type (`jsonErrorAt` says where text stops being JSON, in words and the same in every browser), and whether Apply is offered |
 | `src/ui/endpoints.js` | Which blocks a probabilistic run keeps |
 | `src/ui/savedialog.js`, `src/ui/dualtree.js` | Everything that can be written, in one dialog, and the two trees its lists are chosen in |
+| `src/ui/reportfile.js` | A report's pictures, drawn on white off the screen, and its file |
 | `src/ui/cores.js` | How many cores a sampled run is shared over, when the reader says |
 | `src/ui/help.js`, `src/ui/markdown.js`, `src/ui/helpfigures.js` | This documentation, read inside the application |
 | `src/ui/helpsearch.js` | Words looked for in both documents: the places of a document, the rules of a match, a place cut to the words found. See *Finding a word in the Help* |
 | `css/app.css`, `css/theme-kvotab.css` | Every colour, as tokens, and a second palette for embedding |
 | `src/ui/sitechrome.js` | Framed in the site's page: the full-window button, and in the full window the kvot mark and the site's light/dark switch, in the editor's bar and the running app's |
 | `src/ui/undo.js` | Undo and redo, from snapshots |
-| `src/ui/histview.js`, `src/ui/scatterview.js` | The Chart tab's other two pictures of a sample |
+| `src/ui/histview.js`, `src/ui/scatterview.js` | The Chart tab's other two pictures of a sample. See *The sample's two pictures* |
+| `src/ui/plotview.js`, `src/ui/plotaxes.js` | What those two are drawn in -- canvases painted again as their size changes, read by pointing, saved as one picture -- and their axes, grid and limits |
+| `src/ui/picture.js` | The diagram as a picture that carries its own styles, and how any picture is handed over: a file, or the clipboard. See *A picture on the clipboard* |
+| `src/ui/compact.js`, `src/ui/touch.js` | The layout of a small window, and what a finger has in place of a right button and a wheel. See *A small window, and a finger* |
 | `src/ui/canvasparts.js` | What every small picture on a canvas starts with: the canvas sized and cleared, and the stylesheet's colours read for it |
 | `src/ui/clipboard.js` | The block clipboard, shared between tabs of one browser |
 | `src/ui/browserstore.js` | What the browser keeps for the tool (`localStorage`), reached in one place that never throws; `test/lint.js` refuses the name anywhere else |
 | `src/ui/parts.js` | `el` and `svg`, the two builders every element is made with, and the collapsible section both side panels share |
+| `src/ui/presses.js` | A press landed though what it was on was drawn again under it. See *A press after typing* |
+| `src/ui/ask.js` | What the page asks before it goes on: a name, a few lines, yes or no. See *What the page asks* |
 | `src/ui/carry.js` | Carrying something with the pointer: the one gesture behind a tile moved along the transfer grid's diagonal and a chip moved in its index list |
 | `src/io/eco.js` | The importer for `.eco` projects and `.eas` assessments |
 | `src/io/ecoexport.js` | The exporter to `.eco` projects (and `python/kompartment/io/ecoexport.py`, which writes the same bytes) |
@@ -507,7 +522,11 @@ is in, the gap between two rows split down its middle, and in the row just
 before the first chip whose middle is right of the pointer. A press that moves
 less than 4 px is still a click, which switches the index off or on, and the
 click after a drag's release is swallowed; a finger is left to the browser,
-which scrolls the pane under it. Within 36 px of the pane's top or bottom the
+which scrolls the pane under it, and moves an index from the chip's menu
+(`indexItems`), where a place is again a place among the chips shown and the
+two ends are the whole list's. That menu says the chip's own gestures in words
+and has the two that are of the whole list: `setIndexEnabled` for every other
+index, or for every one that is off, as one step of undo. Within 36 px of the pane's top or bottom the
 pane scrolls, up to 18 px a frame -- only towards an edge the pointer has moved
 towards since the press, so a chip picked up near one does not set the pane off
 by itself. Escape puts the chip back, and a drawing of the panel under the drag,
@@ -518,8 +537,8 @@ among the ones shown; one dropped after the last shown goes straight after that
 one rather than to the end of the list, and one dropped beside itself stays,
 rather than jumping a hidden one. The filter's text is kept while the same list
 is drawn again, which a move does, and emptied when another list is opened; the
-keyboard goes back to the chip that moved (`refocus`), since the one it was on
-went with the panel it was drawn in.
+keyboard goes back to the chip that was moved or switched (`refocus`,
+`changedAt`), since the one it was on went with the panel it was drawn in.
 
 **A run made before a move is a run of the model as it was.** The page's test
 of whether to solve, `integrationFingerprint`, holds every list's indices in
@@ -3808,6 +3827,53 @@ they both see.
   returns null otherwise, because a clipboard that throws on paste is worse than
   an empty one.
 
+## What a rename reaches
+
+A block's name is written in four kinds of place, and each is followed where it
+is held: an equation by `retargetReferences` and `retargetAll` in
+`src/domain/edit.js`, a value's index by `retargetBlockIndexes`, an app's parts
+and a scene's shapes by `src/domain/apps.js` (*Renames follow*, under *Apps on a
+model*), and the lists of names by `src/domain/mentions.js`: the endpoints, the
+switch times, what a sample varies and what it draws together, the categories,
+what a derived output, a limit and measured data are of, and the saved views of
+the chart.
+
+**The last were not followed until 2026-12-23, and a name lost from one of
+them says nothing.** An equation with a name nobody has is an error. A switch
+time that names nothing is a source that is stepped over -- a lake that came to
+50 Bq came to 0 -- and a sampled input that names nothing is held at its value,
+so a spread of 145 came out as none at all. So the tests in `test/mentions.js`
+end with the numbers of a run and not with the text of a file.
+
+They are written three ways, and a rename keeps each: a block's name
+(`Near.Dose`), a series as the chart labels it (`Near.Dose [I-129, Clay]`) and a
+sampled input as the plan spells it (`Near.Kd[I-129][Clay]`). An index's name
+may hold a comma or a bracket, so what stands between the brackets is read
+against the block's own lists, the longest name first, and is never cut at the
+commas. A derived output's own name is nobody's block, though it may begin with
+one (`Dose peak`), and is left alone -- unless it is the name it was given
+(`autoNamed` in `derived.js`: what `peakName` makes of what it is, with or without
+a number), when it takes the new one and what names *it* follows (`callDerived`).
+A limit without a name has nothing to follow: `referenceName` makes one of what it
+is of each time it is asked.
+
+**An index has every list that shares it.** `sharingIndices` gives a list, what
+it is a sub-set of, and that one's other sub-sets, and `renameIndex` and
+`removeIndex` go through them all: an index renamed in one of them only is a
+model that will not load, since a sub-set may hold nothing its list does not.
+
+**A page keeps names beside the model, too.** The lines on the chart are picked
+by the labels of the last run, and the next run has the new ones. `followBeside`
+hands a rename those labels as if they were written in the model, in a map from
+what the run called each to what it is called now, which `renderResults` reads
+when the next run lands. A label is dropped from it once a run has the new name,
+or no longer has the old one, so that a run that was on its way when the block
+was renamed, or a rename taken back, finds the line all the same.
+
+The Python and Julia packages make the same walks
+(`python/kompartment/mentions.py`, `julia/src/model/edit_base.jl`), held to
+this one's JSON by `test_app_parity.py` and by the cases it writes for Julia.
+
 ## Undo and redo
 
 `src/ui/undo.js` is written as *snapshots*
@@ -3843,6 +3909,11 @@ comparing two summaries: a block that appeared is an *Add*, one that vanished a
 *Delete*, one whose name changed a *Rename*, one whose sub-system changed a
 *Move*. Where nothing structural changed, the step is named after whatever the
 editor was pointed at -- *Edit Buffer*.
+
+After a step what it brought back is selected (`broughtBack`): what is in the
+model now and was not before it. A sub-system stands for all that is in it, and a
+compartment for the transfers that went with it. The canvas shown is the one that
+is on, unless the edit was made inside a sub-system that came back.
 
 Two fields are not the model's but the file's: `created` and `saved`, which
 Save stamps into a copy of the model as it writes it and into the model itself
@@ -5007,9 +5078,32 @@ groups must not couple.
 ## Switch times
 
 A source that is on for five years out of a thousand, undeclared, is stepped
-clean over by `dp45`: the run reports that nothing was released. Declared, the
-same model is right to four figures. `src/domain/switchtimes.js` collects the
-times a parameter changes value and the solver is made to land on each of them.
+clean over by every solver here: the run reports that nothing was released.
+Declared, the same model is right to four figures. `src/domain/switchtimes.js`
+says what the declared list comes to -- numbers, and the names of parameters and
+expressions that come to one before the run -- with the times waste packages and
+disruptive events bring by themselves, and `run` restarts the solver at each.
+
+**By the run's own values.** `switchTimes(project, set)` asks `set(name)` for a
+parameter before it reads the block: `valuesOf` in `runner.js` is what the run
+has in the parameter's slot, which a realisation, a tornado's point or a
+calibration has moved from the model's. Read off the block alone, every
+realisation restarted at the model's own year and stepped over the year it drew,
+and a sample of a source with an uncertain opening held nothing in any of them,
+declared or not. A run of the model's own values reads the same numbers either
+way, to the bit. The Python, Julia and C++ engines do the same (`held`), and each
+suite has the source.
+
+**Found, and not declared.** `src/domain/corners.js` reads the equations for
+comparisons of the clock with a time known before the run, and for the two ends
+of a `rampUp` and a `rampDown`. Both sides have to be straight lines in the time
+once every name is its number (`line`), which is what makes `time - t0 > 50` and
+`2 * time < 900` corners and `mod(time, 100) > 50` none. What it finds is offered
+under the box and goes into the list when somebody says so: the list is in the
+file and every engine reads it there, where a corner only the page knew of would
+be landed on by one of them and stepped over by the rest. A block that holds a
+value for each index is no single time to the list, whatever its values, so its
+corners are offered as numbers and the strip says why its name is refused.
 
 ## Pulses in a table
 
@@ -5060,6 +5154,69 @@ a peak, a mean, a time of arrival — rather than accumulating it during the
 integration. That is the whole point of doing it this way: post-processing
 costs the solve nothing, where a min/max block accumulates as the solver steps
 and stops the trajectory ever being re-used.
+
+`src/ui/peaksdialog.js` is where they are asked for. What each comes to is read
+off the curves on screen by `readPeaks`, the arithmetic a run uses on the curves
+it has, so a number is there before the run that will carry it. A window over a
+run on another engine asks for the columns it lacks and is drawn again when they
+land. `derivedProblems` says which cannot be read, and why, for the strip and for
+the row: a run leaves those out and goes on, where it used to leave them out and
+say nothing.
+
+## What the results are set against
+
+A limit and measured data (`references` in the file) are on the raw model and
+nowhere else: `Project` does not read them, no fingerprint has them, and
+`changes.js` files them under looks. So a limit typed in is an edit with
+`layoutOnly`, which leaves every result as current as it was, and the chart is
+drawn again by whoever made the edit.
+
+**Drawn by the chart, in its own pass.** `panelRefs` in `chartplan.js` says which
+are on a panel: a limit where its block is drawn, or where a line is its one
+series, and data where the line of its series is. `TimeChart.refs` carries them,
+with a default on the prototype, since tests and the app's part make a chart
+without `setData`. They go through the same painter as the lines, so they are in a
+saved SVG and PDF. `SvgCanvas` has paths and text and no `fillRect`, so the ground
+behind a name is a path.
+
+**The axis goes out to them, and not at any price** (`_reach`). They are taken the
+nearest first, for as long as the lines keep `LEAST_SHARE` of the height. A dose a
+millionth of its limit would otherwise be a line along the foot of its own chart.
+What is left outside is an arrow at the edge. `_extent` remembers its answer by
+data, references and scales, since a stack asks each panel several times.
+
+**Read as everything else is read.** `compared` takes the model at a measured time
+by `valueAt`, between two saved times where it falls there, and `unsavedTimes`
+says which those are; the window offers to have them saved (`saveAtTimesToo` in
+`edit.js`). A logarithmic grid then becomes a list of series and one of times, and
+its first has `from` written out, since a list's logarithmic series starts at 1
+where the grid's own starts a millionth of the way in.
+
+**Over a limit in how many realisations** is `sampleStatistic` with `which:
+'ever'`: a realisation counts once, however long it is over. The share at each
+time (`which: 'over'`) is another number and always the smaller one.
+
+`fitOf` has the logarithms of model over measured from `fdlibm.js`, as everything
+that reaches a page or a file has. `test/references.js` holds the rules, and
+`resources/tests/site/test-chrome-kompartment-references.py` the window, the chart
+and the two pictures.
+
+## A search reads each target at its own time
+
+A target says when it is read. `readingOf` takes the nearest reported time, and a
+search ran on the model's grid, so a target between two of its times was read at
+one of them without a word. A model that saves the solver's own steps was worse:
+the window offered that run's steps, the search ran on the grid the model would
+have had without them, and with a lake emptying at 0.05 a year a target at 59.57
+years was read at 25.1. So `calibrate` hands `run` the times its targets name
+(`alsoAt`), and `withTimes` in `timeseries.js` puts them among the grid's own,
+which stay as they are to the last bit: a search whose targets are all on the grid
+is the search it was, step for step. Its last time is not moved either, since
+`end` reads it.
+
+`readingOf` is unchanged and finds its time there. The Python, Julia and C++
+engines have the same (`also_at`, `with_times`), held to this one by the fixtures
+of a search with times no grid has.
 
 ## Parameter QA
 
@@ -6887,6 +7044,18 @@ cannot rule out is included, so an edit that changes nothing may still cost a
 solve, which is what every edit costs today. The other error would leave a
 wrong curve on the screen looking like a right one.
 
+**What is no block is where it goes wrong.** The chosen scenario was not in it:
+the values of every scenario are, in the blocks, and which of them are read is
+one word beside them. Choosing another in a model without a recorder kept the
+last one's states, under "the states were already right", out by a factor of
+90,000 on the bundled scenario example with its peak taken out. The half-lives
+and the decay pairs were asked for by the file's names, and a `Project` keeps
+them as `halfLivesOverride` and `chainsOverride`; the switch times, the interval
+the clock's rates are worked out at and the half-life a chain ends above were
+settings nobody had listed. So `test/keptstates.js` edits one model in every way
+a file can differ, runs each, and holds the fingerprint to what the runs say. A
+new key a run reads wants a row in its table.
+
 **A model that remembers is never reusable**, and this is the part that had to
 be measured rather than reasoned about. A peak dose, a mean from a given year, a
 value a century ago: each is accumulated *during* the integration into a history
@@ -8525,6 +8694,54 @@ answered in full.
 outermost faintest, and the mean when asked, as a dashed series -- the chart
 needed one new idea, `dashed`, and no other.
 
+## The sample's two pictures
+
+Over time, a sample is a band. At one time it is a distribution
+(`renderHistograms`, src/ui/histview.js) or a scatter (`renderScatter`,
+src/ui/scatterview.js), in the chart's place over the same selection.
+
+**The worker counts and the page draws.** `prob-hist` is asked with the series,
+the time, the number of bins and their spacing, and the limits on each series.
+Its answer has for each its own bins (`hist`), its summary, the points of its
+cumulative curve (`curve`) and how many realisations are over each limit
+(`over`), and for all of them the same values counted into one set of bins
+(`together`, `histogramTogether` in src/domain/distribution.js). An outline over
+a shared axis is drawn from `together` and never from the series' own bins: laid
+on another axis those are smeared, a bin here being a part of one there and a
+half of the next. `prob-points` answers with the columns unsorted, one value a
+realisation, and `realisations`, the number each has: a category that is left
+out leaves gaps, and row five of what is left is not realisation five.
+
+**A curve is thinned from the middle.** `cumulativePoints` sends every value of
+a sample up to 2,000, and of a larger one all of the values at both ends and
+fewer towards the middle (`enoughOf`), since an exceedance of a thousandth is
+read at the end. A value that several realisations have is two points, the
+share below it and the share at or below it, so that a dose that is nought in a
+third of them is a step and not a slope; `stepsTo` says which segments are drawn
+as steps.
+
+**The fit is of what is drawn.** `lineFit(x, y, { translate })` takes the
+logarithm of both, of one or of neither (`translate` is `log`, `x`, `y` or
+`none`), and the equation is written for the axes it was fitted on. A panel with
+axes of its own has a fit of its own.
+
+**One frame for both.** `PlotView` (src/ui/plotview.js) holds the canvases. Each
+is painted at the size it has on screen and again when that changes; what is
+under the pointer is found by the picture (`find`), said in a readout (`say`)
+and marked on a second canvas laid over the first (`mark`), so that ten thousand
+points are not painted again at each move. `savePicture` lays all of them out
+as they are on screen, with their names, the lines under them and the key, and
+paints them with the same routines, on a canvas or through `SvgCanvas`; the
+axes are therefore made of nothing but paths and texts (src/ui/plotaxes.js).
+What a series is drawn in is the look it has on the time chart (`looksTogether`
+in src/ui/app.js), and the chips and the tree show those colours while the
+picture is up.
+
+The picture before stays, dimmed, until the worker has answered for the next one
+(`drawSample`): one that goes and comes back a moment later is a flicker. Tested
+in `test/pictures.js` and by
+resources/tests/site/test-chrome-kompartment-pictures.py.
+
 ## A varied parameter is kept as its draws
 
 `runProbabilistic` leaves every parameter out of the matrix (`source === 'P'`)
@@ -10150,6 +10367,20 @@ opacity is the alpha of what a canvas would have painted -- which is what
 makes a saved SVG of a sample the chart on screen: the bands faint, with the
 median lines and each other showing through.
 
+## A picture on the clipboard
+
+*Copy as picture* is beside every *Save as picture*: the diagram, the chart, the
+two pictures of a sample, and a scene and a profile in an app. Each of those
+already had a `savePicture(kind)`, and `copy` is one more kind of it
+(`pictureSpec`), painted as the PNG is. `handOver` (src/ui/picture.js) is where
+the kinds part: a file, or `navigator.clipboard.write`.
+
+The clipboard is given a promise of the picture and not the picture. A browser
+lets a page write to it only as part of a press, and Safari counts what comes
+after an `await` as no longer that, so whatever leads to `handOver` runs without
+waiting and what has to be waited for -- the canvas made into a PNG -- is inside
+the promise. A browser without `ClipboardItem` says so in the notice.
+
 ## Every key in one list
 
 The keys the application answers to are handled where each belongs: the
@@ -10282,7 +10513,8 @@ only when it is there), `src/ui/blockinfo.js` (one per kind of block, read from
 whichever block the window shows when the (i) is pressed) and
 `src/ui/dialoginfo.js` (`dialogInfo('save')` and the rest). By convention `info`
 is a dialog's first option, which is where the test that every dialog has one
-looks for it; the one exception is the one-box prompt for a shape's text.
+looks for it; the exceptions are the two windows of `src/ui/ask.js`, which are one
+question each and say under the title what has to be known to answer it.
 
 **Inside a dialog.** A modal dialog makes everything outside it inert, so an (i)
 in a dialog opens the panel *inside* the dialog -- still `position: fixed`, so
@@ -10328,7 +10560,9 @@ gets from the browser, a floating one is given by hand:
 * **placing** -- `.modal.is-floating` is `position: fixed; inset: 0; margin:
   auto`, which centres it as the top layer centres a modal one, and `pin` then
   fixes it there; each new one is moved a step down and right of the last
-  (`28 * (open % 8)`), so none lands exactly on another;
+  (`stepOff`: 28 px for each window open, up to seven, and from the start again
+  where the next step would go over the edge), so none lands exactly on another
+  as long as there is room, and none opens with its × outside;
 * **stacking** -- not in the top layer, so `raise` keeps the floating windows
   in a band of their own (z-index 30 and up) under the pickers (40), the info
   panel (45), the drop zone (50), menus and notices (60) and completion (90),
@@ -10369,6 +10603,60 @@ is kept across a rebuild while the same thing is shown. The place, the size and
 whether it was out are stored in `localStorage` under `kompartment.infoWindow`
 (read and written in try/catch, and saved on every `pointerup` on the window),
 and the first model on screen reopens the window if it was out.
+
+**A window that grows stays on the screen.** One is placed when it opens, by the
+size it has then, and several grow after it: a list added to, points opened, an
+answer come back. `growInView` in `src/ui/modal.js` watches the size and moves the
+window up by what it grew past the foot of the screen, and by no more, so one that
+somebody has put half off the screen is left where it is.
+
+## A press after typing
+
+Type in a field and press a button. The field is committed first: its `change`
+comes after the button went down and before it comes up. Every form here is drawn
+again on a change, the button with the rest, so what comes up is another button
+than what went down, and for that a browser sends no click. The first press of
+**Add**, **Run** or a row's × after typing did nothing, in every window.
+
+A form that waited to be drawn until the button was up would have buttons that
+mean the model as it was before the change. So forms are drawn as they were, and
+`src/ui/presses.js` lands the press, once for the whole page: what went down is
+known by what it says and by which it is of those in its window that say the same
+(`placeOf`), and what stands in that place when the button comes up (`nowAt`) is
+clicked, or given the keyboard and the caret where it is a field. Where there are
+more of its like than there were, or fewer, nothing is clicked: the × of the wrong
+row would be worse than none. Only a press that leaves a field is watched, only
+where what was pressed is gone, and a press that moved is a drag.
+
+`test/presses.js` holds the finding, and
+`resources/tests/site/test-chrome-kompartment-presses.py` real presses, by mouse
+and by finger.
+
+## What the page asks
+
+`src/ui/ask.js` stands in for the browser's `prompt` and `confirm`, which
+`test/lint.js` refuses in `src/`. Those stop the page while they are up, and a run
+with it; they are headed by the page's address; they hold one line, so that a
+review was a name and, after a semicolon, a comment; and they are gone before the
+answer has been looked at, so a name that was taken was told of when what had been
+typed was lost.
+
+`askFor` takes the boxes and a function that does what was asked for with what was
+typed. What that function throws is said in the window, which stays: so an edit
+that refuses a name in `src/domain/edit.js` needs no check beside it here, and
+nothing is made before it has agreed (`_moveIntoNewSystem`, `_groupSelection`).
+`hint` is a word about an answer that will do, such as that it saves over a view
+of that name. `askName` is the one box, and `askYes` a promise of true or false,
+where false is every way of closing the window but its button.
+
+A question may be asked from another window, as a review is from a block's
+settings. Its answer is an edit, an edit draws the window in front again
+(`refreshModal`), and that is the question: so it is asked for once more when the
+question has gone. Code that asks reads the state again after the answer, since a
+run may have landed or been started meanwhile (`sampleApp`).
+
+`test/asking.js` holds the rules, and
+`resources/tests/site/test-chrome-kompartment-asking.py` the windows themselves.
 
 ## The box an equation is typed in
 
@@ -10474,6 +10762,118 @@ Tested in `test/run.js` (the keys and the text, and the copy, on a stand-in
 for the page; the colourer part by part and against the check) and by
 resources/tests/site/test-chrome-kompartment-equations.py, which drives the
 layout, the mouse, the keys and the colours in Chrome.
+
+## Equations set as mathematics
+
+The Information view and the line under an equation's box show an equation as a
+report prints it. Four modules, the first three with no page in them:
+
+* **src/domain/formula.js** turns a syntax tree into a *layout*, a tree of plain
+  objects (`{k: 'frac', over, under}`; the kinds are listed at its top). It knows
+  the language's precedence and nothing of a model or of a way to write. Each
+  layout is made with how tightly it holds together, and `wrapped` puts it in
+  brackets where what it goes into holds tighter, so a bracket is there because
+  it is needed and never because it was typed. A run of `*` and `/` goes under
+  bars from the left, as the language reads it; the minus of a first factor
+  stands before the product; `if` in the last branch of `if` is one more row; a
+  function with a sign of its own (`sqrt`, `abs`, `exp`, `power`, `sum`) is drawn
+  with it. Inside an exponent everything is on one line (`slash`).
+* **src/domain/mathmodel.js** says what a model's names are. `mathOf(project,
+  index)` works out once the letters of the lists -- *i* for the nuclides, the
+  next free one for each other family, a sub-set sharing the letter of the list
+  it is taken from -- and which names have to stay as they are, because two
+  blocks would be drawn alike. `indicesOf` and `carried` are the engine's
+  `pinIndices` and `makeLocator` again: a bracket pins an index by the list that
+  holds it, not by its place, and what is not pinned is read at the equation's
+  own index, at the group it belongs to, or, for a value held per compartment or
+  transfer, at the block whose equation it is. `rateOfChange` is the derivative
+  as `builder.js` puts it together, a term for each flux, the dy/dt term, decay
+  and ingrowth, with the pairs of the compartment's own list
+  (`effectiveChains(project, list)`).
+* **src/domain/mathtext.js** writes a layout as MathML (a small tree, since the
+  page needs elements with links on them and a file needs text), as LaTeX (with
+  amsmath) and as OMML, which is Word's.
+* **src/ui/mathview.js** puts it on the page.
+
+`test/formula.js` does not compare pictures. It reads a layout back as text,
+using only the brackets that are *seen* -- a fraction bar brackets, a sign does
+not -- compiles that text, and holds its value to the equation's own, over some
+thousands of random equations and every equation of the bundled examples; the
+rate of change is read back the same way and set against `sys.dydt` at random
+states, with every name and index read by what is drawn. Two blocks drawn alike,
+a letter for the wrong list or a bracket too few gives another number.
+
+What the browsers do not do, and what is done about it:
+
+- **No browser breaks a line inside a `<math>`.** A long equation is several,
+  one for each piece `piecesOf` allows (the terms of a sum with their signs, the
+  factors of a long product), with a `<wbr>` between: no space, since a sign has
+  its own room round it. What is still too wide by itself is tried at 12.5 and
+  11 px and then slides in its row (`fitEquations`, which looks again whenever
+  the panel's width changes).
+- `mathvariant` other than `normal`, and `columnalign`, are in the standard's old
+  parts and not in Chrome: a name of more than one letter is slanted by the class
+  `math-word`, in a text face, as a mathematics face has no italics for a word,
+  and the rows of a brace are aligned by the stylesheet. The attributes are
+  written all the same, for Word and for older readers of MathML.
+- A `<math>` is not `display: block` here, so a fraction would be set small:
+  `displaystyle="true"` on it, and on the table of a brace, which turns it off.
+- Safari counts a scroll bar that comes or goes into the height a layout late,
+  where bars take room. `fit` changes the row's foot by a pixel by the class
+  `is-sliding` and reads the height, which makes the layout that is owed.
+
+**Under the box** (`readBack`): the same layout from what the box holds, drawn
+again on every `input`. `isShaped` says whether being set shows anything the
+typed line does not, and the line is there only then; while the text cannot be
+parsed the last good one stays, with `is-old`. It has the width of its column and
+does not make it (`width: 0; min-width: 100%`): a wide fraction once pushed its
+column over its neighbour. The box opens over the form, and would cover it: a
+ResizeObserver on the field gives the line a `top` of what the box has grown and
+the class `is-lifted`, so it lies under the box and over the form, and its room
+in the form stays as it was.
+
+The choice between *as mathematics* and *as typed* is one for the browser
+(`kompartment.mathematics` in ./browserstore.js), and a browser without MathML
+(`canSet`) is shown equations as they are typed.
+
+## A report of a model
+
+*Save → Report* goes through four steps, and only the third has a page in it.
+
+* **src/domain/report.js**, `reportOf`, makes a list of nodes -- headings,
+  paragraphs, equations, tables, figures, lists -- numbered once, so that the
+  three files number alike. A reference is a run `{to, k, n}`; what can only be
+  said once everything has its number is a function until the end. It is given a
+  copy of the model, since reading the index lists makes them whole.
+  `seriesRead` says which series the results will read, so the page can fetch
+  those columns first and `reportOf` need not wait for anything.
+  **src/domain/reportcontents.js** is the parts it can have, alone, because the
+  Save window lists them whenever it opens and the rest is fetched only when a
+  report is made.
+* **src/io/reporthtml.js**, **src/io/reportdocx.js** and **src/io/reporttex.js**
+  each set that list. **src/io/reportparts.js** has what they share: a run as
+  plain text, and the widths of a table's columns.
+* **src/ui/reportfile.js** draws the pictures and calls the writer. It draws in
+  a box of its own off the screen, `.paper.is-paper`: `is-paper` is the light
+  set of colours whatever the theme, and the white ground stands on the box
+  inside, as the brand's rule for `is-paper` outranks a plain class. One diagram
+  editor is walked through the sub-systems (`picture()` in ./graph.js gives the
+  SVG and its size); the chart is drawn again, not photographed: `copyTo` in
+  ./chartstack.js puts the same lines, axes, prefixes and zoom in another box,
+  and `savePicture` takes a `give`, which is handed the picture in place of the
+  file dialog. A web page holds the diagrams as SVG, Word and LaTeX as PNG.
+* `saveReport` in ./app.js puts the results beside it, and says why it cannot
+  (`whyNoResults`) when the run is not of the model as it stands. A new tab is
+  opened before anything is waited for, or the browser takes it for a pop-up.
+
+A page opened from a blob keeps the tool's content policy, so the web page has a
+`<style>` of its own, pictures as `data:` addresses and no script.
+
+`test/report.js` holds every bundled model's references to what is there, the
+numbers to the run's, and the three files to being well formed;
+`test-chrome-kompartment-report.py` saves them from the page. The Word file was
+held to the ISO schemas, and the LaTeX compiled with all three programs, by hand
+when it was made: neither is in the tests.
 
 ## The JSON tab's blocks by sub-system
 
@@ -10658,6 +11058,106 @@ Tested in `test/run.js` (the canvas menu, `clearSpot`, the (i) topic), in
 resources/tests/site/test-chrome-kompartment-canvasbar.py, which reads the
 rows off the page at four window widths.
 
+## A small window, and a finger
+
+**When a window is small is said once**, in src/ui/compact.js: no wider than 640
+px, which is where an app goes over to one column too, or no higher than 500 and
+no wider than 1,000, a phone on its side with its browser's bars. `watchCompact`
+puts `is-compact` on the root element, which every rule of the layout in
+`css/app.css` is keyed on, and `isCompact()` is asked by the little of the script
+that differs. Nothing is drawn differently for a phone as such: a desk's window
+made that small has the same layout, which is also how it is tested.
+
+- *The panel is a drawer.* `state.drawer` says whether it is open, apart from
+  `state.panes.left.shown`, the desk's own choice, which a phone turned round
+  does not change. Where it covers the work (`drawerCovers`, upright)
+  `selectTab` puts it away (`uncover`). It lies absolutely in `main`'s grid, and
+  an absolutely placed child of a grid is placed from its `grid-column`, so the
+  rules set that as well.
+- *A bar is one row that slides.* `slide(node)` watches a bar and says at which
+  of its ends there is more of it, as two classes the stylesheet fades: a phone
+  draws no scroll bar until something is moving. It holds on to its element, so
+  it is for bars that are made once, not for rows drawn again. `slideTo` brings a
+  button into sight, sideways only -- `scrollIntoView` moves whatever is above it
+  as well.
+- *A line that repeats another goes.* A chart whose lines are named at their ends
+  has a legend that says nothing more (`legendRepeats`), and a low chart puts the
+  title of its value axis beside its numbers (`_titleBeside` in
+  src/ui/chart.js).
+
+**The width that can be seen is measured** (`tellSeen`), and given to the
+stylesheet as `--seen` on the panel of the Table and of the Matrix. A bar over a
+table that is wider than its panel keeps its place with `position: sticky` and
+that width; `100cqw` would be nearly right, but counts in a scroll bar that takes
+room.
+
+**A finger held still is a right-click, for the whole page at once**
+(`longPresses`, src/ui/touch.js). Android's browser sends `contextmenu` for one
+and Safari on an iPhone sends nothing, so half a second without moving more than
+10 px is made into one, wherever it is. The press is called off first with a
+`pointercancel`, so that what the finger had begun is dropped and not finished
+when it is lifted under the menu, and the click some browsers send afterwards is
+swallowed. Where a browser sends its own as well, the second of the two within
+1.2 seconds is dropped. Whatever answers to a right-click therefore answers to a
+finger without knowing, and a new menu needs nothing done for it.
+
+What is dragged and has no menu says `data-no-menu`: the canvas a scene is drawn
+on, the title bar and the corner of a window, the lines between the panels, the
+map. A finger that rests on one is about to drag it, and calling its press off
+would lose the drag. Fields and links are left to the browser as well.
+
+**On the diagram** (src/ui/graph.js) the one press handler is told whether it is
+a finger's (`_byFinger`). A finger moves the view from anywhere and never carries
+a block that was not picked already, since on a small screen there is a block
+under it wherever it is put down; a tap picks. What it is on is worked out from
+the handles, lines and blocks within 22 px rather than from the event's target
+(`_underFinger`), the port of a block before the grip beside it, because a line
+is drawn far more often than a block is sized. A second finger drops what the
+first had begun and puts it back (`_secondFinger`), but for a view already on its
+way, which goes on from where it is. *Select several* is
+Shift for a screen without a keyboard: `_adds(ev)` is asked where a press looked
+at the modifiers.
+
+`pinchOf(from, to)` turns two fingers then and now into a factor and a move about
+the place between them, for the diagram, the scene editor and, through `pinches`,
+for the Matrix, whose panel goes on scrolling under one finger. The chart has a
+way of its own (`_pinched`), since there the direction the two are drawn apart in
+decides which axis zooms. Two fingers put down close together count as
+`PINCH_LEAST` apart, so that the zoom begins at once and has no jump in it.
+
+**Four things only a phone's own Safari shows.** No emulation has them, so each
+is held by a test of the rule in `test/phone.js` and was looked at on a simulated
+iPhone and iPad:
+
+- *It enlarges the page to a field whose letters are under 16 px*, and leaves it
+  so. `keepScale` (src/ui/compact.js) adds `maximum-scale=1` to the viewport of
+  the page and of the one round it, on an iPhone and an iPad only. There two
+  fingers can still enlarge it; an Android browser would forbid that, which is
+  why it is not written into the page.
+- *Its keyboard lies over the page.* For a field that was tapped Safari moves the
+  page itself; for one a script put the keyboard in -- a window that opens with
+  its first box ready -- it does not. `aboveKeyboard` waits for Safari's own
+  move, and then scrolls the outermost page by what is still covered: the whole
+  window the field is in where that fits, the field where it does not. Safari
+  puts the page back when the field is left.
+- *It marks the word under a finger held still*, at about the moment a menu opens
+  there. From the menu opening until that finger is lifted the root element is
+  `is-resting`, under which nothing can be marked.
+- *It begins what is typed with a capital, and corrects it.* `el('input', …)` and
+  `asTyped(field)` (src/ui/parts.js) switch both off, for one-line boxes and for
+  the many-line boxes that hold names, equations or numbers. A box for prose is
+  left alone; the test names which are which.
+
+An (i) topic says what a finger does under a heading of its own, where there is a
+screen to touch (`withFinger` in src/ui/panelinfo.js), and a sentence that says
+*Right-click* takes the word from `menuPress()`, which says *Hold a finger on*
+where the main pointer is a finger.
+
+Tested in `test/phone.js` and by
+resources/tests/site/test-chrome-kompartment-phone.py, which sends real touches at
+the sizes a page has inside a phone's browser: 390 x 664 upright and 844 x 340 on
+its side.
+
 ## A pipe's place, per canvas
 
 A connection's bend is `layout['edge:<name>']`. A connection is drawn whole on
@@ -10674,6 +11174,35 @@ and Straighten the point that canvas owns. The keys follow a renamed block
 drops every canvas's point (`clearWaypoints`). A file written before this has
 only the one key, which is now the whole drawing's; its pipes start from their
 default places.
+
+## What a block says in the room it has
+
+A block on the diagram is a box of any width in one of six outlines, with a
+name and a line under it, and a tile on the Matrix is a square with a name or a
+rate in it. `src/ui/nodelabels.js` decides what fits; `graph.js` and
+`matrix.js` draw it.
+
+- **A width is measured**, on a canvas, in the face the stylesheet gives the
+  line (`FACES`), and not guessed from the number of characters: a guess is a
+  fifth wrong either way. Where there is no canvas, as in Node, a character's
+  mean width is what there is.
+- **The room is the outline's at the line's own height** (`shapeRoom` in
+  `shapes.js`): a diamond is half as wide where its second line stands as it is
+  across the middle.
+- **Only a line beside a corner's glyph gives way to it**, and from both sides,
+  so that it stays centred. A name is set up to a twelfth narrower (`SQUEEZE`)
+  before any letter goes, and one that is cut all the same is moved down, clear
+  of the glyph, where that says more of it.
+- **A number is never what is cut.** `Radionuclides (4)` loses letters of the
+  list's name, never the count, and a value drops its unit before a digit.
+- **A tile breaks its words where words end** (`wordPieces`: at an underscore, a
+  dot, a capital after a small letter, an operator of a rate), and a word longer
+  than the tile makes the text smaller (`sizeFor`) before it is broken.
+
+`test/nodelabels.js` holds the rules, and
+`resources/tests/site/test-chrome-kompartment-labels.py` holds every bundled
+example to them in a browser: no line runs over its outline, and none is cut
+that has room.
 
 ## A big sub-system on the Build tab
 
@@ -12960,4 +13489,14 @@ named the setting by its slot, `Canisters#degradation_rate`. Three changes:
 * `marksByName` marks the block that the run's problem or the build's names,
   and `fillSettingsProblems` puts every problem naming a block at the top of
   that block's settings -- filled in place, since a fault can arrive after the
-  window was drawn.
+  window was drawn, and at every scan, which comes after an open window has
+  been drawn again.
+
+An equation the scan cannot read stops the build as well, which says it in
+other words. `noteBuildProblem` keeps nothing while the scan has a problem, so
+one mistake is one problem, and gone at the edit that puts it right. What was
+found is about the model it was found in: a step of undo looks again as an edit
+does (`recheckBuild`, the cost of the build carried over, since it is the same
+model but for that step), and a model opened, or applied on the JSON tab,
+starts with nothing found (`forgetFindings`).
+`test-chrome-kompartment-problems.py` holds it.

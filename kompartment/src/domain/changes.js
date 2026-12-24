@@ -26,9 +26,10 @@ const BLOCK_LOOKS = new Set([...NOT_NUMERIC, 'line_width', 'dash', 'symbol', 'qa
 
 /**
  * Fields of the model itself that describe it or are drawn from it -- the app
- * built on it, the scenes drawn of it -- and change no number.
+ * built on it, the scenes drawn of it, the limits and the measurements its
+ * results are set against -- and change no number.
  */
-const MODEL_LOOKS = new Set(['name', 'description', 'author', 'app', 'scenes']);
+const MODEL_LOOKS = new Set(['name', 'description', 'author', 'app', 'scenes', 'references']);
 
 /**
  * Fields of the model that are the diagram: where the blocks are drawn, what

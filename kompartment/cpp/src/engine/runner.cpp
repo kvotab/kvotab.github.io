@@ -15,6 +15,7 @@
 #include "engine/nonfinite.hpp"
 #include "engine/split.hpp"
 #include "engine/switchtimes.hpp"
+#include "engine/timeseries.hpp"
 #include "model/names.hpp"
 #include "model/simulation.hpp"
 #include "stats/pdf.hpp"
@@ -350,7 +351,7 @@ Results run_project(std::shared_ptr<const Project> project, std::shared_ptr<Syst
     // them to the end of it: this is that instant, every run.
     for (const auto& F : sys.data.FARF) F->restart();
     double build_ms = 1000 * (now_s() - t0);
-    Vec grid = project->time_grid();
+    Vec grid = options.also_at.empty() ? project->time_grid() : with_times(project->time_grid(), options.also_at);
     Vec y0 = equations ? equations->y0 : sys.initial_state();
     check_initial_state(sys, y0);
     int nstate = sys.nstate;
@@ -491,10 +492,18 @@ Results run_project(std::shared_ptr<const Project> project, std::shared_ptr<Syst
         if (!std::isfinite(at) || sys.builder->slot_class[static_cast<std::size_t>(*j->slot)] != 0)
             throw BuildError("The time every package fails has to come to a number before the run; '" + j->name + "' says '" + j->text + "'.", j->name);
     }
+    // What this run has a parameter at: the number in its slot, which a realisation, a
+    // tornado's point or an optimiser has moved from the model's. Nothing for one that holds a
+    // value for each index of a list.
+    const HeldValue has = [&sys](const std::string& name) -> std::optional<double> {
+        for (const auto& p : sys.builder->param_layout)
+            if (p->width == 1 && p->name == name) return sys.P[static_cast<std::size_t>(p->base)];
+        return std::nullopt;
+    };
     Vec breaks;
     {
         std::set<double> found;
-        for (double b : switch_times(*project))
+        for (double b : switch_times(*project, has))
             if (span.front() < b && b < span.back()) found.insert(b);
         for (const auto& [j, at] : jumps)
             if (span.front() < at && at < span.back()) found.insert(at);

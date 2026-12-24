@@ -255,8 +255,11 @@ export function calledOperations(project) {
  * literal.
  *
  * `time` reads as the start time, which is when Ecolego evaluates it.
+ *
+ * @param {(name: string) => number|null} [set]  what a run has a parameter at,
+ *   where that is not what the model says: see `switchTimes` in ./switchtimes.js
  */
-export function constantValue(project, block, kind, seen = new Set()) {
+export function constantValue(project, block, kind, seen = new Set(), set = null) {
 	if (!block) return null;
 	const dims = block.index_lists ?? [];
 	if (kind === 'parameter') {
@@ -265,7 +268,7 @@ export function constantValue(project, block, kind, seen = new Set()) {
 		// the run: not the 0 `Number(null)` would make of it.
 		const raw = constantEntry(project, block, 'value', dims);
 		if (raw == null) return null;
-		const v = Number(raw);
+		const v = set?.(qualifiedName(block)) ?? Number(raw);
 		return Number.isFinite(v) ? v : null;
 	}
 	if (kind !== 'expression') return null;
@@ -293,7 +296,7 @@ export function constantValue(project, block, kind, seen = new Set()) {
 		const q = resolveReference(name, system, (n) => !!find(n));
 		if (!q || q === own || seen.has(q)) { ok = false; return '0'; }
 		const target = find(q);
-		const v = constantValue(project, target.block, target.kind, new Set([...seen, own]));
+		const v = constantValue(project, target.block, target.kind, new Set([...seen, own]), set);
 		if (v == null) { ok = false; return '0'; }
 		return v < 0 ? `(${v})` : String(v);
 	});
@@ -326,7 +329,7 @@ function constantEntry(project, block, key, dims) {
 }
 
 /** The scenario list and every sub-set or mapping of it, by name. */
-function scenarioDims(project) {
+export function scenarioDims(project) {
 	const lists = project?.index_lists ?? [];
 	const root = lists.find((l) => l.for_scenarios)?.name ?? null;
 	if (!root) return [];

@@ -18,6 +18,7 @@ import { openModal } from './modal.js';
 import { fmtTime } from '../domain/timeseries.js';
 import { STATS, STAT_LABEL, OPS, categoryProblems } from '../domain/categories.js';
 import { dialogInfo } from './dialoginfo.js';
+import { typedNumber } from './readnum.js';
 
 /**
  * @param {object} opts
@@ -75,10 +76,10 @@ export function openCategoriesDialog({
 				for (const o of OPS) op.append(el('option', { value: o, selected: o === c.op }, o));
 				op.addEventListener('change', () => { c.op = op.value; changed(); });
 				const v1 = el('input', { type: 'text', className: 'mono cat-value', value: Number.isFinite(c.value) ? String(c.value) : '' });
-				v1.addEventListener('change', () => { c.value = Number(v1.value); changed(); });
+				v1.addEventListener('change', () => { c.value = typedNumber(v1.value); changed(); });
 				const v2 = el('input', { type: 'text', className: 'mono cat-value', hidden: c.op !== 'between',
 					value: Number.isFinite(c.value2) ? String(c.value2) : '' });
-				v2.addEventListener('change', () => { c.value2 = Number(v2.value); changed(); });
+				v2.addEventListener('change', () => { c.value2 = typedNumber(v2.value); changed(); });
 				const count = el('span', { className: 'cat-count mono' },
 					counts ? `${counts[i].toLocaleString()}${view.iterations ? ` (${((100 * counts[i]) / view.iterations).toFixed(1)}%)` : ''}` : '');
 				const up = el('button', { type: 'button', className: 'ghost icon', title: 'Earlier: sorted into before the rows below', disabled: i === 0 }, '▲');
@@ -104,7 +105,7 @@ export function openCategoriesDialog({
 					at: 0, op: '>', value: NaN, value2: NaN, include: true });
 				changed();
 			});
-			body.append(el('div', { className: 'pdf-row' }, add));
+			body.append(el('div', { className: 'cat-add' }, add));
 
 			for (const p of problems) body.append(el('p', { className: 'prob-warn' }, p));
 			if (view.screen?.missing?.length) {

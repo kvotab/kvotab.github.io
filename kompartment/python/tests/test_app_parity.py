@@ -16,6 +16,7 @@ from typing import Any, Callable, List
 from helpers import EXAMPLES, app, differences, example, needs_app
 
 import kompartment as kp
+from kompartment import mentions
 from kompartment.decay import default_chains, known_nuclides
 from kompartment.jsonio import dumps, js_number
 
@@ -233,6 +234,9 @@ SCENARIOS: List[Any] = [
      lambda m: (m.add_decay_pair('Pu-241', 'U-233', 0.5), m.set_decay_ratio('Pu-241', 'U-233', 0.25),
                 m.remove_decay_pair('Am-241', 'Np-237'), m.set_half_life('Np-237', 1000),
                 m.set_half_life('U-233', 'stable'))),
+    ('decay-chain', 'the decay pairs worked out again',
+     [['removeDecayPair', 'Am-241', 'Np-237'], ['resetDecayChains'], ['addDecayPair', 'Pu-241', 'U-233', 0.5]],
+     lambda m: (m.remove_decay_pair('Am-241', 'Np-237'), m.reset_decay_chains(), m.add_decay_pair('Pu-241', 'U-233', 0.5))),
     ('decay-chain', 'a loop is refused',
      [['addDecayPair', 'Np-237', 'Pu-241', 1]], lambda m: m.add_decay_pair('Np-237', 'Pu-241', 1)),
     ('decay-chain', 'the decay unit',
@@ -372,6 +376,159 @@ class EditingAModel(unittest.TestCase):
             {'block': 'Soil held', 'index': {'Site': 'Mire'}},
             {'block': 'Downstream', 'index': {'Compartments': 'Lakewater'}},
         ])
+
+    def test_what_names_a_block_outside_the_blocks_follows_as_the_application_s_does(self):
+        # The endpoints, the switch times, what a sample varies, the pairs drawn
+        # together, the categories, the peaks, the limits and measured data and
+        # the chart's saved views: each a list of names -- the same walks as
+        # src/domain/mentions.js.
+        raw = example('landscape')
+        raw['index_lists'].append({'name': 'Soils', 'indices': ['Clay', 'Clay, dry', 'Till [north]']})
+        raw['parameters'].append({'name': 'Kx', 'index_lists': ['Object', 'Soils'], 'value': 1,
+                                  'pdf': {'kind': 'unif', 'params': {'min': 1, 'max': 2}}})
+        raw['parameters'].append({'name': 'share', 'index_lists': ['Compartments'], 'value': 1})
+        raw['simulation'].update({
+            'endpoints': ['Water', 'Regolith held', 'Gone'], 'switch_times': ['discharge', 100],
+            'varied': ['Kd[Tc-99]', 'Kx[Lake][Clay, dry]', 'Kx[Lake][Till [north]]', 'Kx[Lake][Sand]'],
+            'correlations': [{'a': 'Kx[Mire][Clay]', 'b': 'Kx[Lake][Clay, dry]', 'r': 0.5}, {'group': 'Kd', 'r': 0.9}],
+            'categories': [{'label': 'High', 'output': 'Water [I-129, Lake]', 'stat': 'max', 'op': '>', 'value': 1}]})
+        raw['derived'] = [{'name': 'Water peak', 'kind': 'max', 'of': 'Water [Tc-99, Lake]'},
+                          {'name': 'Top', 'kind': 'max', 'of': 'Water peak'},
+                          {'name': 'Into', 'kind': 'integral', 'of': 'share [Water]'}]
+        raw['references'] = [{'kind': 'limit', 'of': 'Water', 'value': 1}, {'kind': 'limit', 'name': 'Set', 'of': 'Water peak', 'value': 2},
+                             {'kind': 'data', 'of': 'Water [Tc-99, Lake]', 'points': [[1, 2], [3, 4, 3, 5]]}]
+        raw['view'] = {**raw.get('view', {}), 'chart_views': [
+            {'name': 'V', 'picks': [{'block': 'Water', 'labels': ['Water [Tc-99, Lake]', 'Water [I-129, Mire]']},
+                                    {'block': 'Water peak'}],
+             'split': {'Water': {'lines': 'Object', 'others': {'Object': 'panel', 'Radionuclides': 'Tc-99'}}}}]}
+        ops = [['renameIndex', 'Radionuclides', 'Tc-99', 'Tc99'], ['renameIndex', 'Object', 'Lake', 'Pond'],
+               ['renameIndex', 'Soils', 'Clay, dry', 'Dry clay'], ['renameIndex', 'Soils', 'Till [north]', 'Till'],
+               ['renameIndexList', 'Object', 'Site'],
+               ['renameBlock', 'Water', 'Lakewater'], ['renameBlock', 'Regolith', 'Soil'],
+               ['addSystem', {'name': 'Sub'}], ['moveBlock', 'Kd', 'Sub'], ['moveBlock', 'Kx', 'Sub'],
+               ['moveBlock', 'discharge', 'Sub'], ['moveBlock', 'Lakewater', 'Sub'], ['renameSystem', 'Sub', 'Params']]
+        js = app('edit', model=raw, ops=ops)
+        self.assertNotIn('error', js)
+        m = kp.Model(raw)
+        for op, *args in ops:
+            {'renameIndex': m.rename_index, 'renameIndexList': m.rename_index_list, 'renameBlock': m.rename_block,
+             'addSystem': lambda a: m.add_system(a['name']), 'moveBlock': m.move_block,
+             'renameSystem': m.rename_system}[op](*args)
+        got = m.to_dict()
+        self.assertEqual(differences(got, js['model']), [])
+        self.assertEqual([dumps(got[k]) for k in ('simulation', 'derived', 'references', 'view')],
+                         [dumps(js['model'][k]) for k in ('simulation', 'derived', 'references', 'view')])
+        self.assertEqual([r['of'] for r in got['references']],
+                         ['Params.Lakewater', 'Water peak', 'Params.Lakewater [Tc99, Pond]'])
+        sim = got['simulation']
+        self.assertEqual(sim['endpoints'], ['Params.Lakewater', 'Soil held', 'Gone'])
+        self.assertEqual(sim['switch_times'], ['Params.discharge', 100])
+        self.assertEqual(sim['varied'], ['Params.Kd[Tc99]', 'Params.Kx[Pond][Dry clay]', 'Params.Kx[Pond][Till]',
+                                         'Params.Kx[Lake][Sand]'])
+        self.assertEqual([[c.get('a'), c.get('b'), c.get('group')] for c in sim['correlations']],
+                         [['Params.Kx[Mire][Clay]', 'Params.Kx[Pond][Dry clay]', None], [None, None, 'Params.Kd']])
+        self.assertEqual(sim['categories'][0]['output'], 'Params.Lakewater [I-129, Pond]')
+        self.assertEqual([d['of'] for d in got['derived']],
+                         ['Params.Lakewater [Tc99, Pond]', 'Water peak', 'share [Params.Lakewater]'])
+        self.assertEqual(got['view']['chart_views'], [
+            {'name': 'V', 'picks': [{'block': 'Params.Lakewater',
+                                     'labels': ['Params.Lakewater [Tc99, Pond]', 'Params.Lakewater [I-129, Mire]']},
+                                    {'block': 'Water peak'}],
+             'split': {'Params.Lakewater': {'lines': 'Site', 'others': {'Site': 'panel', 'Radionuclides': 'Tc99'}}}}])
+
+    def test_a_peak_nobody_named_is_named_again_as_the_application_does_it(self):
+        # A `Peak of Water Tc-99 Lake` follows the block and the index in its
+        # name, the peak of that peak follows it, and what the app and the chart
+        # draw of the two goes with them. One somebody named keeps its name, and
+        # is not taken for something a run made of a block called `Water`.
+        raw = example('landscape')
+        lake = 'Water [Tc-99, Lake]'
+        kinds = [{'kind': k, 'of': lake} for k in ('max', 'time_of_max', 'min', 'integral', 'max')]
+        # The times and the periods, as a name writes them: ties, text, none.
+        kinds += [{'kind': 'at_time', 'of': lake, 'at': at} for at in (
+            0, 10000, 99999.96, 100000, 100050, 12345.25, 123456789, 0.001, 0.00098765, 1e-7, 1e21, -250000, '1e4', None, 'x')]
+        kinds += [{'kind': 'at_time', 'of': lake}]
+        kinds += [{'kind': k, 'of': 'Water [I-129, Mire]', 'period': p} for k in (
+            'period_mean', 'period_sum', 'period_change', 'period_rate') for p in (1, 10, 0.5, '100')]
+        raw['derived'] = [{'name': 'Water peak', 'kind': 'max', 'of': lake}, {'name': 'Mean', 'kind': 'period_mean', 'of': lake}]
+        for unit in ('year', 'd', None):
+            with self.subTest(unit=unit):
+                raw['simulation']['time_unit'] = unit
+                derived = raw['derived'][:2]
+                for d in kinds:
+                    name, n = mentions.peak_name(raw, d), 2
+                    while any(x['name'] == name for x in derived):
+                        name, n = f'{mentions.peak_name(raw, d)} ({n})', n + 1
+                    derived.append({**d, 'name': name})
+                first = next(d['name'] for d in derived if d['name'].startswith('Peak of Water'))
+                self.assertEqual(first, 'Peak of Water Tc-99 Lake')
+                derived += [{'name': f'Peak time of {first}', 'kind': 'time_of_max', 'of': first},
+                            {'name': 'The first', 'kind': 'max', 'of': first}]
+                raw['derived'] = derived
+                raw['view'] = {**raw.get('view', {}), 'chart_views': [
+                    {'name': 'V', 'picks': [{'block': first, 'labels': [first]}, {'block': 'Water peak'}], 'split': {}}]}
+                raw['app'] = {'pages': [{'name': 'P', 'components': [
+                    {'id': 'c1', 'type': 'chart', 'series': [{'block': first}, {'block': 'Water peak'}, {'block': 'Water held'}]}]}]}
+                ops = [['renameBlock', 'Water', 'Lakewater'], ['renameIndex', 'Radionuclides', 'Tc-99', 'Tc99'],
+                       ['renameBlock', 'Regolith', 'Soil'], ['addSystem', {'name': 'Sub'}],
+                       ['moveBlock', 'Lakewater', 'Sub'], ['renameIndex', 'Object', 'Lake', 'Pond, deep']]
+                js = app('edit', model=raw, ops=ops)
+                self.assertNotIn('error', js)
+                m = kp.Model(raw)
+                for op, *args in ops:
+                    {'renameIndex': m.rename_index, 'renameBlock': m.rename_block,
+                     'addSystem': lambda a: m.add_system(a['name']), 'moveBlock': m.move_block}[op](*args)
+                got = m.to_dict()
+                self.assertEqual(differences(got, js['model']), [])
+                names = [d['name'] for d in got['derived']]
+                self.assertEqual(names[:4], ['Water peak', 'Mean', 'Peak of Sub.Lakewater Tc99 Pond deep',
+                                             'Peak time of Sub.Lakewater Tc99 Pond deep'])
+                self.assertEqual(len(set(names)), len(names))
+                self.assertFalse([n for n in names[2:-1] if 'Lakewater' not in n])
+                now = 'Peak of Sub.Lakewater Tc99 Pond deep'
+                self.assertEqual(got['derived'][-2:], [{'name': f'Peak time of {now}', 'kind': 'time_of_max', 'of': now},
+                                                       {'name': 'The first', 'kind': 'max', 'of': now}])
+                self.assertEqual(got['view']['chart_views'][0]['picks'], [{'block': now, 'labels': [now]}, {'block': 'Water peak'}])
+                self.assertEqual([s['block'] for s in got['app']['pages'][0]['components'][0]['series']],
+                                 [now, 'Water peak', 'Sub.Lakewater held'])
+
+    def test_an_index_is_renamed_and_removed_in_every_list_that_holds_it(self):
+        # A list and its sub-sets hold one set of indices, and a value is keyed on
+        # whichever of them the block is indexed by. Carried into the sub-set's
+        # own indices and no further, neither edit left a model that would load.
+        raw = {'name': 'Sub', 'nuclides': ['I-129', 'U-238'],
+               'index_lists': [{'name': 'Objects', 'indices': ['Lake', 'Mire', 'Field']},
+                               {'name': 'Wet', 'sub_set_of': 'Objects', 'indices': ['Lake', 'Mire']},
+                               {'name': 'Open', 'sub_set_of': 'Wet', 'indices': ['Lake']},
+                               {'name': 'Kind', 'indices': ['Water', 'Land'], 'mapping': {'to': 'Objects', 'pairs': [
+                                   {'from': 'Water', 'to': 'Lake'}, {'from': 'Land', 'to': 'Field'}]}}],
+               'parameters': [{'name': 'depth', 'index_lists': ['Wet'], 'value': 1, 'entries': [
+                                  {'index': {'Wet': 'Lake'}, 'value': 5}, {'index': {'Wet': 'Mire'}, 'value': 0.5}]},
+                              {'name': 'area', 'index_lists': ['Open'], 'value': 2, 'entries': [
+                                  {'index': {'Open': 'Lake'}, 'value': 9}]}],
+               'expressions': [{'name': 'deep', 'index_lists': [], 'equation': 'depth[Lake] * area[Lake]'}]}
+        for ops in ([['renameIndex', 'Objects', 'Lake', 'Pond']], [['renameIndex', 'Wet', 'Lake', 'Pond']],
+                    [['renameIndex', 'Open', 'Lake', 'Pond']], [['removeIndex', 'Objects', 'Mire']],
+                    [['removeIndex', 'Wet', 'Mire']], [['renameIndex', 'Open', 'Lake', 'Field']]):
+            with self.subTest(ops=ops):
+                js = app('edit', model=raw, ops=ops)
+                m = kp.Model(raw)
+                try:
+                    for op, *args in ops:
+                        {'renameIndex': m.rename_index, 'removeIndex': m.remove_index}[op](*args)
+                except kp.EditError as e:
+                    self.assertEqual(str(e), js.get('error'))
+                    continue
+                self.assertNotIn('error', js)
+                self.assertEqual(differences(m.to_dict(), js['model']), [])
+                self.assertEqual(m.check(), kp.Model(js['model']).check())
+        m = kp.Model(raw)
+        m.rename_index('Open', 'Lake', 'Pond')
+        got = m.to_dict()
+        self.assertEqual([[index if isinstance(index, str) else index['name'] for index in l['indices']]
+                          for l in got['index_lists'][-4:-1]], [['Pond', 'Mire', 'Field'], ['Pond', 'Mire'], ['Pond']])
+        self.assertEqual(got['expressions'][0]['equation'], 'depth[Pond] * area[Pond]')
+        self.assertEqual(got['index_lists'][-1]['mapping']['pairs'][0], {'from': 'Water', 'to': 'Pond'})
 
     def test_the_chain_a_profile_is_along_follows_a_rename_as_the_application_s_does(self):
         # A Profile part names the chain it draws -- a far-field path, or a

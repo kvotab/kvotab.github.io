@@ -103,6 +103,25 @@ def combine_series(series: Optional[Iterable[Dict[str, Any]]], t0: float, t1: fl
     return np.array(out, dtype=float)
 
 
+def with_times(grid: np.ndarray, times: Iterable[float]) -> np.ndarray:
+    """A grid with some more times in it: those inside it that it does not
+    have (``withTimes``). Its own stay as they are to the last bit, and one
+    within a hair of one of them is that one."""
+    def same(a: float, b: float) -> bool:
+        return abs(b - a) <= abs(a or b) * SAME
+
+    more: List[float] = []
+    at = 0
+    for v in sorted(float(x) for x in times if grid[0] < x < grid[-1]):
+        # ``at`` is the last of the grid's times that is not after it.
+        while grid[at + 1] <= v:
+            at += 1
+        if same(float(grid[at]), v) or same(v, float(grid[at + 1])) or (more and same(more[-1], v)):
+            continue
+        more.append(v)
+    return np.sort(np.concatenate([grid, more])) if more else grid
+
+
 def dropped_times(spec: Dict[str, Any], t0: float, t1: float) -> List[float]:
     """The times a ``times`` series names that the run never reaches."""
     if series_kind(spec) != 'times':

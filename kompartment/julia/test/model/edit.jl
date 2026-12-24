@@ -121,6 +121,56 @@ end
         @test m.systems == String[]
     end
 
+    @testset "what names a block outside the blocks follows a rename" begin
+        m = two_boxes()
+        K.add_index_list!(m, "Object", ["Lake", "Clay, dry"])
+        K.add_expression!(m, "Dose", "Soil * 2"; index_lists=["Radionuclides", "Object"])
+        K.add_parameter!(m, "opens", 5; index_lists=[])
+        K.add_parameter!(m, "Kd", 1; index_lists=["Radionuclides", "Object"])
+        m.raw["simulation"]["endpoints"] = Any["Dose"]
+        m.raw["simulation"]["switch_times"] = Any["opens", 100]
+        m.raw["simulation"]["varied"] = Any["Kd[Cs-137][Clay, dry]", "opens"]
+        m.raw["simulation"]["correlations"] = Any[K.JDict("a" => "Kd[Cs-137][Lake]", "b" => "opens", "r" => 0.5)]
+        m.raw["derived"] = Any[K.JDict("name" => "Peak", "kind" => "max", "of" => "Dose [Cs-137, Clay, dry]"),
+                               K.JDict("name" => "Dose peak", "kind" => "max", "of" => "Peak"),
+                               K.JDict("name" => "Peak of Dose Cs-137 Clay dry", "kind" => "max", "of" => "Dose [Cs-137, Clay, dry]"),
+                               K.JDict("name" => "Dose Cs-137 Lake at 1.235e5", "kind" => "at_time", "of" => "Dose [Cs-137, Lake]",
+                                       "at" => 123456)]
+        m.raw["app"] = K.JDict("pages" => Any[K.JDict("components" => Any[K.JDict("type" => "chart", "series" => Any[
+            K.JDict("block" => "Dose peak"), K.JDict("block" => "Peak of Dose Cs-137 Clay dry"), K.JDict("block" => "Dose")])])])
+        K.add_system!(m, "Near")
+        K.rename_index!(m, "Radionuclides", "Cs-137", "Cs137")
+        K.rename_index!(m, "Object", "Clay, dry", "Dry clay")
+        K.rename_block!(m, "opens", "t_on")
+        K.move_blocks!(m, ["Dose", "Kd"], "Near")
+        @test m.raw["simulation"]["endpoints"] == Any["Near.Dose"]
+        @test m.raw["simulation"]["switch_times"] == Any["t_on", 100]
+        @test m.raw["simulation"]["varied"] == Any["Near.Kd[Cs137][Dry clay]", "t_on"]
+        @test m.raw["simulation"]["correlations"][1]["a"] == "Near.Kd[Cs137][Lake]"
+        @test [d["of"] for d in m.raw["derived"]] ==
+              ["Near.Dose [Cs137, Dry clay]", "Peak", "Near.Dose [Cs137, Dry clay]", "Near.Dose [Cs137, Lake]"]
+        # One nobody named is named again after the block; one somebody named keeps its name, in an app too.
+        @test [d["name"] for d in m.raw["derived"]] ==
+              ["Peak", "Dose peak", "Peak of Near.Dose Cs137 Dry clay", "Near.Dose Cs137 Lake at 1.235e5"]
+        @test [s["block"] for s in m.raw["app"]["pages"][1]["components"][1]["series"]] ==
+              ["Dose peak", "Peak of Near.Dose Cs137 Dry clay", "Near.Dose"]
+    end
+
+    @testset "an index is one thing in a list and its sub-sets" begin
+        m = two_boxes()
+        K.add_index_list!(m, "Object", ["Lake", "Mire"])
+        K.add_index_list!(m, "Wet", ["Lake"]; subset_of="Object")
+        K.add_parameter!(m, "depth", 1; index_lists=["Wet"])
+        K.set_value!(m["depth"], 5; at="Lake")
+        K.rename_index!(m, "Object", "Lake", "Pond")
+        @test K.overrides(m["depth"]) == [(K.JDict("Wet" => "Pond"), 5)]
+        K.rename_index!(m, "Wet", "Pond", "Tarn")
+        @test K.index_list(m, "Object").indices == ["Tarn", "Mire"]
+        @test K.overrides(m["depth"]) == [(K.JDict("Wet" => "Tarn"), 5)]
+        K.remove_index!(m, "Object", "Tarn")
+        @test isempty(K.overrides(m["depth"])) && isempty(K.index_list(m, "Wet").indices)
+    end
+
     @testset "index lists, decay, the simulation and the view" begin
         m = two_boxes()
         l = K.add_index_list!(m, "Object", ["Lake", "Mire"])

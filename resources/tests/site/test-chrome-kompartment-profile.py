@@ -504,7 +504,8 @@ async def main():
             await click(part(1, '.scene-save'))
             menu = json.loads(await ev(MENU))
             await key('Escape')
-            check(menu == [['The picture', False], ['SVG', False], ['PNG', False], ['JPEG', False], ['The numbers', False], ['Table (CSV)', False]],
+            check(menu == [['The picture', False], ['SVG', False], ['PNG', False], ['JPEG', False], ['Copy as picture', False],
+                           ['The numbers', False], ['Table (CSV)', False]],
                   'Save offers %s' % menu)
             saved = await save(1, 'Table (CSV)')
             line, head, rows = table(saved['text'])

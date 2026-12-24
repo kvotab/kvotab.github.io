@@ -153,6 +153,28 @@ export function combineSeries(list, t0, t1) {
 	return Float64Array.from(out);
 }
 
+/**
+ * A grid with some more times in it: those inside it that it does not have.
+ * Its own stay as they are to the last bit, and one within a hair of one of
+ * them is that one.
+ *
+ * @param {Float64Array} grid  in order, its two ends the run's
+ * @param {number[]} times     in any order
+ * @returns {Float64Array} the grid itself where there is nothing to add
+ */
+export function withTimes(grid, times) {
+	const same = (a, b) => Math.abs(b - a) <= Math.abs(a || b) * SAME;
+	const more = [];
+	let at = 0;
+	for (const v of times.filter((x) => x > grid[0] && x < grid[grid.length - 1]).sort((a, b) => a - b)) {
+		// `at` is the last of the grid's times that is not after it.
+		while (grid[at + 1] <= v) at += 1;
+		if (same(grid[at], v) || same(v, grid[at + 1]) || (more.length && same(more[more.length - 1], v))) continue;
+		more.push(v);
+	}
+	return more.length ? Float64Array.from([...grid, ...more]).sort() : grid;
+}
+
 /** One line saying what a series is, for a panel or a report. */
 export function describeSeries(spec, t0 = null, t1 = null) {
 	const kind = seriesKind(spec);

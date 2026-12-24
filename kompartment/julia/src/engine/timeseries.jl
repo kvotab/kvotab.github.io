@@ -74,3 +74,23 @@ function combine_series(series, t0::Float64, t1::Float64)
     end
     return out
 end
+
+"""
+A grid with some more times in it: those inside it that it does not have
+(`withTimes`). Its own stay as they are to the last bit, and one within a hair
+of one of them is that one.
+"""
+function with_times(grid::Vector{Float64}, times)
+    same(a, b) = abs(b - a) <= abs(a == 0 ? b : a) * SAME_TIME
+    more = Float64[]
+    at = 1
+    for v in sort!(Float64[x for x in times if grid[1] < x < grid[end]])
+        # `at` is the last of the grid's times that is not after it.
+        while grid[at+1] <= v
+            at += 1
+        end
+        (same(grid[at], v) || same(v, grid[at+1]) || (!isempty(more) && same(more[end], v))) && continue
+        push!(more, v)
+    end
+    return isempty(more) ? grid : sort!(vcat(grid, more))
+end

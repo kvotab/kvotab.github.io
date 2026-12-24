@@ -52,6 +52,7 @@ from kompartment.engine.paramtangent import build_param_tangent
 from kompartment.engine.project import Project
 from kompartment.engine.runner import run
 from kompartment.engine.solvers import SolverError
+from kompartment.engine.timeseries import with_times
 from kompartment.stats import optimise as O
 from kompartment.stats import precision as PR
 from kompartment.stats.pdf import _exp, _to_precision
@@ -839,6 +840,28 @@ class Standalone(unittest.TestCase):
         self.assertLess(abs(out['values'][0]['value'] / truth - 1), 1e-3)
         self.assertEqual(out['values'][0]['was'], 2e-4)
 
+    def test_a_target_is_read_at_its_own_time(self) -> None:
+        """What was measured between two output times is set against the model
+        at that time, whatever times the model saves -- the solver's own steps
+        too, which a search does not run on."""
+        targets = [{'output': 'Lake', 'when': 'at', 'time': t, 'value': math.exp(-0.03 * t), 'scale': 'log'}
+                   for t in (10.34, 59.57)]
+        for spacing in ('linear', 'log', 'solver', 'both'):
+            with self.subTest(spacing=spacing):
+                lake = {'name': 'Lake', 'simulation': {'start_time': 0, 'end_time': 100, 'output_points': 11, 'spacing': spacing,
+                                                       'solver': 'ndf', 'rtol': 1e-8, 'abstol': 1e-12},
+                        'parameters': [{'name': 'k', 'value': 0.05}], 'compartments': [{'name': 'Lake', 'initial': '1'}],
+                        'transfers': [{'name': 'Out', 'from': 'Lake', 'to': None, 'rate': 'k'}]}
+                out = C.calibrate(lake, targets=targets, variables=[{'key': 'k', 'lower': 1e-3, 'upper': 1, 'space': 'log'}],
+                                  method='nelder', max_evals=120)
+                self.assertTrue(out['ok'] and out['matched'], out['targets'])
+                self.assertLess(abs(out['values'][0]['value'] / 0.03 - 1), 1e-4)
+        # The grid's own times stay to the last bit, and a time that is one of them adds nothing.
+        grid = np.array([0.0, 0.1 + 0.2, 1.0, 10.0])
+        for none in ([], [0, 10, 1], [0.3], [1 + 1e-10, -1, 11, math.nan]):
+            self.assertIs(with_times(grid, none), grid)
+        self.assertEqual(with_times(grid, [5, 0.5, 5, 5 + 1e-10, 9]).tolist(), [0.0, 0.1 + 0.2, 0.5, 1.0, 5.0, 9.0, 10.0])
+
     def test_calibration_units_stops_and_bounds(self) -> None:
         units = {v['key']: v['unit'] for v in C.variables_of(example('biosphere'))}
         self.assertEqual((units['Kd[I-129]'], units['wellVolume']), ('m^3/kg', 'm^3'))
@@ -1402,6 +1425,12 @@ CALIBRATION_CASES: List[Dict[str, Any]] = [
         'targets': [{'output': 'Dose_total', 'when': 'peak', 'value': 1e-5}],
         'variables': [{'key': 'Dilution', 'lower': 1e5, 'upper': 1e7, 'space': 'log'}],
         'method': 'lm'}},
+    # Two targets at times no grid has, beside one at an output time and the peak.
+    {'model': 'four-compartment', 'opts': {
+        'targets': [{'output': 'C2 [Fo-42]', 'when': 'at', 'time': 1234.5, 'value': 2e9, 'scale': 'log'},
+                    {'output': 'C3 [Fo-42]', 'when': 'at', 'time': 77.7, 'value': 1e6, 'scale': 'log', 'weight': 0.5},
+                    {'output': 'C2 [Fo-42]', 'when': 'peak', 'value': 3e9}],
+        'variables': FOUR_VARIABLES, 'method': 'nelder', 'maxEvals': 25}},
     # A space and a method named like a property of every object: the defaults.
     {'model': 'post-processing', 'opts': {
         'targets': [{'output': 'Dose_total', 'when': 'peak', 'value': 1e-5, 'scale': 'toString'}],

@@ -17,6 +17,7 @@ import { openModal, refreshModal } from './modal.js';
 import * as ed from '../domain/edit.js';
 import { el } from './parts.js';
 import { dialogInfo } from './dialoginfo.js';
+import { readNumberList, typedText } from './readnum.js';
 
 const KIND_LABEL = {
 	log: 'Logarithmic',
@@ -138,17 +139,16 @@ function row(project, spec, i, { t0, t1, changed, onStatus }) {
 		const input = el('input', {
 			type: 'text', className: 'mono ot-times', value: written,
 			placeholder: '0.1, 0.25, 0.5',
-			title: 'Times, separated by commas or spaces',
+			title: 'Times, separated by spaces or semicolons; a comma between two digits is a decimal point',
 		});
 		input.addEventListener('change', () => {
-			const parts = input.value.split(/[\s,;]+/).filter(Boolean);
-			const bad = parts.find((p) => !Number.isFinite(Number(p)));
-			if (bad !== undefined) {
-				onStatus?.(`'${bad}' is not a time`, 'warn');
+			const { values, bad } = readNumberList(input.value);
+			if (bad.length) {
+				onStatus?.(`'${bad[0]}' is not a time`, 'warn');
 				input.value = written;
 				return;
 			}
-			commit({ times: parts.map(Number) }, input, written);
+			commit({ times: values }, input, written);
 		});
 		box.append(input);
 	} else {
@@ -157,7 +157,7 @@ function row(project, spec, i, { t0, t1, changed, onStatus }) {
 			const input = el('input', {
 				type: 'text', className: 'mono ot-num', value, placeholder, title,
 			});
-			input.addEventListener('change', () => commit({ [key]: input.value }, input, value));
+			input.addEventListener('change', () => commit({ [key]: typedText(input.value) }, input, value));
 			return el('label', { className: 'ot-field' },
 				el('span', {}, key === 'from' ? 'from' : 'to'), input);
 		};
@@ -168,7 +168,7 @@ function row(project, spec, i, { t0, t1, changed, onStatus }) {
 			type: 'text', className: 'mono ot-num', value: points,
 			title: 'How many points this series has between its own two ends',
 		});
-		n.addEventListener('change', () => commit({ points: n.value }, n, points));
+		n.addEventListener('change', () => commit({ points: typedText(n.value) }, n, points));
 		box.append(el('label', { className: 'ot-field' }, el('span', {}, 'points'), n));
 	}
 

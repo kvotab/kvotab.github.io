@@ -7,6 +7,8 @@
  * block reads as two different things depending on where you look at it.
  */
 
+export { summariseIndexList } from '../domain/indexlists.js';
+
 /** `12 points, 0 to 1e4` -- enough to tell one table from another. */
 export function summariseTable(b) {
 	const pts = b.points ?? [];
@@ -89,30 +91,6 @@ export function summarise(collection, b) {
 		default:
 			return '';
 	}
-}
-
-/**
- * What an index list is, in three words: `sub-set of Nuclide`.
- *
- * Here rather than in the Index lists panel because the Information view says
- * the same thing about the same list, and a dimension that is "a grouping of
- * Nuclide" in one panel and something else in the other is two vocabularies
- * for one idea.
- */
-export function summariseIndexList(list) {
-	if (list.for_contaminants) return 'materials';
-	if (list.for_nuclides) {
-		return list.sub_set_of ? `radionuclides of ${list.sub_set_of}` : 'radionuclides';
-	}
-	// The three derived ones say what they are made of: the elements follow
-	// the nuclides, and the other two follow the model's own blocks.
-	if (list.auto === 'compartments') return 'one per compartment';
-	if (list.auto === 'transfers') return 'one per transfer';
-	if (list.derived) return `one per element of ${list.mapping?.to ?? 'the nuclides'}`;
-	if (list.for_scenarios) return 'scenarios';
-	if (list.sub_set_of) return `sub-set of ${list.sub_set_of}`;
-	if (list.mapping) return `grouping of ${list.mapping.to}`;
-	return 'an axis of its own';
 }
 
 /**

@@ -21,13 +21,14 @@
  * probabilistic run would need.
  */
 
-import { el } from './parts.js';
+import { asTyped, el } from './parts.js';
 import { openModal } from './modal.js';
 import {
 	PDF_KINDS, PDF_KIND_IDS, TRUNCATION, PERCENTILE_TRUNCATION, formatPDF, complete, kindInfo,
 	curveOf, describePDF, pdfProblems, supportOf,
 } from '../domain/pdf.js';
 import { dialogInfo } from './dialoginfo.js';
+import { readNumberList, typedNumber } from './readnum.js';
 import { freshCanvas, tokensOf } from './canvasparts.js';
 import {
 	isLink, linkTo, normPath, sameLink, sourceOf,
@@ -450,7 +451,7 @@ export function openPDFEditor({
 		input.inputMode = 'numeric';
 		input.addEventListener('input', () => {
 			const text = input.value.trim();
-			const n = text === '' ? null : Number(text);
+			const n = typedNumber(text, null);
 			const ok = n === null || (Number.isInteger(n) && n >= 0);
 			if (ok) input.removeAttribute('aria-invalid');
 			else input.setAttribute('aria-invalid', 'true');
@@ -641,9 +642,8 @@ export function openPDFEditor({
 				});
 				input.dataset.pdf = key;
 				const commit = () => {
-					const text = input.value.trim();
-					const n = text === '' ? null : Number(text);
-					if (text !== '' && !Number.isFinite(n)) return;
+					const n = typedNumber(input.value, null);
+					if (Number.isNaN(n)) return;
 					set(n);
 					// Only the chart and the notes: rebuilding the body would
 					// take the caret out of the field being typed into.
@@ -663,6 +663,8 @@ export function openPDFEditor({
 			// The list's box and the line saying where it is kept, filled in
 			// again as a dataset or a row is picked: see `showValues`.
 			let area = null;
+			// What was typed among the values and is no number: left out, and said so.
+			let unread = [];
 			let keptNote = null;
 			let done = null;
 			const showValues = () => {
@@ -701,18 +703,18 @@ export function openPDFEditor({
 				// is what the file holds: to read and copy, not to type into.
 				keptNote = el('p', { className: 'hint pdf-linked' });
 				body.append(keptNote);
-				area = el('textarea', {
+				area = asTyped(el('textarea', {
 					className: 'mono pdf-values', rows: 5, spellcheck: false,
 					placeholder: keptIn === 'file' ? '' : 'One value per line, or separated by ; or spaces',
-				});
+				}));
 				area.value = (draft.values ?? []).join('\n');
 				area.readOnly = keptIn === 'file';
 				if (keptIn === 'file' && !file) area.disabled = true;
 				area.addEventListener('input', () => {
 					if (keptIn === 'file') return;
-					draft.values = area.value.split(/[\s;,]+/)
-						.map((v) => Number(v.trim()))
-						.filter((v) => Number.isFinite(v));
+					const { values, bad } = readNumberList(area.value);
+					draft.values = values;
+					unread = bad;
 					redraw();
 					notes();
 				});
@@ -774,6 +776,12 @@ export function openPDFEditor({
 				}
 				if (done) {
 					done.disabled = draft.kind === 'pg' && keptIn === 'file' && !made && !(link && !file);
+				}
+				if (draft.kind === 'pg' && unread.length) {
+					const some = unread.slice(0, 5).map((w) => `'${w}'`).join(', ');
+					noteBox.append(el('p', { className: 'pdf-warn' }, unread.length === 1
+						? `${some} is not a number, and is left out.`
+						: `${unread.length} of these are not numbers, and are left out: ${some}${unread.length > 5 ? ' …' : ''}`));
 				}
 				for (const m of pdfProblems(draft)) {
 					noteBox.append(el('p', { className: 'pdf-warn' }, m));

@@ -23,6 +23,9 @@ import { el } from './parts.js';
 /** Rows drawn at once. The search is how the rest are reached. */
 export const MOST_ROWS = 300;
 
+/** `blocks` for `block`; and `series` for `series`, which is one and many. */
+const plural = (noun) => (noun.endsWith('s') ? noun : `${noun}s`);
+
 /** What a picker remembers between rebuilds of the dialog around it. */
 export function pickerState() {
 	return { query: '', kind: '', system: '' };
@@ -64,10 +67,12 @@ export function matching(items, ui) {
  * @param {object} opts.ui            from `pickerState()`, edited in place
  * @param {() => void} opts.onChange  rebuild the dialog around it
  * @param {string} [opts.noun]        what one of them is, for the counts
+ * @param {boolean} [opts.one]        only one may be chosen, so there is
+ *   nothing to tick all of
  * @returns {{shown: number, total: number, picked: number}}
  */
 export function renderPicker(host, {
-	items, chosen, ui, onChange, onTick = null, noun = 'block',
+	items, chosen, ui, onChange, onTick = null, noun = 'block', one = false,
 }) {
 	const shown = matching(items, ui);
 	const kinds = optionsOf(items, 'kind');
@@ -76,7 +81,7 @@ export function renderPicker(host, {
 	const head = el('div', { className: 'pick-head' });
 	const search = el('input', {
 		type: 'search', className: 'pick-search', value: ui.query,
-		placeholder: `Search ${items.length.toLocaleString()} ${noun}s…`,
+		placeholder: `Search ${items.length.toLocaleString()} ${plural(noun)}…`,
 		'aria-label': 'Search',
 	});
 	// `input` rather than `change`, so the list narrows as it is typed; the
@@ -103,7 +108,7 @@ export function renderPicker(host, {
 	// On what the search matched, not on everything: that is what makes
 	// "every far-field path" one gesture, and it is also the only way a cap of
 	// three hundred rows can be worked around.
-	head.append(
+	if (!one) head.append(
 		button('All shown', 'Tick everything the search and filters leave',
 			() => shown.forEach((it) => chosen.add(it.key))),
 		button('None', 'Untick everything the search and filters leave',
@@ -115,8 +120,10 @@ export function renderPicker(host, {
 
 	const list = el('div', { className: 'pick-list' });
 	for (const it of shown.slice(0, MOST_ROWS)) {
-		const box = el('input', { type: 'checkbox', checked: chosen.has(it.key) });
+		const box = el('input', { type: one ? 'radio' : 'checkbox', checked: chosen.has(it.key) });
+		if (one) box.name = 'pick-one';
 		box.addEventListener('change', () => {
+			if (one) chosen.clear();
 			if (box.checked) chosen.add(it.key); else chosen.delete(it.key);
 			// Not a full rebuild: a tick changes one box and the counts, and
 			// rebuilding three hundred rows for that loses the scroll and the
@@ -124,7 +131,7 @@ export function renderPicker(host, {
 			// button that is disabled while none are -- is told through
 			// `onTick` instead, which is the cheap half of a refresh.
 			count.textContent = countText();
-			onTick?.(chosen.size);
+			onTick?.(chosen.size, it.key);
 		});
 		list.append(el('label', { className: 'pick-row', title: it.title ?? it.name },
 			box,
@@ -137,16 +144,17 @@ export function renderPicker(host, {
 	}
 	if (!shown.length) {
 		list.append(el('p', { className: 'hint' },
-			items.length ? 'Nothing matches that.' : `There are no ${noun}s to choose from.`));
+			items.length ? 'Nothing matches that.' : `There are no ${plural(noun)} to choose from.`));
 	}
 	host.append(list);
 
 	const countText = () => {
 		const picked = items.filter((it) => chosen.has(it.key));
 		const series = picked.reduce((n, it) => n + (it.count ?? 1), 0);
-		const bits = [`${picked.length.toLocaleString()} of ${items.length.toLocaleString()} `
-			+ `${noun}${items.length === 1 ? '' : 's'} ticked`];
-		if (series !== picked.length) bits.push(`${series.toLocaleString()} series`);
+		const bits = [one ? `${items.length.toLocaleString()} ${items.length === 1 ? noun : plural(noun)}`
+			: `${picked.length.toLocaleString()} of ${items.length.toLocaleString()} `
+				+ `${items.length === 1 ? noun : plural(noun)} ticked`];
+		if (!one && series !== picked.length) bits.push(`${series.toLocaleString()} series`);
 		if (shown.length > MOST_ROWS) {
 			bits.push(`showing the first ${MOST_ROWS} of ${shown.length.toLocaleString()} matches `
 				+ '— narrow the search to reach the rest');

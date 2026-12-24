@@ -392,32 +392,42 @@ export function regressionMeasures(samples, y, { translate = 'none', mask = null
  * `y = a + b·x`, and R², which for one input is the square of the correlation.
  *
  * `translate` is the same idea as there and matters more here, because the line
- * is *drawn*: on logarithms a power law is straight and its slope is the
- * exponent, where on the values it is a curve with a straight line through it
- * saying nothing. Pairs that cannot be translated -- a zero under a logarithm --
- * are left out and counted.
+ * is *drawn*, and has to be straight on the axes it is drawn on: on logarithms
+ * a power law is and its slope is the exponent, where on the values it is a
+ * curve with a straight line through it saying nothing. So it is `log` for the
+ * logarithms of both, `x` or `y` for those of one of them, which are an
+ * exponential and a number of steps for each tenfold. Pairs that cannot be
+ * translated -- a zero under a logarithm -- are left out and counted.
  *
+ * @param {'none'|'log'|'x'|'y'} [opts.translate]
  * @returns {{a: number, b: number, r2: number, n: number, dropped: number,
- *            log: boolean, ok: boolean}}
+ *            log: boolean, xLog: boolean, yLog: boolean, ok: boolean}}
+ *   `log` where both are logarithms
  */
 export function lineFit(x, y, { translate = 'none', mask = null } = {}) {
 	const n = Math.min(x.length, y.length);
 	const logs = translate === 'log';
-	const usable = (v) => Number.isFinite(v) && (!logs || v > 0);
+	const xLog = logs || translate === 'x';
+	const yLog = logs || translate === 'y';
+	const usable = (v, log) => Number.isFinite(v) && (!log || v > 0);
 	const xs = [];
 	const ys = [];
 	let offered = 0;
 	for (let i = 0; i < n; i++) {
 		if (mask && !mask[i]) continue;
 		offered++;
-		if (!usable(x[i]) || !usable(y[i])) continue;
-		xs.push(logs ? Math.log(x[i]) : x[i]);
-		ys.push(logs ? Math.log(y[i]) : y[i]);
+		if (!usable(x[i], xLog) || !usable(y[i], yLog)) continue;
+		xs.push(xLog ? Math.log(x[i]) : x[i]);
+		ys.push(yLog ? Math.log(y[i]) : y[i]);
 	}
 	const m = xs.length;
 	const dropped = offered - m;
-	const none = { a: NaN, b: NaN, r2: NaN, n: m, dropped, log: logs, ok: false };
-	if (m < 3) return none;
+	const none = { a: NaN, b: NaN, r2: NaN, n: m, dropped, log: logs, xLog, yLog, ok: false };
+	// A column of one value has no line through it, and neither has an output
+	// that never moved. Asked of the values: their mean need not come out as
+	// the one value they all are, and what that leaves is a line through the
+	// rounding of it.
+	if (m < 3 || xs.every((v) => v === xs[0]) || ys.every((v) => v === ys[0])) return none;
 	let sx = 0;
 	let sy = 0;
 	for (let i = 0; i < m; i++) { sx += xs[i]; sy += ys[i]; }
@@ -433,8 +443,6 @@ export function lineFit(x, y, { translate = 'none', mask = null } = {}) {
 		syy += dy * dy;
 		sxy += dx * dy;
 	}
-	// A column of one value has no line through it, and neither has an output
-	// that never moved.
 	if (!(sxx > 0) || !(syy > 0)) return none;
 	const b = sxy / sxx;
 	return {
@@ -444,6 +452,8 @@ export function lineFit(x, y, { translate = 'none', mask = null } = {}) {
 		n: m,
 		dropped,
 		log: logs,
+		xLog,
+		yLog,
 		ok: true,
 	};
 }

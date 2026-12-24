@@ -19,6 +19,7 @@ import {
 } from '../domain/systems.js';
 import { shapeNames, shapeLabel } from './shapes.js';
 import { section as part } from './parts.js';
+import { menuPress } from './touch.js';
 import { INTERPOLATIONS, INTERPOLATION_BLURB } from '../domain/lookup.js';
 import {
 	FARF_HELP,
@@ -44,6 +45,8 @@ import * as qa from '../domain/qa.js';
 import { symbolNodes } from './symbol.js';
 import { attachCompletion, equationLook } from './complete.js';
 import { equationBox } from './equationbox.js';
+import { asMathematics, readBack } from './mathview.js';
+import { mathOf } from '../domain/mathmodel.js';
 import {
 	OPERATIONS,
 	AGGREGATE_OPERATIONS,
@@ -109,10 +112,12 @@ function railSection(id, title, badge = '', badgeTitle = '', fallbackOpen = null
 // nine of the twelve block kinds -- threw `validateEquation is not defined`
 // halfway through being built and never opened.
 import { validateEquation } from '../domain/edit.js';
-import { fixFor, replaceName } from '../domain/suggest.js';
+import { fixFor, fixedEquation } from '../domain/suggest.js';
 import { hasDydt } from '../domain/project.js';
 import { startValueLine, markStartValue, refreshStartValue } from './startvalue.js';
-import { el, svg, throttled } from './parts.js';
+import { asTyped, el, svg, throttled } from './parts.js';
+import { askFor } from './ask.js';
+import { commaNote, typedNumber } from './readnum.js';
 
 /**
  * The kinds that need a row of their own to say what they are worth.
@@ -140,6 +145,9 @@ const NO_EQUATION_OF_THEIR_OWN = [
 
 export { validateEquation };
 
+/** Who gave the last review, offered for the next: they come many together. */
+let lastReviewer = '';
+
 /**
  * @param {HTMLElement} host
  * @param {object} project
@@ -165,7 +173,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 
 	if (!selection) {
 		host.append(el('p', { className: 'hint' },
-			'Select a block to edit it. Right-click the canvas to add a compartment, '
+			`Select a block to edit it. ${menuPress()} the canvas to add a compartment, `
 			+ 'or drag from the dot on a compartment’s right edge to connect it to another.'));
 		return;
 	}
@@ -536,6 +544,10 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		return b;
 	};
 
+	// How an equation reads when it is set as mathematics: worked out for the
+	// first box that asks, and the same for the others.
+	let math = null;
+
 	// `self` lets the equation name the block it belongs to, which only a
 	// compartment's dy/dt term may: see SELF_READING_FIELDS in edit.js.
 	/**
@@ -555,7 +567,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		// A name the check found nobody's, and the names it was probably meant
 		// to be: each a button under the box that writes it in, as typing it
 		// would -- an edit like any other, which one undo takes back.
-		const fix = error ? fixFor(project, error, qname, { self, locals }) : null;
+		const fix = error ? fixFor(project, error, qname, { self, locals, equation: get() }) : null;
 		// One line at rest and the whole equation while it is typed in: see
 		// ./equationbox.js.
 		const { box, field: input } = equationBox({
@@ -599,18 +611,31 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 				title: `Write ${to} in place of ${fix.written}`,
 			}, i === 0 ? `Change to ${to}` : to);
 			b.addEventListener('click', () => {
-				const next = replaceName(get(), fix.written, to, { call: fix.call });
+				const next = fixedEquation(get(), fix, to);
 				input.value = next;
 				set(next);
 				hooks.onChange?.({ soft: !!(quiet ? null : read(next)) });
 			});
 			return b;
 		}) : [];
-		return withStartLine(row(label, control, {
+		const built = withStartLine(row(label, control, {
 			error: fixes.length ? [error, ' ', ...fixes] : error,
 			warning: clash ? `Units: ${clash.detail}.` : null,
 			hint: spreadHint ? [spreadHint, hint ? ' ' : null, hint] : hint,
 		}), field ?? undefined);
+		// How it is read, between the box and what it comes to.
+		if (asMathematics()) {
+			math ??= mathOf(project);
+			const me = math.ownerOf(qname);
+			control.after(readBack(input, (text) => math.equation(text, me, locals ?? [])));
+		}
+		return built;
+	};
+
+	/** Said after the number is in: one a comma was read in that another reader reads another way. */
+	const sayComma = (typed) => {
+		const note = commaNote(typed);
+		if (note) hooks.onStatus?.(note, 'info');
 	};
 
 	/**
@@ -631,14 +656,15 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 				hooks.onChange?.();
 				return;
 			}
-			const n = Number(text);
-			if (!(n > 0) || !Number.isFinite(n)) {
+			const n = typedNumber(text);
+			if (!(n > 0)) {
 				hooks.onStatus?.(refuse ? refuse(v) : `'${v}' is not a number`, 'warn');
 				node.value = shown();
 				return;
 			}
 			set(n);
 			hooks.onChange?.();
+			sayComma(v);
 		}, { mono: true, placeholder: placeholder == null ? '' : String(placeholder) });
 		return row(label, input, { hint });
 	};
@@ -649,7 +675,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	// so it is there for the asking and nowhere in the way.
 	const numberField = (label, get, set, { hint, unit, title } = {}) => {
 		const input = textField(String(get()), (v, node) => {
-			const n = Number(v);
+			const n = typedNumber(v);
 			if (!Number.isFinite(n) && v.trim() !== 'Infinity') {
 				hooks.onStatus?.(`'${v}' is not a number`, 'warn');
 				node.value = String(get());
@@ -657,6 +683,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			}
 			set(v.trim() === 'Infinity' ? Infinity : n);
 			hooks.onChange?.();
+			sayComma(v);
 		}, { mono: true });
 		if (title) input.title = title;
 		return row(unit ? `${label} (${unit})` : label, input, { hint });
@@ -722,11 +749,11 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 				open));
 		}
 		const known = new Set(ed.blockNames(project));
-		const area = el('textarea', {
+		const area = asTyped(el('textarea', {
 			className: 'lk-text mono', rows: 6, spellcheck: false,
 			value: (get() ?? []).join('\n'),
 			placeholder: 'One block name per line',
-		});
+		}));
 		const status = el('p', { className: 'lk-status' });
 		const lines = () => area.value.split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
 		const describe = () => {
@@ -802,20 +829,23 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		}
 
 		const row = el('div', { className: 'qa-buttons' });
-		const act = (status) => {
-			const who = window.prompt(status === 'approved'
-				? 'Approved by — your name, for the record. A comment after a semicolon.'
-				: 'Marked for review by — your name. A comment after a semicolon.', '');
-			// Cancelling is an answer: nothing is recorded and nothing is said.
-			if (who == null) return;
-			const [reviewer, ...rest] = String(who).split(';');
-			qa.record(block, {
-				status,
-				reviewer: reviewer.trim(),
-				comment: rest.join(';').trim(),
-			});
+		const act = (status) => askFor({
+			title: status === 'approved' ? `Approve ${qname}` : `Mark ${qname} for review`,
+			says: status === 'approved'
+				? 'For the record: who has read this definition and found it right.'
+				: 'For the record: who asks for this definition to be read.',
+			fields: [
+				// The one who gave the last answer, until somebody else does: a
+				// review is of many blocks after one another.
+				{ key: 'reviewer', label: 'Your name', value: lastReviewer, optional: true },
+				{ key: 'comment', label: 'Comment', optional: true },
+			],
+			ok: status === 'approved' ? 'Approve' : 'Mark it',
+		}, ({ reviewer, comment }) => {
+			lastReviewer = reviewer.trim();
+			qa.record(block, { status, reviewer: lastReviewer, comment: comment.trim() });
 			hooks.onChange?.();
-		};
+		});
 		const approve = el('button', {
 			type: 'button', className: 'ghost', disabled: at.state === 'approved',
 			title: 'Records that this definition has been read and is right. It '
@@ -2171,7 +2201,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 						commit(() => { block.n_b = ''; });
 						return;
 					}
-					const n = Number(text);
+					const n = typedNumber(text);
 					if (!Number.isInteger(n) || n < 0) {
 						hooks.onStatus?.(`'${v}' is not a whole number of cells`, 'warn');
 						node.value = shown();
@@ -2720,7 +2750,7 @@ function renderAppearance(project, block, kind, hooks) {
 			type: 'text', className: 'mono', value: String(value), spellcheck: false,
 		});
 		input.addEventListener('change', () => {
-			const v = Number(input.value);
+			const v = typedNumber(input.value);
 			if (!Number.isFinite(v)) { input.value = String(value); return; }
 			try {
 				ed.setBlockSize(project, qname, { [axis]: v });
@@ -2885,7 +2915,7 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 			// name into two on any model that uses one.
 			value = String(raw).split('+').map((t) => t.trim()).filter(Boolean);
 		} else if (numeric) {
-			const n = Number(raw);
+			const n = typedNumber(raw);
 			if (!Number.isFinite(n)) {
 				hooks.onStatus?.(`'${raw}' is not a number`, 'warn');
 				input.value = String(previous ?? '');
@@ -3111,8 +3141,8 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 				if (!text) {
 					ed.clearEntryValue(project, qname, index, x.key);
 				} else {
-					const n = Number(text);
-					if (!(n > 0) || !Number.isFinite(n)) {
+					const n = typedNumber(text);
+					if (!(n > 0)) {
 						hooks.onStatus?.(
 							`'${input.value}' is not a ${ed.symbolText(x.label)}: `
 							+ 'a number greater than zero',

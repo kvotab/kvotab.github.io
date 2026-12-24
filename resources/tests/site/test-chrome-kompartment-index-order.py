@@ -9,7 +9,7 @@ kompartment/src/domain/edit.js).
 
 Checked with real presses, drags and keys:
   - a press on a chip that does not move is still a click, which switches the
-    index off, and another switches it on again;
+    index off, and another switches it on again, with the keyboard still on it;
   - a drag of a chip onto the left half of another shows a line in the gap
     before that one, the chip faint and its name following the pointer, and a
     closed hand laid over the pane; let go, the chip is in its new place and
@@ -31,6 +31,13 @@ Checked with real presses, drags and keys:
     and empty once another list has been opened and this one again;
   - in a pane too short for its chips, a drag held halfway down leaves the
     pane where it is, and held near its bottom edge scrolls it to the end;
+  - a right-click on a chip opens its menu and does nothing else: what the chip
+    is called is over it, and what would change nothing is greyed; Leave out all
+    the others and Take all back are a step of Undo each, and in the
+    radionuclides they reach the materials, but not one that does not decay;
+    the four moves, an end being the whole list's whatever a filter shows and a
+    place one among the chips shown; Rename and Remove; and the keyboard is on
+    the chip afterwards;
   - and that the page raised nothing, and no page of the browser's own opened.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
@@ -261,11 +268,12 @@ async def main():
         # --- a press that does not move is a click -------------------------------
         await click(CHIP % json.dumps('Mire'))
         await asyncio.sleep(0.5)
-        off = await ev(OFF)
+        off, on_it = await ev(OFF), await ev(FOCUS)
         await click(CHIP % json.dumps('Mire'))
         await asyncio.sleep(0.5)
         check(off == ['Mire'] and await ev(OFF) == [] and await ev(CHIPS) == order,
               'clicks on Mire: off after the first %s, after the second %s, order %s' % (off, await ev(OFF), await ev(CHIPS)))
+        check(on_it == 'Mire', 'Mire switched, the panel is drawn again, and the keyboard is on %s' % on_it)
 
         # --- a drag onto the left half of another chip -----------------------------
         lake = await box(WRAP % json.dumps('Lake'))
@@ -435,6 +443,96 @@ async def main():
               % (tall, most - top0, top0, top_mid, top1, most, kept))
         await cmd('Emulation.setDeviceMetricsOverride',
                   {'width': 1400, 'height': 900, 'deviceScaleFactor': 1, 'mobile': False}, session)
+
+        # --- the menu of a chip ---------------------------------------------------------------
+        async def menu(name, pick=None):
+            """The menu of a chip by a right-click: its title and its items, those that are off marked; and one of them pressed."""
+            xy = await centre(CHIP % json.dumps(name))
+            await mouse('mouseMoved', *xy)
+            await mouse('mousePressed', *xy, 2, button='right')
+            await mouse('mouseReleased', *xy, 0, button='right')
+            for _ in range(40):
+                if await ev("!!document.querySelector('.menu-layer .menu-item')"):
+                    break
+                await asyncio.sleep(0.05)
+            title, items = await ev("""[document.querySelector('.menu-layer .menu-title')?.textContent,
+              [...document.querySelectorAll('.menu-layer .menu-item')].map((b) => (b.disabled || b.getAttribute('aria-disabled') === 'true' ? '-' : '') + b.querySelector('.menu-label').textContent)]""")
+            if pick:
+                await click("[...document.querySelectorAll('.menu-layer .menu-item')].find((b) => b.querySelector('.menu-label').textContent === %s)" % json.dumps(pick))
+            else:
+                await key('Escape')
+            await asyncio.sleep(0.2)
+            return title, items
+
+        async def undo():
+            await ev("document.querySelector('#undo').click()")
+            await asyncio.sleep(0.3)
+
+        await load_model(MODEL)
+        await open_list('Object')
+        title, items = await menu('Lake')
+        check(title == 'Lake' and items == ['Rename…', 'Leave out of the simulation', 'Leave out all the others', '-Take all back',
+                                            '-Move to the front', '-Move a place earlier', 'Move a place later', 'Move to the end',
+                                            'Remove from the list'], 'the menu of Lake, the first of four: %s %s' % (title, items))
+        check(await ev(OFF) == [] and await ev(CHIPS) == order and await ev(LEFT) == 0,
+              'a right-click on Lake: off %s, order %s' % (await ev(OFF), await ev(CHIPS)))
+        await menu('Forest', 'Leave out all the others')
+        check(await ev(OFF) == ['Lake', 'Mire', 'Sea'] and await ev(FOCUS) == 'Forest',
+              'all but Forest left out: off %s, the keyboard on %s' % (await ev(OFF), await ev(FOCUS)))
+        title, items = await menu('Forest')
+        check('-Leave out all the others' in items and 'Take all back' in items, 'its menu then: %s' % items)
+        # Of one that is off itself: it is taken back, and what was on goes.
+        await menu('Sea', 'Leave out all the others')
+        check(await ev(OFF) == ['Lake', 'Mire', 'Forest'], 'all but Sea, which was off: off %s' % await ev(OFF))
+        await undo()
+        one = await ev(OFF)
+        await undo()
+        check(one == ['Lake', 'Mire', 'Sea'] and await ev(OFF) == [], 'Undo, twice: off %s, then %s' % (one, await ev(OFF)))
+        await menu('Mire', 'Leave out of the simulation')
+        left = await ev(OFF)
+        await menu('Lake', 'Leave out of the simulation')
+        await menu('Mire', 'Take back into the simulation')
+        check(left == ['Mire'] and await ev(OFF) == ['Lake'], 'Mire left out %s, then Lake, and Mire back: %s' % (left, await ev(OFF)))
+        await menu('Sea', 'Take all back')
+        check(await ev(OFF) == [], 'all taken back: off %s' % await ev(OFF))
+        await menu('Lake', 'Move to the end')
+        moved = [await ev(CHIPS), await ev(FOCUS)]
+        await menu('Lake', 'Move a place earlier')
+        moved.append(await ev(CHIPS))
+        await menu('Sea', 'Move to the front')
+        moved.append(await ev(CHIPS))
+        await menu('Sea', 'Move a place later')
+        moved.append(await ev(CHIPS))
+        check(moved == [['Mire', 'Forest', 'Sea', 'Lake'], 'Lake', ['Mire', 'Forest', 'Lake', 'Sea'],
+                        ['Sea', 'Mire', 'Forest', 'Lake'], ['Mire', 'Sea', 'Forest', 'Lake']], 'moved by the menu: %s' % moved)
+        await menu('Forest', 'Rename…')
+        typed = await ev("(() => { const f = document.activeElement; return [f.className, f.value, f.selectionEnd - f.selectionStart]; })()")
+        await cmd('Input.insertText', {'text': 'Wood'}, session)
+        await ev("document.activeElement.blur()")
+        await asyncio.sleep(0.3)
+        check(typed == ['chip-rename', 'Forest', 6] and await ev(CHIPS) == ['Mire', 'Sea', 'Wood', 'Lake'],
+              'renamed by the menu: the box %s, then %s' % (typed, await ev(CHIPS)))
+        await menu('Wood', 'Remove from the list')
+        check(await ev(CHIPS) == ['Mire', 'Sea', 'Lake'], 'removed by the menu: %s' % await ev(CHIPS))
+        await open_list('Radionuclides')
+        await menu('Cs-137', 'Leave out all the others')
+        nuclides = await ev(OFF)
+        await open_list('Contaminants')
+        check(nuclides == ['I-129', 'Tc-99'] and await ev(OFF) == nuclides,
+              'all but Cs-137: off in Radionuclides %s, in Contaminants %s' % (nuclides, await ev(OFF)))
+        # Behind a filter an end is the list's own, and a place one of those shown.
+        await load_model(LONG)
+        await open_list('Site')
+        await ev("""(() => { const f = document.querySelector('#panel-indexlists .ix-filter');
+          f.value = 'S1'; f.dispatchEvent(new Event('input', { bubbles: true })); })()""")
+        await asyncio.sleep(0.2)
+        title, items = await menu('S10')
+        await menu('S10', 'Move a place later')
+        later = (await ev(ALL))[8:12]
+        await menu('S10', 'Move to the end')
+        check('Move to the front' in items and '-Move a place earlier' in items and later == ['S09', 'S11', 'S10', 'S12']
+              and (await ev(ALL))[-2:] == ['S70', 'S10'],
+              'S10 behind the filter: %s; a place later %s; at the end %s' % (items, later, (await ev(ALL))[-2:]))
 
         errors = await ev('window.__errors')
         check(not errors, 'the page raised: %s' % errors)

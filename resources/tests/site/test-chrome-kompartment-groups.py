@@ -104,14 +104,11 @@ async def main():
             while True:
                 reply = json.loads(await bws.recv())
                 if reply.get('method') == 'Page.javascriptDialogOpening':
-                    # A prompt is answered with the name the test wants, or as
-                    # it stands; a confirmation is accepted.
+                    # The page asks in windows of its own: a box of the
+                    # browser's is let through, and told of at the end.
                     dialogs.append(reply['params'].get('message'))
-                    answer = {'accept': True}
-                    if reply['params'].get('type') == 'prompt':
-                        answer['promptText'] = PROMPT[0] or reply['params'].get('defaultPrompt', '')
                     await bws.send(json.dumps({'id': 10 ** 9 + len(dialogs), 'method': 'Page.handleJavaScriptDialog',
-                                               'params': answer, 'sessionId': reply.get('sessionId')}))
+                                               'params': {'accept': True}, 'sessionId': reply.get('sessionId')}))
                     continue
                 if reply.get('id') == mid:
                     return reply
@@ -166,7 +163,7 @@ async def main():
             await mouse('mouseReleased', *end, 0)
             await asyncio.sleep(0.4)
 
-        KEYS = {'Delete': 46, 'g': 71, 'z': 90}
+        KEYS = {'Delete': 46, 'Enter': 13, 'g': 71, 'z': 90}
 
         async def key(name, modifiers=0):
             base = {'key': name, 'code': 'Key' + name.upper() if len(name) == 1 else name,
@@ -201,7 +198,6 @@ async def main():
 
         failures = []
         passed = [0]
-        PROMPT = [None]
 
         def check(condition, message):
             if condition:
@@ -327,13 +323,14 @@ async def main():
         await load_model(MODEL)
         await click(await middle(NODE % q('C')))
         await click(await middle(NODE % q('D')), 4)
-        PROMPT[0] = 'Lower'
         await key('g', 4)
-        PROMPT[0] = None
+        asked = await ev("document.querySelector('dialog.ask .ask-box')?.value")
+        await cmd('Input.insertText', {'text': 'Lower'}, session)
+        await key('Enter')
         m = await model_now()
         check(any(g.get('name') == 'Lower' for g in m.get('groups', []))
               and all(x.get('group') == 'Lower' for x in m['compartments'] if x['name'] in ('C', 'D')),
-              'Cmd+G made no group of C and D: %s %s' % (m.get('groups'), dialogs[-1:]))
+              'Cmd+G made no group of C and D: %s, asked with %s' % (m.get('groups'), asked))
         await click(await middle(BAND % q('group:Lower')))
         await key('Delete')
         m = await model_now()

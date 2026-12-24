@@ -25,8 +25,9 @@
 import { el } from './parts.js';
 import { openMenu } from './menu.js';
 import { freshCanvas, pointerIn } from './canvasparts.js';
+import { pointed } from './touch.js';
 import { savePainted } from './chart.js';
-import { PICTURE_KINDS, fileName, saveBlob } from './picture.js';
+import { COPY, PICTURE_KINDS, copyItem, fileName, pictureSpec, saveBlob } from './picture.js';
 import { SCALES, scaleFor, scaleKind, amountText } from './holdings.js';
 import { fmtTime as fmtNumber } from './summary.js';
 import { lengthText } from './scenepaint.js';
@@ -87,10 +88,9 @@ export class ProfileView {
 	}
 
 	build() {
-		this.canvas = el('canvas', { className: 'profile-canvas', role: 'img' });
+		this.canvas = el('canvas', { className: 'profile-canvas', role: 'img', 'data-no-menu': true });
 		this.wrap = el('div', { className: 'profile-wrap' }, this.canvas);
-		this.canvas.addEventListener('pointermove', (ev) => this.pointAt(ev));
-		this.canvas.addEventListener('pointerleave', () => this.point(null));
+		pointed(this.canvas, { point: (ev) => this.pointAt(ev), away: () => this.point(null) });
 
 		this.play = el('button', { type: 'button', className: 'ghost holdings-play' });
 		this.play.addEventListener('click', () => this.run());
@@ -123,7 +123,9 @@ export class ProfileView {
 		this.save = el('button', { type: 'button', className: 'ghost scene-save' }, 'Save');
 		this.save.addEventListener('click', () => {
 			const box = this.save.getBoundingClientRect();
+			// A picture of nothing is a blank one: there is as little to save as of the numbers.
 			const shown = !!this.reading;
+			const why = shown ? '' : !this.cfg?.results ? 'after a run' : this.waiting ? 'still being read' : 'nothing to show';
 			openMenu({
 				x: box.left,
 				y: box.bottom + 2,
@@ -131,14 +133,17 @@ export class ProfileView {
 					{ heading: 'The picture' },
 					...Object.entries(PICTURE_KINDS).map(([kind, spec]) => ({
 						label: spec.label,
+						disabled: !shown,
+						hint: why,
 						onPick: () => { this.savePicture(kind).catch(() => {}); },
 					})),
+					copyItem(() => { this.copyPicture(); }, { disabled: !shown }),
 					{ separator: true },
 					{ heading: 'The numbers' },
 					{
 						label: 'Table (CSV)',
 						disabled: !shown,
-						hint: shown ? '' : (this.cfg?.results ? 'nothing to show' : 'after a run'),
+						hint: why,
 						onPick: () => { this.saveNumbers(); },
 					},
 				],
@@ -510,11 +515,11 @@ export class ProfileView {
 	 * Saves the picture as it stands -- its time, its nuclide, its scale --
 	 * with a line over it saying what it is of.
 	 *
-	 * @param {'svg'|'png'|'jpeg'} kind
+	 * @param {'svg'|'png'|'jpeg'|'copy'} kind
 	 * @returns {Promise<{file: string, width: number, height: number}>}
 	 */
 	async savePicture(kind) {
-		const spec = PICTURE_KINDS[kind];
+		const spec = pictureSpec(kind);
 		if (!spec) throw new Error(`'${kind}' is not a picture format`);
 		const w = Math.max(1, this.wrap.clientWidth);
 		const h = Math.max(1, this.wrap.clientHeight) + 20;
@@ -567,6 +572,12 @@ export class ProfileView {
 			lines.push([csvField(placeName(reading, i)), csvNumber(m.places.x[i]), ...cols.map((col) => csvNumber(col(i)))].join(','));
 		}
 		return `${lines.join('\n')}\n`;
+	}
+
+	/** Copies the picture as it stands, and says so on the strip: there is no file to show for it. */
+	async copyPicture() {
+		this.told = await this.savePicture(COPY).then(() => 'Copied the picture.', (e) => `The picture could not be copied: ${e.message}`);
+		this.say();
 	}
 
 	/** Saves the numbers of the picture as it stands, and says so on the strip. */

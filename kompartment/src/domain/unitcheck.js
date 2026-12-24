@@ -178,6 +178,9 @@ function massDim(base, scale) {
 /** Spellings of "no unit at all". */
 const NONE = new Set(['', '-', '[-]', '1', 'unitless', 'dimensionless', 'none', 'n/a', '[]']);
 
+/** Whether what stands for a unit says that there is none. */
+export const hasNoUnit = (written) => NONE.has(String(written ?? '').trim().toLowerCase());
+
 /** `kBq` as {Bq: 1} at 1000; null when the symbol is not prefix + base. */
 function prefixed(name) {
 	for (const [pre, scale] of PREFIX) {

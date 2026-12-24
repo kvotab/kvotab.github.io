@@ -10,241 +10,312 @@
  * So the Chart tab has two modes over the same selection, and this draws the
  * second one.
  *
- * **Two arrangements.** *One each* is the default: a panel per series, each on
- * its own scale, in the order the picker has them. It is the safe one --
- * several histograms overlaid are several quantities on one axis, becquerels
- * beside a partition coefficient beside a porosity, and only the tall one is
- * readable.
+ * **Two arrangements.** *All in one* draws every series over one axis, as
+ * outlines in the colours they have on the chart: the picture for several
+ * series of the same quantity -- one dose per nuclide, say -- which want
+ * comparing and cannot be compared across four boxes with four different axes.
+ * Where the units disagree it says so, because then it is the misleading one.
+ * *One panel each* gives each its own scale.
  *
- * *All in one* is the other, and it is the right picture for the case the safe
- * one serves badly: four series of the same quantity -- one dose per nuclide,
- * say -- which want comparing and cannot be compared across four boxes with
- * four different axes. Drawn as outlines over a common axis in the chart's own
- * series colours, with the bins re-laid on the range they share. Where the
- * units disagree it says so, because then the picture is the misleading one.
+ * **Three pictures of a sample.** The histogram says what shape it has. The
+ * cumulative curve says how much of it is at or below a value, and its
+ * complement how much is over: the picture an assessment is read in, since
+ * where it crosses a limit is the probability of exceeding that limit.
  *
- * **Log bins where the sample spans decades**, which `histogram` in
+ * **Logarithmic where the sample spans decades**, which `histogram` in
  * ../domain/distribution.js decides from the sample's own body rather than
  * from its extremes. A dose over a thousand realisations spans five decades,
  * and on a linear axis that is one tall bin against a tail nobody can see.
  *
- * Nothing here computes anything: the bins and the summary come from the
- * worker, which has the realisations. This turns them into pixels.
+ * Nothing here computes anything: the bins, the curves, the summary and how
+ * many realisations are over a limit come from the worker, which has them.
+ * This turns them into pixels.
  */
 
 import { el } from './parts.js';
-import { freshCanvas, tokensOf } from './canvasparts.js';
 import { fmtStat } from './distdialog.js';
+import { axisFont, fmtValue, limitValue, lineLook, paintSwatch, pointSwatch } from './chart.js';
+import { axisOver, drawAxes, drawLimits, fillBox, layOut, limitsOf, rangeOf, reaching } from './plotaxes.js';
+import { PlotView } from './plotview.js';
+import { shareBelow, stepsTo } from '../domain/distribution.js';
+import { infoButton } from './infopanel.js';
+import { panelTopic } from './panelinfo.js';
 
 /** Panels drawn at once. Past this the picture is a wall of thumbnails. */
 export const MOST_PANELS = 12;
 
-/** The chart's own eight, so a series is the same colour in both pictures. */
-const SERIES = ['--series-1', '--series-2', '--series-3', '--series-4',
-	'--series-5', '--series-6', '--series-7', '--series-8'];
+/** A share as a percentage, to three digits: `12.4%`, `0.1%`. */
+export const shareText = (share) => (Number.isFinite(share) ? `${Number((100 * share).toPrecision(3))}%` : '—');
 
-/** The bars, the axis under them, and the median where it falls. */
-function paint(canvas, item) {
-	const made = freshCanvas(canvas, 260, 120);
-	if (!made) return;
-	const { ctx, w, h } = made;
+/** A percentile of a summary, which `describeSample` lists as `{p, value}`. */
+const percentile = (item, p) => item.summary?.percentiles?.find((x) => Math.abs(x.p - p) < 1e-9)?.value;
 
-	const token = tokensOf(canvas);
-	const ink = token('--text-secondary', '#555');
-	const faint = token('--border', 'rgba(0,0,0,.14)');
-	const fill = token('--series-1', '#2a78d6');
+/** How high a strip is, over the plot: one for each series. */
+const STRIP = 9;
 
-	const { edges, counts, log } = item.hist ?? {};
-	const pad = { l: 4, r: 4, t: 6, b: 16 };
-	const plotW = Math.max(10, w - pad.l - pad.r);
-	const plotH = Math.max(10, h - pad.t - pad.b);
-	// The axis line is drawn whatever happens, so an empty panel is a panel
-	// rather than a blank.
-	ctx.strokeStyle = faint;
-	ctx.lineWidth = 1;
-	ctx.beginPath();
-	ctx.moveTo(pad.l, pad.t + plotH + 0.5);
-	ctx.lineTo(pad.l + plotW, pad.t + plotH + 0.5);
-	ctx.stroke();
-	if (!counts?.length) {
-		ctx.fillStyle = ink;
-		ctx.font = '11px system-ui, sans-serif';
-		ctx.textAlign = 'center';
-		ctx.fillText('no spread here', pad.l + plotW / 2, pad.t + plotH / 2);
-		return;
-	}
+/**
+ * A sample as a strip: a line from its 5th to its 95th percentile, thick over
+ * the middle half, with a tick in ink at the median. Outlines drawn over one
+ * another hide each other; their strips do not.
+ */
+function drawStrip(ctx, c, plot, item, y) {
+	const [p5, p25, p50, p75, p95] = [0.05, 0.25, 0.5, 0.75, 0.95].map((p) => percentile(item, p));
+	const { x } = plot.axes;
+	if (![p5, p95].every((v) => Number.isFinite(v) && (!x.log || v > 0))) return;
+	const at = (v) => Math.min(plot.x + plot.w, Math.max(plot.x, plot.px(v)));
+	ctx.save();
+	ctx.fillStyle = lineLook(item, item.si, c).stroke;
+	fillBox(ctx, at(p5), y - 0.75, Math.max(1, at(p95) - at(p5)), 1.5);
+	fillBox(ctx, at(p25), y - 2, Math.max(1, at(p75) - at(p25)), 4);
+	ctx.fillStyle = c.text;
+	fillBox(ctx, at(p50) - 0.75, y - 4, 1.5, 8);
+	ctx.restore();
+}
 
-	const most = counts.reduce((a, b) => Math.max(a, b), 0) || 1;
-	const k = counts.length;
-	// Bars are drawn on the bin *positions*, which on a log axis are not
-	// evenly spaced in value -- but the edges were built evenly in log, so
-	// they are evenly spaced on screen either way. One arithmetic for both.
-	const bw = plotW / k;
-	ctx.fillStyle = fill;
-	for (let b = 0; b < k; b++) {
-		const bh = (counts[b] / most) * plotH;
-		if (bh <= 0) continue;
-		// A two-pixel gap, as every other filled mark in this application has.
-		ctx.fillRect(pad.l + b * bw + 1, pad.t + plotH - bh, Math.max(1, bw - 2), bh);
-	}
+const strips = (n) => 6 + n * STRIP;
+const drawStrips = (ctx, c, plot, items) => items.forEach((it, i) => drawStrip(ctx, c, plot, it, 3 + (i + 0.5) * STRIP));
 
-	// The two ends, said in numbers, because a histogram with no axis labels
-	// is a shape with no size.
-	ctx.fillStyle = ink;
-	ctx.font = '10px var(--mono), ui-monospace, monospace';
-	ctx.textBaseline = 'top';
-	ctx.textAlign = 'left';
-	ctx.fillText(fmtStat(edges[0]), pad.l, pad.t + plotH + 4);
-	ctx.textAlign = 'right';
-	ctx.fillText(fmtStat(edges[k]), pad.l + plotW, pad.t + plotH + 4);
-	if (log) {
-		ctx.textAlign = 'center';
-		ctx.fillText('log', pad.l + plotW / 2, pad.t + plotH + 4);
-	}
+/** Words where there is no picture. */
+function sayNothing(ctx, c, w, h, words) {
+	ctx.font = axisFont(c);
+	ctx.fillStyle = c.muted;
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	ctx.fillText(words, w / 2, h / 2);
+	return null;
 }
 
 /**
- * Every item's bins re-laid on one axis, so they can be drawn over each other.
+ * Histograms on one axis: the bars of one series, or the outlines of several
+ * in the bins they share.
  *
- * The bins that came back are each series' own -- its own range, its own count,
- * its own choice of linear or logarithmic -- and three sets of bars on three
- * different axes drawn in one box would be three pictures on top of each
- * other. So one axis is built over everything they cover and each sample is
- * counted into it again, from the edges and counts in hand: a bin of the new
- * axis takes the share of each old bin that falls inside it, which for bins
- * that are already narrow is the same answer as counting the realisations and
- * costs nothing.
- *
- * **The axis is built on the bodies of the samples, not their extremes.** One
- * series' smallest realisation can be sixty decades below another's, and an
- * axis that reaches it puts every sample in the last bin against a page of
- * white. So the range is the 1st to the 99th percentile across the series, and
- * whatever falls outside is counted into the end bin -- which is what a
- * histogram's end bin means anyway.
- *
- * Logarithmic when every sample in range is positive and the span is decades,
- * on the same rule `histogram` uses for one.
+ * @param {object} opts
+ * @param {object[]} opts.items
+ * @param {{edges: Float64Array, counts: ArrayLike<number>[], log: boolean}} opts.laid
+ * @param {boolean} opts.share    heights as shares of each sample
+ * @param {string} opts.unit
+ * @param {boolean} [opts.titled] the heights have a title too
  */
-function together(items, bins = 36, scale = 'auto') {
-	let lo = Infinity;
-	let hi = -Infinity;
-	let positive = true;
-	const pc = (it, p) => it.summary?.percentiles
-		?.find((x) => Math.abs(x.p - p) < 1e-9)?.value;
-	for (const it of items) {
-		const e = it.hist?.edges;
-		if (!e?.length) continue;
-		// The body where the summary has it, the full range otherwise.
-		const a = pc(it, 0.01) ?? e[0];
-		const b = pc(it, 0.99) ?? e[e.length - 1];
-		lo = Math.min(lo, Number.isFinite(a) ? a : e[0]);
-		hi = Math.max(hi, Number.isFinite(b) ? b : e[e.length - 1]);
-		if (e[0] <= 0) positive = false;
-	}
-	if (!Number.isFinite(lo) || !(hi > lo)) return null;
-	// A body of one value -- every realisation the same -- still needs a range
-	// to be drawn over.
-	if (!(hi > lo)) { hi = lo + Math.abs(lo || 1) * 0.5; }
-	positive = positive && lo > 0;
-	// The reader's choice where they made one. A log axis over a body that
-	// reaches zero has no edges to draw, so that request falls back to linear
-	// -- the panel says so rather than quietly drawing something else.
-	const log = scale === 'log' ? positive
-		: scale === 'linear' ? false
-			: positive && hi / lo > 100;
-	const refused = scale === 'log' && !positive;
-	const at = (x) => (log
-		? (Math.log(x) - Math.log(lo)) / (Math.log(hi) - Math.log(lo))
-		: (x - lo) / (hi - lo));
-	const edges = new Float64Array(bins + 1);
-	for (let b = 0; b <= bins; b++) {
-		edges[b] = log
-			? Math.exp(Math.log(lo) + (Math.log(hi) - Math.log(lo)) * (b / bins))
-			: lo + (hi - lo) * (b / bins);
-	}
-	const series = items.map((it) => {
-		const counts = new Float64Array(bins);
-		const e = it.hist?.edges ?? [];
-		const c = it.hist?.counts ?? [];
-		for (let b = 0; b < c.length; b++) {
-			if (!c[b]) continue;
-			// The old bin spread over the new ones it covers, by overlap.
-			// Clamped to the axis: an old bin that reaches past the body is
-			// counted into the end bin, which is what an end bin means.
-			const a0 = Math.min(bins, Math.max(0, at(e[b]) * bins));
-			const a1 = Math.min(bins, Math.max(0, at(e[b + 1]) * bins));
-			const from = Math.max(0, Math.floor(Math.min(a0, a1)));
-			const to = Math.min(bins - 1, Math.max(from, Math.ceil(Math.max(a0, a1)) - 1));
-			const width = Math.abs(a1 - a0);
-			if (!(width > 0)) { counts[from] += c[b]; continue; }
-			for (let j = from; j <= to; j++) {
-				const overlap = Math.max(0, Math.min(Math.max(a0, a1), j + 1)
-					- Math.max(Math.min(a0, a1), j));
-				counts[j] += c[b] * (overlap / width);
-			}
-		}
-		return { label: it.label, counts };
+function paintBars(ctx, c, w, h, { items, laid, share, unit, limits, titled = false }) {
+	const { edges, counts, log } = laid;
+	const k = edges.length - 1;
+	const heights = counts.map((cs, i) => Array.from(cs, (n) => (share ? (100 * n) / (items[i].summary?.n || 1) : n)));
+	const most = Math.max(...heights.map((hs) => Math.max(...hs)));
+	const { lo, hi } = reaching({ lo: edges[0], hi: edges[k] }, log, limits.map((l) => l.value));
+	const plot = layOut(ctx, c, w, h, {
+		x: axisOver(lo, hi, log), y: axisOver(0, most || 1), xTitle: unit, top: strips(items.length), whole: !share,
+		yTitle: titled ? (share ? 'share of the realisations (%)' : 'realisations') : '',
 	});
-	return { edges, log, series, refused };
+	drawAxes(ctx, c, plot);
+	const foot = plot.y + plot.h;
+	if (items.length === 1) {
+		ctx.fillStyle = lineLook(items[0], items[0].si, c).stroke;
+		for (let b = 0; b < k; b++) {
+			if (!(heights[0][b] > 0)) continue;
+			const [x0, x1] = [plot.px(edges[b]), plot.px(edges[b + 1])];
+			// A gap between two bars, as every other filled mark here has.
+			const gap = Math.min(1, (x1 - x0) / 6);
+			fillBox(ctx, x0 + gap, plot.py(heights[0][b]), Math.max(0.5, x1 - x0 - 2 * gap), foot - plot.py(heights[0][b]));
+		}
+	} else {
+		// Up from the foot where there are some and down to it where there are
+		// none, not along it: four outlines on one foot are one coloured line.
+		const outline = (hs) => {
+			ctx.beginPath();
+			for (let b = 0; b < k; b++) {
+				if (!(hs[b] > 0)) continue;
+				if (!(hs[b - 1] > 0)) ctx.moveTo(plot.px(edges[b]), foot);
+				ctx.lineTo(plot.px(edges[b]), plot.py(hs[b]));
+				ctx.lineTo(plot.px(edges[b + 1]), plot.py(hs[b]));
+				if (!(hs[b + 1] > 0)) ctx.lineTo(plot.px(edges[b + 1]), foot);
+			}
+		};
+		// The fills first: they say where the mass is, and an outline over all
+		// of them survives being overlapped.
+		ctx.globalAlpha = items.length > 6 ? 0.1 : 0.18;
+		heights.forEach((hs, i) => { ctx.fillStyle = lineLook(items[i], items[i].si, c).stroke; outline(hs); ctx.fill(); });
+		ctx.globalAlpha = 1;
+		heights.forEach((hs, i) => {
+			const look = lineLook(items[i], items[i].si, c);
+			ctx.strokeStyle = look.stroke;
+			ctx.lineWidth = Math.min(1.6, look.width);
+			ctx.setLineDash(look.dash);
+			outline(hs);
+			ctx.stroke();
+		});
+		ctx.setLineDash([]);
+	}
+	drawStrips(ctx, c, plot, items);
+	drawLimits(ctx, c, plot, limits);
+	return plot;
 }
 
-/** The overlay: one axis, one outline per series, in the chart's colours. */
-function paintTogether(canvas, laid) {
-	const made = laid ? freshCanvas(canvas, 600, 260) : null;
-	if (!made) return;
-	const { ctx, w, h } = made;
-
-	const token = tokensOf(canvas);
-	const ink = token('--text-secondary', '#555');
-	const faint = token('--border', 'rgba(0,0,0,.14)');
-	const pad = { l: 6, r: 6, t: 8, b: 20 };
-	const plotW = Math.max(10, w - pad.l - pad.r);
-	const plotH = Math.max(10, h - pad.t - pad.b);
-	ctx.strokeStyle = faint;
-	ctx.lineWidth = 1;
-	ctx.beginPath();
-	ctx.moveTo(pad.l, pad.t + plotH + 0.5);
-	ctx.lineTo(pad.l + plotW, pad.t + plotH + 0.5);
-	ctx.stroke();
-
-	const k = laid.edges.length - 1;
-	let most = 0;
-	for (const s of laid.series) for (const v of s.counts) most = Math.max(most, v);
-	if (!(most > 0)) return;
-	const bw = plotW / k;
-	laid.series.forEach((s, i) => {
-		const colour = token(SERIES[i % SERIES.length], '#2a78d6');
-		// A filled step at low alpha with its own outline over it: the fill
-		// says where the mass is and the outline survives being overlapped.
-		ctx.beginPath();
-		ctx.moveTo(pad.l, pad.t + plotH);
-		for (let b = 0; b < k; b++) {
-			const y = pad.t + plotH - (s.counts[b] / most) * plotH;
-			ctx.lineTo(pad.l + b * bw, y);
-			ctx.lineTo(pad.l + (b + 1) * bw, y);
-		}
-		ctx.lineTo(pad.l + plotW, pad.t + plotH);
-		ctx.closePath();
-		ctx.globalAlpha = 0.18;
-		ctx.fillStyle = colour;
-		ctx.fill();
-		ctx.globalAlpha = 1;
-		ctx.strokeStyle = colour;
-		ctx.lineWidth = 1.6;
-		ctx.stroke();
+/**
+ * How much of each sample is at or below a value, or over it: a step at each
+ * realisation, and between two points of a sample too large to have them all
+ * a straight line.
+ */
+function paintCurves(ctx, c, w, h, { items, over, log, tall, unit, limits, titled = false }) {
+	const drawn = items.filter((it) => it.curve?.x.length);
+	// Under a logarithmic axis from the 1st percentile: a smallest realisation can be decades under it.
+	const range = rangeOf(drawn.map((it) => (log ? [percentile(it, 0.01), it.curve.x[it.curve.x.length - 1]] : it.curve.x)), log);
+	if (!range) return sayNothing(ctx, c, w, h, 'nothing to draw here');
+	const { lo, hi } = reaching(range, log, limits.map((l) => l.value));
+	// One realisation of the largest sample is the least share there is.
+	const least = Math.min(...drawn.map((it) => 100 / it.curve.n));
+	const floor = tall === 'log' ? 10 ** Math.floor(Math.log10(least) + 1e-9) : 0;
+	const plot = layOut(ctx, c, w, h, {
+		x: axisOver(lo, hi, log), y: axisOver(floor, 100, tall === 'log'), xTitle: unit, top: strips(items.length),
+		yTitle: titled ? `share of the realisations ${over ? 'over it' : 'at or below it'} (%)` : '',
 	});
-
-	ctx.fillStyle = ink;
-	ctx.font = '10px var(--mono), ui-monospace, monospace';
-	ctx.textBaseline = 'top';
-	ctx.textAlign = 'left';
-	ctx.fillText(fmtStat(laid.edges[0]), pad.l, pad.t + plotH + 5);
-	ctx.textAlign = 'right';
-	ctx.fillText(fmtStat(laid.edges[k]), pad.l + plotW, pad.t + plotH + 5);
-	if (laid.log) {
-		ctx.textAlign = 'center';
-		ctx.fillText('log', pad.l + plotW / 2, pad.t + plotH + 5);
+	drawAxes(ctx, c, plot);
+	const y = (below) => plot.py(Math.max(floor, 100 * (over ? 1 - below : below)));
+	for (const it of drawn) {
+		const look = lineLook(it, it.si, c);
+		ctx.strokeStyle = look.stroke;
+		ctx.lineWidth = look.width;
+		ctx.setLineDash(look.dash);
+		ctx.lineJoin = 'round';
+		ctx.beginPath();
+		// From where there are some below it, or to where there are none over
+		// it: the foot of the plot is not drawn on.
+		let was = shareBelow(it.curve, lo);
+		let begun = over || was > 0;
+		if (begun) ctx.moveTo(plot.x, y(was));
+		it.curve.x.forEach((v, i) => {
+			if (!(v > lo) || v > hi) return;
+			if (!begun) ctx.moveTo(plot.px(v), y(was));
+			else if (stepsTo(it.curve, i)) ctx.lineTo(plot.px(v), y(was));
+			begun = true;
+			was = it.curve.below[i];
+			ctx.lineTo(plot.px(v), y(was));
+		});
+		if (!over || was < 1) ctx.lineTo(plot.x + plot.w, y(was));
+		ctx.stroke();
 	}
+	ctx.setLineDash([]);
+	drawStrips(ctx, c, plot, items);
+	drawLimits(ctx, c, plot, limits);
+	return plot;
+}
+
+/** How much of a sample is over one of the limits on it, in words. */
+const overText = (l, n) => `${shareText(l.over / n)} over ${l.name}`;
+
+/**
+ * The plot of some series, for a `PlotView`: painted, with what is under the
+ * pointer found, marked and said.
+ */
+function plotOf(items, { how, together, scale, titled, title, words }) {
+	const limits = limitsOf(items);
+	const unit = [...new Set(items.map((it) => it.unit).filter(Boolean))].join(', ');
+	const each = (it) => ({ look: null, name: it.label, item: it });
+	const rows = (c, value) => items.map((it, i) => ({ ...each(it), look: lineLook(it, it.si, c), value: value(it, i) }));
+	const mine = (hit) => hit.items === items;
+	const withUnit = (v) => `${fmtValue(v)}${unit ? ` ${unit}` : ''}`;
+	if (how.as === 'bars') {
+		const laid = together ?? { edges: items[0].hist?.edges ?? [], counts: [items[0].hist?.counts ?? []], log: !!items[0].hist?.log };
+		const k = laid.edges.length - 1;
+		return {
+			title, words, items,
+			paint: (ctx, c, w, h) => {
+				if (k < 1) return sayNothing(ctx, c, w, h, 'no spread here');
+				// Every realisation the same: no shape to draw.
+				if (!(laid.edges[k] > laid.edges[0])) return sayNothing(ctx, c, w, h, `${fmtValue(laid.edges[0])} in every realisation`);
+				return paintBars(ctx, c, w, h, { items, laid, share: how.height === 'share', unit, limits, titled });
+			},
+			find: (plot, x, y) => {
+				if (y < 0 || y > plot.y + plot.h) return null;
+				const v = plot.axes.x.from((x - plot.x) / plot.w);
+				const b = laid.edges.findIndex((e, i) => i < k && v >= e && v <= laid.edges[i + 1]);
+				return b < 0 ? null : { key: `${items[0].label}|${b}`, items, b };
+			},
+			mark: (ctx, c, plot, hit) => {
+				if (!mine(hit)) return;
+				ctx.fillStyle = c.band;
+				fillBox(ctx, plot.px(laid.edges[hit.b]), plot.y, plot.px(laid.edges[hit.b + 1]) - plot.px(laid.edges[hit.b]), plot.h);
+			},
+			say: ({ b }, c) => ({
+				// A bin at the end holds what lies past it as well.
+				head: b === 0 && laid.under ? `up to ${withUnit(laid.edges[1])}`
+					: b === k - 1 && laid.over ? `${withUnit(laid.edges[b])} and over`
+						: `${fmtValue(laid.edges[b])} to ${withUnit(laid.edges[b + 1])}`,
+				rows: rows(c, (it, i) => `${laid.counts[i][b].toLocaleString()} (${shareText(laid.counts[i][b] / (it.summary?.n || 1))})`),
+			}),
+		};
+	}
+	const over = how.as === 'over';
+	const log = scale === 'log' ? items.every((it) => it.summary?.min > 0)
+		: scale === 'linear' ? false : (together ? together.log : !!items[0].hist?.log);
+	return {
+		title, words, items,
+		paint: (ctx, c, w, h) => paintCurves(ctx, c, w, h, { items, over, log, tall: how.tall, unit, limits, titled }),
+		find: (plot, x, y) => {
+			const f = (x - plot.x) / plot.w;
+			return f < 0 || f > 1 || y < 0 || y > plot.y + plot.h ? null : { key: `${items[0].label}|${Math.round(x)}`, items, x: plot.axes.x.from(f) };
+		},
+		mark: (ctx, c, plot, hit) => {
+			if (!mine(hit)) return;
+			const x = plot.px(hit.x);
+			ctx.strokeStyle = c.axis;
+			ctx.lineWidth = 1;
+			ctx.setLineDash([3, 3]);
+			ctx.beginPath();
+			ctx.moveTo(x, plot.y);
+			ctx.lineTo(x, plot.y + plot.h);
+			ctx.stroke();
+			ctx.setLineDash([]);
+			for (const it of items) {
+				const share = shareBelow(it.curve, hit.x);
+				const y = plot.py(Math.max(plot.axes.y.lo, 100 * (over ? 1 - share : share)));
+				ctx.beginPath();
+				ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+				ctx.fillStyle = lineLook(it, it.si, c).stroke;
+				ctx.fill();
+				ctx.lineWidth = 1.5;
+				ctx.strokeStyle = c.surface;
+				ctx.stroke();
+			}
+		},
+		say: (hit, c) => ({
+			head: `${over ? 'over' : 'at or below'} ${withUnit(hit.x)}`,
+			rows: rows(c, (it) => { const share = shareBelow(it.curve, hit.x); return shareText(over ? 1 - share : share); }),
+		}),
+	};
+}
+
+/** The numbers of the picture, as rows: a row a bin, or a row a step of a curve. */
+function tableOf(items, how, together) {
+	const named = (it) => (it.unit ? `${it.label} (${it.unit})` : it.label);
+	if (how.as !== 'bars') {
+		// A value several realisations have is one row: its first point is the share below it.
+		return [['series', 'value', 'share at or below', 'share over'], ...items.flatMap((it) => Array.from(it.curve?.x ?? [], (v, i) => [
+			named(it), v, it.curve.below[i], 1 - it.curve.below[i]]).filter((_, i) => it.curve.x[i + 1] !== it.curve.x[i]))];
+	}
+	if (together) {
+		return [['from', 'to', ...items.map(named)], ...Array.from(together.counts[0], (_, b) => [
+			together.edges[b], together.edges[b + 1], ...together.counts.map((c) => c[b])])];
+	}
+	return [['series', 'from', 'to', 'realisations'], ...items.flatMap((it) => Array.from(it.hist?.counts ?? [], (n, b) => [
+		named(it), it.hist.edges[b], it.hist.edges[b + 1], n]))];
+}
+
+/** What is drawn in one picture, each by its swatch: `mark` gives the mark of its points. */
+export function keyOf(items, c, mark = null) {
+	return el('div', { className: 'hist-key' }, ...items.map((it) => {
+		const look = lineLook(it, it.si, c);
+		return el('span', { className: 'hist-key-item' },
+			mark ? pointSwatch(mark(it), look.stroke) : paintSwatch(el('span', { className: 'series-swatch' }), look), it.label);
+	}));
+}
+
+/** A choice in the head over a picture. */
+export function headChoice(word, key, now, options, onPick) {
+	const pick = el('select', { className: 'hist-arrange', 'aria-label': word });
+	pick.dataset.k = key;
+	for (const [value, label] of options) pick.append(el('option', { value, selected: value === now }, label));
+	pick.addEventListener('change', () => onPick(pick.value));
+	return el('label', { className: 'hist-choice' }, word, pick);
 }
 
 /**
@@ -252,109 +323,110 @@ function paintTogether(canvas, laid) {
  *
  * @param {HTMLElement} host
  * @param {object} opts
- * @param {Array<{label: string, unit: string, hist: object, summary: object}>} opts.items
+ * @param {Array<{label: string, unit: string, hist: object, summary: object, curve: object, style: object, si: number,
+ *   limits: Array<{name: string, value: number, over: number}>}>} opts.items  `style` and `si` are
+ *   the look each has on the chart (`lineLook`)
+ * @param {object|null} opts.together  the items in the same bins (`histogramTogether`)
  * @param {string} opts.when   what the time is, already in words
  * @param {number} opts.of     how many realisations the run drew
  * @param {number} [opts.more] series selected past what is drawn
- * @param {'each'|'one'} [opts.arrange] a panel per series, or all on one axis
- * @param {(how: string) => void} [opts.onArrange]
+ * @param {{arrange: 'one'|'each', as: 'bars'|'under'|'over', height: 'count'|'share', tall: 'linear'|'log'}} opts.how
+ * @param {(patch: object) => void} [opts.onHow]
+ * @returns {PlotView|null}
  */
 export function renderHistograms(host, {
-	items, when, of, more = 0, arrange = 'one', onArrange = null,
-	bins = null, scale = 'auto',
+	items, together = null, when, of, more = 0, how, onHow = null, scale = 'auto',
 }) {
 	host.replaceChildren();
 	if (!items.length) {
 		host.append(el('p', { className: 'hint' },
 			'Nothing is selected. Tick a series above to see its distribution.'));
-		return;
+		return null;
 	}
-	// The arrangement, offered only where there is more than one thing to
-	// arrange: with one series the two pictures are the same picture.
-	if (onArrange && items.length > 1) {
-		const pick = el('select', { className: 'hist-arrange' });
-		for (const [value, label, why] of [
-			['one', 'all in one', 'Every series over one axis, as outlines. The default: '
-				+ 'series ticked together are usually the same quantity, and comparing them '
-				+ 'is why they were ticked together.'],
-			['each', 'one panel each', 'Each series on its own scale. Right when they are '
-				+ 'different quantities, and the only honest picture when the units differ.'],
-		]) {
-			pick.append(el('option', { value, selected: value === arrange, title: why }, label));
-		}
-		pick.addEventListener('change', () => onArrange(pick.value));
+	const bars = how.as === 'bars';
+	const one = how.arrange === 'one' && items.length > 1;
+	if (onHow) {
 		host.append(el('div', { className: 'hist-head' },
-			el('label', {}, 'Draw'), pick));
+			// The arrangement, offered only where there is more than one thing to arrange.
+			items.length > 1 ? headChoice('Draw', 'arrange', how.arrange,
+				[['one', 'all in one'], ['each', 'one panel each']], (arrange) => onHow({ arrange })) : null,
+			headChoice('As', 'as', how.as, [['bars', 'histogram'], ['under', 'share at or below'], ['over', 'share over']], (as) => onHow({ as })),
+			bars ? headChoice('Heights', 'height', how.height, [['count', 'realisations'], ['share', 'share of them']], (height) => onHow({ height }))
+				: headChoice('Share', 'tall', how.tall, [['linear', 'linear'], ['log', 'logarithmic']], (tall) => onHow({ tall })),
+			infoButton('panel:distribution', () => panelTopic('distribution'))));
 	}
-	if (arrange === 'one' && items.length > 1) {
+	const view = new PlotView(host);
+	const run = `${of.toLocaleString()} realisations, at ${when}.`;
+	const left = more ? ` ${more.toLocaleString()} more series are selected than fit here — narrow the picker above.` : '';
+	const past = bars ? '' : how.as === 'over' ? ' Each curve is the share of the realisations over the value under it.'
+		: ' Each curve is the share of the realisations at or below the value under it.';
+	const strip = ' The strips on top run from the 5th to the 95th percentile, thick over the middle half, with a tick at the median.';
+	const refused = (bars ? (one ? together?.refused : items.some((i) => i.hist?.refused)) : scale === 'log' && items.some((i) => !(i.summary?.min > 0)))
+		? ` ${bars ? 'Logarithmic bins were' : 'A logarithmic axis was'} asked for and cannot be drawn where a sample reaches zero, which has no logarithm; `
+			+ `${bars ? 'those are evenly spaced.' : 'those are on a linear one.'}` : '';
+	let foot;
+	if (one) {
 		const units = new Set(items.map((i) => i.unit).filter(Boolean));
-		const box = el('div', { className: 'hist-panel hist-one' });
-		const canvas = el('canvas', { className: 'hist-canvas is-tall' });
-		box.append(canvas);
-		const key = el('div', { className: 'hist-key' });
-		items.forEach((it, i) => {
-			key.append(el('span', { className: `hist-key-item c${i % 8}`, title: it.label },
-				it.label));
-		});
-		box.append(key);
-		host.append(box);
-		// The shared axis takes the reader's bin count too. Its own default is
-		// finer than a single panel's, because outlines over one another read
-		// as curves and a curve wants more than eleven steps.
-		const shared = together(items, bins ?? 36, scale);
-		requestAnimationFrame(() => paintTogether(canvas, shared));
-		host.append(el('p', { className: 'hint hist-foot' },
-			`${of.toLocaleString()} realisations, at ${when}.`
-			+ (units.size > 1
-				? ` Mixed units on one axis (${[...units].join(', ')}) — these are not `
-					+ 'comparable, and one panel each is the honest picture for them.'
-				: '')
-			+ ` Each outline is one series, counted into ${shared?.edges?.length
-				? shared.edges.length - 1 : 0} bins shared by all of them`
-			+ (shared?.log ? ', spaced logarithmically.' : '.')
-			+ (shared?.refused
-				? ' Logarithmic bins were asked for and cannot be drawn: the body of '
-					+ 'this selection reaches zero, which has no logarithm.'
-				: '')));
-		return;
+		// Nothing varies: there are no bins to share, and each says its value.
+		const flat = bars && !together;
+		const box = view.plot(plotOf(items, {
+			how, together, scale, titled: true,
+			words: `${bars ? 'Histograms' : 'Curves'} of ${items.map((i) => i.label).join(', ')} at ${when}`,
+		}), 'is-tall');
+		const key = keyOf(items, view.colours());
+		const panel = el('div', { className: 'hist-panel hist-one' }, flat ? null : box, flat ? el('p', { className: 'hint' },
+			`No series varies over the realisations: ${items.map((i) => `${i.label} is ${fmtStat(i.summary?.min)}`).join(', ')}.`) : null, key);
+		host.append(panel);
+		for (const l of limitsOf(items)) {
+			const on = items.map((it) => ({ it, l: it.limits?.find((x) => x.name === l.name && x.value === l.value) })).filter((x) => x.l);
+			host.append(el('div', { className: 'scatter-line' }, el('span', {}, `Over ${l.name} (${limitValue(l.value)})`),
+				...on.map(({ it, l: x }) => el('span', { className: 'mono' }, `${it.label} ${shareText(x.over / (it.summary?.n || 1))}`))));
+		}
+		view.key = items.map((it) => ({ label: it.label, series: it, si: it.si }));
+		foot = run + left
+			+ (units.size > 1 ? ` Mixed units on one axis (${[...units].join(', ')}) — these are not comparable, and one panel each is `
+				+ 'the honest picture for them.' : '')
+			+ (bars && together ? ` Each outline is one series, counted into ${together.edges.length - 1} bins shared by all of them`
+				+ `${together.log ? ', spaced logarithmically' : ''}`
+				+ `${together.under || together.over ? '; what lies past the bins is counted in the ones at the ends' : ''}.` : past)
+			+ strip + refused;
+	} else {
+		const grid = el('div', { className: 'hist-grid' });
+		for (const item of items) {
+			const s = item.summary ?? {};
+			const said = [
+				`median ${fmtStat(percentile(item, 0.5))}`,
+				`5–95% ${fmtStat(percentile(item, 0.05))} to ${fmtStat(percentile(item, 0.95))}`,
+				`n ${(s.n ?? 0).toLocaleString()}`,
+				...(item.limits ?? []).map((l) => overText(l, s.n || 1)),
+			];
+			grid.append(el('div', { className: 'hist-panel' },
+				el('div', { className: 'hist-name' }, item.label),
+				view.plot({
+					...plotOf([item], {
+						how, scale, title: item.label, titled: items.length === 1,
+						words: `${bars ? 'Histogram' : 'Curve'} of ${item.label} at ${when}: ${said.join(', ')}`,
+					}),
+					lines: [said.slice(0, 3).join('   '), ...said.slice(3)],
+				}, items.length === 1 ? 'is-tall' : ''),
+				el('div', { className: 'hist-stats mono' }, ...said.map((t) => el('span', {}, t)))));
+		}
+		if (items.length === 1) grid.classList.add('is-alone');
+		host.append(grid);
+		// Each panel is binned on its own, so what the count and the spacing came
+		// to is a per-panel fact; the foot reports it where every panel agrees and
+		// says "each on its own" where they do not.
+		const counts = new Set(items.map((i) => Math.max(0, (i.hist?.edges?.length ?? 1) - 1)));
+		const logs = new Set(items.map((i) => !!i.hist?.log));
+		foot = run + left
+			+ (bars ? ` Bars are ${how.height === 'share' ? 'shares of the realisations' : 'counts'}, in `
+				+ (counts.size === 1 ? `${[...counts][0]} bins` : 'a count of bins chosen per panel')
+				+ (logs.size === 1 ? (logs.has(true) ? ', spaced logarithmically.' : ', evenly spaced.')
+					: ', spaced logarithmically where the sample spans decades.') : past)
+			+ strip + refused;
 	}
-	const grid = el('div', { className: 'hist-grid' });
-	for (const item of items) {
-		const panel = el('div', { className: 'hist-panel' });
-		panel.append(el('div', { className: 'hist-name', title: item.label }, item.label));
-		const canvas = el('canvas', { className: 'hist-canvas' });
-		panel.append(canvas);
-		const s = item.summary ?? {};
-		// `describeSample` carries the percentiles as a list of {p, value},
-		// so they are looked up by the fraction rather than by a field name.
-		const pc = (p) => s.percentiles?.find((x) => Math.abs(x.p - p) < 1e-9)?.value;
-		panel.append(el('div', { className: 'hist-stats mono' },
-			el('span', { title: 'The middle of the sample' }, `median ${fmtStat(pc(0.5))}`),
-			el('span', { title: 'The 5th and 95th percentiles' },
-				`5–95% ${fmtStat(pc(0.05))} to ${fmtStat(pc(0.95))}`),
-			el('span', { title: 'Realisations this is drawn from' }, `n ${(s.n ?? 0).toLocaleString()}`)));
-		if (item.unit) panel.append(el('div', { className: 'hist-unit' }, item.unit));
-		grid.append(panel);
-		requestAnimationFrame(() => paint(canvas, item));
-	}
-	host.append(grid);
-	// Each panel is binned on its own, so what the count and the spacing came
-	// to is a per-panel fact; the foot reports it where every panel agrees and
-	// says "each on its own" where they do not.
-	const counts = new Set(items.map((i) => Math.max(0, (i.hist?.edges?.length ?? 1) - 1)));
-	const logs = new Set(items.map((i) => !!i.hist?.log));
-	const refused = items.some((i) => i.hist?.refused);
-	host.append(el('p', { className: 'hint hist-foot' },
-		`${of.toLocaleString()} realisations, at ${when}.`
-		+ (more ? ` ${more.toLocaleString()} more series are selected than fit here — `
-			+ 'narrow the picker above.' : '')
-		+ ' Bars are counts, in '
-		+ (counts.size === 1 ? `${[...counts][0]} bins` : 'a count of bins chosen per panel')
-		+ (logs.size === 1
-			? (logs.has(true) ? ', spaced logarithmically.' : ', evenly spaced.')
-			: ', spaced logarithmically where the sample spans decades.')
-		+ (refused
-			? ' Logarithmic bins were asked for and cannot be drawn where a sample '
-				+ 'reaches zero, which has no logarithm; those are evenly spaced.'
-			: '')));
+	host.append(el('p', { className: 'hint hist-foot' }, foot));
+	view.words = run;
+	view.table = () => tableOf(items, how, one ? together : null);
+	return view;
 }

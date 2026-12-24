@@ -683,30 +683,37 @@ def regression_measures(samples: Sequence[ArrayLike], y: ArrayLike, *, translate
 def line_fit(x: ArrayLike, y: ArrayLike, *, translate: str = 'none', mask: Mask = None) -> Dict[str, Any]:
     """The least-squares line ``y = a + b x`` through one input and one output, and its R².
 
-    With ``translate='log'`` the line is fitted to the logarithms, where a power
-    law is straight and its slope the exponent; pairs that cannot be translated
-    are left out and counted. Returns ``{'a', 'b', 'r2', 'n', 'dropped', 'log', 'ok'}``.
+    With ``translate='log'`` the line is fitted to the logarithms of both, where a
+    power law is straight and its slope the exponent; with ``'x'`` or ``'y'`` to
+    those of that one alone, so that ``y = a + b ln x`` or ``ln y = a + b x``. Pairs
+    that cannot be translated are left out and counted. Returns
+    ``{'a', 'b', 'r2', 'n', 'dropped', 'log', 'xLog', 'yLog', 'ok'}``.
     """
     xv = _f64(x)
     yv = _f64(y)
     n = min(len(xv), len(yv))
     logs = translate == 'log'
+    x_log = logs or translate == 'x'
+    y_log = logs or translate == 'y'
     xv = xv[:n]
     yv = yv[:n]
     keep = _keep(mask, n)
     offered = int(keep.sum())
 
-    def usable(a: np.ndarray) -> np.ndarray:
+    def usable(a: np.ndarray, log: bool) -> np.ndarray:
         fin = np.isfinite(a)
-        return fin & (a > 0) if logs else fin
+        return fin & (a > 0) if log else fin
 
-    ok = keep & usable(xv) & usable(yv)
-    xs = np.log(xv[ok]) if logs else xv[ok]
-    ys = np.log(yv[ok]) if logs else yv[ok]
+    ok = keep & usable(xv, x_log) & usable(yv, y_log)
+    xs = np.log(xv[ok]) if x_log else xv[ok]
+    ys = np.log(yv[ok]) if y_log else yv[ok]
     m = len(xs)
     dropped = offered - m
-    none = {'a': math.nan, 'b': math.nan, 'r2': math.nan, 'n': m, 'dropped': dropped, 'log': logs, 'ok': False}
-    if m < 3:
+    none = {'a': math.nan, 'b': math.nan, 'r2': math.nan, 'n': m, 'dropped': dropped, 'log': logs,
+            'xLog': x_log, 'yLog': y_log, 'ok': False}
+    # A column of one value has no line through it, and neither has an output that never moved. Asked of the
+    # values: their mean need not come out as the one value they all are, and what that leaves is rounding.
+    if m < 3 or (xs == xs[0]).all() or (ys == ys[0]).all():
         return none
     mx = _seqsum(xs) / m
     my = _seqsum(ys) / m
@@ -715,7 +722,6 @@ def line_fit(x: ArrayLike, y: ArrayLike, *, translate: str = 'none', mask: Mask 
     sxx = _seqsum(dx * dx)
     syy = _seqsum(dy * dy)
     sxy = _seqsum(dx * dy)
-    # A column of one value has no line through it, and neither has an output that never moved.
     if not sxx > 0 or not syy > 0:
         return none
     slope = sxy / sxx
@@ -726,6 +732,8 @@ def line_fit(x: ArrayLike, y: ArrayLike, *, translate: str = 'none', mask: Mask 
         'n': m,
         'dropped': dropped,
         'log': logs,
+        'xLog': x_log,
+        'yLog': y_log,
         'ok': True,
     }
 

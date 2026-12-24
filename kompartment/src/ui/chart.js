@@ -8,8 +8,8 @@
 
 import { SvgCanvas } from './svgcanvas.js';
 import { wheelPixels } from './wheel.js';
-import { PICTURE_KINDS, fileName, saveBlob } from './picture.js';
-import { el } from './parts.js';
+import { fileName, handOver, pictureSpec } from './picture.js';
+import { el, svg } from './parts.js';
 import { tokensOf, cssZoom, pointerIn } from './canvasparts.js';
 import { dashOf, forSurface } from './linestyles.js';
 import { shiftDecimal } from './prefix.js';
@@ -119,8 +119,9 @@ export const MOST_LINES = 400;
  *                                           which is the same on every chart
  *   { kind: 'total' }                       a sum, in the text colour
  *
- * -- and `width` on it thins the line, which is how the second block of two
- * drawn together is told from the first. A `set` on the series itself still
+ * -- and `thin` on it thins the line, which is how the second block of two
+ * drawn together is told from the first, and `guise` gives it another pattern
+ * of `SERIES_DASHES`, which is how a peak is told from the curve it is of. A `set` on the series itself still
  * changes the pattern, since that is how the mean beside a median, a scenario
  * beside the run and the run beside are told from the line they are of.
  *
@@ -157,8 +158,9 @@ export function lineLook(s, si, c) {
 	}
 	// Another guise of a line -- the mean, a scenario, the run beside -- is
 	// told from it by its pattern, whatever look the line itself has.
-	if (st && Number.isInteger(s.set) && s.set > 0) {
-		set = s.set % SERIES_DASHES.length;
+	const guise = Number.isInteger(s?.set) && s.set > 0 ? s.set : st?.guise;
+	if (st && guise > 0) {
+		set = guise % SERIES_DASHES.length;
 		dash = SERIES_DASHES[set];
 		dashName = null;
 	}
@@ -182,6 +184,18 @@ export function paintSwatch(swatch, look) {
 	if (look.width >= 2.5) swatch.dataset.bold = '';
 	else delete swatch.dataset.bold;
 	return swatch;
+}
+
+/** The swatch of a set of measured points: its mark, in the colour of the line it is of. */
+export function pointSwatch(mark, stroke) {
+	const pic = svg('svg', { viewBox: '-7 -7 14 14', width: 12, height: 12, class: 'point-swatch', 'aria-hidden': 'true' });
+	const d = {
+		square: 'M-3.6-3.6H3.6V3.6H-3.6Z', diamond: 'M0-5.2L5.2 0L0 5.2L-5.2 0Z', triangle: 'M0-5L4.6 3.2H-4.6Z',
+	}[mark];
+	const shape = d ? svg('path', { d }) : svg('circle', { r: 4 });
+	shape.style.stroke = stroke;
+	pic.append(shape);
+	return pic;
 }
 
 /**
@@ -306,6 +320,25 @@ const TOOLTIP_ROWS = 12;
  */
 export const DIRECT_LABELS_UP_TO = 4;
 
+/**
+ * Narrower than this, a chart with a legend under it leaves its lines' names to
+ * the legend: at the ends of the lines they took a third of a phone's width.
+ */
+const NAMED_FROM = 420;
+
+/** Lower than this, and as wide as that, the time axis's title goes beside its numbers. */
+const LOW_CHART = 150;
+
+/** How far a finger goes before it is on its way. */
+const FINGER_SLACK = 8;
+
+/**
+ * How far apart two fingers count along an axis at the least. Side by side
+ * along it they say where it goes, not how large, and what they tremble by is
+ * no zoom; and two that began close together zoom from here on.
+ */
+const PINCH_LEAST = 40;
+
 /** Whether a point is inside the plot, with a hair of slack. */
 const inPlot = (p, r) => p.x >= r.x - 0.01 && p.x <= r.x + r.w + 0.01
 	&& p.y >= r.y - 0.01 && p.y <= r.y + r.h + 0.01;
@@ -348,6 +381,20 @@ export function clipSegment(a, b, r) {
 		a: { x: a.x + t0 * dx, y: a.y + t0 * dy },
 		b: { x: a.x + t1 * dx, y: a.y + t1 * dy },
 	};
+}
+
+/** A curve at a time between two of its points, on a straight line of the chart; NaN outside it. */
+function between(t, values, x) {
+	const n = Math.min(t.length, values.length);
+	if (!n || !(x >= t[0] && x <= t[n - 1])) return NaN;
+	let lo = 0;
+	let hi = n - 1;
+	while (hi - lo > 1) {
+		const mid = (lo + hi) >> 1;
+		if (t[mid] <= x) lo = mid; else hi = mid;
+	}
+	const span = t[hi] - t[lo];
+	return span > 0 ? values[lo] + ((values[hi] - values[lo]) * (x - t[lo])) / span : values[lo];
 }
 
 /** The least room two direct labels can share. */
@@ -403,6 +450,54 @@ export function spreadLabels(wanted, plot, gap = 13) {
 	return out;
 }
 
+/**
+ * The marks a set of measured points is drawn with, in the order the sets of
+ * one chart take them: hollow, in the colour of the line they are of, so two
+ * campaigns in one lake are told apart by their shape.
+ */
+export const POINT_MARKS = ['circle', 'square', 'diamond', 'triangle'];
+
+/** Half the size of one, and how near the pointer has to be to read one off. */
+const POINT_R = 4;
+const POINT_NEAR = 7;
+
+/** A limit's line, and how much of the height the lines keep when an axis is run out to one. */
+export const LIMIT_DASH = [7, 4];
+const LEAST_SHARE = 0.1;
+
+const NO_REFS = { limits: [], data: [] };
+
+/** The mark of the `k`th set of points of a chart, or the one it says it has. */
+const markOf = (d, k) => POINT_MARKS[(d.mark ?? k) % POINT_MARKS.length];
+
+/** A limit as it is said beside its line: `1e-4`, where a value read off is `1.000e-4`. */
+export const limitValue = (v) => fmtValue(v).replace(/(\.\d*?)0+(?=e)/, '$1').replace(/\.(?=e)/, '');
+
+/** One of `POINT_MARKS` about a point, as a path. */
+export function markPath(ctx, mark, x, y, r = POINT_R) {
+	ctx.beginPath();
+	if (mark === 'square') {
+		const d = r * 0.88;
+		ctx.moveTo(x - d, y - d);
+		ctx.lineTo(x + d, y - d);
+		ctx.lineTo(x + d, y + d);
+		ctx.lineTo(x - d, y + d);
+		ctx.closePath();
+	} else if (mark === 'diamond') {
+		const d = r * 1.3;
+		ctx.moveTo(x, y - d);
+		ctx.lineTo(x + d, y);
+		ctx.lineTo(x, y + d);
+		ctx.lineTo(x - d, y);
+		ctx.closePath();
+	} else if (mark === 'triangle') {
+		ctx.moveTo(x, y - r * 1.25);
+		ctx.lineTo(x + r * 1.15, y + r * 0.8);
+		ctx.lineTo(x - r * 1.15, y + r * 0.8);
+		ctx.closePath();
+	} else ctx.arc(x, y, r, 0, Math.PI * 2);
+}
+
 /** How far a drag has to go before it is a zoom rather than a click. */
 const ZOOM_SLOP = 6;
 
@@ -427,8 +522,8 @@ const LABEL_FONT = '600 11px ui-sans-serif, -apple-system, "Segoe UI", system-ui
  * serif or in monospace is lettered as the page is -- and in the chart's own
  * otherwise.
  */
-const axisFont = (c) => (c.font ? `11px ${c.font}` : AXIS_FONT);
-const labelFont = (c) => (c.font ? `600 11px ${c.font}` : LABEL_FONT);
+export const axisFont = (c) => (c.font ? `11px ${c.font}` : AXIS_FONT);
+export const labelFont = (c) => (c.font ? `600 11px ${c.font}` : LABEL_FONT);
 
 /**
  * How a legend of `n` entries is laid out across `w`, and how much room it
@@ -451,7 +546,8 @@ export function legendBand(n, w) {
 /**
  * The legend band of a picture, from `y0` down: a chart's under the chart, a
  * stack's under its last panel. Each entry is `{ label, series, si }` and is
- * drawn with the look its line has.
+ * drawn with the look its line has; measured points have a `mark` as well, and
+ * a limit is `{ label, limit: true }`.
  */
 export function paintLegendBand(ctx, entries, w, y0, c, band = legendBand(entries.length, w)) {
 	if (!band.rows) return;
@@ -463,14 +559,20 @@ export function paintLegendBand(ctx, entries, w, y0, c, band = legendBand(entrie
 		const col = k % band.cols;
 		const x = LEGEND_PAD + col * band.col;
 		const y = y0 + LEGEND_PAD * 0.5 + row * LEGEND_ROW + LEGEND_ROW / 2;
-		const { stroke, dash, width } = lineLook(e.series, e.si, c);
+		const { stroke, dash, width } = e.limit ? { stroke: c.text, dash: LIMIT_DASH, width: 1.25 }
+			: lineLook(e.series, e.si, c);
 		ctx.strokeStyle = stroke;
-		ctx.setLineDash(dash);
-		ctx.lineCap = dash.length ? 'butt' : 'round';
-		ctx.lineWidth = width;
-		ctx.beginPath();
-		ctx.moveTo(x, y);
-		ctx.lineTo(x + 18, y);
+		if (e.mark) {
+			ctx.lineWidth = 1.75;
+			markPath(ctx, e.mark, x + 9, y);
+		} else {
+			ctx.setLineDash(dash);
+			ctx.lineCap = dash.length ? 'butt' : 'round';
+			ctx.lineWidth = width;
+			ctx.beginPath();
+			ctx.moveTo(x, y);
+			ctx.lineTo(x + 18, y);
+		}
 		ctx.stroke();
 		ctx.setLineDash([]);
 		// The label in a text colour, never the series colour: the line
@@ -483,20 +585,22 @@ export function paintLegendBand(ctx, entries, w, y0, c, band = legendBand(entrie
 /**
  * Writes out a picture that is painted through a canvas's calls: as SVG, by
  * the same routine painting an `SvgCanvas`, or as PNG or JPEG on a canvas
- * `scale` times its size. The ground is filled first for a bitmap, and given
- * to the SVG as its own.
+ * `scale` times its size, or copied, which is PNG on the clipboard. The ground
+ * is filled first for a bitmap, and given to the SVG as its own.
  *
  * @param {object} pic
- * @param {'svg'|'png'|'jpeg'} pic.kind
+ * @param {'svg'|'png'|'jpeg'|'copy'} pic.kind
  * @param {(ctx: CanvasRenderingContext2D|SvgCanvas) => void} pic.paint
+ * @param {typeof handOver} [pic.give]  what is done with it, where it is not
+ *   to be saved or copied: a report takes it for a figure
  * @returns {Promise<{file: string, width: number, height: number}>}
  */
-export async function savePainted({ kind, file, width, height, scale, background, title, paint }) {
-	const spec = PICTURE_KINDS[kind];
+export async function savePainted({ kind, file, width, height, scale, background, title, paint, give = handOver }) {
+	const spec = pictureSpec(kind);
 	if (kind === 'svg') {
 		const svg = new SvgCanvas(width, height);
 		paint(svg);
-		saveBlob(file, new Blob([svg.toSVG({ background, title })], { type: spec.mime }));
+		await give(kind, file, Promise.resolve(new Blob([svg.toSVG({ background, title })], { type: spec.mime })));
 		return { file, width, height };
 	}
 	const canvas = document.createElement('canvas');
@@ -507,13 +611,37 @@ export async function savePainted({ kind, file, width, height, scale, background
 	ctx.fillStyle = background;
 	ctx.fillRect(0, 0, width, height);
 	paint(ctx);
-	const blob = await new Promise((ok, no) => canvas.toBlob(
-		(b) => (b ? ok(b) : no(new Error('the browser produced no image'))),
-		spec.mime,
-		kind === 'jpeg' ? 0.92 : undefined,
-	));
-	saveBlob(file, blob);
+	await give(kind, file, new Promise((ok, no) => {
+		canvas.toBlob(
+			(b) => (b ? ok(b) : no(new Error('the browser produced no image'))),
+			spec.mime,
+			kind === 'jpeg' ? 0.92 : undefined,
+		);
+	}));
 	return { file, width: canvas.width, height: canvas.height };
+}
+
+/**
+ * What a chart is drawn in, as the page has it at `node`: read when it is
+ * drawn, so that a change of theme is followed.
+ */
+export function chartColours(node) {
+	const v = tokensOf(node);
+	return {
+		surface: v('--surface-1', '#fcfcfb'),
+		text: v('--text-primary', '#0b0b0b'),
+		muted: v('--text-secondary', '#52514e'),
+		faint: v('--text-muted', '#8a8880'),
+		grid: v('--grid', 'rgba(0,0,0,0.07)'),
+		axis: v('--axis', 'rgba(0,0,0,0.25)'),
+		accent: v('--accent', '#2a78d6'),
+		// The band's fill: the accent at a fraction of itself, so the
+		// chart stays readable under it.
+		band: `color-mix(in oklab, ${v('--accent', '#2a78d6')} 16%, transparent)`,
+		series: Array.from({ length: SERIES_COLORS }, (_, i) =>
+			v(`--series-${i + 1}`, '#2a78d6')),
+		font: v('--chart-font', ''),
+	};
 }
 
 export class TimeChart {
@@ -567,6 +695,14 @@ export class TimeChart {
 		/** A name over the plot, for a chart that is one panel of several. */
 		this.title = '';
 		/**
+		 * For one panel of several, the room every one of them leaves on its
+		 * right (`labelRoom`): panels over one time axis have to be as wide as
+		 * each other for a time to be at one place down the stack.
+		 */
+		this.sharedRoom = null;
+		/** And on its left (`tickRoom`), for the same reason. */
+		this.sharedLeft = null;
+		/**
 		 * The prefixes the axes are lettered in, as powers of ten: 3 shows a
 		 * value of 2,000 as 2 against kBq. Lettering only: the chart works in
 		 * the model's own numbers throughout -- its window, a zoom, the axes
@@ -598,6 +734,21 @@ export class TimeChart {
 		/** The lines picked out, by position in the series list; null for none. */
 		this.emphasis = null;
 		/**
+		 * What the lines are set against: `limits`, each `{ name, value }`, a
+		 * level line in the ink of the text with its name on it; and `data`,
+		 * each `{ name, points, si, mark? }`, points in the colour of the
+		 * series at `si`, `mark` being which of `POINT_MARKS` they have. See
+		 * ../domain/references.js for what a point is.
+		 */
+		this.refs = NO_REFS;
+		/** Whether a legend under the chart names its lines too, as the page's does two and more. */
+		this.hasLegend = false;
+		/** Whether the lines had their names at their ends when it was last drawn; `onNamed` is told when that changes. */
+		this.named = null;
+		this.onNamed = null;
+		/** The measured points the pointer is at: `[which data, which point]`. */
+		this.near = [];
+		/**
 		 * Told the index of the time nearest a press on the plot that was let
 		 * go where it was made -- a click, not a drag, which zooms or pans.
 		 *
@@ -610,6 +761,16 @@ export class TimeChart {
 		this.onPick = null;
 		this._picked = null;
 		this.drag = null;
+		/** The fingers on it, by pointer: where each is, in the canvas's own pixels. */
+		this.fingers = new Map();
+		/** What the first of them is doing, and what two of them are. */
+		this._finger = null;
+		this._pinch = null;
+		/** Puts away the readout a finger left: at the next press, wherever it is. */
+		this._unread = () => {
+			window.removeEventListener('pointerdown', this._unread, true);
+			this._forgetHover();
+		};
 		/**
 		 * What a plain drag does: draw a zoom rectangle, or pan.
 		 *
@@ -671,6 +832,7 @@ export class TimeChart {
 		}
 		this._frame = 0;
 		this._ro.disconnect();
+		window.removeEventListener('pointerdown', this._unread, true);
 		this.canvas.removeEventListener('pointermove', this._onMove);
 		this.canvas.removeEventListener('pointerleave', this._onLeave);
 		this.canvas.removeEventListener('pointerdown', this._onDown);
@@ -683,8 +845,11 @@ export class TimeChart {
 	/**
 	 * @param {Float64Array} t
 	 * @param {Array<{label: string, values: Float64Array, unit?: string}>} series
+	 * @param {object} [how]
+	 * @param {{limits: Array, data: Array}} [how.refs]  what they are set
+	 *   against; none where it is not said
 	 */
-	setData(t, series, { xLabel, yLabel, title, axisX } = {}) {
+	setData(t, series, { xLabel, yLabel, title, axisX, refs } = {}) {
 		// Lines placed by position can be told apart up to `MAX_SERIES`; a line
 		// with a style of its own says what it is by that, up to `MOST_LINES`.
 		const placed = series.filter((s) => !s?.style).length;
@@ -699,6 +864,8 @@ export class TimeChart {
 		if (title !== undefined) this.title = title;
 		if (axisX !== undefined) this.axisX = !!axisX;
 		this.hover = null;
+		this.near = [];
+		this.refs = refs ?? NO_REFS;
 		// Positions in a list that is no longer the one drawn.
 		this.emphasis = null;
 		this.draw();
@@ -841,22 +1008,7 @@ export class TimeChart {
 
 	// --- theme ------------------------------------------------------------
 	_colors() {
-		const v = tokensOf(this.container);
-		return {
-			surface: v('--surface-1', '#fcfcfb'),
-			text: v('--text-primary', '#0b0b0b'),
-			muted: v('--text-secondary', '#52514e'),
-			faint: v('--text-muted', '#8a8880'),
-			grid: v('--grid', 'rgba(0,0,0,0.07)'),
-			axis: v('--axis', 'rgba(0,0,0,0.25)'),
-			accent: v('--accent', '#2a78d6'),
-			// The band's fill: the accent at a fraction of itself, so the
-			// chart stays readable under it.
-			band: `color-mix(in oklab, ${v('--accent', '#2a78d6')} 16%, transparent)`,
-			series: Array.from({ length: SERIES_COLORS }, (_, i) =>
-				v(`--series-${i + 1}`, '#2a78d6')),
-			font: v('--chart-font', ''),
-		};
+		return chartColours(this.container);
 	}
 
 	// --- scales -----------------------------------------------------------
@@ -910,7 +1062,16 @@ export class TimeChart {
 	/** Whether the chart is showing less than everything. */
 	isZoomed() { return !!this.zoom; }
 
+	/** The data's own extent, worked out once for the same data and scales. */
 	_extent() {
+		const m = this._found;
+		if (m && m.data === this.data && m.refs === this.refs && m.xLog === this.xLog && m.yLog === this.yLog) return { ...m.ext };
+		const ext = this._reachOf();
+		this._found = { data: this.data, refs: this.refs, xLog: this.xLog, yLog: this.yLog, ext };
+		return { ...ext };
+	}
+
+	_reachOf() {
 		const { t, series } = this.data;
 		let xMin = Infinity, xMax = -Infinity;
 		let yMin = Infinity, yMax = -Infinity;
@@ -950,12 +1111,50 @@ export class TimeChart {
 			// the peak is well past anything meaningful.
 			const floor = yMax * 1e-12;
 			if (yMin < floor) yMin = floor;
+			[yMin, yMax] = this._reach(xMin, xMax, yMin, yMax);
 		} else {
+			[yMin, yMax] = this._reach(xMin, xMax, yMin, yMax);
 			const pad = (yMax - yMin) * 0.05;
 			yMax += pad;
 			if (yMin > 0 && yMin - pad < 0) yMin = 0; else yMin -= pad;
 		}
 		return { xMin, xMax, yMin, yMax };
+	}
+
+	/**
+	 * The value axis run out to what the lines are set against, the nearest
+	 * first, for as long as the lines keep a tenth of the height: a dose of a
+	 * millionth of its limit would be a line along the foot of a chart that
+	 * showed both. What is left outside is marked at the edge it is beyond.
+	 */
+	_reach(xMin, xMax, yMin, yMax) {
+		const { limits, data } = this.refs;
+		if (!limits.length && !data.length) return [yMin, yMax];
+		const to = this.yLog ? Math.log10 : (v) => v;
+		const beyond = [];
+		const add = (v) => {
+			if (Number.isFinite(v) && (!this.yLog || v > 0) && (v < yMin || v > yMax)) {
+				beyond.push({ v, by: v > yMax ? to(v) - to(yMax) : to(yMin) - to(v) });
+			}
+		};
+		for (const l of limits) add(l.value);
+		for (const d of data) for (const p of d.points) if (p.t >= xMin && p.t <= xMax) { add(p.v); add(p.low); add(p.high); }
+		const span = to(yMax) - to(yMin);
+		let lo = yMin;
+		let hi = yMax;
+		for (const { v } of beyond.sort((a, b) => a.by - b.by)) {
+			const next = [Math.min(lo, v), Math.max(hi, v)];
+			if (span < LEAST_SHARE * (to(next[1]) - to(next[0]))) continue;
+			[lo, hi] = next;
+		}
+		// A line along the very edge is half a line: a little room beyond it,
+		// which a linear axis has anyway.
+		if (this.yLog) {
+			const room = (to(hi) - to(lo)) * 0.04;
+			if (hi > yMax) hi = 10 ** (to(hi) + room);
+			if (lo < yMin) lo = 10 ** (to(lo) - room);
+		}
+		return [lo, hi];
 	}
 
 	// --- drawing ----------------------------------------------------------
@@ -980,6 +1179,62 @@ export class TimeChart {
 		// The rubber band is the gesture, not the chart: it is drawn after
 		// the chart and never into a picture.
 		if (this.drag?.moved && !this.drag.pan) this._drawBand(ctx);
+		const named = this._namesLines(w);
+		if (named !== this.named) {
+			this.named = named;
+			this.onNamed?.();
+		}
+	}
+
+	/**
+	 * What the plot leaves free on its right: as much as the longest of the
+	 * names at the ends of the lines needs, where there are few enough for
+	 * names, so that one is not cut to `Downstre…` -- up to a third of the
+	 * width: past that the plot is what loses, and a name is cut after all.
+	 * The time axis's title too, where that is at the end of the axis.
+	 */
+	labelRoom(w, ctx = this.ctx) {
+		const { series } = this.data;
+		const names = this._namesLines(w);
+		const beside = this._titleBeside(w);
+		if (!names && !beside) return 16;
+		ctx.save();
+		ctx.font = axisFont(this._colors());
+		const title = beside ? Math.ceil(ctx.measureText(this.xLabel).width) + 32 : 0;
+		ctx.font = labelFont(this._colors());
+		const longest = names ? Math.max(0, ...series.map((s) => ctx.measureText(String(s.label ?? '')).width)) : 0;
+		ctx.restore();
+		return Math.max(names ? 96 : 16, Math.min(Math.max(title, Math.ceil(longest) + 32), Math.floor(w / 3)));
+	}
+
+	/**
+	 * Whether the time axis's title stands at the end of the axis's numbers and
+	 * not on a row under them: on a chart as low as a phone on its side leaves
+	 * it, a row is a fifth of the plot, and there is width to spare.
+	 */
+	_titleBeside(w, h = this.container?.clientHeight ?? Infinity) {
+		return this.axisX !== false && h < LOW_CHART && w >= NAMED_FROM;
+	}
+
+	/** Whether the lines have their names at their ends, on a chart this wide. */
+	_namesLines(w) {
+		const n = this.data.series.length;
+		return n > 0 && n <= DIRECT_LABELS_UP_TO && !(this.hasLegend && w < NAMED_FROM);
+	}
+
+	/**
+	 * What the plot leaves free on its left: room for the widest number on the
+	 * value axis and for the axis's title beside it, and never less than most
+	 * charts need, so that a plot stays where it is while its numbers change.
+	 */
+	tickRoom(ctx = this.ctx) {
+		const r = this._range();
+		const ticks = this.yLog ? logTicks(r.yMin, r.yMax) : linTicks(r.yMin, r.yMax);
+		ctx.save();
+		ctx.font = axisFont(this._colors());
+		const widest = Math.max(0, ...tickTexts(ticks, this.yLog, this.yExp).map((s) => ctx.measureText(s).width));
+		ctx.restore();
+		return Math.max(62, Math.ceil(widest) + (this.yLabel ? 36 : 14));
 	}
 
 	/** The rectangle being dragged out, over the chart it will become. */
@@ -1037,21 +1292,15 @@ export class TimeChart {
 		const picked = hover && this.emphasis?.size
 			&& series.some((_, si) => this.emphasis.has(si)) ? this.emphasis : null;
 		const faint = (si) => !!picked && !picked.has(si);
-		// Room on the right for direct labels when there are few series: as
-		// much as the longest of them needs, so a name is not cut to
-		// `Downstre…`, up to a third of the width -- past that the plot is
-		// what loses, and a label is cut after all.
-		const labelling = series.length > 0 && series.length <= DIRECT_LABELS_UP_TO;
-		let room = 96;
-		if (labelling) {
-			ctx.font = labelFont(c);
-			const longest = Math.max(0, ...series.map((s) => ctx.measureText(String(s.label ?? '')).width));
-			room = Math.max(96, Math.min(Math.ceil(longest) + 32, Math.floor(w / 3)));
-		}
+		// Room on the right for direct labels when there are few series.
+		const labelling = this._namesLines(w);
+		const room = this.sharedRoom?.(w) ?? this.labelRoom(w, ctx);
 		const titled = !!this.title;
 		const lettered = this.axisX !== false;
+		const beside = this._titleBeside(w, h);
 		const pad = {
-			l: 62, r: labelling ? room : 16, t: titled ? 26 : 14, b: lettered ? 38 : 12,
+			l: this.sharedLeft?.() ?? this.tickRoom(ctx), r: room, t: titled ? 26 : 14,
+			b: !lettered ? 12 : beside ? 24 : 38,
 		};
 		const plot = {
 			x: pad.l, y: pad.t,
@@ -1134,10 +1383,12 @@ export class TimeChart {
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'top';
 		let lastRight = -Infinity;
-		for (const tk of lettered ? xTicks : []) {
+		const xTexts = tickTexts(xTicks, this.xLog, this.xExp);
+		const yTexts = tickTexts(yTicks, this.yLog, this.yExp);
+		for (const [k, tk] of lettered ? xTicks.entries() : []) {
 			const px = sx(tk);
 			if (px < plot.x - 1 || px > plot.x + plot.w + 1) continue;
-			const label = fmtTick(shiftDecimal(tk, -(this.xExp || 0)), this.xLog);
+			const label = xTexts[k];
 			const half = ctx.measureText(label).width / 2;
 			if (px - half < lastRight + 6) continue; // avoid collisions
 			lastRight = px + half;
@@ -1146,19 +1397,29 @@ export class TimeChart {
 		ctx.textAlign = 'right';
 		ctx.textBaseline = 'middle';
 		let lastTop = Infinity;
-		for (const tk of yTicks) {
+		for (const [k, tk] of yTicks.entries()) {
 			const py = sy(tk);
 			if (py < plot.y - 1 || py > plot.y + plot.h + 1) continue;
 			if (lastTop - py < 14 && lastTop !== Infinity) continue;
 			lastTop = py;
-			ctx.fillText(fmtTick(shiftDecimal(tk, -(this.yExp || 0)), this.yLog), plot.x - 8, py);
+			ctx.fillText(yTexts[k], plot.x - 8, py);
 		}
 
 		// --- axis titles ---
 		ctx.fillStyle = c.faint;
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'bottom';
-		if (lettered) ctx.fillText(this.xLabel, plot.x + plot.w / 2, h - 2);
+		if (beside) {
+			// After the last of the numbers, which may reach past the axis.
+			const x = Math.max(plot.x + plot.w + 24, lastRight + 10);
+			ctx.textAlign = 'left';
+			ctx.textBaseline = 'top';
+			ctx.fillText(truncate(ctx, this.xLabel, w - x - 2), x, plot.y + plot.h + 7);
+			ctx.textAlign = 'center';
+			ctx.textBaseline = 'bottom';
+		} else if (lettered) {
+			ctx.fillText(this.xLabel, plot.x + plot.w / 2, h - 2);
+		}
 		// What the panel is of, over its top-left corner: the block, and the
 		// index the panel is cut at.
 		if (titled) {
@@ -1300,6 +1561,25 @@ export class TimeChart {
 			ctx.globalAlpha = 1;
 		}
 
+		// --- the limits, over the bands and under the lines ---------------
+		const levels = this._limitLevels(ext);
+		if (levels.length) {
+			ctx.save();
+			ctx.strokeStyle = c.text;
+			ctx.lineWidth = 1.25;
+			ctx.setLineDash(LIMIT_DASH);
+			ctx.lineCap = 'butt';
+			ctx.beginPath();
+			for (const l of levels) {
+				if (l.edge) continue;
+				const y = Math.round(sy(l.value)) + 0.5;
+				ctx.moveTo(plot.x, y);
+				ctx.lineTo(plot.x + plot.w, y);
+			}
+			ctx.stroke();
+			ctx.restore();
+		}
+
 		// --- series: 2px lines, breaking across values the scale can't show ---
 		const { t } = this.data;
 		ctx.lineWidth = 2;
@@ -1339,6 +1619,10 @@ export class TimeChart {
 		ctx.setLineDash([]);
 		ctx.lineCap = 'round';
 		ctx.lineWidth = 2;
+
+		// --- what was measured, over the lines, and the limits' names ------
+		this._drawPoints(ctx, c, plot, ext, sx, sy, faint);
+		if (levels.length) this._drawLimitNames(ctx, c, plot, levels, { sy, ix });
 
 		// --- direct labels for up to four series ---
 		if (labelling) {
@@ -1404,13 +1688,172 @@ export class TimeChart {
 		if (hover && this.hover != null) this._drawHover(c, ctx);
 	}
 
+	/**
+	 * The limits as this window has them, from the top down: where one is
+	 * beyond an edge -- zoomed out of, or too far off for the axis to be run
+	 * out to -- which `edge` that is.
+	 */
+	_limitLevels(ext) {
+		return this.refs.limits.map((l) => ({
+			...l,
+			edge: l.value > ext.yMax ? 'above' : l.value < ext.yMin || (this.yLog && !(l.value > 0)) ? 'below' : null,
+		})).sort((a, b) => b.value - a.value);
+	}
+
+	/**
+	 * Each limit's name and value on its line: the first place from the left
+	 * that no curve runs through, or the one they run through least, and that
+	 * no other name has, over the line and then under it. One beyond an edge
+	 * is named at that edge, with an arrow.
+	 */
+	_drawLimitNames(ctx, c, plot, levels, { sy, ix }) {
+		const { t, series } = this.data;
+		// How much of a name the curves run through, looked at in a few places.
+		const crossed = (x, y, w) => {
+			let n = 0;
+			for (let k = 0; k <= 6; k++) {
+				const at = ix(x + (w * k) / 6);
+				for (const s of series.slice(0, 60)) {
+					const v = between(t, s.values, at);
+					if (Number.isFinite(v) && (!this.yLog || v > 0) && Math.abs(sy(v) - y) < 9) { n++; break; }
+				}
+			}
+			return n;
+		};
+		ctx.save();
+		ctx.font = labelFont(c);
+		ctx.textAlign = 'left';
+		ctx.textBaseline = 'middle';
+		const taken = [];
+		const free = (x, y, w) => !taken.some((b) => Math.abs(b.y - y) < LABEL_GAP && x < b.x + b.w + 12 && b.x < x + w + 12);
+		for (const l of levels) {
+			const value = limitValue(shiftDecimal(l.value, -(this.yExp || 0)));
+			const arrow = l.edge === 'above' ? '↑ ' : l.edge === 'below' ? '↓ ' : '';
+			const text = `${arrow}${truncate(ctx, l.name, plot.w * 0.6)}  ${value}`;
+			const w = ctx.measureText(text).width;
+			const heights = l.edge === 'above' ? [plot.y + 8] : l.edge === 'below' ? [plot.y + plot.h - 9]
+				: [sy(l.value) - 8, sy(l.value) + 9].filter((y) => y > plot.y + 5 && y < plot.y + plot.h - 5);
+			const last = plot.x + plot.w - w - 8;
+			let best = null;
+			for (let x = plot.x + 8; x <= last && best?.n !== 0; x += 24) {
+				for (const y of heights) {
+					if (!free(x, y, w)) continue;
+					const n = crossed(x, y, w);
+					if (!best || n < best.n) best = { x, y, n };
+				}
+			}
+			// No room at all: the legend has its name.
+			if (!best) continue;
+			const { x, y } = best;
+			taken.push({ x, y, w });
+			ctx.globalAlpha = 0.8;
+			ctx.fillStyle = c.surface;
+			// As a path: a saved picture's canvas has no `fillRect`.
+			ctx.beginPath();
+			ctx.moveTo(x - 3, y - 7);
+			ctx.lineTo(x + w + 3, y - 7);
+			ctx.lineTo(x + w + 3, y + 7);
+			ctx.lineTo(x - 3, y + 7);
+			ctx.closePath();
+			ctx.fill();
+			ctx.globalAlpha = 1;
+			ctx.fillStyle = c.text;
+			ctx.fillText(text, x, y);
+		}
+		ctx.restore();
+	}
+
+	/** The measured points: hollow, with a bar where one says how far it reaches. */
+	_drawPoints(ctx, c, plot, ext, sx, sy, faint) {
+		const { data } = this.refs;
+		if (!data.length) return;
+		ctx.save();
+		ctx.setLineDash([]);
+		ctx.lineCap = 'butt';
+		const at = (y) => (this.yLog && !(y > 0) ? Infinity : sy(y));
+		const held = (y) => Math.min(plot.y + plot.h, Math.max(plot.y, y));
+		data.forEach((d, k) => {
+			const { stroke } = lineLook(this.data.series[d.si], d.si, c);
+			ctx.globalAlpha = faint(d.si) ? FAINT_LINE : 1;
+			ctx.strokeStyle = stroke;
+			d.points.forEach((p, i) => {
+				if (this.xLog && !(p.t > 0)) return;
+				const x = sx(p.t);
+				if (!(x >= plot.x - 0.5 && x <= plot.x + plot.w + 0.5)) return;
+				if (Number.isFinite(p.low)) {
+					const [top, foot] = [at(p.high), at(p.low)];
+					if (top <= plot.y + plot.h && foot >= plot.y) {
+						ctx.lineWidth = 1.25;
+						ctx.beginPath();
+						ctx.moveTo(x, held(top));
+						ctx.lineTo(x, held(foot));
+						// A cap only on an end that is in the window: a bar cut
+						// off at the edge goes on.
+						for (const end of [top, foot]) {
+							if (end !== held(end)) continue;
+							ctx.moveTo(x - 3.5, end);
+							ctx.lineTo(x + 3.5, end);
+						}
+						ctx.stroke();
+					}
+				}
+				const y = at(p.v);
+				if (y !== held(y)) {
+					// Beyond the window: an arrowhead at the edge it is past.
+					const up = y < plot.y;
+					const tip = up ? plot.y + 1 : plot.y + plot.h - 1;
+					ctx.beginPath();
+					ctx.moveTo(x, tip);
+					ctx.lineTo(x + 4, tip + (up ? 6 : -6));
+					ctx.lineTo(x - 4, tip + (up ? 6 : -6));
+					ctx.closePath();
+					ctx.fillStyle = stroke;
+					ctx.fill();
+					return;
+				}
+				const read = this.near.some(([a, b]) => a === k && b === i);
+				markPath(ctx, markOf(d, k), x, y, read ? POINT_R + 1.5 : POINT_R);
+				ctx.fillStyle = c.surface;
+				ctx.fill();
+				ctx.lineWidth = 1.75;
+				ctx.stroke();
+			});
+		});
+		ctx.restore();
+	}
+
+	/**
+	 * What a legend says of what the lines are set against: an entry for each
+	 * limit and each set of measured points, as `paintLegendBand` draws them.
+	 */
+	refEntries() {
+		const { limits, data } = this.refs;
+		return [
+			...limits.map((l) => ({ label: `${l.name}  ${limitValue(shiftDecimal(l.value, -(this.yExp || 0)))}`, limit: true })),
+			...data.map((d, k) => ({ label: d.name, series: this.data.series[d.si], si: d.si, mark: markOf(d, k) })),
+		];
+	}
+
+	/**
+	 * What the legend of a picture of this chart, `w` wide, names: its lines,
+	 * where they are not named at their ends, and the measured points, which
+	 * are named nowhere else. A limit has its name on it.
+	 */
+	_legendEntries(w) {
+		const { series } = this.data;
+		return [
+			...(this._namesLines(w) ? [] : series.map((s, si) => ({ label: s.label, series: s, si }))),
+			...this.refEntries().filter((e) => e.mark),
+		];
+	}
+
 	/** How much room the legend band of a picture needs, and how it is laid out. */
 	_legendBand(w) {
-		return legendBand(this.data.series.length, w);
+		return legendBand(this._legendEntries(w).length, w);
 	}
 
 	_paintLegend(ctx, w, h, c) {
-		paintLegendBand(ctx, this.data.series.map((s, si) => ({ label: s.label, series: s, si })), w, h, c);
+		paintLegendBand(ctx, this._legendEntries(w), w, h, c);
 	}
 
 	/**
@@ -1430,22 +1873,22 @@ export class TimeChart {
 	 *
 	 * What is on screen and not in the picture is the crosshair.
 	 *
-	 * @param {'svg'|'png'|'jpeg'} kind
-	 * @param {{name?: string, scale?: number}} [opts]
+	 * @param {'svg'|'png'|'jpeg'|'copy'} kind
+	 * @param {{name?: string, scale?: number, give?: Function}} [opts]  `give`: see `savePainted`
 	 * @returns {Promise<{file: string, width: number, height: number}>}
 	 */
-	async savePicture(kind, { name = '', scale = 2 } = {}) {
-		const spec = PICTURE_KINDS[kind];
+	async savePicture(kind, { name = '', scale = 2, give } = {}) {
+		const spec = pictureSpec(kind);
 		if (!spec) throw new Error(`'${kind}' is not a picture format`);
 		if (!this.data.series.length) {
 			throw new Error('There is nothing on the chart to make a picture of.');
 		}
 		const w = Math.max(1, this.container.clientWidth);
 		const h = Math.max(1, this.container.clientHeight);
-		// The band only where the chart is not already labelling its own
-		// lines: four series or fewer say who they are at their right-hand end.
-		const wants = this.data.series.length > DIRECT_LABELS_UP_TO;
-		const band = wants ? this._legendBand(w).height : 0;
+		// The band only for what the chart does not name itself: four series or
+		// fewer say who they are at their right-hand end.
+		const wants = this._legendEntries(w).length > 0;
+		const band = this._legendBand(w).height;
 		const c = this._colors();
 		// The ground it is drawn on. A chart is dark lines on a light page or
 		// the reverse, and a transparent PNG of the dark one is unreadable
@@ -1456,7 +1899,7 @@ export class TimeChart {
 		const opts = { hover: false, legend: wants, stash: false };
 
 		return savePainted({
-			kind, file, width: w, height: h + band, scale, background, title,
+			kind, file, width: w, height: h + band, scale, background, title, give,
 			paint: (ctx) => this._paint(ctx, w, h, opts),
 		});
 	}
@@ -1675,7 +2118,79 @@ export class TimeChart {
 		return { x, y };
 	}
 
+	/**
+	 * By finger: one reads the lines, two bring the chart closer.
+	 *
+	 * A finger is nowhere until it presses, and it hides what it points at. So
+	 * a tap reads the chart at the time under it, a finger drawn sideways takes
+	 * the readout along, and the readout stays when the finger is lifted --
+	 * which is when it can be read -- until the next press. A rectangle cannot
+	 * be drawn out by one finger then, and is not missed: two of them zoom the
+	 * axis they are drawn apart along, or both, about what is between them, and
+	 * move the chart as they move.
+	 */
+	_fingerDown(ev) {
+		if (ev.isPrimary) this.fingers.clear();
+		const p = this._at(ev);
+		this.fingers.set(ev.pointerId, [p.x, p.y]);
+		this._finger = this.fingers.size === 1 ? { ...p, moved: false } : null;
+		this._pinch = this.fingers.size === 2 && this.plot
+			? { from: [...this.fingers.values()], plot: this.plot, range: this._range() } : null;
+		if (this._pinch) this._forgetHover();
+		this.canvas.setPointerCapture?.(ev.pointerId);
+	}
+
+	_fingerMoved(ev) {
+		if (!this.fingers.has(ev.pointerId)) return;
+		const p = this._at(ev);
+		this.fingers.set(ev.pointerId, [p.x, p.y]);
+		if (this._pinch) { this._pinched([...this.fingers.values()]); return; }
+		if (!this._finger) return;
+		if (!this._finger.moved && Math.hypot(p.x - this._finger.x, p.y - this._finger.y) < FINGER_SLACK) return;
+		this._finger.moved = true;
+		this._readFor(ev);
+	}
+
+	_fingerUp(ev) {
+		const f = this._finger;
+		this.fingers.delete(ev.pointerId);
+		this._finger = null;
+		// The one that is left reads nothing until it is put down again: it was
+		// one of two a moment ago.
+		if (this._pinch) { this._pinch = null; return; }
+		if (ev.type !== 'pointerup') { this._unread(); return; }
+		if (!f || f.moved) return;
+		this._pickTime(ev.clientX);
+		this._readFor(ev);
+	}
+
+	/** The readout where a finger is, which stays until the next press. */
+	_readFor(ev) {
+		this._readAt(ev);
+		window.addEventListener('pointerdown', this._unread, true);
+	}
+
+	/** The window two fingers have made of the one they began in. */
+	_pinched(to) {
+		const { from, plot, range } = this._pinch;
+		const next = {};
+		for (const [axis, k, at, span, sign] of [['x', 0, plot.x, plot.w, 1], ['y', 1, plot.y + plot.h, plot.h, -1]]) {
+			const scale = this._scaleOf(axis);
+			const min = scale.to(range[`${axis}Min`]);
+			const max = scale.to(range[`${axis}Max`]);
+			const apart = ([a, b]) => Math.max(PINCH_LEAST, Math.abs(a[k] - b[k]));
+			const by = Math.min(20, apart(to) / apart(from));
+			const along = (p) => (sign * ((p[0][k] + p[1][k]) / 2 - at)) / span;
+			const size = (max - min) / by;
+			const lo = min + (max - min) * along(from) - size * along(to);
+			next[`${axis}Min`] = scale.from(lo);
+			next[`${axis}Max`] = scale.from(lo + size);
+		}
+		this._setZoom(next);
+	}
+
 	_onDown(ev) {
+		if (ev.pointerType === 'touch') { this._fingerDown(ev); return; }
 		// The middle button pans, as it does in every other plot.
 		const middle = ev.button === 1;
 		if (ev.button !== 0 && !middle) return;
@@ -1703,6 +2218,7 @@ export class TimeChart {
 	}
 
 	_onUp(ev) {
+		if (ev.pointerType === 'touch') { this._fingerUp(ev); return; }
 		const d = this.drag;
 		this.drag = null;
 		if (!d) return;
@@ -1711,15 +2227,7 @@ export class TimeChart {
 		// A press let go where it was made is a click: it picks the time
 		// under it. Not a press that was called off, and not the middle
 		// button, which pans.
-		if (!d.moved && this.onPick && ev.type === 'pointerup' && ev.button === 0) {
-			const i = this._nearestIndex(ev.clientX);
-			if (i != null) {
-				const at = Date.now();
-				// The second click of a pair keeps what the first one found.
-				if (!this._picked || at - this._picked.at > DOUBLE_MS) this._picked = { was: this.mark, at };
-				this.onPick(i);
-			}
-		}
+		if (!d.moved && ev.type === 'pointerup' && ev.button === 0) this._pickTime(ev.clientX);
 		if (!d.moved || d.pan) { this.draw(); return; }
 		const wide = Math.abs(d.x1 - d.x0) >= ZOOM_SLOP;
 		const tall = Math.abs(d.y1 - d.y0) >= ZOOM_SLOP;
@@ -1734,6 +2242,16 @@ export class TimeChart {
 			y1: tall ? d.y1 : this.plot.y + this.plot.h,
 		};
 		this.zoomToRect(box);
+	}
+
+	/** Picks the time under a click, for whoever has asked to be told. */
+	_pickTime(clientX) {
+		const i = this.onPick ? this._nearestIndex(clientX) : null;
+		if (i == null) return;
+		const at = Date.now();
+		// The second click of a pair keeps what the first one found.
+		if (!this._picked || at - this._picked.at > DOUBLE_MS) this._picked = { was: this.mark, at };
+		this.onPick(i);
 	}
 
 	_onDblClick() {
@@ -1770,6 +2288,7 @@ export class TimeChart {
 	}
 
 	_onMove(ev) {
+		if (ev.pointerType === 'touch') { this._fingerMoved(ev); return; }
 		if (this.drag) {
 			const p = this._at(ev);
 			this.drag.x1 = p.x;
@@ -1789,19 +2308,47 @@ export class TimeChart {
 			this._scheduleDraw();
 			return;
 		}
+		this._readAt(ev);
+	}
+
+	/** The crosshair and the readout at the time nearest the pointer. */
+	_readAt(ev) {
 		const i = this._nearestIndex(ev.clientX);
-		if (i === this.hover) { this._positionTooltip(ev); return; }
+		const near = this._pointsNear(this._at(ev).x);
+		if (i === this.hover && String(near) === String(this.near)) { this._positionTooltip(ev); return; }
 		this.hover = i;
+		this.near = near;
 		this._scheduleDraw();
 		this._showTooltip(ev);
 	}
 
-	_onLeave() {
+	/** The measured points under the pointer or straight above or below it, a few at most. */
+	_pointsNear(px) {
+		const out = [];
+		if (!this.sx) return out;
+		this.refs.data.forEach((d, k) => d.points.forEach((p, i) => {
+			if (this.xLog && !(p.t > 0)) return;
+			const by = Math.abs(this.sx(p.t) - px);
+			if (by <= POINT_NEAR) out.push({ at: [k, i], by });
+		}));
+		return out.sort((a, b) => a.by - b.by).slice(0, 5).map((x) => x.at);
+	}
+
+	_onLeave(ev) {
+		// What a finger has read stays when it is lifted: see `_fingerDown`.
+		if (ev?.pointerType === 'touch') return;
 		// Not while a rectangle is being dragged out: the pointer is captured,
 		// and dropping the gesture because it crossed the axis would be the
 		// zoom refusing exactly the drag that reaches the edge of the plot.
 		if (this.drag) return;
+		this._forgetHover();
+	}
+
+	/** No time is pointed at. */
+	_forgetHover() {
+		if (this.hover == null && !this.near.length && this.tooltip.hidden) return;
 		this.hover = null;
+		this.near = [];
 		this.tooltip.hidden = true;
 		this._scheduleDraw();
 	}
@@ -1845,10 +2392,23 @@ export class TimeChart {
 				el('span', { className: 'tt-name' }, s.label),
 				el('span', { className: 'tt-val' }, fmtValue(shiftDecimal(v, -(this.yExp || 0)))));
 		});
+		// A measured point is at its own time, which the run need not have saved.
+		const value = (v) => fmtValue(shiftDecimal(v, -(this.yExp || 0)));
+		const points = this.near.map(([k, j]) => {
+			const d = this.refs.data[k];
+			const p = d?.points[j];
+			if (!p) return null;
+			const look = lineLook(series[d.si], d.si, c);
+			return el('div', { className: 'tt-row tt-point' },
+				pointSwatch(markOf(d, k), look.stroke),
+				el('span', { className: 'tt-name' }, `${d.name}, at ${fmtValue(shiftDecimal(p.t, -(this.xExp || 0)))}`),
+				el('span', { className: 'tt-val' }, Number.isFinite(p.low) ? `${value(p.v)} (${value(p.low)} – ${value(p.high)})` : value(p.v)));
+		}).filter(Boolean);
 		this.tooltip.replaceChildren(
 			el('div', { className: 'tt-head' }, `${this.xLabel} = ${fmtValue(shiftDecimal(t[i], -(this.xExp || 0)))}`),
 			...rows,
 			...(hidden ? [el('div', { className: 'tt-more' }, `${hidden} more, smaller at this time`)] : []),
+			...points,
 		);
 		this.tooltip.hidden = false;
 		this._positionTooltip(ev);
@@ -1869,10 +2429,15 @@ export class TimeChart {
 		let y = py + 14;
 		if (x + tw > rect.width - 4) x = px - tw - 14;
 		if (y + th > rect.height - 4) y = Math.max(4, rect.height - th - 4);
+		// A finger is on it: at the head of the chart, clear of the hand.
+		if (ev.pointerType === 'touch') y = 4;
 		this.tooltip.style.left = `${Math.max(4, x)}px`;
 		this.tooltip.style.top = `${Math.max(4, y)}px`;
 	}
 }
+
+// A chart has none until `setData` brings some.
+TimeChart.prototype.refs = NO_REFS;
 
 // --- tick helpers ---------------------------------------------------------
 
@@ -1904,7 +2469,15 @@ export function logTicks(min, max) {
 			if (v >= min * 0.999 && v <= max * 1.001) out.push(v);
 		}
 	}
-	return out;
+	// A small part of a decade has one of these in it or none, and an axis of
+	// 1.2 to 1.9 had no number on it: evenly spaced ones there.
+	return out.length > 1 ? out : linTicks(min, max);
+}
+
+/** Whether a number is one digit and a power of ten, as the ticks over some decades are. */
+export function isRound(v) {
+	const m = v / 10 ** Math.floor(Math.log10(v) + 1e-9);
+	return Math.abs(m - Math.round(m)) < 1e-6;
 }
 
 export function linTicks(min, max, target = 8) {
@@ -1922,7 +2495,24 @@ export function linTicks(min, max, target = 8) {
 	return out;
 }
 
-export function fmtTick(v, isLog) {
+/**
+ * The ticks of an axis as text, in the prefix `10^exp`. A linear axis gets as
+ * many digits as its steps need: zoomed in on, 1.00e-4 and 1.05e-4 must not
+ * both read 1.0e-4. And no more than they need: `5e6` and `1e7`, as on a
+ * logarithmic axis, not `5.0e+6` and `1.0e+7`.
+ */
+export function tickTexts(ticks, isLog, exp = 0) {
+	const vs = ticks.map((tk) => shiftDecimal(tk, -(exp || 0)));
+	// Evenly spaced ones on a logarithmic axis are written as such: to their step.
+	const decades = isLog && vs.every(isRound);
+	const step = !decades && vs.length > 1 ? Math.abs(vs[1] - vs[0]) : 0;
+	const texts = vs.map((v) => fmtTick(v, decades, step));
+	const whole = !texts.some((s) => /\.\d*[1-9]\d*e/.test(s));
+	return texts.map((s) => (whole ? s.replace(/\.0+(?=e)/, '') : s).replace('e+', 'e'));
+}
+
+/** One tick's number; `step` is how far apart the ticks are, where that matters. */
+export function fmtTick(v, isLog, step = 0) {
 	if (v === 0) return '0';
 	const a = Math.abs(v);
 	if (isLog) {
@@ -1935,12 +2525,14 @@ export function fmtTick(v, isLog) {
 		}
 		return a >= 0.001 && a < 1e4 ? trimNum(a) : a.toExponential(0);
 	}
-	if (a >= 1e5 || (a < 1e-3 && a > 0)) return v.toExponential(1);
-	return trimNum(v);
+	// The places between a number's first digit and its steps' first digit.
+	const places = step > 0 ? Math.min(12, Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-6)) : 1;
+	if (a >= 1e5 || (a < 1e-3 && a > 0)) return v.toExponential(Math.max(1, places));
+	return trimNum(v, Math.max(6, places + 1));
 }
 
-function trimNum(v) {
-	const s = v.toPrecision(6);
+function trimNum(v, digits = 6) {
+	const s = v.toPrecision(digits);
 	return String(Number(s));
 }
 
@@ -1953,7 +2545,7 @@ export function fmtValue(v) {
 	return String(Number(v.toPrecision(5)));
 }
 
-function truncate(ctx, text, maxWidth) {
+export function truncate(ctx, text, maxWidth) {
 	if (ctx.measureText(text).width <= maxWidth) return text;
 	let s = text;
 	while (s.length > 1 && ctx.measureText(`${s}…`).width > maxWidth) {

@@ -252,6 +252,39 @@ class Building(unittest.TestCase):
         m.reset_decay_chains()
         self.assertGreater(m.run()['Soil [Y-90]'][-1], 0.0)
 
+    def test_the_decay_pairs_are_the_ones_a_run_uses(self):
+        # Through a nuclide that is switched off, and not through one that
+        # outlives the ceiling. An edit writes down what is in force, so
+        # editing one pair must not bring in another or lose one.
+        def in_a_run(m):
+            d = kp.engine.Project(m.raw).decay_model()
+            return {(d['names'][p['index']], n) for n, ps in zip(d['names'], d['parents']) for p in ps}
+
+        m = kp.Model.new()
+        m.add_nuclides(['U-238', 'U-234', 'Th-230', 'Cs-137', 'Ba-137m'])
+        m.set_index_enabled('Radionuclides', 'U-234', False)
+        shown = {p[:2] for p in m.decay_chains}
+        self.assertEqual(shown, {('U-238', 'Th-230'), ('Cs-137', 'Ba-137m')})
+        self.assertEqual(shown, in_a_run(m))
+        m.set_decay_ratio('Cs-137', 'Ba-137m', 0.9)
+        self.assertEqual({p[:2] for p in m.decay_chains}, shown)
+        self.assertEqual(in_a_run(m), shown)
+
+        m = kp.Model.new()
+        m.add_nuclides(['U-236', 'Ra-228', 'Cs-137', 'Ba-137m'])
+        self.assertIn(('U-236', 'Ra-228'), {p[:2] for p in m.decay_chains})
+        m.simulation['decay_ceiling'] = 1e10  # Th-232 is a sink then
+        self.assertEqual({p[:2] for p in m.decay_chains}, {('Cs-137', 'Ba-137m')})
+        self.assertEqual(in_a_run(m), {('Cs-137', 'Ba-137m')})
+        m.set_decay_ratio('Cs-137', 'Ba-137m', 0.9)
+        self.assertEqual(in_a_run(m), {('Cs-137', 'Ba-137m')})
+
+        # Indices written as plain names, as the guide writes them.
+        m = kp.Model({'index_lists': [
+            {'name': 'Contaminants', 'for_contaminants': True, 'indices': ['U-234', 'Th-230']},
+            {'name': 'Radionuclides', 'for_nuclides': True, 'sub_set_of': 'Contaminants', 'indices': ['U-234', 'Th-230']}]})
+        self.assertEqual([p[:2] for p in m.decay_chains], [('U-234', 'Th-230')])
+
     def test_decay(self):
         m = kp.Model.new()
         m.add_nuclides(['U-238', 'U-234', 'Th-230'])

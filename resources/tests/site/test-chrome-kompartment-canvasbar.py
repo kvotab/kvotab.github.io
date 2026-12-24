@@ -69,21 +69,23 @@ POSTED = """window.__posted = [];
     w.postMessage = (m, ...r) => { window.__posted.push(m && m.type); return post(m, ...r); }; return w; }; }"""
 RUNS = "window.__posted.filter((t) => t === 'run').length"
 # The bar's rows: every button and label by the row it is on, each set's place among the sets, and where the (i) and
-# the × are. A row is told by the middle of what is on it, which a label and a button of one row share.
+# the × are. A row is told by the middle of what is on it, which a label and a button of one row share. Only what is
+# on show: *Select several* is there for a screen to touch, and nowhere else.
 ROWS = """JSON.stringify((() => {
   const bar = document.querySelector('.canvas-bar'), box = bar.getBoundingClientRect();
   const sets = bar.querySelector('.canvas-bar-sets'), within = sets.getBoundingClientRect();
   const mid = (e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
-  const all = [...bar.querySelectorAll('button, .canvas-bar-what')];
+  const seen = (e) => e.getClientRects().length > 0;
+  const all = [...bar.querySelectorAll('button, .canvas-bar-what')].filter(seen);
   const mids = [...new Set(all.map((e) => Math.round(mid(e))))].sort((a, b) => a - b);
   const tops = mids.filter((m, i) => i === 0 || m - mids[i - 1] > 8);
   const row = (e) => tops.findLastIndex((t) => Math.round(mid(e)) >= t - 1);
   const end = bar.querySelector('.canvas-bar-end'), ended = end?.getBoundingClientRect();
   return { rows: tops.length, bottom: box.bottom, clip: getComputedStyle(sets).overflowX,
     canvas: Math.round(document.querySelector('.graph-svg').getBoundingClientRect().width),
-    buttons: tops.map((_, k) => [...bar.querySelectorAll('button')].filter((b) => row(b) === k).length),
+    buttons: tops.map((_, k) => [...bar.querySelectorAll('button')].filter((b) => seen(b) && row(b) === k).length),
     sets: [...sets.children].map((s) => { const r = s.getBoundingClientRect(); return { name: s.getAttribute('aria-label'),
-      rows: [...new Set([...s.children].map(row))], left: Math.round(r.left - within.left),
+      rows: [...new Set([...s.children].filter(seen).map(row))], left: Math.round(r.left - within.left),
       line: getComputedStyle(s, '::before').width, before: parseFloat(getComputedStyle(s, '::before').left) }; }),
     end: !end ? { rows: [], last: null, gap: -1 }
       : { rows: [...new Set([...end.querySelectorAll('button')].map(row))], last: end.lastElementChild.getAttribute('aria-label'),
@@ -385,9 +387,10 @@ async def main():
               and ys[0] == ys[1],
               'Align: the menu %s, and the two at %s after Align top' % (items, ys))
         # Group: a new group of the two, named as asked; then Ungroup.
-        await ev("(window.prompt = () => 'Arranged', true)")
         await click(BUTTON % json.dumps('Group'))
         await click(ITEM % json.dumps('Group'))
+        await cmd('Input.insertText', {'text': 'Arranged'}, session)
+        await click("document.querySelector('dialog.ask .primary')")
         made = await ev("""(async () => { const ed = await import('/kompartment/src/domain/edit.js'); const g = %s;
           const index = ed.groupIndex(g.project);
           const ids = [...index.entries()].filter(([, x]) => x.decl.name === 'Arranged').map(([id]) => id);
@@ -523,7 +526,7 @@ async def main():
         await mouse('mouseReleased', *spot, 0, 1, 'right')
         await asyncio.sleep(0.3)
         await click(ITEM % json.dumps('Add a label'))
-        await ev("(document.querySelector('dialog[open] textarea.shape-label').focus(), true)")
+        await ev("(document.querySelector('dialog.ask textarea.ask-box').focus(), true)")
         await cmd('Input.insertText', {'text': 'Sediment'}, session)
 
         async def with_enter():

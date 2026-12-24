@@ -64,9 +64,9 @@ def reading_of(results: Any, target: Mapping[str, Any]) -> float:
 
     ``target`` is ``{output, when, time}``: the series labelled ``output``,
     read at its highest (``when: 'peak'``), at the end (``'end'``), or at the
-    output time nearest ``time`` -- the nearest rather than an interpolation,
-    since a target is compared against what the model says. NaN when the run
-    has no such series.
+    output time nearest ``time``, which in a search is that time itself -- the
+    nearest rather than an interpolation, since a target is compared against
+    what the model says. NaN when the run has no such series.
     """
     want_label = _prop(target, 'output')
     o = None
@@ -280,6 +280,10 @@ def _set_up(model: Any, targets: Optional[Sequence[Mapping[str, Any]]],
     # What the model held before any of this, so it can be put back.
     before = [float(P[v['slot']]) for v in vars_]
     last: Dict[str, Any] = {'readings': None}
+    # The times the targets name, reported by every run of the search beside
+    # the model's own: what was measured in year 33 is set against year 33, not
+    # against whichever output time is nearest it.
+    also_at = [_to_number(_prop(t, 'time')) for t in targets if _prop(t, 'when') not in ('peak', 'end')]
 
     # `final` is the report's own reading of the best point, which is not a
     # step of the search and is not stopped.
@@ -288,7 +292,7 @@ def _set_up(model: Any, targets: Optional[Sequence[Mapping[str, Any]]],
             P[v['slot']] = v['space']['from'](x[i])
         system.evaluate_invariant()
         try:
-            results = run(project, system=system, on_grid=True, signal=None if final else signal)
+            results = run(project, system=system, on_grid=True, signal=None if final else signal, also_at=also_at)
             last['readings'] = [reading_of(results, t) for t in targets]
         except Exception:  # noqa: BLE001 - a corner the solver cannot carry is a fact about the model
             last['readings'] = [math.nan for _ in targets]

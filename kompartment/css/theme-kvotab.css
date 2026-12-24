@@ -50,7 +50,8 @@
 
 /* ------------------------------------------------------------------ light */
 
-:root[data-brand="kvotab"] {
+:root[data-brand="kvotab"],
+:root[data-brand="kvotab"] .is-paper {
 	/* The site's panels and paper, with the page ground one step below them
 	   so the panels above it separate. */
 	--surface-0: #eef1f4;

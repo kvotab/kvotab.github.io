@@ -10,7 +10,10 @@
  * view, and identity is never carried by colour alone.
  */
 
-:root {
+/* `is-paper` is a piece of the page that is light whatever the theme: what the
+   pictures of a report are drawn in (../src/ui/reportpictures.js). */
+:root,
+.is-paper {
 	color-scheme: light;
 
 	--surface-0: #f4f4f2;
@@ -464,7 +467,8 @@ header {
 	min-width: 0;
 }
 
-header > .spacer { flex: none; }
+/* This bar's own: a running app has a header too, whose buttons its spacer puts at the far end. */
+.brand ~ .spacer { flex: none; }
 
 /* The mark and the name, one thing: first on the line, so never the part
    that drops out, and narrowed only once it is alone there. */
@@ -762,6 +766,7 @@ main > #workspace { grid-column: 3; }
 	margin-bottom: 5px;
 	cursor: pointer;
 	list-style: none;
+	-webkit-user-select: none;
 	user-select: none;
 }
 
@@ -1926,13 +1931,23 @@ textarea.model-desc {
 
 .tt-row {
 	display: grid;
-	grid-template-columns: 9px 1fr auto;
+	/* As wide as a swatch is, so that it does not run into the name. */
+	grid-template-columns: 14px 1fr auto;
 	align-items: center;
 	gap: 6px;
 	line-height: 1.7;
 }
 
 .tt-swatch { flex: 0 0 auto; }
+.tt-row > .point-swatch { justify-self: center; }
+
+/* A measured point the pointer is at, after the lines: it has a time of its
+   own and is not of the time the readout is headed with. */
+.tt-point { margin-top: 2px; }
+
+/* The mark of a set of measured points, hollow as it is on the chart. */
+.point-swatch { flex: none; overflow: visible; }
+.point-swatch > * { fill: var(--surface-1); stroke-width: 1.9; }
 
 /* How many lines the readout left out, when it had to leave any out. */
 .tt-more {
@@ -2490,6 +2505,10 @@ textarea, pre.code {
 }
 
 textarea { resize: none; min-height: 300px; }
+
+/* One that is typed in is a field like those of one line, and has their ground:
+   a code panel's, among them, says that it is switched off. */
+textarea:where(:not(.json, [readonly])) { background: var(--surface-2); }
 
 pre.code { overflow: auto; margin: 0; white-space: pre; }
 
@@ -3894,7 +3913,7 @@ dialog #flash {
 
 /* On the transfer grid, under the zoom and staying there with it as the grid
    scrolls both ways. No wider than what can be seen of the panel, which the
-   page says in pixels (`boot` in app.js): the panel is as wide as its grid. */
+   page says in pixels (`tellSeen` in app.js): the panel is as wide as its grid. */
 #panel-matrix > .holdings-bar {
 	position: sticky;
 	top: 40px;
@@ -3902,7 +3921,7 @@ dialog #flash {
 	bottom: auto;
 	z-index: 3;
 	width: max-content;
-	max-width: 100%;
+	max-width: var(--seen, 100%);
 	margin: 0 0 8px;
 }
 
@@ -4095,6 +4114,7 @@ dialog #flash {
 	font-size: var(--decor-text-size, 14px);
 	dominant-baseline: middle;
 	pointer-events: none;
+	-webkit-user-select: none;
 	user-select: none;
 }
 
@@ -5068,6 +5088,7 @@ textarea.is-suspect {
 	position: fixed;
 	z-index: 90;
 	cursor: grabbing;
+	-webkit-user-select: none;
 	user-select: none;
 }
 
@@ -6167,6 +6188,7 @@ textarea.is-suspect {
 	font-size: 9px;
 	color: var(--text-muted);
 	transition: transform 90ms ease;
+	-webkit-user-select: none;
 	user-select: none;
 }
 
@@ -6179,6 +6201,9 @@ textarea.is-suspect {
 	flex: none;
 	max-width: 60%;
 }
+
+/* Where nothing stands after it, it has the row. */
+.trow .tname:last-child { flex: 0 1 auto; max-width: none; }
 
 /* The one-line summary: present when there is room for it, gone when there is
    not, because the name is the thing you are looking for. */
@@ -6639,6 +6664,7 @@ textarea.is-suspect {
 	font-size: 12.5px;
 	overflow-x: auto;
 	color: var(--text-primary);
+	-webkit-user-select: all;
 	user-select: all;
 }
 
@@ -7293,6 +7319,8 @@ textarea.is-suspect {
 }
 
 .ix-card > .hint { max-width: 78ch; }
+.ix-card > .hint + .hint,
+.ix-card > .ix-follow { margin-top: 6px; }
 
 .ix-role-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
@@ -7327,6 +7355,7 @@ textarea.is-suspect {
 .ix-addall { margin-top: 8px; font-size: 11.5px; }
 
 .ix-goto { font-size: 11.5px; }
+.ix-follow { margin-bottom: 8px; font-size: 11.5px; }
 
 /* An index chip: enabled/disabled on the left, remove on the right. */
 .chip-wrap {
@@ -7395,6 +7424,7 @@ textarea.is-suspect {
 	position: fixed;
 	z-index: 90;
 	cursor: grabbing;
+	-webkit-user-select: none;
 	user-select: none;
 }
 
@@ -7712,6 +7742,9 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	border-radius: 8px;
 	box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
 	pointer-events: auto;
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
 }
 
 .menu-title {
@@ -7829,6 +7862,7 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	letter-spacing: 0.07em;
 	text-transform: uppercase;
 	color: var(--text-muted);
+	-webkit-user-select: none;
 	user-select: none;
 }
 
@@ -8074,11 +8108,90 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
    and in a 300-pixel card every column taken from it is another wrap. */
 .info-equation {
 	display: grid;
+	/* Never wider than the panel: what is, slides in its own row. */
+	grid-template-columns: minmax(0, 1fr);
 	gap: 1px;
 	font-size: 11.5px;
 }
 
 .info-equation > .info-label { width: auto; }
+
+/* The label with, at the end of its row, how the equation is shown and what
+   can be copied of it: words like a link's, since neither changes the model. */
+.info-equation-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.info-equation-head > .info-label { width: auto; }
+.info-equation-tools { margin-left: auto; display: flex; gap: 9px; white-space: nowrap; }
+
+/* An equation set as mathematics. Long, it wraps between its terms, the lines
+   after the first set in; one fraction wider than the panel slides sideways
+   in its row, with room above and below so nothing of it is cut. */
+.math-eq {
+	padding: 3px 0 4px 1.4em;
+	text-indent: -1.4em;
+	overflow-x: auto;
+	overflow-y: hidden;
+	font-size: 14px;
+	line-height: 1.75;
+}
+
+.math-eq.is-small { font-size: 12.5px; }
+.math-eq.is-smaller { font-size: 11px; }
+.math-eq.is-sliding { padding-bottom: 5px; }
+
+/* A name of more than one letter: slanted in a text face, since a browser
+   slants only a single letter by itself and a mathematics face has no
+   italics to give a word. */
+.math-word { font-family: "STIX Two Text", Cambria, "Times New Roman", serif; font-style: italic; }
+.math-bold { font-weight: 700; }
+.math-cases mtd { text-align: left; padding-block: 0.35em; }
+.math-cases mtr:first-child > mtd { padding-top: 0; }
+.math-cases mtr:last-child > mtd { padding-bottom: 0; }
+
+/* A block's name in one: a link, as in the equation that is typed. */
+.math-link { cursor: pointer; color: var(--accent); }
+.math-link:hover { background: color-mix(in oklab, var(--accent) 14%, transparent); }
+.math-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+
+/* A name in one that is nobody's. */
+.math-gone { color: var(--danger); }
+
+/* The equation as it is read, under the box it is typed in and in line with
+   its text: paler while what is typed cannot be read yet and this is what
+   could be, last. A wide one has the width of its column and does not make
+   it. */
+.math-read {
+	width: 0;
+	min-width: 100%;
+	padding-inline: 8px;
+	color: var(--text-secondary);
+}
+.math-read.is-old > .math-eq { opacity: 0.45; }
+.math-read > .math-eq { padding-top: 5px; }
+
+/* Under a box that has opened over the form: out over it too, by what the box
+   grew (`readBack` in ./mathview.js), its room in the form left as it was. */
+.math-read.is-lifted {
+	position: relative;
+	z-index: 1;
+	border-radius: 0 0 var(--radius) var(--radius);
+	background: var(--surface-2);
+	box-shadow: 0 0 0 1px var(--border), 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+/* The rates a rate of change names, each with what it is; and what the
+   letters stand for. Both explain the equation above them. */
+.math-where { padding-left: 12px; border-left: 2px solid var(--border); }
+.math-where > .math-eq:not(.is-small, .is-smaller) { font-size: 13px; }
+.math-legend {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: 1px 10px;
+	margin: 0;
+	font-size: 10.5px;
+	color: var(--text-muted);
+}
+.math-legend dt { font-size: 13px; color: var(--text-secondary); }
+.math-legend dd { margin: 0; align-self: center; overflow-wrap: anywhere; }
 
 /* The equation itself, with its references sitting inline in the text. */
 .info-code {
@@ -9155,6 +9268,171 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	overflow-wrap: anywhere;
 }
 
+/* --- a question the page asks ------------------------------------------------
+   One narrow column, whatever is asked for: see ./src/ui/ask.js. */
+
+.modal.ask { width: min(440px, calc(100vw - 32px)); }
+.modal.ask > .modal-body { display: flex; flex-direction: column; gap: 10px; }
+
+.ask-says { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+
+.ask-field { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+
+.ask-box { width: 100%; box-sizing: border-box; }
+textarea.ask-box { min-height: 0; resize: vertical; padding: 6px 8px; font: inherit; line-height: 1.4; }
+
+/* What is wrong with the answer, over what was typed; or a word about it. */
+.ask-why, .ask-hint { margin: 0; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.ask-why { color: var(--danger); }
+.ask-hint { color: var(--caution); }
+.ask-why[hidden], .ask-hint[hidden] { display: none; }
+
+.modal.ask > .modal-body > .pdf-foot { margin-top: 4px; }
+
+/* --- peaks and totals --------------------------------------------------------
+   A row is what it is called and what it comes to, and under them what it is
+   of. See openPeaksDialog. */
+
+/* A height of its own, so that it stands where it was put as rows are added:
+   the list scrolls between its head and the row that adds to it. */
+.modal.peaks { width: min(1000px, calc(100vw - 32px)); height: min(640px, calc(100vh - 48px)); display: flex; flex-direction: column; }
+.modal.peaks > .modal-body { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+
+.peak-list {
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow: auto;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-1);
+}
+
+.modal.peaks > .modal-body > .pdf-foot { margin-top: auto; }
+
+.peak-row {
+	display: grid;
+	grid-template-columns: minmax(130px, 1fr) minmax(0, 420px) 190px auto;
+	align-items: center;
+	gap: 5px 12px;
+	padding: 5px 6px 5px 10px;
+}
+
+.peak-row + .peak-row { border-top: 1px solid var(--border); }
+
+/* The name is the row's heading and can be typed over: a box only when it is
+   pointed at or typed in. */
+.peak-name {
+	min-width: 0;
+	padding: 2px 6px;
+	margin-left: -7px;
+	font-weight: 650;
+	font-size: 12.5px;
+	text-overflow: ellipsis;
+	background: transparent;
+	border-color: transparent;
+}
+
+.peak-name:hover, .peak-name:focus { background: var(--surface-2); border-color: var(--border); }
+.peak-name:focus { border-color: var(--accent); }
+
+.peak-value { font-size: 12.5px; white-space: nowrap; text-align: right; }
+
+.peak-what, .peak-add {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 5px 7px;
+	font-size: 11.5px;
+}
+
+/* What it is under what it is called, where there is not the width for both. */
+@media (max-width: 860px) {
+	.peak-row { grid-template-columns: minmax(0, 1fr) auto auto; padding-block: 8px; }
+	.peak-what { grid-column: 1 / -1; grid-row: 2; }
+	.peak-why { grid-row: 3; }
+}
+
+.peak-add {
+	flex: none;
+	margin: 12px 0;
+	padding: 9px 10px;
+	border-radius: var(--radius);
+	background: var(--surface-sunken);
+}
+
+.peak-add > .primary { margin-left: auto; }
+
+.peak-kind { width: auto; padding: 2px 6px; font-size: 11.5px; }
+.peak-word { color: var(--text-muted); }
+
+/* What it is of: a button that says so and opens the list of what there is. */
+.peak-of {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+	max-width: 100%;
+	padding: 2px 8px;
+	font-size: 11.5px;
+	text-align: left;
+}
+
+.peak-of-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.peak-need { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); }
+.peak-num { width: 9ch; padding: 2px 6px; font-size: 11.5px; }
+
+.peak-why { grid-column: 1 / -1; margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--caution); }
+
+/* --- limits and measured data -------------------------------------------------
+   Their window is the one above with rows of another shape: a sentence under
+   each, which is what a row there has a number for. See openReferencesDialog. */
+.modal.refs .peak-list { min-height: 130px; }
+.ref-row { display: grid; gap: 5px; padding: 7px 6px 8px 10px; }
+.ref-row + .ref-row { border-top: 1px solid var(--border); }
+.ref-top { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(0, 1.2fr) auto; align-items: center; gap: 5px 12px; }
+.ref-from { min-width: 0; padding: 2px 6px; font-size: 11.5px; background: transparent; border-color: transparent; }
+.ref-from:hover, .ref-from:focus { background: var(--surface-2); border-color: var(--border); }
+.ref-from:focus { border-color: var(--accent); }
+.ref-open, .ref-fit { padding: 2px 8px; font-size: 11.5px; }
+.ref-says { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--text-secondary); }
+.ref-says.is-over { color: var(--caution); }
+.ref-times { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; }
+.ref-times > button { padding: 2px 8px; font-size: 11.5px; }
+
+/* What was typed beside what the model has at each of its times. */
+.ref-opened { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 1.4fr); gap: 8px 14px; align-items: start; }
+.ref-typed { min-width: 0; }
+.ref-typed > .hint { margin: 4px 0 0; }
+.ref-typed > .ref-points { width: 100%; height: 9.6em; min-height: 5em; resize: vertical; font-size: 11.5px; line-height: 1.5; tab-size: 10; white-space: pre; background: var(--surface-1); }
+.ref-table-wrap { max-height: 210px; overflow: auto; }
+.ref-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.ref-table th { position: sticky; top: 0; background: var(--surface-1); font-weight: 600; color: var(--text-muted); }
+.ref-table th, .ref-table td { padding: 2px 8px 2px 0; text-align: right; white-space: nowrap; }
+
+.ref-add > .ref-typed { flex: 1 0 100%; }
+.ref-name { flex: 1 1 170px; min-width: 0; max-width: 260px; padding: 2px 6px; font-size: 11.5px; }
+
+@media (max-width: 700px) {
+	.ref-top { grid-template-columns: minmax(0, 1fr) auto; }
+	.ref-from { grid-column: 1 / -1; grid-row: 2; }
+	.ref-opened { grid-template-columns: minmax(0, 1fr); }
+}
+.peak-none { margin: 2px 0 0; }
+
+@media (min-width: 720px) {
+	.modal-body > .peak-list,
+	.modal-body > .peak-none,
+	.modal-body > .peak-add { grid-column: 1 / -1; }
+}
+
+/* The section of them in the tree beside the chart. */
+.tpeak-glyph { flex: none; width: 14px; fill: none; stroke: var(--text-muted); stroke-width: 1.4; stroke-linecap: round; }
+.tpeak-glyph circle { fill: var(--accent); stroke: none; }
+.trow-index.is-away { cursor: default; }
+.trow-index.is-away > .tname { flex: 0 1 auto; max-width: none; color: var(--text-muted); }
+.trow-index.is-away > .tsub { flex: 1 0 auto; }
+
 /* The panel's way in: a value that is a button, sized like the fields around
    it so the row does not jump when the spacing changes. */
 .sb-summary {
@@ -9336,6 +9614,7 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	line-height: 1.5;
 	/* A shift-click has to reach the row, and on text it does not: the browser
 	   extends a selection with it instead. See rowGesture in importblocks.js. */
+	-webkit-user-select: none;
 	user-select: none;
 }
 
@@ -9781,42 +10060,40 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
    its label column from `--sim-name`, a variable set on `#sidebar` and nowhere
    else, so in a modal the whole `grid-template-columns` is invalid and the
    label falls off its input. */
+/* A row of a form: what it is called, in a column --named wide, and what is
+   set. The name takes a second line where it needs one: cut short, "Keep only
+   the 12 endpoints" was "Keep only the" and "Realisation (1-1,000)" had lost
+   the number it is there to say. */
 .pdf-row {
 	display: grid;
-	grid-template-columns: minmax(0, 92px) minmax(0, 1fr);
+	grid-template-columns: minmax(0, var(--named, 92px)) minmax(0, 1fr);
 	align-items: center;
 	gap: 6px;
 	margin-bottom: 5px;
 }
 
-/* What a run keeps, and the button that decides it: the label is a sentence
-   rather than a field name, so it takes the room and the two controls take
-   what they need. The 92-pixel label column the other rows use would ellipsise
-   "Keep only the 12 endpoints" to about "Keep only the". */
-.pdf-row.prob-keep {
-	grid-template-columns: minmax(0, 1fr) minmax(64px, auto) auto;
-}
+/* A number and what it is in, after it. */
+.pdf-row.has-unit { grid-template-columns: minmax(0, var(--named, 92px)) minmax(0, 1fr) auto; }
 
-.pdf-row.prob-keep > label { white-space: normal; }
+/* Several controls after the name, or buttons and no name: in a line, each at
+   the width it needs. */
+.pdf-row.is-line { display: flex; flex-wrap: wrap; }
+.pdf-row.is-line > label { flex: 0 0 var(--named, 92px); }
+.pdf-row.is-line > select { width: auto; max-width: 100%; }
+.pdf-row.is-line > input[type="search"] { flex: 1 1 150px; width: auto; }
 
-/* Centred in a column of its own, so it lands about where the tick boxes on
-   the rows above it do rather than against the button beside it. */
-.pdf-row.prob-keep > input[type="checkbox"] {
-	width: 14px;
-	height: 14px;
-	margin: 0;
-	justify-self: center;
-}
+/* What a run keeps: the tick, under the ticks of the rows above, and the
+   button that says which. */
+.pdf-row.prob-keep { grid-template-columns: minmax(0, var(--named, 92px)) auto minmax(0, 1fr); }
 
-.prob-endpoints { white-space: nowrap; }
+.prob-endpoints { justify-self: start; white-space: nowrap; }
 
 .pdf-row > label {
 	font-size: 12px;
-	line-height: 19px;
+	line-height: 1.35;
+	padding-block: 1px;
 	color: var(--text-secondary);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 }
 
 .pdf-row > input, .pdf-row > select, .pdf-row > textarea {
@@ -9828,6 +10105,10 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 }
 
 .pdf-row > input { text-align: right; font-variant-numeric: tabular-nums; }
+/* Words to look for, and a list, read from their start. */
+.pdf-row > input[type="search"], .pdf-row-wide > input { text-align: left; }
+/* Beside what it is about, not in the middle of the room after it. */
+.pdf-row > input[type="checkbox"] { width: 14px; height: 14px; margin: 0; padding: 0; justify-self: start; }
 .pdf-row .unit { font-size: 10px; color: var(--text-muted); }
 .pdf-row-tall { align-items: start; }
 .pdf-row-tall > label { line-height: 1.5; }
@@ -9844,7 +10125,16 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	.modal-body > .pdf-linked,
 	.modal-body > .datafile-say,
 	.modal-body > .pdf-foot,
+	.modal-body > .prob-summary,
+	.modal-body > .pdf-row ~ .hint,
 	.modal-body > .pdf-row-wide { grid-column: 1 / -1; }
+	.modal-body > .hint + .pdf-row { margin-top: 5px; }
+
+	/* A window as wide as the page has room for the names, and a number in it
+	   needs no box of six hundred pixels, with the number at the far end. */
+	.modal-wide > .modal-body { --named: 132px; }
+	.modal-wide .pdf-row > input { max-width: 180px; }
+	.modal-wide .pdf-row > input[type="search"], .modal-wide .pdf-row > select { max-width: 440px; }
 }
 .pdf-values { width: 100%; resize: vertical; font-size: 11.5px; line-height: 1.4; }
 
@@ -9966,6 +10256,8 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	border-radius: var(--radius);
 }
 
+.prob-list > .hint { margin: 0; padding: 4px 7px; }
+
 .prob-item {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
@@ -9975,6 +10267,9 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	border-bottom: 1px solid var(--border);
 }
 
+/* One that is ticked: its box, its name, and its value at the end of the row. */
+.prob-item.is-pick { grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content); align-items: center; }
+.prob-item.is-pick > input { margin: 0; }
 .prob-item:last-child { border-bottom: none; }
 .prob-item > code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prob-item > span { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -10146,6 +10441,27 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 #panel-table { align-content: start; }
 #panel-table > .toolbar { padding-bottom: 4px; }
 
+/* What is over the table is as wide as what can be seen of it (`tellSeen` in
+   app.js), and stays while a table wider than the panel is moved sideways: a
+   table of fifty nuclides is five screens wide, and Copy would be at the end of
+   the fifth. */
+#panel-table > :not(#table-body), #table-body > :not(table) {
+	position: sticky;
+	left: 0;
+	justify-self: start;
+	width: var(--seen, 100%);
+	min-width: 0;
+}
+
+/* And so does what a row is, its first column -- the time, the series, the
+   realisation -- at the panel's very edge, with a line along it for as long as
+   the numbers have been moved in under it (`is-aside`, wired in app.js). */
+#table-body > table :is(th, td):first-child { position: sticky; left: -12px; }
+#table-body > table td:first-child { z-index: 0; background: var(--surface-0); }
+#table-body > table th:first-child { z-index: 2; }
+#table-body > table tbody tr:hover td:first-child { background: var(--surface-sunken); }
+.is-aside > #table-body > table :is(th, td):first-child { box-shadow: 1px 0 0 var(--border-strong, var(--border)); }
+
 .chart-mode {
 	display: flex;
 	align-items: center;
@@ -10227,12 +10543,39 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 }
 .save-sample input { flex: none; margin: 2px 0 0; }
 .save-sample:has(input:disabled) { cursor: default; color: var(--text-muted); }
+/* What is to be in a report, each with what it is. */
+.save-parts { min-width: 0; margin: 0; padding: 0; border: 0; }
+.save-parts legend { padding: 0; font-weight: 600; font-size: 12px; }
+.save-parts .save-sample { margin-top: 7px; }
+.save-parts .hint { margin: 10px 0 0; }
+
+/* The page a report's pictures are drawn on (./src/ui/reportfile.js): out of
+   sight, as wide as there is room for on an A4, and white. */
+.paper {
+	position: fixed;
+	top: 0;
+	left: -20000px;
+	width: 820px;
+	pointer-events: none;
+}
+/* On the box in it, nearer than any theme's own light colours. */
+.paper > div { --surface-0: #fff; --surface-1: #fff; --surface-2: #fff; }
+.paper > .graph-host { height: 600px; border: 0; }
+.paper > .paper-chart { min-height: 0; border: 0; }
+.paper > .hist-view { overflow: visible; padding: 0; }
+.paper > .hist-view:has(.hist-one, .is-alone) { min-height: 460px; }
 
 /* ------------------------------------------------------------- Optimise.
    Two lists of rows, each row a line of controls that has to stay on one
    line: a wrapped row reads as two settings rather than one. */
 .opt-head { margin: 14px 0 4px; font-size: 12.5px; }
 .opt-list { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; }
+/* Twenty points of measured data are twenty rows: the variables under them
+   stay in reach. */
+.opt-list.is-long { max-height: 38vh; overflow-y: auto; }
+.opt-adds { display: flex; flex-wrap: wrap; gap: 6px; }
+.opt-how { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--text-secondary); }
+.opt-how select { width: auto; font-size: 11.5px; padding: 2px 4px; }
 .opt-row {
 	display: flex;
 	align-items: center;
@@ -10466,17 +10809,25 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
    `grid-row: 1` rather than letting it fall into the second row, where it sat
    under the chart's empty space instead of in it. */
 .hist-view {
+	position: relative;
 	grid-row: 1;
 	min-height: 0;
 	overflow: auto;
 	padding: 2px;
 }
 
+/* The one before it, while the answer for this one is on its way. */
+.hist-view.is-waiting { opacity: 0.55; }
+
 .hist-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+	grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
 	gap: 12px;
 }
+
+/* One series on its own has the whole of the place, however it was asked for. */
+.hist-grid.is-alone { flex: 1; grid-template-columns: minmax(0, 1fr); }
+.hist-grid.is-alone .hist-panel { display: flex; flex-direction: column; }
 
 .hist-panel {
 	min-width: 0;
@@ -10494,30 +10845,36 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	text-overflow: ellipsis;
 }
 
-.hist-canvas { display: block; width: 100%; height: 108px; }
+/* A picture, and over it a canvas of what is marked under the pointer. */
+.hist-plot { position: relative; height: 150px; }
+.hist-canvas, .hist-over { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.hist-canvas { cursor: crosshair; }
+.hist-over { pointer-events: none; }
 
 /* All in one: the panel takes the space the time chart would have had. It is
    the same picture of the same data, and a chart that stops a third of the way
    down the panel reads as something that failed to load. */
-.hist-view:has(.hist-one) { display: flex; flex-direction: column; }
+.hist-view:has(.hist-one), .hist-view:has(.is-alone) { display: flex; flex-direction: column; }
 .hist-one {
 	display: flex;
 	flex-direction: column;
 	flex: 1;
-	min-height: 220px;
+	min-height: 260px;
 }
 
-.hist-canvas.is-tall { flex: 1; height: auto; min-height: 180px; }
+.hist-plot.is-tall { flex: 1; height: auto; min-height: 220px; }
 
 .hist-head {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 6px;
+	gap: 6px 14px;
 	margin-bottom: 8px;
 }
 
 .hist-head label { font-size: 11px; color: var(--text-muted); }
 .hist-head select { font-size: 11.5px; padding: 2px 6px; }
+.hist-choice { display: inline-flex; align-items: center; gap: 6px; }
 
 /* The key under the overlay. Each name in its series' own colour, which is the
    only thing joining a name to an outline. */
@@ -10537,7 +10894,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 /* A scatter's panels are taller than a histogram's: a cloud of points needs
    height to have a shape at all. */
 .hist-grid.is-scatter { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-.hist-canvas.is-mid { height: 200px; }
+.hist-plot.is-mid { height: 230px; }
 
 /* The fitted line, said in words under the picture: a line nobody can quote is
    a line nobody can use. */
@@ -10553,6 +10910,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 }
 
 .scatter-line .mono { font-size: 10.5px; }
+.scatter-name { font-weight: 600; }
 
 .scatter-fit {
 	display: inline-flex;
@@ -10564,21 +10922,14 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 
 .scatter-fit input { margin: 0; }
 
-.hist-key-item { white-space: nowrap; }
-.hist-key-item::before { content: '\2014\00a0'; }
-.hist-key-item.c0 { color: var(--series-1); }
-.hist-key-item.c1 { color: var(--series-2); }
-.hist-key-item.c2 { color: var(--series-3); }
-.hist-key-item.c3 { color: var(--series-4); }
-.hist-key-item.c4 { color: var(--series-5); }
-.hist-key-item.c5 { color: var(--series-6); }
-.hist-key-item.c6 { color: var(--series-7); }
-.hist-key-item.c7 { color: var(--series-8); }
+/* A swatch in the colour and pattern of the line, the name in the text's. */
+.hist-key-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--text-secondary); }
 
 .hist-stats {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 2px 10px;
+	margin-top: 4px;
 	font-size: 10px;
 	color: var(--text-secondary);
 }
@@ -10681,7 +11032,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	min-width: 0;
 }
 .fit-spec > input { margin: 0; flex: none; }
-.fit-spec > code { overflow-wrap: anywhere; user-select: text; }
+.fit-spec > code { overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .fit-by { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; }
 .fit-go { flex: none; padding: 2px 10px; font-size: 11.5px; }
 .fit-table {
@@ -10717,6 +11068,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	font-size: 10px;
 	color: var(--text-muted);
 	overflow-wrap: anywhere;
+	-webkit-user-select: text;
 	user-select: text;
 	min-width: 0;
 }
@@ -10728,20 +11080,37 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .fit-row > .fit-num:not(.is-key) { color: var(--text-secondary); }
 
 /* --- categories ---------------------------------------------------------- */
-.cat-list { display: grid; gap: 4px; margin: 6px 0; }
-.cat-row {
+.cat-list {
 	display: grid;
 	grid-template-columns: 18px minmax(70px, 1fr) minmax(90px, 1.3fr) auto auto auto 70px 70px 74px 22px 22px 22px;
-	gap: 5px;
+	gap: 4px 5px;
+	margin: 6px 0;
+}
+.cat-row {
+	display: grid;
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
 	align-items: center;
 	font-size: 11px;
 }
+/* Each in its own column, whatever the row leaves out: a time that is asked for
+   only where a value at a time is, a second number only after `between`. */
+.cat-row:not(.cat-other) > :nth-child(6) { grid-column: 6; }
+.cat-row:not(.cat-other) > :nth-child(7) { grid-column: 7; }
+.cat-row:not(.cat-other) > :nth-child(8) { grid-column: 8; }
+.cat-row:not(.cat-other) > :nth-child(9) { grid-column: 9; }
+.cat-row:not(.cat-other) > :nth-child(10) { grid-column: 10; }
+.cat-row:not(.cat-other) > :nth-child(11) { grid-column: 11; }
+.cat-row:not(.cat-other) > :nth-child(12) { grid-column: 12; }
 .cat-row.is-out { opacity: 0.55; }
 .cat-row input[type="text"], .cat-row select { min-width: 0; padding: 2px 5px; font-size: 11px; }
 .cat-row [hidden] { display: none !important; }
 .cat-count { text-align: right; color: var(--text-secondary); }
-.cat-other { grid-template-columns: 18px minmax(70px, 1fr) minmax(0, 6fr) 74px; color: var(--text-muted); }
+.cat-other { color: var(--text-muted); }
+.cat-other > :nth-child(3) { grid-column: 3 / 9; }
+.cat-other > :nth-child(4) { grid-column: 9; }
 .cat-span { font-size: 10.5px; }
+.cat-add { margin: 6px 0 10px; }
 
 /* --- the tornado ---------------------------------------------------------- */
 .tor-table { margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
@@ -10867,10 +11236,11 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	margin: 2px 0 0; color: var(--text-muted); font-size: 0.86em; line-height: 1.35;
 }
 
-/* A shape's label, in as many lines as it takes. */
-.shape-label {
-	width: 100%; box-sizing: border-box; resize: vertical;
-	font: inherit; line-height: 1.4; padding: 6px 8px;
+/* The times the equations switch at that the solver has not been told of:
+   under the box they would go into, in line with it. */
+.sim-corners {
+	margin: -1px 25px 5px calc(var(--sim-name) + 8px); color: var(--text-secondary);
+	font-size: 0.86em; line-height: 1.4; overflow-wrap: anywhere;
 }
 
 /* =======================================================================
@@ -11070,7 +11440,8 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
    it, in rows that wrap as wholes. */
 .scene-view { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; gap: 2px; }
 .scene-wrap { position: relative; flex: 1 1 auto; min-height: 0; }
-.scene-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+/* A finger drawn sideways reads the shapes it goes over; up and down it is the page's. */
+.scene-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: pan-y; }
 /* A picture in three dimensions is taken hold of and turned. A finger drawn
    up or down it still scrolls the page it is on; one drawn across turns it. */
 .scene-canvas.is-space { cursor: grab; touch-action: pan-y; outline: none; }
@@ -11091,6 +11462,9 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	font-size: 12px;
 	color: var(--text-secondary);
 }
+/* On as many lines as a narrow part of a page needs, or Save and the cut are
+   past the edge of it, where nothing can be pressed. */
+.scene-bar > .holdings-row { flex-wrap: wrap; row-gap: 2px; min-width: 0; }
 .scene-bar select { height: 26px; padding: 1px 4px; font-size: 12px; }
 .scene-bar select[hidden] { display: none; }
 .scene-bar .holdings-time { width: clamp(90px, 18vw, 240px); }
@@ -11321,6 +11695,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .appd-page.is-on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .appd-page.is-on:hover:not(:disabled) { border-color: var(--accent-hover); }
 .appd-page-add { padding: 3px 9px; }
+.appd-whole { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .appd-status { font-size: 12px; }
 .appd-status.is-warn { color: var(--warn); }
 
@@ -11388,7 +11763,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .appd-item.has-problem .app-part { border-color: var(--danger); border-style: dashed; }
 .appd-item.is-moving, .appd-item.is-resizing { z-index: 3; opacity: 0.9; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2); }
 .appd-item.is-moving { cursor: grabbing; }
-.appd-part-body { height: 100%; pointer-events: none; user-select: none; }
+.appd-part-body { height: 100%; pointer-events: none; -webkit-user-select: none; user-select: none; }
 .appd-badge {
 	position: absolute;
 	top: -9px;
@@ -12720,11 +13095,356 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 [data-app-theme="art-deco"] .app-run-bar { border-bottom: 1px solid rgba(212, 175, 55, 0.6); box-shadow: 0 3px 0 -1px var(--surface-0), 0 4px 0 -1px rgba(212, 175, 55, 0.45); }
 [data-app-theme="art-deco"] button:not(.app-tab, .app-run-page) { text-transform: uppercase; letter-spacing: 0.16em; font-size: 11px; border-color: var(--border-strong); }
 
+/* --- a small window: the editor on a phone ----------------------------------
+
+   `is-compact` is set on the root by ../src/ui/compact.js, which says when a
+   window is a small one: the rules below are keyed on that class rather than
+   on widths of their own, so the page and the script cannot come to disagree.
+
+   The panel stops being a column of its own, the bars over the work become
+   rows that slide sideways, and what is only prose goes. A phone upright is
+   narrow and has the height; on its side it is the other way round, and there
+   the panel takes room beside the work instead of lying over it: the block at
+   the end. */
+
+/* On a window with room the header's controls are the header's own. */
+.head-strip { display: contents; }
+
+/* A row that slides. No scroll bar: a phone draws none until one is moving,
+   and on a desk it would take a third of the row's height. The end that runs
+   on is faded instead (`slide` in compact.js). */
+.is-compact :is(.head-strip, .tabs, #status, .canvas-bar-sets, .breadcrumb, .panel-bars > .toolbar,
+	.pick-bar, .chart-settings, #panel-table > .toolbar) {
+	flex-wrap: nowrap;
+	overflow-x: auto;
+	overflow-y: hidden;
+	overscroll-behavior-x: contain;
+	scrollbar-width: none;
+	--fade: 26px;
+}
+.is-compact :is(.head-strip, .tabs, #status, .canvas-bar-sets, .breadcrumb, .panel-bars, .panel-bars > .toolbar,
+	.pick-bar, .chart-settings, #panel-table > .toolbar)::-webkit-scrollbar { display: none; }
+
+.is-compact .runs-on-after { mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent); }
+.is-compact .runs-on-before { mask-image: linear-gradient(to left, #000 calc(100% - var(--fade)), transparent); }
+.is-compact .runs-on-before.runs-on-after {
+	mask-image: linear-gradient(to right, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
+}
+
+/* The header: the name with Run at the end of the row, and under it the rest.
+   Undo and redo come first of that rest, where they are in sight before the
+   row is moved. */
+.is-compact header { gap: 5px 8px; padding: 6px 10px; }
+.is-compact .head-strip {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	order: 2;
+	flex: 1 1 100%;
+	min-width: 0;
+	/* Room for a focus ring, which the row would cut off. */
+	margin: 0 -3px;
+	padding: 2px 3px;
+}
+.is-compact .head-strip > * { flex: none; }
+.is-compact .head-strip > .tool-history,
+.is-compact .head-strip > .warn-badge { order: -1; }
+.is-compact .head-strip > select { max-width: 17ch; }
+.is-compact header > .engine-choice { max-width: 11em; }
+
+/* The panel's own button is the first of the tabs, and is drawn as one: open,
+   it has the colour of the panel under it, and the open tab gives its look up
+   while the panel lies over what it shows. */
+.is-compact main { position: relative; grid-template-columns: 0 minmax(0, 1fr); }
+.is-compact main > #workspace { grid-column: 2; }
+.is-compact main > .pane-split {
+	grid-column: 1;
+	position: absolute;
+	z-index: 26;
+	top: 0;
+	left: 0;
+	height: 36px;
+	padding: 5px 0 0 6px;
+	background: var(--surface-1);
+	box-shadow: inset 0 -1px 0 var(--border);
+}
+.is-compact .pane-grip { display: none; }
+.is-compact .pane-split .pane-toggle {
+	position: static;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: auto;
+	height: 31px;
+	padding: 0 11px;
+	transform: none;
+	opacity: 1;
+	border: 1px solid transparent;
+	border-bottom: none;
+	border-radius: var(--radius) var(--radius) 0 0;
+	background: transparent;
+	color: var(--text-secondary);
+	font-size: inherit;
+}
+.is-compact .pane-split .pane-toggle[aria-expanded="true"] {
+	background: var(--surface-1);
+	border-color: var(--border);
+	color: var(--text-primary);
+	font-weight: 600;
+}
+
+/* The tabs, after it. The line under them is drawn inside the row, since what
+   overlaps the row's own border is cut off where the row slides. */
+.is-compact .tabs {
+	height: 36px;
+	align-items: flex-end;
+	margin-left: var(--panel-tab, 92px);
+	padding: 5px 8px 0 0;
+	border-bottom: 0;
+	box-shadow: inset 0 -1px 0 var(--border);
+}
+.is-compact .tab { flex: none; height: 31px; margin-bottom: 0; padding: 0 11px; }
+.is-compact .tabs > .spacer { display: none; }
+.is-compact .tab-help { margin-left: 0; }
+.is-compact .is-covered .tab[aria-selected="true"] {
+	background: transparent;
+	border-color: transparent;
+	color: var(--text-secondary);
+	font-weight: inherit;
+}
+
+/* The panel over the work. It scrolls as a whole: there is not the height for
+   each of its parts to have a share of it. The tree has less than half of what
+   is seen, so that what Information says first of the block picked in it, its
+   equation, is seen under it. */
+.is-compact #sidebar {
+	position: absolute;
+	z-index: 25;
+	top: 36px;
+	bottom: 0;
+	left: 0;
+	width: min(100%, 420px);
+	padding: 10px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.is-compact #sidebar[hidden] { display: none; }
+.is-compact #sb-top { flex: none; max-height: none; overflow: visible; }
+.is-compact #sb-top .panel-section { padding-bottom: 4px; margin-bottom: 6px; }
+.is-compact .rail-blocks { flex: 1 0 auto; min-height: max(220px, 42%); }
+.is-compact .rail-info { flex: 0 0 auto; }
+.is-compact .rail-info > .info-body { flex: none; overflow: visible; }
+.is-compact .rail-split { display: none; }
+
+/* The work itself. */
+.is-compact .panel { padding: 6px; }
+.is-compact :is(.graph-help, .appd-status:not(.is-warn)) { display: none; }
+.is-compact #panel-build, .is-compact #panel-chart { gap: 6px; }
+.is-compact .draft-offer { flex-wrap: wrap; gap: 6px 8px; margin: 6px 6px 0; }
+.is-compact .draft-offer .draft-what { flex: 1 1 100%; }
+.is-compact #workspace > #error { margin: 6px 6px 0; max-height: min(30vh, 180px); }
+.is-compact .problem { grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 2px 8px; }
+.is-compact .problem-msg { grid-column: 1 / -1; }
+
+/* The bar over the diagram: its buttons in one row, and its (i) and × at the
+   end of it, which stay. */
+.is-compact .canvas-bar { top: 6px; left: 6px; right: 6px; max-width: none; flex-wrap: nowrap; }
+.is-compact .canvas-bar-sets { flex: 1 1 0; }
+.is-compact .canvas-bar-set { flex: none; flex-wrap: nowrap; }
+.is-compact .canvas-bar-end { align-self: center; }
+/* Swept sideways a button moves the row; pulled down, it is a block. */
+.is-compact .canvas-bar-drag { touch-action: pan-x; }
+
+/* The bars over the chart and the table: a row each, whose parts do not break
+   within themselves either. */
+.is-compact :is(.panel-bars > .toolbar, .pick-bar, .chart-settings, #panel-table > .toolbar) > * { flex: none; }
+.is-compact :is(.pick-chips, .pick-tools, .cs-group, .chart-mode, .table-settings) { flex-wrap: nowrap; }
+.is-compact .pick-bar { padding: 5px 0; }
+.is-compact .chart-settings { padding: 0 0 3px; }
+/* Each row as high as what is in it: one that slides has no least height of
+   its own, and the table under these took theirs. */
+.is-compact #panel-table { grid-auto-rows: max-content; }
+/* A name on as many rows as it needs, or it would leave no room for a number. */
+.is-compact #table-body > table :is(th, td):first-child { left: -6px; }
+.is-compact #table-body > table { width: max-content; }
+.is-compact #table-body > table td:first-child { max-width: calc(var(--seen, 100vw) * 0.42); white-space: normal; overflow-wrap: anywhere; }
+.is-compact .chart-stack, .is-compact .chart-root { min-height: 120px; }
+.is-compact .chart-stack:not([data-panels="1"]) > .chart-panel { min-height: 150px; }
+.is-compact .chart-shell { padding: 6px; }
+
+/* The lists of the Index lists tab: what makes one, side by side. */
+.is-compact .ix-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.is-compact .ix-side > :not(.ix-new) { grid-column: 1 / -1; }
+
+/* The App designer's pages and scenes wrap one by one and not as two blocks,
+   which left its (i) alone on a row. */
+.is-compact .appd-toolbar { gap: 6px 4px; }
+.is-compact .appd-toolbar > .appd-pages { display: contents; }
+
+/* The line of facts under it all, and the run's progress only while it runs. */
+.is-compact footer { min-height: 26px; gap: 8px; padding: 3px 10px; }
+.is-compact footer #status { white-space: nowrap; }
+.is-compact footer #status > * { flex: none; }
+.is-compact .foot-progress:not(.is-on) { display: none; }
+.is-compact .foot-progress progress { width: 84px; }
+
+/* A window over it: nearly all of the page, since beside it there is nothing
+   to be seen of what it is about. */
+.is-compact .modal { width: calc(100vw - 16px); max-width: none; max-height: min(900px, calc(100dvh - 16px)); }
+.is-compact .modal.ask { width: min(440px, calc(100vw - 16px)); }
+.is-compact .modal-head { padding: 9px 10px 8px 12px; }
+.is-compact .modal-body { padding: 12px; }
+/* The text of a log leaves the buttons under it in sight. */
+.is-compact .modal:not(.is-expanded) .runlog { max-height: max(110px, 100dvh - 330px); }
+
+/* Upright there is no width for a table of six columns or for a row of a dozen
+   controls. A table is moved sideways within itself, and what its rows are
+   stays; a row of controls takes the lines it needs. */
+@media (max-width: 640px) {
+	.opt-table { display: block; overflow-x: auto; }
+	.opt-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: var(--surface-1); }
+	.sens-table, .gsa-table { overflow-x: auto; }
+	.sens-table.is-wide > :is(.sens-head, .sens-row) { width: 660px; }
+	.sens-table.is-dist > :is(.sens-head, .sens-row) { width: 740px; }
+	.gsa-table > :is(.sens-head, .sens-row) { width: max(100%, 110px + var(--gsa-cols, 2) * 88px); }
+	:is(.sens-table, .gsa-table) > .sens-row > code { position: sticky; left: 0; z-index: 1; padding-block: 2px; background: var(--surface-1); }
+	.tor-head, .tor-row { grid-template-columns: minmax(0, 1.4fr) 52px minmax(0, 1.4fr) 52px; }
+	.dist-pct { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+	.dist-calc-row { grid-template-columns: minmax(0, 1fr) 90px 14px; }
+	.dist-calc-row > :last-child { grid-column: 1 / -1; }
+	.cat-list { grid-template-columns: minmax(0, 1fr); }
+	.cat-row, .opt-row { display: flex; flex-wrap: wrap; }
+	.cat-row { gap: 5px; padding: 6px 0; }
+	.cat-row:not(.cat-other) { border-bottom: 1px solid var(--border); }
+	.cat-other > .cat-span { flex: 1 1 60%; }
+	.cat-row > .cat-label { flex: 1 1 70%; }
+	.cat-row > .cat-output { flex: 1 1 40%; }
+	.cat-row > .cat-value { flex: 1 1 60px; }
+	.cat-row > .cat-count { flex: 1 1 auto; }
+	.cat-row > .cat-count:empty { flex-basis: 0; }
+	.save-cols { grid-template-columns: minmax(0, 1fr); }
+	/* A series of saved times: the kind of it, and under that its numbers. */
+	.ot-row { flex-wrap: wrap; }
+	.ot-kind { flex: 1 1 60%; }
+	.ot-kind ~ .ot-field, .ot-times { order: 1; }
+	.ot-times { flex: 1 1 100%; }
+	/* The nuclides: a threshold's name over its choices, and the elements by
+	   their symbols alone, which leaves their isotopes the room. */
+	.np-threshold-label:not(.np-hide) { flex: 1 1 100%; flex-wrap: wrap; }
+	.np-threshold { flex: 1 1 220px; min-width: 0; }
+	.np-cols { grid-template-columns: 96px minmax(0, 1fr); }
+	.np-el { grid-template-columns: 20px 24px minmax(0, 1fr); }
+	.np-el-name { display: none; }
+	.np-el-count { text-align: right; }
+	.np-head { flex-wrap: wrap; gap: 0 8px; }
+	.np-nuc { grid-template-columns: auto minmax(0, 62px) minmax(0, 84px) minmax(0, 1fr) auto; }
+	.imp-foot { flex-wrap: wrap; }
+	.imp-into { flex: 1 1 100%; }
+	.imp-into > select { flex: 1 1 0; min-width: 0; }
+	/* The two lists one over the other, with what moves between them between them. */
+	.dual { grid-template-columns: minmax(0, 1fr); }
+	.dual-tree { height: 170px; }
+	.dual-moves { flex-direction: row; }
+	.dual-move { rotate: 90deg; }
+	.save-kind:not(.is-on, .is-off) > .save-kind-why, .save-how > .hint:first-child { display: none; }
+	/* What the foot of a window says, over its buttons and not beside them. */
+	.pdf-foot { flex-wrap: wrap; justify-content: flex-end; }
+	.pdf-foot > .pdf-note { flex: 1 1 100%; }
+}
+
+/* On its side a phone has width to spare and no height: the panel stands
+   beside the work, and every bar gives up what it can. */
+@media (min-width: 641px) {
+	.is-compact main.has-drawer { grid-template-columns: min(330px, 42%) minmax(0, 1fr); }
+	.is-compact main.has-drawer > :is(#sidebar, .pane-split) { width: min(330px, 42%); }
+	.is-compact main.has-drawer > #sidebar { border-right: 1px solid var(--border); }
+	.is-compact main.has-drawer .tabs { margin-left: 0; padding-left: 8px; }
+	.is-compact .head-strip { order: 0; flex: 1 1 0; }
+	.is-compact .brand { flex: 0 1 auto; max-width: 30%; }
+	.is-compact .brand-about { display: none; }
+	.is-compact header { padding-block: 3px; }
+	.is-compact :is(main > .pane-split, .tabs) { height: 32px; padding-top: 3px; }
+	.is-compact :is(.tab, .pane-split .pane-toggle) { height: 29px; }
+	.is-compact #sidebar { top: 32px; }
+	.is-compact footer { min-height: 21px; padding-block: 0; }
+	.is-compact .draft-offer { flex-wrap: nowrap; padding-block: 4px; }
+	.is-compact .draft-offer .draft-what { flex: 1 1 auto; }
+	.is-compact .graph-blank > span { display: none; }
+	/* The three bars over the chart are one row, until the drawer of lines is
+	   opened from it, which takes the width. */
+	.is-compact .panel-bars:not(:has(.pick-drawer:not([hidden]))) {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		overflow-x: auto;
+		overflow-y: hidden;
+		overscroll-behavior-x: contain;
+		scrollbar-width: none;
+		--fade: 26px;
+	}
+	.is-compact .panel-bars:not(:has(.pick-drawer:not([hidden]))) > * {
+		flex: none;
+		padding: 0;
+		overflow: visible;
+		white-space: nowrap;
+	}
+	.is-compact .panel-bars:has(.pick-drawer:not([hidden])) { max-height: 60vh; overflow-y: auto; }
+	/* A window with lists in it scrolls as a whole, and each list has the
+	   height to be read. */
+	.is-compact .np-cols { height: 190px; }
+	.is-compact .dual-tree { height: 180px; }
+	.is-compact .imp-pane { min-height: 0; max-height: none; overflow: visible; }
+	.is-compact .imp-tools { position: static; }
+	.is-compact .imp-plan { position: sticky; top: 0; }
+	/* So does the App designer, with a page or a scene worth drawing on. */
+	.is-compact #panel-app { grid-template-rows: auto minmax(260px, 1fr); overflow: hidden auto; }
+	.is-compact .chart-shell { gap: 2px; padding: 4px 6px; }
+	.is-compact .chart-stack, .is-compact .chart-root { min-height: 0; }
+	/* The legend is a row too, and leaves the lines out that have their names
+	   at their ends (`legendRepeats` in app.js). */
+	.is-compact .chart-shell > .legend { flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; padding-top: 3px; }
+	.is-compact .chart-shell > .legend > * { flex: none; }
+	.is-compact .legend.is-said > .legend-line,
+	.is-compact .legend.is-said:not(:has(> :not(.legend-line, [hidden]))) { display: none; }
+}
+
+/* What is pressed with a finger: a little higher, and no mark of a pointer
+   left behind on a menu that has opened under one. */
+@media (pointer: coarse) {
+	.trow { padding-block: 5px; }
+	.menu-item { padding-block: 8px; }
+	.matrix-zoom-hint { display: none; }
+	/* Held still it is a right-click there, and marks no text on the way. */
+	.trow, .legend, .pick-chip, .tab, .matrix, #table-body { -webkit-user-select: none; user-select: none; }
+	.trow, .legend, .pick-chip, .tab, .matrix, #table-body, .graph-host, .chart-canvas, .hist-plot { -webkit-touch-callout: none; }
+}
+@media (hover: none) {
+	/* The keys and the wheel that do the same. */
+	.menu-hint { display: none; }
+	.menu-item:hover:not(:disabled, :focus-visible, .is-open) { background: transparent; color: inherit; }
+}
+
+/* A finger that has opened a menu and still rests on it marks no word there:
+   see `longPresses` in ../src/ui/touch.js. */
+.is-resting { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+/* A gesture on the canvas is the canvas's own, by finger too: one moves the
+   view, two bring it closer (../src/ui/graph.js). On a chart one finger reads
+   the lines and two zoom (../src/ui/chart.js), and up and down it is still the
+   page's where there is more to scroll to: a stack of panels, an app's page. */
+.graph-svg { touch-action: none; }
+.chart-canvas, .hist-plot, .profile-canvas { touch-action: pan-y; }
+.chart-stack[data-panels="1"] > .chart-panel > .chart-canvas { touch-action: none; }
+
 /* A phone: one column, the parts in reading order at the heights they have
    -- inside a panel or a tab too, which is as tall as what it holds stacked
    (`--stack`, from `stackedRows` in ./src/ui/appwidgets.js). */
 @media (max-width: 640px) {
 	.app-run-bar, .app-run-pages { padding-left: 16px; padding-right: 16px; }
+	/* The buttons are on a line of their own, under the title: nothing before
+	   them, and no room kept for a status with nothing to say. */
+	.app-run-bar > .spacer { display: none; }
+	.app-run-status:empty { position: absolute; }
 	.app-run-body { padding: 12px 16px 24px; }
 	.app-run-grid, .app-run-grid .app-inner-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
 	.app-run-grid .app-item { grid-column: 1 / -1 !important; grid-row: auto / span var(--stack, var(--h, 2)) !important; }

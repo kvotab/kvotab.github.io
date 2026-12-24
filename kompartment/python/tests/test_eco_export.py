@@ -349,7 +349,7 @@ class ReadBack(unittest.TestCase):
         for key in ('far-field pathway:Idle', 'waste package:Canisters', 'event:Quake', 'transfer:Discharge',
                     'transfer:Shared', 'parameter:per_transfer', 'expression:Ends', 'function:Zero',
                     'expression:Reads_that', 'distribution:k', 'distribution:Kd', 'correlation group:grouped',
-                    'correlation:1 pair(s)'):
+                    'correlation:1 pair(s)', 'derived numbers:1 number(s)', 'limits and measured data:2 of them'):
             self.assertIn(key, skipped)
         self.assertTrue(any(w.startswith('The diagram is this tool’s own and is not written (its layout)')
                             for w in out.report.warnings))

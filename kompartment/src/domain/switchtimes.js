@@ -34,7 +34,7 @@
  * twice is how the two come to disagree.
  */
 
-import { constantValue } from './transport.js';
+import { constantValue, scenarioDims } from './transport.js';
 import { qualifiedName } from './systems.js';
 import { failureOf, failureTimeKeys } from './wastepackage.js';
 import { timingOf } from './disruption.js';
@@ -55,15 +55,23 @@ export function declaredSwitchTimes(project) {
  * The ends of the run are not breaks: the solver starts and stops there
  * anyway. Duplicates go, because two names for the same year are one corner.
  *
+ * A run may be of other values than the model's: a realisation draws the year
+ * a cap fails at, a tornado swings it, an optimiser moves it. `set` says what
+ * this run has a parameter at. Read off the model instead, the solver was
+ * restarted at the model's own year in every realisation and stepped over the
+ * drawn one, and a source open for five years was released in none of them.
+ *
+ * @param {(name: string) => number|null} [set]  a parameter's value in this
+ *   run, by qualified name; null for the model's own
  * @returns {number[]} strictly inside (start, end), ascending
  */
-export function switchTimes(project) {
+export function switchTimes(project, set = null) {
 	const sim = project?.simulation ?? {};
 	const start = Number(sim.start_time ?? 0);
 	const end = Number(sim.end_time ?? 0);
 	const out = new Set();
 	for (const entry of declaredSwitchTimes(project)) {
-		const v = resolveSwitchTime(project, entry);
+		const v = resolveSwitchTime(project, entry, set);
 		if (v == null) continue;
 		if (!(v > start) || !(v < end)) continue;
 		out.add(v);
@@ -74,7 +82,7 @@ export function switchTimes(project) {
 	// step's accuracy and nothing else. See ./wastepackage.js.
 	for (const w of project?.waste_packages ?? []) {
 		for (const key of failureTimeKeys(failureOf(w))) {
-			const v = resolveSwitchTime(project, w[key]);
+			const v = resolveSwitchTime(project, w[key], set);
 			if (v == null || !(v > start) || !(v < end)) continue;
 			out.add(v);
 		}
@@ -87,7 +95,7 @@ export function switchTimes(project) {
 		const timing = timingOf(d);
 		const keys = timing === 'at' ? ['at'] : timing === 'poisson' ? ['from', 'until'] : [];
 		for (const key of keys) {
-			const v = resolveSwitchTime(project, d[key]);
+			const v = resolveSwitchTime(project, d[key], set);
 			if (v == null || !(v > start) || !(v < end)) continue;
 			out.add(v);
 		}
@@ -96,7 +104,7 @@ export function switchTimes(project) {
 }
 
 /** One entry: a number, or the name of something that comes to one. */
-export function resolveSwitchTime(project, entry) {
+export function resolveSwitchTime(project, entry, set = null) {
 	if (typeof entry === 'number') return Number.isFinite(entry) ? entry : null;
 	const name = String(entry ?? '').trim();
 	if (!name) return null;
@@ -104,7 +112,7 @@ export function resolveSwitchTime(project, entry) {
 	if (/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(name)) return Number(name);
 	const found = findByName(project, name);
 	if (!found) return null;
-	const v = constantValue(project, found.block, found.kind);
+	const v = constantValue(project, found.block, found.kind, new Set(), set);
 	return Number.isFinite(v) ? v : null;
 }
 
@@ -115,6 +123,15 @@ function findByName(project, name) {
 		if (b) return { block: b, kind };
 	}
 	return null;
+}
+
+/**
+ * The index lists a named block holds a value for each index of. Not the
+ * scenarios': of those a run has one, and the block one value in it.
+ */
+function listsOf(project, name) {
+	const scenarios = new Set(scenarioDims(project));
+	return (findByName(project, name)?.block.index_lists ?? []).filter((l) => !scenarios.has(l));
 }
 
 /**
@@ -138,12 +155,16 @@ export function switchTimeProblems(project) {
 		if (!written) continue;
 		const v = resolveSwitchTime(project, entry);
 		if (v == null) {
+			const lists = listsOf(project, written);
 			out.push({
 				name: null,
 				field: 'switch times',
-				message: `'${written}' is not a switch time. It has to be a number, or the `
-					+ 'name of a parameter or expression that comes to one before the run '
-					+ 'starts — a time that depends on the state cannot be known in advance.',
+				message: lists.length
+					? `'${written}' is not a switch time: it holds a value for each of ${lists.join(' and ')}, and a `
+						+ 'switch time is one. Write the times as numbers, or take the index list off the block.'
+					: `'${written}' is not a switch time. It has to be a number, or the `
+						+ 'name of a parameter or expression that comes to one before the run '
+						+ 'starts — a time that depends on the state cannot be known in advance.',
 			});
 			continue;
 		}

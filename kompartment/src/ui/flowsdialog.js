@@ -31,6 +31,15 @@ import { accountAt, groupAccount, groupingLevels, OUTSIDE } from '../sim/flows.j
  */
 const MOST_BOXES = 40;
 
+/**
+ * How wide the two pictures are drawn, in their own units: what the window
+ * gives them, up to this, so that on a phone their words are the size of the
+ * words round them. Wider than this they are drawn larger.
+ */
+const WIDEST = 880;
+const NARROWEST = 330;
+const widthIn = (host) => Math.max(NARROWEST, Math.min(WIDEST, host.clientWidth || WIDEST));
+
 /** The layers the chart stacks one by one, the rest added up into one. */
 const MOST_LAYERS = 8;
 
@@ -177,8 +186,8 @@ export function openFlowsDialog({ timeUnit = '', unit = '', onFamily, stale = fa
 				// Null where the places are counted in more than one unit.
 				const u = a.unit === undefined ? unit : a.unit;
 				summaryHost.replaceChildren(...summary(now, u));
-				pictureHost.replaceChildren(flowPicture(now, tones));
-				chartHost.replaceChildren(stackChart(g, state.k, timeUnit, u, tones));
+				pictureHost.replaceChildren(flowPicture(now, tones, widthIn(pictureHost)));
+				chartHost.replaceChildren(stackChart(g, state.k, timeUnit, u, tones, widthIn(chartHost)));
 				tableHost.replaceChildren(routesTable(now, u));
 			};
 			paint();
@@ -235,8 +244,7 @@ function summary(now, unit) {
  * The flow diagram: places in columns, the account's other ends at its sides,
  * a band per route as wide as what it carried.
  */
-function flowPicture(now, tone) {
-	const W = 880;
+function flowPicture(now, tone, W) {
 	const PAD = 8;
 	const NODE = 12;
 	const GAP = 14;
@@ -449,8 +457,7 @@ export function firstTimePastZero(times) {
  * Where it is over the whole run: each compartment's inventory, stacked, and
  * what has left and decayed on top; a line at the time shown.
  */
-function stackChart(a, k, timeUnit, unit, tone) {
-	const W = 880;
+function stackChart(a, k, timeUnit, unit, tone, W) {
 	const H = 220;
 	const L = 64;
 	const R = 12;
@@ -516,9 +523,13 @@ function stackChart(a, k, timeUnit, unit, tone) {
 		? Array.from({ length: Math.floor(Math.log10(hi)) - Math.ceil(Math.log10(lo)) + 1 },
 			(_, i) => 10 ** (Math.ceil(Math.log10(lo)) + i))
 		: [a.t[0], (a.t[0] + hi) / 2, hi];
-	for (const v of ticks) {
+	// Every so many of them lettered, where the numbers would run together: the
+	// last always, and back from it.
+	const every = Math.max(1, Math.ceil((ticks.length * 46) / plotW));
+	for (const [i, v] of ticks.entries()) {
 		const x = xOf(v);
 		g.append(svg('line', { class: 'flows-tick', x1: x, y1: H - B, x2: x, y2: H - B + 4 }));
+		if ((ticks.length - 1 - i) % every) continue;
 		// A label at the right-hand end ends there rather than running off it.
 		const end = x > W - R - 24;
 		const text = svg('text', { class: 'flows-tick-label', x, y: H - B + 15, 'text-anchor': end ? 'end' : 'middle' });

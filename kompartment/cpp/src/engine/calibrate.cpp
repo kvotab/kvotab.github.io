@@ -160,6 +160,14 @@ Json calibrate(std::shared_ptr<const Project> project, const CalibrateOptions& o
     std::vector<double> before;
     for (const Variable& v : vars) before.push_back(P[v.slot]);
     std::optional<std::vector<double>> last;
+    // The times the targets name, reported by every run of the search beside the model's own:
+    // what was measured in year 33 is set against year 33, not against whichever output time is
+    // nearest it.
+    std::vector<double> also_at;
+    for (const Json& t : targets) {
+        const Json* when = pd_prop(t, "when");
+        if (!(when && (*when == "peak" || *when == "end"))) also_at.push_back(pd_to_number(pd_prop(t, "time")));
+    }
     // The series a run of this system reports, described at the first run that finishes and
     // handed to every later one (they never change with the parameters' values).
     std::shared_ptr<const OutputIndex> outs;
@@ -170,6 +178,7 @@ Json calibrate(std::shared_ptr<const Project> project, const CalibrateOptions& o
         try {
             RunOptions run;
             run.on_grid = true;
+            run.also_at = also_at;
             Results res = run_project(project, sys, run);
             if (!outs) outs = index_outputs(outputs_of(*sys, *project));
             res.share_outputs(outs);

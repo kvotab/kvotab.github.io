@@ -125,6 +125,14 @@ def _js_round(x: float) -> float:
     return float(r + 1 if x - r >= 0.5 else r)
 
 
+def _percentile_name(p: float) -> str:
+    """A percentile by its name, from the probability: ``5th``, ``2.5th``, ``1st``."""
+    percent = _js_round(p * 1e6) / 1e4
+    teen = 11 <= percent % 100 <= 13
+    end = 'th' if teen else {1: 'st', 2: 'nd', 3: 'rd'}.get(percent % 10, 'th')
+    return js_string(percent) + end
+
+
 def _gt(v: Any, n: float) -> bool:
     """``v > n``, which is false for anything that is not a number."""
     x = _number(v)
@@ -442,9 +450,8 @@ def probabilistic_log_lines(prob: Any) -> List[str]:
         out.append(f"  seed: {_s(_get(s, 'seed'))}, sampling: "
                    f"{'independent draws' if _get(s, 'latin') is False else 'Latin hypercube'}")
     else:
-        low = js_string(_js_round(_number(_get(tornado, 'low')) * 100))
-        high = js_string(_js_round(_number(_get(tornado, 'high')) * 100))
-        out.append(f'  swung to the {low}th and {high}th percentiles')
+        low, high = (_percentile_name(_number(_get(tornado, key))) for key in ('low', 'high'))
+        out.append(f'  swung to the {low} and {high} percentiles')
     plan = _get(prob, 'plan')
     out.append(f"  sampled inputs: {_s(_nz(_get(s, 'sampled'), _nz(_length(plan), '?')))}")
     if _truthy(_get(s, 'correlated')):

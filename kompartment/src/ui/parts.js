@@ -10,6 +10,22 @@
  */
 
 /**
+ * A field that keeps what is typed as it is typed. A phone's keyboard begins
+ * the first word with a capital and puts one of its own in the place of a word
+ * it does not know, and what is typed here is names, equations and numbers:
+ * `doseCoeff` came out as another block. Every one-line box is made so (`el`),
+ * and the boxes of many lines that hold no prose are.
+ */
+export const asTyped = (field) => {
+	field.setAttribute?.('autocapitalize', 'none');
+	field.setAttribute?.('autocorrect', 'off');
+	return field;
+};
+
+/** The kinds of `input` that take text. */
+const TEXT = new Set([undefined, 'text', 'search']);
+
+/**
  * One DOM element, with properties and children: the helper every panel is
  * built from. Here, once -- it used to be pasted into fifteen files, byte for
  * byte, and a fix to it would have been fifteen fixes.
@@ -27,6 +43,7 @@ export const el = (tag, props = {}, ...kids) => {
 		if (k.includes('-')) attrs[k] = props[k];
 	}
 	const n = Object.assign(document.createElement(tag), props);
+	if (tag === 'input' && TEXT.has(props.type)) asTyped(n);
 	for (const [k, v] of Object.entries(attrs)) {
 		delete n[k];
 		if (v == null || v === false) n.removeAttribute(k);

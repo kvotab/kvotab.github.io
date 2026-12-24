@@ -103,7 +103,8 @@ export function blockTopic(kind) {
 			'A quantity worked out from other blocks at every step — a concentration, a dose, a rate.',
 			[
 				'**Equation** — how it is worked out, per index where it is indexed. Completion offers '
-				+ 'the blocks it can name and the function library as you type.',
+				+ 'the blocks it can name and the function library as you type, and under the box is the '
+				+ 'equation as it is read, with its fractions, powers and conditions set as mathematics.',
 				'Its unit is worked out from the equation’s and said beside it.',
 			],
 			{

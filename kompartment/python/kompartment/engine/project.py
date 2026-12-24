@@ -1266,9 +1266,9 @@ class Project:
                 raise ValidationError('An aggregate needs at least one block to reduce', a['qname'])
         unknown = [n for n in self.nuclide_names if self.half_lives.get(n) is None]
         if unknown:
-            raise ValidationError(f"No half-life for {', '.join(unknown)}. Set one on the Decay tab -- or type "
-                                  '"stable" there for a nuclide that does not decay -- or give it under "half_lives" '
-                                  'in the project file.')
+            raise ValidationError(f"No half-life for {', '.join(unknown)}. Set one under Radionuclides on the Index "
+                                  'lists tab -- or type "stable" there for a nuclide that does not decay -- or give it '
+                                  'under "half_lives" in the project file.')
         for b in everything:
             for entry in b['entries']:
                 for list_name, index_name in (entry.get('index') or {}).items():

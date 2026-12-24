@@ -30,19 +30,25 @@ import {
 	SERIES_DASHES,
 	lineLook,
 	paintSwatch,
+	pointSwatch,
 } from './chart.js';
 import { ChartStack } from './chartstack.js';
 import {
-	planChart, indexOrder, largestLines, peakOf, describeBlock,
+	planChart, indexOrder, largestLines, peakOf, describeBlock, panelRefs,
 } from './chartplan.js';
-import { readNumber, readNumberList } from './readnum.js';
+import { readNumber, readNumberList, readNamesOrNumbers } from './readnum.js';
+import { undeclaredCorners, switchTimesText, setSwitchTimes } from '../domain/corners.js';
+import { followBeside } from '../domain/mentions.js';
+import { peaksOf, peakRoots } from '../domain/peaks.js';
+import { readReferences, referencesOf, seriesOf } from '../domain/references.js';
+import { declaredSwitchTimes } from '../domain/switchtimes.js';
 import {
 	AXIS_PREFIXES, prefixExponent, shiftDecimal, unitWithPrefix, unitsWithPrefix,
 } from './prefix.js';
 import {
 	valuesAt, peakRow, cellValue, pivotChoices, pivotCells, toTSV, sortedRows, nextSort,
 } from './tableviews.js';
-import { PICTURE_KINDS } from './picture.js';
+import { COPY, PICTURE_KINDS, copyItem } from './picture.js';
 // The one rule CSV has, from the module both writers share. Statically, and
 // four lines: the runner it used to live in is loaded on demand -- only the
 // SciPy solvers need it here -- so reaching for it at export time found
@@ -57,6 +63,7 @@ import { section as part, el, svg, frameOf, framed, toolsRoom, visibleBox, sizeT
 import { blockIcon, sampleMark, popIcon } from './icons.js';
 import { openMenu, closeMenu, menuIsOpen } from './menu.js';
 import { openModal, refreshModal, closeAllModals, modalIsOpen } from './modal.js';
+import { askFor, askName, askYes } from './ask.js';
 import { openProbabilisticDialog, openReplayDialog, openBandsDialog, bandPairs } from './probdialog.js';
 import { openSensitivityDialog } from './sensdialog.js';
 import { openDistributionDialog } from './distdialog.js';
@@ -68,7 +75,7 @@ import { implicitInputs } from '../domain/uncertainty.js';
 import { runLogLines, probabilisticLogLines, runLogText, scenarioLogLines, inSeconds } from '../domain/runlog.js';
 import { compareModels, reportLines, summary as versionSummary } from '../domain/versions.js';
 import { describeAudit } from '../domain/massbalance.js';
-import { fixFor, applyNameFix } from '../domain/suggest.js';
+import { fixFor, applyNameFix, equationAt } from '../domain/suggest.js';
 import { openLocalSensitivityPicker, openLocalSensitivityResult } from './localsensdialog.js';
 import { openShapeSettings } from './shapedialog.js';
 import { renderJacobianView } from './jacobianview.js';
@@ -127,8 +134,8 @@ import {
 	samplingPlan, slotName, groupOf, engineLimits, MOST_BYTES, MOST_BYTES_ASKED,
 } from '../sim/probabilistic.js';
 import { renderMatrix, markSelection, paintHoldings } from './matrix.js';
-import { UndoStack } from './undo.js';
-import { renderBlockTree, markTreeSelection, markTreeSystem, treeTools, resetFolds, draggedNames } from './tree.js';
+import { UndoStack, broughtBack } from './undo.js';
+import { renderBlockTree, markTreeSelection, markTreeSystem, treeTools, resetFolds, draggedNames, peakKey } from './tree.js';
 // An app on the model: the page of controls and results the App designer
 // lays out, and the same page running on its own. See ../domain/apps.js.
 import * as apps from '../domain/apps.js';
@@ -143,6 +150,9 @@ import {
 	encodeModel, decodeModel, linkFor, linkAdvice, modelInHash,
 } from '../io/applink.js';
 import { infoButton, refreshInfo, setInfoLinks, closeInfo } from './infopanel.js';
+import { landPresses } from './presses.js';
+import { watchCompact, isCompact, drawerCovers, keepScale, aboveKeyboard, slide, slideTo } from './compact.js';
+import { longPresses, menuPress, menuPressed } from './touch.js';
 import { simTopic, fmtSetting } from './siminfo.js';
 import { panelTopic } from './panelinfo.js';
 import { wireJsonEditor, lineColumn } from './jsoneditor.js';
@@ -186,7 +196,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-22';
+const BUILD = '2026-12-24';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -301,6 +311,8 @@ const SIM_LABELS = {
 	non_negative: 'Cannot go negative enabled',
 	mass_balance: 'Mass balance',
 	split: 'Split into parts',
+	switch_times: 'Switch times',
+	min_change_time: 'Rates every',
 };
 
 // ...and the solver's own settings, from the one table that says what they
@@ -323,7 +335,7 @@ for (const [key, info] of Object.entries(SOLVER_OPTION_INFO)) SIM_LABELS[key] = 
  * what is shown, whatever panel they are typed into, and they take the full
  * path like any other.
  */
-const SOLVE_ONLY_SETTINGS = new Set(['solver', 'rtol', 'abstol', 'non_negative', 'split']);
+const SOLVE_ONLY_SETTINGS = new Set(['solver', 'rtol', 'abstol', 'non_negative', 'split', 'min_change_time']);
 
 /**
  * Where a problem that is not about a block sends you.
@@ -336,6 +348,16 @@ const SOLVE_ONLY_SETTINGS = new Set(['solver', 'rtol', 'abstol', 'non_negative',
  */
 const GOTO = {
 	'saved-times': () => openSavedTimes(),
+	peaks: (name) => openPeaks(name),
+	references: (name) => openReferences(name),
+	'half-lives': () => openIndexLists(ed.nuclideList(state.raw)?.name ?? null),
+	'switch-times': () => {
+		revealPane('left');
+		openSection('simulation');
+		const box = $('#sb-top [data-sim="switch_times"]');
+		box?.scrollIntoView({ block: 'nearest' });
+		box?.focus();
+	},
 };
 
 /**
@@ -479,6 +501,9 @@ const state = {
 		peaks: false,
 		inView: true,
 		largest: 0,
+		// Whether the model's limits and measured data are drawn over the
+		// lines (../domain/references.js).
+		refs: true,
 		fixed: null,
 		// The old picker -- every series as a chip -- folded away under
 		// *Find lines…*, for the search across blocks it is still the
@@ -592,15 +617,17 @@ const state = {
 	// re-run that renumbers the outputs. Null is "the first one selected", so
 	// a scatter draws something the moment it is asked for.
 	scatterX: null,
-	// Whether a scatter carries its least-squares line.
-	scatterFit: true,
 	// The answer, with what it was an answer to. See `askPoints`.
 	points: null,
-	// How the distributions are laid out: every one over a single axis, or a
-	// panel each. All in one by default -- the series a reader ticks together
-	// are usually the same quantity, and comparing them is the reason they
-	// were ticked together. See ./histview.js.
-	histArrange: 'one',
+	// How the two pictures of a sample are drawn, as the row over each says:
+	// every series over one pair of axes or a panel each -- all in one by
+	// default, since the series a reader ticks together are usually the same
+	// quantity, and comparing them is the reason they were -- a distribution
+	// as bars or as the share of it below or over each value, and a scatter's
+	// scales and whether it has its line. See ./histview.js and ./scatterview.js.
+	sampleHow: {
+		arrange: 'one', as: 'bars', height: 'count', tall: 'linear', xScale: 'auto', yScale: 'auto', fit: true,
+	},
 	// Which of the Chart tab's two pictures is up: the series over time, or
 	// their distribution at one instant. `dist` needs realisations to take a
 	// distribution *of*, so it is only reachable once a probabilistic run
@@ -640,6 +667,11 @@ const state = {
 	// written down once.
 	panes: Object.fromEntries(Object.entries(PANES)
 		.map(([side, spec]) => [side, { width: spec.def, shown: true }])),
+	// The same panel in a small window, where it lies over the work: whether it
+	// is open. Kept apart from `shown`, so that a window turned on its side, or
+	// made small for a moment, comes back to the panel as it was left -- and
+	// closed at first, because what it covers there is the whole of the work.
+	drawer: false,
 	// Which version of the model the results on screen belong to. Bumped by
 	// every edit that could change a number, and stamped onto the results when
 	// a run starts -- so "are these results this model's?" is one comparison
@@ -744,6 +776,9 @@ const state = {
 	// The labels the last run produced, so a selection can be carried across
 	// a re-run by name rather than by position.
 	prevLabels: null,
+	// What each of those is called now, where its block or its index has been
+	// renamed since the run. See `followPicks`.
+	pickNames: new Map(),
 
 	// The chart's series picker: which chip's index menu is open, and how
 	// many chips are drawn. Set by `setModel` from MAX_PICK_CHIPS, which is
@@ -1227,10 +1262,14 @@ export function messageIsCurrent(m, runId) {
 	// Checked against the run on show where it is taken.
 	// And `keep-on-engine`, the run on show kept on its engine, which the page
 	// waits for whatever runs meanwhile.
+	// And `flows`, where that run's inventory went: a sample made of the model
+	// has moved the id on, and the window waited for ever. By `seq`, which
+	// question it answers, where it is taken.
 	return PROB_REPLIES.has(m.type) || OWN_ID_REPLIES.has(m.type)
 		|| m.type === 'columns' || m.type === 'columns-failed' || m.type === 'dataset' || m.type === 'keep-on-engine'
 		|| m.type === 'sums' || m.type === 'sums-failed'
 		|| m.type === 'holdings'
+		|| m.type === 'flows'
 		|| m.type === 'profile'
 		|| m.type === 'scene-flows'
 		|| m.type === 'materialized'
@@ -2539,9 +2578,14 @@ function acceptProbabilistic(payload, runId, { opened = false } = {}) {
 		return;
 	}
 	if (!state.running && (!state.results || state.results.rev !== state.rev)) {
-		flash('Integrating the model once so the realisations have something to '
-			+ 'be drawn over…', 'info');
 		runSimulation({ manual: true });
+		// Said only where it takes a while: a notice still up when that run is
+		// long done lies over the foot of the picture for nothing.
+		const once = state.runId;
+		setTimeout(() => {
+			if (!state.running || state.runId !== once) return;
+			flash('Integrating the model once so the realisations have something to be drawn over…', 'info');
+		}, 700);
 	}
 	renderAppResults();
 }
@@ -3972,13 +4016,16 @@ function timeTravel(back) {
 	// And a cut marked against the model being stepped away from means
 	// nothing against the one arriving.
 	clearPendingCut();
-	const had = new Set(ed.allBlocks(state.raw).map(ed.qualifiedName));
-	// The chart's scales are the model's, so a step can be a change to them --
-	// one that changes no number and so redraws nothing unless asked.
-	const scalesWere = JSON.stringify(ed.chartScales(state.raw));
+	const was = state.raw;
+	// The chart's scales are the model's, and so are the limits and the
+	// measurements on it, so a step can be a change to them -- one that
+	// changes no number and so redraws nothing unless asked.
+	const drawnFrom = () => JSON.stringify([ed.chartScales(state.raw), referencesOf(state.raw)]);
+	const drawnWere = drawnFrom();
 	// When the file was made and last saved are facts about the file, not
 	// edits: stepping back through the model leaves them as they are.
 	state.raw = ed.keepStamps(step.raw, state.raw);
+	followPicks();
 	// A step back over the model being given another data file names the one
 	// it had: the page holds that one aside, and takes it up again.
 	if (!dataFileFits(state.dataFile, state.raw) && dataFileFits(state.dataFileAside, state.raw)) {
@@ -3990,36 +4037,44 @@ function timeTravel(back) {
 	// clears the selection before the deletion is recorded, so the step
 	// remembers nothing selected, and an undo that honoured that would put
 	// three blocks back and leave them lost in the diagram.
-	const reappeared = ed.allBlocks(state.raw)
-		.filter((b) => !had.has(ed.qualifiedName(b)));
-	// A deleted compartment takes its transfers with it and an undo brings
-	// them all back, but what was deleted was the compartment: the lines are
-	// not selected alongside it, any more than they were when it went.
-	const nodes = reappeared.filter((b) => b.kind !== 'transfer' && b.kind !== 'inflow');
-	const brought = nodes.length ? nodes : reappeared;
+	const brought = broughtBack(was, state.raw);
 	if (brought.length) {
-		state.picked = brought.map(ed.qualifiedName);
-		state.selection = { kind: brought[0].kind, name: state.picked[0] };
+		state.picked = brought.map((b) => b.name);
+		state.selection = brought[0];
 	} else {
 		state.selection = step.view?.selection ?? null;
 		state.picked = step.view?.picked ?? [];
 	}
 	// Back to the diagram the edit was made on -- or to the one holding what
 	// the step brought back, which is the same thing except when the edit was
-	// made somewhere else and reached in. Either way, not to a sub-system the
-	// step itself removed: the top level is where its blocks now are.
+	// made somewhere else and reached in, or was made inside a sub-system it
+	// renamed. Either way, not to a sub-system the step itself removed: the
+	// top level is where its blocks now are.
 	// Before `republish`, not after: switching canvases clears the diagram's
 	// own selection, and the re-render inside republish is what puts the
 	// selection back -- in the other order the blocks would come back on the
 	// right canvas with nothing highlighted.
-	const where = brought.length
-		? parentOf(state.picked[0])
-		: step.view?.system ?? '';
+	const made = step.view?.system ?? '';
+	const where = brought.length && !brought.some((b) => b.kind === 'system' && isWithin(made, b.name))
+		? parentOf(brought[0].name)
+		: made;
 	graph?.setSystem(where && ed.systems(state.raw).includes(where) ? where : '');
 	state.dirty = true;
-	if (!step.layoutOnly) state.rev += 1;
+	if (!step.layoutOnly) {
+		state.rev += 1;
+		// As after an edit: what the last run and the last build found was said
+		// of the model this step has just replaced. It is the same model but for
+		// that step, so what building it costs is known already.
+		state.runProblem = null;
+		if (startCost.model === was) startCost = { ...startCost, model: state.raw };
+		recheckBuild();
+	}
 	republish({ layoutOnly: step.layoutOnly });
-	if (shownRun() && JSON.stringify(ed.chartScales(state.raw)) !== scalesWere) renderChart();
+	if (drawnFrom() !== drawnWere) {
+		renderChartSettings();
+		if (shownRun()) renderChart();
+		refsWindow?.refresh();
+	}
 	flash(`${back ? 'Undid' : 'Redid'}: ${step.label}`);
 }
 
@@ -4418,11 +4473,14 @@ function buildFailure() {
 		try {
 			new Project(structuredClone(engineRaw()));
 		} catch (e) {
+			// A nuclide without a half-life has a table to give it one in.
+			const halfLife = /^No half-life for /.test(e.message);
 			factsHeld.build = {
 				kind: 'model',
 				where: e.blockName ?? null,
-				what: e.name === 'ValidationError' ? 'the model' : e.name,
+				what: halfLife ? 'half-lives' : e.name === 'ValidationError' ? 'the model' : e.name,
 				message: e.message,
+				goto: halfLife ? 'half-lives' : null,
 			};
 		}
 	}
@@ -4495,6 +4553,8 @@ function rescanProblems({ rail = true } = {}) {
 	state.warnings = ed.modelWarnings(state.raw, { unitProblems: state.unitProblems });
 	state.marks = marksByName();
 	renderProblems();
+	// An open block's settings were drawn before this scan, with the last one's.
+	fillSettingsProblems();
 	renderWarningButton();
 	updateDirtyBadge();
 	// The marks go out from here, whatever order the callers render in: a
@@ -4610,7 +4670,11 @@ function buildProblemShown() {
  * once, in the strip, on the block and in its settings.
  */
 function noteBuildProblem(e) {
-	const next = e && (e.name === 'BuildError' || e.blockName) ? {
+	// Not while the scan has something. A model with a broken equation will not
+	// build for that very reason, and the builder says so in words of its own:
+	// one mistake was two problems in the strip, and the second stood there for
+	// a while after the equation had been put right.
+	const next = e && !state.problems.length && (e.name === 'BuildError' || e.blockName) ? {
 		kind: 'build',
 		where: e.blockName ?? null,
 		what: 'will not build',
@@ -4701,6 +4765,18 @@ function recheckBuild() {
 		return;
 	}
 	scheduleStartValues();
+}
+
+/**
+ * What the last run and the last build found, forgotten: it was said of a
+ * model that another has taken the place of, whose blocks it would name in the
+ * strip until this one had been built, or run.
+ */
+function forgetFindings() {
+	state.runProblem = null;
+	state.runWarnings = [];
+	state.buildProblem = null;
+	state.startWarnings = [];
 }
 
 /**
@@ -4858,6 +4934,9 @@ function renderProblems() {
 				title: `Show ${p.where}`,
 			}, p.where);
 			go.addEventListener('click', () => {
+				// What has a name and is no block -- a peak -- has an editor
+				// that shows the one of that name.
+				if (p.goto && GOTO[p.goto]) { GOTO[p.goto](p.where); return; }
 				const found = ed.findBlock(state.raw, p.where);
 				// A problem may be about a sub-system rather than a block --
 				// a transport with no End -- and that is a place to go too.
@@ -4914,6 +4993,7 @@ function problemFix(p) {
 	return fixFor(state.raw, p.message, p.where, {
 		self: p.blockKind === 'compartment' && p.field === 'dydt',
 		locals: fn ? (fn.parameters ?? []).map(String) : null,
+		equation: equationAt(state.raw, p.where, p.field, p.index),
 	});
 }
 
@@ -5416,6 +5496,7 @@ function openVersionReport(diff, labels) {
 	const modal = openModal({
 		info: dialogInfo('version-report'),
 		title: 'Version report',
+		wide: true,
 		subtitle: diff.same ? 'No differences.' : `${versionSummary(diff)} — layout left out, comments counted`,
 		build: (body) => {
 			body.append(logPre(text));
@@ -5431,7 +5512,6 @@ function openVersionReport(diff, labels) {
 				expandButton(), copy, save, done));
 		},
 	});
-	modal.dialog.classList.add('modal-wide');
 }
 
 function openRunLog() {
@@ -5440,6 +5520,7 @@ function openRunLog() {
 	const modal = openModal({
 		info: dialogInfo('run-log'),
 		title: 'Run log',
+		wide: true,
 		subtitle: 'What this run was, in words that survive it — kept with a saved result',
 		build: (body) => {
 			body.append(logPre(text));
@@ -5454,7 +5535,6 @@ function openRunLog() {
 				expandButton(), copy, save, done));
 		},
 	});
-	modal.dialog.classList.add('modal-wide');
 }
 
 /**
@@ -6147,15 +6227,42 @@ function paneLimits(side) {
  */
 function paneWidth(side) {
 	const pane = state.panes[side];
-	if (!pane.shown) return 0;
+	if (!paneShown(side)) return 0;
+	// In a small window it is as wide as the stylesheet makes it, and what is
+	// asked for here is only what the room for its labels is worked out from.
+	if (isCompact()) return Math.round($(PANES[side].panel)?.getBoundingClientRect().width ?? 0);
 	const { min, max } = paneLimits(side);
 	return Math.round(Math.max(min, Math.min(max, pane.width)));
 }
 
+/** Where the tree is, in a sentence: beside the work, or behind the panel's button in a small window. */
+const treePlace = () => (isCompact() ? 'under Model' : 'in the tree on the left');
+
+/** Whether a panel is showing: its own choice, or the drawer's in a small window. */
+const paneShown = (side) => (isCompact() ? state.drawer : state.panes[side].shown);
+
+/** The glyph of the panel's button in a small window: a window with its left part ruled off. */
+function panelGlyph() {
+	const g = svg('svg', {
+		viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4,
+		'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false',
+	});
+	g.append(svg('rect', { x: 1.7, y: 2.7, width: 12.6, height: 10.6, rx: 1.6 }));
+	g.append(svg('path', { d: 'M6 2.7v10.6M3.4 5.4h1M3.4 7.6h1M3.4 9.8h1' }));
+	return g;
+}
+
 function applyPanes() {
 	const app = $('#app') ?? document.body;
+	const small = isCompact();
+	const main = $('main');
+	main?.classList.toggle('has-drawer', small && state.drawer);
+	// Over what the tab shows, or beside it: a phone on its side has the width.
+	main?.classList.toggle('is-covered', small && state.drawer && drawerCovers());
 	for (const [side, spec] of Object.entries(PANES)) {
-		const pane = state.panes[side];
+		const shown = paneShown(side);
+		// Before its width is asked for: put away, it has none.
+		if ($(spec.panel)) $(spec.panel).hidden = !shown;
 		const { min, max } = paneLimits(side);
 		const width = paneWidth(side);
 		const applies = true;
@@ -6167,9 +6274,6 @@ function applyPanes() {
 		// app.css): on a parent, every element under it was restyled at every
 		// move of the splitter, an unfolded transfer grid's every cell.
 		for (const reader of [$('main'), $(spec.panel)]) reader?.style.setProperty(spec.width, `${width}px`);
-		const panel = $(spec.panel);
-		if (panel) panel.hidden = !pane.shown || !applies;
-
 		const split = document.querySelector(`.pane-split[data-pane="${side}"]`);
 		if (!split) continue;
 		// On a tab the panel has nothing to say about, the grip goes too --
@@ -6177,7 +6281,7 @@ function applyPanes() {
 		// the window for a divider with nothing on the other side of it.
 		split.hidden = !applies;
 		if (spec.gap) app.style.setProperty(spec.gap, applies ? '6px' : '0px');
-		split.classList.toggle('is-collapsed', !pane.shown);
+		split.classList.toggle('is-collapsed', !shown);
 		const grip = split.querySelector('.pane-grip');
 		if (grip) {
 			grip.setAttribute('aria-valuemin', String(min));
@@ -6186,13 +6290,19 @@ function applyPanes() {
 		}
 		const toggle = split.querySelector('.pane-toggle');
 		if (toggle) {
-			toggle.textContent = pane.shown ? spec.fold : spec.unfold;
-			toggle.setAttribute('aria-expanded', String(pane.shown));
-			const what = `${pane.shown ? 'Hide' : 'Show'} the ${spec.name}`;
-			toggle.title = what;
-			toggle.setAttribute('aria-label', what);
+			toggle.setAttribute('aria-expanded', String(shown));
+			const what = `${shown ? 'Hide' : 'Show'} the ${spec.name}`;
+			// In a small window it is the first of the tabs, with its name on it;
+			// a name of its own for a reader of the page would hide that one.
+			toggle.replaceChildren(...(small ? [panelGlyph(), 'Model'] : [shown ? spec.fold : spec.unfold]));
+			toggle.title = small ? '' : what;
+			if (small) toggle.removeAttribute('aria-label');
+			else toggle.setAttribute('aria-label', what);
 		}
 	}
+	// The tabs begin where that button ends, whatever the letters are drawn in.
+	const own = document.querySelector('.pane-split')?.getBoundingClientRect().width;
+	if (small && own && !state.drawer) main?.style.setProperty('--panel-tab', `${Math.floor(own)}px`);
 }
 
 /**
@@ -6210,7 +6320,7 @@ function applyPanes() {
  * control -- which is exactly the fault the model card's `Edit...` had.
  */
 function revealPane(side) {
-	if (state.panes[side].shown) return;
+	if (paneShown(side)) return;
 	showPane(side, true);
 }
 
@@ -6229,8 +6339,14 @@ function setPaneWidth(side, px) {
  * 314 pixels to 624 on its own when the rail was folded.
  */
 function showPane(side, on) {
-	state.panes[side].shown = on;
+	if (isCompact()) state.drawer = on;
+	else state.panes[side].shown = on;
 	applyPanes();
+}
+
+/** Puts the panel away where it lies over the work, so that what was asked for can be seen. */
+function uncover() {
+	if (state.drawer && isCompact() && drawerCovers()) showPane('left', false);
 }
 
 function wirePaneSplits() {
@@ -6288,9 +6404,19 @@ function wirePaneSplits() {
 			else if (ev.key === 'Home') { setPaneWidth(side, min); ev.preventDefault(); }
 			else if (ev.key === 'End') { setPaneWidth(side, max); ev.preventDefault(); }
 		});
-		toggle?.addEventListener('click', () => showPane(side, !state.panes[side].shown));
+		toggle?.addEventListener('click', () => showPane(side, !paneShown(side)));
 	}
-	applyPanes();
+	// A small window, now or later -- a phone turned on its side -- and the rows
+	// that slide there.
+	for (const n of document.querySelectorAll('#head-strip, .tabs, #status, #breadcrumb, .panel-bars, '
+		+ '.panel-bars > .toolbar, .pick-bar, .chart-settings, #panel-table > .toolbar')) slide(n);
+	keepScale();
+	aboveKeyboard();
+	watchCompact((small, first) => {
+		applyPanes();
+		// What says where the tree is, says it again.
+		if (!first) renderPickBars();
+	});
 	// A window that has just become narrow squeezes the panels rather than the
 	// middle, and one that has become wide lets them have what they asked for
 	// back again.
@@ -6370,6 +6496,7 @@ function renderInfoCard() {
 		onContextMenu: blockMenu,
 		onBack: () => stepTrail(-1),
 		onForward: () => stepTrail(1),
+		onNotice: flash,
 		info: win ? null : () => infoButton('panel:information', () => panelTopic('information')),
 		bar: win ? win.bar : null,
 		onPopOut: win ? null : () => popInfo(),
@@ -7018,7 +7145,7 @@ function copySelection(names) {
 						? `${left === 1 ? 'it leaves' : 'they leave'} ${info.what}`
 						: `only one end is in the copy`)
 				: '')
-			+ '. Right-click the canvas to paste'
+			+ `. ${menuPress()} the canvas to paste`
 			+ (out.ok ? ', here or in another tab' : '')
 			+ '.'
 			// Only when it was worth sharing and could not be: a browser that
@@ -7055,7 +7182,7 @@ function cutSelection(names) {
 	state.pendingCut = { names: [...names], system: graph?.currentSystem ?? '' };
 	graph?.setPendingCut(state.pendingCut.names);
 	const what = names.length === 1 ? names[0] : `${names.length} blocks`;
-	flash(`${what} ready to move. Right-click where ${names.length === 1 ? 'it' : 'they'} `
+	flash(`${what} ready to move. ${menuPress()} the place ${names.length === 1 ? 'it' : 'they'} `
 		+ 'should go and choose Paste — nothing has changed yet, and any other edit '
 		+ 'calls it off.', 'info');
 }
@@ -7923,11 +8050,13 @@ function renderSidebar() {
 	const infoRow = (cls, label, control, key) => el('div', { className: `${cls} has-info` },
 		label, control, info(key));
 
-	const numField = (key, unit, { placeholder = '' } = {}) => {
+	// `none` is a number that says what an empty box does, which a file may
+	// hold and the box shows as empty.
+	const numField = (key, unit, { placeholder = '', none = null } = {}) => {
 		const label = SIM_LABELS[key] ?? key;
 		const wrong = simProblem.get(key);
 		const input = el('input', {
-			type: 'text', value: String(sim[key] ?? ''), spellcheck: false,
+			type: 'text', value: sim[key] === none ? '' : String(sim[key] ?? ''), spellcheck: false,
 			// What an empty box comes to, greyed in it: the question an
 			// empty box asks.
 			placeholder,
@@ -7938,19 +8067,23 @@ function renderSidebar() {
 		// causes: these rows have no block name and no id.
 		input.dataset.sim = key;
 		input.addEventListener('change', () => {
-			const v = Number(input.value);
+			// A decimal comma is a decimal point here too, and an emptied box
+			// is nought, which for the solver's own settings is its default.
+			const v = input.value.trim() ? readNumber(input.value) : 0;
 			// A number is written even when it is not a usable one -- a zero
 			// tolerance, an end time before the start -- because the field
 			// then shows what was typed, marked, with the reason in the strip
 			// above. Reverting it silently is how a mistake becomes a mystery.
 			// Something that is not a number at all is not an edit at all.
-			if (Number.isFinite(v)) {
-				raw.simulation = { ...raw.simulation, [key]: v };
-				modelChanged({ solveOnly: SOLVE_ONLY_SETTINGS.has(key) });
-			} else {
+			if (v == null || (none != null && v < none)) {
+				flash(`'${input.value}' — ${label.toLowerCase()} has to be a number`
+					+ `${v == null ? '' : `, ${none} or more`}`, 'warn');
 				input.value = String(raw.simulation?.[key] ?? '');
-				flash(`'${input.value}' — ${label.toLowerCase()} has to be a number`, 'warn');
+				return;
 			}
+			const { [key]: _, ...rest } = raw.simulation ?? {};
+			raw.simulation = v === none ? rest : { ...raw.simulation, [key]: v };
+			modelChanged({ solveOnly: SOLVE_ONLY_SETTINGS.has(key) });
 		});
 		return infoRow('field', el('label', {}, label, unit ? el('span', { className: 'unit' }, ` ${unit}`) : ''),
 			input, key);
@@ -8076,6 +8209,50 @@ function renderSidebar() {
 		return infoRow('field', el('label', {}, 'Saved times'), button, 'saved_times');
 	};
 
+	/** The numbers read off the finished curves: how many, and the way in to them. */
+	const peaksField = () => {
+		const n = peaksOf(raw).length;
+		const wrong = state.warnings?.some((w) => w.goto === 'peaks');
+		const button = el('button', {
+			type: 'button', className: `sb-summary${wrong ? ' is-warned' : ''}`,
+		}, n ? `${n.toLocaleString()} asked for` : 'none');
+		button.addEventListener('click', () => openPeaks());
+		return infoRow('field', el('label', {}, 'Peaks and totals'), button, 'peaks');
+	};
+
+	/**
+	 * The times the solver restarts at, by number or by name -- and, under the
+	 * box, the ones the equations switch at that it has not been told of. An
+	 * undeclared corner can be stepped over whole, and the box alone would ask
+	 * whoever is looking at it to know that and to go and find them. See
+	 * ../domain/corners.js.
+	 */
+	const switchTimesField = () => {
+		const input = el('input', {
+			type: 'text', value: switchTimesText(raw), spellcheck: false, placeholder: 'none',
+		});
+		input.dataset.sim = 'switch_times';
+		input.addEventListener('change', () => {
+			setSwitchTimes(raw, readNamesOrNumbers(input.value));
+			modelChanged();
+		});
+		const row = infoRow('field', el('label', {}, SIM_LABELS.switch_times), input, 'switch_times');
+		const missing = undeclaredCorners(raw, { leftOut: state.leftOut });
+		if (!missing.length) return [row];
+		const said = missing.slice(0, 3).map((c) => (typeof c.entry === 'string' ? c.entry : fmtTime(c.at)));
+		const rest = missing.length - said.length;
+		const add = el('button', { type: 'button', className: 'link-btn' }, missing.length === 1 ? 'Add it' : 'Add them');
+		add.addEventListener('click', () => {
+			setSwitchTimes(raw, [...declaredSwitchTimes(raw), ...missing.map((c) => c.entry)]);
+			modelChanged();
+			flash(`${missing.length === 1 ? 'One switch time' : `${missing.length} switch times`} added: the solver `
+				+ `restarts at ${missing.length === 1 ? 'it' : 'each of them'}.`, 'info');
+		});
+		return [row, el('p', { className: 'sim-corners' },
+			`Equations also switch at ${[...said.slice(0, rest ? undefined : -1), rest ? `${rest} more` : said.at(-1)]
+				.join(', ').replace(/, ([^,]*)$/, ' and $1')}. `, add)];
+	};
+
 	// Which scenario is live. The usual arrangement is one simulation per
 	// scenario; this
 	// tool runs the one selected here, and every block indexed by the scenario
@@ -8163,6 +8340,8 @@ function renderSidebar() {
 			['year', 'Years'], ['day', 'Days'], ['hour', 'Hours'],
 			['minute', 'Minutes'], ['second', 'Seconds'],
 		]),
+		peaksField(),
+		...switchTimesField(),
 		// Labelled by what the solver is for, not by which method it
 		// is; the id stays in the information panel and in the project file.
 		// In the same column as everything above it: a control that starts
@@ -8221,7 +8400,7 @@ function renderSidebar() {
 	{
 		const fit = el('button', { type: 'button', className: 'ghost sb-action sb-opt' },
 			'Optimise\u2026');
-		fit.addEventListener('click', openOptimise);
+		fit.addEventListener('click', () => openOptimise());
 		group.append(infoRow('field', el('label', {}, 'Calibration'), fit, 'calibration'));
 	}
 	// Only where there is something to sample. A model with no distribution
@@ -8317,7 +8496,8 @@ function renderSidebar() {
 			const box = el('div', { className: 'sim-solver-opts' },
 				boolField('non_negative'),
 				boolField('mass_balance', { on: false }),
-				selField('split', SPLIT_MODES.map(([v, label]) => [v, label])));
+				selField('split', SPLIT_MODES.map(([v, label]) => [v, label])),
+				numField('min_change_time', sim.time_unit ?? 'year', { placeholder: 'every step', none: 0 }));
 			// Then the chosen solver's own, under a line that says so.
 			if (keys.length) box.append(el('p', { className: 'sim-opts-head' }, 'The solver\u2019s own settings'));
 			// What an empty box comes to for this solver and this run, so that
@@ -9132,7 +9312,8 @@ const MODEL_WORDS = {
 	nuclides: 'The radionuclides', half_lives: 'The half-lives', decay_unit: 'Decay unit',
 	chains: 'The decay chains', scenario: 'Scenario', systems: 'The sub-systems',
 	transports: 'The transports', disabled_systems: 'The sub-systems switched off',
-	derived: 'The post-processing', app: 'The app', scenes: 'The scenes',
+	derived: 'The peaks and totals', app: 'The app', scenes: 'The scenes',
+	references: 'The limits and measured data',
 };
 
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -9303,6 +9484,61 @@ function staleNotice() {
  * same thing are two places to keep in step.
  */
 /**
+ * What is drawn behind the lines of a sample, named for the line it is about:
+ * the two centres do not share a spread, and the median's is not symmetric.
+ */
+function spreadBehind(keys) {
+	if (state.chartSpread === 'bands') return ' with the percentile bands';
+	if (state.chartSpread !== 'sem' && state.chartSpread !== 'sd') return ' on their own';
+	const of = keys.filter((k) => k !== 'single');
+	if (of.length > 1) return ' each with its own spread';
+	if (of[0] === 'median') {
+		return state.chartSpread === 'sem' ? ' with its own 95% interval'
+			: ' with the middle 68% of them';
+	}
+	return state.chartSpread === 'sem' ? ' with ± 1.96 standard errors'
+		: ' with ± one standard deviation';
+}
+
+/** And which lines are through them. A list rather than a name, since any combination can be up. */
+function describeLines(sample = null) {
+	const on = sample ? sampleLines(sample) : linesOn();
+	const keys = on.map((l) => l.key);
+	if (keys.length === 1 && keys[0] === 'single') {
+		return 'held — the line is this model’s own single run';
+	}
+	const names = on.map((l) => (l.key === 'single' ? 'this model’s own run' : `the ${l.name}`));
+	const list = names.length === 1 ? names[0]
+		: `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+	return `as ${list}${spreadBehind(keys)}`;
+}
+
+/**
+ * What the chart shows, for the caption of a picture of it, where that is more
+ * than the model's one run: a sample, the scenarios, the run beside.
+ */
+function chartSays() {
+	const says = [];
+	const prob = currentProb();
+	const scenarios = shownScenarioRuns({ hidden: false });
+	if (prob) {
+		const on = showingSample();
+		says.push(`${prob.iterations.toLocaleString('en-US')} realisations ${!on ? describeLines()
+			: `${showingScatter() ? 'one against another' : 'as a distribution'}, at one time`}`);
+		if (!on && state.chartSpread === 'bands') {
+			const all = bandPairs(prob.quantiles ?? []).map((pair) => pair.map((p) => `${Math.round(p * 1000) / 10}`).join('–'));
+			if (all.length) says[0] += `, ${all.join('% and ')}%`;
+		}
+		if (prob.screen) says.push('over the categories kept');
+	} else if (scenarios.length) {
+		says.push(`the scenarios ${[ed.activeScenario(state.raw), ...scenarios.map((e) => e.name)]
+			.filter((name) => !state.hiddenScenarios.has(name)).join(', ')}`);
+	}
+	if (storedBeside(state.results)?.common) says.push(`with ${besideName()} beside it, dash-dotted`);
+	return says.join(', ');
+}
+
+/**
  * What produced what is on screen, on the Chart and the Table.
  *
  * A chart of five curves and a chart of five medians with their spread behind
@@ -9316,33 +9552,6 @@ function staleNotice() {
  * fact about what is there, not news.
  */
 function renderRunKind() {
-	// What is drawn behind the lines, named for the line it is about: the two
-	// centres do not share a spread, and the median's is not symmetric.
-	const behind = (keys) => {
-		if (state.chartSpread === 'bands') return ' with the percentile bands';
-		if (state.chartSpread !== 'sem' && state.chartSpread !== 'sd') return ' on their own';
-		const of = keys.filter((k) => k !== 'single');
-		if (of.length > 1) return ' each with its own spread';
-		if (of[0] === 'median') {
-			return state.chartSpread === 'sem' ? ' with its own 95% interval'
-				: ' with the middle 68% of them';
-		}
-		return state.chartSpread === 'sem' ? ' with ± 1.96 standard errors'
-			: ' with ± one standard deviation';
-	};
-	// And which lines are through them. A list rather than a name, since any
-	// combination can be up.
-	const describeLines = (sample = null) => {
-		const on = sample ? sampleLines(sample) : linesOn();
-		const keys = on.map((l) => l.key);
-		if (keys.length === 1 && keys[0] === 'single') {
-			return 'held — the line is this model’s own single run';
-		}
-		const names = on.map((l) => (l.key === 'single' ? 'this model’s own run' : `the ${l.name}`));
-		const list = names.length === 1 ? names[0]
-			: `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-		return `as ${list}${behind(keys)}`;
-	};
 	const r = state.results;
 	const prob = currentProb();
 	const words = [];
@@ -9537,11 +9746,18 @@ function renderResults() {
 		const at = labelIndex(shown.outputs);
 		const remapped = [];
 		for (const old of state.selected) {
-			const i = at.get(state.prevLabels[old]);
+			const label = state.prevLabels[old];
+			// By its new name where it was renamed since, and by its old one
+			// where that rename was taken back.
+			const i = at.get(state.pickNames.get(label)) ?? at.get(label);
 			if (i !== undefined && remapped.length < MOST_CHARTED) remapped.push(i);
 		}
 		state.selected = [...new Set(remapped)];
+		// A name is kept until a run has it: this may be the same run drawn
+		// again, or one that was on its way when the block was renamed.
+		for (const [was, now] of state.pickNames) if (at.has(now) || !at.has(was)) state.pickNames.delete(was);
 	}
+	followPicks();
 	if (!state.selected.length) pickDefaultSeries();
 	state.prevLabels = shown.outputs.map((o) => o.label);
 	// A band over a quantity that does not vary with time is a flat line saying
@@ -9570,6 +9786,19 @@ function renderResults() {
 	// lives inside it.
 	renderStaleness();
 	if (state.tab === 'code') renderCode();
+	peaksWindow?.refresh();
+	refsWindow?.refresh();
+}
+
+/**
+ * Has a rename carried into the names of the last run's lines, which is what a
+ * pick is kept by: a block renamed while its line was on the chart is on it
+ * still after the next run. All of the lines, because one may be picked off an
+ * out-of-date chart after the rename. Asked for anew wherever the model is
+ * another object.
+ */
+function followPicks() {
+	followBeside(state.raw, () => state.prevLabels ?? [], state.pickNames);
 }
 
 /**
@@ -10161,6 +10390,13 @@ function pickHooks() {
 		isEndpoint: (name) => starred.has(name),
 		canStar: (b) => ed.canBeEndpoint(b.kind),
 		star: (name) => toggleEndpoint(name),
+		// The peaks and totals the model asks for: which series of this run
+		// each is, or null for one the run has not got.
+		peaks: peaksOf(state.raw).filter((d) => d?.name).map((d) => {
+			const i = labelIndex(r.outputs).get(String(d.name));
+			return { name: String(d.name), i: r.outputs[i]?.kind === 'derived' ? i : null };
+		}),
+		editPeaks: () => openPeaks(),
 	};
 }
 
@@ -10195,7 +10431,16 @@ function refreshPickTicks() {
  */
 function revealBlock(name) {
 	const found = ed.findBlock(state.raw, name);
-	if (!found) return;
+	if (!found) {
+		// A peak or a total, which is a row of the tree's own section.
+		if (!peaksOf(state.raw).some((d) => d?.name === name)) return;
+		revealPane('left');
+		state.tree.peaksClosed = false;
+		renderRail();
+		const row = [...$('#blocklist').querySelectorAll('[data-key]')].find((n) => n.dataset.key === peakKey(name));
+		row?.scrollIntoView({ block: 'nearest' });
+		return;
+	}
 	setSelection({ kind: found.kind, name }, [name]);
 }
 
@@ -10203,7 +10448,11 @@ function revealBlock(name) {
 const BAR_CHIPS = 14;
 
 /** The bars above the Chart and the Table, and the chart's settings. */
+/** Whether the rows above the chart were last drawn for a picture of the sample. */
+let barsForSample = false;
+
 function renderPickBars() {
+	barsForSample = showingSample();
 	renderPickBar($('#pick-bar'), 'chart');
 	renderPickBar($('#table-pick-bar'), 'table');
 	renderChartSettings();
@@ -10236,7 +10485,7 @@ function renderPickBar(host, where) {
 	const chips = el('div', { className: 'pick-chips' });
 	if (!groups.size) {
 		chips.append(el('span', { className: 'hint' },
-			`Nothing is picked. Tick blocks in the tree on the left to ${where === 'chart' ? 'chart' : 'tabulate'} `
+			`Nothing is picked. Tick blocks ${treePlace()} to ${where === 'chart' ? 'chart' : 'tabulate'} `
 			+ 'them, or use Find lines… to search the series.'));
 	}
 	let n = 0;
@@ -10284,7 +10533,7 @@ function renderPickBar(host, where) {
 	host.append(chips);
 
 	const tools = el('div', { className: 'pick-tools' });
-	if (where === 'chart') tools.append(layoutToggle());
+	if (where === 'chart' && !showingSample()) tools.append(layoutToggle());
 	const find = el('button', {
 		type: 'button', className: `ghost pick-find${state.chartOpts.find ? ' is-on' : ''}`,
 		'aria-pressed': String(state.chartOpts.find),
@@ -10299,7 +10548,14 @@ function renderPickBar(host, where) {
 		if (state.chartOpts.find) $('#pick-search')?.focus();
 	});
 	tools.append(find);
-	if (where === 'chart') tools.append(viewsButton());
+	const peaks = el('button', { type: 'button', className: 'ghost', 'aria-haspopup': 'dialog' }, 'Peaks and totals…');
+	peaks.addEventListener('click', () => openPeaks());
+	tools.append(peaks);
+	if (where === 'chart') {
+		const refs = el('button', { type: 'button', className: 'ghost', 'aria-haspopup': 'dialog' }, 'Limits and data…');
+		refs.addEventListener('click', () => openReferences());
+		tools.append(refs, viewsButton());
+	}
 	if (state.selected.length) {
 		const clear = el('button', { type: 'button', className: 'ghost', title: 'Take everything off' }, 'Clear');
 		clear.addEventListener('click', () => { state.selected = []; pickChanged(); });
@@ -10351,7 +10607,7 @@ function layoutToggle() {
 	const box = el('span', { className: 'seg', role: 'group', 'aria-label': 'How the blocks are laid out' });
 	for (const [value, label, title] of [
 		['panels', 'Panels', 'A panel for each block, stacked over one time axis'],
-		['same', 'Same chart', 'Every block in one chart, a panel for each unit'],
+		['same', 'Same chart', 'Every block in one chart, on one value axis whatever the units'],
 	]) {
 		const on = state.chartOpts.layout === value;
 		const b = el('button', { type: 'button', className: `seg-btn${on ? ' is-on' : ''}`, title }, label);
@@ -10595,7 +10851,7 @@ function renderChartSettings() {
 			state.chartOpts.view = null;
 			renderChart();
 		});
-		return el('label', { className: 'cs-tick', title }, input, label);
+		return el('label', { className: 'cs-tick', ...(title ? { title } : {}) }, input, label);
 	};
 	const largest = el('select', { 'aria-label': 'How many lines a panel draws at most' },
 		...[0, 3, 5, 10, 20, 50].map((n) => el('option', { value: String(n), selected: state.chartOpts.largest === n },
@@ -10609,6 +10865,7 @@ function renderChartSettings() {
 		tick('total', 'Total', 'A black line for each block: every line of it added'),
 		tick('peaks', 'Peaks', 'Each line’s highest value, beside its name in the legend'),
 		tick('inView', 'In view', 'The legend names only the lines inside the window'),
+		referencesOf(state.raw).length ? tick('refs', 'Limits and data') : null,
 		el('label', { className: 'cs-tick' }, 'Lines', largest)));
 	renderAxesBoxes();
 }
@@ -10649,9 +10906,16 @@ function presetPicker() {
 	sel.addEventListener('change', () => {
 		const v = sel.value;
 		if (v === 'save') {
-			const name = window.prompt('A name for these axes', now ?? '')?.trim();
-			if (name) savePreset(name);
-			else renderChartSettings();
+			// The list is back on what it said before the question is up: it is
+			// what it says still if nothing comes of it.
+			renderChartSettings();
+			askName({
+				title: 'Save these axes',
+				says: 'The ends of both axes, their scales and their prefixes, by a name, with the model.',
+				value: now ?? '',
+				ok: 'Save',
+				hint: (name) => (presets.some((p) => p.name === name) ? 'Saved over the ones of that name.' : ''),
+			}, savePreset);
 			return;
 		}
 		if (v === 'delete') {
@@ -10749,10 +11013,12 @@ function viewsButton() {
 					label: 'Save as a view…',
 					disabled: !state.selected.length,
 					title: 'What is picked, the layout, the axes and the legend, by a name, with the model',
-					onPick: () => {
-						const name = window.prompt('A name for this view', '')?.trim();
-						if (name) saveChartView(name);
-					},
+					onPick: () => askName({
+						title: 'Save as a view',
+						says: 'What is picked, the layout, the axes and the legend, by a name, with the model.',
+						ok: 'Save',
+						hint: (name) => (views.some((v) => v.name === name) ? 'Saved over the one of that name.' : ''),
+					}, saveChartView),
 				},
 				...(known ? [
 					{
@@ -10809,6 +11075,7 @@ function captureChartView(name) {
 		total: state.chartOpts.total,
 		peaks: state.chartOpts.peaks,
 		in_view: state.chartOpts.inView,
+		references: state.chartOpts.refs,
 		largest: state.chartOpts.largest,
 		x_scale: scales.xLog ? 'log' : 'linear',
 		y_scale: scales.yLog ? 'log' : 'linear',
@@ -10862,6 +11129,7 @@ function applyChartView(v) {
 	state.chartOpts.total = v.total;
 	state.chartOpts.peaks = v.peaks;
 	state.chartOpts.inView = v.in_view;
+	state.chartOpts.refs = v.references;
 	state.chartOpts.largest = v.largest;
 	applyAxesOf(v);
 	state.chartOpts.fixed = null;
@@ -10996,9 +11264,9 @@ function acceptPoints(m) {
 		...state.points,
 		asking: false,
 		of: m.of,
+		realisations: m.realisations,
 		x: named(m.x.index, m.x.values),
-		// The colour a series has on the chart is the colour it keeps here.
-		ys: m.ys.map((y, i) => ({ ...named(y.index, y.values), colour: i })),
+		ys: m.ys.map((y) => named(y.index, y.values)),
 	};
 	renderChart();
 	// The Table asks the same question for its own sake, so it is redrawn
@@ -11116,18 +11384,30 @@ function askHistograms() {
 		.filter((x) => x.k !== undefined)
 		.slice(0, MOST_PANELS);
 	const at = chartAtIndex();
+	// How many realisations are over a limit is counted where they are.
+	const limits = {};
+	for (const { i, k } of wanted) {
+		const on = limitsOn(r.outputs[i]);
+		if (on.length) limits[k] = on.map((l) => l.value);
+	}
 	// The bins are part of what this is an answer to: changing either of them
 	// is a different histogram of the same column, and a key that left them
 	// out would hand back the last one.
 	const key = `${prob.runId}|${at}|${state.histBins ?? 'auto'}|${state.histScale}`
-		+ `|${wanted.map((x) => x.k).join(',')}`;
+		+ `|${wanted.map((x) => x.k).join(',')}|${JSON.stringify(limits)}`;
 	if (state.hist?.key === key) return;
 	if (!wanted.length) { state.hist = { key, items: [], at, asking: false }; return; }
 	state.hist = { key, items: null, at, asking: true };
 	ensureWorker().postMessage({
-		type: 'prob-hist', id: prob.runId, indices: wanted.map((x) => x.k), at,
+		type: 'prob-hist', id: prob.runId, indices: wanted.map((x) => x.k), at, limits,
 		bins: state.histBins, scale: state.histScale,
 	});
+}
+
+/** The limits on one series, while the chart shows what its lines are set against. */
+function limitsOn(output) {
+	if (!output || !state.chartOpts.refs) return [];
+	return readReferences(state.raw).filter((ref) => ref.kind === 'limit' && seriesOf([output], ref).length);
 }
 
 function acceptHistograms(m) {
@@ -11144,11 +11424,14 @@ function acceptHistograms(m) {
 		...state.hist,
 		asking: false,
 		of: m.of,
+		together: m.together,
 		items: m.items.map((it) => ({
 			label: prob.outputs[it.index]?.label ?? '',
 			unit: prob.outputs[it.index]?.unit ?? '',
 			hist: it.histogram,
 			summary: it.summary,
+			curve: it.curve,
+			over: it.over,
 		})),
 	};
 	renderChart();
@@ -11289,6 +11572,11 @@ function renderChartMode() {
 		if (!binRow.hidden) {
 			const count = $('#chart-bins');
 			const how = $('#chart-binscale');
+			// A curve has no bins, and an axis all the same.
+			const bars = state.sampleHow.as === 'bars';
+			count.hidden = !bars;
+			$('#chart-bins-word').textContent = bars ? 'Bins' : 'Axis';
+			$('#chart-bins-word').htmlFor = bars ? 'chart-bins' : 'chart-binscale';
 			if (count && document.activeElement !== count) {
 				count.value = state.histBins == null ? '' : String(state.histBins);
 			}
@@ -11316,6 +11604,110 @@ function renderChartMode() {
 	listSampleTimes(at);
 }
 
+/** The picture of the sample in the chart's place, as it was last drawn: a `PlotView`, or null. */
+let sampleView = null;
+
+/** Draws that picture once more, in another box; null where there is none, or its numbers are on their way. */
+let sampleAgain = null;
+
+/** Whether a line on the chart has its numbers on their way still, and is drawn as nothing. */
+let chartWaits = false;
+
+/** Resolves once what is on the Chart tab has all its numbers, or when it has been waited for long enough. */
+async function chartDrawn(most = 20000) {
+	const end = performance.now() + most;
+	const waits = () => (showingSample() ? !$('.chart-shell > .hist-view:not(.is-waiting)[data-kind]') : chartWaits);
+	while (waits() && performance.now() < end) {
+		await new Promise((resolve) => { setTimeout(resolve, 40); });
+	}
+}
+
+/**
+ * The look each of the picked series has in a picture that holds them all:
+ * the one it has in one chart of them, where a nuclide has its own colour. Two
+ * that would look alike there -- one nuclide in three blocks -- have them all
+ * go by their place instead, as lines picked one by one do.
+ */
+function looksTogether(r) {
+	const plan = planChart(r.outputs, state.selected, { layout: 'same', order: orderOf(r), total: false });
+	const styles = new Map();
+	for (const p of plan.panels) for (const l of p.lines) if (l.outputs.length === 1) styles.set(l.outputs[0], l.style);
+	const alike = new Set([...styles.values()].map((s) => [s.kind, s.color, s.set, s.dash].join('|'))).size < state.selected.length;
+	return new Map(state.selected.map((i, si) => [i, { si, style: alike ? undefined : styles.get(i) }]));
+}
+
+/**
+ * One of the two pictures of the sample, in the chart's place: the selection
+ * at one instant, or one of it against another. `was` is the one before it,
+ * which stays, dimmed, until the worker has answered for this one -- a picture
+ * that goes and comes back a moment later is a flicker -- and whose place and
+ * control with the keyboard this one takes over.
+ */
+function drawSample(shell, r, was) {
+	$('#legend').hidden = true;
+	$('#unitwarn').hidden = true;
+	const scatter = showingScatter();
+	const kind = scatter ? 'scatter' : 'dist';
+	if (scatter) askPoints(); else askHistograms();
+	const held = scatter ? state.points : state.hist;
+	sampleAgain = null;
+	if (!held || held.asking || !(scatter ? held.ys : held.items)) {
+		if (was?.dataset.kind === kind && sampleView) {
+			was.classList.add('is-waiting');
+			return;
+		}
+		sampleView?.destroy();
+		sampleView = null;
+		was?.remove();
+		shell.append(el('div', { className: 'hist-view' },
+			el('p', { className: 'hint' }, scatter ? 'Working out the points…' : 'Working out the distributions…')));
+		return;
+	}
+	const at = { top: was?.scrollTop ?? 0, key: was?.contains(document.activeElement) ? document.activeElement.dataset.k : null };
+	sampleView?.destroy();
+	was?.remove();
+	const box = el('div');
+	shell.append(box);
+	const where = labelIndex(r.outputs);
+	const looks = looksTogether(r);
+	const drawn = (it) => {
+		const i = where.get(it.label);
+		return { ...it, ...(looks.get(i) ?? { si: 0 }), limits: limitsOn(r.outputs[i]).map((l, j) => ({ name: l.name, value: l.value, over: it.over?.[j] })) };
+	};
+	const shared = {
+		when: `${fmtTime(sampleTimes()?.[held.at])} ${state.raw.simulation?.time_unit ?? 'year'}`,
+		of: held.of ?? currentProb().iterations,
+		how: state.sampleHow,
+		onHow: (patch) => {
+			state.sampleHow = { ...state.sampleHow, ...patch };
+			renderChart();
+		},
+	};
+	const all = scatter
+		? {
+			...shared, x: held.x && drawn(held.x), ys: held.ys.map(drawn), realisations: held.realisations,
+			more: Math.max(0, state.selected.length - 1 - held.ys.length),
+		}
+		: {
+			...shared, items: held.items.map(drawn), together: held.together, scale: state.histScale,
+			more: Math.max(0, state.selected.length - held.items.length),
+		};
+	const drawIn = (into, more = {}) => {
+		into.classList.add('hist-view');
+		into.dataset.kind = kind;
+		return scatter ? renderScatter(into, { ...all, ...more }) : renderHistograms(into, { ...all, ...more });
+	};
+	sampleView = drawIn(box);
+	// On paper without what is set on the screen.
+	sampleAgain = sampleView && ((into) => drawIn(into, { onHow: null }));
+	box.scrollTop = at.top;
+	if (at.key) box.querySelector(`[data-k="${at.key}"]`)?.focus();
+	// The swatches beside the chart show the colours of this picture.
+	const colours = sampleView?.colours();
+	if (colours) state.looks = new Map([...looks].map(([i, look]) => [i, lineLook(look, look.si, colours)]));
+	refreshPickTicks();
+}
+
 function renderChart() {
 	const r = shownRun();
 	const shell = $('.chart-shell');
@@ -11326,7 +11718,15 @@ function renderChart() {
 	// it belongs to the model on screen. What belongs here is what goes in the
 	// space instead, and not asking the chart to autoscale over no data at
 	// all, which would draw a pair of axes from NaN to NaN.
-	shell.querySelector('.hist-view')?.remove();
+	const was = shell.querySelector('.hist-view');
+	if (!r?.outputs.length || !showingSample()) {
+		sampleView?.destroy();
+		sampleView = null;
+		was?.remove();
+	}
+	// The row of the time chart's axes, and how its panels are laid out, are
+	// put away with it.
+	if (barsForSample !== showingSample()) renderPickBars();
 	// Nothing integrated -- or Ecolego's stored run put away before there is
 	// one: the "no results yet" line `clearResultsViews` puts in the shell
 	// goes back, since the lines above took it out with everything else.
@@ -11346,61 +11746,10 @@ function renderChart() {
 		renderChartMode();
 		return;
 	}
-	// One output against another, realisation by realisation.
-	if (showingScatter()) {
-		$('#legend').hidden = true;
-		$('#unitwarn').hidden = true;
-		askPoints();
-		const box = el('div', { className: 'hist-view' });
-		shell.append(box);
-		const held = state.points;
-		if (!held || held.asking || !held.ys) {
-			box.append(el('p', { className: 'hint' }, 'Working out the points…'));
-		} else {
-			const when = `${fmtTime(sampleTimes()?.[held.at])} `
-				+ `${state.raw.simulation?.time_unit ?? 'year'}`;
-			renderScatter(box, {
-				x: held.x,
-				ys: held.ys,
-				when,
-				of: held.of ?? currentProb().iterations,
-				arrange: state.histArrange,
-				fit: state.scatterFit,
-				more: Math.max(0, state.selected.length - 1 - held.ys.length),
-				onArrange: (how) => { state.histArrange = how; renderChart(); },
-				onFit: (on) => { state.scatterFit = on; renderChart(); },
-			});
-		}
-		renderChartMode();
-		renderRunKind();
-		renderStaleness();
-		return;
-	}
-	// The other picture over the same selection: what the realisations came to
-	// at one instant, rather than where they went over time.
-	if (showingDistribution()) {
-		$('#legend').hidden = true;
-		$('#unitwarn').hidden = true;
-		askHistograms();
-		const box = el('div', { className: 'hist-view' });
-		shell.append(box);
-		const held = state.hist;
-		if (!held || held.asking || !held.items) {
-			box.append(el('p', { className: 'hint' }, 'Working out the distributions…'));
-		} else {
-			const when = `${fmtTime(sampleTimes()?.[held.at])} `
-				+ `${state.raw.simulation?.time_unit ?? 'year'}`;
-			renderHistograms(box, {
-				items: held.items,
-				when,
-				of: held.of ?? currentProb().iterations,
-				more: Math.max(0, state.selected.length - held.items.length),
-				arrange: state.histArrange,
-				onArrange: (how) => { state.histArrange = how; renderChart(); },
-				bins: state.histBins,
-				scale: state.histScale,
-			});
-		}
+	// The other two pictures of the selection: what the realisations came to at
+	// one instant, or one output against another, realisation by realisation.
+	if (showingSample()) {
+		drawSample(shell, r, was);
 		renderChartMode();
 		renderRunKind();
 		renderStaleness();
@@ -11554,8 +11903,10 @@ function renderChart() {
 		split: state.chartOpts.split,
 		order: orderOf(r),
 		total: state.chartOpts.total,
+		over: peakRoots(state.raw),
 	});
 	const scales = ed.chartScales(state.raw);
+	const refs = state.chartOpts.refs ? readReferences(state.raw) : [];
 	const notes = [...plan.notes];
 	// One chart is one axis, and a reader comparing two lines on it should
 	// be told when they are not the same quantity.
@@ -11662,9 +12013,12 @@ function renderChart() {
 			});
 			series = [...series, ...extra];
 		}
-		panels.push({ key: panel.key, title: panel.title, units: panel.units, series });
+		panels.push({
+			key: panel.key, title: panel.title, units: panel.units, series, refs: panelRefs(refs, panel, series, r.outputs),
+		});
 	}
 	const pendingCols = new Set([r.pending, ...beside.map((e) => e.r.pending), ...besidePending]);
+	chartWaits = panels.some((p) => p.series.some((s) => pendingCols.has(s.values)));
 	if (dropped) {
 		notes.push(`${dropped} scenario line${dropped === 1 ? '' : 's'} left out: a panel draws at most `
 			+ `${MOST_LINES}. Pick fewer, or hide a scenario in the legend.`);
@@ -11743,6 +12097,9 @@ function renderChart() {
  */
 let legendEntries = [];
 
+/** What the lines are set against, as the legend and a picture of the chart name it. */
+let legendRefs = [];
+
 /**
  * The legend entry whose lines are picked out on the chart, by its key: the
  * one held by a press, which stays until it is pressed again, and the one the
@@ -11804,7 +12161,8 @@ function renderLegend(panels, { prob = null, left = 0 } = {}) {
 	// One line has nothing to be picked out from.
 	const pickable = entries.length > 1;
 	const toggles = scenarioToggles();
-	lg.hidden = entries.length < 2 && !prob?.screen && !toggles;
+	legendRefs = chart.refEntries(panels);
+	lg.hidden = entries.length < 2 && !prob?.screen && !toggles && !legendRefs.length;
 	if (toggles) lg.append(toggles);
 	// What the bands are over, when it is not every realisation: a band drawn
 	// over the categories somebody chose to keep has to say so where the band
@@ -11846,6 +12204,13 @@ function renderLegend(panels, { prob = null, left = 0 } = {}) {
 		e.node = item;
 		lg.append(item);
 	}
+	// The limits and the measured points after them, each by its own mark.
+	for (const e of legendRefs) {
+		const mark = e.limit
+			? paintSwatch(el('span', { className: 'series-swatch legend-swatch' }), { stroke: 'var(--text-primary)', set: 1 })
+			: pointSwatch(e.mark, colours ? lineLook(e.series, e.si, colours).stroke : 'currentColor');
+		lg.append(el('span', { className: 'legend-item legend-ref' }, mark, e.label));
+	}
 	if (left) {
 		lg.append(el('span', { className: 'legend-note' },
 			`${left.toLocaleString()} smaller line${left === 1 ? '' : 's'} not drawn — `
@@ -11853,6 +12218,42 @@ function renderLegend(panels, { prob = null, left = 0 } = {}) {
 	}
 	lg.append(el('span', { className: 'legend-note legend-out', hidden: true }));
 	filterLegend();
+	legendRepeats();
+}
+
+/**
+ * Tells a panel how much of it can be seen across, in `--seen`, for what stays
+ * put while the panel is moved sideways: the bars over the table, the strip
+ * over the transfer grid. The panel's rows are as wide as the table or the grid
+ * in it, and a bar that wide has its far end out of reach. In pixels: a
+ * container's own unit counts the scroll bar in.
+ *
+ * A frame later, not in the observer's own turn: a bar that wraps changes what
+ * the panel scrolls, and a size changed while sizes are being reported is an
+ * error the browser raises on the window.
+ */
+function tellSeen(panel) {
+	if (typeof ResizeObserver === 'undefined') return;
+	let owed = 0;
+	new ResizeObserver(() => {
+		if (owed) return;
+		owed = requestAnimationFrame(() => {
+			owed = 0;
+			const style = getComputedStyle(panel);
+			const room = panel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+			const seen = room > 0 ? `${Math.floor(room)}px` : '';
+			if (panel.style.getPropertyValue('--seen') !== seen) panel.style.setProperty('--seen', seen);
+		});
+	}).observe(panel);
+}
+
+/**
+ * Whether the legend says nothing about the lines that is not written at their
+ * ends: on a window with no height to spare it is then left out, which
+ * ../../css/app.css sees to.
+ */
+function legendRepeats() {
+	$('#legend').classList.toggle('is-said', !!chart?.namesLines() && !state.chartOpts.peaks);
 }
 
 /**
@@ -12163,7 +12564,8 @@ function drawSampleTable(wrap, outs) {
 	const rows = Math.min(cols[0].values.length, state.tableRows ?? TABLE_ROWS);
 	for (let i = 0; i < rows; i++) {
 		body.append(el('tr', {},
-			el('td', {}, String(i + 1)),
+			// Its own number, which a category that leaves some out does not change.
+			el('td', {}, String((held.realisations?.[i] ?? i) + 1)),
 			...cols.map((c) => el('td', {}, fmtValue(c.values[i])))));
 	}
 	table.append(body);
@@ -12276,7 +12678,7 @@ function drawTable() {
 	}
 	if (!state.selected.length) {
 		wrap.append(el('div', { className: 'empty' },
-			'Nothing is picked to tabulate. Tick blocks in the tree on the left — or open one '
+			`Nothing is picked to tabulate. Tick blocks ${treePlace()} — or open one `
 			+ 'and tick its indices — and their series are the columns here.'));
 		return;
 	}
@@ -12427,7 +12829,7 @@ function drawTable() {
 	if (wide) {
 		wrap.append(el('p', { className: 'hint table-hint' },
 			`The first ${TABLE_COLUMNS} columns of ${(outs.length + besideStored).toLocaleString()}: pick fewer to `
-			+ 'see the rest here, or export them all with a right-click.'));
+			+ `see the rest here, or ${menuPressed()} the table to export them all.`));
 	}
 	if (byScenario && byScenario.some((c) => c.r !== r) && shownScenarioRuns({ hidden: false })
 		.some((e) => !sameTimes(e.r.t, r.t))) {
@@ -12460,11 +12862,11 @@ function drawTable() {
 		});
 		wrap.append(el('p', { className: 'hint table-hint' },
 			`Showing the first ${rows.toLocaleString()} of `
-			+ `${times.length.toLocaleString()} times. Copy, or right-click the table to `
+			+ `${times.length.toLocaleString()} times. Copy, or ${menuPressed()} the table to `
 			+ `export, takes all of them. `, more));
 	} else {
 		wrap.append(el('p', { className: 'hint table-hint' },
-			'Copy puts it on the clipboard for a spreadsheet; right-click it to export it as CSV.'));
+			`Copy puts it on the clipboard for a spreadsheet; ${menuPressed()} it to export it as CSV.`));
 	}
 }
 
@@ -13137,18 +13539,21 @@ async function openEndpoints(onSaved = null) {
  * of solving, and found out about only at the end. The count of numbers is the
  * floor -- CSV is several times that, being text.
  *
- * @returns {boolean} whether to go ahead
+ * @returns {Promise<boolean>} whether to go ahead
  */
-function confirmHugeExport(series, times) {
+async function confirmHugeExport(series, times) {
 	const bytes = series * times * 8;
 	if (bytes <= HUGE_EXPORT) return true;
-	const go = window.confirm(
-		`${series.toLocaleString()} series over ${times.toLocaleString()} times is about `
-		+ `${(bytes / 1073741824).toFixed(1)} GB of numbers. That is more than this tab can `
-		+ 'usually hold, and it has to be built in memory before it can be saved. Export it '
-		+ 'anyway?\n\nShowing fewer lines and exporting the table is the way to a file that '
-		+ 'will open.',
-	);
+	const go = await askYes({
+		title: 'Export it anyway?',
+		says: [
+			`${series.toLocaleString()} series over ${times.toLocaleString()} times is about `
+				+ `${(bytes / 1073741824).toFixed(1)} GB of numbers. That is more than this tab can `
+				+ 'usually hold, and it has to be built in memory before it can be saved.',
+			'Showing fewer lines and exporting the table is the way to a file that will open.',
+		],
+		ok: 'Export it',
+	});
 	if (!go) flash('Did not export.', 'info');
 	return go;
 }
@@ -13184,6 +13589,13 @@ const EXPORT_TYPES = {
 	},
 	h5: { description: 'HDF5 file', type: 'application/x-hdf5', ext: '.h5' },
 	csv: { description: 'CSV table', type: 'text/csv', ext: '.csv' },
+	docx: {
+		description: 'Word document',
+		type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+		ext: '.docx',
+	},
+	html: { description: 'Web page', type: 'text/html', ext: '.html' },
+	zip: { description: 'ZIP archive', type: 'application/zip', ext: '.zip' },
 };
 
 /**
@@ -13203,7 +13615,7 @@ const EXPORT_TYPES = {
  *
  * @param {string} name  the name the dialog offers
  * @param {string|Uint8Array} body
- * @param {'xlsx'|'h5'|'csv'} kind
+ * @param {string} kind  a key of `EXPORT_TYPES`
  * @returns {Promise<string|null>} where the file went, as the end of a notice;
  *   null when nothing was saved -- a cancel, which is an answer and is not
  *   remarked on, or a write that failed, which is reported here
@@ -13304,7 +13716,7 @@ async function exportData(as, keys = null, handoff = null) {
  * come from the worker, which is the only thing that can enumerate the
  * parameter slots of a built system.
  */
-async function openOptimise() {
+async function openOptimise({ fit = null } = {}) {
 	if (state.problems.length) {
 		showError({
 			name: 'Optimise',
@@ -13343,11 +13755,16 @@ async function openOptimise() {
 		count: 1, value: v.value,
 		system: v.name.includes('.') ? v.name.slice(0, v.name.lastIndexOf('.')) : '',
 	}));
-	const times = Array.from(state.results?.t ?? timesOfModel());
+	const units = new Map(outputs.map((o) => [o.key, o.unit]));
+	const measured = readReferences(state.raw).filter((r) => r.kind === 'data' && units.has(r.of));
+	const sim = state.raw.simulation ?? {};
 	state.optOpen = openOptimiseDialog({
 		outputs,
 		variables: vars,
-		times,
+		span: [Number(sim.start_time ?? 0), Number(sim.end_time)],
+		timeUnit: String(sim.time_unit ?? 'year'),
+		measured: measured.map((r) => ({ name: r.name, of: r.of, points: r.points, unit: units.get(r.of) })),
+		fit: fit === null ? null : measured.findIndex((r) => r.i === fit),
 		setup: state.optSetup,
 		onChange: (setup) => { state.optSetup = setup; },
 		onRun: (setup) => {
@@ -13980,6 +14397,7 @@ function openSave() {
 			stale: !!r && state.dirty,
 			data: data.length > 0,
 			fileName: state.fileHandle?.name ?? null,
+			noResults: whyNoResults(),
 		},
 		series,
 		data,
@@ -14005,11 +14423,93 @@ function openSave() {
 		onSave: (choice) => {
 			state.saveChoice = {
 				kind: choice.kind, format: choice.format, holds: choice.holds, which: choice.which,
-				sample: choice.withSample,
+				sample: choice.withSample, parts: choice.parts,
 			};
 			runSave({ ...choice, log });
 		},
 	});
+}
+
+/**
+ * Why the results on screen cannot go into a report of the model, or null
+ * where they can. A report says nothing of having been made while the model
+ * was ahead of its run, or of a run at other values than the model's.
+ */
+function whyNoResults() {
+	const r = state.results;
+	if (!r?.t?.length || r.detached) return 'nothing has run yet';
+	if (state.dirty) return 'the model has changed since this run: press Run first';
+	if (r.replayed != null) return 'what is on screen is one realisation, and not the model’s own run';
+	if (r.preview != null) return 'what is on screen was run at other values than the model’s';
+	return null;
+}
+
+/**
+ * The model written out (./reportfile.js), saved where the person saving it
+ * says, or shown in a tab of its own, which is opened before anything is
+ * waited for, as the Data Browser's is.
+ */
+async function saveReport({ format, parts, open }) {
+	const tab = open ? window.open('', '_blank') : null;
+	if (open && !tab) {
+		flash('A new tab could not be opened — allow pop-ups for this page and try again.', 'warn');
+		return;
+	}
+	try {
+		if (tab) tab.document.title = 'Writing the report…';
+		flash('Writing the report…', 'info');
+		const { reportFile } = await import('./reportfile.js');
+		const project = structuredClone(engineRaw());
+		const run = parts.includes('results') && !whyNoResults() ? await reportResults(project) : {};
+		const made = await reportFile({
+			project, format, parts, ...run, name: `${slug(state.raw.name)}-report`,
+			made: `Kompartment, build ${BUILD}`, tell: (says) => flash(says, 'info'),
+		});
+		const holds = [[made.equations, 'equation'], [made.figures, 'figure']].filter(([n]) => n)
+			.map(([n, one]) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`).join(' and ');
+		if (tab) {
+			// The address is kept for as long as this page is open: the tab may
+			// be read, or loaded again, at any time until then.
+			tab.location.replace(URL.createObjectURL(new Blob([made.body], { type: EXPORT_TYPES.html.type })));
+			flash(`The report is in the new tab${holds ? `, with ${holds}` : ''}.`, 'info');
+			return;
+		}
+		const where = await saveExport(made.name, made.body, made.kind);
+		if (where != null) flash(`The report${holds ? `, with ${holds},` : ''} is written${where}.`, 'info');
+	} catch (e) {
+		tab?.close();
+		showError({ name: e.name === 'Error' ? 'Report' : e.name ?? 'Report', message: e.message });
+		flash(`The report could not be written: ${e.message}`, 'warn');
+	}
+}
+
+/**
+ * The run as a report takes it, with every series it reads fetched, and the
+ * chart as it is drawn: again, in the box it is given.
+ */
+async function reportResults(project) {
+	const { seriesRead } = await import('../domain/report.js');
+	const r = state.results;
+	const { t, outputs } = r;
+	const shown = state.selected.map((i) => outputs[i]?.label).filter(Boolean);
+	await ensureColumns(r, seriesRead(project, { t, outputs, shown }));
+	await chartDrawn();
+	const at = labelIndex(outputs);
+	const valuesOf = (label) => (at.has(label) ? r.columns[at.get(label)] ?? null : null);
+	const prob = currentProb();
+	const kept = prob && new Map(prob.outputs.map((o, k) => [o.label, k]));
+	const sampled = showingSample();
+	return {
+		results: {
+			t, outputs, valuesOf, shown, says: chartSays(),
+			sample: prob && {
+				t: prob.t, iterations: prob.iterations, quantiles: prob.quantiles,
+				of: (label) => (kept.has(label) ? bandOf(prob, kept.get(label)) : null),
+			},
+		},
+		chart: sampled ? sampleAgain && { panels: 0, draw: sampleAgain }
+			: state.selected.length && chart ? { panels: chart.panels.length, draw: (host) => chart.copyTo(host), legend: legendOnPicture() } : null,
+	};
 }
 
 /**
@@ -14021,8 +14521,9 @@ function openSave() {
  * settles after one.
  */
 async function runSave({
-	kind, format, keys, open = false, holds = 'all', which = 1, log = null, prepared = null, sample = false,
+	kind, format, keys, open = false, holds = 'all', which = 1, log = null, prepared = null, sample = false, parts = [],
 }) {
+	if (kind === 'report') { await saveReport({ format, parts, open }); return; }
 	const handoff = open ? openResultBrowser() : null;
 	if (open && !handoff) return;
 	const r = state.results;
@@ -14242,7 +14743,7 @@ async function exportColumns(idx, count) {
 	// output per scenario -- whether or not the legend is showing it: a file
 	// is not a view.
 	const beside = shownScenarioRuns({ hidden: false });
-	if (!confirmHugeExport(cols.length * (beside.length + 1), r.t.length)) return null;
+	if (!await confirmHugeExport(cols.length * (beside.length + 1), r.t.length)) return null;
 	// The series live in the worker until asked for; an export of every
 	// output asks for all of them at once, which is one pass over the rows
 	// there and one message back.
@@ -14283,6 +14784,15 @@ async function downloadCSV(idx = null, suffix = '') {
 	flash(`Exported ${vals.length} column${vals.length === 1 ? '' : 's'}`
 		+ (spec ? ` (${beside.length + 1} scenarios)` : '')
 		+ ` and ${r.t.length} row${r.t.length === 1 ? '' : 's'}${where}.${exportCaveat()}`, 'info');
+}
+
+/** The numbers of the picture of the sample on screen: its bins, the steps of its curves, or its points. */
+async function downloadSampleCSV(what) {
+	const rows = sampleView.table();
+	const where = await saveExport(`${slug(state.raw.name)}-${what}.csv`,
+		rows.map((row) => row.map((v) => (typeof v === 'string' ? csvCell(v) : v)).join(',')).join('\n'), 'csv');
+	if (where == null) return;
+	flash(`Exported ${(rows.length - 1).toLocaleString()} rows${where}.${exportCaveat()}`, 'info');
 }
 
 /**
@@ -14455,12 +14965,16 @@ async function downloadRealisations(idx = null, suffix = null, want = 'all', han
 			+ (r.outputs[p.i]?.timeDependent === false ? 1 : times.length) * prob.iterations * 4, 0)
 		: 0;
 	if (bytes > HUGE_EXPORT) {
-		const go = window.confirm(
-			`${pairs.length.toLocaleString()} series × ${prob.iterations.toLocaleString()} `
-			+ `realisations × ${times.length.toLocaleString()} times is about `
-			+ `${(bytes / 1073741824).toFixed(1)} GB. It has to be built in memory before it `
-			+ 'can be saved. Export it anyway?\n\nFewer series, or a run with fewer '
-			+ 'realisations, is the way to a file that will open.');
+		const go = await askYes({
+			title: 'Export it anyway?',
+			says: [
+				`${pairs.length.toLocaleString()} series × ${prob.iterations.toLocaleString()} `
+					+ `realisations × ${times.length.toLocaleString()} times is about `
+					+ `${(bytes / 1073741824).toFixed(1)} GB. It has to be built in memory before it can be saved.`,
+				'Fewer series, or a run with fewer realisations, is the way to a file that will open.',
+			],
+			ok: 'Export it',
+		});
 		if (!go) { flash('Did not export.', 'info'); return; }
 	}
 
@@ -14532,7 +15046,64 @@ async function downloadRealisations(idx = null, suffix = null, want = 'all', han
  * almost nobody changes. Saving a picture has nowhere else to be: the chart is
  * a canvas, and a canvas has no menu of its own.
  */
+/** The formats a picture of the chart, or of the sample in its place, is saved in. */
+const pictureItems = () => Object.entries(PICTURE_KINDS).map(([kind, spec]) => ({
+	label: spec.label,
+	title: kind === 'svg'
+		? 'Lines and text rather than pixels: it scales to any size, '
+			+ 'and the lettering can be changed in a drawing program.'
+		: kind === 'jpeg'
+			? 'Photographic compression, so thin lines soften a little; '
+				+ 'PNG is the better choice for a chart.'
+			: 'Pixels, at twice the size on screen so it stays sharp '
+				+ 'in print.',
+	onPick: () => saveChartPicture(kind),
+}));
+
+/** One realisation in the Table, over time: the one a point of a scatter is. */
+function showRealisation(n) {
+	state.tableMode = 'time';
+	state.tableSeries = 'realisation';
+	state.tableReal = n - 1;
+	tableDirty = true;
+	selectTab('table');
+}
+
+/**
+ * The right-click menu of a picture of the sample: the picture and its numbers
+ * to keep, and on a point of a scatter the realisation it is.
+ */
+function sampleMenu(ev) {
+	ev.preventDefault();
+	const has = !!sampleView?.plots.length;
+	const n = sampleView?.hit?.realisation;
+	const what = state.chartMode === 'dist' ? 'distribution' : 'scatter';
+	openMenu({
+		x: ev.clientX,
+		y: ev.clientY,
+		title: what,
+		items: [
+			...(n ? [
+				{ heading: `Realisation ${n.toLocaleString()}` },
+				{ label: 'Show it in the Table', onPick: () => showRealisation(n) },
+				{ label: 'Run it again, in full…', onPick: () => openReplay(n) },
+				{ separator: true },
+			] : []),
+			{ label: 'Save as picture', disabled: !has, items: pictureItems() },
+			copyItem(saveChartPicture, { disabled: !has }),
+			{ separator: true },
+			{
+				label: 'Copy the numbers',
+				disabled: !has,
+				onPick: () => copyText(sampleView.table().map((row) => row.join('\t')).join('\n'), `the ${what}`),
+			},
+			{ label: 'Export the numbers to CSV…', disabled: !has, onPick: () => downloadSampleCSV(what) },
+		],
+	});
+}
+
 function chartMenu(ev) {
+	if (showingSample()) { sampleMenu(ev); return; }
 	ev.preventDefault();
 	const has = !!shownRun() && state.selected.length > 0;
 	// Saved with the model, like what the diagram shows: an oscillation is
@@ -14567,19 +15138,9 @@ function chartMenu(ev) {
 					? 'The chart as it is on screen, with a legend when it has more '
 						+ 'lines than it labels directly — and without the crosshair.'
 					: 'There is nothing on the chart yet',
-				items: Object.entries(PICTURE_KINDS).map(([kind, spec]) => ({
-					label: spec.label,
-					title: kind === 'svg'
-						? 'Lines and text rather than pixels: it scales to any size, '
-							+ 'and the lettering can be changed in a drawing program.'
-						: kind === 'jpeg'
-							? 'Photographic compression, so thin lines soften a little; '
-								+ 'PNG is the better choice for a chart.'
-							: 'Pixels, at twice the size on screen so it stays sharp '
-								+ 'in print.',
-					onPick: () => saveChartPicture(kind),
-				})),
+				items: pictureItems(),
 			},
+			copyItem(saveChartPicture, { disabled: !has }),
 			{ separator: true },
 			{
 				label: 'Zoom in',
@@ -15178,19 +15739,24 @@ function failBeside(run, why) {
 		: `The run in ${run.file} could not be opened: ${why}`, 'warn');
 }
 
+/** The legend for a picture of the chart, as the page shows it: what is in view, in its order. */
+const legendOnPicture = () => [...legendEntries.filter((e) => e.shown !== false)
+	.map((e) => ({ label: e.label, series: e.series, si: e.si })), ...legendRefs];
+
 async function saveChartPicture(kind) {
-	if (!chart) return;
+	const of = showingSample() ? sampleView : chart;
+	if (!of) return;
 	try {
-		const { file, width, height } = await chart.savePicture(kind, {
+		const { file, width, height } = await of.savePicture(kind, {
 			name: ed.modelName(state.raw),
-			// The legend as the page shows it: what is in view, in its order.
-			legend: legendEntries.filter((e) => e.shown !== false)
-				.map((e) => ({ label: e.label, series: e.series, si: e.si })),
+			// What the file of a picture of the sample is called after.
+			what: state.chartMode === 'dist' ? 'distribution' : 'scatter',
+			legend: legendOnPicture(),
 		});
-		flash(`Saved ${file} — ${Math.round(width)}×${Math.round(height)}`
+		flash(`${kind === COPY ? 'Copied the chart,' : `Saved ${file} —`} ${Math.round(width)}×${Math.round(height)}`
 			+ (kind === 'svg' ? '.' : ' at 2× for print.'), 'info');
 	} catch (e) {
-		flash(`The picture could not be saved: ${e.message}`, 'warn');
+		flash(`The picture could not be ${kind === COPY ? 'copied' : 'saved'}: ${e.message}`, 'warn');
 	}
 }
 
@@ -15204,6 +15770,147 @@ async function openSavedTimes() {
 	} catch (e) {
 		flash(`Could not open the saved-times editor: ${e.message}`, 'warn');
 	}
+}
+
+/**
+ * The peaks and totals the model asks for (./peaksdialog.js), with what each
+ * comes to on the run on screen. Drawn again when that run changes, and when a
+ * series it reads has come.
+ *
+ * @param {string|null} [show]  the name of the one to open it at
+ */
+let peaksWindow = null;
+async function openPeaks(show = null) {
+	let mod;
+	try {
+		mod = await import('./peaksdialog.js');
+	} catch (e) {
+		flash(`Could not open the peaks and totals: ${e.message}`, 'warn');
+		return;
+	}
+	// What the model has, looked up once a drawing rather than once a name.
+	let known = { rev: -1 };
+	const model = () => {
+		if (known.rev !== state.rev) known = { rev: state.rev, index: ed.blockIndex(state.raw), off: ed.leftOutOfRun(state.raw) };
+		return known;
+	};
+	peaksWindow = mod.openPeaksDialog({
+		show,
+		project: () => state.raw,
+		outputs: outputsNow,
+		runLabels: () => (state.results?.outputs ?? []).filter((o) => o.kind === 'derived').map((o) => o.label),
+		charted: () => state.selected.map((i) => shownRun()?.outputs[i])
+			.filter((o) => o && o.kind !== 'derived' && o.timeDependent !== false)
+			.map((o) => state.pickNames.get(o.label) ?? o.label),
+		run: () => {
+			const r = state.results;
+			if (!r?.t?.length) return null;
+			const at = labelIndex(r.outputs);
+			const wanted = [];
+			return {
+				t: r.t,
+				column: (label) => {
+					const i = at.get(label);
+					if (i === undefined) return undefined;
+					if (r.columns[i] || r.local || r.outputs[i].constant != null) return column(r, i);
+					// All that one drawing wants, in one question.
+					if (!wanted.length) {
+						queueMicrotask(() => ensureColumns(r, wanted).then(() => peaksWindow?.refresh(), () => {}));
+					}
+					wanted.push(i);
+					return null;
+				},
+			};
+		},
+		problemWith: (label) => ed.seriesProblem(state.raw, label, model()),
+		taken: (name) => model().index.has(name),
+		// Older than the model in anything but this list, which says nothing
+		// against what is read off its curves.
+		stale: () => resultsAreStale()
+			&& (resultChanges() ?? [{ numeric: true }]).some((c) => c.numeric && c.key !== 'derived'),
+		onChange: (label) => modelChanged({ label }),
+		onRun: () => runSimulation({ manual: true }),
+		onStatus: flash,
+		onClose: () => { peaksWindow = null; },
+	});
+}
+
+/**
+ * The limits and the measured data the results are set against
+ * (./refsdialog.js), each compared with the run on screen. None of it is part
+ * of a run, so an edit here leaves the results as current as they were and the
+ * chart is drawn again.
+ *
+ * @param {string|null} [show]  the name of the one to open it at
+ */
+let refsWindow = null;
+async function openReferences(show = null) {
+	let mod;
+	try {
+		mod = await import('./refsdialog.js');
+	} catch (e) {
+		flash(`Could not open the limits and data: ${e.message}`, 'warn');
+		return;
+	}
+	let known = { edits: -1 };
+	const model = () => {
+		if (known.edits !== modelEdits) known = { edits: modelEdits, index: ed.blockIndex(state.raw), off: ed.leftOutOfRun(state.raw) };
+		return known;
+	};
+	refsWindow = mod.openReferencesDialog({
+		show,
+		project: () => state.raw,
+		outputs: outputsNow,
+		charted: () => state.selected.map((i) => shownRun()?.outputs[i]).filter((o) => o && o.timeDependent !== false)
+			.map((o) => state.pickNames.get(o.label) ?? o.label),
+		run: () => {
+			const r = state.results;
+			if (!r?.t?.length) return null;
+			const wanted = [];
+			return {
+				t: r.t,
+				outputs: r.outputs,
+				column: (i) => {
+					if (r.columns[i] || r.local || r.outputs[i].constant != null) return column(r, i);
+					if (!wanted.length) queueMicrotask(() => ensureColumns(r, wanted).then(() => refsWindow?.refresh(), () => {}));
+					wanted.push(i);
+					return null;
+				},
+			};
+		},
+		// How many of the sample's realisations are over a limit at some time,
+		// asked of whoever holds them and here when it answers.
+		sample: (i, ref) => {
+			const p = currentProb();
+			if (!p) return null;
+			const ks = seriesOf(p.outputs, ref);
+			// A sample keeps the series it was asked to: some of a block's are
+			// not the block.
+			if (!ks.length || ks.length < seriesOf(state.results?.outputs, ref).length) return null;
+			const entry = readingOf(p, 'scene-spread', {
+				shapes: [{ id: 'limit', ks, volume: null }], which: 'ever', limit: Number(ref.value),
+			}, `limit ${i}`);
+			if (entry.pending) { entry.done.then(() => refsWindow?.refresh()); return null; }
+			const got = entry.data?.values?.[0]?.[1];
+			return got ? { over: got[0], of: got[1] } : null;
+		},
+		problemWith: (label) => ed.seriesProblem(state.raw, label, model()),
+		limitable: (name) => ed.limitable(state.raw, name, model()),
+		fit: (i) => openOptimise({ fit: i }),
+		stale: () => resultsAreStale() && (resultChanges() ?? [{ numeric: true }]).some((c) => c.numeric),
+		saveTimes: (times) => {
+			ed.saveAtTimesToo(state.raw, times);
+			modelChanged({ label: 'Save results at the measured times' });
+			flash(`${times.length === 1 ? 'One more time is' : `${times.length.toLocaleString()} more times are`} saved by the next run.`, 'info');
+		},
+		onChange: (label) => {
+			modelChanged({ layoutOnly: true, label });
+			renderChartSettings();
+			if (shownRun()) renderChart();
+		},
+		onStatus: flash,
+		onClose: () => { refsWindow = null; },
+	});
 }
 
 /**
@@ -16132,10 +16839,12 @@ async function openModelFile(file, { read = null, dataGiven = null } = {}) {
 		: file.size;
 	if (here > LARGE_FILE) {
 		const mb = Math.round(here / 1048576);
-		const go = window.confirm(
-			`${directory ? `The model in ${file.name}` : file.name} is ${mb} MB. Reading it will take a `
-			+ 'while and may run this tab out of memory. Open it anyway?',
-		);
+		const go = await askYes({
+			title: `Open ${file.name}?`,
+			says: `${directory ? 'The model in it' : 'It'} is ${mb.toLocaleString()} MB. Reading it will take a while `
+				+ 'and may run this tab out of memory.',
+			ok: 'Open it',
+		});
 		if (!go) { flash(`Did not open ${file.name}.`, 'info'); return; }
 	}
 	// Its run handed to that engine now, to travel while the model is read.
@@ -16428,7 +17137,7 @@ function showImportReport(report, fileName) {
 			el('summary', {},
 				`${report.disabled.length} block(s) disabled, as in Ecolego`),
 			el('p', { className: 'ir-hint' },
-				'Kept in the model and left out of the run. Right-click one to '
+				`Kept in the model and left out of the run. ${menuPress()} one to `
 				+ 'enable it'
 				+ (report.disabledSystems?.size
 					? `; ${[...report.disabledSystems].map(([path, n]) => `${n} of them are `
@@ -16486,7 +17195,7 @@ async function acceptStoredRuns(stored, fileName) {
 			+ `${view.t.length.toLocaleString()} times, is drawn beside this tool’s run on the `
 			+ `Chart, dash-dotted${prob ? ' — its median, between the thin lines of its band —' : ','} `
 			+ `and set beside its numbers in the Table${prob ? ' as its median' : ''}`
-			+ `${n > 1 ? ' — right-click the chart to show another' : ''}.`
+			+ `${n > 1 ? ` — ${menuPressed()} the chart to show another` : ''}.`
 			+ (out ? ` ${out.toLocaleString()} of the outputs it saved ${out === 1 ? 'has' : 'have'} `
 				+ 'nothing here to stand beside: a block this tool did not import, a sub-system, or '
 				+ 'a transfer whose donor was not saved.' : ''));
@@ -16738,6 +17447,7 @@ function applyModelEditor() {
 	}
 	clearError();
 	state.raw = parsed;
+	followPicks();
 	state.selection = null;
 	state.picked = [];
 	// A new model, so results from the old one are not this model's. Without
@@ -16770,6 +17480,9 @@ function applyModelEditor() {
 	renderEditorViews();
 	renderModelEditor({ force: true });
 	renderUndoButtons();
+	// Built once, as a model that is opened is: it may be another altogether.
+	forgetFindings();
+	recheckBuild();
 	// Scanned before it is run: a file may arrive with a broken equation in
 	// it, and the strip has to say so rather than the run failing twice.
 	rescanProblems();
@@ -17397,6 +18110,7 @@ function setModel(raw, source) {
 	resetDesigner();
 	state.selected = [];
 	state.prevLabels = null;
+	state.pickNames.clear();
 	// How the last model's blocks were drawn, and the window its axes were
 	// set to, are about blocks and numbers this one may not have. How the
 	// chart is laid out and what the legend says are the reader's, and stay.
@@ -17499,7 +18213,7 @@ function setModel(raw, source) {
 	// Built once, for the values at the start, which is also what finds the
 	// faults a scan cannot see: see `noteBuildProblem`. Scheduled, so the
 	// order against the scan below does not matter.
-	state.buildProblem = null;
+	forgetFindings();
 	recheckBuild();
 	// Same reason as `setModel`: a file, or an example, can arrive with
 	// something wrong in it, and the strip is where that is said.
@@ -18006,17 +18720,25 @@ function appPreviewNow() {
  * it -- asked about first where that one is the larger, since a sample is
  * the one expensive thing the page holds.
  */
-function runAppSample() {
+function runAppSample() { sampleApp(false); }
+
+function sampleApp(agreed) {
 	const app = apps.readApp(state.raw);
 	if (!app) return;
 	if (state.running) { appSampleWanted = true; paintAppStatus(); return; }
 	appSampleWanted = false;
 	if (state.problems.length) { paintAppStatus(); return; }
 	const held = state.prob;
-	if (held && !held.app && held.iterations > app.realisations && held.rev === state.rev) {
-		const go = window.confirm(`Sampling the spread replaces the ${held.iterations.toLocaleString()} realisations `
-			+ `the editor holds with ${app.realisations.toLocaleString()} at the app’s controls. Go on?`);
-		if (!go) return;
+	if (!agreed && held && !held.app && held.iterations > app.realisations && held.rev === state.rev) {
+		// Looked at again from the top once it is answered: a run may have
+		// started or landed meanwhile.
+		askYes({
+			title: 'Sample the spread?',
+			says: `It replaces the ${held.iterations.toLocaleString()} realisations the editor holds with `
+				+ `${app.realisations.toLocaleString()} at the app’s controls.`,
+			ok: 'Sample it',
+		}).then((yes) => { if (yes) sampleApp(true); });
+		return;
 	}
 	const changes = appChanges();
 	let project;
@@ -18410,8 +19132,11 @@ function selectTab(name) {
 	if (name === 'indexlists') renderIndexListsView();
 	// Whether the rail is there is `applyPanes`'s to decide -- it depends on
 	// this tab *and* on whether the reader has folded it away, and something
-	// that set `hidden` here would be undone by the next window resize.
+	// that set `hidden` here would be undone by the next window resize. And a
+	// tab asked for is a tab to be seen: the panel over it goes.
+	uncover();
 	applyPanes();
+	slideTo(document.querySelector(`.tab[data-tab="${name}"]`));
 	document.body.dataset.tab = name;
 	if (name === 'matrix') drawMatrix();
 	if (name === 'table' && shownRun() && tableDirty) {
@@ -18442,6 +19167,11 @@ function selectTab(name) {
 
 export function boot() {
 	clearStatus();
+	// A press that leaves a field somebody typed in lands on what was pressed,
+	// though the field's change has had it drawn again meanwhile.
+	landPresses();
+	// And a finger held still is a right-click, which is where most things are.
+	longPresses();
 	// Which build this is, at the foot of the Help tab.
 	setBuildStamp(BUILD);
 	// A topic's "Read more in Help" goes to its section of the Guide: any
@@ -18461,28 +19191,17 @@ export function boot() {
 		renderAxesBoxes();
 		filterLegend();
 	};
+	chart.onNamed = legendRepeats;
+	// A table moved sideways has a line along the column that stays.
+	const tablePanel = $('#panel-table');
+	tablePanel.addEventListener('scroll', () => {
+		tablePanel.classList.toggle('is-aside', tablePanel.scrollLeft > 12);
+	}, { passive: true });
+	tellSeen(tablePanel);
 	// The transfer grid's strip for a run shown on it: its own, kept from one
-	// drawing of the grid to the next. As wide as what can be seen of the
-	// panel at most, said in pixels: the panel is as wide as its grid, which
-	// scrolls, and a strip that wide would have its far end out of reach.
+	// drawing of the grid to the next.
 	matrixStrip = new HoldingsBar(holdingsHooks, { lines: 'tint' });
-	if (typeof ResizeObserver !== 'undefined') {
-		const panel = $('#panel-matrix');
-		let owed = 0;
-		// A frame later, not in the observer's own turn: a strip that wraps
-		// changes what the panel scrolls, and a size changed while sizes are
-		// being reported is an error the browser raises on the window.
-		new ResizeObserver(() => {
-			if (owed) return;
-			owed = requestAnimationFrame(() => {
-				owed = 0;
-				const style = getComputedStyle(panel);
-				const room = panel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-				const most = room > 0 ? `${Math.floor(room)}px` : '';
-				if (matrixStrip.el.style.maxWidth !== most) matrixStrip.el.style.setProperty('max-width', most);
-			});
-		}).observe(panel);
-	}
+	tellSeen($('#panel-matrix'));
 	graph = new GraphEditor($('#graph'), {
 		onChange: modelChanged,
 		// The diagram may select several blocks at once, so it says which as
@@ -18522,12 +19241,11 @@ export function boot() {
 			// Information follows the diagram in when nothing is selected.
 			if (!state.selection) renderInfoCard();
 		},
-		// Renaming a sub-system is the one graph action that needs a word from
-		// the user; everything else is a menu pick or a drag.
-		onPrompt: (question, initial) => window.prompt(question, initial),
-		// The same question with room to answer it in lines. A sticky note is
-		// written in them, and `window.prompt` holds one line however long the
-		// note is.
+		// A name from the user: for a sub-system, or for a group. What the
+		// diagram then finds wrong with it is said where it was typed.
+		onAskName: askName,
+		// And whether to go on, where a delete takes what is not on the screen.
+		onAskYes: askYes,
 		/**
 		 * A shape's settings, from a double-click or from its menu.
 		 *
@@ -18540,43 +19258,13 @@ export function boot() {
 		onShapeSettings: ({ ids, read, apply }) => {
 			openShapeSettings({ read, count: ids.length, onChange: apply });
 		},
-		onPromptLines: (question, initial, then) => {
-			let box;
-			const modal = openModal({
-				title: question,
-				subtitle: 'Lines are kept as you type them; the words between them wrap to the shape',
-				build: (body) => {
-					box = el('textarea', {
-						className: 'shape-label', rows: 5, spellcheck: false, value: initial ?? '',
-					});
-					body.append(box);
-					const done = el('button', { type: 'button', className: 'primary' }, 'Set');
-					done.addEventListener('click', () => { modal.close(); then(box.value); });
-					const cancel = el('button', { type: 'button', className: 'ghost' }, 'Cancel');
-					cancel.addEventListener('click', () => modal.close());
-					// Enter is a newline here, so the keyboard way out is the
-					// one a textarea leaves free. Kept from the page, whose
-					// own Ctrl or ⌘ with Enter runs the model: left to go
-					// on, the words are set and the model run as well.
-					box.addEventListener('keydown', (ev) => {
-						if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) {
-							ev.preventDefault();
-							ev.stopPropagation();
-							modal.close();
-							then(box.value);
-						}
-					});
-					body.append(el('div', { className: 'pdf-foot' },
-						el('span', { className: 'pdf-note' }, 'Ctrl or \u2318 with Enter sets it.'),
-						cancel, done));
-				},
-			});
-			requestAnimationFrame(() => { box?.focus(); box?.select(); });
-		},
-		// Deleting a sub-system takes everything inside it in one go. Undo
-		// brings it back, but a question first is cheaper than working out
-		// afterwards what went -- the one edit here that asks.
-		onConfirm: (question) => window.confirm(question),
+		// A sticky note is written in lines.
+		onAskLabel: (initial, take) => askFor({
+			title: 'Label',
+			says: 'Lines are kept as you type them; the words between them wrap to the shape.',
+			fields: [{ key: 'text', label: 'Label', value: initial, lines: 5, optional: true }],
+			ok: 'Set',
+		}, ({ text }) => take(text)),
 		onOpenSettings: openBlockSettings,
 		// Putting the canvas in front, for the menu items that act on it.
 		// These menus open from the tree and the Information view as well, and

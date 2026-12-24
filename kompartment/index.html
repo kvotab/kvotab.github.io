@@ -79,6 +79,11 @@
 			<span class="brand-about"><span id="subtitle"></span></span>
 		</span>
 		<span class="spacer"></span>
+		<!-- What is done with the model as a whole, up to auto-run. No box of
+		     its own on a window with room: these are the header's own controls
+		     there. On a small one it is a row under the name that slides
+		     sideways (`is-compact` in css/app.css). -->
+		<span class="head-strip" id="head-strip">
 		<!-- Names the model that is loaded, and offers the bundled examples;
 		     see noteModelSource in app.js. -->
 		<select id="example" aria-label="Model"
@@ -102,7 +107,7 @@
 		<!-- Undo and redo. Disabled until there is something to take back, so
 		     the pair says how far the model can be walked back as well as
 		     offering it; see renderHistoryButtons in app.js. -->
-		<span class="tool-pair">
+		<span class="tool-pair tool-history">
 			<button id="undo" class="ghost icon" type="button" disabled
 				aria-label="Undo" title="Nothing to undo (Cmd/Ctrl+Z)">↶</button>
 			<button id="redo" class="ghost icon" type="button" disabled
@@ -116,6 +121,7 @@
 		<label class="inline-check" title="Re-run automatically after each edit">
 			<input type="checkbox" id="autorun"> auto-run
 		</label>
+		</span>
 		<button id="cancel" type="button" hidden>Stop</button>
 		<button id="run" class="primary" type="button" title="Run the simulation (Cmd/Ctrl+Enter)">
 			Run<span id="dirty" class="dot-dirty" aria-hidden="true"></span>
@@ -145,7 +151,7 @@
 			<div id="sb-top"></div>
 			<div id="search" class="rail-section rail-search"></div>
 			<div id="blocklist" class="rail-section rail-blocks"></div>
-			<div id="rail-split" class="rail-split" role="separator"
+			<div id="rail-split" class="rail-split" role="separator" data-no-menu
 				aria-orientation="horizontal" tabindex="0"
 				aria-label="Divide the panel between the tree and Information"
 				title="Drag to divide the panel; double-click to even it up"></div>
@@ -163,7 +169,7 @@
 		     grip resizes it; the chevron folds it away and is also the way
 		     back, since the grip stays where it is when the panel goes. -->
 		<div class="pane-split" data-pane="left">
-			<div class="pane-grip" role="separator" tabindex="0" aria-orientation="vertical"
+			<div class="pane-grip" role="separator" tabindex="0" aria-orientation="vertical" data-no-menu
 				aria-label="Width of the left panel"
 				title="Drag to resize the left panel; double-click for its usual width"></div>
 			<button class="pane-toggle" type="button" data-pane="left"
@@ -243,7 +249,7 @@
 					<div class="panel" id="panel-indexlists" role="tabpanel"></div>
 
 					<div class="panel" id="panel-chart" role="tabpanel">
-						<div>
+						<div class="panel-bars">
 							<!-- The scales and the picture are on the chart's own
 							     right-click menu, where the diagram keeps its
 							     settings too: see chartMenu in app.js. -->
@@ -295,7 +301,7 @@
 									     distribution picture, which is the only one
 									     with bins. -->
 									<span class="chart-bins" id="chart-bins-row" hidden>
-										<label for="chart-bins">Bins</label>
+										<label for="chart-bins" id="chart-bins-word">Bins</label>
 										<input type="number" id="chart-bins" min="2" max="200" step="1"
 										       placeholder="auto" aria-label="How many bins">
 										<select id="chart-binscale" aria-label="How the bins are spaced">
@@ -396,7 +402,7 @@
 						     transparent over it. -->
 						<div class="json-box" id="json-box">
 							<pre class="json-hl" id="json-hl" aria-hidden="true"><code></code></pre>
-							<textarea id="json" spellcheck="false" wrap="off" aria-label="Project JSON"></textarea>
+							<textarea id="json" spellcheck="false" autocapitalize="none" autocorrect="off" wrap="off" aria-label="Project JSON"></textarea>
 						</div>
 					</div>
 
