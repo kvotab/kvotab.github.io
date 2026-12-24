@@ -481,7 +481,9 @@ checks in four parts:
   along: whose lines are missing is said in the tab, the CSV and the picture.
 - **sources** (15): how the evaluation and the database are cited, and copied;
   the links to the site's other pages, each by the name it has there and only
-  where it is there, and to NNDC; the Data sets tab, whose references lead to
+  where it is there (beside this page on the site, and at kvotab.se from the
+  tool's own repository, kvotab/ensdf, which does not hold them), and to NNDC;
+  the Data sets tab, whose references lead to
   Nuclear Science References and whose decay data sets open the decay they are
   of, that of nitrogen or the neutron among them, and say so where they cannot
   be drawn; and the same of a database that was opened, which the site's other pages

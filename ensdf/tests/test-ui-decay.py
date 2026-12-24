@@ -32,6 +32,7 @@ Exit status is 0 when every check passes.
 """
 import asyncio
 import json
+import os
 import re
 import xml.etree.ElementTree as ET
 
@@ -437,8 +438,12 @@ async def part_radiation():
 
 
 # -------------------------------------------------------------------- sources
-# The links into the site's own pages.
-OWN = "[...document.querySelectorAll('.nz-elsewhere a')].map((a) => a.getAttribute('href')).filter((h) => h.startsWith('./'))"
+# This site's other tools. On the site their pages lie beside this one; the repository of this tool alone
+# does not hold them, and its links to them go to kvotab.se.
+TOP = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+CHAINS, DOSES = (('./' if os.path.exists(os.path.join(TOP, page)) else 'https://kvotab.se/') + page for page in ('rdc.html', 'dose_coefficients.html'))
+# The links to them.
+OWN = "[...document.querySelectorAll('.nz-elsewhere a')].map((a) => a.getAttribute('href')).filter((h) => h.startsWith('./') || h.startsWith('https://kvotab.se/'))"
 
 
 async def part_sources():
@@ -456,7 +461,7 @@ async def part_sources():
         links = await page.js("[...document.querySelectorAll('.nz-elsewhere a')].map((a) => [a.textContent, a.getAttribute('href'), a.target, a.rel])")
         out = ['_blank', 'noopener noreferrer']
         check('the same nuclide elsewhere: two tools of this site, in this tab, and three pages of NNDC’s, in another', links,
-              [['Radionuclide Decay Chains', './rdc.html#Co-60;db=ensdf-260901', '', ''], ['Dose Coefficients', './dose_coefficients.html#nuclide=Co-60', '', ''],
+              [['Radionuclide Decay Chains', f'{CHAINS}#Co-60;db=ensdf-260901', '', ''], ['Dose Coefficients', f'{DOSES}#nuclide=Co-60', '', ''],
                ['the adopted data as printed', 'https://www.nndc.bnl.gov/ensnds/60/Co/adopted.pdf', *out], ['levels', 'https://www.nndc.bnl.gov/nudat3/getdataset.jsp?nucleus=60Co&unc=NDS', *out],
                ['decay radiation', 'https://www.nndc.bnl.gov/nudat3/decaysearchdirect.jsp?nuc=60Co&unc=NDS', *out]])
         await page.ev("ENSDFPage.select('Ni-60'); 1")
@@ -467,7 +472,7 @@ async def part_sources():
             await page.ev(f"ENSDFPage.select('{name}'); 1")
             sent[name] = await page.js(OWN)
         check('... each has the name it goes by there, 178m2Hf that of ICRP 107, and is sent only where it is: 252Es is not in ICRP 107, and 9He, whose half-life is unknown, has no chain over time', sent,
-              {'Hf-178m2': ['./rdc.html#Hf-178m2;db=ensdf-260901', './dose_coefficients.html#nuclide=Hf-178m'], 'Es-252': ['./rdc.html#Es-252;db=ensdf-260901'], 'He-9': []})
+              {'Hf-178m2': [f'{CHAINS}#Hf-178m2;db=ensdf-260901', f'{DOSES}#nuclide=Hf-178m'], 'Es-252': [f'{CHAINS}#Es-252;db=ensdf-260901'], 'He-9': []})
         await page.ev("ENSDFPage.select('Ni-60'); 1")
 
         # The data sets, and the decay one is of.
