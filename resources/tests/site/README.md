@@ -846,7 +846,11 @@ or field, not even at its rim. The width is there at the next visit. On a phone
 on its side (844 x 390) it goes along too, and on an upright one there is no
 edge. By the mouse it takes no more room than its own (the panel's scroll bar is
 beside it), moves a pixel for a pixel, stays when it is let go of, and does not
-answer to the other button.
+answer to the other button. Drawn as far as it goes in a window of 2,200 px, it is
+still in one of 1,000, with 300 px at the least beside the panel, both when the
+window is made smaller and at the next visit: until 2026-12-24 the panel had all
+of the window then on distributions, ensdf, facsimile and SimpleFunctions, and
+on distributions no mouse could draw it back.
 
 To a browser a finger that has gone only a little way (in Chrome up to 15 px, in
 Safari further) has tapped as well, and the tap goes to the nearest thing that
@@ -860,7 +864,7 @@ Chrome gives a touch to the nearest thing that can be used, Safari to what is
 under the finger, so what is under it is asked for besides. The edge over
 rtm's Run button goes up and down, and is held to the same; on a phone it is no
 wider than for a mouse, since many a swipe through the list above it begins
-just there. 187 checks, in a minute or two. Start Chrome with
+just there. 198 checks, in a minute or two. Start Chrome with
 `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding`
 as well: the pages are tried three at a time, each in a window of its own, and
 one that Chrome takes to be hidden draws nothing, and the test waits in vain.

@@ -33,7 +33,10 @@ a page as large as a tablet on its side:
 And with a mouse, on a wide window: the edge takes no more room than its own,
 since the panel's scroll bar is just beside it; it moves from where it is held,
 one pixel for one; let go of, it stays; and the other button, which opens a
-menu in which its release is lost, does not take hold of it.
+menu in which its release is lost, does not take hold of it. Drawn as far as it
+goes on a large screen, it gives way when the window is made smaller, or the
+page is opened again in a smaller one: else the panel had all of the window,
+and the edge lay outside it, where no mouse could draw it back.
 
 rtm.html has a second edge, over the area with its Run button, which goes up
 and down. It is held to the same, and is there on a phone as well.
@@ -318,6 +321,27 @@ async def run(page, edges):
         await page.mouse('mouseReleased', *to(25), button='right')
         await page.frames()
         page.check(f'and its other button does not take hold of {which}', [now, round(await page.ev(size) - was)], [0, 0])
+
+    # As far as it goes on a large screen, and then a smaller window: whether the edge is in it, and whether what is beside the panel has 300 px at the least.
+    edge, panel, way = edges[0]
+    await page.size(2200, 1000, False)
+    l, t, r, b = await page.box(edge)
+    x, y, far = (l + r) / 2, (t + b) / 2, 5 if way == 'left' else 2195
+    await page.mouse('mouseMoved', x, y, held=0)
+    await page.mouse('mousePressed', x, y)
+    for k in range(1, 5):
+        await page.mouse('mouseMoved', x + (far - x) * k / 4, y)
+        await page.frames(1)
+    await page.mouse('mouseReleased', far, y)
+    await page.frames()
+    width = f"document.querySelector({json.dumps(panel)}).getBoundingClientRect().width"
+    room = f"(() => {{ const e = document.querySelector({json.dumps(edge)}).getBoundingClientRect(), at = (e.left + e.right) / 2; return [at > 0 && at < innerWidth, innerWidth - {width} >= 300]; }})()"
+    await page.settle(f"Object.values(localStorage).some((kept) => kept.includes('{round(await page.ev(width))}'))", True, 5)
+    await page.size(1000, 800, False)
+    now = await page.settle(room, [True, True], 3)
+    await page.load(edges)
+    page.check('drawn as far as it goes on a large screen, the edge is still in a window made smaller, and the work area has its room; and so at the next visit there',
+               [now, await page.settle(room, [True, True], 3)], [[True, True], [True, True]])
     page.check('nothing was raised', await page.ev('window.__errors'), [])
 
 

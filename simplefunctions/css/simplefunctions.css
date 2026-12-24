@@ -21,7 +21,8 @@
   --sf-constants: #f47230;
   --sf-both: #6f7a86;
   display: grid;
-  grid-template-columns: var(--sf-side-width, 340px) 8px minmax(0, 1fr);
+  /* No more of the window than the edge allows (widest() in sf-ui-panel.js): in one made smaller the panel would have all of it, and the edge lie outside. */
+  grid-template-columns: min(var(--sf-side-width, 340px), 60%) 8px minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
   font-family: var(--font-sans);
