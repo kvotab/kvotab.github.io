@@ -226,6 +226,26 @@ class _Trace:
             self._next += 0.1
 
 
+def _pooled_mean():
+    """MICE for an analysis model of one parameter (a mean), pooled as
+    MICE.combine pools: statsmodels 0.14.6's own asks for the diagonal of
+    np.cov's result, which for one parameter is a number and no matrix."""
+    from statsmodels.imputation.mice import MICE, MICEResults
+
+    class PooledMean(MICE):
+        def combine(self):
+            fits = self.results_list
+            q = np.array([np.asarray(r.params)[0] for r in fits])
+            w = np.mean([np.asarray(r.cov_params())[0, 0] for r in fits])
+            b = (1 + 1 / len(fits)) * np.var(q, ddof=1)
+            scale = np.mean([r.scale for r in fits])
+            res = MICEResults(self, np.array([q.mean()]), np.array([[(w + b) / scale]]))
+            res.scale, res.frac_miss_info, res.model_class = scale, np.array([b / (w + b)]), self.model_class
+            res.endog_names, res.exog_names = self.endog_names, self.exog_names
+            return res
+    return PooledMean
+
+
 def _mice_classes():
     from statsmodels.imputation.mice import MICEData
 
@@ -458,7 +478,7 @@ def _run(d, info, used, miss_cols, A, method, m, burnin, skip, seed):
             imp.set_imputer(a, formula=f)
         if A:
             klass, kw = _model_class(A['kind'])
-            mice = MICE(A['formula'], klass, imp, n_skip=skip, init_kwds=kw)
+            mice = (_pooled_mean() if len(A['order']) == 1 else MICE)(A['formula'], klass, imp, n_skip=skip, init_kwds=kw)
             res = mice.fit(n_burnin=burnin, n_imputations=m)
             out['pooled'] = res
             out['per'] = [(np.asarray(r.params, dtype=float), np.asarray(r.cov_params(), dtype=float)) for r in mice.results_list]
@@ -603,7 +623,21 @@ def _model_lines(A, info, used, method, m, burnin, skip):
     if method == 'mice':
         klass = 'sm.OLS' if A['kind'] == 'ols' else 'sm.GLM'
         kw = '' if A['kind'] == 'ols' else f', init_kwds={{"family": {_family_code(A["kind"])}}}'
-        lines.append(f'mice = MICE({J(A["formula"])}, {klass}, imp, n_skip={skip}{kw})')
+        one = len(A['order']) == 1
+        if one:
+            lines += ['from statsmodels.imputation.mice import MICEResults', '', '',
+                      'class PooledMean(MICE):   # as MICE pools; its own combine() (statsmodels 0.14.6) wants the diagonal of a matrix, which one parameter has not',
+                      '    def combine(self):',
+                      '        fits = self.results_list',
+                      '        q = np.array([np.asarray(r.params)[0] for r in fits])   # the estimates',
+                      '        w = np.mean([np.asarray(r.cov_params())[0, 0] for r in fits])   # the variance within',
+                      '        b = (1 + 1 / len(fits)) * np.var(q, ddof=1)   # and between the imputations',
+                      '        scale = np.mean([r.scale for r in fits])',
+                      '        res = MICEResults(self, np.array([q.mean()]), np.array([[(w + b) / scale]]))',
+                      '        res.scale, res.frac_miss_info, res.model_class = scale, np.array([b / (w + b)]), self.model_class',
+                      '        res.endog_names, res.exog_names = self.endog_names, self.exog_names',
+                      '        return res', '', '']
+        lines.append(f'mice = {"PooledMean" if one else "MICE"}({J(A["formula"])}, {klass}, imp, n_skip={skip}{kw})')
         lines.append(f'res = mice.fit(n_burnin={burnin}, n_imputations={m})   # pooled by Rubin\'s rules')
         return lines
     cat_cols = [c for c in used if info['cat'][c]]

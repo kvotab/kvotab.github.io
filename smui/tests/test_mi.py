@@ -398,6 +398,35 @@ np.random.seed(5)
 ref4 = MICE('v2 ~ v0 + v1', sm.GLM, MICEData(d3), n_skip=3, init_kwds={'family': sm.families.Binomial()}).fit(n_burnin=10, n_imputations=8)
 check.near('a binary response: statsmodels\' MICE with a binomial GLM', gap([x['estimate'] for x in r3['analysis']['pooled']['rows']], ref4.params), 0.0, abs_=1e-9)
 
+# ---- the intercept alone: the pooled mean, by hand from the imputations -----------------------------------------------------------------
+for label, kw, frame_ in (
+        ('the mean of bmi', dict(table=tid, columns=COLS, response='bmi', effects=[], m=6, seed=3), D),
+        ('the mean of bmi, the normal', dict(table=tid, columns=COLS, response='bmi', effects=[], m=6, seed=3, method='bayes', burnin=20, skip=2), D),
+        ('the proportion of sex', dict(table=tid2, columns=['x1', 'x2', 'sex'], response='sex', effects=[], m=5, seed=6), fr)):
+    rm = call('mi.fit', **kw)
+    check(f'{label}: no error', rm.get('error'), None)
+    if rm.get('error'):
+        continue
+    y_ = kw['response']
+    col_ = pd.Series(pd.Categorical(fr['sex'], categories=['F', 'M']).codes).replace(-1, np.nan).to_numpy(float) if y_ == 'sex' else frame_[y_].to_numpy(float)
+    im_ = next(x for x in rm['imputed'] if x['column'] == y_)
+    done = []
+    for draw in im_['draws']:
+        v_ = col_.copy()
+        v_[im_['rows']] = draw
+        done.append(v_[rm['rows']])        # (a row with no value in any of the columns is left out)
+    N_, m_ = len(rm['rows']), len(done)
+    if y_ == 'sex':
+        pr = np.array([v_.mean() for v_ in done])
+        q_, u_ = np.log(pr / (1 - pr)), 1 / (N_ * pr * (1 - pr))
+    else:
+        q_, u_ = np.array([v_.mean() for v_ in done]), np.array([v_.var(ddof=1) / N_ for v_ in done])
+    t_ = u_.mean() + (1 + 1 / m_) * q_.var(ddof=1)
+    row = rm['analysis']['pooled']['rows']
+    check(f'{label}: one term, the intercept', [x['term'] for x in row], ['Intercept'])
+    check.near(f'{label}: Rubin\'s rules by hand: the estimate, W, B, T, its error and the missing information',
+               gap([row[0][k_] for k_ in ('estimate', 'w', 'b', 't', 'se', 'fmi')], [q_.mean(), u_.mean(), q_.var(ddof=1), t_, math.sqrt(t_), 1 - u_.mean() / t_]), 0.0, abs_=1e-8)
+
 # ---- imputing only ----------------------------------------------------------------------------------------------------------------------
 r5 = call('mi.fit', table=tid, columns=COLS, m=5, seed=7)
 check('imputing only: no error and no analysis model', (r5.get('error'), 'analysis' in r5), (None, False))
@@ -413,7 +442,10 @@ for label, kw, frame, name in (
         ('binary response', dict(table=tid2, columns=['x1', 'x2', 'event'], response='event', effects=[['x1'], ['x2']], m=8, seed=5), fr, 'mixed'),
         ('the normal, a complete categorical column', dict(table=tid2, columns=['y', 'x1', 'x2', 'group'], response='y', effects=[['x1'], ['group']], method='bayes', m=6, burnin=30, skip=3, seed=2), fr, 'mixed'),
         ('a subset of rows', dict(table=tid, columns=COLS, response='sbp', effects=EFF, rows=list(range(0, 400, 2)), m=6, seed=3), D, 'Health survey'),
-        ('most rows', dict(table=tid, columns=COLS, response='sbp', effects=EFF, rows=list(range(9, 400)), m=6, seed=3), D, 'Health survey')):
+        ('most rows', dict(table=tid, columns=COLS, response='sbp', effects=EFF, rows=list(range(9, 400)), m=6, seed=3), D, 'Health survey'),
+        ('a mean', dict(table=tid, columns=COLS, response='bmi', effects=[], m=6, seed=3), D, 'Health survey'),
+        ('a mean, the normal', dict(table=tid, columns=COLS, response='bmi', effects=[], m=6, seed=3, method='bayes', burnin=20, skip=2), D, 'Health survey'),
+        ('a proportion', dict(table=tid2, columns=['x1', 'x2', 'sex'], response='sex', effects=[], m=5, seed=6), fr, 'mixed')):
     rr = call('mi.fit', **kw, table_name=name)
     if rr.get('error'):
         check(f'code ({label}): the report ran', rr['error'], None)
@@ -488,6 +520,7 @@ for label, kw, frame_, name in (
         ('MICE with the model', dict(table=tid, columns=COLS, response='sbp', effects=EFF, seed=1, m=6), D, 'Health survey'),
         ('the normal with the model, a subset of rows', dict(table=tid, columns=COLS, response='sbp', effects=EFF, method='bayes', seed=1, m=6, burnin=30, skip=2, rows=list(range(9, 400))), D, 'Health survey'),
         ('categorical, a crossing', dict(table=tid2, columns=C2, response='y', effects=[['x1'], ['x2'], ['group'], ['sex'], ['x1', 'sex']], m=5, seed=4), fr, 'mixed'),
+        ('a mean', dict(table=tid, columns=['bmi', 'sbp'], response='bmi', effects=[], m=4, seed=8), D, 'Health survey'),
         ('MICE, imputing only', dict(table=tid, columns=COLS, m=4, seed=8), D, 'Health survey')):
     rr = call('mi.fit', **kw)
     if rr.get('error'):

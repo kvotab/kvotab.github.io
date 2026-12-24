@@ -26,6 +26,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
+  const { like, asIn, axesIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MENU = 'Analyze/Predictive Modeling';
   const SETS = ['Training', 'Validation', 'Test'];
@@ -122,7 +123,7 @@
     ob.add(ctx.kv([['K', r.chosen, 'int'], ['Best K', r.best, 'int'], ['Training Rows', r.n_train, 'int'],
       ['Distances', `${r.standardize ? 'standardized' : 'as they are'}${r.weights === 'distance' ? ', neighbours weighted by 1/distance' : ''}`, 'text']]));
     const mo = SM.predict.measures(ctx, ob, r.fit);
-    if (r.cv && r.cv.measures) mo.add(ctx.rt({ columns: r.fit.measure_columns.filter((c) => c.key !== 'auc' || r.cv.measures.auc != null), rows: [r.cv.measures] }, { key: 'knncv', sortable: false, caption: `Crossvalidation: each row predicted from its ${r.chosen} nearest rows of the other folds (${r.folds} folds of the Validation column)` }));
+    if (r.cv && r.cv.measures) mo.add(ctx.rt({ columns: SM.predict.inUnits(SM.predict.unitsOf(ctx, r.fit), r.fit.measure_columns.filter((c) => c.key !== 'auc' || r.cv.measures.auc != null)), rows: [r.cv.measures] }, { key: 'knncv', sortable: false, caption: `Crossvalidation: each row predicted from its ${r.chosen} nearest rows of the other folds (${r.folds} folds of the Validation column)` }));
     mo.add(ctx.note(`${r.chosen === r.best ? 'The best K' : `K = ${r.chosen}, chosen (the best is ${r.best})`}. A training row is predicted from its ${r.chosen} nearest other training rows, so its measures are those of leaving the row out; ${cat ? `a level's probability is its share of the ${r.chosen} votes${r.weights === 'distance' ? ' (each weighted by 1/distance)' : ''} with a prior of 1/${r.fit.levels.length} (one vote spread over the levels), so that none is 0 or 1, and a tied vote goes to one of the tied levels at random, from the report's seed (as JMP breaks ties)` : `the prediction is the ${r.weights === 'distance' ? 'distance-weighted ' : ''}mean response of the neighbours`}.`));
     await SM.predict.classification(ctx, ob, r.fit, null, '', { save: { fn: 'knn.save', payload: ctx.lrn.b } });
     if (cat && ctx.opt('mosaic', false)) mosaicOutline(ctx, ob, r);
@@ -137,9 +138,10 @@
     const cat = r.kind === 'categorical';
     const crit = cat ? 'Misclassification Rate' : 'RASE';
     const rows = r.path.rows;
+    const yc = SM.predict.unitsOf(ctx, r.fit);
     const muted = SM.util.themeColors().muted;
     const ob = ctx.outline('Model Selection', { key: 'knnsel', info: 'p:knn:selection', menu: () => [...knnKItems(ctx, r), { separator: true }, { label: 'Remove', action: () => ctx.set('knnSelection', false) }] });
-    const tbl = ctx.rt(r.path, {
+    const tbl = ctx.rt({ ...r.path, columns: r.path.columns.map((c) => (/^rase/.test(c.key) ? { ...c, ...like(yc) } : c)) }, {
       key: 'knnsel', sortable: false, onRow: (row) => ctx.set('knnK', row.k === r.best ? null : row.k),
       cellClass: (row, c) => [row.k === r.chosen ? 'sm-lrn-chosen' : '', c.key === 'k' && row.k === r.best ? 'sm-lrn-best' : ''].filter(Boolean).join(' '),
     });
@@ -156,7 +158,7 @@
     const plot = ctx.plot(traces, {
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 58, r: 12, t: 30, b: 42 },
       xaxis: { title: { text: 'K' }, dtick: r.k <= 20 ? 1 : undefined, range: [0.5, r.k + 0.5] }, yaxis: { title: { text: crit }, rangemode: 'tozero' }, shapes, annotations: ann,
-    }, { width: 430, height: 300, title: `${crit} by K`, select: false,
+    }, { width: 430, height: 300, title: `${crit} by K`, select: false, ...axesIn(yc, 'yaxis'),
       onDraw: (gd) => gd.on('plotly_click', (ev) => { const pt = ev && ev.points && ev.points[0]; if (pt && Number.isInteger(pt.x)) ctx.set('knnK', pt.x === r.best ? null : pt.x); }) });
     const scaled = !r.standardize ? 'the factors as they are (Standardize off)' : r.scaled.length ? `${r.scaled.join(', ')} standardized by the training rows' mean and standard deviation` : 'no continuous factor to standardize';
     const pc = r.fit.plots || {};
@@ -267,7 +269,7 @@
     for (const p of r.parameters) {
       if (!p.rows.length) { tables.push(ctx.note(`${p.factor}: ${p.note}; left out.`)); continue; }
       if (p.kind === 'normal') {
-        tables.push(ctx.rt({ caption: `${p.factor}: normal density`, columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'n', label: 'Count' }, { key: 'mean', label: 'Mean' }, { key: 'sd', label: 'Std Dev' }], rows: p.rows }, { key: `nbp:${p.factor}`, sortable: false }));
+        tables.push(ctx.rt({ caption: `${p.factor}: normal density`, columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'n', label: 'Count' }, { key: 'mean', label: 'Mean', ...like(ctx.table.col(p.factor)) }, { key: 'sd', label: 'Std Dev', ...like(ctx.table.col(p.factor)) }], rows: p.rows }, { key: `nbp:${p.factor}`, sortable: false }));
       } else {
         const cols = [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'n', label: 'Count' }, ...p.labels.map((l, j) => ({ key: `p${j}`, label: `P(${l})`, digits: 4 }))];
         tables.push(ctx.rt({ caption: `${p.factor}: level shares`, columns: cols, rows: p.rows }, { key: `nbp:${p.factor}`, sortable: false }));
@@ -374,32 +376,33 @@
     ob.add(wide(ctx.kv(pairs)));
     const lines = [`The factors are standardized by the training rows' mean and standard deviation (a level's 0/1 column as it is).`];
     if (cat) lines.push(`The probabilities are Platt's: a logistic curve on the decision function, fitted by libsvm on 5-fold cross-validation of the training rows (SVC(probability=True), random_state ${s.seed}, the report's seed). The most likely level is the one with the largest probability; the decision function's own level (svm.predict) differs from it in ${s.differs} row${s.differs === 1 ? '' : 's'}${s.differs ? ', near the boundary' : ''}.`);
-    else lines.push(`The response is standardized too (mean ${fmt(s.ym, { sig: 5 })}, standard deviation ${fmt(s.ys, { sig: 5 })}), so that epsilon, the width of the band without loss, is 0.1 of its standard deviation; the predictions are on the response's own scale.`);
+    else lines.push(`The response is standardized too (mean ${asIn(ctx.role('y'), s.ym, { sig: 5 })}, standard deviation ${asIn(ctx.role('y'), s.ys, { sig: 5 })}), so that epsilon, the width of the band without loss, is 0.1 of its standard deviation; the predictions are on the response's own scale.`);
     ob.add(ctx.note(lines.join(' ')));
   }
 
   function svmTuning(ctx, r) {
     const t = r.tuning;
+    const yc = t.label === 'RASE' ? SM.predict.unitsOf(ctx, r.fit) : null;
     const rbf = r.summary.kernel === 'rbf';
     const H = SM.util.themeColors();
     const ob = ctx.outline('Tuning Design', { key: 'svmtune', info: 'p:svm:tuning', menu: () => [{ label: 'Tuning Design…', action: () => tuneDialog(ctx) }, { label: 'Remove', action: () => ctx.set('tune', false) }] });
     const judged = t.how === 'validation' ? 'Validation' : 'Cross-Validated';
-    const cols = [{ key: 'cost', label: 'Cost', sig: 5 }, ...(rbf ? [{ key: 'gamma', label: 'Gamma', sig: 5 }] : []), { key: 'crit', label: `${judged} ${t.label}` }];
+    const cols = [{ key: 'cost', label: 'Cost', sig: 5 }, ...(rbf ? [{ key: 'gamma', label: 'Gamma', sig: 5 }] : []), { key: 'crit', label: `${judged} ${t.label}`, ...like(yc) }];
     const best = t.rows[t.best];
     const tbl = ctx.rt({ columns: cols, rows: t.rows }, { key: 'svmtune', cellClass: (row, c) => (row === best ? `sm-lrn-chosen${c.key === 'crit' ? ' sm-lrn-best' : ''}` : '') });
     const good = t.rows.filter((q) => q.crit != null);
     let plot;
     if (rbf) {
       plot = ctx.plot([
-        { type: 'scatter', mode: 'markers', x: good.map((q) => q.cost), y: good.map((q) => q.gamma), marker: { size: 16, symbol: 'square', color: good.map((q) => q.crit), colorscale: ramp(), showscale: true, colorbar: { title: { text: t.label, side: 'right' }, thickness: 12, len: 0.9 }, line: { color: H.surface, width: 1 } },
-          hovertemplate: `Cost %{x:.4g}<br>Gamma %{y:.4g}<br>${t.label} %{marker.color:.4f}<extra></extra>`, name: 'Design' },
+        { type: 'scatter', mode: 'markers', x: good.map((q) => q.cost), y: good.map((q) => q.gamma), marker: { size: 16, symbol: 'square', color: good.map((q) => q.crit), colorscale: ramp(), showscale: true, colorbar: { title: { text: t.label, side: 'right' }, thickness: 12, len: 0.9 }, line: { color: H.surface, width: 1 } }, text: good.map((q) => asIn(yc, q.crit, { digits: 4 })),
+          hovertemplate: `Cost %{x:.4g}<br>Gamma %{y:.4g}<br>${t.label} %{text}<extra></extra>`, name: 'Design' },
         { type: 'scatter', mode: 'markers', x: [best.cost], y: [best.gamma], marker: { size: 24, symbol: 'square-open', color: H.text, line: { width: 2, color: H.text } }, hoverinfo: 'skip', name: 'Best' },
-      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: 'Gamma' }, type: 'log', dtick: 1 } }, { width: 400, height: 320, title: 'Tuning design', select: false });
+      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: 'Gamma' }, type: 'log', dtick: 1 } }, { width: 400, height: 320, title: 'Tuning design', select: false, ...axesIn(yc, 'color') });
     } else {
       plot = ctx.plot([
         { type: 'scatter', mode: 'lines+markers', x: good.map((q) => q.cost), y: good.map((q) => q.crit), line: { color: hueOf(0), width: 2 }, marker: { color: hueOf(0), size: 8 }, hovertemplate: `Cost %{x:.4g}: ${t.label} %{y:.4f}<extra></extra>`, name: 'Design' },
         { type: 'scatter', mode: 'markers', x: [best.cost], y: [best.crit], marker: { size: 16, symbol: 'circle-open', color: H.text, line: { width: 2, color: H.text } }, hoverinfo: 'skip', name: 'Best' },
-      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: `${judged} ${t.label}` }, rangemode: 'tozero' } }, { width: 400, height: 300, title: 'Tuning design', select: false });
+      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: `${judged} ${t.label}` }, rangemode: 'tozero' } }, { width: 400, height: 300, title: 'Tuning design', select: false, ...axesIn(yc, 'yaxis') });
     }
     const failed = t.rows.length - good.length;
     const pc = r.fit.plots || {};
@@ -499,7 +502,7 @@
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 60, r: 12, t: 34, b: 46 },
       xaxis: { title: { text: T(g.pair[0]) }, range: [g.x[0], g.x[g.x.length - 1]], zeroline: false }, yaxis: { title: { text: T(g.pair[1]) }, range: [g.y[0], g.y[g.y.length - 1]], zeroline: false },
     }, { width: 500, height: 440, title: `${cat0 ? 'Decision boundary' : 'Prediction surface'} over ${g.pair[0]} and ${g.pair[1]}`, rowColors: false });
-    const held = g.held.length ? ` The other factors are held at ${g.held.map((h) => `${h.name} = ${typeof h.value === 'number' ? fmt(h.value, { sig: 5 }) : h.value}`).join(', ')} (the Prediction Profiler's current values: the means and first levels until you move them).` : '';
+    const held = g.held.length ? ` The other factors are held at ${g.held.map((h) => `${h.name} = ${typeof h.value === 'number' ? asIn(ctx.table.col(h.name), h.value, { sig: 5 }) : h.value}`).join(', ')} (the Prediction Profiler's current values: the means and first levels until you move them).` : '';
     const what = cat && g.decision ? `The shading is the decision function, toward ${g.positive} where positive and ${g.negative} where negative; the solid line is the boundary (0), the dashed lines the margins (−1 and 1).`
       : cat ? 'The shading is the most likely level at each point (the largest Platt probability).' : 'The shading and its contours are the predicted response.';
     ob.add(ctx.row(SM.report.withCode(plot, SM.predict.graphCode(ctx, (r.fit.plots || {}).head_code, g.plot_code))), ctx.note(`${what} Each point is a row: filled for training rows, open for validation and test rows${nsv && ringsOn ? '; rings mark the support vectors' : ` (${nsv} of the ${r.summary.n_train} training rows are support vectors: Support Vectors in the red triangle rings them)`}. Click or drag to select rows.${held}${g.n_missing ? ` ${g.n_missing} rows missing one of the two are not drawn.` : ''}`), ctx.code(g.code));

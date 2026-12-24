@@ -33,7 +33,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm } = SM.util;
-  const { extent, lineTrace, withCode } = SM.report;
+  const { extent, lineTrace, withCode, axesIn, formatLike } = SM.report;
 
   const FAMILIES = [['normal', 'Normal'], ['binomial', 'Binomial'], ['poisson', 'Poisson'], ['gamma', 'Gamma']];
   const FAMILY_LABEL = Object.fromEntries(FAMILIES);
@@ -122,12 +122,16 @@
   }
 
   /* A scatter of rows (linked to the table) with reference lines. */
-  function rowPlot(ctx, { x, y, rows, xTitle, yTitle, lines = [], hlines = [], width = 380, height = 300, title }) {
+  function rowPlot(ctx, { x, y, rows, xTitle, yTitle, lines = [], hlines = [], width = 380, height = 300, title, clocks }) {
     const P = pal();
     const traces = [{ type: x.length > 4000 ? 'scattergl' : 'scatter', mode: 'markers', x, y, rows, marker: { size: x.length > 500 ? 4 : 6 }, name: 'Rows' }, ...lines];
     const shapes = hlines.map((h) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: h.y, y1: h.y, line: { color: h.color || P.muted, width: h.width || 1, dash: h.dash || 'solid' } }));
-    return ctx.plot(traces, { xaxis: { title: { text: xTitle } }, yaxis: { title: { text: yTitle } }, shapes, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width, height, title });
+    return ctx.plot(traces, { xaxis: { title: { text: xTitle } }, yaxis: { title: { text: yTitle } }, shapes, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width, height, title, clocks });
   }
+
+  /* The response, where the linear predictor and so each partial effect is in its units: a normal one with the identity
+     link; null for the others. */
+  const inYUnits = (ctx, res) => (res.model.family === 'normal' && res.model.link_key === 'identity' ? ctx.role('y') : null);
 
   /* ---- Smooth Terms: one partial effect plot per term ----------------------------------- */
   // The traces of a term's plot, and where each one is (the slider restyles them in place).
@@ -212,7 +216,7 @@
       yaxis2: { overlaying: 'y', range: [0, 1], visible: false, fixedrange: true, showgrid: false, zeroline: false },
       margin: { l: 56, r: 10, t: 8, b: 42 }, showlegend: false,
     };
-    const box = ctx.plot(tr.traces, layout, { width: 380, height: 280, title: `${t.name} partial effect` });
+    const box = ctx.plot(tr.traces, layout, { width: 380, height: 280, title: `${t.name} partial effect`, clocks: axesIn(inYUnits(ctx, res), 'yaxis').clocks });
     const code = await plotCode(ctx, payload, 'term', { index: t.index, band: o.band, resid: o.resid, rug: o.rug, constant: o.constant });
     // the penalty slider: log10(alpha) about the term's scale
     const a0 = Math.log10(t.a0 > 0 ? t.a0 : 1);
@@ -341,7 +345,7 @@
       const ob = ctx.outline('Deviance Residual Normal Quantile Plot', { key: 'devqq' });
       const code = await plotCode(ctx, payload, 'devqq', {});
       ob.add(
-        withCode(rowPlot(ctx, { x: z, y: yv, rows: order.map((k) => d.rows[k]), xTitle: 'Normal Quantile', yTitle: 'Deviance Residual', lines: [lineTrace([zl, zh], [m + sd * zl, m + sd * zh], P.fit)], width: 360, height: 290, title: `${y} deviance residual normal quantile plot` }), ctx.code(code)),
+        withCode(rowPlot(ctx, { x: z, y: yv, rows: order.map((k) => d.rows[k]), xTitle: 'Normal Quantile', yTitle: 'Deviance Residual', lines: [lineTrace([zl, zh], [m + sd * zl, m + sd * zh], P.fit)], width: 360, height: 290, title: `${y} deviance residual normal quantile plot`, clocks: axesIn(res.model.family === 'normal' && ctx.role('y'), 'yaxis').clocks }), ctx.code(code)),
         ctx.note('Each deviance residual against Φ⁻¹(r/(n+1)), r its rank; the line has the residuals\' mean and standard deviation.'));
     }
   }
@@ -382,7 +386,7 @@
     ];
     ob.setTitle(`Surface Plot: s(${r.xname}) + s(${r.yname})`);
     const code = await plotCode(ctx, payload, 'surface', { first: a, second: b, n: 40 });
-    ob.add(withCode(ctx.plot(traces, { xaxis: { title: { text: r.xname } }, yaxis: { title: { text: r.yname } }, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: 470, height: 380, title: `${r.xname} and ${r.yname} surface` }), ctx.code(code)),
+    ob.add(withCode(ctx.plot(traces, { xaxis: { title: { text: r.xname } }, yaxis: { title: { text: r.yname } }, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: 470, height: 380, title: `${r.xname} and ${r.yname} surface`, clocks: axesIn(inYUnits(ctx, res), 'color').clocks }), ctx.code(code)),
       ctx.note('The sum of the two partial effects on the scale of the linear predictor (an additive model has no interaction: the contours are the two curves added). The points are the rows (linked).'));
   }
 
@@ -405,21 +409,22 @@
     const pts = t.points;
     const o = termOptions(ctx, ctx.roles('smooth')[t.index], res);
     const c = o.constant ? res.intercept : 0;
-    return ctx.saveColumn(`s(${t.name}) ${res.model.response}`, { rows: pts.rows, values: pts.f.map((v) => v + c) },
-      { notes: `The partial effect of ${t.name} (on the scale of the linear predictor${o.constant ? ', with the intercept' : ', centred'}) from ${ctx.report.title}` });
+    const values = pts.f.map((v) => v + c);
+    return ctx.saveColumn(`s(${t.name}) ${res.model.response}`, { rows: pts.rows, values },
+      { ...formatLike(inYUnits(ctx, res), values), notes: `The partial effect of ${t.name} (on the scale of the linear predictor${o.constant ? ', with the intercept' : ', centred'}) from ${ctx.report.title}` });
   }
 
   function saveMenu(ctx, res) {
     const d = res.diag;
     const y = res.model.response;
     const pct = fmt(100 * (1 - ctx.alpha));
-    const sv = (name, v) => () => ctx.saveColumn(name, { rows: d.rows, values: v });
+    const sv = (name, v, c = null) => () => ctx.saveColumn(name, { rows: d.rows, values: v }, formatLike(c, v));
     return [
       { label: 'Predicted Values', action: sv(`Pred ${y}`, d.predicted) },
       { label: 'Residuals', action: sv(`Residual ${y}`, d.residual) },
-      { label: 'Deviance Residuals', action: sv(`Deviance Residual ${y}`, d.resid_dev) },
-      { label: 'Pearson Residuals', action: sv(`Pearson Residual ${y}`, d.resid_pearson) },
-      { label: 'Linear Predictor', action: sv(`Linear Predictor ${y}`, d.linpred) },
+      { label: 'Deviance Residuals', action: sv(`Deviance Residual ${y}`, d.resid_dev, res.model.family === 'normal' && ctx.role('y')) },
+      { label: 'Pearson Residuals', action: sv(`Pearson Residual ${y}`, d.resid_pearson, res.model.family === 'normal' && ctx.role('y')) },
+      { label: 'Linear Predictor', action: sv(`Linear Predictor ${y}`, d.linpred, inYUnits(ctx, res)) },
       { label: 'Mean Confidence Interval', action: () => { sv(`Lower ${pct}% Mean ${y}`, d.lower_mean)(); sv(`Upper ${pct}% Mean ${y}`, d.upper_mean)(); } },
       { separator: true },
       { label: 'Partial Effects', submenu: () => [

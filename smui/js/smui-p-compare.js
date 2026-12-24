@@ -251,7 +251,7 @@
     const cols = [
       ...(grouped ? [{ key: 'group', label: S.gcol.name, fmt: 'text' }] : []),
       { key: 'label', label: 'Predictor', fmt: 'text' }, { key: 'creator', label: 'Creator', fmt: 'text' },
-      ...r.measure_columns.map((c) => ({ ...c })),
+      ...SM.predict.inUnits(r.kind === 'continuous' ? S.y : null, r.measure_columns),
     ];
     const gidx = new Map(r.groups.map((g, i) => [String(g), i]));
     const rows = r.measures.map((m) => ({ ...m, group: m.group == null ? '' : m.group, _g: m.group == null ? 0 : gidx.get(String(m.group)) }));
@@ -411,7 +411,7 @@
         showlegend: true, legend: lg.legend, title: { text: g == null ? '' : g, font: { size: 12 } }, margin: { l: 56, r: 8, t: 28, b: lg.bottom },
         xaxis: { title: { text: abp ? 'Predicted' : 'Row' } }, yaxis: { title: { text: abp ? S.y.name : 'Residual' }, zeroline: !abp },
         shapes: abp ? [] : [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 0, y1: 0, line: { color: muted, width: 1, dash: 'dot' } }],
-      }, { width: lg.width, height: lg.height, title: `${abp ? 'Actual by predicted' : 'Residual by row'}${gl}`, rowColors: false }, (r.plots || {}).head_code, ((r.plots || {})[kind] || {})[String(gi)]);
+      }, { width: lg.width, height: lg.height, title: `${abp ? 'Actual by predicted' : 'Residual by row'}${gl}`, rowColors: false, ...SM.report.axesIn(S.y, ...(abp ? ['xaxis', 'yaxis'] : ['yaxis'])) }, (r.plots || {}).head_code, ((r.plots || {})[kind] || {})[String(gi)]);
     });
     ob.add(ctx.row(...plots), ctx.note(abp
       ? `The actual ${S.y.name} against each model's prediction, every model on one graph per group; points on the dotted line are predicted exactly. Drag over points to select their rows.`

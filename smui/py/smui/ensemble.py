@@ -52,7 +52,9 @@ import math
 import numpy as np
 
 from . import data, predictive, profile
+from .partition import cut_text
 from .registry import api
+from .util import is_time
 
 SK = predictive.SK
 LAMBDA = 0.9            # JMP's weight of a node's prior on its parent's prior
@@ -1445,7 +1447,8 @@ def _condition(P, j, left, threshold, ranks=None, missing_left=None):
     e = next(e for e in P.enc if e['name'] == col)
     if e['type'] == 'continuous':
         if P.features[j] == col:
-            return f'{col} {"<=" if left else ">"} {threshold:.6g}'
+            cut = cut_text(threshold, True) if is_time(P.table, col) else f'{threshold:.6g}'
+            return f'{col} {"<=" if left else ">"} {cut}'
         return f'{col} {"not missing" if left else "missing"}'
     u = len(e['levels'])
     pos = np.arange(u, dtype=float) if ranks is None else np.asarray(ranks, dtype=float)

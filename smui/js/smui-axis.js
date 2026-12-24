@@ -36,16 +36,20 @@
    code: [the Python of their axes] }: its reference lines cross those
    too (their labels once).
 
+   An axis of a column of times (seconds after midnight) has its ticks at
+   whole minutes and hours, written as times: see "axes of times" below.
+
    A settings object: { log, min, max, inc, reverse, refs: [{ value, to,
    label, color, dash }] }, every part optional; min, max and the values
-   in the axis's units (a date axis: milliseconds since 1970, as the page
-   keeps dates). On a log scale the increment is the ratio between two
-   ticks (10: a tick at each power of ten from the minimum).
+   in the axis's units (a date axis: milliseconds since 1970, one of times:
+   seconds after midnight, as the page keeps them). On a log scale the
+   increment is the ratio between two ticks (10: a tick at each power of ten
+   from the minimum).
    ========================================================================== */
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt } = SM.util;
+  const { el, fmt, fmtTime } = SM.util;
 
   // Reference line colours: [key, label, light theme, dark theme]. The code
   // under a graph draws in the light theme's, as a document does.
@@ -241,6 +245,221 @@
     return applyAll(L, stored(p), isDark(), p.opts.axisAlso || null);
   }
 
+  /* ---- axes of times ------------------------------------------------------------------ */
+  /* An axis of a column of times is one of seconds, and Plotly would put its
+     ticks at 30,000 and 40,000. Here they stand at whole minutes and hours,
+     written as times, and so do the values in the texts that the mouse
+     brings up, on a colour bar and on the axes of a 3-D graph. Such an axis
+     is one titled as a column of times on a continuous scale is called
+     ("start", "start Predicted", "Mean(start)"), or one that its platform
+     says is (opts.clocks: { xaxis: the column's format }, or color for the
+     colour bars; false for an axis titled so that holds something else, or
+     for the whole graph).
+     The page works the ticks out, for three times the range on show, and
+     again as that changes (a zoom, another size): p.clock keeps, for each
+     such axis, { format, log (a log scale), own (the ticks set in Axis
+     Settings), step, lo, hi, vals (a log scale's ticks), view (what it
+     showed as they were worked out) }. */
+  const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200];
+  const VALUES_OF = /^(?:Predicted |Mean )?(.+?)(?: (?:Actual|(?:Leverage )?Residuals?|LS Means|(?:Conditional |Jackknife )?Predicted(?: (?:P[=<].*|\(marginal\)|[\d.]+ quantile))?))?$/;
+  const STAT_OF = /^(?:Mean|Median|Min|Max|Sum|Range|Std Dev|Std Err|First Quartile|Third Quartile|Moving Range|EWMA|CUSUM)\((.+)\)$/;
+
+  /* The smallest step, in seconds, that puts no more than so many ticks in a
+     span: under a second and from a day on 1, 2 and 5 with their tens. */
+  function clockStep(span, most) {
+    const raw = Math.max(span / most, 1e-6), tens = (x) => { const p = 10 ** Math.floor(Math.log10(x)); return [1, 2, 5, 10].map((m) => +(m * p).toPrecision(1)).find((s) => s >= x * (1 - 1e-9)); };
+    if (!(raw > 0)) return 60;
+    return raw <= 0.5 ? tens(raw) : STEPS.find((s) => s >= raw * (1 - 1e-9)) || 86400 * tens(raw / 86400);
+  }
+
+  // The steps, in seconds, that a bin of times may have, about so wide.
+  const timeSizes = (raw) => {
+    const of = (unit, x) => { const p = 10 ** Math.floor(Math.log10(x)); return [1, 2, 5, 10].map((m) => +(m * p).toPrecision(1) * unit); };
+    return raw < 1 ? of(1, raw) : raw > 43200 ? [43200, ...of(86400, Math.max(1, raw / 86400))] : [...STEPS, 86400];
+  };
+
+  // The ticks among which a log axis has its own; and the steps of one that shows little more than a few hours.
+  const TENS = [1, 2, 5], LOG_AT = [...[-6, -5, -4, -3, -2, -1].flatMap((k) => TENS.map((m) => +(m * 10 ** k).toPrecision(1))), ...STEPS, ...[1, 10, 100, 1000, 10000].flatMap((d) => TENS.map((m) => 86400 * m * d))];
+  const wordsAt = (vals, step) => { const how = step < 0.001 ? { kind: 'time', digits: Math.min(6, Math.ceil(-Math.log10(step) - 1e-9)) } : SM.util.timeFormat(vals); return vals.map((v) => fmtTime(v, how)); };
+
+  /* The ticks of a log axis of times, from lo to hi (seconds). */
+  function clockLog(C, letter, lo, hi, length) {
+    const wide = Math.max(hi / lo, 1 + 1e-9), from = lo / wide, to = hi * wide, px = letter === 'x' ? 58 : 34, at = (v) => (length * Math.log(v)) / Math.log(wide);
+    const every = (step, value) => { const out = []; for (let k = 0; out.length < MOST_TICKS; k++) { const v = value(k * step); if (v > to) break; out.push(+v.toPrecision(12)); } return out; };
+    let vals;
+    if (C.own) vals = every(C.own.step, (d) => 10 ** (C.own.start + Math.ceil((Math.log10(from) - C.own.start) / C.own.step - 1e-9) * C.own.step + d));
+    else {
+      vals = LOG_AT.filter((v) => v >= from && v <= to).reduceRight((out, v) => (out.length && at(out[0]) - at(v) < px ? out : [v, ...out]), []);
+      if (vals.filter((v) => v >= lo && v <= hi).length < 3) {
+        const step = LOG_AT.find((s) => s >= hi || at(hi) - at(hi - s) >= px) || 86400;
+        vals = every(step, (d) => Math.max(1, Math.ceil(from / step - 1e-9)) * step + d);
+      }
+    }
+    return { step: vals.join(), lo: from, hi: to, vals, tickvals: vals, ticktext: wordsAt(vals) };
+  }
+
+  /* The ticks of an axis of times that shows lo to hi over so many pixels. */
+  function clockTicks(C, letter, lo, hi, length) {
+    if (C.log) return clockLog(C, letter, lo, hi, length);
+    // (08:30 takes some 30 pixels along the axis, 08:30:15 some 45, and a line of text across it; ticks nearer one another only where a single one would show)
+    const shown = (s) => Math.floor(hi / s + 1e-9) - Math.ceil(lo / s - 1e-9) + 1;
+    let step = C.own ? C.own.step : 0;
+    for (const px of C.own ? [] : letter === 'x' ? [58, 48, 40] : [34, 27, 20]) {
+      step = clockStep(hi - lo, Math.max(2, length / px));
+      if (letter === 'x' && step < 60) step = clockStep(hi - lo, Math.max(2, length / (1.28 * px)));
+      if (shown(step) > 1) break;
+    }
+    const start = C.own ? C.own.start : 0, room = Math.max(hi - lo, step), vals = [];
+    for (let k = Math.ceil((lo - room - start) / step - 1e-9), v = start + k * step; v <= hi + room && vals.length < 3 * MOST_TICKS; v = start + ++k * step) vals.push(+v.toFixed(6));
+    return { step, lo: lo - room, hi: hi + room, tickvals: vals, ticktext: wordsAt(vals, step) };
+  }
+
+  // The format of the column of times on an axis of a layout, or null.
+  function clockOf(p, name, L, deep = 0) {
+    const said = p.opts.clocks && p.opts.clocks[name];
+    if (said !== undefined) return said || null;
+    const A = L[name] || {};
+    if (A.matches && deep < 3) return clockOf(p, axisName(A.matches), L, deep + 1);
+    return clockNamed(p.table, A.title);
+  }
+
+  // The format of the column of times whose values a title (Plotly's) says are there, or null.
+  function clockNamed(t, title) {
+    const text = plain(typeof title === 'string' ? title : title && title.text);
+    if (!text || !t || !t.columns) return null;
+    const called = (s) => t.columns.find((c) => c.name === s), c = called(text) || called((STAT_OF.exec(text) || VALUES_OF.exec(text) || [])[1]);
+    return c && c.isNumeric && c.modelingType === 'continuous' && SM.util.isTime(c.format) ? c.format : null;
+  }
+
+  /* What the traces have on an axis, [lo, hi], where the layout does not say;
+     null when they have nothing there, or texts. */
+  function spanOf(p, name, A) {
+    const log = A.type === 'log', r = (Array.isArray(A.range) ? A.range : []).map((v) => (log && finite(v) ? 10 ** v : v)), letter = name[0], short = shortOf(name);
+    if (r.length === 2 && r.every(finite)) return [Math.min(...r), Math.max(...r)];
+    let lo = Infinity, hi = -Infinity;
+    for (const t of p.traces) {
+      if ((t[`${letter}axis`] || letter) !== short) continue;
+      for (const list of [t[letter], t.lowerfence, t.upperfence]) {
+        if (!list || !list.length) continue;
+        for (const v of list) { if (typeof v === 'string') return null; if (finite(v) && (v > 0 || !log)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+      }
+    }
+    if (!(lo <= hi)) return null;
+    const from = r.find(finite);                 // (an end that Axis Settings gives)
+    return from == null ? [lo, hi] : [Math.min(lo, from), Math.max(hi, from)];
+  }
+
+  // The words for the numbers of a hover text: Plotly asks for the one of "+30600" (hoverformat below), and looks for it as in an object.
+  const HOVER = '+.15~g';
+  const seconds = (s) => (/^[-+−][\d.]/.test(s) ? Number(s.replace('−', '-')) : NaN);
+  const wordsOf = (format) => new Proxy({}, {
+    get: (none, k) => (k === 'hasOwnProperty' ? (s) => !Number.isNaN(seconds(String(s))) : typeof k === 'string' && !Number.isNaN(seconds(k)) ? SM.util.fmtTimeStat(seconds(k), format) : undefined),
+  });
+
+  /* The layout a graph is about to be drawn with (smui-report.js, draw()): its axes of times. */
+  function clocks(p, L) {
+    p.clock = null;
+    if (p.opts.clocks === false) return;
+    for (const name of Object.keys(L).filter(isAxis)) {
+      const A = L[name];
+      if (!['linear', 'log', '-', undefined, null].includes(A.type) || A.tickvals) continue;
+      const format = clockOf(p, name, L), span = format && spanOf(p, name, A);
+      if (!span) continue;
+      const own = A.tickmode === 'linear' && A.dtick > 0 ? { step: A.dtick, start: finite(A.tick0) ? A.tick0 : 0 } : null;
+      const C = { format, own, log: A.type === 'log' }, D = Array.isArray(A.domain) ? A.domain[1] - A.domain[0] : 1;
+      const { tickvals, ticktext, ...now } = clockTicks(C, name[0], ...span, D * Math.max(60, name[0] === 'x' ? p.width - 70 : p.height - 50));
+      for (const k of ['dtick', 'tick0', 'nticks', 'tickformat']) delete A[k];
+      Object.assign(A, { tickmode: 'array', tickvals, ticktext, hoverformat: HOVER, labelalias: wordsOf(format) });
+      (p.clock = p.clock || {})[name] = Object.assign(C, now);
+    }
+    for (const t of p.traces) { clockTexts(p, t); clockBar(p, t); }
+    if (L.scene) clockScene(p, L);
+  }
+
+  const every = (list, f) => (Array.isArray(list) ? list.map(f) : f(list));
+
+  // A trace's hover text with a number format of its own (%{y:.4g}) for a value on an axis of times: as that axis writes it.
+  function clockTexts(p, t) {
+    if (!p.clock || !t.hovertemplate) return;
+    for (const letter of ['x', 'y']) {
+      if (!p.clock[axisName(t[`${letter}axis`] || letter)]) continue;
+      const own = new RegExp(`%\\{${letter}:[^}]*\\}`, 'g');
+      t.hovertemplate = every(t.hovertemplate, (s) => String(s).replace(own, `%{${letter}}`));
+    }
+  }
+
+  // The least and the largest number in a list, or a list of lists; null when it has none.
+  function endsOf(list) {
+    let lo = Infinity, hi = -Infinity;
+    for (const v of (list || [])) {
+      const [a, b] = Array.isArray(v) || ArrayBuffer.isView(v) ? endsOf(v) || [Infinity, -Infinity] : finite(v) ? [v, v] : [Infinity, -Infinity];
+      if (a < lo) lo = a;
+      if (b > hi) hi = b;
+    }
+    return lo <= hi ? [lo, hi] : null;
+  }
+
+  // Ticks that stand still, between two values (a colour bar's, a 3-D axis's).
+  function clockFixed(format, [lo, hi], length) {
+    const T = clockTicks({ format, own: null }, 'y', lo, hi, length), at = T.tickvals.map((v, i) => i).filter((i) => T.tickvals[i] >= lo && T.tickvals[i] <= hi);
+    return { tickmode: 'array', tickvals: at.map((i) => T.tickvals[i]), ticktext: at.map((i) => T.ticktext[i]) };
+  }
+
+  /* The colour bar of a trace whose colours are times, its hover text (%{z}),
+     and its contours: at round times where the graph does not say which, with
+     their labels as Plotly writes a number on their colour bar. */
+  function clockBar(p, t) {
+    const M = t.marker && t.marker.colorbar ? t.marker : t.colorbar ? t : null;
+    const said = p.opts.clocks && p.opts.clocks.color, format = !M || M.colorbar.tickvals ? null : said !== undefined ? said : clockNamed(p.table, M.colorbar.title);
+    if (!format) return;
+    const data = endsOf(M === t ? t.z : Array.isArray(M.color) ? M.color : []) || [0, 1], pick = (...list) => list.find(finite);
+    M.colorbar = { ...M.colorbar, ...clockFixed(format, [pick(M.cmin, M.zmin, data[0]), pick(M.cmax, M.zmax, data[1])], (M.colorbar.len || 1) * Math.max(80, p.height - 60)) };
+    if (M !== t) return;
+    if (t.type === 'contour') {
+      Object.assign(M.colorbar, { tickformat: HOVER, labelalias: wordsOf(format) });
+      const [lo, hi] = data, size = clockStep(hi - lo, t.ncontours || 15);
+      if (hi > lo && !(t.contours && t.contours.size > 0)) Object.assign(t, { autocontour: false, contours: { ...t.contours, start: Math.ceil(lo / size - 1e-9) * size, end: Math.floor(hi / size + 1e-9) * size, size } });
+    }
+    if (!t.text && Array.isArray(t.z) && /%\{z[:}]/.test(String(t.hovertemplate || ''))) {
+      t.text = t.z.map((row) => Array.from(row, (v) => (finite(v) ? SM.util.fmtTimeStat(v, format) : '')));
+      t.hovertemplate = every(t.hovertemplate, (s) => String(s).replace(/%\{z(?::[^}]*)?\}/g, '%{text}'));
+    }
+  }
+
+  // The axes of a 3-D graph.
+  function clockScene(p, L) {
+    const S = { ...L.scene };
+    for (const name of ['xaxis', 'yaxis', 'zaxis']) {
+      const format = S[name] && !S[name].tickvals ? clockNamed(p.table, S[name].title) : null;
+      const span = format && endsOf(p.traces.filter((t) => /3d$|^surface$/.test(t.type || '')).map((t) => endsOf(t[name[0]]) || []));
+      if (span) S[name] = { ...S[name], ...clockFixed(format, span, 260), hoverformat: HOVER, labelalias: wordsOf(format) };
+    }
+    L.scene = S;
+  }
+
+  /* The ticks for what a drawn graph shows now, where they would be others:
+     worked out once for a view of a graph of one size. (The widths of the
+     ticks' texts move the margins, and those the lengths of the axes and the
+     ranges that Plotly finds: two axes could change each other's ticks for
+     ever.) */
+  function clockAgain(p) {
+    const fl = p.box && p.box._fullLayout, upd = {};
+    if (!p.clock || !fl) return;
+    for (const [name, C] of Object.entries(p.clock)) {
+      const A = fl[name];
+      if (!A || A.type !== (C.log ? 'log' : 'linear') || !Array.isArray(A.range) || !A.range.every(finite)) continue;
+      const r = [Math.min(...A.range), Math.max(...A.range)], size = `${fl.width} × ${fl.height}`, V = C.view;
+      if (V && V.size === size && r.every((v, i) => Math.abs(v - V.r[i]) < 0.05 * (r[1] - r[0]))) continue;
+      C.view = { r, size };
+      const [lo, hi] = C.log ? r.map((v) => 10 ** v) : r, next = clockTicks(C, name[0], lo, hi, A._length || (name[0] === 'x' ? p.width : p.height));
+      if (next.step === C.step && lo >= C.lo && hi <= C.hi) continue;
+      const { tickvals, ticktext, ...now } = next;
+      Object.assign(C, now);
+      Object.assign(upd, { [`${name}.tickvals`]: tickvals, [`${name}.ticktext`]: ticktext });
+    }
+    if (Object.keys(upd).length) { try { Plotly.relayout(p.box, upd); } catch (e) { /* being drawn again */ } }
+  }
+
   /* ---- an axis of a drawn graph ----------------------------------------------------- */
   /* The axis under a mouse event: Plotly's drag boxes along an axis (its tick
      labels) are rects in the drag layer, classed ew/w/e (x) or ns/s/n (y),
@@ -262,10 +481,10 @@
     const fl = gd && gd._fullLayout && gd._fullLayout[name];
     if (!fl || !fl.range) return null;
     const master = fl.matches ? axisName(fl.matches) : name;
-    const type = fl.type;
+    const type = fl.type, clock = (type === 'linear' && p.clock && p.clock[name] && p.clock[name].format) || null;
     let why = null;
     if (fl.visible === false || fl.showticklabels === false) why = 'the axis is not shown';
-    else if (type === 'category' || type === 'multicategory' || fl.tickmode === 'array') why = 'a categorical axis has no scale: its levels are its ticks';
+    else if (type === 'category' || type === 'multicategory' || (fl.tickmode === 'array' && !clock)) why = 'a categorical axis has no scale: its levels are its ticks';
     else if (!['linear', 'log', 'date'].includes(type)) why = 'this axis has no scale to set';
     const r = fl.range.map((v) => fl.r2l(v));
     const data = (l) => (type === 'log' ? 10 ** l : l);
@@ -282,7 +501,7 @@
     }
     const masterFl = gd._fullLayout[master] || fl;
     return {
-      name, master, letter: name[0], type, date: type === 'date', log: type === 'log', lo, hi,
+      name, master, letter: name[0], type, date: type === 'date', clock, log: type === 'log', lo, hi,
       reversed: r[0] > r[1], title: plain((masterFl.title && masterFl.title.text) || (fl.title && fl.title.text) || ''), why,
       // a second axis on the other side of the plot (a Pareto plot's Cum Percent): named by its side
       side: fl.overlaying && ((name[0] === 'y' && fl.side === 'right') || (name[0] === 'x' && fl.side === 'top')) ? fl.side : null,
@@ -302,24 +521,26 @@
     const cur = get(p, I.master) || {};
     const uid = SM.util.uid;
     const textIn = (value, placeholder, label, extra = {}) => {
-      const i = el('input', { type: 'text', id: uid('ax'), inputmode: I.date ? null : 'decimal', placeholder, 'aria-label': label, autocomplete: 'off', ...extra });
+      const i = el('input', { type: 'text', id: uid('ax'), inputmode: I.date || I.clock ? null : 'decimal', placeholder, 'aria-label': label, autocomplete: 'off', ...extra });
       i.value = value == null ? '' : value;
       return i;
     };
-    const shown = (v) => (v == null ? '' : I.date ? SM.io.formatDate(v, I.dateKind === 'datetime' || v % DAY ? 'datetime' : 'date') : String(v));
-    const hintOf = (v) => (I.date ? SM.io.formatDate(v, I.dateKind) : fmt(v, { sig: 6 }).replace('−', '-'));
+    const asTime = (v) => SM.grid.editText({ isNumeric: true, format: { kind: 'time', short: true } }, v).replace('−', '-');
+    const shown = (v) => (v == null ? '' : I.date ? SM.io.formatDate(v, I.dateKind === 'datetime' || v % DAY ? 'datetime' : 'date') : I.clock ? asTime(v) : String(v));
+    const hintOf = (v) => (I.date ? SM.io.formatDate(v, I.dateKind) : I.clock ? asTime(I.hi - I.lo < 60 ? +v.toFixed(3) : Math.round(v)) : fmt(v, { sig: 6 }).replace('−', '-'));
     const scale = el('select', { id: uid('ax'), dataset: { ax: 'scale' }, disabled: I.date || null }, el('option', { value: 'linear', text: 'Linear' }), el('option', { value: 'log', text: 'Log' }));
     scale.value = (cur.log != null ? cur.log : I.ownLog) ? 'log' : 'linear';
     const minIn = textIn(shown(cur.min), hintOf(I.lo), 'Minimum', { dataset: { ax: 'min' } });
     const maxIn = textIn(shown(cur.max), hintOf(I.hi), 'Maximum', { dataset: { ax: 'max' } });
-    const incIn = textIn(cur.inc == null ? '' : String(cur.inc), 'automatic', 'Increment', { dataset: { ax: 'inc' }, inputmode: 'decimal' });
+    const incIn = textIn(cur.inc == null ? '' : I.clock ? asTime(cur.inc) : String(cur.inc), 'automatic', 'Increment', { dataset: { ax: 'inc' }, inputmode: I.clock ? null : 'decimal' });
     const rev = el('input', { type: 'checkbox', id: uid('ax'), dataset: { ax: 'reverse' } });
     rev.checked = cur.reverse != null ? cur.reverse : I.ownReversed;
     const incHint = el('div', { class: 'full sm-dialog-lead sm-ax-hint' });
     const syncHint = () => {
       incHint.textContent = I.date ? 'Increment: days between two ticks, from the minimum (or from 1970-01-01).'
         : scale.value === 'log' ? 'On a log scale the increment is the ratio between two ticks: 10 puts one at each power of ten from the minimum (or from 1).'
-          : 'Increment: the step between two ticks, from the minimum (or from 0). Empty boxes are automatic.';
+          : I.clock ? 'Increment: the time between two ticks, 00:30 for half an hour, from the minimum (or from 00:00). Empty boxes are automatic.'
+            : 'Increment: the step between two ticks, from the minimum (or from 0). Empty boxes are automatic.';
     };
     scale.addEventListener('change', syncHint);
     syncHint();
@@ -327,13 +548,13 @@
       el('label', { for: scale.id, text: 'Scale' }), scale,
       el('label', { for: minIn.id, text: 'Minimum' }), minIn,
       el('label', { for: maxIn.id, text: 'Maximum' }), maxIn,
-      el('label', { for: incIn.id, text: I.date ? 'Increment (days)' : 'Increment' }), incIn, incHint,
+      el('label', { for: incIn.id, text: I.date ? 'Increment (days)' : I.clock ? 'Increment (hh:mm)' : 'Increment' }), incIn, incHint,
       el('label', { for: rev.id, text: 'Reverse Order' }), el('div', null, rev));
     // reference lines: a row each
     const list = el('div', { class: 'sm-ax-refs', role: 'list', 'aria-label': 'Reference lines' });
     const rows = [];
     const addRow = (r = {}) => {
-      const value = textIn(shown(r.value), I.date ? 'a date' : 'a value', 'Reference line value', { dataset: { ax: 'ref' } });
+      const value = textIn(shown(r.value), I.date ? 'a date' : I.clock ? 'a time' : 'a value', 'Reference line value', { dataset: { ax: 'ref' } });
       const to = textIn(shown(r.to), 'to (a range)', 'Reference range to', { dataset: { ax: 'refto' } });
       const label = el('input', { type: 'text', id: uid('ax'), placeholder: 'label', 'aria-label': 'Reference line label', dataset: { ax: 'reflabel' }, autocomplete: 'off' });
       label.value = r.label || '';
@@ -362,8 +583,8 @@
     const parse = (i, what) => {
       const t = i.value.trim();
       if (t === '') return null;
-      const v = I.date ? SM.io.parseDate(t) : SM.table.toNumber(t.replace(',', '.'));
-      if (!Number.isFinite(v)) throw new Error(`${what}: ${I.date ? 'not a date (as 2024-03-01, or 2024-03-01 12:30)' : 'not a number'}`);
+      const v = I.date ? SM.io.parseDate(t) : I.clock ? SM.io.parseTime(t) : SM.table.toNumber(t.replace(',', '.'));
+      if (!Number.isFinite(v)) throw new Error(`${what}: ${I.date ? 'not a date (as 2024-03-01, or 2024-03-01 12:30)' : I.clock ? 'not a time (as 08:30, or 08:30:00)' : 'not a number'}`);
       return v;
     };
     const read = () => {
@@ -372,8 +593,8 @@
       if (!I.date && log !== I.ownLog) out.log = log;
       if (rev.checked !== I.ownReversed) out.reverse = rev.checked;
       const lo = parse(minIn, 'Minimum'), hi = parse(maxIn, 'Maximum');
-      const inc = incIn.value.trim() === '' ? null : SM.table.toNumber(incIn.value.trim().replace(',', '.'));
-      if (inc != null && !(inc > 0)) throw new Error('Increment: a number above 0');
+      const inc = I.clock ? parse(incIn, 'Increment') : incIn.value.trim() === '' ? null : SM.table.toNumber(incIn.value.trim().replace(',', '.'));
+      if (inc != null && !(inc > 0)) throw new Error(`Increment: a ${I.clock ? 'time' : 'number'} above 0`);
       if (log && inc != null && !(inc > 1)) throw new Error('Increment: on a log scale, the ratio between two ticks, above 1');
       if (log && ((lo != null && !(lo > 0)) || (hi != null && !(hi > 0)))) throw new Error('On a log scale the minimum and the maximum must be above 0');
       if (lo != null && hi != null && !(lo < hi)) throw new Error('The minimum must be below the maximum');
@@ -446,8 +667,11 @@
      back as it was). */
   function wire(p) {
     const gd = p.box;
-    if (!gd || gd._axisWired || typeof gd.on !== 'function') return;
+    if (!gd || typeof gd.on !== 'function') return;
+    clockAgain(p);
+    if (gd._axisWired) return;
     gd._axisWired = true;
+    gd.on('plotly_relayout', () => clockAgain(p));
     gd.addEventListener('mousedown', (ev) => {
       if (ev.button !== 0 || ev.detail < 2) return;
       const name = axisAt(ev.target);
@@ -599,6 +823,21 @@
     '    k = np.arange(np.ceil((lo - start) / step - 1e-9), np.floor((hi - start) / step + 1e-9) + 1)',
     '    return start + step * k'];
 
+  const CLOCK_DEF = [
+    'def clock(s, _=None):',
+    '    """A number of seconds after midnight as a time: 30600 as 08:30."""',
+    '    t = round(abs(s), 6)',
+    '    sec = f"{t % 60:09.6f}".rstrip("0").rstrip(".")',
+    '    return f"{\'−\' if s < 0 < t else \'\'}{int(t // 3600):02d}:{int(t // 60 % 60):02d}" + ("" if sec == "00" else f":{sec}")'];
+
+  /* The Python (lines) of a colour bar, the Python code, of a column's values
+     from lo to hi: one of times has its ticks, no more than most, at round
+     times. */
+  function barCode(code, column, lo, hi, most = 8) {
+    if (!SM.util.isTime(column.format) || !(hi > lo)) return [code];
+    return [...CLOCK_DEF, '', '', `bar = ${code}`, `bar.locator, bar.formatter = plt.MultipleLocator(${py(clockStep(hi - lo, most))}), plt.FuncFormatter(clock)`, 'bar.update_ticks()'];
+  }
+
   /* The Python that gives one matplotlib axes (the Python ax) an axis's
      settings. o: { log (the axis's scale, the settings' or the report's),
      date (a date axis in the page), reversed (the axis as drawn), also (the
@@ -650,25 +889,35 @@
      The Plotly axes 'xaxis' and 'yaxis' are the figure's first axes (the
      page's code draws the graph on it: fig, ax = plt.subplots(...)); a
      platform maps other axes with opts.axisCode(name) -> the Python of
-     their axes (or null: not in the code). */
-  function codeOf(p, S) {
-    const gd = p.box, fl = gd && gd._fullLayout;
-    if (!S || !fl) return null;
+     their axes (or null: not in the code). base: the graph's own code, which
+     may have clock() already (for a colour bar of times). */
+  function codeOf(p, S, base = '') {
+    const gd = p.box, fl = gd && gd._fullLayout, times = p.clock || {};
+    if (!(S || p.clock) || !fl) return null;
     const expr = (name) => {
       if (p.opts.axisCode) return p.opts.axisCode(name);
       return name === 'xaxis' || name === 'yaxis' ? 'plt.gcf().axes[0]' : null;
     };
-    const out = [], left = [];
-    let ticks = false, last = null;
-    for (const [name, s0] of Object.entries(S)) {
-      const s = clean(s0);
-      if (!s) continue;
+    const out = [], left = [], timed = new Set();
+    let ticks = false, last = null, set = false;
+    for (const name of new Set([...Object.keys(S || {}), ...Object.keys(times)])) {
+      const s = clean(S && S[name]), C = times[name];
+      if (!s && !C) continue;
       const ax = expr(name);
       const A = fl[name];
-      if (!ax || !A) { left.push(name); continue; }
+      if (!ax || !A) { if (s) left.push(name); continue; }
+      if (!s && timed.has(`${ax} ${name[0]}`)) continue;        // (axes that share one in the code)
       const r = A.range ? A.range.map((v) => A.r2l(v)) : [0, 1];
       const also = p.opts.axisAlso ? ((p.opts.axisAlso(name) || {}).code || []) : [];
       const part = pyAxis(s, name[0], 'target', { log: A.type === 'log', date: A.type === 'date', reversed: r[0] > r[1], also });
+      if (s) set = true;
+      if (C) {
+        timed.add(`${ax} ${name[0]}`);
+        const at = C.log ? `FixedLocator([${C.vals.filter((v) => Math.log10(v) >= Math.min(...r) - 1e-9 && Math.log10(v) <= Math.max(...r) + 1e-9).map(py).join(', ')}])` : `MultipleLocator(${py(C.step)})`;
+        if (!(s && s.inc)) part.lines.push(`target.${name[0]}axis.set_major_locator(plt.${at})`);
+        part.lines.push(`target.${name[0]}axis.set_major_formatter(clock)`);
+        if (C.log) part.lines.push(`target.${name[0]}axis.set_minor_formatter(plt.NullFormatter())`);
+      }
       if (!part.lines.length) continue;
       const title = plain(A.title && A.title.text);
       if (ax !== last) { out.push(`target = ${ax}   # the graph's ${name === 'xaxis' || name === 'yaxis' ? 'axes' : `${title ? `${title} ` : ''}axis (${shortOf(name)})`}`); last = ax; }
@@ -676,7 +925,8 @@
       ticks = ticks || part.ticks;
     }
     if (!out.length) return null;
-    return ['# Axis Settings: the axes as set on the graph above (double-click an axis there, or right-click it)', ...(ticks ? [...TICKS_DEF, ''] : []), ...out,
+    return [set ? '# Axis Settings: the axes as set on the graph above (double-click an axis there, or right-click it)' : '# the times of the axes, which are numbers of seconds after midnight, written as times',
+      ...(ticks ? [...TICKS_DEF, ''] : []), ...(timed.size && !/^def clock\(/m.test(base) ? [...CLOCK_DEF, ''] : []), ...out,
       ...(left.length ? [`# (the settings of ${left.map(shortOf).join(', ')} are not in this code)`] : [])];
   }
 
@@ -694,7 +944,7 @@
     // a graph's code (matplotlib, ending in plt.show()), not a result's
     if (!/(^|\n)plt\.show\(\)\s*$/.test(block._code.base)) return;
     const base = sizedCode(p, block._code.base);
-    const lines = p.drawn ? codeOf(p, stored(p)) : null;
+    const lines = p.drawn ? codeOf(p, stored(p), base) : null;
     if (!p.drawn && stored(p)) return;          // written when it is drawn (the axes' types come from Plotly)
     let next = base;
     if (lines) {
@@ -745,8 +995,8 @@
         sections: [
           { heading: 'Fields', choices: [
             ['Scale', '**Linear**, or **Log** (every value above 0). A date axis stays a date axis.'],
-            ['Minimum, Maximum', 'Where the axis starts and ends; an empty box leaves that end as the report draws it (from the data, or the report\'s own). On a date axis, a date: 2024-03-01, or 2024-03-01 12:30.'],
-            ['Increment', 'The step between two ticks, starting from the minimum (or from 0). On a log scale, the ratio between two ticks, starting from the minimum (or from 1): 10 gives a tick at each power of ten, 2 at 1, 2, 4, 8 and so on. On a date axis, days. Empty: automatic.'],
+            ['Minimum, Maximum', 'Where the axis starts and ends; an empty box leaves that end as the report draws it (from the data, or the report\'s own). On a date axis, a date: 2024-03-01, or 2024-03-01 12:30; on an axis of times, a time: 08:30, or 08:30:00.'],
+            ['Increment', 'The step between two ticks, starting from the minimum (or from 0). On a log scale, the ratio between two ticks, starting from the minimum (or from 1): 10 gives a tick at each power of ten, 2 at 1, 2, 4, 8 and so on. On a date axis, days; on an axis of times, a time: 00:30 for half an hour. Empty: automatic.'],
             ['Reverse Order', 'The axis runs from its largest value to its smallest.'],
             ['Reference Lines', 'A line across the graph at a value, with an optional label, colour (Gray, Red, Blue, Green, Orange) and style (Solid, Dashed, Dotted). Fill in **To** as well for a shaded range between the two values. × removes a line.'],
             ['Defaults', 'Takes this axis\'s settings away: the axis is drawn as the report draws it.'],
@@ -775,5 +1025,5 @@
     });
   }
 
-  SM.axis = Object.freeze({ layout, wire, amend, settle, open, menuItems, info, axisAt, patch, refShapes, applyAll, clean, keyOf, get, put, pyAxis, codeOf, reportItem, paperLayout, sizeItems, sizeDialog, sizedCode, imageItems, copyGraph, saveGraph, COLORS, DASHES, colorOf });
+  SM.axis = Object.freeze({ layout, clocks, clockNamed, clockAgain, clockOf, clockTicks, clockStep, timeSizes, barCode, wire, amend, settle, open, menuItems, info, axisAt, patch, refShapes, applyAll, clean, keyOf, get, put, pyAxis, codeOf, reportItem, paperLayout, sizeItems, sizeDialog, sizedCode, imageItems, copyGraph, saveGraph, COLORS, DASHES, colorOf });
 }(typeof self !== 'undefined' ? self : this));

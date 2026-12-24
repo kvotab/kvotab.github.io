@@ -4,11 +4,13 @@ They are part of the statsmodels package that the page loads; each carries
 its own source and copyright note, which the page shows with it.
 """
 import importlib
+import re
 
 import numpy as np
 import pandas as pd
 
 from .registry import api
+from .util import time_format
 
 NAMES = ['anes96', 'cancer', 'ccard', 'china_smoking', 'co2', 'committee', 'copper', 'cpunish', 'danish_data', 'elnino',
          'engel', 'fair', 'fertility', 'grunfeld', 'heart', 'interest_inflation', 'longley', 'macrodata', 'modechoice',
@@ -92,23 +94,44 @@ def _stata_value_labels(data, codes):
 
 
 def _sas(data):
-    """A .sas7bdat as (data frame, {column: notes}). It says how it writes
-    its letters; Latin-1 is for a file that says something Python does not
-    know, or not the truth."""
+    """A .sas7bdat as (data frame, {column: label}, the columns shown as
+    times). It says how it writes its letters; Latin-1 is for a file that
+    says something Python does not know, or not the truth."""
     import io
-    from .xport import noted
+    from .xport import bare, timed
+    clock = lambda fmt: timed(fmt) or bare(fmt) == 'TOD'  # noqa: E731
     text = lambda b: (b.decode('latin-1') if isinstance(b, bytes) else str(b or '')).strip()  # noqa: E731
     for encoding in ('infer', 'latin-1'):
         try:
             with pd.read_sas(io.BytesIO(data), format='sas7bdat', encoding=encoding, iterator=True) as rd:
                 df = rd.read()
                 try:        # (the columns' labels and formats, where this pandas keeps them)
-                    return df, {text(c.name): noted(text(c.label), text(c.format)) for c in rd.columns}
+                    return df, {text(c.name): text(c.label) for c in rd.columns}, {text(c.name) for c in rd.columns if clock(text(c.format))}
                 except Exception:
-                    return df, {}
+                    return df, {}, set()
         except (UnicodeDecodeError, LookupError):       # not that, or an encoding Python does not have
             continue
     raise ValueError('the text in the file could not be read')
+
+
+DAY_ONE = -315_619_200_000      # 1 January 1960, where Stata's clock and SAS's begin, in milliseconds since 1970
+
+# Stata's formats of a date and time that show the time alone: %tcHH:MM:SS, %tcHh:MM_am
+STATA_CLOCK = re.compile(r'%-?\d*t[cC](?:HH|Hh|hH|hh|MM|mm|SS|ss|\.s{1,3}|[aA]\.?[mM]\.?|[.,:/\\_+-]|!.)+')
+
+
+def _clock(c):
+    """A column whose format in the file shows times: seconds after midnight.
+    Stata has no other kind than a date and time, and SAS's TOD. shows the
+    time of either: a date and time is a time of day only when all of the
+    column is on the first day of their clocks."""
+    if c['dataType'] != 'numeric':
+        return
+    if c.get('format'):
+        if not all(v is None or 0 <= v - DAY_ONE < 86_400_000 for v in c['values']) or all(v is None for v in c['values']):
+            return
+        c['values'] = [None if v is None else (v - DAY_ONE) / 1000 for v in c['values']]
+    c['format'] = time_format(c['values'])
 
 
 @api('datasets.read_file')
@@ -118,8 +141,9 @@ def read_file(name, data):
     labels become the Value Labels property of their numeric column, which
     keeps the codes (nominal, its levels in coded order), as JMP opens a
     labelled file; the variables' labels become the columns' notes; dates stay
-    dates. The first data set of a file that holds several is the answer, with
-    the others in `more`, each by its own name."""
+    dates, and times of day seconds after midnight, shown as times. The first
+    data set of a file that holds several is the answer, with the others in
+    `more`, each by its own name."""
     import io
     lower = name.lower()
     stem = name.rsplit('.', 1)[0]
@@ -132,7 +156,7 @@ def read_file(name, data):
         return {**first, 'more': more} if more else {**first, 'name': stem}
     buf = io.BytesIO(data)
     notes = ''
-    vlabels = {}
+    vlabels, clocks = {}, set()
     if lower.endswith('.dta'):
         with pd.io.stata.StataReader(buf) as rd:
             df = rd.read(convert_categoricals=False)
@@ -141,17 +165,21 @@ def read_file(name, data):
                 labels = rd.variable_labels()
             except Exception:
                 labels = {}
+            # (where this pandas keeps the columns' formats)
+            clocks = {n for n, f in zip(getattr(rd, '_varlist', ()), getattr(rd, '_fmtlist', ())) if STATA_CLOCK.fullmatch(f)}
         buf.seek(0)
         # Whether the codes' order means anything is the user's call
         # (Column Info), so nominal.
         vlabels = _stata_value_labels(data, df)
     elif lower.endswith('.sas7bdat'):
-        df, labels = _sas(data)
+        df, labels, clocks = _sas(data)
     else:
         raise ValueError(f'not a Stata, SAS or JMP file: {name}')
     df = df.reset_index(drop=True)
     cols = _columns(df)
     for c in cols:
+        if c['name'] in clocks:
+            _clock(c)
         if labels.get(c['name']):
             c['notes'] = labels[c['name']]
         if vlabels.get(c['name']) and c['dataType'] == 'numeric':

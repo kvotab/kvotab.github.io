@@ -25,7 +25,7 @@
   'use strict';
   const SM = root.SM;
   const { fmt } = SM.util;
-  const { scatterType } = SM.report;
+  const { scatterType, like, asIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const J = (v) => JSON.stringify(v);
   const MORE = { label: 'Sensitivity Analysis', id: 'help-p-sensitivity' };
@@ -171,8 +171,8 @@
     try { g = await ctx.call('sensitivity.regional', { ...b, split, value: ctx.opt('splitValue', null, y.id), seed: intOr(ctx.opt('seed', 1), 1, 0, 2 ** 31 - 1) }); } catch (e) { ob.add(ctx.error(e)); return; }
     if (g.error) { ob.add(ctx.warn(`${y.name}: ${g.error}`)); return; }
     ob.add(ctx.rt({ columns: [{ key: 'input', label: 'Input', fmt: 'text' }, { key: 'ks', label: 'KS', digits: 4 }, { key: 'p', label: 'Prob > KS', fmt: 'p' }], rows: g.rows }, { key: `regional-${y.id}` }));
-    ob.add(ctx.kv([['Threshold', g.threshold], ['Above', g.above, 'int'], ['At or Below', g.below, 'int'], ['Dummy Inputs\' KS', g.dummy_mean], ['… Std Dev', g.dummy_sd]]));
-    ob.add(ctx.note(`The ${fmt(g.above)} realisations with ${y.name} above ${g.how} (${fmt(g.threshold, { sig: 6 })}) against the ${fmt(g.below)} at or below it. KS is the greatest distance between an input's cumulative distributions in the two groups, with the two-sample test's p-value. Ten dummy inputs, uniform draws ${y.name} does not depend on (from the seed ${g.seed}), are ${fmt(g.dummy_mean, { digits: 3 })} ± ${fmt(g.dummy_sd, { digits: 3 })} apart: an input near that does not tell the groups apart.${g.left_out ? ` Left out: ${g.left_out}.` : ''}`),
+    ob.add(ctx.kv([['Threshold', g.threshold, 'num', like(y)], ['Above', g.above, 'int'], ['At or Below', g.below, 'int'], ['Dummy Inputs\' KS', g.dummy_mean], ['… Std Dev', g.dummy_sd]]));
+    ob.add(ctx.note(`The ${fmt(g.above)} realisations with ${y.name} above ${g.how} (${asIn(y, g.threshold, { sig: 6 })}) against the ${fmt(g.below)} at or below it. KS is the greatest distance between an input's cumulative distributions in the two groups, with the two-sample test's p-value. Ten dummy inputs, uniform draws ${y.name} does not depend on (from the seed ${g.seed}), are ${fmt(g.dummy_mean, { digits: 3 })} ± ${fmt(g.dummy_sd, { digits: 3 })} apart: an input near that does not tell the groups apart.${g.left_out ? ` Left out: ${g.left_out}.` : ''}`),
     ctx.code(g.code));
     if (ctx.headless) return;
     const xs = ctx.roles('x');
@@ -205,10 +205,12 @@
   async function splitDialog(ctx, kind, scope) {
     const q = kind === 'quantile';
     const now = ctx.opt('split', 'mean', scope) === kind ? ctx.opt('splitValue', null, scope) : null;
+    // the output whose units a value is in: this one, or the first where all are times, or none is
+    const ys = ctx.roles('y'), one = scope ? ys.find((c) => c.id === scope) : ys.every((c) => !like(c).like === !like(ys[0]).like) ? ys[0] : null;
     const v = await SM.ui.form({
       title: q ? 'Regional Threshold: Quantile' : 'Regional Threshold: Value',
       lead: `${q ? 'The realisations above this quantile of the output (0.9: the highest tenth) against the rest' : 'The realisations whose output is above this value, in the output\'s own units, against the rest'}${scope ? ', for this output' : ', for every output'}.`,
-      fields: [{ key: 'value', label: q ? 'Probability (between 0 and 1)' : 'Threshold', type: 'number', value: now ?? (q ? 0.9 : null),
+      fields: [{ key: 'value', label: q ? 'Probability (between 0 and 1)' : 'Threshold', type: 'number', value: now ?? (q ? 0.9 : null), ...(q ? {} : { column: one || null }),
         help: q ? 'A probability between 0 and 1: 0.5 is the median, 0.9 puts the highest tenth of the realisations above the threshold.' : 'A value of the output, in its own units (with Log Output too): realisations above it are one group, the others the second.' }],
       validate: (x) => (!Number.isFinite(x.value) ? 'A number, please' : q && !(x.value > 0 && x.value < 1) ? 'A probability between 0 and 1' : null),
     });

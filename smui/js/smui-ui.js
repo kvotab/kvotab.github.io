@@ -302,12 +302,20 @@
   }
 
   /* Ask for a few values: fields [{ key, label, type, value, choices,
-     step, min, max, placeholder, full, hint, help, helpLabel }]. Resolves
-     to { key: value } or null. The dialog's (i) shows its info topic and,
-     after it, what each field is for (its help, or its hint), under
-     helpLabel when the label is one of many alike ('Y1: Goal'); an
-     explanation is given once. */
+     step, min, max, placeholder, full, hint, help, helpLabel, column }].
+     Resolves to { key: value } or null. A number with a column (or a
+     function that gives one from the values chosen so far) is one in its
+     units, written and read as a cell of it: a time in a column of times.
+     The dialog's (i) shows its info topic and, after it, what each field is
+     for (its help, or its hint), under helpLabel when the label is one of
+     many alike ('Y1: Goal'); an explanation is given once. */
   function form({ title, lead, fields, okLabel = 'OK', info = null, validate = null }) {
+    const chosen = Object.fromEntries(fields.map((f) => [f.key, f.value]));
+    // the column of times whose units a field has, or null
+    const timed = (f, v = chosen) => {
+      const c = f.type !== 'number' ? null : typeof f.column === 'function' ? f.column(v) : f.column;
+      return c && c.isNumeric && SM.util.isTime(c.format) ? c : null;
+    };
     const seen = new Set();
     const described = [];
     for (const f of fields) {
@@ -341,8 +349,8 @@
           input = el('textarea', { id: SM.util.uid('f'), placeholder: f.placeholder || null });
           input.value = f.value == null ? '' : String(f.value);
         } else {
-          input = el('input', { type: f.type === 'number' ? 'text' : 'text', inputmode: f.type === 'number' ? 'decimal' : null, id: SM.util.uid('f'), placeholder: f.placeholder || null });
-          input.value = f.value == null ? '' : String(f.value);
+          input = el('input', { type: f.type === 'number' ? 'text' : 'text', inputmode: f.type === 'number' && !timed(f) ? 'decimal' : null, id: SM.util.uid('f'), placeholder: f.placeholder || (timed(f) ? 'hh:mm' : null) });
+          input.value = f.value == null ? '' : timed(f) ? SM.grid.editText(timed(f), f.value) : String(f.value);
         }
         inputs[f.key] = input;
         const label = el('label', { for: input.id, text: f.label });
@@ -357,18 +365,28 @@
         for (const f of fields) {
           const i = inputs[f.key];
           if (f.type === 'check') out[f.key] = i.checked;
-          else if (f.type === 'number') { const t = i.value.trim().replace(',', '.'); out[f.key] = t === '' ? null : Number(t); }
+          else if (f.type === 'number') { const t = i.value.trim().replace(',', '.'), c = timed(f, out); out[f.key] = t === '' ? null : c ? SM.grid.typedValue(c, t) : Number(t); }
           else out[f.key] = i.value;
         }
         return out;
       };
+      // a number whose column another field chooses: the keys and the example of the column chosen now
+      const moving = fields.filter((f) => f.type === 'number' && typeof f.column === 'function');
+      if (moving.length) grid.addEventListener('change', () => {
+        const v = read();
+        for (const f of moving) {
+          const c = timed(f, v), i = inputs[f.key];
+          if (c) i.removeAttribute('inputmode'); else i.setAttribute('inputmode', 'decimal');
+          i.placeholder = f.placeholder || (c ? 'hh:mm' : '');
+        }
+      });
       dialog({
         title, body, narrow: true, info,
         buttons: [
           { label: 'Cancel', result: null },
           { label: okLabel, primary: true, action: () => {
             const v = read();
-            for (const f of fields) if (f.type === 'number' && v[f.key] != null && !Number.isFinite(v[f.key])) { msg.textContent = `${f.label}: not a number`; return false; }
+            for (const f of fields) if (f.type === 'number' && v[f.key] != null && !Number.isFinite(v[f.key])) { msg.textContent = `${f.label}: ${timed(f, v) ? 'not a time (write 08:30, or 08:30:00)' : 'not a number'}`; return false; }
             const err = validate ? validate(v) : null;
             if (err) { msg.textContent = err; return false; }
             resolve(v);

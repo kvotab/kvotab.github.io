@@ -1241,7 +1241,7 @@ def report(P, fitted, roc_curves=True, head=None, select=(), decided=None):
     lines that pick this response's y and fitted from what the head makes
     (a network of several responses); decided: each row's called level
     when it is not the most probable one (a tie broken at random)."""
-    out = {'kind': P.kind, 'measures': measures(P, fitted, decided), 'measure_columns': measure_columns(P.kind), 'sets': [SETS[k] for k in range(3) if P.has(k)],
+    out = {'kind': P.kind, 'y': P.y, 'measures': measures(P, fitted, decided), 'measure_columns': measure_columns(P.kind), 'sets': [SETS[k] for k in range(3) if P.has(k)],
            'n': {SETS[k]: int(P.mask(k).sum()) for k in range(3)}, 'notes': list(P.notes), 'features': list(P.features),
            'naive': measures(P, naive_fitted(P))}
     if P.kind == 'categorical':

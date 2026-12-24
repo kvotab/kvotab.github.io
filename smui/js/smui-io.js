@@ -15,9 +15,10 @@
    Out: CSV, Excel .xlsx and .smui.json.
 
    Every column's data type is read off its values: numeric when every
-   non-missing value is a number, a date when every one is a date, character
-   otherwise. Numeric columns start continuous and character columns
-   nominal, as in JMP; the Columns panel changes that.
+   non-missing value is a number, a date when every one is a date, a time
+   when every one is a time of day, character otherwise. Numeric columns
+   start continuous and character columns nominal, as in JMP; the Columns
+   panel changes that.
 
    How a table was read, SM.io.origin(table) tells: the file it came from,
    the choices made for it and what was found. File > Open with Options… and
@@ -29,7 +30,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { rng } = SM.util;
+  const { rng, isTime, timeText } = SM.util;
   const { isMissing } = SM.table;
 
   /* ---- text as a table -------------------------------------------------------
@@ -56,7 +57,7 @@
   function withOrigin(table, from) {
     table.origin = {
       ...from, notes: table.notes,
-      as: new Map(table.columns.map((c) => [c.id, { name: c.name, key: `${c.dataType} ${c.format ? c.format.kind : ''}`, notes: c.notes }])),
+      as: new Map(table.columns.map((c) => [c.id, { name: c.name, key: `${c.dataType} ${c.format ? c.format.kind : ''}`, look: c.format ? JSON.stringify(c.format) : '', notes: c.notes }])),
     };
     return table;
   }
@@ -71,9 +72,10 @@
 
   /* ---- Excel -----------------------------------------------------------------
      A workbook's sheets as rows of texts: { sheets: [{ name, rows, percent }],
-     notRead }. A date cell comes as the date it shows (2025-12-31), a number
-     with a point, a formula as its last result, an error as #DIV/0!; percent
-     holds the columns whose numbers are all shown as percentages. */
+     notRead }. A date cell comes as the date it shows (2025-12-31) and a time
+     as the time (08:30; a length of time as 25:30:00), a number with a point,
+     a formula as its last result, an error as #DIV/0!; percent holds the
+     columns whose numbers are all shown as percentages. */
   async function workbook(buf, name = 'book') {
     const u8 = new Uint8Array(buf);
     if (startsWith(u8, OLE)) return engineBook(buf, name);
@@ -101,8 +103,8 @@
     const shared = [];
     const ss = await text('xl/sharedStrings.xml');
     if (ss) for (const si of Array.from(xml(ss).getElementsByTagName('si'))) shared.push(Array.from(si.getElementsByTagName('t')).map((t) => t.textContent).join(''));
-    // Which cell styles are dates, and which percentages.
-    const dateStyles = new Set(), percentStyles = new Set();
+    // Which cell styles are dates and times, and which percentages.
+    const dateStyles = new Map(), percentStyles = new Set();         // (of a style of times: timeStyle; of dates: null)
     const st = await text('xl/styles.xml');
     if (st) {
       const sx = xml(st);
@@ -111,7 +113,7 @@
       if (xfs) Array.from(xfs.getElementsByTagName('xf')).forEach((xf, i) => {
         const id = +xf.getAttribute('numFmtId');
         const code = custom.get(String(id)) || '';
-        if ((id >= 14 && id <= 22) || (id >= 45 && id <= 47) || /(^|[^\\"])[dmyhs]{1,4}/i.test(code.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, ''))) dateStyles.add(i);
+        if ((id >= 14 && id <= 22) || (id >= 45 && id <= 47) || /(^|[^\\"])[dmyhs]{1,4}/i.test(code.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, ''))) dateStyles.set(i, timeStyle(code || TIME_IDS[id] || ''));
         else if (id === 9 || id === 10 || /%/.test(code.replace(/"[^"]*"/g, '').replace(/\\./g, ''))) percentStyles.add(i);
       });
     }
@@ -122,7 +124,7 @@
       if (!s) continue;
       const doc = xml(s);
       const grid = [];
-      const dates = [], numbers = [], percents = [];      // by column: the rows of its date cells, how many cells hold a number, how many of those a percentage
+      const dates = [], numbers = [], percents = [];      // by column: its date and time cells, [row, style], how many cells hold a number, how many of those a percentage
       // A row or cell may leave out where it is (its r), as the format
       // allows and some programs do: it is then the next one. A place past
       // Excel's own last row or column is no cell Excel makes, and a sheet
@@ -161,7 +163,7 @@
             if (t !== 'str' && t !== 'e' && t !== 'd') {
               const style = +(c.getAttribute('s') || 0);
               numbers[col] = (numbers[col] || 0) + 1;
-              if (dateStyles.has(style)) (dates[col] = dates[col] || []).push(r);
+              if (dateStyles.has(style)) (dates[col] = dates[col] || []).push([r, dateStyles.get(style)]);
               else if (percentStyles.has(style)) percents[col] = (percents[col] || 0) + 1;
             }
           }
@@ -181,10 +183,10 @@
       // format on a number here and there among others changes nothing.
       dates.forEach((list, j) => {
         const others = numbers[j] - list.length;
-        const at = new Set(list);
+        const at = new Set(list.map(([r]) => r));
         let first = Infinity;
         if (others >= list.length) for (let r = 0; r < grid.length; r++) if (grid[r] && grid[r][j] != null && !at.has(r) && /^[-+\d.]/.test(grid[r][j])) { first = r; break; }
-        for (const r of list) if (others < list.length || r < first) grid[r][j] = serialText(grid[r][j], day0);
+        for (const [r, time] of list) if (others < list.length || r < first) grid[r][j] = serialText(grid[r][j], day0, time);
       });
       out.push({ name: sh.name, rows: Array.from({ length: grid.length }, (_, i) => Array.from(grid[i] || [], (v) => (v == null ? '' : v))), percent: new Set(percents.map((n, j) => (n && n === numbers[j] ? j : -1)).filter((j) => j >= 0)) });
     }
@@ -237,7 +239,7 @@
           const j = (num(c, 'Index') || row.length + 1) - 1, d = all(c, 'Data')[0], type = d ? d.getAttributeNS(NS, 'Type') : '', v = d ? d.textContent : '';
           if (i >= XL_ROWS || j >= XL_COLS) throw new Error(TOO_FAR);
           while (row.length < j) row.push('');
-          row[j] = type === 'Boolean' ? (v === '1' ? 'TRUE' : 'FALSE') : type === 'DateTime' ? v.replace('T', ' ').replace(/( 00:00:00)?\.0+$/, '') : v;
+          row[j] = type === 'Boolean' ? (v === '1' ? 'TRUE' : 'FALSE') : type === 'DateTime' ? v.replace('T', ' ').replace(/( 00:00:00)?\.0+$/, '').replace(/^1899-12-3[01] (?=\d)/, '') : v;      // (a time of day has Excel's day none before it)
           for (let k = Math.min(num(c, 'MergeAcross'), XL_COLS); k > 0; k--) row.push('');
         }
         wide = Math.max(wide, row.length);
@@ -294,10 +296,26 @@
     return out;
   }
 
-  // Excel's serial number of a day and time as the date it is: 2025-12-31, or 2025-12-31 08:30:00
-  function serialText(v, day0) {
+  /* A cell style that shows a time and no day (h:mm, [h]:mm:ss, mm:ss.0), by
+     its code: { sec }, whether it shows the seconds; null for another. */
+  const TIME_IDS = { 18: 'h:mm AM/PM', 19: 'h:mm:ss AM/PM', 20: 'h:mm', 21: 'h:mm:ss', 45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mmss.0' };
+  function timeStyle(code) {
+    const c = code.split(';')[0].replace(/"[^"]*"|\\./g, '').replace(/\[(?!(?:h+|m+|s+)\])[^\]]*\]/gi, '').replace(/AM\/PM|A\/P/gi, '');
+    return /[hs]/i.test(c) && !/[yd]|mmm/i.test(c) ? { sec: /s/i.test(c) } : null;
+  }
+
+  /* Excel's serial number of a day and time as the date it is: 2025-12-31, or
+     2025-12-31 08:30:00. In a cell that shows a time and no day it is a time,
+     08:30, or a length of time, 25:30:00 (Excel shows 01:30 of it where the
+     cell's format has no [h]); from a year on it is a day of the calendar
+     whose cell shows only its time, and the day is not lost. */
+  function serialText(v, day0, time = null) {
     const x = Number(v);
     if (!Number.isFinite(x)) return v;
+    if (time && x < 366) {
+      const s = Math.round(x * 86400000) / 1000, t = timeText(s);
+      return !time.sec && s % 60 === 0 && s >= 0 && s <= 86400 ? t.slice(0, 5) : t;
+    }
     const d = new Date(Math.round((x - day0) * 86400000));
     if (Number.isNaN(d.getTime()) || d.getUTCFullYear() < 1000 || d.getUTCFullYear() > 9999) return v;
     const iso = d.toISOString();
@@ -470,6 +488,7 @@
      after reading, SM.table.codedCode), a labelled value as the value. */
   function cellText(c, v) {
     if (isMissing(v)) return '';
+    if (c.isNumeric && isTime(c.format)) return timeText(v);
     if (c.isNumeric && c.format && (c.format.kind === 'date' || c.format.kind === 'datetime') && !Number.isNaN(new Date(v).getTime())) {
       // (a time that the column's format leaves out is written too, as every digit of a number is)
       const ms = Math.trunc(((v % 1000) + 1000) % 1000);
@@ -636,8 +655,9 @@
 
   SM.io = Object.freeze({
     tableFromText, tableFromCopied, tableFromSheet, tableOfBytes, workbook, readXlsx, readFile, byEngine, isBook, sheetOf, BOOK_NAME, TEXT_NAME, textOf, toCsv, formatDate,
-    // a date typed or read by itself: only one that can be read in one way
+    // a date typed or read by itself: only one that can be read in one way; and a time of day
     parseDate: (s) => SM.readText.date(s),
+    parseTime: (s) => SM.readText.time(s),
     // how a table was read: { file, sheet, options, found, notes, as }, or null for one that came another way
     origin: (table) => table.origin || null,
     cellText, stored, EXAMPLES, example, addExample, filesTable, globMatcher,

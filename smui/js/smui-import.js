@@ -66,7 +66,7 @@
     sep: ['Columns separated by', 'What stands between two cells of a row. **Automatic** takes the tab, semicolon, vertical bar or comma that divides the rows into as many cells each, and blanks where none of them does. **Blanks** takes any run of them as one separator.'],
     skip: ['Lines above the table', 'How many lines stand before the first row of the table: a title, comments, an instrument\'s settings. Empty, it is found: the marks beside the lines show it, and a click on a line says that the table starts there. The lines go into the table\'s notes, as do lines under the table that an empty line sets apart.'],
     header: ['First row', 'Whether the first row holds the column names. **Automatic** tells by what stands under it: text over numbers is a name, and so are years and evenly spaced whole numbers over other numbers; a number over numbers of its kind is data. Without names the columns are Column 1, Column 2, …'],
-    units: ['Second row', 'Whether the row under the names holds the units of the columns: s, °C, mg/l. They go into the names, time (s). **Automatic** takes it for units when each stands over a column that is all numbers or dates.'],
+    units: ['Second row', 'Whether the row under the names holds the units of the columns: s, °C, mg/l. They go into the names, time (s). **Automatic** takes it for units when each stands over a column that is all numbers, dates or times.'],
     decimal: ['Decimal mark', '**Automatic** tells the decimal comma from the decimal point by the numbers themselves; the other mark, a blank or an apostrophe may group the digits in threes (1 234,5; 1,234.5). Choose when it cannot know: 1,234 is either.'],
     dates: ['Dates', 'The order of day, month and year in dates like 31/12/2025. **Automatic** takes the one that reads every date of the column. When two do (01/02/2025), the column stays text until the order is chosen, unless another column of the table tells. Dates with the month\'s name, or the year first, need no choice.'],
   };
@@ -123,7 +123,7 @@
   }
 
   /* ---- the table as it is read ---------------------------------------------------- */
-  const kindOf = (c) => (c.format && /date/.test(c.format.kind || '') ? 'date' : c.isNumeric ? 'number' : 'text');
+  const kindOf = (c) => (c.format && /date/.test(c.format.kind || '') ? 'date' : SM.util.isTime(c.format) ? 'time' : c.isNumeric ? 'number' : 'text');
 
   function preview(host, t, { rows = 5, cols = 8 } = {}) {
     const shown = t.columns.slice(0, cols), more = t.columns.length - shown.length;
@@ -398,6 +398,7 @@
           { heading: 'The choices', choices: ['encoding', 'sep', 'skip', 'header', 'units', 'decimal', 'dates'].map((k) => FIELD_HELP[k]) },
           { heading: 'What a column becomes', list: [
             'A column of numbers is numeric and continuous, one of dates a date; anything else is text and nominal. Modeling types and formats can be changed afterwards (Cols > Column Info).',
+            'A column of times of day (08:30, 08:30:15, 8:30 pm) is one of times: numbers of seconds after midnight, shown as times. Lengths of time are read by their seconds: 25:30:00. When no cell tells hours and minutes from minutes and seconds (1:10, 2:45), the column stays text; Data type in Cols > Column Info asks which they are.',
             'Empty cells, a lone point, NA, NaN and null are missing. So are a dash, .. or *, and Excel\'s errors (#N/A, #DIV/0!), in a column whose other cells are numbers; the column\'s notes say how many there were.',
             'A column in which every number has a percent sign is read as parts of one and shown as percentages: 12% is 0.12.',
             'Whole numbers with zeros in front that are all as long (02139) are codes and stay text, and so do numbers too long for a number to hold.',

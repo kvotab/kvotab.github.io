@@ -157,7 +157,7 @@ LANDS = ('<html><body><table role="presentation"><tr><td>Menu</td><td>Start</td>
          '<tr hidden><td>Atlantis</td><td>0</td><td>0</td></tr><tr><td>Yta, m<sup>2</sup></td><td>1</td><td>2</td></tr></table></body></html>').encode()
 MANY = ('<html><body>' + ''.join(f'<table><caption>Nr {k}</caption><tr><th>a</th><th>b</th></tr><tr><td>{k}</td><td>{k * k}</td></tr></table>' for k in range(1, 13)) + '</body></html>').encode()
 PROV = [['plats', 'character', 'Malmö', 'Åre', 'Hjo'], ['dag', 'date', '2025-12-01', '2025-12-02', '2025-12-03'], ['stund', 'datetime', '2025-12-01 08:30:00', '2025-12-02 09:00:00', '2025-12-03 23:59:59'],
-        ['halt', 'numeric', '1.25', '0.001', '12'], ['andel', 'numeric', '0.1', '0.25', '1'], ['godkänd', 'character', 'TRUE', 'FALSE', 'TRUE'], ['klocka', 'character', '08:30:00', '09:00:00', '23:59:59']]
+        ['halt', 'numeric', '1.25', '0.001', '12'], ['andel', 'numeric', '0.1', '0.25', '1'], ['godkänd', 'character', 'TRUE', 'FALSE', 'TRUE'], ['klocka', 'time', '08:30:00', '09:00:00', '23:59:59']]
 
 
 async def workbooks(page, hand):

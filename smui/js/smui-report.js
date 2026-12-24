@@ -19,6 +19,16 @@
      ctx.saveFormula(name, expr, spec)   a live formula column (Save Prediction
                                        Formula): expr in smui-formula.js's language
 
+   A number that is a value of a column of times (its mean, a quantile, a
+   difference of two) is written as a time: { units: [col, 'mean', 'sd'] }
+   with ctx.rt names the columns of the table (by their keys), and with
+   ctx.kv the pairs (by their labels), that hold such numbers;
+   SM.report.like(col) in one column, or as the fourth thing of a pair, says
+   the same, and SM.report.asIn(col, v) writes one into a text. A column
+   saved to the table is shown as times when its name says that it holds the
+   column's predictions or the like (savedFormat below); a column of a new
+   table takes ...SM.report.formatLike(col, values).
+
    Linking. A trace may carry rows, the table row of each point (a number)
    or of each bar (an array of row numbers). Clicking a point or a bar, or
    dragging a rectangle, selects those rows in the table; selecting rows
@@ -29,7 +39,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { el, svg, fmt, fmtP, fmtPct, uid, pyStr, pyLit, pyJson, escRe } = SM.util;
+  const { el, svg, fmt, fmtP, fmtPct, uid, pyStr, pyLit, pyJson, escRe, isTime, fmtTimeStat } = SM.util;
 
   const SYMBOLS = ['circle', 'square', 'diamond', 'triangle-up', 'triangle-down', 'cross', 'x', 'star', 'hexagon', 'pentagon', 'circle-open', 'square-open'];
   // The points' colour. #2f6690 is 2.3:1 on the dark theme's panels, so the
@@ -56,6 +66,48 @@
   const elapsed = (s) => (s < 60 ? `${Math.floor(s)} s` : `${Math.floor(s / 60)} min ${String(Math.floor(s % 60)).padStart(2, '0')} s`);
 
   /* ---- formatting a cell ----------------------------------------------------- */
+  // What makes a cell show its number as a column's values are shown, where the column is one of times.
+  const like = (c) => (c && c.isNumeric && isTime(c.format) ? { like: c.format } : {});
+  // The same where every row of the table is about a column of its own, named in row[key].
+  const likeIn = (table, key) => ({ like: (row) => like(table && table.col(row[key])).like });
+  // The times' format of a cell of column c of such a table, in this row; null for a plain number.
+  const likeOf = (c, row) => { const f = typeof c.like === 'function' ? c.like(row) : c.like; return isTime(f) ? f : null; };
+  // The same for the columns, or the pairs, that opts.units names: [column, name, name …].
+  const inUnits = ([c, ...names] = [], name = null) => (names.includes(name) ? like(c) : {});
+  // What tells ctx.plot (its opts) that these axes of a graph are in the units of a column: { clocks }.
+  const axesIn = (c, ...axes) => ({ clocks: Object.fromEntries(axes.map((a) => [a, like(c).like || false])) });
+  // The format of a new column whose values are in the units of c: { format }, or nothing where c is no column of times.
+  const formatLike = (c, values) => (c && c.isNumeric && isTime(c.format) && values.some((v) => Number.isFinite(v)) ? { format: SM.util.timeFormat(values, c.format) } : {});
+  // A number in the units of a column, in a text of the report.
+  const asIn = (c, v, opts) => (c && c.isNumeric && isTime(c.format) && typeof v === 'number' ? fmtTimeStat(v, c.format) : fmt(v, opts));
+
+  /* The format of a column saved from a report whose values are in the
+     units of a column of times, by its name: that column's prediction, its
+     residual or a limit of these, its trend, its mean by groups (not its
+     standardized residual, its rank, a probability). Of the columns whose
+     names are in it the longest counts. Null for any other. */
+  const SAVED = [
+    [/^(?:(?:Cond|Conditional|Jackknife|First Stage) )?(?:Pred|Predicted|Resid|Residuals?)(?: Formula| Quantile\([\d.]+\))? $/, /^(?: |$)/],
+    [/^Cond Pred Formula $|^Quantile\([\d.]+\) Residual $/, /^(?: |$)/],
+    [/^StdErr (?:Cond )?(?:Pred|Resid|Indiv)(?: Formula)? $/, /^(?: |$)/],
+    [/^(?:Lower|Upper) (?:[\d.]+% (?:Cond )?(?:Mean|Indiv)|CL(?: \([\d.]+%?\))?) $/, /^(?: |$)/],
+    [/^(?:Trend|Seasonal|Irregular|Seasonally Adjusted|Detrended|Decycled|Difference) $/, /^(?: |$)/],
+    [/^Mean Imputed\[$/, /^\]/],
+    [/^[\d.]+ Quantile $/, /^(?: |$)/],
+    [/^$/, /^ (?:centered|mean) by |^ \(1 − B|^ Simulation Formula/],
+  ];
+  function savedFormat(table, name, values) {
+    let col = null;
+    for (const c of table.columns) {
+      if (!c.name || (col && c.name.length <= col.name.length)) continue;
+      for (let i = name.indexOf(c.name); i >= 0; i = name.indexOf(c.name, i + 1)) {
+        const before = name.slice(0, i), after = name.slice(i + c.name.length);
+        if (SAVED.some(([a, b]) => a.test(before) && b.test(after))) { col = c; break; }
+      }
+    }
+    return formatLike(col, values).format || null;
+  }
+
   function cellText(v, f = 'num', col = {}, alpha = 0.05) {
     if (f === 'text') return v == null ? '' : String(v);
     if (v == null || (typeof v === 'number' && Number.isNaN(v))) return '.';
@@ -63,6 +115,7 @@
     if (f === 'p') return fmtP(typeof v === 'string' ? Number(v) : v, alpha);
     if (f === 'pct') return fmtPct(v, col.digits ?? 1);
     if (f === 'int') return fmt(Math.round(v));
+    if (isTime(col.like) && Number.isFinite(Number(v))) return fmtTimeStat(Number(v), col.like);
     if (col.digits != null) return fmt(v, { digits: col.digits });
     return fmt(v, { sig: col.sig || 7 });
   }
@@ -117,9 +170,11 @@
 
   /* ---- report tables --------------------------------------------------------------------- */
   /* A report table: t = { columns: [{ key, label, fmt, digits, hidden, title }],
-     rows: [{ key: value }] }. Columns marked hidden are optional ones the
-     reader can show from the right-click menu, as JMP's Columns submenu.
-     A click on a heading sorts.
+     rows: [{ key: value }] }, and like, the format of a column of times whose
+     values these are (SM.report.like; a function of the row where only some
+     are). Columns marked hidden are optional ones the reader can show from
+     the right-click menu, as JMP's Columns submenu. A click on a heading
+     sorts.
      A bar column, { key, label, bar: 'count' }, draws a bar in each row
      for the value of the column named by bar (zero or more), from the left,
      its length the value against the largest in the table, the rows not
@@ -129,7 +184,7 @@
      tbl._rt leave it out, and Bootstrap on it takes the column it draws. */
   function rt(t, opts = {}) {
     const alpha = opts.alpha ?? 0.05;
-    const all = (t.columns || []).map((c) => ({ ...c, ...(c.bar != null ? { _optional: true } : {}) }));
+    const all = (t.columns || []).map((c) => ({ ...inUnits(opts.units, c.key), ...c, ...(c.bar != null ? { _optional: true } : {}) }));
     const rows = (t.rows || []).slice();
     const tbl = el('table', { class: `sm-rt${opts.className ? ` ${opts.className}` : ''}` });
     const caption = opts.caption ?? t.caption;
@@ -163,7 +218,7 @@
           }
           const v = r[c.key];
           const f = c.fmt || 'num';
-          const td = el('td', { text: cellText(v, f, c, alpha) });
+          const td = el('td', { text: cellText(v, f, typeof c.like === 'function' ? { ...c, like: likeOf(c, r) } : c, alpha) });
           if (f === 'text' || c.left) td.className = 'sm-l';
           if (f === 'p' && typeof v === 'number' && v < alpha) td.classList.add('p-sig');
           if (c.title) td.title = c.title;
@@ -268,7 +323,7 @@
       return {
         name: String(c.label ?? c.key), dataType: numeric ? 'numeric' : 'character',
         values: numeric ? vals.map((v) => (v == null ? NaN : SM.table.toNumber(v))) : vals.map((v) => (v == null ? null : String(v))),
-        format: c.fmt === 'p' ? { kind: 'fixed', digits: 4 } : null,
+        format: c.fmt === 'p' ? { kind: 'fixed', digits: 4 } : numeric && c.like && t.rows.every((r) => r[c.key] == null || likeOf(c, r)) ? SM.util.timeFormat(vals) : null,
       };
     });
     return new SM.Table({ name, columns, source: 'made from a report table' });
@@ -284,45 +339,47 @@
     const rows = [];
     for (const p of pairs) {
       if (!p) continue;
-      const [label, v, f = 'num', col = {}] = p;
+      const [label, v, f = 'num', col = inUnits(opts.units, label)] = p;
       const td = el('td', { text: cellText(v, f, col, alpha) });
       if (f === 'p' && typeof v === 'number' && v < alpha) td.classList.add('p-sig');
       body.append(el('tr', null, el('td', { text: label }), td));
-      rows.push({ label: String(label), value: f === 'text' ? (v == null ? null : String(v)) : v });
+      rows.push({ label: String(label), value: f === 'text' ? (v == null ? null : String(v)) : v, like: likeOf(col) });
     }
     tbl.append(body);
     // As a report table to the right-click menu: Copy, Make into Data Table, Bootstrap.
-    const columns = [{ key: 'label', label: '', fmt: 'text' }, { key: 'value', label: 'Value' }];
+    const columns = [{ key: 'label', label: '', fmt: 'text' }, { key: 'value', label: 'Value', like: (r) => r.like }];
     tbl._rt = { columns, rows, all: columns };
     tbl.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       SM.ui.menu([
-        ...SM.rtcopy.items(tbl, { data: () => tableFromRT({ columns: [{ key: 'label', label: 'Statistic', fmt: 'text' }, { key: 'value', label: 'Value' }], rows }, 'Report table') }),
+        ...SM.rtcopy.items(tbl, { data: () => tableFromRT({ columns: [{ key: 'label', label: 'Statistic', fmt: 'text' }, columns[1]], rows }, 'Report table') }),
         ...(SM.bootstrap ? [{ separator: true }, SM.bootstrap.item(tbl, columns[1])] : []),
       ], { x: ev.clientX, y: ev.clientY });
     });
     return tbl;
   }
 
-  /* A date column is a number in the page (milliseconds since 1970) and text
-     in the CSV the code reads (as File > Export CSV writes it): code that
-     uses one gets, after its read_csv line, the line that turns it back
-     into that number, as the backend's code does (util.dated_code). A
-     column the code parses itself (pd.to_datetime(df[...])) is left to it. */
+  /* A date column is a number in the page (milliseconds since 1970), one of
+     times too (seconds after midnight), and both are text in the CSV the
+     code reads (as File > Export CSV writes it): code that uses one gets,
+     after its read_csv line, the line that turns it back into that number,
+     as the backend's code does (util.dated_code). A column the code parses
+     itself (pd.to_datetime(df[...])) is left to it. */
   function datedCode(text, table) {
     if (!text || !table || !table.columns || !/pd\.read_csv\(/.test(text)) return text;
     // missing value codes back to missing values after the read (smui-table.js)
     text = SM.table && SM.table.codedCode ? SM.table.codedCode(text, table) : text;
     const need = [];
     for (const c of table.columns) {
-      if (!c.isNumeric || !c.format || !/^date/.test(c.format.kind || '')) continue;
+      const time = isTime(c.format);
+      if (!c.isNumeric || !c.format || !(time || /^date/.test(c.format.kind || ''))) continue;
       const forms = [JSON.stringify(c.name), pyJson(c.name), `'${c.name}'`];
       if (!forms.some((f) => text.includes(f))) continue;
-      if (forms.some((f) => new RegExp(`pd\\.to_datetime\\(\\s*df\\[\\s*${escRe(f)}`).test(text))) continue;
-      need.push(c.name);
+      if (forms.some((f) => new RegExp(`pd\\.to_${time ? 'timedelta' : 'datetime'}\\(\\s*df\\[\\s*${escRe(f)}`).test(text))) continue;
+      need.push([c.name, time]);
     }
     if (!need.length) return text;
-    const line = (n) => { const q = JSON.stringify(n); return `df[${q}] = (pd.to_datetime(df[${q}]) - pd.Timestamp(0)) / pd.Timedelta(milliseconds=1)   # a date: text in the CSV, milliseconds since 1970 here as in the page`; };
+    const line = ([n, time]) => { const q = JSON.stringify(n); return time ? `df[${q}] = pd.to_timedelta(df[${q}]).dt.total_seconds()   # a time: text in the CSV, seconds after midnight here as in the page` : `df[${q}] = (pd.to_datetime(df[${q}]) - pd.Timestamp(0)) / pd.Timedelta(milliseconds=1)   # a date: text in the CSV, milliseconds since 1970 here as in the page`; };
     return text.split('\n').flatMap((l) => (/^df = pd\.read_csv\(/.test(l) ? [l, ...need.map(line)] : [l])).join('\n');
   }
 
@@ -735,7 +792,8 @@
       const key = horiz ? 'ybins' : 'xbins';
       const data = (horiz ? t.y : t.x).filter((v) => Number.isFinite(v));
       if (t[key] && t[key].size) return;
-      const b = niceBins(data);
+      const format = SM.axis ? SM.axis.clockOf(this, horiz ? `yaxis${(t.yaxis || 'y').slice(1)}` : `xaxis${(t.xaxis || 'x').slice(1)}`, this.userLayout) : null;
+      const b = niceBins(data, null, format && { format });
       t[key] = b;
       t.autobinx = false;
     }
@@ -756,6 +814,7 @@
       // the axes as set by Axis Settings (smui-axis.js), on the platform's layout
       const layout = themedLayout(SM.axis ? SM.axis.layout(this, this.userLayout) : this.userLayout, this.width, this.height);
       if (mine) { layout.width = this.width; layout.height = this.height; }
+      if (SM.axis) SM.axis.clocks(this, layout);
       // the axis types the page gave (category, date, log), before Plotly writes its guesses into the layout: a restyle keeps them
       const types = Object.fromEntries(Object.keys(layout).filter((k) => /^[xy]axis\d*$/.test(k) && layout[k] && layout[k].type && layout[k].type !== '-').map((k) => [k, layout[k].type]));
       try {
@@ -914,6 +973,18 @@
       try { return fn(); } finally { this.owning -= 1; }
     }
 
+    /* The graph with other curves, and its layout with these changes (a
+       graph without rows: the Prediction Profiler's, as a factor moves). */
+    redraw(traces, layout = {}) {
+      this.traces = traces;
+      this.userLayout = merge(this.userLayout, layout);
+      if (!this.drawn) return;
+      const L = merge(this.box.layout, layout);
+      for (const name of Object.keys(this.clock || {})) if (L[name]) for (const k of ['tickvals', 'ticktext', 'tickmode']) delete L[name][k];
+      if (SM.axis) SM.axis.clocks(this, L);
+      Plotly.react(this.box, this.traces, L);
+    }
+
     /* Row states onto the graph (applyStates, which a platform may wrap)
        with the graph's selection events held back meanwhile. A full redraw
        makes Plotly announce a kept selection box again (a box stays in
@@ -1067,28 +1138,31 @@
      its bars in numeric order, and a date axis a number axis. */
   function restyle(gd, upd, idx) {
     const types = gd && gd._plot && gd._plot.axisTypes;
-    if (!types || !Object.keys(types).length) return Plotly.restyle(gd, upd, idx);
-    // each type given again, with the axis's range as it is now (a type given again resets it; a zoom stays)
-    const keep = {};
-    for (const [k, type] of Object.entries(types)) {
+    // each type given again, with the axis's range as it is now (a type given again resets it; a zoom stays);
+    // an axis that the layout names and no trace uses (a pie's) is not there to be given one
+    const keep = {}, drawn = gd._fullLayout || {};
+    for (const [k, type] of Object.entries(types || {})) {
+      if (!drawn[k]) continue;
       keep[`${k}.type`] = type;
       const A = gd.layout && gd.layout[k];
       if (A && Array.isArray(A.range) && A.autorange !== true) keep[`${k}.range`] = A.range.slice();
     }
-    return Plotly.update(gd, upd, keep, idx);
+    return Object.keys(keep).length ? Plotly.update(gd, upd, keep, idx) : Plotly.restyle(gd, upd, idx);
   }
 
-  /* Bins at round numbers, about as many as Sturges' rule asks for. */
-  function niceBins(data, want = null) {
+  /* Bins at round numbers, about as many as Sturges' rule asks for; of a
+     column of times (column) at round times: 15 minutes, an hour. */
+  function niceBins(data, want = null, column = null) {
+    const timed = !!column && isTime(column.format);
     const n = data.length;
     if (!n) return { start: 0, end: 1, size: 1 };
     let lo = Infinity, hi = -Infinity;
     for (const v of data) { if (v < lo) lo = v; if (v > hi) hi = v; }
-    if (lo === hi) return { start: lo - 0.5, end: hi + 0.5, size: 1 };
+    if (lo === hi) return timed ? { start: lo - 30, end: hi + 30, size: 60 } : { start: lo - 0.5, end: hi + 0.5, size: 1 };
     const k = want || Math.max(5, Math.min(40, Math.ceil(Math.log2(n) + 1)));
     const raw = (hi - lo) / k;
     const p = 10 ** Math.floor(Math.log10(raw));
-    const size = [1, 2, 2.5, 5, 10].map((m) => m * p).reduce((best, s) => (Math.abs(Math.log(s / raw)) < Math.abs(Math.log(best / raw)) ? s : best));
+    const size = (timed ? SM.axis.timeSizes(raw) : [1, 2, 2.5, 5, 10].map((m) => m * p)).reduce((best, s) => (Math.abs(Math.log(s / raw)) < Math.abs(Math.log(best / raw)) ? s : best));
     const start = Math.floor(lo / size) * size;
     let end = Math.ceil(hi / size) * size;
     if (end <= hi) end += size;
@@ -1123,26 +1197,29 @@
   }
 
   const isDate = (c) => !!(c && c.isNumeric && c.format && /date/.test(c.format.kind || ''));
-  const DAY = 86400000;
+  const DAY = 86400000, MINUTE = 59.999;        // (the last of a day, in milliseconds, and of a minute, in seconds)
+  const isMinutes = (c) => !!(c && c.isNumeric && isTime(c.format) && c.format.short);
 
   /* A limit of a filter as its field has it: a number with all its digits, a
      percentage with its sign, a date as the column shows it (with the time of
-     day where that is no longer the whole of the limit). */
+     day where that is no longer the whole of the limit), a time. */
   function limitText(c, v) {
     if (v == null) return '';
-    if (!isDate(c)) return SM.grid.editText(c, v);
+    if (!isDate(c)) return SM.grid.editText(c, isMinutes(c) && Math.abs((((v % 60) + 60) % 60) - MINUTE) < 1e-6 ? Math.round(v - MINUTE) : v);
     const time = ((v % DAY) + DAY) % DAY;
     return SM.io.formatDate(v, time && time !== DAY - 1 ? 'datetime' : c.format.kind);
   }
 
   /* What a text typed there sets: null for no limit, NaN when it cannot be
-     read. A day as the upper limit is the whole of that day. */
+     read. A day as the upper limit is the whole of that day, and 10:00 in a
+     column that shows no seconds the whole of that minute. */
   function limitOf(c, key, text) {
     if (text.trim() === '') return null;
     const x = SM.grid.typedValue(c, text);
     if (Number.isNaN(x)) return NaN;
     if (!Number.isFinite(x)) return null;
-    return key === 'hi' && isDate(c) && !/\d:\d/.test(text) ? x + DAY - 1 : x;
+    if (key !== 'hi') return x;
+    return isDate(c) && !/\d:\d/.test(text) ? x + DAY - 1 : isMinutes(c) && !/:\d+:/.test(text) ? x + MINUTE : x;
   }
 
   /* Buttons that are one stop of the Tab key together: the arrows, Home and
@@ -1323,19 +1400,19 @@
   }
 
   /* The limits of a continuous column, written and read in its own format
-     (dates as dates). A text that cannot be read changes nothing, and that
-     is said beside it. */
+     (dates as dates, times as times). A text that cannot be read changes
+     nothing, and that is said beside it. */
   function filterLimits(F, e, c) {
     let lo = Infinity, hi = -Infinity;
     for (const r of F.pool) { const v = c.values[r]; if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
-    const any = lo <= hi, day = isDate(c), long = day && c.format.kind === 'datetime';
+    const any = lo <= hi, day = isDate(c), timed = isTime(c.format), long = day && c.format.kind === 'datetime';
     // (ten digits, not the column's few decimals: the last value typed as it stands here is to keep its own row)
-    const end = (v) => (day || (c.format && c.format.kind === 'percent') ? SM.grid.valueText(c, v) : SM.util.fmt(v, { sig: 10 }));
+    const end = (v) => (day || (c.format && c.format.kind === 'percent') ? SM.grid.valueText(c, v) : timed ? SM.grid.editText(c, v) : SM.util.fmt(v, { sig: 10 }));
     const whole = (v) => el('span', { style: { whiteSpace: 'nowrap' }, text: end(v) });          // (a date is not broken at its hyphens)
     const note = el('div', { class: 'sm-ob-note', id: uid('fn') }, any ? ['The data run from ', whole(lo), ' to ', whole(hi), '; empty means no limit.'] : 'No row has a value in this column.');
     const says = el('div', { class: 'sm-filter-says is-error', role: 'status' }), bad = new Map();
     const mk = (key, value, label) => {
-      const i = el('input', { type: 'text', inputmode: day || lo < 0 ? null : 'decimal', size: 9, autocomplete: 'off', spellcheck: 'false', 'aria-label': `${c.name} ${label}`, 'aria-describedby': note.id, placeholder: any ? end(value) : '', dataset: { at: `${key}:${c.id}` } });
+      const i = el('input', { type: 'text', inputmode: day || timed || lo < 0 ? null : 'decimal', size: 9, autocomplete: 'off', spellcheck: 'false', 'aria-label': `${c.name} ${label}`, 'aria-describedby': note.id, placeholder: any ? end(value) : '', dataset: { at: `${key}:${c.id}` } });
       let text = limitText(c, e[key]);
       i.value = text;
       const say = (m) => {
@@ -1345,7 +1422,7 @@
       const apply = () => {
         if (!F.live) return;
         const x = i.value === text ? (e[key] ?? null) : limitOf(c, key, i.value);
-        if (Number.isNaN(x)) { say(`“${shortText(i.value)}” is no ${day ? 'date that can be read in one way only: write 2025-12-31' : 'number'}. The filter is as it was.`); return; }
+        if (Number.isNaN(x)) { say(`“${shortText(i.value)}” is no ${day ? 'date that can be read in one way only: write 2025-12-31' : timed ? 'time: write 08:30, or 08:30:00' : 'number'}. The filter is as it was.`); return; }
         say('');
         i.value = text = limitText(c, x);
         if (x === (e[key] ?? null)) return;
@@ -2198,7 +2275,8 @@
       const numeric = spec.dataType !== 'character' && values.every((v) => v == null || typeof v === 'number');
       const full = new Array(t.nrows).fill(numeric ? NaN : null);
       rows.forEach((r, k) => { full[r] = values[k] == null ? (numeric ? NaN : null) : values[k]; });
-      const c = t.addColumn({ name, dataType: numeric ? 'numeric' : 'character', values: full, notes: spec.notes || `saved from ${this.report.title}`, ...spec });
+      const format = numeric && !('format' in spec) ? savedFormat(t, name, full) : null;
+      const c = t.addColumn({ name, dataType: numeric ? 'numeric' : 'character', values: full, notes: spec.notes || `saved from ${this.report.title}`, ...(format ? { format } : {}), ...spec });
       SM.ui.toast(`Saved the column ${c.name} to ${t.name}`);
       return c;
     }
@@ -2220,9 +2298,11 @@
         t.removeColumn(c.id);
         throw e;
       }
+      const format = c.isNumeric && !c.format && !('format' in spec) ? savedFormat(t, name, c.values) : null;
+      if (format) c.format = format;
       if (valueOrder) c.valueOrder = valueOrder;
       if (modelingType && !(modelingType === 'continuous' && !c.isNumeric)) c.modelingType = modelingType;
-      if (valueOrder || modelingType) t._changed('schema', { info: c.id });
+      if (valueOrder || modelingType || format) t._changed('schema', { info: c.id });
       SM.ui.toast(`Saved the formula column ${c.name} to ${t.name}`);
       return c;
     }
@@ -2409,5 +2489,5 @@
     if (tag) tag.addEventListener('load', () => { if (document.body) kickPlots(document.body); });
   }
 
-  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, paintedSvg, kv, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, tableFromRT, copyText, niceBins, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
+  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, paintedSvg, kv, like, likeIn, likeOf, asIn, axesIn, formatLike, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, tableFromRT, copyText, niceBins, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
 }(typeof self !== 'undefined' ? self : this));

@@ -48,7 +48,7 @@ import pandas as pd
 
 from . import data
 from .registry import api
-from .util import clean
+from .util import MOST_SECONDS, clean, length_format
 
 # The worker has no screen: matplotlib draws off screen (nb_backend is Agg,
 # with a show() that hands the figures to the cell's outputs).
@@ -237,7 +237,9 @@ def table(name=None):
     """A table open in the page as a DataFrame (the current one without a
     name): continuous columns as floats, ordinal and nominal ones as
     categoricals in the table's value order (ordered for ordinal), date
-    columns as datetimes. The index is the page's row number, from 0."""
+    columns as datetimes and times of day as timedeltas (their seconds after
+    midnight are df["t"].dt.total_seconds()). The index is the page's row
+    number, from 0."""
     tid = _table_id(name)
     if tid is None or tid not in data.TABLES:
         have = ', '.join(repr(k) for k in TABLE_IDS) or 'none'
@@ -249,6 +251,8 @@ def table(name=None):
         kind = (m.get('format') or {}).get('kind')
         if m.get('dataType') == 'numeric' and m.get('modelingType') == 'continuous' and kind in ('date', 'datetime'):
             s = pd.to_datetime(s, unit='ms')
+        elif m.get('dataType') == 'numeric' and m.get('modelingType') == 'continuous' and kind == 'time' and not (s.abs() >= MOST_SECONDS).any():
+            s = pd.to_timedelta(s, unit='s')
         cols[c] = s
     return pd.DataFrame(cols, index=pd.RangeIndex(t['n']))
 
@@ -274,8 +278,9 @@ def _column(name, s):
                 'format': {'kind': 'datetime' if timed else 'date'},
                 'values': [None if pd.isna(v) else float(v) for v in ms]}
     if pd.api.types.is_timedelta64_dtype(s):
-        return {'name': name, 'dataType': 'numeric', 'modelingType': 'continuous', 'notes': 'seconds',
-                'values': [None if pd.isna(v) else v / pd.Timedelta(seconds=1) for v in s]}
+        secs = [None if pd.isna(v) else v / pd.Timedelta(seconds=1) for v in s]
+        shown = length_format(secs)
+        return {'name': name, 'dataType': 'numeric', 'modelingType': 'continuous', **({'format': shown} if shown else {'notes': 'seconds'}), 'values': secs}
     if pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_complex_dtype(s):
         v = s.to_numpy(dtype=float, na_value=np.nan)
         return {'name': name, 'dataType': 'numeric', 'modelingType': 'continuous',
@@ -288,7 +293,8 @@ def new_table(frame, name=None):
     """Put a DataFrame (or anything pandas makes one of) into the page as a
     new table. An index that is not the plain row count (a groupby's keys,
     say) becomes columns first. Categoricals keep their order and become
-    nominal (ordinal when ordered), booleans nominal 0/1, datetimes dates."""
+    nominal (ordinal when ordered), booleans nominal 0/1, datetimes dates,
+    timedeltas seconds, shown as times (08:30)."""
     if _run is None:
         raise RuntimeError('smui.new_table works in a notebook cell')
     df = frame if isinstance(frame, pd.DataFrame) else pd.DataFrame(frame)

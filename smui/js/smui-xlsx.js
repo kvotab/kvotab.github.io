@@ -3,10 +3,11 @@
 
    File > Export > Excel workbook writes a data table on a sheet, its names in
    the first row, which stays in view: numbers with all their digits and shown
-   as the column shows them, dates as Excel's own, texts as the texts they
-   are. Save > Save Report's Tables as Excel writes the open parts of a report
-   on one sheet in their order: the headings, the tables and the notes, each
-   number with all its digits and shown with those the report gives it.
+   as the column shows them, dates and times as Excel's own, texts as the
+   texts they are. Save > Save Report's Tables as Excel writes the open parts
+   of a report on one sheet in their order: the headings, the tables and the
+   notes, each number with all its digits and shown with those the report
+   gives it.
 
      SM.xlsx.table(table)     { blob, cut }: cut is how many texts were longer
                               than a cell of Excel holds
@@ -96,6 +97,15 @@
     return { v: ms / DAY + DAY0, code: `yyyy-mm-dd${time ? ` hh:mm:ss${ms % 1000 ? '.000' : ''}` : ''}` };
   }
 
+  /* A time as Excel's part of a day, shown as the column shows it; from 24
+     hours on the hours in brackets, which else begin again at each midnight.
+     null for one before midnight: Excel shows a row of # for it. */
+  function timeOf(v, { short, digits }) {
+    if (!(v >= 0 && v < 1e9)) return null;
+    const d = Math.max(0, Math.min(3, digits || 0));
+    return { v: v / 86400, code: `${v < 86400 ? 'hh' : '[hh]'}:mm${short ? '' : `:ss${d ? `.${'0'.repeat(d)}` : ''}`}` };
+  }
+
   function tableBook(table, XlsxWriter) {
     const n = table.nrows, p = table.columns.length, instead = 'export it as CSV, or make a subset of it';
     if (n + 1 > ROWS) throw new Error(`An Excel sheet has room for ${count(ROWS - 1)} rows under the names, and this table has ${count(n)}: ${instead}`);
@@ -119,15 +129,16 @@
       for (let i = 0; i < n; i += step) { const v = stored(c, i); if (!isMissing(v)) some.push(v); }
       const code = codeOf(c, some), long = some.reduce((m, v) => Math.max(m, typeof v === 'number' && code ? 0 : cellText(c, v).length), 0);
       w.setColumn(j, j, Math.min(48, Math.max(8, c.name.length + 2, Math.min(long, c.isNumeric ? 19 : 48) + 2)), undefined, {}, sheet);
-      return { c, at: letters(j), look: code ? format(code) : null, dated: c.isNumeric && c.format && /^date/.test(c.format.kind || '') ? c.format.kind : null };
+      const dated = c.isNumeric && c.format && /^date/.test(c.format.kind || ''), timed = c.isNumeric && SM.util.isTime(c.format);
+      return { c, at: letters(j), look: code ? format(code) : null, own: dated ? (v) => dateOf(v, c.format.kind) : timed ? (v) => timeOf(v, c.format) : null };
     });
     w.freezePanes(sheet, 1);
     const value = (k, v, at) => {
       if (typeof v !== 'number') return cell(at, text(String(v)));
-      const d = k.dated ? dateOf(v, k.dated) : null;
+      const d = k.own ? k.own(v) : null;
       if (d) return cell(at, d.v, format(d.code));
-      // (an infinite number, and a day Excel has not, as the CSV has them)
-      return k.dated || !Number.isFinite(v) ? cell(at, cellText(k.c, v)) : cell(at, v, k.look);
+      // (an infinite number, and a day or a time Excel has not, as the CSV has them)
+      return k.own || !Number.isFinite(v) ? cell(at, cellText(k.c, v)) : cell(at, v, k.look);
     };
     const rows = [];
     let xml = `<row r="1">${cols.map((k) => cell(`${k.at}1`, text(k.c.name), head[k.c.isNumeric ? 1 : 0])).join('')}</row>`;
@@ -144,14 +155,19 @@
   /* ---- a report ------------------------------------------------------------------ */
   /* A number as a report shows it, { v, code }: its digits and its sign of a
      percentage are how the cell is shown, and the cell holds all of the number,
-     where it is known (value) and is the one shown. A p-value the report has as
-     <.0001 is shown as 3.2E-09, and the asterisk of a small one is left out
-     (strong says it): a format with words of its own in it is a 0 in some
-     programs. A text is null. */
+     where it is known (value) and is the one shown. A time (08:30:15) is one of
+     Excel's own. A p-value the report has as <.0001 is shown as 3.2E-09, and
+     the asterisk of a small one is left out (strong says it): a format with
+     words of its own in it is a 0 in some programs. A text is null. */
   function numberOf(text, value = null) {
     let t = text.replace(/^−/, '-').replace(/e−/, 'e-');
     if (/\d\*$/.test(t)) t = t.slice(0, -1);
     if (t === '<.0001') return typeof value === 'number' && value < 1e-4 ? { v: value, code: '0.0E+00' } : null;
+    const clock = /^(\d{2,}):(\d\d)(?::(\d\d(?:\.(\d{1,3}))?))?$/.exec(t);
+    if (clock) {
+      const digits = clock[4] ? clock[4].length : 0, about = clock[1] * 3600 + clock[2] * 60 + Number(clock[3] || 0);
+      return typeof value === 'number' && Math.abs(value - about) <= (clock[3] ? 0.5 / 10 ** digits : 30) * (1 + 1e-6) ? timeOf(value, { short: !clock[3], digits }) : null;
+    }
     const m = /^-?(?:0|[1-9]\d*)?(?:\.(\d+))?(?:(e[+-]?\d+)|(%))?$/.exec(t);
     if (!m || !/^-?\.?\d/.test(t)) return null;
     const d = m[1] ? m[1].length : 0, part = m[3] ? 100 : 1, shown = Number(m[3] ? `${t.slice(0, -1)}e-2` : t);

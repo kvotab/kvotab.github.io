@@ -20,6 +20,7 @@ import contextlib
 import io
 import math
 import os
+import re
 import sys
 import tempfile
 
@@ -615,13 +616,21 @@ PALETTE = graph.PALETTE
 GC_TMP = tempfile.mkdtemp(prefix='smui-graph-code-')
 
 
+def clock_text(q, short=False):
+    """A number of seconds after midnight as the page's CSV has it, 08:30:00 (short: 08:30)."""
+    m, s = divmod(abs(q), 60)
+    return f'{"-" if q < 0 else ""}{int(m // 60):02d}:{int(m % 60):02d}' + ('' if short else f':{s:06.3f}'.rstrip('0').rstrip('.') if s % 1 else f':{int(s):02d}')
+
+
 def gc_frame(tid_, dates=()):
-    """A table as File > Export CSV writes it: every column by name, a date as its day."""
+    """A table as File > Export CSV writes it: every column by name, a date as its day, a time as 08:30:00."""
     t = _data.TABLES[tid_]
     out = {}
     for name, v in t['cols'].items():
         if name in dates:
             out[name] = [str(np.datetime64(int(q), 'ms').astype('datetime64[D]')) if np.isfinite(q) else '' for q in np.asarray(v, dtype=float)]
+        elif (_data.meta(tid_, name).get('format') or {}).get('kind') == 'time':
+            out[name] = [clock_text(q) if np.isfinite(q) else '' for q in np.asarray(v, dtype=float)]
         elif _data.meta(tid_, name).get('dataType') == 'numeric':
             out[name] = np.asarray(v, dtype=float)
         else:
@@ -1403,6 +1412,116 @@ ns_ = gc_ns(code, pdf, 'Plat')
 check('Overlay Plot: the markers\' face at opacity 0.5 in the code', '_error' not in ns_ and 'markerfacecolor=to_rgba("#2f6690", 0.5), markeredgewidth=0' in code, True)
 code, out, err = gc_run('matrix', dict(mplan, marker=mk_, fit=False, ellipses=False, hist=False), tp, name='Plat')
 check('Scatterplot Matrix: Marker Size and Transparency in every cell', sorted({(round(q, 6), c_[-2:]) for A_ in gc_axes(out) for S in A_['scatter'] for q, c_ in zip(S['sizes'] * len(S['colors']) if len(S['sizes']) == 1 else S['sizes'], S['colors'])}), [(a3(9), '80')])
+
+# ---- times of day: seconds after midnight in the page, 08:30:00 in its CSV ----------------------------------------
+# The code reads the CSV's times back into seconds, and writes the axes, colour bars, labels and captions of a column
+# of times as times.
+def gc_draw(kind, plan, tid_, rows=None):
+    """A graph's code run on the table's CSV: (code, per axes: titles, the texts and places of the ticks on show, every text; the error)."""
+    import matplotlib.pyplot as plt_
+    code = call('graph.code', kind=kind, plan=plan, table=tid_, rows=rows, table_name='Clock')['plot_code']
+    gc_frame(tid_).to_csv(os.path.join(GC_TMP, 'Clock.csv'), index=False)
+    here, err_, out = os.getcwd(), None, []
+    os.chdir(GC_TMP)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            exec(compile(strip_show(code), 'Clock', 'exec'), {'__name__': '__main__'})
+        fig_ = plt_.gcf()
+        fig_.canvas.draw()
+        for ax_ in fig_.axes:
+            A_ = {'texts': [t_.get_text() for t_ in ax_.texts], 'bar': ax_.get_label() == '<colorbar>', 'ends': sorted(ax_.get_xlim()) + sorted(ax_.get_ylim())}
+            for a_ in ('x', 'y', 'z') if hasattr(ax_, 'zaxis') else ('x', 'y'):
+                axis_ = getattr(ax_, f'{a_}axis')
+                lo_t, hi_t = sorted(getattr(ax_, f'get_{a_}lim')())
+                A_[a_] = [(float(p_), t_.get_text()) for p_, t_ in zip(axis_.get_majorticklocs(), axis_.get_majorticklabels()) if lo_t - 1e-6 <= p_ <= hi_t + 1e-6]
+                A_[f'{a_}title'] = axis_.get_label_text()
+            out.append(A_)
+    except Exception as e:  # reported by the check
+        err_ = f'{type(e).__name__}: {e}'
+    finally:
+        os.chdir(here)
+        plt_.close('all')
+    return code, out, err_
+
+
+def clocked(ticks, least=3, most=16):
+    """Ticks written as the times they stand at, at whole steps, neither too few nor too many."""
+    steps = {round(b[0] - a[0], 6) for a, b in zip(ticks, ticks[1:])}
+    return least <= len(ticks) <= most and all(t_.replace('\u2212', '-') == clock_text(p_, short=p_ % 60 == 0) for p_, t_ in ticks) and len(steps) == 1
+
+
+rt = np.random.default_rng(12)
+nt = 60
+tcols = {'start': 28800 + 600.0 * np.arange(nt), 'stop': 28800 + 600.0 * np.arange(nt) + 60.0 * rt.integers(5, 90, nt), 'wait': rt.integers(5, 240, nt) / 4.0,
+         'v': rt.normal(10, 2, nt).round(2), 'w': rt.normal(5, 1, nt).round(2), 'g': [['am', 'noon', 'pm'][min(2, i // 20)] for i in range(nt)], 'h': [['p', 'q'][i % 2] for i in range(nt)]}
+tcols['start'][7] = np.nan
+tck = table(tcols)
+for c_, f_ in (('start', {'kind': 'time', 'short': True}), ('stop', {'kind': 'time', 'short': True}), ('wait', {'kind': 'time', 'digits': 2})):
+    _data.TABLES[tck]['meta'][c_]['format'] = f_
+okt = np.isfinite(tcols['start'])
+code, out, err = gc_run('builder', gm_plan(tck, [el('points'), el('smoother')], x=['start'], y=['v']), tck, name='Clock')
+S_ = gc_axes(out)[0]['scatter'][0] if out else {}
+check('a time on X: the code reads the CSV\'s 08:00:00 as 28800 seconds, and draws every row at its time', (err, 'df["start"] = pd.to_timedelta(df["start"]).dt.total_seconds()' in code, sorted(p_[0] for p_ in S_.get('xy', []))),
+      (None, True, sorted(tcols['start'][okt].tolist())))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('points'), el('smoother')], x=['start'], y=['v']), tck)
+check('a time on X: its ticks at whole hours, written as times; Y as numbers', (err, clocked(A[0]['x']), {p_ % 3600 for p_, _ in A[0]['x']}, any(':' in t_ for _, t_ in A[0]['y'])) if A else err, (None, True, {0.0}, False))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('box')], x=['g'], y=['start']), tck)
+check('a time on Y: its ticks as times, the levels on X', (err, clocked(A[0]['y']), [t_ for _, t_ in A[0]['x']]) if A else err, (None, True, ['am', 'noon', 'pm']))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('histogram', bins={'start': 0, 'end': 60, 'size': 5, 'nb': 12})], x=['wait']), tck)
+check('times of less than a minute: ticks at whole seconds', (err, clocked(A[0]['x']), A[0]['x'][1][1]) if A else err, (None, True, '00:00:10'))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('points')], x=['start', 'w'], y=['v', 'stop']), tck)
+said_ = [[''.join(t_ for _, t_ in p_[a_]) for a_ in 'xy'] for p_ in A]   # (the ticks of the inner sides are not written: the panels of a column share X, those of a row Y)
+check('X columns and Y columns side by side: the panels of times only', (err, [[(bool(t_), ':' in t_) for t_ in p_] for p_ in said_]),
+      (None, [[(False, False), (True, False)], [(False, False), (False, False)], [(True, True), (True, True)], [(True, False), (False, False)]]))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('points')], x=['start'], y=['v'], gx='h', gy='g'), tck)
+check('Group X by Group Y: X as times under the lowest panels', (err, len(A), [clocked(p_['x'], least=2) for p_ in A if p_['x']]), (None, 6, [True, True]))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('points')], x=['start'], y=['v'], wrap='g'), tck)
+check('Wrap: every panel\'s X as times', (err, all(clocked(p_['x'], least=2) for p_ in A if p_['xtitle'])), (None, True))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('points')], x=['start'], y=['v'], axes={'x': [{'min': 28800, 'max': 64800, 'inc': 5400}]}), tck)
+check('Axis Settings\' Increment on an axis of times: a tick every hour and a half from 08:00', (err, [t_ for _, t_ in A[0]['x']]) if A else err, (None, ['08:00', '09:30', '11:00', '12:30', '14:00', '15:30', '17:00']))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('points')], x=['start'], y=['v'], axes={'x': [{'log': True}]}), tck)
+check('a log scale (Axis Settings) keeps its own ticks', (err, 'clock' in code), (None, False))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('bar', label='value')], x=['g'], y=['start']), tck)
+means_ = [np.nanmean(tcols['start'][[k_ for k_ in range(nt) if tcols['g'][k_] == lv_]]) for lv_ in ('am', 'noon', 'pm')]
+check('Bar labelled by value: the means as times, to the second', (err, A[0]['texts']) if A else err, (None, [clock_text(float(round(m_)), short=round(m_) % 60 == 0) for m_ in means_]))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('points'), el('caption', stats=['mean', 'min', 'range', 'n', 'var'], location='graph')], x=['g'], y=['stop']), tck)
+sv_ = tcols['stop']
+cap_ = dict(q_.split(': ', 1) for q_ in A[0]['texts'][-1].split('\n')) if A else {}
+check('Caption Box: the mean, the least and the range of times as times, N and the variance as numbers', (err, list(cap_.values())[:4], ':' in list(cap_.values())[4]),
+      (None, [clock_text(float(round(sv_.mean())), short=round(sv_.mean()) % 60 == 0), clock_text(sv_.min(), True), clock_text(sv_.max() - sv_.min(), True), str(nt)], False))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('pie', stat='mean', label='value')], x=['g'], y=['start']), tck)
+check('Pie labelled by value: the means as times, to the second', (err, [t_ for t_ in A[0]['texts'] if t_]) if A else err, (None, [clock_text(float(round(m_)), short=round(m_) % 60 == 0) for m_ in means_]))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('pie', stat='n', label='value')], x=['g'], y=['start']), tck)
+check('... and the numbers of rows as numbers', (err, [t_ for t_ in A[0]['texts'] if t_]) if A else err, (None, [str(sum(okt[k_] for k_ in range(nt) if tcols['g'][k_] == lv_)) for lv_ in ('am', 'noon', 'pm')]))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('points')], x=['v'], y=['w'], color='start'), tck)
+bar_ = next((p_ for p_ in A if p_['bar']), None)
+check('Color by a column of times: the colour bar\'s ticks as times', (err, bool(bar_) and clocked(bar_['y']), bar_ and bar_['ytitle']), (None, True, 'start'))
+code, A, err = gc_draw('builder', gm_plan(tck, [el('heatmap', hx={'cat': 'g'}, hy={'cat': 'h'}, cc='stop', label='value')], x=['g'], y=['h'], color='stop'), tck)
+bar_ = next((p_ for p_ in A if p_['bar']), None)
+cell_ = [clock_text(float(round(m_)), short=round(m_) % 60 == 0) for m_ in (sv_[[k_ for k_ in range(nt) if tcols['g'][k_] == a_ and tcols['h'][k_] == b_]].mean() for b_ in 'pq' for a_ in ('am', 'noon', 'pm'))]
+check('Heatmap of the mean of times: the cells\' labels and the colour bar as times', (err, sorted(A[0]['texts']), bool(bar_) and clocked(bar_['y'], least=2)) if A else err, (None, sorted(cell_), True))
+gdt = dict(x='w', y='v', z='stop')
+code, A, err = gc_draw('contour', dict(gdt, size=[640, 499], method='linear', grid=40, levels={'start': 30600, 'end': 63000, 'size': 3600}, fill=False, labels=True, theme='ramp', points=True), tck)
+bar_ = next((p_ for p_ in A if p_['bar']), None)
+check('Contour Plot of times: the contours\' labels and the colour bar as times', (err, bool(A) and len(A[0]['texts']) > 2 and all(re.fullmatch(r'\d\d:30', t_) for t_ in A[0]['texts'] if t_), bool(bar_) and clocked(bar_['y'])), (None, True, True))
+code, A, err = gc_draw('surface', dict(gdt, size=[760, 623], method='linear', grid=30, contours=False, theme='ramp', points=True), tck)
+bar_ = next((p_ for p_ in A if p_['bar']), None)
+check('Surface Plot of times: the Z axis and the colour bar as times', (err, bool(A) and clocked(A[0]['z']), any(':' in t_ for _, t_ in A[0]['x']) if A else None, bool(bar_) and clocked(bar_['y'])), (None, True, False, True))
+code, A, err = gc_draw('scatter3d', {'size': [760, 620], 'cols': ['start', 'v', 'stop'], 'color': None}, tck)
+check('Scatterplot 3D: the axes of times as times', (err, bool(A) and clocked(A[0]['x']) and clocked(A[0]['z']), any(':' in t_ for _, t_ in A[0]['y']) if A else None), (None, True, False))
+code, A, err = gc_draw('parallel', {'size': [600, 380], 'ys': ['stop', 'v', 'wait'], 'group': None, 'scale': 'range', 'center': False, 'reverse': ['stop'], 'nrows': nt}, tck)
+check('Parallel Plot: the ends of an axis of times', (err, [A[0]['texts'][k_] for k_ in (0, 1, 4, 5)]) if A else err, (None, [clock_text(sv_.min(), True), clock_text(sv_.max(), True), clock_text(tcols['wait'].max()), clock_text(tcols['wait'].min())]))
+code, A, err = gc_draw('treemap', {'size': [820, 492], 'area': [812, 462], 'cats': ['g'], 'levels': {'g': ['am', 'noon', 'pm']}, 'sizes': 'stop', 'color': None}, tck)
+check('Treemap sized by times: their sums as times', (err, [t_.split('\n')[1] for t_ in A[0]['texts']]) if A else err, (None, [clock_text(float(sv_[a_:a_ + 20].sum()), True) for a_ in (0, 20, 40)]))
+code, A, err = gc_draw('cell', {'size': [400, 600], 'ys': ['start', 'stop'], 'cats': {}, 'uniform': True, 'center': False, 'legend': True, 'labels': None, 'nrows': nt}, tck)
+bar_ = next((p_ for p_ in A if p_['bar']), None)
+check('Cell Plot of times on one scale: the colour bar as times', (err, bool(bar_) and clocked(bar_['y'])), (None, True))
+_data.TABLES[tck]['meta']['start']['modelingType'] = 'ordinal'
+code = call('graph.code', kind='builder', plan=gm_plan(tck, [el('points')], x=['w'], y=['v'], where=[{'column': 'start', 'value': 30600.0}]), table=tck, rows=[3], table_name='Clock')['plot_code']
+_data.TABLES[tck]['meta']['start']['modelingType'] = 'continuous'
+check('By a column of times: the group\'s rows by its seconds, its time in the comment', [q_ for q_ in code.split('\n') if 'only the rows where' in q_], ['df = df[df["start"] == 30600]   # only the rows where start is 08:30'])
+ut_ = 'df = pd.read_csv("a.csv")\nx = df["t"] + df["d"]'
+check('dated_code: a column of dates and one of times, each its own line; a second pass adds nothing', (dated_code(ut_, ['d'], ['t', 'u']).count('\n'), dated_code(dated_code(ut_, ['d'], ['t']), ['d'], ['t']) == dated_code(ut_, ['d'], ['t'])), (3, True))
 
 # Maps: Map Shapes' regions and points on a map, from Plotly's own boundaries (world_110m and usa_110m, read at run time
 # from cdn.plot.ly, never kept in the repository); the code reads a copy beside the CSV first, as the page's does not

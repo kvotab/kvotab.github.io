@@ -23,13 +23,19 @@ the propensity model's score, the outcome models' normal equations and the
 effect's own moment (exactly identified, HC0), so they include the
 estimation of the propensity scores.
 
-Three things in statsmodels 0.14.6 are worked around here:
+Four things in statsmodels 0.14.6 are worked around here:
 
   * the moment conditions of AIPW (WLS) and IPW-RA take the propensity
     model's parameters as params[-6:], right only for a model with six;
     _AIPWWLSGMM6 and _IPWRAGMM6 below are statsmodels' with the slice after
     the outcome models' parameters (the same numbers when there are six);
   * RA needs the treatment indicator as integers (it slices with its sum);
+  * the standard errors of RA and IPW-RA need the inverse of the moments'
+    covariance S, which is singular with fewer than two outcome covariates
+    (the moments of the effect and of the mean are then both linear in one
+    column): no standard errors, or absurd ones. _RAGMM6 and _IPWRAGMM6 take
+    the form that an exactly identified GMM has without that inverse,
+    G⁻¹SG⁻ᵀ/n, G the moments' derivatives (the same numbers with more);
   * the GMM's Jacobian is a finite difference with a fixed step of 1e-4 in
     every parameter (GMM.gradient_momcond), far too coarse for the
     coefficient of a covariate in large units (earnings in dollars: a
@@ -85,6 +91,16 @@ class UserError(ValueError):
 def _gmm_classes():
     import statsmodels.treatment.treatment_effects as te
 
+    class _Sandwich:
+        def fit(self, *args, **kw):
+            res = super().fit(*args, **{**kw, 'has_optimal_weights': False})
+            G, moms = np.linalg.inv(self.gradient_momcond(res.params)), self.momcond(res.params)
+            res.cov_params_default = G @ self.calc_weightmatrix(moms) @ G.T / len(moms)
+            return res
+
+    class _RAGMM6(_Sandwich, te._RAGMM):
+        pass
+
     class _AIPWWLSGMM6(te._AIPWWLSGMM):
         def momcond(self, params):
             ra = self.teff
@@ -130,7 +146,7 @@ def _gmm_classes():
             mom_select = np.concatenate((mom_select[~treat_mask], mom_select[treat_mask]), axis=0)
             return np.column_stack((mm, mom_outcome, mom_select))
 
-    class _IPWRAGMM6(te._IPWRAGMM):
+    class _IPWRAGMM6(_Sandwich, te._IPWRAGMM):
         def momcond(self, params):
             ra = self.teff
             treat_mask = ra.treat_mask
@@ -180,25 +196,25 @@ def _gmm_classes():
             mom_select = np.concatenate((mom_select[~treat_mask], mom_select[treat_mask]), axis=0)
             return np.column_stack((mm, mom_outcome, mom_select))
 
-    return te, _AIPWWLSGMM6, _IPWRAGMM6
+    return te, _AIPWWLSGMM6, _IPWRAGMM6, _RAGMM6
 
 
 _FIXED = []
 
 
 @contextlib.contextmanager
-def _right_slices():
-    """statsmodels' own aipw_wls() and ipw_ra(), with the moment classes
+def _right_moments():
+    """statsmodels' own aipw_wls(), ipw_ra() and ra(), with the moment classes
     above in their module while they run."""
     if not _FIXED:
         _FIXED.extend(_gmm_classes())
-    te, a, b = _FIXED
-    old = te._AIPWWLSGMM, te._IPWRAGMM
-    te._AIPWWLSGMM, te._IPWRAGMM = a, b
+    te, *own = _FIXED
+    old = te._AIPWWLSGMM, te._IPWRAGMM, te._RAGMM
+    te._AIPWWLSGMM, te._IPWRAGMM, te._RAGMM = own
     try:
         yield
     finally:
-        te._AIPWWLSGMM, te._IPWRAGMM = old
+        te._AIPWWLSGMM, te._IPWRAGMM, te._RAGMM = old
 
 
 # ---- the sample: rows, designs, the propensity model --------------------------------------
@@ -559,6 +575,29 @@ def _code_standardize(S):
             f'teff = TreatmentEffect(sm.OLS(y, standardize(X)), t, results_select={fit}(t, standardize(Z)).fit(disp=0))']
 
 
+def _moments_code(S, keys):
+    """What the code of these estimators puts right in statsmodels first, as
+    _right_moments does here: its imports and its lines."""
+    slices = any(k in ('aipw_wls', 'ipw_ra') for k in keys)
+    lines = []
+    if slices:
+        lines += ['# statsmodels 0.14 takes the last six parameters as the propensity model\'s in the moment conditions of AIPW (WLS)',
+                  f'# and IPW-RA, right only for a model with six (this one has {S.Z.shape[1]}); give them the ones after the outcome models\':',
+                  'for name in ("_AIPWWLSGMM", "_IPWRAGMM"):',
+                  '    src = inspect.getsource(getattr(te, name))',
+                  '    exec(src.replace("params[-6:]", "params[2 * k + 1:]"), te.__dict__)']
+    if S.X.shape[1] < 3 and any(k in ('ra', 'ipw_ra') for k in keys):
+        lines += ['# statsmodels inverts the covariance S of the moments, which is singular for RA and IPW-RA with fewer than two outcome',
+                  '# covariates; the same standard errors without that inverse: G⁻¹SG⁻ᵀ/n, G the moments\' derivatives',
+                  'def sandwich(self, *args, **kw):',
+                  '    res = te._TEGMMGeneric1.fit(self, *args, **{**kw, "has_optimal_weights": False})',
+                  '    G, moms = np.linalg.inv(self.gradient_momcond(res.params)), self.momcond(res.params)',
+                  '    res.cov_params_default = G @ self.calc_weightmatrix(moms) @ G.T / len(moms)',
+                  '    return res',
+                  'te._RAGMM.fit = te._IPWRAGMM.fit = sandwich']
+    return (['import inspect'] if slices else []) + (['import statsmodels.treatment.treatment_effects as te'] if lines else []), lines
+
+
 def _balance_lines(S):
     """The code of the balance of each covariate: a function of the weights,
     and the covariates as the page lists them (a level of a categorical one
@@ -686,7 +725,7 @@ def estimates(table, y, treatment, treated=None, outcome=None, covariates=None, 
             continue
         kw = {'effect_group': 1} if att else {}
         try:
-            with _right_slices():
+            with _right_moments():
                 r = getattr(teff, k)(**kw)
                 cf = getattr(teff, k)(return_results=False, **kw)
             out.append(_results_row(k, r, cf, alpha))
@@ -696,16 +735,9 @@ def estimates(table, y, treatment, treated=None, outcome=None, covariates=None, 
     res = {'effect_group': 1 if att else 'all', 'estimates': out, 'alpha': alpha, 'n': int(len(S.t)),
            'n_clip': int(np.sum((p < 0.01) | (p > 0.99))), 'n_clip3': int(np.sum((p < 0.001) | (p > 0.999))),
            'k_select': int(S.Z.shape[1]), 'k_outcome': int(S.X.shape[1])}
-    patch = any(k in ('aipw_wls', 'ipw_ra') for k in keys)
-    lines = _code_prep(S, table, table_name, rows, (['import inspect', 'import statsmodels.treatment.treatment_effects as te'] if patch else [])
-                       + ['from statsmodels.treatment.treatment_effects import TreatmentEffect'])
-    if patch:
-        lines += ['# statsmodels 0.14 takes the last six parameters as the propensity model\'s in the moment conditions of AIPW (WLS)',
-                  f'# and IPW-RA, right only for a model with six (this one has {S.Z.shape[1]}); give them the ones after the outcome models\':',
-                  'for name in ("_AIPWWLSGMM", "_IPWRAGMM"):',
-                  '    src = inspect.getsource(getattr(te, name))',
-                  '    exec(src.replace("params[-6:]", "params[2 * k + 1:]"), te.__dict__)']
-    lines += _code_standardize(S)
+    imports, right = _moments_code(S, keys)
+    lines = _code_prep(S, table, table_name, rows, [*imports, 'from statsmodels.treatment.treatment_effects import TreatmentEffect'])
+    lines += right + _code_standardize(S)
     arg = 'effect_group=1' if att else ''
     lines.append('res = {' + ', '.join(f'{J(LABEL[k])}: teff.{k}({arg})' for k in keys) + '}')
     lines += ['for name, r in res.items():',
@@ -859,17 +891,11 @@ def _balance_names(S):
 def _estimates_code(S, table, table_name, rows, plot, alpha):
     ate = [k for k, _ in ESTIMATORS if k in (plot.get('ate') or [])]
     att = [k for k, _ in ESTIMATORS if k in (plot.get('att') or []) and k in ATT_OK]
-    patch = any(k in ('aipw_wls', 'ipw_ra') for k in ate + att)
-    imports = ['import matplotlib.pyplot as plt'] + (['import inspect', 'import statsmodels.treatment.treatment_effects as te'] if patch else []) + [
-        'from statsmodels.stats.weightstats import CompareMeans, DescrStatsW', 'from statsmodels.treatment.treatment_effects import TreatmentEffect']
+    imports, right = _moments_code(S, ate + att)
+    imports = ['import matplotlib.pyplot as plt', *imports, 'from statsmodels.stats.weightstats import CompareMeans, DescrStatsW',
+               'from statsmodels.treatment.treatment_effects import TreatmentEffect']
     c = _code_prep(S, table, table_name, rows, imports)
-    if patch:
-        c += ['# statsmodels 0.14 takes the last six parameters as the propensity model\'s in the moment conditions of AIPW (WLS)',
-              f'# and IPW-RA, right only for a model with six (this one has {S.Z.shape[1]}); give them the ones after the outcome models\':',
-              'for name in ("_AIPWWLSGMM", "_IPWRAGMM"):',
-              '    src = inspect.getsource(getattr(te, name))',
-              '    exec(src.replace("params[-6:]", "params[2 * k + 1:]"), te.__dict__)']
-    c += _code_standardize(S)
+    c += right + _code_standardize(S)
     c.append('ate = {' + ', '.join(f'{J(LABEL[k])}: teff.{k}()' for k in ate) + '}   # the average effect (ATE): GMM standard errors')
     if att:
         c.append('att = {' + ', '.join(f'{J(LABEL[k] + " (ATT)")}: teff.{k}(effect_group=1)' for k in att) + '}   # the effect on the treated')

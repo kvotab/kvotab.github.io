@@ -15,8 +15,8 @@
                           the values in it that are in the data or labelled
      dates                dates (there seconds from 14 October 1582, here
                           milliseconds from 1970, UTC)
-     times of day and     numbers of seconds, as they are stored; the
-       durations          column's notes say so
+     times of day and     times: numbers of seconds, as they are stored,
+       durations          shown as 08:30:00
      the weight variable  the property Preselect Role, Freq, and a line in
                           the table's notes
      the file's label     the table's notes
@@ -49,7 +49,7 @@
   const DAMAGED = 'the file is damaged, or not all of it is there';
 
   // the display formats that say what a number is
-  const DATE = new Set([20, 23, 24, 28, 29, 30, 38, 39]), DATETIME = new Set([22, 41]), TIME = { 21: 'TIME', 25: 'DTIME', 40: 'MTIME' };
+  const DATE = new Set([20, 23, 24, 28, 29, 30, 38, 39]), DATETIME = new Set([22, 41]), TIME = new Set([21, 25, 40]);
   const LEVEL = { 1: 'nominal', 2: 'ordinal', 3: 'continuous' };
 
   const startsWith = (u8, text, at = 0) => u8.length >= at + text.length && [...text].every((c, i) => u8[at + i] === c.charCodeAt(0));
@@ -354,7 +354,7 @@
       codes = codes.map(ms);
       labels = labels.map(([x, s]) => [ms(x), s]);
       c.format = { kind: DATETIME.has(type) || c.values.some((x) => x % 864e5) ? 'datetime' : 'date' };
-    } else if (!text && TIME[type]) c.notes = [v.label, `A time, in seconds (${TIME[type]} in SPSS)`].filter(Boolean).join('\n');
+    } else if (!text && TIME.has(type)) c.format = SM.util.timeFormat(c.values);
     if (codes.length) c.missingCodes = codes;
     if (labels.length) c.valueLabels = labels;
     return c;
@@ -365,8 +365,6 @@
     const remarks = [];
     if (f.short) remarks.push(`the file ends early: ${f.nrows.toLocaleString('en-US')} of its ${f.short.toLocaleString('en-US')} rows are there`);
     const columns = f.variables.map((v) => columnOf(v, f, remarks));
-    const times = f.variables.filter((v) => !v.width && TIME[v.format.type]).map((v) => v.name);
-    if (times.length) remarks.push(`times are in seconds: ${times.slice(0, 3).join(', ')}${times.length > 3 ? ` and ${times.length - 3} more` : ''}`);
     if (f.weight) remarks.push(`the file weights its rows by ${f.weight.name}, which goes into the Freq role of an analysis`);
     const notes = [f.label, ...f.documents, f.weight ? `SPSS weights the rows by ${f.weight.name}, which goes into the Freq role of an analysis here.` : ''];
     const table = new SM.Table({ name: name.replace(/\.[a-z][a-z0-9]{0,7}$/i, ''), source: `from ${name}`, notes: notes.join('\n').replace(/\n{3,}/g, '\n\n').trim(), columns });

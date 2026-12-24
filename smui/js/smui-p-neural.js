@@ -333,7 +333,7 @@
       return SM.predict.plotWithCode(ctx, [
         { type: 'scatter', mode: 'markers', x: xs, y: ys, rows: idx.map((i) => r.rows[i]), marker: { size: 5 }, name: set },
         { type: 'scatter', mode: 'lines', x: [lo, hi], y: [0, 0], line: { color: muted, dash: 'dot', width: 1 }, hoverinfo: 'skip', showlegend: false },
-      ], { title: { text: set, font: { size: 12 } }, margin: { l: 56, r: 12, t: 28, b: 42 }, xaxis: { title: { text: 'Predicted' } }, yaxis: { title: { text: 'Residual' }, zeroline: false } }, { width: 320, height: 280, title: `Residual by predicted ${set}` },
+      ], { title: { text: set, font: { size: 12 } }, margin: { l: 56, r: 12, t: 28, b: 42 }, xaxis: { title: { text: 'Predicted' } }, yaxis: { title: { text: 'Residual' }, zeroline: false } }, { width: 320, height: 280, title: `Residual by predicted ${set}`, ...SM.report.axesIn(SM.predict.unitsOf(ctx, fit), 'xaxis', 'yaxis') },
       pc.head_code, pc.rbp && pc.rbp[set]);
     });
     ob.add(ctx.row(...plots), ctx.note('The actual value less the prediction, against the prediction: a pattern means the network misses a shape in the data; a funnel, a spread that changes with the level.'));
@@ -498,7 +498,7 @@
       for (const { m, res } of ok) {
         const r = res.responses.find((q) => q.y === yc.name);
         if (!r) continue;
-        mcols = mcols || r.fit.measure_columns;
+        mcols = mcols || SM.predict.inUnits(SM.predict.unitsOf(ctx, r.fit), r.fit.measure_columns);
         const v = res.validation;
         const how = v.method === 'holdback' ? `Holdback ${fmt(v.portion)}` : v.method === 'kfold' ? `KFold ${v.folds}` : v.method === 'excluded' ? 'Excluded Rows' : 'Column';
         for (const mm of r.fit.measures) rows.push({ model: `Model ${res.name}`, how, id: m.id, ...mm });

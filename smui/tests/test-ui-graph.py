@@ -1544,14 +1544,15 @@ async def main():
       const m12 = rowsWhere(t, r => age.values[r] === 12 && sex.values[r] === 'M').length;
       const pie = await gbSet({ x: ['age'] }, ['pie']);
       clickTrace(pie, 0, 2); await settle();
-      const pull = pie.box.data[0].pull; t.select([]);
-      return { tot, mosaicF12: m.traces[0].y[0], wantF12: f12 / n12, ann, cell, m12, pieVals: pie.traces[0].values, pull };
+      const pull = pie.box.data[0].pull, at = pie.box.calcdata[0].map((q) => [q.i, `${q.cxFinal.toFixed(1)} ${q.cyFinal.toFixed(1)}`]), out = at.filter((q) => at.filter((o) => o[1] === q[1]).length === 1).map((q) => q[0]); t.select([]);
+      return { tot, mosaicF12: m.traces[0].y[0], wantF12: f12 / n12, ann, cell, m12, pieVals: pie.traces[0].values, pull, out };
     })()''')
     check('histogram: the bins hold every row', r['tot'], 60)
     check.near('mosaic: the share of F at age 12', r['mosaicF12'], r['wantF12'], 1e-12)
     check('mosaic: the chi-square test on the graph', bool(r['ann']) and 'df 5' in r['ann'], True)
     check('heatmap: a cell click selects its rows', r['cell'], r['m12'])
     check('pie: a slice per age, the selected one pulled out', (len(r['pieVals']), r['pull'][2] > 0, sum(r['pull']) == r['pull'][2]), (6, True, True))
+    check('... and drawn so: it alone has its point off the middle', r['out'], [2])
     r = await page.ev('''(async () => {
       const t = _rep.table;
       const p = await gbSet({ x: ['height (cm)'], y: ['weight (kg)'] }, ['points', 'fit'], { fit: { equation: true, r2: true } });

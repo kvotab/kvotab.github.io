@@ -52,7 +52,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { el, svg, typeIcon, fmt } = SM.util;
+  const { el, svg, typeIcon, fmt, isTime, fmtTime, fmtTimeStat, timeText } = SM.util;
   const { isMissing } = SM.table;
 
   const ROW_H = 22;
@@ -427,7 +427,7 @@
           for (const v of vals) if (Number.isFinite(v)) { xs.push(v); if (v < lo) lo = v; if (v > hi) hi = v; }
           if (!xs.length) d = { kind: 'none', n: 0 };
           else {
-            const b = SM.report.niceBins(xs, Math.min(14, Math.max(4, Math.ceil(Math.log2(xs.length) + 1))));
+            const b = SM.report.niceBins(xs, Math.min(14, Math.max(4, Math.ceil(Math.log2(xs.length) + 1))), c);
             const k = Math.max(1, Math.round((b.end - b.start) / b.size));
             const bin = (v) => Math.min(k - 1, Math.max(0, Math.floor((v - b.start) / b.size)));
             d = { kind: 'hist', start: b.start, size: b.size, k, bin, n: xs.length, lo, hi };
@@ -477,7 +477,7 @@
         });
         box.append(SM.util.svg('line', { x1: 0, y1: H - 0.5, x2: W, y2: H - 0.5, class: 'sm-hgraph-axis' }));
         const nsel = d.sel.reduce((a, b) => a + b, 0);
-        if (d.kind === 'hist') title = `${c.name}: a histogram of ${d.n} values, ${valueText(c, d.lo)} to ${valueText(c, d.hi)}, bins of ${fmt(d.size)}${nsel ? `; ${nsel} selected (darker)` : ''}`;
+        if (d.kind === 'hist') title = `${c.name}: a histogram of ${d.n} values, ${valueText(c, d.lo)} to ${valueText(c, d.hi)}, bins of ${SM.report.asIn(c, d.size)}${nsel ? `; ${nsel} selected (darker)` : ''}`;
         else title = `${c.name}: ${d.levels.length} levels, ${d.n} values${idx.length < d.levels.length ? `; the ${idx.length} largest drawn` : ''}: ${idx.slice(0, 6).map((i) => `${cellText(c, d.levels[i])} ${d.all[i]}`).join(', ')}${idx.length > 6 ? ', …' : ''}${nsel ? `; ${nsel} selected (darker)` : ''}`;
       }
       box.setAttribute('aria-label', title);
@@ -960,13 +960,15 @@
       // writes it (rounded, a percent, ∞), which is not always the number.
       if (!b && ((e.text0 != null && e.input.value === e.text0) || (fresh && text === ''))) { this._render(); return; }
       let { values: [v], lost } = SM.cells.stores(c, [text]);
-      let as = null;
+      let as = null, doubt = false;
       if (c.isNumeric && !c.properties.length && !c.coded && c.values.every(isMissing) && text !== '' && (lost || /%$/.test(text))) {
         as = SM.cells.kindFor(text);
-        if (as.either || (!lost && !as.format)) as = null; else { v = as.value; lost = 0; }
+        if (as.either || (!lost && !as.format)) { doubt = as.of === 'times'; as = null; } else { v = as.value; lost = 0; }
       }
       if (lost) {
-        SM.ui.toast(isDate(c) ? `“${short(text)}” is no date that can be read in one way only: ${c.name} is as it was. Write 2025-12-31.` : `“${short(text)}” is no number, and ${c.name} holds numbers: it is as it was. Cols > Column Info changes its data type.`, { error: true });
+        SM.ui.toast(isDate(c) ? `“${short(text)}” is no date that can be read in one way only: ${c.name} is as it was. Write 2025-12-31.`
+          : isClock(c) ? `“${short(text)}” is no time of day: ${c.name} is as it was. Write 08:30, or with the seconds 08:30:00.`
+            : doubt ? `“${short(text)}” may be hours and minutes, or minutes and seconds: write 08:30 for a time of day, 00:08:30 for minutes and seconds.` : `“${short(text)}” is no number, and ${c.name} holds numbers: it is as it was. Cols > Column Info changes its data type.`, { error: true });
         this._render();
         return;
       }
@@ -1204,6 +1206,7 @@
   const range = (a, b) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
   const short = (s) => { const x = String(s).replace(/\s+/g, ' '); return x.length > 30 ? `${x.slice(0, 29)}…` : x; };
   const isDate = (c) => !!(c.format && /date/.test(c.format.kind || ''));
+  const isClock = (c) => c.isNumeric && isTime(c.format);
 
   // what the grid writes in a cell
   function shownIn(c, r) {
@@ -1234,6 +1237,7 @@
       return `${n}, mean ${f(s.mean)}, sum ${f(s.sum)}, min ${f(s.min)}, max ${f(s.max)}`;
     }
     if (s.kind === 'date') return `${n}, from ${valueText(cols[0], s.min)} to ${valueText(cols[0], s.max)}`;
+    if (s.kind === 'time') { const f = (x) => fmtTimeStat(x, cols[0].format); return `${n}, mean ${f(s.mean)}, sum ${f(s.sum)}, min ${f(s.min)}, max ${f(s.max)}`; }
     return n;
   }
 
@@ -1250,6 +1254,7 @@
     if (c.isNumeric) {
       const f = c.format;
       if (f && (f.kind === 'date' || f.kind === 'datetime')) return SM.io.formatDate(v, f.kind);
+      if (isTime(f)) return fmtTime(v, f);
       if (f && f.kind === 'fixed' && f.digits != null) return fmt(v, { digits: f.digits });
       if (f && f.kind === 'percent') return `${fmt(100 * v, { sig: 6 })}%`;
       return fmt(v, { sig: 10 });
@@ -1258,9 +1263,10 @@
   }
 
   /* A number as its cell's editor opens with it: whole, where the grid shows
-     it rounded. */
+     it rounded, and a time with the seconds that its column leaves out. */
   function editText(c, v) {
     if (!c.isNumeric || isDate(c) || !Number.isFinite(v)) return valueText(c, v);
+    if (isTime(c.format)) { const t = valueText(c, v); return SM.io.parseTime(t) === v ? t : timeText(v).replace('-', '−'); }
     if (c.format && c.format.kind === 'percent') return `${+(100 * v).toPrecision(15)}%`;
     return String(v);
   }
@@ -1272,11 +1278,14 @@
      (12.5% is 0.125; without the sign 12.5 is 12.5, in a column shown as
      percent too); ∞ and −∞ are the infinities, as the grid writes them; a
      date is one the calendar has, written so that it can be read in one way
-     only (2025-12-31, 31 Dec 2025, 31/12/2025; not 01/02/2025). */
+     only (2025-12-31, 31 Dec 2025, 31/12/2025; not 01/02/2025); a time is
+     one of the day (8:30, 08:30:15, 8:30 pm), or with its seconds any
+     length of time (25:30:00, -00:30:00). */
   function typedValue(c, text) {
     const s = String(text == null ? '' : text).trim();
     if (!c.isNumeric) return s;
     if (isDate(c)) return s === '' ? NaN : SM.io.parseDate(s);
+    if (isClock(c)) return SM.io.parseTime(s);
     if (/^[-+−]?∞$/.test(s)) return /^[-−]/.test(s) ? -Infinity : Infinity;
     const part = /%$/.test(s), bare = part ? s.slice(0, -1).trim() : s;
     let x = SM.table.toNumber(bare.replace(',', '.'));
@@ -1287,5 +1296,20 @@
     return part ? x / 100 : x;
   }
 
-  SM.grid = Object.freeze({ Grid, cellText, valueText, editText, typedValue, ROW_H });
+  /* Values of column c typed as a list, with commas, semicolons or spaces
+     between them: { values, wrong }. In a column of times each is a time of
+     its own (8:30 pm is one), and wrong says which is none, for the dialog;
+     what is no number is left out, as nothing else reads it. */
+  function typedList(c, text) {
+    const clock = !!c && isClock(c), s = String(text == null ? '' : text).replace(/−/g, '-');
+    const parts = (clock ? s.replace(/\s+([ap])\.?\s?m\b\.?/gi, '$1m') : s).split(/[,;\s]+/).filter((p) => p !== '');
+    const all = parts.map((p) => (clock ? SM.io.parseTime(p) : Number(p)));
+    const none = clock ? all.findIndex((v) => !Number.isFinite(v)) : -1;
+    return { values: all.filter(Number.isFinite), wrong: none < 0 ? null : `“${parts[none]}” is not a time (write 08:30, or 08:30:00)` };
+  }
+
+  // The same values as such a list has them.
+  const listText = (c, values) => (values || []).map((v) => (c && isClock(c) ? editText(c, v) : String(v))).join(', ');
+
+  SM.grid = Object.freeze({ Grid, cellText, valueText, editText, typedValue, typedList, listText, ROW_H });
 }(typeof self !== 'undefined' ? self : this));

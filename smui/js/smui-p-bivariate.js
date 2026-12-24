@@ -30,7 +30,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm, PALETTE, pyNum, pyLit, inches } = SM.util;
-  const { withCode } = SM.report;
+  const { withCode, like, asIn } = SM.report;
   const { isMissing } = SM.table;
 
   const FIT_COLORS = ['#b0413e', '#3a7d44', '#6c5b7b', '#c0a000', '#1f9e89', '#8c564b', '#d9822b', '#17becf', '#7f7f7f', '#e377c2'];
@@ -138,7 +138,7 @@
   }
 
   const notesOf = (ctx, arr) => (arr || []).map((t) => ctx.note(t));
-  const kvOf = (ctx, t) => ctx.kv(t.rows.map((r) => [r.stat, r.value]));
+  const kvOf = (ctx, t, y = null) => ctx.kv(t.rows.map((r) => [r.stat, r.value]), { units: [y, 'Root Mean Square Error', 'Mean of Response'] });
   const rtFixed = (ctx, t, opts = {}) => ctx.rt(t, { sortable: false, ...opts });
 
   function equation(yname, terms) {
@@ -179,23 +179,8 @@
   };
 
   /* A report table whose positive numbers are marked (threshold matrices). */
-  function markNegative(tbl) {
-    tbl.querySelectorAll('tbody tr').forEach((tr) => tr.querySelectorAll('td').forEach((td, j) => {
-      if (j === 0) return;
-      const v = SM.table.toNumber(td.textContent.replace('−', '-'));
-      if (v < 0) td.classList.add('p-sig');
-    }));
-    return tbl;
-  }
-
-  function markPositive(tbl) {
-    tbl.querySelectorAll('tbody tr').forEach((tr) => tr.querySelectorAll('td').forEach((td, j) => {
-      if (j === 0) return;
-      const v = SM.table.toNumber(td.textContent.replace('−', '-'));
-      if (v > 0) td.classList.add('p-sig');
-    }));
-    return tbl;
-  }
+  const markPositive = (r, c) => (typeof r[c.key] === 'number' && r[c.key] > 0 ? 'p-sig' : '');
+  const markNegative = (r, c) => (typeof r[c.key] === 'number' && r[c.key] < 0 ? 'p-sig' : '');
 
   /* ---- effect sizes and Bayes factors, opt-in (not in JMP) ------------------
      Effect Size outlines: a standardized effect with its interval, exact from
@@ -316,8 +301,8 @@
       .filter((g) => g.rows.length >= 2);
   }
 
-  function histBars(vals, rows, wts, horizontal, axes) {
-    const b = SM.report.niceBins(vals);
+  function histBars(vals, rows, wts, horizontal, axes, col) {
+    const b = SM.report.niceBins(vals, null, col);
     const nb = Math.max(1, Math.round((b.end - b.start) / b.size));
     const counts = new Array(nb).fill(0), members = Array.from({ length: nb }, () => []);
     vals.forEach((v, k) => { const j = Math.min(nb - 1, Math.max(0, Math.floor((v - b.start) / b.size + 1e-9))); counts[j] += wts[k]; members[j].push(rows[k]); });
@@ -339,8 +324,8 @@
         'grid = fig.add_gridspec(2, 2, width_ratios=[82, 15], height_ratios=[15, 82])',
         'ax = fig.add_subplot(grid[1, 0]); top = fig.add_subplot(grid[0, 0], sharex=ax); side = fig.add_subplot(grid[1, 1], sharey=ax)',
         `w = ${[ctx.name('weight'), ctx.name('freq')].filter(Boolean).map((c) => `d[${J(c)}]`).join(' * ') || 'np.ones(len(d))'}`);
-      for (const [key, vals, on, fn] of [[x.name, P.xv, 'top', 'bar'], [y.name, P.yv, 'side', 'barh']]) {
-        const b = SM.report.niceBins(vals);
+      for (const [col, vals, on, fn] of [[x, P.xv, 'top', 'bar'], [y, P.yv, 'side', 'barh']]) {
+        const key = col.name, b = SM.report.niceBins(vals, null, col);
         const nb = Math.max(1, Math.round((b.end - b.start) / b.size));
         L.push(`start, size, nb = ${pyNum(b.start)}, ${pyNum(b.size)}, ${nb}   # the page's bins of ${SM.util.oneLine(key)}`,
           `k = np.clip(np.floor((d[${J(key)}] - start) / size + 1e-9), 0, nb - 1).astype(int)`,
@@ -466,7 +451,7 @@
       layout.yaxis.domain = [0, 0.82];
       layout.yaxis2 = { domain: [0.85, 1], anchor: 'x', showticklabels: false, showgrid: false, zeroline: false, showline: false, ticks: '', rangemode: 'tozero' };
       layout.xaxis2 = { domain: [0.85, 1], anchor: 'y', showticklabels: false, showgrid: false, zeroline: false, showline: false, ticks: '', rangemode: 'tozero' };
-      traces.push(histBars(P.xv, P.rows, P.wv, false, { xaxis: 'x', yaxis: 'y2' }), histBars(P.yv, P.rows, P.wv, true, { xaxis: 'x2', yaxis: 'y' }));
+      traces.push(histBars(P.xv, P.rows, P.wv, false, { xaxis: 'x', yaxis: 'y2' }, x), histBars(P.yv, P.rows, P.wv, true, { xaxis: 'x2', yaxis: 'y' }, y));
     }
     const height = 400 + 20 * lrows;
     host.add(ctx.plot(traces, layout, { width, height, title: `${y.name} by ${x.name}` }),
@@ -476,7 +461,7 @@
       const ob = ctx.outline('Summary Statistics', { parent: host, key: `sum:${sc}` });
       const { res, error } = await safeCall(ctx, 'bivariate.bivariate', base);
       if (error) ob.add(problem(ctx, error));
-      else ob.add(ctx.kv([[`Mean of ${x.name}`, res.mean_x], [`Mean of ${y.name}`, res.mean_y], [`Std Dev of ${x.name}`, res.sd_x], [`Std Dev of ${y.name}`, res.sd_y],
+      else ob.add(ctx.kv([[`Mean of ${x.name}`, res.mean_x, 'num', like(x)], [`Mean of ${y.name}`, res.mean_y, 'num', like(y)], [`Std Dev of ${x.name}`, res.sd_x, 'num', like(x)], [`Std Dev of ${y.name}`, res.sd_y, 'num', like(y)],
         ['Correlation', res.r], ['Covariance', res.cov], ['N', res.n]]), ctx.code(res.code));
     }
     const cbf = o('corrBf', null);
@@ -499,18 +484,19 @@
     ob.el.classList.add('sm-biv-fit');
     if (error) { ob.add(problem(ctx, error)); return; }
     const lv = `${fmt(100 * (1 - (f.alpha || ctx.alpha)))}%`;
+    const ofRow = (r) => like([x, y].find((c) => c.name === r.variable)).like;
     const sub = (t, key, closed = false, info = null) => ctx.outline(t, { parent: ob, key: `${key}:${sc}:${f.id}:${g.label || ''}`, closed, info });
     switch (f.kind) {
       case 'mean':
-        ob.add(ctx.kv([['Mean', res.mean], ['Std Dev [RMSE]', res.sd], ['Std Error', res.se], ['SSE', res.sse]]));
+        ob.add(ctx.kv([['Mean', res.mean], ['Std Dev [RMSE]', res.sd], ['Std Error', res.se], ['SSE', res.sse]], { units: [y, 'Mean', 'Std Dev [RMSE]', 'Std Error'] }));
         break;
       case 'line': case 'poly': case 'special': {
         ob.add(el('p', { class: 'sm-biv-eq', text: equation(res.ylab || y.name, res.terms) }));
-        if (res.summary) sub('Summary of Fit', 'sof').add(kvOf(ctx, res.summary));
+        if (res.summary) sub('Summary of Fit', 'sof').add(kvOf(ctx, res.summary, res.original ? null : y));
         if (res.lack_of_fit) sub('Lack Of Fit', 'lof', true).add(rtFixed(ctx, res.lack_of_fit), ctx.kv([['Max RSq', res.lack_of_fit.max_rsq]]));
         if (res.anova) sub('Analysis of Variance', 'anova').add(rtFixed(ctx, res.anova));
         if (res.estimates) sub('Parameter Estimates', 'est').add(rtFixed(ctx, res.estimates));
-        if (res.original) sub('Fit Measured on Original Scale', 'orig').add(kvOf(ctx, res.original));
+        if (res.original) sub('Fit Measured on Original Scale', 'orig').add(kvOf(ctx, res.original, y));
         break;
       }
       case 'spline':
@@ -534,14 +520,14 @@
           ctx.kv([['Pseudo RSquare (Koenker-Machado)', res.prsquared], ['N', res.n]]));
         break;
       case 'orth':
-        ob.add(ctx.rt({ columns: [{ key: 'variable', label: 'Variable', fmt: 'text' }, { key: 'mean', label: 'Mean' }, { key: 'sd', label: 'Std Dev' }], rows: res.means }, { sortable: false }),
+        ob.add(ctx.rt({ columns: [{ key: 'variable', label: 'Variable', fmt: 'text' }, { key: 'mean', label: 'Mean', like: ofRow }, { key: 'sd', label: 'Std Dev', like: ofRow }], rows: res.means }, { sortable: false }),
           ctx.kv([['Correlation', res.r], ['Variance Ratio (Y error / X error)', res.ratio], ['N', res.n]]),
           ctx.rt({ columns: [{ key: 'term', label: '', fmt: 'text' }, { key: 'est', label: 'Estimate' }, { key: 'se', label: 'Std Error (jackknife)' }, { key: 'lo', label: 'LowerCL' }, { key: 'hi', label: 'UpperCL' }, { key: 'a', label: 'Alpha' }],
             rows: [{ term: 'Intercept', est: res.intercept, se: res.se_intercept, lo: res.lower_intercept, hi: res.upper_intercept, a: res.alpha }, { term: 'Slope', est: res.slope, se: res.se_slope, lo: res.lower, hi: res.upper, a: res.alpha }] }, { sortable: false }),
           ctx.note('Deming regression with the variance ratio shown. The confidence limits are slope ± t(N−2)·SE with the jackknife standard error over the observations; JMP computes its limits by its own formula, which can differ.'));
         break;
       case 'ellipse':
-        ob.add(ctx.rt({ columns: [{ key: 'variable', label: 'Variable', fmt: 'text' }, { key: 'mean', label: 'Mean' }, { key: 'sd', label: 'Std Dev' }], rows: res.means }, { sortable: false }),
+        ob.add(ctx.rt({ columns: [{ key: 'variable', label: 'Variable', fmt: 'text' }, { key: 'mean', label: 'Mean', like: ofRow }, { key: 'sd', label: 'Std Dev', like: ofRow }], rows: res.means }, { sortable: false }),
           ctx.kv([['Correlation', res.r], ['Signif. Prob', res.p, 'p'], [`Lower ${lv} (Fisher z)`, res.lower], [`Upper ${lv} (Fisher z)`, res.upper], ['Number', res.n]]),
           ctx.note('The contour of the bivariate normal with the sample means and covariance that holds this probability: (x − m)′S⁻¹(x − m) = χ²₂(P).'));
         break;
@@ -800,7 +786,7 @@
         const ov = (ci[1] - m) / Math.SQRT2;
         traces.push({ type: 'scatter', mode: 'lines', x: [i - w, i, i + w, i, i - w, null, i - w * 0.7, i + w * 0.7, null, i - w * 0.7, i + w * 0.7, null, i - w, i + w],
           y: [m, ci[1], m, ci[0], m, null, m + ov, m + ov, null, m - ov, m - ov, null, m, m], line: { color: GREEN, width: 1.4 },
-          hovertemplate: `${names[i]}<br>mean ${fmt(m)}<br>${fmt(100 * (1 - ctx.alpha))}% CI ${fmt(ci[0])} to ${fmt(ci[1])}<extra></extra>`, showlegend: false });
+          hovertemplate: `${names[i]}<br>mean ${asIn(y, m)}<br>${fmt(100 * (1 - ctx.alpha))}% CI ${asIn(y, ci[0])} to ${asIn(y, ci[1])}<extra></extra>`, showlegend: false });
       });
     }
     const seg = (i, v, w, color, dash = 'solid', width = 1.4) => ({ type: 'line', x0: i - w, x1: i + w, y0: v, y1: v, xref: 'x', yref: 'y', line: { color, width, dash } });
@@ -823,7 +809,7 @@
       levels.forEach((l, i) => {
         const r = q * se(i);
         circles.push({ at: traces.length, r });
-        traces.push({ type: 'scatter', mode: 'lines', xaxis: 'x2', yaxis: 'y', x: TH.map((t) => 0.3 * Math.cos(t)), y: TH.map((t) => circ.res.means[i] + r * Math.sin(t)), line: { color: PALETTE[i % PALETTE.length], width: 1.3 }, hovertemplate: `${names[i]}: mean ${fmt(circ.res.means[i])}, radius ${fmt(r)}<extra></extra>`, showlegend: false });
+        traces.push({ type: 'scatter', mode: 'lines', xaxis: 'x2', yaxis: 'y', x: TH.map((t) => 0.3 * Math.cos(t)), y: TH.map((t) => circ.res.means[i] + r * Math.sin(t)), line: { color: PALETTE[i % PALETTE.length], width: 1.3 }, hovertemplate: `${names[i]}: mean ${asIn(y, circ.res.means[i])}, radius ${asIn(y, r)}<extra></extra>`, showlegend: false });
       });
     }
     host.add(ctx.plot(traces, layout, {
@@ -841,14 +827,14 @@
     if (o('quantiles', false)) {
       const ob = ctx.outline('Quantiles', { parent: host, key: `q:${sc}` });
       ob.add(ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'min', label: 'Minimum' }, { key: 'q10', label: '10%' }, { key: 'q25', label: '25%' }, { key: 'median', label: 'Median' }, { key: 'q75', label: '75%' }, { key: 'q90', label: '90%' }, { key: 'max', label: 'Maximum' }],
-        rows: levels.map((l, i) => ({ ...l, lv: names[i] })) }, { sortable: false }));
+        rows: levels.map((l, i) => ({ ...l, lv: names[i] })) }, { sortable: false, units: [y, 'min', 'q10', 'q25', 'median', 'q75', 'q90', 'max'] }));
     }
     if (o('anova', false)) await owAnova(ctx, host, sc, res, names, block, y, x, base);
     if (o('meansd', false)) {
       const lvl = `${fmt(100 * (1 - ctx.alpha))}%`;
       const ob = ctx.outline('Means and Std Deviations', { parent: host, key: `msd:${sc}` });
       ob.add(ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'n', label: 'Number' }, { key: 'mean_raw', label: 'Mean' }, { key: 'sd', label: 'Std Dev' }, { key: 'se', label: 'Std Err Mean' }, { key: 'lower', label: `Lower ${lvl}` }, { key: 'upper', label: `Upper ${lvl}` }],
-        rows: levels.map((l, i) => ({ ...l, lv: names[i] })) }, { sortable: false }));
+        rows: levels.map((l, i) => ({ ...l, lv: names[i] })) }, { sortable: false, units: [y, 'mean_raw', 'sd', 'se', 'lower', 'upper'] }));
       if (ctx.role('weight')) ob.add(ctx.note('Weight is not used here; Freq is.'));
     }
     if (o('ttest', false)) {
@@ -856,7 +842,7 @@
       const { res: r, error } = await safeCall(ctx, 'bivariate.oneway_ttest', base);
       if (error) ob.add(problem(ctx, error));
       else {
-        ob.add(el('p', { class: 'sm-biv-eq', text: `${names[1]}-${names[0]}` }), ctx.note('Assuming unequal variances'), tTestTable(ctx, r), notesOf(ctx, r.notes), ctx.code(r.code));
+        ob.add(el('p', { class: 'sm-biv-eq', text: `${names[1]}-${names[0]}` }), ctx.note('Assuming unequal variances'), tTestTable(ctx, r, y), notesOf(ctx, r.notes), ctx.code(r.code));
         if (o('effect', false)) {
           await effectOutline(ctx, ob, `tte:${sc}`, 'bivariate.ttest_effect', { ...base, kind: 'welch' },
             (e) => `${names[1]} minus ${names[0]} over √((s₁² + s₂²)/2) = ${fmt(e.standardizer)}, the unweighted standardizer for unequal variances (Cohen 1988): d* and Hedges' g* = J·d* with J = ${fmt(e.j)}. The interval is Bonett's (2008), d* ± z·SE; no exact interval exists when the variances differ. Right click for the standard errors.`,
@@ -872,27 +858,27 @@
         (r) => `The JZS Bayes factor of the two-sample t test (Rouder et al. 2009): the pooled t of ${names[1]} minus ${names[0]}, equal variances, against a Cauchy(0, ${fmt(r.r)}) prior on δ = (μ₂ − μ₁)/σ under the alternative; a one-sided alternative keeps the prior's half on its side, doubled. ${BF_NOTE}`,
         () => [{ label: 'Change Prior…', action: () => priorDialog(ctx, sc, 'bf', 'Bayes Factor: two-sample t test') }, { label: 'Remove', action: () => ctx.set('bf', null, sc) }]);
     }
-    if (o('anom', false)) await owAnom(ctx, host, sc, base, names, x);
+    if (o('anom', false)) await owAnom(ctx, host, sc, base, names, x, y);
     if (cmp.length) {
       const mc = ctx.outline('Means Comparisons', { parent: host, key: `mc:${sc}`, info: 'p:bivariate:compare' });
-      for (const c of cmp) compareReport(ctx, mc, sc, c, names);
+      for (const c of cmp) compareReport(ctx, mc, sc, c, names, y);
     }
     for (const t of o('np', [])) await nonparReport(ctx, host, sc, base, t, names);
     if (o('bm', false)) await brunnerReport(ctx, host, sc, base, names);
-    for (const m of o('npmc', [])) await npmcReport(ctx, host, sc, base, m, names);
-    if (o('unequal', false)) await unequalReport(ctx, host, sc, base, names);
-    if (o('equiv', null)) await equivReport(ctx, host, sc, base, o('equiv', null), names);
+    for (const m of o('npmc', [])) await npmcReport(ctx, host, sc, base, m, names, y);
+    if (o('unequal', false)) await unequalReport(ctx, host, sc, base, names, y);
+    if (o('equiv', null)) await equivReport(ctx, host, sc, base, o('equiv', null), names, y);
     if (o('bmTost', null)) await brunnerTostReport(ctx, host, sc, base, o('bmTost', null), names);
     if (o('rates', null)) await ratesReport(ctx, host, sc, base, o('rates', null), y, x);
-    if (o('power', null)) await powerReport(ctx, host, sc, base, o('power', null));
+    if (o('power', null)) await powerReport(ctx, host, sc, base, o('power', null), y);
     if (o('nqp', null)) owNormalQuantile(ctx, host, sc, P, code, names, o('nqp', null), levels, { y, x, block });
     if (o('cdf', false)) owCdf(ctx, host, sc, P, code, names, levels, { y, x, block });
     if (o('densities', null)) await owDensities(ctx, host, sc, base, names, o('densities', null), y, x);
   }
 
-  function tTestTable(ctx, r) {
+  function tTestTable(ctx, r, y) {
     const lv = fmt(r.confidence);
-    return ctx.row(ctx.kv([['Difference', r.diff], ['Std Err Dif', r.se], ['Upper CL Dif', r.upper], ['Lower CL Dif', r.lower], ['Confidence', lv, 'text']]),
+    return ctx.row(ctx.kv([['Difference', r.diff], ['Std Err Dif', r.se], ['Upper CL Dif', r.upper], ['Lower CL Dif', r.lower], ['Confidence', lv, 'text']], { units: [y, 'Difference', 'Std Err Dif', 'Upper CL Dif', 'Lower CL Dif'] }),
       ctx.kv([['t Ratio', r.t], ['DF', r.df], ['Prob > |t|', r.p, 'p'], ['Prob > t', r.p_greater, 'p'], ['Prob < t', r.p_less, 'p']]));
   }
 
@@ -901,10 +887,10 @@
     if (res.error_anova) { ob.add(ctx.warn(res.error_anova)); return; }
     const effect = ctx.opt('effect', false, sc);
     const off = () => ctx.set('effect', false, sc);
-    ctx.outline('Summary of Fit', { parent: ob, key: `sof:${sc}` }).add(kvOf(ctx, res.summary));
+    ctx.outline('Summary of Fit', { parent: ob, key: `sof:${sc}` }).add(kvOf(ctx, res.summary, y));
     if (res.pooled_t) {
       const t = ctx.outline('t Test', { parent: ob, key: `ptt:${sc}` });
-      t.add(el('p', { class: 'sm-biv-eq', text: `${names[1]}-${names[0]}` }), ctx.note('Assuming equal variances'), tTestTable(ctx, res.pooled_t));
+      t.add(el('p', { class: 'sm-biv-eq', text: `${names[1]}-${names[0]}` }), ctx.note('Assuming equal variances'), tTestTable(ctx, res.pooled_t, y));
       if (effect) {
         await effectOutline(ctx, t, `ptte:${sc}`, 'bivariate.ttest_effect', { ...base, kind: 'pooled' },
           (e) => `${names[1]} minus ${names[0]} over the pooled standard deviation ${fmt(e.standardizer)}: Cohen's d, and Hedges' g = J·d with J = ${fmt(e.j)} (Hedges 1981). The interval of d is exact: the noncentral t distributions whose noncentrality λ puts the pooled t at their upper and lower α/2 points give δ = λ√(1/n₁ + 1/n₂) (Steiger and Fouladi 1997); g's is J times it.`, off);
@@ -919,12 +905,12 @@
     const m = ctx.outline('Means for Oneway Anova', { parent: ob, key: `mfa:${sc}` });
     if (block) {
       m.add(ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'n', label: 'Number' }, { key: 'lsmean', label: 'Mean' }, { key: 'se_lsmean', label: 'Std Error' }, { key: 'lower_lsmean', label: `Lower ${lvl}` }, { key: 'upper_lsmean', label: `Upper ${lvl}` }],
-        rows: res.levels.map((l, i) => ({ ...l, lv: names[i] })) }, { sortable: false }), ctx.note(`The means are least squares means: the ${block.name} effect averaged over its levels.`));
+        rows: res.levels.map((l, i) => ({ ...l, lv: names[i] })) }, { sortable: false, units: [y, 'lsmean', 'se_lsmean', 'lower_lsmean', 'upper_lsmean'] }), ctx.note(`The means are least squares means: the ${block.name} effect averaged over its levels.`));
       const bm = ctx.outline('Block Means', { parent: ob, key: `bm:${sc}` });
-      bm.add(ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'mean', label: 'Mean' }, { key: 'n', label: 'Number' }], rows: res.block_means.map((b) => ({ ...b, lv: lvText(block, b.level) })) }, { sortable: false }));
+      bm.add(ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'mean', label: 'Mean' }, { key: 'n', label: 'Number' }], rows: res.block_means.map((b) => ({ ...b, lv: lvText(block, b.level) })) }, { sortable: false, units: [y, 'mean'] }));
     } else {
       m.add(ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'n', label: 'Number' }, { key: 'mean', label: 'Mean' }, { key: 'se_pooled', label: 'Std Error' }, { key: 'lower_pooled', label: `Lower ${lvl}` }, { key: 'upper_pooled', label: `Upper ${lvl}` }],
-        rows: res.levels.map((l, i) => ({ ...l, lv: names[i] })) }, { sortable: false }), ctx.note('Std Error uses a pooled estimate of error variance'));
+        rows: res.levels.map((l, i) => ({ ...l, lv: names[i] })) }, { sortable: false, units: [y, 'mean', 'se_pooled', 'lower_pooled', 'upper_pooled'] }), ctx.note('Std Error uses a pooled estimate of error variance'));
     }
     ob.add(ctx.code(res.code));
   }
@@ -936,7 +922,7 @@
 
   /* With Best, Hsu MCB: each mean against the largest of the others and against the smallest (Hsu's multiple
      comparisons with the best), the threshold matrices and the constrained intervals with their p-values. */
-  function mcbReport(ctx, parent, sc, c, names) {
+  function mcbReport(ctx, parent, sc, c, names, y) {
     const ob = ctx.outline(METHOD_TITLE.hsu, { parent, key: `cmp:${sc}:hsu`, info: 'p:bivariate:compare', menu: () => [{ label: 'Remove', action: () => ctx.set('compare', ctx.opt('compare', [], sc).filter((z) => z.method !== 'hsu'), sc) }] });
     if (c.error) { ob.add(problem(ctx, c.error)); return; }
     const r = c.res;
@@ -946,22 +932,20 @@
       const what = mx ? 'Max' : 'Min';
       const cols = [{ key: 'lv', label: '', fmt: 'text' }, ...part.order.map((i) => ({ key: `c${i}`, label: names[i] }))];
       const rows = part.order.map((i, a) => { const row = { lv: names[i] }; part.order.forEach((j, b) => { row[`c${j}`] = part.mcb_matrix[a][b]; }); return row; });
-      const t = ctx.rt({ columns: cols, rows }, { sortable: false });
-      if (mx) markNegative(t);
-      else markPositive(t);
+      const t = ctx.rt({ columns: cols, rows }, { sortable: false, cellClass: mx ? markNegative : markPositive, units: [y, ...cols.map((q) => q.key)] });
       ctx.outline(`Comparison with ${what}`, { parent: ob, key: `mcb:${sc}:${part.vs}` }).add(
         el('p', { class: 'sm-ob-note', text: mx ? 'Mean[i]-Mean[j]+LSD' : 'Mean[i]-Mean[j]-LSD' }), t,
         ctx.note(mx ? 'A negative value in a row: that level\'s mean is significantly less than the column\'s, so it cannot be the largest.' : 'A positive value in a row: that level\'s mean is significantly greater than the column\'s, so it cannot be the smallest.'),
         ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'mean', label: 'Mean' }, { key: 'diff', label: `Mean - ${what}(others)` }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' }, { key: 'p', label: 'p-Value', fmt: 'p' }],
-          rows: part.mcb.map((m) => ({ ...m, lv: names[m.index] })) }, { sortable: false, caption: `Each mean less the ${mx ? 'largest' : 'smallest'} of the others, Hsu's constrained intervals` }),
+          rows: part.mcb.map((m) => ({ ...m, lv: names[m.index] })) }, { sortable: false, units: [y, 'mean', 'diff', 'lower', 'upper'], caption: `Each mean less the ${mx ? 'largest' : 'smallest'} of the others, Hsu's constrained intervals` }),
         ctx.note(mx ? 'A level whose upper limit is 0 is significantly below the best (its p-value below α); the levels whose intervals reach above 0 may be the best.' : 'A level whose lower limit is 0 is significantly above the smallest; the levels whose intervals reach below 0 may be the smallest.'),
         ctx.code(part.code));
     }
     ob.add(notesOf(ctx, r.notes));
   }
 
-  function compareReport(ctx, parent, sc, c, names) {
-    if (c.c.method === 'hsu') { mcbReport(ctx, parent, sc, c, names); return; }
+  function compareReport(ctx, parent, sc, c, names, y) {
+    if (c.c.method === 'hsu') { mcbReport(ctx, parent, sc, c, names, y); return; }
     const gh = c.c.method === 'gameshowell';
     const ob = ctx.outline(METHOD_TITLE[c.c.method], { parent, key: `cmp:${sc}:${c.c.method}`, menu: () => [{ label: 'Remove', action: () => ctx.set('compare', ctx.opt('compare', [], sc).filter((z) => z.method !== c.c.method), sc) }] });
     if (c.error) { ob.add(problem(ctx, c.error)); return; }
@@ -973,24 +957,24 @@
       const rows = r.order.map((i, a) => { const row = { lv: names[i] }; r.order.forEach((j, b) => { row[`c${j}`] = r.matrix[a][b]; }); return row; });
       const what = c.c.method === 'tukey' ? 'HSD' : gh ? 'q*·SE' : 'LSD';
       const mt = ctx.outline(`${gh ? 'Games-Howell' : c.c.method === 'tukey' ? 'HSD' : 'LSD'} Threshold Matrix`, { parent: ob, key: `thr:${sc}:${c.c.method}` });
-      mt.add(el('p', { class: 'sm-ob-note', text: `Abs(Dif)-${what}` }), markPositive(ctx.rt({ columns: cols, rows }, { sortable: false })), ctx.note(`Positive values show pairs of means that are significantly different.${gh ? ' Each pair with its own standard error and q*; the diagonal with twice the level\'s own variance.' : ''}`));
+      mt.add(el('p', { class: 'sm-ob-note', text: `Abs(Dif)-${what}` }), ctx.rt({ columns: cols, rows }, { sortable: false, cellClass: markPositive, units: [y, ...cols.map((q) => q.key)] }), ctx.note(`Positive values show pairs of means that are significantly different.${gh ? ' Each pair with its own standard error and q*; the diagonal with twice the level\'s own variance.' : ''}`));
     }
     if (r.matrix_control) {
       const mt = ctx.outline('LSD Threshold Matrix', { parent: ob, key: `thr:${sc}:${c.c.method}` });
       mt.add(el('p', { class: 'sm-ob-note', text: `Abs(Dif)-LSD against the control ${names[r.control]}` }),
-        markPositive(ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'v', label: `vs ${names[r.control]}` }], rows: r.matrix_control.map((m) => ({ lv: names[m.index], v: m.value })) }, { sortable: false })),
+        ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'v', label: `vs ${names[r.control]}` }], rows: r.matrix_control.map((m) => ({ lv: names[m.index], v: m.value })) }, { sortable: false, cellClass: markPositive, units: [y, 'v'] }),
         ctx.note('Positive values show levels significantly different from the control.'));
     }
     if (r.letters) {
       const cl = ctx.outline('Connecting Letters Report', { parent: ob, key: `cl:${sc}:${c.c.method}` });
-      const t = ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'letters', label: '', fmt: 'text' }, { key: 'mean', label: 'Mean' }], rows: r.letters.map((l) => ({ lv: names[l.index], letters: l.letters, mean: l.mean })) }, { sortable: false });
+      const t = ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'letters', label: '', fmt: 'text' }, { key: 'mean', label: 'Mean' }], rows: r.letters.map((l) => ({ lv: names[l.index], letters: l.letters, mean: l.mean })) }, { sortable: false, units: [y, 'mean'] });
       t.classList.add('sm-biv-letters');
       cl.add(t, ctx.note('Levels not connected by the same letter are significantly different.'));
     }
     const od = ctx.outline(r.control != null ? 'Comparisons with a control' : 'Ordered Differences Report', { parent: ob, key: `od:${sc}:${c.c.method}` });
     const ocols = [{ key: 'a', label: 'Level', fmt: 'text' }, { key: 'b', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Difference' }, { key: 'se', label: 'Std Err Dif' }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' }, { key: 'p', label: 'p-Value', fmt: 'p' }];
     if (gh) { ocols.splice(4, 0, { key: 'df', label: 'DF' }); ocols.push({ key: 'q', label: 'q*', hidden: true }); }
-    od.add(ctx.rt({ columns: ocols, rows: r.pairs.map((p) => ({ ...p, a: names[p.i], b: names[p.j] })) }, { sortable: true }));
+    od.add(ctx.rt({ columns: ocols, rows: r.pairs.map((p) => ({ ...p, a: names[p.i], b: names[p.j] })) }, { sortable: true, units: [y, 'diff', 'se', 'lower', 'upper'] }));
     ob.add(notesOf(ctx, r.notes), ctx.code(r.code));
   }
 
@@ -1025,7 +1009,7 @@
     dunn_all: 'Nonparametric Comparisons For All Pairs Using Dunn Method for Joint Ranking',
   };
 
-  async function npmcReport(ctx, host, sc, base, m, names) {
+  async function npmcReport(ctx, host, sc, base, m, names, y) {
     const rm = { label: 'Remove', action: () => ctx.set('npmc', ctx.opt('npmc', [], sc).filter((z) => z.method !== m.method), sc) };
     const ob = ctx.outline(NPMC_TITLE[m.method], { parent: host, key: `npmc:${sc}:${m.method}`, menu: () => [rm] });
     const { res: r, error } = await safeCall(ctx, 'bivariate.oneway_nonpar_mc', { ...base, method: m.method, control: m.control ?? null });
@@ -1035,14 +1019,14 @@
     const cols = [{ key: 'a', label: 'Level', fmt: 'text' }, { key: 'b', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Score Mean Difference' }, { key: 'se', label: 'Std Err Dif' }, { key: 'z', label: 'Z' }, { key: 'p', label: 'p-Value', fmt: 'p' }];
     if (hl) cols.push({ key: 'hl', label: 'Hodges-Lehmann' }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' });
     if (r.pairs.some((p) => p.p_raw != null)) cols.push({ key: 'p_raw', label: 'Unadjusted p', fmt: 'p', hidden: true });
-    ob.add(ctx.rt({ columns: cols, rows: r.pairs.map((p) => ({ ...p, a: names[p.i], b: names[p.j] })) }), notesOf(ctx, r.notes), ctx.code(r.code));
+    ob.add(ctx.rt({ columns: cols, rows: r.pairs.map((p) => ({ ...p, a: names[p.i], b: names[p.j] })) }, { units: [y, 'hl', 'lower', 'upper'] }), notesOf(ctx, r.notes), ctx.code(r.code));
   }
 
-  async function unequalReport(ctx, host, sc, base, names) {
+  async function unequalReport(ctx, host, sc, base, names, y) {
     const ob = ctx.outline('Tests that the Variances are Equal', { parent: host, key: `uv:${sc}`, info: 'p:bivariate:variances' });
     const { res: r, error } = await safeCall(ctx, 'bivariate.oneway_unequal_var', base);
     if (error) { ob.add(problem(ctx, error)); return; }
-    ob.add(ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'count', label: 'Count', fmt: 'int' }, { key: 'sd', label: 'Std Dev' }, { key: 'mad_mean', label: 'MeanAbsDif to Mean' }, { key: 'mad_median', label: 'MeanAbsDif to Median' }], rows: r.levels.map((l) => ({ ...l, lv: names[l.index] })) }, { sortable: false }),
+    ob.add(ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'count', label: 'Count', fmt: 'int' }, { key: 'sd', label: 'Std Dev' }, { key: 'mad_mean', label: 'MeanAbsDif to Mean' }, { key: 'mad_median', label: 'MeanAbsDif to Median' }], rows: r.levels.map((l) => ({ ...l, lv: names[l.index] })) }, { sortable: false, units: [y, 'sd', 'mad_mean', 'mad_median'] }),
       ctx.rt({ columns: [{ key: 'test', label: 'Test', fmt: 'text' }, { key: 'f', label: 'F Ratio' }, { key: 'dfn', label: 'DFNum' }, { key: 'dfd', label: 'DFDen' }, { key: 'p', label: 'p-Value', fmt: 'p' }], rows: r.tests }, { sortable: false }));
     const w = ctx.outline('Welch\'s Test', { parent: ob, key: `welch:${sc}` });
     w.add(ctx.note('Welch Anova testing Means Equal, allowing Std Devs Not Equal'),
@@ -1050,15 +1034,15 @@
     ob.add(notesOf(ctx, r.notes), ctx.code(r.code));
   }
 
-  async function equivReport(ctx, host, sc, base, eq, names) {
+  async function equivReport(ctx, host, sc, base, eq, names, y) {
     const ob = ctx.outline('Equivalence Test', { parent: host, key: `eq:${sc}`, menu: () => [{ label: 'Remove', action: () => ctx.set('equiv', null, sc) }] });
     const { res: r, error } = await safeCall(ctx, 'bivariate.oneway_equivalence', { ...base, delta: eq.delta });
     if (error) { ob.add(problem(ctx, error)); return; }
-    ob.add(ctx.kv([['Difference considered practically zero', r.delta], ['Alpha', r.alpha]]),
+    ob.add(ctx.kv([['Difference considered practically zero', r.delta], ['Alpha', r.alpha]], { units: [y, 'Difference considered practically zero'] }),
       ctx.rt({ columns: [{ key: 'a', label: 'Level', fmt: 'text' }, { key: 'b', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Difference' }, { key: 'lower', label: `Lower ${fmt(100 * (1 - 2 * r.alpha))}% CL` }, { key: 'upper', label: `Upper ${fmt(100 * (1 - 2 * r.alpha))}% CL` },
         { key: 't_lower', label: 't Ratio (lower)' }, { key: 'p_lower', label: 'p (lower)', fmt: 'p' }, { key: 't_upper', label: 't Ratio (upper)' }, { key: 'p_upper', label: 'p (upper)', fmt: 'p' }, { key: 'p', label: 'Max p-Value', fmt: 'p' }],
-      rows: r.pairs.map((p) => ({ ...p, a: names[p.i], b: names[p.j] })) }),
-      ctx.note(`Two one-sided t tests: a pair is equivalent at α = ${r.alpha} when both reject, so when the Max p-Value is below α (the ${fmt(100 * (1 - 2 * r.alpha))}% interval lies inside ±${fmt(r.delta)}).`), notesOf(ctx, r.notes), ctx.code(r.code));
+      rows: r.pairs.map((p) => ({ ...p, a: names[p.i], b: names[p.j] })) }, { units: [y, 'diff', 'lower', 'upper'] }),
+      ctx.note(`Two one-sided t tests: a pair is equivalent at α = ${r.alpha} when both reject, so when the Max p-Value is below α (the ${fmt(100 * (1 - 2 * r.alpha))}% interval lies inside ±${asIn(y, r.delta)}).`), notesOf(ctx, r.notes), ctx.code(r.code));
   }
 
   /* ---- Brunner-Munzel: the probability of superiority (statsmodels
@@ -1195,21 +1179,21 @@
     ob.add(notesOf(ctx, r.notes), ctx.code(r.code));
   }
 
-  async function powerReport(ctx, host, sc, base, pw) {
-    const ob = ctx.outline('Power Details', { parent: host, key: `pw:${sc}`, menu: () => [{ label: 'Remove', action: () => ctx.set('power', null, sc) }, { label: 'Change…', action: () => powerDialog(ctx, sc, pw) }] });
+  async function powerReport(ctx, host, sc, base, pw, y) {
+    const ob = ctx.outline('Power Details', { parent: host, key: `pw:${sc}`, menu: () => [{ label: 'Remove', action: () => ctx.set('power', null, sc) }, { label: 'Change…', action: () => powerDialog(ctx, sc, y, pw) }] });
     const { res: r, error } = await safeCall(ctx, 'bivariate.oneway_power', { ...base, alpha: pw.alpha ?? ctx.alpha, sigma: pw.sigma ?? null, delta: pw.delta ?? null, nobs: pw.nobs && pw.nobs.length ? pw.nobs : null });
     if (error) { ob.add(problem(ctx, error)); return; }
-    ob.add(ctx.rt({ columns: [{ key: 'alpha', label: 'Alpha' }, { key: 'sigma', label: 'Sigma' }, { key: 'delta', label: 'Delta' }, { key: 'n', label: 'Number' }, { key: 'power', label: 'Power' }], rows: r.rows }, { sortable: false }),
-      ctx.kv([['Least Significant Number (LSN)', r.lsn], ['Least Significant Value (LSV)', r.lsv], ['Number for power 0.8', r.n80]]),
+    ob.add(ctx.rt({ columns: [{ key: 'alpha', label: 'Alpha' }, { key: 'sigma', label: 'Sigma' }, { key: 'delta', label: 'Delta' }, { key: 'n', label: 'Number' }, { key: 'power', label: 'Power' }], rows: r.rows }, { sortable: false, units: [y, 'sigma', 'delta'] }),
+      ctx.kv([['Least Significant Number (LSN)', r.lsn], ['Least Significant Value (LSV)', r.lsv], ['Number for power 0.8', r.n80]], { units: [y, 'Least Significant Value (LSV)'] }),
       ctx.note('Power of the one-way F test from the noncentral F with λ = N·δ²/σ² (statsmodels FTestAnovaPower, effect size δ/σ). δ defaults to the standard deviation of the level effects, √(Σ nᵢ(meanᵢ − mean)²/N), σ to the RMSE. LSN is the number of observations at which the F test with this δ and σ would just be significant.'),
       ctx.code(r.code));
   }
 
-  async function powerDialog(ctx, sc, cur = {}) {
+  async function powerDialog(ctx, sc, y, cur = {}) {
     const v = await ask('Power Details', [
       { key: 'alpha', label: 'Alpha', type: 'number', value: cur.alpha ?? ctx.alpha, help: 'The significance level of the F test whose power is computed; the report\'s α unless changed. Between 0 and 1.' },
-      { key: 'sigma', label: 'Sigma (empty: the RMSE)', type: 'number', value: cur.sigma ?? null, help: 'The error standard deviation σ; empty takes the RMSE of the one-way ANOVA.' },
-      { key: 'delta', label: 'Delta (empty: the observed effect size)', type: 'number', value: cur.delta ?? null,
+      { key: 'sigma', label: 'Sigma (empty: the RMSE)', type: 'number', column: y, value: cur.sigma ?? null, help: 'The error standard deviation σ; empty takes the RMSE of the one-way ANOVA.' },
+      { key: 'delta', label: 'Delta (empty: the observed effect size)', type: 'number', column: y, value: cur.delta ?? null,
         help: 'The effect to detect: the standard deviation of the level means about their mean, √(Σ nᵢ(μᵢ − μ)²/N); empty takes the observed one. The power is statsmodels FTestAnovaPower\'s for the effect size δ/σ.' },
       { key: 'nobs', label: 'Numbers of observations, separated by commas (empty: the observed N)', value: (cur.nobs || []).join(', '),
         help: 'The total sample sizes to give the power at, a line of the table each; empty takes the rows of the report. A size not above the number of levels is left out.' },
@@ -1219,7 +1203,7 @@
     ctx.set('power', { alpha: v.alpha > 0 && v.alpha < 1 ? v.alpha : null, sigma: v.sigma > 0 ? v.sigma : null, delta: v.delta > 0 ? v.delta : null, nobs }, sc);
   }
 
-  async function owAnom(ctx, host, sc, base, names, x) {
+  async function owAnom(ctx, host, sc, base, names, x, y) {
     const ob = ctx.outline('Analysis of Means', { parent: host, key: `anom:${sc}` });
     const { res: r, error } = await safeCall(ctx, 'bivariate.oneway_anom', { ...base, labels: ctx.table.levels(x).map((v) => lvText(x, v)) });
     if (error) { ob.add(problem(ctx, error)); return; }
@@ -1231,11 +1215,11 @@
       { type: 'scatter', mode: 'lines', x: lo.X, y: lo.Y, line: { color: RED, width: 1.2 }, hoverinfo: 'skip', name: 'LDL' },
       { type: 'scatter', mode: 'lines', x: hi.X, y: hi.Y, line: { color: RED, width: 1.2 }, hoverinfo: 'skip', name: 'UDL' },
       { type: 'scatter', mode: 'lines+markers', x: xs, y: L.map((l) => l.mean), marker: { size: 8, color: L.map((l) => (l.out ? RED : SM.report.BASE)) }, line: { color: GREY, width: 1 }, text: names, hovertemplate: '%{text}: %{y}<extra></extra>', name: 'Means' },
-    ], { xaxis: { tickvals: xs, ticktext: names, range: [-0.6, L.length - 0.4] }, yaxis: { title: { text: 'Mean' } }, shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: r.grand_mean, y1: r.grand_mean, line: { color: GREY, width: 1 } }] }, { width: availWidth(ctx, Math.max(360, 120 + 60 * L.length)), height: 280, title: 'Analysis of Means' }),
+    ], { xaxis: { tickvals: xs, ticktext: names, range: [-0.6, L.length - 0.4] }, yaxis: { title: { text: 'Mean' } }, shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: r.grand_mean, y1: r.grand_mean, line: { color: GREY, width: 1 } }] }, { width: availWidth(ctx, Math.max(360, 120 + 60 * L.length)), height: 280, title: 'Analysis of Means', clocks: { yaxis: like(y).like } }),
     ctx.code(r.plot_code));
     ob.add(ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'n', label: 'Number' }, { key: 'mean', label: 'Mean' }, { key: 'ldl', label: 'Lower Decision Limit' }, { key: 'udl', label: 'Upper Decision Limit' }, { key: 'flag', label: 'Outside', fmt: 'text' }],
-      rows: L.map((l) => ({ ...l, lv: names[l.index], flag: l.out ? 'yes' : '' })) }, { sortable: false }),
-    ctx.kv([['Grand Mean', r.grand_mean], ['h (exact)', r.h], ['Alpha', r.alpha], ['Std Dev (pooled)', r.s], ['DF', r.df]]),
+      rows: L.map((l) => ({ ...l, lv: names[l.index], flag: l.out ? 'yes' : '' })) }, { sortable: false, units: [y, 'mean', 'ldl', 'udl'] }),
+    ctx.kv([['Grand Mean', r.grand_mean], ['h (exact)', r.h], ['Alpha', r.alpha], ['Std Dev (pooled)', r.s], ['DF', r.df]], { units: [y, 'Grand Mean', 'Std Dev (pooled)'] }),
     ctx.note('Decision limits: grand mean ± h·s·√((N − nᵢ)/(N nᵢ)). h is exact: the 1 − α point of the largest |Tᵢ| of the multivariate t of the ANOM statistics (scipy.stats.multivariate_t, quasi-Monte Carlo with a fixed seed).'),
     notesOf(ctx, r.notes), ctx.code(r.code));
   }
@@ -1283,7 +1267,7 @@
         qa ? '        ax.plot([m + sd * z[0], m + sd * z[-1]], [z[0], z[-1]], color=colors[i % len(colors)], linewidth=0.9)' : '        ax.plot([z[0], z[-1]], [m + sd * z[0], m + sd * z[-1]], color=colors[i % len(colors)], linewidth=0.9)');
     }
     body.push(`ax.set_xlabel("${qa ? 'Actual' : 'Normal Quantile'}")`, `ax.set_ylabel("${qa ? 'Normal Quantile' : 'Actual'}")`);
-    ob.add(ctx.plot(traces, { xaxis: { title: { text: qa ? 'Actual' : 'Normal Quantile' } }, yaxis: { title: { text: qa ? 'Normal Quantile' : 'Actual' } }, showlegend: true, legend: { orientation: 'h', y: -0.25 } }, { width, height: 340, title: 'Normal Quantile Plot' }),
+    ob.add(ctx.plot(traces, { xaxis: { title: { text: qa ? 'Actual' : 'Normal Quantile' } }, yaxis: { title: { text: qa ? 'Normal Quantile' : 'Actual' } }, showlegend: true, legend: { orientation: 'h', y: -0.25 } }, { width, height: 340, title: 'Normal Quantile Plot', clocks: { [qa ? 'xaxis' : 'yaxis']: like(y).like } }),
       ctx.code(owByLevelCode(ctx, y, x, levels, names, block, body, 'Normal Quantile Plot', [width, 340])),
       ctx.note('Each level\'s values against Φ⁻¹(r/(n+1)); the lines are the normal with the level\'s mean and standard deviation.'));
   }
@@ -1382,10 +1366,10 @@
       ] },
       ctx.check('Unequal Variances', 'unequal', sc, false),
       { label: 'Compare Rates…', checked: !!ctx.opt('rates', null, sc), disabled: !isCountColumn(ctx, y, x), action: () => ratesDialog(ctx, sc, y, x) },
-      { label: 'Equivalence Test', submenu: [{ label: 'Means…', checked: !!ctx.opt('equiv', null, sc), action: async () => { const v = await ask('Equivalence Test', [{ key: 'd', label: 'Difference considered practically zero', type: 'number', value: (ctx.opt('equiv', null, sc) || {}).delta ?? null,
+      { label: 'Equivalence Test', submenu: [{ label: 'Means…', checked: !!ctx.opt('equiv', null, sc), action: async () => { const v = await ask('Equivalence Test', [{ key: 'd', label: 'Difference considered practically zero', type: 'number', column: y, value: (ctx.opt('equiv', null, sc) || {}).delta ?? null,
         help: 'δ, in the units of Y: two means that differ by less than δ count as equivalent. Each pair gets two one-sided t tests (statsmodels ttost_ind, the pair\'s pooled variance), and is equivalent at α when the 100(1 − 2α)% interval of its difference lies inside ±δ. Positive.' }]); if (v && v.d > 0) ctx.set('equiv', { delta: v.d }, sc); } },
         { label: 'Probability of Superiority…', checked: !!ctx.opt('bmTost', null, sc), action: () => brunnerTostDialog(ctx, sc) }] },
-      { label: 'Power…', checked: !!ctx.opt('power', null, sc), action: () => powerDialog(ctx, sc, ctx.opt('power', null, sc) || {}) },
+      { label: 'Power…', checked: !!ctx.opt('power', null, sc), action: () => powerDialog(ctx, sc, y, ctx.opt('power', null, sc) || {}) },
       { label: 'Set α Level', submenu: () => alphaMenu(ctx) },
       { separator: true },
       { label: 'Normal Quantile Plot', submenu: () => [{ label: 'Plot Actual by Quantile', checked: !!ctx.opt('nqp', null, sc) && ctx.opt('nqp', {}, sc).orient !== 'qa', action: () => ctx.set('nqp', { orient: 'aq' }, sc) },
@@ -1538,7 +1522,7 @@
       const ob = ctx.outline('Inverse Prediction', { parent: host, key: `ip:${sc}`, menu: () => [{ label: 'Remove', action: () => ctx.set('inverse', null, sc) }] });
       const { res: r, error: e2 } = await safeCall(ctx, 'bivariate.logistic_inverse', { ...base, probs: inv, target: o('target', null) });
       if (e2) ob.add(problem(ctx, e2));
-      else ob.add(ctx.rt({ columns: [{ key: 'p', label: 'Probability' }, { key: 'x', label: `Predicted ${x.name}` }, { key: 'lower', label: `Lower ${lvl}` }, { key: 'upper', label: `Upper ${lvl}` }], rows: r.rows }, { sortable: false }),
+      else ob.add(ctx.rt({ columns: [{ key: 'p', label: 'Probability' }, { key: 'x', label: `Predicted ${x.name}` }, { key: 'lower', label: `Lower ${lvl}` }, { key: 'upper', label: `Upper ${lvl}` }], rows: r.rows }, { sortable: false, units: [x, 'x', 'lower', 'upper'] }),
         ctx.note(`The ${x.name} at which P(${names[r.target]}) is the given probability; Fieller's confidence limits (missing where the slope is not significantly different from zero).`), ctx.code(r.code));
     }
     if (o('roc', false)) {
@@ -2217,6 +2201,7 @@
     const ob = ctx.outline(`Difference: ${y2.name}-${y1.name}`, { parent: host, key: `mp:${sc}`, menu: () => mpMenu(ctx, sc), info: 'p:matchedpairs' });
     if (error) { ob.add(problem(ctx, error)); return; }
     const lvl = `${fmt(100 * (1 - ctx.alpha))}%`;
+    const both = like(y1).like ? y2 : null;        // (the difference of two times is a time)
     const plots = [];
     if (o('plotMean', true)) {
       const colors = group && r.group_code ? r.group_code.map((g) => PALETTE[g % PALETTE.length]) : undefined;
@@ -2228,16 +2213,16 @@
       ];
       // each graph with its matplotlib code under it (the backend's: plot_code, row_code)
       plots.push(withCode(ctx.plot([{ type: r.n > 4000 ? 'scattergl' : 'scatter', mode: 'markers', x: r.m, y: r.d, rows: r.rows, marker: colors ? { color: colors, size: 6 } : { size: 6 }, name: 'Pairs' }],
-        { xaxis: { title: { text: `Mean: (${y1.name}+${y2.name})/2` }, zeroline: false }, yaxis: { title: { text: `Difference: ${y2.name}-${y1.name}` }, zeroline: false }, shapes: lines }, { width: availWidth(ctx, 480), height: 360, title: `${y2.name}-${y1.name} by mean` }),
+        { xaxis: { title: { text: `Mean: (${y1.name}+${y2.name})/2` }, zeroline: false }, yaxis: { title: { text: `Difference: ${y2.name}-${y1.name}` }, zeroline: false }, shapes: lines }, { width: availWidth(ctx, 480), height: 360, title: `${y2.name}-${y1.name} by mean`, clocks: { xaxis: like(both).like, yaxis: like(both).like } }),
       ctx.code(r.plot_code)));
     }
     if (o('plotRow', false)) {
       plots.push(withCode(ctx.plot([{ type: 'scatter', mode: 'markers', x: r.rows.map((x) => x + 1), y: r.d, rows: r.rows, marker: { size: 6 } }],
-        { xaxis: { title: { text: 'Row' } }, yaxis: { title: { text: `Difference: ${y2.name}-${y1.name}` } }, shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: r.diff, y1: r.diff, line: { color: RED, width: 1.4 } }] }, { width: availWidth(ctx, 420), height: 300, title: `${y2.name}-${y1.name} by row` }),
+        { xaxis: { title: { text: 'Row' } }, yaxis: { title: { text: `Difference: ${y2.name}-${y1.name}` } }, shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: r.diff, y1: r.diff, line: { color: RED, width: 1.4 } }] }, { width: availWidth(ctx, 420), height: 300, title: `${y2.name}-${y1.name} by row`, clocks: { yaxis: like(both).like } }),
       ctx.code(r.row_code)));
     }
     if (plots.length) ob.add(ctx.row(...plots));
-    ob.add(ctx.row(ctx.kv([[y2.name, r.mean2], [y1.name, r.mean1], ['Mean Difference', r.diff], ['Std Error', r.se], [`Upper ${lvl}`, r.upper], [`Lower ${lvl}`, r.lower], ['N', r.n, 'int'], ['Correlation', r.r]]),
+    ob.add(ctx.row(ctx.kv([[y2.name, r.mean2, 'num', like(y2)], [y1.name, r.mean1, 'num', like(y1)], ['Mean Difference', r.diff], ['Std Error', r.se], [`Upper ${lvl}`, r.upper], [`Lower ${lvl}`, r.lower], ['N', r.n, 'int'], ['Correlation', r.r]], { units: [both, 'Mean Difference', 'Std Error', `Upper ${lvl}`, `Lower ${lvl}`] }),
       ctx.kv([['t-Ratio', r.t], ['DF', r.df], ['Prob > |t|', r.p, 'p'], ['Prob > t', r.p_greater, 'p'], ['Prob < t', r.p_less, 'p']])));
     if (o('wilcoxon', false)) {
       const w = ctx.outline('Wilcoxon Signed Rank', { parent: ob, key: `mpw:${sc}` });
@@ -2266,7 +2251,7 @@
     }
     if (r.across) {
       const a = ctx.outline('Across Groups', { parent: ob, key: `mpa:${sc}` });
-      a.add(ctx.rt({ columns: [{ key: 'lv', label: group.name, fmt: 'text' }, { key: 'count', label: 'Count', fmt: 'int' }, { key: 'diff', label: 'Mean Difference' }, { key: 'mean', label: 'Mean Mean' }], rows: r.across.map((g) => ({ ...g, lv: lvText(group, g.level) })) }, { sortable: false }));
+      a.add(ctx.rt({ columns: [{ key: 'lv', label: group.name, fmt: 'text' }, { key: 'count', label: 'Count', fmt: 'int' }, { key: 'diff', label: 'Mean Difference' }, { key: 'mean', label: 'Mean Mean' }], rows: r.across.map((g) => ({ ...g, lv: lvText(group, g.level) })) }, { sortable: false, units: [both, 'diff', 'mean'] }));
       if (r.across_tests) a.add(ctx.rt({ columns: [{ key: 'what', label: 'Test Across Groups', fmt: 'text' }, { key: 'f', label: 'F Ratio' }, { key: 'dfn', label: 'DFNum', fmt: 'int' }, { key: 'dfd', label: 'DFDen', fmt: 'int' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: r.across_tests }, { sortable: false }),
         ctx.note('One-way ANOVAs (scipy f_oneway) of the differences and of the pair means across the groups.'));
     }

@@ -40,7 +40,7 @@ from scipy.signal import fftconvolve
 
 from . import data
 from .registry import api
-from .util import PX, area as _area, code_head, one_line, pt as _lw
+from .util import CLOCK_AXIS_CODE, CLOCK_CODE, PX, WHEN_CODE, area as _area, code_head, is_time, one_line, pt as _lw, show_time, when_call
 
 # JMP's quantiles are the (n+1)p-th order statistics: numpy's 'weibull'.
 QUANTILES = [0.0, 0.005, 0.025, 0.10, 0.25, 0.50, 0.75, 0.90, 0.975, 0.995, 1.0]
@@ -1136,11 +1136,40 @@ def _is_date(table, name):
     return m.get('dataType') == 'numeric' and (m.get('format') or {}).get('kind') in ('date', 'datetime')
 
 
+def _timed(table, *names):
+    """Whether these are all columns of times of day (seconds after midnight)."""
+    names = [n for n in names if n is not None]
+    return bool(names) and all(is_time(table, n) for n in names)
+
+
+def _clocks(table, *axes):
+    """The Python that writes axes of times as times; axes: (the Python of a
+    matplotlib axis, the column on it)."""
+    return [f'clock_axis({axis})' for axis, name in axes if _timed(table, name)]
+
+
+def _bar(table, name, text):
+    """The Python of a colour bar for a column's values: one of times with its
+    ticks as times."""
+    return f'clock_axis({text}.ax.yaxis)' if _timed(table, name) else text
+
+
+def _clock_helpers(lines):
+    """The helpers that these lines of code write times with, as lines."""
+    text = '\n'.join(lines)
+    names = [n for n in ('when', 'clock_axis') if f'{n}(' in text]
+    if names or re.search(r'\bclock\b', text):
+        names.insert(0, 'clock')
+    return [t for n in names for t in ['', *_HELPERS[n]]] + ([''] if names else [])
+
+
 def _value_text(table, name, v):
-    """A value as the page shows it: a date as its day, a number as String()
-    writes it."""
+    """A value as the page shows it: a date as its day, a time as 08:30, a
+    number as String() writes it."""
     if v is None:
         return ''
+    if isinstance(v, (int, float)) and _timed(table, name):
+        return show_time(v, data.meta(table, name).get('format'))
     if isinstance(v, (int, float)) and _is_date(table, name):
         import datetime
         d = datetime.datetime(1970, 1, 1) + datetime.timedelta(milliseconds=float(v))
@@ -1370,6 +1399,9 @@ _HELPERS['ticks'] = [
     '    k = np.arange(np.ceil((lo - start) / step - 1e-9), np.floor((hi - start) / step + 1e-9) + 1)',
     '    return start + step * k']
 
+# Times of day, which are numbers of seconds after midnight.
+_HELPERS['clock'], _HELPERS['when'], _HELPERS['clock_axis'] = CLOCK_CODE, WHEN_CODE, CLOCK_AXIS_CODE
+
 _HELPERS['boundaries'] = [
     'def boundaries(name, layer):',
     '    """The map\'s boundaries, the file the page\'s map fetched from Plotly\'s site (cdn.plot.ly/<name>.json: Natural Earth\'s',
@@ -1552,6 +1584,8 @@ class _GB:
         self.date = {'x': bool(xs0) and self.kind['x'] == 'cont' and _is_date(table, xs0),
                      'y': bool(ys0) and self.kind['y'] == 'cont' and _is_date(table, ys0)}
         self.log = {k: bool((P.get('log') or {}).get(k)) and not self.date[k] and self.kind[k] == 'cont' for k in ('x', 'y')}
+        # the axes of times, for each set of X and of Y columns
+        self.times = {k: [self.kind[k] == 'cont' and _timed(table, *s) for s in (P.get(f'{k}sets') or [[]])] for k in ('x', 'y')}
         self.many = bool(P.get('many'))
         self.geo = P.get('map') or None      # a map: Map Shapes, or points on a Background Map
         M = P.get('marker') or {}
@@ -1575,6 +1609,27 @@ class _GB:
     def imp(self, line):
         if line not in self.imports:
             self.imports.append(line)
+
+    def columns_of(self, col):
+        """The columns the Python of a column's name stands for: the one it
+        spells, or every one a loop's variable goes through (the X or the Y
+        columns side by side, or merged on an axis)."""
+        if not col:
+            return []
+        if col.startswith('"'):
+            return [json.loads(col)]
+        k = 0 if col == 'x' else 1
+        return list(dict.fromkeys(p[k] for row in self.series for pairs in row for p in pairs if p[k]))
+
+    def written(self, names, value, stat=None, sig=None):
+        """The Python of the text of a value, a statistic of these columns: a
+        time as a time (rounded, a digit finer than the columns show theirs),
+        a number as fmt writes it."""
+        if stat not in ('n', 'pct', 'var') and _timed(self.table, *names):
+            self.need('clock', 'when')
+            return when_call(value, *(data.meta(self.table, n).get('format') for n in names))
+        self.need('fmt')
+        return f'fmt({value}{f", {sig}" if sig else ""})'
 
     def drawn(self, axis, expr):
         """The Python of coordinates as matplotlib draws them: a date axis as dates."""
@@ -2378,12 +2433,11 @@ class _GB:
             width = f'({width}) / 86400000'   # a date axis in days
         w(f'bars = ax.{fn}({self.drawn(fa, "at")}, v, {size}={width}{base_kw}, color={shade}{edge})')
         if label != 'none':
-            self.need('fmt')
             if label == 'percent':
                 num = f'100 * st["{"sum" if resp else "n"}"] / total'
                 w(f'ax.bar_label(bars, labels=[f"{{q:.1f}}%" for q in {num}], label_type="{"center" if stacked else "edge"}", fontsize=7)   # Label by Percent of Total Values')
             else:
-                w(f'ax.bar_label(bars, labels=[fmt(q) for q in v], label_type="{"center" if stacked else "edge"}", fontsize=7)   # Label by Value')
+                w(f'ax.bar_label(bars, labels=[{self.written(self.columns_of(resp), "q", stat)} for q in v], label_type="{"center" if stacked else "edge"}", fontsize=7)   # Label by Value')
         if interval:
             lo, hi = self.interval_ends(interval)
             err = 'xerr' if horiz else 'yerr'
@@ -2622,11 +2676,10 @@ class _GB:
         w(f'meshes.append(ax.pcolormesh({xedges}, {yedges}, Z, cmap={"ramp" if cc else "counts_map"}, edgecolors="white", linewidth={_lw(1)}))')
         label = e.get('label') or 'none'
         if label != 'none':
-            self.need('fmt')
             with w.block('for i, j in zip(*np.nonzero(~np.isnan(Z))):'):
                 cx = f'({xedges})[j:j + 2].mean()' if not self.date['x'] else f'{xedges}[j] + ({xedges}[j + 1] - {xedges}[j]) / 2'
                 cy = f'({yedges})[i:i + 2].mean()' if not self.date['y'] else f'{yedges}[i] + ({yedges}[i + 1] - {yedges}[i]) / 2'
-                txt = 'f"{100 * N[i, j] / N.sum():.1f}%"' if label == 'percent' else ('fmt(float(f"{Z[i, j]:.3g}"))' if cc else 'fmt(Z[i, j])')
+                txt = 'f"{100 * N[i, j] / N.sum():.1f}%"' if label == 'percent' else self.written([cc] if cc else [], 'float(f"{Z[i, j]:.3g}")' if cc and not _timed(self.table, cc) else 'Z[i, j]')
                 w(f'ax.text({cx}, {cy}, {txt}, ha="center", va="center", fontsize=7)')
 
 
@@ -2677,7 +2730,6 @@ class _GB:
         per = e.get('location') == 'factor'
         names = dict(_STAT_LABEL)
         w(f'# Caption Box: {", ".join(names.get(s_, s_) for s_ in stats_)} of the response{" at each place" if per else ", in the corner"}')
-        self.need('fmt')
         c, blocks = self.cells(lambda X, Y: [x for x in self.resp_fac(_Cell(X, Y, None, '0', '0'))[:2 if per else 1]], None, gi=True)
         resp, fac = self.resp_fac(c)
         want = [s_ for s_ in stats_]
@@ -2687,7 +2739,7 @@ class _GB:
         self.stat_lines(self.key(fac) if per else self.key(None), resp, [x for x in need if x != 'n'])
         color = c.color if self.group else f'"{TEXT}"'
         k = len(stats_)
-        lines = ' + "\\n" + '.join(f'"{names.get(s_, s_)}: " + fmt({self.stat_value(s_, resp).replace("st[", "row[")}, 5)' for s_ in stats_)
+        lines = ' + "\\n" + '.join(f'"{names.get(s_, s_)}: " + {self.written(self.columns_of(resp), self.stat_value(s_, resp).replace("st[", "row["), s_, 5)}' for s_ in stats_)
         shift = f'-{c.gi} * {(12 if per and fac else 13) * k * PX:g}' if self.group else '0'
         with w.block('for pos, row in st.iterrows():   # a place on the axis, its statistics'):
             w(f'text = {lines}')
@@ -2715,6 +2767,8 @@ class _GB:
         self.stat_lines(self.key(fac), resp if stat != 'n' else None, self.stat_needs(stat, None, resp) if stat != 'n' else [])
         w(f'v = {self.stat_value(stat, resp)}.clip(lower=0).fillna(0.0)   # a negative value makes an empty slice')
         text = {'percent': 'autopct=lambda q: f"{q:.3g}%"', 'value': 'labels=[f"{q:.10g}" for q in v], labeldistance=0.6', 'level': 'labels=[names[int(k)] for k in v.index], labeldistance=0.6' if fac else 'labels=[""]', 'none': None}.get(label)
+        if label == 'value' and stat not in ('n', 'pct', 'var') and _timed(self.table, *self.columns_of(resp)):
+            text = f'labels=[{self.written(self.columns_of(resp), "q", stat)} for q in v], labeldistance=0.6'
         kinds = [f'colors=[{_py(PALETTE)}[int(k) % {len(PALETTE)}] for k in v.index]', 'startangle=90, counterclock=False']
         if text:
             kinds.append(text)
@@ -3197,6 +3251,43 @@ class _GB:
                         w(*lines)
                     first = False
 
+    def clock_axes(self):
+        """The axes of times: their ticks at whole hours or minutes, written as
+        times (once all is drawn: the ticks go by what the axes show)."""
+        w, P = self.w, self.P
+        if self.geo or P.get('exclusive'):
+            return
+        per = {}
+        for a in ('x', 'y'):
+            for k, timed in enumerate(self.times[a]):
+                S = (P.get('axes') or {}).get(a) or []
+                s = (S[k] if k < len(S) else None) or {}
+                log = s['log'] if s.get('log') is not None else self.log[a]
+                if timed and not log:   # (an Increment set there: its own ticks)
+                    per.setdefault(a, {})[k] = f'ax.{a}axis.set_major_formatter(clock)' if s.get('inc') else f'clock_axis(ax.{a}axis)'
+        if not per:
+            return
+        self.need('clock')
+        if any('clock_axis' in t for lines in per.values() for t in lines.values()):
+            self.need('clock_axis')
+        w('', '# the times of the axes, which are numbers of seconds after midnight, written as times')
+        if self.single:
+            for lines in per.values():
+                w(lines[0])
+            return
+        every = [lines[0] for a, lines in per.items() if len(lines) == len(self.times[a]) and len(set(lines.values())) == 1]
+        if every:
+            with w.block('for ax in axes.flat:'):
+                w(*every)
+        for a, lines in per.items():
+            if lines[min(lines)] in every:
+                continue
+            n = len(self.times[a])
+            for k, line in lines.items():
+                of = (P.get(f'{a}sets') or [[]])[k][0]
+                with w.block(f'for ax in axes[:, {k}::{n}].flat:   # the panels of {one_line(of)}' if a == 'x' else f'for ax in axes[{k}::{n}].flat:   # the panels of {one_line(of)}'):
+                    w(line)
+
     def finish(self):
         w, P = self.w, self.P
         excl = P.get('exclusive')
@@ -3236,23 +3327,30 @@ class _GB:
                     else:
                         with w.block(f'for ax, title in zip(axes[:, 0], {_py(labs)}):'):
                             w('ax.set_ylabel(title)')
+        self.clock_axes()
         where = 'ax' if self.single else 'axes'
+
+        def bar(col, text):
+            if _timed(self.table, col):
+                self.need('clock', 'clock_axis')
+            w(_bar(self.table, col, text))
         if any(e['type'] == 'heatmap' for e in self.els):
             cc = next(e.get('cc') for e in self.els if e['type'] == 'heatmap')
             w('cells = np.concatenate([np.ma.filled(m.get_array(), np.nan).ravel() for m in meshes])   # every panel\'s cells',
               'lo, hi = np.nanmin(cells), np.nanmax(cells)')
             with w.block('for m in meshes:'):
                 w('m.set_clim(lo, hi)   # one colour scale for every panel')
-            w(f'fig.colorbar(meshes[0], ax={where}, label={_j(f"Mean({cc})" if cc else "Count")})')
+            bar(cc, f'fig.colorbar(meshes[0], ax={where}, label={_j(f"Mean({cc})" if cc else "Count")})')
         for e in self.els:
             if e['type'] == 'map' and e.get('stat') != 'level' and (self.geo or {}).get('shape'):
                 lo, hi = e.get('range') or [0, 1]
                 cont = bool(P.get('color') and not P['color'].get('cat'))
-                w(f'fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize({_nm(lo, 12)}, {_nm(hi, 12)}), cmap={"ramp" if cont else "counts_map"}), ax={where}, label={_j(e.get("label") or "N")})')
+                bar(P['color']['col'] if cont and e.get('stat') not in ('n', 'pct', 'var') else None,
+                    f'fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize({_nm(lo, 12)}, {_nm(hi, 12)}), cmap={"ramp" if cont else "counts_map"}), ax={where}, label={_j(e.get("label") or "N")})')
         C = P.get('color')
         if P.get('colorbar') and C and not C.get('cat') and C.get('range'):
             lo, hi = C['range']
-            w(f'fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize({_nm(lo, 12)}, {_nm(hi, 12)}), cmap=ramp), ax={where}, label={_j(C["col"])})')
+            bar(C['col'], f'fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize({_nm(lo, 12)}, {_nm(hi, 12)}), cmap=ramp), ax={where}, label={_j(C["col"])})')
         self.legend()
         title = P.get('title')
         if title and self.single:
@@ -3662,11 +3760,15 @@ def _parallel_code(table, plan, rows, table_name):
     w(f'ax.set_xticks(range({k}), {_py(names)})', f'ax.set_xlim(-0.25, {k} - 0.75)')
     if scale == 'range':
         w('ax.set_ylim(-0.04, 1.04)', 'ax.set_yticks([])')
+        times = [c for c in cols if _timed(table, c)]
+        if times:
+            w(f'times = {_py(times)}   # the columns of times: numbers of seconds after midnight')
+        text = lambda v: f'clock({v}) if c in times else fmt({v}, 4)' if times else f'fmt({v}, 4)'  # noqa: E731
         with w.block('for j, c in enumerate(cols):   # each axis\'s range, as the page writes it'):
             w(f'top, bottom = (lo[c], hi[c]) if c in {_py(rev)} else (hi[c], lo[c])   # a reversed axis has its minimum at the top' if rev else 'top, bottom = hi[c], lo[c]',
-              'ax.annotate(fmt(top, 4), (j, 1), xycoords=("data", "axes fraction"), ha="center", va="bottom", fontsize=7, color="' + MUTED + '")',
-              'ax.annotate(fmt(bottom, 4), (j, 0), xycoords=("data", "axes fraction"), ha="center", va="top", fontsize=7, color="' + MUTED + '")')
-        helpers = _HELPERS['fmt'] + ['']
+              f'ax.annotate({text("top")}, (j, 1), xycoords=("data", "axes fraction"), ha="center", va="bottom", fontsize=7, color="{MUTED}")',
+              f'ax.annotate({text("bottom")}, (j, 0), xycoords=("data", "axes fraction"), ha="center", va="top", fontsize=7, color="{MUTED}")')
+        helpers = _HELPERS['fmt'] + _clock_helpers(w.lines) + ([] if times else [''])
     else:
         w(f'ax.set_ylabel({_j("Standardized value" if scale == "std" else "Value − mean" if center else "Value")})')
         helpers = []
@@ -3729,9 +3831,10 @@ def _cell_code(table, plan, rows, table_name):
         w('ax.set_yticks([])', f'ax.set_ylabel("{n} rows")')
     w('ax.tick_params(which="minor", length=0)')
     if P.get('legend', True) and cont:
-        w(f'fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize({"lo, hi" if uni else "-3, 3"}), cmap=ramp), ax=ax, label={_j("Value" if uni else "Standardized")}, shrink=0.6)')
+        bar = f'fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize({"lo, hi" if uni else "-3, 3"}), cmap=ramp), ax=ax, label={_j("Value" if uni else "Standardized")}, shrink=0.6)'
+        w(_bar(table, cont[0], bar) if uni and _timed(table, *cont) else bar)
     imports = ['from matplotlib.colors import LinearSegmentedColormap, to_rgba_array']
-    return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + [x for x in w.lines] + ['plt.show()'])
+    return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
 
 _TREEMAP_LAYOUT = [
     'def squarify(values, x0, y0, x1, y1):',
@@ -3808,6 +3911,7 @@ def _treemap_code(table, plan, rows, table_name):
     cats = P.get('cats') or []
     levels = P.get('levels') or {}
     Z, C = P.get('sizes'), P.get('color')
+    timed = _timed(table, Z)
     W, H = P.get('size') or [600, 360]
     pw, ph = P.get('area') or [W - 8, H - 30]
     w = _Py()
@@ -3844,11 +3948,11 @@ def _treemap_code(table, plan, rows, table_name):
                 w('inner = inset(inner, 1.5)',
                   f'ss = s[s[{_j(cats[1])}] == sub]',
                   f'ax.add_patch(Rectangle((inner[0], {_nm(ph, 15)} - inner[3]), inner[2] - inner[0], inner[3] - inner[1], facecolor={color_expr("ss", 1, "top")}, edgecolor="{SURFACE}", linewidth={_lw(1)}))',
-                  f'ax.text(inner[0] + 4, {_nm(ph, 15)} - inner[1] - 4, f"{{sub}}\\n{{v:.10g}}\\n{{100 * v / value:.0f}}% of {{level}}", ha="left", va="top", fontsize=7)')
+                  f'ax.text(inner[0] + 4, {_nm(ph, 15)} - inner[1] - 4, f"{{sub}}\\n{{{"clock(v)" if timed else "v:.10g"}}}\\n{{100 * v / value:.0f}}% of {{level}}", ha="left", va="top", fontsize=7)')
         else:
-            w(f'ax.text(tile[0] + 4, {_nm(ph, 15)} - tile[1] - 4, f"{{level}}\\n{{value:.10g}}\\n{{100 * value / first.sum():.0f}}%", ha="left", va="top", fontsize=7)')
+            w(f'ax.text(tile[0] + 4, {_nm(ph, 15)} - tile[1] - 4, f"{{level}}\\n{{{"clock(value)" if timed else "value:.10g"}}}\\n{{100 * value / first.sum():.0f}}%", ha="left", va="top", fontsize=7)')
     w(f'ax.set_xlim(0, {_nm(pw, 15)})', f'ax.set_ylim(0, {_nm(ph, 15)})', 'ax.set_aspect("equal")', 'ax.axis("off")')
-    helpers = _TREEMAP_LAYOUT + ['']
+    helpers = _TREEMAP_LAYOUT + (_clock_helpers(w.lines) or [''])
     imports = ['from matplotlib.patches import Rectangle', 'from matplotlib.colors import to_rgba'] + (['from matplotlib.colors import LinearSegmentedColormap'] if C and C.get('range') else [])
     return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + [''] + helpers + w.lines + ['plt.show()'])
 
@@ -3891,9 +3995,9 @@ def _ternary_code(table, plan, rows, table_name):
     if C and C.get('cat'):
         w(f'fig.legend([plt.Line2D([], [], marker="o", linestyle="", color=palette[k % 12]) for k in range({len(C["values"])})], {_py(C.get("labels") or [str(v) for v in C["values"]])}, title={_j(C["col"])}, loc="outside right upper", frameon=False, fontsize=8)')
     elif C and C.get('range'):
-        w(f'fig.colorbar(ax.collections[-1], ax=ax, label={_j(C["col"])}, shrink=0.6)')
+        w(_bar(table, C['col'], f'fig.colorbar(ax.collections[-1], ax=ax, label={_j(C["col"])}, shrink=0.6)'))
     imports = ['from matplotlib.colors import LinearSegmentedColormap'] if C and C.get('range') else []
-    return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + w.lines + ['plt.show()'])
+    return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
 
 
 def _scatter3d_code(table, plan, rows, table_name):
@@ -3924,11 +4028,12 @@ def _scatter3d_code(table, plan, rows, table_name):
         with w.block(f'for x, y, z in zip(d[{_j(X)}], d[{_j(Y)}], d[{_j(Zc)}]):   # Drop Lines: from each point down to the lowest Z'):
             w(f'ax.plot([x, x], [y, y], [zmin, z], color="{MUTED}80", linewidth={_lw(1)})')
     w(f'ax.set_xlabel({_j(X)})', f'ax.set_ylabel({_j(Y)})', f'ax.set_zlabel({_j(Zc)})',
-      'ax.set_box_aspect((1, 1, 1))   # a cube, as the page\'s', 'ax.view_init(elev=35.26, azim=45)   # Plotly\'s first view: from (1.25, 1.25, 1.25)')
+      'ax.set_box_aspect((1, 1, 1))   # a cube, as the page\'s', 'ax.view_init(elev=35.26, azim=45)   # Plotly\'s first view: from (1.25, 1.25, 1.25)',
+      *_clocks(table, ('ax.xaxis', X), ('ax.yaxis', Y), ('ax.zaxis', Zc)))
     if C and C.get('cat'):
         w(f'fig.legend([plt.Line2D([], [], marker="o", linestyle="", color=palette[k % 12]) for k in range({len(C["values"])})], {_py(C.get("labels") or [str(v) for v in C["values"]])}, title={_j(C["col"])}, loc="outside right upper", frameon=False, fontsize=8)')
     imports = ['from matplotlib.colors import LinearSegmentedColormap'] if C and C.get('range') else []
-    return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + w.lines + ['plt.show()'])
+    return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
 
 
 
@@ -3979,13 +4084,13 @@ def _contour_code(table, plan, rows, table_name):
     else:
         w(f'lines = ax.contour(gx, gy, gz, levels=levels, cmap=cmap, norm=norm, linewidths={_lw(1.4)})')
     if P.get('labels'):
-        w(f'ax.clabel(lines, fontsize=7, colors="{TEXT}")   # Label Contours')
+        w(f'ax.clabel(lines, fontsize=7, colors="{TEXT}"{", fmt=clock" if _timed(table, P["z"]) else ""})   # Label Contours')
     if P.get('points', True):
         msize, malpha, _, _ = _marker(P, 5, 0.75)
         w(f'ax.scatter(d[{_j(P["x"])}], d[{_j(P["y"])}], s={_area(msize)}, color="#3d3229", alpha={_nm(malpha)}, linewidths=0)   # Show Data Points')
-    w(f'fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, label={_j(P["z"])})',
+    w(_bar(table, P['z'], f'fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, label={_j(P["z"])})'),
       f'ax.set_xlabel({_j(P["x"])})', f'ax.set_ylabel({_j(P["y"])})')
-    return '\n'.join(_head_lines(table, plan, rows, table_name, ['from scipy.interpolate import griddata'] + timp) + w.lines + ['plt.show()'])
+    return '\n'.join(_head_lines(table, plan, rows, table_name, ['from scipy.interpolate import griddata'] + timp) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
 
 
 def _surface_code(table, plan, rows, table_name):
@@ -4008,8 +4113,9 @@ def _surface_code(table, plan, rows, table_name):
         w(f'ax.scatter(d[{_j(P["x"])}], d[{_j(P["y"])}], d[{_j(P["z"])}], s={_area(msize)}, color="#2b221b"{", alpha=" + _nm(malpha) if alpha_set else ""}, depthshade=False, linewidths=0)   # Show Data Points')
     w(f'ax.set_xlabel({_j(P["x"])})', f'ax.set_ylabel({_j(P["y"])})', f'ax.set_zlabel({_j(P["z"])})',
       'ax.set_box_aspect((1, 1, 1))', 'ax.view_init(elev=35.26, azim=45)   # Plotly\'s first view: from (1.25, 1.25, 1.25)',
-      f'fig.colorbar(surface, ax=ax, label={_j(P["z"])}, shrink=0.7)')
-    return '\n'.join(_head_lines(table, plan, rows, table_name, ['from scipy.interpolate import griddata'] + timp) + w.lines + ['plt.show()'])
+      *_clocks(table, ('ax.xaxis', P['x']), ('ax.yaxis', P['y']), ('ax.zaxis', P['z'])),
+      _bar(table, P['z'], f'fig.colorbar(surface, ax=ax, label={_j(P["z"])}, shrink=0.7)'))
+    return '\n'.join(_head_lines(table, plan, rows, table_name, ['from scipy.interpolate import griddata'] + timp) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
 
 
 

@@ -396,6 +396,33 @@ for k, fn in (('ipw', se_ipw), ('ra', se_ra), ('aipw', se_aipw), ('ipw_ra', se_i
 want = se_ipw_att(A_['ipw'])
 check.near('IPW ATT standard error = the sandwich', A_['ipw']['ate']['se'], want[0], rel=2e-6)
 check.near('IPW ATT POM0 standard error = the sandwich', A_['ipw']['pom0']['se'], want[1], rel=2e-6)
+# fewer than two outcome covariates: the covariance of RA's and IPW-RA's moments is singular, and the standard errors must not invert it
+Xall = X
+for few in (['prior earnings'], []):
+    label = few[0] if few else 'none'
+    rfew = {k: {x_['key']: x_ for x_ in call('treatment.estimates', table=tid, y='earnings', treatment='program', treated=1, outcome=few, covariates=COVS, effect_group=k)['estimates']}
+            for k in ('all', 1)}
+    Xo_ = np.column_stack([np.ones(len(y))] + [df[c_].to_numpy(float) / 1e4 for c_ in few])
+    for key, wt in (('ra', (1 - t, t)), ('ipw_ra', ((1 - t) / (1 - p), t / p))):
+        b0_, b1_ = (np.linalg.solve(Xo_.T @ (Xo_ * w_[:, None]), Xo_.T @ (w_ * y)) for w_ in wt)
+        h0_, h1_ = Xo_ @ b0_, Xo_ @ b1_
+        kx, kz = Xo_.shape[1], (Xall.shape[1] if key == 'ipw_ra' else 0)
+        psi = np.column_stack([h1_ - h0_ - np.mean(h1_ - h0_), h0_ - np.mean(h0_), wt[0][:, None] * Xo_ * (y - h0_)[:, None], wt[1][:, None] * Xo_ * (y - h1_)[:, None]]
+                              + ([(t - p)[:, None] * Xall] if kz else []))
+        Am = np.zeros((2 + 2 * kx + kz,) * 2)
+        B0, B1, BS = slice(2, 2 + kx), slice(2 + kx, 2 + 2 * kx), slice(2 + 2 * kx, 2 + 2 * kx + kz)
+        Am[0, 0] = Am[1, 1] = -1
+        Am[0, B0], Am[0, B1], Am[1, B0] = -Xo_.mean(0), Xo_.mean(0), Xo_.mean(0)
+        Am[B0, B0], Am[B1, B1] = (-(Xo_ * w_[:, None]).T @ Xo_ / len(y) for w_ in wt)
+        if kz:
+            Am[B0, BS] = (Xo_ * ((1 - t) * (y - h0_) * p / (1 - p))[:, None]).T @ Xall / len(y)
+            Am[B1, BS] = -(Xo_ * (t * (y - h1_) * (1 - p) / p)[:, None]).T @ Xall / len(y)
+            Am[BS, BS] = -(Xall * (p * (1 - p))[:, None]).T @ Xall / len(y)
+        want = sandwich(psi, Am)
+        for j, part in enumerate(('ate', 'pom0', 'pom1')):
+            check.near(f'{key} {part} with outcome covariates {label}: the standard error = the sandwich', rfew['all'][key][part]['se'], want[j], rel=2e-6)
+    check(f'... and the effects on the treated have standard errors too ({label})',
+          [k for k, x_ in rfew[1].items() if x_.get('error') or not 0.2 < x_['ate']['se'] / rfew['all'][k]['ate']['se'] < 5], [])
 
 # ---- why the designs are standardized: statsmodels on the raw design, prior earnings in dollars ----------
 raw = TreatmentEffect(sm.OLS(y, X), t, results_select=sm.Logit(t, X).fit(disp=0))
@@ -599,6 +626,14 @@ for label, kw in (('ATE', {}), ('ATT', {'effect_group': 1}), ('probit', {'link':
         check.near(f'estimates ({label}): {x["label"]} as the report', float(got.effect[0]), x['ate']['estimate'], rel=1e-9)
         check.near(f'estimates ({label}): {x["label"]} standard error as the report', float(got.sd[0]), x['ate']['se'], rel=1e-7)
         check.near(f'estimates ({label}): {x["label"]} POM1 as the report', float(got.effect[2]), x['pom1']['estimate'], rel=1e-9)
+for few in (['prior earnings'], []):
+    kw = {**base, 'outcome': few, 'covariates': COVS}
+    rr = call('treatment.estimates', table_name='Job training', **kw)
+    ns, err = run_code(rr['code'], df, 'Job training')
+    check(f'estimates, {len(few)} outcome covariates: the code runs', err, None)
+    if not err:
+        for x in rr['estimates']:
+            check.near(f'... {x["label"]} standard error as the report', float(ns['res'][x['label']].sd[0]), x['ate']['se'], rel=1e-6)
 check('the code of IPW alone needs no patch', 'inspect.getsource' in call('treatment.estimates', estimators=['ipw', 'ra'], **base)['code'], False)
 ro = call('treatment.outcome_models', table_name='Job training', **base)
 ns, err = run_code(ro['code'], df, 'Job training')

@@ -559,4 +559,40 @@ for fn, xname, sz, two in (('circular.linear', 'speed', [3.8, 3.0], False), ('ci
             check(f'dir by {xname}: the other angle too', (A['xlim'], A['xticklabels']), ([0.0, 360.0], [t for _, t in TICKS]))
         check(f'dir by {xname}: the titles and the size', (A['xlabel'], A['ylabel'], A['title'], F['size']), (xname, 'dir', f'dir by {xname}', sz))
 
+# ---- a column of times of day (seconds after midnight): the same as its hours on a clock of 24 -----------------
+from smui.util import time_text  # noqa: E402
+
+at_ex = np.round(th_ex / TAU * 86400)
+at_ex[11] = np.nan
+tck = table({'at': at_ex, 'hours': at_ex / 3600, 'dir': dir_ex, 'speed': sp_ex, 'season': sea_ex}, levels={'season': ['winter', 'summer']})
+_D.TABLES[tck]['meta']['at']['format'] = {'kind': 'time', 'digits': 0}
+DAY, HOURS = {'units': 'clock', 'period': 86400.0}, {'units': 'clock', 'period': 24.0}
+CLOCK = [[i / 8, f'{3 * i:02d}:00'] for i in range(8)]
+a_, b_ = call('circular.summary', table=tck, column='at', v_dir=54000, plot={'compass': True, 'ticks': CLOCK, 'bins': 24, 'area': True, 'vm': True}, **DAY), call('circular.summary', table=tck, column='hours', v_dir=15, **HOURS)
+check('times of day: the directions and spreads are the hours\', times 3,600', close_arr([a_[k] for k in ('mean', 'median', 'circ_sd', 'ang_dev')], [3600 * b_[k] for k in ('mean', 'median', 'circ_sd', 'ang_dev')]), True)
+check('... what has no unit is the same', close_arr([a_['rbar'], a_['rayleigh']['Z'], a_['vtest']['V']], [b_['rbar'], b_['rayleigh']['Z'], b_['vtest']['V']]), True)
+check('... the interval of the mean direction too', close_arr([a_['ci']['rows'][0][k] for k in ('lower', 'upper', 'half')], [3600 * b_['ci']['rows'][0][k] for k in ('lower', 'upper', 'half')]), True)
+
+
+def clock_csv(tid):
+    """The CSV as the page writes it: times as 08:30:00."""
+    f_ = frame_of(tid)
+    f_['at'] = [None if v != v else time_text(v) for v in f_['at']]
+    return f_
+
+
+ns = code_ns({k: v for k, v in clock_csv(tck).items()}, a_['code'], 'the summary of a column of times')
+check('its code reads the times from the CSV, and gives the same mean direction', (ns.get('m') is not None and round(float(ns['m']) * 86400 / TAU, 6), 'seconds after midnight' in a_['code']), (round(a_['mean'], 6), True))
+out_, err_ = run_snippet_more(a_['rose_code'], clock_csv(tck), 'data', tmpdir)
+check('the rose diagram\'s code: 24 bins of an hour, labelled as times', (err_, [b['h'] for b in out_['figures'][0]['axes'][0]['bars']] if out_ else None, out_['figures'][0]['axes'][0]['xticklabels'] if out_ else None),
+      (None, [float(np.sqrt(np.sum((at_ex >= 3600 * j) & (at_ex < 3600 * (j + 1))))) for j in range(24)], [t for _, t in CLOCK]))
+c1 = call('circular.circular', table=tck, y='dir', x='at', x_units='clock', x_period=86400.0, plot={'ticks': TICKS, 'x_ticks': CLOCK})
+c2 = call('circular.circular', table=tck, y='hours', x='dir', x_units='degrees', **HOURS)
+check('an angle in degrees by a time of day: each on its own circle, the same either way round', close_arr([c1['r'], c1['z'], c1['p']], [c2['r'], c2['z'], c2['p']]), True)
+ns = code_ns({k: v for k, v in clock_csv(tck).items()}, c1['code'], 'an angle in degrees by a time of day')
+check.near('... and by its code', float(ns.get('r', np.nan)), c1['r'], rel=1e-9)
+out_, err_ = run_snippet_more(c1['plot_code'], clock_csv(tck), 'data', tmpdir)
+A = out_['figures'][0]['axes'][0] if out_ else {}
+check('... its graph: degrees on Y, times on X', (err_, A.get('xlim'), A.get('xticklabels'), A.get('ylim'), A.get('yticklabels')), (None, [0.0, 86400.0], [t for _, t in CLOCK], [0.0, 360.0], [t for _, t in TICKS]))
+
 sys.exit(check.done())

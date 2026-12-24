@@ -80,7 +80,7 @@ from scipy import stats
 from . import data, models, predictive
 from .registry import api
 from . import profile as profile_mod
-from .util import code_head, col, level_label, one_line, rows_sig, table as rtable
+from .util import CLOCK_CODE, WHEN_CODE, code_head, col, is_time, level_label, one_line, rows_sig, table as rtable, when_call
 
 AVG = 'avg'          # a categorical factor averaged over its levels (LS means)
 
@@ -1386,7 +1386,10 @@ def _ls_plots(m, spec, table, rows, table_name, alpha, weight, freq, out):
               'half = np.sqrt(t ** 2 * fit.scale * hbar + (fcrit / F) * z ** 2)   # Sall\'s confidence curves (1990)']
         lines.append(f'ax.plot(gx, c0 + z - half, gx, c0 + z + half, color="{FIT}", linewidth=0.7, linestyle="--")')
     if wh.get('p') is not None:   # the whole model's test, RSquare and RMSE in the title, as the page has them
-        xl = J(f'{y} Predicted P') + ' + ' + _p_text('fit.f_pvalue') + ' + f" RSq={fit.rsquared:.2f} RMSE={np.sqrt(fit.scale):.5g}"'
+        timed = is_time(table, y)
+        rmse = when_call('np.sqrt(fit.scale)', data.meta(table, y).get('format')) if timed else 'np.sqrt(fit.scale):.5g'
+        c += CLOCK_CODE + WHEN_CODE if timed else []
+        xl = J(f'{y} Predicted P') + ' + ' + _p_text('fit.f_pvalue') + ' + f" RSq={fit.rsquared:.2f} RMSE={' + rmse + '}"'
         codes['actpred'] = _row_plot(c, 'pred', 'actual', n, xl, f'{y} Actual', f'{y} actual by predicted', 400, 320, lines + hl, xlabel_code=True, label='Training' if hh else None)
     else:
         codes['actpred'] = _row_plot(c, 'pred', 'actual', n, f'{y} Predicted', f'{y} Actual', f'{y} actual by predicted', 400, 320, lines + hl, label='Training' if hh else None)
@@ -2433,7 +2436,7 @@ def interaction(table, kind='ls', rows=None, alpha=0.05, max_factors=6, table_na
             p = _predict(m, settings, alpha)[0]['pred']
             k = len(xs)
             cells.append({'row': i, 'col': j, 'x': fc['labels'] if fc['type'] == 'categorical' else xs,
-                          'lines': [{'label': fr['labels'][q] if fr['type'] == 'categorical' else level_label(float(lines[q])),
+                          'lines': [{**({'label': fr['labels'][q]} if fr['type'] == 'categorical' else {'label': level_label(float(lines[q])), 'at': float(lines[q])}),
                                      'y': p[q * k:(q + 1) * k]} for q in range(len(lines))]})
     response = _predict(m, [{}], alpha)[0]['name']
     return {'factors': [f['name'] for f in facs], 'types': [f['type'] for f in facs], 'cells': cells, 'response': response,
@@ -2483,6 +2486,7 @@ def _interaction_code(m, table, rows, table_name, facs, response):
     cats = [f for f in facs if f['type'] == 'categorical']
     conts = [f['name'] for f in facs if f['type'] != 'categorical']
     others = [n for n in _factor_names(d) if n not in names]   # beyond the first six: at their means, or averaged
+    times = [n for n in conts if is_time(table, n)]   # (a time's line is labelled as one)
     k = len(facs)
     side = max(260, min(620, 140 * k))
     c = list(base) + [
@@ -2512,7 +2516,8 @@ def _interaction_code(m, table, rows, table_name, facs, response):
           '    X_ = np.asarray(patsy.build_design_matrices([di], g)[0])',
           '    return pd.DataFrame(X_).groupby(g["at_"].to_numpy()).mean().to_numpy()',
           'def predict(L):', *pred,
-          'lab = lambda v: str(int(v)) if float(v).is_integer() else f"{v:.6g}"   # a continuous line\'s label, as the page writes it',
+          *(CLOCK_CODE if times else []),
+          f'lab = lambda f, v: {f"clock(v) if f in {J(times)} else " if times else ""}str(int(v)) if float(v).is_integer() else f"{{v:.6g}}"   # a continuous line\'s label, as the page writes it',
           f'colors = {J(PALETTE)}',
           f'nf = len(factors); fig, axs = plt.subplots(nf, nf, figsize=({side / 100:g}, {side / 100:g}), sharey=True, layout="constrained", squeeze=False)',
           'for i, fr in enumerate(factors):   # the row factor: a line for each of its levels (a continuous one at its minimum and maximum)',
@@ -2529,7 +2534,7 @@ def _interaction_code(m, table, rows, table_name, facs, response):
           '        for q in range(len(lv)):',
           '            color = colors[q % len(colors)]',
           '            ax.plot(at, p[q], color=color, linewidth=1.4, marker="o", markersize=2)',
-          '            ax.annotate(flabels[fr][q] if fr in flevels else lab(lv[q]), (at[-1], p[q, -1]), xytext=(3, 0), textcoords="offset points", fontsize=7, color=color, va="center")',
+          '            ax.annotate(flabels[fr][q] if fr in flevels else lab(fr, lv[q]), (at[-1], p[q, -1]), xytext=(3, 0), textcoords="offset points", fontsize=7, color=color, va="center")',
           '        if fc in flevels:',
           '            ax.set_xticks(at, flabels[fc])',
           '        ax.tick_params(labelsize=7)',
@@ -7658,14 +7663,16 @@ def recursive(table, y, effects=(), rows=None, weight=None, freq=None, no_interc
     if np.linalg.matrix_rank(Xo) < k:
         raise ValueError('the rows left do not identify the model')
     rows_o = [int(i) for i in np.asarray(d.df.index)[pos]]
-    rr = RecursiveLS(yo, Xo).fit()
+    sx, sy = _rr_scale(Xo, yo)
+    rr = RecursiveLS(yo / sy, Xo / sx).fit()
     d0 = int(max(rr.nobs_diffuse, rr.loglikelihood_burn))
     if d0 >= no - 2:
         raise ValueError('the recursion starts too late: the design has full rank only after the last rows (sort by another column)')
     T = models.uncentre(d, names)
     coef = rr.recursive_coefficients
-    B = np.asarray(coef.filtered, dtype=float)           # k x n
-    C = np.asarray(coef.filtered_cov, dtype=float)       # k x k x n
+    u = sy / sx                                          # back to the units of the data
+    B = np.asarray(coef.filtered, dtype=float) * u[:, None]                                     # k x n
+    C = np.asarray(coef.filtered_cov, dtype=float) * np.multiply.outer(u, u)[:, :, None]        # k x k x n
     if T is not None:
         B = T @ B
         C = np.einsum('ij,jkt,lk->ilt', T, C, T)
@@ -7706,7 +7713,7 @@ def recursive(table, y, effects=(), rows=None, weight=None, freq=None, no_interc
                'dev': float(np.abs(dev[jmax])), 'at': int(t_obs[jmax]), 'at_row': rows_o[d0 + jmax], 'crossed': bool(len(crossed2)),
                'first': int(t_obs[crossed2[0]]) if len(crossed2) else None, 'first_row': rows_o[d0 + int(crossed2[0])] if len(crossed2) else None}
     out = {'n': no, 'k': k, 'start': d0, 'order': {'by': order_by, 'rows': rows_o, 'values': shown, 'dropped': dropped},
-           'recursive': recs, 'resid': np.asarray(rr.resid_recursive, dtype=float)[d0:], 'cusum': cusum, 'cusumsq': cusumsq, 'alpha': alpha,
+           'recursive': recs, 'resid': sy * np.asarray(rr.resid_recursive, dtype=float)[d0:], 'cusum': cusum, 'cusumsq': cusumsq, 'alpha': alpha,
            'conf': conf, 'weighted': d.weights is not None}
     w = None
     if rolling:
@@ -7767,6 +7774,23 @@ def recursive(table, y, effects=(), rows=None, weight=None, freq=None, no_interc
     return out
 
 
+def _rr_scale(X, y):
+    """The root mean squares of the design's columns and of Y. The recursion, a
+    Kalman filter, loses its digits on numbers far from 1 (times of day in
+    seconds, prices, dates), so it runs on the data over these; the CUSUMs
+    are the same."""
+    sx, sy = np.sqrt((X ** 2).mean(axis=0)), float(np.sqrt((y ** 2).mean()))
+    return np.where(sx > 0, sx, 1.0), sy or 1.0
+
+
+def _rr_scaled(m):
+    """Whether the code has to scale the data for the recursion too: up to some
+    10,000 it keeps 8 digits as they are, and the code is shorter."""
+    sx, sy = _rr_scale(np.asarray(m['res'].model.wexog, dtype=float), np.asarray(m['res'].model.wendog, dtype=float))
+    sizes = np.r_[sx, sy]
+    return bool(sizes.max() > 1e4 or sizes.min() < 1e-4)
+
+
 def _rr_plots(m, out, table, table_name, rows, order_by, conf, window, weight, alpha):
     """The Recursive and Rolling Regression graphs as code: each term's
     recursive estimate with its band, the CUSUM and the CUSUM of squares
@@ -7797,8 +7821,11 @@ def _rr_plots(m, out, table, table_name, rows, order_by, conf, window, weight, a
                                                                        + ([f'v = np.r_[({est})[{yfrom}:], ({lo})[{yfrom}:], ({hi})[{yfrom}:], {ref}]; pad = 0.08 * (v.max() - v.min())',
                                                                            'ax.set_ylim(v.min() - pad, v.max() + pad)   # the first estimates swing widely: the axis is made for the later ones'] if yfrom is not None else [])
                                                                        + [f'ax.set_xlabel({J(xlab)})', f'ax.set_ylabel({J(ylab)})', f'ax.set_title({J(title)})', 'plt.show()'])
-    rec = base + ['B = T @ rls.recursive_coefficients.filtered; C = np.einsum("ij,jkt,lk->ilt", T, rls.recursive_coefficients.filtered_cov, T)',
-                  f'z = stats.norm.ppf({1 - alpha / 2!r}); full = T @ fit.params.to_numpy()']
+    scaled = _rr_scaled(m)
+    U = 'U' if scaled else 'T'
+    rec = base + (['U = T * (sy / sx)   # back to the units of the data'] if scaled else []) + [
+        f'B = {U} @ rls.recursive_coefficients.filtered; C = np.einsum("ij,jkt,lk->ilt", {U}, rls.recursive_coefficients.filtered_cov, {U})',
+        f'z = stats.norm.ppf({1 - alpha / 2!r}); full = T @ fit.params.to_numpy()']
     npts = len(out['cusum']['x'])
     yfrom = min(npts - 1, max(2 * out['k'], round(0.05 * npts)))
     codes = {'recursive': []}
@@ -7851,9 +7878,12 @@ def _rr_code(m, table, table_name, rows, order_by, conf, window, weight):
     else:
         lines.append('o = np.arange(len(d))   # the rows in the order of the table')
     lines.append('X, y = fit.model.wexog[o], fit.model.wendog[o]' + ('   # times √w: the weighted fit as least squares' if weight else ''))
-    lines.append('rls = RecursiveLS(y, X).fit()')
+    scaled = _rr_scaled(m)
+    if scaled:
+        lines.append('sx, sy = np.sqrt((X ** 2).mean(axis=0)), np.sqrt((y ** 2).mean())   # the recursion loses its digits on numbers far from 1: scaled')
+    lines.append('rls = RecursiveLS(y / sy, X / sx).fit()' if scaled else 'rls = RecursiveLS(y, X).fit()')
     lines.append('d0 = max(rls.nobs_diffuse, rls.loglikelihood_burn); t = np.arange(d0 + 1, len(y) + 1)   # the rows after the start')
-    lines.append('print(rls.recursive_coefficients.filtered[:, d0:])   # the recursive estimates; the last are least squares\'')
+    lines.append('print(rls.recursive_coefficients.filtered[:, d0:]' + (' * (sy / sx)[:, None]' if scaled else '') + ')   # the recursive estimates; the last are least squares\'')
     if conf == 0.1:
         lines.append('a = 0.850; print(rls.cusum, a * np.sqrt(len(y) - d0) + 2 * a * (t - d0) / np.sqrt(len(y) - d0))   # CUSUM, its 10% bound')
     else:

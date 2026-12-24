@@ -29,6 +29,7 @@
   'use strict';
   const SM = root.SM;
   const { el, svg, fmt } = SM.util;
+  const { like, asIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const PT = () => SM.partition;
   const MORE = { label: 'Uplift', id: 'help-p-uplift' };
@@ -62,8 +63,8 @@
     return S;
   }
 
-  /* A mean, a rate or an uplift as the boxes and tables write it: a rate to 4 decimals, else 6 digits. */
-  const val = (S, v) => (S.binary ? fmt(v, { digits: 4 }) : sig(v));
+  /* A mean, a rate or an uplift as the boxes and tables write it: a rate to 4 decimals, else 6 digits (or a time). */
+  const val = (S, v) => (S.binary ? fmt(v, { digits: 4 }) : asIn(S.yc, v, { sig: 6 }));
   const treatColor = () => (SM.util.themeColors().dark ? '#ff7a6b' : '#c0392b');   // JMP's red line: the treatment
   const controlColor = () => SM.report.BASE;                                      // ... and its blue: the control
   const groupColor = (g) => (g === 1 ? treatColor() : controlColor());
@@ -143,7 +144,7 @@
   function summaryTable(ctx, S) {
     const { res } = S;
     const sets = res.summary.length > 1;
-    const cols = [sets ? { key: 'set', label: '', fmt: 'text' } : null, { key: 'rsquare', label: 'RSquare', digits: 3 }, { key: 'rmse', label: 'RMSE' },
+    const cols = [sets ? { key: 'set', label: '', fmt: 'text' } : null, { key: 'rsquare', label: 'RSquare', digits: 3 }, { key: 'rmse', label: 'RMSE', ...like(S.yc) },
       { key: 'n', label: 'N', fmt: 'int' }, { key: 'splits', label: 'Number of Splits', fmt: 'int' }, { key: 'aicc', label: 'AICc' }].filter(Boolean);
     return el('div', { class: 'sm-part-summary' }, ctx.rt({ columns: cols, rows: res.summary }, { key: 'summary', sortable: false, name: 'Uplift Summary' }));
   }
@@ -174,7 +175,7 @@
         const lo = edges[k], hi = edges[k + 1];
         const m = means(l, g);
         if (!S.binary) {
-          idx.forEach((i, q) => { xs.push(lo + ((q + 0.5) / idx.length) * (hi - lo)); ys.push(a.y[i]); rows.push(a.rows[i]); hov.push(`${hoverOf(i, l, g)}<br>${T(res.y)} ${sig(a.y[i])}`); });
+          idx.forEach((i, q) => { xs.push(lo + ((q + 0.5) / idx.length) * (hi - lo)); ys.push(a.y[i]); rows.push(a.rows[i]); hov.push(`${hoverOf(i, l, g)}<br>${T(res.y)} ${val(S, a.y[i])}`); });
         } else {
           // the bar is the part's rows of the level of interest (their share of the part is the rate): a selection of them shows over it
           bx.push((lo + hi) / 2); by.push(m); bw.push(Math.max(1e-6, hi - lo)); brows.push(idx.filter((i) => a.y[i] === 1).map((i) => a.rows[i])); bt.push(`leaf ${l + 1}, ${T(S.groupNames[g === 1 ? 0 : 1])}: rate ${val(S, m)}`);
@@ -215,7 +216,7 @@
     const G = { small: false, stats: o('splitStats', true) !== false, count: o('splitCount', true) !== false, TITLE: 20, ROW: 14, GAP: 14, VGAP: 28, PAD: 6 };
     const longest = Math.max(9, ...S.groupNames.map((g) => String(g).length));
     G.levelW = Math.max(60, Math.min(110, Math.round(6.3 * longest) + 8));
-    G.numW = 58;
+    G.numW = Math.max(58, 8 + Math.round(6.3 * Math.max(...S.res.nodes.flatMap((nd) => [nd.means[0], nd.means[1]].map((m) => val(S, m).length)))));
     G.cntW = G.count ? 46 : 0;
     G.BW = Math.max(184, 10 + G.levelW + G.numW + G.cntW);
     G.height = (nd) => G.TITLE + G.PAD + G.ROW * 3 + G.ROW * (G.stats ? (nd.split ? 3 : 2) : 1) + 6;
@@ -264,7 +265,7 @@
       if (ctx.opt('sortCands', false)) rows.sort((a, b) => (b.logworth ?? -1) - (a.logworth ?? -1));
       const what = nd.split ? `split by ${nd.split.column} (✓)` : S.cand === PT().nextLeaf(S.res) && (nd.cands || []).some((c) => c.best) ? 'the leaf the next Split takes; ✓ its best column' : 'a leaf; ✓ its best column';
       host.replaceChildren(
-        PT().wide(ctx.rt({ columns: [{ key: 'mark', label: '', fmt: 'cond', left: true }, { key: 'column', label: 'Term', fmt: 'text' }, { key: 'stat', label: stat }, { key: 'logworth', label: 'LogWorth', digits: 4 }, { key: 'gamma', label: 'Gamma' },
+        PT().wide(ctx.rt({ columns: [{ key: 'mark', label: '', fmt: 'cond', left: true }, { key: 'column', label: 'Term', fmt: 'text' }, { key: 'stat', label: stat }, { key: 'logworth', label: 'LogWorth', digits: 4 }, { key: 'gamma', label: 'Gamma', ...like(S.yc) },
           { key: 'split', label: 'Split', fmt: 'cond', left: true }, { key: 'other', label: 'Other Side', fmt: 'cond', left: true, hidden: true }], rows },
         { key: 'cands', caption: `${nd.label} (${fmt(nd.count)} rows): ${what}`, sortable: true, cellClass: (r) => (r.mark ? 'sm-part-best' : '') })),
         ctx.note(`For each column its best split of this node (a click on a node shows its candidates): the ${stat} of the split x treatment interaction ${S.binary ? 'in the logistic model (likelihood ratio)' : 'in the linear model'} of the response on the split, the treatment and the interaction; LogWorth, −log10 of its p-value adjusted for the number of ways the column can be cut; Gamma, the interaction's coefficient: the Split side's ${S.binary ? 'log odds ratio of the treatment less the other side\'s' : 'uplift less the other side\'s'}. A column with no split has none that leaves ${fmt(S.res.minsize)} rows, and rows of both groups, on each side.`));
@@ -282,10 +283,10 @@
     const [tn, cn] = S.groupNames;
     const valid = res.sets.includes('Validation'), test = res.sets.includes('Test');
     const cols = [{ key: 'leaf', label: 'Leaf', fmt: 'int' }, { key: 'label', label: 'Leaf Label', fmt: 'text' }, { key: 'rule', label: 'Rule', fmt: 'text' },
-      { key: 'm1', label: `${tn} ${what}`, digits: S.binary ? 4 : undefined }, { key: 'n1', label: `${tn} Count`, fmt: 'int' },
-      { key: 'm0', label: `${cn} ${what}`, digits: S.binary ? 4 : undefined }, { key: 'n0', label: `${cn} Count`, fmt: 'int' },
-      { key: 'diff', label: 'Trt Diff', digits: S.binary ? 4 : undefined }, { key: 't', label: 't Ratio', hidden: true },
-      valid ? { key: 'vdiff', label: 'Validation Trt Diff', digits: S.binary ? 4 : undefined } : null, test ? { key: 'tdiff', label: 'Test Trt Diff', digits: S.binary ? 4 : undefined, hidden: true } : null].filter(Boolean);
+      { key: 'm1', label: `${tn} ${what}`, digits: S.binary ? 4 : undefined, ...like(S.yc) }, { key: 'n1', label: `${tn} Count`, fmt: 'int' },
+      { key: 'm0', label: `${cn} ${what}`, digits: S.binary ? 4 : undefined, ...like(S.yc) }, { key: 'n0', label: `${cn} Count`, fmt: 'int' },
+      { key: 'diff', label: 'Trt Diff', digits: S.binary ? 4 : undefined, ...like(S.yc) }, { key: 't', label: 't Ratio', hidden: true },
+      valid ? { key: 'vdiff', label: 'Validation Trt Diff', digits: S.binary ? 4 : undefined, ...like(S.yc) } : null, test ? { key: 'tdiff', label: 'Test Trt Diff', digits: S.binary ? 4 : undefined, hidden: true, ...like(S.yc) } : null].filter(Boolean);
     const rows = res.leaves.map((lf) => ({ leaf: lf.number, label: lf.label, rule: lf.rule, m1: lf.means[1], n1: lf.counts[1], m0: lf.means[0], n0: lf.counts[0], diff: lf.diff, t: lf.t,
       vdiff: lf.validation ? lf.validation.diff : null, tdiff: lf.test ? lf.test.diff : null }));
     ob.add(PT().wide(ctx.rt({ columns: cols, rows }, { key: 'leafreport', caption: 'Uplift by Leaf' })),
@@ -318,7 +319,7 @@
     }
     ob.add(ctx.row(SM.report.withCode(ctx.plot(traces, { showlegend: valid, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, bargap: 0, margin: { l: 60, r: 12, t: valid ? 26 : 8, b: 42 },
       xaxis: { range: [0, 1], title: { text: 'Leaves by uplift (width: the share of the rows)' }, tickvals: order.map((_, i) => left[i] + share[i] / 2), ticktext: order.map((l) => String(l + 1)), zeroline: false },
-      yaxis: { title: { text: 'Uplift (Trt Diff)' }, zeroline: true } }, { width: 460, height: 300, title: 'Uplift graph', select: false }), blockOf(ctx, S, 'upliftgraph'))),
+      yaxis: { title: { text: 'Uplift (Trt Diff)' }, zeroline: true } }, { width: 460, height: 300, title: 'Uplift graph', select: false, ...SM.report.axesIn(S.yc, 'yaxis') }), blockOf(ctx, S, 'upliftgraph'))),
     ctx.note(`Each leaf's uplift, the largest first, as wide as its share of the training rows${valid ? '; the black line is the leaf\'s uplift on the validation rows, which shows whether the ordering holds on new rows' : ''}. A bar selects the leaf's training rows.`));
   }
 

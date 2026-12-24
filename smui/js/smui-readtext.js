@@ -22,20 +22,26 @@
      dates     the order of day, month and year: 31/12/2025 can only be one,
                01/02/2025 can be two
 
+   A time of day (08:30, 8:30:15, 8:30 am) is a number too, of seconds after
+   midnight, and its column has the format that shows it as a time.
+
    What can be read in two ways is not guessed at: a column of dates that
-   fits both orders stays text, and the remarks say so. Nor is anything
-   lost without a word: the lines around the table go into its notes, and
-   the cells of a column of numbers that hold a dash or an Excel error,
-   which are missing, are counted in the column's notes. Digits that are no
-   quantity stay text: codes with zeros in front (02139), and whole numbers
-   too long for a number to hold.
+   fits both orders stays text, and the remarks say so; and so does one of
+   1:10 and 2:30 alone, which may be hours and minutes, or minutes and
+   seconds, or one to ten. Nor is anything lost without a word: the lines
+   around the table go into its notes, and the cells of a column of numbers
+   that hold a dash or an Excel error, which are missing, are counted in the
+   column's notes. Digits that are no quantity stay text: codes with zeros
+   in front (02139), and whole numbers too long for a number to hold.
 
      SM.readText.decode(bytes, encoding)   -> { text, encoding }
      SM.readText.table(text, options)      -> what was read, below
      SM.readText.fromRows(rows, options)   the same, from rows of cells
-     SM.readText.column(texts, options)    a column of texts as numbers or
-                                           dates (Column Info), or null
+     SM.readText.column(texts, options)    a column of texts as numbers,
+                                           dates or times (Column Info), or
+                                           null
      SM.readText.date(text, order)         one date, as milliseconds or NaN
+     SM.readText.time(text)                one time, as seconds or NaN
      SM.readText.number(text, decimal)     one number; NaN for a missing
                                            one, null for what is none
 
@@ -404,6 +410,43 @@
     return o && o.order ? utc(partsAt(p, o.order), p.ms) : NaN;
   }
 
+  /* ---- times of day ------------------------------------------------------------ */
+  /* 08:30, 8:30 pm, 08:30:15.5 as seconds after midnight. With the seconds
+     written it may be a length of time as well, before midnight or of as
+     many hours as it has: -00:30:00, 25:30:00 (how files have them,
+     SM.util.timeText). Two numbers alone, 1:10, are hours and minutes where
+     the hour has two digits and is one of a day's (sure); else they may as
+     well be minutes and seconds, and way, 'hm' or 'ms', says which. */
+  const CLOCK = /^([-+−–]?)(\d{1,9}):([0-5]\d)(?::([0-5]\d|60)(?:[.,](\d+))?)?(?:\s*([ap])\.?\s?m\.?)?$/i;
+
+  /* A time's parts: { v, sure, sec, digits }, v its seconds after midnight,
+     sec whether it is written with seconds and digits their decimals; null
+     for what is no time. */
+  function timeParts(s, way = null) {
+    const c = s.charCodeAt(0);
+    if (!((c >= 48 && c <= 57) || c === 45 || c === 43 || c === 0x2212 || c === 0x2013)) return null;
+    const m = CLOCK.exec(s);
+    if (!m) return null;
+    const sec = m[4] != null, half = m[6];
+    let a = Number(m[2]);
+    const b = Number(m[3]);
+    if (half) {
+      if (a < 1 || a > 12 || m[1]) return null;
+      a = (a % 12) + (/p/i.test(half) ? 12 : 0);
+    } else if (!sec && m[1]) return null;
+    const day = a < 24 || (a === 24 && !b), short = !sec && !half;
+    if (short && way === 'ms') return { v: 60 * a + b, sure: true, sec: true, digits: 0 };
+    const v = Number(`${a * 3600 + b * 60 + Number(m[4] || 0)}${m[5] ? `.${m[5]}` : ''}`);
+    return { v: /[-−–]/.test(m[1]) ? -v : v, sure: !short || way === 'hm' || (m[2].length === 2 && day), long: short && !day, sec, digits: (m[5] || '').length };
+  }
+
+  /* One time by itself: 8:30 is half past eight, but 45:30 may be hours or
+     minutes, and is none. NaN for what is no time. */
+  function time(s) {
+    const p = timeParts(String(s == null ? '' : s).trim());
+    return p && !p.long ? p.v : NaN;
+  }
+
   /* ---- a column of texts ------------------------------------------------------ */
   const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
@@ -423,37 +466,41 @@
     return n > 0 && (long || (zero && same && len >= 4));
   }
 
-  /* A column of texts as numbers, or as dates: { values, format, note,
-     order }, null when it is neither, or { either, of, sample } when it can
-     be read in two ways: its dates (of 'dates', either the orders), or,
+  /* A column of texts as numbers, dates or times: { values, format, note,
+     order }, null when it is none of them, or { either, of, sample } when it
+     can be read in two ways: its dates (of 'dates', either the orders);
      without a decimal mark given, numbers that are all digits in threes
-     after one comma (of 'decimal'): 1,234. loose: what is no number is
-     missing, and counted in left, as Column Info makes a text column
-     numeric (the kind most cells have: numbers or dates); without it every
-     cell must be one. */
-  function column(texts, { decimal = null, dates = null, loose = false } = {}) {
+     after one comma (of 'decimal'): 1,234; and without a word on the times,
+     those that are two numbers which may be hours and minutes or minutes
+     and seconds in every cell, or no hours of a day in one (of 'times'):
+     1:10, 45:30. dates 'text' leaves dates and times as they are. loose:
+     what is no number is missing, and counted in left, as Column Info makes
+     a text column numeric (the kind most cells have: numbers, dates or
+     times); without it every cell must be one. */
+  function column(texts, { decimal = null, dates = null, times = null, loose = false } = {}) {
     const raw = texts.map((s) => (s == null ? '' : String(s).trim()));
     const found = decimal ? null : marksIn(raw);
     const mark = decimal || (found.comma && !found.point ? 'comma' : 'point');
-    let any = 0, nums = 0, percents = 0, none = 0, days = 0;
-    const parts = new Array(raw.length);
-    let wantNum = true, wantDate = dates !== 'text';
+    let any = 0, nums = 0, percents = 0, none = 0, days = 0, clocks = 0;
+    const parts = new Array(raw.length);        // of the dates and the times
+    let wantNum = true, wantDate = dates !== 'text', wantTime = dates !== 'text';
     for (let i = 0; i < raw.length; i++) {
       const s = raw[i];
       if (missing(s) || NO_DATE.test(s)) continue;
       any++;
       if (NO_VALUE.test(s)) { none++; continue; }
       if (wantNum) {
-        if (cellNumber(s, mark) !== null) { nums++; if (s.endsWith('%')) percents++; if (!loose) wantDate = false; } else if (!loose) wantNum = false;
+        if (cellNumber(s, mark) !== null) { nums++; if (s.endsWith('%')) percents++; if (!loose) wantDate = wantTime = false; } else if (!loose) wantNum = false;
       }
-      if (wantDate) { const p = dateParts(s); if (p) { parts[i] = p; days++; if (!loose) wantNum = false; } else if (!loose) wantDate = false; }
-      if (!wantNum && !wantDate) return null;
+      if (wantDate) { const p = dateParts(s); if (p) { parts[i] = p; days++; if (!loose) wantNum = wantTime = false; } else if (!loose) wantDate = false; }
+      if (wantTime) { const p = timeParts(s, times); if (p) { parts[i] = p; clocks++; if (!loose) wantNum = wantDate = false; } else if (!loose) wantTime = false; }
+      if (!wantNum && !wantDate && !wantTime) return null;
     }
     const some = any - none;      // the cells that say something
     if (!some) return null;
     if (none > some && !loose) return null;       // mostly dashes: no column of numbers
     const marks = none ? `${plural(none, 'cell', 'cells')} with ${[...new Set(raw.filter((s) => NO_VALUE.test(s) && !missing(s)))].slice(0, 4).join(' or ')} ${none === 1 ? 'is' : 'are'} missing` : '';
-    if (nums && (loose ? nums >= days : nums === some && (!percents || percents === some))) {
+    if (nums && (loose ? nums >= days && nums >= clocks : nums === some && (!percents || percents === some))) {
       if (!loose && codeLike(raw)) return null;
       if (found && found.either && !found.comma && !found.point) return { either: ['point', 'comma'], of: 'decimal', sample: raw.find((s) => COMMA_THREE.test(bare(s).replace(GAPS, ''))) };
       const percent = percents > 0 && percents === nums;
@@ -467,15 +514,28 @@
       });
       return { values, format: percent ? { kind: 'percent' } : null, note: marks, threes, left, decimal: mark };
     }
+    if (clocks && (loose ? clocks > days : clocks === some)) {
+      const got = parts.filter((p) => p && !p.orders);
+      const doubt = got.some((p) => p.long && !p.sure) || !got.some((p) => p.sure);
+      if (doubt) return { either: ['hm', 'ms'], of: 'times', sample: raw.find((s, i) => parts[i] && !parts[i].orders && !parts[i].sure) };
+      let left = 0;
+      const values = raw.map((s, i) => {
+        if (missing(s) || NO_VALUE.test(s) || NO_DATE.test(s)) return NaN;
+        if (!parts[i] || parts[i].orders) { left++; return NaN; }
+        return parts[i].v;
+      });
+      const sec = got.some((p) => p.sec);
+      return { values, format: sec ? { kind: 'time', digits: Math.min(6, got.reduce((d, p) => Math.max(d, p.digits), 0)) } : { kind: 'time', short: true }, note: marks, left };
+    }
     if (days && (loose ? true : days === some)) {
-      const got = parts.filter(Boolean);
+      const got = parts.filter((p) => p && p.orders);
       let o = dates && dates !== 'auto' ? { order: dates } : orderOf(got);
       if (!o) { if (!loose) return null; o = { order: ORDERS.map((k) => [got.filter((p) => partsAt(p, k)).length, k]).sort((a, b) => b[0] - a[0])[0][1] }; }
-      if (!o.order) return { either: o.either, of: 'dates', sample: raw.find((s, i) => parts[i] && !parts[i].orders.any) };
+      if (!o.order) return { either: o.either, of: 'dates', sample: raw.find((s, i) => parts[i] && parts[i].orders && !parts[i].orders.any) };
       let left = 0, timed = false;
       const values = raw.map((s, i) => {
         if (missing(s) || NO_VALUE.test(s) || NO_DATE.test(s)) return NaN;
-        const at = parts[i] && partsAt(parts[i], o.order);
+        const at = parts[i] && parts[i].orders && partsAt(parts[i], o.order);
         if (!at) { left++; return NaN; }
         if (parts[i].timed) timed = true;
         return utc(at, parts[i].ms);
@@ -489,8 +549,8 @@
 
   /* ---- where the table starts ------------------------------------------------- */
   const cellsOf = (row) => row.map((v) => String(v == null ? '' : v).trim());
-  // what a cell holds: 'n' a number, 'd' a date, '' neither
-  const kindOf = (s) => (s === '' || missing(s) ? '' : cellNumber(s, 'comma') !== null || cellNumber(s, 'point') !== null ? 'n' : dateParts(s) !== null ? 'd' : '');
+  // what a cell holds: 'n' a number, 'd' a date or a time, '' neither
+  const kindOf = (s) => (s === '' || missing(s) ? '' : cellNumber(s, 'comma') !== null || cellNumber(s, 'point') !== null ? 'n' : dateParts(s) !== null || timeParts(s) !== null ? 'd' : '');
   const typed = (s) => kindOf(s) !== '';
   const allText = (cells) => cells.some((s) => s !== '') && !cells.some(typed);
   const isComment = (cells) => /^(#|%|\/\/)/.test(cells[0] || '') && !typed(cells[0].replace(/^[#%/]+\s*/, ''));
@@ -646,7 +706,7 @@
   }
 
   /* Whether the row under the names holds units: short texts, each over a
-     column that is all numbers or dates from there on, and under a name.
+     column that is all numbers, dates or times from there on, and under a name.
      Over a column of text there is nothing, a dash or something in
      brackets: another text there is a value, and the row a row of values
      with some of its numbers unknown. */
@@ -740,10 +800,10 @@
     const lines = head.split(/\r\n|\n|\r/).filter((l) => l.trim());
     if (!lines.length) return { d: '\t', start: 0 };
     if (copied && text.includes('\t')) return { d: '\t', start: 0 };
-    // one number, or one date, on each line is one column, whatever stands in
-    // it; in a file, where the first line has no separator in it either (1,2
-    // over 3,4 are two columns there)
-    const one = (l) => ONE_NUMBER.test(l.trim()) || dateParts(l.trim()) !== null;
+    // one number, one date or one time on each line is one column, whatever
+    // stands in it; in a file, where the first line has no separator in it
+    // either (1,2 over 3,4 are two columns there)
+    const one = (l) => ONE_NUMBER.test(l.trim()) || dateParts(l.trim()) !== null || timeParts(l.trim()) !== null;
     if (copied ? lines.every(one) : lines.length > 1 && !/[;|,\t]/.test(lines[0]) && lines.slice(1).every(one)) return { d: '\t', start: 0 };
     let best = null, points = 0;
     for (const d of DELIMITERS) {
@@ -778,6 +838,7 @@
 
   /* ---- rows to columns --------------------------------------------------------------------- */
   const DATE_WORD = { dmy: 'day, month, year', mdy: 'month, day, year', ymd: 'year, month, day' };
+  const TIME_WORD = { hm: 'hours and minutes', ms: 'minutes and seconds' };
 
   /* Rows of cells as columns. header, units, decimal and dates are 'auto'
      or the choice made (decimal also 'each': every column by its own cells,
@@ -840,12 +901,12 @@
       const again = order && c.got.either.includes(order) ? column(c.texts, { decimal: mark, dates: order }) : null;
       if (again && again.values) c.got = again; else { c.open = c.got; c.got = null; unread.push(c); }
     }
-    for (const of of ['dates', 'decimal']) {
+    for (const of of ['dates', 'times', 'decimal']) {
       const list = unread.filter((c) => c.open.of === of);
       if (!list.length) continue;
       const { sample, either } = list[0].open;
-      const ways = of === 'dates' ? either.map((o) => DATE_WORD[o]) : either.map((o) => String(number(sample, o)));
-      remarks.push(`${list.length === 1 ? 'column' : 'columns'} ${list.slice(0, 3).map((c) => c.name).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''}: ${sample} can be read as ${ways.join(' or as ')}, so ${list.length === 1 ? 'it stays' : 'they stay'} text (Cols > Column Info makes ${of === 'dates' ? 'dates' : 'numbers'} of ${list.length === 1 ? 'it' : 'them'})`);
+      const ways = of === 'decimal' ? either.map((o) => String(number(sample, o))) : either.map((o) => (DATE_WORD[o] || TIME_WORD[o]));
+      remarks.push(`${list.length === 1 ? 'column' : 'columns'} ${list.slice(0, 3).map((c) => c.name).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''}: ${sample} can be read as ${ways.join(' or as ')}, so ${list.length === 1 ? 'it stays' : 'they stay'} text (Cols > Column Info makes ${of === 'decimal' ? 'numbers' : of} of ${list.length === 1 ? 'it' : 'them'})`);
     }
     const threes = cols.find((c) => c.got && c.got.threes);
     if (threes) remarks.push(`column ${threes.name}: ${threes.got.threes[0]} is read as ${threes.got.threes[1]}`);
@@ -950,7 +1011,7 @@
   const rowsNote = (rows) => noteOf(rows.map((r) => cellsOf(r).filter((v) => v !== '').join('; ')), ';');
 
   SM.readText = Object.freeze({
-    decode, table, fromRows, column, date, number, namesFirst, unitsUnder, parseRows, blankRows, shapeOf, orderOf, dateParts, rowsNote, aroundRemark,
-    ENCODINGS, DATE_WORD, HEAD_LINES,
+    decode, table, fromRows, column, date, time, number, namesFirst, unitsUnder, parseRows, blankRows, shapeOf, orderOf, dateParts, rowsNote, aroundRemark,
+    ENCODINGS, DATE_WORD, TIME_WORD, HEAD_LINES,
   });
 }(typeof self !== 'undefined' ? self : this));

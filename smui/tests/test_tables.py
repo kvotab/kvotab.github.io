@@ -18,6 +18,7 @@ Clustering against scipy's Ward dendrograms, and its code.
     python3 smui/tests/test_tables.py
 """
 import math
+import re
 import sys
 
 import numpy as np
@@ -378,8 +379,31 @@ rser = call('tables.run_script', table=tid, code='result = df["x"].describe()')
 check('a Series result becomes a table with its index', [c['name'] for c in rser['result']['columns']], ['index', 'x'])
 rdt = call('tables.run_script', table=tid, code='result = pd.DataFrame({"when": pd.to_datetime(["2024-02-29", None]), "ok": [True, False]})')
 check('datetimes become milliseconds with a date format, booleans 0/1', (rdt['result']['columns'][0]['values'][0], rdt['result']['columns'][0].get('format'), rdt['result']['columns'][1]['values']), (1709164800000.0, {'kind': 'datetime'}, [1.0, 0.0]))
+rtd = call('tables.run_script', table=tid, code='result = pd.DataFrame({"at": pd.to_timedelta(["08:30:00", None]), "took": pd.to_timedelta([0.5, 2], unit="s")})')
+check('timedeltas become seconds, shown as times when any is a minute or longer', [(c['values'], c.get('format'), c.get('notes')) for c in rtd['result']['columns']],
+      [([30600, None], {'kind': 'time', 'short': True}, None), ([0.5, 2], None, 'seconds')])
 rwarn = call('tables.run_script', table=tid, code='import warnings\nwarnings.warn("careful")')
 check('warnings come back', any('careful' in w for w in rwarn.get('warnings', [])), True)
+
+# ---- times of day (seconds after midnight): text of them as 08:30:00, names from them as their cells show them
+from smui import data as _data  # noqa: E402
+from smui.util import time_text as _time_text  # noqa: E402
+
+tclock = table({'at': [30600, 30600, 61200.5, None], 'who': ['a', 'b', 'a', 'b'], 'said': ['x', None, 'z', 'w'], 'n': [1, 2, 3, 4]})
+twith = table({'k': ['08:30:00', '17:00:00.5'], 'v': [10, 20], 'said': [36000, 39600]})
+for t_, c_ in ((tclock, 'at'), (twith, 'said')):
+    _data.TABLES[t_]['meta'][c_]['format'] = {'kind': 'time', 'short': True}
+cols_of = lambda r_: {c['name']: c['values'] for c in r_['columns']}  # noqa: E731
+check('Stack: times among texts as exact text', cols_of(call('tables.stack', table=tclock, columns=['at', 'said']))['Data'], ['08:30:00', 'x', '08:30:00', None, '17:00:00.5', 'z', None, 'w'])
+check('Split: a level that is a time names its column as the cells show it', cols_of(call('tables.split', table=tclock, split_by='at', columns=['n'], group=['who'])), {'who': ['a', 'b'], '08:30': [1, 2], '17:00': [3, None]})
+check('... beside the column\'s name when there are more', [c['name'] for c in call('tables.split', table=tclock, split_by='at', columns=['n', 'said'], group=['who'])['columns']], ['who', 'n 08:30', 'n 17:00', 'said 08:30', 'said 17:00'])
+check('Transpose: a label that is a time, and times among texts', cols_of(call('tables.transpose', table=tclock, columns=['at', 'said'], label='at')),
+      {'Label': ['at', 'said'], '08:30': ['08:30:00', 'x'], '08:30 2': ['08:30:00', None], '17:00': ['17:00:00.5', 'z'], '.': [None, 'w']})
+check('Summary: a subgroup of times', [c['name'] for c in call('tables.summary', table=tclock, subgroup=['at'], group=['who'], columns=['n'], stats=['Mean'])['columns']], ['who', 'N Rows', 'Mean(n, 08:30)', 'Mean(n, 17:00)', 'Mean(n, .)'])
+rj = cols_of(call('tables.join', table=tclock, with_table=twith, match=[['at', 'k']], how='inner'))
+check('Join: a time matches the text of it', (rj['n'], rj['v']), ([1, 2, 3], [10, 10, 20]))
+ru = {c['name']: c['values'] for c in call('tables.update', table=tclock, with_table=twith, match=[['at', 'k']], replace=['said'])['update']}
+check('Update: times into a text column, as text', ru, {'said': ['10:00:00', '10:00:00', '11:00:00', 'w']})
 
 # ---- the reports' code keeps the report's rows (a By group, rows excluded) and gives its numbers -------------
 import contextlib  # noqa: E402
@@ -490,7 +514,23 @@ if 't' in ns:
     figs = [plt.figure(n) for n in plt.get_fignums()]
     bars = [b.get_width() for ax in figs[-1].axes for b in ax.patches]
     close('... draws the cells as bars: every cell of the table', sorted(bars), sorted(v for line in bt['values'] for v in line))
+    check('... each column of cells on a scale of its own: its longest bar fills at least four fifths of its panel', [max(b.get_width() for b in ax.patches) > 0.8 * ax.get_xlim()[1] for ax in figs[-1].axes], [True] * len(bt['cols']))
     plt.close('all')
+# a column of times: the statistics that are times on axes of times, the counts and the variance on plain ones
+at_ = np.round(np.random.default_rng(3).uniform(28800, 61200, 40) / 60) * 60
+tat = table({'at': at_, 'g': ['a', 'b'] * 20})
+_data.TABLES[tat]['meta']['at']['format'] = {'kind': 'time', 'short': True}
+pd.DataFrame({'at': [_time_text(v) for v in at_], 'g': ['a', 'b'] * 20}).to_csv(os.path.join(work_t, 'data.csv'), index=False)
+bt = call('tables.tabulate', table=tat, row_chains=[['g']], analysis=['at'], stats=['N', 'Mean', 'Variance', 'Sum'], chart=True)
+ns = code_vars(bt['chart_code'], 'Tabulate Show Chart of a column of times')
+if 't' in ns:
+    fig = plt.figure(plt.get_fignums()[-1])
+    fig.canvas.draw()
+    says = {ax.get_title(): [s.get_text() for s in ax.get_xticklabels()] for ax in fig.axes}
+    check('... the axes of its mean and its sum are times, those of the count and the variance numbers', {k.split(',')[0]: bool(v) and all(re.fullmatch(r'−?\d\d+:\d\d', s) for s in v) for k, v in says.items()}, {'count': False, 'mean': True, 'var': False, 'sum': True})
+    close('... and its bars the table\'s cells', sorted(b.get_width() for ax in fig.axes for b in ax.patches), sorted(v for line in bt['values'] for v in line))
+    plt.close('all')
+check('Show Chart of a count alone: no axis of times', 'clock' in call('tables.tabulate', table=tat, row_chains=[['g']], analysis=['at'], stats=['N'], chart=True)['chart_code'], False)
 df.to_csv(os.path.join(work_t, 'data.csv'), index=False)
 
 # ---- Explore Missing Values: SVD imputation -------------------------------------------------------------

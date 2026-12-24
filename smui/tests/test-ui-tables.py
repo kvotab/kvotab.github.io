@@ -1133,7 +1133,7 @@ async def wp5(page):
       return out;
     """, 'New Formula Column: Date Time, Lag Multiple, Moving Average, Scale Offset')
     if r:
-        check('Date Time: Year, Quarter, Month, Month Abbr., Day, Day of Week, Hour, Year Quarter, Year Month', r['labels'], ['Year', 'Quarter', 'Month', 'Month Abbr.', 'Day', 'Day of Week', 'Hour', 'Year Quarter', 'Year Month'])
+        check('Date Time: Year, Quarter, Month, Month Abbr., Day, Day of Week, Time of Day, Hour, Minute, Decimal Hours, Year Quarter, Year Month', r['labels'], ['Year', 'Quarter', 'Month', 'Month Abbr.', 'Day', 'Day of Week', 'Time of Day', 'Hour', 'Minute', 'Decimal Hours', 'Year Quarter', 'Year Month'])
         check('Month Abbr.: nominal, Jan to Dec in the calendar\'s order', r['ab'], ['nominal', ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], True, ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']])
         check('Year Quarter: ordinal text, 2016 Q1', r['yq'], ['ordinal', True, '2016 Q1'])
         check('Year Month: ordinal text, as 2016-01', r['ym'], ['ordinal', True])
@@ -1331,7 +1331,7 @@ async def wp5(page):
       const read = () => { const tbl = rep.body.querySelector('table.smt-table'); return [...tbl.querySelectorAll('tbody tr')].map((tr) => [...tr.children].map((c) => c.textContent)); };
       const rows1 = read();
       // the bins by hand: Make Binning Column's equal widths
-      const b = SM.tables.binCuts(h.values, { method: 'width', k: 5 });
+      const b = SM.tables.binCuts(h, { method: 'width', k: 5 });
       const hv = h.values, wv = w.values;
       const bin = (x) => { let i = 0; while (i < b.cuts.length && x >= b.cuts[i]) i++; return i; };
       const want = []; for (let i = 0; i <= b.cuts.length; i++) { const ws = wv.filter((_, k) => Number.isFinite(hv[k]) && bin(hv[k]) === i && Number.isFinite(wv[k])); if (ws.length) want.push([String(ws.length), ws.reduce((x, y) => x + y, 0) / ws.length]); }

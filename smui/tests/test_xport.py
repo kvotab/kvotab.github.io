@@ -39,7 +39,7 @@ WANT = [
     {'name': 'X', 'dataType': 'numeric', 'values': [0, -118.625, None], 'notes': 'Concentration'},
     {'name': 'D', 'dataType': 'numeric', 'format': {'kind': 'date'}, 'values': [(24107 - 3653) * 86400000, None, (-400000 - 3653) * 86400000]},
     {'name': 'T', 'dataType': 'numeric', 'format': {'kind': 'datetime'}, 'values': [(2082880200 - 315619200) * 1000, -315619200000, None], 'notes': 'Taken'},
-    {'name': 'C', 'dataType': 'numeric', 'values': [30600, 0, None], 'notes': 'Begun\nA time, in seconds (TIME in SAS)'}]
+    {'name': 'C', 'dataType': 'numeric', 'format': {'kind': 'time', 'short': True}, 'values': [30600, 0, None], 'notes': 'Begun'}]
 for version in (5, 8):
     for encoding in ('utf-8', 'cp1252'):
         r = read(xpt(('PROV', 'Ett försök', COLS), encoding=encoding, version=version))
@@ -54,6 +54,14 @@ r = read(xpt(('T', '', [('WHEN', long, 'NLDATMYMDW', 'n', [315619200]), ('X', 'k
 check('... and a display format with a long name', [(c['name'], c['notes'], c.get('format'), c['values']) for c in r[0]['columns']], [('WHEN', long, {'kind': 'datetime'}, [0]), ('X', 'kort', None, [2])])
 r = read(xpt(('A', '', [('X', 'å' * 30, '', 'n', [1])])))
 check('version 5 cuts a label at forty bytes: what is left of a letter does not make a mess of all the others', r[0]['columns'][0]['notes'], 'å' * 20)
+
+# times: seconds, shown as times, with the seconds and decimals that they have
+times = lambda fmt, values: [(c.get('format'), c['values']) for c in read(xpt(('A', '', [('T', '', fmt, 'n', values)])))[0]['columns']][0]  # noqa: E731
+check('times with seconds, with tenths, over a day long', [times('TIME', v)[0] for v in ([30600, 30605], [30600.5, None], [90000, 60])],
+      [{'kind': 'time', 'digits': 0}, {'kind': 'time', 'digits': 1}, {'kind': 'time', 'short': True}])
+check('HHMM. shows a time, and so does TOD. when no value is past the first day', [times(f, [30600, None]) for f in ('HHMM', 'TOD')], [({'kind': 'time', 'short': True}, [30600, None])] * 2)
+check('... else the time of a date and time, which stays one', times('TOD', [2082880200, 0]), ({'kind': 'datetime'}, [(2082880200 - 315619200) * 1000, -315619200000]))
+check('... a column of nothing says nothing of times', times('TOD', [None, None]), ({'kind': 'datetime'}, [None, None]))
 
 # numbers
 values = [1.0, -1.0, 0.1, 1 / 3, 1e-70, -7.2e75, 123456789.125, 2.0 ** 52 + 1]

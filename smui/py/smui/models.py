@@ -650,7 +650,10 @@ def new_rows(d, di, tid, where=None, rows=None, extra=()):
     import patsy
     cols = design_columns(d)
     extra = [c for c in dict.fromkeys(extra) if c and c not in cols]
-    fr = data.frame(tid, cols + extra, rows, dropna=False)
+    if cols or extra:
+        fr = data.frame(tid, cols + extra, rows, dropna=False)
+    else:   # the intercept alone: every row, no column
+        fr = pd.DataFrame(index=np.arange(data.TABLES[tid]['n']) if rows is None else np.asarray(rows, dtype=int))
     if rows is None:
         fr = fr[group_mask(tid, where)]
     ok = np.ones(len(fr), dtype=bool)

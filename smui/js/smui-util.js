@@ -72,6 +72,76 @@
     return `${(100 * x).toFixed(digits)}%`;
   }
 
+  /* ---- times of day --------------------------------------------------------
+     A time is a number of seconds after midnight, 30600 for 08:30, as SPSS,
+     SAS and pandas count it, and a column's format only shows it as one:
+     { kind: 'time', digits, short }, hh:mm:ss with so many decimals, or hh:mm
+     when short. The hours go on past 24 (25:30:00, a length of time), and
+     what lies before midnight has a minus sign. What there is no room for is
+     cut off, as on a clock: 08:59:59.7 is 08:59:59. */
+  const MOST_SECONDS = 1e9;          // some thirty years: a larger number is no time, and shown as the number it is
+  const two = (n) => String(n).padStart(2, '0');
+  const isTime = (format) => !!format && format.kind === 'time';
+
+  function fmtTime(v, { digits = 0, short = false } = {}) {
+    if (typeof v !== 'number' || !(Math.abs(v) < MOST_SECONDS)) return fmt(v);
+    // (by the millionth of a second: 30600 may come as 30599.9999999999)
+    const us = Math.round(Math.abs(v) * 1e6), s = Math.floor(us / 1e6), d = short ? 0 : Math.max(0, Math.min(6, Math.round(digits) || 0));
+    const t = `${two(Math.floor(s / 3600))}:${two(Math.floor(s / 60) % 60)}${short ? '' : `:${two(s % 60)}`}${d ? `.${String(us % 1e6).padStart(6, '0').slice(0, d)}` : ''}`;
+    return v < 0 && /[1-9]/.test(t) ? `−${t}` : t;
+  }
+
+  /* How a column of times is best shown, by its values: hh:mm when all are
+     whole minutes, else with the seconds, and as many decimals of them as
+     the values have, three at most. Statistics of a column of times, such as
+     the means of its groups, have one digit more than that column (of) shows. */
+  function timeFormat(values, of = null) {
+    let short = true, digits = 0;
+    const most = of && values.some((v) => Math.abs(v) >= 60) ? (of.short ? 0 : Math.min(3, (of.digits || 0) + 1)) : 3;
+    for (const v of values) {
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      const us = Math.round(Math.abs(v) * 1e6);
+      if (us % 6e7 === 0) continue;
+      short = false;
+      if (us % 1e6) digits = Math.max(digits, us % 1e5 === 0 ? 1 : us % 1e4 === 0 ? 2 : 3);
+      if (digits === 3) break;
+    }
+    return short ? { kind: 'time', short: true } : { kind: 'time', digits: Math.min(digits, most) };
+  }
+
+  /* v to so many decimals (six at most), and just half way to the even one,
+     30622.5 to 30622: as Python rounds, so that the code a report gives
+     writes what the report shows. The mean of eight whole minutes is half way
+     between two seconds as often as not. */
+  function roundEven(v, digits) {
+    const k = Math.abs(v) * 10 ** digits, n = Math.floor(k);
+    const half = k - n === 0.5 && /^50*$/.test(Math.abs(v).toFixed(100).split('.')[1].slice(digits));   // (all its digits: 1.115 is a little less than its name)
+    return half ? Math.sign(v) * (n + n % 2) / 10 ** digits : Number(v.toFixed(digits));
+  }
+
+  /* A time among a report's numbers, such as a mean: rounded, a digit finer
+     than its column shows its times (the mean of 08:30 and 08:31 is
+     08:30:30), and to three digits at least (a difference of 00:00:00.0125). */
+  function fmtTimeStat(v, format) {
+    if (typeof v !== 'number' || !(Math.abs(v) < MOST_SECONDS)) return fmt(v);
+    const { short = false, digits = 0 } = isTime(format) ? format : {}, a = Math.abs(v);
+    const most = Math.min(6, Math.max(short ? 0 : digits + 1, a > 0 && a < 100 ? 2 - Math.floor(Math.log10(a)) : 0));
+    const x = roundEven(v, most), us = Math.round(Math.abs(x) * 1e6);
+    if (short && us % 6e7 === 0) return fmtTime(x, { short });
+    return fmtTime(x, { digits: Math.max(short ? 0 : digits, us % 1e6 ? String(us % 1e6).padStart(6, '0').replace(/0+$/, '').length : 0) });
+  }
+
+  /* A time with all its digits and a plain minus sign, as files and copied
+     cells have it: 08:30:00, 08:30:00.25, -00:30:00. Always with the
+     seconds, without which a length of time and pandas cannot be read; read
+     back (SM.readText.time) it is the same number. */
+  function timeText(v) {
+    if (typeof v !== 'number' || !(Math.abs(v) < MOST_SECONDS)) return String(v);
+    const [, whole, part = '', e = '0'] = /^(\d+)(?:\.(\d+))?(?:e([-+]\d+))?$/.exec(String(Math.abs(v)));
+    const k = Number(e), s = k < 0 ? 0 : Number(whole), frac = k < 0 ? `${'0'.repeat(-k - whole.length)}${whole}${part}` : part;
+    return `${v < 0 ? '-' : ''}${two(Math.floor(s / 3600))}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}${frac ? `.${frac}` : ''}`;
+  }
+
   /* ---- DOM, text nodes only ------------------------------------------------ */
   // An iPhone's pad of digits has no minus sign, nor an e: where a number of any kind is typed (inputmode decimal), it shows its whole keyboard.
   const SIGNLESS = /iPhone|iPod/.test((root.navigator && root.navigator.userAgent) || '');
@@ -338,7 +408,7 @@
   }
 
   SM.util = Object.freeze({
-    Emitter, fmt, fmtP, fmtPct, el, svg, typeIcon, TYPE_LABEL, rng, uid, debounce, download, pyStr, pyNum, pyLit, pyJson, inches, escRe, escHtml, int, rgba, oneLine, q, quantileSorted,
+    Emitter, fmt, fmtP, fmtPct, isTime, fmtTime, fmtTimeStat, timeFormat, timeText, el, svg, typeIcon, TYPE_LABEL, rng, uid, debounce, download, pyStr, pyNum, pyLit, pyJson, inches, escRe, escHtml, int, rgba, oneLine, q, quantileSorted,
     themeColors, PALETTE, colorOf, ramp, qnorm, pnorm, ranks, listClick, listKeys, shifted,
   });
 }(typeof self !== 'undefined' ? self : this));

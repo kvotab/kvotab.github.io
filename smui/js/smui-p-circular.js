@@ -16,7 +16,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, PALETTE } = SM.util;
-  const { withCode } = SM.report;
+  const { withCode, like, asIn } = SM.report;
   const { isMissing } = SM.table;
 
   const UNITS = [['degrees', 'Degrees (0 to 360)'], ['radians', 'Radians (0 to 2π)'], ['clock', 'Clock (the period below: 24 hours, 7 days, 12 months)']];
@@ -24,25 +24,33 @@
   const RED = '#b0413e';
   const TAU = 2 * Math.PI;
 
-  /* The units of the report: the full circle P in the columns' units. */
-  function settings(ctx) {
-    const units = ctx.opt('units', 'degrees');
+  const isClock = (col) => !!(col && col.isNumeric && SM.util.isTime(col.format));
+
+  /* The units of the report, and of one of its columns: the full circle P in
+     them. A column of times of day is by itself on a clock of 24 hours, in
+     the seconds that it holds. */
+  function settings(ctx, col = null) {
+    const time = isClock(col) ? col : null, units = time ? 'clock' : ctx.opt('units', 'degrees');
     const per = Number(ctx.opt('period', 24));
-    const P = units === 'degrees' ? 360 : units === 'radians' ? TAU : (per > 0 ? per : 24);
+    const P = units === 'degrees' ? 360 : units === 'radians' ? TAU : time ? 86400 : (per > 0 ? per : 24);
     const zero = ctx.opt('zero', 'auto');
     const compass = zero === 'compass' || (zero === 'auto' && units !== 'radians');
-    return { units, P, compass, payload: { units, period: units === 'clock' ? P : null } };
+    return { units, P, compass, time, payload: { units, period: units === 'clock' ? P : null } };
   }
+
+  // The units of an X of angles, for the backend.
+  const xUnits = (Sx) => ({ x_units: Sx.payload.units, x_period: Sx.payload.period });
 
   const frac = (v, P) => { const f = (v % P) / P; return f < 0 ? f + 1 : f; };
   /* An angle, a fraction of the circle, as a point at radius r. */
   const xy = (f, r, compass) => (compass ? [r * Math.sin(TAU * f), r * Math.cos(TAU * f)] : [r * Math.cos(TAU * f), r * Math.sin(TAU * f)]);
-  const unitText = (S, v) => (v == null ? '.' : S.units === 'degrees' ? `${fmt(v)}°` : S.units === 'radians' ? `${fmt(v)} rad` : fmt(v));
+  const unitText = (S, v) => (v == null ? '.' : S.time ? asIn(S.time, v) : S.units === 'degrees' ? `${fmt(v)}°` : S.units === 'radians' ? `${fmt(v)} rad` : fmt(v));
 
   /* The labels around the circle: [fraction, text]. */
   function ticks(S) {
     if (S.units === 'degrees') return [0, 45, 90, 135, 180, 225, 270, 315].map((d) => [d / 360, `${d}°`]);
     if (S.units === 'radians') return ['0', 'π/4', 'π/2', '3π/4', 'π', '5π/4', '3π/2', '7π/4'].map((t, i) => [i / 8, t]);
+    if (S.time) return Array.from({ length: 8 }, (_, i) => [i / 8, SM.util.fmtTime(i * 10800, { short: true })]);
     const P = S.P;
     if (Number.isInteger(P) && P <= 12) return Array.from({ length: P }, (_, i) => [i / P, String(i)]);
     if (Number.isInteger(P) && P <= 48) {
@@ -98,6 +106,7 @@
       hovertext: counts.map((c, j) => `${unitText(S, j * w)} to ${unitText(S, (j + 1) * w)}: ${fmt(c)}`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Rose',
     }];
     const top = Math.max(...counts.map(rOf), 1e-9);
+    const side = S.time ? 46 : 34;   // a time such as 18:00 needs more room beside the circle than 270°
     if (vm && vm.curve) {
       // the fitted density as counts per bin, on the same radius scale
       const n = sum ? sum.n : A.vals.length;
@@ -110,8 +119,8 @@
     }
     return ctx.plot(traces, {
       polar: { ...polarAxes(S), radialaxis: { ...polarAxes(S).radialaxis, range: [0, top * 1.04] } },
-      xaxis: { visible: false }, yaxis: { visible: false }, dragmode: false, margin: { l: 34, r: 34, t: 22, b: 22 },
-    }, { width: 330, height: 330, title: `${col.name} rose diagram`, select: false });
+      xaxis: { visible: false }, yaxis: { visible: false }, dragmode: false, margin: { l: side, r: side, t: 22, b: 22 },
+    }, { width: 262 + 2 * side, height: 330, title: `${col.name} rose diagram`, select: false });
   }
 
   /* ---- the circular dot plot: each row a point outside the circle, stacked
@@ -175,8 +184,8 @@
      circle, the rose's bins, the level names). */
 
   /* ---- one column ------------------------------------------------------------- */
-  async function column(ctx, col, parent, S) {
-    const sc = col.id;
+  async function column(ctx, col, parent) {
+    const sc = col.id, S = settings(ctx, col);
     const o = (k, d) => ctx.opt(k, d, sc);
     const outline = ctx.outline(col.name, { parent, key: `col:${col.id}`, menu: () => colMenu(ctx, col, S), info: 'p:circular' });
     const A = anglesOf(ctx, col, S);
@@ -211,14 +220,14 @@
     if (o('summary', true)) {
       const ob = ctx.outline('Summary Statistics', { parent: outline, key: `summary:${sc}`, info: 'p:circular:summary' });
       ob.add(ctx.kv([
-        ['N', sum.n], ['Mean Direction', sum.mean], ['Mean Resultant Length (R̄)', sum.rbar], ['Circular Variance (1 − R̄)', sum.circ_var],
-        ['Circular Std Dev', sum.circ_sd], ['Angular Deviation', sum.ang_dev], ['Circular Dispersion', sum.dispersion], ['Median Direction', sum.median],
+        ['N', sum.n], ['Mean Direction', sum.mean, 'num', like(col)], ['Mean Resultant Length (R̄)', sum.rbar], ['Circular Variance (1 − R̄)', sum.circ_var],
+        ['Circular Std Dev', sum.circ_sd, 'num', like(col)], ['Angular Deviation', sum.ang_dev, 'num', like(col)], ['Circular Dispersion', sum.dispersion], ['Median Direction', sum.median, 'num', like(col)],
         ['Skewness', sum.skewness], ['Kurtosis', sum.kurtosis],
-      ]), ctx.note(`In ${S.units === 'clock' ? `the units of a clock of period ${fmt(S.P)}` : S.units}. Circular Std Dev √(−2 ln R̄) and Angular Deviation √(2(1 − R̄)) are in these units too; R̄, the circular variance and dispersion have none.${sum.median_ties > 1 ? ` ${sum.median_ties} directions share the least mean distance: the median shown is the one nearest the mean direction.` : ''}`), ctx.code(sum.code));
+      ]), ctx.note(`${S.time ? 'Times of day, on a clock of 24 hours' : `In ${S.units === 'clock' ? `the units of a clock of period ${fmt(S.P)}` : S.units}`}. Circular Std Dev √(−2 ln R̄) and Angular Deviation √(2(1 − R̄)) are in these units too; R̄, the circular variance and dispersion have none.${sum.median_ties > 1 ? ` ${sum.median_ties} directions share the least mean distance: the median shown is the one nearest the mean direction.` : ''}`), ctx.code(sum.code));
     }
     if (o('ci', true)) {
       const ob = ctx.outline('Confidence Intervals for the Mean Direction', { parent: outline, key: `ci:${sc}`, info: 'p:circular:summary' });
-      ob.add(ctx.rt(sum.ci, { sortable: false }), ctx.note('From the lower limit to the upper in the direction the angles grow; a lower limit above the upper crosses zero. Upton\'s (1986) interval assumes a von Mises distribution; Fisher\'s (1993) holds for any unimodal one when n is large (25 or more).'));
+      ob.add(ctx.rt({ ...sum.ci, columns: sum.ci.columns.map((c) => (['lower', 'upper', 'half'].includes(c.key) ? { ...c, ...like(col) } : c)) }, { sortable: false }), ctx.note('From the lower limit to the upper in the direction the angles grow; a lower limit above the upper crosses zero. Upton\'s (1986) interval assumes a von Mises distribution; Fisher\'s (1993) holds for any unimodal one when n is large (25 or more).'));
     }
     if (o('uniformity', true)) {
       const ob = ctx.outline('Tests of Uniformity', { parent: outline, key: `unif:${sc}`, info: 'p:circular:tests', menu: () => [{ label: 'V Test…', checked: vdir != null, action: () => vDialog(ctx, col, S) }] });
@@ -239,7 +248,8 @@
   function vonMisesReport(ctx, col, parent, S, vm) {
     const ob = ctx.outline('Fitted von Mises Distribution', { parent, key: `vm:${col.id}`, info: 'p:circular:vonmises', menu: () => [{ label: 'Remove Fit', action: () => ctx.set('vm', false, col.id) }] });
     if (vm.error) { ob.add(ctx.warn(vm.error)); return; }
-    ob.add(ctx.rt(vm.estimates, { sortable: false }), ctx.kv([['−2 log(Likelihood)', -2 * vm.loglik], ['κ, small-sample (Best and Fisher 1981)', vm.kappa_small], ['N', vm.n]]),
+    const ofMu = (r) => (r.method === 'likelihood ratio' ? null : like(col).like);        // (κ has no unit)
+    ob.add(ctx.rt({ ...vm.estimates, columns: vm.estimates.columns.map((c) => (c.fmt === 'text' ? c : { ...c, like: ofMu })) }, { sortable: false }), ctx.kv([['−2 log(Likelihood)', -2 * vm.loglik], ['κ, small-sample (Best and Fisher 1981)', vm.kappa_small], ['N', vm.n]]),
       ctx.note('f(θ) = exp(κ cos(θ − μ))/(2π I₀(κ)): μ̂ is the mean direction, κ̂ solves I₁(κ)/I₀(κ) = R̄ (maximum likelihood; scipy.stats.vonmises.fit gives the same). The standard errors are from the information; μ\'s interval is normal, κ\'s the likelihood-ratio interval. The fitted density is drawn on the rose diagram.'),
       ...(vm.notes || []).map((t) => ctx.note(t)), ctx.code(vm.code));
   }
@@ -266,20 +276,20 @@
 
   async function circCorrReport(ctx, col, x, parent, S, base) {
     const ob = ctx.outline('Circular-Circular Correlation', { parent, key: `cc:${col.id}`, info: 'p:circular:x' });
-    const r = await ctx.call('circular.circular', { ...base, column: undefined, y: col.name, x: x.name, plot: { ticks: ticks(S) } });
+    const Sx = settings(ctx, x);
+    const r = await ctx.call('circular.circular', { ...base, ...xUnits(Sx), column: undefined, y: col.name, x: x.name, plot: { ticks: ticks(S), x_ticks: ticks(Sx) } });
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
     const P = [];
     const f = ctx.role('freq');
     for (const row of ctx.rows) {
       const a = col.values[row], b = x.values[row];
       if (!Number.isFinite(a) || !Number.isFinite(b) || (f && !(f.values[row] > 0))) continue;
-      P.push([row, ((b % S.P) + S.P) % S.P, ((a % S.P) + S.P) % S.P]);
+      P.push([row, ((b % Sx.P) + Sx.P) % Sx.P, ((a % S.P) + S.P) % S.P]);
     }
-    const tk = ticks(S);
-    const axis = (name) => ({ title: { text: SM.report.plotlyText(name) }, range: [0, S.P], tickvals: tk.map((t) => t[0] * S.P), ticktext: tk.map((t) => t[1]) });
+    const axis = (name, U) => ({ title: { text: SM.report.plotlyText(name) }, range: [0, U.P], tickvals: ticks(U).map((t) => t[0] * U.P), ticktext: ticks(U).map((t) => t[1]) });
     ob.add(ctx.row(
       withCode(ctx.plot([{ type: P.length > 4000 ? 'scattergl' : 'scatter', mode: 'markers', x: P.map((p) => p[1]), y: P.map((p) => p[2]), rows: P.map((p) => p[0]), marker: { size: 6 } }],
-        { xaxis: axis(x.name), yaxis: axis(col.name), margin: { l: 56, r: 10, t: 8, b: 42 } }, { width: 340, height: 320, title: `${col.name} by ${x.name}` }), ctx.code(r.plot_code)),
+        { xaxis: axis(x.name, Sx), yaxis: axis(col.name, S), margin: { l: 56, r: 10, t: 8, b: 42 } }, { width: 340, height: 320, title: `${col.name} by ${x.name}` }), ctx.code(r.plot_code)),
       ctx.kv([['Circular Correlation r', r.r], ['Z', r.z], ['Prob > |Z|', r.p, 'p'], ['N', r.n]])),
     ctx.note('Jammalamadaka and SenGupta\'s (2001) coefficient: Σ sin(α − ᾱ) sin(β − β̄)/√(Σ sin²(α − ᾱ) Σ sin²(β − β̄)), from −1 to 1, with its large-sample normal test. The plot is on a torus: its edges wrap around.'), ctx.code(r.code));
   }
@@ -287,7 +297,7 @@
   function groupsReport(ctx, col, x, parent, S, g) {
     const ob = ctx.outline(`Comparison of ${x.name} Groups`, { parent, key: `groups:${col.id}`, info: 'p:circular:x' });
     if (!g || g.error) { ob.add(ctx.warn(g ? g.error : 'no groups')); return; }
-    ob.add(ctx.rt({ columns: [{ key: 'lv', label: x.name, fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'mean', label: 'Mean Direction' }, { key: 'rbar', label: 'R̄' }, { key: 'circ_sd', label: 'Circular Std Dev' }],
+    ob.add(ctx.rt({ columns: [{ key: 'lv', label: x.name, fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'mean', label: 'Mean Direction', ...like(col) }, { key: 'rbar', label: 'R̄' }, { key: 'circ_sd', label: 'Circular Std Dev', ...like(col) }],
       rows: g.groups.map((r) => ({ ...r, lv: SM.grid.cellText(x, r.level) })) }, { sortable: false }));
     const tests = [];
     if (g.ww) tests.push({ test: 'Watson-Williams (mean directions)', stat: g.ww.F, dfn: g.ww.df_num, dfd: g.ww.df_den, p: g.ww.p });
@@ -302,8 +312,8 @@
     const cur = ctx.opt('vdir', null, col.id);
     const v = await SM.ui.form({
       title: `V Test: ${col.name}`, info: 'p:circular:tests',
-      lead: `Test against uniformity for a mode at a direction you expect (Durand and Greenwood 1958), in the report's units (${S.units === 'clock' ? `a clock of period ${fmt(S.P)}` : S.units}).`,
-      fields: [{ key: 'dir', label: 'Expected mean direction', type: 'number', value: cur ?? 0,
+      lead: `Test against uniformity for a mode at a direction you expect (Durand and Greenwood 1958), ${S.time ? 'a time of day' : `in the report's units (${S.units === 'clock' ? `a clock of period ${fmt(S.P)}` : S.units})`}.`,
+      fields: [{ key: 'dir', label: 'Expected mean direction', type: 'number', column: col, value: cur ?? 0,
         help: 'The direction the angles are expected to cluster around, chosen before looking at these data (a theory, an earlier study), in the report\'s units. The test is one-sided: it has more power than the Rayleigh test when the mode is near this direction, and little when it is far from it.' }],
       validate: (x) => (x.dir != null && Number.isFinite(x.dir) ? null : 'Give a direction.'),
     });
@@ -323,7 +333,7 @@
       values = A.vals.map((v) => { let d = frac(v - sum.mean, S.P); if (d >= 0.5) d -= 1; return d * S.P; });
     }
     const name = { rad: `Radians[${col.name}]`, deg: `Degrees[${col.name}]`, dev: `Deviation[${col.name}]` }[kind];
-    ctx.saveColumn(name, { rows: A.rows, values }, { notes: `${col.name} ${kind === 'dev' ? 'minus its mean direction' : kind === 'rad' ? 'in radians, 0 to 2π' : 'in degrees, 0 to 360'}, saved from ${ctx.report.title}` });
+    ctx.saveColumn(name, { rows: A.rows, values }, { ...(S.time && kind === 'dev' ? { format: SM.util.timeFormat(values, col.format) } : {}), notes: `${col.name} ${kind === 'dev' ? 'minus its mean direction' : kind === 'rad' ? 'in radians, 0 to 2π' : 'in degrees, 0 to 360'}, saved from ${ctx.report.title}` });
   }
 
   function colMenu(ctx, col, S) {
@@ -344,13 +354,13 @@
   }
 
   /* ---- several angle columns: their circular correlations --------------------- */
-  async function correlations(ctx, cols, S) {
+  async function correlations(ctx, cols) {
     const ob = ctx.outline('Circular-Circular Correlations', { key: 'ycorr', info: 'p:circular:x', menu: () => [{ label: 'Remove', action: () => ctx.set('ycorr', false) }] });
     const rows = [];
     let code = null;
     for (let i = 0; i < cols.length; i++) {
       for (let j = i + 1; j < cols.length; j++) {
-        const r = await ctx.call('circular.circular', { y: cols[i].name, x: cols[j].name, ...S.payload, freq: ctx.name('freq'), alpha: ctx.alpha, where: ctx.where || [] });
+        const r = await ctx.call('circular.circular', { y: cols[i].name, x: cols[j].name, ...settings(ctx, cols[i]).payload, ...xUnits(settings(ctx, cols[j])), freq: ctx.name('freq'), alpha: ctx.alpha, where: ctx.where || [] });
         if (r.error) rows.push({ a: cols[i].name, b: cols[j].name, n: null, r: null, z: null, p: null });
         else { rows.push({ a: cols[i].name, b: cols[j].name, n: r.n, r: r.r, z: r.z, p: r.p }); code = code || r.code; }
       }
@@ -415,7 +425,7 @@
       kicker: 'Specialized Modeling', title: 'Circular Statistics',
       lead: 'For angles and times on a clock, where 359° is next to 1° and 23:30 next to 00:30: wind and current directions, compass bearings, times of day, days of the week, months. The ordinary mean and standard deviation mislead there; these statistics treat each value as a point on a circle. Not in JMP.',
       sections: [
-        { heading: 'Roles', choices: [['Y, Angle', 'One or more columns of angles, in the units of the launch dialog: degrees, radians, or a clock of a given period (24 for hours).'], ['X', 'Optional. Continuous: the circular-linear correlation, or with X Is an Angle the circular-circular correlation; nominal or ordinal: a comparison of the groups.'], ['Freq', 'A count per row.'], ['By', 'A separate analysis for each level.']] },
+        { heading: 'Roles', choices: [['Y, Angle', 'One or more columns of angles, in the units of the launch dialog: degrees, radians, or a clock of a given period (24 for hours). A column shown as times (08:30) is by itself on a clock of 24 hours.'], ['X', 'Optional. Continuous: the circular-linear correlation, or with X Is an Angle the circular-circular correlation; nominal or ordinal: a comparison of the groups.'], ['Freq', 'A count per row.'], ['By', 'A separate analysis for each level.']] },
         { heading: 'The graphs', text: 'The circular dot plot stacks each row\'s point outside the unit circle, with the mean vector (its length R̄) and the von Mises interval of the mean direction as an arc; click or drag to select rows. The rose diagram is a histogram around the circle; with Rose Area Proportional to Count (the default, as Fisher 1993 advises) the radius is the square root of the count, so the area shows it.' },
         { heading: 'Orientation', text: 'Zero at the top and clockwise, as a compass and a clock, for degrees and clocks; counterclockwise from the right, as in mathematics, for radians. The report\'s red triangle changes it, and the units.' },
       ],
@@ -475,13 +485,13 @@
       ],
       options: [
         { key: 'units', label: 'Units', type: 'select', value: 'degrees', choices: UNITS,
-          help: 'How the numbers of Y (and of an angle X) are read: Degrees, a full turn is 360; Radians, a full turn is 2π; Clock, a full turn is the Period of a clock below. The report gives every statistic in these units; its red triangle changes them.' },
+          help: 'How the numbers of Y (and of an angle X) are read: Degrees, a full turn is 360; Radians, a full turn is 2π; Clock, a full turn is the Period of a clock below. A column shown as times (08:30) is always read on a clock of 24 hours. The report gives every statistic in these units; its red triangle changes them.' },
         { key: 'period', label: 'Period of a clock', type: 'number', value: 24, hint: 'the full circle in the clock\'s units: 24 hours, 7 days, 12 months',
           help: 'The length of one full turn when Units is Clock: 24 for hours of the day (23:30 is then next to 00:30), 7 for days of the week, 12 for months, 60 for minutes. Above 0; not used for degrees and radians.' },
         { key: 'zero', label: 'Zero and direction', type: 'select', value: 'auto', choices: ZERO,
           help: 'Where zero sits in the circular dot plot and the rose diagram, and which way the angles run. Automatic puts zero at the top, clockwise, for degrees and clocks (as on a compass and a clock face), and at the right, counterclockwise, for radians (as in mathematics). It changes the graphs only, not the statistics.' },
         { key: 'xAngle', label: 'X is an angle too', type: 'check', value: false,
-          help: 'For a continuous X in the same units as Y (a second direction, another time of day): the circular-circular correlation of Jammalamadaka and SenGupta in place of the circular-linear one. Off by default; a nominal or ordinal X ignores it.' },
+          help: 'For a continuous X in the units above (a second direction), or one of times of day: the circular-circular correlation of Jammalamadaka and SenGupta in place of the circular-linear one. Off by default; a nominal or ordinal X ignores it.' },
       ],
       validate(spec, table) {
         const o = spec.options || {};
@@ -497,26 +507,26 @@
       const x = ctx.role('x');
       const ys = ctx.roles('y');
       const bins = binsOf(ctx, S);
+      const clocks = [...ys, ...(x && !x.isCategorical && ctx.opt('xAngle', false) ? [x] : [])].every(isClock);
       return [
-        { label: 'Units', submenu: () => [...UNITS.slice(0, 2).map(([k, l]) => ({ label: l, checked: S.units === k, action: () => ctx.set('units', k) })),
+        { label: 'Units', disabled: clocks, title: clocks ? 'Times of day are read on a clock of 24 hours' : null, submenu: () => [...UNITS.slice(0, 2).map(([k, l]) => ({ label: l, checked: S.units === k, action: () => ctx.set('units', k) })),
           { label: 'Clock…', checked: S.units === 'clock', action: async () => { const v = await SM.ui.form({ title: 'Units: a clock', fields: [{ key: 'p', label: 'Period (the full circle: 24 hours, 7 days, 12 months)', type: 'number', value: S.units === 'clock' ? S.P : 24, helpLabel: 'Period',
             help: 'The length of one full turn in the columns\' own units: 24 for hours of the day, 7 for days of the week, 12 for months, 60 for minutes. The values are read modulo it, and OK switches the report to these units.' }], validate: (f) => (f.p > 0 ? null : 'The period must be positive.') }); if (v) { ctx.set('period', v.p, null, { rerun: false }); ctx.set('units', 'clock'); } } }] },
         { label: 'Zero and Direction', submenu: () => ZERO.map(([k, l]) => ({ label: l, checked: ctx.opt('zero', 'auto') === k, action: () => ctx.set('zero', k) })) },
-        { label: 'Rose Bins', submenu: () => [8, 12, 16, 18, 24, 36, 72].map((b) => ({ label: String(b), checked: bins === b, action: () => ctx.set('bins', b) })) },
+        { label: 'Rose Bins', submenu: () => [8, 12, 16, 18, 24, 36, 48, 72].map((b) => ({ label: String(b), checked: bins === b, action: () => ctx.set('bins', b) })) },
         x && !x.isCategorical ? ctx.check('X Is an Angle', 'xAngle', null, false) : null,
         ys.length > 1 ? ctx.check('Circular Correlations', 'ycorr', null, false) : null,
         { label: 'Fit von Mises for All', action: () => { for (const c of ys) ctx.set('vm', true, c.id, { rerun: false }); ctx.report.run(); } },
       ].filter(Boolean);
     },
     async render(ctx) {
-      const S = settings(ctx);
       const cols = ctx.roles('y');
       const wrap = el('div', { class: 'sm-circ-wrap' });
       ctx.container.append(wrap);
       for (const c of cols) {
-        try { await column(ctx, c, wrap, S); } catch (e) { console.error(e); wrap.append(ctx.error(e)); }
+        try { await column(ctx, c, wrap); } catch (e) { console.error(e); wrap.append(ctx.error(e)); }
       }
-      if (cols.length > 1 && ctx.opt('ycorr', false)) await correlations(ctx, cols, S);
+      if (cols.length > 1 && ctx.opt('ycorr', false)) await correlations(ctx, cols);
     },
   });
 }(typeof self !== 'undefined' ? self : this));

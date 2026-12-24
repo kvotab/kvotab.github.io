@@ -25,7 +25,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { scatterType } = SM.report;
+  const { scatterType, like, likeIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Gaussian Process', id: 'help-p-gaussproc' };
   const CORR = [['gaussian', 'Gaussian'], ['matern52', 'Matérn ν = 5/2'], ['matern32', 'Matérn ν = 3/2']];
@@ -106,7 +106,7 @@
       xaxis: { title: { text: `${T(y.name)} Jackknife Predicted` } }, yaxis: { title: { text: T(y.name) } }, margin: { l: 58, r: 12, t: two ? 26 : 8, b: 44 },
       showlegend: two, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
     }, { width: 430, height: 380, title: `${y.name} actual by jackknife predicted` }, pc.head_code, pc.abp),
-    ctx.kv([['Jackknife RSquare', res.jack_rsquare], ['Jackknife RASE', res.jack_rase], ['N (rows fitted)', res.n_fit, 'int']])));
+    ctx.kv([['Jackknife RSquare', res.jack_rsquare], ['Jackknife RASE', res.jack_rase, 'num', like(y)], ['N (rows fitted)', res.n_fit, 'int']])));
     ob.add(ctx.note(`Each row the model is fitted to, against its jackknife prediction: the prediction of the model without that row, the kernel and the mean and scale held (in closed form, y − [K⁻¹y]ᵢ/[K⁻¹]ᵢᵢ: Rasmussen and Williams 2006, eq. 5.12)${two ? '; the diamonds are the rows not fitted, predicted by the whole model' : ''}. JMP's Gaussian Process has no validation rows: this plot is its check. The RSquare and RASE of the jackknife predictions are not in JMP's report. Drag over points to select rows.`));
   }
 
@@ -116,11 +116,11 @@
     const gauss = res.correlation === 'gaussian';
     const cols = [{ key: 'column', label: 'Column', fmt: 'text' }];
     if (gauss) cols.push({ key: 'theta', label: 'Theta' });
-    cols.push({ key: 'length', label: 'Length Scale', hidden: gauss });
+    cols.push({ key: 'length', label: 'Length Scale', hidden: gauss, ...likeIn(ctx.table, 'column') });
     cols.push({ key: 'total', label: 'Total Sensitivity', digits: 4 }, { key: 'main', label: 'Main Effect', digits: 4 });
     if (res.x.length > 1) res.x.forEach((nm, j) => cols.push({ key: `i${j}`, label: `${nm} Interaction`, digits: 4 }));
     ob.add(wide(ctx.rt({ caption: `${res.correlation_label} Correlation`, columns: cols, rows: res.report }, { key: 'gpreport', sortable: false })));
-    ob.add(ctx.kv([['Mu', res.mu], ['Sigma²', res.sigma2], res.nugget != null ? ['Nugget', res.nugget] : null, ['−2 LogLikelihood', res.m2ll]], { caption: 'Parameters' }));
+    ob.add(ctx.kv([['Mu', res.mu, 'num', like(y)], ['Sigma²', res.sigma2], res.nugget != null ? ['Nugget', res.nugget] : null, ['−2 LogLikelihood', res.m2ll]], { caption: 'Parameters' }));
     const how = res.fanova === 'quadrature'
       ? `Each main effect E[f | x] and each pair's E[f | x, x′] are integrated over the other factors in closed form (the Gaussian correlation is a product over the factors) and over their own ranges by Gauss–Legendre quadrature${res.x.length > 2 ? '; the total variance over 2¹⁴ scrambled Sobol points (seed)' : ''}.`
       : `Matérn is not a product over the factors: the variances are pick-freeze quasi-Monte Carlo estimates over 2¹² scrambled Sobol points (Saltelli 2010, seed ${res.seed}); their last digits move with the seed.`;

@@ -34,6 +34,7 @@
   'use strict';
   const SM = root.SM;
   const { el, svg, fmt } = SM.util;
+  const { like, asIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Partition', id: 'help-p-partition' };
   const SETS = ['Training', 'Validation', 'Test'];
@@ -46,6 +47,8 @@
     return ob;
   }
   const sig = (v, n = 6) => fmt(v, { sig: n });
+  // A value of the response, a mean, a std dev or a difference: in the response's units.
+  const inY = (S, v, n = 6) => asIn(S.yc, v, { sig: n });
 
   /* What each field of the launch dialog and the forms is for: the (i). */
   const HELP = {
@@ -105,6 +108,7 @@
      leaf the next split takes. */
   function indexLeaves(S) {
     const { ctx, res } = S;
+    S.yc = S.cat || S.binary ? null : ctx.table.col(res.y);   // the column whose units the means are in
     const a = res.assign;
     const nl = res.leaves.length;
     S.leafAll = Array.from({ length: nl }, () => []);
@@ -218,7 +222,7 @@
     const sets = res.summary.length > 1;
     const cols = [sets ? { key: 'set', label: '', fmt: 'text' } : null,
       ...(S.cat ? [{ key: 'entropy_rsquare', label: 'Entropy RSquare', digits: 3 }, { key: 'misclassification', label: 'Misclassification Rate', digits: 4 }]
-        : [{ key: 'rsquare', label: 'RSquare', digits: 3 }, { key: 'rase', label: 'RASE' }]),
+        : [{ key: 'rsquare', label: 'RSquare', digits: 3 }, { key: 'rase', label: 'RASE', ...like(S.yc) }]),
       { key: 'n', label: 'N', fmt: 'int' }, { key: 'splits', label: 'Number of Splits', fmt: 'int' }, { key: 'aicc', label: 'AICc' }].filter(Boolean);
     return el('div', { class: 'sm-part-summary' }, ctx.rt({ columns: cols, rows: res.summary }, { key: 'summary', sortable: false, name: 'Partition Summary' }));
   }
@@ -245,11 +249,11 @@
       const xs = [], ys = [], rows = [], hov = [];
       S.leafIdx.forEach((m, l) => {
         const [lo, hi] = bands[l];
-        m.forEach((i, k) => { xs.push(lo + ((k + 0.5) / m.length) * (hi - lo)); ys.push(a.y[i]); rows.push(a.rows[i]); hov.push(`${hoverOf(i, l)}<br>${T(res.y)} ${sig(a.y[i])}`); });
+        m.forEach((i, k) => { xs.push(lo + ((k + 0.5) / m.length) * (hi - lo)); ys.push(a.y[i]); rows.push(a.rows[i]); hov.push(`${hoverOf(i, l)}<br>${T(res.y)} ${inY(S, a.y[i])}`); });
       });
       if (showPoints) traces.push({ type: rows.length > 4000 && SM.report.hasWebGL() ? 'scattergl' : 'scatter', mode: 'markers', x: xs, y: ys, rows, marker: { size: rows.length > 1500 ? 3.5 : 5 }, hovertext: hov, hovertemplate: '%{hovertext}<extra></extra>', name: res.y });
       const lx = [], ly = [], lt = [];
-      res.leaves.forEach((lf, l) => { lx.push(bands[l][0], bands[l][1], null); ly.push(lf.mean, lf.mean, null); lt.push(`leaf ${l + 1}: mean ${sig(lf.mean)}`, `leaf ${l + 1}: mean ${sig(lf.mean)}`, ''); });
+      res.leaves.forEach((lf, l) => { lx.push(bands[l][0], bands[l][1], null); ly.push(lf.mean, lf.mean, null); const says = `leaf ${l + 1}: mean ${inY(S, lf.mean)}`; lt.push(says, says, ''); });
       traces.push({ type: 'scatter', mode: 'lines', x: lx, y: ly, line: { color: fitColor(), width: 2 }, hovertext: lt, hovertemplate: '%{hovertext}<extra></extra>', name: 'Leaf means' });
     } else {
       // each leaf a band, the level rates stacked in it; the points jittered in their level's part
@@ -397,14 +401,14 @@
   function nodeBox(S, G, nd) {
     const { res } = S;
     const h = G.height(nd);
-    const g = nodeFrame(S, G, nd, '', `${nd.label}: count ${fmt(nd.count)}${S.cat ? '' : `, mean ${sig(nd.mean)}`}${nd.split ? `, split by ${nd.split.column}` : ''}`);
+    const g = nodeFrame(S, G, nd, '', `${nd.label}: count ${fmt(nd.count)}${S.cat ? '' : `, mean ${inY(S, nd.mean)}`}${nd.split ? `, split by ${nd.split.column}` : ''}`);
     let y = G.TITLE + G.PAD + G.ROW - 3;
     const kv = (k, v) => { g.append(txt('sm-part-k', 7, y, k), txt('sm-part-v', G.BW - 7, y, v, 'end')); y += G.ROW; };
     if (!S.cat) {
       if (G.stats) {
-        kv('Count', fmt(nd.count)); kv('Mean', sig(nd.mean)); kv('Std Dev', nd.sd == null ? '.' : sig(nd.sd));
-        if (nd.split) { kv(S.cart ? 'SS' : 'LogWorth', S.cart ? sig(nd.split.stat) : sig(nd.split.logworth)); kv('Difference', sig(nd.split.difference)); }
-      } else kv('Mean', sig(nd.mean));
+        kv('Count', fmt(nd.count)); kv('Mean', inY(S, nd.mean)); kv('Std Dev', nd.sd == null ? '.' : inY(S, nd.sd));
+        if (nd.split) { kv(S.cart ? 'SS' : 'LogWorth', S.cart ? sig(nd.split.stat) : sig(nd.split.logworth)); kv('Difference', inY(S, nd.split.difference)); }
+      } else kv('Mean', inY(S, nd.mean));
     } else {
       if (G.stats) {
         kv('Count', fmt(nd.count)); kv('G^2', sig(nd.g2));
@@ -443,7 +447,7 @@
     g.append(svg('rect', { class: 'sm-part-box', x: 0.5, y: 0.5, width: G.BW - 1, height: h - 1, rx: 3 }));
     g.append(txt('sm-part-title', 5, G.TITLE - 5, clip(nd.label, G.BW - 8, 6.2)));
     // the most likely level and its probability, or the mean
-    let right = sig(nd.mean, 4);
+    let right = inY(S, nd.mean, 4);
     if (S.cat) { const j = nd.probs.indexOf(Math.max(...nd.probs)); right = `${clip(S.res.levels[j], 36, 5.6)} ${nd.probs[j].toFixed(3)}`; }
     g.append(txt('sm-part-k', 5, G.TITLE + G.ROW - 2, `${fmt(nd.count)} rows`), txt('sm-part-v', G.BW - 5, G.TITLE + G.ROW - 2, right, 'end'));
     g.append(svg('rect', { class: 'sm-part-sel', x: 1, y: h - 4, width: 0, height: 3 }));
@@ -501,7 +505,7 @@
       lead: 'Split this leaf by a column of your choice: at its best cut, or at a value you give (a continuous column). The other rows of the tree stay as they are.',
       fields: [
         { key: 'col', label: 'Column', type: 'select', value: first ? first.id : '', choices: xs.map((c) => [c.id, `${c.name}${cont.has(c.name) ? '' : ' (levels grouped)'}`]), help: HELP.specificColumn },
-        { key: 'cut', label: 'Cut value (a continuous column; empty: the best cut)', type: 'number', value: null, help: HELP.specificCut },
+        { key: 'cut', label: 'Cut value (a continuous column; empty: the best cut)', type: 'number', value: null, column: (v) => ctx.col(v.col), help: HELP.specificCut },
       ],
       validate: (x) => (x.cut != null && !Number.isFinite(x.cut) ? 'The cut value is a number' : null),
     });
@@ -631,8 +635,8 @@
     const h = Math.max(160, Math.min(560, 48 + 22 * nl));
     if (!S.cat) {
       const rows = res.leaves.map((lf) => ({ leaf: lf.number, label: lf.label, rule: lf.rule || lf.label, mean: lf.mean, sd: lf.sd, count: lf.count }));
-      const t = ctx.rt({ columns: [{ key: 'leaf', label: 'Leaf', fmt: 'int' }, { key: 'label', label: 'Leaf Label', fmt: 'text' }, RULE, { key: 'mean', label: 'Mean' }, { key: 'sd', label: 'Std Dev', hidden: true }, { key: 'count', label: 'Count', fmt: 'int' }], rows }, { key: 'leafreport', caption: 'Response Means' });
-      const bars = ctx.plot([{ type: 'bar', orientation: 'h', y: labels, x: res.leaves.map((lf) => lf.mean), rows: S.leafTrain, rowsScale: res.leaves.map((lf, l) => (S.leafTrain[l].length ? lf.mean / S.leafTrain[l].length : 0)), marker: { color: SM.report.BAR }, hovertext: res.leaves.map((lf) => `leaf ${lf.number}: ${T(lf.label)}<br>mean ${sig(lf.mean)}, ${fmt(lf.count)} rows`), hovertemplate: '%{hovertext}<extra></extra>' }],
+      const t = ctx.rt({ columns: [{ key: 'leaf', label: 'Leaf', fmt: 'int' }, { key: 'label', label: 'Leaf Label', fmt: 'text' }, RULE, { key: 'mean', label: 'Mean', ...like(S.yc) }, { key: 'sd', label: 'Std Dev', hidden: true, ...like(S.yc) }, { key: 'count', label: 'Count', fmt: 'int' }], rows }, { key: 'leafreport', caption: 'Response Means' });
+      const bars = ctx.plot([{ type: 'bar', orientation: 'h', y: labels, x: res.leaves.map((lf) => lf.mean), rows: S.leafTrain, rowsScale: res.leaves.map((lf, l) => (S.leafTrain[l].length ? lf.mean / S.leafTrain[l].length : 0)), marker: { color: SM.report.BAR }, hovertext: res.leaves.map((lf) => `leaf ${lf.number}: ${T(lf.label)}<br>mean ${inY(S, lf.mean)}, ${fmt(lf.count)} rows`), hovertemplate: '%{hovertext}<extra></extra>' }],
         { margin: { l: 44, r: 12, t: 6, b: 38 }, xaxis: { title: { text: `Mean ${res.y}` }, zeroline: true }, yaxis: { type: 'category', autorange: 'reversed', title: { text: 'Leaf' } }, bargap: 0.25 }, { width: 320, height: h, title: 'Leaf means', select: false });
       ob.add(ctx.row(el('div', { class: 'sm-part-scroll' }, t), SM.report.withCode(bars, blockOf(ctx, S, 'leaves'))));
     } else {
@@ -687,7 +691,7 @@
       : { source: what, k: what.startsWith('K') ? r.k : null, rsquare: m.rsquare, rase: m.rase, sse: m.sse, n: m.n });
     const cols = [{ key: 'source', label: 'Source', fmt: 'text' }, { key: 'k', label: 'k', fmt: 'int' },
       ...(S.cat ? [{ key: 'entropy_rsquare', label: 'Entropy RSquare', digits: 4 }, { key: 'misclassification', label: 'Misclassification Rate', digits: 4 }, { key: 'neg_loglik', label: '-LogLikelihood' }]
-        : [{ key: 'rsquare', label: 'RSquare', digits: 4 }, { key: 'rase', label: 'RASE' }, { key: 'sse', label: 'SSE' }]), { key: 'n', label: 'N' }];
+        : [{ key: 'rsquare', label: 'RSquare', digits: 4 }, { key: 'rase', label: 'RASE', ...like(S.yc) }, { key: 'sse', label: 'SSE' }]), { key: 'n', label: 'N' }];
     ob.add(wide(ctx.rt({ columns: cols, rows: [src(r.folded, 'K Fold'), src(r.overall, 'Overall')] }, { key: 'kfold', sortable: false })),
       wide(ctx.rt({ columns: [{ key: 'fold', label: 'Fold', fmt: 'int' }, ...(r.by_column ? [{ key: 'value', label: r.by_column, fmt: 'text' }] : []), { key: 'n', label: 'N', fmt: 'int' }, { key: 'splits', label: 'Splits', fmt: 'int' }, { key: 'rsquare', label: S.cat ? 'Entropy RSquare' : 'RSquare', digits: 4 }], rows: r.folds }, { key: 'folds', caption: 'Each Fold', sortable: false })),
       ctx.note(r.by_column ? `K Fold: each row predicted by the tree grown without its fold, the ${r.k} folds of the Validation column ${r.by_column} (${r.k} trees of the best ${r.splits} splits each${S.cart ? ', CART' : ''}); Overall: this tree, grown on every row. A K Fold RSquare well below the overall one means the tree is larger than the data support; Go chooses the size by it.`

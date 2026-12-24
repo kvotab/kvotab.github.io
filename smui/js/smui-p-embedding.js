@@ -22,7 +22,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, PALETTE, pyNum, pyLit, inches } = SM.util;
-  const { withCode, rowLabels } = SM.report;
+  const { withCode, rowLabels, asIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 't-SNE Embedding', id: 'help-p-embedding' };
   const ASK_ROWS = 3000;
@@ -74,7 +74,7 @@
     let lo = Infinity, hi = -Infinity;
     for (const r of rows) { const v = c.values[r]; if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
     const range = lo <= hi ? [lo, hi] : null;
-    return { cat: false, col: c, range, color: (r) => { const v = c.values[r]; if (!Number.isFinite(v) || !range) return grey; return SM.util.ramp(range[1] > range[0] ? (v - range[0]) / (range[1] - range[0]) : 0.5); }, text: (r) => (Number.isFinite(c.values[r]) ? fmt(c.values[r]) : '.') };
+    return { cat: false, col: c, range, color: (r) => { const v = c.values[r]; if (!Number.isFinite(v) || !range) return grey; return SM.util.ramp(range[1] > range[0] ? (v - range[0]) / (range[1] - range[0]) : 0.5); }, text: (r) => (Number.isFinite(c.values[r]) ? asIn(c, c.values[r]) : '.') };
   }
 
   /* ---- the map as matplotlib code ------------------------------------------------------
@@ -121,7 +121,7 @@
     }
     return ['from matplotlib.cm import ScalarMappable', 'from matplotlib.colors import LinearSegmentedColormap',
       'ramp_map = LinearSegmentedColormap.from_list("ramp", ["#2f6ec7", "#b0b0b0", "#c0392b"])   # the same blue-grey-red',
-      `fig.colorbar(ScalarMappable(norm=plt.Normalize(lo, hi), cmap=ramp_map), ax=ax, shrink=0.7, label=${J(C.col.name)})`];
+      ...SM.axis.barCode(`fig.colorbar(ScalarMappable(norm=plt.Normalize(lo, hi), cmap=ramp_map), ax=ax, shrink=0.7, label=${J(C.col.name)})`, C.col, ...(C.range || []))];
   }
 
   function mapCode(ctx, res, C, { view, size, W, H, room }) {
@@ -291,7 +291,7 @@
   }
 
   function htmlLegend(C) {
-    if (!C.cat) return el('p', { class: 'sm-ob-note', text: `Colours: ${C.col.name}, blue (low) to red (high)${C.range ? `, ${fmt(C.range[0])} to ${fmt(C.range[1])}` : ''}.` });
+    if (!C.cat) return el('p', { class: 'sm-ob-note', text: `Colours: ${C.col.name}, blue (low) to red (high)${C.range ? `, ${asIn(C.col, C.range[0])} to ${asIn(C.col, C.range[1])}` : ''}.` });
     return el('div', { class: 'sm-emb-legend', role: 'list', 'aria-label': `${C.col.name} colours` }, el('strong', { text: C.col.name }),
       ...C.labels.slice(0, 40).map((lab, i) => el('span', { role: 'listitem' }, el('span', { class: 'sm-emb-swatch', style: { background: PALETTE[i % PALETTE.length] } }), lab)));
   }

@@ -46,7 +46,7 @@ from statsmodels.stats.meta_analysis import combine_effects, effectsize_2proport
 
 from . import data
 from .registry import api
-from .util import PX, code_head
+from .util import CLOCK_CODE, PX, WHEN_CODE, code_head, is_time, when_call
 
 # key: (the effect as computed, the scale it is shown on, plural, log scale)
 MEASURES = {
@@ -1002,8 +1002,9 @@ MH_LINES = ['def mh(ix):   # the Mantel–Haenszel odds ratio of the studies ix 
             '    return {"est": st.logodds_pooled, "lower": lo, "upper": hi}']
 
 
-def _shown_lines(inputs, group=False, value_col=None):
-    """labels (and the subgroups, and the ordering column's values) as the page writes them."""
+def _shown_lines(inputs, group=False, value_col=None, timed=False):
+    """labels (and the subgroups, and the ordering column's values: timed, a
+    column of times) as the page writes them."""
     lab = inputs.get('label')
     c = []
     if lab or group or value_col:
@@ -1016,7 +1017,8 @@ def _shown_lines(inputs, group=False, value_col=None):
     if group:
         c.append(f'groups = [shown(v) for v in d[{J(inputs.get("group"))}]]   # each study\'s subgroup')
     if value_col:
-        c.append(f'values = ["." if pd.isna(v) else shown(v) for v in d[{J(value_col)}]]   # the ordering column, as the plot names it')
+        c += ['', *CLOCK_CODE, ''] if timed else []
+        c.append(f'values = ["." if pd.isna(v) else {"clock" if timed else "shown"}(v) for v in d[{J(value_col)}]]   # the ordering column, as the plot names it')
     return c
 
 
@@ -1110,12 +1112,16 @@ def _forest_code(S, inputs, method, alpha, hksj, table_name, plot):
     else:
         c.append('w_fe = P["w_fe"]   # the studies\' fixed weights')
     c += [''] + FMT_LINES + ['', '', _tx_line(ratio)]
-    if ratio:
+    times = plot.get('times')
+    if times:   # effects that are times
+        c += ['', *CLOCK_CODE, '', *WHEN_CODE, '']
+    elif ratio:
         c.append('dec = 2   # the texts\' decimals: two for a ratio')
     else:
         c += ['wd = np.sort((upper - lower)[upper > lower])   # the texts\' decimals: from the middle width of the studies\' intervals',
               'dec = int(max(0, min(4, 1 - np.floor(np.log10(wd[len(wd) // 2] if len(wd) else 1)))))']
-    c += ['ci_text = lambda e, lo, hi: f"{fixed(tx(e), dec)} [{fixed(tx(lo), dec)}, {fixed(tx(hi), dec)}]"', ''] + HET_LINES
+    said = (lambda v: when_call(v, times)) if times else lambda v: f'fixed(tx({v}), dec)'
+    c += [f'ci_text = lambda e, lo, hi: f"{{{said("e")}}} [{{{said("lo")}}}, {{{said("hi")}}}]"', ''] + HET_LINES
     c += ['',
           'def row(kind, label=None, e=None, lo=None, hi=None, wfe=None, wre=None, sub=False):   # a row of the plot',
           '    return {"kind": kind, "label": label, "est": e, "lo": lo, "hi": hi, "wfe": wfe, "wre": wre, "sub": sub}',
@@ -1281,7 +1287,7 @@ def _mini_code(table, S, inputs, method, alpha, hksj, table_name, plot, kind, or
     ratio = m[3]
     log = bool(ratio and plot.get('log', True) is not False)
     cum = kind == 'cumulative'
-    c = _head(S, table_name) + _shown_lines(inputs, value_col=order_by if cum else None)
+    c = _head(S, table_name) + _shown_lines(inputs, value_col=order_by if cum else None, timed=cum and bool(order_by) and is_time(table, order_by))
     c += [f'alpha, HK = {alpha!r}, {bool(hksj)}   # the level; Hartung–Knapp intervals {"on" if hksj else "off"}'] + _code_pooled_fn(method, alpha, hksj)
     c.append('crit = lambda n: stats.t.isf(alpha / 2, n - 1) if HK and n > 1 else stats.norm.isf(alpha / 2)   # the interval\'s quantile, n studies pooled')
     if not cum:

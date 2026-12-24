@@ -19,7 +19,7 @@
   'use strict';
   const SM = root.SM || (root.SM = {});
   const { el, fmt, pyNum, pyLit } = SM.util;
-  const { keepLines, withCode } = SM.report;
+  const { keepLines, withCode, like, likeOf } = SM.report;
 
   const titleOf = (ob) => { const h = ob.querySelector(':scope > .sm-ob-head h2, :scope > .sm-ob-head h3, :scope > .sm-ob-head h4'); return h ? h.textContent : ''; };
   const parentOb = (ob) => (ob.parentElement ? ob.parentElement.closest('.sm-ob') : null);
@@ -186,7 +186,10 @@
       // the new table: BootID, then a column per row of the report table
       const names = new Set(['BootID']);
       const colName = (lab) => { let nm = lab, k = 2; while (names.has(nm)) nm = `${lab} ${k++}`; names.add(nm); return nm; };
-      const cols = labels.map((lab, j) => ({ name: colName(lab), dataType: 'numeric', values: [original[j], ...samples.map((s) => s[j])] }));
+      const cols = labels.map((lab, j) => {
+        const values = [original[j], ...samples.map((s) => s[j])], as = likeOf(column, tbl._rt.rows[j]);   // (a mean of times is a time)
+        return { name: colName(lab), dataType: 'numeric', values, format: as ? SM.util.timeFormat(values, as) : null };
+      });
       const stat = statName(L, column);
       const where = L.titles.slice(1).join(' > ') || L.titles[0];
       const t = new SM.Table({
@@ -250,15 +253,17 @@
       if (s.error) { ob.add(ctx.warn(`${s.column}: ${s.error}`)); continue; }
       const col = ctx.table.col(s.column);
       const vals = s.rows.map((i) => col.values[i]).filter((v) => Number.isFinite(v));
-      const bins = SM.report.niceBins(vals);
+      const bins = SM.report.niceBins(vals, null, col);
       const L95 = s.limits.find((l) => Math.abs(l.coverage - 0.95) < 1e-9) || s.limits[0];
       const lines = [[s.original, 'solid'], [L95.pct_lower, 'dash'], [L95.pct_upper, 'dash']].filter(([x]) => Number.isFinite(x))
         .map(([x, dash]) => ({ type: 'line', x0: x, x1: x, yref: 'paper', y0: 0, y1: 1, line: { color: red, width: dash === 'solid' ? 1.8 : 1.2, dash } }));
       const plot = ctx.plot([{ type: 'histogram', x: s.rows.map((i) => col.values[i]), rows: s.rows, xbins: { start: bins.start, end: bins.end, size: bins.size }, name: s.column }],
         { xaxis: { title: { text: SM.report.plotlyText(s.column) } }, yaxis: { title: { text: 'Samples' } }, shapes: lines, bargap: 0.02 }, { width: 380, height: 240, title: `${s.column} bootstrap values` });
-      const summary = ctx.kv([['Original Estimate', s.original], ['Bootstrap Mean', s.mean], ['Bias', s.bias], ['Bootstrap Std Error', s.std_error], ['Samples', s.n_samples, 'int'], s.n_missing ? ['Missing', s.n_missing, 'int'] : null]);
-      const cols = [{ key: 'coverage', label: 'Coverage' }, { key: 'pct_lower', label: 'Pct Lower' }, { key: 'pct_upper', label: 'Pct Upper' }, { key: 'bc_lower', label: 'BC Lower' }, { key: 'bc_upper', label: 'BC Upper' }];
-      if (bca) cols.push({ key: 'bca_lower', label: 'BCa Lower' }, { key: 'bca_upper', label: 'BCa Upper' });
+      const summary = ctx.kv([['Original Estimate', s.original, 'num', like(col)], ['Bootstrap Mean', s.mean, 'num', like(col)], ['Bias', s.bias, 'num', like(col)], ['Bootstrap Std Error', s.std_error, 'num', like(col)],
+        ['Samples', s.n_samples, 'int'], s.n_missing ? ['Missing', s.n_missing, 'int'] : null]);
+      const limit = (key, label) => ({ key, label, ...like(col) });
+      const cols = [{ key: 'coverage', label: 'Coverage' }, limit('pct_lower', 'Pct Lower'), limit('pct_upper', 'Pct Upper'), limit('bc_lower', 'BC Lower'), limit('bc_upper', 'BC Upper')];
+      if (bca) cols.push(limit('bca_lower', 'BCa Lower'), limit('bca_upper', 'BCa Upper'));
       ob.add(ctx.row(withCode(plot, ctx.code(histCode(ctx, s, bins, L95, '#c0392b'))), summary), ctx.rt({ columns: cols, rows: s.limits }, { caption: 'Bootstrap Confidence Limits', key: 'limits', sortable: false }));
     }
     ctx.top.add(ctx.note('Solid: the original estimate; dashed: the 95% percentile limits. BC: bias-corrected (for the share of samples below the original)' + (bca ? '; BCa: also for the acceleration, from the jackknife.' : '.')), ctx.code(r.code));

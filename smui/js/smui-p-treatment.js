@@ -19,7 +19,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { withCode } = SM.report;
+  const { withCode, like, likeIn, asIn, axesIn } = SM.report;
 
   const EST = [['ipw', 'IPW'], ['aipw', 'AIPW'], ['aipw_wls', 'AIPW (WLS)'], ['ra', 'RA'], ['ipw_ra', 'IPW-RA']];
   const EST_KEYS = EST.map((e) => e[0]);
@@ -53,6 +53,8 @@
   }
 
   const pct = (x) => fmt(x, { sig: 3 });
+  // the column whose units the effects and the means are in; a 0/1 outcome has proportions
+  const unitsOf = (ctx, res) => (res.binary_y ? null : ctx.role('y'));
 
   /* ---- the graphs' code ------------------------------------------------------------
      Under each graph, Python that draws it with matplotlib from a CSV export of
@@ -149,13 +151,13 @@
     return list.map((e) => (e.error ? { label: e.label, estimate: null, se: null, z: null, p: null, lower: null, upper: null } : { label: e.label, ...e[part] }));
   }
 
-  function estimatesTable(ctx, rows, caption, key) {
+  function estimatesTable(ctx, res, rows, caption, key) {
     const lv = fmt(100 * (1 - ctx.alpha));
     return ctx.rt({
       columns: [{ key: 'label', label: 'Estimator', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'z', label: 'z Ratio' },
         { key: 'p', label: 'Prob>|z|', fmt: 'p' }, { key: 'lower', label: `Lower ${lv}%` }, { key: 'upper', label: `Upper ${lv}%` }],
       rows,
-    }, { caption, sortable: false, key });
+    }, { caption, sortable: false, key, units: [unitsOf(ctx, res), 'estimate', 'se', 'lower', 'upper'] });
   }
 
   function estimatesMenu(ctx) {
@@ -172,7 +174,7 @@
   }
 
   function forestPlot(ctx, res, ate, att) {
-    const T = SM.util.themeColors();
+    const T = SM.util.themeColors(), units = unitsOf(ctx, res);
     const items = [{ label: 'Difference in Means', kind: 'naive', ...res.naive }];
     for (const e of ate.estimates) if (!e.error) items.push({ label: e.label, kind: 'ate', ...e.ate });
     if (att) for (const e of att.estimates) if (!e.error) items.push({ label: `${e.label} (ATT)`, kind: 'att', ...e.ate });
@@ -190,8 +192,8 @@
       traces.push({
         type: 'scatter', mode: 'markers', x: its.map((it) => it.estimate), y: its.map((it) => it.label), name: s.name, marker: s.marker,
         error_x: { type: 'data', symmetric: false, array: its.map((it) => it.upper - it.estimate), arrayminus: its.map((it) => it.estimate - it.lower), color: s.color, thickness: 1.5, width: 5 },
-        customdata: its.map((it) => [it.lower, it.upper]),
-        hovertemplate: `%{y}: %{x:.5g}<br>${fmt(100 * (1 - ctx.alpha))}% interval %{customdata[0]:.5g} to %{customdata[1]:.5g}<extra></extra>`,
+        customdata: its.map((it) => [asIn(units, it.lower, { sig: 5 }), asIn(units, it.upper, { sig: 5 })]),
+        hovertemplate: `%{y}: %{x:.5g}<br>${fmt(100 * (1 - ctx.alpha))}% interval %{customdata[0]} to %{customdata[1]}<extra></extra>`,
       });
     }
     const lo = Math.min(...items.map((it) => it.lower)), hi = Math.max(...items.map((it) => it.upper));
@@ -199,16 +201,16 @@
     return ctx.plot(traces, {
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, shapes, margin: { l: 10, r: 14, t: 30, b: 42 },
       xaxis: { title: { text: `Effect on ${esc(res.y)}` }, zeroline: false }, yaxis: { type: 'category', categoryorder: 'array', categoryarray: cats.slice().reverse(), automargin: true },
-    }, { width: 470, height: Math.max(190, 72 + 26 * items.length), title: 'estimate comparison', select: false });
+    }, { width: 470, height: Math.max(190, 72 + 26 * items.length), title: 'estimate comparison', select: false, ...axesIn(units, 'xaxis') });
   }
 
   function estimatesOutline(ctx, res, ate, att, lab, code) {
     const ob = ctx.outline('Treatment Effect Estimates', { key: 'estimates', info: 'p:treatment:estimates', menu: () => estimatesMenu(ctx) });
     const n = res.naive;
-    ob.add(estimatesTable(ctx, [{ label: 'Difference in Means (unadjusted)', ...n }, ...effectRows(ate.estimates)], `Average Treatment Effect (ATE): ${lab.treated} vs ${lab.control}`, 'ate'));
+    ob.add(estimatesTable(ctx, res, [{ label: 'Difference in Means (unadjusted)', ...n }, ...effectRows(ate.estimates)], `Average Treatment Effect (ATE): ${lab.treated} vs ${lab.control}`, 'ate'));
     for (const e of ate.estimates) if (e.error) ob.add(ctx.warn(`${e.label}: ${e.error}`));
     if (att) {
-      ob.add(estimatesTable(ctx, effectRows(att.estimates), `Average Treatment Effect on the Treated (ATT): ${lab.treated} vs ${lab.control}`, 'att'));
+      ob.add(estimatesTable(ctx, res, effectRows(att.estimates), `Average Treatment Effect on the Treated (ATT): ${lab.treated} vs ${lab.control}`, 'att'));
       for (const e of att.estimates) if (e.error) ob.add(ctx.warn(`${e.label} (ATT): ${e.error}`));
       const noAtt = ate.estimates.filter((e) => !ATT_OK.includes(e.key)).map((e) => e.label);
       if (noAtt.length) ob.add(ctx.note(`statsmodels has no effect on the treated for ${noAtt.join(' and ')}.`));
@@ -224,7 +226,7 @@
           { key: 'm0', label: `POM(${lab.control})` }, { key: 'se0', label: 'Std Error' }, { key: 'lo0', label: `Lower ${lv}%`, hidden: true }, { key: 'hi0', label: `Upper ${lv}%`, hidden: true },
           { key: 'm1', label: `POM(${lab.treated})` }, { key: 'se1', label: 'Std Error' }, { key: 'lo1', label: `Lower ${lv}%`, hidden: true }, { key: 'hi1', label: `Upper ${lv}%`, hidden: true }],
         rows,
-      }, { caption: `Potential Outcome Means: the mean ${res.y} if every row had the level`, sortable: false, key: 'pom' }));
+      }, { caption: `Potential Outcome Means: the mean ${res.y} if every row had the level`, sortable: false, key: 'pom', units: [unitsOf(ctx, res), 'm0', 'se0', 'lo0', 'hi0', 'm1', 'se1', 'lo1', 'hi1'] }));
     }
     if (ctx.opt('forest', true)) ob.add(withCode(forestPlot(ctx, res, ate, att), ctx.code(code)));
     const notes = [`The effect of ${lab.treated} against ${lab.control} on ${res.y}, averaged over all ${res.n} rows (ATE)${att ? ' and over the treated (ATT)' : ''}. The adjusted estimates are causal effects only when no confounder is missing from the covariates and the groups overlap (see Assumptions and Estimators).`];
@@ -365,11 +367,12 @@
     ] });
     const rows = res.balance.map((b) => ({ term: b.term, mean_t: b.mean_t, mean_c: b.mean_c, smd: b.smd, vr: b.vr, mean_tx: b[`mean_t${suffix}`], mean_cx: b[`mean_c${suffix}`], smd_x: b[`smd${suffix}`], vr_x: b[`vr${suffix}`] }));
     const wl = bw === 'att' ? 'ATT Weighted' : 'Weighted';
+    const each = likeIn(ctx.table, 'term');   // a continuous covariate's row has its column's name
     const table = ctx.rt({
       columns: [{ key: 'term', label: 'Covariate', fmt: 'text' },
-        { key: 'mean_t', label: 'Mean Treated', hidden: true }, { key: 'mean_c', label: 'Mean Control', hidden: true },
+        { key: 'mean_t', label: 'Mean Treated', hidden: true, ...each }, { key: 'mean_c', label: 'Mean Control', hidden: true, ...each },
         { key: 'smd', label: 'Std Mean Diff', digits: 3 }, { key: 'vr', label: 'Variance Ratio', digits: 3 },
-        { key: 'mean_tx', label: `Mean Treated (${wl})`, hidden: true }, { key: 'mean_cx', label: `Mean Control (${wl})`, hidden: true },
+        { key: 'mean_tx', label: `Mean Treated (${wl})`, hidden: true, ...each }, { key: 'mean_cx', label: `Mean Control (${wl})`, hidden: true, ...each },
         { key: 'smd_x', label: `Std Mean Diff (${wl})`, digits: 3 }, { key: 'vr_x', label: `Variance Ratio (${wl})`, digits: 3 }],
       rows,
     }, { caption: 'Balance', key: 'balance' });
@@ -403,7 +406,7 @@
     const yc = ctx.role('y');
     const order = w.map((_, k) => k).filter((k) => !Number.isNaN(w[k])).sort((a, b) => (w[b] === w[a] ? 0 : w[b] > w[a] ? 1 : -1)).slice(0, N);
     const largest = ctx.rt({
-      columns: [{ key: 'row', label: 'Row', fmt: 'int' }, { key: 'group', label: 'Group', fmt: 'text' }, { key: 'ps', label: 'Propensity', sig: 4 }, { key: 'w', label: 'Weight', sig: 5 }, { key: 'y', label: res.y }],
+      columns: [{ key: 'row', label: 'Row', fmt: 'int' }, { key: 'group', label: 'Group', fmt: 'text' }, { key: 'ps', label: 'Propensity', sig: 4 }, { key: 'w', label: 'Weight', sig: 5 }, { key: 'y', label: res.y, ...like(yc) }],
       rows: order.map((k) => ({ row: sc.rows[k] + 1, group: sc.t[k] === 1 ? lab.treated : lab.control, ps: sc.ps[k], w: w[k], y: yc ? yc.values[sc.rows[k]] : null })),
     }, { caption: `The ${Math.min(N, order.length)} Largest Weights`, sortable: false, key: 'largest', onRow: (r, ev) => ctx.table.select([r.row - 1], ev && ev.shiftKey ? 'add' : (ev && (ev.metaKey || ev.ctrlKey)) ? 'toggle' : 'replace') });
     ob.add(ctx.row(withCode(graph, ctx.code(code)), el('div', { class: 'sm-te-side' }, summ, largest)));
@@ -432,7 +435,7 @@
     const boxes = [];
     for (const g of om.groups) {
       const sub = ctx.outline(`${g.group === 'treated' ? 'Treated' : 'Control'}: ${res.treatment} = ${g.level}`, { parent: ob, key: `outcome:${g.group}` });
-      sub.add(ctx.kv([['RSquare', g.rsquare], ['Root Mean Square Error', g.rmse], [`Mean of ${res.y}`, g.mean_y], ['Observations', g.n, 'int']]),
+      sub.add(ctx.kv([['RSquare', g.rsquare], ['Root Mean Square Error', g.rmse], [`Mean of ${res.y}`, g.mean_y], ['Observations', g.n, 'int']], { units: [unitsOf(ctx, res), 'Root Mean Square Error', `Mean of ${res.y}`] }),
         ctx.rt(g.estimates, { caption: 'Parameter Estimates', sortable: false, key: `outest:${g.group}` }));
       if (g.singular) sub.add(ctx.warn('The design is singular in this group: a covariate is constant here, and its estimate is not determined.'));
       boxes.push(sub.el);

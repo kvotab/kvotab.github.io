@@ -44,7 +44,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm } = SM.util;
-  const { extent, lineTrace, withCode } = SM.report;
+  const { extent, lineTrace, withCode, like, likeIn, asIn, axesIn, formatLike } = SM.report;
 
   const PERS = [['standard', 'Standard Least Squares'], ['stepwise', 'Stepwise'], ['glm', 'Generalized Linear Model'],
     ['gee', 'Generalized Estimating Equations'], ['nominal', 'Nominal Logistic'], ['ordinal', 'Ordinal Logistic'], ['mixed', 'Mixed Model'],
@@ -574,7 +574,7 @@
       try {
         const r = await savedRows(ctx, kind, payload);
         if (r.error) { SM.ui.toast(r.error, { error: true }); return; }
-        for (const [key, name] of cols) ctx.saveColumn(name, { rows: r.rows, values: r.columns[key] });
+        for (const [key, name, unit = null] of cols) ctx.saveColumn(name, { rows: r.rows, values: r.columns[key] }, formatLike(unit, r.columns[key]));
       } catch (e) { SM.ui.toast(e.message || String(e), { error: true }); }
     };
   }
@@ -591,14 +591,14 @@
   }
 
   /* A scatter of rows (linked to the table) with reference lines. */
-  function rowPlot(ctx, { x, y, rows, xTitle, yTitle, lines = [], hlines = [], width = 380, height = 300, title, legend = false }) {
+  function rowPlot(ctx, { x, y, rows, xTitle, yTitle, lines = [], hlines = [], width = 380, height = 300, title, legend = false, clocks }) {
     const P = pal();
     // with a legend (the validation and test rows marked), the rows of the fit are the Training set
     const traces = [{ type: x.length > 4000 ? 'scattergl' : 'scatter', mode: 'markers', x, y, rows, marker: { size: x.length > 500 ? 4 : 6 }, name: legend ? 'Training' : 'Rows', showlegend: legend }, ...lines];
     const shapes = hlines.map((h) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: h.y, y1: h.y, line: { color: h.color || P.muted, width: h.width || 1, dash: h.dash || 'solid' } }));
     const lay = { xaxis: { title: { text: xTitle } }, yaxis: { title: { text: yTitle } }, shapes, margin: { l: 58, r: 12, t: 8, b: 46 + (legend ? 22 : 0) } };
     if (legend) Object.assign(lay, { showlegend: true, legend: { orientation: 'h', x: 0, xanchor: 'left', yref: 'container', y: 0, yanchor: 'bottom' } });
-    return ctx.plot(traces, lay, { width, height: height + (legend ? 22 : 0), title });
+    return ctx.plot(traces, lay, { width, height: height + (legend ? 22 : 0), title, clocks });
   }
 
   /* Report notes from Python, and the code. */
@@ -734,7 +734,7 @@
     const lines = [lineTrace([lo, hi], [lo, hi], P.fit, 'solid', 1.4)];
     if (whole && whole.mean != null) lines.push(lineTrace([lo, hi], [whole.mean, whole.mean], P.mean, 'dot', 1.2));
     if (whole && whole.curve) lines.push(lineTrace(whole.curve.x, whole.curve.lower, P.fit, 'dash', 1), lineTrace(whole.curve.x, whole.curve.upper, P.fit, 'dash', 1));
-    const sub = whole ? ` P${pText(whole.p)} RSq=${whole.rsq != null ? whole.rsq.toFixed(2) : '.'} RMSE=${fmt(whole.rmse, { sig: 5 })}` : '';
+    const sub = whole ? ` P${pText(whole.p)} RSq=${whole.rsq != null ? whole.rsq.toFixed(2) : '.'} RMSE=${asIn(ctx.table.col(yname), whole.rmse, { sig: 5 })}` : '';
     const ho = hold ? holdoutTraces(hold, hold.predicted, hold.actual) : [];
     ob.add(rowPlot(ctx, { x: d.predicted, y: d.actual, rows: d.rows, xTitle: `${yname} Predicted${sub}`, yTitle: `${yname} Actual`, lines: [...lines, ...ho], width: 400, height: 320, title: `${yname} actual by predicted`, legend: ho.length > 0 }), ctx.code(code));
     return ob;
@@ -774,7 +774,8 @@
     const P = pal();
     const lines = [lineTrace(lev.line.x, lev.line.y, P.fit, 'solid', 1.4), lineTrace(lev.line.x, [lev.mean, lev.mean], P.mean, 'dot', 1.2)];
     if (lev.curve) lines.push(lineTrace(lev.curve.x, lev.curve.lower, P.fit, 'dash', 1), lineTrace(lev.curve.x, lev.curve.upper, P.fit, 'dash', 1));
-    return rowPlot(ctx, { x: lev.x, y: lev.y, rows: lev.rows, xTitle: `${lev.effect} Leverage, P${pText(lev.p)}${robust ? ' (usual F test)' : ''}`, yTitle: `${yname} Leverage Residuals`, lines, width: 340, height: 290, title: `${lev.effect} leverage plot` });
+    return rowPlot(ctx, { x: lev.x, y: lev.y, rows: lev.rows, xTitle: `${lev.effect} Leverage, P${pText(lev.p)}${robust ? ' (usual F test)' : ''}`, yTitle: `${yname} Leverage Residuals`, lines, width: 340, height: 290, title: `${lev.effect} leverage plot`,
+      clocks: axesIn(ctx.table.col(lev.units === 'x' ? lev.effect : yname), 'xaxis').clocks });
   }
 
   function residualPlots(ctx, parent, d, yname, o, emph, lim, codes = {}, hold = null) {
@@ -819,7 +820,7 @@
   }
 
   /* ---- least squares means ----------------------------------------------------------------- */
-  function lsmeansTable(ctx, M, lsm) {
+  function lsmeansTable(ctx, M, lsm, y = null) {
     const cols = lsm.factors.length > 1 ? lsm.factors.map((f, i) => ({ key: `f${i}`, label: f, fmt: 'text' })) : [{ key: 'f0', label: 'Level', fmt: 'text' }];
     const rows = lsm.labels.map((_, k) => {
       const r = { lsmean: lsm.lsmean[k], se: lsm.se[k], mean: lsm.mean[k], lower: lsm.lower ? lsm.lower[k] : null, upper: lsm.upper ? lsm.upper[k] : null };
@@ -829,7 +830,7 @@
     // the confidence limits are JMP's hidden columns (right click the table, Columns)
     const lvl = fmt(100 * (1 - ctx.alpha));
     const ci = lsm.lower ? [{ key: 'lower', label: `Lower ${lvl}%`, hidden: true }, { key: 'upper', label: `Upper ${lvl}%`, hidden: true }] : [];
-    return ctx.rt({ columns: [...cols, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' }, ...ci, { key: 'mean', label: 'Mean' }], rows }, { caption: 'Least Squares Means Table', key: 'lsmeans' });
+    return ctx.rt({ columns: [...cols, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' }, ...ci, { key: 'mean', label: 'Mean' }], rows }, { caption: 'Least Squares Means Table', key: 'lsmeans', units: [y, 'lsmean', 'se', 'lower', 'upper', 'mean'] });
   }
 
   /* opts: swap, the second factor of a two-way interaction on the x axis and the first overlaid (JMP's Transpose
@@ -865,7 +866,7 @@
       ctx.note('At each level of one factor, whether the least squares means of the other factor\'s levels differ: the interaction taken apart. The error degrees of freedom are the model\'s.'));
     for (const x of r.rows) {
       ctx.outline(`Test Detail: ${x.slice}`, { parent: ob, key: `slicedetail:${label}:${x.slice}`, closed: true }).add(
-        ctx.rt({ columns: [{ key: 'contrast', label: 'Contrast', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }], rows: x.detail }, { key: `slicedetail:${label}:${x.slice}`, sortable: false }));
+        ctx.rt({ columns: [{ key: 'contrast', label: 'Contrast', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }], rows: x.detail }, { key: `slicedetail:${label}:${x.slice}`, sortable: false, units: [ctx.table.col(payload.y), 'estimate', 'se'] }));
     }
     ob.add(ctx.code(r.code));
     return ob;
@@ -873,15 +874,16 @@
 
   async function comparisons(ctx, M, parent, payload, label, method, scope) {
     const r = await ctx.call('fitmodel.compare', { ...payload, effect: label, method, alpha: ctx.alpha });
+    const y = ctx.table.col(payload.y);
     const title = method === 'tukey' ? 'LSMeans Differences Tukey HSD' : 'LSMeans Differences Student\'s t';
     const ob = ctx.outline(title, { parent, key: `cmp:${method}:${label}`, info: 'p:fitmodel:lsmeans', menu: () => [{ label: 'Remove', action: () => ctx.set(`${method}:${label}`, false, scope) }] });
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
     ob.add(ctx.kv([['α', r.alpha], [method === 'tukey' ? 'Q' : 't', r.critical]]));
     const lets = ctx.outline('Connecting Letters Report', { parent: ob, key: `letters:${method}:${label}` });
-    lets.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'letters', label: '', fmt: 'text' }, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' }], rows: r.letters }, { sortable: false, key: 'letters' }),
+    lets.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'letters', label: '', fmt: 'text' }, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' }], rows: r.letters }, { sortable: false, key: 'letters', units: [y, 'lsmean', 'se'] }),
       ctx.note('Levels not connected by the same letter are significantly different.'));
     const od = ctx.outline('Ordered Differences Report', { parent: ob, key: `ordered:${method}:${label}` });
-    od.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'minus', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Difference' }, { key: 'se', label: 'Std Err Dif' }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' }, { key: 'p', label: 'p-Value', fmt: 'p' }], rows: r.ordered }, { key: 'ordered' }));
+    od.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'minus', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Difference' }, { key: 'se', label: 'Std Err Dif' }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' }, { key: 'p', label: 'p-Value', fmt: 'p' }], rows: r.ordered }, { key: 'ordered', units: [y, 'diff', 'se', 'lower', 'upper'] }));
     ob.add(ctx.code(r.code));
   }
 
@@ -903,7 +905,7 @@
     const ob = ctx.outline('Contrast', { parent, key: `contrast:${label}`, menu: () => [{ label: 'Remove Contrasts', action: () => ctx.set(`contrast:${label}`, [], scope) }] });
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
     const cols = [{ key: 'contrast', label: 'Contrast', fmt: 'int' }, ...r.labels.map((l, i) => ({ key: `w${i}`, label: l })), { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'ss', label: 'SS' }];
-    ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x, i) => ({ ...x, ...Object.fromEntries(r.coefs[i].map((w, j) => [`w${j}`, w])) })) }, { sortable: false, key: 'contrast' }));
+    ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x, i) => ({ ...x, ...Object.fromEntries(r.coefs[i].map((w, j) => [`w${j}`, w])) })) }, { sortable: false, key: 'contrast', units: [ctx.table.col(payload.y), 'estimate', 'se'] }));
     if (r.joint) ob.add(ctx.rt({ columns: [{ key: 'ss', label: 'Sum of Squares' }, { key: 'numdf', label: 'Num DF', fmt: 'int' }, { key: 'dendf', label: 'Den DF' }, { key: 'f', label: 'F Ratio' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: [r.joint] }, { caption: 'Joint test of the contrasts', sortable: false, key: 'contrastjoint' }));
   }
 
@@ -949,9 +951,16 @@
       if (f.type === 'categorical') {
         controls.append(mkSel(f.name, String(st.current[f.name] ?? f.levels[0]), f.levels.map((v, i) => [String(v), f.labels[i]]), (v) => { const lv = f.levels.find((x) => String(x) === v); setSt({ current: { ...st.current, [f.name]: lv } }); }));
       } else {
-        const i = el('input', { type: 'text', inputmode: 'decimal', size: 8, 'aria-label': `${f.name} value` });
-        i.value = fmt(st.current[f.name] ?? f.mean, { sig: 6 }).replace('−', '-');
-        i.addEventListener('change', () => { const v = SM.table.toNumber(i.value.replace(',', '.')); if (Number.isFinite(v)) setSt({ current: { ...st.current, [f.name]: v } }); });
+        const c = ctx.table.col(f.name), time = !!like(c).like;
+        const i = el('input', { type: 'text', inputmode: time ? 'text' : 'decimal', size: 8, 'aria-label': `${f.name} value` });
+        const shown = () => { i.value = asIn(c, st.current[f.name] ?? f.mean, { sig: 6 }).replace('−', '-'); };
+        shown();
+        i.addEventListener('change', () => {
+          const v = time ? SM.grid.typedValue(c, i.value) : SM.table.toNumber(i.value.replace(',', '.'));
+          if (Number.isFinite(v)) { setSt({ current: { ...st.current, [f.name]: v } }); return; }
+          if (i.value.trim()) SM.ui.toast(`${f.name}: “${i.value.trim()}” is ${time ? 'not a time (write 08:30, or 08:30:00)' : 'not a number'}`, { error: true });
+          shown();
+        });
         controls.append(el('label', { class: 'sm-fm-opt' }, el('span', { text: f.name }), i));
       }
     }
@@ -971,6 +980,8 @@
     if (k < 2) { ob.add(ctx.note('Interaction plots need two or more factors.')); return; }
     const c = SM.util.themeColors();
     const traces = [], layout = { margin: { l: 44, r: 40, t: 10, b: 30 }, annotations: [], hovermode: 'closest' };
+    // the units of the axes, which have no titles: the column factor's across, the response's up (not for a probability)
+    const cols = r.factors.map((n, i) => (r.types[i] === 'categorical' ? null : ctx.table.col(n))), y = ctx.table.col(payload.y), clocks = {};
     const g = 0.045;
     for (let i = 0; i < k; i++) {
       layout.annotations.push({ xref: 'paper', yref: 'paper', x: (i + 0.5) / k, y: 1 - (i + 0.5) / k, text: r.factors[i], showarrow: false, font: { size: 12, color: c.text } });
@@ -980,15 +991,19 @@
       const ax = idx === 1 ? '' : String(idx);
       layout[`xaxis${ax}`] = { domain: [cell.col / k + g, (cell.col + 1) / k - g], anchor: `y${ax}`, type: r.types[cell.col] === 'categorical' ? 'category' : 'linear', tickfont: { size: 8 }, showgrid: false, fixedrange: true };
       layout[`yaxis${ax}`] = { domain: [1 - (cell.row + 1) / k + g, 1 - cell.row / k - g], anchor: `x${ax}`, tickfont: { size: 8 }, matches: idx === 2 || (k > 1 && idx === 1) ? undefined : 'y2', fixedrange: true, showticklabels: cell.col === (cell.row === 0 ? 1 : 0) };
+      Object.assign(clocks, axesIn(cols[cell.col], `xaxis${ax}`).clocks, axesIn(y && !y.isCategorical ? y : null, `yaxis${ax}`).clocks);
       cell.lines.forEach((ln, q) => {
         const color = SM.util.PALETTE[q % SM.util.PALETTE.length];
+        const name = ln.at != null && like(cols[cell.row]).like ? SM.grid.editText(cols[cell.row], ln.at) : ln.label;
         traces.push({ type: 'scatter', mode: 'lines+markers+text', x: cell.x, y: ln.y, xaxis: `x${ax}`, yaxis: `y${ax}`, line: { color, width: 1.4 }, marker: { size: 4, color },
-          text: ln.y.map((_, j) => (j === ln.y.length - 1 ? ln.label : '')), textposition: 'middle right', textfont: { size: 8, color }, cliponaxis: false,
-          hovertemplate: `${r.factors[cell.row]} = ${ln.label}<br>${r.factors[cell.col]} = %{x}<br>${r.response} %{y:.5g}<extra></extra>`, showlegend: false });
+          text: ln.y.map((_, j) => (j === ln.y.length - 1 ? name : '')), textposition: 'middle right', textfont: { size: 8, color }, cliponaxis: false,
+          hovertemplate: `${r.factors[cell.row]} = ${name}<br>${r.factors[cell.col]} = %{x}<br>${r.response} %{y:.5g}<extra></extra>`, showlegend: false });
       });
     }
     const side = Math.max(260, Math.min(620, 140 * k));
-    ob.add(withCode(ctx.plot(traces, layout, { width: side, height: side, title: 'interaction plots', select: false }), ctx.code(r.plot_code)),
+    // (as the graph's code calls them; its plots share the response's axis)
+    const axisCode = (name) => { const n = Number(name.slice(5)) || 1; return name[0] === 'y' ? 'axs[0, 1]' : `axs[${Math.floor((n - 1) / k)}, ${(n - 1) % k}]`; };
+    ob.add(withCode(ctx.plot(traces, layout, { width: side, height: side, title: 'interaction plots', select: false, clocks, axisCode }), ctx.code(r.plot_code)),
       ctx.note('Each plot shows the prediction across the column factor, one line for each level of the row factor (a continuous one at its minimum and maximum), the other factors averaged. Lines that are not parallel show an interaction.'));
   }
 
@@ -1008,7 +1023,7 @@
     const traces = [{ type: 'scatter', mode: 'lines', x: r.lambda, y: r.sse, line: { color: P.point, width: 1.6 }, hovertemplate: 'λ %{x:.3g}: SSE %{y:.6g}<extra></extra>' },
       { type: 'scatter', mode: 'markers', x: [r.best], y: [r.sse_best], marker: { color: P.fit, size: 9 }, hovertemplate: `best λ ${fmt(r.best, { sig: 4 })}<extra></extra>` }];
     ob.add(ctx.row(withCode(ctx.plot(traces, { xaxis: { title: { text: 'λ' } }, yaxis: { title: { text: 'SSE' } }, shapes }, { width: 360, height: 260, title: `${y.name} Box-Cox` }), ctx.code(r.plot_code)),
-      ctx.kv([['Best λ', r.best], ['SSE at best λ', r.sse_best], [`Lower ${fmt(100 * (1 - r.alpha))}% λ`, r.ci[0]], [`Upper ${fmt(100 * (1 - r.alpha))}% λ`, r.ci[1]], ['Geometric mean of Y', r.gm]])),
+      ctx.kv([['Best λ', r.best], ['SSE at best λ', r.sse_best], [`Lower ${fmt(100 * (1 - r.alpha))}% λ`, r.ci[0]], [`Upper ${fmt(100 * (1 - r.alpha))}% λ`, r.ci[1]], ['Geometric mean of Y', r.gm, 'num', like(y)]])),
     ctx.note('The error sum of squares of the model fitted to (y^λ − 1)/(λ·ẏ^(λ−1)), ẏ the geometric mean, over λ; the best λ minimises it. Dashed: the likelihood-ratio interval for λ. λ = 1 is no transformation, 0 the logarithm, 0.5 the square root.'), ctx.code(r.code));
   }
 
@@ -1064,7 +1079,7 @@
       const s = ctx.outline('Summary of Fit', { parent, key: 'sof' });
       const pairs = res.summary.rows.map((r) => [r.stat, r.value]);
       if (o('aicc', false)) pairs.push(['AICc', res.aicc], ['BIC', res.bic]);
-      s.add(ctx.kv(pairs));
+      s.add(ctx.kv(pairs, { units: [y, 'Root Mean Square Error', 'Mean of Response'] }));
       top.push(s.el);
     }
     if (top.length > 1) parent.add(ctx.row(...top));
@@ -1119,7 +1134,7 @@
     }
     if (o('effectDetails', true) && res.effects.length) await effectDetails(ctx, M, parent, res, payload, y, o, emph);
     residualPlots(ctx, parent, res.diag, y.name, o, emph, res.diag.limits, res.plot_code || {}, res.holdout);
-    if (o('press', false)) ctx.outline('Press', { parent, key: 'press' }).add(ctx.kv([['Press', res.press.press], ['Press RMSE', res.press.rmse]]), ctx.note('The sum of squared leave-one-out prediction errors, Σ(eᵢ/(1 − hᵢ))².'));
+    if (o('press', false)) ctx.outline('Press', { parent, key: 'press' }).add(ctx.kv([['Press', res.press.press], ['Press RMSE', res.press.rmse, 'num', like(y)]]), ctx.note('The sum of squared leave-one-out prediction errors, Σ(eᵢ/(1 − hᵢ))².'));
     if (o('dw', false) && res.dw) {
       ctx.outline('Durbin-Watson', { parent, key: 'dw' }).add(ctx.rt({ columns: [{ key: 'dw', label: 'Durbin-Watson' }, { key: 'n', label: 'Number of Obs.', fmt: 'int' }, { key: 'autocorr', label: 'AutoCorrelation', digits: 4 }, { key: 'p', label: 'Prob<DW', fmt: 'p' }], rows: [res.dw] }, { sortable: false, key: 'dw' }),
         ctx.note('Prob<DW is the exact p-value for positive autocorrelation of the residuals in row order (Imhof\'s method; up to 800 rows).'));
@@ -1182,7 +1197,7 @@
       const parts = [];
       const lev = (res.leverage || []).find((l) => l.effect === e.label);
       if (lev && o('plotLeverage', emph === 'leverage')) parts.push(withCode(leveragePlot(ctx, lev, y.name, !!res.robust), ctx.code((codeOf(res, 'leverage') || {})[e.label])));
-      if (lsm && o(`lsmTable:${e.label}`, true)) parts.push(lsmeansTable(ctx, M, lsm));
+      if (lsm && o(`lsmTable:${e.label}`, true)) parts.push(lsmeansTable(ctx, M, lsm, y));
       if (parts.length) eo.add(ctx.row(...parts));
       if (lsm && o(`lsmPlot:${e.label}`, false)) {
         const swap = !!o(`lsmSwap:${e.label}`, false), ci = o(`lsmCI:${e.label}`, true) !== false;
@@ -1377,7 +1392,7 @@
     const P = pal();
     const ob = ctx.outline('Component + Residual Plots', { parent, key: 'ccpr', info: 'p:fitmodel:influence', menu: () => [{ label: 'Remove', action: () => ctx.set('ccpr', false, sc) }] });
     if (!res.ccpr.length) { ob.add(ctx.note('The model has no continuous terms.')); return; }
-    const plots = res.ccpr.map((c, i) => withCode(rowPlot(ctx, { x: c.x, y: c.partial, rows: c.rows, xTitle: c.term, yTitle: `Component + Residual`, lines: [lineTrace(c.line.x, c.line.y, P.fit, 'solid', 1.5)], width: 330, height: 270, title: `${c.term} component plus residual` }), ctx.code((codeOf(res, 'ccpr') || [])[i])));
+    const plots = res.ccpr.map((c, i) => withCode(rowPlot(ctx, { x: c.x, y: c.partial, rows: c.rows, xTitle: c.term, yTitle: `Component + Residual`, lines: [lineTrace(c.line.x, c.line.y, P.fit, 'solid', 1.5)], width: 330, height: 270, title: `${c.term} component plus residual`, clocks: axesIn(y, 'yaxis').clocks }), ctx.code((codeOf(res, 'ccpr') || [])[i])));
     ob.add(ctx.row(...plots), ctx.note('For each continuous term the residual plus the term\'s part of the fit, b·x, against x (statsmodels\' plot_ccpr); the line is b·x. A curve in the points asks for a transformation or a power of the term.'));
   }
 
@@ -1586,7 +1601,7 @@
     const b = (label, fn) => { const x = el('button', { type: 'button', class: 'sm-btn small', text: label }); x.addEventListener('click', fn); return x; };
     const statCols = logit
       ? [{ key: 'nll', label: '-LogLikelihood' }, { key: 'rsq', label: 'RSquare' }, { key: 'p', label: 'p', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' }, { key: 'n', label: 'N' }]
-      : [{ key: 'sse', label: 'SSE' }, { key: 'dfe', label: 'DFE' }, { key: 'rmse', label: 'RMSE' }, { key: 'rsq', label: 'RSquare' }, { key: 'rsq_adj', label: 'RSquare Adj' }, { key: 'cp', label: 'Cp' }, { key: 'p', label: 'p', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' },
+      : [{ key: 'sse', label: 'SSE' }, { key: 'dfe', label: 'DFE' }, { key: 'rmse', label: 'RMSE', ...like(y) }, { key: 'rsq', label: 'RSquare' }, { key: 'rsq_adj', label: 'RSquare Adj' }, { key: 'cp', label: 'Cp' }, { key: 'p', label: 'p', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' },
         ...(res.validation ? [{ key: 'rsq_v', label: 'Validation RSquare' }] : [])];
     ctl.add(el('div', { class: 'sm-fm-controls' },
       mkSel('Stopping Rule', 'sw:rule', cfg.rule, rules),
@@ -1632,7 +1647,7 @@
       const ob = ctx.outline('All Possible Models', { parent, key: 'swall', info: 'p:fitmodel:stepwise', menu: () => [{ label: 'Change…', action: () => allModelsDialog(ctx, sc, kEff) }, { label: 'Remove', action: () => ctx.set('sw:all', false, sc) }] });
       if (r.error) ob.add(ctx.warn(r.error));
       else {
-        ob.add(ctx.rt({ columns: [{ key: 'model', label: 'Model', fmt: 'text' }, { key: 'number', label: 'Number', fmt: 'int' }, { key: 'rsq', label: 'RSquare' }, { key: 'rmse', label: 'RMSE' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' }, { key: 'cp', label: 'Cp' }], rows: r.models.map((m) => ({ ...m, model: `${m.model}${m.best ? '  (best of its size)' : ''}${m.min_aicc ? '  (smallest AICc)' : ''}` })) },
+        ob.add(ctx.rt({ columns: [{ key: 'model', label: 'Model', fmt: 'text' }, { key: 'number', label: 'Number', fmt: 'int' }, { key: 'rsq', label: 'RSquare' }, { key: 'rmse', label: 'RMSE', ...like(y) }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' }, { key: 'cp', label: 'Cp' }], rows: r.models.map((m) => ({ ...m, model: `${m.model}${m.best ? '  (best of its size)' : ''}${m.min_aicc ? '  (smallest AICc)' : ''}` })) },
           { onRow: (row) => { ctx.set('sw:entered', row.effects, sc); }, key: 'swall' }),
         ctx.note(`The ${r.per_size === 1 ? 'best model' : `${r.per_size} best models`} of each size by RSquare, up to ${r.max_terms} effect${r.max_terms === 1 ? '' : 's'}. Click a line to make it the current model.`));
       }
@@ -1723,13 +1738,14 @@
     }
     const d = res.diag;
     const yl = res.model.response;
+    const { resid, lin } = glmUnits(g, res);
     if (o('studDev', true)) ctx.outline('Studentized Deviance Residual by Predicted', { parent, key: 'studdev' }).add(rowPlot(ctx, { x: d.predicted, y: d.stud_dev, rows: d.rows, xTitle: `${yl} Predicted`, yTitle: 'Studentized Deviance Residual', hlines: [{ y: 0, color: P.mean }], title: 'studentized deviance residuals' }), ctx.code(codeOf(res, 'studDev')));
-    const extraPlots = [['studPearson', 'Studentized Pearson Residual by Predicted', d.stud_pearson, 'Studentized Pearson Residual'], ['devPlot', 'Deviance Residual by Predicted', d.resid_dev, 'Deviance Residual'], ['pearPlot', 'Pearson Residual by Predicted', d.resid_pearson, 'Pearson Residual']];
-    for (const [k, title, v, yt] of extraPlots) if (o(k, false)) ctx.outline(title, { parent, key: k }).add(rowPlot(ctx, { x: d.predicted, y: v, rows: d.rows, xTitle: `${yl} Predicted`, yTitle: yt, hlines: [{ y: 0, color: P.mean }], title }), ctx.code(codeOf(res, k)));
+    const extraPlots = [['studPearson', 'Studentized Pearson Residual by Predicted', d.stud_pearson, 'Studentized Pearson Residual'], ['devPlot', 'Deviance Residual by Predicted', d.resid_dev, 'Deviance Residual', resid], ['pearPlot', 'Pearson Residual by Predicted', d.resid_pearson, 'Pearson Residual', resid]];
+    for (const [k, title, v, yt, unit] of extraPlots) if (o(k, false)) ctx.outline(title, { parent, key: k }).add(rowPlot(ctx, { x: d.predicted, y: v, rows: d.rows, xTitle: `${yl} Predicted`, yTitle: yt, hlines: [{ y: 0, color: P.mean }], title, clocks: axesIn(unit, 'yaxis').clocks }), ctx.code(codeOf(res, k)));
     if (o('actualPred', !!res.crossvalidation)) actualByPredicted(ctx, parent, { predicted: d.predicted, actual: d.actual, rows: d.rows }, null, yl, 'p:fitmodel:glm', undefined, codeOf(res, 'actualPred'), res.holdout);
     if (o('linPlot', false)) {
       const order = d.linpred.map((_, k) => k).sort((a, b) => d.linpred[a] - d.linpred[b]);
-      ctx.outline('Linear Predictor Plot', { parent, key: 'linplot' }).add(rowPlot(ctx, { x: d.linpred, y: d.actual, rows: d.rows, xTitle: 'Linear Predictor', yTitle: yl, lines: [lineTrace(order.map((k) => d.linpred[k]), order.map((k) => d.predicted[k]), P.fit)], title: 'linear predictor plot' }),
+      ctx.outline('Linear Predictor Plot', { parent, key: 'linplot' }).add(rowPlot(ctx, { x: d.linpred, y: d.actual, rows: d.rows, xTitle: 'Linear Predictor', yTitle: yl, lines: [lineTrace(order.map((k) => d.linpred[k]), order.map((k) => d.predicted[k]), P.fit)], title: 'linear predictor plot', clocks: axesIn(lin, 'xaxis').clocks }),
         ctx.code(codeOf(res, 'linPlot')), ctx.note('The response against the linear predictor; the curve is the fitted mean, the inverse link of the linear predictor.'));
     }
     const kind = 'glm';
@@ -1741,12 +1757,22 @@
   }
   const logw = (p) => (p == null ? 0 : -Math.log10(Math.max(p, 1e-300)));
 
+  /* The response column of a generalized model when its values are in the
+     response's units: resid for the deviance and Pearson residuals, which
+     are the plain ones under the normal distribution, lin for the linear
+     predictor, which is the mean under the identity link. */
+  function glmUnits(g, res) {
+    const y = g.cols.length === 1 && !g.cols[0].isCategorical ? g.cols[0] : null;
+    return { resid: res.model.distribution === 'Normal' ? y : null, lin: res.model.link === 'Identity' ? y : null };
+  }
+
   function glmMenu(ctx, g, res, sc, payload) {
     const c = (label, key, d, x) => ctx.check(label, key, sc, d, x);
     const d = res.diag;
     const yl = res.model.response.replace(/, .*/, '');
     const pct = fmt(100 * (1 - ctx.alpha));
-    const sv = (name, v) => () => ctx.saveColumn(name, { rows: d.rows, values: v });
+    const { resid, lin } = glmUnits(g, res);
+    const sv = (name, v, unit = null) => () => ctx.saveColumn(name, { rows: d.rows, values: v }, formatLike(unit, v));
     return [
       { label: 'Regression Reports', submenu: () => [c('Whole Model Test', 'wholeModel', true), c('Goodness of Fit', 'gof', true), c('Effect Tests', 'effectTests', true), c('Parameter Estimates', 'estimates', true), c('Confidence Intervals', 'showCI', true), c('Effect Summary', 'effectSummary', true)] },
       c('Overdispersion Tests and Intervals', 'overdispersion', false, { disabled: !['binomial', 'poisson'].includes(ctx.opt('dist', 'normal')) }),
@@ -1758,10 +1784,10 @@
         saveFormulaItem(ctx, 'glm', payload),
         { label: 'Predicted Values', action: saveAllRows(ctx, 'glm', payload, [['predicted', `Pred ${yl}`]]) },
         { label: 'Mean Confidence Interval', action: saveAllRows(ctx, 'glm', payload, [['lower_mean', `Lower ${pct}% Mean ${yl}`], ['upper_mean', `Upper ${pct}% Mean ${yl}`]]) },
-        { label: 'Linear Predictor', action: saveAllRows(ctx, 'glm', payload, [['linpred', `Linear Predictor ${yl}`]]) },
+        { label: 'Linear Predictor', action: saveAllRows(ctx, 'glm', payload, [['linpred', `Linear Predictor ${yl}`, lin]]) },
         { label: 'Residuals', action: saveAllRows(ctx, 'glm', payload, [['residual', `Residual ${yl}`]]) },
-        { label: 'Deviance Residuals', action: sv(`Deviance Residual ${yl}`, d.resid_dev) },
-        { label: 'Pearson Residuals', action: sv(`Pearson Residual ${yl}`, d.resid_pearson) },
+        { label: 'Deviance Residuals', action: sv(`Deviance Residual ${yl}`, d.resid_dev, resid) },
+        { label: 'Pearson Residuals', action: sv(`Pearson Residual ${yl}`, d.resid_pearson, resid) },
         { label: 'Studentized Deviance Residuals', action: sv(`Studentized Deviance Residual ${yl}`, d.stud_dev) },
         { label: 'Studentized Pearson Residuals', action: sv(`Studentized Pearson Residual ${yl}`, d.stud_pearson) },
       ] },
@@ -1845,7 +1871,7 @@
     if (R.unit.length) {
       ob.add(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'ratio', label: one }, { key: 'lower', label: `Lower ${pct}%` }, { key: 'upper', label: `Upper ${pct}%` }, { key: 'p', label: 'Prob>ChiSq', fmt: 'p' }], rows: R.unit },
         { caption: `Unit ${R.kind}: per unit change in the regressor`, key: 'ratiounit' }),
-      ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'range', label: one }, { key: 'range_lower', label: `Lower ${pct}%` }, { key: 'range_upper', label: `Upper ${pct}%` }, { key: 'span', label: 'Range' }], rows: R.unit },
+      ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'range', label: one }, { key: 'range_lower', label: `Lower ${pct}%` }, { key: 'range_upper', label: `Upper ${pct}%` }, { key: 'span', label: 'Range', ...likeIn(ctx.table, 'term') }], rows: R.unit },
         { caption: `Range ${R.kind}: over the whole range of the regressor`, key: 'ratiorange' }));
     }
     if (R.levels.length) {
@@ -1910,7 +1936,8 @@
     const c = (label, key, dflt, x) => ctx.check(label, key, sc, dflt, x);
     const m = res.model;
     const d = res.diag;
-    const sv = (name, v) => () => ctx.saveColumn(name, { rows: d.rows, values: v });
+    const { resid, lin } = glmUnits({ cols: [y] }, res);
+    const sv = (name, v, unit = null) => () => ctx.saveColumn(name, { rows: d.rows, values: v }, formatLike(unit, v));
     return [
       { label: 'Regression Reports', submenu: () => [c('Model Summary', 'modelSummary', true), c('Parameter Estimates', 'estimates', true), c('Effect Tests', 'effectTests', true), c('QIC', 'qic', true),
         c('Working Correlation', 'workcorr', true), c('Effect Summary', 'effectSummary', true)] },
@@ -1924,8 +1951,8 @@
         saveFormulaItem(ctx, 'gee', payload),
         { label: 'Predicted Values (marginal)', action: saveAllRows(ctx, 'gee', payload, [['predicted', `Pred ${y.name}`]]) },
         { label: 'Residuals', action: saveAllRows(ctx, 'gee', payload, [['residual', `Residual ${y.name}`]]) },
-        { label: 'Pearson Residuals', action: sv(`Pearson Residual ${y.name}`, d.pearson) },
-        { label: 'Linear Predictor', action: saveAllRows(ctx, 'gee', payload, [['linpred', `Linear Predictor ${y.name}`]]) },
+        { label: 'Pearson Residuals', action: sv(`Pearson Residual ${y.name}`, d.pearson, resid) },
+        { label: 'Linear Predictor', action: saveAllRows(ctx, 'gee', payload, [['linpred', `Linear Predictor ${y.name}`, lin]]) },
       ] },
       { separator: true },
       { label: 'Model Dialog', action: () => ctx.report.relaunch() },
@@ -1973,7 +2000,7 @@
       const lvl = fmt(100 * (1 - ctx.alpha));
       if (res.odds.unit.length) {
         ob.add(ctx.rt({ columns: [...(multi ? [{ key: 'logit', label: 'Log Odds of', fmt: 'text' }] : []), { key: 'term', label: 'Term', fmt: 'text' }, { key: 'unit', label: 'Odds Ratio' }, { key: 'lower', label: `Lower ${lvl}%` }, { key: 'upper', label: `Upper ${lvl}%` }, { key: 'p', label: 'Prob>ChiSq', fmt: 'p' }], rows: res.odds.unit }, { caption: 'Unit Odds Ratios: per unit change in the regressor', key: 'oddsunit' }),
-          ctx.rt({ columns: [...(multi ? [{ key: 'logit', label: 'Log Odds of', fmt: 'text' }] : []), { key: 'term', label: 'Term', fmt: 'text' }, { key: 'range', label: 'Odds Ratio' }, { key: 'range_lower', label: `Lower ${lvl}%` }, { key: 'range_upper', label: `Upper ${lvl}%` }, { key: 'span', label: 'Range' }], rows: res.odds.unit }, { caption: 'Range Odds Ratios: over the whole range of the regressor', key: 'oddsrange' }));
+          ctx.rt({ columns: [...(multi ? [{ key: 'logit', label: 'Log Odds of', fmt: 'text' }] : []), { key: 'term', label: 'Term', fmt: 'text' }, { key: 'range', label: 'Odds Ratio' }, { key: 'range_lower', label: `Lower ${lvl}%` }, { key: 'range_upper', label: `Upper ${lvl}%` }, { key: 'span', label: 'Range', ...likeIn(ctx.table, 'term') }], rows: res.odds.unit }, { caption: 'Range Odds Ratios: over the whole range of the regressor', key: 'oddsrange' }));
       }
       if (res.odds.levels.length) {
         ob.add(ctx.rt({ columns: [...(multi ? [{ key: 'logit', label: 'Log Odds of', fmt: 'text' }] : []), { key: 'term', label: 'Effect', fmt: 'text' }, { key: 'level1', label: 'Level1', fmt: 'text' }, { key: 'level2', label: '/Level2', fmt: 'text' }, { key: 'or', label: 'Odds Ratio' }, { key: 'p', label: 'Prob>ChiSq', fmt: 'p' }, { key: 'lower', label: `Lower ${lvl}%` }, { key: 'upper', label: `Upper ${lvl}%` }], rows: res.odds.levels }, { caption: 'Odds ratios between levels', key: 'oddslevels' }));
@@ -2023,15 +2050,15 @@
       lead: `The value of a factor at which the predicted ${y.name} is each value you give, with its confidence limits.`,
       fields: [
         { key: 'factor', label: 'Factor to predict', type: 'select', value: cur.factor || cont[0].name, choices: cont.map((f) => [f.name, f.name]), help: 'A continuous factor of the model in which the prediction is a straight line (not in a power).' },
-        { key: 'values', label: `Values of ${y.name}, separated by commas`, value: (cur.values || []).join(', '), help: `One or more values of ${y.name}: for each, the factor's value where the model predicts it.` },
+        { key: 'values', label: `Values of ${y.name}, separated by commas`, value: SM.grid.listText(y, cur.values), help: `One or more values of ${y.name}: for each, the factor's value where the model predicts it.` },
         ...facs.map((f) => (f.type === 'continuous'
-          ? { key: `s:${f.name}`, label: `${f.name} held at`, type: 'number', value: held[f.name] ?? f.mean, help: 'The other factors are held here (a continuous one at its mean unless you type another value); the factor predicted ignores its own.' }
+          ? { key: `s:${f.name}`, label: `${f.name} held at`, type: 'number', column: ctx.table.col(f.name), value: held[f.name] ?? f.mean, help: 'The other factors are held here (a continuous one at its mean unless you type another value); the factor predicted ignores its own.' }
           : { key: `s:${f.name}`, label: `${f.name} held at`, type: 'select', value: held[f.name] ?? f.labels[0], choices: f.labels.map((l) => [l, l]), help: 'The level of this factor the prediction is for.' })),
         { key: 'individual', label: 'Limits for an individual response', type: 'check', value: !!cur.individual, help: 'Off: the limits of the factor\'s value where the expected (mean) response is the value. On: where a single new response would be, so wider (JMP: confidence interval with respect to an individual rather than the expected response).' },
       ],
-      validate: (x) => (String(x.values || '').split(/[,;\s]+/).some((t) => t !== '' && Number.isFinite(Number(t))) ? null : 'Give one or more numbers') });
+      validate: (x) => { const L = SM.grid.typedList(y, x.values); return L.wrong || (L.values.length ? null : `Give one or more ${like(y).like ? 'times' : 'numbers'}`); } });
     if (!v) return;
-    const values = String(v.values).split(/[,;\s]+/).filter((t) => t !== '').map(Number).filter(Number.isFinite);
+    const { values } = SM.grid.typedList(y, v.values);
     const settings = Object.fromEntries(facs.filter((f) => f.name !== v.factor).map((f) => [f.name, v[`s:${f.name}`]]).filter(([, x]) => x != null && x !== ''));
     ctx.set('invpred', { factor: v.factor, values, settings, individual: !!v.individual }, sc);
   }
@@ -2041,8 +2068,9 @@
     const ob = ctx.outline('Inverse Prediction', { parent, key: 'invpred', info: 'p:fitmodel:estimates', menu: () => [{ label: 'Change…', action: () => inversePredictionDialog(ctx, sc, res, y) }, { label: 'Remove', action: () => ctx.set('invpred', null, sc) }] });
     if (r.error) { ob.add(ctx.warn(r.error)); return ob; }
     const lvl = fmt(100 * (1 - ctx.alpha));
-    ob.add(ctx.rt({ columns: [{ key: 'y', label: `Response ${y.name}` }, { key: 'x', label: `Predicted ${r.factor}` }, { key: 'lower', label: `Lower ${lvl}%` }, { key: 'upper', label: `Upper ${lvl}%` }], rows: r.rows }, { key: 'invpred', sortable: false }),
-      ctx.note(`${r.held.length ? `Held at ${r.held.map((h) => `${h.factor} = ${typeof h.value === 'number' ? fmt(h.value) : h.value}`).join(', ')}. ` : ''}Fieller's limits: the ${r.factor} values where the ${inv.individual ? 'individual (prediction)' : 'confidence'} limits of the ${inv.individual ? 'response' : 'mean response'} reach the given value; missing when the slope is not clearly different from zero (the limits do not close).`),
+    const held = r.held.map((h) => `${h.factor} = ${typeof h.value === 'number' ? asIn(ctx.table.col(h.factor), h.value) : h.value}`).join(', ');
+    ob.add(ctx.rt({ columns: [{ key: 'y', label: `Response ${y.name}`, ...like(y) }, { key: 'x', label: `Predicted ${r.factor}` }, { key: 'lower', label: `Lower ${lvl}%` }, { key: 'upper', label: `Upper ${lvl}%` }], rows: r.rows }, { key: 'invpred', sortable: false, units: [ctx.table.col(r.factor), 'x', 'lower', 'upper'] }),
+      ctx.note(`${held ? `Held at ${held}. ` : ''}Fieller's limits: the ${r.factor} values where the ${inv.individual ? 'individual (prediction)' : 'confidence'} limits of the ${inv.individual ? 'response' : 'mean response'} reach the given value; missing when the slope is not clearly different from zero (the limits do not close).`),
       ctx.code(r.code));
     return ob;
   }
@@ -2199,7 +2227,7 @@
     if (o('partial', false) && res.partial_corr) ctx.outline('Partial Correlation', { key: 'mvpc' }).add(matrixTable(ctx, res.partial_corr, res.labels, 'Correlations of the residuals'), ctx.note(`DF = ${fmt(res.dfe)}.`));
     if (o('univariate', false)) {
       const ob = ctx.outline('Univariate Tests', { key: 'mvuni' });
-      for (const u of res.univariate) ob.add(ctx.rt({ columns: [{ key: 'source', label: 'Source', fmt: 'text' }, { key: 'df', label: 'DF', fmt: 'int' }, { key: 'ss', label: 'Sum of Squares' }, { key: 'f', label: 'F Ratio' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: u.rows }, { caption: `${u.y}: RSquare ${fmt(u.rsq, { digits: 4 })}, RMSE ${fmt(u.rmse, { sig: 5 })}`, key: `uni:${u.y}` }));
+      for (const u of res.univariate) ob.add(ctx.rt({ columns: [{ key: 'source', label: 'Source', fmt: 'text' }, { key: 'df', label: 'DF', fmt: 'int' }, { key: 'ss', label: 'Sum of Squares' }, { key: 'f', label: 'F Ratio' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: u.rows }, { caption: `${u.y}: RSquare ${fmt(u.rsq, { digits: 4 })}, RMSE ${asIn(ctx.table.col(u.y), u.rmse, { sig: 5 })}`, key: `uni:${u.y}` }));
     }
     tail(ctx, ctx.top, res);
   }
@@ -2350,7 +2378,7 @@
     if (cmp) {
       const sets = ['Training', 'Validation', 'Test'].filter((x) => cmpRows.some((r) => r[`grsq_${x}`] != null));
       cmp.add(ctx.rt({ columns: [{ key: 'fit', label: 'Fit', fmt: 'text' }, { key: 'model', label: 'Model', fmt: 'text' }, { key: 'nonzero', label: 'Nonzero Parameters', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' },
-        ...sets.flatMap((x) => [{ key: `grsq_${x}`, label: `${x} Generalized RSquare` }, { key: `rase_${x}`, label: `${x} RASE` }])], rows: cmpRows }, { key: 'grcompare', sortable: false }),
+        ...sets.flatMap((x) => [{ key: `grsq_${x}`, label: `${x} Generalized RSquare` }, { key: `rase_${x}`, label: `${x} RASE`, ...(res.model.distribution === 'Binomial' ? {} : like(y)) }])], rows: cmpRows }, { key: 'grcompare', sortable: false }),
       ctx.note('Each fit\'s training AICc and BIC and each set\'s Generalized RSquare and RASE, from its Model Summary. The fit of the Model Launch follows the launch\'s settings; Go keeps a fit as it is. A kept fit\'s red triangle removes it.'),
       ctx.code(penregCompareCode(ctx, cmpRows)));
     }
@@ -2378,7 +2406,7 @@
       ctx.kv([['Response', m.response, 'text'], ['Distribution', m.distribution, 'text'], ['Estimation Method', m.method, 'text'], ['Validation Method', m.validation, 'text'],
         [m.distribution === 'Binomial' ? 'Probability Model Link' : 'Mean Model Link', GR_LINK[m.distribution], 'text'], m.target ? ['Target level', m.target, 'text'] : null,
         m.validation_column ? ['Validation column', m.validation_column, 'text'] : null, m.seed != null ? ['Random Seed', String(m.seed), 'text'] : null]),
-      ctx.rt(res.summary, { key: `grsummary${key}`, sortable: false })));
+      ctx.rt({ ...res.summary, columns: res.summary.columns.map((c) => ({ ...c, like: (r) => (r.measure === 'RASE' && m.distribution !== 'Binomial' ? like(y).like : null) })) }, { key: `grsummary${key}`, sortable: false })));
     if (!m.mle) penregPath(ctx, fitOb, res, { P, sc, chooseKey, key });
     ctx.outline('Parameter Estimates for Centered and Scaled Predictors', { parent: fitOb, key: `grscaled${key}` }).add(
       ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }], rows: res.scaled }, { sortable: false, key: `grscaled${key}` }));
@@ -2392,7 +2420,7 @@
       zeroed ? ctx.note(`${zeroed} term${zeroed > 1 ? 's' : ''} zeroed (in grey): the ${res.path.xlabel === 'Step' ? 'selection' : 'penalty'} leaves ${zeroed > 1 ? 'them' : 'it'} out.`) : null);
     if (!key && o('gr:diag', false) && m.distribution !== 'Binomial') {
       const sets = ['Training', 'Validation', 'Test'].filter((_, k) => d.set.some((v) => v === k));
-      SM.predict.actualByPredicted(ctx, fitOb, { kind: 'continuous', sets, residuals: { rows: d.rows, actual: d.actual, predicted: d.predicted, set: d.set } }, { key: 'gractual' });
+      SM.predict.actualByPredicted(ctx, fitOb, { kind: 'continuous', y: y.name, sets, residuals: { rows: d.rows, actual: d.actual, predicted: d.predicted, set: d.set } }, { key: 'gractual' });
     }
     // a binomial fit's classification by set, as the predictive platforms show it (each part from the red triangle)
     const fr = res.fit_report;
@@ -2529,7 +2557,7 @@
     if (o('summaryOfFit', true)) {
       const s = ctx.outline('Summary of Fit', { parent, key: 'sof', info: 'p:fitmodel:iv' });
       s.add(ctx.kv([...res.summary.rows.map((r) => [r.stat, r.value, r.stat === 'Observations' ? 'int' : 'num']),
-        res.whole ? [`Wald F (${fmt(res.whole.df_num)}, ${fmt(res.whole.df_den)} DF)`, res.whole.f] : null, res.whole ? ['Prob > F', res.whole.p, 'p'] : null]));
+        res.whole ? [`Wald F (${fmt(res.whole.df_num)}, ${fmt(res.whole.df_den)} DF)`, res.whole.f] : null, res.whole ? ['Prob > F', res.whole.p, 'p'] : null], { units: [y, 'Root Mean Square Error', 'Mean of Response'] }));
       top.push(s.el);
     }
     if (top.length > 1) parent.add(ctx.row(...top));

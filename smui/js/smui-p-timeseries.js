@@ -28,7 +28,7 @@
   'use strict';
   const SM = root.SM;
   const { el, svg, fmt, inches, pyJson, int, rgba } = SM.util;
-  const { withCode } = SM.report;
+  const { withCode, like, asIn, axesIn, formatLike } = SM.report;
 
   const COLORS = ['#3a7d44', '#b0413e', '#6c5b7b', '#1f9e89', '#c0a000', '#8c564b', '#e377c2', '#17becf', '#9467bd', '#7f7f7f'];
   const DATE_KINDS = new Set(['date', 'datetime']);
@@ -168,13 +168,15 @@
     const w = ctx.report && ctx.report.body ? ctx.report.body.clientWidth : 0;
     return w > 0 ? Math.max(300, Math.min(want, w - 70)) : want;
   }
-  const tLabel = (S, t) => (isDate(S) ? SM.io.formatDate(t, S.withTime ? 'datetime' : 'date') : fmt(t));
+  const tLabel = (S, t) => (isDate(S) ? SM.io.formatDate(t, S.withTime ? 'datetime' : 'date') : S.clock ? SM.util.fmtTimeStat(t, S.clock) : fmt(t));
 
   /* The x values of a plot. Dates go to Plotly as ISO text, not as epoch
      milliseconds: the report restyles x when row states change, and Plotly
-     then guesses the axis type again, which makes numbers a linear axis. */
-  function withX(S) {
+     then guesses the axis type again, which makes numbers a linear axis.
+     clock: the format of a Time ID of times of day, in seconds. */
+  function withX(ctx, S) {
     S.withTime = isDate(S) && S.t.some((v) => v != null && v % 86400000 !== 0);
+    S.clock = (S.kind === 'numeric' && like(ctx.role('time')).like) || null;
     S.x = isDate(S) ? S.t.map((v) => tLabel(S, v)) : S.t;
     return S;
   }
@@ -270,8 +272,9 @@
     return { type: S.t.length > 5000 ? 'scattergl' : 'scatter', mode, x: S.x, y: values, rows: S.rowsLinked, name: ptext(name), connectgaps: false, line: { color, width: 1.2 }, marker: { size: 5, color } };
   }
 
-  /* A series graph, with its code under it when the result has one (code: its recipe). */
-  function seriesPlot(ctx, S, values, name, { points = true, lines = true, meanLine = null, extra = [], height = 260, width = 560, title, code = null } = {}) {
+  /* The graph of a series of col (or of values in its units, such as its
+     differences), with its code under it when the result has one (code: its recipe). */
+  function seriesPlot(ctx, S, col, values, name, { points = true, lines = true, meanLine = null, extra = [], height = 260, width = 560, title, code = null } = {}) {
     const shapes = [];
     const mean = meanLine != null && Number.isFinite(meanLine);
     if (mean) shapes.push({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: meanLine, y1: meanLine, line: { color: '#b0413e', width: 1, dash: 'dot' } });
@@ -279,12 +282,12 @@
     if (points || lines) traces.push(seriesTrace(S, values, name, { points, lines }));
     traces.push(...extra);
     const w = plotWidth(ctx, width);
-    const plot = ctx.plot(traces, { xaxis: xAxis(S), yaxis: { title: { text: ptext(name) } }, shapes }, { width: w, height, title: title || `${name} time series` });
+    const plot = ctx.plot(traces, { xaxis: xAxis(S), yaxis: { title: { text: ptext(name) } }, shapes }, { width: w, height, title: title || `${name} time series`, ...axesIn(col, 'yaxis') });
     return withCode(plot, graphCode(ctx, code, { flags: { points, lines, mean }, size: [w, height] }));
   }
 
-  function summaryPairs(D, st) {
-    const pairs = [['Mean', D.mean], ['SD', D.sd], ['N', D.n, 'int']];
+  function summaryPairs(col, D, st) {
+    const pairs = [['Mean', D.mean, 'num', like(col)], ['SD', D.sd, 'num', like(col)], ['N', D.n, 'int']];
     if (D.n_missing) pairs.push(['N Missing', D.n_missing, 'int']);
     for (const a of (st && st.adf) || []) pairs.push([a.test, a.error ? '.' : a.stat, a.error ? 'text' : 'num']);
     return pairs;
@@ -307,16 +310,16 @@
     const S = await ctx.call('timeseries.series', base);
     if (S.error) { box.add(ctx.warn(`${col.name}: ${S.error}`)); return; }
     S.rowsLinked = S.rows.map((r) => (r == null ? -1 : r));
-    withX(S);
+    withX(ctx, S);
     const period = periodOf(ctx, S);
     const h = horizon(ctx);
     const inputs = ctx.roles('inputs').filter((c) => c.id !== col.id);
     for (const n of S.notes || []) box.add(ctx.note(n));
 
     if (o('graph', true)) {
-      const plot = seriesPlot(ctx, S, S.values, col.name, { points: o('points', true), lines: o('lines', true), meanLine: o('meanLine', false) ? S.diag.mean : null, code: S.plot_code && S.plot_code.series });
-      box.add(ctx.row(plot, el('div', null, ctx.kv(summaryPairs(S.diag, S.stationarity)), S.freq_label ? ctx.note(`${S.freq_label[0].toUpperCase()}${S.freq_label.slice(1)} data; seasonal period ${period}.`) : null)));
-    } else box.add(ctx.kv(summaryPairs(S.diag, S.stationarity)));
+      const plot = seriesPlot(ctx, S, col, S.values, col.name, { points: o('points', true), lines: o('lines', true), meanLine: o('meanLine', false) ? S.diag.mean : null, code: S.plot_code && S.plot_code.series });
+      box.add(ctx.row(plot, el('div', null, ctx.kv(summaryPairs(col, S.diag, S.stationarity)), S.freq_label ? ctx.note(`${S.freq_label[0].toUpperCase()}${S.freq_label.slice(1)} data; seasonal period ${period}.`) : null)));
+    } else box.add(ctx.kv(summaryPairs(col, S.diag, S.stationarity)));
 
     const flags = { acf: o('acf', true), pacf: o('pacf', true), variogram: o('variogram', false), ar: o('arcoef', false) };
     if (flags.acf || flags.pacf || flags.variogram || flags.ar) {
@@ -370,23 +373,24 @@
       { label: 'Partial Autocorrelation', checked: flag('pacf', true), action: () => up({ pacf: !flag('pacf', true) }) },
       { label: 'Variogram', checked: flag('variogram', false), action: () => up({ variogram: !flag('variogram', false) }) },
       { separator: true },
-      { label: 'Save', disabled: !!r.error, action: () => saveSlots(ctx, S, `${col.name} ${diffTitle(spec).replace('Difference: ', '')}`, r.values) },
+      { label: 'Save', disabled: !!r.error, action: () => saveSlots(ctx, S, `${col.name} ${diffTitle(spec).replace('Difference: ', '')}`, r.values, col) },
       { label: 'Remove Fit', action: () => ctx.set('diffs', ctx.opt('diffs', [], sc).filter((x) => x.id !== spec.id), sc) },
     ] });
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
     const name = `${col.name} differenced`;
     const pc = r.plot_code || {};
-    if (flag('graph', true)) ob.add(ctx.row(seriesPlot(ctx, S, r.values, name, { points: flag('points', true), lines: flag('lines', true), meanLine: flag('meanLine', false) ? r.diag.mean : null, title: `${name} time series`, code: pc.series }), ctx.kv(summaryPairs(r.diag, r.stationarity))));
-    else ob.add(ctx.kv(summaryPairs(r.diag, r.stationarity)));
+    if (flag('graph', true)) ob.add(ctx.row(seriesPlot(ctx, S, col, r.values, name, { points: flag('points', true), lines: flag('lines', true), meanLine: flag('meanLine', false) ? r.diag.mean : null, title: `${name} time series`, code: pc.series }), ctx.kv(summaryPairs(col, r.diag, r.stationarity))));
+    else ob.add(ctx.kv(summaryPairs(col, r.diag, r.stationarity)));
     ob.add(diagnosticsBlock(ctx, r.diag, { acf: flag('acf', true), pacf: flag('pacf', true), variogram: flag('variogram', false), codes: pc }));
     ob.add(ctx.note(`w_t = (1 − B)^${spec.d} (1 − B^${spec.s})^${spec.D} y_t: ${r.start} observation${r.start === 1 ? '' : 's'} at the start are lost to the differencing.`), ctx.code(r.code));
   }
 
-  /* A column for the slots of the series (differenced, detrended ...), saved to the table. */
-  function saveSlots(ctx, S, name, values) {
+  /* A column for the slots of the series (differenced, detrended ...), saved
+     to the table; col: the column in whose units the values are, if any. */
+  function saveSlots(ctx, S, name, values, col = null) {
     const rows = [], vals = [];
     S.rows.forEach((r, k) => { if (r != null) { rows.push(r); vals.push(values[k] == null ? NaN : values[k]); } });
-    ctx.saveColumn(name, { rows, values: vals });
+    ctx.saveColumn(name, { rows, values: vals, format: formatLike(col, vals).format || null });
   }
 
   /* ---- Decomposition ----------------------------------------------------------------- */
@@ -398,7 +402,7 @@
       const label = spec.kind === 'trend' ? 'Linear Trend' : 'Cycle';
       const dname = spec.kind === 'trend' ? `Detrended ${col.name}` : `Decycled ${col.name}`;
       const ob = ctx.outline(label, { parent: box, key: `${sc}:dec:${spec.id}`, info: 'p:timeseries:decomposition', menu: () => [
-        { label: 'Save', disabled: !!r.error, action: () => saveSlots(ctx, S, dname, r.values) },
+        { label: 'Save', disabled: !!r.error, action: () => saveSlots(ctx, S, dname, r.values, col) },
         { label: 'Remove Fit', action: remove },
       ] });
       if (r.error) { ob.add(ctx.warn(r.error)); return; }
@@ -410,20 +414,22 @@
       }
       const fit = spec.kind === 'trend' ? r.trend : r.cycle;
       const pc = r.plot_code || {};
-      ob.add(seriesPlot(ctx, S, S.values, col.name, { extra: [{ type: 'scatter', mode: 'lines', x: S.x, y: fit, line: { color: '#b0413e', width: 1.6 }, name: label, hoverinfo: 'skip' }], title: `${col.name} ${label.toLowerCase()}`, height: 230, code: pc.fit }));
+      ob.add(seriesPlot(ctx, S, col, S.values, col.name, { extra: [{ type: 'scatter', mode: 'lines', x: S.x, y: fit, line: { color: '#b0413e', width: 1.6 }, name: label, hoverinfo: 'skip' }], title: `${col.name} ${label.toLowerCase()}`, height: 230, code: pc.fit }));
       const sub = ctx.outline(`Time Series ${dname}`, { parent: ob, key: `${sc}:dec:${spec.id}:series` });
-      sub.add(ctx.row(seriesPlot(ctx, S, r.values, dname, { title: `${dname} time series`, height: 230, code: pc.series }), ctx.kv(summaryPairs(r.diag, r.stationarity))));
+      sub.add(ctx.row(seriesPlot(ctx, S, col, r.values, dname, { title: `${dname} time series`, height: 230, code: pc.series }), ctx.kv(summaryPairs(col, r.diag, r.stationarity))));
       sub.add(diagnosticsBlock(ctx, r.diag, { acf: true, pacf: true, codes: pc }), ctx.code(r.code));
       return;
     }
     const r = await ctx.call('timeseries.decompose', { ...base, method: spec.kind === 'stl' ? 'stl' : 'classical', period: spec.period, model: spec.model || 'additive', robust: !!spec.robust });
     const label = spec.kind === 'stl' ? `STL Decomposition (period ${spec.period}${spec.robust ? ', robust' : ''})` : `Seasonal Decomposition (${spec.model || 'additive'}, period ${spec.period})`;
+    // the seasonal and the irregular part of a multiplicative decomposition are factors, not values of the series
+    const part = spec.kind !== 'stl' && spec.model === 'multiplicative' ? null : col;
     const ob = ctx.outline(label, { parent: box, key: `${sc}:dec:${spec.id}`, info: 'p:timeseries:decomposition', menu: () => [
       { label: 'Save Columns', disabled: !!r.error, action: () => {
-        saveSlots(ctx, S, `Seasonally Adjusted ${col.name}`, r.adjusted);
-        saveSlots(ctx, S, `Trend ${col.name}`, r.trend);
-        saveSlots(ctx, S, `Seasonal ${col.name}`, r.seasonal);
-        saveSlots(ctx, S, `Irregular ${col.name}`, r.resid);
+        saveSlots(ctx, S, `Seasonally Adjusted ${col.name}`, r.adjusted, col);
+        saveSlots(ctx, S, `Trend ${col.name}`, r.trend, col);
+        saveSlots(ctx, S, `Seasonal ${col.name}`, r.seasonal, part);
+        saveSlots(ctx, S, `Irregular ${col.name}`, r.resid, part);
       } },
       { label: 'Remove Fit', action: remove },
     ] });
@@ -441,7 +447,8 @@
       annotations: titles.map((t, i) => ({ text: t, xref: 'paper', yref: 'paper', x: 0, y: dom[i][1], xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 10.5 } })) };
     dom.forEach((d, i) => { layout[`yaxis${i ? i + 1 : ''}`] = { domain: d, title: { text: '' } }; });
     const w = plotWidth(ctx, 620);
-    ob.add(ctx.plot(traces, layout, { width: w, height: 520, title: label, ...stacked(4) }), graphCode(ctx, r.plot_code && r.plot_code.decomp, { size: [w, 520] }));
+    const clocks = { ...axesIn(col, 'yaxis', 'yaxis2').clocks, ...axesIn(part, 'yaxis3', 'yaxis4').clocks };
+    ob.add(ctx.plot(traces, layout, { width: w, height: 520, title: label, clocks, ...stacked(4) }), graphCode(ctx, r.plot_code && r.plot_code.decomp, { size: [w, 520] }));
     ob.add(ctx.note(spec.kind === 'stl' ? 'STL: seasonal and trend by loess (statsmodels\' STL). The seasonally adjusted series is y − seasonal.' : `Moving averages (statsmodels' seasonal_decompose): the trend is a centred moving average over the period, so it is missing at the ends. The adjusted series is ${spec.model === 'multiplicative' ? 'y / seasonal' : 'y − seasonal'}. JMP's X11 needs the Census Bureau's program, which does not run in the browser.`));
     for (const n of r.notes || []) ob.add(ctx.note(n));
     ob.add(ctx.code(r.code));
@@ -456,7 +463,7 @@
     const ob = ctx.outline('Runs Test', { parent: box, key: `${sc}:runs`, info: 'p:timeseries:runs', menu: () => [
       ...Object.entries(RUNS_ABOUT).map(([k, label]) => ({ label, checked: cut === k, action: () => ctx.set('runs', k, sc) })),
       { separator: true }, { label: 'Remove', action: () => ctx.set('runs', null, sc) }] });
-    ob.add(runsBlock(ctx, (S.runs || {})[cut], `Runs about ${{ mean: 'the mean', median: 'the median', zero: 'zero' }[cut]}`, 'the values of the series', S.runs_code ? S.runs_code[cut].join('\n') : null));
+    ob.add(runsBlock(ctx, (S.runs || {})[cut], `Runs about ${{ mean: 'the mean', median: 'the median', zero: 'zero' }[cut]}`, 'the values of the series', S.runs_code ? S.runs_code[cut].join('\n') : null, col));
   }
 
   /* ---- Spectral Density ------------------------------------------------------------------- */
@@ -524,7 +531,7 @@
     ob.add(el('div', { class: 'sm-ts-lagctl' }, el('label', null, 'Lag p ', input), btn('−', -1), btn('+', 1)));
     const w = plotWidth(ctx, 360);
     const plot = ctx.plot([{ type: 'scatter', mode: 'markers', x, y, rows, name: ptext(`${col.name} at t and t − ${lag}`) }],
-      { xaxis: { title: { text: ptext(`${col.name}(t − ${lag})`) } }, yaxis: { title: { text: ptext(`${col.name}(t)`) } } }, { width: w, height: 320, title: `${col.name} lag plot` });
+      { xaxis: { title: { text: ptext(`${col.name}(t − ${lag})`) } }, yaxis: { title: { text: ptext(`${col.name}(t)`) } } }, { width: w, height: 320, title: `${col.name} lag plot`, ...axesIn(col, 'xaxis', 'yaxis') });
     ob.add(ctx.row(withCode(plot, lagCode(ctx, S, col, lag, [w, 320])), ctx.kv([['Lag', lag, 'int'], ['Pairs', n, 'int'], ['Correlation', r]])),
       ctx.note('Each point is an observation (y axis) against the one p periods before it; clicking selects the later row.'));
   }
@@ -567,9 +574,9 @@
       const sub = ctx.outline(`Input Series ${c.name}`, { parent: ob, key: `${sc}:input:${c.name}` });
       if (r.error) { sub.add(ctx.warn(r.error)); continue; }
       r.rowsLinked = r.rows.map((x) => (x == null ? -1 : x));
-      const R = withX({ ...r, time: base.time });
+      const R = withX(ctx, { ...r, time: r.kind === 'index' ? null : base.time });
       const pc = r.plot_code || {};
-      sub.add(ctx.row(seriesPlot(ctx, R, r.values, c.name, { height: 220, width: 480, code: pc.series }), ctx.kv(summaryPairs(r.diag, r.stationarity))));
+      sub.add(ctx.row(seriesPlot(ctx, R, c, r.values, c.name, { height: 220, width: 480, code: pc.series }), ctx.kv(summaryPairs(c, r.diag, r.stationarity))));
       sub.add(diagnosticsBlock(ctx, r.diag, { acf: true, pacf: false, codes: pc }));
     }
   }
@@ -661,7 +668,7 @@
     ob.add(ctx.note(`Each small series is one ${what} over the years, in time order, and the red line is its mean (statsmodels' ${fn}). Points are linked to the rows.`));
     for (const n of r.notes || []) ob.add(ctx.note(n));
     const tb = ctx.outline('Season Means', { parent: ob, key: `${sc}:subseries:means`, closed: true });
-    tb.add(ctx.rt({ columns: [{ key: 'label', label: 'Season', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'mean', label: 'Mean' }, { key: 'sd', label: 'Std Dev' }], rows: r.seasons }, { sortable: false, name: 'Season means' }));
+    tb.add(ctx.rt({ columns: [{ key: 'label', label: 'Season', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'mean', label: 'Mean', ...like(col) }, { key: 'sd', label: 'Std Dev', ...like(col) }], rows: r.seasons }, { sortable: false, name: 'Season means' }));
     ob.add(ctx.code(r.code));
   }
 
@@ -684,7 +691,7 @@
     const r = await ctx.call('timeseries.filter', { ...base, method: spec.kind, lamb: spec.lamb ?? null, low: spec.low ?? null, high: spec.high ?? null, K: spec.K ?? null, drift: spec.drift !== false });
     const tag = spec.kind.toUpperCase();
     const ob = ctx.outline(r.label || FILTER_LABEL[spec.kind], { parent: box, key: `${sc}:flt:${spec.id}`, info: 'p:timeseries:filters', menu: () => [
-      { label: 'Save Columns', disabled: !!r.error, action: () => { saveSlots(ctx, S, `${col.name} ${tag} trend`, r.trend); saveSlots(ctx, S, `${col.name} ${tag} cycle`, r.cycle); } },
+      { label: 'Save Columns', disabled: !!r.error, action: () => { saveSlots(ctx, S, `${col.name} ${tag} trend`, r.trend, col); saveSlots(ctx, S, `${col.name} ${tag} cycle`, r.cycle, col); } },
       { label: 'Remove Fit', action: remove },
     ] });
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
@@ -699,9 +706,9 @@
       margin: { l: 60, r: 12, t: 16, b: 40 },
       annotations: titles.map(([t, y]) => ({ text: ptext(t), xref: 'paper', yref: 'paper', x: 0, y, xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 10.5 } })) };
     const w = plotWidth(ctx, 620);
-    ob.add(ctx.row(withCode(ctx.plot(traces, layout, { width: w, height: 400, title: r.label, ...stacked(2) }), graphCode(ctx, r.plot_code && r.plot_code.filter, { size: [w, 400] })),
+    ob.add(ctx.row(withCode(ctx.plot(traces, layout, { width: w, height: 400, title: r.label, ...axesIn(col, 'yaxis', 'yaxis2'), ...stacked(2) }), graphCode(ctx, r.plot_code && r.plot_code.filter, { size: [w, 400] })),
       ctx.kv([spec.kind === 'hp' ? ['λ', r.lamb] : ['Band (periods)', `${fmt(r.low)} to ${fmt(r.high)}`, 'text'], spec.kind === 'bk' ? ['K', r.K, 'int'] : null,
-        spec.kind === 'cf' ? ['Drift removed', r.drift ? 'Yes' : 'No', 'text'] : null, ['Std Dev of the cycle', r.cycle_sd], ['N (cycle)', r.cycle_n, 'int']])));
+        spec.kind === 'cf' ? ['Drift removed', r.drift ? 'Yes' : 'No', 'text'] : null, ['Std Dev of the cycle', r.cycle_sd, 'num', like(col)], ['N (cycle)', r.cycle_n, 'int']])));
     for (const n of r.notes || []) ob.add(ctx.note(n));
     ob.add(ctx.code(r.code));
   }
@@ -877,6 +884,8 @@
   // With Forecast on Holdback, JMP's table has the statistics of the forecasts of the held-back values (and not the training fit's)
   const HB_COLS = [['hb_rmse', 'RMSE'], ['hb_mse', 'MSE'], ['hb_mape', 'MAPE'], ['hb_mae', 'MAE'], ['hb_me', 'Mean Error'], ['hb_mase', 'MASE'], ['hb_n', 'N', 'int']];
   const HB_KEYS = { hb_rmse: 'rmse', hb_mse: 'mse', hb_mape: 'mape', hb_mae: 'mae', hb_me: 'me', hb_mase: 'mase', hb_n: 'n' };
+  // the statistics in the units of the series: of a series of times, times themselves
+  const IN_UNITS = new Set(['mae', 'hb_rmse', 'hb_mae', 'hb_me']);
 
   function comparison(ctx, col, S, list, results, eff, box, M = {}) {
     const sc = scopeOf(col);
@@ -932,7 +941,7 @@
         const tr = el('tr', { dataset: { model: String(row.spec.id) } },
           el('td', { class: 'sm-l' }, box1), el('td', { class: 'sm-l' }, box2),
           el('td', { class: 'sm-l sm-ts-name' }, el('span', { class: 'sm-ts-swatch', style: { background: colorOf(row.spec.id) } }), row.name));
-        for (const [key, , f] of cols) tr.append(el('td', { text: row.error && (key === 'df' || key === 'hb_n') ? '' : SM.report.cellText(row[key], f || 'num') }));
+        for (const [key, , f] of cols) tr.append(el('td', { text: row.error && (key === 'df' || key === 'hb_n') ? '' : SM.report.cellText(row[key], f || 'num', IN_UNITS.has(key) ? like(col) : {}) }));
         if (row.error) tr.append(el('td', { class: 'sm-l sm-ts-err', text: row.error }));
         return tr;
       }));
@@ -945,7 +954,7 @@
     }
     fill();
     const tbl = el('table', { class: 'sm-rt sm-ts-cmp' }, el('thead', null, head), tbody);
-    tbl._rt = { columns: [{ key: 'name', label: 'Model', fmt: 'text' }, ...cols.map(([key, label, f]) => ({ key, label, fmt: f || 'num' }))], rows };
+    tbl._rt = { columns: [{ key: 'name', label: 'Model', fmt: 'text' }, ...cols.map(([key, label, f]) => ({ key, label, fmt: f || 'num', ...(IN_UNITS.has(key) ? like(col) : {}) }))], rows };
     tbl.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       SM.ui.menu(SM.rtcopy.items(tbl, { name: `${col.name} model comparison`, data: () => SM.report.tableFromRT(tbl._rt, 'Models') }), { x: ev.clientX, y: ev.clientY });
@@ -1145,7 +1154,7 @@
     const ob = ctx.outline(`State Space Smoothing Model Selection ${group}`, { parent: box, key: `${sc}:etsgroup:${group}`, info: 'p:timeseries:ets', menu: () => [
       { label: 'Remove These Models', action: () => ctx.set('models', ctx.opt('models', [], sc).filter((m) => m.group !== group), sc) },
     ] });
-    const hbCols = held ? [{ key: 'hb_rmse', label: 'Holdback RMSE' }, { key: 'hb_mape', label: 'Holdback MAPE' }] : [];
+    const hbCols = held ? [{ key: 'hb_rmse', label: 'Holdback RMSE', ...like(col) }, { key: 'hb_mape', label: 'Holdback MAPE' }] : [];
     ob.add(ctx.rt({ columns: [{ key: 'name', label: 'Model', fmt: 'text' }, { key: 'nparm', label: 'Nparm', fmt: 'int' }, { key: 'm2ll', label: '−2LogLikelihood' }, { key: 'aic', label: 'AIC' },
       { key: 'aicc', label: 'AICc' }, { key: 'delta', label: 'ΔAICc' }, { key: 'weight', label: 'AICc Weight' }, { key: 'bic', label: 'BIC' }, { key: 'mape', label: 'MAPE' }, ...hbCols, { key: 'mark', label: '', fmt: 'text' }], rows },
     { sortable: false, name: 'State space smoothing models', onRow: (row) => updateModels(ctx, col, (m) => (m.id === row.id ? { ...m, report: true, graph: true } : null)) }),
@@ -1183,7 +1192,7 @@
       own.push({ label: 'statsmodels\' Prediction Intervals', checked: flag('smpi', false), action: () => up({ smpi: !flag('smpi', false) }) });
     } else if (spec.kind === 'sma') {
       own.push({ label: 'Smoothed Series', checked: flag('smoothed'), action: () => up({ smoothed: !flag('smoothed') }) },
-        { label: 'Save Moving Average', disabled: !r || !!r.error, action: () => saveSlots(ctx, S, `${col.name} ${r.name}`, r.smoothed) });
+        { label: 'Save Moving Average', disabled: !r || !!r.error, action: () => saveSlots(ctx, S, `${col.name} ${r.name}`, r.smoothed, col) });
     }
     const pf = predictionFormula(ctx, col, S, spec, r);
     return [
@@ -1244,6 +1253,14 @@
     return [plot, ctx.code(text)];
   }
 
+  /* A model's summary, and the statistics of its forecasts of the values held
+     back, as pairs: those in the units of the series as its values are shown.
+     The sigma of multiplicative errors is relative to the prediction. */
+  const summaryOf = (col, r) => r.summary.map(([label, v, f]) => [label, v, f || 'num',
+    label === 'Standard Deviation' || label === 'MAE' || (label === 'Sigma' && (r.spec || {}).error !== 'mul') ? like(col) : {}]);
+  const holdbackPairs = (col, hb) => [['RMSE', hb.rmse, 'num', like(col)], ['MSE', hb.mse], ['MAPE', hb.mape], ['MAE', hb.mae, 'num', like(col)],
+    ['Mean Error', hb.me, 'num', like(col)], ['MASE', hb.mase], ['N', hb.n, 'int']];
+
   function modelReport(ctx, col, S, spec, r, box, M = {}) {
     const sc = scopeOf(col);
     const color = colorOf(spec.id);
@@ -1257,14 +1274,14 @@
     const nFit = Math.min(r.n || S.n, S.n);
     const xs = S.x.slice(0, nFit);
     const sum = ctx.outline('Model Summary', { parent: ob, key: `${sc}:model:${spec.id}:sum` });
-    sum.add(ctx.kv(r.summary.map(([label, v, f]) => [label, v, f || 'num'])));
+    sum.add(ctx.kv(summaryOf(col, r)));
     const pe = ctx.outline('Parameter Estimates', { parent: ob, key: `${sc}:model:${spec.id}:pe` });
     const seasonal = spec.kind === 'arima' && (spec.P || spec.D || spec.Q);
     let pcols = PARAM_COLS[r.params.columns](seasonal);
     if (spec.kind === 'smooth' && spec.weights) pcols = [...pcols, { key: 'constraint', label: 'Constraint', fmt: 'text' }];
     if (r.params.rows.length) pe.add(ctx.rt({ columns: pcols, rows: r.params.rows }, { sortable: false, name: `${name} parameter estimates` }));
     else pe.add(ctx.note(NO_PARAMS[spec.kind] || 'No parameters besides the variance.'));
-    if (r.constant) pe.add(ctx.kv([['Constant Estimate', r.constant.estimate], ['Mu', r.constant.mu]]));
+    if (r.constant) pe.add(ctx.kv([['Constant Estimate', r.constant.estimate], ['Mu', r.constant.mu, 'num', like(col)]]));
     ob.add(ctx.row(sum.el, pe.el));
     for (const n of r.notes || []) ob.add(ctx.note(n));
     // the forecast (a Markov switching model has none: its one-step-ahead predictions)
@@ -1278,8 +1295,8 @@
     if (hb && fc && fc.t.length) {
       fcOb.add(ctx.note(`Forecast on Holdback: the model is fitted on the first ${nFit} values and forecasts the last ${fc.t.length}, from ${tLabel(S, fc.t[0])} to ${tLabel(S, fc.t[fc.t.length - 1])} (shaded), with ${fmt(100 * r.level)}% prediction intervals; to the left of the dotted line the one-step-ahead forecasts of the values it is fitted to.`));
       const hs = ctx.outline('Holdback Statistics', { parent: fcOb, key: `${sc}:model:${spec.id}:hb`, info: 'p:timeseries:holdback' });
-      hs.add(ctx.kv([['RMSE', hb.rmse], ['MSE', hb.mse], ['MAPE', hb.mape], ['MAE', hb.mae], ['Mean Error', hb.me], ['MASE', hb.mase], ['N', hb.n, 'int']]),
-        ctx.note(`The errors actual − forecast of the ${hb.n} held-back values present; MASE divides the MAE by ${fmt(hb.scale)}, the training values' in-sample MAE of the ${hb.lag > 1 ? `seasonal naive forecast (lag ${hb.lag})` : 'naive forecast'}.`));
+      hs.add(ctx.kv(holdbackPairs(col, hb)),
+        ctx.note(`The errors actual − forecast of the ${hb.n} held-back values present; MASE divides the MAE by ${asIn(col, hb.scale)}, the training values' in-sample MAE of the ${hb.lag > 1 ? `seasonal naive forecast (lag ${hb.lag})` : 'naive forecast'}.`));
     } else if (fc && fc.t.length) fcOb.add(ctx.note(`${fc.t.length} periods ahead, from ${tLabel(S, fc.t[0])} to ${tLabel(S, fc.t[fc.t.length - 1])}, with ${fmt(100 * r.level)}% prediction intervals; to the left of the dotted line the one-step-ahead forecasts.`));
     else if (hb) fcOb.add(ctx.note('This model makes no forecasts: no holdback statistics.'));
     // Refit on All Rows: the model fitted again on every value, and its forecasts after the end
@@ -1305,7 +1322,7 @@
     const resOb = ctx.outline(spec.kind === 'ets' ? 'One-Step-Ahead Forecasting Errors' : 'Residuals', { parent: ob, key: `${sc}:model:${spec.id}:res` });
     resOb.add(ctx.plot([{ type: 'scatter', mode: 'markers', x: xs, y: r.resid, rows: S.rowsLinked.slice(0, nFit), name: 'Residual', marker: { size: 5, color } }],
       { xaxis: xAxis(S), yaxis: { title: { text: 'Residual' }, zeroline: true }, shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 0, y1: 0, line: { color: SM.util.themeColors().muted, width: 1 } }] },
-    { width: wide, height: 220, title: `${name} residuals` }), graphCode(ctx, pc.resid, opts([wide, 220])));
+    { width: wide, height: 220, title: `${name} residuals`, ...axesIn(col, 'yaxis') }), graphCode(ctx, pc.resid, opts([wide, 220])));
     resOb.add(diagnosticsBlock(ctx, r.resid_diag, { acf: flag('racf'), pacf: flag('rpacf'), variogram: flag('rvario', false), ar: flag('rar', false), residual: true, codes: pc }));
     if (r.resid_diag && r.resid_diag.model_df) resOb.add(ctx.note(`Ljung-Box on the residuals: degrees of freedom are the lag less the ${r.resid_diag.model_df} ${spec.kind === 'smooth' || spec.kind === 'theta' ? `smoothing weight${r.resid_diag.model_df > 1 ? 's' : ''}` : spec.kind === 'ardl' ? `lag${r.resid_diag.model_df > 1 ? 's' : ''} of the series` : 'ARMA parameters'}.`));
     if (flag('rruns', false)) resOb.add(runsBlock(ctx, r.resid_runs, 'Residual Runs Test', 'the residuals', pc.runs ? recipe(pc.runs) : null));
@@ -1315,8 +1332,10 @@
     if (spec.kind === 'ets' && r.states && Object.keys(r.states).length) {
       const cs = ctx.outline('Component States', { parent: ob, key: `${sc}:model:${spec.id}:states`, closed: true });
       const ws = plotWidth(ctx, 520);
+      const factor = { trend: /^M/, seasonal: /^M/ };   // a multiplicative trend or seasonality: factors, not values of the series
       for (const [k, v] of Object.entries(r.states)) {
-        cs.add(ctx.plot([{ type: 'scatter', mode: 'lines', x: xs, y: v, name: k, line: { color, width: 1.4 } }], { xaxis: xAxis(S), yaxis: { title: { text: k[0].toUpperCase() + k.slice(1) } } }, { width: ws, height: 180, title: `${name} ${k}` }),
+        const units = factor[k] && factor[k].test((r.spec || {})[k]) ? null : col;
+        cs.add(ctx.plot([{ type: 'scatter', mode: 'lines', x: xs, y: v, name: k, line: { color, width: 1.4 } }], { xaxis: xAxis(S), yaxis: { title: { text: k[0].toUpperCase() + k.slice(1) } } }, { width: ws, height: 180, title: `${name} ${k}`, ...axesIn(units, 'yaxis') }),
           graphCode(ctx, pc.states && pc.states[k], opts([ws, 180])));
       }
     }
@@ -1329,14 +1348,14 @@
   }
 
   /* The runs test (about the mean, the median or zero) as a table, a note and its code. */
-  function runsBlock(ctx, R, caption, what, code) {
+  function runsBlock(ctx, R, caption, what, code, col = null) {
     if (!R) return null;
     if (R.error) return ctx.note(`${caption}: ${R.error}.`);
     const about = { mean: 'the mean', median: 'the median', zero: 'zero' }[R.cutoff] || R.cutoff;
     const box = el('div', { class: 'sm-ts-col' },
       ctx.kv([['Runs', R.runs, 'int'], ['Expected Runs', R.expected], ['Std Dev of Runs', R.sd], [`N At or Above ${R.cutoff === 'zero' ? 'Zero' : R.cutoff === 'median' ? 'the Median' : 'the Mean'}`, R.n_above, 'int'],
         ['N Below', R.n_below, 'int'], ['z', R.z], ['Prob > |z|', R.p, 'p']], { caption }),
-      ctx.note(`The Wald-Wolfowitz runs test of randomness about ${about} (${fmt(R.value)}): ${what} in time order, each at or above it or below it; too few runs mean runs of highs and lows (positive autocorrelation), too many an alternation. z = (R − E)/SD with E = 2n₁n₂/N + 1${R.corrected ? '; below N = 50, |R − E| less 1/2 (the continuity correction of the SAS manual that statsmodels\' runstest_1samp follows)' : ''}.`));
+      ctx.note(`The Wald-Wolfowitz runs test of randomness about ${about} (${asIn(R.cutoff === 'zero' ? null : col, R.value)}): ${what} in time order, each at or above it or below it; too few runs mean runs of highs and lows (positive autocorrelation), too many an alternation. z = (R − E)/SD with E = 2n₁n₂/N + 1${R.corrected ? '; below N = 50, |R − E| less 1/2 (the continuity correction of the SAS manual that statsmodels\' runstest_1samp follows)' : ''}.`));
     if (code) box.append(ctx.code(code));
     return box;
   }
@@ -1372,13 +1391,13 @@
       traces.push({ type: 'scatter', mode: 'lines', x: S.x, y: c.mean, xaxis: 'x', yaxis: ax, line: { color, width: 1.5 }, name: c.label, hovertemplate: `${c.label}: %{y:.5g}<extra></extra>` });
     });
     const size = [plotWidth(ctx, 640), Math.max(260, 125 * n + 60)];
-    cp.add(ctx.plot(traces, layout, { width: size[0], height: size[1], title: `${r.name} components`, ...stacked(n) }),
+    cp.add(ctx.plot(traces, layout, { width: size[0], height: size[1], title: `${r.name} components`, ...axesIn(col, ...comps.map((c, i) => `yaxis${i ? i + 1 : ''}`)), ...stacked(n) }),
       graphCode(ctx, r.plot_code && r.plot_code.components, { size, color, flags: { smpi: false } }));
     cp.add(ctx.note(`The smoothed components (Kalman smoother: each uses all the data) with ${fmt(100 * r.level)}% bands from their smoothed variances, as statsmodels' plot_components draws them; the level panel also shows the data, linked to the rows. They add up to the series: level + seasonal + cycle + autoregressive + regression effect + irregular.${r.burn ? ` The first ${r.burn} one-step predictions are diffuse and left out of the fit.` : ''}`));
   }
 
   function saveComponents(ctx, col, S, r) {
-    for (const c of r.components || []) saveSlots(ctx, S, `${c.label} ${col.name}`, c.mean);
+    for (const c of r.components || []) saveSlots(ctx, S, `${c.label} ${col.name}`, c.mean, col);
   }
 
   /* ---- Regime Switching: regimes, transitions, probabilities ------------------------------------------------------------ */
@@ -1474,7 +1493,7 @@
   const nanOf = (a) => (a || []).map((v) => (v == null ? NaN : v));
 
   function timeColumn(ctx, S, t) {
-    return { name: ctx.name('time') || 'Row', dataType: 'numeric', values: t, format: isDate(S) ? { kind: S.kind } : null };
+    return { name: ctx.name('time') || 'Row', dataType: 'numeric', values: t, format: isDate(S) ? { kind: S.kind } : S.clock ? SM.util.timeFormat(t, S.clock) : null };
   }
 
   /* A model's rows for a saved table: the time, the predictions, their
@@ -1506,6 +1525,9 @@
     };
   }
 
+  // A column of a saved table, in the units of the series.
+  const columnOf = (col, name, values) => ({ name, dataType: 'numeric', values, ...formatLike(col, values) });
+
   function saveModelTable(ctx, col, S, r, refit = null) {
     const R = modelRows(S, r, refit);
     const lv = fmt(r.level);
@@ -1514,12 +1536,12 @@
       : `${r.name}: one-step-ahead predictions, then ${R.hf} forecasts with ${fmt(100 * r.level)}% prediction limits.`;
     const columns = [
       timeColumn(ctx, S, R.t),
-      { name: `Actual ${col.name}`, dataType: 'numeric', values: R.actual },
-      { name: `Predicted ${col.name}`, dataType: 'numeric', values: R.predicted },
-      { name: `Std Err Pred ${col.name}`, dataType: 'numeric', values: R.se },
-      { name: `Residual ${col.name}`, dataType: 'numeric', values: R.resid },
-      { name: `Upper CL (${lv}) ${col.name}`, dataType: 'numeric', values: R.upper },
-      { name: `Lower CL (${lv}) ${col.name}`, dataType: 'numeric', values: R.lower },
+      columnOf(col, `Actual ${col.name}`, R.actual),
+      columnOf(col, `Predicted ${col.name}`, R.predicted),
+      columnOf(col, `Std Err Pred ${col.name}`, R.se),
+      columnOf(col, `Residual ${col.name}`, R.resid),
+      columnOf(col, `Upper CL (${lv}) ${col.name}`, R.upper),
+      columnOf(col, `Lower CL (${lv}) ${col.name}`, R.lower),
     ];
     if (R.held) columns.push({ name: 'Set', dataType: 'character', values: R.set });
     SM.app.addTable(new SM.Table({ name: `${col.name} ${r.name}`, source: `saved from ${ctx.report.title}`, notes, columns }));
@@ -1534,12 +1556,10 @@
     const held = rows.some((x) => x.R.held);
     const pad = (a, k) => [...a, ...new Array(Math.max(0, k - a.length)).fill(NaN)];
     const nAll = S.n + hf;
-    const columns = [timeColumn(ctx, S, longest.t), { name: `Actual ${col.name}`, dataType: 'numeric', values: pad(nanOf(S.values), nAll) }];
+    const columns = [timeColumn(ctx, S, longest.t), columnOf(col, `Actual ${col.name}`, pad(nanOf(S.values), nAll))];
     for (const { r, R } of rows) {
-      columns.push({ name: `Predicted ${r.name}`, dataType: 'numeric', values: pad(R.predicted, nAll) },
-        { name: `Lower CL ${r.name}`, dataType: 'numeric', values: pad(R.lower, nAll) },
-        { name: `Upper CL ${r.name}`, dataType: 'numeric', values: pad(R.upper, nAll) });
-      if (held) columns.push({ name: `Residual ${r.name}`, dataType: 'numeric', values: pad(R.resid, nAll) });
+      columns.push(columnOf(col, `Predicted ${r.name}`, pad(R.predicted, nAll)), columnOf(col, `Lower CL ${r.name}`, pad(R.lower, nAll)), columnOf(col, `Upper CL ${r.name}`, pad(R.upper, nAll)));
+      if (held) columns.push(columnOf(col, `Residual ${r.name}`, pad(R.resid, nAll)));
     }
     if (held) columns.push({ name: 'Set', dataType: 'character', values: [...longest.set, ...new Array(Math.max(0, nAll - longest.set.length)).fill('Forecast')] });
     SM.app.addTable(new SM.Table({ name: `${col.name} forecasts`, source: `saved from ${ctx.report.title}`, columns,
@@ -1918,7 +1938,7 @@
     const idOf = new Map(calls.map((c) => [c.id, c]));
     const rows = r.models.map((m) => ({ id: m.id, name: m.name, rmse: m.rmse, mae: m.mae, mape: m.mape, ok: m.n_ok, of: r.origins })).sort((a, b) => (a.rmse ?? Infinity) - (b.rmse ?? Infinity));
     const t0 = r.t_origins[0], t1 = r.t_origins[r.t_origins.length - 1];
-    ob.add(ctx.row(ctx.rt({ columns: [{ key: 'name', label: 'Model', fmt: 'text' }, { key: 'rmse', label: 'RMSE' }, { key: 'mae', label: 'MAE' }, { key: 'mape', label: 'MAPE' },
+    ob.add(ctx.row(ctx.rt({ columns: [{ key: 'name', label: 'Model', fmt: 'text' }, { key: 'rmse', label: 'RMSE', ...like(col) }, { key: 'mae', label: 'MAE', ...like(col) }, { key: 'mape', label: 'MAPE' },
       { key: 'ok', label: 'Origins', fmt: 'int' }], rows }, { sortable: true, caption: 'Means over the Origins', name: 'Cross-validation means' }),
     ctx.kv([['Origins', r.origins, 'int'], ['Horizon', r.horizon, 'int'], ['Step', r.step, 'int'], ['First Origin', tLabel(S, t0), 'text'], ['Last Origin', tLabel(S, t1), 'text']])));
     ob.add(ctx.note(`Each model fitted on the values up to each of ${r.origins} origins, ${r.step} apart (the first ${tLabel(S, t0)}, the last ${tLabel(S, t1)}, ${r.horizon} before the end), and its forecasts of the next ${r.horizon} values; RMSE, MAE and MAPE of their errors at each origin, then their means. The models' settings are those of their reports; each is fitted again at every origin (ARDL's orders chosen again too).`));
@@ -1939,12 +1959,12 @@
       `ax.set_xlabel(${J(`Origin (${timeTitle(S)})`)})`, 'ax.set_ylabel("RMSE")', `ax.set_title(${J(title)})`,
       'fig.legend(loc="outside lower center", ncols=2, frameon=False, fontsize=8)', 'plt.show()'].join('\n');
     ob.add(ctx.plot(traces, { xaxis: xAxis(S, { title: { text: ptext(`Origin (${timeTitle(S)})`) } }), yaxis: { title: { text: 'RMSE' } }, showlegend: true, legend: { orientation: 'h', y: -0.3 } },
-      { width: w, height: 280, title, rowColors: false }), ctx.code(code));
+      { width: w, height: 280, title, rowColors: false, clocks: { xaxis: S.clock || false, ...axesIn(col, 'yaxis').clocks } }), ctx.code(code));
     const per = ctx.outline('Per Origin', { parent: ob, key: `${scopeOf(col)}:cv:per`, closed: true });
     const prow = [];
     for (const m of r.models) for (const p of m.origins) prow.push({ name: m.name, origin: tLabel(S, p.t), n_train: p.n_train, n: p.n ?? null, rmse: p.rmse ?? null, mae: p.mae ?? null, mape: p.mape ?? null, error: p.error || '' });
     per.add(ctx.rt({ columns: [{ key: 'name', label: 'Model', fmt: 'text' }, { key: 'origin', label: 'Origin', fmt: 'text' }, { key: 'n_train', label: 'N Fitted', fmt: 'int' },
-      { key: 'n', label: 'N Forecast', fmt: 'int' }, { key: 'rmse', label: 'RMSE' }, { key: 'mae', label: 'MAE' }, { key: 'mape', label: 'MAPE' }, { key: 'error', label: '', fmt: 'text' }], rows: prow },
+      { key: 'n', label: 'N Forecast', fmt: 'int' }, { key: 'rmse', label: 'RMSE', ...like(col) }, { key: 'mae', label: 'MAE', ...like(col) }, { key: 'mape', label: 'MAPE' }, { key: 'error', label: '', fmt: 'text' }], rows: prow },
     { sortable: true, name: 'Cross-validation per origin' }));
     if (idOf.size < models.length) ob.add(ctx.note('A model whose averaged members are gone is left out.'));
   }
@@ -2576,5 +2596,5 @@
   // the By group's rows as Time Series sends them, for Multivariate Time Series and Time Series Forecast
   SM.timeseries = Object.freeze({ groupRows,
     // for Time Series Forecast (smui-p-tsforecast.js): a series' graphs drawn as here
-    draw: Object.freeze({ withX, seriesTrace, forecastTraces, forecastPlot, fitShapes, xAxis, plotWidth, graphCode, recipe, tLabel, isDate, ptext, colorOf, fx, PARAM_COLS }) });
+    draw: Object.freeze({ withX, seriesTrace, forecastTraces, forecastPlot, fitShapes, xAxis, plotWidth, graphCode, recipe, tLabel, isDate, ptext, colorOf, fx, PARAM_COLS, summaryOf, holdbackPairs }) });
 }(typeof self !== 'undefined' ? self : this));

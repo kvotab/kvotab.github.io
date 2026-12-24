@@ -29,15 +29,20 @@
    arguments skip the missing ones. Text has no missing value other than
    the empty text.
 
+   A date is a number of milliseconds and a time of day one of seconds
+   (smui-util.js); what a part of a formula counts goes with it (units,
+   below), so that :date + :time, :time + In Minutes(30) and
+   :end - :start are right, and shown as dates and times.
+
    A formula is text read by the tokenizer and recursive-descent parser
    below and run as a tree of closures, compiled once and then looped over
    the rows: never eval, never new Function, and no name reaches anything
    of JavaScript's. A formula from someone else's file cannot run code.
 
    Formula columns keep themselves current. column.formula is
-   { expr, refs, seed }: the text, the ids of the columns it uses and the
+   { expr, refs, seed, unit }: the text, the ids of the columns it uses, the
    seed of its random numbers (so a formula of Random Normal() gives the
-   same column every time). When cells of a used column change, the formula
+   same column every time) and 'date' or 'time' when it gives those. When cells of a used column change, the formula
    columns that depend on them are computed again, in dependency order;
    row order matters to Row(), Lag() and the like, so sorting recomputes
    those; a renamed column is renamed in the formulas that use it; a
@@ -471,7 +476,9 @@
   }
 
   const numF = (c) => (c.t === 'num' ? c.f : ((f) => (r) => toNum(f(r)))(c.f));
-  const strF = (c) => ((f) => (c.t === 'str' ? (r) => { const v = f(r); return v == null ? '' : v; } : (r) => toStr(f(r))))(c.f);
+  const strF = (c) => ((f) => (c.t === 'str' ? (r) => { const v = f(r); return v == null ? '' : v; }
+    : c.u === 'time' ? (r) => { const v = f(r); return typeof v !== 'number' ? toStr(v) : v !== v ? '' : SM.util.timeText(v); }
+      : (r) => toStr(f(r))))(c.f);
 
   // true, false, or null for missing
   function truthF(c, node, what) {
@@ -488,9 +495,62 @@
     if (ts.every((t) => t === 'str')) return 'str';
     return 'any';
   }
-  // A missing literal among text results is the empty text.
-  const resultF = (x, t) => (x.miss && t === 'str' ? () => null : x.f);
+  // A missing literal among text results is the empty text; a time among texts is written as one.
+  const resultF = (x, t) => (x.miss && t === 'str' ? () => null : t === 'any' && x.u === 'time' ? strF(x) : x.f);
   const missOf = (t) => (t === 'str' ? null : NaN);
+
+  /* ---- units ------------------------------------------------------------------------
+     What a number counts, where that is known (.u of a compiled part):
+     'date' the milliseconds of a date since 1970, 'time' the seconds of a
+     time of day or of a length of time, 'span' the milliseconds of a length
+     of time from the date functions, as In Hours(2) or a date less another.
+     Where two of them meet, the seconds are made milliseconds or the other
+     way round; a number without a unit counts in its neighbour's. */
+  const unitOf = (col) => (!col.isNumeric || !col.format ? null : /date/.test(col.format.kind || '') ? 'date' : SM.util.isTime(col.format) ? 'time' : null);
+  const spanOnly = (c) => (c.u === 'date' ? null : c.u);
+
+  function toMs(s) {
+    const v = s * 1000, n = Math.round(v);
+    return Math.abs(v - n) < 1e-6 ? n : v;
+  }
+
+  // c counted in seconds (want 'time') or in milliseconds ('date', 'span')
+  function counted(c, want) {
+    if (!c.u || !want || (c.u === 'time') === (want === 'time')) return c;
+    const f = numF(c), by = want === 'time' ? (x) => x / 1000 : toMs;
+    return { ...c, f: (r) => by(f(r)), t: 'num', u: want, ...(c.konst ? { v: by(c.v) } : {}) };
+  }
+
+  // the two numbers of + - * / so that they go together, and what the result counts
+  function together(op, a, b) {
+    const p = a.u, q = b.u;
+    if ((op === '+' || op === '-') && (p === 'date' || q === 'date')) {
+      const u = p !== q ? (op === '+' || p === 'date' ? 'date' : null) : op === '-' ? 'span' : null;
+      return [counted(a, 'date'), counted(b, 'date'), u];
+    }
+    if (op === '+' || op === '-') {
+      const u = p === 'time' || q === 'time' ? 'time' : p || q;
+      return [counted(a, u), counted(b, u), u];
+    }
+    // twice a length of time is one, as is half of it; a time times or divided by a number is a number (:time/3600, hours)
+    if (op === '*') return [a, b, (p === 'span' && !q) || (q === 'span' && !p) ? 'span' : null];
+    if (op === '/') return p && q ? [counted(a, 'span'), counted(b, 'span'), null] : [a, b, p === 'span' ? 'span' : null];
+    return [a, b, null];
+  }
+
+  /* Values of which one is taken, or that are reckoned together (If, Match,
+     Choose, Min, Sum, a comparison): each in the unit they share, and that
+     unit. They are times when one is and the others are lengths of time or
+     constants (0 for midnight), dates only when all are. */
+  function alike(list, node, what = `${node.name}( )`) {
+    const real = list.filter((c) => !c.miss), some = (u) => real.some((c) => c.u === u);
+    if (some('time')) {
+      if (some('date')) throw new FormulaError(`${what} takes dates or times of day, not both; Time Of Day( ) gives the time of a date`, node.pos, node.end);
+      return [list.map((c) => counted(c, 'time')), real.every((c) => c.u || (c.konst && c.t === 'num')) ? 'time' : null];
+    }
+    if (some('date')) return [list, real.every((c) => c.u === 'date') ? 'date' : null];
+    return [list, some('span') && real.every((c) => c.t === 'num') ? 'span' : null];
+  }
 
   function resolveColumn(table, name, bare) {
     const cols = table.columns;
@@ -520,8 +580,7 @@
         if (env.self && col === env.self) throw new FormulaError(`a formula cannot use its own column, ${col.name}`, node.pos, node.end);
         env.refs.add(col.id);
         env.nodes.push({ pos: node.pos, end: node.end, id: col.id });
-        const date = col.isNumeric && !!(col.format && /date/.test(col.format.kind || ''));
-        return { f: (r) => col.values[r], t: col.isNumeric ? 'num' : 'str', date, col };
+        return { f: (r) => col.values[r], t: col.isNumeric ? 'num' : 'str', u: unitOf(col), col };
       }
       case 'idx': {
         const c = comp(node.a, env);
@@ -531,14 +590,14 @@
         const col = c.col;
         const fi = numF(i);
         const miss = col.isNumeric ? NaN : null;
-        return { f: (r) => { const j = Math.round(fi(r)); return j >= 1 && j <= env.table.nrows ? col.values[j - 1] : miss; }, t: c.t, date: c.date };
+        return { f: (r) => { const j = Math.round(fi(r)); return j >= 1 && j <= env.table.nrows ? col.values[j - 1] : miss; }, t: c.t, u: c.u };
       }
       case 'un': {
         const a = comp(node.a, env);
         if (node.op === '-') {
           needNum(a, node.a, 'Negation');
           const f = numF(a);
-          return { f: (r) => -f(r), t: 'num' };
+          return { f: (r) => -f(r), t: 'num', u: spanOnly(a) };
         }
         const tf = truthF(a, node.a, 'Not (!)');
         return { f: (r) => { const x = tf(r); return x === null ? NaN : x ? 0 : 1; }, t: 'num' };
@@ -554,7 +613,7 @@
 
   function binaryOp(node, env) {
     const { op } = node;
-    const a = comp(node.a, env), b = comp(node.b, env);
+    let a = comp(node.a, env), b = comp(node.b, env), u = null;
     if (op === '||') {
       const fa = strF(a), fb = strF(b);
       return { f: (r) => cap(fa(r) + fb(r)), t: 'str' };
@@ -566,16 +625,16 @@
     }
     needNum(a, node.a, OPNAME[op]);
     needNum(b, node.b, OPNAME[op]);
+    [a, b, u] = together(op, a, b);
     const fa = numF(a), fb = numF(b);
     let f;
-    let date = false;
-    if (op === '+') { f = (r) => fa(r) + fb(r); date = !!a.date !== !!b.date; }
-    else if (op === '-') { f = (r) => fa(r) - fb(r); date = !!a.date && !b.date; }
+    if (op === '+') f = (r) => fa(r) + fb(r);
+    else if (op === '-') f = (r) => fa(r) - fb(r);
     else if (op === '*') f = (r) => fa(r) * fb(r);
     else if (op === '/') f = (r) => { const x = fa(r), y = fb(r); return y === 0 ? NaN : x / y; };
     else f = (r) => { const x = fa(r), y = fb(r); return x !== x || y !== y ? NaN : fin(Math.pow(x, y)); };
-    if (a.konst && b.konst) { const v = f(0); return { f: () => v, t: 'num', konst: true, v, date }; }
-    return { f, t: 'num', date };
+    if (a.konst && b.konst) { const v = f(0); return { f: () => v, t: 'num', konst: true, v, u }; }
+    return { f, t: 'num', u };
   }
 
   function cmpVal(op, x, y) {
@@ -606,11 +665,12 @@
       const a = parts[i], b = parts[i + 1];
       if (a.miss || b.miss) continue;
       if (a.t !== 'any' && b.t !== 'any' && a.t !== b.t) {
-        const o = node.ops[i];
-        throw new FormulaError(`“${o.op}” compares a number with text: ${describe(a.t === 'str' ? node.args[i] : node.args[i + 1])} is text`, o.pos, o.end);
+        const o = node.ops[i], { u } = a.t === 'str' ? b : a;
+        throw new FormulaError(`“${o.op}” compares a number with text: ${describe(a.t === 'str' ? node.args[i] : node.args[i + 1])} is text${u === 'time' ? '; the time 08:30 is Time HMS(8, 30)' : u === 'date' ? '; the date 2025-12-31 is Date DMY(31, 12, 2025)' : ''}`, o.pos, o.end);
       }
     }
-    const fs = parts.map((p) => p.f);
+    const [same] = alike(parts, node, `“${node.ops[0].op}”`);
+    const fs = same.map((p) => p.f);
     const ops = node.ops.map((o) => o.op);
     if (fs.length === 2) {
       const [fa, fb] = fs;
@@ -649,21 +709,26 @@
   const compArgs = (node, env) => node.args.map((a) => comp(a, env));
   const optNum = (c, dflt) => (c ? numF(c) : () => dflt);
 
-  function math1(fn) {
+  // (keeps: the result of a time is a time, as with Abs)
+  function math1(fn, keeps = false) {
     return (node, env) => {
       const [a] = compArgs(node, env);
       needNum(a, node.args[0], node.name);
-      const f = numF(a);
-      if (a.konst) { const v = fin(fn(f(0))); return { f: () => v, t: 'num', konst: true, v }; }
-      return { f: (r) => fin(fn(f(r))), t: 'num' };
+      const f = numF(a), u = keeps ? spanOnly(a) : null;
+      if (a.konst) { const v = fin(fn(f(0))); return { f: () => v, t: 'num', konst: true, v, u }; }
+      return { f: (r) => fin(fn(f(r))), t: 'num', u };
     };
   }
 
   function rowwise(kind) {
     return (node, env) => {
-      const cs = compArgs(node, env);
+      let cs = compArgs(node, env), u = null;
       const counting = kind === 'number' || kind === 'nmissing';
-      if (!counting) cs.forEach((c, i) => needNum(c, node.args[i], node.name));
+      if (!counting) {
+        cs.forEach((c, i) => needNum(c, node.args[i], node.name));
+        [cs, u] = alike(cs, node);
+        if (u === 'date' && (kind === 'sum' || kind === 'sd')) u = null;
+      }
       const fs = counting ? cs.map((c) => c.f) : cs.map(numF);
       const m = fs.length;
       let f;
@@ -687,8 +752,7 @@
       } else {
         f = (r) => { const vals = []; for (let i = 0; i < m; i++) { const v = fs[i](r); if (v === v) vals.push(v); } vals.sort((x, y) => x - y); return quantileSorted(vals, 0.5); };
       }
-      const date = kind === 'min' || kind === 'max' || kind === 'mean' || kind === 'median' ? cs.every((c) => c.date) : false;
-      return { f, t: 'num', date };
+      return { f, t: 'num', u };
     };
   }
 
@@ -824,8 +888,8 @@
       else if (kind === 'median') f = (r) => { if (!cache) prepare(); return quantileSorted(cache.sorted[cache.g[r]], 0.5); };
       else f = (r) => { if (!cache) prepare(); return cache.res[cache.g[r]]; };
       const t = kind === 'mode' ? a.t : 'num';
-      const date = ['min', 'max', 'mean', 'median', 'quantile', 'mode'].includes(kind) && !!a.date;
-      return { f, t, date };
+      const u = ['min', 'max', 'mean', 'median', 'quantile', 'mode'].includes(kind) ? a.u : ['sum', 'cumsum', 'sd'].includes(kind) ? spanOnly(a) : null;
+      return { f, t, u };
     };
   }
 
@@ -880,7 +944,7 @@
       }
       cache = out;
     };
-    return { f: (r) => { if (!cache) prepare(); return cache[r]; }, t: 'num', date: !!a.date };
+    return { f: (r) => { if (!cache) prepare(); return cache[r]; }, t: 'num', u: a.u };
   }
 
   /* Col Stored Value(:x, row): the stored value, a missing value code too. */
@@ -898,14 +962,19 @@
     }
     const miss = col.isNumeric ? NaN : null;
     const get = (r) => (col.coded && col.coded[r] !== undefined ? col.coded[r] : col.values[r]);
-    return { f: fr ? (r) => { const j = Math.round(fr(r)); return j >= 1 && j <= env.table.nrows ? get(j - 1) : miss; } : get, t: c.t, date: c.date };
+    return { f: fr ? (r) => { const j = Math.round(fr(r)); return j >= 1 && j <= env.table.nrows ? get(j - 1) : miss; } : get, t: c.t, u: c.u };
   }
 
-  function dateF(fn) {
+  /* Parts of a date. Hour, Minute and Second are those of a time too:
+     ofTime has its millionths of a second, by which 08:29:59.99999999 is
+     08:30 as in the table, and before midnight all three are negative. */
+  function dateF(fn, ofTime = null) {
     return (node, env) => {
       const [a] = compArgs(node, env);
       needNum(a, node.args[0], node.name);
+      if (a.u === 'time' && !ofTime) throw new FormulaError(`${node.name} takes a date, and ${describe(node.args[0])} is a time of day`, node.args[0].pos, node.args[0].end);
       const f = numF(a);
+      if (a.u === 'time') return { f: (r) => { const v = f(r); return Number.isFinite(v) ? Math.sign(v) * ofTime(Math.round(Math.abs(v) * 1e6)) || 0 : NaN; }, t: 'num' };
       return { f: (r) => { const v = f(r); if (v !== v || !Number.isFinite(v)) return NaN; return fn(new Date(v)); }, t: 'num' };
     };
   }
@@ -956,11 +1025,11 @@
       const conds = [], results = [];
       for (let i = 0; i + 1 < cs.length; i += 2) { conds.push(truthF(cs[i], node.args[i], 'A condition of If')); results.push(cs[i + 1]); }
       const els = cs.length % 2 === 1 ? cs[cs.length - 1] : null;
-      const all = els ? results.concat([els]) : results;
+      const [all, u] = alike(els ? results.concat([els]) : results, node);
       const t = unify(all);
       const miss = missOf(t);
-      const rs = results.map((x) => resultF(x, t));
-      const fe = els ? resultF(els, t) : null;
+      const rs = all.map((x) => resultF(x, t));
+      const fe = els ? rs.pop() : null;
       const m = conds.length;
       const f = (r) => {
         for (let i = 0; i < m; i++) {
@@ -970,27 +1039,27 @@
         }
         return fe ? fe(r) : miss;
       };
-      const real = all.filter((x) => !x.miss);
-      return { f, t, date: real.length > 0 && real.every((x) => x.date) };
+      return { f, t, u };
     };
   }
 
   function matchFn(node, env) {
     const cs = compArgs(node, env);
-    const x = cs[0];
-    const vals = [], results = [];
+    let x = cs[0], vals = [];
+    const results = [];
     for (let i = 1; i + 1 < cs.length; i += 2) {
       const v = cs[i];
       if (!v.miss && x.t !== 'any' && v.t !== 'any' && v.t !== x.t) throw new FormulaError(`Match compares ${x.t === 'num' ? 'a number' : 'text'} with ${v.t === 'num' ? 'a number' : 'text'}`, node.args[i].pos, node.args[i].end);
       vals.push(v);
       results.push(cs[i + 1]);
     }
+    [[x, ...vals]] = alike([x, ...vals], node);
     const els = (cs.length - 1) % 2 === 1 ? cs[cs.length - 1] : null;
-    const all = els ? results.concat([els]) : results;
+    const [all, u] = alike(els ? results.concat([els]) : results, node);
     const t = unify(all);
     const miss = missOf(t);
-    const rs = results.map((y) => resultF(y, t));
-    const fe = els ? resultF(els, t) : null;
+    const rs = all.map((y) => resultF(y, t));
+    const fe = els ? rs.pop() : null;
     const fx = x.f;
     const norm = (v) => (v == null ? '' : v);
     let f;
@@ -1023,19 +1092,18 @@
         return fe ? fe(r) : miss;
       };
     }
-    const real = all.filter((y) => !y.miss);
-    return { f, t, date: real.length > 0 && real.every((y) => y.date) };
+    return { f, t, u };
   }
 
   function chooseFn(node, env) {
     const cs = compArgs(node, env);
     needNum(cs[0], node.args[0], 'Choose');
     const fi = numF(cs[0]);
-    const results = cs.slice(1);
+    const [results, u] = alike(cs.slice(1), node);
     const t = unify(results);
     const miss = missOf(t);
     const rs = results.map((x) => resultF(x, t));
-    return { f: (r) => { const k = Math.floor(fi(r)); return k >= 1 && k <= rs.length ? rs[k - 1](r) : miss; }, t };
+    return { f: (r) => { const k = Math.floor(fi(r)); return k >= 1 && k <= rs.length ? rs[k - 1](r) : miss; }, t, u };
   }
 
   function lagFn(dif) {
@@ -1048,8 +1116,8 @@
       const fa = dif ? numF(a) : a.f;
       const fn = optNum(cs[1], 1);
       const miss = a.t === 'str' ? null : NaN;
-      if (dif) return { f: (r) => { const k = Math.trunc(fn(r)); const j = r - k; if (k !== k || j < 0 || j >= env.table.nrows) return NaN; return fa(r) - fa(j); }, t: 'num' };
-      return { f: (r) => { const k = Math.trunc(fn(r)); const j = r - k; if (k !== k || j < 0 || j >= env.table.nrows) return miss; return fa(j); }, t: a.t, date: a.date };
+      if (dif) return { f: (r) => { const k = Math.trunc(fn(r)); const j = r - k; if (k !== k || j < 0 || j >= env.table.nrows) return NaN; return fa(r) - fa(j); }, t: 'num', u: a.u === 'date' ? 'span' : a.u };
+      return { f: (r) => { const k = Math.trunc(fn(r)); const j = r - k; if (k !== k || j < 0 || j >= env.table.nrows) return miss; return fa(j); }, t: a.t, u: a.u };
     };
   }
 
@@ -1079,9 +1147,12 @@
   def('Lag', 'Row', 'x, n = 1', 'The value of x n rows before the current row; missing in the first n rows. A negative n looks ahead.', 1, 2, lagFn(false));
   def('Dif', 'Row', 'x, n = 1', 'x minus its value n rows before.', 1, 2, lagFn(true));
   def('Sequence', 'Row', 'from, to, step = 1, repeat = 1', 'Counts from from to to by step down the rows, each value repeat times, and starts again.', 2, 4, (node, env) => {
-    const cs = compArgs(node, env);
+    let cs = compArgs(node, env);
     cs.forEach((c, i) => needNum(c, node.args[i], 'Sequence'));
     env.rowDep = true;
+    // from 08:00 to 16:00 by In Minutes(30)
+    const [, u] = alike(cs.slice(0, 2), node);
+    cs = cs.map((c, i) => (i < 3 ? counted(c, u) : c));
     const [fa, fb] = cs.map(numF);
     const fs = optNum(cs[2], 1), fr = optNum(cs[3], 1);
     return {
@@ -1093,24 +1164,26 @@
         return a + (Math.floor(r / rep) % count) * s;
       },
       t: 'num',
+      u,
     };
   });
 
   // Numeric
-  def('Abs', 'Numeric', 'x', 'The absolute value.', 1, 1, math1(Math.abs));
-  def('Ceiling', 'Numeric', 'x', 'The smallest integer at or above x.', 1, 1, math1(Math.ceil));
-  def('Floor', 'Numeric', 'x', 'The largest integer at or below x.', 1, 1, math1(Math.floor));
+  def('Abs', 'Numeric', 'x', 'The absolute value.', 1, 1, math1(Math.abs, true));
+  def('Ceiling', 'Numeric', 'x', 'The smallest integer at or above x.', 1, 1, math1(Math.ceil, true));
+  def('Floor', 'Numeric', 'x', 'The largest integer at or below x.', 1, 1, math1(Math.floor, true));
   def('Round', 'Numeric', 'x, decimals = 0', 'x rounded to the decimals, halves away from zero, in decimal digits: Round(3.555, 2) is 3.56.', 1, 2, (node, env) => {
     const cs = compArgs(node, env);
     cs.forEach((c, i) => needNum(c, node.args[i], 'Round'));
     const fx = numF(cs[0]), fd = optNum(cs[1], 0);
-    return { f: (r) => roundTo(fx(r), fd(r)), t: 'num' };
+    return { f: (r) => roundTo(fx(r), fd(r)), t: 'num', u: spanOnly(cs[0]) };
   });
   def(['Modulo', 'Mod'], 'Numeric', 'x, divisor', 'The remainder of x divided by the divisor, with the sign of x; missing when the divisor is 0.', 2, 2, (node, env) => {
     const cs = compArgs(node, env);
     cs.forEach((c, i) => needNum(c, node.args[i], 'Modulo'));
-    const [fx, fd] = cs.map(numF);
-    return { f: (r) => { const d = fd(r); return d === 0 ? NaN : fx(r) % d; }, t: 'num' };
+    const { u } = cs[0];
+    const [fx, fd] = [cs[0], counted(cs[1], u)].map(numF);
+    return { f: (r) => { const d = fd(r); return d === 0 ? NaN : fx(r) % d; }, t: 'num', u: u === 'date' ? 'span' : u };
   });
   def('Sign', 'Numeric', 'x', '1 for positive x, −1 for negative, 0 for 0.', 1, 1, math1(Math.sign));
   def('Power', 'Numeric', 'x, p = 2', 'x to the power p.', 1, 2, (node, env) => {
@@ -1166,10 +1239,11 @@
   def('e', 'Transcendental', '', 'e, 2.71828…', 0, 0, () => ({ f: () => Math.E, t: 'num', konst: true, v: Math.E }));
 
   // Character
-  def('Char', 'Character', 'x, width, decimals', 'A number as text, "." when missing; with decimals, that many decimals.', 1, 3, (node, env) => {
+  def('Char', 'Character', 'x, width, decimals', 'A number as text, "." when missing; with decimals, that many decimals. A time comes as 08:30:00.', 1, 3, (node, env) => {
     const cs = compArgs(node, env);
     const a = cs[0];
     if (a.t === 'str') return { f: strF(a), t: 'str' };
+    if (a.u === 'time' && !cs[2]) { const f = strF(a); return { f: (r) => f(r) || '.', t: 'str' }; }
     const fx = numF(a);
     if (!cs[2]) return { f: (r) => charOf(fx(r)), t: 'str' };
     const fd = numF(cs[2]);
@@ -1305,26 +1379,43 @@
   def('Random Integer', 'Random', 'low, high', 'A random integer from low to high (with one argument, from 1 to it).', 1, 2, randomFn((rng, a) => { const lo = a.length > 1 ? Math.ceil(a[0]) : 1, hi = Math.floor(a.length > 1 ? a[1] : a[0]); if (lo !== lo || hi !== hi || hi < lo) return NaN; return lo + Math.floor(rng.u() * (hi - lo + 1)); }));
   def('Random Exp', 'Random', '', 'An exponential random number with mean 1.', 0, 0, randomFn((rng) => -Math.log(1 - rng.u())));
 
-  // Date Time: dates are milliseconds since 1970 (UTC), as the table keeps them
-  def('Today', 'Date Time', '', 'The date and time now.', 0, 0, (node, env) => ({ f: () => env.now, t: 'num', date: true }));
+  // Date Time: dates are milliseconds since 1970 (UTC) and times of day seconds after midnight, as the table keeps them
+  def('Today', 'Date Time', '', 'The date and time now.', 0, 0, (node, env) => ({ f: () => env.now, t: 'num', u: 'date' }));
   def('Date MDY', 'Date Time', 'month, day, year', 'The date of the month, day and year.', 3, 3, (node, env) => {
     const cs = compArgs(node, env);
     cs.forEach((c, i) => needNum(c, node.args[i], 'Date MDY'));
     const [fm, fd, fy] = cs.map(numF);
-    return { f: (r) => { const m = fm(r), d = fd(r), y = fy(r); return m !== m || d !== d || y !== y ? NaN : Date.UTC(y, m - 1, d); }, t: 'num', date: true };
+    return { f: (r) => { const m = fm(r), d = fd(r), y = fy(r); return m !== m || d !== d || y !== y ? NaN : Date.UTC(y, m - 1, d); }, t: 'num', u: 'date' };
   });
   def('Date DMY', 'Date Time', 'day, month, year', 'The date of the day, month and year.', 3, 3, (node, env) => {
     const cs = compArgs(node, env);
     cs.forEach((c, i) => needNum(c, node.args[i], 'Date DMY'));
     const [fd, fm, fy] = cs.map(numF);
-    return { f: (r) => { const m = fm(r), d = fd(r), y = fy(r); return m !== m || d !== d || y !== y ? NaN : Date.UTC(y, m - 1, d); }, t: 'num', date: true };
+    return { f: (r) => { const m = fm(r), d = fd(r), y = fy(r); return m !== m || d !== d || y !== y ? NaN : Date.UTC(y, m - 1, d); }, t: 'num', u: 'date' };
+  });
+  def('Time HMS', 'Date Time', 'hour, minute = 0, second = 0', 'The time of day, or the length of time, of so many hours, minutes and seconds: Time HMS(8, 30) is 08:30, and so is Time HMS(8.5).', 1, 3, (node, env) => {
+    const cs = compArgs(node, env);
+    cs.forEach((c, i) => {
+      needNum(c, node.args[i], 'Time HMS');
+      if (c.u === 'time' || c.u === 'date') throw new FormulaError(`Time HMS takes hours, minutes and seconds, and ${describe(node.args[i])} is a ${c.u === 'time' ? 'time already' : 'date: Time Of Day( ) gives its time'}`, node.args[i].pos, node.args[i].end);
+    });
+    const [fh, fm, fs] = [0, 1, 2].map((i) => optNum(cs[i], 0));
+    // (the seconds of 1.1 hours are 3960, and not 3960.0000000000005)
+    const f = (r) => { const s = fh(r) * 3600 + fm(r) * 60 + fs(r), us = Math.round(s * 1e6) / 1e6; return Math.abs(s - us) < 1e-9 ? us : fin(s); };
+    return cs.every((c) => c.konst) ? { f, t: 'num', u: 'time', konst: true, v: f(0) } : { f, t: 'num', u: 'time' };
+  });
+  def('Time Of Day', 'Date Time', 'date', 'The time in a date, 08:30 for 2025-12-31 08:30; of a time beyond 24 hours, or before midnight, the one the clock shows.', 1, 1, (node, env) => {
+    const [a] = compArgs(node, env);
+    needNum(a, node.args[0], 'Time Of Day');
+    const f = numF(a), day = a.u === 'time' ? DAY / 1000 : DAY, by = a.u === 'time' ? 1 : 1000;
+    return { f: (r) => { const v = f(r); return Number.isFinite(v) ? (((v % day) + day) % day) / by : NaN; }, t: 'num', u: 'time' };
   });
   def('Year', 'Date Time', 'date', 'The year of a date.', 1, 1, dateF((d) => d.getUTCFullYear()));
   def('Month', 'Date Time', 'date', 'The month, 1 to 12.', 1, 1, dateF((d) => d.getUTCMonth() + 1));
   def('Day', 'Date Time', 'date', 'The day of the month.', 1, 1, dateF((d) => d.getUTCDate()));
-  def('Hour', 'Date Time', 'date', 'The hour, 0 to 23.', 1, 1, dateF((d) => d.getUTCHours()));
-  def('Minute', 'Date Time', 'date', 'The minute, 0 to 59.', 1, 1, dateF((d) => d.getUTCMinutes()));
-  def('Second', 'Date Time', 'date', 'The second, with its fraction.', 1, 1, dateF((d) => d.getUTCSeconds() + d.getUTCMilliseconds() / 1000));
+  def('Hour', 'Date Time', 'date or time', 'The hour of a date or a time of day, 0 to 23.', 1, 1, dateF((d) => d.getUTCHours(), (us) => Math.floor(us / 3.6e9)));
+  def('Minute', 'Date Time', 'date or time', 'The minute of a date or a time of day, 0 to 59.', 1, 1, dateF((d) => d.getUTCMinutes(), (us) => Math.floor(us / 6e7) % 60));
+  def('Second', 'Date Time', 'date or time', 'The second of a date or a time of day, with its fraction.', 1, 1, dateF((d) => d.getUTCSeconds() + d.getUTCMilliseconds() / 1000, (us) => (us % 6e7) / 1e6));
   def('Day Of Week', 'Date Time', 'date', 'The day of the week, 1 for Sunday to 7 for Saturday.', 1, 1, dateF((d) => d.getUTCDay() + 1));
   def('Day Of Year', 'Date Time', 'date', 'The day of the year, 1 for 1 January.', 1, 1, dateF((d) => Math.floor((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(d.getUTCFullYear(), 0, 1)) / DAY) + 1));
   def('Week Of Year', 'Date Time', 'date', 'The week of the year: weeks start on Sunday and week 1 holds 1 January.', 1, 1, dateF((d) => {
@@ -1335,11 +1426,11 @@
   }));
   def('Quarter', 'Date Time', 'date', 'The quarter of the year, 1 to 4.', 1, 1, dateF((d) => Math.floor(d.getUTCMonth() / 3) + 1));
   for (const [name, ms, what] of [['In Minutes', 60000, 'minutes'], ['In Hours', 3600000, 'hours'], ['In Days', DAY, 'days'], ['In Weeks', 7 * DAY, 'weeks'], ['In Years', 365.25 * DAY, 'years of 365.25 days']]) {
-    def(name, 'Date Time', 'n = 1', `The length of n ${what} in the table's time unit (milliseconds): :date + ${name}(2), or (:end − :start)/${name}(1).`, 0, 1, (node, env) => {
+    def(name, 'Date Time', 'n = 1', `The length of n ${what} (a number of milliseconds), to add to a date or a time, or to divide by: :date + ${name}(2), (:end − :start)/${name}(1).`, 0, 1, (node, env) => {
       const cs = compArgs(node, env);
       if (cs[0]) needNum(cs[0], node.args[0], name);
-      const fn = optNum(cs[0], 1);
-      return { f: (r) => fn(r) * ms, t: 'num' };
+      const fn = optNum(cs[0], 1), konst = !cs[0] || !!cs[0].konst;
+      return { f: (r) => fn(r) * ms, t: 'num', u: 'span', ...(konst ? { konst, v: fn(0) * ms } : {}) };
     });
   }
 
@@ -1349,7 +1440,7 @@
     if (!table || !Array.isArray(table.columns)) throw new FormulaError('a formula needs a table');
     const env = { table, refs: new Set(), nodes: [], rowDep: false, agg: false, random: false, self: opts.self || null, rng: null, now: Date.now() };
     const c = comp(ast, env);
-    return { f: c.f, type: c.t, date: !!c.date, refs: env.refs, nodes: env.nodes, rowDep: env.rowDep, agg: env.agg, random: env.random, env, ast };
+    return { f: c.f, type: c.t, unit: c.u || null, refs: env.refs, nodes: env.nodes, rowDep: env.rowDep, agg: env.agg, random: env.random, env, ast };
   }
 
   function run(prog, table, rows = null, seed = 'formula') {
@@ -1368,10 +1459,26 @@
     } else {
       for (let k = 0; k < m; k++) { const v = out[k]; out[k] = typeof v === 'string' ? (v === '' ? null : v) : typeof v === 'number' && v === v ? charOf(v) : null; }
     }
-    const date = prog.date && t === 'num';
-    let hasTime = false;
-    if (date) for (let k = 0; k < m; k++) { const v = out[k]; if (v === v && v % DAY !== 0) { hasTime = true; break; } }
-    return { values: out, dataType: t === 'str' ? 'character' : 'numeric', date, hasTime };
+    return { values: out, dataType: t === 'str' ? 'character' : 'numeric', unit: t === 'num' ? prog.unit : null };
+  }
+
+  /* How the values of a formula are shown in column c (null: a new one).
+     Dates and times are given their format once (formula.unit is what it was
+     given for), so that another one chosen in Column Info stays; it goes
+     when the values are neither any longer. A format the formula gave
+     (GIVEN) follows the values, from hh:mm to seconds. */
+  const GIVEN = new WeakSet();
+  const shownUnit = (u) => (u === 'date' || u === 'time' ? u : null);
+
+  function formatFor(c, res) {
+    const now = c && c.isNumeric && res.dataType === 'numeric' ? c.format || null : null, kind = unitOf({ isNumeric: true, format: now });
+    const unit = shownUnit(res.unit), had = (c && c.formula && c.formula.unit) || null, own = !!now && GIVEN.has(now);
+    if (!unit) return kind && (own || kind === had) ? null : now;
+    if (kind === unit ? !own : had === unit) return now;
+    const format = unit === 'time' ? SM.util.timeFormat(res.values) : { kind: res.values.some((v) => v === v && v % DAY !== 0) ? 'datetime' : 'date' };
+    if (kind === unit && ['kind', 'short', 'digits'].every((k) => now[k] === format[k])) return now;
+    GIVEN.add(format);
+    return format;
   }
 
   /* The values of an expression for the rows (all when rows is null); the
@@ -1381,7 +1488,7 @@
     const res = run(prog, table, rows, opts.seed);
     const out = res.values;
     out.dataType = res.dataType;
-    out.date = res.date;
+    out.unit = res.unit;
     return out;
   }
 
@@ -1456,6 +1563,8 @@
 
   function write(table, c, res) {
     let schema = false;
+    const format = formatFor(c, res), unit = shownUnit(res.unit);
+    if (unit) c.formula.unit = unit; else delete c.formula.unit;
     const wantChar = res.dataType === 'character';
     if (wantChar === c.isNumeric) {
       c.dataType = wantChar ? 'character' : 'numeric';
@@ -1467,7 +1576,7 @@
     c.values = res.values;
     // a missing value code the formula gives is kept as the code and is missing (smui-table.js)
     if (c.missingCodes && typeof table._splitCodes === 'function') table._splitCodes(c);
-    if (res.date && c.isNumeric && !(c.format && /date/.test(c.format.kind || ''))) { c.format = { kind: res.hasTime ? 'datetime' : 'date' }; schema = true; }
+    if (c.isNumeric && format !== (c.format || null)) { c.format = format; schema = true; }
     return schema;
   }
 
@@ -1577,6 +1686,18 @@
     return REF_OK.test(name) ? `:${name}` : `:"${String(name).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   }
 
+  /* A value of column c in the text of a formula: 12.5, "text", Time
+     HMS(8, 30) in a column of times. */
+  function literal(c, v) {
+    if (!c.isNumeric) return `"${String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    if (!Number.isFinite(v)) return '.';
+    const us = Math.round(Math.abs(v) * 1e6);
+    if (!SM.util.isTime(c.format) || us / 1e6 !== Math.abs(v)) return String(v);
+    const parts = [Math.floor(us / 3.6e9), Math.floor(us / 6e7) % 60, (us % 6e7) / 1e6].map((x) => (v < 0 && x ? -x : x));
+    while (parts.length > 1 && !parts[parts.length - 1]) parts.pop();
+    return `Time HMS(${parts.join(', ')})`;
+  }
+
   function renameRefs(table, id) {
     const col = colById(table, id);
     if (!col) return;
@@ -1651,7 +1772,7 @@
     const seed = c.formula && c.formula.seed != null ? c.formula.seed : (opts.seed != null ? opts.seed : c.id);
     const res = run(prog, table, null, seed);
     watch(table);
-    c.formula = { expr: text, refs: [...prog.refs], seed };
+    c.formula = { expr: text, refs: [...prog.refs], seed, ...(c.formula && c.formula.unit ? { unit: c.formula.unit } : {}) };
     META.set(c, { expr: text, ast, nodes: prog.nodes, refs: [...prog.refs], rowDep: prog.rowDep, agg: prog.agg, random: prog.random, error: null });
     write(table, c, res);
     const dep = recompute(table, new Set([c.id]), { exclude: new Set([c]) });
@@ -1775,7 +1896,7 @@
           const loop = cur ? circle(cur, prog.refs) : null;
           if (loop) throw loop;
           const res = run(prog, t, rows, cur ? seedOf(cur) : 'preview');
-          const fake = { isNumeric: res.dataType === 'numeric', format: res.date ? { kind: res.hasTime ? 'datetime' : 'date' } : (cur && cur.isNumeric === (res.dataType === 'numeric') ? cur.format : null) };
+          const fake = { isNumeric: res.dataType === 'numeric', format: formatFor(cur, res) };
           const tbl = el('table', { class: 'sm-rt smf-rows' }, el('thead', null, el('tr', null, el('th', { text: 'Row' }), el('th', { text: res.dataType === 'numeric' ? 'Value (numeric)' : 'Value (character)' }))));
           const body = el('tbody');
           res.values.forEach((v, i) => body.append(el('tr', null, el('td', { text: String(rows[i] + 1) }), el('td', { class: fake.isNumeric ? '' : 'sm-l', text: SM.table.isMissing(v) ? (fake.isNumeric ? '•' : '') : (SM.grid ? SM.grid.cellText(fake, v) : String(v)) }))));
@@ -1873,6 +1994,7 @@
         lead: 'A formula computes a column from others, row by row, and keeps it current: when the values it uses change, it is computed again.',
         sections: [
           { heading: 'Writing one', list: ['Columns are `:name`, or `:"weight (kg)"` when the name has spaces or signs; a bare name that is a column works too.', 'Operators: `+ - * / ^`, comparisons `== != < <= > >=` (chained: `1 < :x <= 3`), `&` and, `|` or, `!` not, `||` joins text.', 'Functions by their JMP names, in any case: `If(:age >= 15, "older", "younger")`, `Col Mean(:height, :sex)`, `Lag(:sales, 12)`, `Round(:x, 2)`.', 'Click a column or a function to insert it, or drag a column into the formula, where it lands; a function wraps the selected text. ctrl/⌘+Enter is OK.'] },
+          { heading: 'Dates and times of day', list: ['Dates and times add up as they should: `:day + :clock` is a date with its time, `:clock + In Minutes(30)` half an hour later, and `:end - :start` the time between two times. The result is shown as a date or a time; Column Info changes how.', 'A time less a time is a length of time. When the end is after midnight: `:end - :start + If(:end < :start, In Days(1), 0)`.', '`Time HMS(8, 30)` is 08:30 and `Time HMS(:hours)` a number of hours as a time; `(:end - :start) / In Hours(1)` is the other way round, a length of time as a number of hours. `Time Of Day(:when)` is the time in a date, and `:when - Time Of Day(:when)` the date without it.', 'Underneath a time is a number of seconds, so `:clock + 60` is a minute later, and a date one of milliseconds.'] },
           { heading: 'Missing values', text: 'As in JMP: arithmetic and comparisons with a missing value are missing, If with a missing condition is missing, `0 & .` is 0 and `1 | .` is 1, and Sum, Mean, Min and Max of their arguments skip missing ones. Division by zero is missing.' },
           { heading: 'Safe to share', text: 'A formula is text that this page reads with its own parser; it never runs as code, so a table from someone else cannot run anything.' },
         ],
@@ -1882,7 +2004,7 @@
 
   SM.formula = Object.freeze({
     parse, compile, evaluate, apply, edit, recalc, info, removeFormula, adopt, watch,
-    refText, quantile: quantileSorted, pnorm, qnorm, roundTo, charOf,
+    refText, literal, quantile: quantileSorted, pnorm, qnorm, roundTo, charOf,
     suppressNextEvaluation: (t) => SUPPRESS.add(t),
     FormulaError,
     functions: Object.freeze(DOCS.map((d) => Object.freeze({ name: d.name, category: d.cat, args: d.args, about: d.about, aliases: d.aliases.slice() }))),

@@ -27,7 +27,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, PALETTE, pyNum, inches } = SM.util;
-  const { withCode, rowLabels } = SM.report;
+  const { withCode, rowLabels, like, asIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Normal Mixtures', id: 'help-p-mixtures' };
   const COVS = [['full', 'Full'], ['diag', 'Diagonal'], ['tied', 'Tied'], ['spherical', 'Spherical']];
@@ -43,7 +43,6 @@
   const colorOf = (c, k, outlier) => PALETTE[colorIndex(c, k, outlier)];
   const nameOf = (c, k, outlier) => (outlier && c === k ? 'Outlier' : String(c + 1));
   const plural = (n, one, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
-  const fmt4 = (x) => fmt(x, { sig: 4 });
 
   function roomOf(ctx, dflt = 760) {
     const b = ctx.report && ctx.report.body;
@@ -350,11 +349,11 @@
     const fitKv = ctx.kv([['-2LogLikelihood', f.m2ll], ['Number of Parameters', f.n_params, 'int'], ['AICc', f.aicc], ['BIC', f.bic], ['Iterations', f.n_iter, 'int'], ['Converged', f.converged ? 'Yes' : 'No', 'text']]);
     ob.add(ctx.row(summary, fitKv));
     if (!f.converged) ob.add(ctx.warn(`The EM stopped after ${f.n_iter} iterations without meeting the convergence criterion: raise Maximum Iterations or loosen Converge Criteria (Iterative Clustering).`));
-    const colsT = [{ key: 'c', label: 'Cluster', fmt: 'text' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name }))];
+    const colsT = [{ key: 'c', label: 'Cluster', fmt: 'text' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name, ...like(c) }))];
     const rowsT = (M) => M.map((row, c) => Object.assign({ c: nameOf(c, f.k, out) }, ...cols.map((_, j) => ({ [`v${j}`]: row[j] }))));
     ob.add(wide(ctx.rt({ columns: colsT, rows: rowsT(f.means), caption: 'Cluster Means' }, { key: 'means', sortable: false })),
       wide(ctx.rt({ columns: colsT, rows: rowsT(f.sds), caption: 'Cluster Standard Deviations' }, { key: 'sds', sortable: false })));
-    if (out) ob.add(ctx.note(`The outlier cluster is uniform over the box that holds the rows (${cols.map((c, j) => `${c.name} ${fmt4(res.box.lo[j])} to ${fmt4(res.box.hi[j])}`).join(', ')}): density ${fmt(f.outlier_density, { sig: 4 })} there, proportion ${fmt(f.outlier_weight, { digits: 4 })}.`));
+    if (out) ob.add(ctx.note(`The outlier cluster is uniform over the box that holds the rows (${cols.map((c, j) => `${c.name} ${asIn(c, res.box.lo[j], { sig: 4 })} to ${asIn(c, res.box.hi[j], { sig: 4 })}`).join(', ')}): density ${fmt(f.outlier_density, { sig: 4 })} there, proportion ${fmt(f.outlier_weight, { digits: 4 })}.`));
     ob.add(el('div', { class: 'sm-mix-legend' }, ...groups.map((rs, c) => {
       const b = el('button', { type: 'button', title: `Select the rows of cluster ${nameOf(c, f.k, out)}` }, el('span', { class: 'sm-mix-swatch', style: { background: colorOf(c, f.k, out) } }), `${out && c === f.k ? 'Outlier' : `Cluster ${c + 1}`}: ${fmt(f.counts[c])}`);
       b.addEventListener('click', (ev) => ctx.table.select(rs, ev.shiftKey ? 'add' : 'replace'));
@@ -476,6 +475,7 @@
     const traces = [];
     const layout = { margin: { l: 58, r: 8, t: 6, b: 50 }, dragmode: 'select', showlegend: false };
     const gap = q === 2 ? 0 : 0.014;
+    const cells = [];   // each pair's axes, as the graph's code calls them
     let a = 0;
     for (let i = 1; i < q; i++) {
       for (let j = 0; j < i; j++) {
@@ -483,6 +483,7 @@
         const xa = a === 1 ? 'x' : `x${a}`, ya = a === 1 ? 'y' : `y${a}`;
         const gi = i - 1, gj = j;
         const bottom = gi === g - 1, left = gj === 0;
+        cells.push(q === 2 ? 'ax' : `axs[${gi}, ${gj}]`);
         layout[`xaxis${a === 1 ? '' : a}`] = { domain: [gj / g + gap, (gj + 1) / g - gap], anchor: ya, showticklabels: bottom, zeroline: false, showgrid: false, ticks: bottom ? 'outside' : '', title: bottom ? { text: T(use[j].name), standoff: 4, font: { size: 10.5 } } : undefined, tickfont: { size: 9 }, nticks: 4, mirror: true };
         layout[`yaxis${a === 1 ? '' : a}`] = { domain: [1 - (gi + 1) / g + gap, 1 - gi / g - gap], anchor: xa, showticklabels: left, zeroline: false, showgrid: false, ticks: left ? 'outside' : '', title: left ? { text: T(use[i].name), standoff: 4, font: { size: 10.5 } } : undefined, tickfont: { size: 9 }, nticks: 4, mirror: true };
         traces.push({ type, mode: 'markers', x: vals[j], y: vals[i], rows: res.rows, marker: { size: msize, color: colors }, xaxis: xa, yaxis: ya, hovertext: hover, hovertemplate: `%{hovertext}<br>${T(use[j].name)}: %{x}<br>${T(use[i].name)}: %{y}<extra></extra>`, name: `${use[i].name} by ${use[j].name}` });
@@ -496,7 +497,7 @@
         }
       }
     }
-    sub.add(ctx.row(withCode(ctx.plot(traces, layout, { width: W, height: H, title: `${title}, ${f.k} clusters`, rowColors: false }),
+    sub.add(ctx.row(withCode(ctx.plot(traces, layout, { width: W, height: H, title: `${title}, ${f.k} clusters`, rowColors: false, axisCode: (name) => cells[(Number(name.slice(5)) || 1) - 1] || null }),
       ctx.code(splomCode(S, f, { use, level, showEll, W, H, msize, title: `${title}, ${f.k} clusters` })))),
       ctx.note(`Each row in the colour of its most likely cluster${out ? ' (grey: the outlier cluster)' : ''}${showEll ? `; each cluster's ${fmt(100 * level)}% normal ellipse, from its fitted mean and covariance` : ''}.${p > MAX_SPLOM ? ` The first ${MAX_SPLOM} of the ${p} columns.` : ''} Drag over points to select rows.`));
   }
@@ -509,7 +510,7 @@
     const sub = ctx.outline('Mixture Density', { parent, key: `density:${f.k}`, info: 'mix:splom' });
     const vals = res.rows.map((r) => col.values[r]);
     const wts = res.rows.map((r) => { const fr = ctx.role('freq'); return fr ? Math.floor(fr.values[r]) : 1; });
-    const b = SM.report.niceBins(vals);
+    const b = SM.report.niceBins(vals, null, col);
     const nb = Math.max(1, Math.round((b.end - b.start) / b.size));
     const counts = new Array(nb).fill(0), members = Array.from({ length: nb }, () => []);
     vals.forEach((v, i) => { const h = Math.min(nb - 1, Math.max(0, Math.floor((v - b.start) / b.size + 1e-9))); counts[h] += wts[i]; members[h].push(res.rows[i]); });

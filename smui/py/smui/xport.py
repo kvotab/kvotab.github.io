@@ -20,6 +20,8 @@ import struct
 
 import numpy as np
 
+from .util import time_format
+
 # SAS's display formats that say a number is a date (days from 1960), a date
 # and time (seconds from 1960) or a time (seconds), without their widths
 DATE = re.compile(r'^(DATE|DAY|DOWNAME|(DDMMYY|MMDDYY|YYMMDD|MMYY|YYMM|YYQR?)[BCDNPS]?|YYMON|MONYY|MONNAME|MONTH|JUL(DAY|IAN)|WEEK(DAT[EX]|DAY|V)|WORDDAT[EX]|EURDF(DD|DE|MY|DWN|WDX|WKX)|[EB]8601DA|MINGUO|NENGO|YEAR|QTRR?)$')
@@ -37,9 +39,9 @@ def bare(fmt):
     return re.sub(r'[\d.]+$', '', fmt.strip().upper())
 
 
-def noted(label, fmt):
-    """What is said of a column: its label, and that a time is in seconds."""
-    return '\n'.join(x for x in (label, f'A time, in seconds ({bare(fmt)} in SAS)' if TIME.match(bare(fmt)) else '') if x)
+def timed(fmt):
+    """Whether a display format shows a number of seconds as a time."""
+    return bool(TIME.match(bare(fmt)))
 
 
 def _text(b, encoding):
@@ -143,16 +145,19 @@ def _data_set(data, a, b, encoding):
         else:
             x, fmt = _numbers(part), bare(f['format'])
             c = {'name': f['name'], 'dataType': 'numeric'}
-            if DATE.match(fmt) or DATETIME.match(fmt):
+            # (TOD. shows a time, or the time of a date and time: within the first day of SAS's clock, a time)
+            clock = timed(fmt) or fmt == 'TOD' and np.nanmin(x, initial=np.inf) >= 0 and np.nanmax(x, initial=-np.inf) < 86400 and not np.isnan(x).all()
+            if not clock and (DATE.match(fmt) or DATETIME.match(fmt)):
                 c['format'] = {'kind': 'date' if DATE.match(fmt) else 'datetime'}
                 x = np.round((x - 3653) * 86_400_000 if DATE.match(fmt) else (x - 315_619_200) * 1000)
                 x[np.abs(x) > LATEST] = np.nan
                 c['values'] = [None if v != v else int(v) for v in x.tolist()]
             else:
                 c['values'] = [None if v != v else v for v in x.tolist()]
-        notes = noted(f['label'], f['format'])
-        if notes:
-            c['notes'] = notes
+                if clock:
+                    c['format'] = time_format(c['values'])
+        if f['label']:
+            c['notes'] = f['label']
         columns.append(c)
     short = have % CARD if b == len(data) else 0
     note = '\n'.join(x for x in (label, f'The file ends in the middle of a row, and may have been cut: {rows} rows were read' if short else '') if x)

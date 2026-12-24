@@ -29,6 +29,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
+  const { like, asIn, axesIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
 
   const KIND = {
@@ -269,7 +270,7 @@
     const whose = s.by === 'oob' ? 'the out-of-bag statistics of the training rows (there are no validation rows)' : 'the validation set\'s statistics';
     const which = r.shown === r.best ? 'The fit below was the best of these models fit' : `The fit below is line ${r.shown + 1}; the best is line ${r.best + 1}`;
     ob.add(ctx.note(`${which}: the largest ${main}. Each line gives ${whose}. Click a line to show that fit.`),
-      wide(ctx.rt({ columns: cols, rows: s.rows }, { key: 'summaries', sortable: false, onRow: (row) => ctx.set('shownFit', row.index), cellClass: (row) => (row.index === r.shown ? 'sm-ens-shown' : '') })));
+      wide(ctx.rt({ columns: SM.predict.inUnits(SM.predict.unitsOf(ctx, r.fit), cols), rows: s.rows }, { key: 'summaries', sortable: false, onRow: (row) => ctx.set('shownFit', row.index), cellClass: (row) => (row.index === r.shown ? 'sm-ens-shown' : '') })));
   }
 
   /* ---- Specifications -------------------------------------------------------------------------- */
@@ -282,7 +283,7 @@
   function overallOutline(ctx, r, K) {
     const ob = SM.predict.measures(ctx, ctx.container, r.fit, { title: 'Overall Statistics', key: 'overall' });
     if (r.individual) {
-      ob.body.prepend(ctx.rt({ columns: [{ key: 'what', label: 'Individual Trees', fmt: 'text' }, { key: 'rase', label: 'RASE' }], rows: r.individual }, { key: 'individual', sortable: false }));
+      ob.body.prepend(ctx.rt({ columns: [{ key: 'what', label: 'Individual Trees', fmt: 'text' }, { key: 'rase', label: 'RASE', ...like(SM.predict.unitsOf(ctx, r.fit)) }], rows: r.individual }, { key: 'individual', sortable: false }));
     }
     const parts = [];
     if (K.id === 'forest') {
@@ -332,12 +333,12 @@
     }
     const tail = valid ? '' : ` JMP shows this report only with validation rows; here are the training${K.id === 'forest' ? ' and out-of-bag' : ''} curves.`;
     const pc = r.fit.plots || {};
-    ob.add(ctx.row(SM.predict.plotWithCode(ctx, traces, layout, { width: 540, height: 310, title: `Cumulative Validation of ${K.label}`, select: false }, pc.head_code, pc.cumulative)), ctx.note(`${words.join('')}.${tail}`));
+    ob.add(ctx.row(SM.predict.plotWithCode(ctx, traces, layout, { width: 540, height: 310, title: `Cumulative Validation of ${K.label}`, select: false, ...axesIn(SM.predict.unitIf(SM.predict.unitsOf(ctx, r.fit), stat), 'yaxis') }, pc.head_code, pc.cumulative)), ctx.note(`${words.join('')}.${tail}`));
     const det = ctx.outline('Cumulative Details', { parent: ob, key: 'cumdetails', closed: true });
-    det.add(wide(ctx.rt(detailsTable(r, K), { key: 'cumdetails', sortable: false, maxRows: 300 })));
+    det.add(wide(ctx.rt(detailsTable(ctx, r, K), { key: 'cumdetails', sortable: false, maxRows: 300 })));
   }
 
-  function detailsTable(r, K, all = false) {
+  function detailsTable(ctx, r, K, all = false) {
     const c = r.cumulative;
     const cols = [{ key: 'k', label: `N ${K.many}`, fmt: 'int' }];
     for (const s of c.series) for (const k of c.keys) cols.push({ key: `${s.set}|${k}`, label: `${s.set} ${STAT_LABEL[k]}`, digits: 4, hidden: !all && k !== c.keys[0] });
@@ -346,11 +347,11 @@
       for (const s of c.series) for (const k of c.keys) row[`${s.set}|${k}`] = s.stats[k][i];
       return row;
     });
-    return { columns: cols, rows };
+    return { columns: SM.predict.inUnits(SM.predict.unitsOf(ctx, r.fit), cols), rows };
   }
 
   function saveCumulative(ctx, r, K) {
-    const t = detailsTable(r, K, true);
+    const t = detailsTable(ctx, r, K, true);
     const name = SM.app.uniqueTableName ? SM.app.uniqueTableName(`${ctx.table.name} cumulative details`) : `${ctx.table.name} cumulative details`;
     const tbl = SM.report.tableFromRT(t, name);
     tbl.notes = `The statistics of each set after 1, 2, … ${K.what}, from ${ctx.report.title}${ctx.byLabel ? ` (${ctx.byLabel})` : ''}; ${r.cumulative.kept} kept.`;
@@ -421,10 +422,11 @@
     next.addEventListener('click', () => go(res.index + 1));
     const bar = el('div', { class: 'sm-ens-treebar', 'data-noexport': '' }, prev, el('label', null, el('span', { text: res.what }), input, el('span', { text: `of ${count}` })), next);
     const list = el('div', { class: 'sm-ens-tree' });
+    const yc = SM.predict.unitsOf(ctx, r.fit);
     const est = (ln) => {
       const out = [];
       if (ln.count != null) out.push(el('span', { class: 'sm-ens-count', text: `Count ${fmt(ln.count, { sig: 6 })}` }));
-      if (ln.estimate != null) out.push(el('span', { class: 'sm-ens-est', text: `${K.id === 'boosted' ? 'Estimate' : 'Mean'} ${fmt(ln.estimate, { sig: 5 })}` }));
+      if (ln.estimate != null) out.push(el('span', { class: 'sm-ens-est', text: `${K.id === 'boosted' ? 'Estimate' : 'Mean'} ${asIn(yc, ln.estimate, { sig: 5 })}` }));
       if (ln.probs) out.push(el('span', { class: 'sm-ens-est', text: `Prob ${ln.probs.map(([l, p]) => `${l} ${fmt(p, { digits: 4 })}`).join(', ')}` }));
       return out;
     };

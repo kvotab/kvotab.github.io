@@ -45,8 +45,9 @@
 
   /* ---- shared pieces --------------------------------------------------------------- */
   const cellText = (c, v) => (isMissing(v) ? (c && c.isNumeric ? '.' : '') : SM.grid.cellText(c, v));
-  // the value itself, not its value label (what is typed and stored)
-  const rawText = (c, v) => (isMissing(v) ? (c && c.isNumeric ? '.' : '') : (SM.grid.valueText || SM.grid.cellText)(c, v));
+  const isTimeCol = (c) => !!(c && c.isNumeric && SM.util.isTime(c.format));
+  // the value itself, not its value label (what is typed and stored); a time with the seconds its column leaves out
+  const rawText = (c, v) => (isMissing(v) ? (c && c.isNumeric ? '.' : '') : isTimeCol(c) ? SM.grid.editText(c, v) : SM.grid.valueText(c, v));
   const refOf = (name) => (SM.formula ? SM.formula.refText(name) : `:"${name}"`);
   const quote = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   const numLit = (v) => (Number.isFinite(v) ? String(v) : '.');
@@ -90,9 +91,14 @@
     return nt;
   }
 
+  // the statistics of a column of times that are times (a variance and a CV are not)
+  const TIME_STATS = new Set(['Mean', 'Min', 'Max', 'Median', 'Quantiles', 'Mode', 'Sum', 'Std Dev', 'Std Err', 'Range', 'Interquartile Range', 'Geometric Mean']);
+
   /* The engine's columns as a new table. A column that names a source keeps
-     that column's modeling type, value order and format. */
-  function fromBackend(res, { name, sources = [], source = '', notes = '' }) {
+     that column's modeling type, value order and format; one whose values
+     come from several columns (values: Stack, Transpose) is of times when
+     all of those are. */
+  function fromBackend(res, { name, sources = [], source = '', notes = '', values: several = [] }) {
     const columns = res.columns.map((c) => {
       const numeric = c.dataType === 'numeric';
       const values = numeric ? c.values.map((v) => (v == null ? NaN : v)) : c.values.map((v) => (v == null ? null : String(v)));
@@ -103,6 +109,9 @@
         if (c.role === 'stat') { if (src.format && /date/.test(src.format.kind || '')) spec.format = { ...src.format }; }
         else Object.assign(spec, specOf(src, values), { name: c.name, formula: null, role: null });
       }
+      const of = c.role === 'stat' && numeric && TIME_STATS.has(c.stat) && from ? from.col(c.column) : null;
+      if (isTimeCol(of)) spec.format = SM.util.timeFormat(values, of.format);
+      if ((c.role === 'data' || c.role === 'value') && numeric && several.some(isTimeCol)) spec.format = several.every(isTimeCol) ? SM.util.timeFormat(values) : null;
       if (c.levels && !numeric) { spec.valueOrder = c.levels.map(String); spec.modelingType = spec.modelingType && spec.modelingType !== 'continuous' ? spec.modelingType : (c.modelingType || 'nominal'); }
       if (c.modelingType && !spec.modelingType) spec.modelingType = c.modelingType;
       if (c.format && !spec.format) spec.format = c.format;
@@ -449,7 +458,7 @@
         const stacked = new Set(cols.map((c) => c.id));
         const keep = s.options.others === 'none' ? [] : s.options.others === 'select' ? idsOf(t, s.roles.keep) : t.columns.filter((c) => !stacked.has(c.id));
         const res = await engine('tables.stack', { columns: cols.map((c) => c.name), keep: keep.map((c) => c.name), data_name: s.options.data || 'Data', label_name: s.options.label || 'Label', id_name: (s.options.id || '').trim() || null, by_row: s.options.byRow !== false, drop_missing: !!s.options.dropMissing }, t);
-        show(fromBackend(res, { name: (s.options.name || '').trim() || uniqueTable(`${t.name} Stacked`), sources: [t], source: `Tables > Stack of ${t.name}` }), res.code);
+        show(fromBackend(res, { name: (s.options.name || '').trim() || uniqueTable(`${t.name} Stacked`), sources: [t], source: `Tables > Stack of ${t.name}`, values: cols }), res.code);
       } catch (e) { fail('Stack')(e); }
     });
   }
@@ -498,7 +507,7 @@
     }, async (s) => {
       try {
         const res = await engine('tables.transpose', { columns: namesOf(t, s.roles.cols), label: namesOf(t, s.roles.label)[0] || null, by: namesOf(t, s.roles.by), rows: s.options.selected && nsel ? t.selectedRows() : null, label_name: s.options.labelName || 'Label' }, t);
-        show(fromBackend(res, { name: (s.options.name || '').trim() || uniqueTable(`Transpose of ${t.name}`), sources: [t], source: `Tables > Transpose of ${t.name}` }), res.code);
+        show(fromBackend(res, { name: (s.options.name || '').trim() || uniqueTable(`Transpose of ${t.name}`), sources: [t], source: `Tables > Transpose of ${t.name}`, values: idsOf(t, s.roles.cols) }), res.code);
       } catch (e) { fail('Transpose')(e); }
     });
   }
@@ -542,7 +551,7 @@
     for (const x of list) for (const c of x.columns) {
       if (!meta.has(c.name)) { names.push(c.name); meta.set(c.name, c); numeric.set(c.name, c.isNumeric); } else if (!c.isNumeric) numeric.set(c.name, false);
     }
-    const asText = (c, v) => (isMissing(v) ? null : c.isNumeric ? (SM.formula ? SM.formula.charOf(v) : String(v)) : v);
+    const asText = (c, v) => (isMissing(v) ? null : isTimeCol(c) ? SM.util.timeText(v) : c.isNumeric ? (SM.formula ? SM.formula.charOf(v) : String(v)) : v);
     const valuesOf = (x, nm) => {
       const c = x.columns.find((y) => y.name === nm);
       if (!c) return new Array(x.nrows).fill(numeric.get(nm) ? NaN : null);
@@ -768,7 +777,8 @@
      see or change it). f(x, v) gives the formula of the column :x, or a list
      of { name, expr } for several columns (Lag Multiple); ask() the values a
      dialog asks for first (v). num: numeric columns only; date: date columns
-     only; spec: the new column's modeling type and value order. */
+     only; clock: columns of dates or of times of day; spec: the new column's
+     modeling type and value order. */
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const isDateCol = (c) => !!(c && c.isNumeric && c.format && /date/.test(c.format.kind || ''));
   const plus = (x) => (x < 0 ? `- ${numLit(-x)}` : `+ ${numLit(x)}`);
@@ -792,14 +802,17 @@
     { group: 'Distributional', label: 'Rank', name: 'Rank', f: (x) => `Col Rank(${x})` },
     { group: 'Distributional', label: 'Rank Fraction', name: 'Rank Fraction', num: true, f: (x) => `Col Rank(${x}, <<Tie("average")) / (Col Number(${x}) + 1)` },
     { group: 'Distributional', label: 'Normal Quantile', name: 'Normal Quantile', num: true, f: (x) => `Normal Quantile(Col Rank(${x}, <<Tie("average")) / (Col Number(${x}) + 1))` },
-    // Date Time: dates are numbers (milliseconds since 1970); a date column is a numeric column with a date format
+    // Date Time: dates are numbers (milliseconds since 1970), times of day too (seconds); a date column is a numeric column with a date format
     { group: 'Date Time', label: 'Year', name: 'Year', date: true, f: (x) => `Year(${x})` },
     { group: 'Date Time', label: 'Quarter', name: 'Quarter', date: true, f: (x) => `Quarter(${x})` },
     { group: 'Date Time', label: 'Month', name: 'Month', date: true, f: (x) => `Month(${x})` },
     { group: 'Date Time', label: 'Month Abbr.', name: 'Month Abbr.', date: true, spec: { modelingType: 'nominal', valueOrder: MONTHS }, f: (x) => `Match(Month(${x}), ${MONTHS.map((m, i) => `${i + 1}, "${m}"`).join(', ')})` },
     { group: 'Date Time', label: 'Day', name: 'Day', date: true, f: (x) => `Day(${x})` },
     { group: 'Date Time', label: 'Day of Week', name: 'Day of Week', date: true, f: (x) => `Day Of Week(${x})` },
-    { group: 'Date Time', label: 'Hour', name: 'Hour', date: true, f: (x) => `Hour(${x})` },
+    { group: 'Date Time', label: 'Time of Day', name: 'Time of Day', date: true, f: (x) => `Time Of Day(${x})` },
+    { group: 'Date Time', label: 'Hour', name: 'Hour', clock: true, f: (x) => `Hour(${x})` },
+    { group: 'Date Time', label: 'Minute', name: 'Minute', clock: true, f: (x) => `Minute(${x})` },
+    { group: 'Date Time', label: 'Decimal Hours', name: 'Decimal Hours', clock: true, f: (x, v, c) => `${isDateCol(c) ? `Time Of Day(${x})` : x} / In Hours(1)` },
     { group: 'Date Time', label: 'Year Quarter', name: 'Year Quarter', date: true, spec: { modelingType: 'ordinal' }, f: (x) => `If(Is Missing(${x}), "", Char(Year(${x})) || " Q" || Char(Quarter(${x})))` },
     { group: 'Date Time', label: 'Year Month', name: 'Year Month', date: true, spec: { modelingType: 'ordinal' }, f: (x) => `If(Is Missing(${x}), "", Char(Year(${x})) || "-" || If(Month(${x}) < 10, "0", "") || Char(Month(${x})))` },
   ];
@@ -844,7 +857,8 @@
   }
 
   // Whether a transform takes the column (and why not).
-  const takesColumn = (tr, c) => (tr.date && !isDateCol(c) ? `${tr.label} takes a date column` : tr.num && !c.isNumeric ? `${tr.label} takes a numeric column` : null);
+  const isClockCol = (c) => isDateCol(c) || isTimeCol(c);
+  const takesColumn = (tr, c) => (tr.date && !isDateCol(c) ? `${tr.label} takes a date column` : tr.clock && !isClockCol(c) ? `${tr.label} takes a column of dates or times of day` : tr.num && !c.isNumeric ? `${tr.label} takes a numeric column` : null);
 
   /* Make a transform's columns for one column c of t (after it), each a
      formula column; the new columns, or null when the dialog was cancelled. */
@@ -881,7 +895,7 @@
     });
     const group = (g) => TRANSFORMS.filter((x) => x.group === g).map(make);
     return [
-      ...TRANSFORM_GROUPS.map((g) => ({ label: g, submenu: () => group(g), disabled: g === 'Date Time' && !(cols.length && cols.every(isDateCol)) })),
+      ...TRANSFORM_GROUPS.map((g) => ({ label: g, submenu: () => group(g), disabled: g === 'Date Time' && !(cols.length && cols.every(isClockCol)) })),
       { label: 'Combine', disabled: cols.length < 2, submenu: () => COMBINE.map((cb) => ({
         label: cb.label, disabled: cols.length < cb.min || (cb.max && cols.length > cb.max) || cols.some((c) => !c.isNumeric),
         action: () => run(`${cb.name}[${cols.map((c) => c.name).join(', ')}]`, cb.f(cols.map((c) => refOf(c.name))), t.colIndex(cols[cols.length - 1]) + 1),
@@ -910,7 +924,7 @@
         } catch (e) { toast(`${tr.label.replace('…', '')}: ${e.message}`, { error: true }); }
       },
     });
-    return ['Transform', 'Distributional', 'Date Time'].map((g) => ({ label: g, disabled: g === 'Date Time' && !isDateCol(c), submenu: () => TRANSFORMS.filter((x) => x.group === g).map(make) }));
+    return ['Transform', 'Distributional', 'Date Time'].map((g) => ({ label: g, disabled: g === 'Date Time' && !isClockCol(c), submenu: () => TRANSFORMS.filter((x) => x.group === g).map(make) }));
   }
 
   /* ---- Cols > Recode… ------------------------------------------------------------------------------ */
@@ -1121,11 +1135,11 @@
   }
 
   function applyRecode(t, c, items, mode, name) {
-    const newText = new Map(items.map((it) => [it.old, it.input.value.trim()]));
-    const nonEmpty = [...newText.values()].filter((s) => s !== '');
-    const numeric = c.isNumeric && nonEmpty.every((s) => !Number.isNaN(SM.table.toNumber(s)));
-    const conv = (s) => (s === '' ? (numeric ? NaN : null) : numeric ? SM.table.toNumber(s) : s);
-    const map = new Map([...newText].map(([k, s]) => [k, conv(s)]));
+    // what is typed is read as in a cell of the column (a date, a time, 12.5%); a value left as it is stays the same number
+    const texts = items.map((it) => ({ it, s: it.input.value.trim() }));
+    const numeric = c.isNumeric && texts.every(({ it, s }) => s === '' || s === it.text || !Number.isNaN(SM.grid.typedValue(c, s)));
+    const conv = (it, s) => (s === '' ? (numeric ? NaN : null) : !numeric ? s : s === it.text ? it.old : SM.grid.typedValue(c, s));
+    const map = new Map(texts.map(({ it, s }) => [it.old, conv(it, s)]));
     const old = c.values.slice();
     const values = old.map((v) => (isMissing(v) ? (map.has(MISS) ? map.get(MISS) : (numeric ? NaN : null)) : map.get(v)));
     // value order: the new values in the order of the old ones
@@ -1142,13 +1156,13 @@
     }
     const nm = t.uniqueName(name || `${c.name} 2`);
     if (mode === 'formula') {
-      const lit = (v) => (numeric ? numLit(v) : isMissing(v) ? '""' : quote(v));
+      const lit = (v) => (numeric ? SM.formula.literal(c, v) : isMissing(v) ? '""' : quote(v));
       const parts = [];
       for (const it of items) {
         const nv = map.get(it.old);
-        const same = it.old === MISS ? isMissing(nv) : (numeric ? nv === it.old : String(nv) === (c.isNumeric ? SM.formula.charOf(it.old) : it.old));
+        const same = it.old === MISS ? isMissing(nv) : (numeric ? nv === it.old : String(nv) === (isTimeCol(c) ? SM.util.timeText(it.old) : c.isNumeric ? SM.formula.charOf(it.old) : it.old));
         if (same) continue;
-        parts.push(it.old === MISS ? '.' : (c.isNumeric ? numLit(it.old) : quote(it.old)), lit(nv));
+        parts.push(it.old === MISS ? '.' : SM.formula.literal(c, it.old), lit(nv));
       }
       const x = refOf(c.name);
       const els = numeric || !c.isNumeric ? x : `If(Is Missing(${x}), "", Char(${x}))`;
@@ -1156,7 +1170,7 @@
       return newFormulaColumn(SM.app, t, nm, expr, t.colIndex(c) + 1, { modelingType: mtype, valueOrder: !numeric || c.isCategorical ? order : null, label: `Recode ${c.name}`, quiet: true });
     }
     record(t, `Recode ${c.name}`);
-    return t.addColumn({ name: nm, dataType: numeric ? 'numeric' : 'character', modelingType: mtype, values, valueOrder: !numeric || c.isCategorical ? order : null, notes: `recoded from ${c.name}` }, t.colIndex(c) + 1);
+    return t.addColumn({ name: nm, dataType: numeric ? 'numeric' : 'character', modelingType: mtype, format: numeric && c.format ? { ...c.format } : null, values, valueOrder: !numeric || c.isCategorical ? order : null, notes: `recoded from ${c.name}` }, t.colIndex(c) + 1);
   }
 
   /* ---- Cols > Utilities ---------------------------------------------------------------------------------- */
@@ -1183,7 +1197,7 @@
         if (v.formula) {
           const x = refOf(c.name);
           const nc = t.addColumn({ name, dataType: 'numeric', values: [] }, at);
-          SM.formula.apply(t, nc, `If(Is Missing(${x}), ., ${x} == ${c.isNumeric ? numLit(L) : quote(L)})`);
+          SM.formula.apply(t, nc, `If(Is Missing(${x}), ., ${x} == ${SM.formula.literal(c, L)})`);
         } else {
           t.addColumn({ name, dataType: 'numeric', values: c.values.map((x) => (isMissing(x) ? NaN : x === L ? 1 : 0)), notes: `indicator of ${c.name} = ${cellText(c, L)}` }, at);
         }
@@ -1207,31 +1221,35 @@
         { key: 'col', label: 'Column', type: 'select', value: pre.id, choices: nums.map((c) => [c.id, c.name]), help: 'The numeric column to cut into bins; the new column goes right after it.' },
         { key: 'method', label: 'Bins', type: 'select', value: 'width', choices: [['width', 'Equal width'], ['quantile', 'Quantiles (equal counts)'], ['custom', 'Custom cut points']], help: '**Equal width** (the default): bins of one width; **Quantiles (equal counts)**: cut at the column\'s quantiles (JMP\'s definition), so that each bin holds about as many rows; **Custom cut points**: cut at the values you list.' },
         { key: 'k', label: 'Number of bins', type: 'number', value: 5, help: 'With Equal width and no Bin width, about how many bins (the width is rounded); with Quantiles, how many (fewer when quantiles tie). Default 5.' },
-        { key: 'width', label: 'Bin width (equal width; empty: rounded automatically)', type: 'number', value: null, help: 'With Equal width: the width of every bin, in the column\'s units; empty lets the Number of bins choose a round width.' },
-        { key: 'start', label: 'First cut point (equal width; optional)', type: 'number', value: null, help: 'With Equal width: where the bins start, their first boundary; values below it make a first bin of their own. Empty: the whole multiple of the width at or below the smallest value.' },
+        { key: 'width', label: 'Bin width (equal width; empty: rounded automatically)', type: 'number', column: (x) => t.col(x.col), value: null, help: 'With Equal width: the width of every bin, in the column\'s units (00:30 for half an hour in a column of times); empty lets the Number of bins choose a round width.' },
+        { key: 'start', label: 'First cut point (equal width; optional)', type: 'number', column: (x) => t.col(x.col), value: null, help: 'With Equal width: where the bins start, their first boundary; values below it make a first bin of their own. Empty: the whole multiple of the width at or below the smallest value.' },
         { key: 'cuts', label: 'Cut points (custom), e.g. 150, 160, 170', value: '', help: 'With Custom cut points: the boundaries between the bins, separated by commas; a value equal to a cut point goes into the bin above it. Cut points outside the column\'s range are dropped.' },
         { key: 'style', label: 'Labels', type: 'select', value: 'range', choices: [['range', 'Range: 150 - 160'], ['interval', 'Interval: [150, 160)'], ['lower', 'Lower limit: 150'], ['mid', 'Midpoint: 155']], help: 'How the bins are named: by **Range** (the default), **Interval** (the last bin closed, with ]), **Lower limit** or **Midpoint**. The first bin starts at the smallest value and the last ends at the largest.' },
         { key: 'formula', label: 'As a formula column', type: 'check', value: true, help: 'On (the default): a formula column, If(:x < cut, label, …), that follows the column when it changes; off: plain text values.' },
         { key: 'name', label: 'New column name (empty: column Binned)', value: '', help: 'The new column\'s name; empty: the column\'s name and Binned. It is ordinal, its levels in the order of the bins.' },
       ],
-      validate: (x) => (x.method === 'custom' && !String(x.cuts).split(/[,;\s]+/).some((s) => s !== '' && Number.isFinite(Number(s))) ? 'Give one or more cut points' : (x.method !== 'custom' && !(x.k >= 2 || x.width > 0) ? 'Two or more bins, or a bin width' : null)),
+      validate: (x) => (x.method === 'custom' && !cutsOf(t.col(x.col), x.cuts).length ? 'Give one or more cut points' : (x.method !== 'custom' && !(x.k >= 2 || x.width > 0) ? 'Two or more bins, or a bin width' : null)),
     });
     if (!v) return;
     const c = t.col(v.col);
     try { makeBinning(t, c, v); } catch (e) { toast(`Make Binning Column: ${e.message}`, { error: true }); }
   }
 
-  function binCuts(values, v) {
+  // the cut points typed for column c
+  const cutsOf = (c, text) => SM.grid.typedList(c, text).values;
+
+  function binCuts(c, v) {
+    const { values } = c;
     const xs = values.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
     if (!xs.length) throw new Error('the column has no values');
     const lo = xs[0], hi = xs[xs.length - 1];
     let cuts;
-    if (v.method === 'custom') cuts = String(v.cuts).split(/[,;\s]+/).filter((s) => s !== '').map(Number).filter(Number.isFinite);
+    if (v.method === 'custom') cuts = cutsOf(c, v.cuts);
     else if (v.method === 'quantile') { const k = Math.max(2, Math.round(v.k || 5)); cuts = []; for (let i = 1; i < k; i++) cuts.push(SM.formula.quantile(xs, i / k)); }
     else {
       let start, size;
       if (v.width > 0) { size = v.width; start = v.start != null && Number.isFinite(v.start) ? v.start : Math.floor(lo / size) * size; }
-      else { const b = SM.report.niceBins(xs, Math.max(2, Math.round(v.k || 5))); size = b.size; start = v.start != null && Number.isFinite(v.start) ? v.start : b.start; }
+      else { const b = SM.report.niceBins(xs, Math.max(2, Math.round(v.k || 5)), c); size = b.size; start = v.start != null && Number.isFinite(v.start) ? v.start : b.start; }
       cuts = [];
       for (let x = start + (start <= lo ? size : 0); x <= hi && cuts.length < 1000; x += size) cuts.push(+x.toPrecision(12));
       if (start > lo) cuts.unshift(start);
@@ -1241,10 +1259,10 @@
     return { cuts, lo, hi };
   }
 
-  // The labels of the bins between lo, the cuts and hi: 'range' 150 - 160, 'interval' [150, 160), 'lower', 'mid'.
-  function binLabels(lo, hi, cuts, style = 'range') {
+  // The labels of the bins of c between lo, the cuts and hi: 'range' 150 - 160, 'interval' [150, 160), 'lower', 'mid'.
+  function binLabels(c, lo, hi, cuts, style = 'range') {
     const edges = [lo, ...cuts, hi];
-    const f = (x) => fmt(x).replace(/−/g, '-');
+    const f = (x) => SM.report.asIn(c, x).replace(/−/g, '-');
     const labels = [];
     for (let i = 0; i + 1 < edges.length; i++) {
       const a = edges[i], b = edges[i + 1], last = i + 2 === edges.length;
@@ -1254,13 +1272,13 @@
   }
 
   function makeBinning(t, c, v) {
-    const { cuts, lo, hi } = binCuts(c.values, v);
-    const labels = binLabels(lo, hi, cuts, v.style);
+    const { cuts, lo, hi } = binCuts(c, v);
+    const labels = binLabels(c, lo, hi, cuts, v.style);
     const name = t.uniqueName(v.name || `${c.name} Binned`);
     const at = t.colIndex(c) + 1;
     if (v.formula) {
       const x = refOf(c.name);
-      const parts = cuts.map((cut, i) => `${x} < ${numLit(cut)}, ${quote(labels[i])}`);
+      const parts = cuts.map((cut, i) => `${x} < ${SM.formula.literal(c, cut)}, ${quote(labels[i])}`);
       const expr = parts.length ? `If(${parts.join(', ')}, ${quote(labels[labels.length - 1])})` : `If(Is Missing(${x}), "", ${quote(labels[0])})`;
       return newFormulaColumn(SM.app, t, name, expr, at, { modelingType: 'ordinal', valueOrder: labels, label: 'Make Binning Column' });
     }
@@ -1532,7 +1550,7 @@
     res.cols.forEach((h, j) => {
       const parts = h.levels.map(([v, x]) => `${v}=${levelText(t, v, x)}`).concat(h.all ? ['All'] : []);
       const label = h.analysis ? `${h.label}(${[h.analysis, ...parts].join(', ')})` : parts.length ? `${h.label}(${parts.join(', ')})` : h.label;
-      cols.push({ key: `c${j}`, label, fmt: h.stat === 'N' || h.stat === 'N Missing' ? 'int' : 'num', digits: /%/.test(h.stat) ? 2 : undefined });
+      cols.push({ key: `c${j}`, label, fmt: h.stat === 'N' || h.stat === 'N Missing' ? 'int' : 'num', digits: /%/.test(h.stat) ? 2 : undefined, ...(TIME_STATS.has(h.stat) && h.analysis ? SM.report.like(t.col(h.analysis)) : {}) });
     });
     const rows = res.rows.map((r, i) => {
       const o = {};
@@ -1684,7 +1702,7 @@
       for (const ch of [...state.rows, ...state.cols]) for (const r of ch) {
         const c = resolveRef(t, r);
         if (!c || c.isCategorical || r.as !== 'bins' || binned[c.name]) continue;
-        try { const b = binCuts(c.values, { method: 'width', k: r.bins || 5 }); binned[c.name] = { cuts: b.cuts, labels: binLabels(b.lo, b.hi, b.cuts) }; } catch (e) { /* no values: one bin of none */ }
+        try { const b = binCuts(c, { method: 'width', k: r.bins || 5 }); binned[c.name] = { cuts: b.cuts, labels: binLabels(c, b.lo, b.hi, b.cuts) }; } catch (e) { /* no values: one bin of none */ }
       }
       const chart = !!ctx.opt('chart', false);
       const res = await ctx.call('tables.tabulate', { row_chains: rows, col_chains: cols, analysis, stats: state.stats, all_rows: !!state.allRows, all_cols: !!state.allCols, include_missing: !!state.missing, quantiles: state.quantiles && state.quantiles.length ? state.quantiles : [25, 75], freq: fc ? fc.name : null, binned, chart, where: ctx.where || [] });
@@ -1746,7 +1764,8 @@
         if (g) { g.colSel.clear(); for (const nm of sel) { const c = t.col(nm); if (c) g.colSel.add(c.id); } g.refresh(); SM.app.emit('columnselection', g.selectedColumns()); }
       };
       bar.append(b('Distribution', () => colviewerDistribution(ctx), true), b('Clear Select', () => { sel.clear(); ctx.set('sel', [], null, { rerun: false }); mark(); syncGrid(); }), b('Select All', () => { for (const r of rows) sel.add(r.column); ctx.set('sel', [...sel], null, { rerun: false }); mark(); syncGrid(); }), count);
-      const tbl = ctx.rt({ columns: res.table.columns, rows }, {
+      const timed = (r) => { const c = t.col(r.column); return isTimeCol(c) ? c.format : null; };
+      const tbl = ctx.rt({ columns: res.table.columns.map((h) => (['min', 'max', 'mean', 'sd', 'median', 'lq', 'uq'].includes(h.key) ? { ...h, like: timed } : h)), rows }, {
         name: 'Columns Viewer', className: 'smt-cv',
         onRow: (r) => { if (sel.has(r.column)) sel.delete(r.column); else sel.add(r.column); ctx.set('sel', [...sel], null, { rerun: false }); mark(); syncGrid(); },
       });
@@ -2082,7 +2101,7 @@
       ex.addEventListener('click', () => SM.ui.menu(SCRIPT_EXAMPLES.map(([label, c]) => ({ label, action: () => { ed.value = c; typed.add(rep); save(); ed.focus(); } })), ex, { returnFocus: ex }));
       const warnBox = el('div', { class: 'sm-ob-warn', text: 'This code came with a saved project or file. Read it before you run it: Python here can do whatever this page can do in the browser.', hidden: typed.has(rep) });
       const o = ctx.outline('Script', { key: 'editor', info: 'cmd:pyscript' });
-      o.add(ctx.note(`df is ${t.name}: ${ctx.rows.length} rows (excluded rows left out), the columns by their names, nominal and ordinal columns as pandas Categoricals, dates as milliseconds since 1970. np, pd, sm (statsmodels.api), smf (statsmodels.formula.api) and stats (scipy.stats) are imported. Set result to a DataFrame to make it a data table. The code runs only when you press Run, each time in a fresh namespace.`),
+      o.add(ctx.note(`df is ${t.name}: ${ctx.rows.length} rows (excluded rows left out), the columns by their names, nominal and ordinal columns as pandas Categoricals, dates as milliseconds since 1970, times of day as seconds after midnight. np, pd, sm (statsmodels.api), smf (statsmodels.formula.api) and stats (scipy.stats) are imported. Set result to a DataFrame to make it a data table. The code runs only when you press Run, each time in a fresh namespace.`),
         warnBox, ed.el, el('div', { class: 'smp-bar' }, runBtn, ex, el('span', { class: 'sm-ob-note', text: 'Tab indents; ctrl/⌘+/ comments lines; ctrl/⌘+Enter runs.' })));
       const out = ctx.outline('Output', { key: 'output' });
       out.add(outBox);

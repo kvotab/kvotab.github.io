@@ -28,7 +28,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, escHtml: esc } = SM.util;   // (esc: Plotly reads a few HTML tags in its text; table values show as text)
-  const { withCode } = SM.report;
+  const { withCode, like, asIn, formatLike } = SM.report;
 
   /* ---- colours that read on both themes ------------------------------------------ */
   function colors() {
@@ -188,9 +188,9 @@
     const fields = cols.flatMap((c) => {
       const s = specOf(ctx, c) || {};
       return [
-        { key: `${c.id}|lsl`, label: `${c.name}: lower spec limit`, type: 'number', value: s.lsl ?? null, help: SPEC_HELP.lsl, helpLabel: 'Lower spec limit' },
-        { key: `${c.id}|target`, label: `${c.name}: target`, type: 'number', value: s.target ?? null, help: SPEC_HELP.target, helpLabel: 'Target' },
-        { key: `${c.id}|usl`, label: `${c.name}: upper spec limit`, type: 'number', value: s.usl ?? null, help: SPEC_HELP.usl, helpLabel: 'Upper spec limit' },
+        { key: `${c.id}|lsl`, label: `${c.name}: lower spec limit`, type: 'number', column: c, value: s.lsl ?? null, help: SPEC_HELP.lsl, helpLabel: 'Lower spec limit' },
+        { key: `${c.id}|target`, label: `${c.name}: target`, type: 'number', column: c, value: s.target ?? null, help: SPEC_HELP.target, helpLabel: 'Target' },
+        { key: `${c.id}|usl`, label: `${c.name}: upper spec limit`, type: 'number', column: c, value: s.usl ?? null, help: SPEC_HELP.usl, helpLabel: 'Upper spec limit' },
       ];
     });
     const v = await SM.ui.form({ title, lead: 'Leave a limit empty when there is none. The column\'s Spec Limits property (Cols > Column Info) gives the defaults.', fields,
@@ -242,16 +242,19 @@
 
   const chartTitle = (res, name) => `${res.chart_label}${/Chart$/.test(res.chart_label) ? '' : ' chart'} of ${name}`;
 
-  function hoverText(res, pn, u, i, xTitle) {
-    const v = pn.values[i];
-    let s = `${esc(xTitle)} ${esc(u.label)}: ${pn.key === 'cusum' ? 'C+ ' : ''}${fmt(v)}${u.n > 1 ? ` (n ${u.n})` : ''}`;
-    if (pn.lower) s += `, C− ${fmt(pn.lower[i])}`;
+  // The column whose units a chart's values are in (one of times has them written as times); none for proportions, counts, rates and standardized sums.
+  const unitsOf = (pn, col) => (['p', 'np', 'c', 'u'].includes(pn.key) || pn.units === 'sigma' ? null : col);
+
+  function hoverText(res, pn, u, i, xTitle, col) {
+    const v = pn.values[i], say = (x) => asIn(unitsOf(pn, col), x);
+    let s = `${esc(xTitle)} ${esc(u.label)}: ${pn.key === 'cusum' ? 'C+ ' : ''}${say(v)}${u.n > 1 ? ` (n ${u.n})` : ''}`;
+    if (pn.lower) s += `, C− ${say(pn.lower[i])}`;
     const t = pn.tests && pn.tests[i];
     if (t && t.length) s += t.map((k) => `<br>Test ${k}: ${esc(res.test_text[String(k)])}`).join('');
     return s;
   }
 
-  function chartFigure(ctx, res, o, xTitle) {
+  function chartFigure(ctx, res, o, xTitle, col) {
     const c = colors();
     const units = res.units;
     const N = units.length;
@@ -317,13 +320,13 @@
       traces.push({
         type: 'scatter', mode: 'markers', x: xs, y: vals,
         marker: { size: N > 160 ? 4 : 6, color: vals.map((_, i) => (flagUp[i] ? c.flag : c.point)) },
-        hovertext: units.map((u, i) => hoverText(res, pn, u, i, xTitle)), hovertemplate: '%{hovertext}<extra></extra>', ...on, name: pn.title,
+        hovertext: units.map((u, i) => hoverText(res, pn, u, i, xTitle, col)), hovertemplate: '%{hovertext}<extra></extra>', ...on, name: pn.title,
       });
       groups.push({ trace: at, xs, ys: vals, rows: units.map((u) => u.rows) });
       if (lower) {
         const at2 = traces.length;
         traces.push({ type: 'scatter', mode: 'markers', x: xs, y: lower, marker: { size: N > 160 ? 4 : 6, color: lower.map((_, i) => (flagDn[i] ? c.flag : c.point)), symbol: 'diamond' },
-          hovertext: units.map((u, i) => hoverText(res, pn, u, i, xTitle)), hovertemplate: '%{hovertext}<extra></extra>', ...on, name: 'lower CUSUM' });
+          hovertext: units.map((u, i) => hoverText(res, pn, u, i, xTitle, col)), hovertemplate: '%{hovertext}<extra></extra>', ...on, name: 'lower CUSUM' });
         groups.push({ trace: at2, xs, ys: lower, rows: units.map((u) => u.rows) });
       }
       // the test numbers over the points that fail
@@ -340,7 +343,7 @@
       const labs = [];
       if (o.limits && pn.key !== 'run') { const u = last(pn.ucl), l = last(pn.lcl); if (u != null) labs.push(['UCL', u, c.limit]); if (l != null) labs.push(['LCL', l, c.limit]); }
       if (o.center) { const a = last(pn.cl); if (a != null) labs.push([pn.key === 'cusum' ? 'Target' : 'Avg', a, c.center]); }
-      for (const [name, v, col] of labs) annotations.push({ xref: 'paper', x: 1.004, xanchor: 'left', yref, y: v, text: `${name}=${fmt(v, { sig: 5 })}`, showarrow: false, font: { size: 10, color: col } });
+      for (const [name, v, color] of labs) annotations.push({ xref: 'paper', x: 1.004, xanchor: 'left', yref, y: v, text: `${name}=${asIn(unitsOf(pn, col), v, { sig: 5 })}`, showarrow: false, font: { size: 10, color } });
       const [lo, hi] = span(inRange, 0.1);
       const ax = { domain: domains[p], anchor: 'x', title: { text: esc(pn.ylabel), font: { size: 11 } }, range: [lo, hi], zeroline: false };
       layout[p === 0 ? 'yaxis' : `yaxis${p + 1}`] = ax;
@@ -359,11 +362,12 @@
     layout.shapes = shapes;
     layout.annotations = annotations;
     const width = fitWidth(ctx, Math.max(520, Math.min(820, 170 + 18 * N)));
-    return groupPlot(ctx, traces, layout, { width, height: P > 1 ? 440 : 300, title: chartTitle(res, res.y) }, groups);
+    const axisCode = (name) => ({ xaxis: 'axes[0]', yaxis: 'axes[0]', yaxis2: 'axes[1]' }[name] || null);   // (as the graph's code calls them)
+    return groupPlot(ctx, traces, layout, { width, height: P > 1 ? 440 : 300, title: chartTitle(res, res.y), axisCode }, groups);
   }
 
-  function limitSummaries(ctx, res) {
-    return ctx.rt(res.limits, { sortable: false, caption: null });
+  function limitSummaries(ctx, res, col) {
+    return ctx.rt(res.limits, { sortable: false, caption: null, units: [unitsOf(res.panels[0], col), 'lcl', 'avg', 'ucl'] });
   }
 
   /* Capability tables, shared by the Control Chart and Process
@@ -423,28 +427,28 @@
       const outline = ctx.outline(res.error ? col.name : chartTitle(res, col.name), { key: `y:${col.id}`, menu: () => columnMenu(ctx, col, res) });
       if (res.error) { outline.add(ctx.warn(`${col.name}: ${res.error}`)); continue; }
       results.push({ col, res });
-      outline.add(chartFigure(ctx, res, o, xTitle), ctx.code(res.plot_code));
+      outline.add(chartFigure(ctx, res, o, xTitle, col), ctx.code(res.plot_code));
       const s = res.summary;
       const sig = s.sigma.filter((x) => x.sigma != null);
       const notes = [];
-      if (res.method) notes.push(`Sigma: ${s.sigma_method}${sig.length === 1 ? ` = ${fmt(sig[0].sigma)}` : ''}; ${res.k}σ limits. Overall standard deviation ${fmt(s.overall_sd)} over ${s.n_values} values in ${s.n_points} ${ctx.role('subgroup') || payload.subgroup_size ? 'subgroups' : 'points'}.`);
+      if (res.method) notes.push(`Sigma: ${s.sigma_method}${sig.length === 1 ? ` = ${asIn(col, sig[0].sigma)}` : ''}; ${res.k}σ limits. Overall standard deviation ${asIn(col, s.overall_sd)} over ${s.n_values} values in ${s.n_points} ${ctx.role('subgroup') || payload.subgroup_size ? 'subgroups' : 'points'}.`);
       if (['xbar_r', 'xbar_s'].includes(chart) && res.method === 'range') notes.push('σ is the average of Rᵢ/d₂(nᵢ), JMP\'s formula for unequal subgroups; with equal sizes it is R̄/d₂. The constants d₂, d₃, c₄ are computed exactly (quadrature), not rounded from a table.');
       if (chart === 'ewma') notes.push(`EWMA with λ = ${fmt(payload.lam)} and ${fmt(payload.ewma_l)}σ limits from the exact variance of the statistic at each point; the center is ${payload.target != null ? 'the target' : 'the grand mean'}.`);
       if (chart === 'cusum') {
         const pn = res.panels[0];
-        notes.push(`Tabular CUSUM about ${payload.target != null ? `the target ${fmt(payload.target)}` : `the mean ${fmt(s.mean)}`}: h = ${fmt(payload.cusum_h)} and k = ${fmt(payload.cusum_k)} in standard errors of the subgroup mean${pn.units === 'data' ? ', drawn in data units' : ', drawn standardized (the subgroup sizes differ)'}. Average run length (Siegmund's approximation): ${fmt(pn.arl.in_control, { sig: 4 })} in control, ${fmt(pn.arl.at_shift, { sig: 3 })} at a shift of ${fmt(pn.arl.shift)} standard errors.`);
+        notes.push(`Tabular CUSUM about ${payload.target != null ? `the target ${asIn(col, payload.target)}` : `the mean ${asIn(col, s.mean)}`}: h = ${fmt(payload.cusum_h)} and k = ${fmt(payload.cusum_k)} in standard errors of the subgroup mean${pn.units === 'data' ? ', drawn in data units' : ', drawn standardized (the subgroup sizes differ)'}. Average run length (Siegmund's approximation): ${fmt(pn.arl.in_control, { sig: 4 })} in control, ${fmt(pn.arl.at_shift, { sig: 3 })} at a shift of ${fmt(pn.arl.shift)} standard errors.`);
       }
       for (const n of res.notes) notes.push(n);
       if (ctx.opt('limitSummaries', true)) {
         const ls = ctx.outline('Limit Summaries', { parent: outline, key: `limits:${col.id}` });
-        ls.add(limitSummaries(ctx, res), ...notes.map((n) => ctx.note(n)), ctx.code(res.code));
+        ls.add(limitSummaries(ctx, res, col), ...notes.map((n) => ctx.note(n)), ctx.code(res.code));
       } else outline.add(ctx.code(res.code));
       if (tests.length) {
         const rows = res.tests_table.rows;
         const to = ctx.outline(`Tests${rows.length ? ` (${rows.length} point${rows.length > 1 ? 's' : ''})` : ''}`, { parent: outline, key: `tests:${col.id}`, closed: !rows.length });
         to.add(ctx.note(`Tests chosen: ${tests.join(', ')}. ${tests.map((t) => `${t}: ${res.test_text[String(t)]}`).join('; ')}. Zones are thirds of the distance from the center line to the limits.`));
         if (rows.length) {
-          to.add(ctx.rt(res.tests_table, { onRow: (r, ev) => ctx.table.select(res.units[r.index].rows, ev && ev.shiftKey ? 'add' : 'replace'), key: 'tests' }),
+          to.add(ctx.rt(res.tests_table, { units: [unitsOf(res.panels[0], col), 'value'], onRow: (r, ev) => ctx.table.select(res.units[r.index].rows, ev && ev.shiftKey ? 'add' : 'replace'), key: 'tests' }),
             ctx.note('Click a line to select the rows of that subgroup.'));
         } else to.add(ctx.note('No point fails a chosen test.'));
       }
@@ -457,7 +461,8 @@
         ] });
         if (cap.error) co.add(ctx.warn(cap.error));
         else {
-          co.add(ctx.kv([['Lower Spec Limit', cap.lsl], ['Target', cap.target], ['Upper Spec Limit', cap.usl], ['Mean', cap.mean], ['Std Dev (Within)', cap.sd_within], ['Std Dev (Overall)', cap.sd_overall], ['Stability Index', cap.stability]].filter((x) => x[1] != null)));
+          co.add(ctx.kv([['Lower Spec Limit', cap.lsl], ['Target', cap.target], ['Upper Spec Limit', cap.usl], ['Mean', cap.mean], ['Std Dev (Within)', cap.sd_within], ['Std Dev (Overall)', cap.sd_overall], ['Stability Index', cap.stability]].filter((x) => x[1] != null),
+            { units: [col, 'Lower Spec Limit', 'Target', 'Upper Spec Limit', 'Mean', 'Std Dev (Within)', 'Std Dev (Overall)'] }));
           co.add(ctx.row(...capabilityParts(ctx, cap, ctx.opt('ppm', false))), ctx.note(`${capabilityNote(cap)} ${cap.note || ''}`));
         }
       }
@@ -465,7 +470,7 @@
         const rt = await ctx.call('quality.runs_test', { y: col.name, subgroup: ctx.name('subgroup'), where: where(ctx) });
         const ro = ctx.outline('Runs Test', { parent: outline, key: `runs:${col.id}` });
         if (rt.error) ro.add(ctx.note(rt.error));
-        else ro.add(ctx.kv([['Median', rt.median], ['Points above / below', `${rt.n_above} / ${rt.n_below}`, 'text'], ['Runs about the median', rt.runs, 'int'], ['Expected runs', rt.expected], ['Z', rt.z], ['Prob > |Z|', rt.p, 'p'], ['Prob < Z (clustering, trends)', rt.p_clustering, 'p'], ['Prob > Z (mixtures, oscillation)', rt.p_mixtures, 'p']]),
+        else ro.add(ctx.kv([['Median', rt.median, 'num', like(col)], ['Points above / below', `${rt.n_above} / ${rt.n_below}`, 'text'], ['Runs about the median', rt.runs, 'int'], ['Expected runs', rt.expected], ['Z', rt.z], ['Prob > |Z|', rt.p, 'p'], ['Prob < Z (clustering, trends)', rt.p_clustering, 'p'], ['Prob > Z (mixtures, oscillation)', rt.p_mixtures, 'p']]),
           ctx.note('Wald–Wolfowitz runs test about the median (statsmodels runstest_1samp, with the continuity correction).'), ctx.code(rt.code));
       }
     }
@@ -501,7 +506,7 @@
         for (const t of chosen) row[`t${t}`] = (pn.tests_used || []).includes(t) ? (pn.tests || []).filter((x, i) => out[i] && x.includes(t)).length : null;
         summary.push(row);
         for (const t of pn.tests_used || []) enabled.push({ pos, chart, test: t, what: res.test_text[String(t)] });
-        (pn.tests || []).forEach((t, i) => { if (out[i]) alarms.push({ pos, chart, sample: res.units[i].label, value: vals[i] != null ? vals[i] : num(pn.lower && pn.lower[i]), tests: t.join(', '), rows: res.units[i].rows, n: res.units[i].rows.length }); });
+        (pn.tests || []).forEach((t, i) => { if (out[i]) alarms.push({ pos, chart, sample: res.units[i].label, value: vals[i] != null ? vals[i] : num(pn.lower && pn.lower[i]), like: like(unitsOf(pn, col)).like, tests: t.join(', '), rows: res.units[i].rows, n: res.units[i].rows.length }); });
       });
       if (res.alarm_code) codes.push(res.alarm_code.replace(ALARM_FIRST, `first = ${first}   # the place of ${col.name}'s first chart in the report, from the top`));
     }
@@ -509,7 +514,7 @@
     ob.add(ctx.rt({ columns: [{ key: 'pos', label: 'Position', fmt: 'int' }, { key: 'chart', label: 'Chart', fmt: 'text' }, { key: 'n', label: 'Samples', fmt: 'int' }, { key: 'out', label: 'Total Samples Out of Control', fmt: 'int' }, { key: 'rate', label: 'Alarm Rate', digits: 4 }, ...testCols], rows: summary, caption: 'Alarms' }, { sortable: false, key: 'alarm:summary' }),
       ctx.rt({ columns: [{ key: 'pos', label: 'Position', fmt: 'int' }, { key: 'chart', label: 'Chart', fmt: 'text' }, { key: 'test', label: 'Test', fmt: 'int' }, { key: 'what', label: 'Description', fmt: 'text' }], rows: enabled, caption: 'Enabled Tests' }, { sortable: false, key: 'alarm:tests' }));
     if (alarms.length) {
-      ob.add(ctx.rt({ columns: [{ key: 'pos', label: 'Position', fmt: 'int' }, { key: 'chart', label: 'Chart', fmt: 'text' }, { key: 'sample', label: ctx.name('subgroup') || 'Sample', fmt: 'text' }, { key: 'value', label: 'Value' }, { key: 'tests', label: 'Tests Failed', fmt: 'text' }, { key: 'n', label: 'Rows', fmt: 'int', hidden: true }], rows: alarms, caption: 'Samples Out of Control' },
+      ob.add(ctx.rt({ columns: [{ key: 'pos', label: 'Position', fmt: 'int' }, { key: 'chart', label: 'Chart', fmt: 'text' }, { key: 'sample', label: ctx.name('subgroup') || 'Sample', fmt: 'text' }, { key: 'value', label: 'Value', like: (r) => r.like }, { key: 'tests', label: 'Tests Failed', fmt: 'text' }, { key: 'n', label: 'Rows', fmt: 'int', hidden: true }], rows: alarms, caption: 'Samples Out of Control' },
         { key: 'alarm:samples', maxRows: 500, onRow: (r, ev) => ctx.table.select(r.rows, ev && ev.shiftKey ? 'add' : 'replace') }));
     }
     ob.add(ctx.note(`The charts are numbered from the top of the report. A sample is out of control when it fails at least one of the tests its chart runs (the Enabled Tests: every chosen test on the charts of the process; test 1 only on the range, standard deviation and moving range charts unless Test the Range, Std Dev and Moving Range Charts too is on; EWMA and CUSUM take test 1, a run chart 2 to 4); the alarm rate is those samples over the chart's samples with a value.${alarms.length ? ' Click a line of Samples Out of Control to select its rows.' : ' No sample is out of control.'}`),
@@ -558,10 +563,12 @@
       const row = lim.filter((x) => x.points === res.panels[r.i].ylabel)[0];
       return row ? row[r.field] : null;
     };
+    // A process of times: its column holds the sample size too, so its limits stay numbers.
+    const timed = items.filter((x) => SM.util.isTime(x.col.format));
     const columns = [{ name: '_LimitsKey', dataType: 'character', values: rows.map((r) => r.key) }];
     if (phases[0] != null) columns.push({ name: ctx.name('phase') || 'Phase', dataType: 'character', values: rows.map((r) => r.phase) });
     for (const { col, res } of items) columns.push({ name: col.name, dataType: 'numeric', values: rows.map((r) => { const v = valueOf(res, r); return v == null ? NaN : v; }) });
-    const t = new SM.Table({ name: SM.app.uniqueTableName(`${ctx.table.name} Limits`), columns, source: `Save Limits from ${ctx.report.title}`, notes: `Control limits (${items[0].res.chart_label}, ${items[0].res.summary.sigma_method || ''} sigma, ${items[0].res.k}σ) of ${items.map((x) => x.col.name).join(', ')}.` });
+    const t = new SM.Table({ name: SM.app.uniqueTableName(`${ctx.table.name} Limits`), columns, source: `Save Limits from ${ctx.report.title}`, notes: `Control limits (${items[0].res.chart_label}, ${items[0].res.summary.sigma_method || ''} sigma, ${items[0].res.k}σ) of ${items.map((x) => x.col.name).join(', ')}.${timed.length ? ` The limits of ${timed.map((x) => x.col.name).join(', ')} are in seconds.` : ''}` });
     SM.app.addTable(t);
   }
 
@@ -570,7 +577,8 @@
     const lines = [];
     for (const { col, res } of items) {
       if (!res || res.error) continue;
-      const parts = res.limits.rows.map((r) => `${r.points}${r.phase ? ` [${r.phase}]` : ''}: LCL ${fmt(r.lcl)}, Avg ${fmt(r.avg)}, UCL ${fmt(r.ucl)}`);
+      const say = (v) => asIn(unitsOf(res.panels[0], col), v);
+      const parts = res.limits.rows.map((r) => `${r.points}${r.phase ? ` [${r.phase}]` : ''}: LCL ${say(r.lcl)}, Avg ${say(r.avg)}, UCL ${say(r.ucl)}`);
       lines.push(`Control limits of ${col.name} (${res.chart_label}, ${res.summary.sigma_method || ''}, ${res.k}σ), ${new Date().toISOString().slice(0, 10)}: ${parts.join('; ')}.`);
     }
     if (!lines.length) return;
@@ -584,11 +592,9 @@
     const columns = [{ name: ctx.name('subgroup') || 'Sample', dataType: 'character', values: u.map((x) => x.label) }, { name: 'N', dataType: 'numeric', values: u.map((x) => x.n) }];
     if (res.phases.length) columns.push({ name: ctx.name('phase') || 'Phase', dataType: 'character', values: u.map((x) => (res.phases.find((p) => p.code === x.phase) || {}).label ?? null) });
     for (const pn of res.panels) {
-      columns.push({ name: pn.ylabel, dataType: 'numeric', values: pn.values.map((v) => (v == null ? NaN : v)) });
-      if (pn.key !== 'run') {
-        columns.push({ name: `LCL ${pn.title}`, dataType: 'numeric', values: pn.lcl.map((v) => (v == null ? NaN : v)) });
-        columns.push({ name: `UCL ${pn.title}`, dataType: 'numeric', values: pn.ucl.map((v) => (v == null ? NaN : v)) });
-      }
+      const add = (name, list) => { const values = list.map((v) => (v == null ? NaN : v)); columns.push({ name, dataType: 'numeric', values, ...formatLike(unitsOf(pn, col), values) }); };
+      add(pn.ylabel, pn.values);
+      if (pn.key !== 'run') { add(`LCL ${pn.title}`, pn.lcl); add(`UCL ${pn.title}`, pn.ucl); }
       columns.push({ name: `Tests ${pn.title}`, dataType: 'character', values: pn.tests.map((t) => (t && t.length ? t.join(', ') : null)) });
     }
     SM.app.addTable(new SM.Table({ name: SM.app.uniqueTableName(`${col.name} ${res.chart_label} summaries`), columns, source: `Save Summaries from ${ctx.report.title}` }));
@@ -600,15 +606,16 @@
     const setTests = (t) => ctx.set('tests', [...new Set(t)].sort((a, b) => a - b));
     const ask = async (title, fields, key, map) => { const v = await SM.ui.form({ title, fields }); if (v) ctx.set(key, map ? map(v) : v); };
     const ew = ctx.opt('ewma', {}) || {}, cu = ctx.opt('cusum', {}) || {};
+    const column = ctx.roles('y').every((c) => like(c).like) ? ctx.role('y') : null;   // (times, where every process is one of times)
     return [
       { label: 'Chart Type', submenu: () => CHARTS.map(([k, l]) => ({ label: l, checked: ctx.opt('chart', 'auto') === k, action: () => ctx.set('chart', k) })) },
       { label: 'Sigma', submenu: () => [{ label: 'Default for the chart', checked: !ctx.opt('sigma', null), action: () => ctx.set('sigma', null) }, ...SIGMAS.map(([k, l]) => ({ label: l, checked: ctx.opt('sigma', null) === k, action: () => ctx.set('sigma', k) }))] },
       { label: 'K Sigma…', action: () => ask('K Sigma', [{ key: 'k', label: 'Limits at k sigma', type: 'number', value: ctx.opt('k', 3),
         help: 'The control limits lie k standard errors of the plotted statistic either side of the center line: 3, the default, gives about 3 false alarms in 1000 points of a stable normal process. The zones of the tests are thirds of this distance.' }], 'k', (v) => (v.k > 0 ? v.k : 3)) },
       { label: 'Specify Stats…', action: () => ask('Specify Stats', [
-        { key: 'mean', label: 'Mean (center line); empty: estimated', type: 'number', value: (ctx.opt('known', null) || {}).mean ?? null,
+        { key: 'mean', label: 'Mean (center line); empty: estimated', type: 'number', column, value: (ctx.opt('known', null) || {}).mean ?? null,
           help: 'A known or historical process mean for the center line, instead of the grand mean of each phase. Not for the P, NP, C and U charts.' },
-        { key: 'sigma', label: 'Sigma; empty: estimated', type: 'number', value: (ctx.opt('known', null) || {}).sigma ?? null,
+        { key: 'sigma', label: 'Sigma; empty: estimated', type: 'number', column, value: (ctx.opt('known', null) || {}).sigma ?? null,
           help: 'A known process standard deviation for the limits, instead of the estimate from the subgroups or moving ranges. Not for the P, NP, C and U charts.' }], 'known', (v) => (v.mean == null && v.sigma == null ? null : v)) },
       ctx.role('subgroup') ? null : { label: 'Subgroup Size…', action: () => ask('Subgroup Size', [{ key: 'n', label: 'Consecutive rows per subgroup (empty: none)', type: 'number', value: ctx.opt('subgroupSize', null),
         help: 'Without a Subgroup column: consecutive rows form subgroups of this many, 2 or more; a new subgroup also starts where the phase changes. Empty: each row is a point. The individual charts ignore it.' }], 'subgroupSize', (v) => (v.n >= 2 ? Math.round(v.n) : null)) },
@@ -635,14 +642,14 @@
           help: 'Each point is λ·(the subgroup mean) + (1 − λ)·(the point before), 0 < λ ≤ 1: a small λ remembers far back and finds small shifts; λ = 1 is the XBar chart. 0.2 by default.' },
         { key: 'L', label: 'Limits at L sigma', type: 'number', value: ew.L ?? 3,
           help: 'The limits lie L standard errors of the EWMA statistic either side of the center, from its exact variance at each point (narrower at the start). 3 by default.' },
-        { key: 'target', label: 'Target (empty: the mean)', type: 'number', value: ew.target ?? null,
+        { key: 'target', label: 'Target (empty: the mean)', type: 'number', column, value: ew.target ?? null,
           help: 'The center line and the value the average starts from; empty takes the grand mean of each phase.' }], 'ewma') } : null,
       cur === 'cusum' ? { label: 'CUSUM Parameters…', action: () => ask('CUSUM Parameters', [
         { key: 'h', label: 'h, decision interval (standard errors)', type: 'number', value: cu.h ?? 4,
           help: 'A sum beyond h, in standard errors of the subgroup mean, signals a shift. 4 by default; a larger h gives fewer false alarms and slower detection (the average run lengths are in the notes).' },
         { key: 'k', label: 'k, reference value (standard errors)', type: 'number', value: cu.k ?? 0.5,
           help: 'The slack taken off at every step, usually half the shift to detect: 0.5, the default, is tuned to a shift of one standard error.' },
-        { key: 'target', label: 'Target (empty: the mean)', type: 'number', value: cu.target ?? null,
+        { key: 'target', label: 'Target (empty: the mean)', type: 'number', column, value: cu.target ?? null,
           help: 'The in-control mean the deviations are summed from; empty takes the grand mean of each phase.' },
         { key: 'headStart', label: 'Head start at h/2 (FIR)', type: 'check', value: !!cu.headStart,
           help: 'Start both sums at h/2 instead of 0 (the fast initial response of Lucas and Crosier), so that a process off target from the start signals sooner.' }], 'cusum') } : null,
@@ -760,7 +767,7 @@
   function capHistogram(ctx, col, cap, o) {
     const c = colors();
     const { vals, rows } = valuesOf(ctx, col);
-    const bins = SM.report.niceBins(vals);
+    const bins = SM.report.niceBins(vals, null, col);
     const nb = Math.max(1, Math.round((bins.end - bins.start) / bins.size));
     const counts = new Array(nb).fill(0), members = Array.from({ length: nb }, () => []);
     vals.forEach((v, k) => { const j = Math.min(nb - 1, Math.max(0, Math.floor((v - bins.start) / bins.size + 1e-9))); counts[j]++; members[j].push(rows[k]); });
@@ -871,7 +878,7 @@
     const bins = {}, curves = {};
     for (const c of cols) {
       const { vals } = valuesOf(ctx, c);
-      if (vals.length) { const b = SM.report.niceBins(vals); bins[c.name] = { start: b.start, size: b.size, end: b.end, nb: Math.max(1, Math.round((b.end - b.start) / b.size)) }; }
+      if (vals.length) { const b = SM.report.niceBins(vals, null, c); bins[c.name] = { start: b.start, size: b.size, end: b.end, nb: Math.max(1, Math.round((b.end - b.start) / b.size)) }; }
       curves[c.name] = { within: ctx.opt('curveWithin', true, c.id), overall: ctx.opt('curveOverall', true, c.id) };
     }
     const plot = { bins, curves, room: roomOf(ctx), goal: { ppk: ctx.opt('goalPpk', 1), within: ctx.opt('goalWithin', false) } };
@@ -906,13 +913,14 @@
       const ob = ctx.outline('Capability Summary Report', { key: 'summary' });
       const idx = (r, name) => { const a = (r.within || []).concat(r.overall || []).find((x) => x.index === name); return a ? a.estimate : null; };
       const rows = res.columns.map((r, i) => (r.error ? { process: cols[i].name, note: r.error } : {
-        process: cols[i].name, lsl: r.lsl, target: r.target, usl: r.usl, mean: r.mean, sd: r.sd_overall, sdw: r.sd_within, stab: r.stability,
+        process: cols[i].name, like: like(cols[i]).like, lsl: r.lsl, target: r.target, usl: r.usl, mean: r.mean, sd: r.sd_overall, sdw: r.sd_within, stab: r.stability,
         ppk: idx(r, 'Ppk'), cpk: idx(r, 'Cpk'), pp: idx(r, 'Pp'), cp: idx(r, 'Cp'),
         out: r.expected_overall ? (ppm ? 1e6 * r.expected_overall.total : 100 * r.expected_overall.total) : null, dist: r.dist && r.dist !== 'normal' ? r.fit.label : 'Normal',
       }));
+      const own = (r) => r.like;   // (each process in its own units)
       ob.add(ctx.rt({ columns: [
-        { key: 'process', label: 'Process', fmt: 'text' }, { key: 'lsl', label: 'LSL' }, { key: 'target', label: 'Target' }, { key: 'usl', label: 'USL' },
-        { key: 'mean', label: 'Sample Mean' }, { key: 'sd', label: 'Sample Std Dev' }, { key: 'sdw', label: 'Within Sigma', hidden: true }, { key: 'stab', label: 'Stability Index' },
+        { key: 'process', label: 'Process', fmt: 'text' }, { key: 'lsl', label: 'LSL', like: own }, { key: 'target', label: 'Target', like: own }, { key: 'usl', label: 'USL', like: own },
+        { key: 'mean', label: 'Sample Mean', like: own }, { key: 'sd', label: 'Sample Std Dev', like: own }, { key: 'sdw', label: 'Within Sigma', like: own, hidden: true }, { key: 'stab', label: 'Stability Index' },
         { key: 'ppk', label: 'Ppk' }, { key: 'cpk', label: 'Cpk' }, { key: 'pp', label: 'Pp' }, { key: 'cp', label: 'Cp' },
         { key: 'out', label: `Expected ${ppm ? 'PPM' : '%'} Outside (Overall)` }, { key: 'dist', label: 'Distribution', fmt: 'text', hidden: true },
       ], rows }, { key: 'capsummary' }), ctx.note('Right click the table for more columns (the within sigma, the distribution).'), ctx.code(res.code));
@@ -927,10 +935,11 @@
         const summ = ctx.kv([['Lower Spec Limit', r.lsl], ['Target', r.target], ['Upper Spec Limit', r.usl], ['Sample Mean', r.mean], ['Sample N', r.n, 'int'],
           r.dist === 'normal' ? ['Std Dev (Within)', r.sd_within] : null, ['Std Dev (Overall)', r.sd_overall], r.dist === 'normal' ? ['Stability Index', r.stability] : null,
           r.dist === 'normal' ? ['Within Sigma', r.within_method, 'text'] : ['Distribution', r.fit.label, 'text'],
-          r.n_subgroups ? ['Subgroups', r.n_subgroups, 'int'] : null].filter((x) => x && x[1] != null), { caption: 'Process Summary' });
+          r.n_subgroups ? ['Subgroups', r.n_subgroups, 'int'] : null].filter((x) => x && x[1] != null),
+          { caption: 'Process Summary', units: [col, 'Lower Spec Limit', 'Target', 'Upper Spec Limit', 'Sample Mean', 'Std Dev (Within)', 'Std Dev (Overall)'] });
         ob.add(ctx.row(withCode(capHistogram(ctx, col, r, { within: o('curveWithin', true), overall: o('curveOverall', true) }), ctx.code((pc.hist || {})[col.name])), summ));
         if (r.dist !== 'normal' && r.fit) {
-          ob.add(ctx.kv(Object.entries(r.fit.params).map(([k, v]) => [k, v]).concat([['−2 log(Likelihood)', -2 * r.fit.loglik], ['AICc', r.fit.aicc], ['P0.135', r.percentiles.p00135], ['P50', r.percentiles.p50], ['P99.865', r.percentiles.p99865]]), { caption: `Fitted ${r.fit.label}` }));
+          ob.add(ctx.kv(Object.entries(r.fit.params).map(([k, v]) => [k, v]).concat([['−2 log(Likelihood)', -2 * r.fit.loglik], ['AICc', r.fit.aicc], ['P0.135', r.percentiles.p00135], ['P50', r.percentiles.p50], ['P99.865', r.percentiles.p99865]]), { caption: `Fitted ${r.fit.label}`, units: [col, 'P0.135', 'P50', 'P99.865'] }));
           if (r.fit.compared) ob.add(ctx.rt({ columns: [{ key: 'label', label: 'Distribution', fmt: 'text' }, { key: 'aicc', label: 'AICc' }], rows: r.fit.compared }, { caption: 'Compare Distributions', sortable: false, key: 'compare' }));
         }
         ob.add(ctx.row(...capabilityParts(ctx, r, ppm)), ctx.note(capabilityNote(r)));
@@ -944,7 +953,7 @@
       { label: 'Distribution', submenu: () => DISTS.map(([k, l]) => ({ label: l, checked: d === k, action: () => ctx.set('dist', k, col.id) })) },
       { label: 'Spec Limits…', action: () => specDialog(ctx, [col]) },
       { label: 'Save Spec Limits as Column Property', action: () => { const s = specOf(ctx, col); if (!s) { SM.ui.toast('No spec limits to save'); return; } col.specLimits = { lsl: s.lsl ?? null, target: s.target ?? null, usl: s.usl ?? null }; ctx.table._changed('schema', { info: col.id }); SM.ui.toast(`Saved the spec limits of ${col.name} as its Spec Limits property`); } },
-      { label: 'Historical Sigma…', action: async () => { const v = await SM.ui.form({ title: `Historical Sigma: ${col.name}`, fields: [{ key: 's', label: 'Within sigma (empty: estimated)', type: 'number', value: ctx.opt('historical', null, col.id),
+      { label: 'Historical Sigma…', action: async () => { const v = await SM.ui.form({ title: `Historical Sigma: ${col.name}`, fields: [{ key: 's', label: 'Within sigma (empty: estimated)', type: 'number', column: col, value: ctx.opt('historical', null, col.id),
         help: 'A known within (short-term) standard deviation of this column, used for Cp, Cpk and the expected within nonconformance instead of the estimate from the subgroups or moving ranges. Empty: estimated.' }] }); if (v) ctx.set('historical', v.s > 0 ? v.s : null, col.id); } },
       ctx.check('Within Sigma Density', 'curveWithin', col.id, true),
       ctx.check('Overall Sigma Density', 'curveOverall', col.id, true),
@@ -976,14 +985,14 @@
     const cols = () => (api.state.y || []).map((id) => api.table.col(id)).filter(Boolean);
     const show = () => {
       const cs = cols();
-      list.replaceChildren(...(cs.length ? cs.map((c) => { const s = specs[c.name] || c.specLimits; return el('div', { text: `${c.name}: ${s && (s.lsl != null || s.usl != null) ? `LSL ${s.lsl ?? '·'}, Target ${s.target ?? '·'}, USL ${s.usl ?? '·'}` : 'no spec limits'}` }); }) : [el('div', { class: 'sm-ob-note', text: 'Cast the process columns into Y first.' })]));
+      list.replaceChildren(...(cs.length ? cs.map((c) => { const s = specs[c.name] || c.specLimits, say = (v) => (v == null ? '·' : like(c).like ? asIn(c, v) : v); return el('div', { text: `${c.name}: ${s && (s.lsl != null || s.usl != null) ? `LSL ${say(s.lsl)}, Target ${say(s.target)}, USL ${say(s.usl)}` : 'no spec limits'}` }); }) : [el('div', { class: 'sm-ob-note', text: 'Cast the process columns into Y first.' })]));
     };
     btn.addEventListener('click', async () => {
       const cs = cols();
       if (!cs.length) { api.message('Cast the process columns into Y, Process first.'); return; }
       const v = await SM.ui.form({
         title: 'Spec Limits', lead: 'The columns\' Spec Limits property gives the defaults. Leave a limit empty when there is none.',
-        fields: cs.flatMap((c) => { const s = specs[c.name] || c.specLimits || {}; return [{ key: `${c.id}|lsl`, label: `${c.name}: LSL`, type: 'number', value: s.lsl ?? null, help: SPEC_HELP.lsl, helpLabel: 'LSL' }, { key: `${c.id}|target`, label: `${c.name}: Target`, type: 'number', value: s.target ?? null, help: SPEC_HELP.target, helpLabel: 'Target' }, { key: `${c.id}|usl`, label: `${c.name}: USL`, type: 'number', value: s.usl ?? null, help: SPEC_HELP.usl, helpLabel: 'USL' }]; }),
+        fields: cs.flatMap((c) => { const s = specs[c.name] || c.specLimits || {}; return [{ key: `${c.id}|lsl`, label: `${c.name}: LSL`, type: 'number', column: c, value: s.lsl ?? null, help: SPEC_HELP.lsl, helpLabel: 'LSL' }, { key: `${c.id}|target`, label: `${c.name}: Target`, type: 'number', column: c, value: s.target ?? null, help: SPEC_HELP.target, helpLabel: 'Target' }, { key: `${c.id}|usl`, label: `${c.name}: USL`, type: 'number', column: c, value: s.usl ?? null, help: SPEC_HELP.usl, helpLabel: 'USL' }]; }),
       });
       if (!v) return;
       for (const c of cs) specs[c.name] = { lsl: v[`${c.id}|lsl`], target: v[`${c.id}|target`], usl: v[`${c.id}|usl`] };
@@ -1238,7 +1247,7 @@
     }
     if (o.cellMeans) {
       traces.push({ type: 'scatter', mode: o.connect ? 'lines+markers' : 'markers', x: pos, y: cells.map((x) => x.mean), marker: { symbol: 'line-ew', size: 14, line: { width: 2, color: c.overall } }, line: { color: c.overall, width: 1 },
-        hovertext: cells.map((x) => `${x.levels.map(esc).join(' / ')}: mean ${fmt(x.mean)} (n ${x.n})`), hovertemplate: '%{hovertext}<extra></extra>', xaxis: 'x', yaxis: 'y' });
+        hovertext: cells.map((x) => `${x.levels.map(esc).join(' / ')}: mean ${asIn(y, x.mean)} (n ${x.n})`), hovertemplate: '%{hovertext}<extra></extra>', xaxis: 'x', yaxis: 'y' });
     }
     if (o.groupMeans) {
       const X = [], Y = [];
@@ -1258,7 +1267,7 @@
       const sds = cells.map((x) => x.sd);
       const at = traces.length;
       traces.push({ type: 'scatter', mode: 'lines+markers', x: pos, y: sds, marker: { size: 6, color: c.point }, line: { color: c.line, width: 1 }, connectgaps: false,
-        hovertext: cells.map((x) => `${x.levels.map(esc).join(' / ')}: std dev ${fmt(x.sd)}`), hovertemplate: '%{hovertext}<extra></extra>', xaxis: 'x', yaxis: 'y2' });
+        hovertext: cells.map((x) => `${x.levels.map(esc).join(' / ')}: std dev ${asIn(y, x.sd)}`), hovertemplate: '%{hovertext}<extra></extra>', xaxis: 'x', yaxis: 'y2' });
       groups.push({ trace: at, xs: pos, ys: sds, rows: cells.map((x) => x.rows) });
       const lines = [];
       if (o.meanSd && res.mean_sd != null) { traces.push({ type: 'scatter', mode: 'lines', x: [0.5, m + 0.5], y: [res.mean_sd, res.mean_sd], line: { color: c.center, width: 1.2 }, hoverinfo: 'skip', xaxis: 'x', yaxis: 'y2' }); lines.push(res.mean_sd); }
@@ -1272,7 +1281,8 @@
       layout.yaxis2 = { domain: [0, 0.32], anchor: 'x', title: { text: 'Std Dev' }, range: [0, span(sds.concat(lines), 0.12)[1]], zeroline: false };
     }
     const width = fitWidth(ctx, Math.max(460, Math.min(820, 140 + 22 * m)));
-    return groupPlot(ctx, traces, layout, { width, height: showSd ? 470 : 330, title: `Variability chart for ${y.name}` }, groups);
+    const axisCode = (name) => ({ xaxis: 'ax', yaxis: 'ax', yaxis2: 'bx' }[name] || null);   // (as the graph's code calls them)
+    return groupPlot(ctx, traces, layout, { width, height: showSd ? 470 : 330, title: `Variability chart for ${y.name}`, axisCode, clocks: { yaxis2: like(y).like || false } }, groups);
   }
 
   async function variabilityRender(ctx) {
@@ -1310,7 +1320,7 @@
       const ob = ctx.outline('Variability Summary Report', { parent: outline, key: `sum:${y.id}` });
       const cols = res.factors.map((f, j) => ({ key: `f${j}`, label: f, fmt: 'text' })).concat([{ key: 'n', label: 'N', fmt: 'int' }, { key: 'mean', label: 'Mean' }, { key: 'sd', label: 'Std Dev' }, { key: 'range', label: 'Range' }, { key: 'min', label: 'Min' }, { key: 'max', label: 'Max' }]);
       ob.add(ctx.rt({ columns: cols, rows: res.cells.map((cl) => ({ ...Object.fromEntries(cl.levels.map((l, j) => [`f${j}`, l])), n: cl.n, mean: cl.mean, sd: cl.sd, range: cl.range, min: cl.min, max: cl.max, _rows: cl.rows })) },
-        { onRow: (r, ev) => ctx.table.select(r._rows, ev && ev.shiftKey ? 'add' : 'replace'), key: 'varsummary' }));
+        { units: [y, 'mean', 'sd', 'range', 'min', 'max'], onRow: (r, ev) => ctx.table.select(r._rows, ev && ev.shiftKey ? 'add' : 'replace'), key: 'varsummary' }));
     }
     if (vc) {
       const ob = ctx.outline('Variance Components', { parent: outline, key: `vc:${y.id}`, menu: () => [
@@ -1321,7 +1331,7 @@
       if (res.components_error) ob.add(ctx.warn(res.components_error));
       else if (res.components) {
         const comp = res.components;
-        ob.add(ctx.rt(comp.table, { sortable: false, key: 'varcomp' }));
+        ob.add(ctx.rt(comp.table, { units: [y, 'sd'], sortable: false, key: 'varcomp' }));
         ob.add(ctx.note(comp.method === 'EMS'
           ? `ANOVA (expected mean squares) estimates for a balanced ${comp.model.replace('_', ' ')} random-effects model: sums of squares from statsmodels OLS and anova_lm, E[MS] solved from the largest terms down.`
           : `REML estimates from statsmodels MixedLM (one group, every term a variance component; ${comp.balanced ? 'balanced' : 'unbalanced'} data). The standard errors are the Wald ones from the likelihood.`));
@@ -1336,11 +1346,11 @@
     if (gauge && res.gauge) {
       const g = res.gauge;
       const ob = ctx.outline('Gauge R&R', { parent: outline, key: `grr:${y.id}`, menu: () => [{ label: 'Gauge R&R Settings…', action: () => gaugeDialog(ctx, y) }, { label: 'Remove', action: () => ctx.set('gauge', null) }] });
-      ob.add(ctx.rt(g.table, { sortable: false, key: 'gauge' }));
+      ob.add(ctx.rt(g.table, { units: [y, 'variation'], sortable: false, key: 'gauge' }));
       const verdict = g.pct_grr == null ? '' : g.pct_grr < 10 ? 'acceptable' : g.pct_grr <= 30 ? 'marginal' : 'not acceptable';
       ob.add(ctx.kv([['Part', g.part, 'text'], ['Operators', g.operators.join(', ') || '(none)', 'text'], ['% Gauge R&R', g.pct_grr], ['Precision to Part Variation', g.p_to_pv], ['Number of Distinct Categories (NDC)', g.ndc, 'int'],
-        ['Discrimination Ratio', g.discrimination], g.tolerance ? ['Tolerance', g.tolerance] : null, g.p_to_t != null ? ['Precision to Tolerance Ratio (P/T)', g.p_to_t] : null].filter(Boolean)));
-      ob.add(ctx.rt(g.components, { caption: 'Variance Components for Gauge R&R', sortable: false, key: 'gaugevc' }));
+        ['Discrimination Ratio', g.discrimination], g.tolerance ? ['Tolerance', g.tolerance, 'num', like(y)] : null, g.p_to_t != null ? ['Precision to Tolerance Ratio (P/T)', g.p_to_t] : null].filter(Boolean)));
+      ob.add(ctx.rt(g.components, { units: [y, 'sd'], caption: 'Variance Components for Gauge R&R', sortable: false, key: 'gaugevc' }));
       ob.add(ctx.note(`Variation is ${fmt(g.k)} standard deviations. Repeatability is the within (equipment) variation; reproducibility the operator terms; % Gauge R&R = 100·RR/TV (AIAG: under 10% acceptable, 10–30% marginal: here ${verdict}). NDC = ⌊1.41·PV/RR⌋. The part is ${part ? 'the Part, Sample ID column' : 'the last X, Grouping column'}.${g.note ? ` ${g.note}` : ''}`));
     }
   }
@@ -1353,9 +1363,9 @@
       fields: [
         { key: 'k', label: 'K, sigma multiplier', type: 'number', value: cur.k ?? 6,
           help: 'The variation of each source is shown as K standard deviations: 6 by default, as JMP; older AIAG manuals use 5.15. It changes the Variation column, % of Tolerance and P/T, not the shares of the total.' },
-        { key: 'tolerance', label: 'Tolerance (USL − LSL)', type: 'number', value: cur.tolerance ?? (s.lsl != null && s.usl != null ? s.usl - s.lsl : null),
+        { key: 'tolerance', label: 'Tolerance (USL − LSL)', type: 'number', column: y, value: cur.tolerance ?? (s.lsl != null && s.usl != null ? s.usl - s.lsl : null),
           help: 'The width of the specification, for % of Tolerance and the precision to tolerance ratio P/T = K·σ(Gauge R&R)/tolerance. Empty takes the width of the response\'s Spec Limits property, when it has both limits; else there is no P/T.' },
-        { key: 'historical', label: 'Historical sigma of the process (optional)', type: 'number', value: cur.historical ?? null,
+        { key: 'historical', label: 'Historical sigma of the process (optional)', type: 'number', column: y, value: cur.historical ?? null,
           help: 'A known standard deviation of the whole process: the total variation becomes its square, and the part variation what is left after the gauge, instead of both coming from the parts in this study.' },
       ],
     });

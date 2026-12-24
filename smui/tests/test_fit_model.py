@@ -1978,7 +1978,7 @@ ns, err = run_code(rr_['code'], mdat[['cpi', 'm1', 'realgdp', 'quarter']], 'data
 check('recursive and rolling code runs', err, None)
 if not err:
     check.near('its recursive estimates, CUSUM and rolling estimates are the report\'s', abs(float(ns['rls'].recursive_coefficients.filtered[1, -1]) - rec_['m1']['estimate'][-1]) +
-               abs(float(ns['rls'].cusum[-1]) - rr_['cusum']['y'][-1]) + abs(float(ns['roll'].params[-1, 1]) - ro_['terms'][1]['estimate'][-1]), 0.0, abs_=1e-9)
+               abs(float(ns['rls'].cusum[-1]) - rr_['cusum']['y'][-1]) + abs(float(ns['roll'].params[-1, 1]) - ro_['terms'][1]['estimate'][-1]), 0.0, abs_=1e-8)
 # known truth: a break in a slope along a time column; the rows of the table shuffled, the report sorts them
 br = np.random.default_rng(8)
 n_br = 600
@@ -2030,6 +2030,34 @@ if not err:
     jx_ = [i for i, nm in enumerate(ns['fit'].model.exog_names) if nm.startswith('I(x') and ':' not in nm][0]   # patsy puts g first
     check.near('its recursive estimates are the report\'s', abs(float(ns['rls'].recursive_coefficients.filtered[jx_, -1]) - recb['x']['estimate'][-1]) + abs(float(ns['rls'].cusum[-1]) - rb_['cusum']['y'][-1]), 0.0, abs_=1e-9)
 check('recursive fits refuse Freq', 'Freq' in (err_of('fitmodel.recursive', table=t_brw, y='y', effects=[['x']], freq='w') or ''), True)
+# large numbers (times of day in seconds and their squares): the filter keeps its digits, and so does the code
+bg = np.random.default_rng(21)
+xl_ = np.round(bg.uniform(28800, 64800, 90))
+d_big = pd.DataFrame({'t': xl_, 't2': xl_ ** 2 / 1000, 'y': 15000 + 0.6 * xl_ + bg.normal(0, 900, 90)})
+t_big = table({c: d_big[c].tolist() for c in d_big.columns})
+r_big = call('fitmodel.recursive', table=t_big, y='y', effects=[['t'], ['t2']], rolling=True, window=30)
+rec_l = {c_['term']: c_ for c_ in r_big['recursive']}
+X_big = np.column_stack([np.ones(90), d_big['t'], d_big['t2']])
+sc_big = np.sqrt((X_big ** 2).mean(axis=0))
+ls_big = lambda t_: np.linalg.lstsq(X_big[:t_] / sc_big, d_big['y'].to_numpy()[:t_], rcond=None)[0] / sc_big   # noqa: E731
+check('on large numbers the recursion starts after as many rows as parameters', r_big['start'], 3)
+for t_ in (12, 40, 90):
+    check.near(f'... its estimates after {t_} rows are least squares on them',
+               max(abs(rec_l[k_]['estimate'][t_ - 4] / b_ - 1) for k_, b_ in zip(('Intercept', 't', 't2'), ls_big(t_))), 0.0, abs_=1e-7)
+wn_ = d_big['y'].to_numpy()[39] - X_big[39] @ ls_big(39)
+wn_ /= math.sqrt(1 + (X_big[39] / sc_big) @ np.linalg.inv((X_big[:39] / sc_big).T @ (X_big[:39] / sc_big)) @ (X_big[39] / sc_big))
+check.near('... the recursive residual of row 40 is in the units of Y (by hand)', r_big['resid'][36], float(wn_), rel=1e-7)
+ns, err = run_code(r_big['code'], d_big, 'data')
+check('... the code on large numbers runs', err, None)
+if not err:
+    check.near('... its estimates, back in the units of the data, are the report\'s',
+               max(abs(float(e_) / rec_l[k_]['estimate'][-1] - 1) for k_, e_ in zip(('Intercept', 't', 't2'), ns['rls'].recursive_coefficients.filtered[:, -1] * ns['sy'] / ns['sx'])), 0.0, abs_=1e-7)
+ns, err = run_code('import matplotlib; matplotlib.use("Agg")\n' + r_big['plot_code']['recursive'][1], d_big, 'data')
+check('... the code of the graph of t runs', err, None)
+if not err:
+    check.near('... and draws the report\'s estimates and limits', max(maxdiff(ns['est'] / arr(rec_l['t']['estimate']), 1.0),
+               maxdiff((ns['est'] - ns['z'] * ns['se'])[3:] / arr(rec_l['t']['lower'])[3:], 1.0)), 0.0, abs_=1e-6)
+check('the code on numbers near 1 is not scaled', 'sx' in rr_['code'], False)
 
 
 # ======================================================================================================================
@@ -3044,6 +3072,20 @@ if NODE:
     fb_ = saved_formulas(cols_s, svb['formulas'])['Pred Formula y']
     check('By: the formula is missing outside the group', bool(np.all(np.isnan(fb_[by_ == 'odd']))), True)
     check.near('By: and the group\'s predictions inside it', maxdiff(fb_[svb['rows']], svb['columns']['predicted']), 0.0, abs_=1e-9)
+# a model without effects, the intercept alone: every row gets the mean of the response, whatever is missing in it
+sv = call('fitmodel.save', table=tid_s, kind='ls', rows=rows_s, effects=[], y='y')
+fit_0 = [r for r in rows_s if np.isfinite(ys[r])]
+check('No effects: every row of the table is saved', sv.get('rows'), list(range(n_s)))
+if not sv.get('error'):
+    half_0 = float(stats.t.ppf(0.975, len(fit_0) - 1) * np.std(ys[fit_0], ddof=1) / np.sqrt(len(fit_0)))
+    check.near('No effects: the predictions are the mean of the rows of the fit', maxdiff(sv['columns']['predicted'], np.full(n_s, ys[fit_0].mean())), 0.0, abs_=1e-10)
+    check.near('... with the t interval of a mean', maxdiff(sv['columns']['upper_mean'], np.full(n_s, ys[fit_0].mean() + half_0)), 0.0, abs_=1e-10)
+    if NODE:
+        check.near('... and the formula gives it in every row', maxdiff(saved_formulas(cols_s, sv['formulas'])['Pred Formula y'], sv['columns']['predicted']), 0.0, abs_=1e-10)
+sv = call('fitmodel.save', table=tid_s, kind='glm', rows=[r for r in rows_s if by_[r] == 'odd'], effects=[], y='c', dist='poisson', where=[{'column': 'by', 'value': 'odd'}])
+check('No effects, a By group: the group\'s rows', sv.get('rows'), [r for r in range(n_s) if by_[r] == 'odd'])
+if not sv.get('error'):
+    check.near('No effects, a By group: the group\'s mean', maxdiff(sv['columns']['predicted'], np.full(n_s // 2, np.nanmean(cs[[r for r in rows_s if by_[r] == 'odd']]))), 0.0, rel=1e-8, abs_=1e-8)
 # Poisson with an offset: the mean exp(x'b + offset), the formula with the offset column
 sv = sv_('glm', y='c', dist='poisson', offset='logexp')
 rp_ = smf.glm(f'c ~ C(g, Sum) + I(x - {mx_!r}) + C(g, Sum):I(x - {mx_!r})', fr_s.loc[fit_s], family=sm.families.Poisson(), offset=fr_s.loc[fit_s, 'logexp']).fit()

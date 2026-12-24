@@ -18,7 +18,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm, ranks, pyNum, inches } = SM.util;
-  const { withCode } = SM.report;
+  const { withCode, like, asIn } = SM.report;
   const { isMissing } = SM.table;
 
   const FITS = [['normal', 'Normal'], ['cauchy', 'Cauchy'], ['t', "Student's t"], ['lognormal', 'Lognormal'], ['weibull', 'Weibull'], ['exponential', 'Exponential'], ['gamma', 'Gamma'], ['beta', 'Beta'],
@@ -321,7 +321,7 @@
     // ---- the graph: histogram beside (or above) the outlier box plot
     const range = shared.uniform || null;
     const lo = range ? range[0] : m.min, hi = range ? range[1] : m.max;
-    const bins = o('binWidth', null) ? (() => { const size = o('binWidth'); const start = Math.floor(lo / size) * size; let end = Math.ceil(hi / size) * size; if (end <= hi) end += size; return { start, end, size }; })() : SM.report.niceBins(range ? [lo, hi, ...vals] : vals);
+    const bins = o('binWidth', null) ? (() => { const size = o('binWidth'); const start = Math.floor(lo / size) * size; let end = Math.ceil(hi / size) * size; if (end <= hi) end += size; return { start, end, size }; })() : SM.report.niceBins(range ? [lo, hi, ...vals] : vals, null, col);
     const hb = histBars(vals, rows, wts, bins);
     const total = hb.counts.reduce((a, b) => a + b, 0);
     const scale = probAxis === 'prob' ? 1 / total : probAxis === 'density' ? 1 / (total * bins.size) : 1;
@@ -367,19 +367,19 @@
       // Mean diamond: the mean and its confidence interval.
       if (Number.isFinite(m.lower)) {
         const d = [[0, m.lower], [0.26, m.mean], [0, m.upper], [-0.26, m.mean], [0, m.lower]];
-        traces.push({ type: 'scatter', mode: 'lines', ...inBox(d.map((p) => p[0]), d.map((p) => p[1])), line: { color: '#b0413e', width: 1.3 }, hovertemplate: `mean ${fmt(m.mean)}<br>${fmt(100 * (1 - ctx.alpha))}% CI ${fmt(m.lower)} to ${fmt(m.upper)}<extra></extra>`, xaxis: box2.x, yaxis: box2.y, name: 'Mean' });
+        traces.push({ type: 'scatter', mode: 'lines', ...inBox(d.map((p) => p[0]), d.map((p) => p[1])), line: { color: '#b0413e', width: 1.3 }, hovertemplate: `mean ${asIn(col, m.mean)}<br>${fmt(100 * (1 - ctx.alpha))}% CI ${asIn(col, m.lower)} to ${asIn(col, m.upper)}<extra></extra>`, xaxis: box2.x, yaxis: box2.y, name: 'Mean' });
       }
       // Shortest half: the densest half of the values, as a bracket.
       if (m.shortest_half) {
         const [a, b] = m.shortest_half;
-        traces.push({ type: 'scatter', mode: 'lines', ...inBox([0.42, 0.48, 0.48, 0.42], [a, a, b, b]), line: { color: '#c0392b', width: 1.6 }, hovertemplate: `shortest half ${fmt(a)} to ${fmt(b)}<extra></extra>`, xaxis: box2.x, yaxis: box2.y, name: 'Shortest half' });
+        traces.push({ type: 'scatter', mode: 'lines', ...inBox([0.42, 0.48, 0.48, 0.42], [a, a, b, b]), line: { color: '#c0392b', width: 1.6 }, hovertemplate: `shortest half ${asIn(col, a)} to ${asIn(col, b)}<extra></extra>`, xaxis: box2.x, yaxis: box2.y, name: 'Shortest half' });
       }
     }
     if (o('qbox', false)) {
       const qs = [0.005, 0.025, 0.1, 0.9, 0.975, 0.995].map((p) => quantileOf(res, p));
       const pos = 0.75;
       traces.push({ type: 'box', q1: [q1], median: [med], q3: [q3], lowerfence: [m.min], upperfence: [m.max], boxpoints: false, fillcolor: 'rgba(0,0,0,0)', line: { color: SM.util.themeColors().muted, width: 1 }, hoverinfo: 'skip', xaxis: box2.x, yaxis: box2.y, orientation: horizontal ? 'h' : 'v', width: 0.3, ...(horizontal ? { y: [pos] } : { x: [pos] }) });
-      traces.push({ type: 'scatter', mode: 'markers', ...inBox(qs.map(() => pos), qs), marker: { symbol: horizontal ? 'line-ns' : 'line-ew', size: 12, line: { width: 1.5, color: SM.util.themeColors().muted } }, hovertemplate: '%{text}<extra></extra>', text: ['0.5%', '2.5%', '10%', '90%', '97.5%', '99.5%'].map((l, i) => `${l}: ${fmt(qs[i])}`), xaxis: box2.x, yaxis: box2.y, name: 'Quantile box' });
+      traces.push({ type: 'scatter', mode: 'markers', ...inBox(qs.map(() => pos), qs), marker: { symbol: horizontal ? 'line-ns' : 'line-ew', size: 12, line: { width: 1.5, color: SM.util.themeColors().muted } }, hovertemplate: '%{text}<extra></extra>', text: ['0.5%', '2.5%', '10%', '90%', '97.5%', '99.5%'].map((l, i) => `${l}: ${asIn(col, qs[i])}`), xaxis: box2.x, yaxis: box2.y, name: 'Quantile box' });
     }
     const shapes = [];
     if (cap) {
@@ -422,14 +422,14 @@
     // ---- quantiles and summary statistics
     const quant = ctx.outline('Quantiles', { parent: outline, closed: !o('quantiles', true), key: 'quantiles' });
     quant.add(ctx.rt({
-      columns: [{ key: 'pct', label: '', fmt: 'text' }, { key: 'label', label: '', fmt: 'text' }, { key: 'value', label: 'Value' }],
+      columns: [{ key: 'pct', label: '', fmt: 'text' }, { key: 'label', label: '', fmt: 'text' }, { key: 'value', label: 'Value', ...like(col) }],
       rows: res.quantiles.map((q) => ({ pct: pctLabel(q.p), label: q.label, value: q.value })),
     }, { sortable: false }));
     const sum = ctx.outline('Summary Statistics', { parent: outline, closed: !o('summary', true), key: 'summary' });
     const level = fmt(100 * (1 - ctx.alpha));
     const chosen = o('stats', ['mean', 'sd', 'se', 'upper', 'lower', 'n']);
     const STAT_ROWS = statRows(m, res, level, weighted);
-    sum.add(ctx.kv(STAT_ROWS.filter((s) => chosen.includes(s[0])).map((s) => [s[1], s[2]])));
+    sum.add(ctx.kv(STAT_ROWS.filter((s) => chosen.includes(s[0])).map((s) => [s[1], s[2], 'num', IN_UNITS.has(s[0]) ? like(col) : {}])));
 
     const side = el('div', { class: 'sm-dist-tables' }, quant.el, sum.el);
     outline.add(horizontal ? [graph, histCode, ctx.row(quant.el, sum.el)] : ctx.row(withCode(graph, histCode), side));
@@ -477,7 +477,7 @@
         { separator: true }, { label: 'Remove Test', action: () => ctx.set('testMean', null, sc) }] });
       if (r.error) ob.add(ctx.warn(r.error));
       else {
-        ob.add(ctx.kv([['Hypothesized Value', r.mu], ['Actual Estimate', r.mean], ['DF', r.df], ['Std Dev', r.sd], r.z ? ['Sigma given', r.z.sigma] : null]));
+        ob.add(ctx.kv([['Hypothesized Value', r.mu, 'num', like(col)], ['Actual Estimate', r.mean, 'num', like(col)], ['DF', r.df], ['Std Dev', r.sd, 'num', like(col)], r.z ? ['Sigma given', r.z.sigma, 'num', like(col)] : null]));
         const cols = [{ key: 'row', label: '', fmt: 'text' }, { key: 't', label: 't Test' }];
         if (r.z) cols.push({ key: 'z', label: 'z Test' });
         if (r.wilcoxon) cols.push({ key: 'w', label: 'Signed-Rank' });
@@ -493,7 +493,7 @@
       const r = await ctx.call('distribution.test_sd', { column: col.name, sigma: tsd.sigma });
       const ob = ctx.outline('Test Standard Deviation', { parent: outline, key: 'testsd', menu: () => [{ label: 'Remove Test', action: () => ctx.set('testSd', null, sc) }] });
       if (r.error) ob.add(ctx.warn(r.error));
-      else ob.add(ctx.kv([['Hypothesized Value', r.sigma], ['Actual Estimate', r.sd], ['DF', r.df], ['ChiSquare', r.chi2], ['Min PValue', r.p_two, 'p'], ['Prob < ChiSq', r.p_less, 'p'], ['Prob > ChiSq', r.p_greater, 'p']]),
+      else ob.add(ctx.kv([['Hypothesized Value', r.sigma, 'num', like(col)], ['Actual Estimate', r.sd, 'num', like(col)], ['DF', r.df], ['ChiSquare', r.chi2], ['Min PValue', r.p_two, 'p'], ['Prob < ChiSq', r.p_less, 'p'], ['Prob > ChiSq', r.p_greater, 'p']]),
         ctx.note('(n−1)s²/σ² against χ² with n−1 degrees of freedom; it assumes normal data.'));
     }
     const trate = o('testRate', null);
@@ -504,8 +504,8 @@
       const ob = ctx.outline('Test Equivalence (TOST)', { parent: outline, key: 'equiv', menu: () => [{ label: 'Remove Test', action: () => ctx.set('equiv', null, sc) }] });
       if (r.error) ob.add(ctx.warn(r.error));
       else {
-        ob.add(ctx.kv([['Lower bound', r.low], ['Upper bound', r.upp], ['Mean', r.mean], [`${fmt(100 * (1 - 2 * ctx.alpha))}% CI of the mean`, `${fmt(r.ci[0])} to ${fmt(r.ci[1])}`, 'text']]));
-        ob.add(ctx.rt({ columns: [{ key: 'test', label: 'Test', fmt: 'text' }, { key: 't', label: 't Ratio' }, { key: 'df', label: 'DF' }, { key: 'p', label: 'p-Value', fmt: 'p' }], rows: [{ test: `Lower: mean > ${fmt(r.low)}`, ...r.lower }, { test: `Upper: mean < ${fmt(r.upp)}`, ...r.upper }, { test: 'Max over both', t: null, df: null, p: r.p }] }),
+        ob.add(ctx.kv([['Lower bound', r.low, 'num', like(col)], ['Upper bound', r.upp, 'num', like(col)], ['Mean', r.mean, 'num', like(col)], [`${fmt(100 * (1 - 2 * ctx.alpha))}% CI of the mean`, `${asIn(col, r.ci[0])} to ${asIn(col, r.ci[1])}`, 'text']]));
+        ob.add(ctx.rt({ columns: [{ key: 'test', label: 'Test', fmt: 'text' }, { key: 't', label: 't Ratio' }, { key: 'df', label: 'DF' }, { key: 'p', label: 'p-Value', fmt: 'p' }], rows: [{ test: `Lower: mean > ${asIn(col, r.low)}`, ...r.lower }, { test: `Upper: mean < ${asIn(col, r.upp)}`, ...r.upper }, { test: 'Max over both', t: null, df: null, p: r.p }] }),
           ctx.note(r.p < ctx.alpha ? `The mean is equivalent to the range at α = ${ctx.alpha}: both one-sided tests reject.` : `Equivalence is not shown at α = ${ctx.alpha}.`), ctx.code(r.code));
       }
     }
@@ -514,7 +514,7 @@
       const r = await ctx.call('distribution.ci', { column: col.name, alpha: 1 - ci });
       const ob = ctx.outline('Confidence Intervals', { parent: outline, key: 'ci', menu: () => [{ label: 'Remove', action: () => ctx.set('ci', null, sc) }] });
       if (r.error) ob.add(ctx.warn(r.error));
-      else ob.add(ctx.rt({ columns: [{ key: 'parameter', label: 'Parameter', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'lower', label: 'Lower CI' }, { key: 'upper', label: 'Upper CI' }, { key: 'level', label: '1−Alpha' }], rows: r.rows.map((x) => ({ ...x, level: ci })) }));
+      else ob.add(ctx.rt({ columns: [{ key: 'parameter', label: 'Parameter', fmt: 'text' }, ...[['estimate', 'Estimate'], ['lower', 'Lower CI'], ['upper', 'Upper CI']].map(([key, label]) => ({ key, label, like: (x) => (x.parameter === 'Variance' ? null : like(col).like) })), { key: 'level', label: '1−Alpha' }], rows: r.rows.map((x) => ({ ...x, level: ci })) }));
     }
     const pi = o('pi', null), ti = o('ti', null);
     if (pi || ti) {
@@ -527,17 +527,17 @@
           const ob = ctx.outline('Prediction Intervals', { parent: outline, key: 'pi', menu: () => [{ label: 'Remove', action: () => ctx.set('pi', null, sc) }] });
           const rowsP = [{ what: `Individual (${r.k} future value${r.k > 1 ? 's' : ''})`, lower: r.prediction.lower, upper: r.prediction.upper }, { what: `Mean of ${r.k} future`, lower: r.prediction_mean.lower, upper: r.prediction_mean.upper }];
           if (r.k > 1) rowsP.push({ what: `Std Dev of ${r.k} future`, lower: r.prediction_sd.lower, upper: r.prediction_sd.upper });
-          ob.add(ctx.rt({ columns: [{ key: 'what', label: '', fmt: 'text' }, { key: 'lower', label: 'Lower PI' }, { key: 'upper', label: 'Upper PI' }], rows: rowsP }), ctx.note(`${fmt(100 * pi.level)}% prediction intervals from the normal model (Bonferroni over the future values), mean ${fmt(r.mean)}, s ${fmt(r.sd)}, n ${r.n}.`));
+          ob.add(ctx.rt({ columns: [{ key: 'what', label: '', fmt: 'text' }, { key: 'lower', label: 'Lower PI', ...like(col) }, { key: 'upper', label: 'Upper PI', ...like(col) }], rows: rowsP }), ctx.note(`${fmt(100 * pi.level)}% prediction intervals from the normal model (Bonferroni over the future values), mean ${asIn(col, r.mean)}, s ${asIn(col, r.sd)}, n ${r.n}.`));
           if (!ti || rt !== r) ob.add(ctx.code(r.code));
         }
         if (ti) {
           const ob = ctx.outline('Tolerance Intervals', { parent: outline, key: 'ti', menu: () => [{ label: 'Remove', action: () => ctx.set('ti', null, sc) }] });
-          ob.add(ctx.rt({ columns: [{ key: 'what', label: 'Proportion', fmt: 'text' }, { key: 'lower', label: 'Lower TI' }, { key: 'upper', label: 'Upper TI' }, { key: 'k', label: 'k' }], rows: [{ what: pctLabel(rt.coverage), lower: rt.tolerance.lower, upper: rt.tolerance.upper, k: rt.tolerance.k }] }),
+          ob.add(ctx.rt({ columns: [{ key: 'what', label: 'Proportion', fmt: 'text' }, { key: 'lower', label: 'Lower TI', ...like(col) }, { key: 'upper', label: 'Upper TI', ...like(col) }, { key: 'k', label: 'k' }], rows: [{ what: pctLabel(rt.coverage), lower: rt.tolerance.lower, upper: rt.tolerance.upper, k: rt.tolerance.k }] }),
             ctx.note(`Covers ${pctLabel(rt.coverage)} of a normal population with ${fmt(100 * ti.level)}% confidence (Howe's k), two-sided.`), ctx.code(rt.code));
         }
       }
     }
-    if (capRes) capability(ctx, outline, capRes, sc);
+    if (capRes) capability(ctx, outline, capRes, col);
     // ---- fitted distributions
     fits.forEach((f, i) => {
       const ob = ctx.outline(f.dist === 'kde' ? 'Smooth Curve' : `Fitted ${f.label} Distribution`, { parent: outline, key: `fit:${f.dist}`, menu: () => [
@@ -572,6 +572,9 @@
     }
   }
 
+  // the statistics in the units of the column
+  const IN_UNITS = new Set(['mean', 'sd', 'se', 'upper', 'lower', 'sum', 'min', 'max', 'median', 'mode', 'trimmed', 'geomean', 'range', 'iqr', 'mad', 'robust_mean', 'robust_sd']);
+
   function statRows(m, res, level, weighted) {
     return [
       ['mean', 'Mean', m.mean], ['sd', 'Std Dev', m.sd], ['se', 'Std Err Mean', m.se],
@@ -602,10 +605,10 @@
     return t;
   }
 
-  function capability(ctx, outline, r, sc) {
-    const ob = ctx.outline('Process Capability', { parent: outline, key: 'cap', info: 'p:capability', menu: () => [{ label: 'Remove', action: () => ctx.set('cap', null, sc) }] });
+  function capability(ctx, outline, r, col) {
+    const sc = col.id, ob = ctx.outline('Process Capability', { parent: outline, key: 'cap', info: 'p:capability', menu: () => [{ label: 'Remove', action: () => ctx.set('cap', null, sc) }] });
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
-    ob.add(ctx.kv([['Lower Spec Limit', r.lsl], ['Target', r.target], ['Upper Spec Limit', r.usl], ['Mean', r.mean], ['N', r.n]].filter((x) => x[1] != null)));
+    ob.add(ctx.kv([['Lower Spec Limit', r.lsl, 'num', like(col)], ['Target', r.target, 'num', like(col)], ['Upper Spec Limit', r.usl, 'num', like(col)], ['Mean', r.mean, 'num', like(col)], ['N', r.n]].filter((x) => x[1] != null)));
     const rows = [];
     const label = { cp: 'Cp', cpk: 'Cpk', cpl: 'Cpl', cpu: 'Cpu', cpm: 'Cpm' };
     for (const key of ['cp', 'cpk', 'cpl', 'cpu', 'cpm']) {
@@ -617,7 +620,7 @@
     }
     const lv = fmt(100 * (1 - ctx.alpha));
     ob.add(ctx.rt({ caption: 'Capability Indices', columns: [{ key: 'index', label: 'Index', fmt: 'text' }, { key: 'within', label: 'Within' }, { key: 'wlo', label: `Lower ${lv}%` }, { key: 'whi', label: `Upper ${lv}%` }, { key: 'overall', label: 'Overall' }, { key: 'olo', label: `Lower ${lv}%` }, { key: 'ohi', label: `Upper ${lv}%` }], rows }, { sortable: false }));
-    ob.add(ctx.kv([['Sigma, within (moving range)', r.sigma.within.sigma], ['Sigma, overall', r.sigma.overall.sigma]]));
+    ob.add(ctx.kv([['Sigma, within (moving range)', r.sigma.within.sigma, 'num', like(col)], ['Sigma, overall', r.sigma.overall.sigma, 'num', like(col)]]));
     const pct = (x) => (x == null ? null : 100 * x);
     ob.add(ctx.rt({ caption: 'Nonconformance', columns: [{ key: 'where', label: 'Portion', fmt: 'text' }, { key: 'obs', label: 'Observed %' }, { key: 'exw', label: 'Expected % (within)' }, { key: 'exo', label: 'Expected % (overall)' }], rows: [
       { where: 'Below LSL', obs: pct(r.observed.below), exw: pct(r.sigma.within.expected.below), exo: pct(r.sigma.overall.expected.below) },
@@ -724,7 +727,7 @@
       ] },
       { label: 'Histogram Options', submenu: () => [
         ctx.check('Histogram', 'histogram', sc, true),
-        { label: 'Set Bin Width…', action: () => ask('Set Bin Width', [{ key: 'w', label: 'Bin width (empty: automatic)', type: 'number', value: o('binWidth', null), help: FIELD_HELP.binWidth }], 'binWidth', (v) => (v.w > 0 ? v.w : null)) },
+        { label: 'Set Bin Width…', action: () => ask('Set Bin Width', [{ key: 'w', label: 'Bin width (empty: automatic)', type: 'number', column: col, value: o('binWidth', null), help: FIELD_HELP.binWidth }], 'binWidth', (v) => (v.w > 0 ? v.w : null)) },
         { label: 'Count Axis', checked: o('axis', 'count') === 'count', action: () => ctx.set('axis', 'count', sc) },
         { label: 'Prob Axis', checked: o('axis', 'count') === 'prob', action: () => ctx.set('axis', 'prob', sc) },
         { label: 'Density Axis', checked: o('axis', 'count') === 'density', action: () => ctx.set('axis', 'density', sc) },
@@ -736,14 +739,14 @@
       ctx.check('Stem and Leaf', 'stem', sc, false),
       ctx.check('CDF Plot', 'cdf', sc, false),
       { separator: true },
-      { label: 'Test Mean…', action: () => ask('Test Mean', [{ key: 'mu', label: 'Specify hypothesized mean', type: 'number', value: 0, help: FIELD_HELP.mu }, { key: 'sigma', label: 'True standard deviation, for a z test (optional)', type: 'number', value: null, help: FIELD_HELP.sigma }], 'testMean') },
-      { label: 'Test Std Dev…', action: () => ask('Test Std Dev', [{ key: 'sigma', label: 'Specify hypothesized standard deviation', type: 'number', value: 1, help: FIELD_HELP.sd0 }], 'testSd') },
+      { label: 'Test Mean…', action: () => ask('Test Mean', [{ key: 'mu', label: 'Specify hypothesized mean', type: 'number', column: col, value: 0, help: FIELD_HELP.mu }, { key: 'sigma', label: 'True standard deviation, for a z test (optional)', type: 'number', column: col, value: null, help: FIELD_HELP.sigma }], 'testMean') },
+      { label: 'Test Std Dev…', action: () => ask('Test Std Dev', [{ key: 'sigma', label: 'Specify hypothesized standard deviation', type: 'number', column: col, value: 1, help: FIELD_HELP.sd0 }], 'testSd') },
       { label: 'Test Rate…', checked: !!o('testRate', null), disabled: !isCounts(valuesOf(ctx, col).vals), action: () => testRateDialog(ctx, col) },
-      { label: 'Test Equivalence…', action: () => ask('Test Equivalence', [{ key: 'low', label: 'Lower bound', type: 'number', value: null, help: FIELD_HELP.low }, { key: 'upp', label: 'Upper bound', type: 'number', value: null, help: FIELD_HELP.upp }], 'equiv') },
+      { label: 'Test Equivalence…', action: () => ask('Test Equivalence', [{ key: 'low', label: 'Lower bound', type: 'number', column: col, value: null, help: FIELD_HELP.low }, { key: 'upp', label: 'Upper bound', type: 'number', column: col, value: null, help: FIELD_HELP.upp }], 'equiv') },
       { label: 'Confidence Interval', submenu: () => [0.9, 0.95, 0.99].map((l) => ({ label: String(l), checked: o('ci', null) === l, action: () => ctx.set('ci', l, sc) })).concat([{ label: 'Other…', action: () => ask('Confidence Interval', [{ key: 'l', label: '1 − α', type: 'number', value: 0.95, help: FIELD_HELP.ciLevel }], 'ci', (v) => (v.l > 0 && v.l < 1 ? v.l : 0.95)) }]) },
       { label: 'Prediction Interval…', action: () => ask('Prediction Interval', [{ key: 'level', label: '1 − α', type: 'number', value: 0.95, help: FIELD_HELP.piLevel }, { key: 'k', label: 'Number of future values', type: 'number', value: 1, help: FIELD_HELP.k }], 'pi') },
       { label: 'Tolerance Interval…', action: () => ask('Tolerance Interval', [{ key: 'level', label: 'Confidence, 1 − α', type: 'number', value: 0.95, help: FIELD_HELP.tiLevel }, { key: 'coverage', label: 'Proportion covered', type: 'number', value: 0.9, help: FIELD_HELP.coverage }], 'ti') },
-      { label: 'Capability Analysis…', action: () => { const cur = o('cap', null) || col.specLimits || {}; ask('Capability Analysis', [{ key: 'lsl', label: 'Lower spec limit', type: 'number', value: cur.lsl ?? null, help: FIELD_HELP.lsl }, { key: 'target', label: 'Target', type: 'number', value: cur.target ?? null, help: FIELD_HELP.target }, { key: 'usl', label: 'Upper spec limit', type: 'number', value: cur.usl ?? null, help: FIELD_HELP.usl }], 'cap', (v) => (v.lsl == null && v.usl == null ? null : v)); } },
+      { label: 'Capability Analysis…', action: () => { const cur = o('cap', null) || col.specLimits || {}; ask('Capability Analysis', [{ key: 'lsl', label: 'Lower spec limit', type: 'number', column: col, value: cur.lsl ?? null, help: FIELD_HELP.lsl }, { key: 'target', label: 'Target', type: 'number', column: col, value: cur.target ?? null, help: FIELD_HELP.target }, { key: 'usl', label: 'Upper spec limit', type: 'number', column: col, value: cur.usl ?? null, help: FIELD_HELP.usl }], 'cap', (v) => (v.lsl == null && v.usl == null ? null : v)); } },
       { separator: true },
       { label: 'Continuous Fit', submenu: () => FITS.map(([k, label]) => ({ label, checked: m.includes(k), action: () => ctx.set('fits', m.includes(k) ? m.filter((x) => x !== k) : [...m, k], sc) })).concat([{ separator: true }, ctx.check('All (Compare Distributions)', 'fitAll', sc, false)]) },
       { label: 'Discrete Fit', submenu: () => DISCRETE.map(([k, label]) => ({ label, checked: m.includes(k), action: () => ctx.set('fits', m.includes(k) ? m.filter((x) => x !== k) : [...m, k], sc) })) },
@@ -767,14 +770,15 @@
     const mean = vals.reduce((a, b) => a + b, 0) / n;
     const sd = Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1));
     const rk = () => ranks(vals);
+    const clock = SM.util.isTime(col.format) ? { format: { kind: 'time', digits: 0 } } : {};        // (a time of the column's own)
     return [
       { label: 'Ranks', action: () => ctx.saveColumn(`Rank[${col.name}]`, { rows, values: (() => { const order = vals.map((_, k) => k).sort((a, b) => vals[a] - vals[b] || rows[a] - rows[b]); const r = new Array(n); order.forEach((k, i) => { r[k] = i + 1; }); return r; })() }) },
       { label: 'Ranks Averaged', action: () => ctx.saveColumn(`Rank Avgd[${col.name}]`, { rows, values: rk() }) },
       { label: 'Prob Scores', action: () => ctx.saveColumn(`Prob[${col.name}]`, { rows, values: rk().map((r) => r / (n + 1)) }) },
       { label: 'Normal Quantiles', action: () => ctx.saveColumn(`N-Quantile[${col.name}]`, { rows, values: rk().map((r) => qnorm(r / (n + 1))) }) },
       { label: 'Standardized', action: () => ctx.saveColumn(`Std[${col.name}]`, { rows, values: vals.map((v) => (v - mean) / sd) }) },
-      { label: 'Centered', action: () => ctx.saveColumn(`Centered[${col.name}]`, { rows, values: vals.map((v) => v - mean) }) },
-      { label: 'Level Midpoints', action: () => { const b = SM.report.niceBins(vals); ctx.saveColumn(`Midpoint[${col.name}]`, { rows, values: vals.map((v) => b.start + (Math.min(Math.floor((v - b.start) / b.size), Math.round((b.end - b.start) / b.size) - 1) + 0.5) * b.size) }); } },
+      { label: 'Centered', action: () => ctx.saveColumn(`Centered[${col.name}]`, { rows, values: vals.map((v) => v - mean) }, clock) },
+      { label: 'Level Midpoints', action: () => { const b = SM.report.niceBins(vals, null, col); ctx.saveColumn(`Midpoint[${col.name}]`, { rows, values: vals.map((v) => b.start + (Math.min(Math.floor((v - b.start) / b.size), Math.round((b.end - b.start) / b.size) - 1) + 0.5) * b.size) }, clock); } },
     ];
   }
 

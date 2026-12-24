@@ -16,6 +16,10 @@
    one at a time from Cols > Column Properties. Cols > Preselect Role gives
    the selected columns the role a launch dialog puts them in.
 
+   The values are written there as the grid's editor writes the column's own,
+   and read as if typed in a cell: a number with all its digits, a date in a
+   date column, a time in one of times.
+
    Everything is built with SM.util.el: text nodes only (a value label from
    a file is text, never markup).
    ========================================================================== */
@@ -28,12 +32,16 @@
   const infoSlot = (key) => (typeof KvotInfo !== 'undefined' ? KvotInfo.slot(key) : null);
   const labelEl = (text, info) => el('label', { class: 'smc-label' }, text, info ? infoSlot(info) : null);
   const toast = (text, opts) => SM.ui.toast(text, opts);
-  const valueText = (c, v) => (SM.grid.valueText ? SM.grid.valueText(c, v) : String(v));
+  const valueText = (c, v) => SM.grid.editText(c, v).replace(/^−/, '-');
+  const typed = (c, s) => SM.grid.typedValue(c, s);
+  const dated = (c) => c.isNumeric && !!c.format && /date/.test(c.format.kind || ''), timed = (c) => c.isNumeric && SM.util.isTime(c.format);
+  const what = (c) => (dated(c) ? 'a date (write 2025-12-31)' : timed(c) ? 'a time of day (write 08:30, or 08:30:00)' : 'a number');
   const num = (s) => SM.table.toNumber(String(s).trim().replace(/^−/, '-').replace(',', '.'));
 
   /* ---- Missing Value Codes ------------------------------------------------ */
-  // "999, -1" for a numeric column; "refused, n/a" (or quoted, "a, b") for a character one.
-  function parseCodes(text, numeric) {
+  // "999, -1" for a numeric column, dates or times for one of those; "refused, n/a" (or quoted, "a, b") for a character one.
+  function parseCodes(text, c) {
+    const numeric = c.isNumeric, spaced = dated(c) || timed(c);      // (31 Dec 2025 and 8:30 pm are one code each)
     const s = String(text || '').trim();
     if (!s) return { codes: [], bad: null };
     const parts = [];
@@ -42,24 +50,27 @@
     while ((m = re.exec(s))) {
       const part = m[1] != null ? m[1].replace(/\\(.)/g, '$1') : m[2] != null ? m[2].replace(/\\(.)/g, '$1') : m[3].trim();
       if (m[3] != null && !part) continue;
-      if (numeric && m[3] != null) parts.push(...part.split(/\s+/).filter(Boolean)); else parts.push(part);
+      if (numeric && !spaced && m[3] != null) parts.push(...part.split(/\s+/).filter(Boolean)); else parts.push(part);
     }
     const codes = [];
     for (const p of parts) {
-      if (numeric) { const x = num(p); if (Number.isNaN(x)) return { codes, bad: p }; if (!codes.includes(x)) codes.push(x); }
+      if (numeric) { const x = typed(c, p); if (Number.isNaN(x)) return { codes, bad: p }; if (!codes.includes(x)) codes.push(x); }
       else if (p !== '' && !codes.includes(p)) codes.push(p);
     }
     return { codes, bad: null };
   }
 
-  const codesText = (c) => (c.missingCodes || []).map((v) => (typeof v === 'number' ? valueText({ isNumeric: true, format: null }, v).replace(/^−/, '-') : (/[,;"]/.test(v) || v !== v.trim() ? JSON.stringify(v) : v))).join(', ');
+  const codesText = (c) => (c.missingCodes || []).map((v) => (typeof v === 'number' ? valueText(c, v) : (/[,;"]/.test(v) || v !== v.trim() ? JSON.stringify(v) : v))).join(', ');
 
   function missingEditor(t, c) {
-    const input = el('input', { type: 'text', class: 'smc-codes', value: codesText(c), placeholder: c.isNumeric ? 'e.g. 999, -1' : 'e.g. refused, n/a', 'aria-label': `Missing value codes of ${c.name}`, spellcheck: 'false' });
+    const start = codesText(c), type = c.dataType;
+    const input = el('input', { type: 'text', class: 'smc-codes', value: start, placeholder: dated(c) ? 'e.g. 1900-01-01' : timed(c) ? 'e.g. 00:00' : c.isNumeric ? 'e.g. 999, -1' : 'e.g. refused, n/a', 'aria-label': `Missing value codes of ${c.name}`, spellcheck: 'false' });
     const note = el('span', { class: 'sm-ob-note smc-note' });
+    // (left as it was written, it is the codes there are: a date may have more to it than is shown)
+    const read = () => (input.value === start && c.dataType === type ? { codes: (c.missingCodes || []).slice(), bad: null } : parseCodes(input.value, c));
     const count = () => {
-      const { codes, bad } = parseCodes(input.value, c.isNumeric);
-      if (bad != null) { note.textContent = `“${bad}” is not a number`; return; }
+      const { codes, bad } = read();
+      if (bad != null) { note.textContent = `“${bad}” is not ${what(c)}`; return; }
       if (!codes.length) { note.textContent = 'none: every stored value is a value'; return; }
       const set = new Set(codes);
       let n = 0;
@@ -68,14 +79,13 @@
     };
     input.addEventListener('input', count);
     count();
-    const read = () => parseCodes(input.value, c.isNumeric);
     return {
       key: 'missing',
       nodes: [labelEl('Missing Value Codes', 'cols:missingcodes'), el('div', { class: 'smc-field' }, input, note)],
-      check: () => { const { bad } = read(); return bad != null ? `Missing Value Codes: “${bad}” is not a number (separate the codes with commas)` : null; },
+      check: () => { const { bad } = read(); return bad != null ? `Missing Value Codes: “${bad}” is not ${what(c)} (separate the codes with commas)` : null; },
       apply: () => {
         // (the data type may have changed in Column Info: read the text again for the type it has now)
-        const { codes } = parseCodes(input.value, c.isNumeric);
+        const { codes } = read();
         const next = SM.table.normCodes(codes, c.isNumeric);
         const cur = c.missingCodes;
         if (JSON.stringify(next) === JSON.stringify(cur)) return false;
@@ -88,10 +98,12 @@
 
   /* ---- Value Labels --------------------------------------------------------- */
   function labelsEditor(t, c) {
-    const rows = [];         // { value, label } as typed
+    const rows = [];         // { value, label } as typed; was, text: the value a row was made for, and how it was written
+    const type = c.dataType, rowOf = (v, label) => { const text = valueText(c, v); return { value: text, label, was: v, text }; };
+    const valueOf = (r) => (r.was !== undefined && r.value === r.text && c.dataType === type ? r.was : c.isNumeric ? typed(c, r.value) : String(r.value).trim());
     const order = new Map(t.levels(c).map((v, i) => [String(v), i]));
     const start = SM.table.labelPairs(c).sort((a, b) => (order.get(String(a[0])) ?? 1e9) - (order.get(String(b[0])) ?? 1e9) || (c.isNumeric ? a[0] - b[0] : SM.table.collator.compare(String(a[0]), String(b[0]))));
-    for (const [v, lab] of start) rows.push({ value: valueText(c, v).replace(/^−/, '-'), label: lab });
+    for (const [v, lab] of start) rows.push(rowOf(v, lab));
     const body = el('tbody');
     const count = el('span', { class: 'sm-ob-note' });
     const draw = (focusLast = false) => {
@@ -112,12 +124,12 @@
     const btn = (label, fn) => { const b = el('button', { type: 'button', class: 'sm-btn small', text: label }); b.addEventListener('click', fn); return b; };
     const add = btn('Add', () => { rows.push({ value: '', label: '' }); draw(true); });
     const addLevels = btn('Add Levels', () => {
-      const have = new Set(rows.map((r) => (c.isNumeric ? String(num(r.value)) : r.value)));
+      const have = new Set(rows.map((r) => String(valueOf(r))));
       let n = 0;
       for (const v of t.levels(c)) {
         if (have.has(String(v))) continue;
         if (n >= 500) break;
-        rows.push({ value: valueText(c, v).replace(/^−/, '-'), label: '' });
+        rows.push(rowOf(v, ''));
         n++;
       }
       draw();
@@ -127,7 +139,7 @@
     const table = el('table', { class: 'sm-rt smc-labels' }, el('thead', null, el('tr', null, el('th', { class: 'sm-l', text: 'Value' }), el('th', { class: 'sm-l', text: 'Label' }), el('th', { text: '' }))), body);
     draw();
     // the labels as pairs of the column's type now, or an error
-    const read = (numeric) => {
+    const read = () => {
       const pairs = [];
       const seen = new Map();
       for (const r of rows) {
@@ -135,8 +147,8 @@
         if (!vt && !lab.trim()) continue;
         if (!vt) return { error: `Value Labels: the label “${lab}” has no value` };
         if (!lab.trim()) continue;       // a value without a label: no label
-        const v = numeric ? num(vt) : vt;
-        if (numeric && Number.isNaN(v)) return { error: `Value Labels: “${vt}” is not a number` };
+        const v = valueOf(r);
+        if (c.isNumeric && Number.isNaN(v)) return { error: `Value Labels: “${vt}” is not ${what(c)}` };
         const k = String(v);
         if (seen.has(k) && seen.get(k) !== lab) return { error: `Value Labels: ${vt} has two labels, “${seen.get(k)}” and “${lab}”` };
         seen.set(k, lab);
@@ -147,9 +159,9 @@
     return {
       key: 'labels',
       nodes: [labelEl('Value Labels', 'cols:valuelabels'), el('div', { class: 'smc-field smc-labelbox' }, el('div', { class: 'smc-scroll' }, table), el('div', { class: 'smc-bar' }, add, addLevels, clear, count))],
-      check: () => read(c.isNumeric).error || null,
+      check: () => read().error || null,
       apply: () => {
-        const r = read(c.isNumeric);
+        const r = read();
         if (r.error) return false;
         const next = SM.table.normLabels(r.pairs, c.isNumeric);
         const same = JSON.stringify(SM.table.labelPairs({ valueLabels: next, isNumeric: c.isNumeric })) === JSON.stringify(SM.table.labelPairs(c));
@@ -314,7 +326,7 @@
       kicker: 'Column Info', title: 'Missing Value Codes',
       lead: 'Stored values that every analysis treats as missing, such as 999 for "not answered". The cells keep their value: the grid shows it, greyed as a missing value, and the files keep it.',
       sections: [
-        { heading: 'Typing them', list: ['Several codes are separated by commas: `999, -1`. A numeric column takes numbers; a character column takes texts, in quotes when a text has a comma in it: `"n/a", refused`.', 'Empty: no codes.'] },
+        { heading: 'Typing them', list: ['Several codes are separated by commas: `999, -1`. A numeric column takes numbers, or dates or times where it holds those; a character column takes texts, in quotes when a text has a comma in it: `"n/a", refused`.', 'Empty: no codes.'] },
         { heading: 'Where they are missing', text: 'Everywhere the table is used: the analyses and what goes to the Python engine, the graphs, formulas (`Col Stored Value(:x)` gives the stored value), the levels of a nominal column, Distribution, filters and By groups. Save Table, projects, Export CSV and Excel keep the codes as they are stored, and the Python code of a report, which reads the CSV, has a line that makes them missing again (`df["x"] = df["x"].mask(df["x"].isin([999]))`), so that it gives the report\'s numbers.' },
         { heading: 'Typing a code into a cell', text: 'A cell given a code keeps the code and is missing; the grid shows it greyed, and its heading line says it is a missing value code.' },
       ],
@@ -323,7 +335,7 @@
       kicker: 'Column Info', title: 'Value Labels',
       lead: 'Text shown in place of a value: 1 shown as Male, 2 as Female. The value is what is stored, compared, sorted and sent to the engine; the label is how the grid and the reports write it.',
       sections: [
-        { heading: 'The editor', choices: [['Value', 'The stored value, as typed in the grid (a number for a numeric column).'], ['Label', 'The text shown for it; a row without a label is left out.'], ['Add', 'A new row.'], ['Add Levels', 'A row for each distinct value that has no label yet.'], ['Clear', 'Every row taken away: no labels.'], ['×', 'Takes that row away.']] },
+        { heading: 'The editor', choices: [['Value', 'The stored value, as typed in the grid (a number for a numeric column, a date or a time where it holds those).'], ['Label', 'The text shown for it; a row without a label is left out.'], ['Add', 'A new row.'], ['Add Levels', 'A row for each distinct value that has no label yet.'], ['Clear', 'Every row taken away: no labels.'], ['×', 'Takes that row away.']] },
         { heading: 'Where they show', text: 'In the grid (the value itself when you edit the cell, and in the cell\'s tooltip), and wherever the page writes a level: the levels of Distribution, Bivariate Analysis, Graph Maker\'s legends and axes, Tabulate, filters, By group titles and the like. The engine gets the values, so a level chosen in a dialog still matches; a level a report writes in Python (a model\'s term name, sex[1]) shows the value.' },
         { heading: 'Files', text: 'Save Table and projects keep them; CSV and Excel keep the values. The value labels of a Stata or an SPSS file come in as this property, the column keeping its codes.' },
       ],

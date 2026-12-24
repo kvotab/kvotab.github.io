@@ -117,6 +117,11 @@ check('table(): continuous float, nominal and ordinal categorical in the value o
       "(['float64', 'category', 'category', 'datetime64[ms]'], ['b', 'a'], [3.0, 1.0, 2.0], True, '1970-01-02', [False, False, False, True])")
 check('table() without a name is the current table; table_names() lists them', run('len(smui.table()), smui.table_names()')['outputs'][0]['data']['text/plain'], "(4, ['Tiny'])")
 check('a name that is not open says which are', 'the open tables' in run('smui.table("Nope")')['outputs'][0]['evalue'], True)
+data.set_table('t2', 1, [{'name': n, 'dataType': 'numeric', 'modelingType': m, 'levels': lv, 'format': {'kind': 'time', 'short': True}} for n, m, lv in (('t', 'continuous', None), ('shift', 'ordinal', [28800, 57600]), ('far', 'continuous', None))],
+               [[30600.0, float('nan'), 61200.25], [28800.0, 57600.0, 28800.0], [1e12, 0.0, 1.0]])
+r = run('t = smui.table()\n[t[c].dtype.kind for c in t], t["t"].dt.total_seconds().tolist()[::2], str(t["t"].iloc[0]), list(t["shift"].cat.categories)', tables=[{'id': 't2', 'name': 'Clock'}], current='t2')
+check('table(): times of day as timedeltas; levels, and what is no time, as numbers', r['outputs'][0]['data']['text/plain'],
+      "(['m', 'O', 'f'], [30600.0, 61200.25], '0 days 08:30:00', [28800.0, 57600.0])")
 r = run('out = pd.DataFrame({"n": [1, 2], "f": [0.5, float("nan")], "s": ["a", None], "b": [True, False], '
         '"c": pd.Categorical(["hi", "lo"], categories=["lo", "hi"], ordered=True), "d": pd.to_datetime(["2020-01-01 00:00", "2020-01-02 06:00"])})\nsmui.new_table(out, "Made")')
 cols = {c['name']: c for c in r['tables'][0]['columns']}
@@ -125,6 +130,9 @@ check('... numbers continuous, missing as None', (cols['n']['modelingType'], col
 check('... text nominal, booleans nominal 0/1', ((cols['s']['dataType'], cols['s']['values']), (cols['b']['modelingType'], cols['b']['values'])), (('character', ['a', None]), ('nominal', [1.0, 0.0])))
 check('... an ordered categorical ordinal in its order', (cols['c']['modelingType'], cols['c']['valueOrder']), ('ordinal', ['lo', 'hi']))
 check('... datetimes as milliseconds, with a date and time format when they have times', (cols['d']['format'], cols['d']['values'][0]), ({'kind': 'datetime'}, 1577836800000.0))
+r = run('smui.new_table(pd.DataFrame({"t": pd.to_timedelta(["08:30:00", None]), "s": pd.to_timedelta([0.25, 2], unit="s"), "l": pd.to_timedelta([90, 0.5], unit="s")}), "Times")')
+check('... timedeltas as seconds, shown as times when any is a minute or longer', [(c.get('format'), c.get('notes'), c['values']) for c in r['tables'][0]['columns']],
+      [({'kind': 'time', 'short': True}, None, [30600, None]), (None, 'seconds', [0.25, 2]), ({'kind': 'time', 'digits': 1}, None, [90, 0.5])])
 r = run('smui.new_table(pd.DataFrame({"g": ["a", "b", "a"], "v": [1, 2, 3]}).groupby("g")["v"].sum())')
 check('a groupby result keeps its keys as a column', [c['name'] for c in r['tables'][0]['columns']], ['g', 'v'])
 

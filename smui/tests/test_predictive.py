@@ -387,7 +387,7 @@ def main():
     check('a ROC curve keeps at most the points asked for', max(len(r['fpr']) for r in big) <= 50, True)
     rep = pv.report(Pb, pb)
     check('report(): measures, confusion, ROC and lift for a categorical response, the Naive Model and the Decision Threshold\'s data (two levels)', sorted(k for k in rep if rep[k] is not None),
-          sorted(['kind', 'measures', 'measure_columns', 'sets', 'n', 'notes', 'features', 'levels', 'values', 'confusion', 'roc', 'lift', 'naive', 'threshold']))
+          sorted(['kind', 'measures', 'measure_columns', 'sets', 'n', 'notes', 'features', 'levels', 'values', 'confusion', 'roc', 'lift', 'naive', 'threshold', 'y']))
     check('report(): actual by predicted for a continuous one', 'residuals' in pv.report(Pm, fit), True)
     check('report(): no Decision Threshold for three levels', 'threshold' in pv.report(Pk, pr), False)
 

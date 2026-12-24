@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import re
+from decimal import Decimal
 
 import numpy as np
 import pandas as pd
@@ -123,22 +124,32 @@ def code_head(table_name, extra_imports=()):
     return '\n'.join(lines)
 
 
-# ---- dates in the code ------------------------------------------------------
-# The page keeps a date as a number, milliseconds since 1970, and computes on
-# that number; File > Export CSV (and the notebook's files) write it as text,
-# 2024-01-31. Code that reads the CSV must turn such a column back into the
-# number before it computes with it, or it computes with text.
+# ---- dates and times of day in the code ---------------------------------------
+# The page keeps a date as a number, milliseconds since 1970, and a time of day
+# as the seconds after midnight, and computes on that number; File > Export CSV
+# (and the notebook's files) write them as text, 2024-01-31 and 08:30:00. Code
+# that reads the CSV must turn such a column back into the number before it
+# computes with it, or it computes with text.
 DATE_KINDS = ('date', 'datetime')
 _READ = re.compile(r'^df = pd\.read_csv\(')
 
 
-def date_columns(table):
-    """The table's number columns shown as dates (any modeling type)."""
+def _shown_as(table, kinds):
     from . import data
     t = data.TABLES.get(table) if table is not None else None
     if not t:
         return []
-    return [c for c, m in t['meta'].items() if m.get('dataType') == 'numeric' and (m.get('format') or {}).get('kind') in DATE_KINDS]
+    return [c for c, m in t['meta'].items() if m.get('dataType') == 'numeric' and (m.get('format') or {}).get('kind') in kinds]
+
+
+def date_columns(table):
+    """The table's number columns shown as dates (any modeling type)."""
+    return _shown_as(table, DATE_KINDS)
+
+
+def time_columns(table):
+    """The table's number columns shown as times of day (any modeling type)."""
+    return _shown_as(table, ('time',))
 
 
 def date_line(name):
@@ -146,53 +157,162 @@ def date_line(name):
     return f'df[{q}] = (pd.to_datetime(df[{q}]) - pd.Timestamp(0)) / pd.Timedelta(milliseconds=1)   # a date: text in the CSV, milliseconds since 1970 here as in the page'
 
 
-def dated_code(code, columns):
+def time_line(name):
+    q = json.dumps(name)
+    return f'df[{q}] = pd.to_timedelta(df[{q}]).dt.total_seconds()   # a time: text in the CSV, seconds after midnight here as in the page'
+
+
+def dated_code(code, columns, times=()):
     """code with, after each line that reads the table's CSV, a line turning
-    each date column it uses back into the page's number. A column the code
-    parses itself (pd.to_datetime(df[...]): a time series' Time ID) is left
-    to it; code that has the line already is left as it is."""
-    if not isinstance(code, str) or not columns or 'pd.read_csv(' not in code:
+    each column of dates and of times it uses back into the page's number. A
+    column the code parses itself (pd.to_datetime(df[...]): a time series'
+    Time ID) is left to it; code that has the line already is left as it is."""
+    if not isinstance(code, str) or not (columns or times) or 'pd.read_csv(' not in code:
         return code
     need = []
-    for c in columns:
-        q = json.dumps(c)
-        if q not in code and repr(c) not in code:
-            continue
-        if re.search(r'pd\.to_datetime\(\s*df\[\s*' + re.escape(q), code) or re.search(r'pd\.to_datetime\(\s*df\[\s*' + re.escape(repr(c)), code):
-            continue
-        need.append(c)
+    for names, line, reads in ((columns, date_line, 'datetime'), (times, time_line, 'timedelta')):
+        for c in names or ():
+            forms = (json.dumps(c), repr(c))
+            if any(f in code for f in forms) and not any(re.search(rf'pd\.to_{reads}\(\s*df\[\s*' + re.escape(f), code) for f in forms):
+                need.append(line(c))
     if not need:
         return code
     out = []
     for line in code.split('\n'):
         out.append(line)
         if _READ.match(line):
-            out += [date_line(c) for c in need]
+            out += need
     return '\n'.join(out)
 
 
-def dated_result(obj, columns, depth=0):
+def dated_result(obj, columns, times=(), depth=0):
     """dated_code() on every snippet of a result, in place: any string that
     reads the table's CSV (under any key, in lists too, to some depth). The
     line goes in only after a line `df = pd.read_csv(...)`, so other text is
     left as it is."""
-    if not columns or depth > 6:
+    if not (columns or times) or depth > 6:
         return obj
     if isinstance(obj, dict):
         for k, v in obj.items():
             if isinstance(v, str):
                 if 'pd.read_csv(' in v:
-                    obj[k] = dated_code(v, columns)
+                    obj[k] = dated_code(v, columns, times)
             elif isinstance(v, (dict, list)):
-                dated_result(v, columns, depth + 1)
+                dated_result(v, columns, times, depth + 1)
     elif isinstance(obj, list):
         for i, v in enumerate(obj):
             if isinstance(v, str):
                 if 'pd.read_csv(' in v:
-                    obj[i] = dated_code(v, columns)
+                    obj[i] = dated_code(v, columns, times)
             elif isinstance(v, (dict, list)):
-                dated_result(v, columns, depth + 1)
+                dated_result(v, columns, times, depth + 1)
     return obj
+
+
+# ---- times of day as text -------------------------------------------------------
+MOST_SECONDS = 1e9   # a larger number is no time, and shown as the number it is (SM.util.fmtTime)
+
+
+def is_time(table, name):
+    """Whether a column holds times of day, seconds after midnight."""
+    from . import data
+    m = ((data.TABLES.get(table) or {}).get('meta') or {}).get(name) or {}
+    return m.get('dataType') == 'numeric' and (m.get('format') or {}).get('kind') == 'time'
+
+
+def time_format(values):
+    """How a column of times is best shown, by its values (SM.util.timeFormat):
+    hh:mm when all are whole minutes, else with the seconds, and as many
+    decimals of them as the values have, three at most."""
+    digits = -2
+    for v in values:
+        if v is None or not math.isfinite(v):
+            continue
+        us = round(abs(v) * 1e6)
+        digits = max(digits, -2 if us % 60000000 == 0 else 0 if us % 1000000 == 0 else 1 if us % 100000 == 0 else 2 if us % 10000 == 0 else 3)
+        if digits == 3:
+            break
+    return {'kind': 'time', 'short': True} if digits < 0 else {'kind': 'time', 'digits': digits}
+
+
+def length_format(values):
+    """The format of lengths of time: as times when one of them is a minute or
+    longer; else None, and they stay plain numbers of seconds (0.0125)."""
+    return time_format(values) if any(v is not None and abs(v) >= 60 for v in values) else None
+
+
+def time_text(v):
+    """A time with all its digits, as the page's CSV files and its texts have
+    it (SM.util.timeText): 30600 as 08:30:00, 30600.25 as 08:30:00.25."""
+    if not abs(v) < MOST_SECONDS:
+        return f'{v:.15g}'
+    whole, _, part = format(Decimal(repr(abs(float(v)))), 'f').partition('.')
+    s, part = int(whole), part.rstrip('0')
+    return f'{"-" if v < 0 else ""}{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}{"." + part if part else ""}'
+
+
+def show_time(v, fmt=None):
+    """A time as its column's cells show it (SM.util.fmtTime); fmt is the
+    column's format: 08:30 when short, else 08:30:00 with its digits."""
+    if not abs(v) < MOST_SECONDS:
+        return f'{v:.15g}'
+    short = bool((fmt or {}).get('short'))
+    d = 0 if short else max(0, min(6, int((fmt or {}).get('digits') or 0)))
+    s, us = divmod(round(abs(float(v)) * 1e6), 1000000)
+    text = f'{s // 3600:02d}:{s // 60 % 60:02d}' + ('' if short else f':{s % 60:02d}') + (f'.{us:06d}'[:d + 1] if d else '')
+    return ('\u2212' if v < 0 and re.search('[1-9]', text) else '') + text
+
+
+def show_time_stat(v, fmt=None):
+    """A statistic of a column of times, such as a mean, as the report shows it
+    (SM.util.fmtTimeStat): a digit finer than the column (fmt) shows its times."""
+    if not abs(v) < MOST_SECONDS:
+        return f'{v:.15g}'
+    short, a = bool((fmt or {}).get('short')), abs(float(v))
+    digits = 0 if short else int((fmt or {}).get('digits') or 0)
+    x = round(float(v), min(6, max(0 if short else digits + 1, 2 - math.floor(math.log10(a)) if 0 < a < 100 else 0)))
+    us = round(abs(x) * 1e6)
+    if short and us % 60000000 == 0:
+        return show_time(x, {'short': True})
+    return show_time(x, {'digits': max(digits, len(f'{us % 1000000:06d}'.rstrip('0')) if us % 1000000 else 0)})
+
+
+# What a graph's code writes times with, as lines: clock(), as the page's own
+# code for a graph's axes has it (smui-axis.js CLOCK_DEF), and when().
+CLOCK_CODE = [
+    'def clock(s, _=None):',
+    '    """A number of seconds after midnight as a time: 30600 as 08:30."""',
+    '    t = round(abs(s), 6)',
+    '    sec = f"{t % 60:09.6f}".rstrip("0").rstrip(".")',
+    '    return f"{\'−\' if s < 0 < t else \'\'}{int(t // 3600):02d}:{int(t // 60 % 60):02d}" + ("" if sec == "00" else f":{sec}")']
+CLOCK_AXIS_CODE = [
+    'def clock_axis(axis):',
+    '    """An axis of times: a tick at whole hours, minutes, seconds or days, as many as there is room for, written as 08:30."""',
+    '    lo, hi = sorted(axis.get_view_interval())',
+    '    box, inch = axis.axes.bbox, axis.axes.figure.dpi',
+    '    room = max(2, box.width / inch / 0.58 if axis.axis_name == "x" else box.height / inch / 0.34)',
+    '    steps = [m * 10.0 ** k for k in range(-6, 0) for m in (1, 2, 5)] + [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200]',
+    '    step = next((s for s in steps + [86400 * m * 10 ** k for k in range(5) for m in (1, 2, 5)] if s * room >= hi - lo), 60)',
+    '    axis.set_major_locator(plt.MultipleLocator(step))',
+    '    axis.set_major_formatter(clock)']
+CLOCK_LEVELS_CODE = [
+    'def clock_levels(z, n=15):   # the contours the page shows of times: at round ones, the step at least (max - min)/15',
+    '    lo, hi = np.nanmin(z), np.nanmax(z)',
+    '    steps = [m * 10.0 ** k for k in range(-6, 0) for m in (1, 2, 5)] + [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200]',
+    '    step = next(s for s in steps + [86400 * m * 10 ** k for k in range(5) for m in (1, 2, 5)] if s >= (hi - lo) / n)',
+    '    return np.arange(np.ceil(lo / step), np.floor(hi / step) + 1) * step']
+WHEN_CODE = [
+    'def when(s, digits=0):',
+    '    """A statistic of times, such as a mean, as a time: rounded, below 100 seconds to three digits."""',
+    '    if 0 < abs(s) < 100:',
+    '        digits = min(6, max(digits, 2 - int(np.floor(np.log10(abs(s))))))',
+    '    return clock(round(float(s), digits)) if np.isfinite(s) else "."']
+
+
+def when_call(value, *formats):
+    """The Python that writes a statistic (value, Python too) of columns of
+    times with these formats: a digit finer than they show their times."""
+    return f'when({value}, {max(0 if (f or {}).get("short") else 1 + int((f or {}).get("digits") or 0) for f in formats)})'
 
 
 def finite(x):

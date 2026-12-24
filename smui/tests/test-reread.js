@@ -48,6 +48,16 @@ const ids = (t) => t.columns.map((c) => c.id);
 const LOG = 'time,level,site\n1,4.5,north\n2,4.7,south\n3,4.4,north\n';
 const MORE = `${LOG}4,5.1,west\n5,5.0,north\n`;
 
+/* ---- times of day: the format that they are read with ------------------------------- */
+{
+  const t = read('t,x\n08:30,1\n09:00,2\n'), u = read('t,x\n08:30,1\n09:00,2\n');
+  u.col('t').format = { kind: 'time', digits: 1 };
+  const next = 't,x\n08:30,1\n09:00:15,2\n';
+  t.takeFrom(read(next));
+  u.takeFrom(read(next));
+  check('times that have seconds now show them, unless another format was set', [cols(t).t, t.col('t').format, u.col('t').format], [[30600, 32415], { kind: 'time', digits: 0 }, { kind: 'time', digits: 1 }]);
+}
+
 /* ---- the cells, and the columns they stand in ------------------------------------ */
 {
   const t = read(LOG), was = ids(t);

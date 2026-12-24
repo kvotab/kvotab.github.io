@@ -20,7 +20,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { withCode } = SM.report;
+  const { withCode, asIn, axesIn } = SM.report;
   const { isMissing } = SM.table;
 
   const MORE = { label: 'Multiple Imputation', id: 'help-p-mi' };
@@ -178,7 +178,7 @@
     for (const r of res.rows) { if (missing.has(r)) continue; const v = c.values[r]; if (typeof v === 'number' && Number.isFinite(v)) { obs.push(v); obsRows.push(r); } }
     const drawn = [], drawnRows = [];
     for (const d of imp.draws) d.forEach((v, k) => { drawn.push(v); drawnRows.push(imp.rows[k]); });
-    return { obs, obsRows, drawn, drawnRows, b: SM.report.niceBins(obs.concat(drawn)) };
+    return { obs, obsRows, drawn, drawnRows, b: SM.report.niceBins(obs.concat(drawn), null, c) };
   }
 
   function densityPlot(ctx, res, imp, c) {
@@ -193,7 +193,7 @@
     const O = bars(obs, obsRows), I = bars(drawn, drawnRows);
     const x = Array.from({ length: nb }, (_, j) => b.start + (j + 0.5) * b.size);
     const so = 1 / (Math.max(1, obs.length) * b.size), si = 1 / (Math.max(1, drawn.length) * b.size);
-    const range = (j) => `${fmt(b.start + j * b.size, { sig: 4 })} to ${fmt(b.start + (j + 1) * b.size, { sig: 4 })}`;
+    const range = (j) => `${asIn(c, b.start + j * b.size, { sig: 4 })} to ${asIn(c, b.start + (j + 1) * b.size, { sig: 4 })}`;
     const trace = (B, s, name, color, n) => ({
       type: 'bar', x, y: B.counts.map((v) => v * s), width: b.size, rows: B.members, rowsScale: s, name: `${name} (${n})`,
       marker: { color, opacity: 0.55, line: { color: C.surface, width: 1 } },
@@ -240,10 +240,10 @@
     if (res.trace.burnin > 0) shapes.push({ type: 'rect', xref: 'x', yref: 'paper', x0: 0.5, x1: res.trace.burnin + 0.5, y0: 0, y1: 1, fillcolor: C.muted, opacity: 0.1, line: { width: 0 }, layer: 'below' });
     return ctx.plot(traces, {
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, shapes,
-      annotations: [{ xref: 'paper', yref: 'y', x: 1, y: om, xanchor: 'right', yanchor: 'bottom', showarrow: false, text: `observed mean ${fmt(om, { sig: 4 })}`, font: { size: 10, color: C.muted } },
+      annotations: [{ xref: 'paper', yref: 'y', x: 1, y: om, xanchor: 'right', yanchor: 'bottom', showarrow: false, text: `observed mean ${asIn(c, om, { sig: 4 })}`, font: { size: 10, color: C.muted } },
         ...(res.trace.burnin > 0 ? [{ xref: 'x', yref: 'paper', x: 1, y: 1, xanchor: 'left', yanchor: 'top', showarrow: false, text: 'burn-in', font: { size: 10, color: C.muted } }] : [])],
       xaxis: { title: { text: 'Cycle' }, range: [0.5, Math.max(2, means.length) + 0.5] }, yaxis: { title: { text: `Mean of imputed ${esc(c.name)}${cat ? ' (codes)' : ''}` } }, margin: { l: 60, r: 10, t: 30, b: 42 },
-    }, { width: 430, height: 270, title: `${c.name} trace`, select: false });
+    }, { width: 430, height: 270, title: `${c.name} trace`, select: false, ...axesIn(cat ? null : c, 'yaxis') });
   }
 
   async function diagnosticsOutline(ctx, res) {

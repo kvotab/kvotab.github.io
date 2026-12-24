@@ -13,8 +13,10 @@
    of units; numbers (decimal mark, digits in threes, percent, exponents,
    minus signs), codes that are no quantity, marks for missing ones; dates
    (each order, months by name in English and Swedish, times, days that do
-   not exist, both orders possible); rows of a sheet; a text column made
-   numeric; every choice; and what the remarks say.
+   not exist, both orders possible); times of day (hours and minutes, with
+   seconds, am and pm, lengths of time, what may be minutes and seconds);
+   rows of a sheet; a text column made numeric; every choice; and what the
+   remarks say.
 
    Every text here is made up.
 
@@ -212,6 +214,40 @@ check('an order chosen leaves a column written another way alone', read('d,v\n20
 check('versions and numbers with points are no dates', [col(['1.2.3', '1.2.4'])[0], col(['10.5', '11.5'])[0], col(['1-2', '3-4'])[0]], ['text', 'number', 'text']);
 check('one date by itself: read when it can be only one', [R.date('31/12/2025'), R.date('2025-12-31'), Number.isNaN(R.date('01/02/2025')), R.date('01/02/2025', 'mdy'), Number.isNaN(R.date('x')), Number.isNaN(R.date(null))], [D31, D31, true, day(2025, 1, 2), true, true]);
 
+/* ---- times of day ------------------------------------------------------------------------------------------ */
+const hm = (h, mi = 0, s = 0) => 3600 * h + 60 * mi + s;
+const clock = (list, opts) => { const c = R.column(list, opts); return c && c.values ? [c.format, ...c.values] : c; };
+const SHORT = { kind: 'time', short: true };
+check('hours and minutes are seconds after midnight', clock(['08:30', '9:15', '23:59', '0:00', '24:00']), [SHORT, hm(8, 30), hm(9, 15), hm(23, 59), 0, hm(24)]);
+check('... with seconds, and as many decimals of them as the texts have', [clock(['08:30:15', '09:00:00']), clock(['08:30:15.5', '09:00:00,25'])], [[{ kind: 'time', digits: 0 }, hm(8, 30, 15), hm(9)], [{ kind: 'time', digits: 2 }, hm(8, 30, 15.5), hm(9, 0, 0.25)]]);
+check('... am and pm: noon and midnight', clock(['8:30 am', '12:00 PM', '12:00 a.m.', '11:59 p.m.']), [SHORT, hm(8, 30), hm(12), 0, hm(23, 59)]);
+check('... a length of time, with its seconds: past 24 hours, before midnight', clock(['25:30:00', '-00:30:00', '−100:00:01', '+01:00:00']), [{ kind: 'time', digits: 0 }, hm(25, 30), -hm(0, 30), -hm(100, 0, 1), hm(1)]);
+check('no times: too many minutes or seconds, the 13th hour of the afternoon, a sign without seconds, words, other numbers', ['08:60', '08:30:61', '13:30 pm', '0:30 am', '-08:30', '8h30', '08:30 x', '8:5', '12:345'].map((x) => R.column([x])), new Array(9).fill(null));
+check('missing cells and marks for none', [clock(['08:30', '', 'NA', '-', '09:00']), R.column(['08:30', '-']).note], [[SHORT, hm(8, 30), null, null, null, hm(9)], '1 cell with - is missing']);
+check('a time among numbers, dates or words is text', [R.column(['08:30', '5']), R.column(['5', '08:30']), R.column(['08:30', '2025-12-31']), R.column(['2025-12-31', '08:30']), R.column(['08:30', 'noon'])], new Array(5).fill(null));
+check('1:10 and 2:30 alone may be hours and minutes, or minutes and seconds', clock(['1:10', '2:30']), { either: ['hm', 'ms'], of: 'times', sample: '1:10' });
+check('... unless one cell of the column is a clock\'s', [clock(['1:10', '10:30'])[0], clock(['1:10', '2:30 pm'])[2], clock(['1:10', '2:30:00'])[1]], [SHORT, hm(14, 30), hm(1, 10)]);
+check('45:30 is no hour of the day: either too, whatever stands beside it', clock(['12:15', '45:30']), { either: ['hm', 'ms'], of: 'times', sample: '45:30' });
+check('... by choice', [clock(['1:10', '45:30'], { times: 'hm' }), clock(['1:10', '45:30'], { times: 'ms' })], [[SHORT, hm(1, 10), hm(45, 30)], [{ kind: 'time', digits: 0 }, 70, 45 * 60 + 30]]);
+{
+  const r = R.table('ratio;when\n1:10;08:30\n1:20;09:00\n1:50;10:15');
+  check('a file: times in a column of their own, and what may be a ratio stays text, with a word on it', [cols(r), r.remarks],
+    [{ ratio: ['text', '1:10', '1:20', '1:50'], when: ['time', hm(8, 30), hm(9), hm(10, 15)] }, ['column ratio: 1:10 can be read as hours and minutes or as minutes and seconds, so it stays text (Cols > Column Info makes times of it)']]);
+}
+check('dates and times left as texts by choice', read('d,t\n2025-12-31,08:30', { dates: 'text' }), { d: ['text', '2025-12-31'], t: ['text', '08:30'] });
+check('a first row of times over times is data, and over numbers names (a column for each hour)', [cols(R.table('08:30\n09:00\n09:30')), names('site,08:00,12:00\na,1.5,2\nb,1,3')], [{ 'Column 1': ['time', hm(8, 30), hm(9), hm(9, 30)] }, ['site', '08:00', '12:00']]);
+check('a row of units over times', names('t,v\nhh:mm,m\n08:30,1\n09:00,2'), ['t (hh:mm)', 'v (m)']);
+check('one time a line is one column, with a decimal comma too', cols(R.table('t\n08:30:15,5\n08:30:16,5')), { t: ['time', hm(8, 30, 15.5), hm(8, 30, 16.5)] });
+check('a log with blanks between its cells: the day and the time apart', read('date time v\n2025-12-31 08:30:00 1.5\n2025-12-31 08:31:00 2'), { date: ['date', D31, D31], time: ['time', hm(8, 30), hm(8, 31)], v: ['number', 1.5, 2] });
+check('one time by itself: 8:30 is half past eight; 45:30 and a number are none', [R.time('8:30'), R.time(' 08:30:15,5 '), R.time('8:30 PM'), R.time('24:00'), ...['45:30', '24:30', '8.30', '830', '', null, 'x'].map((x) => Number.isNaN(R.time(x)))], [hm(8, 30), hm(8, 30, 15.5), hm(20, 30), 86400, ...new Array(7).fill(true)]);
+{
+  // what files get (SM.util.timeText) is read back as the same number
+  const r = SM.util.rng('times');
+  const v = [0, 30600, 30600.1 + 0.2, 1 / 3, -1800, 1e-9, 123456789.125, 0.1 + 0.2];
+  for (let i = 0; i < 20000; i++) v.push((r.u() - 0.3) * 10 ** r.int(-9, 8));
+  check('a time written with all its digits is read back as the same number', v.filter((x) => R.time(SM.util.timeText(x)) !== x), []);
+}
+
 /* ---- rows of a sheet --------------------------------------------------------------------------------------- */
 const sheet = (rows, opts) => R.fromRows(rows, { sheet: true, decimal: 'each', ...opts });
 {
@@ -235,6 +271,9 @@ check('dates, where most of the cells are dates', (({ values, left, format, orde
 check('dates in two orders: both are offered, with a sample', loose(['01/02/2025', 'x']), { either: ['dmy', 'mdy'], of: 'dates', sample: '01/02/2025' });
 check('... and read in the one chosen', [...loose(['01/02/2025', 'x'], { dates: 'mdy' }).values], [day(2025, 1, 2), null]);
 check('1,234 alone: both are offered', [loose(['1,234', '5,678']), [...loose(['1,234', '5,678'], { decimal: 'comma' }).values]], [{ either: ['point', 'comma'], of: 'decimal', sample: '1,234' }, [1.234, 5.678]]);
+check('times, where most of the cells are times', (({ values, left, format }) => [[...values], left, format])(loose(['08:30', '9:15', 'late', null, '5'])), [[30600, 33300, null, null, null], 2, { kind: 'time', short: true }]);
+check('... in two ways: both are offered, and read in the one chosen', [loose(['1:10', '2:30', 'x']), [...loose(['1:10', '2:30', 'x'], { times: 'ms' }).values]], [{ either: ['hm', 'ms'], of: 'times', sample: '1:10' }, [70, 150, null]]);
+check('... among dates, the kind that most are', [loose(['08:30', '2025-12-31', '2025-12-30']).format.kind, loose(['08:30', '09:30', '2025-12-30']).format.kind, loose(['08:30', '2025-12-30']).left], ['date', 'time', 1]);
 check('nothing to read', [R.column(['a', 'b'], { loose: true }), R.column(['', null], { loose: true })], [null, null]);
 {
   const t = new SM.Table({ name: 't', columns: [{ name: 'd', dataType: 'character', values: ['31/12/2025', '01/02/2025', null, 'x'] }, { name: 'n', dataType: 'character', values: ['1,5', '2,5', '999', null], missingCodes: ['999'] }] });
@@ -243,10 +282,29 @@ check('nothing to read', [R.column(['a', 'b'], { loose: true }), R.column(['', n
   check('SM.Table.setType makes dates of them, and says how many were none', [d.dataType, d.format, d.modelingType, [...d.values], got.left], ['numeric', { kind: 'date' }, 'continuous', [D31, D1, null, null], 1]);
   t.setType('d', { dataType: 'character' });
   check('... and back to text as they were shown', [d.dataType, d.format, d.values], ['character', null, ['2025-12-31', '2025-02-01', null, null]]);
+  t.setMissingCodes('d', ['2025-02-01']);
+  t.setValueLabels('d', [['2025-12-31', 'the last']]);
+  t.setType('d', { dataType: 'numeric' });
+  check('... a missing value code and a labelled value of a date go with it', [d.missingCodes, SM.table.labelPairs(d), [...d.values]], [[D1], [[D31, 'the last']], [D31, null, null, null]]);
+  t.setType('d', { dataType: 'character' });
+  check('... to text too', [d.missingCodes, SM.table.labelPairs(d), t.storedValues('d')], [['2025-02-01'], [['2025-12-31', 'the last']], ['2025-12-31', '2025-02-01', null, null]]);
   t.setType('n', { dataType: 'numeric' });
   check('a missing value code stays one', [[...t.col('n').values], t.col('n').missingCodes, t.stored(2, 'n')], [[1.5, 2.5, null, null], [999], 999]);
   const u = new SM.Table({ name: 'u', columns: [{ name: 'd', dataType: 'character', values: ['01/02/2025'] }] });
   check('dates in two orders change nothing until one is chosen', [u.setType('d', { dataType: 'numeric' }).either, u.col('d').dataType, u.setType('d', { dataType: 'numeric', dates: 'dmy' }).left, [...u.col('d').values]], [['dmy', 'mdy'], 'character', 0, [D1]]);
+}
+
+{
+  const t = new SM.Table({ name: 't', columns: [{ name: 't', dataType: 'character', values: ['08:30', '9:15', '00:00', 'x', null], missingCodes: ['00:00'], valueLabels: { '9:15': 'late' } }] }), c = t.col('t');
+  t.setType('t', { dataType: 'numeric', modelingType: 'continuous' });
+  check('times, with their missing value code and their label', [c.dataType, c.format, [...c.values], t.storedValues('t').slice(0, 3), c.missingCodes, SM.table.labelPairs(c)],
+    ['numeric', { kind: 'time', short: true }, [30600, 33300, null, null, null], [30600, 33300, 0], [0], [[33300, 'late']]]);
+  t.setCell(0, 't', 30615);
+  t.setCell(3, 't', -1800);
+  t.setType('t', { dataType: 'character' });
+  check('... and back to text as they were shown, with a plain minus sign', [c.dataType, c.format, t.storedValues('t'), c.missingCodes, SM.table.labelPairs(c)], ['character', null, ['08:30', '09:15', '00:00', '-00:30', null], ['00:00'], [['09:15', 'late']]]);
+  const u = new SM.Table({ name: 'u', columns: [{ name: 't', dataType: 'character', values: ['1:10', '2:30'] }] });
+  check('times in two ways change nothing until one is chosen', [u.setType('t', { dataType: 'numeric' }).either, u.col('t').dataType, u.setType('t', { dataType: 'numeric', times: 'ms' }).left, [...u.col('t').values]], [['hm', 'ms'], 'character', 0, [70, 150]]);
 }
 
 /* ---- nothing, and much ------------------------------------------------------------------------------------------------ */

@@ -1532,7 +1532,7 @@
     const kids = new Map(g.children.map((c) => [nodes[c].name, nodes[c]]));
     const pt = g.pandas.type;
     const cols = pt === 'frame_table' || pt === 'series_table' ? await pandasTable(io, nodes, g, kids, skipped) : await pandasFixed(io, g, kids, skipped);
-    for (const c of cols) { c.notes = c.notes || `${g.path} (pandas)`; c._origin = g.path; const nm = c.name; c._alt = (p) => `${p}.${nm}`; }
+    for (const c of cols) { c.notes = `${g.path} (pandas)${c.notes ? `: ${c.notes}` : ''}`; c._origin = g.path; const nm = c.name; c._alt = (p) => `${p}.${nm}`; }
     return cols;
   }
 
@@ -1570,7 +1570,8 @@
   }
 
   /* One column from a fixed-format array: numbers, text, datetimes
-     (value_type datetime64[unit]) or a pickled object array. */
+     (value_type datetime64[unit]), lengths of time (timedelta64[unit]) or a
+     pickled object array. */
   async function pandasArray(io, n, name, skipped, kind = null) {
     const vt = typeof n.attrs.value_type === 'string' ? n.attrs.value_type : '';
     if (n.md && n.md.type === T.VLEN) {
@@ -1581,13 +1582,15 @@
     if (!leaf) { skipped.push(`${n.path}: ${n.why || 'not read'}`); return { name, dataType: 'numeric', values: new Float64Array(n.shape ? prod(n.shape) : 0).fill(NaN) }; }
     const { values } = await leafValues(io, n, leaf, prod(n.shape));
     if (/^datetime64/.test(vt) || kind === 'datetime64') return datetimeColumn(name, values, vt || 'datetime64[ns]');
+    if (LENGTHS.test(vt) || LENGTHS.test(kind)) return lengthColumn(name, values, LENGTHS.test(vt) ? vt : kind);
     if (leaf.kind === 'text') return { name, dataType: 'character', values };
     return { name, dataType: 'numeric', values };
   }
 
+  const unitIn = (vt) => (/\[(\w+)/.exec(vt) || [])[1] || 'ns';
+
   function datetimeColumn(name, values, vt) {
-    const unit = (/\[(\w+)/.exec(vt) || [])[1] || 'ns';
-    const per = { ns: 1e-6, us: 1e-3, ms: 1, s: 1000, m: 60000, h: 3600000, D: 86400000 }[unit] || 1e-6;
+    const per = { ns: 1e-6, us: 1e-3, ms: 1, s: 1000, m: 60000, h: 3600000, D: 86400000 }[unitIn(vt)] || 1e-6;
     const out = new Float64Array(values.length);
     for (let i = 0; i < values.length; i++) {
       const v = values[i];
@@ -1595,6 +1598,25 @@
       out[i] = v <= -9223372036854775000 || !Number.isFinite(v) ? NaN : Math.round(v * per);
     }
     return { name, dataType: 'numeric', values: out, format: { kind: wholeDays(out) ? 'date' : 'datetime' } };
+  }
+
+  /* pandas' lengths of time, as seconds: shown as times (hh:mm, or with the
+     seconds, and up to three decimals of them) when one of them is a minute
+     or longer; else they are plain seconds (0.25). */
+  const LENGTHS = /^timedelta64/;
+
+  function lengthColumn(name, values, vt) {
+    const one = { ns: 1e9, us: 1e6, ms: 1e3, s: 1, m: 1 / 60, h: 1 / 3600, D: 1 / 86400 }[unitIn(vt)] || 1e9;   // how many of the unit a second has
+    const out = new Float64Array(values.length);
+    let digits = -1, long = false;                // (-1: whole minutes)
+    for (let i = 0; i < values.length; i++) {
+      const v = values[i];
+      out[i] = v <= -9223372036854775000 || !Number.isFinite(v) ? NaN : one < 1 ? v * Math.round(1 / one) : v / one;
+      const us = Math.round(Math.abs(out[i]) * 1e6);
+      if (us >= 6e7) long = true;
+      if (us % 6e7) digits = Math.max(digits, us % 1e6 === 0 ? 0 : us % 1e5 === 0 ? 1 : us % 1e4 === 0 ? 2 : 3);
+    }
+    return { name, dataType: 'numeric', values: out, ...(long ? { format: digits < 0 ? { kind: 'time', short: true } : { kind: 'time', digits } } : { notes: 'a duration, in seconds' }) };
   }
 
   /* A fixed-format object block: one element, a pickle of the block's
@@ -1651,6 +1673,7 @@
       const col = leaf.kind === 'text' ? new Array(rows) : new Float64Array(rows);
       for (let i = 0; i < rows; i++) col[i] = values[at(i, j)];
       if (/^datetime64/.test(vt)) return datetimeColumn(nm, col, vt);
+      if (LENGTHS.test(vt)) return lengthColumn(nm, col, vt);
       if (vn.md.type === T.BITFIELD || /^bool/.test(vt)) return { name: nm, dataType: 'numeric', modelingType: 'nominal', values: col, valueLabels: [[0, 'False'], [1, 'True']] };
       return leaf.kind === 'text' ? { name: nm, dataType: 'character', values: col } : { name: nm, dataType: 'numeric', values: col };
     });
@@ -1680,6 +1703,7 @@
       if (range) for (let i = 0; i < size && range; i++) if (idx[i] !== i) range = false;
       if (!range) {
         if (/^datetime64/.test(kind)) cols.push(datetimeColumn('index', idx, kind));
+        else if (LENGTHS.test(kind)) cols.push(lengthColumn('index', idx, kind));
         else if (idx instanceof Float64Array) cols.push({ name: 'index', dataType: 'numeric', values: idx });
         else cols.push({ name: 'index', dataType: 'character', values: idx.map((v) => (v === nanRep ? null : v)) });
       }
@@ -1709,6 +1733,7 @@
         cols.push(text ? { name: nm, dataType: 'character', values: values.map((x) => (x == null ? null : String(x))), valueOrder: cats.map(String), modelingType: ordered ? 'ordinal' : 'nominal' }
           : { name: nm, dataType: 'numeric', values: Float64Array.from(values, (x) => (x == null ? NaN : Number(x))), modelingType: ordered ? 'ordinal' : 'nominal' });
       } else if (/^datetime64/.test(dtype)) cols.push(datetimeColumn(nm, v, dtype));
+      else if (LENGTHS.test(dtype)) cols.push(lengthColumn(nm, v, dtype));
       else if (/^bool/.test(dtype)) cols.push({ name: nm, dataType: 'numeric', modelingType: 'nominal', values: v, valueLabels: [[0, 'False'], [1, 'True']] });
       else if (!(v instanceof Float64Array)) cols.push({ name: nm, dataType: 'character', values: v.map((x) => (x === nanRep ? null : x)) });
       else cols.push({ name: nm, dataType: 'numeric', values: v });

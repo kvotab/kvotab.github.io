@@ -145,6 +145,9 @@
     return parts.join(' ');
   }
 
+  // The measures' columns, those in the units of a continuous response as its values are written.
+  const inUnits = (S, cols) => SM.predict.inUnits(S.r.kind === 'continuous' ? S.yc : null, cols);
+
   /* ======================================================================
      SUMMARY ACROSS THE MODELS
      ====================================================================== */
@@ -180,7 +183,7 @@
     for (const set of r.shown_sets) cols.push(...measureCols(r, set, all, (k) => !r.summary.includes(k)));
     const rows = r.order.map((key) => rowOf(r.methods.find((m) => m.key === key), r.shown_sets, all));
     const toggle = (row) => { const cur = selectedOf(ctx, S); ctx.set('selected', cur.includes(row.key) ? cur.filter((k) => k !== row.key) : [...cur, row.key]); };
-    ob.add(wide(ctx.rt({ columns: cols, rows }, { key: 'summary', onRow: (row) => { if (r.methods.find((m) => m.key === row.key).measures) toggle(row); }, cellClass: bestClass(S, sel) })));
+    ob.add(wide(ctx.rt({ columns: inUnits(S, cols), rows }, { key: 'summary', onRow: (row) => { if (r.methods.find((m) => m.key === row.key).measures) toggle(row); }, cellClass: bestClass(S, sel) })));
     const btn = (label, action, disabled = false) => { const b = el('button', { type: 'button', class: 'sm-btn small', text: label, 'data-noexport': '' }); b.disabled = disabled; b.addEventListener('click', action); return b; };
     ob.add(el('div', { class: 'sm-mm-actions', 'data-noexport': '' },
       btn('Select Dominant', () => ctx.set('selected', r.dominant.slice())),
@@ -223,7 +226,7 @@
     const best = new Map(r.methods.filter((m) => keys.includes(m.key) && m.measures).map((m) => [m.key, m]));
     const rows = [...e.rows.map((q) => ({ key: q.method, method: q.method, ...Object.fromEntries(sets.flatMap((st) => all.map((k) => [`${st}|${k}`, q.measures[st] ? q.measures[st][k] : null]))) })),
       ...keys.map((k) => rowOf(best.get(k), sets, all))];
-    ob.add(wide(ctx.rt({ columns: cols, rows }, { key: 'ensemble', sortable: false })),
+    ob.add(wide(ctx.rt({ columns: inUnits(S, cols), rows }, { key: 'ensemble', sortable: false })),
       ctx.rt({ columns: [{ key: 'method', label: 'Method', fmt: 'text' }, { key: 'weight', label: 'Stacking Weight', digits: 4 }], rows: e.weights }, { key: 'ensweights', sortable: false }),
       ctx.note(`Average of Selected: every row's ${r.kind === 'categorical' ? 'probabilities' : 'prediction'} the mean of the ${keys.length} selected methods' (each fitted as in the Summary). Stacked: their weighted mean, the weights (0 or more, adding to 1) those that best predict ${e.how}: each method's out-of-fold predictions, so that the weights are judged on rows the methods did not see. The selected methods follow, for comparison. Not in JMP.`),
       ctx.code(e.code));
@@ -239,7 +242,7 @@
       const ob = ctx.outline(set, { key: `set:${set}`, info: 'p:manymodels:sets', closed: set === 'Training' && r.sets.length > 1 });
       const cols = [{ key: 'method', label: 'Method', fmt: 'text' }, ...keys.map((k) => ({ key: `${set}|${k}`, label: MEASURE_LABEL[k] || k, digits: k === 'n' ? null : 4, hidden: optional.has(k) }))];
       const rows = r.order.map((key) => rowOf(r.methods.find((m) => m.key === key), [set], keys)).filter((x) => r.methods.find((m) => m.key === x.key).measures);
-      ob.add(wide(ctx.rt({ columns: cols, rows }, { key: `set:${set}`, cellClass: bestClass(S, sel) })));
+      ob.add(wide(ctx.rt({ columns: inUnits(S, cols), rows }, { key: `set:${set}`, cellClass: bestClass(S, sel) })));
     }
   }
 
@@ -254,7 +257,7 @@
     for (const k of keys) cols.push({ key: `m|${k}`, label: MEASURE_LABEL[k], digits: 4, hidden: optional.has(k) }, { key: `s|${k}`, label: `Std Dev ${MEASURE_LABEL[k]}`, digits: 4, hidden: true });
     const rows = ok.map((m) => ({ key: m.key, method: m.label, ...Object.fromEntries(keys.flatMap((k) => [[`m|${k}`, m.measures[CV][k]], [`s|${k}`, m.cv.sd[k]]])) }));
     const sel = selectedOf(ctx, S);
-    ob.add(wide(ctx.rt({ columns: cols, rows }, { key: 'cv', cellClass: (row, c) => {
+    ob.add(wide(ctx.rt({ columns: inUnits(S, cols), rows }, { key: 'cv', cellClass: (row, c) => {
       const cls = [];
       if (c.key.startsWith('m|') && ((r.best[CV] || {})[c.key.slice(2)] || []).includes(row.key)) cls.push('sm-mm-best');
       if (sel.includes(row.key)) cls.push('sm-mm-sel');
@@ -263,7 +266,7 @@
     const fo = ctx.outline('Crossvalidation Folds', { parent: ob, key: 'cvfolds', closed: true });
     const fcols = [{ key: 'method', label: 'Method', fmt: 'text' }, { key: 'repeat', label: 'Repeat', fmt: 'int' }, { key: 'fold', label: 'Fold', fmt: 'int' }, ...keys.map((k) => ({ key: k, label: MEASURE_LABEL[k], digits: 4 })), { key: 'n', label: 'N' }];
     const frows = ok.flatMap((m) => m.cv.folds.map((f) => ({ method: m.label, ...f, repeat: f.repeat + 1, fold: f.fold + 1 })));
-    fo.add(wide(ctx.rt({ columns: fcols, rows: frows }, { key: 'cvfolds', maxRows: 400 })));
+    fo.add(wide(ctx.rt({ columns: inUnits(S, fcols), rows: frows }, { key: 'cvfolds', maxRows: 400 })));
   }
 
   /* ---- Method Details ------------------------------------------------------------------------ */
@@ -351,7 +354,7 @@
         { type, mode: 'markers', x: xs, y: ys, rows: idx.map((i) => res.rows[i]), marker: { size: n > 1500 ? 3 : 4.5 }, name: T(labelIn(S, key)) },
         { type: 'scatter', mode: 'lines', x: [lo, hi], y: [lo, hi], line: { color: muted, dash: 'dot', width: 1 }, hoverinfo: 'skip', showlegend: false },
       ], { title: { text: T(labelIn(S, key)), font: { size: 11 } }, margin: { l: 46, r: 8, t: 26, b: 36 }, xaxis: { title: { text: 'Predicted', font: { size: 10 } } }, yaxis: { title: { text: 'Actual', font: { size: 10 } } } },
-      { width: 250, height: 235, title: `Actual by predicted ${labelIn(S, key)} ${set}` }, (r.plots || {}).head_code, ((r.plots || {}).abp || {})[key]);
+      { width: 250, height: 235, title: `Actual by predicted ${labelIn(S, key)} ${set}`, ...SM.report.axesIn(S.yc, 'xaxis', 'yaxis') }, (r.plots || {}).head_code, ((r.plots || {}).abp || {})[key]);
     });
     ob.add(ctx.row(...plots), ctx.note(`${set} rows${set === CV ? ', each predicted by the model fitted without its fold (first repeat)' : ''}: the actual ${S.yc.name} against each method's prediction; points on the dotted line are predicted exactly. Drag over points to select their rows; Set (red triangle) shows another set.`));
   }

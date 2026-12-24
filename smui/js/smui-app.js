@@ -1103,7 +1103,7 @@
         title: 'New Column', info: 'cols:new',
         fields: [
           { key: 'name', label: 'Column name', value: t.uniqueName('Column'), help: 'The heading of the column and its name in launch dialogs and formulas. A name the table already has gets a number added.' },
-          { key: 'dataType', label: 'Data type', type: 'select', value: 'numeric', choices: [['numeric', 'Numeric'], ['character', 'Character']], help: 'What the cells hold: Numeric for numbers (and dates, which are numbers underneath), Character for text. A character column is ordinal or nominal.' },
+          { key: 'dataType', label: 'Data type', type: 'select', value: 'numeric', choices: [['numeric', 'Numeric'], ['character', 'Character']], help: 'What the cells hold: Numeric for numbers (and dates and times, which are numbers underneath), Character for text. A character column is ordinal or nominal.' },
           { key: 'modelingType', label: 'Modeling type', type: 'select', value: 'continuous', choices: [['continuous', 'Continuous'], ['ordinal', 'Ordinal'], ['nominal', 'Nominal']], help: 'How analyses treat the values: Continuous as numbers on a scale, Ordinal as ordered categories, Nominal as unordered categories. Click the icon in the Columns panel to change it later.' },
           { key: 'init', label: 'Initial values', type: 'select', value: 'missing', choices: [['missing', 'Missing'], ['constant', 'Constant'], ['sequence', 'Sequence 1, 2, 3…'], ['random', 'Random normal (0, 1)'], ['uniform', 'Random uniform (0, 1)']], help: 'What the rows start with: missing values, the same value in every row (the Constant below), the row numbers, or random draws, normal with mean 0 and standard deviation 1, or uniform between 0 and 1 (a new draw each time).' },
           { key: 'constant', label: 'Constant', value: '', help: 'The value of every row when Initial values is Constant: a number for a numeric column, any text for a character one. Not used otherwise.' },
@@ -1153,16 +1153,35 @@
       dtype.value = c.dataType;
       const mtype = el('select', null, ...['continuous', 'ordinal', 'nominal'].map((m) => el('option', { value: m, text: TYPE_LABEL[m] })));
       mtype.value = c.modelingType;
-      const fkind = el('select', null, ...[['best', 'Best'], ['fixed', 'Fixed decimals'], ['percent', 'Percent'], ['date', 'Date (yyyy-mm-dd)'], ['datetime', 'Date and time']].map(([v, l]) => el('option', { value: v, text: l })));
-      fkind.value = (c.format && c.format.kind) || 'best';
-      const digits = el('input', { type: 'text', inputmode: 'numeric', size: 4, 'aria-label': 'Decimals', value: c.format && c.format.digits != null ? String(c.format.digits) : '2' });
+      const fkind = el('select', null, ...FORMATS.map(([v, l]) => el('option', { value: v, text: l })));
+      const decimals = () => { digits.disabled = !['fixed', 'time'].includes(fkind.value); };       // (the other formats have none)
+      const showFormat = (f) => { fkind.value = formatKey(f); digits.value = f && f.digits != null ? String(f.digits) : fkind.value === 'time' ? '0' : '2'; decimals(); };
+      const digits = el('input', { type: 'text', inputmode: 'numeric', size: 4, 'aria-label': 'Decimals' });
+      showFormat(c.format);
+      // Dates and times are numbers: which, and what the first of the column's is as one, where the column gets such a format here.
+      const formatNote = el('div', { class: 'sm-ob-note sm-typenote', role: 'status', hidden: true });
+      const sayFormat = () => {
+        const f = formatOf(fkind.value, digits.value), clock = SM.util.isTime(f), day = !!f && /date/.test(f.kind), i = c.isNumeric ? c.values.findIndex((v) => !SM.table.isMissing(v)) : -1;
+        formatNote.hidden = !(clock || day) || i < 0 || dtype.value !== c.dataType || (clock ? SM.util.isTime(c.format) : was.date);
+        if (formatNote.hidden) return;
+        const x = { isNumeric: true, format: f }, first = SM.grid.valueText({ isNumeric: true, format: null }, c.values[i]);
+        formatNote.textContent = clock && was.date ? `A date holds the milliseconds since 1970, a time the seconds after midnight. The time of day of these dates is a column of its own: Cols > New Column, with the formula Time Of Day(${SM.formula.refText(c.name)}).`
+          : `${clock ? 'A time is a number of seconds after midnight' : 'A date is a number of milliseconds since 1970'}: the first here, ${first}, is shown as ${SM.grid.valueText(x, c.values[i])}.`;
+      };
+      let ownDigits = false;             // whether the decimals are as they were typed here
+      digits.addEventListener('input', () => { ownDigits = true; sayFormat(); });
+      fkind.addEventListener('change', () => {
+        if (!ownDigits) digits.value = fkind.value === 'time' ? String((c.isNumeric && SM.util.timeFormat(c.values).digits) || 0) : c.format && c.format.digits != null && fkind.value === c.format.kind ? String(c.format.digits) : '2';
+        decimals();
+        sayFormat();
+      });
       // Another data type: what becomes of the cells, before it is done. A
       // text that can be read in two ways (01/02/2025; 1,234) is asked about.
       const typeSays = el('span', { role: 'status' }), typeAsk = el('select', { 'aria-label': 'How the texts are read', hidden: true });
       const typeNote = el('div', { class: 'sm-ob-note sm-typenote', hidden: true }, typeSays, typeAsk);
-      const was = { mtype: c.modelingType, fkind: (c.format && c.format.kind) || 'best' };
+      const was = { mtype: c.modelingType, date: !!(c.format && /date/.test(c.format.kind || '')) };
       let reading = null;                 // how the texts are read: SM.table.numbersOf
-      const wayOf = (r) => (r && typeAsk.value ? (typeAsk.dataset.of === 'dates' ? { dates: typeAsk.value } : { decimal: typeAsk.value }) : {});
+      const wayOf = (r) => (r && typeAsk.value ? { [typeAsk.dataset.of]: typeAsk.value } : {});       // (dates, times or decimal)
       const readTexts = () => {
         const texts = t.storedValues(c);
         const way = wayOf(reading);
@@ -1170,18 +1189,18 @@
         if (reading.either) {
           const { either, of, sample } = reading;
           typeAsk.dataset.of = of;
-          typeAsk.replaceChildren(el('option', { value: '', text: 'Choose…' }), ...either.map((k) => el('option', { value: k, text: of === 'dates' ? SM.readText.DATE_WORD[k] : `${SM.readText.number(sample, k)}` })));
+          typeAsk.replaceChildren(el('option', { value: '', text: 'Choose…' }), ...either.map((k) => el('option', { value: k, text: of === 'dates' ? SM.readText.DATE_WORD[k] : of === 'times' ? SM.readText.TIME_WORD[k] : `${SM.readText.number(sample, k)}` })));
           typeAsk.hidden = false;
-          typeSays.textContent = of === 'dates' ? `${sample} can be read in two ways. The order of the dates:` : `${sample} can be read in two ways. It is:`;
+          typeSays.textContent = `${sample} can be read in two ways. ${of === 'dates' ? 'The order of the dates' : 'It is'}:`;
           return;
         }
-        const dated = !!(reading.format && /date/.test(reading.format.kind));
+        const are = !reading.format ? 'numbers' : /date/.test(reading.format.kind) ? 'dates' : SM.util.isTime(reading.format) ? 'times' : 'numbers';
         const n = reading.values.reduce((k, x) => k + (Number.isNaN(x) ? 0 : 1), 0);
         const lost = [...new Set(texts.filter((s, i) => !SM.table.isMissing(s) && Number.isNaN(reading.values[i])))];
         const any = texts.filter((s) => !SM.table.isMissing(s)).length;
-        typeSays.textContent = !n ? 'No cell holds a number or a date: all of the column becomes missing.'
-          : `${n} of ${any} cells ${dated ? 'are dates' : 'are numbers'}${lost.length ? `; the others become missing: ${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ', …' : ''}` : ''}.`;
-        fkind.value = reading.format ? reading.format.kind : 'best';
+        typeSays.textContent = !n ? 'No cell holds a number, a date or a time: all of the column becomes missing.'
+          : `${n} of ${any} cells are ${are}${lost.length ? `; the others become missing: ${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ', …' : ''}` : ''}.`;
+        showFormat(reading.format);
       };
       dtype.addEventListener('change', () => {
         const numeric = dtype.value === 'numeric', other = dtype.value !== c.dataType;
@@ -1191,22 +1210,27 @@
         typeNote.hidden = !other;
         typeSays.textContent = '';
         msg.textContent = '';
-        fkind.value = other ? 'best' : was.fkind;
+        showFormat(other ? null : c.format);
+        ownDigits = false;
+        sayFormat();
         // (numbers are mostly measurements, texts never are; to be changed just below)
         mtype.value = !other ? was.mtype : numeric ? (was.mtype === 'nominal' ? 'continuous' : was.mtype) : (mtype.value === 'continuous' ? 'nominal' : mtype.value);
         if (other && numeric) readTexts();
-        else if (other) { typeSays.textContent = /date/.test(was.fkind) ? 'The dates become texts as they are shown.' : ''; typeNote.hidden = !typeSays.textContent; }
+        else if (other) { typeSays.textContent = was.date ? 'The dates become texts as they are shown.' : SM.util.isTime(c.format) ? 'The times become texts as they are shown.' : ''; typeNote.hidden = !typeSays.textContent; }
       });
       typeAsk.addEventListener('change', () => { if (typeAsk.value) { msg.textContent = ''; readTexts(); } });
       const notes = el('textarea', { rows: 3 });
       notes.value = c.notes || '';
       const isLabel = el('input', { type: 'checkbox' });
       isLabel.checked = c.role === 'label';
-      const sl = c.specLimits || {};
-      const specIn = (key, label) => { const i = el('input', { type: 'text', inputmode: 'decimal', size: 8, 'aria-label': label, placeholder: label }); if (sl[key] != null) i.value = String(sl[key]); return i; };
-      const lsl = specIn('lsl', 'LSL'), target = specIn('target', 'Target'), usl = specIn('usl', 'USL');
+      // the limits, written and read as the column's values are (a phone's pad of digits has no : for a time)
+      const sl = c.specLimits || {}, plain = !was.date && !SM.util.isTime(c.format);
+      const specText = (key) => (sl[key] == null ? '' : plain ? String(sl[key]) : SM.grid.editText(c, sl[key]));
+      const specs = [['lsl', 'LSL'], ['target', 'Target'], ['usl', 'USL']].map(([key, label]) => ({ key, label, input: el('input', { type: 'text', inputmode: plain ? 'decimal' : null, size: 8, 'aria-label': label, placeholder: label, value: specText(key) }) }));
+      const limitOf = ({ key, input }) => (input.value.trim() === '' ? null : input.value === specText(key) ? sl[key] : SM.grid.typedValue(c, input.value));
       // Value order, for categorical columns
       let order = t.levels(c).slice();
+      const orderWas = order.join('\u0001');
       const orderList = el('ul', { class: 'sm-role-list sm-orderlist', role: 'listbox', 'aria-label': 'Value order' });
       let orderSel = -1;
       const renderOrder = () => {
@@ -1233,10 +1257,10 @@
         el('label', { for: name.id, text: 'Column name' }), name,
         el('label', { text: 'Data type' }), dtype, typeNote,
         el('label', { text: 'Modeling type' }), mtype,
-        el('label', { text: 'Format' }), el('div', { class: 'sm-inline' }, fkind, el('span', { text: 'decimals' }), digits),
+        el('label', { text: 'Format' }), el('div', { class: 'sm-inline' }, fkind, el('span', { text: 'decimals' }), digits), formatNote,
         el('label', { text: 'Label column' }), el('label', { class: 'sm-inline' }, isLabel, 'Use the values as row labels in graphs'),
         el('span', { text: 'Value order' }), c.isCategorical || order.length <= 60 ? orderBox : el('span', { class: 'sm-ob-note', text: `${order.length} distinct values; the order applies to ordinal and nominal columns` }),
-        c.isNumeric ? el('label', { text: 'Spec Limits' }) : null, c.isNumeric ? el('div', { class: 'sm-inline' }, lsl, target, usl) : null,
+        c.isNumeric ? el('label', { text: 'Spec Limits' }) : null, c.isNumeric ? el('div', { class: 'sm-inline' }, ...specs.map((x) => x.input)) : null,
         ...(props ? props.nodes : []),
         el('label', { text: 'Notes' }), notes,
         formulaRow,
@@ -1251,24 +1275,22 @@
             if (perr) { msg.textContent = perr; return false; }
             if (dtype.value === 'character' && mtype.value === 'continuous') { msg.textContent = 'A character column is nominal or ordinal.'; return false; }
             if (reading && reading.either) { msg.textContent = 'Choose how the texts are read, under Data type.'; typeAsk.focus(); return false; }
+            const bad = c.isNumeric && dtype.value === 'numeric' && specs.find((x) => Number.isNaN(limitOf(x)));
+            if (bad) { msg.textContent = `Spec Limits: “${bad.input.value.trim()}” is not ${noneOf(c)}.`; bad.input.focus(); return false; }
+            // (as they are read now, before the column has another format)
+            const lim = c.isNumeric && dtype.value === 'numeric' ? Object.fromEntries(specs.map((x) => [x.key, limitOf(x)])) : null;
             this.record(t, 'Column Info');
             const retyped = dtype.value !== c.dataType;
             if (retyped) t.setType(c.id, { dataType: dtype.value, modelingType: mtype.value, ...wayOf(reading) });
             else if (mtype.value !== c.modelingType) t.setType(c.id, { modelingType: mtype.value });
             if (props) props.apply();
-            const d = Number(digits.value);
-            c.format = fkind.value === 'best' ? null : { kind: fkind.value, digits: Number.isFinite(d) ? Math.max(0, Math.min(12, d)) : 2 };
+            c.format = formatOf(fkind.value, digits.value);
             c.notes = notes.value;
-            if (c.isNumeric) {
-              const num = (i) => { const x = i.value.trim() === '' ? null : SM.table.toNumber(i.value.replace(',', '.')); return Number.isFinite(x) ? x : null; };
-              const lim = { lsl: num(lsl), target: num(target), usl: num(usl) };
-              c.specLimits = lim.lsl == null && lim.usl == null && lim.target == null ? null : lim;
-            }
+            if (lim) c.specLimits = lim.lsl == null && lim.usl == null && lim.target == null ? null : lim;
             if (isLabel.checked && c.role !== 'label') { for (const x of t.columns) if (x.role === 'label') x.role = null; c.role = 'label'; }
             else if (!isLabel.checked && c.role === 'label') c.role = null;
-            // (the order is the old type's values when that was changed)
-            const lv = t.levels(c);
-            if (!retyped && order.length && order.join('\u0001') !== lv.join('\u0001')) c.valueOrder = order.slice();
+            // (an order made here: a missing value code alone, which hides a value or brings one back, makes none; and it is the old type's values when that was changed)
+            if (!retyped && order.length && order.join('\u0001') !== orderWas) c.valueOrder = order.slice();
             if (name.value.trim() && name.value.trim() !== c.name) t.renameColumn(c.id, name.value.trim());
             else t._changed('schema', { info: c.id });
             return true;
@@ -1287,15 +1309,21 @@
         title: 'Select Where', info: 'rows:selectwhere',
         fields: [
           { key: 'col', label: 'Column', type: 'select', value: pre ? pre.id : t.columns[0]?.id, choices: t.columns.map((c) => [c.id, c.name]), help: 'The column whose values are tested; it starts at the selected column.' },
-          { key: 'op', label: 'Condition', type: 'select', value: 'eq', choices: ops, help: 'How each value is compared with Value. On a numeric column, equals and the greater and less conditions compare numbers (a date column reads Value as a date); on a character column they compare the text, numbers within it in natural order. contains, does not contain and starts with look at the text as the grid shows it, ignoring case. is missing and is not missing need no Value.' },
-          { key: 'value', label: 'Value', value: '', help: 'What the values are compared with: a number or a date (yyyy-mm-dd) for a numeric column, text for a character one. A missing value matches no condition but is missing.' },
+          { key: 'op', label: 'Condition', type: 'select', value: 'eq', choices: ops, help: 'How each value is compared with Value. On a numeric column, equals and the greater and less conditions compare numbers (a date column reads Value as a date, one of times as a time); on a character column they compare the text, numbers within it in natural order. contains, does not contain and starts with look at the text as the grid shows it, ignoring case. is missing and is not missing need no Value.' },
+          { key: 'value', label: 'Value', value: '', help: 'What the values are compared with: a number, a date (yyyy-mm-dd) or a time (hh:mm, hh:mm:ss) for a numeric column, as it shows its own, text for a character one. A missing value matches no condition but is missing.' },
           { key: 'mode', label: 'Current selection', type: 'select', value: 'replace', choices: [['replace', 'Clear it'], ['add', 'Extend it'], ['restrict', 'Restrict it']], help: 'Clear it: only the matching rows are selected. Extend it: the matching rows are added to the selection. Restrict it: of the rows selected now, only those that match stay selected.' },
         ],
+        // (else no row would match, and nothing say why)
+        validate: (x) => {
+          const c = t.col(x.col);
+          if (!c.isNumeric || !/^(eq|ne|[gl][te])$/.test(x.op) || !Number.isNaN(SM.grid.typedValue(c, x.value))) return null;
+          return String(x.value).trim() === '' ? `${c.name} is compared with a value: type one.` : `“${String(x.value).trim()}” is not ${noneOf(c)}.`;
+        },
       });
       if (!v) return;
       const c = t.col(v.col);
       const num = c.isNumeric;
-      const target = num ? (c.format && /date/.test(c.format.kind || '') ? SM.io.parseDate(v.value) : SM.table.toNumber(v.value)) : v.value;
+      const target = num ? SM.grid.typedValue(c, v.value) : v.value;
       const txt = String(v.value).toLowerCase();
       const test = (x) => {
         const miss = SM.table.isMissing(x);
@@ -1726,6 +1754,19 @@
     if (s.closed) s.closed = Object.fromEntries(Object.entries(s.closed).map(([k, v]) => [k.replace(/\bc\d+\b/g, id), v]));
     return s;
   }
+
+  /* ---- the formats that Column Info lists ------------------------------------- */
+  // (an hour and a minute alone is a choice of its own; the decimals go with the seconds)
+  const FORMATS = [['best', 'Best'], ['fixed', 'Fixed decimals'], ['percent', 'Percent'], ['date', 'Date (yyyy-mm-dd)'], ['datetime', 'Date and time'], ['clock', 'Time (hh:mm)'], ['time', 'Time (hh:mm:ss)']];
+  const formatKey = (f) => (!f ? 'best' : SM.util.isTime(f) && f.short ? 'clock' : f.kind || 'best');
+  function formatOf(key, digits) {
+    const d = String(digits).trim() === '' ? NaN : Number(digits);
+    if (key === 'best') return null;
+    if (key === 'clock') return { kind: 'time', short: true };
+    return key === 'time' ? { kind: 'time', digits: Number.isFinite(d) ? Math.max(0, Math.min(6, Math.round(d))) : 0 } : { kind: key, digits: Number.isFinite(d) ? Math.max(0, Math.min(12, d)) : 2 };
+  }
+  // what a text is not, that a numeric column's values are
+  const noneOf = (c) => (c.format && /date/.test(c.format.kind || '') ? 'a date (write 2025-12-31)' : SM.util.isTime(c.format) ? 'a time (write 08:30, or 08:30:00)' : 'a number');
 
   function columnSummary(t, c) {
     let n = 0, miss = 0;

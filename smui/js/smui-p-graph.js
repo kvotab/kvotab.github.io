@@ -25,11 +25,15 @@
   const SM = root.SM;
   const { el, svg, fmt, typeIcon, TYPE_LABEL, PALETTE, escHtml: esc } = SM.util;
   const { isMissing } = SM.table;
+  const { asIn } = SM.report;
   const MIME = SM.launch.MIME;
 
   /* ---- small helpers ----------------------------------------------------- */
   const isCat = (c) => !!c && (c.isCategorical || !c.isNumeric);
   const isDate = (c) => !!c && c.isNumeric && !!c.format && /date/.test(c.format.kind || '');
+  const isTimeCol = (c) => !!c && c.isNumeric && SM.util.isTime(c.format);
+  // The format of an axis (or a colour bar) with the values of these columns on it, when they all are times; else false.
+  const clockFor = (list) => (list.length && list.every(isTimeCol) ? list[0].format : false);
   const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const cellText = (c, v) => SM.grid.cellText(c, v);
@@ -348,6 +352,8 @@
 
   const STATS = [['n', 'N'], ['mean', 'Mean'], ['median', 'Median'], ['sum', 'Sum'], ['min', 'Min'], ['max', 'Max'], ['range', 'Range'], ['sd', 'Std Dev'], ['se', 'Std Err'], ['var', 'Variance'], ['pct', '% of Total'], ['q1', 'First Quartile'], ['q3', 'Third Quartile']];
   const STAT_LABEL = Object.fromEntries(STATS);
+  // a statistic of column c as text: in the column's units, but for a count, a share and a variance
+  const statText = (c, stat, v, opts) => (['n', 'pct', 'var'].includes(stat) ? fmt(v, opts) : asIn(c, v, opts));
   const INTERVALS = [['none', 'None'], ['range', 'Range'], ['se', 'Standard Error'], ['sd', 'Standard Deviation'], ['ci', 'Confidence Interval'], ['iqr', 'Interquartile Range']];
   const LABELS = [['none', 'None'], ['value', 'Label by Value'], ['percent', 'Label by Percent of Total Values']];
   const spline = (e) => e.method !== 'lowess';
@@ -437,7 +443,7 @@
     { type: 'histogram', label: 'Histogram', z: 25, needs: 'histogram', about: 'The distribution of one continuous variable in bins (or as a density curve); with a categorical column on the other axis, a histogram for each of its levels. Needs one continuous X or Y.', props: [
       { key: 'histStyle', label: 'Histogram Style', type: 'select', choices: [['bar', 'Bar'], ['kernel', 'Kernel Density']], dflt: 'bar', help: '**Bar** (the default): the rows counted in bins; **Kernel Density**: a Gaussian kernel density curve (scipy\'s gaussian_kde, Scott\'s bandwidth), scaled to the counts.' },
       { key: 'scale', label: 'Response Scale', type: 'select', choices: [['count', 'Count'], ['percent', 'Percent']], dflt: 'count', help: '**Count** (the default): rows in each bin (Freq counts a row that many times); **Percent**: the share of the histogram\'s rows, each group\'s and each level\'s histogram adding up to 100.' },
-      { key: 'binWidth', label: 'Bin Width (empty: automatic)', type: 'number', dflt: null, min: 0, when: (e) => e.histStyle !== 'kernel', shows: 'with the Bar style', help: 'The bins\' width in the variable\'s units; they start at a whole multiple of it. Empty (the default): a round width chosen from the number of values. Every panel and group uses the same bins.' },
+      { key: 'binWidth', label: 'Bin Width (empty: automatic)', type: 'number', units: true, dflt: null, min: 0, when: (e) => e.histStyle !== 'kernel', shows: 'with the Bar style', help: 'The bins\' width in the variable\'s units; they start at a whole multiple of it. Empty (the default): a round width chosen from the number of values. Every panel and group uses the same bins.' },
       { key: 'bw', label: 'Bandwidth Scale', type: 'number', dflt: 1, min: 0.2, max: 5, step: 0.1, when: (e) => e.histStyle === 'kernel', shows: 'with the Kernel Density style', help: 'Multiplies the density\'s bandwidth (Scott\'s rule) by this factor, 0.2 to 5 (default 1): larger is smoother.' },
       { key: 'counts', label: 'Counts', type: 'check', dflt: false, when: (e) => e.histStyle !== 'kernel', shows: 'with the Bar style', help: 'Writes each bin\'s count (or percent) above its bar.' },
     ] },
@@ -627,7 +633,7 @@
     const n = clamp(Math.round((spec && spec.n) || 5), BIN_LEVELS[0], BIN_LEVELS[1]);
     const vals = rows.map((r) => c.values[r]).filter(Number.isFinite);
     if (!vals.length) return { col: c, labels: [], values: [], cuts: [], code, binned: true, method, n };
-    const { cuts, lo, hi } = SM.tables.binCuts(vals, { method, k: n });
+    const { cuts, lo, hi } = SM.tables.binCuts({ values: vals, isNumeric: true, format: c.format }, { method, k: n });
     for (const r of rows) {
       const v = c.values[r];
       if (!Number.isFinite(v)) continue;
@@ -635,7 +641,7 @@
       while (k < cuts.length && v >= cuts[k]) k++;
       code[r] = k;
     }
-    const f = (x) => fmt(x).replace(/−/g, '-');
+    const f = (x) => asIn(c, x).replace(/−/g, '-');
     const edges = [lo, ...cuts, hi];
     const labels = cuts.length || lo !== hi ? edges.slice(0, -1).map((a, k) => `${f(a)} - ${f(edges[k + 1])}`) : [f(lo)];
     return { col: c, labels, values: labels.map((_, k) => k), cuts, code, binned: true, method, n };
@@ -687,7 +693,7 @@
     const t = ctx.table;
     const cols = zoneCols(S, t);
     // traceEl, noteEl: the element that drew each trace and annotation (for the tests of graph.code)
-    const fig = { traces: [], links: [], annotations: [], shapes: [], notes: [], axisKeys: {}, axisOf: {}, mask: false, empty: false, plan: null, traceEl: [], noteEl: [] };
+    const fig = { traces: [], links: [], annotations: [], shapes: [], notes: [], axisKeys: {}, axisOf: {}, clocks: {}, mask: false, empty: false, plan: null, traceEl: [], noteEl: [] };
     if (!cols.x.length && !cols.y.length && !cols.shape.length) { fig.empty = true; return fig; }
     const E = new Env(B, cols, fig);
     await E.build();
@@ -1189,6 +1195,8 @@
         const ax = this.axis('x', P), ay = this.axis('y', P);
         fig.axisOf[kx] = this.axisOf('x', P);
         fig.axisOf[ky] = this.axisOf('y', P);
+        fig.clocks[kx] = this.clockOf('x', P);
+        fig.clocks[ky] = this.clockOf('y', P);
         // An axis without a range of its own takes it from its data, said
         // outright: once matched axes have a range (a categorical X down a
         // column of panels), Plotly 2.27 turns autorange off on the others
@@ -1342,6 +1350,12 @@
       const kind = which === 'x' ? this.xKind : this.yKind;
       const col = (which === 'x' ? P.xset : P.yset)[0] || null;
       return { which, kind, key: this.axisKey(which, P), col: col ? col.name : null, date: isDate(col) };
+    }
+
+    // The format of the times on an axis, false when it holds something else (smui-axis.js).
+    clockOf(which, P) {
+      const set = which === 'x' ? P.xset : P.yset, kind = which === 'x' ? this.xKind : this.yKind;
+      return kind === 'cont' && !(P.axes && P.axes[which]) && set.length && set.every(isTimeCol) ? set[0].format : false;
     }
 
     /* An axis with its Axis Settings (smui-axis.js): type, range, ticks,
@@ -1588,7 +1602,7 @@
     for (const b of blocks) {
       if (!b.items.length) continue;
       const z = b.items.map((it) => { const v = value(it); return Number.isFinite(v) ? v : null; });
-      const hov = b.items.map((it, k) => `${esc(it.label)}<br>${esc(label)}: ${lv ? esc(it.level != null ? lv.labels[it.level] : '.') : fmt(z[k])}<br>N: ${fmt(it.n)}`);
+      const hov = b.items.map((it, k) => `${esc(it.label)}<br>${esc(label)}: ${lv ? esc(it.level != null ? lv.labels[it.level] : '.') : statText(cc, stat, z[k])}<br>N: ${fmt(it.n)}`);
       const tr = {
         type: 'choropleth', geo: b.P.geo, locationmode: Sh.plotly, locations: b.items.map((it) => it.loc), z,
         zmin: lv ? -0.5 : lo, zmax: lv ? lv.lv.length - 0.5 : hi, colorscale: cs, showscale: !lv && first,
@@ -1640,7 +1654,7 @@
       const color = E.colorFor(si, gi, mode === 'markers' ? pointColor() : inkColor());
       const lab = STAT_LABEL[stat] || stat;
       const name = R.resp ? `${lab}(${R.resp.name})` : lab;
-      const hov = b.items.map((it, k) => `${esc(it.label)}${gi >= 0 ? `, ${esc(E.G.labels[gi])}` : ''}<br>${esc(name)}: ${fmt(val[k])}<br>N: ${fmt(it.n)}`);
+      const hov = b.items.map((it, k) => `${esc(it.label)}${gi >= 0 ? `, ${esc(E.G.labels[gi])}` : ''}<br>${esc(name)}: ${statText(R.resp, stat, val[k])}<br>N: ${fmt(it.n)}`);
       const tr = { type: E.lineType(), mode: mode === 'markers' ? 'markers' : 'lines+markers', xaxis: P.xa, yaxis: P.ya, marker: { color, size: mode === 'markers' ? E.markerSize(6) + 2 : 5, opacity: mode === 'markers' ? E.markerAlpha(1) : 1 }, line: { color, width: 2, shape }, hovertext: hov, hovertemplate: '%{hovertext}<extra></extra>', ...E.legend(si, gi) };
       if (R.horiz) { tr.y = pos; tr.x = val; } else { tr.x = pos; tr.y = val; }
       if (fill) { tr.fill = R.horiz ? 'tozerox' : 'tozeroy'; tr.fillcolor = rgba(color, 0.32); tr.mode = 'lines'; }
@@ -1732,14 +1746,14 @@
       }
       const color = E.colorFor(si, gi, barColor());
       const name = R.resp ? `${lab}(${R.resp.name})` : lab;
-      const hov = b.items.map((it, k) => `${esc(it.label)}${gi >= 0 ? `, ${esc(E.G.labels[gi])}` : ''}<br>${esc(name)}: ${fmt(val[k])}${stat !== 'n' ? `<br>N: ${fmt(it.n)}` : ''}`);
+      const hov = b.items.map((it, k) => `${esc(it.label)}${gi >= 0 ? `, ${esc(E.G.labels[gi])}` : ''}<br>${esc(name)}: ${statText(R.resp, stat, val[k])}${stat !== 'n' ? `<br>N: ${fmt(it.n)}` : ''}`);
       const shade = gi >= 0 && E.nSeries > 1 && si > 0 ? rgba(color, Math.max(0.35, 1 - 0.3 * si)) : color;
       const tr = { type: 'bar', orientation: R.horiz ? 'h' : 'v', width: b.items.map(() => width), xaxis: P.xa, yaxis: P.ya, marker: { color: shade, line: { width: gi >= 0 && E.nSeries > 1 ? 1 : 0, color } }, hovertext: hov, hovertemplate: '%{hovertext}<extra></extra>', ...E.legend(si, gi) };
       if (base) tr.base = base;
       if (R.horiz) { tr.y = pos; tr.x = val; } else { tr.x = pos; tr.y = val; }
       if (e.label && e.label !== 'none') {
         const tot = totals.get(`${P.idx}|${si}`) || 1;
-        tr.text = b.items.map((it, k) => (e.label === 'percent' ? `${(100 * ((it.sum != null ? it.sum : it.n) || 0) / tot).toFixed(1)}%` : fmt(val[k])));
+        tr.text = b.items.map((it, k) => (e.label === 'percent' ? `${(100 * ((it.sum != null ? it.sum : it.n) || 0) / tot).toFixed(1)}%` : statText(R.resp, stat, val[k])));
         tr.textposition = stacked ? 'inside' : 'outside';
         tr.cliponaxis = false;
         tr.textfont = { size: 10 };
@@ -1821,7 +1835,7 @@
       let end = Math.ceil(ex[1] / size) * size;
       if (end <= ex[1]) end += size;
       bins = { start, end, size };
-    } else bins = SM.report.niceBins(vals);
+    } else bins = SM.report.niceBins(vals, null, resp);
     const nb = Math.max(1, Math.round((bins.end - bins.start) / bins.size));
     const centers = Array.from({ length: nb }, (_, j) => bins.start + (j + 0.5) * bins.size);
     const band = !!R0.fac;
@@ -1879,7 +1893,7 @@
         continue;
       }
       const tr = { type: 'bar', xaxis: P.xa, yaxis: P.ya, marker: { color: E.G || E.nSeries > 1 ? rgba(color, 0.6) : color, line: { color: SM.util.themeColors().surface, width: 0.6 } }, width: centers.map(() => bins.size), ...E.legend(si, gi) };
-      const hov = centers.map((c, j) => `${esc(R.resp.name)}: ${fmt(c - bins.size / 2)} to ${fmt(c + bins.size / 2)}${lv.label ? `<br>${esc(lv.label)}` : ''}<br>${pct ? 'Percent' : 'Count'}: ${fmt(len[j])}`);
+      const hov = centers.map((c, j) => `${esc(R.resp.name)}: ${asIn(R.resp, c - bins.size / 2)} to ${asIn(R.resp, c + bins.size / 2)}${lv.label ? `<br>${esc(lv.label)}` : ''}<br>${pct ? 'Percent' : 'Count'}: ${fmt(len[j])}`);
       tr.hovertext = hov;
       tr.hovertemplate = '%{hovertext}<extra></extra>';
       let shown = len;
@@ -1902,7 +1916,7 @@
     if (isCat(c)) { const L = E.axisLevels(c); return { n: L.lv.length, centers: L.lv.map((_, i) => i), of: (r) => E.levelPos(c, c.values[r]), labels: L.labels, spec: { cat: c.name } }; }
     const ex = extent(E.rows0.map((r) => c.values[r]));
     if (!ex) return { n: 0, centers: [], of: () => null, spec: null };
-    const b = SM.report.niceBins([ex[0], ex[1]], want);
+    const b = SM.report.niceBins([ex[0], ex[1]], want, c);
     const n = Math.max(1, Math.round((b.end - b.start) / b.size));
     return { n, centers: Array.from({ length: n }, (_, j) => b.start + (j + 0.5) * b.size), of: (r) => { const v = c.values[r]; return Number.isFinite(v) ? clamp(Math.floor((v - b.start) / b.size + 1e-9), 0, n - 1) : null; }, size: b.size, spec: { start: b.start, size: b.size, n } };
   }
@@ -2020,7 +2034,7 @@
       const { P, gi, R } = b;
       b.items.forEach((it) => {
         if (!it.rows.length) return;
-        const lines = stats.map((st) => `${STAT_LABEL[st]}: ${fmt(E.statValue(it, st, null), { sig: 5 })}`);
+        const lines = stats.map((st) => `${STAT_LABEL[st]}: ${statText(R.resp, st, E.statValue(it, st, null), { sig: 5 })}`);
         const color = gi >= 0 ? PALETTE[gi % PALETTE.length] : tc.text;
         const k = gi >= 0 ? gi : 0;
         if (perFactor && R.fac) {
@@ -2047,11 +2061,12 @@
       const { P, R } = b;
       if (!b.items.length) continue;
       const vals = b.items.map((it) => Math.max(0, E.statValue(it, stat, null) || 0));
+      const timed = !['n', 'pct', 'var'].includes(stat) && isTimeCol(R.resp), value = timed ? 'text' : 'value';
       const tr = {
         type: 'pie', labels: b.items.map((it) => esc(it.label)), values: vals, sort: false, direction: 'clockwise', hole: e.pieStyle === 'ring' ? 0.45 : 0,
         marker: { colors: b.items.map((it) => PALETTE[it.pos % PALETTE.length]), line: { color: SM.util.themeColors().surface, width: 1 } },
-        textinfo: e.label === 'none' ? 'none' : e.label === 'value' ? 'value' : e.label === 'level' ? 'label' : 'percent', textfont: { size: 10 },
-        hovertemplate: `%{label}<br>${esc(R.resp && stat !== 'n' ? `${STAT_LABEL[stat]}(${R.resp.name})` : 'N')}: %{value}<br>%{percent}<extra></extra>`,
+        textinfo: e.label === 'none' ? 'none' : e.label === 'value' ? value : e.label === 'level' ? 'label' : 'percent', textfont: { size: 10 }, ...(timed ? { text: vals.map((v) => statText(R.resp, stat, v)) } : {}),
+        hovertemplate: `%{label}<br>${esc(R.resp && stat !== 'n' ? `${STAT_LABEL[stat]}(${R.resp.name})` : 'N')}: %{${value}}<br>%{percent}<extra></extra>`,
         domain: { x: [0, 1], y: [0, 1] }, showlegend: P.idx === 0, name: '',
       };
       E.anyLegend = true;
@@ -2150,7 +2165,7 @@
       const tr = { type: E.lineType(), mode: 'lines', x: r.x, y: r.y, xaxis: b.P.xa, yaxis: b.P.ya, line: { color, width: 1.6 }, hovertemplate: `${fmt(100 * (Number(e.coverage) || 0.95))}% density ellipse<br>r = ${fmt(r.r, { sig: 4 })}<extra></extra>`, ...E.legend(b.si, b.gi) };
       if (e.shaded) { tr.fill = 'toself'; tr.fillcolor = rgba(color, 0.14); }
       E.fig.traces.push(tr);
-      if (e.meanPoint) E.fig.traces.push({ type: E.lineType(), mode: 'markers', x: [r.mean[0]], y: [r.mean[1]], xaxis: b.P.xa, yaxis: b.P.ya, marker: { symbol: 'cross', size: 10, color }, hovertemplate: `mean (${fmt(r.mean[0])}, ${fmt(r.mean[1])})<extra></extra>`, showlegend: false });
+      if (e.meanPoint) E.fig.traces.push({ type: E.lineType(), mode: 'markers', x: [r.mean[0]], y: [r.mean[1]], xaxis: b.P.xa, yaxis: b.P.ya, marker: { symbol: 'cross', size: 10, color }, hovertemplate: `mean (${asIn(b.s.xc, r.mean[0])}, ${asIn(b.s.yc, r.mean[1])})<extra></extra>`, showlegend: false });
       if (e.correlation) {
         const k = perPanel.get(b.P.idx) || 0;
         perPanel.set(b.P.idx, k + 1);
@@ -2306,11 +2321,11 @@
       if (e.mean !== false && Number.isFinite(d.mean)) {
         const w = side ? 0.25 : 0.25 / slots;
         const a = side ? pos : pos - w, z = side ? pos + side * 2 * w : pos + w;
-        const h = `${label}<br>Mean(${esc(resp.name)}): ${fmt(d.mean, { sig: 6 })}<br>N: ${fmt(d.n)}`;
+        const h = `${label}<br>Mean(${esc(resp.name)}): ${asIn(resp, d.mean, { sig: 6 })}<br>N: ${fmt(d.n)}`;
         pp.ma.push(d.mean, d.mean, null); pp.mc.push(a, z, null); pp.mh.push(h, h, '');
       }
       if (e.median !== false && Number.isFinite(d.median)) {
-        pp.da.push(d.median); pp.dc.push(side ? pos + side * 0.08 : pos); pp.dh.push(`${label}<br>Median(${esc(resp.name)}): ${fmt(d.median, { sig: 6 })}`);
+        pp.da.push(d.median); pp.dc.push(side ? pos + side * 0.08 : pos); pp.dh.push(`${label}<br>Median(${esc(resp.name)}): ${asIn(resp, d.median, { sig: 6 })}`);
       }
     });
     for (const pp of perPanel.values()) {
@@ -2889,14 +2904,17 @@
         }
         return el('div', { class: 'sm-gm-field is-multi' }, el('span', { text: p.label }), group);
       }
-      input = el('input', { type: 'text', inputmode: 'decimal', id, size: 6, dataset: { gbkey: key } });
-      input.value = v == null ? '' : String(v);
+      // a number in the units of the graph's continuous variable: 00:30 when that is a column of times
+      const col = p.units ? ['x', 'y'].flatMap((z) => (this.cols && this.cols[z]) || []).find((c) => !isCat(c)) : null, timed = isTimeCol(col);
+      input = el('input', { type: 'text', inputmode: timed ? null : 'decimal', id, size: 6, dataset: { gbkey: key } });
+      input.value = v == null ? '' : timed ? SM.grid.editText(col, v) : String(v);
       input.placeholder = p.dflt == null ? 'auto' : '';
+      const was = input.value;
       input.addEventListener('change', () => {
         const txt = input.value.trim().replace(',', '.');
         if (txt === '') { this.setProp(idx, p.key, p.dflt); return; }
-        const n = SM.table.toNumber(txt);
-        if (!Number.isFinite(n)) { input.value = v == null ? '' : String(v); return; }
+        const n = timed ? SM.grid.typedValue(col, txt) : SM.table.toNumber(txt);
+        if (!Number.isFinite(n)) { input.value = was; return; }
         this.setProp(idx, p.key, clamp(n, p.min ?? -Infinity, p.max ?? Infinity));
       });
       return el('label', { class: 'sm-gm-field', for: id }, el('span', { text: p.label }), input);
@@ -3049,7 +3067,7 @@
         width: fig.width, height: fig.height, title: fig.title,
         config: { edits: { titleText: !!S.show.title, axisTitleText: !!fig.editAxes } },
         onDraw: (gd) => this.onDraw(gd),
-        axes: this.axisProvider(fig),
+        axes: this.axisProvider(fig), clocks: fig.clocks,
         plotMenu: () => this.graphItems(),
         // the corner grip sets the builder's own Graph Size (kept in its state, as the Graph Size… dialog)
         sizer: { set: (w, h) => this.update((st) => { st.size = { w, h }; }), reset: () => this.update((st) => { st.size = null; }) },
@@ -3451,7 +3469,7 @@
   /* A small HTML legend of levels (for 3-D graphs, whose legends Plotly draws poorly). */
   function htmlLegend(C) {
     if (!C) return null;
-    if (!C.cat) return el('p', { class: 'sm-ob-note', text: `Colours: ${C.col.name}, blue (low) to red (high)${C.range ? `, ${fmt(C.range[0])} to ${fmt(C.range[1])}` : ''}.` });
+    if (!C.cat) return el('p', { class: 'sm-ob-note', text: `Colours: ${C.col.name}, blue (low) to red (high)${C.range ? `, ${asIn(C.col, C.range[0])} to ${asIn(C.col, C.range[1])}` : ''}.` });
     return el('div', { class: 'sm-graph-pick', role: 'list', 'aria-label': `${C.col.name} colours` }, el('strong', { text: C.col.name }),
       ...C.labels.map((lab, i) => el('span', { role: 'listitem', class: 'sm-inline' }, el('span', { class: 'sm-swatch', style: { display: 'inline-block', width: '10px', height: '10px', borderRadius: '50%', background: PALETTE[i % PALETTE.length] } }), lab)));
   }
@@ -3581,7 +3599,7 @@
             const vals = [], rws = [];
             for (const r of ctx.rows) { const v = xc.values[r]; if (Number.isFinite(v)) { vals.push(v); rws.push(r); } }
             if (vals.length) {
-              const b = SM.report.niceBins(vals);
+              const b = SM.report.niceBins(vals, null, xc);
               const nb = Math.max(1, Math.round((b.end - b.start) / b.size));
               histBins[xc.name] = { start: b.start, size: b.size, nb };
               const cnt = new Array(nb).fill(0), mem = Array.from({ length: nb }, () => []);
@@ -3715,11 +3733,12 @@
   const interpMenu = (ctx, sc) => ({ label: 'Interpolation', submenu: () => [['linear', 'Linear'], ['cubic', 'Cubic'], ['nearest', 'Nearest']].map(([v, l]) => ({ label: l, checked: ctx.opt('method', 'linear', sc) === v, action: () => ctx.set('method', v, sc) })) });
   const themeMenu = (ctx, sc) => ({ label: 'Color Theme', submenu: () => Object.entries(THEMES).map(([k, [l]]) => ({ label: l, checked: ctx.opt('theme', 'ramp', sc) === k, action: () => ctx.set('theme', k, sc) })) });
 
-  function contourLevels(zmin, zmax, spec) {
+  // (the contours of a column of times (column) at round times: every 15 minutes)
+  function contourLevels(zmin, zmax, spec, column) {
     if (spec && spec.size > 0) return { start: spec.min ?? zmin, end: spec.max ?? zmax, size: spec.size };
     const n = spec && spec.n > 0 ? spec.n : 10;
     if (!(zmax > zmin)) return { start: zmin, end: zmin + 1, size: 1 };
-    const size = niceStep((zmax - zmin) / n);
+    const size = SM.util.isTime(column.format) ? SM.axis.clockStep(zmax - zmin, n) : niceStep((zmax - zmin) / n);
     return { start: Math.ceil(zmin / size) * size, end: Math.floor(zmax / size) * size, size };
   }
 
@@ -3761,12 +3780,12 @@
         const o = (k, d) => ctx.opt(k, d, sc);
         const ob = ctx.outline(`Contour Plot for ${yc.name}`, { key: `c:${yc.id}`, menu: () => [
           ctx.check('Show Data Points', 'points', sc, true), ctx.check('Fill Areas', 'fill', sc, false), ctx.check('Label Contours', 'labels', sc, false), ...markerMenu(ctx),
-          { label: 'Specify Contours…', action: async () => { const cur = o('levels', {}); const v = await SM.ui.form({ title: `Specify Contours: ${yc.name}`, lead: 'Either the number of contours, or the step (with an optional first and last level). Empty: automatic.', fields: [{ key: 'n', label: 'Number of contours', type: 'number', value: cur.n ?? null, help: 'About how many contours: the step between them is the round number at or just above the range of Y divided by this (10 when empty). Not used when a Step is given.' }, { key: 'size', label: 'Step', type: 'number', value: cur.size ?? null, help: 'The distance between two contour levels, in the units of Y; it takes the place of the number of contours.' }, { key: 'min', label: 'First level', type: 'number', value: cur.min ?? null, help: 'With a Step: the lowest contour level (empty: the lowest interpolated value).' }, { key: 'max', label: 'Last level', type: 'number', value: cur.max ?? null, help: 'With a Step: the highest contour level (empty: the highest interpolated value).' }] }); if (v) ctx.set('levels', v, sc); } },
+          { label: 'Specify Contours…', action: async () => { const cur = o('levels', {}); const v = await SM.ui.form({ title: `Specify Contours: ${yc.name}`, lead: 'Either the number of contours, or the step (with an optional first and last level). Empty: automatic.', fields: [{ key: 'n', label: 'Number of contours', type: 'number', value: cur.n ?? null, help: 'About how many contours: the step between them is the round number at or just above the range of Y divided by this (10 when empty). Not used when a Step is given.' }, { key: 'size', label: 'Step', type: 'number', column: yc, value: cur.size ?? null, help: 'The distance between two contour levels, in the units of Y; it takes the place of the number of contours.' }, { key: 'min', label: 'First level', type: 'number', column: yc, value: cur.min ?? null, help: 'With a Step: the lowest contour level (empty: the lowest interpolated value).' }, { key: 'max', label: 'Last level', type: 'number', column: yc, value: cur.max ?? null, help: 'With a Step: the highest contour level (empty: the highest interpolated value).' }] }); if (v) ctx.set('levels', v, sc); } },
           interpMenu(ctx, sc), themeMenu(ctx, sc),
         ] });
         const res = await ctx.call('graph.interp', { x: xa.name, y: xb.name, z: yc.name, method: o('method', 'linear'), grid: 70 });
         if (res.error) { ob.add(ctx.warn(`${yc.name}: ${res.error}`)); continue; }
-        const lv = contourLevels(res.zmin, res.zmax, o('levels', null));
+        const lv = contourLevels(res.zmin, res.zmax, o('levels', null), yc);
         const fill = o('fill', false);
         const traces = [{ type: 'contour', x: res.x, y: res.y, z: res.z, autocontour: false, contours: { ...lv, coloring: fill ? 'fill' : 'lines', showlabels: o('labels', false), labelfont: { size: 10, color: SM.util.themeColors().text } }, colorscale: THEMES[o('theme', 'ramp')][1], line: { width: 1.4 }, connectgaps: false,
           colorbar: { title: { text: esc(yc.name), side: 'right' }, thickness: 12, outlinewidth: 0 }, hovertemplate: `${esc(xa.name)} %{x}<br>${esc(xb.name)} %{y}<br>${esc(yc.name)} %{z:.4g}<extra></extra>` }];
@@ -3777,7 +3796,7 @@
         const w = Math.min(640, availWidth(ctx)), h = Math.round(w * 0.78);
         const box = ctx.plot(traces, { xaxis: { title: { text: esc(xa.name) }, zeroline: false }, yaxis: { title: { text: esc(xb.name) }, zeroline: false }, margin: { l: 60, r: 10, t: 10, b: 46 } }, { width: w, height: h, title: `Contour plot of ${yc.name}`, plotMenu: () => markerMenu(ctx) });
         const code = await graphCode(ctx, 'contour', { size: [w, h], x: xa.name, y: xb.name, z: yc.name, method: o('method', 'linear'), grid: 70, levels: { start: lv.start, end: lv.end, size: lv.size }, fill, labels: !!o('labels', false), theme: o('theme', 'ramp'), points: !!o('points', true), marker: markerOpt(ctx) });
-        ob.add(...[box, code].filter(Boolean), ctx.note(`${res.n} points (${res.points} distinct positions), ${res.method} interpolation on a 70 × 70 grid; ${fill ? 'filled bands' : 'lines'} every ${fmt(lv.size)}.`));
+        ob.add(...[box, code].filter(Boolean), ctx.note(`${res.n} points (${res.points} distinct positions), ${res.method} interpolation on a 70 × 70 grid; ${fill ? 'filled bands' : 'lines'} every ${asIn(yc, lv.size)}.`));
       }
     },
   });
@@ -3935,7 +3954,7 @@
             for (const r of rs) { const v = C.col.values[r]; if (Number.isFinite(v)) { cs += W(r) * v; cw += W(r); } }
             col[i] = cw && C.range ? SM.util.ramp(C.range[1] > C.range[0] ? (cs / cw - C.range[0]) / (C.range[1] - C.range[0]) : 0.5) : pointColor();
           }
-          hov[i] = `${esc(labels[i])}${tv != null ? `<br>${esc(T.name)}: ${esc(cellText(T, tv))}` : ''}<br>${esc(X.name)}: ${fmt(x[i], { sig: 5 })}<br>${esc(Y.name)}: ${fmt(y[i], { sig: 5 })}<br>${Z ? `${esc(Z.name)} (sum)` : 'N'}: ${fmt(s[i], { sig: 5 })}<br>rows: ${rs.length}`;
+          hov[i] = `${esc(labels[i])}${tv != null ? `<br>${esc(T.name)}: ${esc(cellText(T, tv))}` : ''}<br>${esc(X.name)}: ${asIn(X, x[i], { sig: 5 })}<br>${esc(Y.name)}: ${asIn(Y, y[i], { sig: 5 })}<br>${Z ? `${esc(Z.name)} (sum)` : 'N'}: ${asIn(Z, s[i], { sig: 5 })}<br>rows: ${rs.length}`;
         }
         return { name: String(f), label: tv == null ? '' : cellText(T, tv), x, y, s, col, hov };
       });
@@ -4086,15 +4105,15 @@
       const annotations = [];
       if (scale === 'range') cols.forEach((c, j) => {
         const s = stats[j], r0 = rev.has(c.id);
-        annotations.push({ x: j, y: 1, xref: 'x', yref: 'paper', yanchor: 'bottom', text: fmt(r0 ? s.lo : s.hi, { sig: 4 }), showarrow: false, font: { size: 10, color: tc.muted } },
-          { x: j, y: 0, xref: 'x', yref: 'paper', yanchor: 'top', yshift: -2, text: fmt(r0 ? s.hi : s.lo, { sig: 4 }), showarrow: false, font: { size: 10, color: tc.muted } });
+        annotations.push({ x: j, y: 1, xref: 'x', yref: 'paper', yanchor: 'bottom', text: asIn(c, r0 ? s.lo : s.hi, { sig: 4 }), showarrow: false, font: { size: 10, color: tc.muted } },
+          { x: j, y: 0, xref: 'x', yref: 'paper', yanchor: 'top', yshift: -2, text: asIn(c, r0 ? s.hi : s.lo, { sig: 4 }), showarrow: false, font: { size: 10, color: tc.muted } });
       });
       cols.forEach((c, j) => annotations.push({ x: j, y: 0, xref: 'x', yref: 'paper', yanchor: 'top', yshift: scale === 'range' ? -18 : -4, text: `${rev.has(c.id) ? '↓ ' : ''}${esc(c.name)}`, showarrow: false, font: { size: 11 } }));
       const w = Math.min(Math.max(420, 150 * k), availWidth(ctx)), h = 380;
       const layout = { xaxis: { range: [-0.25, k - 0.75], showticklabels: false, showgrid: false, zeroline: false, showline: false, ticks: '' },
         yaxis: scale === 'range' ? { range: [-0.04, 1.04], showticklabels: false, showgrid: false, zeroline: false, showline: false, ticks: '' } : { title: { text: scale === 'std' ? 'Standardized value' : center ? 'Value − mean' : 'Value' }, zeroline: scale !== 'range' },
         shapes, annotations, margin: { l: scale === 'range' ? 20 : 60, r: G ? 120 : 20, t: 24, b: 46 }, showlegend: !!G, legend: G ? { title: { text: esc(G.col.name) } } : undefined };
-      const box = ctx.plot(traces, layout, { width: w, height: h, title: 'Parallel Plot' });
+      const box = ctx.plot(traces, layout, { width: w, height: h, title: 'Parallel Plot', clocks: { yaxis: scale === 'uniform' && clockFor(cols) } });
       // The lines are the core's (a row per vertex); the overlay redraws the selected rows' lines.
       link(box, [{ trace: -1, overlay: oi, kind: 'path', rows: [], paths, list: rows }]);
       const code = await graphCode(ctx, 'parallel', { size: [w, h], ys: cols.map((c) => c.name), group: colorSpec(G), scale, center, reverse: cols.filter((c) => rev.has(c.id)).map((c) => c.name), nrows: rows.length });
@@ -4189,7 +4208,7 @@
         margin: { l: showLabels ? 70 : 40, r: 16, t: 36, b: 12 },
       };
       const w = Math.min(availWidth(ctx), 120 + 70 * cols.length + 90), h = clamp((n <= 80 ? 15 : 3) * n + 90, 240, 900);
-      const box = ctx.plot(traces, layout, { width: w, height: h, title: 'Cell Plot' });
+      const box = ctx.plot(traces, layout, { width: w, height: h, title: 'Cell Plot', clocks: { color: uni && clockFor(cont) } });
       link(box, links);
       const cats = {};
       for (const c of cols) if (isCat(c)) cats[c.name] = levelsAmong(t, c, rows);
@@ -4298,11 +4317,11 @@
         const i = list.filter((x) => x.depth === 0).indexOf(top);
         return rgba(PALETTE[(i >= 0 ? i : k) % PALETTE.length], tl.depth === 0 ? 0.9 : 0.62);
       };
-      const tc = SM.util.themeColors();
+      const tc = SM.util.themeColors(), timed = isTimeCol(Z);
       const tr = {
-        type: 'treemap', ids: list.map((x) => x.id), labels: list.map((x) => esc(x.label)), parents: list.map((x) => x.parent), values: list.map((x) => x.value), branchvalues: 'total',
-        marker: { colors: list.map(colorOfTile), line: { width: list.map(() => 1), color: list.map(() => tc.surface) } }, textinfo: 'label+value+percent parent', textfont: { size: 11 },
-        hovertemplate: `%{label}<br>${esc(Z ? `Sum(${Z.name})` : 'N')}: %{value}<br>%{percentParent:.1%} of %{parent}<extra></extra>`, sort: false, pathbar: { visible: cats.length > 1 },
+        type: 'treemap', ids: list.map((x) => x.id), labels: list.map((x) => esc(x.label)), parents: list.map((x) => x.parent), values: list.map((x) => x.value), branchvalues: 'total', ...(timed ? { text: list.map((x) => asIn(Z, x.value)) } : {}),
+        marker: { colors: list.map(colorOfTile), line: { width: list.map(() => 1), color: list.map(() => tc.surface) } }, textinfo: `label+${timed ? 'text' : 'value'}+percent parent`, textfont: { size: 11 },
+        hovertemplate: `%{label}<br>${esc(Z ? `Sum(${Z.name})` : 'N')}: %{${timed ? 'text' : 'value'}}<br>%{percentParent:.1%} of %{parent}<extra></extra>`, sort: false, pathbar: { visible: cats.length > 1 },
       };
       const W = Math.min(820, availWidth(ctx));
       const box = ctx.plot([tr], { margin: { l: 4, r: 4, t: 26, b: 4 }, xaxis: { visible: false }, yaxis: { visible: false } }, { width: W, height: Math.round(W * 0.6), title: 'Treemap' });
@@ -4381,8 +4400,9 @@
     const idName = long ? ctx.name('id') : null;
     const xTitle = long ? (xc ? xc.name : `the order of each ${idName}'s rows`) : (fb.source === 'names' ? 'X (from the Y column names)' : 'Y column');
     const yTitle = long ? ctx.name('yl') : 'Y';
-    const xText = (v) => (xc && isDate(xc) ? cellText(xc, v) : (!long && fb.source === 'order' ? fb.names[Math.round(v) - 1] : fmt(v, { sig: 6 })));
-    return { n: fb.curves.length, p, x, dx: along(x), Y: fb.curves, paths: fb.curves.map(along), rows: fb.rows, labels, long, idCol, xc, idName, xTitle, yTitle, xText,
+    const xText = (v) => (xc && isDate(xc) ? cellText(xc, v) : (!long && fb.source === 'order' ? fb.names[Math.round(v) - 1] : asIn(xc, v, { sig: 6 })));
+    const clocks = { xaxis: clockFor(xc ? [xc] : []), yaxis: clockFor(ctx.roles(long ? 'yl' : 'y')) };
+    return { n: fb.curves.length, p, x, dx: along(x), Y: fb.curves, clocks, paths: fb.curves.map(along), rows: fb.rows, labels, long, idCol, xc, idName, xTitle, yTitle, xText,
       idHead: idCol ? idCol.name : 'Row', source: fb.source, names: fb.names };
   }
 
@@ -4473,7 +4493,7 @@
     const L = fdLayout(F, w, { legend, entries });
     const under = L._under;
     delete L._under;
-    const box = ctx.plot(traces, L, { width: w, height: h + under, title });
+    const box = ctx.plot(traces, L, { width: w, height: h + under, title, clocks: F.clocks });
     box._size = [w, h + under];
     return box;
   }
@@ -4948,7 +4968,7 @@
         const parent = sets.length > 1 ? ctx.outline(set[0].name, { key: `chart:${set[0].id}` }) : null;
         const host = parent ? parent.body : ctx.container;
         if (fig.empty) { host.append(ctx.note('Nothing to chart.')); continue; }
-        const box = ctx.plot(fig.traces, fig.layout, { width: fig.width, height: fig.height, title: `${ELEMENT[element.type].label} chart` });
+        const box = ctx.plot(fig.traces, fig.layout, { width: fig.width, height: fig.height, title: `${ELEMENT[element.type].label} chart`, clocks: fig.clocks });
         link(box, fig.links);
         // the Python that draws the chart, right under it (Graph Maker's code, from the chart's plan)
         const code = fig.plan ? await graphCode(ctx, 'builder', fig.plan) : null;
@@ -5050,9 +5070,11 @@
         if (anyRight) layout.yaxis2 = { overlaying: 'y', side: 'right', title: { text: esc(right.map((c) => c.name).join(', ')) }, showgrid: false, zeroline: false };
       }
       const w = Math.min(760, availWidth(ctx)), h = overlayY ? Math.round(w * 0.6) : clamp(160 * n + 60, 260, 900);
+      const clocks = { xaxis: clockFor(X ? [X] : []) };
+      if (overlayY) for (const side of [false, true]) clocks[side ? 'yaxis2' : 'yaxis'] = clockFor(ys.filter((c) => (ctx.opt('right', false, c.id) === true) === side));
       // Axis Settings in the code: ax (and ax2, the right axis), or axes[i, 0] for each Y on its own axis
       const axisCode = (name) => (overlayY ? ({ xaxis: 'ax', yaxis: 'ax', yaxis2: anyRight ? 'ax2' : null }[name] || null) : `axes[${(name.length > 5 ? Number(name.slice(5)) : 1) - 1}, 0]`);
-      const box = ctx.plot(traces, layout, { width: w, height: h, title: 'Overlay Plot', plotMenu: () => markerMenu(ctx), axisCode });
+      const box = ctx.plot(traces, layout, { width: w, height: h, title: 'Overlay Plot', plotMenu: () => markerMenu(ctx), axisCode, clocks });
       const code = await graphCode(ctx, 'overlay', { size: [w, h], x: X ? X.name : null, group: colorSpec(G), overlayY, sortX, thru, marker: markerOpt(ctx),
         ys: ys.map((c) => ({ col: c.name, right: overlayY && ctx.opt('right', false, c.id) === true, points: ctx.opt('points', true, c.id), connect: ctx.opt('connect', true, c.id), needle: ctx.opt('needle', false, c.id), step: ctx.opt('step', false, c.id) })) });
       ctx.container.append(...[box, code, ctx.note(`${ys.map((c) => c.name).join(', ')} against ${X ? X.name : 'the row order'}${sortX ? ', connected in the order of X' : ', connected in row order'}.`)].filter(Boolean));

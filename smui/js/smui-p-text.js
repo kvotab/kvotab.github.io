@@ -34,7 +34,7 @@
   'use strict';
   const SM = root.SM;
   const { el, svg, fmt, escRe } = SM.util;
-  const { withCode, scatterType } = SM.report;
+  const { withCode, scatterType, like, asIn, formatLike } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Text Analysis', id: 'help-p-text' };
   const DOT = '·';
@@ -94,7 +94,7 @@
   const BASE = '#2f6690', INK_TEXT = '#161b22', ZERO = '#dbe0e6', INK_MUTED = '#5d6773';
   const zeroLines = [`ax.axhline(0, color="${ZERO}", linewidth=0.72, zorder=0)`, `ax.axvline(0, color="${ZERO}", linewidth=0.72, zorder=0)`];
 
-  function cloudCode(S, { words, box, layout, coloring, byCol, minF, maxF }) {
+  function cloudCode(S, { words, box, layout, coloring, byCol, center, dev, minF, maxF }) {
     const L = [S.res.cloud_head, '',
       `n, min_size, max_size = ${words.length}, ${minF}, ${+maxF.toFixed(3)}   # the most frequent terms shown; the page's font sizes in pixels (the largest from the room it had)`,
       'words = term_list.head(n)   # the most frequent first, ties alphabetically',
@@ -125,7 +125,7 @@
         'H = h / 100 + 0.5   # room under the cloud for the colour legend',
         'fig = plt.figure(figsize=(w / 100, H))', 'ax = fig.add_axes([0, 0.5 / H, 1, (h / 100) / H])',
         'cax = fig.add_axes([0.3, 0.2 / H, 0.4, 0.1 / H])',
-        `fig.colorbar(ScalarMappable(norm=plt.Normalize(centre - dev, centre + dev), cmap=LinearSegmentedColormap.from_list("mean", [low, mid, high])), cax=cax, orientation="horizontal", label=${J(`Mean ${byCol.name}`)})`);
+        ...SM.axis.barCode(`fig.colorbar(ScalarMappable(norm=plt.Normalize(centre - dev, centre + dev), cmap=LinearSegmentedColormap.from_list("mean", [low, mid, high])), cax=cax, orientation="horizontal", label=${J(`Mean ${byCol.name}`)})`, byCol, center - dev, center + dev, 5));
     } else L.push('fig = plt.figure(figsize=(w / 100, h / 100))', 'ax = fig.add_axes([0, 0, 1, 1])');
     L.push('ax.set_xlim(x0, x0 + w)', 'ax.set_ylim(y0 + h, y0)   # y down, as the page draws', 'ax.set_axis_off()',
       'for term, s_, c_ in zip(words["Term"], size, color):',
@@ -550,7 +550,7 @@
       if (coloring === 'colors') fill = P.colors[w.i % P.colors.length];
       else if (coloring === 'grays') fill = P.grays[w.i % P.grays.length];
       else if (byCol) fill = Number.isFinite(means[k]) && dev > 0 ? diverging((means[k] - center) / dev, P) : P.mid;
-      const tip = byCol ? `${w.term}: ${fmt(w.count)}; mean ${byCol.name} ${Number.isFinite(means[k]) ? fmt(means[k], { sig: 4 }) : '.'}` : `${w.term}: ${fmt(w.count)}`;
+      const tip = byCol ? `${w.term}: ${fmt(w.count)}; mean ${byCol.name} ${Number.isFinite(means[k]) ? asIn(byCol, means[k], { sig: 4 }) : '.'}` : `${w.term}: ${fmt(w.count)}`;
       const t = svg('text', { x: w.cx.toFixed(1), y: w.cy.toFixed(1), 'font-size': w.size.toFixed(1), fill, class: 'sm-tx-word', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, svg('title', null, tip), w.term);
       if (S.chosen.has(w.term)) t.classList.add('is-chosen');
       t.addEventListener('click', (ev) => pick(ctx, S, 'term', w.term, ev));
@@ -562,12 +562,12 @@
     if (byCol) {
       const lo = center - dev, hi = center + dev;
       cbox.append(el('div', { class: 'sm-tx-legend' },
-        el('span', { text: `Mean ${byCol.name}` }), el('span', { text: fmt(lo, { sig: 4 }) }),
+        el('span', { text: `Mean ${byCol.name}` }), el('span', { text: asIn(byCol, lo, { sig: 4 }) }),
         el('span', { class: 'sm-tx-ramp', style: { background: `linear-gradient(90deg, ${P.low}, ${P.mid}, ${P.high})` } }),
-        el('span', { text: fmt(hi, { sig: 4 }) })));
+        el('span', { text: asIn(byCol, hi, { sig: 4 }) })));
     }
-    ob.add(cbox, ctx.code(cloudCode(S, { words, box, layout, coloring, byCol, minF, maxF })));
-    ob.add(ctx.note(`The ${words.length} most frequent terms, each sized by its count (font size ∝ √count); ${layout === 'ordered' ? 'in lines, the most frequent first' : layout === 'alphabetical' ? 'alphabetically, in lines' : 'the most frequent in the middle'}.${byCol ? ` Coloured by the mean of ${byCol.name} over the rows that hold each term, around its mean over all the rows (${fmt(center, { sig: 4 })}).` : ''} Click a word to select its rows.`));
+    ob.add(cbox, ctx.code(cloudCode(S, { words, box, layout, coloring, byCol, center, dev, minF, maxF })));
+    ob.add(ctx.note(`The ${words.length} most frequent terms, each sized by its count (font size ∝ √count); ${layout === 'ordered' ? 'in lines, the most frequent first' : layout === 'alphabetical' ? 'alphabetically, in lines' : 'the most frequent in the middle'}.${byCol ? ` Coloured by the mean of ${byCol.name} over the rows that hold each term, around its mean over all the rows (${asIn(byCol, center, { sig: 4 })}).` : ''} Click a word to select its rows.`));
   }
 
   function cloudMenu(ctx, S) {
@@ -1152,7 +1152,7 @@
     if (!ycol) { ob.add(ctx.warn('The response column of Term Selection is not in the table: choose one (Specifications).')); return; }
     r = await ctx.call('text.termsel', tsArgs(ctx, S, spec));
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
-    const bin = r.family === 'binomial';
+    const bin = r.family === 'binomial', shown = bin ? null : ycol;      // (the column in whose units its scores are)
     ob.add(wide(ctx.kv([['Response', bin ? `${r.response} = ${r.target}` : r.response], ['Distribution', bin ? 'Binomial' : 'Normal'], ['Estimation Method', `Elastic Net (α ${r.alpha})`],
       ['Validation Method', `AICc${r.early ? ', early stopping' : ''}`], ['Documents', r.n_docs], ['Terms in the DTM', r.n_terms], ['Terms Selected', r.terms.length], ['AICc', fmt(r.aicc, { sig: 7 })],
       ['Tuning Parameter λ', fmt(r.lambda, { sig: 5 })]])),
@@ -1176,8 +1176,8 @@
     const dso = ctx.outline('Document Scores', { parent: ob, key: K(S, 'tsdocs'), closed: true });
     const D = r.docs;
     const rows = D.rows.map((rs, d) => ({ doc: S.res.id ? String(r.doc_labels[d]) : `row ${rs[0] + 1}`, pos: D.positive[d], neg: D.negative[d], pred: D.predicted[d], act: D.actual[d], rs }));
-    dso.add(el('div', { class: 'sm-tx-list sm-tx-wide' }, ctx.rt({ columns: [{ key: 'doc', label: S.res.id || 'Row', fmt: 'text' }, { key: 'pos', label: 'Positive Contribution', digits: 4 }, { key: 'neg', label: 'Negative Contribution', digits: 4 },
-      { key: 'pred', label: bin ? `Prob(${r.target})` : 'Predicted', digits: 4 }, { key: 'act', label: bin ? `Is ${r.target}` : 'Actual', digits: bin ? 0 : 4 }], rows }, { key: K(S, 'tsdocs'), maxRows: 1000, onRow: (row, ev) => selectRows(ctx, row.rs, ev) })),
+    dso.add(el('div', { class: 'sm-tx-list sm-tx-wide' }, ctx.rt({ columns: [{ key: 'doc', label: S.res.id || 'Row', fmt: 'text' }, { key: 'pos', label: 'Positive Contribution', digits: 4, ...like(shown) }, { key: 'neg', label: 'Negative Contribution', digits: 4, ...like(shown) },
+      { key: 'pred', label: bin ? `Prob(${r.target})` : 'Predicted', digits: 4, ...like(shown) }, { key: 'act', label: bin ? `Is ${r.target}` : 'Actual', digits: bin ? 0 : 4, ...like(shown) }], rows }, { key: K(S, 'tsdocs'), maxRows: 1000, onRow: (row, ev) => selectRows(ctx, row.rs, ev) })),
     ctx.note(`Each document's sum of its terms' positive and negative contributions (coefficient × value), and the model's ${bin ? 'probability of the target level' : 'prediction'}; the intercept is ${fmt(r.intercept, { sig: 5 })}.`));
     ob.add(ctx.code(r.code));
   }
@@ -1216,10 +1216,10 @@
     const D = r.docs;
     const rows = [], out = { pos: [], neg: [], pred: [] };
     D.rows.forEach((rs, d) => { for (const x of rs) { rows.push(x); out.pos.push(D.positive[d]); out.neg.push(D.negative[d]); out.pred.push(D.predicted[d]); } });
-    const what = r.family === 'binomial' ? `${r.response} = ${r.target}` : r.response;
-    ctx.saveColumn('Positive Contribution', { rows, values: out.pos }, { notes: fromNote(ctx, `Term Selection of ${what} on ${S.col.name}: the positive terms' contribution`) });
-    ctx.saveColumn('Negative Contribution', { rows, values: out.neg }, { notes: fromNote(ctx, `Term Selection of ${what} on ${S.col.name}: the negative terms' contribution`) });
-    ctx.saveColumn(r.family === 'binomial' ? `Prob[${r.target}]` : `Predicted ${r.response}`, { rows, values: out.pred }, { notes: fromNote(ctx, `Term Selection of ${what} on ${S.col.name}: the prediction`) });
+    const bin = r.family === 'binomial', what = bin ? `${r.response} = ${r.target}` : r.response, shown = bin ? null : ctx.table.col(r.response);
+    ctx.saveColumn('Positive Contribution', { rows, values: out.pos }, { ...formatLike(shown, out.pos), notes: fromNote(ctx, `Term Selection of ${what} on ${S.col.name}: the positive terms' contribution`) });
+    ctx.saveColumn('Negative Contribution', { rows, values: out.neg }, { ...formatLike(shown, out.neg), notes: fromNote(ctx, `Term Selection of ${what} on ${S.col.name}: the negative terms' contribution`) });
+    ctx.saveColumn(bin ? `Prob[${r.target}]` : `Predicted ${r.response}`, { rows, values: out.pred }, { ...formatLike(shown, out.pred), notes: fromNote(ctx, `Term Selection of ${what} on ${S.col.name}: the prediction`) });
   }
 
   /* ---- Sentiment Analysis: VADER (vaderSentiment, MIT), fetched from PyPI when first used -------------------------- */

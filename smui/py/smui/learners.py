@@ -31,7 +31,7 @@ import pandas as pd
 
 from . import data, predictive as pv, profile
 from .registry import api
-from .util import col, formula_num, formula_ref, formula_str, source_of
+from .util import CLOCK_AXIS_CODE, CLOCK_CODE, CLOCK_LEVELS_CODE, col, formula_num, formula_ref, formula_str, is_time, source_of
 
 SK = pv.SK
 EPS_P = 1e-15          # probabilities are kept inside [EPS_P, 1 - EPS_P]
@@ -1212,12 +1212,15 @@ def _svm_tuning_tail(P, M):
     judged = 'Validation' if t['how'] == 'validation' else 'Cross-Validated'
     L = ['crit_, cost_, gamma_ = (np.array(v, dtype=float) for v in zip(*results))   # each design point\'s criterion, Cost and Gamma']
     if M['kernel'] == 'rbf':
+        times = P.kind != 'categorical' and is_time(P.table, P.y)
+        bar = f'fig.colorbar(sc, ax=ax, label="{what}")'
+        L += ['', '', *CLOCK_CODE, '', '', *CLOCK_AXIS_CODE, '', ''] if times else []
         L += ['from matplotlib.colors import LinearSegmentedColormap',
               f'ramp = LinearSegmentedColormap.from_list("ramp", {json.dumps(RAMP)})',
               pv.figure(400, 320),
               'sc = ax.scatter(cost_, gamma_, c=crit_, cmap=ramp, marker="s", s=75, edgecolors="#f8f9fb", linewidths=0.7)',
               f'ax.scatter([C], [gamma], marker="s", s=150, facecolors="none", edgecolors="{pv.TEXT}", linewidths=1.5)   # the best, fitted again',
-              f'fig.colorbar(sc, ax=ax, label="{what}")',
+              f'clock_axis({bar}.ax.yaxis)' if times else bar,
               'ax.set_xscale("log")', 'ax.set_yscale("log")', 'ax.set_xlabel("Cost")', 'ax.set_ylabel("Gamma")']
     else:
         L += [pv.figure(400, 300),
@@ -1347,12 +1350,15 @@ def _boundary_tail(P, M, a, b, m, cur, held_py, two, plot):
               'most_grid = pg.argmax(1).reshape(XX.shape)   # the most likely level at each point',
               'ax.imshow(most_grid, extent=extent, origin="lower", aspect="auto", cmap=ListedColormap(colors[:len(levels)]), vmin=-0.5, vmax=len(levels) - 0.5, alpha=0.24, interpolation="nearest")']
     else:
+        times = is_time(P.table, P.y)
+        bar = f'fig.colorbar(im, ax=ax, label={J(P.y)})'
+        L += ['', '', *CLOCK_CODE, '', '', *CLOCK_AXIS_CODE, '', '', *CLOCK_LEVELS_CODE, '', ''] if times else []
         L += ['pred_grid = (ym + ys * svm.predict(Zg)).reshape(XX.shape)',
               f'ramp = LinearSegmentedColormap.from_list("ramp", {J(RAMP)})',
               'im = ax.imshow(pred_grid, extent=extent, origin="lower", aspect="auto", cmap=ramp, alpha=0.45, interpolation="bilinear")',
-              'cs = ax.contour(gx, gy, pred_grid, colors="#f8f9fb", linewidths=0.43)',
-              f'ax.clabel(cs, fontsize=6.8, colors="{pv.TEXT}")',
-              f'fig.colorbar(im, ax=ax, label={J(P.y)})']
+              f'cs = ax.contour(gx, gy, pred_grid, {"levels=clock_levels(pred_grid), " if times else ""}colors="#f8f9fb", linewidths=0.43)',
+              f'ax.clabel(cs, fontsize=6.8, colors="{pv.TEXT}"{", fmt=clock" if times else ""})',
+              f'clock_axis({bar}.ax.yaxis)' if times else bar]
     if cat:
         L += ['for j, name in enumerate(levels):',
               '    for train_rows, face in ((True, True), (False, False)):',

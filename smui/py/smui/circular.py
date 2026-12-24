@@ -1,7 +1,8 @@
 """Circular Statistics: directions, angles and times of day.
 
 A Y column holds angles in degrees, in radians, or on a clock of a given
-period (24 hours, 7 days, 12 months); the report gives the mean direction,
+period (24 hours, 7 days, 12 months; 86,400 for a column of times of day,
+which holds seconds); the report gives the mean direction,
 the mean resultant length and the spreads, the median direction, intervals
 for the mean direction, the Rayleigh and V tests, a von Mises fit, and with
 an X column the circular-linear correlation (continuous X), the
@@ -66,7 +67,7 @@ def _rad_expr(units, P, var='x'):
 
 def _units_code(units, P):
     """The line that turns x (the column's values) into radians."""
-    what = 'degrees' if units == 'degrees' else 'radians' if units == 'radians' else f'a clock of period {P:g}'
+    what = 'degrees' if units == 'degrees' else 'radians' if units == 'radians' else 'seconds after midnight, 86400 to a turn' if P == 86400 else f'a clock of period {P:g}'
     return f'theta = {_rad_expr(units, P)}   # the angles ({what}) in radians'
 
 
@@ -460,19 +461,22 @@ def linear(table, y, x, rows=None, units='degrees', period=None, freq=None, alph
 
 
 @api('circular.circular')
-def circular_corr(table, y, x, rows=None, units='degrees', period=None, freq=None, alpha=0.05, where=None, plot=None, table_name='data'):
+def circular_corr(table, y, x, rows=None, units='degrees', period=None, freq=None, alpha=0.05, where=None, plot=None, table_name='data', x_units=None, x_period=None):
     """The circular-circular correlation of two columns of angles
     (Jammalamadaka and SenGupta 2001, §8.2): r = Σ sin(α − ᾱ) sin(β − β̄)/√(Σ
     sin²(α − ᾱ) Σ sin²(β − β̄)), with its large-sample z = r√(n λ₂₀λ₀₂/λ₂₂),
-    λᵢⱼ the means of sinⁱ(α − ᾱ) sinʲ(β − β̄), against the normal."""
+    λᵢⱼ the means of sinⁱ(α − ᾱ) sinʲ(β − β̄), against the normal. x_units and
+    x_period: X's own, where they are not Y's."""
     if y == x:
         return {'error': 'the two angles are the same column'}
-    P = _period(units, period)
+    if x_units is None:
+        x_units, x_period = units, period
+    P, Q = _period(units, period), _period(x_units, x_period)
     df = _frame(table, [y, x], rows, freq)
     n = len(df)
     if n < 4:
         return {'error': 'fewer than four rows with both values'}
-    a, b = _theta(df[y].to_numpy(float), P), _theta(df[x].to_numpy(float), P)
+    a, b = _theta(df[y].to_numpy(float), P), _theta(df[x].to_numpy(float), Q)
     sa, sb = np.sin(a - _moments(a)[3]), np.sin(b - _moments(b)[3])
     den = math.sqrt(float(np.sum(sa ** 2) * np.sum(sb ** 2)))
     if not den > 0:
@@ -482,12 +486,12 @@ def circular_corr(table, y, x, rows=None, units='degrees', period=None, freq=Non
     z = r * math.sqrt(n * l20 * l02 / l22) if l22 > 0 else math.inf
     out = {'n': n, 'r': r, 'z': z, 'p': float(2 * stats.norm.sf(abs(z)))}
     c = _head(table_name, where, [y, x], freq, table=table, rows=rows)
-    c.append(f'n = len(d); a = {_rad_expr(units, P, "d[" + J(y) + "].to_numpy()")}; b = {_rad_expr(units, P, "d[" + J(x) + "].to_numpy()")}   # the angles in radians')
+    c.append(f'n = len(d); a = {_rad_expr(units, P, "d[" + J(y) + "].to_numpy()")}; b = {_rad_expr(x_units, Q, "d[" + J(x) + "].to_numpy()")}   # the angles in radians')
     c.append('sa, sb = np.sin(a - stats.circmean(a)), np.sin(b - stats.circmean(b)); r = (sa*sb).sum() / np.sqrt((sa**2).sum() * (sb**2).sum())')
     c.append('z = r * np.sqrt(n * (sa**2).mean() * (sb**2).mean() / (sa**2 * sb**2).mean()); print(r, z, 2*stats.norm.sf(abs(z)))   # Jammalamadaka and SenGupta (2001)')
     out['code'] = '\n'.join(c)
     if plot:
-        out['plot_code'] = _scatter_code(table, y, x, rows, P, freq, where, table_name, plot.get('ticks') or [], True, f'{y} by {x}', (340, 320))
+        out['plot_code'] = _scatter_code(table, y, x, rows, P, freq, where, table_name, plot.get('ticks') or [], (Q, plot.get('x_ticks') or plot.get('ticks') or []), f'{y} by {x}', (340, 320))
     return out
 
 
@@ -715,16 +719,22 @@ def _rose_code(table, column, rows, units, P, freq, alpha, where, table_name, pl
 
 def _scatter_code(table, y, x, rows, P, freq, where, table_name, ticks, both, title, size):
     """An angle by an X: each row a point, the angle on its circle (0 to one
-    turn) with the labels of the circle; with an X of angles, both axes so."""
+    turn) with the labels of the circle; with an X of angles, both axes so
+    (both: the full circle in X's units, and its labels)."""
     c = _plot_head(table, rows, where, table_name, [y, x], freq)
     c += [_ticks_code(ticks),
           f'a = d[{J(y)}].to_numpy() % {P!r}   # the angle, 0 to one turn']
-    c.append(f'b = d[{J(x)}].to_numpy() % {P!r}   # the other angle' if both else f'b = d[{J(x)}].to_numpy()')
+    if both:
+        Q, x_ticks = both
+        if x_ticks != ticks:
+            c.append(_ticks_code(x_ticks).replace('ticks = ', 'x_ticks = ', 1).replace('the labels around the circle', 'the labels of the other angle', 1))
+    c.append(f'b = d[{J(x)}].to_numpy() % {Q!r}   # the other angle' if both else f'b = d[{J(x)}].to_numpy()')
     c += [f'fig, ax = plt.subplots(figsize=({size[0] / 100:g}, {size[1] / 100:g}), layout="constrained")',
           f'ax.scatter(b, a, s={_area(6)}, color="{BASE}")',
           f'ax.set_ylim(0, {P!r}); ax.set_yticks([t * {P!r} for t, _ in ticks], [label for _, label in ticks])']
     if both:
-        c.append(f'ax.set_xlim(0, {P!r}); ax.set_xticks([t * {P!r} for t, _ in ticks], [label for _, label in ticks])')
+        at = 'ticks' if x_ticks == ticks else 'x_ticks'
+        c.append(f'ax.set_xlim(0, {Q!r}); ax.set_xticks([t * {Q!r} for t, _ in {at}], [label for _, label in {at}])')
     c += [f'ax.set_xlabel({J(x)})', f'ax.set_ylabel({J(y)})', f'ax.set_title({J(title)})', 'plt.show()']
     return '\n'.join(c)
 

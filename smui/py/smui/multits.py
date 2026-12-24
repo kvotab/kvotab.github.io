@@ -41,7 +41,7 @@ import pandas as pd
 from scipy import stats
 
 from .registry import api
-from .timeseries import BASE, DATE_KINDS, MUTED, SIZE, NoSeries, _quiet, _when, left_out, load as _load_series
+from .timeseries import BASE, DATE_KINDS, MUTED, SIZE, NoSeries, _quiet, _value, _when, left_out, load as _load_series
 from .util import code_head, pt as _pt
 
 J = json.dumps
@@ -152,7 +152,7 @@ class Prep:
             known = known[:h]
             if len(known) < h:
                 last = known[-1] if len(known) else self.X0[-1, j]
-                notes.append(f'{c}: {_plural(len(known), "future value")} from the table, the last value ({last:.6g}) held for the '
+                notes.append(f'{c}: {_plural(len(known), "future value")} from the table, the last value ({_value(self.S, c, last)}) held for the '
                              f'remaining {_plural(h - len(known), "period")}.')
                 known = np.concatenate([known, np.full(h - len(known), last)])
             else:

@@ -65,7 +65,7 @@
   'use strict';
   const SM = root.SM || (root.SM = {});
   const { el, fmt } = SM.util;
-  const { withCode } = SM.report;
+  const { withCode, like, axesIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const SETS = ['Training', 'Validation', 'Test'];
   const CV = 'Crossvalidation';
@@ -163,12 +163,20 @@
   }
   const dtSet = (ctx, key, value, scope = null) => ctx.set(key, value, groupScope(ctx, scope));
 
+  /* The column whose units a fit's measures are in: its response, when that is continuous (a level's
+     probability has none). Fit Model's own fits do not name it. */
+  const unitsOf = (ctx, fit) => (fit && fit.kind === 'continuous' && ctx.table ? (fit.y && ctx.table.col(fit.y)) || ctx.role('y') : null);
+  // col, where a measure (its key, or set|key) is in the response's own units; else null.
+  const unitIf = (col, key) => (/(?:^|\|)(?:rase|mad|me|medae)$/.test(key) ? col : null);
+  // The measures' columns, these of them written as the values of the response are: as times of day.
+  const inUnits = (col, columns) => columns.map((c) => ({ ...c, ...like(unitIf(col, c.key)) }));
+
   /* The Measures of Fit of predictive.report(): a row per set; Naive Model
      (red triangle, beyond JMP) adds those of the training mean or shares. */
   function measures(ctx, parent, fit, { title = 'Measures of Fit', key = 'measures' } = {}) {
     const naiveOn = !!ctx.opt('naive', false) && Array.isArray(fit.naive) && fit.naive.length;
     const ob = ctx.outline(title, { parent, key, info: 'p:predict:measures', menu: Array.isArray(fit.naive) && fit.naive.length ? () => [ctx.check('Naive Model', 'naive', null, false)] : null });
-    const cols = fit.measure_columns.filter((c) => c.key !== 'auc' || fit.measures.some((m) => m.auc != null));
+    const cols = inUnits(unitsOf(ctx, fit), fit.measure_columns.filter((c) => c.key !== 'auc' || fit.measures.some((m) => m.auc != null)));
     const rows = naiveOn ? [...fit.measures, ...fit.naive.map((m) => ({ ...m, set: `${m.set} (Naive)` }))] : fit.measures;
     ob.add(ctx.rt({ columns: cols, rows }, { key, sortable: false, cellClass: naiveOn ? (r) => (/\(Naive\)$/.test(r.set) ? 'sm-pred-naive' : '') : null }));
     const lines = [];
@@ -404,7 +412,7 @@
       const graph = ctx.plot([
         { type: 'scatter', mode: 'markers', x: xs, y: ys, rows: idx.map((i) => r.rows[i]), marker: { size: 5 }, name: set },
         { type: 'scatter', mode: 'lines', x: [lo, hi], y: [lo, hi], line: { color: muted, dash: 'dot', width: 1 }, hoverinfo: 'skip', showlegend: false },
-      ], { title: { text: set, font: { size: 12 } }, margin: { l: 56, r: 12, t: 28, b: 42 }, xaxis: { title: { text: 'Predicted' } }, yaxis: { title: { text: 'Actual' } } }, { width: 320, height: 300, title: `Actual by predicted ${set}` });
+      ], { title: { text: set, font: { size: 12 } }, margin: { l: 56, r: 12, t: 28, b: 42 }, xaxis: { title: { text: 'Predicted' } }, yaxis: { title: { text: 'Actual' } } }, { width: 320, height: 300, title: `Actual by predicted ${set}`, ...axesIn(unitsOf(ctx, fit), 'xaxis', 'yaxis') });
       if (pc) return withCode(graph, graphCode(ctx, pc.head_code, pc.abp && pc.abp[set]));
       if (!later) return graph;
       // the block of a fit that came without its code, once its call's result is found
@@ -1146,12 +1154,13 @@
     try {
       const r = await SM.engine.call(fn, { ...payload, source: ctx.table.id, target_rows: rows }, target);
       if (r.note) SM.ui.toast(r.note);
-      writeScores(ctx, target, r, !!(v.which === 'new' && first));
+      writeScores(ctx, target, r, !!(v.which === 'new' && first), ctx.table.col(yName || ctx.name('y')));
     } catch (e) { SM.ui.toast(e.message || String(e), { error: true }); }
   }
 
-  /* The scores into a table: into its prediction columns when they are there (the rows scored only), else new ones. */
-  function writeScores(ctx, t, r, into) {
+  /* The scores into a table: into its prediction columns when they are there (the rows scored only), else new
+     ones (the predictions of y, a column of times, are times too). */
+  function writeScores(ctx, t, r, into, y = null) {
     const from = `scored by ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''} (the model as it fitted)`;
     const cols = r.prob ? r.names.map((nm, j) => [nm, r.prob.map((p) => p[j]), 'numeric']) : [[r.name, r.values, 'numeric']];
     if (r.prob) cols.push([r.most_name, r.most_likely, 'character']);
@@ -1165,7 +1174,7 @@
       } else {
         const full = new Array(t.nrows).fill(type === 'numeric' ? NaN : null);
         r.rows.forEach((row, k) => { full[row] = values[k] == null ? full[row] : values[k]; });
-        t.addColumn({ name, dataType: type, values: full, notes: from, ...(type === 'character' && r.levels ? { modelingType: r.ordinal ? 'ordinal' : 'nominal', valueOrder: r.levels } : {}) });
+        t.addColumn({ name, dataType: type, values: full, notes: from, ...(r.prob ? {} : SM.report.formatLike(y, full)), ...(type === 'character' && r.levels ? { modelingType: r.ordinal ? 'ordinal' : 'nominal', valueOrder: r.levels } : {}) });
       }
     }
     SM.ui.toast(`Scored ${r.rows.length} rows of ${t.name}`);
@@ -1348,6 +1357,8 @@
   SM.predict = Object.freeze({ roles, options, payload, seed, measures, classification, decisionParts, classificationItems, thresholdItem, confusion, rocCurves, liftCurves, actualByPredicted, contributions, saveItems,
     threshold, groupMetrics, cutTable, countsAt, ratesAt, rocTableRows, profitOf, thresholdState, fRef, fStr, fNum, fVal, METRICS,
     SEP, graphCode, plotWithCode,
+    // what is in the units of a continuous response
+    unitsOf, unitIf, inUnits,
     // the Decision Threshold's settings (dtCut, dtLevel, dtTrueRate) as the By group has them, and set for it only
     thresholdOption: dtOpt, setThresholdOption: dtSet, groupCondition,
     // Group Metrics… for a platform's own red triangle; Score Rows…; what a Validation column holds

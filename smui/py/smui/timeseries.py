@@ -48,7 +48,7 @@ from scipy import stats
 
 from . import data
 from .registry import api
-from .util import code_head, pt as _pt
+from .util import code_head, is_time, pt as _pt, show_time, show_time_stat
 
 DATE_KINDS = ('date', 'datetime')
 SEED = 20260926          # simulated prediction intervals: the same numbers every time
@@ -373,6 +373,15 @@ def _load(table, y, time=None, rows=None, excluded=None, inputs=None):
         S.notes.append(f'{len(S.excluded_pos)} excluded row{"s" if len(S.excluded_pos) > 1 else ""} count as missing values, '
                        'as in JMP, so that the spacing of the series is kept.')
     return S
+
+
+def _value(S, name, v, stat=False):
+    """A value of a column, or a statistic of its values, for a note: a column
+    of times has times."""
+    v = float(v)
+    if not is_time(S.table, name) or not math.isfinite(v):
+        return f'{v:.6g}'
+    return (show_time_stat if stat else show_time)(v, data.meta(S.table, name).get('format'))
 
 
 def _filled(S):
@@ -1418,7 +1427,7 @@ def _exog(S, specs, h):
         if len(xf) < h:
             last = xf[-1] if len(xf) else x[np.isfinite(x)][-1] if np.isfinite(x).any() else np.nan
             if h > len(xf):
-                notes.append(f'{c}: {k_known} future value{"s" if k_known != 1 else ""} from the table, the last value ({last:.6g}) held for the remaining {h - len(xf)} period{"s" if h - len(xf) != 1 else ""}.')
+                notes.append(f'{c}: {k_known} future value{"s" if k_known != 1 else ""} from the table, the last value ({_value(S, c, last)}) held for the remaining {h - len(xf)} period{"s" if h - len(xf) != 1 else ""}.')
             xf = np.concatenate([xf, np.full(h - len(xf), last)])
         elif h and S.hold is not None:
             notes.append(f'{c}: the forecasts of the held-back values take its values in the {_plural(h, "held-back row")}.')
@@ -2269,7 +2278,7 @@ def sma(table, y, time=None, rows=None, excluded=None, width=3, centering='none'
         fcd = _forecast(S, 0, [], [], [], [])
     how = {'none': 'the value and the ones before it (No Centering)', 'centered': 'centered on the value' + (' (an even width: one value more before it than after)' if w % 2 == 0 else ''),
            'double': f'the mean of the two nearly centered windows (weights 1/{2 * w} at the ends and 1/{w} inside)'}[centering]
-    tail = f', {float(last):.6g}' if np.isfinite(last) else ' (none: the last window has a missing value)'
+    tail = f', {_value(S, y, last, stat=True)}' if np.isfinite(last) else ' (none: the last window has a missing value)'
     notes.append(f'The smoothed series: the mean of {_plural(w, "consecutive value")}, {how}. As a forecast the average trails: the one-step-ahead '
                  f'prediction of each value is the mean of the {w} before it, and every forecast is the mean of the last {w}{tail}.')
     notes.append('The prediction interval is ±z times the one-step errors\' standard deviation at every horizon: right when the level stays where it is, '

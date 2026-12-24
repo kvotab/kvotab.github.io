@@ -610,13 +610,13 @@ def _model_tail(P, U, plot):
     return '\n'.join(L)
 
 
-def draw_uplift_tree(nodes, groups, binary=False, stats=True, count=True, title='Uplift tree'):
+def draw_uplift_tree(nodes, groups, binary=False, stats=True, count=True, title='Uplift tree', mean=None):
     """The uplift tree as the report draws it (smui-p-uplift.js), with matplotlib: a box per node, the parents
     above their children and the leaves side by side from the left, joined by elbow lines. A box shows the
     node's condition, a line per group (the treatment's first): its mean (or rate) and count; and the t Ratio,
     the Trt Diff (the uplift) and the split's LogWorth. groups: the treatment's and the control's names. The
     sizes are the page's, in pixels at 100 an inch; stats and count are its Show Split Stats and Show Split
-    Count."""
+    Count. mean: what writes a mean or an uplift, for a response of times of day (else a number of 6 digits)."""
     import math
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
@@ -647,7 +647,7 @@ def draw_uplift_tree(nodes, groups, binary=False, stats=True, count=True, title=
         """A mean, a rate or an uplift as the box writes it: 4 decimals for a rate, else 6 digits."""
         if v is None or v != v:
             return '.'
-        return (f'{v:.4f}'.replace('-', '−') if binary else fmt(v, 6))
+        return f'{v:.4f}'.replace('-', '−') if binary else mean(v) if mean else fmt(v, 6)
 
     def clip(s, px, cw=6.4):
         n = max(3, int(px // cw))
@@ -658,7 +658,8 @@ def draw_uplift_tree(nodes, groups, binary=False, stats=True, count=True, title=
         return math.floor(v + 0.5)   # a pixel, rounded as the page rounds
     TITLE, ROW, GAP, VGAP, PAD = 20, 14, 14, 28, 6
     level_w = max(60, min(110, at(6.3 * max([9] + [len(str(g)) for g in groups])) + 8))
-    num_w, cnt_w = 58, (46 if count else 0)
+    num_w = max(58, 8 + at(6.3 * max(len(val(m)) for nd in nodes for m in nd['means'])))
+    cnt_w = 46 if count else 0
     BW = max(184, 10 + level_w + num_w + cnt_w)
 
     def height(nd):
@@ -725,11 +726,12 @@ def draw_uplift_tree(nodes, groups, binary=False, stats=True, count=True, title=
     return fig, ax
 
 
-def _tree_tail(U, plot):
+def _tree_tail(P, U, plot):
     src = inspect.getsource(draw_uplift_tree).rstrip()
+    clock, mean = partition.mean_code(P, not U['binary'])
     call = (f'draw_uplift_tree(nodes, {json.dumps([U["treat"], _group_label(U)])}, binary={U["binary"]}, stats={plot.get("stats", True) is not False}, '
-            f'count={plot.get("count", True) is not False})   # the page\'s Show Split options')
-    return '\n'.join([src, '', '', call, 'plt.show()'])
+            f'count={plot.get("count", True) is not False}{mean})   # the page\'s Show Split options')
+    return '\n'.join([src, '', '', *clock, call, 'plt.show()'])
 
 
 def _uplift_graph_tail(P, U):
@@ -792,7 +794,7 @@ def _qini_tail(P):
 
 
 def _plots(P, U, plot, go):
-    return {'graph': _model_tail(P, U, plot), 'tree': _tree_tail(U, plot), 'upliftgraph': _uplift_graph_tail(P, U),
+    return {'graph': _model_tail(P, U, plot), 'tree': _tree_tail(P, U, plot), 'upliftgraph': _uplift_graph_tail(P, U),
             'history': partition._history_tail(P, go, ylabel='RSquare'), 'aicc': partition._aicc_tail(), 'qini': _qini_tail(P),
             'contrib': '\n'.join(partition._contrib_lines(P) + predictive.contribution_lines(len(P.x), 'Column Uplift Contributions'))}
 

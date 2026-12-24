@@ -31,7 +31,7 @@
   'use strict';
   const SM = root.SM || (root.SM = {});
   const { el, fmt } = SM.util;
-  const { extent, lineTrace } = SM.report;
+  const { extent, lineTrace, like, asIn, formatLike } = SM.report;
 
   function pal() {
     const c = SM.util.themeColors();
@@ -45,6 +45,15 @@
     const d = DEFAULT_D[goal];
     return { goal, points: d ? [[lo, d[0]], [(lo + hi) / 2, d[1]], [hi, d[2]]] : [], importance: 1 };
   };
+
+  // The columns of times among the factors and the responses (else null): their values are shown, and typed, as times.
+  const factorCol = (ctx, f) => { const c = f.type === 'continuous' && ctx.table ? ctx.table.col(f.name) : null; return like(c).like ? c : null; };
+  function responseCol(ctx, r) {
+    if (r.bounded || !ctx.table) return null;
+    const c = ctx.table.col(r.name) || ctx.table.col(r.name.replace(/ \((?:quantile [\d.e-]+|mean|conditional)\)$/, ''));
+    return like(c).like ? c : null;
+  }
+  const clocksOf = (fc, rc) => ({ xaxis: like(fc).like || false, yaxis: like(rc).like || false });
 
   async function render(ctx, parent, { sources, scope = null, title = 'Prediction Profiler', key = 'profiler', option = 'profiler', info = 'p:profiler', note = null, stateKey: givenKey = null }) {
     const P = pal();
@@ -118,10 +127,10 @@
         if (only && r.name !== only) continue;
         const sp = cur[r.name] || defaultSpec('max', ...rowRange(r));
         const pts = sp.points.length === 3 ? sp.points : defaultSpec('max', ...rowRange(r)).points;
-        const k = (x) => `${r.name}\u0001${x}`;
+        const k = (x) => `${r.name}\u0001${x}`, column = responseCol(ctx, r);
         fields.push({ key: k('goal'), label: `${r.name}: Goal`, type: 'select', value: sp.goal, choices: GOALS, helpLabel: 'Goal', help: 'Maximize: larger values are more desirable. Minimize: smaller values are. Match Target: values near the middle point are. None: the response is left out of the overall desirability. Changing the goal keeps the points: set their desirabilities to match.' });
         ['Low', 'Middle', 'High'].forEach((nm, i) => {
-          fields.push({ key: k(`y${i}`), label: `${nm} value`, type: 'number', value: Number.isFinite(pts[i][0]) ? +Number(pts[i][0]).toPrecision(7) : pts[i][0], helpLabel: 'Low, Middle and High value', help: 'Three values of the response through which the desirability function runs, in any order; it is flat beyond the outer two. They start at the ends and the middle of the range the profiler\'s curves cover.' });
+          fields.push({ key: k(`y${i}`), label: `${nm} value`, type: 'number', value: Number.isFinite(pts[i][0]) ? +Number(pts[i][0]).toPrecision(7) : pts[i][0], column, helpLabel: 'Low, Middle and High value', help: 'Three values of the response through which the desirability function runs, in any order; it is flat beyond the outer two. They start at the ends and the middle of the range the profiler\'s curves cover.' });
           fields.push({ key: k(`d${i}`), label: `${nm} desirability`, type: 'number', value: pts[i][1], helpLabel: 'Low, Middle and High desirability', help: 'How desirable each value is, from 0 (unacceptable: an overall desirability of 0) to 1 (ideal). JMP\'s defaults for Maximize are 0.0183, 0.5 and 0.9817, for Minimize the reverse, and for Match Target 0.0183, 1 and 0.0183.' });
         });
         fields.push({ key: k('importance'), label: 'Importance', type: 'number', value: sp.importance ?? 1, help: 'The weight of the response in the overall desirability, the weighted geometric mean (d₁^w₁ · d₂^w₂ · …)^(1/(w₁ + w₂ + …)): only the ratios of the importances matter, and 0 leaves the response out.' });
@@ -179,6 +188,8 @@
     };
     const cells = res.responses.map(() => []);
     const vals = [];
+    const FC = F.map((f) => factorCol(ctx, f)), RC = res.responses.map((r) => responseCol(ctx, r));
+    const typed = (fi) => asIn(FC[fi], res.factors[fi].current, { sig: 6 }).replace('−', '-');
     let busy = false, pending = false;
     const setFactor = async (fi, x) => {
       const f = res.factors[fi];
@@ -212,8 +223,8 @@
       const r = res.responses[ri];
       const c = r.current;
       const d = desOn && res.desirability && res.desirability.individual ? res.desirability.individual[r.name] : null;
-      return [el('span', { class: 'sm-prof-name', text: r.name }), el('span', { class: 'sm-prof-val', text: fmt(c.pred, { sig: 6 }) }),
-        c.lower != null ? el('span', { class: 'sm-prof-ci', text: `[${fmt(c.lower, { sig: 5 })}, ${fmt(c.upper, { sig: 5 })}]` }) : null,
+      return [el('span', { class: 'sm-prof-name', text: r.name }), el('span', { class: 'sm-prof-val', text: asIn(RC[ri], c.pred, { sig: 6 }) }),
+        c.lower != null ? el('span', { class: 'sm-prof-ci', text: `[${asIn(RC[ri], c.lower, { sig: 5 })}, ${asIn(RC[ri], c.upper, { sig: 5 })}]` }) : null,
         d != null ? el('span', { class: 'sm-prof-ci', text: `desirability ${fmt(d, { sig: 4 })}` }) : null];
     };
     // the desirability function of a response, drawn as JMP does: the response up, desirability across
@@ -242,12 +253,12 @@
       vals.push(lab);
       grid.append(lab);
       F.forEach((f, fi) => {
-        const box = ctx.plot(traces(ri, fi), layout(ri, fi), { width: pw + (fi === 0 ? 42 : 0), height: ph, select: false, fit: false, title: `${r.name} profile over ${f.name}`, config: { edits: { shapePosition: true }, displayModeBar: false }, onDraw: wire(fi) });
+        const box = ctx.plot(traces(ri, fi), layout(ri, fi), { width: pw + (fi === 0 ? 42 : 0), height: ph, select: false, fit: false, clocks: clocksOf(FC[fi], RC[ri]), title: `${r.name} profile over ${f.name}`, config: { edits: { shapePosition: true }, displayModeBar: false }, onDraw: wire(fi) });
         cells[ri].push(box);
         grid.append(box);
       });
       if (desOn) {
-        const box = ctx.plot(desTraces(ri), desLayout(ri), { width: 96, height: ph, select: false, fit: false, title: `${r.name} desirability`, config: { displayModeBar: false }, onDraw: (gd) => gd.on('plotly_click', () => setDesirabilities(r.name)) });
+        const box = ctx.plot(desTraces(ri), desLayout(ri), { width: 96, height: ph, select: false, fit: false, clocks: clocksOf(null, RC[ri]), title: `${r.name} desirability`, config: { displayModeBar: false }, onDraw: (gd) => gd.on('plotly_click', () => setDesirabilities(r.name)) });
         box.classList.add('sm-prof-des');
         box.title = 'Click to set this desirability';
         desCells.push(box);
@@ -260,7 +271,7 @@
       dLabel = el('div', { class: 'sm-prof-y' }, el('span', { class: 'sm-prof-name', text: 'Desirability' }), el('span', { class: 'sm-prof-val', text: fmt(res.desirability.current, { sig: 5 }) }));
       grid.append(dLabel);
       F.forEach((f, fi) => {
-        const box = ctx.plot(Dtraces(fi), Dlayout(fi), { width: pw + (fi === 0 ? 42 : 0), height: Math.round(ph * 0.8), select: false, fit: false, title: `Desirability over ${f.name}`, config: { edits: { shapePosition: true }, displayModeBar: false }, onDraw: wire(fi) });
+        const box = ctx.plot(Dtraces(fi), Dlayout(fi), { width: pw + (fi === 0 ? 42 : 0), height: Math.round(ph * 0.8), select: false, fit: false, clocks: clocksOf(FC[fi], null), title: `Desirability over ${f.name}`, config: { edits: { shapePosition: true }, displayModeBar: false }, onDraw: wire(fi) });
         dCells.push(box);
         grid.append(box);
       });
@@ -274,22 +285,26 @@
         input.value = String(Math.max(0, f.levels.findIndex((x) => x === f.current)));
         input.addEventListener('change', () => setFactor(fi, Number(input.value)));
       } else {
-        input = el('input', { type: 'text', inputmode: 'decimal', size: 8, 'aria-label': `${f.name} current value` });
-        input.value = fmt(f.current, { sig: 6 }).replace('−', '-');
-        const apply = () => setFactor(fi, SM.table.toNumber(input.value.replace(',', '.')));
+        input = el('input', { type: 'text', inputmode: FC[fi] ? 'text' : 'decimal', size: 8, 'aria-label': `${f.name} current value` });
+        input.value = typed(fi);
+        const apply = () => {
+          const v = FC[fi] ? SM.grid.typedValue(FC[fi], input.value) : SM.table.toNumber(input.value.replace(',', '.'));
+          if (Number.isFinite(v)) { setFactor(fi, v); return; }
+          if (input.value.trim()) SM.ui.toast(`${f.name}: “${input.value.trim()}” is ${FC[fi] ? 'not a time (write 08:30, or 08:30:00)' : 'not a number'}`, { error: true });
+          input.value = typed(fi);
+        };
         input.addEventListener('change', apply);
         input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); apply(); } });
       }
       const slider = f.type === 'continuous' ? el('input', { type: 'range', min: String(f.min), max: String(f.max), step: String((f.max - f.min) / 200 || 1), value: String(f.current), 'aria-label': `${f.name} slider` }) : null;
       if (slider) slider.addEventListener('change', () => setFactor(fi, Number(slider.value)));
+      if (slider && FC[fi]) slider.setAttribute('aria-valuetext', typed(fi));
       grid.append(el('div', { class: 'sm-prof-x', style: { width: `${pw + (fi === 0 ? 42 : 0)}px` } }, el('span', { class: 'sm-prof-fname', text: f.name }), input, slider));
       return { input, slider };
     });
     if (desOn) grid.append(el('div', { class: 'sm-prof-x sm-prof-corner', text: 'Desirability' }));
     const update = (box, tr, lay) => {
-      const p = box._plot;
-      if (p && p.drawn) Plotly.react(box, tr, SM.report.merge(box.layout, { shapes: lay.shapes || [], yaxis: { range: lay.yaxis.range } }));
-      else if (p) { p.traces = tr; p.userLayout = lay; }
+      if (box._plot) box._plot.redraw(tr, { shapes: lay.shapes || [], yaxis: { range: lay.yaxis.range } });
     };
     // A move can take a prediction beyond its row's range: widen it (never narrow, so the eye keeps its scale).
     const widen = () => res.responses.forEach((r, ri) => {
@@ -311,14 +326,14 @@
       res.factors.forEach((f, fi) => {
         const { input, slider } = inputs[fi];
         if (f.type === 'categorical') input.value = String(Math.max(0, f.levels.findIndex((x) => x === f.current || String(x) === String(f.current))));
-        else { if (document.activeElement !== input) input.value = fmt(f.current, { sig: 6 }).replace('−', '-'); if (slider) slider.value = String(f.current); }
+        else { if (document.activeElement !== input) input.value = typed(fi); if (slider) slider.value = String(f.current); if (slider && FC[fi]) slider.setAttribute('aria-valuetext', typed(fi)); }
       });
     };
     ob.add(el('div', { class: 'sm-profwrap' }, grid), ctx.note(note || 'Drag the red dashed line of a factor, click in its plot, or type its value.'));
     if (desOn) ob.add(ctx.note('Desirability: each response\'s function at the right (click it to set it); the Desirability row is their geometric mean, weighted by importance. Maximize Desirability in the red triangle finds the best setting.'));
     if (remembered.length) {
-      const cols = [{ key: 'setting', label: 'Setting', fmt: 'int' }, ...res.factors.map((f) => ({ key: `f:${f.name}`, label: f.name, fmt: f.type === 'categorical' ? 'text' : 'num' })),
-        ...res.responses.map((r) => ({ key: `r:${r.name}`, label: r.name })), ...(remembered.some((m) => m.D != null) ? [{ key: 'D', label: 'Desirability' }] : [])];
+      const cols = [{ key: 'setting', label: 'Setting', fmt: 'int' }, ...res.factors.map((f) => ({ key: `f:${f.name}`, label: f.name, fmt: f.type === 'categorical' ? 'text' : 'num', ...like(factorCol(ctx, f)) })),
+        ...res.responses.map((r) => ({ key: `r:${r.name}`, label: r.name, ...like(responseCol(ctx, r)) })), ...(remembered.some((m) => m.D != null) ? [{ key: 'D', label: 'Desirability' }] : [])];
       const rows = remembered.map((m) => ({ ...m, ...Object.fromEntries(res.factors.filter((f) => f.type === 'categorical').map((f) => { const i = f.levels.findIndex((x) => x === m[`f:${f.name}`] || String(x) === String(m[`f:${f.name}`])); return [`f:${f.name}`, i >= 0 ? f.labels[i] : String(m[`f:${f.name}`] ?? '')]; })) }));
       const mem = ctx.outline('Remembered Settings', { parent: ob, key: `${key}:remembered`, info: 'p:profiler', menu: () => [{ label: 'Clear', action: () => ctx.set(memKey, null, scope) }] });
       mem.add(ctx.rt({ columns: cols, rows }, { key: 'remembered', sortable: false, onRow: (row) => { const back = remembered.find((m) => m.setting === row.setting); if (back) ctx.set(stateKey, Object.fromEntries(res.factors.map((f) => [f.name, back[`f:${f.name}`]])), scope); } }),
@@ -342,7 +357,7 @@
     const pw = Math.max(118, Math.min(215, Math.floor((avail - 130) / nf)));
     const ph = r.responses.length > 2 ? 140 : 170;
     const grid = el('div', { class: 'sm-prof sm-prof-marg', style: { gridTemplateColumns: `minmax(92px, max-content) repeat(${nf}, max-content)` } });
-    const rows = [];
+    const rows = [], FC = r.factors.map((f) => factorCol(ctx, f)), RC = new Map(r.responses.map((x) => [x.name, responseCol(ctx, x)]));
     r.responses.forEach((resp) => {
       grid.append(el('div', { class: 'sm-prof-y' }, el('span', { class: 'sm-prof-name', text: resp.name })));
       let lo = Infinity, hi = -Infinity;
@@ -355,13 +370,13 @@
         traces.push({ type: 'scatter', mode: cat ? 'lines+markers' : 'lines', x: t.x, y: t.pd, line: { color: P.point, width: 2 }, marker: { size: 6, color: P.point }, hovertemplate: `${SM.report.plotlyText(f.name)} %{x}<br>mean ${SM.report.plotlyText(resp.name)} %{y:.5g}<extra></extra>`, showlegend: false });
         grid.append(ctx.plot(traces, { margin: { l: fi === 0 ? 48 : 6, r: 6, t: 6, b: 24 }, hovermode: 'closest', dragmode: false,
           xaxis: cat ? { type: 'category', tickfont: { size: 9 }, fixedrange: true, showgrid: false } : { range: [f.min, f.max], tickfont: { size: 9 }, fixedrange: true, showgrid: false, nticks: 4 },
-          yaxis: { range: yr, showticklabels: fi === 0, tickfont: { size: 9 }, fixedrange: true, nticks: 5 } }, { width: pw + (fi === 0 ? 42 : 0), height: ph, select: false, fit: false, title: `${resp.name} marginal over ${f.name}`, config: { displayModeBar: false } }));
-        t.x.forEach((x, i) => rows.push({ response: resp.name, factor: f.name, value: typeof x === 'number' ? x : String(x), mean: t.pd[i] }));
+          yaxis: { range: yr, showticklabels: fi === 0, tickfont: { size: 9 }, fixedrange: true, nticks: 5 } }, { width: pw + (fi === 0 ? 42 : 0), height: ph, select: false, fit: false, clocks: clocksOf(FC[fi], RC.get(resp.name)), title: `${resp.name} marginal over ${f.name}`, config: { displayModeBar: false } }));
+        t.x.forEach((x, i) => rows.push({ response: resp.name, factor: f.name, value: typeof x === 'number' ? asIn(FC[fi], x, { sig: 6 }) : String(x), mean: t.pd[i] }));
       });
     });
     grid.append(el('div', { class: 'sm-prof-y sm-prof-corner', text: 'Factors' }));
     r.factors.forEach((f, fi) => grid.append(el('div', { class: 'sm-prof-x', style: { width: `${pw + (fi === 0 ? 42 : 0)}px` } }, el('span', { class: 'sm-prof-fname', text: f.name }))));
-    const tbl = ctx.rt({ columns: [{ key: 'response', label: 'Response', fmt: 'text' }, { key: 'factor', label: 'Factor', fmt: 'text' }, { key: 'value', label: 'Value', fmt: 'text' }, { key: 'mean', label: 'Mean Prediction' }], rows: rows.map((q) => ({ ...q, value: typeof q.value === 'number' ? fmt(q.value, { sig: 6 }) : q.value })) }, { key: `${key}:marginal`, sortable: false, maxRows: 60 });
+    const tbl = ctx.rt({ columns: [{ key: 'response', label: 'Response', fmt: 'text' }, { key: 'factor', label: 'Factor', fmt: 'text' }, { key: 'value', label: 'Value', fmt: 'text' }, { key: 'mean', label: 'Mean Prediction', like: (q) => like(RC.get(q.response)).like }], rows }, { key: `${key}:marginal`, sortable: false, maxRows: 60 });
     const tbox = ctx.outline('Marginal Model Values', { parent: ob, key: `${key}:marginalvals`, closed: true });
     tbox.add(tbl);
     ob.body.prepend(el('div', { class: 'sm-profwrap' }, grid));
@@ -383,7 +398,8 @@
     try {
       const r = await ctx.call(fn, { ...payload, sh_rows: rows, sh_n: v.n, sh_perm: v.perm, sh_seed: v.seed == null ? 1 : v.seed });
       for (const resp of r.responses) {
-        r.factors.forEach((f, j) => ctx.saveColumn(`Shapley[${f}] ${resp.name}`, { rows: r.rows, values: resp.values[j] }, { notes: `the Shapley value of ${f} in each row's ${resp.name}: its contribution against the mean prediction of ${r.n} background rows (${fmt(resp.base, { sig: 6 })}), by ${r.how} (seed ${v.seed}), from ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}` }));
+        const col = responseCol(ctx, resp);
+        r.factors.forEach((f, j) => ctx.saveColumn(`Shapley[${f}] ${resp.name}`, { rows: r.rows, values: resp.values[j] }, { ...formatLike(col, resp.values[j]), notes: `the Shapley value of ${f} in each row's ${resp.name}: its contribution against the mean prediction of ${r.n} background rows (${asIn(col, resp.base, { sig: 6 })}), by ${r.how} (seed ${v.seed}), from ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}` }));
       }
       SM.ui.toast(`Saved the Shapley values of ${r.rows.length} rows: ${r.factors.length * r.responses.length} columns`);
     } catch (e) { SM.ui.toast(e.message || String(e), { error: true }); }

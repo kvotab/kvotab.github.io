@@ -16,7 +16,9 @@
    Codes (missing to formulas and levels, kept as stored through edits,
    sorts, added and deleted rows, type changes, Undo, Save Table and
    subsets, and the line the reports' code gets), Value Labels and the
-   Profit Matrix.
+   Profit Matrix. And dates, times of day and lengths of time: what each
+   operator and function makes of them, in seconds or milliseconds, and the
+   format a formula column gets from them.
 
        node smui/tests/test-formula.js
 
@@ -319,8 +321,171 @@ check('And(), Or() and If() of a missing column value', all('If(:x > 3 & :g == "
 check('numbers give a numeric column', F.evaluate(t, ':x * 2').dataType, 'numeric');
 check('text gives a character column', F.evaluate(t, 'Uppercase(:name)').dataType, 'character');
 check('If of numbers and text gives character', F.evaluate(t, 'If(:x > 3, "big", 0)').dataType, 'character');
-check('a date function gives a date', F.evaluate(t, 'Date MDY(1, 2, 2020)').date, true);
-check('a date plus days is a date, a date minus a date is not', [F.evaluate(t, ':when + In Days(1)').date, F.evaluate(t, ':when - Date MDY(1, 1, 2020)').date], [true, false]);
+check('a date function gives a date', F.evaluate(t, 'Date MDY(1, 2, 2020)').unit, 'date');
+check('a date plus days is a date, a date minus a date is not', [F.evaluate(t, ':when + In Days(1)').unit, F.evaluate(t, ':when - Date MDY(1, 1, 2020)').unit], ['date', 'span']);
+
+/* ---- times of day ----------------------------------------------------------------------------- */
+{
+  const HOUR = 3600, D = Date.UTC(2025, 2, 30), clockFormat = { kind: 'time', short: true };
+  const T = new SM.Table({ name: 'C', columns: [
+    { name: 'day', dataType: 'numeric', format: { kind: 'date' }, values: [D, D, NaN, D] },
+    { name: 'when', dataType: 'numeric', format: { kind: 'datetime' }, values: [D + 30600123, D, NaN, Date.UTC(1969, 11, 31, 23, 0)] },
+    { name: 'start', dataType: 'numeric', format: { ...clockFormat }, values: [8.5 * HOUR, 23 * HOUR, 9 * HOUR, NaN] },
+    { name: 'end', dataType: 'numeric', format: { kind: 'time', digits: 1 }, values: [10 * HOUR + 0.5, HOUR, 9 * HOUR + 60, 5] },
+    { name: 'h', dataType: 'numeric', values: [8.5, 1.1, 0, 25] },
+    { name: 'g', dataType: 'character', values: ['a', 'b', 'a', 'b'] },
+  ] });
+  // [formula, its values, what they count]
+  const list = [
+    // what a sum, a difference, a product and a quotient count
+    [':start', [30600, 82800, 32400, NaN], 'time'],
+    [':end - :start', [5400.5, -79200, 60, NaN], 'time'],
+    [':end + :start', [66600.5, 86400, 64860, NaN], 'time'],
+    [':start + 60', [30660, 82860, 32460, NaN], 'time'],
+    ['60 + :start', [30660, 82860, 32460, NaN], 'time'],
+    [':start + In Minutes(30)', [32400, 84600, 34200, NaN], 'time'],
+    [':start - In Minutes(30)', [28800, 81000, 30600, NaN], 'time'],
+    ['In Days(1) - :start', [55800, 3600, 54000, NaN], 'time'],
+    [':start + 2 * In Hours(1)', [37800, 90000, 39600, NaN], 'time'],
+    [':start + In Hours(1) * 2 / 4', [32400, 84600, 34200, NaN], 'time'],
+    [':start + In Hours(:h)', [61200, 86760, 32400, NaN], 'time'],
+    [':start + (In Hours(2) - In Minutes(30))', [36000, 88200, 37800, NaN], 'time'],
+    ['-:start', [-30600, -82800, -32400, NaN], 'time'],
+    [':day + :start', [D + 30600000, D + 82800000, NaN, NaN], 'date'],
+    [':start + :day', [D + 30600000, D + 82800000, NaN, NaN], 'date'],
+    [':day - :start', [D - 30600000, D - 82800000, NaN, NaN], 'date'],
+    [':when - :day', [30600123, 0, NaN, Date.UTC(1969, 11, 31, 23, 0) - D], 'span'],
+    [':start + (:when - :day)', [61200.123, 82800, NaN, NaN], 'time'],
+    [':day + In Hours(1) + :start', [D + 34200000, D + 86400000, NaN, NaN], 'date'],
+    [':start * 2', [61200, 165600, 64800, NaN], null],
+    [':start / 3600', [8.5, 23, 9, NaN], null],
+    [':start / :end', [30600 / 36000.5, 23, 32400 / 32460, NaN], null],
+    [':start / In Hours(1)', [8.5, 23, 9, NaN], null],
+    ['(:end - :start) / In Minutes(1)', [5400.5 / 60, -1320, 1, NaN], null],
+    ['In Hours(1) / :start', [3600 / 30600, 3600 / 82800, 3600 / 32400, NaN], null],
+    [':when / In Days(1)', [(D + 30600123) / 86400000, D / 86400000, NaN, -1 / 24], null],
+    [':start ^ 1', [30600, 82800, 32400, NaN], null],
+    // over midnight, as the help has it
+    [':end - :start + If(:end < :start, In Days(1), 0)', [5400.5, 7200, 60, NaN], 'time'],
+    // comparisons
+    [':start < :end', [1, 0, 1, NaN], null],
+    [':start > In Hours(9)', [0, 1, 0, NaN], null],
+    [':start >= Time HMS(9)', [0, 1, 1, NaN], null],
+    ['In Hours(8) < :start <= Time HMS(9)', [1, 0, 1, NaN], null],
+    [':start == In Minutes(510)', [1, 0, 0, NaN], null],
+    // functions that put values together
+    ['Max(:start, In Hours(9))', [32400, 82800, 32400, 32400], 'time'],
+    ['Max(:start, 0)', [30600, 82800, 32400, 0], 'time'],
+    ['Max(:start, :h)', [30600, 82800, 32400, 25], null],
+    ['Mean(:start, :end)', [33300.25, 43200, 32430, 5], 'time'],
+    ['Sum(:start, In Minutes(1))', [30660, 82860, 32460, 60], 'time'],
+    ['Number(:start, :when)', [2, 2, 1, 1], null],
+    ['If(Is Missing(:start), In Hours(12), :start)', [30600, 82800, 32400, 43200], 'time'],
+    ['If(:g == "a", :start, .)', [30600, NaN, 32400, NaN], 'time'],
+    ['If(:g == "a", :start, :day)', null, /dates or times of day, not both/],
+    ['If(:g == "a", :start, "none")', ['08:30:00', 'none', '09:00:00', 'none'], null],
+    ['Match(:start, Time HMS(8, 30), "early", In Hours(23), "late", "?")', ['early', 'late', '?', null], null],
+    ['Match(:g, "a", In Hours(1), 60) + :start', [34200, 82800.06, 36000, NaN], 'time'],
+    ['Choose(2, :end, :start)', [30600, 82800, 32400, NaN], 'time'],
+    ['Lag(:start)', [NaN, 30600, 82800, 32400], 'time'],
+    ['Dif(:start)', [NaN, 52200, -50400, NaN], 'time'],
+    ['Dif(:when) + :start', [NaN, 82800 - 30600.123, NaN, NaN], 'time'],
+    [':start[2]', [82800, 82800, 82800, 82800], 'time'],
+    ['Col Mean(:start)', [48600, 48600, 48600, 48600], 'time'],
+    ['Col Max(:start, :g)', [32400, 82800, 32400, 82800], 'time'],
+    ['Col Quantile(:start, 0.5)', [32400, 32400, 32400, 32400], 'time'],
+    ['Col Std Dev(:start)', Array(4).fill(Math.sqrt(((30600 - 48600) ** 2 + (82800 - 48600) ** 2 + (32400 - 48600) ** 2) / 2)), 'time'],
+    ['Col Cumulative Sum(:start)', [30600, 113400, 145800, NaN], 'time'],
+    ['Col Number(:start)', [3, 3, 3, 3], null],
+    ['Col Rank(:start)', [1, 3, 2, NaN], null],
+    ['Col Stored Value(:start)', [30600, 82800, 32400, NaN], 'time'],
+    ['Col Moving Average(:start, 1, 1, 0)', [30600, 56700, 57600, 32400], 'time'],
+    ['Abs(:end - :start)', [5400.5, 79200, 60, NaN], 'time'],
+    ['Floor(:end)', [36000, 3600, 32460, 5], 'time'],
+    ['Round(:end, -2)', [36000, 3600, 32500, 0], 'time'],
+    ['Modulo(:end, In Hours(1))', [0.5, 0, 60, 5], 'time'],
+    ['Modulo(:when, In Days(1))', [30600123, 0, NaN, -3600000], 'span'],
+    ['Sign(:end - :start)', [1, -1, 1, NaN], null],
+    ['Sequence(Time HMS(8), Time HMS(9), In Minutes(30))', [28800, 30600, 32400, 28800], 'time'],
+    ['Sequence(Date DMY(30, 3, 2025), Date DMY(1, 4, 2025), In Days(1))', [D, D + 86400000, D + 2 * 86400000, D], 'date'],
+    // the date functions
+    ['Time HMS(8, 30)', [30600, 30600, 30600, 30600], 'time'],
+    ['Time HMS(:h)', [30600, 3960, 0, 90000], 'time'],
+    ['Time HMS(0, 0, 1.23456789)', Array(4).fill(1.23456789), 'time'],
+    ['Time HMS(-1, -30)', Array(4).fill(-5400), 'time'],
+    ['Time HMS((:when - :day) / In Hours(1))', [30600.123, 0, NaN, (Date.UTC(1969, 11, 31, 23, 0) - D) / 1000], 'time'],
+    ['Time Of Day(:when)', [30600.123, 0, NaN, 82800], 'time'],
+    ['Time Of Day(:start + In Hours(2))', [37800, 3600, 39600, NaN], 'time'],
+    ['Time Of Day(:end - :start)', [5400.5, 7200, 60, NaN], 'time'],
+    [':when - Time Of Day(:when)', [D, D, NaN, -86400000], 'date'],
+    ['Hour(:end)', [10, 1, 9, 0], null],
+    ['Minute(:end - :start)', [30, 0, 1, NaN], null],
+    ['Second(:end)', [0.5, 0, 0, 5], null],
+    ['Hour(Time HMS(-1, -30))', Array(4).fill(-1), null],
+    ['Minute(Time HMS(-1, -30))', Array(4).fill(-30), null],
+    ['Hour(Time HMS(8.2) - Time HMS(0, 12))', Array(4).fill(8), null],
+    ['Hour(:when)', [8, 0, NaN, 23], null],
+    // as text
+    ['Char(:start)', ['08:30:00', '23:00:00', '09:00:00', '.'], null],
+    ['Char(:start, 8, 1)', ['30600.0', '82800.0', '32400.0', '.'], null],
+    ['"at " || :end', ['at 10:00:00.5', 'at 01:00:00', 'at 09:01:00', 'at 00:00:05'], null],
+    ['Num(:start)', [30600, 82800, 32400, NaN], null],
+    // what goes wrong
+    [':start > :when', null, /“>” takes dates or times of day, not both; Time Of Day/],
+    [':start > "08:30"', null, /is text; the time 08:30 is Time HMS\(8, 30\)/],
+    [':when > "2025-12-31"', null, /is text; the date 2025-12-31 is Date DMY\(31, 12, 2025\)/],
+    ['Year(:start)', null, /Year takes a date, and :start is a time of day/],
+    ['Time HMS(:start)', null, /:start is a time already/],
+    ['Time HMS(:when)', null, /:when is a date: Time Of Day/],
+    ['Max(:start, :when)', null, /Maximum\( \) takes dates or times of day, not both/],
+  ];
+  for (const [expr, want, unit] of list) {
+    if (!want) { throwsAt(`times: ${expr}`, () => F.evaluate(T, expr), null, unit); continue; }
+    let got = null;
+    try { got = F.evaluate(T, expr); } catch (e) { check(`times: ${expr}`, e.message, want); continue; }
+    const close = want.every((w, i) => (typeof w === 'number' && typeof got[i] === 'number' && w === w ? Math.abs(got[i] - w) <= 1e-9 * Math.max(1, Math.abs(w)) : same(got[i], w)));
+    check(`times: ${expr}${unit ? ` (${unit})` : ''}`, [close || Array.from(got), got.unit], [true, unit]);
+  }
+
+  // the format of a column of times comes from the formula, and goes with it
+  const c = T.addColumn({ name: 'took', dataType: 'numeric', values: [] });
+  const shown = () => JSON.stringify(c.format);
+  F.apply(T, c, ':start + In Minutes(15)');
+  check('a formula of times gets a time format, hh:mm for whole minutes', shown(), JSON.stringify({ kind: 'time', short: true }));
+  T.setCell(0, 'start', 30615.25);
+  check('with seconds when a value has them', shown(), JSON.stringify({ kind: 'time', digits: 2 }));
+  T.setCell(0, 'start', 30600);
+  check('and without when it has not', shown(), JSON.stringify({ kind: 'time', short: true }));
+  F.apply(T, c, '(:end - :start) / In Hours(1)');
+  check('a number of hours has none', shown(), 'null');
+  F.apply(T, c, ':day + :start');
+  check('a date with its time is a date and time', shown(), JSON.stringify({ kind: 'datetime' }));
+  F.apply(T, c, ':end - :start');
+  check('made a time again, it has the format of one', shown(), JSON.stringify({ kind: 'time', digits: 1 }));
+  c.format = null;
+  T.setCell(0, 'start', 30660);
+  check('another format chosen by hand stays when the formula is computed again', [shown(), c.values[0]], ['null', 5340.5]);
+  F.apply(T, c, ':end - :start + 0');
+  check('and when it is edited to another formula of times', shown(), 'null');
+  c.format = { kind: 'time', digits: 3 };
+  F.recalc(T);
+  check('as does a time format of one\'s own', shown(), JSON.stringify({ kind: 'time', digits: 3 }));
+  const Z = SM.Table.fromJSON(JSON.parse(JSON.stringify(T.toJSON())));
+  F.adopt(Z);
+  check('and it is there in a saved table', JSON.stringify(Z.col('took').format), JSON.stringify({ kind: 'time', digits: 3 }));
+  F.apply(Z, Z.col('took'), ':h * 2');
+  check('where a formula of numbers takes it away again', Z.col('took').format, null);
+  const own = Z.addColumn({ name: 'own', dataType: 'numeric', format: { kind: 'time', digits: 0 }, values: [] });
+  F.apply(Z, own, ':h * 2');
+  check('but not a format the formula had no part in', JSON.stringify(own.format), JSON.stringify({ kind: 'time', digits: 0 }));
+  // a column that becomes one of times makes those of its formulas
+  const twin = Z.addColumn({ name: 'twin', dataType: 'numeric', values: [] });
+  F.apply(Z, twin, ':h + 60');
+  check('a formula of a plain number has no format', twin.format, null);
+  Z.col('h').format = { kind: 'time', short: true };
+  Z.emit('schema', { retyped: Z.col('h').id });
+  check('until the column it uses is shown as times', JSON.stringify(twin.format), JSON.stringify({ kind: 'time', digits: 1 }));
+}
 
 /* ---- formula columns --------------------------------------------------------------------- */
 {

@@ -52,7 +52,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { Emitter, uid, pyLit, pyJson } = SM.util;
+  const { Emitter, uid, pyLit, pyJson, isTime, fmtTime } = SM.util;
 
   const SELECTED = 1, EXCLUDED = 2, HIDDEN = 4, LABELED = 8;
   const STATE_BIT = { selected: SELECTED, excluded: EXCLUDED, hidden: HIDDEN, labeled: LABELED };
@@ -285,7 +285,7 @@
         : (this.dataType === 'numeric' ? 'continuous' : 'nominal');
       if (this.dataType === 'character' && this.modelingType === 'continuous') this.modelingType = 'nominal';
       this.values = Array.isArray(spec.values) ? spec.values : [];
-      this.format = spec.format || null;          // { kind: 'best'|'fixed'|'date'|'datetime', digits }
+      this.format = spec.format || null;          // { kind: 'best'|'fixed'|'percent'|'date'|'datetime'|'time', digits, short }: a date is milliseconds since 1970, a time seconds after midnight (SM.util.fmtTime)
       this.valueOrder = Array.isArray(spec.valueOrder) ? spec.valueOrder.slice() : null;
       this.formula = spec.formula || null;        // { expr }
       this.notes = spec.notes || '';
@@ -477,36 +477,43 @@
     }
 
     /* Change a column's data type or modeling type. Numeric to character
-       writes the numbers as text, dates as they are shown; character to
-       numeric reads the numbers, or the dates where most of the texts are
-       dates, and leaves the rest missing (numbersOf; decimal and dates say
-       how they are written). What numbersOf found comes back; where it
-       finds two readings and no choice is given, the data type stays. */
-    setType(key, { dataType, modelingType, decimal = null, dates = null } = {}) {
+       writes the numbers as text, dates and times as they are shown;
+       character to numeric reads the numbers, or the dates or times where
+       most of the texts are those, and leaves the rest missing (numbersOf;
+       decimal, dates and times say how they are written). What numbersOf
+       found comes back; where it finds two readings and no choice is given,
+       the data type stays. */
+    setType(key, { dataType, modelingType, decimal = null, dates = null, times = null } = {}) {
       const c = this.col(key);
       if (!c) return null;
       let found = null;
       if (dataType === 'numeric' && !c.isNumeric) {
-        found = numbersOf(this.storedValues(c), { decimal, dates });
+        found = numbersOf(this.storedValues(c), { decimal, dates, times });
         if (found.either) dataType = null;
       }
       if (dataType && dataType !== c.dataType) {
-        // the stored codes change type with the values (999 and "999")
+        // the missing value codes and the labelled values change type with the cells (999 and "999", a date and how it is written)
         this._mergeCodes(c);
+        let other;                    // a value of the old type as one of the new
         if (dataType === 'character') {
-          const dated = c.format && /^date(time)?$/.test(c.format.kind) ? c.format.kind : null;
-          c.values = c.values.map((v) => (Number.isNaN(v) ? null : dated ? dayText(v, dated) : String(v)));
+          const f = c.format, dated = f && /^date(time)?$/.test(f.kind) ? f.kind : null, timed = isTime(f);
+          other = (v) => (Number.isNaN(v) ? null : dated ? dayText(v, dated) : timed ? fmtTime(v, f).replace('−', '-') : String(v));
+          c.values = c.values.map(other);
           c.format = null;
         } else {
+          const wanted = new Set([...(c.missingCodes || []), ...Object.keys(c.valueLabels || {})]), read = new Map(), f = found.format;
+          if (wanted.size) c.values.forEach((s, i) => { if (wanted.has(s)) read.set(s, found.values[i]); });
+          other = (s) => (read.has(s) ? read.get(s) : f && /date/.test(f.kind) ? SM.readText.date(s) : isTime(f) ? SM.readText.time(s) : toNumber(s));
           c.values = found.values;
-          c.format = found.format ? { ...found.format } : null;
+          c.format = f ? { ...f } : null;
         }
+        const codes = c.missingCodes && c.missingCodes.map(other), labels = labelPairs(c).map(([v, text]) => [other(v), text]);
         c.dataType = dataType;
         c.valueOrder = null;
         if (dataType === 'character' && c.modelingType === 'continuous') c.modelingType = 'nominal';
         const num = dataType === 'numeric';
-        c.missingCodes = normCodes(c.missingCodes, num);
-        c.valueLabels = normLabels(labelPairs({ valueLabels: c.valueLabels, isNumeric: false }), num);
+        c.missingCodes = normCodes(codes, num);
+        c.valueLabels = normLabels(labels, num);
         if (c.profitMatrix) c.profitMatrix = null;       // its levels were the other type's
         this._splitCodes(c);
       }
@@ -763,13 +770,14 @@
     /* ---- a new reading of the table's file in place of its cells ----------
        (smui-import.js, Read the File Again). What was done to the table since
        the first reading stays where it still applies; origin.as, which the
-       reading makes, has what each column was read as: { name, key, notes }
-       by the column's id.
+       reading makes, has what each column was read as: { name, key, look,
+       notes } by the column's id.
          A column of the file is the column it was, under the name it has now,
        so that the reports made of it find it. Read as it was the first time
-       (key: its data type and format), it keeps what was set on it: its data
-       type and every property; read as something else, it is what the new
-       reading makes of it.
+       (key: its data type and kind of format), it keeps what was set on it:
+       its data type and every property (its format unless that is still the
+       one it was read with, look: times that have seconds now show them);
+       read as something else, it is what the new reading makes of it.
          Columns with a formula stay while the columns they use do, for
        SM.formula.recalc to fill. When the rows that were there are the same
        and the others came after them (grown), the row states stay too, and so
@@ -804,6 +812,7 @@
           }
           if (spec.dataType === c.dataType) {
             Object.assign(spec, propsOf(c), { notes: c.notes !== r.notes ? c.notes : n.notes });
+            if (n.format && c.dataType === n.dataType && r.look && r.look === JSON.stringify(c.format)) spec.format = { ...n.format };
             alike.push([c, spec]);
           }
         }
@@ -942,13 +951,14 @@
     return Number.isNaN(x) ? NaN : x;
   }
 
-  /* A text column's cells as numbers, or as dates where most of them are
-     dates (SM.readText.column): { values, format, left, order, decimal },
-     left the number of cells that hold a text and no number, which are
-     missing; { either, of, sample } where they can be read in two ways
-     (01/02/2025; 1,234) and neither decimal nor dates says which. */
-  function numbersOf(texts, { decimal = null, dates = null } = {}) {
-    const got = SM.readText ? SM.readText.column(texts, { decimal, dates, loose: true }) : null;
+  /* A text column's cells as numbers, or as dates or times where most of
+     them are those (SM.readText.column): { values, format, left, order,
+     decimal }, left the number of cells that hold a text and no number,
+     which are missing; { either, of, sample } where they can be read in two
+     ways (01/02/2025; 1,234; 1:10) and neither decimal, dates nor times
+     says which. */
+  function numbersOf(texts, { decimal = null, dates = null, times = null } = {}) {
+    const got = SM.readText ? SM.readText.column(texts, { decimal, dates, times, loose: true }) : null;
     if (got) return got;
     const values = texts.map(toNumber);
     let left = 0;
@@ -970,12 +980,12 @@
   /* ---- Missing Value Codes in the code a report shows ---------------------
      The code reads the table's CSV, which keeps a code as it is stored (999),
      as File > Export CSV writes it; the analyses took it for missing. So
-     after the line that reads the CSV (and the lines that turn dates back
-     into numbers) the code gets a line per coded column it uses:
+     after the line that reads the CSV (and the lines that turn dates and
+     times back into numbers) the code gets a line per coded column it uses:
        df["x"] = df["x"].mask(df["x"].isin([999]))   # 999 is a missing value code of x
      codedResult() does it to every snippet of an engine result, in place. */
   const PY_READ = /^df = pd\.read_csv\(/;
-  const PY_DATE = /^df\[.*\] = \(pd\.to_datetime\(/;
+  const PY_DATE = /^df\[.*\] = (?:\(pd\.to_datetime\(|pd\.to_timedelta\()/;
   const codeText = (c, v) => (typeof v === 'number' ? String(v) : JSON.stringify(v));
 
   // (a name in a comment: its line breaks would end the comment, and a name comes from a file)

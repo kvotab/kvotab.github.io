@@ -64,7 +64,7 @@ from scipy import stats
 from . import data, models
 from .registry import api
 from . import profile as profile_mod
-from .util import area as _area, code_head, col, level_label, pt as _pt, rows_sig, table as rtable
+from .util import CLOCK_AXIS_CODE, CLOCK_CODE, CLOCK_LEVELS_CODE, area as _area, code_head, col, is_time, level_label, pt as _pt, rows_sig, table as rtable
 
 _SM_FAMILY = {'normal': 'Gaussian', 'binomial': 'Binomial', 'poisson': 'Poisson', 'gamma': 'Gamma'}
 _FAMILY_LABEL = {'normal': 'Normal', 'binomial': 'Binomial', 'poisson': 'Poisson', 'gamma': 'Gamma'}
@@ -979,8 +979,11 @@ def _surface_code(m, table_name, rows, plot):
     a, b = int(plot.get('first') or 0), int(plot.get('second') or 1)
     na, nb = spec['smooth'][a], spec['smooth'][b]
     ng = int(plot.get('n') or 40)
+    # the effects of a response of times, themselves lengths of time
+    times = spec['family'] == 'normal' and spec['link'] == 'identity' and is_time(m['tid'], spec['y'])
+    bar = f'fig.colorbar(mesh, ax=ax, label={json.dumps(f"s({na}) + s({nb})")})'
     c = _fit_lines(m, table_name, rows, ['import matplotlib.pyplot as plt'])
-    c += [_first_line(spec), ''] + LEVELS_LINES + ['',
+    c += [_first_line(spec), ''] + ([*CLOCK_CODE, '', *CLOCK_AXIS_CODE, '', *CLOCK_LEVELS_CODE] if times else LEVELS_LINES) + ['',
           'def partial(j, v):   # the partial effect of term j at the values v, centred',
           '    return smoother.smoothers[j].transform(v) @ np.asarray(res.params)[model.k_exog_linear + np.nonzero(smoother.mask[j])[0]]',
           f'a, b = {a}, {b}   # s({na}) across, s({nb}) up',
@@ -988,10 +991,10 @@ def _surface_code(m, table_name, rows, plot):
           'z = partial(b, gb)[:, None] + partial(a, ga)[None, :]   # an additive model: the two curves added',
           'fig, ax = plt.subplots(figsize=(4.7, 3.8), layout="constrained")',
           'mesh = ax.pcolormesh(ga, gb, z, cmap="viridis", shading="gouraud")',
-          f'lines = ax.contour(ga, gb, z, levels=plotly_levels(z), colors="#444444", linewidths={_pt(0.5)})',
-          f'ax.clabel(lines, fontsize={_pt(9)}, colors="white")',
+          f'lines = ax.contour(ga, gb, z, levels={"clock" if times else "plotly"}_levels(z), colors="#444444", linewidths={_pt(0.5)})',
+          f'ax.clabel(lines, fontsize={_pt(9)}, colors="white"{", fmt=clock" if times else ""})',
           f'ax.scatter(xs[first, a], xs[first, b], s={_area(5)}, color=(1, 1, 1, 0.85), edgecolors="#222222", linewidths={_pt(1)})   # the rows',
-          f'fig.colorbar(mesh, ax=ax, label={json.dumps(f"s({na}) + s({nb})")})',
+          f'clock_axis({bar}.ax.yaxis)' if times else bar,
           f'ax.set_xlabel({json.dumps(na)})', f'ax.set_ylabel({json.dumps(nb)})', f'ax.set_title({json.dumps(f"{na} and {nb} surface")})', 'plt.show()']
     return '\n'.join(c)
 

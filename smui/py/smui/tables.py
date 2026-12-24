@@ -26,7 +26,7 @@ from statsmodels.stats.weightstats import DescrStatsW
 
 from . import data
 from .registry import api
-from .util import code_head, col, one_line, table as rtable
+from .util import CLOCK_AXIS_CODE, CLOCK_CODE, code_head, col, is_time, length_format, one_line, show_time, table as rtable, time_text
 
 MAX_SCRIPT_OUTPUT = 200000
 
@@ -138,6 +138,16 @@ def _text(x):
     if isinstance(x, (int, np.integer)):
         return str(int(x))
     return str(x)
+
+
+def _said(tid, name, x):
+    """A value of a column as text: as _text, a time as 08:30:00."""
+    return time_text(x) if x is not None and x == x and is_time(tid, name) else _text(x)
+
+
+def _shown(tid, name, x):
+    """A value of a column as text in a name: as _text, a time as its cells show it."""
+    return show_time(x, data.meta(tid, name).get('format')) if x is not None and x == x and is_time(tid, name) else _text(x)
 
 
 def _val(x):
@@ -388,7 +398,7 @@ def summary(table, group=(), columns=(), stats=('Mean',), subgroup=(), weight=No
                 if s == '% of Total':
                     total = (_text_stat('N', x, f) if not numeric else _stat('Sum', x, f, w))
                 for j in range(S):
-                    sub = ', '.join(_text(v) or '.' for v in slabels[j]) if subgroup else None
+                    sub = ', '.join(_shown(table, g, v) or '.' for g, v in zip(subgroup, slabels[j])) if subgroup else None
                     vals = []
                     for gi in range(G):
                         pos = cells.get(gi * max(S, 1) + j)
@@ -462,7 +472,7 @@ def stack(table, columns, keep=(), data_name='Data', label_name='Label', id_name
     raw = [_raw(table, c, idx) for c in columns]
     mat = np.empty((n, k), dtype=float if numeric else object)
     for j, v in enumerate(raw):
-        mat[:, j] = v if numeric or not _numeric(table, columns[j]) else [_text(x) for x in v]
+        mat[:, j] = v if numeric or not _numeric(table, columns[j]) else [_said(table, columns[j], x) for x in v]
     if by_row:
         flat = mat.reshape(-1)
         src = np.repeat(np.arange(n), k)
@@ -530,7 +540,8 @@ def split(table, split_by, columns, group=(), keep=(), rows=None, table_name='da
             vals = [float('nan') if numeric else None] * R
             for r in np.flatnonzero(lcodes == lv):
                 vals[inv[r]] = v[r]
-            name = _text(lcats[lv]) if len(columns) == 1 else f'{c} {_text(lcats[lv])}'
+            at = _shown(table, split_by, lcats[lv])
+            name = at if len(columns) == 1 else f'{c} {at}'
             out.append(_column(name, vals, numeric, role='split', source=c, level=_val(lcats[lv]), split_column=c))
     names = _unique_names([o['name'] for o in out])
     for o, nm in zip(out, names):
@@ -558,7 +569,7 @@ def transpose(table, columns, label=None, by=(), rows=None, label_name='Label', 
         pos = blocks[j]
         if label:
             lv = _raw(table, label, idx[pos])
-            texts = [(_text(x) or '.') for x in lv]
+            texts = [(_shown(table, label, x) or '.') for x in lv]
         else:
             texts = [f'Row {i + 1}' for i in range(len(pos))]
         seen, placed = {}, []
@@ -577,7 +588,7 @@ def transpose(table, columns, label=None, by=(), rows=None, label_name='Label', 
             v = _raw(table, c, idx[pos])
             cells = [None] * len(names)
             for p, x in zip(where[bi], v):
-                cells[p] = x if numeric or not _numeric(table, c) else _text(x)
+                cells[p] = x if numeric or not _numeric(table, c) else _said(table, c, x)
             out_rows.append((glabels[j], c, cells))
     out = []
     for k, b in enumerate(by):
@@ -604,7 +615,7 @@ def _keys(tid, names, idx, as_text):
         v = _raw(tid, nm, idx)
         miss = _missing(v)
         if txt:
-            parts.append([None if m else _text(x) for x, m in zip(v, miss)])
+            parts.append([None if m else _said(tid, nm, x) for x, m in zip(v, miss)])
         else:
             parts.append([None if m else float(x) for x, m in zip(v, miss)])
     keys = []
@@ -692,7 +703,7 @@ def join(table, with_table, match=(), how='inner', by_row=False, cartesian=False
                 vals.append(v[i])
             elif right_src is not None and j is not None:
                 x = right_src[0][j]
-                vals.append(x if right_src[1] == numeric else (_text(x) if not numeric else _num(x)))
+                vals.append(x if right_src[1] == numeric else (_said(right, b, x) if not numeric else _num(x)))
             else:
                 vals.append(None)
         name = f'{c} of {left_name}' if c in clash else c
@@ -772,7 +783,7 @@ def update(table, with_table, match=(), by_row=False, replace=None, add=None, ig
             miss = x is None or (isinstance(x, float) and math.isnan(x))
             if miss and ignore_missing:
                 continue
-            x = x if lnum == rnum else (_num(x) if lnum else _text(x))
+            x = x if lnum == rnum else (_num(x) if lnum else _said(right, c, x))
             before = vals[i]
             same = (before == x) or (isinstance(before, float) and isinstance(x, float) and math.isnan(before) and math.isnan(x))
             if not same:
@@ -1256,13 +1267,16 @@ def tabulate(table, row_chains=(), col_chains=(), analysis=(), stats=('N',), all
         tab = f'pd.crosstab({"[" + ", ".join(f"df[{json.dumps(v)}]" for v in idx_vars) + "]" if idx_vars else "pd.Series(0, index=df.index)"}, {"[" + ", ".join(f"df[{json.dumps(v)}]" for v in col_vars) + "]" if col_vars else "pd.Series(\'N\', index=df.index)"}, margins={bool(all_rows or all_cols)})'
     chart_code = None
     if chart:
-        # Show Chart: each column of cells as bars, one panel per column, the rows down the side
-        chart_code = '\n'.join([code_head(table_name, ['import matplotlib.pyplot as plt']), *code[1:], f't = {tab}',
+        # Show Chart: each column of cells as bars, one panel per column, the rows down the side; the statistics that are times on an axis of times
+        clocks = [nm for nm in dict.fromkeys(analysis) if is_time(table, nm)] if any(f not in ('count', 'var') for f in fns) else []
+        chart_code = '\n'.join([code_head(table_name, ['import matplotlib.pyplot as plt']), *(['', *CLOCK_CODE, '', *CLOCK_AXIS_CODE, ''] if clocks else []), *code[1:], f't = {tab}',
                                  't = t.to_frame() if isinstance(t, pd.Series) else t',
+                                 *([f'clocks = [c[0] not in ("count", "var") and c[1] in {json.dumps(clocks)} for c in t.columns]   # the columns of times'] if clocks else []),
                                  't.columns = [", ".join(map(str, c)) if isinstance(c, tuple) else str(c) for c in t.columns]',
                                  't.index = [", ".join(map(str, i)) if isinstance(i, tuple) else str(i) for i in t.index]',
-                                 'axes = t.plot.barh(subplots=True, layout=(1, t.shape[1]), sharey=True, legend=False, figsize=(min(12, 2.2 * t.shape[1] + 1.5), 0.3 * len(t) + 1.2), color="#2f6ec7")',
+                                 'axes = t.plot.barh(subplots=True, layout=(1, t.shape[1]), sharex=False, sharey=True, legend=False, figsize=(min(12, 2.2 * t.shape[1] + 1.5), 0.3 * len(t) + 1.2), color="#2f6ec7")',
                                  'axes[0, 0].invert_yaxis()   # the first row at the top, as in the table',
+                                 *(['for ax, timed in zip(axes.flat, clocks):', '    if timed:', '        clock_axis(ax.xaxis)'] if clocks else []),
                                  'plt.show()'])
     code.append(f'print({tab})')
     code.append('# quantiles as JMP computes them: np.quantile(x, p, method="weibull")')
@@ -1298,7 +1312,9 @@ def _frame_out(obj, limit=2_000_000):
             vals = (ms.astype('datetime64[ns]').astype('int64') / 1e6).where(~s.isna())
             entry.update({'dataType': 'numeric', 'values': [None if pd.isna(v) else float(v) for v in vals], 'format': {'kind': 'datetime'}})
         elif pd.api.types.is_timedelta64_dtype(s):
-            entry.update({'dataType': 'numeric', 'values': [None if pd.isna(v) else v.total_seconds() * 1000 for v in s]})
+            secs = [None if pd.isna(v) else v / pd.Timedelta(seconds=1) for v in s]
+            shown = length_format(secs)
+            entry.update({'dataType': 'numeric', 'values': secs, **({'format': shown} if shown else {'notes': 'seconds'})})
         elif pd.api.types.is_numeric_dtype(s):
             entry.update({'dataType': 'numeric', 'values': [None if pd.isna(v) else float(v) for v in s.astype(float)]})
         else:

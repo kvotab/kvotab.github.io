@@ -22,7 +22,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm, PALETTE, pyNum, pyLit, inches } = SM.util;
-  const { withCode } = SM.report;
+  const { withCode, like, likeIn, asIn, formatLike } = SM.report;
 
   const FIT_COLORS = ['#b0413e', '#3a7d44', '#6c5b7b', '#c0a000', '#1f9e89', '#8c564b', '#e377c2', '#17becf', '#7f7f7f', '#2f6690'];
   const pct = (a) => `${fmt(100 * (1 - a))}%`;
@@ -43,11 +43,6 @@
     const h = String(hex).replace('#', '');
     const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
     return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
-  }
-
-  /* Numbers typed as a list: "1, 2.5; 10" */
-  function parseList(text) {
-    return String(text ?? '').split(/[\s,;]+/).map((s) => s.trim().replace(/−/g, '-')).filter(Boolean).map(Number).filter(Number.isFinite);
   }
 
   const levelLabel = (col, v) => (v == null ? '' : col ? SM.grid.cellText(col, v) : String(v));
@@ -220,7 +215,7 @@
     const t = g.table;
     if (!t) return null;
     const rows = t.time.map((v, i) => ({ time: num(v), surv: num(t.surv[i]), fail: num(t.fail[i]), se: num(t.se[i]), lower: num(t.lower[i]), upper: num(t.upper[i]), failed: t.failed[i], censored: t.censored[i], at_risk: t.at_risk[i] }));
-    return ctx.rt({ columns: [{ key: 'time', label: ctx.name('y') }, { key: 'surv', label: 'Survival' }, { key: 'fail', label: 'Failure' }, { key: 'se', label: 'SurvStdErr' },
+    return ctx.rt({ columns: [{ key: 'time', label: ctx.name('y'), ...like(ctx.role('y')) }, { key: 'surv', label: 'Survival' }, { key: 'fail', label: 'Failure' }, { key: 'se', label: 'SurvStdErr' },
       { key: 'lower', label: `Lower ${pct(ctx.alpha)}` }, { key: 'upper', label: `Upper ${pct(ctx.alpha)}` }, { key: 'failed', label: 'Number failed', fmt: 'int' },
       { key: 'censored', label: 'Number censored', fmt: 'int' }, { key: 'at_risk', label: 'At Risk', fmt: 'int' }], rows }, { caption: g.label || null, maxRows: 400, sortable: false, name: `Product-Limit Survival Estimates${g.label ? ` ${g.label}` : ''}` });
   }
@@ -241,17 +236,21 @@
     const fix = (a) => a.map((v) => (finite(v) ? v : NaN));
     const columns = [];
     if (res.grouped && gcol) columns.push({ name: gcol.name, dataType: gcol.isNumeric ? 'numeric' : 'character', modelingType: 'nominal', values: cols.group.map((v) => (v == null ? (gcol.isNumeric ? NaN : null) : v)) });
-    columns.push({ name: ctx.name('y'), dataType: 'numeric', values: fix(cols.time) });
+    const times = fix(cols.time);
+    columns.push({ name: ctx.name('y'), dataType: 'numeric', values: times, ...formatLike(ctx.role('y'), times) });
     const names = { surv: 'Survival', fail: 'Failure', se: 'SurvStdErr', lower: `Lower ${pct(ctx.alpha)}`, upper: `Upper ${pct(ctx.alpha)}`, failed: 'Number failed', censored: 'Number censored', at_risk: 'At Risk' };
     for (const [k, name] of Object.entries(names)) columns.push({ name, dataType: 'numeric', values: fix(cols[k]) });
     const name = SM.app.uniqueTableName(`${ctx.table.name} survival estimates${ctx.byLabel ? ` ${ctx.byLabel}` : ''}`);
     SM.app.addTable(new SM.Table({ name, source: `saved from ${ctx.report.title}`, notes: 'Product-limit (Kaplan-Meier) estimates, from statsmodels SurvfuncRight.', columns }));
   }
 
-  async function askList(ctx, title, label, key, value, check, help) {
-    const v = await SM.ui.form({ title, fields: [{ key: 'v', label, value: (ctx.opt(key, null) || value || []).join(', '), full: true, help }] });
+  /* Asks for a list, as an option of the report: of values of the column col
+     (times, where it is one of times), or of plain numbers without it. */
+  async function askList(ctx, title, label, key, value, check, help, col = null) {
+    const v = await SM.ui.form({ title, fields: [{ key: 'v', label, value: SM.grid.listText(col, ctx.opt(key, null) || value), full: true, help }],
+      validate: (x) => SM.grid.typedList(col, x.v).wrong });
     if (!v) return;
-    const list = parseList(v.v).filter(check || (() => true));
+    const list = SM.grid.typedList(col, v.v).values.filter(check || (() => true));
     ctx.set(key, list.length ? list.slice(0, 20) : null);
   }
 
@@ -284,11 +283,11 @@
     // ---- Summary: counts and means, then the quantiles
     const all = res.combined ? [{ ...res.combined, label: 'Combined' }, ...groups] : groups;
     const sum = ctx.outline('Summary', { key: 'summary' });
-    const label = (g) => (g.label || ctx.name('y'));
+    const label = (g) => (g.label || ctx.name('y')), inY = like(ctx.role('y'));
     sum.add(ctx.rt({ columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'failed', label: 'Number failed', fmt: 'int' }, { key: 'censored', label: 'Number censored', fmt: 'int' },
-      { key: 'mean', label: 'Mean' }, { key: 'se', label: 'Std Error' }], rows: all.map((g) => ({ group: label(g), failed: g.failed, censored: g.censored, mean: num(g.mean), se: num(g.mean_se) })) }, { sortable: false }));
-    sum.add(ctx.rt({ caption: 'Quantiles', columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'median', label: 'Median Time' }, { key: 'lo', label: `Lower ${pct(ctx.alpha)}` },
-      { key: 'hi', label: `Upper ${pct(ctx.alpha)}` }, { key: 'q25', label: '25% Failures' }, { key: 'q75', label: '75% Failures' }],
+      { key: 'mean', label: 'Mean', ...inY }, { key: 'se', label: 'Std Error', ...inY }], rows: all.map((g) => ({ group: label(g), failed: g.failed, censored: g.censored, mean: num(g.mean), se: num(g.mean_se) })) }, { sortable: false }));
+    sum.add(ctx.rt({ caption: 'Quantiles', columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'median', label: 'Median Time', ...inY }, { key: 'lo', label: `Lower ${pct(ctx.alpha)}`, ...inY },
+      { key: 'hi', label: `Upper ${pct(ctx.alpha)}`, ...inY }, { key: 'q25', label: '25% Failures', ...inY }, { key: 'q75', label: '75% Failures', ...inY }],
     rows: all.map((g) => ({ group: label(g), median: num(g.median), lo: num(g.median_lower), hi: num(g.median_upper), q25: num(g.q25), q75: num(g.q75) })) }, { sortable: false }));
     const biased = all.filter((g) => g.mean_biased).map(label);
     sum.add(ctx.note(`Mean: the area under the survival curve up to the largest time, a restricted mean${biased.length ? `; biased low where the largest time is censored (${biased.join(', ')})` : ''}. Its standard error is the Kaplan-Meier (Klein and Moeschberger) formula. Median and quartiles: the first time the estimate falls below 1 − p; the median's interval inverts log(−log) tests (statsmodels quantile_ci, SAS's method).`));
@@ -332,21 +331,21 @@
       const ob = ctx.outline('Survival Probability Estimates', { key: 'esttimes', menu: () => [{ label: 'Remove', action: () => ctx.set('estTimes', null) }] });
       const rows = [];
       for (const g of all) for (const e of g.est_times || []) rows.push({ group: label(g), ...e });
-      ob.add(ctx.rt({ columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'time', label: ctx.name('y') }, { key: 'surv', label: 'Survival' }, { key: 'lower', label: `Lower ${pct(ctx.alpha)}` },
+      ob.add(ctx.rt({ columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'time', label: ctx.name('y'), ...inY }, { key: 'surv', label: 'Survival' }, { key: 'lower', label: `Lower ${pct(ctx.alpha)}` },
         { key: 'upper', label: `Upper ${pct(ctx.alpha)}` }, { key: 'fail', label: 'Failure' }], rows }, { sortable: false }), ctx.note('The product-limit estimate at each time, with the log(−log) interval.'));
     }
     if (estProbs && estProbs.length) {
       const ob = ctx.outline('Time Quantile Estimates', { key: 'estprobs', menu: () => [{ label: 'Remove', action: () => ctx.set('estProbs', null) }] });
       const rows = [];
       for (const g of all) for (const e of g.est_probs || []) rows.push({ group: label(g), ...e, time: num(e.time), lower: num(e.lower), upper: num(e.upper) });
-      ob.add(ctx.rt({ columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'p', label: 'Failure Probability' }, { key: 'time', label: ctx.name('y') },
-        { key: 'lower', label: `Lower ${pct(ctx.alpha)}` }, { key: 'upper', label: `Upper ${pct(ctx.alpha)}` }], rows }, { sortable: false }), ctx.note('The time by which that fraction has failed (statsmodels quantile and quantile_ci); ∞ where the estimate never gets there.'));
+      ob.add(ctx.rt({ columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'p', label: 'Failure Probability' }, { key: 'time', label: ctx.name('y'), ...inY },
+        { key: 'lower', label: `Lower ${pct(ctx.alpha)}`, ...inY }, { key: 'upper', label: `Upper ${pct(ctx.alpha)}`, ...inY }], rows }, { sortable: false }), ctx.note('The time by which that fraction has failed (statsmodels quantile and quantile_ci); ∞ where the estimate never gets there.'));
     }
     ctx.container.append(ctx.code(res.code));
   }
 
   function survivalMenu(ctx) {
-    const ask = (title, label, key, dflt, check, help) => askList(ctx, title, label, key, dflt, check, help);
+    const ask = (...what) => askList(ctx, ...what);
     return [
       ctx.check('Survival Plot', 'survPlot', null, true),
       ctx.check('Failure Plot', 'failPlot', null, false),
@@ -366,7 +365,7 @@
       ctx.check('Lognormal Fit', 'fit:lognormal', null, false),
       { separator: true },
       { label: 'Estimate Survival Probability…', action: () => ask('Estimate Survival Probability', `Times (${ctx.name('y')}), separated by commas`, 'estTimes', [], null,
-        'Up to 20 times, separated by commas or spaces: the product-limit estimate of surviving past each time, with its log(−log) interval, for each group. Empty: the outline is removed.') },
+        'Up to 20 times, separated by commas or spaces: the product-limit estimate of surviving past each time, with its log(−log) interval, for each group. Empty: the outline is removed.', ctx.role('y')) },
       { label: 'Estimate Time Quantile…', action: () => ask('Estimate Time Quantile', 'Failure probabilities between 0 and 1, separated by commas', 'estProbs', [0.1, 0.5, 0.9], (p) => p > 0 && p < 1,
         'Up to 20 fractions failed, strictly between 0 and 1 (0.5 is the median; others are dropped): the time by which each fraction has failed, with its interval (statsmodels\' quantile and quantile_ci). Empty: the outline is removed.') },
       { label: 'Save Estimates', action: () => saveEstimates(ctx) },
@@ -390,7 +389,7 @@
     if (ctx.opt('riskRatios', true)) {
       const ob = ctx.outline('Risk Ratios', { key: 'rr', menu: () => [{ label: 'Remove', action: () => ctx.set('riskRatios', false) }] });
       if (res.unit) ob.add(ctx.rt(res.unit, { caption: 'Unit Risk Ratios', sortable: false }));
-      if (res.range) ob.add(ctx.rt(res.range, { caption: 'Range Risk Ratios', sortable: false }));
+      if (res.range) ob.add(ctx.rt({ ...res.range, columns: res.range.columns.map((c) => (c.key === 'range' ? { ...c, ...likeIn(ctx.table, 'term') } : c)) }, { caption: 'Range Risk Ratios', sortable: false }));
       for (const n of res.nominal || []) ob.add(ctx.rt(n.table, { caption: `Risk Ratios for ${n.effect}`, sortable: false }));
       ob.add(ctx.note('Unit: the hazard ratio for one unit more; range: for the whole range of the column in the data; nominal effects: the hazard of Level1 over Level2.'));
     }
@@ -501,7 +500,7 @@
     });
     if (ctx.opt('showNP', true)) traces.push({ type: 'scatter', mode: 'markers', x: px, y: py, rows: prow, name: 'Nonparametric', marker: { color: T.text, size: 6, symbol: 'circle' } });
     const ticks = scale === 'nonparametric' ? [0, 0.2, 0.4, 0.6, 0.8, 1] : thinTicks(PROB_TICKS, S.q, ylo, yhi);
-    const xt = S.log ? logTicks(10 ** xr[0], 10 ** xr[1]) : null;
+    const xt = S.log && !like(ctx.role('y')).like ? logTicks(10 ** xr[0], 10 ** xr[1]) : null;   // (an axis of times has ticks of its own)
     const width = fitWidth(ctx, 640);
     const side = width >= 560;   // the legend beside the plot when there is room
     return ctx.plot(traces, {
@@ -569,8 +568,8 @@
     const st = ctx.outline('Statistics', { key: 'stats' });
     ctx.outline('Summary of Data', { parent: st, key: 'sumdata' }).add(ctx.kv([['Number of observations', res.n, 'int'], ['Uncensored', res.failed, 'int'], ['Right Censored', res.censored, 'int']]));
     const np = ctx.outline('Nonparametric Estimate', { parent: st, key: 'np', closed: true });
-    const N = res.nonparametric;
-    np.add(ctx.rt({ columns: [{ key: 'time', label: ctx.name('y') }, { key: 'fail', label: 'Probability' }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${pct(ctx.alpha)}` },
+    const N = res.nonparametric, inY = like(ctx.role('y'));
+    np.add(ctx.rt({ columns: [{ key: 'time', label: ctx.name('y'), ...inY }, { key: 'fail', label: 'Probability' }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${pct(ctx.alpha)}` },
       { key: 'upper', label: `Upper ${pct(ctx.alpha)}` }, { key: 'failed', label: 'Failures', fmt: 'int' }, { key: 'censored', label: 'Censored', fmt: 'int' }, { key: 'at_risk', label: 'At Risk', fmt: 'int' }],
     rows: N.time.map((v, i) => ({ time: num(v), fail: num(N.fail[i]), se: num(N.se[i]), lower: num(N.lower[i]), upper: num(N.upper[i]), failed: N.failed[i], censored: N.censored[i], at_risk: N.at_risk[i] })) }, { maxRows: 400, sortable: false }),
     ctx.note('1 − the Kaplan-Meier estimate, with Greenwood\'s standard error and log(−log) limits.'));
@@ -598,22 +597,27 @@
     const fitted = res.fits.filter((f) => !f.error);
     if (fitted.length && ctx.opt('calc', true)) {
       const ob = ctx.outline('Distribution Calculator', { key: 'calc', info: 'p:lifedist-calc', menu: () => [{ label: 'Remove', action: () => ctx.set('calc', false) }] });
-      const tIn = el('input', { type: 'text', inputmode: 'decimal', size: 18, 'aria-label': 'Times', placeholder: 'e.g. 10, 20' });
-      tIn.value = (calcT || []).join(', ');
+      const yc = ctx.role('y'), clock = !!inY.like;   // a phone's keys for numbers have no colon
+      const tIn = el('input', { type: 'text', inputmode: clock ? null : 'decimal', size: 18, 'aria-label': 'Times', placeholder: clock ? 'e.g. 08:30, 12:00' : 'e.g. 10, 20' });
+      tIn.value = SM.grid.listText(yc, calcT);
       const pIn = el('input', { type: 'text', inputmode: 'decimal', size: 18, 'aria-label': 'Failure probabilities', placeholder: 'e.g. 0.1, 0.5' });
       pIn.value = (calcP || []).join(', ');
-      tIn.addEventListener('change', () => { const v = parseList(tIn.value); ctx.set('calcTimes', v.length ? v.slice(0, 20) : null); });
-      pIn.addEventListener('change', () => { const v = parseList(pIn.value).filter((p) => p > 0 && p < 1); ctx.set('calcProbs', v.length ? v.slice(0, 20) : null); });
+      tIn.addEventListener('change', () => {
+        const { values, wrong } = SM.grid.typedList(yc, tIn.value);
+        if (wrong) { SM.ui.toast(wrong, { error: true }); return; }
+        ctx.set('calcTimes', values.length ? values.slice(0, 20) : null);
+      });
+      pIn.addEventListener('change', () => { const v = SM.grid.typedList(null, pIn.value).values.filter((p) => p > 0 && p < 1); ctx.set('calcProbs', v.length ? v.slice(0, 20) : null); });
       ob.add(el('div', { class: 'sm-life-calc' }, el('label', null, `Probability of failure by ${ctx.name('y')}`, tIn), el('label', null, 'Time by which a fraction has failed', pIn)));
       const rowsT = [], rowsP = [];
       for (const f of fitted) {
         for (const a of f.at_times || []) rowsT.push({ dist: f.label, ...a });
         for (const a of f.at_probs || []) rowsP.push({ dist: f.label, ...a });
       }
-      if (rowsT.length) ob.add(ctx.rt({ caption: 'Failure Probability', columns: [{ key: 'dist', label: 'Distribution', fmt: 'text' }, { key: 'time', label: ctx.name('y') }, { key: 'F', label: 'Probability' },
+      if (rowsT.length) ob.add(ctx.rt({ caption: 'Failure Probability', columns: [{ key: 'dist', label: 'Distribution', fmt: 'text' }, { key: 'time', label: ctx.name('y'), ...inY }, { key: 'F', label: 'Probability' },
         { key: 'lower', label: `Lower ${pct(ctx.alpha)}` }, { key: 'upper', label: `Upper ${pct(ctx.alpha)}` }, { key: 'S', label: 'Survival' }], rows: rowsT }, { sortable: false }));
-      if (rowsP.length) ob.add(ctx.rt({ caption: 'Quantile', columns: [{ key: 'dist', label: 'Distribution', fmt: 'text' }, { key: 'p', label: 'Probability' }, { key: 'time', label: ctx.name('y') },
-        { key: 'lower', label: `Lower ${pct(ctx.alpha)}` }, { key: 'upper', label: `Upper ${pct(ctx.alpha)}` }], rows: rowsP }, { sortable: false }));
+      if (rowsP.length) ob.add(ctx.rt({ caption: 'Quantile', columns: [{ key: 'dist', label: 'Distribution', fmt: 'text' }, { key: 'p', label: 'Probability' }, { key: 'time', label: ctx.name('y'), ...inY },
+        { key: 'lower', label: `Lower ${pct(ctx.alpha)}`, ...inY }, { key: 'upper', label: `Upper ${pct(ctx.alpha)}`, ...inY }], rows: rowsP }, { sortable: false }));
       ob.add(ctx.note('Wald limits by the delta method: for the probability on the standardized scale z = (g(t) − μ)/σ, for the quantile on g(t), with g the log for the log-time families.'));
     }
     ctx.container.append(ctx.code(res.code));
@@ -661,11 +665,11 @@
     const save = async (what) => {
       const v = await SM.ui.form({ title: what === 'quantile' ? 'Save Quantiles' : 'Save Survival Probabilities', fields: [what === 'quantile'
         ? { key: 'v', label: 'Failure probability (0 to 1)', type: 'number', value: 0.5, help: 'A fraction failed, strictly between 0 and 1 (0.5 for the median): the new column holds, for each row, the time by which that fraction of units with its effects has failed, from the fitted model.' }
-        : { key: 'v', label: `Time (${y})`, type: 'number', value: null, help: 'A time: the new column holds, for each row, the probability that a unit with its effects survives past it, S(t | x), from the fitted model.' }] });
+        : { key: 'v', label: `Time (${y})`, type: 'number', column: ctx.role('y'), value: null, help: 'A time: the new column holds, for each row, the probability that a unit with its effects survives past it, S(t | x), from the fitted model.' }] });
       if (!v || v.v == null || (what === 'quantile' && !(v.v > 0 && v.v < 1))) return;
       const r = await ctx.call('parametric.save', { ...parametricPayload(ctx), what, value: v.v });
       if (r.error) { SM.ui.toast(r.error, { error: true }); return; }
-      saveFrom(ctx, what === 'quantile' ? `${fmt(v.v)} Quantile ${y}` : `Survival at ${fmt(v.v)} ${y}`, r, { notes: `${DIST_LABEL[ctx.opt('dist', 'weibull')]} regression` });
+      saveFrom(ctx, what === 'quantile' ? `${fmt(v.v)} Quantile ${y}` : `Survival at ${asIn(ctx.role('y'), v.v)} ${y}`, r, { notes: `${DIST_LABEL[ctx.opt('dist', 'weibull')]} regression` });
     };
     return [
       { label: 'Distribution', submenu: () => DISTS.map(([k, l]) => ({ label: l, checked: ctx.opt('dist', 'weibull') === k, action: () => ctx.set('dist', k) })) },
@@ -793,6 +797,7 @@
       fitted.push({ key: m, label: CURVE_LABEL[m] || m, res });
     }
     ctx.curveFits = fitted;
+    const inX = like(ctx.role('x')), inY = like(ctx.role('y'));   // what is in their units: a value found, the RMSE
     const plotOb = ctx.outline('Plot', { key: 'plot' });
     plotOb.add(curvePlot(ctx, pts, fitted));
     if (!models.length) plotOb.add(ctx.note('Choose a model from the red triangle of Fit Curve: polynomials, sigmoid curves, exponential growth and decay, peaks, a pharmacokinetic model, and more. Each gets automatic starting values.'));
@@ -805,7 +810,7 @@
       const rows = ok.map((m) => { const s = m.res.summary; const a = num(s.aicc); return { model: m.label, key: m.key, aicc: a, w: finite(a) && wsum > 0 ? Math.exp(-0.5 * (a - best)) / wsum : null, bic: num(s.bic), sse: s.sse, mse: num(s.mse), rmse: num(s.rmse), r2: num(s.rsquare) }; })
         .sort((a, b) => (finite(a.aicc) ? a.aicc : Infinity) - (finite(b.aicc) ? b.aicc : Infinity));
       ctx.outline('Model Comparison', { key: 'compare' }).add(ctx.rt({ columns: [{ key: 'model', label: 'Model', fmt: 'text' }, { key: 'aicc', label: 'AICc' }, { key: 'w', label: 'AICc Weight' }, { key: 'bic', label: 'BIC' },
-        { key: 'sse', label: 'SSE' }, { key: 'mse', label: 'MSE' }, { key: 'rmse', label: 'RMSE' }, { key: 'r2', label: 'R-Square' }], rows }),
+        { key: 'sse', label: 'SSE' }, { key: 'mse', label: 'MSE' }, { key: 'rmse', label: 'RMSE', ...inY }, { key: 'r2', label: 'R-Square' }], rows }),
       ctx.note('Best first by AICc. The error variance counts as a parameter; with a Group, a model has its parameters once per group.'));
     }
     // ---- one outline per model
@@ -825,12 +830,12 @@
       const sm = ctx.outline('Summary', { parent: ob, key: `sum:${m.key}` });
       if (grouped) {
         sm.add(ctx.rt({ columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' }, { key: 'sse', label: 'SSE' },
-          { key: 'mse', label: 'MSE' }, { key: 'rmse', label: 'RMSE' }, { key: 'r2', label: 'R-Square' }],
+          { key: 'mse', label: 'MSE' }, { key: 'rmse', label: 'RMSE', ...inY }, { key: 'r2', label: 'R-Square' }],
         rows: [...good.map((g) => ({ group: glabel(g.level), n: g.summary.n, aicc: num(g.summary.aicc), bic: num(g.summary.bic), sse: g.summary.sse, mse: num(g.summary.mse), rmse: num(g.summary.rmse), r2: num(g.summary.rsquare) })),
           { group: 'All groups', n: res.summary.n, aicc: num(res.summary.aicc), bic: num(res.summary.bic), sse: res.summary.sse, mse: num(res.summary.mse), rmse: num(res.summary.rmse), r2: num(res.summary.rsquare) }] }, { sortable: false }));
       } else {
         const s = res.summary;
-        sm.add(ctx.kv([['AICc', num(s.aicc)], ['BIC', num(s.bic)], ['SSE', s.sse], ['MSE', num(s.mse)], ['RMSE', num(s.rmse)], ['R-Square', num(s.rsquare)], ['N', s.n, 'int']]));
+        sm.add(ctx.kv([['AICc', num(s.aicc)], ['BIC', num(s.bic)], ['SSE', s.sse], ['MSE', num(s.mse)], ['RMSE', num(s.rmse), 'num', inY], ['R-Square', num(s.rsquare)], ['N', s.n, 'int']]));
       }
       const est = [];
       for (const g of good) for (const e of g.estimates) est.push({ group: glabel(g.level), ...e });
@@ -860,8 +865,8 @@
         const io = ctx.outline('Inverse Prediction', { parent: ob, key: `inv:${m.key}`, menu: () => [{ label: 'Remove', action: () => ctx.set(`inv:${m.key}`, null) }] });
         const rows = [];
         for (const g of good) for (const r of g.inverse || []) rows.push({ group: glabel(g.level), y: r.y, x: num(r.x), lower: num(r.lower), upper: num(r.upper), note: r.note || '' });
-        io.add(ctx.rt({ columns: [...(grouped ? [{ key: 'group', label: 'Group', fmt: 'text' }] : []), { key: 'y', label: ctx.name('y') }, { key: 'x', label: `Predicted ${ctx.name('x')}` },
-          { key: 'lower', label: `Lower ${pct(ctx.alpha)}` }, { key: 'upper', label: `Upper ${pct(ctx.alpha)}` }, { key: 'note', label: '', fmt: 'text' }], rows }, { sortable: false }),
+        io.add(ctx.rt({ columns: [...(grouped ? [{ key: 'group', label: 'Group', fmt: 'text' }] : []), { key: 'y', label: ctx.name('y'), ...inY }, { key: 'x', label: `Predicted ${ctx.name('x')}`, ...inX },
+          { key: 'lower', label: `Lower ${pct(ctx.alpha)}`, ...inX }, { key: 'upper', label: `Upper ${pct(ctx.alpha)}`, ...inX }, { key: 'note', label: '', fmt: 'text' }], rows }, { sortable: false }),
         ctx.note('Where the fitted curve reaches each value (up to three crossings within the data\'s range and a quarter beyond), with delta-method limits from the parameters\' uncertainty.'));
       }
       ob.add(ctx.code(res.code));
@@ -876,7 +881,7 @@
       grouped ? ctx.check('Test Parallelism', `par:${m.key}`, null, false, { disabled: !HAS_SHIFT.has(m.key) }) : null,
       grouped ? ctx.check('Test Equal Parameters', `eq:${m.key}`, null, false) : null,
       { label: 'Custom Inverse Prediction…', action: () => askList(ctx, `Inverse Prediction: ${m.label}`, `Values of ${y}, separated by commas`, `inv:${m.key}`, [], null,
-        `Up to 20 values of ${y}: the ${ctx.name('x')} at which the fitted curve reaches each (up to three crossings within the data's range and a quarter of it beyond), with delta-method limits from the uncertainty of the parameters. Empty: the outline is removed.`) },
+        `Up to 20 values of ${y}: the ${ctx.name('x')} at which the fitted curve reaches each (up to three crossings within the data's range and a quarter of it beyond), with delta-method limits from the uncertainty of the parameters. Empty: the outline is removed.`, ctx.role('y')) },
       { separator: true },
       { label: 'Save Prediction', action: () => { if (m.res && m.res.pred) saveFrom(ctx, `Predicted ${y} (${m.label})`, m.res.pred, { notes: `Fit Curve ${m.label}` }); } },
       { label: 'Save Residuals', action: () => { if (m.res && m.res.resid) saveFrom(ctx, `Residual ${y} (${m.label})`, m.res.resid, { notes: `Fit Curve ${m.label}` }); } },
@@ -977,7 +982,7 @@
         ctx.code(res.plot_code));
     }
     const s = res.solution;
-    ctx.outline('Solution', { key: 'solution' }).add(ctx.kv([['SSE', s.sse], ['DFE', s.dfe, 'int'], ['MSE', num(s.mse)], ['RMSE', num(s.rmse)], ['R-Square', num(s.rsquare)], ['AICc', num(s.aicc)], ['N', s.n, 'int']]));
+    ctx.outline('Solution', { key: 'solution' }).add(ctx.kv([['SSE', s.sse], ['DFE', s.dfe, 'int'], ['MSE', num(s.mse)], ['RMSE', num(s.rmse), 'num', like(ctx.role('y'))], ['R-Square', num(s.rsquare)], ['AICc', num(s.aicc)], ['N', s.n, 'int']]));
     ctx.outline('Parameter Estimates', { key: 'est' }).add(ctx.rt(res.estimates, { sortable: false }),
       ctx.note('Approximate standard errors from MSE·(J′J)⁻¹, J the Jacobian at the estimates (central differences); Wald limits on the t distribution. JMP\'s Nonlinear limits are profile likelihood limits by default; for nearly linear parameters the two agree.'));
     if (ctx.opt('corr', true)) ctx.outline('Correlation of Estimates', { key: 'corr', menu: () => [{ label: 'Remove', action: () => ctx.set('corr', false) }] }).add(ctx.rt(res.corr, { sortable: false }));

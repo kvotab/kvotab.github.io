@@ -29,20 +29,22 @@ JMPReader.jl (https://github.com/jaakkor2/JMPReader.jl, at commit a0bc789,
 What comes across: the columns' names and values, numbers (floats and 1,
 2 and 4 byte integers, with their missing values), text (fixed and
 variable width, compressed or not, pooled), dates and date-times (as the
-page's dates), times of day and durations (as seconds), currencies and
-geographic coordinates (as numbers), fixed decimals (as the format).
-And the table's scripts, as their JSL text (see _scripts: found in files
-of JMP 18, not in JMPReader.jl). What does not: the modeling types, which
-the format keeps where no reader has found them (numbers come in
-continuous, text nominal, as from a CSV file); value orders and labels,
-formulas (their values come), column properties; row-state columns are
-left out.
+page's dates), times of day and durations (as seconds, shown as times),
+currencies and geographic coordinates (as numbers), fixed decimals (as
+the format). And the table's scripts, as their JSL text (see _scripts:
+found in files of JMP 18, not in JMPReader.jl). What does not: the
+modeling types, which the format keeps where no reader has found them
+(numbers come in continuous, text nominal, as from a CSV file); value
+orders and labels, formulas (their values come), column properties;
+row-state columns are left out.
 """
 import re
 import struct
 import zlib
 
 import numpy as np
+
+from .util import time_format
 
 MAGIC = bytes([0xff, 0xff, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00])
 GZIP_START = bytes([0xef, 0xbe, 0xfe, 0xca])          # 0xcafebeef: a compressed section follows
@@ -350,9 +352,10 @@ def _column(r, info, i):
         if (dt5 in _DT_DT5 and dt4 in _DT_DT4) or (dt4 == dt5 and dt4 in (0x79, 0x7d)) or (dt4, dt5) in _DT_PAIRS:
             return ms, 'numeric', {'kind': 'datetime'}, None
         if dt4 == dt5 == 0x82:
-            return np.where(np.isnan(secs), np.nan, np.mod(secs, 86400.0)), 'numeric', None, 'a time of day, in seconds after midnight'
+            clock = np.where(np.isnan(secs), np.nan, np.mod(secs, 86400.0))
+            return clock, 'numeric', time_format(clock.tolist()), None
         if (dt4 == dt5 and dt4 in _DURATION_SAME) or (dt4, dt5) == (0x84, 0x79):
-            return secs, 'numeric', None, 'a duration, in seconds'
+            return secs, 'numeric', time_format(secs.tolist()), None
         return vals, 'numeric', None, None
     if dt1 in (0xff, 0xfe, 0xfc):                     # byte integers
         return _ints(a, dt5, n, name), 'numeric', None, None

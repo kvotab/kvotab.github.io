@@ -59,7 +59,7 @@ from statsmodels.stats.mediation import Mediation
 
 from . import data, models
 from .registry import api
-from .util import PX, code_head, col, one_line, pt as _pt, q, rows_sig
+from .util import CLOCK_CODE, PX, WHEN_CODE, code_head, col, is_time, one_line, pt as _pt, q, rows_sig, show_time, when_call
 from .util import table as rtable
 
 J = json.dumps
@@ -109,6 +109,12 @@ def _lit(v):
 
 def _g(x):
     return f'{float(x):.6g}'
+
+
+def _treat_text(info):
+    """What writes a value of a continuous treatment, or a difference of two:
+    as its column shows it, where that is one of times of day."""
+    return (lambda v: show_time(v, info['t_time'])) if info['t_time'] else _g
 
 
 def _same(a, b):
@@ -246,7 +252,10 @@ def _frame(table, S, rows):
     t_alias = _alias('treat', taken)
     m_alias = _alias('med', taken | {t_alias})
     d = pd.DataFrame(index=df.index)
-    info = {'n': n, 'n_rows': n_rows, 'n_missing': n_rows - n, 't_alias': t_alias, 'm_alias': m_alias}
+    info = {'n': n, 'n_rows': n_rows, 'n_missing': n_rows - n, 't_alias': t_alias, 'm_alias': m_alias,
+            # how a treatment's and an outcome's times of day are shown; None for other columns
+            't_time': data.meta(table, S['treatment']).get('format') if is_time(table, S['treatment']) else None,
+            'y_time': data.meta(table, S['y']).get('format') if is_time(table, S['y']) and S['outcome_model'] not in ('logit', 'probit') else None}
     # the treatment
     ts = df[S['treatment']]
     if S['cat'][S['treatment']]:
@@ -277,7 +286,8 @@ def _frame(table, S, rows):
         if not (math.isfinite(c0) and math.isfinite(c1)) or c0 == c1:
             raise UserError('The control and the treated value of a continuous treatment must be two different numbers.')
         d[t_alias] = (tv - c0) / (c1 - c0)
-        lab = S['treatment'] if (c0 == 0 and c1 == 1) else (f'({S["treatment"]}-{_g(c0)})/{_g(c1 - c0)}' if c0 != 0 else f'{S["treatment"]}/{_g(c1)}')
+        g = _treat_text(info)
+        lab = S['treatment'] if (c0 == 0 and c1 == 1) else (f'({S["treatment"]}-{g(c0)})/{g(c1 - c0)}' if c0 != 0 else f'{S["treatment"]}/{g(c1)}')
         info.update({'t_kind': 'continuous', 'control': c0, 'treated': c1, 'contrast': c1 - c0, 't_label': lab})
     # the mediator and the outcome
     for key, alias, kind_key in (('mediator', m_alias, 'mediator_model'), ('y', S['y'], 'outcome_model')):
@@ -512,8 +522,9 @@ def _notes(S, info, out):
         ml = f'{S["mediator"]} = {ev(info["mediator_event"])}' if info['mediator_levels'] else f'{S["mediator"]} = 1'
         notes.append(f'{S["mediator"]} is binary ({ml} is 1): each simulation draws it as 0 or 1 from the mediator model, so the indirect effect passes through the probability that {ml}.')
     if info['t_kind'] == 'continuous':
-        notes.append(f'{S["treatment"]} is continuous: the effects compare {S["treatment"]} = {_g(info["treated"])} (treated) with {_g(info["control"])} (control). '
-                     f'The models use {info["t_label"]}, which is 0 at the control value and 1 at the treated value; its coefficients are per {_g(info["contrast"])} of {S["treatment"]}.')
+        g = _treat_text(info)
+        notes.append(f'{S["treatment"]} is continuous: the effects compare {S["treatment"]} = {g(info["treated"])} (treated) with {g(info["control"])} (control). '
+                     f'The models use {info["t_label"]}, which is 0 at the control value and 1 at the treated value; its coefficients are per {g(info["contrast"])} of {S["treatment"]}.')
     if S['interaction']:
         notes.append(f'With the interaction {info["t_label"]}*{info["mediator_label"]} the mediator may act differently in the two conditions, so the control and treated effects can differ.')
     return notes
@@ -681,7 +692,10 @@ def _diagram_code(S, info, head, plot, alpha):
         b_lines = [line(f'b = {{sig(b)}}{os_}')] + se_b
         c_lines = [line(f"c′ = {{sig(cp)}}{os_} (SE {{sig(om.bse['{t}'])}})", size=csz)]
     mediated = "{sig(100 * prop['Estimate'], 3)}% mediated"
-    c = head + SIG_LINES + ['',
+    # an effect on a time of day is written as a time, as the page writes it
+    eff = (lambda v: when_call(v, info['y_time'])) if info['y_time'] else (lambda v: f'sig({v})')
+    lo_hi = [eff('e[\'Lower CI bound\']'), eff('e[\'Upper CI bound\']')]
+    c = head + SIG_LINES + (['', *CLOCK_CODE, '', *WHEN_CODE] if info['y_time'] else []) + ['',
          'def edge(a, b, pad=0.12):   # where the line from the box at a to the box at b leaves the first box',
          '    dx, dy = b[0] - a[0], b[1] - a[1]',
          f'    t = min(({bw} / 2 + pad) / abs(dx) if dx else np.inf, ({bh} / 2 + pad) / abs(dy) if dy else np.inf)',
@@ -699,7 +713,7 @@ def _diagram_code(S, info, head, plot, alpha):
     if inter:
         c.append(f'i = om.params[{J(t + ":" + m)}]   # the treatment × mediator interaction')
     c += ['acme, ade, tot, prop = (smry.loc[r] for r in ("ACME (average)", "ADE (average)", "Total effect", "Prop. mediated (average)"))',
-          'ci = lambda e: f"{sig(e[\'Lower CI bound\'])} to {sig(e[\'Upper CI bound\'])}"',
+          f'ci = lambda e: f"{{{lo_hi[0]}}} to {{{lo_hi[1]}}}"',
           f'fig = plt.figure(figsize=({width / 100:g}, {(height + 24) / 100:g}))',
           f'ax = fig.add_axes([6 / {width:g}, 6 / {height + 24:g}, 1 - 12 / {width:g}, 1 - 30 / {height + 24:g}])   # the page\'s margins, and room for the title',
           f'ax.set_xlim(-0.1, 10.1); ax.set_ylim({-1.65 if compact else -0.75}, 5.6); ax.axis("off")',
@@ -711,7 +725,7 @@ def _diagram_code(S, info, head, plot, alpha):
           f'label(*T, [("Treatment", True, {f["node"]}), ({J(S["treatment"])}, False, {f["node"]}), ({J(plot.get("tlabel") or "")}, False, {f["sub"]})])',
           f'label(*M, [("Mediator", True, {f["node"]}), ({J(S["mediator"])}, False, {f["node"]}), ({J(mlabel[S["mediator_model"]])}, False, {f["sub"]})])',
           f'label(*Y, [("Outcome", True, {f["node"]}), ({J(S["y"])}, False, {f["node"]}), ({J(mlabel[S["outcome_model"]])}, False, {f["sub"]})])']
-    est = {k: f"{{sig({k}['Estimate'])}}" for k in ('acme', 'ade', 'tot')}
+    est = {k: '{' + eff(f"{k}['Estimate']") + '}' for k in ('acme', 'ade', 'tot')}
     if compact:
         acme_l = [line(f"ACME {est['acme']}", True, f['eff']), f"(ci(acme), False, {f['eff']})"]
         ade_l = [line(f"ADE {est['ade']}  {{ci(ade)}}", True, f['eff'])]

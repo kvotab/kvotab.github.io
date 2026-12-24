@@ -47,6 +47,17 @@ def num_text(v):
     return str(int(v)) if v.is_integer() and abs(v) < 1e15 else repr(v)
 
 
+def cut_text(v, time=False):
+    """A cut value as the conditions show it: a number, or for a column of times (seconds after midnight)
+    a time of day: 30600 as 08:30, 30630 as 08:30:30."""
+    if not time or not abs(v) < 1e9:
+        return num_text(v)
+    minutes, rest = divmod(round(abs(float(v)) * 1e6), 60000000)
+    s, part = divmod(rest, 1000000)
+    text = f'{minutes // 60:02d}:{minutes % 60:02d}' + (f':{s:02d}' if rest else '') + (f'.{part:06d}'.rstrip('0') if part else '')
+    return '-' + text if v < 0 else text
+
+
 def between(lo, hi):
     """The shortest decimal c with lo < c <= hi: a cut between two neighbouring values."""
     if not lo < hi:
@@ -124,16 +135,17 @@ def _H(A, W):
 
 class Col:
     """An X column read from the predictor matrix X: 'continuous' (X[:, j],
-    missing where X[:, miss] is 1), or 'ordinal' / 'nominal' (the level
-    number in X[:, j], -1 when missing; levels: their names)."""
+    missing where X[:, miss] is 1; time: it holds times of day, which only
+    the conditions' texts show), or 'ordinal' / 'nominal' (the level number
+    in X[:, j], -1 when missing; levels: their names)."""
 
-    def __init__(self, name, kind, j, miss=None, levels=None):
-        self.name, self.kind, self.j, self.miss, self.levels = name, kind, j, miss, list(levels or [])
+    def __init__(self, name, kind, j, miss=None, levels=None, time=False):
+        self.name, self.kind, self.j, self.miss, self.levels, self.time = name, kind, j, miss, list(levels or []), time
 
     def __repr__(self):
         import json
         extra = '' if self.kind == 'continuous' and self.miss is None else f', {self.miss!r}' if self.kind == 'continuous' else f', None, {json.dumps(self.levels)}'
-        return f'Col({json.dumps(self.name)}, {self.kind!r}, {self.j}{extra})'
+        return f'Col({json.dumps(self.name)}, {self.kind!r}, {self.j}{extra}{", time=True" if self.time else ""})'
 
     def values(self, X):
         v = np.asarray(X[:, self.j], dtype=float)
@@ -427,7 +439,8 @@ class Tree:
             if math.isinf(cv):
                 labels = [f'{col.name} not Missing', f'{col.name} Missing']
             else:
-                labels = [f'{col.name}<{num_text(cv)}', f'{col.name}>={num_text(cv)}']
+                cvt = cut_text(cv, col.time)
+                labels = [f'{col.name}<{cvt}', f'{col.name}>={cvt}']
                 if ms is not None:
                     labels[ms] += ' or Missing'
         else:
@@ -808,7 +821,7 @@ import json  # noqa: E402
 
 from . import data, predictive, profile  # noqa: E402
 from .registry import api  # noqa: E402
-from .util import engine_text, one_line  # noqa: E402   (one_line: a By group's label from the table, kept on one line in the code's comments)
+from .util import CLOCK_CODE, WHEN_CODE, engine_text, is_time, one_line, when_call  # noqa: E402   (one_line: a By group's label from the table, kept on one line in the code's comments)
 
 
 def engine_source():
@@ -854,7 +867,7 @@ def columns_of(P, ordinal_order=True):
     for e in P.enc:
         idx = P.groups[e['name']]
         if e['type'] == 'continuous':
-            cols.append(Col(e['name'], 'continuous', idx[0], idx[1] if len(idx) > 1 else None))
+            cols.append(Col(e['name'], 'continuous', idx[0], idx[1] if len(idx) > 1 else None, time=is_time(P.table, e['name'])))
         else:
             ordinal = ordinal_order and data.meta(P.table, e['name']).get('modelingType') == 'ordinal'
             names = [_shown_level(P.table, e['name'], v) for v in e['levels']]
@@ -956,8 +969,8 @@ def leaf_rules(t):
                 if math.isinf(lo) and math.isinf(hi):
                     parts.append(f'{col.name} not Missing')
                     continue
-                txt = (f'{num_text(lo)}<={col.name}<{num_text(hi)}' if math.isfinite(lo) and math.isfinite(hi)
-                       else f'{col.name}>={num_text(lo)}' if math.isfinite(lo) else f'{col.name}<{num_text(hi)}')
+                a, b = (cut_text(v, col.time) if math.isfinite(v) else None for v in (lo, hi))
+                txt = f'{a}<={col.name}<{b}' if a and b else f'{col.name}>={a}' if a else f'{col.name}<{b}'
                 parts.append(txt + (' or Missing' if miss else ''))
             else:
                 levels = sorted(m['levels'] or (), key=lambda q: (q < 0, q))
@@ -1151,13 +1164,14 @@ SEP = '\n\n# ----\n'
 # predicted. The page's display choices come in `plot` (Show Points, the
 # Show Split options).
 
-def draw_tree(nodes, levels=None, small=False, stats=True, bar=True, prob=True, count=True, cart=False, title='Decision tree'):
+def draw_tree(nodes, levels=None, small=False, stats=True, bar=True, prob=True, count=True, cart=False, title='Decision tree', mean=None):
     """The tree as the report draws it (smui-p-partition.js), with matplotlib: a box per node, the parents
     above their children and the leaves side by side from the left, joined by elbow lines. A box shows the
     node's condition, count, mean and std dev, and the split's LogWorth (CART: its SS) and Difference; or
     its G^2 and a line per level: the rate as a bar, Rate, Prob and Count. small: the Small Tree View's
     boxes (the condition, the rows, the mean or the most likely level). The sizes are the page's, in pixels
-    at 100 an inch; stats, bar, prob and count are its Show Split options."""
+    at 100 an inch; stats, bar, prob and count are its Show Split options. mean: what writes a mean, a std
+    dev or a difference, for a response of times of day (else a number of 6 digits)."""
     import math
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
@@ -1183,6 +1197,10 @@ def draw_tree(nodes, levels=None, small=False, stats=True, bar=True, prob=True, 
             if '.' in s:
                 s = s.rstrip('0').rstrip('.')
         return '−' + s[1:] if s.startswith('-') else s
+
+    def in_y(v, sig=6):
+        """A mean, a std dev or a difference, in the units of the response."""
+        return fmt(v, sig) if mean is None or v is None else mean(v)
 
     def clip(s, px, cw=6.4):
         n = max(3, int(px // cw))
@@ -1255,7 +1273,7 @@ def draw_tree(nodes, levels=None, small=False, stats=True, bar=True, prob=True, 
                 j = nd['probs'].index(max(nd['probs']))   # the most likely level
                 right = f'{clip(levels[j], 36, 5.6)} {nd["probs"][j]:.3f}'
             else:
-                right = fmt(nd['mean'], 4)
+                right = in_y(nd['mean'], 4)
             ax.text(x + 5, y0 + TITLE + ROW - 2, f'{fmt(nd["count"])} rows', fontsize=9 * pt, color=second)
             ax.text(x + BW - 5, y0 + TITLE + ROW - 2, right, fontsize=9 * pt, color=ink, ha='right')
             continue
@@ -1265,11 +1283,11 @@ def draw_tree(nodes, levels=None, small=False, stats=True, bar=True, prob=True, 
         s = nd['split']
         if not cat:
             if stats:
-                rows += [('Count', fmt(nd['count'])), ('Mean', fmt(nd['mean'], 6)), ('Std Dev', fmt(nd['sd'], 6))]
+                rows += [('Count', fmt(nd['count'])), ('Mean', in_y(nd['mean'])), ('Std Dev', in_y(nd['sd']))]
                 if s:
-                    rows += [('SS' if cart else 'LogWorth', fmt(s['stat'] if cart else s['logworth'], 6)), ('Difference', fmt(s['difference'], 6))]
+                    rows += [('SS' if cart else 'LogWorth', fmt(s['stat'] if cart else s['logworth'], 6)), ('Difference', in_y(s['difference']))]
             else:
-                rows.append(('Mean', fmt(nd['mean'], 6)))
+                rows.append(('Mean', in_y(nd['mean'])))
         elif stats:
             rows += [('Count', fmt(nd['count'])), ('G^2', fmt(nd['g2'], 6))]
             if s:
@@ -1378,13 +1396,22 @@ def _partition_tail(P, plot):
     return '\n'.join(L)
 
 
+def mean_code(P, timed=True):
+    """For draw_tree and draw_uplift_tree, what writes a mean of a response of times of day: the lines of the
+    functions it needs, and the argument; nothing for other responses."""
+    if not timed or P.kind != 'continuous' or not is_time(P.table, P.y):
+        return [], ''
+    return CLOCK_CODE + ['', ''] + WHEN_CODE + ['', ''], f', mean=lambda v: {when_call("v", data.meta(P.table, P.y).get("format"))}'
+
+
 def _tree_tail(P, plot, small, cart):
     """The tree, or the Small Tree View: draw_tree on the nodes."""
     src = inspect.getsource(draw_tree).rstrip()
     lv = f'levels={json.dumps(list(P.labels))}' if P.kind == 'categorical' else 'levels=None'
+    clock, mean = mean_code(P)
     opts = '' if small else f', stats={plot.get("stats", True) is not False}, bar={plot.get("bar", True) is not False}, prob={plot.get("prob", True) is not False}, count={plot.get("count", True) is not False}'
-    call = f'draw_tree(nodes, {lv}, small={small}{opts}, cart={cart}, title={json.dumps("Small tree view" if small else "Decision tree")})'
-    return '\n'.join([src, '', '', call + ('' if small else '   # the page\'s Show Split options'), 'plt.show()'])
+    call = f'draw_tree(nodes, {lv}, small={small}{opts}, cart={cart}, title={json.dumps("Small tree view" if small else "Decision tree")}{mean})'
+    return '\n'.join([src, '', '', *clock, call + ('' if small else '   # the page\'s Show Split options'), 'plt.show()'])
 
 
 def _aicc_tail(cart=False):
@@ -1577,7 +1604,7 @@ def _cart_head(P, c, sp, group, table_name, rows):
           'model = grow(n)',
           'fitted = predict(model)   # each row\'s prediction: its leaf\'s mean, or its leaf\'s rates',
           f'features = {json.dumps(list(P.features))}   # the columns of X',
-          'columns = [' + ', '.join(f'({json.dumps(n)}, {cont}, {cols})' for n, cont, cols in _cart_columns(P)) + ']   # each X column: continuous or not, its columns of X',
+          'columns = [' + ', '.join(f'({json.dumps(n)}, {cont!r}, {cols})' for n, cont, cols in _cart_columns(P)) + ']   # each X column: continuous or not, its columns of X',
           'nodes, leaf_rows, _ = cart_boxes(model, X, y, w, cnt, train, L, features, columns, root)   # every node as the tree draws it',
           'leaf = np.zeros(len(y), dtype=int)   # each row\'s leaf, numbered from the left from 0',
           'for i, r in enumerate(leaf_rows):',
@@ -1890,15 +1917,16 @@ def _cart_grown(table, rows, sp):
 def cart_boxes(model, X, y, w, cnt, train, L, features, columns, root=None):
     """A fitted scikit-learn tree as the report's tree draws it (the engine's is Tree.boxes): every node,
     parents before children and left before right, with its path ('' the root, then L and R), its
-    condition (scikit-learn's cut, halfway between two values, shown to 6 digits; for a categorical X
-    the level against the others its training rows have), its training rows' count, weight, and mean
-    and std dev, or level weights, rates and G^2 (CART does not smooth its rates: Prob is the rate), the
-    first and last leaf under it, and the split made there: its column, its SS or G^2 (the node's less
-    its children's), the order best-first growth made it in, and the left child's mean less the right's.
-    y: numbers, or level numbers 0..L-1 (L 0 for a continuous response); w: the weights, cnt the
-    counts (Freq), each None for ones; features: the names of X's columns; columns: [(x column, whether
-    it is continuous, its columns of X)]; root: the prediction with no split. Returns the nodes, each
-    leaf's rows (every row, not only training ones) and each leaf's label."""
+    condition (scikit-learn's cut, halfway between two values, shown to 6 digits, or as a time of day;
+    for a categorical X the level against the others its training rows have), its training rows' count,
+    weight, and mean and std dev, or level weights, rates and G^2 (CART does not smooth its rates: Prob
+    is the rate), the first and last leaf under it, and the split made there: its column, its SS or G^2
+    (the node's less its children's), the order best-first growth made it in, and the left child's mean
+    less the right's. y: numbers, or level numbers 0..L-1 (L 0 for a continuous response); w: the
+    weights, cnt the counts (Freq), each None for ones; features: the names of X's columns; columns:
+    [(x column, whether it is continuous ('time': and holds times of day), its columns of X)]; root: the
+    prediction with no split. Returns the nodes, each leaf's rows (every row, not only training ones)
+    and each leaf's label."""
     import math
     import numpy as np
     from scipy.special import xlogy
@@ -1932,7 +1960,11 @@ def cart_boxes(model, X, y, w, cnt, train, L, features, columns, root=None):
         if cont:
             if name.endswith(' Missing') and f != cols[0]:
                 return [f'{col} not Missing', f'{col} Missing']
-            return [f'{col}<={thr:.6g}', f'{col}>{thr:.6g}']   # scikit-learn's cut, halfway between two values
+            cut = f'{thr:.6g}'   # scikit-learn's cut, halfway between two values
+            if cont == 'time':
+                minutes, rest = divmod(round(abs(thr) * 1000), 60000)
+                cut = f'{"-" if thr < 0 else ""}{minutes // 60:02d}:{minutes % 60:02d}' + (f':{rest / 1000:06.3f}'.rstrip('0').rstrip('.') if rest else '')
+            return [f'{col}<={cut}', f'{col}>{cut}']
         t = rows_of[i][train[rows_of[i]]]
         present = [features[q][len(col) + 1:-1] for q in cols if X[t, q].sum() > 0]   # the levels its training rows have
         lev = name[len(col) + 1:-1]
@@ -2036,8 +2068,8 @@ def cart_history(model, X, y, w, sets, nodes, root, L):
 
 
 def _cart_columns(P):
-    """cart_boxes' columns: each x column, whether it is continuous, its columns of X."""
-    return [(e['name'], e['type'] == 'continuous', list(P.groups[e['name']])) for e in P.enc]
+    """cart_boxes' columns: each x column, whether it is continuous ('time' for times of day), its columns of X."""
+    return [(e['name'], e['type'] == 'continuous' and ('time' if is_time(P.table, e['name']) else True), list(P.groups[e['name']])) for e in P.enc]
 
 
 def _cart_nodes(P, c):

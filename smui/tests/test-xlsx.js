@@ -107,6 +107,11 @@ const ofColumn = async (values, more) => { const b = await opened(tableBook(new 
     [[['n', 46082, 'yyyy-mm-dd hh:mm:ss'], ['n', 46082.25, 'yyyy-mm-dd hh:mm:ss']], [['n', 46082.5, 'yyyy-mm-dd hh:mm:ss'], ['n', 46082, 'yyyy-mm-dd']], [['n', 46082 + (43200250 / 86400000), 'yyyy-mm-dd hh:mm:ss.000']]]);
   check('... from March 1900 to the end of 9999; an earlier or later one is a text', await ofColumn([D(1900, 2, 1), D(1900, 1, 28), D(1850, 6, 1), D(9999, 11, 31), NaN], DATE), [['n', 61, 'yyyy-mm-dd'], ['s', '1900-02-28', ''], ['s', '1850-07-01', ''], ['n', 2958465, 'yyyy-mm-dd'], null]);
 
+  const CLOCK = { format: { kind: 'time', short: true } };
+  check('times are Excel\'s own too, shown as the column shows them', [await ofColumn([30600, 0, 30615], CLOCK), await ofColumn([30600, 30615.25], { format: { kind: 'time', digits: 0 } }), await ofColumn([0.25], { format: { kind: 'time', digits: 2 } })],
+    [[['n', 30600 / 86400, 'hh:mm'], ['n', 0, 'hh:mm'], ['n', 30615 / 86400, 'hh:mm']], [['n', 30600 / 86400, 'hh:mm:ss'], ['n', 30615.25 / 86400, 'hh:mm:ss']], [['n', 0.25 / 86400, 'hh:mm:ss.00']]]);
+  check('... from 24 hours on the hours go on; one before midnight is a text', await ofColumn([91800, 86400, -1800, Infinity], CLOCK), [['n', 91800 / 86400, '[hh]:mm'], ['n', 1, '[hh]:mm'], ['s', '-00:30:00', ''], ['s', 'Infinity', '']]);
+
   const t = new SM.Table({ name: 'T', columns: [column([1, 2, 1], { valueLabels: [[1, 'low'], [2, 'high']] })] });
   b = await opened(tableBook(t, XlsxWriter).book);
   check('a value with a label as the value', [b.at('A2'), b.at('A3')], [['n', 1, ''], ['n', 2, '']]);
@@ -133,6 +138,8 @@ const ofColumn = async (values, more) => { const b = await opened(tableBook(new 
   check('... a percentage', [num('12.3%', 0.12345), num('12.3%'), num('7%', 0.07)], [[0.12345, '0.0%'], [0.123, '0.0%'], [0.07, '0%']]);
   check('... a p-value, without its asterisk; a very small one with its exponent', [num('0.0123*', 0.01234), num('<.0001*', 3.2e-9), num('<.0001', 3.2e-9), num('0.2314', 0.23141592)],
     [[0.01234, '0.0000'], [3.2e-9, '0.0E+00'], [3.2e-9, '0.0E+00'], [0.23141592, '0.0000']]);
+  check('... a time', [num('08:30', 30600), num('08:30:15', 30615.2), num('00:00:15.25', 15.25), num('25:30:00', 91800), num('12:35:24', 45323.65)], [[30600 / 86400, 'hh:mm'], [30615.2 / 86400, 'hh:mm:ss'], [15.25 / 86400, 'hh:mm:ss.00'], [91800 / 86400, '[hh]:mm:ss'], [45323.65 / 86400, 'hh:mm:ss']]);
+  check('... which is a text where it is not the one shown, or lies before midnight', [num('08:30', 30700), num('08:30'), num('−00:30', -1800)], [null, null, null]);
   check('a number that is not the one shown is not taken for it', [num('4.52', 9), num('<.0001', 0.5), num('<.0001')], [[4.52, '0.00'], null, null]);
   check('what is no number', ['', '.', '∞', '007', '1,234', '2026-03-01', 'x1', '1 2', '*', '-', '%', '1e', '.e5'].map((x) => num(x)), Array(13).fill(null));
 

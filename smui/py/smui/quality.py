@@ -40,7 +40,7 @@ from scipy import optimize, special, stats
 
 from . import data
 from .registry import api
-from .util import code_head, col, one_line, table as rtable
+from .util import CLOCK_CODE, WHEN_CODE, code_head, col, is_time, one_line, show_time, table as rtable, when_call
 
 # ---------------------------------------------------------------------------
 # The constants of control charts
@@ -175,7 +175,11 @@ def _date_kind(tid, name):
 
 def _labeler(tid, name):
     """The function that writes a value of the column as the page labels it:
-    a date as the page shows a date (UTC), 12.0 as 12."""
+    a date as the page shows a date (UTC), a time as its cells show it, 12.0
+    as 12."""
+    if tid in data.TABLES and is_time(tid, name):
+        fmt = data.meta(tid, name)['format']
+        return lambda v: '' if v is None or not math.isfinite(float(v)) else show_time(float(v), fmt)
     kind = _date_kind(tid, name)
     if not kind:
         return _label
@@ -241,7 +245,9 @@ def _lit(v):
 
 
 def _value_text(table, name, v):
-    """A value as the table shows it, for a comment: a date as a date."""
+    """A value as the table shows it, for a comment: a date as a date, a time as a time."""
+    if table in data.TABLES and is_time(table, name) and not isinstance(v, str):
+        return _labeler(table, name)(v)
     try:
         kind = ((data.meta(table, name).get('format') or {}).get('kind') or '')
     except KeyError:
@@ -293,8 +299,9 @@ def _inch(px):
 
 def _label_lines(table, names):
     """The code's functions that write a value as the page labels it:
-    label(v), 12 for 12.0, and date(v) or datetime(v) for the date columns
-    among names (a number in the code, milliseconds since 1970)."""
+    label(v), 12 for 12.0, and for the columns of dates and times among names
+    (numbers in the code: milliseconds since 1970, seconds after midnight)
+    date(v), datetime(v), or hh_mm(v) and its like (_time_code)."""
     L = ['def label(v):   # a value as the page writes a level: 12 for 12.0',
          '    return f"{v:.10g}" if isinstance(v, float) else str(v)']
     kinds = {_date_kind(table, n) for n in names if n}
@@ -302,11 +309,31 @@ def _label_lines(table, names):
         L += ['def date(v):   # a date as the page shows it', '    return pd.Timestamp(v, unit="ms").strftime("%Y-%m-%d")']
     if 'datetime' in kinds:
         L += ['def datetime(v):   # a date and time as the page shows them', '    return pd.Timestamp(v, unit="ms").strftime("%Y-%m-%d %H:%M:%S")']
-    return L
+    times = {}
+    for n in names:
+        if n and table in data.TABLES and is_time(table, n):
+            times.update([_time_code(data.meta(table, n)['format'])])
+    return L + [ln for lines in times.values() for ln in lines]
+
+
+def _time_code(fmt):
+    """The code's function that writes a time as the cells of a column with
+    this format do (show_time): its name and its lines."""
+    if fmt.get('short'):
+        return 'hh_mm', ['def hh_mm(v):   # a time, in seconds after midnight, as the page shows it',
+                         '    m = round(abs(v) * 1e6) // 60_000_000',
+                         '    return ("\\u2212" if v < 0 and m else "") + f"{m // 60:02d}:{m % 60:02d}"']
+    d = max(0, min(6, int(fmt.get('digits') or 0)))
+    name = 'hh_mm_ss' + (f'_{d}' if d else '')
+    return name, [f'def {name}(v):   # a time, in seconds after midnight, as the page shows it',
+                  *([f'    n = round(abs(v) * 1e6) // {10 ** (6 - d)}', f'    s, part = divmod(n, {10 ** d})'] if d else ['    n = s = round(abs(v) * 1e6) // 1_000_000']),
+                  '    return ("\\u2212" if v < 0 and n else "") + f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}' + (f'.{{part:0{d}d}}' if d else '') + '"']
 
 
 def _lab(table, name):
     """The name of the code's function that labels a column's values (_label_lines)."""
+    if table in data.TABLES and is_time(table, name):
+        return _time_code(data.meta(table, name)['format'])[0]
     return _date_kind(table, name) or 'label'
 
 
@@ -1124,6 +1151,9 @@ def _chart_plot(table, rows, where, table_name, res, y, chart, subgroup, phase, 
     w(f'Y = {J(Y)}')
     if P or S:
         L += _label_lines(table, [S, P])
+    timed = table in data.TABLES and is_time(table, Y) and not attribute and res['panels'][0].get('units') != 'sigma'   # (the chart is one of times)
+    if timed and not alarm and (show_center or show_limits and chart != 'run'):
+        L += CLOCK_CODE + WHEN_CODE
     w(f'd = df.dropna(subset={J(keep)}).copy()   # the rows with every value the chart uses')
     if N:
         w(f'd = d[d[{J(N)}] >= 0]')
@@ -1393,7 +1423,8 @@ def _chart_plot(table, rows, where, table_name, res, y, chart, subgroup, phase, 
         b(f'    for name, q, color in ({", ".join(f"({J(a)}, {J(q)}, {col_})" for a, q, col_ in labels)}{"," if len(labels) == 1 else ""}):   # the values at the right')
         b('        v = last(c[q])')
         b('        if v is not None:')
-        b('            ax.text(1.004, v, f"{name}={v:.5g}".replace("-", "−"), transform=ax.get_yaxis_transform(), va="center", fontsize=8, color=color)')
+        text = when_call('v', data.meta(table, Y).get('format')) if timed else 'v:.5g'
+        b(f'            ax.text(1.004, v, f"{{name}}={{{text}}}".replace("-", "−"), transform=ax.get_yaxis_transform(), va="center", fontsize=8, color=color)')
     b('    vals = np.concatenate([np.asarray(v, float) for v in drawn])')
     b('    vals = vals[np.isfinite(vals)]')
     b('    lo, hi = (vals.min(), vals.max()) if len(vals) else (0.0, 1.0)')

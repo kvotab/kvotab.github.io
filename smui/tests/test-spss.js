@@ -128,8 +128,11 @@ const lettersOf = (w) => Array.from({ length: w }, (_, k) => String.fromCharCode
     check('a DATE whose values have a time of day shows it', (await one({ name: 'd', format: [20, 11, 0], values: [seconds(2025, 1, 1, 6)] })).format, { kind: 'datetime' });
     const c = await one({ name: 'd', format: [20, 11, 0], values: [seconds(2025, 1, 1), seconds(1900, 1, 1)], missing: { codes: [seconds(1900, 1, 1)] }, labels: [[seconds(1900, 1, 1), 'unknown']] });
     check('a date\'s codes and labels are dates too', [c.missingCodes, Object.keys(c.valueLabels), c.values.map(String)], [[Date.UTC(1900, 0, 1)], [String(Date.UTC(1900, 0, 1))], [String(Date.UTC(2025, 0, 1)), 'NaN']]);
-    const r = await read({ variables: [21, 25, 40].map((type, i) => ({ name: `t${i}`, label: i ? '' : 'Start', format: [type, 8, 0], values: [30600] })).concat({ name: 'n', values: [1] }) });
-    check('times and durations stay seconds, and say so', [r.table.columns.map((x) => [x.values[0], x.format, x.notes]), r.remarks], [[[30600, null, 'Start\nA time, in seconds (TIME in SPSS)'], [30600, null, 'A time, in seconds (DTIME in SPSS)'], [30600, null, 'A time, in seconds (MTIME in SPSS)'], [1, null, '']], ['times are in seconds: t0, t1, t2']]);
+    const r = await read({ variables: [[21, [30600, 33300]], [25, [91800, 45]], [40, [90.25, null]]].map(([type, values], i) => ({ name: `t${i}`, label: i ? '' : 'Start', format: [type, 8, 0], values })).concat({ name: 'n', values: [1, 2] }) });
+    check('a time of day (TIME) and lengths of time (DTIME, MTIME): seconds, shown as times', [r.table.columns.map((x) => [x.values.map((v) => (Number.isNaN(v) ? null : v)), x.format, x.notes]), r.remarks],
+      [[[[30600, 33300], { kind: 'time', short: true }, 'Start'], [[91800, 45], { kind: 'time', digits: 0 }, ''], [[90.25, null], { kind: 'time', digits: 2 }, ''], [[1, 2], null, '']], []]);
+    const u = await one({ name: 't', format: [21, 8, 0], values: [30600, 359999], missing: { codes: [359999] }, labels: [[359999, 'not asked']] });
+    check('... with a missing value code and a label', [u.values.map(String), u.missingCodes, Object.entries(u.valueLabels)], [['30600', 'NaN'], [359999], [['359999', 'not asked']]]);
   }
 
   /* ---- long texts ------------------------------------------------------------------------------------ */

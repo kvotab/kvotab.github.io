@@ -8,9 +8,9 @@
 
    The grid draws only the rows in view, so the browser's own Find sees a
    screenful; this one looks through every cell, as the grid shows it: a
-   value label, a date or a rounded number as written there (and a labelled
-   value by its stored value too). Missing cells match nothing. With columns
-   selected, only those are searched.
+   value label, a date, a time or a rounded number as written there (and a
+   labelled value by its stored value too). Missing cells match nothing.
+   With columns selected, only those are searched.
 
    The search goes row by row from the top, a slice at a time, so that a
    large table does not hold the page; what is found so far is counted and
@@ -26,9 +26,9 @@
    every cell with a match, in one step of Undo. The text worked on is a
    cell's stored value as the grid's editor writes it, and what it becomes
    is stored as if typed (SM.grid.typedValue): a number in a numeric
-   column, a date in a date column. A cell that would then hold no number,
-   a formula column's cell, and a cell where the text stands in its value
-   label only are left as they are, and counted.
+   column, a date in a date column, a time in one of times. A cell that
+   would then hold none, a formula column's cell, and a cell where the text
+   stands in its value label only are left as they are, and counted.
 
      SM.find.open(grid, { replace })   the line, opened on a grid (its Finder)
      grid.finder                       a grid's Finder, once opened: hit(row, column)
@@ -55,8 +55,10 @@
     label: (n) => `${plural(n, 'cell', 'cells')} with the text in a value label only`,
     number: (n) => `${plural(n, 'cell', 'cells')} that would hold no number`,
     date: (n) => `${plural(n, 'cell', 'cells')} that would hold no date`,
+    time: (n) => `${plural(n, 'cell', 'cells')} that would hold no time`,
   };
-  const WHY_ONE = { formula: 'a formula column fills itself', label: 'the text is in its value label only (Column Info has the labels)', number: 'it would hold no number', date: 'it would hold no date' };
+  const WHY_ONE = { formula: 'a formula column fills itself', label: 'the text is in its value label only (Column Info has the labels)', number: 'it would hold no number', date: 'it would hold no date', time: 'it would hold no time' };
+  const kindOf = (c) => (c.format && /date/.test(c.format.kind || '') ? 'date' : SM.util.isTime(c.format) ? 'time' : 'number');
 
   class Finder {
     constructor(grid) {
@@ -309,7 +311,7 @@
       }
       if (out === text) return { same: true };
       const v = SM.grid.typedValue(c, out);
-      if (c.isNumeric && out.trim() !== '' && Number.isNaN(v)) return { left: c.format && /date/.test(c.format.kind || '') ? 'date' : 'number' };
+      if (c.isNumeric && out.trim() !== '' && Number.isNaN(v)) return { left: kindOf(c) };
       const same = c.isNumeric ? (Number.isNaN(stored) && Number.isNaN(v)) || stored === v : (stored ?? '') === (v ?? '');
       return same ? { same: true } : { value: v };
     }
@@ -349,7 +351,7 @@
       const g = this.grid, t = g.table;
       if (!t || !this._current().ready || !this.total) return;
       const changes = [];             // [row, column, value]
-      const left = { formula: 0, label: 0, number: 0, date: 0 };
+      const left = { formula: 0, label: 0, number: 0, date: 0, time: 0 };
       const each = (row, c) => {
         const r = this._replacement(c, row);
         if (r.left) left[r.left]++;
@@ -411,7 +413,7 @@
     topics: {
       'grid:find': {
         kicker: 'The grid', title: 'Find',
-        lead: 'Looks through every cell of the table for the text typed, as the grid shows the cells: a number as it is written there, a date as a date, a value label as the label (and by its stored value too). Capital and small letters count as the same unless Match case is ticked.',
+        lead: 'Looks through every cell of the table for the text typed, as the grid shows the cells: a number as it is written there, a date as a date, a time as a time, a value label as the label (and by its stored value too). Capital and small letters count as the same unless Match case is ticked.',
         sections: [
           { heading: 'Using it', list: [
             'Type, and the cursor goes to the first cell with the text at or after where it stood; every match in view is marked.',
@@ -425,8 +427,8 @@
             '**Replace** changes the cell the cursor is on and goes to the next match; Enter in the Replace with box does the same. With the cursor on no match it goes to one first, and the next press changes it.',
             '**Replace All** changes every cell with a match, as one step of Edit > Undo, and says how many cells changed.',
             'The text is replaced at every place it stands in a cell. With **Whole cell** ticked the cell becomes the new text and nothing else. An empty Replace with box takes the text away, and a cell left with nothing is missing: find 999 with Whole cell ticked and replace it with nothing, and every 999 is missing.',
-            'What a cell becomes is stored as if it were typed there: a number in a numeric column, a date in a date column. A number is worked on as the grid writes it: in a cell that shows 3.14 for 3.14159, 14 replaced with 15 stores 3.15.',
-            'Left as they are, and counted in the note: a cell that would hold no number (or no date), the cells of a formula column, and a cell where the text stands in its value label only (Cols > Column Info has the labels).',
+            'What a cell becomes is stored as if it were typed there: a number in a numeric column, a date in a date column, a time in a column of times. A number is worked on as the grid writes it: in a cell that shows 3.14 for 3.14159, 14 replaced with 15 stores 3.15.',
+            'Left as they are, and counted in the note: a cell that would hold no number (or no date, or no time), the cells of a formula column, and a cell where the text stands in its value label only (Cols > Column Info has the labels).',
           ] },
           { heading: 'Choices', choices: [
             ['Match case', 'Capital and small letters must be as typed.'],

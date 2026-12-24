@@ -216,6 +216,31 @@ const small = () => new SM.Table({ name: 's', columns: [num('a', [1, 2, 3]), txt
     [{ dataType: 'character', format: null, value: 'Anna' }, { dataType: 'numeric', format: { kind: 'date' }, value: day(2025, 12, 31) }, { dataType: 'numeric', format: { kind: 'percent' }, value: 0.12 }, { either: ['dmy', 'mdy'], of: 'dates', sample: '01/02/2025' }]);
 }
 
+/* ---- times of day --------------------------------------------------------------------------------------------- */
+{
+  const TIME = { format: { kind: 'time', short: true } }, LONG = { format: { kind: 'time', digits: 0 } };
+  const t = new SM.Table({ name: 'k', columns: [num('t', [30600, 32415.25, NaN, -1800], TIME), num('d', [30600, 91800, NaN, 45], LONG)] });
+  const [a, b] = t.columns;
+  check('times as the grid shows them, and as the editor of a cell opens with them', [[...a.values].map((v) => SM.grid.valueText(a, v)), [...b.values].map((v) => SM.grid.valueText(b, v)), [30600, 32415.25, -1800].map((v) => SM.grid.editText(a, v))],
+    [['08:30', '09:00', '.', '−00:30'], ['08:30:00', '25:30:00', '.', '00:00:45'], ['08:30', '09:00:15.25', '−00:30:00']]);
+  check('... what the editor opens with stores the same time', [30600, 32415.25, -1800, 1 / 3, 91800].map((v) => SM.grid.typedValue(a, SM.grid.editText(a, v)) === v), new Array(5).fill(true));
+  check('... copied: with the seconds, all the digits and a plain minus sign', C.text(t, [0, 1, 2, 3], t.columns), '08:30:00\t08:30:00\n09:00:15.25\t25:30:00\n\t\n-00:30:00\t00:00:45');
+  const of = (c, list) => list.map((v) => { const y = SM.grid.typedValue(c, v); return Number.isFinite(y) ? y : String(y); });
+  check('... typed: a time of the day, or with its seconds any length of time; no plain number, and no hours past the day', of(a, ['8:30', '8:30 pm', '08:30:15,5', '25:30:00', '-00:30:00', '−00:30:00', '45:30', '8.30', '830', 'noon', '']), [30600, 73800, 30615.5, 91800, -1800, -1800, 'NaN', 'NaN', 'NaN', 'NaN', 'NaN']);
+  const r = put(t, {}, '1:10\n9:15\nlate');
+  check('... pasted into their column, what is no time counted', [cols(t).t, r.lost, r.sample], [[4200, 33300, null, -1800], 1, 'late']);
+  const u = new SM.Table({ name: 'u', columns: [num('x', [1, 2])] });
+  check('... into a column of numbers: no numbers', [put(u, {}, '08:30\n09:00').lost, cols(u).x], [2, [null, null]]);
+  put(u, { row: 0, col: 1 }, '08:30\n09:00:30');
+  check('... and past the last column: a column of times', [cols(u)['Column 2'], u.columns[1].format], [[30600, 32430], { kind: 'time', digits: 0 }]);
+  const w = new SM.Table({ name: 'w', columns: [num('t', [28800, 30600, NaN, NaN], TIME)] });
+  C.fill(w, w.columns, [0, 1], 'auto', 3, undoer(w));
+  check('... a drag goes on with them: every half hour', cols(w).t, [28800, 30600, 32400, 34200]);
+  check('... what they add up to', (({ kind, n: k, sum, mean, min, max }) => [kind, k, sum, mean, min, max])(C.sums(w, { r0: 0, r1: 3 }, w.columns)), ['time', 4, 126000, 31500, 28800, 34200]);
+  check('... times beside numbers are mixed', C.sums(u, { r0: 0, r1: 1 }, u.columns).kind, 'mixed');
+  check('... typed into an empty column: 08:30 makes it one of times, 8:30 may be minutes and seconds', [C.kindFor('08:30'), C.kindFor('8:30')], [{ dataType: 'numeric', format: { kind: 'time', short: true }, value: 30600 }, { either: ['hm', 'ms'], of: 'times', sample: '8:30' }]);
+}
+
 /* ---- much ---------------------------------------------------------------------------------------------------- */
 {
   const t = new SM.Table({ name: 'big', columns: [num('x', new Array(5).fill(1)), txt('s', new Array(5).fill('a'))] });

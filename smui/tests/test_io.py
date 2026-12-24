@@ -3,7 +3,8 @@
 written here by pandas, with value labels and variable labels, comes back
 as the page's columns (value labels as the Value Labels property of the
 coded column, as JMP opens a labelled file); the encoding a .sas7bdat is asked
-to be read in; and the statsmodels datasets list and load.
+to be read in; Stata's and SAS's times of day; and the statsmodels datasets
+list and load.
 
     python3 smui/tests/test_io.py
 """
@@ -51,6 +52,26 @@ buf = io.BytesIO()
 pd.DataFrame({'t': pd.to_datetime(['2025-01-01 08:30', None]), 'd': pd.to_datetime(['2025-01-01', None])}).to_stata(buf, write_index=False, convert_dates={'t': 'tc', 'd': 'td'})
 r = json.loads(registry.dispatch_bytes('datasets.read_file', json.dumps({'name': 'dates.dta'}), buf.getvalue()))
 check('a date with a time of day is shown with it, a day without', [(c['format'], c['values']) for c in r['columns']], [({'kind': 'datetime'}, [1735720200000, None]), ({'kind': 'date'}, [1735689600000, None])])
+# a time of day in Stata is a date and time on its first day, shown without the day. (pandas writes %tc: the format is put in)
+def clock_file(times, fmt):
+    buf = io.BytesIO()
+    pd.DataFrame({'t': pd.to_datetime(times, format='ISO8601'), 'n': [1.0, 2.0]}).to_stata(buf, write_index=False, convert_dates={'t': 'tc'}, variable_labels={'t': 'opens'})
+    assert buf.getvalue().count(b'%tc' + bytes(46)) == 1
+    return buf.getvalue().replace(b'%tc' + bytes(46), fmt.encode().ljust(49, bytes(1)))
+
+
+def clock_read(times, fmt):
+    c = json.loads(registry.dispatch_bytes('datasets.read_file', json.dumps({'name': 'clock.dta'}), clock_file(times, fmt)))['columns'][0]
+    return c['format'], c['values'], c['notes']
+
+
+day_one = ['1960-01-01 08:30', '1960-01-01 17:45:10']
+check('Stata\'s %tcHH:MM:SS on the first day: times of day, in seconds after midnight', clock_read(day_one, '%tcHH:MM:SS'), ({'kind': 'time', 'digits': 0}, [30600, 63910], 'opens'))
+check('... and %tcHh:MM_am, with a missing one', clock_read([day_one[0], None], '%tcHh:MM_am'), ({'kind': 'time', 'short': True}, [30600, None], 'opens'))
+check('... midnight too', clock_read(['1960-01-01', None], '%tcHH:MM'), ({'kind': 'time', 'short': True}, [0, None], 'opens'))
+check('... on another day it is the time of a date, which stays one', clock_read(['2025-01-01 08:30', None], '%tcHH:MM'), ({'kind': 'datetime'}, [1735720200000, None], 'opens'))
+check('... and shown with its day, the first day is a day', [clock_read(day_one, f)[0] for f in ('%tc', '%tcDDmonCCYY_HH:MM')], [{'kind': 'datetime'}] * 2)
+
 try:
     registry.dispatch_bytes('datasets.read_file', json.dumps({'name': 'x.sav'}), b'')
     check('an unknown type is refused', False, True)
@@ -67,6 +88,26 @@ except Exception:
 finally:
     pd.read_sas = real
 check('a .sas7bdat is read in the encoding it says it has', asked[:1], ['infer'])
+
+
+class Sas:
+    """What pandas gives for a .sas7bdat: a frame, and its columns with their labels and formats (bytes, in some versions)."""
+    class Column:
+        def __init__(self, name, label, fmt):
+            self.name, self.label, self.format = name, label, fmt
+    columns = [Column('begun', b'Begun', b'TIME8.'), Column('at', 'At', 'TOD5.'), Column('when', '', 'TOD5.'), Column('n', '', 'BEST12.')]
+    __enter__ = lambda self: self  # noqa: E731
+    __exit__ = lambda self, *a: None  # noqa: E731
+    read = lambda self: pd.DataFrame({'begun': [30600.0, None], 'at': pd.to_datetime(['1960-01-01 08:30:05', None]), 'when': pd.to_datetime(['2025-01-01 08:30', None]), 'n': [1.0, 2.0]})  # noqa: E731
+
+
+pd.read_sas = lambda *a, **k: Sas()
+try:
+    r = json.loads(registry.dispatch_bytes('datasets.read_file', json.dumps({'name': 'x.sas7bdat'}), b''))
+finally:
+    pd.read_sas = real
+check('a .sas7bdat: TIME. and TOD. as times, the time of a date and time as that', [(c['name'], c.get('format'), c['values'][0], c.get('notes')) for c in r['columns']],
+      [('begun', {'kind': 'time', 'short': True}, 30600, 'Begun'), ('at', {'kind': 'time', 'digits': 0}, 30605, 'At'), ('when', {'kind': 'datetime'}, 1735720200000, None), ('n', None, 1, None)])
 lst = call('datasets.list')
 check('statsmodels datasets listed', len(lst) >= 20 and all('title' in d for d in lst), True)
 lon = call('datasets.load', name='longley')

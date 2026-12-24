@@ -42,7 +42,7 @@ from statsmodels.tools.numdiff import approx_fprime
 
 from . import data, models
 from .registry import api
-from .util import code_head, col, one_line, table as rtable
+from .util import code_head, col, one_line, show_time, table as rtable
 
 EULER = 0.5772156649015329
 LOG2PI = math.log(2 * math.pi)
@@ -426,8 +426,11 @@ def _level_text(v):
 
 
 def _value_text(table, name, v):
-    """A value as the table shows it, for a comment: a date as a date."""
-    kind = ((data.meta(table, name).get('format') or {}).get('kind') or '') if table in data.TABLES else ''
+    """A value as the table shows it, for a comment: a date as a date, a time as a time."""
+    fmt = (data.meta(table, name).get('format') or {}) if table in data.TABLES else {}
+    kind = fmt.get('kind') or ''
+    if kind == 'time' and isinstance(v, (int, float)) and math.isfinite(v):
+        return show_time(v, fmt)
     if kind.startswith('date') and isinstance(v, (int, float)) and math.isfinite(v):
         ts = pd.Timestamp(int(v), unit='ms')
         return ts.strftime('%Y-%m-%d' if kind == 'date' else '%Y-%m-%d %H:%M:%S')

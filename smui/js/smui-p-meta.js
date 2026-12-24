@@ -21,7 +21,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { withCode } = SM.report;
+  const { withCode, like, asIn, axesIn, formatLike } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
 
   /* ---- roles and layouts ------------------------------------------------------ */
@@ -69,6 +69,13 @@
     if (layout === 'es') return o.logRatio ? 'es_log' : 'es';
     if (layout === 'cont') return o.measure === 'md' ? 'md' : 'smd';
     return ['or', 'rr', 'rd'].includes(o.measure) ? o.measure : 'or';
+  }
+  /* The column in whose units the effects are, and so shown as times where it
+     is one of times: the effects themselves, or the means they are
+     differences of; null for ratios and standardized differences. */
+  function unitOf(ctx) {
+    const o = ctx.spec.options || {}, layout = layoutOf(o);
+    return layout === 'es' ? (o.logRatio ? null : ctx.role('effect')) : layout === 'cont' && o.measure === 'md' ? ctx.role('mean1') : null;
   }
   const PLURAL = { es: 'Effects', es_log: 'Ratios', smd: 'Standardized Mean Differences', md: 'Mean Differences', or: 'Odds Ratios', rr: 'Risk Ratios', rd: 'Risk Differences' };
 
@@ -271,7 +278,8 @@
     // column widths in px
     const labels = rowsY.map((it) => (it.kind === 'text' ? '' : String(it.label || '').slice(0, 36)));
     const labW = Math.max(96, Math.min(240, 14 + 6.7 * Math.max(5, ...labels.map((s) => s.length))));
-    const ciText = (it) => `${fd(tx(it.est), dec)} [${fd(tx(it.lo), dec)}, ${fd(tx(it.hi), dec)}]`;
+    const unit = unitOf(ctx), say = (v) => (like(unit).like ? asIn(unit, v) : fd(v, dec));
+    const ciText = (it) => `${say(tx(it.est))} [${say(tx(it.lo))}, ${say(tx(it.hi))}]`;
     const cis = rowsY.filter((it) => ['study', 'diamond', 'pi'].includes(it.kind)).map(ciText);
     const ciW = Math.max(110, 18 + 6.6 * Math.max(...cis.map((s) => s.length), 10));
     const weights = o('fWeights', true);
@@ -343,7 +351,7 @@
         text: `${T(it.label)}: ${ciText(it)}`, showlegend: false, name: it.label });
     }
     for (const it of items.filter((d) => d.kind === 'pi')) {
-      traces.push({ type: 'scatter', mode: 'lines', x: [tx(it.lo), tx(it.hi)], y: [it.y, it.y], line: { color: c.re, width: 3 }, hoverinfo: 'text', text: `${T(it.label)}: ${fd(tx(it.lo), dec)} to ${fd(tx(it.hi), dec)}`, showlegend: false, name: it.label });
+      traces.push({ type: 'scatter', mode: 'lines', x: [tx(it.lo), tx(it.hi)], y: [it.y, it.y], line: { color: c.re, width: 3 }, hoverinfo: 'text', text: `${T(it.label)}: ${say(tx(it.lo))} to ${say(tx(it.hi))}`, showlegend: false, name: it.label });
       traces.push({ type: 'scatter', mode: 'lines', x: [tx(it.lo), tx(it.lo), null, tx(it.hi), tx(it.hi)], y: [it.y - 0.22, it.y + 0.22, null, it.y - 0.22, it.y + 0.22], line: { color: c.re, width: 1.5 }, hoverinfo: 'skip', showlegend: false });
     }
     // the studies' squares, last so they are on top: linked to their rows
@@ -364,13 +372,13 @@
       hovermode: 'closest',
     };
     dW.forEach((d, i) => { layout[`xaxis${4 + i}`] = { ...hidden, domain: d, anchor: 'y' }; });
-    const plot = ctx.plot(traces, layout, { width: W, height: Hpx, title: `Forest plot of ${m.plural || m.display}`, fit: false });
+    const plot = ctx.plot(traces, layout, { width: W, height: Hpx, title: `Forest plot of ${m.plural || m.display}`, fit: false, ...axesIn(unit, 'xaxis') });
     const sortBy = o('fSort', 'table');
     Object.assign(info, {
       showFE, showRE, showPI: o('fShowPI', true), weights, stats: o('fStats', true), pooledLine: o('fPooledLine', true), log, sort: sortBy,
       subgroups: !!(res.subgroups && o('subgroups', true)), mh: mhOn,
       labelOrder: sortBy === 'label' ? res.studies.slice().sort((a, b) => SM.table.collator.compare(a.label, b.label)).map((s) => s.row) : null,
-      layout: { W, H: Hpx, lab: dLab, plot: dPlot, ci: dCi, w: dW, ...axisOf(xa) },
+      layout: { W, H: Hpx, lab: dLab, plot: dPlot, ci: dCi, w: dW, ...axisOf(xa) }, times: like(unit).like || null,
     });
     return el('div', { class: 'sm-meta-scroll' }, plot);
   }
@@ -379,7 +387,7 @@
      SMALL PLOTS: leave-one-out, cumulative, funnel, bubbles
      ====================================================================== */
   function miniForest(ctx, res, rows, labels, full, title, info = {}) {
-    const c = colors();
+    const c = colors(), unit = unitOf(ctx);
     const m = res.measure;
     const tx = m.log ? Math.exp : (x) => x;
     const log = m.log && ctx.opt('fLog', true);
@@ -391,7 +399,7 @@
       { type: 'scatter', mode: 'lines', x: [tx(full), tx(full)], y: [-0.5, n - 0.5], line: { color: c.re, width: 1, dash: 'dot' }, hoverinfo: 'skip', name: 'All studies' },
       { type: 'scatter', mode: 'lines', x: segX, y: segY, line: { color: c.ci, width: 1.2 }, hoverinfo: 'skip', name: 'Intervals' },
       { type: 'scatter', mode: 'markers', x: rows.map((r) => tx(r.est)), y: rows.map((_, i) => i), rows: rows.map((r) => r.row), marker: { symbol: 'diamond', size: 9, color: c.study },
-        hovertext: labels.map((l, i) => `${T(l)}: ${fmt(tx(rows[i].est), { sig: 4 })} [${fmt(tx(rows[i].lower), { sig: 4 })}, ${fmt(tx(rows[i].upper), { sig: 4 })}]`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Estimates' },
+        hovertext: labels.map((l, i) => `${T(l)}: ${asIn(unit, tx(rows[i].est), { sig: 4 })} [${asIn(unit, tx(rows[i].lower), { sig: 4 })}, ${asIn(unit, tx(rows[i].upper), { sig: 4 })}]`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Estimates' },
     ];
     const xa = valueAxis(res, rows.flatMap((r) => [r.lower, r.upper]).concat([full]), { log, title: `${m.display}${log ? ' (log scale)' : ''}` });
     const longest = Math.max(4, ...labels.map((l) => String(l).length));
@@ -401,11 +409,11 @@
       xaxis: { ...xa, showgrid: false },
       yaxis: { tickvals: rows.map((_, i) => i), ticktext: labels.map(T), range: [n - 0.4, -0.6], showgrid: false, zeroline: false, ticks: '', automargin: true },
       margin: { l: Math.min(220, 12 + 6.6 * longest), r: 14, t: 6, b: 42 },
-    }, { width, height, title });
+    }, { width, height, title, ...axesIn(unit, 'xaxis') });
   }
 
   function funnelPlot(ctx, res, b, o, info = {}) {
-    const c = colors();
+    const c = colors(), unit = unitOf(ctx);
     const m = res.measure;
     const tx = m.log ? Math.exp : (x) => x;
     const log = m.log && ctx.opt('fLog', true);
@@ -422,17 +430,17 @@
       traces.push({ type: 'scatter', mode: 'lines', x: [tx(e.slope), tx(e.slope + e.intercept * smax)], y: [0, smax], line: { color: c.re, width: 1.5 }, hoverinfo: 'skip', name: 'Egger\'s line' });
     }
     traces.push({ type: 'scatter', mode: 'markers', x: b.eff.map(tx), y: b.se, rows: b.rows, marker: { size: 8, color: c.study, line: { color: c.surface, width: 1 } },
-      hovertext: b.labels.map((l, i) => `${T(l)}: ${fmt(tx(b.eff[i]), { sig: 4 })}, SE ${fmt(b.se[i], { sig: 4 })}`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Studies' });
+      hovertext: b.labels.map((l, i) => `${T(l)}: ${asIn(unit, tx(b.eff[i]), { sig: 4 })}, SE ${asIn(unit, b.se[i], { sig: 4 })}`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Studies' });
     const lim = o('fnLimits', true) ? [b.fe - z * smax, b.fe + z * smax] : [];
     const xa = valueAxis(res, b.eff.concat(lim), { log, title: `${m.display}${log ? ' (log scale)' : ''}`, withNull: false });
     const width = Math.min(520, Math.max(320, availWidth(ctx) - 20));
     Object.assign(info, { log, limits: o('fnLimits', true), re: o('fnRE', false), egger: !!(o('fnEggerLine', false) && b.egger), width, height: 340, ...axisOf(xa) });
     return ctx.plot(traces, { xaxis: { ...xa }, yaxis: { title: { text: 'Standard Error' }, range: [smax, 0], zeroline: false }, margin: { l: 58, r: 14, t: 8, b: 42 } },
-      { width, height: 340, title: `Funnel plot of ${m.plural || m.display}` });
+      { width, height: 340, title: `Funnel plot of ${m.plural || m.display}`, ...axesIn(unit, 'xaxis', 'yaxis') });
   }
 
   function bubblePlot(ctx, mr, cv, res, info = {}) {
-    const c = colors();
+    const c = colors(), unit = unitOf(ctx);
     const m = mr.measure;
     const tx = m.log ? Math.exp : (x) => x;
     const log = m.log && ctx.opt('fLog', true);
@@ -444,26 +452,26 @@
       { type: 'scatter', mode: 'lines', x: [Math.min(...cv.grid), Math.max(...cv.grid)], y: [m.null, m.null], line: { color: c.muted, width: 1 }, hoverinfo: 'skip', name: 'No effect' },
       { type: 'scatter', mode: 'markers', x: cv.x, y: mr.eff.map(tx), rows: mr.rows,
         marker: { size: mr.w.map((w) => Math.max(6, 34 * Math.sqrt(w / wmax))), color: c.dark ? 'rgba(77,138,214,0.55)' : 'rgba(42,109,179,0.5)', line: { color: c.study, width: 1 } },
-        hovertext: mr.rows.map((r, i) => `${T(mr.labels ? mr.labels[i] : `row ${r + 1}`)}: ${fmt(tx(mr.eff[i]), { sig: 4 })}, weight ${fmt(100 * mr.w[i], { digits: 1 })}%`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Studies' },
+        hovertext: mr.rows.map((r, i) => `${T(mr.labels ? mr.labels[i] : `row ${r + 1}`)}: ${asIn(unit, tx(mr.eff[i]), { sig: 4 })}, weight ${fmt(100 * mr.w[i], { digits: 1 })}%`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Studies' },
     ];
     const ya = valueAxis({ measure: m }, mr.eff.concat(cv.lower, cv.upper), { log, title: `${m.display}${log ? ' (log scale)' : ''}` });
     const width = Math.min(520, Math.max(320, availWidth(ctx) - 20));
     Object.assign(info, { covariate: cv.covariate, log, width, height: 330, ...axisOf(ya) });
     return ctx.plot(traces, { xaxis: { title: { text: T(cv.covariate) } }, yaxis: ya, margin: { l: 60, r: 14, t: 8, b: 42 } },
-      { width, height: 330, title: `Bubble plot of ${m.display} by ${cv.covariate}` });
+      { width, height: 330, title: `Bubble plot of ${m.display} by ${cv.covariate}`, ...axesIn(unit, 'yaxis') });
   }
 
   /* ======================================================================
      THE REPORT
      ====================================================================== */
-  function estimateColumns(res, { t = false, scale = 'effect' } = {}) {
+  function estimateColumns(res, { t = false, scale = 'effect', unit = null } = {}) {
     const lv = lvText(res.alpha);
     const m = res.measure;
     const cols = [{ key: 'model', label: 'Model', fmt: 'text' }, { key: 'method', label: 'Method', fmt: 'text' }];
     if (scale === 'ratio') {
       cols.push({ key: 'ratio', label: m.display }, { key: 'ratio_lower', label: `Lower ${lv}` }, { key: 'ratio_upper', label: `Upper ${lv}` });
     } else {
-      cols.push({ key: 'est', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${lv}` }, { key: 'upper', label: `Upper ${lv}` });
+      cols.push(...[{ key: 'est', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${lv}` }, { key: 'upper', label: `Upper ${lv}` }].map((c) => ({ ...c, ...like(unit) })));
     }
     if (scale !== 'log') {
       cols.push({ key: 'z', label: t ? 't Ratio' : 'z Ratio' });
@@ -476,7 +484,7 @@
   /* One table of estimates; for a ratio the ratio table, then the log scale. */
   function estimateTables(ctx, res, rows, { t = false, caption = null } = {}) {
     const m = res.measure;
-    if (!m.log) return [ctx.rt({ caption, columns: estimateColumns(res, { t }), rows }, { sortable: false })];
+    if (!m.log) return [ctx.rt({ caption, columns: estimateColumns(res, { t, unit: unitOf(ctx) }), rows }, { sortable: false })];
     return [ctx.rt({ caption, columns: estimateColumns(res, { t, scale: 'ratio' }), rows }, { sortable: false }),
       ctx.rt({ caption: `${caption ? `${caption}: ` : ''}${m.effect}`, columns: estimateColumns(res, { t, scale: 'log' }), rows }, { sortable: false })];
   }
@@ -497,7 +505,8 @@
       const m = res.measure;
       const cols = [{ key: 'what', label: 'Model', fmt: 'text' }];
       if (m.log) cols.push({ key: 'ratio_lower', label: `${m.display} Lower ${lv}` }, { key: 'ratio_upper', label: `${m.display} Upper ${lv}` });
-      cols.push({ key: 'lower', label: `${m.log ? `${m.effect} ` : ''}Lower ${lv}` }, { key: 'upper', label: `${m.log ? `${m.effect} ` : ''}Upper ${lv}` }, { key: 'df', label: 'DF (t)', fmt: 'int' });
+      const unit = like(unitOf(ctx));
+      cols.push({ key: 'lower', label: `${m.log ? `${m.effect} ` : ''}Lower ${lv}`, ...unit }, { key: 'upper', label: `${m.log ? `${m.effect} ` : ''}Upper ${lv}`, ...unit }, { key: 'df', label: 'DF (t)', fmt: 'int' });
       ob.add(ctx.rt({ caption: 'Prediction Interval', columns: cols, rows: [{ ...res.pi, what: `Random effects (${METHOD[res.method]})` }] }, { sortable: false }));
     }
     const notes = [
@@ -520,8 +529,8 @@
     if (res.k < 2) { ob.add(ctx.note('One study: no heterogeneity to measure.')); return ob; }
     ob.add(ctx.rt({ caption: 'Test of Homogeneity', columns: [{ key: 'what', label: 'Test', fmt: 'text' }, { key: 'q', label: 'Q' }, { key: 'df', label: 'DF', fmt: 'int' }, { key: 'p', label: 'Prob > ChiSq', fmt: 'p' }],
       rows: [{ what: 'Cochran\'s Q', q: h.q, df: h.df, p: h.p }] }, { sortable: false }));
-    const meth = METHOD[res.method];
-    ob.add(ctx.rt({ caption: 'Heterogeneity Measures', columns: [{ key: 'stat', label: 'Statistic', fmt: 'text' }, { key: 'est', label: 'Estimate' }, { key: 'lo', label: `Lower ${lv}` }, { key: 'hi', label: `Upper ${lv}` }, { key: 'how', label: 'Interval', fmt: 'text' }],
+    const meth = METHOD[res.method], unit = { like: (row) => (row.stat.startsWith('τ (') ? like(unitOf(ctx)).like : null) };      // (τ, of these, is in the units of the effect)
+    ob.add(ctx.rt({ caption: 'Heterogeneity Measures', columns: [{ key: 'stat', label: 'Statistic', fmt: 'text' }, { key: 'est', label: 'Estimate', ...unit }, { key: 'lo', label: `Lower ${lv}`, ...unit }, { key: 'hi', label: `Upper ${lv}`, ...unit }, { key: 'how', label: 'Interval', fmt: 'text' }],
       rows: [
         { stat: 'I² (%)', est: pct(h.i2), lo: pct(h.i2_lower), hi: pct(h.i2_upper), how: 'Higgins–Thompson' },
         { stat: 'H', est: h.h, lo: h.h_lower, hi: h.h_upper, how: 'Higgins–Thompson' },
@@ -543,10 +552,10 @@
     const lv = lvText(res.alpha);
     const s = m.log ? (SHORT[m.display] || m.display) : '';
     const tx = m.log ? Math.exp : (x) => x;
-    const gname = ctx.name('group') || 'Group';
+    const gname = ctx.name('group') || 'Group', unit = like(unitOf(ctx));
     ob.add(ctx.rt({
-      columns: [{ key: 'level', label: gname, fmt: 'text' }, { key: 'k', label: 'k', fmt: 'int' }, { key: 'fe', label: m.log ? `${s} (fixed)` : 'Fixed' }, { key: 're', label: m.log ? `${s} (random)` : 'Random' },
-        { key: 'lo', label: `Lower ${lv}` }, { key: 'hi', label: `Upper ${lv}` }, { key: 'p', label: 'Prob>|z|', fmt: 'p' }, { key: 'q', label: 'Q' }, { key: 'df', label: 'DF', fmt: 'int' },
+      columns: [{ key: 'level', label: gname, fmt: 'text' }, { key: 'k', label: 'k', fmt: 'int' }, { key: 'fe', label: m.log ? `${s} (fixed)` : 'Fixed', ...unit }, { key: 're', label: m.log ? `${s} (random)` : 'Random', ...unit },
+        { key: 'lo', label: `Lower ${lv}`, ...unit }, { key: 'hi', label: `Upper ${lv}`, ...unit }, { key: 'p', label: 'Prob>|z|', fmt: 'p' }, { key: 'q', label: 'Q' }, { key: 'df', label: 'DF', fmt: 'int' },
         { key: 'qp', label: 'Prob > ChiSq', fmt: 'p' }, { key: 'i2', label: 'I² (%)' }, { key: 'tau2', label: 'τ²' },
         ...(m.key === 'or' ? [{ key: 'mh', label: 'OR (M–H)', hidden: !ctx.opt('mhDiamond', false) }] : [])],
       rows: sg.groups.map((g) => ({ level: g.level, k: g.k, fe: tx(g.fe.est), re: tx(g.re.est), lo: tx(g.re.lower), hi: tx(g.re.upper), p: g.re.p, q: g.q, df: g.df, qp: g.p, i2: pct(g.i2), tau2: g.tau2, mh: g.mh ? g.mh.ratio : null })),
@@ -565,7 +574,7 @@
     const lv = lvText(res.alpha);
     const cols = [{ key: 'label', label: 'Study', fmt: 'text' }];
     if (res.subgroups) cols.push({ key: 'group', label: ctx.name('group') || 'Group', fmt: 'text' });
-    cols.push({ key: 'eff', label: m.effect }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${lv}` }, { key: 'upper', label: `Upper ${lv}` });
+    cols.push(...[{ key: 'eff', label: m.effect }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${lv}` }, { key: 'upper', label: `Upper ${lv}` }].map((c) => ({ ...c, ...like(unitOf(ctx)) })));
     if (m.log) cols.push({ key: 'ratio', label: m.display }, { key: 'ratio_lower', label: `${SHORT[m.display] || m.display} Lower ${lv}` }, { key: 'ratio_upper', label: `${SHORT[m.display] || m.display} Upper ${lv}` });
     cols.push({ key: 'wf', label: 'Weight % (fixed)', digits: 2 }, { key: 'wr', label: `Weight % (random, ${METHOD[res.method]})`, digits: 2 }, { key: 'p', label: 'Prob>|z|', fmt: 'p', hidden: true });
     ob.add(ctx.rt({ columns: cols, rows: res.studies.map((s) => ({ ...s, wf: pct(s.w_fe), wr: pct(s.w_re) })) }, { onRow: (row) => ctx.table.select([row.row]) }),
@@ -620,7 +629,8 @@
       const g = miniForest(ctx, res, r.rows, r.rows.map((x) => `without ${x.label}`), r.full.est, 'Leave-one-out estimates', info);
       ob.add(withCode(g, ctx.code(await plotCode(ctx, 'loo', info))));
     }
-    const cols = [{ key: 'label', label: 'Study Left Out', fmt: 'text' }, { key: 'est', label: 'Estimate' }, { key: 'lower', label: `Lower ${lv}` }, { key: 'upper', label: `Upper ${lv}` }, { key: 'p', label: r.hksj ? 'Prob>|t|' : 'Prob>|z|', fmt: 'p' }, { key: 'tau2', label: 'τ²' }, { key: 'i2p', label: 'I² (%)' }, { key: 'q', label: 'Q', hidden: true }];
+    const unit = like(unitOf(ctx));
+    const cols = [{ key: 'label', label: 'Study Left Out', fmt: 'text' }, { key: 'est', label: 'Estimate', ...unit }, { key: 'lower', label: `Lower ${lv}`, ...unit }, { key: 'upper', label: `Upper ${lv}`, ...unit }, { key: 'p', label: r.hksj ? 'Prob>|t|' : 'Prob>|z|', fmt: 'p' }, { key: 'tau2', label: 'τ²' }, { key: 'i2p', label: 'I² (%)' }, { key: 'q', label: 'Q', hidden: true }];
     if (m.log) cols.splice(4, 0, { key: 'ratio', label: m.display }, { key: 'ratio_lower', label: `${SHORT[m.display] || m.display} Lower ${lv}` }, { key: 'ratio_upper', label: `${SHORT[m.display] || m.display} Upper ${lv}` });
     ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x) => ({ ...x, i2p: pct(x.i2) })) }, { onRow: (row) => ctx.table.select([row.row]) }),
       ctx.note(`The random-effects estimate (${METHOD[r.method]}${r.hksj ? ', Hartung–Knapp' : ''}) with each study left out; the dotted line is the estimate from all studies. A study whose omission moves the estimate far is influential. Click a point or a line to select the study left out.`),
@@ -638,8 +648,9 @@
     if (cum.by && !byCol) { ob.add(ctx.warn('The ordering column is no longer in the table: choose another (Order By…).')); return; }
     const r = await ctx.call('meta.cumulative', { ...baseArgs(ctx), order_by: byCol ? byCol.name : null, descending: !!cum.desc });
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
-    const m = r.measure;
+    const m = r.measure, unit = like(unitOf(ctx));
     const lv = lvText(ctx.alpha);
+    if (like(byCol).like) for (const x of r.rows) x.value = SM.grid.cellText(byCol, byCol.values[x.row]) || '.';
     if (ctx.opt('cumPlot', true)) {
       const info = {};
       const g = miniForest(ctx, res, r.rows, r.rows.map((x) => `+ ${x.label}${byCol ? ` (${x.value ?? '.'})` : ''}`), r.rows[r.rows.length - 1].est, 'Cumulative estimates', info);
@@ -647,7 +658,7 @@
     }
     const cols = [{ key: 'label', label: 'Study Added', fmt: 'text' }];
     if (byCol) cols.push({ key: 'value', label: byCol.name, fmt: 'text' });
-    cols.push({ key: 'k', label: 'k', fmt: 'int' }, { key: 'est', label: 'Estimate' }, { key: 'lower', label: `Lower ${lv}` }, { key: 'upper', label: `Upper ${lv}` });
+    cols.push({ key: 'k', label: 'k', fmt: 'int' }, { key: 'est', label: 'Estimate', ...unit }, { key: 'lower', label: `Lower ${lv}`, ...unit }, { key: 'upper', label: `Upper ${lv}`, ...unit });
     if (m.log) cols.push({ key: 'ratio', label: m.display }, { key: 'ratio_lower', label: `${SHORT[m.display] || m.display} Lower ${lv}` }, { key: 'ratio_upper', label: `${SHORT[m.display] || m.display} Upper ${lv}` });
     cols.push({ key: 'p', label: r.hksj ? 'Prob>|t|' : 'Prob>|z|', fmt: 'p' }, { key: 'tau2', label: 'τ²' }, { key: 'i2p', label: 'I² (%)' });
     ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x) => ({ ...x, i2p: pct(x.i2) })) }, { sortable: false, onRow: (row) => ctx.table.select([row.row]) }),
@@ -786,11 +797,11 @@
       if (r.error) { SM.ui.toast(r.error, { error: true }); return; }
       const m = r.measure;
       const lv = lvText(ctx.alpha);
-      const note = `saved from ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}`;
-      if (what === 'effect') ctx.saveColumn(m.effect, { rows: r.rows, values: r.eff }, { notes: note });
-      else if (what === 'se') ctx.saveColumn(`Std Error ${m.effect}`, { rows: r.rows, values: r.se }, { notes: note });
+      const note = `saved from ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}`, shown = (values) => ({ notes: note, ...formatLike(unitOf(ctx), values) });
+      if (what === 'effect') ctx.saveColumn(m.effect, { rows: r.rows, values: r.eff }, shown(r.eff));
+      else if (what === 'se') ctx.saveColumn(`Std Error ${m.effect}`, { rows: r.rows, values: r.se }, shown(r.se));
       else if (what === 'var') ctx.saveColumn(`Variance ${m.effect}`, { rows: r.rows, values: r.var }, { notes: note });
-      else if (what === 'ci') { ctx.saveColumn(`Lower ${lv} ${m.effect}`, { rows: r.rows, values: r.lower }, { notes: note }); ctx.saveColumn(`Upper ${lv} ${m.effect}`, { rows: r.rows, values: r.upper }, { notes: note }); }
+      else if (what === 'ci') { ctx.saveColumn(`Lower ${lv} ${m.effect}`, { rows: r.rows, values: r.lower }, shown(r.lower)); ctx.saveColumn(`Upper ${lv} ${m.effect}`, { rows: r.rows, values: r.upper }, shown(r.upper)); }
       else if (what === 'wfe') ctx.saveColumn('Weight % Fixed', { rows: r.rows, values: r.w_fe }, { notes: note });
       else if (what === 'wre') ctx.saveColumn(`Weight % Random (${METHOD[ctx.opt('method', 'dl')]})`, { rows: r.rows, values: r.w_re }, { notes: note });
     };

@@ -13,6 +13,7 @@ import json
 import math
 
 from .registry import api
+from .util import length_format, time_format
 
 MOST_CELLS = 10_000_000          # of a sheet, as smui-io.js reads of an .xlsx file's
 DAY = 86_400_000                 # milliseconds
@@ -128,8 +129,11 @@ def _column(name, col, field):
     elif is_.is_time(t) or is_.is_duration(t):
         per = {'s': 1, 'ms': 1e3, 'us': 1e6, 'ns': 1e9}[t.unit]
         whole = col.cast(pa.int32() if is_.is_time32(t) else pa.int64()).to_pylist()
-        out['values'] = [None if v is None else v / per for v in whole]
-        notes.append('A duration, in seconds' if is_.is_duration(t) else 'A time of day, in seconds')
+        values = [None if v is None else v / per for v in whole]
+        shown = length_format(values) if is_.is_duration(t) else time_format(values)
+        out.update({'format': shown} if shown else {}, values=values)
+        if not shown:
+            notes.append('A duration, in seconds')
     elif is_.is_null(t):
         out.update(dataType='character', values=[None] * len(col))
     else:

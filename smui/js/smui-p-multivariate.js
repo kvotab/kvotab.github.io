@@ -14,7 +14,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, PALETTE, pyNum, pyLit, inches } = SM.util;
-  const { scatterType, withCode, divergingScale } = SM.report;
+  const { scatterType, withCode, divergingScale, like, likeIn, asIn } = SM.report;
 
   /* ---- shared pieces ------------------------------------------------------ */
   const dark = () => SM.util.themeColors().dark;
@@ -82,8 +82,8 @@
   }
 
   /* A matrix as a report table, row names in the first column. */
-  function matrixTable(ctx, names, M, { fmtKey = 'num', colors = null, caption = null, blankDiag = false, digits = null, rowNames = null } = {}) {
-    const columns = [{ key: '_v', label: '', fmt: 'text' }, ...names.map((n, j) => ({ key: `c${j}`, label: n, fmt: fmtKey, digits: digits ?? undefined }))];
+  function matrixTable(ctx, names, M, { fmtKey = 'num', colors = null, caption = null, blankDiag = false, digits = null, rowNames = null, units = false } = {}) {
+    const columns = [{ key: '_v', label: '', fmt: 'text' }, ...names.map((n, j) => ({ key: `c${j}`, label: n, fmt: fmtKey, digits: digits ?? undefined, ...(units ? like(ctx.table.col(n)) : {}) }))];
     const rows = (rowNames || names).map((n, i) => {
       const r = { _v: n };
       names.forEach((_, j) => { r[`c${j}`] = blankDiag && i === j ? null : M[i][j]; });
@@ -315,7 +315,7 @@
     if (o('pairwise', false)) pairwiseOutline(ctx, res, lv);
     if (o('simpleUni', false) || o('simpleMulti', false)) {
       const ob = ctx.outline('Simple Statistics', { key: 'simple' });
-      const cols6 = [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'mean', label: 'Mean' }, { key: 'sd', label: 'Std Dev' }, { key: 'sum', label: 'Sum' }, { key: 'min', label: 'Minimum' }, { key: 'max', label: 'Maximum' }];
+      const cols6 = [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, ...[['mean', 'Mean'], ['sd', 'Std Dev'], ['sum', 'Sum'], ['min', 'Minimum'], ['max', 'Maximum']].map(([key, label]) => ({ key, label, ...likeIn(ctx.table, 'column') }))];
       if (o('simpleUni', false)) ob.add(ctx.rt({ columns: cols6, rows: res.uni, caption: 'Univariate Simple Statistics' }, { sortable: false }));
       if (o('simpleMulti', false)) ob.add(ctx.rt({ columns: cols6, rows: res.multi, caption: 'Multivariate Simple Statistics' }, { sortable: false }), ctx.note('On the rows with no missing value in any of the columns.'));
     }
@@ -434,7 +434,7 @@
         traces.push({ type: 'scatter', mode: 'markers', x: [null], y: [null], xaxis: xa, yaxis: ya, hoverinfo: 'skip', showlegend: false });   // so the label cell is drawn
         if (opt.hist) {
           const { v, rows: rs } = colValues(cols[i], rows);
-          const b = SM.report.niceBins(v);
+          const b = SM.report.niceBins(v, null, cols[i]);
           const nb = Math.max(1, Math.round((b.end - b.start) / b.size));
           bins[i] = { start: b.start, size: b.size, nb };
           const counts = new Array(nb).fill(0), members = Array.from({ length: nb }, () => []);
@@ -477,7 +477,8 @@
       Object.assign(layout, { showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' } });
       layout.margin = { ...layout.margin, t: 30 };
     }
-    return [ctx.plot(traces, layout, { width: W, height: H, title: 'Scatterplot Matrix', ...(G ? { rowColors: false } : {}) }), ctx.code(opt.code !== undefined ? opt.code : splomCode(ctx, cols, opt, bins, W, H, frame, rows.length))];
+    const axisCode = (name) => { const c = cells[(Number(name.slice(5)) || 1) - 1]; return c ? `axes[${c[2]}, ${c[3]}]` : null; };   // (as the graph's code calls them)
+    return [ctx.plot(traces, layout, { width: W, height: H, title: 'Scatterplot Matrix', axisCode, ...(G ? { rowColors: false } : {}) }), ctx.code(opt.code !== undefined ? opt.code : splomCode(ctx, cols, opt, bins, W, H, frame, rows.length))];
   }
 
   // The page's density ellipse, as Python (the backend's code has the same function).
@@ -1263,7 +1264,7 @@
       ob.add(matrixTable(ctx, cn, C.total_struct, { rowNames: ycols, digits: 4, caption: 'Total Canonical Structure' }), matrixTable(ctx, cn, C.between_struct, { rowNames: ycols, digits: 4, caption: 'Between Canonical Structure' }),
         matrixTable(ctx, cn, C.within_struct, { rowNames: ycols, digits: 4, caption: 'Pooled Within Canonical Structure' }), matrixTable(ctx, cn, C.means, { rowNames: labels, digits: 4, caption: 'Class Means on Canonical Variables' }));
     }
-    if (o('groupmeans', false)) ctx.outline('Group Means', { key: 'groupmeans' }).add(matrixTable(ctx, ycols, [...res.means, res.grand_mean], { rowNames: [...labels, 'All'], digits: 5 }), ctx.rt({ columns: [{ key: 'l', label: xcol.name, fmt: 'text' }, { key: 'n', label: 'Count' }], rows: labels.map((l, t) => ({ l, n: res.counts[t] })) }, { sortable: false }));
+    if (o('groupmeans', false)) ctx.outline('Group Means', { key: 'groupmeans' }).add(matrixTable(ctx, ycols, [...res.means, res.grand_mean], { rowNames: [...labels, 'All'], digits: 5, units: true }), ctx.rt({ columns: [{ key: 'l', label: xcol.name, fmt: 'text' }, { key: 'n', label: 'Count' }], rows: labels.map((l, t) => ({ l, n: res.counts[t] })) }, { sortable: false }));
     if (o('withincov', false)) {
       const ob = ctx.outline('Covariance Matrices', { key: 'withincov' });
       ob.add(matrixTable(ctx, ycols, res.pooled_cov, { caption: 'Pooled Within Covariance Matrix' }), matrixTable(ctx, ycols, res.pooled_corr, { digits: 4, caption: 'Pooled Within Correlation Matrix' }));
@@ -1771,7 +1772,7 @@
       cols.forEach((c) => { const v = value ? rs.map((r) => value(c, r)).filter(Number.isFinite) : colValues(c, rs).v; const mu = v.reduce((a, b) => a + b, 0) / v.length; m.push(v.length ? mu : null); s.push(v.length > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mu) ** 2, 0) / v.length) : null); });
       means.push(m); sds.push(s);
     });
-    const colsT = (cap) => [{ key: 'c', label: 'Cluster', fmt: 'int' }, { key: 'n', label: 'Count', fmt: 'int' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name }))];
+    const colsT = (cap) => [{ key: 'c', label: 'Cluster', fmt: 'int' }, { key: 'n', label: 'Count', fmt: 'int' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name, ...like(c) }))];
     const rowsT = (M) => members.map((rs, c) => Object.assign({ c: c + 1, n: rs.length }, ...cols.map((_, j) => ({ [`v${j}`]: M[c][j] }))));
     ob.add(ctx.rt({ columns: colsT(), rows: rowsT(means), caption: 'Cluster Means' }, { sortable: false }), ctx.rt({ columns: colsT(), rows: rowsT(sds), caption: 'Cluster Standard Deviations' }, { sortable: false }), ctx.note('Standard deviations with the n divisor, as JMP\'s cluster summaries.'));
     return { means, sds };
@@ -2032,7 +2033,7 @@
     const o = (k, d) => ctx.opt(k, d, sc);
     if (!f.labels) {   // Single Step, before the first step: the starting centres only (JMP: no cluster assignments)
       const ob = ctx.outline(`K Means NCluster=${f.k}`, { key: `km:${f.k}`, closed: !open, info: 'km:fit' });
-      const colsT = [{ key: 'c', label: 'Cluster', fmt: 'int' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name }))];
+      const colsT = [{ key: 'c', label: 'Cluster', fmt: 'int' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name, ...like(c) }))];
       ob.add(kmStepControls(ctx, f), ctx.rt({ columns: colsT, rows: f.seeds.map((m, c) => Object.assign({ c: c + 1 }, ...cols.map((_, j) => ({ [`v${j}`]: m[j] })))), caption: 'Starting Centres' }, { sortable: false }),
         ctx.note('k-means++ from the report\'s seed: the first centre a random row, each next one a row drawn with a probability in proportion to its squared distance from the centres chosen. Step assigns every row to its nearest centre and moves each centre to the mean of its rows; Go repeats that until the centres stop moving.'));
       return;
@@ -2052,7 +2053,7 @@
     if (res.single) ob.add(kmStepControls(ctx, f));
     ob.add(ctx.rt({ columns: [{ key: 'c', label: 'Cluster', fmt: 'int' }, { key: 'n', label: 'Count' }], rows: f.counts.map((n, c) => ({ c: c + 1, n })), caption: 'Cluster Summary' }, { sortable: false, onRow: (r, ev) => ctx.table.select(members[r.c - 1], ev.shiftKey ? 'add' : 'replace') }),
       ctx.kv([['Step', f.iterations, 'int'], ['Criterion', f.criterion]]));
-    const colsT = [{ key: 'c', label: 'Cluster', fmt: 'int' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name }))];
+    const colsT = [{ key: 'c', label: 'Cluster', fmt: 'int' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name, ...like(c) }))];
     const rowsT = (M) => M.map((m, c) => Object.assign({ c: c + 1 }, ...cols.map((_, j) => ({ [`v${j}`]: m[j] }))));
     ob.add(ctx.rt({ columns: colsT, rows: rowsT(f.means), caption: 'Cluster Means' }, { sortable: false }), ctx.rt({ columns: colsT, rows: rowsT(f.sds), caption: 'Cluster Standard Deviations' }, { sortable: false }));
     ob.add(el('div', { class: 'mv-legend' }, ...members.map((rs, c) => {
@@ -2125,6 +2126,7 @@
 
   function kmSplom(ctx, res, f, cols) {
     const box = el('div');
+    if (cols.length < 2) { box.append(ctx.note('The scatterplot matrix needs two or more columns.')); return box; }
     const names = cols.map((c) => c.name), w = ctx.name('weight'), fq = ctx.name('freq');
     const frame = w || fq
       ? [`X = df[${J(names)}]`, `w = ${[w, fq].filter(Boolean).map((c) => `df[${J(c)}]`).join(' * ')}`, 'X = X[X.notna().all(axis=1) & w.gt(0)]   # the rows the clusters were fitted to: every column and a positive weight']
@@ -2492,7 +2494,7 @@
     if (o('knn', false)) await knnOutline(ctx, names);
   }
 
-  const valuesText = (vals) => vals.slice(0, 12).map((x) => `${fmt(x.value)}${x.count > 1 ? ` (${x.count})` : ''}`).join(', ') + (vals.length > 12 ? ` … ${vals.length - 12} more` : '');
+  const valuesText = (col, vals) => vals.slice(0, 12).map((x) => `${asIn(col, x.value)}${x.count > 1 ? ` (${x.count})` : ''}`).join(', ') + (vals.length > 12 ? ` … ${vals.length - 12} more` : '');
 
   async function qroOutline(ctx, names) {
     const o = (k, d) => ctx.opt(k, d);
@@ -2514,15 +2516,15 @@
     const allRows = () => [...new Set(acted().flatMap((c) => c.rows || []))].sort((a, b) => a - b);
     const values = { columns: () => acted().filter((c) => c.count > 0), cells: () => { const names = new Set(acted().map((c) => c.column)); return r.cells.filter((c) => names.has(c.column)); } };
     ob.add(eoActions(ctx, allRows, 'act on the outliers of the columns chosen in the table, or of every column listed', values),
-      eoColumnTable(ctx, 'qro', { columns: [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'low_q', label: `${lq} Quantile` }, { key: 'high_q', label: `${hq} Quantile` }, { key: 'low_t', label: 'Low Threshold' }, { key: 'high_t', label: 'High Threshold' }, { key: 'count', label: 'Count', fmt: 'int' }, { key: 'vals', label: 'Outliers', fmt: 'text' }], rows: cols.map((c) => ({ ...c, vals: valuesText(c.values) })), caption: 'Outliers by Column' }, cols),
+      eoColumnTable(ctx, 'qro', { columns: [{ key: 'column', label: 'Column', fmt: 'text' }, ...[['low_q', `${lq} Quantile`], ['high_q', `${hq} Quantile`], ['low_t', 'Low Threshold'], ['high_t', 'High Threshold']].map(([key, label]) => ({ key, label, ...likeIn(ctx.table, 'column') })), { key: 'count', label: 'Count', fmt: 'int' }, { key: 'vals', label: 'Outliers', fmt: 'text' }], rows: cols.map((c) => ({ ...c, vals: valuesText(ctx.table.col(c.column), c.values) })), caption: 'Outliers by Column' }, cols),
       ctx.note(`A value is an outlier when it is more than Q × (the ${hq} − the ${lq} quantile) below the ${lq} or above the ${hq} quantile (quantiles as Distribution computes them).`));
     const byCell = ctx.outline('Outliers by Cell', { key: 'qro:cell', parent: ob, closed: true });
-    byCell.add(ctx.rt({ columns: [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'row', label: 'Row', fmt: 'int' }, { key: 'distance', label: 'Outlier Distance', digits: 4 }, { key: 'value', label: 'Value' }], rows: r.cells.map((c) => ({ ...c, row: c.row + 1, _r: c.row })) }, { maxRows: 500, onRow: (row, ev) => ctx.table.select([row._r], ev.shiftKey ? 'add' : 'replace') }), ctx.note('Outlier distance: (value − median)/interquantile range.'));
+    byCell.add(ctx.rt({ columns: [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'row', label: 'Row', fmt: 'int' }, { key: 'distance', label: 'Outlier Distance', digits: 4 }, { key: 'value', label: 'Value', ...likeIn(ctx.table, 'column') }], rows: r.cells.map((c) => ({ ...c, row: c.row + 1, _r: c.row })) }, { maxRows: 500, onRow: (row, ev) => ctx.table.select([row._r], ev.shiftKey ? 'add' : 'replace') }), ctx.note('Outlier distance: (value − median)/interquantile range.'));
     const counts = new Map();
     for (const c of r.cells) counts.set(c.row, (counts.get(c.row) || 0) + 1);
     ctx.outline('Outliers by Row', { key: 'qro:row', parent: ob, closed: true }).add(ctx.rt({ columns: [{ key: 'row', label: 'Row', fmt: 'int' }, { key: 'n', label: 'Number of Outliers', fmt: 'int' }], rows: [...counts.entries()].sort((a, b) => a[0] - b[0]).map(([row, n]) => ({ row: row + 1, n, _r: row })) }, { maxRows: 500, onRow: (row, ev) => ctx.table.select([row._r], ev.shiftKey ? 'add' : 'replace') }));
     if (r.nines.length) {
-      ctx.outline('Nines', { key: 'qro:nines', parent: ob }).add(ctx.rt({ columns: [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'value', label: 'Highest Nines' }, { key: 'count', label: 'Count', fmt: 'int' }, { key: 'high_q', label: `${hq} Quantile` }], rows: r.nines }, { onRow: (row, ev) => ctx.table.select(row.rows, ev.shiftKey ? 'add' : 'replace') }),
+      ctx.outline('Nines', { key: 'qro:nines', parent: ob }).add(ctx.rt({ columns: [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'value', label: 'Highest Nines', ...likeIn(ctx.table, 'column') }, { key: 'count', label: 'Count', fmt: 'int' }, { key: 'high_q', label: `${hq} Quantile`, ...likeIn(ctx.table, 'column') }], rows: r.nines }, { onRow: (row, ev) => ctx.table.select(row.rows, ev.shiftKey ? 'add' : 'replace') }),
         ctx.note('Values made of nines above the upper quantile are often codes for missing values; many of them suggest a code, one or two may be outliers. Click a line to select those rows (then Rows > Exclude, or change the cells).'));
     }
     ob.add(ctx.code(r.code));
@@ -2540,9 +2542,9 @@
     const allRows = () => [...new Set(acted().flatMap((c) => c.rows || []))].sort((a, b) => a - b);
     const values = { columns: () => acted().filter((c) => c.count > 0), cells: () => { const names = new Set(acted().map((c) => c.column)); return r.cells.filter((c) => names.has(c.column)); } };
     ob.add(eoActions(ctx, allRows, 'act on the outliers of the columns chosen in the table, or of every column listed', values),
-      eoColumnTable(ctx, 'rfo', { columns: [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'center', label: `${{ huber: 'Huber', cauchy: 'Cauchy', quartile: 'Quartile' }[method]} Center` }, { key: 'spread', label: 'Spread' }, { key: 'low_t', label: 'Low Threshold' }, { key: 'high_t', label: 'High Threshold' }, { key: 'count', label: 'Count', fmt: 'int' }, { key: 'vals', label: 'Outliers', fmt: 'text' }], rows: cols.map((c) => ({ ...c, vals: valuesText(c.values) })), caption: 'Outliers by Column' }, cols),
+      eoColumnTable(ctx, 'rfo', { columns: [{ key: 'column', label: 'Column', fmt: 'text' }, ...[['center', `${{ huber: 'Huber', cauchy: 'Cauchy', quartile: 'Quartile' }[method]} Center`], ['spread', 'Spread'], ['low_t', 'Low Threshold'], ['high_t', 'High Threshold']].map(([key, label]) => ({ key, label, ...likeIn(ctx.table, 'column') })), { key: 'count', label: 'Count', fmt: 'int' }, { key: 'vals', label: 'Outliers', fmt: 'text' }], rows: cols.map((c) => ({ ...c, vals: valuesText(ctx.table.col(c.column), c.values) })), caption: 'Outliers by Column' }, cols),
       ctx.note({ huber: "Huber's M-estimates of location and scale (statsmodels.robust.scale.Huber).", cauchy: 'The location and scale of a Cauchy distribution fitted by maximum likelihood (scipy.stats.cauchy.fit).', quartile: 'The median and the interquartile range over 1.34898.' }[method] + ` Outliers lie more than ${fmt(K)} spreads from the centre.`));
-    ctx.outline('Outliers by Cell', { key: 'rfo:cell', parent: ob, closed: true }).add(ctx.rt({ columns: [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'row', label: 'Row', fmt: 'int' }, { key: 'distance', label: 'Outlier Distance', digits: 4 }, { key: 'value', label: 'Value' }], rows: r.cells.map((c) => ({ ...c, row: c.row + 1, _r: c.row })) }, { maxRows: 500, onRow: (row, ev) => ctx.table.select([row._r], ev.shiftKey ? 'add' : 'replace') }), ctx.note('Outlier distance: (value − centre)/spread.'));
+    ctx.outline('Outliers by Cell', { key: 'rfo:cell', parent: ob, closed: true }).add(ctx.rt({ columns: [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'row', label: 'Row', fmt: 'int' }, { key: 'distance', label: 'Outlier Distance', digits: 4 }, { key: 'value', label: 'Value', ...likeIn(ctx.table, 'column') }], rows: r.cells.map((c) => ({ ...c, row: c.row + 1, _r: c.row })) }, { maxRows: 500, onRow: (row, ev) => ctx.table.select([row._r], ev.shiftKey ? 'add' : 'replace') }), ctx.note('Outlier distance: (value − centre)/spread.'));
     ob.add(ctx.code(r.code));
   }
 

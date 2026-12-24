@@ -40,7 +40,7 @@ from scipy import stats
 
 from . import data
 from .registry import api
-from .util import PX, area as _area, code_head, formula_num, formula_ref, formula_str, one_line, pt as _lw, pt as _msize
+from .util import PX, area as _area, code_head, formula_num, formula_ref, formula_str, one_line, pt as _lw, pt as _msize, show_time
 
 J = json.dumps
 
@@ -161,7 +161,7 @@ def _lvtext(v):
 
 
 def _value_text(table, name, v):
-    """A value of a column as the page shows it: a date as its day."""
+    """A value of a column as the page shows it: a date as its day, a time as 08:30."""
     try:
         m = data.meta(table, name)
     except (KeyError, TypeError):
@@ -171,6 +171,8 @@ def _value_text(table, name, v):
         import datetime
         d = datetime.datetime(1970, 1, 1) + datetime.timedelta(milliseconds=float(v))
         return d.strftime('%Y-%m-%d %H:%M:%S' if kind == 'datetime' else '%Y-%m-%d')
+    if kind == 'time' and isinstance(v, (int, float)) and math.isfinite(v):
+        return show_time(v, m['format'])
     return _lvtext(v)
 
 
@@ -2437,8 +2439,9 @@ def _disc_splom_code(head, spec, sp):
          '            ex, ey = ellipse(means[k, j], means[k, i], sx, sy, S[i, j] / (sx * sy), level)',
          *([f'            ax.fill(ex, ey, color=colors[k % len(colors)], alpha={0x22 / 255:.4g}, linewidth=0)   # Shaded Ellipses'] if sp.get('shaded') else []),
          f'            ax.plot(ex, ey, color=colors[k % len(colors)], linewidth={_lw(1.2)})',
-         '        ax.tick_params(labelsize=6.5)',
-         '        if i == len(names) - 1:',
+         '        ax.tick_params(axis="x", labelbottom=i == g_, length=3 if i == g_ else 0, labelsize=6.5)',
+         '        ax.tick_params(axis="y", labelleft=j == 0, length=3 if j == 0 else 0, labelsize=6.5)',
+         '        if i == g_:',
          '            ax.set_xlabel(names[j], fontsize=7.6)',
          '        if j == 0:',
          '            ax.set_ylabel(names[i], fontsize=7.6)',

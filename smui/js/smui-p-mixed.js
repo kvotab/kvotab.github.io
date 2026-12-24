@@ -31,6 +31,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
+  const { like, axesIn } = SM.report;
   const FM = SM.fitmodel;
   if (!FM) throw new Error('smui-p-mixed.js needs smui-p-fitmodel.js before it');
 
@@ -318,7 +319,8 @@
       parent.add(ctx.warn(e.message));
       return;
     }
-    const S = { ctx, M, g, y, sc, o, payload, res, kind, parent, T: TITLES[kind], random: res.random_effects.length > 0,
+    // (meanOf: the column in whose units the least squares means are; a generalized model has them on the scale of its link)
+    const S = { ctx, M, g, y, meanOf: kind === 'glmm' ? null : y, sc, o, payload, res, kind, parent, T: TITLES[kind], random: res.random_effects.length > 0,
       structure: res.structure.kind || 'residual', iso: ['ar1', 'sp', 'spn'].includes(res.structure.kind) };
     st.menu = () => menuOf(S);
     register(S);
@@ -390,7 +392,7 @@
     if (kind === 'sls') {
       const rows = res.summary.map((r) => [r.stat, r.value, r.stat.startsWith('Observations') ? 'num' : undefined]);
       if (o('aicc', false)) rows.push(['-2 Residual Log Likelihood', f.m2rll], ['AICc', f.aicc], ['BIC', f.bic]);
-      ob.add(ctx.kv(rows));
+      ob.add(ctx.kv(rows, { units: [S.y, 'Root Mean Square Error', 'Mean of Response'] }));
       return;
     }
     const pl = kind === 'glmm' ? ' Pseudo' : '';
@@ -499,9 +501,10 @@
     const p = pct(ctx);
     const ci = o('showCI', false);
     const ob = ctx.outline(S.T.blups, { parent, key: 'blups', info: 'p:fitmodel:mixed:blups' });
+    const unit = { like: (row) => (row.coef === 'Intercept' ? like(S.meanOf).like : null) };      // (a slope is in them per unit of its column)
     for (const b of res.blups) {
-      ob.add(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'blup', label: 'BLUP' }, { key: 'se', label: 'Std Error' }, { key: 'dfden', label: 'DFDen', digits: 2 },
-        { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'lower', label: `Lower ${p}%`, hidden: !ci }, { key: 'upper', label: `Upper ${p}%`, hidden: !ci }], rows: b.rows },
+      ob.add(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'blup', label: 'BLUP', ...unit }, { key: 'se', label: 'Std Error', ...unit }, { key: 'dfden', label: 'DFDen', digits: 2 },
+        { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'lower', label: `Lower ${p}%`, hidden: !ci, ...unit }, { key: 'upper', label: `Upper ${p}%`, hidden: !ci, ...unit }], rows: b.rows },
       { caption: b.effect + (b.subject ? ` (subject ${b.subject})` : ''), key: `blup:${b.effect}` }));
     }
     ob.add(ctx.note('Each prediction\'s standard error is its prediction error (the variance of the prediction minus the random effect), with Satterthwaite\'s degrees of freedom, as JMP computes them (without the Kackar-Harville correction).'));
@@ -511,7 +514,7 @@
     const { ctx, res, parent } = S;
     const ob = ctx.outline('Random Coefficients', { parent, key: 'rcoef', info: 'p:fitmodel:mixed:blups', closed: true });
     for (const c of res.coefs) {
-      const cols = [{ key: 'level', label: c.subject || c.effect, fmt: 'text' }, ...c.coefs.map((n, j) => ({ key: `c${j}`, label: n }))];
+      const cols = [{ key: 'level', label: c.subject || c.effect, fmt: 'text' }, ...c.coefs.map((n, j) => ({ key: `c${j}`, label: n, ...(n === 'Intercept' ? like(S.meanOf) : {}) }))];
       ob.add(ctx.rt({ columns: cols, rows: c.levels.map((lv, i) => ({ level: lv, ...Object.fromEntries(c.coefs.map((_, j) => [`c${j}`, c.u[i][j]])) })) }, { caption: c.effect, key: `rcoef:${c.effect}` }));
       if (c.sigma) ob.add(matrixTable(ctx, c.coefs, c.sigma, `${c.effect}: the covariance of the coefficients`, `rcsig:${c.effect}`));
     }
@@ -528,7 +531,7 @@
     const lines = [];
     const hl = [];
     if (diag) { const [lo, hi] = SM.report.extent(x, y); lines.push(SM.report.lineTrace([lo, hi], [lo, hi], P.fit)); } else hl.push({ y: 0, color: P.mean });
-    ob.add(FM.rowPlot(ctx, { x, y, rows: d.rows, xTitle, yTitle, lines, hlines: hl, width: 400, height: 320, title: figTitle }), ctx.code(FM.codeOf(res, codeKey)));
+    ob.add(FM.rowPlot(ctx, { x, y, rows: d.rows, xTitle, yTitle, lines, hlines: hl, width: 400, height: 320, title: figTitle, clocks: axesIn(S.meanOf, 'xaxis', 'yaxis').clocks }), ctx.code(FM.codeOf(res, codeKey)));
     return ob;
   }
 
@@ -607,7 +610,7 @@
     const cols = [...fcols, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' }, { key: 'dfden', label: 'DFDen', digits: 2 },
       { key: 'lower', label: `Lower ${p}%`, hidden: !S.o('showCI', S.kind !== 'sls') }, { key: 'upper', label: `Upper ${p}%`, hidden: !S.o('showCI', S.kind !== 'sls') },
       ...(glmm ? [{ key: 'mu', label: 'Mean' }, { key: 'mu_se', label: 'Std Error of Mean' }, { key: 'mu_lower', label: `Mean Lower ${p}%` }, { key: 'mu_upper', label: `Mean Upper ${p}%` }] : [{ key: 'mean', label: 'Mean' }])];
-    parentOb.add(ctx.rt({ columns: cols, rows: lsm.rows }, { caption: 'Least Squares Means Table', key: `lsm:${label}` }), ctx.code(r.code));
+    parentOb.add(ctx.rt({ columns: cols, rows: lsm.rows }, { caption: 'Least Squares Means Table', key: `lsm:${label}`, units: [S.meanOf, 'lsmean', 'se', 'lower', 'upper', 'mean'] }), ctx.code(r.code));
     if (glmm) parentOb.add(ctx.note(`The least squares means are on the ${lsm.link} scale of the linear predictor; Mean is its inverse (${lsm.link === 'log' ? 'a rate' : 'a probability'}), with a delta-method standard error and the interval's ends transformed.`));
     if (want.plot) lsmeansPlot(S, parentOb, label, lsm, r.code, mcIndex);
     if (want.student) await comparisons(S, parentOb, label, 'student', mcIndex);
@@ -690,12 +693,12 @@
     ob.add(ctx.kv([['α', r.alpha]]));
     const lets = ctx.outline('Connecting Letters Report', { parent: ob, key: `letters:${method}:${label}` });
     lets.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'letters', label: '', fmt: 'text' }, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' },
-      ...(r.letters[0] && r.letters[0].mu != null ? [{ key: 'mu', label: 'Mean' }] : [])], rows: r.letters }, { sortable: false, key: 'letters' }),
+      ...(r.letters[0] && r.letters[0].mu != null ? [{ key: 'mu', label: 'Mean' }] : [])], rows: r.letters }, { sortable: false, key: 'letters', units: [S.meanOf, 'lsmean', 'se'] }),
     ctx.note('Levels not connected by the same letter are significantly different.'));
     const od = ctx.outline('Ordered Differences Report', { parent: ob, key: `ordered:${method}:${label}` });
     od.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'minus', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Difference' }, { key: 'se', label: 'Std Err Dif' },
       { key: 'dfden', label: 'DFDen', digits: 2 }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' }, { key: 'p', label: 'p-Value', fmt: 'p' },
-      ...(r.ratio ? [{ key: 'ratio', label: r.ratio }, { key: 'ratio_lower', label: `${r.ratio} Lower` }, { key: 'ratio_upper', label: `${r.ratio} Upper` }] : [])], rows: r.ordered }, { key: 'ordered' }));
+      ...(r.ratio ? [{ key: 'ratio', label: r.ratio }, { key: 'ratio_lower', label: `${r.ratio} Lower` }, { key: 'ratio_upper', label: `${r.ratio} Upper` }] : [])], rows: r.ordered }, { key: 'ordered', units: [S.meanOf, 'diff', 'se', 'lower', 'upper'] }));
     if (r.ratio) od.add(ctx.note(`${r.ratio}: the difference on the ${r.ratio === 'Odds Ratio' ? 'logit' : 'log'} scale exponentiated, with its interval.`));
     ob.add(ctx.code(r.code));
   }
@@ -727,7 +730,7 @@
     const cols = [{ key: 'contrast', label: 'Contrast', fmt: 'int' }, ...r.labels.map((l, i) => ({ key: `w${i}`, label: l })), { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' },
       { key: 'dfden', label: 'DFDen', digits: 2 }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'lower', label: `Lower ${p}%` }, { key: 'upper', label: `Upper ${p}%` },
       ...(r.ratio ? [{ key: 'ratio', label: r.ratio }, { key: 'ratio_lower', label: `${r.ratio} Lower` }, { key: 'ratio_upper', label: `${r.ratio} Upper` }] : [])];
-    ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x, i) => ({ ...x, ...Object.fromEntries(r.coefs[i].map((w, j) => [`w${j}`, w])) })) }, { sortable: false, key: 'contrast' }));
+    ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x, i) => ({ ...x, ...Object.fromEntries(r.coefs[i].map((w, j) => [`w${j}`, w])) })) }, { sortable: false, key: 'contrast', units: [S.meanOf, 'estimate', 'se', 'lower', 'upper'] }));
     if (r.joint) ob.add(ctx.rt({ columns: [{ key: 'numdf', label: 'Num DF', fmt: 'int' }, { key: 'dendf', label: 'Den DF', digits: 2 }, { key: 'f', label: 'F Ratio' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: [r.joint] },
       { caption: 'Joint test of the contrasts', sortable: false, key: 'contrastjoint' }));
     ob.add(ctx.code(r.code));
@@ -743,7 +746,7 @@
     for (const s of r.rows) {
       ctx.outline(`Test Detail: ${s.slice}`, { parent: ob, key: `slicedet:${label}:${s.slice}`, closed: true }).add(ctx.rt({ columns: [{ key: 'contrast', label: 'Contrast', fmt: 'text' },
         { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'dfden', label: 'DFDen', digits: 2 }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }], rows: s.detail },
-      { sortable: false, key: `slicedet:${s.slice}` }));
+      { sortable: false, key: `slicedet:${s.slice}`, units: [S.meanOf, 'estimate', 'se'] }));
     }
     ob.add(ctx.note('Each slice tests the least squares means of the other factors\' combinations at one level of a factor (the simple effects), with the mixed covariance; the slices are not adjusted for multiple comparisons.'), ctx.code(r.code));
   }

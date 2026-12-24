@@ -31,7 +31,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { scatterType, withCode } = SM.report;
+  const { scatterType, withCode, like, asIn, formatLike } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Copulas', id: 'help-p-copula' };
 
@@ -270,7 +270,8 @@
     }
     const sub = ctx.outline('Scatterplot Matrix', { parent: ob, key: 'splom' });
     const code = await plotCode(ctx, names, 'splom', { family: f ? f.family : 'indep', scale, contours: ctx.opt('contours', true), size, n: res.n });
-    sub.add(ctx.row(withCode(ctx.plot(traces, layout, { width: W, height: H, title: 'Scatterplot matrix of the pseudo-observations' }), ctx.code(code))),
+    // (its axes are named after the columns and have their ranks: no axis of a time)
+    sub.add(ctx.row(withCode(ctx.plot(traces, layout, { width: W, height: H, title: 'Scatterplot matrix of the pseudo-observations', clocks: false }), ctx.code(code))),
       ctx.note(`Every pair of the ${k} columns${f && f.family !== 'indep' ? `, with the contours of the fitted ${f.label} copula's margin for the pair (the same levels as below, unlabelled)` : ''}. Pair (red triangle) picks the pair drawn below and used by the other outlines.`));
   }
 
@@ -471,7 +472,7 @@
       const sub = ctx.outline(c.column, { parent: ob, key: `margin:${column.id}`, menu: () => MARGIN_ITEMS.map(([v, l]) => ({ label: l, checked: ctx.opt('marginFamily', 'auto', column.id) === v, action: () => ctx.set('marginFamily', v, column.id) })) });
       wrap.append(sub.el);
       const vals = colValues(column, S.res.rows);
-      const bins = SM.report.niceBins(vals);
+      const bins = SM.report.niceBins(vals, null, column);
       const nb = Math.max(1, Math.round((bins.end - bins.start) / bins.size));
       const counts = new Array(nb).fill(0), members = Array.from({ length: nb }, () => []);
       vals.forEach((v, t) => { const h = Math.min(nb - 1, Math.max(0, Math.floor((v - bins.start) / bins.size + 1e-9))); counts[h]++; members[h].push(S.res.rows[t]); });
@@ -501,17 +502,20 @@
     if (!f) { ob.add(ctx.warn('No copula was fitted.')); return; }
     const at = ctx.opt('calcAt', null) || {};
     const r = await ctx.call('copula.prob', { columns: names, family: f.family, params: pairParams(f, i, j, k), margins: [S.specs[i], S.specs[j]], pair: [i, j], x: at.x ?? null, y: at.y ?? null });
-    const X = names[i], Y = names[j];
-    const mk = (label, value) => {
-      const inp = el('input', { type: 'text', inputmode: 'decimal', size: 9, 'aria-label': label, class: 'sm-cop-input' });
-      inp.value = String(+value.toPrecision(7));
+    const X = names[i], Y = names[j], cx = S.cols[i], cy = S.cols[j];
+    // a column of times has its value as a time, written and read (the digits a phone's keyboard gives have no colon)
+    const timed = (c) => !!like(c).like;
+    const mk = (label, value, c) => {
+      const inp = el('input', { type: 'text', inputmode: timed(c) ? 'text' : 'decimal', size: 9, 'aria-label': label, class: 'sm-cop-input' });
+      inp.value = timed(c) ? SM.grid.editText(c, value) : String(+value.toPrecision(7));
       return inp;
     };
-    const ix = mk(`${X} value`, r.x), iy = mk(`${Y} value`, r.y);
+    const ix = mk(`${X} value`, r.x, cx), iy = mk(`${Y} value`, r.y, cy);
     const go = () => {
-      const num = (s) => { const t = s.value.trim().replace(',', '.').replace('−', '-'); return t === '' ? null : Number(t); };
-      const x = num(ix), y = num(iy);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) { SM.ui.toast('Give a number for both columns', { error: true }); return; }
+      const num = (s, c) => { const t = s.value.trim(); return t === '' ? null : timed(c) ? SM.grid.typedValue(c, t) : Number(t.replace(',', '.').replace('−', '-')); };
+      const x = num(ix, cx), y = num(iy, cy);
+      const bad = !Number.isFinite(x) ? cx : !Number.isFinite(y) ? cy : null;
+      if (bad) { SM.ui.toast(timed(bad) ? `Give a time for ${bad.name}, such as 08:30` : 'Give a number for both columns', { error: true }); return; }
       ctx.set('calcAt', { x, y });
     };
     for (const inp of [ix, iy]) inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); go(); } });
@@ -522,7 +526,7 @@
       ['px', `P(${X} ≤ x)`], ['py', `P(${Y} ≤ y)`], ['le', `P(${X} ≤ x and ${Y} ≤ y)`], ['gt', `P(${X} > x and ${Y} > y)`],
       ['le_le', `P(${Y} ≤ y | ${X} ≤ x)`], ['gt_gt', `P(${Y} > y | ${X} > x)`],
     ].map(([key, label]) => ({ what: label, model: r.model[key], indep: r.indep[key], observed: r.observed[key] }));
-    ob.add(wide(ctx.rt({ caption: `At x = ${nice(r.x)}, y = ${nice(r.y)}`, columns: [{ key: 'what', label: 'Probability', fmt: 'text' }, { key: 'model', label: `${f.label} Copula`, digits: 4 }, { key: 'indep', label: 'Independence', digits: 4 }, { key: 'observed', label: 'Observed Share', digits: 4 }], rows: lines }, { key: 'calc', sortable: false })),
+    ob.add(wide(ctx.rt({ caption: `At x = ${asIn(cx, r.x, { sig: 4 })}, y = ${asIn(cy, r.y, { sig: 4 })}`, columns: [{ key: 'what', label: 'Probability', fmt: 'text' }, { key: 'model', label: `${f.label} Copula`, digits: 4 }, { key: 'indep', label: 'Independence', digits: 4 }, { key: 'observed', label: 'Observed Share', digits: 4 }], rows: lines }, { key: 'calc', sortable: false })),
       ctx.note(`From the fitted ${f.label} copula C with the margins F (${S.margins.columns.filter((_, c) => c === i || c === j).map((c) => `${c.column}: ${c.chosen.label}`).join(', ')}): u = F(x), v = F(y), P(both ≤) = C(u, v), P(both >) = 1 − u − v + C(u, v); the conditional probabilities divide by P(${X} ≤ x) or P(${X} > x). Independence uses the same margins with C(u, v) = uv. The observed shares count the ${fmt(r.n)} rows (${r.observed.n_le_x} with ${X} ≤ x, ${r.observed.n_gt_x} above).`));
   }
 
@@ -565,7 +569,10 @@
     const t = new SM.Table({
       name: SM.app.uniqueTableName(`${ctx.table.name} simulated`), source: `simulated from ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}`,
       notes: `Simulated by Copulas: ${fmt(r.n)} draws from the ${f.label} copula (${paramText(f, res.k)}), fitted by ${METHOD[res.method].toLowerCase()} to ${fmt(res.n)} rows of ${ctx.table.name}${ctx.byLabel ? ` (${ctx.byLabel})` : ''}, with ${margText}; seed ${r.seed} (numpy default_rng).`,
-      columns: names.map((nm, c) => ({ name: nm, dataType: 'numeric', values: r.values[c].map((x) => (x == null ? NaN : x)) })),
+      columns: names.map((nm, c) => {
+        const values = r.values[c].map((x) => (x == null ? NaN : x));
+        return { name: nm, dataType: 'numeric', values, ...(v.scale === 'data' ? formatLike(cols[c], values) : {}) };
+      }),
     });
     if (v.compare) ctx.set('simCompare', { n: v.n, seed: v.seed, scale: v.scale });
     SM.app.addTable(t);

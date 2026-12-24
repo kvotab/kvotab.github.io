@@ -495,6 +495,32 @@ def pandas_files():
     out = read('pd-multi.h5')
     check('pandas: a MultiIndex is said, not read', (out['node']['/m']['readable'], 'MultiIndex' in (out['node']['/m']['why'] or '')), (False, True))
 
+    # timedelta64: seconds, in each unit pandas keeps, in both formats, as a column, a Series and an index
+    td = pd.DataFrame({'at': pd.to_timedelta(['08:30:00', None, '17:05:00', '-00:15:00']), 'fine': pd.to_timedelta(['00:00:00.25', '23:59:59.5', None, '30:00:00']),
+                       'took': pd.to_timedelta([0.25, 2, None, 40], unit='s'), 'x': [1.0, 2.0, 3.0, 4.0]})
+    td['at_s'], td['fine_ms'], td['at_ns'] = td['at'].astype('timedelta64[s]'), td['fine'].astype('timedelta64[ms]'), td['at'].astype('timedelta64[ns]')
+    by = td[['x']].copy()
+    by.index = pd.to_timedelta(['01:00:00', '02:00:00', '03:30:00', '04:00:00'])
+    d = os.path.join(TMP, 'pd-lengths.h5')
+    for f in ('fixed', 'table'):
+        td.to_hdf(d, key=f'frame_{f}', format=f)
+        td['at'].to_hdf(d, key=f'series_{f}', format=f)
+        by.to_hdf(d, key=f'index_{f}', format=f)
+    out = read('pd-lengths.h5', {'picked': 'all'})
+    clock = {'kind': 'time', 'short': True}
+    tenths = {'kind': 'time', 'digits': 2}
+    form = {'at': clock, 'at_s': clock, 'at_ns': clock, 'fine': tenths, 'fine_ms': tenths, 'took': None, 'x': None}
+    for f in ('fixed', 'table'):
+        back = pd.read_hdf(d, f'frame_{f}')
+        cols = {c['name']: c for c in table(out, f'pd-lengths — frame_{f}')['columns']}
+        check(f'pandas {f}: timedeltas as seconds, NaT missing', {k: cols[k]['values'] for k in form if k != 'x'}, {k: nums(back[k].dt.total_seconds()) for k in form if k != 'x'})
+        check(f'pandas {f}: ... shown as times by their values, those all under a minute as seconds, said in the notes',
+              ({k: cols[k].get('format') for k in form}, cols['took']['notes'], cols['at']['notes']), (form, f'/frame_{f} (pandas): a duration, in seconds', f'/frame_{f} (pandas)'))
+        t = table(out, f'pd-lengths — series_{f}')
+        check(f'pandas {f}: a Series of timedeltas', (t['columns'][-1]['values'], t['columns'][-1].get('format')), (nums(td['at'].dt.total_seconds()), clock))
+        c = table(out, f'pd-lengths — index_{f}')['columns'][0]
+        check(f'pandas {f}: an index of timedeltas', (c['name'], c['values'], c.get('format')), ('index', [3600.0, 7200.0, 12600.0, 14400.0], clock))
+
 
 # ---- netCDF-4 ------------------------------------------------------------------
 def netcdf():

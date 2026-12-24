@@ -29,7 +29,8 @@ from backend import FAILED, Checks, call, table
 
 check = Checks()
 check('meta.py imports', 'meta' in FAILED, False)
-from smui import meta  # noqa: E402
+from smui import data, meta  # noqa: E402
+from smui.util import show_time_stat, time_text  # noqa: E402
 
 rng = np.random.default_rng(20260926)
 
@@ -589,7 +590,8 @@ def forest_check(label, tid_, inputs, frame_, name, o, rng, method='dl', hksj=Fa
     W = lay['W']
     dom = {'lab': lay['lab'], 'ci': lay['ci'], **{k_: d_ for k_, d_ in zip(wkeys, lay['w'])}}
     fx = lambda c_, f: (8 + (dom[c_][0] + f * (dom[c_][1] - dom[c_][0])) * (W - 16)) / W   # noqa: E731
-    ci_text = lambda it: f'{js_fixed(tx(it["est"]), dec)} [{js_fixed(tx(it["lo"]), dec)}, {js_fixed(tx(it["hi"]), dec)}]'   # noqa: E731
+    said = (lambda v: show_time_stat(v, o['times'])) if o.get('times') else lambda v: js_fixed(v, dec)   # noqa: E731
+    ci_text = lambda it: f'{said(tx(it["est"]))} [{said(tx(it["lo"]))}, {said(tx(it["hi"]))}]'   # noqa: E731
     cut = lambda s_: s_ if len(s_) <= 36 else s_[:35] + '…'   # noqa: E731
     want = [('Study', -1.25, fx('lab', 0.01)), (f'{m_["display"]} [95% CI]', -1.25, fx('ci', 0.99))] + [(heads[k_], -1.25, fx(k_, 0.97)) for k_ in wkeys]
     for it in items:
@@ -676,9 +678,20 @@ res_es, _ = forest_check('forest plot (log ratios, numeric labels)', tes, ESL, f
 check('numeric labels as the page writes them, a missing one as its row', [s_['label'] for s_ in res_es['studies']], ['101', '102', 'Row 3', '104', '105.5', '106'])
 forest_check('forest plot (two studies)', tes, ESL, frame_es, 'es', {}, {'range': [-0.9, 0.5]}, rows=[0, 1])
 forest_check('forest plot (one study)', tes, ESL, frame_es, 'es', {}, {'range': [-0.9, 0.5]}, rows=[3])
+# effects that are times (a difference in waiting time, in seconds): the texts as times, the CSV's times read back
+CLOCK = {'kind': 'time', 'short': True}
+waits = {'diff': [-5400.0, -1260.0, 900.0, -2700.0, 600.0, -4200.0, -1980.0, -300.0], 'se': [1500.0, 620.0, 480.0, 1100.0, 700.0, 1900.0, 840.0, 555.0],
+         'at': [28800 + 60.0 * q for q in (95, 0, 310, 45, 250, 130, 15, 200)], 'study': [f'Ward {q}' for q in 'ABCDEFGH']}
+tw = table(waits)
+for c_ in ('diff', 'se', 'at'):
+    data.TABLES[tw]['meta'][c_]['format'] = CLOCK
+frame_w = pd.DataFrame({c_: v if c_ == 'study' else [time_text(q) for q in v] for c_, v in waits.items()})
+WAIT = {'layout': 'es', 'effect': 'diff', 'se': 'se', 'label': 'study', 'log': False}
+res_w, code_w = forest_check('forest plot (effects that are times)', tw, WAIT, frame_w, 'waits', {'times': CLOCK}, {'range': [-9000, 4200]})
+check('the CSV has the effects as times, and the code reads them into seconds', (frame_w['diff'][0], 'df["diff"] = pd.to_timedelta(df["diff"]).dt.total_seconds()' in code_w), ('-01:30:00', True))
 
 
-def mini_check(label, kind, tid_, inputs, frame_, name, method='dl', hksj=False, order_by=None, descending=False, rng=None):
+def mini_check(label, kind, tid_, inputs, frame_, name, method='dl', hksj=False, order_by=None, descending=False, rng=None, shown=None):
     kw = dict(table=tid_, inputs=inputs, method=method, alpha=0.05, hksj=hksj, table_name=name)
     if kind == 'loo':
         res = call('meta.leave_one_out', **kw)
@@ -687,7 +700,7 @@ def mini_check(label, kind, tid_, inputs, frame_, name, method='dl', hksj=False,
     else:
         kw.update(order_by=order_by, descending=descending)
         res = call('meta.cumulative', **kw)
-        names = [f'+ {x["label"]}' + (f' ({x["value"] if x["value"] is not None else "."})' if order_by else '') for x in res['rows']]
+        names = [f'+ {x["label"]}' + (f' ({shown(x) if shown else x["value"] if x["value"] is not None else "."})' if order_by else '') for x in res['rows']]
         full = res['rows'][-1]['est']
     m_ = res['measure']
     tx = math.exp if m_['log'] else (lambda v: v)
@@ -717,6 +730,8 @@ mini_check('leave-one-out plot (REML, Hartung–Knapp)', 'loo', tid, BIN, frame_
 mini_check('cumulative plot (by year, Paule–Mandel, HK)', 'cumulative', tid, BIN, frame_bin, 'data', method='pm', hksj=True, order_by='year', rng={'range': [-2.5, 0.8]})
 mini_check('cumulative plot (by quality, descending)', 'cumulative', tid, BIN, frame_bin, 'data', order_by='quality', descending=True)
 mini_check("cumulative plot (Hedges' g, row order)", 'cumulative', tc, CONT, frame_cont, 'cont', rng={'range': [-0.8, 1.2]})
+mini_check('cumulative plot (ordered by a column of times, which the lines name as times)', 'cumulative', tw, WAIT, frame_w, 'waits', order_by='at', rng={'range': [-9000, 4200]},
+           shown=lambda x: show_time_stat(waits['at'][x['row']], CLOCK))
 
 
 def funnel_check(label, tid_, inputs, frame_, name, o, method='dl', rng=None):

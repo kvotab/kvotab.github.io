@@ -22,7 +22,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { withCode } = SM.report;
+  const { withCode, like, asIn, axesIn } = SM.report;
 
   const MORE = { label: 'Mediation', id: 'help-p-mediation' };
   const MODELS = [['ols', 'Least Squares'], ['logit', 'Logistic'], ['probit', 'Probit'], ['poisson', 'Poisson']];
@@ -60,13 +60,15 @@
   }
 
   /* The default contrast of a continuous treatment: its two values when it
-     has two, else its quartiles. */
+     has two, else its quartiles (of times of day to the second, where they
+     are a minute apart or more). */
   function defaultContrast(c) {
     const v = c.values.filter((x) => typeof x === 'number' && Number.isFinite(x)).sort((a, b) => a - b);
     const u = [...new Set(v)];
     if (u.length === 2) return [u[0], u[1]];
     if (!v.length) return [0, 1];
-    return [quantile(v, 0.25), quantile(v, 0.75)];
+    const q = [quantile(v, 0.25), quantile(v, 0.75)];
+    return like(c).like && q[1] - q[0] >= 60 ? q.map(Math.round) : q;
   }
 
   function levelOf(table, c, want, fallback) {
@@ -84,8 +86,10 @@
     };
   }
 
-  const treatText = (ctx, res, v) => (res.t_kind === 'categorical' ? SM.grid.cellText(ctx.role('treatment'), v) : fmt(v));
-  const treatLabel = (ctx, res) => (res.t_kind === 'categorical' ? `${treatText(ctx, res, res.treated)} vs ${treatText(ctx, res, res.control)}` : `${fmt(res.treated)} vs ${fmt(res.control)}`);
+  const treatText = (ctx, res, v) => (res.t_kind === 'categorical' ? SM.grid.cellText(ctx.role('treatment'), v) : asIn(ctx.role('treatment'), v));
+  const treatLabel = (ctx, res) => `${treatText(ctx, res, res.treated)} vs ${treatText(ctx, res, res.control)}`;
+  // the column whose units the effects are in; those on a binary outcome are probabilities
+  const unitsOf = (ctx, res) => (res.outcome_binary ? null : ctx.role('y'));
 
   /* ---- the graphs' code ---------------------------------------------------------------------
      Under each graph, Python that draws it with matplotlib from a CSV export of
@@ -124,7 +128,6 @@
   }
 
   function effectOf(res, name) { return res.effects.rows.find((r) => r.effect === name); }
-  const ci = (e) => `${sig(e.lower)} to ${sig(e.upper)}`;
 
   /* The three boxes in a triangle: the treatment and the outcome below, the
      mediator above; the coefficients on the arrows, the effects inside and
@@ -150,7 +153,9 @@
     const mScale = COEF_SCALE[res.mediator_model], oScale = COEF_SCALE[res.outcome_model];
     const lab = (x, y, text, anchor = 'center', size = f.lab) => ({ x, y, xref: 'x', yref: 'y', showarrow: false, xanchor: anchor, align: anchor === 'center' ? 'center' : anchor, font: { size, color: C.text }, text });
     const acme = effectOf(res, 'ACME (average)'), ade = effectOf(res, 'ADE (average)'), tot = effectOf(res, 'Total Effect'), prop = effectOf(res, 'Prop. Mediated (average)');
-    const lv = fmt(100 * (1 - ctx.alpha));
+    const lv = fmt(100 * (1 - ctx.alpha)), units = unitsOf(ctx, res);
+    const eff = (v) => asIn(units, v, { sig: 4 });   // an effect, in the units of the outcome
+    const ci = (e) => `${eff(e.lower)} to ${eff(e.upper)}`;
     const se = (e) => (compact ? '' : `<br>(SE ${sig(e.se)})`);
     const aText = `a = ${sig(P.a.estimate)}${mScale}${se(P.a)}`;
     const bText = P.i ? `b = ${sig(P.b.estimate)} at control,<br>${sig(P.b.estimate + P.i.estimate)} at treated${oScale}` : `b = ${sig(P.b.estimate)}${oScale}${se(P.b)}`;
@@ -164,17 +169,17 @@
     if (compact) {
       annotations.push(
         lab(3.3, 2.65, aText, 'right'), lab(6.7, 2.65, bText, 'left'),
-        lab(5, 2.3, `<b>ACME ${sig(acme.estimate)}</b><br>${ci(acme)}`, 'center', f.eff),
-        lab(5, 0.0, cText), lab(5, -0.6, `<b>ADE ${sig(ade.estimate)}</b>  ${ci(ade)}`, 'center', f.eff),
-        lab(5, -1.2, `Total ${sig(tot.estimate)}, ${mediated}`));
+        lab(5, 2.3, `<b>ACME ${eff(acme.estimate)}</b><br>${ci(acme)}`, 'center', f.eff),
+        lab(5, 0.0, cText), lab(5, -0.6, `<b>ADE ${eff(ade.estimate)}</b>  ${ci(ade)}`, 'center', f.eff),
+        lab(5, -1.2, `Total ${eff(tot.estimate)}, ${mediated}`));
       yr = [-1.65, 5.6];
     } else {
       annotations.push(
         lab(2.9, 2.85, aText, 'right'), lab(7.1, 2.85, bText, 'left'),
         lab(5, P.i ? 1.45 : 1.28, cText, 'center', 10.5),
-        lab(5, 2.45, `<b>ACME ${sig(acme.estimate)}</b><br>${lv}%: ${ci(acme)}`, 'center', f.eff),
-        lab(5, 0.1, `<b>ADE ${sig(ade.estimate)}</b>  ${lv}%: ${ci(ade)}`, 'center', f.eff),
-        lab(5, -0.42, `Total effect ${sig(tot.estimate)} (${ci(tot)}), ${mediated}`, 'center', 10.5));
+        lab(5, 2.45, `<b>ACME ${eff(acme.estimate)}</b><br>${lv}%: ${ci(acme)}`, 'center', f.eff),
+        lab(5, 0.1, `<b>ADE ${eff(ade.estimate)}</b>  ${lv}%: ${ci(ade)}`, 'center', f.eff),
+        lab(5, -0.42, `Total effect ${eff(tot.estimate)} (${ci(tot)}), ${mediated}`, 'center', 10.5));
       yr = [-0.75, 5.6];
     }
     if (res.covariates.length) {
@@ -196,9 +201,9 @@
     const width = diagramWidth();
     const code = await plotCode(ctx, 'diagram', { compact: width < 470, width, tlabel: treatLabel(ctx, res) });
     ob.add(withCode(pathDiagram(ctx, res), ctx.code(code)));
-    const P = res.paths;
+    const P = res.paths, inY = (v) => asIn(unitsOf(ctx, res), v, { sig: 4 });
     const notes = [`The arrows carry the models' coefficients: a, the treatment's effect on ${res.mediator} in the mediator model; b, the effect of ${res.mediator} on ${res.y} in the outcome model; c′, the treatment's own effect in the outcome model. Blue is the indirect path, through ${res.mediator}; rose the direct path.`];
-    if (res.product) notes.push(`With two least squares models and no interaction the indirect effect is the product a × b = ${sig(res.product.ab)} and the direct effect c′ = ${sig(res.product.c)} (Baron and Kenny's product of coefficients); the simulation gives ACME ${sig(effectOf(res, 'ACME (average)').estimate)} and ADE ${sig(effectOf(res, 'ADE (average)').estimate)}, and it gives the intervals.`);
+    if (res.product) notes.push(`With two least squares models and no interaction the indirect effect is the product a × b = ${inY(res.product.ab)} and the direct effect c′ = ${inY(res.product.c)} (Baron and Kenny's product of coefficients); the simulation gives ACME ${inY(effectOf(res, 'ACME (average)').estimate)} and ADE ${inY(effectOf(res, 'ADE (average)').estimate)}, and it gives the intervals.`);
     else notes.push(`With ${P.i ? 'the interaction' : 'a nonlinear model'} the effects are not a product of coefficients: they are averages, over the rows, of the differences between predicted outcomes, which is what the simulation computes.`);
     ob.add(...notes.map((s) => ctx.note(s)));
   }
@@ -207,7 +212,9 @@
   function effectsTable(ctx, res) {
     const small = 2 / res.n_rep;
     const rows = res.effects.rows.map((r) => ({ ...r, p: r.p === 0 ? `<${fmt(small, { sig: 3 })}${small < ctx.alpha ? '*' : ''}` : r.p }));
-    return ctx.rt({ columns: res.effects.columns, rows }, {
+    // the proportion mediated is a share, the effects are in the units of the outcome
+    const units = like(unitsOf(ctx, res)).like, each = { like: (r) => (r.kind === 'prop' ? undefined : units) };
+    return ctx.rt({ columns: res.effects.columns.map((c) => (['estimate', 'lower', 'upper'].includes(c.key) ? { ...c, ...each } : c)), rows }, {
       sortable: false, key: 'effects', name: 'Mediation Effects',
       cellClass: (r, c) => {
         const k = [];
@@ -220,7 +227,7 @@
 
   function forestPlot(ctx, res) {
     const C = colors();
-    const lv = fmt(100 * (1 - ctx.alpha));
+    const lv = fmt(100 * (1 - ctx.alpha)), units = unitsOf(ctx, res);
     const names = ['ACME (control)', 'ACME (treated)', 'ACME (average)', 'ADE (control)', 'ADE (treated)', 'ADE (average)', 'Total Effect'];
     const items = names.map((n) => effectOf(res, n));
     const groups = [
@@ -233,7 +240,7 @@
       return {
         type: 'scatter', mode: 'markers', name: g.name, x: its.map((e) => e.estimate), y: its.map((e) => e.effect), marker: g.marker,
         error_x: { type: 'data', symmetric: false, array: its.map((e) => e.upper - e.estimate), arrayminus: its.map((e) => e.estimate - e.lower), color: g.color, thickness: 2, width: 5 },
-        customdata: its.map((e) => [e.lower, e.upper]), hovertemplate: `%{y}: %{x:.5g}<br>${lv}% interval %{customdata[0]:.5g} to %{customdata[1]:.5g}<extra></extra>`,
+        customdata: its.map((e) => [asIn(units, e.lower, { sig: 5 }), asIn(units, e.upper, { sig: 5 })]), hovertemplate: `%{y}: %{x:.5g}<br>${lv}% interval %{customdata[0]} to %{customdata[1]}<extra></extra>`,
       };
     });
     const lo = Math.min(...items.map((e) => e.lower)), hi = Math.max(...items.map((e) => e.upper));
@@ -242,7 +249,7 @@
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, shapes, margin: { l: 10, r: 14, t: 30, b: 42 },
       xaxis: { title: { text: res.outcome_binary ? `Effect on P(${esc(res.y)})` : `Effect on ${esc(res.y)}` }, zeroline: false },
       yaxis: { type: 'category', categoryorder: 'array', categoryarray: names.slice().reverse(), automargin: true },
-    }, { width: 430, height: 290, title: 'mediation effects', select: false });
+    }, { width: 430, height: 290, title: 'mediation effects', select: false, ...axesIn(units, 'xaxis') });
   }
 
   async function effectsOutline(ctx, res) {
@@ -268,11 +275,11 @@
     const D = res.draws;
     const avg = (a, b) => a.map((v, i) => (v + b[i]) / 2);
     const sets = [['ACME (average)', avg(D.acme_ctrl, D.acme_tx), C.acme], ['ADE (average)', avg(D.ade_ctrl, D.ade_tx), C.ade]];
-    const codes = [];
-    for (const [name, vals] of sets) codes.push(await plotCode(ctx, 'draws', { name, bins: SM.report.niceBins(vals) }));
+    const units = unitsOf(ctx, res), codes = [];
+    for (const [name, vals] of sets) codes.push(await plotCode(ctx, 'draws', { name, bins: SM.report.niceBins(vals, null, units) }));
     const plots = sets.map(([name, vals, color], q) => {
       const e = effectOf(res, name);
-      const b = SM.report.niceBins(vals);
+      const b = SM.report.niceBins(vals, null, units);
       const nb = Math.max(1, Math.round((b.end - b.start) / b.size));
       const counts = new Array(nb).fill(0);
       for (const v of vals) counts[Math.min(nb - 1, Math.max(0, Math.floor((v - b.start) / b.size + 1e-9)))]++;
@@ -282,7 +289,7 @@
       if (b.start < 0 && b.end > 0) shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: 0, x1: 0, y0: 0, y1: 1, line: { color: C.muted, width: 1 } });
       return withCode(ctx.plot([{ type: 'bar', x, y: counts, width: b.size, marker: { color, opacity: 0.75, line: { color: C.surface, width: 1 } }, name, hovertemplate: `${name} %{x:.4g}: %{y} simulations<extra></extra>` }],
         { xaxis: { title: { text: name } }, yaxis: { title: { text: 'Simulations' }, rangemode: 'tozero' }, shapes, bargap: 0, margin: { l: 52, r: 10, t: 8, b: 42 } },
-        { width: 360, height: 240, title: `${name} simulated`, select: false }), ctx.code(codes[q]));
+        { width: 360, height: 240, title: `${name} simulated`, select: false, ...axesIn(units, 'xaxis') }), ctx.code(codes[q]));
     });
     ob.add(ctx.row(...plots), ctx.note(`The ${res.n_rep} simulated values of each average effect, ${res.method === 'bootstrap' ? 'one per bootstrap sample' : 'one per draw of the two models\' parameters'}. The solid line is the estimate (their mean), the dotted lines the ${fmt(100 * (1 - ctx.alpha))}% interval (their percentiles).`));
   }
@@ -294,11 +301,11 @@
     const ob = ctx.outline(title, { key: `model:${which}`, closed: true, info: 'p:mediation:models' });
     const covs = res.covariates.length ? ` + ${res.covariates.join(' + ')}` : '';
     const rhs = which === 'mediator' ? `${res.treatment}${covs}` : `${res.treatment} + ${res.mediator}${res.interaction ? ` + ${res.treatment}*${res.mediator}` : ''}${covs}`;
-    ob.add(ctx.kv([['Model', `${Mo.label}: ${Mo.response} on ${rhs}`, 'text'], ...Mo.summary.map(([k, v, f]) => [k, v, f])]),
+    ob.add(ctx.kv([['Model', `${Mo.label}: ${Mo.response} on ${rhs}`, 'text'], ...Mo.summary.map(([k, v, f]) => [k, v, f])], { units: [ctx.role(which === 'mediator' ? 'mediator' : 'y'), 'Root Mean Square Error', 'Mean of Response'] }),
       ctx.rt(Mo.estimates, { caption: 'Parameter Estimates', sortable: false, key: `est:${which}` }));
     const notes = [];
     if (res.t_kind === 'categorical') notes.push(`${res.t_label} is 1 for ${res.treatment} = ${treatText(ctx, res, res.treated)} and 0 for ${treatText(ctx, res, res.control)} (indicator coding: statsmodels sets the treatment to 0 and 1). Nominal covariates are effect coded, as JMP codes them.`);
-    else notes.push(`${res.t_label} is 0 at ${res.treatment} = ${fmt(res.control)} and 1 at ${fmt(res.treated)}: its coefficient is the effect of the whole contrast.`);
+    else notes.push(`${res.t_label} is 0 at ${res.treatment} = ${treatText(ctx, res, res.control)} and 1 at ${treatText(ctx, res, res.treated)}: its coefficient is the effect of the whole contrast.`);
     if (Mo.kind !== 'ols') notes.push(`A generalized linear model (statsmodels GLM, ${Mo.kind === 'poisson' ? 'Poisson family' : 'binomial family'}), fitted by maximum likelihood; z tests.`);
     ob.add(...notes.map((s) => ctx.note(s)));
   }
@@ -340,6 +347,8 @@
     trtSel.addEventListener('change', () => { st.treated = trtSel.value; });
     ctlIn.addEventListener('input', () => { st.control = ctlIn.value; });
     trtIn.addEventListener('input', () => { st.treated = trtIn.value; });
+    // what a field holds: a number, or a time where the column c is one of times
+    const number = (i, c = null) => { const s = String(i.value).trim().replace(',', '.'); return s === '' ? null : like(c).like ? SM.grid.typedValue(c, s) : Number(s); };
     const sync = () => {
       const c = col('treatment');
       const cat = !!(c && c.isCategorical);
@@ -362,10 +371,15 @@
         if (c1 !== undefined) trtSel.value = String(c1);
         if (lv.length !== 2) api.message(`${c.name} has ${lv.length} level${lv.length === 1 ? '' : 's'}: the treatment takes a column with two levels, or a continuous one.`);
       } else if (c) {
-        const [d0, d1] = defaultContrast(c);
-        const num = (v) => { const x = Number(String(v ?? '').replace(',', '.')); return String(v ?? '').trim() !== '' && Number.isFinite(x) ? x : null; };
-        ctlIn.value = String(num(st.control) ?? +d0.toPrecision(6));
-        trtIn.value = String(num(st.treated) ?? +d1.toPrecision(6));
+        const [d0, d1] = defaultContrast(c), clock = !!like(c).like;
+        const num = (v) => { const x = typeof v === 'number' ? v : number({ value: v ?? '' }, c); return Number.isFinite(x) ? x : null; };
+        const text = (v) => (clock ? SM.grid.editText(c, v) : String(v));
+        ctlIn.value = text(num(st.control) ?? +d0.toPrecision(6));
+        trtIn.value = text(num(st.treated) ?? +d1.toPrecision(6));
+        for (const i of [ctlIn, trtIn]) {   // a phone's keys for numbers have no colon
+          if (clock) i.removeAttribute('inputmode'); else i.setAttribute('inputmode', 'decimal');
+          i.placeholder = clock ? 'hh:mm' : '';
+        }
       }
       const y = col('y'), m = col('mediator');
       if (!st.out) outSel.value = y && y.isCategorical ? 'logit' : 'ols';
@@ -377,7 +391,6 @@
       el('div', { class: 'sm-med-row' }, el('span', { class: 'sm-med-head' }, el('strong', { text: 'Treatment contrast' }), slot('p:mediation:contrast')), lCtl, lTrt),
       el('div', { class: 'sm-med-row' }, lab('Outcome model', outSel), lab('Mediator model', medSel), el('label', { class: 'sm-med-opt' }, inter, el('span', { text: 'Treatment × mediator interaction' }))),
       el('div', { class: 'sm-med-row' }, el('span', { class: 'sm-med-head' }, el('strong', { text: 'Simulations' }), slot('p:mediation:simulation')), lab('Number', nRep), lab('Method', method), lab('Seed', seed)));
-    const number = (i) => { const s = String(i.value).trim().replace(',', '.'); return s === '' ? null : Number(s); };
     return {
       el: box,
       help: [
@@ -397,7 +410,7 @@
           const lv = t.levels(c);
           control = lv.find((v) => String(v) === ctlSel.value) ?? null;
           treated = lv.find((v) => String(v) === trtSel.value) ?? null;
-        } else if (c) { control = number(ctlIn); treated = number(trtIn); }
+        } else if (c) { control = number(ctlIn, c); treated = number(trtIn, c); }
         const n = number(nRep), sd = number(seed);
         return { options: { control, treated, outcomeModel: outSel.value, mediatorModel: medSel.value, interaction: inter.checked, nRep: n == null ? 1000 : n, method: method.value, seed: sd == null ? 1 : sd } };
       },
@@ -426,7 +439,7 @@
       if (lv.length !== 2) return `The treatment takes a column with two levels, or a continuous one; ${tr.name} has ${lv.length}.`;
       if (String(o.control) === String(o.treated)) return 'The control and the treated level must be different.';
     } else if (!Number.isFinite(o.control) || !Number.isFinite(o.treated) || o.control === o.treated) {
-      return `Give ${tr.name} two different values to compare: the control value and the treated value.`;
+      return `Give ${tr.name} two different values to compare: the control value and the treated value${like(tr).like ? ', as times (08:30, or 08:30:00)' : ''}.`;
     }
     for (const [c, k, what] of [[y, o.outcomeModel, 'outcome'], [m, o.mediatorModel, 'mediator']]) {
       if (c.isCategorical) {
@@ -458,9 +471,9 @@
     } else {
       const [d0, d1] = defaultContrast(c);
       const v = await SM.ui.form({ title: `Treatment Contrast: ${c.name}`, info: 'p:mediation:contrast', lead: `The effects compare ${c.name} at the treated value with ${c.name} at the control value.`, fields: [
-        { key: 'c0', label: 'Control value', type: 'number', value: ctx.opt('control', d0), help: `The value of ${c.name} the effects start from, in its units: at first its first quartile, or the smaller of its two values.` },
-        { key: 'c1', label: 'Treated value', type: 'number', value: ctx.opt('treated', d1), help: `The value they go to (at first the third quartile, or the larger value): the effects are those of moving ${c.name} from Control value to Treated value, with the treatment recoded to (T − control)/(treated − control), the same model.` }],
-      validate: (x) => (x.c0 == null || x.c1 == null || x.c0 === x.c1 ? 'Give two different numbers.' : null) });
+        { key: 'c0', label: 'Control value', type: 'number', column: c, value: ctx.opt('control', d0), help: `The value of ${c.name} the effects start from, in its units: at first its first quartile, or the smaller of its two values.` },
+        { key: 'c1', label: 'Treated value', type: 'number', column: c, value: ctx.opt('treated', d1), help: `The value they go to (at first the third quartile, or the larger value): the effects are those of moving ${c.name} from Control value to Treated value, with the treatment recoded to (T − control)/(treated − control), the same model.` }],
+      validate: (x) => (x.c0 == null || x.c1 == null || x.c0 === x.c1 ? `Give two different ${like(c).like ? 'times' : 'numbers'}.` : null) });
       if (!v) return;
       ctx.set('control', v.c0, null, { rerun: false });
       ctx.set('treated', v.c1);
