@@ -10,15 +10,16 @@ Checked on every page that draws the menu: every project is in it once, the
 page one is on marked and not a link, all of it on the screen at 1440 x 800
 with nothing to scroll, and the open/close behaviour. Then the find field and
 the keyboard on the landing page and on rdc.html (which has a <nav> of its
-own), the menu on phones upright and on their side, and the landing page's
-projects under the same headings, its list for browsers without scripts and
-the sitemap included.
+own), the menu as a tool's own repository has it (scripts/tool-repos), the
+menu on phones upright and on their side, and the landing page's projects
+under the same headings, its list for browsers without scripts and the
+sitemap included.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
 by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
 others. Exit status is 0 when every check passes.
 """
-import asyncio, json, os, pathlib, re, sys, time, urllib.request, websockets
+import asyncio, base64, importlib.util, json, os, pathlib, re, sys, time, types, urllib.request, websockets
 
 HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
 CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
@@ -31,6 +32,16 @@ PAGES = sorted(p.name for p in ROOT.glob('*.html') if 'KVOT.renderNav(' in p.rea
 GROUPS = [('Data and statistics', 'data'), ('Nuclear data and dose', 'nuclear'), ('Modelling', 'models'),
           ('Reports and references', 'documents'), ('Accounts and tax', 'accounts'), ('Everyday', 'everyday')]
 HEADINGS = [h for h, _ in GROUPS]
+
+
+def site_js_in_the_repository_of(page):
+    """site.js as build.py writes it for a tool whose repository holds this one page."""
+    spec = importlib.util.spec_from_file_location('build', ROOT / 'scripts' / 'tool-repos' / 'build.py')
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    text = (ROOT / 'resources' / 'js' / 'site.js').read_text(encoding='utf-8')
+    return build.Build.site_js(types.SimpleNamespace(pages=[page]), text)
+
 
 # What the menu says about itself, read on any page.
 MENU = """JSON.stringify((() => {
@@ -101,6 +112,7 @@ async def main():
         pending = {}
         sid = None
         thrown = []
+        site_js = base64.b64encode(site_js_in_the_repository_of('rdc.html').encode('utf-8')).decode('ascii')
 
         async def pump():
             async for raw in ws:
@@ -110,6 +122,10 @@ async def main():
                 elif r.get('method') == 'Runtime.exceptionThrown':
                     d = r['params']['exceptionDetails']
                     thrown.append((d.get('exception', {}).get('description') or d.get('text', ''))[:200])
+                elif r.get('method') == 'Fetch.requestPaused':
+                    asyncio.create_task(call('Fetch.fulfillRequest', {
+                        'requestId': r['params']['requestId'], 'responseCode': 200, 'body': site_js,
+                        'responseHeaders': [{'name': 'Content-Type', 'value': 'text/javascript; charset=utf-8'}]}))
 
         async def call(method, params=None):
             nonlocal n
@@ -306,6 +322,26 @@ async def main():
                     break
                 await asyncio.sleep(0.1)
             check('Enter in the field opens the project it picked', await ev('location.pathname'), '/FARF31.html')
+
+            # ── In a tool's own repository ────────────────────────────────
+            # The pages it does not hold are linked on kvotab.se. That address is
+            # no part of a project's name: "tab" found nearly all of them there.
+            words = ['https', 'kvotab', 'tab', 'vo', 'se', *(p[0][2:-len('.html')] for p in projects)]
+            found = (f'JSON.stringify({json.dumps(words)}.map(w => '
+                     '[w, KVOT.findProjects(w).map(f => [f.project.label, f.rank])]))')
+            await load('rdc.html')
+            here = await ev(found)
+            await call('Fetch.enable', {'patterns': [{'urlPattern': '*/resources/js/site.js*'}]})
+            await load('rdc.html')
+            await call('Fetch.disable')
+            m, there = await ev(MENU), await ev(found)
+            check("in a tool's own repository: the menu links the other pages, and home, on kvotab.se",
+                  [m['home'][1], *(e[1] for e in m['entries'] if e[0] == 'link')],
+                  ['https://kvotab.se/', *('https://kvotab.se/' + p[0][2:] for _, g in GROUPS for p in projects
+                                           if p[2] == g and p[0] != './rdc.html')])
+            check("in a tool's own repository: a search finds what it finds on the site",
+                  [len(there), [w for (w, a), (_, b) in zip(there, here) if a != b]], [len(words), []])
+            check("in a tool's own repository: no script errors", thrown, [])
 
             # ── Phones ────────────────────────────────────────────────────
             for width, height in ((390, 664), (375, 548), (360, 560), (844, 340), (600, 900)):

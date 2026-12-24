@@ -1387,13 +1387,16 @@ match, nothing found. Down and Up between the field and the projects, typing
 on a project going on in the field, keys not reaching the page underneath, a
 click on the dimmed page closing the menu without reaching the page, the
 field empty again on reopening, Tab past the last project closing it, and
-Enter opening the project picked. On touch screens upright, on their side and
-at 600px: the field is not focused (the keyboard would cover the list) and is
-16px or more, the sheet fills the screen below the header, the last project
-can be scrolled to, rows are 44px or more, and on a phone the heading of the
-projects in view sticks. The landing page and the 404 list the projects under
-the same headings, and so do the landing page's list for browsers without
-scripts and the sitemap. There are 377 checks.
+Enter opening the project picked. As a tool's own repository has it (rdc.html
+with `site.js` as `scripts/tool-repos/build.py` writes it): the other pages and
+home linked on kvotab.se, and a search finding what it finds on the site, since
+that address is no part of a project's name. On touch screens upright, on
+their side and at 600px: the field is not focused (the keyboard would cover the
+list) and is 16px or more, the sheet fills the screen below the header, the
+last project can be scrolled to, rows are 44px or more, and on a phone the
+heading of the projects in view sticks. The landing page and the 404 list the
+projects under the same headings, and so do the landing page's list for
+browsers without scripts and the sitemap. There are 480 checks.
 
 ## test-chrome-landing.py and test-chrome-landing-files.py
 

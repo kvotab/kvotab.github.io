@@ -474,7 +474,9 @@ const KVOT = (() => {
 
   function findProjects(query) {
     searchIndex = searchIndex || projectGroups().flatMap(g => g.projects.map(p => {
-      const file = p.href.replace(/^\.\//, '').replace(/\.html$/, '').replace(/_/g, ' ');
+      // The page's file name, after the last slash: a tool's own repository
+      // links the pages it does not hold on kvotab.se, by their whole address.
+      const file = p.href.replace(/^.*\//, '').replace(/\.html$/, '').replace(/_/g, ' ');
       const name = foldForSearch(p.label + ' ' + file);
       const text = name + ' ' + foldForSearch(p.desc + ' ' + g.label);
       return { project: p, name, text, closed: text.replace(/\s+/g, ''), others: searchWords(p.words || '') };
