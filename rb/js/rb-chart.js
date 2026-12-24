@@ -288,6 +288,47 @@ function markSeriesOnTrace(traceObj, series, { fileKey, dataset, nIter }) {
 }
 
 /**
+ * One realisation of a dataset whose file has a time of its own for each: a
+ * time dataset marked probabilistic is a matrix, [time steps × realisations],
+ * and each realisation's times end where they stop rising. Statistics (a
+ * mean, CI, SEM) cannot be worked out over realisations whose times differ,
+ * so the one the iteration field asks for is drawn. The trace keeps the
+ * matrix and the values, for another to be put in its place
+ * (toggleShowIteration).
+ *
+ * The values are read as they are: one strided column of them, a few hundred
+ * of several hundred thousand, needs no copy of them all. They are laid out
+ * as the times: flat[t * maxLen + k] is realisation k at its time step t.
+ *
+ * @param {Object} o
+ * @param {Object} o.file
+ * @param {string} o.fileKey
+ * @param {Object} o.dataset
+ * @param {string} o.path - Its path
+ * @param {ArrayLike} o.yData - Its values, as read (datasetValues)
+ * @param {number} o.iterIdx - The realisation asked for, from 0; the last where there are fewer
+ * @param {string} o.name - The line's name; line and hovertemplate as for any trace
+ * @returns {Object|null} The trace, or null where the times cannot be read
+ */
+function probTimeTrace({ file, fileKey, dataset, path, yData, iterIdx, ...drawn }) {
+  const times = getProbabilisticTimeMatrix(file, path);
+  if (!times) return null;
+  const k = Math.min(iterIdx, times.nIter - 1);
+  const n = times.iterLengths[k];
+  const y = [];
+  for (let t = 0; t < n; t++) y.push(PDFSampler.toNumber(yData[t * times.maxLen + k]));
+  const trace = ChartService.timeSeriesTrace({ x: times.matrix[k].slice(0, n), y, ...drawn });
+  trace._isProbTime     = true;
+  trace._probTimeMatrix = times;
+  trace._probYFlat      = yData;
+  trace._probMaxLen     = times.maxLen;
+  trace._nIter          = times.nIter;
+  trace._py = pyProbTimeRecipe({ fileKey, path, stride: times.maxLen, k, n, timePath: timePathFor(file, path) });
+  markTraceSource(trace, fileKey, dataset);
+  return trace;
+}
+
+/**
  * The layout of a time chart: its axes on the scales the lin/log switches
  * say, the background overlay's rectangles, and the view kept from the chart
  * it replaces (applyAxisState) or locked (_applyLockedAxes).
@@ -368,6 +409,8 @@ function afterTimeChartDrawn(ctx) {
  * @returns {void}
  */
 function createPlotlyChart(path, savedAxisState) {
+  chartBegins();
+  savedAxisState = axesToKeep(savedAxisState);
   // A new chart starts on Auto range, unless the axes are locked. One a toggle
   // redraws keeps its axes (savedAxisState), and the preset that describes them.
   if (!_axesLocked && !savedAxisState) resetPresetDropdown();
@@ -428,6 +471,7 @@ function createPlotlyChart(path, savedAxisState) {
   }
 
   // Build traces for each enabled file
+  const leftOut = leftOutOfChart();
   for (const fileKey of enabledFiles) {
     const file = loadedFiles[fileKey];
     const nIter = getRootNIter(file);
@@ -437,13 +481,17 @@ function createPlotlyChart(path, savedAxisState) {
 
     try {
       const dataset = FileService.get(file, path);
+      if (dataset.type === 'Damaged') {
+        leftOut.push({ what: 'dataset', path, fileKey, why: whyUnread(dataset) });
+        continue;
+      }
       if (!isTimeDependent(dataset)) {
         continue;
       }
 
       const timeData = getTimeData(file, path);
       if (!timeData) {
-        kvotWarn(`No /time dataset found in ${fileKey}`);
+        leftOut.push(withoutTime(fileKey, path));
         continue;
       }
 
@@ -451,43 +499,14 @@ function createPlotlyChart(path, savedAxisState) {
       if (!yData) continue;
       const name = buildTraceName(yAxisName, path, fileKey, [path], enabledFiles);
 
-      // ── Probabilistic time matrix ────────────────────────────────────────
-      // When /time carries a 'probabilistic' attribute the time axis is a
-      // matrix [nIter × maxLen].  Each iteration has its own time series
-      // that ends when values stop being strictly increasing.  Statistics
-      // (mean, CI, SDOM) cannot be computed; only a single iteration is shown.
-      // (The values are read as they are: one strided column of them, a few
-      // hundred of several hundred thousand, needs no copy of them all.)
       if (checkTimeProbabilistic(file, path)) {
-        const timeMatrix = getProbabilisticTimeMatrix(file, path);
-        if (!timeMatrix) continue;  // Malformed – skip
-
+        const traceObj = probTimeTrace({ file, fileKey, dataset, path, yData, iterIdx: selectedIterIdx, name });
+        if (!traceObj) continue;  // Malformed – skip
         hasProbTime = true;
-        if (timeMatrix.nIter > probTimeIterMax) probTimeIterMax = timeMatrix.nIter;
-
-        const iterIdx  = Math.min(selectedIterIdx, timeMatrix.nIter - 1);
-        const iterLen  = timeMatrix.iterLengths[iterIdx];
-
-        // Extract y values for this iteration.
-        // Y-data layout matches time matrix: flat[t_i * maxLen + k] = y at time step t_i for iter k.
-        const iterYData = [];
-        for (let t = 0; t < iterLen; t++) {
-          iterYData.push(PDFSampler.toNumber(yData[t * timeMatrix.maxLen + iterIdx]));
-        }
-
-        const traceObj = ChartService.timeSeriesTrace({ x: timeMatrix.matrix[iterIdx].slice(0, iterLen), y: iterYData, name });
-        traceObj._isProbTime     = true;
-        traceObj._probTimeMatrix = timeMatrix;
-        traceObj._probYFlat      = yData;
-        traceObj._probMaxLen     = timeMatrix.maxLen;
-        traceObj._nIter          = timeMatrix.nIter;
-        traceObj._py = pyProbTimeRecipe({ fileKey, path, stride: timeMatrix.maxLen, k: iterIdx, n: iterLen,
-          timePath: timePathFor(file, path) });
-        markTraceSource(traceObj, fileKey, dataset);
+        probTimeIterMax = Math.max(probTimeIterMax, traceObj._nIter);
         traces.push(traceObj);
         continue;
       }
-      // ─────────────────────────────────────────────────────────────────────
 
       const series = computeSeries({
         dataset, yData, datasetPath: path, timeData, nIter, fileKey, timePath: timePathFor(file, path)
@@ -503,7 +522,8 @@ function createPlotlyChart(path, savedAxisState) {
       traceObj._py = series.py;
       traces.push(traceObj);
     } catch (e) {
-      console.error(`Error creating trace for ${fileKey}:`, e);
+      kvotWarn(`Could not draw ${path} of ${fileKey}:`, e);
+      leftOut.push({ what: 'dataset', path, fileKey, why: whyUnread(e) });
     }
   }
 
@@ -530,10 +550,7 @@ function renderPlotlyChart(ctx) {
     hasSDOM, probTimeIterMax, indexBackgroundSegments, timeUnit, yAxisUnit
   } = ctx;
 
-  if (traces.length === 0) {
-    hideChart();
-    return;
-  }
+  if (traces.length === 0) return hideChartSaying();
 
   // In the units the axes show, with their prefixes; Show Max's too.
   const exp = axisExponents();
@@ -579,7 +596,7 @@ function constantTrace({ values, name, line, nIter }, span) {
   const mean = finite.reduce((a, b) => a + b, 0) / finite.length;
   const many = values.length > 1;
   const trace = ChartService.timeSeriesTrace({ x: span, y: flat(mean), name, line,
-    hovertemplate: `<b>${name}</b><br>Value: %{y}<br>${many ? `Mean of ${values.length} realisations, not` : 'Not'} time-dependent<extra></extra>` });
+    hovertemplate: `<b>${chartText(name)}</b><br>Value: %{y}<br>${many ? `Mean of ${values.length} realisations, not` : 'Not'} time-dependent<extra></extra>` });
   if (!many) return trace;
   trace._isProbabilistic = true;
   trace._timeData = span;
@@ -635,7 +652,9 @@ function selectionPerFile(items) {
  * @returns {void}
  */
 function createMultiDatasetChart(items) {
-  if (!_axesLocked) resetPresetDropdown();
+  chartBegins();
+  const savedAxisState = axesToKeep();
+  if (!_axesLocked && !savedAxisState) resetPresetDropdown();
   const plotDiv = document.getElementById('plotlyChart');
   const chartContainer = document.getElementById('plotlyChartContainer');
   showChartLoading(chartContainer);
@@ -649,6 +668,9 @@ function createMultiDatasetChart(items) {
   const yAxisUnits = new Set();
   let hasProbabilistic = false;
   let hasSDOM = false;
+  let hasProbTime = false;          // Any file has a time for each realisation (probTimeTrace)
+  let probTimeIterMax = 0;
+  const selectedIterIdx = selectedIterationIndex();
   const nIterByFile = {};
   let timeUnit = '';
 
@@ -685,9 +707,10 @@ function createMultiDatasetChart(items) {
 
   // Values that do not vary over time, drawn once the time series have set the span.
   const constants = [];
+  const leftOut = leftOutOfChart();
 
   for (const { path, fileKey } of normalizedItems) {
-    const baseColor = colors[uniquePaths.indexOf(path) % colors.length];
+    const baseColor = chartLineColor(colors[uniquePaths.indexOf(path) % colors.length]);
 
     const file = loadedFiles[fileKey];
     if (!file || !checkDatasetExistsInFile(file, path)) continue;
@@ -698,6 +721,10 @@ function createMultiDatasetChart(items) {
 
     try {
       const dataset = FileService.get(file, path);
+      if (dataset.type === 'Damaged') {
+        leftOut.push({ what: 'dataset', path, fileKey, why: whyUnread(dataset) });
+        continue;
+      }
       // Its name in the legend — harmonized via buildTraceName
       const traceName = buildTraceName(path.split('/').pop(), path, fileKey, allPaths, allFileKeys);
       if (!isTimeDependent(dataset)) {
@@ -714,12 +741,23 @@ function createMultiDatasetChart(items) {
 
       const timeData = getTimeData(file, path);
       if (!timeData) {
-        kvotWarn(`No /time dataset found in ${fileKey}`);
+        if (!leftOut.some(it => it.what === 'time' && it.fileKey === fileKey && it.path === timePathFor(file, path))) leftOut.push(withoutTime(fileKey, path));
         continue;
       }
 
       const yData = datasetValues(dataset);
       if (!yData) continue;
+      const line = lineFor(fileKey, baseColor);
+      const hovertemplate = `<b>${chartText(traceName)}</b><br>Time: %{x}<br>Value: %{y}<extra></extra>`;
+
+      if (checkTimeProbabilistic(file, path)) {
+        const traceObj = probTimeTrace({ file, fileKey, dataset, path, yData, iterIdx: selectedIterIdx, name: traceName, line, hovertemplate });
+        if (!traceObj) continue;  // Malformed – skip
+        hasProbTime = true;
+        probTimeIterMax = Math.max(probTimeIterMax, traceObj._nIter);
+        traces.push(traceObj);
+        continue;
+      }
 
       const series = computeSeries({
         dataset, yData, datasetPath: path, timeData, nIter, fileKey, timePath: timePathFor(file, path)
@@ -727,12 +765,13 @@ function createMultiDatasetChart(items) {
       hasProbabilistic = hasProbabilistic || series.sawProbabilistic;
       hasSDOM = hasSDOM || series.sawSDOM;
 
-      const traceObj = ChartService.timeSeriesTrace({ x: series.trimmedTimeData, y: series.trimmedYData, name: traceName, line: lineFor(fileKey, baseColor), hovertemplate: `<b>${traceName}</b><br>Time: %{x}<br>Value: %{y}<extra></extra>` });
+      const traceObj = ChartService.timeSeriesTrace({ x: series.trimmedTimeData, y: series.trimmedYData, name: traceName, line, hovertemplate });
       markSeriesOnTrace(traceObj, series, { fileKey, dataset, nIter });
       traceObj._py = series.py;
       traces.push(traceObj);
     } catch (e) {
-      console.error(`Error creating trace for ${path} in ${fileKey}:`, e);
+      kvotWarn(`Could not draw ${path} of ${fileKey}:`, e);
+      leftOut.push({ what: 'dataset', path, fileKey, why: whyUnread(e) });
     }
   }
 
@@ -752,11 +791,12 @@ function createMultiDatasetChart(items) {
     }
   }
 
-  if (traces.length === 0) return hideChart();
+  if (traces.length === 0) return hideChartSaying();
 
-  setShowCIVisible(hasProbabilistic);
-  setShowSDOMVisible(hasSDOM);
-  offerIterationSelector(traces);
+  // As for one dataset (renderPlotlyChart): no bands where the times differ from one realisation to the next
+  setShowCIVisible(hasProbabilistic && !hasProbTime);
+  setShowSDOMVisible(hasSDOM && !hasProbTime);
+  offerIterationSelector(traces, hasProbTime ? probTimeIterMax : null);
 
   // In the units the axes show, with their prefixes; Show Max's too.
   const exp = axisExponents();
@@ -768,12 +808,12 @@ function createMultiDatasetChart(items) {
     yaxis: { name: 'Value', units: Array.from(yAxisUnits) }
   };
   const layout = timeChartLayout({
-    xAxisTitle: axisTitle(titles.xaxis, exp.x), yAxisTitle: axisTitle(titles.yaxis, exp.y), traces,
+    xAxisTitle: axisTitle(titles.xaxis, exp.x), yAxisTitle: axisTitle(titles.yaxis, exp.y), traces, savedAxisState,
     legendRoom: 200   // for the longer names in the legend
   });
 
-  renderChart(traces, layout, { paths: normalizedItems.map(d => d.path), axisUnits: { exp, titles } },
-    { name: 'multi_dataset_chart', afterRender: afterTimeChartDrawn({ hasProbabilistic, hasSDOM, wasCIChecked, wasSDOMChecked }) });
+  renderChart(traces, layout, { paths: normalizedItems.map(d => d.path), _isProbTimeChart: hasProbTime, axisUnits: { exp, titles } },
+    { name: 'multi_dataset_chart', afterRender: afterTimeChartDrawn({ hasProbabilistic, hasSDOM, hasProbTime, wasCIChecked, wasSDOMChecked }) });
 }
 
 function isVisibleGroupEndpoint(name) {
@@ -851,7 +891,8 @@ function getCategoryFillColor(name) {
 }
 
 function readDatasetNumericVector(dataset) {
-  const raw = datasetValues(dataset);
+  let raw = null;
+  try { raw = datasetValues(dataset); } catch (e) { ignoreFailure('readDatasetNumericVector', e); }   // damaged: no background
   if (raw == null) return null;
   const arr = PDFSampler.normalizeDataArray(raw);
   if (!arr.length) return null;
@@ -940,7 +981,8 @@ function collectIndexBackgroundSegments(file, sourcePath, timeData) {
   }
   const indexNames = parseIndexNames(getAttr(dataset, 'Index'));
   if (!indexNames.length) return [];
-  const raw = datasetValues(dataset);
+  let raw = null;
+  try { raw = datasetValues(dataset); } catch (e) { ignoreFailure('collectIndexBackgroundSegments', e); }   // damaged: no background
   if (!raw) return [];
   const series = PDFSampler.normalizeDataArray(raw);
   if (!series.length) return [];
@@ -1066,11 +1108,13 @@ function accumulateRadionuclideTotal({ totalDataByFile, fileKey, nIter, series, 
   if (!totalDataByFile[fileKey]) {
     totalDataByFile[fileKey] = {
       timeData: trimmedTimeData,
+      names: [],
       dataArrays: [],
       probabilisticSlices: null,
       nIter
     };
   }
+  totalDataByFile[fileKey].names.push(datasetKey);
   totalDataByFile[fileKey].dataArrays.push(trimmedYData);
   if (!totalDataByFile[fileKey].pyParts) totalDataByFile[fileKey].pyParts = [];
   totalDataByFile[fileKey].pyParts.push({
@@ -1159,13 +1203,15 @@ function unitAttrOf(node) {
 }
 
 /**
- * Say on a trace which file and unit its values are from. The chart does not
- * need them; the Excel export (rb-chart-excel.js) writes them over the
- * trace's column, and a chart can mix both.
+ * Say on a trace which file and unit its values are from, and which dataset.
+ * The chart does not need them; the Excel export (rb-chart-excel.js) writes
+ * the first two over the trace's column, since a chart can mix both, and the
+ * table of the lines (rb-lines.js) goes to the dataset.
  */
 function markTraceSource(trace, fileKey, dataset) {
   trace._fileKey = fileKey;
   trace._unit = unitAttrOf(dataset);
+  trace._path = dataset.path;
 }
 
 /**
@@ -1179,7 +1225,7 @@ function buildRadionuclideTrace({ series, dataset, datasetKey, fileKey, enabledF
   let traceName = datasetKey;
   let lineWidth = lineStyle.width;
   if (enabledFiles.length > 1 && enabledFiles.indexOf(fileKey) > 0) {
-    traceName = `${datasetKey} (${filenameDiff(enabledFiles[0], fileKey)})`;
+    traceName = `${datasetKey} (${fileTag(fileKey, enabledFiles)})`;
     lineWidth = lineWidth / 2;
   }
   const traceObj = ChartService.timeSeriesTrace({ x: series.trimmedTimeData, y: series.trimmedYData, name: traceName, line: { color: chartLineColor(lineStyle.color), dash: lineStyle.dash, width: lineWidth }, _datasetKey: datasetKey });
@@ -1249,7 +1295,7 @@ function insertTotalTraces(ctx) {
         let lineWidth = 2;
         
         if (enabledFiles.length > 1 && enabledFiles.indexOf(fileKey) > 0) {
-          traceName = `Total (${filenameDiff(enabledFiles[0], fileKey)})`;
+          traceName = `Total (${fileTag(fileKey, enabledFiles)})`;
           lineWidth = 1;
         }
         
@@ -1266,6 +1312,7 @@ function insertTotalTraces(ctx) {
           },
           type: 'scatter',
           _datasetKey: '__total__',
+          _summed: !saved,
           _fileKey: fileKey,
           _unit: fileData.unit || '',
           _py: saved ? saved.py : pyTotalRecipe({ parts: fileData.pyParts || [], n: timeData.length, nIter: fileData.nIter })
@@ -1386,6 +1433,7 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
   // Track the starting index of each file's traces in the traces array
   const fileTraceStartIndex = {};
   let hasTotalSubNode = false;
+  const { leftOut } = shared;
 
   // Build traces for each file and each radionuclide
   for (const fileKey of enabledFiles) {
@@ -1404,13 +1452,14 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
     
     try {
       const group = FileService.get(file, path);
+      if (group && group.type === 'Damaged') leftOut.push({ what: 'dataset', path, fileKey, why: whyUnread(group) });
       if (!group || group.type.toLowerCase() !== 'group') {
         continue;
       }
       
       const timeData = getTimeData(file, path);
       if (!timeData) {
-        kvotWarn(`No /time dataset found in ${fileKey}`);
+        leftOut.push(withoutTime(fileKey, path));
         continue;
       }
 
@@ -1455,7 +1504,9 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
       let datasetKeys = [];
       try {
         if (typeof group.keys === 'function') {
-          datasetKeys = Array.from(group.keys()).filter(isVisibleGroupEndpoint);
+          const listed = Array.from(group.keys());
+          datasetKeys = listed.filter(isVisibleGroupEndpoint);
+          if (group.unlisted) leftOut.push({ what: 'list', path, fileKey, rest: listed.length > 0, why: whyUnread(group.unlisted) });
         }
       } catch (e) {
         console.error('Error getting dataset keys:', e);
@@ -1466,6 +1517,7 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
       for (const datasetKey of datasetKeys) {
         try {
           const dataset = group.get(datasetKey);
+          if (dataset && dataset.type === 'Damaged') leftOut.push({ what: 'dataset', path: `${path}/${datasetKey}`, fileKey, why: whyUnread(dataset) });
           if (!dataset || dataset.type.toLowerCase() !== 'dataset') {
             continue;
           }
@@ -1483,13 +1535,18 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
           // Yield to browser for UI update after each dataset
           await Promise.resolve();
         } catch (e) {
-          console.error(`Error creating trace for ${datasetKey} in ${fileKey}:`, e);
+          kvotWarn(`Could not draw ${path}/${datasetKey} of ${fileKey}:`, e);
+          leftOut.push({ what: 'dataset', path: `${path}/${datasetKey}`, fileKey, why: whyUnread(e) });
         }
       }
       // A group of statistics may carry its own total, for the Total trace (savedTotalSeries)
       if (!probTimeForFile && totalDataByFile[fileKey] && !totalDataByFile[fileKey].probabilisticSlices) {
-        const saved = savedTotalSeries({ group, path, effectiveTimeData, nIter, fileKey });
-        if (saved) totalDataByFile[fileKey].saved = saved;
+        try {
+          const saved = savedTotalSeries({ group, path, effectiveTimeData, nIter, fileKey });
+          if (saved) totalDataByFile[fileKey].saved = saved;
+        } catch (e) {
+          leftOut.push({ what: 'dataset', path: `${path}/_total_`, fileKey, why: whyUnread(e) });
+        }
       }
     } catch (e) {
       console.error(`Error processing group for ${fileKey}:`, e);
@@ -1512,22 +1569,12 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
     for (const fileKey of enabledFiles) {
       const fileData = totalDataByFile[fileKey];
       if (!fileData) continue;
-      const file = loadedFiles[fileKey];
-      const group = FileService.get(file, path);
-      let datasetKeys = [];
-      try {
-        if (typeof group.keys === 'function') {
-          datasetKeys = Array.from(group.keys()).filter(isVisibleGroupEndpoint);
-        }
-      } catch (e) { ignoreFailure('collectRadionuclideGroup', e); }
-      // Match datasetKeys to dataArrays by index
-      for (let i = 0; i < datasetKeys.length && i < fileData.dataArrays.length; i++) {
-        const key = datasetKeys[i];
-        const arr = fileData.dataArrays[i];
-        const maxVal = arr.reduce((m, v) => v > m ? v : m, -Infinity);
+      // (each by the name it was read under: not every member of the group has a series)
+      fileData.names.forEach((key, i) => {
+        const maxVal = fileData.dataArrays[i].reduce((m, v) => v > m ? v : m, -Infinity);
         if (!maxByFileAndName[key]) maxByFileAndName[key] = {};
         maxByFileAndName[key][fileKey] = maxVal;
-      }
+      });
     }
   }
 
@@ -1591,6 +1638,8 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
  * @returns {Promise<void>}
  */
 async function createRadionuclidesChart(path, savedAxisState) {
+  const overtaken = chartBegins();
+  savedAxisState = axesToKeep(savedAxisState);
   // As createPlotlyChart: a toggle's redraw keeps the preset selected.
   if (!_axesLocked && !savedAxisState) resetPresetDropdown();
   const plotDiv = document.getElementById('plotlyChart');
@@ -1601,6 +1650,7 @@ async function createRadionuclidesChart(path, savedAxisState) {
   if (plotDiv) plotDiv.innerHTML = '';
   // Yield to browser for immediate UI update before heavy processing (cross-browser)
   await yieldForPaint();
+  if (overtaken()) return;
   // Show "Show Total" checkbox for radionuclides groups (suppressed if a "Total" sub-node already exists)
   setShowTotalVisible(true);
   setShowMaxVisible(true);
@@ -1639,6 +1689,7 @@ async function createRadionuclidesChart(path, savedAxisState) {
     backgroundSourceOptions: [{ value: '__none__', label: 'No background' }],
     backgroundSourceValue,
     indexBackgroundSegments: [],
+    leftOut: leftOutOfChart(),
   };
 
   let timeUnit = '';
@@ -1651,6 +1702,7 @@ async function createRadionuclidesChart(path, savedAxisState) {
   for (const panel of panels) {
     built.push(await collectRadionuclideGroup(panel.path, panel.files, shared,
       { selectedIterIdx, ratio: panels.length === 1 }));
+    if (overtaken()) return;
   }
 
   if (panels.length === 1) {
@@ -1710,8 +1762,7 @@ async function createRadionuclidesChart(path, savedAxisState) {
   }
   } catch (err) {
     console.error('createRadionuclidesChart failed:', err);
-    hideChartLoading(chartContainer);
-    hideChart();
+    if (!overtaken()) hideChart();
   }
 }
 
@@ -1731,11 +1782,7 @@ function renderRadionuclidesChart(ctx) {
     backgroundSourceValue, indexBackgroundSegments, timeUnit, yAxisName
   } = ctx;
 
-  if (traces.length === 0) {
-    hideChartLoading(chartContainer);
-    hideChart();
-    return;
-  }
+  if (traces.length === 0) return hideChartSaying();
 
   // Show CI / SDOM controls only for regular (non prob-time) probabilistic data
   setShowCIVisible(hasProbabilistic && !hasProbTime);
@@ -1801,7 +1848,7 @@ function groupSuffix(first, other) {
   if (middle) parts.push(middle);
   const fa = first.files[0];
   const fb = other.files[0];
-  if (fa && fb && fa !== fb) parts.push(filenameDiff(fa, fb));
+  if (fa && fb && fa !== fb) parts.push(fileTag(fb, [fa, fb]));
   return parts.join(', ') || other.path;
 }
 
@@ -1883,11 +1930,7 @@ function renderRadionuclidePanels(ctx) {
           indexBackgroundSegments } = ctx;
   // A group with nothing to draw from the files enabled has no panel.
   const drawn = panels.map((panel, i) => ({ panel, traces: built[i].traces })).filter(d => d.traces.length > 0);
-  if (!drawn.length) {
-    hideChartLoading(chartContainer);
-    hideChart();
-    return;
-  }
+  if (!drawn.length) return hideChartSaying();
 
   const units = drawn.map(d => groupUnitOf(d.panel));
   const labels = panelLabels(drawn.map(d => d.panel));
@@ -1989,7 +2032,7 @@ function layoutPanels(layout, panels) {
     };
     // A group's name is the file's, so it goes in as text and not as markup.
     layout.annotations.push({
-      text: escapeHtml(p.label), xref: 'paper', yref: 'paper', x: 0, y: top,
+      text: chartText(p.label), xref: 'paper', yref: 'paper', x: 0, y: top,
       xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 11 }
     });
   });
@@ -2002,7 +2045,7 @@ function layoutPanels(layout, panels) {
  * - Download CSV button (data export)
  * - Download Excel button (xlsx export)
  * - Standard Plotly zoom/pan/reset tools
- * - SVG export configuration
+ * - SVG export, as the chart's menu has it (saveChartPicture)
  * 
  * @param {string} filename - Base filename for exported images/data
  * @returns {Object} Plotly config object
@@ -2019,21 +2062,7 @@ function getPlotlyConfig(filename) {
       {
         name: 'Download plot as svg',
         icon: Plotly.Icons.camera,
-        click: function(gd) {
-          const isDark = isDarkTheme();
-          const origPaper = gd.layout.paper_bgcolor;
-          const origPlot  = gd.layout.plot_bgcolor;
-          const opts = { format: 'svg', filename: filename, height: 600, width: 800, scale: 1 };
-          if (!isDark) {
-            Plotly.relayout(gd, { paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)' }).then(function() {
-              return Plotly.downloadImage(gd, opts);
-            }).then(function() {
-              return Plotly.relayout(gd, { paper_bgcolor: origPaper, plot_bgcolor: origPlot });
-            });
-          } else {
-            Plotly.downloadImage(gd, opts);
-          }
-        }
+        click: () => { saveChartPicture('svg', filename); }
       },
       {
         name: 'Copy chart to clipboard',

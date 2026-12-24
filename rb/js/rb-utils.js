@@ -46,6 +46,7 @@ async function waitForH5Wasm() {
   }
   if (!window.h5wasm) throw new Error(H5WASM_FAILED);
   if (window.h5wasm.ready instanceof Promise) await window.h5wasm.ready;
+  hearHdf5(window.h5wasm);
   return window.h5wasm;
 }
 
@@ -93,17 +94,246 @@ window.FileService = {
   keys(file) {
     try { if (!file || typeof file.keys !== 'function') return []; return Array.from(file.keys()).sort(); } catch (e) { return []; }
   },
-  attrs(node) {
+  attrs(node, unread = null) {   // (unread: a list, for the names of those that cannot be read)
     const out = {};
     try {
       if (!node || !node.attrs) return out;
       for (const name in node.attrs) {
-        try { out[name] = attrValue(node.attrs[name]); } catch (err) { out[name] = `(unreadable: ${err.message})`; }
+        try { out[name] = attrValue(node.attrs[name]); } catch (err) { out[name] = `(cannot be read: ${whyUnread(err)})`; if (unread) unread.push(name); }
       }
     } catch (e) { ignoreFailure('attrs', e); }
     return out;
   }
 };
+
+
+/* ==========================================================================
+   WHAT HDF5 CANNOT OPEN, LIST OR READ
+
+   HDF5 reads of a damaged file what it can. h5wasm, though, goes on after an
+   error of HDF5's and gives an answer all the same: an object that cannot be
+   opened is called a group, a list of what a group holds ends where the
+   damage begins, and values that could not be read are what its memory held
+   before, noughts or those of something else. What HDF5 writes on its error
+   stream is the only sign of it. It is heard here (hearHdf5), and such an
+   answer is an error instead, with HDF5's own words.
+
+   (h5wasm can throw HDF5's errors itself. But each leaves a stream open, of
+   the 4,096 there can be, and what it was reading, and so the file.)
+
+   A file opened for reading, and each group of it, gives out its objects
+   through getTellingDamage, and one that cannot be opened as an RbDamaged:
+   neither a group nor a dataset, and with no attributes. rb-lazy.js does the
+   same with what its worker, which hears HDF5 as this does, says of a large
+   file.
+   ========================================================================== */
+
+/** The functions of h5wasm's module that its classes read a file by. */
+const HDF5_READS = Object.freeze(['open', 'get_type', 'get_names', 'get_attribute_names', 'get_attribute_metadata', 'get_attribute_data',
+  'get_dataset_metadata', 'get_dataset_filters', 'get_dataset_data', 'get_datatype_metadata', 'get_region_metadata', 'get_region_data',
+  'get_symbolic_link', 'get_external_link']);
+
+/**
+ * HDF5's errors heard: from here on h5wasm throws them. What it would have
+ * answered goes with the error as `answer`, as much of a list as there is.
+ *
+ * h5wasm throws errors of its own too, of what is not there, out of its
+ * compiled code, which then does not give back what it has on its stack:
+ * some 360 bytes, and after 15,000 of them that has grown into its other
+ * memory. So each read is made by its `ccall`, which sees to the stack.
+ *
+ * @param {Object} lib - h5wasm, once it is ready
+ */
+function hearHdf5({ FS, Module }) {
+  const stream = FS.getStream(2);
+  const own = stream.stream_ops;
+  if (own.hears) return;
+  let heard = null;   // what is written there during a read; at other times it goes to the console, as it did
+  stream.stream_ops = { ...own, hears: true, write(to, bytes, from, length, ...rest) {
+    if (!heard) return own.write(to, bytes, from, length, ...rest);
+    heard.push(bytes.slice(from, from + length));
+    return length;
+  } };
+  // How much memory a read is given to put values in, its last argument being where
+  const room = {
+    get_dataset_data(file, path, count) {
+      const { size, total_size } = Module.get_dataset_metadata(file, path);
+      return size * (count ? count.reduce((n, c) => n * Number(c), 1) : total_size);
+    },
+    get_attribute_data(file, path, name) {
+      const { size, total_size } = Module.get_attribute_metadata(file, path, name);
+      return size * total_size;
+    }
+  };
+  // (ccall takes the stack for its own where it has a text to pass on, and puts it back; '_' is how it names functions)
+  const keepingStack = (read, args) => {
+    let answer, failure = null;
+    Module._keepingStack = () => { try { answer = read(...args); } catch (e) { failure = e; } };
+    Module.ccall('keepingStack', null, ['string'], ['']);
+    if (failure) throw failure;
+    return answer;
+  };
+  for (const name of HDF5_READS) {
+    const read = Module[name];
+    Module[name] = (...args) => {
+      const said = heard = [];
+      let answer;
+      try {
+        answer = keepingStack(read, args);
+      } catch (e) {
+        if (!said.length) throw e;
+      } finally {
+        heard = null;
+      }
+      if (!said.length && !(room[name] && answer < 0)) return answer;
+      // (h5wasm frees the texts whose places it takes to be in that memory: none are)
+      if (room[name]) {
+        const at = Number(args[args.length - 1]);
+        Module.HEAPU8.fill(0, at, at + room[name](...args));
+      }
+      const error = new Error(`HDF5: ${hdf5Reason(said.map(bytes => new TextDecoder().decode(bytes)).join('')) || 'it cannot be read'}`);
+      error.answer = answer;
+      throw error;
+    };
+  }
+}
+
+/**
+ * What HDF5 says is wrong: of all that it writes of an error the last, which
+ * goes from what was asked for to what it came upon, or the filter that it
+ * lacks. '' where it is no error of HDF5's.
+ *
+ * @param {Error|string} error - One of hearHdf5's, or HDF5's lines themselves
+ * @returns {string}
+ */
+function hdf5Reason(error) {
+  const text = String((error && error.message) || error || '');
+  const said = [...text.matchAll(/^\s*#\d+: .* line \d+ in \w+\(\): (.+)$/gm)].map(m => m[1].trim());
+  return said.find(line => /^required filter/.test(line)) || said[said.length - 1] || (/^HDF5: (.+)$/.exec(text) || [])[1] || '';
+}
+
+/**
+ * Why something cannot be read, as what follows "it cannot be read: ", or "they".
+ *
+ * @param {Error|string|RbDamaged} error - What the read threw, or a damaged object
+ * @returns {string}
+ */
+function whyUnread(error) {
+  if (error instanceof RbDamaged) return 'the file is damaged there';
+  const reason = hdf5Reason(error);
+  const filter = /^required filter '(.*)' is not registered/.exec(reason);
+  if (filter) return `the page cannot unpack this kind of compression${filter[1] ? ` (${filter[1]})` : ''}`;
+  if (reason) return 'the file is damaged there';
+  const text = String((error && error.message) || error || '');
+  const network = /could not be read over the network: (.*)$/.exec(text);
+  if (network) return /^HTTP/.test(network[1]) ? `the server answered ${network[1]}` : network[1];
+  if (/could not be read from the disk: /.test(text)) return 'the file on the disk is no longer as it was when it was opened';
+  return text || 'the reason is not known';
+}
+
+/** The same for a sentence of its own, with HDF5's own words after it: "They cannot be read: the file is damaged there. (HDF5 says: …)" */
+function unreadText(start, error) {
+  const reason = error instanceof RbDamaged ? error.why : hdf5Reason(error);
+  return `${start}: ${whyUnread(error)}.${reason ? ` (HDF5 says: ${reason}.)` : ''}`;
+}
+
+/** An object that HDF5 cannot open: where it is, and why it cannot. */
+class RbDamaged {
+  constructor(path, error) {
+    this.type = 'Damaged';
+    this.path = path;
+    this.attrs = {};
+    this.why = hdf5Reason(error);
+  }
+}
+
+/**
+ * h5wasm's own `get`, for a file opened for reading or a group of one
+ * (tellsDamage): what HDF5 cannot open comes as an RbDamaged, and a link that
+ * leads out of the file, or nowhere, as h5wasm gives most of them.
+ *
+ * @this {Object} h5wasm File or Group
+ * @param {string} name - A path, or a name in this group
+ * @returns {Object|null}
+ */
+function getTellingDamage(name) {
+  let failure;
+  try {
+    const found = window.h5wasm.Group.prototype.get.call(this, name);
+    // (a dataset is opened by its metadata, which h5wasm keeps once read)
+    if (found && found.type === 'Dataset') void found.metadata;
+    return found && found.type === 'Group' ? tellsDamage(found) : found;
+  } catch (e) {
+    failure = e;
+  }
+  const path = rbLazyJoin(this.path, String(name));
+  let external = null;
+  try { external = this.get_external_link(path); } catch (e) { /* no such link */ }
+  if (external && external.filename) return { type: 'ExternalLink', ...external };
+  const target = softLinkTarget(this, path);
+  return target && leadsNowhere(this, path, target) ? { type: 'BrokenSoftLink', target } : new RbDamaged(path, failure);
+}
+
+/**
+ * h5wasm's own `keys`, for the same: as many names as HDF5 can list, and in
+ * `unlisted` the error where they are not all (whyUnread), '' where they are.
+ *
+ * @this {Object} h5wasm File or Group
+ * @returns {string[]}
+ */
+function keysTellingDamage() {
+  this.unlisted = '';
+  try {
+    return window.h5wasm.Group.prototype.keys.call(this);
+  } catch (e) {
+    this.unlisted = String(e && e.message || e);
+    return e.answer || [];
+  }
+}
+
+/** A file opened for reading, or a group of one, made to tell what in it is damaged. */
+function tellsDamage(group) {
+  group.get = getTellingDamage;
+  group.keys = keysTellingDamage;
+  return group;
+}
+
+/**
+ * Whether a group is at a path, for a walk over all that a file in memory
+ * holds: asked of HDF5 with as little as that takes, where `get` opens each
+ * dataset as well. What cannot be opened is none.
+ *
+ * @param {Object} group - h5wasm File or Group
+ * @param {string} path
+ * @returns {boolean}
+ */
+function isGroupAt(group, path) {
+  try {
+    return group.get_type(path) === window.h5wasm.Module.H5G_GROUP;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * Why the attributes of an object cannot be read, '' where they can be. Asked
+ * for all of a damaged list HDF5 gives none, without a word; asked for one by
+ * its name it says what is wrong, where of a sound list it only has none of
+ * that name.
+ *
+ * @param {Object} node - An object of a file in memory, or of a lazy one, whose worker has asked
+ * @returns {string}
+ */
+function unreadAttributes(node) {
+  if (!node || node.unreadAttrs !== undefined) return (node && node.unreadAttrs) || '';
+  if (node.file_id === undefined || !window.h5wasm) return '';
+  try {
+    window.h5wasm.Module.get_attribute_metadata(node.file_id, node.path, ' ');
+  } catch (e) {
+    return hdf5Reason(e);
+  }
+  return '';
+}
 
 
 /* ==========================================================================
@@ -131,9 +361,41 @@ function attrValue(attr) {
  * @returns {*} A typed array, an array, a single value, or undefined
  */
 function datasetValues(node) {
+  const { metadata } = node;
+  if (metadata && metadata.type === 1 && metadata.size === 2) return halfFloatValues(node);
   const value = node.value;
+  if (metadata && metadata.type === 5 && ArrayBuffer.isView(value)) return opaqueValues(value, metadata.size);
   if (typeof value !== 'undefined') return value;
   return typeof node.toArray === 'function' ? node.toArray() : undefined;
+}
+
+/**
+ * The values of a dataset of half-precision numbers (16 bits), which h5wasm
+ * does not read: it is asked for them as whole numbers of 16 bits, and each
+ * is put together here from its sign, exponent and fraction.
+ *
+ * @param {Object} node - h5wasm Dataset
+ * @returns {Float32Array|number|null} As `.value` gives the numbers of any other dataset
+ */
+function halfFloatValues(node) {
+  const metadata = node.metadata;
+  let bits;
+  node._metadata = { ...metadata, type: 0, signed: false };
+  try {
+    bits = node.value;
+  } finally {
+    node._metadata = metadata;
+  }
+  const number = (h) => {
+    const exponent = (h >> 10) & 31;
+    const fraction = h & 1023;
+    const size = exponent === 0 ? fraction * 2 ** -24
+      : exponent === 31 ? (fraction ? NaN : Infinity)
+      : (1 + fraction / 1024) * 2 ** (exponent - 15);
+    return h & 0x8000 ? -size : size;
+  };
+  if (bits === null || bits === undefined) return bits;
+  return typeof bits === 'number' ? number(bits) : Float32Array.from(bits, number);
 }
 
 /**
@@ -171,7 +433,7 @@ function getParentNode(node) {
     const lazy = lazyStateOf(node);
     if (lazy) {
       const group = lazy.groups.get(parentPath);
-      return group ? new RbLazyGroup(lazy, parentPath, group.attrs) : null;
+      return group ? new RbLazyGroup(lazy, parentPath, group) : null;
     }
     for (const file of Object.values(loadedFiles)) {
       if (file && !lazyStateOf(file) && file.file_id === node.file_id) return FileService.get(file, parentPath);
@@ -215,7 +477,7 @@ function getAllAttrs(node) {
       try {
         out[attrName] = attrValue(node.attrs[attrName]);
       } catch (err) {
-        out[attrName] = `(unreadable: ${err && err.message ? err.message : 'error'})`;
+        out[attrName] = `(cannot be read: ${whyUnread(err)})`;
       }
     }
   } catch (e) { ignoreFailure('getAllAttrs', e); }
@@ -385,9 +647,73 @@ function escapeHtml(text) {
   return kvotEscapeHtml(text);
 }
 
+/** Values of a kind HDF5 knows only the size of, which h5wasm gives byte after byte: each as its bytes, 0x01ff. */
+function opaqueValues(bytes, size) {
+  const out = [];
+  for (let i = 0; i + size <= bytes.length; i += size) {
+    out.push('0x' + Array.from(bytes.subarray(i, i + size), b => b.toString(16).padStart(2, '0')).join(''));
+  }
+  return out;
+}
+
+/**
+ * Where the soft link at a path leads, or null where there is none: what is
+ * there itself, or a hard link to it. Asked by the whole path, which h5wasm
+ * looks up from the file's root whichever group it is asked of. (By its name
+ * alone, a link in a group was not found, and a dataset of the name of a
+ * link at the root was taken for one.)
+ *
+ * @param {Object} group - A group of the link's file
+ * @param {string} path
+ * @returns {string|null}
+ */
+function softLinkTarget(group, path) {
+  if (!group || typeof group.get_link !== 'function') return null;
+  try {
+    return group.get_link(path) || null;
+  } catch (e) { ignoreFailure('softLinkTarget', e); }
+  return null;
+}
+
+/**
+ * Whether a soft link leads to nothing. h5wasm says so itself of a target that
+ * is missing from a group which is there; where that group is missing too it
+ * takes the link for a group. Each on the way is asked for in the one before
+ * it, which HDF5 answers without a complaint; what it cannot open is there.
+ *
+ * @param {Object} group - A group of the link's file, in memory (of a lazy one its reader has said so)
+ * @param {string} path - The link's
+ * @param {string} target - softLinkTarget's
+ * @returns {boolean}
+ */
+function leadsNowhere(group, path, target) {
+  const parts = rbLazyJoin(rbLazyDirname(path), target).split('/').filter(Boolean);
+  const there = (at) => { try { return group.get_type(at) >= 0; } catch (e) { return true; } };
+  return parts.some((_, i) => !there('/' + parts.slice(0, i + 1).join('/')));
+}
+
+/** How many groups deep a walk of a file goes at most: a hard link can lead back up without a sign of it. */
+const GROUPS_DEEPEST = 64;
+
+/**
+ * Whether a walk through a file goes into a group it has come to. A soft
+ * link may lead back to a group the walk is in, and a walk that followed it
+ * there would come to the link again, and never be done.
+ *
+ * @param {Object} group - The group found
+ * @param {string} path - Where it was found
+ * @param {string[]} above - The groups the walk is in, the first of them where it began: each by where it really is
+ * @returns {string[]|null} Those and this one, to go on with below it; null: not into it
+ */
+function walkInto(group, path, above) {
+  const target = softLinkTarget(group, path) || path.slice(path.lastIndexOf('/') + 1);
+  const place = rbLazyJoin(above[above.length - 1], target);
+  return above.includes(place) || above.length > GROUPS_DEEPEST ? null : [...above, place];
+}
+
 /**
  * Detect if an HDF5 path is a soft link, external link, or broken soft link.
- * @param {Object} group - h5wasm Group or File object
+ * @param {Object} group - h5wasm Group or File object that has the path
  * @param {string} path - Absolute HDF5 path
  * @param {Object} [obj] - The object returned by group.get(key), if already fetched
  * @returns {Object|null} Link info or null if not a link
@@ -409,27 +735,16 @@ function getLinkInfo(group, path, obj) {
       return { type: 'external', filename: obj.filename || '?', obj_path: obj.obj_path || '?' };
     }
 
-    // If the caller already provided `obj` (group.get(name)), avoid calling
-    // the potentially noisy `group.get_link()` lookup — h5wasm may log
-    // "Object not found" for non-link names. Only attempt get_link when
-    // `obj` is not available.
-    if (!obj && typeof group.get_link === 'function') {
-      const localName = String(path).split('/').pop();
-      try {
-        const softTarget = group.get_link(localName);
-        if (softTarget) {
-          if (typeof softTarget === 'string') return { type: 'soft', target: softTarget };
-          if (softTarget && typeof softTarget === 'object') {
-            if (typeof softTarget.target === 'string') return { type: 'soft', target: softTarget.target };
-            if (softTarget instanceof Uint8Array) {
-              try { return { type: 'soft', target: new TextDecoder().decode(softTarget) }; } catch (e) { ignoreFailure('getLinkInfo', e); }
-            }
-          }
-        }
-      } catch (e) { ignoreFailure('getLinkInfo', e); }
-    }
+    const target = softLinkTarget(group, path);
+    if (target) return { type: leadsNowhere(group, path, target) ? 'broken' : 'soft', target };
   } catch (e) { ignoreFailure('getLinkInfo', e); }
   return null;
+}
+
+/** A dataset's dimensions, 60×12; HDF5 has datasets of one value without any, and some that hold nothing at all. */
+function shapeText(shape, times = '×') {
+  if (shape === null) return 'empty';
+  return shape && shape.length ? Array.from(shape).join(times) : 'scalar';
 }
 
 /**
@@ -506,21 +821,24 @@ function rbAskChoices(opts) {
  * The row of buttons under a dialog made here: Cancel, and the one that says yes.
  *
  * @param {string} okLabel
- * @returns {{buttons: HTMLElement, cancel: HTMLButtonElement, ok: HTMLButtonElement}}
+ * @param {string} [otherLabel] - Another answer, between the two
+ * @returns {{buttons: HTMLElement, cancel: HTMLButtonElement, ok: HTMLButtonElement, other: HTMLButtonElement|null}}
  */
-function rbDialogButtons(okLabel) {
+function rbDialogButtons(okLabel, otherLabel = '') {
   const buttons = document.createElement('div');
   buttons.className = 'url-dialog-buttons';
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.className = 'url-btn url-btn-cancel';
-  cancel.textContent = 'Cancel';
-  const ok = document.createElement('button');
-  ok.type = 'button';
-  ok.className = 'url-btn url-btn-load';
-  ok.textContent = okLabel;
-  buttons.append(cancel, ok);
-  return { buttons, cancel, ok };
+  const button = (cls, text) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `url-btn ${cls}`;
+    b.textContent = text;
+    buttons.append(b);
+    return b;
+  };
+  const cancel = button('url-btn-cancel', 'Cancel');
+  const other = otherLabel ? button('url-btn-cancel', otherLabel) : null;
+  const ok = button('url-btn-load', okLabel);
+  return { buttons, cancel, ok, other };
 }
 
 /**
@@ -528,9 +846,9 @@ function rbDialogButtons(okLabel) {
  * dialog's styles. Everything in it is set as text, so a name taken from a
  * file cannot become markup here. Escape, Cancel and a click outside all mean no.
  *
- * @returns {Promise<string|true|number[]|null>}
+ * @returns {Promise<string|true|number[]|null>} 'other' for the button otherLabel asks for
  */
-function rbAsk({ title, message = '', label = '', value = '', okLabel = 'OK', input = false,
+function rbAsk({ title, message = '', label = '', value = '', okLabel = 'OK', otherLabel = '', input = false,
                  choices = null, allLabel = 'All' }) {
   return new Promise((resolve) => {
     const before = document.activeElement;
@@ -590,7 +908,7 @@ function rbAsk({ title, message = '', label = '', value = '', okLabel = 'OK', in
       boxes = choices.map(c => row(String(c.label ?? ''), c.detail ? String(c.detail) : '', c.checked));
       dialog.appendChild(list);
     }
-    const { buttons, cancel, ok } = rbDialogButtons(okLabel);
+    const { buttons, cancel, ok, other } = rbDialogButtons(okLabel, otherLabel);
     dialog.appendChild(buttons);
     overlay.appendChild(dialog);
 
@@ -615,9 +933,13 @@ function rbAsk({ title, message = '', label = '', value = '', okLabel = 'OK', in
         e.preventDefault();
         e.stopPropagation();
         finish(field.value);
+      } else if (e.key === 'Tab') {
+        e.stopPropagation();
+        keepTabIn(e, dialog);
       }
     };
     cancel.addEventListener('click', () => finish(null));
+    if (other) other.addEventListener('click', () => finish('other'));
     const picked = () => (boxes ? boxes.map((b, i) => (b.checked ? i : -1)).filter(i => i >= 0) : null);
     if (boxes) {
       // The box above the rest says whether all are ticked, and sets them all.
@@ -648,6 +970,84 @@ function rbAsk({ title, message = '', label = '', value = '', okLabel = 'OK', in
   });
 }
 
+
+/* ==========================================================================
+   THE PAGE'S DIALOGS
+
+   Those written in rb.html: a file by its address, Google Drive, the sample
+   data, the VS Code extension, the chart's Python. While one is up the
+   keyboard stays in it; Escape or a click on the page behind closes the one
+   on top, and the keyboard goes back to what had it.
+   ========================================================================== */
+
+/** The dialogs up, the one on top last: each with its way out and what had the focus before it. */
+const _dialogsUp = [];
+
+/**
+ * @param {HTMLElement} dialog - The overlay (.url-dialog-overlay)
+ * @param {Function} close - The dialog's own way out, which calls putDialogAway
+ * @param {HTMLElement|null} [focus] - What takes the keyboard; none: the dialog itself
+ */
+function putDialogUp(dialog, close, focus = null) {
+  if (!_dialogsUp.some(d => d.dialog === dialog)) _dialogsUp.push({ dialog, close, before: document.activeElement });
+  dialog.style.display = '';
+  const box = dialog.querySelector('.url-dialog');
+  if (box && !box.hasAttribute('tabindex')) box.tabIndex = -1;
+  const to = focus || box;
+  if (to) to.focus();
+}
+
+/** @param {HTMLElement} dialog - One that putDialogUp showed; put away already, it stays so */
+function putDialogAway(dialog) {
+  const at = _dialogsUp.findIndex(d => d.dialog === dialog);
+  // (the keyboard may have gone on by itself, to a chart that was drawn meanwhile)
+  const here = document.activeElement;
+  const held = !here || here === document.body || dialog.contains(here);
+  dialog.style.display = 'none';
+  if (at < 0) return;
+  const [{ before }] = _dialogsUp.splice(at, 1);
+  if (!held) return;
+  const seen = (el) => el && el !== document.body && el.isConnected && el.getClientRects().length > 0;
+  const back = seen(before) ? before : document.getElementById('rbOpen');
+  if (back) back.focus();
+}
+
+/**
+ * Tab at the last control of a dialog goes to its first, and Shift+Tab at
+ * the first to its last, so that the keyboard does not leave for the page
+ * under it.
+ *
+ * @param {KeyboardEvent} e
+ * @param {HTMLElement} dialog
+ */
+function keepTabIn(e, dialog) {
+  if (e.key !== 'Tab') return;
+  // (what is in a folded <details> has a place on the page, and takes no keyboard)
+  const seen = (el) => el.getClientRects().length > 0 && (!el.checkVisibility || el.checkVisibility());
+  const stops = [...dialog.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex="0"]')]
+    .filter(el => !el.disabled && seen(el));
+  if (!stops.length) { e.preventDefault(); return; }
+  const at = stops.indexOf(document.activeElement);
+  const last = stops.length - 1;
+  if (e.shiftKey ? at > 0 : at >= 0 && at < last) return;
+  e.preventDefault();
+  stops[e.shiftKey ? last : 0].focus();
+}
+
+document.addEventListener('keydown', (e) => {
+  const top = _dialogsUp[_dialogsUp.length - 1];
+  if (!top) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    top.close();
+  } else {
+    keepTabIn(e, top.dialog);
+  }
+});
+document.addEventListener('click', (e) => {
+  const up = _dialogsUp.find(d => d.dialog === e.target);
+  if (up) up.close();
+});
 
 /* ==========================================================================
    A MENU AT A POINT
@@ -795,17 +1195,52 @@ function isDarkTheme() {
   return document.documentElement.getAttribute('data-theme') === 'dark';
 }
 
+/** The pauses that wait for a turn of the browser's queue, and what calls them on, one message each. */
+const _turns = { channel: null, waiting: [] };
+
 /**
- * The browser's next frame, or the end of `ms` where none comes first: a
- * page out of view is given no frames, and neither is one whose display has
- * gone to sleep.
+ * The next turn of the browser's queue, by a message: not held back as a
+ * timer is in a page out of view.
  *
- * @param {number} ms
- * @returns {Promise<*>}
+ * @returns {Promise<void>}
  */
-function frameOrTimeout(ms) {
-  return Promise.race([new Promise(requestAnimationFrame),
-                       new Promise(resolve => setTimeout(resolve, ms))]);
+function nextTurn() {
+  if (!_turns.channel) {
+    _turns.channel = new MessageChannel();
+    _turns.channel.port1.onmessage = () => _turns.waiting.shift()();
+  }
+  return new Promise(resolve => {
+    _turns.waiting.push(resolve);
+    _turns.channel.port2.postMessage(null);
+  });
+}
+
+/**
+ * A pause in long work, for the browser to paint and to hear the reader.
+ *
+ * Out of view, a page is given no frames, and its timers come once a second
+ * at best and after a while once a minute: a file being opened, a search and
+ * a chart that paused by them all but stopped when the reader turned to
+ * another tab. Nothing is painted there either, so the pause is then one turn
+ * of the queue and no more, and one begun in view ends as the page goes out
+ * of it.
+ *
+ * @param {number} ms - How long, while the page is in view
+ * @param {boolean} [orFrame] - No longer than to the next frame. (None comes
+ *     to a page whose display has gone to sleep: `ms` is then the end of it.)
+ * @returns {Promise<void>}
+ */
+function pause(ms, orFrame = false) {
+  if (document.hidden) return nextTurn();
+  return new Promise(resolve => {
+    const over = () => {
+      document.removeEventListener('visibilitychange', over);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', over);
+    setTimeout(over, ms);
+    if (orFrame) requestAnimationFrame(over);
+  });
 }
 
 /** How long yieldForPaint waits for a frame: far longer than a frame takes. */
@@ -817,26 +1252,22 @@ const PAINT_FRAME_WAIT_MS = 250;
  * Writing a large buffer into the h5wasm filesystem holds the thread long
  * enough that a ticker shown immediately beforehand never appeared — the DOM
  * was updated but no frame was produced. Two yields: one for the frame, one
- * for the task queue behind it. A page given no frame goes on without one
- * (frameOrTimeout): there is nothing on screen to paint, and waiting for the
- * frame held a group's chart, and a file being opened, until the page was
- * looked at again.
+ * for the task queue behind it.
  *
  * @returns {Promise<void>}
  */
 async function yieldForPaint() {
-  await frameOrTimeout(PAINT_FRAME_WAIT_MS);
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await pause(PAINT_FRAME_WAIT_MS, true);
+  await pause(0);
 }
 
 /**
- * A pause in long work for the page to show how far it has come: a frame
- * when the page is in view; a timer when it is not, which gets none.
+ * A pause in long work for the page to show how far it has come.
  *
- * @returns {Promise<*>}
+ * @returns {Promise<void>}
  */
 function yieldForFrame() {
-  return frameOrTimeout(50);
+  return pause(50, true);
 }
 
 /**
@@ -856,6 +1287,23 @@ function saveFileAs(what, name) {
   a.click();
   document.body.removeChild(a);
   if (typeof what !== 'string') setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Write a cell of a workbook. Text goes as text: a name or an attribute that
+ * begins with "=" would else be a formula, which a file from anywhere could
+ * have Excel work out.
+ *
+ * @param {Object} xlsx - The XlsxWriter workbook
+ * @param {number} row
+ * @param {number} col
+ * @param {*} value
+ * @param {Object|null} format
+ * @param {string} sheet
+ */
+function writeCell(xlsx, row, col, value, format, sheet) {
+  if (typeof value === 'string') xlsx.writeString(row, col, value, format, sheet);
+  else xlsx.write(row, col, value, format, sheet);
 }
 
 /* ==========================================================================
@@ -898,45 +1346,88 @@ function escapeCSV(value) {
 }
 
 /**
- * Format HDF5 data type into human-readable string
+ * A number as somebody types it: with a decimal comma or a point, a minus of
+ * either kind, and spaces between its thousands. NaN for anything else, and
+ * for 1,400, which is one number with a decimal comma and another without.
+ *
+ * @param {string} text
+ * @returns {number}
  */
-function formatDataType(dtype) {
+function typedNumber(text) {
+  const s = String(text).replace(/\s+/g, '').replace(/^[−–]/, '-').replace(/([eE])[−–]/, '$1-');
+  if (s === '') return NaN;
+  if (!s.includes(',')) return Number(s);
+  return /^-?[1-9]\d{0,2},\d{3}$/.test(s) || !/^[^,.]*,[^,.]*$/.test(s) ? NaN : Number(s.replace(',', '.'));
+}
+
+/** What the letter of a number's type stands for, as h5wasm gives it (the letters of Python's struct module), and its bits. */
+const NUMBER_TYPES = {
+  e: ['Float', 16], f: ['Float', 32], d: ['Float', 64],
+  b: ['Integer', 8], h: ['Integer', 16], i: ['Integer', 32], q: ['Integer', 64],
+  B: ['Unsigned integer', 8], H: ['Unsigned integer', 16], I: ['Unsigned integer', 32], Q: ['Unsigned integer', 64]
+};
+/** The same for a letter with a number of bytes after it, as numpy writes them (f8, i4). */
+const SIZED_NUMBER_TYPES = { f: 'Float', i: 'Integer', u: 'Unsigned integer', c: 'Complex' };
+/** The kinds of data h5wasm has no letter for, by HDF5's number of the kind (H5T_class_t). */
+const OTHER_TYPES = { 2: 'Time', 4: 'Bit field', 5: 'Opaque', 9: 'List', 10: 'Array' };
+/** Members of a compound, and names of an enumeration, written out in full; more are "…". */
+const TYPE_PARTS_SHOWN = 8;
+
+/**
+ * The names an enumeration gives its numbers, in the numbers' order, or null
+ * for a dataset of any other kind. h5py keeps booleans as one: FALSE and TRUE.
+ *
+ * @param {Object|null} metadata - A dataset's metadata, as h5wasm gives it
+ * @returns {Map<number, string>|null}
+ */
+function enumNames(metadata) {
+  const members = metadata && metadata.type === 8 && metadata.enum_type ? metadata.enum_type.members : null;
+  if (!members || typeof members !== 'object') return null;
+  return new Map(Object.entries(members).map(([name, n]) => [Number(n), name]).sort((a, b) => a[0] - b[0]));
+}
+
+/**
+ * A dataset's type in words: Float, Integer, String, Compound. In full, with
+ * what the word leaves out: how many bits a number has or bytes a string,
+ * the members of a compound, the names of an enumeration.
+ *
+ * @param {string|Array} dtype - As h5wasm gives it: '<d', 'S5', or a list of a compound's members
+ * @param {Object|null} [metadata] - The dataset's, for the kinds that have no dtype of their own
+ * @param {boolean} [full]
+ * @returns {string}
+ */
+function formatDataType(dtype, metadata = null, full = false) {
   if (!dtype) return 'unknown';
-  
-  let name = '';
-  
-  if (typeof dtype === 'object' && dtype.name) {
-    name = dtype.name;
-  } else if (typeof dtype === 'string') {
-    name = dtype;
-  } else {
-    return String(dtype);
+  if (typeof dtype === 'object' && !Array.isArray(dtype)) return dtype.name ? formatDataType(dtype.name, metadata, full) : 'unknown';
+  const listed = (parts) => parts.slice(0, TYPE_PARTS_SHOWN).join(', ') + (parts.length > TYPE_PARTS_SHOWN ? ', …' : '');
+
+  if (Array.isArray(dtype)) {
+    // A compound's members, [name, type] each; else an array type, its elements' type and shape
+    if (!dtype.every(m => Array.isArray(m) && typeof m[0] === 'string' && m.length > 1)) return 'Array';
+    return full ? `Compound (${listed(dtype.map(([name, type]) => `${name}: ${formatDataType(type)}`))})` : 'Compound';
   }
-  
-  const typeMap = {
-    'i': 'Integer', 'u': 'Unsigned Integer', 'f': 'Float', 'c': 'Complex',
-    'q': 'Integer', 'Q': 'Unsigned Integer',
-    'S': 'String (fixed)', 'U': 'Unicode String', 'V': 'Void/Compound',
-    'O': 'Object Reference', 'b': 'Boolean', 't': 'Time', 'm': 'Timedelta',
-    'M': 'Datetime', 'a': 'Bytes', 'A': 'Any', 'd': 'Float'
-  };
-  
-  name = name.replace(/^[<>|=]/, '');
-  
-  const match = name.match(/^([a-zA-Z])(\d+)$/);
-  if (match) {
-    const [, type, bytes] = match;
-    const baseType = typeMap[type] || type;
-    const bitSize = parseInt(bytes) * 8;
-    return `${baseType} (${bitSize}-bit)`;
+
+  const name = String(dtype).replace(/^[<>|=]/, '');
+  if (NUMBER_TYPES[name]) {
+    const [kind, bits] = NUMBER_TYPES[name];
+    return full ? `${kind} (${bits}-bit)` : kind;
   }
-  
-  const singleTypeMatch = name.match(/^([a-zA-Z])$/);
-  if (singleTypeMatch) {
-    const type = singleTypeMatch[1];
-    return typeMap[type] || name;
+  const sized = /^([a-zA-Z])(\d+)$/.exec(name);
+  if (sized && SIZED_NUMBER_TYPES[sized[1]]) {
+    return full ? `${SIZED_NUMBER_TYPES[sized[1]]} (${Number(sized[2]) * 8}-bit)` : SIZED_NUMBER_TYPES[sized[1]];
   }
-  
+  // Text: of up to so many bytes, or of any length
+  if (/^[ASaU]\d*$/.test(name)) {
+    if (!full) return 'String';
+    return sized ? `String (${sized[2]} byte${sized[2] === '1' ? '' : 's'})` : 'String (of any length)';
+  }
+  const names = enumNames(metadata);
+  if (names) {
+    const list = [...names.values()];
+    if (list.length === 2 && names.get(0) === 'FALSE' && names.get(1) === 'TRUE') return 'Boolean';
+    return full ? `Enum (${listed(list)})` : 'Enum';
+  }
+  if (metadata && OTHER_TYPES[metadata.type]) return OTHER_TYPES[metadata.type];
   return name;
 }
 

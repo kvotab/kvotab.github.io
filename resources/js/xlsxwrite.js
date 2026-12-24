@@ -1255,10 +1255,16 @@ class XlsxWriter {
     }
     
     /**
-     * Write a string to a cell
+     * Write a string to a cell: as the text it is, also where it begins with
+     * "=", which write takes for a formula. For text that comes from a file.
      */
     writeString(row, col, string, format, sheet = 'Sheet1') {
-        return this.write(row, col, String(string), format, sheet);
+        this._asText = true;
+        try {
+            return this.write(row, col, String(string), format, sheet);
+        } finally {
+            this._asText = false;
+        }
     }
     
     /**
@@ -1523,7 +1529,7 @@ class XlsxWriter {
         if (value === null || value === undefined) {
             cellData = { value: '', type: 'n', format: format };
         } else if (typeof value === 'string') {
-            if (value.startsWith('=')) {
+            if (value.startsWith('=') && !this._asText) {
                 // Formula
                 cellData = { value: value.substring(1), type: 'str', isFormula: true, format: format };
             } else if (value === '') {

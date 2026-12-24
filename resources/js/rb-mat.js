@@ -753,9 +753,18 @@ async function matReadV73(buffer, header) {
   FS.writeFile(path, new Uint8Array(buffer));
   let f = null;
   try {
-    f = new File(path, 'r');
+    // (h5wasm says that a file did not open by a number below zero, or, in the
+    // Data Browser, which hears HDF5, by an error. The page that can tell why
+    // from how the file begins says it)
+    try { f = new File(path, 'r'); } catch (_) { /* it did not open */ }
+    if (!f || f.file_id < 0) {
+      const why = typeof whyHdf5Refused === 'function' ? whyHdf5Refused(buffer, buffer.byteLength) : 'It is cut short or damaged.';
+      throw matDamaged(why[0].toLowerCase() + why.slice(1));
+    }
     const variables = [];
-    for (const key of Array.from(f.keys())) {
+    let keys = [], cut = '';
+    try { keys = Array.from(f.keys()); } catch (err) { keys = err.answer || []; cut = matUnread(err); }
+    for (const key of keys) {
       if (key === '#refs#' || key === '#subsystem#') continue;
       try {
         const obj = f.get(key);
@@ -763,9 +772,10 @@ async function matReadV73(buffer, header) {
         if (Number(matAttr(obj, 'MATLAB_global')) === 1) array.global = true;
         variables.push({ name: key, array });
       } catch (err) {
-        variables.push({ name: key, error: err.message });
+        variables.push({ name: key, error: matUnread(err) });
       }
     }
+    if (!variables.length && cut) throw new Error(`what it holds cannot be listed, ${cut}`);
     let objects = null;
     let mcos = null;
     try { mcos = f.get('#subsystem#/MCOS'); } catch (_) { mcos = null; }
@@ -773,14 +783,19 @@ async function matReadV73(buffer, header) {
       try {
         objects = matObjects(Array.from(mcos.value, ref => matFromHdf5(f, f.dereference(ref), '', 1)));
       } catch (err) {
-        objects = { error: err.message };
+        objects = { error: matUnread(err) };
       }
     }
-    return { format: '7.3 (-v7.3, HDF5)', header, variables, objects };
+    return { format: '7.3 (-v7.3, HDF5)', header, variables, objects, cut };
   } finally {
-    try { if (f) f.close(); } catch (e) { ignoreFailure('matReadV73', e); }
+    try { if (f && f.file_id >= 0) f.close(); } catch (e) { ignoreFailure('matReadV73', e); }
     try { FS.unlink(path); } catch (e) { ignoreFailure('matReadV73', e); }
   }
+}
+
+/** Why something in a 7.3 file cannot be read: in the words of the page that hears HDF5 (rb-utils.js), where this is that page. */
+function matUnread(err) {
+  return typeof whyUnread === 'function' ? whyUnread(err) : err.message;
 }
 
 /** An attribute's value, or undefined when it has none or it cannot be read. */
@@ -1070,7 +1085,8 @@ function matTree(fileName, mat, hooks = null) {
   const root = easGroup({
     Information: `<p>${e(fileName)}: ${e(mat.header || 'a MATLAB MAT-file')}.</p>`
       + `<p>MAT-file ${e(mat.format)}, ${count.toLocaleString('en-US')} variable${count === 1 ? '' : 's'}`
-      + `${unread ? `; ${unread} could not be read` : ''}.</p>`,
+      + `${unread ? `; ${unread} could not be read` : ''}.</p>`
+      + `${mat.cut ? `<p>There are more variables, which cannot be listed: ${e(mat.cut)}.</p>` : ''}`,
     MATLAB_format: mat.format,
     MATLAB_header: mat.header || undefined
   });
@@ -1533,6 +1549,8 @@ async function ingestMatFile(fileName, buffer, context = 'ingestMatFile') {
   }
   setFileLoadProgress(null, `${fileName} — reading its variables…`);
   await yieldForPaint();
+  // (one of 7.3 is HDF5, and can say that it ends before it does)
+  const end = raiseHdf5End(buffer, buffer.byteLength);
   let mat;
   try {
     mat = await readMatFile(buffer);
@@ -1555,6 +1573,7 @@ async function ingestMatFile(fileName, buffer, context = 'ingestMatFile') {
   const h5 = await easWriteHdf5(tree, (done) => setFileLoadProgress(datasets ? done / datasets : null,
     `${fileName}: ${done.toLocaleString('en-US')} of ${datasets.toLocaleString('en-US')} arrays written…`));
   const name = await ingestHdf5Buffer(fileName, h5, context);
+  if (end) noteReadPastEnd(name, end, () => new Blob([buffer], { type: 'application/octet-stream' }));
   if (figure) figRegister(name, figure.model);
   return [name];
 }

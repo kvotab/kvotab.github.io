@@ -380,7 +380,8 @@ async def main():
             # libxml2 ends some reasons with, ", see xmlCtxtSetMaxAmplification". Entities that expand past the
             # parser's limit, as a bomb's do, the page says in words of its own (rb-xml.js XML_OWN_WORDS), whatever
             # the parser calls it; those are checked for the bomb in text, in an attribute value, and for one entity
-            # referenced 50,000 times. A check that fails shows the banner.
+            # referenced 50,000 times, which Safari's parser, with a limit of its own, reads: then it is to be there
+            # whole. A check that fails shows the banner.
             before = await page.ev('fileOrder.length')
             await pick_files(page, [at('bad.xml')])
             said = await banner(page)
@@ -399,11 +400,16 @@ async def main():
             check("  in the page's own words, with the place: not the parser's",
                   (re.search(r'bomb\.xml could not be read as XML: at line 1, column \d+, ' + own + r'\.', said) is not None
                    and 'amplification' not in said.lower()) or said, True)
-            refused = [await ingest(page, name, text.encode('utf-8'))
-                       for name, text in (('bomb-attribute.xml', BOMB_ATTRIBUTE), ('many-references.xml', MANY_REFERENCES))]
-            check('  the same words for a bomb in an attribute value and for an entity referenced 50,000 times',
-                  all(r.startswith('refused: ') and ' could not be read as XML: at line 1, column ' in r and own in r
-                      for r in refused) or refused, True)
+            in_own_words = lambda r: (isinstance(r, str) and r.startswith('refused: ') and own in r
+                                      and ' could not be read as XML: at line 1, column ' in r)
+            attribute = await ingest(page, 'bomb-attribute.xml', BOMB_ATTRIBUTE.encode('utf-8'))
+            check('  the same words for a bomb in an attribute value', in_own_words(attribute) or attribute, True)
+            many = await ingest(page, 'many-references.xml', MANY_REFERENCES.encode('utf-8'))
+            if many == ['many-references.xml']:
+                many = await page.ev("""(async () => { const v = String(loadedFiles['many-references.xml'].get('/r').value);
+                    await closeFiles(['many-references.xml']); return [v.length, /^a*$/.test(v)]; })()""")
+            check('  and for an entity referenced 50,000 times, unless the parser reads it: then whole',
+                  in_own_words(many) or many == [50000 * 1000, True] or many, True)
             await pick_files(page, [at('external.xml')])
             e = await page.ev(DUMP % json.dumps('external.xml'), timeout=60)
             check('an entity naming a file outside is not read', value(e, '/r'), '')

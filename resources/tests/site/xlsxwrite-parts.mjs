@@ -1,7 +1,7 @@
 // The parts of a workbook written by resources/js/xlsxwrite.js, for
 // test-xlsxwrite.py, which zips them and reads them back.
 //
-//     node resources/tests/site/xlsxwrite-parts.mjs formats|names|sheets
+//     node resources/tests/site/xlsxwrite-parts.mjs formats|names|sheets|text
 //
 // prints { "xl/styles.xml": "...", ... } as JSON. JSZip is stood in for by a
 // map of the parts: putting them in a zip is JSZip's work, and what is being
@@ -71,6 +71,20 @@ const CASES = {
     w.write(3, 0, 'after', undefined, 'Settings');
     w.freezePanes('Settings', 1);
     w.writeData([[3]], 'Second');
+    return w;
+  },
+  // Text that begins with "=": a formula to write, and to writeString the
+  // text it is. What a file calls its things is written with the second.
+  text() {
+    const w = new XlsxWriter('text.xlsx');
+    const S = 'Text';
+    w.write(0, 0, '=1+1', undefined, S);
+    w.writeString(1, 0, '=1+1', w.addFormat({ bold: true }), S);
+    w.write(2, 0, '=1+2', undefined, S);
+    w.writeString(3, 0, '=HYPERLINK("http://example.invalid","x")', undefined, S);
+    w.writeString(4, 0, 12, undefined, S);
+    try { w.writeString(5, 0, { toString() { throw new Error('no text'); } }, undefined, S); } catch (e) { /* what follows is written as ever */ }
+    w.write(6, 0, '=1+3', undefined, S);
     return w;
   }
 };

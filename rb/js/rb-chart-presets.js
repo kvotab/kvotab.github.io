@@ -188,10 +188,6 @@ async function _applyAxisSettings(settings) {
         update[key + '.minor.ticks'] = 'outside';
         update[key + '.minor.showgrid'] = false;
       }
-      if (axis === 'x' && typeChanges) {
-        const bgShapes = backgroundShapesForXScale(plotDiv, s.scale);
-        if (bgShapes) update.shapes = bgShapes;
-      }
     }
     if (s.range === undefined) continue;
     if (s.range) {
@@ -206,6 +202,11 @@ async function _applyAxisSettings(settings) {
     }
   }
   if (!Object.keys(update).length) return Promise.resolve();
+  // What is drawn over and behind the lines is worked out for an axis's scale.
+  if (update['xaxis.type'] || update['yaxis.type']) {
+    const shapes = shapesForAxes(plotDiv, { x: update['xaxis.type'], y: update['yaxis.type'] });
+    if (shapes) update.shapes = shapes;
+  }
 
   _suppressPresetSync = true;
   return Plotly.relayout('plotlyChart', forEveryPanel(plotDiv, update)).then(() => { _suppressPresetSync = false; refreshDynamicLegend(); return snapLogRangeToDecades(plotDiv); });
@@ -284,8 +285,8 @@ async function saveCurrentAsPreset() {
 /* ---------- The axis presets window ---------- */
 
 /*
-  What the gear opens: the chart's axes as they are now, and the saved
-  presets. It floats over the page rather than blocking it -- the chart stays
+  What the gear opens: the chart's axes as they are now, the saved presets,
+  and the reference lines (rb-reflines.js). It floats over the page rather than blocking it -- the chart stays
   in view, and can be zoomed while it is open with the numbers following it --
   and it is moved by its title bar, staying where it is put.
 
@@ -402,6 +403,7 @@ function _syncPresetPanel() {
   if (importButton) importButton.disabled = locked;
   _syncChartNow();
   _syncPresetList();
+  syncReferenceLines();
   _keepPresetPanelInView();
 }
 
@@ -526,8 +528,8 @@ function _formPrefix(value) {
 function _sameLimit(a, ea, b, eb) {
   if (a === b && ea === eb) return true;
   if (a.trim() === '' || b.trim() === '') return a.trim() === b.trim();
-  const na = Number(a);
-  const nb = Number(b);
+  const na = typedNumber(a);
+  const nb = typedNumber(b);
   if (!Number.isFinite(na) || !Number.isFinite(nb)) return false;
   return shiftDecimal(na, ea) === shiftDecimal(nb, eb);
 }
@@ -599,7 +601,7 @@ function _axisGrid(prefix, v, { keep, units = null }) {
     pre.addEventListener('change', () => {
       const now = prefixExponent(pre.value);
       for (const input of [min, max]) {
-        const n = input.value.trim() === '' ? NaN : Number(input.value);
+        const n = typedNumber(input.value);
         if (Number.isFinite(n)) input.value = String(shiftDecimal(n, was - now));
       }
       was = now;
@@ -641,8 +643,8 @@ function _formRange(axis, minText, maxText, scale) {
   if (minText === '' || maxText === '') {
     return { message: 'Give both ' + A + ' limits, or leave both empty for auto range.' };
   }
-  const lo = Number(minText);
-  const hi = Number(maxText);
+  const lo = typedNumber(minText);
+  const hi = typedNumber(maxText);
   const bad = [[minText, lo], [maxText, hi]].find(([, n]) => !Number.isFinite(n));
   if (bad) return { message: A + ' limit “' + bad[0] + '” is not a number.' };
   if (scale === 'log' && (lo <= 0 || hi <= 0)) {
@@ -1302,6 +1304,17 @@ function _removeCustomOption() {
   _presetPanelSync();
 }
 
+/** Say in the dropdown which preset the chart's axes are of: Custom for one that is no more. */
+function showPresetChosen(id) {
+  if (id === '__custom__' || !loadPresets().some(p => p.id === id)) {
+    _markCustomPreset();
+    return;
+  }
+  _removeCustomOption();
+  document.getElementById('presetSelect').value = id;
+  _presetPanelSync();
+}
+
 /** How many decades a log y axis on auto range may span below its top. */
 const LOG_Y_DECADES = 12;
 
@@ -1312,10 +1325,15 @@ const LOG_Y_DECADES = 12;
  * there is nothing to go by: no positive value, or a histogram, whose bars
  * Plotly counts itself.
  *
+ * The reference lines among them are taken in as well, up to as many decades
+ * above the data, with room over one for its name. The data keeps three
+ * decades of its own however far above it a line is.
+ *
  * @param {Object[]} traces - The chart's traces (plotDiv.data)
+ * @param {number[]} [lines] - The values of the reference lines (referenceValuesOnYAxis)
  * @returns {number[]|null} [bottom, top] as powers of ten
  */
-function logYRangeOfData(traces) {
+function logYRangeOfData(traces, lines = []) {
   let lo = Infinity, hi = -Infinity;
   for (const t of traces || []) {
     if (t.type === 'histogram') return null;
@@ -1329,8 +1347,16 @@ function logYRangeOfData(traces) {
   }
   if (!(hi > 0)) return null;
   // The tolerance keeps a value that is a power of ten on its own decade.
-  const top = Math.ceil(Math.log10(hi) - 1e-9);
-  let bottom = Math.max(Math.floor(Math.log10(lo) + 1e-9), top - LOG_Y_DECADES);
+  const dataTop = Math.ceil(Math.log10(hi) - 1e-9);
+  let top = dataTop;
+  for (const v of lines) {
+    if (!(v > 0)) continue;
+    const over = Math.ceil(Math.log10(v * 1.3));
+    if (over <= dataTop + LOG_Y_DECADES) top = Math.max(top, over);
+    lo = Math.min(lo, v);
+  }
+  const lowest = top === dataTop ? top - LOG_Y_DECADES : Math.min(top - LOG_Y_DECADES, dataTop - 3);
+  let bottom = Math.max(Math.floor(Math.log10(lo) + 1e-9), lowest);
   if (bottom >= top) bottom = top - 1;
   return [bottom, top];
 }
@@ -1412,7 +1438,7 @@ function snapLogRangeToDecades(plotDiv) {
     if (!r || r.length < 2) return;
     var target = null;
     if (axis !== 'xaxis' && (ax.autorange || isAutoLogY(plotDiv, axis))) {
-      target = logYRangeOfData(tracesOnYAxis(plotDiv, axis));
+      target = logYRangeOfData(tracesOnYAxis(plotDiv, axis), referenceValuesOnYAxis(plotDiv, axis));
       if (target) plotDiv.__autoLogY = Object.assign({}, plotDiv.__autoLogY, { [axis]: target });
     }
     if (!target) {

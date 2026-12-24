@@ -57,7 +57,20 @@ async function waitForH5Wasm() {
   }
 })();
 
-function collectAllPathsSync(group, prefix = '') {
+/*
+  Whether the walk goes into a group it has come to: not where a soft link
+  leads back to one it is in, nor deeper than any file is made. walkInto in
+  rb-utils.js, which a worker cannot share, does the same for the page.
+*/
+function walkInto(group, path, above) {
+  let target = null;
+  try { target = group.get_link(path); } catch (e) { /* not a link */ }
+  const at = target || path.slice(path.lastIndexOf('/') + 1);
+  const place = '/' + (at.startsWith('/') ? at : `${above[above.length - 1]}/${at}`).split('/').filter(p => p && p !== '.').join('/');
+  return above.includes(place) || above.length > 64 ? null : [...above, place];
+}
+
+function collectAllPathsSync(group, prefix = '', above = [prefix || '/']) {
   const paths = new Set();
   try {
     const keys = (typeof group.keys === 'function') ? Array.from(group.keys()).sort() : [];
@@ -67,8 +80,9 @@ function collectAllPathsSync(group, prefix = '') {
       paths.add(path);
       try {
         const obj = group.get(key);
-        if (obj && String(obj.type).toLowerCase() === 'group') {
-          for (const sp of collectAllPathsSync(obj, path)) paths.add(sp);
+        const into = obj && String(obj.type).toLowerCase() === 'group' ? walkInto(obj, path, above) : null;
+        if (into) {
+          for (const sp of collectAllPathsSync(obj, path, into)) paths.add(sp);
         }
       } catch (e) {
         // skip unreadable members

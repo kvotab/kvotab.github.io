@@ -102,7 +102,7 @@ BUILD = r"""(async () => {
   }
   const name = 'excel.h5';
   loadedFileBuffers[name] = FS.readFile(path).slice().buffer;
-  loadedFiles[name] = new File(path, 'r');
+  loadedFiles[name] = tellsDamage(new File(path, 'r'));
   fileStates[name] = true;
   if (!fileOrder.includes(name)) fileOrder.push(name);
   await updateTabs(true);
@@ -268,6 +268,8 @@ def chart_info(book, chart):
             one[tag] = {'ref': ref, 'cells': book.range(ref), 'cache': cache, 'literal': False}
         ln = s.find('c:spPr/{%s}ln' % A_NS, NS)
         one['line'] = {'w': int(ln.get('w', 0)), 'cap': ln.get('cap')} if ln is not None else None
+        dash = ln.find('{%s}prstDash' % A_NS) if ln is not None else None
+        one['dash'] = dash.get('val') if dash is not None else None
         series.append(one)
     layout = chart.find('c:chart/c:plotArea/c:layout/c:manualLayout', NS)
     title = chart.find('c:chart/c:title', NS)
@@ -519,4 +521,5 @@ async def main():
     return 1 if failures else 0
 
 
-sys.exit(asyncio.run(main()))
+if __name__ == '__main__':   # (test-reflines.py reads workbooks by what is here)
+    sys.exit(asyncio.run(main()))

@@ -91,7 +91,7 @@ const _rbLazyPending = new Map();
 
 function rbLazyWorker() {
   if (_rbLazyWorker) return _rbLazyWorker;
-  _rbLazyWorker = new Worker('./rb/js/rb-lazy-worker.js?v=20261117a');
+  _rbLazyWorker = new Worker('./rb/js/rb-lazy-worker.js?v=20261223');
   _rbLazyWorker.onmessage = (event) => {
     const { id, ok, err } = event.data || {};
     const pending = _rbLazyPending.get(id);
@@ -116,6 +116,37 @@ function rbLazyCall(cmd, args) {
   });
 }
 
+/** The worker's words for a read that failed for what is not in the file (failRead there). */
+const RB_LAZY_UNREACHED = /could not be read (?:over the network|from the disk): /;
+
+/**
+ * The worker, asked for one file, and `failed` told of a read of it that
+ * failed for what is not in the file. The page reads a file's groups and
+ * values as they are looked at and says of each that it could not be read;
+ * that the file cannot be reached is for the reader to be told once. Of an
+ * 'open' that fails whoever opens the file tells.
+ *
+ * @param {function(string): void} failed - Given the worker's words for it
+ * @returns {function(string, Object): Promise} Asked as rbLazyCall is
+ */
+function rbLazyCallTelling(failed) {
+  const tell = (said) => {
+    const why = said.find(message => RB_LAZY_UNREACHED.test(message));
+    if (why) failed(why);
+  };
+  return async (cmd, args) => {
+    let answer;
+    try {
+      answer = await rbLazyCall(cmd, args);
+    } catch (err) {
+      if (cmd !== 'open') tell([err.message]);
+      throw err;
+    }
+    if (cmd === 'values') tell(Object.values(answer.errors));
+    return answer;
+  };
+}
+
 /* ── paths ──────────────────────────────────────────────────────────────── */
 
 function rbLazyJoin(parent, name) {
@@ -137,10 +168,20 @@ function rbLazyBasename(path) {
   return path.slice(path.lastIndexOf('/') + 1);
 }
 
-/** Attribute values in the shape the page reads them: `attrs[name].value`. */
-function rbLazyAttrs(values) {
+/**
+ * Attribute values in the shape the page reads them: `attrs[name].value`,
+ * which throws, as h5wasm's does, where HDF5 could not read it.
+ */
+function rbLazyAttrs({ attrs, attrErrors }) {
   const out = {};
-  for (const [name, value] of Object.entries(values || {})) out[name] = { value };
+  for (const [name, value] of Object.entries(attrs || {})) {
+    if (attrErrors && Object.hasOwn(attrErrors, name)) {
+      const reason = hdf5Reason(attrErrors[name]);
+      out[name] = { get value() { throw new Error(reason ? `HDF5: ${reason}` : attrErrors[name]); } };
+    } else {
+      out[name] = { value };
+    }
+  }
   return out;
 }
 
@@ -154,19 +195,36 @@ function rbLazySize(value) {
 
 /** A group of a lazy file, answering as an h5wasm Group does. */
 class RbLazyGroup {
-  constructor(state, path, attrs) {
+  constructor(state, path, entity) {
     this.__lazy = state;
     this.path = path;
     this.type = 'Group';
-    this.attrs = rbLazyAttrs(attrs);
+    this.attrs = rbLazyAttrs(entity);
   }
 
   keys() {
     return this.__lazy.childNames(this.path);
   }
 
+  /** The error where its names are not all, '' where they are (keysTellingDamage, for a file in memory). */
+  get unlisted() {
+    const g = this.__lazy.groups.get(this.path);
+    return (g ? g.unlisted : this.__lazy.unreached.get(this.path)) || '';
+  }
+
+  /** Why its attributes cannot be read, '' where they can be (unreadAttributes). */
+  get unreadAttrs() {
+    const g = this.__lazy.groups.get(this.path);
+    return (g || this.__lazy.known(this.path) || {}).unreadAttrs || '';
+  }
+
   get(name) {
     return this.__lazy.entity(rbLazyJoin(this.path, String(name)));
+  }
+
+  /** Where the soft link at a path leads, null where there is none, of a group that has been fetched. */
+  get_link(path) {
+    return (this.__lazy.known(path) || {}).link || null;
   }
 
   /** The file's own close, on its root; nothing on any other group. */
@@ -183,7 +241,9 @@ class RbLazyDataset {
     this.type = 'Dataset';
     this.shape = entity.shape;
     this.dtype = entity.dtype;
-    this.attrs = rbLazyAttrs(entity.attrs);
+    this.metadata = entity.metadata || null;   // (only of the kinds whose dtype does not say what they are)
+    this.attrs = rbLazyAttrs(entity);
+    this.unreadAttrs = entity.unreadAttrs || '';
   }
 
   get value() {
@@ -207,25 +267,28 @@ class RbLazyState {
     this.paths = opened.paths;
     this.pathSet = new Set(opened.paths);
     this.childIndex = null;
-    this.groups = new Map();      // path -> { attrs, order: [names], children: Map(name -> entity) }
+    this.groups = new Map();      // path -> { attrs, attrErrors, order: [names], children: Map(name -> entity) }
     this.notGroups = new Set();
     this.loading = new Map();     // path -> Promise
+    this.unreached = new Map();   // path -> why a group could not be fetched, until it is
     this.values = new Map();      // path -> value, least recently used first
+    this.unread = new Map();      // path -> why its values could not be read
     this.valueBytes = 0;
     this.warned = new Set();
     this.closed = false;
     this.addGroup(opened.root);
-    this.root = new RbLazyGroup(this, '/', opened.root.attrs);
+    this.root = new RbLazyGroup(this, '/', opened.root);
   }
 
   addGroup(snapshot) {
     const children = new Map();
     const order = [];
     for (const e of snapshot.children || []) {
-      children.set(e.name, e);
+      children.set(e.name, { ...e, unreadAttrs: hdf5Reason(e.unreadAttrs) });
       order.push(e.name);
     }
-    this.groups.set(snapshot.path, { attrs: snapshot.attrs || {}, order, children });
+    this.groups.set(snapshot.path, { attrs: snapshot.attrs || {}, attrErrors: snapshot.attrErrors, order, children,
+      unlisted: snapshot.unlisted || '', unreadAttrs: hdf5Reason(snapshot.unreadAttrs) });
   }
 
   /** Something the page read before it was fetched: said once, never silent. */
@@ -238,6 +301,7 @@ class RbLazyState {
   childNames(path) {
     const g = this.groups.get(path);
     if (g) return g.order.slice();
+    if (this.unreached.has(path)) return [];
     if (!this.childIndex) {
       this.childIndex = new Map();
       for (const p of this.paths) {
@@ -249,6 +313,12 @@ class RbLazyState {
     return (this.childIndex.get(path) || []).slice();
   }
 
+  /** What is known of an entity, once its group is loaded. */
+  known(path) {
+    const g = this.groups.get(rbLazyDirname(path));
+    return g && g.children.get(rbLazyBasename(path));
+  }
+
   /** The entities of a loaded group, in the file's order. */
   childEntities(path) {
     const g = this.groups.get(path);
@@ -257,27 +327,28 @@ class RbLazyState {
 
   entity(path) {
     if (path === '/') return this.root;
-    const g = this.groups.get(rbLazyDirname(path));
-    if (!g) {
+    if (!this.groups.has(rbLazyDirname(path))) {
       if (this.pathSet.has(path)) this.miss(`${path} (its group)`);
       return null;
     }
-    const e = g.children.get(rbLazyBasename(path));
+    const e = this.known(path);
     if (!e || !e.type) return null;
-    if (e.type === 'Group') return new RbLazyGroup(this, path, e.attrs);
+    if (e.type === 'Group') return new RbLazyGroup(this, path, e);
     if (e.type === 'Dataset') return new RbLazyDataset(this, path, e);
     if (e.type === 'BrokenSoftLink') return { type: 'BrokenSoftLink', target: e.target };
     if (e.type === 'ExternalLink') return { type: 'ExternalLink', filename: e.filename, obj_path: e.obj_path };
-    return { type: e.type, path, attrs: rbLazyAttrs(e.attrs) };
+    if (e.type === 'Damaged') return new RbDamaged(path, e.error);
+    return { type: e.type, path, attrs: rbLazyAttrs(e) };
   }
 
   isDataset(path) {
-    const g = this.groups.get(rbLazyDirname(path));
-    const e = g && g.children.get(rbLazyBasename(path));
+    const e = this.known(path);
     return !!e && e.type === 'Dataset';
   }
 
+  /** Its values as they were fetched; where they could not be read, why not, thrown as h5wasm does for a file in memory. */
   value(path) {
+    if (this.unread.has(path)) throw new Error(this.unread.get(path));
     if (!this.values.has(path)) {
       this.miss(`the values of ${path}`);
       return undefined;
@@ -301,23 +372,34 @@ class RbLazyState {
     if (!this.loading.has(path)) {
       this.loading.set(path, this.call('group', { fid: this.fid, path }).then((snapshot) => {
         this.loading.delete(path);
+        this.unreached.delete(path);
         if (snapshot.missing) this.notGroups.add(path);
         else this.addGroup(snapshot);
       }, (e) => {
         this.loading.delete(path);
+        this.unreached.set(path, String(e && e.message || e));
         throw e;
       }));
     }
     return this.loading.get(path);
   }
 
-  /** Datasets' values, fetched unless they are here already. */
+  /**
+   * Datasets' values, fetched unless they are here already, or HDF5 has said
+   * that it cannot read them; asked for again where the reader could not
+   * reach them (RB_LAZY_UNREACHED).
+   */
   async ensureValues(paths) {
-    const wanted = [...new Set(paths)].filter(p => !this.values.has(p));
+    const wanted = [...new Set(paths)].filter(p => !this.values.has(p) && !hdf5Reason(this.unread.get(p)));
     if (!wanted.length || this.closed) return;
     const { values, errors } = await this.call('values', { fid: this.fid, paths: wanted });
-    for (const [path, value] of Object.entries(values)) this.remember(path, value);
+    for (const [path, value] of Object.entries(values)) {
+      this.unread.delete(path);
+      this.remember(path, value);
+    }
     for (const [path, message] of Object.entries(errors)) {
+      const reason = hdf5Reason(message);
+      this.unread.set(path, reason ? `HDF5: ${reason}` : message);
       kvotWarn(`${this.name}: could not read ${path}: ${message}`);
     }
   }
@@ -352,8 +434,15 @@ async function ingestHdf5Lazy(file, context = 'ingestHdf5Lazy') {
   const head = await file.slice(0, 1024 * 1024 + 8).arrayBuffer();
   const check = validateHdf5Buffer(head);
   if (!check.ok) throw new Error(`${file.name}: ${check.reason}`);
+  const end = raiseHdf5End(head, file.size);
 
-  return registerLazyFile(file.name, await rbLazyCall('open', { file }), rbLazyCall, context);
+  const call = rbLazyCallTelling(() => { tellNotOnDisk(file.name); });
+  let opened;
+  try { opened = await call('open', { file, end }); } catch (err) { throw hdf5OpenError(file.name, err, head, file.size); }
+  const name = await registerLazyFile(file.name, opened, call, context);
+  // (a copy of it is made of the file itself, as it is saved)
+  if (end) noteReadPastEnd(name, end, () => new Blob([file.slice(0, end.place), end.bytes, file.slice(end.place + end.bytes.length)], { type: 'application/x-hdf5' }));
+  return name;
 }
 
 /**
@@ -374,9 +463,7 @@ async function registerLazyFile(name, opened, call, context = 'registerLazyFile'
     .filter(p => state.isDataset(p));
   await state.ensureValues(always);
 
-  if (loadedFiles[name]) {
-    try { loadedFiles[name].close(); } catch (_) { ignoreFailure(context, _); }
-  }
+  releaseLoadedFile(name);
   delete loadedFileBuffers[name];
   loadedFiles[name] = state.root;
   fileStates[name] = true;

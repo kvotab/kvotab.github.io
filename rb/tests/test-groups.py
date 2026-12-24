@@ -87,7 +87,7 @@ BUILD = r"""(async () => {
   }
   const name = 'groups.h5';
   loadedFileBuffers[name] = FS.readFile(path).slice().buffer;
-  loadedFiles[name] = new File(path, 'r');
+  loadedFiles[name] = tellsDamage(new File(path, 'r'));
   fileStates[name] = true;
   if (!fileOrder.includes(name)) fileOrder.push(name);
   await updateTabs(true);
@@ -219,6 +219,13 @@ async def main():
             bands = [t for t in c['traces'] if t['band']]
             check('a CI band goes in the panel of the line it belongs to',
                   (len(bands) > 0, {(t['x'], t['y']) for t in bands}), (True, {('x2', 'y2')}))
+            await page.ev("(async () => { showCI.click(); await __wait(800); showCI.click(); showCI.click(); await __wait(1200); })()")
+            c = await page.ev('__chart()')
+            check('  taken away again, and then ticked and unticked at once, there is none',
+                  (sum(1 for t in c['traces'] if t['band']), await page.ev("[showCI.checked, [...document.querySelectorAll('.plotly-loading')].some(e => e.checkVisibility())]")), (0, [False, False]))
+            await page.ev("(async () => { showCI.click(); showCI.click(); showCI.click(); await __wait(1500); })()")
+            c = await page.ev('__chart()')
+            check('  and ticked, unticked and ticked, the band is there once', sum(1 for t in c['traces'] if t['band']), len(bands))
             await page.ev("(async () => { showCI.click(); await __wait(800); })()")
 
             await page.ev("(async () => { document.querySelector('#yScaleToggle button[data-value=log]').click(); await __wait(1500); })()")
@@ -247,6 +254,20 @@ async def main():
             c = await page.ev('__chart()')
             check('Ctrl-click on a selected group takes it out again', c['labels'], ['/bio/areaB', '/dose'])
 
+            # --- the legend lists what is in view, in any panel, on its own axes -----
+            zoom = "(async (range) => { await Plotly.relayout('plotlyChart', range); await __wait(800); return [__chart().traces.filter(t => t.legend).map(t => t.name).sort(), __chart().status]; })"
+            # (areaB's Total ends at 15.2 Bq and its Cs-137 at 11.7: a window of its panel from 12.6 to 20 Bq holds one line of three)
+            got = await page.ev(zoom + "({ 'yaxis.range': [1.1, 1.3] })")
+            check('one panel zoomed to one of its lines: the others are listed still, being in view in the panel in sieverts',
+                  got, [['Cs-137', 'I-129', 'Total'], None])
+            # (each of the three has a point below this and the next one above it)
+            got = await page.ev(zoom + "({ 'yaxis2.range': [-9.05, -8.92] })")
+            check('  and in view they are where they only pass through, from one time point to the next', got, [['Cs-137', 'I-129', 'Total'], None])
+            got = await page.ev(zoom + "({ 'yaxis2.range': [-5.5, -5] })")
+            check('  and are not when that one has none of them in view either', got, [['Total'], 'Showing 1/3 traces'])
+            got = await page.ev(zoom + "({ 'yaxis.autorange': true, 'yaxis2.autorange': true })")
+            check('  back on auto range all are listed', got, [['Cs-137', 'I-129', 'Total'], None])
+
             await page.ev("__click('/plain', true)")
             c = await page.ev('__chart()')
             check('a folder without a chart of its own is selected as a plain click would',
@@ -261,6 +282,32 @@ async def main():
             check('a plain click on a group is that group\'s chart alone',
                   ('yaxis2' in c['axes'], c['labels'], c['selected']['groups']), (False, [], []))
 
+            # (areaA's I-129 ends at 30 Bq)
+            check('zoomed along y alone, its legend lists the lines in view', await page.ev(zoom + "({ 'yaxis.range': [1.9, 2.3] })"),
+                  [['Cs-137', 'Total'], 'Showing 2/3 traces'])
+            await page.ev(zoom + "({ 'yaxis.autorange': true })")
+            # (its time points are at 10^1.82 and 10^2.18 years there, and in areaA the three are at 0.6 to 3.3 Bq)
+            check('zoomed to a time between two time points, where none of its lines has a point, all are listed still',
+                  await page.ev(zoom + "({ 'xaxis.range': [1.9, 2.1] })"), [['Cs-137', 'I-129', 'Total'], None])
+            await page.ev(zoom + "({ 'xaxis.autorange': true })")
+            check('  a line is where it is drawn: by logarithms on a log axis, with a gap at 0 and at what is no number, a point alone when it has no line', await page.ev("""(() => {
+              const log = (...ends) => ({ log: true, ends }), lin = (...ends) => ({ log: false, ends });
+              const line = (x, y, mode) => ({ x, y, mode });
+              return [
+                // from (1, 1) to (100, 100): at 10 it is at 10 by logarithms and straight as a rule, both ways
+                [lineCrosses(line([1, 100], [1, 100]), log(0.9, 1.1), log(0.9, 1.1)), lineCrosses(line([1, 100], [1, 100]), lin(9, 11), lin(9, 11))],
+                // from (1, 1) to (100, 10000): at 10 it is at 100 by logarithms, and at 910 where the axes are straight
+                [lineCrosses(line([1, 100], [1, 1e4]), log(0.95, 1.05), log(1.8, 2.2)), lineCrosses(line([1, 100], [1, 1e4]), log(0.95, 1.05), log(2.9, 3)),
+                 lineCrosses(line([1, 100], [1, 1e4]), lin(9.9, 10.1), lin(890, 930)), lineCrosses(line([1, 100], [1, 1e4]), lin(9.9, 10.1), lin(60, 160))],
+                // down as well as up, and straight up at one time
+                [lineCrosses(line([0, 10], [10, 0]), lin(4, 6), lin(4.9, 5.1)), lineCrosses(line([5, 5], [0, 10]), lin(4, 6), lin(4.9, 5.1)), lineCrosses(line([5, 5], [0, 10]), lin(6, 7), lin(4.9, 5.1))],
+                // gaps
+                [lineCrosses(line([0, 10], [0, 10]), lin(4, 6), log(0, 1)), lineCrosses(line([0, 5, 10], [4, NaN, 6]), lin(4, 6), lin(0, 10)), lineCrosses(line([0, 5, 10], [4, null, 6]), lin(4, 6), lin(0, 10))],
+                // points
+                [lineCrosses(line([0, 10], [0, 10], 'markers'), lin(4, 6), lin(0, 10)), lineCrosses(line([0, 5, 10], [0, 5, 10], 'markers'), lin(4, 6), lin(0, 10)), lineCrosses(line([0, 10], [0, 10], 'lines+markers'), lin(4, 6), lin(0, 10))],
+                [lineCrosses({}, lin(0, 1), lin(0, 1)), lineCrosses(line([5], [5]), lin(0, 10), lin(0, 10))],
+              ];
+            })()"""), [[True, True], [True, False, True, False], [True, True, False], [False, False, False], [False, True, True], [False, True]])
             await page.ev("(async () => { document.querySelector('#yScaleToggle button[data-value=linear]').click(); await __wait(800); })()")
 
             # --- with files combined ------------------------------------------
@@ -276,7 +323,9 @@ async def main():
               }
               if (!overlayGroups.checked) overlayGroups.checked = true;   // asked for, and not given
             })()""")
-            await page.ev("__click('/bio/areaA', true)")
+            # (the group selected before stays selected, now in both files)
+            check('the group that was selected is so in the union', await page.ev('selectionNow()'),
+                  {'mode': 'group', 'items': [{'path': '/bio/areaA', 'fileKey': None}]})
             await page.ev("__click('/bio/areaB', true)")
             c = await page.ev('__chart()')
             check('in the union the groups are panels, and Same chart is not offered, ticked or not',
@@ -312,7 +361,7 @@ async def main():
                 w.close();
               }
               loadedFileBuffers['lists.h5'] = FS.readFile(path).slice().buffer;
-              loadedFiles['lists.h5'] = new File(path, 'r');
+              loadedFiles['lists.h5'] = tellsDamage(new File(path, 'r'));
               fileStates['lists.h5'] = true;
               if (!fileOrder.includes('lists.h5')) fileOrder.push('lists.h5');
               await updateTabs(true);

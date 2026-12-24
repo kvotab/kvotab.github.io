@@ -9,17 +9,20 @@
   table reads as a name each.
 - A group's chart waits for the browser to paint its loading box first. A
   page given no frame -- a tab behind another, a display gone to sleep -- drew
-  no group's chart until it was looked at again.
+  no group's chart until it was looked at again. A tab behind another has its
+  timers held back too, to one a second and later one a minute, and opening
+  a file, drawing a tree and searching names all paused by them.
 - A group whose rows could not be fetched said so, and was never fetched
   again; a second caller asking for a group's rows while they were being
   fetched was told they were there before they were.
 - A union of the files' trees that worked out no paths kept the last tree's
   paths as its filter. The page itself never asks for one below two files,
-  so this is tried by hand.
+  so this is tried by hand. A group below the first level that is empty in the
+  first file was "(empty)" in the union, whatever another file has in it.
 - A group of radionuclides marked time_dependent = 'true', lower case, was not
   drawn as a group, though a dataset so marked is drawn over time.
 - Two MAT-files, figures, JSON or XML files told apart in a legend kept their
-  ending: '...2...' where two HDF5 files gave '...2'.
+  ending: '...2...' where two HDF5 files gave '...2'. (Whole words now.)
 - The page called every file it opens HDF5: the drop overlay, the URL
   dialog, the sample data, the welcome.
 - A file opened before the h5wasm script (5.7 MB, deferred) had arrived
@@ -190,7 +193,7 @@ async def words(page):
     }))()""")
     check('the drop overlay', got.get('overlay'), 'Drop files here')
     check('the URL dialog\'s title', got.get('urlTitle'), 'Load a file from a URL')
-    check('the sample data', got.get('sample'), 'Select files to load from the server.')
+    check('the sample data', got.get('sample'), 'Runs of made-up numbers, to try the page with: they describe nothing real.')
     check('the welcome names the kinds of file', got.get('welcome'),
           'An interactive browser for exploring and visualising data files: HDF5, MATLAB, JSON and XML.')
     check('  and its first step names none of their endings', (got.get('load') or '').startswith(
@@ -200,19 +203,54 @@ async def words(page):
 async def names(page):
     print('\nfiles told apart by name')
     got = await evd(page, r"""(() => ({
-      diff: ['h5', 'mat', 'fig', 'json', 'xml', 'eas'].map(e => filenameDiff('results_case1.' + e, 'results_case2.' + e)),
-      short: filenameDiff('run1.mat', 'run2.mat'),
+      diff: ['h5', 'mat', 'fig', 'json', 'xml', 'eas'].map(e => ['results_case1.' + e, 'results_case2.' + e]).map(names => names.map(n => fileTag(n, names))),
+      others: [['run1.mat', 'run2.mat'], ['run_1.h5', 'run_2.h5', 'run_10.h5'], ['site_dose_R108.h5', 'site_dose_R109.h5'],
+               ['site_old_long_name_A.h5', 'site_newer_long_name_B.h5'], ['a_x_1.h5', 'b_x_2.h5'], ['results.h5', 'results (2).h5'],
+               ['mire results.h5', 'mire results (one).h5'], ['results.h5', 'results.mat', 'other.h5'], ['base.h5', 'base_low_sorption.h5'],
+               ['low-sorption.h5', 'high-sorption.h5'], ['2024-01-02.h5', '2024-01-03.h5'], ['_.h5', '__.h5'], ['alone.h5']]
+        .map(names => names.map(n => fileTag(n, names))),
       urls: ['data.geojson', 'data.mat', 'data.xml', 'data'].map(n => hdf5FileNameFromUrl(new URL('https://example.com/a/' + n)))
     }))()""")
-    check('two files of each kind: what tells them apart, without the ending', got.get('diff'), ['...2'] * 6)
-    check('  a name told apart whole is given whole', got.get('short'), 'run2.mat')
+    check('two files of each kind: what tells them apart, without the ending', got.get('diff'), [['case1', 'case2']] * 6)
+    check('  in whole words, and never a number alone', got.get('others'), [
+        ['run1', 'run2'], ['run_1', 'run_2', 'run_10'], ['R108', 'R109'],
+        ['old…A', 'newer…B'], ['a_x_1', 'b_x_2'], ['results', 'results (2)'],
+        ['results', 'results (one)'], ['results.h5', 'results.mat', 'other'], ['base', 'base_low_sorption'],
+        ['low', 'high'], ['2024-01-02', '2024-01-03'], ['_', '__'], ['alone']])
     check('a file from a URL keeps the ending of a file the page opens; .h5 where it had none',
           got.get('urls'), ['data.geojson', 'data.mat', 'data.xml', 'data.h5'])
     got = await evd(page, "({ stems: ['a.h5', 'a.HDF5', 'a.mat', 'a.json.h5', 'a.txt'].map(fileStem) })")
     check('fileStem takes off one ending the page knows', got.get('stems'), ['a', 'a', 'a', 'a.json', 'a.txt'])
 
 
-async def frames(page, bws):
+# A file opened, its tree drawn, a group in it opened, and 450 names searched, where the search
+# pauses at each 200: what came of it is left in window.__away
+OPEN_AWAY = r"""(() => {
+  window.__away = null;
+  (async () => {
+    const bytes = Uint8Array.from(atob($B64), c => c.charCodeAt(0));
+    const name = await ingestHdf5Buffer('away.h5', bytes.buffer);
+    await updateTabs(true);
+    await expandAndLoadPath(name, '/geo');
+    const many = { keys: () => Array.from({ length: 450 }, (_, i) => 'v' + i), get: () => ({ type: 'dataset' }) };
+    const found = await asyncFindMatchingPaths(many, /^v44/);
+    window.__away = { name, rows: hasTreeItemForPath('/geo/flux', name), found: found.length };
+  })().catch(e => { window.__away = String(e && e.stack || e); });
+  return true;
+})()"""
+
+
+async def until(page, expr, good, seconds=60):
+    """What the expression gives, asked from outside the page until it is good."""
+    end = asyncio.get_running_loop().time() + seconds
+    while True:
+        got = await page.ev(expr)
+        if good(got) or asyncio.get_running_loop().time() > end:
+            return got
+        await asyncio.sleep(0.2)
+
+
+async def frames(page, bws, b64):
     print('\na group\'s chart in a page given no frame')
     lines = await page.ev(r"""(async () => {
       const raf = window.requestAnimationFrame;
@@ -226,14 +264,31 @@ async def frames(page, bws):
     })()""", timeout=60)
     check('the page in view, given no frame: the group\'s chart is drawn', sorted(lines or []), ['Ni-63', 'Sr-90', 'Total'])
 
-    # A tab in front of this one: this one is out of view, and given no frames
+    # A tab in front of this one: this one is out of view. It is given no frames then, and its
+    # timers come once a second, once a minute or, on a busy computer, not for minutes: here never.
+    # What is waited for is asked from outside, for the same reason.
+    await page.ev("(() => { window.__paused = null; pause(3600000).then(() => { window.__paused = 'over'; }); })()")
     await bws.send(json.dumps({'id': 50, 'method': 'Target.createTarget', 'params': {'url': 'about:blank'}}))
     front = json.loads(await bws.recv())['result']['targetId']
     try:
-        check('a tab in front: the page is out of view', await page.ev('document.visibilityState'), 'hidden')
-        lines = await page.ev("(async () => { __clickGroup('/hidden'); return await __drawn('Tc-99', 20000); })()", timeout=60)
-        check('  and the group\'s chart is drawn while it is', sorted(lines or []), ['Se-79', 'Tc-99', 'Total'])
+        view = await until(page, 'document.visibilityState', lambda got: got == 'hidden', 10)
+        check('a tab in front: the page is out of view', view, 'hidden')
+        if view != 'hidden':
+            print('      (so the checks of a page out of view are left out. Chrome does not tell a page of the tab in front'
+                  '\n      while the Mac\'s screen is locked, unless it is started with the switches in README.md.)')
+            return
+        check('  a pause begun in view, of an hour, is over', await until(page, 'window.__paused', bool, 10), 'over')
+        await page.ev("(() => { window.__timer = window.setTimeout; window.setTimeout = () => 0; })()")
+        await page.ev("__clickGroup('/hidden')")
+        lines = await until(page, '__lines()', lambda got: 'Tc-99' in got)
+        check('  and the group\'s chart is drawn while it is, with no timer of the page\'s run', sorted(lines), ['Se-79', 'Tc-99', 'Total'])
+        await page.ev(js(OPEN_AWAY, B64=b64), timeout=20)
+        got = await until(page, 'window.__away', bool)
+        check('  a file opened, its tree drawn, a group in it opened, and names searched', got,
+              {'name': 'away.h5', 'rows': True, 'found': 11})
+        await page.ev("removeFile('away.h5').then(() => true)", timeout=20)
     finally:
+        await page.ev("(() => { if (window.__timer) window.setTimeout = window.__timer; })()")
         await bws.send(json.dumps({'id': 51, 'method': 'Target.closeTarget', 'params': {'targetId': front}}))
         await bws.recv()
         await page.send('Page.bringToFront')
@@ -365,6 +420,36 @@ async def union(page):
     check('  a union that works out no paths keeps none, not the last tree\'s', got.get('kept', 'no answer'), None)
     check('  worked out again, its paths are back', got.get('after'), before.get('paths'))
 
+    got = await evd(page, r"""(async () => {
+      const { FS, File } = window.h5wasm;
+      const made = (name, members) => {
+        const f = new File('/made.h5', 'w'), group = f.create_group('deep').create_group('below');
+        for (const member of members) group.create_dataset({ name: member, data: new Float64Array([1, 2]) });
+        f.flush(); f.close();
+        const bytes = FS.readFile('/made.h5').slice();
+        FS.unlink('/made.h5');
+        return new window.File([bytes], name);
+      };
+      const tree = document.getElementById('tree');
+      const out = [];
+      for (const lazy of ['never', 'always']) {
+        localStorage.setItem('kvot-rb-lazy', lazy);
+        for (const names of [['none.h5', 'two.h5'], ['two.h5', 'none.h5']]) {
+          await closeFiles(fileOrder.slice());
+          await openFiles(names.map(name => made(name, name === 'two.h5' ? ['C-14', 'I-129'] : [])));
+          document.querySelector('#treeModeContainer button[data-value=union]').click();
+          for (let i = 0; i < 100 && (i < 6 || tree.getAttribute('aria-busy') === 'true' || !findTreeItem('/deep', { root: tree })); i++) await __wait(50);
+          await setGroupOpen(findTreeItem('/deep', { root: tree }), true);
+          await setGroupOpen(findTreeItem('/deep/below', { root: tree }), true);
+          out.push([getTreeMode(), [...findTreeItem('/deep/below', { root: tree }).nextElementSibling.children].map(e => e.dataset.path || e.textContent)]);
+        }
+      }
+      localStorage.removeItem('kvot-rb-lazy');
+      return { rows: out };
+    })()""", timeout=90)
+    check('a group that is empty in one of the files has the other\'s rows, whichever comes first, in memory and read a piece at a time',
+          got.get('rows'), [['union', ['/deep/below/C-14', '/deep/below/I-129']]] * 4)
+
 
 SHEET = r"""(async (name, path) => {
   const blobs = [];
@@ -484,23 +569,29 @@ OPEN_EARLY = r"""(async () => {
 
 
 async def held_h5wasm(bws, how, seconds=0):
-    """rb.html with its h5wasm script held back: let through after `seconds` ('delay'), or failed ('fail')."""
+    """rb.html with its h5wasm script held back: let through `seconds` after the page has been
+    asked to open a file ('delay'), however long the page itself took, or failed ('fail')."""
     await bws.send(json.dumps({'id': 60, 'method': 'Target.createTarget', 'params': {'url': 'about:blank'}}))
     tid = json.loads(await bws.recv())['result']['targetId']
     lst = json.load(urllib.request.urlopen(CDP + '/json/list'))
     ws = await websockets.connect([x['webSocketDebuggerUrl'] for x in lst if x['id'] == tid][0], max_size=200 * 1024 * 1024)
     tab = Tab(ws)
     held = []
+    asked = asyncio.Event()
 
     async def on_event(method, params):
         if method != 'Fetch.requestPaused':
             return
         held.append(params['request']['url'])
-        if how == 'delay':
-            await asyncio.sleep(seconds)
-            await tab.send('Fetch.continueRequest', {'requestId': params['requestId']})
-        else:
-            await tab.send('Fetch.failRequest', {'requestId': params['requestId'], 'errorReason': 'Failed'})
+        try:
+            if how == 'delay':
+                await asked.wait()
+                await asyncio.sleep(seconds)
+                await tab.send('Fetch.continueRequest', {'requestId': params['requestId']})
+            else:
+                await tab.send('Fetch.failRequest', {'requestId': params['requestId'], 'errorReason': 'Failed'})
+        except websockets.ConnectionClosed:
+            pass    # the script asked for a second time, by the tree's worker, and the tab closed since
 
     tab.on_event = on_event
     try:
@@ -514,6 +605,7 @@ async def held_h5wasm(bws, how, seconds=0):
             if await tab.ev("document.readyState !== 'loading' && typeof ingestFileBuffer === 'function'") is True:
                 break
             await asyncio.sleep(0.05)
+        asked.set()
         got = await tab.ev(OPEN_EARLY, timeout=90)
         return got, held
     finally:
@@ -553,7 +645,7 @@ async def main():
             # Taking a background's tooltip away must not make one: the page as it opens a file has none
             check('  no chart drawn yet, and no tooltip of a background made',
                   await page.ev("document.getElementById('backgroundOverlayTooltip') === null"))
-            await frames(page, bws)
+            await frames(page, bws, b64)
             await lower_case(page)
             await tooltip(page)
             await tree(page)

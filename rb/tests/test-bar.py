@@ -24,6 +24,10 @@ hung from the site's header:
     many files        the boxes wrap to more rows, and the kvot mark and the
                       right end stay on the first (they slid down to the
                       middle of the rows until they were set at the top)
+    what is done      while files are read and the tree is drawn: beside Open,
+                      over the boxes where they reach so far, with how far it
+                      is where that is known; nothing moves for it, and on a
+                      phone it has the boxes' room (it once left them none)
 
 Clicks and keys are real ones, sent with CDP's Input domain, since what is
 tested is what the browser does with them: a label that ticks its box, a key
@@ -45,7 +49,7 @@ import urllib.request
 
 import websockets
 
-from driver import open_page, load_samples
+from driver import open_page, load_again, load_samples
 
 failures = []
 checks = 0
@@ -102,8 +106,9 @@ END = r"""(() => { const r = (s) => document.querySelector(s).getBoundingClientR
     cornersInset: Math.round(inner - r('#rbFull').right) }; })()"""
 
 # ∅ ∩ ∪ at the tree's heading: where the pill stands against the heading and
-# the panel's inner edge, its height, and each sign's size and place in its
-# button, in px (centres; a button's own box, inside its dividing border).
+# the ≠ after it, and that against the panel's inner edge; its height, and each
+# sign's size and place in its button, in px (centres; a button's own box,
+# inside its dividing border).
 PILL = r"""(() => { const r = (e) => e.getBoundingClientRect(), mid = (b) => b.top + b.height / 2;
   const pill = document.getElementById('treeModeContainer'), heading = pill.parentElement, h3 = heading.querySelector(':scope > h3');
   if (!h3) return { inHeading: false, in: heading.className };
@@ -113,7 +118,8 @@ PILL = r"""(() => { const r = (e) => e.getBoundingClientRect(), mid = (b) => b.t
   const inside = (b, i) => { const o = r(b); return [o.left + b.clientLeft + b.clientWidth / 2 - (i.left + i.width / 2),
     o.top + b.clientTop + b.clientHeight / 2 - mid(i)].map((d) => +d.toFixed(2)); };
   return { inHeading: heading.matches('#leftPanel > .panel-heading') && heading.firstElementChild === h3,
-    rightInset: +(inner - r(pill).right).toFixed(2), height: +r(pill).height.toFixed(2),
+    toCompare: +(r(document.getElementById('compareBtn')).left - r(pill).right).toFixed(2),
+    rightInset: +(inner - r(document.getElementById('compareBtn')).right).toFixed(2), height: +r(pill).height.toFixed(2),
     onHeading: +(mid(r(pill)) - mid(r(h3))).toFixed(2), row: +r(heading).height.toFixed(2),
     signs: icons.map((i) => [+i.width.toFixed(2), +i.height.toFixed(2)]), offsets: buttons.map((b, k) => inside(b, icons[k])),
     typed: buttons.map((b) => b.textContent.trim()).join(''), names: buttons.map((b) => b.getAttribute('aria-label')) }; })()"""
@@ -126,9 +132,29 @@ ROW = r"""[document.querySelector('#leftPanel .panel-heading').getBoundingClient
 MANY = r"""(async () => { const { FS, File } = window.h5wasm; const names = [];
   for (let i = 1; i <= %d; i++) { const n = 'run-' + String(i).padStart(2, '0') + '-of-the-assessment.h5'; names.push(n);
     loadedFileBuffers[n] = loadedFileBuffers['sample-a.h5']; const p = '/many-' + n;
-    FS.writeFile(p, new Uint8Array(loadedFileBuffers[n])); loadedFiles[n] = new File(p, 'r');
+    FS.writeFile(p, new Uint8Array(loadedFileBuffers[n])); loadedFiles[n] = tellsDamage(new File(p, 'r'));
     fileStates[n] = true; if (!fileOrder.includes(n)) fileOrder.push(n); }
   await updateTabs(true); await new Promise(r => setTimeout(r, 1500)); return names; })()"""
+
+# What is being done, said with a text and a share in per cent, or null: whether
+# the bar and the boxes are where they were without it, and how it stands.
+DOING = r"""((text, percent) => {
+  const r = (e) => e.getBoundingClientRect(), bar = document.getElementById('rbBar'), el = document.getElementById('fileLoadTicker');
+  const words = el.querySelector('.ticker-text'), track = el.querySelector('.ticker-progress'), fill = track.firstElementChild;
+  const places = () => [r(bar).height, ...[...document.querySelectorAll('#fileTabs .file-tab')].flatMap(b => [r(b).left, r(b).top])].map(Math.round).join();
+  const before = places();
+  fill.style.transition = 'none';
+  setTicker(text, percent);
+  const spinner = getComputedStyle(el.querySelector('.spinner')), range = document.createRange();
+  range.selectNodeContents(words);
+  const out = { still: places() === before, toOpen: Math.round(r(document.getElementById('rbOpen')).left - r(el).right), height: Math.round(r(el).height),
+    lines: new Set([...range.getClientRects()].map(q => Math.round(q.top))).size, turns: spinner.borderTopColor !== spinner.borderLeftColor,
+    share: r(track).width ? Math.round(100 * r(fill).width / r(track).width) : null,
+    seen: r(fill).height >= 3 && getComputedStyle(fill).backgroundColor !== getComputedStyle(track).backgroundColor,
+    inside: r(el).left >= r(bar).left && r(document.getElementById('rbFull')).right <= innerWidth };
+  hideFileLoadTicker();
+  fill.style.transition = '';
+  return out; })(%s, %s)"""
 
 # The site's message banner (kvot-errors.js): where it stands against the bar.
 BANNER = r"""(async () => { showFailureBanner('A message from the page', 'info');
@@ -156,6 +182,8 @@ async def main():
     ver = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
     async with websockets.connect(ver['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024) as bws:
         tid, page = await open_page(bws, settle=7)
+        # (what another run opened, and one that was stopped left listed under Open)
+        await page.ev('forgetAllRecent()')
 
         async def click_at(x, y):
             for kind in ('mousePressed', 'mouseReleased'):
@@ -198,6 +226,9 @@ async def main():
                   empty, [0, True, 'No files open: drop them on the page, or', 'Open', 'grid', 'none'])
             check('  the hint, Open, Help and the corners at the bar\'s right end, Open 8px from either side, the corners at its edge',
                   await page.ev(END), {'hintToOpen': 8, 'openToHelp': 8, 'helpToCorners': 4, 'cornersInset': 0})
+            check('  while a file is read the hint is away: what is being done is said there',
+                  await page.ev("(() => { const shown = () => getComputedStyle(document.querySelector('.rb-files-hint')).display !== 'none'; setTicker('Loading…', null); const during = shown(); hideFileLoadTicker(); return [during, shown()]; })()"),
+                  [False, True])
             check('and nothing is left in the site\'s header but its name',
                   await page.ev("[...document.querySelectorAll('body > header button, body > header #fileTabs')].length"), 0)
 
@@ -215,8 +246,8 @@ async def main():
                 pill = {'inHeading': False, 'rightInset': 99, 'height': 0, 'onHeading': 99, 'row': 0,
                         'signs': None, 'offsets': [[99, 99]], 'typed': None, 'names': None}
             near = lambda v, want=0, tol=0.5: abs(v - want) <= tol
-            check('  at the right of the tree\'s heading: after File Structure, at the panel\'s inner edge',
-                  (pill['inHeading'], near(pill['rightInset'])), (True, True))
+            check('  at the right of the tree\'s heading: after File Structure, with ≠ after it at the panel\'s inner edge',
+                  (pill['inHeading'], near(pill['toCompare'], 8), near(pill['rightInset'])), (True, True, True))
             check('  22px high, as lin/log, centred on the heading, whose row it fills',
                   (near(pill['height'], 22), near(pill['onHeading']), near(pill['row'], 22)), (True, True, True))
             check('  the three signs drawn, not typed, each 12px square', (pill['typed'], pill['signs']), ('', [[12, 12]] * 3))
@@ -227,6 +258,20 @@ async def main():
                   await page.ev(END), {'hintToOpen': None, 'openToHelp': 8, 'helpToCorners': 4, 'cornersInset': 0})
             check('  and the hint gone', await page.ev("getComputedStyle(document.querySelector('.rb-files-hint')).display"), 'none')
             check('the site\'s message banner stands under the bar, not over its boxes and Open', await page.ev(BANNER), [True, 8])
+
+            theme = await page.ev("document.documentElement.getAttribute('data-theme')")
+            for look in ('light', 'dark'):
+                await page.ev(f"document.documentElement.setAttribute('data-theme', '{look}')")
+                check(f'what is being done, {look}: beside Open on one line, the boxes where they were, two fifths of it done, and it turns',
+                      await page.ev(DOING % ("'2/5 — results.h5'", 40)),
+                      {'still': True, 'toOpen': 8, 'height': 28, 'lines': 1, 'turns': True, 'share': 40, 'seen': True, 'inside': True})
+            await page.ev(f"document.documentElement.setAttribute('data-theme', '{theme or 'light'}')")
+            check('  and where nobody knows how far it is, no share', (await page.ev(DOING % ("'Looking…'", 'null')))['share'], None)
+            check('  one file is not counted, several are', await page.ev(r"""(() => {
+              const says = () => { const el = document.getElementById('fileLoadTicker'), t = el.querySelector('.ticker-progress'); return [el.querySelector('.ticker-text').textContent, t.hidden ? null : t.firstElementChild.style.width]; };
+              const out = []; showFileLoadTicker(0, 1, 'a.h5'); out.push(says()); updateFileLoadTicker(1, 1, 'Refreshing tree…'); out.push(says()); hideFileLoadTicker();
+              showFileLoadTicker(0, 4, 'a.h5'); out.push(says()); updateFileLoadTicker(3, 4, 'd.h5'); out.push(says()); hideFileLoadTicker(); return out; })()"""),
+                  [['a.h5', None], ['Refreshing tree…', None], ['0/4 — a.h5', '0%'], ['3/4 — d.h5', '75%']])
 
             await click(box(B, '.file-tab-check'))
             await settle()
@@ -313,7 +358,8 @@ async def main():
             await click_at(700, 600)
             await asyncio.sleep(0.3)
             check('  and so does a click elsewhere', await page.ev("document.getElementById('rbOpenMenu').matches(':popover-open')"), False)
-            await page.ev("window.__picked = 0; document.getElementById('fileInput').click = () => { window.__picked++; }; true")
+            # (the browser's own dialog for handles to files cannot be shown here: test-source.py asks for it)
+            await page.ev("window.__picked = 0; window.showOpenFilePicker = undefined; document.getElementById('fileInput').click = () => { window.__picked++; }; true")
             await click('#rbOpen')
             await click('#rbOpenMenu [data-on-click="openFilePicker"]')
             check('choosing "Files on this computer…" asks for files, and the menu shuts',
@@ -374,8 +420,7 @@ async def main():
             await click('#rbBar .theme-toggle')
 
             early = await page.send('Page.addScriptToEvaluateOnNewDocument', {'source': EARLY})
-            await page.send('Page.reload', {})
-            await asyncio.sleep(7)
+            await load_again(page, settle=7)
             await page.send('Page.removeScriptToEvaluateOnNewDocument', {'identifier': early['result']['identifier']})
             check('the next visit is in the full window before the page\'s script runs: no header while it loads',
                   await page.ev('window.rbEarly || null'),
@@ -394,6 +439,8 @@ async def main():
             check('sixteen files wrap the boxes onto more rows', tops['rows'] >= 2, True)
             check('  and Open and the corners stay on the first row, at its top',
                   (tops['open'], tops['full']), (0, 0))
+            doing = await page.ev(DOING % ("'2/5 — results.h5'", 40))
+            check('  what is being done lies over them, beside Open, and none of them moves', (doing['still'], doing['toOpen']), (True, 8))
             await click('#rbFull')
             tops = await page.ev(TOPS)
             check('  and in the full window the kvot mark too, level with the first row',
@@ -406,7 +453,7 @@ async def main():
             await load_samples(page, [A, B, 'sample-a.h5'])
             await page.ev(r"""(async () => { for (const n of ['third-file-with-a-long-name.h5', 'fourth.h5']) {
               loadedFileBuffers[n] = loadedFileBuffers['sample-a.h5']; const { FS, File } = window.h5wasm;
-              const p = '/copy-' + n; FS.writeFile(p, new Uint8Array(loadedFileBuffers[n])); loadedFiles[n] = new File(p, 'r');
+              const p = '/copy-' + n; FS.writeFile(p, new Uint8Array(loadedFileBuffers[n])); loadedFiles[n] = tellsDamage(new File(p, 'r'));
               fileStates[n] = true; if (!fileOrder.includes(n)) fileOrder.push(n); }
               await updateTabs(true); })()""")
             await page.send('Emulation.setDeviceMetricsOverride', {'width': 390, 'height': 844, 'deviceScaleFactor': 2, 'mobile': True})
@@ -416,6 +463,9 @@ async def main():
                 document.documentElement.scrollWidth <= innerWidth + 1, document.querySelectorAll('#fileTabs .file-tab').length]; })()""")
             check('phone: four boxes scroll sideways, Open and the corners in sight, the page no wider than the screen',
                   phone, [True, True, True, True, 4])
+            check('  what is being done has their room, on one line, and they keep their places under it',
+                  await page.ev(DOING % ("'Reading a-file-with-a-long-name.h5…'", 40)),
+                  {'still': True, 'toOpen': 6, 'height': 28, 'lines': 1, 'turns': True, 'share': 40, 'seen': True, 'inside': True})
 
             check('no console errors throughout', page.logs[:3], [])
         finally:

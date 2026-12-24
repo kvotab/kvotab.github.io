@@ -1,6 +1,7 @@
 """Helper for driving rb.html in headless Chrome."""
 import asyncio
 import json
+import os
 import urllib.request
 
 import websockets
@@ -33,6 +34,11 @@ def _patient_urlopen(url, data=None, timeout=None, **kw):
 urllib.request.urlopen = _patient_urlopen
 
 
+LEFT_BEHIND = """for (const key of ['rb.referenceLines', 'rb.linesTable', 'rb.compareOf']) {
+  try { localStorage.removeItem(key); } catch (e) { /* a page that keeps nothing */ }
+}"""
+
+
 class Page:
     def __init__(self, ws, send, ev, logs):
         self.ws = ws
@@ -41,7 +47,22 @@ class Page:
         self.logs = logs
 
 
-async def open_page(bws, url='http://127.0.0.1:8765/rb.html', settle=6):
+def beside_it(tid):
+    """What else is open in the browser, for a page that does not answer.
+
+    A tab made after it, by another test in the same browser, puts it out of
+    view, and Chrome holds back the timers of such a page: on a busy machine
+    for minutes. (Emulation.setFocusEmulationEnabled makes it say that it is
+    in view, and holds them back all the same.)
+    """
+    try:
+        others = [x['url'] for x in json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/list')) if x['type'] == 'page' and x['id'] != tid]
+    except (OSError, ValueError):
+        return ', and neither does the browser'
+    return f'; beside it in this browser, where a newer tab puts it out of view: {", ".join(others[:5])}' if others else ''
+
+
+async def open_page(bws, url='http://127.0.0.1:8765/rb.html', settle=6, next_visit=False):
     await bws.send(json.dumps({'id': 1, 'method': 'Target.createTarget', 'params': {'url': 'about:blank'}}))
     tid = json.loads(await bws.recv())['result']['targetId']
     lst = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/list'))
@@ -83,10 +104,13 @@ async def open_page(bws, url='http://127.0.0.1:8765/rb.html', settle=6):
         through a second tab fails in a way that looks like the other tab
         being broken.
         """
-        r = await asyncio.wait_for(
-            send('Runtime.evaluate', {'expression': expr, 'returnByValue': True,
-                                      'awaitPromise': True, 'userGesture': user_gesture}),
-            timeout)
+        try:
+            r = await asyncio.wait_for(
+                send('Runtime.evaluate', {'expression': expr, 'returnByValue': True,
+                                          'awaitPromise': True, 'userGesture': user_gesture}),
+                timeout)
+        except asyncio.TimeoutError:
+            raise TimeoutError(f'the page gave no answer in {timeout} s{beside_it(tid)}') from None
         res = r.get('result', {})
         if 'exceptionDetails' in res:
             return 'EXCEPTION: ' + str(res['exceptionDetails'].get('exception', {}).get('description', ''))[:400]
@@ -105,27 +129,59 @@ async def open_page(bws, url='http://127.0.0.1:8765/rb.html', settle=6):
     # tooltip checks with the page working as it should.
     await send('Emulation.setDeviceMetricsOverride',
                {'width': 1400, 'height': 1000, 'deviceScaleFactor': 1, 'mobile': False})
+    # The page begins without what a test that was stopped half way has left in
+    # the browser: its reference lines would be in every chart, with a column
+    # each in the table under it. For this first load alone: a test that loads
+    # the page again, or opens it as its reader's next visit, looks for them.
+    clean = None if next_visit else await send('Page.addScriptToEvaluateOnNewDocument', {'source': LEFT_BEHIND})
     await send('Page.navigate', {'url': url})
     await asyncio.sleep(settle)
+    await loaded(ev)
+    if clean:
+        await send('Page.removeScriptToEvaluateOnNewDocument', {'identifier': clean['result']['identifier']})
     return tid, Page(ws, send, ev, logs)
 
 
+async def loaded(ev):
+    """Until the page is there, a minute at most.
+
+    On a computer busy with other work the seconds that a test gives it are not
+    always enough: after seven, one page had only been asked for, and every
+    check then failed.
+    """
+    for _ in range(240):
+        if await ev("document.readyState === 'complete' && location.href !== 'about:blank' && !window.__pageBefore") is True:
+            return
+        await asyncio.sleep(0.25)
+
+
+async def load_again(page, settle=6):
+    """The page loaded once more, as its reader's next visit loads it."""
+    await page.ev('window.__pageBefore = true')
+    await page.send('Page.reload', {})
+    await asyncio.sleep(settle)
+    await loaded(page.ev)
+
+
+def damaged(kind):
+    """The bytes of fixtures/whole.h5 damaged in one of the ways of fixtures/damage.json (make-damaged.py says which there are)."""
+    fixtures = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures')
+    with open(os.path.join(fixtures, 'whole.h5'), 'rb') as f:
+        data = bytearray(f.read())
+    with open(os.path.join(fixtures, 'damage.json')) as f:
+        spoiled = json.load(f)[kind]
+    for at, there in spoiled:
+        there = bytes.fromhex(there)
+        data[at:at + len(there)] = there
+    return bytes(data)
+
+
 async def load_samples(page, names):
-    """Load sample .h5 files through the app's own dialog machinery."""
+    """Files of fixtures/ opened, as the page opens the bytes it is given."""
     expr = """(async () => {
-      await waitForH5Wasm();
-      const { FS, File } = window.h5wasm;
-      const names = %s;
-      for (const name of names) {
+      for (const name of %s) {
         const resp = await fetch('./rb/tests/fixtures/' + encodeURIComponent(name));
-        const buffer = await resp.arrayBuffer();
-        loadedFileBuffers[name] = buffer;
-        const internalName = `file_${Date.now()}_${Math.random().toString(36).substr(2,9)}.h5`;
-        FS.writeFile('/' + internalName, new Uint8Array(buffer));
-        if (loadedFiles[name]) { try { loadedFiles[name].close(); } catch(e){} }
-        loadedFiles[name] = new File('/' + internalName, 'r');
-        fileStates[name] = true;
-        if (!fileOrder.includes(name)) fileOrder.push(name);
+        await ingestHdf5Buffer(name, await resp.arrayBuffer());
       }
       await updateTabs(true);
       return fileOrder.slice();

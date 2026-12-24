@@ -240,6 +240,88 @@ function infoSection(labelText, content, extraClass) {
   return section;
 }
 
+/**
+ * What a node is, in one line: its type, a dataset's data type and shape,
+ * each under its label and none in a box of its own.
+ *
+ * @param {Object} node
+ * @param {Object} [o]
+ * @param {string} [o.type] - The type as said, where it is more than the node's
+ * @param {boolean} [o.isGroup]
+ * @returns {HTMLElement}
+ */
+function infoFacts(node, { type = String(node.type), isGroup = false } = {}) {
+  const row = document.createElement('div');
+  row.className = 'rb-facts';
+  row.appendChild(infoSection('Type', type));
+  if (!isGroup && node.dtype) row.appendChild(infoSection('Data Type', formatDataType(node.dtype, node.metadata, true)));
+  if (Array.isArray(node.shape)) row.appendChild(infoSection('Shape', node.shape.length === 0 ? 'Scalar' : node.shape.join(' × ')));
+  else if (!isGroup && node.dtype && node.shape === null) row.appendChild(infoSection('Shape', 'Empty: no values'));
+  return row;
+}
+
+/**
+ * What is said of an object that is neither a group nor a dataset, in the
+ * place of their facts: a link that leads nowhere or out of the file, or
+ * what HDF5 cannot open.
+ *
+ * @param {Object} node
+ * @param {Object|null} linkInfo - getLinkInfo's
+ * @returns {HTMLElement[]|null} Null for a group or a dataset
+ */
+function infoOfOtherKind(node, linkInfo) {
+  if (linkInfo && linkInfo.type === 'broken') {
+    const lost = document.createElement('span');
+    lost.style.color = 'var(--color-kvot-accent)';
+    lost.textContent = '(target not found)';
+    const target = document.createElement('div');
+    target.append(`${linkInfo.target || '?'} `, lost);
+    return [infoSection('Type', 'Broken Soft Link'), infoSection('🔗 Link Target', target, 'link-info broken')];
+  }
+  if (node.type === 'ExternalLink') {
+    return [infoSection('Type', 'External Link'), infoSection('🔗 External File', node.filename || '?', 'link-info external'),
+            infoSection('🔗 External Path', node.obj_path || '?', 'link-info external')];
+  }
+  if (node.type === 'Damaged') {
+    return [infoSection('Type', 'Not known: it cannot be read'),
+            infoSection('Damaged', `${unreadText('It cannot be opened', node)} What the file holds elsewhere is read as it should be.`, 'link-info broken rb-prose')];
+  }
+  return null;
+}
+
+/**
+ * Of a file that says it ends before it does (raiseHdf5End), in the panel of
+ * its root: what that means, and a copy of it put right to save.
+ *
+ * @param {{said: number, size: number, copy: (function(): Blob)|null}} past
+ * @param {string} fileKey
+ * @returns {HTMLElement}
+ */
+function infoReadPastEnd({ said, size, copy }, fileKey) {
+  const text = document.createElement('div');
+  text.textContent = `It says that it ends after ${kvotFormatBytes(said)}, and is ${kvotFormatBytes(size)} long. A program that was stopped before `
+    + 'it had closed the file leaves one like this, and so do two that write in it at once. What lies beyond that end is read here all the same, '
+    + 'though what was being written just then may be incomplete; MATLAB, h5py and other programs take it for damaged.';
+  const section = infoSection('It ends later than it says', text, 'link-info broken rb-prose');
+  if (copy) {
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'info-btn-csv rb-save-mended';
+    save.textContent = 'Save a mended copy';
+    save.title = 'The same file, with its end where it is: other programs read all of it';
+    save.addEventListener('click', () => saveFileAs(copy(), fileKey));
+    section.querySelector('.info-content').appendChild(save);
+  }
+  return section;
+}
+
+/** A node's attributes as a part of the panel, or a word of why they cannot be read; null where it has none. */
+function attributesSection(node, attrs) {
+  if (Object.keys(attrs).length) return buildAttributesTable(attrs);
+  const why = unreadAttributes(node);
+  return why ? infoSection('Attributes', unreadText('They cannot be read', `HDF5: ${why}`), 'link-info broken rb-prose') : null;
+}
+
 /** The heading of one item of several selected: its path, and its file after it. */
 function infoPathHeading(path, fileKey) {
   const h4 = document.createElement('h4');
@@ -313,65 +395,46 @@ async function showNodeAttributes(path, isGroup = false) {
       const figure = figShowFor(fileKey, path);
       if (figure) fileSection.appendChild(figure);
 
-      if (nodeType === 'BrokenSoftLink') {
-        fileSection.appendChild(buildPathSection(path, fileKey));
-        fileSection.appendChild(infoSection('Type', 'Broken Soft Link'));
-        const targetNode = document.createElement('span'); targetNode.textContent = (node.target || '?') + ' '; const accent = document.createElement('span'); accent.style.color = 'var(--color-kvot-accent)'; accent.textContent = '(target not found)';
-        const linkContent = document.createElement('div'); linkContent.appendChild(targetNode); linkContent.appendChild(accent);
-        fileSection.appendChild(infoSection('🔗 Link Target', linkContent, 'link-info broken'));
-        contentFrag.appendChild(fileSection);
-        continue;
-      }
-
-      if (nodeType === 'ExternalLink') {
-        fileSection.appendChild(buildPathSection(path, fileKey));
-        fileSection.appendChild(infoSection('Type', 'External Link'));
-        fileSection.appendChild(infoSection('🔗 External File', node.filename || '?', 'link-info external'));
-        fileSection.appendChild(infoSection('🔗 External Path', node.obj_path || '?', 'link-info external'));
+      const otherKind = infoOfOtherKind(node, linkInfo);
+      if (otherKind) {
+        fileSection.append(buildPathSection(path, fileKey), ...otherKind);
         contentFrag.appendChild(fileSection);
         continue;
       }
 
       if (isFirstFile) {
         fileSection.appendChild(buildPathSection(path, fileKey));
-        fileSection.appendChild(infoSection('Type', nodeType));
         if (linkInfo && linkInfo.type === 'soft') fileSection.appendChild(infoSection('🔗 Soft Link', `Target: ${linkInfo.target}`, 'link-info soft'));
-        if (!isGroup && node.dtype) fileSection.appendChild(infoSection('Data Type', formatDataType(node.dtype)));
-        if (node.shape && Array.isArray(node.shape)) fileSection.appendChild(infoSection('Shape', node.shape.length === 0 ? 'Scalar' : node.shape.join(', ')));
+        fileSection.appendChild(infoFacts(node, { isGroup }));
       }
+      const past = path === '/' && _readPastEnd.get(file);
+      if (past) fileSection.appendChild(infoReadPastEnd(past, fileKey));
 
       if (!isGroup) {
         if (isTimeDependent(node)) hasTimeDependentData = true;
         try {
           const data = datasetValues(node);
-          if (typeof data !== 'undefined') {
+          if (data !== undefined && data !== null) {
             // One value is a line of text; more are a table to scroll
             // through, with every value in it (rb-values.js).
-            const single = !(data && typeof data === 'object' && data.length !== undefined);
+            const single = !(typeof data === 'object' && data.length !== undefined);
             if (single || data.length === 1) {
-              const value = single ? data : data[0];
-              fileSection.appendChild(infoSection('Data Preview', String(PDFSampler.toNumber(value))));
+              fileSection.appendChild(infoSection('Data Preview', singleValueText(node, single ? data : data[0])));
+            } else if (data.length === 0) {
+              fileSection.appendChild(infoSection('Values', 'None: one of its dimensions is 0.'));
             } else {
               fileSection.appendChild(buildValuesSection(node, data, path, fileKey));
             }
           }
         } catch (e) {
           kvotWarn('Could not read data:', e && e.message ? e.message : e);
+          fileSection.appendChild(infoSection('Values', unreadText('They cannot be read', e), 'link-info broken rb-prose'));
         }
       }
 
-      const attrs = {}; let hasAttributes = false;
-      try {
-        const allA = getAllAttrs(node);
-        for (const [k, v] of Object.entries(allA)) {
-          attrs[k] = v; hasAttributes = true;
-        }
-      } catch (e) { kvotWarn('Error reading attributes:', e && e.message ? e.message : e); }
-
-      if (hasAttributes && Object.keys(attrs).length > 0) {
-        const attrEl = buildAttributesTable(attrs);
-        if (attrEl) fileSection.appendChild(attrEl);
-      }
+      const attrs = getAllAttrs(node);
+      const attributes = attributesSection(node, attrs);
+      if (attributes) fileSection.appendChild(attributes);
 
       // A group: what it holds, each name a way on to it
       if (isGroup && nodeType === 'Group') {
@@ -418,26 +481,27 @@ async function showNodeAttributes(path, isGroup = false) {
     if (contentFrag.childNodes.length > 0) infoDiv.appendChild(contentFrag);
     else { const noData = document.createElement('div'); noData.className = 'info-none'; noData.textContent = 'No data available for this path'; infoDiv.appendChild(noData); }
 
+    // Where each's values are: what else is in that file can be what they are drawn against (rb-chart-against.js)
+    for (const { fileKey, data } of pdfHistogramByFile) {
+      for (const item of [data, ...(data.entries || [])]) item.from = { fileKey, path };
+    }
+
     // Merge per-file PDF histogram data into a single structure
     let pdfHistogramData = null;
     if (pdfHistogramByFile.length === 1) {
       pdfHistogramData = pdfHistogramByFile[0].data;
     } else if (pdfHistogramByFile.length > 1) {
       // Multiple files — combine into a lookup-type structure with file-labelled entries
-      // Use buildTraceName-consistent file diffing (each file diffs against a different peer)
       const allMergeFileKeys = pdfHistogramByFile.map(e => e.fileKey);
       const mergedEntries = [];
       for (const item of pdfHistogramByFile) {
-        const fileSuffix = ' (' + filenameDiff(
-          item.fileKey === allMergeFileKeys[0] ? allMergeFileKeys[1] : allMergeFileKeys[0],
-          item.fileKey
-        ) + ')';
+        const fileSuffix = ` (${fileTag(item.fileKey, allMergeFileKeys)})`;
         if (item.data.type === 'single') {
           const nodeName = item.data.path ? item.data.path.split('/').pop() : '';
           const specSuffix = item.data.spec ? ' (' + PDFSampler.pdfLabel(item.data.spec) + ')' : '';
           const label = (nodeName || 'raw') + specSuffix + fileSuffix;
           mergedEntries.push({ label, samples: item.data.samples, spec: item.data.spec, deterministicValue: item.data.deterministicValue,
-                               source: item.data.source, matrix: item.data.matrix || null, pages: item.data.pages || null });
+                               source: item.data.source, from: item.data.from, matrix: item.data.matrix || null, pages: item.data.pages || null });
         } else if (item.data.type === 'lookup') {
           for (const entry of item.data.entries) {
             mergedEntries.push({ ...entry, label: entry.label + fileSuffix });
@@ -454,7 +518,7 @@ async function showNodeAttributes(path, isGroup = false) {
     if (isRadionuclidesGroup) { currentPdfHistogram = false; await createRadionuclidesChart(path); }
     else if (hasTimeDependentData && !isGroup) { currentPdfHistogram = false; createPlotlyChart(path); }
     else if (pdfHistogramData) { createPdfHistogram(pdfHistogramData); }
-    else { currentPdfHistogram = false; document.getElementById('plotlyChartContainer').classList.remove('visible'); currentChartData = null; }
+    else showNoChart();
   } catch (e) {
     while (infoDiv.firstChild) infoDiv.removeChild(infoDiv.firstChild);
     const errDiv = document.createElement('div'); errDiv.className = 'error'; errDiv.textContent = `Error: ${e && e.message ? e.message : 'unknown'}`;
@@ -487,7 +551,9 @@ function indexHeaderRow(node) {
 
 /**
  * Download dataset data as CSV file: a column for a vector, rows and columns
- * for a matrix, under the `index` attribute's headings where they fit.
+ * for a matrix, under the `index` attribute's headings where they fit. A
+ * series has the time of each row before its values, and a compound a column
+ * for each member, as the table on the page has them (valuesGrid).
  *
  * @param {Object} node - HDF5 dataset node
  * @param {Array} fullData - Full data array
@@ -508,7 +574,14 @@ function downloadDatasetAsCSV(node, fullData, path, fileKey) {
     }
   };
 
-  if (shape.length === 1) {
+  const table = valuesGrid(node, fullData, loadedFiles[fileKey]);
+  if ((table.time && table.slices === 1) || table.nested) {
+    const row = (first, cells) => lines.push((table.time ? [first, ...cells] : cells).map(escapeCSV).join(','));
+    row(table.time && table.time.label, table.headings);
+    for (let i = 0; i < table.rows; i++) {
+      row(table.time && table.time.values[i], Array.from({ length: table.cols }, (_, j) => table.cell(i, j, 0)));
+    }
+  } else if (shape.length === 1) {
     if (headerRow && headerRow.length === 1) headings();
     column();
   } else if (shape.length === 2) {
@@ -581,39 +654,39 @@ function makeDatasetExcelFormats(xlsx) {
  */
 function writeDatasetInformationSheet(xlsx, fmt, { fileKey, path, node, isGroup }) {
   const { headerFormat, labelFormat, valueFormat, titleFormat } = fmt;
-  xlsx.write(0, 0, 'Dataset Information', titleFormat, 'Information');
-  xlsx.write(2, 0, 'Property', headerFormat, 'Information');
-  xlsx.write(2, 1, 'Value', headerFormat, 'Information');
+  writeCell(xlsx, 0, 0, 'Dataset Information', titleFormat, 'Information');
+  writeCell(xlsx, 2, 0, 'Property', headerFormat, 'Information');
+  writeCell(xlsx, 2, 1, 'Value', headerFormat, 'Information');
   xlsx.setColumn(0, 0, 20, null, {}, 'Information');
   xlsx.setColumn(1, 1, 50, null, {}, 'Information');
   
   let row = 3;
-  xlsx.write(row, 0, 'File', labelFormat, 'Information');
-  xlsx.write(row, 1, fileKey, valueFormat, 'Information');
+  writeCell(xlsx, row, 0, 'File', labelFormat, 'Information');
+  writeCell(xlsx, row, 1, fileKey, valueFormat, 'Information');
   row++;
   
-  xlsx.write(row, 0, 'Path', labelFormat, 'Information');
-  xlsx.write(row, 1, path, valueFormat, 'Information');
+  writeCell(xlsx, row, 0, 'Path', labelFormat, 'Information');
+  writeCell(xlsx, row, 1, path, valueFormat, 'Information');
   row++;
   
-  xlsx.write(row, 0, 'Type', labelFormat, 'Information');
-  xlsx.write(row, 1, String(node.type), valueFormat, 'Information');
+  writeCell(xlsx, row, 0, 'Type', labelFormat, 'Information');
+  writeCell(xlsx, row, 1, String(node.type), valueFormat, 'Information');
   row++;
   
   if (!isGroup && node.dtype) {
-    xlsx.write(row, 0, 'Data Type', labelFormat, 'Information');
-    xlsx.write(row, 1, formatDataType(node.dtype), valueFormat, 'Information');
+    writeCell(xlsx, row, 0, 'Data Type', labelFormat, 'Information');
+    writeCell(xlsx, row, 1, formatDataType(node.dtype, node.metadata, true), valueFormat, 'Information');
     row++;
   }
   
   if (node.shape && Array.isArray(node.shape)) {
-    xlsx.write(row, 0, 'Shape', labelFormat, 'Information');
-    xlsx.write(row, 1, node.shape.join(' × '), valueFormat, 'Information');
+    writeCell(xlsx, row, 0, 'Shape', labelFormat, 'Information');
+    writeCell(xlsx, row, 1, node.shape.join(' × '), valueFormat, 'Information');
     row++;
   }
   
-  xlsx.write(row, 0, 'Export Date', labelFormat, 'Information');
-  xlsx.write(row, 1, new Date().toISOString(), valueFormat, 'Information');
+  writeCell(xlsx, row, 0, 'Export Date', labelFormat, 'Information');
+  writeCell(xlsx, row, 1, new Date().toISOString(), valueFormat, 'Information');
 }
 
 
@@ -631,21 +704,21 @@ function writeDatasetAttributesSheet(xlsx, fmt, node) {
   const { headerFormat, labelFormat, valueFormat, titleFormat } = fmt;
   const attrs = getAllAttrs(node);
   
-  xlsx.write(0, 0, 'Attributes', titleFormat, 'Attributes');
-  xlsx.write(2, 0, 'Name', headerFormat, 'Attributes');
-  xlsx.write(2, 1, 'Value', headerFormat, 'Attributes');
+  writeCell(xlsx, 0, 0, 'Attributes', titleFormat, 'Attributes');
+  writeCell(xlsx, 2, 0, 'Name', headerFormat, 'Attributes');
+  writeCell(xlsx, 2, 1, 'Value', headerFormat, 'Attributes');
   xlsx.setColumn(0, 0, 25, null, {}, 'Attributes');
   xlsx.setColumn(1, 1, 60, null, {}, 'Attributes');
   
   let row = 3;
   for (const [key, value] of Object.entries(attrs)) {
-    xlsx.write(row, 0, key, labelFormat, 'Attributes');
-    xlsx.write(row, 1, attributeText(value), valueFormat, 'Attributes');
+    writeCell(xlsx, row, 0, key, labelFormat, 'Attributes');
+    writeCell(xlsx, row, 1, attributeText(value), valueFormat, 'Attributes');
     row++;
   }
   
   if (Object.keys(attrs).length === 0) {
-    xlsx.write(3, 0, '(No attributes)', valueFormat, 'Attributes');
+    writeCell(xlsx, 3, 0, '(No attributes)', valueFormat, 'Attributes');
   }
 }
 
@@ -670,6 +743,8 @@ function writeDatasetDataSheet(xlsx, fmt, { node, isGroup, file }) {
     data = datasetValues(node);
   } catch (e) {
     kvotWarn('Could not read data:', e);
+    writeCell(xlsx, 0, 0, 'Data', titleFormat, 'Data');
+    writeCell(xlsx, 1, 0, unreadText('They cannot be read', e), null, 'Data');
   }
   if (data === undefined) return;
 
@@ -682,7 +757,7 @@ function writeDatasetDataSheet(xlsx, fmt, { node, isGroup, file }) {
     fullData = [data];
   }
 
-  xlsx.write(0, 0, 'Data', titleFormat, 'Data');
+  writeCell(xlsx, 0, 0, 'Data', titleFormat, 'Data');
 
   const headerRow = indexHeaderRow(node);
 
@@ -717,16 +792,16 @@ function writeDatasetDataSheet(xlsx, fmt, { node, isGroup, file }) {
   // With the time beside it where there is a time point for each row
   const hasTimeColumn = timeData && timeData.length === numRows;
   const colOffset = hasTimeColumn ? 1 : 0;
-  if (hasTimeColumn) xlsx.write(2, 0, timeUnit ? `Time (${timeUnit})` : 'Time', headerFormat, 'Data');
-  headings.forEach((text, j) => xlsx.write(2, j + colOffset, text, headerFormat, 'Data'));
+  if (hasTimeColumn) writeCell(xlsx, 2, 0, timeUnit ? `Time (${timeUnit})` : 'Time', headerFormat, 'Data');
+  headings.forEach((text, j) => writeCell(xlsx, 2, j + colOffset, text, headerFormat, 'Data'));
 
   for (let i = 0; i < numRows; i++) {
-    if (hasTimeColumn) xlsx.write(3 + i, 0, timeData[i], null, 'Data');
+    if (hasTimeColumn) writeCell(xlsx, 3 + i, 0, timeData[i], null, 'Data');
     for (let j = 0; j < numCols; j++) {
       const idx = i * numCols + j;
       if (idx >= fullData.length) continue;
       const val = fullData[idx];
-      xlsx.write(3 + i, j + colOffset, typeof val === 'number' ? val : String(val), null, 'Data');
+      writeCell(xlsx, 3 + i, j + colOffset, typeof val === 'number' ? val : String(val), null, 'Data');
     }
   }
 
@@ -790,7 +865,7 @@ async function downloadDatasetAsExcel(datasetPath, datasetFileKey) {
 /**
  * An attribute's value as the text shown for it, in the panel's table and in
  * a workbook's cell: a list joined, a typed array cut at ten values, an
- * object as JSON and a BigInt narrowed.
+ * object as JSON, a whole number of 64 bits with all its digits.
  */
 function attributeText(value) {
   if (typeof value === 'string') return value;
@@ -801,7 +876,6 @@ function attributeText(value) {
     if (value.length !== undefined) return `[${Array.from(value).slice(0, 10).join(', ')}${value.length > 10 ? '...' : ''}]`;
     return JSON.stringify(value, PDFSampler.jsonReplacer);
   }
-  if (typeof value === 'bigint') return String(PDFSampler.toNumber(value));
   return String(value);
 }
 
@@ -911,6 +985,12 @@ function showMultipleGroupAttributes(items) {
       const section = document.createElement('div'); section.className = 'file-data-section';
       section.style.borderLeftColor = 'var(--color-kvot-accent)';
       section.appendChild(infoPathHeading(item.path, fileKey));
+      const otherKind = infoOfOtherKind(group, null);
+      if (otherKind) {
+        section.append(...otherKind);
+        frag.appendChild(section);
+        continue;
+      }
 
       let members = [];
       try { members = (FileService.keys(group) || []).filter(isVisibleGroupEndpoint); } catch (e) { ignoreFailure('showMultipleGroupAttributes', e); }
@@ -959,10 +1039,11 @@ function showMultipleDatasetAttributes(items) {
   header.textContent = `📊 ${normalizedItems.length} datasets selected`;
   frag.appendChild(header);
 
-  // A time chart needs one series with a /time to draw against; a value that
-  // does not vary over time is then drawn flat across it (createMultiDatasetChart).
+  // A time chart needs one series with time points to draw against (timePathFor);
+  // a value that does not vary over time is then drawn flat across it (createMultiDatasetChart).
   let anyTimeSeries = false;
   const combinedHistogramEntries = [];
+  const notOverTime = [];   // the parts of the panel of those that are neither
 
   // Pre-compute context arrays for buildTraceName
   const allPaths = normalizedItems.map(d => d.path);
@@ -981,21 +1062,26 @@ function showMultipleDatasetAttributes(items) {
     try {
       const dataset = FileService.get(file, path);
       if (!dataset) { frag.appendChild(fileSection); continue; }
+      const otherKind = infoOfOtherKind(dataset, getLinkInfo(file, path, dataset));
+      if (otherKind) {
+        fileSection.append(...otherKind);
+        frag.appendChild(fileSection);
+        continue;
+      }
 
       const isTimeDep = isTimeDependent(dataset);
-      if (isTimeDep && checkDatasetExistsInFile(file, '/time')) anyTimeSeries = true;
+      if (isTimeDep && checkDatasetExistsInFile(file, timePathFor(file, path))) anyTimeSeries = true;
 
-      fileSection.appendChild(infoSection('Type', String(dataset.type) + (isTimeDep ? ' ⏱️ (time-dependent)' : '')));
-
-      if (dataset.dtype) fileSection.appendChild(infoSection('Data Type', formatDataType(dataset.dtype)));
-      if (dataset.shape && Array.isArray(dataset.shape)) fileSection.appendChild(infoSection('Shape', dataset.shape.length === 0 ? 'Scalar' : dataset.shape.join(', ')));
+      fileSection.appendChild(infoFacts(dataset, { type: String(dataset.type) + (isTimeDep ? ' ⏱️ (time-dependent)' : '') }));
+      if (!isTimeDep && !constantValuesOf(dataset, getRootNIter(file))) notOverTime.push(fileSection);
 
       // Show Data Preview for a single value: a scalar, or a dataset of one element
       if (dataset.shape && Array.isArray(dataset.shape) && dataset.shape.reduce((n, d) => n * Number(d), 1) === 1) {
         try {
           const val = datasetValues(dataset);
-          if (val !== undefined) {
-            fileSection.appendChild(infoSection('Data Preview', String(PDFSampler.toNumber(val))));
+          if (val !== undefined && val !== null) {
+            const one = typeof val === 'object' && val.length !== undefined ? val[0] : val;
+            fileSection.appendChild(infoSection('Data Preview', singleValueText(dataset, one)));
           }
         } catch (e) { ignoreFailure('showMultipleDatasetAttributes', e); }
       }
@@ -1025,14 +1111,14 @@ function showMultipleDatasetAttributes(items) {
         const entryLabel = () => buildTraceName(path.split('/').pop(), path, fileKey, allPaths, allFileKeys);
         if (attrs.pdf) {
           const pdfEntries = collectPdfEntries(dataset, attrs, entryLabel(), { path, fileKey });
-          if (pdfEntries) combinedHistogramEntries.push(...pdfEntries);
+          if (pdfEntries) combinedHistogramEntries.push(...pdfEntries.map(e => ({ ...e, from: { fileKey, path } })));
         } else if (checkIsProbabilistic(dataset) && !isTimeDep) {
           // no PDF but probabilistic dataset – include raw values in combined entries
           try {
             const rawData = datasetValues(dataset);
             if (rawData !== undefined) {
               const flat = Array.isArray(rawData) ? rawData : Array.from(rawData);
-              combinedHistogramEntries.push({ label: entryLabel(), samples: flat.map(PDFSampler.toNumber), spec: null, deterministicValue: null });
+              combinedHistogramEntries.push({ label: entryLabel(), samples: flat.map(PDFSampler.toNumber), spec: null, deterministicValue: null, from: { fileKey, path } });
             }
           } catch (err) {
             kvotWarn('probabilistic collect error:', err);
@@ -1041,10 +1127,12 @@ function showMultipleDatasetAttributes(items) {
           // Numbers that are neither -- a vector, a matrix, an array of more
           // dimensions -- are drawn with the others selected: a histogram or
           // a scatter of each, matrices side by side (createPdfHistogram).
-          const preview = numericPreviewValues(dataset);
+          const preview = numericPreviewValues(dataset, (e) => {
+            fileSection.appendChild(infoSection('Values', `${unreadText('They cannot be read', e)} Not in the chart.`, 'link-info broken rb-prose'));
+          });
           if (preview) {
             combinedHistogramEntries.push({ label: entryLabel(), samples: preview.values, spec: null, deterministicValue: null,
-                                            matrix: preview.matrix, pages: preview.pages, vector: true });
+                                            matrix: preview.matrix, pages: preview.pages, vector: true, from: { fileKey, path } });
           }
         }
       } catch (err) { kvotWarn('PDF collect error:', err); }
@@ -1057,6 +1145,18 @@ function showMultipleDatasetAttributes(items) {
     }
 
     frag.appendChild(fileSection);
+  }
+
+  if (anyTimeSeries && notOverTime.length) {
+    // Said, not left to be missed in the chart
+    header.textContent += `, ${notOverTime.length} of them not in the chart`;
+    for (const section of notOverTime) {
+      const note = document.createElement('p');
+      note.className = 'rb-not-drawn';
+      note.textContent = 'Not in the chart: its file does not mark it as a series over time (time_dependent). '
+        + 'Selected without those that are, it is drawn by its values, and Line draws them against the time points.';
+      section.insertBefore(note, section.children[1] || null);
+    }
   }
 
   while (infoDiv.firstChild) infoDiv.removeChild(infoDiv.firstChild);
@@ -1072,8 +1172,7 @@ function showMultipleDatasetAttributes(items) {
                          vector: combinedHistogramEntries.every(e => e.vector),
                          matrix: combinedHistogramEntries.every(e => e.matrix) });
   } else {
-    document.getElementById('plotlyChartContainer').classList.remove('visible');
-    currentChartData = null;
+    showNoChart();
   }
 }
 

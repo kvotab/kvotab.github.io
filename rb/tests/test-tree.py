@@ -116,6 +116,10 @@ async def main():
             check('sample-a.h5 loads', await load_samples(page, ['sample-a.h5']), ['sample-a.h5'])
             await page.ev(HELPERS)
             await asyncio.sleep(1)
+            opened = await page.ev('__look()')
+            check('a file opened alone shows what is at its root',
+                  [r['path'] for r in opened], ['/', '/biosphere', '/geosphere', '/time'])
+            await page.ev("(async () => { __row('/', 'group').querySelector('.tree-toggle').click(); await __wait(600); })()")
             closed = await page.ev('__look()')
             check('a closed folder points ▶ and shows a closed icon',
                   (closed[0]['arrow'], closed[0]['openIcon']), (OPEN, False))
@@ -148,7 +152,9 @@ async def main():
                   [p for p, r in rows.items() if r['selectedLook']], [TOTAL])
             check('  and the guide along its members turns accent',
                   [p for p, r in rows.items() if r['membersAccent']], [TOTAL])
-            await page.ev(f"(async () => {{ __row({json.dumps(TOTAL)}, 'group').querySelector('.tree-toggle').click(); await __wait(600); }})()")
+            # (the arrow turns, and is waited for: on a machine at work its fifth of a second can take many)
+            await page.ev(f"""(async () => {{ const arrow = __row({json.dumps(TOTAL)}, 'group').querySelector('.tree-toggle'); arrow.click(); await __wait(600);
+              for (let i = 0; i < 50 && getComputedStyle(arrow).transform !== 'none'; i++) await __wait(100); }})()""")
             rows = {r['path']: r for r in await page.ev('__look()')}
             check('closing the selected group leaves it looking selected',
                   (rows[TOTAL]['selectedLook'], rows[TOTAL]['arrow'], rows[TOTAL]['openIcon']), (True, OPEN, False))

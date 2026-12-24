@@ -2,8 +2,9 @@
    THE FILES THAT ARE OPEN
 
    Which files are ticked and the tree's mode over them, a file ticked,
-   unticked or closed, the selection drawn again after the files change, and
-   how a file's bytes come in whatever brought them (BUFFER INGESTION, below).
+   unticked or closed, and how a file's bytes come in whatever brought them
+   (BUFFER INGESTION, below). What of the tree and the selection stays when
+   the files change is in rb-place.js.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
@@ -56,38 +57,16 @@ function isUnionMode() {
 }
 
 /**
- * Reset the tree mode toggle to "separated" and clear all selections.
- * Called whenever file tabs change (enable/disable, add/remove, reorder)
- * to avoid complex stale-state issues with intersect/union modes.
+ * Set the tree's mode buttons to a mode. The tree is not drawn: a click on a
+ * button does that (toggleTreeMode).
+ *
+ * @param {'separated'|'intersect'|'union'} mode
  */
-function resetTreeModeToSeparated() {
-  // Reset toggle button UI
-  const treeModeContainer = document.getElementById('treeModeContainer');
-  if (treeModeContainer) {
-    treeModeContainer.querySelectorAll('button').forEach(b =>
-      b.classList.toggle('active', b.dataset.value === 'separated')
-    );
-  }
-
-  // Clear cached intersect/union data
-  window._currentIntersectedPaths = null;
-  window._unionPathOwnership = null;
-
-  // Clear selection state
-  clearSelectionState();
-
-  // Reset right-hand panel
-  resetInfoPanel();
-  hideChart();
-
-  // Remove visual selection in tree
-  unmarkTreeSelection();
-
-  // Hide multi-select hint
-  const hint = document.getElementById('multiSelectHint');
-  if (hint) hint.style.display = 'none';
-
-  kvotTrace('[resetTreeModeToSeparated] tree mode reset to separated, selections cleared');
+function showTreeModeAs(mode) {
+  document.querySelectorAll('#treeModeContainer button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.value === mode);
+    b.setAttribute('aria-pressed', String(b.dataset.value === mode));
+  });
 }
 
 /**
@@ -133,8 +112,7 @@ function toggleFileState(fileName) {
     }
   } catch (e) { ignoreFailure('toggleFileState', e); }
 
-  // Always reset tree mode to separated and clear selections on any tab change.
-  // updateTabs() will handle the full reset.
+  // The numbers, the tree and the selection follow in updateTabs.
   scheduleUpdateTabs();
 }
 
@@ -161,22 +139,26 @@ function scheduleUpdateTabs(delay = UPDATE_TABS_DEBOUNCE_MS) {
 async function removeFile(fileName) {
   const wasEnabled = !!fileStates[fileName];
 
+  closeFileTree(fileName);
   releaseLoadedFile(fileName);
   delete fileStates[fileName];
   delete loadedFileBuffers[fileName];
   fileOrder = fileOrder.filter(k => k !== fileName);
+  // (with the last file goes the way the trees were put together)
+  if (!fileOrder.length) showTreeModeAs('separated');
   
   if (!wasEnabled) {
-    // Disabled file had no effect on the tree — just remove its tab element
-    // without resetting tree mode, selections, or triggering a tree rebuild.
+    // A file that is not ticked is in neither the tree nor the selection:
+    // only its box goes.
     try {
       const tab = document.querySelector(`.file-tab[data-file="${CSS.escape(fileName)}"]`);
       if (tab) tab.remove();
     } catch (e) { ignoreFailure('removeFile', e); }
+    comparisonFollowsFiles();
     return;
   }
 
-  // Enabled file removed — full reset via updateTabs()
+  // The tree and the selection without it
   updateTabs();
   
   if (getEnabledFiles().length === 0) {
@@ -185,74 +167,6 @@ async function removeFile(fileName) {
     showTreeStartNote();
   }
 }
-
-/**
- * Refresh the info panel and chart display after file selection changes.
- * Verifies the selected path still exists in the current tree file.
- * If the path no longer exists, clears the selection.
- * 
- * @returns {void}
- */
-function refreshInfoAndChart() {
-  if (!selectedDatasetPath) {
-    return;
-  }
-
-  // Use selectedFileKey if available, otherwise first enabled file
-  const checkFile = selectedFileKey || getTreeFile();
-  
-  // If the selected path no longer exists in the current file OR
-  // is excluded by the active intersected-path set, clear selection.
-  const intersected = window._currentIntersectedPaths || getIntersectedPaths();
-  if (!checkFile || !checkIfPathExistsInFile(checkFile, selectedDatasetPath) || (isIntersectMode() && intersected && !intersected.has(selectedDatasetPath))) {
-    // Clear selection if path doesn't exist or is outside the intersection
-    resetInfoPanel();
-    hideChart();
-    selectedDatasetPath = null;
-    selectedIsRadionuclidesGroup = false;
-    selectedFileKey = null;
-    selectedGroups = [];
-    unmarkTreeSelection();
-    return;
-  }
-
-  // Path exists, refresh display -- once what it reads is here, which for a
-  // lazy file just enabled may be nothing yet (rbPrepareSelection).
-  const payload = selectedIsRadionuclidesGroup && selectedGroups.length > 1
-    ? { mode: 'groups', items: selectedGroups.slice() }
-    : { mode: selectedIsRadionuclidesGroup ? 'group' : 'single', path: selectedDatasetPath };
-  let pending = null;
-  try { pending = rbPrepareSelection(payload); } catch (e) { kvotWarn('rbPrepareSelection failed', e); }
-  if (pending) {
-    pending.catch((e) => kvotWarn('rbPrepareSelection failed', e)).then(() => redrawSelection(checkFile));
-    return;
-  }
-  redrawSelection(checkFile);
-}
-
-/** The info panel and chart for the selection as it stands. */
-function redrawSelection(checkFile) {
-  if (selectedIsRadionuclidesGroup && selectedGroups.length > 1) {
-    showMultipleGroupAttributes(selectedGroups);
-  } else if (selectedIsRadionuclidesGroup) {
-    showNodeAttributes(selectedDatasetPath, true);
-    Promise.resolve().then(() => createRadionuclidesChart(selectedDatasetPath));
-  } else {
-    showNodeAttributes(selectedDatasetPath, false);
-    
-    try {
-      const file = loadedFiles[checkFile];
-      const dataset = FileService.get(file, selectedDatasetPath);
-      if (dataset && dataset.type.toLowerCase() === 'dataset' && isTimeDependent(dataset)) {
-        createPlotlyChart(selectedDatasetPath);
-      }
-    } catch (e) {
-      kvotWarn('Error checking if dataset is time-dependent:', e);
-    }
-  }
-}
-
-
 
 /* ==========================================================================
    BUFFER INGESTION
@@ -263,6 +177,35 @@ function redrawSelection(checkFile) {
    handle, and register the file. That sequence used to be copied at each call
    site; it lives here now so a new transport is a fetch plus one call.
    ========================================================================== */
+
+/**
+ * The files read past the end they give for themselves (raiseHdf5End), by the
+ * file as it is open: what each says, how long it is, and a copy of it that
+ * says so, null where the page does not have its bytes.
+ *
+ * @type {WeakMap<Object, {said: number, size: number, copy: (function(): Blob)|null}>}
+ */
+const _readPastEnd = new WeakMap();
+/** Of those, the ones opened just now, which the reader is still to be told of. @type {string[]} */
+let _readPastEndUntold = [];
+
+/** A file is open that was read past the end it gives for itself. */
+function noteReadPastEnd(fileKey, { said, size }, copy) {
+  _readPastEnd.set(loadedFiles[fileKey], { said, size, copy });
+  _readPastEndUntold.push(fileKey);
+}
+
+/** Tell the reader of the files just opened that say they end before they do, once they are all in. */
+function tellReadPastEnd() {
+  const names = _readPastEndUntold.filter(key => _readPastEnd.has(loadedFiles[key]));
+  _readPastEndUntold = [];
+  if (!names.length) return;
+  const { said, size } = _readPastEnd.get(loadedFiles[names[0]]);
+  notifyUser((names.length === 1
+    ? `${names[0]} says that it ends before it does: ${kvotFormatBytes(said)} of its ${kvotFormatBytes(size)}. All of it is read here`
+    : `${names.length} of the files say that they end before they do. All of each is read here`)
+    + ', but not by other programs: its own row in the tree tells more.');
+}
 
 /**
  * Mount an in-memory HDF5 file and register it under a display name.
@@ -293,12 +236,11 @@ async function ingestHdf5Buffer(fileName, buffer, context = 'ingestHdf5Buffer') 
 
   const h5Check = validateHdf5Buffer(buffer);
   if (!h5Check.ok) throw new Error(`${fileName}: ${h5Check.reason}`);
+  const pastEnd = raiseHdf5End(buffer, buffer.byteLength);
 
   await waitForH5Wasm();
   const { FS, File } = window.h5wasm;
   if (!FS || !File) throw new Error('h5wasm not ready');
-
-  loadedFileBuffers[fileName] = buffer;
 
   /*
     Writing the buffer into the h5wasm filesystem blocks the main thread for
@@ -309,15 +251,21 @@ async function ingestHdf5Buffer(fileName, buffer, context = 'ingestHdf5Buffer') 
 
   const internalName = `file_${Date.now()}_${Math.random().toString(36).substr(2, 9)}.h5`;
   FS.writeFile('/' + internalName, new Uint8Array(buffer));
-  const hf = new File('/' + internalName, 'r');
-
-  if (loadedFiles[fileName]) {
-    try { loadedFiles[fileName].close(); } catch (_) { ignoreFailure(context, _); }
+  let hf;
+  try {
+    hf = tellsDamage(new File('/' + internalName, 'r'));
+  } catch (err) {
+    FS.unlink('/' + internalName);
+    throw hdf5OpenError(fileName, err, buffer, buffer.byteLength);
   }
 
+  // The one it takes the place of, and the memory that held it
+  releaseLoadedFile(fileName);
   loadedFiles[fileName] = hf;
+  loadedFileBuffers[fileName] = buffer;
   fileStates[fileName] = true;
   if (!fileOrder.includes(fileName)) fileOrder.push(fileName);
+  if (pastEnd) noteReadPastEnd(fileName, pastEnd, () => new Blob([buffer], { type: 'application/x-hdf5' }));
 
   return fileName;
 }
@@ -374,6 +322,7 @@ async function showOpenedFiles(context, count = null) {
   else updateFileLoadTicker(count, count, 'Refreshing tree…');
   await updateTabs(true);
   hideFileLoadTicker();
+  tellReadPastEnd();
 }
 
 /**
@@ -386,7 +335,9 @@ async function showOpenedFiles(context, count = null) {
  */
 function hdf5FileNameFromUrl(parsed) {
   const parts = (parsed.pathname || '').split('/').filter(Boolean);
-  let name = parts.length > 0 ? decodeURIComponent(parts[parts.length - 1]) : '';
+  let name = parts.length > 0 ? parts[parts.length - 1] : '';
+  // (a % that is no escape, as in 100%.h5, leaves the name as it is written)
+  try { name = decodeURIComponent(name); } catch (e) { ignoreFailure('hdf5FileNameFromUrl', e); }
   if (parsed.protocol === 'blob:' || parsed.protocol === 'data:' || !name) {
     name = 'handoff.h5';
   }
@@ -445,10 +396,12 @@ async function readResponseWithProgress(response, onProgress) {
  * @param {string} url
  * @param {string} [context] - Label for failure reporting
  * @param {function(number, number|null): void} [onProgress] - (bytesRead, bytesTotal|null)
- * @returns {Promise<string>} The display name the file was registered under:
- *   for an assessment, its runs' names; empty when the reader chose none
+ * @param {Object|null} [headers]
+ * @param {{as?: string, reopen?: string[]}} [options] - What it is to be called, where that is not its name there; and see ingestFileBuffer
+ * @returns {Promise<string[]>} The display names the file was registered under:
+ *   for an assessment, its runs' names; none when the reader chose none
  */
-async function ingestHdf5FromUrl(url, context = 'ingestHdf5FromUrl', onProgress, headers = null) {
+async function ingestHdf5FromUrl(url, context = 'ingestHdf5FromUrl', onProgress, headers = null, { as = null, reopen = null } = {}) {
   let parsed;
   try {
     parsed = new URL(url, window.location.href);
@@ -460,12 +413,12 @@ async function ingestHdf5FromUrl(url, context = 'ingestHdf5FromUrl', onProgress,
     throw new Error(`Unsupported URL scheme "${parsed.protocol}".`);
   }
 
-  const fileName = hdf5FileNameFromUrl(parsed);
+  const fileName = as || hdf5FileNameFromUrl(parsed);
   // `headers` carries a credential when the caller built this URL itself --
   // see githubFetchPlan. Nothing here adds one to a URL it was merely handed.
   const response = await fetch(parsed.href, headers ? { headers } : undefined);
   if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
 
   const buffer = await readResponseWithProgress(response, onProgress);
-  return (await ingestFileBuffer(fileName, buffer, context)).join(', ');
+  return ingestFileBuffer(fileName, buffer, context, { reopen });
 }

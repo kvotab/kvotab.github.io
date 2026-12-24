@@ -310,11 +310,14 @@ async function toggleShowCI() {
   
   const showCI = document.getElementById('showCI')?.checked;
   const shouldShowLoader = !!showCI;
-  if (shouldShowLoader) {
-    showChartLoading(chartContainer, 'Calculating confidence interval...');
-    await yieldForPaint();
-  }
+  const overtaken = chartAsItIs();
   try {
+    if (shouldShowLoader) {
+      showChartLoading(chartContainer, 'Calculating confidence interval...');
+      await yieldForPaint();
+      // (a chart drawn since has its own band; unticked since, it is to have none)
+      if (overtaken() || !document.getElementById('showCI').checked) return;
+    }
     // Find existing CI band traces and remove them
     const existingCIIndices = [];
     plotDiv.data.forEach((trace, idx) => {
@@ -325,6 +328,7 @@ async function toggleShowCI() {
     
     if (existingCIIndices.length > 0) {
       await Plotly.deleteTraces(plotDiv, existingCIIndices);
+      if (overtaken()) return;
     }
     
     // If checkbox is now checked, add CI bands for all probabilistic traces
@@ -373,9 +377,9 @@ async function toggleShowCI() {
       }
     }
     // A band can reach past a log axis on auto range, or leave it too tall.
-    await snapLogRangeToDecades(plotDiv);
+    if (!overtaken()) await snapLogRangeToDecades(plotDiv);
   } finally {
-    if (shouldShowLoader) {
+    if (shouldShowLoader && !overtaken()) {
       hideChartLoading(chartContainer);
     }
   }
@@ -409,12 +413,14 @@ async function toggleShowSDOM() {
 
   const showSDOM = document.getElementById('showSDOM')?.checked;
   const shouldShowLoader = !!showSDOM;
-  if (shouldShowLoader) {
-    showChartLoading(chartContainer, 'Calculating SEM band...');
-    await yieldForPaint();
-  }
-
+  const overtaken = chartAsItIs();
   try {
+    if (shouldShowLoader) {
+      showChartLoading(chartContainer, 'Calculating SEM band...');
+      await yieldForPaint();
+      if (overtaken() || !document.getElementById('showSDOM').checked) return;
+    }
+
     const existingIndices = [];
     plotDiv.data.forEach((trace, idx) => {
       if (trace._isSDOMBand) {
@@ -423,6 +429,7 @@ async function toggleShowSDOM() {
     });
     if (existingIndices.length > 0) {
       await Plotly.deleteTraces(plotDiv, existingIndices);
+      if (overtaken()) return;
     }
 
     if (showSDOM) {
@@ -501,9 +508,9 @@ async function toggleShowSDOM() {
         await Plotly.addTraces(plotDiv, inAxisUnits(sdomTraces, chartExponents()));
       }
     }
-    await snapLogRangeToDecades(plotDiv);
+    if (!overtaken()) await snapLogRangeToDecades(plotDiv);
   } finally {
-    if (shouldShowLoader) {
+    if (shouldShowLoader && !overtaken()) {
       hideChartLoading(chartContainer);
     }
   }

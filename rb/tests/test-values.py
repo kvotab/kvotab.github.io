@@ -492,7 +492,7 @@ async def the_path_and_contents(page, how):
 UNITS = r"""(() => {
   const node = (shape, extra) => Object.assign({ shape, attrs: {}, path: '/t' }, extra || {});
   const g = (n, data) => { const v = valuesGrid(n, data, null); return { rows: v.rows, cols: v.cols, slices: v.slices, headings: v.headings, named: v.named, nested: v.nested }; };
-  const compound = valuesGrid(node([2], { metadata: { compound_type: { members: [{ name: 'id' }, { name: 'what' }] } } }), [[1, 'x'], [2, 'y']], null);
+  const compound = valuesGrid(node([2], { dtype: [['id', '<i'], ['what', 'S1']] }), [[1, 'x'], [2, 'y']], null);
   return {
     compound: [compound.rows, compound.cols, compound.headings, compound.cell(1, 1), compound.nested],
     mismatch: g(node([2, 3]), [1, 2, 3, 4, 5]),

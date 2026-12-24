@@ -199,10 +199,12 @@ function xmlNode(el, ctx, depth) {
  * refuses entities that expand past its limit, its guard against an entity
  * bomb, as "Maximum entity amplification factor exceeded" in Chrome 159 and as
  * "Entity too big" in the Chrome before it: a bomb in text, one in an
- * attribute value, or one entity referenced 50,000 times.
+ * attribute value, or one entity referenced 50,000 times. Safari has a limit
+ * and words of its own, "Entity reference expansion limit reached", and reads
+ * the last of the three.
  */
 const XML_OWN_WORDS = [
-  [/^(?:Maximum entity amplification factor exceeded|Entity too big)\b/,
+  [/^(?:Maximum entity amplification factor exceeded|Entity too big|Entity reference expansion limit reached)\b/,
     (at) => `${at}its entities expand to more text than the browser will read, a limit that guards against entity bombs`]
 ];
 

@@ -11,7 +11,16 @@ Serve the site and start Chrome with remote debugging:
     python3 resources/tests/serve.py 8765
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
       --headless=new --remote-debugging-port=9222 --no-first-run \
+      --disable-backgrounding-occluded-windows --disable-renderer-backgrounding \
+      --disable-features=MacWebContentsOcclusion,CalculateNativeWinOcclusion \
       --user-data-dir=/tmp/rbtest --disable-gpu about:blank
+
+The switches of the second and third line are for a Mac whose screen is locked.
+Without them Chrome goes by what can be seen of its window, and then takes a
+page in front for a hidden one: a timer of 20 ms takes a second and no frame is
+drawn, so that tests are slow, fail here and there, or get no answer. Or it does
+not tell a page that another tab is in front of it: `test-edge-cases.py` cannot
+look at a page out of view then, and says so.
 
 The size of Chrome's window does not matter: `open_page` in `driver.py` gives
 every page a 1400 × 1000 viewport. It used to matter. `test-axes.py` points the
@@ -25,6 +34,18 @@ does this for the tests' own `urlopen` calls too). On a Mac busy with other
 work a connection to the debugging port is now and then left unanswered for
 seconds, and a request with no time-out then waited 75 s and ended the test
 with "Operation timed out" while the page worked as it should.
+
+Tests run at the same time need a browser each, with a port and a profile folder
+of its own; the port is written in the tests, so a second set of them is a copy
+of this folder with the other port in it. In one browser they share what the
+page keeps there (axis presets, the full window, reference lines), and only the
+page in front is given frames: the others' charts come late, and their timers
+are held back. A page that another program opens in the same browser puts a
+test's page behind it just so; a test that then gets no answer from its page
+says which other pages are there. What a test that was stopped half way leaves
+behind does not spoil the next: `open_page` takes the reference lines, the open
+table and the comparison's choice out of the browser before the page begins. It
+waits until the page has loaded, however busy the computer is.
 
 Then, from this directory:
 
@@ -49,6 +70,29 @@ Three fields differ, and should: `load.two.files/lazy`, which says which way
 the files were read, and `file.toggle.remove/afterRemove/memfsBefore` and
 `memfsAfter`, which count files in h5wasm's in-memory filesystem, where a lazy
 file never is. Anything else that moves is a difference a reader would see.
+
+### In Safari's engine
+
+    python3 webkit.py            # where Chrome was, on its port
+    python3 test-keys.py         # as ever
+
+`webkit.py` takes Chrome's place: it listens where the debugging port would be,
+9222 or the port named after it, and does what these tests ask of that port with
+pages of WebKit, which nobody sees. `webkit-page.swift` holds them; it is built
+as `webkit.py` starts, which takes a Mac with Apple's command line tools. Presses,
+moves, keys and dropped files are events of the window the page is in, so what
+comes of them is the engine's own doing. That is how it was found that the right
+button ticks a file's box there while it opens its menu, that a style changed in
+the moment sizes are told counts as an error, which the page then told its reader
+of, and that its XML parser has words of its own for an entity bomb.
+
+It has no answer to requests that a test holds back or answers itself, to a tab
+behind another or one that a page opens, or to fingers, and prints what it was
+asked for in vain. So these need Chrome: `test-drive.py`; in `test-smui.py` what is
+sent to a second tab; in `test-edge-cases.py` the page out of view and h5wasm held
+back; in `test-layout.py`, `narrow`, the finger on the bar. In `test-source.py`,
+`recent` needs a browser that can keep a file's handle, and Safari gives a page
+none. All the others pass in both.
 
 ## What is covered
 
@@ -87,6 +131,8 @@ throwing handler is caught, and that the failure banner appears.
 `test-url.py` covers loading by URL: which host a GitHub address is rewritten
 to, and -- the check that matters -- that the token is attached only to a URL
 the loader built itself for api.github.com, never to one the reader pasted.
+It covers too what such a file is called: as its address reads, or as it is
+written where a % in it is no escape.
 
 `test-drive.py` covers the Google Drive button (`rb-drive.js`). A real
 sign-in needs the Google Cloud project named in `rb-drive-config.js` and a
@@ -131,20 +177,23 @@ Drive will not show the page is said and the rest still open; Cancel lets
 Drive's files go. Last, the dialog makes no offer to add the Data Browser to
 Drive's Open with menu: a grant of `drive.install` asked for by the page
 installs nothing, so that takes the Google Workspace Marketplace. The file
-with the 5 MB datasets is made in the test with h5py and numpy. 113 checks.
+with the 5 MB datasets is made in the test with h5py and numpy. 124 checks.
 RB_TEST_HTTP and RB_TEST_CDP choose other ports than 8765 and 9222.
 
     python3 test-drive.py
 
-`test-sample.py` covers the Sample Data dialog in every state, because the
-sample files are deliberately not committed — they were taken out so as not to
-publish them — and may come back later. A missing manifest means the same
-thing as an empty one, *no samples published*, and says so rather than showing
-`HTTP 404` as though the page were broken; with nothing listed the Load button
-is disabled rather than answering "Select at least one file"; a name whose file
-is not there yet is reported by name; and a manifest that is not JSON still
-counts as a fault. The manifest is stubbed by replacing `window.fetch`, so the
-test says nothing about what happens to be in `rb/data` when it runs.
+`test-sample.py` covers the Sample Data dialog. The page makes two runs of
+made-up numbers itself (`rb-example.js`), so there is always something to open;
+files published with the page are listed after them, not ticked. None are
+committed — they were taken out so as not to publish them — and they may come
+back later. A missing manifest means the same thing as an empty one and does
+not show `HTTP 404` as though the page were broken; a name whose file is not
+there yet is reported by name; and a manifest that is not JSON still counts as
+a fault, with the made-up runs there to open all the same. These say in their
+attributes that they describe nothing real, hold no value that is not a number,
+and are the same each time they are made. The manifest is stubbed by replacing
+`window.fetch`, so the test says nothing about what happens to be in `rb/data`
+when it runs.
 
     python3 test-sample.py
 
@@ -159,14 +208,19 @@ browser's own drag and drop, which CDP's mouse does not start); Delete or ×
 closes it and the keyboard goes to the next box, the one before, or Open.
 Open is a menu (a popover) of the ways in: under its button, the first way
 focused, ↓ to the next, shut by Escape, a click elsewhere or a way chosen. At
-the right end, ∅ ∩ ∪ for two files ticked or more, the ? that opens Help
-(`test-layout.py`), and the full window: no
+the right end, the ? that opens Help (`test-layout.py`) and the full window; and
+by the tree's heading, for two files ticked or more, ∅ ∩ ∪ and ≠
+(`test-compare.py`). In the full window: no
 site header or footer, the kvot mark going home and the light/dark switch
 beside the button, kept in `kvot.rb.full` and put on by the page's head
 before the first paint (a probe records the page when the parser inserts
 rb-tabs.js, before the page's script runs). With sixteen files the boxes wrap,
 and the kvot mark, Open and the right end stay on the first row. Last, a
-phone: the boxes scroll sideways with Open and the button in sight. Clicks and keys are CDP's.
+phone: the boxes scroll sideways with Open and the button in sight. While files
+are read a line beside Open says what is being done: on one line, with a ring
+that is seen to turn in either theme and, where it is known, how far it has come,
+over the boxes, none of which moves for it, and on a phone in their room. One
+file is not counted, several are. Clicks and keys are CDP's.
 
     python3 test-bar.py
 
@@ -243,6 +297,17 @@ four greens one degree of hue apart, which could not be told apart. The file is
 built in the page with h5wasm.
 
     python3 test-state-bands.py
+
+`test-line-colours.py` covers the lines' colours in the dark theme
+(rb-chart-axes.js). The colours of `NAMED_LINE_STYLES` are made for white paper:
+what stands off the dark plot by less than 3:1, Tc-99's navy among it, is drawn
+lighter there with its hue kept, just far enough, and black in the text's colour.
+Every other colour is left alone, no two colours of the table become one, and
+each finds its way back when the theme changes, on the lines, their bands and
+their realisations. The Python script and the Excel workbook have the table's own
+colours whatever the theme. 20 checks.
+
+    python3 test-line-colours.py
 
 `test-presets.py` covers the presets window itself, which the gear opens:
 it floats over the page rather than blocking it, and moves by its title bar.
@@ -477,7 +542,11 @@ union draw files: the first group's lines as its own chart draws them, the
 others' at half the width, named with the part of the path that tells them
 apart, and Show Ratio across two groups as across two files. With files
 combined it is not offered, ticked or not, since a thin line already means the
-other file there. Last, a group whose index list is Pathways, and one whose is
+other file there. The legend lists the lines in view, in whichever panel they
+are in view on that panel's own axes, and follows a zoom of a y axis alone. A
+line is in view as it is drawn, also where it only passes through from one time
+point to the next, as every line does in a chart zoomed to a time between two of
+them. A group whose index list is Pathways, and one whose is
 Exposed groups, must each draw a chart as a Repositories group does, in their
 own colours: until 2026-09-28 neither name was among the index lists a group
 chart is drawn for, and they drew nothing. The files are built in the page
@@ -495,7 +564,7 @@ the Total is drawn from it, with its CI band (its 5 % and 95 %) and SEM band
 A group without `_total_` keeps the sum of the lines, with no band, and neither
 `_total_` nor `_total_iterations_` is drawn as a line. Run against the page
 before the change, the five checks of the Total's bands and export fail. The
-file is built in the page with h5wasm. 12 checks.
+file is built in the page with h5wasm. 18 checks.
 
     python3 test-saved-total.py
 
@@ -512,7 +581,9 @@ dataset each line is drawn against; and that the selection saved as a file
 has both time datasets, each series on the scale of its own. It does so for
 the file in memory and for the file read lazily, where nothing may be read
 before it was loaded. On the code before, a dose was cut to the number of
-points of `/time` and drawn against them.
+points of `/time` and drawn against them. Last, what is selected together: of a
+file with no `/time` but its group's own, and of one whose realisations have a
+time each. A part runs alone when named: `memory`, `lazy`, `several`.
 
     python3 test-domain-time.py
 
@@ -541,7 +612,10 @@ deleted there. Driven with real key events: Enter saves, Escape and Cancel do
 not; the delete question opens over the presets window, and the Escape that
 closes it must not close the window too; a preset's name, which can come
 from an imported file, is shown as text. test-axes.py, which deletes presets
-along the way, answers the question by replacing `rbAskConfirm`.
+along the way, answers the question by replacing `rbAskConfirm`. And the
+keyboard in the page's dialogs: Tab goes round in one and does not leave it,
+past what is folded away in it; Escape closes it, and the keyboard is back
+where it was. A part runs alone when named: `questions`, `dialogs`.
 
     python3 test-ask.py
 
@@ -631,15 +705,26 @@ mark's three tones only, as polygons, and named for the page.
 `test-eas.py` covers Ecolego assessments (`rb-eas.js`): an `.eas` opens as a
 file for each run it keeps, an HDF5 file the page writes in memory in the shape
 it reads results in. The assessments are written by the test itself, as
-Ecolego 6 and Ecolego 5 wrote them -- a GUID-named result file per run or one
+Ecolego 6, 5 and 4 wrote them -- a GUID-named result file per run or one
 `results.dta`, the index lists named by the run or only by `model.xml`, the
-first index fastest or the last -- and every value written encodes its cell,
-time and realisation, so one read from the wrong place is a different number.
+first index fastest or the last, and for Ecolego 4 a `results.dta` that is an
+object as Java writes one, which `eas_fixtures.py` writes too -- and every value
+written encodes its cell, time and realisation, so one read from the wrong
+place is a different number. A run starts and ends where the assessment says,
+or, where it says nothing or 0 of both, at its first and last output time; an
+archived run that leaves out its unit of time has the model's. One in which
+nothing depends on time opens without a `/time`, its outputs one value each, or
+one per realisation, and says so. Java objects that lie are refused in words,
+and so is each of some thousands of copies of a result file cut short or
+changed in a few bytes, unless it still reads: none may hang the page or fail
+in the browser's own words.
 It drives the run chooser, reads the files back through the page's h5wasm,
 draws a group of nuclides and a probabilistic run, checks the Python export
 names the run as the HDF5 file it is saved as, opens one by address under a
 name that is not `.eas`, reads one again as VS Code does when it is rewritten
-on disk (the runs that were open, without asking), and refuses an assessment
+on disk (the runs that were open, without asking), and so by the ↻ of one
+opened from a place on the disk, both of two runs opened one after the other;
+chosen again, it asks which runs. It refuses an assessment
 without results, a cut-off archive and one that unpacks to more than it says.
 
     python3 test-eas.py
@@ -680,9 +765,11 @@ it takes away, the pointer to libxml2's own functions that ends one of them
 ("see xmlCtxtSetMaxAmplification"). One reason the page says in words of its
 own (rb-xml.js XML_OWN_WORDS), whatever the parser calls it: entities that
 expand past the parser's limit, as an entity bomb's do ("Maximum entity
-amplification factor exceeded" in Chrome 159, "Entity too big" before). The
+amplification factor exceeded" in Chrome 159, "Entity too big" before, "Entity
+reference expansion limit reached" in Safari). The
 test checks those words for a bomb in text, a bomb in an attribute value and
-one entity referenced 50,000 times.
+one entity referenced 50,000 times, which Safari's parser reads: then it is to
+be there whole.
 
     python3 test-json-xml.py
 
@@ -694,7 +781,10 @@ and its CSV began with an empty line. A column and a vector whose `index` is
 one name kept as a string must be headed by that name, not by its letters. A
 group of radionuclides must be drawn in a page given no frame
 (`requestAnimationFrame` stubbed) and in a tab behind another, both of which
-once drew nothing, and a group marked `time_dependent = 'true'`, lower case,
+once drew nothing. Behind another tab a page's timers are held back too, so
+there `setTimeout` is stubbed as well, and a file must open all the same, its
+tree be drawn and names in it be searched; what is waited for is asked from
+outside the page. A group marked `time_dependent = 'true'`, lower case,
 must be drawn as a group. A chart drawn in place of one over a background must
 take away that one's tooltip and its listeners, and taking it away must not
 make one on a page that has drawn no chart. A group whose rows could not
@@ -703,9 +793,11 @@ group's rows at once are both answered when the rows are there. A union of
 the files' trees that works out no paths must keep none as its filter (the
 page never asks for one below two files, so the test asks by hand). Two
 MAT-files, figures, JSON or XML files are told apart in a legend without their
-ending, and the page's words about the files it opens must not call them all
-HDF5. Last, it opens a file while the h5wasm script is held back eight seconds
-(the file waits for it) and while the script cannot be fetched (the file is
+ending, by the words that differ in their names and never by a number alone,
+and the page's words about the files it opens must not call them all
+HDF5. Last, it opens a file while the h5wasm script is held back, for eight
+seconds after the file was asked for (it waits for the script), and while the
+script cannot be fetched (the file is
 refused at once, saying why), by holding the script's request in Chrome.
 
     python3 test-edge-cases.py
@@ -755,7 +847,9 @@ name with it, a capital is its letter, and a space typed while a name is
 typed is of the name and selects nothing. The cursor does not go to a row a
 search hides, and Right on an open group with nothing in it stays on it. Enter or Space selects the cursor's row as a click does, and
 with Ctrl as a Ctrl+click does. Moving the cursor selects nothing, which the
-test checks by the selection and the chart staying as they were. Shift+F10
+test checks by the selection and the chart staying as they were. A
+file read again has its tree drawn as it was, the cursor on the row it was on.
+Shift+F10
 opens the row's menu under the row, and so does a menu asked of the tree
 itself with no button pressed, which is how a screen reader's own command
 asks; the ring is 2 px wide; a press of the mouse moves the cursor and
@@ -777,7 +871,7 @@ wait. Before it waited, four checks failed once on a page with nothing
 changed, while three test pages ran at once on a machine at work: the four
 that fail when Close every group below is not pressed. That the menu came
 after the press is the likely reason and was not seen. A part runs alone when
-named: `keys`, `many`. 87 checks.
+named: `keys`, `many`. 89 checks.
 
     python3 test-keys.py
 
@@ -812,10 +906,178 @@ and kept for the next visit. Under 720 px of window the tree is above the
 panel and the bar sets its height. On a phone's window nothing
 is wider than the window, a width kept from a wide window is no height, the
 search field is 16 px, a finger drags the bar, and Help is as wide as the
-window. What is saved or copied goes to stand-ins. A part runs alone when
-named: `help`, `chart`, `bars`, `narrow`. 74 checks.
+window. The title of the y axis stands beside the axis's numbers, however long
+they are, and a picture that cannot be made is said, the chart with its own
+ground again. The legend is beside a chart's lines where that leaves them 240
+pixels of its width, and else under them, just below the name of the axis
+however high it is and at most half the chart: for a group, for one of forty
+nuclides and for a preview, and again when the window is made wide and narrow.
+The chart's buttons all fit a phone's width, and the workbook and the Python
+script have the legend at the right with room for it, whatever the page has.
+The panel's own scroll bar stands beside what it scrolls, and the chart is as
+wide, and not drawn again, when there is nothing to scroll.
+What is saved or copied goes to stand-ins. A part runs alone when
+named: `help`, `chart`, `bars`, `narrow`, `legend`. 90 checks.
 
     python3 test-layout.py
+
+`test-place.py` covers the reader's place while the files change (`rb-place.js`).
+A file opened, ticked, moved, read again or closed changes that file's tree and
+leaves the others as they were: their groups open, the rows in view in view, the
+selection and its chart not drawn again. A file read again has its selection
+drawn from what it holds now, on the axes the chart had. ∅, ∩ and ∪ keep what is
+open and selected as far as the new tree has it, a file unticked and ticked
+again leaves the mode as it was, and files that share nothing are shown apart. A
+row is marked selected by its path and its file. A search stays in its box and
+is looked for in the new tree; put away, it leaves no arrow drawn open over a
+closed group, and nothing hidden in the tree of a file unticked meanwhile. Parts:
+`apart`, `modes`, `search`. 55 checks.
+
+    python3 test-place.py
+
+`test-selection.py` covers what `rb-selection.js` adds to a click. Shift with a
+click selects the datasets in view from the row chosen last to this one, or the
+groups that draw a chart where both are groups, and with Ctrl adds them: at most
+a hundred. Shift with the tree's keys draws the range out, marked at once and
+drawn when the keys rest. The two arrows by the tree's heading, and Alt with an
+arrow key, go back to the selection before and forward again, with the axes its
+chart was left with, past what an unticked file holds, its rows brought into
+view. The keys are taken with no step left too: Alt+← is the browser's own way
+off the page. Parts: `range`, `keys`, `steps`. 70 checks.
+
+    python3 test-selection.py
+
+`test-source.py` covers where the open files came from (`rb-source.js`) and the
+list of those opened before (`rb-recent.js`). Where the browser gives a handle
+to a file: two of one name are open side by side, the same one chosen again is
+read again, one that has changed on the disk is marked with ↻ and read again
+with its selection kept, and one half written or gone is said. Without handles,
+as in Safari and Firefox, the reader is asked which of two of one name it is.
+Files and folders are really dropped on the page (CDP's
+`Input.dispatchDragEvent`), and a folder's files are listed to choose among. The
+list of files opened before is kept over a reload, and an address with a token
+in it is never on it. A link names a file and what is to be selected in it. And
+what a right-click on a file's box offers, which leaves its tick as it was. The
+files with a handle are in the browser's private file system
+(`navigator.storage.getDirectory`), whose handles are the real thing: they
+change, and can be taken away. Parts: `disk`, `asked`, `drop`, `recent`,
+`address`, `menu`. 74 checks.
+
+    python3 test-source.py
+
+`test-compare.py` covers the comparison of two files, or two groups
+(`rb-compare.js`), which ≠ by the tree's heading opens. Two small files hold
+every kind of difference, each worked out by hand: another value, a value missing
+in one, another size, another type, a group in one and a dataset in the other,
+what one of them has alone, attributes. The lists are read back with their order,
+their filter and their limit. Series whose times differ are held against each
+other by the straight lines between their points, over the times in both, with a
+step and a gap in them; years are not held against seconds. Two files read lazily
+are read only once that is asked for, and give the same lists; a comparison is
+stopped half way; a file is closed, or read again, while one goes on. A name in a
+list is gone to with the trees apart and in each merged tree. Copy, CSV and the
+Excel workbook have every digit, and text that looks like a formula as text.
+Parts: `values`, `lines`, `large`, `follow`, `panel`, `files`. 95 checks.
+
+    python3 test-compare.py
+
+`test-lines.py` covers the table of the lines under a time chart
+(`rb-lines.js`): each line's peak and its time, its value at a time, its share of
+the total and its integral, worked out by hand for a small file, over all times
+and over those in view, with a prefix, on a log axis with a time of 0, in panels
+of different units and with two files. The time that was typed is the same time
+where the axis gets a prefix and in a chart whose file counts in thousands of
+years, and is let go in one that counts in days. Then its order, a time typed or
+clicked in the chart, a line hidden in the legend, a name gone to, and the table
+copied and saved with every digit and open again on the next visit. A table too wide for
+its place has a bar, and what follows is under it from the first: in Safari's
+engine it lay over the bar until the next press. A band and a realisation
+dotted over a mean are no lines of it. Parts: `numbers`, `table`.
+53 checks.
+
+    python3 test-lines.py
+
+`test-reflines.py` covers the reference lines (`rb-reflines.js`), a dose limit or
+a time: made, changed, put off and taken away in the axes' window and from the
+chart's menu, in the unit of an axis whatever prefix it or another chart has, and
+kept for the next visit. The unit chosen for the next one stays chosen, and where
+none can be made the window says why. The axes on auto range take them in with room for the
+name, and a zoomed one stays; a value a log axis has no place for is not drawn;
+with panels each is in the panel of its unit. The Excel workbook has them as
+series, the Python script draws them (it is run with matplotlib), the picture
+shows them, and the table of the lines gives the peaks in per cent of them.
+Parts: `window`, `axes`, `exports`. Needs h5py, numpy and matplotlib.
+83 checks.
+
+    python3 test-reflines.py
+
+`test-preview.py` covers what the preview of values that do not vary over time is
+drawn against (`rb-chart-against.js`): as a line or a scatter, a vector against
+its file's time points without being asked, against another vector of its group or
+of one above it, or against its place; a matrix by its columns or its rows, and as
+a heatmap one with more of them than a browser's picture has dots a side; two
+files each against its own; and the same of a file read lazily, whose values come
+later. The choice is kept for what is selected next. Series selected together
+with values that are not drawn: the chart says what is left out. And a chart
+overtaken by another selection while it is prepared is not drawn over it. Parts:
+`vectors`, `several`, `matrix`, `lazy`, `note`, `late`. 64 checks.
+
+    python3 test-preview.py
+
+`test-odd-files.py` covers what a file seldom has, and what cannot be opened at
+all, with `fixtures/odd.h5` and `fixtures/unclosed.h5`. A dataset of each kind HDF5
+has, what the tree and the panel call it, and its values: 16-bit numbers,
+enumerations by their names, compounds, 64-bit integers, lists, bytes, datasets
+that hold nothing. Soft links, to a group, to a dataset, to nothing and back to
+where they are, and one to another file: in the tree, the panel, the search and
+the merged trees. The same as CSV and as an Excel workbook, where text that looks
+like a formula is text. The kinds and the links also in the file read a piece at a
+time, as a large one is. And files cut short, still being written, damaged, empty
+and of another kind, a MATLAB 7.3 file among them: refused in words, whichever way
+they come, with the others opened all the same. Parts: `types`, `links`,
+`exports`, `broken`. 78 checks.
+
+    python3 test-odd-files.py
+
+`test-damaged.py` covers files that open and are not whole: what HDF5 cannot
+open, list or read is said to be so in the tree, the panel, the chart and its
+Excel export, the merged trees, the comparison and a selection that is saved, and
+is never shown as an empty group, a list that is short or values that are not
+there. A chart whose time points are lost is not drawn over others. A file that
+says it ends before it does is read whole, and a mended copy of it is the file as
+it was. Compression that no reader knows is not called damage, and a decompressor
+that could not be fetched is asked for again. A large file that is changed or
+removed on the disk while it is open is said to be, once, and what was read of it
+stays, and what could not be read again is not called damaged; a group that could
+not be fetched is fetched when it is opened again. Of sound files nothing of the
+kind is said, and the three readers -- the page's, the large files' and the
+extension's -- hear HDF5 by the same code. Each is done with the file in memory
+and read a piece at a time. Parts: `read`, `chart`, `end`, `merged`, `compare`,
+`send`, `compressed`, `reach`, `quiet`. 185 checks.
+
+    python3 test-damaged.py
+
+`test-mat.py` covers MAT-files (`rb-mat.js`, in `resources/js/`), which open as an
+HDF5 file the page writes in memory: a variable of each kind MATLAB saves, from
+the three files MATLAB wrote and from files the test writes in both byte orders,
+and damaged and hostile ones, the 7.3 file with one thing in it spoiled among them;
+and the preview drawn of a vector and a matrix. 115 checks.
+
+    python3 test-mat.py
+
+`test-group-attrs.py` covers result files that keep the attributes their datasets
+share (`time_dependent`, `probabilistic`, `unit`, `columns`) on the group alone.
+One session is run on the same results written both ways, each in memory and
+lazily, and all four must come out the same.
+
+    python3 test-group-attrs.py
+
+`test-pdf-exact.py` covers distributions that carry the state of their random
+generator: the page draws the numbers the Python code draws, to the bit where only
+arithmetic is between, and within 1e-14 elsewhere. `fixtures/pdf-exact.json` holds
+what numpy and scipy drew.
+
+    python3 test-pdf-exact.py
 
 The extension in `rb-vscode/` also runs `characterise.py`'s steps, inside
 VS Code (`rb-vscode/test/characterise-vscode.py` imports them), which is why
@@ -835,9 +1097,16 @@ same way, and `test-constants.py` its three files. `test-eas.py` writes its
 Ecolego assessments in Python, into a temporary folder, with `eas_fixtures.py`,
 which the VS Code extension's `test-vscode.py` uses too.
 
-The one exception is `fixtures/lzf.h5` (26 KB, made-up values), which h5wasm
+The exceptions: `fixtures/lzf.h5` (26 KB, made-up values), which h5wasm
 cannot write: writing LZF needs the very plugin `test-lazy.py` checks is
-fetched. `fixtures/make-lzf.py` makes it again with h5py. The files MATLAB
+fetched. `fixtures/make-lzf.py` makes it again with h5py. `fixtures/odd.h5` and
+`fixtures/unclosed.h5` (`make-odd.py`, h5py again, made-up values) hold more
+that h5wasm does not write, 16-bit numbers and enumerations among it, and the
+mark of a file whose program is still running. `fixtures/whole.h5` is a sound file
+and `fixtures/damage.json` which of its bytes to change, and to what, for each kind
+of damage (`make-damaged.py`, made-up values; it looks for the places itself, so a
+file made anew has its own): `damaged()` in `driver.py` gives a test the bytes of
+the file so spoiled. The files MATLAB
 wrote are the others: `matlab-v4/v7/v73.mat` (`mat_fixtures.m`) and the six
 `figure-*.fig` (`fig_fixtures.m`), made-up values all, written once with MATLAB
 R2023a; `test-fig.py` checks that no figure keeps a home folder.

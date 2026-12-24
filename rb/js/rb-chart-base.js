@@ -36,7 +36,26 @@ const CHART_YAXIS_EXPONENT = {
  * (createBaseLayout): a builder widens its own for the names in its legend.
  * @constant {Object}
  */
-const CHART_MARGIN_WITH_LEGEND = Object.freeze({ t: 25, r: 150,  b: 60 });
+const CHART_MARGIN_WITH_LEGEND = Object.freeze({ t: 25, r: 150, b: 60, l: 80 });
+
+/**
+ * The name of a y axis keeps this far from the numbers beside it, however
+ * long they are: with automargin the margin on the left grows for them.
+ * Given as a template, so that a title can go on being its text alone.
+ */
+const CHART_TITLE_STANDOFF = Object.freeze({ layout: { yaxis: { title: { standoff: 8 } } } });
+
+/**
+ * A name from a file in a chart's text: what it has of Plotly's own mark-up
+ * (<b>, <br>) and of a hover label's places for values (%{x}) is shown as it
+ * is written. Not escapeHtml: Plotly does not know &quot;.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function chartText(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/%\{/g, '%&#123;');
+}
 
 /**
  * Return the CSS panel-background colour for Plotly chart backgrounds.
@@ -168,56 +187,52 @@ function populateBackgroundSelector(options, selectedValue) {
 }
 
 /**
- * Compute a compact diff label showing only the parts of secondName
- * that differ from firstName, with '...' replacing matching segments
- * longer than 3 characters. Short matching runs (1-3 chars) are kept.
- * Example: firstName='results_case1.h5', secondName='results_case2.h5'
- *          returns '...2'
+ * What tells one of several files from the others in a legend: the words of
+ * its name, without its ending, that are not the same in all of them.
  *
- * @param {string} firstName - The primary/reference filename
- * @param {string} secondName - The secondary filename to diff
- * @returns {string} Compact diff string
+ *   results_case1.h5, results_case2.h5                   case1, case2
+ *   site_old_long_name_A.h5, site_newer_long_name_B.h5   old…A, newer…B
+ *   run_1.h5, run_2.h5                                   run_1, run_2
+ *   results.h5, results (2).h5                           results, results (2)
+ *   results.h5, results.mat                              results.h5, results.mat
+ *
+ * @param {string} fileKey
+ * @param {string[]} files - All of them, this one among them or not
+ * @returns {string}
  */
-function filenameDiff(firstName, secondName) {
-  // Compared without the ending that says what kind of file each is
-  const a = fileStem(firstName);
-  const b = fileStem(secondName);
-  
-  // Build runs of same/diff segments
-  const runs = []; // { same: bool, text: string (from b) }
-  let i = 0;
-  const len = Math.max(a.length, b.length);
-  while (i < len) {
-    const ca = i < a.length ? a[i] : '';
-    const cb = i < b.length ? b[i] : '';
-    const same = (ca === cb);
-    let text = cb;
-    let j = i + 1;
-    while (j < len) {
-      const na = j < a.length ? a[j] : '';
-      const nb = j < b.length ? b[j] : '';
-      if ((na === nb) !== same) break;
-      text += nb;
-      j++;
-    }
-    runs.push({ same, text });
-    i = j;
-  }
-  
-  // Build result: replace matching runs > 3 chars with '...'
-  let result = '';
-  for (const run of runs) {
-    if (run.same) {
-      result += run.text.length > 3 ? '...' : run.text;
-    } else {
-      result += run.text;
-    }
-  }
-  
-  // If result equals the stripped second name, files are identical
-  if (result === b) return secondName;
-  
-  return result;
+function fileTag(fileKey, files) {
+  const all = [...new Set([...files, fileKey])];
+  const stems = all.map(fileStem);
+  const mine = all.indexOf(fileKey);
+  if (all.length < 2) return stems[mine];
+  if (stems.indexOf(stems[mine]) !== stems.lastIndexOf(stems[mine])) return fileKey;
+
+  // Each word with what parts it from the one before: 'a_b-c' is a, _b, -c
+  const words = stems.map(stem => stem.match(/[_\-. ]*[^_\-. ]+|[_\-. ]+$/g) || ['']);
+  const shortest = Math.min(...words.map(w => w.length));
+  const alike = (word) => words.every(w => word(w) === word(words[0]));
+  let head = 0;
+  while (head < shortest && alike(w => w[head])) head++;
+  let tail = 0;
+  while (tail < shortest - head && alike(w => w[w.length - 1 - tail])) tail++;
+  // A word before it stays where one would have none of its own, or a number alone
+  const left = (w) => w.slice(head, w.length - tail).join('');
+  while (head > 0 && words.some(w => !/\p{L}/u.test(left(w)) || /^ ?\(/.test(left(w)))) head--;
+
+  let tag = '';
+  let same = '';
+  const flush = () => { tag += same.length > 3 ? '…' : same; same = ''; };
+  const aligned = words.every(w => w.length === words[0].length);
+  words[mine].slice(head, words[mine].length - tail).forEach((word, i) => {
+    // (words alike in the middle are left out where every name has as many;
+    // the one kept before the others is not of those)
+    if (aligned && tag && alike(w => w[head + i])) { same += word; return; }
+    flush();
+    // (what parts it from the words left out goes with them)
+    tag += tag.endsWith('…') || !tag ? word.replace(/^[_\-. ]+/, '') : word;
+  });
+  flush();
+  return tag || stems[mine];
 }
 
 /**
@@ -228,8 +243,8 @@ function filenameDiff(firstName, secondName) {
  * 2. If other items in the selection share the same leaf name from a
  *    different HDF5 path, walk up the hierarchy and include the minimum
  *    number of trailing path segments needed to make each name unique.
- * 3. If multiple files are involved, append a compact file-diff suffix
- *    (via filenameDiff) so every file gets a short, distinguishing tag.
+ * 3. If multiple files are involved, append what tells the file from the
+ *    others (fileTag).
  *
  * @param {string} datasetName - Leaf name (path.split('/').pop())
  * @param {string} path        - Full HDF5 path to the dataset
@@ -265,14 +280,7 @@ function buildTraceName(datasetName, path, fileKey, allPaths, allFileKeys) {
     name = thisSegments.slice(-depth).join('/');
   }
 
-  // File disambiguation – append compact diff when multiple files are shown
-  const uniqueFiles = [...new Set(allFileKeys)];
-  if (uniqueFiles.length > 1) {
-    // Pick a reference that is *different* from the current file so the
-    // diff highlights what is unique about this file.
-    const ref = (fileKey === uniqueFiles[0]) ? uniqueFiles[1] : uniqueFiles[0];
-    name += ' (' + filenameDiff(ref, fileKey) + ')';
-  }
+  if (new Set(allFileKeys).size > 1) name += ` (${fileTag(fileKey, allFileKeys)})`;
 
   return name;
 }
@@ -310,6 +318,23 @@ function captureAxisState() {
     yType: yaxis.type,
     exp: chartExponents()
   };
+}
+
+/**
+ * The axes the next chart is to have, where it is the chart of the same
+ * selection drawn again because its files changed (settleSelection). Set
+ * with every selection (applySelection), so that no other chart takes them.
+ */
+let _axesToKeep = null;
+
+/**
+ * @param {Object|null} [given] - The axes the caller has for the chart
+ * @returns {Object|null} Those, or the ones kept for it; a chart takes them once
+ */
+function axesToKeep(given) {
+  const axes = given || _axesToKeep;
+  _axesToKeep = null;
+  return axes;
 }
 
 /**
@@ -412,8 +437,10 @@ function createBaseLayout({ xAxisTitle, yAxisTitle, xScale = 'linear', yScale = 
     xaxis: axis(xAxisTitle, xScale),
     yaxis: {
       ...axis(yAxisTitle, yScale, { rangemode: yScale === 'linear' ? 'tozero' : undefined }),
-      ...CHART_YAXIS_EXPONENT
+      ...CHART_YAXIS_EXPONENT,
+      automargin: 'left'
     },
+    template: CHART_TITLE_STANDOFF,
     hovermode: 'closest',
     showlegend: true,
     legend: { ...CHART_LEGEND_CONFIG, font: { color: textColor } },
@@ -477,12 +504,106 @@ new MutationObserver((mutations) => {
   }
 }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
+/** How many times a chart has been begun, or taken away. */
+let _chartsBegun = 0;
+/** What the one begun last leaves out, since it cannot be read (leftOutOfChart). */
+let _leftOut = [];
+
+/**
+ * A chart is begun, or taken away: whatever was still being prepared or drawn
+ * is overtaken. A group's chart is prepared in steps, with a frame painted
+ * between them, and a selection made meanwhile was drawn over by it.
+ *
+ * @returns {function(): boolean} Whether this one has been overtaken since
+ */
+function chartBegins() {
+  _chartsBegun++;
+  _leftOut = [];
+  sayLeftOut();
+  return chartAsItIs();
+}
+
+/**
+ * What the chart begun last cannot read and leaves out, for its preparation
+ * to add to: one that is overtaken goes on adding to its own.
+ *
+ * @returns {{what: string, path: string, fileKey: string, why: string, rest?: boolean}[]}
+ *   what: 'dataset'; 'list', what a group holds, or with `rest` what else than
+ *   can be listed; or 'time', the time points of what is drawn of a file: `why`
+ *   is '' where the file has none (whyUnread)
+ */
+function leftOutOfChart() {
+  return _leftOut;
+}
+
+/**
+ * What a chart leaves out in words, or why there is no chart.
+ *
+ * @param {Object[]} list - leftOutOfChart's
+ * @param {Object[]} [traces] - The lines drawn
+ * @returns {string} '' where nothing is left out
+ */
+function leftOutText(list, traces = []) {
+  if (!list.length) return '';
+  const several = new Set([...list, ...traces.map(t => ({ fileKey: t._fileKey }))].map(it => it.fileKey).filter(Boolean)).size > 1;
+  const inFile = (it) => (several ? ` in ${it.fileKey}` : '');
+  const which = traces.length ? ', which' : '';
+  const leaf = (path) => path.split('/').pop() || path;
+  // A dataset by its name, or with its group's where the chart is of more groups than one
+  const groups = new Set([...list.filter(it => it.what === 'dataset').map(it => it.path), ...traces.map(t => t._path).filter(Boolean)].map(rbLazyDirname));
+  const named = (path) => (groups.size > 1 ? path.split('/').slice(-2).join('/') : leaf(path));
+  const clauses = [];
+  const alike = new Map();   // the datasets left out for the same reason are named together
+  for (const it of list) {
+    if (it.what === 'list') clauses.push(`${it.rest ? 'what else' : 'what'} ${leaf(it.path)}${inFile(it)} holds${which} cannot be listed: ${it.why}`);
+    else if (it.what === 'time' && traces.length) clauses.push(`${it.fileKey}, ${it.why ? `whose time points (${it.path}) cannot be read: ${it.why}` : `which has no time points (${it.path})`}`);
+    else if (it.what === 'time') clauses.push(it.why ? `the time points (${it.path})${inFile(it)} cannot be read: ${it.why}` : `${several ? it.fileKey : 'the file'} has no time points (${it.path})`);
+    else if (alike.has(it.why)) alike.get(it.why).push(it);
+    else alike.set(it.why, [it]);
+  }
+  for (const [why, items] of alike) {
+    const alone = new Set(items.map(it => `${named(it.path)}|${it.fileKey}`)).size === items.length;
+    const names = items.map(it => `${alone ? named(it.path) : it.path}${inFile(it)}`);
+    const shown = names.length > 8 ? [...names.slice(0, 7), `${names.length - 7} more`] : names;
+    clauses.unshift(`${shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0]}${which} cannot be read: ${why}`);
+  }
+  return `${traces.length ? 'Not in the chart' : 'No chart'}: ${clauses.join('; ')}.`
+    + (traces.some(t => t._summed) ? ' The Total is the sum of the others.' : '');
+}
+
+/** The note above the chart of what it leaves out, or of why there is none; without any, none. */
+function sayLeftOut(list = [], traces = []) {
+  const note = document.getElementById('chartLeftOut');
+  if (!note) return;
+  note.textContent = leftOutText(list, traces);
+  note.hidden = !list.length;
+}
+
+/** For what is added to the chart there is, in steps. @returns {function(): boolean} Whether another has taken its place since */
+function chartAsItIs() {
+  const number = _chartsBegun;
+  return () => number !== _chartsBegun;
+}
+
+/** What is selected has no chart: the last one goes, and its switches stay as they are for the next. */
+function showNoChart() {
+  chartBegins();
+  document.getElementById('plotlyChartContainer').classList.remove('visible');
+  currentPdfHistogram = false;
+  currentPdfHistogramData = null;
+  currentChartData = null;
+  _presetPanelSync();
+  refreshLinesTable();
+}
+
 /**
  * Hide the chart container and clear chart data
  */
 function hideChart() {
+  chartBegins();
   const container = document.getElementById('plotlyChartContainer');
   if (container) container.classList.remove('visible');
+  hideChartLoading(container);
   // The controls as a time chart has them (the data preview may have hidden them)
   showTimeChartControls();
   clearBackgroundOverlayTooltip();
@@ -494,6 +615,13 @@ function hideChart() {
   populateBackgroundSelector([{ value: '__none__', label: 'No background' }], '__none__');
   setIterationSelectorVisible(false);
   _presetPanelSync();   // no chart for the presets window to show
+  refreshLinesTable();   // nor lines for their table
+}
+
+/** There is nothing to draw of what is selected: no chart, and a note of why, where it is that it cannot be read. */
+function hideChartSaying(leftOut = leftOutOfChart()) {
+  hideChart();
+  sayLeftOut(leftOut);
 }
 
 /**
@@ -556,6 +684,92 @@ function assignLegendRanks(traces) {
   }
 }
 
+/* ── where the legend stands ──────────────────────────────────────────────
+
+   Beside the lines, at their right; and under them where that would leave them
+   too little, as on a phone, whose chart was a strip of a hundred pixels with
+   its legend beside it. Under them the legend's place is a share of the plot's
+   height, which the legend's own height takes from: it is settled once both are
+   known (settleLegend). Plotly lets it take half the chart, and scrolls it from
+   there.
+*/
+
+/** The least of a chart's width its lines have, in px. */
+const LINES_LEAST_WIDTH = 240;
+/** With the legend under them: the margin at the lines' right, and what the x axis's numbers and name take, in px. */
+const UNDER_RIGHT = 14, UNDER_AXIS = 58;
+
+/** Of the chart on screen: its margin at the right with the legend beside the lines, the room that takes, and whether it is under them. */
+const _legendPlace = { right: 0, room: 0, under: false };
+
+/** Whether the legend beside the lines leaves them too little of a chart so wide. */
+function legendGoesUnder(width) {
+  return width > 0 && width - CHART_MARGIN_WITH_LEGEND.l - _legendPlace.room < LINES_LEAST_WIDTH;
+}
+
+/** What puts the legend under the lines, or beside them, as Plotly.relayout takes it. */
+function legendMove(under) {
+  const { x, y, yanchor } = CHART_LEGEND_CONFIG;
+  return under
+    ? { 'margin.r': UNDER_RIGHT, 'legend.orientation': 'h', 'legend.x': 0, 'legend.y': -0.2, 'legend.yanchor': 'top' }
+    : { 'margin.r': _legendPlace.right, 'legend.orientation': 'v', 'legend.x': x, 'legend.y': y, 'legend.yanchor': yanchor };
+}
+
+/**
+ * A chart is about to be drawn, with its legend beside the lines in its
+ * layout: that is changed where they are to have the width.
+ *
+ * @param {Object} layout - Plotly layout, with a margin and a legend
+ */
+function placeLegend(layout) {
+  _legendPlace.right = layout.margin.r;
+  _legendPlace.room = Math.max(layout.margin.r, CHART_MARGIN_WITH_LEGEND.r);
+  _legendPlace.under = layout.showlegend !== false && legendGoesUnder(document.getElementById('plotlyChart').clientWidth);
+  if (!_legendPlace.under) return;
+  for (const [key, value] of Object.entries(legendMove(true))) {
+    const [part, name] = key.split('.');
+    layout[part] = { ...layout[part], [name]: value };
+  }
+}
+
+/** The chart is drawn: a legend under the lines is put just below the x axis's name, now and whenever it is drawn again. */
+function legendFollows(plotDiv) {
+  settleLegend(plotDiv);
+  onPlotEvent(plotDiv, 'plotly_afterplot', 'legend', () => settleLegend(plotDiv));
+}
+
+function settleLegend(plotDiv) {
+  const { legend, height, margin, _size } = plotDiv._fullLayout || {};
+  if (!_legendPlace.under || !legend || !legend._effHeight) return;
+  const y = -UNDER_AXIS / Math.max(60, height - margin.t - UNDER_AXIS - legend._effHeight);
+  if (Math.abs(y - legend.y) * _size.h > 3) Plotly.relayout(plotDiv, { 'legend.y': y });
+}
+
+/** The chart's box has another size: the chart is drawn for it, the legend where there is room for it now. */
+function chartHasNewSize(plotDiv) {
+  const under = plotDiv.layout.showlegend !== false && legendGoesUnder(plotDiv.clientWidth);
+  if (under === _legendPlace.under) {
+    Plotly.Plots.resize(plotDiv);
+    return;
+  }
+  _legendPlace.under = under;
+  Plotly.relayout(plotDiv, { ...legendMove(under), autosize: true });
+}
+
+/**
+ * The chart's size and its margin at the right as they are with the legend
+ * beside the lines: what is made from the chart, a workbook or a script, has
+ * it there.
+ *
+ * @param {Object} fl - The chart's _fullLayout
+ * @returns {{width: number, height: number, right: number}} px
+ */
+function sizeWithLegendBeside(fl) {
+  const width = fl.width || 960, height = fl.height || 500, margin = fl.margin || {};
+  if (!_legendPlace.under) return { width, height, right: margin.r || CHART_MARGIN_WITH_LEGEND.r };
+  return { width: width - margin.r + _legendPlace.room, height: height - (fl._size.b - margin.b), right: _legendPlace.room };
+}
+
 /**
  * Draw a time chart: the traces in the layout, beside the controls a time
  * chart has. Once Plotly has drawn it the legend, the presets' follow-up and
@@ -585,14 +799,21 @@ function renderChart(traces, layout, kept, { name = 'chart', afterRender } = {})
   if (dynamicLegendEnabled) {
     assignLegendRanks(traces);
   }
+  const lines = referenceShapes(kept.axisUnits, { x: layout.xaxis.type, y: layout.yaxis.type }, traces);
+  if (lines.length) layout.shapes = [...(layout.shapes || []), ...lines];
 
   currentChartData = { traces, layout, ...kept };
   if (container) {
     container.classList.add('visible');
   }
+  placeLegend(layout);
+  sayLeftOut(_leftOut, traces);
 
+  const overtaken = chartAsItIs();
   Plotly.newPlot('plotlyChart', traces, layout, config).then(() => {
+    if (overtaken()) return;   // the one that took its place is set up when it is drawn
     const pDiv = document.getElementById('plotlyChart');
+    legendFollows(pDiv);
     setupDynamicLegend(pDiv);
     setupPresetRelayoutSync(pDiv);
     refreshDynamicLegend();
@@ -600,6 +821,7 @@ function renderChart(traces, layout, kept, { name = 'chart', afterRender } = {})
     if (typeof afterRender === 'function') {
       afterRender(pDiv);
     }
+    linesTableFollows(pDiv);
     hideChartLoading(container);
   });
 }

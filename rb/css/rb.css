@@ -116,9 +116,9 @@
       height) and centres what it holds, so on one row they line up as before.
     */
     .rb-bar {
-      display: flex;
-      align-items: flex-start;
-      gap: 8px;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: start;
       flex: none;
       min-height: 30px;
       /* The panels' 16px either side (.container), so the bar's ends are
@@ -127,6 +127,7 @@
     }
 
     .rb-files {
+      grid-area: 1 / 2;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -148,7 +149,8 @@
     }
     /* The hint stands before Open at the right end, so that it reads on into
        the button: "No files open: drop them on the page, or [Open]". */
-    .rb-bar:has(.file-tab) .rb-files-hint {
+    .rb-bar:has(.file-tab) .rb-files-hint,
+    .file-load-ticker:not([hidden]) + .rb-bar-end .rb-files-hint {
       display: none;
     }
 
@@ -237,7 +239,26 @@
       background: var(--color-hover-bg);
       color: var(--color-text-primary);
     }
+    /* It has changed on the disk since it was read (rb-source.js) */
+    .file-tab-again {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border: 0;
+      border-radius: 10px;
+      background: var(--color-kvot-bright);
+      color: var(--color-kvot-background);
+      cursor: pointer;
+    }
+    .file-tab-again:hover {
+      filter: brightness(1.12);
+    }
     .file-tab-check:focus-visible,
+    .file-tab-again:focus-visible,
     .file-tab-close:focus-visible {
       outline: 2px solid var(--accent-line);
       outline-offset: 1px;
@@ -271,6 +292,11 @@
       padding-bottom: 4px;
     }
 
+    .file-tab-tooltip-facts {
+      font-size: 11.5px;
+      color: var(--color-text-muted);
+      overflow-wrap: anywhere;
+    }
     .file-tab-tooltip-info {
       color: var(--color-text-primary);
     }
@@ -421,15 +447,110 @@
       margin: 4px 6px;
       background: var(--color-panel-border);
     }
+    /* The files opened before, in the menu and under the empty tree (rb-recent.js) */
+    .rb-menu-recent {
+      max-width: min(30rem, calc(100vw - 20px));
+    }
+    .rb-menu-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .rb-menu-head {
+      padding: 4px 10px 2px;
+      font-size: 11px;
+      color: var(--color-text-muted);
+    }
+    .rb-recent {
+      margin-top: 16px;
+      overflow-y: auto;
+    }
+    #tree:has(+ .rb-recent:not([hidden])) {
+      flex: none;
+    }
+    .rb-recent[hidden] {
+      display: none;
+    }
+    .rb-recent h4 {
+      margin: 0 0 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--color-text-secondary);
+    }
+    .rb-recent ul {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .rb-recent li {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      padding: 5px 0;
+      border-top: 1px solid var(--color-panel-border);
+    }
+    .rb-recent-open {
+      justify-self: start;
+      max-width: 100%;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--color-kvot-primary);
+      font: inherit;
+      font-size: 13px;
+      text-align: left;
+      overflow-wrap: anywhere;
+      text-decoration: underline dotted;
+      text-underline-offset: 2px;
+      cursor: pointer;
+    }
+    [data-theme="dark"] .rb-recent-open {
+      color: var(--color-kvot-bright);
+    }
+    .rb-recent-facts {
+      grid-row: 2;
+      font-size: 11px;
+      color: var(--color-text-muted);
+    }
+    .rb-recent-example {
+      margin: 0;
+      padding-top: 8px;
+      font-size: 13px;
+      color: var(--color-text-muted);
+    }
+    .rb-recent ul + .rb-recent-example {
+      border-top: 1px solid var(--color-panel-border);
+    }
+    .rb-recent-forget {
+      grid-row: 1 / span 2;
+      grid-column: 2;
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border: 0;
+      border-radius: 5px;
+      background: none;
+      color: var(--color-text-muted);
+      font: 15px/1 var(--font-sans);
+      cursor: pointer;
+    }
+    .rb-recent-forget:hover {
+      background: var(--color-hover-bg);
+      color: var(--color-text-primary);
+    }
+    .rb-recent button:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 1px;
+    }
 
     /* The right end: with no file open the hint, then Open, and the full
        window's buttons, 4px apart as icons are, Open 8px from either side. */
     .rb-bar-end {
+      grid-area: 1 / 3;
       display: flex;
       align-items: center;
       gap: 4px;
-      flex: none;
-      margin-left: auto;
+      margin-left: 8px;
     }
     .rb-bar-end > .rb-files-hint,
     .rb-bar-end > .rb-open {
@@ -456,15 +577,11 @@
       outline: 2px solid var(--accent-line);
       outline-offset: -2px;
     }
-    .rb-bar .file-load-ticker {
-      height: 28px;
-      margin-left: 0;
-    }
     .rb-homelink {
-      flex: none;
+      grid-area: 1 / 1;
       align-items: center;
       height: 28px;
-      margin-right: 2px;
+      margin-right: 10px;
     }
     .rb-homelink img {
       display: block;
@@ -502,8 +619,10 @@
     /* A phone: the boxes in one row that scrolls sideways, with the right
        end, Open and the full window's buttons, always in sight. */
     @media (max-width: 600px) {
-      .rb-bar { gap: 6px; padding: 8px 8px 0; }
-      .rb-files { flex: 0 1 auto; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-height: none; }
+      .rb-bar { padding: 8px 8px 0; }
+      .rb-homelink { margin-right: 8px; }
+      .rb-bar-end { margin-left: 6px; }
+      .rb-files { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-height: none; }
       .file-tab { max-width: 170px; }
       .rb-files-hint { display: none; }
     }
@@ -561,6 +680,9 @@
       width: 460px;
       max-width: 92vw;
       box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+    }
+    .url-dialog:focus {
+      outline: none;
     }
     .url-dialog h3 {
       margin: 0 0 6px;
@@ -653,6 +775,20 @@
     }
     .vscode-steps li + li {
       margin-top: 6px;
+    }
+    /* At the right of the chart's controls: what gives the chart in another form,
+       and its axes; one under the other where there is no room for both. */
+    .preset-bar {
+      margin-left: auto;
+      display: inline-flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px 4px;
+    }
+    .preset-bar > span {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
     }
     /* The chart's Python button, and its dialog: wide, the code scrolling inside it. */
     .chart-controls .python-btn {
@@ -782,11 +918,10 @@
       font-size: 13px;
       word-break: break-all;
     }
-    .sample-data-empty {
-      padding: 16px;
-      text-align: center;
-      color: var(--color-text-muted, #888);
-      font-size: 13px;
+    .sample-data-item label .rb-ask-detail {
+      display: block;
+      margin-top: 2px;
+      word-break: normal;
     }
     /* rbAskChoices: the sample-data list, a line of detail under each name,
        and the box that ticks them all set off from the rest. */
@@ -878,8 +1013,9 @@
     .container { 
       display: flex; 
       gap: 4px;
-      /* 10px under the files bar (.rb-bar), which has the 16px either side. */
-      padding: 10px 16px 16px;
+      /* 10px under the files bar (.rb-bar), which has the 16px either side,
+         and clear of the site's footer, which lies over the page's end. */
+      padding: 10px 16px max(16px, calc(var(--footer-height) + 8px));
       flex: 1;
       overflow: hidden;
     }
@@ -950,6 +1086,25 @@
       display: flex;
       flex-direction: column;
     }
+    /* Its bar (8px, section 17) stands in the panel's padding, 4px from what it
+       scrolls and from the panel's edge, and its place is kept when there is
+       nothing to scroll: what is in the panel is as wide either way, and the
+       chart is not drawn again for it. (`scrollbar-gutter: stable` would say
+       just that, but Safari keeps the system's 17px then, not these 8.) Not
+       where bars take no room, as a phone's, nor in a narrow window's smaller
+       padding. */
+    @supports selector(::-webkit-scrollbar) {
+      @media (pointer: fine) and (min-width: 721px) {
+        .right-panel-content {
+          margin-right: -12px;
+          padding-right: 4px;
+          overflow-y: scroll;
+        }
+        .right-panel-content::-webkit-scrollbar-track:disabled {
+          background: none;
+        }
+      }
+    }
 
     /* ==========================================================================
        7. TREE VIEW (File Structure)
@@ -970,6 +1125,8 @@
       cursor: pointer;
       border-radius: 4px;
       transition: all 0.15s ease;
+      /* (Safari knows only its own: a Shift+click would mark the names) */
+      -webkit-user-select: none;
       user-select: none;
       color: var(--color-text-primary);
     }
@@ -996,18 +1153,19 @@
       padding-left: 5px;
     }
     
-    /* Tree Item - Dataset Type */
-    .tree-item.dataset { 
+    /* Tree Item - Dataset Type, and what else opens nothing: a link that leads
+       nowhere or to another file, an object that cannot be read */
+    .tree-item:not(.group) {
       color: var(--color-text-secondary);
       font-size: 12px;
     }
     
-    .tree-item.dataset:hover { 
+    .tree-item:not(.group):hover {
       background: var(--color-hover-bg); 
       color: var(--color-text-primary);
     }
     
-    .tree-item.dataset.selected { 
+    .tree-item:not(.group).selected {
       background: var(--color-selected-bg); 
       color: var(--color-selected-text);
       font-weight: 500;
@@ -1139,6 +1297,14 @@
       -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'/%3E%3Cpolyline points='15 3 21 3 21 9'/%3E%3Cline x1='10' y1='14' x2='21' y2='3'/%3E%3C/svg%3E");
       mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'/%3E%3Cpolyline points='15 3 21 3 21 9'/%3E%3Cline x1='10' y1='14' x2='21' y2='3'/%3E%3C/svg%3E");
     }
+    .tree-icon.damaged::before {
+      background: #cc4444;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3 L22 20 H2 Z'/%3E%3Cline x1='12' y1='10' x2='12' y2='14.5'/%3E%3Cline x1='12' y1='17.2' x2='12' y2='17.3'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3 L22 20 H2 Z'/%3E%3Cline x1='12' y1='10' x2='12' y2='14.5'/%3E%3Cline x1='12' y1='17.2' x2='12' y2='17.3'/%3E%3C/svg%3E");
+    }
+    .tree-item.damaged .tree-meta {
+      color: var(--accent-text);
+    }
     .tree-item.broken-link {
       opacity: 0.6;
     }
@@ -1160,7 +1326,7 @@
       font-size: 12px;
     }
     .tree-note.failed {
-      color: red;
+      color: var(--accent-text);
     }
 
     /* Link info in info panel */
@@ -1238,6 +1404,44 @@
       margin: 0;
     }
 
+    /* Back to the selection before and forward again (rb-selection.js), after
+       the heading's words, once there is somewhere to go. */
+    .step-buttons {
+      display: inline-flex;
+      gap: 2px;
+      flex: none;
+      margin-right: auto;
+    }
+    .step-buttons[hidden] {
+      display: none;
+    }
+    .step-buttons button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 22px;
+      padding: 0;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--color-text-secondary);
+      cursor: pointer;
+    }
+    .step-buttons button:hover {
+      background: var(--color-hover-bg);
+      color: var(--color-text-primary);
+    }
+    .step-buttons button:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: -2px;
+    }
+    .step-buttons button[aria-disabled="true"] {
+      opacity: 0.35;
+      background: transparent;
+      cursor: default;
+    }
+
     /* A pill of the height of lin/log's in the chart's controls (22px), its
        signs drawn in rb.html: the same strokes in 12px squares. */
     .tree-mode-toggle {
@@ -1298,6 +1502,10 @@
 
     .tree-mode-toggle button:focus {
       outline: none;
+    }
+    .tree-mode-toggle button:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: -2px;
     }
 
     .tree-mode-toggle button:hover {
@@ -1421,6 +1629,21 @@
     /* ==========================================================================
        9. CHART & VISUALIZATION
        ========================================================================== */
+    /* What the chart leaves out since it cannot be read, or why there is none (sayLeftOut) */
+    .chart-left-out {
+      margin: 0 0 12px;
+      padding: 6px 12px;
+      border-left: 3px solid #cc4444;
+      background: var(--color-panel-bg);
+      color: var(--color-text-primary);
+      font-size: 13px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+    .chart-left-out[hidden] {
+      display: none;
+    }
+
     #plotlyChartContainer {
       position: relative;
       margin-bottom: 16px;
@@ -1805,12 +2028,16 @@
       background: var(--color-panel-border);
       color: var(--color-text-primary);
     }
+    .preset-panel-body {
+      min-height: 0;
+      padding: 12px 14px 12px;
+      overflow-y: auto;
+    }
     .preset-panel-fields {
       min-width: 0;
       margin: 0;
-      padding: 12px 14px 4px;
+      padding: 0;
       border: 0;
-      overflow-y: auto;
     }
     .preset-locked-note {
       display: none;
@@ -2114,6 +2341,64 @@
       font-size: 11px;
       color: var(--color-text-muted);
     }
+    /* The reference lines: a row each, changed where it stands, and one that makes another */
+    .ref-row {
+      display: grid;
+      grid-template-columns: 16px 104px minmax(76px, 132px) minmax(0, 1fr) 26px;
+      gap: 6px 8px;
+      align-items: center;
+      margin: 0 0 6px;
+      padding: 0;
+      border: 0;
+      min-width: 0;
+    }
+    .ref-add {
+      grid-template-columns: 16px 104px minmax(76px, 132px) minmax(0, 1fr) auto;
+      margin-bottom: 0;
+    }
+    .ref-row input[type="checkbox"] {
+      margin: 0;
+      accent-color: var(--color-kvot-accent);
+    }
+    .ref-row input[type="text"],
+    .ref-row select {
+      box-sizing: border-box;
+      width: 100%;
+      min-width: 0;
+      padding: 4px 6px;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 5px;
+      background: var(--color-panel-bg);
+      color: var(--color-text-primary);
+      font: inherit;
+      font-size: 12px;
+    }
+    .ref-row input[type="text"]::placeholder {
+      color: var(--color-text-muted);
+    }
+    .ref-row input[type="text"]:focus,
+    .ref-row select:focus {
+      outline: none;
+      border-color: var(--color-kvot-accent);
+      box-shadow: 0 0 0 2px rgba(187, 108, 93, 0.22);
+    }
+    .ref-value {
+      font-variant-numeric: tabular-nums;
+    }
+    .ref-unit {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+    /* A line this chart has no axis for */
+    .ref-row.is-elsewhere {
+      opacity: 0.6;
+    }
+    .ref-add:disabled {
+      opacity: 0.5;
+    }
     .preset-panel-footer {
       display: flex;
       align-items: center;
@@ -2122,7 +2407,8 @@
       border-top: 1px solid var(--color-panel-border);
     }
     /* The gear, while its window is open */
-    .preset-bar .preset-icon-btn.active {
+    .preset-bar .preset-icon-btn.active,
+    .preset-bar .python-btn[aria-pressed="true"] {
       box-shadow: inset 0 0 0 2px var(--color-kvot-accent);
     }
 
@@ -2226,6 +2512,41 @@
       border: 1px solid var(--color-panel-border);
     }
     
+    /* What a node is, in one line: type, data type and shape (rb-info.js infoFacts) */
+    .rb-facts {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 4px 22px;
+      margin: -4px 0 14px;
+    }
+    .rb-facts .info-section {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+      min-width: 0;
+      margin: 0;
+    }
+    .rb-facts .info-label {
+      flex: none;
+      margin: 0;
+    }
+    .rb-facts .info-content {
+      max-height: none;
+      padding: 0;
+      border: 0;
+      background: none;
+      word-break: normal;
+      overflow-wrap: anywhere;
+    }
+    /* A dataset selected with others that the chart of them does not have */
+    .rb-not-drawn {
+      margin: -2px 0 12px;
+      color: var(--color-text-secondary);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
     .file-data-section {
       margin-bottom: 12px;
       padding: 12px;
@@ -2306,26 +2627,77 @@
       font-style: italic; 
     }
 
-    /* File load ticker shown next to file tabs while files/tree are being processed */
+    /* What is being done while files are read and the tree is drawn, beside
+       Open: over the files' boxes where they reach so far, which keep their
+       places under it. In the bar's row with them it pushed boxes onto another
+       row, and the page down; on a phone it left them no width at all. */
     .file-load-ticker {
-      display: inline-flex;
+      grid-area: 1 / 2;
+      justify-self: end;
+      z-index: 1;
+      display: flex;
       align-items: center;
       gap: 8px;
-      margin-left: 12px;
+      box-sizing: border-box;
+      max-width: min(480px, 100%);
+      height: 28px;
+      padding-left: 8px;
+      background: var(--bg-primary);
       font-size: 13px;
+      white-space: nowrap;
       color: var(--color-text-muted);
+      pointer-events: none;
+    }
+    .file-load-ticker[hidden] { display: none; }
+    .file-load-ticker .ticker-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .file-load-ticker .spinner {
-      width: 12px;
-      height: 12px;
-      border: 2px solid rgba(0,0,0,0.12);
+      flex: none;
+      box-sizing: border-box;
+      width: 14px;
+      height: 14px;
+      border: 2px solid var(--color-panel-border);
       border-top-color: var(--color-kvot-accent);
       border-radius: 50%;
       animation: file-load-spin 0.9s linear infinite;
     }
     @keyframes file-load-spin { to { transform: rotate(360deg); } }
-    [data-theme="dark"] .file-load-ticker .spinner { border: 2px solid rgba(255,255,255,0.12); }
-    .file-load-ticker[hidden] { display: none !important; }
+    /* How far it is, where that is known */
+    .file-load-ticker .ticker-progress {
+      flex: none;
+      width: 120px;
+      height: 6px;
+      border-radius: 6px;
+      background: var(--color-panel-border);
+      overflow: hidden;
+    }
+    .file-load-ticker .ticker-progress[hidden] { display: none; }
+    .file-load-ticker .ticker-progress-bar {
+      display: block;
+      width: 0;
+      height: 100%;
+      background: var(--color-kvot-accent);
+      transition: width 220ms linear;
+    }
+    /* A phone: across the boxes' room, how far under the words */
+    @media (max-width: 600px) {
+      .file-load-ticker {
+        position: relative;
+        justify-self: stretch;
+        max-width: none;
+        padding-left: 0;
+      }
+      .file-load-ticker .ticker-progress {
+        position: absolute;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        width: auto;
+        height: 3px;
+      }
+    }
 
     /* small inline spinner used inside the tree for fast feedback */
     .tree-inline-spinner {
@@ -2340,27 +2712,26 @@
       margin-left: 6px;
     }
 
-    /* determinate progress bar inside the ticker */
-
     /* File badges (small colored dots showing which files contain a node) */
     /* A group that cannot be opened keeps its toggle's full column, hidden. It
        was 12px wide, which put its icon 8px left of the folders beside it. */
     .tree-toggle.no-toggle { visibility: hidden; }
-    .file-load-ticker .ticker-progress { width: 160px; height: 6px; background: rgba(0,0,0,0.06); border-radius: 6px; overflow: hidden; }
-    .file-load-ticker .ticker-progress-bar { height: 100%; width: 0%; background: var(--color-kvot-accent); transition: width 220ms linear; }
 
-/* cancel button shown inside the inline file-load ticker for long tree recalculations */
-.file-load-ticker .ticker-cancel {
-  background: transparent;
-  border: 0;
-  color: var(--color-kvot-accent);
-  font-size: 12px;
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: 4px;
-  display: none;
-}
-.file-load-ticker .ticker-cancel:hover { background: rgba(0,0,0,0.06); }
+    /* Cancel, in the ticker while the tree is worked out */
+    .file-load-ticker .ticker-cancel {
+      flex: none;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: none;
+      color: var(--color-kvot-accent);
+      font-size: 12px;
+      cursor: pointer;
+      pointer-events: auto;
+    }
+    .file-load-ticker .ticker-cancel:hover { background: var(--color-hover-bg); }
 
 
 
@@ -2421,7 +2792,12 @@
       -webkit-mask-image: var(--ico-copy);
       mask-image: var(--ico-copy);
     }
+    .rb-ico-table {
+      -webkit-mask-image: var(--ico-table);
+      mask-image: var(--ico-table);
+    }
     :root {
+      --ico-table: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='16' rx='2'/%3E%3Cpath d='M3 10h18'/%3E%3Cpath d='M9 10v10'/%3E%3C/svg%3E");
       --ico-copy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='11' height='11' rx='2'/%3E%3Cpath d='M5 15V6a2 2 0 0 1 2-2h9'/%3E%3C/svg%3E");
       --ico-cloud: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='7.5' cy='14.5' r='4.5'/%3E%3Ccircle cx='12.5' cy='11' r='6'/%3E%3Ccircle cx='17.5' cy='14.5' r='4.5'/%3E%3Crect x='7.5' y='14' width='10' height='5'/%3E%3C/svg%3E");
       --ico-code: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 7l-5 5 5 5'/%3E%3Cpath d='M16 7l5 5-5 5'/%3E%3Cpath d='M13.5 5l-3 14'/%3E%3C/svg%3E");
@@ -2948,6 +3324,98 @@
       color: var(--color-text-muted);
     }
 
+    /* A time chart's lines, under it (rb-lines.js): the table above with a
+       line's colour and name for its row's head, and heads that order it */
+    .rb-lines {
+      margin: 2px 0 22px;
+    }
+    .rb-lines[hidden] {
+      display: none;
+    }
+    .rb-lines .rb-values-label {
+      margin-bottom: 6px;
+    }
+    /* A place for the bar under a table that is too wide, there when it is not:
+       one that comes with the table is told to what follows too late in Safari,
+       which then lay over the bar and moved away under the first press. */
+    @supports selector(::-webkit-scrollbar) {
+      @media (pointer: fine) {
+        .rb-lines .rb-values-box {
+          overflow-x: scroll;
+        }
+        .rb-lines .rb-values-box::-webkit-scrollbar-track:horizontal:disabled {
+          background: none;
+        }
+      }
+    }
+    .rb-lines-table {
+      width: 100%;
+    }
+    .rb-lines-table thead th:first-child {
+      left: 0;
+      z-index: 3;
+      text-align: left;
+      border-right: 1px solid var(--color-panel-border);
+    }
+    .rb-lines-table tbody th {
+      text-align: left;
+      color: var(--color-text-primary);
+    }
+    .rb-lines-table tbody tr:hover > *,
+    .rb-lines-table tbody tr.lit > * {
+      background: var(--color-selected-bg);
+    }
+    .rb-lines-swatch {
+      display: inline-block;
+      width: 22px;
+      margin-right: 9px;
+      vertical-align: middle;
+    }
+    .rb-lines-sort {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+    .rb-lines-sort:hover {
+      color: var(--accent-text);
+    }
+    .rb-lines-sort:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 2px;
+    }
+    /* (its place kept in every head, so that nothing moves when the order changes) */
+    .rb-lines-sort::after {
+      content: '';
+      display: inline-block;
+      width: 0.9em;
+      text-align: right;
+    }
+    [aria-sort="descending"] > .rb-lines-sort::after {
+      content: '▾';
+    }
+    [aria-sort="ascending"] > .rb-lines-sort::after {
+      content: '▴';
+    }
+    .rb-lines-at {
+      font-size: 11.5px;
+      color: var(--color-text-secondary);
+    }
+    .rb-lines-at input {
+      width: 84px;
+      padding: 2px 5px;
+      font: inherit;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 3px;
+      background: var(--color-panel-bg);
+      color: var(--color-text-primary);
+    }
+    .rb-lines-at input.wrong {
+      border-color: #c0392b;
+    }
+
     /* What a group holds: the names go on to the items */
     .rb-contents-box {
       max-height: 320px;
@@ -2991,6 +3459,26 @@
     }
     .rb-contents-more {
       margin-top: 6px;
+    }
+    .rb-contents-table .rb-damaged td:nth-child(n+2) {
+      color: var(--accent-text);
+    }
+    .rb-unlisted {
+      margin-bottom: 8px;
+    }
+    /* Sentences in the panel, where most of what it shows is names and values */
+    .rb-prose > .info-content:not(.rb-contents-box) {
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      word-break: normal;
+      overflow-wrap: anywhere;
+    }
+
+    /* A file that ends later than it says: a copy put right (infoReadPastEnd) */
+    .rb-save-mended {
+      display: block;
+      margin-top: 8px;
     }
 
     /* The path: its groups to go to, and a button that copies it */
@@ -3144,7 +3632,382 @@
     }
 
     /* ==========================================================================
-       22. A NARROW WINDOW
+       22. WHAT DIFFERS BETWEEN TWO FILES (rb-compare.js)
+
+       The ≠ after the tree's ∅ ∩ ∪, and the panel it opens: a third column of
+       the page, so that a name followed in it shows its chart beside it. In
+       a window too narrow for three it lies over the chart, as the help does.
+       ========================================================================== */
+    .compare-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+      width: 26px;
+      height: 22px;
+      padding: 0;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--color-text-secondary);
+      cursor: pointer;
+    }
+    .compare-btn[hidden] {
+      display: none;
+    }
+    .compare-btn:hover {
+      background: var(--color-hover-bg);
+      color: var(--color-text-primary);
+    }
+    .compare-btn[aria-expanded="true"] {
+      border-color: var(--color-kvot-bright);
+      background: var(--color-kvot-bright);
+      color: var(--color-kvot-background);
+    }
+    .compare-btn:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 1px;
+    }
+    .container > .rb-compare {
+      flex: 0 0 clamp(420px, 34vw, 640px);
+      margin-left: 4px;
+      padding: 0;
+    }
+    .container > .rb-compare[hidden] {
+      display: none;
+    }
+    .rb-compare:focus {
+      outline: none;
+    }
+    .rb-compare .rb-help-head h3 {
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+    .rb-compare-setup {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      flex: none;
+      padding: 12px 16px 0;
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+    .rb-compare-file {
+      flex: 1 1 0;
+      min-width: 0;
+      height: 28px;
+      padding: 0 6px;
+      font: inherit;
+      font-size: 12.5px;
+      text-overflow: ellipsis;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 6px;
+      background: var(--color-panel-bg);
+      color: var(--color-text-primary);
+    }
+    .rb-compare-swap {
+      flex: none;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: none;
+      color: var(--color-text-secondary);
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .rb-compare-swap:hover {
+      background: var(--color-hover-bg);
+      color: var(--color-text-primary);
+    }
+    .rb-compare-within {
+      flex: 1 0 100%;
+      overflow-wrap: anywhere;
+    }
+    .rb-compare-within code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--color-text-primary);
+    }
+    .rb-compare-whole {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--color-kvot-primary);
+      font: inherit;
+      text-decoration: underline dotted;
+      text-underline-offset: 2px;
+      cursor: pointer;
+    }
+    [data-theme="dark"] .rb-compare-whole {
+      color: var(--color-kvot-bright);
+    }
+    .rb-compare-status {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      flex: none;
+      padding: 10px 16px 12px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--color-text-primary);
+      overflow-wrap: anywhere;
+    }
+    .rb-compare-progress {
+      flex: 1 1 120px;
+      height: 6px;
+      accent-color: var(--color-kvot-bright);
+    }
+    .rb-compare-far {
+      font-variant-numeric: tabular-nums;
+      color: var(--color-text-secondary);
+    }
+    .rb-compare-wrong {
+      color: var(--color-text-secondary);
+    }
+    .rb-compare-go {
+      padding: 4px 12px;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--color-text-primary);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .rb-compare-go:hover {
+      background: var(--color-hover-bg);
+    }
+    /* The tabs: the open one is of the list under it, without a line between */
+    .rb-compare-tabs {
+      display: flex;
+      flex: none;
+      gap: 2px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--color-panel-border);
+    }
+    .rb-compare-tabs[hidden],
+    .rb-compare-page[hidden],
+    .rb-compare-within[hidden],
+    .rb-compare-limit[hidden] {
+      display: none;
+    }
+    .rb-compare-tab {
+      margin-bottom: -1px;
+      padding: 6px 12px;
+      border: 1px solid transparent;
+      border-radius: 6px 6px 0 0;
+      background: none;
+      color: var(--color-text-secondary);
+      font: inherit;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .rb-compare-tab:hover {
+      color: var(--color-text-primary);
+    }
+    .rb-compare-tab[aria-selected="true"] {
+      border-color: var(--color-panel-border);
+      border-bottom-color: var(--color-panel-bg);
+      background: var(--color-panel-bg);
+      color: var(--color-text-primary);
+      font-weight: 600;
+    }
+    .rb-compare-tally {
+      margin-left: 3px;
+      font-weight: 400;
+      font-variant-numeric: tabular-nums;
+      color: var(--color-text-muted);
+    }
+    .rb-compare-page {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+    }
+    .rb-compare-tools {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+      flex: none;
+      padding: 10px 16px;
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+    .rb-compare-tools input {
+      height: 26px;
+      box-sizing: border-box;
+      padding: 0 8px;
+      font: inherit;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 6px;
+      background: var(--color-panel-bg);
+      color: var(--color-text-primary);
+    }
+    .rb-compare-tools input[type="search"] {
+      flex: 1 1 100%;
+      min-width: 0;
+    }
+    .rb-compare-limit {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 5px;
+    }
+    .rb-compare-under {
+      flex: none;
+      white-space: nowrap;
+    }
+    .rb-compare-of {
+      height: 26px;
+      min-width: 0;
+      max-width: 100%;
+      padding: 0 4px;
+      font: inherit;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 6px;
+      background: var(--color-panel-bg);
+      color: var(--color-text-primary);
+    }
+    .rb-compare-under input {
+      width: 52px;
+      text-align: right;
+    }
+    .rb-compare-under input.wrong {
+      border-color: #c0392b;
+    }
+    .rb-compare-box {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      border-top: 1px solid var(--color-panel-border);
+    }
+    .rb-compare-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 12.5px;
+      color: var(--color-text-primary);
+    }
+    .rb-compare-table th,
+    .rb-compare-table td {
+      padding: 5px 8px;
+      vertical-align: top;
+      text-align: left;
+      font-weight: 400;
+      border-bottom: 1px solid var(--color-panel-border);
+    }
+    .rb-compare-table tr > :first-child {
+      padding-left: 16px;
+    }
+    .rb-compare-table tr > :last-child {
+      padding-right: 16px;
+    }
+    .rb-compare-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      background: var(--color-hover-bg);
+      color: var(--color-text-secondary);
+    }
+    .rb-compare-table tbody th {
+      overflow-wrap: anywhere;
+    }
+    .rb-compare-table tbody tr:hover > *,
+    .rb-compare-table tbody tr.chosen > * {
+      background: var(--color-selected-bg);
+    }
+    .rb-compare-table tbody tr.rb-compare-side > * {
+      padding-top: 12px;
+      background: none;
+      font-weight: 600;
+      color: var(--color-text-secondary);
+    }
+    .rb-compare-table[data-list="values"] :is(td, thead th:nth-child(n+2)) {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .rb-compare-table[data-list="values"] td {
+      width: 1%;
+      min-width: 124px;
+      max-width: 220px;
+    }
+    .rb-compare-table[data-list="values"] td:last-child {
+      min-width: 134px;
+    }
+    .rb-compare-sub {
+      font-size: 11px;
+      line-height: 1.4;
+      color: var(--color-text-muted);
+      overflow-wrap: anywhere;
+    }
+    .rb-compare-attr,
+    .rb-compare-none {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+    .rb-compare-attr + *::before,
+    .rb-compare-none + *::before {
+      content: '→ ';
+      color: var(--color-text-muted);
+    }
+    .rb-compare-none {
+      font-style: italic;
+      color: var(--color-text-muted);
+    }
+    .rb-compare-more {
+      padding: 12px 16px;
+      font-size: 12.5px;
+      color: var(--color-text-secondary);
+    }
+    .rb-compare-more:empty {
+      display: none;
+    }
+    .rb-compare-foot {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      flex: none;
+      padding: 8px 16px;
+      border-top: 1px solid var(--color-panel-border);
+    }
+    .rb-compare-count {
+      margin-right: auto;
+      font-size: 11.5px;
+      color: var(--color-text-secondary);
+    }
+    .rb-compare :is(.rb-compare-tab, .rb-compare-swap, .rb-compare-go, .rb-compare-whole, .rb-compare-box, .rb-contents-go):focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: -1px;
+    }
+    @media (max-width: 1199px) {
+      .container > .rb-compare {
+        position: fixed;
+        top: var(--rb-bar-bottom, calc(var(--header-height) + 48px));
+        right: 0;
+        bottom: var(--footer-height);
+        z-index: 890;
+        width: min(520px, 100vw);
+        margin: 0;
+        border-width: 1px 0 0 1px;
+        border-radius: 8px 0 0 0;
+        box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
+      }
+    }
+
+    /* ==========================================================================
+       23. A NARROW WINDOW
 
        Under 720px the two panels do not fit side by side: the tree's names
        were cut away and the chart was a strip. The tree goes above the
@@ -3154,7 +4017,7 @@
     @media (max-width: 720px) {
       .container {
         flex-direction: column;
-        padding: 8px;
+        padding: 8px 8px calc(var(--footer-height) + 8px);
       }
       .container > .panel {
         min-height: 0;
@@ -3181,8 +4044,16 @@
       }
       /* (16px: under that, Safari on a phone zooms the page in at a tap on a field) */
       #treeSearch,
-      .rb-values-slice input {
+      .rb-values-slice input,
+      .rb-compare select,
+      .rb-compare input {
         font-size: 16px;
+      }
+      .container > .rb-compare {
+        width: 100vw;
+        padding: 0;
+        border-width: 1px 0 0;
+        border-radius: 0;
       }
       .rb-help {
         width: 100vw;

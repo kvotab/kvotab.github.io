@@ -114,7 +114,7 @@ BUILD = r"""(async () => {
     w.close();
   }
   loadedFileBuffers[%s] = FS.readFile(path).slice().buffer;
-  loadedFiles[%s] = new File(path, 'r');
+  loadedFiles[%s] = tellsDamage(new File(path, 'r'));
   fileStates[%s] = true;
   if (!fileOrder.includes(%s)) fileOrder.push(%s);
   await updateTabs(true);
@@ -210,6 +210,25 @@ MEANWHILE = r"""(() => {
       loaded: rows.filter(r => /\/Pu-239$/.test(r.getAttribute('data-path'))).length
     };
   };
+  // A word typed, and what is done once the files are being asked for it. By the page itself: between two questions put
+  // to a browser at work the whole search may have ended. `taken` is how things stood when the tree was filtered for
+  // the next word, so that what the first one has brought in since can be told.
+  window.__interrupted = async (term, next) => {
+    const was = filterTree;
+    let taken = null;
+    filterTree = (word) => {
+      if (word !== term && !taken) taken = { atWork: window._searchExpansionState.inProgress, loaded: __state().loaded };
+      return was(word);
+    };
+    try {
+      __type(term);
+      for (let i = 0; i < 1200 && !window._searchExpansionState.inProgress; i++) await __wait(25);
+      const { atWork, loaded } = __state();
+      await next();
+      await __settled();
+      return { ...__state(), before: { atWork, loaded }, taken };
+    } finally { filterTree = was; }
+  };
   return true;
 })()"""
 
@@ -291,15 +310,13 @@ async def meanwhile(bws):
     # The box moves on while the files are asked
     tid, page = await mean_page()
     try:
-        await page.ev("__type('Pu-239')")
-        at_work = (await working(page))['atWork']
-        await page.ev("__type('zeta')")
-        await page.ev('__settled()', timeout=180)
-        moved = await page.ev('__state()')
+        moved = await page.ev("__interrupted('Pu-239', () => __type('zeta'))", timeout=240)
         check('a word typed while another is being looked for is the one the tree shows, and the file is asked for it',
-              (at_work, moved['box'], moved['term'], moved['matches'], moved['first'], moved['count'], moved['ticker']),
+              (moved['before']['atWork'], moved['box'], moved['term'], moved['matches'], moved['first'], moved['count'], moved['ticker']),
               (True, 'zeta', 'zeta', 20, '/n/k00/zeta', '20 found', False))
-        check('  and the file is no longer asked for the first word', moved['loaded'] < 150, True)
+        # (the one group it was loading then may still come)
+        check('  and from then on the file is no longer asked for the first word',
+              (moved['taken']['atWork'], moved['taken']['loaded'] < LIMIT, moved['loaded'] - moved['taken']['loaded'] <= 1), (True, True, True))
         logs += page.logs[:3]
     finally:
         await close(tid)
@@ -307,15 +324,12 @@ async def meanwhile(bws):
     # The box emptied while the files are asked
     tid, page = await mean_page()
     try:
-        await page.ev("__type('Pu-239')")
-        at_work = (await working(page))['atWork']
-        await page.ev("document.getElementById('clearSearch').click()")
-        await page.ev('__settled()', timeout=180)
-        cleared = await page.ev('__state()')
+        cleared = await page.ev("__interrupted('Pu-239', () => document.getElementById('clearSearch').click())", timeout=240)
         check('the box emptied while a word is being looked for leaves the tree unfiltered',
-              (at_work, cleared['box'], cleared['term'], cleared['hidden'], cleared['matches'], cleared['count'], cleared['ticker']),
+              (cleared['before']['atWork'], cleared['box'], cleared['term'], cleared['hidden'], cleared['matches'], cleared['count'], cleared['ticker']),
               (True, '', '', 0, 0, None, False))
-        check('  and the file is no longer asked for it', cleared['loaded'] < 150, True)
+        check('  and from then on the file is no longer asked for it',
+              (cleared['taken']['atWork'], cleared['taken']['loaded'] < LIMIT, cleared['loaded'] - cleared['taken']['loaded'] <= 1), (True, True, True))
         await page.ev("__type('Pu-239')")
         await page.ev('__settled()', timeout=180)
         back = await page.ev('__state()')
@@ -328,14 +342,9 @@ async def meanwhile(bws):
     # The tree drawn again while the files are asked
     tid, page = await mean_page()
     try:
-        await page.ev("__type('Pu-239')")
-        at_work = (await working(page))['atWork']
-        await page.ev('updateTabs(true)', timeout=120)
-        await asyncio.sleep(0.3)
-        await page.ev('__settled()', timeout=180)
-        drawn = await page.ev('__state()')
+        drawn = await page.ev("__interrupted('Pu-239', async () => { await updateTabs(true); await __wait(300); })", timeout=240)
         check('the tree drawn again while a word is being looked for is searched from its start',
-              (at_work, drawn['box'], drawn['matches'], drawn['count'], drawn['ticker']), (True, 'Pu-239', LIMIT, note, False))
+              (drawn['before']['atWork'], drawn['box'], drawn['matches'], drawn['count'], drawn['ticker']), (True, 'Pu-239', LIMIT, note, False))
         logs += page.logs[:3]
     finally:
         await close(tid)
@@ -344,13 +353,9 @@ async def meanwhile(bws):
     # of them the word being looked for
     tid, page = await mean_page()
     try:
-        await page.ev("__type('Pu-239')")
-        before = await working(page)
-        await page.ev("filterTree('zeta'); filterTree('Pu-239')")
-        await page.ev('__settled()', timeout=180)
-        back = await page.ev('__state()')
+        back = await page.ev("__interrupted('Pu-239', () => { filterTree('zeta'); filterTree('Pu-239'); })", timeout=240)
         check('a word left and typed again while it is being looked for is looked for to its end',
-              (before['atWork'], before['loaded'] < LIMIT, back['term'], back['matches'], back['count'], back['ticker']),
+              (back['before']['atWork'], back['before']['loaded'] < LIMIT, back['term'], back['matches'], back['count'], back['ticker']),
               (True, True, 'Pu-239', LIMIT, note, False))
         logs += page.logs[:3]
     finally:

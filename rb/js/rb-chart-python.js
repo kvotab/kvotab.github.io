@@ -273,7 +273,7 @@ const PY_RESERVED = new Set(('False None True and as assert async await break cl
   + 'np plt h5py functools path fig ax axes legend lines x y n values rows lower upper colour color label '
   + 'factor read attribute strided realisations mean_over_realisations percentile sem_band sem_from column span finite_mean '
   + 'add_up gaps_as_zero total_realisations style band hatch axis plotly_labels plot_area show_legend phases '
-  + 'FOLDER TEXT GRID MINOR_GRID PT SI CHART').split(/\s+/));
+  + 'reference FOLDER TEXT GRID MINOR_GRID REFERENCE PT SI CHART').split(/\s+/));
 
 /**
  * A Python name made from a file's text: lower-case letters, digits and _
@@ -540,7 +540,26 @@ def phases(axes, spans):
     """The background's phases, behind everything: (name, start, end, colour) each."""
     for ax in axes:
         for _name, start, end, colour in spans:
-            ax.axvspan(start, end, color=colour, linewidth=0, zorder=0)` }
+            ax.axvspan(start, end, color=colour, linewidth=0, zorder=0)` },
+  { name: 'reference', needs: [], code: String.raw`
+REFERENCE = "#B3261E"
+
+
+def reference(ax, which, value, name=""):
+    """A line to compare with, a dose limit say: across the plot at a value ("y"), or down it at a
+    time ("x"), its name by its end."""
+    look = {"color": REFERENCE, "linewidth": 1.5 * PT, "linestyle": (0, (6, 2.7)), "zorder": 3}
+    words = {"color": REFERENCE, "fontsize": 8.25, "textcoords": "offset points", "annotation_clip": True}
+    if which == "y":
+        ax.axhline(value, **look)
+        ax.annotate(name, (1, value), xycoords=("axes fraction", "data"), xytext=(-3, 2),
+                    ha="right", va="bottom", **words)
+    else:
+        ax.axvline(value, **look)
+        across = ax.transAxes.inverted().transform(ax.transData.transform((value, ax.get_ylim()[0])))[0]
+        late = across > 0.8  # its name is before the line then: after it, it would run off the plot
+        ax.annotate(name, (value, 1), xycoords=("data", "axes fraction"), xytext=(-3 if late else 3, -3),
+                    ha="right" if late else "left", va="top", **words)` }
 ];
 
 /** The script's functions a set of them needs, in PY_HELPERS's order. */
@@ -894,8 +913,9 @@ function pyChartScript(gd) {
   }
 
   // The figure: its size and each panel where Plotly put it, in px.
-  const W = Math.round(fl.width || 960);
-  const H = Math.round(fl.height || 500);
+  const { width, height } = sizeWithLegendBeside(fl);
+  const W = Math.round(width);
+  const H = Math.round(height);
   const box = (key) => {
     const [xref, yref] = key.split('|');
     const xa = fl[xlAxisKey(xref, 'x')] || fl.xaxis;
@@ -947,6 +967,14 @@ function pyChartScript(gd) {
     if (source.length) axesSetup.push(`BACKGROUND = ${source.length === 1 ? pyStr(source[0]) : `[${source.map(pyStr).join(', ')}]`}  # the dataset the page read the phases from`);
     axesSetup.push(`phases(${several ? 'axes' : '[ax]'}, [\n${rows.join('\n')}\n])`);
   }
+  // The reference lines (rb-reflines.js): one down the time axis is in every panel, its name in the first.
+  model.panels.forEach((panel, i) => {
+    for (const { line, name, value } of panel.references) {
+      use('reference');
+      axesSetup.push(pyCall('reference', [axRef(panelKeys.indexOf(panel.key)), pyStr(line.axis), pyNum(shiftDecimal(value, exp[line.axis])),
+        ...(line.axis === 'y' || i === 0 ? [pyText(name)] : [])]));
+    }
+  });
 
   const date = new Date().toLocaleString('sv-SE').slice(0, 10);
   const imports = ['import functools', 'from pathlib import Path', '', 'import h5py', 'import matplotlib.pyplot as plt',
@@ -1103,14 +1131,12 @@ function openPythonDialog() {
     note.appendChild(save);
   }
   document.getElementById('pythonCopied').textContent = '';
-  dialog.style.display = '';
-  const copy = document.getElementById('pythonCopy');
-  if (copy) copy.focus();
+  putDialogUp(dialog, closePythonDialog, document.getElementById('pythonCopy'));
 }
 
 function closePythonDialog() {
   const dialog = document.getElementById('pythonDialog');
-  if (dialog) dialog.style.display = 'none';
+  if (dialog) putDialogAway(dialog);
 }
 
 /** Copy: the script as it is, on the clipboard. */

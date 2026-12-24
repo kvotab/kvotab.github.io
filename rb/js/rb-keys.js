@@ -5,10 +5,12 @@
    cursor goes from row to row: Up and Down, Right into a group and Left out
    of it, Home and End, Page Up and Page Down, and a name's first letters.
    Enter or Space selects the row the cursor is on, as a click does (with
-   Ctrl or Cmd it is added to the selection, as a Ctrl/Cmd+click adds it);
-   the menu key, or Shift+F10, opens the row's menu. Moving the cursor
-   selects nothing: a selection reads data and draws a chart, and a file's
-   tree is walked through faster than that.
+   Ctrl or Cmd it is added to the selection, as a Ctrl/Cmd+click adds it, and
+   with Shift the rows from the one chosen last to it are selected); the menu
+   key, or Shift+F10, opens the row's menu. Moving the cursor selects
+   nothing: a selection reads data and draws a chart, and a file's tree is
+   walked through faster than that. With Shift held it does: the rows it
+   goes over are a range (rangeByKeys, rb-selection.js).
 
    The cursor is a class on a row, and for assistive technology the tree's
    aria-activedescendant; the keyboard's focus stays on the tree, so that a
@@ -68,6 +70,20 @@ function treeRowFrom(tree, row, steps) {
   return at;
 }
 
+/** The rows in view from one to another, both with them, in the tree's order. */
+function treeRowsBetween(tree, a, b) {
+  const [first, last] = a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING ? [b, a] : [a, b];
+  const walker = treeRowWalker(tree);
+  walker.currentNode = first;
+  const rows = [first];
+  while (rows[rows.length - 1] !== last) {
+    const next = walker.nextNode();
+    if (!next) break;
+    rows.push(next);
+  }
+  return rows;
+}
+
 /** The first row in view, or null in a tree with none. */
 function treeFirstRow(tree) {
   return treeRowWalker(tree).nextNode();
@@ -113,7 +129,7 @@ function treeCursorRow(tree) {
     const again = findTreeItem(_treeCursorAt.path, { fileKey: _treeCursorAt.fileKey, allowMissingFile: true, root: tree });
     if (treeRowInView(again)) return again;
   }
-  const selected = tree.querySelector('.tree-item.dataset.selected, .tree-item.group.expanded');
+  const selected = tree.querySelector('.tree-item.selected, .tree-item.group.expanded');
   if (treeRowInView(selected)) return selected;
   return treeFirstRow(tree);
 }
@@ -141,6 +157,28 @@ function setTreeCursor(row, scroll = true) {
   tree.setAttribute('aria-activedescendant', TREE_CURSOR_ID);
   _treeCursorAt = { path: row.getAttribute('data-path'), fileKey: row.getAttribute('data-file') || null };
   if (scroll) row.scrollIntoView({ block: 'nearest' });
+}
+
+/**
+ * The cursor's mark, in a tree that has been drawn again: on the row the
+ * cursor was on, while the keyboard is in the tree, and on no other. (A
+ * file's tree that was put away and is back may have an old one.)
+ */
+function restoreTreeCursor() {
+  const tree = document.getElementById('tree');
+  if (!tree) return;
+  const at = _treeCursorAt;
+  const marked = [...tree.querySelectorAll('.tree-item.tree-cursor')];
+  const right = marked.find(row => at && row.getAttribute('data-path') === at.path
+    && (row.getAttribute('data-file') || null) === at.fileKey);
+  for (const row of marked) {
+    if (row === right) continue;
+    row.classList.remove('tree-cursor');
+    if (row.id === TREE_CURSOR_ID) row.removeAttribute('id');
+  }
+  if (right || document.activeElement !== tree) return;
+  const row = treeCursorRow(tree);
+  if (row) setTreeCursor(row, false);
 }
 
 /**
@@ -211,17 +249,22 @@ function rbDialogOpen() {
     const isGroup = row.classList.contains('group');
     const canOpen = isGroup && !!row.querySelector('.tree-toggle:not(.no-toggle)');
     const move = (to) => { if (to) setTreeCursor(to); };
+    const moveOver = (to) => {
+      if (!to) return;
+      setTreeCursor(to);
+      if (event.shiftKey) rangeByKeys(row, to);
+    };
     const page = () => Math.max(1, Math.floor(tree.clientHeight / Math.max(1, row.getBoundingClientRect().height + 4)) - 1);
     const now = Date.now();
     const growing = !!typed && now - typedAt < TREE_TYPE_AHEAD_MS;
     let taken = true;
 
-    if (key === 'ArrowDown') move(treeRowFrom(tree, row, 1));
-    else if (key === 'ArrowUp') move(treeRowFrom(tree, row, -1));
-    else if (key === 'PageDown') move(treeRowFrom(tree, row, page()));
-    else if (key === 'PageUp') move(treeRowFrom(tree, row, -page()));
-    else if (key === 'Home') move(treeFirstRow(tree));
-    else if (key === 'End') move(treeLastRow(tree));
+    if (key === 'ArrowDown') moveOver(treeRowFrom(tree, row, 1));
+    else if (key === 'ArrowUp') moveOver(treeRowFrom(tree, row, -1));
+    else if (key === 'PageDown') moveOver(treeRowFrom(tree, row, page()));
+    else if (key === 'PageUp') moveOver(treeRowFrom(tree, row, -page()));
+    else if (key === 'Home') moveOver(treeFirstRow(tree));
+    else if (key === 'End') moveOver(treeLastRow(tree));
     else if (key === 'ArrowRight') {
       if (canOpen && !groupRowsShown(row)) {
         // The cursor stays on the group; its rows are a Down away once here
@@ -238,7 +281,7 @@ function rbDialogOpen() {
       else move(treeParentRow(row));
     } else if (key === 'Enter' || (key === ' ' && !growing)) {
       setTreeCursor(row);
-      selectTreeRow(row, add);
+      if (!event.shiftKey || !selectRangeTo(row, add)) selectTreeRow(row, add);
     } else if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) {
       // The row's menu, as a right-click opens it (rb-smui.js); with no
       // pointer it opens under the row
@@ -275,12 +318,10 @@ function rbDialogOpen() {
   });
 
   // The tree drawn again loses the cursor's mark; put it back while the
-  // keyboard is in the tree.
+  // keyboard is in the tree. (Not while it is being drawn: its rows are not
+  // all there, and the cursor would go to one that is. See restoreTreeCursor.)
   new MutationObserver(() => {
-    if (document.activeElement !== tree) return;
-    if (tree.querySelector('.tree-item.tree-cursor')) return;
-    const row = treeCursorRow(tree);
-    if (row) setTreeCursor(row, false);
+    if (tree.getAttribute('aria-busy') !== 'true') restoreTreeCursor();
   }).observe(tree, { childList: true });
 
   if (search) {

@@ -55,8 +55,7 @@
       const btn = e.target.closest('button');
       if (!btn || btn.disabled) return;
       if (btn.classList.contains('active')) return; // already selected
-      tmContainer.querySelectorAll('button').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
+      showTreeModeAs(btn.dataset.value);
       toggleTreeMode();
     });
   }
@@ -87,6 +86,8 @@ setupFilesBar();
 
     const item = event.target.closest('.tree-item');
     if (!item || !tree.contains(item)) return;
+
+    if (event.shiftKey && selectRangeTo(item, event.ctrlKey || event.metaKey)) return;
 
     if (item.classList.contains('group')) {
       toggleGroup(event, item);
@@ -126,7 +127,8 @@ EventBus.on('selection:changed', (payload) => {
  * the chart of what is selected (drawn by rb-info.js).
  *
  * @param {Object} payload - mode 'none'; 'single' or 'group' with a path and
- *   a fileKey; 'multi' or 'groups' with items of { path, fileKey }
+ *   a fileKey; 'multi' or 'groups' with items of { path, fileKey }; and the
+ *   axes its chart is to keep, where it is the same selection drawn again
  */
 function applySelection(payload) {
   try {
@@ -135,6 +137,8 @@ function applySelection(payload) {
     // Only a selection of several groups keeps them; anything else starts over.
     if (mode !== 'groups') selectedGroups = [];
     if (!['none', 'single', 'group', 'groups', 'multi'].includes(mode)) return;
+    selectionIsDrawn(mode);
+    _axesToKeep = payload.axes || null;
 
     const tree = document.getElementById('tree');
     const items = Array.isArray(payload.items) ? payload.items : [];
@@ -146,12 +150,14 @@ function applySelection(payload) {
       }
       return el;
     };
+    // A dataset's row or a link's, or whichever row has the path
+    const markItem = (item) => mark(item, ':not(.group)', 'selected') || mark(item, '', 'selected');
     const show = (what, draw) => {
       try { draw(); } catch (e) { kvotWarn(`selection:changed handler ${what} failed`, e); }
     };
 
     // The marks of the selection before
-    unmarkTreeSelection(mode === 'multi');
+    unmarkTreeSelection();
 
     if (mode === 'none' || (mode === 'multi' && items.length === 0)) {
       // Nothing selected, or the last of several deselected
@@ -161,8 +167,7 @@ function applySelection(payload) {
       selectedIsRadionuclidesGroup = false;
       selectedFileKey = null;
     } else if (mode === 'single') {
-      // The dataset's row, or whichever row has its path
-      if (!mark(payload, '.dataset', 'selected')) mark(payload, '', 'selected');
+      markItem(payload);
       show('showNodeAttributes', () => showNodeAttributes(payload.path, false));
     } else if (mode === 'group') {
       mark(payload, '.group', 'expanded');
@@ -173,7 +178,7 @@ function applySelection(payload) {
       for (const it of items) mark(it, '.group', 'expanded');
       show('showMultipleGroupAttributes', () => showMultipleGroupAttributes(items));
     } else {
-      for (const it of items) mark(it, '.dataset', 'selected');
+      items.forEach(markItem);
       show('showMultipleDatasetAttributes', () => showMultipleDatasetAttributes(items));
     }
   } catch (e) {
@@ -201,9 +206,12 @@ EventBus.on('theme:changed', ({ isDark }) => {
     for (const [key, ax] of Object.entries(el._fullLayout || {})) {
       if (/^[xy]axis\d*$/.test(key) && ax) update[`${key}.minor.showgrid`] = ax.type === 'log';
     }
+    const shapes = shapesForAxes(el);   // the reference lines have a colour for each theme
+    if (shapes) update.shapes = shapes;
     Plotly.relayout(el, update);
-    // A black line is the text's colour on a dark chart, and black again on
-    // a light one; so is what was drawn from it (rb-chart-axes.js).
+    // A line too dark for a dark chart is drawn lighter there, black in the
+    // text's colour, and has its own again on a light one; so has what was
+    // drawn from it (rb-chart-axes.js).
     recolorLinesForTheme(el, isDark);
     setTimeout(() => { _suppressPresetSync = false; }, 0);
   } catch (e) {
@@ -278,7 +286,7 @@ EventBus.on('search:changed', ({ term }) => {
         const parentPath = p.substring(0, p.lastIndexOf('/')) || '/';
         await expandAndLoadPath(fk, parentPath);
         expansions++;
-        await new Promise(r => setTimeout(r, 10));
+        await pause(10);
       }
 
     } catch (e) {
@@ -350,7 +358,10 @@ function setTicker(text, percent, spin = true) {
     if (spin && spinner) spinner.style.display = 'inline-block';
     el.querySelector('.ticker-text').textContent = text;
     const bar = el.querySelector('.ticker-progress-bar');
-    if (bar && percent !== null) bar.style.width = percent + '%';
+    if (bar && percent !== null) {
+      bar.style.width = percent + '%';
+      bar.parentElement.hidden = false;
+    }
     // Cancel is there only while a refresh of the tree is running
     const cancelBtn = el.querySelector('.ticker-cancel');
     if (cancelBtn) cancelBtn.style.display = (window._treeRefreshId ? 'inline-block' : 'none');
@@ -359,7 +370,7 @@ function setTicker(text, percent, spin = true) {
 
 /**
  * The ticker for a count of files or items: "2/5 — name.h5" with the bar at
- * that share; with no total to count against, the text alone.
+ * that share; with one alone, or no total to count against, the text alone.
  *
  * @param {number} [current]
  * @param {number} [total]
@@ -367,7 +378,7 @@ function setTicker(text, percent, spin = true) {
  * @returns {void}
  */
 function showFileLoadTicker(current = 0, total = 0, text = '') {
-  const counted = typeof current === 'number' && typeof total === 'number' && total > 0;
+  const counted = typeof current === 'number' && typeof total === 'number' && total > 1;
   setTicker(counted ? `${current}/${total}${text ? ' — ' + text : ' Loading files…'}` : (text || 'Loading...'),
             counted && current >= 0 ? Math.min(100, Math.floor((current / total) * 100)) : null);
 }
@@ -382,9 +393,9 @@ function showFileLoadTicker(current = 0, total = 0, text = '') {
  * @returns {void}
  */
 function updateFileLoadTicker(current = 0, total = 0, text = '') {
-  const count = typeof current === 'number' && total ? `${current}/${total}` : '';
-  const rest = text ? (current && total ? ' — ' + text : ' ' + text) : '';
-  setTicker(count + rest, total > 0 ? Math.min(100, Math.floor((current / total) * 100)) : null, false);
+  const counted = typeof current === 'number' && total > 1;
+  setTicker([counted ? `${current}/${total}` : '', text].filter(Boolean).join(' — '),
+            counted ? Math.min(100, Math.floor((current / total) * 100)) : null, false);
 }
 
 /**
@@ -422,7 +433,10 @@ function hideFileLoadTicker() {
     if (!el) return;
     el.hidden = true;
     const bar = el.querySelector('.ticker-progress-bar');
-    if (bar) bar.style.width = '0%';
+    if (bar) {
+      bar.style.width = '0%';
+      bar.parentElement.hidden = true;
+    }
     const cancelBtn = el.querySelector('.ticker-cancel');
     if (cancelBtn) cancelBtn.style.display = 'none';
   } catch (e) { kvotWarn('hideFileLoadTicker error', e); }
@@ -501,6 +515,85 @@ function validateHdf5Buffer(buffer) {
     ok: false,
     reason: 'Missing HDF5 signature. The file is not a valid HDF5 payload.'
   };
+}
+
+/**
+ * What an HDF5 file says of itself where it begins, in its superblock: where
+ * it ends and, from version 3 on, whether the program that writes it has
+ * closed it. Throws where the file is cut off before it has said so.
+ *
+ * @param {ArrayBuffer} head - Its first megabyte and eight bytes, or all of it
+ * @returns {{version: number, open: boolean, place: number, bytes: number, end: number}}
+ *   `end` is written at `place`, in so many bytes
+ */
+function hdf5Superblock(head) {
+  const view = new DataView(head);
+  let at = 0;
+  while (view.getUint32(at) !== 0x89484446) at = at === 0 ? 512 : at * 2;
+  const version = view.getUint8(at + 8);
+  const open = version === 3 && (view.getUint8(at + 11) & 1) === 1;
+  // (how many bytes an address takes, and the third address is where the file ends)
+  const bytes = view.getUint8(at + (version < 2 ? 13 : 9));
+  const place = at + (version < 2 ? 24 + 4 * version : 12) + 2 * bytes;
+  const end = bytes === 8 ? Number(view.getBigUint64(place, true)) : view.getUint32(place, true);
+  return { version, open, place, bytes, end };
+}
+
+/**
+ * Put the end of an HDF5 file where it is, where the file itself puts it
+ * sooner. A program stopped before it had closed the file leaves one like
+ * that, and so do two that write in it at once: what was written last lies
+ * beyond the end the file gives, and HDF5, and every program that reads with
+ * it, takes that for damaged. It is there all the same. Only these bytes are
+ * changed, not the file. (From version 2 on, the superblock ends with a sum
+ * of its bytes: such a file is left as it is.)
+ *
+ * @param {ArrayBuffer} head - As for hdf5Superblock
+ * @param {number} size - How long the file is
+ * @returns {{said: number, size: number, place: number, bytes: Uint8Array}|null}
+ *   Where it says that it ends, and the bytes put at `place`; null where the end stands as it was
+ */
+function raiseHdf5End(head, size) {
+  try {
+    const { version, place, bytes, end } = hdf5Superblock(head);
+    if (version > 1 || bytes !== 8 || end >= size) return null;
+    new DataView(head).setBigUint64(place, BigInt(size), true);
+    return { said: end, size, place, bytes: new Uint8Array(head.slice(place, place + bytes)) };
+  } catch (_) {
+    return null;   // cut off before it has said it: HDF5 refuses it, and whyHdf5Refused says why
+  }
+}
+
+/**
+ * Why HDF5 would not open a file that begins as one does, in words.
+ *
+ * @param {ArrayBuffer} head - As for hdf5Superblock
+ * @param {number} size - How long the file is
+ * @param {string} [reason] - HDF5's own words for it (hdf5Reason)
+ * @returns {string}
+ */
+function whyHdf5Refused(head, size, reason = '') {
+  try {
+    const { open, end } = hdf5Superblock(head);
+    if (open) {
+      return 'The program that writes it has not closed it: it is still running, or it ended before it could. '
+        + '(If it has ended, h5clear -s, which comes with HDF5, makes the file readable.)';
+    }
+    if (end > size) {
+      return `It is cut short: ${kvotFormatBytes(size)} of ${kvotFormatBytes(end)} are there. A copy or a download that was `
+        + 'broken off leaves such a file, and so does a program that has not finished writing it.';
+    }
+  } catch (_) {
+    return 'It is cut short: it ends before it has said how long it is.';
+  }
+  return `It is damaged: HDF5 cannot read it.${reason ? ` (HDF5 says: ${reason}.)` : ''}`;
+}
+
+/** The error of a file that would not open, in words: where HDF5 refused it (whyHdf5Refused), or it is no longer there. Any other as it is. */
+function hdf5OpenError(name, err, head, size) {
+  const reason = hdf5Reason(err);
+  if (reason) return new Error(`${name}: ${whyHdf5Refused(head, size, reason)}`);
+  return RB_LAZY_UNREACHED.test(err.message) ? new Error(`${name}: ${whyUnread(err)}.`) : err;
 }
 
 
@@ -607,8 +700,7 @@ function openUrlDialog() {
   const auth = document.getElementById('urlAuth');
   if (token) token.value = githubToken();
   if (auth) auth.open = !!githubToken();
-  dialog.style.display = '';
-  input.focus();
+  putDialogUp(dialog, closeUrlDialog, input);
 }
 
 /**
@@ -639,7 +731,7 @@ function explainUrlFailure(err, plan) {
 /** Close the URL input dialog */
 function closeUrlDialog() {
   const dialog = document.getElementById('urlDialog');
-  if (dialog) dialog.style.display = 'none';
+  if (dialog) putDialogAway(dialog);
 }
 
 /**
@@ -676,39 +768,33 @@ async function loadFromUrl() {
   const tokenEl = document.getElementById('urlToken');
   rememberGithubToken(tokenEl ? tokenEl.value.trim() : '');
 
-  // An address that shows the file rather than serving it is corrected here.
-  // The corrected one goes back in the box when it is a plain address the
-  // reader could use again; an API address is not shown, since it is an
-  // implementation detail and is useless without the token.
+  // An address that shows the file rather than serving it is corrected on
+  // the way (openAddress). The corrected one goes back in the box when it is
+  // a plain address the reader could use again; an API address is not shown,
+  // since it is an implementation detail and is useless without the token.
   const plan = githubFetchPlan(parsed);
-  const target = plan ? plan.url : url;
-  const headers = plan ? plan.headers : null;
-  if (plan) {
-    parsed = new URL(plan.authenticated ? url : plan.url);
-    if (!plan.authenticated) input.value = plan.url;
-  }
-
-  const fileName = hdf5FileNameFromUrl(parsed);
+  if (plan && !plan.authenticated) input.value = plan.url;
 
   loadBtn.disabled = true;
   loadBtn.textContent = 'Loading…';
 
   try {
-    showFileLoadTicker(0, 1, fileName);
+    showFileLoadTicker(0, 1, hdf5FileNameFromUrl(parsed));
 
-    await ingestHdf5FromUrl(target, 'loadFromUrl', (read, total) => {
-      setFileLoadProgress(total ? read / total : null,
+    await openAddress(url, {
+      context: 'loadFromUrl',
+      onProgress: (fileName, read, total) => setFileLoadProgress(total ? read / total : null,
                           total
                             ? `${fileName} — ${kvotFormatBytes(read)} of ${kvotFormatBytes(total)}`
-                            : `${fileName} — ${kvotFormatBytes(read)}`);
-    }, headers);
+                            : `${fileName} — ${kvotFormatBytes(read)}`)
+    });
 
     await showOpenedFiles('loadFromUrl');
     closeUrlDialog();
-    kvotTrace('[loadFromUrl] Loaded', fileName, 'from', target);
+    kvotTrace('[loadFromUrl] Loaded from', plan ? plan.url : url);
   } catch (err) {
     hideFileLoadTicker();
-    console.error('[loadFromUrl] Error loading from URL', target, err);
+    console.error('[loadFromUrl] Error loading from URL', plan ? plan.url : url, err);
     errorEl.textContent = `Failed to load: ${explainUrlFailure(err, plan)}`;
     errorEl.style.display = '';
     // A rejected or missing token is the one failure worth pointing at the
@@ -724,7 +810,7 @@ async function loadFromUrl() {
 
 // ── Sample Data dialog ──────────────────────────────────────────────
 
-/** Open the sample-data picker dialog, fetching the manifest. */
+/** Open the sample-data dialog: the runs made up for it (rb-example.js), and the files published with the page, where there are any. */
 async function openSampleDataDialog() {
   const dialog  = document.getElementById('sampleDataDialog');
   const listEl  = document.getElementById('sampleDataList');
@@ -734,54 +820,50 @@ async function openSampleDataDialog() {
   errorEl.style.display = 'none';
   errorEl.textContent = '';
   listEl.innerHTML = '';
-  dialog.style.display = '';
-  // Nothing to load until the manifest says there is. The button is enabled
-  // again below, per file listed.
-  setSampleDataLoadEnabled(false);
+  putDialogUp(dialog, closeSampleDataDialog);
+
+  const list = (name, { detail = '', made = false } = {}) => {
+    const alreadyLoaded = !!loadedFiles[name];
+    const item = document.createElement('div');
+    item.className = 'sample-data-item';
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.id = 'sd_' + name;
+    cb.value = name;
+    cb.disabled = alreadyLoaded;
+    cb.checked = made && !alreadyLoaded;
+    if (made) cb.dataset.made = 'true';
+
+    const lbl = document.createElement('label');
+    lbl.htmlFor = cb.id;
+    lbl.textContent = name + (alreadyLoaded ? ' (loaded)' : '');
+    if (detail) lbl.appendChild(_el('span', 'rb-ask-detail', detail));
+
+    item.appendChild(cb);
+    item.appendChild(lbl);
+    listEl.appendChild(item);
+  };
+  for (const { name, detail } of EXAMPLE_FILES) list(name, { detail, made: true });
+  setSampleDataLoadEnabled(!!listEl.querySelector('input:not(:disabled)'));
 
   try {
     /*
       A manifest that is not there means the same thing as an empty one: no
-      samples are published at the moment. The site is served from a
+      files are published at the moment. The site is served from a
       repository the files can be taken out of -- they were, so as not to
-      publish them -- and a reader who opens this should be told there are
-      none, not shown "HTTP 404" as though the page were broken. Any other
-      failure (a manifest that is not JSON, a network that is down) is still
-      reported, because those are faults.
+      publish them -- and a reader who opens this should not be shown "HTTP
+      404" as though the page were broken. Any other failure (a manifest that
+      is not JSON, a network that is down) is still reported, because those
+      are faults.
     */
     const resp = await fetch('./rb/data/files.json');
-    if (resp.status === 404) {
-      listEl.innerHTML = '<div class="sample-data-empty">No sample files available.</div>';
-      return;
-    }
+    if (resp.status === 404) return;
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const files = await resp.json();
-
-    if (!Array.isArray(files) || files.length === 0) {
-      listEl.innerHTML = '<div class="sample-data-empty">No sample files available.</div>';
-      return;
-    }
-
-    setSampleDataLoadEnabled(true);
-    files.forEach(name => {
-      const alreadyLoaded = !!loadedFiles[name];
-      const item = document.createElement('div');
-      item.className = 'sample-data-item';
-
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.id = 'sd_' + name;
-      cb.value = name;
-      if (alreadyLoaded) cb.disabled = true;
-
-      const lbl = document.createElement('label');
-      lbl.htmlFor = cb.id;
-      lbl.textContent = name + (alreadyLoaded ? ' (loaded)' : '');
-
-      item.appendChild(cb);
-      item.appendChild(lbl);
-      listEl.appendChild(item);
-    });
+    if (!Array.isArray(files)) return;
+    files.filter(name => !EXAMPLE_FILES.some(made => made.name === name)).forEach(name => list(name));
+    setSampleDataLoadEnabled(!!listEl.querySelector('input:not(:disabled)'));
   } catch (err) {
     errorEl.textContent = 'Could not load sample file list: ' + err.message;
     errorEl.style.display = '';
@@ -791,20 +873,20 @@ async function openSampleDataDialog() {
 /**
  * Enable or disable the dialog's Load button.
  *
- * With no files listed there is nothing to select, and a live button whose
- * only answer is "Select at least one file" is a dead end.
+ * With every file listed open already there is nothing to select, and a live
+ * button whose only answer is "Select at least one file" is a dead end.
  */
 function setSampleDataLoadEnabled(on) {
   const btn = document.getElementById('sampleDataLoadBtn');
   if (!btn) return;
   btn.disabled = !on;
-  btn.title = on ? '' : 'There are no sample files to load';
+  btn.title = on ? '' : 'They are all open';
 }
 
 /** Close the sample-data dialog. */
 function closeSampleDataDialog() {
   const dialog = document.getElementById('sampleDataDialog');
-  if (dialog) dialog.style.display = 'none';
+  if (dialog) putDialogAway(dialog);
 }
 
 // ── VS Code extension dialog ────────────────────────────────────────
@@ -829,7 +911,7 @@ async function openVscodeDialog() {
   errorEl.textContent = '';
   link.style.display = 'none';
   release.textContent = 'Looking for the latest version…';
-  dialog.style.display = '';
+  putDialogUp(dialog, closeVscodeDialog);
   try {
     const resp = await fetch(VSCODE_RELEASE_DIR + 'latest.json', { cache: 'no-cache' });
     if (resp.status === 404) {
@@ -863,7 +945,7 @@ async function openVscodeDialog() {
 /** Close the VS Code extension dialog. */
 function closeVscodeDialog() {
   const dialog = document.getElementById('vscodeDialog');
-  if (dialog) dialog.style.display = 'none';
+  if (dialog) putDialogAway(dialog);
 }
 
 /** Load the files the user checked in the sample-data dialog. */
@@ -872,8 +954,8 @@ async function loadSelectedSampleData() {
   const errorEl = document.getElementById('sampleDataError');
   const loadBtn = document.getElementById('sampleDataLoadBtn');
 
-  const checked = Array.from(listEl.querySelectorAll('input[type="checkbox"]:checked'))
-                       .map(cb => cb.value);
+  const checked = Array.from(listEl.querySelectorAll('input[type="checkbox"]:checked:not(:disabled)'), cb => cb.value);
+  const made = checked.filter(name => EXAMPLE_FILES.some(example => example.name === name));
 
   if (checked.length === 0) {
     errorEl.textContent = 'Select at least one file.';
@@ -886,12 +968,21 @@ async function loadSelectedSampleData() {
   loadBtn.textContent = 'Loading…';
 
   try {
+    if (made.length === checked.length) {
+      await openExample(made);
+      closeSampleDataDialog();
+      return;
+    }
     showFileLoadTicker(0, checked.length, 'Starting…');
     await waitForH5Wasm();
 
     for (let i = 0; i < checked.length; i++) {
       const fileName = checked[i];
       updateFileLoadTicker(i, checked.length, fileName);
+      if (made.includes(fileName)) {
+        await ingestHdf5Buffer(fileName, await exampleBytes(fileName), 'loadSelectedSampleData');
+        continue;
+      }
 
       const resp = await fetch('./rb/data/' + encodeURIComponent(fileName));
       if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${fileName}`);
@@ -908,42 +999,21 @@ async function loadSelectedSampleData() {
     errorEl.style.display = '';
   } finally {
     // Only back on if there is still something listed to load.
-    setSampleDataLoadEnabled(!!listEl.querySelector('input[type="checkbox"]'));
+    setSampleDataLoadEnabled(!!listEl.querySelector('input:not(:disabled)'));
     loadBtn.textContent = 'Load Selected';
   }
 }
 
-// The dialogs' ways out, and the keys of the URL dialog's address box
+// The URL dialog's two boxes: Enter in either loads the file
 document.addEventListener('DOMContentLoaded', () => {
-  const urlInput = document.getElementById('urlInput');
-  if (urlInput) {
-    urlInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); loadFromUrl(); }
-      if (e.key === 'Escape') { e.preventDefault(); closeUrlDialog(); }
+  for (const id of ['urlInput', 'urlToken']) {
+    const box = document.getElementById(id);
+    if (box) box.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      if (!document.getElementById('urlLoadBtn').disabled) loadFromUrl();
     });
   }
-
-  // A dialog closes by a click on the page behind it, and by Escape wherever
-  // the focus is -- but for the URL dialog, which takes the key in its
-  // address box alone (above).
-  const dismissible = (id, close, byEscape = true) => {
-    const dialog = document.getElementById(id);
-    if (!dialog) return;
-    dialog.addEventListener('click', (e) => {
-      if (e.target === dialog) close();
-    });
-    if (!byEscape) return;
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && dialog.style.display !== 'none') {
-        e.preventDefault();
-        close();
-      }
-    });
-  };
-  dismissible('urlDialog', () => closeUrlDialog(), false);
-  dismissible('sampleDataDialog', () => closeSampleDataDialog());
-  dismissible('vscodeDialog', () => closeVscodeDialog());
-  dismissible('pythonDialog', () => closePythonDialog());
 
   // Populate chart preset dropdown from localStorage / defaults
   populatePresetDropdown();
@@ -953,62 +1023,11 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 
-/**
- * File input change handler.
- * Processes selected HDF5 files, loads them via h5wasm,
- * and adds them to the file tabs for viewing.
- * 
- * @listens change
- */
-document.getElementById('fileInput').addEventListener('change', async (e) => {
+/** The page's file input: the files chosen in it (rb-source.js opens them). */
+document.getElementById('fileInput').addEventListener('change', (e) => {
   const files = Array.from(e.target.files || []);
-  if (files.length === 0) return;
-
-  showFileLoadTicker(0, files.length, 'Starting…');
-
-  try {
-    await waitForH5Wasm();
-
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      updateFileLoadTicker(i, files.length, file.name);
-      try {
-        // A file that is written out as HDF5 in memory is read whole
-        // (isConvertedOnOpening, rb-file.js).
-        if (!isConvertedOnOpening(file.name) && wantsLazyFile(file)) {
-          // Read from disk as it is looked at, in a worker, whatever its
-          // size: see rb-lazy.js. The limit below is for reading it whole.
-          await ingestHdf5Lazy(file, 'fileInput:load');
-          continue;
-        }
-        /*
-          Checked before the read, not after. An HDF5 result set is read into
-          memory whole and then copied into the h5wasm filesystem, so an
-          oversized file costs twice its own size and gave no signal at all
-          beyond a tab that stopped responding.
-        */
-        const size = kvotFileTooLarge(file, KVOT_FILE_SIZE_LIMITS.dataset);
-        if (size.tooLarge) throw new Error(size.reason);
-
-        const buffer = await file.arrayBuffer();
-        await ingestFileBuffer(file.name, buffer, 'fileInput:load');
-      } catch (err) {
-        /*
-          Report and carry on to the next file. This used to raise a modal,
-          which halted a multi-file drop until the user dismissed it — once per
-          bad file — and then continued regardless of what they clicked.
-        */
-        reportFailure('fileInput:load', err, { userMessage: `Could not load ${file.name}.` });
-      }
-    }
-
-    await showOpenedFiles('fileInput:load', files.length);
-  } catch (err) {
-    hideFileLoadTicker();
-    reportFailure('fileInput:handler', err, { userMessage: 'Adding files failed.' });
-  }
-
-  e.target.value = '';
+  e.target.value = '';   // (so that the same file chosen again is news)
+  openFiles(files);
 });
 
 /**
@@ -1078,7 +1097,7 @@ const resizeObserver = new ResizeObserver(entries => {
   resizeTimeout = setTimeout(() => {
     for (const entry of entries) {
       if (entry.target === plotlyChart && plotlyChart.data) {
-        Plotly.Plots.resize(plotlyChart);
+        chartHasNewSize(plotlyChart);
       }
     }
   }, 100);

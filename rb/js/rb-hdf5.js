@@ -48,7 +48,7 @@ function checkIfPathExistsInFile(fileName, path) {
  * points, '/time_<group>' for a result below a group that has its own (a file
  * of several domains: '/time_biosphere' for '/biosphere/...', where the doses
  * have both sides of each switch). The file's '/time' is then that of the
- * groups without one.
+ * groups without one, and never stands in for one that is damaged.
  *
  * @param {Object} file - h5wasm File object
  * @param {string} [path] - The result's path (a dataset or a group); none: '/time'
@@ -60,7 +60,7 @@ function timePathFor(file, path) {
     const own = `/time_${top}`;
     try {
       const node = FileService.get(file, own);
-      if (node && String(node.type).toLowerCase() === 'dataset') return own;
+      if (node && (node.type === 'Dataset' || node.type === 'Damaged')) return own;
     } catch (e) { /* no such dataset: the file's /time */ }
   }
   return '/time';
@@ -89,6 +89,24 @@ function getTimeData(file, path) {
     kvotWarn('Could not read /time dataset:', e.message);
   }
   return null;
+}
+
+/**
+ * A file that getTimeData found no time points in, as a chart says of what it
+ * leaves out (leftOutOfChart).
+ *
+ * @param {string} fileKey
+ * @param {string} path - What was to be drawn
+ * @returns {{what: string, path: string, fileKey: string, why: string}}
+ */
+function withoutTime(fileKey, path) {
+  const file = loadedFiles[fileKey];
+  const at = timePathFor(file, path);
+  const node = FileService.get(file, at);
+  let why = '';
+  if (node && node.type === 'Damaged') why = whyUnread(node);
+  else if (node) try { datasetValues(node); } catch (e) { why = whyUnread(e); }
+  return { what: 'time', path: at, fileKey, why };
 }
 
 /**
@@ -257,6 +275,11 @@ function constantValuesOf(dataset, nIter = null) {
   return values.some(Number.isFinite) ? values : null;
 }
 
+/** Whether a dataset is of real numbers: floating-point or integer ones. */
+function isRealNumbers(dataset) {
+  return !!dataset && typeof dataset.dtype === 'string' && /^[<>|=]?[efdbBhHiIqQ]$/.test(dataset.dtype);
+}
+
 /** The longest vector the data preview draws: a million points is a second's drawing. */
 const RB_VECTOR_MAX = 1000000;
 /** The most cells of a matrix it draws: four million are half a second's heatmap. */
@@ -274,14 +297,15 @@ const RB_SLICED_MAX = 50000000;
  * values than the preview draws.
  *
  * @param {Object} dataset - h5wasm Dataset object
+ * @param {function(Error)} [unread] - Told of values that cannot be read
  * @returns {{values: ArrayLike<number|bigint>, matrix: number[]|null, pages: number[]|null}|null}
  *   The values in the dataset's order; for a matrix, or each slice of a larger
  *   array, its rows and columns; for such an array, the length of each of its
  *   other dimensions. An array's values are kept as the file gave them, and
  *   read a slice at a time.
  */
-function numericPreviewValues(dataset) {
-  if (!dataset || typeof dataset.dtype !== 'string' || !/^[<>|=]?[efdbBhHiIqQ]$/.test(dataset.dtype)) return null;
+function numericPreviewValues(dataset, unread) {
+  if (!isRealNumbers(dataset)) return null;
   const dims = Array.isArray(dataset.shape) ? dataset.shape.map(Number) : [];
   const long = dims.filter(d => d > 1);
   const size = dims.reduce((n, d) => n * d, 1);
@@ -293,6 +317,7 @@ function numericPreviewValues(dataset) {
   try {
     values = datasetValues(dataset);
   } catch (e) {
+    if (unread) unread(e);
     return null;
   }
   if (!values || values.length !== size) return null;

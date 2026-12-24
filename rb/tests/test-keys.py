@@ -212,7 +212,7 @@ async def the_keys(bws):
         print('\nwhat the tree says it is')
         r = await page.ev(ROLES)
         check('the tree is a tree, one stop of the Tab key, where several can be selected', r['tree'], ['tree', 0, 'true', True])
-        check('a file\'s root is an item of level 1, closed', r['root'], ['treeitem', '1', 'false', 'false'])
+        check('a file\'s root is an item of level 1, open in a file opened alone', r['root'], ['treeitem', '1', 'true', 'false'])
         check('a group under it of level 2', r['group'], ['treeitem', '2', 'false', 'false'])
         check('a dataset has no open or closed to say', r['dataset'], ['treeitem', '2', None, 'false'])
         check('a group\'s rows are a group', r['boxes'], ['group'])
@@ -225,7 +225,11 @@ async def the_keys(bws):
         check('Tab from the search goes to the tree', c['focus'], True)
         check('  the cursor is on its first row', [c['path'], c['count']], ['/', 1])
         check('  which the tree names as the one the keys are on', [c['active'], c['id']], ['rbTreeCursor', 'rbTreeCursor'])
-        check('  and it is ringed', [c['ring'], c['wide']], ['solid', '2px'])
+        # (the ring comes by a short transition, so its width is waited for)
+        check('  and it is ringed', await until(page, f'((c) => [c.ring, c.wide])({CURSOR})', ['solid', '2px'], 5), ['solid', '2px'])
+        await key(page, 'ArrowLeft')
+        c = await cursor(page)
+        check('Left closes the group the cursor is on', [c['path'], c['open'], await page.ev(SHOWN)], ['/', 'false', ['/']])
         await key(page, 'ArrowRight')
         c = await cursor(page)
         check('Right opens the group the cursor is on', [c['path'], c['open'], await page.ev(SHOWN)],
@@ -401,6 +405,9 @@ async def the_keys(bws):
             "['/', '/biosphere', %s].map(p => findTreeItem(p).getAttribute('aria-expanded'))" % json.dumps(TOTAL)), ['true', 'true', 'true'])
         await key(page, '/', pause=0.1)
         check('"/" in the search is a slash typed', await page.ev("document.getElementById('treeSearch').value"), 'Ra/')
+        await page.send('Input.insertText', {'text': '"a" '})
+        await asyncio.sleep(0.5)
+        check('  and every letter stays as it is typed', await page.ev("document.getElementById('treeSearch').value"), 'Ra/"a" ')
         await key(page, 'Backspace', pause=1.0)
         await page.ev("(() => { const b = document.getElementById('treeSearch'); b.value = 'Ra'; b.dispatchEvent(new Event('input', { bubbles: true })); })()")
         await asyncio.sleep(1.0)
@@ -434,23 +441,26 @@ async def the_keys(bws):
         await page.ev('closeVscodeDialog()')
 
         print('\na tree drawn again')
-        # (a tree drawn again, as when a file is added, is closed but for its roots)
+        # (a file's tree stays as it is when files change round it; the file read again has its tree drawn anew)
+        REOPEN = "(async () => { await ingestHdf5Buffer('sample-a.h5', await (await fetch('./rb/tests/fixtures/sample-a.h5')).arrayBuffer()); await updateTabs(true); })()"
         await page.ev("document.getElementById('tree').focus()")
         await key(page, 'Home')
         await key(page, 'ArrowDown')
-        await key(page, 'ArrowDown')
-        before = await where(page)
-        await page.ev('updateTabs(true)')
-        await asyncio.sleep(1.5)
+        await key(page, 'ArrowRight', pause=0.6)
+        await key(page, 'End')
+        await key(page, 'ArrowUp')
+        before, shown = await where(page), await page.ev(SHOWN)
+        await page.ev('window.__rowWas = document.getElementById("rbTreeCursor"); 1')
+        await page.ev(REOPEN)
         c = await cursor(page)
-        check('the row the cursor was on is gone from view, and the cursor is on a row that is there',
-              [before, await page.ev(SHOWN), c['path'], c['count']], ['/geosphere', ['/'], '/', 1])
+        check('the file read again is drawn again as it was, and the cursor is on the row it was on',
+              [before, await page.ev(SHOWN) == shown, len(shown) > 4, c['path'], c['count'], await page.ev('window.__rowWas.isConnected')],
+              ['/geosphere', True, True, '/geosphere', 1, False])
         check('  the keyboard is still in the tree, which names the cursor\'s row',
               [c['focus'], c['active'], await page.ev("document.getElementById('rbTreeCursor') === document.querySelector('#tree .tree-cursor')")],
               [True, 'rbTreeCursor', True])
-        await key(page, 'ArrowRight', pause=0.6)
-        await key(page, 'ArrowDown')
-        check('  and the keys go on from it', await where(page), '/biosphere')
+        await key(page, 'ArrowUp')
+        check('  and the keys go on from it', await where(page), '/biosphere/vault_A')
         check('nothing on the console', page.logs[:3], [])
     finally:
         await bws.send(json.dumps({'id': 98, 'method': 'Target.closeTarget', 'params': {'targetId': tid}}))

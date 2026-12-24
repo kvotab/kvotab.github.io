@@ -1,8 +1,8 @@
 /* ==========================================================================
    RB CHART - line styles, axis scale controls, axes lock, unit prefixes
 
-   The colour and dash a line has by its name, black as a dark chart draws
-   it, the lin/log switches and the lock of the axes, and the unit prefixes
+   The colour and dash a line has by its name, the colour a dark chart draws
+   it in, the lin/log switches and the lock of the axes, and the unit prefixes
    of the axes with the values rescaled to them.
 
    Nothing here runs at load time: the file holds declarations only.
@@ -221,17 +221,25 @@ function getLineStyle(name) {
 }
 
 /*
-  Black on a dark chart. The Total line is black, and so is Sn-126's; on the
-  dark theme's plot (#151a20) black all but vanishes. There a black line is
-  drawn in the chart's own text colour instead (relayoutForTheme's
-  #e4e8ec), and so is what is drawn from it -- a band's fill, its hatching,
-  an iteration's dotted line -- which take the line's colour as they are
-  made. A change of theme recolours what is on the chart
-  (recolorLinesForTheme, from rb-init.js). What is exported, Python and
-  Excel, is drawn in the light theme whatever the page's, so there the
-  colour goes back to black (lightThemeColor, in xlColor).
+  Dark lines on a dark chart. The colours are for white paper. On the dark
+  theme's plot (#151a20) the black of the Total and of Sn-126 all but vanishes,
+  and so do Tc-99's navy, C-14's blue and Ra-226's violet. There black is drawn
+  in the chart's own text colour (relayoutForTheme's #e4e8ec), and a colour
+  that stands off the plot by less than DARK_LINE_CONTRAST is made lighter,
+  just far enough, its hue kept, as Kompartment does with the same table
+  (kompartment/src/ui/linestyles.js, forSurface). What is drawn from a line --
+  a band's fill, its hatching, an iteration's dotted line -- takes the line's
+  colour as it is made. A change of theme recolours what is on the chart
+  (recolorLinesForTheme, from rb-init.js). What is exported, Python and Excel,
+  is drawn in the light theme whatever the page's, so there each colour goes
+  back to its own (lightThemeColor, in xlColor).
 */
 const DARK_BLACK = Object.freeze([228, 232, 236]);
+/** The least a line stands off the dark plot: the 3:1 that is asked of graphics (WCAG 1.4.11). */
+const DARK_LINE_CONTRAST = 3;
+/** The colours the dark chart has others for, [r, g, b] by 'r,g,b', and those back again. */
+const _onDark = new Map([['0,0,0', DARK_BLACK]]);
+const _fromDark = new Map([[String(DARK_BLACK), [0, 0, 0]]]);
 
 /** {r, g, b, a} of a hex or rgb()/rgba() colour, or null for anything else. */
 function parseCssRgb(css) {
@@ -248,25 +256,78 @@ function parseCssRgb(css) {
   return null;
 }
 
-/** A line's colour as the chart draws it in the theme: black is the text's colour on a dark one. */
-function chartLineColor(css, dark = isDarkTheme()) {
-  if (!dark) return css;
-  const c = parseCssRgb(css);
-  if (!c || c.r || c.g || c.b) return css;
-  return c.a < 1 ? `rgba(${DARK_BLACK.join(', ')}, ${c.a})` : `rgb(${DARK_BLACK.join(', ')})`;
+/** An sRGB value of 0 to 255 as light, and light as such a value. */
+const _toLight = (v) => (v <= 10.31475 ? v / 3294.6 : Math.pow((v / 255 + 0.055) / 1.055, 2.4));
+const _fromLight = (v) => Math.round(255 * Math.min(1, Math.max(0, v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055)));
+
+/** How far two colours stand off each other, 1 to 21 (WCAG 2). */
+function colorContrast(p, q) {
+  const [a, b] = [p, q].map(([r, g, b]) => 0.2126 * _toLight(r) + 0.7152 * _toLight(g) + 0.0722 * _toLight(b) + 0.05);
+  return a > b ? a / b : b / a;
 }
 
-/** The colour as the light theme has it: the dark theme's stand-in for black is black again. */
+/** A colour with another lightness, its hue and as much of its strength as the screen can show kept: `at` takes OKLab's lightness, 0 to 1. */
+function colorByLightness([r, g, b]) {
+  const [R, G, B] = [r, g, b].map(_toLight);
+  const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
+  const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
+  const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+  const p = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+  const q = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+  const at = (L) => {
+    const x = Math.pow(L + 0.3963377774 * p + 0.2158037573 * q, 3);
+    const y = Math.pow(L - 0.1055613458 * p - 0.0638541728 * q, 3);
+    const z = Math.pow(L - 0.0894841775 * p - 1.2914855480 * q, 3);
+    return [4.0767416621 * x - 3.3077115913 * y + 0.2309699292 * z,
+            -1.2684380046 * x + 2.6097574011 * y - 0.3413193965 * z,
+            -0.0041960863 * x - 0.7034186147 * y + 1.7076147010 * z].map(_fromLight);
+  };
+  return { lightness: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, at };
+}
+
+/** A colour, [r, g, b], as a line of it is drawn on the dark chart. */
+function lineColorOnDark(color) {
+  const key = String(color);
+  const known = _onDark.get(key);
+  if (known) return known;
+  const { r, g, b } = parseCssRgb(chartThemeColors(true).bgColor);
+  let drawn = color;
+  if (colorContrast(color, [r, g, b]) < DARK_LINE_CONTRAST) {
+    const { lightness, at } = colorByLightness(color);
+    let low = lightness, high = 1;   // (the lighter, the further off)
+    drawn = at(high);
+    for (let i = 0; i < 20; i++) {
+      const middle = (low + high) / 2;
+      if (colorContrast(at(middle), [r, g, b]) >= DARK_LINE_CONTRAST) { drawn = at(middle); high = middle; } else low = middle;
+    }
+    _fromDark.set(String(drawn), color);
+  }
+  _onDark.set(key, drawn);
+  return drawn;
+}
+
+/** [r, g, b] and an opacity as CSS. */
+const _cssRgb = (rgb, a) => (a < 1 ? `rgba(${rgb.join(', ')}, ${a})` : `rgb(${rgb.join(', ')})`);
+
+/** A line's colour as the chart draws it in the theme: light enough for a dark one, and there black is the text's colour. */
+function chartLineColor(css, dark = isDarkTheme()) {
+  const c = dark ? parseCssRgb(css) : null;
+  if (!c) return css;
+  const own = [c.r, c.g, c.b];
+  const drawn = lineColorOnDark(own);
+  return String(drawn) === String(own) ? css : _cssRgb(drawn, c.a);
+}
+
+/** The colour as the light theme has it: what the dark chart has another for is its own again. */
 function lightThemeColor(css) {
   const c = parseCssRgb(css);
-  if (!c || c.r !== DARK_BLACK[0] || c.g !== DARK_BLACK[1] || c.b !== DARK_BLACK[2]) return css;
-  return c.a < 1 ? `rgba(0, 0, 0, ${c.a})` : 'rgb(0, 0, 0)';
+  const own = c && _fromDark.get(String([c.r, c.g, c.b]));
+  return own ? _cssRgb(own, c.a) : css;
 }
 
 /**
  * Recolour what is on a chart for a change of theme: every line, fill and
- * marker that is black, or the dark theme's stand-in for it, in the colour
- * the theme gives it.
+ * marker in the colour the theme gives it.
  *
  * @param {HTMLElement} el - The chart
  * @param {boolean} dark - Whether the theme is now the dark one
@@ -309,8 +370,6 @@ function updateChartScales() {
   const update = {};
   if (xScale !== curX) {
     update['xaxis.type'] = xScale;
-    const bgShapes = backgroundShapesForXScale(plotDiv, xScale);
-    if (bgShapes) update.shapes = bgShapes;
     if (xScale === 'log') {
       update['xaxis.dtick'] = 1;
       update['xaxis.minor.ticks'] = 'outside';
@@ -344,6 +403,9 @@ function updateChartScales() {
   }
 
   if (Object.keys(update).length === 0) return;
+  // The background's phases and the reference lines, for the scales as they will be.
+  const shapes = shapesForAxes(plotDiv, { x: xScale, y: yScale });
+  if (shapes) update.shapes = shapes;
 
   // Background overlays in special group charts are baked into layout.shapes.
   // Rebuild the chart when x-scale changes so segment bounds are recalculated
@@ -792,8 +854,12 @@ async function redrawInAxisUnits(axis, e) {
   let segments = null;
   if (axis === 'x' && chartHasBackgroundShapes(plotDiv) && Array.isArray(plotDiv.__bgSegments)) {
     segments = segmentsInAxisUnits(plotDiv.__bgSegments, e);
-    update.shapes = backgroundRectShapes(segments, values.map(x => ({ x })), fl.xaxis.type);
   }
+  const phases = segments ? backgroundRectShapes(segments, values.map(x => ({ x })), fl.xaxis.type)
+    : backgroundShapesForXScale(plotDiv, fl.xaxis.type) || [];
+  const lines = referenceShapes({ titles: units.titles, exp: { ...units.exp, [axis]: e } },
+    { x: fl.xaxis.type, y: fl.yaxis.type }, axis === 'x' ? values.map(x => ({ x })) : plotDiv.data);
+  if (phases.length || lines.length) update.shapes = [...phases, ...lines];
 
   _suppressPresetSync = true;
   try {

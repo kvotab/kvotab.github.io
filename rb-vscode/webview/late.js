@@ -37,10 +37,13 @@
 
   async function openOne(f, why) {
     if (f.mode === 'lazy') {
-      const check = validateHdf5Buffer(bufferOf(f.head));
+      const head = bufferOf(f.head);
+      const check = validateHdf5Buffer(head);
       if (!check.ok) throw new Error(`${f.name}: ${check.reason}`);
       const call = (cmd, args) => host.lazy(f.token, cmd, args);
-      await registerLazyFile(f.name, await call('open', {}), call, 'vscode:open');
+      let opened;
+      try { opened = await call('open', {}); } catch (err) { throw hdf5OpenError(f.name, err, head, f.size); }
+      await registerLazyFile(f.name, opened, call, 'vscode:open');
     } else {
       await ingestFileBuffer(f.name, bufferOf(f.bytes), 'vscode:open',
                              why === 'changed' ? { reopen: openRunsOf(f.name) } : {});

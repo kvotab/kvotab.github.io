@@ -20,7 +20,8 @@ each variable's values in MATLAB's shape, its class and size, a struct
 array's fields, the text of strings and function handles; and that -v7 and
 -v7.3 give the same tree, as do the two byte orders. A damaged file opens with
 what can be read, a variable that cannot is said so, and a file that is no
-MAT-file is refused with the reason. Nothing in a file reaches the page as
+MAT-file is refused with the reason; one of 7.3 that says it ends before it
+does is read whole. Nothing in a file reaches the page as
 markup. Two vectors of 200,000 values are drawn one against the other, with
 the statistics across the first's range (spread into Math.min, that range
 ran past the stack at some 125,000 values).
@@ -33,6 +34,7 @@ Exit status is 0 when every check passes.
 """
 import asyncio
 import base64
+import io
 import json
 import os
 import struct
@@ -41,6 +43,7 @@ import tempfile
 import urllib.request
 import zlib
 
+import h5py
 import websockets
 
 from driver import open_page
@@ -329,6 +332,30 @@ V73_DAMAGED = r"""(async () => {
 })()"""
 
 
+def v73(damage):
+    """The 7.3 file of MATLAB with one thing in it changed: 'end', where it says that it ends, put before what was
+    written last; 'variable', the header of `gv`; 'names', the last of the lists that its variables are in; 'all', what
+    leads to those lists."""
+    with open(os.path.join(FIXTURES, 'matlab-v73.mat'), 'rb') as fh:
+        data = bytearray(fh.read())
+    base = 512                                              # MATLAB's own header; HDF5 counts from after it
+    tree = base + struct.unpack_from('<Q', data, base + 80)[0]   # the B-tree of the root group
+    if damage == 'end':
+        struct.pack_into('<Q', data, base + 40, base + 78000)
+    elif damage == 'variable':
+        with h5py.File(io.BytesIO(bytes(data)), 'r') as f:
+            data[base + h5py.h5o.get_info(f['gv'].id).addr] = 255
+    elif damage == 'names':
+        count = struct.unpack_from('<H', data, tree + 6)[0]
+        node = base + struct.unpack_from('<Q', data, tree + 32 + 16 * (count - 1))[0]
+        assert data[node:node + 4] == b'SNOD'
+        data[node:node + 4] = b'DONS'
+    else:
+        assert data[tree:tree + 4] == b'TREE'
+        data[tree:tree + 4] = b'EERT'
+    return bytes(data)
+
+
 # The most values matAsClass is handed while a file opens: what is made for it.
 LARGEST_MADE = """(async (name, b64) => {
   const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
@@ -394,6 +421,7 @@ async def main():
         'vectors.mat': vectors(),
         'vectors-b.mat': vectors(),
         'bigvectors.mat': big_vectors(),
+        **{f'v73-{damage}.mat': v73(damage) for damage in ('end', 'variable', 'names', 'all')},
     }
     v7 = open(os.path.join(FIXTURES, 'matlab-v7.mat'), 'rb').read()
     written['truncated.mat'] = v7[:len(v7) * 3 // 5]
@@ -504,7 +532,7 @@ async def main():
                 await __click('/d_mat', false);
                 return document.getElementById('info').textContent; })()""", timeout=30)
             check('a variable clicked in the tree shows its shape, class and size',
-                  all(s in shown for s in ['Shape', '4, 4', 'MATLAB_class', 'double', 'MATLAB_size', '4×4']), True)
+                  all(s in shown for s in ['Shape', '4 × 4', 'MATLAB_class', 'double', 'MATLAB_size', '4×4']), True)
             tip = await page.ev("""(() => {
                 const tab = [...document.querySelectorAll('.file-tab')].find(t => t.dataset.file === 'matlab-v7.mat');
                 tab.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true, clientX: 100, clientY: 60 }));
@@ -576,6 +604,32 @@ async def main():
             check('  the rows of no text one empty string; the other said; the one after them read',
                   (value(d73d, '/c'), attr(d73d, '/c', 'MATLAB_size'), attr(d73d, '/d', 'MATLAB_note'), value(d73d, '/ok')),
                   ('', '2147483647×0', 'This variable could not be read: the array d is marked empty, and its size is 3×4', [5]))
+            await pick_files(page, [at('v73-end.mat'), at('v73-variable.mat'), at('v73-names.mat'), at('v73-all.mat')])
+            check('a 7.3 file that says it ends before it does is read whole', (await dump(page, 'v73-end.mat'))['tree'], d73['tree'])
+            check('  and that is said, with a mended copy to save', await page.ev("""(async () => {
+                putSelection({ mode: 'group', items: [{ path: '/', fileKey: 'v73-end.mat' }] });
+                for (let i = 0; i < 100 && !document.querySelector('.rb-save-mended'); i++) await __wait(50);
+                const own = saveFileAs;
+                let saved = null;
+                saveFileAs = (blob, name) => { saved = [name, blob]; };
+                document.querySelector('.rb-save-mended').click();
+                saveFileAs = own;
+                const bytes = new Uint8Array(await saved[1].arrayBuffer());
+                const sound = new Uint8Array(await (await fetch('./rb/tests/fixtures/matlab-v73.mat')).arrayBuffer());
+                return [saved[0], bytes.length === sound.length && bytes.every((b, i) => b === sound[i]),
+                  [...document.querySelectorAll('.toast, .notice, [role=status], [role=alert]')].some(e => /v73-end\\.mat says that it ends before it does/.test(e.textContent))];
+              })()"""), ['v73-end.mat', True, True])
+            dv = await dump(page, 'v73-variable.mat')
+            check('a damaged variable of a 7.3 file: said so in the page\'s words, the others read',
+                  (attr(dv, '/gv', 'MATLAB_note'), {p: n for p, n in dv['tree'].items() if p != '/gv'} == {p: n for p, n in d73['tree'].items() if p != '/gv'}),
+                  ('This variable could not be read: the file is damaged there', True))
+            dn = await dump(page, 'v73-names.mat')
+            tops = [p for p in dn['tree'] if p.count('/') == 1]
+            check('a list of its variables that is cut short: those before it, and a word that there are more',
+                  (0 < len(tops) < 31, all(dn['tree'][p] == d73['tree'][p] for p in dn['tree']),
+                   'There are more variables, which cannot be listed: the file is damaged there.' in dn['root'].get('Information', '')), (True, True, True))
+            check('one whose variables cannot be listed at all is refused in words', [m.split(' Error: ')[0] for _, m in page.logs if 'v73-all' in m],
+                  ['[fileInput:load] v73-all.mat could not be read: what it holds cannot be listed, the file is damaged there'])
             dt = await dump(page, 'truncated.mat')
             tops = [p for p in dt['tree'] if p.count('/') == 1]
             check('a file cut short opens with the variables before the cut, and says where it ends',
@@ -594,13 +648,13 @@ async def main():
             check('a vector of doubles is drawn: a histogram of its values, under its name',
                   (v['shown'], v['vector'], [(t['type'], t['name'], t['n']) for t in v['traces']], v['x'], v['y']),
                   (True, True, [('histogram', 'v', 1000)], 'Value', 'Probability Density'))
-            check('  Histogram and Scatter offered, Histogram pressed; log offered, the values all positive; a place is an Element',
-                  (v['pressed'], v['log'], v['place']), ([['histogram', 'true'], ['scatter', 'false']], True, 'Element:'))
+            check('  Histogram, Scatter and Line offered, Histogram pressed; log offered, the values all positive; a place is an Element',
+                  (v['pressed'], v['log'], v['place']), ([['histogram', 'true'], ['scatter', 'false'], ['line', 'false']], True, 'Element:'))
             await page.ev("document.querySelector('#histModeToggle button[data-mode=scatter]').click()")
             v = await page.ev(PREVIEW, timeout=30)
             check('Scatter: each value against its place, counted from 1',
                   (v['mode'], v['traces'][0]['type'], v['traces'][0]['n'], v['traces'][0]['x'], v['traces'][0]['y'], v['x'], v['y'], v['pressed']),
-                  ('scatter', 'scatter', 1000, [1, 2, 3], VECTOR[:3], 'Element', 'Value', [['histogram', 'false'], ['scatter', 'true']]))
+                  ('scatter', 'scatter', 1000, [1, 2, 3], VECTOR[:3], 'Element', 'Value', [['histogram', 'false'], ['scatter', 'true'], ['line', 'false']]))
             await page.ev("document.getElementById('histStats').click()")
             v = await page.ev(PREVIEW, timeout=30)
             mean = sum(VECTOR) / len(VECTOR)
@@ -635,9 +689,9 @@ async def main():
             check('a matrix is drawn as a heatmap: a cell for each value, the first row at the top',
                   (m['shown'], m['traces'][0]['type'], m['traces'][0]['z'], m['x'], m['y'], m['yReversed'], m['colorbar']),
                   (True, 'heatmap', [[0, 3, 6, 9], [1, 4, 7, 10], [2, 5, 8, 11]], 'Column', 'Row', True, 'Value'))
-            check('  Heatmap, Histogram and Scatter offered, Heatmap pressed; no element to ask for, no statistics',
+            check('  Heatmap, Histogram, Scatter and Line offered, Heatmap pressed; no element to ask for, no statistics',
                   (m['pressed'], m['element'], m['stats']),
-                  ([['heatmap', 'true'], ['histogram', 'false'], ['scatter', 'false']], False, False))
+                  ([['heatmap', 'true'], ['histogram', 'false'], ['scatter', 'false'], ['line', 'false']], False, False))
             await page.ev("document.querySelector('#histModeToggle button[data-mode=scatter]').click()")
             m = await page.ev(PREVIEW, timeout=30)
             check('  Scatter: a series for each row of a matrix wider than it is tall, against its column',
@@ -660,8 +714,8 @@ async def main():
             nm = await preview(page, '/nm')
             check('  NaN and Inf leave their cells blank', nm['traces'][0]['z'], [[1, None], [None, 4]])
             big = await preview(page, '/big')
-            check('a matrix of 120 columns and 150 rows: a heatmap, and no scatter of 120 series, saying why',
-                  (big['traces'][0]['type'], big['disabled']), ('heatmap', [['scatter', 'More than 100 columns or rows to draw']]))
+            check('a matrix of 120 columns and 150 rows: a heatmap, and no scatter or lines of 120 series, saying why',
+                  (big['traces'][0]['type'], big['disabled']), ('heatmap', [['scatter', 'More than 100 columns or rows to draw'], ['line', 'More than 100 columns or rows to draw']]))
             await page.ev("__click('/mtx', false)")
             csv = await page.ev("""(async () => {
                 await __wait(900);
@@ -757,8 +811,11 @@ async def main():
             await page.ev(f"({ask})('')")
             await page.ev("document.getElementById('histLogScale').click()")
             sel = await page.ev(PREVIEW, timeout=30)
-            check('  Log₁₀ makes both axes logarithmic', (sel['xType'], sel['yType']), ('log', 'log'))
-            await page.ev("document.getElementById('histLogScale').click()")
+            check('  Log₁₀ y makes the y axis logarithmic', (sel['xType'], sel['yType']), ('linear', 'log'))
+            await page.ev("document.getElementById('histLogX').click()")
+            sel = await page.ev(PREVIEW, timeout=30)
+            check('  and Log₁₀ x the x axis', (sel['xType'], sel['yType']), ('log', 'log'))
+            await page.ev("document.getElementById('histLogScale').click(); document.getElementById('histLogX').click()")
             await page.ev("__click('/v', false)")
             await page.ev(f"{add}('/v2')")
             sel = await page.ev(PREVIEW, timeout=30)

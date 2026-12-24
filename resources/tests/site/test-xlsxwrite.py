@@ -154,10 +154,26 @@ def sheets():
     check('the workbook lists each sheet once', names, ['Settings', 'Second'])
 
 
+def text():
+    # A name in a result file that begins with "=" was a formula in the
+    # workbook, which Excel works out when it is opened.
+    parts, wb = workbook('text')
+    schema_check('text', parts)
+    if wb is None:
+        return
+    ws = wb['Text']
+    check('write takes "=1+1" for a formula, writeString for text', [(ws[c].data_type, ws[c].value) for c in ('A1', 'A2')], [('f', '=1+1'), ('s', '=1+1')])
+    check('  in the format it was given', ws['A2'].font.b, True)
+    check('  and the formula after it is one again', [(ws[c].data_type, ws[c].value) for c in ('A3', 'A7')], [('f', '=1+2'), ('f', '=1+3')])
+    check('a link that a text would make of itself is text', (ws['A4'].data_type, ws['A4'].value), ('s', '=HYPERLINK("http://example.invalid","x")'))
+    check('a number given as text is text', (ws['A5'].data_type, ws['A5'].value), ('s', '12'))
+
+
 def main():
     formats()
     names()
     sheets()
+    text()
     print(f'\n{checks - len(failures)}/{checks} passed')
     if failures:
         print('FAILED: ' + '; '.join(failures))

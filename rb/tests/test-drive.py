@@ -561,7 +561,7 @@ async def main():
                                 " return !b.hidden && getComputedStyle(b).display !== 'none' && b.textContent.trim(); })()"),
                   'Google Drive…')
             check('beside URL, before Sample Data',
-                  await page.ev("[...document.querySelectorAll('#rbOpenMenu .rb-menu-item')].map(b => b.dataset.onClick).join(' ')"),
+                  await page.ev("[...document.querySelectorAll('#rbOpenMenu .rb-menu-item[data-on-click]')].map(b => b.dataset.onClick).join(' ')"),
                   'openFilePicker openUrlDialog openGoogleDrive openSampleDataDialog openVscodeDialog')
             check('and the welcome panel names it, among the ways to load files and for large ones',
                   await page.ev("[...document.querySelectorAll('#info .rb-drive-only')]"
@@ -811,8 +811,8 @@ async def main():
               const s = lazyStateOf(loadedFiles['big.h5']);
               await s.ensureGroup('/runs');
               await s.ensureValues(['/runs/d' + i]);
-              const v = s.value('/runs/d' + i);
-              if (!v) return 'nothing read';
+              let v = null;
+              try { v = s.value('/runs/d' + i); } catch (e) { return `not read: ${whyUnread(e)}`; }
               for (let k = 0; k < v.length; k++) if (v[k] !== k * (i + 1)) return 'differs at ' + k;
               return v.length;
             })(%d)"""
@@ -834,7 +834,7 @@ async def main():
             page.valid_tokens = {TOKEN2}
             await page.ev("hideFailureBanner(); true")
             check('a read once Google has stopped taking the access reads nothing',
-                  await page.ev(BIG % 1), 'nothing read')
+                  await page.ev(BIG % 1), 'not read: the server answered HTTP 401 (authError)')
             check('and says so, and how to go on', await settle(page,
                   "((document.querySelector('#failureBanner.show .failure-banner-text') || {}).textContent || '')"
                   ".startsWith('Google’s access to big.h5 has run out')", True, tries=50))
@@ -986,7 +986,7 @@ async def main():
             await page.ev(f'{T}.nextPick = "loaded"; true')
             await page.click('#driveChooseBtn')
             await settle(page, PARTS, 2)
-            await asyncio.sleep(0.3)
+            await settle(page, 'drivePickerWatch === null')   # (it says so a moment after it shows, and a click before that closes it)
             await page.click_at(40, 500)
             await page.press('Escape', 27)
             await asyncio.sleep(4.5)

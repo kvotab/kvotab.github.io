@@ -13,6 +13,8 @@
 const PREVIEW_MAX_SERIES = 100;
 /** The most files whose matrices are drawn side by side as heatmaps. */
 const PREVIEW_MAX_PANELS = 4;
+/** The most rows or columns of a heatmap painted as a picture with a dot for each cell: see createPdfHistogram. */
+const PREVIEW_MAX_DOTS = 16384;
 
 /**
  * Whether the data preview draws a vector -- a sample among them -- or a
@@ -78,8 +80,9 @@ function previewSlice(data, page) {
  * @param {Object} data - pdfHistogramData object
  */
 function createPdfHistogram(data) {
+  const overtaken = chartBegins();
   const isDark = isDarkTheme();
-  const { textColor, bgColor, panelBg } = chartThemeColors(isDark);
+  const { textColor, gridColor, bgColor, panelBg } = chartThemeColors(isDark);
   const container = document.getElementById('plotlyChartContainer');
   if (!container) return;
 
@@ -124,17 +127,21 @@ function createPdfHistogram(data) {
   // values -- a scatter of more series than a legend holds, heatmaps of more
   // files than fit side by side -- is offered disabled, and says why.
   const kind = previewKind(data);
-  const modes = kind === 'matrix' ? ['heatmap', 'histogram', 'scatter'] : ['histogram', 'scatter'];
+  const modes = kind === 'matrix' ? ['heatmap', 'histogram', 'scatter', 'line'] : ['histogram', 'scatter', 'line'];
   const matrices = kind === 'matrix' ? (data.type === 'single' ? [data.matrix] : data.entries.map(e => e.matrix)) : [];
+  const tooMany = matrices.reduce((n, [rows, cols]) => n + Math.min(rows, cols), 0) > PREVIEW_MAX_SERIES
+    ? `More than ${PREVIEW_MAX_SERIES} columns or rows to draw` : '';
   const unusable = {
-    scatter: matrices.reduce((n, [rows, cols]) => n + Math.min(rows, cols), 0) > PREVIEW_MAX_SERIES
-      ? `More than ${PREVIEW_MAX_SERIES} columns or rows to draw` : '',
+    scatter: tooMany,
+    line: tooMany,
     heatmap: data.type === 'lookup' && data.entries.length > PREVIEW_MAX_PANELS
       ? `More than ${PREVIEW_MAX_PANELS} files to draw side by side` : '',
   };
   let mode = histogramMode[kind];
   if (!modes.includes(mode) || unusable[mode]) mode = 'histogram';
-  const scatter = mode === 'scatter';
+  // (a line is a scatter whose points are joined, in their order)
+  const lines = mode === 'line';
+  const scatter = mode === 'scatter' || lines;
   const heatmap = mode === 'heatmap';
   document.querySelectorAll('#histModeToggle button').forEach(b => {
     const m = b.dataset.mode;
@@ -155,57 +162,40 @@ function createPdfHistogram(data) {
   const valuesName = data.vector ? ((data.path || '').split('/').pop() || 'Values') : (asSimulated ? 'Samples (as simulated)' : 'Samples');
   const placeName = data.vector ? 'Element' : 'Iteration';
 
-  // Several vectors of one length: one of them can be the scatter's x axis,
-  // the others of its length drawn against it. Offered while the selection
-  // lasts; a new one starts against the place again.
-  const xLabel = document.getElementById('histXLabel');
-  const xSelect = document.getElementById('histXSelect');
-  const xChoices = [];
-  if (data.type === 'lookup' && kind === 'vector') {
-    const lengths = new Map();
-    for (const e of data.entries) lengths.set(e.samples.length, (lengths.get(e.samples.length) || 0) + 1);
-    data.entries.forEach((e, i) => { if (lengths.get(e.samples.length) > 1) xChoices.push(i); });
-  }
-  let xIndex = null;
-  if (xLabel) xLabel.style.display = scatter && xChoices.length ? '' : 'none';
-  if (scatter && xChoices.length && xSelect) {
-    const key = String(data.key || data.path);
-    if (xSelect.dataset.key !== key) {
-      xSelect.dataset.key = key;
-      xSelect.replaceChildren(new Option(placeName, ''), ...xChoices.map(i => new Option(data.entries[i].label, String(i))));
-      xSelect.value = '';
-    }
-    xIndex = xSelect.value === '' ? null : Number(xSelect.value);
-  }
+  // Against their place, or another dataset as long as they are (rb-chart-against.js)
+  const against = previewAgainst(currentPdfHistogramData, { shown: data, offered: scatter, lines, placeName });
 
-  // Determine if all sample values are strictly positive (log10 is only meaningful then)
+  // A log axis: of a histogram, or a heatmap's colours, where every value is
+  // above zero. A scatter's and a line's where none is below it: zeros are left
+  // out, as by the axes of a time chart -- a series over time often begins with one.
   const positive = (samples) => {
     const values = finite(samples);
     return values.length > 0 && values.every(v => v > 0);
   };
-  let allPositive = true;
-  if (data.type === 'single') {
-    allPositive = positive(data.samples);
-  } else if (xIndex !== null) {
-    // Against a vector, only it and the others of its length are drawn.
-    const n = data.entries[xIndex].samples.length;
-    allPositive = data.entries.every(e => e.samples.length !== n || positive(e.samples));
-  } else if (data.type === 'lookup') {
-    allPositive = data.entries.every(e => positive(e.samples));
-  }
+  const noneBelowZero = (samples) => {
+    const values = finite(samples);
+    return values.every(v => v >= 0) && values.some(v => v > 0);
+  };
+  const drawn = data.type === 'single' ? [data]
+    : data.entries.filter((e, i) => !against || (i !== against.index && against.of(e)));
+  const logOffered = drawn.length > 0 && drawn.every(d => (scatter ? noneBelowZero : positive)(d.samples));
+  const logXOffered = !!against && drawn.length > 0 && drawn.every(d => noneBelowZero(against.of(d)));
 
   // Always show the Data preview header when a histogram is rendered.
-  // Show/hide only the Log10 checkbox based on positivity and clear it when hidden.
+  // Show/hide only the Log10 checkboxes based on positivity.
+  const ticked = (id) => !!(document.getElementById(id) && document.getElementById(id).checked);
   if (histControls) {
     histControls.style.display = ''; // show Data preview area for any histogram
-    const logLabel = document.getElementById('histLogLabel');
-    const logCheckbox = document.getElementById('histLogScale');
-    if (logLabel) logLabel.style.display = allPositive ? '' : 'none';
-    if (!allPositive && logCheckbox) logCheckbox.checked = false;
+    setChartControlVisible('histLogLabel', logOffered);
+    setChartControlVisible('histLogXLabel', logXOffered);
+    const logText = document.getElementById('histLogText');
+    if (logText) logText.textContent = against ? 'Log\u2081\u2080 y' : 'Log\u2081\u2080 scale';
+    // (a scale taken off a chart that cannot have it is not on again in the next)
+    if (!logOffered && ticked('histLogScale')) document.getElementById('histLogScale').checked = false;
   }
-  
 
-  const useLog = allPositive && document.getElementById('histLogScale') && document.getElementById('histLogScale').checked;
+  const useLog = logOffered && ticked('histLogScale');
+  const useLogX = logXOffered && ticked('histLogX');
 
   const barColor  = isDark ? 'rgba(243,184,123,0.45)' : 'rgba(187,108,93,0.45)';
   const barLine   = isDark ? 'rgba(243,184,123,0.8)'  : 'rgba(187,108,93,0.8)';
@@ -226,9 +216,9 @@ function createPdfHistogram(data) {
   const xform = useLog ? v => Math.log10(v) : v => v;
 
   // Read checkbox states
-  const showDet = !!(document.getElementById('histDet') && document.getElementById('histDet').checked);
-  const showStats = !!(document.getElementById('histStats') && document.getElementById('histStats').checked);
-  const showPdf = !!(document.getElementById('histPdf') && document.getElementById('histPdf').checked);
+  const showDet = ticked('histDet');
+  const showStats = ticked('histStats');
+  const showPdf = ticked('histPdf');
 
   // Iteration selector: determine max valid iteration and read current value
   const iterInput = document.getElementById('histIterNum');
@@ -270,7 +260,7 @@ function createPdfHistogram(data) {
   const annotations = [];
   const heatAxes = {};
   const axisStyle = {
-    showgrid: false,
+    showgrid: scatter, gridcolor: gridColor,
     zeroline: false,
     color: textColor,
     showline: true, linecolor: textColor, linewidth: 1,
@@ -280,8 +270,8 @@ function createPdfHistogram(data) {
   // and columns.
   const panels = data.type === 'single'
     ? [{ label: valuesName + at(data), samples: data.samples, dims: data.matrix || null, deterministicValue: data.deterministicValue,
-         color: barLine, mark: null }]
-    : data.entries.map((e, i) => ({ label: e.label + at(e), samples: e.samples, dims: e.matrix || null,
+         from: data.from, color: barLine, mark: null }]
+    : data.entries.map((e, i) => ({ label: e.label + at(e), samples: e.samples, dims: e.matrix || null, from: e.from,
                                     deterministicValue: e.deterministicValue,
                                     color: palette[i % palette.length].line, mark: palette[i % palette.length].pdf }));
   let placeTitle = placeName;
@@ -403,126 +393,116 @@ function createPdfHistogram(data) {
         colorscale: 'Viridis', zmin: lo <= hi ? lo : undefined, zmax: lo <= hi ? hi : undefined,
         showscale: k === panels.length - 1,
         colorbar: { title: { text: valueTitle, font: { color: textColor } }, tickfont: { color: textColor }, outlinewidth: 0 },
-        hovertemplate: `Row %{y}, column %{x}: %{z}${useLog ? ' (log\u2081\u2080)' : ''}<extra>${escapeHtml(p.label)}</extra>`,
+        hovertemplate: `Row %{y}, column %{x}: %{z}${useLog ? ' (log\u2081\u2080)' : ''}<extra>${chartText(p.label)}</extra>`,
+        // Plotly paints a picture with a dot for each cell and stretches it, but a
+        // browser makes none of 70,000 dots a side, and the chart was blank. Where
+        // cells have a gap between them, be it none that is seen, it paints each
+        // where it stands instead.
+        ...(Math.max(rows, cols) > PREVIEW_MAX_DOTS ? { xgap: 1e-6, ygap: 1e-6 } : {}),
       });
       heatAxes['xaxis' + n] = { ...axisStyle, title: 'Column', domain: [left, left + width], anchor: 'y' + n };
-      heatAxes['yaxis' + n] = { ...axisStyle, title: k ? '' : 'Row', autorange: 'reversed', anchor: 'x' + n };
+      heatAxes['yaxis' + n] = { ...axisStyle, title: k ? '' : 'Row', autorange: 'reversed', anchor: 'x' + n, ...(k ? {} : { automargin: 'left' }) };
       if (panels.length > 1) {
-        annotations.push({ text: escapeHtml(p.label), xref: 'paper', yref: 'paper', x: left + width / 2, y: 1,
+        annotations.push({ text: chartText(p.label), xref: 'paper', yref: 'paper', x: left + width / 2, y: 1,
                            xanchor: 'center', yanchor: 'bottom', showarrow: false, font: { color: textColor } });
       }
     });
 
-  } else if (scatter && xIndex !== null) {
-    // The others of its length against the vector chosen, element by element:
-    // a level for each statistic of each across that vector's range, a ring
-    // round the element asked for. Log₁₀ makes both axes logarithmic.
-    const along = data.entries[xIndex];
-    const n = along.samples.length;
-    const xs = Array.from(along.samples, Number);
-    const finiteX = finite(xs);
-    // its range by a loop: a value an element, spread into one call, ran past the stack at some 125,000
-    const span = finiteX.length ? [Infinity, -Infinity] : [0, 1];
-    for (const v of finiteX) { if (v < span[0]) span[0] = v; if (v > span[1]) span[1] = v; }
-    const others = data.entries.map((e, i) => ({ e, i })).filter(({ e, i }) => i !== xIndex && e.samples.length === n);
-    const type = n * others.length > 10000 ? 'scattergl' : 'scatter';
-    const element = Array.from({ length: n }, (_, k) => k + 1);
-    for (const { e, i } of others) {
-      const c = palette[i % palette.length];
-      const ys = Array.from(e.samples, Number);
-      traces.push({
-        x: xs, y: ys, type, mode: 'markers', name: e.label, customdata: element,
-        marker: { color: c.line, size: n > 2000 ? 3 : 6 },
-        hovertemplate: `${placeName} %{customdata}<br>${escapeHtml(along.label)}: %{x}<br>${escapeHtml(e.label)}: %{y}<extra></extra>`,
-      });
-      if (showStats) {
-        for (const st of _statistics(finite(ys))) {
-          if (st.val == null || !isFinite(st.val) || (useLog && st.val <= 0)) continue;
-          _level(n, st.val, st.label + (others.length > 1 ? ' \u2013 ' + e.label : '') + ' (' + Number(st.val.toPrecision(4)) + ')',
-                 { color: c.pdf, width: 1.5, dash: st.dash }, type, span);
-        }
-      }
-      if (iterNum !== null && iterNum <= n && isFinite(xs[iterNum - 1]) && isFinite(ys[iterNum - 1])
-          && (!useLog || (xs[iterNum - 1] > 0 && ys[iterNum - 1] > 0))) {
-        traces.push({
-          x: [xs[iterNum - 1]], y: [ys[iterNum - 1]], type, mode: 'markers',
-          marker: { color: c.pdf, size: 14, symbol: 'circle-open', line: { width: 2 } },
-          name: placeName + ' ' + iterNum + (others.length > 1 ? ' \u2013 ' + e.label : '')
-            + ' (' + Number(xs[iterNum - 1].toPrecision(4)) + ', ' + Number(ys[iterNum - 1].toPrecision(4)) + ')',
-          showlegend: true,
-        });
-      }
-    }
-    placeTitle = along.label;
-    xyTitle = others.length === 1 ? others[0].e.label : 'Value';
-
   } else if (scatter) {
-    // Each value against its place: a matrix's in a series for each column --
-    // or each row, when it is wider than it is tall -- with a level for each
-    // statistic of all its values. A vector's with a level for each of its
-    // statistics and for the deterministic value, and a ring round the one
+    // A vector's values in a series of their own; a matrix's in a series for
+    // each column -- or each row, when it is wider than it is tall, or what it
+    // is drawn against is as long as its rows. Each against its place or
+    // against that, with a level for each statistic of its values (of all of a
+    // matrix's) and for the deterministic value, and a ring round the one
     // asked for.
     const series = [];
     const matrixLevels = [];
-    for (const p of panels) {
+    panels.forEach((p, i) => {
+      const x = against && i !== against.index ? against.of(p) : null;
+      if (against && !x) return;   // the one the others are against, and those of another length
       if (!p.dims) {
-        series.push(p);
-        continue;
+        series.push({ ...p, x });
+        return;
       }
       const [rows, cols] = p.dims;
-      const down = rows >= cols;
+      const down = x && rows !== cols ? x.length === rows : rows >= cols;
       const count = down ? cols : rows;
       const length = down ? rows : cols;
+      if (count > PREVIEW_MAX_SERIES) return;
       placeTitle = down ? 'Row' : 'Column';
       for (let k = 0; k < count; k++) {
         const values = new Array(length);
-        for (let i = 0; i < length; i++) values[i] = p.samples[down ? i * cols + k : k * cols + i];
+        for (let j = 0; j < length; j++) values[j] = p.samples[down ? j * cols + k : k * cols + j];
         series.push({ label: `${down ? 'Column' : 'Row'} ${k + 1}${panels.length > 1 ? ' \u2013 ' + p.label : ''}`,
-                      samples: values, color: undefined, mark: null, deterministicValue: null, inMatrix: true });
+                      samples: values, x, from: p.from, color: undefined, mark: null, deterministicValue: null, inMatrix: true });
       }
-      if (showStats) matrixLevels.push({ panel: p, length });
-    }
+      if (showStats) matrixLevels.push({ panel: p, length, x });
+    });
     // Ten thousand points and more are drawn with WebGL, which SVG cannot keep up with.
     const type = series.reduce((n, s) => n + s.samples.length, 0) > 10000 ? 'scattergl' : 'scatter';
+    const place = placeTitle;
+    const several = series.length > 1;
+    // From the first place to the last, or the least to the greatest of what it is against
+    const spanOf = (x) => {
+      if (!x) return undefined;
+      const span = [Infinity, -Infinity];
+      for (const v of x) {
+        if (!Number.isFinite(v) || (useLogX && v <= 0)) continue;
+        if (v < span[0]) span[0] = v;
+        if (v > span[1]) span[1] = v;
+      }
+      return span[0] <= span[1] ? span : [0, 1];
+    };
+    const short = (v) => Number(v.toPrecision(4));
+    const statistics = (samples) => _statistics(finite(samples)).filter(st => st.val != null && isFinite(st.val) && !(useLog && st.val <= 0));
     for (const s of series) {
       const n = s.samples.length;
+      const places = Array.from({ length: n }, (_, k) => k + 1);
       traces.push({
-        x: Array.from({ length: n }, (_, k) => k + 1), y: Array.from(s.samples, Number),
-        type, mode: 'markers', name: s.label,
-        marker: { color: s.color, size: n > 2000 ? 3 : 6 },
+        x: s.x || places, y: Array.from(s.samples, Number), type, name: s.label,
+        mode: !lines ? 'markers' : n > 100 ? 'lines' : 'lines+markers',
+        marker: { color: s.color, size: lines ? 4 : n > 2000 ? 3 : 6 },
+        ...(lines ? { line: { color: s.color, width: 1.5 } } : {}),
+        ...(s.x ? { customdata: places, hovertemplate:
+          `${place} %{customdata}<br>${against.label}: %{x}<br>${chartText(s.label)}: %{y}<extra></extra>` } : {}),
       });
       if (s.inMatrix) continue;
+      const of = against && several ? ' \u2013 ' + s.label : '';
       if (showStats) {
         const statsColor = s.mark || (isDark ? '#80cbc4' : '#00897b');
-        for (const st of _statistics(finite(s.samples))) {
-          if (st.val == null || !isFinite(st.val) || (useLog && st.val <= 0)) continue;
-          _level(n, st.val, st.label + ' (' + Number(st.val.toPrecision(4)) + ')', { color: statsColor, width: 1.5, dash: st.dash }, type);
+        for (const st of statistics(s.samples)) {
+          _level(n, st.val, `${st.label}${of} (${short(st.val)})`, { color: statsColor, width: 1.5, dash: st.dash }, type, spanOf(s.x));
         }
       }
       const det = s.deterministicValue;
       if (showDet && det !== null && det !== undefined && isFinite(det) && (!useLog || det > 0)) {
-        _level(n, det, 'Deterministic (' + Number(det.toPrecision(4)) + ')', { color: s.mark ? s.color : detColor, width: 2, dash: 'dashdot' }, type);
+        _level(n, det, `Deterministic${of} (${short(det)})`, { color: s.mark ? s.color : detColor, width: 2, dash: 'dashdot' }, type, spanOf(s.x));
       }
       if (iterNum !== null && iterNum <= n) {
-        const v = s.samples[iterNum - 1];
-        if (v != null && isFinite(v) && (!useLog || v > 0)) {
+        const u = s.x ? s.x[iterNum - 1] : iterNum;
+        const v = Number(s.samples[iterNum - 1]);
+        if (isFinite(u) && isFinite(v) && (!useLog || v > 0) && (!useLogX || u > 0)) {
           traces.push({
-            x: [iterNum], y: [v], type, mode: 'markers',
+            x: [u], y: [v], type, mode: 'markers',
             marker: { color: s.mark || iterColor, size: 14, symbol: 'circle-open', line: { width: 2 } },
-            name: placeName + ' ' + iterNum + (series.length > 1 ? ' – ' + s.label : '') + ' (' + Number(v.toPrecision(4)) + ')',
+            name: `${placeName} ${iterNum}${several ? ' \u2013 ' + s.label : ''} (${s.x ? short(u) + ', ' : ''}${short(v)})`,
             showlegend: true,
           });
         }
       }
     }
-    for (const { panel, length } of matrixLevels) {
+    for (const { panel, length, x } of matrixLevels) {
       const statsColor = panel.mark || (isDark ? '#80cbc4' : '#00897b');
       const of = panels.length > 1 ? ' \u2013 ' + panel.label : '';
-      for (const st of _statistics(finite(panel.samples))) {
-        if (st.val == null || !isFinite(st.val) || (useLog && st.val <= 0)) continue;
-        _level(length, st.val, st.label + of + ' (' + Number(st.val.toPrecision(4)) + ')', { color: statsColor, width: 1.5, dash: st.dash }, type);
+      for (const st of statistics(panel.samples)) {
+        _level(length, st.val, `${st.label}${of} (${short(st.val)})`, { color: statsColor, width: 1.5, dash: st.dash }, type, spanOf(x));
       }
     }
+    if (against) placeTitle = against.label;
+    // Named by the one drawn; of several, by their unit where they share one
+    const names = [...new Set(series.map(s => withUnit('Value', s.from)))];
+    xyTitle = against && !several && !series.some(s => s.inMatrix) && series.length ? withUnit(series[0].label, series[0].from)
+      : names.length === 1 ? names[0] : 'Value';
 
   } else if (data.type === 'single') {
     const label = data.spec ? PDFSampler.pdfLabel(data.spec) : 'raw';
@@ -656,13 +636,14 @@ function createPdfHistogram(data) {
     plot_bgcolor: bgColor,
     font: { color: textColor },
     xaxis: scatter
-      ? { ...axisStyle, title: placeTitle, type: xIndex !== null && useLog ? 'log' : 'linear' }
+      ? { ...axisStyle, title: placeTitle, type: useLogX ? 'log' : 'linear' }
       : { ...axisStyle, title: useLog ? 'log\u2081\u2080(Value)' : 'Value' },
     yaxis: scatter
-      ? { ...axisStyle, title: xyTitle, type: useLog ? 'log' : 'linear' }
-      : { ...axisStyle, title: 'Probability Density', rangemode: 'tozero' },
+      ? { ...axisStyle, title: xyTitle, type: useLog ? 'log' : 'linear', automargin: 'left' }
+      : { ...axisStyle, title: 'Probability Density', rangemode: 'tozero', automargin: 'left' },
     ...heatAxes,
-    margin: { t: annotations.length ? 30 : 20, r: 30, b: 60, l: 60 },
+    template: CHART_TITLE_STANDOFF,
+    margin: { t: annotations.length ? 30 : 20, r: 30, b: 60, l: 64 },
     showlegend: !heatmap,
     legend: { font: { color: textColor } },
     shapes: shapes,
@@ -673,25 +654,29 @@ function createPdfHistogram(data) {
 
   currentPdfHistogram = true;
   currentChartData = { traces, layout, path: null };
+  refreshLinesTable();   // (of a time chart's lines: none now)
   container.classList.add('visible');
   clearBackgroundOverlayTooltip();
+  placeLegend(layout);
 
   showChartLoading(container);
   Plotly.newPlot('plotlyChart', traces, layout, config).then(() => {
+    if (overtaken()) return;
+    legendFollows(document.getElementById('plotlyChart'));
     hideChartLoading(container);
     _presetPanelSync();   // a histogram's axes are not the presets window's
   });
 }
 
 /**
- * Draw the data preview as a histogram, a scatter or a heatmap; the switch
- * says which when it is drawn. The choice holds for the next vector, or the
- * next matrix, drawn, until changed: each kind keeps its own.
+ * Draw the data preview as a histogram, a scatter, a line or a heatmap; the
+ * switch says which when it is drawn. The choice holds for the next vector, or
+ * the next matrix, drawn, until changed: each kind keeps its own.
  *
- * @param {'histogram'|'scatter'} mode
+ * @param {'heatmap'|'histogram'|'scatter'|'line'} mode
  */
 function setHistogramMode(mode) {
-  if (['heatmap', 'histogram', 'scatter'].includes(mode)) histogramMode[previewKind(currentPdfHistogramData)] = mode;
+  if (['heatmap', 'histogram', 'scatter', 'line'].includes(mode)) histogramMode[previewKind(currentPdfHistogramData)] = mode;
   redrawHistogram();
 }
 

@@ -3,7 +3,7 @@
 
 An .eas is a ZIP archive: simulation.xml lists the runs it keeps and what each
 saved, and simulation/results/ holds each run's numbers (rb-eas.js has the
-format). The assessments here are written by this script, in the two shapes
+format). The assessments here are written by this script, in the three shapes
 Ecolego wrote them in (eas_fixtures.py), so nothing that is not ours is in the
 repository:
 
@@ -16,6 +16,10 @@ repository:
     old-e5.eas    Ecolego 5: one run in results.dta, written with backslashes,
                   the index lists named only by model.xml, the last index fastest
     prob-e6.eas   a probabilistic run of four realisations
+    still-e6.eas  four realisations of a run in which nothing depends on time,
+                  so without output times; and still-1.eas, a single run so
+    old-e4.eas    Ecolego 4: one run in a results.dta that is a Java object,
+                  arrays within arrays; and prob-e4.eas, three realisations so
 
 Every value written encodes where it belongs -- the index of each list, the
 time, the realisation -- so a value read back from the wrong cell, time or
@@ -42,8 +46,8 @@ import urllib.request
 import websockets
 
 from driver import open_page
-from eas_fixtures import (CROPS, HOSTILE, NUCLIDES, TIMES, archive, bomb, expected, old_e5,
-                          prob_e6, runs_e6, value)
+from eas_fixtures import (CROPS, ELEMENTS, HOSTILE, NUCLIDES, TIMES, TIMES_4, JavaStream, archive, bomb,
+                          expected, old_e4, old_e5, prob_e6, runs_e6, still_e6, value)
 
 failures = []
 checks = 0
@@ -65,6 +69,7 @@ WAIT_OPEN = """(async () => {
     const ask = document.querySelector('.rb-ask');
     if (ask) return 'asked';
     if (document.getElementById('fileLoadTicker').hidden && window.__opened !== fileOrder.join('|')) return 'opened';
+    if (document.getElementById('fileLoadTicker').hidden && window.__refused) return 'refused';
     await new Promise(r => setTimeout(r, 100));
   }
   return 'timeout';
@@ -97,6 +102,7 @@ NODE = """((file, path) => {
 
 HELPERS = r"""(() => {
   window.__wait = (ms) => new Promise(r => setTimeout(r, ms));
+  { const was = reportFailure; reportFailure = (...how) => { window.__refused = true; return was(...how); }; }
   window.__row = (path, group) => findTreeItem(path, { extra: group ? '.group' : '', root: document.getElementById('tree') });
   window.__open = async (path) => {
     const t = __row(path, true)?.querySelector('.tree-toggle');
@@ -113,6 +119,7 @@ HELPERS = r"""(() => {
     const pd = document.getElementById('plotlyChart');
     return { visible: document.getElementById('plotlyChartContainer').classList.contains('visible'),
              names: (pd.data || []).filter(t => t.visible !== false && !t._isCIBand).map(t => t.name),
+             kinds: [...new Set((pd.data || []).map(t => t.type))], points: (pd.data || []).map(t => [...(t.x || [])]),
              y: pd._fullLayout?.yaxis?.title?.text || '' };
   };
   return true;
@@ -124,7 +131,7 @@ async def node(page, file, path):
 
 
 async def pick_files(page, paths):
-    await page.ev("window.__opened = fileOrder.join('|'); true")
+    await page.ev("window.__opened = fileOrder.join('|'); window.__refused = false; true")
     doc = await page.send('DOM.getDocument', {})
     found = await page.send('DOM.querySelector', {'nodeId': doc['result']['root']['nodeId'], 'selector': '#fileInput'})
     await page.send('DOM.setFileInputFiles', {'nodeId': found['result']['nodeId'], 'files': paths})
@@ -137,6 +144,12 @@ async def main():
         'runs-e6.eas': runs_e6(),
         'old-e5.eas': old_e5(),
         'prob-e6.eas': prob_e6(),
+        'still-e6.eas': still_e6(),
+        'still-1.eas': still_e6(S=1),
+        'empty-e6.eas': still_e6(values=False),
+        'old-e4.eas': old_e4(),
+        'prob-e4.eas': old_e4(S=3),
+        'few-e4.eas': old_e4(few=True),
         'project.eas': archive([('model.xml', b'<data-model/>')]),
         'bomb.eas': bomb(),
     }
@@ -193,6 +206,45 @@ async def main():
                 document.querySelector('.rb-ask .url-btn-cancel')?.click();
                 return [shown, await window.__again]; })(%s)""" % b64)
             check('  and asks when none of them is in it any more', asked, [True, []])
+
+            # Opened with a handle, as a drop or Chrome's own picker gives one (here on the browser's private disk)
+            await page.ev("""(async (b64) => {
+                const root = await navigator.storage.getDirectory();
+                window.__write = async () => { const h = await root.getFileHandle('kept.eas', { create: true }); const out = await h.createWritable();
+                  await out.write(Uint8Array.from(atob(b64), c => c.charCodeAt(0))); await out.close(); return h; };
+                window.__choose = async () => { window.__opening = openFiles([await __kept.getFile()], [__kept]);
+                  for (let i = 0; i < 100 && !document.querySelector('.rb-ask'); i++) await new Promise(r => setTimeout(r, 50));
+                  return !!document.querySelector('.rb-ask'); };
+                window.__mine = () => fileOrder.filter(k => k.startsWith('kept.eas'));
+                window.__kept = await __write(); })(%s)""" % b64)
+            check('one opened from a place on the disk asks too', await page.ev('__choose()'), True)
+            await page.ev("""(async () => { const boxes = document.querySelectorAll('.rb-ask .sample-data-item input'); boxes[1].click();
+                document.querySelector('.rb-ask .url-btn-load').click(); await __opening; })()""")
+            check('  the run picked is open', [await page.ev(SETTLE) and await page.ev('__mine()')], [['kept.eas · Base case']])
+            again = await page.ev("""(async () => { const was = loadedFiles['kept.eas · Base case']; await new Promise(r => setTimeout(r, 1100)); await __write(); await lookAtDisk();
+                const mark = [...document.querySelectorAll('.file-tab')].find(t => t.dataset.file === 'kept.eas · Base case').querySelector('.file-tab-again');
+                if (!mark) return 'no mark';
+                mark.click(); let asked = false;
+                for (let i = 0; i < 200 && loadedFiles['kept.eas · Base case'] === was; i++) { asked = asked || !!document.querySelector('.rb-ask'); await new Promise(r => setTimeout(r, 50)); }
+                return [loadedFiles['kept.eas · Base case'] !== was, asked, __mine()]; })()""")
+            check('written anew on the disk, ↻ reads the run that is open and asks nothing', again, [True, False, ['kept.eas · Base case']])
+            check('chosen again, it asks', await page.ev('__choose()'), True)
+            await page.ev("""(async () => { const boxes = document.querySelectorAll('.rb-ask .sample-data-item input'); boxes[2].click();
+                document.querySelector('.rb-ask .url-btn-load').click(); await __opening; })()""")
+            both = ['kept.eas · Base case', 'kept.eas · current run']
+            check('  and the other run alone can be had beside the first', [await page.ev(SETTLE) and sorted(await page.ev('__mine()'))], [both])
+            again = await page.ev("""(async () => { const was = { ...loadedFiles }; await new Promise(r => setTimeout(r, 1100)); await __write(); await lookAtDisk();
+                const marks = () => [...document.querySelectorAll('.file-tab')].filter(t => t.querySelector('.file-tab-again'));
+                const marked = marks().map(t => t.dataset.file).sort();
+                if (!marked.length) return 'no mark';
+                marks()[0].querySelector('.file-tab-again').click();
+                const anew = () => __mine().filter(k => loadedFiles[k] !== was[k]).sort();
+                for (let i = 0; i < 200 && anew().length < 2; i++) await new Promise(r => setTimeout(r, 50));
+                await new Promise(r => setTimeout(r, 300));
+                return [marked, anew(), marks().length]; })()""")
+            check('  the file written anew, ↻ on one reads both, though they were opened one after the other', again, [both, both, 0])
+            await page.ev("(async () => { await closeFiles(__mine()); await forgetAllRecent(); await (await navigator.storage.getDirectory()).removeEntry('kept.eas'); })()")
+            await page.ev(SETTLE)
 
             # --- what a run becomes ------------------------------------------
             F = 'runs-e6.eas · current run'
@@ -261,6 +313,10 @@ async def main():
             check('  and says it is archived, under its name',
                   {k: (await node(page, 'runs-e6.eas · Base case', '/'))['attrs'].get(k) for k in ('run', 'archived')},
                   {'run': 'Base case', 'archived': 'TRUE'})
+            check('  its times in the unit the model counts in, which an archived run leaves it to say',
+                  [(await node(page, 'runs-e6.eas · Base case', '/time'))['attrs'].get('unit'), (n := (await node(page, 'runs-e6.eas · Base case', '/'))['attrs']).get('time_unit'),
+                   'Deterministic, 0 to 100 years (the model’s unit of time: the run names none). ' in n['Information'], 'the model’s unit' in root['attrs']['Information']],
+                  ['years', 'years', True, False])
 
             # --- in the page -------------------------------------------------
             # The current run alone, so the tree is its own.
@@ -344,11 +400,126 @@ async def main():
             check('  the parameters it varied are named on the root',
                   (await node(page, P, '/'))['attrs'].get('simulation inputs'), ['Sys.Kd'])
 
+            # --- a run in which nothing depends on time ----------------------
+            check('a run without output times opens', await pick_files(page, [at('still-e6.eas')]), 'opened')
+            await page.ev(SETTLE)
+            Q = 'still-e6.eas'
+            r0 = await node(page, Q, '/')
+            check('  with no /time, and no start, end or unit of time said', (sorted(r0['keys']), [k for k in ('start_time', 'end_time', 'time_unit') if k in r0['attrs']]),
+                  (['IndexLists', 'Sys'], []))
+            check('  but that there are none, and what it holds', 'Probabilistic, 4 realisations, without output times: nothing it kept changes over time. '
+                  '3 outputs, 9 values.' in r0['attrs']['Information'])
+            check('  one value per realisation of each output, whatever its lists',
+                  [((n := await node(page, Q, p))['shape'], n['value']) for p in ('/Sys/Area', *(f'/Sys/Kd/{e}' for e in ELEMENTS),
+                                                                                  *(f'/Sys/Factor/{c}/{m}' for c in CROPS for m in NUCLIDES))],
+                  [([4], [value(k, pos, 0, s) for s in range(4)]) for k, pos in
+                   [(1, []), *((2, [i]) for i in range(2)), *((3, [i, j]) for j in range(2) for i in range(3))]])
+            check('  and not the series it lists, which has no numbers', await node(page, Q, '/Sys/Series'), None)
+            await page.ev("""(async () => { for (const name of fileOrder.slice()) if ((fileStates[name] !== false) !== (name === 'still-e6.eas')) { toggleFileState(name); await __wait(300); }
+                await __wait(1000); await __open('/'); await __open('/Sys'); return true; })()""")
+            await page.ev("__click('/Sys/Area', false)")
+            chart = await page.ev('__chart()')
+            check('  whose values are drawn, as those of a sample are', (chart['visible'], chart['kinds'], chart['points']),
+                  (True, ['histogram'], [[value(1, [], 0, s) for s in range(4)]]))
+            check('a single run so', await pick_files(page, [at('still-1.eas')]), 'opened')
+            await page.ev(SETTLE)
+            check('  is one value of each output', ((n := await node(page, 'still-1.eas', '/Sys/Factor/Roots/U-238'))['shape'], n['value'],
+                  'Deterministic, without output times: ' in (await node(page, 'still-1.eas', '/'))['attrs']['Information']), ([1], [value(3, [2, 1], 0)], True))
+
+            # --- Ecolego 4 ---------------------------------------------------
+            check('an assessment Ecolego 4 wrote, its numbers a Java object', await pick_files(page, [at('old-e4.eas')]), 'opened')
+            await page.ev(SETTLE)
+            J = 'old-e4.eas'
+            r4 = await node(page, J, '/')
+            check('  says which Ecolego wrote it, and when its run starts and ends, by its output times',
+                  {k: r4['attrs'].get(k) for k in ('source', 'time_unit', 'start_time', 'end_time', 'outputs', 'series', 'not read')},
+                  {'source': 'Ecolego 4.0', 'time_unit': 'year', 'start_time': -50, 'end_time': 100, 'outputs': 7, 'series': 20, 'not read': 2})
+            check('  also where the pointer is on its tab', 'Deterministic, -50 to 100 year. 7 outputs, 20 series; 2 could not be read' in r4['attrs']['Information'])
+            check('  and so does one of Ecolego 5, which says neither', 'Deterministic, 0 to 100 y. ' in r5['attrs']['Information'])
+            check('  its output times', (await node(page, J, '/time'))['value'], TIMES_4)
+            check('  an output with no list', (await node(page, J, '/Sys/Flow'))['value'], expected(1, [], [], TIMES_4))
+            check('  one with a list: a series for each member, drawn together by the list the model names',
+                  ([(await node(page, J, f'/Sys/Inventory/{n}'))['value'] for n in NUCLIDES],
+                   (await node(page, J, '/Sys/Inventory'))['attrs'].get('IndexLists')),
+                  ([expected(2, [3], [i], TIMES_4) for i in range(3)], ['Materials']))
+            check('  one with two, each cell in its place and in its own unit',
+                  [((n := await node(page, J, f'/Bio/Dose_Crops/{c}/{m}'))['value'], n['attrs'].get('unit')) for c in CROPS for m in NUCLIDES],
+                  [(expected(3, [3, 2], [i, j], TIMES_4), ['Sv/year', 'mSv/year'][j]) for j in range(2) for i in range(3)])
+            check('  what cannot change over the run: one number, a list of them, and a list of lists',
+                  [(await node(page, J, p))['value'] for p in ('/Sys/Depth', *(f'/Sys/Kd/{e}' for e in ELEMENTS),
+                                                               *(f'/Bio/Factor/{c}/{m}' for c in CROPS for m in NUCLIDES))],
+                  [[value(4, [], 0)], *([value(5, [i], 0)] for i in range(2)), *([value(6, [i, j], 0)] for j in range(2) for i in range(3))])
+            check('  numbers that Java wrote once for two outputs are both\'s', (await node(page, J, '/Sys/Same'))['value'], expected(1, [], [], TIMES_4))
+            check('  one that lacks a member, one that lacks a time and one not kept are not there',
+                  [await node(page, J, p) for p in ('/Sys/Broken', '/Sys/Brief', '/Sys/NotKept')], [None] * 3)
+            check('three realisations of it', await pick_files(page, [at('prob-e4.eas')]), 'opened')
+            await page.ev(SETTLE)
+            cs = await node(page, 'prob-e4.eas', '/Sys/Inventory/I-129')
+            check('  a series is time by time, a column per realisation',
+                  (cs['shape'], cs['value'], cs['attrs'].get('n_iter')), ([4, 3], expected(2, [3], [1], TIMES_4, S=3), 3))
+            check('  and what cannot change is one value per realisation',
+                  ((d := await node(page, 'prob-e4.eas', '/Sys/Depth'))['shape'], d['value']), ([3], [value(4, [], 0, s) for s in range(3)]))
+
+            size = await page.ev("(async (b64) => easZipEntries(Uint8Array.from(atob(b64), c => c.charCodeAt(0))).get('simulation/results/results.dta').size)(%s)"
+                                 % json.dumps(base64.b64encode(files['few-e4.eas']).decode()))
+            check('one whose numbers take less room than the header of the later Ecolegos\' files', (size < 1024, await pick_files(page, [at('few-e4.eas')])), (True, 'opened'))
+            await page.ev(SETTLE)
+            check('  is read all the same', (await node(page, 'few-e4.eas', '/Sys/Flow'))['value'], expected(1, [], [], TIMES_4))
+
+            # --- a Java object is not to be trusted ----------------------------
+            head = bytes.fromhex('aced0005')
+            describe = lambda name, flags=2, fields=b'', count=0: (b'\x72' + len(name).to_bytes(2, 'big') + name + bytes(8)
+                                                                   + bytes([flags]) + count.to_bytes(2, 'big') + fields + b'\x78')
+            other = JavaStream()
+            other.value(1.5)
+            bad = {
+                'a class that extends itself': head + b'\x73' + describe(b'A') + b'\x71\x00\x7e\x00\x00',
+                'classes without end, each extending the next': head + b'\x73' + describe(b'A') * 5000,
+                'arrays in one another, 5,000 deep': head + (b'\x75' + describe(b'[[D') + b'\x70\x00\x00\x00\x01') * 5000,
+                'an array of two thousand million numbers': head + b'\x75' + describe(b'[D') + b'\x70\x7f\xff\xff\xff',
+                'an array of less than none': head + b'\x75' + describe(b'[D') + b'\x70\xff\xff\xff\xff',
+                'a reference to what is not there': head + b'\x71\x00\x7e\x00\x09',
+                'a class described by a number': head + b'\x75' + describe(b'[[D') + b'\x70\x00\x00\x00\x01\x73\x71\x00\x7e\x00\x01',
+                'nothing after its first bytes': head + b'\x73',
+                'numbers that are said to be elsewhere, and are not': JavaStream().repository(1, [('time', [[0.0, 1.0]]), ('Sys.Flow', 4000)]),
+                'an object of another kind': b''.join(other.parts),
+            }
+            got = await page.ev("""((all) => Object.fromEntries(Object.entries(all).map(([what, b64]) => {
+                const t = performance.now();
+                let said = 'read';
+                try { easResultFile(Uint8Array.from(atob(b64), c => c.charCodeAt(0))); } catch (e) { said = e.message; }
+                return [what, performance.now() - t < 3000 ? said : 'took too long'];
+              })))(%s)""" % json.dumps({k: base64.b64encode(v).decode() for k, v in bad.items()}))
+            check('a Java object that is not what it says it is, is refused in words',
+                  got, {what: 'its result file is a Java object, but not one that Ecolego 4 wrote.' if what == 'an object of another kind'
+                        else 'its result file is damaged.' for what in bad})
+            ways = await page.ev("""(async (b64) => {
+                const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+                const assessment = await readEcolegoAssessment('x.eas', bytes), run = assessment.runs[0];
+                const dta = await easZipRead(bytes, run.entry), ends = {};
+                let seed = 1;
+                const random = (n) => { seed = (Math.imul(seed, 48271) >>> 0) %% 2147483647; return seed %% n; };
+                const started = performance.now();
+                const tried = (copy) => {
+                  let end;
+                  try {
+                    const all = [easRunTree(assessment, run, copy, 'x.eas').tree];
+                    while (all.length) { const node = all.pop(); if (node.make) node.make(); else if (node.children) all.push(...node.children.values()); }
+                    end = 'read';
+                  } catch (e) { end = /^(its result file |a block of its result file |it holds )/.test(e.message) ? 'refused in words' : `${e.name}: ${e.message}`; }
+                  ends[end] = (ends[end] || 0) + 1;
+                };
+                for (let cut = 0; cut < dta.length; cut += 3) tried(dta.slice(0, cut));
+                for (let k = 0; k < 3000; k++) { const copy = dta.slice(); for (let n = 1 + random(3); n > 0; n--) copy[random(copy.length)] = random(256); tried(copy); }
+                return [Object.keys(ends).sort(), performance.now() - started < 30000]; })(%s)"""
+                % json.dumps(base64.b64encode(files['old-e4.eas']).decode()), timeout=90)
+            check('  cut off anywhere, or with bytes of it changed: it is read, or refused in words, and at once', ways, [['read', 'refused in words'], True])
+
             # --- by address, under any name ------------------------------------
             by_url = await page.ev("""(async (b64) => {
                 const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
                 const url = URL.createObjectURL(new Blob([bytes]));
-                const name = await ingestHdf5FromUrl(url, 'test');
+                const [name] = await ingestHdf5FromUrl(url, 'test');
                 await updateTabs(true);
                 return [name, loadedFiles[name]?.get('/').attrs.source.value]; })(%s)"""
                 % json.dumps(base64.b64encode(files['old-e5.eas']).decode()))
@@ -358,15 +529,16 @@ async def main():
             # --- refused -----------------------------------------------------
             for name, says in [('project.eas', 'it keeps no results'),
                                ('damaged.eas', 'it is not a ZIP archive this page can read'),
+                               ('empty-e6.eas', 'its result file holds neither output times nor values'),
                                ('bomb.eas', 'simulation.xml in the archive is damaged')]:
                 before = await page.ev('fileOrder.length')
-                await pick_files(page, [at(name)])
+                ended = await pick_files(page, [at(name)])
                 await page.ev(SETTLE)
                 banner = await page.ev("document.querySelector('#failureBanner .failure-banner-text')?.textContent || ''")
-                check(f'{name} is refused, saying why', (says in banner, await page.ev('fileOrder.length')),
-                      (True, before))
+                check(f'{name} is refused, saying why', (ended, says in banner, await page.ev('fileOrder.length')),
+                      ('refused', True, before))
 
-            expected_errors = ('it keeps no results', 'not a ZIP archive', 'is damaged')
+            expected_errors = ('it keeps no results', 'not a ZIP archive', 'is damaged', 'neither output times nor values')
             check('no console errors but the refusals', [m for k, m in page.logs
                   if not any(e in m for e in expected_errors) and 'favicon' not in m][:3], [])
         finally:

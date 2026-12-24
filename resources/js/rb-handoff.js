@@ -53,7 +53,9 @@
 
    A blob: URL resolves only within the origin that created it and only while
    the creating document is alive, so this suits a same-origin producer that
-   stays open. Plain https: URLs work here too.
+   stays open. Plain https: URLs work here too, and #url= as ?url=, which this
+   site is not told of. What is to be selected can be named with it (rb-source.js
+   linkTo): #url=<the file's>&path=/biosphere/total
 
    ── What is accepted ──
 
@@ -397,39 +399,5 @@ function initHandoffReceiver() {
   _handoffReadyPinger = setInterval(announce, HANDOFF_READY_PING_MS);
 }
 
-/**
- * Load the file named by a ?url= parameter, if there is one.
- * Handles blob: URLs from a same-origin producer as well as https: ones.
- *
- * @returns {Promise<void>}
- */
-async function initUrlParamLoad() {
-  let url;
-  try {
-    url = new URLSearchParams(window.location.search).get('url');
-  } catch (_) {
-    return;
-  }
-  if (!url) return;
-
-  setFileLoadProgress(0, 'Loading…');
-  try {
-    const fileName = await ingestHdf5FromUrl(url, 'initUrlParamLoad', (read, total) => {
-      setFileLoadProgress(total ? read / total : null,
-                          total
-                            ? `Loading ${kvotFormatBytes(read)} of ${kvotFormatBytes(total)}…`
-                            : `Loading ${kvotFormatBytes(read)}…`);
-    });
-
-    await showOpenedFiles('initUrlParamLoad');
-    kvotTrace('[handoff] Opened', fileName, 'from ?url=');
-  } catch (err) {
-    hideFileLoadTicker();
-    reportFailure('handoff:urlParam', err, {
-      userMessage: `Could not open the file at the address in the link: ${err.message}`
-    });
-  }
-}
-
 initHandoffReceiver();
-initUrlParamLoad();
+openFromPageAddress();   // ?url=, and a link to a selection (rb-source.js)

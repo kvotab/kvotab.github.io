@@ -1,9 +1,8 @@
 /* ==========================================================================
    FILES DROPPED ON THE PAGE
 
-   A drop anywhere on the page opens the files dropped, through the file
-   input's own handler (rb-init.js), with an overlay over the page while
-   files are held over it.
+   A drop anywhere on the page opens the files dropped, as Open does
+   (rb-source.js), with an overlay over the page while files are held over it.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
@@ -47,13 +46,7 @@ document.body.addEventListener('drop', (e) => {
   dragCounter = 0;
   document.getElementById('dropOverlay').classList.remove('active');
   
-  const dt = e.dataTransfer;
-  const files = dt.files;
-  if (files.length > 0) {
-    document.getElementById('fileInput').files = files;
-    const event = new Event('change', { bubbles: true });
-    document.getElementById('fileInput').dispatchEvent(event);
-  }
+  openDrop(e.dataTransfer);
 });
 
 

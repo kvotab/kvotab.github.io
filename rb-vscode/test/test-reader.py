@@ -9,9 +9,11 @@ site's page in Chrome -- and they must be the same, value for value and type
 for type. The worker's answers go through src/codec.js as the reader's do, so
 this also shows nothing is lost on the way to a webview.
 
-The files: the site's fixtures, and one made here with h5py of what is
-awkward to carry -- NaN, infinities, -0, 64-bit integers past 2**53, text
-that is not ASCII, links of each kind, a compound, a 2-D and an LZF dataset.
+The files: the site's fixtures -- among them a dataset of each kind HDF5 has
+(odd.h5), and one file sound and damaged in each of its ways (whole.h5,
+damage.json) -- and one made here with h5py of what is awkward to carry: NaN,
+infinities, -0, 64-bit integers past 2**53, text that is not ASCII, links of
+each kind, a compound, a 2-D and an LZF dataset.
 
 When this passes, and only then, put rb-lazy-worker.js's new hash in
 build.mjs's READER_MIRRORS; the build refuses to run until the two have been
@@ -40,7 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 EXT = os.path.dirname(HERE)
 REPO = os.path.dirname(EXT)
 sys.path.insert(0, os.path.join(REPO, 'rb', 'tests'))
-from driver import open_page  # noqa: E402
+from driver import damaged, open_page  # noqa: E402
 
 FIXTURES = os.path.join(REPO, 'rb', 'tests', 'fixtures')
 
@@ -134,7 +136,13 @@ WORK = []
 async def main():
     work = tempfile.mkdtemp(prefix='rbv-reader-')
     WORK.append(work)
-    files = [os.path.join(FIXTURES, n) for n in ('sample-a.h5', 'sample-b.h5', 'lzf.h5')]
+    files = [os.path.join(FIXTURES, n) for n in ('sample-a.h5', 'sample-b.h5', 'lzf.h5', 'odd.h5', 'whole.h5')]
+    with open(os.path.join(FIXTURES, 'damage.json')) as fh:
+        kinds = list(json.load(fh))
+    for kind in kinds:
+        files.append(os.path.join(work, f'{kind}.h5'))
+        with open(files[-1], 'wb') as fh:
+            fh.write(damaged(kind))
     try:
         awkward = os.path.join(work, 'awkward.h5')
         make_awkward(awkward)
@@ -168,6 +176,7 @@ async def main():
                 worker = json.loads(got)
                 d = diff(reader, worker)
                 values = len(reader.get('values', {}).get('values', {}))
+                unread = len(reader.get('values', {}).get('errors', {})) - 1   # (and /does/not/exist)
                 if d:
                     failed.append(path)
                     print(f'FAIL  {os.path.basename(path)}: {len(d)} answers differ')
@@ -175,7 +184,7 @@ async def main():
                         print('        ' + line)
                 else:
                     print(f'ok    {os.path.basename(path)}: every answer the same '
-                          f'({len(reader["groups"])} groups, {values} datasets\' values)')
+                          f'({len(reader["groups"])} groups, {values} datasets\' values{f", {unread} that cannot be read" if unread else ""})')
             logs = [m for k, m in page.logs if 'favicon' not in m.lower()]
             if logs:
                 print('FAIL  the page logged: ' + '; '.join(logs[:3]))

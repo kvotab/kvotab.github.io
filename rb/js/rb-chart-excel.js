@@ -16,8 +16,8 @@
             column, then a column per line with its band edges beside it,
             under the line's name and unit, and under its panel's label or its
             file when there are several; a block of columns per time axis
-            when the files do not share one; the overlay's phases in a table
-            of their own.
+            when the files do not share one; the overlay's phases, and the
+            reference lines, in a table each.
 
    What is drawn is read from Plotly itself, _fullData and _fullLayout: the
    colour a line was given by default, the range autorange chose, the ticks
@@ -101,8 +101,8 @@ let _xlColorProbe = null;
 
 /** A CSS colour as { hex: 'RRGGBB', alpha }, whatever CSS spelling Plotly used. */
 function xlColor(css, fallback = '000000') {
-  // Exports are drawn in the light theme: a black line the dark chart shows
-  // in its text's colour is black again (rb-chart-axes.js). pyColour comes here too.
+  // Exports are drawn in the light theme: a line the dark chart shows in
+  // another colour has its own again (rb-chart-axes.js). pyColour comes here too.
   css = lightThemeColor(css);
   let m = /^#([0-9a-f]{3,8})$/i.exec(String(css || '').trim());
   if (!m) {
@@ -409,12 +409,21 @@ function xlChartModel(gd) {
       color: xlColor(s.fillcolor) });
   }
 
-  const margin = fl.margin || {};
+  // The reference lines (rb-reflines.js), in each panel they are drawn in: one down the time axis is in all.
+  for (const panel of panels) {
+    const key = xlAxisKey(panel.key.split('|')[1], 'y');
+    panel.references = referencesOnChart().filter(r => r.line.axis === 'x' || r.key === key)
+      .map(({ line, value }) => ({ line, name: referenceName(line), value }));
+  }
+
+  // (the left one as it has grown for the numbers on the axis: automargin)
+  const margin = { ...fl.margin, ...(fl._size ? { l: fl._size.l } : {}) };
+  const { width, height, right } = sizeWithLegendBeside(fl);
   return {
     typeface: xlTypeface(fl.font && fl.font.family),
-    width: Math.max(320, Math.round(fl.width || 960)),
-    height: Math.max(220, Math.round(fl.height || 500)),
-    margin: { l: margin.l || 80, r: margin.r || 150, t: margin.t || 25, b: margin.b || 60 },
+    width: Math.max(320, Math.round(width)),
+    height: Math.max(220, Math.round(height)),
+    margin: { l: margin.l || 80, r: right, t: margin.t || 25, b: margin.b || 60 },
     panels,
     phases
   };
@@ -533,7 +542,23 @@ function xlDataLayout(model, firstRow) {
     }
   }
 
-  return { blocks, hasGroupRow, groupRow, nameRow, unitRow, dataRow, phaseTable, lastCol: col - 1 };
+  // The reference lines: a table after that, two rows a line and panel, its two
+  // ends, from one side of the plot to the other or from its foot to its top.
+  let referenceTable = null;
+  const drawn = model.panels.flatMap(panel => panel.references.map(ref => ({ ref, panel })));
+  if (drawn.length) {
+    if (phaseTable) col += 1;
+    const c0 = col;
+    referenceTable = { col: c0, rows: drawn.map(({ ref, panel }, i) => {
+      const r = dataRow + 2 * i;
+      const down = ref.line.axis === 'x';
+      return { ref, panel, row: r, nameRef: xlRef(c0, r), xRef: xlRange(c0 + 3, r, r + 1), yRef: xlRange(c0 + 4, r, r + 1),
+        x: down ? [ref.value, ref.value] : [panel.x.min, panel.x.max], y: down ? [panel.y.min, panel.y.max] : [ref.value, ref.value] };
+    }) };
+    col = c0 + 5;
+  }
+
+  return { blocks, hasGroupRow, groupRow, nameRow, unitRow, dataRow, phaseTable, referenceTable, lastCol: col - 1 };
 }
 
 /** A column's number format: scientific where General would print a long decimal. */
@@ -561,15 +586,15 @@ function xlWriteDataSheet(xlsx, model, layout, subject) {
     sci: xlsx.addFormat({ numFormat: '0.000E+00' })
   };
 
-  xlsx.write(0, 0, subject.title, f.title, S);
+  writeCell(xlsx, 0, 0, subject.title, f.title, S);
   let row = 1;
-  for (const line of subject.lines) xlsx.write(row++, 0, line, f.meta, S);
+  for (const line of subject.lines) writeCell(xlsx, row++, 0, line, f.meta, S);
 
   const timeUnit = xlUnitOf(model.panels[model.panels.length - 1].x.title) || 'years';
   for (const block of layout.blocks) {
-    xlsx.write(layout.nameRow, block.timeCol, 'Time', f.name, S);
-    xlsx.write(layout.unitRow, block.timeCol, timeUnit, f.unit, S);
-    block.x.forEach((v, i) => { if (v !== null) xlsx.write(layout.dataRow + i, block.timeCol, v, f.general, S); });
+    writeCell(xlsx, layout.nameRow, block.timeCol, 'Time', f.name, S);
+    writeCell(xlsx, layout.unitRow, block.timeCol, timeUnit, f.unit, S);
+    block.x.forEach((v, i) => { if (v !== null) writeCell(xlsx, layout.dataRow + i, block.timeCol, v, f.general, S); });
     xlsx.setColumn(block.timeCol, block.timeCol, 11, null, {}, S);
 
     // The group row, merged over each panel's run of columns.
@@ -580,16 +605,16 @@ function xlWriteDataSheet(xlsx, model, layout, subject) {
           const a = block.columns[start].col;
           const b = block.columns[i - 1].col;
           if (b > a) xlsx.mergeRange(layout.groupRow, a, layout.groupRow, b, block.columns[start].group, f.group, S);
-          else xlsx.write(layout.groupRow, a, block.columns[start].group, f.group, S);
+          else writeCell(xlsx, layout.groupRow, a, block.columns[start].group, f.group, S);
           start = i;
         }
       }
     }
     for (const c of block.columns) {
-      xlsx.write(layout.nameRow, c.col, c.header, f.name, S);
-      if (c.unit) xlsx.write(layout.unitRow, c.col, c.unit, f.unit, S);
+      writeCell(xlsx, layout.nameRow, c.col, c.header, f.name, S);
+      if (c.unit) writeCell(xlsx, layout.unitRow, c.col, c.unit, f.unit, S);
       const fmt = xlValueFormat(c.values) === 'General' ? f.general : f.sci;
-      c.values.forEach((v, i) => { if (v !== null) xlsx.write(layout.dataRow + i, c.col, v, fmt, S); });
+      c.values.forEach((v, i) => { if (v !== null) writeCell(xlsx, layout.dataRow + i, c.col, v, fmt, S); });
       xlsx.setColumn(c.col, c.col, Math.min(26, Math.max(11, c.header.length + 2)), null, {}, S);
     }
   }
@@ -597,17 +622,33 @@ function xlWriteDataSheet(xlsx, model, layout, subject) {
   if (layout.phaseTable) {
     const t = layout.phaseTable;
     const heads = ['Phase', 'From', 'To', 'Drawn from/to'];
-    heads.forEach((h, i) => xlsx.write(layout.nameRow, t.col + i, h, f.name, S));
-    for (const i of [1, 2, 3]) xlsx.write(layout.unitRow, t.col + i, timeUnit, f.unit, S);
+    heads.forEach((h, i) => writeCell(xlsx, layout.nameRow, t.col + i, h, f.name, S));
+    for (const i of [1, 2, 3]) writeCell(xlsx, layout.unitRow, t.col + i, timeUnit, f.unit, S);
     for (const r of t.rows) {
-      xlsx.write(r.row, t.col, r.phase.name, f.general, S);
-      xlsx.write(r.row, t.col + 1, r.phase.from, f.general, S);
-      xlsx.write(r.row, t.col + 2, r.phase.to, f.general, S);
-      xlsx.write(r.row, t.col + 3, r.from, f.general, S);
-      xlsx.write(r.row + 1, t.col + 3, r.to, f.general, S);
+      writeCell(xlsx, r.row, t.col, r.phase.name, f.general, S);
+      writeCell(xlsx, r.row, t.col + 1, r.phase.from, f.general, S);
+      writeCell(xlsx, r.row, t.col + 2, r.phase.to, f.general, S);
+      writeCell(xlsx, r.row, t.col + 3, r.from, f.general, S);
+      writeCell(xlsx, r.row + 1, t.col + 3, r.to, f.general, S);
     }
     xlsx.setColumn(t.col, t.col, 16, null, {}, S);
     xlsx.setColumn(t.col + 1, t.col + 3, 12, null, {}, S);
+  }
+
+  if (layout.referenceTable) {
+    const t = layout.referenceTable;
+    ['Reference line', 'Value', 'Unit', 'Drawn: time', 'Drawn: value'].forEach((h, i) => writeCell(xlsx, layout.nameRow, t.col + i, h, f.name, S));
+    writeCell(xlsx, layout.unitRow, t.col + 3, timeUnit, f.unit, S);
+    const formatOf = (v) => (xlValueFormat([v]) === 'General' ? f.general : f.sci);
+    for (const r of t.rows) {
+      writeCell(xlsx, r.row, t.col, r.ref.name, f.general, S);
+      writeCell(xlsx, r.row, t.col + 1, r.ref.line.value, formatOf(r.ref.line.value), S);
+      if (r.ref.line.unit) writeCell(xlsx, r.row, t.col + 2, r.ref.line.unit, f.general, S);
+      r.x.forEach((v, i) => writeCell(xlsx, r.row + i, t.col + 3, v, formatOf(v), S));
+      r.y.forEach((v, i) => writeCell(xlsx, r.row + i, t.col + 4, v, formatOf(v), S));
+    }
+    xlsx.setColumn(t.col, t.col, 22, null, {}, S);
+    xlsx.setColumn(t.col + 1, t.col + 4, 12, null, {}, S);
   }
 
   // The names and units stay in view, and a single time column with them.
@@ -804,7 +845,7 @@ function xlDrawableRuns(c, panel, markers) {
 
 /**
  * What a panel's chart draws, back to front: the overlay's phases (in every
- * panel), the band edges, then the lines. Excel lists a legend in the order it draws, so the
+ * panel), the band edges, the lines, and the reference lines. Excel lists a legend in the order it draws, so the
  * lines are in the legend's order (legendrank), not the traces'; the Data
  * sheet keeps the traces' order, which is the file's.
  */
@@ -828,6 +869,7 @@ function xlPanelSeries(model, panel, layout) {
   const columns = layout.blocks.flatMap(b => b.columns).filter(c => c.series.panel === panel);
   const bands = columns.filter(c => c.series.kind === 'band');
   const lines = columns.filter(c => c.series.kind === 'line').sort((a, b) => a.series.line.rank - b.series.line.rank);
+  const references = (layout.referenceTable ? layout.referenceTable.rows : []).filter(r => r.panel === panel);
 
   // Each column as one series, or on a log axis as its runs, the longest
   // kept when there are more than a chart holds.
@@ -836,7 +878,7 @@ function xlPanelSeries(model, panel, layout) {
   if (log) {
     for (const c of [...bands, ...lines]) runsOf.set(c, xlDrawableRuns(c, panel, c.series.kind === 'line' && !!c.series.line.markers));
     const total = [...runsOf.values()].reduce((n, r) => n + r.length, 0);
-    const room = XL_MAX_SERIES - series.length;
+    const room = XL_MAX_SERIES - series.length - references.length;
     if (total > room) {
       const share = Math.max(1, Math.floor(room / Math.max(1, runsOf.size)));
       for (const [c, runs] of runsOf) {
@@ -864,6 +906,11 @@ function xlPanelSeries(model, panel, layout) {
       series.push(Object.assign({ name: c.header, nameRef: c.nameRef, color: l.color, widthPt: l.widthPt, dash: l.dash,
         lines: l.lines, markers: l.markers, smooth: l.smooth, legend: l.legend && k === 0 }, p));
     });
+  }
+  // (named in the legend: Excel writes nothing along a line)
+  for (const { ref, nameRef, xRef, yRef, x, y } of references) {
+    series.push({ name: ref.name, nameRef, xRef, yRef, x, y, color: xlColor(REFERENCE_LOOK.light), lines: true,
+      widthPt: REFERENCE_LOOK.width * XL_PX_TO_PT, dash: 'lgDash', cap: 'flat', legend: true });
   }
   return series;
 }
@@ -912,6 +959,12 @@ function xlChartSubject(model) {
     lines.push(`Background${sources.length ? `, from ${sources.join(', ')}` : ''}: each phase is drawn as a very thick line `
       + 'along the time it spans (Drawn from/to), which follows the time axis, lin or log, and fills the plot whatever its y limits.');
   }
+  const references = new Set(model.panels.flatMap(p => p.references.map(r => r.line)));
+  if (references.size) {
+    lines.push(`Reference lines: ${[...references].map(l => `${l.name ? `${l.name}, ` : ''}${valuesText(l.value)}${l.unit ? ` ${l.unit}` : ''}`).join('; ')}.`);
+  }
+  const leftOut = leftOutText(leftOutOfChart(), currentChartData.traces);
+  if (leftOut) lines.push(leftOut);
   return { title: paths.join(', ') || 'Chart', lines, paths, files };
 }
 

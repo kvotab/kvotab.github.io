@@ -111,19 +111,6 @@ function setUpGoogleDrive() {
   for (const button of buttons) button.hidden = false;
   document.documentElement.classList.add('rb-drive-ready');
 
-  const dialog = document.getElementById('driveDialog');
-  if (dialog) {
-    dialog.addEventListener('click', (e) => {
-      if (e.target === dialog) closeDriveDialog();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && dialog.style.display !== 'none') {
-        e.preventDefault();
-        closeDriveDialog();
-      }
-    });
-  }
-
   // Opened by "Open with" in Google Drive: the files it names wait for the dialog's Open.
   const launch = driveLaunchRequest(window.location.search);
   if (launch) {
@@ -223,7 +210,7 @@ function openDriveDialog(message = '') {
   if (!dialog) return;
   showDriveDialogMode();
   showDriveDialogError(message);
-  dialog.style.display = '';
+  putDialogUp(dialog, closeDriveDialog);
   if (driveTokenClient) {
     setDriveChooseState('ready');
     return;
@@ -257,7 +244,7 @@ function showDriveDialogMode() {
 function closeDriveDialog() {
   driveLaunch = null;
   const dialog = document.getElementById('driveDialog');
-  if (dialog) dialog.style.display = 'none';
+  if (dialog) putDialogAway(dialog);
 }
 
 /**
@@ -829,31 +816,20 @@ function driveReadFailureText(file, err) {
 
 /**
  * The worker, asked for one Drive file as rbLazyCall asks it, with what goes
- * wrong over the network said to the reader: the page reads a lazy file's
- * groups and values quietly, and a file from disk does not fail that way.
+ * wrong over the network said to the reader. (A failed open is said by
+ * openDriveFiles.)
  *
  * @param {object} file - From driveDocument
  * @returns {function(string, Object): Promise}
  */
 function driveLazyCall(file) {
-  const tell = (err) => {
-    const text = driveReadFailureText(file, err);
-    if (text) reportFailure('googleDrive:read', err instanceof Error ? err : new Error(String(err)), { userMessage: text });
-  };
-  return async (cmd, args) => {
+  const ask = rbLazyCallTelling((why) => {
+    const text = driveReadFailureText(file, why);
+    if (text) reportFailure('googleDrive:read', new Error(why), { userMessage: text });
+  });
+  return (cmd, args) => {
     if (cmd === 'close') driveLazyFiles.delete(args.fid);
-    let answer;
-    try {
-      answer = await rbLazyCall(cmd, args);
-    } catch (err) {
-      if (cmd !== 'open') tell(err);   // a failed open is said by openDriveFiles
-      throw err;
-    }
-    if (cmd === 'values' && answer && answer.errors) {
-      const failed = Object.values(answer.errors).find(m => DRIVE_READ_FAILURE.test(m));
-      if (failed) tell(failed);
-    }
-    return answer;
+    return ask(cmd, args);
   };
 }
 
@@ -870,6 +846,7 @@ async function openDriveFileLazily(file) {
   const head = await fetchDriveRange(file, 0, Math.min(file.size, 1024 * 1024 + 8));
   const check = validateHdf5Buffer(head);
   if (!check.ok) throw new Error(`${file.name}: ${check.reason}`);
+  const end = raiseHdf5End(head, file.size);
   const request = driveFileRequest(file);
   if (!request) {
     throw new Error('Google’s access has run out (it lasts an hour). Click Google Drive and pick the file again.');
@@ -877,12 +854,14 @@ async function openDriveFileLazily(file) {
   const call = driveLazyCall(file);
   let opened;
   try {
-    opened = await call('open', { remote: { url: request.url, headers: request.headers, size: file.size } });
+    opened = await call('open', { remote: { url: request.url, headers: request.headers, size: file.size }, end });
   } catch (err) {
-    throw new Error(driveReadFailureText(file, err) || err.message);
+    throw new Error(driveReadFailureText(file, err) || hdf5OpenError(file.name, err, head, file.size).message);
   }
   driveLazyFiles.set(opened.fid, file);
-  return registerLazyFile(file.name, opened, call, 'googleDrive:lazy');
+  const name = await registerLazyFile(file.name, opened, call, 'googleDrive:lazy');
+  if (end) noteReadPastEnd(name, end, null);
+  return name;
 }
 
 /**

@@ -85,7 +85,7 @@ BUILD = r"""(async () => {
     const w = new File(path, 'w');
     try { build(w); } finally { w.close(); }
     loadedFileBuffers[name] = FS.readFile(path).slice().buffer;
-    loadedFiles[name] = new File(path, 'r');
+    loadedFiles[name] = tellsDamage(new File(path, 'r'));
     fileStates[name] = true;
     if (!fileOrder.includes(name)) fileOrder.push(name);
   };

@@ -62,7 +62,7 @@ STEPS = [
         const internal = '/b_' + name.replace(/[^a-z0-9]/gi,'') + '.h5';
         try { FS.unlink(internal); } catch (e) {}
         FS.writeFile(internal, new Uint8Array(buf));
-        loadedFiles[name] = new File(internal, 'r');
+        loadedFiles[name] = tellsDamage(new File(internal, 'r'));
         fileStates[name] = true;
         if (!fileOrder.includes(name)) fileOrder.push(name);
       }

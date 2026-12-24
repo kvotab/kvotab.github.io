@@ -166,7 +166,7 @@ function downloadAnalysisReport() {
 
 /* ── A workbook ───────────────────────────────────────────────────────────── */
 
-const EXCEL_WRITER_SRC = './resources/js/xlsxwrite.js?v=20261004';
+const EXCEL_WRITER_SRC = './resources/js/xlsxwrite.js?v=20261223';
 
 /* A cell's text: Excel takes 32,767 characters and no control characters, and
    the writer would make a formula of words that begin with "=". */

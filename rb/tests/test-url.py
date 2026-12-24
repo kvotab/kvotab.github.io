@@ -84,6 +84,10 @@ async def main():
             check('the site’s own host is left alone', plan['site'], None)
             check('and a pasted foreign host is left alone', plan['other'], None)
 
+            check('a file is called what its address says, a % that is no escape and all', await page.ev(
+                "['a%20b.h5', '50%25.h5', '100%.h5', 'x', ''].map(n => hdf5FileNameFromUrl(new URL('https://a.example/d/' + n)))"),
+                ['a b.h5', '50%.h5', '100%.h5', 'x.h5', 'd.h5'])
+
             # Where it is kept, and where it is not.
             check('the token is remembered for the tab',
                   await page.ev("sessionStorage.getItem('kvot-rb-github-token')"), TOKEN)

@@ -51,7 +51,7 @@ const CACHE = path.join(HERE, '.cache');
   change with them: compare, then put the new hash here.
 */
 const READER_MIRRORS = {
-  'rb/js/rb-lazy-worker.js': 'sha256-LZuk4BZOT1U8UaobsDkulXdv6goZe2JJVi/J55Uz3MA='
+  'rb/js/rb-lazy-worker.js': 'sha256-KAllmyx56VTx5Lt3HISvAK77wnuccxTLhkTQeTGSrZ0='
 };
 
 /* Files the site does not load but the extension ships, pinned here. */
@@ -291,6 +291,8 @@ async function main() {
   page = once(page, WELCOME_FULL, '', 'the welcome panel\'s tip on the full window in rb.html');
   page = once(page, WELCOME_LOAD, WELCOME_LOAD_VSCODE, 'the welcome panel\'s first step in rb.html');
   page = once(page, WELCOME_TREE, WELCOME_TREE_VSCODE, 'the welcome panel\'s tip on the tree\'s menu in rb.html');
+  // What the help says of the site's own ways to files -- those opened before, a folder dropped, links -- which are not here
+  page = page.replace(/^ *<li class="rb-site-only">.*<\/li>\n/gm, '');
   page = once(page, '</body>', '  <script src="{{MEDIA}}/rb-vscode/late.js"></script>\n</body>', 'the end of the body');
 
   if (/<script(?![^>]*\ssrc=)[^>]*>/i.test(page)) fail('an inline script is left in the page');

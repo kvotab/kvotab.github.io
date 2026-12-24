@@ -52,7 +52,10 @@ const CONTENTS_COUNTED = 2000;
  *   time: ({values: Array, label: string}|null), values: ArrayLike, nested: boolean}}
  */
 function valuesGrid(node, data, file) {
-  const values = (data && typeof data === 'object' && data.length !== undefined) ? data : [data];
+  const names = enumNames(node.metadata);
+  let values = (data && typeof data === 'object' && data.length !== undefined) ? data : [data];
+  // An enumeration's numbers by the names it gives them: TRUE and FALSE, say
+  if (names) values = Array.from(values, v => names.get(Number(v)) ?? v);
   const dims = Array.isArray(node.shape) ? node.shape.map(Number) : [];
   const long = dims.filter(d => d > 1);
   const total = values.length;
@@ -76,10 +79,10 @@ function valuesGrid(node, data, file) {
   // `columns` names, where there is a name for each column.
   let headings = null;
   if (nested) {
-    try {
-      const members = node.metadata && node.metadata.compound_type && node.metadata.compound_type.members;
-      if (Array.isArray(members) && members.length === cols) headings = members.map(m => String(m.name));
-    } catch (e) { ignoreFailure('valuesGrid', e); }
+    // (a compound's dtype is its members, [name, type] each)
+    if (Array.isArray(node.dtype) && node.dtype.length === cols && node.dtype.every(m => Array.isArray(m) && typeof m[0] === 'string')) {
+      headings = node.dtype.map(m => m[0]);
+    }
   }
   if (!headings) {
     const index = indexHeaderRow(node);
@@ -119,6 +122,29 @@ function valuesText(value) {
   if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'string') return String(value);
   if (value === undefined) return '';
   return attributeText(value);
+}
+
+/** The one value of a dataset of one, in words where it is an enumeration's (enumNames). */
+function singleValueText(node, value) {
+  const names = enumNames(node.metadata);
+  return valuesText((names && names.get(Number(value))) ?? value);
+}
+
+/**
+ * How many times each different text is among some values, the most frequent
+ * first, or null where there are more than a few different ones.
+ *
+ * @param {ArrayLike} values
+ * @returns {[string, number][]|null}
+ */
+function valuesTally(values) {
+  const seen = new Map();
+  for (let i = 0; i < values.length; i++) {
+    if (typeof values[i] !== 'string') return null;
+    seen.set(values[i], (seen.get(values[i]) || 0) + 1);
+    if (seen.size > 6) return null;
+  }
+  return [...seen].sort((a, b) => b[1] - a[1]);
 }
 
 /**
@@ -287,6 +313,19 @@ function buildValuesSection(node, data, path, fileKey) {
       part(valuesCount(summary.count - summary.finite), 'not a number (NaN or infinite)');
     }
     section.appendChild(line);
+  } else if (!grid.nested && enumNames(node.metadata)) {
+    // An enumeration: how many of each name
+    const line = document.createElement('div');
+    line.className = 'rb-values-summary';
+    for (const [text, n] of valuesTally(grid.values) || []) {
+      const span = document.createElement('span');
+      const term = document.createElement('span');
+      term.className = 'rb-values-term';
+      term.textContent = text;
+      span.append(document.createTextNode(`${valuesCount(n)} `), term);
+      line.appendChild(span);
+    }
+    if (line.firstChild) section.appendChild(line);
   }
 
   // The table, in a box that scrolls both ways
@@ -491,14 +530,11 @@ function buildContentsSection(group, path, fileKey) {
   const describe = (key) => {
     let obj = null;
     try { obj = group.get(key); } catch (e) { ignoreFailure('buildContentsSection', e); }
-    const type = obj ? String(obj.type) : '';
-    const kind = type === 'Group' ? 'Group' : type === 'Dataset' ? 'Dataset'
-      : type === 'BrokenSoftLink' ? 'Broken link' : type === 'ExternalLink' ? 'External link' : (type || 'Unreadable');
-    let what = '';
-    if (type === 'Dataset') {
-      const shape = Array.isArray(obj.shape) && obj.shape.length ? obj.shape.join(' × ') : 'scalar';
-      what = `${formatDataType(obj.dtype)} [${shape}]`;
-    }
+    const link = getLinkInfo(group, `${path === '/' ? '' : path}/${key}`, obj);
+    const type = link && link.type === 'broken' ? 'BrokenSoftLink' : obj ? String(obj.type) : '';
+    const kind = { BrokenSoftLink: 'Broken link', ExternalLink: 'External link', '': 'Unreadable' }[type] || type;
+    const what = type === 'Dataset' ? `${formatDataType(obj.dtype, obj.metadata)} [${shapeText(obj.shape, ' × ')}]`
+      : type === 'Damaged' ? 'cannot be read' : '';
     return { key, kind, what, to: type === 'Group' || type === 'Dataset' };
   };
   // How many of each kind, where asking each is little work; a group of
@@ -510,15 +546,17 @@ function buildContentsSection(group, path, fileKey) {
   };
   const counted = (n, one, many) => `${valuesCount(n)} ${n === 1 ? one : many}`;
   const counts = [];
-  if (keys.length <= CONTENTS_COUNTED) {
+  if (keys.length && keys.length <= CONTENTS_COUNTED) {
     const all = keys.map(member);
     const groups = all.filter(m => m.kind === 'Group').length;
     const datasets = all.filter(m => m.kind === 'Dataset').length;
-    const others = all.length - groups - datasets;
+    const damaged = all.filter(m => m.kind === 'Damaged').length;
+    const others = all.length - groups - datasets - damaged;
     if (groups) counts.push(counted(groups, 'group', 'groups'));
     if (datasets) counts.push(counted(datasets, 'dataset', 'datasets'));
     if (others) counts.push(counted(others, 'link', 'links'));
-  } else {
+    if (damaged) counts.push(`${valuesCount(damaged)} damaged`);
+  } else if (keys.length) {
     counts.push(counted(keys.length, 'item', 'items'));
   }
 
@@ -526,8 +564,17 @@ function buildContentsSection(group, path, fileKey) {
   section.className = 'info-section rb-contents';
   const label = document.createElement('div');
   label.className = 'info-label';
-  label.textContent = keys.length ? `Contents (${counts.join(', ')})` : 'Contents (empty)';
+  const { unlisted = '' } = group;
+  if (unlisted) counts.push(keys.length ? 'and what cannot be listed' : 'cannot be listed');
+  label.textContent = `Contents (${counts.join(', ') || 'empty'})`;
   section.appendChild(label);
+  if (unlisted) {
+    section.classList.add('link-info', 'broken', 'rb-prose');
+    const cut = document.createElement('div');
+    cut.className = 'info-content rb-unlisted';
+    cut.textContent = unreadText(keys.length ? 'The rest of what it holds cannot be listed' : 'What it holds cannot be listed', unlisted);
+    section.appendChild(cut);
+  }
   if (!keys.length) return section;
 
   const content = document.createElement('div');
@@ -560,6 +607,7 @@ function buildContentsSection(group, path, fileKey) {
     }
     const kindTd = document.createElement('td');
     kindTd.textContent = m.kind;
+    if (m.kind === 'Damaged') tr.classList.add('rb-damaged');
     const whatTd = document.createElement('td');
     whatTd.textContent = m.what;
     tr.append(nameTd, kindTd, whatTd);

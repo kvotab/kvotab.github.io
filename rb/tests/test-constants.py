@@ -102,7 +102,7 @@ HELPERS = r"""(() => {
       w.close();
     }
     loadedFileBuffers[name] = FS.readFile(path).slice().buffer;
-    loadedFiles[name] = new File(path, 'r');
+    loadedFiles[name] = tellsDamage(new File(path, 'r'));
     fileStates[name] = true;
     if (!fileOrder.includes(name)) fileOrder.push(name);
     await updateTabs(true);

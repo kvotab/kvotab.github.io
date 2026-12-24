@@ -13,7 +13,7 @@
 'use strict';   // see the script manifest in rb.html for why
 registerActions({
   /* ── Loading files ────────────────────────────────────────────────────── */
-  openFilePicker:         () => document.getElementById('fileInput').click(),
+  openFilePicker:         () => chooseFiles(),
   openUrlDialog:          () => openUrlDialog(),
   closeUrlDialog:         () => closeUrlDialog(),
   loadFromUrl:            () => loadFromUrl(),
@@ -32,6 +32,10 @@ registerActions({
   copyPythonCode:         () => copyPythonCode(),
   downloadPythonCode:     () => downloadPythonCode(),
   cancelTreeRefresh:      () => cancelTreeRefresh(),
+  // What differs between two files (rb-compare.js).
+  toggleComparison:       () => toggleComparison(),
+  // Back to the selection before, and forward again (rb-selection.js).
+  stepSelection:          (event, el) => stepSelection(Number(el.dataset.by)),
   // The page without the site's header and footer (rb-tabs.js).
   toggleFullWindow:       () => toggleFullWindow(),
   // The help, beside the page (rb-help.js).
@@ -47,6 +51,7 @@ registerActions({
   toggleShowSDOM:          () => toggleShowSDOM(),
   toggleShowIteration:     () => toggleShowIteration(),
   toggleBackgroundOverlay: () => toggleBackgroundOverlay(),
+  toggleLinesTable:        () => toggleLinesTable(),
 
   /* ── Axes and presets ────────────────────────────────────────────────── */
   changeAxisPrefix:    (event, el) => changeAxisPrefix(el.dataset.axis),
@@ -60,5 +65,6 @@ registerActions({
 
   /* ── Data preview histogram ──────────────────────────────────────────── */
   redrawHistogram: () => redrawHistogram(),
+  choosePreviewAgainst: () => choosePreviewAgainst(),
   setHistogramMode: (event, el) => setHistogramMode(el.dataset.mode),
 });

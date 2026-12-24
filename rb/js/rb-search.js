@@ -296,6 +296,14 @@ function filterTree(searchTerm) {
     if (_preSearchExpandState) {
       _restoreExpandState(_preSearchExpandState);
       _preSearchExpandState = null;
+      // A group whose row the search itself brought in has no state from
+      // before it: it is closed, and its arrow, which the search drew open,
+      // says so again.
+      tree.querySelectorAll('.tree-item.group > .tree-toggle:not(.no-toggle)').forEach((toggle) => {
+        const row = toggle.parentElement;
+        toggle.classList.toggle('collapsed', !row.nextElementSibling?.classList.contains('expanded'));
+        syncGroupOpenState(row);
+      });
     }
     _searchCapped = false;
     _searchFound = null;
@@ -453,11 +461,11 @@ async function asyncFindMatchingPaths(fileNode, regex, limit = SEARCH_LOAD_LIMIT
     }
     return matches;
   }
-  const stack = [{ node: fileNode, prefix: '' }];
+  const stack = [{ node: fileNode, prefix: '', above: ['/'] }];
   let processed = 0;
 
   while (stack.length && matches.length < limit) {
-    const { node, prefix } = stack.pop();
+    const { node, prefix, above } = stack.pop();
     let keys = [];
     try { keys = FileService.keys(node); } catch (e) { continue; }
 
@@ -469,13 +477,12 @@ async function asyncFindMatchingPaths(fileNode, regex, limit = SEARCH_LOAD_LIMIT
       }
 
       try {
-        const child = node.get ? node.get(key) : null;
-        if (child && String(child.type).toLowerCase() === 'group') {
-          stack.push({ node: child, prefix: path });
-        }
+        const child = isGroupAt(node, path) ? node.get(key) : null;
+        const into = child ? walkInto(child, path, above) : null;
+        if (into) stack.push({ node: child, prefix: path, above: into });
       } catch (e) { ignoreFailure('asyncFindMatchingPaths', e); }
 
-      if (++processed % 200 === 0) await new Promise(r => setTimeout(r, 0));
+      if (++processed % 200 === 0) await pause(0);
     }
   }
   return matches;
@@ -498,7 +505,7 @@ async function expandAndLoadPath(fileKey, targetPath) {
     const childrenDiv = groupItem.nextElementSibling;
     if (childrenDiv && childrenDiv.getAttribute && childrenDiv.getAttribute('data-lazy') === 'true' && childrenDiv.getAttribute('data-loaded') !== 'true') {
       await loadGroupChildren(groupItem, cur);
-      await new Promise(r => setTimeout(r, 0));
+      await pause(0);
     }
   }
 }

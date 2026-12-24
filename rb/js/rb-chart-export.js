@@ -28,6 +28,8 @@ function downloadChartData() {
     return;
   }
 
+  // A name in quotes, its own quotes doubled
+  const quoted = (text) => `"${String(text).replace(/"/g, '""')}"`;
   let csv = '';
   const heatmaps = currentChartData.traces.filter(t => t.type === 'heatmap');
   if (heatmaps.length) {
@@ -35,7 +37,7 @@ function downloadChartData() {
     // holds whatever scale the colours are on; a block for each file's.
     for (const t of heatmaps) {
       const m = t._matrix;
-      csv += `"${t.name}"\nRow,${Array.from({ length: m.cols }, (_, j) => j + 1).join(',')}\n`;
+      csv += `${quoted(t.name)}\nRow,${Array.from({ length: m.cols }, (_, j) => j + 1).join(',')}\n`;
       for (let i = 0; i < m.rows; i++) {
         csv += `${i + 1},${Array.from(m.values.slice(i * m.cols, (i + 1) * m.cols)).join(',')}\n`;
       }
@@ -43,12 +45,12 @@ function downloadChartData() {
   } else {
     csv = 'Series,X,Y\n';
     for (const trace of currentChartData.traces) {
-      const name = trace._exportName || trace.name;
+      const name = quoted(trace._exportName || trace.name);
       const x = ('_fileX' in trace ? trace._fileX : trace.x) || [];
       // A histogram's points are its values, with no y of their own.
       const y = ('_fileY' in trace ? trace._fileY : trace.y) || [];
       for (let i = 0; i < x.length; i++) {
-        csv += `"${name}",${x[i]},${y[i] ?? ''}\n`;
+        csv += `${name},${x[i]},${y[i] ?? ''}\n`;
       }
     }
   }

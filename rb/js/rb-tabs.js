@@ -92,6 +92,9 @@ function fillFileTabTooltip(tooltip, fileName, infoHtml) {
   title.className = 'file-tab-tooltip-title';
   title.textContent = fileName || '';
   tooltip.appendChild(title);
+  // How large it is and when it was saved, or its address (rb-source.js)
+  const facts = fileFactsText(fileName);
+  if (facts) tooltip.appendChild(_el('div', 'file-tab-tooltip-facts', facts));
   if (infoHtml) {
     const info = document.createElement('div');
     info.className = 'file-tab-tooltip-info';
@@ -142,9 +145,10 @@ function positionFileTabTooltip(tooltip, evt) {
 
 /**
  * Draws the files' boxes again, one for each file open, and refreshes the
- * tree when the files ticked have changed. Any change among the boxes puts
- * the tree back in its separated mode and clears the selection
- * (resetTreeModeToSeparated).
+ * tree when the files ticked have changed: which they are, their order, or
+ * what is in one of them. What is open in the tree, what is selected, its
+ * chart and the tree's mode stay as far as the files ticked still have them
+ * (rb-place.js).
  *
  * A box is ticked (the file is in the tree and the charts) or not; it is
  * closed by its ×, and moved by dragging (SortableJS) or by Alt and an arrow.
@@ -159,7 +163,6 @@ function updateTabs(forceRefresh) {
   // The tabs about to be replaced include whichever one the pointer is over,
   // and a removed element cannot report that the pointer has left it.
   hideFileTabTooltip();
-  const previousTreeFile = currentTreeFile;
   const infoHtmlByFile = {};
 
   // Drop stale handles before any root/attribute reads.
@@ -232,7 +235,14 @@ function updateTabs(forceRefresh) {
 
     // Delete closes the file; Alt with an arrow moves it.
     tab.addEventListener('keydown', (e) => fileBoxKey(e, fileName));
+    // What else can be done with it (rb-source.js). The press that asks for
+    // that is no tick: Safari ticks a box, and what its label names, by the
+    // right button too.
+    tab.addEventListener('contextmenu', (e) => openFileMenu(e, fileName));
+    tab.addEventListener('auxclick', (e) => e.preventDefault());
   });
+  markChangedFiles();
+  showRecent();
 
   restoreFileBoxFocus(tabsContainer, focus);
 
@@ -246,7 +256,7 @@ function updateTabs(forceRefresh) {
       ghostClass: 'sortable-ghost',
       dragClass: 'sortable-drag',
       // A press on × is a click on it, never the start of a drag.
-      filter: '.file-tab-close',
+      filter: '.file-tab-close, .file-tab-again',
       preventOnFilter: false,
       // On a touch screen a box moves after a short press, so a tap ticks it.
       delay: 150,
@@ -255,71 +265,49 @@ function updateTabs(forceRefresh) {
     });
   }
 
-  // Check if tree file changed
-  const newTreeFile = getTreeFile();
-  const treeFileChanged = previousTreeFile !== newTreeFile;
-  currentTreeFile = newTreeFile;
-  
-  // Always reset tree mode to separated and clear selections on any tab change.
-  // This avoids complex stale-state issues with intersect/union modes.
-  const enabledCount = getEnabledFiles().length;
-  resetTreeModeToSeparated();
+  // The files the tree is of, their order and what is in them. (They were
+  // compared by their number and the first of them alone: one unticked and
+  // another ticked within a moment, or two after the first changing places,
+  // left the tree showing files that were not the ones ticked.)
+  const files = getEnabledFiles();
+  currentTreeFile = files[0] || null;
+  comparisonFollowsFiles();
+  if (!forceRefresh && treeIsOfFiles(files)) return Promise.resolve();
+  treeWillBeOfFiles(files);
 
-  // Show/hide tree mode selector based on number of enabled files
+  // ∅ ∩ ∪ are there for two files and more. The one chosen is kept while a
+  // file is unticked and ticked again, and goes with the last file (removeFile).
   const treeModeContainer = document.getElementById('treeModeContainer');
-  if (treeModeContainer) {
-    treeModeContainer.style.display = enabledCount > 1 ? 'inline-flex' : 'none';
-  }
+  if (treeModeContainer) treeModeContainer.style.display = files.length > 1 ? 'inline-flex' : 'none';
 
   // Hide search when no files
-  if (enabledCount === 0) {
+  if (files.length === 0) {
     document.querySelector('.search-container')?.classList.remove('visible');
     EventBus.emit('selection:changed', { mode: 'none' });
   }
-  
-  // Only refresh the tree when necessary (tree root changed or enabled set changed).
-  // This prevents frequent/expensive refreshes and avoids triggering search-aware
-  // background expansions on unrelated UI clicks.
-  const prevEnabledCount = window._lastEnabledCount || 0;
-  const needRefresh = forceRefresh || treeFileChanged || (enabledCount !== prevEnabledCount);
-  window._lastEnabledCount = enabledCount;
 
-  let refreshPromise;
-  if (needRefresh) {
-    // Cancel any in-flight worker intersection requests since enabled files changed.
-    try {
-      for (const wid of Object.keys(_treeWorkerPending)) {
-        try { ensureTreeWorker().postMessage({ cmd: 'cancel', id: wid }); } catch (e) { ignoreFailure('updateTabs', e); }
-        try { clearTimeout(_treeWorkerPending[wid]._timeout); } catch (e) { ignoreFailure('updateTabs', e); }
-        delete _treeWorkerPending[wid];
-        kvotTrace('[updateTabs] cancelled in-flight worker id=', wid);
-      }
-    } catch (e) { ignoreFailure('updateTabs', e); }
+  // What the selection's panel and chart showed of a file that is gone goes
+  // now; the rest of the selection stays (rb-place.js).
+  suspendTreeSearch();
+  const selectionBefore = selectionNow();
+  settleSelection();
 
-    // Immediate visual feedback while tree rebuilds
-    try {
-      const tree = document.getElementById('tree');
-      if (tree) {
-        tree.innerHTML = `<div class="loading">Refreshing tree… <span class="tree-inline-spinner" aria-hidden="true"></span></div>`;
-        void tree.offsetHeight;
-        document.querySelector('.search-container')?.classList.remove('visible');
-      }
-    } catch (e) { ignoreFailure('updateTabs', e); }
+  // Cancel any in-flight worker intersection requests since enabled files changed.
+  try {
+    for (const wid of Object.keys(_treeWorkerPending)) {
+      try { ensureTreeWorker().postMessage({ cmd: 'cancel', id: wid }); } catch (e) { ignoreFailure('updateTabs', e); }
+      try { clearTimeout(_treeWorkerPending[wid]._timeout); } catch (e) { ignoreFailure('updateTabs', e); }
+      delete _treeWorkerPending[wid];
+      kvotTrace('[updateTabs] cancelled in-flight worker id=', wid);
+    }
+  } catch (e) { ignoreFailure('updateTabs', e); }
 
-    // Run the refresh asynchronously (yield so the spinner is visible first)
-    refreshPromise = new Promise((resolve, reject) => {
-      setTimeout(() => {
-        refreshTreeStructure().then(resolve, reject);
-      }, 50);
-    });
-  } else {
-    refreshPromise = Promise.resolve();
-  }
-
-  // Selections were already cleared by resetTreeModeToSeparated(),
-  // so no need to call refreshInfoAndChart() or validateSelectedDatasets().
-
-  return refreshPromise;
+  // What the tree shows while it is drawn; the drawing a moment later, so
+  // that this reaches the screen first. (A drawing under way is overtaken from now.)
+  window._treeRefreshId = (window._treeRefreshId || 0) + 1;
+  window._treeRefreshCancelled = false;
+  if (files.length) showTreeUnderWay();
+  return pause(50).then(() => refreshTreeStructure({ byFiles: true, selectionBefore }));
 }
 
 
@@ -430,7 +418,7 @@ function setupOpenMenu() {
   const button = document.getElementById('rbOpen');
   if (!menu || !button) return;
   if (typeof HTMLElement.prototype.showPopover !== 'function') {
-    button.addEventListener('click', () => document.getElementById('fileInput').click());
+    button.addEventListener('click', () => chooseFiles());
     return;
   }
   const items = () => [...menu.querySelectorAll('.rb-menu-item')].filter(b => !b.hidden && !b.disabled);
@@ -528,6 +516,8 @@ function setupFilesBar() {
   setupOpenMenu();
   fullWindowState();
   const bar = document.getElementById('rbBar');
-  if (bar && window.ResizeObserver) new ResizeObserver(placeUnderFilesBar).observe(bar);
+  // In the next frame: to change a style while sizes are being told is an error
+  // to Safari, and the banner itself then said that the page had stopped working.
+  if (bar && window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(placeUnderFilesBar)).observe(bar);
   placeUnderFilesBar();
 }

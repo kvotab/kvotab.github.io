@@ -81,14 +81,7 @@ function rbSelectionPayload() {
 
 /** Whether a tree row is part of the selection. */
 function rbRowIsSelected(row) {
-  const path = row.getAttribute('data-path');
-  const fileKey = row.getAttribute('data-file') || null;
-  if (row.classList.contains('group')) {
-    if (selectedGroups.length > 1) return selectedGroups.some(g => g.path === path && (g.fileKey || null) === fileKey);
-    // (a group click leaves no dataset selected)
-    return !multiSelectMode && !selectedDatasets.length && selectedDatasetPath === path && (selectedFileKey || null) === fileKey;
-  }
-  return selectedDatasets.some(d => d.path === path && (d.fileKey || null) === fileKey);
+  return selectionHasRow(row.getAttribute('data-path'), row.getAttribute('data-file'), row.classList.contains('group'));
 }
 
 /** Select a row as a plain click selects it. */
@@ -133,7 +126,11 @@ function openTreeMenu(payload, x, y, row) {
   if (row && row.isConnected) {
     const path = row.getAttribute('data-path');
     items.push(null);
+    const offer = compareOffer(row);
+    if (offer) items.push({ text: offer.text, title: offer.title, action: () => { openComparison(offer.sides); } });
     items.push({ text: 'Copy the path', action: () => { rbCopyText(path); } });
+    const link = linkTo(selectionNow());
+    if (link) items.push({ text: 'Copy a link to this', title: 'A link that opens this page with the file, and this selected in it', action: () => { rbCopyText(link); } });
     if (row.classList.contains('group') && row.querySelector('.tree-toggle:not(.no-toggle)')) {
       items.push({ text: 'Open every group below', action: () => { openGroupsBelow(row); } });
       items.push({ text: 'Close every group below', action: () => { closeGroupsBelow(row); } });
@@ -171,36 +168,40 @@ function openTreeMenu(payload, x, y, row) {
 /* ── what a send holds ──────────────────────────────────────────────────── */
 
 /**
- * The datasets of a selection, file by file, and what of them is not here
- * yet (a lazy file's groups). A group stands for every dataset beneath it.
+ * The datasets of a selection, file by file, and what is to be fetched before
+ * they are known (a lazy file's groups; rbPlanFetched). A group stands for
+ * every dataset beneath it; what cannot be read is `skipped`. In words a
+ * thing is `called` by its path, and by its file's name where there are several.
  *
- * @returns {{items: Array, fetch: Array, draws: number, shown: number, values: number, skipped: string[], label: string}}
+ * @returns {{items: Array, fetch: Array, draws: number, shown: number, values: number, skipped: string[], label: string,
+ *   called: function(string, string): string}}
  */
 function rbPlanPackage(payload) {
   const items = [];
   const seen = new Set();
   const fetch = [];
   const skipped = [];
-  for (const { fileKey, path, isGroup } of rbSelectionTargets(payload)) {
+  const targets = rbSelectionTargets(payload);
+  const several = new Set(targets.map(t => t.fileKey)).size > 1;
+  const called = (fileKey, path) => (several ? `${path} in ${fileKey}` : path);
+  for (const { fileKey, path, isGroup } of targets) {
     const file = loadedFiles[fileKey];
     if (!file || !path) continue;
     const lazy = lazyStateOf(file);
-    let paths;
-    if (lazy) {
-      const prefix = path === '/' ? '/' : `${path}/`;
-      paths = isGroup ? lazy.paths.filter(p => p.startsWith(prefix)) : [path];
-      const missing = [...new Set(paths.map(rbLazyDirname))].filter(g => !lazy.groups.has(g) && !lazy.notGroups.has(g));
-      if (missing.length) { fetch.push({ lazy, groups: missing }); continue; }
-    } else {
-      paths = isGroup ? rbDatasetsUnder(file, path) : [path];
-    }
+    const above = rbLazyDirname(path);
+    // (of a lazy file nothing is known before the group it is in is here)
+    const { paths, missing, cut } = lazy && !lazy.groups.has(above) && !lazy.notGroups.has(above) ? { paths: [], missing: [above], cut: [] }
+      : isGroup ? rbDatasetsUnder(file, path) : { paths: [path], missing: [], cut: [] };
+    if (missing.length && paths.length <= RB_PACKAGE_MAX_DATASETS) { fetch.push({ lazy, groups: missing }); continue; }
+    for (const [p, why] of cut) skipped.push(`${called(fileKey, p)}: ${why}`);
     for (const p of paths) {
       const key = `${fileKey}\u0000${p}`;
       if (seen.has(key)) continue;
       seen.add(key);
       const node = FileService.get(file, p);
+      if (node && node.type === 'Damaged') skipped.push(`${called(fileKey, p)}: it cannot be read, the file is damaged there`);
       if (!node || node.type !== 'Dataset') continue;
-      items.push({ fileKey, path: p, node });
+      items.push({ fileKey, path: p, node, called: called(fileKey, p) });
     }
   }
   let draws = 0, shown = 0, values = 0;
@@ -218,30 +219,44 @@ function rbPlanPackage(payload) {
   // what the package is called after: the dataset or group right-clicked
   const one = (payload.mode === 'single' || payload.mode === 'group') && payload.path !== '/';
   const label = one ? String(payload.path).split('/').pop().replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 60) : '';
-  return { items, fetch, draws, shown, values, skipped, label: label || 'selection' };
+  return { items, fetch, draws, shown, values, skipped: [...new Set(skipped)], label: label || 'selection', called };
 }
 
-/** Every dataset beneath a group of a file in memory, in the file's order. */
+/**
+ * What is beneath a group: `paths`, of every dataset in the file's order, and
+ * of what is damaged; `missing`, the groups of a lazy file that are not here
+ * yet, and so not gone into; `cut`, [path, why] of each group whose names
+ * HDF5 cannot list to their end.
+ */
 function rbDatasetsUnder(file, path) {
-  const out = [];
-  const walk = (p, depth) => {
-    if (depth > 64 || out.length > RB_PACKAGE_MAX_DATASETS) return;
+  const paths = [], missing = [], cut = [];
+  const lazy = lazyStateOf(file);
+  const walk = (p, above) => {
+    if (paths.length > RB_PACKAGE_MAX_DATASETS) return;
     const node = FileService.get(file, p);
     if (!node) return;
-    if (node.type === 'Dataset') { out.push(p); return; }
-    if (node.type !== 'Group') return;
+    if (node.type === 'Dataset' || node.type === 'Damaged') { paths.push(p); return; }
+    const into = node.type !== 'Group' ? null : above ? walkInto(node, p, above) : [p];
+    if (!into) return;
+    if (lazy && !lazy.groups.has(p)) { if (!lazy.notGroups.has(p)) missing.push(p); return; }
     let keys = [];
     try { keys = Array.from(node.keys()); } catch (_) { return; }
-    for (const k of keys) walk(p === '/' ? `/${k}` : `${p}/${k}`, depth + 1);
+    if (node.unlisted) cut.push([p, `not all that it holds can be listed, ${whyUnread(node.unlisted)}`]);
+    for (const k of keys) walk(p === '/' ? `/${k}` : `${p}/${k}`, into);
   };
-  walk(path, 0);
-  return out;
+  walk(path, null);
+  return { paths, missing, cut };
 }
 
-/** A lazy file's groups a plan needs, fetched. */
-async function rbFetchPlan(plan) {
-  for (const { lazy, groups } of plan.fetch) {
-    for (const g of groups) await lazy.ensureGroup(g);
+/** The plan of a selection once every group of a lazy file that it needs is here: they are fetched a level at a time. */
+async function rbPlanFetched(payload) {
+  for (;;) {
+    const plan = rbPlanPackage(payload);
+    if (!plan.fetch.length) return plan;
+    for (const { lazy, groups } of plan.fetch) {
+      if (lazy.closed) throw new Error(`${lazy.name} has been closed`);
+      for (const g of groups) await lazy.ensureGroup(g);
+    }
   }
 }
 
@@ -406,12 +421,11 @@ function rbChooseSend(payload, how) {
   const plan = rbPlanPackage(payload);
   if (plan.fetch.length) {
     setFileLoadProgress(null, 'Reading the selection…');
-    rbFetchPlan(plan).then(() => {
+    rbPlanFetched(payload).then((whole) => {
       hideFileLoadTicker();
-      const again = rbPlanPackage(payload);
-      if (rbRefused(again)) return;
-      if (again.draws || how === 'smui') rbAskSampleSize(again, how, (n) => rbSend(again, how, n));
-      else rbSend(again, how, RB_SAMPLE_DEFAULT);
+      if (rbRefused(whole)) return;
+      if (whole.draws || how === 'smui') rbAskSampleSize(whole, how, (n) => rbSend(whole, how, n));
+      else rbSend(whole, how, RB_SAMPLE_DEFAULT);
     }, (e) => {
       hideFileLoadTicker();
       reportFailure('rbChooseSend', e, { userMessage: `The selection could not be read: ${e.message || e}` });
@@ -425,7 +439,10 @@ function rbChooseSend(payload, how) {
 
 /** Whether a plan has nothing to send, or too much; said if so. */
 function rbRefused(plan) {
-  if (!plan.items.length) { notifyUser('There is no dataset in the selection to send.'); return true; }
+  if (!plan.items.length) {
+    notifyUser(plan.skipped.length ? 'Nothing in the selection can be read: the file is damaged there.' : 'There is no dataset in the selection to send.');
+    return true;
+  }
   if (plan.items.length > RB_PACKAGE_MAX_DATASETS || plan.values > RB_PACKAGE_MAX_VALUES) {
     notifyUser(`The selection is too large to send: ${plan.items.length.toLocaleString('en-US')} datasets, ${Math.round(plan.values).toLocaleString('en-US')} values. Select less of it.`);
     return true;
@@ -450,17 +467,20 @@ function rbSend(plan, how, n) {
         setFileLoadProgress(total ? done / total : null, `Packaging the selection: ${done.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} datasets`);
         if (tab) tab.progress(`The Data Browser is packaging its selection: ${done} of ${total} datasets`);
       });
+      const out = pack.notes.length;
+      const without = !out ? '' : ` Left out: ${pack.notes[0]}${out > 1 ? `; and ${(out - 1).toLocaleString('en-US')} more, named in the file’s description` : ''}.`;
       if (how === 'save') {
         hideFileLoadTicker();
         rbDownload(pack.buffer, pack.name);
+        if (without) notifyUser(`The selection is saved.${without}`);
         return;
       }
       setFileLoadProgress(null, 'Sending to the User Interface for statsmodels…');
       const tables = await tab.send(pack.name, pack.buffer);
       hideFileLoadTicker();
-      notifyUser(tables.length && tables.length <= 3
+      notifyUser((tables.length && tables.length <= 3
         ? `Sent to the User Interface for statsmodels: ${tables.join(', ')}.`
-        : `Sent to the User Interface for statsmodels${tables.length ? `: ${tables.length} tables` : ''}.`, { tone: 'success' });
+        : `Sent to the User Interface for statsmodels${tables.length ? `: ${tables.length} tables` : ''}.`) + without, { tone: without ? 'info' : 'success' });
     } catch (e) {
       hideFileLoadTicker();
       if (tab) tab.close();
@@ -490,11 +510,16 @@ function rbPlainAttr(v) {
   return null;
 }
 
-function rbAttrsOf(node) {
+/** An object's attributes, as the package keeps them; those that cannot be read are left out, and named in `notes` as those of what it is `called`. */
+function rbAttrsOf(node, notes, called) {
   const out = {};
-  const all = FileService.attrs(node);
+  const unread = [];
+  const all = FileService.attrs(node, unread);
+  const lost = (what) => { const note = `${called}: ${what} cannot be read, the file is damaged there`; if (!notes.includes(note)) notes.push(note); };
+  if (!Object.keys(all).length && unreadAttributes(node)) lost('its attributes');
   for (const [k, v] of Object.entries(all)) {
     if (RB_PACKAGE_SKIP_ATTRS.has(k)) continue;
+    if (unread.includes(k)) { lost(`its attribute ${k}`); continue; }
     const p = rbPlainAttr(v);
     if (p != null && !(Array.isArray(p) && !p.length)) out[k] = p;
   }
@@ -518,7 +543,7 @@ function rbSetAttrs(obj, attrs) {
 /** A dataset's values as the package writes them: doubles, or texts. */
 function rbValuesOf(node) {
   let v;
-  try { v = node.value; } catch (e) { return { why: String(e && e.message || e).split('\n').filter(Boolean).pop() }; }
+  try { v = datasetValues(node); } catch (e) { return { why: `it cannot be read, ${whyUnread(e)}` }; }
   const shape = Array.isArray(node.shape) ? node.shape.map(Number) : [];
   if (v === undefined || v === null) return { why: 'no values' };
   if (typeof v === 'number' || typeof v === 'bigint') return { data: Float64Array.of(Number(v)), shape };
@@ -543,7 +568,7 @@ function rbSamplesOf(item, n, notes) {
   if (!specs) return null;
   const name = item.path.split('/').pop();
   if (specs.unread || !specs.list.length) {
-    notes.push(`${item.path}: its distribution is not one this page draws from`);
+    notes.push(`${item.called}: its distribution is not one this page draws from`);
     return null;
   }
   const values = rbValuesOf(item.node);
@@ -569,7 +594,7 @@ function rbSamplesOf(item, n, notes) {
   if (!specs.lookup) {
     const spec = specs.list[0];
     const data = draw(spec, null);
-    if (!data) { notes.push(`${item.path}: no values could be drawn from its distribution (${spec.type})`); return null; }
+    if (!data) { notes.push(`${item.called}: no values could be drawn from its distribution (${spec.type})`); return null; }
     attrs.drawn = shown ? 'the 1000 values the histogram shows' : `${n} values drawn from the distribution`;
     return { data, shape: [data.length], attrs };
   }
@@ -638,7 +663,7 @@ const rbLinkName = (s) => {
 async function rbBuildPackage(plan, n, onProgress) {
   const files = [...new Set(plan.items.map(it => it.fileKey))];
   const several = files.length > 1;
-  const notes = [];
+  const notes = plan.skipped.slice();
   const root = rbTreeGroup();
   const timeOf = new Map();          // fileKey and a time dataset's path in it -> its path in the package, or null
   const timeKey = (fk, timePath) => `${fk}\n${timePath}`;
@@ -654,10 +679,17 @@ async function rbBuildPackage(plan, n, onProgress) {
       .sort((a, b) => (a !== '/time') - (b !== '/time'));
     for (const timePath of wanted) {
       const key = timeKey(fk, timePath);
+      const called = plan.called(fk, timePath);
       const t = FileService.get(file, timePath);
-      if (!t || t.type !== 'Dataset' || !Array.isArray(t.shape) || t.shape.length !== 1) { timeOf.set(key, null); continue; }
-      const v = rbValuesOf(t);
-      if (!v.data || Array.isArray(v.data)) { timeOf.set(key, null); continue; }
+      const lazy = lazyStateOf(file);
+      if (lazy && t && t.type === 'Dataset') await lazy.ensureValues([timePath]);
+      const v = t && t.type === 'Dataset' ? rbValuesOf(t) : {};
+      if (!v.data || Array.isArray(v.data) || !Array.isArray(t.shape) || t.shape.length !== 1) {
+        timeOf.set(key, null);
+        const why = v.why || (t && t.type === 'Damaged' ? `it cannot be read, ${whyUnread(t)}` : '');
+        if (why && !plan.items.some(it => it.fileKey === fk && it.path === timePath) && !notes.some(n => n.startsWith(`${called}: `))) notes.push(`${called}: ${why}`);
+        continue;
+      }
       const same = times.find(x => x.data.length === v.data.length && x.data.every((y, i) => y === v.data[i]));
       if (same) { timeOf.set(key, same.path); continue; }
       const leaf = timePath.slice(1);
@@ -666,7 +698,7 @@ async function rbBuildPackage(plan, n, onProgress) {
       times.push({ data: v.data, path, fileKey: fk });
       timeOf.set(key, path);
       const at = rbTreeAt(root, parts.slice(0, -1));
-      at.children.set(leaf, { kind: 'dataset', attrs: rbAttrsOf(t), shape: v.shape, load: async () => v.data, scale: 'time' });
+      at.children.set(leaf, { kind: 'dataset', attrs: rbAttrsOf(t, notes, called), shape: v.shape, load: async () => v.data, scale: 'time' });
     }
   }
 
@@ -678,12 +710,12 @@ async function rbBuildPackage(plan, n, onProgress) {
     const groupAttrs = (p) => {
       const sourcePath = several ? p.slice(prefix[0].length + 1) || '/' : p;
       const g = sourcePath && sourcePath !== '/' ? FileService.get(file, sourcePath) : null;
-      return g && g.type === 'Group' ? rbAttrsOf(g) : {};
+      return g && g.type === 'Group' ? rbAttrsOf(g, notes, plan.called(it.fileKey, sourcePath)) : {};
     };
     const at = rbTreeAt(root, [...prefix, ...parts.slice(0, -1)], several ? (p) => (p === `/${prefix[0]}` ? { file: it.fileKey } : groupAttrs(p)) : groupAttrs);
     const leaf = parts[parts.length - 1];
     const series = rbIsSeries(file, it);
-    const attrs = rbAttrsOf(it.node);
+    const attrs = rbAttrsOf(it.node, notes, it.called);
     const specs = rbPdfSpecs(it.node);
     // a lookup table: a pdf per point and an index
     if (specs && specs.lookup && attrs.index != null && attrs.lookup_table == null) attrs.lookup_table = 'true';
@@ -732,10 +764,10 @@ async function rbBuildPackage(plan, n, onProgress) {
     ? ` Values from the distributions (under /${samplesAt}): ${n === RB_SAMPLE_DEFAULT && plan.shown ? 'the 1000 the histogram shows where it shows them, the rest' : `${n.toLocaleString('en-US')} per distribution,`} independent random draws (Monte Carlo) from each one's pdf attribute, not the realisations of a run.`
     : '';
   // (said once everything is written, with what could not be)
-  const rootAttrs = () => ({
+  const rootAttrs = (written) => ({
     source: `the Data Browser (rb.html): ${files.join(', ')}`,
     created_time: rbStamp(new Date()),
-    description: `${plan.items.length === 1 ? 'One dataset' : `${plan.items.length} datasets`} sent from the Data Browser.${drawnNote}${notes.length ? ` Left out: ${notes.slice(0, 8).join('; ')}${notes.length > 8 ? `; and ${notes.length - 8} more` : ''}.` : ''}`,
+    description: `${written === 1 ? 'One dataset' : `${written} datasets`} sent from the Data Browser.${drawnNote}${notes.length ? ` Left out: ${notes.slice(0, 8).join('; ')}${notes.length > 8 ? `; and ${notes.length - 8} more` : ''}.` : ''}`,
   });
   const buffer = await rbWritePackage(root, plan.items.length, onProgress, notes, rootAttrs);
   const name = (files.length > 1 ? `${plan.label} (${names[0]} and ${files.length - 1} more).h5` : `${names[0]} ${plan.label}.h5`).replace(/[\\/]/g, '_');
@@ -770,6 +802,7 @@ async function rbWritePackage(root, total, onProgress, notes, rootAttrs) {
   const { FS, File } = window.h5wasm;
   const path = `/rb_smui_${Date.now()}_${Math.random().toString(36).slice(2, 11)}.h5`;
   let done = 0;
+  let unread = 0;
   let paused = performance.now();
   const scales = [];
   const attach = [];
@@ -793,7 +826,7 @@ async function rbWritePackage(root, total, onProgress, notes, rootAttrs) {
             else await rbEnsurePlugins(child.item.node);
             v = rbValuesOf(child.item.node);
           }
-          if (!v.data) { notes.push(`${child.item.path}: ${v.why}`); continue; }
+          if (!v.data) { notes.push(`${child.item.called}: ${v.why}`); unread++; continue; }
           const ds = Array.isArray(v.data)
             ? into.create_dataset({ name, data: v.data, shape: v.shape.length ? v.shape : undefined })
             : into.create_dataset({ name, data: v.data, shape: v.shape, dtype: '<d' });
@@ -815,7 +848,7 @@ async function rbWritePackage(root, total, onProgress, notes, rootAttrs) {
       for (const a of attach) {
         try { f.get(a.path).attach_scale(0, a.scale); } catch (e) { ignoreFailure('rbWritePackage', e); }
       }
-      rbSetAttrs(f, rootAttrs ? rootAttrs() : root.attrs);
+      rbSetAttrs(f, rootAttrs ? rootAttrs(total - unread) : root.attrs);
     } finally {
       f.close();
     }

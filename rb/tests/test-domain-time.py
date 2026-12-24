@@ -12,10 +12,15 @@ dataset, in its group's chart, beside series of another group, in the Python
 export, in the selection saved as a file, and from a file read lazily. Every
 other file, and every other group of such a file, is read as before.
 
+A file can also have no /time at all, only such a group's own, or a time for
+each realisation (/time a matrix, a column for each): several of its series
+selected together are drawn over those as one alone is, the realisation the
+iteration field asks for.
+
 The file is built in the page with h5wasm, so nothing binary is committed.
 Start the server and the browser as in README.md, then
 
-    python3 rb/tests/test-domain-time.py
+    python3 rb/tests/test-domain-time.py [memory | lazy | several]
 
 Exit status is 0 when every check passes.
 """
@@ -132,8 +137,7 @@ HELPERS = r"""(() => {
   // The selection saved as a file, as the tree's menu saves it
   window.__package = async (name, paths) => {
     const payload = { mode: 'groups', items: paths.map(path => ({ fileKey: name, path })) };
-    let plan = rbPlanPackage(payload);
-    if (plan.fetch.length) { await rbFetchPlan(plan); plan = rbPlanPackage(payload); }
+    const plan = await rbPlanFetched(payload);
     const { buffer } = await rbBuildPackage(plan, 1000);
     const bytes = new Uint8Array(buffer);
     let s = '';
@@ -249,15 +253,78 @@ async def run(page, lazy):
                   (['time_biosphere'], '/time_biosphere'))
 
 
+# Two files: one whose only time points are its group's own, and one with a time for each of three realisations, of which
+# the second and the third end earlier (their times stop rising)
+SEVERAL = r"""(async () => {
+  await waitForH5Wasm();
+  const { FS, File } = window.h5wasm;
+  const make = async (name, fill) => {
+    const path = '/several-' + Date.now() + '-' + name;
+    const w = new File(path, 'w');
+    const put = (g, name, data, shape, attrs = {}) => {
+      const d = g.create_dataset({ name, data: Float64Array.from(data), shape, dtype: '<d' });
+      for (const [k, v] of Object.entries(attrs)) d.create_attribute(k, v);
+    };
+    fill(w, put);
+    w.close();
+    const bytes = FS.readFile(path).slice();
+    FS.unlink(path);
+    await ingestHdf5Buffer(name, bytes.buffer);
+  };
+  await make('own.h5', (w, put) => {
+    put(w, 'time_bio', [0, 5, 10], [3], { unit: 'years' });
+    const g = w.create_group('bio');
+    put(g, 'a', [1, 2, 3], [3], { time_dependent: 'TRUE', unit: 'Bq' });
+    put(g, 'b', [4, 5, 6], [3], { time_dependent: 'TRUE', unit: 'Bq' });
+  });
+  await make('each.h5', (w, put) => {
+    put(w, 'time', [0, 0, 0,  10, 11, 12,  20, 22, 0,  30, 0, 0], [4, 3], { unit: 'years', probabilistic: 'TRUE' });
+    const g = w.create_group('out');
+    const run = { time_dependent: 'TRUE', probabilistic: 'TRUE', unit: 'Bq' };
+    put(g, 'a', [1, 2, 3,  4, 5, 6,  7, 8, 0,  10, 0, 0], [4, 3], run);
+    put(g, 'b', [10, 20, 30,  40, 50, 60,  70, 80, 0,  100, 0, 0], [4, 3], run);
+  });
+  await updateTabs(true);
+  return fileOrder.slice();
+})()"""
+
+
+async def several(page):
+    print('\nseveral at once')
+    check('the two files are loaded', await page.ev(SEVERAL), ['own.h5', 'each.h5'])
+    ready = "await (async () => { for (let i = 0; i < 200 && !(currentChartData && document.querySelector('.plotly-loading').style.display === 'none'); i++) await __wait(50); await __wait(200); })();"
+    pick = ("(async (items) => { currentChartData = null; putSelection({ mode: items.length > 1 ? 'multi' : 'single', items }); %s"
+            " return [__chart().map(t => [t.name, t.x, t.y, t.time]), document.getElementById('plotlyChart').layout.xaxis.title.text]; })" % ready)
+    items = lambda f, *paths: json.dumps([{'fileKey': f, 'path': p} for p in paths])  # noqa: E731
+    check('of a file with no /time but the group\'s own: over those, not a preview of their values',
+          await page.ev(f"{pick}({items('own.h5', '/bio/a', '/bio/b')})"),
+          [[['a', [0, 5, 10], [1, 2, 3], '/time_bio'], ['b', [0, 5, 10], [4, 5, 6], '/time_bio']], 'Time (years)'])
+    # (their recipe reads a column of the times, not the whole of them)
+    lines = {k: [['a', x, y, None], ['b', x, [10 * v for v in y], None]]
+             for k, x, y in ((1, [0, 10, 20, 30], [1, 4, 7, 10]), (2, [0, 11, 22], [2, 5, 8]), (3, [0, 12], [3, 6]))}
+    got = await page.ev(f"{pick}({items('each.h5', '/out/a', '/out/b')})")
+    check('of one with a time for each realisation: the first, over its own times', got[0], lines[1])
+    check('  the iteration field is there and goes to the last, and no band is offered', await page.ev(
+        "[...['showIterNum', 'showCI', 'showSDOM'].map(id => document.getElementById(id).checkVisibility()), Number(document.getElementById('showIterNum').max)]"),
+        [True, False, False, 3])
+    for k in (2, 3, 1):
+        await page.ev("(async (k) => { const n = document.getElementById('showIterNum'); n.value = k; n.dispatchEvent(new Event('input', { bubbles: true })); await __wait(700); })(%d)" % k)
+        check(f'  realisation {k}', await page.ev('__chart().map(t => [t.name, t.x, t.y, t.time])'), lines[k])
+    reads = await page.ev("pyChartScript(document.getElementById('plotlyChart')).code.split('\\n').filter(l => /^(time|a|b)\\w* = /.test(l))")
+    check('  the Python that draws it reads the times once and a column of each', [len([r for r in reads or [] if '"/time"' in r]), len(reads or []) >= 3], [1, True])
+
+
 async def main():
+    parts = sys.argv[1:] or ['memory', 'lazy', 'several']
     ver = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
     # The file in memory, then read lazily: a page of its own each
-    for lazy in (False, True):
+    for part in parts:
+        lazy = part == 'lazy'
         async with websockets.connect(ver['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024) as bws:
             tid, page = await open_page(bws, settle=7)
             try:
                 await page.ev(HELPERS)
-                await run(page, lazy)
+                await (several(page) if part == 'several' else run(page, lazy))
                 errors = [m for kind, m in page.logs if kind in ('error', 'exception') and 'favicon' not in m.lower()]
                 check('no errors in the console', errors, [])
                 warned = [m for kind, m in page.logs if 'before it was loaded' in m]

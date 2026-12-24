@@ -30,10 +30,11 @@ close). On the site `rb/js/rb-lazy-worker.js` answers them; in VS Code
 `src/reader.mjs` does, in the extension host. This asks both about every group
 and every dataset of each file and compares the answers value for value and
 type for type, after the worker's have gone through `src/codec.js` as the
-reader's do. The files are the site's fixtures and one it makes with h5py of
-what is awkward to carry: NaN, the infinities, -0, 64-bit integers past 2^53,
-text that is not ASCII, soft, broken and external links, a compound, a 2-D and
-an LZF dataset.
+reader's do. The files are the site's fixtures -- a dataset of each kind HDF5
+has among them, and one file sound and damaged in each of its ways -- and one it
+makes with h5py of what is awkward to carry: NaN, the infinities, -0, 64-bit
+integers past 2^53, text that is not ASCII, soft, broken and external links, a
+compound, a 2-D and an LZF dataset.
 
 Needs the site's server and Chrome, as in `rb/tests/README.md`:
 
