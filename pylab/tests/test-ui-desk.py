@@ -33,10 +33,11 @@ Start a server on the repository root and headless Chrome as README.md
 says, on PYLAB_HTTP_PORT and PYLAB_CDP_PORT (defaults 8811 and 9311), then
 
     python3 pylab/tests/test-ui-desk.py            # every section
+    python3 pylab/tests/test-ui-desk.py --jobs 4   # four side by side
     python3 pylab/tests/test-ui-desk.py find kept  # the ones named
 
-Each section runs in a tab of its own. Exit status 0 when every check
-passes.
+Each section has a tab and a storage of its own. Exit status 0 when every
+check passes.
 """
 import asyncio
 import base64
@@ -49,7 +50,7 @@ import tempfile
 import time
 import zipfile
 
-from cdp import BASE, Checks, open_page, wait_engine
+from cdp import BASE, Checks, open_page, run_parts, wait_engine
 
 check = Checks()
 DIR = '/home/user/desktest'
@@ -219,7 +220,7 @@ async def typed(page, text):
 
 async def fresh(**how):
     """A tab with the page, the engine started, the test's leavings gone."""
-    page = await open_page(f'{BASE}/pylab.html', **how)
+    page = await open_page(f'{BASE}/pylab.html', own=True, **how)
     page.boxes = []
 
     async def box(params):
@@ -844,7 +845,7 @@ async def sec_zip():
         await escape(page)
         check('zip: the folder\'s own menu has Download this folder as ZIP', 'Download this folder as ZIP' in (rows or []), True) or print('   ', rows)
         # the browser itself writes the file, into a folder of the test's
-        await page.call('Browser.setDownloadBehavior', {'behavior': 'allow', 'downloadPath': tmp, 'eventsEnabled': False})
+        await page.downloads(tmp)
         await page.ev("PL.app.folder.show(T.dir).then(() => 1)")
         await page.ev("T.menu('pack')")
         check('zip: the item is there to press', await page.ev("T.pick('Download as ZIP')"), True)
@@ -898,7 +899,7 @@ async def sec_zip():
         check('zip: the status bar is cleared afterwards', await page.ev("PL.app.statusText.textContent"), '')
     finally:
         try:
-            await page.call('Browser.setDownloadBehavior', {'behavior': 'default'})
+            await page.downloads(None)
         except Exception:
             pass
         shutil.rmtree(tmp, ignore_errors=True)
@@ -958,17 +959,5 @@ async def sec_status():
 SECTIONS = {'strip': sec_strip, 'complete': sec_complete, 'marks': sec_marks, 'find': sec_find, 'help': sec_help, 'kept': sec_kept, 'zip': sec_zip, 'status': sec_status}
 
 
-async def main():
-    want = sys.argv[1:] or list(SECTIONS)
-    unknown = [s for s in want if s not in SECTIONS]
-    if unknown:
-        print(f'no such section: {", ".join(unknown)} (there are: {", ".join(SECTIONS)})')
-        return 2
-    for name in want:
-        print(f'-- {name}')
-        await SECTIONS[name]()
-    return check.done()
-
-
 if __name__ == '__main__':
-    sys.exit(asyncio.run(main()))
+    sys.exit(asyncio.run(run_parts(SECTIONS, check)))

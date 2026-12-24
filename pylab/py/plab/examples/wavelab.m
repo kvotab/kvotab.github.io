@@ -24,7 +24,7 @@ fileMenu = uimenu(fig, 'Label', '&File');
 uimenu(fileMenu, 'Label', 'Save picture...', 'Accelerator', 'E', 'Callback', @savePicture);
 uimenu(fileMenu, 'Label', 'Close', 'Separator', 'on', 'Callback', @(~, ~) close(fig));
 viewMenu = uimenu(fig, 'Label', '&View');
-gridItem = uimenu(viewMenu, 'Label', 'Grid', 'Checked', 'on', 'Accelerator', 'G', 'Callback', @toggleGrid);
+uimenu(viewMenu, 'Label', 'Grid', 'Checked', 'on', 'Accelerator', 'G', 'Callback', @toggleGrid);
 
 % the toolbar: play and reset
 tools = uitoolbar(fig);
@@ -48,7 +48,7 @@ set(ax, 'UIContextMenu', colours)
 
 % the controls, on the left
 uicontrol(fig, 'Style', 'text', 'String', 'Kind', 'HorizontalAlignment', 'left', 'Position', [16 382 160 18]);
-kindMenu = uicontrol(fig, 'Style', 'popupmenu', 'String', kinds, 'Value', kind, 'Position', [16 358 170 24], 'Callback', @chooseKind);
+uicontrol(fig, 'Style', 'popupmenu', 'String', kinds, 'Value', kind, 'Position', [16 358 170 24], 'Callback', @chooseKind);
 uicontrol(fig, 'Style', 'text', 'String', 'Frequency', 'HorizontalAlignment', 'left', 'Position', [16 324 100 18]);
 freqText = uicontrol(fig, 'Style', 'text', 'String', '', 'HorizontalAlignment', 'right', 'Position', [116 324 70 18]);
 freqSlider = uicontrol(fig, 'Style', 'slider', 'Min', 1, 'Max', 10, 'Value', freq, 'SliderStep', [1 2] / 9, ...
@@ -59,7 +59,7 @@ styles = uibuttongroup(fig, 'Title', 'Line', 'Units', 'pixels', 'Position', [16 
 uicontrol(styles, 'Style', 'radiobutton', 'String', 'Solid', 'Tag', '-', 'Position', [10 58 140 20]);
 uicontrol(styles, 'Style', 'radiobutton', 'String', 'Dashed', 'Tag', '--', 'Position', [10 34 140 20]);
 uicontrol(styles, 'Style', 'radiobutton', 'String', 'Dotted', 'Tag', ':', 'Position', [10 10 140 20]);
-markers = uicontrol(fig, 'Style', 'checkbox', 'String', 'Markers', 'Position', [16 118 170 22], 'Callback', @toggleMarkers);
+uicontrol(fig, 'Style', 'checkbox', 'String', 'Markers', 'Position', [16 118 170 22], 'Callback', @toggleMarkers);
 readout = uicontrol(fig, 'Style', 'text', 'String', 'Click in the plot.', 'HorizontalAlignment', 'left', 'Position', [16 52 170 52]);
 
 ticker = timer('Period', 0.1, 'ExecutionMode', 'fixedRate', 'TimerFcn', @step);

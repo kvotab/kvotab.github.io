@@ -384,6 +384,8 @@ _SECTIONS = {'properties', 'methods', 'events', 'enumeration'}
 
 
 def is_classdef(text):
+    if 'classdef' not in text:
+        return False         # (most files: no need to take the text apart)
     for t in tokenize(text, keep_comments=False):
         if t.k == 'nl':
             continue

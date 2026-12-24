@@ -1540,68 +1540,95 @@ def textscan(nargout, *args):
 
 # ---- delimited numbers ---------------------------------------------------------------------------
 
-def _read_numeric(p, delim=None, r0=0, c0=0):
-    with open(p, encoding='utf-8', errors='replace') as f:
-        lines = [l.rstrip('\n').rstrip('\r') for l in f]
-    rows = []
-    for line in lines[r0:]:
-        if not line.strip():
-            continue
-        if delim is None:
-            d = ',' if ',' in line else ('\t' if '\t' in line else (';' if ';' in line else None))
+def _numbers_of(p):
+    """The numbers of a text file of columns (load and importdata of one)."""
+    return readmatrix(1, Char.of(p))
+
+
+def _sheet_rows(p, opts):
+    """A spreadsheet's rows: a sheet by its name or number, the cells of a Range."""
+    from .tables import _xlsx_read
+    sh = opts.get('sheet')
+    rows = _xlsx_read(p, None if sh is None else (py_str(sh) if is_str(sh) else int(num(sh))))
+    if 'range' in opts and is_str(opts['range']):
+        from .datafiles import _range
+        r0, c0, r1, c1 = _range(py_str(opts['range']).replace(' ', ''))        # (0-based, the last ones in it)
+        if r1 is not None:
+            rows = [(r + [None] * (c1 + 1))[c0:c1 + 1] for r in rows[r0:r1 + 1]]
         else:
-            d = delim
-        fields = line.split(d) if d else line.split()
-        vals = []
-        for x in fields[c0:]:
-            x = x.strip().strip('"')
-            try:
-                vals.append(float(x) if x else math.nan)
-            except ValueError:
-                vals.append(math.nan)
-        rows.append(vals)
-    # header rows that are all text are dropped
-    while rows and all(v != v for v in rows[0]) and len(rows) > 1:
-        rows.pop(0)
-    if not rows:
-        return EMPTY()
-    w = max(len(r) for r in rows)
-    a = np.full((len(rows), w), math.nan)
-    for i, r in enumerate(rows):
-        a[i, :len(r)] = r
-    return a
+            rows = [r[c0:] for r in rows[r0:]]
+    return rows
+
+
+def _read_opts(rest, fn):
+    """The name-value pairs of readmatrix and readcell."""
+    known = ('delimiter', 'numheaderlines', 'range', 'sheet', 'decimalseparator', 'thousandsseparator', 'filetype', 'outputtype', 'encoding', 'expectednumvariables')
+    opts = {}
+    i = 0
+    while i + 1 < len(rest):
+        k = opt_lower(rest[i])
+        if k in known:
+            opts[k] = rest[i + 1]
+        i += 2
+    return opts
+
+
+def _separators(opts):
+    return ({'decimal': unescape(py_str(opts['decimalseparator'])) if 'decimalseparator' in opts else None,
+             'thousands': unescape(py_str(opts['thousandsseparator'])) if 'thousandsseparator' in opts else None})
+
+
+def _is_sheet(p, opts):
+    return os.path.splitext(p)[1].lower() in ('.xlsx', '.xlsm') or ('filetype' in opts and py_str(opts['filetype']).lower() == 'spreadsheet')
 
 
 @bi('readmatrix', 'csvread', 'dlmread')
 def readmatrix(nargout, *args):
+    from ._delimited import read, as_float
     p = abspath(sval(args[0], 'file name', 'readmatrix'))
     if not os.path.isfile(p):
         raise err('MATLAB:textio:textio:FileNotFound', f"Unable to find or open '{sval(args[0], 'file name', 'readmatrix')}'. Check the path and filename or file permissions.", 'readmatrix')
     delim = None
     r0 = c0 = 0
     rest = list(args[1:])
-    if rest and opt_str(rest[0]) is not None and opt_lower(rest[0]) not in ('delimiter', 'numheaderlines', 'range'):
+    if rest and opt_str(rest[0]) is not None and opt_lower(rest[0]) not in ('delimiter', 'numheaderlines', 'range', 'sheet', 'decimalseparator', 'thousandsseparator', 'filetype', 'outputtype', 'encoding', 'expectednumvariables'):
         delim = unescape(opt_str(rest[0]))
         rest = rest[1:]
     if len(rest) >= 2 and opt_str(rest[0]) is None:
         r0, c0 = int(num(rest[0])), int(num(rest[1]))
         rest = rest[2:]
-    i = 0
-    while i + 1 < len(rest):
-        k = opt_lower(rest[i])
-        if k == 'delimiter':
-            delim = unescape(py_str(rest[i + 1]))
-        elif k == 'numheaderlines':
-            r0 = int(num(rest[i + 1]))
-        i += 2
-    a = _read_numeric(p, delim, r0, c0)
-    return out(a) if type(a) is np.ndarray else a
+    opts = _read_opts(rest, 'readmatrix')
+    if 'delimiter' in opts:
+        delim = unescape(py_str(opts['delimiter']))
+    if 'numheaderlines' in opts:
+        r0 = int(num(opts['numheaderlines']))
+    if _is_sheet(p, opts):
+        rows = _sheet_rows(p, opts)[r0:]
+    else:
+        rows = read(p, delim, skip=r0 or None, names=False, **_separators(opts))[0]
+    rows = [[as_float(x) for x in r[c0:]] for r in rows]
+    # header rows that are all text are dropped
+    while len(rows) > 1 and all(v != v for v in rows[0]):
+        rows.pop(0)
+    w = max((len(r) for r in rows), default=0)
+    if not rows or not w:
+        return EMPTY()
+    a = np.full((len(rows), w), math.nan)
+    for i, r in enumerate(rows):
+        a[i, :len(r)] = r
+    return out(a)
 
 
 @bi('writematrix')
 def writematrix(nargout, *args):
     a = args[0]
     p = abspath(sval(args[1], 'file name', 'writematrix')) if len(args) > 1 else abspath('matrix.txt')
+    if os.path.splitext(p)[1].lower() in ('.xlsx', '.xlsm'):
+        # a spreadsheet: into its sheet, from the range's first cell
+        o = {opt_lower(args[k]): args[k + 1] for k in range(2, len(args) - 1, 2) if opt_str(args[k]) is not None}
+        extra = [o.get('sheet', 1.0)] + ([o['range']] if 'range' in o else [])
+        R._builtin('xlswrite', Char.of(p), a, *extra)
+        return None
     delim = ','
     i = 2
     while i < len(args):
@@ -1709,19 +1736,26 @@ def _cell_text(x):
 
 @bi('readcell')
 def readcell(nargout, *args):
+    from ._delimited import read, as_float
     p = _existing(args[0], 'readcell')
-    with open(p, encoding='utf-8', errors='replace') as f:
-        lines = [l.rstrip('\n\r') for l in f if l.strip()]
-    rows = [l.split(',') for l in lines]
+    opts = _read_opts(list(args[1:]), 'readcell')
+    skip = int(num(opts['numheaderlines'])) if 'numheaderlines' in opts else 0
+    if _is_sheet(p, opts):
+        rows = _sheet_rows(p, opts)[skip:]
+    else:
+        # (every line is taken, those over the columns too, unless NumHeaderLines says how many to leave out)
+        rows = read(p, unescape(py_str(opts['delimiter'])) if 'delimiter' in opts else None, skip=skip, **_separators(opts))[0]
     w = max(len(r) for r in rows) if rows else 0
     c = np.empty((len(rows), w), object)
     for i, r in enumerate(rows):
         for j in range(w):
-            x = r[j].strip() if j < len(r) else ''
-            try:
-                c[i, j] = float(x)
-            except ValueError:
-                c[i, j] = Char.of(x)
+            x = r[j] if j < len(r) else ''
+            if isinstance(x, (bool, float, int)):
+                c[i, j] = x if isinstance(x, bool) else float(x)
+                continue
+            x = '' if x is None else x.strip()
+            v = as_float(x)
+            c[i, j] = v if v == v or x.lower() == 'nan' else Char.of(x)
     return Cell(c)
 
 
@@ -1996,7 +2030,7 @@ async def load(W, nargout, *args):
             if not any(c in n for c in '*?') and n not in data:
                 R.warn('MATLAB:load:variableNotFound', f"Variable '{n}' not found.")
     else:
-        a = _read_numeric(p)
+        a = _numbers_of(p)
         var = re.sub(r'\W', '_', os.path.splitext(os.path.basename(p))[0])
         if not var or not var[0].isalpha():
             var = 'X' + var
@@ -2024,7 +2058,7 @@ async def importdata(nargout, *args):
         if len(d) == 1:
             return next(iter(d.values()))
         return Struct.scalar(d)
-    a = _read_numeric(p)
+    a = _numbers_of(p)
     return out(a) if type(a) is np.ndarray else a
 
 

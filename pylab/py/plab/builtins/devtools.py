@@ -1,7 +1,8 @@
 """Tools of the desktop: the diary of the Command Window, the profiler,
 breakpoints and the call stack from commands (dbstop, dbclear, dbstatus,
-dbstack), the code checker (checkcode, mlint), the clipboard, lookfor,
-and dates as tick labels (datetick)."""
+dbstack), what a stopped program does next (dbcont, dbstep, dbquit, dbup,
+dbdown), the code checker (checkcode, mlint), the clipboard, lookfor, and
+dates as tick labels (datetick)."""
 import math
 import os
 import re
@@ -12,6 +13,7 @@ from . import bi
 from ._util import err, nargchk, out, num, opt_str, is_str, darr
 from ..values import MError, Char, Cell, Struct, EMPTY, numel, py_str
 from .. import runtime as R
+from ..codecheck import check_text, walk as _walk
 
 
 def _words(args, fn):
@@ -136,7 +138,10 @@ def profile(nargout, *args):
             P.settle()
             P.on = False
             R.refresh_hooks()
-        _report()
+        if w == 'viewer' and R.EVENT_HOOK[0] is not None:
+            R.EVENT_HOOK[0]({'type': 'desktop', 'what': 'profiler'})       # the desktop shows it in a tab
+        else:
+            _report()
         return None
     if w == 'info':
         if P.on:
@@ -193,30 +198,6 @@ def statement_lines(text):
         if isinstance(node, Stmt) and getattr(node, 'line', None):
             lines.add(int(node.line))
     return sorted(lines)
-
-
-def _walk(x, seen=None):
-    """Every node and statement under x (the parser's objects, lists and tuples)."""
-    from ..parser import Node, Stmt, Func, Program, ArgDecl
-    stack = [x]
-    while stack:
-        o = stack.pop()
-        if isinstance(o, (list, tuple)):
-            stack.extend(reversed(o))
-            continue
-        if isinstance(o, dict):
-            stack.extend(o.values())
-            continue
-        if not isinstance(o, (Node, Stmt, Func, Program, ArgDecl)):
-            continue
-        yield o
-        for cls in type(o).__mro__:
-            for k in getattr(cls, '__slots__', ()):
-                if k in ('line', 'parent'):
-                    continue
-                v = getattr(o, k, None)
-                if isinstance(v, (Node, Stmt, Func, Program, ArgDecl, list, tuple, dict)):
-                    stack.append(v)
 
 
 def _publish(path, lines):
@@ -415,6 +396,57 @@ def dbstatus(nargout, *args):
     return None
 
 
+def _next(fn, cmd):
+    """What the debugger does with the stopped program once the command at K>> has run."""
+    if getattr(R.DEBUGGER, 'paused', None) is None:
+        raise err(f'MATLAB:{fn}:notStopped', 'No program is stopped in the debugger.', fn)
+    R.DEBUGGER.asked = cmd
+
+
+@bi('dbcont', arr=False)
+def dbcont(nargout, *args):
+    """dbcont: the program stopped in the debugger goes on."""
+    nargchk(args, 0, 0, 'dbcont')
+    _next('dbcont', {'cmd': 'continue'})
+
+
+@bi('dbstep', arr=False)
+def dbstep(nargout, *args):
+    """dbstep, dbstep n, dbstep in, dbstep out: the next line (or the n-th), into a function, out of this one."""
+    nargchk(args, 0, 1, 'dbstep')
+    w = _words(args, 'dbstep')[0].strip().lower() if args else '1'
+    if w in ('in', 'out'):
+        cmd = {'cmd': 'step' + w}
+    elif re.fullmatch('[1-9][0-9]{0,8}', w):
+        cmd = {'cmd': 'step', 'n': int(w)}
+    else:
+        raise err('MATLAB:dbstep:option', "dbstep takes 'in', 'out' or a number of lines.", 'dbstep')
+    _next('dbstep', cmd)
+
+
+@bi('dbquit', arr=False)
+def dbquit(nargout, *args):
+    """dbquit, dbquit all: the stopped program ends (all: and those stopped outside it)."""
+    nargchk(args, 0, 1, 'dbquit')
+    if args and _words(args, 'dbquit')[0].strip().lower() != 'all':
+        raise err('MATLAB:dbquit:option', "dbquit takes nothing or 'all'.", 'dbquit')
+    _next('dbquit', {'cmd': 'quit', 'all': bool(args)})
+
+
+@bi('dbup', arr=False)
+def dbup(nargout, *args):
+    """dbup: K>> works in the workspace of the function that called this one."""
+    nargchk(args, 0, 0, 'dbup')
+    _next('dbup', {'cmd': 'frame', 'by': 1})
+
+
+@bi('dbdown', arr=False)
+def dbdown(nargout, *args):
+    """dbdown: back from dbup, towards the function the program has stopped in."""
+    nargchk(args, 0, 0, 'dbdown')
+    _next('dbdown', {'cmd': 'frame', 'by': -1})
+
+
 @bi('dbstack', nout=2, arr=False)
 def dbstack(nargout, *args):
     """dbstack, [ST, I] = dbstack, dbstack('-completenames'): the functions running now, the innermost first, and their lines."""
@@ -435,150 +467,7 @@ def dbstack(nargout, *args):
     return None
 
 
-# ---- the code checker ---------------------------------------------------------------------------------------------------------------
-
-_QUIET = frozenset('disp display fprintf printf error warning assert plot hold figure close clc clear title xlabel ylabel zlabel legend axis grid drawnow pause print fclose set subplot'.split())
-
-
-def _col(text_lines, line, name):
-    if 0 < line <= len(text_lines) and name:
-        m = re.search(r'(?<![\w.])' + re.escape(name) + r'(?!\w)', text_lines[line - 1])
-        if m:
-            return [m.start() + 1, m.end()]
-    return [1, 1]
-
-
-def _check_text(text, fname):
-    """(line, [col0, col1], id, message) for each thing found: syntax errors, and in functions values never used, inputs
-    unused, outputs not set, output not suppressed, and a function's name unlike its file's."""
-    from ..parser import parse, assigned_names, Assign, ExprS, Id, Index, Field, For, Global, Func, Anon, Cmd
-    from .. import classdef as CD
-    msgs = []
-    lines = text.split('\n')
-    src = text
-    try:
-        if CD.is_classdef(text):
-            sp = CD.parse(text)
-            src, _ = CD.methods_text(sp, sp.name)
-        names = assigned_names(src)
-        prog = parse(src, lambda n: n in names, 'file')
-    except MError as e:
-        line = getattr(e, 'line', 1) or 1
-        pos = getattr(e, 'pos', None)
-        col = [1, 1]
-        if pos is not None:
-            start = sum(len(x) + 1 for x in src.split('\n')[:line - 1])
-            c = max(pos - start, 0) + 1
-            col = [c, c]
-        return [(line, col, 'SYNTAX', 'Parse error: ' + e.message)]
-    funcs = []
-    stack = list(prog.funcs)
-    while stack:
-        f = stack.pop()
-        funcs.append(f)
-        stack.extend(f.subs or [])
-    if prog.kind == 'function' and prog.funcs and fname and prog.funcs[0].name != fname and not CD.is_classdef(text):
-        f0 = prog.funcs[0]
-        msgs.append((f0.line, _col(lines, f0.line, f0.name), 'FNDEF', f"The function name '{f0.name}' should match the file name '{fname}'."))
-    for f in funcs:
-        assigned = {}      # name -> first line assigned
-        reads = set()
-        sets = set()
-        nested = set()
-        for sub in f.subs or []:
-            for node in _walk(sub):
-                if isinstance(node, Id):
-                    nested.add(node.name)
-        body_nodes = list(_walk(f.body))
-        for node in body_nodes:
-            if isinstance(node, Assign):
-                for t in node.lhs:
-                    if isinstance(t, Id):
-                        assigned.setdefault(t.name, node.line)
-                        sets.add(t.name)
-                    else:
-                        base = t
-                        while isinstance(base, (Index, Field)):
-                            base = base.base
-                        if isinstance(base, Id):
-                            sets.add(base.name)
-                            reads.add(base.name)    # an element changed keeps the rest
-            elif isinstance(node, For) and isinstance(node.var, Id):
-                sets.add(node.var.name)
-            elif isinstance(node, Global):
-                reads.update(node.names)
-                sets.update(node.names)
-            elif isinstance(node, Cmd):
-                reads.add(node.name)
-                for a in node.args or []:
-                    reads.update(re.findall(r'[A-Za-z]\w*', str(a)))
-        lhs_ids = set()
-        for node in body_nodes:
-            if isinstance(node, Assign):
-                for t in node.lhs:
-                    if isinstance(t, Id):
-                        lhs_ids.add(id(t))
-        for node in body_nodes:
-            if isinstance(node, Id) and id(node) not in lhs_ids:
-                reads.add(node.name)
-            elif isinstance(node, Anon):
-                reads.update(re.findall(r'[A-Za-z]\w*', node.text or ''))
-        uses_eval = any(isinstance(n, Id) and n.name in ('eval', 'evalin', 'assignin', 'who', 'whos', 'save', 'exist') for n in body_nodes)
-        outs = [o for o in (f.outs or []) if o not in ('varargout',)]
-        if not uses_eval:
-            for name, ln in sorted(assigned.items(), key=lambda x: x[1]):
-                if name not in reads and name not in outs and name not in nested and name != 'ans':
-                    msgs.append((ln, _col(lines, ln, name), 'NASGU', f"The value assigned to variable '{name}' might be unused."))
-            for p in f.params or []:
-                if p not in ('~', 'varargin') and p not in reads and p not in nested:
-                    msgs.append((f.line, _col(lines, f.line, p), 'INUSD', f"Input argument '{p}' might be unused."))
-        for o in outs:
-            if o not in sets:
-                msgs.append((f.line, _col(lines, f.line, o), 'STOUT', f"Output argument '{o}' might not be set."))
-        for node in _top_statements(f.body or []):
-            if isinstance(node, Assign) and node.show:
-                t = node.lhs[0]
-                nm = t.name if isinstance(t, Id) else ''
-                msgs.append((node.line, _col(lines, node.line, nm), 'NOPRT', 'Terminate statement with semicolon to suppress output (in functions).'))
-            elif isinstance(node, ExprS) and node.show and not _call_like(node.e, _QUIET):
-                msgs.append((node.line, [1, 1], 'NOPRT', 'Terminate statement with semicolon to suppress output (in functions).'))
-    msgs.sort(key=lambda m: (m[0], m[1][0]))
-    return msgs
-
-
-def _top_statements(body):
-    """The statements of a body and of the blocks in it (not of nested functions)."""
-    from ..parser import If, For, While, Switch, Try
-    out_ = []
-    stack = list(reversed(body))
-    while stack:
-        s = stack.pop()
-        out_.append(s)
-        if isinstance(s, If):
-            for c in s.clauses:
-                stack.extend(reversed(c[1] if isinstance(c, (tuple, list)) else []))
-            stack.extend(reversed(s.els or []))
-        elif isinstance(s, (For, While)):
-            stack.extend(reversed(s.body))
-        elif isinstance(s, Switch):
-            for c in s.cases:
-                stack.extend(reversed(c[1] if isinstance(c, (tuple, list)) else []))
-            stack.extend(reversed(s.other or []))
-        elif isinstance(s, Try):
-            stack.extend(reversed(s.body))
-            stack.extend(reversed(s.cbody or []))
-    return out_
-
-
-def _call_like(e, quiet):
-    """An expression statement that is a call (which may print nothing): a name, or name(...) of a function."""
-    from ..parser import Id, Index
-    if isinstance(e, Id):
-        return True
-    if isinstance(e, Index) and isinstance(e.base, Id):
-        return True
-    return False
-
+# ---- the code checker (what it finds: codecheck.py) -----------------------------------------------------------------------------------
 
 @bi('checkcode', 'mlint', nout=2, arr=False)
 def checkcode(nargout, *args):
@@ -603,7 +492,7 @@ def checkcode(nargout, *args):
             p = p2
         with open(p, encoding='utf-8', errors='replace') as f:
             text = f.read()
-        results.append((p, _check_text(text, os.path.splitext(os.path.basename(p))[0])))
+        results.append((p, check_text(text, os.path.splitext(os.path.basename(p))[0])))
     with_id = '-id' in flags
 
     def text_of(m):

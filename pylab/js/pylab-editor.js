@@ -9,11 +9,13 @@
    ways, the gutter staying at its left edge, and the coloured text sets its
    size.
 
-       const ed = new PL.Editor({ value, readOnly, language, complete });
+       const ed = new PL.Editor({ value, readOnly, language, complete, forms });
        ed.el                 the element to place
        ed.value              the text (setting it resets the undo history)
-       ed.on('change' | 'cursor' | 'gutter' | 'gutterMenu' | 'key', fn)
+       ed.on('change' | 'cursor' | 'gutter' | 'gutterMenu' | 'key' | 'moved', fn)
        ed.setBreakpoints(lines, info) / ed.setArrow(line) / ed.setLint(items)
+       ed.messageHere() / ed.nextMessage(dir) / ed.fixHere()
+       ed.worth = (name) => a text      what a name is worth, shown when the mouse rests on it
        ed.revealLine(n, select) / ed.cursorLine() / ed.selectedText()
        ed.wordAtCaret()      the name the caret is in or beside (or selected)
 
@@ -36,6 +38,19 @@
    opening word and its end (PL.lang.matchAt), under the text; Find marks
    what it found there too, since a text field shows no selection while the
    Find field has the focus.
+
+   An opening bracket or a quote typed brings its closing one (typing that one
+   then goes past it, Backspace between the two takes both); with text
+   selected it is put around it. How the function being called is called is
+   shown over its line (PL.CallHint; forms(name) is a promise of its forms).
+
+   What the code checker found (setLint) is underlined, a mistake in red and
+   what might be one in amber; the mouse on it shows the message, with a
+   button where the checker knows what would put it right (Alt+Enter does it
+   at the caret). The strip at the right edge has a mark for each, and at its
+   top how many there are: a press there, or F8, goes to the next. Marks and
+   breakpoints stay with their lines when lines are put in or taken out above
+   ('moved', a function that says where a line is now).
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -69,7 +84,7 @@
   }
 
   class Editor extends Emitter {
-    constructor({ value = '', readOnly = false, language = 'matlab', label = 'Code', complete = null } = {}) {
+    constructor({ value = '', readOnly = false, language = 'matlab', label = 'Code', complete = null, forms = null } = {}) {
       super();
       this.language = language;
       this.completer = complete;
@@ -80,6 +95,14 @@
       this.bpInfo = {};
       this.arrow = 0;
       this.lint = [];
+      this.worth = null;
+      this.tip = null;
+      this.hint = forms && PL.CallHint ? new PL.CallHint({
+        call: () => this._callHere(),
+        forms,
+        place: (at) => { const p = this._point(at); return { x: p.x, y: p.y, h: this._lh() }; },
+      }) : null;
+      this.bar = el('div', { class: 'ple-bar', hidden: true });
       this.hl = el('pre', { class: 'ple-hl', 'aria-hidden': 'true' });
       this.ta = el('textarea', { class: 'ple-ta', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', wrap: 'off', 'aria-label': label });
       this.ta.setAttribute('data-gramm', 'false');
@@ -92,6 +115,7 @@
       this.el = el('div', { class: `ple lang-${language}` }, this.inner);
       this.el._editor = this;
       this.ta.value = value;
+      this._was = this.ta.value;
       // (a text given to a textarea leaves the caret at its end: a file is opened with the caret at its start)
       this.ta.setSelectionRange(0, 0);
       this._hist = { base: this.ta.value, undo: [], redo: [] };
@@ -101,6 +125,9 @@
       this.ta.addEventListener('input', (ev) => {
         // an edit of the browser's own (typing, a paste, insertText) leaves nothing for the Editor's redo
         if (ev.inputType && !ev.inputType.startsWith('history')) this._hist.redo.length = 0;
+        this._follow();
+        this._closeTip();
+        if (this.hint) this.hint.typed(ev.data || (ev.inputType === 'insertText' ? this.ta.value.slice(Math.max(0, this.ta.selectionStart - 2), this.ta.selectionStart) : ''));
         this._draw();
         this.emit('change', this.value);
         // the list of completions follows what is typed
@@ -113,12 +140,18 @@
       });
       this.ta.addEventListener('keydown', (ev) => this._key(ev));
       this.ta.addEventListener('keyup', () => this._cursor());
-      this.ta.addEventListener('click', () => this._cursor());
+      this.ta.addEventListener('click', (ev) => {
+        this._cursor();
+        // (Ctrl or ⌘ and a click on a name: to where it is defined)
+        if (U.mod(ev) && !ev.shiftKey && !ev.altKey && this.ta.selectionStart === this.ta.selectionEnd) this.emit('jump');
+      });
       this.ta.addEventListener('select', () => this._cursor());
       this.ta.addEventListener('focus', () => this._marks());
-      this.ta.addEventListener('blur', () => { this._marks(); this._closeComplete(); });
-      this.ta.addEventListener('pointerdown', () => this._closeComplete());
-      this.el.addEventListener('scroll', () => { this._gutterDraw(); this._closeComplete(); if (this._found) this._marks(); });
+      this.ta.addEventListener('blur', () => { this._marks(); this._closeComplete(); this._leaveTip(); if (this.hint) this.hint.close(); });
+      this.ta.addEventListener('pointerdown', () => { this._closeComplete(); this._closeTip(); });
+      this.el.addEventListener('scroll', () => { this._gutterDraw(); this._closeComplete(); this._closeTip(); if (this.hint) this.hint.close(); if (this._found || this.lint.length) this._marks(); });
+      this.el.addEventListener('pointermove', (ev) => { if (ev.pointerType !== 'touch') this._rest(ev); });
+      this.el.addEventListener('pointerleave', () => { clearTimeout(this._restTimer); this._leaveTip(); });
       const lineAt = (ev) => {
         const r = this.gutter.getBoundingClientRect();
         const line = Math.floor((ev.clientY - r.top - this._pad()) / this._lh()) + 1;
@@ -142,7 +175,7 @@
     }
 
     get value() { return this.ta.value; }
-    set value(v) { this.ta.value = String(v ?? ''); this._hist = { base: this.ta.value, undo: [], redo: [] }; this._draw(true); }
+    set value(v) { this.ta.value = this._was = String(v ?? ''); this._hist = { base: this.ta.value, undo: [], redo: [] }; this._draw(true); }
     get readOnly() { return this.ta.readOnly; }
     set readOnly(on) { this.ta.readOnly = !!on; this.el.classList.toggle('is-readonly', !!on); }
     focus() { this.ta.focus({ preventScroll: true }); }
@@ -193,7 +226,9 @@
       const first = Math.max(1, Math.floor((top - pad) / lh));
       const last = Math.min(this._lines, Math.ceil((top + vis) / lh) + 1);
       const frag = document.createDocumentFragment();
-      const lintLines = new Set(this.lint.map((x) => x.line));
+      // by line: the message to show at its number, a mistake before what might be one
+      const lint = new Map();
+      for (const x of this.lint) if (!lint.has(x.line) || (x.kind === 'error' && lint.get(x.line).kind !== 'error')) lint.set(x.line, x);
       for (let i = first; i <= last; i++) {
         const d = el('div', { class: 'ple-gl', style: { top: `${pad + (i - 1) * lh}px` } }, el('span', { class: 'n' }, String(i)));
         if (this.breakpoints.has(i)) {
@@ -204,10 +239,7 @@
           d.append(span);
         }
         if (this.arrow === i) d.append(el('span', { class: 'arrow' }));
-        if (lintLines.has(i)) {
-          const item = this.lint.find((x) => x.line === i);
-          d.append(el('span', { class: 'lint', title: item.message }));
-        }
+        if (lint.has(i)) d.append(el('span', { class: `lint is-${lint.get(i).kind || 'error'}`, title: lint.get(i).message }));
         frag.append(d);
       }
       this.gutter.replaceChildren(frag);
@@ -215,6 +247,7 @@
         this.curline.hidden = false;
         this.curline.style.top = `${pad + (this.arrow - 1) * lh}px`;
       } else this.curline.hidden = true;
+      this._barDraw();
     }
 
     _sections() {
@@ -235,6 +268,7 @@
     _cursor() {
       this._sections();
       this._marks();
+      if (this.hint) this.hint.follow();
       this.emit('cursor', this.cursorLine(), this.cursorCol());
     }
 
@@ -279,6 +313,7 @@
             }
           }
         }
+        for (const b of this._lintBoxes()) boxes.push(b);
         if (this.language === 'matlab' && document.activeElement === ta && ta.selectionStart === ta.selectionEnd) {
           const m = L.matchAt(ta.value, ta.selectionStart);
           if (m && m.mate) for (const [a, b] of [m.at, m.mate]) { const box = this._rangeBox(a, b, 'ple-match'); if (box) boxes.push(box); }
@@ -326,7 +361,187 @@
 
     setBreakpoints(lines, info) { this.breakpoints = new Set(lines); this.bpInfo = info || {}; this._gutterDraw(); }
     setArrow(line) { this.arrow = line || 0; this._gutterDraw(); if (line) this.revealLine(line, false); }
-    setLint(items) { this.lint = items || []; this._gutterDraw(); }
+    // what the checker found in the text as it is now
+    setLint(items) { this.lint = items || []; this._gutterDraw(); this._marks(); }
+
+    /* The text was changed: breakpoints, the debugger's arrow and the checker's marks go with their lines. */
+    _follow() {
+      const was = this._was, now = this.ta.value;
+      this._was = now;
+      if (was === now || !(this.lint.length || this.breakpoints.size || this.arrow)) return;
+      const to = L.moved(was, now);
+      if (this.lint.length) {
+        // (one whose own line was typed in goes: the checker looks at the text again in a moment)
+        const a = was.split('\n'), b = now.split('\n');
+        this.lint = this.lint.map((x) => { const l = to(x.line - 1); return l >= 0 && b[l] === a[x.line - 1] ? { ...x, line: l + 1 } : null; }).filter(Boolean);
+      }
+      if (this.arrow) this.arrow = Math.max(0, to(this.arrow - 1) + 1);
+      this.emit('moved', to);
+    }
+
+    /* ---- what the code checker found ------------------------------------------------- */
+    /* Where a message is about, as offsets in the text: at least a letter wide, within its line. */
+    _lintRange(x, ls) {
+      const v = this.ta.value;
+      const e = v.indexOf('\n', ls);
+      const n = (e < 0 ? v.length : e) - ls;
+      let a = Math.min(x.col0 || 0, n), b = Math.min(x.col1 || 0, n);
+      if (b <= a) { b = Math.max(1, Math.min(n, a + 1)); a = Math.max(0, b - 1); }
+      return [ls + a, ls + Math.min(b, n)];
+    }
+
+    _lintBoxes() {
+      if (!this.lint.length || this.language !== 'matlab') return [];
+      const v = this.ta.value;
+      const lh = this._lh();
+      const first = Math.max(0, Math.floor(this.el.scrollTop / lh) - 1);
+      const last = Math.ceil((this.el.scrollTop + this.el.clientHeight) / lh) + 1;
+      const here = this.lint.filter((x) => x.line - 1 >= first && x.line - 1 <= last).sort((p, q) => p.line - q.line);
+      const out = [];
+      let ls = 0;
+      let line = 0;
+      for (const x of here) {
+        while (line < x.line - 1) { const k = v.indexOf('\n', ls); if (k < 0) return out; ls = k + 1; line += 1; }
+        const [a, b] = this._lintRange(x, ls);
+        const box = b > a ? this._rangeBox(a, b, `ple-lint is-${x.kind || 'error'}`, line, ls) : null;
+        if (box) out.push(box);
+      }
+      return out;
+    }
+
+    /* The strip at the right edge: a mark for each message where its line is in the text, and at the top what there is. */
+    _barDraw() {
+      const bar = this.bar;
+      const on = this.language === 'matlab' && !this.readOnly && !!this.el.parentElement && this.checked !== undefined;
+      bar.hidden = !on;
+      if (!on) return;
+      if (bar.parentElement !== this.el.parentElement) this.el.parentElement.append(bar);
+      bar.style.right = `${this.el.offsetWidth - this.el.clientWidth}px`;
+      const errors = this.lint.filter((x) => x.kind === 'error').length, warnings = this.lint.length - errors;
+      const said = [errors ? `${errors} mistake${errors === 1 ? '' : 's'}` : '', warnings ? `${warnings} warning${warnings === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
+      const key = JSON.stringify([this._lines, this.lint.map((x) => [x.line, x.kind, x.message])]);
+      if (key === this._barKey) return;
+      this._barKey = key;
+      const sum = el('button', { class: `sum is-${errors ? 'error' : warnings ? 'warning' : 'ok'}`, type: 'button', tabindex: '-1',
+        title: said ? `${said}: press for the next one (F8)` : 'The code checker found nothing', 'aria-label': said || 'The code checker found nothing' });
+      sum.addEventListener('click', () => this.nextMessage(1));
+      bar.replaceChildren(sum, ...this.lint.map((x) => {
+        const t = el('button', { class: `tick is-${x.kind || 'error'}`, type: 'button', tabindex: '-1', title: `Line ${x.line}: ${x.message}`, style: { top: `calc(16px + (100% - 24px) * ${(x.line - 1) / Math.max(1, this._lines)})` } });
+        t.addEventListener('click', () => this._toMessage(x));
+        return t;
+      }));
+    }
+
+    // the message at the caret: about what it stands in, else any of its line's; null when there is none
+    messageHere() {
+      const line = this.cursorLine(), col = this.cursorCol() - 1;
+      const all = this.lint.filter((x) => x.line === line);
+      return all.find((x) => col >= x.col0 && col <= x.col1) || all.find((x) => x.kind === 'error') || all[0] || null;
+    }
+
+    _toMessage(x) {
+      const ls = this.lineStart(x.line);
+      const [a] = this._lintRange(x, ls);
+      this.ta.focus({ preventScroll: true });
+      this.ta.setSelectionRange(a, a);
+      this.revealLine(x.line, false);
+      this._cursor();
+      // (once the line is in view: a scroll takes a tip away)
+      requestAnimationFrame(() => { if (this.ta.selectionStart === a) this._showTip([x], a); });
+    }
+
+    /* The next message after the caret (dir 1) or the one before it (-1), round the ends of the text. */
+    nextMessage(dir = 1) {
+      const all = [...this.lint].sort((p, q) => p.line - q.line || p.col0 - q.col0);
+      if (!all.length) return false;
+      const line = this.cursorLine(), col = this.cursorCol() - 1;
+      const after = (x) => x.line > line || (x.line === line && x.col0 > col);
+      const before = (x) => x.line < line || (x.line === line && x.col0 < col);
+      const x = dir > 0 ? all.find(after) || all[0] : all.slice().reverse().find(before) || all[all.length - 1];
+      this._toMessage(x);
+      return true;
+    }
+
+    /* What a message says would put it right, done in the text: a semicolon after the statement, or another name. */
+    fix(x) {
+      if (!x || !x.fix || this.readOnly) return false;
+      const ls = this.lineStart(x.line);
+      this._closeTip();
+      if (x.fix === ';') {
+        const e = L.statementEnd(this.ta.value, x.line - 1, x.col0);
+        if (e.sep === ';') return false;
+        this.replaceRange(e.at, e.sep === ',' ? this.ta.value.indexOf(',', e.at) + 1 : e.at, ';');
+      } else {
+        const [a, b] = this._lintRange(x, ls);
+        this.replaceRange(a, b, x.fix);
+      }
+      this._cursor();
+      return true;
+    }
+
+    fixHere() { return this.fix(this.messageHere()); }
+
+    /* ---- the tip under the mouse ------------------------------------------------------ */
+    /* The mouse at rest: over a message's text or its line's number, the message; over a name, what it is worth. */
+    _rest(ev) {
+      clearTimeout(this._restTimer);
+      if (ev.buttons) return;
+      const { clientX: x, clientY: y } = ev;
+      this._restTimer = setTimeout(() => {
+        const at = this._placeAt(x, y);
+        if (!at) { this._leaveTip(); return; }
+        const items = this.lint.filter((m) => m.line === at.line + 1 && (at.gutter || (at.col >= m.col0 && at.col < Math.max(m.col1, m.col0 + 1))));
+        if (items.length) { this._showTip(items, at.gutter ? at.ls : at.ls + items[0].col0); return; }
+        const w = !at.gutter && this.worth && at.inText ? L.wordAt(this.ta.value, at.ls + at.col) : null;
+        const v = w && this.ta.value[w.from - 1] !== '.' && w.from <= at.ls + at.col ? this.worth(w.word) : null;
+        if (v) this._showTip(null, w.from, v); else this._leaveTip();
+      }, 280);
+    }
+
+    // the line and column (0-based) at a place in the window, and the offset the line starts at
+    _placeAt(x, y) {
+      const r = this.code.getBoundingClientRect();
+      const line = Math.floor((y - r.top - this._pad()) / this._lh());
+      if (line < 0 || line >= this._lines) return null;
+      const ls = this.lineStart(line + 1);
+      if (x < this.el.getBoundingClientRect().left + this.gutter.offsetWidth) return { line, ls, col: 0, gutter: true };
+      const v = this.ta.value;
+      const e = v.indexOf('\n', ls);
+      const text = v.slice(ls, e < 0 ? v.length : e);
+      const want = (x - this._point(ls).x) / this._cw;
+      let col = 0;
+      let i = 0;
+      while (i < text.length) { const w = text[i] === '\t' ? 4 - (col % 4) : 1; if (col + w > want) break; col += w; i += 1; }
+      return { line, ls, col: i, inText: i < text.length && want >= 0 };
+    }
+
+    /* items: messages; or a name's value, a text. Shown under the place in the text, over it where there is no room. */
+    _showTip(items, pos, value) {
+      const key = items ? items.map((x) => x.message).join('\n') : value;
+      if (this.tip && this.tip._key === key && this.tip.isConnected) { clearTimeout(this._tipTimer); return; }
+      this._closeTip();
+      const box = el('div', { class: `ple-tip${value ? ' is-value' : ''}`, role: 'tooltip' });
+      if (value) box.textContent = value;
+      else for (const x of items) {
+        const row = el('div', { class: `is-${x.kind || 'error'}` }, el('span', null, x.message));
+        if (x.fix && !this.readOnly) row.append(el('button', { class: 'pl-btn', type: 'button', title: 'Alt+Enter', onclick: () => this.fix(x) }, x.fix === ';' ? 'Add ;' : `Change to ${x.fix}`));
+        box.append(row);
+      }
+      box._key = key;
+      box.addEventListener('pointerenter', () => clearTimeout(this._tipTimer));
+      box.addEventListener('pointerleave', () => this._leaveTip());
+      document.body.append(box);
+      const p = this._point(pos);
+      const r = box.getBoundingClientRect();
+      const lh = this._lh();
+      box.style.left = `${Math.max(4, Math.min(p.x, window.innerWidth - r.width - 8))}px`;
+      box.style.top = `${p.y + lh + 4 + r.height > window.innerHeight ? Math.max(4, p.y - r.height - 4) : p.y + lh + 3}px`;
+      this.tip = box;
+    }
+
+    // the mouse went elsewhere: the tip goes a moment later, so that its button can be reached
+    _leaveTip() { clearTimeout(this._tipTimer); if (this.tip) this._tipTimer = setTimeout(() => this._closeTip(), 260); }
+    _closeTip() { clearTimeout(this._restTimer); clearTimeout(this._tipTimer); if (this.tip) { this.tip.remove(); this.tip = null; } }
 
     cursorLine() { return this.ta.value.slice(0, this.ta.selectionStart).split('\n').length; }
     cursorCol() { const v = this.ta.value; const s = this.ta.selectionStart; return s - (v.lastIndexOf('\n', s - 1) + 1) + 1; }
@@ -520,6 +735,14 @@
         if (ev.key === 'Escape') { ev.preventDefault(); this._closeComplete(); return; }
         if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(ev.key)) this._closeComplete();
       }
+      if (ev.key === 'Escape' && this.tip) { ev.preventDefault(); this._closeTip(); return; }
+      if (ev.key === 'Escape' && this.hint && this.hint.close(true)) { ev.preventDefault(); return; }
+      if (ev.ctrlKey && ev.shiftKey && !ev.metaKey && ev.code === 'Space' && this.hint) { ev.preventDefault(); this.hint.ask(); return; }
+      // (some keyboards have the brackets under Alt, or AltGr, which is Ctrl and Alt)
+      if (ev.key.length === 1 && !ev.metaKey && (!ev.ctrlKey || ev.altKey) && this._pair(ev.key)) { ev.preventDefault(); return; }
+      if (ev.key === 'Backspace' && !mod && !ev.altKey && this._unpair()) { ev.preventDefault(); return; }
+      if (ev.key === 'F8') { ev.preventDefault(); this.nextMessage(ev.shiftKey ? -1 : 1); return; }
+      if (ev.key === 'Enter' && ev.altKey && !mod) { ev.preventDefault(); this.fixHere(); return; }
       if (ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.code === 'Space') { ev.preventDefault(); this._complete(true); return; }
       // undo and redo: a step the Editor keeps (see BIG) here, any other the browser's
       if (mod && !ev.altKey && (ev.key === 'z' || ev.key === 'Z')) {
@@ -585,8 +808,83 @@
       if (mod && (ev.key === 'i' || ev.key === 'I')) { ev.preventDefault(); this.smartIndent(); return; }
       if (mod && (ev.key === ']')) { ev.preventDefault(); this.indentLines(1); return; }
       if (mod && (ev.key === '[')) { ev.preventDefault(); this.indentLines(-1); return; }
-      if (mod && (ev.key === 'f' || ev.key === 'F')) { ev.preventDefault(); this.find(); return; }
+      if (mod && !ev.shiftKey && (ev.key === 'f' || ev.key === 'F')) { ev.preventDefault(); this.find(); return; }
       if (mod && (ev.key === 'g' || ev.key === 'G')) { ev.preventDefault(); this.askLine(); return; }
+    }
+
+    // the call the caret is in, when its name is no variable of this text (an index, not a call)
+    _callHere() {
+      const ta = this.ta;
+      if (this.language !== 'matlab' || ta.selectionStart !== ta.selectionEnd || ta.value.length > LONG) return null;
+      const c = L.callAt(ta.value, ta.selectionStart);
+      return c && !L.assigned(ta.value).has(c.name.split('.')[0]) ? c : null;
+    }
+
+    /* ---- brackets and quotes in pairs ------------------------------------------- */
+    /* What the caret stands in: the class of the code just before it ('c' in a comment, 's' or 'e' in a text). */
+    _classHere() {
+      const v = this.ta.value, pos = this.ta.selectionStart;
+      const ls = v.lastIndexOf('\n', pos - 1) + 1;
+      const state = { block: 0, depth: 0 };
+      if (ls > 0 && v.length <= LONG) for (const line of v.slice(0, ls - 1).split('\n')) L.lineTokens(line, state);
+      const toks = L.lineTokens(v.slice(ls, pos), state);
+      const last = toks[toks.length - 1];
+      return last ? last[0] : null;
+    }
+
+    /* A bracket or a quote typed: true when it was dealt with here. */
+    _pair(ch) {
+      const close = { '(': ')', '[': ']', '{': '}', "'": "'", '"': '"' }[ch];
+      const closing = ')]}\'"'.includes(ch);
+      if ((!close && !closing) || this.language !== 'matlab' || !U.store.get('pairs', true)) return false;
+      const ta = this.ta, v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+      const next = v[e], quote = ch === "'" || ch === '"';
+      if (s !== e) {
+        // around what is selected, on one line (a quote's own like in it doubled, as the language writes them)
+        if (!close || v.slice(s, e).includes('\n')) return false;
+        const text = quote ? v.slice(s, e).split(ch).join(ch + ch) : v.slice(s, e);
+        this.replaceRange(s, e, ch + text + close);
+        ta.setSelectionRange(s + 1, s + 1 + text.length);
+        this._cursor();
+        return true;
+      }
+      const cls = this._classHere();
+      if (cls === 'c' || cls === 'sc' || cls === 'w' || cls === 'x') return false;
+      const inText = cls === 'e' || cls === 's';
+      if (closing && next === ch) {
+        // the one that stands there is gone past, when one more would be one too many
+        const ls = v.lastIndexOf('\n', s - 1) + 1, le = v.indexOf('\n', s) < 0 ? v.length : v.indexOf('\n', s);
+        const line = v.slice(ls, le);
+        let extra;
+        if (quote) extra = cls === 'e' && !L.lineTokens(line, { block: 0, depth: 0 }).some(([c]) => c === 'e');
+        else {
+          const open = { ')': '(', ']': '[', '}': '{' }[ch];
+          let d = 0;
+          for (const [c, t] of L.lineTokens(line, { block: 0, depth: 0 })) if (c === null) { if (t === open) d += 1; else if (t === ch) d -= 1; }
+          extra = !inText && d <= 0;
+        }
+        if (extra) { ta.setSelectionRange(s + 1, s + 1); this._cursor(); if (this.hint) this.hint.follow(); return true; }
+      }
+      if (!close || inText) return false;
+      // only before a blank, a closing bracket or the line's end; and a quote only where a text can begin
+      if (next !== undefined && !/[\s)\]},;]/.test(next)) return false;
+      if (quote && /[\w)\]}'".]/.test(v[s - 1] || '')) return false;
+      this.replaceRange(s, s, ch + close);
+      ta.setSelectionRange(s + 1, s + 1);
+      this._cursor();
+      if (this.hint) this.hint.typed(ch);
+      return true;
+    }
+
+    // Backspace between a pair with nothing in it: both go
+    _unpair() {
+      const ta = this.ta, v = ta.value, s = ta.selectionStart;
+      if (s !== ta.selectionEnd || !s || this.language !== 'matlab' || !U.store.get('pairs', true)) return false;
+      if (!['()', '[]', '{}', "''", '""'].includes(v[s - 1] + v[s])) return false;
+      if (v[s - 1] === v[s] && v[s - 2] === v[s]) return false;      // (a doubled quote in a text)
+      this.replaceRange(s - 1, s + 1, '');
+      this._cursor();
+      return true;
     }
 
     /* ---- completing a name ---------------------------------------------------- */
@@ -702,7 +1000,7 @@
       for (let i = ls; i < pos; i++) col = v[i] === '\t' ? col + 4 - (col % 4) : col + 1;
       const probe = el('span', { style: { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre' } }, 'x'.repeat(40));
       this.code.append(probe);
-      const cw = probe.getBoundingClientRect().width / 40 || 7.8;
+      const cw = this._cw = probe.getBoundingClientRect().width / 40 || 7.8;
       probe.remove();
       const r = this.code.getBoundingClientRect();
       return { x: r.left + (parseFloat(getComputedStyle(this.hl).paddingLeft) || 10) + col * cw, y: r.top + this._pad() + breaks(v.slice(0, pos)) * this._lh() };

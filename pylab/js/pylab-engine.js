@@ -7,6 +7,7 @@
        await PL.engine.run('x = 1:5', { silent })   -> { ok, ws, cwd, format }
        await PL.engine.call('complete', text, pos)  -> what worker_api returns
        await PL.engine.fs('read', { path })         -> text (or an ArrayBuffer)
+       await PL.engine.session('load', { tab })     -> the workspace kept, put back
 
    Events: 'status' (text while loading), 'slow' (loading has taken more
    than SLOW_AFTER seconds), 'ready', 'fatal', 'restart', 'busy' (true or
@@ -40,6 +41,7 @@
       this.pending = new Map();
       this.runs = 0;
       this.version = '';
+      this.keeps = null;         // { tab, keep }: whether the workspace is kept, and under which name
       this.startedAt = 0;
     }
 
@@ -60,12 +62,19 @@
         this.emit('fatal', `The Python engine failed to start: ${ev.message || 'unknown error'}`);
       };
       const base = new URL('./', location.href).href;
-      w.postMessage({ type: 'init', base, version: this.version });
+      w.postMessage({ type: 'init', base, version: this.version, session: this.keeps });
       this._slowTimer = setInterval(() => {
         if (this.state !== 'loading') { clearInterval(this._slowTimer); return; }
         const s = (performance.now() - this.startedAt) / 1000;
         if (s > SLOW_AFTER) this.emit('slow', s);
       }, 5000);
+    }
+
+    /* This tab's name, which the workspace is kept under, and whether it is: known a moment after the start (the browser
+       is asked who else has it), and told to the worker while Python loads. */
+    named(keeps) {
+      this.keeps = keeps;
+      if (this.worker) this.worker.postMessage({ type: 'name', session: keeps });
     }
 
     restart() {
@@ -139,6 +148,10 @@
 
     fs(op, args = {}, transfer) {
       return this._send(Object.assign({ type: 'fs', op }, args), transfer);
+    }
+
+    session(op, args = {}) {
+      return this._send(Object.assign({ type: 'session', op }, args));
     }
 
     interrupt() {

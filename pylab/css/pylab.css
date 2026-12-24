@@ -30,6 +30,7 @@
   --pl-section: color-mix(in oklab, #f2e9b8 55%, var(--bg-primary));
   --pl-bp: #c62828;
   --pl-bp-cond: #d89400;
+  --pl-amber: #d08700;
   --pl-arrow: #2e7d32;
   --pl-current-line: color-mix(in oklab, #2e7d32 14%, var(--bg-primary));
   --pl-match: color-mix(in oklab, var(--color-kvot-accent) 20%, var(--bg-primary));
@@ -55,6 +56,7 @@
   --pl-section: color-mix(in oklab, #6b5f2a 30%, var(--bg-primary));
   --pl-bp: #ff6b6b;
   --pl-bp-cond: #f2c14e;
+  --pl-amber: #e8b04a;
   --pl-arrow: #7fd27f;
   --pl-current-line: color-mix(in oklab, #7fd27f 13%, var(--bg-primary));
   --pl-found: #4d4420;
@@ -187,6 +189,8 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-big:focus-visible, .pl-small:focus-visible, .pl-iconbtn:focus-visible, .pl-tab:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .pl-big:disabled, .pl-small:disabled { opacity: 0.4; cursor: default; }
 .pl-big[aria-pressed="true"], .pl-small[aria-pressed="true"] { background: var(--pl-sel); border-color: var(--pl-border); }
+.pl-stack { display: flex; flex-direction: column; gap: 4px; padding: 4px 6px 0 0; font-size: 11.5px; color: var(--pl-muted); }
+.pl-stack select { max-width: 170px; padding: 3px 5px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono); font-size: 12px; }
 .pl-ic-run { color: #2e7d32; }
 .pl-ic-stop { color: var(--pl-err); }
 [data-theme="dark"] .pl-ic-run { color: #7fd27f; }
@@ -271,6 +275,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-table tr { cursor: default; }
 .pl-table tbody tr:hover td { background: var(--pl-hover); }
 .pl-table tr.is-sel td { background: var(--pl-sel); }
+.pl-folder:focus-within tr.is-at td:first-child, .pl-folder:focus tr.is-at td:first-child { box-shadow: inset 2px 0 0 var(--accent-line); }
 .pl-table td.pl-mono, .pl-mono { font-family: var(--font-mono); font-size: 12px; }
 .pl-table tr.is-new td { animation: pl-flash 1.2s ease-out; }
 @keyframes pl-flash { from { background: color-mix(in oklab, var(--accent-line) 30%, transparent); } }
@@ -280,7 +285,13 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-empty { padding: 14px 12px; color: var(--pl-muted); font-size: 12.5px; }
 .pl-cls { display: inline-block; width: 14px; height: 14px; border-radius: 2px; flex: 0 0 auto; position: relative; font: 600 9px/14px var(--font-mono); text-align: center; color: #fff; }
 
-.pl-hist { font-family: var(--font-mono); font-size: 12px; padding: 2px 0; }
+/* (the list scrolls, under its field) */
+.pl-hist { position: absolute; inset: 0; display: flex; flex-direction: column; font-family: var(--font-mono); font-size: 12px; }
+.pl-hist-find { flex: none; display: flex; align-items: center; gap: 5px; padding: 0 8px; border-bottom: 1px solid var(--pl-border); color: var(--pl-muted); }
+.pl-hist-find svg { flex: none; width: 13px; height: 13px; }
+.pl-hist-find input { flex: 1; min-width: 0; padding: 3px 0; border: none; outline: none; background: transparent; color: var(--pl-text); font: inherit; }
+.pl-hist-find:focus-within { box-shadow: inset 0 -1px 0 var(--accent-line); }
+.pl-hist-list { flex: 1; min-height: 0; overflow: auto; padding: 2px 0; outline: none; }
 .pl-hist-item { padding: 1px 8px 1px 14px; white-space: pre; overflow: hidden; text-overflow: ellipsis; cursor: default; }
 .pl-hist-item:hover { background: var(--pl-hover); }
 .pl-hist-item.is-sel { background: var(--pl-sel); }
@@ -291,6 +302,9 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-details h4 { margin: 0 0 4px; font-size: 12.5px; font-family: var(--font-mono); font-weight: 500; }
 .pl-details pre { margin: 6px 0 0; white-space: pre-wrap; font-family: var(--font-mono); font-size: 11.5px; color: var(--pl-text); }
 .pl-details .pl-muted { color: var(--pl-muted); }
+.pl-details pre.head { white-space: pre; overflow: hidden; font-size: 11px; line-height: 1.4; }
+.pl-details img { display: block; max-width: 100%; max-height: 60vh; margin-top: 8px; border: 1px solid var(--pl-border); background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
+.pl-details .pl-table { margin-top: 6px; }
 
 /* IBM Plex Mono under a name of pylab's own, for the code typed in the Command
    Window and the Editor: its ascent and descent made even about the letters
@@ -382,6 +396,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .ple-gl .bp.is-cond.is-off { background: transparent; border-color: var(--pl-bp-cond); }
 .ple-gl .arrow { position: absolute; left: 20px; top: calc((var(--ple-lh) - 10px) / 2); width: 0; height: 0; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 9px solid var(--pl-arrow); }
 .ple-gl .lint { position: absolute; left: 2px; top: 2px; bottom: 2px; width: 3px; background: var(--pl-err); border-radius: 1px; }
+.ple-gl .lint.is-warning { background: var(--pl-amber); }
 .ple-gl:hover { color: var(--pl-text); }
 /* the coloured text sizes the code; the textarea lies over all of it. The
    code's background is under the section and current-line bands (the site
@@ -409,6 +424,38 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .ple-match { background: var(--pl-match); box-shadow: inset 0 0 0 1px var(--pl-match-line); }
 .ple-found { background: var(--pl-found); }
 .ple-found.is-at { background: var(--pl-found-at); box-shadow: inset 0 0 0 1px var(--pl-found-line); }
+/* what the code checker found: a wavy line under it, in the colour of its kind */
+.ple-lint { position: absolute; box-sizing: border-box; }
+.ple-lint::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--pl-err);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='4'%3E%3Cpath d='M0 3 Q1.5 0 3 2 T6 2' fill='none' stroke='%23000' stroke-width='1.1'/%3E%3C/svg%3E") repeat-x left bottom / 6px 4px;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='4'%3E%3Cpath d='M0 3 Q1.5 0 3 2 T6 2' fill='none' stroke='%23000' stroke-width='1.1'/%3E%3C/svg%3E") repeat-x left bottom / 6px 4px;
+}
+.ple-lint.is-warning::after { background: var(--pl-amber); }
+.ple-bar { position: absolute; top: 0; bottom: 0; width: 12px; z-index: 3; pointer-events: none; }
+.ple-bar button { position: absolute; padding: 0; border: none; cursor: pointer; pointer-events: auto; }
+.ple-bar .sum { top: 3px; left: 1px; width: 10px; height: 10px; border-radius: 2px; background: #3a9a3a; }
+.ple-bar .tick { left: 2px; width: 8px; height: 3px; border-radius: 1px; background: var(--pl-err); }
+.ple-bar .tick::before { content: ''; position: absolute; inset: -3px -2px; }
+.ple-bar .sum.is-error { background: var(--pl-err); }
+.ple-bar .sum.is-warning, .ple-bar .tick.is-warning { background: var(--pl-amber); }
+.ple-tip {
+  position: fixed; z-index: 10045; box-sizing: border-box; max-width: min(560px, calc(100vw - 16px)); padding: 5px 9px; background: var(--modal-bg); color: var(--pl-text);
+  border: 1px solid var(--pl-border); border-radius: var(--radius-sm); box-shadow: var(--pl-shadow); font-size: 12.5px; line-height: 1.4;
+}
+/* how the function being typed is called (pylab-hint.js) */
+.pl-hint {
+  position: fixed; z-index: 10044; pointer-events: none; box-sizing: border-box; max-width: min(620px, calc(100vw - 12px)); padding: 4px 9px 5px; background: var(--modal-bg); color: var(--pl-text);
+  border: 1px solid var(--pl-border); border-radius: var(--radius-sm); box-shadow: var(--pl-shadow); font-family: var(--font-mono); font-size: 12px; line-height: 1.45;
+}
+.pl-hint .f { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-hint b { font-weight: 600; background: var(--pl-sel-strong); border-radius: 2px; }
+.pl-hint .s { margin-top: 2px; color: var(--pl-muted); font-family: var(--font-sans); font-size: 11.5px; }
+.ple-tip.is-value { font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ple-tip > div { display: flex; align-items: center; gap: 10px; padding: 1px 0 1px 8px; border-left: 3px solid var(--pl-err); }
+.ple-tip > div + div { margin-top: 5px; }
+.ple-tip > .is-warning { border-left-color: var(--pl-amber); }
+.ple-tip .pl-btn { flex: none; padding: 1px 8px; font-size: 12px; }
 .t-k { color: var(--pl-kw); }
 .t-s { color: var(--pl-str); }
 .t-c { color: var(--pl-com); }
@@ -434,24 +481,129 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-findbar input { width: 160px; padding: 2px 6px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--input-text); border-radius: 3px; font-family: var(--font-mono); font-size: 12px; }
 .pl-findbar .count { color: var(--pl-muted); min-width: 52px; text-align: center; font-family: var(--font-mono); font-size: 11px; }
 
-/* variable editor */
-.pl-vargrid { position: absolute; inset: 0; overflow: auto; font-family: var(--font-mono); font-size: 12px; }
-.pl-vargrid table { border-collapse: collapse; }
-.pl-vargrid th { position: sticky; top: 0; background: var(--pl-chrome); color: var(--pl-muted); font-weight: 400; padding: 2px 8px; border: 1px solid var(--pl-border); z-index: 1; min-width: 64px; }
-.pl-vargrid th.rh { position: sticky; left: 0; z-index: 2; min-width: 36px; text-align: right; }
-.pl-vargrid td.rh { position: sticky; left: 0; background: var(--pl-chrome); color: var(--pl-muted); text-align: right; padding: 1px 6px; border: 1px solid var(--pl-border); z-index: 1; }
-.pl-vargrid td { padding: 1px 8px; border: 1px solid var(--pl-border); text-align: right; white-space: nowrap; min-width: 64px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
-.pl-vargrid td.is-sel { outline: 2px solid var(--accent-line); outline-offset: -2px; }
-.pl-vargrid td.txt { text-align: left; }
-.pl-vargrid td input { width: 100%; border: none; outline: none; font: inherit; text-align: right; background: var(--input-bg); color: var(--input-text); }
-.pl-vargrid .pl-varhead { position: sticky; left: 0; padding: 6px 8px; color: var(--pl-muted); font-family: var(--font-sans); font-size: 12px; }
-.pl-vargrid .open { color: var(--pl-link); cursor: pointer; text-decoration: underline; }
-.pl-vargrid td.rh.txt { text-align: left; }
+/* ---- the Variables view (pylab-vars.js) ----------------------------------------------- */
+/* its bar, the line of the active cell, a note when there is one, the cells */
+.pl-vargrid { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--pl-panel); font-size: 12px; }
+.pl-vargrid > * { flex: none; }
+.pl-varbar { display: flex; align-items: center; gap: 4px; padding: 3px 6px; background: var(--pl-chrome); border-bottom: 1px solid var(--pl-border); white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+.pl-varbar::-webkit-scrollbar { display: none; }
+.pl-varbar > * { flex: none; }
+.pl-varbar .what { padding: 0 4px; font-family: var(--font-mono); color: var(--pl-muted); white-space: pre; }
+.pl-varbar .what b { font-weight: 600; color: var(--pl-text); }
+.pl-varbar .sep { width: 1px; height: 18px; margin: 0 3px; background: var(--pl-border); }
+.pl-varbar .gap { flex: 1 0 6px; }
+.pl-varbar .pl-btn { padding: 2px 8px; font-size: 12px; }
+.pl-varbar .pages, .pl-varbar .pages span { display: inline-flex; align-items: center; gap: 4px; color: var(--pl-muted); }
+.pl-varbar .pages input { width: 50px; padding: 1px 4px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono); font-size: 12px; }
+.pl-check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.pl-check input { margin: 0; }
+.pl-varline { display: flex; align-items: center; height: 24px; border-bottom: 1px solid var(--pl-border); font-family: var(--font-mono); }
+.pl-varline .where { flex: none; min-width: 74px; padding: 0 8px; box-sizing: border-box; border-right: 1px solid var(--pl-border); color: var(--pl-muted); text-align: center; white-space: nowrap; }
+.pl-varline .whole { flex: 1 1 60px; min-width: 60px; height: 100%; box-sizing: border-box; padding: 0 8px; border: none; outline: none; background: transparent; color: var(--pl-text); font: inherit; text-overflow: ellipsis; }
+.pl-varline .whole:focus { background: var(--input-bg); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.pl-varline .sums { flex: 0 1 auto; padding: 0 10px; color: var(--pl-muted); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.pl-varnote { padding: 4px 10px; border-bottom: 1px solid var(--pl-border); }
+.pl-varnote.is-err { color: var(--pl-err); background: color-mix(in oklab, var(--pl-err) 7%, var(--pl-panel)); }
+.pl-varnote.is-note { color: var(--pl-warn); background: color-mix(in oklab, var(--pl-warn) 8%, var(--pl-panel)); }
+.pl-vargrid > .pl-varbody { position: relative; flex: 1 1 0; min-height: 0; }
+.pl-varhead { padding: 8px 10px; color: var(--pl-muted); }
+/* a struct's fields */
+.pl-varscroll { position: absolute; inset: 0; overflow: auto; }
+.pl-varfields { border-collapse: collapse; font-family: var(--font-mono); }
+.pl-varfields th { position: sticky; top: 0; background: var(--pl-chrome); color: var(--pl-muted); font-weight: 400; text-align: left; }
+.pl-varfields th, .pl-varfields td { padding: 2px 10px; border: 1px solid var(--pl-border); max-width: 420px; min-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-varfields .open { color: var(--pl-link); cursor: pointer; text-decoration: underline; }
+.pl-varfields td.can { cursor: cell; }
+.pl-varfields td input { width: 100%; box-sizing: border-box; border: none; outline: 2px solid var(--accent-line); background: var(--input-bg); color: var(--input-text); font: inherit; }
+
+/* the grid: a frame that scrolls a thing as large as all the cells, and in it, always over the frame, the cells in view */
+.pl-g { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; }
+.pl-g-size { position: relative; min-width: 100%; }
+.pl-g-view { position: sticky; top: 0; left: 0; overflow: hidden; cursor: cell; user-select: none; -webkit-user-select: none; }
+.pl-g-in { position: absolute; inset: 0; overflow: hidden; }
+.pl-g table { table-layout: fixed; border-collapse: separate; border-spacing: 0; font-family: var(--font-mono); font-size: 12px; }
+.pl-g th, .pl-g td { box-sizing: border-box; padding: 0 6px; border: 0 solid var(--pl-border); border-width: 0 1px 1px 0; text-align: right; white-space: pre; overflow: hidden; text-overflow: ellipsis; line-height: 1; }
+.pl-g td { background: var(--pl-panel); }
+.pl-g td.txt { text-align: left; }
+.pl-g td i { color: var(--pl-muted); font-style: normal; }
+.pl-g th { position: sticky; top: 0; z-index: 2; background: var(--pl-chrome); color: var(--pl-muted); font-weight: 400; text-align: center; }
+.pl-g th small { margin-left: 5px; font-size: 10px; opacity: 0.75; }
+.pl-g th.k { left: 0; z-index: 3; text-align: left; }
+.pl-g td.rh { position: sticky; left: 0; z-index: 1; background: var(--pl-chrome); color: var(--pl-muted); }
+/* past the last row or column: room to type in */
+.pl-g td.o { background: color-mix(in oklab, var(--pl-chrome) 55%, var(--pl-panel)); }
+.pl-g th.o, .pl-g td.rh.o { color: color-mix(in oklab, var(--pl-muted) 45%, var(--pl-chrome)); }
+.pl-g td.op { color: var(--pl-link); }
+.pl-g td.s { background: var(--pl-sel); }
+.pl-g th.h, .pl-g td.rh.h { background: var(--pl-sel-strong); color: var(--pl-text); }
+.pl-g td.a { box-shadow: inset 0 0 0 1px var(--pl-muted); }
+.pl-g.has-focus td.a { box-shadow: inset 0 0 0 2px var(--accent-line); }
+.pl-g-ta { position: absolute; z-index: 4; margin: 0; padding: 0; border: none; outline: none; resize: none; opacity: 0; overflow: hidden; font: 12px/19px var(--font-mono); white-space: pre; background: transparent; color: transparent; pointer-events: none; }
+.pl-g.is-editing .pl-g-ta { box-sizing: border-box; padding: 0 5px; opacity: 1; background: var(--input-bg); color: var(--input-text); box-shadow: 0 0 0 2px var(--accent-line), var(--pl-shadow); pointer-events: auto; cursor: text; }
+/* read out, not shown */
+.pl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- views with tabs of their own (pylab-views.js) -------------------------------------- */
+.pl-view { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--pl-panel); font-size: 12.5px; }
+.pl-viewbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 8px; background: var(--pl-chrome); border-bottom: 1px solid var(--pl-border); }
+.pl-viewbar .gap { flex: 1; }
+.pl-viewbar .said, .pl-viewbar .what { color: var(--pl-muted); }
+.pl-viewbar .what b { color: var(--pl-text); }
+.pl-viewbar .pl-btn { padding: 2px 9px; font-size: 12px; }
+.pl-viewbar .pl-findopt { padding: 2px 5px; min-width: 28px; font-family: var(--font-mono); color: var(--pl-muted); }
+.pl-viewbar .pl-findopt.is-word { text-decoration: underline; text-underline-offset: 2px; }
+.pl-viewbar .pl-findopt[aria-pressed="true"] { background: var(--pl-sel-strong); border-color: var(--accent-line); color: var(--pl-text); }
+.pl-viewbar input[type="search"], .pl-viewbar select { padding: 3px 7px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-size: 12.5px; }
+.pl-viewbar input[type="search"] { flex: 0 1 260px; min-width: 120px; font-family: var(--font-mono); }
+.pl-report { flex: 1; min-height: 0; width: 100%; border: none; background: #fff; }
+/* the import window (in a dialog) */
+.pl-imp { display: grid; gap: 8px; min-width: 0; }
+.pl-imp-set { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.pl-imp-set label.pl-check { display: inline-flex; padding-bottom: 6px; }
+.pl-imp-set label[hidden] { display: none; }
+.pl-imp-set input[type="text"], .pl-imp-set input[type="number"], .pl-imp-set select { height: 32px; margin-bottom: 0; box-sizing: border-box; }
+.pl-imp-set input[type="text"] { width: 130px; }
+.pl-imp-set input[type="number"] { width: 86px; padding: 5px 8px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono); }
+.pl-imp-said { color: var(--pl-muted); font-size: 12px; }
+.pl-imp-said.is-err { color: var(--pl-err); }
+.pl-imp-grid { position: relative; height: min(290px, 40vh); border: 1px solid var(--pl-border); }
+.pl-imp-grid[hidden] { display: none; }
+.pl-imp-cmd { display: block; padding: 6px 9px; border-radius: var(--radius-sm); background: var(--code-bg); font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+/* Find Files: a file, then its lines */
+.pl-ff-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 0 12px; }
+.pl-ff-list button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; border: none; background: none; text-align: left; cursor: pointer; }
+.pl-ff-list button:hover { background: var(--pl-hover); }
+.pl-ff-list button:focus-visible { outline: none; background: var(--pl-sel); }
+.pl-ff-list .file { padding: 5px 10px 2px; font-family: var(--font-mono); font-weight: 600; }
+.pl-ff-list .file .n { padding: 0 6px; border-radius: 8px; background: var(--pl-chrome); color: var(--pl-muted); font-size: 11px; font-weight: 400; }
+.pl-ff-list .hit { padding: 1px 10px 1px 14px; font-family: var(--font-mono); font-size: 12px; }
+.pl-ff-list .hit .n { flex: none; width: 40px; color: var(--pl-muted); text-align: right; }
+.pl-ff-list .hit code { overflow: hidden; text-overflow: ellipsis; white-space: pre; font: inherit; background: none; padding: 0; }
+.pl-ff-list mark { background: var(--pl-found); color: inherit; border-radius: 2px; }
+/* the profiler: functions with their share of the time, the lines of the one chosen */
+.pl-prof { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px 20px; }
+.pl-prof table { width: 100%; border-collapse: collapse; }
+.pl-prof th { padding: 3px 8px; border-bottom: 1px solid var(--pl-border); color: var(--pl-muted); font-weight: 500; font-size: 11.5px; text-align: left; white-space: nowrap; }
+.pl-prof .funcs th { cursor: pointer; }
+.pl-prof td { padding: 2px 8px; font-family: var(--font-mono); font-size: 12px; white-space: nowrap; }
+.pl-prof .num { text-align: right; }
+.pl-prof tbody tr { cursor: pointer; }
+.pl-prof tbody tr:hover td { background: var(--pl-hover); }
+.pl-prof tbody tr:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.pl-prof .funcs tr.is-sel td { background: var(--pl-sel); }
+.pl-prof .wide { width: 34%; }
+.pl-prof .bar { display: block; height: 10px; border-radius: 2px; background: color-mix(in oklab, #3d7bd9 35%, transparent); overflow: hidden; min-width: 1px; }
+.pl-prof .bar .own { display: block; height: 100%; background: #3d7bd9; }
+.pl-prof h3 { margin: 16px 0 4px; font-size: 13px; font-family: var(--font-mono); }
+.pl-prof h3 small { font-weight: 400; color: var(--pl-muted); font-size: 11.5px; }
+.pl-prof .lines td.code { width: 100%; background: linear-gradient(90deg, color-mix(in oklab, #e0662a var(--heat), transparent), transparent 75%); white-space: pre; overflow: hidden; }
+.pl-prof .lines .ln { display: inline; }
 
 /* ---- menus and dialogs ---------------------------------------------------------------- */
 .pl-menu {
   position: fixed; z-index: 10030; min-width: 190px; background: var(--modal-bg); color: var(--pl-text);
   border: 1px solid var(--pl-border); border-radius: var(--radius); box-shadow: var(--pl-shadow); padding: 4px 0; font-size: 12.5px;
+  box-sizing: border-box; max-width: calc(100vw - 8px); max-height: calc(100dvh - 8px); overflow: auto;
 }
 .pl-menu button {
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 14px 4px 10px; background: none; border: none; text-align: left; cursor: pointer;
@@ -473,6 +625,11 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-dialog .pl-dbody { padding: 12px 14px; overflow: auto; display: grid; gap: 10px; font-size: 13px; }
 .pl-dialog .pl-dfoot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--pl-border); }
 .pl-dialog label { display: grid; gap: 4px; font-size: 12.5px; }
+.pl-dialog label.pl-check { display: flex; align-items: flex-start; gap: 8px; }
+.pl-dialog label.pl-check input { flex: none; margin-top: 2px; }
+.pl-prefs { display: grid; gap: 9px; margin: 0; padding: 8px 12px 12px; border: 1px solid var(--pl-border); border-radius: var(--radius-sm); }
+.pl-prefs legend { padding: 0 5px; color: var(--pl-muted); font-size: 12px; }
+.pl-dlist { margin: 0; padding: 0 0 0 18px; max-height: 180px; overflow: auto; font-family: var(--font-mono); font-size: 12.5px; }
 .pl-dialog input[type="text"], .pl-dialog select {
   padding: 5px 8px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono);
 }
@@ -716,7 +873,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   .pl-big { min-width: 44px; }
   .pl-big span { display: none; }
   .pl-group-label { display: none; }
-  .pl-cmd-ta, .pl-crumbs input, .pl-help .pl-helpfind input, .pl-dialog input[type="text"], .pl-findbar input, .pl-insp-find, .pl-insp-row input[type="text"], .pl-insp-row textarea, .pl-insp-row select { font-size: 16px; }
+  .pl-cmd-ta, .pl-crumbs input, .pl-help .pl-helpfind input, .pl-dialog input[type="text"], .pl-dialog input[type="number"], .pl-dialog select, .pl-findbar input, .pl-insp-find, .pl-insp-row input[type="text"], .pl-insp-row textarea, .pl-insp-row select, .pl-hist-find input, .pl-viewbar input[type="search"], .pl-viewbar select, .pl-varline .whole, .pl-varbar .pages input, .pl-varfields td input, .pl-g.is-editing .pl-g-ta { font-size: 16px; }
   .pl-figwin:not(.is-docked) { left: 4px !important; right: 4px; width: auto !important; }
   /* the find bar from edge to edge, its two fields each on a line of their own with their buttons */
   .pl-findbar { left: 6px; right: 6px; max-width: none; }

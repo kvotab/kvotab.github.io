@@ -6,14 +6,14 @@
    if, function...) or an open [ or { takes another line instead, as does
    Shift+Enter. Up and Down step through earlier commands that start with
    what is typed; Tab completes names; F1 opens Help on the name at the
-   caret (or the one selected in the output). While a program runs, what is
+   caret (or the one selected in the output); F9 runs what is selected there. While a program runs, what is
    typed and entered waits its turn; Ctrl+C stops the program.
 
    Modes: 'normal' (>>), 'debug' (K>>, the paused function's workspace) and
    'input' (the program's input() prompt; Enter answers it).
 
    Events: 'submit' (code), 'interrupt', 'reply' (text, for input), 'link'
-   (path, line), 'help' (a name, or '').
+   (path, line), 'help' (a name, or ''), 'script' (a text), 'page' (what a link of the page's own does).
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -47,16 +47,45 @@
       this.el.addEventListener('scroll', () => { this.atEnd = this.el.scrollTop + this.el.clientHeight >= this.el.scrollHeight - 4; });
       new ResizeObserver(() => { if (this.atEnd) this.scrollEnd(); }).observe(this.el);
       this.ta.addEventListener('keydown', (ev) => this._key(ev));
-      this.ta.addEventListener('input', () => { this._fit(); this.histPos = -1; this._closeComplete(); });
+      this.ta.addEventListener('input', (ev) => { this._fit(); this.histPos = -1; this._closeComplete(); this.hint.typed(ev.data || ''); });
+      // how the function being called is called, over the line
+      this.hint = new PL.CallHint({
+        call: () => { const c = this.mode !== 'input' && this.ta.selectionStart === this.ta.selectionEnd ? PL.lang.callAt(this.ta.value, this.ta.selectionStart) : null; return c && !PL.app.ws.rows.some((r) => r.name === c.name.split('.')[0]) ? c : null; },
+        forms: (name) => PL.app.formsOf(name),
+        place: (at) => this._point(at),
+      });
+      for (const t of ['keyup', 'click']) this.ta.addEventListener(t, () => this.hint.follow());
+      this.ta.addEventListener('blur', () => this.hint.close());
       this.el.addEventListener('mouseup', () => {
         const sel = window.getSelection();
         if (!sel || sel.isCollapsed) this.focus();
+      });
+      // keys after a press in the output: F9 and F1 are about what is selected there, and a letter goes to the prompt
+      this.el.addEventListener('keydown', (ev) => {
+        if (ev.target === this.ta) return;
+        if (ev.key === 'F9' || ev.key === 'F1') this._key(ev);
+        else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key !== ' ') this.focus();
+      });
+      // a right-click on what is selected in the output
+      this.out.addEventListener('contextmenu', (ev) => {
+        const text = this.selected();
+        if (!text || ev.pointerType === 'touch') return;
+        ev.preventDefault();
+        const name = /^[A-Za-z]\w*$/.test(text.trim()) ? text.trim() : '';
+        U.menu(ev.clientX, ev.clientY, [
+          { label: 'Evaluate selection', kbd: 'F9', action: () => this.runSelected(text) },
+          name ? { label: `Help on ${name}`, kbd: 'F1', action: () => this.emit('help', name) } : null,
+          { label: 'Copy', action: () => navigator.clipboard?.writeText(text) },
+          { label: 'Create script from selection', action: () => this.emit('script', this.commandsOf(text)) },
+        ]);
       });
       this.out.addEventListener('click', (ev) => {
         const a = ev.target.closest('[data-path]');
         if (a) { ev.preventDefault(); this.emit('link', a.dataset.path, Number(a.dataset.line) || 0); }
         const h = ev.target.closest('[data-run]');
         if (h) { ev.preventDefault(); this.emit('submit', h.dataset.run); }
+        const w = ev.target.closest('[data-page]');
+        if (w) { ev.preventDefault(); this.emit('page', w.dataset.page, w); }
         const p = ev.target.closest('[data-props]');
         if (p) {
           ev.preventDefault();
@@ -66,6 +95,32 @@
     }
 
     focus() { this.ta.focus({ preventScroll: true }); }
+
+    // where the character at an offset of the line being typed is in the window (the code's font has one width)
+    _point(at) {
+      const v = this.ta.value.slice(0, at).split('\n');
+      const probe = el('span', { style: { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre' } }, 'x'.repeat(40));
+      this.inrow.append(probe);
+      const cw = probe.getBoundingClientRect().width / 40 || 7.8;
+      probe.remove();
+      const r = this.ta.getBoundingClientRect(), h = parseFloat(getComputedStyle(this.ta).lineHeight) || 18;
+      const per = Math.max(1, Math.floor(r.width / cw)), n = v[v.length - 1].length;
+      return { x: r.left + (n % per) * cw, y: r.top + (v.length - 1 + Math.floor(n / per)) * h, h };
+    }
+
+    // the text selected in the output, or ''
+    selected() {
+      const s = window.getSelection();
+      return s && !s.isCollapsed && this.out.contains(s.anchorNode) ? String(s) : '';
+    }
+
+    // commands copied out of the output, without their prompts
+    commandsOf(text) { return text.split('\n').map((l) => l.replace(/^(>>|K>>) ?/, '')).join('\n').replace(/\s+$/, ''); }
+
+    runSelected(text = this.selected()) {
+      const code = this.commandsOf(text);
+      if (code.trim()) this.enter(code);
+    }
 
     _fit() {
       this.ta.style.height = 'auto';
@@ -250,7 +305,10 @@
           return;
         }
       }
+      if (ev.key === 'Escape' && this.hint.close(true)) { ev.preventDefault(); return; }
+      if (ev.ctrlKey && ev.shiftKey && ev.code === 'Space') { ev.preventDefault(); this.hint.ask(); return; }
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.altKey) {
+        this.hint.close();
         if (this.mode === 'input' || PL.lang.complete(ta.value) || ev.ctrlKey || ev.metaKey) {
           ev.preventDefault();
           this._submit();
@@ -285,6 +343,7 @@
         this._complete();
         return;
       }
+      if (ev.key === 'F9') { ev.preventDefault(); this.runSelected(); return; }
       if (ev.key === 'F1') {
         ev.preventDefault();
         // a name selected in the output, or the one the caret is in or beside
@@ -350,12 +409,13 @@
       const c = text.indexOf('\x03', b);
       if (b < 0 || c < 0) { parent.append(text.slice(a)); break; }
       const target = text.slice(a + 1, b), label = text.slice(b + 1, c);
-      const kind = /^(help|props|doc):/.exec(target);
+      const kind = /^(help|props|doc|page):/.exec(target);
       if (kind) {
         // a function named in help text (a click shows its help), an object's display (every property, written
-        // below by the Command Window) or a function's page in the Help panel
+        // below by the Command Window), a function's page in the Help panel, or something the page itself does
         const arg = target.slice(kind[0].length);
-        const data = kind[1] === 'help' ? { 'data-help': arg, 'data-run': `help ${arg}` } : kind[1] === 'props' ? { 'data-props': arg } : { 'data-run': `doc ${arg}` };
+        const data = kind[1] === 'help' ? { 'data-help': arg, 'data-run': `help ${arg}` } : kind[1] === 'props' ? { 'data-props': arg }
+          : kind[1] === 'page' ? { 'data-page': arg } : { 'data-run': `doc ${arg}` };
         parent.append(el('a', { href: '#', class: 'pl-helplink', ...data }, label));
       } else {
         // a place in a file: a link to it, where the file has a path

@@ -132,7 +132,7 @@ plot ishold figure cla
 @ title
 The title of the axes.
 
-Text above the axes. A cell array gives several lines. As with labels and legends, `^{…}` and `_{…}` make superscripts and subscripts, and `\alpha` and the other Greek letters, `\pm`, `\circ` and `\infty` their symbols. Name-value pairs set `'FontSize'`, `'FontWeight'`, `'Color'` and the rest.
+Text above the axes. A cell array gives several lines. As with labels and legends, `^{…}` and `_{…}` make superscripts and subscripts, and `\alpha` and the other Greek letters, `\pm`, `\circ` and `\infty` their symbols. `\bf`, `\it`, `\color{red}` (or `\color[rgb]{0 0.5 1}`) and `\fontsize{14}` change what comes after them, up to the end of the braces they stand in, as in `{\it T} (\circC)`. The property `'Interpreter'` set to `'none'` leaves the text as it is written. Name-value pairs set `'FontSize'`, `'FontWeight'`, `'Color'` and the rest.
 
 # Syntax
 title(text)
@@ -157,7 +157,7 @@ xlabel ylabel subtitle sgtitle text
 @ xlabel, ylabel, zlabel
 The labels of the x, y and z axes.
 
-Text beside an axis, usually its quantity and unit. The same TeX symbols as in `title` work here.
+Text beside an axis, usually its quantity and unit: `'{\it T} (\circC)'`. The same symbols and commands as in `title` work here.
 
 # Syntax
 xlabel(text)

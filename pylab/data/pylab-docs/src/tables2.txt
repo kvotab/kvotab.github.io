@@ -273,7 +273,7 @@ join synchronize
 @ readtable, writetable, writetimetable
 Tables read from text files and spreadsheets, and written to them.
 
-`readtable` reads .csv, .txt and .dat files (and .xlsx spreadsheets): the first row names the variables, and each column becomes numbers, datetimes or text. Options set the delimiter, header lines, row names, sheet and text type. `writetable` writes a table the same way (comma-separated unless `'Delimiter'` says, a spreadsheet for .xlsx), and `writetimetable` a timetable, its row times the first column.
+`readtable` reads .csv, .txt and .dat files (and .xlsx spreadsheets): the first row names the variables (unless it is numbers alone), and each column becomes numbers, datetimes or text. What stands between the columns, the lines over them and a decimal comma are found from the file; options set them, and row names, sheet, range and text type. `writetable` writes a table the same way (comma-separated unless `'Delimiter'` says, a spreadsheet for .xlsx), and `writetimetable` a timetable, its row times the first column.
 
 # Syntax
 T = readtable(filename)

@@ -21,6 +21,10 @@
    PL.lang.names(text)       the names in a text's code, each with how often
    PL.lang.matchAt(text, pos)  the bracket or block word at the caret and
                              its partner
+   PL.lang.statementEnd(text, line, col)  where the statement at a place ends
+   PL.lang.functions(text)   the functions a text defines, each with its line
+   PL.lang.callAt(text, pos)  the call whose parentheses a place is in
+   PL.lang.moved(was, now)   where the lines of a text are after a change of it
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -461,6 +465,124 @@
     return { at: [m.a, m.b], mate: mate ? [mate.a, mate.b] : null };
   }
 
+  /* Where the statement ends that stands at column col (0-based) of a line (0-based): { at, sep }, the offset in text
+     just after its code, and the ; or , that ends it there ('' for a line's or a comment's start). A bracket still
+     open and ... carry it on to the next line. */
+  function statementEnd(text, line, col) {
+    const lines = text.split('\n');
+    const state = { block: 0, depth: 0 };
+    let off = 0;
+    for (let i = 0; i < line && i < lines.length; i++) { lineTokens(lines[i], state); off += lines[i].length + 1; }
+    const outer = state.depth;
+    let depth = outer;
+    for (let i = line; i < lines.length; i++) {
+      const toks = lineTokens(lines[i], state);
+      let c = 0, end = 0, on = false;
+      for (const [cls, s] of toks) {
+        const from = c;
+        c += s.length;
+        if (cls === 'c' || cls === 'sc') { on = s.startsWith('...'); break; }
+        if (cls === null && s.length === 1) {
+          if ('([{'.includes(s)) depth += 1;
+          else if (')]}'.includes(s)) depth = Math.max(0, depth - 1);
+          else if ((s === ';' || s === ',') && depth <= outer && (i > line || from >= col)) return { at: off + end, sep: s };
+        }
+        if (s.trim()) end = from + s.trimEnd().length;
+      }
+      if (!on && depth <= outer) return { at: off + end, sep: '' };
+      off += lines[i].length + 1;
+    }
+    return { at: text.length, sep: '' };
+  }
+
+  /* The functions a text defines, in its order: [{ name, line (1-based), form }], form the line that starts each. A
+     class's methods too; none in comments or quoted text. */
+  function functions(text) {
+    const out = [];
+    const state = { block: 0, depth: 0 };
+    text.split('\n').forEach((line, i) => {
+      const toks = lineTokens(line, state);
+      if (!toks.some(([c, s]) => c === 'k' && s === 'function')) return;
+      const m = /^\s*function\s+(?:(?:\[[^\]]*\]|[A-Za-z]\w*)\s*=\s*)?([A-Za-z][\w.]*)\s*(\([^)]*\)?)?/.exec(line);
+      if (m) out.push({ name: m[1], line: i + 1, form: line.replace(/^\s*function\s+/, '').replace(/\s*%.*$/, '').trim() });
+    });
+    return out;
+  }
+
+  /* The call whose parentheses the place pos is in: { name, from, open, arg }, the function's name and where it
+     starts, its opening parenthesis and the number of the input there (0-based); null outside of any, and in a
+     comment. What stands before an open ... or bracket is looked at too, as far as the line that begins the
+     statement (at most 40 lines up). */
+  function callAt(text, pos) {
+    let ls = text.lastIndexOf('\n', pos - 1) + 1;
+    const lines = [text.slice(ls, pos)];
+    const starts = [ls];
+    for (let k = 0; k < 40 && ls > 0; k++) {
+      const p = text.lastIndexOf('\n', ls - 2) + 1;
+      const line = text.slice(p, ls - 1);
+      const toks = lineTokens(line, { block: 0, depth: 0 });
+      const last = toks[toks.length - 1];
+      const st = { block: 0, depth: 0 };
+      lineTokens(line, st);
+      if (!(last && last[0] === 'c' && last[1].startsWith('...')) && !st.depth) break;
+      lines.unshift(line);
+      starts.unshift(p);
+      ls = p;
+    }
+    const stack = [];
+    const state = { block: 0, depth: 0 };
+    let cls = null;
+    for (let i = 0; i < lines.length; i++) {
+      let at = starts[i];
+      const toks = lineTokens(lines[i], state);
+      let name = '';       // the name just before, dots and all, and where it starts
+      let from = 0;
+      cls = toks.length ? toks[toks.length - 1][0] : null;
+      if (cls === 'c' && toks[toks.length - 1][1].startsWith('...') && i < lines.length - 1) cls = null;
+      for (const [c, s] of toks) {
+        if (c === null && s.length === 1 && '([{'.includes(s)) {
+          stack.push({ name: s === '(' ? name : '', from, open: at, arg: 0 });
+          name = '';
+        } else if (c === null && s.length === 1 && ')]}'.includes(s)) { stack.pop(); name = ''; } else if (c === null && s === ',') {
+          if (stack.length) stack[stack.length - 1].arg += 1;
+          name = '';
+        } else if (c === null && /^[A-Za-z]\w*$/.test(s)) {
+          if (name.endsWith('.')) name += s; else { name = s; from = at; }
+        } else if (c === null && s === '.' && name && !name.endsWith('.')) name += '.';
+        else name = '';
+        at += s.length;
+      }
+    }
+    if (cls === 'c' || cls === 'sc' || cls === 'x' || cls === 'w') return null;
+    for (let k = stack.length - 1; k >= 0; k--) if (stack[k].name && !stack[k].name.endsWith('.')) return stack[k];
+    return null;
+  }
+
+  /* Where the lines of a text are once it was changed to another: a function of a line's number (0-based) that gives
+     its new one, or -1 for a line that is gone. Lines before the change stay, lines after it move by as many as it put
+     in or took out; one in the change is where its text is found again, else where it was when the change left the
+     number of lines alone or began within it. */
+  function moved(was, now) {
+    const n = Math.min(was.length, now.length);
+    let p = 0;
+    while (p < n && was.charCodeAt(p) === now.charCodeAt(p)) p++;
+    let q = 0;
+    while (q < n - p && was.charCodeAt(was.length - 1 - q) === now.charCodeAt(now.length - 1 - q)) q++;
+    const count = (s, a, b) => { let k = 0; for (let i = s.indexOf('\n', a); i >= 0 && i < b; i = s.indexOf('\n', i + 1)) k++; return k; };
+    const first = count(was, 0, p);
+    const out = count(was, p, was.length - q), put = count(now, p, now.length - q);
+    if (out === put) return (l) => l;
+    const lineOf = (s, l) => { let a = 0; for (let i = 0; i < l; i++) { const k = s.indexOf('\n', a); if (k < 0) return null; a = k + 1; } const b = s.indexOf('\n', a); return s.slice(a, b < 0 ? s.length : b); };
+    const start = was.lastIndexOf('\n', p - 1) + 1;
+    return (l) => {
+      if (l < first) return l;
+      if (l > first + out) return l + put - out;
+      const text = lineOf(was, l);
+      for (const to of [l + put - out, l]) if (to >= first && to <= first + put && lineOf(now, to) === text) return to;
+      return l === first && was.slice(start, p).trim() ? l : -1;
+    };
+  }
+
   /* Python, for the compiled code view. */
   const PY_RE = /(#[^\n]*)|((?:[rRbBuUfF]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\[\s\S]|[^"\\\n])*(?:"|$)|'(?:\\[\s\S]|[^'\\\n])*(?:'|$)))|([A-Za-z_]\w*)|(\s+)|([\s\S])/y;
   const PY_KW = new Set(['False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue', 'def', 'del',
@@ -487,5 +609,5 @@
     return `${html}</span>`;
   }
 
-  PL.lang = { lineTokens, highlight, highlightPython, complete, sections, indent, blockIndent, nextIndent, wordAt, names, assigned, matchAt };
+  PL.lang = { lineTokens, highlight, highlightPython, complete, sections, indent, blockIndent, nextIndent, wordAt, names, assigned, matchAt, statementEnd, functions, callAt, moved };
 })(window);

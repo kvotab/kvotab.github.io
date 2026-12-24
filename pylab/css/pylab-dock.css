@@ -13,7 +13,7 @@
 .pl-dk-split.is-col { flex-direction: column; }
 .pl-dk-split > .pl-dk-group, .pl-dk-split > .pl-dk-split { min-width: 0; min-height: 0; }
 .pl-dk-group {
-  display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden;
+  display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden;
   background: var(--pl-panel); border: 1px solid var(--pl-border); border-radius: var(--radius-sm); margin: 1px;
 }
 .pl-dk-head { display: flex; align-items: flex-end; background: var(--pl-chrome); border-bottom: 1px solid var(--pl-border); min-height: 28px; }
@@ -22,8 +22,11 @@
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
 }
 .pl-dk-tabs::-webkit-scrollbar { display: none; }
-.pl-dk-more { align-self: center; width: 22px; height: 20px; margin: 0 3px; flex: none; }
-.pl-dk-more svg { width: 14px; height: 14px; }
+.pl-dk-more, .pl-dk-all { align-self: center; width: 22px; height: 20px; margin: 0 3px; flex: none; }
+.pl-dk-more svg, .pl-dk-all svg { width: 14px; height: 14px; }
+/* (shown when the tabs do not all fit: the list of them) */
+.pl-dk-all { margin-right: 0; }
+.pl-dk-all[hidden] { display: none; }
 .pl-dk-views { position: relative; min-height: 0; overflow: hidden; }
 /* every view fills the group; one shows at a time (hidden), each its own stacking context under the drop box */
 .pl-dk-views > :not(.pl-dk-dropzone):not(.pl-dk-empty) { position: absolute; inset: 0; z-index: 0; }
@@ -87,5 +90,5 @@
 }
 @media print {
   .pl-dk-split, .pl-dk-group { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important; position: static !important; }
-  .pl-dk-sash, .pl-dk-dropzone, .pl-dk-more { display: none !important; }
+  .pl-dk-sash, .pl-dk-dropzone, .pl-dk-more, .pl-dk-all { display: none !important; }
 }

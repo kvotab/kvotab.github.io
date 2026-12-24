@@ -1,11 +1,18 @@
 """A small Chrome DevTools Protocol driver for the pylab.html tests.
 
     page = await open_page(url)          # a new tab, cache off, light theme
-                                         # (dark=True, mobile=True: a phone)
+                                         # (dark=True, mobile=True: a phone;
+                                         # own=True: with a storage of its own,
+                                         # so that several can run side by side;
+                                         # beside=page: in that page's storage)
     await wait_engine(page)              # until PL.engine is ready (or failed)
     value = await page.ev('js expression, may return a promise')
     await page.shot('file.png')
     await page.close()
+
+    sys.exit(asyncio.run(run_parts(PARTS, check)))
+                                         # a suite of parts: those named on the
+                                         # command line, --jobs N at a time
 
 page.errors collects uncaught exceptions, page.console console errors and
 warnings. The ports come from PYLAB_HTTP_PORT and PYLAB_CDP_PORT (defaults
@@ -16,6 +23,7 @@ import asyncio
 import base64
 import json
 import os
+import sys
 import urllib.request
 
 import websockets
@@ -35,6 +43,7 @@ class Page:
         self.errors = []
         self.console = []
         self.drags = []       # the drags Chrome intercepts (Input.dragIntercepted), for drag_to()
+        self.ctx = None       # the browser context of a page opened with own=True
         self.handlers = {}    # a method's name -> async handler(params), for other events (Fetch.requestPaused)
 
     async def call(self, method, params=None, session=None, timeout=120):
@@ -66,6 +75,17 @@ class Page:
                     self.pending[r['id']].set_result(r)
         except websockets.ConnectionClosed:
             pass
+
+    async def allow(self, *permissions):
+        """What a person would be asked about (the clipboard, the microphone), allowed in this page's storage."""
+        where = {'browserContextId': self.ctx} if self.ctx else {}
+        await self.call('Browser.grantPermissions', {'permissions': list(permissions), 'origin': BASE, **where})
+
+    async def downloads(self, folder):
+        """The files this page gives a person to save, written into a folder (None: as the browser would)."""
+        where = {'browserContextId': self.ctx} if self.ctx else {}
+        how = {'behavior': 'allow', 'downloadPath': folder, 'eventsEnabled': False} if folder else {'behavior': 'default'}
+        await self.call('Browser.setDownloadBehavior', {**how, **where})
 
     async def ev(self, expr, timeout=120):
         """Evaluate in the page; promises are awaited; the value comes back
@@ -124,16 +144,24 @@ class Page:
     async def close(self):
         try:
             await self.call('Target.closeTarget', {'targetId': self.tid}, timeout=10)
+            if self.ctx:
+                await self.call('Target.disposeBrowserContext', {'browserContextId': self.ctx}, timeout=20)
         finally:
             await self.bws.close()
 
 
-async def open_page(url, width=1500, height=950, dark=False, mobile=False):
+async def open_page(url, width=1500, height=950, dark=False, mobile=False, own=False, beside=None):
     ver = json.load(urllib.request.urlopen(f'http://127.0.0.1:{CDP}/json/version'))
     bws = await websockets.connect(ver['webSocketDebuggerUrl'], max_size=400 * 1024 * 1024)
     page = Page(bws)
     asyncio.create_task(page.pump())
-    page.tid = (await page.call('Target.createTarget', {'url': 'about:blank'}))['result']['targetId']
+    where = {'url': 'about:blank'}
+    if own:
+        page.ctx = (await page.call('Target.createBrowserContext'))['result']['browserContextId']
+        where['browserContextId'] = page.ctx
+    elif beside is not None and beside.ctx:
+        where['browserContextId'] = beside.ctx
+    page.tid = (await page.call('Target.createTarget', where))['result']['targetId']
     page.sid = (await page.call('Target.attachToTarget', {'targetId': page.tid, 'flatten': True}))['result']['sessionId']
     for m in ('Runtime.enable', 'Page.enable', 'Network.enable'):
         await page.call(m, session=page.sid)
@@ -184,3 +212,28 @@ class Checks:
         return 0 if not self.failed else 1
 
 
+async def run_parts(parts, check, run=None):
+    """A suite's parts (functions by name, or what run(name) makes of them): those named on the command line, or all;
+    --jobs N of them side by side, as each has a tab and a storage of its own. A part that breaks off is a failed check,
+    not the end of the others. The suite's exit status."""
+    args = sys.argv[1:]
+    jobs = 1
+    if '--jobs' in args:
+        k = args.index('--jobs')
+        jobs = max(1, int(args[k + 1]))
+        del args[k:k + 2]
+    unknown = [a for a in args if a not in parts]
+    if unknown:
+        print(f'there is no {", ".join(unknown)}: the parts are {", ".join(parts)}')
+        return 2
+    gate = asyncio.Semaphore(jobs)
+
+    async def one(name):
+        async with gate:
+            print(f'-- {name}', flush=True)
+            try:
+                await (run(name) if run else parts[name]())
+            except Exception as e:  # noqa: BLE001
+                check(f'{name}: ran to its end', f'{type(e).__name__}: {e}', 'no exception')
+    await asyncio.gather(*(one(name) for name in args or parts))
+    return check.done()

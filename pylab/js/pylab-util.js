@@ -70,6 +70,8 @@
   const P = {
     newscript: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M12 11v6M9 14h6"/>',
     newapp: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18M6 12h6v3H6zM14 13.5h4M6 17.5h12"/>',
+    findfiles: '<path d="M6 3h7l4 4v4"/><path d="M13 3v4h4"/><path d="M6 3v18h4"/><circle cx="15" cy="15.5" r="3.6"/><path d="M17.7 18.2L21 21.5"/>',
+    runtime: '<path d="M3 6l8 5-8 5z" fill="currentColor" stroke="none"/><circle cx="16" cy="14" r="5.5"/><path d="M16 11v3l2 1.5M14.5 6h3"/>',
     newfunc: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M13.5 10.5c-1.6-.4-2.3.6-2.5 2l-.8 5.5c-.2 1.3-1 1.8-2.2 1.5M9 13.5h4"/>',
     open: '<path d="M3 6h6l2 2h10v11H3z"/><path d="M3 10h18"/>',
     save: '<path d="M5 3h12l3 3v15H5z"/><path d="M8 3v5h8V3M8 21v-7h9v7"/>',
@@ -92,6 +94,8 @@
     bpclear: '<circle cx="12" cy="12" r="6"/><path d="M6 18L18 6"/>',
     bpoff: '<circle cx="12" cy="12" r="6"/>',
     bpcond: '<circle cx="9" cy="13" r="5" fill="currentColor" stroke="none"/><path d="M15.5 5.5a2.2 2.2 0 1 1 3 2.1c-.8.4-1 .9-1 1.6"/><path d="M17.5 12h.01"/>',
+    bperr: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 7.5v5.5"/><circle cx="12" cy="16.3" r="1" fill="currentColor" stroke="none"/>',
+    publish: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 11h6M9 14h2.5"/><path d="M9 18.5l2.2-2.6 1.8 1.6 2-2.5"/>',
     comment: '<path d="M7 8h2M7 12h2M7 16h2"/><path d="M12 8h6M12 12h5M12 16h6"/><path d="M4 4l2 16" />',
     indent: '<path d="M4 6h16M10 10h10M10 14h10M4 18h16"/><path d="M4 9l3 3-3 3"/>',
     find: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
@@ -110,7 +114,10 @@
     fwd: '<path d="M9 5l7 7-7 7"/>',
     up: '<path d="M12 19V6M6 11l6-6 6 6"/>',
     browse: '<path d="M3 6h6l2 2h10v11H3z"/><path d="M12 12v4M10 14h4"/>',
+    undo: '<path d="M8 5L3.5 9.5 8 14"/><path d="M4 9.5h9.5a5.5 5.5 0 0 1 0 11H9"/>',
+    redo: '<path d="M16 5l4.5 4.5L16 14"/><path d="M20 9.5h-9.5a5.5 5.5 0 0 0 0 11H15"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+    down: '<path d="M5 9l7 7 7-7"/>',
     more: '<circle cx="12" cy="5.5" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="18.5" r="1.4" fill="currentColor"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
     minimize: '<path d="M5 12h14"/>',
@@ -235,14 +242,27 @@
   /* ---- dialogs ---------------------------------------------------------------------- */
   /* onOpen(body, submit) once it is shown: submit() answers as the primary button does (a double-click on a
      list's row, a choice made in the body). */
+  /* The dialogs open now, the last over the others: keys go to that one alone. */
+  const dialogs = [];
+
   function dialog({ title, body, buttons = [{ label: 'OK', value: true, primary: true }], onOpen, width }) {
     return new Promise((resolve) => {
       const back = el('div', { class: 'pl-modal-back' });
+      // (what had the keyboard has it again when the dialog goes, unless what follows takes it elsewhere)
+      const had = document.activeElement;
       const box = el('div', { class: 'pl-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
       if (width) box.style.width = `min(${width}px, calc(100vw - 32px))`;
       const bodyEl = el('div', { class: 'pl-dbody' }, body);
       const foot = el('div', { class: 'pl-dfoot' });
-      const done = (v) => { back.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+      const done = (v) => {
+        back.remove();
+        const i = dialogs.indexOf(back);
+        if (i >= 0) dialogs.splice(i, 1);
+        document.removeEventListener('keydown', onKey, true);
+        const now = document.activeElement;
+        if ((!now || now === document.body) && had && had !== document.body && had.isConnected) had.focus({ preventScroll: true });
+        resolve(v);
+      };
       const answer = (b) => done(typeof b.value === 'function' ? b.value(bodyEl) : b.value);
       const primary = buttons.find((b) => b.primary);
       const submit = () => { if (primary) answer(primary); };
@@ -252,6 +272,14 @@
         foot.append(btn);
       }
       const onKey = (ev) => {
+        if (dialogs[dialogs.length - 1] !== back) return;
+        // Tab goes round in the dialog, not on to the page under it
+        if (ev.key === 'Tab') {
+          const all = [...box.querySelectorAll('input, select, textarea, button, a[href], [tabindex="0"]')].filter((x) => !x.disabled && x.offsetParent);
+          const at = all.indexOf(document.activeElement);
+          if (all.length && (at < 0 || at === (ev.shiftKey ? 0 : all.length - 1))) { ev.preventDefault(); all[ev.shiftKey ? all.length - 1 : 0].focus(); }
+          return;
+        }
         if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); done(null); }
         if (ev.key === 'Enter' && ev.target.tagName !== 'TEXTAREA' && ev.target.tagName !== 'BUTTON' && primary) { ev.preventDefault(); submit(); }
       };
@@ -259,6 +287,7 @@
       box.append(el('header', null, el('span', null, title)), bodyEl, foot);
       back.append(box);
       document.body.append(back);
+      dialogs.push(back);
       if (onOpen) onOpen(bodyEl, submit);
       const f = bodyEl.querySelector('input, select, textarea') || foot.querySelector('.is-primary');
       if (f) setTimeout(() => { f.focus(); if (f.select) f.select(); }, 0);

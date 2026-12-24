@@ -74,7 +74,7 @@ def _constant_classes():
         CLASSNAME = 'matlab.graphics.chart.decoration.ConstantLine'
         NO_LIMITS = True
         DEFAULTS = dict(GB.Line.DEFAULTS, Label='', LabelVerticalAlignment='top', LabelHorizontalAlignment='right',
-                        LabelOrientation='aligned', FontSize=9.0, FontWeight='normal', Alpha=0.7, InterceptAxis='x', Value=0.0)
+                        LabelOrientation='aligned', FontSize=9.0, FontWeight='normal', Interpreter='tex', Alpha=0.7, InterceptAxis='x', Value=0.0)
         axis = 'x'
 
         def getprop(self, name):
@@ -107,7 +107,8 @@ def _constant_classes():
             lab = p['Label']
             return {'span': 'vertical' if self.axis == 'x' else 'horizontal', 'label': lab if lab else None,
                     'labelVertical': p['LabelVerticalAlignment'], 'labelHorizontal': p['LabelHorizontalAlignment'],
-                    'labelOrientation': p['LabelOrientation'], 'fontSize': float(p['FontSize']), 'fontWeight': p['FontWeight']}
+                    'labelOrientation': p['LabelOrientation'], 'fontSize': float(p['FontSize']), 'fontWeight': p['FontWeight'],
+                    'interpreter': p['Interpreter']}
 
     class ConstantRegion(GB.Patch):
         CLASSNAME = 'matlab.graphics.chart.decoration.ConstantRegion'

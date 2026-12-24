@@ -48,7 +48,7 @@ git sparse-checkout add kompartment/src
 | Path | What it is |
 |---|---|
 | `py/plab/` | the language and its library, in Python: the lexer and parser, the compiler to async Python, the runtime and its values, the built-in functions (one module per area, in `builtins/`), graphics objects, MAT-files and figure files, and the examples a new home folder starts with |
-| `js/` | the desktop: the dock and its panels, the editor and debugger, the figure windows, the Help browser and the property inspector, and the module worker that runs Pyodide (`pylab-worker.mjs`) |
+| `js/` | the desktop: the dock and its panels, the editor and debugger, the Variables view, the views of Find Files, the profiler and published pages, the figure windows, the Help browser and the property inspector, and the module worker that runs Pyodide (`pylab-worker.mjs`) |
 | `css/` | the desktop's style |
 | `data/pylab-docs/` | the Help browser's function pages: written in `src/`, then built by `tests/pylab_docs.py`, which runs every example in PyLAB and keeps what it prints and draws |
 | `scripts/gen-vernertab.py` | writes `py/plab/vernertab.py`, the coefficients of the Verner pairs behind ode78 and ode89 |
@@ -61,6 +61,7 @@ python3 pylab/tests/test_lang.py       # the language, natively: needs numpy and
 python3 pylab/tests/test_matfile.py    # MAT-files: needs h5py too
 python3 pylab/tests/test-ui.py         # the desktop: needs a server and a headless Chrome
 python3 pylab/tests/test-ui-desk.py    # the Editor's and the desktop's aids, on the same server and Chrome
+python3 pylab/tests/test-ui-work.py    # variables, files and programs worked on, on the same server and Chrome
 node pylab/tests/test-desk.js          # the helpers under those aids: needs Node only
 ```
 

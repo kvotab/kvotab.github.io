@@ -89,7 +89,9 @@ grayland's water and land.
 Start a server on the repository root and headless Chrome (the recipe is in
 README.md) on PYLAB_HTTP_PORT and PYLAB_CDP_PORT (defaults 8811, 9311), then
 
-    python3 pylab/tests/test-ui.py
+    python3 pylab/tests/test-ui.py                    # every part, one after another
+    python3 pylab/tests/test-ui.py --jobs 4           # four side by side: each has a tab and a storage of its own
+    python3 pylab/tests/test-ui.py windows figures    # the parts named (PARTS, below)
 
 With PYLAB_SHOTS=<folder> it saves screenshots. Exit status 0 when every
 check passes.
@@ -100,8 +102,9 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
-from cdp import BASE, Checks, open_page, wait_engine
+from cdp import BASE, Checks, open_page, run_parts, wait_engine
 
 SHOTS = os.environ.get('PYLAB_SHOTS')
 check = Checks()
@@ -170,10 +173,6 @@ async def frame_box(page):
 
 
 async def desktop(page):
-    st = await wait_engine(page)
-    check('engine ready', st, 'ready')
-    if st != 'ready':
-        return
     versions = await page.ev('PL.app.versionEl.textContent')
     check('the status bar names Python, NumPy and SciPy', all(k in (versions or '') for k in ('Python', 'NumPy', 'SciPy')), True)
     await command(page, 'close all; clear; clc; cd /home/user/examples')
@@ -316,16 +315,27 @@ async def desktop(page):
     check('Ctrl+C stops it', stopped, True)
     check('and says so', 'Operation terminated by user.' in await tail(page, 120), True)
 
-    # the Variable editor
+    # the Variable editor (its grid and what is done in it: test-ui-work.py)
+    async def twice(where):
+        x, y = await page.ev(f"(() => {{ const v = PL.app.docs.find(d => d.kind === 'var').view; const r = ({where}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
+        for k in (1, 2):
+            await page.mouse('mousePressed', x, y, clicks=k)
+            await page.mouse('mouseReleased', x, y, clicks=k)
+    own = ("(() => { const d = PL.app.docs.find(d => d.kind === 'var'); const t = d && d.view.querySelector('table'); if (!t || !t.tBodies[0]) return null; "
+           "const mine = (row) => [...row.cells].filter(c => !c.classList.contains('o')); "
+           "const rows = [...t.tBodies[0].rows].map(r => mine(r).map(c => c.textContent)).filter(r => r.length); "
+           "return rows.length && !rows.flat().includes('…') ? { head: mine(t.tHead.rows[0]).map(c => c.firstChild ? c.firstChild.textContent : ''), rows } : null; })()")
     await command(page, 'M = magic(5);')
     await page.ev("PL.app.openVariable('M'); 1")
-    cells = await until(page, "(() => { const v = PL.app.docs.find(d => d.kind === 'var'); if (!v) return null; "
-                               "const t = v.view.querySelector('tbody'); return t && [...t.rows].map(r => [...r.cells].slice(1).map(c => c.textContent)); })()")
-    check('the Variable editor shows the matrix', cells and cells[0], ['17', '24', '1', '8', '15'])
+    seen = await until(page, own)
+    check('the Variable editor shows the matrix, its rows and columns numbered', seen and (seen['head'], seen['rows'][0], len(seen['rows'])),
+          (['', '1', '2', '3', '4', '5'], ['1', '17', '24', '1', '8', '15'], 5))
     check('and nothing else under it', await page.ev("PL.app.docs.find(d => d.kind === 'var').view.textContent.includes('null')"), False)
-    await page.ev("(() => { const v = PL.app.docs.find(d => d.kind === 'var'); const td = v.view.querySelector('tbody tr td:nth-child(2)'); "
-                  "td.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); const i = td.querySelector('input'); i.value = '99'; "
-                  "i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return 1; })()")
+    await twice("v.querySelector('tbody td:nth-child(2)')")
+    typing = await until(page, "(() => { const a = document.activeElement; return a.matches('.pl-g.is-editing textarea') && a.value; })()")
+    check('two presses on a cell: its number, to be typed over', typing, '17')
+    await page.call('Input.insertText', {'text': '99'}, session=page.sid)
+    await page.key('Enter', text='\r')
     await idle(page)
     await asyncio.sleep(0.5)
     out = await command(page, 'm11 = M(1, 1)')
@@ -333,14 +343,12 @@ async def desktop(page):
     await page.ev("PL.app.closeDoc(PL.app.docs.find(d => d.kind === 'var')); 1")
     await command(page, "TV = table([1;2], {'a';'b'}, 'VariableNames', {'n', 'label'}, 'RowNames', {'r1', 'r2'});")
     await page.ev("PL.app.openVariable('TV'); 1")
-    tv = await until(page, "(() => { const v = PL.app.docs.find(d => d.kind === 'var'); if (!v) return null; const t = v.view.querySelector('table'); "
-                           "return t && t.tBodies[0] && t.tBodies[0].rows.length ? { head: [...t.tHead.rows[0].cells].map(c => c.textContent), "
-                           "rows: [...t.tBodies[0].rows].map(r => [...r.cells].map(c => c.textContent)) } : null; })()")
+    tv = await until(page, own)
     check('a table in the Variable editor: its variables over its rows, the row names beside',
-          tv, {'head': ['Row', 'n', 'label'], 'rows': [['r1', '1', "{'a'}"], ['r2', '2', "{'b'}"]]})
-    await page.ev("[...PL.app.docs.find(d => d.kind === 'var').view.querySelectorAll('thead th')].find(t => t.textContent === 'label').click(); 1")
+          tv, {'head': ['Row', 'n', 'label'], 'rows': [['r1', '1', 'a'], ['r2', '2', 'b']]})
+    await twice("[...v.querySelectorAll('thead th')].find(t => t.firstChild && t.firstChild.textContent === 'label')")
     opened = await until(page, "(() => { const k = PL.app.docs.filter(d => d.kind === 'var').map(d => d.key).join(' '); return k.includes('TV.label') ? k : null; })()")
-    check('a click on a variable\'s name opens that variable', 'TV.label' in (opened or ''), True)
+    check('two presses on a variable\'s name open that variable', 'TV.label' in (opened or ''), True)
     for _ in range(3):
         await page.ev("(() => { const v = PL.app.docs.find(d => d.kind === 'var'); if (v) PL.app.closeDoc(v); return 1; })()")
 
@@ -485,7 +493,6 @@ async def line_rows(page, line, col):
 
 
 async def editor_view(page):
-    await page.call('Emulation.setFocusEmulationEnabled', {'enabled': True}, session=page.sid)
     long = 'y = ' + ' + '.join(f'a{i}' for i in range(150)) + ';'
     text = '\n'.join(['x = linspace(0, 2*pi, 100);', long, 'z = 3;', 'for k = 1:3', '    disp(k)', 'end'] * 85) + '\n'
     path = '/tmp/pylab-ui/view.m'
@@ -565,7 +572,8 @@ async def editor_view(page):
     await page.ev(f"PL.engine.fs('remove', {{ path: '/tmp/pylab-ui' }}).then(() => 1)")
 
     # the Command Window's caret, in a line typed at the prompt
-    await page.ev("(() => { const c = PL.app.cmd; c.setLine('x = linspace(0, 2*pi, 100);'); c.ta.setSelectionRange(12, 12); c.scrollEnd(); return 1; })()")
+    await asyncio.sleep(0.2)        # (the file shown in the place of the one closed takes the keyboard in the next frame)
+    await page.ev("(() => { const c = PL.app.cmd; c.setLine('x = linspace(0, 2*pi, 100);'); c.ta.setSelectionRange(12, 12); c.scrollEnd(); c.focus(); return 1; })()")
     await asyncio.sleep(0.3)
     x, y, h = await page.ev("(() => { const t = PL.app.cmd.ta, r = t.getBoundingClientRect(); return [r.left, r.top, parseFloat(getComputedStyle(t).lineHeight)]; })()")
     rows = await caret_rows(page, x, y, h)
@@ -573,7 +581,6 @@ async def editor_view(page):
     await page.ev("PL.app.cmd.setLine(''); 1")
     check('the Command Window fits its panel, so nothing scrolls it under its header',
           await page.ev("(() => { const b = PL.app.cmd.el.closest('.pl-panel-body'); return b.scrollHeight <= b.clientHeight; })()"), True)
-    await page.call('Emulation.setFocusEmulationEnabled', {'enabled': False}, session=page.sid)
 
 
 def drop_fixtures():
@@ -1226,8 +1233,8 @@ async def series_kinds(page):
     n = await page.ev(FIRST_COLOUR)
     check('stem in a loop over four subplots: each axes shows its stems', [v > 40 for v in n], [True] * 4)
     await shot(page, 'stems.png')
-    await command(page, "clf; subplot(2, 2, 1); stem(1:5, 'filled'); subplot(2, 2, 2); stairs(rand(1, 8)); "
-                        "subplot(2, 2, 3); area(rand(1, 8)); subplot(2, 2, 4); errorbar(1:5, rand(1, 5), 0.1 * ones(1, 5))")
+    await command(page, "clf; v = [3 1 4 1 5 9 2 6]; subplot(2, 2, 1); stem(1:5, 'filled'); subplot(2, 2, 2); stairs(v); "
+                        "subplot(2, 2, 3); area(v); subplot(2, 2, 4); errorbar(1:5, v(1:5), 0.1 * ones(1, 5))")
     n = await page.ev(FIRST_COLOUR)
     check('stem, stairs, area and errorbar each draw their data', [v > 40 for v in n], [True] * 4)
     await shot(page, 'series.png')
@@ -1559,7 +1566,7 @@ async def windows(page):
     # the layout kept for the next visit
     await asyncio.sleep(0.6)
     before = json.loads(await page.ev("JSON.stringify(PL.app.dock.layout((t) => PL.app.tabRef(t)).root)"))
-    other = await open_page(f'{BASE}/pylab.html')
+    other = await open_page(f'{BASE}/pylab.html', beside=page)
     try:
         await wait_engine(other)
         await until(other, "PL.app.docs.some((d) => d.key.endsWith('dockwin.m'))", 20)
@@ -2048,10 +2055,8 @@ async def files_and_tools(page):
     await until(page, '!PL.engine.busy && !PL.app.debug', 30)
     await command(page, 'dbclear if error')
 
-    try:
-        await page.call('Browser.grantPermissions', {'permissions': ['clipboardReadWrite', 'clipboardSanitizedWrite'], 'origin': BASE})
-    except Exception:
-        pass
+    # (a headless Chrome has a clipboard of its own: the computer's is neither read nor written)
+    await page.allow('clipboardReadWrite', 'clipboardSanitizedWrite')
     await page.ev('window.focus(); PL.app.cmd.ta.focus(); 1')
     await command(page, "clipboard('copy', 'hello from pylab')")
     got = await page.ev('navigator.clipboard.readText().catch((e) => "ERR " + e.message)')
@@ -2078,8 +2083,8 @@ async def files_and_tools(page):
           [menu_copy == [2 * css[0], 2 * css[1]] or menu_copy, 'on the clipboard' in toast, cmd_copy == [2 * css[0], 2 * css[1]] or cmd_copy], [True, True, True])
     await command(page, 'close all')
 
-    out = await command(page, "profile on; r = stopper(3); profile off\nprofile viewer")
-    check('profile viewer lists the function', 'Profile summary' in out[-1500:] and 'stopper' in out[-1500:], True)
+    out = await command(page, "profile on; r = stopper(3); profile off\nprofile report")
+    check('profile report lists the function', 'Profile summary' in out[-1500:] and 'stopper' in out[-1500:], True)
     await command(page, "diary('d.txt')")
     await command(page, "disp('hello diary')")
     await command(page, 'diary off')
@@ -2268,10 +2273,7 @@ async def charts_and_more(page):
     out = await command(page, "a = isplaying(p), stop(p); b = isplaying(p)")
     check('isplaying while it plays; stop ends it', 'a =\n\n  logical\n\n   1' in out and 'b =\n\n  logical\n\n   0' in out, True)
     check('and the page stopped the sound', await page.ev('!PL.app.sounds || Object.keys(PL.app.sounds).length === 0'), True)
-    try:
-        await page.call('Browser.grantPermissions', {'permissions': ['audioCapture'], 'origin': BASE})
-    except Exception:
-        pass
+    await page.allow('audioCapture')
     out = await command(page, "r = audiorecorder(8000, 16, 1); recordblocking(r, 1); y = getaudiodata(r); n = numel(y), m = max(abs(y)) > 0, fs = r.SampleRate")
     check("audiorecorder: a second of the microphone (Chrome's fake one) at 8000 Hz", 'm =\n\n  logical\n\n   1' in out and ('n =\n\n        8000' in out or 'n =\n\n        8192' in out or 'n =' in out and 'fs =\n\n        8000' in out), True)
     out = await command(page, 'p = digitsPattern(3) + "-" + digitsPattern(4); e = extract("ring 555-1234 now", p), mf = memoize(@(x) x^2); v = mf(3)')
@@ -2700,89 +2702,66 @@ async def fuzzy_logic(page):
     await command(page, 'close all; clear')
 
 
-async def main():
-    page = await open_page(f'{BASE}/pylab.html')
-    try:
-        await desktop(page)
-        await property_editor(page)
-        await editor_draws(page)
-        await language_additions(page)
-        await signal_processing(page)
-        await regression_fitting(page)
-        await files_and_tools(page)
-        await charts_and_more(page)
-        await graphs_and_networks(page)
-        await tests_and_python(page)
-        await boundary_delay_pde(page)
-        await statistics_learning(page)
-        await control_systems(page)
-        await global_optimization(page)
-        await wavelets_and_denoising(page)
-        await quiver_arrows(page)
-        await core_additions(page)
-        await image_additions(page)
-        await problem_based(page)
-        await toolbox_fillins(page)
-        await pde_toolbox(page)
-        await core_fillins(page)
-        await econometrics(page)
-        await finance(page)
-        await comms_audio(page)
-        await system_identification(page)
-        await fuzzy_logic(page)
-        await editor_view(page)
-        await drops(page)
-        await parallel(page)
-        await statistics(page)
-        await user_interfaces(page)
-        await figure_files(page)
-        await series_kinds(page)
-        await optimization(page)
-        await symbolic(page)
-        await docs(page)
-        await windows(page)
-        await mapping(page)
-        await apps(page)
-        await full_window(page)
-        await shot(page, 'desktop.png')
-        check('no script errors', page.errors, [])
-        check('no console errors', [c for c in page.console if 'favicon' not in c], [])
-    finally:
-        await page.close()
+async def dark_theme(page):
+    bg = await page.ev("getComputedStyle(document.querySelector('.pl-cmd') || document.body).backgroundColor")
+    ink = await page.ev("getComputedStyle(PL.app.cmd.out).color")
+    check('dark: the Command Window is dark', luminance(bg) < 0.2, True)
+    check('dark: its text is light', luminance(ink) > 0.6, True)
+    await shot(page, 'dark.png')
 
-    page = await open_page(f'{BASE}/pylab.html', dark=True)
-    try:
-        check('dark: engine ready', await wait_engine(page), 'ready')
-        bg = await page.ev("getComputedStyle(document.querySelector('.pl-cmd') || document.body).backgroundColor")
-        ink = await page.ev("getComputedStyle(PL.app.cmd.out).color")
-        check('dark: the Command Window is dark', luminance(bg) < 0.2, True)
-        check('dark: its text is light', luminance(ink) > 0.6, True)
-        await shot(page, 'dark.png')
-        check('dark: no script errors', page.errors, [])
-    finally:
-        await page.close()
 
-    page = await open_page(f'{BASE}/pylab.html', width=390, height=844, mobile=True)
+async def on_a_phone(page):
+    check('phone: no sideways scroll', await page.ev('document.documentElement.scrollWidth <= innerWidth'), True)
+    check('phone: the Command Window is there', await page.ev('PL.app.cmd.el.getBoundingClientRect().height > 150'), True)
+    await command(page, 'x = magic(3);')
+    menu = await page.ev("(() => { PL.app.pCmd.querySelector('.pl-panel-head button').click(); "
+                         "return [...document.querySelectorAll('.pl-menu [role=menuitem], .pl-menu button, .pl-menu li')].map(e => e.textContent.trim()); })()")
+    check('phone: the Command Window menu opens the Workspace', any('Workspace' in m for m in menu or []), True)
+    await page.key('Escape')
+    await page.ev("PL.util.closeMenu && PL.util.closeMenu(); PL.app.togglePanel('right'); 1")
+    await asyncio.sleep(0.4)
+    check('phone: the Workspace shows', await page.ev("PL.app.toolShown('ws') && !PL.app.pWs.hidden && PL.app.pWs.getBoundingClientRect().height > 100"), True)
+    check('phone: with the variable', await page.ev("PL.app.ws.rows.some(r => r.name === 'x')"), True)
+    check('phone: still no sideways scroll', await page.ev('document.documentElement.scrollWidth <= innerWidth'), True)
+    await shot(page, 'phone.png')
+
+
+# The suite's parts, the longest first: each has a tab and a storage of its own, and its sections go one after another
+# there.
+PARTS = {
+    'docs': [docs],
+    'desktop': [desktop],
+    'windows': [user_interfaces, windows, mapping, apps],
+    'library': [boundary_delay_pde, statistics_learning, control_systems, global_optimization, wavelets_and_denoising, core_additions,
+                image_additions, problem_based, toolbox_fillins, pde_toolbox, core_fillins, econometrics, finance, comms_audio,
+                system_identification, fuzzy_logic, statistics, optimization, symbolic, tests_and_python],
+    'editor': [property_editor, editor_draws, language_additions, files_and_tools, editor_view, drops, full_window],
+    'figures': [signal_processing, regression_fitting, charts_and_more, graphs_and_networks, quiver_arrows, figure_files, series_kinds],
+    'parallel': [parallel],
+    'dark': [dark_theme],
+    'phone': [on_a_phone],
+}
+
+
+async def part(name):
+    how = {'dark': dict(dark=True), 'phone': dict(width=390, height=844, mobile=True)}.get(name, {})
+    page = await open_page(f'{BASE}/pylab.html', own=True, **how)
     try:
-        check('phone: engine ready', await wait_engine(page), 'ready')
-        check('phone: no sideways scroll', await page.ev('document.documentElement.scrollWidth <= innerWidth'), True)
-        check('phone: the Command Window is there', await page.ev('PL.app.cmd.el.getBoundingClientRect().height > 150'), True)
-        await command(page, 'x = magic(3);')
-        menu = await page.ev("(() => { PL.app.pCmd.querySelector('.pl-panel-head button').click(); "
-                             "return [...document.querySelectorAll('.pl-menu [role=menuitem], .pl-menu button, .pl-menu li')].map(e => e.textContent.trim()); })()")
-        check('phone: the Command Window menu opens the Workspace', any('Workspace' in m for m in menu or []), True)
-        await page.key('Escape')
-        await page.ev("PL.util.closeMenu && PL.util.closeMenu(); PL.app.togglePanel('right'); 1")
-        await asyncio.sleep(0.4)
-        check('phone: the Workspace shows', await page.ev("PL.app.toolShown('ws') && !PL.app.pWs.hidden && PL.app.pWs.getBoundingClientRect().height > 100"), True)
-        check('phone: with the variable', await page.ev("PL.app.ws.rows.some(r => r.name === 'x')"), True)
-        check('phone: still no sideways scroll', await page.ev('document.documentElement.scrollWidth <= innerWidth'), True)
-        await shot(page, 'phone.png')
-        check('phone: no script errors', page.errors, [])
+        if not check(f'{name}: the engine is ready', await wait_engine(page), 'ready'):
+            return
+        # (as if each tab were the one in front)
+        await page.call('Emulation.setFocusEmulationEnabled', {'enabled': True}, session=page.sid)
+        for section in PARTS[name]:
+            t = time.time()
+            await section(page)
+            print(f'--    {name}: {section.__name__}, {time.time() - t:.0f} s')
+        if name == 'desktop':
+            await shot(page, 'desktop.png')
+        check(f'{name}: no script errors', page.errors, [])
+        check(f'{name}: no console errors', [c for c in page.console if 'favicon' not in c], [])
     finally:
         await page.close()
-    return check.done()
 
 
 if __name__ == '__main__':
-    sys.exit(asyncio.run(main()))
+    sys.exit(asyncio.run(run_parts(PARTS, check, part)))

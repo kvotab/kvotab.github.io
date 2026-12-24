@@ -1374,7 +1374,7 @@ def where_else(name):
     variable: lines that say where a program of that name is after all.
     A file name.m in a folder under the home folder that is not searched,
     or a file in a searched folder whose function is called name (a file
-    is called by its own name). Looked for only when the error is shown,
+    is called by its own name); else the name it may be a slip of. Looked for only when the error is shown,
     never for one that try/catch takes."""
     searched = set(search_dirs())
     home = STATE.get('home', '/home/user')
@@ -1418,6 +1418,13 @@ def where_else(name):
     for p, line in others[:3]:
         out.append(f'{link(p, line, os.path.basename(p))} in {os.path.dirname(p)} has the function {name}, but a program file is called by its own name, '
                    f'{os.path.splitext(os.path.basename(p))[0]}: rename the file {name}.m to call it as {name}.')
+    if not out:
+        # a slip of the keys: the name nearest to it
+        from .codecheck import nearest
+        files = [f[:-2] for d in search_dirs() if os.path.isdir(d) for f in os.listdir(d) if f.endswith('.m')]
+        like = nearest(name, list(BASE)) or nearest(name, files) or nearest(name, BUILTINS)
+        if like:
+            out.append(f'Did you mean \x01help:{like}\x02{like}\x03?')
     return out
 
 
@@ -1620,18 +1627,19 @@ async def stop_at_error(e):
     if not getattr(DEBUGGER, 'stop_on_error', False) or getattr(DEBUGGER, 'paused', None) or SYNC[0]:
         return
     tb = e.__traceback__
-    found = None
+    frames = []
     while tb is not None:
         fr = tb.tb_frame
         mod = MODULES.get(fr.f_code.co_filename)
+        nm = fr.f_code.co_name
         if mod is not None and mod.path != 'command' and 'W' in fr.f_locals:
             ml = mod.linemap[tb.tb_lineno - 1] if 0 < tb.tb_lineno <= len(mod.linemap) else 0
-            found = (fr.f_locals['W'], ml, mod.path)
+            frames.insert(0, (fr.f_locals['W'], mod.path, ml, nm[3:] if nm.startswith('LF_') else mod.name))
         tb = tb.tb_next
-    if found is None:
+    if not frames:
         return
     try:
-        await DEBUGGER.pause(*found)
+        await DEBUGGER.pause(frames[0][0], frames[0][2], frames[0][1], frames)
     except Interrupt:
         pass
 

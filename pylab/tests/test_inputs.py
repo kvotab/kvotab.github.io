@@ -39,7 +39,7 @@ os.chdir(TMP)
 R.STATE['cwd'] = TMP
 
 SKIP = set('''input keyboard pause uiwait waitfor ginput inputdlg questdlg listdlg menu uigetfile uiputfile uigetdir uisetcolor
-beep sound soundsc exit quit dbstop dbcont dbquit drawnow parpool delete rmdir mkdir movefile copyfile cd diary system unix
+beep sound soundsc exit quit dbstop drawnow parpool delete rmdir mkdir movefile copyfile cd diary system unix
 dos web webread webwrite websave sendmail ftp clc clear clearvars close shg print exportgraphics saveas savefig edit open
 run load save tic toc timer start stop wait uiconfirm uialert rng perms nchoosek primes magic factorial appdesigner doc
 help helpwin return gtext spinmap'''.split())

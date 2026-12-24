@@ -62,7 +62,10 @@
       this.parent = null;
       this.strip = el('div', { class: 'pl-dk-tabs', role: 'tablist', 'aria-label': 'Windows' });
       this.more = U.iconBtn('more', 'Actions of this window', (b, ev) => { if (this.active) dock.app.tabMenu(this.active, ev, b); }, { cls: 'pl-dk-more' });
-      this.head = el('div', { class: 'pl-dk-head' }, this.strip, this.more);
+      // the tabs that do not fit are scrolled to (the wheel does it too), or picked from a list
+      this.all = U.iconBtn('down', 'All tabs here', (b) => this.list(b), { cls: 'pl-dk-all' });
+      this.all.hidden = true;
+      this.head = el('div', { class: 'pl-dk-head' }, this.strip, this.all, this.more);
       this.overlay = el('div', { class: 'pl-dk-dropzone', hidden: true, 'aria-hidden': 'true' });
       this.empty = el('div', { class: 'pl-dk-empty' }, 'No windows here: open one from Layout on the HOME tab.');
       this.views = el('div', { class: 'pl-dk-views' }, this.empty, this.overlay);
@@ -71,6 +74,40 @@
       // a click or focus anywhere in a group makes it the one in use
       this.el.addEventListener('pointerdown', () => dock.focus(this), true);
       this.el.addEventListener('focusin', () => dock.focus(this));
+      this.strip.addEventListener('wheel', (ev) => {
+        if (ev.deltaX || !ev.deltaY || ev.ctrlKey || this.strip.scrollWidth <= this.strip.clientWidth) return;
+        ev.preventDefault();
+        this.strip.scrollLeft += ev.deltaMode === 1 ? ev.deltaY * 24 : ev.deltaY;
+      }, { passive: false });
+      new ResizeObserver(() => this.fits()).observe(this.strip);
+    }
+
+    // whether the tabs all fit in the row (asked again when they or its width change)
+    fits() {
+      cancelAnimationFrame(this._fit);
+      this._fit = requestAnimationFrame(() => {
+        const room = this.strip.clientWidth + (this.all.hidden ? 0 : this.all.offsetWidth + 3);
+        const last = this.strip.lastElementChild;
+        const need = last ? last.offsetLeft + last.offsetWidth - this.strip.offsetLeft : 0;
+        this.all.hidden = need <= room + 1;
+        this.reveal();
+      });
+    }
+
+    // the row scrolled (and nothing around it) to the tab that is shown
+    reveal() {
+      const b = this.active && this.active.btn, s = this.strip;
+      if (!b || !s.clientWidth) return;
+      const l = b.offsetLeft - s.offsetLeft, r = l + b.offsetWidth;
+      if (l < s.scrollLeft) s.scrollLeft = l;
+      else if (r > s.scrollLeft + s.clientWidth) s.scrollLeft = r - s.clientWidth;
+    }
+
+    // the tabs as a menu: the one shown ticked, those with something unsaved marked
+    list(b) {
+      const r = b.getBoundingClientRect();
+      U.menu(r.left, r.bottom + 2, this.tabs.map((t) => ({ label: `${t.title}${t.dirty ? ' *' : ''}`, title: t.path || undefined, checked: t === this.active,
+        action: () => this.dock.app.showTab(t) })));
     }
   }
 
@@ -143,6 +180,7 @@
       this.groups.forEach((g, i) => {
         g.strip.setAttribute('aria-label', i ? `Windows, group ${i + 1}` : 'Windows');
         g.empty.hidden = g.tabs.length > 0;
+        g.fits();
       });
     }
 
@@ -241,7 +279,7 @@
         t.view.hidden = !on;
       }
       if (tab.view._moved) { tab.view._moved = false; putScroll(tab.view); }
-      tab.btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      g.reveal();
       if (focus && this.active !== g) this._setActive(g);
       if (was && this.app._shown) this.app._shown(tab);
     }

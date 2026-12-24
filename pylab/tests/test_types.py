@@ -549,7 +549,7 @@ try:
     run("T = table([1;2], {'a';'b'}, [1 2; 3 4], 'RowNames', {'r1','r2'}); TT = timetable(seconds([0;1]), [5;6]); d = datetime(2026,1,1) + days([0 1; 2 3]); c = categorical({'x','y',''});")
     vt, vtt, vd, vc = (json.loads(WA.var_view(n)) for n in ('T', 'TT', 'd', 'c'))
     C('Variable editor: a table as its variables over its rows, the row names beside',
-      vt['kind'] == 'table' and vt['fields'] == ['Var1', 'Var2', 'Var3'] and vt['rowLabels'] == ['r1', 'r2'] and vt['cells'][1] == ['2', "{'b'}", '3    4'], vt)
+      vt['kind'] == 'table' and vt['fields'] == ['Var1', 'Var2', 'Var3'] and vt['rowLabels'] == ['r1', 'r2'] and vt['cells'][1] == ['2', 'b', '3    4'], vt)
     C('... a timetable with its row times', vtt['kind'] == 'table' and vtt['rowHead'] == 'Time' and vtt['rowLabels'] == ['0 sec', '1 sec'] and vtt['cells'] == [['5'], ['6']], vtt)
     C('... datetimes and categoricals as their elements display', vd['kind'] == 'grid' and vd['cells'][1] == ['03-Jan-2026', '04-Jan-2026'] and vc['cells'] == [['x', 'y', '<undefined>']], (vd, vc))
 finally:

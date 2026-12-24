@@ -16,6 +16,10 @@ import numpy as np
 from . import runtime as R
 from . import display as D
 from .values import (MError, Interrupt, Char, Cell, Struct, Str, FH, Obj, NOVAL, Sparse, class_of, shape_of, numel, size_str)
+# (the Variables view's calls: the page's worker finds them here with the others)
+from .vareditor import var_view, var_text, var_cell, var_stats, var_edit, var_new  # noqa: F401
+# (and those of its other parts)
+from .desk import find_text, call_forms, import_preview, import_end, profile_json, file_head, ws_columns, session_names, session_dump, session_load, stats_of  # noqa: F401
 
 _post = None
 _futures = {}
@@ -26,6 +30,16 @@ HOME = '/home/user'
 def post(msg):
     if _post is not None:
         _post(json.dumps(msg, allow_nan=True, default=_json_default))
+
+
+def _say(text, kind):
+    post({'type': 'out', 'text': text, 'kind': kind})
+
+
+def _say_errors(text, kind):
+    """What a command the page runs for itself writes: its errors alone."""
+    if kind in ('err', 'internal'):
+        _say(text, kind)
 
 
 def _json_default(o):
@@ -43,7 +57,7 @@ def setup(post_fn, home=HOME):
     global _post
     _post = post_fn
     R.setup()
-    R.OUT_HOOK[0] = lambda text, kind: post({'type': 'out', 'text': text, 'kind': kind})
+    R.OUT_HOOK[0] = _say
     R.EVENT_HOOK[0] = _event
     R.INPUT_HOOK[0] = _ask_input
     R.PAGE_HOOK[0] = _ask_page
@@ -127,7 +141,7 @@ async def run(code, opts_json='{}'):
     silent = opts.get('silent', False)
     saved_hook = R.OUT_HOOK[0]
     if silent:
-        R.OUT_HOOK[0] = lambda text, kind: (post({'type': 'out', 'text': text, 'kind': kind}) if kind in ('err', 'internal') else None)
+        R.OUT_HOOK[0] = _say_errors
     ok = False
     if R.DIARY['on'] and not silent and not opts.get('callbacks'):
         R.diary_add(code.rstrip('\n') + '\n')
@@ -146,7 +160,8 @@ async def run(code, opts_json='{}'):
             post({'type': 'out', 'text': f'Warning: figures could not be sent: {e}\n', 'kind': 'warn'})
         R.DEBUGGER.end_run()
     from .uievents import QUEUE
-    return json.dumps({'ok': ok, 'ws': workspace(R.BASE), 'cwd': R.STATE['cwd'], 'format': dict(D.FMT), 'pending': len(QUEUE)})
+    return json.dumps({'ok': ok, 'ws': workspace(R.BASE), 'cwd': R.STATE['cwd'], 'format': dict(D.FMT), 'pending': len(QUEUE),
+                       'stopOnError': R.DEBUGGER.stop_on_error})
 
 
 def workspace(W=None):
@@ -162,35 +177,13 @@ def workspace(W=None):
         sh = shape_of(v)
         rows.append({'name': name, 'value': preview, 'size': size_str(sh), 'class': class_of(v),
                      'complex': bool(type(v) is complex or (type(v) in (np.ndarray, Sparse) and v.dtype.kind == 'c')),
-                     'numel': int(numel(v)), 'global': name in getattr(W, 'gnames', ()),
-                     'minmax': _minmax(v)})
+                     'numel': int(numel(v)), 'global': name in getattr(W, 'gnames', ()), **stats_of(v)})
     for name in sorted(getattr(W, 'gnames', ())):
         if name in R.GLOBALS and name not in W:
             v = R.GLOBALS[name]
             rows.append({'name': name, 'value': D.value_preview(v), 'size': size_str(shape_of(v)), 'class': class_of(v),
-                         'complex': False, 'numel': int(numel(v)), 'global': True, 'minmax': _minmax(v)})
+                         'complex': False, 'numel': int(numel(v)), 'global': True, **stats_of(v)})
     return rows
-
-
-def _minmax(v):
-    try:
-        if type(v) is np.ndarray and v.size and v.dtype.kind in 'fiub':
-            a = v.astype(float)
-            a = a[np.isfinite(a)]
-            if a.size:
-                return [float(a.min()), float(a.max())]
-        if type(v) is float and math.isfinite(v):
-            return [v, v]
-        if type(v) is Sparse and v.dtype.kind in 'fb' and numel(v):
-            a = v.m.data.astype(float)
-            a = a[np.isfinite(a)]
-            if v.nnz < numel(v):
-                a = np.append(a, 0.0)          # the zeros not stored
-            if a.size:
-                return [float(a.min()), float(a.max())]
-    except Exception:
-        pass
-    return None
 
 
 def workspace_json():
@@ -270,154 +263,6 @@ def _file_items(prefix):
             full = os.path.join(folder, n)
             out.append({'label': n + ('/' if os.path.isdir(full) else ''), 'kind': 'folder' if os.path.isdir(full) else 'file'})
     return out[:200]
-
-
-# ---- the variable editor --------------------------------------------------------------------------
-
-def _cell_text(x):
-    t = type(x)
-    if t is float:
-        if x != x:
-            return 'NaN'
-        if x in (math.inf, -math.inf):
-            return 'Inf' if x > 0 else '-Inf'
-        if x == int(x) and abs(x) < 1e10:
-            return str(int(x))
-        s = f'{x:.5g}' if 1e-4 <= abs(x) < 1e5 else f'{x:.4e}'
-        return s
-    if t is bool:
-        return '1' if x else '0'
-    if t is complex:
-        return D._inline_complex(x)
-    return D.summary(x, '{}')
-
-
-def var_view(name, r0=0, c0=0, nr=200, nc=60):
-    """A block of a variable for the variable editor."""
-    W = R.DEBUGGER.paused_ws() or R.BASE
-    path = name
-    try:
-        if name in W:
-            v = W[name]
-        else:
-            fn, mod = R.compile_command('plabTmpView = ' + name + ';', W)
-            ws = R.Workspace('view')
-            ws.update(W)
-            R.run_sync(fn(ws))
-            v = ws['plabTmpView']
-    except Exception as e:
-        return json.dumps({'error': str(e)})
-    sh = shape_of(v)
-    t = type(v)
-    res = {'name': path, 'size': size_str(sh), 'class': class_of(v), 'shape': list(sh)}
-    if t is Struct and v.size == 1:
-        res['kind'] = 'struct'
-        res['fields'] = [{'name': k, 'value': D.summary(v.get1(k)), 'size': size_str(shape_of(v.get1(k))), 'class': class_of(v.get1(k)),
-                          'open': type(v.get1(k)) in (Struct, Cell, np.ndarray, Char) and numel(v.get1(k)) > 1} for k in v.f]
-        return json.dumps(res)
-    view = _value_object_view(v, res, r0, nr, c0, nc)
-    if view is not None:
-        return json.dumps(view)
-    if isinstance(v, Obj) and not hasattr(v, 'a'):
-        res['kind'] = 'object'
-        rows = []
-        for k in v.propnames()[:200]:
-            try:
-                rows.append({'name': k, 'value': D.summary(v.getprop(k)), 'class': class_of(v.getprop(k))})
-            except Exception:
-                pass
-        res['fields'] = rows
-        return json.dumps(res)
-    if len(sh) > 2:
-        res['kind'] = 'nd'
-        res['note'] = 'Arrays of more than two dimensions are shown one page at a time: index a page, e.g. ' + name + '(:,:,1).'
-        return json.dumps(res)
-    rows, cols = sh
-    res['kind'] = 'grid'
-    res['r0'] = r0
-    res['c0'] = c0
-    cells = []
-    if t in (float, bool, complex):
-        get = lambda i, j: v
-    elif t is np.ndarray:
-        get = lambda i, j: (v.item(i, j) if v.dtype.kind in 'fbc' and v.dtype.itemsize in (1, 8, 16) else v[i:i + 1, j:j + 1])
-    elif t is Char:
-        get = lambda i, j: Char(v.a[i:i + 1, j:j + 1])
-        res['kind'] = 'grid'
-    elif t is Cell:
-        get = lambda i, j: v.a[i, j]
-    elif t is Struct:
-        res['kind'] = 'structarray'
-        res['fields'] = list(v.f)
-        for i in range(r0, min(rows * cols, r0 + nr)):
-            cells.append([D.summary(v.f[k].reshape(-1, order='F')[i]) for k in v.f])
-        res['cells'] = cells
-        return json.dumps(res)
-    elif t is Str:
-        get = lambda i, j: Str.of(v.a[i, j])
-    elif t is Sparse:
-        # only the block shown is made full
-        blk = v.m[r0:r0 + nr, c0:c0 + nc].toarray()
-        get = lambda i, j: blk[i - r0, j - c0].item()
-    else:
-        get = lambda i, j: v
-    for i in range(r0, min(rows, r0 + nr)):
-        row = []
-        for j in range(c0, min(cols, c0 + nc)):
-            x = get(i, j)
-            if t is Char:
-                row.append(chr(int(v.a[i, j])))
-            elif t is np.ndarray and v.dtype.kind in 'iu':
-                row.append(str(int(v[i, j])))
-            elif t is np.ndarray and v.dtype == np.float32:
-                row.append(_cell_text(float(v[i, j])))
-            else:
-                row.append(_cell_text(x))
-        cells.append(row)
-    res['cells'] = cells
-    res['editable'] = t in (float, bool, np.ndarray) and (t is not np.ndarray or v.dtype.kind in 'fbiu')
-    return json.dumps(res)
-
-
-def _value_object_view(v, res, r0, nr, c0, nc):
-    """A table (or timetable) as rows under its variables' names, the row names or times beside
-    them; a datetime, duration, calendarDuration or categorical array as a grid of its elements as
-    they display. None for other values."""
-    from .vobj import VObj
-    from .builtins.tables import Table, TimeTable, _var_cells, _take_rows
-    if isinstance(v, Table):
-        res['kind'] = 'table'
-        rows = list(range(r0, min(v.n, r0 + nr)))
-        res['r0'] = r0
-        res['fields'] = list(v.names)
-        res['fieldClasses'] = [class_of(x) for x in v.vars]
-        res['rowHead'] = v.dims[0] if (isinstance(v, TimeTable) or v.rownames is not None) else ''
-        if isinstance(v, TimeTable):
-            strs = np.asarray(v.times.elem_strings(), object).reshape(-1)
-            res['rowLabels'] = [str(strs[i]) for i in rows]
-        elif v.rownames is not None:
-            res['rowLabels'] = [v.rownames[i] for i in rows]
-        cols = []
-        for x in v.vars:
-            part = _take_rows(x, rows) if rows else None
-            cells, _ = _var_cells(part, len(rows)) if rows else ([], 'left')
-            cols.append([c.strip() for c in cells])
-        res['cells'] = [[c[i] for c in cols] for i in range(len(rows))]
-        return res
-    if isinstance(v, VObj) and hasattr(v, 'elem_strings') and v.ARRAYS:
-        sh = shape_of(v)
-        if len(sh) > 2:
-            res['kind'] = 'nd'
-            res['note'] = 'Arrays of more than two dimensions are shown one page at a time: index a page, e.g. ' + res['name'] + '(:,:,1).'
-            return res
-        s = np.asarray(v.elem_strings(), object).reshape(sh)
-        res['kind'] = 'grid'
-        res['r0'], res['c0'] = r0, c0
-        res['cells'] = [[str(s[i, j]) for j in range(c0, min(sh[1], c0 + nc))] for i in range(r0, min(sh[0], r0 + nr))]
-        res['editable'] = False
-        res['text'] = True
-        return res
-    return None
 
 
 # ---- files -----------------------------------------------------------------------------------
@@ -517,19 +362,17 @@ def set_cwd(path):
 
 # ---- code checks and the compiled Python -------------------------------------------------------------
 
-def lint(text):
-    from .parser import parse, assigned_names
-    from . import classdef as CD
-    try:
-        if CD.is_classdef(text):
-            # a class: its sections read as the engine reads them, its methods parsed at their own lines
-            sp = CD.parse(text)
-            text, _ = CD.methods_text(sp, sp.name)
-        names = assigned_names(text)
-        parse(text, lambda n: n in names, 'file')
-        return json.dumps([])
-    except MError as e:
-        return json.dumps([{'line': getattr(e, 'line', 1) or 1, 'pos': getattr(e, 'pos', None), 'message': e.message}])
+def lint(text, name=''):
+    """What the code checker finds in the Editor's text, for its marks: each with its line, the columns it is about
+    (0-based, the end left out), whether it is a mistake or might be one, and what would put it right. name: the
+    file's, without .m. A script may use the variables of the workspace."""
+    from .codecheck import findings
+    res = []
+    for line, col, ident, message, fix in findings(text, name, R.BASE.keys()):
+        mistake = ident == 'SYNTAX'
+        res.append({'line': line, 'col0': col[0] - 1, 'col1': max(col[1], col[0]), 'id': ident, 'kind': 'error' if mistake else 'warning',
+                    'message': message[len('Parse error: '):] if mistake else message, 'fix': fix})
+    return json.dumps(res)
 
 
 def statement_lines(text):
@@ -672,7 +515,11 @@ class Debugger:
         self.stepping = None        # None, 'over', 'in', 'out'
         self.step_depth = 0
         self.pause_requested = False
-        self.paused = None          # (W, path, line) while paused
+        self.paused = None          # (W, path, line) while paused: of the function whose workspace is looked at
+        self.stops = 0              # how often a program has stopped (one run at K>> may stop in its turn)
+        self.asked = None           # what a command at K>> has asked for: dbcont, dbstep, dbquit, dbup, dbdown
+        self.step_left = 0          # the lines still to go by (dbstep 3)
+        self.quit_all = False       # dbquit all: the programs stopped outside this one end too
         self.stop_on_error = False
 
     @property
@@ -758,7 +605,9 @@ class Debugger:
         return self.paused[0] if self.paused else None
 
     def end_run(self):
-        self.stepping = None
+        self.stepping = self.asked = None
+        self.step_left = 0
+        self.quit_all = False
         self.pause_requested = False
         self.paused = None
         self.refresh_modules()
@@ -776,6 +625,9 @@ class Debugger:
                 stop = True
             elif self.stepping == 'over':
                 stop = d <= self.step_depth
+                if stop and self.step_left > 0:
+                    self.step_left -= 1
+                    stop = False
             elif self.stepping == 'out':
                 stop = d < self.step_depth
         if not stop or mod == 'command':
@@ -795,13 +647,43 @@ class Debugger:
             f = f.f_back
         await self.pause(W, line, mod)
 
-    async def pause(self, W, line, mod):
+    @staticmethod
+    def frames(f):
+        """The functions running from a Python frame out, the innermost first: [(workspace, path, line, name)]."""
+        out = []
+        while f is not None:
+            mod = R.MODULES.get(f.f_code.co_filename)
+            nm = f.f_code.co_name
+            if mod is not None and mod.path != 'command' and (nm.startswith('LF_') or nm == 'SCRIPT') and 'W' in f.f_locals:
+                line = mod.linemap[f.f_lineno - 1] if 0 < f.f_lineno <= len(mod.linemap) else 0
+                out.append((f.f_locals['W'], mod.path, line, nm[3:] if nm.startswith('LF_') else mod.name))
+            f = f.f_back
+        return out
+
+    async def pause(self, W, line, mod, frames=None):
+        """Stop here. frames: the functions running, when they cannot be read from the stack (an error's have ended)."""
         R.flush()
         R.flush_figures()
+        outer = self.paused         # (stopped already: this is a program run at that K>>)
         self.paused = (W, mod, line)
+        self.stops += 1
+        self.stepping = None        # a step ends where it stops: what is run at K>> is not gone through line by line
+        self.step_left = 0
+        self.refresh_modules()
         depth = self.depth()
-        stack = R.stack_of_frames()
-        post({'type': 'dbg', 'state': 'paused', 'file': mod, 'line': line, 'stack': stack, 'ws': workspace(W)})
+        frames = frames if frames is not None else self.frames(sys._getframe(1))
+        if mod == 'command' and W is R.BASE:        # (keyboard, typed in the Command Window)
+            mod, line = '', 0
+        elif not frames or frames[0][0] is not W:
+            frames.insert(0, (W, mod, line, getattr(W, 'fname', '') or 'command'))
+        if not frames or frames[-1][0] is not R.BASE:
+            frames.append((R.BASE, '', 0, 'base workspace'))
+        stack = [{'name': n, 'file': p, 'line': ln} for _, p, ln, n in frames]
+        at = 0                      # the one of them looked at
+
+        def tell():
+            post({'type': 'dbg', 'state': 'paused', 'file': mod, 'line': line, 'stack': stack, 'at': at, 'ws': workspace(frames[at][0])})
+        tell()
         try:
             while True:
                 i, fut = _future()
@@ -812,20 +694,47 @@ class Debugger:
                     _futures.pop(i, None)
                 kind = cmd.get('cmd')
                 if kind == 'eval':
-                    text = cmd.get('text', '')
+                    stops, hook, ok = self.stops, R.OUT_HOOK[0], False
+                    R.OUT_HOOK[0] = _say_errors if cmd.get('silent') else _say
                     try:
-                        await R.execute(text, W)
+                        ok = await R.execute(cmd.get('text', ''), self.paused[0])
                     except Interrupt:
                         R.write('Operation terminated by user.\n', 'err')
-                    R.flush()
+                    finally:
+                        R.flush()
+                        R.OUT_HOOK[0] = hook
                     R.flush_figures()
-                    post({'type': 'dbg', 'state': 'evaluated', 'ws': workspace(W)})
+                    ended, R.INTERRUPT[0] = R.INTERRUPT[0], False
+                    if self.stops != stops:
+                        # the command's own program had stopped, and has ended: this stop is the one again, unless Stop
+                        # was pressed there, or dbquit all given, which end them all
+                        if ended or self.quit_all:
+                            raise Interrupt()
+                        self.stepping = None
+                        self.refresh_modules()
+                        tell()
+                    post({'type': 'dbg', 'state': 'evaluated', 'n': cmd.get('n'), 'ok': ok, 'ws': workspace(self.paused[0]),
+                          'cwd': R.STATE['cwd'], 'stopOnError': self.stop_on_error})
+                    if self.asked is None:
+                        continue
+                    cmd, self.asked = self.asked, None      # (dbcont and its kin, in the command)
+                    kind = cmd['cmd']
+                if kind == 'frame':
+                    # another of the functions running looked at (dbup, dbdown): its workspace is the prompt's
+                    k = int(cmd['k']) if 'k' in cmd else at + cmd['by']
+                    if not 0 <= k < len(frames):
+                        _say('This is the function the program has stopped in.\n' if k < 0 else 'This is the base workspace.\n', 'info')
+                        continue
+                    at = k
+                    self.paused = frames[at][:3]
+                    post({'type': 'dbg', 'state': 'frame', 'k': at, 'ws': workspace(frames[at][0])})
                     continue
                 if kind == 'continue':
                     self.stepping = None
                 elif kind == 'step':
                     self.stepping = 'over'
                     self.step_depth = depth
+                    self.step_left = int(cmd.get('n', 1)) - 1
                 elif kind == 'stepin':
                     self.stepping = 'in'
                     self.step_depth = depth
@@ -834,10 +743,11 @@ class Debugger:
                     self.step_depth = depth
                 elif kind == 'quit':
                     self.stepping = None
+                    self.quit_all = bool(cmd.get('all'))
                     raise Interrupt()
                 break
         finally:
-            self.paused = None
+            self.paused = outer
             self.refresh_modules()
             post({'type': 'dbg', 'state': 'running'})
 
@@ -870,7 +780,7 @@ def pool_setup(post_fn, home=HOME, index=1):
     global _post
     _post = post_fn
     R.setup()
-    R.OUT_HOOK[0] = lambda text, kind: post({'type': 'out', 'text': text, 'kind': kind})
+    R.OUT_HOOK[0] = _say
     R.EVENT_HOOK[0] = None
     R.INPUT_HOOK[0] = None
     R.PAGE_HOOK[0] = None

@@ -184,11 +184,10 @@ def detectImportOptions(nargout, *args):
     delim = py_str(o['delimiter']) if 'delimiter' in o else ','
     extra = []
     if kind == 'text' and 'delimiter' not in o:
-        # the delimiter: the most frequent of , tab ; | in the first line after the header lines
-        with open(p, encoding='utf-8', errors='replace') as f:
-            lines = [ln for ln in f.read().split('\n')[skip:] if ln.strip()]
-        head = lines[0] if lines else ''
-        delim = max([',', '\t', ';', '|'], key=lambda d: head.count(d)) if any(c in head for c in ',\t;|') else ' '
+        # the delimiter as readtable finds it, and the lines it passes over
+        from ._delimited import read
+        _, delim, _, found = read(p, skip=skip or None)
+        skip = skip or found
         extra = [Char.of('Delimiter'), Char.of(delim)]
     T = R._builtin('readtable', *args, *extra)
     names_line = (skip + 1) if readnames else 0

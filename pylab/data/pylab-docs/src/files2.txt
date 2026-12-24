@@ -151,11 +151,15 @@ fopen type
 @ readmatrix, writematrix, readcell, writecell
 Matrices and cell arrays read from delimited files and spreadsheets, and written.
 
-`readmatrix` reads the numbers of a text file (or .xlsx spreadsheet), header lines detected or given, other cells NaN; `writematrix` writes a matrix comma-separated (or with `'Delimiter'`, or as a spreadsheet for .xlsx). `readcell` reads every cell, numbers and text, into a cell array, and `writecell` writes one.
+`readmatrix` reads the numbers of a text file (or .xlsx spreadsheet), other cells NaN: what stands between the columns, the lines over them and a decimal comma are found from the file, or given; `writematrix` writes a matrix comma-separated (or with `'Delimiter'`, or as a spreadsheet for .xlsx). `readcell` reads every cell, numbers and text, into a cell array, and `writecell` writes one.
 
 # Syntax
-A = readmatrix(filename, 'NumHeaderLines', n)
+A = readmatrix(filename)
     Numbers.
+A = readmatrix(filename, 'Delimiter', d, 'DecimalSeparator', c, 'NumHeaderLines', n)
+    The file's form given.
+A = readmatrix(filename, 'Sheet', sheet, 'Range', 'B2:D20')
+    A part of a spreadsheet.
 writematrix(A, filename, 'Delimiter', delim)
     Written.
 C = readcell(filename)
@@ -170,6 +174,12 @@ readmatrix('m.csv')
 writecell({'id', 'value'; 1, 2.5; 2, 'n/a'}, 'mixed.csv');
 C = readcell('mixed.csv')
 M = readmatrix('mixed.csv')
+## Semicolons and decimal commas
+> A spreadsheet of a country that writes 3,14 saves its columns apart by semicolons.
+fid = fopen('flow.csv', 'w');
+fprintf(fid, '%s\n', 'time;flow', '0;1,25', '1;2,5');
+fclose(fid);
+readmatrix('flow.csv')
 # See also
 readtable csvread
 

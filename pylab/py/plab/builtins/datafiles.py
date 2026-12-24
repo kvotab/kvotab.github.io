@@ -288,9 +288,10 @@ def _sheet_range(extra):
 
 
 def _sheet_rows(p, sheet):
-    from .tables import _xlsx_read, _text_rows
+    from .tables import _xlsx_read
     if p.lower().endswith(('.csv', '.txt')):
-        rows = _text_rows(p, ',')
+        from ._delimited import read
+        rows = read(p, skip=0, names=False)[0]
         return [[(float(x) if _NUM.match(str(x)) else (None if str(x).strip() == '' else str(x))) if isinstance(x, str) else x for x in r] for r in rows]
     return _xlsx_read(p, sheet)
 

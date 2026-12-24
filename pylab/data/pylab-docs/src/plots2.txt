@@ -282,7 +282,7 @@ drawnow plot
 @ xline, yline, xregion, yregion
 Lines and shaded bands across the whole axes.
 
-`xline` draws vertical lines at x values and `yline` horizontal ones, reaching across the axes whatever the limits become and not changing them, with a line spec and labels. `xregion` and `yregion` shade bands between pairs of values. Each gives its objects, whose `Value` moves them.
+`xline` draws vertical lines at x values and `yline` horizontal ones, reaching across the axes whatever the limits become and not changing them, with a line spec and labels, which take the symbols that `title` takes. `xregion` and `yregion` shade bands between pairs of values. Each gives its objects, whose `Value` moves them.
 
 # Syntax
 xl = xline(x, LineSpec, label)

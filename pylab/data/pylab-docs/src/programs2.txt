@@ -90,7 +90,7 @@ audioplayer audiowrite
 @ profile
 The time spent in each function and line of programs.
 
-`profile on` starts measuring afresh (`resume` goes on adding), `profile off` stops; `profile viewer` shows each function's calls, total and own time and its slowest lines, and `profile('info')` gives the numbers as a structure. Built-in functions count in the lines that call them; programs run slower while profiled.
+`profile on` starts measuring afresh (`resume` goes on adding), `profile off` stops; `profile viewer` opens the Profiler, with each function's calls, total time and that of its own lines, and the lines of the one chosen; `profile report` writes them in the Command Window, and `profile('info')` gives the numbers as a structure. Built-in functions count in the lines that call them; programs run slower while profiled. Run and Time in the EDITOR tab does all of it for the file in the Editor.
 
 # Syntax
 profile on
@@ -98,7 +98,9 @@ profile on
 profile off
     Stop.
 profile viewer
-    The report.
+    The Profiler.
+profile report
+    The same as text.
 p = profile('info')
     The numbers.
 # Examples
@@ -213,10 +215,12 @@ check(3)
 # See also
 return error
 
-@ dbstop, dbclear, dbstatus, dbstack
-Breakpoints set and cleared by command, the breakpoints listed, and the functions running.
+@ dbstop, dbclear, dbstatus, dbstack, dbcont, dbstep, dbquit, dbup, dbdown
+Breakpoints set and cleared by command, the functions running, and what a stopped program does next.
 
 `dbstop in file at line` makes a program stop before that line with the `K>>` prompt, where variables can be looked at; with `if expression` after it, only when the expression is true there. `dbstop if error` stops where an error is raised. `dbclear` takes breakpoints away and `dbstatus` lists them (the Editor shows them in its margin). `dbstack` lists the functions running, the innermost first, each with its line.
+
+At `K>>`, `dbcont` lets the program go on, `dbstep` takes it to the next line, into a function the line calls (`dbstep in`) or to the end of this one (`dbstep out`), and `dbquit` ends it. `dbup` goes to the workspace of the function that called this one, `dbdown` back.
 
 # Syntax
 dbstop in file at line
@@ -231,6 +235,12 @@ s = dbstatus
     The breakpoints.
 [ST, I] = dbstack
     The functions running.
+dbcont
+    On, to the next breakpoint or the end.
+dbstep n
+    n lines on (one without n).
+dbquit all
+    Every stopped program ended (without all, the innermost).
 # Examples
 ## None set yet
 > Breakpoints belong to the page's debugger, so they are set in the Command Window (see the notes below); here the list is empty.
@@ -245,6 +255,8 @@ outer()
 # Notes
 A session: with a function file `twice.m` holding `y = 2*x;` on line 2, `dbstop in twice at 2` and then `twice(3)` stop before that line at `K>>`, where `x` can be shown or changed; `dbcont` runs on, `dbquit` stops, and `dbclear all` takes the breakpoint away. `dbstop in twice at 2 if x > 10` stops only for calls with `x` above 10.
 
+A program run at `K>>` can stop at a breakpoint of its own; when it has ended, the first one is stopped as before.
+
 In the Editor, a click in the margin sets or clears a breakpoint; a right click on one gives it a condition, turns it off (kept, but the program goes past it) or on again, or clears it. The EDITOR tab's Enable/Disable and Set Condition do the same for the cursor's line.
 # See also
 keyboard
@@ -252,7 +264,7 @@ keyboard
 @ checkcode, mlint
 What the code checker finds in program files.
 
-Syntax errors, and in functions: values assigned but never used, inputs never used, outputs never set, results not ended by a semicolon, and a function named unlike its file. Each message has its line and columns; with an output, a struct array with `message`, `line` and `column`.
+Syntax errors; names that nothing sets and no function has (with the nearest one that is), code that is never reached, texts compared with `==`, and local functions that nothing calls; in functions, values assigned but never used, inputs never used, outputs never set, results not ended by a semicolon; and a function named unlike its file. Each message has its line and columns; with an output, a struct array with `message`, `line` and `column`. The Editor marks the same in the text while it is written.
 
 # Syntax
 checkcode(filename)
@@ -268,8 +280,47 @@ fid = fopen('tally.m', 'w');
 fprintf(fid, '%s\n', lines{:});
 fclose(fid);
 checkcode tally.m
+## A name spelt wrong
+fid = fopen('mean3.m', 'w');
+fprintf(fid, '%s\n', 'x = [2 4 9];', 'm = sum(x)/lenght(x);');
+fclose(fid);
+checkcode mean3.m
 # See also
-dbstop
+dbstop publish
+
+@ publish
+A program run section by section and written as a page to read.
+
+The page has the script's sections in order: the title after `%%`, the comment under it as text, the code, what it printed and the figures it drew. It is written as one HTML file, its pictures in it, into a folder `html` beside the program, and opens in a tab, where Print saves it as a PDF and Download gives you the file. The Publish button in the EDITOR tab does it for the script in the Editor.
+
+In the comment a blank line parts paragraphs, and lines that start with `*` or `#` are lists. Lines set in by two more blanks stand as they are, and by three as code. `*bold*`, `_italic_` and `|code|` are set so, `<https://address text>` is a link and `<<picture.png>>` a picture of the folder. Formulas are written in TeX, `$x^2$` in the text and `$$x^2$$` on a line of its own.
+
+# Syntax
+publish(file)
+    The page written and shown.
+doc = publish(file)
+    Written only; the page's path.
+publish(file, 'showCode', false)
+    Without the code.
+publish(file, 'codeToEvaluate', 'f(3)')
+    A function, with the call to run.
+publish(file, 'outputDir', folder)
+    Into another folder.
+# Examples
+## A script of two sections
+lines = {'%% Squares', '% The first *five*, and $n^2$ in general.', 'n = 1:5;', 'n.^2', '%% Their sum', 'sum(n.^2)'};
+fid = fopen('squares.m', 'w');
+fprintf(fid, '%s\n', lines{:});
+fclose(fid);
+doc = publish('squares');
+page = fileread(doc);
+titles = regexp(page, '<h[12][^>]*>(.*?)</h[12]>', 'tokens');
+[titles{:}]
+contains(page, '<strong>five</strong>')
+# Notes
+The program runs in the workspace, as `run` does, and its variables are there afterwards; figures it opens are closed when they are in the page. An error is put in the page, which ends there. `snapnow` puts a picture of the figures as they are at that moment.
+# See also
+run snapnow checkcode
 
 @ clipboard
 Text to and from the system's clipboard.

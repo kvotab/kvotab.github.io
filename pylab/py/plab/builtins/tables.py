@@ -2294,19 +2294,6 @@ def _xlsx_write_book(path, sheets):
             z.writestr(name, text)
 
 
-def _text_rows(path, delim):
-    with open(path, encoding='utf-8-sig', errors='replace', newline='') as f:
-        text = f.read()
-    lines = [l for l in text.splitlines() if l.strip() != '']
-    if delim is None:
-        sample = '\n'.join(lines[:20])
-        counts = {d: sample.count(d) for d in (',', '\t', ';', '|')}
-        delim = max(counts, key=counts.get) if max(counts.values()) else ' '
-    if delim == ' ':
-        return [l.split() for l in lines]
-    return [list(r) for r in csv.reader(lines, delimiter=delim, skipinitialspace=True)]
-
-
 def _column(vals, texttype):
     """A variable from one column of cells (text, numbers or empty): numbers
     when every filled cell is one, datetimes when every one reads as a date,
@@ -2351,26 +2338,28 @@ def readtable(nargout, *args):
     """readtable(filename): a table from a delimited text file (.csv, .txt,
     .dat) or a spreadsheet (.xlsx), the first row its variable names; each
     column numbers, datetimes or text. Options 'Delimiter',
-    'ReadVariableNames', 'ReadRowNames', 'NumHeaderLines', 'Sheet',
+    'DecimalSeparator', 'ThousandsSeparator', 'ReadVariableNames',
+    'ReadRowNames', 'NumHeaderLines', 'Sheet', 'Range',
     'TextType' ('char' or 'string'), 'VariableNamingRule' ('modify' or
     'preserve')."""
     data, opts, _ = _split_opts(args, ('delimiter', 'readvariablenames', 'readrownames', 'numheaderlines', 'sheet', 'texttype',
-                                       'variablenamingrule', 'filetype', 'headerlines', 'range'))
+                                       'variablenamingrule', 'filetype', 'headerlines', 'range', 'decimalseparator', 'thousandsseparator', 'encoding'))
     from .iofun import _existing
     _need_args(data, 1, 'readtable')
     p = _existing(data[0], 'readtable')
     ext = os.path.splitext(p)[1].lower()
     ftype = sval(opts['filetype'], 'FileType', 'readtable').lower() if 'filetype' in opts else ('spreadsheet' if ext in ('.xlsx', '.xlsm') else 'text')
+    skip = int(num(opts.get('numheaderlines', opts.get('headerlines', 0.0)))) if ('numheaderlines' in opts or 'headerlines' in opts) else None
     if ftype == 'spreadsheet':
-        sh = opts.get('sheet')
-        rows = _xlsx_read(p, None if sh is None else (py_str(sh) if is_str(sh) else int(num(sh))))
+        from .iofun import _sheet_rows
+        rows = _sheet_rows(p, opts)[skip or 0:]
     else:
+        from .iofun import _separators
+        from ._delimited import read
         d = sval(opts['delimiter'], 'Delimiter', 'readtable') if 'delimiter' in opts else None
-        d = {'comma': ',', 'tab': '\t', '\\t': '\t', 'semi': ';', 'space': ' ', 'bar': '|'}.get(d, d)
-        rows = _text_rows(p, d)
-    skip = int(num(opts.get('numheaderlines', opts.get('headerlines', 0.0)))) if ('numheaderlines' in opts or 'headerlines' in opts) else 0
-    rows = rows[skip:]
-    readnames = bool(num(opts['readvariablenames'])) if 'readvariablenames' in opts else True
+        rows = read(p, d, skip=skip, **_separators(opts))[0]
+    # (a first row of numbers alone is data, not names)
+    readnames = bool(num(opts['readvariablenames'])) if 'readvariablenames' in opts else not (rows and _all_numbers(rows[0]))
     texttype = sval(opts['texttype'], 'TextType', 'readtable').lower() if 'texttype' in opts else 'char'
     rule = sval(opts['variablenamingrule'], 'VariableNamingRule', 'readtable').lower() if 'variablenamingrule' in opts else 'modify'
     if not rows:
@@ -2400,6 +2389,18 @@ def readtable(nargout, *args):
         names.pop(0)
         rn = [str(x) for x in (text_list(first) if type(first) in (Cell, Str) else [_num_text(v) for v in np.asarray(first).reshape(-1)])]
     return Table(vars_, names, rn, len(rows))
+
+
+def _all_numbers(row):
+    def one(v):
+        if isinstance(v, (int, float)):
+            return True
+        try:
+            float(v)
+            return True
+        except (TypeError, ValueError):
+            return False
+    return bool(row) and all(one(v) for v in row)
 
 
 def _num_text(x):

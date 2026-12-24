@@ -2,15 +2,19 @@
    PYLAB.HTML: THE PANELS
 
    PL.History          the commands run, by session (kept in localStorage)
-   PL.HistoryPanel     Command History: double-click runs, Enter too
+   PL.HistoryPanel     Command History: double-click runs, Enter too; a field
+                       over it that leaves only the commands with a text
    PL.FolderPanel      Current Folder: double-click opens (programs in the
                        Editor, MAT-files into the workspace, folders as the
                        current folder); files dropped on it are uploaded;
-                       a folder downloads as one ZIP file, a ZIP file unpacks
-   PL.DetailsPanel     a program's help comment, a MAT-file's variables
-   PL.WorkspacePanel   Name, Value, Size, Class; double-click opens the
-                       variable; the selection feeds the PLOTS tab
-   PL.VariableView     a variable as a grid (numbers editable)
+                       several are chosen with Shift and Ctrl or ⌘, and moved
+                       by a drag onto a folder; a folder downloads as one ZIP
+                       file, a ZIP file unpacks
+   PL.DetailsPanel     a program's help comment, a MAT-file's variables, a
+                       picture, a text's first lines, what a ZIP file holds
+   PL.WorkspacePanel   Name, Value, Size, Class and more on request (Min, Max,
+                       Mean, ...); double-click opens the variable; the
+                       selection feeds the PLOTS tab
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -48,16 +52,17 @@
       const c = code.replace(/\s+$/, '');
       if (!c.trim()) return;
       const last = this.items[this.items.length - 1];
-      if (last && last.c === c && last.s === this.session) { last.e = !ok; this.save(); this.emit('change'); return; }
+      if (last && last.c === c && last.s === this.session) { last.e = !ok; this.save(); this.emit('change', 'last'); return; }
       this.items.push({ c, t: Date.now(), s: this.session, e: !ok });
-      if (this.items.length > this.max) this.items.splice(0, this.items.length - this.max);
+      const over = this.items.length > this.max;
+      if (over) this.items.splice(0, this.items.length - this.max);
       this.save();
-      this.emit('change');
+      this.emit('change', over ? 'all' : 'added');
     }
 
     markLast(ok) {
       const last = this.items[this.items.length - 1];
-      if (last) { last.e = !ok; this.save(); this.emit('change'); }
+      if (last) { last.e = !ok; this.save(); this.emit('change', 'last'); }
     }
 
     remove(indices) {
@@ -76,62 +81,128 @@
       this.h = history;
       this.app = app;
       this.sel = new Set();
-      this.el = el('div', { class: 'pl-hist', tabindex: '0', role: 'listbox', 'aria-label': 'Command history' });
-      history.on('change', () => this.render());
-      this.el.addEventListener('keydown', (ev) => {
+      this.find = el('input', { type: 'search', placeholder: 'Filter', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Only the commands that have this text' });
+      this.list = el('div', { class: 'pl-hist-list', tabindex: '0', role: 'listbox', 'aria-label': 'Command history', 'aria-multiselectable': 'true' });
+      this.el = el('div', { class: 'pl-hist' }, el('label', { class: 'pl-hist-find' }, U.icon('find'), this.find), this.list);
+      // (what a command added or how it ended is drawn alone: the list can be thousands long)
+      history.on('change', (what) => {
+        if (what === 'added' && !this.find.value) this.append(this.h.items.length - 1);
+        else if (what === 'last' && !this.find.value) this.mark(this.h.items.length - 1);
+        else this.render();
+      });
+      this.find.addEventListener('input', () => { this.sel.clear(); this.render(); });
+      this.find.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && this.find.value) { ev.preventDefault(); this.find.value = ''; this.render(); }
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); this.list.focus(); this.step(ev.key === 'ArrowUp' ? -1 : 1); }
+      });
+      const at = (ev) => { const r = ev.target.closest('.pl-hist-item'); return r ? Number(r.dataset.i) : -1; };
+      this.list.addEventListener('click', (ev) => { const i = at(ev); if (i >= 0) this.click(i, ev); });
+      this.list.addEventListener('dblclick', (ev) => { const i = at(ev); if (i >= 0) this.app.runCommand(this.h.items[i].c); });
+      this.list.addEventListener('dragstart', (ev) => { const i = at(ev); if (i >= 0) ev.dataTransfer.setData('text/plain', this.h.items[i].c); });
+      this.list.addEventListener('contextmenu', (ev) => {
+        const i = at(ev);
+        if (i < 0) return;
+        ev.preventDefault();
+        if (!this.sel.has(i)) this.choose([i]);
+        U.menu(ev.clientX, ev.clientY, [
+          { label: 'Evaluate selection', kbd: 'Enter', action: () => this.runSelected() },
+          { label: 'Copy', kbd: `${U.modName}C`, action: () => navigator.clipboard?.writeText(this.selectedText()) },
+          { label: 'Put in the Command Window', action: () => this.app.cmd.setLine(this.selectedText()) },
+          { label: 'Create script from selection', action: () => this.app.newScript(this.selectedText()) },
+          '-',
+          { label: 'Delete selection', kbd: 'Del', action: () => this.removeSelected() },
+          { label: 'Clear Command History…', action: () => this.askClear() },
+        ]);
+      });
+      this.list.addEventListener('keydown', (ev) => {
+        const mod = U.mod(ev);
         if (ev.key === 'Enter' && this.sel.size) { ev.preventDefault(); this.runSelected(); }
-        if ((ev.key === 'Delete' || ev.key === 'Backspace') && this.sel.size) { ev.preventDefault(); this.h.remove([...this.sel]); this.sel.clear(); }
+        if (ev.key === 'F9' && this.sel.size) { ev.preventDefault(); this.runSelected(); }
+        if ((ev.key === 'Delete' || ev.key === 'Backspace') && this.sel.size) { ev.preventDefault(); this.removeSelected(); }
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); this.step(ev.key === 'ArrowDown' ? 1 : -1, ev.shiftKey); }
+        if (mod && (ev.key === 'c' || ev.key === 'C') && this.sel.size) { ev.preventDefault(); navigator.clipboard?.writeText(this.selectedText()); }
+        if (mod && (ev.key === 'a' || ev.key === 'A')) { ev.preventDefault(); this.choose(this.shown()); }
       });
       this.render();
+      // the latest command in view once the panel has a size (it is made before it is shown), if the list stood at its end
+      this.end = true;
+      this.list.addEventListener('scroll', () => { this.end = this.list.scrollTop + this.list.clientHeight >= this.list.scrollHeight - 6; });
+      new ResizeObserver(() => { if (this.end) this.list.scrollTop = this.list.scrollHeight; }).observe(this.list);
+    }
+
+    _row(it, i) {
+      return el('div', { class: `pl-hist-item${this.sel.has(i) ? ' is-sel' : ''}${it.e ? ' is-err' : ''}`, role: 'option', 'aria-selected': String(this.sel.has(i)), 'data-i': String(i), title: it.c, draggable: 'true' },
+        it.c.split('\n')[0] + (it.c.includes('\n') ? ' …' : ''));
+    }
+
+    _session(it) {
+      const d = new Date(it.s);
+      return el('div', { class: 'pl-hist-session' }, `%-- ${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} --%`);
     }
 
     render() {
       const frag = document.createDocumentFragment();
+      const q = this.find.value.toLowerCase();
       let session = null;
+      let n = 0;
       this.h.items.forEach((it, i) => {
-        if (it.s !== session) {
-          session = it.s;
-          const d = new Date(it.s);
-          frag.append(el('div', { class: 'pl-hist-session' }, `%-- ${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} --%`));
-        }
-        const row = el('div', { class: `pl-hist-item${this.sel.has(i) ? ' is-sel' : ''}${it.e ? ' is-err' : ''}`, role: 'option', title: it.c, draggable: 'true' }, it.c.split('\n')[0] + (it.c.includes('\n') ? ' …' : ''));
-        row.addEventListener('click', (ev) => this.click(i, ev));
-        row.addEventListener('dblclick', () => this.app.runCommand(it.c));
-        row.addEventListener('dragstart', (ev) => ev.dataTransfer.setData('text/plain', it.c));
-        row.addEventListener('contextmenu', (ev) => {
-          ev.preventDefault();
-          if (!this.sel.has(i)) { this.sel = new Set([i]); this.render(); }
-          U.menu(ev.clientX, ev.clientY, [
-            { label: 'Evaluate selection', action: () => this.runSelected() },
-            { label: 'Copy', action: () => navigator.clipboard?.writeText(this.selectedText()) },
-            { label: 'Put in the Command Window', action: () => this.app.cmd.setLine(this.selectedText()) },
-            { label: 'Create script from selection', action: () => this.app.newScript(this.selectedText()) },
-            '-',
-            { label: 'Delete selection', action: () => { this.h.remove([...this.sel]); this.sel.clear(); } },
-            { label: 'Clear Command History…', action: () => this.askClear() },
-          ]);
-        });
-        frag.append(row);
+        if (q && !it.c.toLowerCase().includes(q)) return;
+        if (it.s !== session) { session = it.s; frag.append(this._session(it)); }
+        frag.append(this._row(it, i));
+        n += 1;
       });
-      if (!this.h.items.length) frag.append(el('div', { class: 'pl-empty' }, 'Commands you run appear here.'));
-      this.el.replaceChildren(frag);
-      this.el.scrollTop = this.el.scrollHeight;
+      if (!n) frag.append(el('div', { class: 'pl-empty' }, q ? `No command has ${this.find.value}.` : 'Commands you run appear here.'));
+      this.list.replaceChildren(frag);
+      this.list.scrollTop = this.list.scrollHeight;
+    }
+
+    append(i) {
+      const it = this.h.items[i], before = this.h.items[i - 1];
+      if (!before) { this.render(); return; }
+      if (before.s !== it.s) this.list.append(this._session(it));
+      this.list.append(this._row(it, i));
+      this.list.scrollTop = this.list.scrollHeight;
+    }
+
+    mark(i) {
+      const r = this.list.querySelector(`[data-i="${i}"]`);
+      if (r) r.classList.toggle('is-err', !!this.h.items[i].e);
+    }
+
+    // the commands listed now, by their place in the history
+    shown() { return [...this.list.querySelectorAll('.pl-hist-item')].map((r) => Number(r.dataset.i)); }
+
+    choose(list) {
+      this.sel = new Set(list);
+      for (const r of this.list.querySelectorAll('.pl-hist-item')) { const on = this.sel.has(Number(r.dataset.i)); r.classList.toggle('is-sel', on); r.setAttribute('aria-selected', String(on)); }
+    }
+
+    step(d, extend = false) {
+      const all = this.shown();
+      if (!all.length) return;
+      const from = this.at !== undefined && this.sel.size ? all.indexOf(this.at) : d > 0 ? -1 : all.length;
+      const k = Math.max(0, Math.min(all.length - 1, from + d));
+      this.at = all[k];
+      if (extend && this.anchor != null) this.choose(all.slice(Math.min(all.indexOf(this.anchor), k), Math.max(all.indexOf(this.anchor), k) + 1));
+      else { this.anchor = this.at; this.choose([this.at]); }
+      this.list.querySelector(`[data-i="${this.at}"]`)?.scrollIntoView({ block: 'nearest' });
     }
 
     click(i, ev) {
-      if (ev.shiftKey && this.anchor != null) {
-        const [a, b] = [Math.min(this.anchor, i), Math.max(this.anchor, i)];
-        this.sel = new Set(Array.from({ length: b - a + 1 }, (_, k) => a + k));
-      } else if (U.mod(ev)) {
-        if (this.sel.has(i)) this.sel.delete(i); else this.sel.add(i);
-        this.anchor = i;
-      } else { this.sel = new Set([i]); this.anchor = i; }
-      const top = this.el.scrollTop;
-      this.render();
-      this.el.scrollTop = top;
+      const all = this.shown();
+      this.at = i;
+      if (ev.shiftKey && this.anchor != null && all.includes(this.anchor)) {
+        const [a, b] = [all.indexOf(this.anchor), all.indexOf(i)].sort((x, y) => x - y);
+        this.choose(all.slice(a, b + 1));
+        return;
+      }
+      if (U.mod(ev)) { const s = new Set(this.sel); if (s.has(i)) s.delete(i); else s.add(i); this.choose(s); } else this.choose([i]);
+      this.anchor = i;
     }
 
     selectedText() { return [...this.sel].sort((a, b) => a - b).map((i) => this.h.items[i].c).join('\n'); }
+    // (none is chosen any more before the list is drawn again: the places have moved)
+    removeSelected() { const gone = [...this.sel]; this.sel.clear(); this.h.remove(gone); }
     runSelected() { const t = this.selectedText(); if (t) this.app.runCommand(t); }
 
     async askClear() {
@@ -160,6 +231,12 @@
   }
 
   /* ---- the workspace ---------------------------------------------------------- */
+  /* The columns there are beside Name: [key, label, width]. The engine works out the last five for each variable,
+     after every command, only while they are shown. */
+  const WS_COLS = [['value', 'Value', 34], ['size', 'Size', 18], ['class', 'Class', 18], ['min', 'Min', 16], ['max', 'Max', 16], ['mean', 'Mean', 16], ['std', 'Std', 16], ['bytes', 'Bytes', 16]];
+  const WS_STATS = ['min', 'max', 'mean', 'std', 'bytes'];
+  const five = (x) => (Number.isInteger(x) && Math.abs(x) < 1e6 ? String(x) : String(Number(x.toPrecision(5))));
+
   class WorkspacePanel extends Emitter {
     constructor(app) {
       super();
@@ -167,13 +244,17 @@
       this.rows = [];
       this.sel = new Set();
       this.sort = U.store.get('wsSort', { key: 'name', dir: 1 });
-      this.cols = [['name', 'Name', '30%'], ['value', 'Value', '34%'], ['size', 'Size', '18%'], ['class', 'Class', '18%']];
+      this.shown = U.store.get('wsCols', ['value', 'size', 'class']);
       this.table = el('table', { class: 'pl-table' });
       this.el = el('div', { class: 'pl-wspanel', tabindex: '0' }, this.table);
       this.el.addEventListener('keydown', (ev) => {
         if ((ev.key === 'Delete' || ev.key === 'Backspace') && this.sel.size) { ev.preventDefault(); this.app.runCommand(`clear ${[...this.sel].join(' ')}`, { silentEcho: false }); }
         if (ev.key === 'Enter' && this.sel.size === 1) { ev.preventDefault(); this.app.openVariable([...this.sel][0]); }
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); this.step(ev.key === 'ArrowDown' ? 1 : -1, ev.shiftKey); }
+        if (U.mod(ev) && (ev.key === 'a' || ev.key === 'A')) { ev.preventDefault(); this.sel = new Set(this.rows.map((r) => r.name)); this.render(); this.emit('selection', this.selected()); }
       });
+      // a block of cells pasted from a spreadsheet: a variable of its own
+      this.el.addEventListener('paste', (ev) => { ev.preventDefault(); this.app.pasteVariable(ev.clipboardData ? ev.clipboardData.getData('text/plain') : ''); });
       this.el.addEventListener('contextmenu', (ev) => {
         if (ev.target.closest('tr[data-name]')) return;
         ev.preventDefault();
@@ -186,10 +267,41 @@
     menuItems() {
       return [
         { label: 'New variable…', action: () => this.app.newVariable() },
+        { label: 'New variable from the clipboard', kbd: `${U.modName}V`, title: 'Cells copied in a spreadsheet, or numbers copied anywhere', action: () => this.app.pasteVariable() },
         { label: 'Save workspace…', action: () => this.app.saveWorkspace() },
-        { label: 'Load MAT-file…', action: () => this.app.importData() },
-        { label: 'Clear workspace', action: () => this.app.runCommand('clear') },
+        { label: 'Import data…', title: 'A MAT-file, a spreadsheet or a text file of your computer', action: () => this.app.importData() },
+        { label: 'Clear workspace…', disabled: !this.rows.length, action: () => this.app.clearWorkspace() },
+        { heading: 'Columns' },
+        ...WS_COLS.map(([key, label]) => ({ label, checked: this.shown.includes(key), action: () => this.toggleColumn(key) })),
       ];
+    }
+
+    toggleColumn(key) {
+      this.shown = this.shown.includes(key) ? this.shown.filter((k) => k !== key) : WS_COLS.map((c) => c[0]).filter((k) => k === key || this.shown.includes(k));
+      U.store.set('wsCols', this.shown);
+      this.askStats();
+    }
+
+    /* The engine told which figures to work out, and the rows with them. */
+    async askStats() {
+      try {
+        await PL.engine.call('ws_columns', JSON.stringify(this.shown.filter((k) => WS_STATS.includes(k))));
+        this.rows = await PL.engine.call('workspace_json');
+      } catch (e) { /* the engine is not running: they come with the next command */ }
+      this.render();
+    }
+
+    // the next variable (d 1) or the one before (-1) in the order listed
+    step(d, extend) {
+      const names = [...this.table.querySelectorAll('tr[data-name]')].map((r) => r.dataset.name);
+      if (!names.length) return;
+      const i = Math.max(0, Math.min(names.length - 1, this.at && this.sel.size ? names.indexOf(this.at) + d : d > 0 ? 0 : names.length - 1));
+      this.at = names[i];
+      if (extend && this.anchor && names.includes(this.anchor)) { const a = names.indexOf(this.anchor); this.sel = new Set(names.slice(Math.min(a, i), Math.max(a, i) + 1)); }
+      else { this.anchor = this.at; this.sel = new Set([this.at]); }
+      this.render();
+      this.table.querySelector(`tr[data-name="${this.at}"]`)?.scrollIntoView({ block: 'nearest' });
+      this.emit('selection', this.selected());
     }
 
     update(rows) {
@@ -204,19 +316,29 @@
     selected() { return this.rows.filter((r) => this.sel.has(r.name)); }
 
     render() {
-      const head = sortHead(this, this.cols, 'wsSort');
+      const cols = WS_COLS.filter((c) => this.shown.includes(c[0]));
+      const all = 30 + cols.reduce((n, c) => n + c[2], 0);
+      const head = sortHead(this, [['name', 'Name', 30], ...cols].map(([k, label, w]) => [k, label, `${100 * w / all}%`]), 'wsSort');
+      // (more columns than fit go on past the edge)
+      this.table.style.minWidth = cols.length > 4 ? `${(cols.length + 1) * 72}px` : '';
       const rows = [...this.rows].sort((a, b) => {
         const k = this.sort.key;
+        if (WS_STATS.includes(k)) { const x = a[k] ?? null, y = b[k] ?? null; return x === null || y === null ? (x === null) - (y === null) : (x - y) * this.sort.dir; }
         const x = k === 'size' ? a.numel : String(a[k]).toLowerCase(), y = k === 'size' ? b.numel : String(b[k]).toLowerCase();
         return (x < y ? -1 : x > y ? 1 : 0) * this.sort.dir;
       });
+      const cell = {
+        value: (r) => el('td', { class: 'pl-mono', title: r.value }, r.value),
+        size: (r) => el('td', { class: 'pl-mono' }, r.size),
+        class: (r) => el('td', null, r.class + (r.complex ? ' (complex)' : '')),
+        bytes: (r) => el('td', { class: 'pl-mono' }, r.bytes ? U.fmtBytes(r.bytes) : ''),
+      };
+      const stat = (k) => (r) => el('td', { class: 'pl-mono' }, typeof r[k] === 'number' ? five(r[k]) : '');
       const body = el('tbody');
       for (const r of rows) {
         const tr = el('tr', { 'data-name': r.name, class: `${this.sel.has(r.name) ? 'is-sel' : ''}${this.changed && this.changed.has(r.name) ? ' is-new' : ''}`, draggable: 'true' },
           el('td', null, el('span', { class: 'pl-name' }, classGlyph(r.class), el('span', null, r.name + (r.global ? ' (global)' : '')))),
-          el('td', { class: 'pl-mono', title: r.value }, r.value),
-          el('td', { class: 'pl-mono' }, r.size),
-          el('td', null, r.class + (r.complex ? ' (complex)' : '')));
+          ...cols.map(([k]) => (cell[k] || stat(k))(r)));
         tr.addEventListener('click', (ev) => this.click(r.name, ev, rows));
         tr.addEventListener('dblclick', () => this.app.openVariable(r.name));
         tr.addEventListener('dragstart', (ev) => ev.dataTransfer.setData('text/plain', r.name));
@@ -244,6 +366,7 @@
     }
 
     click(name, ev, rows) {
+      this.at = name;
       if (ev.shiftKey && this.anchor) {
         const names = rows.map((r) => r.name);
         const a = names.indexOf(this.anchor), b = names.indexOf(name);
@@ -264,19 +387,22 @@
       this.app = app;
       this.path = '';
       this.items = [];
-      this.sel = null;
+      this.sel = null;           // the item chosen last, whose details are shown
+      this.many = new Set();     // the names of all that are chosen
       this.sort = U.store.get('fileSort', { key: 'name', dir: 1 });
       this.table = el('table', { class: 'pl-table' });
       this.el = el('div', { class: 'pl-folder', tabindex: '0', style: { position: 'relative', minHeight: '100%' } }, this.table);
       this.el.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && this.sel) { ev.preventDefault(); this.open(this.sel); }
-        if ((ev.key === 'Delete' || ev.key === 'Backspace') && this.sel) { ev.preventDefault(); this.remove(this.sel); }
+        if (ev.key === 'F2' && this.sel) { ev.preventDefault(); this.rename(this.sel); }
+        if ((ev.key === 'Delete' || ev.key === 'Backspace') && this.sel) { ev.preventDefault(); this.removeAll(this.chosen()); }
+        if (U.mod(ev) && (ev.key === 'a' || ev.key === 'A')) { ev.preventDefault(); this.many = new Set(this.items.map((i) => i.name)); this.paint(); }
         if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
           ev.preventDefault();
           const names = this.sorted().map((i) => i.name);
           const k = Math.max(-1, names.indexOf(this.sel?.name)) + (ev.key === 'ArrowDown' ? 1 : -1);
           const it = this.sorted()[Math.max(0, Math.min(names.length - 1, k))];
-          if (it) this.select(it);
+          if (it) { this.select(it, ev.shiftKey ? 'range' : null); this.table.querySelector('tr.is-at')?.scrollIntoView({ block: 'nearest' }); }
         }
       });
       this.el.addEventListener('contextmenu', (ev) => {
@@ -286,6 +412,17 @@
       });
       // files dropped from the computer are copied here, or into the folder under the pointer
       this.el.addEventListener('dragover', (ev) => {
+        if (this.dragged) {
+          // files of this folder over a folder in it: moved there
+          const row = ev.target.closest?.('tr[data-name]');
+          const it = row && this.items.find((i) => i.dir && i.name === row.dataset.name);
+          for (const tr of this.table.querySelectorAll('tr.is-droptarget')) if (tr !== row || !it) tr.classList.remove('is-droptarget');
+          if (!it || this.dragged.includes(it.name)) return;
+          ev.preventDefault();
+          ev.dataTransfer.dropEffect = 'move';
+          row.classList.add('is-droptarget');
+          return;
+        }
         if (![...ev.dataTransfer.types].includes('Files')) return;
         ev.preventDefault();
         ev.dataTransfer.dropEffect = 'copy';
@@ -293,6 +430,15 @@
       });
       this.el.addEventListener('dragleave', (ev) => { if (!this.el.contains(ev.relatedTarget)) this.dropTarget(false); });
       this.el.addEventListener('drop', (ev) => {
+        if (this.dragged) {
+          const row = ev.target.closest?.('tr[data-name]');
+          const it = row && this.items.find((i) => i.dir && i.name === row.dataset.name);
+          const names = this.dragged;
+          this.dragged = null;
+          row?.classList.remove('is-droptarget');
+          if (it && !names.includes(it.name)) { ev.preventDefault(); ev.stopPropagation(); this.move(names, U.joinPath(this.path, it.name)); }
+          return;
+        }
         if (![...ev.dataTransfer.types].includes('Files')) return;
         ev.preventDefault();
         const into = this.dropInto || this.path;
@@ -323,6 +469,8 @@
         { label: 'New folder…', action: () => this.app.newFolder(this.path) },
         '-',
         { label: 'Upload files…', action: () => this.app.pickUpload(this.path) },
+        { label: 'Upload a folder…', title: 'A folder of your computer with all that is in it', action: () => this.app.pickUploadFolder(this.path) },
+        { label: 'Find Files…', action: () => this.app.findFiles() },
         { label: 'Download this folder as ZIP', title: 'The folder and all that is in it, as one file', action: () => this.app.downloadFolder(this.path) },
         { label: 'Refresh', action: () => this.refresh() },
       ];
@@ -342,7 +490,10 @@
       try { res = await PL.engine.call('list_dir', this.path); } catch (e) { return; }
       if (res.error) { this.items = []; this.render(res.error); return; }
       this.items = res.items;
-      if (this.sel && !this.items.find((i) => i.name === this.sel.name)) this.sel = null;
+      const there = new Set(this.items.map((i) => i.name));
+      if (this.sel && !there.has(this.sel.name)) this.emit('select', null, null);      // (gone: Details shows it no longer)
+      if (this.sel) this.sel = this.items.find((i) => i.name === this.sel.name) || null;
+      this.many = new Set([...this.many].filter((n) => there.has(n)));
       this.render();
     }
 
@@ -361,29 +512,50 @@
       const body = el('tbody');
       for (const it of this.sorted()) {
         const d = new Date(it.mtime * 1000);
-        const tr = el('tr', { 'data-name': it.name, class: this.sel && this.sel.name === it.name ? 'is-sel' : '', draggable: 'true' },
+        const tr = el('tr', { 'data-name': it.name, class: `${this.many.has(it.name) ? 'is-sel' : ''}${this.sel && this.sel.name === it.name ? ' is-at' : ''}`, draggable: 'true' },
           el('td', { title: it.dir ? it.name : `${it.name} (${U.fmtBytes(it.size)})` }, el('span', { class: 'pl-name' }, U.fileIcon(it.kind), el('span', null, it.name))),
           el('td', { class: 'pl-mono', style: { color: 'var(--pl-muted)' }, title: `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` }, shortDate(d)));
-        tr.addEventListener('click', () => this.select(it));
+        tr.addEventListener('click', (ev) => this.select(it, ev.shiftKey ? 'range' : U.mod(ev) ? 'toggle' : null));
         tr.addEventListener('dblclick', () => this.open(it));
-        tr.addEventListener('dragstart', (ev) => ev.dataTransfer.setData('text/plain', it.kind === 'mfile' ? it.name.replace(/\.m$/, '') : `'${it.name}'`));
+        tr.addEventListener('dragstart', (ev) => {
+          if (!this.many.has(it.name)) this.select(it);
+          this.dragged = [...this.many];
+          ev.dataTransfer.effectAllowed = 'copyMove';
+          ev.dataTransfer.setData('text/plain', this.chosen().map((x) => (x.kind === 'mfile' ? x.name.replace(/\.m$/, '') : `'${x.name}'`)).join(' '));
+        });
+        tr.addEventListener('dragend', () => { this.dragged = null; for (const x of this.table.querySelectorAll('tr.is-droptarget')) x.classList.remove('is-droptarget'); });
         tr.addEventListener('contextmenu', (ev) => {
           ev.preventDefault();
-          this.select(it);
+          if (!this.many.has(it.name)) this.select(it);
           const p = U.joinPath(this.path, it.name);
+          const all = this.chosen();
+          if (all.length > 1) {
+            U.menu(ev.clientX, ev.clientY, [
+              { heading: `${all.length} chosen` },
+              { label: 'Open', action: () => all.filter((x) => !x.dir).forEach((x) => this.open(x)) },
+              { label: 'Download as ZIP', action: () => this.app.downloadFolder(this.path, all.map((x) => x.name)) },
+              { label: 'Move to…', action: () => this.moveAsk(all.map((x) => x.name)) },
+              { label: 'Delete…', kbd: 'Del', action: () => this.removeAll(all) },
+            ]);
+            return;
+          }
           U.menu(ev.clientX, ev.clientY, [
             { label: it.dir ? 'Open folder' : 'Open', action: () => this.open(it) },
             it.kind === 'mfile' ? { label: 'Run', kbd: 'F5', action: () => this.app.runFile(p) } : null,
+            /\.html?$/i.test(it.name) ? { label: 'Open in the Editor', action: () => this.app.openFile(p) } : null,
+            it.kind === 'mfile' ? { label: 'Publish', action: () => this.app.publish(p) } : null,
             it.kind === 'mfile' && PL.designer ? { label: 'Open in App Designer', action: () => PL.designer.open(p) } : null,
+            /\.(csv|tsv|txt|dat|xlsx|xlsm)$/i.test(it.name) ? { label: 'Import data…', title: 'Its columns as a variable', action: () => this.app.importFile(p) } : null,
             it.kind === 'mat' && U.mstr(p) ? { label: 'Load into the workspace', action: () => this.app.runCommand(`load(${U.mstr(p)})`) } : null,
             it.dir && U.mstr(p) ? { label: 'Add to path', action: () => this.app.runCommand(`addpath(${U.mstr(p)})`) } : null,
             !it.dir && /\.zip$/i.test(it.name) && U.mstr(p) ? { label: 'Unpack here', title: 'unzip: its files and folders into this folder', action: () => this.app.runCommand(`unzip(${U.mstr(p)}, ${U.mstr(this.path)})`) } : null,
             '-',
             it.dir ? { label: 'Download as ZIP', title: 'The folder and all that is in it, as one file', action: () => this.app.downloadFolder(p) }
               : { label: 'Download', action: () => this.app.downloadFile(p) },
-            { label: 'Rename…', action: () => this.rename(it) },
+            { label: 'Rename…', kbd: 'F2', action: () => this.rename(it) },
+            { label: 'Move to…', action: () => this.moveAsk([it.name]) },
             { label: 'Duplicate', disabled: it.dir, action: () => this.app.duplicateFile(p) },
-            { label: 'Delete', kbd: 'Del', action: () => this.remove(it) },
+            { label: 'Delete…', kbd: 'Del', action: () => this.removeAll([it]) },
             '-',
             ...this.folderItems(),
           ]);
@@ -395,11 +567,31 @@
       else if (!this.items.length) this.table.append(el('caption', { class: 'pl-empty', style: { captionSide: 'bottom', textAlign: 'left' } }, 'This folder is empty. Drop files here to upload them.'));
     }
 
-    select(it) {
+    /* One item chosen; how 'toggle': it put to those chosen or taken from them; 'range': all from the one chosen
+       before to it. */
+    select(it, how = null) {
+      const names = this.sorted().map((i) => i.name);
+      if (how === 'range' && this.anchor && names.includes(this.anchor)) {
+        const [a, b] = [names.indexOf(this.anchor), names.indexOf(it.name)].sort((x, y) => x - y);
+        this.many = new Set(names.slice(a, b + 1));
+      } else {
+        if (how === 'toggle') { if (this.many.has(it.name)) this.many.delete(it.name); else this.many.add(it.name); } else this.many = new Set([it.name]);
+        this.anchor = it.name;
+      }
       this.sel = it;
-      for (const tr of this.table.querySelectorAll('tr[data-name]')) tr.classList.toggle('is-sel', tr.dataset.name === it.name);
+      this.paint();
       this.emit('select', it.dir ? null : U.joinPath(this.path, it.name), it);
     }
+
+    paint() {
+      for (const tr of this.table.querySelectorAll('tr[data-name]')) {
+        tr.classList.toggle('is-sel', this.many.has(tr.dataset.name));
+        tr.classList.toggle('is-at', !!this.sel && tr.dataset.name === this.sel.name);
+      }
+    }
+
+    // the items chosen, in the order listed
+    chosen() { return this.sorted().filter((i) => this.many.has(i.name)); }
 
     open(it) {
       const p = U.joinPath(this.path, it.name);
@@ -407,6 +599,8 @@
       else if (it.kind === 'mat') { if (U.mstr(p)) this.app.runCommand(`load(${U.mstr(p)})`); }
       else if (it.kind === 'fig') { if (U.mstr(p)) this.app.runCommand(`openfig(${U.mstr(p)})`); }
       else if (it.kind === 'image') this.app.previewImage(p);
+      else if (/\.html?$/i.test(it.name)) this.app.openReport(p);
+      else if (/\.xls[xm]$/i.test(it.name)) this.app.importFile(p);
       else if (/\.zip$/i.test(it.name)) U.toast(`${it.name} is a ZIP file: right-click it and choose Unpack here.`, 5000);
       else this.app.openFile(p);
     }
@@ -416,144 +610,85 @@
       if (!name || name === it.name) return;
       if (/[\/\\]/.test(name)) { U.toast('A name cannot hold a slash.'); return; }
       const from = U.joinPath(this.path, it.name), to = U.joinPath(this.path, name);
+      if (!(await this.app.mayReplace(to, it.dir))) return;
       try {
         await PL.engine.fs('rename', { from, to });
-        this.app.fileRenamed(from, to);
+        await this.app.fileRenamed(from, to);
       } catch (e) { U.toast(`Could not rename: ${e.message}`); }
       this.refresh();
     }
 
-    async remove(it) {
-      const p = U.joinPath(this.path, it.name);
-      if (!(await U.confirm('Delete', `Delete ${it.dir ? 'the folder' : ''} ${it.name}${it.dir ? ' and everything in it' : ''}? This cannot be undone.`, 'Delete'))) return;
-      try { await PL.engine.fs('remove', { path: p }); } catch (e) { U.toast(`Could not delete: ${e.message}`); }
-      this.app.fileRemoved(p);
+    async removeAll(items) {
+      if (!items.length) return;
+      const one = items[0], n = items.length, folders = items.filter((i) => i.dir).length;
+      const what = n === 1 ? `Delete ${one.dir ? 'the folder ' : ''}${one.name}${one.dir ? ' and everything in it' : ''}?`
+        : `Delete these ${n}${folders ? `, ${folders === 1 ? 'a folder' : `${folders} folders`} with everything in ${folders === 1 ? 'it' : 'them'} among them` : ''}: ${items.length > 6 ? `${items.slice(0, 5).map((i) => i.name).join(', ')} and ${n - 5} more` : items.map((i) => i.name).join(', ')}?`;
+      if (!(await U.confirm('Delete', `${what} This cannot be undone.`, 'Delete'))) return;
+      for (const it of items) {
+        const p = U.joinPath(this.path, it.name);
+        try { await PL.engine.fs('remove', { path: p }); this.app.fileRemoved(p); } catch (e) { U.toast(`Could not delete ${it.name}: ${e.message}`); }
+      }
       this.refresh();
+    }
+
+    /* Files and folders of this folder into another (asked before one there is replaced). */
+    async move(names, into) {
+      if (into === this.path) return;
+      if ((await PL.engine.fs('exists', { path: into }).catch(() => false)) !== 'dir') { U.toast(`There is no folder ${into}.`, 4000); return; }
+      let n = 0;
+      for (const name of names) {
+        const from = U.joinPath(this.path, name), to = U.joinPath(into, name);
+        if (into === from || into.startsWith(`${from}/`)) { U.toast(`${name} cannot be moved into itself.`, 4000); continue; }
+        const it = this.items.find((i) => i.name === name);
+        if (!(await this.app.mayReplace(to, !!(it && it.dir)))) continue;
+        try { await PL.engine.fs('rename', { from, to }); await this.app.fileRenamed(from, to); n += 1; } catch (e) { U.toast(`Could not move ${name}: ${e.message}`); }
+      }
+      if (n) U.toast(`${n === 1 ? names.length === 1 ? names[0] : 'One item' : `${n} items`} moved to ${U.basename(into) || '/'}.`);
+      this.refresh();
+    }
+
+    async moveAsk(names) {
+      const to = await U.prompt('Move', `${names.length === 1 ? names[0] : `${names.length} items`} to the folder`, U.dirname(this.path));
+      if (to && to.trim()) this.move(names, U.joinPath(this.path, to.trim()).replace(/(.)\/+$/, '$1'));
     }
   }
 
   class DetailsPanel {
     constructor() {
-      this.el = el('div', { class: 'pl-details' }, el('span', { class: 'pl-muted' }, 'Select a file to see its details.'));
+      this.el = el('div', { class: 'pl-details' });
+      this.show(null);
     }
 
-    async show(path) {
-      if (!path) { this.el.replaceChildren(el('span', { class: 'pl-muted' }, 'Select a file to see its details.')); return; }
+    /* A file's details: what it is by its kind, and its size and time. it: its item in the folder's list. */
+    async show(path, it) {
+      const seq = this._seq = (this._seq || 0) + 1;
+      if (this.url) { URL.revokeObjectURL(this.url); this.url = null; }
+      if (!path) { this.el.replaceChildren(el('span', { class: 'pl-muted' }, it && it.dir ? 'A folder: press twice to open it.' : 'Select a file to see its details.')); return; }
       const name = U.basename(path);
-      if (!/\.(m|mat)$/i.test(name)) { this.el.replaceChildren(el('h4', null, name), el('span', { class: 'pl-muted' }, 'No preview for this kind of file.')); return; }
+      const when = it && it.mtime ? new Date(it.mtime * 1000) : null;
+      const line = (...more) => el('div', { class: 'pl-muted' }, [...more, it ? U.fmtBytes(it.size) : '', when ? `${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''].filter(Boolean).join(' · '));
+      const put = (...parts) => { if (seq === this._seq) this.el.replaceChildren(el('h4', null, name), ...parts); };
+      const table = (heads, rows) => el('table', { class: 'pl-table' }, el('thead', null, el('tr', null, heads.map((h) => el('th', null, h)))), el('tbody', null, rows.map((r) => el('tr', null, r.map((c, i) => el('td', { class: i ? 'pl-mono' : '', title: c }, c))))));
+      if (/\.(png|jpe?g|gif|svg)$/i.test(name)) {
+        if (it && it.size > 20e6) { put(line('Picture')); return; }
+        const data = await PL.engine.fs('read', { path, binary: true }).catch(() => null);
+        if (!data || seq !== this._seq) return;
+        this.url = URL.createObjectURL(new Blob([data], { type: /\.svg$/i.test(name) ? 'image/svg+xml' : 'image/png' }));
+        const img = el('img', { src: this.url, alt: name });
+        const said = line('Picture');
+        img.addEventListener('load', () => { said.textContent = `${img.naturalWidth} × ${img.naturalHeight} · ${said.textContent}`; });
+        put(said, img);
+        return;
+      }
       let info;
-      try { info = await PL.engine.call('file_info', path); } catch (e) { return; }
-      const parts = [el('h4', null, name)];
-      if (info.error) parts.push(el('span', { class: 'pl-muted' }, info.error));
-      else if (info.vars) {
-        const t = el('table', { class: 'pl-table' }, el('thead', null, el('tr', null, el('th', null, 'Name'), el('th', null, 'Size'), el('th', null, 'Class'))));
-        const b = el('tbody');
-        for (const v of info.vars) b.append(el('tr', null, el('td', null, v.name), el('td', { class: 'pl-mono' }, v.size), el('td', null, v.class)));
-        t.append(b);
-        parts.push(t);
-      } else {
-        parts.push(el('span', { class: 'pl-muted' }, info.kind === 'function' ? 'Function' : 'Script'));
-        parts.push(el('pre', null, info.help || '(no help comment)'));
-      }
-      this.el.replaceChildren(...parts);
-    }
-  }
-
-  /* ---- a variable as a grid ------------------------------------------------------- */
-  class VariableView {
-    constructor(app, name) {
-      this.app = app;
-      this.name = name;
-      this.el = el('div', { class: 'pl-vargrid', tabindex: '0' });
-      this.refresh();
-    }
-
-    async refresh() {
-      let v;
-      try { v = await PL.engine.call('var_view', this.name, 0, 0, 500, 100); } catch (e) { return; }
-      if (v.error) { this.el.replaceChildren(el('div', { class: 'pl-varhead' }, `${this.name}: ${v.error}`)); return; }
-      const head = el('div', { class: 'pl-varhead' }, `${v.name}  ·  ${v.size} ${v.class}`);
-      if (v.kind === 'struct' || v.kind === 'object') {
-        const t = el('table', null, el('thead', null, el('tr', null, el('th', null, 'Field'), el('th', null, 'Value'), el('th', null, 'Size'), el('th', null, 'Class'))));
-        const b = el('tbody');
-        for (const f of v.fields) {
-          const name = el('td', { class: `txt${f.open ? ' open' : ''}` }, f.name);
-          // a field opens by its name, or quoted (s.('…')) when that is no name: a field's name never becomes code
-          const q = U.isName(f.name) ? f.name : U.mstr(f.name) && `(${U.mstr(f.name)})`;
-          if (f.open && q) name.addEventListener('click', () => this.app.openVariable(`${this.name}.${q}`));
-          b.append(el('tr', null, name, el('td', { class: 'txt' }, f.value), el('td', { class: 'txt' }, f.size || ''), el('td', { class: 'txt' }, f.class || '')));
-        }
-        t.append(b);
-        this.el.replaceChildren(head, t);
-        return;
-      }
-      if (v.kind === 'nd') { this.el.replaceChildren(head, el('div', { class: 'pl-varhead' }, v.note)); return; }
-      if (v.kind === 'table') {
-        // a table: its variables' names over its rows (a click on a name opens that variable), row names or times beside
-        const numeric = new Set(['double', 'single', 'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32', 'int64', 'uint64', 'logical', 'duration']);
-        const heads = v.fields.map((f) => {
-          const th = el('th', { class: 'open', title: `Open ${this.name}.${f}` }, f);
-          th.addEventListener('click', () => this.app.openVariable(`${this.name}.${f}`));
-          return th;
-        });
-        const t = el('table', null, el('thead', null, el('tr', null, el('th', { class: 'rh' }, v.rowHead || ''), heads)));
-        const b = el('tbody');
-        v.cells.forEach((row, i) => b.append(el('tr', null,
-          el('td', { class: v.rowLabels ? 'rh txt' : 'rh' }, v.rowLabels ? v.rowLabels[i] : String(v.r0 + i + 1)),
-          row.map((c, j) => el('td', { class: numeric.has(v.fieldClasses[j]) ? '' : 'txt' }, c)))));
-        t.append(b);
-        const more = v.shape && v.shape[0] > v.r0 + v.cells.length ? el('div', { class: 'pl-varhead' }, `The first ${v.cells.length} rows are shown.`) : null;
-        this.el.replaceChildren(...[head, t, more].filter(Boolean));
-        return;
-      }
-      if (v.kind === 'structarray') {
-        const t = el('table', null, el('thead', null, el('tr', null, el('th', { class: 'rh' }, ''), v.fields.map((f) => el('th', null, f)))));
-        const b = el('tbody');
-        v.cells.forEach((row, i) => b.append(el('tr', null, el('td', { class: 'rh' }, String(i + 1)), row.map((c) => el('td', { class: 'txt' }, c)))));
-        t.append(b);
-        this.el.replaceChildren(head, t);
-        return;
-      }
-      const cols = v.cells.length ? v.cells[0].length : 0;
-      const t = el('table');
-      t.append(el('thead', null, el('tr', null, el('th', { class: 'rh' }, ''), Array.from({ length: cols }, (_, j) => el('th', null, String(v.c0 + j + 1))))));
-      const b = el('tbody');
-      const isText = v.text || v.class === 'cell' || v.class === 'string' || v.class === 'char';
-      v.cells.forEach((row, i) => {
-        const tr = el('tr', null, el('td', { class: 'rh' }, String(v.r0 + i + 1)));
-        row.forEach((c, j) => {
-          const td = el('td', { class: isText ? 'txt' : '' }, c);
-          if (v.editable) td.addEventListener('dblclick', () => this.edit(td, v.r0 + i + 1, v.c0 + j + 1, c));
-          if (v.class === 'cell') td.addEventListener('dblclick', () => this.app.openVariable(`${this.name}{${v.r0 + i + 1},${v.c0 + j + 1}}`));
-          tr.append(td);
-        });
-        b.append(tr);
-      });
-      t.append(b);
-      const more = v.shape && (v.shape[0] > v.r0 + v.cells.length || v.shape[1] > v.c0 + cols) ? el('div', { class: 'pl-varhead' }, 'The first 500 rows and 100 columns are shown.') : null;
-      this.el.replaceChildren(...[head, t, more].filter(Boolean));
-    }
-
-    edit(td, i, j, old) {
-      const input = el('input', { type: 'text', value: old, spellcheck: 'false' });
-      td.replaceChildren(input);
-      input.focus();
-      input.select();
-      // the edit ends once: Escape or Enter takes the box away, which must not count as leaving it (a blur)
-      let over = false;
-      const done = async (save) => {
-        if (over) return;
-        over = true;
-        if (save && input.value.trim() && input.value !== old) {
-          await this.app.runCommand(`${this.name}(${i},${j}) = ${input.value};`, { silent: true, noHistory: true });
-          this.refresh();
-        } else td.textContent = old;
-      };
-      input.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') { ev.preventDefault(); done(true); }
-        if (ev.key === 'Escape') { ev.preventDefault(); done(false); }
-      });
-      input.addEventListener('blur', () => done(true));
+      const program = /\.(m|mat)$/i.test(name);
+      try { info = await PL.engine.call(program ? 'file_info' : 'file_head', path); } catch (e) { return; }
+      if (info.error) put(line(), el('div', { class: 'pl-muted' }, info.error));
+      else if (info.vars) put(line(`${info.vars.length} variable${info.vars.length === 1 ? '' : 's'}`), table(['Name', 'Size', 'Class'], info.vars.map((v) => [v.name, v.size, v.class])));
+      else if (program) put(line(info.kind === 'function' ? 'Function' : 'Script'), el('pre', null, info.help || '(no help comment)'));
+      else if (info.entries) put(line(`${info.count} file${info.count === 1 ? '' : 's'} and folders`), table(['In it', 'Size'], info.entries.map(([n, size]) => [n, n.endsWith('/') ? '' : U.fmtBytes(size)])));
+      else if (info.head !== undefined) put(line(info.all ? `${info.rows} line${info.rows === 1 ? '' : 's'}` : ''), el('pre', { class: 'head' }, info.head));
+      else put(line());
     }
   }
 
@@ -562,5 +697,4 @@
   PL.WorkspacePanel = WorkspacePanel;
   PL.FolderPanel = FolderPanel;
   PL.DetailsPanel = DetailsPanel;
-  PL.VariableView = VariableView;
 })(window);

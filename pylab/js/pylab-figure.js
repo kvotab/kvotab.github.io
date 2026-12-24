@@ -304,6 +304,14 @@
     });
   }
 
+  /* Whether the label s at p (px along its axis) is drawn, of n: from a thousand on, not where one stands already,
+     within half a pixel of it. That is ink on ink, and 200,000 of them took minutes. */
+  function roomFor(n) {
+    if (n < 1000) return () => true;
+    const had = new Set();
+    return (p, s) => { const k = Math.round(p * 2); return s !== '' && !had.has(k) && !!had.add(k); };
+  }
+
   function tickLabels(ticks, log) {
     if (!ticks.length) return { labels: [], exp: null };
     if (log) return { labels: ticks.map((t) => `10^{${Math.round(Math.log10(t))}}`), exp: null };
@@ -329,7 +337,7 @@
     return { labels, exp };
   }
 
-  /* ---- text with a little TeX: ^{} _{} \alpha \bf \it ------------------------------ */
+  /* ---- text with a little TeX: ^{} _{} \alpha \bf \it \color{} \fontsize{} \fontname{} ---- */
   const TEX = {
     alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ',
     iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', varsigma: 'ς', tau: 'τ',
@@ -343,73 +351,106 @@
     wp: '℘', heartsuit: '♥', clubsuit: '♣', spadesuit: '♠', diamondsuit: '♦', lfloor: '⌊', rfloor: '⌋', lceil: '⌈', rceil: '⌉',
   };
 
-  /* Runs of text with their style: [{t, sup, sub, bold, italic}]. */
+  // the commands that change the text after them, up to the end of the group they are in
+  const TEX_STYLES = new Set(['bf', 'it', 'sl', 'rm', 'fontsize', 'fontname', 'color']);
+  const TEX_COLORS = { red: '#ff0000', green: '#00ff00', blue: '#0000ff', cyan: '#00ffff', magenta: '#ff00ff', yellow: '#ffff00', black: '#000000',
+    white: '#ffffff', gray: '#808080', darkgreen: '#008000', orange: '#ff8000', lightblue: '#00a0ff' };
+  const texKnown = (w) => Object.hasOwn(TEX, w) || TEX_STYLES.has(w);
+  const LETTERS = /[A-Za-z]+/y;
+
+  /* The command at a backslash: the longest name known that its letters begin with (\itAe is Ae in italics, \circC a degree
+     sign and a C), else all of them. LaTeX has whole names only. null: no letter follows. */
+  function texCommand(s, i, whole) {
+    LETTERS.lastIndex = i + 1;
+    const m = LETTERS.exec(s);
+    if (!m) return null;
+    if (!whole) for (let n = m[0].length; n; n--) if (texKnown(m[0].slice(0, n))) return m[0].slice(0, n);
+    return m[0];
+  }
+
+  // red, or with a model, \color[rgb]{0 .5 1}, as a CSS colour (null: none that is known)
+  function texColor(arg, model) {
+    if (!model) return TEX_COLORS[arg.trim().toLowerCase()] || null;
+    const v = arg.split(/[\s,;]+/).filter(Boolean).map(Number);
+    return /rgb/i.test(model) && v.length === 3 && v.every((x) => x >= 0 && x <= 1) ? `rgb(${v.map((x) => Math.round(x * 255)).join(',')})` : null;
+  }
+
+  /* Runs of text with their style: [{ t, shift (1 above the line, -1 under it), small, bold, italic, color?, points?, face? }]. */
   function texRuns(s, interp) {
-    if (interp === 'none') return [{ t: s, shift: 0, small: false, bold: false, italic: false }];
-    if (interp === 'latex') s = s.replace(/\$/g, '').replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, '$1/$2').replace(/\\(mathrm|textrm|mathit|text)\{([^}]*)\}/g, '$2').replace(/\\sqrt\{([^}]*)\}/g, '√($1)');
-    const runs = [];
-    let bold = false, italic = false;
-    let i = 0;
-    const push = (t, shift, small) => { if (t) runs.push({ t, shift, small, bold, italic }); };
-    const readGroup = () => {
-      if (s[i] === '{') {
-        let d = 1, j = i + 1;
-        while (j < s.length && d) { if (s[j] === '{') d++; else if (s[j] === '}') d--; j++; }
-        const g = s.slice(i + 1, j - 1);
-        i = j;
-        return g;
-      }
-      if (s[i] === '\\') {
-        const m = /^\\([A-Za-z]+)/.exec(s.slice(i));
-        if (m) { i += m[0].length; return TEX[m[1]] || m[0]; }
-      }
-      const c = s[i];
-      i += 1;
-      return c || '';
-    };
+    s = String(s);
+    const plain = { bold: false, italic: false };
+    if (interp === 'none') return [{ t: s, shift: 0, small: false, ...plain }];
+    if (interp !== 'latex') return texParse(s, false, plain);
+    s = s.replace(/\$/g, '').replace(/\\(?:left|right)(?![A-Za-z])\.?/g, '').replace(/\\!/g, '').replace(/\\[,:; ]/g, ' ').replace(/\\q?quad(?![A-Za-z])/g, '  ')
+      .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2').replace(/\\(?:mathbf|textbf|boldsymbol|bm)\{([^{}]*)\}/g, '{\\bf $1}')
+      .replace(/\\(?:mathit|textit|emph)\{([^{}]*)\}/g, '{\\it $1}').replace(/\\(mathrm|textrm|text)\{([^{}]*)\}/g, '$2').replace(/\\sqrt\{([^{}]*)\}/g, '√($1)');
+    return texParse(s, true, plain);
+  }
+
+  function texParse(s, latex, st) {
+    const runs = [], around = [];        // around: the styles outside the groups that are open
     let buf = '';
+    let i = 0;
+    const push = () => { if (buf) runs.push({ t: buf, shift: 0, small: false, ...st }); buf = ''; };
+    // what ^, _ and a command with an argument take: a group's inside, a command, or one letter
+    const group = () => {
+      const from = i;
+      if (s[i] === '{') {
+        let d = 1;
+        for (i += 1; i < s.length && d; i++) { if (s[i] === '{') d++; else if (s[i] === '}') d--; }
+        return s.slice(from + 1, d ? i : i - 1);
+      }
+      const w = s[i] === '\\' ? texCommand(s, i, latex) : null;
+      i = Math.min(s.length, i + (w ? w.length + 1 : s.codePointAt(i) > 0xffff ? 2 : 1));
+      return s.slice(from, i);
+    };
+    const styled = (w) => {
+      if (w === 'fontsize' || w === 'fontname' || w === 'color') {
+        let model = '';
+        if (w === 'color' && s[i] === '[') { const e = s.indexOf(']', i); if (e > 0) { model = s.slice(i + 1, e); i = e + 1; } }
+        const arg = s[i] === '{' ? group() : '';
+        if (w === 'color') { const c = texColor(arg, model); return c ? { color: c } : {}; }
+        if (w === 'fontname') return { face: arg };
+        return Number(arg) > 0 ? { points: Math.min(Number(arg), 400) } : {};
+      }
+      if (s[i] === ' ') i += 1;          // (the space that ends the command's name)
+      return w === 'bf' ? { bold: true } : w === 'rm' ? { bold: false, italic: false } : { italic: true };
+    };
     while (i < s.length) {
       const c = s[i];
       if (c === '\\') {
-        const m = /^\\([A-Za-z]+)\s?/.exec(s.slice(i));
-        if (m) {
-          const w = m[1];
-          if (w === 'bf') { push(buf, 0, false); buf = ''; bold = true; i += m[0].length; continue; }
-          if (w === 'it') { push(buf, 0, false); buf = ''; italic = true; i += m[0].length; continue; }
-          if (w === 'rm') { push(buf, 0, false); buf = ''; bold = false; italic = false; i += m[0].length; continue; }
-          if (w === 'fontsize' || w === 'color' || w === 'fontname') {
-            i += m[0].length - (m[0].endsWith(' ') ? 1 : 0);
-            if (s[i] === '{') readGroup();
-            continue;
-          }
-          buf += TEX[w] || w;
-          i += m[1].length + 1;
+        const w = texCommand(s, i, latex);
+        if (w) {
+          i += w.length + 1;
+          if (TEX_STYLES.has(w)) { push(); st = { ...st, ...styled(w) }; } else buf += Object.hasOwn(TEX, w) ? TEX[w] : w;
           continue;
         }
-        if ('{}_^\\'.includes(s[i + 1])) { buf += s[i + 1]; i += 2; continue; }
+        if (i + 1 < s.length && '{}_^\\'.includes(s[i + 1])) { buf += s[i + 1]; i += 2; continue; }
       }
       if (c === '^' || c === '_') {
-        push(buf, 0, false);
-        buf = '';
+        push();
         i += 1;
-        const g = readGroup();
-        push(texRuns(g, 'tex').map((r) => r.t).join(''), c === '^' ? 1 : -1, true);
+        for (const r of texParse(i < s.length ? group() : '', latex, st)) runs.push({ ...r, shift: c === '^' ? 1 : -1, small: true });
         continue;
       }
-      if (c === '{' || c === '}') { i += 1; continue; }
+      if (c === '{') { push(); around.push(st); i += 1; continue; }
+      if (c === '}') { push(); if (around.length) st = around.pop(); i += 1; continue; }
       buf += c;
       i += 1;
     }
-    push(buf, 0, false);
+    push();
     return runs;
   }
 
   const MONO_FONT = 'ui-monospace, "IBM Plex Mono", Menlo, Consolas, monospace';
 
+  const runSize = (r, size) => (r.points ? r.points * PT : size);
   function runFont(r, size, base) {
-    const sz = r.small ? size * 0.72 : size;
-    return `${r.italic || base.italic ? 'italic ' : ''}${r.bold || base.bold ? 'bold ' : ''}${sz}px ${base.family || FONT}`;
+    const sz = runSize(r, size) * (r.small ? 0.72 : 1);
+    return `${r.italic || base.italic ? 'italic ' : ''}${r.bold || base.bold ? 'bold ' : ''}${sz}px ${r.face !== undefined ? faceOf(r.face) || FONT : base.family || FONT}`;
   }
+  // the size of a text's largest letters: \fontsize can make them larger than the text's own
+  const largest = (lines, size) => lines.reduce((m, runs) => runs.reduce((a, r) => Math.max(a, runSize(r, size)), m), size);
 
   /* FontName FixedWidth (and the usual monospaced names) draws monospaced. */
   function faceOf(name) {
@@ -440,7 +481,9 @@
     const size = opts.size || 12;
     const lines = Array.isArray(str) ? str : String(str).split('\n');
     const base = { bold: opts.bold, italic: opts.italic, family: opts.family };
-    const lh = size * 1.2;
+    const parsed = lines.map((line) => texRuns(line, opts.interpreter || 'tex'));
+    const tall = largest(parsed, size);
+    const lh = tall * 1.2;
     ctx.save();
     ctx.translate(x, y);
     if (opts.rotation) ctx.rotate(-opts.rotation * Math.PI / 180);
@@ -449,13 +492,12 @@
     const total = lines.length * lh;
     let y0;
     const va = opts.valign || 'middle';
-    if (va === 'top' || va === 'cap') y0 = size * 0.85;
-    else if (va === 'bottom') y0 = -total + size * 0.85 + (lh - size) * 0.2;
+    if (va === 'top' || va === 'cap') y0 = tall * 0.85;
+    else if (va === 'bottom') y0 = -total + tall * 0.85 + (lh - tall) * 0.2;
     else if (va === 'baseline') y0 = 0;
-    else y0 = -total / 2 + size * 0.85;
+    else y0 = -total / 2 + tall * 0.85;
     let maxw = 0;
-    const measured = lines.map((line) => {
-      const runs = texRuns(line, opts.interpreter || 'tex');
+    const measured = parsed.map((runs) => {
       const w = measureRuns(ctx, runs, size, base);
       maxw = Math.max(maxw, w);
       return { runs, w };
@@ -464,7 +506,7 @@
       const ha = opts.halign || 'left';
       const bx = ha === 'center' ? -maxw / 2 : ha === 'right' ? -maxw : 0;
       const m = opts.margin == null ? 3 : opts.margin;
-      const by = y0 - size * 0.85;
+      const by = y0 - tall * 0.85;
       if (opts.background && opts.background !== 'transparent') { ctx.fillStyle = opts.background; ctx.fillRect(bx - m, by - m, maxw + 2 * m, total + 2 * m); }
       if (opts.edge && opts.edge !== 'transparent' && opts.edgeStyle !== 'none') {
         ctx.strokeStyle = opts.edge; ctx.lineWidth = opts.boxWidth || 0.75;
@@ -480,7 +522,8 @@
       const cy = y0 + k * lh;
       for (const r of runs) {
         ctx.font = runFont(r, size, base);
-        ctx.fillText(r.t, cx, cy - r.shift * size * 0.38);
+        ctx.fillStyle = r.color || opts.color || AXIS_INK;
+        ctx.fillText(r.t, cx, cy - r.shift * runSize(r, size) * 0.38);
         cx += ctx.measureText(r.t).width;
       }
     });
@@ -490,9 +533,10 @@
 
   function textSize(ctx, str, size, opts = {}) {
     const lines = Array.isArray(str) ? str : String(str).split('\n');
+    const parsed = lines.map((line) => texRuns(line, opts.interpreter || 'tex'));
     let w = 0;
-    for (const line of lines) w = Math.max(w, measureRuns(ctx, texRuns(line, opts.interpreter || 'tex'), size, opts));
-    return { width: w, height: lines.length * size * 1.2 };
+    for (const runs of parsed) w = Math.max(w, measureRuns(ctx, runs, size, opts));
+    return { width: w, height: lines.length * largest(parsed, size) * 1.2 };
   }
 
   /* ---- markers and lines ---------------------------------------------------------------- */
@@ -1232,15 +1276,16 @@
       // tick labels, in the axes' font
       const tf = { size: fs, interpreter: ax.tickLabelInterpreter || 'tex', bold: ax.fontWeight === 'bold', italic: ax.fontAngle === 'italic', family: faceOf(ax.fontName) };
       let maxYLabel = 0;
+      const roomX = roomFor(xt.labels.length), roomY = roomFor(yt.labels.length);
       xt.labels.forEach((s, i) => {
         const x = fr.fx(xt.ticks[i]);
-        if (!Number.isFinite(x)) return;
+        if (!Number.isFinite(x) || !roomX(x, s)) return;
         if (ax.xtickrot) drawText(ctx, s, x, xAtTop ? yb - 4 : yb + 5, Object.assign({}, tf, { color: ink, halign: 'right', valign: 'middle', rotation: ax.xtickrot }));
         else drawText(ctx, s, x, xAtTop ? yb - 4 : yb + 4, Object.assign({}, tf, { color: ink, halign: 'center', valign: xAtTop ? 'bottom' : 'top' }));
       });
       yt.labels.forEach((s, i) => {
         const y = fr.fy(yt.ticks[i]);
-        if (!Number.isFinite(y)) return;
+        if (!Number.isFinite(y) || !roomY(y, s)) return;
         const rot = ax.ytickrot || 0;
         const m = drawText(ctx, s, yAtRight ? xl + 5 : xl - 5, y, Object.assign({}, tf, { color: yink, halign: yAtRight ? 'left' : 'right', valign: 'middle', rotation: rot }));
         const a = rot * Math.PI / 180;
@@ -1275,7 +1320,12 @@
       ctx.stroke();
       ctx.restore();
       let mw = 0;
-      yt.labels.forEach((s, i) => { const m = drawText(ctx, s, r.x + r.w + 5, fr.fy(yt.ticks[i]), { size: fs, color: ink, valign: 'middle' }); mw = Math.max(mw, m.width); });
+      const room = roomFor(yt.labels.length);
+      yt.labels.forEach((s, i) => {
+        const y = fr.fy(yt.ticks[i]);
+        if (!room(y, s)) return;
+        mw = Math.max(mw, drawText(ctx, s, r.x + r.w + 5, y, { size: fs, color: ink, valign: 'middle' }).width);
+      });
       if (ax.ylabel && ax.ylabel.string && ax.ylabel.visible !== false) this.axesText(ctx, ax.ylabel, r.x + r.w + mw + 10, r.y + r.h / 2, 'right', fs * 0.9, { size: ax.ylabel.fontSize * PT * 1.1, color: ink });
     }
 
@@ -1394,42 +1444,25 @@
     /* The label of an xline or yline: at the top (or bottom, or middle) of a vertical line, turned along it unless
        'horizontal'; at the right (or left, or centre) of a horizontal one, above (or below) it. */
     spanLabel(ctx, fr, c, x, y, col) {
-      const lines = Array.isArray(c.label) ? c.label : String(c.label).split('\n');
-      const size = (c.fontSize || 9) * PT;
-      ctx.save();
-      ctx.font = `${c.fontWeight === 'bold' ? 'bold ' : ''}${size}px Helvetica, Arial, sans-serif`;
-      ctx.fillStyle = col;
-      const pad = 3;
-      const lh = size * 1.15;
+      const opts = { size: (c.fontSize || 9) * PT, bold: c.fontWeight === 'bold', color: col, interpreter: c.interpreter };
+      const pad = 3, r = fr.r;
       if (c.span === 'vertical') {
         const px = fr.fx(x[0]);
-        if (!Number.isFinite(px) || px < fr.r.x - 1 || px > fr.r.x + fr.r.w + 1) { ctx.restore(); return; }
+        if (!Number.isFinite(px) || px < r.x - 1 || px > r.x + r.w + 1) return;
         const va = c.labelVertical || 'top', ha = c.labelHorizontal || 'right';
-        const aligned = c.labelOrientation !== 'horizontal';
-        if (aligned) {
-          const yy = va === 'top' ? fr.r.y + pad : va === 'bottom' ? fr.r.y + fr.r.h - pad : fr.r.y + fr.r.h / 2;
-          ctx.translate(px, yy);
-          ctx.rotate(-Math.PI / 2);
-          ctx.textAlign = va === 'top' ? 'right' : va === 'bottom' ? 'left' : 'center';
-          ctx.textBaseline = ha === 'right' ? 'top' : ha === 'left' ? 'bottom' : 'middle';
-          lines.forEach((t, i) => ctx.fillText(t, 0, (ha === 'left' ? -1 : 1) * (pad + i * lh)));
-        } else {
-          ctx.textAlign = ha === 'right' ? 'left' : ha === 'left' ? 'right' : 'center';
-          ctx.textBaseline = 'top';
-          const y0 = va === 'top' ? fr.r.y + pad : va === 'bottom' ? fr.r.y + fr.r.h - pad - lines.length * lh : fr.r.y + fr.r.h / 2 - lines.length * lh / 2;
-          lines.forEach((t, i) => ctx.fillText(t, px + (ha === 'right' ? pad : ha === 'left' ? -pad : 0), y0 + i * lh));
-        }
+        const at = px + (ha === 'right' ? pad : ha === 'left' ? -pad : 0);
+        const y = va === 'top' ? r.y + pad : va === 'bottom' ? r.y + r.h - pad : r.y + r.h / 2;
+        if (c.labelOrientation !== 'horizontal') {
+          Object.assign(opts, { rotation: 90, halign: va === 'top' ? 'right' : va === 'bottom' ? 'left' : 'center', valign: ha === 'right' ? 'top' : ha === 'left' ? 'bottom' : 'middle' });
+        } else Object.assign(opts, { halign: ha === 'right' ? 'left' : ha === 'left' ? 'right' : 'center', valign: va });
+        drawText(ctx, c.label, at, y, opts);
       } else {
         const py = fr.fy(y[0]);
-        if (!Number.isFinite(py) || py < fr.r.y - 1 || py > fr.r.y + fr.r.h + 1) { ctx.restore(); return; }
+        if (!Number.isFinite(py) || py < r.y - 1 || py > r.y + r.h + 1) return;
         const ha = c.labelHorizontal || 'right', va = c.labelVertical || 'top';
-        ctx.textAlign = ha === 'right' ? 'right' : ha === 'left' ? 'left' : 'center';
-        const xx = ha === 'right' ? fr.r.x + fr.r.w - pad : ha === 'left' ? fr.r.x + pad : fr.r.x + fr.r.w / 2;
-        ctx.textBaseline = va === 'top' ? 'bottom' : va === 'bottom' ? 'top' : 'middle';
-        const n = lines.length;
-        lines.forEach((t, i) => ctx.fillText(t, xx, va === 'top' ? py - pad - (n - 1 - i) * lh : va === 'bottom' ? py + pad + i * lh : py + (i - (n - 1) / 2) * lh));
+        drawText(ctx, c.label, ha === 'right' ? r.x + r.w - pad : ha === 'left' ? r.x + pad : r.x + r.w / 2, va === 'top' ? py - pad : va === 'bottom' ? py + pad : py,
+          Object.assign(opts, { halign: ha, valign: va === 'top' ? 'bottom' : va === 'bottom' ? 'top' : 'middle' }));
       }
-      ctx.restore();
     }
 
     patch2(ctx, ax, fr, c) {
@@ -3741,13 +3774,35 @@
       } else {
         const n = this.wins.size - 1;
         const ww = w.el.offsetWidth, wh = w.el.offsetHeight;
+        // under the toolstrip where it fits there, else as far up as it needs
+        const top = this.area ? this.area().t : 0;
         const l = Math.max(4, layer.width - ww - 24 - (n % 6) * 26);
-        const t = Math.max(4, 12 + (n % 6) * 26);
+        const t = Math.max(4, Math.min(top + 12 + (n % 6) * 26, Math.max(12 + (n % 6) * 26, layer.height - wh - 30)));
         w.el.style.left = `${l}px`;
         w.el.style.top = `${Math.min(t, Math.max(4, layer.height - wh - 4))}px`;
       }
       this.focus(w);
       w.redraw();
+    }
+
+    /* The windows side by side over the desktop's area, in the order of their numbers. */
+    tile() {
+      const wins = [...this.wins.values()].filter((w) => !w.docked && !w.el.hidden && !w.fig.dialog && w.fig.windowStyle !== 'modal').sort((a, b) => a.fig.number - b.fig.number);
+      if (!wins.length) return;
+      const a = this.area ? this.area() : { l: 0, t: 0, w: this.layer.clientWidth, h: this.layer.clientHeight };
+      const cols = Math.max(1, Math.min(wins.length, Math.round(Math.sqrt(wins.length * a.w / (a.h * 1.3)))));
+      const rows = Math.ceil(wins.length / cols);
+      wins.forEach((w, i) => {
+        const r = Math.floor(i / cols), c = i % cols;
+        const across = r === rows - 1 ? wins.length - r * cols : cols;      // (the last row's take its whole width)
+        w.el.style.width = `${Math.floor(a.w / across) - 6}px`;
+        w.el.style.height = `${Math.floor(a.h / rows) - 6}px`;
+        w.el.style.left = `${Math.round(a.l + c * a.w / across) + 3}px`;
+        w.el.style.top = `${Math.round(a.t + r * a.h / rows) + 3}px`;
+        w.redrawSoon();
+        requestAnimationFrame(() => w.tellSize());
+      });
+      this.savePlaces();
     }
 
     savePlaces() {

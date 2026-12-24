@@ -4,7 +4,9 @@
    Pyodide with numpy and scipy, and the interpreter package
    (pylab/py/plab), which compiles the programs to Python and runs them.
    The user's files live in /home/user, kept in the browser's IndexedDB
-   between visits.
+   between visits. The workspace's variables are kept too, for each tab (see
+   `keep`): a page loaded again has them back, and a later visit is offered
+   those of the last one.
 
    Messages in (queued: one runs at a time):
      { type: 'init', base, version }              load everything, then 'ready'
@@ -17,6 +19,8 @@
                                                   lint, python_of, file_info, ...)
      { type: 'fs', id, op, ... }                  files: read, write, mkdir,
                                                   rename, remove, exists
+     { type: 'session', id, op, ... }             the kept workspace: on (keep it, or
+                                                  no longer), load (tab), drop (tab)
    Messages out:
      { type: 'status', text }                     while loading
      { type: 'ready', info, versions }
@@ -62,6 +66,100 @@ function scheduleSync() {
     py.FS.syncfs(false, (err) => { if (err) post({ type: 'py', msg: { type: 'out', kind: 'warn', text: `Warning: the files could not be saved in the browser (${err}).\n` } }); });
   }, 300);
 }
+
+/* ---- the workspace kept --------------------------------------------------------------------
+   A moment after a command or a change ends, the variables of the base workspace are packed
+   (desk.py) and put into an IndexedDB of their own under the tab's name: what they are, { t,
+   names, count }, in one store and the packed bytes in another. Not in the home folder, where a
+   program or an unpacked ZIP file could put another in its place: what is packed is unpacked as
+   Python's own objects. Kept for the last three tabs, for 30 days. */
+const keep = {
+  LIMIT: 64 * 1024 * 1024,
+  on: false,
+  tab: '',
+  timer: 0,
+  took: 0,
+  had: false,           // whether something is kept under this tab's name
+  db: null,
+
+  open() {
+    if (!this.db) {
+      this.db = new Promise((resolve, reject) => {
+        const q = indexedDB.open('pylab-workspace', 1);
+        q.onupgradeneeded = () => { q.result.createObjectStore('tabs'); q.result.createObjectStore('data'); };
+        q.onsuccess = () => resolve(q.result);
+        q.onerror = () => reject(q.error);
+      });
+      this.db.catch(() => { this.db = null; });
+    }
+    return this.db;
+  },
+
+  async store(mode, fn) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const t = db.transaction(['tabs', 'data'], mode);
+      const q = fn(t.objectStore('tabs'), t.objectStore('data'));
+      t.oncomplete = () => resolve(q && q.result);
+      t.onerror = t.onabort = () => reject(t.error);
+      if (mode === 'readwrite' && t.commit) t.commit();
+    });
+  },
+
+  /* What is kept: this tab's own (own), and the latest of another (last), told without their variables. */
+  async peek(tab) {
+    const out = { own: null, last: null };
+    try {
+      const keys = await this.store('readonly', (s) => s.getAllKeys());
+      const all = [];
+      for (const k of keys) { const r = await this.store('readonly', (s) => s.get(k)); if (r) all.push({ tab: k, t: r.t, names: r.names, count: r.count }); }
+      all.sort((a, b) => b.t - a.t);
+      const old = all.filter((r, i) => r.tab !== tab && (i >= 3 || Date.now() - r.t > 30 * 864e5));
+      for (const r of old) await this.drop(r.tab);
+      out.own = all.find((r) => r.tab === tab) || null;
+      out.last = all.find((r) => r.tab !== tab && !old.includes(r)) || null;
+      this.had = !!out.own;
+    } catch (e) { /* no IndexedDB: nothing is kept */ }
+    return out;
+  },
+
+  soon() {
+    if (!this.on || !this.tab) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.save(), Math.max(900, this.took * 15));
+  },
+
+  async save() {
+    if (!this.on || !this.tab) return;
+    if (running) { this.soon(); return; }       // (it is asked again when the program has ended)
+    const t0 = performance.now();
+    let data = null;
+    let what = null;
+    try {
+      const p = api.session_dump(this.LIMIT);
+      if (p) { data = p.toJs().slice().buffer; p.destroy(); what = JSON.parse(api.session_names()); }
+      if (data) { await this.store('readwrite', (s, d) => { d.put(data, this.tab); return s.put({ t: Date.now(), names: what.names, count: what.count }, this.tab); }); this.had = true; }
+      else if (this.had) { await this.drop(this.tab); this.had = false; }
+    } catch (e) { /* the browser's room is used up, or it keeps nothing: the workspace is as it always was, of this page */ }
+    this.took = performance.now() - t0;
+  },
+
+  drop(tab) { return this.store('readwrite', (s, d) => { d.delete(tab); return s.delete(tab); }).catch(() => {}); },
+
+  async load(tab) {
+    const data = await this.store('readonly', (s, d) => d.get(tab));
+    return data ? JSON.parse(await api.session_load(new Uint8Array(data))) : null;
+  },
+
+  /* The tab's name, and whether the workspace is kept: it comes in a message of its own, a moment after the start. */
+  name(session) {
+    this.on = !!session.keep;
+    this.tab = session.tab || '';
+    this.told();
+  },
+};
+keep.named = new Promise((resolve) => { keep.told = resolve; });
+let running = 0;
 
 async function boot(base, version, role, index) {
   BASE = base;
@@ -143,24 +241,31 @@ async function boot(base, version, role, index) {
   versions.pyodide = '314.0.7';
   info.persistent = persistent;
   info.fresh = fresh;
+  // (Python has taken seconds to load: the name is here, or the browser does not give one)
+  await Promise.race([keep.named, new Promise((resolve) => { setTimeout(resolve, 1500); })]);
+  info.kept = keep.on ? await keep.peek(keep.tab) : null;
   post({ type: 'ready', info, versions });
 }
 
 async function run(msg) {
   let result = null;
+  running += 1;
   try {
     const r = await api.run(msg.code, JSON.stringify(msg.opts || {}));
     result = JSON.parse(r);
   } catch (e) {
     post({ type: 'py', msg: { type: 'out', kind: 'err', text: `Internal error: ${lastLine(e)}\n` } });
   }
+  running -= 1;
   scheduleSync();
+  keep.soon();
   post({ type: 'done', id: msg.id, result });
 }
 
 /* Calls to worker_api functions that return JSON text. */
-const CALLS = new Set(['complete', 'ui_event', 'var_view', 'lint', 'statement_lines', 'python_of', 'file_info', 'list_dir', 'workspace_json', 'help_text', 'help_summaries', 'all_properties',
-  'all_figures', 'figure_event', 'inspect_object', 'inspect_change', 'set_format', 'set_cwd', 'set_breakpoints', 'debug_command', 'files_changed']);
+const CALLS = new Set(['complete', 'ui_event', 'var_view', 'var_text', 'var_cell', 'var_stats', 'var_edit', 'var_new', 'lint', 'statement_lines', 'python_of', 'file_info', 'list_dir', 'workspace_json', 'help_text', 'help_summaries', 'all_properties',
+  'all_figures', 'figure_event', 'inspect_object', 'inspect_change', 'set_format', 'set_cwd', 'set_breakpoints', 'debug_command', 'files_changed',
+  'find_text', 'call_forms', 'import_preview', 'import_end', 'profile_json', 'file_head', 'ws_columns']);
 
 /* A call may answer { need: package } first (h5py, for MAT-files of version
    7.3): the package is loaded and the call made again. */
@@ -181,6 +286,20 @@ async function call(msg) {
       result = once();
     }
     if (msg.fn === 'set_cwd' || msg.fn === 'files_changed') scheduleSync();
+    if (msg.fn === 'var_edit' || msg.fn === 'var_new') keep.soon();
+    post({ type: 'answer', id: msg.id, result });
+  } catch (e) {
+    post({ type: 'answer', id: msg.id, error: lastLine(e) });
+  }
+}
+
+async function sessionOp(msg) {
+  try {
+    let result = true;
+    if (msg.op === 'on') {
+      keep.on = !!msg.keep;
+      if (keep.on) keep.soon(); else { clearTimeout(keep.timer); await keep.store('readwrite', (s, d) => { d.clear(); return s.clear(); }); keep.had = false; }
+    } else if (msg.op === 'load') { result = await keep.load(msg.tab); keep.soon(); } else if (msg.op === 'drop') await keep.drop(msg.tab);
     post({ type: 'answer', id: msg.id, result });
   } catch (e) {
     post({ type: 'answer', id: msg.id, error: lastLine(e) });
@@ -193,6 +312,13 @@ function textOf(bytes) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch (e) { return new TextDecoder('windows-1252').decode(bytes); }
 }
+
+/* What went wrong with a file: the file system says it by a number. */
+const FILE_ERRORS = {
+  2: 'it is closed to the page', 20: 'there is one of that name already', 28: 'its name cannot be used', 31: 'it is a folder',
+  37: 'its name is too long', 44: 'there is no such file or folder', 51: 'there is no room left for it',
+  54: 'a part of its path is a file, not a folder', 55: 'the folder is not empty', 63: 'it cannot be changed', 69: 'it cannot be changed',
+};
 
 /* Files, through Emscripten's file system (the same one Python sees). */
 function fsOp(msg) {
@@ -240,8 +366,7 @@ function fsOp(msg) {
     }
     post({ type: 'answer', id: msg.id, result });
   } catch (e) {
-    const code = e && e.errno ? ` (${e.code || e.errno})` : '';
-    post({ type: 'answer', id: msg.id, error: `${lastLine(e)}${code}` });
+    post({ type: 'answer', id: msg.id, error: e && e.errno ? FILE_ERRORS[e.errno] || `file error ${e.errno}` : lastLine(e) });
   }
 }
 
@@ -456,6 +581,7 @@ self.onmessage = (ev) => {
   const msg = ev.data;
   switch (msg.type) {
     case 'init':
+      if (msg.session) keep.name(msg.session);
       queue = queue.then(() => boot(msg.base, msg.version, msg.role || 'main', msg.index || 0)).catch((e) => post({ type: 'fatal', message: lastLine(e) }));
       break;
     case 'job':
@@ -482,6 +608,12 @@ self.onmessage = (ev) => {
       break;
     case 'fs':
       fsOp(msg);
+      break;
+    case 'name':
+      keep.name(msg.session);
+      break;
+    case 'session':
+      sessionOp(msg);
       break;
     default:
       break;

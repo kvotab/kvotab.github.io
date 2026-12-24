@@ -2,8 +2,11 @@
 /* The page's helpers that need no browser, in Node (no packages):
 
    - pylab-lang.js: the name at a place (wordAt), the names a text's code
-     holds (names), the names it gives a value (assigned), and the bracket
-     or block word at the caret with its partner (matchAt);
+     holds (names), the names it gives a value (assigned), the bracket or
+     block word at the caret with its partner (matchAt), where a statement
+     ends (statementEnd), the call the caret is in (callAt), a text's
+     functions (functions), and where its lines went when it was changed
+     (moved);
    - pylab-util.js: the ZIP writer (zip), read back here by a reader
      written out below, with Node's zlib for the checksums and to inflate;
      and the storage helpers (store.set's answer, remove, keys).
@@ -102,6 +105,50 @@ eq('assigned: after a block word', as('if x > 1, y = 2; else, z = 3; end\ntry, w
 eq('assigned: not in comments or quoted text', as("% q = 1\ns = 'r = 2'; disp('t = 3')\n%{\nu = 4\n%}\nhold on"), ['s']);
 eq('assigned: a function handle', as('f = @(t) t + 1;'), ['f']);
 eq('assigned: calls are none', as('sin(x); disp(y)\nfoo\nx(1)'), []);
+
+// where a statement ends: the last line's text up to there, and what stands between it and the next
+const end = (t, line, col) => { const e = L.statementEnd(t, line, col); return [t.slice(0, e.at).split('\n').pop(), e.sep]; };
+eq('statementEnd: the line\'s end', end('a = 1', 0, 0), ['a = 1', '']);
+eq('statementEnd: before a comment', end('a = 1  % note; here', 0, 0), ['a = 1', '']);
+eq('statementEnd: at a comma, and which it is', end('a = 1, b = 2;', 0, 0), ['a = 1', ',']);
+eq('statementEnd: the second of a line', end('a = 1, b = 2;', 0, 7), ['a = 1, b = 2', ';']);
+eq('statementEnd: commas and semicolons in brackets are none', end('a = [1, 2; 3]', 0, 0), ['a = [1, 2; 3]', '']);
+eq('statementEnd: nor those in quoted text', end("a = 'x;y' % c", 0, 0), ["a = 'x;y'", '']);
+eq('statementEnd: a line carried on', end('a = 1 + ... more\n  2\nb = 3', 0, 0), ['  2', '']);
+eq('statementEnd: a bracket closed on the next line', end('a = [1\n 2];\nb', 0, 0), [' 2]', ';']);
+eq('statementEnd: from another line', end('x = 1;\ny = 2', 1, 0), ['y = 2', '']);
+
+// where each line of a text is in the text it became (-1: gone)
+const mv = (a, b) => { const f = L.moved(a, b); return a.split('\n').map((_, i) => f(i)); };
+eq('moved: the same text', mv('a\nb', 'a\nb'), [0, 1]);
+eq('moved: two lines put in at the top', mv('a\nb\nc', 'x\ny\na\nb\nc'), [2, 3, 4]);
+eq('moved: a line put in between', mv('a\nb\nc', 'a\nx\nb\nc'), [0, 2, 3]);
+eq('moved: a new line that begins like the next', mv('a = 1;\nb = 2;', 'a = 2;\na = 1;\nb = 2;'), [1, 2]);
+eq('moved: Enter between two lines', mv('a\nb', 'a\n\nb'), [0, 2]);
+eq('moved: a line taken out', mv('a\nb\nc', 'a\nc'), [0, -1, 1]);
+eq('moved: two taken out', mv('a\nb\nc\nd', 'a\nd'), [0, -1, -1, 1]);
+eq('moved: typed in a line, it stays', mv('a\nb\nc', 'a\nbbb\nc'), [0, 1, 2]);
+eq('moved: lines made comments stay', mv('a\nb\nc', '% a\n% b\n% c'), [0, 1, 2]);
+eq('moved: a line split in the middle keeps its first half', mv('ab cd\ne', 'ab\n cd\ne'), [0, 2]);
+eq('moved: a line joined to the one before is gone', mv('ab\ncd\ne', 'abcd\ne'), [0, -1, 1]);
+eq('moved: everything replaced', mv('a\nb\nc', 'x'), [-1, -1, -1]);
+
+// the call the caret (|) is in: its name, the argument, the name's own place
+const call = (t) => { const p = t.indexOf('|'); const c = L.callAt(t.replace('|', ''), p); return c ? [c.name, c.arg, t.slice(c.from, c.from + c.name.length)] : null; };
+eq('callAt: the second argument', call('plot(x, |y)'), ['plot', 1, 'plot']);
+eq('callAt: the inner of two calls', call('plot(sin(x|), y)'), ['sin', 0, 'sin']);
+eq('callAt: after the inner one, the outer again', call('plot(sin(x), |'), ['plot', 1, 'plot']);
+eq('callAt: a comma in brackets is no argument\'s', call('plot([1, 2, |'), ['plot', 0, 'plot']);
+eq('callAt: nor one in quoted text', call("title('a, b', |"), ['title', 1, 'title']);
+eq('callAt: in a quoted text itself', call("title('a, |"), ['title', 0, 'title']);
+eq('callAt: none after it is closed', call('plot(x) + |'), null);
+eq('callAt: none in a comment', call('plot(x, % a, |'), null);
+eq('callAt: a name with dots', call('matlab.lang.makeValidName(|'), ['matlab.lang.makeValidName', 0, 'matlab.lang.makeValidName']);
+eq('callAt: a call carried on over a line', call('y = interp1(a, ...\n   b, |'), ['interp1', 2, 'interp1']);
+eq('callAt: a bracket that groups is no call', call('a = (b + |'), null);
+
+eq('functions: each with its line and how it is called', L.functions("function r = a(x)\n% function no(x)\nend\nfunction b\nend\n  function [p, q] = c(x, y) % note\n"),
+  [{ name: 'a', line: 1, form: 'r = a(x)' }, { name: 'b', line: 4, form: 'b' }, { name: 'c', line: 6, form: '[p, q] = c(x, y)' }]);
 
 eq('complete still answers', [L.complete('for k = 1:3'), L.complete('x = [1 2'), L.complete('x = 1')], [false, false, true]);
 

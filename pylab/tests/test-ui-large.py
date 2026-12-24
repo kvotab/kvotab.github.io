@@ -11,7 +11,8 @@ lines, it failed so, and each check here did:
 - a click on a pcolor of 400 by 400 (the surface under the click, whose
   ButtonDownFcn never ran);
 - an axes whose XTick holds 200,000 values, and a right y-axis whose YTick
-  does (the labels' size: the axes, or the whole figure, not drawn);
+  does (the labels' size: the axes, or the whole figure, not drawn), and
+  their labels, each written on top of the others (minutes);
 - a uitable of 200,000 rows, a listbox, a pop-up menu and a text control of
   200,000 lines, an app's list box and drop-down, editable or not, of
   200,000 items (the window never showed);
@@ -33,20 +34,27 @@ heights, a typed array, for concat.
 Start a server on the repository root and headless Chrome as README.md
 says, on PYLAB_HTTP_PORT and PYLAB_CDP_PORT (defaults 8811 and 9311), then
 
-    python3 pylab/tests/test-ui-large.py
+    python3 pylab/tests/test-ui-large.py --jobs 2   # two of its parts at a time
+    python3 pylab/tests/test-ui-large.py editor     # those named
 
-Exit status 0 when every check passes.
+The parts are figures, controls, dialogs and editor, each with a tab and a
+storage of its own. Exit status 0 when every check passes.
 """
 import asyncio
 import json
 import math
 import sys
+import time
 
-from cdp import BASE, Checks, open_page, wait_engine
+from cdp import BASE, Checks, open_page, run_parts, wait_engine
 
 check = Checks()
 WIN = '[...PL.app.figures.wins.values()].pop()'
 INSP = 'PL.app.figures.inspector'
+# The newest window drawn again: the texts it writes.
+TEXTS = (f'(() => {{ const w = {WIN}, P = CanvasRenderingContext2D.prototype, write = P.fillText, seen = []; '
+         'P.fillText = function (t, ...r) { seen.push(t); return write.call(this, t, ...r); }; '
+         'try { w.redraw(); } finally { P.fillText = write; } return seen; })()')
 # The Command Window writes in the next animation frame: write what is pending.
 OUTPUT = '(() => { const c = PL.app.cmd; if (c.pendingRuns && c.pendingRuns.length) { cancelAnimationFrame(c._raf); c._flush(); } return c.out.textContent; })()'
 
@@ -133,6 +141,10 @@ async def figures(page):
     few = await page.ev(f'{WIN}.renderer.frames.length')
     await window(page, "yyaxis right; plot(1:200000); set(gca, 'YTick', 1:200000);")
     check('a right y-axis whose YTick holds 200,000 values is drawn, as with ten', (await page.ev(f'{WIN}.renderer.frames.length'), stack(page)), (few, []))
+    n = await page.ev(f'{TEXTS}.length')
+    check('... each place\'s label once, not 200,000 on top of each other', 100 < n < 3000 or n, True)
+    await window(page, "plot(1:5000); names = repmat({''}, 1, 5000); names([1 2500 5000]) = {'first', 'middle', 'last'}; set(gca, 'XTick', 1:5000, 'XTickLabel', names);")
+    check('of many labels, most of them empty, those with a text are drawn', await page.ev(f"{TEXTS}.filter((t) => /first|middle|last/.test(t))"), ['first', 'middle', 'last'])
 
 
 async def controls(page):
@@ -159,6 +171,7 @@ async def controls(page):
 
 
 async def dialogs(page):
+    await command(page, "s = cellstr(num2str((1:200000)'));")
     stack(page)
     await page.ev("PL.app.runCommand(\"[k, ok] = listdlg('ListString', s);\"); 1")
     n = await until(page, "document.querySelector('.pl-dialog select') && document.querySelector('.pl-dialog select').options.length", 30)
@@ -197,7 +210,6 @@ async def zkey(page, redo=False):
 
 
 async def editor(page):
-    await page.call('Emulation.setFocusEmulationEnabled', {'enabled': True}, session=page.sid)
     await command(page, "cd /home/user; fid = fopen('bigcomment.m', 'w'); fprintf(fid, 'x = %d;\\n', 1:200000); fclose(fid); edit bigcomment.m")
     await until(page, f"PL.app.current && PL.app.current.key === '/home/user/bigcomment.m' && {ED}.value.length > 1000000", 30)
     stack(page)
@@ -249,20 +261,24 @@ async def editor(page):
     await command(page, 'delete bigcomment.m')
 
 
-async def main():
-    page = await open_page(f'{BASE}/pylab.html')
+PARTS = {'figures': figures, 'controls': controls, 'dialogs': dialogs, 'editor': editor}
+
+
+async def part(name):
+    page = await open_page(f'{BASE}/pylab.html', own=True)
     try:
-        check('the engine starts', await wait_engine(page), 'ready')
-        await figures(page)
-        await controls(page)
-        await dialogs(page)
-        await editor(page)
+        if not check(f'{name}: the engine starts', await wait_engine(page), 'ready'):
+            return
+        # (as if each tab were the one in front)
+        await page.call('Emulation.setFocusEmulationEnabled', {'enabled': True}, session=page.sid)
+        t = time.time()
+        await PARTS[name](page)
         await command(page, 'close all; clear')
-        check('no script errors', stack(page), [])
+        print(f'--    {name}, {time.time() - t:.0f} s')
+        check(f'{name}: no script errors', stack(page), [])
     finally:
         await page.close()
-    return check.done()
 
 
 if __name__ == '__main__':
-    sys.exit(asyncio.run(main()))
+    sys.exit(asyncio.run(run_parts(PARTS, check, part)))

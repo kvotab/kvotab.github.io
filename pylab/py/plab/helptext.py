@@ -3106,7 +3106,9 @@ profile: The time spent in each function and line of programs.
     profile viewer
     p = profile('info')
     s = profile('status')
-    * profile on starts afresh, resume goes on adding. viewer (or report) shows each function's calls, total and self time and its slowest lines, as links. Built-in functions are counted in the lines that call them. Programs run slower while profiled.
+    profile report
+    * profile on starts afresh, resume goes on adding. viewer opens the Profiler: each function's calls, total time and that of its own lines, and the lines of the one chosen; report writes them in the Command Window, with the slowest lines as links. Built-in functions are counted in the lines that call them. Programs run slower while profiled.
+    * Run and Time in the EDITOR tab does all of it for the file in the Editor.
 exit: Stop the program; the page itself is closed with its browser tab.
     exit
 quit: Stop the program; the page itself is closed with its browser tab.
@@ -3508,12 +3510,15 @@ readtable: A table from a delimited text file or a spreadsheet.
     T = readtable(filename)
     T = readtable(filename, opts)
     T = readtable(filename, 'Delimiter', d, 'NumHeaderLines', n)
+    T = readtable(filename, 'DecimalSeparator', ',')
     T = readtable(filename, 'ReadVariableNames', false)
     T = readtable(filename, 'ReadRowNames', true)
     T = readtable(filename, 'Sheet', sheet)
     T = readtable(filename, 'TextType', 'string')
     T = readtable(filename, 'VariableNamingRule', 'preserve')
-    * Text files (.csv, .txt, .dat) and .xlsx spreadsheets. The first row names the variables; each column becomes numbers, datetimes or text.
+    T = readtable(filename, 'Range', 'B2:D20')
+    * Text files (.csv, .txt, .dat) and .xlsx spreadsheets. The first row names the variables, unless it is numbers alone; each column becomes numbers, datetimes or text.
+    * What stands between the columns is found from the file, and so are lines over the columns and numbers written 3,14 (in a file whose columns are apart by semicolons, tabs or blanks); the options say it where the file could be read in two ways.
 writetable: A table written to a delimited text file or a spreadsheet.
     writetable(T, filename)
     writetable(T, filename, 'Delimiter', d)
@@ -3686,7 +3691,10 @@ textread: Read a file by applying a format again and again, over line ends; one 
     * Options: delimiter, whitespace, headerlines, commentstyle ('matlab', 'shell', 'c', 'c++') and emptyvalue.
 readmatrix: A numeric matrix from a text file of delimited numbers.
     A = readmatrix(filename)
-    A = readmatrix(filename, 'NumHeaderLines', n)
+    A = readmatrix(filename, 'Delimiter', d, 'NumHeaderLines', n)
+    A = readmatrix(filename, 'DecimalSeparator', ',')
+    A = readmatrix(filename, 'Sheet', sheet, 'Range', 'B2:D20')
+    * A text file or an .xlsx spreadsheet, taken apart as readtable does it; a cell that is no number is NaN.
 writematrix: Write a matrix to a delimited text file.
     writematrix(A, filename)
     writematrix(A, filename, 'Delimiter', delim)
@@ -3701,8 +3709,11 @@ dlmread: A numeric matrix from a delimited file (older; readmatrix is preferred)
 dlmwrite: Write a matrix to a delimited file (older; writematrix is preferred).
     dlmwrite(filename, M)
     dlmwrite(filename, M, delimiter)
-readcell: A cell array of the values in a delimited text file, numbers and text.
+readcell: A cell array of the values in a delimited text file or a spreadsheet, numbers and text.
     C = readcell(filename)
+    C = readcell(filename, 'Delimiter', d, 'NumHeaderLines', n)
+    C = readcell(filename, 'Sheet', sheet)
+    * Every line, those over the columns too. What stands between the columns and a decimal comma are found as readtable finds them.
 writecell: Write a cell array of numbers and text to a delimited file.
     writecell(C, filename)
 load: Load variables from a MAT-file, or a matrix from a text file.
@@ -4246,7 +4257,7 @@ title: The title of the axes.
     title(text)
     title(text, 'Name', value)
     t = title(...)
-    * Text is drawn with a small TeX subset: ^{} and _{} for super- and subscripts, \alpha and the other Greek letters, \pm, \circ, \infty.
+    * Text is drawn with a small TeX subset: ^{} and _{} for super- and subscripts, \alpha and the other Greek letters, \pm, \circ, \infty; \bf, \it, \color{red} and \fontsize{14} for what comes after them, up to the end of the braces they stand in. The Interpreter 'none' leaves it as written.
 subtitle: A subtitle under the title of the axes.
     subtitle(text)
 sgtitle: A title over a grid of subplots.
@@ -4330,8 +4341,9 @@ drawnow: Draw the figures now (while a long program runs), and run the callbacks
     drawnow limitrate
     drawnow nocallbacks
     * pause, uiwait and waitfor run waiting callbacks too.
-snapnow: Draw the figures now, as drawnow does (there is no publishing to take a picture for).
+snapnow: Draw the figures now; in a program being published, put a picture of them in its page.
     snapnow
+    * While publish runs a program, the figures as they are at that moment go into the page, where the output has come to. Elsewhere it does what drawnow does.
 refresh: Accepted, with no effect: figures redraw by themselves.
     refresh
 shg: Accepted, with no effect.
@@ -6343,16 +6355,41 @@ dbstack: The functions running now, the innermost first.
     [ST, I] = dbstack
     dbstack('-completenames')
     * Each with its line, as links. ST has file, name and line.
+dbcont: The program stopped in the debugger goes on.
+    dbcont
+    * To the next breakpoint, or to its end. It is for the K>> prompt, like dbstep, dbquit, dbup and dbdown; the buttons of the EDITOR tab do the same.
+dbstep: The next line of the program stopped in the debugger.
+    dbstep
+    dbstep n
+    dbstep in
+    dbstep out
+    * One line, or n of them; in: into the function the line calls; out: to the end of this function. A breakpoint on the way stops it there.
+dbquit: The program stopped in the debugger ends there.
+    dbquit
+    dbquit all
+    * A program run at K>> can stop in its turn: dbquit ends that one, and all every one that is stopped.
+dbup: K>> works in the workspace of the function that called this one.
+    dbup
+    * The Workspace shows its variables and the Editor its line. dbdown goes back; the list in the EDITOR tab goes to any of them.
+dbdown: Back from dbup, towards the function the program has stopped in.
+    dbdown
 checkcode: What the code checker finds in program files.
     checkcode(filename)
     info = checkcode(filename)
     info = checkcode(filename, '-id')
     s = checkcode(filename, '-string')
     checkcode({file1, file2})
-    * Syntax errors; in functions, values assigned but never used, inputs never used, outputs never set, and output not suppressed by a semicolon; and a function named unlike its file. Each message has its line and columns; info has message, line and column (and id).
+    * Syntax errors; names that nothing sets and no function has; code that is never reached; texts compared with ==; functions of the file that nothing calls; in functions, values assigned but never used, inputs never used, outputs never set, and output not suppressed by a semicolon; and a function named unlike its file. Each message has its line and columns; info has message, line and column (and id). The Editor marks the same in the text.
 mlint: The code checker (checkcode).
     mlint(filename)
     info = mlint(filename)
+publish: A program run section by section and written as a page to read.
+    publish(file)
+    publish(file, Name, Value, ...)
+    doc = publish(...)
+    * The page (html/NAME.html in the program's folder) has the script's sections in order: the title after %%, the comment under it as text, the code, what it printed and the figures it drew. It is one HTML file with its pictures in it, and opens in a tab; Print there saves it as a PDF.
+    * In the comment, a blank line parts paragraphs; lines starting with * or # are lists; lines set in by two more blanks stand as they are, by three as code. *bold*, _italic_, |code|, <https://address text> and <<picture.png>> are marked so, and formulas in TeX as $x^2$, or $$x^2$$ on a line of its own.
+    * Options: 'outputDir', 'showCode' and 'evalCode' (true or false), 'codeToEvaluate' (for a function: the call to run) and 'maxOutputLines'. An error is put in the page, which ends there. The program runs in the workspace, as run does.
 clipboard: Text to and from the system's clipboard.
     clipboard('copy', data)
     str = clipboard('paste')
