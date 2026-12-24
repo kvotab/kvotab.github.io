@@ -37,6 +37,7 @@
 
 .f31-resize {
   cursor: col-resize;
+  touch-action: none; /* (else a finger that drags it is taken to scroll, and the drag ends) */
   display: flex;
   align-items: stretch;
   justify-content: center;
@@ -46,6 +47,7 @@
 }
 .f31-resize::after { content: ''; width: 3px; border-radius: 2px; transition: background 0.15s; }
 .f31-resize:hover::after, .f31-resize.active::after { background: var(--color-kvot-accent); }
+@media (pointer: coarse) { .f31-resize::before { content: ''; position: absolute; inset: 48px -8px 0; } } /* room for a finger, under the row of tabs */
 
 /* ---- a folding section -------------------------------------------------- */
 .f31-sec { margin: 0 0 4px; }

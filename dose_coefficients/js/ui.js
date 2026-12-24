@@ -150,6 +150,12 @@ function setupResize() {
   const end = () => { if (from === null) return; from = null; handle.classList.remove('active'); done(); };
   handle.addEventListener('pointerup', end);
   handle.addEventListener('pointercancel', end);
+  // To the browser a short drag by a finger is a tap as well, and the tap goes to the nearest thing that
+  // can be pressed, such as a button beside the edge. So a finger that has moved does not tap.
+  let at = null, moved = 0; // where the finger was put down, and how far from there it has been
+  handle.addEventListener('pointerdown', (ev) => { at = [ev.clientX, ev.clientY]; moved = 0; });
+  handle.addEventListener('pointermove', (ev) => { if (at) moved = Math.max(moved, Math.hypot(ev.clientX - at[0], ev.clientY - at[1])); });
+  handle.addEventListener('touchend', (ev) => { if (moved > 3 && ev.cancelable) ev.preventDefault(); });
   handle.addEventListener('dblclick', reset);
   handle.addEventListener('keydown', (e) => {
     const by = { ArrowLeft: -20, ArrowRight: 20, Enter: 0 }[e.key];

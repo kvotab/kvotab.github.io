@@ -41,6 +41,7 @@
 
 .rtm-resize {
   cursor: col-resize;
+  touch-action: none; /* (else a finger that drags it is taken to scroll, and the drag ends) */
   display: flex;
   align-items: stretch;
   justify-content: center;
@@ -57,6 +58,7 @@
   transition: background 0.15s;
 }
 .rtm-resize:hover::after, .rtm-resize.active::after { background: var(--color-kvot-accent); }
+@media (pointer: coarse) { .rtm-resize::before { content: ''; position: absolute; inset: 48px -8px 0; } } /* room for a finger, under the row of tabs */
 
 /* ---- a folding section -------------------------------------------------- */
 .rtm-sec { margin: 0 0 4px; }
@@ -243,8 +245,10 @@
   more still; its top margin is less by the 6 px of the bar above it, which a
   column adds where the flow of a block let the two margins overlap.
 */
-.rtm-foot-resize { flex: 0 0 0; height: 0; position: relative; z-index: 2; outline: none; }
+.rtm-foot-resize { flex: 0 0 0; height: 0; position: relative; z-index: 2; outline: none; touch-action: none; }
 .rtm-foot-resize::before { content: ''; position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: row-resize; }
+/* More room for a finger, but not on a phone, where many a swipe through the list above begins here. */
+@media (pointer: coarse) and (min-width: 861px) { .rtm-foot-resize::before { top: -12px; height: 20px; } }
 .rtm-foot-resize::after {
   content: '';
   position: absolute;

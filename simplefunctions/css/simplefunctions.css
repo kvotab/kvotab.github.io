@@ -36,6 +36,7 @@
 
 .sf-resize {
   cursor: col-resize;
+  touch-action: none; /* (else a finger that drags it is taken to scroll, and the drag ends) */
   display: flex;
   align-items: stretch;
   justify-content: center;
@@ -45,6 +46,7 @@
 }
 .sf-resize::after { content: ''; width: 3px; border-radius: 2px; transition: background 0.15s; }
 .sf-resize:hover::after, .sf-resize.active::after { background: var(--color-kvot-accent); }
+@media (pointer: coarse) { .sf-resize::before { content: ''; position: absolute; inset: 48px -8px 0; } } /* room for a finger, under the row of tabs */
 
 /* ---- a folding section -------------------------------------------------- */
 .sf-sec { margin: 0 0 4px; }

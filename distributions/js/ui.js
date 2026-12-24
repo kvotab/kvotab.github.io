@@ -1599,6 +1599,7 @@ function setupResize() {
   if (state.sideWidth) apply(state.sideWidth);
   let start = null;
   handle.addEventListener('pointerdown', (ev) => {
+    if (ev.button) return;
     start = { x: ev.clientX, w: $('dsSide').getBoundingClientRect().width };
     handle.setPointerCapture(ev.pointerId);
     handle.classList.add('active');
@@ -1612,6 +1613,12 @@ function setupResize() {
   const end = () => { if (start) { start = null; handle.classList.remove('active'); saveSoon(); window.dispatchEvent(new Event('resize')); } };
   handle.addEventListener('pointerup', end);
   handle.addEventListener('pointercancel', end);
+  // To the browser a short drag by a finger is a tap as well, and the tap goes to the nearest thing that
+  // can be pressed, such as a button beside the edge. So a finger that has moved does not tap.
+  let at = null, moved = 0; // where the finger was put down, and how far from there it has been
+  handle.addEventListener('pointerdown', (ev) => { at = [ev.clientX, ev.clientY]; moved = 0; });
+  handle.addEventListener('pointermove', (ev) => { if (at) moved = Math.max(moved, Math.hypot(ev.clientX - at[0], ev.clientY - at[1])); });
+  handle.addEventListener('touchend', (ev) => { if (moved > 3 && ev.cancelable) ev.preventDefault(); });
   handle.addEventListener('keydown', (ev) => {
     if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
     ev.preventDefault();

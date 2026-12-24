@@ -211,34 +211,47 @@
     }
   }
 
+  /**
+   * To the browser a short drag by a finger is a tap as well, and the tap goes to the
+   * nearest thing that can be pressed, such as the Run button under the lower edge.
+   * So a finger that has moved an edge does not tap.
+   */
+  function dragIsNoTap(handle) {
+    let at = null, moved = 0; // where the finger was put down, and how far from there it has been
+    handle.addEventListener('pointerdown', (ev) => { at = [ev.clientX, ev.clientY]; moved = 0; });
+    handle.addEventListener('pointermove', (ev) => { if (at) moved = Math.max(moved, Math.hypot(ev.clientX - at[0], ev.clientY - at[1])); });
+    handle.addEventListener('touchend', (ev) => { if (moved > 3 && ev.cancelable) ev.preventDefault(); });
+  }
+
   function initSideResize() {
     const handle = $('rtmResize');
     const root = document.querySelector('.rtm');
     if (state.sideWidth) root.style.setProperty('--rtm-side-width', `${state.sideWidth}px`);
-    let dragging = false;
+    let from = null; // while it is dragged: the panel's width, less where the pointer is
     handle.addEventListener('pointerdown', (ev) => {
-      dragging = true;
+      if (ev.button) return;
+      from = $('rtmSide').getBoundingClientRect().width - ev.clientX;
       handle.classList.add('active');
       // A pointer of the page's own making, as a test's, has nothing to capture.
       try { handle.setPointerCapture(ev.pointerId); } catch (e) { /* moves still reach the handle */ }
     });
     handle.addEventListener('pointermove', (ev) => {
-      if (!dragging) return;
-      const left = root.getBoundingClientRect().left;
-      const w = Math.max(260, Math.min(640, ev.clientX - left));
+      if (from === null) return;
+      const w = Math.max(260, Math.min(640, from + ev.clientX));
       state.sideWidth = Math.round(w);
       root.style.setProperty('--rtm-side-width', `${state.sideWidth}px`);
       resize();
     });
     const end = () => {
-      if (!dragging) return;
-      dragging = false;
+      if (from === null) return;
+      from = null;
       handle.classList.remove('active');
       saveState();
       resize();
     };
     handle.addEventListener('pointerup', end);
     handle.addEventListener('pointercancel', end);
+    dragIsNoTap(handle);
     // A double click gives the panel its own width back. Bound here: the page's
     // actions are delegated for click, change, input and keys, not dblclick.
     handle.addEventListener('dblclick', resetWidth);
@@ -315,6 +328,7 @@
     };
     handle.addEventListener('pointerup', end);
     handle.addEventListener('pointercancel', end);
+    dragIsNoTap(handle);
     handle.addEventListener('dblclick', () => { setFootHeight(null); saveState(); });
     handle.addEventListener('keydown', (ev) => {
       const by = { ArrowUp: FOOT_STEP, ArrowDown: -FOOT_STEP }[ev.key];

@@ -1518,19 +1518,29 @@
     const handle = $('ecResize');
     const root = document.querySelector('.ec');
     if (state.sideWidth) root.style.setProperty('--ec-side-width', `${state.sideWidth}px`);
-    let dragging = false;
-    handle.addEventListener('pointerdown', (ev) => { dragging = true; handle.classList.add('active'); handle.setPointerCapture(ev.pointerId); });
+    let from = null; // while it is dragged: the panel's width, less where the pointer is
+    handle.addEventListener('pointerdown', (ev) => {
+      if (ev.button) return;
+      from = $('ecSide').getBoundingClientRect().width - ev.clientX;
+      handle.classList.add('active');
+      handle.setPointerCapture(ev.pointerId);
+    });
     handle.addEventListener('pointermove', (ev) => {
-      if (!dragging) return;
-      const left = root.getBoundingClientRect().left;
-      const w = Math.max(260, Math.min(680, ev.clientX - left));
+      if (from === null) return;
+      const w = Math.max(260, Math.min(680, from + ev.clientX));
       state.sideWidth = Math.round(w);
       root.style.setProperty('--ec-side-width', `${state.sideWidth}px`);
       resizePlots();
     });
-    const end = () => { if (!dragging) return; dragging = false; handle.classList.remove('active'); saveState(); resizePlots(); };
+    const end = () => { if (from === null) return; from = null; handle.classList.remove('active'); saveState(); resizePlots(); };
     handle.addEventListener('pointerup', end);
     handle.addEventListener('pointercancel', end);
+    // To the browser a short drag by a finger is a tap as well, and the tap goes to the nearest thing that
+    // can be pressed, such as a button beside the edge. So a finger that has moved does not tap.
+    let at = null, moved = 0; // where the finger was put down, and how far from there it has been
+    handle.addEventListener('pointerdown', (ev) => { at = [ev.clientX, ev.clientY]; moved = 0; });
+    handle.addEventListener('pointermove', (ev) => { if (at) moved = Math.max(moved, Math.hypot(ev.clientX - at[0], ev.clientY - at[1])); });
+    handle.addEventListener('touchend', (ev) => { if (moved > 3 && ev.cancelable) ev.preventDefault(); });
     handle.addEventListener('dblclick', () => {
       state.sideWidth = DEFAULT_WIDTH;
       root.style.setProperty('--ec-side-width', `${DEFAULT_WIDTH}px`);

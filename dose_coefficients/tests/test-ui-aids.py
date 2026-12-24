@@ -1198,7 +1198,9 @@ async def part_coef(p):
     p.check('the workbook has a sheet for each table and one that says what they are of', [name.endswith('.xlsx') and 'Cs-137' in name, list(book)], [True, ['Coefficients', 'What e is made of', 'About']])
     flat = [c for r in book['Coefficients'] for c in r if isinstance(c, float)]
     p.check('its numbers are the calculation’s own, to more figures than the CSV file has', all(any(near(c, v, 6e-6) for c in flat) for v in e) and any(near(c, e[0], 6e-6) and float(f'{c:.5e}') != c for c in flat), True)
-    p.check('its last sheet says of them what the CSV file does, with the link', [{r[0]: r[1] for r in book['About']} == about, about.get('Link')], [True, 'https://kvotab.se/dose_coefficients.html' + CS])
+    said = {r[0]: r[1] for r in book['About']}
+    when = [bool(re.match(r'\d{4}-\d\d-\d\d \d\d:\d\d UTC, ', d.pop('Calculated', ''))) for d in (said, about)]  # (the minute may have changed between the two files)
+    p.check('its last sheet says of them what the CSV file does, with the link', [said == about, when, about.get('Link')], [True, [True, True], 'https://kvotab.se/dose_coefficients.html' + CS])
     look = looks(data)
     off = [(sheet, k) for sheet in ('Coefficients', 'What e is made of') for i, r in enumerate(book[sheet]) for j, v in enumerate(r) if isinstance(v, float) and look[sheet][0][k := f'{chr(65 + j)}{i + 1}'] != shown_as(v)]
     p.check('a number is shown to three figures, or with a power of ten and the page’s digits', [len(flat) > 100, off[:3]], [True, []])

@@ -41,6 +41,7 @@
 
 .ec-resize {
   cursor: col-resize;
+  touch-action: none; /* (else a finger that drags it is taken to scroll, and the drag ends) */
   display: flex;
   align-items: stretch;
   justify-content: center;
@@ -50,6 +51,7 @@
 }
 .ec-resize::after { content: ''; width: 3px; border-radius: 2px; transition: background 0.15s; }
 .ec-resize:hover::after, .ec-resize.active::after { background: var(--color-kvot-accent); }
+@media (pointer: coarse) { .ec-resize::before { content: ''; position: absolute; inset: 48px -8px 0; } } /* room for a finger, under the row of tabs */
 
 /* ---- a folding section -------------------------------------------------- */
 /* The heading line: the title, a count and the section's (i) at the right. */

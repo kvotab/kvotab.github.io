@@ -46,10 +46,12 @@
 .ds-side-foot { flex: 0 0 auto; padding: 7px 14px 9px; border-top: 1px solid var(--border-color); background: var(--bg-secondary); }
 .ds-status { min-height: 1.45em; font-size: 12px; line-height: 1.45; color: var(--text-secondary); overflow-wrap: anywhere; }
 .ds-status.error { color: var(--accent-text); }
-.ds-resize { cursor: col-resize; display: flex; align-items: stretch; justify-content: center; position: relative; z-index: 1; }
+/* touch-action: none, else a finger that drags the edge is taken to scroll, and the drag ends */
+.ds-resize { cursor: col-resize; touch-action: none; display: flex; align-items: stretch; justify-content: center; position: relative; z-index: 1; }
 .ds-resize::after { content: ''; width: 3px; border-radius: 2px; transition: background 0.15s; }
 .ds-resize:hover::after, .ds-resize.active::after, .ds-resize:focus-visible::after { background: var(--color-kvot-accent); }
 .ds-resize:focus-visible { outline: none; }
+@media (pointer: coarse) { .ds-resize::before { content: ''; position: absolute; inset: 48px -8px 0; } } /* room for a finger, under the row of tabs */
 
 /* a folding section of the column */
 .ds-sec { margin: 0 0 4px; }
