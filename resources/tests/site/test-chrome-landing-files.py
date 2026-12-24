@@ -211,7 +211,7 @@ HANDED = [
     ('ensdf', 'ensdf.003', ROOT / 'ensdf/tests/fixture/ensdf.003', 'ensdf.003: '),
     ('dose_coefficients', 'ensdf.003', ROOT / 'ensdf/tests/fixture/ensdf.003', 'ensdf.003'),
     ('canister_inventory', 'packed.json', '{"C-1": {"packing_date": "2045-01-01", "fuel_elements": {}}}', 'packed.json'),
-    ('skb_qa_summary', 'case.toml', 'title = "x"\n', '1 TOML file(s) read'),
+    ('skb_qa_summary', 'case.toml', 'title = "x"\n', '1 TOML file read'),
     ('skbref', 'report.docx', ROOT / 'zoterify/tests/fixtures/fixture.docx', 'report.docx'),
     ('zoterify', 'report.docx', ROOT / 'zoterify/tests/fixtures/fixture.docx', 'report.docx is open.'),
     ('arsredovisning', 'bok.se', BOOKS, 'Exempel AB'),

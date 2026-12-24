@@ -204,9 +204,14 @@ const isSpace = (c) => c === 32 || c === 9 || c === 10 || c === 13;
   after that one is, so the rest of each row is not looked at. `onRow`
   returning false ends the reading, which is how a header is read without
   inflating the rows under it.
+
+  A row can be worth more columns than were asked for, once a few of them are
+  known: `onRow` is also given `more(wanted)`, which reads the same row again
+  for other columns. It is good only until `onRow` returns.
 */
 export async function readRows(zip, part, sst, onRow, wanted = null) {
-  let buf = '', rowNumber = 0;
+  let buf = '', rowNumber = 0, from = 0, to = 0;
+  const more = (others) => parseCells(buf, from, to, sst, others), none = () => [];
   for await (const chunk of partText(zip, part)) {
     buf += chunk;
     let at = 0;
@@ -224,14 +229,15 @@ export async function readRows(zip, part, sst, onRow, wanted = null) {
         /* <row r="6"/>: a row with nothing in it. */
         rowNumber = rowAttr(buf, s, tagEnd, rowNumber);
         at = tagEnd + 1;
-        if (onRow(rowNumber, []) === false) return;
+        if (onRow(rowNumber, [], none) === false) return;
         continue;
       }
       const e = buf.indexOf('</row>', tagEnd);
       if (e < 0) { at = s; break; }
       rowNumber = rowAttr(buf, s, tagEnd, rowNumber);
       at = e + 6;
-      if (onRow(rowNumber, parseCells(buf, tagEnd + 1, e, sst, wanted)) === false) return;
+      from = tagEnd + 1; to = e;
+      if (onRow(rowNumber, parseCells(buf, from, to, sst, wanted), more) === false) return;
     }
     buf = buf.slice(at);
   }

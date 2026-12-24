@@ -4,16 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SKB QC Summary — kvot ab</title>
-  <meta name="description" content="How far the QC review of the input data has come: the review columns of the source workbooks, the input sets traced back to them, and the calculation cases that read them, with filters, a list of the files that match, and CSV export. Everything is processed locally in the browser.">
+  <meta name="description" content="How far the QC review of the input data has come: the review columns of the source workbooks, the input sets traced back to them and checked against them, and the calculation cases that read them. Every parameter with its value and review, comparison with an earlier state, and Excel and CSV export. Everything is processed locally in the browser.">
   <link rel="canonical" href="https://kvotab.se/skb_qa_summary.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
   <meta property="og:title" content="SKB QC Summary — kvot ab">
-  <meta property="og:description" content="How far the QC review of the input data has come: the review columns of the source workbooks, the input sets traced back to them, and the calculation cases that read them, with filters, a list of the files that match, and CSV export. Everything is processed locally in the browser.">
+  <meta property="og:description" content="How far the QC review of the input data has come: the review columns of the source workbooks, the input sets traced back to them and checked against them, and the calculation cases that read them. Every parameter with its value and review, comparison with an earlier state, and Excel and CSV export. Everything is processed locally in the browser.">
   <meta property="og:url" content="https://kvotab.se/skb_qa_summary.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
-  <script src="./vendors/js/xlsx-0.20.3.full.min.js?v=20261009"></script>
   <script>
     // Set the theme before first paint so dark-mode visitors get no white flash.
     (function () {
@@ -28,7 +27,7 @@
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./skb_qa_summary/css/skb-qa-summary.css?v=20261124">
+  <link rel="stylesheet" href="./skb_qa_summary/css/skb-qa-summary.css?v=20261224">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
@@ -37,123 +36,160 @@
 <div class="content">
 <main><div id="app" class="qc">
   <div class="qc-head">
-    <div>
-      <h1 class="qc-title"><span class="kvot-fullwin-home"></span>QC summary <span class="kvot-info-slot" data-info-key="page"></span></h1>
-      <p class="qc-lead">How far the QC review of the input data has come: the review columns of the source workbooks, what each input set uses of them, and the calculation cases that read the sets.</p>
+    <h1 class="qc-title"><span class="kvot-fullwin-home"></span>QC summary <span class="kvot-info-slot" data-info-key="page"></span></h1>
+    <div id="file-info" class="qc-loaded"></div>
+    <div class="qc-head-actions">
+      <button type="button" class="btn small" id="again-btn" hidden>Read again</button>
+      <button type="button" class="btn small menu-btn" id="add-menu-btn" popovertarget="add-menu">Add</button>
+      <button type="button" class="btn small danger" id="reset-btn">Clear all</button>
     </div>
     <span class="kvot-fullwin"></span>
   </div>
+  <div popover id="add-menu" class="qc-menu" role="menu" aria-label="Add">
+    <button type="button" class="qc-menu-item" role="menuitem" id="add-folder-btn" data-hint="With all its subfolders">A folder…</button>
+    <button type="button" class="qc-menu-item" role="menuitem" id="add-files-btn" data-hint="Workbooks, TOML files and snapshots">Files…</button>
+    <button type="button" class="qc-menu-item" role="menuitem" id="add-snapshot-btn" data-hint="An earlier state, to compare with">A snapshot…</button>
+  </div>
+  <input type="file" id="file-input" accept=".xlsx,.xlsm,.xlsb,.xls,.toml,.json" multiple>
+  <input type="file" id="folder-input" webkitdirectory multiple>
+  <input type="file" id="snapshot-input" accept=".json" multiple>
+  <p class="qc-lead">How far the QC review of the input data has come: the review columns of the source workbooks, what each input set uses of them, and the calculation cases that read the sets.</p>
 
-  <section id="dropzone" role="button" tabindex="0" aria-label="Add workbooks, exports, TOML files or folders">
-    <input type="file" id="file-input" accept=".xlsx,.xlsm,.xlsb,.xls,.toml" multiple>
-    <input type="file" id="folder-input" webkitdirectory multiple>
+  <section id="dropzone" aria-label="Add files">
     <div class="dz-icon" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5V18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9.5a2 2 0 0 0-2-2h-7L10 5H5a2 2 0 0 0-2 2.5Z"/><path d="M12 11v6M9 14l3-3 3 3"/></svg></div>
     <div class="dz-label">Drop folders or files anywhere on this page</div>
     <div class="dz-sub">A folder is read with all its subfolders: drop the data folder, or its excel, qc and config folders. Nothing is uploaded, even where the browser's folder dialog speaks of uploading — the files are read in this browser.</div>
+    <div class="dz-actions"><button class="btn primary" id="folder-btn" type="button">Choose a folder</button><button class="btn" id="choose-btn" type="button">Choose files</button><button class="btn" id="example-btn" type="button">Try an example</button></div>
+    <p id="link-note" class="dz-note" hidden>The link that was opened is to a view of files like these. Add the same files, and it is shown.</p>
+    <div id="kept" class="qc-kept-list" hidden></div>
     <ul class="qc-kinds">
       <li><b>Source workbooks</b><span class="mono">excel/</span> — sheets with ID, QC reviewer, QC comment and QC status: the review itself.</li>
       <li><b>Input-set exports</b><span class="mono">qc/</span> — every value of an input set, with the workbook row it was read from.</li>
       <li><b>Calculation cases</b><span class="mono">config/</span> — the cases' TOML files, with link.toml and data.toml, which name the input sets a case reads.</li>
     </ul>
-    <div class="dz-actions"><button class="btn primary" id="folder-btn" type="button">Choose a folder</button><button class="btn" id="choose-btn" type="button">Choose files</button></div>
   </section>
 
-  <div id="status" role="status"><span id="status-text"></span><button type="button" class="btn" id="stop-btn" hidden>Stop</button><div id="status-progress" class="qc-progress-line" hidden><span></span></div><details id="status-files" hidden><summary>Show them</summary><ul></ul></details></div>
+  <div id="status" role="status">
+    <div class="status-line"><span id="status-text"></span><span id="status-actions"></span><button type="button" class="btn small" id="stop-btn" hidden>Stop</button><button type="button" class="qc-x" id="status-close" aria-label="Dismiss" title="Dismiss">×</button></div>
+    <div id="status-progress" class="qc-progress-line" hidden><span></span></div>
+    <details id="status-files" hidden><summary>Show them</summary><ul></ul></details>
+  </div>
 
-  <section id="workspace">
-    <div class="qc-loaded">
-      <div id="file-info" class="qc-loaded-text"></div>
-      <button type="button" class="btn small danger" id="reset-btn">Clear all</button>
-    </div>
-
-    <div class="qc-filters" role="search" aria-label="Filters">
-      <div class="qc-search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="id-search" type="search" placeholder="Search parameter ID" aria-label="Search parameter ID" autocomplete="off" spellcheck="false"></div>
+  <div id="workspace">
+    <div class="qc-filters" id="filters" role="search" aria-label="Filters">
+      <div class="qc-search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="id-search" type="search" placeholder="Search parameter ID" aria-label="Search" autocomplete="off" spellcheck="false" autocapitalize="off"><button type="button" id="search-where" aria-pressed="false" title="Look in the values, units, references, information, comments and names as well">All texts</button></div>
       <div id="facets" class="qc-facets"></div>
-      <label class="qc-toggle"><input type="checkbox" id="flagged-only"> Needing attention</label>
-      <label class="qc-toggle" id="changed-toggle" hidden><input type="checkbox" id="changed-only" disabled> Changed since snapshot</label>
       <span class="kvot-info-slot" data-info-key="filters"></span>
     </div>
     <div class="qc-active" id="active-filters" hidden></div>
-    <div id="facet-pop" class="qc-pop" popover role="dialog"></div>
+    <div id="facet-pop" class="qc-pop" popover role="dialog" tabindex="-1"></div>
     <div id="notes-pop" class="qc-pop qc-notes" popover role="dialog" aria-label="Workbooks without QC columns"></div>
+    <div id="columns-pop" class="qc-pop qc-columns" popover role="dialog" aria-label="Columns"></div>
 
-    <div class="qc-tabsbar">
-      <div class="qc-tabs" id="tabs" role="tablist" aria-label="Views">
-        <button type="button" class="qc-tab" role="tab" id="tab-btn-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true">Overview</button>
-        <button type="button" class="qc-tab" role="tab" id="tab-btn-files" data-tab="files" aria-controls="tab-files" aria-selected="false" tabindex="-1">Files <span class="qc-count" id="files-count"></span></button>
-        <button type="button" class="qc-tab" role="tab" id="tab-btn-rows" data-tab="rows" aria-controls="tab-rows" aria-selected="false" tabindex="-1">Data points <span class="qc-count" id="rows-count"></span></button>
-        <button type="button" class="qc-tab" role="tab" id="tab-btn-cases" data-tab="cases" aria-controls="tab-cases" aria-selected="false" tabindex="-1" hidden>Calculation cases <span class="qc-count" id="cases-count"></span></button>
-      </div>
-      <div class="qc-end">
-        <button type="button" class="btn small menu-btn" id="snapshot-menu-btn" popovertarget="snapshot-menu">Snapshot</button>
-        <button type="button" class="btn small menu-btn" id="export-menu-btn" popovertarget="export-menu">Export</button>
-      </div>
-    </div>
-    <div popover id="snapshot-menu" class="qc-menu" role="menu">
-      <button type="button" class="qc-menu-item" role="menuitem" id="snapshot-save-btn" data-hint="Every parameter's status and reviewers now, to a file">Save snapshot</button>
-      <button type="button" class="qc-menu-item" role="menuitem" id="snapshot-load-btn" data-hint="Show what has moved since a snapshot saved earlier">Compare with a snapshot…</button>
-      <div class="qc-menu-sep"></div>
-      <div style="padding:2px 10px 4px"><span class="kvot-info-slot" data-info-key="snapshot"></span></div>
-    </div>
-    <input type="file" id="snapshot-input" accept=".json" hidden>
-    <div popover id="export-menu" class="qc-menu" role="menu">
-      <button type="button" class="qc-menu-item" role="menuitem" id="export-btn" data-hint="The rows that match the filters (CSV)">Data points</button>
-      <button type="button" class="qc-menu-item" role="menuitem" id="export-params-btn" data-hint="One line per parameter that matches (CSV)">Parameters</button>
-      <button type="button" class="qc-menu-item" role="menuitem" id="export-files-btn" data-hint="The workbooks and input sets listed under Files (CSV)">Files</button>
-    </div>
-
-    <section id="tab-overview" class="qc-view" role="tabpanel" aria-labelledby="tab-btn-overview">
-      <div class="panel"><div class="panel-body">
-        <div class="qc-overview-head">
-          <span class="qc-hero" id="ok-percent">0 %</span><span class="qc-hero-label">of the parameters approved</span>
-          <span class="kvot-info-slot" data-info-key="status" style="margin-left:auto"></span>
-          <span class="qc-hero-note" id="status-note"></span>
+    <div class="qc-body"><div class="qc-main">
+      <div class="qc-tabsbar">
+        <div class="qc-tabs" id="tabs" role="tablist" aria-label="Views">
+          <button type="button" class="qc-tab" role="tab" id="tab-btn-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true">Overview</button>
+          <button type="button" class="qc-tab" role="tab" id="tab-btn-params" data-tab="params" aria-controls="tab-params" aria-selected="false" tabindex="-1">Parameters <span class="qc-count" id="params-count"></span></button>
+          <button type="button" class="qc-tab" role="tab" id="tab-btn-rows" data-tab="rows" aria-controls="tab-rows" aria-selected="false" tabindex="-1">Data points <span class="qc-count" id="rows-count"></span></button>
+          <button type="button" class="qc-tab" role="tab" id="tab-btn-files" data-tab="files" aria-controls="tab-files" aria-selected="false" tabindex="-1">Files <span class="qc-count" id="files-count"></span></button>
+          <button type="button" class="qc-tab" role="tab" id="tab-btn-cases" data-tab="cases" aria-controls="tab-cases" aria-selected="false" tabindex="-1" hidden>Calculation cases <span class="qc-count" id="cases-count"></span></button>
+          <button type="button" class="qc-tab" role="tab" id="tab-btn-compare" data-tab="compare" aria-controls="tab-compare" aria-selected="false" tabindex="-1" hidden>Compare <span class="qc-count" id="compare-count"></span></button>
         </div>
-        <div id="status-bar"></div>
-        <ul class="qc-legend" id="status-legend"></ul>
-      </div></div>
-      <div class="qc-tiles">
-        <div class="tile"><div class="tile-label">Parameters</div><div class="tile-value" id="count-ids">0</div><div class="tile-sub" id="count-rows-sub"></div></div>
-        <div class="tile"><div class="tile-label">Source workbooks</div><div class="tile-value" id="count-books">0</div><div class="tile-sub" id="count-sheets-sub"></div></div>
-        <div class="tile"><div class="tile-label">QC reviewers</div><div class="tile-value" id="count-reviewers">0</div><div class="tile-sub" id="count-comments-sub"></div></div>
-        <div class="tile attention"><div class="tile-label">Needing attention</div><div class="tile-value" id="count-flagged">0</div><div class="tile-sub" id="count-flagged-sub"></div></div>
-        <div class="tile" id="tile-sets" hidden><div class="tile-label">Input sets</div><div class="tile-value" id="count-sets">0</div><div class="tile-sub" id="count-sets-sub"></div></div>
+        <div class="qc-end"><button type="button" class="btn small menu-btn" id="export-menu-btn" popovertarget="export-menu">Export</button></div>
       </div>
-      <div class="grid-2">
-        <section class="panel"><div class="panel-head"><h2>By QC reviewer</h2><span class="panel-sub">parameters</span><span class="kvot-info-slot" data-info-key="reviewers"></span></div><div class="panel-body"><div id="reviewer-matrix"></div><p class="note">Choose a number to filter to it.</p></div></section>
-        <section class="panel"><div class="panel-head"><h2>Needing attention</h2><span class="kvot-info-slot" data-info-key="attention"></span></div><div class="panel-body" id="conflict-body"></div></section>
+      <div popover id="export-menu" class="qc-menu" role="menu" aria-label="Export">
+        <button type="button" class="qc-menu-item" role="menuitem" id="export-xlsx-btn" data-hint="A summary, the parameters, the files and what deserves a look">Excel workbook</button>
+        <button type="button" class="qc-menu-item" role="menuitem" id="export-work-btn" data-hint="A sheet for each reviewer with what is not approved (Excel)">Work list</button>
+        <div class="qc-menu-sep" role="separator"></div>
+        <button type="button" class="qc-menu-item" role="menuitem" id="export-params-btn" data-hint="A line for each parameter shown (CSV)">Parameters</button>
+        <button type="button" class="qc-menu-item" role="menuitem" id="export-btn" data-hint="A line for each row shown (CSV)">Data points</button>
+        <button type="button" class="qc-menu-item" role="menuitem" id="export-files-btn" data-hint="The workbooks and input sets listed under Files (CSV)">Files</button>
+        <button type="button" class="qc-menu-item" role="menuitem" id="export-stale-btn" data-hint="What the exports hold that their workbooks no longer say (CSV)">Values out of date</button>
+        <button type="button" class="qc-menu-item" role="menuitem" id="export-cases-btn" data-hint="Each case with its input and how far its QC has come (CSV)">Calculation cases</button>
+        <button type="button" class="qc-menu-item" role="menuitem" id="export-compare-btn" data-hint="">Comparison</button>
+        <div class="qc-menu-sep" role="separator"></div>
+        <button type="button" class="qc-menu-item" role="menuitem" id="export-print-btn" data-hint="The view as it stands, on paper or as PDF">Print</button>
+        <button type="button" class="qc-menu-item" role="menuitem" id="export-link-btn" data-hint="For somebody who has the same files">Copy a link to this view</button>
       </div>
-      <section class="panel" id="snapshot-panel" hidden><div class="panel-head"><h2>Movement since the snapshot</h2><span class="kvot-info-slot" data-info-key="snapshot"></span></div><div class="panel-body" id="snapshot-body"></div></section>
-    </section>
+      <p id="print-note"></p>
 
-    <section id="tab-files" class="qc-view" role="tabpanel" aria-labelledby="tab-btn-files" hidden>
-      <div id="books-section">
-        <div class="qc-section-head"><h2>Source workbooks</h2><span class="muted" id="books-info"></span><span class="kvot-info-slot" data-info-key="books"></span></div>
-        <div class="table-wrap"><table class="files-table"><thead id="books-head"></thead><tbody id="books-body"></tbody></table></div>
-      </div>
-      <div id="sets-section" hidden>
-        <div class="qc-section-head"><h2>Input sets</h2><span class="muted" id="sets-info"></span><span class="kvot-info-slot" data-info-key="sets"></span></div>
-        <div class="table-wrap"><table class="files-table"><thead id="sets-head"></thead><tbody id="sets-body"></tbody></table></div>
-        <p class="hidden-note" id="sets-hidden" hidden></p>
-      </div>
-    </section>
-
-    <section id="tab-rows" class="qc-view" role="tabpanel" aria-labelledby="tab-btn-rows" hidden>
-      <div class="qc-section-head"><h2>Data points</h2><span class="muted">one row per value, as it stands in its workbook</span><span class="kvot-info-slot" data-info-key="rowsview"></span></div>
-      <div class="table-wrap"><table><thead><tr><th class="folder">Folder</th><th>Workbook</th><th>Sheet</th><th class="num">Excel row</th><th>ID</th><th>QC reviewer</th><th>QC status</th><th>QC comment</th></tr></thead><tbody id="data-body"></tbody></table><div id="empty" class="empty" hidden>No data point matches the filters.</div></div>
-      <div class="table-foot"><span id="table-count"></span><span class="table-foot-actions"><button type="button" class="btn small" id="more-btn" hidden>Show more</button><button type="button" class="btn small" id="all-btn" hidden>Show all</button></span></div>
-    </section>
-
-    <section id="tab-cases" class="qc-view" role="tabpanel" aria-labelledby="tab-btn-cases" hidden>
-      <section id="cases" hidden>
-        <div class="qc-section-head"><h2>Calculation cases</h2><span id="cases-info" class="muted"></span><span class="kvot-info-slot" data-info-key="cases"></span></div>
-        <div id="cases-checks" class="cases-checks"></div>
-        <div class="table-wrap cases-wrap"><table class="cases-table"><thead><tr><th>Case</th><th>Description</th><th>Input</th><th>QC of its data</th><th>Repositories</th><th>Settings</th></tr></thead><tbody id="cases-body"></tbody></table></div>
-        <details class="config-more" id="sets-more"><summary>Input sets (link.toml)</summary><div class="table-wrap"><table><thead><tr><th>Input set</th><th>Built from</th><th>Data files</th><th>Used by</th><th>QC of its data</th></tr></thead><tbody id="link-sets-body"></tbody></table></div></details>
-        <details class="config-more" id="data-more"><summary>Data files (data.toml)</summary><div class="table-wrap"><table><thead><tr><th>Data file</th><th>Workbook</th><th>Sheets</th><th>Raw data</th><th>Other settings</th><th>Input sets</th><th>QC</th></tr></thead><tbody id="data-files-body"></tbody></table></div></details>
+      <section id="tab-overview" class="qc-view" role="tabpanel" aria-labelledby="tab-btn-overview">
+        <div class="panel"><div class="panel-body">
+          <div class="qc-overview-head">
+            <span class="qc-hero" id="ok-percent">0 %</span><span class="qc-hero-label">of the parameters approved</span>
+            <span class="kvot-info-slot" data-info-key="status"></span>
+            <span class="qc-hero-note" id="status-note"></span>
+          </div>
+          <div id="status-bar"></div>
+          <ul class="qc-legend" id="status-legend"></ul>
+        </div></div>
+        <div class="qc-tiles">
+          <button type="button" class="tile" data-go="params"><span class="tile-label">Parameters</span><span class="tile-value" id="count-ids">0</span><span class="tile-sub" id="count-rows-sub"></span></button>
+          <button type="button" class="tile" data-go="files:books"><span class="tile-label">Source workbooks</span><span class="tile-value" id="count-books">0</span><span class="tile-sub" id="count-sheets-sub"></span></button>
+          <button type="button" class="tile" data-go="matrix"><span class="tile-label">QC reviewers</span><span class="tile-value" id="count-reviewers">0</span><span class="tile-sub" id="count-comments-sub"></span></button>
+          <button type="button" class="tile" id="tile-flagged" data-go="attention"><span class="tile-label">Needing attention</span><span class="tile-value" id="count-flagged">0</span><span class="tile-sub" id="count-flagged-sub"></span></button>
+          <button type="button" class="tile" id="tile-sets" data-go="files:sets" hidden><span class="tile-label">Input sets</span><span class="tile-value" id="count-sets">0</span><span class="tile-sub" id="count-sets-sub"></span></button>
+        </div>
+        <section class="panel" id="movement" hidden><div class="panel-head"><h2 id="movement-title"></h2><span class="kvot-info-slot" data-info-key="compare"></span></div><div class="panel-body" id="movement-body"></div></section>
+        <div class="grid-2">
+          <section class="panel" id="matrix-panel"><div class="panel-head"><h2>Parameters</h2><select id="matrix-by" aria-label="Parameters by"></select><span class="kvot-info-slot" data-info-key="matrix"></span></div><div class="panel-body" id="matrix"></div></section>
+          <section class="panel"><div class="panel-head"><h2>What deserves a look</h2><span class="kvot-info-slot" data-info-key="attention"></span></div><div class="panel-body" id="looks"></div></section>
+        </div>
       </section>
-    </section>
-  </section>
+
+      <section id="tab-params" class="qc-view" role="tabpanel" aria-labelledby="tab-btn-params" hidden>
+        <div class="qc-section-head"><h2>Parameters</h2><span class="muted hint">an ID opens its value, review and reference</span><span class="qc-end"><button type="button" class="btn small menu-btn" id="columns-btn" popovertarget="columns-pop">Columns</button><span class="kvot-info-slot" data-info-key="params"></span></span></div>
+        <div class="table-wrap fit"><table class="params-table"><thead id="params-head"></thead><tbody id="params-body"></tbody></table><div id="params-empty" class="empty" hidden>No parameter matches the filters. <button type="button" class="link-btn" data-clear>Clear them</button></div></div>
+        <div class="table-foot"><span id="params-shown"></span><span class="table-foot-actions"><button type="button" class="btn small" id="params-more" hidden>Show more</button><button type="button" class="btn small" id="params-all" hidden>Show all</button></span></div>
+      </section>
+
+      <section id="tab-rows" class="qc-view" role="tabpanel" aria-labelledby="tab-btn-rows" hidden>
+        <div class="qc-section-head"><h2>Data points</h2><span class="muted hint">one row per value, as it stands in its workbook</span><span class="kvot-info-slot" data-info-key="rowsview"></span></div>
+        <div class="table-wrap fit"><table id="rows-table"><thead><tr><th scope="col" class="folder">Folder</th><th scope="col">Workbook</th><th scope="col">Sheet</th><th scope="col" class="num">Excel row</th><th scope="col">ID</th><th scope="col" class="num time">Time</th><th scope="col" class="num value">Value</th><th scope="col" class="unit">Unit</th><th scope="col">QC reviewer</th><th scope="col">QC status</th><th scope="col" class="comment">QC comment</th><th scope="col" class="reference">Reference</th></tr></thead><tbody id="data-body"></tbody></table><div id="rows-empty" class="empty" hidden>No data point matches the filters. <button type="button" class="link-btn" data-clear>Clear them</button></div></div>
+        <div class="table-foot"><span id="rows-shown"></span><span class="table-foot-actions"><button type="button" class="btn small" id="rows-more" hidden>Show more</button><button type="button" class="btn small" id="rows-all" hidden>Show all</button></span></div>
+      </section>
+
+      <section id="tab-files" class="qc-view" role="tabpanel" aria-labelledby="tab-btn-files" hidden>
+        <div class="qc-section-head"><h2 id="files-title">Files</h2><div id="files-parts" class="qc-parts" role="group" aria-label="Which files"><button type="button" data-part="books" aria-pressed="true">Source workbooks <span class="qc-count" id="books-n"></span></button><button type="button" data-part="sets" aria-pressed="false">Input sets <span class="qc-count" id="sets-n"></span></button></div><span class="muted" id="books-info"></span><span class="muted" id="sets-info"></span><span class="qc-end"><span class="kvot-info-slot" data-info-key="books"></span><span class="kvot-info-slot" data-info-key="sets"></span></span></div>
+        <div id="books-section">
+          <div class="table-wrap fit"><table class="files-table"><thead id="books-head"></thead><tbody id="books-body"></tbody></table></div>
+        </div>
+        <div id="sets-section" hidden>
+          <div class="table-wrap fit"><table class="files-table"><thead id="sets-head"></thead><tbody id="sets-body"></tbody></table></div>
+          <p class="hidden-note" id="sets-hidden" hidden></p>
+        </div>
+      </section>
+
+      <section id="tab-cases" class="qc-view" role="tabpanel" aria-labelledby="tab-btn-cases" hidden>
+        <section id="cases" hidden>
+          <div class="qc-section-head"><h2>Calculation cases</h2><span id="cases-info" class="muted"></span><span class="kvot-info-slot" data-info-key="cases"></span></div>
+          <div id="cases-checks" class="cases-checks"></div>
+          <div class="table-wrap cases-wrap"><table class="cases-table"><thead><tr><th scope="col">Case</th><th scope="col">Description</th><th scope="col">Input</th><th scope="col">QC of its data</th><th scope="col">Repositories</th><th scope="col">Settings</th></tr></thead><tbody id="cases-body"></tbody></table></div>
+          <details class="config-more" id="sets-more"><summary>Input sets (link.toml)</summary><div class="table-wrap"><table><thead><tr><th scope="col">Input set</th><th scope="col">Built from</th><th scope="col">Data files</th><th scope="col">Used by</th><th scope="col">QC of its data</th></tr></thead><tbody id="link-sets-body"></tbody></table></div></details>
+          <details class="config-more" id="data-more"><summary>Data files (data.toml)</summary><div class="table-wrap"><table><thead><tr><th scope="col">Data file</th><th scope="col">Workbook</th><th scope="col">Sheets</th><th scope="col">Raw data</th><th scope="col">Other settings</th><th scope="col">Input sets</th><th scope="col">QC</th></tr></thead><tbody id="data-files-body"></tbody></table></div></details>
+        </section>
+      </section>
+
+      <section id="tab-compare" class="qc-view" role="tabpanel" aria-labelledby="tab-btn-compare" hidden>
+        <div class="qc-section-head"><h2>Compare</h2><div id="compare-kinds" class="qc-parts" role="group" aria-label="What to compare"></div><span class="kvot-info-slot" data-info-key="compare"></span></div>
+        <div id="compare-states">
+          <p id="states-none" class="lead-note">A snapshot saves what every parameter says now, to a file. Add it here on a later visit, and the page shows what has changed since then.</p>
+          <div id="states-table" class="table-wrap" hidden><table class="states"><thead><tr><th scope="col">State</th><th scope="col" class="num">Parameters</th><th scope="col">Statuses</th><th scope="col" class="num">Approved</th><th scope="col"><span class="for-reader">Take away</span></th></tr></thead><tbody id="states-body"></tbody></table></div>
+          <div class="detail-actions"><button type="button" class="btn small" id="snapshot-save-btn">Save a snapshot</button><button type="button" class="btn small" id="snapshot-load-btn">Add a snapshot…</button></div>
+        </div>
+        <div id="compare-sides" class="compare-sides" hidden><label><span>First</span><select id="compare-a"></select></label><button type="button" class="btn small" id="compare-swap" aria-label="Change places" title="Change places">⇄</button><label><span>Second</span><select id="compare-b"></select></label></div>
+        <div id="compare-result" hidden>
+          <p id="compare-says" class="lead-note" role="status"></p>
+          <div id="compare-aspects" class="aspects" role="group" aria-label="Which differences"></div>
+          <div class="table-wrap" id="compare-table"><table class="compare-table"><thead><tr><th scope="col">ID</th><th scope="col">What differs</th><th scope="col">Workbook</th></tr></thead><tbody id="compare-body"></tbody></table></div>
+          <div class="table-foot"><span id="compare-shown"></span><span class="table-foot-actions"><button type="button" class="btn small" id="compare-more" hidden>Show more</button><button type="button" class="btn small" id="compare-all" hidden>Show all</button></span></div>
+          <div id="compare-extra"></div>
+        </div>
+      </section>
+    </div><aside id="card" class="qc-card" aria-labelledby="card-title" hidden></aside></div>
+  </div>
+  <div class="qc-veil" aria-hidden="true"><span>Drop to add</span></div>
 </div></main></div>
 
 <div id="kvotmap"></div>
@@ -171,6 +207,21 @@
     KVOT.renderFooter();
     KVOT.initMap('kvotmap');
   </script>
-<script src="./skb_qa_summary/js/skb-qa-summary.js?v=20261119"></script>
+<script src="./skb_qa_summary/js/skb-qa-sheet.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-base.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-model.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-compare.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-ui.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-keep.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-files.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-filters.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-views.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-cases.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-changes.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-card.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-export.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-help.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-example.js?v=20261224"></script>
+<script src="./skb_qa_summary/js/skb-qa-app.js?v=20261224"></script>
 </body>
 </html>

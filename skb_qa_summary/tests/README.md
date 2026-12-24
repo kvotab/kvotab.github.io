@@ -1,42 +1,51 @@
 # SKB QC Summary tests
 
-`test-ui.py` drives `skb_qa_summary.html` in headless Chrome over CDP and
-checks how workbooks get in: dropped or chosen one by one, or as whole
-folders. Every row records the folder its workbook came from. It also checks
-what the page makes of them: parameters and their flags, the filters, the
-Files view, the calculation cases and the input-set exports traced back to
-the source rows.
+Three tests run in Node and three drive `skb_qa_summary.html` in headless
+Chrome over its debugging port (CDP). Each prints a line for every check and
+exits 0 when all of them pass. Nothing but the scripts is checked in: every
+workbook is written anew for each run, with invented contents.
+
+| Test | What it checks |
+|---|---|
+| `test-config.mjs` | the rules that tie a calculation case to its workbooks (`js/skb-qa-config.mjs`) |
+| `test-xlsx-stream.mjs` | the streaming reader for `.xlsx` and `.xlsm` (`js/xlsx-stream.mjs`), and what is read out of a workbook (`js/skb-qa-read.mjs`, `js/skb-qa-sheet.js`) |
+| `test-model.mjs` | what the page makes of the rows: statuses, values and units compared, parameters and what is checked in them, exports traced and compared, input sets and cases, snapshots and differences (`js/skb-qa-base.js`, `-model.js`, `-compare.js`) |
+| `test-ui.py` | how files get in: folders and files dropped and chosen, the cases, the exports, stopped readings |
+| `test-ui-work.py` | what can be done with what was read, by mouse and keys, on the page's own example: numbers, filters, search, panel, steps back, comparisons, exports, paper, every window size |
+| `test-ui-again.py` | the same files again and files from elsewhere: Read again, folders of earlier visits, links to a view, snapshots, names with å, ä and ö written in either way, names and texts full of markup, the page opened from disk |
+
+    node skb_qa_summary/tests/test-config.mjs
+    node skb_qa_summary/tests/test-xlsx-stream.mjs
+    node skb_qa_summary/tests/test-model.mjs
 
     python3 resources/tests/serve.py 8765  # from the repository root
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-      --headless=new --remote-debugging-port=9222 --no-first-run \
+      --headless=new --mute-audio --remote-debugging-port=9222 --no-first-run \
       --user-data-dir=<a fresh directory> about:blank
     python3 skb_qa_summary/tests/test-ui.py
+    python3 skb_qa_summary/tests/test-ui-work.py
+    python3 skb_qa_summary/tests/test-ui-again.py
 
-`QC_HTTP_PORT` and `QC_CDP_PORT` choose other ports. The suite takes a few
-seconds and exits 0 when every check passes. It needs `openpyxl` and
-`websockets`.
+The page tests need `openpyxl` and `websockets`, and take a few seconds each.
+`QC_HTTP_PORT` and `QC_CDP_PORT` choose other ports. Each test has a browser
+context of its own, with its own storage, so all three can run at the same
+time against one Chrome. On a loaded machine `QC_WAIT=60` lets every wait last
+up to a minute instead of 20 seconds.
 
-`test-config.mjs` checks, in Node, the rules that tie a calculation case to its
-workbooks (`skb_qa_summary/js/skb-qa-config.mjs`). It parses small TOML texts with
-the page's own copy of smol-toml:
+`qcpage.py` is what the page tests share: the folders they read and the tab
+they drive.
 
-    node skb_qa_summary/tests/test-config.mjs
+## In Safari's engine
 
-`test-xlsx-stream.mjs` checks, in Node, the streaming reader the page reads
-`.xlsx` and `.xlsm` workbooks with (`skb_qa_summary/js/xlsx-stream.mjs`) and what
-it makes of a workbook (`skb_qa_summary/js/skb-qa-read.mjs`):
+`rb/tests/webkit.py` (macOS) answers in Chrome's place with WebKit, in windows
+that are not on the screen. The page tests run in it as they are:
 
-    node skb_qa_summary/tests/test-xlsx-stream.mjs
+    python3 rb/tests/webkit.py 9395
+    QC_CDP_PORT=9395 python3 skb_qa_summary/tests/test-ui.py
 
-It writes its workbooks itself, part by part and ZIP entry by ZIP entry, so
-that each case is exactly the XML it is about: shared and inline strings,
-rich text with phonetic runs, XML and `_xHHHH_` escapes, a formula's cached
-text, booleans and errors, cells without a reference, column AB, a sheet
-whose rows start at 3 and one whose header sits below empty rows, 30 000 rows
-deflated and stored (a row split where the inflater's chunk ends was once
-lost), and what is not a workbook. Node before 21 has no `deflate-raw`
-DecompressionStream; the test puts zlib in its place.
+What Chrome alone has is left out there: handles to folders and the folders of
+earlier visits, the accessibility tree, the paper and the page opened from
+disk. Safari itself, Firefox and a real phone are not driven by any test.
 
 ## Calculation cases
 
@@ -54,9 +63,11 @@ the calculation-case code applies when it builds the parameter files:
   data, which may stand in for the workbook: its workbook is looked for all
   the same, and only one without raw data lacks it when none is found.
 
-`test-config.mjs` checks these rules on their own: chains, loops, skips of
-names a set does not have, which copy of a workbook is taken, and the checks
-the page lists. A set or data file called `constructor` must stay a name.
+`test-config.mjs` checks these rules on their own, on small TOML texts parsed
+with the page's own copy of smol-toml: chains, loops, skips of names a set does
+not have, which copy of a workbook is taken, and the checks the page lists. A
+set or data file called `constructor` must stay a name.
+
 `test-ui.py` writes a configuration of three cases, with a broken TOML file
 beside them. It drops the config folder alone, then its Excel folder, and
 checks each case's input, the QC counted from its workbooks, the case filter
@@ -71,9 +82,8 @@ one, drop its config and excel folders on the page.
 
 An export is the workbook the calculation-case code writes for an input set
 (`<set>.h5`): one row per value, with the workbook, sheet and row it was read
-from in the columns `file`, `sheet` and `row`. The page reads only those
-columns, `id` and `time` and `linked_file`, in workers, and traces each value
-to its QC row once every workbook is read:
+from in the columns `file`, `sheet` and `row`. The page traces each value to
+its QC row once every workbook is read:
 
 - a source is matched by its path below the folder called `excel`, so an
   export made on another machine still finds `excel/base_case/x.xlsx`;
@@ -82,78 +92,100 @@ to its QC row once every workbook is read:
   the sheet's time series rather than its row; a value without a time on
   several rows is the row the export names, or the last, which the import
   kept;
-- the rest is counted by why: raw data (a source outside an `excel` folder,
-  or none), a workbook not read, a sheet without the QC columns, a row no
-  longer there. A workbook not read, or a row no longer there, makes the
-  export out of date.
+- raw data (a source outside an `excel` folder) have no row of their own, but
+  the workbooks may hold a register with a row for each delivery. A value is
+  then traced to its delivery's row, by the delivery's number in the path;
+- the rest is counted by why: raw data without such a row, no source, a
+  workbook not read, a sheet without the QC columns, a row no longer there.
 
-`test-ui.py` writes an Excel folder and a QC folder with one value of each
-kind, and a time series whose rows the export gives wrongly. It checks the
-counts and the rows traced, the Input set filter, the Files view under a
-reviewer filter, the export's sources when opened, the file list as CSV, and
-the same tracing with `window.Worker` taken away, which reads on the page.
+Then the value, time and distribution of the export are compared with the
+row's, to twelve digits. An export is out of date when one of them differs, when
+a workbook has not been read or when a row is no longer there. A whole series
+moved by one amount, in time or in value, and a unit that is another than the
+workbook's are told, but do not make the export out of date.
 
-## The fixture
+`test-model.mjs` has each of these rules on rows of its own. `test-ui.py`
+writes an Excel folder and a QC folder with one value of each kind and a time
+series whose rows the export gives wrongly, and checks the counts and the rows
+traced, the Input set filter, the Files view under a reviewer filter, the
+export's sources when opened and the file list as CSV; and the same tracing
+where there are no workers, where the browser refuses to start one, and where
+one breaks as it starts.
 
-Nothing is checked in. The suite builds its workbooks in a temporary folder
-with openpyxl, plus one `.xls` that it writes with the page's own SheetJS
-(openpyxl cannot write BIFF), and removes the folder afterwards. The tree
-holds, on purpose:
+## The folders of `test-ui.py`
+
+The tree holds, on purpose:
 
 - two workbooks called `params.xlsx` in two folders. They must count as two
   files, and the ID they share as two parameters, neither flagged for it: a
   variant's workbook gives its own value for an ID of the common one;
 - a parameter whose two rows disagree on status, under two reviewers, which
   must be flagged for both;
-- a `.xlsm`, an `.xls` and a sheet still headed QA rather than QC;
-- a sheet whose header is in row 3. Reading only the first row of each sheet
-  cannot see that header, so this sheet must be read in full, and its Excel
-  rows must come out as 4 and 5, not 2 and 3;
-- a data sheet before the QC sheet, so the sheet indices of the quick first
-  read and the full read must agree;
+- a `.xlsm`, an `.xls` (written with the page's own SheetJS, as openpyxl cannot
+  write BIFF) and a sheet still headed QA rather than QC;
+- a sheet whose header is in row 3: its rows must come out as Excel's 4 and 5,
+  from the page's own reader and from SheetJS;
+- a data sheet before the QC sheet;
 - what a real folder holds besides workbooks: an Excel `~$` owner file, a
   macOS `._` copy, a hidden folder with a valid QC workbook in it, and a text
   file. None of them may be read;
 - a workbook cut short (a plain text file will not do here: SheetJS reads text
   as a one-cell sheet), a folder with no workbook, and twelve small workbooks
-  for stopping a read part-way.
+  for stopping a reading part-way.
+
+## The example, and markup in names
+
+The example of the start page (`js/skb-qa-example.js`) has one of everything
+the page looks for, and its numbers in `test-ui-work.py` are worked out by hand
+from it. A change to the example needs them worked out again, not copied from
+the page.
+
+`test-ui-again.py` reads a folder whose own name, files, sheets, IDs, units,
+reviewers, comments, statuses and references are markup that would run a script,
+begin with `=`, or are words such as `constructor`. It opens every view, list,
+panel and hint, and looks for elements the markup made. The markup begins with
+`">`: without the quotation mark, a text put unescaped into an attribute would
+not show.
 
 ## How the browser is driven
 
 - **Folder drop**: `Input.dispatchDragEvent` with a directory path in
   `data.files`. The page gets a trusted drop whose item has a real
-  `FileSystemDirectoryEntry`, and walks it as it would a folder from Finder.
+  `FileSystemDirectoryEntry` and, in Chrome, a real handle.
 - **Folder picker**: `DOM.setFileInputFiles` with a directory path on the
-  `webkitdirectory` input. Every file arrives with its `webkitRelativePath`.
-- **Waiting for a read**: every read replaces the page's `queue` promise. The
-  suite keeps the old one, waits until it has been replaced (which proves the
-  read was queued), then awaits `queue` until it stops changing. Polling for
-  "nothing is being read" can return before the drop has been handled at all.
+  `webkitdirectory` input. Chrome lists a folder only for the tab in front and
+  calls the choice off for any other, so the test brings its tab in front and
+  chooses again when another test's came between. Chrome's own dialog, which
+  gives a handle, is stood in for by a folder of the browser's private storage.
+- **Waiting for a reading**: every reading replaces the page's `queue` promise.
+  The tests keep the old one, wait until it has been replaced (which proves
+  that the reading was queued), then await `queue` until it stops changing.
+  Polling for "nothing is being read" can return before the drop has been
+  handled at all.
 - **Stop and Clear all part-way**: a `MutationObserver` on the status line
   clicks the button as soon as "Reading 3 of 12" appears. The observer runs
   before the page reads the next workbook, so the result is the same on every
   run: three workbooks are kept on Stop, none on Clear all.
 - **Which chooser opened**: with `Page.setInterceptFileChooserDialog`, the
-  `Page.fileChooserOpened` event names the input by `backendNodeId`. Both
-  inputs sit inside the drop zone, so the click a button passes to its input
-  also reaches the zone. Taking that click once made "Choose a folder" open
-  the file chooser instead. The suite clicks and presses Enter on each button
-  and checks which input opened.
+  `Page.fileChooserOpened` event names the input by `backendNodeId`.
 - **An item with no entry** (a mail attachment, say) is a synthetic drop of a
   `File` made in the page. Chrome gives such an item no `webkitGetAsEntry()`,
-  so this reaches the branch that takes it as a file on its own.
-- **SheetJS**: the page loads its own copy from `vendors/js/`. The suite
-  checks that the loaded `XLSX.version` is the one in the file name, and that
-  it is 0.20.2 or later. Versions before 0.19.3 have a prototype-pollution
-  flaw (CVE-2023-30533) and versions before 0.20.2 a slow-regex flaw
-  (CVE-2024-22363), both triggered by crafted files. Reading whole folders
-  makes such a file more likely to reach the page.
-- **Filters**: the page's own `setFilter(key, values)` sets a list, as a
-  click in its popover does; `facetOptions(key)` and `facetCounts(key)` are
-  what the popover lists.
-- **Layout**: the page's width is compared with the window's at 1280 px, and
-  on a 375 × 548 phone with touch emulated, where the search field must be
-  16 px (iOS zooms into smaller ones and stays zoomed). In the dark theme,
-  each summary tile's number must contrast 4.5:1 or more with its tile.
-  Colours are read back through a canvas, because a `color-mix()` background
+  and Safari one that leads nowhere; both must be read as a file on its own.
+- **What the page saves**: the click on its download link is caught and the
+  file read from its address, so nothing is downloaded. Excel files are read
+  back with openpyxl.
+- **Every number**: `PRESS_ALL` in `test-ui-work.py` presses every number of a
+  view, under sixteen filters, and compares it with the parameters that are
+  then listed. It keeps the page from noting each step for Back, as Chrome
+  drops `pushState` calls beyond some 200 in ten seconds.
+- **SheetJS**: the tests check that the page loads its own copy from
+  `vendors/js/` only when a workbook needs it, that the loaded `XLSX.version`
+  is the one in the file name, and that it is 0.20.2 or later. Versions before
+  0.19.3 have a prototype-pollution flaw (CVE-2023-30533) and versions before
+  0.20.2 a slow-regex flaw (CVE-2024-22363), both triggered by crafted files.
+- **Layout**: at twelve window sizes, from 320 × 568 to a wide screen, no
+  sideways scroll, and every list and menu inside the window. On a phone,
+  fields must be 16 px (iOS zooms into smaller ones and stays zoomed). In the
+  dark theme, each tile's number must contrast 4.5:1 or more with its tile;
+  colours are read back through a canvas, because a `color-mix()` background
   computes to `color(srgb …)`, not `rgb()`.

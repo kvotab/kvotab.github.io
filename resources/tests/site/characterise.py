@@ -828,15 +828,15 @@ ${p('Styrelseledamot')}
 
     'skb_qa_summary.html': [
         ('qa.helpers', """(() => ({
-          privacyNote: (document.querySelector('.privacy') || {}).textContent,
+          privacyNote: (document.querySelector('.dz-sub') || {}).textContent,
           headerTitle: (document.querySelector('header .title') || {}).textContent,
-          filterIds: [...document.querySelectorAll('.field select, .field input')].map(e => e.id),
+          filters: typeof FACETS === 'undefined' ? null : FACETS.map(f => f.key),
           dropzone: !!document.getElementById('dropzone'),
           xlsx: typeof XLSX,
           workspaceHidden: (document.getElementById('workspace') || {}).className,
           normalize: typeof normalize === 'function' ? normalize('  OK  ') : null,
           esc: typeof esc === 'function' ? esc('<b>&x</b>') : null,
-          csvCell: typeof csvCell === 'function' ? csvCell('a"b') : null
+          csvText: typeof csvText === 'function' ? csvText([['a"b', 1]]) : null
         }))()"""),
     ],
 

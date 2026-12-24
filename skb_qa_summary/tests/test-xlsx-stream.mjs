@@ -191,10 +191,38 @@ async function readAll(blob) {
   check(byFile[''].values === 1 && !byFile[''].workbook && byFile[''].row.length === 0, 'a value with no source is counted, not kept', byFile['']);
   check(byFile['/raw/INVENTORY/inv.csv'].values === 1 && !byFile['/raw/INVENTORY/inv.csv'].workbook, 'raw data is counted, not kept');
   check(same([...xs.point], [0, 1]), 'a value with a time is marked as a time point', [...xs.point]);
-  check(R.transferables(r).length === 12, 'the typed arrays of an export are handed over, not copied');
+  check(R.transferables(r).length === 27 && R.transferables(r).every((x) => x instanceof ArrayBuffer), 'the typed arrays of an export are handed over, not copied: nine a source', R.transferables(r).length);
+  check(same([...xs.num], [1, 2]) && same([...xs.word], [-1, -1]) && Number.isNaN(xs.time[0]) && xs.time[1] === 100 && e.hasValue && !e.hasUnit && same([...xs.unit], [-1, -1]) && same([...xs.dist], [-1, -1]),
+    'and with each value kept its number and its time; without a unit column, no unit', xs);
   const lower = book([['Lower', `<row r="1"/><row r="2"></row><row r="3">${inl('A3', 'ID')}${inl('B3', 'QC reviewer')}${inl('C3', 'QC comment')}${inl('D3', 'QC status')}</row><row r="4">${inl('A4', 'p6')}${inl('B4', 'revA')}${inl('D4', 'OK-PSAR')}</row>`]]);
   const low = await R.readBook({ file: lower, path: 'low.xlsx', folder: '', name: 'low.xlsx' });
   check(low.sheets[0].kind === 'qc' && same(low.records.map((x) => [x.row, x.id]), [[4, 'p6']]), 'the header is the first row with something in it, below empty rows', low);
+}
+
+/* ---- readBook: what a row says beside its review ------------------------------------------------ */
+{
+  const letter = (i) => (i < 26 ? '' : String.fromCharCode(64 + Math.floor(i / 26))) + String.fromCharCode(65 + (i % 26));
+  const line = (r, cells) => `<row r="${r}">${cells.map((v, i) => (v === '' || v == null ? '' : typeof v === 'number' ? n(letter(i) + r, v) : typeof v === 'boolean' ? `<c r="${letter(i)}${r}" t="b"><v>${v ? 1 : 0}</v></c>` : inl(letter(i) + r, v))).join('')}</row>`;
+  const head = ['ID', 'Group', 'Informaion', 'Time', 'Value', 'Units', 'Type', 'Mean', 'Std', 'GM', 'GSD', 'Min', 'Max', 'PMin', 'PMax', 'References', 'Comments', 'QC reviewer', 'QC comment', 'QC status', 'Conversion factor', 'ID'];
+  const qc = [head, ['a', 'g1', 'what it is', 100, 0.5, ' m3/kg ', 'logn', '', '', 0.5, 2.5, 0.1, 3, 0.025, 0.975, 'Report 1', 'a remark', 'revA', 'PSAR', 'OK-PSAR', 86400, 'second'],
+    ['b', '', '', 0, true, '', '', '', '', '', '', '', '', '', '', ' ', '', '', '', 'Preliminary', '', ''],
+    ['c', '', '', '', 'text', '', 'const', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '']];
+  const r = await R.readBook({ file: book([['S', qc.map((c, k) => line(k + 1, c)).join('')]]), path: 'f/b.xlsx', folder: 'f', name: 'b.xlsx' });
+  const [a, b, c] = r.records;
+  check(a.value === 0.5 && a.time === 100 && a.unit === 'm3/kg' && a.type === 'logn' && a.group === 'g1' && a.information === 'what it is' && a.reference === 'Report 1' && a.note === 'a remark' && a.comment === 'PSAR',
+    'a row comes with its value, time, unit, type, group, information, reference and comment, under any of their headings', a);
+  check(same(a.dist, ['', '', 0.5, 2.5, 0.1, 3, 0.025, 0.975]) && same(a.rest, [86400, 'second']), 'with its distribution, and what stands under headings the page has no name for', [a.dist, a.rest]);
+  check(b.value === true && b.time === 0 && b.dist === null && b.rest === null && b.reference === '' && c.value === 'text' && c.time === '', 'a time of 0 is a time, TRUE a value, and a cell of spaces nothing', [b, c]);
+  check(same(r.sheets[0].rest, ['Conversion factor', 'ID']) && ['value', 'unit', 'time', 'reference', 'distribution'].every((x) => r.sheets[0].has.includes(x)), 'the sheet says which of them it has a column for', r.sheets[0]);
+
+  /* An export: a truncated lognormal value, a flag, a text and an empty cell. */
+  const out = [['id', 'time', 'value', 'unit', 'type', 'mean', 'std', 'gm', 'gsd', 'min', 'max', 'trmin', 'trmax', 'pmin', 'pmax', 'linked_file', 'file', 'sheet', 'row'],
+    ['s.a', '', 0.5, 'm3/kg', 'logn', '', '', 0.5, 2.5, '', '', 0.1, 3, 0.025, 0.975, 'l.h5', 'C:\\data\\excel\\x.xlsx', 's', 2], ['s.b', 0, true, '', 'const', '', '', '', '', '', '', '', '', '', '', 'l.h5', 'C:\\data\\excel\\x.xlsx', 's', '3'],
+    ['s.c', '', 'DSI', '', '', '', '', '', '', '', '', '', '', '', '', 'l.h5', 'C:\\data\\excel\\x.xlsx', 's', 4], ['s.d', '', '', '', '', '', '', '', '', '', '', '', '', '', '', 'l.h5', 'C:\\data\\excel\\x.xlsx', 's', 5]];
+  const e = (await R.readBook({ file: book([['Data', out.map((c2, k) => line(k + 1, c2)).join('')]]), path: 'q/e.xlsx', folder: 'q', name: 'e.xlsx' })).exports[0], x = e.sources[0], word = (i) => (i >= 0 ? e.textTable[i] : i);
+  check(x.file === 'C:/data/excel/x.xlsx' && x.workbook && same([...x.row], [2, 3, 4, 5]), 'an export made on Windows names its sources with the slashes the page looks for', x.file);
+  check(x.num[0] === 0.5 && same([...x.word].map(word), [-1, 'TRUE', 'DSI', -2]), 'a number is kept as one, any other value as its text, an empty cell as empty', [[...x.num], [...x.word].map(word)]);
+  check(word(x.dist[0]) === 'logn|||0.5|2.5|0.1|3|0.025|0.975' && x.dist[1] === -1 && word(x.unit[0]) === 'm3/kg', 'a distribution with its truncation as its min and max; a constant has none', [...x.dist].map(word));
 }
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

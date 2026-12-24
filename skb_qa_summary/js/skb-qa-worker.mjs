@@ -3,7 +3,7 @@
   folder of large exports does not hold the page up. One message per
   workbook: { id, book }, answered with { id, result } or { id, error }.
 */
-import { readBook, transferables } from './skb-qa-read.mjs?v=20261119';
+import { readBook, transferables } from './skb-qa-read.mjs?v=20261224';
 
 self.onmessage = async (ev) => {
   const { id, book } = ev.data;
