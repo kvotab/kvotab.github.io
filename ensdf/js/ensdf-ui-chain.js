@@ -2,9 +2,9 @@
    ENSDF.HTML, THE PAGE: THE DECAY-CHAIN VIEW
 
    The chain of the nuclide selected, or its parents, drawn (ensdf-chain.js)
-   with the notes under it and the table of its members; fitted to the view,
-   zoomed and dragged; the settings it is built and drawn by; and saved as
-   SVG, PNG and CSV. The map of the page's files is in ensdf-ui-core.js.
+   with the notes under it and the table of its members; the settings it is
+   built and drawn by; and saved as SVG, PNG and CSV. The map of the page's
+   files is in ensdf-ui-core.js.
    ========================================================================== */
 (function (ui) {
   'use strict';
@@ -13,6 +13,8 @@
   const {
     // ensdf-ui-core.js
     $, esc, state, saveState, nameHtml, nucLink, supHtml, nameOf, lifeOption, chainRows, showTip, hideTip, download, cell, savePng,
+    // ensdf-ui-zoom.js
+    backdrop, drawingZoom,
     // ensdf-ui-panel.js
     renderPanel,
   } = ui;
@@ -27,7 +29,7 @@
   function renderChainView() {
     const nameEl = $('nzChainTabName');
     const up = state.chainOpt.dir === 'up';
-    $('nzChainTabLabel').textContent = up ? 'Parents of' : 'Decay chain';
+    $('nzChainTabLabel').innerHTML = up ? 'Parents<span class="nz-tabof"> of</span>' : 'Decay chain';
     $('nzChainStateLabel').textContent = up ? 'Parents of' : 'Start from';
     if (!state.root || !state.idx || !state.chain) {
       nameEl.textContent = '';
@@ -48,7 +50,7 @@
     const stSel = $('nzChainState');
     if (nuc.s.length > 1) {
       /* An option cannot hold markup, so no superscripts at all: 234mPa, 4.5E9 y. */
-      stSel.innerHTML = nuc.s.map((s, i) => `<option value="${i}">${esc(C.name(r.z, r.a, i, nuc).text)}${i ? ` (${esc(s.e)} keV)` : ''} · ${esc(C.asciiText(s.st ? 'stable' : C.halfLifeShort(s)))}</option>`).join('');
+      stSel.innerHTML = nuc.s.map((s, i) => `<option value="${i}">${esc(C.name(r.z, r.a, i, nuc).text)}${i ? ` (${esc(DOM.energyText(s.e))} keV)` : ''} · ${esc(C.asciiText(s.st ? 'stable' : C.halfLifeShort(s)))}</option>`).join('');
       stSel.value = String(r.k);
       stSel.closest('label').hidden = false;
     } else {
@@ -71,7 +73,7 @@
         ui.invPointAt(n ? n.key : null);
       },
     });
-    fitChain(size, ch);
+    zoom.fit(size, size.root ? `${ch.up ? 'up' : 'down'}|${ch.root.key}|${state.chainOpt.style}` : '');
     ui.invBuckets();
     const notes = [];
     const rootName = supHtml(C.plainName(r.z, r.a, r.k, nuc));
@@ -106,195 +108,11 @@
     renderChainTable(ch);
   }
 
-  /* The colour a drawing stands on: the first background, going out from
-     it, that is not transparent. A series takes it for its own, so that it
-     has no edge in the chain view. */
-  function backdrop(el) {
-    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
-      const c = getComputedStyle(e).backgroundColor;
-      if (c && c !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(c)) return c;
-    }
-    return '';
-  }
-
-  /* A chain opens with the whole of it in view, as ⤢ shows it, and stays
-     so as the view changes size -- until the reader zooms it (zoomChain()),
-     and then it keeps that scale while the same chain is drawn again: a box
-     clicked, the theme switched, the window resized. Another start, the
-     other way or the other layout opens whole again. */
-  let fittedFor = '';
-  let chainScale = null;   // the scale zoomed to, or null while the whole chain is in view
-  function fitChain(size, ch) {
-    const svg = $('nzChainSvg');
-    const draw = svg.parentElement;
-    if (!size || !(draw.clientWidth > 2)) return;
-    const sig = ch ? `${ch.up ? 'up' : 'down'}|${ch.root.key}|${state.chainOpt.style}` : '';
-    const fresh = !!(size.root && ch && sig !== fittedFor);
-    if (fresh) chainScale = null;
-    const scale = chainScale || wholeChainScale(size);
-    svg.setAttribute('width', Math.round(size.width * scale));
-    svg.setAttribute('height', Math.round(size.height * scale));
-    /* A chain that is new -- not each time a box in it is clicked -- opens
-       from its top left. */
-    if (!fresh) return;
-    fittedFor = sig;
-    draw.scrollLeft = 0;
-    document.querySelector('.nz-chain-scroll').scrollTop = 0;
-  }
-
-  /* Zooming the chain, as the chart zooms: by the buttons on the chain's
-     bar, + and − and 0, or a pinch (the wheel with Ctrl, as browsers report
-     a pinch) about the pointer. A step is a quarter; the drawing goes from
-     a quarter of its size, or less where that is what shows all of it, to
-     four times. */
-  const CHAIN_ZOOM = 1.25;
-  const CHAIN_MAX = 4;
-
-  /* The scale at which the whole drawing -- of `size`, or as drawn -- is in
-     view, at most 125 %, where a small chain would be larger. The room is
-     the drawing's own box across (inside the scroll box's padding, or, for a
-     series, out to its edges) and the view under its top down. */
-  function wholeChainScale(size) {
-    const svg = $('nzChainSvg');
-    size = size || CH.drawnSize(svg);
-    if (!size) return 1;
-    const box = document.querySelector('.nz-chain-scroll');
-    const top = svg.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
-    return Math.max(0.01, Math.min(1.25, (svg.parentElement.clientWidth - 2) / size.width, (box.clientHeight - top - 2) / size.height));
-  }
-
-  function setChainScale(scale) {
-    const svg = $('nzChainSvg');
-    const size = CH.drawnSize(svg);
-    chainScale = scale;
-    svg.setAttribute('width', Math.round(size.width * scale));
-    svg.setAttribute('height', Math.round(size.height * scale));
-  }
-
-  /*
-    Zoom the drawing by `factor`, keeping the point under (x, y) -- client
-    coordinates; by default the middle of what is in view -- where it is.
-    The drawing scrolls across in its own box and down with the view, so
-    the two scroll positions are set apart.
-  */
-  function zoomChain(factor, x, y) {
-    const svg = $('nzChainSvg');
-    const size = CH.drawnSize(svg);
-    if (!size || !svg.firstChild || state.view !== 'chain') return;
-    const box = document.querySelector('.nz-chain-scroll');
-    const draw = svg.parentElement;
-    const r = svg.getBoundingClientRect(), b = box.getBoundingClientRect(), d = draw.getBoundingClientRect();
-    const cur = r.width / size.width;
-    if (!(cur > 0)) return;
-    if (x === undefined) {
-      x = (Math.max(r.left, d.left) + Math.min(r.right, d.right)) / 2;
-      y = (Math.max(r.top, b.top) + Math.min(r.bottom, b.bottom)) / 2;
-    }
-    const u = (x - r.left) / cur, v = (y - r.top) / cur;
-    const top = r.top - b.top + box.scrollTop;
-    setChainScale(Math.max(Math.min(0.25, wholeChainScale()), Math.min(CHAIN_MAX, (chainScale || cur) * factor)));
-    const now = +svg.getAttribute('width') / size.width;
-    draw.scrollLeft = u * now - (x - d.left);
-    box.scrollTop = top + v * now - (y - b.top);
-  }
-
-  /* The whole chain in view, from its top left, as it opened: it follows
-     the view's size again until the next zoom. */
-  function showWholeChain() {
-    const svg = $('nzChainSvg');
-    if (!svg.firstChild || state.view !== 'chain') return;
-    setChainScale(wholeChainScale());
-    chainScale = null;
-    svg.parentElement.scrollLeft = 0;
-    document.querySelector('.nz-chain-scroll').scrollTop = 0;
-  }
-
-  /* A drag moves the drawing, as on the chart: across in its own box and
-     down with the view, as the scroll bars move it. It takes the left
-     button pressed on the drawing, not on a scroll bar, and a move of a few
-     pixels, so that a click still picks a box; the click that ends a drag
-     picks none. A finger scrolls the boxes by itself. */
-  function setupChainDrag() {
-    const svg = $('nzChainSvg');
-    const draw = svg.parentElement;
-    const box = document.querySelector('.nz-chain-scroll');
-    let drag = null;
-    let dragged = false;
-    draw.addEventListener('pointerdown', (ev) => {
-      if (ev.pointerType !== 'mouse' || ev.button !== 0 || !svg.contains(ev.target)) return;
-      drag = { x: ev.clientX, y: ev.clientY, left: draw.scrollLeft, top: box.scrollTop, moved: false };
-    });
-    const end = () => {
-      if (!drag) return;
-      if (drag.moved) {
-        draw.classList.remove('panning');
-        dragged = true;
-        setTimeout(() => { dragged = false; });
-      }
-      drag = null;
-    };
-    draw.addEventListener('pointermove', (ev) => {
-      if (!drag) return;
-      /* The button was let go where the drawing did not hear it. */
-      if (!(ev.buttons & 1)) { end(); return; }
-      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
-      if (!drag.moved) {
-        if (Math.hypot(dx, dy) <= 4) return;
-        drag.moved = true;
-        draw.setPointerCapture(ev.pointerId);
-        draw.classList.add('panning');
-        hideTip();
-      }
-      draw.scrollLeft = drag.left - dx;
-      box.scrollTop = drag.top - dy;
-    });
-    draw.addEventListener('pointerup', end);
-    draw.addEventListener('pointercancel', end);
-    draw.addEventListener('click', (ev) => { if (dragged) ev.stopPropagation(); }, true);
-  }
-
-
-  /* The view's own ways of moving the drawing, set up once as the page
-     starts: refitted to the view, zoomed by keys and by a pinch, and
-     dragged. */
-  function setupChainView() {
-    /* Refit the chain when its container changes width. The scroll box is
-       observed, not the drawing's own box, whose size follows the drawing
-       and would set off a resize loop. */
-    let refit = 0;
-    new ResizeObserver(() => {
-      if (refit) return;
-      refit = requestAnimationFrame(() => {
-        refit = 0;
-        if (state.view !== 'chain' || !state.chain) return;
-        const size = CH.drawnSize($('nzChainSvg'));
-        if (size) fitChain(size);
-      });
-    }).observe(document.querySelector('.nz-chain-scroll'));
-    /* + and − zoom the chain and 0 shows all of it, as on the chart, from
-       anywhere in the chain view or from nowhere in particular -- not from a
-       field, and not with Ctrl or Cmd, which zoom the page. */
-    document.addEventListener('keydown', (ev) => {
-      if (state.view !== 'chain' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-      const t = ev.target;
-      if (t !== document.body && !(t.closest && t.closest('.nz-chainview'))) return;
-      if (t.matches && t.matches('input, select, textarea, [contenteditable]')) return;
-      const k = ev.key;
-      if (k === '+' || k === '=') zoomChain(CHAIN_ZOOM);
-      else if (k === '-' || k === '_') zoomChain(1 / CHAIN_ZOOM);
-      else if (k === '0') showWholeChain();
-      else return;
-      ev.preventDefault();
-    });
-    /* A pinch zooms the drawing about the pointer; the wheel alone scrolls. */
-    $('nzChainSvg').parentElement.addEventListener('wheel', (ev) => {
-      if (!ev.ctrlKey) return;
-      ev.preventDefault();
-      const dy = ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY;
-      zoomChain(Math.exp(-dy * 0.01), ev.clientX, ev.clientY);
-    }, { passive: false });
-    setupChainDrag();
-  }
+  /* The drawing in its view (ensdf-ui-zoom.js): a chain opens with the whole
+     of it in view, as ⤢ shows it. Another start, the other way or the other
+     layout is another drawing, and opens whole again. */
+  const zoom = drawingZoom({ view: 'chain', pane: document.querySelector('.nz-chainview'), scroll: document.querySelector('.nz-chainview .nz-chain-scroll'), svg: $('nzChainSvg') });
+  const setupChainView = () => zoom.setup();
 
   /* The chain settings sit beside the view tabs, and serve both views;
      whether the chart draws the chain is on the chart's own toolbar. */
@@ -355,7 +173,7 @@
     else if (n.kind === 'missing') line('Not in this database');
     else {
       line(n.st.st ? 'stable' : `T½ ${C.halfLifeText(n.st, true)}`);
-      if (n.k > 0) line(`${n.st.e} keV`);
+      if (n.k > 0) line(`${DOM.energyText(n.st.e)} keV`);
     }
     if (n !== state.chain.root) {
       line(state.chain.up ? `${CH.cumText(n)} of its decays reach ${CH.nodeName(state.chain.root)}` : `${CH.cumText(n)} of the decays pass through here`);
@@ -430,9 +248,9 @@
     'nz:minLife': (ev, el) => { state.chainOpt.life = el.value; rebuildChain(); saveState(); },
     'nz:chainDir': (ev, el) => setChainDir(el.value),
     'nz:chainStyle': (ev, el) => setChainStyle(el.value),
-    'nz:chainZoomIn': () => zoomChain(CHAIN_ZOOM),
-    'nz:chainZoomOut': () => zoomChain(1 / CHAIN_ZOOM),
-    'nz:chainWhole': () => showWholeChain(),
+    'nz:chainZoomIn': () => zoom.zoomIn(),
+    'nz:chainZoomOut': () => zoom.zoomOut(),
+    'nz:chainWhole': () => zoom.whole(),
     'nz:chainSvg': () => chainSvg(),
     'nz:chainPng': () => chainPng(),
     'nz:chainCsv': () => chainCsv(),

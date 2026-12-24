@@ -28,12 +28,18 @@
     $, esc, state, TABS, VIEWS, saveState, loadState, supHtml, statedModes, fmtDate, lifeOption, showTip, hideTip, download, cell,
     // ensdf-ui-panel.js
     renderPanel,
+    // ensdf-ui-radiation.js
+    renderRadiation, setupRadiation,
     // ensdf-ui-chain.js
     renderChainView, renderChainControls, setupChainView,
+    // ensdf-ui-scheme.js
+    renderScheme, setupScheme,
     // ensdf-ui-inventory.js
     renderInventory, setupInventory,
     // ensdf-ui-find.js
-    setupSearch, setupLines, renderLines,
+    setupSearch, setupLines, renderFind,
+    // ensdf-ui-lists.js
+    setupLists,
   } = ui;
 
   const C = KVOT_ENSDF_CORE;
@@ -84,10 +90,12 @@
       chart.setChain(null);
       renderPanel();
       renderChainView();
+      renderScheme();
     } else {
       renderPanel();
+      renderScheme();
     }
-    renderLines();
+    renderFind();
     saveState();
   }
 
@@ -192,6 +200,7 @@
     computeChain();
     renderPanel();
     renderChainView();
+    renderScheme();
     remember(how.from);
     saveState();
   }
@@ -335,12 +344,14 @@
     });
     document.querySelectorAll('[data-viewpane]').forEach((p) => { p.hidden = p.dataset.viewpane !== view; });
     $('nzChartTools').hidden = view !== 'chart';
-    /* The chain settings are not the By energy view's: faint and out of reach there (ensdf.css). */
+    /* The chain settings are the chart's and the chain's: faint and out of reach in the other views (ensdf.css). */
     const opts = document.querySelector('.nz-chainopts');
-    opts.classList.toggle('nz-away', view === 'lines');
-    opts.inert = view === 'lines';
+    const away = view !== 'chart' && view !== 'chain';
+    opts.classList.toggle('nz-away', away);
+    opts.inert = away;
     if (view === 'chart') chart.resize();
-    if (view === 'lines') renderLines();
+    if (view === 'scheme') renderScheme();
+    if (view === 'lines') renderFind();
   }
 
   /* The legend unfolded: as the reader left it, or by the room the chart has. */
@@ -397,7 +408,7 @@
     The chart draws faint whatever is not picked out. Three things pick out:
     the legend's classes that are held, by a press on each; the class under
     the pointer, for as long as it is there; and a set of nuclides found
-    elsewhere (the By energy view's). A nuclide is drawn in full where it is
+    elsewhere (the Find nuclides view's). A nuclide is drawn in full where it is
     in every one of those that is in use: of the classes held or pointed at,
     and among the nuclides found.
   */
@@ -610,13 +621,18 @@
     $('nzColour').value = state.colour;
     renderChainControls();
     setupSearch();
+    /* The (i) and its panel are the site's (kvot-info.js); each view adds its own topic. */
+    KvotInfo.setup({ onMore: () => { state.tab = 'about'; renderPanel(); saveState(); } });
+    setupRadiation();
     setupLines();
+    setupLists();
+    setupScheme();
     chart = KVOT_ENSDF_CHART.createChart($('nzChart'), {
       onSelect: (s) => select(s, { from: s.via === 'key' ? 'keys' : 'chart', centre: s.via !== 'chart' }),
       onHover: (n, x, y) => { if (n) showTip(chartTip(n), x, y); else hideTip(); },
     });
     chart.setMode(state.colour);
-    document.documentElement.addEventListener('kvot-theme-change', () => { renderLegend(); if (state.view === 'chain') renderChainView(); if (state.tab === 'inventory') renderInventory(); });
+    document.documentElement.addEventListener('kvot-theme-change', () => { renderLegend(); if (state.view === 'chain') renderChainView(); renderScheme(); if (state.tab === 'inventory') renderInventory(); if (state.tab === 'radiation') renderRadiation(); });
     setupInventory();
     setupResize();
     MENU.dropFiles($('nz'), 'dropping', openChosen);
@@ -761,6 +777,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    select, remember, computeChain, pickFromQuery, pickOnChart,
+    select, remember, computeChain, pickFromQuery, pickOnChart, setView,
   });
 }(EnsdfUI));

@@ -23,10 +23,10 @@ const { checkUiFiles, words } = require('../../resources/tests/ui-files.js');
   either a mistake -- something moved to another file and not taken from ui
   -- or new, and then added here.
 */
-const LANGUAGE = words(`Array Error Float64Array JSON Map Math NaN Number Object Promise Set String WeakMap
+const LANGUAGE = words(`Array Boolean Error Float64Array Infinity JSON Map Math NaN Number Object Promise Set String WeakMap
   decodeURIComponent undefined`);
-const BROWSER = words(`Blob Image ResizeObserver URL cancelAnimationFrame clearTimeout document getComputedStyle
-  history localStorage location performance queueMicrotask requestAnimationFrame setTimeout window`);
+const BROWSER = words(`Blob Image ResizeObserver URL Worker cancelAnimationFrame clearTimeout document getComputedStyle
+  history localStorage location navigator performance queueMicrotask requestAnimationFrame setTimeout window`);
 const OTHER_SCRIPTS = [
   ['resources/js/kvot-errors.js', 'reportFailure'],
   ['resources/js/kvot-errors.js', 'notifyUser'],
@@ -38,12 +38,18 @@ const OTHER_SCRIPTS = [
   ['ensdf/js/ensdf-core.js', 'KVOT_ENSDF_CORE'],
   ['ensdf/js/ensdf-suggest.js', 'KVOT_ENSDF_SUGGEST'],
   ['ensdf/js/ensdf-lines.js', 'KVOT_ENSDF_LINES'],
+  ['ensdf/js/ensdf-scheme.js', 'KVOT_ENSDF_SCHEME'],
+  ['ensdf/js/ensdf-cite.js', 'KVOT_ENSDF_CITE'],
+  ['ensdf/js/ensdf-select.js', 'KVOT_ENSDF_SELECT'],
   ['ensdf/js/ensdf-dom.js', 'KVOT_ENSDF_DOM'],
   ['ensdf/js/ensdf-chart.js', 'KVOT_ENSDF_CHART'],
   ['ensdf/js/ensdf-chain.js', 'KVOT_ENSDF_CHAIN'],
+  ['ensdf/js/ensdf-scheme-svg.js', 'KVOT_ENSDF_SCHEME_SVG'],
   ['ensdf/js/ensdf-inventory.js', 'KVOT_ENSDF_INVENTORY'],
+  ['ensdf/js/ensdf-spectrum.js', 'KVOT_ENSDF_SPECTRUM'],
   ['ensdf/js/ensdf-sources.js', 'KVOT_ENSDF_SOURCES'],
   ['ensdf/js/ensdf-menu.js', 'KVOT_ENSDF_MENU'],
+  ['resources/js/rndecaydata.js', 'decaydata'],
 ];
 
 checkUiFiles({

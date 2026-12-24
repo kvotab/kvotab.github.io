@@ -1,11 +1,11 @@
 /* ==========================================================================
    ENSDF.HTML
 
-   A toolbar, then the main area (the chart of nuclides, the decay-chain
-   chart, or the nuclides found by energy) beside a panel of tabs with a
-   drag handle between them. Colours
-   are the tokens in kvot.css, so the page follows the theme toggle; the few
-   below are the chart's own. Class prefix: nz-.
+   A toolbar, then the main area (the chart of nuclides, a decay chain, a
+   decay scheme, or the lists of nuclides found) beside a panel of tabs with
+   a drag handle between them. Colours are the tokens in kvot.css, so the
+   page follows the theme toggle; the few below are the chart's own. Class
+   prefix: nz-.
 
    The chart's cell colours are not here: they are drawn on a canvas, and
    live in ensdf-core.js (PALETTE) with the reasoning beside them. The
@@ -196,7 +196,7 @@
   /* No more for the panel than its edge allows (setPanelWidth in ensdf-ui.js): in a window made smaller it would cover the chart. */
   grid-template-columns: minmax(0, 1fr) 0 min(var(--nz-panel-width), max(330px, 100% - 360px));
 }
-.nz-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.nz-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; container: nzmain / inline-size; }
 /* Where the chain settings do not fit beside the tabs they go above them
    (wrap-reverse), so that the tabs always stand on the view they open. */
 .nz-views {
@@ -210,6 +210,7 @@
   background: var(--bg-secondary);
 }
 .nz-viewtabs { display: flex; gap: 2px; align-items: flex-end; }
+.nz-viewtabs button { flex: none; }
 /* The chain settings, beside the tabs because both views use them. */
 .nz-chainopts {
   display: inline-flex;
@@ -230,10 +231,10 @@
   font: 12px var(--font-sans);
 }
 .nz-chainopts select:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-/* Faint and out of reach in the By energy view, which they do not serve
-   (ensdf-ui.js makes them inert there): they keep their room, so that the
-   tabs do not move as the view changes. On a phone, where they stand over
-   the tabs and room is short, they go. */
+/* Faint and out of reach in the views they do not serve, the decay scheme
+   and Find nuclides (ensdf-ui.js makes them inert there): they keep their
+   room, so that the tabs do not move as the view changes. On a phone, where
+   they stand over the tabs and room is short, they go. */
 .nz-chainopts.nz-away { opacity: 0.4; }
 .nz-views [data-view], .nz-tabs button {
   padding: 6px 12px;
@@ -246,7 +247,11 @@
   cursor: pointer;
   white-space: nowrap;
 }
+.nz-views [data-view] { padding-left: 10px; padding-right: 10px; }
 .nz-views [data-view]:hover, .nz-tabs button:hover { color: var(--text-primary); }
+/* Beside the panel in a window 1280 px wide the four tabs and the settings
+   have one line to share: the settings' caption gives way to them. */
+@container nzmain (max-width: 880px) { .nz-chainopts-head { display: none; } }
 .nz-views [data-view].active, .nz-tabs button.active {
   background: var(--bg-primary);
   color: var(--text-primary);
@@ -257,9 +262,16 @@
 /* An open view tab has the colour of what lies under it: the chart's
    background, or the chain view's bar. */
 .nz-views [data-view="chart"].active { background: var(--nz-chart-bg); }
-.nz-views [data-view="chain"].active, .nz-views [data-view="lines"].active { background: var(--bg-surface); }
+.nz-views [data-view="chain"].active, .nz-views [data-view="scheme"].active, .nz-views [data-view="lines"].active { background: var(--bg-surface); }
 .nz-views [data-view]:focus-visible, .nz-tabs button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 .nz-tabname { font-weight: 600; color: var(--text-primary); }
+/* On a phone the four tabs share the width there is, and the chain's leaves
+   its nuclide out: the view names it too. */
+@container nzmain (max-width: 440px) {
+  .nz-tabname, .nz-tabof { display: none; }
+  .nz-viewtabs { flex: 1 1 100%; }
+  .nz-views .nz-viewtabs [data-view] { flex: 1 1 auto; padding-left: 4px; padding-right: 4px; }
+}
 /* Down the chart's right side, on the chart itself as map controls are: its
    toolbar at the top and the legend at the foot. On a short chart (a phone)
    the legend gives way and scrolls, rather than run up over the toolbar.
@@ -376,7 +388,7 @@
 /* ---- the foot of .nz-chart-side: what is picked out, and the legend ------ */
 .nz-chart-foot { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
 .nz-chart-foot > * { pointer-events: auto; }
-/* The nuclides picked out on the chart (the By energy view's), and the way back to all of them. */
+/* The nuclides picked out on the chart (the Find nuclides view's), and the way back to all of them. */
 .nz-picked {
   flex: none;
   box-sizing: border-box;
@@ -608,8 +620,49 @@ a.nz-nuc:hover { text-decoration: underline; }
 .nz-kind { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 10px; background: var(--bg-secondary); color: var(--text-secondary); }
 .nz-kind-adopted { background: color-mix(in srgb, var(--accent-success) 22%, transparent); color: var(--text-primary); }
 .nz-kind-decay { background: color-mix(in srgb, var(--color-kvot-bright) 35%, transparent); color: var(--text-primary); }
+/* A data set's row has two lines: its name over its references, where it was printed over when it was entered. */
+.nz-sets th, .nz-sets td { white-space: normal; }
+.nz-sets th { vertical-align: bottom; }
+.nz-sets td:first-child, .nz-sets td:last-child { white-space: nowrap; }
+.nz-sets td:nth-child(2) { width: 100%; overflow-wrap: anywhere; }
+.nz-sets .nz-link { text-align: left; text-decoration: none; }
+.nz-sets .nz-link:hover, .nz-sets .nz-link:focus-visible { text-decoration: underline; }
+.nz-sub { color: var(--text-muted); font-size: 11px; }
+.nz-cite-all { margin-top: 5px; }
+.nz-copy { white-space: nowrap; }
+.nz-elsewhere { margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.nz-elsewhere li { margin: 0 0 4px; }
 .nz-hist { margin: 0; padding-left: 18px; font-size: 12px; }
 .nz-hist li { margin: 0 0 4px; }
+/* The Radiation tab: a bar for what is drawn, the chart, what its colours are,
+   and a line for the ray picked; then the tables, with their order over them. */
+.nz-rad-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 6px; }
+.nz-rad-bar[hidden] { display: none; }
+.nz-rad-bar select { height: 26px; padding: 1px 4px; border: 1px solid var(--input-border); border-radius: 6px; font: 12px var(--font-sans); max-width: 100%; }
+.nz-rad-bar [hidden], .nz-pane-tools .nz-rad-pic[hidden] { display: none; }
+.nz-rad-bar .nz-btn[aria-pressed] { min-width: 7.4em; }
+.nz-pane-tools .kvot-info-slot { flex: none; }
+.nz-rad-lost { margin: 0 0 6px; padding: 6px 10px; border-left: 3px solid var(--accent-line); background: var(--bg-secondary); font-size: 12px; }
+.nz-rad-lost[hidden] { display: none; }
+.nz-rad-chart { margin: 0; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; }
+.nz-rad-chart[hidden] { display: none; }
+.nz-spec-svg { display: block; width: 100%; height: auto; -webkit-user-select: none; user-select: none; }
+/* A finger drawn across takes a part of the chart; up and down it scrolls the page. */
+.nz-spec-hit { cursor: crosshair; touch-action: pan-y; }
+.nz-rad-keys { display: flex; flex-wrap: wrap; gap: 3px; margin: 6px 0 0; }
+.nz-rad-keys:empty { display: none; }
+.nz-spec-key { display: inline-flex; gap: 5px; align-items: center; height: 22px; padding: 0 7px; border: 1px solid transparent; border-radius: 11px; background: none; color: var(--text-secondary); font: 11.5px var(--font-sans); cursor: pointer; }
+.nz-spec-key:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.nz-spec-key[aria-pressed="true"] { border-color: var(--nz-select); color: var(--text-primary); }
+.nz-spec-key:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.nz-spec-sw { flex: none; width: 13px; height: 3px; border-radius: 1px; }
+.nz-rad-line { min-height: 1.5em; margin: 5px 0 0; font-size: 12px; color: var(--text-secondary); }
+.nz-rad-line[hidden] { display: none; }
+.nz-rad-line b { color: var(--text-primary); }
+.nz-rad-sort { margin: 12px 0 0; }
+.nz-rad-sort[hidden] { display: none; }
+.nz-rad-notes { padding-left: 18px; }
+.nz-rad-notes li { margin-bottom: 4px; }
 .nz-rad { margin: 0 0 12px; }
 .nz-rad h4 { font-weight: 700; }
 .nz-sort { display: inline-flex; gap: 2px; align-items: center; font-size: 11px; color: var(--text-muted); }
@@ -617,8 +670,8 @@ a.nz-nuc:hover { text-decoration: underline; }
 .nz-sort button.active { border-color: var(--nz-select); color: var(--text-primary); }
 
 /* ---- the decay-chain view ------------------------------------------------ */
-.nz-chainview { display: flex; flex-direction: column; background: var(--bg-primary); }
-.nz-chainview[hidden] { display: none; }
+.nz-chainview, .nz-schemeview { display: flex; flex-direction: column; background: var(--bg-primary); }
+.nz-chainview[hidden], .nz-schemeview[hidden] { display: none; }
 .nz-chain-bar {
   flex: none;
   display: flex;
@@ -644,11 +697,29 @@ a.nz-nuc:hover { text-decoration: underline; }
 .nz-chain-draw .nz-node:focus-visible rect:first-child { stroke: var(--accent-line); stroke-width: 2; }
 /* The series: a circle keeps its fill and lights its outline. */
 .nz-chain-draw .nz-node:hover .nz-disc, .nz-chain-draw .nz-node:focus-visible .nz-disc { stroke: var(--accent-line); stroke-width: 2.5; }
+/* ---- the decay-scheme view ----------------------------------------------- */
+/* It has the chain view's bar, scroll box and drawing. Its own are the
+   decays a state has, each a button where there is more than one, and the
+   drawing's rays and levels, those not picked out faint while one is. */
+.nz-decays { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.nz-decay { color: var(--text-primary); font-size: 12px; white-space: nowrap; }
+button.nz-decay { height: 26px; padding: 0 10px; border: 1px solid var(--border-color); border-radius: 13px; background: var(--bg-primary); color: var(--text-secondary); font: 12px var(--font-sans); cursor: pointer; }
+button.nz-decay:hover { border-color: var(--accent-line); }
+button.nz-decay[aria-pressed="true"] { border-color: var(--nz-select); box-shadow: inset 0 0 0 1px var(--nz-select); color: var(--text-primary); }
+button.nz-decay:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.nz-scheme-tools { display: inline-flex; gap: 6px; align-items: center; }
+.nz-scheme-tools[hidden] { display: none; }
+.nz-chain-draw[hidden] { display: none; }
+#nzSchemeSvg .nz-ray, #nzSchemeSvg .nz-scheme-level { cursor: pointer; }
+#nzSchemeSvg.picking .nz-ray:not(.on) { opacity: 0.15; }
+#nzSchemeSvg.picking .nz-scheme-level:not(.on) { opacity: 0.4; }
+.nz-chain-draw.panning .nz-ray, .nz-chain-draw.panning .nz-scheme-level { cursor: grabbing; }
+.nz-scheme-name:hover, .nz-scheme-name:focus-visible { text-decoration: underline; }
 .nz-chain-note ul { margin: 0 0 10px; padding-left: 18px; color: var(--text-muted); font-size: 12px; }
 .nz-chain-tab { max-width: 900px; }
 .nz-chain-tab td { white-space: normal; }
 
-/* ---- nuclides by energy --------------------------------------------------- */
+/* ---- finding nuclides ----------------------------------------------------- */
 /* A bar that says what is looked for, with what can be done with what is
    found at its right end; a quieter row for which lines and nuclides count;
    then the list, which scrolls. */
@@ -674,8 +745,23 @@ a.nz-nuc:hover { text-decoration: underline; }
 }
 .nz-lines-bar input[type=text]:focus-visible, .nz-lines-opts select:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .nz-lines-bar input[aria-invalid] { border-color: var(--color-kvot-accent); box-shadow: 0 0 0 1px var(--color-kvot-accent); }
+/* What belongs to one of the ways to find a nuclide: its fields stand in the row by themselves. */
+.nz-find { display: contents; }
+.nz-linesview [data-find][hidden], .nz-lines-bar .nz-field[hidden], .nz-lines-opts .nz-field[hidden] { display: none; }
 .nz-lines-e { width: 15em; }
 .nz-lines-tol { width: 4.2em; }
+.nz-lives-t { width: 6.4em; }
+.nz-lines-opts .nz-lives-z {
+  box-sizing: border-box;
+  width: 14em;
+  height: 24px;
+  padding: 1px 6px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  font: 11px var(--font-sans);
+}
+.nz-lines-opts input:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.nz-lines-opts input[aria-invalid] { border-color: var(--color-kvot-accent); box-shadow: 0 0 0 1px var(--color-kvot-accent); }
 .nz-lines-tools { display: inline-flex; gap: 4px; align-items: center; }
 .nz-lines-tools[hidden] { display: none; }
 .nz-lines-opts {
@@ -707,6 +793,8 @@ a.nz-nuc:hover { text-decoration: underline; }
 .nz-lines-table tbody tr + tr td { border-top: 0; }
 .nz-lines-table tbody tr:not(:last-child) td { border-bottom: 0; }
 .nz-lines-nuc { font-weight: 600; }
+.nz-list-table { max-width: 760px; }
+.nz-list-table td.nz-wrap { white-space: normal; }
 /* A heading the list can be ordered by: a button, with a mark for the order in use. */
 .nz-th { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .nz-th:hover { color: var(--link-color); }
@@ -746,7 +834,8 @@ th[aria-sort="ascending"] .nz-th::after { border-bottom-color: currentColor; bor
   .nz-lines-e { width: 11em; }
   .nz-lines-empty { margin-top: 4vh; }
   /* Six columns on a screen 360 px wide: closer together, so that the intensities are not off its edge. */
-  .nz-lines-table th, .nz-lines-table td { padding-left: 2px; padding-right: 4px; }
+  .nz-lines-table th, .nz-lines-table td, .nz-list-table th, .nz-list-table td { padding-left: 2px; padding-right: 4px; }
+  .nz-list-table th { white-space: normal; vertical-align: bottom; }
   .nz-barright { flex-basis: 100%; }
   .nz-status { text-align: left; }
   .nz-body { display: flex; flex-direction: column; }
@@ -764,8 +853,8 @@ th[aria-sort="ascending"] .nz-th::after { border-bottom-color: currentColor; bor
 }
 @media (pointer: coarse) {
   /* A field under 16 px makes a phone's browser zoom the page in as it is tapped, and leave it so. */
-  .nz-search input, .nz-lines-bar input[type=text], .nz-lines-bar select, .nz-lines-opts .nz-field select { font-size: 16px; }
-  .nz-lines-bar select, .nz-lines-opts .nz-field select { height: 30px; }
+  .nz-search input, .nz-lines-bar input[type=text], .nz-lines-bar select, .nz-lines-opts .nz-field select, .nz-lines-opts .nz-lives-z { font-size: 16px; }
+  .nz-lines-bar select, .nz-lines-opts .nz-field select, .nz-lines-opts .nz-lives-z { height: 30px; }
   .nz-suggest li { padding-top: 7px; padding-bottom: 7px; }
   .nz-legend-item { padding-top: 3px; padding-bottom: 3px; }
   .nz-icon { width: 34px; height: 30px; }

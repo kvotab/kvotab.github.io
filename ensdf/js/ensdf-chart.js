@@ -26,6 +26,33 @@
   const GUTTER_BOTTOM = 20;
   const MIN_CELL = 2;
   const MAX_CELL = 140;
+  /* So many marked nuclides side by side are a patch that is seen without rings about them. */
+  const PATCH = 6;
+
+  /**
+   * Of the nuclides marked, a Set of z * 1000 + a, those a ring helps to
+   * find: alone, or a few together. Rings about hundreds that lie side by
+   * side would hide their colours, and the patch they make is seen anyway.
+   */
+  function scattered(ids) {
+    const out = new Set(), seen = new Set();
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const patch = [id];
+      for (let i = 0; i < patch.length; i++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dn = -1; dn <= 1; dn++) {
+            /* One more proton is one more nucleon as well. */
+            const next = patch[i] + dz * 1001 + dn;
+            if (ids.has(next) && !seen.has(next)) { seen.add(next); patch.push(next); }
+          }
+        }
+      }
+      if (patch.length <= PATCH) for (const p of patch) out.add(p);
+    }
+    return out;
+  }
 
   /**
    * @param {HTMLElement} host - positioned container; the canvas fills it
@@ -235,7 +262,8 @@
       if (st.chain) drawChain();
 
       /* The nuclides marked: a ring about each while the cells are too small
-         for a few of them to be found among the rest by their colour alone. */
+         for a few of them to be found among the rest by their colour alone.
+         A patch of many has none (scattered()). */
       if (st.marks && s < 16) {
         ctx.strokeStyle = st.ink;
         ctx.lineWidth = 1.5;
@@ -396,6 +424,8 @@
       ctx.textBaseline = 'alphabetic';
       for (let n = Math.ceil(worldN(GUTTER_LEFT)); n <= Math.floor(worldN(W)); n++) {
         if (n < 0 || n % step) continue;
+        /* One the edge would cut is left out: half of 170 reads as 17. */
+        if (px(n) + ctx.measureText(String(n)).width / 2 > W - 1) continue;
         ctx.fillText(String(n), px(n), H - 6);
       }
       /* Axis names in the corners the gutters leave free of numbers. */
@@ -557,7 +587,7 @@
       setChain(overlay) { st.chain = overlay; redraw(); },
       setHighlight(fn) { st.highlight = fn; redraw(); },
       /** Nuclides to ring while the chart is zoomed out: a Set of z * 1000 + a, or null for none. */
-      setMarks(ids) { st.marks = ids && ids.size ? ids : null; redraw(); },
+      setMarks(ids) { st.marks = ids && ids.size ? scattered(ids) : null; redraw(); },
       fit,
       zoom(f) { zoomAt(f, st.W / 2, st.H / 2); },
       centreOn,

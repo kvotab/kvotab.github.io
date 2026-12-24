@@ -3,13 +3,14 @@
 
    By its name: the search field, which reads a whole name (ensdf-core's
    parseQuery) and, while one is being typed, lists under it what the name
-   may come to (ensdf-suggest.js). And by what it gives off: the By energy
-   view, which takes the energies of gamma rays or alpha particles and
-   lists the nuclides that have a line at each of them (ensdf-lines.js),
-   from the lines of the database on show -- a file of its own for a release
-   on the site, gathered from the per-mass details for one that was opened.
-   The (i) on the view's bar is the site's (kvot-info.js). The map of the
-   page's files is in ensdf-ui-core.js.
+   may come to (ensdf-suggest.js). And by what it gives off, the first of
+   the ways of the Find nuclides view: it takes the energies of gamma rays
+   or alpha particles and lists the nuclides that have a line at each of
+   them (ensdf-lines.js), from the lines of the database on show -- a file
+   of its own for a release on the site, gathered from the per-mass details
+   for one that was opened. The view's other ways are ensdf-ui-lists.js's;
+   which of them is on show is kept here. The (i) on the view's bar is the
+   site's (kvot-info.js). The map of the page's files is in ensdf-ui-core.js.
    ========================================================================== */
 (function (ui) {
   'use strict';
@@ -19,7 +20,7 @@
     // ensdf-ui-core.js
     $, esc, state, saveState, supHtml, download, cell,
     // ensdf-ui-panel.js
-    renderPanel,
+    loadDetail,
   } = ui;
 
   const C = KVOT_ENSDF_CORE;
@@ -124,7 +125,29 @@
   }
 
   /* ---------------------------------------------------------------------
-     By energy: the lines of the database on show
+     The Find nuclides view: which of its ways is on show
+     --------------------------------------------------------------------- */
+  /* The parts of the bar, and of the row under it, that belong to the way chosen. */
+  function showFinder() {
+    document.querySelectorAll('.nz-linesview [data-find]').forEach((el) => { el.hidden = el.dataset.find !== state.finder; });
+    $('nzLinesKind').value = state.finder === 'lines' ? state.lines.kind : state.finder;
+    /* A list of nuclides that are only in another source has none to pick out, and puts it away. */
+    $('nzFoundOnChart').hidden = false;
+  }
+
+  /* The view shown, the way chosen, or the database changed under it. */
+  function renderFind() {
+    /* A search still under way was for what is no longer on show. */
+    job += 1;
+    clearTimeout(timer);
+    if (state.view !== 'lines') { found = null; return; }
+    if (state.finder === 'lines') { runLines(); return; }
+    found = null;
+    ui.renderList();
+  }
+
+  /* ---------------------------------------------------------------------
+     By the energy of a line: the lines of the database on show
      --------------------------------------------------------------------- */
   /* How many nuclides the list shows before it asks, and how many lines of one nuclide at one energy. */
   const GROUP_PAGE = 60;
@@ -164,7 +187,7 @@
        details in hand, and one without a mass number's has none to give. */
     const detailOf = async (a) => {
       for (let asked = 1; ; asked++) {
-        const d = await src.detail(a);
+        const d = await loadDetail(src, a);
         if (d || src.kind !== 'builtin') return d;
         if (asked >= 3) throw new Error(`the file of mass number ${a} did not arrive`);
       }
@@ -179,7 +202,7 @@
         if (stopped) return;
         details.push(d);
         done += 1;
-        if (src === state.source && state.view === 'lines' && !(done % 10)) say(esc(`Reading the lines of ${src.label}: ${done} of ${total} mass numbers…`));
+        if (src === state.source && state.view === 'lines' && state.finder === 'lines' && !(done % 10)) say(esc(`Reading the lines of ${src.label}: ${done} of ${total} mass numbers…`));
       }
     };
     await Promise.all([one(), one(), one(), one(), one(), one()]);
@@ -368,16 +391,10 @@
     ui.pickOnChart({ ids, text: `${plural(ids.size, 'nuclide', 'nuclides')} with ${askedText(found.opt)}${fewer}` });
   }
 
-  /* The view shown, or the database changed under it. */
-  function renderLines() {
-    if (state.view !== 'lines') { found = null; return; }
-    runLines();
-  }
-
   /* The settings as the state has them: once, as the page starts. */
   function setupLines() {
     const L = state.lines;
-    $('nzLinesKind').value = L.kind;
+    showFinder();
     $('nzLinesE').value = L.text;
     $('nzLinesTol').value = tolText(L.tol);
     $('nzLinesMinI').innerHTML = MIN_I.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
@@ -385,10 +402,19 @@
     $('nzLinesLife').innerHTML = LIVES.map((o) => `<option value="${esc(o.id)}">${esc(o.text)}</option>`).join('');
     $('nzLinesLife').value = lifeOf().id;
     kindWords();
-    KvotInfo.setup({
-      topics: { lines: LINES_TOPIC },
-      onMore: () => { state.tab = 'about'; renderPanel(); saveState(); },
-    });
+    KvotInfo.add({ lines: LINES_TOPIC });
+  }
+
+  /* An energy looked up from another part of the page: the view opened with it in the field. */
+  function lookUp(kind, e) {
+    const L = state.lines;
+    L.kind = kind === 'a' ? 'a' : 'g';
+    L.text = eText(e);
+    state.finder = 'lines';
+    showFinder();
+    $('nzLinesE').value = L.text;
+    kindWords();
+    ui.setView('lines');
   }
 
   /* The field's example follows the radiation looked for. */
@@ -398,7 +424,7 @@
 
   /* Names are written with a hyphen here: the panel is plain text, which has no superscripts. */
   const LINES_TOPIC = {
-    kicker: 'By energy',
+    kicker: 'Find nuclides',
     title: 'Nuclides by the energy of a line',
     lead: 'Type the energy of a γ ray or of an α particle, in keV, and the nuclides that give one off within the ± are listed, the strongest line first. It is the question a measured spectrum asks: which nuclide has a peak here?',
     sections: [
@@ -416,17 +442,26 @@
         'X-rays and annihilation radiation, which are not records in ENSDF.',
         'The γ rays of a data set that gives only relative intensities, and those filed under spontaneous fission, which are the γ rays of single fission fragments.',
         'A line whose intensity is given only as an upper limit.',
+        'The lines of a data set measured on two isomers together, or on a state that is not among those listed here.',
       ] },
       { heading: 'On chart and CSV', text: '**On chart** picks the nuclides found out on the chart of nuclides, the others drawn faint, until **Show all** in the box over the legend. **CSV** saves every line found, with the nuclide that gives it off.' },
     ],
-    more: { label: 'Nuclides by energy', id: 'nzHelpLines' },
+    more: { label: 'Finding nuclides', id: 'nzHelpLines' },
   };
 
   registerActions({
     'nz:searchKey': (ev) => searchKey(ev),
     'nz:searchInput': () => offer(),
     'nz:search': () => runSearch(),
-    'nz:linesKind': (ev, el) => { state.lines.kind = el.value === 'a' ? 'a' : 'g'; kindWords(); runLines(); saveState(); },
+    /* γ rays and α particles are two choices of one way; each of the others is one of its own. */
+    'nz:linesKind': (ev, el) => {
+      const lines = el.value === 'g' || el.value === 'a';
+      state.finder = lines ? 'lines' : el.value;
+      if (lines) { state.lines.kind = el.value; kindWords(); }
+      showFinder();
+      renderFind();
+      saveState();
+    },
     'nz:linesText': (ev, el) => { state.lines.text = el.value.slice(0, 200); runSoon(); saveState(); },
     'nz:linesTol': (ev, el) => {
       /* Text on its way to a number leaves the ± as it was. */
@@ -469,12 +504,12 @@
       state.tab = 'radiation';
       ui.select({ z: +el.dataset.z, a: +el.dataset.a, k: +el.dataset.k }, { from: 'panel' });
     },
-    'nz:linesOnChart': () => linesOnChart(),
-    'nz:linesCsv': () => { linesCsv(); },
+    'nz:foundOnChart': () => { if (state.finder === 'lines') linesOnChart(); else ui.listOnChart(); },
+    'nz:foundCsv': () => { if (state.finder === 'lines') linesCsv(); else ui.listCsv(); },
   });
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    setupSearch, setupLines, renderLines,
+    setupSearch, setupLines, renderFind, lookUp, LIVES, plural,
   });
 }(EnsdfUI));

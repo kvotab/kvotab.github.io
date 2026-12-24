@@ -65,9 +65,9 @@
   }
 
   /* Ticks for a linear axis, at 1, 2 or 5 times a power of ten. */
-  function linTicks(lo, hi) {
+  function linTicks(lo, hi, n = 5) {
     const span = hi - lo || 1;
-    const raw = span / 5;
+    const raw = span / n;
     const p = Math.pow(10, Math.floor(Math.log10(raw)));
     const step = [1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw) || raw;
     const out = [];
@@ -362,5 +362,5 @@
     };
   }
 
-  window.KVOT_ENSDF_INVENTORY = { createInventoryChart, lineStyle, numText };
+  window.KVOT_ENSDF_INVENTORY = { createInventoryChart, lineStyle, numText, logTicks, linTicks };
 })();

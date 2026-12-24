@@ -4,13 +4,20 @@
 test-find.js proves the rules (which nuclides have a line at an energy, what
 a name being typed may come to). This proves the page: what is typed with
 real keys and pressed with a real mouse, and what is then on the screen.
+test-select.js proves the rules of the two lists. The decay scheme, the
+Radiation tab and the Data sets tab are test-ui-decay.py's.
 
   search     the list under the search field while a name is typed: arrows,
              Enter, Escape, a click, the Find button, "/" from anywhere
-  energy     the By energy view: energies typed, the +-, intensity, half-life
-             with the lines a nuclide carries ("via"), the order of the list,
-             CSV, On chart, the (i), what is kept over a reload, a release
-             with no file of lines, a database that was opened
+  energy     Find nuclides by the energy of a line: energies typed, the +-,
+             intensity, half-life with the lines a nuclide carries ("via"),
+             the order of the list, CSV, On chart, the (i), what is kept over
+             a reload, a release with no file of lines, a database that was
+             opened
+  lists      its two other ways, by half-life and decay and by what differs
+             from ICRP Publication 107 or another database: times and
+             elements typed, what cannot be read, the order, CSV, On chart,
+             what is kept over a reload, databases that were opened
   legend     the chart's legend: classes held by a press, the pointer over
              one, Show all, folded and unfolded, folded by itself where the
              chart is small
@@ -25,287 +32,14 @@ Each part runs in a tab of its own. Start the server and the browser as in
 
     python3 ensdf/tests/test-ui-finding.py                every part
     python3 ensdf/tests/test-ui-finding.py energy legend  the parts named
+    python3 ensdf/tests/test-ui-finding.py --jobs 3       three side by side
 
 Exit status is 0 when every check passes.
 """
 import asyncio
-import atexit
-import base64
-import contextlib
-import csv
-import io
 import json
-import os
-import sys
-import urllib.request
-import zipfile
 
-import websockets
-
-# The ports the README starts the server and Chrome on; another pair where a
-# second session is testing at the same time.
-HTTP_PORT = os.environ.get('SITE_HTTP_PORT', '8765')
-CDP_PORT = os.environ.get('SITE_CDP_PORT', '9222')
-BASE = f'http://127.0.0.1:{HTTP_PORT}/ensdf.html'
-FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixture', 'ensdf.003')
-
-failures = []
-checks = 0
-
-
-def check(label, got, want=True):
-    global checks
-    checks += 1
-    ok = want(got) if callable(want) else got == want
-    print(f'{"ok  " if ok else "FAIL"}  {label}' + ('' if ok else f': {got!r}' + ('' if callable(want) else f' (expected {want!r})')))
-    if not ok:
-        failures.append(label)
-
-
-def close_at_exit(target_id):
-    """Close a tab however the run ends: one left open keeps the page's
-    database open on its origin, and the next run cannot start clean."""
-    def close():
-        try:
-            urllib.request.urlopen(f'http://127.0.0.1:{CDP_PORT}/json/close/{target_id}', timeout=5).read()
-        except Exception:
-            pass   # closed already
-    atexit.register(close)
-
-
-# In every page before its own scripts: a stand-in for saving a file (what
-# would be saved is kept, bytes and all, and nothing is written to the disk),
-# and two readers of the chart's canvas.
-HELPERS = r"""
-window.__saved = [];
-(() => {
-  const click = HTMLAnchorElement.prototype.click;
-  HTMLAnchorElement.prototype.click = function () {
-    if (!this.download) return click.call(this);
-    const name = this.download;
-    fetch(this.href).then((r) => r.arrayBuffer()).then((b) => {
-      const u = new Uint8Array(b);
-      window.__saved.push({ name, bom: u[0] === 0xEF && u[1] === 0xBB && u[2] === 0xBF, text: new TextDecoder().decode(u) });
-    });
-  };
-})();
-window.__frames = (n = 3) => new Promise((ok) => { const step = () => (n-- > 0 ? requestAnimationFrame(step) : ok()); step(); });
-/* The colour at the middle of a nuclide's cell, the chart drawn with cells of 20 px about it: a cell that small has no label. */
-window.__cell = async (z, a) => {
-  const ch = ENSDFPage.chart;
-  ch.fit(); ch.centreOn(z, a, 20);
-  await window.__frames();
-  const c = document.querySelector('#nzChart canvas');
-  const r = c.getBoundingClientRect(), k = c.width / r.width;
-  const d = c.getContext('2d').getImageData(Math.round(r.width / 2 * k), Math.round(r.height / 2 * k), 1, 1).data;
-  return [d[0], d[1], d[2]];
-};
-window.__cells = async (list) => { const out = []; for (const [z, a] of list) out.push(await window.__cell(z, a)); return out; };
-/* The whole canvas, to compare two drawings of it. */
-window.__canvas = async () => {
-  await window.__frames();
-  const c = document.querySelector('#nzChart canvas');
-  return c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-};
-/* Chrome draws a canvas by other means once its pixels have been read back a few times, and
-   the two do not smooth an edge alike: a ring redrawn then differs from itself. So before two
-   drawings are compared the canvas is read four times and drawn again, as it stands. */
-window.__steady = async () => {
-  for (let i = 0; i < 4; i++) await window.__canvas();
-  ENSDFPage.chart.select(ENSDFPage.state.sel);   /* the nuclide it has already: drawn again, nothing changed */
-  await window.__frames();
-};
-window.__differ = (p, q) => { let n = 0; for (let i = 0; i < p.length; i += 4) if (Math.abs(p[i] - q[i]) > 40 || Math.abs(p[i + 1] - q[i + 1]) > 40 || Math.abs(p[i + 2] - q[i + 2]) > 40) n++; return n; };
-"""
-
-KEYS = {'Enter': 13, 'Escape': 27, 'Tab': 9, 'ArrowDown': 40, 'ArrowUp': 38, 'ArrowLeft': 37, 'ArrowRight': 39, 'Backspace': 8, ' ': 32}
-MARKS = {'.': ('Period', 190), ',': ('Comma', 188), '-': ('Minus', 189), '/': ('Slash', 191), ' ': ('Space', 32), ';': ('Semicolon', 186)}
-
-
-class Tab:
-    def __init__(self, ws):
-        self.ws = ws
-        self.n = 0
-        self.pending = {}
-        self.sid = None
-        self.errors = []
-        self.asked = []    # the address of every request, blocked ones too
-
-    async def call(self, method, params=None, browser=False):
-        self.n += 1
-        i = self.n
-        msg = {'id': i, 'method': method, 'params': params or {}}
-        if not browser:
-            msg['sessionId'] = self.sid
-        fut = asyncio.get_event_loop().create_future()
-        self.pending[i] = fut
-        await self.ws.send(json.dumps(msg))
-        return await asyncio.wait_for(fut, 180)
-
-    async def pump(self):
-        async for raw in self.ws:
-            r = json.loads(raw)
-            m = r.get('method')
-            if m == 'Runtime.exceptionThrown':
-                d = r['params']['exceptionDetails']
-                self.errors.append(str(d.get('exception', {}).get('description') or d.get('text', ''))[:300])
-            if m == 'Network.requestWillBeSent':
-                self.asked.append(r['params']['request']['url'])
-            if m == 'Runtime.consoleAPICalled' and r['params']['type'] == 'error':
-                self.errors.append(' '.join(str(a.get('value', a.get('description', ''))) for a in r['params']['args'])[:300])
-            if 'id' in r and r['id'] in self.pending and not self.pending[r['id']].done():
-                self.pending[r['id']].set_result(r)
-
-    async def ev(self, expr):
-        r = await self.call('Runtime.evaluate', {'expression': expr, 'returnByValue': True, 'awaitPromise': True})
-        res = r.get('result', {})
-        if 'exceptionDetails' in res:
-            return 'EXCEPTION: ' + str(res['exceptionDetails'].get('exception', {}).get('description', ''))[:400]
-        return res.get('result', {}).get('value')
-
-    async def js(self, expr):
-        """An expression's value, by way of JSON: lists and objects as Python's."""
-        got = await self.ev(f'(async () => JSON.stringify(await ({expr})))()')
-        if not isinstance(got, str) or got.startswith('EXCEPTION'):
-            return got
-        return json.loads(got)
-
-    async def move(self, x, y):
-        await self.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
-
-    async def mouse(self, x, y):
-        for typ in ('mouseMoved', 'mousePressed', 'mouseReleased'):
-            await self.call('Input.dispatchMouseEvent', {'type': typ, 'x': x, 'y': y, 'button': 'left', 'buttons': 1 if typ == 'mousePressed' else 0, 'clickCount': 1})
-
-    async def at(self, selector, nth=0):
-        """The middle of an element, scrolled into view."""
-        p = await self.js("""(() => { const e = document.querySelectorAll(%s)[%d]; if (!e) return null;
-          e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-          const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()""" % (json.dumps(selector), nth))
-        if not p:
-            raise RuntimeError(f'nothing matches {selector} [{nth}]')
-        return p
-
-    async def click(self, selector, nth=0):
-        await self.mouse(*await self.at(selector, nth))
-
-    async def hover(self, selector, nth=0):
-        await self.move(*await self.at(selector, nth))
-
-    async def key(self, key):
-        prm = {'key': key, 'code': 'Space' if key == ' ' else key, 'windowsVirtualKeyCode': KEYS[key]}
-        text = {'Enter': '\r', ' ': ' '}.get(key)
-        await self.call('Input.dispatchKeyEvent', dict(prm, type='keyDown', **({'text': text} if text else {})))
-        await self.call('Input.dispatchKeyEvent', dict(prm, type='keyUp'))
-
-    async def type(self, text, pause=0.03):
-        """A key at a time, each carrying its character, as from a keyboard."""
-        for ch in text:
-            code, vk = MARKS.get(ch) or (('Digit' if ch.isdigit() else 'Key') + ch.upper(), ord(ch.upper()))
-            await self.call('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': ch, 'code': code, 'windowsVirtualKeyCode': vk, 'text': ch})
-            await self.call('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': ch, 'code': code, 'windowsVirtualKeyCode': vk})
-            if pause:
-                await asyncio.sleep(pause)
-
-    async def retype(self, selector, text, pause=0.03):
-        """A field's text replaced by typing: clicked, all of it selected, typed over (or deleted, for no text)."""
-        await self.click(selector)
-        await self.ev(f'document.querySelector({json.dumps(selector)}).select(); 1')
-        if text:
-            await self.type(text, pause)
-        else:
-            await self.key('Backspace')
-
-    async def size(self, width, height, mobile=None):
-        phone = width < 600 if mobile is None else mobile
-        await self.call('Emulation.setDeviceMetricsOverride', {'width': width, 'height': height, 'deviceScaleFactor': 1, 'mobile': phone})
-        await self.call('Emulation.setTouchEmulationEnabled', {'enabled': phone})
-
-    async def goto(self, url, width=1280, height=900):
-        await self.size(width, height)
-        for again in (False, True):
-            seen = len(self.errors)
-            # By way of an empty page: an address that differs only after the # does not load the page again.
-            await self.call('Page.navigate', {'url': 'about:blank'})
-            await self.until("location.href", 'about:blank')
-            await self.call('Page.navigate', {'url': url})
-            started = await self.ready()
-            lost = [e for e in self.errors[seen:] if 'failed to load' in e]
-            if started and not lost:
-                return
-            if not again:
-                # The test server answers every request on a connection of its own, and a run makes
-                # thousands: on a machine where other test runs do the same, one is now and then not
-                # taken up (net::ERR_CONNECTION_TIMED_OUT), and the page stands without a file of
-                # its own. Loaded once more; what fails twice stays failed, and is reported.
-                print(f'      (a file did not arrive from the test server, so the page is loaded once more: {(lost or ["the page did not start"])[0][:160]})')
-                del self.errors[seen:]
-
-    async def reload(self):
-        # Page.navigate to an address that differs only after the # does not load the page again.
-        await self.ev("window.nzOldPage = true; 1")
-        await self.call('Page.reload', {'ignoreCache': True})
-        await self.ready()
-
-    async def ready(self):
-        started = await self.until("!window.nzOldPage && !!(window.ENSDFPage && ENSDFPage.state.idx && ENSDFPage.state.source)", tries=120)
-        await asyncio.sleep(0.3)
-        return started is True
-
-    async def until(self, expr, want=True, tries=60, pause=0.25):
-        got = None
-        for _ in range(tries):
-            got = await self.ev(expr)
-            if got == want:
-                return got
-            await asyncio.sleep(pause)
-        return got
-
-
-@contextlib.asynccontextmanager
-async def tab(theme='light'):
-    """A tab of its own with a clean start: no remembered settings, the theme asked for."""
-    ver = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{CDP_PORT}/json/version').read())
-    async with websockets.connect(ver['webSocketDebuggerUrl'], max_size=400 * 1024 * 1024) as ws:
-        page = Tab(ws)
-        pump = asyncio.ensure_future(page.pump())
-        t = await page.call('Target.createTarget', {'url': 'about:blank'}, browser=True)
-        tid = t['result']['targetId']
-        close_at_exit(tid)
-        a = await page.call('Target.attachToTarget', {'targetId': tid, 'flatten': True}, browser=True)
-        page.sid = a['result']['sessionId']
-        for m in ('Runtime.enable', 'Page.enable', 'Network.enable'):
-            await page.call(m)
-        # Network.setCacheDisabled does nothing unless Network.enable came first.
-        await page.call('Network.setCacheDisabled', {'cacheDisabled': True})
-        await page.call('Page.addScriptToEvaluateOnNewDocument', {'source': """
-          try { if (!sessionStorage.getItem('nz-finding-started')) {
-            sessionStorage.setItem('nz-finding-started', '1');
-            localStorage.removeItem('kvot-ensdf-v1'); localStorage.setItem('kvot-theme', '%s');
-            localStorage.removeItem('kvot.ensdf.full');
-          } } catch (e) {}""" % theme + HELPERS})
-        try:
-            yield page
-        finally:
-            try:
-                await page.call('Target.closeTarget', {'targetId': tid}, browser=True)
-            except Exception:
-                pass
-            pump.cancel()
-
-
-def table(text):
-    """A CSV file's rows, each a list of its cells."""
-    return list(csv.reader(io.StringIO(text, newline='')))
-
-
-def near(p, q, by=3):
-    return all(abs(a - b) <= by for a, b in zip(p, q))
-
-
-def faint(p, q):
-    """p is q drawn faint: far from it in some channel."""
-    return max(abs(a - b) for a, b in zip(p, q)) > 30
+from cdp import BASE, COLOURS, check, contrast, faint, fixture_zip_b64, near, open_zip, run_parts, tab, table
 
 
 # --------------------------------------------------------------------- search
@@ -479,13 +213,6 @@ LINES = """(() => { const q = (s) => document.querySelector(s), all = (s) => [..
     sups: all('#nzLinesTable .nz-nuc sup').length, state: ENSDFPage.state.lines }; })()"""
 
 
-def fixture_zip_b64():
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
-        z.write(FIXTURE, 'ensdf.003')
-    return base64.b64encode(buf.getvalue()).decode()
-
-
 async def lines_settled(page, text=None):
     """The view has answered: a line of summary that is no longer "Reading"."""
     await asyncio.sleep(0.45)   # past the wait after the last key
@@ -500,8 +227,9 @@ async def part_energy():
         await page.click('[data-view="lines"]')
         await asyncio.sleep(0.3)
         v = await page.js(LINES)
-        opts = await page.js("(() => { const o = document.querySelector('.nz-chainopts'); return [o.inert, +getComputedStyle(o).opacity < 0.6, [...document.querySelectorAll('.nz-views [data-view]')].map((b) => [b.textContent.trim().split(' ')[0], b.classList.contains('active')])]; })()")
-        check('By energy is the third view: its tab is the open one, its pane is shown', (v['view'], v['pane'], opts[2]), ('lines', True, [['Chart', False], ['Decay', False], ['By', True]]))
+        opts = await page.js("(() => { const o = document.querySelector('.nz-chainopts'); return [o.inert, +getComputedStyle(o).opacity < 0.6, [...document.querySelectorAll('.nz-views [data-view]')].map((b) => [b.textContent.trim(), b.classList.contains('active')])]; })()")
+        check('Find nuclides is the last of four views: its tab is the open one, its pane is shown', (v['view'], v['pane'], opts[2]),
+              ('lines', True, [['Chart', False], ['Decay chain 60Co', False], ['Decay scheme', False], ['Find nuclides', True]]))
         check('... the chain settings, which it does not use, are faint and out of reach', opts[:2], [True, True])
         start = await page.js("""(() => { const e = document.getElementById('nzLinesEmpty'); return { head: e.querySelector('h3, h2, .nz-lines-empty-head, strong, b').textContent,
           examples: [...e.querySelectorAll('[data-on-click="nz:linesExample"]')].map((b) => b.dataset.text), ph: document.getElementById('nzLinesE').placeholder }; })()""")
@@ -625,7 +353,7 @@ async def part_energy():
         await page.until("!!document.querySelector('#nzPaneRadiation h3')", tries=80)   # its file of the mass number is read first
         s = await page.js("({ sel: ENSDFPage.state.sel, tab: ENSDFPage.state.tab, view: ENSDFPage.state.view, head: (document.querySelector('#nzPaneRadiation h3') || { textContent: null }).textContent, hash: location.hash })")
         check('a click on a nuclide of the list opens its Radiation tab, and the list stays for the next one',
-              s, {'sel': {'z': 88, 'a': 226, 'k': 0}, 'tab': 'radiation', 'view': 'lines', 'head': 'Radiation from the decay of 226Ra', 'hash': '#226Ra'})
+              s, {'sel': {'z': 88, 'a': 226, 'k': 0}, 'tab': 'radiation', 'view': 'lines', 'head': 'Radiation from 226Ra', 'hash': '#226Ra'})
         await page.click('#nzLinesTable tbody tr td:nth-child(3) a')
         await asyncio.sleep(0.5)
         check('... and the nuclide after "via" is a link to the one that gives the line off (214Bi)', await page.js("[ENSDFPage.state.sel, ENSDFPage.state.view]"), [{'z': 83, 'a': 214, 'k': 0}, 'lines'])
@@ -636,7 +364,7 @@ async def part_energy():
 
         # CSV.
         await page.ev("window.__saved.length = 0; 1")
-        await page.click('[data-on-click="nz:linesCsv"]')
+        await page.click('[data-on-click="nz:foundCsv"]')
         await page.until("window.__saved.length", 1)
         f = (await page.js("window.__saved"))[0]
         rows = f['text'].split('\r\n')
@@ -648,7 +376,7 @@ async def part_energy():
               (rows[8].split(',')[0], rows[9], len(rows) - 9), ('"nuclide"', '"226Ra","88","226","1600 Y","50491100000","609.3","609.321","0.021","45.44","","214Bi","B-","1"', 19))
 
         # On chart.
-        await page.click('[data-on-click="nz:linesOnChart"]')
+        await page.click('[data-on-click="nz:foundOnChart"]')
         await asyncio.sleep(0.4)
         zoom = await page.js("""(async () => { const ch = ENSDFPage.chart; await window.__steady(); const p = await window.__canvas(); ch.setMarks(null); const q = await window.__canvas();
           ch.setMarks(ENSDFPage.state.pick.ids); ch.fit(); await window.__steady(); const whole = await window.__canvas(); ch.setMarks(null); const bare = await window.__canvas(); ch.setMarks(ENSDFPage.state.pick.ids);
@@ -662,7 +390,7 @@ async def part_energy():
         await page.retype('#nzLinesE', '661.7')
         await page.ev("(() => { const s = document.getElementById('nzLinesLife'); s.value = 'any'; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
         await lines_settled(page)
-        await page.click('[data-on-click="nz:linesOnChart"]')
+        await page.click('[data-on-click="nz:foundOnChart"]')
         await asyncio.sleep(0.5)
         s = await page.js("({ view: ENSDFPage.state.view, box: !document.getElementById('nzPicked').hidden, text: document.getElementById('nzPickedText').textContent, n: ENSDFPage.state.pick.ids.size, same: window.__ids.every((id) => ENSDFPage.state.pick.ids.has(id)) })")
         check('On chart goes to the chart of nuclides with a box that says what is picked out: 94 cells for the 96 found, an isomer being in its nuclide’s cell',
@@ -700,7 +428,7 @@ async def part_energy():
         check('α particles: the field’s example follows, and 5485.6 keV is 241Am',
               (ph, v['sum'], v['first'][0]), ('5485.6', '1 nuclide has an α particle within 1 keV of 5485.6 keV.', ['241Am|433 y|α|5485.56|−0.04|84.8']))
         await page.ev("window.__saved.length = 0; 1")
-        await page.click('[data-on-click="nz:linesCsv"]')
+        await page.click('[data-on-click="nz:foundCsv"]')
         await page.until("window.__saved.length", 1)
         f = (await page.js("window.__saved"))[0]
         check('... saved under its own name, the column said to be alpha energies', (f['name'], '"alpha energy (keV)"' in f['text'], '"radiation","alpha particles"' in f['text']), ('ensdf-alpha-5485.6-keV.csv', True, True))
@@ -718,7 +446,7 @@ async def part_energy():
 
         # The (i).
         info = await page.js("KvotInfo.audit()")
-        check('the view’s (i) is the site’s: one topic, its button in place, nothing dangling', info, {'topics': 1, 'slots': 1, 'buttons': 1, 'noTopic': [], 'brokenMore': [], 'inSummary': []})
+        check('the page’s five (i) are the site’s: a topic for each, their buttons in place, nothing dangling', info, {'topics': 5, 'slots': 5, 'buttons': 5, 'noTopic': [], 'brokenMore': [], 'inSummary': []})
         place = await page.js("""(() => { const b = document.querySelector('.nz-lines-bar .info-btn').getBoundingClientRect();
           const others = [...document.querySelectorAll('.nz-lines-bar select, .nz-lines-bar input')].map((e) => e.getBoundingClientRect().right);
           return b.left >= Math.max(...others) && b.width > 0; })()""")
@@ -729,12 +457,12 @@ async def part_energy():
           return { title: p.querySelector('.info-panel-title').textContent, heads: [...p.querySelectorAll('h3')].map((h) => h.textContent), right: Math.abs(r.right - innerWidth) < 2, more: p.querySelector('.info-panel-more').textContent,
             expanded: document.querySelector('.nz-lines-bar .info-btn').getAttribute('aria-expanded') }; })()""")
         check('a press opens the panel at the right-hand edge: what the view is for, and a part for each thing to set',
-              p, {'title': 'Nuclides by the energy of a line', 'heads': ['Energies', 'Intensity', 'Half-life', 'Not listed', 'On chart and CSV'], 'right': True, 'more': 'Read more in Help: Nuclides by energy →', 'expanded': 'true'})
+              p, {'title': 'Nuclides by the energy of a line', 'heads': ['Energies', 'Intensity', 'Half-life', 'Not listed', 'On chart and CSV'], 'right': True, 'more': 'Read more in Help: Finding nuclides →', 'expanded': 'true'})
         await page.click('#kvot-info-panel .info-panel-more')
         await asyncio.sleep(0.4)
         s = await page.js("""(() => { const h = document.getElementById('nzHelpLines'), r = h.getBoundingClientRect(), pane = h.closest('.nz-pane');
           return { tab: ENSDFPage.state.tab, panel: !!document.getElementById('kvot-info-panel'), seen: r.top >= 0 && r.bottom <= innerHeight && !pane.hidden, text: h.textContent }; })()""")
-        check('"Read more" closes it and opens the About tab at the part on this view', s, {'tab': 'about', 'panel': False, 'seen': True, 'text': 'Nuclides by energy'})
+        check('"Read more" closes it and opens the About tab at the part on this view', s, {'tab': 'about', 'panel': False, 'seen': True, 'text': 'Finding nuclides'})
 
         # An example pressed.
         await page.retype('#nzLinesE', '')
@@ -777,12 +505,11 @@ async def part_energy():
         await page.click('#nzLinesE')
         await page.type('661.7')
         await lines_settled(page)
-        await page.click('[data-on-click="nz:linesOnChart"]')
+        await page.click('[data-on-click="nz:foundOnChart"]')
         await asyncio.sleep(0.3)
         picked = await page.ev("!document.getElementById('nzPicked').hidden")
         await page.click('[data-view="lines"]')
-        await page.ev(f"""(async () => {{ const b = Uint8Array.from(atob('{fixture_zip_b64()}'), (c) => c.charCodeAt(0));
-          await ENSDFPage.openFiles([new File([b], 'ensdf_990101.zip')]); }})()""")
+        await open_zip(page, 'ensdf_990101.zip', fixture_zip_b64())
         await page.until("ENSDFPage.state.source && ENSDFPage.state.source.kind !== 'builtin'", tries=120)
         v = await lines_settled(page)
         label = await page.ev("ENSDFPage.state.source.label")
@@ -799,6 +526,257 @@ async def part_energy():
         v = await lines_settled(page)
         check('forgetting it goes back to the release, and the view answers from its lines again', v['sum'], '96 nuclides have a γ ray within 1 keV of 661.7 keV.')
         check('energy, opened database: no error reached the console', page.errors, [])
+
+
+# --------------------------------------------------------------------- lists
+LIST = """(() => { const q = (s) => document.querySelector(s), all = (s) => [...document.querySelectorAll(s)];
+  return { view: ENSDFPage.state.view, finder: ENSDFPage.state.finder, kind: q('#nzLinesKind').value, sum: q('#nzLinesSum').textContent, rows: all('#nzLinesTable tbody tr').length,
+    first: all('#nzLinesTable tbody tr').slice(0, 5).map((tr) => [...tr.cells].map((c) => c.textContent.trim()).join('|')), names: all('#nzLinesTable tbody tr').map((tr) => tr.cells[0].textContent.trim()),
+    heads: all('#nzLinesTable thead th').map((th) => th.textContent), sort: all('#nzLinesTable th[aria-sort]').map((th) => [th.textContent, th.getAttribute('aria-sort')]),
+    more: (q('[data-on-click="nz:listAll"]') || { textContent: null }).textContent, tools: !q('#nzLinesTools').hidden, empty: !q('#nzLinesEmpty').hidden,
+    notes: all('#nzLinesNote li').map((li) => li.textContent), shown: [...new Set(all('.nz-linesview [data-find]').filter((e) => e.getClientRects().length || e.querySelector('*') && [...e.children].some((c) => c.getClientRects().length)).map((e) => e.dataset.find))],
+    bad: all('.nz-linesview [aria-invalid]').map((e) => e.id) }; })()"""
+
+
+async def listed(page, has, tries=120):
+    """The list whose line of summary has these words in it, once it has come."""
+    await page.until('document.getElementById("nzLinesSum").textContent.includes(%s)' % json.dumps(has), tries=tries)
+    return await page.js(LIST)
+
+
+async def saved_as_csv(page):
+    await page.ev("window.__saved.length = 0; 1")
+    await page.click('[data-on-click="nz:foundCsv"]')
+    await page.until("window.__saved.length", 1)
+    f = (await page.js("window.__saved"))[0]
+    return f['name'], f['bom'], table(f['text'])
+
+
+async def part_lists():
+    # By half-life and decay.
+    async with tab() as page:
+        await page.goto(BASE + '#60Co')
+        await page.click('[data-view="lines"]')
+        await page.choose('#nzLinesKind', 'lives')
+        v = await listed(page, 'half-life of 1 y or more')
+        own = await page.ev("""(() => { let n = 0; for (const x of ENSDFPage.state.source.summary.nuclides) if (!/OBSERVED/.test(x.aq || '')) for (const s of x.s) if (!s.st && s.ts >= 31556926) n++; return n; })()""")
+        check('lists: with half-lives chosen in the first menu the bar has their fields and not those of the lines, and the list answers at once: a year or more, any decay',
+              (v['finder'], v['shown'], v['sum'], v['rows'], v['tools'], v['empty']), ('lives', ['lives'], f'{own} nuclides and isomers with a half-life of 1 y or more.', own, True, False))
+        check('... the longest lived first, each with its decay, its energy per decay and its specific activity', (v['heads'], v['sort'], v['first'][0], [r for r in v['first'] if r.startswith('136Xe')]),
+              (['Nuclide', 'T½', 'Decay', 'MeV per decay', 'Bq/g'], [['T½', 'descending']], '128Te|7.7×1024 y 4|2β− 100 %||1.34×10−11', ['136Xe|2.165×1021 y 61|2β− 100 %||4.49×10−8']))
+
+        # Times typed.
+        await page.retype('#nzLivesFrom', '30 d')
+        await page.retype('#nzLivesTo', '1 y')
+        v = await listed(page, 'between 30 d and 1 y')
+        own = await page.ev("""(() => { let n = 0; for (const x of ENSDFPage.state.source.summary.nuclides) if (!/OBSERVED/.test(x.aq || '')) for (const s of x.s) if (!s.st && s.ts >= 30 * 86400 && s.ts <= 31556926) n++; return n; })()""")
+        check('two half-lives typed bound the list', (v['sum'], v['rows'], v['first'][0][:6]), (f'{own} nuclides and isomers with a half-life between 30 d and 1 y.', own, '144Pm|'))
+        await page.retype('#nzLivesFrom', '2')
+        v = await listed(page, 'between 1 y and 2 y')
+        check('... a number by itself is in years, and the longer of the two typed first is the longer one all the same', (v['sum'], v['names']),
+              ('9 nuclides and isomers with a half-life between 1 y and 2 y.', ['171Tm', '228Th', '172Hf', '179Ta', '173Lu', '252Es', '109Cd', '235Np', '106Ru']))
+        await page.retype('#nzLivesFrom', '5,2 hours')
+        await page.retype('#nzLivesTo', '')
+        v = await listed(page, '5.2 h or more')
+        check('... a comma is a decimal mark, a unit may be written out, and the field keeps what was typed', (v['sum'].endswith('with a half-life of 5.2 h or more.'), await page.ev("document.getElementById('nzLivesFrom').value"), v['more'] is not None, v['rows']), (True, '5,2 hours', True, 200))
+        await page.click('[data-on-click="nz:listAll"]')
+        w = await page.js(LIST)
+        check('... two hundred are listed, and a button lists the rest', (v['more'], w['more'], w['sum'].startswith(f"{w['rows']} ")), (f"Show all {w['rows']}", None, True))
+
+        # What cannot be read.
+        await page.retype('#nzLivesFrom', '30 dogs')
+        await asyncio.sleep(0.4)
+        v = await page.js(LIST)
+        check('text that is no half-life is not marked while it is typed, and a list stays under it', (v['bad'], v['rows'] > 0, v['tools'], v['sum'].startswith('Not read')), ([], True, True, False))
+        await page.key('Tab')
+        v = await listed(page, 'Not read')
+        check('... and is said once the field is left, by what was typed, with nothing listed in its place',
+              (v['sum'], v['bad'], v['rows'], v['tools'], await page.ev("document.getElementById('nzLivesFrom').value")),
+              ('Not read as a half-life: 30 dogs. Write a number and its unit: 30 d, 5.3 h, 2.1 My.', ['nzLivesFrom'], 0, False, '30 dogs'))
+        await page.retype('#nzLivesFrom', '1 y')
+        await listed(page, 'half-life of 1 y or more')
+        await page.retype('#nzLivesElements', 'cs barium 57-58 Xx')
+        await page.key('Tab')
+        v = await listed(page, 'Not read')
+        check('an element that is none is said too', (v['sum'], v['bad']), ('Not read as an element: Xx. Write symbols, names or atomic numbers: Cs Ba, 57-71.', ['nzLivesElements']))
+        await page.retype('#nzLivesElements', 'cs barium 57-58')
+        v = await listed(page, 'of Cs, Ba, La and Ce')
+        check('... symbols, names and a stretch of atomic numbers are read', (v['sum'][v['sum'].index('nuclides'):], v['bad'], {n.lstrip('0123456789m') for n in v['names']}),
+              ('nuclides and isomers of Cs, Ba, La and Ce with a half-life of 1 y or more.', [], {'Cs', 'Ba', 'La', 'Ce'}))
+
+        # A way of decay.
+        await page.retype('#nzLivesElements', '')
+        await page.choose('#nzLivesDecay', 'stable')
+        v = await listed(page, 'stable')
+        own = await page.ev("(() => { let n = 0; for (const x of ENSDFPage.state.source.summary.nuclides) if (!/OBSERVED/.test(x.aq || '')) for (const s of x.s) if (s.st) n++; return n; })()")
+        check('the stable ones, which no half-life typed as the least leaves out', (v['sum'], await page.ev("document.getElementById('nzLivesFrom').value")), (f'{own} stable nuclides and isomers.', '1 y'))
+        await page.retype('#nzLivesFrom', '')
+        await page.choose('#nzLivesDecay', 'sf')
+        await page.choose('#nzLivesShare', '1')
+        v = await listed(page, 'spontaneous fission in at least 1 %')
+        check('a decay with the least share of it: 248Cm (8.39 %), 252Cf (3.102 %) and 254Cf (99.69 %) by spontaneous fission, 240Pu not, with a column for the share',
+              ([r for r in v['first'] if r[:5] in ('248Cm', '252Cf', '254Cf')], '240Pu' in v['names'], v['heads'][3]),
+              (['248Cm|3.48×105 y 6|α 91.61 %, SF 8.39 %|8.39|4.73|1.53×108', '252Cf|2.647 y 3|α 96.898 %, SF 3.102 %|3.1|5.99|1.98×1013', '254Cf|60.5 d 2|SF 99.69 %, α 0.31 %|99.7|0.0184|3.14×1014'], False, 'Share (%)'))
+        await page.click('#nzLinesTable .nz-th[data-by="share"]')
+        one = await page.js("[[...document.querySelectorAll('#nzLinesTable tbody tr')].map((tr) => parseFloat(tr.cells[3].textContent)), document.activeElement.dataset.by]")
+        await page.click('#nzLinesTable .nz-th[data-by="share"]')
+        two = await page.js("[[...document.querySelectorAll('#nzLinesTable tbody tr')].map((tr) => parseFloat(tr.cells[3].textContent)), document.activeElement.dataset.by]")
+        s = await page.js(LIST)
+        check('a heading puts the list in its column’s order, the largest first, and pressed again turns it round; the keyboard stays on it',
+              (one[0] == sorted(one[0], reverse=True), two[0] == sorted(two[0]), one[0][0], two[0][0] < 2, one[1], two[1], s['sort']), (True, True, 100.0, True, 'share', 'share', [['Share (%)', 'ascending']]))
+        await page.choose('#nzLivesDecay', 'any')
+        v = await listed(page, 'radioactive')
+        await page.choose('#nzLivesDecay', 'sf')
+        s = await listed(page, 'spontaneous fission')
+        check('... that of the share goes with the decay and takes the order along, to the longest lived first, and brings it back', (v['sort'], v['names'][0], s['sort']), ([['T½', 'descending']], '128Te', [['Share (%)', 'ascending']]))
+        name, bom, rows = await saved_as_csv(page)
+        check('CSV saves the list in the order it is shown, what was asked for first, with a row a state and the half-life in seconds too',
+              (name, bom, rows[:3], rows[4][:9], len(rows) - 5, [r for r in rows if r and r[0] == '252Cf'][0][:9], [r[0] for r in rows[5:8]] == s['names'][:3]),
+              ('ensdf-half-lives-sf.csv', True, [['ENSDF: nuclides by half-life and decay'], ['release', 'ENSDF 2026-09-01'], ['listed', f"{s['rows']} nuclides and isomers with spontaneous fission in at least 1 % of their decays"]],
+               ['nuclide', 'Z', 'A', 'level (keV)', 'half-life', 'uncertainty', 'half-life (s)', 'decays (%)', 'spontaneous fission, share of the decays (%)'], s['rows'],
+               ['252Cf', '98', '252', '0.0', '2.647 Y', '3', '83531200', 'α 96.898 %; SF 3.102 %', '3.102'], True))
+        await page.click('[data-on-click="nz:foundOnChart"]')
+        await page.until("ENSDFPage.state.view", 'chart')
+        s = await page.js("[ENSDFPage.state.view, ENSDFPage.state.pick.ids.size, document.getElementById('nzPickedText').textContent, ENSDFPage.state.pick.ids.has(98252)]")
+        check('On chart picks the nuclides listed out on the chart, an isomer by its nuclide, and says what they are', (s[0], s[1] <= len(rows) - 5, s[2], s[3]),
+              ('chart', True, f'Picked out: {len(rows) - 5} nuclides and isomers with spontaneous fission in at least 1 % of their decays, an isomer shown by its nuclide.', True))
+        await page.click('#nzPicked [data-on-click="nz:pickClear"]')
+        await page.click('[data-view="lines"]')
+        await listed(page, 'spontaneous fission')
+        nth = (await page.js(LIST))['names'].index('252Cf')
+        await page.click('#nzLinesTable tbody .nz-nuc', nth)
+        s = await page.js("[ENSDFPage.state.sel, ENSDFPage.state.tab, ENSDFPage.state.view, ENSDFPage.state.pick]")
+        check('a nuclide of the list opens on its Nuclide tab, and the list stays', s, [{'z': 98, 'a': 252, 'k': 0}, 'nuclide', 'lines', None])
+
+        # Kept, and explained.
+        await page.choose('#nzLivesStates', 'isomers')
+        await page.retype('#nzLivesTo', '1 d')
+        v = await listed(page, '1 d or less')
+        await page.reload()
+        w = await listed(page, '1 d or less')
+        f = await page.js("['nzLivesFrom', 'nzLivesTo', 'nzLivesDecay', 'nzLivesElements', 'nzLivesStates', 'nzLivesShare'].map((id) => document.getElementById(id).value)")
+        check('a reload keeps the view, which of its ways is on show, every setting and the order', (w['view'], w['finder'], f, w['sum'] == v['sum'], w['sort'], w['names'] == v['names']),
+              ('lines', 'lives', ['', '1 d', 'sf', '', 'isomers', '1'], True, [['Share (%)', 'ascending']], True))
+        await page.click('.nz-lines-bar [data-info-key="lives"] .info-btn')
+        await page.until("!!document.getElementById('kvot-info-panel')")
+        p = await page.js("[document.querySelector('#kvot-info-panel .info-panel-title').textContent, [...document.querySelectorAll('#kvot-info-panel h3')].map((h) => h.textContent)]")
+        check('its (i) says what each setting does', p, ['Nuclides by half-life and decay', ['Half-life', 'Decay', 'Elements', 'The columns', 'On chart and CSV']])
+        await page.key('Escape')
+        await page.ev("(() => { const t = document.getElementById('nzLivesTo'); t.value = '2 d'; t.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()")
+        await page.choose('#nzLinesKind', 'g')
+        await asyncio.sleep(0.4)
+        v = await lines_settled(page)
+        check('the first menu goes back to the lines, whose fields are there again, and a half-life typed just before draws nothing over them', (v['view'], v['empty'], (await page.js(LIST))['shown']), ('lines', True, ['lines']))
+        check('lists, by half-life: no error reached the console', page.errors, [])
+
+    # What differs from ICRP Publication 107.
+    async with tab() as page:
+        await page.call('Network.setBlockedURLs', {'urls': ['*rndecaydata.js*']})
+        await page.goto(BASE + '#60Co')
+        await page.click('[data-view="lines"]')
+        await page.choose('#nzLinesKind', 'diffs')
+        v = await listed(page, 'could not be read')
+        check('differences: a file of ICRP 107 that does not arrive is said, with a way to try again', (v['sum'], v['rows'], v['shown']), ('ICRP Publication 107 could not be read: its file did not arrive. Try again', 0, ['diffs']))
+        await page.call('Network.setBlockedURLs', {'urls': []})
+        await page.click('#nzLinesSum [data-on-click="nz:listAgain"]')
+        v = await listed(page, 'differ from ICRP')
+        facts = {r.split('|')[0]: r.split('|')[1:] for r in v['first']}
+        check('... and then the half-lives that are 5 % or more from those of the publication are listed, the furthest apart first',
+              (v['sum'], v['rows'], v['heads'], v['sort']), ('37 of 1,252 half-lives differ from ICRP Publication 107 by 5 % or more.', 37, ['Nuclide', 'T½ here', 'T½ in ICRP 107', 'Difference'], [['Difference', 'descending']]))
+        check('... each beside the publication’s, in the same unit: 60Fe 2.62 against 1.5 million years, 97Tc 4.21 against 2.6',
+              (facts['60Fe'], facts['97Tc'], facts['123Te'][2]), (['2.62×106 y 4', '1.5×106 y', '+74.7 %'], ['4.21×106 y 16', '2.6×106 y', '+61.9 %'], '> +15,200 %'))
+        check('... and what is stable in only one of the two, and where the two have the ground state and the isomer the other way round, is under the list',
+              [any(n.startswith('Stable in ICRP Publication 107, and here with a half-life') and '209Bi' in n for n in v['notes']), any(n.startswith('The ground state here is an isomer in ICRP Publication 107') and '84Y' in n for n in v['notes'])], [True, True])
+        name, bom, rows = await saved_as_csv(page)
+        check('... saved as CSV with both half-lives in seconds and the publication’s own name for the state', (name, bom, rows[5], [r for r in rows if r and r[0] == '60Fe']),
+              ('ensdf-half-life-differences.csv', True, ['nuclide', 'Z', 'A', 'half-life', 'uncertainty', 'half-life (s)', 'name in ICRP 107', 'half-life in ICRP 107', 'half-life in ICRP 107 (s)', 'difference (%)'],
+               [['60Fe', '26', '60', '2.62E+6 Y', '4', '82679100000000', 'Fe-60', '1.5 My', '47335400000000', '74.667']]))
+        await page.retype('#nzDiffsLeast', '60,5')
+        v = await listed(page, '60.5 % or more')
+        check('the least difference typed, with a comma', (v['sum'], v['names'], await page.ev("document.getElementById('nzDiffsLeast').value")), ('4 of 1,252 half-lives differ from ICRP Publication 107 by 60.5 % or more.', ['123Te', '50V', '60Fe', '97Tc'], '60,5'))
+        await page.retype('#nzDiffsLeast', 'much')
+        await page.key('Tab')
+        await asyncio.sleep(0.3)
+        s = await page.js("[document.getElementById('nzDiffsLeast').hasAttribute('aria-invalid'), document.getElementById('nzDiffsLeast').value, ENSDFPage.state.diffs.least]")
+        check('... and what is no number is marked, and changes nothing', s, [True, 'much', 60.5])
+        await page.retype('#nzDiffsLeast', '5')
+        await page.choose('#nzDiffsLife', '1y')
+        await page.choose('#nzDiffsWhat', 'energy')
+        v = await listed(page, 'energies per decay')
+        check('the energy per decay is compared the same way, for nuclides that live a year or more, with which radiation it is mostly in',
+              (v['sum'].endswith('energies per decay of nuclides with a half-life of 1 y or more differ from ICRP Publication 107 by 5 % or more.'), v['heads'], [r for r in v['first'] if r.startswith('228Ra')]),
+              (True, ['Nuclide', 'T½', 'MeV here', 'MeV in ICRP 107', 'Difference', 'Mostly in'], ['228Ra|5.75 y 3|0.0245|0.0163|+50.8 %|photons']))
+        await page.choose('#nzDiffsWhat', 'only')
+        v = await listed(page, 'not in ICRP')
+        check('nuclides that only one of the two has: nine that live a year or more, all double beta emitters or as good as stable, and none the other way; the per cent has no say and is gone',
+              (v['sum'], v['rows'], await page.ev("document.getElementById('nzDiffsLeastField').getClientRects().length")),
+              ('9 nuclides and isomers of ENSDF 2026-09-01 with a half-life of 1 y or more are not in ICRP Publication 107. Every nuclide and isomer of ICRP Publication 107 with a half-life of 1 y or more is in ENSDF 2026-09-01.', 9, 0))
+        await page.reload()
+        w = await listed(page, 'not in ICRP')
+        check('a reload keeps all of it', (w['finder'], w['sum'] == v['sum'], await page.js("['nzDiffsWith', 'nzDiffsWhat', 'nzDiffsLeast', 'nzDiffsLife'].map((id) => document.getElementById(id).value)")), ('diffs', True, ['icrp', 'only', '5', '1y']))
+        check('lists, against ICRP 107: nothing on the console but the file that was held back', [e for e in page.errors if 'did not arrive' not in e and 'rndecaydata.js' not in e], [])
+
+    # Against other databases: the release and one that was opened, each way round, and two that were opened.
+    async with tab() as page:
+        await page.goto(BASE + '#H-3')
+        await open_zip(page, 'ensdf_990101.zip', fixture_zip_b64([(' 12.32 Y   2 ', ' 10.00 Y   2 ')]))
+        await page.until("ENSDFPage.state.source && ENSDFPage.state.source.kind !== 'builtin'", tries=120)
+        here = await page.ev("ENSDFPage.state.source.label")
+        await page.click('[data-view="lines"]')
+        await page.choose('#nzLinesKind', 'diffs')
+        await listed(page, 'ICRP')
+        menu = await page.js("[...document.getElementById('nzDiffsWith').options].map((o) => o.textContent)")
+        check('a database that was opened is compared with the publication or the site’s release, and is not offered itself', (menu, here in menu), (['ICRP Publication 107', 'ENSDF 2026-09-01'], False))
+        await page.ev("(() => { const s = document.getElementById('nzDiffsWith'); s.value = [...s.options].find((o) => o.textContent === 'ENSDF 2026-09-01').value; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
+        v = await listed(page, 'from ENSDF 2026-09-01')
+        check('... 3H, given 10 years in the file opened, is 18.8 % under the 12.32 of the release', (v['sum'], v['first']),
+              ('1 of 1 half-life differs from ENSDF 2026-09-01 by 5 % or more.', ['3H|10.00 y 2|12.32 y 2|−18.8 %']))
+        await open_zip(page, 'ensdf_980101.zip', fixture_zip_b64([(' 12.32 Y   2 ', ' 20.00 Y   2 ')]))
+        await page.until("ENSDFPage.state.source.label !== %s && ENSDFPage.state.source.kind !== 'builtin'" % json.dumps(here), tries=120)
+        now = await page.ev("ENSDFPage.state.source.label")
+        await page.until("[...document.getElementById('nzDiffsWith').options].some((o) => o.textContent === %s)" % json.dumps(here))
+        await page.ev("(() => { const s = document.getElementById('nzDiffsWith'); s.value = [...s.options].find((o) => o.textContent === %s).value; s.dispatchEvent(new Event('change', { bubbles: true })); })()" % json.dumps(here))
+        v = await listed(page, f'from {here}')
+        check('two databases that were opened are compared with each other, the one not on show read from where it is kept', (v['sum'], v['first'], here != now),
+              (f'1 of 1 half-life differs from {here} by 5 % or more.', ['3H|20.00 y 2|10.00 y 2|+100 %'], True))
+        await page.ev("ENSDFPage.select('H-3'); document.querySelector('[data-tab=\"levels\"]').click(); 1")
+        await page.until("!!document.querySelector('#nzPaneLevels table tbody tr')")
+        check('... and the one on show keeps its own details: its levels have 3H at 20 years', '20.00' in await page.ev("document.querySelector('#nzPaneLevels table tbody tr').textContent"), True)
+
+        # The first of them changed, and opened again under the name and with the size it had. The comparison reads it by a worker that answers when it is told to.
+        await page.ev("(() => { const W = window.Worker; window.Worker = function (url) { if (!window.__hold) return new W(url); window.__w = this; this.postMessage = this.terminate = () => {}; }; return 1; })()")
+        tell = lambda what: page.ev('window.__w.onmessage({ data: %s }); 1' % json.dumps(what))
+        size = lambda z: (len(z), z.count('='))
+        was = size(fixture_zip_b64([(' 12.32 Y   2 ', ' 10.00 Y   2 ')]))
+        changed = next(z for z in (fixture_zip_b64([(' 12.32 Y   2 ', f' {y}.00 Y   2 ')]) for y in range(25, 100)) if size(z) == was)
+        shown = await page.ev("ENSDFPage.state.source.key")
+        await page.click('[data-view="chart"]')
+        await open_zip(page, 'ensdf_990101.zip', changed)
+        await page.until("ENSDFPage.state.source.label", here, tries=120)
+        years = await page.ev("ENSDFPage.state.idx.get(1, 3).s[0].t")
+        await page.choose('#nzDb', shown)
+        await page.until("ENSDFPage.state.source.key", shown, tries=120)
+        await page.ev("window.__hold = true; 1")
+        await page.click('[data-view="lines"]')
+        v = await listed(page, f'Reading {here}')
+        await tell({'type': 'progress', 'done': 10, 'total': 300})
+        w = await page.js(LIST)
+        check('a file opened again may hold something else, and is read again; while it is, that is said, and how far it has come', (v['sum'], v['rows'], w['sum']), (f'Reading {here}…', 0, f'Reading {here}: 10 of 300 files…'))
+        await page.choose('#nzLinesKind', 'lives')
+        v = await listed(page, 'half-life of 1 y or more')
+        await tell({'type': 'progress', 'done': 20, 'total': 300})
+        w = await page.js(LIST)
+        check('... not over another list the reader has gone on to', (w['sum'], w['rows']), (v['sum'], v['rows']))
+        await page.choose('#nzLinesKind', 'diffs')
+        await listed(page, f'Reading {here}')
+        await page.ev("window.__hold = false; 1")
+        await tell({'type': 'error', 'message': 'it is cut short'})
+        v = await listed(page, 'could not be read')
+        await page.click('#nzLinesSum [data-on-click="nz:listAgain"]')
+        w = await listed(page, f'from {here}')
+        check('... where it cannot be read that is said, with a way to try again, which finds what is in it now', (v['sum'], [r.split('|')[:3] for r in w['first']]),
+              (f'{here} could not be read: it is cut short. Try again', [['3H', '20.00 y 2', years.lower() + ' 2']]))
+        check('lists, other databases: no error reached the console but the one made for it', [e for e in page.errors if 'cut short' not in e], [])
 
 
 # --------------------------------------------------------------------- legend
@@ -1128,7 +1106,11 @@ async def part_panel():
         kinds = [[r[3] for r in rd[1:]].count(k) for k in ('gamma', 'beta-, end point')]
         check('radiation: a row a line of the state on show, the six γ rays and the three β end points the tab lists, intensities in per cent of decays',
               (rd[0][:5], rd[1], kinds, len(rd) - 1), (['decay', 'data set', 'filed under', 'radiation', 'energy (keV)'],
-                                                      ['B-', '60CO B- DECAY (1925.28 D)', '60Ni', 'gamma', '1332.492', '4', '99.9826', '6', '% per decay', '', '1332.508', 'E2'], [6, 3], 9))
+                                                      ['B-', '60CO B- DECAY (1925.28 D)', '60Ni', 'gamma', '1332.492', '4', '99.9826', '6', '% per decay', '', '1332.508', 'E2', '', '', '0.0'], [6, 3], 9))
+        check('... with the level each γ ray ends in, and the end points, which the file has, not said to be worked out',
+              ([(r[4], r[10], r[14]) for r in rd[1:] if r[3] == 'gamma'], rd[0][14:], [(r[4], r[5], r[10], r[15] if len(r) > 15 else '') for r in rd[1:] if r[3] != 'gamma']),
+              ([('1332.492', '1332.508', '0.0'), ('826.10', '2158.612', '1332.508'), ('2158.57', '2158.612', '0.0'), ('347.14', '2505.748', '2158.612'), ('1173.228', '2505.748', '1332.508'), ('2505.692', '2505.748', '0.0')],
+               ['final level (keV) of a gamma ray', 'energy is'], [('1492', '20', '1332.508', ''), ('670', '20', '2158.612', ''), ('317.88', '10', '2505.748', '')]))
         ds = table(saved['datasets'][0]['text'])
         listed = await page.js("""(async () => { document.querySelector('[data-tab="datasets"]').click(); await new Promise((r) => setTimeout(r, 400)); return document.querySelectorAll('#nzPaneDatasets table tbody tr').length; })()""")
         check('data sets: a row a data set, as many as the tab lists', (ds[0], ds[1], len(ds) - 1 == listed), (['kind', 'data set', 'references', 'publication', 'entered (YYYYMM)'], ['adopted', 'ADOPTED LEVELS, GAMMAS', '', '13NDS', '201312'], True))
@@ -1149,37 +1131,20 @@ async def part_panel():
 
 
 # --------------------------------------------------------------------- layout
-def contrast(fg, bg):
-    def lum(c):
-        ch = [v / 255 for v in c]
-        ch = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in ch]
-        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
-    a, b = lum(fg), lum(bg)
-    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
-
-
-COLOURS = """(() => { const rgb = (s) => (s.match(/[\\d.]+/g) || []).map(Number);
-  /* An element's own text colour over the first background under it that is not see-through. */
-  const pair = (sel) => { const e = document.querySelector(sel); if (!e) return null; let b = e, bg = [0, 0, 0, 0];
-    while (b) { bg = rgb(getComputedStyle(b).backgroundColor); if (bg.length < 4 || bg[3] > 0.99) break; b = b.parentElement; }
-    return [rgb(getComputedStyle(e).color).slice(0, 3), bg.slice(0, 3)]; };
-  return Object.fromEntries(Object.entries(%s).map(([k, sel]) => [k, pair(sel)])); })()"""
-
-
 async def part_layout():
     for theme in ('light', 'dark'):
         async with tab(theme) as page:
             await page.goto(BASE + '#Cs-137')
             row = await page.js("""(() => { const tabs = [...document.querySelectorAll('.nz-views [data-view]')].map((b) => b.getBoundingClientRect()), o = document.querySelector('.nz-chainopts').getBoundingClientRect();
-              return { line: tabs.every((t) => Math.abs(t.top - tabs[0].top) < 4 && Math.abs(t.bottom - tabs[0].bottom) < 4), beside: o.left >= tabs[2].right && o.top < tabs[0].bottom && o.bottom > tabs[0].top, wide: document.documentElement.scrollWidth <= innerWidth }; })()""")
+              return { line: tabs.every((t) => Math.abs(t.top - tabs[0].top) < 4 && Math.abs(t.bottom - tabs[0].bottom) < 4), beside: o.left >= tabs[3].right && o.top < tabs[0].bottom && o.bottom > tabs[0].top, wide: document.documentElement.scrollWidth <= innerWidth }; })()""")
             if theme == 'light':
-                check('layout: at 1280 the three view tabs and the chain settings are on one line', row, {'line': True, 'beside': True, 'wide': True})
+                check('layout: at 1280 the four view tabs and the chain settings are on one line', row, {'line': True, 'beside': True, 'wide': True})
             await page.click('[data-view="lines"]')
             await page.click('#nzLinesEmpty [data-on-click="nz:linesExample"]', 2)
             await lines_settled(page)
             tabc = await page.js("""(() => { const t = getComputedStyle(document.querySelector('.nz-views [data-view="lines"]')).backgroundColor, s = getComputedStyle(document.querySelector('.nz-linesview')).backgroundColor, bar = getComputedStyle(document.querySelector('.nz-lines-bar')).backgroundColor;
               return [t, t === bar, t !== getComputedStyle(document.querySelector('.nz-views [data-view="chart"]')).backgroundColor, s]; })()""")
-            check(f'{theme}: the open By energy tab is the colour of the bar it stands on, and not the colour of a tab that is not open', tabc[1:3], [True, True])
+            check(f'{theme}: the open Find nuclides tab is the colour of the bar it stands on, and not the colour of a tab that is not open', tabc[1:3], [True, True])
             await page.retype('#nzLinesE', '609.3 351.9 abc')
             await lines_settled(page)
             await page.ev("document.querySelector('#nzLinesTable .nz-th').focus(); 1")
@@ -1188,7 +1153,7 @@ async def part_layout():
                 'dim': '#nzLinesTable tbody td.nz-dim', 'link': '#nzLinesTable .nz-nuc', 'head': '#nzLinesTable .nz-th', 'note': '#nzLinesNote li', 'label': '.nz-lines-bar label, .nz-lines-bar .nz-field',
                 'tab': '.nz-views [data-view="lines"]'}))
             low = {k: round(contrast(*v), 2) for k, v in pairs.items() if v and contrast(*v) < 4.5}
-            check(f'{theme}: the By energy view’s text stands out from what is under it (4.5 to 1 or more: summary, cells, striped rows, faint text, links, headings, notes)', (low, sorted(k for k, v in pairs.items() if not v)), ({}, []))
+            check(f'{theme}: the Find nuclides view’s text stands out from what is under it (4.5 to 1 or more: summary, cells, striped rows, faint text, links, headings, notes)', (low, sorted(k for k, v in pairs.items() if not v)), ({}, []))
             await page.click('#nzSearch')
             await page.type('cs13')
             await page.key('ArrowDown')
@@ -1198,7 +1163,7 @@ async def part_layout():
             marked = pairs['on'][1] != pairs['name'][1]
             check(f'{theme}: so do the rows offered under the search, the one the arrows are on in another colour', (low, marked, sorted(k for k, v in pairs.items() if not v)), ({}, True, []))
             await page.key('Escape')
-            await page.click('[data-on-click="nz:linesOnChart"]')
+            await page.click('[data-on-click="nz:foundOnChart"]')
             await asyncio.sleep(0.3)
             await page.click('#nzLegend li[data-cls="-2"] button')
             pairs = await page.js(COLOURS % json.dumps({'picked': '#nzPickedText', 'showAll': '#nzPicked button', 'legend': '#nzLegend .nz-legend-item span:last-child', 'fold': '#nzLegend .nz-legend-fold', 'clear': '#nzLegend .nz-legend-clear'}))
@@ -1229,12 +1194,12 @@ async def part_layout():
                 opts: getComputedStyle(document.querySelector('.nz-chainopts')).display, fonts: ['nzLinesE', 'nzLinesTol', 'nzLinesKind', 'nzLinesMinI', 'nzLinesLife'].map((id) => parseFloat(getComputedStyle(document.getElementById(id)).fontSize)),
                 tall: ['nzLinesKind', 'nzLinesMinI', 'nzLinesLife'].map((id) => document.getElementById(id).getBoundingClientRect().height) }; })()""")
             phone = w < 600
-            check(f'{w} × {h}: the By energy view fits the window, its bar, its summary and its list, with nothing to scroll sideways',
+            check(f'{w} × {h}: the Find nuclides view fits the window, the four tabs over it, its bar, its summary and its list, with nothing to scroll sideways',
                   (s['page'], s['inside'], s['table'], s['rows'], s['tools']), (True, True, True, 5, True))
             if phone:
                 check('... the chain settings, of no use there, give their room up; the fields are 16 px so that a tap does not zoom the page, and the menus tall enough for their text and a finger (28 px or more)',
                       (s['opts'], min(s['fonts']) >= 16, min(s['tall']) >= 28), ('none', True, True))
-        await page.click('[data-on-click="nz:linesOnChart"]')
+        await page.click('[data-on-click="nz:foundOnChart"]')
         await asyncio.sleep(0.4)
         s = await page.js("""(() => { const p = document.getElementById('nzPicked').getBoundingClientRect(), l = document.getElementById('nzLegend').getBoundingClientRect(), c = document.getElementById('nzChart').getBoundingClientRect(), t = document.getElementById('nzChartTools').getBoundingClientRect();
           return [ENSDFPage.state.view, p.width > 0, p.left >= c.left && p.right <= c.right, p.top >= t.bottom, l.bottom <= c.bottom, document.documentElement.scrollWidth <= innerWidth]; })()""")
@@ -1248,24 +1213,6 @@ async def part_layout():
         check('layout, narrow: no error reached the console', page.errors, [])
 
 
-PARTS = {'search': part_search, 'energy': part_energy, 'legend': part_legend, 'inventory': part_inventory, 'panel': part_panel, 'layout': part_layout}
+PARTS = {'search': part_search, 'energy': part_energy, 'lists': part_lists, 'legend': part_legend, 'inventory': part_inventory, 'panel': part_panel, 'layout': part_layout}
 
-
-async def main():
-    names = sys.argv[1:] or list(PARTS)
-    unknown = [n for n in names if n not in PARTS]
-    if unknown:
-        sys.exit(f'no part called {", ".join(unknown)}: the parts are {", ".join(PARTS)}')
-    for name in names:
-        print(f'--- {name}')
-        try:
-            await PARTS[name]()
-        except Exception as e:   # a part that cannot go on is a failure, and the others still run
-            check(f'{name}: ran to its end', f'{type(e).__name__}: {e}'[:400], 'no exception')
-    print(f'\n{checks - len(failures)} of {checks} checks pass')
-    if failures:
-        print('failed:\n  ' + '\n  '.join(failures))
-        sys.exit(1)
-
-
-asyncio.run(main())
+run_parts(PARTS)

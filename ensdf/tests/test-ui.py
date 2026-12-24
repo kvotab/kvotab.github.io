@@ -1075,14 +1075,17 @@ async def main():
             set: [...pane.querySelectorAll('.nz-inv-table input')].filter(i => i.value).length };
           const th = pane.querySelector('input[data-key="90,230,0"]'); th.value = '1'; th.parentNode.querySelector('select').value = 'g';
           th.dispatchEvent(new Event('input', {bubbles: true})); await new Promise(r => setTimeout(r, 900));
+          for (let i = 0; i < 40 && document.querySelectorAll('#nzInvChart path').length < 2; i++) await new Promise(r => setTimeout(r, 250));
           out.lines = document.querySelectorAll('#nzInvChart path').length;
           const r = document.querySelector('#nzInvChart svg').getBoundingClientRect();
           out.at = { x: r.left + r.width * 0.88, y: r.top + r.height * 0.45 };
+          out.time = document.getElementById('nzInvAt').textContent;
           return JSON.stringify(out); })()"""))
         check('the Inventory tab takes the parents too, and none of them has an amount until one is given', (pi['head'], pi['set'], 'give one of the parents an amount' in pi['empty']),
               ('Inventory of the parents of 226Ra', 0, True))
         await page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': pi['at']['x'], 'y': pi['at']['y']}, session=page.sid)
-        await asyncio.sleep(0.2)
+        # The table follows the pointer once the line over it says another time.
+        await settle(page, f"document.getElementById('nzInvAt').textContent === {json.dumps(pi['time'])}", False)
         grown = json.loads(await page.ev("""(() => {
           const num = (t) => { const m = /^([\\d.]+)(?:×10(−?\\d+))?$/.exec(t.trim()); return m ? +m[1] * Math.pow(10, m[2] ? +m[2].replace('−', '-') : 0) : NaN; };
           const v = (k) => num(document.querySelector(`#nzPaneInventory .nz-inv-now[data-key="${k}"]`).textContent);

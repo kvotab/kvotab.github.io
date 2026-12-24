@@ -33,7 +33,7 @@
 
   const C = KVOT_ENSDF_CORE;
   const DOM = KVOT_ENSDF_DOM;
-  const { el, richText } = DOM;
+  const { el, richText, textWidth, drawnSize } = DOM;
 
   /* The gap between two boxes in a row (cellW - boxW), between rows
      (rowPad) and between an isomer and the state below it (vGap) is where the
@@ -512,21 +512,6 @@
     }
     const txt = labelText(e);
     return txt ? { txt, lines: [txt], w: Math.ceil(textWidth(txt, 11)) + 12 } : null;
-  }
-
-  /* How wide a text comes out, superscripts and all, in the drawing's font. */
-  let measurer;
-  function textWidth(text, size, bold) {
-    if (measurer === undefined) {
-      try { measurer = document.createElement('canvas').getContext('2d'); } catch (err) { measurer = null; }
-    }
-    let w = 0;
-    for (const r of C.supRuns(text)) {
-      const px = r.sup ? Math.round(size * 0.72) : size;
-      if (measurer) { measurer.font = `${bold ? 'bold ' : ''}${px}px ${DOM.FONT}`; w += measurer.measureText(r.t).width; }
-      else w += r.t.length * px * (bold ? 0.7 : 0.62);
-    }
-    return w;
   }
 
   /*
@@ -1044,7 +1029,7 @@
       return `${from} to ${to}: ${shareText(e)} of the decays of ${from}, ${also.length ? 'most ' : ''}by ${hops.join(', ')}. Left out: ${e.via.map((x) => x.name).join(', ')}${also.length ? `, and on rarer ways ${also.join(', ')}` : ''}${tail}`;
     }
     const skipped = e.skipped || [];
-    const step = (x) => `${x.name} (${x.e} keV, ${life(x)}; left out), which decays by ${C.modeText(x.mode)}${x.inferred ? ' (assumed: ENSDF gives none)' : ''}`;
+    const step = (x) => `${x.name} (${DOM.energyText(x.e)} keV, ${life(x)}; left out), which decays by ${C.modeText(x.mode)}${x.inferred ? ' (assumed: ENSDF gives none)' : ''}`;
     const through = skipped.length ? `, ${e.skippedPct === e.pct ? 'all' : shareText(e, 'skippedPct')} through ${skipped.map(step).join(', then ')}` : '';
     return `${C.modeMeaning(e.mode) || C.modeText(e.mode)}: ${shareText(e)} of the decays of ${from}${through}${tail}`;
   }
@@ -1070,7 +1055,7 @@
     const nm = C.plainName(n.z, n.a, n.k, n.nuc);
     if (n.kind === 'missing') return `${nm}: no adopted data for this nuclide in the database.`;
     const life = n.st.st ? 'stable' : `T½ ${C.halfLifeText(n.st, true)}`;
-    const head = `${nm}${n.k > 0 ? ` (${n.st.e} keV)` : ''}: ${life}`;
+    const head = `${nm}${n.k > 0 ? ` (${DOM.energyText(n.st.e)} keV)` : ''}: ${life}`;
     const known = !(n.cumUnknown && !n.cum);
     if (chain && chain.up) {
       if (n === chain.root) return `${head}; the parents drawn are those that decay to it.`;
@@ -1152,20 +1137,5 @@
     }));
   }
 
-  /** The drawing's own size, from its viewBox, however it is zoomed on screen; null while nothing is drawn. */
-  function drawnSize(svg) {
-    const vb = (svg.getAttribute('viewBox') || '').split(' ').map(Number);
-    return vb.length === 4 ? { width: vb[2], height: vb[3] } : null;
-  }
-
-  /** The drawing as a stand-alone SVG file, at its own size however it is zoomed on screen. */
-  function svgFile(svg) {
-    return DOM.svgFile(svg, (copy) => {
-      const size = drawnSize(svg);
-      if (size) { copy.setAttribute('width', size.width); copy.setAttribute('height', size.height); }
-      copy.querySelectorAll('[tabindex],[role]').forEach((e) => { e.removeAttribute('tabindex'); e.removeAttribute('role'); });
-    });
-  }
-
-  window.KVOT_ENSDF_CHAIN = { render, svgFile, drawnSize, setLevels, setHot, nodeName, viaText, edgeAbout, shareText, cumText };
+  window.KVOT_ENSDF_CHAIN = { render, svgFile: DOM.drawingFile, drawnSize, setLevels, setHot, nodeName, viaText, edgeAbout, shareText, cumText };
 })();

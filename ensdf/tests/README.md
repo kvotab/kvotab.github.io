@@ -1,6 +1,6 @@
 # Tests for ensdf.html
 
-Five suites. Three need only Node; the two that drive the page need a server
+Eight suites. Five need only Node; the three that drive the page need a server
 and headless Chrome.
 
 ## The reader, the chains and the release on the site
@@ -72,6 +72,72 @@ release), which is what the About tab says was checked.
 Part 4 reads the committed data, so run it again after `ensdf/scripts/gen-ensdf.mjs`
 installs a release.
 
+## Decay schemes, the lines of a nuclide, and how the data are cited
+
+    node ensdf/tests/test-scheme.js
+
+70 checks in four parts:
+
+1. **`ensdf-scheme.js` on a made-up decay**: a level's energy as the file
+   writes it (`8355734E-9`, `108+X`, `X+60.58`); the levels its records name,
+   with what the adopted data know of them; the level each γ ray ends in, by
+   its energy with the recoil of the nucleus reckoned in, by the daughter's
+   adopted data where two levels fit or none does, and nowhere where nothing
+   settles it; the rays that can come in one decay with another, which an
+   isomer between them ends; how many rays and levels a drawing takes, with
+   a way down from every level it reaches; which data sets are of electron
+   capture and positrons together, whichever of the two they are called after;
+   and the state a data set's name tells, by the half-life in it.
+2. **The same on the release under `ensdf/data/`**: every decay data set the
+   page has under a state, but those of fission, is a scheme; in ninety-nine of
+   a hundred the name alone tells that state; of the γ rays the evaluators
+   place, at most a quarter of a per cent find no final level; of those that
+   are in the daughter's adopted data as well, not one in two thousand ends in
+   another level than there (the rays of 233U to the ground state of 229Th and
+   to its isomer at 8 eV among them); none ends above the level it leaves, and
+   no level is drawn that has a way down and is not given one. 60Co, 137Cs and
+   40K by hand. And each data set is named as its state's branches are.
+3. **`spectrum()` of `ensdf-lines.js`**, the lines the Radiation tab draws:
+   those of a state by itself, and with the daughters that live less than a
+   half-life, each at the share of the decays that passes through it (226Ra has
+   the 609.3 keV of 214Bi at 45.44 %, 232Th the 2614.5 keV of 208Tl at 35.85),
+   the 661.7 keV of 137Cs and its isomer told once, two photons of 511 keV for
+   each positron, and what cannot be drawn counted.
+4. **`ensdf-cite.js`**: authors in the ways ENSDF writes them (all capitals,
+   `McCutchan`, `S. -C. WU`, `et al.`, the marks for an address), where an
+   evaluation was printed, and the database cited with its date.
+
+## Nuclides by half-life and decay, and by what differs
+
+    node ensdf/tests/test-select.js
+
+69 checks in five parts, of `ensdf-select.js`:
+
+1. **What a reader types**: a half-life and its unit (`5,3 h`, `2.1 My`, `3 µs`,
+   `12 hours`, a number by itself in years, nothing, what is no time), how the
+   page then writes it, and a list of elements (`Cs Ba`, `57-71`, and `N`,
+   which is nitrogen and not the neutron).
+2. **A made-up database and another beside it**: the states found by half-life,
+   way of decay and its least share; the states of the two paired, an isomer
+   by the energy of its level, and by its half-life in ICRP 107, which gives no
+   levels, a ground state that is the isomer in the other, and one that is
+   gone; and what is said to differ.
+3. **The release under `ensdf/data/`**: the lists against counts made in
+   another way; the release against itself, where nothing differs; and against
+   ICRP Publication 107, each of whose 1,252 radionuclides has its state in it
+   and 95 % of whose half-lives agree to 5 %.
+4. **What the site's other two tools call a state**, which the panel links to
+   them by. Dose Coefficients goes by ICRP 107, whose names are not always the
+   chart's: 178m2Hf is its Hf-178m, the ground state of 134Pr its Pr-134m, and
+   252Es is not in it. The names that differ and the states it does not have
+   stand in `ensdf-select.js`, worked out here from the two sources; where a new
+   release changes them, the check that fails says what to write. Every link to
+   Radionuclide Decay Chains names a state that page has, by its own list
+   (`rdc/js/rdc-ensdf.js`; skipped, and said to be, where that is not there,
+   as when only this tool was fetched).
+5. **The addresses `ensdf-ui-lists.js` has for the worker and for ICRP 107**
+   are, stamps and all, those `ensdf-sources.js` and `rdc.html` load them by.
+
 ## Nuclides by energy, and the search's suggestions
 
     node ensdf/tests/test-find.js
@@ -111,7 +177,7 @@ in them:
 
     node ensdf/tests/test-ui-files.js
 
-The page script is six files, `ensdf-ui-core.js` to `ensdf-ui.js`, that
+The page script is ten files, `ensdf-ui-core.js` to `ensdf-ui.js`, that
 share one object, `EnsdfUI`, as rtm.html's do; `ensdf-ui-core.js` lists them
 and the rules they keep. The files are read, not run, and checked by
 `../../resources/tests/ui-files.js`, the checks rtm.html's files are held to (its README says
@@ -284,10 +350,12 @@ again.
 
     python3 ensdf/tests/test-ui-finding.py                every part
     python3 ensdf/tests/test-ui-finding.py energy legend  the parts named
+    python3 ensdf/tests/test-ui-finding.py --jobs 6       six side by side
 
 On the same server and Chrome as `test-ui.py`, and the same two variables for
-other ports. 163 checks in six parts, each in a tab of its own with a clean
-start, with real keys and a real mouse:
+other ports. 204 checks in seven parts, each in a tab of its own with a storage
+of its own, with real keys and a real mouse; six side by side take about half a
+minute. The driver, `cdp.py`, is shared with `test-ui-decay.py`:
 
 - **search** (26): the list under the search field while a name is typed, as
   a list box the field owns; the arrow keys round its ends, a key typed after
@@ -296,7 +364,7 @@ start, with real keys and a real mouse:
   only begun, a whole name read as before, a mass number alone, an isomer
   begun, the Find button, a name like nothing; `/` from the chart, and as a
   character in a field; where the list is, at 1280 and on a phone.
-- **energy** (60): the By energy view. Energies typed (one, several, a comma
+- **energy** (60): nuclides found by the energy of a line. Energies typed (one, several, a comma
   for the decimal mark, what is no energy, more than six, none), the ± typed a
   key at a time with the page looking between the keys and never rewritten,
   the least intensity, a half-life with the lines a nuclide carries marked
@@ -314,6 +382,18 @@ start, with real keys and a real mouse:
   the file let through, comes to the same answer as the file of lines --
   and the fixture opened as a database, which has no line and lets go of
   what was picked out.
+- **lists** (40): the view's two other lists. Half-lives and elements typed a
+  key at a time and never rewritten, a comma, what cannot be read (marked, with
+  a line that says how to write it), a way of decay and its least share, the
+  headings that order the list, the CSV, On chart, a nuclide opened from the
+  list, what a reload keeps, the (i). What differs from ICRP 107, by half-life,
+  by the energy given off per decay and in the nuclides listed; its file
+  blocked, which is said, and let through, which Try again brings; two
+  databases opened from files, compared with the release and with each other,
+  the one on show keeping its own details; and one of them changed and opened
+  again under its name, which the comparison then reads again, by a worker that
+  answers when the test tells it to: how far it has come is said, but not over
+  another list, and where it fails there is a way to try again.
 - **legend** (21): the pointer over a class, a press that holds it, a second
   held with it, one let go with the pointer still on it (moved from its name
   to its swatch, which is when the browser says "over" again), Show all, Space and
@@ -326,14 +406,15 @@ start, with real keys and a real mouse:
   the field that says so, and no tooltip), nought, a time past the end, the
   field emptied; a click on the chart and Run through; the row in the
   CSV; another unit; the total, and none for one member.
-- **panel** (14): specific activity and energy per decay on the Nuclide tab
+- **panel** (15): specific activity and energy per decay on the Nuclide tab
   (137Cs, 60Co, 137mBa, 238U, 3H, and none for 60Ni), and the Levels,
   Radiation and Data sets tabs saved as CSV, an isomer's under its own name,
-  each button named by what it saves and with no tooltip.
-- **layout** (22): the three view tabs and the chain settings on one line at
+  each γ ray with the level it ends in, each button named by what it saves and
+  with no tooltip.
+- **layout** (22): the four view tabs and the chain settings on one line at
   1280; in both themes the open tab the colour of the bar it stands on and
   every text of the additions at 4.5 to 1 or more against what is under it;
-  the By energy view with nothing to scroll sideways at 1024, 820, 390 and
+  the Find nuclides view with nothing to scroll sideways at 1024, 820, 390 and
   360 px, its fields 16 px and its menus 28 px tall or more on a touch
   screen (`Emulation.setTouchEmulationEnabled` is what makes
   `(pointer: coarse)` match).
@@ -366,3 +447,47 @@ Three things the test relies on:
   page stands without one of its files, "script failed to load" on its
   console. The test then loads that page once more and prints a line saying
   so; a file that fails twice is reported as the error it is.
+
+## How a nuclide decays and what it gives off, in a browser
+
+    python3 ensdf/tests/test-ui-decay.py                  every part
+    python3 ensdf/tests/test-ui-decay.py scheme sources   the parts named
+    python3 ensdf/tests/test-ui-decay.py --jobs 4         side by side
+
+The same server, Chrome, variables and driver as `test-ui-finding.py`. 126
+checks in four parts:
+
+- **scheme** (36): the Decay scheme view. The levels, γ rays, shares and log ft
+  of 60Co as drawn; a γ ray pointed at, with what is said of it and those that
+  can come in one decay with it, one kept by a click, a level pointed at; the
+  two ways 40K decays side by side, and one of them taken away and brought
+  back; how many of 152Eu's γ rays are drawn, and the lines that say what was
+  left out; zoom, the drawing saved as SVG and PNG, what a reload keeps; a
+  nuclide opened from the drawing; what is said of a stable one and of one with
+  no radiation of its own, with the parents whose schemes have its levels, and
+  of fission, with data sets and without; an isomer, and relative intensities; the (i),
+  and that no (i) of the page has a Greek letter in a heading: the headings are
+  drawn in capitals, which would make Γ of γ.
+- **radiation** (42): the Radiation tab. The chart of its lines, one pointed at
+  and picked and then looked up in Find nuclides, a part dragged over, the
+  scale, the order of the tables; 226Ra with its short-lived daughters, by
+  their colours, in the table and in the CSV; α particles; the photons of
+  positrons and end points that are worked out; no text in the chart touching
+  another in six nuclides; the energy of the 8 eV isomer of 229Th written out;
+  what is said where the data sets give nothing of the nuclide's own.
+  The tab and the scheme opened together by a reload. A file of the release
+  that does not arrive: said in both, and on the Levels tab, with a way to ask
+  again, and not taken for a nuclide with no data; that of a daughter taken
+  along: whose lines are missing is said in the tab, the CSV and the picture.
+- **sources** (15): how the evaluation and the database are cited, and copied;
+  the links to the site's other pages, each by the name it has there and only
+  where it is there, and to NNDC; the Data sets tab, whose references lead to
+  Nuclear Science References and whose decay data sets open the decay they are
+  of, that of nitrogen or the neutron among them, and say so where they cannot
+  be drawn; and the same of a database that was opened, which the site's other pages
+  know nothing of.
+- **small** (33): in both themes every text of the drawing, the chart and the
+  words about them at 4.5 to 1 or more against what is under it, and the
+  drawing made again as the theme is switched; at 1024, 820, 390, 360 and
+  320 px nothing past the edge; a tap on a γ ray; and what is saved on a phone
+  with all its words inside the picture.

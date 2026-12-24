@@ -47,7 +47,12 @@
     { id: 'W', label: 'Total emitted power (W)', unit: 'W', e: 3, scale: 1.602176634e-13, sum: ['Total emitted energy, integrated (J)', 'J'] },
   ];
   /* A number for an input: plain, or with an exponent when it is long. */
-  const inputNum = (v) => (!(v > 0) ? '' : v >= 1e5 || v < 1e-3 ? v.toExponential().replace(/\.?0+e/, 'e').replace('e+', 'e') : String(+v.toPrecision(10)));
+  const inputNum = (v) => {
+    if (!(v > 0)) return '';
+    /* Rounded before it is written, either way: 100 × 1e-6 is 9.999999999999999e-5 in a computer. */
+    const r = +v.toPrecision(10);
+    return r >= 1e5 || r < 1e-3 ? r.toExponential().replace(/\.?0+e/, 'e').replace('e+', 'e') : String(r);
+  };
   /* A number typed into a field, or NaN: 6.21E12, 6,21e12 and 6 210 000 all
      read, a comma being the decimal mark. Not a sign in front, nor hex, Infinity or 1e999. */
   function readNum(text) {

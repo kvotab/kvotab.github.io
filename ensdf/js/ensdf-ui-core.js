@@ -7,27 +7,38 @@
                           names and values as markup, the hover card, files
                           saved
      ensdf-ui-panel       the panel: its tabs, the nuclide selected, its
-                          levels, its radiation and its data sets
-     ensdf-ui-chain       the decay-chain view: the drawing and its notes,
-                          zoomed and dragged, the settings it is built by,
-                          its table and its files
+                          levels and its data sets
+     ensdf-ui-radiation   the Radiation tab: the lines of the state selected,
+                          by itself or with its daughters, drawn and listed
+     ensdf-ui-zoom        a drawing in its view, for the two below: whole in
+                          it as it opens, zoomed and dragged
+     ensdf-ui-chain       the decay-chain view: the drawing and its notes, the
+                          settings it is built by, its table and its files
+     ensdf-ui-scheme      the decay-scheme view: how the state selected decays,
+                          level by level
      ensdf-ui-inventory   the Inventory tab: the chain's inventory over time
      ensdf-ui-find        finding a nuclide: the search field and what it
-                          offers while a name is typed, and the By energy
-                          view, the nuclides that have a line at an energy
+                          offers while a name is typed, and the Find
+                          nuclides view, first of all by the energy of a
+                          line
+     ensdf-ui-lists       that view's lists by half-life and decay, and by
+                          what differs from another source
      ensdf-ui             the page started: the databases, the selection and
                           the way back, the chart, its legend and what is
                           picked out on it, the views, the panel's width,
                           the full window
 
    The reading is ensdf-parse.js, the shared logic ensdf-core.js, the chart
-   ensdf-chart.js, the chain drawing ensdf-chain.js and the inventory chart
+   ensdf-chart.js, the chain drawing ensdf-chain.js, a decay's levels
+   ensdf-scheme.js and their drawing ensdf-scheme-svg.js, a nuclide's lines
+   as a chart ensdf-spectrum.js, and the inventory chart
    ensdf-inventory.js, with what those draw by alike in ensdf-dom.js; the
    databases come from ensdf-sources.js and their menu from ensdf-menu.js;
-   what a name being typed may come to is ensdf-suggest.js, and the lines of
-   a database and the nuclides that have them ensdf-lines.js.
-   These files keep the state, load and switch databases, and fill the
-   panel and the views.
+   what a name being typed may come to is ensdf-suggest.js, the lines of a
+   database and the nuclides that have them ensdf-lines.js, the nuclides by
+   half-life, decay and difference ensdf-select.js, and how an evaluation is
+   cited ensdf-cite.js. These files keep the state, load and switch
+   databases, and fill the panel and the views.
 
    One global, EnsdfUI, which these files share and nothing else reads. Each
    file is one function, given EnsdfUI as `ui`:
@@ -55,7 +66,7 @@ const EnsdfUI = {};
   const STORAGE_KEY = 'kvot-ensdf-v1';
   /* The panel's tabs, as the page has them, and the main area's views. */
   const TABS = ['nuclide', 'levels', 'radiation', 'datasets', 'inventory', 'about'];
-  const VIEWS = ['chart', 'chain', 'lines'];
+  const VIEWS = ['chart', 'chain', 'scheme', 'lines'];
 
   /* ---------------------------------------------------------------------
      State
@@ -77,13 +88,27 @@ const EnsdfUI = {};
     chainOpt: { minBranch: 0, life: 'iso', overlay: true, dir: 'down', style: 'grid' },   // dir: 'down' to the daughters, 'up' to the parents; style: how the chain is drawn, 'grid' (Z across, A down) or 'series' (circles as rdc.html draws them)
     inv: { from: 0, end: 0, unit: 'y', qty: 'Bq', sum: false, xLog: true, yLog: true, for: '', cursor: null, at: null },   // sum: an energy integrated over time; cursor: the drawn time the table shows; at: a time typed in its place, in the span's unit
     inventories: {},       // chain start key ('up:' first for the parents) -> {member key: [value, unit]}
-    /* The By energy view: g gamma rays or a alpha particles; the energies as typed; how far off a line may
-       be, keV; the least intensity, % of decays; the least half-life (an id of ensdf-ui-find.js's LIVES);
-       the column the list is ordered by, and whether that order is turned round. */
+    /* What the Find nuclides view looks for: 'lines' of gamma rays or alpha particles, half-'lives', or
+       'diffs', what differs from another source. Each has its own settings, and in all of them `by` is the
+       column its list is ordered by, and `rev` whether that order is turned round. */
+    finder: 'lines',
+    /* kind: g gamma rays or a alpha particles; text: the energies as typed; tol: how far off a line may be,
+       keV; minI: the least intensity, % of decays; life: the least half-life (an id of ensdf-ui-find.js's LIVES). */
     lines: { kind: 'g', text: '', tol: 1, minI: 0, life: 'any', by: 'intensity', rev: false },
+    /* from, to: the bounds of the half-life, and elements, as typed; decay: one of ensdf-select.js's DECAYS;
+       share: the least share of the decays that go that way, %; states: 'all', 'ground' or 'isomers'. */
+    lives: { from: '1 y', to: '', decay: 'any', share: 0, elements: '', states: 'all', by: 'life', rev: false },
+    /* with: what to compare with, 'icrp' or the key of another database; what: 'life', 'energy' or 'only', the
+       nuclides one of the two alone has; least: the least difference, %; life: the least half-life, as above. */
+    diffs: { with: 'icrp', what: 'life', least: 5, life: 'any', by: 'diff', rev: false },
+    scheme: { min: null },   // the decay scheme's gamma rays: the least intensity drawn, %, or null for the strongest that have room
     pick: null,            // nuclides picked out on the chart, the rest drawn faint: {ids: Set of z * 1000 + a, text}
     legend: { open: null, held: [] },   // open: the legend unfolded, or null for by the room there is; held: the classes kept picked out
     levelsAll: false,
+    /* The Radiation tab: g gamma rays or a alpha particles on its chart, the half-life under which daughters
+       are taken along (an id of ensdf-core.js's LIFE_OPTIONS, 'all' for every shorter-lived one, '' for none),
+       and whether its intensity axis is logarithmic. */
+    rad: { kind: 'g', with: '', log: true },
     radSort: 'energy',
     radAll: false,
     panelWidth: null,
@@ -95,7 +120,7 @@ const EnsdfUI = {};
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         colour: state.colour, chainOpt: state.chainOpt, tab: state.tab, view: state.view, panelWidth: state.panelWidth,
-        dbKey: state.dbKey, sel: state.sel, radSort: state.radSort, lines: state.lines, legendOpen: state.legend.open,
+        dbKey: state.dbKey, sel: state.sel, radSort: state.radSort, rad: state.rad, finder: state.finder, lines: state.lines, lives: state.lives, diffs: state.diffs, scheme: { min: state.scheme.min }, legendOpen: state.legend.open,
         inv: { from: state.inv.from, end: state.inv.end, unit: state.inv.unit, qty: state.inv.qty, sum: state.inv.sum, xLog: state.inv.xLog, yLog: state.inv.yLog, for: state.inv.for },
         inventories: Object.fromEntries(Object.entries(state.inventories).slice(-20)),
       }));
@@ -144,10 +169,35 @@ const EnsdfUI = {};
         if (['intensity', 'energy', 'name', 'life'].includes(s.lines.by)) L.by = s.lines.by;
         L.rev = s.lines.rev === true;
       }
+      if (['lines', 'lives', 'diffs'].includes(s.finder)) state.finder = s.finder;
+      if (s.lives && typeof s.lives === 'object') {
+        const L = state.lives;
+        for (const f of ['from', 'to', 'elements']) if (typeof s.lives[f] === 'string') L[f] = s.lives[f].slice(0, 100);
+        if (typeof s.lives.decay === 'string') L.decay = s.lives.decay;
+        if (s.lives.share >= 0 && Number.isFinite(s.lives.share)) L.share = s.lives.share;
+        if (['all', 'ground', 'isomers'].includes(s.lives.states)) L.states = s.lives.states;
+        if (['life', 'name', 'share', 'energy', 'activity'].includes(s.lives.by)) L.by = s.lives.by;
+        L.rev = s.lives.rev === true;
+      }
+      if (s.diffs && typeof s.diffs === 'object') {
+        const D = state.diffs;
+        if (typeof s.diffs.with === 'string') D.with = s.diffs.with;
+        if (['life', 'energy', 'only'].includes(s.diffs.what)) D.what = s.diffs.what;
+        if (s.diffs.least >= 0 && Number.isFinite(s.diffs.least)) D.least = s.diffs.least;
+        if (typeof s.diffs.life === 'string') D.life = s.diffs.life;
+        if (['diff', 'name', 'life'].includes(s.diffs.by)) D.by = s.diffs.by;
+        D.rev = s.diffs.rev === true;
+      }
+      if (s.scheme && s.scheme.min >= 0 && Number.isFinite(s.scheme.min)) state.scheme.min = s.scheme.min;
       if (typeof s.legendOpen === 'boolean') state.legend.open = s.legendOpen;
       if (Number.isFinite(s.panelWidth)) state.panelWidth = s.panelWidth;
       if (typeof s.dbKey === 'string') state.dbKey = s.dbKey;
       if (s.radSort === 'intensity') state.radSort = 'intensity';
+      if (s.rad && typeof s.rad === 'object') {
+        if (s.rad.kind === 'a') state.rad.kind = 'a';
+        if (s.rad.with === 'all' || C.LIFE_OPTIONS.some((o) => o.id === s.rad.with && o.life > 0)) state.rad.with = s.rad.with;
+        if (typeof s.rad.log === 'boolean') state.rad.log = s.rad.log;
+      }
       return s;
     } catch (e) { return null; }
   }

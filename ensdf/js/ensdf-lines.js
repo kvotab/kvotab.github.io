@@ -14,6 +14,8 @@
      energies()  what a reader typed, as energies in keV
      carriers()  the long-lived states and what each carries with it
      find()      the nuclides with a line at each of the energies asked for
+     spectrum()  the other way: every line of one state, by itself or with
+                 the short-lived daughters that follow it
 
    A line is an energy in keV and an intensity in per cent of the decays of
    the state that gives it off. Left out, because no such number can be
@@ -265,6 +267,67 @@
     });
   }
 
+  /* The energy of an electron at rest, keV: of each of the two photons a positron ends in. */
+  const ELECTRON = 510.999;
+
+  /**
+   * Every line of one state, by itself or with the shorter-lived daughters
+   * its decays pass through -- 226Ra with the gamma rays of 214Pb and 214Bi --
+   * each line at the share of the state's decays that passes through the
+   * daughter that gives it off. Read from the decay data sets themselves, so
+   * that a line comes with its row, and what cannot be drawn is counted.
+   *
+   * @param {{z: number, a: number, k: number}} who
+   * @param {Array} carried - the daughters taken along, as buildChain()'s
+   *   root.carried has them: {z, a, k, f, more}; none for the state by itself
+   * @param {function(number): (Object|null)} detailOf - the details of a mass number
+   * @param {string} kind - 'g' or 'a'
+   * @returns {{lines: Array, relative: boolean, left: {limit: number, none: number, relative: number}}}
+   *   lines, in the order of their energy: {e, i, from: {z, a, k}, mode, f,
+   *     more, row, rad}, i in % of the state's decays, row and rad the line's
+   *     row and its data set; for the annihilation of positrons, which is
+   *     worked out and not a row, `made` in place of row: two photons for
+   *     each, rad the data set that has them (the last of several)
+   *   relative: the state gives only relative intensities, and i is one
+   *   left: lines not among them: those given only as an upper limit, those
+   *     with no intensity, and those of a data set with relative ones
+   */
+  function spectrum(who, carried, detailOf, kind) {
+    const spec = KINDS[kind === 'a' ? 'a' : 'g'];
+    const members = [{ z: who.z, a: who.a, k: who.k, f: 1, more: false }].concat(carried || []);
+    const setsOf = (m) => { const d = detailOf(m.a); return ((d && d.nuc && d.nuc[m.z] && d.nuc[m.z].rad) || []).filter((r) => r.s === m.k && r.mode !== 'SF'); };
+    const rowsOf = (r) => r[spec.rows] || [];
+    /* Relative intensities will do for a state by itself that has no others. */
+    const own = setsOf(members[0]).filter((r) => rowsOf(r).length);
+    const relative = kind !== 'a' && members.length === 1 && own.length > 0 && own.every((r) => r.grel);
+    const left = { limit: 0, none: 0, relative: 0 };
+    const lines = [];
+    for (const m of members) {
+      if (!(m.f > 0)) continue;
+      const from = { z: m.z, a: m.a, k: m.k };
+      let plus = 0, by = null;
+      for (const r of setsOf(m)) {
+        for (const x of rowsOf(r)) {
+          const e = P.num(x[spec.e]), i = P.num(x[spec.i]);
+          if (!(e > 0) || !Number.isFinite(e)) continue;
+          if (kind !== 'a' && r.grel && !relative) { left.relative += 1; continue; }
+          if (UPPER.has(String(x[spec.di] || '').toUpperCase())) { left.limit += 1; continue; }
+          if (!(i > 0) || !Number.isFinite(i)) { left.none += 1; continue; }
+          lines.push({ e, i: i * m.f, from, mode: r.mode, f: m.f, more: !!m.more, row: x, rad: r });
+        }
+        for (const x of r.ec || []) {
+          const i = P.num(x[1] || '');
+          if (i > 0 && Number.isFinite(i) && !UPPER.has(String(x[2] || '').toUpperCase())) { plus += i; by = r; }
+        }
+      }
+      if (kind !== 'a' && !relative && plus > 0) lines.push({ e: ELECTRON, i: 2 * plus * m.f, from, mode: by.mode, f: m.f, more: !!m.more, made: true, rad: by });
+    }
+    const group = { ...who, lines };
+    const kept = lines.filter((l) => !twiceTold(l, group));
+    kept.sort((p, q) => (p.e - q.e) || (q.i - p.i));
+    return { lines: kept, relative, left };
+  }
+
   /* The orders a list of nuclides found can be put in. Each ends in the
      nuclide itself, so that an order never depends on the one before. */
   const byName = (p, q) => (p.z - q.z) || (p.a - q.a) || (p.k - q.k);
@@ -282,5 +345,5 @@
     return reverse ? out.reverse() : out;
   }
 
-  return { KINDS, MAX_ENERGIES, collect, ready, energies, carriers, find, sorted, ORDERS };
+  return { KINDS, MAX_ENERGIES, collect, ready, energies, carriers, find, spectrum, sorted, ORDERS };
 });
