@@ -903,6 +903,10 @@ async def part_lessons(page):
     for view in ('lesson', 'train'):
         await back(page)
         await shows(page, view)
+    # (loaded anew: a file of the library that mixed practice drew by lot is kept, and would not be fetched)
+    await page.ev('(window.__old = true, location.reload(), true)')
+    await need(page, f'!window.__old && {READY}', 'the page loaded again')
+    await shows(page, 'train')
     await page.ev("(window.__fetch = window.fetch, window.fetch = (u, ...more) => (String(u).includes('/l7-') ? Promise.reject(new TypeError('no connection')) : window.__fetch(u, ...more)), true)")
     await press(page, '#su-lessons [data-lesson="forcing"]')
     said = 'The library could not be loaded. Check the connection and try again.'
