@@ -4,15 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <title>kvot ab — modelling and software, Uppsala</title>
-  <meta name="description" content="kvot ab is a modelling and software consultancy in Uppsala, Sweden. Free browser-based tools for radionuclide decay chains, a chart of nuclides, HDF5 data, lognormal statistics and Swedish coordinate conversion.">
+  <meta name="description" content="kvot ab is a modelling and software consultancy in Uppsala, Sweden. Free tools that run in your browser: nuclides and dose, compartment and reactive transport models, statistics, HDF5 files, Swedish coordinates, SKB reports, and some for every day.">
   <link rel="canonical" href="https://kvotab.se/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
   <meta property="og:title" content="kvot ab — modelling and software, Uppsala">
-  <meta property="og:description" content="Modelling and software consultancy in Uppsala, Sweden, with free browser-based tools for radionuclide decay chains, HDF5 data, lognormal statistics and Swedish coordinate conversion.">
+  <meta property="og:description" content="Modelling and software consultancy in Uppsala, Sweden, with free tools that run in your browser: nuclides and dose, compartment and reactive transport models, statistics, HDF5 files, Swedish coordinates, and some for every day.">
   <meta property="og:url" content="https://kvotab.se/">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
+  <meta name="theme-color" content="#13171c">
+  <!-- Safari on a phone takes the organisation number for a telephone's. -->
+  <meta name="format-detection" content="telephone=no">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    "name": "Kvot AB",
+    "url": "https://kvotab.se/",
+    "logo": "https://kvotab.se/resources/images/kvot-icon-180.png",
+    "email": "pa@kvotab.se",
+    "telephone": "+46733822313",
+    "vatID": "SE559162030601",
+    "address": {
+      "@type": "PostalAddress",
+      "streetAddress": "Valhallagatan 16",
+      "postalCode": "753 34",
+      "addressLocality": "Uppsala",
+      "addressCountry": "SE"
+    },
+    "sameAs": ["https://github.com/kvotab"]
+  }
+  </script>
   <script>
     // Set the theme before first paint so dark-mode visitors get no white flash.
     (function () {
@@ -23,25 +46,27 @@
       } catch (e) { /* storage unavailable — site.js will apply the default */ }
     })();
   </script>
-  <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223">
+  <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
+  <link rel="stylesheet" href="./resources/css/landing.css?v=20261223">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
 <body>
   <header></header>
 
-  <div class="content landing">
+  <main class="content landing">
     <div class="landing-inner">
       <h1>kvot</h1>
       <p class="tagline">
         A consultancy in Uppsala, Sweden, working with modelling and scientific
-        software for radiological safety assessment. <br>
-        The tools below are free to
-        use and run entirely in your browser — files you open stay on your own
-        machine.
+        software for radiological safety assessment.<br>
+        The tools below are free to use and run entirely in your browser: files
+        you open stay on your own machine.
       </p>
 
-      <h2 id="projects">Projects</h2>
+      <!-- The search, the groups and the cards are drawn by landing.js. -->
+      <section class="projects" id="projects" aria-labelledby="projects-title">
+      <div class="finder"><div class="finder-lead"><h2 id="projects-title">Projects</h2></div></div>
       <div class="project-groups" id="project-grid">
         <noscript>
           <section class="project-group">
@@ -111,75 +136,122 @@
           </section>
         </noscript>
       </div>
+      </section>
 
       <div class="info-grid">
-        <section>
+        <section class="contact" aria-labelledby="contact">
           <h2 id="contact">Contact</h2>
-          <table class="contact-table">
-            <tr>
-              <td class="icon-cell" id="icon-mail"></td>
-              <td><a href="mailto:pa@kvotab.se">pa@kvotab.se</a></td>
-            </tr>
-            <tr>
-              <td class="icon-cell" id="icon-phone"></td>
-              <td><a href="tel:+46733822313">+46 733 822 313</a></td>
-            </tr>
-            <tr>
-              <td class="icon-cell" id="icon-address"></td>
-              <td>
-                Kvot AB<br>
-                Valhallagatan 16<br>
-                753 34 Uppsala<br>
-                Sweden
-              </td>
-            </tr>
-            <tr>
-              <td class="icon-cell" id="icon-orgnr"></td>
-              <td>
-                <button type="button" class="copy-btn" data-copy="559162-0306">
-                  559162-0306 <span class="copy-hint" aria-hidden="true">copy</span>
-                </button>
-              </td>
-            </tr>
-            <tr>
-              <td class="icon-cell" id="icon-vat"></td>
-              <td>
-                <button type="button" class="copy-btn" data-copy="SE559162030601">
-                  SE559162030601 <span class="copy-hint" aria-hidden="true">copy</span>
-                </button>
-              </td>
-            </tr>
-          </table>
+          <dl class="contact-list">
+            <div>
+              <dt><span class="contact-icon" data-contact-icon="mail"></span>Mail</dt>
+              <dd><a href="mailto:pa@kvotab.se" data-copy="pa@kvotab.se" data-copy-name="mail address">pa@kvotab.se</a></dd>
+            </div>
+            <div>
+              <dt><span class="contact-icon" data-contact-icon="phone"></span>Phone</dt>
+              <dd><a href="tel:+46733822313" data-copy="+46 733 822 313" data-copy-name="phone number">+46 733 822 313</a></dd>
+            </div>
+            <div>
+              <dt><span class="contact-icon" data-contact-icon="address"></span>Address</dt>
+              <dd>
+                <address>Kvot AB<br>Valhallagatan 16<br>753 34 Uppsala<br>Sweden</address>
+                <span class="contact-actions">
+                  <button type="button" class="contact-action contact-map" hidden>map</button>
+                  <a class="contact-action" href="https://www.google.com/maps/dir/?api=1&amp;destination=Valhallagatan+16%2C+753+34+Uppsala%2C+Sweden">directions</a>
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt><span class="contact-icon" data-contact-icon="orgnr"></span>Org. number</dt>
+              <dd><span class="contact-number" data-copy="559162-0306" data-copy-name="organisation number">559162-0306</span></dd>
+            </div>
+            <div>
+              <dt><span class="contact-icon" data-contact-icon="vat"></span>VAT number</dt>
+              <dd><span class="contact-number" data-copy="SE559162030601" data-copy-name="VAT number">SE559162030601</span></dd>
+            </div>
+          </dl>
+          <p class="contact-card"><a href="./resources/kvot-ab.vcf" download>Save as a contact card</a></p>
         </section>
 
-        <section>
+        <section class="links" aria-labelledby="links">
           <h2 id="links">Links</h2>
-          <ul class="link-list">
-            <li>Swedish nuclear fuel and waste management company (<a href="https://skb.se">SKB</a>)</li>
-            <li>Finnish spent nuclear fuel disposal company (<a href="https://www.posiva.fi/en/">Posiva</a>)</li>
-            <li>Swedish radiation safety authority (<a href="https://www.stralsakerhetsmyndigheten.se">SSM</a>)</li>
-            <li>Finnish radiation and nuclear safety authority (<a href="https://stuk.fi/en">STUK</a>)</li>
-            <li>International Atomic Energy Agency (<a href="https://www.iaea.org">IAEA</a>)</li>
-            <li>OECD Nuclear Energy Agency (<a href="https://www.oecd-nea.org">NEA</a>)</li>
-            <li>International Commission on Radiological Protection (<a href="https://www.icrp.org">ICRP</a>)</li>
-            <li>National Nuclear Data Center (<a href="https://www.nndc.bnl.gov">NNDC</a>,
-              <a href="https://www.nndc.bnl.gov/ensdf/">ENSDF</a>)</li>
-            <li>MathWorks (<a href="https://se.mathworks.com/products/matlab.html">MATLAB</a>,
-              <a href="https://se.mathworks.com/products/simulink.html">Simulink</a>,
-              <a href="https://se.mathworks.com/matlabcentral/fileexchange/">File Exchange</a>)</li>
-            <li>Python (<a href="https://scipy.org">SciPy</a>,
-              <a href="https://www.statsmodels.org/stable/index.html">statsmodels</a>,
-              <a href="https://pyodide.org">Pyodide</a>)</li>
-            <li>Julia (<a href="https://docs.sciml.ai/DiffEqDocs/stable/">DifferentialEquations.jl</a>,
-              <a href="https://docs.sciml.ai/GlobalSensitivity/stable/">GlobalSensitivity.jl</a>)</li>
-            <li>The HDF Group (<a href="https://www.hdfgroup.org/solutions/hdf5/">HDF5</a>)</li>
-            <li>References (<a href="https://www.zotero.org">Zotero</a>,
-              <a href="https://citationstyles.org">Citation Style Language</a>)</li>
-          </ul>
+          <dl class="link-sheet">
+            <div>
+              <dt>Nuclear waste</dt>
+              <dd>
+                <a href="https://skb.se" title="Swedish Nuclear Fuel and Waste Management Company">SKB</a>
+                <a href="https://www.posiva.fi/en/" title="The Finnish company for the disposal of spent nuclear fuel">Posiva</a>
+              </dd>
+            </div>
+            <div>
+              <dt>Authorities</dt>
+              <dd>
+                <a href="https://www.stralsakerhetsmyndigheten.se" title="Swedish Radiation Safety Authority">SSM</a>
+                <a href="https://stuk.fi/en" title="Finnish Radiation and Nuclear Safety Authority">STUK</a>
+              </dd>
+            </div>
+            <div>
+              <dt>International</dt>
+              <dd>
+                <a href="https://www.iaea.org" title="International Atomic Energy Agency">IAEA</a>
+                <a href="https://www.oecd-nea.org" title="OECD Nuclear Energy Agency">NEA</a>
+                <a href="https://www.icrp.org" title="International Commission on Radiological Protection">ICRP</a>
+              </dd>
+            </div>
+            <div>
+              <dt>Nuclear data</dt>
+              <dd>
+                <a href="https://www.nndc.bnl.gov" title="National Nuclear Data Center, Brookhaven">NNDC</a>
+                <a href="https://www.nndc.bnl.gov/ensdf/" title="Evaluated Nuclear Structure Data File">ENSDF</a>
+              </dd>
+            </div>
+            <div>
+              <dt>MathWorks</dt>
+              <dd>
+                <a href="https://se.mathworks.com/products/matlab.html">MATLAB</a>
+                <a href="https://se.mathworks.com/products/simulink.html">Simulink</a>
+                <a href="https://se.mathworks.com/matlabcentral/fileexchange/">File Exchange</a>
+              </dd>
+            </div>
+            <div>
+              <dt>Python</dt>
+              <dd>
+                <a href="https://scipy.org">SciPy</a>
+                <a href="https://www.statsmodels.org/stable/index.html">statsmodels</a>
+                <a href="https://pyodide.org" title="Python in the browser">Pyodide</a>
+              </dd>
+            </div>
+            <div>
+              <dt>Julia</dt>
+              <dd>
+                <a href="https://docs.sciml.ai/DiffEqDocs/stable/">DifferentialEquations.jl</a>
+                <a href="https://docs.sciml.ai/GlobalSensitivity/stable/">GlobalSensitivity.jl</a>
+              </dd>
+            </div>
+            <div>
+              <dt>Data files</dt>
+              <dd>
+                <a href="https://www.hdfgroup.org/solutions/hdf5/" title="The HDF Group">HDF5</a>
+              </dd>
+            </div>
+            <div>
+              <dt>References</dt>
+              <dd>
+                <a href="https://www.zotero.org">Zotero</a>
+                <a href="https://citationstyles.org">Citation Style Language</a>
+              </dd>
+            </div>
+          </dl>
         </section>
       </div>
+
+      <p class="landing-end">
+        <a href="./privacy.html">Privacy</a>
+        <a href="./terms.html">Terms</a>
+        <a href="./THIRD-PARTY-NOTICES.md">Licences</a>
+        <a href="https://github.com/kvotab/kvotab.github.io">Source code</a>
+      </p>
     </div>
-  </div>
+  </main>
 
   <div id="kvotmap"></div>
 
@@ -189,37 +261,16 @@
   <script src="./resources/js/kvot-safe.js?v=20260911"></script>
   <script src="./resources/js/kvot-actions.js?v=20260902"></script>
   <script src="./resources/js/kvot-icons.js?v=20260902"></script>
-  <script src="./resources/js/site.js?v=20261221b"></script>
+  <script src="./resources/js/site.js?v=20261223"></script>
+  <script src="./resources/js/landing.js?v=20261223"></script>
+  <script>LANDING.projects('project-grid', { recent: true });</script>
+  <script src="./resources/js/landing-open.js?v=20261223"></script>
   <script>
-    KVOT.renderHeader('');
+    KVOT.renderHeader('', '<nav class="landing-nav" aria-label="On this page"><a href="#projects">projects</a><a href="#contact">contact</a><a href="#links">links</a></nav>');
     KVOT.renderNav('index.html');
     KVOT.renderFooter();
-    KVOT.renderProjectCards('project-grid');
     KVOT.initMap('kvotmap');
-
-    // Contact icons come from the shared icon set rather than being copied here.
-    [
-      ['icon-mail', '0 0 512 512', KVOT.ICON_MAIL, 'mail'],
-      ['icon-phone', '0 0 512 512', KVOT.ICON_PHONE, 'phone'],
-      ['icon-address', '0 0 32 32', KVOT.ICON_ADDRESS, 'address'],
-      ['icon-orgnr', '0 0 1024 1024', KVOT.ICON_ORGNR, 'organisation number'],
-      ['icon-vat', '0 0 122.88 111.5', KVOT.ICON_VAT, 'VAT number'],
-    ].forEach(function (icon) {
-      var cell = document.getElementById(icon[0]);
-      if (cell) cell.innerHTML = KVOT.svgIcon(icon[1], icon[2], { class: 'contact-icon', title: icon[3] });
-    });
-
-    document.querySelectorAll('.copy-btn').forEach(function (btn) {
-      var hint = btn.querySelector('.copy-hint');
-      btn.addEventListener('click', function () {
-        if (!navigator.clipboard) return;
-        navigator.clipboard.writeText(btn.dataset.copy).then(function () {
-          if (!hint) return;
-          hint.textContent = 'copied';
-          setTimeout(function () { hint.textContent = 'copy'; }, 1500);
-        });
-      });
-    });
+    LANDING.contact();
   </script>
 </body>
 </html>

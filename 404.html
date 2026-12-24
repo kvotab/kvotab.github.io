@@ -16,26 +16,30 @@
       } catch (e) { /* storage unavailable — site.js will apply the default */ }
     })();
   </script>
-  <link rel="stylesheet" href="/resources/css/kvot.css?v=20261223">
+  <link rel="stylesheet" href="/resources/css/kvot.css?v=20261223a">
+  <link rel="stylesheet" href="/resources/css/landing.css?v=20261223">
   <link rel="icon" type="image/x-icon" href="/resources/images/favicon.ico">
 </head>
 <body>
   <header></header>
 
-  <div class="content landing">
+  <main class="content landing">
     <div class="landing-inner">
       <h1>Page not found</h1>
       <p class="tagline">
         That address does not exist on this site. It may have been renamed, or
         the link that brought you here may be out of date.
       </p>
+      <p class="landing-meant" id="meant" hidden></p>
 
-      <h2>Projects</h2>
+      <section class="projects" aria-labelledby="projects-title">
+      <div class="finder"><div class="finder-lead"><h2 id="projects-title">Projects</h2></div></div>
       <div class="project-groups" id="project-grid"></div>
+      </section>
 
       <p style="margin-top:32px"><a href="/">← Back to the front page</a></p>
     </div>
-  </div>
+  </main>
 
   <footer></footer>
 
@@ -43,12 +47,14 @@
   <script src="/resources/js/kvot-safe.js?v=20260911"></script>
   <script src="/resources/js/kvot-actions.js?v=20260902"></script>
   <script src="/resources/js/kvot-icons.js?v=20260902"></script>
-  <script src="/resources/js/site.js?v=20261221b"></script>
+  <script src="/resources/js/site.js?v=20261223"></script>
+  <script src="/resources/js/landing.js?v=20261223"></script>
   <script>
     KVOT.renderHeader('');
     KVOT.renderNav('404.html');
     KVOT.renderFooter();
-    KVOT.renderProjectCards('project-grid');
+    LANDING.projects('project-grid');
+    LANDING.suggest('meant');
   </script>
 </body>
 </html>

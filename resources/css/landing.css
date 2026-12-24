@@ -1,0 +1,1011 @@
+/* ==========================================================================
+   LANDING.CSS: the landing page (index.html), and the projects on 404.html
+
+   The frame of the page, its heading and its type are in kvot.css with the
+   other pages of text. What is here is drawn by landing.js and
+   landing-open.js.
+   ========================================================================== */
+
+/* What the search leaves out is hidden with [hidden]; no display given below
+   may bring it back. */
+.landing [hidden],
+.opener [hidden],
+.drop-veil[hidden] {
+  display: none !important;
+}
+
+/* Room for three cards abreast with their descriptions on two lines. */
+.landing-inner:has(> .projects) {
+  max-width: 1176px;
+}
+/* A sentence to a line where there is room, and the projects are up at once. */
+.landing-inner:has(.contact) .tagline {
+  max-width: 62rem;
+}
+
+/* ── The header's links down the page ──────────────────────────────────── */
+.landing-nav {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  height: 30px;
+}
+.landing-nav a {
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--header-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.landing-nav a:focus-visible {
+  outline: 2px solid var(--color-kvot-bright);
+  outline-offset: -1px;
+}
+
+/* ── The bar over the projects: the search, the groups ─────────────────── */
+/*
+  It stays under the header while the projects go by. landing.js measures it:
+  --finder-lead is how much of its top goes in under the header first (all but
+  the groups, in a narrow window), --finder-stays how much is left to cover
+  what is jumped to.
+*/
+.finder {
+  position: sticky;
+  top: calc(var(--header-height) - var(--finder-lead, 0px));
+  z-index: 5;
+  margin: 30px -24px 0;
+  padding: 10px 24px 0;
+}
+.finder.stuck {
+  background: var(--bg-primary);
+}
+.finder-lead {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding-bottom: 10px;
+}
+.landing .finder h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  line-height: 38px;
+}
+.finder-tools {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+.finder-search {
+  position: relative;
+  display: flex;
+  flex: 0 1 340px;
+  min-width: 0;
+}
+.finder-search svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  width: 16px;
+  height: 16px;
+  transform: translateY(-50%);
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 2;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.finder-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 38px;
+  margin: 0;
+  padding: 0 12px 0 36px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+  font: inherit;
+  /* iOS zooms into any field under 16px and leaves the page zoomed. */
+  font-size: 16px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.finder-field::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+.finder-field:focus {
+  outline: none;
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+/* The browser's own clear button is blue; this one is the page's colour. */
+.finder-field::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-left: 6px;
+  background: var(--text-muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 3l10 10M13 3L3 13' stroke='%23000' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 3l10 10M13 3L3 13' stroke='%23000' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  cursor: pointer;
+}
+/* The key that leads to the field, until one is in it. */
+.finder-key {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  padding: 1px 7px;
+  transform: translateY(-50%);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  pointer-events: none;
+}
+.finder-field:focus ~ .finder-key,
+.finder-field:not(:placeholder-shown) ~ .finder-key {
+  display: none;
+}
+.finder-open {
+  flex: none;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+.finder-open:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+
+.finder-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border-top: 1px solid var(--border-color);
+}
+.finder.stuck .finder-row {
+  border-bottom: 1px solid var(--border-color);
+}
+.finder-groups {
+  /* What a group's link is centred in as the page scrolls. */
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  gap: 2px;
+  min-width: 0;
+  margin-left: -10px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.landing .finder-groups a {
+  flex: none;
+  padding: 8px 10px 7px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.landing .finder-groups a:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+.landing .finder-groups a[aria-current] {
+  border-bottom-color: var(--accent-line);
+  color: var(--text-primary);
+}
+.landing .finder-groups a.none {
+  opacity: 0.45;
+}
+.finder-count {
+  margin-left: 2px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+.finder-status {
+  flex: 1 0 auto;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+  text-align: right;
+}
+.finder-status:empty {
+  display: none;
+}
+
+/* ── The projects opened lately ────────────────────────────────────────── */
+.recent {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 14px;
+  margin-top: 18px;
+}
+.recent .project-group-title {
+  flex: none;
+  margin: 0;
+}
+.recent-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.landing .recent-list a {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px 4px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.86rem;
+  text-decoration: none;
+}
+.landing .recent-list a:hover {
+  border-color: var(--accent-line);
+  color: var(--link-color);
+}
+.landing .recent-list a:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+.recent-forget {
+  flex: none;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.recent-forget:focus-visible {
+  outline: 2px solid var(--accent-line);
+}
+
+/* ── The projects, under the same headings as the menu ─────────────────── */
+.project-groups {
+  margin-top: 26px;
+}
+.recent:not([hidden]) + .project-groups {
+  margin-top: 24px;
+}
+.project-group + .project-group {
+  margin-top: 32px;
+}
+.project-group-title {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.project-group-title,
+.project-card {
+  scroll-margin-top: var(--finder-stays, 0px);
+}
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+.landing .project-card {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  grid-auto-rows: auto;
+  align-content: start;
+  gap: 4px 13px;
+  padding: 14px 16px 15px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-decoration: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.landing .project-card:hover {
+  border-color: var(--accent-line);
+  box-shadow: 0 4px 14px var(--shadow-color);
+  text-decoration: none;
+}
+.landing .project-card:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+.project-card > * {
+  grid-column: 2;
+}
+.project-card-icon {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+  align-self: start;
+}
+.project-card-title {
+  color: var(--text-primary);
+  font-size: 0.98rem;
+  font-weight: 600;
+  line-height: 1.35;
+  transition: color 0.15s ease;
+}
+.project-card:hover .project-card-title {
+  color: var(--link-color);
+}
+.project-card-desc {
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+/* The page's own address: for paper alone, where nothing can be pressed. */
+.project-card-path {
+  display: none;
+}
+/* A word that found the project and is nowhere on its card. */
+.project-card-why {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+.project-card mark {
+  border-radius: 2px;
+  background: var(--color-kvot-bright);
+  color: var(--on-bright);
+}
+/* What Enter opens. */
+.landing .project-card.picked {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+.project-card.picked .project-card-title::after {
+  content: '\21B5';
+  float: right;
+  margin-left: 8px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+/* ── Contact and links ─────────────────────────────────────────────────── */
+/* Two sheets side by side, a line for each thing: what it is, and the thing. */
+.info-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 56px;
+  margin-top: 16px;
+}
+.landing .info-grid h2 {
+  margin-bottom: 6px;
+}
+.contact-list,
+.link-sheet {
+  margin: 0;
+}
+.contact-list > div,
+.link-sheet > div {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  padding: 7px 0;
+}
+.contact-list > div + div,
+.link-sheet > div + div {
+  border-top: 1px solid var(--border-color);
+}
+.link-sheet dt {
+  color: var(--text-muted);
+  font-size: 0.86rem;
+  line-height: 24px;
+}
+.link-sheet dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  margin: 0;
+  line-height: 24px;
+}
+.contact-list dt {
+  display: flex;
+  align-items: center;
+  align-self: start;
+  gap: 9px;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+  line-height: 24px;
+}
+.contact-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+}
+.contact-icon svg {
+  max-width: 18px;
+  height: 14px;
+  fill: currentColor;
+}
+.contact-list dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0;
+  line-height: 24px;
+}
+.contact-list address {
+  flex: 1 1 140px;
+  font-style: normal;
+}
+.contact-number {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+/* What can be done with a line: said small, at its end. */
+.contact-actions {
+  display: flex;
+  gap: 2px;
+}
+.contact-list dd > :is(.contact-actions, .contact-action) {
+  margin-left: auto;
+}
+.contact-action {
+  padding: 1px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 20px;
+  cursor: pointer;
+}
+.contact-action:focus-visible,
+.contact a:focus-visible,
+.links a:focus-visible,
+.landing-end a:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+/* Read out when something is copied; seen only when it could not be. */
+.contact-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.contact-said.shown {
+  position: static;
+  width: auto;
+  height: auto;
+  margin: 8px 0 0;
+  clip-path: none;
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+}
+.contact-card {
+  margin: 12px 0 0;
+  font-size: 0.92rem;
+}
+
+/* The list of the projects for a browser without scripts. */
+.link-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  line-height: 1.9;
+}
+.landing-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 48px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-color);
+  font-size: 0.86rem;
+}
+.landing-meant {
+  margin: 18px 0 0;
+  font-size: 1.1rem;
+}
+
+/* ── Which project opens a file ────────────────────────────────────────── */
+.opener {
+  box-sizing: border-box;
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(640px, calc(100dvh - 48px));
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--modal-bg);
+  box-shadow: 0 18px 48px var(--shadow-color);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+.opener::backdrop {
+  background: var(--overlay-bg);
+}
+.opener-title {
+  margin: 0;
+  padding: 18px 56px 0 20px;
+  font-size: 1.08rem;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.opener-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.opener-close svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.opener-note {
+  margin: 0;
+  padding: 6px 20px 16px;
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+.opener-list {
+  margin: 0;
+  padding: 0 10px 10px;
+  list-style: none;
+}
+.opener-list button {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 14px;
+  width: 100%;
+  min-height: 52px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.opener-list img {
+  grid-row: span 2;
+}
+.opener-name {
+  font-size: 0.96rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.opener-as {
+  grid-column: 2;
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  line-height: 1.35;
+}
+.opener-list button:focus-visible,
+.opener-close:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+.opener-said {
+  position: sticky;
+  bottom: 0;
+  margin: 0;
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--border-color);
+  background: var(--modal-bg);
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+.opener-said:empty {
+  display: none;
+}
+.opener-said.wrong {
+  color: var(--accent-text);
+}
+
+/* Files are held over the page. */
+.drop-veil {
+  position: fixed;
+  inset: calc(var(--header-height) + 12px) 12px calc(var(--footer-height) + 12px);
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-primary) 86%, transparent);
+  color: var(--text-primary);
+  font-size: 1.15rem;
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+}
+/* What is under the text is not to be read through it. */
+.drop-veil p {
+  margin: 12px;
+  padding: 10px 20px;
+  border-radius: 8px;
+  background: var(--bg-primary);
+  box-shadow: 0 0 8px 4px var(--bg-primary);
+  text-wrap: balance;
+}
+
+/* ── With a pointer over them ──────────────────────────────────────────── */
+/* What is pressed and stays on the page. Not with a finger over it, which would
+   leave the look behind until the next touch. */
+@media (hover: hover) {
+  .landing-nav a:hover {
+    color: var(--color-kvot-bright);
+  }
+  .landing .finder-groups a:hover {
+    color: var(--link-color);
+  }
+  .finder-open:hover {
+    border-color: var(--accent-line);
+    color: var(--link-color);
+  }
+  .recent-forget:hover {
+    color: var(--link-color);
+    text-decoration: underline;
+  }
+  .contact-action:hover {
+    border-color: var(--border-color);
+    background: var(--bg-secondary);
+    color: var(--link-color);
+  }
+  .landing .contact-action:hover {
+    text-decoration: none;
+  }
+  .opener-close:hover {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+  }
+  .opener-list button:hover {
+    background: var(--bg-secondary);
+  }
+  .opener-list button:hover .opener-name {
+    color: var(--link-color);
+  }
+}
+
+/* ── Narrower windows ──────────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .info-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 700px) {
+  .finder {
+    margin: 20px -16px 0;
+    padding: 6px 16px 0;
+  }
+  .finder-lead {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+  .finder-tools {
+    flex-basis: 100%;
+  }
+  .finder-search {
+    flex: 1 1 auto;
+  }
+  .finder-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  /* The groups run on past the edge of the window, and are drawn aside. */
+  .finder-groups {
+    margin: 0 -16px;
+    padding: 0 6px;
+  }
+  .finder-status {
+    padding: 8px 0 10px;
+    text-align: left;
+  }
+  .recent {
+    flex-wrap: wrap;
+    margin-top: 16px;
+  }
+  .recent-list {
+    flex: 1 1 100%;
+    order: 1;
+  }
+  .recent-forget {
+    margin-left: auto;
+  }
+  .project-group + .project-group {
+    margin-top: 26px;
+  }
+  .project-group-title {
+    margin-bottom: 8px;
+  }
+
+  /*
+    A search. A phone's keyboard leaves little more than half the window: the
+    field stays at the top of it, and what is found is one list right under it,
+    the likeliest first. The projects take a window's height however few they
+    are, or the page would be too short to have the field at the top.
+  */
+  .projects.finding {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+  .finding .finder-groups,
+  .finding .project-group-title {
+    display: none;
+  }
+  .finding .finder-status {
+    padding: 5px 0 6px;
+  }
+  .finding .project-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 12px;
+    margin-top: 6px;
+  }
+  .finding .project-group,
+  .finding .project-grid {
+    display: contents;
+  }
+  .finding .project-card {
+    order: var(--rank, 0);
+  }
+}
+/* No more than that is to be seen over the keyboard. */
+@media (max-width: 700px) and (pointer: coarse) {
+  body:has(.finder-field:focus) > footer {
+    display: none;
+  }
+}
+/* A phone: a list to run a thumb along, not a pile of cards. */
+@media (max-width: 560px) {
+  .landing-inner:has(.contact) h1 {
+    margin-bottom: 8px;
+    font-size: 2.2rem;
+  }
+  .landing-inner:has(.contact) .tagline {
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+  .project-grid {
+    display: block;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--bg-surface);
+  }
+  .landing .project-card {
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 2px 13px;
+    padding: 11px 14px 12px 12px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .landing .project-card:hover {
+    box-shadow: none;
+  }
+  .landing .project-card:not([hidden]) ~ .project-card {
+    border-top: 1px solid var(--border-color);
+  }
+  .landing .project-card.picked {
+    box-shadow: inset 3px 0 0 var(--accent-line);
+  }
+  .finding .project-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    margin-top: 0;
+  }
+  .landing .finding .project-card:not([hidden]) {
+    border-top: 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+  .landing .project-card:focus-visible {
+    outline-offset: -2px;
+  }
+  .project-card-icon {
+    width: 36px;
+    height: 36px;
+    margin-top: 2px;
+  }
+  .project-card-desc {
+    font-size: 0.84rem;
+    line-height: 1.42;
+  }
+  .recent-list li:nth-child(n + 5) {
+    display: none;
+  }
+}
+
+/* A fingertip needs more to aim at than a pointer does. */
+@media (pointer: coarse) {
+  .finder-field,
+  .finder-open {
+    height: 44px;
+  }
+  .landing .finder h2 {
+    line-height: 44px;
+  }
+  .finder-key {
+    display: none;
+  }
+  .landing .finder-groups a {
+    padding: 12px 10px 11px;
+  }
+  .landing .recent-list a {
+    padding: 9px 11px 9px 8px;
+  }
+  .recent-forget {
+    padding: 12px 6px;
+  }
+  .contact-list > div,
+  .link-sheet > div {
+    padding: 0;
+  }
+  .contact-list dt,
+  .contact-list dd > :is(a, span):not(.contact-actions),
+  .link-sheet dt,
+  .link-sheet dd {
+    line-height: 44px;
+  }
+  .contact-list dd {
+    align-items: center;
+  }
+  .contact-list address {
+    padding: 10px 0;
+  }
+  .contact-action {
+    padding: 11px 10px;
+  }
+  .contact-card a,
+  .landing-end a {
+    display: inline-block;
+    padding: 11px 0;
+  }
+  .landing-nav a {
+    padding: 8px;
+  }
+  .opener-close {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .project-card,
+  .project-card-title {
+    transition: none;
+  }
+}
+
+/* ── On paper: the projects with their addresses, and who made them ────── */
+@media print {
+  .finder {
+    position: static;
+    margin: 6mm 0 0;
+    padding: 0;
+  }
+  .finder-tools,
+  .finder-row,
+  .recent,
+  .contact-action,
+  .contact-card,
+  .landing-end,
+  .links,
+  .project-card-why,
+  .opener,
+  .drop-veil {
+    display: none !important;
+  }
+  .landing-inner:has(.contact) .tagline {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .project-groups {
+    margin-top: 3mm;
+  }
+  .project-group + .project-group {
+    margin-top: 5mm;
+  }
+  .project-group-title {
+    margin-bottom: 1.5mm;
+    break-after: avoid;
+  }
+  .project-grid {
+    display: block;
+    overflow: visible;
+    border: 0;
+    columns: 2;
+    column-gap: 8mm;
+  }
+  .landing .project-card,
+  .project-card-title {
+    /* A sheet can be printed while the colours are still on their way. */
+    transition: none;
+  }
+  .landing .project-card {
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 0 10px;
+    padding: 5px 0;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: none;
+    break-inside: avoid;
+  }
+  .project-card-icon {
+    width: 24px;
+    height: 24px;
+  }
+  .project-card-desc {
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  .project-card-title {
+    font-size: 13px;
+  }
+  .project-card-path {
+    display: block;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+  }
+  .project-card-path::before {
+    content: 'kvotab.se/';
+  }
+  .info-grid {
+    display: block;
+    margin-top: 0;
+    break-inside: avoid;
+    font-size: 12px;
+  }
+  .contact-list > div {
+    padding: 2px 0;
+  }
+  .contact-list :is(dt, dd) {
+    font-size: 12px;
+    line-height: 18px;
+  }
+}

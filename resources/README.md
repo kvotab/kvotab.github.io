@@ -7,7 +7,9 @@ pages, or by every one.
 | Path | What it is |
 |---|---|
 | `css/kvot.css` | the site's look: palette, fonts, header, footer and layout, in light and dark |
-| `js/site.js` | the header, the menu, the footer and the theme switch that every page draws |
+| `js/site.js` | the header, the menu, the footer and the theme switch that every page draws, and the list of the projects |
+| `js/landing.js`, `js/landing-open.js`, `css/landing.css` | the landing page, `../index.html`: the projects' cards and the search over them, which `../404.html` has too, and opening a file from there in the project that takes it |
+| `kvot-ab.vcf` | Kvot AB's contact details as a card for an address book |
 | `js/kvot-errors.js`, `js/kvot-safe.js`, `js/kvot-actions.js`, `js/kvot-icons.js` | loaded on every page: how a failure is reported, the helpers used wherever outside data could be read as code, controls that name their action instead of carrying script, and the site's icons |
 | `js/kvot-info.js`, `css/kvot-info.css` | the panel that an (i) beside a setting opens |
 | `js/kvot-fullwin.js`, `css/kvot-fullwin.css` | a tool in the whole window, without the site's header and footer |
@@ -19,7 +21,7 @@ pages, or by every one.
 | `js/erf.js`, `js/erf.f` | the error function and its inverse, and W. J. Cody's CALERF that they follow |
 | `js/rb-mat.js`, `js/rb-chart-axes.js`, `js/rb-handoff.js`, `js/rb-handoff-send.js` | the Data Browser's scripts that other pages load too: MAT-files, chart axes, and data handed from one page to another |
 | `css/throbber.gif` | a copy of jstree's loading animation (`../vendors/css/jstree/throbber.gif`), which no page loads from here |
-| `images/` | the kvot logo and the pages' icons, drawn by `../scripts/gen-*-icon.py` |
+| `images/` | the kvot logo and the pages' icons, drawn by `../scripts/gen-*-icon.py`, and the pictures on the projects' cards that are no page's icon, drawn by `../scripts/gen-project-icons.py` |
 | `tests/` | the shared test helpers, and the tests of what is shared and of the site as a whole: see [tests/README.md](tests/README.md) |
 
 ## Licence

@@ -24,6 +24,11 @@ const KVOT = (() => {
     this order, and each project names its own. Within a heading the projects
     keep their order in ALL_PROJECTS. A project naming a heading that is not
     here is listed under "Other" at the end rather than left out.
+
+    `words` is what else somebody might look for a project by, in English and
+    in Swedish: what it is about, and the files it opens. The search in the menu
+    and on the landing page reads them; no page shows them. Leave out what the
+    name and the description already say.
   */
   const PROJECT_GROUPS = [
     { id: 'data', label: 'Data and statistics' },
@@ -40,210 +45,245 @@ const KVOT = (() => {
       label: 'Data Browser',
       group: 'data',
       desc: 'Open HDF5, MATLAB, JSON and XML files: walk the tree, plot and export to Excel.',
+      words: 'h5 he5 fig viewer compare datafil visa jämför',
     },
     {
       href: './ensdf.html',
       label: 'Chart of Nuclides',
       group: 'nuclear',
       desc: 'Every ENSDF nuclide by N and Z, with its levels, radiation and decay chain.',
+      words: 'isotope half-life gamma alpha beta energy spectrum nuklidkarta isotop halveringstid sönderfall',
     },
     {
       href: './distributions.html',
       label: 'Probability Distributions',
       group: 'data',
       desc: 'Define, compare, sample and fit 38\u00a0families of probability distributions.',
+      words: 'normal lognormal weibull triangular histogram Monte Carlo percentile AIC mixture bootstrap sannolikhetsfördelning slumptal statistik',
     },
     {
       href: './kompartment.html',
       label: 'Kompartment',
       group: 'models',
       desc: 'Draw compartment models and solve them, with uncertainty and calibration.',
+      words: 'box model ODE differential equations Ecolego eco eas sensitivity Sobol Monte Carlo biosphere kompartmentmodell känslighetsanalys osäkerhet',
     },
     {
       href: './smui.html',
       label: 'User Interface for statsmodels',
       group: 'data',
       desc: 'A statistics workbench in the style of JMP, computed by statsmodels.',
+      words: 'regression ANOVA t-test GLM mixed model time series table csv xlsx SPSS SAS Stata Parquet Python statistik dataanalys tabell',
     },
     {
       href: './pylab.html',
       label: 'PyLAB',
       group: 'data',
       desc: 'A desktop for programs in the MATLAB language, compiled to Python and NumPy.',
+      words: 'Octave script m-file mat plot matrix SciPy editor debugger programmering matris',
     },
     {
       href: './rtm.html',
       label: 'Reactive Transport',
       group: 'models',
       desc: 'Write reactions the usual way and solve them in a batch reactor or a column.',
+      words: 'chemistry PHREEQC kinetics equilibrium diffusion advection batch groundwater kemi grundvatten jämvikt',
     },
     {
       href: './skbref.html',
       label: 'SKB Reference Checker',
       group: 'documents',
       desc: 'Check citations and reference lists against the SKB reference guides.',
+      words: 'report Word docx PDF SKBdoc writing guide Zotero referenser referenslista rapport',
     },
     {
       href: './zoterify.html',
       label: 'Zoterify',
       group: 'documents',
       desc: 'Turn the plain-text citations in a Word document into live Zotero citations.',
+      words: 'reference bibliography docx sqlite referenser källhänvisningar',
     },
     {
       href: './skb_qa_summary.html',
       label: 'SKB QC Summary',
       group: 'documents',
       desc: 'How far the QC review has come: by workbook, input set and calculation case.',
+      words: 'quality QA workbook Excel xlsx kvalitet granskning indata',
     },
     {
       href: './dose_coefficients.html',
       label: 'Dose Coefficients',
       group: 'nuclear',
       desc: 'Dose coefficients by age for ingestion and inhalation, and for external exposure.',
+      words: 'sievert becquerel Sv/Bq ICRP 60 103 119 158 radon thoron intake risk radiation protection stråldos doskoefficienter intag strålskydd',
     },
     {
       href: './proj.html',
       label: 'Swedish Coordinate Conversions',
       group: 'data',
       desc: 'Convert between WGS\u00a084, SWEREF\u00a099 and RT\u00a090, one point or a pasted list.',
+      words: 'map GPS latitude longitude address gpx kml geojson csv karta koordinater adress ort',
     },
     {
       href: './FARF31.html',
       label: 'FARF31 Far-Field Transport',
       group: 'models',
       desc: 'SKB’s far-field model: decay chains along a stream tube, with matrix diffusion.',
+      words: 'KBS-3 geosphere fracture rock sorption retention advection dispersion nuclide geosfär berg spricka',
     },
     {
       href: './facsimile.html',
       label: 'Canister Radiolysis',
       group: 'models',
       desc: 'The FACSIMILE radiolysis and corrosion model of the gas in an intact canister.',
+      words: 'KBS-3 spent fuel kinetics reactions fac radiolys kapsel',
     },
     {
       href: './erosion_corrosion.html',
       label: 'Erosion and Corrosion',
       group: 'models',
       desc: 'SKB’s buffer erosion and canister corrosion for every deposition hole of a KBS-3 layout.',
+      words: 'bentonite copper sulphide failure PSAR SR-Site buffert kapsel korrosion sulfid',
     },
     {
       href: './SimpleFunctions.html',
       label: 'Simple Functions',
       group: 'models',
       desc: 'Radionuclide solubility limits in a failed canister, by SKB’s Simple Functions.',
+      words: 'speciation groundwater thermodynamic uranium plutonium radium löslighet grundvatten kapsel',
     },
     {
       href: './rdc.html',
       label: 'Radionuclide Decay Chains',
       group: 'nuclear',
       desc: 'Explore decay chains from ICRP\u00a0107 or ENSDF and plot activity over time.',
+      words: 'half-life becquerel Bq isotope Bateman inventory sönderfallskedja halveringstid aktivitet',
     },
     {
       href: './canister_inventory.html',
       label: 'Canister Inventory',
       group: 'nuclear',
       desc: 'A spent-fuel inventory canister by canister, at any time, beside PSAR\u2019s.',
+      words: 'decay heat burnup reactor becquerel KBS-3 kapsel inventarium resteffekt bränsle',
     },
     {
       href: './logn.html',
       label: 'Lognormal Conversions',
       group: 'data',
       desc: 'Convert a lognormal between μ and σ, geometric mean and GSD, and percentiles.',
+      words: 'standard deviation mode CV error factor detection limit probability plot log-normal lognormalfördelning medelvärde standardavvikelse',
     },
     {
       href: './arsredovisning.html',
       label: 'Digital årsredovisning',
       group: 'accounts',
       desc: 'Build a K2 annual report from a SIE file, as iXBRL for Bolagsverket.',
+      words: 'accounts bokslut aktiebolag balansräkning resultaträkning bokföring noter',
     },
     {
       href: './inkomstdeklaration.html',
       label: 'Inkomstdeklaration',
       group: 'accounts',
       desc: 'Build the SRU files for Skatteverket from a SIE file.',
+      words: 'tax return income INK2 INK3 INK4 NE skatt bolagsskatt aktiebolag enskild firma',
     },
     {
       href: './flashcards.html',
       label: 'Glosor',
       group: 'everyday',
       desc: 'Practise English and Spanish vocabulary on cards, in Swedish.',
+      words: 'words languages school homework ord läxa språk engelska spanska skola',
     },
     {
       href: './winnetkakort.html',
       label: 'Winnetkakort',
       group: 'everyday',
       desc: 'Practise the arithmetic facts on Winnetka cards, in Swedish.',
+      words: 'maths mathematics multiplication tables addition subtraction division fractions percent matte matematik multiplikationstabellen gånger huvudräkning skola',
     },
     {
       href: './blockmodellen.html',
       label: 'Blockmodellen',
       group: 'everyday',
       desc: 'Learn the Singapore bar model for word problems, step by step, in Swedish.',
+      words: 'maths mathematics fractions ratio percent matte matematik textuppgifter problemlösning bråk procent skola',
     },
     {
       href: './gitarr.html',
       label: 'Gitarrstämmare',
       group: 'everyday',
       desc: 'Tune a guitar by microphone, in Swedish: which key to turn, and which way.',
+      words: 'guitar tuner strings pitch DADGAD capo music gitarr strängar musik',
     },
     {
       href: './piano.html',
       label: 'Pianoskolan',
       group: 'everyday',
       desc: 'Learn the piano in short lessons, in Swedish: it listens as you play.',
+      words: 'music notes sheet MIDI keyboard Christmas songs noter musik lektioner julsånger',
     },
     {
       href: './tangent.html',
       label: 'Tangent',
       group: 'everyday',
       desc: 'A party game for up to eight on one screen, with one button each.',
+      words: 'multiplayer iPad gamepad spel sällskapsspel fest',
     },
     {
       href: './cyklar.html',
       label: 'Ute och cyklar',
       group: 'everyday',
       desc: 'A drawing party game on phones, with or without a big screen: one of you bluffs.',
+      words: 'multiplayer draw rita spel sällskapsspel fest',
     },
     {
       href: './premiar.html',
       label: 'Premiär',
       group: 'everyday',
       desc: 'A party game of film trailers or music videos, put in a line by their year.',
+      words: 'multiplayer movies quiz filmer spel sällskapsspel fest',
     },
     {
       href: './karaoke.html',
       label: 'Karaoke',
       group: 'everyday',
       desc: 'Sing along to any song on YouTube, or to your own music with the singer turned down.',
+      words: 'music lyrics singing sjunga sång låttexter musik',
     },
     {
       href: './sudoku.html',
       label: 'Sudoku',
       group: 'everyday',
       desc: 'Seven levels, hints that teach X-Wing and beyond, puzzles from a photo.',
+      words: 'puzzle solver daily game pussel lösare spel',
     },
     {
       href: './svensk_text.html',
       label: 'Svensk text',
       group: 'everyday',
       desc: 'Translate English subtitles into Swedish for free, with Chrome’s own translator.',
+      words: 'srt vtt ass movie captions undertexter översätta översättning film',
     },
     {
       href: './vectorize.html',
       label: 'Vectorize',
       group: 'everyday',
       desc: 'Trace a drawing, scan or logo into a smooth SVG: drop, paste or link an image.',
+      words: 'picture photograph png jpg dxf pdf outline vektorisera bild teckning logotyp',
     },
     {
       href: './uppsala.html',
       label: 'Uppsala → Solna',
       group: 'everyday',
       desc: 'Live departures of the next SL commuter trains from Uppsala\u00a0C towards Solna.',
+      words: 'timetable platform pendeltåg tåg avgångar tidtabell',
     },
     {
       href: './solna.html',
       label: 'Solna → Uppsala',
       group: 'everyday',
       desc: 'Live departures of the next SL commuter trains from Solna to Uppsala\u00a0C.',
+      words: 'timetable platform pendeltåg tåg avgångar tidtabell',
     },
   ];
 
@@ -408,6 +448,52 @@ const KVOT = (() => {
     return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   }
 
+  // A text's words, folded. A file's type may be typed with its dot.
+  function searchWords(text) {
+    return foldForSearch(text).split(/\s+/).map(w => w.replace(/^\.+(?=\w)/, '')).filter(Boolean);
+  }
+
+  /*
+    The projects a search finds, in the menu's order, each with how well it
+    fits; the menu and the landing page both ask here. A project is found when
+    it has every word of the search:
+
+      rank 0  in its name or file name, the search as it is written at the
+              beginning of a word there
+           1  in its name or file name
+           2  with its description and its heading as well
+           3  with its other words as well (`words` in ALL_PROJECTS)
+
+    The first three read anywhere in the text, so that "nuclide" finds the
+    radionuclides. The other words are read from their beginning alone: a short
+    one would be found inside half of them. A word with a figure in it is also
+    looked for with the spaces closed up, for "rt90" and "icrp107". An empty
+    search finds every project.
+  */
+  let searchIndex = null;
+
+  function findProjects(query) {
+    searchIndex = searchIndex || projectGroups().flatMap(g => g.projects.map(p => {
+      const file = p.href.replace(/^\.\//, '').replace(/\.html$/, '').replace(/_/g, ' ');
+      const name = foldForSearch(p.label + ' ' + file);
+      const text = name + ' ' + foldForSearch(p.desc + ' ' + g.label);
+      return { project: p, name, text, closed: text.replace(/\s+/g, ''), others: searchWords(p.words || '') };
+    }));
+
+    const words = searchWords(query);
+    const together = ' ' + words.join(' ');
+    const found = [];
+    for (const e of searchIndex) {
+      const inText = w => e.text.includes(w) || (/\d/.test(w) && e.closed.includes(w));
+      const rank = words.every(w => e.name.includes(w)) ? ((' ' + e.name).includes(together) ? 0 : 1)
+        : words.every(inText) ? 2
+        : words.every(w => inText(w) || e.others.some(o => o.startsWith(w))) ? 3
+        : null;
+      if (rank !== null) found.push({ project: e.project, rank });
+    }
+    return found;
+  }
+
   function renderNav(currentPage) {
     const header = document.querySelector('header');
     if (!header) {
@@ -470,19 +556,11 @@ const KVOT = (() => {
     const scroller = menu.querySelector('.nav-groups');
     const empty = menu.querySelector('.nav-empty');
 
-    // What the field looks in: a project's name and file name first, then its
-    // description and its heading. A match on the name is the one Enter opens.
-    const entries = [...menu.querySelectorAll('li[data-project]')].map(li => {
-      const p = ALL_PROJECTS[li.dataset.project];
-      const file = p.href.replace(/^\.\//, '').replace(/\.html$/, '').replace(/_/g, ' ');
-      const heading = groups.find(g => g.projects.includes(p)).label;
-      return {
-        li,
-        link: li.querySelector('a'),
-        name: foldForSearch(p.label + ' ' + file),
-        more: foldForSearch(p.desc + ' ' + heading),
-      };
-    });
+    const entries = [...menu.querySelectorAll('li[data-project]')].map(li => ({
+      li,
+      link: li.querySelector('a'),
+      project: ALL_PROJECTS[li.dataset.project],
+    }));
     let picked = null;
 
     function pick(link) {
@@ -491,23 +569,21 @@ const KVOT = (() => {
       if (picked) picked.classList.add('nav-picked');
     }
 
+    // What the search leaves out is hidden, and the best of what it finds is
+    // the one Enter opens.
     function filterMenu() {
-      const words = foldForSearch(search.value).split(/\s+/).filter(Boolean);
-      let shown = 0, byName = null, first = null;
+      const ranks = new Map(findProjects(search.value).map(f => [f.project, f.rank]));
+      let best = null;
       for (const e of entries) {
-        const inName = words.every(w => e.name.includes(w));
-        const found = inName || words.every(w => e.name.includes(w) || e.more.includes(w));
-        e.li.hidden = !found;
-        if (!found) continue;
-        shown++;
-        if (e.link && inName && !byName) byName = e.link;
-        if (e.link && !first) first = e.link;
+        e.li.hidden = !ranks.has(e.project);
+        if (e.li.hidden || !e.link) continue;
+        if (!best || ranks.get(e.project) < ranks.get(best.project)) best = e;
       }
       menu.querySelectorAll('.nav-group').forEach(g => {
         g.hidden = !g.querySelector('li:not([hidden])');
       });
-      pick(words.length ? byName || first : null);
-      empty.textContent = shown ? '' : `No project matches “${search.value.trim()}”.`;
+      pick(best && search.value.trim() ? best.link : null);
+      empty.textContent = ranks.size ? '' : `No project matches “${search.value.trim()}”.`;
     }
     search.addEventListener('input', filterMenu);
 
@@ -612,7 +688,7 @@ const KVOT = (() => {
           ${svgIcon('0 0 32 32', ICON_ADDRESS, { title: 'address' })}
         </button>
         <span class="footer-address">valhallagatan 16 &bull; 753 34 &bull; uppsala</span> |
-        <a href="tel:0733822313">${svgIcon('0 0 512 512', ICON_PHONE, { title: 'phone' })}</a>
+        <a href="tel:+46733822313">${svgIcon('0 0 512 512', ICON_PHONE, { title: 'phone' })}</a>
         <a href="mailto:pa@kvotab.se">${svgIcon('0 0 512 512', ICON_MAIL, { title: 'mail' })}</a>
         <a href="https://linkedin.com/in/per-anders-ekstrom" target="_blank" rel="noopener noreferrer">${svgIcon('0 0 448 512', ICON_LINKEDIN, { title: 'linkedin' })}</a>
         <a href="https://www.mathworks.com/matlabcentral/profile/authors/718179" target="_blank" rel="noopener noreferrer">${svgIcon('0 0 24 24', ICON_MATLAB, { title: 'matlab' })}</a>
@@ -620,7 +696,7 @@ const KVOT = (() => {
         ${extraIcons}
         | <a class="footer-notices" href="THIRD-PARTY-NOTICES.md" title="Licences of the libraries, fonts and data used here">notices</a>
       </span>
-      <button class="theme-toggle" data-on-click="kvot:toggleTheme" title="${themeTitle}">${themeIcon}</button>
+      <button type="button" class="theme-toggle" data-on-click="kvot:toggleTheme" title="${themeTitle}" aria-label="${themeTitle}">${themeIcon}</button>
     </div>`;
   }
 
@@ -704,8 +780,42 @@ const KVOT = (() => {
     themedTileLayer({ attribution: TILE_ATTRIBUTION, maxZoom: TILE_MAX_ZOOM }).addTo(map);
     L.marker(OFFICE_COORDS, { icon: svgMarker, title: 'kvot ab, valhallagatan 16, uppsala' }).addTo(map);
 
+    // The way back to the page, in the corner where one looks for it.
+    const close = L.control({ position: 'topright' });
+    close.onAdd = () => {
+      const button = L.DomUtil.create('button', 'map-close');
+      button.type = 'button';
+      button.title = 'Close the map (Esc)';
+      button.setAttribute('aria-label', 'Close the map');
+      button.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13"/></svg>';
+      L.DomEvent.disableClickPropagation(button);
+      button.addEventListener('click', () => toggleMap(el.id));
+      return button;
+    };
+    close.addTo(map);
+
     mapInstances[el.id] = map;
     return map;
+  }
+
+  // The map that is open, and what had the keyboard when it was opened: it
+  // gets it back when the map is closed from within.
+  let openMap = null;
+  let mapOpener = null;
+
+  // Escape closes the map, and nothing of the page under it. The site's menu
+  // opens over the map and is closed first.
+  function closeMapOnEscape(e) {
+    if (e.key !== 'Escape' || !openMap || document.querySelector('#menu.open')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleMap(openMap.id);
+  }
+
+  // A link to a place on this page would lead there under the map.
+  function closeMapOnLink(e) {
+    const link = openMap && e.target.closest('a[href]');
+    if (link && link.hash && link.pathname === location.pathname && !openMap.contains(link)) toggleMap(openMap.id);
   }
 
   function toggleMap(elementId) {
@@ -713,15 +823,27 @@ const KVOT = (() => {
     if (!el) return;
 
     const showing = el.style.visibility === 'hidden' || !el.style.visibility;
-    el.style.visibility = showing ? 'visible' : 'hidden';
-    if (!showing) return;
+    if (!showing) {
+      if (el.contains(document.activeElement) && mapOpener) mapOpener.focus({ preventScroll: true });
+      el.style.visibility = 'hidden';
+      openMap = mapOpener = null;
+      document.removeEventListener('keydown', closeMapOnEscape, true);
+      document.removeEventListener('click', closeMapOnLink);
+      return;
+    }
+    openMap = el;
+    mapOpener = document.activeElement;
+    el.style.visibility = 'visible';
+    document.addEventListener('keydown', closeMapOnEscape, true);
+    document.addEventListener('click', closeMapOnLink);
 
     loadLeaflet().then(() => {
       // The container was hidden while Leaflet sized itself; make it re-measure.
       buildMap(el).invalidateSize();
-    }).catch(() => {
-      el.style.visibility = 'hidden';
+    }).catch(error => {
       el.textContent = '';
+      if (openMap === el) toggleMap(el.id);
+      reportFailure('KVOT.toggleMap', error, { userMessage: 'The office map could not be loaded.' });
     });
   }
 
@@ -729,15 +851,17 @@ const KVOT = (() => {
 
   // The same headings as the menu, each over a grid of its own cards. A card
   // ends with its page's file name, which says nothing a reader of the link
-  // needs to hear again, so it is hidden from the link's spoken name.
-  function renderProjectCards(elementId) {
+  // needs to hear again, so it is hidden from the link's spoken name. `icon`
+  // gives the address of a project's picture, for a page that wants them.
+  function renderProjectCards(elementId, { icon = null } = {}) {
     const el = document.getElementById(elementId);
     if (!el) return;
     el.innerHTML = projectGroups().map(g => `
       <section class="project-group" aria-labelledby="projects-${g.id}">
         <h3 class="project-group-title" id="projects-${g.id}">${g.label}</h3>
         <div class="project-grid">${g.projects.map(p => `
-          <a class="project-card" href="${p.href}">
+          <a class="project-card" href="${p.href}">${icon ? `
+            <img class="project-card-icon" src="${icon(p)}" alt="" width="40" height="40" decoding="async">` : ''}
             <span class="project-card-title">${p.label}</span>
             <span class="project-card-desc">${p.desc}</span>
             <span class="project-card-path" aria-hidden="true">${p.href.replace(/^\.\//, '')}</span>
@@ -875,6 +999,9 @@ const KVOT = (() => {
     ICON_ORGNR,
     ICON_VAT,
     PROJECTS: ALL_PROJECTS,
+    projectGroups,
+    findProjects,
+    foldForSearch,
     tileUrl,
     themedTileLayer,
     currentTheme,

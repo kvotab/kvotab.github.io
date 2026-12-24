@@ -877,21 +877,35 @@ footer .theme-toggle {
   color: var(--text-primary);
 }
 /* ==========================================================================
-   LANDING PAGE
+   THE LANDING PAGE AND THE PAGES OF TEXT (404, privacy, terms)
+   What only the landing page has, its projects and its contact, is in
+   landing.css.
    ========================================================================== */
+/*
+  A tool fills the window and scrolls inside itself. These pages scroll as a
+  page does, with the header and the footer fixed over its two ends: Space and
+  Page Down work from the moment the page opens, the way back from a tool leads
+  to where one was, and a printout has all of it.
+*/
 .landing {
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
+  position: static;
+  box-sizing: border-box;
+  height: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: var(--header-height) 0 var(--footer-height);
   /*
     Squared paper under the top of the page: a dot every 22px, fading into the
-    plain page by 380px. Both layers scroll with the page (`local`), and the
-    fade, once it has reached the page's colour, holds it to the bottom, so
-    the dots are only ever behind the heading.
+    plain page by 380px. The fade, once it has reached the page's colour, holds
+    it to the bottom, so the dots are only ever behind the heading.
   */
   background:
-    linear-gradient(to bottom, transparent 0, var(--bg-primary) 380px) 0 0 / 100% 100% no-repeat local,
-    radial-gradient(circle, var(--grid-dot) 1px, transparent 1.4px) 11px 11px / 22px 22px local;
+    linear-gradient(to bottom, transparent 0, var(--bg-primary) 380px) 0 0 / 100% 100% no-repeat,
+    radial-gradient(circle, var(--grid-dot) 1px, transparent 1.4px) 11px 11px / 22px 22px;
+}
+/* What is jumped to, or tabbed to, comes to rest clear of the two bars. */
+html:has(> body > .landing) {
+  scroll-padding: calc(var(--header-height) + 12px) 0 calc(var(--footer-height) + 12px);
 }
 .landing-inner {
   box-sizing: border-box;
@@ -926,136 +940,6 @@ footer .theme-toggle {
   text-decoration: underline;
 }
 
-/* The projects under the same headings as the menu, a grid of cards each. */
-.project-group + .project-group {
-  margin-top: 32px;
-}
-.project-group-title {
-  margin: 0 0 12px;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 500;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-.project-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
-  gap: 12px;
-}
-.project-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 16px 18px 13px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  text-decoration: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-.project-card:hover {
-  border-color: var(--accent-line);
-  box-shadow: 0 4px 14px var(--shadow-color);
-  text-decoration: none;
-}
-.project-card:focus-visible {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
-}
-.project-card-title {
-  color: var(--text-primary);
-  font-size: 0.98rem;
-  font-weight: 600;
-  transition: color 0.15s ease;
-}
-.project-card:hover .project-card-title {
-  color: var(--link-color);
-}
-.project-card-desc {
-  flex: 1 1 auto;
-  color: var(--text-secondary);
-  font-size: 0.86rem;
-  line-height: 1.55;
-  text-wrap: balance;
-}
-/* The page's own address, as a program would name it. */
-.project-card-path {
-  padding-top: 6px;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-}
-.project-card-path::after {
-  content: ' \2192';
-  opacity: 0;
-  transition: opacity 0.15s ease;
-}
-.project-card:hover .project-card-path {
-  color: var(--link-color);
-}
-.project-card:hover .project-card-path::after {
-  opacity: 1;
-}
-
-.info-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-  gap: 8px 40px;
-}
-.contact-table {
-  border-collapse: collapse;
-}
-.contact-table td {
-  padding: 7px 14px 7px 0;
-  vertical-align: middle;
-  line-height: 1.5;
-}
-.contact-table .icon-cell {
-  width: 40px;
-  text-align: center;
-}
-.contact-table svg {
-  height: 22px;
-  fill: var(--text-secondary);
-}
-.link-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  line-height: 1.9;
-}
-
-/* Copy-to-clipboard control: a real button, so it can be tabbed to. */
-.copy-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 6px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-family: var(--font-mono);
-  font-size: 0.92em;
-  cursor: pointer;
-}
-.copy-btn:hover {
-  border-color: var(--border-color);
-  background: var(--bg-secondary);
-}
-.copy-btn:focus-visible {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 1px;
-}
-.copy-btn .copy-hint {
-  color: var(--text-muted);
-  font-size: 0.78rem;
-}
-
 /* ==========================================================================
    NARROW SCREENS
    ========================================================================== */
@@ -1080,10 +964,7 @@ footer .theme-toggle {
     text-overflow: ellipsis;
   }
 
-  /* The landing page. Its grids collapse to one column on their own, so
-     what is left is the room around them and the size of what has to be
-     hit: the mail and phone links are a line of text, 18px tall, which is
-     well under what a fingertip can aim at. */
+  /* The landing page and the pages of text: less room around them. */
   .landing-inner {
     padding: 24px 16px 48px;
   }
@@ -1093,33 +974,30 @@ footer .theme-toggle {
 }
 
 /*
-  Touch, at any width. A tablet is a touch device at 768px, where a
-  width-keyed rule has already stopped applying, and a narrow desktop
-  window is still driven by a mouse.
+  On paper, the landing page and the pages of text are the text alone, dark on
+  white whichever theme the screen has.
 */
-@media (pointer: coarse) {
-  .contact-table td {
-    padding: 3px 10px 3px 0;
+@media print {
+  body:has(> .landing) > :is(header, footer, .nav-toggle, #menu, #kvotmap) {
+    display: none;
   }
-  .contact-table a {
-    display: inline-block;
-    padding: 10px 2px;
+  .landing {
+    --bg-primary: #ffffff;
+    --bg-secondary: #ffffff;
+    --bg-surface: #ffffff;
+    --text-primary: #161b22;
+    --text-secondary: #454e59;
+    --text-muted: #5d6773;
+    --border-color: #dbe0e6;
+    --link-color: #161b22;
+    min-height: 0;
+    padding: 0;
+    background: none;
+    color: #161b22;
   }
-  .copy-btn {
-    padding: 8px;
-  }
-  /* Inline, so this padding enlarges what the link catches without
-     moving the sentence it is part of. */
-  .link-list a {
-    padding: 5px 2px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .project-card,
-  .project-card:hover {
-    transform: none;
-    transition: none;
+  .landing-inner {
+    max-width: none;
+    padding: 0;
   }
 }
 
@@ -1214,6 +1092,44 @@ h1 {
   height: calc(100dvh - var(--header-height) - var(--footer-height));
   visibility: hidden;
   z-index: 200000;
+}
+
+/* The way out of it, in the corner opposite the zoom buttons and drawn as they
+   are. */
+.map-close {
+  display: grid;
+  place-items: center;
+  box-sizing: content-box;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 2px solid rgba(0, 0, 0, 0.2);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  background-clip: padding-box;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.map-close:hover {
+  background-color: var(--bg-secondary);
+}
+.map-close:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+.map-close svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+@media (pointer: coarse) {
+  .map-close {
+    width: 40px;
+    height: 40px;
+  }
 }
 
 /* ── Leaflet chrome in dark mode ───────────────────────────────────────────

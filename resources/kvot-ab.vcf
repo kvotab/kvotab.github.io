@@ -1,0 +1,12 @@
+BEGIN:VCARD
+VERSION:3.0
+N:;;;;
+FN:Kvot AB
+ORG:Kvot AB
+EMAIL;TYPE=WORK:pa@kvotab.se
+TEL;TYPE=WORK,VOICE:+46733822313
+ADR;TYPE=WORK:;;Valhallagatan 16;Uppsala;;753 34;Sweden
+URL:https://kvotab.se/
+NOTE:Org. number 559162-0306. VAT number SE559162030601.
+X-ABShowAs:COMPANY
+END:VCARD

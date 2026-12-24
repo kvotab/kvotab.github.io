@@ -245,10 +245,10 @@ PAGES = {
             title: c.querySelector('.project-card-title').textContent,
             descLength: c.querySelector('.project-card-desc').textContent.length
           })),
-          contactIcons: document.querySelectorAll('.contact-table svg').length,
-          contactIconTitles: [...document.querySelectorAll('.contact-table svg title')].map(t => t.textContent),
-          copyButtons: [...document.querySelectorAll('.copy-btn')].map(b => b.dataset.copy),
-          links: [...document.querySelectorAll('.link-list a')].map(a => a.getAttribute('href')),
+          contactIcons: document.querySelectorAll('.contact-list svg').length,
+          contactLines: [...document.querySelectorAll('.contact-list dt')].map(t => t.textContent.trim()),
+          copied: [...document.querySelectorAll('[data-copy]')].map(b => b.dataset.copy),
+          links: [...document.querySelectorAll('.link-sheet a')].map(a => a.getAttribute('href')),
           metaDescription: (document.querySelector('meta[name=description]') || {}).content
         }))()"""),
     ],

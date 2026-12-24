@@ -42,7 +42,7 @@ Per page, additionally:
 
 | Page | Covered |
 |---|---|
-| index | project cards, contact icons and their titles, copy buttons, links, meta description |
+| index | project cards, the contact lines and their icons, what can be copied, links, meta description |
 | 404 | cards, `<base>` resolution, robots |
 | logn | the metrics and the chosen ones, input count, the computed results before and after entering μ and σ |
 | proj | a WGS 84 → RT 90 → SWEREF 99 conversion field by field, bulk conversion, zone tables, `fmt_dms`, point-in-zone |
@@ -1389,6 +1389,56 @@ can be scrolled to, rows are 44px or more, and on a phone the heading of the
 projects in view sticks. The landing page and the 404 list the projects under
 the same headings, and so do the landing page's list for browsers without
 scripts and the sitemap. There are 377 checks.
+
+## test-chrome-landing.py and test-chrome-landing-files.py
+
+The landing page. `landing.js` draws the projects' cards and, over them, a
+search, the groups and the projects opened lately; `landing-open.js` hands a
+file dropped there to the project chosen for it. `404.html` has the cards and
+the search too.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-landing.py
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-landing.py search bar
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-landing-files.py
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-landing-files.py asked proj
+
+The ports default to 8765 and 9222. Without a name every part runs, several at
+a time; `landing_driver.py` gives each a browser context of its own, so that
+one part's storage is not another's, and counts no visit.
+
+The parts of the first:
+
+- `cards`: every project has a card with its picture, in the order of the
+  menu, and words to be found by. At nine widths from 1920 to 320 a
+  description is two lines (three where the cards are narrow), and nothing
+  runs off the side.
+- `search`: what a word finds, on the page and in the site's menu alike, which
+  project Enter opens, what is marked, a word that is not on the card, words
+  misspelt and words that nothing is like; the keyboard, and the way back.
+- `thumb`: the search on a phone and a tablet with the keyboard up, which
+  covers half the page: the field at the top, one list under it with the
+  likeliest first, and a finger dragging the list puts the keyboard away.
+- `bar`: the bar over the cards stays under the header while they go by, each
+  group's link leads to its heading, and an address with `#contact` opens there.
+- `scrolls`: Space, Page Down, Down and End scroll the page as soon as it is
+  open, and Back from a project finds it where it was left.
+- `lately`: the projects opened from the page, the latest first, five at most,
+  until they are forgotten; also with something else in the storage, or none.
+- `contact`: what can be copied, with the clipboard refused too; the office
+  map and the ways out of it; the links; and that the contact card
+  (`resources/kvot-ab.vcf`) says what the page says.
+- `missing`: the 404 page under addresses that are not there, and which
+  projects it says may have been meant.
+- `paper`: printed it is two sheets of A4, dark on white.
+- `unscripted`: without scripts there is a list of the projects.
+
+There are 218 checks. The second test's part `asked` drops files on the
+page, by script and as from the Finder, and reads what is offered for them.
+Every other part is a project's: one small file is handed to it, and looked
+for on its page. A project's page knows nothing of this, so **a change to how
+a project takes a dropped file can break it without a word**: run its part
+then. The projects fetch their libraries from the CDNs they always do. There
+are 154 checks.
 
 ## test-chrome-visit-count.py
 
