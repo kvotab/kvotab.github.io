@@ -7,7 +7,8 @@
    one-point HSGeneric table: a shifted lognormal given by mean, standard
    deviation and shift (the 2.4 Python port), and a log10-normal given by its
    mean and standard deviation in log10 units (the @Risk workbook, SKBdoc
-   2057353: 10^RiskNormal(-5.79757, 0.63849)).
+   2057353: 10^RiskNormal(-5.79757, 0.63849)). And tables of the user's own:
+   numbers pasted in, or the named series of a workbook or a text file.
 
    Concentrations are in mol/L. Every table is returned sorted in descending
    order because that is how the model reads it (see ec-model.js).
@@ -21,10 +22,12 @@
    ========================================================================== */
 (function (root, factory) {
   'use strict';
-  const api = factory(root.ECModel || (typeof require === 'function' ? require('./ec-model.js') : null));
-  if (typeof module === 'object' && module.exports) module.exports = api;
+  const node = typeof module === 'object' && module.exports;
+  const api = node ? factory(require('./ec-model.js'), require('./ec-tables.js'), require('./ec-text.js'))
+    : factory(root.ECModel, root.ECTables, root.ECText);
+  if (node) module.exports = api;
   root.ECHS = api;
-}(typeof self !== 'undefined' ? self : this, function (ECModel) {
+}(typeof self !== 'undefined' ? self : globalThis, function (ECModel, ECTables, ECText) {
   'use strict';
 
   const HS_FORSMARK = Float64Array.from([
@@ -54,8 +57,8 @@
   const HS_TEST = Float64Array.from(Array.from({ length: 10 }, (_, k) => 1e-4 * 85 / (85 + k)));
 
   const TABLES = Object.freeze({
-    HSForsmark: { label: 'HSForsmark: Forsmark groundwater, 46 values (PSAR base case)', values: HS_FORSMARK },
-    HSLaxemar: { label: 'HSLaxemar: Laxemar groundwater, 51 values', values: HS_LAXEMAR },
+    HSForsmark: { label: 'HSForsmark: 46 values, Forsmark (PSAR)', values: HS_FORSMARK },
+    HSLaxemar: { label: 'HSLaxemar: 51 values, Laxemar', values: HS_LAXEMAR },
     HSTest: { label: 'HSTest: 10 values for the code test', values: HS_TEST },
   });
 
@@ -103,44 +106,189 @@
     return out;
   }
 
+  /* ---------------------------------------------------------------------
+     Tables of the user's own
+     --------------------------------------------------------------------- */
+
+  /** The units sulphide is given in, and what one of them is in mol/L. */
+  const UNITS = Object.freeze([
+    ['M', 'mol/L', 1],
+    ['mM', 'mmol/L', 1e-3],
+    ['µM', 'µmol/L', 1e-6],
+    ['mg/L', 'mg/L, as sulphur', 1e-3 / ECText.SULPHUR],
+  ]);
+  /** Numbers that are in one of the units, in mol/L. */
+  const toMolar = (numbers, unit) => {
+    const f = UNITS.find((u) => u[0] === unit)[2];
+    return Float64Array.from(numbers, (x) => ECText.inUnit(x, f));
+  };
+
+  /** Above this, in mol/L, a value is hardly a sulphide concentration of deep groundwater: 0.01 mol/L is 320 mg/L. */
+  const UNLIKELY = 0.01;
+
+  const descending = (values) => Float64Array.from(values).sort().reverse();
+
   /**
    * Numbers out of pasted text: any separator, decimal comma allowed when no
    * dot occurs in the token, and anything that is not a positive finite
    * number is dropped and counted.
    */
-  function parseCustom(text) {
+  function parseCustom(text, unit = 'M') {
     const values = [];
     let dropped = 0;
     const take = (tok) => {
-      const x = Number(tok);
-      if (Number.isFinite(x) && x > 0) values.push(x); else if (tok) dropped++;
+      if (!tok) return;
+      let x = Number(tok);
+      if (Number.isNaN(x)) x = ECText.number(tok);         // 6·10⁻⁶ and the like
+      if (Number.isFinite(x) && x > 0) values.push(x); else dropped++;
     };
     for (const chunk of String(text || '').split(/[\s;]+/)) {
-      if (!chunk) continue;
       if (!chunk.includes(',')) { take(chunk); continue; }
       // A comma inside a chunk is a decimal comma when the chunk is one
       // number written that way, and a separator otherwise.
-      if (!chunk.includes('.') && /^[-+]?\d+,\d+(?:[eE][-+]?\d+)?$/.test(chunk)) { take(chunk.replace(',', '.')); continue; }
+      if (/^[-+]?\d+,\d+(?:[eE][-+]?\d+)?$/.test(chunk)) { take(chunk.replace(',', '.')); continue; }
       for (const tok of chunk.split(',')) take(tok);
     }
-    return { values: Float64Array.from(values).sort((a, b) => b - a), dropped };
+    return { values: toMolar(descending(values), unit), dropped };
   }
 
-  /* The positive values' count, ends and mean, by one loop: a generic table
-     holds up to 200,000 values, and a pasted one any number, which spread
-     into Math.min ran past the stack at some 125,000. */
+  /**
+   * The percentiles typed for the values to be cut at: numbers between 0 and
+   * 100, in any order; at most four, since five groups are as many as the
+   * colours tell apart. Null if it is not that.
+   */
+  function percentiles(text) {
+    const { values, dropped } = parseCustom(text);
+    const cuts = [...new Set(values)].reverse();
+    return dropped || !cuts.length || cuts.length > 4 || cuts[cuts.length - 1] >= 100 ? null : cuts;
+  }
+
+  /** What a heading says of its unit: 'mean_mmol', 'HS [mM]', 'Sulphide (mg/L)'. Null when it says nothing. */
+  function unitOfHeading(heading) {
+    const h = String(heading);
+    const said = (h.match(/[[(]([^\])]*)[\])]\s*$/) || [])[1] || (h.match(/_([a-zµμ/]+)$/i) || [])[1] || '';
+    const u = said.trim().replace('μ', 'µ');
+    if (/^(mmol(\/(l|dm3|dm³|kg))?|mm)$/i.test(u) && u !== 'mm' && u !== 'MM') return 'mM';
+    if (/^(µ|u)(mol(\/(l|dm3|dm³|kg))?|M)$/i.test(u)) return 'µM';
+    if (/^mg(\/(l|dm3|dm³|kg))?$/i.test(u)) return 'mg/L';
+    if (u === 'M' || /^mol(\/(l|dm3|dm³|kg))?$/i.test(u)) return 'M';
+    return null;
+  }
+
+  /** Columns that go along with a distribution and are not one. */
+  const NOT_VALUES = /^(#|no\.?|nr|n|index|id|sample|realisation|realization|rank|probability|prob\.?|p|cdf|ccdf|ecdf|percentile|quantile|cumulative.*|date|depth.*|secup|seclow|borehole)$/i;
+
+  const filled = (c) => String(c ?? '').trim() !== '';
+  const isNumber = (c) => (typeof c === 'number' ? Number.isFinite(c) : filled(c) && Number.isFinite(ECTables.toNumber(c)));
+  /** 1, 2, 3, ... or the same backwards: the numbers of the rows. */
+  const isCount = (a) => a.length > 2 && a.every((x, i) => Number.isInteger(x) && (i === 0 || Math.abs(x - a[i - 1]) === 1));
+
+  /**
+   * The sulphide series of one table: each column of positive numbers under
+   * a heading, but not the ones that go along with it (sample, probability,
+   * row numbers), nor one that is there again in another unit ('p5_mmol'
+   * beside 'p5'). A cell that is no positive number ('<0.02') is left out and
+   * counted; a column with more of those than numbers is no series.
+   *
+   * @param {Array[]} rows  the cells, numbers or text
+   * @param {string} sheet  the sheet's or the file's name, for names such as 'mean'
+   * @returns {{name, sheet, unit, said, given, values, dropped}[]} `given` in
+   *   the unit of the table and `values` in mol/L, both highest first
+   */
+  function seriesOf(rows, sheet = '') {
+    const first = rows.findIndex((r) => r.some(isNumber));
+    if (first < 0) return [];
+    // The heading: the nearest row above the first numbers with anything in it.
+    let at = first - 1;
+    while (at >= 0 && !rows[at].some(filled)) at--;
+    const heads = at >= 0 ? rows[at].map((c) => ECTables.cleanHeader(c)) : [];
+    const width = rows.slice(first).reduce((w, r) => Math.max(w, r.length), 0);
+    const out = [];
+    for (let j = 0; j < width; j++) {
+      const head = heads[j] || '';
+      if (NOT_VALUES.test(head) || (!head && at >= 0)) continue;
+      const numbers = [];
+      let dropped = 0;
+      for (let i = first; i < rows.length; i++) {
+        const c = rows[i][j];
+        if (!filled(c)) continue;
+        const x = isNumber(c) ? ECTables.toNumber(c) : NaN;
+        if (x > 0) numbers.push(x); else dropped++;
+      }
+      if (!numbers.length || dropped > numbers.length || isCount(numbers)) continue;
+      const said = unitOfHeading(head);
+      const given = descending(numbers);
+      out.push({ head, name: head || (width > 1 ? `column ${j + 1}` : sheet || 'values'), sheet, unit: said || 'M', said: !!said, dropped, given, values: toMolar(given, said || 'M') });
+    }
+    // 'p5_mmol' beside 'p5' is the same series twice: the one in mol/L stays.
+    const plain = new Set(out.filter((s) => !s.said).map((s) => s.head.toLowerCase()));
+    const own = out.filter((s) => !(s.said && s.head.includes('_') && plain.has(s.head.replace(/_[^_]*$/, '').toLowerCase())));
+    // 'mean' says nothing without the name of its sheet.
+    for (const s of own) if (sheet && (/^(p\d+|mean|median|min|max|value|values|hs|hs-|hs⁻|sulphide|sulfide|concentration)\b/i.test(s.name) || /^column \d+$/.test(s.name))) s.name = `${sheet}: ${s.name}`;
+    return own;
+  }
+
+  const sameValues = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+  /**
+   * Every sulphide series of a file (a File, or anything with name,
+   * arrayBuffer() and text()): the columns of a workbook's sheets, or of a
+   * text table. Series that are there twice are given once.
+   */
+  async function loadSeries(file) {
+    const name = file.name || 'sulphide values';
+    const found = [];
+    const take = (list) => {
+      for (const s of list) {
+        if (found.some((f) => sameValues(f.values, s.values))) continue;
+        // a name of its own for each, by which the page finds it again
+        const called = (as) => found.find((f) => f.name === as);
+        const own = called(s.name) && called(s.name).sheet !== s.sheet ? `${s.name} (sheet ${s.sheet})` : s.name;
+        let label = own;
+        for (let k = 2; called(label); k++) label = `${own} (${k})`;
+        found.push({ ...s, name: label });
+      }
+    };
+    if (/\.xls[xm]$/i.test(name)) {
+      const book = await ECTables.workbook(await file.arrayBuffer());
+      for (const sheet of book.names) take(seriesOf(await book.rows(sheet), book.names.length > 1 ? sheet : ECText.bare(name)));
+    } else if (/\.xls$/i.test(name)) {
+      throw new Error('an .xls of the old kind cannot be read: save it as .xlsx or CSV.');
+    } else {
+      const text = await file.text();
+      const lines = text.replace(/^\ufeff/, '').split(/\r\n|\r|\n/).filter((l) => l.trim() && !l.trim().startsWith('#'));
+      const delim = ECTables.detectDelimiter(lines[0] || '');
+      let rows = lines.map((l) => ECTables.splitLine(l, delim));
+      // Numbers on one line are a column too. With one number a line, 'HS (mmol/L)'
+      // is one heading and '0,5' one number, unless the heading is as 'No,HS'.
+      const whole = (l) => !Number.isNaN(ECTables.toNumber(l.replace(/^\s*[<>≤≥~]/, '')));
+      const parted = lines.length && !whole(lines[0]) && /,\S/.test(lines[0]);
+      if (lines.length === 1 && !whole(lines[0])) rows = rows[0].map((c) => [c]);
+      else if (rows.slice(1).every((r, i) => r.length === 1 || (!parted && whole(lines[i + 1])))) rows = lines.map((l) => [l]);
+      take(seriesOf(rows, ECText.bare(name)));
+    }
+    if (!found.length) throw new Error('no column of positive numbers was found in it.');
+    return found;
+  }
+
+  /** What is odd about a table of values, as sentences. */
+  function remarks(values) {
+    const d = describe(values);
+    const out = [];
+    if (d.max > UNLIKELY) out.push(`The highest value is ${ECText.fmt(d.max)} mol/L, or ${ECText.fmt(d.max * 1000 * ECText.SULPHUR)} mg/L as sulphur, more than groundwater at repository depth has: is the unit right?`);
+    return out;
+  }
+
+  /** The count, the ends and the mean of the values of a distribution: by one loop, since 200,000 spread into Math.min run past the stack. */
   function describe(values) {
-    let n = 0, min = Infinity, max = -Infinity, sum = 0;
+    let min = Infinity, max = 0, sum = 0;
     for (const x of values) {
-      if (!(Number.isFinite(x) && x > 0)) continue;
-      n++;
       sum += x;
       if (x < min) min = x;
       if (x > max) max = x;
     }
-    if (!n) return { n: 0, min: null, max: null, mean: null };
-    return { n, min, max, mean: sum / n };
+    return { n: values.length, min, max, mean: sum / values.length };
   }
 
-  return { TABLES, HS_FORSMARK, HS_LAXEMAR, HS_TEST, GENERIC_DEFAULTS, generic, parseCustom, describe };
+  return { TABLES, HS_FORSMARK, HS_LAXEMAR, HS_TEST, GENERIC_DEFAULTS, UNITS, toMolar, generic, parseCustom, percentiles, seriesOf, loadSeries, unitOfHeading, remarks, describe };
 }));

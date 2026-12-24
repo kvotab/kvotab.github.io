@@ -55,8 +55,8 @@
      --------------------------------------------------------------------- */
   const GROUPS = [
     { id: 'rejection', label: 'Rejection of deposition holes',
-      about: 'Criteria relating to fracture geometry or flow that would in principle be observable during construction. A rejected hole takes no part in the calculation but still counts in the total the results are normalised against.',
-      info: ['A hole is rejected when any criterion that is on holds, and the Rejected by column of the Deposition holes tab names every one that does. Rejected holes have no failure times and are set to zero in the plots “after rejection”.',
+      about: 'Criteria relating to fracture geometry or flow that would in principle be observable during construction. A rejected hole takes no part in the calculation, and the corrected mean is scaled over the holes that are left.',
+      info: ['A hole is rejected when any criterion that is on holds, and the Rejected by column of the Holes tab names every one that does. Rejected holes have no failure times and are set to zero in the plots “after rejection”.',
         'The corrected mean is scaled by the canisters to normalise to over the accepted holes, the total less the rejected: a rejected hole stays in the total number of positions but not among the holes the result is divided by.',
         'OKFLAG filtering does not reject: it leaves holes out of the failure table but keeps them among the accepted holes.'] },
     { id: 'buffer', label: 'Buffer erosion and sedimentation',
@@ -71,9 +71,9 @@
       about: 'Diffusion through an intact buffer at a fixed sulphide concentration, with and without a spalled zone. Only the distribution plots use these. TR-10-66, sections 4.2 and 4.3.',
       info: ['They feed the plot Corrosion rate, intact buffer of the Distributions tab (the workbook’s CorrDiffPlt), and through the fixed sulphide concentration the plot Corrosion rate, eroded buffer. The failure times do not depend on them.'] },
     { id: 'freshwater', label: 'Dilute-water penetration times',
-      about: 'The time for fresh water to reach a deposition hole, printed beside the failure table. R-09-20, section F.2.2.',
+      about: 'The time it takes dilute water to get from the surface to a deposition hole. R-09-20, section F.2.2.',
       info: ['tFreshWater = tw/ff + ((F/cf)/ff)²·De·εp / (4·erfInv²), with tw and F from the hydro file, ff the flow factor and cf the channelling factor.',
-        'It is worked out for the holes that are not skipped, and this page shows it in the tFreshWater column of the Deposition holes tab and on the Calc sheets of the Excel export. Nothing else depends on it.'] },
+        'It is worked out for the holes that are not skipped, and stands in the tFreshWater column of the Holes tab, and in the Excel file with all results. Nothing else depends on it.'] },
     { id: 'misc', label: 'Constants and normalisation', about: '',
       info: ['The number of canisters the corrected counts refer to, and the length of the year in seconds.'] },
   ];
@@ -109,7 +109,7 @@
     { key: 'transmissivityLaw', group: 'rejection', type: 'select', def: 'Doe', py: 'transmissivity_law',
       options: [['Doe', 'Doe: T = (δ/0.5)²  (SR-Site, PSAR)'], ['Cubic', 'Cubic: T = (δ/a)³']],
       label: 'Transmissivity from aperture', desc: 'How the transmissivity used by the T/L criterion is back-calculated from the transport aperture. The workbook uses the Doe relation (TR-09-20, equation 3-2); the 2.4 Python port offers the cubic law as well.',
-      info: ['The transmissivity is used by the T/L criterion and in the hydraulic gradient i = v·δ/T (v in m/s), which is the i column of the Deposition holes tab and the gradient plot; nothing else depends on it. Both laws take TRAPP as read, also with the pessimistic aperture on.'],
+      info: ['The transmissivity is used by the T/L criterion and in the hydraulic gradient i = v·δ/T (v in m/s), which is the i column of the Holes tab and the gradient plot; nothing else depends on it. Both laws take TRAPP as read, also with the pessimistic aperture on.'],
       optionInfo: {
         Doe: 'T = (δ/0.5)² m²/s with δ in m (TR-09-20, equation 3-2): the workbook’s relation, as used in SR-Site and the PSAR.',
         Cubic: 'T = (δ/a)³ m²/s with the reference aperture a below: the alternative of the 2.4 Python port, and its default there (FSAR).',
@@ -127,8 +127,8 @@
       label: 'Darcy flux limit',
       info: ['With high Darcy flux filtering on, a hole is rejected when U0 is above this limit.'] },
     { key: 'highFlowFiltering', group: 'rejection', type: 'bool', def: false, xl: 'HighFlowFiltering', py: 'high_flow_filtering',
-      label: 'High inflow filtering', desc: 'Reject holes listed in an inflow-rejection file (open-repository inflow criteria, R-09-19). Off in SR-Site and the PSAR; needs a list of hole IDs loaded beside the hydro data.',
-      info: ['Open the list under Hydro data, Inflow-rejection list. Its IDs are matched with the hole IDs of every realisation, whether loaded before or after the list.'] },
+      label: 'High inflow filtering', desc: 'Reject holes listed in an inflow-rejection file (open-repository inflow criteria, R-09-19). Off in SR-Site and the PSAR; it needs a list of hole IDs.',
+      info: ['**Open a list…** under the setting reads the list. Its IDs are matched with the hole IDs of every realisation, whether those are loaded before or after it.'] },
 
     // ---- buffer -----------------------------------------------------
     { key: 'buffModel', group: 'buffer', type: 'select', def: 'NewKTH', xl: 'BuffModel', py: 'buff_model',
@@ -169,7 +169,7 @@
       label: 'Cation charge concentration', desc: 'Groundwater cation concentration weighted by charge. The DR fit holds for 0.1 to 4 mM.',
       info: ['Used only with the effective DR off.'] },
     { key: 'fracTemp', group: 'buffer', type: 'number', def: 0.5, xl: 'FracTemp', py: 'frac_temp', unit: '−', label: 'Fraction of dilute time, temperate',
-      info: ['The share of the dilute time with temperate groundwater: a weight in the effective DR and in the Amphos2025 rate. The page does not make the temperate and glacial fractions add up to 1.'] },
+      info: ['The share of the dilute time with temperate groundwater: a weight in the effective DR and in the Amphos2025 rate. The temperate and glacial fractions should add up to 1: a line under the setting says so when they do not.'] },
     { key: 'cIonTemp', group: 'buffer', type: 'number', def: 3, xl: 'cIonTemp', py: 'c_ion_temp', unit: 'mM', label: 'Cation concentration, temperate',
       info: ['The cation charge concentration of temperate groundwater, for the effective DR and the Amphos2025 rate.'] },
     { key: 'fracGlac', group: 'buffer', type: 'number', def: 0.5, xl: 'FracGlac', py: 'frac_glac', unit: '−', label: 'Fraction of dilute time, glacial',
@@ -201,7 +201,7 @@
     // ---- corrosion, advective ---------------------------------------
     { key: 'tFailFiltering', group: 'corrosion', type: 'bool', def: true, xl: 'tFailFiltering', py: 't_fail_filtering',
       label: 'Failure time filtering', desc: 'Leave out holes that cannot fail before the limit below even at the highest sulphide concentration.',
-      info: ['Such a hole has no rows in the failure table either way. The switch changes which holes count as skipped (the key output Positions left out of the failure table, and the Skipped column), and so which get a tFreshWater. It does not lift the assessment time.'] },
+      info: ['Such a hole has no rows in the failure table either way. The switch changes which holes count as skipped (the key output Left out of the failure table, and the Skipped column), and so which get a tFreshWater. It does not lift the assessment time.'] },
     { key: 'tFailFilteringLim', group: 'corrosion', type: 'number', def: 1e6, xl: 'tFailFilteringLim', py: 't_fail_filtering_lim', unit: 'yr',
       label: 'Assessment time', desc: 'The time the failure counts refer to; normally 1,000,000 years.',
       info: ['Only failure times before it enter the failure table: each hole’s HSmin is the sulphide concentration that fails it exactly then. The key outputs are counted at it, except those at 100,000 years, and the Against time chart ends at it. It applies with failure time filtering on or off.'] },
@@ -318,7 +318,6 @@
    */
   function lambertW(x) {
     if (!(x >= -1 / Math.E)) return NaN;
-    if (x === 0) return 0;
     let w;
     if (x < -0.3) {
       // Series about the branch point, where log(1 + x) is poor.
@@ -353,7 +352,7 @@
    * came out as -3.8e-8 instead of 0.)
    */
   function normInv(p) {
-    if (!(p > 0 && p < 1)) return p === 0 ? -Infinity : (p === 1 ? Infinity : NaN);
+    if (!(p > 0 && p < 1)) return NaN;
     const a = [-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02,
       1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00];
     const b = [-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02,
@@ -428,11 +427,18 @@
     return out;
   }
 
+  /** Whether a table is one sortHs() has been over already: finite, positive, in descending order. */
+  function isSorted(a) {
+    for (let i = 0, before = Number.MAX_VALUE; i < a.length; i++) { if (!(a[i] > 0 && a[i] <= before)) return false; before = a[i]; }
+    return true;
+  }
+
   /**
    * Sort a sulphide table in descending order, dropping anything that is not
    * a positive finite number. Returns a Float64Array.
    */
   function sortHs(hs) {
+    if (hs instanceof Float64Array && isSorted(hs)) return hs;
     const a = Array.from(hs, Number).filter((x) => Number.isFinite(x) && x > 0);
     a.sort((x, y) => y - x);
     return Float64Array.from(a);
@@ -456,9 +462,11 @@
    * @param {object} hydro   see ec-hydro.js: {n, id[], okflag, u0, qeq, tw, f, trapp, fpc, efpc, flen, inflowReject?, velocityIsDirect?}
    * @param {ArrayLike<number>} hs  sulphide concentrations, mol/L (any order)
    * @param {object} params  a parameter object; missing keys take defaults
+   * @param {boolean} [countOnly]  leave the failure table empty and count its rows:
+   *   the key outputs are the same, and a long sulphide table costs nothing
    * @returns {object} the per-hole columns, the failure table and the key outputs
    */
-  function evaluate(hydro, hs, params) {
+  function evaluate(hydro, hs, params, countOnly = false) {
     const p = normalise(params).params;
     const k = derived(p);
     const n = hydro.n;
@@ -469,7 +477,7 @@
     const hsMax = hsDesc[0];
     const tLim = p.tFailFilteringLim;
 
-    const F64 = (fill) => { const a = new Float64Array(n); if (fill) a.fill(fill); return a; };
+    const F64 = (fill = 0) => new Float64Array(n).fill(fill);
     const get = (name) => hydro[name] || new Float64Array(n);
     const u0 = get('u0'); const trapp = get('trapp'); const flen = get('flen');
     const fpc = get('fpc'); const efpc = get('efpc'); const okflag = get('okflag');
@@ -493,6 +501,7 @@
     const sedGeom = (k.rhoAggMinus = (p.rhoAgg - p.rhoW) * p.g * p.phiR * p.rhoS * 2 * k.rRssSed * year) / (12 * p.muAgg);
     const lossGeom = p.jExp * 2 * PI * k.rRssSed * Math.sin(k.alpha);
     const a25 = (c) => 7.03e3 / 1000 * (2 * p.rDepHole) * Math.pow(c, -0.7);
+    const rates = { OldKTH: rErosion, NewKTH: nErosion, Sediment: nSed, Amphos2023: aErosion23, Amphos2025: aErosion25 }[p.buffModel];
 
     for (let i = 0; i < n; i++) {
       // Fracture geometry and flow.
@@ -535,37 +544,25 @@
         rRss[i] = rr;
         nErosion[i] = eroConst * d * Math.sqrt(k.dR * rr * vs) * year;
         aErosion23[i] = 1.993e13 / 1000 * Math.pow(vs, 1.0484) * Math.pow(d, 2.0156);
-        if (d > 0) {
-          const dmm = d * 1000;
-          aErosion25[i] = Math.sqrt(vs) * Math.pow(dmm, 1.2)
-            * (p.fracTemp * a25(p.cIonTemp) + p.fracGlac * a25(p.cIonGlac));
-        }
+        aErosion25[i] = Math.sqrt(vs) * Math.pow(d * 1000, 1.2)
+          * (p.fracTemp * a25(p.cIonTemp) + p.fracGlac * a25(p.cIonGlac));
       }
       // The sedimentation rate needs only the aperture (workbook AF-AH).
       nMaxLoss[i] = lossGeom * d;
       nMaxSed[i] = d * d * d * sedGeom;
       nSed[i] = Math.min(nMaxLoss[i], nMaxSed[i]);
 
-      switch (p.buffModel) {
-        case 'OldKTH': lossRate[i] = rErosion[i]; break;
-        case 'NewKTH': lossRate[i] = nErosion[i]; break;
-        case 'Sediment': lossRate[i] = nSed[i]; break;
-        case 'Ero+Sed': lossRate[i] = nErosion[i] + nSed[i]; break;
-        case 'Amphos2023': lossRate[i] = aErosion23[i]; break;
-        case 'Amphos2025': lossRate[i] = aErosion25[i]; break;
-        default: lossRate[i] = 0;
-      }
+      lossRate[i] = rates ? rates[i] : nErosion[i] + nSed[i];   // the sum for Ero+Sed
 
       // Time to advective conditions.
       if (!reject[i] && vi > 0) {
         if (p.initialAdvection) tAdv[i] = 0;
         else if (lossRate[i] > 0) tAdv[i] = p.mBuffAdv / (lossRate[i] * p.fTDilute);
-        else tAdv[i] = NEVER;
       }
 
       // The least sulphide that fails the canister inside the assessment
       // time, and the failure time at the highest sulphide in the table.
-      if (q > 0 && tAdv[i] < NEVER && tAdv[i] <= tLim && tLim > tAdv[i]) {
+      if (tAdv[i] < tLim) {
         hsMin[i] = (k.corrHoleFact / qeqEb[i]) / (tLim - tAdv[i]);
         tFailMin[i] = tAdv[i] + (tLim - tAdv[i]) * hsMin[i] / hsMax;
         nHsPoints[i] = countAbove(hsDesc, hsMin[i]);
@@ -603,21 +600,21 @@
     for (let i = 0; i < n; i++) {
       if (skip[i]) continue;
       const m = nHsPoints[i];
-      if (m > 0) nFailedHighestHs++;
+      if (m > 0) { nFailedHighestHs++; if (edge[i]) anyEdge = true; }
+      if (countOnly) continue;
       for (let j = 0; j < m; j++) {
         const tCorr = k.corrHoleFact / (qeqEb[i] * hsDesc[j]);
         failures.push({
-          hole: i, id: hydro.id ? hydro.id[i] : i + 1, hsIndex: j + 1, hs: hsDesc[j],
+          hole: i, id: hydro.id[i], hsIndex: j + 1, hs: hsDesc[j],
           tAdv: tAdv[i], tCorr, tFail: tAdv[i] + tCorr,
           f: fRes[i], tw: tw[i], q: qEb[i], edge: !!edge[i],
         });
-        if (edge[i]) anyEdge = true;
       }
     }
 
     // Key outputs: sheet "Info", rows 27-38.
     const nAccepted = n - nReject;
-    const corr = nAccepted > 0 ? p.nCanisters / nAccepted : NaN;
+    const corr = p.nCanisters / nAccepted;
     let nAdvLim = 0; let nAdv1e5 = 0; let earliestAdv = NEVER;
     for (let i = 0; i < n; i++) {
       if (tAdv[i] < tLim) nAdvLim++;
@@ -631,6 +628,19 @@
     }
     let sumPoints = 0;
     for (let i = 0; i < n; i++) if (!skip[i]) sumPoints += nHsPoints[i];
+    if (countOnly) {
+      // A hole's rows are in order of time, so those by 1e5 years are its first.
+      for (let i = 0; i < n; i++) {
+        if (skip[i] || !nHsPoints[i]) continue;
+        const at = (j) => tAdv[i] + k.corrHoleFact / (qeqEb[i] * hsDesc[j]);
+        earliestFail = Math.min(earliestFail, at(0));
+        let lo = 0;
+        let hi = nHsPoints[i];
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (at(mid) <= 1e5) lo = mid + 1; else hi = mid; }
+        n1e5 += lo;
+      }
+    }
+    const nRows = countOnly ? sumPoints : failures.length;
 
     const key = {
       nTot: n,
@@ -640,9 +650,9 @@
       nHs,
       hsMax,
       hsMean: hsDesc.reduce((s, x) => s + x, 0) / nHs,
-      nFailRows: failures.length,
-      meanFailed: failures.length / nHs,
-      meanFailedCorrected: failures.length / nHs * corr,
+      nFailRows: nRows,
+      meanFailed: nRows / nHs,
+      meanFailedCorrected: nRows / nHs * corr,
       nFailedHighestHs,
       meanFailed1e5Corrected: n1e5 / nHs * corr,
       earliestFailure: earliestFail < NEVER ? earliestFail : null,
@@ -650,7 +660,7 @@
       nAdv1e5,
       earliestAdvection: earliestAdv < NEVER ? earliestAdv : null,
       anyEdge,
-      checkSum: failures.length - sumPoints,
+      checkSum: nRows - sumPoints,
       qLim: k.qLim,
       corrHoleFact: k.corrHoleFact,
       tLim,
@@ -658,7 +668,7 @@
 
     return {
       params: p, derived: k, hs: hsDesc, n,
-      id: hydro.id || Array.from({ length: n }, (_, i) => i + 1),
+      id: hydro.id,
       columns: { u0, trapp, flen, fpc, efpc, okflag, qeqHydro, tw, f: fRes, aperture, transmissivity, v, gradient,
         qEb, qeqEb, qeqDz, rErosion, nErosion, nMaxLoss, nMaxSed, nSed, aErosion23, aErosion25, lossRate, rRss,
         tAdv, hsMin, tFailMin, nHsPoints, rejectBits, reject, skip, edge, tFresh },
@@ -670,7 +680,7 @@
      Several realisations at once
      --------------------------------------------------------------------- */
 
-  const STAT_KEYS = ['nReject', 'earliestAdvection', 'nAdv1e5', 'nAdvAtLim', 'earliestFailure',
+  const STAT_KEYS = ['nTot', 'nReject', 'earliestAdvection', 'nAdv1e5', 'nAdvAtLim', 'earliestFailure',
     'meanFailed1e5Corrected', 'meanFailedCorrected', 'meanFailed', 'nFailedHighestHs', 'nFailRows'];
 
   function stats(values) {
@@ -685,8 +695,9 @@
    * column says which realisation a row came from, and the corrected mean
    * over realisations is the mean of the per-realisation values.
    */
-  function evaluateMany(realisations, hs, params) {
-    const results = realisations.map((h) => evaluate(h, hs, params));
+  function evaluateMany(realisations, hs, params, countOnly = false) {
+    const sorted = sortHs(hs);
+    const results = realisations.map((h) => evaluate(h, sorted, params, countOnly));
     const table = [];
     results.forEach((r, ri) => {
       for (const row of r.failures) table.push({ index: table.length + 1, dfn: ri + 1, realisation: realisations[ri].name, ...row });
@@ -694,8 +705,7 @@
     const summary = {};
     for (const key of STAT_KEYS) summary[key] = stats(results.map((r) => r.key[key]));
     summary.nFailedHighestHsTotal = results.reduce((s, r) => s + r.key.nFailedHighestHs, 0);
-    summary.nRealisations = results.length;
-    summary.nFailRowsTotal = table.length;
+    summary.nFailRowsTotal = results.reduce((s, r) => s + r.key.nFailRows, 0);
     return { results, table, summary };
   }
 
@@ -703,27 +713,6 @@
      Series for the plots: the sheets QeqPlt, CorrDiffPlt, EroPlt,
      CorrAdvPlt, iPlt and the aperture plot of the Python port
      --------------------------------------------------------------------- */
-
-  /**
-   * An empirical distribution over the deposition holes. The workbook takes
-   * percentiles 1..100 % of the whole column and blanks the zeros; here the
-   * sorted values are used directly, with y the fraction of ALL holes at or
-   * below x, so the curve starts at the share of holes that are zero -- the
-   * same picture without interpolation. Thinned to at most `maxPoints`.
-   */
-  function ecdf(values, maxPoints = 600) {
-    const n = values.length;
-    const sorted = Float64Array.from(values).sort();
-    let first = 0;
-    while (first < n && !(sorted[first] > 0)) first++;
-    const m = n - first;
-    const x = []; const y = [];
-    if (m === 0) return { x, y, zeroFraction: 1 };
-    const step = Math.max(1, Math.floor(m / maxPoints));
-    for (let j = first; j < n; j += step) { x.push(sorted[j]); y.push((j + 1) / n); }
-    if ((n - 1 - first) % step !== 0) { x.push(sorted[n - 1]); y.push(1); }
-    return { x, y, zeroFraction: first / n };
-  }
 
   /** `values` with rejected holes set to zero, and holes in deformation zones (FPC = 2) too. */
   function masked(values, res, alsoRejected) {
@@ -745,31 +734,23 @@
     const k = res.derived;
     const c = res.columns;
     const n = res.n;
-    const year = k.year;
 
-    // Qeq from the hydro model, with and without the spalled-zone addition.
-    const qeqWith = new Float64Array(n);
-    const qeqWithout = new Float64Array(n);
-    for (let i = 0; i < n; i++) { qeqWithout[i] = c.qeqHydro[i]; qeqWith[i] = c.qeqHydro[i] + c.qeqDz[i]; }
+    // Qeq from the hydro model, with the spalled-zone addition and without.
+    const spalled = Float64Array.from(c.qeqHydro, (q, i) => q + c.qeqDz[i]);
 
-    // Corrosion through an intact buffer, µm/yr, at the fixed sulphide.
-    const diffWith = new Float64Array(n);
-    const diffWithout = new Float64Array(n);
-    for (let i = 0; i < n; i++) {
-      const qs = qeqWith[i];
-      if (qs > 0) {
-        diffWith[i] = 1e6 * p.fixedSulphideConc * p.fHS * p.moMassCu
-          / (p.rhoCu * p.wZone * p.lZone * (1 / qs + k.dBuffer / (k.deSulphide * p.wZone * p.lZone)));
-      }
-      if (c.qeqHydro[i] > 0) diffWithout[i] = 1e6 * k.corrosionFactor / (1 / c.qeqHydro[i] + 1 / k.qeqGeo);
-    }
-
-    // Corrosion through an eroded buffer, µm/yr, at the fixed sulphide.
-    const adv = new Float64Array(n);
-    for (let i = 0; i < n; i++) adv[i] = 1e6 * p.fixedSulphideConc * p.dCan / k.corrHoleFact * c.qeqEb[i];
+    // Corrosion through an intact buffer and through an eroded one, µm/yr, at
+    // the fixed sulphide; none where nothing flows.
+    const zone = p.wZone * p.lZone;
+    const intactSpalled = spalled.map((q) => 1e6 * p.fixedSulphideConc * p.fHS * p.moMassCu / (p.rhoCu * zone * (1 / q + k.dBuffer / (k.deSulphide * zone))));
+    const intact = c.qeqHydro.map((q) => 1e6 * k.corrosionFactor / (1 / q + 1 / k.qeqGeo));
+    const eroded = c.qeqEb.map((q) => 1e6 * p.fixedSulphideConc * p.dCan / k.corrHoleFact * q);
 
     const lossLabel = { OldKTH: 'Erosion rate, SR-Site model', NewKTH: 'Erosion rate, TR-16-11', Sediment: 'Sedimentation rate, TR-16-11',
-      'Ero+Sed': 'Erosion + sedimentation, TR-16-11', Amphos2023: 'Erosion rate, P-23-03', Amphos2025: 'Erosion rate, P-25-05' }[p.buffModel] || 'Buffer loss rate';
+      'Ero+Sed': 'Erosion + sedimentation, TR-16-11', Amphos2023: 'Erosion rate, P-23-03', Amphos2025: 'Erosion rate, P-25-05' }[p.buffModel];
+    const lim = p.tFailFilteringLim.toLocaleString('en');
+    const sulphide = `[HS⁻] = ${(1000 * p.fixedSulphideConc).toPrecision(3)} mM`;
+    /** The rate that uses up the canister's wall in so many years. */
+    const gone = (years) => ({ label: `${(100 * p.dCan).toPrecision(3)} cm in ${years.toLocaleString('en')} years`, x: 1e6 * p.dCan / years });
 
     const pair = (values, name) => [
       { name: `${name}, all deposition holes`, values: masked(values, res, false) },
@@ -779,32 +760,26 @@
     return {
       qeq: {
         title: 'Equivalent flow rate from the hydro model', xLabel: 'Qeq (m³/yr)',
-        series: [...pair(qeqWith, 'With spalling'), ...pair(qeqWithout, 'Without spalling')],
+        series: [...pair(spalled, 'With spalling'), ...pair(c.qeqHydro, 'Without spalling')],
         lines: [{ label: `qlim = ${k.qLim.toPrecision(3)} m³/yr (Qeq becomes √q above it)`, x: k.qLim }],
       },
       corrDiff: {
-        title: `Corrosion rate, intact buffer, [HS⁻] = ${(1000 * p.fixedSulphideConc).toPrecision(3)} mM`, xLabel: 'Copper corrosion rate (µm/yr)',
-        series: [...pair(diffWith, 'With spalling'), ...pair(diffWithout, 'Without spalling')],
-        lines: [
-          { label: 'Rate limited by buffer diffusion only', x: 1e6 * k.corrRateBuffOnly },
-          { label: `${(100 * p.dCan).toPrecision(3)} cm in 1,000,000 years`, x: 1e6 * p.dCan / 1e6, dash: 'dash' },
-        ],
+        title: `Corrosion rate, intact buffer, ${sulphide}`, xLabel: 'Copper corrosion rate (µm/yr)',
+        series: [...pair(intactSpalled, 'With spalling'), ...pair(intact, 'Without spalling')],
+        lines: [{ label: 'Rate limited by buffer diffusion only', x: 1e6 * k.corrRateBuffOnly }, { ...gone(1e6), dash: 'dash' }],
       },
       erosion: {
         title: lossLabel, xLabel: 'Buffer loss rate (kg/yr)',
         series: pair(c.lossRate, lossLabel),
         lines: [
-          { label: `${p.mBuffAdv} kg in ${p.tFailFilteringLim.toLocaleString('en')} years`, x: p.mBuffAdv / p.tFailFilteringLim, dash: 'dash' },
-          { label: `${p.mBuffAdv} kg in ${Math.round(100 * p.fTDilute)} % of ${p.tFailFilteringLim.toLocaleString('en')} years`, x: p.mBuffAdv / p.tFailFilteringLim / p.fTDilute },
+          { label: `${p.mBuffAdv} kg in ${lim} years`, x: p.mBuffAdv / p.tFailFilteringLim, dash: 'dash' },
+          { label: `${p.mBuffAdv} kg in ${Math.round(100 * p.fTDilute)} % of ${lim} years`, x: p.mBuffAdv / p.tFailFilteringLim / p.fTDilute },
         ],
       },
       corrAdv: {
-        title: `Corrosion rate, eroded buffer, [HS⁻] = ${(1000 * p.fixedSulphideConc).toPrecision(3)} mM`, xLabel: 'Copper corrosion rate (µm/yr)',
-        series: pair(adv, 'Advective conditions'),
-        lines: [
-          { label: `${(100 * p.dCan).toPrecision(3)} cm in 1,000,000 years`, x: 1e6 * p.dCan / 1e6, dash: 'dash' },
-          { label: `${(100 * p.dCan).toPrecision(3)} cm in 100,000 years`, x: 1e6 * p.dCan / 1e5 },
-        ],
+        title: `Corrosion rate, eroded buffer, ${sulphide}`, xLabel: 'Copper corrosion rate (µm/yr)',
+        series: pair(eroded, 'Advective conditions'),
+        lines: [{ ...gone(1e6), dash: 'dash' }, gone(1e5)],
       },
       gradient: {
         title: 'Hydraulic gradient in the intersecting fracture', xLabel: 'i (m/m)',
@@ -817,46 +792,13 @@
       tAdv: {
         title: 'Time to advective conditions', xLabel: 'tAdv (years)',
         series: [{ name: 'Accepted holes with a flowing fracture', values: Float64Array.from(c.tAdv, (t) => (t < NEVER ? t : 0)) }],
-        lines: [{ label: `${p.tFailFilteringLim.toLocaleString('en')} years`, x: p.tFailFilteringLim, dash: 'dash' }],
+        lines: [{ label: `${lim} years`, x: p.tFailFilteringLim, dash: 'dash' }],
       },
       velocity: {
         title: 'Water velocity in the intersecting fracture', xLabel: 'v (m/yr)',
         series: pair(c.v, 'Velocity'), lines: [],
       },
-      _year: year,
     };
-  }
-
-  /**
-   * Counts against time: advective positions and the corrected mean number
-   * of failed canisters, on a log-spaced grid. Averaged over realisations.
-   */
-  function timeHistory(results, nPoints = 121, tMin = 100) {
-    const tMax = Math.max(...results.map((r) => r.key.tLim));
-    const t = [];
-    for (let i = 0; i < nPoints; i++) t.push(tMin * Math.pow(tMax / tMin, i / (nPoints - 1)));
-    const nAdv = new Float64Array(nPoints);
-    const nFail = new Float64Array(nPoints);
-    const nFailHi = new Float64Array(nPoints);
-    for (const r of results) {
-      const corr = r.params.nCanisters / r.key.nAccepted / r.key.nHs;
-      const adv = Float64Array.from(r.columns.tAdv).sort();
-      const fails = Float64Array.from(r.failures, (x) => x.tFail).sort();
-      // The failure time of every accepted hole at the highest sulphide.
-      const hi = [];
-      for (let i = 0; i < r.n; i++) {
-        if (r.columns.skip[i] || !(r.columns.qeqEb[i] > 0) || !(r.columns.tAdv[i] < NEVER)) continue;
-        hi.push(r.columns.tAdv[i] + r.key.corrHoleFact / (r.columns.qeqEb[i] * r.key.hsMax));
-      }
-      hi.sort((a, b) => a - b);
-      const below = (sorted, x) => { let lo = 0; let hiI = sorted.length; while (lo < hiI) { const m = (lo + hiI) >> 1; if (sorted[m] < x) lo = m + 1; else hiI = m; } return lo; };
-      for (let i = 0; i < nPoints; i++) {
-        nAdv[i] += below(adv, t[i]) / results.length;
-        nFail[i] += below(fails, t[i]) * corr / results.length;
-        nFailHi[i] += below(hi, t[i]) / results.length;
-      }
-    }
-    return { t, nAdv: Array.from(nAdv), nFail: Array.from(nFail), nFailHighestHs: Array.from(nFailHi) };
   }
 
   /* ---------------------------------------------------------------------
@@ -881,20 +823,16 @@
   const decade = (k) => Number(`1e${k}`);
 
   /** The decade k with 10^k <= x < 10^(k+1), for x > 0. */
-  function decadeOf(x) {
-    let k = Math.floor(Math.log10(x));
-    if (x < decade(k)) k--;
-    else if (x >= decade(k + 1)) k++;
-    return k;
-  }
+  const decadeOf = (x) => Number(x.toExponential().split('e')[1]);
 
   /**
    * What one row of the failure table counts for: 1 for 'rows', 1/n of a
    * canister for 'uncorrected', and that scaled by the canisters to
-   * normalise to over the accepted holes for 'corrected'. Over nReal
-   * realisations each counts 1/nReal, as the summary's mean does.
+   * normalise to over the accepted holes for 'corrected'. A canister counts
+   * 1/nReal over nReal realisations, as in the summary's mean; a row counts
+   * one, whichever realisation it is of.
    */
-  function rowWeight(res, count, nReal = 1) {
+  function rowWeight(res, count, nReal) {
     if (count === 'rows') return 1;
     const w = 1 / (res.key.nHs * nReal);
     return count === 'uncorrected' ? w : w * res.params.nCanisters / res.key.nAccepted;
@@ -912,9 +850,8 @@
     const bands = [];
     const band = (k) => ({ exp: k, lo: decade(k), hi: decade(k + 1), n: 0, below: false });
     let k = top;
-    for (; k >= bottom && bands.length < maxBands - 1; k--) bands.push(band(k));
-    if (k === bottom) bands.push(band(k));
-    else if (k > bottom) bands.push({ exp: k, lo: 0, hi: decade(k + 1), n: 0, below: true });
+    for (; k > bottom && bands.length < maxBands - 1; k--) bands.push(band(k));
+    bands.push(k === bottom ? band(k) : { exp: k, lo: 0, hi: decade(k + 1), n: 0, below: true });
     for (const x of hsDesc) bands[bandIndex(bands, x)].n++;
     return bands;
   }
@@ -946,24 +883,20 @@
    * The canisters that fail: one entry per hole with rows in the failure
    * table, the largest share of the corrected mean first. `share` is the
    * fraction of the sulphide values that fail it in time -- its chance of
-   * failing -- and `weight` what each of its rows counts for in `count`.
-   * tFail at a concentration c is tAdv + corrPerHs/c.
+   * failing. tFail at a concentration c is tAdv + corrPerHs/c.
    */
-  function failingCanisters(results, count = 'corrected') {
-    const nReal = results.length;
+  function failingCanisters(results) {
     const out = [];
     results.forEach((r, ri) => {
       const c = r.columns;
-      const w = rowWeight(r, count, nReal);
-      const wc = rowWeight(r, 'corrected', nReal);
+      const w = rowWeight(r, 'corrected', results.length);
       const C = r.key.corrHoleFact;
       for (let i = 0; i < r.n; i++) {
         const rows = c.nHsPoints[i];
         if (c.skip[i] || !(rows > 0)) continue;
         out.push({
           key: `${ri}:${i}`, real: ri, hole: i, id: r.id[i], rows,
-          share: rows / r.key.nHs,
-          weight: w, value: rows * w, corrected: rows * wc,
+          share: rows / r.key.nHs, corrected: rows * w,
           tAdv: c.tAdv[i], qeq: c.qeqEb[i], corrPerHs: C / c.qeqEb[i], hsMin: c.hsMin[i],
           // As the failure table writes them: its first and last row.
           earliest: c.tAdv[i] + C / (c.qeqEb[i] * r.hs[0]),
@@ -972,8 +905,7 @@
         });
       }
     });
-    out.sort((a, b) => b.corrected - a.corrected || a.earliest - b.earliest || a.real - b.real || a.hole - b.hole);
-    return out;
+    return out.sort((a, b) => b.corrected - a.corrected || a.earliest - b.earliest);
   }
 
   /**
@@ -1006,7 +938,7 @@
     }
     const out = [];
     let from = 0;
-    for (const to of [...[...cuts].sort((a, b) => a - b), m]) {
+    for (const to of [...cuts, m]) {
       const vs = values.slice(from, to);
       out.push({ hi: vs[0], lo: vs[vs.length - 1], values: vs, weight: run[to] - run[from] });
       from = to;
@@ -1028,7 +960,7 @@
     const cs = [...new Set(cuts.filter((x) => x > 0 && x < 100))].sort((a, b) => b - a);
     const bounds = [100, ...cs, 0];
     // How many entries lie at or above percentile p: j <= n·(100 − p)/100.
-    const atOrAbove = (p) => (p >= 100 ? 0 : Math.floor(n * (100 - p) / 100 + 1e-9));
+    const atOrAbove = (p) => Math.floor(n * (100 - p) / 100 + 1e-9);
     return bounds.slice(0, -1).map((pHi, g) => {
       const pLo = bounds[g + 1];
       return { pLo, pHi, from: atOrAbove(pHi) + 1, to: atOrAbove(pLo) };
@@ -1056,8 +988,8 @@
    * the canisters that fail for one of its values (bandStats). With 'hsq'
    * and 'hsp' also the groups' ranges of [HS⁻] (intervals) and their stats,
    * and with 'hsq' the values below them, which fail no canister. The totals
-   * add up to the corrected mean (or the mean, or the rows) of the
-   * realisations, averaged over them.
+   * add up to the corrected mean, or the mean, over the realisations, or to
+   * the rows of all of them.
    */
   function failureHistogram(results, opts = {}) {
     const scale = opts.scale === 'linear' ? 'linear' : 'log';
@@ -1069,7 +1001,7 @@
     const nReal = results.length;
     const tLim = Math.max(...results.map((r) => r.key.tLim));
     const bands = hsBands(results[0].hs);
-    const canisters = failingCanisters(results, count);
+    const canisters = failingCanisters(results);
     let tMin = Infinity;
     let nRows = 0;
     for (const r of results) for (const f of r.failures) { nRows++; if (f.tFail < tMin) tMin = f.tFail; }
@@ -1081,7 +1013,7 @@
     const nb = edges.length - 1;
     const perDecade = HIST_BINS.log[opts.bins] || HIST_BINS.log.medium;
     const binOf = scale === 'linear'
-      ? (t) => Math.min(nb - 1, Math.max(0, Math.floor(t / tLim * nb)))
+      ? (t) => Math.min(nb - 1, Math.floor(t / tLim * nb))
       : (t) => Math.min(nb - 1, Math.max(0, nb + Math.floor(perDecade * Math.log10(t / tLim))));
     const group = (key, kind, extra) => ({ key, kind, ...extra, values: new Float64Array(nb), total: 0 });
 
@@ -1117,7 +1049,7 @@
       const hsDesc = results[0].hs;
       const nT = hsDesc.length;
       intervals = percentileSplit(nT, percentiles).map((g) => {
-        const n = Math.max(0, g.to - g.from + 1);
+        const n = g.to - g.from + 1;
         return { ...g, n, hi: n ? hsDesc[g.from - 1] : null, lo: n ? hsDesc[g.to - 1] : null };
       });
       const groupOfRank = new Int32Array(nT + 1);
@@ -1191,11 +1123,11 @@
     let lastS = -Infinity;
     let lastH = Infinity;
     for (let j = 0; j < n; j++) {
-      if (j + 1 < n && hsDesc[j + 1] === hsDesc[j]) continue;   // the last of equal values counts them all
+      if (hsDesc[j + 1] === hsDesc[j]) continue;   // the last of equal values counts them all
       const s = (j + 1) / n;
       const ls = Math.log10(s);
       const lh = Math.log10(hsDesc[j]);
-      if (!hs.length || j === n - 1 || ls - lastS >= step || lastH - lh >= step) {
+      if (j === n - 1 || ls - lastS >= step || lastH - lh >= step) {
         hs.push(hsDesc[j]);
         share.push(s);
         lastS = ls;
@@ -1205,32 +1137,11 @@
     return { hs, share };
   }
 
-  /**
-   * Remaining copper thickness at time t in every accepted hole, for one
-   * sulphide concentration: d = dCan·clamp(1 − (t − tAdv)/tCorr, 0, 1).
-   * The Python port's remaining_d_can, for one column of its matrix.
-   */
-  function remainingThickness(res, t, hsValue) {
-    const { tAdv, qeqEb, reject } = res.columns;
-    const p = res.params;
-    const out = [];
-    for (let i = 0; i < res.n; i++) {
-      if (reject[i]) continue;
-      let d = p.dCan;
-      if (qeqEb[i] > 0 && tAdv[i] < NEVER) {
-        const tCorr = res.key.corrHoleFact / (qeqEb[i] * hsValue);
-        d = p.dCan * Math.max(0, Math.min(1, 1 - (t - tAdv[i]) / tCorr));
-      }
-      out.push(d);
-    }
-    return Float64Array.from(out);
-  }
-
   return {
-    NEVER, GROUPS, PARAMS, PARAM_BY_KEY, REJECT, REJECT_NAMES, STAT_KEYS, HIST_BINS,
+    NEVER, GROUPS, PARAMS, PARAM_BY_KEY, REJECT, HIST_BINS,
     defaults, normalise, derived, dCionRim, lambertW, normInv,
-    sortHs, countAbove, rejectReasons,
-    evaluate, evaluateMany, stats, ecdf, distributions, timeHistory, remainingThickness,
-    decadeOf, rowWeight, hsBands, bandIndex, timeEdges, failingCanisters, equalShareSplit, percentileSplit, failureHistogram, failureCurve, hsExceedance,
+    sortHs, rejectReasons,
+    evaluate, evaluateMany, stats, distributions,
+    decadeOf, hsBands, bandIndex, timeEdges, failingCanisters, equalShareSplit, percentileSplit, failureHistogram, failureCurve, hsExceedance,
   };
 }));

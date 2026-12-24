@@ -1,409 +1,593 @@
 /* ==========================================================================
    EROSION_CORROSION.HTML
 
-   The same shape as rtm.html and facsimile.html: a settings panel on the
-   left, a drag handle, and a work area of tabs. Colours are the tokens in
-   kvot.css, so the page follows the theme toggle. Class prefix: ec-.
+   The case in a column on the left, a handle to set its width, and a work
+   area of tabs. On a narrow screen the column is a tab of its own, and Run
+   stays at the foot. Colours are the tokens of kvot.css, so the page follows
+   the light/dark switch. Class prefix: ec-.
    ========================================================================== */
 
 .ec {
   display: grid;
-  grid-template-columns: var(--ec-side-width, 340px) 8px minmax(0, 1fr);
+  grid-template-columns: var(--ec-side-width, 350px) 0 minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
   font-family: var(--font-sans);
   font-size: 13px;
-}
-
-/* ---- the settings column ------------------------------------------------ */
-.ec-side {
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  min-width: 0;
-  height: 100%;
-  overflow: hidden;
-  border-right: 1px solid var(--border-color);
-  background: var(--bg-surface);
-}
-/* Both keep a scrollbar's gutter, so that with classic scrollbars the (i)s
-   of the foot line up with those above it, and nothing moves sideways when
-   the sections grow long enough to scroll. */
-.ec-side-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 0 14px 10px; }
-.ec-side-foot {
-  flex: 0 0 auto;
-  padding: 8px 14px 10px;
-  overflow: hidden;
-  scrollbar-gutter: stable;
-  border-top: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-}
-
-.ec-resize {
-  cursor: col-resize;
-  touch-action: none; /* (else a finger that drags it is taken to scroll, and the drag ends) */
-  display: flex;
-  align-items: stretch;
-  justify-content: center;
-  background: transparent;
-  position: relative;
-  z-index: 1;
-}
-.ec-resize::after { content: ''; width: 3px; border-radius: 2px; transition: background 0.15s; }
-.ec-resize:hover::after, .ec-resize.active::after { background: var(--color-kvot-accent); }
-@media (pointer: coarse) { .ec-resize::before { content: ''; position: absolute; inset: 48px -8px 0; } } /* room for a finger, under the row of tabs */
-
-/* ---- a folding section -------------------------------------------------- */
-/* The heading line: the title, a count and the section's (i) at the right. */
-.ec-sec { margin: 0 0 4px; }
-.ec-sec > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 10px 0 6px;
-  padding: 0 0 4px 16px;
-  border-bottom: 1px solid var(--border-color);
-  font: 700 0.95rem var(--font-sans);
-  color: var(--text-primary);
-  cursor: pointer;
-  list-style: none;
-  position: relative;
-}
-.ec-sec > summary::-webkit-details-marker { display: none; }
-.ec-sec > summary::before {
-  content: '▸';
-  position: absolute;
-  left: 0;
-  transition: transform 0.15s;
-  color: var(--text-muted);
-}
-.ec-sec[open] > summary::before { transform: rotate(90deg); }
-.ec-sec > summary .ec-sec-title { flex: 1 1 auto; min-width: 0; }
-.ec-sec > summary .ec-count {
-  font: 11px var(--font-sans);
-  color: var(--text-muted);
-}
-.ec-about { margin: 0 0 8px; font-size: 11px; line-height: 1.5; color: var(--text-muted); }
-
-/* ---- a labelled control ------------------------------------------------- */
-.ec-row { display: block; margin: 0 0 8px; }
-.ec-row[hidden] { display: none; }
-.ec-row label { display: block; margin: 0 0 2px; color: var(--text-primary); }
-.ec-row .ec-name, .ec-check .ec-name {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-}
-.ec-row input, .ec-row select, .ec-row textarea {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 3px 5px;
-  border: 1px solid var(--input-border);
-  border-radius: 4px;
-  font-size: 12px;
-  font-family: var(--font-mono);
-}
-.ec-row textarea { min-height: 80px; resize: vertical; }
-/* The label line of a field: the label, then its (i) at the right-hand end
-   (kvot-info-line); the description and the names below it, then the field. */
-.ec-row .ec-label-line { align-items: flex-start; }      /* a label of two lines keeps its (i) on the first */
-.ec-row .ec-label-line > label { margin: 0; }
-.ec-row > input, .ec-row > select, .ec-row > textarea, .ec-row > .ec-actions { margin-top: 2px; }
-.ec-row input.changed, .ec-row select.changed { border-color: var(--color-kvot-bright); }
-.ec-row input:invalid { border-color: var(--color-kvot-accent); }
-.ec-unit { color: var(--text-muted); font-size: 11px; margin-left: 4px; }
-.ec-check { display: flex; gap: 6px; align-items: flex-start; margin: 0 0 6px; cursor: pointer; line-height: 1.35; }
-.ec-check[hidden] { display: none; }
-.ec-check input { margin-top: 2px; }
-.ec-check.changed > span { text-decoration: underline; text-decoration-color: var(--color-kvot-bright); text-underline-offset: 3px; }
-/* A checkbox with its (i) at the right-hand end of its first line. */
-.ec-check-line { display: flex; align-items: flex-start; gap: 6px; margin: 0 0 6px; }
-.ec-check-line > .ec-check { flex: 1 1 auto; min-width: 0; margin: 0; }
-.ec-check-line > .kvot-info-slot { margin-top: 1px; }
-.ec-desc { display: block; font-size: 11px; color: var(--text-muted); line-height: 1.4; }
-.ec-inline { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.ec-muted { color: var(--text-muted); font-size: 11px; line-height: 1.5; }
-.ec-muted[hidden] { display: none; }
-.ec-warn { color: var(--text-primary); font-size: 11px; line-height: 1.5; border-left: 3px solid var(--color-kvot-bright); padding-left: 6px; margin: 4px 0; }
-
-/* ---- the hydro file list ------------------------------------------------ */
-.ec-drop {
-  border: 1px dashed var(--input-border);
-  border-radius: 6px;
-  padding: 8px;
-  margin: 0 0 8px;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.5;
-  transition: border-color 0.15s, background 0.15s;
-}
-.ec-drop.over { border-color: var(--color-kvot-accent); background: var(--bg-secondary); color: var(--text-primary); }
-.ec-files { list-style: none; margin: 0 0 8px; padding: 0; }
-.ec-files li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px 8px;
-  align-items: center;
-  padding: 5px 6px;
-  margin: 0 0 4px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-primary);
-  font-size: 11px;
-}
-.ec-files .ec-file-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ec-files .ec-file-meta { grid-column: 1 / -1; color: var(--text-muted); }
-.ec-files .ec-file-warn { grid-column: 1 / -1; color: var(--text-primary); border-left: 3px solid var(--color-kvot-bright); padding-left: 6px; }
-.ec-files button { padding: 0 6px; border: 0; background: none; color: var(--text-muted); font-size: 14px; cursor: pointer; line-height: 1; }
-.ec-files button:hover { color: var(--color-kvot-accent); }
-.ec-files:empty::after { content: 'No hydro data yet.'; display: block; color: var(--text-muted); font-size: 11px; padding: 2px 0 6px; }
-
-/* ---- buttons ------------------------------------------------------------ */
-.ec-actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 6px; }
-.ec-btn {
-  padding: 5px 14px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: var(--accent-fill);
-  color: #fff;
-  font: 600 12px var(--font-sans);
-  cursor: pointer;
-}
-.ec-btn.secondary { background: var(--bg-primary); color: var(--text-primary); border-color: var(--border-color); }
-.ec-btn.small { padding: 3px 8px; font-size: 11px; font-weight: 400; }
-.ec-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.ec-btn:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 1px; }
-
-/* The status well under the buttons: fixed height, scrolls, so the buttons
-   above it do not move when the message changes length. */
-.ec-status {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-primary);
-  font-size: 12px;
   line-height: 1.45;
-  color: var(--text-secondary);
-  height: 4.35em;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  overflow-wrap: anywhere;
 }
-.ec-status.ok { border-color: var(--accent-success); }
-.ec-status.error { border-color: var(--color-kvot-accent); color: var(--text-primary); }
-.ec-status.warn { border-color: var(--color-kvot-bright); color: var(--text-primary); }
+.ec [hidden] { display: none !important; }
+.ec :is(h3, h4, p, ul, dl, dd, figure) { margin: 0; }
+.ec :is(h3, h4) { font-family: var(--font-sans); font-weight: 600; color: var(--text-primary); }
+.ec ul:not(.ec-help-text ul) { padding: 0; list-style: none; }
+.ec :is(sub, sup) { line-height: 0; }   /* the line is as tall as one without */
+/* said to a screen reader only */
+.ec-off { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); white-space: nowrap; }
 
-/* ---- the work area ------------------------------------------------------ */
-.ec-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  height: 100%;
-  overflow: hidden;
-  margin-left: -8px;
-  padding-left: 8px;
-}
-/* The bar: the tabs scroll sideways when they do not fit; the full window's
-   buttons at its end stay put (kvot-fullwin.css), and in the full window
-   the kvot mark goes home from its start. */
-.ec-tabbar {
-  display: flex;
-  align-items: stretch;
-  flex: 0 0 auto;
-  margin-left: -8px;
-  padding-left: 8px;
-  /* the line under the tabs is drawn inside the bar, so that the active tab
-     covers it without reaching out of the row (which made it scroll) */
-  background: linear-gradient(var(--border-color), var(--border-color)) left bottom / 100% 1px no-repeat, var(--bg-secondary);
-}
-.ec-tabs {
-  display: flex;
-  gap: 2px;
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 6px 10px 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  /* a tab cut off where the buttons begin fades out (only its padding when all fit) */
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 14px);
-  mask-image: linear-gradient(to left, transparent, #000 14px);
-}
+/* ---- The settings column ----------------------------------------------- */
+
+.ec-side { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; border-right: 1px solid var(--border-color); background: var(--bg-surface); }
+/* what scrolls also holds what is placed in it: the words kept off the screen
+   (.ec-off) would else make the page itself wider or longer */
+.ec :is(.ec-side-scroll, .ec-pane, .ec-table-wrap, .ec-table-box, .ec-help-toc, .ec-help-hits, .ec-help-text) { position: relative; }
+/* Where scroll bars take room, that room is kept free: a chart is drawn at
+   the width there is, and nothing moves sideways when what is in here grows
+   long enough to scroll. */
+.ec-side-scroll, .ec-pane { scrollbar-gutter: stable; }
+.ec-side-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 14px 14px; }
+
+/* The handle lies over the line between the two: no width of its own, and
+   more to take hold of where a finger does it, short of the first tab and of
+   what stands at the end of the settings' lines (14px in, both). */
+.ec-resize { position: relative; z-index: 3; width: 9px; margin-left: -5px; cursor: col-resize; touch-action: none; outline: none; }
+.ec-resize::after { content: ''; position: absolute; inset: 0 3px; border-radius: 2px; transition: background 0.15s; pointer-events: none; }
+.ec-resize:is(:hover, .active)::after { background: var(--color-kvot-accent); }
+.ec-resize:focus-visible::after { background: var(--accent-line); }
+@media (pointer: coarse) { .ec-resize { width: 25px; margin-left: -13px; } .ec-resize::after { inset: 0 11px; } }
+
+/* The case's name, and what is done with the case. */
+.ec-case-line { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; }
+.ec-case-line > .ec-rename { flex: 1 1 auto; min-width: 0; height: 28px; margin-left: -7px; font-size: 14px; font-weight: 600; }
+.ec input.ec-rename { border-color: transparent; background: none; font-family: var(--font-sans); text-overflow: ellipsis; }
+.ec input.ec-rename::placeholder { font-weight: 400; }
+.ec input.ec-rename:is(:hover, :focus) { border-color: var(--input-border); background: var(--input-bg); }
+.ec-notes { margin: 4px 0 8px; padding: 5px 6px 7px 9px; border-left: 3px solid var(--color-kvot-bright); background: var(--bg-secondary); font-size: 12px; }
+.ec-notes li { margin-top: 3px; padding-right: 6px; }
+.ec-notes b { font-weight: 600; overflow-wrap: anywhere; }
+
+/* A section that folds; its (i) stands over the end of the heading's line
+   (kvot-info.css). */
+.ec-sec > summary { display: flex; align-items: center; gap: 6px; padding: 10px 0 5px; border-bottom: 1px solid var(--border-color); font-size: 14px; font-weight: 600; color: var(--text-primary); cursor: pointer; list-style: none; }
+.ec-sec > summary::-webkit-details-marker { display: none; }
+.ec-sec > summary::before { content: ''; flex: none; width: 5px; height: 5px; margin: 0 4px 0 2px; border: solid var(--text-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform 0.15s; }
+.ec-sec[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
+.ec-sec > summary:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; border-radius: 3px; }
+.ec-sec-title { flex: 1 1 auto; }
+.ec-count { flex: none; color: var(--text-muted); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.ec-count.odd { color: var(--accent-text); }
+.ec-sec > :nth-child(2) { margin-top: 8px; }
+.ec-sec[open] { padding-bottom: 4px; }
+.ec-about { margin-bottom: 8px !important; color: var(--text-secondary); font-size: 12px; }
+
+.ec-drop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; padding: 6px 7px 6px 10px; border: 1px dashed var(--input-border); border-radius: 6px; color: var(--text-muted); font-size: 12px; transition: border-color 0.15s, background 0.15s; }
+.ec-drop > :first-child { flex: 1 1 0; min-width: 130px; }
+.ec.dropping::after { content: 'Let go to read the files'; position: fixed; inset: calc(var(--header-height) + 6px) 6px calc(var(--footer-height) + 6px); z-index: 40; display: grid; place-items: center; border: 2px dashed var(--color-kvot-accent); border-radius: 10px; background: color-mix(in oklab, var(--bg-primary) 78%, transparent); color: var(--text-primary); font-size: 17px; font-weight: 600; }
+
+/* The realisations, a line each that unfolds: ten of them leave room for the rest. */
+.ec-files { max-height: 252px; margin-bottom: 8px !important; overflow-y: auto; border-block: 1px solid var(--border-color); font-size: 12px; }
+.ec-files > li { display: flex; align-items: flex-start; gap: 4px; }
+.ec-files > li + li { border-top: 1px solid var(--table-border); }
+.ec-file { flex: 1 1 auto; min-width: 0; }
+.ec-file > summary { display: flex; align-items: baseline; gap: 7px; padding: 4px 0; cursor: pointer; list-style: none; }
+.ec-file > summary::-webkit-details-marker { display: none; }
+.ec-file > summary:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; border-radius: 3px; }
+.ec-file > summary:hover .ec-file-name { text-decoration: underline; text-decoration-color: var(--text-muted); text-underline-offset: 3px; }
+.ec-file-no { flex: none; min-width: 20px; color: var(--text-muted); font-family: var(--font-mono); }
+.ec-file-name { flex: 1 1 auto; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ec-file[open] .ec-file-name { overflow-wrap: anywhere; white-space: normal; }
+.ec-file-meta { flex: none; color: var(--text-secondary); }
+.ec-files .ec-icon { margin-top: 1px; }
+.ec-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 12px; padding: 0 0 7px 27px; color: var(--text-secondary); }
+.ec-facts dd { color: var(--text-primary); overflow-wrap: anywhere; }
+.ec-said-of { font-size: 12px; }
+.ec-said-of li { margin-bottom: 6px; padding-left: 9px; border-left: 3px solid var(--border-color); color: var(--text-secondary); }
+.ec-said-of li.odd { border-left-color: var(--color-kvot-bright); color: var(--text-primary); }
+#ecCmpRemarks { max-width: 88ch; margin-top: 12px; }
+
+/* ---- Fields -------------------------------------------------------------- */
+
+.ec :where(input[type="text"], input[type="search"], select, textarea) { box-sizing: border-box; border: 1px solid var(--input-border); border-radius: 4px; background-color: var(--input-bg); color: var(--input-text); font: 12.5px var(--font-mono); }
+.ec :where(input[type="text"], input[type="search"]) { height: 26px; padding: 0 6px; }
+.ec select { height: 26px; padding: 0 4px; font-family: var(--font-sans); text-overflow: ellipsis; }
+.ec textarea { height: 92px; padding: 5px 7px; line-height: 1.5; resize: vertical; }
+.ec ::placeholder { color: var(--text-muted); opacity: 1; }
+.ec :is(input, select, textarea):focus-visible { outline: 2px solid var(--accent-line); outline-offset: 0; }
+.ec :is(input, select, textarea):disabled { opacity: 0.55; }
+.ec [aria-invalid="true"] { border-color: var(--color-kvot-accent); background-color: color-mix(in oklab, var(--color-kvot-accent) 9%, var(--input-bg)); }
+.ec-field-error { margin-top: 3px !important; color: var(--accent-text); font-size: 12px; line-height: 1.35; }
+
+.ec-row { min-width: 0; margin-bottom: 9px; }
+.ec-row > :is(input, select, textarea) { display: block; width: 100%; }
+.ec-label-line { display: flex; align-items: center; gap: 6px; min-height: 19px; margin-bottom: 2px; }
+.ec-label-line > :is(label, .ec-label-text, b) { flex: 1 1 auto; font-weight: 400; }
+.ec-label-line:has(> select) > label { flex: none; }
+.ec-label-line > b { font-weight: 600; }
+/* what it is on the left, its field on the right */
+.ec-pair { display: grid; grid-template-columns: minmax(0, 1fr) 118px auto; align-items: center; gap: 0 6px; }
+.ec-pair:has(> select) { grid-template-columns: minmax(0, 1fr) auto auto; }
+.ec-pair > .ec-field-error { grid-column: 1 / -1; }
+.ec-unit { margin-left: 5px; color: var(--text-muted); font-size: 12px; }
+.ec-muted { color: var(--text-muted); font-size: 12px; }
+.ec-check { display: inline-flex; align-items: flex-start; gap: 6px; cursor: pointer; }
+.ec-check > input { flex: none; margin: 3px 0 0; }
+#ecHsNote { margin-bottom: 6px; }
+
+/* what looks like a slip, and its remedy */
+.ec-hints li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0 6px; padding: 3px 0 3px 8px; border-left: 3px solid var(--color-kvot-bright); font-size: 12px; }
+.ec-hints li > span { flex: 1 1 100%; }
+
+/* ---- A parameter: its name and its field on a line, what it is under them --
+   Each has a column of its own: the arrow back is there only when there is
+   something to put back. */
+
+.ec-param { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0 6px; margin-bottom: 10px; }
+.ec-param.number { grid-template-columns: minmax(0, 1fr) auto 96px auto; }
+.ec-param > :is(label, .ec-check) { grid-column: 1; }
+.ec-param > .ec-back { grid-column: 2; }
+.ec-param.number > input { grid-column: 3; text-align: right; text-overflow: ellipsis; }
+.ec-param > .kvot-info-slot { grid-column: -2; }
+.ec-param > :is(select, .ec-desc, .ec-name, .ec-idle, .ec-hints, .ec-field-error) { grid-column: 1 / -1; }
+.ec-param > select { margin-top: 2px; }
+.ec-param > .ec-back { font-size: 14px; }
+.ec-desc { margin-top: 1px !important; color: var(--text-muted); font-size: 12px; line-height: 1.38; }
+.ec-param.tick > :is(.ec-desc, .ec-name, .ec-idle) { padding-left: 19px; }
+.ec-name { display: none; color: var(--text-secondary); font: 11px/1.5 var(--font-mono); overflow-wrap: anywhere; }
+.names .ec-name { display: block; }
+.ec-idle { color: var(--text-secondary); font-size: 12px; font-style: italic; }
+.ec-param.changed > label, .ec-param.changed > .ec-check > span { font-weight: 600; }
+.ec-param.idle > :is(label, .ec-check, .ec-desc) { opacity: 0.62; }
+.ec-param-more { margin: -4px 0 10px; padding-left: 19px; }
+/* the setting that a place which names it has led to */
+.ec-param.pointed { animation: ec-pointed 2s; }
+@keyframes ec-pointed { 0%, 45% { background: color-mix(in srgb, var(--color-kvot-bright) 40%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-kvot-bright) 40%, transparent); } }
+.ec-param-more .ec-label-text { color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
+
+.ec-find { margin-top: 16px; }
+.ec-find-line { display: flex; align-items: center; gap: 6px; }
+.ec-find-line > input { flex: 1 1 auto; min-width: 0; font-family: var(--font-sans); }
+.ec-find-ticks { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 5px; color: var(--text-secondary); font-size: 12px; }
+.ec-find-ticks .ec-check > input { margin-top: 2px; }
+#ecFound:not(:empty) { margin-top: 4px; }
+
+/* ---- Buttons -------------------------------------------------------------- */
+
+.ec-btn { height: 28px; padding: 0 14px; border: 1px solid transparent; border-radius: 6px; background: var(--accent-fill); color: #fff; font: 600 13px var(--font-sans); white-space: nowrap; cursor: pointer; }
+.ec-btn:hover:not(:disabled) { background: var(--accent-fill-hover); }
+.ec-btn.secondary { border-color: var(--border-color); background: var(--bg-primary); color: var(--text-primary); font-weight: 400; }
+.ec-btn.secondary:hover:not(:disabled) { border-color: var(--input-border); background: var(--bg-secondary); }
+.ec-btn.small { height: 24px; padding: 0 9px; font-size: 12px; }
+.ec-btn:disabled, .ec-icon:disabled { opacity: 0.45; cursor: default; }
+.ec-icon { display: inline-grid; flex: none; place-items: center; min-width: 22px; height: 22px; padding: 0 3px; border: 0; border-radius: 4px; background: none; color: var(--text-secondary); font: 15px/1 var(--font-sans); cursor: pointer; }
+.ec-icon:hover:not(:disabled) { background: var(--bg-secondary); color: var(--text-primary); }
+.ec-step { width: 28px; height: 28px; }
+.ec-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; text-decoration: underline; text-decoration-color: var(--text-muted); text-underline-offset: 3px; cursor: pointer; }
+.ec-link:hover { color: var(--accent-text); text-decoration-color: currentColor; }
+.ec :is(.ec-btn, .ec-icon, .ec-link, .ec-tabs button, .ec-seg button, .ec-grid thead button):focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.ec-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.ec-spacer { flex: 1 1 auto; }
+
+/* ---- The foot: run, and how it went ---------------------------------------- */
+
+.ec-side-foot { position: relative; flex: none; padding: 9px 14px 10px; border-top: 1px solid var(--border-color); background: var(--bg-secondary); }
+/* it ends where the settings above it do (the 3px are for the ring round a button) */
+.ec-foot-row { display: flex; align-items: center; gap: 8px; margin: -3px; padding: 3px; overflow: hidden; scrollbar-gutter: stable; }
+.ec-foot-row .ec-icon + .ec-icon { margin-left: -6px; }
+.ec-foot-row .ec-icon:hover:not(:disabled) { background: var(--bg-primary); }
+/* as tall as three lines, whatever it says, so that nothing above it moves */
+.ec-status { height: 4.2em; margin-top: 7px; overflow-y: auto; overscroll-behavior: contain; color: var(--text-secondary); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.ec-status:is(.warn, .error) { padding-left: 8px; border-left: 3px solid var(--color-kvot-bright); color: var(--text-primary); }
+.ec-status.error { border-left-color: var(--color-kvot-accent); }
+.ec-progress { height: 3px; overflow: hidden; background: var(--border-color); }
+.ec-progress-bar { width: 0; height: 100%; background: var(--color-kvot-accent); transition: width 0.1s linear; }
+
+/* ---- The tabs --------------------------------------------------------------- */
+
+.ec-main { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; }
+/* The line under the tabs is drawn in the bar, so that the open tab covers it
+   without reaching out of the row. The row moves sideways when they do not
+   fit; the full window's buttons at its end stay where they are. */
+.ec-tabbar { display: flex; flex: none; align-items: stretch; background: linear-gradient(var(--border-color), var(--border-color)) left bottom / 100% 1px no-repeat, var(--bg-secondary); }
+.ec-tabs { display: flex; flex: 1 1 auto; gap: 2px; min-width: 0; padding: 6px 14px 0; overflow: auto hidden; scrollbar-width: none; -webkit-mask-image: linear-gradient(to left, transparent, #000 14px); mask-image: linear-gradient(to left, transparent, #000 14px); }
+.ec-tabs button { flex: none; scroll-margin-inline: 34px; padding: 6px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; background: none; color: var(--text-secondary); font: 13px var(--font-sans); white-space: nowrap; cursor: pointer; }
+.ec-tabs button::after { content: attr(data-label); display: block; height: 0; overflow: hidden; font-weight: 600; visibility: hidden; }   /* as wide as when it is open: the others stay where they are */
+.ec-tabs button:hover { color: var(--text-primary); }
+.ec-tabs button[aria-selected="true"] { border-color: var(--border-color); background: var(--bg-primary); color: var(--text-primary); font-weight: 600; }
+.ec .ec-tabs button:focus-visible { outline-offset: -3px; }
 .ec-tabbar > .kvot-fullwin, .ec-tabbar > .kvot-fullwin-home { padding: 3px 0 1px; }
 .ec-tabbar > .kvot-fullwin { padding-right: 8px; }
+.ec-tabbar > .kvot-fullwin-home { padding-left: 8px; }
 .ec-tabbar > .kvot-fullwin > button:hover { background: var(--bg-primary); }
-.ec-tabs button {
-  padding: 6px 12px;
-  border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 6px 6px 0 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font: 12px var(--font-sans);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.ec-tabs button:hover { color: var(--text-primary); }
-.ec-tabs button.active {
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  border-color: var(--border-color);
-  font-weight: 600;
-}
-.ec-pane {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: 10px 14px;
-  background: var(--bg-primary);
-}
-.ec-pane[hidden] { display: none; }
+.ec-only-phone { display: none !important; }
 
-.ec-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-  margin: 0 0 8px;
-  font-size: 12px;
-}
-.ec-toolbar label { display: flex; gap: 5px; align-items: center; }
-.ec-toolbar label[hidden] { display: none; }
-.ec-toolbar input[type="text"], .ec-toolbar select {
-  padding: 2px 5px;
-  border: 1px solid var(--input-border);
-  border-radius: 4px;
-  font-size: 12px;
-  font-family: var(--font-mono);
-}
-.ec-toolbar .ec-spacer { flex: 1 1 auto; }
-.ec-toolbar input:invalid { border-color: var(--color-kvot-accent); }
-/* A toolbar that opens with a note: the note takes the room that is left,
-   so the buttons and the (i) stay on its first line rather than dropping
-   below it one by one. */
-.ec-toolbar > .ec-muted:first-child { flex: 99 1 24rem; min-width: 0; }   /* grows ahead of the spacer */
+.ec-stale { display: flex; flex: none; align-items: center; gap: 10px; padding: 5px 14px; border-bottom: 1px solid var(--border-color); background: color-mix(in oklab, var(--color-kvot-bright) 22%, var(--bg-primary)); font-size: 12.5px; }
 
-/* ---- charts and the empty state ----------------------------------------- */
-.plot { width: 100%; height: 460px; }
-.plot[hidden] { display: none; }
-/* The failure histogram: the bars over the curves and the sulphide table. */
-.plot.ec-plot-tall { height: 640px; }
-.ec-hist-tables { margin-top: 10px; }
-.ec-hist-tables[hidden] { display: none; }
-.ec-hist-tables .ec-table-wrap + .ec-toolbar { margin-top: 14px; }
-.ec-table.ec-plain th { cursor: default; }
-.ec-table td.swatch, .ec-table th.swatch { padding-right: 0; width: 12px; cursor: default; }
-.ec-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
-.ec-table tfoot td { font-weight: 600; border-top: 1px solid var(--border-color); border-bottom: 0; }
-/* Under a table that shows its first rows: how many, and the button for more. */
-.ec-more { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0 0; }
-.ec-more[hidden] { display: none; }
-.ec-empty { margin: 0; padding: 24px 12px 40px; color: var(--text-muted); font-size: 12px; }
-.ec-empty[hidden] { display: none; }
+/* ---- A tab's area ------------------------------------------------------------ */
 
-/* ---- tables ------------------------------------------------------------- */
-.ec-table-wrap { overflow: auto; max-width: 100%; }
-.ec-table {
-  border-collapse: collapse;
-  font-size: 12px;
-  font-family: var(--font-mono);
-  white-space: nowrap;
-}
-.ec-table th, .ec-table td {
-  padding: 3px 10px 3px 6px;
-  text-align: right;
-  border-bottom: 1px solid var(--table-border);
-}
-.ec-table th {
-  position: sticky;
-  top: 0;
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-weight: 600;
-  text-align: right;
-  cursor: pointer;
-  user-select: none;
-  z-index: 1;
-}
-.ec-table th.sorted::after { content: ' ▾'; color: var(--color-kvot-accent); }
-.ec-table th.sorted.asc::after { content: ' ▴'; }
-.ec-table th:first-child, .ec-table td:first-child { text-align: left; }
-.ec-table td.text, .ec-table th.text { text-align: left; }
-.ec-table tbody tr:nth-child(even) { background: var(--table-stripe); }
-.ec-table tbody tr:hover { background: var(--bg-surface); }
-.ec-table td.flag { color: var(--color-kvot-accent); }
-.ec-table td.dim { color: var(--text-muted); }
+.ec-pane { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 14px 14px; background: var(--bg-primary); }
+.ec-fill { display: flex; flex-direction: column; }
+.ec-fill > * { flex: none; }
+.ec-head { font-size: 14px; }
 
-/* The key-output table on the summary tab. */
-.ec-key { border-collapse: collapse; font-size: 12px; margin: 0 0 14px; }
-.ec-key th, .ec-key td { padding: 4px 14px 4px 0; border-bottom: 1px solid var(--table-border); vertical-align: top; }
-.ec-key th { text-align: left; font-weight: 600; color: var(--text-primary); }
-.ec-key td { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
-.ec-key td.text { text-align: left; font-family: var(--font-sans); }
-.ec-key thead th { text-align: right; color: var(--text-secondary); font-weight: 400; font-size: 11px; }
-.ec-key thead th:first-child { text-align: left; }
-.ec-key tr.total td, .ec-key tr.total th { font-weight: 700; }
-.ec-key .ec-desc { font-weight: 400; max-width: 34em; white-space: normal; }
-.ec-summary h3 { margin: 14px 0 6px; font: 700 1rem var(--font-sans); color: var(--text-primary); }
-.ec-summary h3:first-child { margin-top: 2px; }
-.ec-summary .ec-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 0 0 14px; }
-.ec-card {
-  padding: 10px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-surface);
-}
-.ec-card .ec-card-value { font: 700 1.35rem var(--font-mono); color: var(--text-primary); }
-.ec-card .ec-card-label { font-size: 11px; color: var(--text-secondary); line-height: 1.4; margin-top: 2px; }
-.ec-settings-list { font-size: 12px; line-height: 1.6; columns: 2; column-gap: 28px; margin: 0; padding: 0; list-style: none; }
-.ec-settings-list li { break-inside: avoid; }
-.ec-settings-list code { font-size: 11px; color: var(--text-secondary); }
-@media (max-width: 900px) { .ec-settings-list { columns: 1; } }
+/* What is shown in the first row, how it is drawn in the second. */
+.ec-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 26px; margin-bottom: 7px; }
+.ec-toolbar.quiet { color: var(--text-secondary); font-size: 12px; }
+.ec-toolbar.quiet .ec-check > input { margin-top: 2px; }
+.ec-toolbar.quiet select { height: 23px; font-size: 12px; }
+.ec-toolbar :is(label, .ec-tool > label) { display: inline-flex; align-items: center; gap: 6px; }
+.ec-toolbar .ec-check { align-items: flex-start; }
+.ec-toolbar .ec-unit { margin-left: -2px; }
+.ec-toolbar > .kvot-info-slot { margin-left: -6px; }
+/* what is done with the tab, and its (i), stay together at the end of the row */
+.ec-toolbar > .ec-muted:empty { display: none; }
+.ec-tools { display: inline-flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+.ec-toolbar :is(label, .ec-tool) { min-width: 0; max-width: 100%; white-space: nowrap; }
+.ec-toolbar label > :is(input, select) { min-width: 0; }
+.ec-tool { position: relative; }
+.ec-steps { display: inline-flex; gap: 4px; margin-left: -8px; }
+.ec :is(.short, .mid, .wide) { max-width: 100%; }
+.ec .short { width: 92px; }
+.ec .mid { width: 128px; }
+.ec .wide { width: 260px; }
+.ec-toolbar .ec-tool > .ec-field-error { position: absolute; top: 100%; left: 0; z-index: 4; width: max-content; max-width: 290px; padding: 4px 8px; border: 1px solid var(--color-kvot-accent); border-radius: 5px; background: var(--bg-surface); box-shadow: 0 3px 12px var(--shadow-color); }
 
-/* ---- help --------------------------------------------------------------- */
-.ec-help { max-width: 64rem; line-height: 1.65; }
-.ec-help h2 { margin: 4px 0 10px; font: 700 1.3rem var(--font-sans); color: var(--text-primary); }
-.ec-help h3 { margin: 22px 0 6px; font: 700 1.05rem var(--font-sans); color: var(--text-primary); }
-.ec-help h4 { margin: 16px 0 4px; font: 700 0.95rem var(--font-sans); color: var(--color-kvot-accent); }
-.ec-help p { margin: 0 0 10px; }
-.ec-help pre {
-  margin: 0 0 12px;
-  padding: 9px 12px;
-  border-radius: 6px;
-  background: var(--code-bg);
-  color: var(--code-text);
-  font-size: 12px;
-  line-height: 1.55;
-  overflow-x: auto;
-}
-.ec-help code { padding: 1px 4px; border-radius: 3px; background: var(--code-bg); font-size: 0.92em; }
-.ec-help pre code { padding: 0; background: none; }
-.ec-help .ec-eq {
-  margin: 4px 0 12px 1.5em;
-  font-family: 'Times New Roman', Times, serif;
-  font-size: 1.05em;
-  line-height: 1.8;
-}
-.ec-help .ec-eq i { font-style: italic; }
-.ec-help table.ec-ref { border-collapse: collapse; margin: 4px 0 14px; font-size: 12px; }
-.ec-help table.ec-ref td, .ec-help table.ec-ref th {
-  padding: 4px 16px 4px 0;
-  vertical-align: top;
-  text-align: left;
-  border-bottom: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.25));
-}
-.ec-help table.ec-ref th { font-weight: 600; }
-.ec-help table.ec-ref code { white-space: nowrap; }
+.ec-chart { width: 100%; height: 400px; }
+.ec-chart-tall { height: 640px; }
+.ec-chart-time { height: 540px; }
+.ec-chart-dist { height: 440px; }
+/* the chart takes what the rest leaves, and so do the words in its place: the list under them stays where it is */
+.ec .grow { flex: 1 1 0; box-sizing: border-box; height: auto; min-height: 330px; }
+.ec-chart .js-plotly-plot, .ec-chart .plot-container { height: 100%; }
+.ec .ec-chart { position: relative; }
+.ec .ec-whole { position: absolute; left: 0; z-index: 2; }
+.ec-empty { box-sizing: border-box; padding: 28px 4px 32px; color: var(--text-muted); font-size: 13.5px; }
+.ec-empty > .ec-btn { margin-left: 8px; }
 
-/* ---- narrow screens ----------------------------------------------------- */
+.ec-warnings li { margin-bottom: 5px; padding: 2px 0 2px 9px; border-left: 3px solid var(--color-kvot-bright); font-size: 12.5px; }
+
+/* ---- Tables --------------------------------------------------------------------- */
+
+.ec-table-wrap { max-width: 100%; overflow: auto hidden; }
+.ec-table { border-collapse: separate; border-spacing: 0; font: 12px/1.4 var(--font-mono); white-space: nowrap; }
+.ec-table :is(th, td) { padding: 4px 18px 4px 0; border-bottom: 1px solid var(--table-border); font-weight: 400; text-align: right; }
+.ec-table :is(th, td):last-child { padding-right: 4px; }
+.ec-table :is(th, td).text { text-align: left; }
+.ec-table thead :is(th, td) { color: var(--text-secondary); font-family: var(--font-sans); vertical-align: bottom; }
+.ec-table tbody th { font-family: var(--font-sans); }
+.ec-table tbody tr:hover > * { background: var(--bg-surface); }
+.ec-table .dim, .ec-table tr.dim > * { color: var(--text-muted); }
+.ec-table .flag { color: var(--accent-text); }
+.ec-table tr.total > *, .ec-table tfoot td { font-weight: 600; }
+.ec-table tfoot td { border-bottom: 0; font-family: var(--font-sans); }
+.ec-table tr.off > * { color: var(--text-muted); }
+.ec-table tr.off :is(.ec-key-line, .ec-key-fill) { opacity: 0.35; }
+.ec-table:not(.ec-grid) .text { font-family: var(--font-sans); }
+.ec-table .words { min-width: 190px; max-width: 58ch; white-space: normal; color: var(--text-secondary); }
+.ec-table td.words { font-weight: 400; }
+.ec-table th.wrap { min-width: 56px; max-width: 130px; white-space: normal; }
+.ec-table tr.now > * { background: var(--bg-surface); }
+.ec-table tr.group > * { padding-top: 13px; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
+.ec-table tr.group:first-child > * { padding-top: 4px; }
+.ec-ranged { display: inline-block; }
+.ec-ranged > small { display: block; line-height: 1.25; }
+.ec-table small, .ec small { color: var(--text-muted); font-size: 11.5px; }
+.ec-more { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0 0; }
+
+/* a long table's headings sort it */
+.ec-grid thead th { padding: 0 12px 0 0; }
+.ec-grid thead button { padding: 5px 0 5px 4px; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
+.ec-grid thead button::after { content: ''; display: inline-block; width: 8px; margin-left: 3px; color: var(--text-primary); font-size: 9px; text-align: center; }
+.ec-grid thead [aria-sort="ascending"] button::after { content: '▲'; }
+.ec-grid thead [aria-sort="descending"] button::after { content: '▼'; }
+.ec-grid thead button:hover { color: var(--text-primary); }
+.ec-grid thead [aria-sort]:not([aria-sort="none"]) button { color: var(--text-primary); font-weight: 600; }
+.ec-grid :is(th, td) { padding-right: 23px; }
+.ec-grid thead th.text button { padding-left: 0; }
+.ec-grid tbody th { font-family: var(--font-mono); }
+.ec-grid .swatch { padding-right: 7px; }
+
+/* the table that has the tab to itself moves under its headings */
+.ec .ec-table-box { flex: 1 1 0; min-height: 200px; overflow: auto; }
+.ec-table-box > .ec-table-wrap { max-width: none; overflow: visible; }
+.ec-table-box thead :is(th, td) { position: sticky; top: 0; z-index: 1; border-bottom-color: var(--input-border); background: var(--bg-primary); }
+
+.ec-key { display: inline-flex; align-items: center; gap: 7px; }
+.ec small.ec-under { display: block; font-size: 11px; font-weight: 400; }
+label.ec-key { cursor: pointer; }
+.ec-key-line { display: block; width: 22px; height: 8px; }
+.ec-key-fill { display: inline-block; width: 22px; height: 11px; border-radius: 2px; }
+.ec-key-fill.round { width: 10px; height: 10px; border-radius: 50%; }
+.ec-key-fill.diamond { width: 9px; height: 9px; transform: rotate(45deg); }
+.ec-key-fill.cross { width: 10px; height: 10px; background: linear-gradient(45deg, transparent 43%, currentColor 43% 57%, transparent 57%), linear-gradient(-45deg, transparent 43%, currentColor 43% 57%, transparent 57%); }
+.ec-legend { margin-top: 6px; }
+.ec-row-tools { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-sans); }
+.ec-row-tools > .ec-muted { flex: 1; }
+.ec-key > input { flex: none; width: 13px; margin: 0 1px 0 0; }
+.ec-tick-room { flex: none; width: 14px; }
+.ec-table input.ec-rename { width: 220px; height: 24px; margin-left: -7px; font: 12.5px var(--font-sans); }
+
+/* ---- Summary -------------------------------------------------------------------------- */
+
+.ec-start { max-width: 66ch; padding: 26px 4px; }
+.ec-start > h3 { margin-bottom: 6px; font-size: 17px; }
+.ec-start > p { margin-bottom: 14px; color: var(--text-secondary); font-size: 14px; line-height: 1.55; }
+.ec-start > p.ec-muted { color: var(--text-muted); font-size: 12.5px; }
+.ec-start .ec-btn { height: 32px; }
+
+.ec-run-bar { align-items: flex-start; }
+.ec-run-name { flex: 1 1 240px; min-width: 0; }
+.ec-run-name > h3 { font-size: 16px; overflow-wrap: anywhere; }
+.ec #ecSummaryAll { container-type: inline-size; }
+/* three rows a card, shared by its neighbours: the numbers stand at one height, whatever is over them */
+.ec-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; max-width: 1180px; }
+@container (min-width: 1000px) { .ec-cards { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.ec-card { display: grid; grid-template-rows: subgrid; grid-row: span 3; row-gap: 0; min-width: 0; padding: 9px 12px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); }
+.ec-card dt { color: var(--text-secondary); font-size: 12px; line-height: 1.35; }
+.ec-card dd { margin-top: 3px; }
+.ec-card-value { color: var(--text-primary); font-size: 21px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.ec-card-range { color: var(--text-muted); font-size: 12px; }
+
+.ec-said h3:not(.ec-head) { margin: 24px 0 5px; font-size: 14px; }
+.ec-said > :is(p, .ec-warnings) { max-width: 88ch; margin-bottom: 8px; }
+.ec-said > .ec-toolbar { margin-top: 22px; margin-bottom: 3px; }
+.ec-case-facts { line-height: 1.6; overflow-wrap: anywhere; }
+.ec-share { display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px; }
+.ec-share > i { order: 1; width: 56px; height: 6px; overflow: hidden; border-radius: 3px; background: var(--bg-secondary); }
+.ec-share > i > i { display: block; height: 100%; border-radius: 3px; background: var(--color-kvot-accent); }
+
+/* what can be done with a row stays in sight while its numbers move under it */
+@media (min-width: 761px) { .ec-runs :is(th, td):last-child { position: sticky; right: 0; padding-left: 12px; background: var(--bg-primary); } }
+.ec-runs tr:is(.now, :hover) > td:last-child { background: var(--bg-surface); }
+
+/* ---- Holes: the map, one hole ------------------------------------------------------------ */
+
+.ec-map-keys { display: flex; flex-wrap: wrap; gap: 3px 16px; color: var(--text-secondary); font-size: 12px; }
+.ec-map-keys label { cursor: pointer; }
+.ec-one-verdict { max-width: 88ch; margin: 2px 0 10px !important; padding: 6px 0 6px 11px; border-left: 4px solid var(--border-color); font-size: 14.5px; }
+.ec-one-verdict[data-state="fails"] { border-left-color: var(--color-kvot-accent); }
+.ec-one-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(370px, 100%), 1fr)); align-items: start; gap: 4px 34px; max-width: 1240px; }
+.ec-one-grid > section { min-width: 0; }
+.ec-one-grid h3 { margin: 12px 0 3px; font-size: 13.5px; }
+.ec-one-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.ec-one-table :is(th, td) { padding: 3px 0; border-bottom: 1px solid var(--table-border); font-weight: 400; text-align: left; vertical-align: baseline; }
+.ec-one-table th { width: 64%; padding-right: 12px; color: var(--text-secondary); }
+.ec-one-table small { display: block; font-size: 11.5px; overflow-wrap: anywhere; }
+.ec-one-table td { font-family: var(--font-mono); font-size: 12px; text-align: right; }
+.ec-one-table td.bad { color: var(--accent-text); font-weight: 600; }
+.ec-one .ec-chart { height: 300px; }
+
+/* ---- Compare ---------------------------------------------------------------------------------- */
+
+.ec-seg { display: inline-flex; flex-wrap: wrap; overflow: hidden; border: 1px solid var(--input-border); border-radius: 6px; background: var(--bg-primary); }
+.ec-seg button { height: 24px; padding: 0 12px; border: 0; background: none; color: var(--text-secondary); font: 12.5px var(--font-sans); cursor: pointer; }
+.ec-seg button + button { border-left: 1px solid var(--border-color); }
+.ec-seg button:hover { color: var(--text-primary); }
+.ec-seg button[aria-checked="true"] { background: var(--accent-fill); color: #fff; }
+.ec .ec-seg button:focus-visible { outline-offset: -3px; }
+.ec-diff b { font-weight: 600; }
+
+/* ---- Variations ------------------------------------------------------------------------------ */
+
+.ec-setup { max-width: 1040px; padding: 10px 14px 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); }
+.ec-setup-head { display: flex; align-items: center; gap: 10px; }
+.ec-setup > .ec-muted { margin: 7px 0 8px; }
+.ec-setup-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }
+.ec-setup-fields > .ec-vary-line { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; min-width: 0; }
+.ec-setup-fields .ec-tool > label, .ec-setup-fields .ec-vary-line > label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.ec-setup-fields .ec-tool > label > :is(input, select) { min-width: 0; }
+.ec-vary-line > .ec-vary-name { width: 92px; color: var(--text-secondary); white-space: nowrap; }
+.ec-vary-line select { max-width: 280px; }
+.ec-vary-ticks { display: flex; flex: 1 1 300px; flex-wrap: wrap; gap: 4px 16px; min-width: 0; padding-top: 4px; }
+.ec-usual { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 3px 18px; }
+.ec-usual > b { grid-column: 1 / -1; margin-top: 7px; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
+.ec-setup-foot { display: flex; align-items: center; gap: 10px; margin-top: 11px; }
+.ec-note { color: var(--text-secondary); font-size: 12.5px; }
+.ec-note.error { color: var(--accent-text); }
+.ec-setup > .ec-progress { margin: 9px -14px -12px; border-radius: 0 0 8px 8px; }
+.ec-result-bar { margin-top: 16px; }
+
+/* ---- Help ------------------------------------------------------------------------------------------ */
+
+.ec-help { display: grid; grid-template-columns: 250px minmax(0, 1fr); overflow: hidden; scrollbar-gutter: auto; padding: 0; }   /* (its text scrolls, not itself) */
+.ec-help-side { display: flex; flex-direction: column; min-height: 0; padding: 10px 0 0 14px; border-right: 1px solid var(--border-color); }
+.ec-help-find { display: flex; align-items: center; gap: 6px; margin-right: 10px; }
+.ec-help-find > input { flex: 1 1 auto; min-width: 0; font-family: var(--font-sans) !important; }
+.ec-help-said { min-height: 1.6em; margin: 3px 10px 0 0 !important; }
+.ec-help-list { display: none; }
+.ec-help-toc, .ec-help-hits { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 8px 14px 0; }
+.ec-help-toc > a, .ec-help-hit { display: block; padding: 2px 7px; border-left: 2px solid transparent; border-radius: 0 4px 4px 0; color: var(--text-secondary); font-size: 12.5px; }
+.ec-help-toc > .lvl3 { margin-top: 6px; color: var(--text-primary); font-weight: 600; }
+.ec-help-toc > .lvl4 { padding-left: 17px; }
+.ec-help-hit { margin-bottom: 2px; padding: 5px 7px; font-size: 12px; overflow-wrap: anywhere; }
+.ec-help-path { display: block; color: var(--text-primary); font-weight: 600; }
+.ec-help :is(.ec-help-toc > a, .ec-help-hit):is(:hover, [aria-current]) { background: var(--bg-secondary); color: var(--text-primary); }
+.ec-help :is(.ec-help-toc > a, .ec-help-hit)[aria-current] { border-left-color: var(--accent-line); }
+.ec-help :is(.ec-help-toc > a, .ec-help-hit):focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.ec-help mark { border-radius: 2px; background: color-mix(in srgb, var(--color-kvot-bright) 50%, transparent); color: inherit; }
+::highlight(ec-found) { background-color: color-mix(in srgb, var(--color-kvot-bright) 45%, transparent); }
+::highlight(ec-found-here) { background-color: var(--color-kvot-bright); color: var(--on-bright); }
+
+.ec-help-text { overflow: auto; padding: 10px 22px 30px; font-size: 14px; line-height: 1.6; }
+.ec-help-text:focus { outline: none; }
+.ec-help-text > * { max-width: 78ch; }
+.ec-help-text h2 { margin: 2px 0 10px; font: 700 20px/1.3 var(--font-sans); }
+.ec-help-text h3 { margin: 30px 0 8px; font-size: 17px; font-weight: 700; }
+.ec-help-text h4 { margin: 18px 0 4px; font-size: 14.5px; }
+.ec-help-text :is(h3, h4) { scroll-margin-top: 6px; }
+.ec-help-text :is(p, ul, ol) { margin: 0 0 10px; }
+.ec-help-text :is(ul, ol) { padding-left: 20px; }
+.ec-help-text ul { list-style: disc; }
+.ec-help-text li { margin-bottom: 6px; }
+.ec-help-text code { padding: 1px 4px; border-radius: 3px; background: var(--code-bg); font: 0.9em var(--font-mono); overflow-wrap: anywhere; }
+.ec-help-text a:hover { text-decoration: underline; }
+.ec-eq { margin: 4px 0 12px 1.5em !important; font-family: 'Times New Roman', Times, serif; font-size: 1.05em; line-height: 1.8; }
+.ec-ref { margin: 4px 0 14px; border-collapse: collapse; font-size: 13px; line-height: 1.5; }
+.ec-ref :is(td, th) { padding: 4px 18px 4px 0; border-bottom: 1px solid var(--border-color); text-align: left; vertical-align: top; }
+.ec-ref th { font-weight: 600; }
+.ec-ref :is(td, th):first-child { font-weight: 600; white-space: nowrap; }
+/* a group of parameters a table, the columns of all of them at the same places */
+.ec-help-text > #ecParamRef { max-width: 1060px; }
+.ec-params { width: 100%; table-layout: fixed; margin: 0 0 6px; }
+.ec-params caption { padding: 16px 0 3px; font-size: 14.5px; font-weight: 600; text-align: left; }
+.ec-params :is(td, th) { overflow-wrap: anywhere; }
+.ec-params :is(td, th):first-child { width: 38%; white-space: normal; }
+.ec-params thead > tr > th:nth-child(2) { width: 17%; }
+.ec-params small { display: block; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.ec-params code { padding: 0; background: none; font-size: 12px; }
+
+/* the drawing of a hole */
+.ec-help-text > .ec-figure { max-width: 760px; margin: 8px 0 16px; }
+.ec-figure { --water: #0292b0; }
+[data-theme="dark"] .ec-figure { --water: #35a9c4; }
+.ec-figure-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px 20px; }
+.ec-figure-pair p { margin: 0 0 5px; font-size: 13px; font-weight: 600; }
+.ec-figure svg { display: block; width: 100%; height: auto; border-radius: 4px; }
+.ec-figure text { fill: var(--text-primary); font: 12px var(--font-sans); }
+.ec-figure .var { font-style: italic; }
+.ec-figure .sub { font-size: 9px; }
+.ec-figure :is(.rock, .fill) { fill: var(--bg-secondary); }
+.ec-figure .fill { fill: color-mix(in oklab, var(--text-muted) 26%, var(--bg-secondary)); }
+.ec-figure .clay { fill: color-mix(in oklab, var(--color-kvot-bright) 55%, var(--bg-primary)); }
+.ec-figure .copper { fill: var(--color-kvot-accent); }
+.ec-figure :is(.hollow, .corroded) { fill: color-mix(in oklab, var(--water) 24%, var(--bg-primary)); }
+.ec-figure .water { fill: none; stroke: var(--water); stroke-width: 2.4; }
+.ec-figure .water-fill { fill: var(--water); }
+.ec-figure .lead { fill: none; stroke: var(--text-muted); stroke-width: 1; }
+/* under them the time, with a mark where each of its steps begins */
+.ec-help-text .ec-figure-time { display: grid; grid-template-columns: 5fr 5fr 3fr; margin: 14px 0 0; padding: 0; list-style: none; font-size: 12.5px; line-height: 1.4; }
+.ec-figure-time > li { position: relative; margin: 0; padding: 0 12px 0 0; }
+.ec-figure-time b { display: block; height: 1.7em; font-weight: 600; }
+.ec-figure-time > li::before { content: ''; position: absolute; top: 1.7em; left: 0; width: 100%; height: 9px; border: solid var(--text-muted); border-width: 1.4px 0 0 1.4px; }
+.ec-figure-time span { display: block; padding-top: 9px; padding-left: 8px; color: var(--text-secondary); }
+.ec-figure figcaption { margin-top: 6px; color: var(--text-secondary); font-size: 12.5px; }
+.ec-build { margin-top: 24px !important; color: var(--text-muted); font-size: 12px; }
+
+/* ---- A menu, the message at the foot of the window ------------------------------------------ */
+
+.ec-menu-btn::after { content: ''; display: inline-block; width: 4px; height: 4px; margin: 0 1px 3px 7px; border: solid currentColor; border-width: 0 1.3px 1.3px 0; transform: rotate(45deg); }
+.ec-menu { position: fixed; inset: auto; box-sizing: border-box; min-width: 210px; max-width: calc(100vw - 8px); max-height: calc(100vh - 16px); margin: 0; padding: 4px; overflow: auto; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); box-shadow: 0 6px 22px var(--shadow-color); }
+.ec-menu-item { display: flex; align-items: baseline; justify-content: space-between; gap: 22px; width: 100%; padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: var(--text-primary); font: 13px var(--font-sans); text-align: left; cursor: pointer; }
+.ec-menu-item:is(:hover, :focus-visible):not(:disabled) { background: var(--bg-secondary); }
+.ec-menu-item:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.ec-menu-item:disabled { opacity: 0.45; cursor: default; }
+.ec-menu-item > small { color: var(--text-muted); font-size: 12px; }
+.ec-menu-line { height: 1px; margin: 4px 6px; background: var(--border-color); }
+
+.ec-message { position: fixed; right: 0; bottom: calc(var(--footer-height) + 14px); left: 0; z-index: 30; display: flex; justify-content: center; padding: 0 12px; pointer-events: none; }
+.ec-message-box { display: flex; align-items: center; gap: 12px; max-width: 680px; padding: 6px 6px 6px 16px; border-radius: 8px; background: var(--text-primary); color: var(--bg-primary); box-shadow: 0 4px 18px var(--shadow-color); font: 13.5px/1.4 var(--font-sans); overflow-wrap: anywhere; pointer-events: auto; }
+.ec-message-box :is(.ec-btn, .ec-icon) { flex: none; border-color: currentColor; background: none !important; color: inherit !important; }
+
+/* ---- A narrow screen: the settings are a tab, Run stays at the foot ------------------------------------- */
+
 @media (max-width: 760px) {
-  .ec { grid-template-columns: 1fr; grid-template-rows: auto 1fr; overflow: auto; }
-  .ec-side { height: auto; max-height: 50vh; border-right: 0; border-bottom: 1px solid var(--border-color); }
+  .ec { display: flex; flex-direction: column; }
+  .ec-side, .ec-main { display: contents; }
   .ec-resize { display: none; }
-  .ec-main { margin-left: 0; padding-left: 0; }
-  .ec-tabbar { margin-left: 0; padding-left: 0; }
-  .plot { height: 360px; }
-  .plot.ec-plot-tall { height: 600px; }
+  .ec-only-phone { display: block !important; }
+  .ec-tabbar { order: 1; }
+  .ec-stale { order: 2; }
+  .ec-side-scroll, .ec-pane { order: 3; flex: 1 1 0; }
+  .ec-side-foot { order: 4; padding: 6px 12px 7px; }
+  .ec:not([data-tab="settings"]) .ec-side-scroll { display: none; }
+  .ec-side-scroll { background: var(--bg-primary); }
+  .ec-tabs { padding: 5px 10px 0; }
+  .ec-tabs button { padding: 7px 11px; }
+  .ec-pane { padding: 9px 12px 12px; }
+  .ec-status { height: 2.8em; margin-top: 5px; }
+  /* under 16px a phone draws nearer to a field that is typed in */
+  .ec :is(input[type="text"], input[type="search"], textarea, select) { font-size: 16px; }
+  .ec :is(input[type="text"], input[type="search"], select), .ec-toolbar.quiet select { height: 32px; font-size: 16px; }
+  .ec-btn { height: 34px; }
+  .ec-btn.small { height: 30px; padding: 0 11px; font-size: 13px; }
+  .ec-icon { min-width: 30px; height: 30px; }
+  .ec-file > summary { padding: 7px 0; }
+  .ec-files { max-height: none; }
+  .ec-param.number { grid-template-columns: minmax(0, 1fr) auto 124px auto; }
+  .ec-pair { grid-template-columns: minmax(0, 1fr) 140px auto; }
+  .ec-toolbar { gap: 7px 12px; }
+  .ec-toolbar > label:not(.ec-check):has(> select) { flex: 1 1 200px; }
+  .ec-toolbar > label:not(.ec-check) > select { flex: 1 1 auto; }
+  .ec-toolbar > .ec-tool, .ec-toolbar > .ec-tool > label { flex: 1 1 auto; }
+  .ec-toolbar > .ec-tool > label { width: 100%; }
+  .ec-toolbar > .ec-tool > label > input { flex: 1 1 0; }
+  .ec .short { width: 112px; }
+  .ec .mid { width: 150px; }
+  .ec .grow { min-height: 300px; }
+  .ec-chart-tall { height: 720px; }
+  .ec-seg button { height: 31px; }
+  .ec-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ec-setup { padding: 9px 10px 11px; }
+  .ec-setup > .ec-progress { margin: 9px -10px -11px; }
+  .ec-vary-line > .ec-vary-name { width: 100%; line-height: 1.4; }
+  .ec-vary-line select { max-width: 100%; }
+  .ec-help { display: flex; flex-direction: column; padding: 0; }
+  .ec-help-side { flex: none; max-height: 50%; padding: 8px 12px 6px; border-right: 0; border-bottom: 1px solid var(--border-color); }
+  .ec-help-find, .ec-help-said { margin-right: 0 !important; }
+  .ec-help-said:empty { display: none; }
+  .ec-help-list { display: block; align-self: flex-start; margin-top: 7px; }
+  .ec-help-side.asked .ec-help-list, .ec-help-side:not(.open) .ec-help-toc { display: none; }
+  .ec-help-text { flex: 1 1 0; padding: 8px 14px 24px; }
+  .ec-help-text .ec-ref { display: block; overflow-x: auto; }
+}
+
+/* ---- Paper: the tab that is open, and nothing around it ----------------------------------------------------- */
+
+/* there a parameter has its names beside its default, and under them what it does; paper, which is no wider, has room for the table */
+@media screen and (max-width: 760px) {
+  .ec-params :is(caption, tbody) { display: block; }
+  .ec-params thead { display: none; }
+  .ec-params tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 14px; padding: 8px 0; border-bottom: 1px solid var(--border-color); }
+  .ec-params tr > :is(td, th):nth-child(n) { width: auto; padding: 0; border: 0; }
+  .ec-params td:last-child { grid-column: 1 / -1; }
+  .ec-params td:nth-child(2)::before { content: 'default '; color: var(--text-secondary); }
+}
+
+.ec-paper-head { display: none; }
+.ec-paper, .ec-paper * { transition: none !important; }
+@page { margin: 14mm; }
+/* as wide as paper before it is printed, for the charts, which are drawn for a width */
+.ec-paper .ec-pane { box-sizing: border-box; width: 680px; padding: 0; }
+.ec-paper .ec .grow { flex: none; min-height: 0; }
+.ec-paper .ec .ec-chart.grow { height: 560px; }
+.ec-paper .ec .ec-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media print {
+  body > :not(.content), .ec-side, .ec-resize, .ec-tabbar, .ec-stale, .ec-message, .ec-setup, .ec-help-side, .ec-start, .info-panel, .modebar-container, .ec-whole { display: none !important; }
+  .ec-toolbar:not(.ec-run-bar, .ec-said > .ec-toolbar) { display: none !important; }
+  .ec-toolbar :is(.ec-tools, .kvot-info-slot, label), .ec-more .ec-btn, .ec-table .ec-btn, .ec-legend input { display: none !important; }
+  .ec-paper-head { display: block; margin-bottom: 10px; }
+  .ec-paper-head h2 { margin: 0 0 3px; font: 600 16px/1.3 var(--font-sans); overflow-wrap: anywhere; }
+  .ec-paper-head p { color: var(--text-secondary); font-size: 11.5px; overflow-wrap: anywhere; }
+  html, body, .content, .ec, .ec-main, .ec-pane { position: static !important; display: block !important; width: auto !important; height: auto !important; overflow: visible !important; }
+  .ec-pane[hidden] { display: none !important; }
+  .ec-pane { padding: 0; }
+  .ec-help-text { overflow: visible; padding: 0; }
+  .ec-table-wrap, .ec-table-box { overflow: visible; }
+  .ec-one-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 26px; }
+  .ec-one-table { font-size: 11px; }
+  .ec-one-table :is(td, small) { font-size: 10px; }
+  .ec-table { font-size: 8.9px; }
+  .ec-table small { font-size: inherit; }
+  .ec-table :is(th, td) { padding-right: 9px; }
+  .ec-table-box thead :is(th, td) { position: static; }
+  .ec-table .words { min-width: 0; }
+  .ec-table tfoot { display: table-row-group; }        /* the totals under the last row, not under every page */
+  .ec-grid thead button { display: contents; }         /* a button is printed on the first page only, a heading on each */
+  .ec :is(.ec-key-fill, .ec-share i, input[type="checkbox"]) { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .ec-table tr, .ec-card, .ec-one-table tr, .ec-ref tr, .ec-figure, .ec-chart { break-inside: avoid; }
+  .ec-help-text .ec-ref { display: table; }
+  .ec-params { font-size: 11.5px; }
+  .ec-params :is(small, code) { font-size: 10.5px; }
+  .ec-link { text-decoration: none; }
+  .ec-said > :is(h3, .ec-toolbar), .ec-one :is(h3, .ec-toolbar), .ec-help-text :is(h2, h3, h4) { break-after: avoid; }
+  .ec-row-tools { display: none; }
+  .ec input.ec-rename { font-size: inherit; }
 }

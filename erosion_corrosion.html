@@ -15,7 +15,6 @@
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
   <script src="https://cdn.plot.ly/plotly-2.27.0.min.js" integrity="sha384-Hl48Kq2HifOWdXEjMsKo6qxqvRLTYqIGbvlENBmkHAxZKIGCXv43H6W1jA671RzC" crossorigin="anonymous"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
   <script>
     // Set the theme before first paint so dark-mode visitors get no white flash.
     (function () {
@@ -30,7 +29,7 @@
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./erosion_corrosion/css/erosion_corrosion.css?v=20261223e">
+  <link rel="stylesheet" href="./erosion_corrosion/css/erosion_corrosion.css?v=20261224">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
@@ -38,40 +37,44 @@
   <header></header>
 
   <div class="content">
-    <div class="ec">
+    <div class="ec" data-tab="summary">
       <!-- ===================== the settings column ===================== -->
-      <aside class="ec-side" id="ecSide">
-        <div class="ec-side-scroll">
+      <aside class="ec-side" id="ecSide" aria-label="The case">
+        <div class="ec-side-scroll" id="ecSideScroll">
+
+          <div class="ec-case-line">
+            <input id="ecCaseName" type="text" class="ec-rename" aria-label="Name of the case" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" data-on-change="ec:caseName">
+            <span class="ec-menu-box" id="ecCaseMenu"></span>
+            <span class="kvot-info-slot" data-info-key="sec:case"></span>
+          </div>
+          <input type="file" id="ecCaseFile" accept=".json,.xlsx,.xlsm" hidden data-on-change="ec:caseFile">
+          <div class="ec-notes" id="ecCaseNotes" hidden></div>
 
           <div class="kvot-info-sec">
             <span class="kvot-info-slot" data-info-key="sec:hydro"></span>
             <details class="ec-sec" id="sec-hydro" open>
               <summary><span class="ec-sec-title">Hydro data</span><span class="ec-count" id="ecHydroCount"></span></summary>
-              <p class="ec-about">One file per DFN realisation: the deposition-hole table from the hydrogeological modelling (ConnectFlow CSV or PTB, an Excel sheet of it, or a DarcyTools performance-measure table). Several files are several realisations.</p>
-              <div class="ec-drop" id="ecDrop">Drop hydro files here, or
-                <button type="button" class="ec-btn secondary small" data-on-click="ec:openFiles">Open…</button>
+              <div class="ec-drop" id="ecDrop">
+                <span id="ecDropText">Drop hydro files here, or</span>
+                <button type="button" class="ec-btn secondary small" data-on-click="ec:open" data-input="ecFile">Open…</button>
+                <span class="ec-menu-box" id="ecHydroMenu"></span>
               </div>
-              <input type="file" id="ecFile" multiple accept=".csv,.txt,.ptb,.dtpm,.dat,.xlsx,.xlsm,.json" hidden data-on-change="ec:filesChosen">
-              <ul class="ec-files" id="ecFiles"></ul>
-              <div class="ec-actions">
-                <button type="button" class="ec-btn secondary small" data-on-click="ec:clearHydro">Remove all</button>
-                <button type="button" class="ec-btn secondary small" data-on-click="ec:hydroCsv">Save as CSV</button>
-              </div>
-              <div class="ec-row">
-                <div class="kvot-info-line ec-label-line"><label for="ecTotalHoles">Layout size for DarcyTools tables</label><span class="kvot-info-slot" data-info-key="set:totalHoles"></span></div>
-                <span class="ec-name">total deposition holes; blank takes it from the file, or its row count</span>
-                <input id="ecTotalHoles" type="text" inputmode="numeric" placeholder="e.g. 8969" data-on-change="ec:hydroOptionChanged">
-              </div>
-              <div class="ec-row">
-                <div class="kvot-info-line ec-label-line"><label>Inflow-rejection list</label><span class="kvot-info-slot" data-info-key="set:inflow"></span></div>
-                <span class="ec-name">hole IDs; used by “High inflow filtering”</span>
-                <div class="ec-actions">
-                  <button type="button" class="ec-btn secondary small" data-on-click="ec:openInflow">Open list…</button>
-                  <button type="button" class="ec-btn secondary small" data-on-click="ec:clearInflow">Clear</button>
+              <input type="file" id="ecFile" multiple accept=".csv,.txt,.tsv,.ptb,.dtpm,.dat,.xlsx,.xlsm,.zip,.json" hidden data-on-change="ec:files">
+              <ul class="ec-files" id="ecFiles" hidden></ul>
+              <ul class="ec-said-of" id="ecHydroNotes"></ul>
+              <ul class="ec-hints" id="ecHydroHints"></ul>
+              <div id="ecDarcy" hidden>
+                <div class="ec-row">
+                  <div class="ec-label-line"><label for="ecParticles">Particle of a hole</label><span class="kvot-info-slot" data-info-key="set:particles"></span></div>
+                  <select id="ecParticles" data-on-change="ec:particles"></select>
                 </div>
-                <p class="ec-muted" id="ecInflowNote">none</p>
-                <input type="file" id="ecInflowFile" accept=".txt,.csv" hidden data-on-change="ec:inflowChosen">
+                <div class="ec-row ec-pair">
+                  <label for="ecTotalHoles">Holes in the layout</label>
+                  <input id="ecTotalHoles" type="text" inputmode="numeric" autocomplete="off" placeholder="as in the file" data-on-change="ec:totalHoles">
+                  <span class="kvot-info-slot" data-info-key="set:totalHoles"></span>
+                </div>
               </div>
+              <input type="file" id="ecInflowFile" accept=".txt,.csv,.dat" hidden data-on-change="ec:inflowFile">
             </details>
           </div>
 
@@ -79,116 +82,155 @@
             <span class="kvot-info-slot" data-info-key="sec:hs"></span>
             <details class="ec-sec" id="sec-hs" open>
               <summary><span class="ec-sec-title">Sulphide</span></summary>
-              <p class="ec-about">The distribution of sulphide concentration in the fracture water. Every hole meets every value: the fraction of values that fail a hole in time is that hole’s contribution to the mean number of failed canisters.</p>
               <div class="ec-row">
-                <div class="kvot-info-line ec-label-line"><label for="ecHsTable">Distribution [HS⁻]</label><span class="kvot-info-slot" data-info-key="set:hsTable"></span></div>
-                <span class="ec-name">Excel HSTabName · py hs_tab_name</span>
-                <select id="ecHsTable" data-on-change="ec:hsChanged">
-                  <option value="HSForsmark">HSForsmark: Forsmark groundwater, 46 values (PSAR)</option>
-                  <option value="HSLaxemar">HSLaxemar: Laxemar groundwater, 51 values</option>
-                  <option value="HSTest">HSTest: 10 values for the code test</option>
-                  <option value="generic">Generated: a lognormal distribution (HSGeneric)</option>
-                  <option value="custom">Custom: paste a list of concentrations</option>
-                </select>
+                <div class="ec-label-line"><label for="ecHsTable">Distribution of [HS⁻]</label>
+                  <button type="button" class="ec-btn secondary small" data-on-click="ec:open" data-input="ecSeriesFile">Open values…</button>
+                  <span class="kvot-info-slot" data-info-key="set:hsTable"></span></div>
+                <select id="ecHsTable" data-on-change="ec:hsTable"></select>
+                <input type="file" id="ecSeriesFile" accept=".csv,.txt,.tsv,.dat,.xlsx,.xlsm" hidden data-on-change="ec:seriesFile">
+              </div>
+              <div class="ec-row ec-pair" id="ecHsFileUnitRow" hidden>
+                <label for="ecHsFileUnit">The file’s values are in</label>
+                <select id="ecHsFileUnit" data-on-change="ec:hsFileUnit"></select>
+                <span class="kvot-info-slot" data-info-key="set:hsUnit"></span>
               </div>
               <div id="ecHsGeneric" hidden>
                 <div class="ec-row">
-                  <div class="kvot-info-line ec-label-line"><label for="ecHsKind">Form</label><span class="kvot-info-slot" data-info-key="set:hsKind"></span></div>
-                  <select id="ecHsKind" data-on-change="ec:hsChanged">
-                    <option value="shifted-lognormal">shifted lognormal by mean, s.d. and shift (2.4 port)</option>
-                    <option value="log10-normal">log10-normal by μ and σ (@Risk workbook)</option>
+                  <div class="ec-label-line"><label for="ecHsKind">Form</label><span class="kvot-info-slot" data-info-key="set:hsKind"></span></div>
+                  <select id="ecHsKind" data-on-change="ec:hsKind">
+                    <option value="shifted-lognormal">shifted lognormal: mean, spread and shift</option>
+                    <option value="log10-normal">log10-normal: μ and σ</option>
                   </select>
                 </div>
-                <div id="ecHsShifted" class="ec-inline">
-                  <div class="ec-row"><div class="kvot-info-line ec-label-line"><label for="ecHsMean">Mean<span class="ec-unit">M</span></label><span class="kvot-info-slot" data-info-key="set:hsMean"></span></div><input id="ecHsMean" type="text" inputmode="decimal" data-on-change="ec:hsChanged"></div>
-                  <div class="ec-row"><div class="kvot-info-line ec-label-line"><label for="ecHsStd">Std. dev.<span class="ec-unit">M</span></label><span class="kvot-info-slot" data-info-key="set:hsStd"></span></div><input id="ecHsStd" type="text" inputmode="decimal" data-on-change="ec:hsChanged"></div>
-                  <div class="ec-row"><div class="kvot-info-line ec-label-line"><label for="ecHsShift">Shift<span class="ec-unit">M</span></label><span class="kvot-info-slot" data-info-key="set:hsShift"></span></div><input id="ecHsShift" type="text" inputmode="decimal" data-on-change="ec:hsChanged"></div>
+                <div id="ecHsShifted">
+                  <div class="ec-row ec-pair"><label for="ecHsMean">Mean<span class="ec-unit">M</span></label><input id="ecHsMean" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-field="mean" data-on-change="ec:hsField"><span class="kvot-info-slot" data-info-key="set:hsMean"></span></div>
+                  <div class="ec-row ec-pair"><label for="ecHsStd">Standard deviation<span class="ec-unit">M</span></label><input id="ecHsStd" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-field="std" data-on-change="ec:hsField"><span class="kvot-info-slot" data-info-key="set:hsStd"></span></div>
+                  <div class="ec-row ec-pair"><label for="ecHsShift">Shift<span class="ec-unit">M</span></label><input id="ecHsShift" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-field="shift" data-on-change="ec:hsField"><span class="kvot-info-slot" data-info-key="set:hsShift"></span></div>
                 </div>
-                <div id="ecHsLog10" class="ec-inline" hidden>
-                  <div class="ec-row"><div class="kvot-info-line ec-label-line"><label for="ecHsMu">μ<span class="ec-unit">log10 M</span></label><span class="kvot-info-slot" data-info-key="set:hsMu"></span></div><input id="ecHsMu" type="text" inputmode="decimal" data-on-change="ec:hsChanged"></div>
-                  <div class="ec-row"><div class="kvot-info-line ec-label-line"><label for="ecHsSigma">σ<span class="ec-unit">log10 units</span></label><span class="kvot-info-slot" data-info-key="set:hsSigma"></span></div><input id="ecHsSigma" type="text" inputmode="decimal" data-on-change="ec:hsChanged"></div>
+                <div id="ecHsLog10" hidden>
+                  <div class="ec-row ec-pair"><label for="ecHsMu">μ<span class="ec-unit">of log10 M</span></label><input id="ecHsMu" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-field="mu10" data-on-change="ec:hsField"><span class="kvot-info-slot" data-info-key="set:hsMu"></span></div>
+                  <div class="ec-row ec-pair"><label for="ecHsSigma">σ<span class="ec-unit">of log10 M</span></label><input id="ecHsSigma" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-field="sigma10" data-on-change="ec:hsField"><span class="kvot-info-slot" data-info-key="set:hsSigma"></span></div>
                 </div>
-                <div class="ec-row"><div class="kvot-info-line ec-label-line"><label for="ecHsN">Number of values</label><span class="kvot-info-slot" data-info-key="set:hsN"></span></div><span class="ec-name">midpoint quantiles (k − ½)/n</span><input id="ecHsN" type="text" inputmode="numeric" data-on-change="ec:hsChanged"></div>
+                <div class="ec-row ec-pair"><label for="ecHsN">Number of values</label><input id="ecHsN" type="text" inputmode="numeric" autocomplete="off" data-field="n" data-on-change="ec:hsField"><span class="kvot-info-slot" data-info-key="set:hsN"></span></div>
               </div>
               <div id="ecHsCustom" hidden>
                 <div class="ec-row">
-                  <div class="kvot-info-line ec-label-line"><label for="ecHsText">Concentrations, mol/L</label><span class="kvot-info-slot" data-info-key="set:hsCustom"></span></div>
-                  <span class="ec-name">any separators; sorted for you</span>
-                  <textarea id="ecHsText" spellcheck="false" placeholder="1.2e-4 1.22e-5 1.15e-5 …" data-on-change="ec:hsChanged"></textarea>
+                  <div class="ec-label-line"><label for="ecHsText">Values in</label>
+                    <select id="ecHsUnit" aria-label="Unit of the values" data-on-change="ec:hsUnit"></select>
+                    <span class="ec-spacer"></span>
+                    <span class="kvot-info-slot" data-info-key="set:hsCustom"></span></div>
+                  <textarea id="ecHsText" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="1.2e-4 1.22e-5 1.15e-5 …" data-on-change="ec:hsText"></textarea>
                 </div>
               </div>
               <p class="ec-muted" id="ecHsNote"></p>
+              <ul class="ec-hints" id="ecHsOdd"></ul>
             </details>
           </div>
 
+          <div class="ec-find">
+            <div class="ec-find-line">
+              <input type="search" id="ecFind" placeholder="Find a parameter" aria-label="Find a parameter" autocomplete="off" autocapitalize="off" spellcheck="false" data-on-input="ec:findParam">
+              <span class="kvot-info-slot" data-info-key="find:params"></span>
+            </div>
+            <div class="ec-find-ticks">
+              <label class="ec-check"><input type="checkbox" id="ecChangedOnly" data-view="changedOnly" data-on-change="ec:view"><span>changed only</span></label>
+              <label class="ec-check"><input type="checkbox" id="ecShowNames" data-view="showNames" data-on-change="ec:view"><span>names in Excel and Python</span></label>
+            </div>
+            <p class="ec-muted" id="ecFound" role="status"></p>
+          </div>
           <div id="ecParamSections"></div>
         </div>
 
         <div class="ec-side-foot">
-          <div class="ec-actions">
+          <div class="ec-foot-row">
             <button type="button" class="ec-btn" id="ecRun" data-on-click="ec:run">Run</button>
-            <button type="button" class="ec-btn secondary small" data-on-click="ec:resetParams">Reset parameters</button>
-            <button type="button" class="ec-btn secondary small" data-on-click="ec:saveCase">Save case</button>
-            <button type="button" class="ec-btn secondary small" data-on-click="ec:openCase">Open case…</button>
-            <input type="file" id="ecCaseFile" accept=".json" hidden data-on-change="ec:caseChosen">
+            <label class="ec-check"><input type="checkbox" id="ecAutoRun" checked data-on-change="ec:auto"><span>as I change</span></label>
+            <span class="kvot-info-slot" data-info-key="set:autoRun"></span>
+            <span class="ec-spacer"></span>
+            <button type="button" class="ec-icon ec-step" id="ecUndo" data-on-click="ec:undo" disabled aria-label="Undo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M6 3 2.8 6.2 6 9.4M3.2 6.2h6.3a3.6 3.6 0 0 1 0 7.2H6.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button type="button" class="ec-icon ec-step" id="ecRedo" data-on-click="ec:redo" disabled aria-label="Redo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m10 3 3.2 3.2L10 9.4m2.8-3.2H6.5a3.6 3.6 0 0 0 0 7.2h3.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
-          <div class="ec-check-line"><label class="ec-check"><input type="checkbox" id="ecAutoRun" checked data-on-change="ec:autoRunChanged"><span>Run on every change</span></label><span class="kvot-info-slot" data-info-key="set:autoRun"></span></div>
-          <div class="ec-status" id="ecStatus">Loading…</div>
+          <div class="ec-status" id="ecStatus" role="status" aria-live="polite">Loading…</div>
         </div>
       </aside>
 
-      <div class="ec-resize" id="ecResize" role="separator" aria-orientation="vertical" aria-label="Drag to resize the panel; double-click to reset"></div>
+      <div class="ec-resize" id="ecResize" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="ecSide" aria-label="Width of the settings: drag, or the arrow keys; double-click or Enter for the usual width"></div>
 
       <!-- ========================= the work area ======================== -->
       <main class="ec-main">
         <div class="ec-tabbar">
           <span class="kvot-fullwin-home"></span>
-          <div class="ec-tabs" role="tablist">
-            <button type="button" class="active" data-tab="summary" data-on-click="ec:tab">Summary</button>
-            <button type="button" data-tab="failures" data-on-click="ec:tab">Failure times</button>
-            <button type="button" data-tab="histogram" data-on-click="ec:tab">Failure histogram</button>
-            <button type="button" data-tab="time" data-on-click="ec:tab">Against time</button>
-            <button type="button" data-tab="distributions" data-on-click="ec:tab">Distributions</button>
-            <button type="button" data-tab="holes" data-on-click="ec:tab">Deposition holes</button>
-            <button type="button" data-tab="help" data-on-click="ec:tab">Help</button>
+          <div class="ec-tabs" id="ecTabs" role="tablist" aria-label="Views">
+            <button type="button" role="tab" class="ec-only-phone" data-tab="settings" aria-controls="ecSideScroll" data-on-click="ec:tab">Settings</button>
+            <button type="button" role="tab" id="ecTab-summary" data-tab="summary" aria-controls="ecPane-summary" aria-selected="true" data-on-click="ec:tab">Summary</button>
+            <button type="button" role="tab" id="ecTab-failures" data-tab="failures" aria-controls="ecPane-failures" data-on-click="ec:tab">Failure times</button>
+            <button type="button" role="tab" id="ecTab-histogram" data-tab="histogram" aria-controls="ecPane-histogram" data-on-click="ec:tab">Histogram</button>
+            <button type="button" role="tab" id="ecTab-time" data-tab="time" aria-controls="ecPane-time" data-on-click="ec:tab">Against time</button>
+            <button type="button" role="tab" id="ecTab-distributions" data-tab="distributions" aria-controls="ecPane-distributions" data-on-click="ec:tab">Distributions</button>
+            <button type="button" role="tab" id="ecTab-holes" data-tab="holes" aria-controls="ecPane-holes" data-on-click="ec:tab">Holes</button>
+            <button type="button" role="tab" id="ecTab-compare" data-tab="compare" aria-controls="ecPane-compare" data-on-click="ec:tab">Compare</button>
+            <button type="button" role="tab" id="ecTab-vary" data-tab="vary" aria-controls="ecPane-vary" data-on-click="ec:tab">Variations</button>
+            <button type="button" role="tab" id="ecTab-help" data-tab="help" aria-controls="ecPane-help" data-on-click="ec:tab">Help</button>
           </div>
           <span class="kvot-fullwin"></span>
         </div>
+        <div class="ec-stale" id="ecStale" hidden><span id="ecStaleText"></span> <button type="button" class="ec-btn secondary small" id="ecStaleRun" data-on-click="ec:run">Run</button></div>
+        <div class="ec-paper-head" id="ecPaperHead"></div>
 
         <!-- ---- summary ---- -->
-        <section class="ec-pane ec-summary" data-pane="summary">
-          <div id="ecSummary"></div>
+        <section class="ec-pane" id="ecPane-summary" data-pane="summary" role="tabpanel" aria-labelledby="ecTab-summary">
+          <div class="ec-start" id="ecStart" hidden>
+            <h3>How many canisters fail, and when</h3>
+            <p>For every deposition hole of a repository layout this page works out whether flowing water erodes the bentonite buffer, and whether sulphide in the water then corrodes through the copper canister in time. It needs the table of holes from the hydrogeological modelling: a ConnectFlow or DarcyTools table, as text or as Excel, one file for each realisation.</p>
+            <div class="ec-actions">
+              <button type="button" class="ec-btn" data-on-click="ec:open" data-input="ecFile">Open hydro files…</button>
+              <button type="button" class="ec-btn secondary" data-on-click="ec:example">Try a made-up layout</button>
+            </div>
+            <p class="ec-muted">Files can also be dropped anywhere on the page. They are read in your browser and sent nowhere.</p>
+          </div>
+          <p class="ec-empty" id="ecSummaryEmpty" hidden></p>
+          <div id="ecSummaryAll" hidden>
+            <div class="ec-toolbar ec-run-bar">
+              <div class="ec-run-name"><h3 id="ecRunName"></h3><p class="ec-muted" id="ecRunWhat"></p></div>
+              <span class="ec-tools">
+                <button type="button" class="ec-btn secondary small" data-on-click="ec:keep">Keep this run</button>
+                <span class="ec-menu-box" data-menu="summary"></span>
+                <span class="kvot-info-slot" data-info-key="pane:summary"></span>
+              </span>
+            </div>
+            <dl class="ec-cards" id="ecCards"></dl>
+            <div class="ec-said" id="ecSummary"></div>
+          </div>
         </section>
 
         <!-- ---- the failure table ---- -->
-        <section class="ec-pane" data-pane="failures" hidden>
+        <section class="ec-pane ec-fill" id="ecPane-failures" data-pane="failures" role="tabpanel" aria-labelledby="ecTab-failures" hidden>
           <div class="ec-toolbar">
-            <span class="ec-muted">One row per hole and sulphide value that fails inside the assessment time: the workbook’s sheet “InputTrptCalcs”, the input to the radionuclide transport calculations. Click a heading to sort.</span>
-            <span class="ec-spacer"></span>
-            <button type="button" class="ec-btn secondary small" data-on-click="ec:failuresCsv">CSV</button>
-            <button type="button" class="ec-btn secondary small" data-on-click="ec:excel">Excel</button>
-            <span class="kvot-info-slot" data-info-key="pane:failures"></span>
+            <label data-many>Realisation <select id="ecFailReal" data-view="failReal" data-on-change="ec:view"></select></label>
+            <label>Hole <input type="search" id="ecFailFind" class="short" placeholder="ID has…" autocomplete="off" autocapitalize="off" spellcheck="false" data-find="failures" data-on-input="ec:find"></label>
+            <span class="ec-muted" id="ecFailNote" role="status"></span>
+            <span class="ec-tools">
+              <span class="ec-menu-box" data-menu="failures"></span>
+              <span class="kvot-info-slot" data-info-key="pane:failures"></span>
+            </span>
           </div>
-          <div class="ec-table-wrap" id="ecFailTable"></div>
-          <div class="ec-more" id="ecFailMoreLine" hidden>
-            <span class="ec-muted" id="ecFailNote"></span>
-            <button type="button" class="ec-btn secondary small" data-on-click="ec:failuresMore">Show more</button>
-          </div>
-          <p class="ec-empty" id="ecFailEmpty">Run the model to get the table of failure times.</p>
+          <div class="ec-table-box" id="ecFailTable" hidden></div>
+          <div class="ec-more" id="ecFailMore" hidden></div>
+          <p class="ec-empty" id="ecFailEmpty" hidden></p>
         </section>
 
         <!-- ---- the failure histogram ---- -->
-        <section class="ec-pane" data-pane="histogram" hidden>
+        <section class="ec-pane" id="ecPane-histogram" data-pane="histogram" role="tabpanel" aria-labelledby="ecTab-histogram" hidden>
           <div class="ec-toolbar">
             <label>Count
-              <select id="ecHistCount" data-on-change="ec:histChanged">
+              <select id="ecHistCount" data-hist="count" data-on-change="ec:hist">
                 <option value="corrected">failed canisters, corrected</option>
                 <option value="uncorrected">failed canisters</option>
                 <option value="rows">rows of the failure table</option>
               </select>
             </label>
             <label>Colour by
-              <select id="ecHistBy" data-on-change="ec:histChanged">
+              <select id="ecHistBy" data-hist="by" data-on-change="ec:hist">
                 <option value="hs">[HS⁻] decade</option>
                 <option value="hsq">[HS⁻] in equal shares</option>
                 <option value="hsp">[HS⁻] percentiles</option>
@@ -197,7 +239,7 @@
               </select>
             </label>
             <label id="ecHistPctBox" hidden>Percentiles
-              <select id="ecHistPct" data-on-change="ec:histChanged">
+              <select id="ecHistPct" data-hist="pcts" data-on-change="ec:hist">
                 <option value="tail">50, 90, 99, 99.9</option>
                 <option value="upper">90, 95, 99, 99.9</option>
                 <option value="quintiles">quintiles: 20, 40, 60, 80</option>
@@ -205,323 +247,516 @@
                 <option value="custom">other…</option>
               </select>
             </label>
-            <label id="ecHistPctTextBox" hidden>Cut at
-              <input type="text" id="ecHistPctText" spellcheck="false" autocomplete="off" style="width:110px" data-on-change="ec:histChanged">
-            </label>
+            <div class="ec-tool" id="ecHistPctTextBox" hidden><label>cut at
+              <input type="text" id="ecHistPctText" class="mid" autocomplete="off" autocapitalize="off" spellcheck="false" data-on-change="ec:histPct"></label></div>
             <label id="ecHistDiv" hidden>Divisions
-              <select id="ecHistDivisions" data-on-change="ec:histChanged">
+              <select id="ecHistDivisions" data-hist="divisions" data-on-change="ec:hist">
                 <option value="5">5 (20 % each)</option>
                 <option value="4">4 (25 % each)</option>
                 <option value="3">3 (33 % each)</option>
                 <option value="2">2 (50 % each)</option>
               </select>
             </label>
-            <label>Time axis
-              <select id="ecHistScale" data-on-change="ec:histChanged">
-                <option value="log">logarithmic</option>
-                <option value="linear">linear</option>
-              </select>
-            </label>
-            <label>Bins
-              <select id="ecHistBins" data-on-change="ec:histChanged"></select>
-            </label>
-            <label id="ecHistReal" hidden>Realisation
-              <select id="ecHistRealSelect" data-on-change="ec:histChanged"></select>
-            </label>
-            <span class="kvot-info-slot" data-info-key="pane:histogram"></span>
-            <span class="ec-spacer"></span>
-            <button type="button" class="ec-btn secondary small" data-on-click="ec:histCsv">CSV</button>
+            <label data-many>Realisation <select id="ecHistReal" data-hist="real" data-on-change="ec:hist"></select></label>
+            <span class="ec-tools">
+              <span class="ec-menu-box" data-menu="histogram"></span>
+              <span class="kvot-info-slot" data-info-key="pane:histogram"></span>
+            </span>
           </div>
-          <div class="plot ec-plot-tall" id="ecChartHist" hidden></div>
-          <p class="ec-empty" id="ecHistEmpty">Run the model to see the failure times as a histogram.</p>
-          <div class="ec-hist-tables" id="ecHistTables" hidden>
-            <div class="ec-toolbar">
-              <span class="ec-muted" id="ecDecadeNote"></span>
-              <span class="ec-spacer"></span>
-              <span class="kvot-info-slot" data-info-key="pane:decades"></span>
-            </div>
-            <div class="ec-table-wrap" id="ecDecadeTable"></div>
-            <div class="ec-toolbar">
-              <span class="ec-muted" id="ecCanisterNote"></span>
-              <span class="ec-spacer"></span>
-              <button type="button" class="ec-btn secondary small" data-on-click="ec:canistersCsv">CSV</button>
-              <span class="kvot-info-slot" data-info-key="pane:canisters"></span>
-            </div>
-            <div class="ec-table-wrap" id="ecCanisterTable"></div>
+          <div class="ec-toolbar quiet">
+            <label class="ec-check"><input type="checkbox" id="ecHistLog" data-on-change="ec:histLog"><span>log time</span></label>
+            <label>bins <select id="ecHistBins" data-hist="bins" data-on-change="ec:hist"></select></label>
+          </div>
+          <div class="ec-chart ec-chart-tall" id="ecChartHist" hidden></div>
+          <p class="ec-empty" id="ecChartHistEmpty" hidden></p>
+          <div class="ec-said" id="ecHistTables" hidden>
+            <div class="ec-toolbar"><h3 class="ec-head" id="ecDecadeHead"></h3><span class="kvot-info-slot" data-info-key="pane:decades"></span></div>
+            <p class="ec-muted" id="ecDecadeNote"></p>
+            <div id="ecDecadeTable"></div>
+            <div class="ec-toolbar"><h3 class="ec-head">Canisters that fail</h3><span class="kvot-info-slot" data-info-key="pane:canisters"></span></div>
+            <p class="ec-muted" id="ecCanisterNote"></p>
+            <div id="ecCanisterTable"></div>
           </div>
         </section>
 
         <!-- ---- against time ---- -->
-        <section class="ec-pane" data-pane="time" hidden>
+        <section class="ec-pane" id="ecPane-time" data-pane="time" role="tabpanel" aria-labelledby="ecTab-time" hidden>
           <div class="ec-toolbar">
-            <span class="ec-muted">How the counts build up: advective positions, and the mean number of failed canisters (corrected) — the quantity plotted against time in the PSAR sensitivity figures.</span>
-            <span class="kvot-info-slot" data-info-key="pane:time"></span>
+            <label class="ec-check"><input type="checkbox" id="ecTimeLogX" data-view="timeLogX" data-on-change="ec:view"><span>log time</span></label>
+            <label class="ec-check" data-many><input type="checkbox" id="ecTimeEach" data-view="timeEach" data-on-change="ec:view"><span>each realisation</span></label>
+            <span class="ec-tools">
+              <span class="ec-menu-box" data-menu="time"></span>
+              <span class="kvot-info-slot" data-info-key="pane:time"></span>
+            </span>
           </div>
-          <div class="plot" id="ecChartTime" hidden></div>
-          <p class="ec-empty" id="ecTimeEmpty">Run the model to see the counts against time.</p>
+          <div class="ec-chart ec-chart-time" id="ecChartTime" hidden></div>
+          <p class="ec-empty" id="ecChartTimeEmpty" hidden></p>
+          <div class="ec-said" id="ecTimeAll" hidden>
+            <div class="ec-toolbar">
+              <div class="ec-tool"><label>At the times <input id="ecTimeAt" type="text" class="wide" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="each decade, or 1e5 2e5" data-view="timeAt" data-on-change="ec:timeAt"><span class="ec-unit">years</span></label></div>
+            </div>
+            <div id="ecTimeTable"></div>
+          </div>
         </section>
 
         <!-- ---- distributions ---- -->
-        <section class="ec-pane" data-pane="distributions" hidden>
+        <section class="ec-pane" id="ecPane-distributions" data-pane="distributions" role="tabpanel" aria-labelledby="ecTab-distributions" hidden>
           <div class="ec-toolbar">
-            <label>Quantity
-              <select id="ecDistWhich" data-on-change="ec:distChanged">
-                <option value="qeq">Qeq from the hydro model (QeqPlt)</option>
-                <option value="corrDiff">Corrosion rate, intact buffer (CorrDiffPlt)</option>
-                <option value="erosion">Buffer loss rate (EroPlt)</option>
-                <option value="corrAdv">Corrosion rate, eroded buffer (CorrAdvPlt)</option>
-                <option value="gradient">Hydraulic gradient (iPlt)</option>
-                <option value="aperture">Transport aperture</option>
-                <option value="velocity">Water velocity in the fracture</option>
-                <option value="tAdv">Time to advective conditions</option>
-              </select>
-            </label>
-            <label id="ecDistReal" hidden>Realisation
-              <select id="ecDistRealSelect" data-on-change="ec:distChanged"></select>
-            </label>
-            <span class="kvot-info-slot" data-info-key="pane:distributions"></span>
+            <label>Show <select id="ecDistWhich" data-view="distWhich" data-on-change="ec:view"></select></label>
+            <label data-many id="ecDistRealBox">Realisation <select id="ecDistReal" data-view="distReal" data-on-change="ec:view"></select></label>
+            <span class="ec-tools">
+              <span class="ec-menu-box" data-menu="distributions"></span>
+              <span class="kvot-info-slot" data-info-key="pane:distributions"></span>
+            </span>
           </div>
-          <div class="plot" id="ecChartDist" hidden></div>
-          <p class="ec-empty" id="ecDistEmpty">Run the model to see the distributions over the deposition holes.</p>
+          <div class="ec-toolbar quiet">
+            <label class="ec-check"><input type="checkbox" id="ecDistExceed" data-view="distExceed" data-on-change="ec:view"><span>share at or above</span></label>
+            <label class="ec-check"><input type="checkbox" id="ecDistLogY" data-view="distLogY" data-on-change="ec:view"><span>log share</span></label>
+          </div>
+          <div class="ec-chart ec-chart-dist" id="ecChartDist" hidden></div>
+          <p class="ec-empty" id="ecChartDistEmpty" hidden></p>
+          <div class="ec-legend" id="ecDistTable" hidden></div>
           <p class="ec-muted" id="ecDistNote"></p>
         </section>
 
-        <!-- ---- the per-hole table ---- -->
-        <section class="ec-pane" data-pane="holes" hidden>
+        <!-- ---- the holes ---- -->
+        <section class="ec-pane ec-fill" id="ecPane-holes" data-pane="holes" role="tabpanel" aria-labelledby="ecTab-holes" hidden>
           <div class="ec-toolbar">
-            <label>Show
-              <select id="ecHoleFilter" data-on-change="ec:holesChanged">
-                <option value="all">all holes</option>
-                <option value="flowing">holes with a flowing fracture</option>
-                <option value="accepted">accepted holes</option>
-                <option value="rejected">rejected holes</option>
-                <option value="advective">advective before the assessment time</option>
-                <option value="failing">holes with failures</option>
-                <option value="skipped">holes left out of the failure table</option>
-                <option value="edge">EFPC edge positions</option>
-              </select>
-            </label>
-            <label>ID <input type="text" id="ecHoleSearch" placeholder="contains…" style="width:90px" data-on-input="ec:holesChanged"></label>
-            <label id="ecHoleReal" hidden>Realisation
-              <select id="ecHoleRealSelect" data-on-change="ec:holesChanged"></select>
-            </label>
-            <span class="kvot-info-slot" data-info-key="pane:holes"></span>
-            <span class="ec-muted" id="ecHoleNote"></span>
-            <span class="ec-spacer"></span>
-            <button type="button" class="ec-btn secondary small" id="ecHoleMore" data-on-click="ec:holesMore" hidden>Show more</button>
-            <button type="button" class="ec-btn secondary small" data-on-click="ec:holesCsv">CSV</button>
+            <div id="ecHolesAs"></div>
+            <label data-many>Realisation <select id="ecHoleReal" data-view="holeReal" data-on-change="ec:view"></select></label>
+            <span class="ec-tools">
+              <span class="ec-menu-box" data-menu="holes"></span>
+              <span class="kvot-info-slot" data-info-key="pane:holes"></span>
+            </span>
           </div>
-          <div class="ec-table-wrap" id="ecHoleTable"></div>
-          <p class="ec-empty" id="ecHoleEmpty">Run the model to see every deposition hole: the workbook’s sheet “Calc”.</p>
+          <div class="ec-toolbar quiet">
+            <label data-as="table">show <select id="ecHoleFilter" data-view="holeFilter" data-on-change="ec:view"></select></label>
+            <label data-as="table">hole <input type="search" id="ecHoleFind" class="short" placeholder="ID has…" autocomplete="off" autocapitalize="off" spellcheck="false" data-find="holes" data-on-input="ec:find"></label>
+            <label data-as="map">colour by <select id="ecMapBy" data-view="mapBy" data-on-change="ec:view"></select></label>
+            <label data-as="map">seen <select id="ecMapPlane" data-view="mapPlane" data-on-change="ec:view"><option value="xy">from above</option><option value="xz">from the south</option><option value="yz">from the east</option></select></label>
+            <div class="ec-tool" data-as="one"><label>hole <input type="text" id="ecOneId" class="short" placeholder="its ID" autocomplete="off" autocapitalize="off" spellcheck="false" data-on-change="ec:oneId"></label></div>
+            <span class="ec-steps" data-as="one"><button type="button" class="ec-btn secondary small" id="ecOneBefore" data-on-click="ec:oneStep" data-by="-1">Previous</button><button type="button" class="ec-btn secondary small" id="ecOneAfter" data-on-click="ec:oneStep" data-by="1">Next</button></span>
+            <span class="ec-muted" id="ecHoleNote" role="status"></span>
+          </div>
+          <div class="ec-table-box" id="ecHoleTable" hidden></div>
+          <div class="ec-more" id="ecHoleMore" hidden></div>
+          <div class="ec-chart grow" id="ecChartMap" hidden></div>
+          <p class="ec-empty grow" id="ecChartMapEmpty" hidden></p>
+          <div class="ec-legend" id="ecMapLegend" hidden></div>
+          <div class="ec-one" id="ecOne" hidden>
+            <p class="ec-one-verdict" id="ecOneVerdict"></p>
+            <div class="ec-one-grid" id="ecOneGrid"></div>
+            <div class="ec-said">
+              <div class="ec-toolbar"><h3 class="ec-head">Its copper against time</h3><label class="ec-check"><input type="checkbox" id="ecCopperLog" data-view="copperLog" data-on-change="ec:view"><span>log time</span></label></div>
+              <div class="ec-chart" id="ecChartCopper" hidden></div>
+              <p class="ec-empty" id="ecChartCopperEmpty" hidden></p>
+              <div class="ec-legend" id="ecCopperKeys" hidden></div>
+              <div class="ec-said" id="ecOneReals"></div>
+            </div>
+          </div>
+          <p class="ec-empty" id="ecHoleEmpty" hidden></p>
+        </section>
+
+        <!-- ---- runs beside each other ---- -->
+        <section class="ec-pane" id="ecPane-compare" data-pane="compare" role="tabpanel" aria-labelledby="ecTab-compare" hidden>
+          <div class="ec-start" id="ecCmpNone" hidden>
+            <h3>Runs beside each other</h3>
+            <p>Keep a run, change the case, and see the two beside each other: their key outputs, how the failures come with time, and which settings are not the same. A run is kept with its case and its results, not with the hydro data.</p>
+            <p>Workbooks with the results of runs, as the Excel model, the Python port and this page write them, can be opened here too, many at a time.</p>
+            <div class="ec-actions">
+              <button type="button" class="ec-btn" data-on-click="ec:keep">Keep this run</button>
+              <button type="button" class="ec-btn secondary" data-on-click="ec:open" data-input="ecFile">Open results…</button>
+              <span class="kvot-info-slot" data-info-key="pane:compare"></span>
+            </div>
+          </div>
+          <div id="ecCmpAll" hidden>
+            <div class="ec-toolbar">
+              <div id="ecCmpAs"></div>
+              <label data-cmp="numbers"><select id="ecCmpOut" aria-label="The key output that is drawn" data-view="cmpOut" data-on-change="ec:view"></select></label>
+              <span class="ec-tools">
+                <button type="button" class="ec-btn secondary small" id="ecCmpKeep" data-on-click="ec:keep">Keep this run</button>
+                <button type="button" class="ec-btn secondary small" data-on-click="ec:open" data-input="ecFile">Open results…</button>
+                <span class="ec-menu-box" data-menu="compare"></span>
+                <span class="kvot-info-slot" data-info-key="pane:compare"></span>
+              </span>
+            </div>
+            <div class="ec-toolbar quiet">
+              <label class="ec-check"><input type="checkbox" id="ecCmpSort" data-view="cmpSort" data-on-change="ec:view"><span>in order of size</span></label>
+              <label class="ec-check" data-cmp="numbers"><input type="checkbox" id="ecCmpLog" data-view="cmpLog" data-on-change="ec:view"><span>log scale</span></label>
+              <label class="ec-check" data-cmp="time"><input type="checkbox" id="ecCmpLogX" data-view="cmpLogX" data-on-change="ec:view"><span>log time</span></label>
+              <span class="ec-muted" id="ecCmpNote"></span>
+            </div>
+            <div class="ec-chart" id="ecChartCompare" hidden></div>
+            <p class="ec-empty" id="ecChartCompareEmpty" hidden></p>
+            <div class="ec-said" id="ecCmpTables">
+              <h3>Results</h3>
+              <div id="ecCmpList"></div>
+              <ul class="ec-said-of" id="ecCmpRemarks"></ul>
+              <p class="ec-muted" id="ecCmpFull" hidden>The browser has no room for all the runs kept: they are here until the page is closed.</p>
+              <div id="ecCmpDiff"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ---- many runs of the case ---- -->
+        <section class="ec-pane" id="ecPane-vary" data-pane="vary" role="tabpanel" aria-labelledby="ecTab-vary" hidden>
+          <div class="ec-setup">
+            <div class="ec-setup-head">
+              <div id="ecVarKind"></div>
+              <span class="ec-spacer"></span>
+              <span class="kvot-info-slot" data-info-key="pane:vary"></span>
+            </div>
+            <p class="ec-muted" id="ecVarSays"></p>
+            <div class="ec-setup-fields" id="ecVarSetup"></div>
+            <div class="ec-setup-foot">
+              <button type="button" class="ec-btn" id="ecVarRun" data-on-click="ec:study">Run</button>
+              <button type="button" class="ec-btn secondary" id="ecVarStop" data-on-click="ec:studyStop" hidden>Stop</button>
+              <span class="ec-note" id="ecVarNote" role="status"></span>
+            </div>
+            <div class="ec-progress" id="ecVarBar" hidden><div class="ec-progress-bar"></div></div>
+          </div>
+          <div id="ecVarOut" hidden>
+            <div class="ec-toolbar ec-result-bar">
+              <label>Show <select id="ecVarWhat" data-view="varOut" data-on-change="ec:view"></select></label>
+              <label class="ec-check" id="ecVarLogXBox"><input type="checkbox" id="ecVarLogX" data-view="varLogX" data-on-change="ec:view"><span id="ecVarLogXName">log values</span></label>
+              <label class="ec-check" id="ecVarLogYBox"><input type="checkbox" id="ecVarLogY" data-view="varLogY" data-on-change="ec:view"><span>log result</span></label>
+              <span class="ec-tools">
+                <span class="ec-menu-box" data-menu="vary"></span>
+                <span class="kvot-info-slot" data-info-key="vary:figure"></span>
+              </span>
+            </div>
+            <ul class="ec-warnings" id="ecVarSaid"></ul>
+            <div class="ec-map-keys" id="ecVarEnds" hidden></div>
+            <div class="ec-chart" id="ecChartVary" hidden></div>
+            <p class="ec-empty" id="ecChartVaryEmpty" hidden></p>
+            <div class="ec-legend" id="ecVarKeys" hidden></div>
+            <p class="ec-muted" id="ecVarQuiet" hidden></p>
+            <div class="ec-said" id="ecVarTable"></div>
+          </div>
         </section>
 
         <!-- ---- help ---- -->
-        <section class="ec-pane ec-help" data-pane="help" hidden>
-          <h2>Buffer erosion and canister corrosion, hole by hole</h2>
-          <p>For a KBS-3 repository the question is: in how many deposition holes does flowing, dilute
-            groundwater erode the bentonite buffer far enough that sulphide in the water reaches the copper
-            canister by advection, and how many canisters does that sulphide corrode through within the
-            assessment time? SKB answered it in SR-Site and again in the PSAR with an Excel workbook,
-            <em>ErosionCorrosionModel_2_0</em> (SKBdoc 1895159, documented in SKBdoc 1895157), later ported
-            to Python. This page is that calculation, restructured: the arithmetic in one module, the file
-            readers in another, and every parameter carrying the name it has in the workbook and in the
-            Python port. Nothing is uploaded; the files you open stay in the browser.</p>
-          <p>The answer takes three inputs: a table of every deposition hole from the hydrogeological
-            modelling (flow, aperture, travel time, transport resistance, and which holes are cut by large
-            fractures), a distribution of sulphide concentrations, and the parameter set on the left. What
-            comes back is the table of failure times that feeds the radionuclide transport calculations,
-            the key outputs of the workbook’s <em>Info</em> sheet, the distribution plots of its five
-            plot sheets, and a histogram of the failure times with the canisters and the sulphide values
-            behind them.</p>
-          <p>The four corners at the right end of the tabs give the page the full window, without the site’s
-            header and footer; the kvot mark at the left of the tabs then goes to the home page, and the
-            light/dark switch stands beside the corners.</p>
+        <section class="ec-pane ec-help" id="ecPane-help" data-pane="help" role="tabpanel" aria-labelledby="ecTab-help" hidden>
+          <!-- the sections beside the text, and the places a search finds (ec-ui-help.js) -->
+          <div class="ec-help-side" id="ecHelpSide">
+            <div class="ec-help-find">
+              <input type="search" id="ecHelpFind" placeholder="Find in the Help" aria-label="Find in the Help" autocomplete="off" autocapitalize="off" spellcheck="false" aria-controls="ecHelpHits">
+              <span class="kvot-info-slot" data-info-key="help:search"></span>
+            </div>
+            <p class="ec-muted ec-help-said" id="ecHelpSaid" role="status"></p>
+            <button type="button" class="ec-btn secondary small ec-help-list" id="ecHelpList" aria-expanded="false" aria-controls="ecHelpToc">Sections</button>
+            <nav class="ec-help-toc" id="ecHelpToc" aria-label="The Help’s sections"></nav>
+            <div class="ec-help-hits" id="ecHelpHits" hidden></div>
+          </div>
+          <article class="ec-help-text" id="ecHelpText" tabindex="-1">
+            <h2>Buffer erosion and canister corrosion, hole by hole</h2>
+            <p>In a KBS-3 repository each copper canister stands in a deposition hole of its own, in a buffer of bentonite clay. The question here is in how many of the holes flowing, dilute groundwater wears the buffer away until sulphide in the water reaches the copper with the flow, and how many canisters that sulphide corrodes through within the assessment time.</p>
+            <p>SKB answered it in SR-Site and again in the PSAR with an Excel workbook, <em>ErosionCorrosionModel_2_0</em> (SKBdoc 1895159, documented in SKBdoc 1895157), later ported to Python. This page is the same calculation, and every parameter has its name in the workbook and in the Python port beside it.</p>
+            <p>It takes a table of every deposition hole from the hydrogeological modelling, a distribution of sulphide concentrations, and the parameters. What comes out is the table of failure times that the radionuclide transport calculations start from, the key outputs of the workbook’s sheet “Info”, and what lies behind them. The files you open are read in your browser and sent nowhere.</p>
 
-          <h3 id="help-holes">What happens to each hole</h3>
-          <h4 id="help-rejection">1. Rejection</h4>
-          <p>Holes that would not be used are rejected by criteria on what could be observed during
-            construction. A hole is rejected if any selected criterion holds: FPC ≠ 0 (a fracture that
-            intersects the full tunnel perimeter also cuts the hole); EFPC ≥ the number of consecutive holes
-            (a fracture cuts this and four more neighbouring holes); FLEN above the fracture-length limit;
-            transmissivity above 10<sup>−6</sup> m²/s <em>and</em> FLEN above 443 m (the T/L criterion);
-            optionally a Darcy flux above a limit, or membership of an inflow-rejection list. Rejected holes
-            take no part in what follows but stay in the total: the corrected outputs are scaled by
-            <i>N</i><sub>canisters</sub> / (<i>N</i><sub>tot</sub> − <i>N</i><sub>rejected</sub>), 6000
-            canisters by default.</p>
-          <p>Transmissivity is not in the hydro file; it is back-calculated from the transport aperture
-            <i>δ</i> with Doe’s relation <i>T</i> = (<i>δ</i>/0.5)² (TR-09-20, equation 3-2), or with the
-            cubic law <i>T</i> = (<i>δ</i>/<i>a</i>)³ if you choose it.</p>
+            <h3 id="help-use">Using the page</h3>
+            <h4 id="help-start">From the data to the result</h4>
+            <ol>
+              <li><strong>Hydro data.</strong> Drop the files on the page, or press <em>Open…</em>. Each table is a realisation, and all of them are run with the same settings. <em>Made-up layout</em>, under <em>More</em>, loads three realisations that are nobody’s, to try the page with.</li>
+              <li><strong>Sulphide.</strong> Choose a distribution, or open or paste values of your own.</li>
+              <li><strong>Parameters.</strong> They start at the values of the PSAR. The <em>Case</em> menu at the top has the settings of SR-Site as well.</li>
+              <li>The case is run as it is changed, which takes some milliseconds, and the tabs show what came of it. With <em>as I change</em> off it waits for <em>Run</em>, and a line over the results says when they are of the case as it was before.</li>
+            </ol>
+            <p>The line under <em>Run</em> says how the run went, or what is in the way of one. A setting that looks like a slip has a line under it that says why, with a button that puts it right. What is doubtful in a hydro file stands under the list of files. Both are on the Summary too.</p>
 
-          <h4 id="help-flow">2. Flow at the hole</h4>
-          <p>The hydro model gives the Darcy flux <i>U</i><sub>0</sub> in the fracture crossing the hole. The
-            water velocity in that fracture is</p>
-          <p class="ec-eq"><i>v</i> = <i>U</i><sub>0</sub>·<i>w</i>/<i>δ</i></p>
-          <p>with <i>w</i> = 5 m, the height Serco used to turn a fracture flow into a Darcy flux, so that
-            using it again recovers the flow (R-09-20, equation 3-8 and D-7). A DarcyTools table carries the
-            velocity itself and is used as it is. The flow through the hole once the buffer has gone is</p>
-          <p class="ec-eq"><i>q</i><sub>eb</sub> = <i>f</i><sub>conc</sub>·<i>U</i><sub>0</sub>·<i>w</i>·2<i>r</i><sub>h</sub></p>
-          <p>and the equivalent flow rate that carries sulphide to the copper (TR-06-33, chapter 6; TR-10-42,
-            appendix) is the smaller of <i>q</i><sub>eb</sub> and
-            1.13·√(<i>q</i><sub>eb</sub>·<i>D</i><sub>w</sub>·<i>V</i><sub>zone</sub>)/<i>d</i><sub>buffer</sub>,
-            where <i>V</i><sub>zone</sub> = <i>d</i><sub>buffer</sub>·π(<i>r</i><sub>h</sub>² − <i>r</i><sub>can</sub>²)/2 is the
-            volume of the eroded half of the buffer. The two cross at <i>q</i><sub>lim</sub>, 0.0885 m³/yr with the
-            default geometry.</p>
+            <h4 id="help-numbers">Numbers and units</h4>
+            <p>A number can be written in any of the usual ways: <code>0.047</code>, <code>0,047</code>, <code>4.7e-2</code>, <code>4.7·10^-2</code>, <code>1 000 000</code>. It is in the unit beside the name of the setting, or in the one that is written after it:</p>
+            <table class="ec-ref">
+              <caption class="ec-off">Units a number may have</caption>
+              <tbody>
+                <tr><td>Lengths</td><td><code>47 mm</code>, <code>5 cm</code>, <code>0.35 m</code></td></tr>
+                <tr><td>Times</td><td><code>1 Ma</code>, <code>200 ka</code>, <code>5000 yr</code></td></tr>
+                <tr><td>Concentrations</td><td><code>12 µM</code>, <code>0.1 mM</code>, <code>0.4 mg/L</code> (sulphide as sulphur)</td></tr>
+                <tr><td>Rates and diffusivities</td><td><code>1 cm/yr</code>, <code>1e-9 m2/s</code>, <code>0.0315 m2/yr</code></td></tr>
+                <tr><td>Shares</td><td><code>25 %</code></td></tr>
+              </tbody>
+            </table>
+            <p>Several values, for a variation or for the times of a table, are written with spaces between them, or as steps:</p>
+            <table class="ec-ref">
+              <caption class="ec-off">Several values in one field</caption>
+              <tbody>
+                <tr><td><code>600 1200 2400</code></td><td>these three</td></tr>
+                <tr><td><code>25 37 47 mm</code></td><td>all three in millimetres</td></tr>
+                <tr><td><code>0.1..1:0.1</code></td><td>from 0.1 to 1 in steps of 0.1</td></tr>
+                <tr><td><code>1e-6..1e-4/4</code></td><td>from 10<sup>−6</sup> to 10<sup>−4</sup>, four to the decade</td></tr>
+                <tr><td><code>1e5..1e6</code></td><td>in ten even steps</td></tr>
+              </tbody>
+            </table>
+            <p>A text that cannot be read stays in its field, with the reason under it, and the case keeps the value it had. “never” in a table is the 1E+99 of the workbook.</p>
 
-          <h4 id="help-advective">3. Time to advective conditions</h4>
-          <p>The buffer is advective once <i>m</i><sub>buffadv</sub> = 1200 kg has been lost. The loss rate depends on
-            the model chosen:</p>
-          <table class="ec-ref">
-            <tbody>
-              <tr><td><code>OldKTH</code></td><td>SR-Site: <i>R</i> = <i>A</i><sub>ero</sub>·<i>δ</i>·<i>v</i><sup>0.41</sup>, <i>A</i><sub>ero</sub> = 27.2 kg/(m·yr) with <i>v</i> in m/yr (TR-10-66, 4.3.1; TR-09-35).</td></tr>
-              <tr><td><code>NewKTH</code></td><td>PSAR: <i>N</i> = 4<i>ρ</i><sub>s</sub><i>δ</i><i>φ</i><sub>R</sub>·√(<i>D</i><sub>R</sub>·<i>r</i><sub>RSS</sub>·<i>v</i>) (TR-16-11, chapter 4). <i>D</i><sub>R</sub>(<i>c</i><sub>ion</sub>) is a cubic fit in log <i>c</i>; with “effective DR” it is (<i>f</i><sub>temp</sub>√<i>D</i><sub>R</sub>(<i>c</i><sub>temp</sub>) + <i>f</i><sub>glac</sub>√<i>D</i><sub>R</sub>(<i>c</i><sub>glac</sub>))². <i>r</i><sub>RSS</sub>, where the smectite is lost to the water, is <i>r</i><sub>h</sub>·(<i>G</i>/2 / W(<i>G</i>/2))² with <i>G</i>/2 = ½·<i>D</i><sub>i</sub>π(<i>φ</i><sub>i</sub> − <i>φ</i><sub>R</sub>) / (2<i>φ</i><sub>R</sub>√(<i>D</i><sub>R</sub><i>r</i><sub>h</sub><i>v</i>)) and W the Lambert function — or simply <i>r</i><sub>h</sub> + 5 cm when forced (TR-21-03), which is the PSAR setting.</td></tr>
-              <tr><td><code>Sediment</code></td><td>TR-16-11: the smaller of the loss rate at the rim, <i>J</i><sub>exp</sub>·<i>δ</i>·2π<i>r</i><sub>RSS,sed</sub>·sin <i>α</i>, and the rate at which the lost material can settle in the fracture, <i>δ</i>³/(12<i>μ</i>)·(<i>ρ</i><sub>agg</sub> − <i>ρ</i><sub>w</sub>)<i>g</i>·<i>φ</i><sub>R</sub><i>ρ</i><sub>s</sub>·2<i>r</i><sub>RSS,sed</sub>.</td></tr>
-              <tr><td><code>Ero+Sed</code></td><td>The two TR-16-11 rates added.</td></tr>
-              <tr><td><code>Amphos2023</code>, <code>Amphos2025</code></td><td>Power-law fits from Amphos21 (P-23-03 equation 5-1; P-25-05 equation 7, weighted over temperate and glacial cation concentrations), as carried in the Python ports.</td></tr>
-            </tbody>
-          </table>
-          <p class="ec-eq"><i>t</i><sub>adv</sub> = <i>m</i><sub>buffadv</sub> / (rate · <i>f</i><sub>tdilute</sub>)</p>
-          <p>where <i>f</i><sub>tdilute</sub> is the fraction of the time the water is dilute enough to erode:
-            0.25 in SR-Site, 0.5 in the PSAR. A hole with no flowing fracture, or a rejected one, never becomes
-            advective (1E+99 in the tables). “Initial advection” sets <i>t</i><sub>adv</sub> = 0 everywhere,
-            the case of no buffer from the start.</p>
+            <h4 id="help-cases">Cases, undo and links</h4>
+            <p>All that is set in the column on the left, but for the hydro data, is the case. Give it a name at the top and the results, the files and the runs that are kept are called by it; without one the page describes it by what is changed.</p>
+            <ul>
+              <li><em>Save case</em> makes a file of the settings and the names of the hydro files. <em>Open case…</em>, or dropping the file on the page, brings it back, and says which hydro files it was made with if they are not loaded. <em>Open case…</em> also takes the results of a run as an Excel file, and reads the case out of it: see <a href="#help-results">Results of other runs</a>.</li>
+              <li><em>Copy link</em> copies an address that opens the page with these settings. They are in the address itself and are stored nowhere. It holds no hydro data; and of a sulphide series or an inflow list with more than 300 entries only the name, since an address has room for no more.</li>
+              <li>The two arrows beside <em>Run</em> undo the last change of the case, up to a hundred of them, and do it again. Opening a case and setting everything back are changes too. The hydro files are not among them: when one is taken out, the message at the foot of the window has an <em>Undo</em> of its own.</li>
+              <li><em>Find a parameter</em> looks in the names and descriptions, and in the names of the workbook and the Python port. The arrow ↺ beside a changed setting puts it back to its default.</li>
+            </ul>
+            <p>The settings, and the runs that are kept to compare, are there again at the next visit, in this browser and nowhere else. The hydro data are gone when the page is closed.</p>
 
-          <h4 id="help-corrosion">4. Corrosion and the failure table</h4>
-          <p>With the buffer advective, sulphide at concentration [HS⁻] corrodes the copper at the rate
-            <i>Q</i><sub>eq</sub>·[HS⁻]·<i>M</i><sub>Cu</sub>/(<i>f</i><sub>HS</sub>·<i>ρ</i><sub>Cu</sub>·<i>A</i><sub>corr</sub>)
-            over the area <i>A</i><sub>corr</sub> = π<i>r</i><sub>can</sub>·<i>h</i><sub>corr</sub> (TR-10-66, 4.3.2–4.3.3), so
-            the time to corrode through <i>d</i><sub>can</sub> = 47 mm is</p>
-          <p class="ec-eq"><i>t</i><sub>corr</sub> = CorrHoleFact / (<i>Q</i><sub>eq</sub>·[HS⁻]),
-            &nbsp; CorrHoleFact = <i>d</i><sub>can</sub>·<i>A</i><sub>corr</sub>·<i>ρ</i><sub>Cu</sub> / (<i>f</i><sub>HS</sub>·<i>M</i><sub>Cu</sub>)</p>
-          <p>the copper in the corroded height, in kmol of sulphide. The sulphide distribution is a table of
-            values; for each accepted hole the model finds the smallest value that fails the canister before
-            the assessment time (HSmin), counts how many table values exceed it, and writes one row per such
-            value: <i>t</i><sub>fail</sub> = <i>t</i><sub>adv</sub> + <i>t</i><sub>corr</sub>, with the hole’s
-            <i>F</i>, <i>t</i><sub>w</sub> and <i>q</i> beside it. Holes whose particle did not reach the surface
-            (OKFLAG ≠ 0) are left out of the table but not rejected. The mean number of failed canisters is the
-            number of rows divided by the number of sulphide values, and the corrected figure scales that to
-            the normalising number of canisters over the accepted holes.</p>
+            <h4 id="help-tabs">The tabs</h4>
+            <table class="ec-ref">
+              <caption class="ec-off">What is on each tab</caption>
+              <tbody>
+                <tr><td>Summary</td><td>The main figures, how the holes fall away from all positions to the failures, what each criterion rejects, each realisation, the key outputs, and the settings that are not the usual ones.</td></tr>
+                <tr><td>Failure times</td><td>The table of failure times: a row for each hole and sulphide value.</td></tr>
+                <tr><td>Histogram</td><td>The failures over time, by sulphide value or by canister.</td></tr>
+                <tr><td>Against time</td><td>How the failures and the advective positions add up from closure to the assessment time, as curves and at chosen times.</td></tr>
+                <tr><td>Distributions</td><td>How a quantity is spread over the holes.</td></tr>
+                <tr><td>Holes</td><td>Every hole in a table or on a map, and one of them at a time with every step of its calculation.</td></tr>
+                <tr><td>Compare</td><td>Runs beside each other, and what differs between them.</td></tr>
+                <tr><td>Variations</td><td>The case run many times with something changed.</td></tr>
+              </tbody>
+            </table>
+            <p>An underlined ID or name leads to that hole or realisation. A press on a heading sorts a table by it, another turns the order. In a chart, drag over a part to enlarge it; a double-click, or <em>Whole chart</em>, goes back. On a touch screen press the magnifying glass over the chart first.</p>
 
-          <h4 id="help-plots">5. The distribution plots</h4>
-          <p>Cumulative distributions over the ensemble of holes of: the hydro model’s own <i>Q</i><sub>eq</sub>, with and
-            without the addition for a thermally spalled zone (TR-10-66, equations 4-9 to 4-12); the corrosion
-            rate through an <em>intact</em> buffer at a fixed sulphide concentration, with and without spalling
-            (TR-10-66, equation 4-19a); the buffer loss rate of the chosen model; the corrosion rate through an
-            <em>eroded</em> buffer at the fixed concentration; the hydraulic gradient; the aperture; the velocity;
-            and the time to advection. Each is drawn for all holes and again after rejection, with the reference
-            lines the workbook draws (5 cm of copper in 10<sup>6</sup> and 10<sup>5</sup> years; 1200 kg in the
-            assessment time and in the dilute fraction of it).</p>
+            <h4 id="help-compare">Comparing runs</h4>
+            <p><em>Keep this run</em> puts the run that is shown among those on the Compare tab, with its settings and results but without its hydro data; up to forty are kept. There the case as it is now stands first, in bold, and the others under it. <em>Key outputs</em> shows one of them for every run, the dot at the mean over the realisations and the line from the least to the most; <em>Against time</em> shows the corrected mean of the runs that are ticked. The last table has only the settings that are not the same in all of the runs. <em>Take its case</em> brings the settings of a run back.</p>
 
-          <h4 id="help-histogram">6. The failure histogram</h4>
-          <p>A hole that fails for <i>m</i> of the <i>n</i> sulphide values has <i>m</i> rows in the failure
-            table, one per value, and each row stands for 1/<i>n</i> of a canister: the chance that the hole
-            meets that value. The histogram adds 1/<i>n</i> for each row whose failure time falls in a bin,
-            scaled by <i>N</i><sub>canisters</sub> / (<i>N</i><sub>tot</sub> − <i>N</i><sub>rejected</sub>) as
-            the corrected mean is, so its bars add up to the mean number of failed canisters. A finer sulphide
-            distribution gives the same canister more rows, not taller bars. Counting rows instead is one of the
-            choices; those bars add up to the length of the table. With several realisations a bar is the mean
-            over them.</p>
-          <p>The bars can be split by the decade of the sulphide value behind each row, which shows the part
-            of the distribution that the failures at each time come from, or by canister: the eight that
-            contribute most on their own, the rest together. The legend gives each colour’s share of the
-            failures, its part of the bars. A table under the chart sets each decade’s share of the sulphide
-            values beside its share of the failures: a decade holding few of the values can give most of the
-            failures.</p>
-          <p>The split can also be made by the failures themselves: the sulphide values that fail a canister,
-            highest first, in two to five groups that each give the same share of the failures, the legend
-            naming the range of [HS⁻] each group holds. With five, the cuts are at 20, 40, 60 and 80 % of the
-            failures, each moved to the nearest boundary between two sulphide values, since a group holds
-            whole values; cuts that land on the same boundary are one. Where single values give more than a
-            group’s share there are fewer groups, and the legend and the table give the shares as made.</p>
-          <p>Or by how probable the sulphide values are: by their percentiles in the table, a value’s
-            percentile being the share of the table below it, so that the highest of <i>n</i> values lies at
-            100·(<i>n</i> − 1)/<i>n</i>. The table is cut at 50, 90, 99 and 99.9, which resolve the upper tail
-            where the failures come from, at its quintiles or quartiles, or at up to four percentiles of one’s
-            own. The legend gives each group’s percentiles and share of the failures, and under them the
-            range of [HS⁻] the group holds; a table too short to fill a group leaves it empty, and the table
-            under the chart says so.</p>
-          <p>Below the bars each canister is a curve of its failure time against the sulphide
-            concentration,</p>
-          <p class="ec-eq"><i>t</i><sub>fail</sub> = <i>t</i><sub>adv</sub> + CorrHoleFact / (<i>Q</i><sub>eq</sub>·[HS⁻]),</p>
-          <p>from the highest value of the table down to the hole’s HSmin, where the curve meets the assessment
-            time. At high concentrations it turns up towards <i>t</i><sub>adv</sub>: the buffer has to be
-            eroded before any sulphide reaches the copper. Beside the curves is the share of the sulphide table at
-            or above each concentration, with a dot for each canister at its HSmin, level with the foot of its
-            curve. The share there is the canister’s chance of failing in time, and those chances add up, over
-            the canisters, to the mean number of failed canisters. The second table under the chart has one row per
-            canister that fails, however many sulphide values fail it.</p>
+            <h4 id="help-results">Results of other runs</h4>
+            <p>Runs that were made elsewhere can stand among them. Drop their Excel files on the page, many at a time, or press <em>Open results…</em> on the Compare tab. Three kinds are known:</p>
+            <ul>
+              <li>the workbook of the Excel model, with a sheet for each realisation;</li>
+              <li>the results of the Python port, with the sheets <code>Case Settings</code>, <code>Failure Data</code> and <code>Out r1</code>, <code>Out r2</code>, …;</li>
+              <li><em>All results</em> of this page.</li>
+            </ul>
+            <p>The settings, the key outputs and the failure times are read. What a workbook does not tell is said under the table of the runs; where the settings are compared it stands as “not told”, and in a case that is taken from the workbook it is at its default. The sulphide values are only in the workbooks of this page. The others name their distribution: when it is not one of this page, open the file with its values, and the case is given them.</p>
+            <p>When the run that is shown has the settings, the sulphide and the hydro data of a workbook, the two are held against each other, hole by hole, and the line under the table says whether every failure time is the same and to how many digits, or which hole differs first. To check a run that way, load its hydro data, open its workbook, and press <em>Take its case</em>. The failure times are held only until the page is closed; the rest is kept with the other runs.</p>
 
-          <h3 id="help-hydro">Hydro files</h3>
-          <p>Four shapes are read, detected from the content rather than the extension:</p>
-          <table class="ec-ref">
-            <tbody>
-              <tr><th>ConnectFlow CSV</th><td>A header row and one row per hole, as the SR-Site and PSAR deliveries (<code>*_pline_merged.csv</code> and the like) and as Excel writes the workbook’s hydro sheets. Needed: <code>POINT</code> or <code>NPOINT</code>, <code>OKFLAG</code>, <code>U0</code>, <code>QEQ</code>, <code>TW</code>, <code>F</code>, <code>TRAPP</code>, <code>FPC</code>, <code>EFPC</code>, <code>FLEN</code>; the other columns are ignored. Comma, semicolon or tab separated; a decimal comma is understood when the file has no decimal points.</td></tr>
-              <tr><th>ConnectFlow PTB</th><td>The parameter-table file the CSVs were made from: <code>#</code> comment lines, a <code># POINT XS YS …</code> header and space-separated rows.</td></tr>
-              <tr><th>Excel</th><td>An <code>.xlsx</code> whose first fitting sheet is such a table, as the Corr/Uncorr workbooks.</td></tr>
-              <tr><th>DarcyTools</th><td>The performance-measure tables of the Hydro-SÄK work: a <code>Name</code> column with several particle rows per hole (the first is taken), <code>U [m/year]</code>, <code>Qeq (ECPM) [m3/year]</code>, <code>tw [year]</code>, <code>F [year/m]</code>, and either <code>Aperture [m]</code>, <code>Utot [m/year]</code> and T/F flags <code>Collected</code>, <code>ZFMC</code>, <code>FPC</code>, <code>EFPC-5</code> (the <code>.dtpm</code> form, with a <code>Total DHs:</code> line above the header) or <code>iFPC</code>, <code>iEFPC</code>, <code>Porosity (ECPM)</code> and <code>Number of fractures in contact</code>, from which the aperture is 8·porosity/fractures and <i>U</i><sub>0</sub> is scaled by 8/<i>w</i> — exactly as the 2.0 and 2.4 Python ports read them. These tables have no fracture length, so the length and T/L criteria reject nothing, and they list only the holes with particles: give the layout size so the normalisation counts the rest.</td></tr>
-            </tbody>
-          </table>
-          <p>Every file becomes one realisation. Load ten and you have the ten-realisation semi-correlated
-            case of the PSAR: the summary shows min, mean and max over realisations, the failure table carries
-            the realisation number, and the distributions can be pooled. The page never keeps your files
-            beyond the visit; settings are kept in the browser.</p>
+            <h4 id="help-vary">Variations</h4>
+            <ul>
+              <li><strong>One input</strong> is given several values, the rest staying as in the case: a parameter, the sulphide distribution, or the particle of a DarcyTools table. A second input makes a line for each of its values, eight at most.</li>
+              <li><strong>Each in turn</strong> makes every uncertain number lower and higher by the same factor, one at a time. The longest bars are the inputs the answer hangs on. Left out are what is well known, such as the densities of copper and water, and what is a part of the question, such as the assessment time. A share is not raised over 1, and the temperate share of the dilute time goes against the glacial one.</li>
+              <li><strong>Usual variants</strong> are the ones such a case is commonly asked for: a criterion off, no buffer from the start, always dilute water, a pessimistic aperture or corrosion geometry, another buffer model, thinner copper, the mean sulphide in every hole.</li>
+            </ul>
+            <p>The settings on the left stay as they are. <em>Take it</em>, beside a run, makes its settings the case. A plan can have a thousand runs; <em>Stop</em> ends it and keeps what is done.</p>
 
-          <h3 id="help-sulphide">Sulphide</h3>
-          <p>HSForsmark and HSLaxemar are the workbook’s tables to the digit; HSTest is the ten-value table of
-            the code test. The generated distribution replaces the workbook’s one-point HSGeneric: a shifted
-            lognormal by mean, standard deviation and shift (the 2.4 port’s <code>_gen_hs_generic</code>), or
-            a log10-normal by μ and σ (the @Risk workbook’s <code>10^RiskNormal(−5.79757, 0.63849)</code>),
-            drawn as midpoint quantiles so that the same parameters always give the same table. A custom list
-            is any text with numbers in it.</p>
+            <h4 id="help-out">Files, pictures and paper</h4>
+            <p><em>Export</em> on each tab saves what is on it: tables as CSV with the numbers in full, charts as pictures (PNG) or drawings (SVG), in light colours whatever those of the page are. <em>All results</em> is one Excel file:</p>
+            <table class="ec-ref">
+              <caption class="ec-off">The sheets of the Excel file</caption>
+              <tbody>
+                <tr><td>Case Settings</td><td>The data, the sulphide and every parameter, with its default and its names in the workbook and the Python port.</td></tr>
+                <tr><td>Key Outputs</td><td>The key outputs, with least, mean and most, and each realisation.</td></tr>
+                <tr><td>Failure Data, FreshWater Times</td><td>The failure table and the dilute-water times laid out as the Python port does it, so that what reads its files reads this one.</td></tr>
+                <tr><td>Positions, Against Time</td><td>The steps from all positions to the failures, what each criterion rejects, and the numbers against time.</td></tr>
+                <tr><td>Failure Times</td><td>The failure table in full.</td></tr>
+                <tr><td>Calc r1, r2, …</td><td>Every hole of each realisation.</td></tr>
+                <tr><td>HSData</td><td>The sulphide values.</td></tr>
+              </tbody>
+            </table>
+            <p><em>Print…</em> prints the tab that is open, or saves it as a PDF, under a heading with the case, the data and what the tab is set to.</p>
 
-          <h3>Checking it</h3>
-          <p>The code documentation comes with a hydro test file built to be checked by hand (TestCaseHydro_2_0,
-            SKBdoc 1895160). It is SKB’s and not part of this page: open your copy here with the SR-Site settings
-            (OldKTH, 25 % dilute, HSTest), and the failure table and the key outputs are the ones SKBdoc 1895157
-            documents. When the page was built it was also checked against the PSAR base case, where the PSAR
-            defaults give 612 rejected holes, 41 advective positions at one million years, three at 100,000,
-            four failure times, a corrected mean of 0.0827632 and an earliest failure at 189,441.71 years — the
-            numbers cached in the workbook itself — and against the Python port’s failure tables in six
-            configurations. <code>erosion_corrosion/tests/test-model.js</code> exercises the test case
-            and the TR-16-11 rates read off that report’s figures 4-5 and 4-7 (given a local copy of the test
-            file), the closed forms, single holes through every model and option, the readers for every
-            file format, and that the bars of the failure histogram add up to the key outputs however long
-            the sulphide table is.</p>
-          <p>Two places where the sources differ from each other, and what this page does: the workbook’s VBA
-            Lambert W stops at a residual of 10<sup>−3</sup> while the Python port uses SciPy’s — this page
-            solves to machine precision, which matters only with “force rRSS” off; and the Python port’s
-            HSForsmark table is rounded to six digits, so its failure times sit about 10<sup>−6</sup> from the
-            workbook’s — this page carries the workbook’s digits. The count “failed canisters at the highest
-            sulphide concentration” follows the workbook (holes with at least one failing value), which the
-            Python port matches with the default filters on.</p>
+            <h4 id="help-keys">Keys and the window</h4>
+            <table class="ec-ref">
+              <caption class="ec-off">Keys</caption>
+              <tbody>
+                <tr><td>Cmd+Enter, Ctrl+Enter</td><td>Run; on Variations, make its runs</td></tr>
+                <tr><td>Cmd+Z, Ctrl+Z</td><td>Undo the last change of the case</td></tr>
+                <tr><td>Shift+Cmd+Z, Ctrl+Y</td><td>Do it again</td></tr>
+                <tr><td>← and →, Home, End</td><td>The next tab, the first and the last, when one of them has the keyboard; the width of the settings, on the line between them and the results</td></tr>
+              </tbody>
+            </table>
+            <p>The line between the settings and the results can be dragged; a double-click on it gives the usual width. The four corners at the right end of the tabs give the page the whole window, and the same button gives the site’s header and footer back. On a phone the settings are a tab of their own, the first.</p>
 
-          <h3 id="help-params">Parameters</h3>
-          <p>Every setting and parameter, with its default (the PSAR workbook’s), its name in the workbook and
-            its attribute in the Python port. A changed value is marked in the panel and listed on the Summary
-            tab; <em>Save case</em> writes them all to a JSON file that <em>Open case…</em> reads back, and the
-            Excel export puts them on its first sheet.</p>
-          <div id="ecParamRef"></div>
+            <h3 id="help-holes">What happens to each hole</h3>
+            <figure class="ec-figure">
+              <div class="ec-figure-pair">
+                <div>
+                  <p>Until <i>t</i><sub>adv</sub>: the water takes the clay</p>
+                  <svg viewBox="0 0 330 196" role="img" aria-label="A deposition hole under a tunnel, with a copper canister in a buffer of clay. A fracture with flowing water crosses the hole.">
+                    <defs><marker id="ecFigTip" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="water-fill" d="M0 .8 7 4 0 7.2z"/></marker></defs>
+                    <path class="rock" d="M0 0h330v196H0z"/>
+                    <path class="fill" d="M0 0h330v26H0z"/>
+                    <path class="clay" d="M112 26h96v160h-96z"/>
+                    <path class="clay" d="M112 112l-20 4 20 4zM208 112l20 4-20 4z"/>
+                    <path class="copper" d="M135 64h50v108h-50z"/>
+                    <path class="water" d="M8 116h78" marker-end="url(#ecFigTip)"/>
+                    <path class="water" d="M234 116h86" marker-end="url(#ecFigTip)"/>
+                    <text x="8" y="18">tunnel, backfilled</text>
+                    <text x="8" y="106">fracture</text>
+                    <text x="8" y="135">aperture <tspan class="var">δ</tspan></text>
+                    <text x="8" y="151">Darcy flux <tspan class="var">U</tspan><tspan class="sub" dy="3">0</tspan></text>
+                    <text x="228" y="58">buffer</text><path class="lead" d="M225 54h-24"/>
+                    <text x="228" y="160">copper canister</text><path class="lead" d="M225 156h-46"/>
+                  </svg>
+                </div>
+                <div>
+                  <p>After it: sulphide reaches the copper</p>
+                  <svg viewBox="0 0 330 196" role="img" aria-label="The same hole when the buffer has been lost where the fracture crosses it. The water flows through the hollow and corrodes the canister there.">
+                    <path class="rock" d="M0 0h330v196H0z"/>
+                    <path class="fill" d="M0 0h330v26H0z"/>
+                    <path class="clay" d="M112 26h96v160h-96z"/>
+                    <path class="hollow" d="M112 95h96v42h-96z"/>
+                    <path class="copper" d="M135 64h50v108h-50z"/>
+                    <path class="corroded" d="M135 95q9 21 0 42zM185 95q-9 21 0 42z"/>
+                    <path class="water" d="M8 116h118" marker-end="url(#ecFigTip)"/>
+                    <path class="water" d="M194 116h126" marker-end="url(#ecFigTip)"/>
+                    <text x="8" y="106">flow <tspan class="var">q</tspan></text>
+                    <text x="8" y="135">sulphide [HS⁻]</text>
+                    <text x="228" y="80">lost over <tspan class="var">h</tspan><tspan class="sub" dy="3">corr</tspan></text><path class="lead" d="M225 77l-21 24"/>
+                    <text x="228" y="160"><tspan class="var">d</tspan><tspan class="sub" dy="3">can</tspan><tspan dy="-3"> of copper</tspan></text><path class="lead" d="M225 156l-43 -26"/>
+                  </svg>
+                </div>
+              </div>
+              <ol class="ec-figure-time">
+                <li><b>closure</b><span>buffer to lose / (loss rate · share of the time with dilute water)</span></li>
+                <li><b><i>t</i><sub>adv</sub></b><span>copper to corrode / (<i>Q</i><sub>eq</sub> · [HS⁻])</span></li>
+                <li><b><i>t</i><sub>fail</sub></b><span>corroded through</span></li>
+              </ol>
+              <figcaption>The two steps of a failure, not to scale. A hole that no flowing fracture crosses keeps its buffer, and its canister.</figcaption>
+            </figure>
+            <h4 id="help-rejection">1. Rejection</h4>
+            <p>Holes that would not be used are rejected by criteria on what could be observed during construction. One criterion is enough:</p>
+            <ul>
+              <li><strong>FPC</strong> is not 0: a fracture that crosses the full perimeter of the tunnel cuts the hole too, or a deformation zone does.</li>
+              <li><strong>EFPC</strong> is at least the number of consecutive holes, five: one fracture cuts them all.</li>
+              <li><strong>Fracture length</strong>, FLEN, is above its limit. A deformation zone has the length 1000 m in the hydro data, and the limit is 999 m.</li>
+              <li><strong>T/L</strong>: the transmissivity is above 10<sup>−6</sup> m²/s <em>and</em> FLEN is above 443 m.</li>
+              <li><strong>Darcy flux</strong> above a limit, or a place on a list of holes with high <strong>inflow</strong> to the open repository. Both are off in SR-Site and the PSAR.</li>
+            </ul>
+            <p>The transmissivity is not in the hydro data. It is worked out from the transport aperture <i>δ</i> by Doe’s relation, <i>T</i> = (<i>δ</i>/0.5)² (TR-09-20, equation 3-2), or by the cubic law, <i>T</i> = (<i>δ</i>/<i>a</i>)³.</p>
+            <p>A rejected hole takes no part in what follows, and its canister goes into one that is accepted: the corrected outputs are scaled by <i>N</i><sub>canisters</sub>/(<i>N</i><sub>tot</sub> − <i>N</i><sub>rejected</sub>), 6000 canisters unless the parameter says otherwise. The Summary shows for each criterion how many holes it holds for, how many only it rejects, and how many of those could have failed.</p>
 
-          <h3>References</h3>
-          <table class="ec-ref">
-            <tbody>
-              <tr><td>SKBdoc 1895157</td><td>Hedin A, 2020. Documentation of the code for erosion, sedimentation and corrosion calculations in the PSAR. The model, the workbook’s structure and the test case.</td></tr>
-              <tr><td>SKBdoc 1895159, 1895160</td><td>ErosionCorrosionModel_2_0.xlsm and TestCaseHydro_2_0.xlsx.</td></tr>
-              <tr><td>SKBdoc 1927770, 1939004</td><td>Models, input data and results for the analytical erosion, sedimentation and corrosion calculations of the PSAR; the case files.</td></tr>
-              <tr><td>TR-21-01</td><td>Post-closure safety for the final repository for spent nuclear fuel at Forsmark — PSAR version. Sections 10.3.11, 10.4.9, 12.2.2, 12.6.2 and 14.3.2 use these results.</td></tr>
-              <tr><td>TR-10-66</td><td>Corrosion calculations report for the safety assessment SR-Site. The corrosion models and the SR-Site erosion model.</td></tr>
-              <tr><td>TR-16-11</td><td>Neretnieks I, Moreno L, Liu L, 2017. Clay erosion — impact of flocculation and gravitation. The PSAR erosion and sedimentation models.</td></tr>
-              <tr><td>TR-09-35, TR-10-64</td><td>The buffer erosion rate expression of SR-Site and its fit.</td></tr>
-              <tr><td>TR-06-33, TR-10-42</td><td>Qeq for an eroded buffer, and which expression to use where.</td></tr>
-              <tr><td>TR-11-01</td><td>Long-term safety for the final repository at Forsmark (SR-Site). Rejection criteria (5.2.3), buffer loss for advection (10.3.9), dilute time (10.3.11), pessimistic aperture (12.2.2).</td></tr>
-              <tr><td>R-09-20, R-09-19</td><td>Groundwater flow modelling of periods with temperate climate conditions — Forsmark; the hydro data columns (appendix B) and the inflow criteria.</td></tr>
-              <tr><td>P-23-03, P-25-05</td><td>Amphos21 buffer erosion expressions carried by the Python ports.</td></tr>
-            </tbody>
-          </table>
+            <h4 id="help-flow">2. Flow at the hole</h4>
+            <p>The hydro model gives the Darcy flux <i>U</i><sub>0</sub> in the fracture that crosses the hole. The velocity of the water in it is</p>
+            <p class="ec-eq"><i>v</i> = <i>U</i><sub>0</sub>·<i>w</i>/<i>δ</i></p>
+            <p>with <i>w</i> = 5 m, the height by which the flow in the fracture was turned into a Darcy flux, so that using it again gives the flow back (R-09-20, equations 3-8 and D-7). A DarcyTools table has the velocity itself, and it is used as it is. The flow through the hole once the buffer has gone is</p>
+            <p class="ec-eq"><i>q</i> = <i>f</i><sub>conc</sub>·<i>U</i><sub>0</sub>·<i>w</i>·2<i>r</i><sub>h</sub></p>
+            <p>since the hollow draws more water, <i>f</i><sub>conc</sub> = 2, than the fracture alone. What carries sulphide to the copper is the equivalent flow rate <i>Q</i><sub>eq</sub>, the smaller of <i>q</i> and</p>
+            <p class="ec-eq">1.13·√(<i>q</i>·<i>D</i><sub>w</sub>·<i>V</i><sub>zone</sub>)/<i>d</i><sub>buffer</sub>, &nbsp; <i>V</i><sub>zone</sub> = <i>d</i><sub>buffer</sub>·π(<i>r</i><sub>h</sub>² − <i>r</i><sub>can</sub>²)/2</p>
+            <p>(TR-06-33, chapter 6; TR-10-42, appendix), with <i>V</i><sub>zone</sub> the volume of the eroded half of the buffer. The two are the same at <i>q</i><sub>lim</sub>, 0.0885 m³/yr with the default geometry: under it all the sulphide of the passing water reaches the copper, over it a part.</p>
+
+            <h4 id="help-advective">3. Time to advective conditions</h4>
+            <p>The buffer lets the water through, or is advective, once <i>m</i><sub>buffadv</sub> = 1200 kg of it has been lost:</p>
+            <p class="ec-eq"><i>t</i><sub>adv</sub> = <i>m</i><sub>buffadv</sub>/(loss rate·<i>f</i><sub>tdilute</sub>)</p>
+            <p>where <i>f</i><sub>tdilute</sub> is the share of the time when the water is dilute enough to erode clay, 0.25 in SR-Site and 0.5 in the PSAR. The loss rate is that of the model that is chosen:</p>
+            <table class="ec-ref">
+              <caption class="ec-off">The erosion models</caption>
+              <tbody>
+                <tr><td><code>OldKTH</code></td><td>SR-Site: <i>A</i><sub>ero</sub>·<i>δ</i>·<i>v</i><sup>0.41</sup>, with <i>A</i><sub>ero</sub> = 27.2 kg/(m·yr) and <i>v</i> in m/yr (TR-10-66, section 4.3.1; TR-09-35).</td></tr>
+                <tr><td><code>NewKTH</code></td><td>PSAR: 4<i>ρ</i><sub>s</sub><i>δ</i><i>φ</i><sub>R</sub>·√(<i>D</i><sub>R</sub>·<i>r</i><sub>RSS</sub>·<i>v</i>) (TR-16-11, chapter 4). <i>D</i><sub>R</sub>(<i>c</i>) is a cubic fit in log <i>c</i>, the concentration of cations; the effective one is (<i>f</i><sub>temp</sub>√<i>D</i><sub>R</sub>(<i>c</i><sub>temp</sub>) + <i>f</i><sub>glac</sub>√<i>D</i><sub>R</sub>(<i>c</i><sub>glac</sub>))². <i>r</i><sub>RSS</sub>, where the clay is lost to the water, is put 5 cm outside the hole (TR-21-03), as in the PSAR, or worked out as <i>r</i><sub>h</sub>·(<i>G</i>/2 / W(<i>G</i>/2))², with <i>G</i>/2 = ½·<i>D</i><sub>i</sub>π(<i>φ</i><sub>i</sub> − <i>φ</i><sub>R</sub>)/(2<i>φ</i><sub>R</sub>√(<i>D</i><sub>R</sub><i>r</i><sub>h</sub><i>v</i>)) and W the Lambert function.</td></tr>
+                <tr><td><code>Sediment</code></td><td>TR-16-11: the smaller of the rate at which clay is lost at the rim, <i>J</i><sub>exp</sub>·<i>δ</i>·2π<i>r</i><sub>RSS,sed</sub>·sin <i>α</i>, and the rate at which the lost clay can sink in the fracture, <i>δ</i>³/(12<i>μ</i>)·(<i>ρ</i><sub>agg</sub> − <i>ρ</i><sub>w</sub>)<i>g</i>·<i>φ</i><sub>R</sub><i>ρ</i><sub>s</sub>·2<i>r</i><sub>RSS,sed</sub>.</td></tr>
+                <tr><td><code>Ero+Sed</code></td><td>The rates of <code>NewKTH</code> and <code>Sediment</code> added.</td></tr>
+                <tr><td><code>Amphos2023</code>, <code>Amphos2025</code></td><td>Power laws of Amphos21 (P-23-03, equation 5-1; P-25-05, equation 7, weighted over temperate and glacial water), as the Python ports have them.</td></tr>
+              </tbody>
+            </table>
+            <p>A hole without a flowing fracture never becomes advective, nor does a rejected one. With <em>Initial advection</em> there is no buffer from the start, and <i>t</i><sub>adv</sub> is 0 in every accepted hole with a flowing fracture.</p>
+
+            <h4 id="help-corrosion">4. Corrosion and the failure table</h4>
+            <p>Then sulphide corrodes the copper, over the area <i>A</i><sub>corr</sub> = π<i>r</i><sub>can</sub>·<i>h</i><sub>corr</sub> (TR-10-66, sections 4.3.2 and 4.3.3). The time to get through the thickness <i>d</i><sub>can</sub> = 47 mm is</p>
+            <p class="ec-eq"><i>t</i><sub>corr</sub> = CorrHoleFact/(<i>Q</i><sub>eq</sub>·[HS⁻]), &nbsp; CorrHoleFact = <i>d</i><sub>can</sub>·<i>A</i><sub>corr</sub>·<i>ρ</i><sub>Cu</sub>/(<i>f</i><sub>HS</sub>·<i>M</i><sub>Cu</sub>)</p>
+            <p>where CorrHoleFact is the sulphide, in kmol, that uses up the copper of that area. The canister fails at <i>t</i><sub>fail</sub> = <i>t</i><sub>adv</sub> + <i>t</i><sub>corr</sub>.</p>
+            <p>Which sulphide concentration a hole meets is not known, so each one is tried with every value of the sulphide distribution. HSmin is the concentration that fails it exactly at the assessment time; every value above that is a row of the failure table, with the <i>F</i>, <i>t</i><sub>w</sub> and <i>q</i> of the hole beside it. A hole that fails for <i>m</i> of <i>n</i> values has <i>m</i> rows, and a chance of <i>m</i>/<i>n</i> of failing. So</p>
+            <ul>
+              <li>the <strong>mean number of failed canisters</strong> is the rows of the table over the number of sulphide values;</li>
+              <li>the <strong>corrected</strong> mean is that, scaled to the number of canisters as above;</li>
+              <li>the number at the <strong>highest sulphide</strong> is the holes with a row at all: how many would fail if every one of them met the highest value.</li>
+            </ul>
+            <p>A hole whose particle never reached the surface in the hydro model (OKFLAG is not 0) is left out of the table, since there is no path to take its <i>F</i> and <i>t</i><sub>w</sub> from, but it counts among the accepted ones. <em>OKFLAG filtering</em> turns that off.</p>
+            <p>The time for dilute water to get from the surface to a hole, tFreshWater, is worked out beside this and affects nothing (R-09-20, section F.2.2):</p>
+            <p class="ec-eq"><i>t</i><sub>fresh</sub> = <i>t</i><sub>w</sub>/<i>ff</i> + ((<i>F</i>/<i>cf</i>)/<i>ff</i>)²·<i>D</i><sub>e</sub><i>ε</i><sub>p</sub>/(4·erfInv²)</p>
+
+            <h4 id="help-plots">The distributions</h4>
+            <p>The Distributions tab has the workbook’s plots, with its reference lines, and some more: the time to advective conditions, the failure time at the highest sulphide, the buffer loss rate, and the rate of corrosion through an eroded buffer and through an intact one at a fixed sulphide concentration; the hydro model’s own <i>Q</i><sub>eq</sub>, the velocity, the gradient, the aperture, the travel time and the transport resistance; and the sulphide. The intact buffer and <i>Q</i><sub>eq</sub> are shown with and without the addition for a zone of the rock that has spalled from the heat (TR-10-66, equations 4-9 to 4-12 and 4-19a).</p>
+            <p>A curve gives the share of all the holes that are at or below each value. What a hole without a value counts as depends on what it is:</p>
+            <ul>
+              <li>of a flow, a rate, a gradient or an aperture it has 0, which is below every value: the curve starts at the share of those holes. So, as in the workbook, does a hole in a deformation zone (FPC = 2). A dashed curve is the same after rejection, where the rejected holes have 0 as well;</li>
+              <li>of the time to advective conditions and the failure time it has none because it never comes to that: the curve starts at 0 and ends at the share of the holes that do;</li>
+              <li>of the travel time and the transport resistance it is not known, and the hole is left out: the shares are of those that have one.</li>
+            </ul>
+
+            <h4 id="help-histogram">The histogram</h4>
+            <p>Each row of the failure table adds 1/<i>n</i> of a canister to the bar at its failure time, scaled as the corrected mean is, so the bars add up to that. A longer sulphide table gives a canister more rows, not taller bars. With several realisations a bar is the mean over them. The rows themselves can be counted instead, those of all the realisations together.</p>
+            <p>The colours can split the bars in four ways, and the legend gives each colour’s share of them:</p>
+            <ul>
+              <li>by the <strong>decade</strong> of the sulphide value behind each row;</li>
+              <li>in <strong>equal shares</strong>: the values that fail a canister, highest first, in two to five groups that each give the same share of the failures. A group cannot split a value, so where single values give more than their share there are fewer groups;</li>
+              <li>by <strong>percentiles</strong> of the sulphide table: how probable the values are that give the failures. A value’s percentile is the share of the table below it, so the highest of <i>n</i> values is at 100·(<i>n</i> − 1)/<i>n</i>, and a short table leaves the highest groups empty;</li>
+              <li>by <strong>canister</strong>: the eight that contribute most, and the rest together.</li>
+            </ul>
+            <p>Under the bars each canister is a curve of its failure time against the sulphide concentration, from the highest value of the table down to its HSmin, where it meets the assessment time. At high concentrations the curve turns up towards <i>t</i><sub>adv</sub>, since the buffer has to go first. Beside the curves is the share of the sulphide table at or above each concentration, with a dot for each canister at its HSmin: the share there is its chance of failing, and those chances add up to the mean number of failed canisters.</p>
+
+            <h3 id="help-hydro">Hydro data</h3>
+            <p>A file is known by what is in it, not by its name. Every table becomes a realisation: with the ten of the PSAR loaded, the key outputs are given with least, mean and most, and the failure table says which realisation a row is of. A file that is no hydro table is not used; if it could be a list of holes or of sulphide values, the page asks.</p>
+            <h4 id="help-connectflow">ConnectFlow tables</h4>
+            <p>As the deliveries of SR-Site and the PSAR have them (<code>*_pline_merged</code>): a CSV file with a line of headings and a line for each hole, or the PTB file it was made from. Columns are found by their names, in any order, and others are passed over:</p>
+            <table class="ec-ref">
+              <caption class="ec-off">The columns of a ConnectFlow table</caption>
+              <tbody>
+                <tr><td><code>POINT</code> or <code>NPOINT</code></td><td>the ID of the hole</td></tr>
+                <tr><td><code>U0</code>, <code>TRAPP</code></td><td>Darcy flux (m/yr) and transport aperture (m); without these two it is no hydro table</td></tr>
+                <tr><td><code>TW</code>, <code>F</code>, <code>OKFLAG</code></td><td>travel time (yr), transport resistance (yr/m), and 0 where the particle reached the surface</td></tr>
+                <tr><td><code>FPC</code>, <code>EFPC</code>, <code>FLEN</code></td><td>for the rejection: see above. FLEN is the length of the largest fracture through the hole (m)</td></tr>
+                <tr><td><code>QEQ</code></td><td>the equivalent flow rate with an intact buffer (m³/yr), for its distribution only</td></tr>
+                <tr><td><code>XS</code>, <code>YS</code>, <code>ZS</code></td><td>where the hole is (m), for the map</td></tr>
+              </tbody>
+            </table>
+            <p>Commas, semicolons or tabs may part the columns, and a decimal comma is understood. What stands above the headings, such as a title, does no harm. What is lost with a column that is not there, and what in a file could not be read, stands under the list of files.</p>
+            <h4 id="help-darcytools">DarcyTools tables</h4>
+            <p>Tables of performance measures, with a <code>Name</code> column and several particles, a line each, for every hole. A unit in the heading is understood, also where <i>Q</i><sub>eq</sub> is in litres a year.</p>
+            <ul>
+              <li><strong>With apertures.</strong> <code>Aperture</code> and <code>Utot</code> are the aperture and the velocity. In the columns of T and F an F means that the hole fails the criterion: <code>Collected</code> gives OKFLAG 1, <code>ZFMC</code> FPC 2, <code>FPC</code> FPC 1, and <code>EFPC-5</code> EFPC 5.</li>
+              <li><strong>Without.</strong> In an older kind the aperture is 8·porosity/(fractures in contact), <i>U</i><sub>0</sub> is <code>U</code>·8/<i>w</i>, and <code>iFPC</code> and <code>iEFPC</code> are used as they stand.</li>
+              <li><strong>Near field.</strong> These have no travel time and no transport resistance. All is worked out but for those two, which are left empty in the failure table.</li>
+            </ul>
+            <p><em>Particle of a hole</em> says which particle the <i>F</i>, the <i>t</i><sub>w</sub> and the OKFLAG are taken from: the first in the file, as the Python port does, the first that reached the surface, the one with the lowest <i>F</i>, or the median or the mean of those that got there. With the first, a hole is left out when that one particle was lost, though another found a way.</p>
+            <p>No such table has a fracture length, so the length and T/L criteria reject nothing. It lists only the holes with particles, and the corrected mean counts all: the table is filled up with empty holes to the number that stands above it in the file, or to the one given as <em>Holes in the layout</em>.</p>
+            <h4 id="help-excel">Excel and zip files</h4>
+            <p>In an Excel file every sheet with such a table is a realisation, whether it is ConnectFlow’s or DarcyTools’, and so is every table in a zip file. One with the results of a run goes to the Compare tab: see <a href="#help-results">Results of other runs</a>. An old <code>.xls</code> has to be saved as <code>.xlsx</code> or CSV first. <em>Save as CSV</em>, under <em>More</em>, saves what was read, a file for each realisation, in the form of a ConnectFlow table.</p>
+            <h4 id="help-inflow">A list of holes to reject</h4>
+            <p>For <em>High inflow filtering</em>: a text file with an ID on each line, or several with commas or spaces between them. A line of an ID and 0 or 1 says whether the hole is rejected. The list is a part of the case and is saved with it.</p>
+
+            <h3 id="help-sulphide">Sulphide</h3>
+            <p>HSForsmark and HSLaxemar are the tables of the workbook, to its digits, and HSTest the ten values of its code test. HSForsmark is 40 analyses of groundwater from Forsmark and 6 below the detection limit, put at 10<sup>−6.9</sup> M.</p>
+            <p>A generated distribution is a lognormal: either by its mean, its standard deviation and a shift that is added to every value, as in version 2.4 of the Python port, or by the mean <i>μ</i> and the standard deviation <i>σ</i> of log<sub>10</sub>[HS⁻], as in the @Risk workbook. It is drawn at the middles of <i>n</i> equal shares, so the same parameters always give the same values.</p>
+            <p><em>Open values…</em> reads the columns of a CSV, text or Excel file: each column of positive numbers is a series, called by its heading. A unit in the heading is understood; without one the page asks. An own list is typed or pasted, with its unit beside it. Text and numbers that are not above 0, such as “&lt;0.02”, are left out and counted.</p>
+            <p>The high end of the distribution decides the result, since only the values above HSmin fail a hole. The histogram shows which they are.</p>
+
+            <h3 id="help-checking">Checking it</h3>
+            <p>The documentation of the code comes with a hydro table made to be checked by hand, TestCaseHydro_2_0 (SKBdoc 1895160). It is SKB’s and not a part of this page. Open a copy of it here with the SR-Site settings and the sulphide HSTest, and the failure table and the key outputs are those of SKBdoc 1895157.</p>
+            <p>The PSAR base case with the PSAR settings gives 612 rejected holes, 41 advective positions at one million years and three at 100,000, four failure times, a corrected mean of 0.0827632, and an earliest failure at 189,441.71 years: the numbers that are stored in the workbook. They agree with the failure tables of the Python port as well. A run of either program can be held against this page in the same way: see <a href="#help-results">Results of other runs</a>.</p>
+            <p>Where the sources differ from each other:</p>
+            <ul>
+              <li>The workbook’s own Lambert function stops at a residual of 10<sup>−3</sup>, and the Python port uses SciPy’s. This page solves it to the last digit. It matters only when <i>r</i><sub>RSS</sub> is worked out.</li>
+              <li>The Python port’s HSForsmark is rounded to six digits, which moves its failure times by about a millionth from those of the workbook and of this page.</li>
+              <li>The number of failed canisters at the highest sulphide is counted as in the workbook, the holes with at least one value that fails them. The Python port gives the same as long as the usual filters are on.</li>
+            </ul>
+
+            <h3 id="help-params">Parameters</h3>
+            <p>Every setting, with its default, which is the PSAR’s, and its names in the workbook and in the Python port. The name of a setting leads to it.</p>
+            <div id="ecParamRef"></div>
+
+            <h3 id="help-refs">References</h3>
+            <table class="ec-ref">
+              <caption class="ec-off">References</caption>
+              <tbody>
+                <tr><td>SKBdoc 1895157</td><td>Hedin A, 2020. Documentation of the code for erosion, sedimentation and corrosion calculations in the PSAR. The model, the structure of the workbook and the test case.</td></tr>
+                <tr><td>SKBdoc 1895159, 1895160</td><td>ErosionCorrosionModel_2_0.xlsm and TestCaseHydro_2_0.xlsx.</td></tr>
+                <tr><td>SKBdoc 1927770, 1939004</td><td>Models, input data and results for the analytical erosion, sedimentation and corrosion calculations of the PSAR; the case files.</td></tr>
+                <tr><td>TR-21-01</td><td>Post-closure safety for the final repository for spent nuclear fuel at Forsmark, PSAR version. Sections 10.3.11, 10.4.9, 12.2.2, 12.6.2 and 14.3.2 use these results.</td></tr>
+                <tr><td>TR-10-66</td><td>Corrosion calculations report for the safety assessment SR-Site. The corrosion models and the erosion model of SR-Site.</td></tr>
+                <tr><td>TR-16-11</td><td>Neretnieks I, Moreno L, Liu L, 2017. Clay erosion – impact of flocculation and gravitation. The erosion and sedimentation models of the PSAR.</td></tr>
+                <tr><td>TR-09-35, TR-10-64</td><td>The expression for the erosion rate in SR-Site, and its fit.</td></tr>
+                <tr><td>TR-06-33, TR-10-42</td><td>Q<sub>eq</sub> for an eroded buffer, and which expression to use where.</td></tr>
+                <tr><td>TR-11-01</td><td>Long-term safety for the final repository for spent nuclear fuel at Forsmark (SR-Site). Rejection criteria (5.2.3), buffer loss for advection (10.3.9), dilute time (10.3.11), pessimistic aperture (12.2.2).</td></tr>
+                <tr><td>R-09-20, R-09-19</td><td>Groundwater flow modelling of periods with temperate climate conditions – Forsmark; the columns of the hydro data (appendix B) and the inflow criteria.</td></tr>
+                <tr><td>P-23-03, P-25-05</td><td>The buffer erosion expressions of Amphos21 in the Python ports.</td></tr>
+              </tbody>
+            </table>
+            <p class="ec-build" id="ecBuild"></p>
+          </article>
         </section>
       </main>
     </div>
   </div>
 
+  <div class="ec-message" id="ecMessage" role="status" aria-live="polite"></div>
   <footer></footer>
 
   <script src="./resources/js/kvot-errors.js?v=20260921"></script>
@@ -535,18 +770,62 @@
     KVOT.renderFooter();
   </script>
   <!--
-      ec-model     the calculation: parameters, per-hole columns, failure table, key outputs, plot series
-      ec-hsdata    the sulphide tables and the generated distributions
-      ec-hydro     the hydro-file readers (ConnectFlow CSV/PTB, Excel, DarcyTools)
-      xlsxwrite    the Excel writer (needs JSZip, loaded above)
-      kvot-info    the (i) next to each setting and its panel
-      ec-ui        this page
+      The rules, each a global of its own and tested under Node:
+        ec-text      numbers and units as they are typed, and as they are written
+        ec-tables    tables out of text and Excel files
+        ec-model     the calculation: parameters, per-hole columns, failure table, key outputs, plot series
+        ec-hydro     the hydro files (ConnectFlow CSV/PTB, Excel, DarcyTools)
+        ec-hsdata    the sulphide tables, generated distributions, values out of files
+        ec-example   the made-up layout
+        ec-case      a case: its shape, what looks like a slip, undo, files and links
+        ec-results   what is read off a run: tables, curves, one hole, the Excel sheets
+        ec-vary      many runs: the inputs varied
+      The page, one object, EC, that its parts share:
+        ec-ui-base        state, elements, tables, menus, messages, files out, colours
+        ec-ui-charts      what the charts share
+        ec-ui-input       the settings: parameters, sulphide
+        ec-ui-files       files in and out, the realisations, links
+        ec-ui-run         a change of the case, undo, the run
+        ec-ui-summary     Summary
+        ec-ui-failures    Failure times
+        ec-ui-histogram   Histogram
+        ec-ui-time        Against time
+        ec-ui-dist        Distributions
+        ec-ui-holes       Holes: the table, the map, one hole
+        ec-ui-compare     Compare
+        ec-ui-vary        Variations
+        ec-ui-topics      what the (i) buttons say (kvot-info.js shows it)
+        ec-ui-help        the Help's contents and search (rtm-help-find.js finds)
+        ec-ui             tabs, actions, keys, printing, the start
+      JSZip and xlsxwrite.js, for Excel and zip files, are fetched when they are first needed.
   -->
-  <script src="./erosion_corrosion/js/ec-model.js?v=20261019"></script>
-  <script src="./erosion_corrosion/js/ec-hsdata.js?v=20261123"></script>
-  <script src="./erosion_corrosion/js/ec-hydro.js?v=20260926"></script>
-  <script src="./resources/js/xlsxwrite.js?v=20260902"></script>
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
-  <script src="./erosion_corrosion/js/ec-ui.js?v=20261223e"></script>
+  <script src="./rtm/js/rtm-help-find.js?v=20261222"></script>
+  <script src="./erosion_corrosion/js/ec-text.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-tables.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-model.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-hydro.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-hsdata.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-example.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-case.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-results.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-vary.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-workbook.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-base.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-charts.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-input.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-files.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-run.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-summary.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-failures.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-histogram.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-time.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-dist.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-holes.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-compare.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-vary.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-topics.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui-help.js?v=20261224"></script>
+  <script src="./erosion_corrosion/js/ec-ui.js?v=20261224"></script>
 </body>
 </html>

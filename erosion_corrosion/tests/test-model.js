@@ -2,7 +2,7 @@
 /* ==========================================================================
    THE EROSION/CORROSION MODEL, AGAINST WHAT IT IS SUPPOSED TO REPRODUCE
 
-   Three independent references:
+   Two independent references:
 
    1. The code documentation, SKBdoc 1895157 section 5: a hydro test file
       (TestCaseHydro_2_0, SKBdoc 1895160) built so that the answers can be
@@ -29,6 +29,7 @@ const jsDir = path.join(__dirname, '..', 'js');
 const ECModel = require(path.join(jsDir, 'ec-model.js'));
 const ECHS = require(path.join(jsDir, 'ec-hsdata.js'));
 const ECHydro = require(path.join(jsDir, 'ec-hydro.js'));
+const ECExample = require(path.join(jsDir, 'ec-example.js'));
 
 const verbose = process.argv.includes('--verbose');
 let checks = 0;
@@ -71,7 +72,17 @@ console.log('\n--- special functions ---');
   // The workbook's own VBA gets W to 1e-3; ours must satisfy w·e^w = x exactly.
   for (const x of [0.01, 0.5, 2, 37, 1e4]) close(`w·e^w = x at x = ${x}`, W(x) * Math.exp(W(x)), x, 1e-14);
 
+  // Other values are mpmath's, to 17 digits, on both sides of where the first guess changes its form.
+  for (const [x, w] of [[-0.36787944117, -0.99999719976341102], [-0.36, -0.80608431597081762], [-0.31, -0.52298994962732035], [-0.29, -0.45885641348180203], [-0.1, -0.11183255915896297], [-1e-9, -1.0000000010000001e-9],
+    [1e-12, 9.9999999999899998e-13], [0.05, 0.047672308600129377], [0.3, 0.23675531078855931], [1.5, 0.72586135776622626], [20, 2.20500327802406], [500, 4.6728408851190404], [1e8, 15.668996715450962], [1e300, 684.24720862976085]]) {
+    close(`W(${x})`, W(x), w, x < -0.367 ? 1e-7 : 2e-14);   // next to the branch point it is as good as x itself
+  }
+  check('W(0) = 0', W(0) === 0);
+
   const N = ECModel.normInv;
+  for (const [q, x] of [[1e-12, -7.0344838253011319], [1e-6, -4.753424308822899], [0.024, -1.9773684281819467], [0.02425, -1.9729610513118848], [0.0243, -1.9720841590292885], [0.1, -1.2815515655446004], [0.3, -0.52440051270804082],
+    [0.6, 0.25334710313579974], [0.9, 1.2815515655446006], [0.97574, 1.9727855514678614], [0.97576, 1.9731366119445435], [0.999999, 4.7534243088170878]]) close(`Φ⁻¹(${q})`, N(q), x, 1.2e-9);
+  check('there is none of 0, of 1 or of what lies outside', [0, 1, -0.1, 1.1, NaN].every((q) => Number.isNaN(N(q))));
   check('Φ⁻¹(0.5) = 0', N(0.5) === 0, String(N(0.5)));
   close('Φ⁻¹(0.975) = 1.95996…', N(0.975), 1.959963984540054, 2e-9);
   close('Φ⁻¹(0.001)', N(0.001), -3.090232306167813, 2e-9);
@@ -111,6 +122,10 @@ console.log('\n--- derived constants ---');
   close('CorrRateBuffOnly (Info!C75)', k.corrRateBuffOnly, 1e-5 * 2 * 63.55 / 8920 * 1e-10 * 31536000 / 0.35, 1e-14);
   close('CorrosionFactor (Info!C65)', k.corrosionFactor, 1e-5 * 2 * 63.55 * 7 / (2 * Math.PI * 0.525 * 5 * 8920), 1e-14);
   check('hCorr pessimistic = dCan·π/2', ECModel.derived({ ...p, pessCorrGeo: true }).hCorr === 0.047 * Math.PI / 2);
+  // A fracture that slopes: sin(α) in FExp, and so in rRSS.
+  const k30 = ECModel.derived({ ...p, forceRrss: false, alphaDeg: 30 });
+  close('FExp for a fracture at 30°', k30.fExp, 2 * fExp, 1e-14);
+  close('and its rRSS_Sed', k30.rRssSed, 2 * fExp / ECModel.lambertW(2 * fExp / 0.875), 1e-13);
 }
 
 /* ======================================================================
@@ -129,6 +144,18 @@ console.log('\n--- catalogue ---');
   check('normalise refuses an unknown option', params.buffModel === 'NewKTH');
   check('normalise rounds integers', params.efpcNumber === 5);
   check('normalise reports unknown keys', unknown.length === 1 && unknown[0] === 'bogus');
+  const flags = (v) => ECModel.normalise({ averageFlow: v }).params.averageFlow;
+  check('on is true, "true", 1 and "1", and nothing else', [true, 'true', 1, '1'].every(flags) && ![false, 'false', 0, '0', 2, 'on', null].some(flags));
+  check('a decimal comma', ECModel.normalise({ dCan: '0,05', w: 'x' }).params.dCan === 0.05 && ECModel.normalise({ dCan: '0,05', w: 'x' }).params.w === 5);
+  // The PSAR base case, as the workbook and the Python ports have it. The cubic law's aperture is the later ports'.
+  const psar = { fpcFiltering: true, efpcFiltering: true, efpcNumber: 5, fracLenFiltering: true, fracLenFilteringLim: 999, transFiltering: true, transFilteringLim: 1e-6, minFlenT: 443.113462726379, transmissivityLaw: 'Doe', cubicRefAperture: 0.01,
+    okFlagFiltering: true, highDarcyFiltering: false, darcyFilterLim: 0.01, highFlowFiltering: false, buffModel: 'NewKTH', initialAdvection: false, mBuffAdv: 1200, fTDilute: 0.5, pessAperture: false, advConst: 27.210847987074, forceRrss: true, effectiveDR: true,
+    cIon: 0.1, fracTemp: 0.5, cIonTemp: 3, fracGlac: 0.5, cIonGlac: 0.1, dI: 1e-9, phiI: 0.574, phiR: 0.015, rhoS: 2700, jExp: 1000, alphaDeg: 90, muAgg: 1e-3, rhoAgg: 1017, rhoW: 1000, g: 9.81, tFailFiltering: true, tFailFilteringLim: 1e6, pessCorrGeo: false,
+    dCan: 0.047, rCan: 0.525, rDepHole: 0.875, dWater: 0.0315, w: 5, hCan: 5, flowConcFact: 2, fHS: 2, moMassCu: 63.55, rhoCu: 8920, averageFlow: false, averageFlowFactor: 1, fixedSulphideConc: 1e-5, bufferConcFact: 7, dSulphide: 1e-10, plugLength: 5.5 / 3.1,
+    wZone: 0.5, lZone: 8, dZone: 0.1, epsZone: 0.02, dP: 1e-11, dE: 1.26e-6, ep: 0.0037, erfInv: 0.088856, flowFactor: 1, channelingFactor: 1, nCanisters: 6000, secPerYear: 31536000 };
+  const d = ECModel.defaults();
+  const wrong = [...new Set([...Object.keys(d), ...Object.keys(psar)])].filter((q) => !(typeof d[q] === 'number' ? Math.abs(d[q] - psar[q]) <= 1e-14 * Math.abs(psar[q]) : d[q] === psar[q]));
+  check('every default is the PSAR base case\'s', wrong.length === 0, wrong.map((q) => `${q} = ${d[q]}`).join(', '));
 }
 
 /* ======================================================================
@@ -262,8 +289,16 @@ console.log('\n--- single holes ---');
   check('nHsPoints = 1', r.columns.nHsPoints[0] === 1);
   close('HSMin = CorrHoleFact/Qeq/(tLim − tAdv)', r.columns.hsMin[0], k.corrHoleFact / r.columns.qeqEb[0] / (1e6 - r.columns.tAdv[0]), 1e-14);
   check('gradient = v·δ/(T·SecpYr)', Math.abs(r.columns.gradient[0] - v * 1e-4 / ((1e-4 / 0.5) ** 2 * year)) < 1e-20);
+  const slow = ECModel.evaluate({ ...h, u0: h.u0.map((x) => x / 1e6) }, [1e-4], p).columns;
+  check('of a slow flow as well', slow.v[0] > 0 && slow.v[0] < 1e-3 && Math.abs(slow.gradient[0] * 1e6 / r.columns.gradient[0] - 1) < 1e-12, `${slow.v[0]} m/yr, ${slow.gradient[0]}`);
   close('Qeq_dz = SpallingFactor·sqrt(v·δ·min(16, FLEN))', r.columns.qeqDz[0], k.spallingFact * Math.sqrt(v * 1e-4 * 10), 1e-14);
   close('tFreshWater', r.columns.tFresh[0], 100 + (1e6) ** 2 * 1.26e-6 * 0.0037 / 0.088856 ** 2 / 4, 1e-14);
+
+  close('tFailMin = tAdv + tCorr at the highest sulphide', r.columns.tFailMin[0], r.columns.tAdv[0] + r.failures[0].tCorr, 1e-14);
+  close('Qeq_dz takes no more than 16 m of the fracture', ECModel.evaluate(one({ u0: 1e-3, trapp: 1e-4, flen: 40 }), [1e-4], p).columns.qeqDz[0], k.spallingFact * Math.sqrt(v * 1e-4 * 16), 1e-14);
+  close('tFreshWater with a flow factor and a channelling factor', ECModel.evaluate(h, [1e-3], { ...p, flowFactor: 2, channelingFactor: 5 }).columns.tFresh[0], 100 / 2 + (1e6 / 5 / 2) ** 2 * 1.26e-6 * 0.0037 / 0.088856 ** 2 / 4, 1e-14);
+  check('and none for a hole that is skipped', Number.isNaN(ECModel.evaluate(h, [1e-9], p).columns.tFresh[0]) && Number.isNaN(ECModel.evaluate(one({ u0: 1e-3, trapp: 1e-4, okflag: 1 }), [1e-3], p).columns.tFresh[0]));
+  close('a fracture at 30° loses half as much at the rim', ECModel.evaluate(h, [1e-4], { ...p, alphaDeg: 30 }).columns.nMaxLoss[0], 1000 * 1e-4 * 2 * Math.PI * 0.925 / 2, 1e-13);
 
   // The unforced rRSS goes through the Lambert W function.
   const r2 = ECModel.evaluate(h, [1e-4], { ...p, forceRrss: false });
@@ -325,13 +360,156 @@ console.log('\n--- single holes ---');
   check('the sulphide table must have positive values', (() => { try { ECModel.evaluate(h, [0, -1], p); return false; } catch (e) { return /positive/.test(e.message); } })());
   // The reasons string
   check('rejectReasons names the bits', ECModel.rejectReasons(ECModel.REJECT.FPC | ECModel.REJECT.TL).join(',') === 'FPC,T/L');
+  check('all six of them', ECModel.rejectReasons(63).join(',') === 'FPC,EFPC,fracture length,T/L,Darcy flux,inflow' && Object.values(ECModel.REJECT).join() === '1,2,4,8,16,32');
 }
 
 /* ======================================================================
-   8. Several realisations, distributions, the time history
+   7a. A few holes together: limits, edges, the key outputs
+   ====================================================================== */
+console.log('\n--- a few holes ---');
+{
+  const table = (rows) => {
+    const h = { name: 'few', format: 'test', n: rows.length, id: rows.map((r, i) => i + 1), warnings: [], meta: {} };
+    for (const c of ECHydro.COLUMNS) h[c] = Float64Array.from(rows, (r) => r[c] ?? 0);
+    return h;
+  };
+  const p = ECModel.defaults();
+  const all = { ...p, highDarcyFiltering: true };
+  const bits = (rows, set = all) => Array.from(ECModel.evaluate(table(rows), [1e-4], set).columns.rejectBits).join();
+  // At a limit a hole passes: T is (δ/0.5)², and 5e-4 m gives 1e-6 m²/s.
+  check('at a limit itself a hole passes, beyond it not', bits([{ u0: 0.01, trapp: 5e-4, flen: 999 }, { u0: 0.0101, trapp: 5e-4, flen: 999 }, { u0: 1e-3, trapp: 5.01e-4, flen: 999 }, { u0: 1e-3, trapp: 5e-4, flen: 999.1 }, { u0: 1e-3, trapp: 1e-3, flen: 250 * Math.sqrt(Math.PI) }]) === '0,16,8,4,0',
+    bits([{ u0: 0.01, trapp: 5e-4, flen: 999 }, { u0: 0.0101, trapp: 5e-4, flen: 999 }, { u0: 1e-3, trapp: 5.01e-4, flen: 999 }, { u0: 1e-3, trapp: 5e-4, flen: 999.1 }, { u0: 1e-3, trapp: 1e-3, flen: 250 * Math.sqrt(Math.PI) }]));
+  check('EFPC: at the number of holes and over it', bits([{ efpc: 4 }, { efpc: 5 }, { efpc: 6 }]) === '0,2,2');
+  check('FPC: any that is not 0', bits([{ fpc: 0 }, { fpc: 1 }, { fpc: 2 }]) === '0,1,1');
+  check('nothing flows where there is no aperture, or no flow', (() => { const c = ECModel.evaluate(table([{ u0: 1 }, { trapp: 1e-4 }]), [1e-4], p).columns; return [c.v, c.gradient, c.qEb, c.qeqEb, c.nErosion, c.aErosion23, c.aErosion25, c.rErosion].every((a) => a[0] === 0 && a[1] === 0) && c.tAdv[0] === 1e99 && c.tAdv[1] === 1e99; })());
+
+  // An edge position: not rejected itself, two rows from a hole that the same large fracture rejects.
+  const large = { flen: 60, trapp: 1e-4, u0: 0.1 };
+  const edges = (rows) => Array.from(ECModel.evaluate(table(rows), [1e-4], p).columns.edge).join('');
+  check('two rows below it, and two rows above it', edges([{ ...large, efpc: 5 }, large, large, large]) === '0010' && edges([large, large, { ...large, efpc: 5 }]) === '100', `${edges([{ ...large, efpc: 5 }, large, large, large])} ${edges([large, large, { ...large, efpc: 5 }])}`);
+  check('not one that is rejected as well, and not by one that is not', edges([{ ...large, efpc: 5 }, large, { ...large, efpc: 5 }]) === '000' && edges([{ ...large, efpc: 4 }, large, { ...large, efpc: 4 }]) === '000');
+  check('not on another fracture', edges([{ ...large, efpc: 5 }, large, { ...large, flen: 61 }]) === '000' && edges([{ ...large, efpc: 5 }, large, { ...large, trapp: 2e-4 }]) === '000');
+
+  // The key outputs, from the numbers of each hole.
+  const rows = [{ u0: 0.0123, trapp: 1.2e-4, tw: 5, f: 7, flen: 12 }, { u0: 0.5, trapp: 5e-4, flen: 20 }, { u0: 0.5, trapp: 5e-4, flen: 20, okflag: 1 }, { u0: 0.1, trapp: 1e-4, fpc: 1 }, {}, { u0: 1e-3, trapp: 1e-5 }, { u0: 0.6, trapp: 5e-4, flen: 20, efpc: 1 }, { flen: 20, trapp: 5e-4, efpc: 5 }, {}, { flen: 20, trapp: 5e-4, u0: 0.55 }];
+  const hs = [1.2e-4, 1e-5, 3e-6];
+  const r = ECModel.evaluate(table(rows), hs, p);
+  const k = ECModel.derived(p);
+  // Every time here once more, in the plainest way: per accepted hole with a flow, per value.
+  const times = []; const lost = [];
+  rows.forEach((q, i) => {
+    if (q.fpc || q.efpc === 5 || !q.u0) return;
+    const vel = q.u0 * 5 / q.trapp / 31536000;
+    const tAdv = 1200 / (2700 * q.trapp * 0.015 * 4 * Math.sqrt(k.dR * 0.925 * vel) * 31536000 * 0.5);
+    lost.push(tAdv);
+    const flow = 2 * q.u0 * 5 * 2 * 0.875;
+    const qeq = Math.min(flow, 1.13 * Math.sqrt(flow * 0.0315 * k.vZone) / 0.35);
+    if (!q.okflag) for (const x of hs) { const t = tAdv + k.corrHoleFact / (qeq * x); if (t < 1e6) times.push({ i, t }); }
+  });
+  const key = r.key;
+  check('counts of holes', key.nTot === 10 && key.nReject === 2 && key.nAccepted === 8 && key.nSkip === 10 - new Set(times.map((x) => x.i)).size, JSON.stringify([key.nTot, key.nReject, key.nAccepted, key.nSkip]));
+  close('mean of the sulphide', key.hsMean, (1.2e-4 + 1e-5 + 3e-6) / 3, 1e-15);
+  check('rows, and holes with one at least', key.nFailRows === times.length && key.nFailedHighestHs === new Set(times.map((x) => x.i)).size && times.length > 5, `${key.nFailRows} ${key.nFailedHighestHs}`);
+  close('mean number', key.meanFailed, times.length / 3, 1e-15);
+  close('corrected', key.meanFailedCorrected, times.length / 3 * 6000 / 8, 1e-15);
+  close('by 100,000 years', key.meanFailed1e5Corrected, times.filter((x) => x.t <= 1e5).length / 3 * 6000 / 8, 1e-15);
+  check('  some of them and not all', times.filter((x) => x.t <= 1e5).length > 0 && times.filter((x) => x.t <= 1e5).length < times.length);
+  close('the first to fail', key.earliestFailure, Math.min(...times.map((x) => x.t)), 1e-13);
+  close('the first advective', key.earliestAdvection, Math.min(...lost), 1e-13);
+  check('advective in time, and by 100,000 years', key.nAdvAtLim === lost.filter((t) => t < 1e6).length && key.nAdv1e5 === lost.filter((t) => t < 1e5).length && key.nAdv1e5 < key.nAdvAtLim, `${key.nAdvAtLim} ${key.nAdv1e5}`);
+  check('a failed canister in an edge position', key.anyEdge === true && ECModel.evaluate(table(rows.slice(0, 9)), hs, p).key.anyEdge === false && ECModel.evaluate(table(rows), hs, p, true).key.anyEdge === true);
+  check('and its rows say so', r.failures.every((f) => f.edge === (f.hole === 9)) && r.failures.some((f) => f.edge));
+  check('nothing advective, nothing failed', (() => { const e = ECModel.evaluate(table([{}]), hs, p).key; return e.earliestAdvection === null && e.earliestFailure === null && e.meanFailedCorrected === 0; })());
+  check('nothing accepted: no corrected mean', Number.isNaN(ECModel.evaluate(table([{ fpc: 1 }]), hs, p).key.meanFailedCorrected));
+  // At the assessment time itself, and at 100,000 years.
+  const edge = (set) => ECModel.evaluate(table(rows.slice(1, 2)), [1.2e-4], { ...p, ...set });
+  const first = edge({});
+  check('a buffer lost at the assessment time itself is not lost in time', edge({ tFailFilteringLim: first.columns.tAdv[0] }).key.nAdvAtLim === 0 && edge({ tFailFilteringLim: first.columns.tAdv[0] * (1 + 1e-12) }).key.nAdvAtLim === 1);
+  const st = ECModel.stats([3, NaN, 1, null, Infinity, 2]);
+  check('statistics of what is a number', st.min === 1 && st.max === 3 && st.mean === 2 && st.n === 3);
+  check('and of nothing', JSON.stringify(ECModel.stats([null, NaN])) === '{"min":null,"mean":null,"max":null,"n":0}');
+}
+
+/* ======================================================================
+   7c. The workbook's plots: every series and line by its formula
+   ====================================================================== */
+console.log('\n--- the plots ---');
+{
+  const h = { name: 'five', format: 'test', n: 5, id: [1, 2, 3, 4, 5], warnings: [], meta: {} };
+  const given = { u0: [2e-3, 0, 0.02, 0.5, 1e-3], trapp: [1e-4, 1e-4, 2e-4, 3e-4, 1e-4], flen: [10, 12, 700, 30, 11], qeq: [1e-4, 2e-4, 0, 3e-4, 5e-4], fpc: [0, 0, 0, 1, 2] };
+  for (const c of ECHydro.COLUMNS) h[c] = Float64Array.from(given[c] || [0, 0, 0, 0, 0]);
+  const p = { ...ECModel.defaults(), fixedSulphideConc: 2e-5, fTDilute: 0.25, tFailFilteringLim: 5e5, mBuffAdv: 600, dCan: 0.05 };
+  const r = ECModel.evaluate(h, [1e-4], p);
+  const d = ECModel.distributions(r);
+  const YEAR = 31536000;
+  // In µm a year: concentration (kmol/m³) · f · M / ρ over the resistances, for the zone of 0.5 m by 8 m, and for the whole canister.
+  const D = 1e-10 * YEAR;
+  const dz = [0, 1, 2, 3, 4].map((i) => Math.sqrt(4 / Math.PI * 1e-11 * YEAR * 0.5 * 8 * 0.02 / 0.1) * Math.sqrt(given.u0[i] * 5 * Math.min(16, given.flen[i])));
+  const wide = given.qeq.map((q, i) => q + dz[i]);
+  const spalled = wide.map((q) => (q > 0 ? 1e6 * 2e-5 * 2 * 63.55 / 8920 / 4 / (1 / q + 0.35 / (D * 4)) : 0));
+  const whole = given.qeq.map((q) => (q > 0 ? 1e6 * 2e-5 * 2 * 63.55 * 7 / (2 * Math.PI * 0.525 * 5 * 8920) / (1 / q + 1 / (5.5 / 3.1 * D)) : 0));
+  const corr = 0.05 * Math.PI * 0.525 * 0.35 * 8920 / (2 * 63.55);
+  const eroded = Array.from(r.columns.qeqEb, (q) => 1e6 * 2e-5 * 0.05 / corr * q);
+  const free = [1, 1, 1, 1, 0];     // not the hole in a deformation zone (FPC 2)
+  const left = [1, 1, 1, 0, 0];     // nor the one rejected
+  const alike = (a, b) => a.length === b.length && Array.from(a).every((x, i) => Math.abs(x - b[i]) <= 1e-13 * Math.abs(b[i]));
+  const lines = (q) => q.lines.map((l) => `${l.label} at ${Number(l.x.toPrecision(12))}${l.dash ? `, ${l.dash}` : ''}`).join(' | ');
+  const held = {
+    qeq: ['Equivalent flow rate from the hydro model', 'Qeq (m³/yr)', [['With spalling', wide], ['Without spalling', given.qeq]], `qlim = 0.0885 m³/yr (Qeq becomes √q above it) at ${Number(((1.13 / 0.35) ** 2 * 0.0315 * 0.35 * Math.PI * (0.875 ** 2 - 0.525 ** 2) / 2).toPrecision(12))}`],
+    corrDiff: ['Corrosion rate, intact buffer, [HS⁻] = 0.0200 mM', 'Copper corrosion rate (µm/yr)', [['With spalling', spalled], ['Without spalling', whole]], `Rate limited by buffer diffusion only at ${Number((1e6 * 2e-5 * 2 * 63.55 / 8920 * D / 0.35).toPrecision(12))} | 5.00 cm in 1,000,000 years at 0.05, dash`],
+    erosion: ['Erosion rate, TR-16-11', 'Buffer loss rate (kg/yr)', [['Erosion rate, TR-16-11', Array.from(r.columns.nErosion)]], '600 kg in 500,000 years at 0.0012, dash | 600 kg in 25 % of 500,000 years at 0.0048'],
+    corrAdv: ['Corrosion rate, eroded buffer, [HS⁻] = 0.0200 mM', 'Copper corrosion rate (µm/yr)', [['Advective conditions', eroded]], '5.00 cm in 1,000,000 years at 0.05, dash | 5.00 cm in 100,000 years at 0.5'],
+    gradient: ['Hydraulic gradient in the intersecting fracture', 'i (m/m)', [['Gradient', given.u0.map((u, i) => u * 5 / ((given.trapp[i] / 0.5) ** 2 * YEAR))]], ''],
+    aperture: ['Transport aperture of the intersecting fracture', 'δ (m)', [['Aperture', given.trapp]], ''],
+    velocity: ['Water velocity in the intersecting fracture', 'v (m/yr)', [['Velocity', given.u0.map((u, i) => u * 5 / given.trapp[i])]], ''],
+  };
+  for (const [id, [title, xLabel, series, at]] of Object.entries(held)) {
+    const q = d[id];
+    check(`${id}: its title and its axis`, q.title === title && q.xLabel === xLabel, `${q.title} | ${q.xLabel}`);
+    check('  its lines', lines(q) === at, lines(q));
+    series.forEach(([name, want], j) => {
+      const [all, after] = [q.series[2 * j], q.series[2 * j + 1]];
+      check(`  ${name}: of all holes but those in a deformation zone, and after rejection`, all.name === `${name}, all deposition holes` && after.name === `${name}, after rejection` && alike(all.values, want.map((x, i) => x * free[i])) && alike(after.values, want.map((x, i) => x * left[i])), `${Array.from(all.values)} | ${want}`);
+    });
+    check('  and no series more', q.series.length === 2 * series.length);
+  }
+  check('tAdv: of accepted holes with a flow, 0 where the buffer stays', d.tAdv.title === 'Time to advective conditions' && d.tAdv.xLabel === 'tAdv (years)' && lines(d.tAdv) === '500,000 years at 500000, dash' && alike(d.tAdv.series[0].values, Array.from(r.columns.tAdv, (t) => (t < 1e99 ? t : 0))) && d.tAdv.series[0].values[1] === 0 && d.tAdv.series[0].name === 'Accepted holes with a flowing fracture');
+  check('eight of them', Object.keys(d).join() === 'qeq,corrDiff,erosion,corrAdv,gradient,aperture,tAdv,velocity');
+  const named = Object.fromEntries(['OldKTH', 'NewKTH', 'Sediment', 'Ero+Sed', 'Amphos2023', 'Amphos2025'].map((m) => { const x = ECModel.evaluate(h, [1e-4], { ...p, buffModel: m }); const q = ECModel.distributions(x).erosion; return [m, [q.title, alike(q.series[1].values, Array.from(x.columns.lossRate).map((y, i) => y * left[i]))]]; }));
+  check('the loss rate by the name of its model', JSON.stringify(named) === JSON.stringify({ OldKTH: ['Erosion rate, SR-Site model', true], NewKTH: ['Erosion rate, TR-16-11', true], Sediment: ['Sedimentation rate, TR-16-11', true], 'Ero+Sed': ['Erosion + sedimentation, TR-16-11', true], Amphos2023: ['Erosion rate, P-23-03', true], Amphos2025: ['Erosion rate, P-25-05', true] }), JSON.stringify(named));
+}
+
+/* ======================================================================
+   7b. Counted, not listed: what the variations run
+   ====================================================================== */
+console.log('\n--- counted, not listed ---');
+{
+  const layouts = [1, 2].map((k) => ECExample.make(k));
+  const p = ECModel.defaults();
+  const cases = {
+    'as it is': {}, 'OldKTH': { buffModel: 'OldKTH' }, 'no buffer': { initialAdvection: true }, 'to 100,000 years': { tFailFilteringLim: 1e5 }, 'to 90,000 years': { tFailFilteringLim: 9e4 },
+    'OKFLAG kept, nothing rejected': { okFlagFiltering: false, fpcFiltering: false, efpcFiltering: false, transFiltering: false }, 'no time filter': { tFailFiltering: false }, 'worst geometry': { pessCorrGeo: true, dCan: 0.025 }, 'no failures': { dCan: 100 },
+  };
+  for (const [name, set] of Object.entries(cases)) {
+    let ok = true;
+    for (const hs of [ECHS.HS_FORSMARK, ECHS.HS_TEST, ECHS.generic({ n: 997 })]) {
+      const all = ECModel.evaluateMany(layouts, hs, { ...p, ...set });
+      const counted = ECModel.evaluateMany(layouts, hs, { ...p, ...set }, true);
+      if (JSON.stringify(all.results.map((r) => r.key)) !== JSON.stringify(counted.results.map((r) => r.key)) || JSON.stringify(all.summary) !== JSON.stringify(counted.summary) || counted.table.length) ok = false;
+    }
+    check(`${name}: the same key outputs, without the table`, ok);
+  }
+  const mixed = Float64Array.from([1e-6, 3e-6, 2e-6]);
+  const down = ECModel.sortHs(mixed);
+  check('a sulphide table is put in order beside the one given, which stays', down.join() === '0.000003,0.000002,0.000001' && mixed[0] === 1e-6);
+  check('and one that is in order is used as it is', ECModel.sortHs(down) === down && ECModel.sortHs(Float64Array.from([2, 1, 0])).length === 2 && ECModel.sortHs(Float64Array.from([Infinity, 1])).length === 1);
+}
+
+/* ======================================================================
+   8. Several realisations, and the distributions of the test file
    ====================================================================== */
 console.log('\n--- realisations and series ---');
-if (!haveTestCase) skipped('the realisations, distributions and time history of the test file');
+if (!haveTestCase) skipped('the realisations and distributions of the test file');
 else {
   const hydro = readTestCase();
   const p = { ...ECModel.defaults(), buffModel: 'OldKTH', fTDilute: 0.25 };
@@ -345,11 +523,6 @@ else {
   check('the highest-sulphide count is summed', many.summary.nFailedHighestHsTotal === 2 * one.key.nFailedHighestHs);
 
   const d = ECModel.distributions(one);
-  check('eight distributions', Object.keys(d).filter((k) => !k.startsWith('_')).length === 8);
-  for (const [name, dist] of Object.entries(d)) {
-    if (name.startsWith('_')) continue;
-    check(`${name}: every series has one value per hole`, dist.series.every((s) => s.values.length === one.n));
-  }
   // Zeros for deformation-zone holes and, in the "after rejection" series, for rejected ones.
   const fpc2 = Array.from(one.columns.fpc).findIndex((x) => x === 2);
   if (fpc2 >= 0) check('deformation-zone holes are zero in the Qeq series', d.qeq.series[0].values[fpc2] === 0);
@@ -358,25 +531,6 @@ else {
   // The corrosion rate for advective conditions is 1e6·C·dCan/CorrHoleFact·Qeq
   const i0 = Array.from(one.columns.qeqEb).findIndex((x) => x > 0);
   close('CorrAdv = 1e6·[HS]·dCan·Qeq/CorrHoleFact', d.corrAdv.series[0].values[i0], 1e6 * 1e-5 * 0.047 / one.key.corrHoleFact * one.columns.qeqEb[i0], 1e-14);
-  const th = ECModel.timeHistory([one], 41, 100);
-  check('time history spans 100 yr to the assessment time', th.t[0] === 100 && Math.abs(th.t[40] - 1e6) < 1e-6);
-  check('advective count reaches the key output', th.nAdv[40] === one.key.nAdvAtLim, `${th.nAdv[40]} vs ${one.key.nAdvAtLim}`);
-  close('failed count reaches the corrected mean', th.nFail[40], one.key.meanFailedCorrected, 1e-12);
-  check('monotone in time', th.nFail.every((x, i) => i === 0 || x >= th.nFail[i - 1]) && th.nAdv.every((x, i) => i === 0 || x >= th.nAdv[i - 1]));
-
-  const rem = ECModel.remainingThickness(one, 1e6, one.key.hsMax);
-  check('remaining thickness: one value per accepted hole', rem.length === one.key.nAccepted);
-  check('never below zero or above dCan', rem.every((x) => x >= 0 && x <= 0.047));
-  const gone = Array.from(rem).filter((x) => x === 0).length;
-  check('holes corroded through at 1e6 at the highest sulphide = the highest-sulphide count', gone === one.key.nFailedHighestHs, `${gone} vs ${one.key.nFailedHighestHs}`);
-}
-{
-  // ECDF
-  const e = ECModel.ecdf(Float64Array.from([0, 0, 1, 2, 3, 4]));
-  check('ecdf drops zeros and keeps their share', e.zeroFraction === 2 / 6 && e.x[0] === 1 && Math.abs(e.y[0] - 3 / 6) < 1e-15 && e.y[e.y.length - 1] === 1);
-  check('ecdf is monotone', e.x.every((x, i) => i === 0 || x >= e.x[i - 1]) && e.y.every((y, i) => i === 0 || y >= e.y[i - 1]));
-  const big = ECModel.ecdf(Float64Array.from({ length: 10000 }, (_, i) => i + 1), 100);
-  check('ecdf thins long arrays and ends at the maximum', big.x.length <= 102 && big.x[big.x.length - 1] === 10000 && big.y[big.y.length - 1] === 1);
 }
 
 /* ======================================================================
@@ -415,7 +569,7 @@ console.log('\n--- hydro files ---');
   close('TRAPP = 8·porosity/n', hk.trapp[0], 8 * 1.15e-5 / 2, 1e-15);
   close('U0 = U·8/w', hk.u0[0], 2.89e-05 * 8 / 5, 1e-15);
   check('velocity is not direct for this variant', hk.velocityIsDirect === false);
-  check('warns about FLEN and padding', hk.warnings.some((w) => /FLEN/.test(w)) && hk.warnings.some((w) => /padded/.test(w)));
+  check('notes that FLEN is not in it, and the padding', hk.notes.some((w) => /FLEN/.test(w)) && hk.notes.some((w) => /padded/.test(w)));
 
   // DarcyTools dtpm with T/F flags and a Total DHs line
   const dtpm = 'Some header\nTotal DHs: 4\nDHs intersected by fractures/ZFMs: 3\n'
@@ -681,9 +835,109 @@ console.log('\n--- failure histogram ---');
   check('the same hole in two realisations is two canisters', new Set(cm.map((c) => c.key)).size === cm.length
     && cm.some((c) => c.real === 1) && cm.some((c) => c.real === 0));
 
+  // A failure table made by hand, so that every bar can be followed on
+  // paper: CorrHoleFact 1 and Qeq 1, so the corrosion takes 1/[HS⁻] years;
+  // eight sulphide values, so a row is an eighth of a canister; and 100
+  // canisters over 50 accepted holes, so twice that when corrected.
+  const table8 = [1e-2, 5e-3, 1e-3, 1e-3, 1e-4, 1e-5, 1e-7, 1e-8];
+  const byHand = (holes, over = {}) => {
+    const of = (f) => holes.map(f);
+    const rows = (h) => (h.skip ? 0 : table8.filter((x) => h.tAdv + 1 / x < 1e6).length);
+    return {
+      n: holes.length, id: of((h) => h.id), hs: table8, params: { nCanisters: 100 },
+      key: { nHs: 8, nAccepted: 50, corrHoleFact: 1, tLim: 1e6, ...over },
+      columns: { skip: of((h) => h.skip || 0), nHsPoints: of((h) => h.points ?? rows(h)), tAdv: of((h) => h.tAdv), qeqEb: of(() => 1), hsMin: of((h) => 1 / (1e6 - h.tAdv)), edge: of((h) => h.edge || 0) },
+      failures: holes.flatMap((h, i) => table8.slice(0, rows(h)).map((x, j) => ({ hole: i, id: h.id, hsIndex: j + 1, hs: x, tFail: h.tAdv + 1 / x }))),
+    };
+  };
+  // Two holes with the same rows, one of them without buffer from the
+  // start; one that is skipped, one that no value fails in time; and one
+  // more like the first, whose buffer lasts a little shorter.
+  const five = byHand([{ id: 'late', tAdv: 9e5, edge: 1 }, { id: 'open', tAdv: 0 }, { id: 'skipped', tAdv: 0, skip: 1, points: 6 }, { id: 'never', tAdv: 999950 }, { id: 'sooner', tAdv: 8e5 }]);
+  const text = (x) => JSON.stringify(x, (k, v) => (v instanceof Float64Array ? Array.from(v) : v));
+  const same = (name, got, want) => check(name, text(got) === text(want), `${text(got)}\n      not ${text(want)}`);
+  /** The bins that hold something, as {bin: value}. */
+  const filled = (values) => Object.fromEntries(Array.from(values).map((v, j) => [j, v]).filter(([, v]) => v));
+
+  same('the canisters that fail: the largest part of the corrected mean first, and of equal ones the earliest', ECModel.failingCanisters([five]), [
+    { key: '0:1', real: 0, hole: 1, id: 'open', rows: 6, share: 0.75, corrected: 1.5, tAdv: 0, qeq: 1, corrPerHs: 1, hsMin: 1e-6, earliest: 100, latest: 1 / 1e-5, edge: false },
+    { key: '0:4', real: 0, hole: 4, id: 'sooner', rows: 6, share: 0.75, corrected: 1.5, tAdv: 8e5, qeq: 1, corrPerHs: 1, hsMin: 1 / 2e5, earliest: 800100, latest: 9e5, edge: false },
+    { key: '0:0', real: 0, hole: 0, id: 'late', rows: 5, share: 0.625, corrected: 1.25, tAdv: 9e5, qeq: 1, corrPerHs: 1, hsMin: 1 / 1e5, earliest: 900100, latest: 910000, edge: true }]);
+
+  const all5 = ECModel.failureHistogram([five], { by: 'none' });
+  same('what is said of the whole: a logarithmic axis, the corrected mean and ten bins a decade unless another is asked for',
+    [all5.scale, all5.count, all5.by, all5.nReal, all5.tLim, all5.nRows, all5.tMin, all5.total, all5.edges.length], ['log', 'corrected', 'none', 1, 1e6, 17, 100, 4.25, 41]);
+  same('one group, each row a quarter in the bin of its time', [all5.groups.map((g) => [g.key, g.kind, g.total]), filled(all5.groups[0].values)],
+    [[['all', 'all', 4.25]], { 0: 0.25, 3: 0.25, 10: 0.5, 20: 0.25, 30: 0.25, 39: 2.75 }]);
+  const lin5 = ECModel.failureHistogram([five], { by: 'none', scale: 'linear', bins: 'coarse', count: 'uncorrected' });
+  same('linear and coarse: twenty bins of 50,000 years, each row an eighth', [lin5.edges.length, lin5.total, filled(lin5.groups[0].values)], [21, 2.125, { 0: 0.625, 1: 0.125, 16: 0.625, 18: 0.75 }]);
+  const strange = ECModel.failureHistogram([five], { by: 'colour', scale: 'root', count: 'percent', bins: 'finest' });
+  same('what is not known is as if not given', [strange.by, strange.scale, strange.count, strange.edges.length], ['hs', 'log', 'corrected', 41]);
+
+  const hs5 = ECModel.failureHistogram([five], { count: 'rows' });
+  same('the bands: a decade each from the highest, the lowest three as one, a value on an edge in the band above it', hs5.bands, [
+    { exp: -2, lo: 1e-2, hi: 0.1, n: 1, below: false }, { exp: -3, lo: 1e-3, hi: 1e-2, n: 3, below: false }, { exp: -4, lo: 1e-4, hi: 1e-3, n: 1, below: false },
+    { exp: -5, lo: 1e-5, hi: 1e-4, n: 1, below: false }, { exp: -6, lo: 0, hi: 1e-5, n: 2, below: true }]);
+  same('and what each gives', hs5.groups.map((g) => [g.key, g.kind, g.total, filled(g.values)]), [
+    ['hs0', 'band', 3, { 0: 1, 39: 2 }], ['hs1', 'band', 9, { 3: 1, 10: 2, 39: 6 }], ['hs2', 'band', 3, { 20: 1, 39: 2 }], ['hs3', 'band', 2, { 30: 1, 39: 1 }], ['hs4', 'band', 0, {}]]);
+  same('its rows, its part of the corrected mean, its canisters', hs5.bandStats, [
+    { rows: 3, corrected: 0.75, canisters: 3 }, { rows: 9, corrected: 2.25, canisters: 3 }, { rows: 3, corrected: 0.75, canisters: 3 }, { rows: 2, corrected: 0.5, canisters: 2 }, { rows: 0, corrected: 0, canisters: 0 }]);
+  same('as many bands as there are decades, up to the most', [[1e-3, 1e-4], [1e-3, 1e-4, 1e-5], [1e-3, 1e-6], [1e-3]].map((t) => ECModel.hsBands(t, 3).map((b) => (b.below ? `below ${b.hi}` : b.lo))),
+    [[1e-3, 1e-4], [1e-3, 1e-4, 1e-5], [1e-3, 1e-4, 'below 0.0001'], [1e-3]]);
+  check('every power of ten opens its own decade, and what is just below lies in the one before', Array.from({ length: 40 }, (_, i) => i - 30).every((k) => {
+    const x = Number(`1e${k}`);
+    return ECModel.decadeOf(x) === k && ECModel.decadeOf(x * (1 - 2e-16)) === k - 1 && ECModel.decadeOf(x * (1 + 3e-16)) === k;
+  }));
+
+  const q5 = ECModel.failureHistogram([five], { by: 'hsq', divisions: 2, count: 'rows' });
+  same('equal shares in two: of 17 rows the cut at 8.5 lies nearest the 6 of the two highest values', q5.intervals,
+    [{ lo: 5e-3, hi: 1e-2, n: 2, distinct: 2, values: [1e-2, 5e-3] }, { lo: 1e-5, hi: 1e-3, n: 4, distinct: 3, values: [1e-3, 1e-4, 1e-5] }]);
+  same('what they give, and the values below them, that fail no canister', [q5.groups.map((g) => [g.key, g.kind, g.total]), q5.intervalStats, q5.below],
+    [[['q0', 'interval', 6], ['q1', 'interval', 11]], [{ rows: 6, corrected: 1.5, canisters: 3 }, { rows: 11, corrected: 2.75, canisters: 3 }], { hi: 1e-7, lo: 1e-8, n: 2 }]);
+  const allFail = byHand([{ id: 'open', tAdv: 0 }], {});
+  allFail.hs = table8.slice(0, 6);
+  same('with every value failing a canister none lies below', ECModel.failureHistogram([allFail], { by: 'hsq' }).below, { hi: null, lo: null, n: 0 });
+  same('one to twenty shares, five when nothing is said', [0, -3, 1, 2.4, '3', 20, 50, undefined, 'many'].map((d) => ECModel.failureHistogram([five], { by: 'hsq', divisions: d }).divisions), [5, 1, 1, 2, 3, 20, 20, 5, 5]);
+  same('values in any order; of two boundaries equally near the upper one', ECModel.equalShareSplit(weights([[1, 1], [3, 1], [2, 1]]), 2), [{ hi: 3, lo: 3, values: [3], weight: 1 }, { hi: 2, lo: 1, values: [2, 1], weight: 2 }]);
+
+  const p5 = ECModel.failureHistogram([five], { by: 'hsp', percentiles: [99, '50'], count: 'rows' });
+  same('by percentile: equal values are entries of their own, and a group may be empty', p5.intervals,
+    [{ pLo: 99, pHi: 100, from: 1, to: 0, n: 0, hi: null, lo: null }, { pLo: 50, pHi: 99, from: 1, to: 4, n: 4, hi: 1e-2, lo: 1e-3 }, { pLo: 0, pHi: 50, from: 5, to: 8, n: 4, hi: 1e-4, lo: 1e-8 }]);
+  same('and what they give', [p5.percentiles, p5.groups.map((g) => [g.key, g.kind, g.total]), p5.intervalStats],
+    [[99, 50], [['p0', 'percentile', 0], ['p1', 'percentile', 12], ['p2', 'percentile', 5]], [{ rows: 0, corrected: 0, canisters: 0 }, { rows: 12, corrected: 3, canisters: 3 }, { rows: 5, corrected: 1.25, canisters: 3 }]]);
+  const down = ECModel.failureHistogram([allFail], { by: 'hsp', percentiles: [50], count: 'rows' });
+  same('where the very lowest value fails a canister too', [down.nRows, down.groups.map((g) => g.total)], [6, [3, 3]]);
+  same('percentiles just inside the ends are cuts too', ECModel.percentileSplit(1000, [0.5, 99.9]), [{ pLo: 99.9, pHi: 100, from: 1, to: 1 }, { pLo: 0.5, pHi: 99.9, from: 2, to: 995 }, { pLo: 0, pHi: 0.5, from: 996, to: 1000 }]);
+
+  const c5 = (top) => ECModel.failureHistogram([five], { by: 'canister', top, count: 'rows' }).groups.map((g) => [g.key, g.kind, g.canister ? g.canister.id : g.canisters, g.total, filled(g.values)]);
+  same('by canister: the largest on its own, the other two as one', c5(1), [['c0:1', 'canister', 'open', 6, { 0: 1, 3: 1, 10: 2, 20: 1, 30: 1 }], ['other', 'other', 2, 11, { 39: 11 }]]);
+  same('and no rest when all three have their own', c5(3).map((g) => [g[0], g[3]]), [['c0:1', 6], ['c0:4', 6], ['c0:0', 5]]);
+  const twice = ECModel.failureHistogram([five, five], { by: 'canister', top: 1 });
+  same('two realisations: the mean over them, and the same hole in the other is one of the rest', [twice.total, twice.groups.map((g) => [g.key, g.total]), twice.canisters.map((c) => c.key), twice.canisters[0].corrected, twice.canisters[0].share],
+    [4.25, [['c0:1', 0.75], ['other', 3.5]], ['0:1', '1:1', '0:4', '1:4', '0:0', '1:0'], 0.75, 0.75]);
+
+  same('time bins at the ends: no more than twelve decades down, no less than one, the medium width when none is known',
+    [ECModel.timeEdges(0, 1e6, 'log', 'medium').length, ECModel.timeEdges(999999, 1e6, 'log', 'medium').length, ECModel.timeEdges(1e4, 1e6, 'log', 'x').length, ECModel.timeEdges(1e4, 1e6, 'linear', 'x').length], [121, 11, 21, 51]);
+  const atEnds = byHand([{ id: 'open', tAdv: 0 }]);
+  atEnds.failures = [0, 1e6 * (1 - 2 ** -53), 1e6].map((tFail) => ({ hole: 0, id: 'open', hsIndex: 1, hs: 1e-2, tFail }));
+  same('a failure at 0 is in the first bin, one at the assessment time in the last', ['log', 'linear'].map((scale) => filled(ECModel.failureHistogram([atEnds], { by: 'none', count: 'rows', scale }).groups[0].values)), [{ 0: 1, 119: 2 }, { 0: 1, 49: 2 }]);
+
+  // The curve: evenly spaced in log [HS⁻] between its ends, which are exact, and what is asked for besides.
+  const curve5 = ECModel.failureCurve({ tAdv: 100, corrPerHs: 1 }, 1e-2, 1e-4, 5, [3e-3, 1, 1e-2, 1e-4, 1e-6]);
+  check('five points between 1e-2 and 1e-4 and the one asked for between them', curve5.hs.length === 6 && [1e-2, Math.pow(10, -2.5), 3e-3, 1e-3, Math.pow(10, -3.5), 1e-4].every((x, j) => relClose(curve5.hs[j], x, 1e-14)) && curve5.hs[0] === 1e-2 && curve5.hs[5] === 1e-4, curve5.hs.join());
+  check('each at tAdv + CorrHoleFact/(Qeq·[HS⁻])', curve5.t.every((t, j) => t === 100 + 1 / curve5.hs[j]));
+  same('forty points unless said', [ECModel.failureCurve({ tAdv: 0, corrPerHs: 1 }, 1e-2, 1e-4).hs.length], [40]);
+
+  // The staircase: a step is left out only when both its share and its value are nearer than the step to the last one kept.
+  same('a step too near the last one kept is left out, the last value never', ECModel.hsExceedance([1e-2, 1e-2, 5e-3, 1e-3, 9.99e-4, 9.98e-4], 0.15), { hs: [1e-2, 5e-3, 1e-3, 9.98e-4], share: [2 / 6, 3 / 6, 4 / 6, 1] });
+  same('all of them with a step of nothing', ECModel.hsExceedance([1e-2, 1e-2, 5e-3, 1e-3, 9.99e-4, 9.98e-4], 0), { hs: [1e-2, 5e-3, 1e-3, 9.99e-4, 9.98e-4], share: [2 / 6, 3 / 6, 4 / 6, 5 / 6, 1] });
+  same('a value exactly a step below is kept', ECModel.hsExceedance([1, 0.1, 0.09, 0.08], 1).hs, [1, 0.1, 0.08]);
+  const near = Array.from({ length: 100 }, (_, i) => 1 - i / 1e4);
+  same('and a share exactly a step above', ECModel.hsExceedance(near, 1), { hs: [near[0], near[9], near[99]], share: [0.01, 0.1, 1] });
+
   // Nothing fails: an empty histogram, not an error.
   const none = ECModel.failureHistogram([ECModel.evaluate(synth(), [1e-9], p)], {});
-  check('no failures: no bins, no groups, nothing in total', none.nRows === 0 && none.groups.length === 0 && none.total === 0 && none.tMin === null);
+  check('no failures: no bins, no groups, nothing in total', none.nRows === 0 && none.groups.length === 0 && none.total === 0 && none.tMin === null && none.edges.length === 0);
 
   if (haveTestCase) {
     // The code test case: holes 1-3 fail for all ten values, hole 4 for five.
@@ -706,5 +960,5 @@ console.log('\n--- failure histogram ---');
 console.log(`\n${checks} checks, ${failures.length} failed`);
 if (failures.length) {
   console.log(failures.map((f) => `  - ${f}`).join('\n'));
-  process.exit(1);
+  process.exitCode = 1;
 }
