@@ -14,8 +14,8 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, listOf, state, TABS, CHARTS, PLAY_PACES, saveState, askAboutRun, worksInline, inlineWarning, repaint,
-    loadScript, fileStem, infoRefresh, setStatus, setProgress, timeUnit, fmtTime, fit4, parseTimes, nearestIndex,
+    $, Plotly, esc, listOf, redraw, state, TABS, CHARTS, PLAY_PACES, saveState, askAboutRun, worksInline, inlineWarning,
+    repaint, loadScript, fileStem, infoRefresh, setStatus, setProgress, timeUnit, fmtTime, fit4, parseTimes, typedNumber, nearestIndex,
     SHOW_UNITS, shownTime, poreTime, timeAxis, axisTimes, fmtOnAxis, fmtAxisNumber, renderTimeIn, retypeTimes, retypeShown,
     // rtm-ui-solver.js
     readSolverControls, updateSolverOptions,
@@ -89,7 +89,7 @@
     // species do not move is in the (i) of this tab, pane:time. With
     // quantities beside the species, each group has a heading across the grid,
     // and the long groups (the log activities, a network's reactions) are shut until opened.
-    box.innerHTML = groups.map((g) => {
+    redraw(box, groups.map((g) => {
       const shut = groups.length > 1 && (state.sections[`series:${g.id}`] === undefined
         ? GROUP_SHUT.has(g.id) || (g.id === 'reactions' && g.items.length > REACTIONS_OPEN_MOST) : !state.sections[`series:${g.id}`]);
       const head = groups.length > 1
@@ -102,7 +102,7 @@
           + `<input type="checkbox" value="${esc(it.key)}"${on ? ' checked' : ''} data-on-change="rtm:pick">`
           + `<span>${esc(it.label)}</span></label>`;
       }).join('');
-    }).join('');
+    }).join(''));
   }
 
   /*
@@ -186,10 +186,7 @@
       reply.keys.forEach((k, q) => reply.cells.forEach((c, j) => {
         cache.set(`${k}|${c}`, reply.values.subarray((q * nc + j) * reply.n, (q * nc + j + 1) * reply.n));
       }));
-      drawTime();
-      drawProfile();
-      drawGradient();
-      ui.drawComp();
+      drawRun();
       if (state.tab === 'fit') ui.drawFit();
     } catch (e) {
       want.forEach(([k, c]) => h.failed.add(`${k}|${c}`));
@@ -260,11 +257,42 @@
     const k = { id: ++keptCount, label, r, text: (state.ran && state.ran.text) || state.text, stem: fileStem(),
       cache: new Map(current.r === r ? current.cache : []), asked: new Set(), failed: new Set() };
     keptRuns.push(k);
-    const gone = keptRuns.length > KEPT_MOST ? keptRuns.shift() : null;
+    const own = keptRuns.filter((x) => !x.before);
+    const gone = own.length > KEPT_MOST ? keptRuns.splice(keptRuns.indexOf(own[0]), 1)[0] : null;
     besideId = k.id;
     renderBeside();
     setStatus(`This run is kept, ${label}: change the model or its settings and run again, and it is drawn beside the next`
       + `${gone ? `; ${gone.label} is let go, ${KEPT_MOST} runs being kept at most` : ''}.`, 'ok');
+  }
+
+  /*
+    THE RUN AS IT WAS, while a number of the model is moved (rtm-ui-tune.js):
+    one more kept run, besides the four, drawn beside as they are. When it is
+    let go, what was beside before it is beside again.
+  */
+  let besideBefore = null;
+  /** Whether the run kept as it was is of this text. */
+  const hasBefore = (text) => keptRuns.some((k) => k.before && k.text === text);
+  /** Run r, of `text`, kept as it was, in place of one kept so already; beside, unless another was chosen meanwhile. */
+  function keepBefore(r, text) {
+    const old = keptRuns.find((k) => k.before);
+    if (old) keptRuns.splice(keptRuns.indexOf(old), 1);
+    else besideBefore = besideId;
+    const k = { id: ++keptCount, before: true, label: 'as it was', r, text, stem: fileStem(),
+      cache: new Map(current.r === r ? current.cache : []), asked: new Set(), failed: new Set() };
+    keptRuns.push(k);
+    if (!old || besideId === old.id) besideId = k.id;
+    renderBeside();
+  }
+  /** The run as it was let go. Whether it was on the charts. */
+  function dropBefore() {
+    const k = keptRuns.find((x) => x.before);
+    if (!k) return false;
+    keptRuns.splice(keptRuns.indexOf(k), 1);
+    const shown = besideId === k.id;
+    if (shown) besideId = keptRuns.some((x) => x.id === besideBefore) ? besideBefore : null;
+    renderBeside();
+    return shown;
   }
 
   function renderBeside() {
@@ -272,7 +300,7 @@
     $('rtmBesideWrap').hidden = !keptRuns.length;
     if (besideId !== null && !keptRuns.some((k) => k.id === besideId)) besideId = null;
     $('rtmBeside').innerHTML = `<option value="">nothing</option>${keptRuns.map((k) => `<option value="${k.id}"`
-      + `${k.id === besideId ? ' selected' : ''}>${esc(k.label)}${k.stem !== 'rtm' ? `, ${esc(k.stem.replace(/^rtm_/, ''))}` : ''}</option>`).join('')}`;
+      + `${k.id === besideId ? ' selected' : ''}>${esc(k.label)}${k.stem !== 'rtm' && !k.before ? `, ${esc(k.stem.replace(/^rtm_/, ''))}` : ''}</option>`).join('')}`;
   }
 
   /** Why the kept run k has nothing to draw of `name` at a chart's cell and layer, or '' where it has. */
@@ -288,7 +316,18 @@
 
   /** What a chart's note says of the run beside: what of it is drawn, or why not. */
   function besideNote(k, why) {
-    return why ? `${k.label} not beside it: ${why}` : `dashed, the run ${k.label}`;
+    return why ? `${besideName(k)} not beside it: ${why}` : `dashed, the run ${k.label}`;
+  }
+  /** The run beside, in a sentence. */
+  const besideName = (k) => (k.before ? 'the run as it was' : k.label);
+  /**
+   * The same of one drawn on a chart with a legend. Of the run as it was,
+   * nothing but its own pore volumes: the legend names it, and a line that
+   * came as the slider is taken hold of would move the chart from under it.
+   */
+  function besideDrawnNote(k, ax) {
+    const pv = besidePoreNote(k, ax);
+    return k.before && !pv ? '' : besideNote(k) + pv;
   }
 
   /** The model cell a chart's cell and layer are: the fracture cell, then its rock layers. */
@@ -317,17 +356,9 @@
     // A column's two ends come after its cells: what crosses them, which at
     // an outlet is the release.
     const ends = !!(m && m.transport && m.faces);
-    if (isFace(state.cell) ? !ends : !(state.cell < cells)) state.cell = 0;
-    const opts = Array.from({ length: cells }, (_, i) => {
-      const x = m && m.centres ? ` (${m.centres[i].toExponential(2)} m)` : '';
-      return `<option value="${i}"${i === state.cell ? ' selected' : ''}>${i}${x}</option>`;
-    });
-    if (ends) {
-      for (const side of ['left', 'right']) {
-        opts.push(`<option value="${side}"${state.cell === side ? ' selected' : ''}>flux through the ${side} end</option>`);
-      }
-    }
-    sel.innerHTML = opts.join('');
+    if (m && (isFace(state.cell) ? !ends : !(state.cell < cells))) state.cell = 0;
+    sel.innerHTML = cellOptions(m, state.cell) + (ends ? ['left', 'right'].map((side) => `<option value="${side}"`
+      + `${state.cell === side ? ' selected' : ''}>flux through the ${side} end</option>`).join('') : '');
     sel.parentElement.hidden = cells === 1;
     $('rtmCellsWrap').hidden = cells === 1;
     $('rtmCells').value = state.cells;
@@ -366,7 +397,17 @@
     return { ...asked, several: asked.cells.length > 0, at: asked.cells.length ? asked.cells : [state.cell] };
   }
 
-  /** The layer selects, one per chart: the fracture, then each matrix layer by depth. */
+  /**
+   * A model's cells as a select's options, `chosen` selected, each `named` before its number where it is to be. With no model
+   * to say which there are -- a text that does not compile, or has not yet -- the one chosen, so that it is what is read back.
+   */
+  function cellOptions(m, chosen, named = '') {
+    const cells = m ? Array.from({ length: m.fracture }, (_, i) => i) : [chosen];
+    return cells.map((i) => `<option value="${i}"${i === chosen ? ' selected' : ''}>${named}${i}`
+      + `${m && m.centres && m.fracture > 1 ? ` (${m.centres[i].toExponential(2)} m)` : ''}</option>`).join('');
+  }
+
+  /** The layer selects, one per chart: the fracture, then each matrix layer by depth; with no model, the one chosen. */
   function layerOptions(chosen) {
     const m = state.compiled;
     const nm = m && m.matrix ? m.matrix.n : 0;
@@ -374,15 +415,20 @@
     for (let j = 1; j <= nm; j++) {
       opts.push(`<option value="${j}"${chosen === j ? ' selected' : ''}>rock ${j} (${m.matrix.depth[j - 1].toExponential(2)} m in)</option>`);
     }
+    if (!m && chosen > 0) opts.push(`<option value="${chosen}" selected>rock ${chosen}</option>`);
     return opts.join('');
   }
 
   function renderLayerPickers() {
     const m = state.compiled;
     const nm = m && m.matrix ? m.matrix.n : 0;
-    if (state.layer > nm) state.layer = 0;
-    if (state.profileLayer > nm) state.profileLayer = 0;
-    if (state.gradLayer > nm) state.gradLayer = 0;
+    // Across the rock, the profile's picker chooses the fracture cell instead of the layer.
+    const across = nm > 0 && state.profileAxis === 'matrix';
+    if (m) {
+      if (state.layer > nm) state.layer = 0;
+      if (state.profileLayer > (across ? m.fracture - 1 : nm)) state.profileLayer = 0;
+      if (state.gradLayer > nm) state.gradLayer = 0;
+    }
     $('rtmLayer').innerHTML = layerOptions(state.layer);
     $('rtmProfileLayer').innerHTML = layerOptions(state.profileLayer);
     $('rtmGradLayer').innerHTML = layerOptions(state.gradLayer);
@@ -391,14 +437,9 @@
     $('rtmGradLayerWrap').hidden = nm === 0;
     $('rtmProfileAxisWrap').hidden = nm === 0;
     $('rtmProfileAxis').value = state.profileAxis;
-    // Across the rock, the picker chooses the fracture cell instead of the layer.
-    const across = nm > 0 && state.profileAxis === 'matrix';
     $('rtmProfileLayerWrap').hidden = nm === 0;
     $('rtmProfileLayerLabel').textContent = across ? 'At cell' : 'Layer';
-    if (across) {
-      $('rtmProfileLayer').innerHTML = Array.from({ length: m.fracture }, (_, i) =>
-        `<option value="${i}"${i === state.profileLayer ? ' selected' : ''}>${i} (${m.centres[i].toExponential(2)} m)</option>`).join('');
-    }
+    if (across) $('rtmProfileLayer').innerHTML = cellOptions(m, state.profileLayer);
   }
 
   // The distance and gradient charts' pickers: every species, then every quantity, grouped; the distance
@@ -406,14 +447,87 @@
   const PROFILE_TICKED = '*ticked';
 
   TABS.time = { show: () => drawTime() };
-  // Drawn while hidden, at Plotly's own width, a legend that wrapped there keeps its place when the chart is resized: drawn afresh.
-  TABS.profile = { show: () => { if (typeof Plotly !== 'undefined') Plotly.purge($('rtmChartProfile')); drawProfile(); } };
+  TABS.profile = { show: () => drawProfile() };
   TABS.gradient = { show: () => drawGradient() };
   CHARTS.time = { plot: 'rtmChartTime', note: 'rtmTimeNote', name: 'against time', ofRun: true, table: () => timeTable() };
   CHARTS.profile = { plot: 'rtmChartProfile', note: 'rtmProfileNote', name: 'against distance', ofRun: true,
     table: () => drawnTable('profile', state.profileSpecies === PROFILE_TICKED ? 'ticked' : state.profileSpecies) };
   CHARTS.gradient = { plot: 'rtmChartGradient', note: 'rtmGradNote', name: 'gradient', ofRun: true,
     table: () => drawnTable('gradient', state.gradSpecies) };
+  /*
+    A RUN DRAWS SOMETHING: where nothing ticked is in the model that was
+    run -- a first visit, a file just opened -- the species whose amounts
+    change most are ticked, TICK_FIRST of them at the most: how far each
+    gets from where it starts, at the cell shown, or anywhere in the column
+    where nothing moves there. A large amount that changes by less than
+    TICK_PART of itself is a flat line on the chart, and is ticked only
+    where every line would be flat. The electron and a surface's potential
+    are no amounts, and what is held does not move. A list the reader has
+    emptied stays empty (state.unticked) until another model is loaded; the
+    note says when the ticks are the page's.
+  */
+  const TICK_FIRST = 5;
+  const TICK_PART = 0.05;
+  state.unticked = false;
+  state.ticked = null;        // the ticks put in for the reader, said to be so while state.picked is still that list
+  function tickMoving(r) {
+    if (state.unticked || state.picked.some((k) => runHas(r, k))) return;
+    const m = r.model;
+    const none = new Set([...(m.redox ? [m.redox.name] : []), ...((m.surface && m.surface.potentials) || []).map((p) => p.name)]);
+    const names = m.species.filter((nm, k) => !(m.fixed && m.fixed[k]) && !none.has(nm));
+    const stride = m.stride || 1;
+    const far = (nm, cells) => {
+      const k = m.species.indexOf(nm);
+      let d = 0;
+      let part = 0;
+      for (const mc of cells) {
+        const at = mc * m.nspecies + k;
+        const y0 = r.states[at];
+        let gone = 0;
+        let top = Math.abs(y0);
+        for (let i = 1; i < r.n; i++) {
+          const y = r.states[i * r.width + at];
+          gone = Math.max(gone, Math.abs(y - y0));
+          top = Math.max(top, Math.abs(y));
+        }
+        if (!(gone > TREMBLE * Math.abs(y0))) continue;
+        d = Math.max(d, gone);
+        part = Math.max(part, gone / top);
+      }
+      return { nm, d, part };
+    };
+    const most = (cells) => {
+      const all = names.map((nm) => far(nm, cells)).filter((x) => x.d > 0).sort((a, b) => b.d - a.d);
+      const seen = all.filter((x) => x.part >= TICK_PART);
+      return (seen.length ? seen : all).slice(0, TICK_FIRST);
+    };
+    const here = isFace(state.cell) ? (state.cell === 'right' ? m.fracture - 1 : 0) : Math.min(state.cell, (m.fracture || 1) - 1);
+    let picks = most([here * stride]);
+    if (!picks.length && m.fracture > 1) picks = most(Array.from({ length: m.fracture }, (_, c) => c * stride));
+    if (!picks.length) return;
+    // In the model's own order, as its text and the list beside the chart have them.
+    const on = new Set(picks.map((x) => x.nm));
+    state.picked = m.species.filter((nm) => on.has(nm));
+    state.ticked = state.picked;
+  }
+
+  /** What the note says of ticks put in for the reader: the same of that run and of each after it, so that nothing below it moves. */
+  function tickedNote() {
+    if (!state.ticked || state.ticked !== state.picked) return '';
+    return `ticked for you at the first run: ${state.ticked.length === 1 ? 'the one species that changed' : `the ${state.ticked.length} species that changed most`}`;
+  }
+
+  /*
+    THE RUN DRAWN: the chart of it on the tab in sight. The other tabs' are
+    drawn when their tabs are shown (TABS), so that nothing is drawn behind
+    another tab -- a map of a long run takes a while -- or laid out at a
+    width that is not its box's.
+  */
+  function drawRun() {
+    const draw = { time: drawTime, profile: drawProfile, gradient: drawGradient, composition: ui.drawComp }[state.tab];
+    if (draw) draw();
+  }
+
   /**
    * The species a picker starts on: the first that is not held fixed. A
    * species held fixed -- the water, most often the first in the list -- is
@@ -447,7 +561,9 @@
   /* ---------------------------------------------------------------------
      Charts
      --------------------------------------------------------------------- */
-  const PLOT_CONFIG = { displaylogo: false, responsive: true,
+  // (Plotly's own tips lie over the tab's buttons for some seconds. What they say, the button Whole chart does and the (i) tells;
+  // a page saved from a chart has neither, and keeps them.)
+  const PLOT_CONFIG = { displaylogo: false, responsive: true, showTips: false,
     modeBarButtonsToRemove: ['select2d', 'lasso2d', 'autoScale2d'] };
 
   function themeColors() {
@@ -458,6 +574,18 @@
       surface: cs.getPropertyValue('--bg-surface').trim() || '#fff',
     };
   }
+
+  /** A chart's box as tall as the rows drawn in it need; with nothing given, as tall as its tab has room for (rtm.css). */
+  function boxHeight(plot, px = 0) {
+    plot.classList.toggle('by-rows', px > 0);
+    if (px > 0) plot.style.setProperty('--plot-height', `${Math.round(px)}px`);
+    else plot.style.removeProperty('--plot-height');
+  }
+
+  /** What an axis along the run, along the column or over what is varied is of (WHAT AN AXIS IS OF): the thing, how far it goes, and from where. */
+  const stretchOf = (thing, to, from = '') => [thing, from, to].join('|');
+  /** The species and quantities ticked that are drawn on the right-hand axis, pH, SI and the like, or those on the left. */
+  const tickedOn = (right) => state.picked.filter((nm) => (axisOf(nm) === 'index') === right);
 
   function baseLayout() {
     const c = themeColors();
@@ -664,6 +792,75 @@
   }
 
   /*
+    WHERE A LOG TIME AXIS STARTS, its "from" left blank: a little before the
+    first of what is drawn begins to move. A stiff run's first steps are
+    femtoseconds, and along a far-field path nothing happens for a hundred
+    years: a start written for one model leaves most of another's axis to
+    nothing. It is the first stored time at which a curve has gone a
+    hundredth of the way it goes, half of that, and down from there to a
+    round power of ten; never before the first stored time, and never past a
+    hundredth of the run, so that two decades at the least are on it. A
+    curve that only trembles, by less than a millionth of its size, starts
+    nothing.
+  */
+  const FIRST_PART = 0.01;
+  const TREMBLE = 1e-6;
+  /** x, the times on the axis; curves, each a function of the stored point that gives the curve's value there. */
+  function firstChange(x, curves) {
+    const n = x.length;
+    const end = n ? x[n - 1] : 0;
+    if (!(end > 0)) return 0;
+    let at = n;
+    for (const y of curves) {
+      let i0 = 0;
+      while (i0 < n && !Number.isFinite(y(i0))) i0++;
+      if (i0 >= n) continue;
+      const y0 = y(i0);
+      let far = 0;
+      let big = Math.abs(y0);
+      for (let i = i0 + 1; i < n; i++) {
+        const v = y(i);
+        if (!Number.isFinite(v)) continue;
+        far = Math.max(far, Math.abs(v - y0));
+        big = Math.max(big, Math.abs(v));
+      }
+      if (!(far > TREMBLE * big)) continue;
+      for (let i = i0 + 1; i < at; i++) if (Math.abs(y(i) - y0) >= FIRST_PART * far) { at = i; break; }
+    }
+    let first = 0;
+    while (first < n && !(x[first] > 0)) first++;
+    const t = at < n && x[at] > 0 ? x[at] / 2 : end / 1e4;
+    return Math.max(x[first], Math.min(10 ** Math.floor(Math.log10(t) + 1e-9), end / 100));
+  }
+  /**
+   * Where the "from" box has a log time axis start: { from, said }. `from` is null where the axis starts itself (firstChange):
+   * the box blank, or holding no number, or a time -- left from a longer run -- that this one, its last at `end` on the axis
+   * ax, has nothing after; `said` is then what the chart's note says of it.
+   */
+  function typedFrom(text, end, ax) {
+    const t = String(text || '').trim();
+    if (!t) return { from: null, said: '' };
+    const from = typedNumber(t);
+    if (!Number.isFinite(from)) return { from: null, said: `could not read "${t}" as where the time axis starts` };
+    if (from >= end) return { from: null, said: `the run has nothing after the "from" of ${fmtAxisNumber(ax, from)}: the time axis starts by itself` };
+    return { from, said: '' };
+  }
+  // A log time axis has no place for t = 0, which is all that a run stopped at once has stored.
+  const ONLY_START = 'The run has nothing stored after its start, which a log time axis has no place for.';
+  /**
+   * A log time axis of curves begins at the power of ten just before the first of them, where that is near enough to leave no
+   * gap to speak of, and has that number at its end: a point is seldom stored at the very time the axis starts at. (Plotly's
+   * own way of having a number on an axis, autorangeoptions, drew the stretch before the curves and none of them.)
+   */
+  function beginAxis(axis, traces) {
+    if (!traces.length || traces.some((t) => t.mode !== 'lines' || !t.x.length)) return;
+    const first = Math.log10(Math.min(...traces.map((t) => t.x[0])));
+    const last = Math.log10(Math.max(...traces.map((t) => t.x[t.x.length - 1])));
+    const ten = Math.floor(first + 1e-9);
+    if (last > first && first - ten <= 0.03 * (last - ten)) axis.range = [ten, last];
+  }
+
+  /*
     THE FLOOR OF A LOG CONCENTRATION AXIS: the least concentration it shows,
     typed after its box; empty, the axis reaches the least drawn, as Plotly
     ranges it. A redox run's species span 150 decades -- methane at 1e-144
@@ -674,7 +871,7 @@
   function logFloor(text) {
     const t = String(text || '').trim();
     if (!t) return { lo: null, at: null, bad: '' };
-    const v = Number(t);
+    const v = typedNumber(t);
     return Number.isFinite(v) && v > 0 ? { lo: Math.log10(v), at: v, bad: '' } : { lo: null, at: null, bad: t };
   }
   // The log axis from the floor to a little above the largest value drawn on it.
@@ -692,6 +889,13 @@
       + `${under.length ? `, below it all through: ${under.join(', ')}` : ''}`;
   }
 
+  /*
+    WHAT AN AXIS IS OF, where its title and its range are no measure of it
+    (its uirevision): a part of it zoomed in on stays while that is the same
+    (rtm-view.js). An axis of time or of distance is of the stretch it is
+    over, one of values of what is drawn on it, and either of the "from" typed
+    for it.
+  */
   function drawTime() {
     if (typeof Plotly === 'undefined') return;
     const plot = $('rtmChartTime');
@@ -707,11 +911,13 @@
       drawEvery(r);
       Plotly.purge(plot);
       plot.hidden = true;
-      empty.hidden = false;
-      empty.textContent = r ? 'Tick a species to draw it.' : 'Run the model, then tick a species to draw it.';
+      // Nothing ticked, or nothing run: then some of the examples to start from (rtm-ui-gallery.js).
+      empty.hidden = !r;
+      ui.showStart(!r);
       return;
     }
     empty.hidden = true;
+    ui.showStart(false);
     plot.hidden = false;
     // Where: the cells listed in Cells, or the one Cell chooses -- a cell, or an end of the column.
     const face = !several && isFace(state.cell);
@@ -724,7 +930,6 @@
     // The time axis: the model's unit, or pore volumes where the water flows; the "from" is read on it.
     const ax = timeAxis(r);
     const xr = axisTimes(r, ax);
-    const tmin = Number($('rtmTMin').value) || 0;
     const traces = [];
     const right = [];
     const skipped = [];
@@ -743,6 +948,12 @@
     const besideLeft = [];
     const besideComing = [];
     const besideTraces = [];
+    // Where a log axis starts: as typed, or before the first curve drawn begins to move, the kept run's among them.
+    const typed = typedFrom($('rtmTMin').value, xr[r.n - 1], ax);
+    const curvesOf = (run) => state.picked.flatMap((nm) => (runHas(run, nm) ? tc.at.map((c) => series(nm, c, state.layer, run)) : []))
+      .filter(Boolean).map((y) => (i) => y[i]);
+    const tmin = !logT ? 0 : typed.from !== null ? typed.from
+      : Math.min(firstChange(xr, curvesOf(r)), ...(kt ? [firstChange(kt, curvesOf(bk.r))] : []));
     for (const [pickIndex, nm] of state.picked.entries()) {
       const base = palette[pickIndex % palette.length];
       const shown = runHas(r, nm) ? shownAs(r, nm, u) : null;
@@ -814,7 +1025,9 @@
     const besideDrawn = besideTraces.length;
     const layout = baseLayout();
     layout.xaxis.type = logT ? 'log' : 'linear';
+    if (logT) beginAxis(layout.xaxis, traces);
     layout.xaxis.title = { text: ax.title, font: { size: 11 } };
+    layout.xaxis.uirevision = stretchOf(ax.title, xr[r.n - 1], $('rtmTMin').value);
     layout.yaxis.type = logY ? 'log' : 'linear';
     // Where the log axis starts: the curves on the left, and the kept run's and what was measured with them.
     $('rtmYFrom').disabled = !logY;
@@ -825,23 +1038,24 @@
     const flux = unitSaid(u) && !u.bare ? `${u.text} · m/${timeUnit().symbol}` : `concentration · m/${timeUnit().symbol}`;
     layout.yaxis.title = { text: face
       ? `flux through the ${state.cell} end (${flux})${u.id && u.bare ? ` ${u.text}` : ''}` : inUnit('concentration', u), font: { size: 11 } };
+    layout.yaxis.uirevision = [`${layout.yaxis.title.text} from ${state.yFrom}`, ...tickedOn(false)];
     if (right.length) {
       const c = themeColors();
       layout.yaxis2 = { overlaying: 'y', side: 'right', gridcolor: c.grid, zeroline: false, linecolor: c.grid, showgrid: false,
-        automargin: true, title: { text: right.join(', '), font: { size: 11 } } };
+        automargin: true, title: { text: right.join(', '), font: { size: 11 } }, uirevision: tickedOn(true) };
       layout.margin.r = 64;
     }
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
-    $('rtmTimeNote').textContent = [several ? `at cell${tc.at.length > 1 ? 's' : ''} ${tc.at.join(', ')}`
+    $('rtmTimeNote').textContent = [tickedNote(), several ? `at cell${tc.at.length > 1 ? 's' : ''} ${tc.at.join(', ')}`
       + `${tc.at.length > 1 ? ', faintest nearest the inlet' : ''}` : '',
       tc.bad.length ? `could not read ${tc.bad.join(', ')} as a cell: ${tc.n} cells, 0 to ${tc.n - 1}` : '',
       tc.more.length ? `${CELLS_MOST} cells at most: ${tc.more.join(', ')} left off` : '',
-      ax.pv ? `a pore volume ${fmtTime(ax.tw)}` : '', ax.why,
+      ax.pv ? `a pore volume ${fmtTime(ax.tw)}` : '', ax.why, logT ? typed.said : '',
       missing.length ? `working out ${missing.map(labelOf).join(', ')}…` : '',
       skipped.length ? `${skipped.join(', ')}: a quantity of the water, which an end has none of` : '',
       u.why, unitNote(u, unitLeft),
-      bk && besideDrawn ? besideNote(bk) + besidePoreNote(bk, ax) : '',
-      bk && besideComing.length ? `working out ${besideComing.join(', ')} for ${bk.label}…` : '',
+      bk && besideDrawn ? besideDrawnNote(bk, ax) : '',
+      bk && besideComing.length ? `working out ${besideComing.join(', ')} for ${besideName(bk)}…` : '',
       bk && besideLeft.length ? besideNote(bk, [...new Set(besideLeft)].join('; ')) : '', floorNote(floor, onLeft, u)]
       .filter(Boolean).join('; ');
     drawBtc(r, tc, u, bk);
@@ -1094,7 +1308,7 @@
         + 'data-on-click="rtm:checkRun">Check the run</button>' : '') : '';
     const verdict = state.checkNow && state.checkNow.r === r ? checkVerdict(state.checkNow, r, u) : null;
     const gas = gasLine(r, cell, mc);
-    box.innerHTML = `<table><thead><tr><th>Every species${where ? ` ${esc(where)}` : ''}${esc(unitText)}</th><th>starts at</th>`
+    redraw(box, `<table><thead><tr><th>Every species${where ? ` ${esc(where)}` : ''}${esc(unitText)}</th><th>starts at</th>`
       + `<th>ends at</th><th>highest</th><th>settles</th>${ck ? '<th>moved when solved more carefully</th>' : ''}</tr></thead>`
       + `<tbody>${html}</tbody></table>`
       + (verdict ? `<p class="rtm-every-check ${verdict.holds ? 'ok' : 'warn'}" id="rtmCheckLine">${verdict.html}</p>` : '')
@@ -1105,7 +1319,7 @@
       rows.some((x) => putOf(x) !== null) ? 'Held: kept where it is; what the reactions took of it, less what they made, was put in '
         + 'to keep it there, or taken out where they made more' : '',
       unitNote(u, left), u.why].filter(Boolean).join('. '))}. <button type="button" class="rtm-more" data-on-click="rtm:everyCopy">`
-      + `Copy the table</button>${checkBtn}</p>`;
+      + `Copy the table</button>${checkBtn}</p>`);
     box.hidden = false;
     const sym = timeUnit().symbol;
     const movedHead = 'moved when solved more carefully';
@@ -1458,7 +1672,7 @@
       if (!playing) return;
       cancelAnimationFrame(playing.raf);
       playing = null;
-      $(button).textContent = 'play';
+      redraw($(button), ['play']);
     };
     const play = () => {
       if (playing) { stop(); saveState(); return; }
@@ -1469,7 +1683,7 @@
       if (i0 >= r.n - 1) i0 = 0;
       const p = { i0, wall0: performance.now(), last: -1, raf: 0 };
       playing = p;
-      $(button).textContent = 'pause';
+      redraw($(button), ['pause']);
       const frame = (now) => {
         if (playing !== p) return;
         if (state.result !== r) { stop(); return; }
@@ -1539,7 +1753,7 @@
     $('rtmProfileAtLabel').textContent = state.profileAt === null ? 'drag or play' : fmtOnAxis(timeAxis(r), r.t[i]);
     $('rtmProfilePace').value = state.profilePace;
     $('rtmProfileAll').disabled = state.profileAt === null;
-    $('rtmProfilePlay').textContent = profilePlayer.playing ? 'pause' : 'play';
+    redraw($('rtmProfilePlay'), [profilePlayer.playing ? 'pause' : 'play']);
   }
   /*
     What a profile's values come to over every stored point of a run -- the
@@ -1655,12 +1869,14 @@
     const ax = timeAxis(r);
     const slider = state.profileAt !== null;
     const asked = slider ? { times: [], bad: [] } : parseTimes(state.profileTimes, ax);
+    // Those past the run's end are not drawn; where all of them are -- left from a longer run -- the eight are, as with none.
+    const isPast = (want) => want > r.t[r.n - 1] * 1.000001;
+    const past = asked.times.filter(isPast);
+    const within = asked.times.filter((want) => !isPast(want));
     const picks = [];
-    const past = [];
     if (slider) picks.push(nearestIndex(r.t, state.profileAt));
-    else if (asked.times.length) {
-      for (const want of asked.times) {
-        if (want > r.t[r.n - 1] * 1.000001) { past.push(want); continue; }
+    else if (within.length) {
+      for (const want of within) {
         const idx = nearestIndex(r.t, want);
         if (!picks.includes(idx)) picks.push(idx);
       }
@@ -1713,7 +1929,7 @@
         const ksi = km.species.indexOf(name);
         if (kQuantity && kCells.some((c) => quantityPending(name, c, kr))) {
           fetchQuantities([name], kCells, kr);
-          besideSaid = `working out ${labelOf(name)} for ${bk.label}…`;
+          besideSaid = `working out ${labelOf(name)} for ${besideName(bk)}…`;
         } else {
           const kt = besideAxis(bk, ax);
           const xr = axisTimes(r, ax);
@@ -1731,7 +1947,7 @@
             traces.push({ name: `${fmtOnAxis(ax, r.t[i])}, ${bk.label}`, x: kx, y, mode: across ? 'lines+markers' : 'lines', type: 'scatter',
               line: { color: palette[q % palette.length], dash: 'dash', width: 1.6 }, ...meta });
           });
-          besideSaid = [besideNote(bk) + besidePoreNote(bk, ax), pastIt.length ? `${pastIt.join(', ')} past its end` : ''].filter(Boolean).join(', ');
+          besideSaid = [besideDrawnNote(bk, ax), pastIt.length ? `${pastIt.join(', ')} past its end` : ''].filter(Boolean).join(', ');
         }
       }
     }
@@ -1757,6 +1973,8 @@
     const layout = baseLayout();
     layout.xaxis.title = { text: across ? `depth into the rock behind cell ${atCell} (m)`
       : 'distance from the left-hand face (m)', font: { size: 11 } };
+    // (The same depths behind whichever cell.)
+    layout.xaxis.uirevision = stretchOf(across ? 'depth' : 'distance', x[npts - 1]);
     // pH, SI and the like are drawn as they are; an amount log or not, as the box says.
     const index = quantity && axisOf(name) === 'index';
     const logAxis = $('rtmProfileLog').checked && !index;
@@ -1773,6 +1991,7 @@
     const q = quantity ? quantityOf(name) : null;
     layout.yaxis.title = { text: suffix ? `${q ? q.label : u.bare ? `${name} concentration` : name}${suffix}`
       : q ? `${q.label}${q.unit && !q.label.includes(q.unit) ? ` (${q.unit})` : ''}` : `${name} concentration`, font: { size: 11 } };
+    layout.yaxis.uirevision = `${layout.yaxis.title.text} from ${state.profileYFrom}`;
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
     /*
       The run is stored thinned, so a wanted time lands on the nearest point
@@ -1785,14 +2004,11 @@
     if (ax.pv) bits.push(`a pore volume ${fmtTime(ax.tw)}`);
     if (ax.why) bits.push(ax.why);
     if (asked.bad.length) bits.push(`could not read ${asked.bad.join(', ')}`);
-    if (past.length) bits.push(`${past.map((t) => fmtOnAxis(ax, t)).join(', ')} past the end of the run`);
-    if (asked.times.length && picks.length) {
-      const off = asked.times.filter((w) => {
-        const got = r.t[nearestIndex(r.t, w)];
-        return Math.abs(got - w) > 0.01 * Math.max(w, 1e-300);
-      });
-      if (off.length) bits.push(`nearest stored time used for ${off.map((t) => fmtOnAxis(ax, t)).join(', ')}`);
+    if (past.length) {
+      bits.push(`${past.map((t) => fmtOnAxis(ax, t)).join(', ')} past the end of the run${within.length ? '' : ': times spread over it drawn instead'}`);
     }
+    const off = within.filter((w) => Math.abs(r.t[nearestIndex(r.t, w)] - w) > 0.01 * Math.max(w, 1e-300));
+    if (off.length) bits.push(`nearest stored time used for ${off.map((t) => fmtOnAxis(ax, t)).join(', ')}`);
     if (u.why) bits.push(u.why);
     if (own) bits.push(ownUnitNote(u, labelOf(name), shown.why));
     if (besideSaid) bits.push(besideSaid);
@@ -1918,8 +2134,10 @@
     const layout = baseLayout();
     layout.xaxis.title = { text: across ? `depth into the rock behind cell ${g.atCell} (m)`
       : 'distance from the left-hand face (m)', font: { size: 11 } };
+    layout.xaxis.uirevision = stretchOf(across ? 'depth' : 'distance', x[npts - 1]);
     layout.yaxis.type = log ? 'log' : 'linear';
     layout.yaxis.title = { text: inUnit('concentration', u), font: { size: 11 } };
+    layout.yaxis.uirevision = [`${layout.yaxis.title.text} from ${state.profileYFrom}`, ...tickedOn(false)];
     $('rtmProfileYFrom').disabled = !log;
     const floor = log ? logFloor(state.profileYFrom) : logFloor('');
     const onLeft = traces.filter((t) => !t.yaxis);
@@ -1931,7 +2149,7 @@
     if (right.length) {
       const c = themeColors();
       layout.yaxis2 = { overlaying: 'y', side: 'right', gridcolor: c.grid, zeroline: false, linecolor: c.grid, showgrid: false,
-        automargin: true, title: { text: right.join(', '), font: { size: 11 } } };
+        automargin: true, title: { text: right.join(', '), font: { size: 11 } }, uirevision: tickedOn(true) };
       if (slider && spansR.length) {
         const still = stillRange(spansR, false, logFloor(''));
         if (still) layout.yaxis2.range = still;
@@ -1950,8 +2168,9 @@
     if (asked.times.length > 1) bits.push('the first of Times alone');
     if (u.why) bits.push(u.why);
     if (unitLeft.length) bits.push(unitNote(u, unitLeft));
-    if (bk && besideTraces.length) bits.push(besideNote(bk) + besidePoreNote(bk, ax));
-    if (bk && besideComing.length) bits.push(`working out ${besideComing.join(', ')} for ${bk.label}…`);
+    const besideIs = bk && besideTraces.length ? besideDrawnNote(bk, ax) : '';
+    if (besideIs) bits.push(besideIs);
+    if (bk && besideComing.length) bits.push(`working out ${besideComing.join(', ')} for ${besideName(bk)}…`);
     if (bk && besideLeft.length) bits.push(besideNote(bk, [...new Set(besideLeft)].join('; ')));
     if (floorNote(floor, onLeft, u)) bits.push(floorNote(floor, onLeft, u));
     // The note first: a longer one moves the chart down, and Plotly places its legend for where the chart is when drawn.
@@ -2137,7 +2356,7 @@
     somewhere -- each its colour. A map of categories only: the As of
     contours or a surface, log concentration and smooth do not apply to it.
   */
-  function drawGradZones(r, plot, gl, logT, tmin) {
+  function drawGradZones(r, plot, gl, logT) {
     const empty = $('rtmGradEmpty');
     const cells = r.model.fracture;
     const Z = zonesOf(r, gl);
@@ -2152,13 +2371,17 @@
     // Time across, in the model's unit or in pore volumes; the "from" read on it.
     const ax = timeAxis(r);
     const xr = axisTimes(r, ax);
+    // Left blank, from before the first cell's pe begins to move.
+    const typed = typedFrom($('rtmGradTMin').value, xr[r.n - 1], ax);
+    const tmin = !logT ? 0 : typed.from !== null ? typed.from
+      : firstChange(xr, Array.from({ length: cells }, (_, c) => (i) => Z.pe[c * r.n + i]));
     const cols = [];
     for (let i = 0; i < r.n; i++) if (!logT || (xr[i] > 0 && xr[i] >= tmin)) cols.push(i);
     if (!cols.length) {
       Plotly.purge(plot);
       plot.hidden = true;
       empty.hidden = false;
-      empty.textContent = `Nothing is stored after ${fmtAxisNumber(ax, tmin)}: lower the "from" time.`;
+      empty.textContent = ONLY_START;
       $('rtmGradNote').textContent = '';
       return;
     }
@@ -2225,7 +2448,9 @@
     layout.margin.l = 92;
     layout.xaxis.type = logT ? 'log' : 'linear';
     layout.xaxis.title = { text: ax.title, font: { size: 11 } };
+    layout.xaxis.uirevision = stretchOf(ax.title, xr[r.n - 1], $('rtmGradTMin').value);
     layout.yaxis.title = { text: 'distance from the left-hand face (m)', font: { size: 11 } };
+    layout.yaxis.uirevision = stretchOf('distance', r.model.centres[cells - 1]);
     const traces = [trace];
     let besideSaid = bk && kWhy ? besideNote(bk, kWhy) : '';
     if (KZ) {
@@ -2245,7 +2470,7 @@
       layout.xaxis.title = undefined;
       layout.margin.t = 24;
       layout.annotations = [note('this run', 0, 1.0), note(bk.label, 0, 0.445)];
-      besideSaid = `${bk.label} beside it${besidePoreNote(bk, ax)}, its own zones below, in the same colours`;
+      besideSaid = `${besideName(bk)} beside it${besidePoreNote(bk, ax)}, its own zones below, in the same colours`;
     }
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
     // What share of the map each zone holds, in order; the couples that hold the pe nowhere in it.
@@ -2259,6 +2484,7 @@
       `the redox zones by the couple holding the pe, oxidised first: ${shares.join(', ')} of the waters`];
     if (ax.pv) bits.push(`a pore volume ${fmtTime(ax.tw)}`);
     if (ax.why) bits.push(ax.why);
+    if (logT && typed.said) bits.push(typed.said);
     if (never.length) bits.push(`never holding it: ${never.join(', ')}`);
     if (logT && cols.length < r.n) bits.push(`${r.n - cols.length} earlier points left off (t = 0 cannot go on a log axis)`);
     if (view !== 'map') bits.push('drawn as a map: zones are no amount to draw contours of or raise into a surface');
@@ -2303,7 +2529,7 @@
     $('rtmGradSmooth').disabled = zones;
     if (zones) {
       $('rtmGradCFrom').disabled = true;
-      drawGradZones(r, plot, gl, logT, Number($('rtmGradTMin').value) || 0);
+      drawGradZones(r, plot, gl, logT);
       return;
     }
     // A quantity: every cell's, from the worker; pH, SI and the like are on a scale of their own, never logged again.
@@ -2334,17 +2560,19 @@
       femtoseconds -- fifteen decades in which nothing has happened yet. So the
       same "from" the time chart has, and the note says what it left out.
     */
-    const tmin = Number($('rtmGradTMin').value) || 0;
-    // Time across, in the model's unit or in pore volumes; the "from" read on it.
+    // Time across, in the model's unit or in pore volumes; the "from" read on it. Left blank, from before the first cell
+    // begins to move.
     const ax = timeAxis(r);
     const xr = axisTimes(r, ax);
+    const typed = typedFrom($('rtmGradTMin').value, xr[r.n - 1], ax);
+    const tmin = !logT ? 0 : typed.from !== null ? typed.from : firstChange(xr, Array.from({ length: cells }, (_, c) => (i) => valueAt(i, c)));
     const cols = [];
     for (let i = 0; i < r.n; i++) if (!logT || (xr[i] > 0 && xr[i] >= tmin)) cols.push(i);
     if (!cols.length) {
       Plotly.purge(plot);
       plot.hidden = true;
       empty.hidden = false;
-      empty.textContent = `Nothing is stored after ${fmtAxisNumber(ax, tmin)}: lower the "from" time.`;
+      empty.textContent = ONLY_START;
       $('rtmGradNote').textContent = '';
       return;
     }
@@ -2372,7 +2600,9 @@
     layout.margin.l = 92;
     layout.xaxis.type = logT ? 'log' : 'linear';
     layout.xaxis.title = { text: ax.title, font: { size: 11 } };
+    layout.xaxis.uirevision = stretchOf(ax.title, xr[r.n - 1], $('rtmGradTMin').value);
     layout.yaxis.title = { text: 'distance from the left-hand face (m)', font: { size: 11 } };
+    layout.yaxis.uirevision = stretchOf('distance', r.model.centres[cells - 1]);
     // Distance up the page from zero at the origin, the ordinary way round.
     // As a map, as contours of it, or as a surface over time and distance.
     const view = state.gradView || 'map';
@@ -2436,7 +2666,7 @@
       if (why) besideSaid = besideNote(bk, why);
       else if (kQuantity && kCells.some((c) => quantityPending(name, c, kr))) {
         fetchQuantities([name], kCells, kr);
-        besideSaid = `working out ${labelOf(name)} for ${bk.label}…`;
+        besideSaid = `working out ${labelOf(name)} for ${besideName(bk)}…`;
       } else {
         const kt = besideAxis(bk, ax);
         const ksi = km.species.indexOf(name);
@@ -2475,7 +2705,7 @@
           layout.annotations = [note('this run', 0, 1.0), note(bk.label, 0, 0.445)];
         }
         traces.push(second);
-        besideSaid = `${bk.label} beside it${besidePoreNote(bk, ax)}, its own map${view === 'surface' ? ' to the right' : ' below'}, on one colour scale`;
+        besideSaid = `${besideName(bk)} beside it${besidePoreNote(bk, ax)}, its own map${view === 'surface' ? ' to the right' : ' below'}, on one colour scale`;
       }
     }
     /*
@@ -2499,6 +2729,7 @@
     const bits = [`${cells} cells × ${cols.length} stored times${gl ? `, rock layer ${gl}` : ''}`];
     if (ax.pv) bits.push(`a pore volume ${fmtTime(ax.tw)}`);
     if (ax.why) bits.push(ax.why);
+    if (logT && typed.said) bits.push(typed.said);
     if (Number.isFinite(lo)) {
       bits.push(logC ? `10^${lo.toFixed(2)} to 10^${hi.toFixed(2)}`
         : `${lo.toExponential(3)} to ${hi.toExponential(3)}`);
@@ -2644,17 +2875,21 @@
     return { off: ok.filter((r) => r.unheld).length, of: ok.length, worst: at >= 0 ? runs[at] : null, at };
   }
 
+  /** The ticks are the reader's own now; none left, none are put in at the next run (tickMoving). */
+  function tickedByHand() {
+    state.ticked = null;
+    state.unticked = !state.picked.length;
+  }
+
   /* ---------------------------------------------------------------------
      Actions
      --------------------------------------------------------------------- */
   registerActions({
+    'rtm:whole': (ev, el) => Plotly.whole(el.closest('.plot')),
     'rtm:keepRun': () => keepRun(),
     'rtm:beside': (ev, el) => {
       besideId = Number(el.value) || null;
-      drawTime();
-      drawProfile();
-      drawGradient();
-      ui.drawComp();
+      drawRun();
       if (state.tab === 'fit') ui.drawFit();
     },
     'rtm:redraw': () => {
@@ -2684,6 +2919,7 @@
       const name = el.dataset.key;
       if (state.picked.includes(name)) state.picked = state.picked.filter((x) => x !== name);
       else state.picked.push(name);
+      tickedByHand();
       renderSeriesList();
       saveState();
       drawTime();
@@ -2708,9 +2944,7 @@
       if (shownBefore.per !== shownAfter.per) ui.renderFacts();
       renderTimeIn();
       saveState();
-      drawTime();
-      drawProfile();
-      drawGradient();
+      drawRun();
     },
     // Against distance at the slider's one time; play moves it on through the run.
     'rtm:profileAt': (ev, el) => profilePlayer.to(el.value),
@@ -2723,10 +2957,7 @@
       state.concUnit = CONC_UNITS[el.value] ? el.value : '';
       renderUnits();
       saveState();
-      drawTime();
-      drawProfile();
-      drawGradient();
-      ui.drawComp();
+      drawRun();
     },
     'rtm:redrawGradient': () => {
       state.gradSpecies = $('rtmGradSpecies').value;
@@ -2757,6 +2988,7 @@
       if (el.checked) { if (!state.picked.includes(name)) state.picked.push(name); }
       else state.picked = state.picked.filter((x) => x !== name);
       el.closest('.rtm-item').classList.toggle('on', el.checked);
+      tickedByHand();
       saveState();
       drawTime();
     },
@@ -2769,6 +3001,7 @@
     },
     'rtm:clearSeries': () => {
       state.picked = [];
+      tickedByHand();
       renderSeriesList();
       saveState();
       drawTime();
@@ -2779,8 +3012,9 @@
   Object.assign(ui, {
     speciesNames, quantityList, quantityOf, isQuantity, labelOf, axisLabelOf, axisOf, pickerOptions, renderSeriesList,
     textOfRun, askedOnce, quantityPending, quantitySeries, fetchQuantities, besideRun, runHas, runQuantity, besideTimes,
-    renderBeside, besideNote, modelCell, measured, renderCells, layerOptions, renderProfileSpecies, renderGradSpecies,
-    PLOT_CONFIG, themeColors, baseLayout, chartTable, CONC_UNITS, shownUnit, shownAs, renderUnits, drawTime, drawEvery,
-    runPlayer, profilePlayer, drawProfile, drawGradient, timeTable, asHeldWords, unheldNote, unheldRuns,
+    hasBefore, keepBefore, dropBefore, renderBeside, besideName, besideNote, modelCell, measured, renderCells, cellOptions, layerOptions, renderProfileSpecies, renderGradSpecies,
+    PLOT_CONFIG, themeColors, boxHeight, baseLayout, stretchOf, chartTable, CONC_UNITS, shownUnit, shownAs, renderUnits, firstChange, beginAxis, typedFrom, ONLY_START,
+    drawTime, drawEvery, tickMoving, drawRun,
+    runPlayer, profilePlayer, timeTable, asHeldWords, unheldNote, unheldRuns,
   });
 }(RtmUI));

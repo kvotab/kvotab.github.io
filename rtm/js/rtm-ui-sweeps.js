@@ -17,8 +17,8 @@
     // rtm-ui-solver.js
     solverPayload,
     // rtm-ui-charts.js
-    speciesNames, quantityOf, isQuantity, pickerOptions, PLOT_CONFIG, themeColors, baseLayout, chartTable, unheldNote,
-    unheldRuns,
+    speciesNames, quantityOf, isQuantity, pickerOptions, cellOptions, PLOT_CONFIG, themeColors, boxHeight, baseLayout, stretchOf, chartTable,
+    firstChange, beginAxis, unheldNote, unheldRuns,
   } = ui;
 
   /* ---------------------------------------------------------------------
@@ -36,8 +36,9 @@
   CHARTS.sweep = { plot: 'rtmChartSw', note: 'rtmSwNote', name: 'sweeps', table: () => swTableNow };
   state.swBusy = false;
 
-  /** tuneChoices' groups as a select's options, `chosen` selected. */
+  /** tuneChoices' groups as a select's options, `chosen` selected; with no model to choose from, the one chosen. */
   function tuneOptions(groups, chosen) {
+    if (!groups.length) return chosen ? `<option value="${esc(chosen)}" selected>${esc(swVaryLabel(swVary(chosen)))}</option>` : '';
     return groups.map((g) => `<optgroup label="${esc(g.label)}">${g.items.map((it) => `<option value="${esc(it.value)}"`
       + `${it.value === chosen ? ' selected' : ''}>${esc(it.label)}</option>`).join('')}</optgroup>`).join('');
   }
@@ -52,7 +53,9 @@
     if (!m) return [];
     const kinds = (typeof RtmModel !== 'undefined' && RtmModel.SETTINGS) || {};
     const groups = [];
-    const settings = Object.entries(kinds).filter(([, spec]) => spec.kind === 'number' || spec.kind === 'int' || spec.kind === 'time')
+    // The temperature too, where the text gives it as a number: one that goes with the cell or the clock is no single number to vary.
+    const settings = Object.entries(kinds).filter(([name, spec]) => ['number', 'int', 'time'].includes(spec.kind)
+      || (spec.kind === 'temperature' && typeof m.settings[name] === 'number'))
       .map(([name]) => ({ value: `setting:${name}`, label: `${name}${typeof m.settings[name] === 'number' ? ` (${fmtNumber(m.settings[name])})` : ''}` }));
     groups.push({ label: 'Settings', items: settings });
     // Each label says what it is, as the closed menu shows the label alone, and the number the text gives it.
@@ -131,16 +134,20 @@
     const m = state.compiled;
     const w = state.sw;
     const groups = tuneChoices();
-    const all = groups.flatMap((g) => g.items.map((it) => it.value));
     // Each constant in turn, where the model has any.
-    const each = eachTargets();
-    const eachOffered = eachChoices(each);
-    if (all.length && !all.includes(w.what) && !eachOffered.some(([v]) => v === w.what)) {
-      w.what = (all.find((v) => v === 'setting:VELOCITY' && m && m.transport)
-        || all.find((v) => v.startsWith('parameter:')) || all.find((v) => v.startsWith('initial:')) || all[0]);
+    const eachOffered = m ? eachChoices(eachTargets()) : Object.entries(EACH_SAID).filter(([v]) => v === w.what);
+    // What this model has not gives way to what it has. With no model to say -- a text that does not compile, or has not
+    // yet -- what is chosen stays, and is all the menus hold.
+    if (m) {
+      const all = groups.flatMap((g) => g.items.map((it) => it.value));
+      if (!all.includes(w.what) && !eachOffered.some(([v]) => v === w.what)) {
+        w.what = (all.find((v) => v === 'setting:VELOCITY' && m.transport)
+          || all.find((v) => v.startsWith('parameter:')) || all.find((v) => v.startsWith('initial:')) || all[0]);
+      }
+      if (w.what2 && !all.includes(w.what2)) w.what2 = '';
+      if (!(w.cell < m.fracture)) w.cell = m.fracture - 1;
     }
-    if (w.what2 && !all.includes(w.what2)) w.what2 = '';
-    const opts = (chosen) => tuneOptions(groups, chosen);
+    const opts = (chosen) => (isEach(chosen) ? tuneOptions(groups, '') : tuneOptions(groups, chosen));
     const eachOpt = eachOffered.length ? `<optgroup label="Each in turn">${eachOffered.map(([v, label]) => `<option value="${v}"`
       + `${w.what === v ? ' selected' : ''}>${esc(label)}</option>`).join('')}</optgroup>` : '';
     $('rtmSwWhat').innerHTML = eachOpt + opts(w.what);
@@ -150,11 +157,8 @@
     $('rtmSwMore2').hidden = !w.what2;
     $('rtmSwOverWrap').hidden = isEach(w.what);
     $('rtmSwAndWrap').hidden = isEach(w.what);
-    const cells = m ? m.fracture : 1;
-    if (!(w.cell < cells)) w.cell = cells - 1;
-    $('rtmSwCell').innerHTML = Array.from({ length: cells }, (_, i) => `<option value="${i}"${i === w.cell ? ' selected' : ''}>`
-      + `${i}${m && m.centres && cells > 1 ? ` (${m.centres[i].toExponential(2)} m)` : ''}</option>`).join('');
-    $('rtmSwCellWrap').hidden = cells < 2;
+    $('rtmSwCell').innerHTML = cellOptions(m, w.cell);
+    $('rtmSwCellWrap').hidden = !m || m.fracture < 2;
     $('rtmSwGo').disabled = state.swBusy;
   }
 
@@ -264,6 +268,9 @@
   const SW_EACH = '*each';
   const SW_EACH_K = '*eachK';
   const SW_EACH_ALL = '*eachAll';
+  // Each, said with no model to count them in.
+  const EACH_SAID = { [SW_EACH]: 'each of its constants', [SW_EACH_K]: 'each of its log K\'s',
+    [SW_EACH_ALL]: 'each of its constants and log K\'s' };
   const isEach = (v) => v === SW_EACH || v === SW_EACH_K || v === SW_EACH_ALL;
   const EACH_DELTA = 0.01;
   const EACH_LK = Math.log10(1.01);
@@ -438,7 +445,7 @@
     const c = themeColors();
     const layout = baseLayout();
     layout.hovermode = 'closest';
-    layout.height = Math.max(320, 24 * shown.length + 110);
+    boxHeight(plot, Math.max(320, 24 * shown.length + 110));
     layout.xaxis.title = { text: per, font: { size: 11 } };
     layout.xaxis.zeroline = true;
     layout.xaxis.zerolinecolor = c.text;
@@ -522,10 +529,13 @@
     const shown = curves.filter((x) => x.e && x.most > 0).slice(0, 8);
     const palette = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#17becf'];
     const logT = $('rtmSwLogT').checked;
-    const keep = ts.map((x) => !logT || x > 0);
+    // A log axis from before the first of them begins to move (firstChange).
+    const from = logT ? firstChange(ts, shown.map((x) => (i) => x.e[i])) : 0;
+    const keep = ts.map((x) => !logT || (x > 0 && x >= from));
     const layout = baseLayout();
     layout.xaxis.type = logT ? 'log' : 'linear';
     layout.xaxis.title = { text: timeTitle(), font: { size: 11 } };
+    layout.xaxis.uirevision = stretchOf(timeTitle(), showT(ts[ts.length - 1]));
     const nkK = state.swResult.targets.filter((t) => t.k).length;
     const ncC = state.swResult.targets.length - nkK;
     const ofEach = `for 1 % more of each${!ncC ? ' K' : nkK ? ' constant or K' : ''}`;
@@ -620,6 +630,7 @@
     const empty = $('rtmSwEmpty');
     const note = $('rtmSwNote');
     swTableNow = null;
+    boxHeight(plot);
     if (!state.swResult) {
       Plotly.purge(plot);
       plot.hidden = true;
@@ -646,15 +657,21 @@
     const where = `cell ${rp.cell}`;
     const bits = [`${ok.length} run${ok.length === 1 ? '' : 's'}${ok.length < runs.length ? ` of ${runs.length}, ${runs.length - ok.length} failed` : ''}`];
     if (w.show === 'time' || w.show === 'profile') {
-      const traces = ok.map((run) => {
-        const y = swSeries(run, key, w.show === 'time' ? 'cell' : 'end');
+      const ys = ok.map((run) => swSeries(run, key, w.show === 'time' ? 'cell' : 'end'));
+      const onLog = w.show === 'time' && w.logT;
+      // A log axis from before the first of the runs begins to move (firstChange).
+      const from = onLog ? Math.min(...ok.map((run, j) => firstChange(Array.from(run.t, showT), [(i) => ys[j][i]]))) : 0;
+      const traces = ok.map((run, j) => {
+        const y = ys[j];
         const x = w.show === 'time' ? Array.from(run.t, showT) : Array.from(run.centres);
-        const keep = x.map((xx, i) => (w.show !== 'time' || !w.logT || xx > 0) && Number.isFinite(y[i]) && (!logY || y[i] > 0));
+        const keep = x.map((xx, i) => (!onLog || (xx > 0 && xx >= from)) && Number.isFinite(y[i]) && (!logY || y[i] > 0));
         return { type: 'scatter', mode: 'lines', name: swRunName(run), x: x.filter((_, i) => keep[i]), y: y.filter((_, i) => keep[i]),
           line: { color: swColour(runs.indexOf(run), runs.length), width: 1.6 } };
       });
-      layout.xaxis.type = w.show === 'time' && w.logT ? 'log' : 'linear';
+      layout.xaxis.type = onLog ? 'log' : 'linear';
+      if (onLog) beginAxis(layout.xaxis, traces);
       layout.xaxis.title = { text: w.show === 'time' ? timeTitle() : 'distance from the left-hand face (m)', font: { size: 11 } };
+      layout.xaxis.uirevision = stretchOf(layout.xaxis.title.text, Math.max(...ok.map((run) => (w.show === 'time' ? run.t : run.centres)).map((xs) => xs[xs.length - 1])));
       layout.yaxis.type = logY ? 'log' : 'linear';
       layout.yaxis.title = { text: yTitle, font: { size: 11 } };
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
@@ -677,6 +694,7 @@
       });
       layout.xaxis.type = logX(firsts) ? 'log' : 'linear';
       layout.xaxis.title = { text: swVaryLabel(v1), font: { size: 11 } };
+      layout.xaxis.uirevision = stretchOf(swVaryLabel(v1), firsts[firsts.length - 1], firsts[0]);
       layout.yaxis.type = logY ? 'log' : 'linear';
       layout.yaxis.title = { text: `${yTitle}, ${ofText} at ${where}`, font: { size: 11 } };
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
@@ -709,7 +727,9 @@
       layout.margin = { l: 0, r: 0, t: 10, b: 0 };
     } else {
       layout.xaxis.title = { text: xt, font: { size: 11 } };
+      layout.xaxis.uirevision = stretchOf(xt, xs[xs.length - 1], xs[0]);
       layout.yaxis.title = { text: yt, font: { size: 11 } };
+      layout.yaxis.uirevision = stretchOf(yt, ys[ys.length - 1], ys[0]);
     }
     Plotly.react(plot, [trace], layout, PLOT_CONFIG);
     swTableNow = { head: [`${swVaryLabel(v2)} \\ ${swVaryLabel(v1)}: ${title}`, ...xs], name: `rtm_sweep_${w.of}`,

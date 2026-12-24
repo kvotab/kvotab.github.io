@@ -18,7 +18,7 @@
     PQ_EXAMPLE, pq, pqSave, pqDependents, pqHasTransport, pqHasPath, pqReadControls, pqNumber, pqCellList, pqNum,
     pqShowPanel, pqRenderDatabases, pqDatabase, pqFileText, pqDatabaseChosen, pqRequest, pqBusy,
     // rtm-ui-charts.js
-    renderBeside, PLOT_CONFIG, themeColors, baseLayout,
+    renderBeside, PLOT_CONFIG, themeColors, baseLayout, stretchOf,
     // rtm-ui-diagrams.js
     DG_PALETTE,
     // rtm-ui-export.js
@@ -716,11 +716,11 @@
     const c = themeColors();
     layout.xaxis = { ...layout.xaxis, type: logT ? 'log' : 'linear', anchor: 'y2',
       title: { text: distance ? `distance (m), at ${at > 0 ? fmtTime(at) : 'the start'}` : timeTitle(),
-        font: { size: 11 } } };
+        font: { size: 11 } }, uirevision: stretchOf(distance ? 'distance' : timeTitle(), x[x.length - 1]) };
     layout.yaxis = { ...layout.yaxis, domain: [0.62, 1], exponentformat: 'none',
       title: { text: 'pH', font: { size: 11 } } };
     layout.yaxis2 = { gridcolor: c.grid, linecolor: c.grid, domain: [0, 0.52], anchor: 'x', zeroline: true, automargin: true,
-      zerolinecolor: c.text, zerolinewidth: 1, title: { text: 'saturation index', font: { size: 11 } } };
+      zerolinecolor: c.text, zerolinewidth: 1, title: { text: 'saturation index', font: { size: 11 } }, uirevision: [...v.phases] };
     layout.margin = { ...layout.margin, b: 48 };
     layout.legend = { ...layout.legend, y: -0.16 };
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
@@ -753,7 +753,7 @@
     if (waters.length && !has(pq.inv.from)) pq.inv.from = waters[0].value;
     if (waters.length && !has(pq.inv.to)) pq.inv.to = waters[waters.length - 1].value;
     const options = (v) => (waters.length ? waters.map((w) => `<option value="${w.value}"${w.value === v ? ' selected' : ''}>`
-      + `${esc(w.label)}</option>`).join('') : '<option value="">a water of the run</option>');
+      + `${esc(w.label)}</option>`).join('') : `<option value="${esc(v)}">a water of the run</option>`);
     $('rtmPqInvFrom').innerHTML = options(pq.inv.from);
     $('rtmPqInvTo').innerHTML = options(pq.inv.to);
     $('rtmPqInvFromAt').value = pq.inv.fromAt;

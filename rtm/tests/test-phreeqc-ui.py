@@ -29,6 +29,11 @@ import websockets
 
 HTTP = int(os.environ.get('RTM_HTTP_PORT', '8765'))
 CDP = int(os.environ.get('RTM_CDP_PORT', '9222'))
+# On a busy machine, RTM_PATIENCE=3 say: every pause of the test, and with it the limit of every wait, so many times as long.
+PATIENCE = float(os.environ.get('RTM_PATIENCE', '1'))
+if PATIENCE != 1:
+    plain_sleep = asyncio.sleep
+    asyncio.sleep = lambda seconds, *rest: plain_sleep(seconds * PATIENCE, *rest)
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 URL = f'http://127.0.0.1:{HTTP}/rtm.html'
 FILE_URL = 'file://' + os.path.join(ROOT, 'rtm.html')
@@ -97,6 +102,8 @@ class Page:
         # turned off still serves it yesterday's copy: the whole cache goes.
         await self.call('Network.clearBrowserCache', session=self.sid)
         await self.call('Network.setCacheDisabled', {'cacheDisabled': True}, session=self.sid)
+        # Drawn and timed as a tab in front, whatever other tab of the browser is: a hidden tab's timers and observers wait.
+        await self.call('Emulation.setFocusEmulationEnabled', {'enabled': True}, session=self.sid)
         await self.call('Emulation.setDeviceMetricsOverride',
                         {'width': 1500, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False}, session=self.sid)
         await self.call('Page.addScriptToEvaluateOnNewDocument', {'source': first_script}, session=self.sid)
@@ -644,8 +651,10 @@ async def main():
             await page.ev(CLICK % json.dumps('#rtmRun'))
             ran_p = await settle(page, f"{STATUS}.slice(0, 4)", 'Done', tries=600)
             await page.ev(CLICK % json.dumps('[data-tab="time"]'))
-            # What is ticked is drawn, with what <DATA> measured of it: calcite and gypsum, two of the table's columns.
-            await page.ev("""(() => { for (const v of ['Calcite', 'Gypsum']) {
+            # What is ticked is drawn, with what <DATA> measured of it: calcite and gypsum, two of the table's columns, and not
+            # the species the page has ticked for the reader.
+            await page.ev("""(() => { document.querySelector('[data-on-click="rtm:clearSeries"]').click();
+              for (const v of ['Calcite', 'Gypsum']) {
               const el = document.querySelector(`#rtmSeries input[value="${v}"]`);
               if (el && !el.checked) { el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); } } })()""")
             await asyncio.sleep(1.2)
@@ -1212,14 +1221,19 @@ async def main():
             check('and it runs', kin_done, 'Done')
 
             # --- inverse models: PHREEQC's INVERSE_MODELING between the water as it starts and as the run ends ---
-            # What the run did to its calcite, off the time chart: PHREEQC's model must give it back.
+            # What the run did to its calcite, off the time chart: PHREEQC's model must give it back. Off a linear time axis,
+            # which has the run from its start: a log one begins where what is drawn begins to move.
+            LOG_T = ("(() => { const el = document.getElementById('rtmLogT'); const was = el.checked; el.checked = %s;"
+                     " el.dispatchEvent(new Event('change', { bubbles: true })); return was; })()")
             await page.ev(CLICK % json.dumps('[data-tab="time"]'))
+            log_t = await page.ev(LOG_T % 'false')
             await page.ev("""(() => {
               const el = document.querySelector('#rtmSeries input[value="Calcite"]');
               el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true }));
             })()""")
             calcite = await until(page, "(() => { const t = (document.getElementById('rtmChartTime').data || [])"
-                                        ".find((d) => d.name === 'Calcite'); return t ? [t.y[0], t.y[t.y.length - 1]] : ''; })()")
+                                        ".find((d) => d.name === 'Calcite'); return t && t.x[0] === 0 ? [t.y[0], t.y[t.y.length - 1]] : ''; })()")
+            await page.ev(LOG_T % ('true' if log_t else 'false'))
             await page.ev(CLICK % json.dumps('[data-tab="phreeqc"]'))
             await asyncio.sleep(0.3)
             inv_set = await page.ev("[document.getElementById('rtmPqInvFrom').value, document.getElementById('rtmPqInvFromAt').value,"
@@ -1994,7 +2008,14 @@ async def main():
             LOOK = """[document.getElementById('rtmPqBatchLook').hidden, document.getElementById('rtmPqBatchLookTitle').textContent,
               document.getElementById('rtmPqBatchLookText').textContent, document.getElementById('rtmPqBatchLookHint').hidden]"""
             hint = await page.ev("document.getElementById('rtmPqBatchLookHint').hidden")
-            await page.ev("document.querySelector('#rtmPqBatchOut table:last-child tbody tr').querySelector('td').click()")
+            # Pressed with the mouse, a box of the batch typed in just before: the table is written anew as the box is left,
+            # with the button down on the row, and the row pressed is the one it was.
+            await page.ev("(() => { const f = document.getElementById('rtmPqBatchRows'); f.focus({ preventScroll: true }); f.select(); })()")
+            await page.call('Input.insertText', {'text': ' '}, session=page.sid)
+            at = await page.ev("""(() => { const c = document.querySelector('#rtmPqBatchOut table:last-child tbody tr td'); c.scrollIntoView({ block: 'center' });
+              const r = c.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()""")
+            for kind in ('mouseMoved', 'mousePressed', 'mouseReleased'):
+                await page.call('Input.dispatchMouseEvent', {'type': kind, 'x': at[0], 'y': at[1], 'button': 'left', 'clickCount': 1}, session=page.sid)
             await settle(page, "document.getElementById('rtmPqBatchLookTitle').textContent.includes('row 1, draw 1')", True, tries=60)
             first = await page.ev(LOOK)
             drew = await page.ev("document.querySelector('#rtmPqBatchOut table:last-child tbody tr').cells[2].dataset.v")

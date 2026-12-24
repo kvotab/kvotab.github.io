@@ -11,7 +11,7 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, esc, listOf, state, saveState, setStatus, renderTimeIn,
+    $, Plotly, esc, listOf, redraw, state, saveState, setStatus, renderTimeIn,
     // rtm-ui-pq.js
     pq, pqSave, pqWriteControls,
     // rtm-ui-charts.js
@@ -36,6 +36,8 @@
      The examples
      --------------------------------------------------------------------- */
   const EXAMPLES = typeof RTM_EXAMPLES !== 'undefined' ? RTM_EXAMPLES : [];
+  // The reader's own models, by name (rtm-ui-gallery.js): [{ id, name }].
+  state.mine = [];
 
   /** The picker, grouped as the set is grouped. */
   function renderExamples() {
@@ -48,9 +50,11 @@
       g.items.push(e);
     }
     const was = sel.value;
-    const mine = aside.length ? '<optgroup label="Your earlier texts">'
-      + aside.map((x, i) => `<option value="aside:${i}">${esc(`${x.title} — ${asideWhen(x.at)}`)}</option>`).join('')
-      + '</optgroup>' : '';
+    const mine = (state.mine.length ? '<optgroup label="Your models">'
+      + state.mine.map((m) => `<option value="mine:${esc(m.id)}">${esc(m.name)}</option>`).join('') + '</optgroup>' : '')
+      + (state.aside.length ? '<optgroup label="Your earlier texts">'
+      + state.aside.map((x, i) => `<option value="aside:${i}">${esc(`${x.title} — ${asideWhen(x.at)}`)}</option>`).join('')
+      + '</optgroup>' : '');
     sel.innerHTML = '<option value="">— choose one —</option>' + mine
       + groups.map((g) => `<optgroup label="${esc(g.name)}">`
         + g.items.map((e) => `<option value="${esc(e.id)}">${esc(e.label)}</option>`).join('')
@@ -65,8 +69,9 @@
    * "Reset to the built-in model" beside it does too -- the picker says the
    * text is replaced, and a blocking dialog in the middle of a page that has
    * none anywhere else is worse than the warning already on the control.
+   * With `go` it is run as well, as from its card in the gallery.
    */
-  function chooseExample(id) {
+  function chooseExample(id, go = false) {
     const e = EXAMPLES.find((x) => x.id === id);
     const about = $('rtmExampleAbout');
     if (!e) { about.hidden = true; $('rtmExample').value = ''; return; }
@@ -85,16 +90,54 @@
     applyExampleView(e.view || null);
     showAside(kept);
     saveState();
-    ui.compile();
+    if (go) ui.run(); else ui.compile();
   }
 
   /**
-   * A model loaded whole -- an example, a file, a water from PHREEQC: a
-   * diagram, a sweep or a fit of the one before is no longer this one's, and
-   * the numbers fitted start afresh from this one's, where they were the
-   * other's.
+   * Another text in place of the one there: what a file, a model of the
+   * reader's own and one from a link have in common. The text there is put
+   * aside first, where it is worth keeping. `opened` is what the new one is
+   * compared with from now on (setOpened), `fileName` what Save... offers,
+   * `said` the line under the toolbar; the Model tab is shown, and the text
+   * compiled.
+   */
+  function takeText(raw, { opened, fileName = null, said = '' }) {
+    // As a text box holds a text: its lines ended one way.
+    const text = raw.replace(/\r\n?/g, '\n');
+    const kept = putAside(text);
+    setOpened({ text, ...opened });
+    state.text = text;
+    state.modelName = fileName;
+    const about = $('rtmExampleAbout');
+    about.textContent = said;
+    about.hidden = !said;
+    $('rtmExample').value = '';
+    $('rtmText').value = text;
+    renderHighlight();
+    anotherModel();
+    showAside(kept);
+    showTab('model');
+    ui.scheduleCompile(0);
+  }
+
+  /**
+   * A model loaded whole -- an example, a file, a water from PHREEQC: what
+   * runs is of the one before, and is stopped; a diagram, a sweep or a fit of
+   * that one is no longer this one's, and the numbers fitted start afresh
+   * from this one's, where they were the other's.
+   *
+   * What the one before compiled to goes too. Until this one is compiled
+   * there is no model to hold the tabs' choices to, and those an example
+   * brings (applyExampleView) stay as it gives them, whichever tab is shown
+   * meanwhile: held to the one before, a sweep of what that has not got
+   * became a sweep of its velocity.
    */
   function anotherModel() {
+    ui.stop();
+    state.modelNumber++;
+    state.compiled = null;
+    state.compileError = null;
+    state.compiledText = null;
     state.dgResult = null;
     state.swResult = null;
     state.fitResult = null;
@@ -103,7 +146,11 @@
     state.fit.off = [];
     state.unc.rows = [];
     state.unc.corr = null;
+    state.unticked = false;
+    state.ticked = null;
     pendingView = null;
+    if (Plotly) Plotly.afresh();
+    ui.tuneClear();
   }
 
   /*
@@ -122,6 +169,12 @@
       state[k] = typeof floors[k] === 'string' ? floors[k] : '';
       $(id).value = state[k];
     }
+    // Where each log time axis starts: what the example gives, and by itself where it gives nothing (firstChange).
+    $('rtmTMin').value = v && typeof v.tMin === 'string' ? v.tMin : '';
+    state.gradTMin = v && v.grad && typeof v.grad.tMin === 'string' ? v.grad.tMin : '';
+    $('rtmGradTMin').value = state.gradTMin;
+    state.compTMin = v && v.comp && typeof v.comp.tMin === 'string' ? v.comp.tMin : '';
+    $('rtmCompTMin').value = state.compTMin;
     // The unit the concentrations are shown in: the example's, and the model's own where it gives none.
     state.concUnit = v && CONC_UNITS[v.unit] ? v.unit : '';
     renderUnits();
@@ -145,7 +198,8 @@
     $('rtmCompTimes').value = state.compTimes;
     if (!v) return;
     if (v.picked) state.picked = v.picked.slice();
-    if (Number.isInteger(v.cell)) state.cell = v.cell;
+    // The time chart's cell, or an end of the column: what goes out through it.
+    if (Number.isInteger(v.cell) || v.cell === 'left' || v.cell === 'right') state.cell = v.cell;
     if (typeof v.logT === 'boolean') $('rtmLogT').checked = v.logT;
     if (typeof v.logY === 'boolean') $('rtmLogY').checked = v.logY;
     if (v.profile) {
@@ -159,7 +213,7 @@
     }
     if (v.comp) {
       // The Composition tab's own log-time box, where a path through the run is coloured by its times.
-      const { logT, ...comp } = v.comp;
+      const { logT, tMin, ...comp } = v.comp;
       for (const [k, val] of Object.entries(comp)) state[`comp${k[0].toUpperCase()}${k.slice(1)}`] = val;
       if (typeof logT === 'boolean') $('rtmCompLogT').checked = logT;
     }
@@ -189,11 +243,14 @@
     }
   }
 
-  /** After a run, the view an example asked for: its tab, and a diagram, a sweep, a fit, the uncertainty or an inverse model worked out there. */
+  /**
+   * After a run, the view an example asked for: its tab, drawn as it is shown, and a diagram, a sweep, a fit, the uncertainty
+   * or an inverse model worked out there. Whether there was one.
+   */
   function openExampleView() {
     const v = pendingView;
     pendingView = null;
-    if (!v || !v.tab) return;
+    if (!v || !v.tab) return false;
     showTab(v.tab);
     // After the run has let go of the worker: a sweep waits for no run.
     setTimeout(() => {
@@ -203,6 +260,7 @@
       if (v.tab === 'uncertainty' && v.go) unGo();
       if (v.tab === 'phreeqc' && v.go) ui.pqInverse();
     }, 0);
+    return true;
   }
 
   /* ---------------------------------------------------------------------
@@ -221,31 +279,14 @@
      so the colouring cannot drift from the meaning.
      --------------------------------------------------------------------- */
 
-  /** Words that mean something on their own, by section. */
-  const HL_WORDS = {
-    PITZER: new Set(['b0', 'b1', 'b2', 'c0', 'theta', 'lamda', 'lambda', 'zeta', 'psi', 'mu', 'eta', 'alphas', 'aphi',
-      'macinnes', 'etheta', 'yes', 'no', 'true', 'false']),
-    LLNL: new Set(['temperatures', 'dh_a', 'dh_b', 'bdot', 'co2']),
-    VOLUMES: new Set(['millero']),
-    CONDUCTANCE: new Set(['gfw', 'dw', 'viscosity', 'vm']),
-    SPECIES: new Set(['fixed', 'immobile', 'mineral', 'exchange', 'exchanger', 'electron', 'surface', 'potential', 'gas',
-      'drummond', 'activity_water']),
-    INITIAL: new Set(['all', 'matrix', 'fixed']),
-    // The first line's word: the times the water at the left end changes at.
-    INFLOW: new Set(['t']),
-    PARAMETERS: new Set(['all', 'matrix', 'fracture']),
-    REACTIONS: new Set(['water', 'inventory']),
-  };
-  /** Names that mean something where they take a value: `NAME = ...`. */
-  const HL_ASSIGN = {
-    SPECIES: new Set(['d', 'dm', 'de', 'kd', 'kdf', 'left', 'right', 'mass', 'r', 'rm', 'z', 'a', 'b', 'pe', 'sites',
-      'area', 'grams', 'tc', 'pc', 'omega']),
-    REACTIONS: new Set(['k', 'kf', 'kb', 'r', 'rb', 'on']),
-    EQUILIBRIUM: new Set(['k', 'logk', 'kf', 'kb', 'dh', 'analytic']),
-    PHASES: new Set(['k', 'logk', 'dh', 'analytic']),
-    SIT: new Set(['eps1']),
-    SOLID_SOLUTIONS: new Set(['a0', 'a1', 'g0', 'g1', 'tc']),
-  };
+  /*
+    The words that mean something on their own, and the names that do where
+    they take a value, `NAME = ...`, are those rtm-words.js has a sentence
+    for: what is coloured is what the line under the text can explain. The
+    words after a <TABLE>'s name are in its heading, which is one colour.
+  */
+  const hlWords = (table, section) => (section !== 'TABLE' && table[section]) || {};
+  const hlHas = (words, w) => Object.prototype.hasOwnProperty.call(words, w);
   /*
     A species name ends in a charge -- H+, OH-, C2O4-2 -- and the charge is
     part of the name only when it is written against it, which is the same
@@ -284,8 +325,8 @@
     const cut = at ? at.index + at[1].length : -1;
     const code = cut < 0 ? raw : raw.slice(0, cut);
     const comment = cut < 0 ? '' : raw.slice(cut);
-    const words = HL_WORDS[section] || null;
-    const assign = HL_ASSIGN[section] || null;
+    const words = hlWords(RtmWords.WORDS, section);
+    const assign = hlWords(RtmWords.KEYS, section);
     const fns = typeof FacsimileModel !== 'undefined' ? FacsimileModel.FUNCTIONS : {};
     const settings = settingWords();
     let html = '';
@@ -304,9 +345,9 @@
         if (/^\s*\(/.test(rest) && (fns[lower] || (section === 'REACTIONS' && (word === 'SI' || word === 'SR')))) {
           html += hlSpan('fn', word);
         } else if (takesValue && section === 'SETTINGS' && settings.names.has(lower)) html += hlSpan('key', word);
-        else if (takesValue && assign && assign.has(lower)) html += hlSpan('key', word);
+        else if (takesValue && hlHas(assign, lower)) html += hlSpan('key', word);
         else if (section === 'SETTINGS' && settings.values.has(lower)) html += hlSpan('key', word);
-        else if (words && words.has(lower)) html += hlSpan('key', word);
+        else if (hlHas(words, lower)) html += hlSpan('key', word);
         else html += esc(word);
         continue;
       }
@@ -448,42 +489,45 @@
     Whatever replaces the model text -- an example, Reset, a file, a water
     from PHREEQC, the fitted values put in -- first puts the text there
     aside, if it is one worth keeping: a text the reader changed or opened,
-    not an example or the built-in model as they come, which can be had
-    again. The browser's own undo stops where the page sets the text, so
+    not an example or the built-in model as they come, or one of the
+    reader's own models as it is kept, which can be had again. The browser's own undo stops where the page sets the text, so
     without this an afternoon's edits went with one slip on the Example
     picker. The line under the toolbar offers the text just put aside back;
     the last ASIDE_MAX are kept between visits under a key of their own --
     not in the state saved at every compile -- and the Example picker lists
-    them under "Your earlier texts". Nothing is asked first.
+    them under "Your earlier texts". The gallery (rtm-ui-gallery.js) has
+    them under Your models, each to be brought back, kept or forgotten: a
+    computer others use need not keep what was open on it. Nothing is asked
+    first.
   */
   const ASIDE_KEY = 'kvot-rtm-aside-v1';
   const ASIDE_MAX = 5;
-  let aside = [];             // [{ text, title, at }], the latest first
+  state.aside = [];           // [{ text, title, at, opened }], the latest first
 
   function loadAside() {
     try {
       const a = JSON.parse(localStorage.getItem(ASIDE_KEY) || '[]');
       if (Array.isArray(a)) {
-        aside = a.filter((x) => x && typeof x.text === 'string' && typeof x.title === 'string' && Number.isFinite(x.at))
+        state.aside = a.filter((x) => x && typeof x.text === 'string' && typeof x.title === 'string' && Number.isFinite(x.at))
           .slice(0, ASIDE_MAX);
       }
-    } catch (e) { aside = []; }
+    } catch (e) { state.aside = []; }
   }
 
   /** Kept between visits: as many as the browser will keep, the oldest let go first; all of them for this visit. */
   function saveAside() {
-    for (let n = aside.length; n >= 0; n -= 1) {
+    for (let n = state.aside.length; n >= 0; n -= 1) {
       try {
-        if (n) localStorage.setItem(ASIDE_KEY, JSON.stringify(aside.slice(0, n)));
+        if (n) localStorage.setItem(ASIDE_KEY, JSON.stringify(state.aside.slice(0, n)));
         else localStorage.removeItem(ASIDE_KEY);
         return;
       } catch (e) { /* more than the browser keeps: one fewer */ }
     }
   }
 
-  /** A text worth keeping: not empty, and not an example or the built-in model as they come. */
+  /** A text worth keeping: not empty, and none that is there to be opened again as it stands. */
   function worthKeeping(text) {
-    return !!String(text || '').trim() && text !== RTM_DEFAULT_MODEL && !EXAMPLES.some((e) => e.text === text);
+    return !!String(text || '').trim() && text !== RTM_DEFAULT_MODEL && !EXAMPLES.some((e) => e.text === text) && !ui.isMine(text);
   }
 
   /** What a text is called in the list: its ## title, else its first comment, else how long it is. */
@@ -518,10 +562,26 @@
     if (text === next || !worthKeeping(text)) return null;
     // With what it was opened as, for the list of what has changed when it comes back.
     const entry = { text, title: asideTitle(text), at: Date.now(), opened: state.opened };
-    aside = [entry, ...aside.filter((x) => x.text !== text)].slice(0, ASIDE_MAX);
+    setAside([entry, ...state.aside.filter((x) => x.text !== text)].slice(0, ASIDE_MAX));
+    return entry;
+  }
+
+  /** The texts put aside from now on: kept between visits, and in the picker. */
+  function setAside(texts) {
+    state.aside = texts;
     saveAside();
     renderExamples();
-    return entry;
+  }
+
+  /** Some of the texts put aside gone, from the browser too; the line under the toolbar with them, where it offers one of those. */
+  function forgetAside(gone) {
+    if (gone.includes(state.aside[0])) showAside(null);
+    setAside(state.aside.filter((x) => !gone.includes(x)));
+  }
+
+  /** And there again, each where it was: by when it was put aside. */
+  function asideAgain(texts) {
+    setAside([...state.aside, ...texts].sort((a, b) => b.at - a.at).slice(0, ASIDE_MAX));
   }
 
   /** The line under the toolbar: the text just put aside, with the button that brings it back; or the one come back. */
@@ -538,13 +598,11 @@
 
   /** One of the texts put aside, the i-th from the latest, back in the text; the one it replaces put aside in turn. */
   function bringBack(i) {
-    const entry = aside[i];
+    const entry = state.aside[i];
     $('rtmExample').value = '';
     if (!entry) return;
-    aside.splice(i, 1);
-    saveAside();
+    setAside(state.aside.filter((x) => x !== entry));
     const kept = putAside(entry.text);
-    renderExamples();
     state.text = entry.text;
     state.modelName = null;
     $('rtmText').value = entry.text;
@@ -577,7 +635,7 @@
     it was opened as. The fitted values put in are a change, not a new text.
   */
   const OPENED_KEY = 'kvot-rtm-opened-v1';
-  state.opened = null;          // { text, kind, name, at, origins }
+  state.opened = null;          // { text, kind, name, at, origins, mine }
   let changesOpen = false;    // the list shown
   let changesNow = [];        // RtmModel.lineChanges from opened.text to the text
 
@@ -590,9 +648,20 @@
 
   /** The text as opened from now on, kept between visits; the list put away. */
   function setOpened(o) {
-    state.opened = { text: o.text, kind: o.kind, name: o.name || '', at: o.at || Date.now(), origins: o.origins || null };
+    state.opened = { text: o.text, kind: o.kind, name: o.name || '', at: o.at || Date.now(), origins: o.origins || null,
+      mine: o.mine || null };
     changesOpen = false;
+    keepOpened();
+  }
+  function keepOpened() {
     try { localStorage.setItem(OPENED_KEY, JSON.stringify(state.opened)); } catch (e) { /* kept for this visit */ }
+  }
+
+  /** The text in the page is now also one of the reader's own models, by its id: what it is compared with stays as it was. */
+  function openedIs(id) {
+    if (!state.opened) return;
+    state.opened.mine = id;
+    keepOpened();
   }
 
   /** What the text is compared with, said two ways: after "1 line changed", and as the copied list's heading. */
@@ -605,6 +674,7 @@
     if (kind === 'phreeqc') return ['since PHREEQC wrote it', 'the model PHREEQC wrote'];
     if (kind === 'back') return [`since “${name}” came back`, `“${name}” as it came back`];
     if (kind === 'link') return ['since you opened it from a link', 'the model the link brought'];
+    if (kind === 'mine') return [`since you opened “${name}” from your models`, `“${name}” as you opened it`];
     return [`since the page was opened, ${asideWhen(at)}`, `the text when the page was opened, ${asideWhen(at)}`];
   }
 
@@ -724,12 +794,12 @@
     if (!changesNow.length) { changesOpen = false; return; }
     $('rtmChangesSaid').textContent = `${changesCount(changesNow)} ${openedSaid()[0]}.`;
     const toggle = $('rtmChangesToggle');
-    toggle.textContent = changesOpen ? 'Hide' : 'Show';
+    redraw(toggle, [changesOpen ? 'Hide' : 'Show']);
     toggle.setAttribute('aria-expanded', String(changesOpen));
     $('rtmChangesCopy').hidden = !changesOpen;
     const list = $('rtmChangesList');
     list.hidden = !changesOpen;
-    if (changesOpen) list.replaceChildren(...changesNow.map(changeEl));
+    if (changesOpen) redraw(list, changesNow.map(changeEl));
   }
 
   /** A text on the clipboard: by the browser's clipboard, or the older way where that is refused. Whether it went. */
@@ -826,8 +896,9 @@
     + '(.in, .py), the folder they are in, or a .zip of either.';
 
   /*
-    The files under what was dropped or chosen, as {name, text}: a folder's,
-    and a .zip's, by their paths in it. A file chosen by name with Open… is
+    The files under what was dropped or chosen, as {name, text, stood}: a
+    folder's, and a .zip's, by their paths in it, `stood` for those of a .zip
+    whose order means something (RtmLibrary.inOrder). A file chosen by name with Open… is
     read whatever it is called; in a folder or a .zip, only what the page can
     use, and not what a Mac adds to a .zip it makes -- under __MACOSX/, a ._
     copy of each file's attributes named as the file is, which holds no text.
@@ -839,13 +910,16 @@
     const out = [];
     let bytes = 0;
     let skipped = 0;
-    const add = async (name, size, read) => {
+    let passed = 0;
+    // One of a kind that nothing here reads; what a system keeps for itself in a folder is not spoken of.
+    const pass = (base) => { if (!base.startsWith('.')) passed++; };
+    const add = async (name, size, read, stood = false) => {
       if (out.length >= DROP_MAX_FILES || bytes + size > DROP_MAX_BYTES) { skipped++; return; }
       const text = await read();
       const used = Math.max(size, text.length);
       if (bytes + used > DROP_MAX_BYTES) { skipped++; return; }
       bytes += used;
-      out.push({ name, text });
+      out.push({ name, text, stood });
     };
     const unzip = async (file, folder) => {
       if (typeof JSZip === 'undefined') {
@@ -858,13 +932,16 @@
       } catch (e) {
         throw new Error(`${file.name} could not be read as a .zip: ${e.message}`);
       }
+      // The page's own .zip of all of Your models has them as they stood there.
+      const stood = zip.comment === RtmLibrary.ALL_SAVED;
       for (const entry of Object.values(zip.files)) {
         const base = entry.name.split('/').pop();
-        if (entry.dir || /(^|\/)__MACOSX\//.test(entry.name) || base.startsWith('._') || !READABLE.test(base)) continue;
+        if (entry.dir || /(^|\/)__MACOSX\//.test(entry.name) || base.startsWith('._')) continue;
+        if (!READABLE.test(base)) { pass(base); continue; }
         // eslint-disable-next-line no-underscore-dangle
         const said = entry._data && Number.isFinite(entry._data.uncompressedSize) ? entry._data.uncompressedSize : 0;
         // eslint-disable-next-line no-await-in-loop
-        await add(folder + entry.name, said, () => entry.async('string'));
+        await add(folder + entry.name, said, () => entry.async('string'), stood);
       }
     };
     const take = async (file, name) => {
@@ -872,7 +949,7 @@
         await unzip(file, name.slice(0, name.length - file.name.length));
         return;
       }
-      if (!chosen && !READABLE.test(file.name)) return;
+      if (!chosen && !READABLE.test(file.name)) { pass(file.name); return; }
       await add(name, file.size, () => file.text());
     };
     // What was chosen or dropped, by name -- a .zip, a folder, a file -- for Save… to offer.
@@ -897,24 +974,30 @@
     } else {
       for (const f of plain) await take(f, f.name);
     }
-    return { files: out, skipped, origin };
+    return { files: out, skipped, passed, origin };
   }
+
+  /** Whether what was read is skbrtm's: its script, or one of its databases. */
+  const isSkbrtm = (files) => typeof RtmImport !== 'undefined'
+    && files.some((f) => /\.py$/i.test(f.name) || RtmImport.isDatabase(f.text));
 
   function initDrop() {
     const app = document.querySelector('.rtm');
     if (!app) return;
     let depth = 0;
     const withFiles = (ev) => !!ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes('Files');
-    const done = () => { depth = 0; app.classList.remove('dropping'); };
+    // The page says what a drop does, and so does the window of models where that lies over it.
+    const said = (on) => { for (const el of [app, $('rtmGallery')]) el.classList.toggle('dropping', on); };
+    const done = () => { depth = 0; said(false); };
     document.addEventListener('dragenter', (ev) => {
       if (!withFiles(ev)) return;
       depth++;
-      app.classList.add('dropping');
+      said(true);
     });
     document.addEventListener('dragleave', (ev) => {
       if (!withFiles(ev)) return;
       depth = Math.max(0, depth - 1);
-      if (!depth) app.classList.remove('dropping');
+      if (!depth) said(false);
     });
     // Accepting the drag everywhere also keeps a file dropped beside the app
     // from replacing the page with the file's own text.
@@ -940,21 +1023,26 @@
   }
 
   /** What Open… or a drop read, opened; or what was not. */
-  function landFiles({ files, skipped, origin }) {
+  function landFiles({ files, skipped, passed, origin }) {
+    // Several models at once are kept, all of them, under Your models, and so is what comes while those are shown.
+    const models = files.filter((f) => RtmLibrary.isModel(f.text));
+    if (models.length > 1 || (ui.galleryOpen() && !isSkbrtm(files))) {
+      ui.keepFiles(models, { others: files.length - models.length + passed, skipped });
+      return;
+    }
     if (!files.length) {
       setStatus(NOTHING_TO_OPEN, 'warn');
       return;
     }
+    if (ui.galleryOpen()) $('rtmGallery').close();
+    if (skipped) state.textNote = leftOut(skipped);
     openFiles(files, origin);
-    if (skipped) setStatus(`${skipped} file${skipped === 1 ? ' was' : 's were'} left out: what is opened at once is `
-      + `${DROP_MAX_FILES} files and 20 MB at most.`, 'warn');
   }
+  const leftOut = (n) => `${n} file${n === 1 ? ' was' : 's were'} left out: what is opened at once is ${DROP_MAX_FILES} files and 20 MB at most.`;
 
   /** A model text, or skbrtm's files, however they arrived: [{name, text}], and what was chosen or dropped. */
   function openFiles(files, origin = '') {
-    const about = $('rtmExampleAbout');
-    const skbrtm = typeof RtmImport !== 'undefined'
-      && files.some((f) => /\.py$/i.test(f.name) || RtmImport.isDatabase(f.text));
+    const skbrtm = isSkbrtm(files);
     let next;
     let said = '';
     let ranIn = null;
@@ -978,24 +1066,16 @@
         + (res.warnings.length ? ` ${res.warnings.length} thing${res.warnings.length === 1 ? '' : 's'} that `
           + 'skbrtm would read differently, or that needs a look, are noted at the top of the text.' : '');
     } else {
-      // A model file before any other text file that came with it.
-      const pick = files.find((f) => /\.rtm$/i.test(f.name)) || files[0];
+      // The model among the texts that came with it.
+      const pick = files.find((f) => RtmLibrary.isModel(f.text)) || files.find((f) => /\.rtm$/i.test(f.name)) || files[0];
       if (files.length > 1) {
-        setStatus(`One model text at a time: ${pick.name} was opened, the other ${files.length - 1} were not.`, 'warn');
+        // Said with what the compile has to say.
+        state.textNote = `${pick.name} was opened; the other ${files.length === 2 ? 'file is' : `${files.length - 1} files are`} no model text.`
+          + (state.textNote ? ` ${state.textNote}` : '');
       }
       next = pick.text;
       from = pick.name;
     }
-    const kept = putAside(next);
-    setOpened({ text: next, kind: 'file', name: String(from).replace(/^.*[\\/]/, '') || 'the file', origins });
-    state.modelName = `${String(from).replace(/^.*[\\/]/, '').replace(/\.[^.]*$/, '') || 'model'}.rtm`;
-    state.text = next;
-    about.textContent = said;
-    about.hidden = !said;
-    $('rtmExample').value = '';
-    $('rtmText').value = state.text;
-    renderHighlight();
-    anotherModel();
     /*
       skbrtm counts in seconds, and so does the model made of its files; the
       script's t_span says what it ran for in a unit of its own, and the run
@@ -1005,9 +1085,8 @@
       const sym = { seconds: 's', minutes: 'min', hours: 'h', days: 'd', years: 'a' }[ranIn];
       if (sym) state.timeIn = sym === 's' ? '' : sym;
     }
-    showAside(kept);
-    showTab('model');
-    ui.scheduleCompile(0);
+    const name = String(from).replace(/^.*[\\/]/, '');
+    takeText(next, { opened: { kind: 'file', name: name || 'the file', origins }, fileName: `${name.replace(/\.[^.]*$/, '') || 'model'}.rtm`, said });
   }
 
   /* ---------------------------------------------------------------------
@@ -1091,19 +1170,7 @@
     const text = linked;
     linked = null;
     showLinked();
-    if (!text) return;
-    const kept = putAside(text);
-    setOpened({ text, kind: 'link' });
-    state.text = text;
-    state.modelName = null;
-    $('rtmExampleAbout').hidden = true;
-    $('rtmExample').value = '';
-    $('rtmText').value = text;
-    renderHighlight();
-    anotherModel();
-    showAside(kept);
-    showTab('model');
-    ui.scheduleCompile(0);
+    if (text) takeText(text, { opened: { kind: 'link' } });
   }
 
   /** What the page's address asks for, done; the part after its # taken off it. */
@@ -1163,12 +1230,18 @@
       state.modelName = null;
       $('rtmText').value = state.text;
       renderHighlight();
+      // As on a first visit: no example's name, what it says of itself, or the view it asks for.
+      $('rtmExample').value = '';
+      $('rtmExampleAbout').hidden = true;
       state.picked = [];
+      anotherModel();
+      applyExampleView(null);
       showAside(kept);
       ui.scheduleCompile(0);
     },
     'rtm:chooseExample': (ev, el) => {
-      if (el.value.startsWith('aside:')) bringBack(Number(el.value.slice(6)));
+      if (el.value.startsWith('mine:')) ui.openMine(el.value.slice(5));
+      else if (el.value.startsWith('aside:')) bringBack(Number(el.value.slice(6)));
       else chooseExample(el.value);
     },
     'rtm:bringBack': () => bringBack(0),
@@ -1184,8 +1257,9 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    EXAMPLES, renderExamples, anotherModel, openExampleView, renderLineNumbers, applyLineNumbers, renderHighlight,
-    applySyntaxMode, loadAside, putAside, showAside, loadOpened, setOpened, showChanges, saveFile, DROP_MAX_FILES,
-    DROP_MAX_BYTES, initDrop, openLink,
+    EXAMPLES, renderExamples, chooseExample, takeText, anotherModel, openExampleView, renderLineNumbers, applyLineNumbers,
+    renderHighlight, applySyntaxMode, loadAside, asideWhen, putAside, showAside, bringBack, forgetAside, asideAgain,
+    leftOut, loadOpened, setOpened, openedIs, showChanges,
+    saveFile, DROP_MAX_FILES, DROP_MAX_BYTES, readFiles, initDrop, openLink,
   });
 }(RtmUI));

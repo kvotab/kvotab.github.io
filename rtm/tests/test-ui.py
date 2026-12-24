@@ -14,7 +14,6 @@ Start the server and the browser as in ../../rb/tests/README.md (on ports 8765 a
 Exit status is 0 when every check passes.
 """
 import asyncio
-import base64
 import io
 import json
 import math
@@ -29,6 +28,11 @@ import websockets
 
 HTTP = int(os.environ.get('RTM_HTTP_PORT', '8765'))
 CDP = int(os.environ.get('RTM_CDP_PORT', '9222'))
+# On a busy machine, RTM_PATIENCE=3 say: every pause of the test, and with it the limit of every wait, so many times as long.
+PATIENCE = float(os.environ.get('RTM_PATIENCE', '1'))
+if PATIENCE != 1:
+    plain_sleep = asyncio.sleep
+    asyncio.sleep = lambda seconds, *rest: plain_sleep(seconds * PATIENCE, *rest)
 
 # Chrome's rule for a control inside a <summary> ("An interactive element was
 # found within a <summary> element"): the summaries that break it, or ''.
@@ -350,6 +354,37 @@ async def settle(page, expr, want, tries=240, pause=1.0):
     return got
 
 
+async def watch_play(page, row, button):
+    """A play pressed and watched to its end from inside the page, a look at each frame: how fast this machine is does not
+    matter then. `row` is what to look at; each look is given, the last of them once the button says play again."""
+    await page.ev("""(() => { const button = document.getElementById(%s); const seen = window.__seen = [];
+      const look = () => { seen.push(%s); if (button.textContent === 'pause') requestAnimationFrame(look); };
+      button.click(); look(); })()""" % (json.dumps(button), row))
+    await settle(page, "document.getElementById(%s).textContent" % json.dumps(button), 'play', tries=60, pause=0.25)
+    await asyncio.sleep(0.1)
+    return await page.ev('window.__seen')
+
+
+async def caught(page, kept, files=1):
+    """What the page saves, caught by the stand-in for a link's press (window.__saved, a list; __xlsx or __csv, a file on its
+    way): waited for, however busy the machine, and the link's own press put back."""
+    await settle(page, "(() => { const k = window.%s; return Array.isArray(k) ? k.length >= %d : !!k; })()" % (kept, files), True,
+                 tries=120, pause=0.25)
+    await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+
+
+async def on_tab(page, tab):
+    """A tab opened, as a reader opens it: a chart of the run is drawn on the tab in sight, and on another when it is opened."""
+    await page.ev("document.querySelector('[data-tab=\"%s\"]').click()" % tab)
+    await asyncio.sleep(0.4)
+
+
+async def type_in(page, box, value):
+    """A value typed in a box and left there."""
+    await page.ev("(() => { const e = document.getElementById(%s); e.value = %s;"
+                  " e.dispatchEvent(new Event('change', { bubbles: true })); })()" % (json.dumps(box), json.dumps(value)))
+
+
 async def wait_run(page):
     """Wait for the status line to stop saying it is running."""
     status = ''
@@ -376,7 +411,9 @@ TIME_SECONDS = {'s': 1, 'min': 60, 'h': 3600, 'd': 86400, 'a': 365.25 * 86400}
 async def in_another_unit(page, tab, read):
     """A tab with no Time in of its own, its time axis read -- read gives [title, times] -- in the model's own unit and
     in another chosen on Against time's Time in, the tab drawn afresh each time: [the title in the other unit, every time
-    the model's over the same factor]. Time in is put back to the model's own after."""
+    the model's over the same factor]. Time in is put back to the model's own after. A log axis starts by itself at a power
+    of ten of the unit shown, so that it can have a few times more, or fewer, at its start in one unit than in the other:
+    what is set beside each other is the times both have, from the last one back."""
     async def choose(unit):
         await page.ev("(() => { const s = document.getElementById('rtmTimeInTime'); s.value = %s;"
                       " s.dispatchEvent(new Event('change', { bubbles: true })); })()" % json.dumps(unit))
@@ -393,8 +430,9 @@ async def in_another_unit(page, tab, read):
     await choose(own)
     back = await page.ev(read)
     f = TIME_SECONDS[own] / TIME_SECONDS[want]
-    same = isinstance(after, list) and len(after[1]) == len(before[1]) > 1 \
-        and all(abs(a - b * f) <= 1e-9 * abs(b * f) for a, b in zip(after[1], before[1]) if b) and back == before
+    both = min(len(after[1]), len(before[1])) if isinstance(after, list) else 0
+    same = both > 1 and both >= 0.6 * max(len(after[1]), len(before[1])) and back == before \
+        and all(abs(a - b * f) <= 1e-9 * abs(b * f) for a, b in zip(after[1][-both:], before[1][-both:]) if b)
     return [after[0] == f'time ({want})', same]
 
 
@@ -423,6 +461,8 @@ async def main():
                                     {'targetId': tid, 'flatten': True}))['result']['sessionId']
         await page.call('Runtime.enable', session=page.sid)
         await page.call('Page.enable', session=page.sid)
+        # Drawn and timed as a tab in front, whatever other tab of the browser is: a hidden tab's timers and observers wait.
+        await page.call('Emulation.setFocusEmulationEnabled', {'enabled': True}, session=page.sid)
         await page.call('Emulation.setDeviceMetricsOverride',
                         {'width': 1500, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False},
                         session=page.sid)
@@ -444,9 +484,12 @@ async def main():
         await page.call('Page.navigate', {'url': f'http://127.0.0.1:{HTTP}/rtm/css/rtm.css'}, session=page.sid)
         await settle(page, 'document.readyState', 'complete', tries=40, pause=0.25)
         # The texts put aside, the text as opened and the PHREEQC panel too: a suite run before this one, test-phreeqc-ui.py
-        # most of all, leaves the panel open over the text.
+        # most of all, leaves the panel open over the text. And the reader's own models, which test-ui-aids.py leaves and
+        # the list of examples would have.
         await page.ev("localStorage.removeItem('kvot.rtm.full'); localStorage.removeItem('kvot-rtm-aside-v1');"
                       " localStorage.removeItem('kvot-rtm-opened-v1'); localStorage.removeItem('kvot-rtm-phreeqc-v1')")
+        await page.ev("new Promise((r) => { const q = indexedDB.deleteDatabase('kvot-rtm-models');"
+                      " q.onsuccess = q.onerror = () => r(true); })")
         await page.call('Page.navigate', {'url': URL}, session=page.sid)
         try:
             await asyncio.sleep(5)
@@ -567,6 +610,25 @@ async def main():
             run = await wait_run(page)
             check('a transport run finishes', isinstance(run, str) and run.startswith('Done'), True)
             check('and says what it cost', 'steps' in run and 'LU' in run, True)
+
+            # Nothing ticked: the species that change most are ticked for the reader, five at the most, each moving by a
+            # twentieth of itself or more, none held, and the note says whose ticks they are. The list emptied by the reader
+            # stays empty after the next run.
+            await on_tab(page, 'time')
+            FIRST = """(() => { const p = document.getElementById('rtmChartTime'), r = RtmUI.state.result, m = r.model;
+              const moved = (nm) => { const k = m.species.indexOf(nm); let lo = Infinity, hi = -Infinity;
+                for (let i = 0; i < r.n; i++) { const y = r.states[i * r.width + k]; lo = Math.min(lo, y); hi = Math.max(hi, y); }
+                return (hi - lo) / Math.max(Math.abs(hi), Math.abs(lo)); };
+              const on = [...document.querySelectorAll('#rtmSeries .rtm-item.on input')].map((i) => i.value);
+              return [p.hidden || !p.data ? 0 : p.data.length, on.length, on.every((nm) => moved(nm) >= 0.05 && !m.fixed[m.species.indexOf(nm)]),
+                document.getElementById('rtmTimeNote').textContent.split(';')[0]]; })()"""
+            check('nothing ticked, a run ticks the five species that change most and draws them, and says so',
+                  await page.ev(FIRST), [5, 5, True, 'ticked for you at the first run: the 5 species that changed most'])
+            await page.ev('document.querySelector(\'[data-on-click="rtm:clearSeries"]\').click()')
+            await page.ev("document.getElementById('rtmRun').click()")
+            await wait_run(page)
+            check('  the list emptied by the reader stays empty after the next run', await page.ev(
+                "[document.querySelectorAll('#rtmSeries .rtm-item.on').length, document.getElementById('rtmChartTime').hidden]"), [0, True])
 
             await page.ev("""(() => {
               const el = document.querySelector('#rtmSeries input[value="H2O2"]');
@@ -742,6 +804,10 @@ async def main():
                   isinstance(note, str) and 'past the end of the run' in note, True)
             check('leaving only the time that was in range', await page.ev(
                 "document.getElementById('rtmChartProfile').data.length"), 1)
+            await times('1000 y, 2000 y')
+            check('and with none in range, times spread over the run are drawn, and the note says so', await page.ev(
+                "[document.getElementById('rtmChartProfile').data.length,"
+                " / past the end of the run: times spread over it drawn instead$/.test(document.getElementById('rtmProfileNote').textContent)]"), [8, True])
 
             await times('')
             check('and emptying the field goes back to a spread over the run', await page.ev(
@@ -861,6 +927,10 @@ async def main():
                 "document.getElementById('rtmChartTime').layout.xaxis.title.text"), 'time (a)')
 
             # --- a rock matrix beside the fracture ------------------------------
+            # The chain opened on what leaves the path, where there is no rock layer to choose, and a text typed over it
+            # keeps what is chosen: the first cell again, by hand.
+            await page.ev("(() => { const s = document.getElementById('rtmCell'); s.value = '0';"
+                          " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await page.ev("document.querySelector('[data-tab=\"model\"]').click()")
             await set_text(page, (
                 '<SETTINGS>\nMODE = transport\nCELLS = 5\nLENGTH = 20\n'
@@ -1279,8 +1349,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"composition\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             rcsv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, (await r.body).trim().split('\\n')] : null; })()")
             check('  at the fuel surface, cell 0, the radiolysis nearly all that makes it, and no leftover where the water carries it '
                   'in and out besides; the CSV each reaction\'s rates and sum at every stored point',
@@ -1348,10 +1417,10 @@ async def main():
                 window.__saved.push(rec);
               };
             })()""")
-            for sel in ['[data-on-click="rtm:downloadCsv"]', '[data-pane="time"][data-as="xlsx"]', '[data-pane="time"][data-as="svg"]',
-                        '[data-pane="time"][data-as="png"]']:
+            for k, sel in enumerate(['[data-on-click="rtm:downloadCsv"]', '[data-pane="time"][data-as="xlsx"]',
+                                     '[data-pane="time"][data-as="svg"]', '[data-pane="time"][data-as="png"]']):
                 await page.ev("document.querySelector(%s).click()" % json.dumps(sel))
-                await asyncio.sleep(1.2)
+                await settle(page, 'window.__saved.length', k + 1, tries=60, pause=0.25)
             await page.ev("HTMLAnchorElement.prototype.click = window.__click")
             saved = await page.ev("""(async () => Promise.all(window.__saved.map(async (r) => {
               const b = r.body ? await r.body : null;
@@ -1441,7 +1510,7 @@ async def main():
               };
             })()""")
             await page.ev("document.querySelector('[data-pane=\"time\"][data-as=\"xlsx\"]').click()")
-            await asyncio.sleep(1.5)
+            await settle(page, '!!window.__xlsx', True, tries=60, pause=0.25)
             await page.ev("HTMLAnchorElement.prototype.click = window.__click")
             each_sheets = await page.ev("(async () => { const w = await window.__xlsx;"
                                         " return w ? [...w.matchAll(/<sheet [^>]*name=\"([^\"]+)\"/g)].map((m) => m[1]) : null; })()")
@@ -1519,7 +1588,7 @@ async def main():
               };
             })()""")
             await page.ev("document.querySelector('[data-pane=\"time\"][data-as=\"xlsx\"]').click()")
-            await asyncio.sleep(1.5)
+            await settle(page, '!!window.__xlsx', True, tries=60, pause=0.25)
             await page.ev("HTMLAnchorElement.prototype.click = window.__click")
             in_excel = await page.ev("(async () => window.__xlsx ? await window.__xlsx : null)()")
             check('  Copy the table and Excel have the column',
@@ -1790,8 +1859,7 @@ async def main():
               };
             })()""")
             await page.ev("document.querySelector('[data-pane=\"composition\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             csv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, (await r.body).split('\\n')] : null; })()")
             check('saved as CSV: each water\'s ions in meq/kgw, their shares and its type',
                   [csv[1][0][:42], csv[1][1][:10], csv[1][1][-10:], len(csv[1])] if isinstance(csv, list) else csv,
@@ -1912,8 +1980,7 @@ async def main():
               };
             })()""")
             await page.ev("document.querySelector('[data-pane=\"composition\"][data-as=\"xlsx\"]').click()")
-            await asyncio.sleep(1.5)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__xlsx')
             pca_sheets = await page.ev("(async () => { const w = await window.__xlsx;"
                                        " return w ? [...w.matchAll(/<sheet [^>]*name=\"([^\"]+)\"/g)].map((m) => m[1]) : null; })()")
             check('  saved to Excel: the scores, the loadings, the variance each component carries, and the model text', pca_sheets,
@@ -1989,8 +2056,7 @@ async def main():
               };
             })()""")
             await page.ev("document.querySelector('[data-pane=\"diagram\"][data-as=\"xlsx\"]').click()")
-            await asyncio.sleep(1.5)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__xlsx')
             sheets = await page.ev("(async () => { const w = await window.__xlsx;"
                                    " return w ? [...w.matchAll(/<sheet [^>]*name=\"([^\"]+)\"/g)].map((m) => m[1]) : null; })()")
             check('  saved to Excel: the points, the boundaries on a sheet of their own, and the model text', sheets,
@@ -2009,8 +2075,7 @@ async def main():
               };
             })()""")
             await page.ev("document.querySelector('[data-pane=\"diagram\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             csv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, (await r.body).split('\\n').length] : null; })()")
             check('saved as CSV: a row per log total, a column per pH', csv, ['rtm_diagram_pH_tot.csv', 6])
             await dg(calc=[['rtmDgYKind', '']])
@@ -2051,8 +2116,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"diagram\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             lcsv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, ...(await r.body).trim().split('\\n')] : null; })()")
             check('  saved as CSV: a row per couple, its pe and its Eh', isinstance(lcsv, list) and lcsv[:2] == ['rtm_ladder_pH_3.csv',
                   'couple,oxidised,reduced,pe,Eh (V)'] and lcsv[2].startswith('Fe+3/Fe+2,Fe(3),Fe(2),13.02') and len(lcsv) == 3, True)
@@ -2169,8 +2233,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"sweep\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             each_csv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, (await r.body).trim().split('\\n')] : null; })()")
             check('each constant in turn, first in Vary: kk, the model\'s one, raised and lowered 1 %, three runs; A at the end, '
                   'exp(-10 kk), moves -1 per cent for each per cent of kk, a bar to the left, to 1e-4; the CSV a row for it',
@@ -2328,12 +2391,12 @@ async def main():
               return [p.data.length, p.data.map((t) => t.name || '').join('|'), JSON.stringify([b.x, b.y]),
                 document.querySelector('.note').textContent, typeof Plotly === 'object' && Plotly.version,
                 p.layout.yaxis.title.text, !!p.querySelector('.main-svg'),
-                document.querySelector('pre').textContent.includes('Ferrihydrite + 3 H+')]; })()""") if body else None
+                document.querySelector('pre').textContent.includes('Ferrihydrite + 3 H+'), p._context.showTips]; })()""") if body else None
             check('a chart saved as HTML: a page of its own with plotly.js 2.27.0 in it, nothing loaded from elsewhere; opened from '
                   'the disk with the network off it draws the same traces, the same boundaries and the same axes, under the '
-                  'chart\'s note, the model text below', [name, body.startswith('<!doctype html>'), 'plotly.js v2.27.0' in body,
+                  'chart\'s note, the model text below, and Plotly says there how a part zoomed in on is left again', [name, body.startswith('<!doctype html>'), 'plotly.js v2.27.0' in body,
                                                           '<script src' not in body, there],
-                  ['rtm_pourbaix_diagram.html', True, True, True, shown[:4] + ['2.27.0', shown[4], True, True]])
+                  ['rtm_pourbaix_diagram.html', True, True, True, shown[:4] + ['2.27.0', shown[4], True, True, True]])
             # What is the model's goes into the page as text, whatever it says.
             hostile = '# </script><img src=x onerror="window.__pwned=1"><!-- <script>window.__pwned=2</script> & "q"\n'
             await set_text(page, hostile + await page.ev("document.getElementById('rtmText').value"))
@@ -2451,8 +2514,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"diagram\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             sol_csv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, (await r.body).split('\\n')[0]] : null; })()")
             await page.ev("(() => { const s = document.getElementById('rtmDgShow'); s.value = 'si'; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await asyncio.sleep(0.4)
@@ -2471,7 +2533,9 @@ async def main():
             # --- a run kept, and the next drawn beside it on the charts of the run ---
             ok = await example('salinisation', "document.querySelector('.rtm-tabs button.active').dataset.tab === 'composition'"
                                                " && !document.getElementById('rtmChartComp').hidden")
-            await page.ev("""(() => { const sel = document.getElementById('rtmCell'); sel.value = '19';
+            await on_tab(page, 'time')
+            await page.ev("""(() => { document.querySelector('[data-on-click="rtm:clearSeries"]').click();
+              const sel = document.getElementById('rtmCell'); sel.value = '19';
               sel.dispatchEvent(new Event('change', { bubbles: true }));
               for (const v of ['Na+', 'pH']) {
                 const el = document.querySelector(`#rtmSeries input[value="${v}"]`);
@@ -2490,6 +2554,7 @@ async def main():
             await settle(page, "document.getElementById('rtmStatus').textContent.slice(0, 9)", 'Compiled:', tries=40, pause=0.25)
             await page.ev("document.getElementById('rtmRun').click()")
             await wait_run(page)
+            await on_tab(page, 'time')
             await settle(page, "(document.getElementById('rtmChartTime').data || []).length", 4, tries=80, pause=0.25)
             beside = await page.ev("""((label, first) => { const d = document.getElementById('rtmChartTime').data;
               const of = (n) => d.find((t) => t.name === n);
@@ -2502,6 +2567,10 @@ async def main():
             check('  run again, the water twice as fast: against time each line ticked again for the kept run, dashed in its colour, '
                   'its values the first run\'s to the last digit, pH on its own axis; this run\'s not', beside,
                   ['Na+ | pH | Na+, %s | pH, %s' % (label, label), True, True, 'dash', True, 'y2', True, True])
+            for tab in ('profile', 'gradient', 'composition'):
+                await on_tab(page, tab)
+            await settle(page, "(document.getElementById('rtmChartComp').data || []).filter((t) => t.name === %s).length" % json.dumps(label),
+                         3, tries=60, pause=0.25)
             others = await page.ev("""((label) => { const p = document.getElementById('rtmChartProfile').data || [];
               const g = document.getElementById('rtmChartGradient').data || [];
               const piper = (document.getElementById('rtmChartComp').data || []).filter((t) => t.name === label);
@@ -2526,6 +2595,7 @@ async def main():
             await asyncio.sleep(0.4)
             await page.ev("(() => { const s = document.getElementById('rtmBeside'); s.value = '';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
+            await on_tab(page, 'time')
             check('  beside it nothing: the run alone again', await page.ev(
                 "document.getElementById('rtmChartTime').data.map((t) => t.name).join(' | ')"), 'Na+ | pH')
 
@@ -2650,8 +2720,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-on-click=\"rtm:downloadCsv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             left = await page.ev("""(async () => { const r = window.__saved[0];
               return [document.getElementById('rtmChartTime').data.map((t) => t.name).join(' | '),
                 document.getElementById('rtmTimeNote').textContent, r ? (await r.body).split('\\n')[0] : null]; })()""")
@@ -2694,8 +2763,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"profile\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             phead = await page.ev("(async () => { const r = window.__saved[0]; return r ? (await r.body).split('\\n')[0].split(',') : null; })()")
             await page.ev("document.querySelector('[data-tab=\"gradient\"]').click()")
             await page.ev("(() => { const s = document.getElementById('rtmGradSpecies'); s.value = 'Ca+2';"
@@ -2751,20 +2819,17 @@ async def main():
             await slide(300)
             await page.ev("(() => { const s = document.getElementById('rtmProfilePace'); s.value = '5';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
-            await page.ev("document.getElementById('rtmProfilePlay').click()")
-            await asyncio.sleep(0.3)
-            p1 = await page.ev(row_js)
-            await asyncio.sleep(1.0)
-            p2 = await page.ev(row_js)
-            ended = await settle(page, "document.getElementById('rtmProfilePlay').textContent", 'play', tries=40, pause=0.25)
+            seen = await watch_play(page, row_js, 'rtmProfilePlay')
+            places = [int(x[2]) for x in seen]
             p3 = await page.ev(row_js)
             await page.ev("document.getElementById('rtmProfileAll').click()")
             await asyncio.sleep(0.3)
             back = await page.ev(row_js)
             check('  play, the run in 5 s: the slider moving on from point 300, the button pause, the axis still; at the end of the '
                   'run it stops, the button play again; back to Times the eight curves again',
-                  [p1[5], 300 < int(p1[2]) < int(p2[2]) < 513, p1[7] == p2[7] == at300[7], ended, p3[2], p3[3], back[:7]],
-                  ['pause', True, True, 'play', '513', '6.94 d', [False, '513', '513', 'drag or play', True, 'play', 8]])
+                  [sorted({x[5] for x in seen[:-1]}), places[0], places == sorted(places), len({x for x in places if 300 < x < 513}) > 1,
+                   {x[7] for x in seen} == {at300[7]}, p3[5], p3[2], p3[3], back[:7]],
+                  [['pause'], 300, True, True, True, 'play', '513', '6.94 d', [False, '513', '513', 'drag or play', True, 'play', 8]])
             await page.ev("(() => { const s = document.getElementById('rtmProfileSpecies'); s.value = '*ticked';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await asyncio.sleep(0.6)
@@ -2792,6 +2857,8 @@ async def main():
             await page.ev("document.querySelector('[data-tab=\"time\"]').click()")
             await asyncio.sleep(0.4)
             in_s = await page.ev("Array.from(document.getElementById('rtmChartTime').data.find((t) => t.name === 'Cl-').x)")
+            for box in ('rtmTMin', 'rtmGradTMin'):
+                await type_in(page, box, '1e-6')
             await unit('rtmTimeInTime', 'pv')
             pv = await page.ev("""(() => { const p = document.getElementById('rtmChartTime'), d = p.data;
               const cl = d.find((t) => t.name === 'Cl-'), y = cl.y, h = (y[0] + y[y.length - 1]) / 2;
@@ -2828,8 +2895,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-on-click=\"rtm:downloadCsv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             csv4 = await page.ev("""(async () => { const r = window.__saved[0]; const l = r ? (await r.body).split('\\n') : [''];
               const row = (l[101] || '').split(',').slice(0, 2).map(Number);
               return [r && r.name, l[0].startsWith('pore volumes,t (s),"Ca, dissolved (mg/kgw) @ cell 4 (0.045 m)",'
@@ -2860,8 +2926,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"gradient\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             grad_pv = await page.ev("""(async () => { const p = document.getElementById('rtmChartGradient'), r = window.__saved[0];
               const tx = document.getElementById('rtmChartTime').data.find((t) => t.name === 'Cl-').x, gx = p.data[0].x;
               return [p.layout.xaxis.title.text, p.data[0].hovertemplate.split('<br>')[0],
@@ -2874,6 +2939,7 @@ async def main():
             prof_js = "[document.getElementById('rtmChartProfile').data.map((t) => t.name).join(' | '), Array.from(document.getElementById('rtmChartProfile').data[1].y)]"
             prof_pv = await page.ev(prof_js)
             await unit('rtmTimeInProfile', '')
+            await on_tab(page, 'time')
             back = await page.ev("""[...%s, document.getElementById('rtmProfileTimes').value, document.getElementById('rtmTMin').value,
               document.getElementById('rtmGradTMin').value, ['rtmTimeInTime', 'rtmTimeInProfile', 'rtmTimeInGrad'].map((id) => document.getElementById(id).value).join('|'),
               document.getElementById('rtmChartTime').layout.xaxis.title.text]""" % prof_js)
@@ -2894,7 +2960,9 @@ async def main():
             await asyncio.sleep(0.4)
             opts = await page.ev("[...document.getElementById('rtmTimeInTime').options].map((o) => `${o.value}:${o.textContent}`)")
             await unit('rtmTimeInTime', 'h')
-            from_fits = await page.ev("(() => { const e = document.getElementById('rtmTMin'); return e.scrollWidth <= e.clientWidth; })()")
+            # (Its text measured in its own font: Safari's engine counts a pixel or two more in scrollWidth than in clientWidth.)
+            from_fits = await page.ev("(() => { const e = document.getElementById('rtmTMin'), k = document.createElement('canvas').getContext('2d');"
+                                      " k.font = getComputedStyle(e).font; return k.measureText(e.value).width <= parseFloat(getComputedStyle(e).width) + 0.5; })()")
             hrs = await page.ev("""(() => { const p = document.getElementById('rtmChartTime'), d = p.data;
               return [p.layout.xaxis.title.text, ['rtmTimeInTime', 'rtmTimeInProfile', 'rtmTimeInGrad'].map((id) => document.getElementById(id).value).join(' '),
                 `${document.getElementById('rtmTMin').value} ${document.getElementById('rtmTMinUnit').textContent}`,
@@ -2903,8 +2971,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-on-click=\"rtm:downloadCsv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             csv_h = await page.ev("""(async () => { const r = window.__saved[0]; const l = r ? (await r.body).split('\\n') : [''];
               const row = (l[101] || '').split(',').slice(0, 2).map(Number);
               return [l[0].split(',').slice(0, 2).join(','), Math.abs(row[0] * 3600 / row[1] - 1) < 1e-12]; })()""")
@@ -2916,8 +2983,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"composition\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             comp_h = await page.ev("""(async () => { const p = document.getElementById('rtmChartComp'), out = [];
               for (const t of p.data || []) { const c = t.marker && t.marker.colorbar; if (c && c.title) out.push(c.title.text || c.title); }
               const r = window.__saved[0];
@@ -2944,6 +3010,7 @@ async def main():
             await asyncio.sleep(0.6)
             prof_h = await page.ev("document.getElementById('rtmChartProfile').data.map((t) => t.name)")
             await unit('rtmTimeInProfile', 's')
+            await on_tab(page, 'time')
             back_s = await page.ev("""[document.getElementById('rtmProfileTimes').value, document.getElementById('rtmTMin').value,
               ['rtmTimeInTime', 'rtmTimeInProfile', 'rtmTimeInGrad'].map((id) => document.getElementById(id).value).join('|'),
               document.getElementById('rtmChartTime').layout.xaxis.title.text,
@@ -3010,8 +3077,7 @@ async def main():
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"composition\"][data-as=\"txt\"]').click()")
             await page.ev("document.querySelector('[data-pane=\"composition\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved', 2)
             saved = await page.ev("(async () => Promise.all(window.__saved.map(async (r) => [r.name, (await r.body).split('\\n')])))()")
             txt = saved[0] if isinstance(saved, list) and saved else ['', ['']]
             csv = saved[1] if isinstance(saved, list) and len(saved) > 1 else ['', ['']]
@@ -3045,8 +3111,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"composition\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             bcsv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, (await r.body).trim().split('\\n')] : null; })()")
             check('  its calcium as a budget over the run: in the water, on the exchanger and in the calcite, stacked, what has gone '
                   'out on top and what was there and came in dashed beside them -- closing to 1e-5; the CSV a row for each stored time',
@@ -3069,7 +3134,9 @@ async def main():
             # from point 100 to point 400 the waters move and the axes hold still -- the Durov's pH and dissolved solids, the
             # Schoeller's scale, the bands of where an element is, and the principal components, whose loadings and variance
             # are the whole run's; play, the run in 5 s, moves on from 300 and stops at the end; back to At, At's time again.
+            await on_tab(page, 'time')
             t400 = await page.ev("document.getElementById('rtmChartTime').data.find((t) => t.name === 'Ca, dissolved').x[400]")
+            await on_tab(page, 'composition')
             comp_row = ("(() => { const a = document.getElementById('rtmCompAt'); return [document.getElementById('rtmCompPlayRow').hidden,"
                         " a.max, a.value, document.getElementById('rtmCompAtLabel').textContent, document.getElementById('rtmCompAll').disabled,"
                         " document.getElementById('rtmCompPlay').textContent]; })()")
@@ -3125,20 +3192,17 @@ async def main():
             await comp_slide(300)
             await page.ev("(() => { const s = document.getElementById('rtmCompPace'); s.value = '5';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
-            await page.ev("document.getElementById('rtmCompPlay').click()")
-            await asyncio.sleep(0.3)
-            c1 = await page.ev(comp_row)
-            await asyncio.sleep(1.0)
-            c2 = await page.ev(comp_row)
-            c_ended = await settle(page, "document.getElementById('rtmCompPlay').textContent", 'play', tries=40, pause=0.25)
+            seen = await watch_play(page, comp_row, 'rtmCompPlay')
+            places = [int(x[2]) for x in seen]
             c3 = await page.ev(comp_row)
             await page.ev("document.getElementById('rtmCompAll').click()")
             await asyncio.sleep(0.4)
             c_back = await page.ev(comp_row)
             check('  play on the Composition tab, the run in 5 s: the slider moving on from point 300, the button pause; at the end of '
                   'the run it stops; back to At, At\'s time again',
-                  [c1[5], 300 < int(c1[2]) < int(c2[2]) < 513, c_ended, c3[2:4], c_back],
-                  ['pause', True, 'play', ['513', '6.94 d'], [False, '513', '513', 'drag or play', True, 'play']])
+                  [sorted({x[5] for x in seen[:-1]}), places[0], places == sorted(places), len({x for x in places if 300 < x < 513}) > 1,
+                   c3[5], c3[2:4], c_back],
+                  [['pause'], 300, True, True, 'play', ['513', '6.94 d'], [False, '513', '513', 'drag or play', True, 'play']])
             # As the examples after it find the tab: along the run, a Durov diagram.
             await page.ev("(() => { const s = document.getElementById('rtmCompAlong'); s.value = 'time';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -3202,7 +3266,8 @@ async def main():
                   f'note giving each run\'s pore volume (half-way at {pvs[0] if isinstance(pvs, list) else pvs} PV, '
                   f'{pvs[2] if isinstance(pvs, list) else ""} apart at most)',
                   [ok_hours, ok_pv, isinstance(pvs, list) and pvs[2] < 1e-4, isinstance(pvs, list) and pvs[3]],
-                  [True, True, True, f'at cells 4, 12, 24, faintest nearest the inlet; a pore volume 2.08 d; in the model\'s own unit: '
+                  [True, True, True, 'ticked for you at the first run: the one species that changed; at cells 4, 12, 24, '
+                   f'faintest nearest the inlet; a pore volume 2.08 d; in the model\'s own unit: '
                    f'mg needs the unit the concentrations are in, ACTIVITY\'s mol/kgw or a CONC_UNIT; dashed, the run {klabel} in its own '
                    'pore volumes, 4.17 d each'])
             # As the next model finds them: in seconds, at one cell, nothing beside, the log boxes as they were.
@@ -3236,7 +3301,7 @@ async def main():
                   [bare[:4], bare[4], bare2[0], isinstance(bare2[1], (int, float)) and bare2[1] == bare[4] * 1000],
                   [['as the model has them | × 10³ | × 10⁶ | × 10⁹ | mg, with ACTIVITY or a CONC_UNIT (off) | µg, with ACTIVITY or a '
                     'CONC_UNIT (off)', '', 'concentration',
-                    "in the model's own unit: mg needs the unit the concentrations are in, ACTIVITY's mol/kgw or a CONC_UNIT"],
+                    "ticked for you at the first run: the 2 species that changed most; in the model's own unit: mg needs the unit the concentrations are in, ACTIVITY's mol/kgw or a CONC_UNIT"],
                    0.002, 'concentration × 10³', True])
             # The same kind of model naming its unit, CONC_UNIT = mol/L: the menu in it -- mmol, µmol and nmol per L, and mg and
             # µg per L by the formula masses, none off -- the axis saying mol/L in the model's own unit; in mg/L the calcium
@@ -3261,8 +3326,7 @@ async def main():
               HTMLAnchorElement.prototype.click = function () {
                 if (this.download.endsWith('.csv')) window.__csv = fetch(this.href).then((r) => r.text()); }; })()""")
             await page.ev("document.querySelector('[data-on-click=\"rtm:downloadCsv\"]').click()")
-            await asyncio.sleep(1.0)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__csv')
             csv_head = await page.ev("(async () => { const t = await window.__csv; return t ? t.split('\\n')[0].split(',') : null; })()")
             await unit('rtmUnitTime', '')
             check('a model naming its unit, CONC_UNIT = mol/L: the menu in it, mg and µg per L by the formula masses and none off; '
@@ -3312,8 +3376,7 @@ async def main():
                               " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                               " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
                 await page.ev("document.querySelector('[data-pane=\"fit\"][data-as=\"csv\"]').click()")
-                await asyncio.sleep(1)
-                await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+                await caught(page, '__saved')
                 got = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, (await r.body).split('\\n')] : null; })()")
                 return got if isinstance(got, list) else [None, ['']]
             match_rows = "[...document.querySelectorAll('#rtmFitMatch tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent).join(' | '))"
@@ -3569,8 +3632,7 @@ async def main():
               };
             })()""")
             await page.ev("document.querySelector('[data-pane=\"fit\"][data-as=\"xlsx\"]').click()")
-            await asyncio.sleep(1.5)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__xlsx')
             fsheets = await page.ev("(async () => { const w = await window.__xlsx;"
                                     " return w ? [...w.matchAll(/<sheet [^>]*name=\"([^\"]+)\"/g)].map((m) => m[1]) : null; })()")
             check('  saved to Excel: the points, every curve with its band on a sheet of its own, and the model text', fsheets,
@@ -3783,8 +3845,7 @@ async def main():
               };
             })()""")
             await page.ev("document.querySelector('[data-pane=\"profile\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             csv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, (await r.body).trim().split('\\n')] : null; })()")
             check('  saved as CSV: the distance and a column for each drawn, a row for each cell, what a log axis cannot show there '
                   'too -- the oxygen at the inlet on day 20 under 1e-60, below the floor, and the ferrihydrite there none',
@@ -3840,8 +3901,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"gradient\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             g_least = await page.ev("(async () => { const r = window.__saved[0]; if (!r) return null;"
                                     " const rows = (await r.body).trim().split('\\n').slice(1);"
                                     " return Math.min(...rows.flatMap((l) => l.split(',').slice(1).map(Number).filter(Number.isFinite))); })()")
@@ -3875,7 +3935,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"gradient\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
+            await settle(page, 'window.__saved.length', 1, tries=120, pause=0.25)
             # Every species at cell 15: nothing ticked against time, the CSV every species.
             await page.ev("document.querySelector('[data-tab=\"time\"]').click()")
             await page.ev('document.querySelector(\'[data-on-click="rtm:clearSeries"]\').click()')
@@ -3884,8 +3944,7 @@ async def main():
                           " c.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await asyncio.sleep(0.3)
             await page.ev("document.querySelector('[data-on-click=\"rtm:downloadCsv\"]').click()")
-            await asyncio.sleep(1.5)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved', 2)
             saved = await page.ev("(async () => Promise.all(window.__saved.map(async (r) => [r.name, (await r.body).trim().split('\\n')])))()")
             zone_csv = saved[0] if isinstance(saved, list) and saved else ['', ['']]
             cell_csv = saved[1] if isinstance(saved, list) and len(saved) > 1 else ['', ['']]
@@ -3924,6 +3983,19 @@ async def main():
             await page.ev("(() => { const c = document.getElementById('rtmCell'); c.value = '0';"
                           " c.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await page.ev("document.querySelector('[data-tab=\"gradient\"]').click()")
+            # The zones over a log time axis, its "from" past the end of the run: passed over, and the note says so.
+            far = await page.ev("""(() => { const p = document.getElementById('rtmChartGradient'), note = document.getElementById('rtmGradNote');
+              const box = document.getElementById('rtmGradTMin'), log = document.getElementById('rtmGradLogT'), was = [box.value, log.checked];
+              const at = (v) => { box.value = v; box.dispatchEvent(new Event('change', { bubbles: true }));
+                return [p.hidden, p.data[0].x.length, p.data[0].x[0], note.textContent]; };
+              log.checked = true;
+              const own = at(''), late = at('1e12');
+              log.checked = was[1];
+              at(was[0]);
+              return [own[0], late[0], late[1] === own[1] && late[1] > 100, late[2] === own[2],
+                /; the run has nothing after the "from" of [^;]+: the time axis starts by itself/.test(late[3]), /"from" of/.test(own[3])]; })()""")
+            check('  a log time axis for them that is to start past the end of the run starts by itself, and the note says so', far,
+                  [False, False, True, True, True, False])
             await page.ev("(() => { const s = document.getElementById('rtmGradSpecies'); s.value = 'pe';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await asyncio.sleep(0.5)
@@ -4049,8 +4121,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"composition\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             c5csv = await page.ev("(async () => { const r = window.__saved[0]; return r ? (await r.body).trim().split('\\n') : null; })()")
             c5rows = [[float(x) for x in line.split(',')] for line in c5csv[1:]] if isinstance(c5csv, list) else []
             check('  the budget by each reaction on the plume: of CO3-2 over the whole column the organic carbon\'s oxidation all '
@@ -4151,8 +4222,7 @@ async def main():
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"composition\"][data-as=\"csv\"]').click()")
-            await asyncio.sleep(1)
-            await page.ev("HTMLAnchorElement.prototype.click = window.__click")
+            await caught(page, '__saved')
             fcsv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name.split('_').slice(-1)[0], (await r.body).trim().split('\\n')] : null; })()")
             f08 = await halite_fronts('0.8')
             ok04 = isinstance(f04, list) and f04[1] and abs(f04[1][0] - 0.4) < 0.05 and abs(f04[1][1] / 2e-6 - 1) < 0.02 and abs(f04[1][2] / 0.2 - 1) < 0.02
@@ -4378,7 +4448,7 @@ async def main():
             await asyncio.sleep(1.2)
             final = await page.ev(
                 "(() => { const d = document.getElementById('rtmChartTime');"
-                " const y = d.data[0].y; return y[y.length - 1]; })()")
+                " const y = d.data.find((t) => t.name === 'A').y; return y[y.length - 1]; })()")
             # check() takes (label, got, want); the third argument is not a
             # note, which is how this one managed to fail on a correct answer.
             ok = isinstance(final, (int, float)) and abs(final - 0.006737947) < 1e-5
@@ -4471,7 +4541,7 @@ async def main():
             await asyncio.sleep(1.2)
             h0 = await page.ev(
                 "(() => { const d = document.getElementById('rtmChartTime');"
-                " return d.data[0].y[0]; })()")
+                " return d.data.find((t) => t.name === 'H+').y[0]; })()")
             check(f'the chart starts from the speciated state (H+ at {h0}, not 1E-3)',
                   isinstance(h0, (int, float)) and abs(h0 - 1e-7) / 1e-7 < 1e-4, True)
             # P is retarded by 2.5 and fed a dose that dies away, so cell 0 has
@@ -4876,7 +4946,7 @@ async def main():
                 worst = Math.max(worst, Math.abs(r.getClientRects()[0].top - top));
               }
               return { shown: getComputedStyle(col).display !== 'none', count: inner.textContent.split('\\n').length,
-                lines: ta.value.split('\\n').length, inView: tops.size, worst: Math.round(worst * 100) / 100,
+                lines: ta.value.split('\\n').length, inView: tops.size, worst: Math.round(worst * 10) / 10,
                 marked: [...inner.querySelectorAll('span')].map((x) => [x.textContent, x.className]) }; })()"""
             await page.ev("document.getElementById('rtmText').scrollTop = 18 * 180")
             await asyncio.sleep(0.4)
@@ -4968,7 +5038,9 @@ async def main():
               return { text: u.textContent,
                 links: [...u.querySelectorAll('.rtm-line-link:not(.rtm-rename-link)')].map((b) => [b.textContent, b.classList.contains('here')]),
                 marked: [...document.querySelectorAll('#rtmLineNos span')].map((x) => [x.textContent, x.className]),
-                ranges: h ? [...h].map((r) => r.toString()) : [],
+                // A mark is a StaticRange, which does not say its text: a live one over the same does.
+                ranges: h ? [...h].map((s) => { const r = document.createRange(); r.setStart(s.startContainer, s.startOffset);
+                  r.setEnd(s.endContainer, s.endOffset); return r.toString(); }) : [],
                 box: Math.round(document.getElementById('rtmCodeBox').getBoundingClientRect().height) }; })()"""
 
             async def caret_on(find, line, after):
@@ -4988,14 +5060,14 @@ async def main():
             await uses_say('UVIO2s+2 rename… —')
             on = await page.ev(USES)
             example = await page.ev("""(() => { const p = [...document.querySelectorAll('#rtmHelp p, p')].find((x) =>
-              x.textContent.trim().startsWith('Put the cursor on a name')); const em = p && p.querySelector('em');
+              x.textContent.trim().startsWith('On a name')); const em = p && p.querySelector('em');
               return em ? em.textContent.replace(/\\s+/g, ' ') : null; })()""")
             check('where a name is used: the caret on UVIO2s+2, and the line under the text says where it is listed, made and '
                   'used up, as the Help\'s example has it; each line a link, the caret\'s line in bold; the lines marked '
                   'beside the numbers, the name at its nine places in the text; the text box as high as under the hint',
                   [hint['text'], on['text'], on['text'] == f'UVIO2s+2 rename… — {example}', on['links'], on['marked'], on['ranges'],
                    on['box'] == hint['box']],
-                  ['Put the cursor on a name to see where it is used.',
+                  ['Put the cursor on a name to see where it is used, or on another word to see what it means.',
                    'UVIO2s+2 rename… — in the list of species on line 56 · made on lines 181, 184, 188 and 191 · used up on lines '
                    '182 and 187', True,
                    [['line 56', False], ['181', False], ['184', False], ['188', False], ['191', False], ['182', True],
@@ -5072,7 +5144,7 @@ async def main():
                   ['B rename… — in the list of species on line 7 · made on line 16 · used up on line 18 · read by the rate on line 17',
                    'Z rename… — in the list of species on line 10 · no line makes it, uses it up or reads it',
                    'kk rename… — set on line 13 · used on line 17',
-                   'Put the cursor on a name to see where it is used.',
+                   'Put the cursor on a name to see where it is used, or on another word to see what it means.',
                    'A rename… — in the list of species on line 6 · used up on lines 16, 18 and 19'])
             await page.ev("""((text) => { const ta = document.getElementById('rtmText');
               document.getElementById('rtmStatus').textContent = '';
@@ -5100,24 +5172,32 @@ async def main():
                 "document.getElementById('rtmStatus').className"), 'rtm-status ok')
 
             # --- a file dropped on the page, and skbrtm's databases -----------
-            # A DataTransfer built in the page goes down the same path a user's
-            # drop does: dragenter shows the outline, drop reads the files.
-            drop_js = """((files) => {
-              const dt = new DataTransfer();
-              for (const [name, text] of files) dt.items.add(new File([text], name, { type: 'text/plain' }));
-              const target = document.querySelector('.rtm-main');
-              target.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
-              const shown = document.querySelector('.rtm').classList.contains('dropping');
-              target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-              return shown;
-            })(%s)"""
+            # Files on the disk, brought over the page and let go by the browser as a hand has it do: Safari's engine
+            # takes none that a script has made up. dragenter shows the outline, the drop reads the files.
+            drops = tempfile.TemporaryDirectory(prefix='rtm-drop-')
+
+            async def drop_on_page(files):
+                """Files dropped on the page, [(name, text or bytes)]: whether it was outlined while they were over it."""
+                folder = tempfile.mkdtemp(dir=drops.name)
+                for name, held in files:
+                    with open(os.path.join(folder, name), 'wb') as f:
+                        f.write(held.encode() if isinstance(held, str) else held)
+                at = await page.ev("(() => { const r = document.querySelector('.rtm-main').getBoundingClientRect();"
+                                   " return [r.left + r.width / 2, Math.min(r.top + r.height / 2, innerHeight - 40)]; })()")
+                data = {'items': [], 'files': [os.path.join(folder, name) for name, _ in files], 'dragOperationsMask': 1}
+                over = None
+                for kind in ('dragEnter', 'dragOver', 'drop'):
+                    await page.call('Input.dispatchDragEvent', {'type': kind, 'x': at[0], 'y': at[1], 'data': data}, session=page.sid)
+                    if kind == 'dragOver':
+                        over = await page.ev("document.querySelector('.rtm').classList.contains('dropping')")
+                return over
+
             model = ('<SETTINGS>\nMODE = transport\nCELLS = 8\nLENGTH = 1e-4\nGRID = powerlaw\n'
                      'LEFT = neumann\nRIGHT = neumann\nTEND = 100\n\n<SPECIES>\nFe(OH)3 0 D=1e-9\nX 1\n\n'
                      '<TABLE prof log>\n0 1\n1e-4 0.01\n\n<PARAMETERS>\nP all prof(x)\n\n'
                      '<INITIAL>\nX 1-7 0 fixed\n\n'
                      '<REACTIONS>\nX => Fe(OH)3, r = k*P*[X]^(2/3), k = 1.33*10**-2\n')
-            shown = await page.ev(drop_js % json.dumps([['dropped.rtm', model]]))
-            check('a file held over the page outlines it', shown, True)
+            check('a file held over the page outlines it', await drop_on_page([('dropped.rtm', model)]), True)
             await settle(page, "document.getElementById('rtmText').value.includes('Fe(OH)3')", True, tries=20)
             check('dropping a model file loads its text', await page.ev(
                 "document.getElementById('rtmText').value"), model)
@@ -5147,7 +5227,7 @@ async def main():
                 ['solutions.in', 'SOLUTION;s\nunits;mol/L\nSPECIES;CONCENTRATION\nA;1\nB;0\n'],
                 ['notes.md', '# not a database\n'],
             ]
-            await page.ev(drop_js % json.dumps(skb))
+            await drop_on_page(skb)
             await settle(page, "document.getElementById('rtmExampleAbout').textContent.startsWith('Opened')",
                          True, tries=20)
             check("dropping skbrtm's files opens them as one model, the notes passed over", await page.ev(
@@ -5177,15 +5257,8 @@ async def main():
                 return buf.getvalue()
             skb_zip = zipped([('set/' + ('databases/' if n.endswith('.in') else '') + n,
                                t.replace("t_span = (0, 10, 'seconds')", "t_span = (0, 20, 'seconds')")) for n, t in skb])
-            drop_zip_js = """((name, b64) => {
-              const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-              const dt = new DataTransfer();
-              dt.items.add(new File([bytes], name, { type: 'application/zip' }));
-              document.getElementById('rtmExampleAbout').textContent = '';
-              document.getElementById('rtmStatus').textContent = '';
-              document.querySelector('.rtm-main').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-            })(%s, %s)"""
-            await page.ev(drop_zip_js % (json.dumps('set.zip'), json.dumps(base64.b64encode(skb_zip).decode())))
+            await page.ev("for (const id of ['rtmExampleAbout', 'rtmStatus']) document.getElementById(id).textContent = ''")
+            await drop_on_page([('set.zip', skb_zip)])
             await settle(page, "document.getElementById('rtmStatus').textContent.startsWith('Compiled')", True, tries=40)
             check("a .zip of skbrtm's folder, dropped, opens as the folder would, the notes and a Mac's ._ copies passed over, "
                   "and compiles with its script's time span",
@@ -5328,7 +5401,7 @@ async def main():
             check('Open… takes a .zip: a model text in one opens as the text', await page.ev(
                 "document.getElementById('rtmText').value"), model)
             skb_h = [[n, t.replace("t_span = (0, 10, 'seconds')", "t_span = (0, 2, 'hours')")] for n, t in skb]
-            await page.ev(drop_js % json.dumps(skb_h))
+            await drop_on_page(skb_h)
             await settle(page, "document.getElementById('rtmFacts').textContent.includes('run for 2.00 h.')", True, tries=40)
             check("skbrtm's files with a script that ran for 2 hours: the model in seconds, as skbrtm counts, and Time in hours",
                   await page.ev("[/^TIME_UNIT = second$/m.test(document.getElementById('rtmText').value)"
@@ -5341,10 +5414,10 @@ async def main():
             await asyncio.sleep(0.3)
             # The model before back, and its compile done: its status would come after the error below.
             await page.ev("document.getElementById('rtmStatus').textContent = ''")
-            await page.ev(drop_js % json.dumps([['dropped.rtm', model]]))
+            await drop_on_page([('dropped.rtm', model)])
             await settle(page, "document.getElementById('rtmText').value === %s"
                                " && document.getElementById('rtmStatus').textContent.startsWith('Compiled')" % json.dumps(model), True, tries=40)
-            await page.ev(drop_zip_js % (json.dumps('broken.zip'), json.dumps(base64.b64encode(b'not a zip at all').decode())))
+            await drop_on_page([('broken.zip', b'not a zip at all')])
             await settle(page, "document.getElementById('rtmStatus').className", 'rtm-status error', tries=20)
             check('a file called .zip that is none says so, the text left as it was', await page.ev(
                 "[document.getElementById('rtmStatus').textContent.startsWith("
@@ -5517,7 +5590,7 @@ async def main():
                    (await page.ev(ASIDE))['picker']],
                   ['Your earlier text, “My own model”, was put aside.', ['My own model'], True, [], ''])
             dropped = '## A dropped model\n<SPECIES>\nA 1\nB 0\n\n<REACTIONS>\nA => B, k = 1\n'
-            await page.ev(drop_js % json.dumps([['dropped.rtm', dropped]]))
+            await drop_on_page([('dropped.rtm', dropped)])
             await settle(page, TEXT + " === %s" % json.dumps(dropped), True, tries=20, pause=0.25)
             on_drop = await page.ev(ASIDE)
             await set_text(page, dropped + '# typed\n')

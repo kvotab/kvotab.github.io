@@ -11,7 +11,7 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, state, saveState, infoRefresh, timeUnit,
+    $, state, saveState, infoRefresh, timeUnit, typedNumber,
   } = ui;
 
   /* ---------------------------------------------------------------------
@@ -20,7 +20,7 @@
   function solverPayload() {
     const s = state.solver;
     const num = (v, what, test) => {
-      const x = Number(v);
+      const x = typedNumber(v);
       if (!test(x)) throw new Error(what);
       return x;
     };

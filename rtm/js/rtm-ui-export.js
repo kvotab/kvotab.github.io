@@ -11,7 +11,7 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, state, CHARTS, fileStem, setStatus,
+    $, Plotly, esc, state, CHARTS, picked, fileStem, setStatus,
     // rtm-ui-solver.js
     solverPayload,
     // rtm-ui-pq.js
@@ -85,6 +85,101 @@
   }
 
   /*
+    A CHART AS A SMALL PICTURE, for a card in the gallery (rtm-ui-gallery.js)
+    and, by rtm/scripts/gen-example-pictures.py, for each example's: what is
+    drawn, without its numbers, titles, legend and colour scales, which could
+    not be read at that size, on nothing, so that it lies on a light page and
+    a dark one alike -- the frame and the lines drawn in the page's own ink
+    in a grey that both can show. The names written in the fields of a
+    diagram stay, where there are few enough to read. A data: address, or
+    null where nothing is drawn.
+  */
+  const SMALL_W = 320;
+  const SMALL_H = 200;
+  const SMALL_INK = '#8b8f98';
+  /** A line's colour that a dark page can show as well: one near black, half way to the grey. */
+  function smallColor(v) {
+    const h = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(v) || /^rgb\((\d+), ?(\d+), ?(\d+)\)$/.exec(v);
+    if (!h) return v;
+    const rgb = h.slice(1).map((x) => parseInt(x, v[0] === '#' ? 16 : 10));
+    const lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    if (lum >= 60) return v;
+    const ink = [1, 3, 5].map((k) => parseInt(SMALL_INK.slice(k, k + 2), 16));
+    return `rgb(${rgb.map((x, i) => Math.round((x + ink[i]) / 2)).join(', ')})`;
+  }
+  /** The names that can be read where they are written in a figure this small: whole in it, and clear of one another. */
+  function smallNames(named, full) {
+    const boxes = named.map((a) => {
+      const xa = full[a.xref === 'x' || !a.xref ? 'xaxis' : a.xref.replace(/^x/, 'xaxis')];
+      const ya = full[a.yref === 'y' || !a.yref ? 'yaxis' : a.yref.replace(/^y/, 'yaxis')];
+      if (!xa || !ya || !xa.range || !ya.range) return null;
+      const along = (ax, v) => (v - ax.range[0]) / (ax.range[1] - ax.range[0]);
+      const w = 7.5 * String(a.text).replace(/<[^>]*>/g, '').length + 6;
+      const cx = 6 + along(xa, a.x) * (SMALL_W - 12);
+      const cy = 6 + (1 - along(ya, a.y)) * (SMALL_H - 12);
+      const x0 = a.xanchor === 'left' ? cx : a.xanchor === 'right' ? cx - w : cx - w / 2;
+      const y0 = a.yanchor === 'top' ? cy : a.yanchor === 'bottom' ? cy - 20 : cy - 10;
+      return [x0, y0, x0 + w, y0 + 20];
+    });
+    const clear = (a, b) => a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
+    return named.filter((a, i) => {
+      const b = boxes[i];
+      return b && b[0] >= 2 && b[1] >= 2 && b[2] <= SMALL_W - 2 && b[3] <= SMALL_H - 2
+        && boxes.every((o, k) => k === i || !o || clear(b, o));
+    });
+  }
+  async function smallPicture(plot) {
+    if (typeof Plotly === 'undefined' || !plot || plot.hidden || !plot.data || !plot.data.length) return null;
+    const plain = (v) => JSON.parse(JSON.stringify(v, (k, x) => (ArrayBuffer.isView(x) ? Array.from(x) : x)));
+    const data = plain(plot.data);
+    const { width, height, title, updatemenus, sliders, ...layout } = plain(plot.layout || {});
+    // The whole of it, where a part is looked at.
+    for (const [a, range] of Plotly.parts(plot)) Object.assign(layout[a], { range: range || undefined, autorange: !range });
+    const c = themeColors();
+    const own = [c.text, c.grid].map((v) => v.toLowerCase());
+    const ink = (o, key) => { if (o && typeof o[key] === 'string' && own.includes(o[key].toLowerCase())) o[key] = SMALL_INK; };
+    for (const t of data) {
+      t.showlegend = false;
+      if ('showscale' in t || t.type === 'heatmap' || t.type === 'contour' || t.type === 'surface') t.showscale = false;
+      delete t.colorbar;
+      if (t.contours) t.contours.showlabels = false;
+      if (t.marker) {
+        t.marker.showscale = false;
+        delete t.marker.colorbar;
+        ink(t.marker, 'color');
+        ink(t.marker.line, 'color');
+        if (typeof t.marker.size === 'number') t.marker.size = Math.max(5, t.marker.size);
+      }
+      if (t.line) {
+        ink(t.line, 'color');
+        if (typeof t.line.color === 'string') t.line.color = smallColor(t.line.color);
+        if (t.type !== 'contour' || (t.line.width || 0) > 1) t.line.width = Math.max(2, (t.line.width || 2) * 1.2);
+      }
+      for (const e of [t.error_x, t.error_y]) ink(e, 'color');
+      // A mark's own words: the names of a diagram's lines, written where they are drawn.
+      if (/text/.test(t.mode || '')) t.mode = t.mode.replace(/\+?text/, '') || 'none';
+    }
+    for (const key of Object.keys(layout)) {
+      if (!/^[xy]axis\d*$/.test(key)) continue;
+      Object.assign(layout[key], { title: { text: '' }, showticklabels: false, ticks: '', showgrid: false, zeroline: false,
+        automargin: false, linecolor: SMALL_INK, linewidth: 1, showline: layout[key].showline !== false && layout[key].visible !== false,
+        minor: { ticks: '', showgrid: false } });
+    }
+    for (const s of layout.shapes || []) ink(s.line, 'color');
+    const named = (layout.annotations || []).filter((a) => a.text && !a.showarrow && (a.xref || 'x') !== 'paper');
+    // eslint-disable-next-line no-underscore-dangle
+    layout.annotations = plot.id === CHARTS.diagram.plot && plot._fullLayout ? smallNames(named, plot._fullLayout)
+      .map((a) => ({ ...a, font: { ...(a.font || {}), size: 13, color: a.bgcolor ? (a.font || {}).color : SMALL_INK } })) : [];
+    if (layout.scene) {
+      for (const k of ['xaxis', 'yaxis', 'zaxis']) {
+        layout.scene[k] = { ...(layout.scene[k] || {}), title: { text: '' }, showticklabels: false };
+      }
+    }
+    Object.assign(layout, { showlegend: false, margin: { l: 6, r: 6, t: 6, b: 6 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)' });
+    return Plotly.toImage({ data, layout }, { format: 'webp', width: SMALL_W, height: SMALL_H, scale: 1.5 });
+  }
+
+  /*
     A chart as a page of its own (HTML): the figure as it is drawn, and as
     live -- zoom, pan, hover, a PNG of it -- with the pane's note above it
     and the model text the run was made with under it. plotly.js goes in the
@@ -149,7 +244,7 @@
     const batch = chart.ofBatch && pq.batchResult;
     const text = batch ? pq.batchResult.text : (state.ran && state.ran.text) || state.text;
     const version = (typeof Plotly !== 'undefined' && Plotly.version) || '';
-    const config = scriptJson({ ...PLOT_CONFIG, toImageButtonOptions: { filename: name } });
+    const config = scriptJson({ ...PLOT_CONFIG, showTips: true, toImageButtonOptions: { filename: name } });
     const day = new Date().toISOString().slice(0, 10);
     const library = lib.text ? `<script>\n${lib.text}\n</script>`
       : `<script src="${esc(lib.src)}"${lib.integrity ? ` integrity="${esc(lib.integrity)}" crossorigin="anonymous"` : ''}></script>`;
@@ -291,11 +386,10 @@ Plotly.newPlot('chart', ${data}, ${layout}, ${config});
   /** The run as HDF5 bytes, described by the model that produced it. */
   function buildHdf5() {
     const ran = state.ran || { solver: solverPayload(), text: state.text };
-    const picked = $('rtmExample') && $('rtmExample').value;
-    const example = picked ? ui.EXAMPLES.find((x) => x.id === picked) : null;
+    const from = picked();
     return RtmHDF5.resultFile(state.result, {
       solver: ran.solver, text: ran.text, cell: state.cell, layer: state.layer,
-      title: example ? example.label : 'Reactive transport',
+      title: from ? from.name : 'Reactive transport',
     });
   }
 
@@ -363,6 +457,6 @@ Plotly.newPlot('chart', ${data}, ${layout}, ${config});
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    csvOf, plotlyForPage, scriptJson, saveBlob, saidSaved,
+    csvOf, smallPicture, plotlyForPage, scriptJson, saveBlob, saidSaved,
   });
 }(RtmUI));

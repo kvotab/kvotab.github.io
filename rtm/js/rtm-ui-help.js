@@ -137,14 +137,17 @@
     return { raw, nodes };
   }
 
-  /** Characters from to to of a place's text, as a range over the page; null where the page has not that much. */
+  /**
+   * Characters from to to of a place's text, as a range over the page; null
+   * where the page has not that much. A StaticRange, as the marks in the
+   * model text are (rtm-ui-run.js textRange).
+   */
   function rangeIn(place, from, to) {
-    const r = document.createRange();
-    let begun = false;
+    let first = null;
     for (const { node, from: start } of place.nodes) {
       const end = start + node.data.length;
-      if (!begun && from < end && from >= start) { r.setStart(node, from - start); begun = true; }
-      if (begun && to <= end && to >= start) { r.setEnd(node, to - start); return r; }
+      if (!first && from < end && from >= start) first = { startContainer: node, startOffset: from - start };
+      if (first && to <= end && to >= start) return new StaticRange({ ...first, endContainer: node, endOffset: to - start });
     }
     return null;
   }

@@ -13,7 +13,7 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, state, saveState, setStatus,
+    $, keyboardWas, state, saveState, setStatus,
     // rtm-ui-panel.js
     showTab,
     // rtm-ui-text.js
@@ -59,18 +59,24 @@
    * where it is a few lines and `byPage` does not ask otherwise, and else
    * set by the page, which keeps the way back with `tag` -- { label, the
    * words the status line says it by; rename, the species a renaming took
-   * from and to }. The keyboard is left where it was.
+   * from and to }. The page sets it too where the text is on a tab that is
+   * not shown: there the browser types nothing, or types it into whatever
+   * has the keyboard. The keyboard is left where it was, or where the press
+   * of a button has just taken it from.
    */
   function typeOver(from, to, insert, { byPage = false, tag = null } = {}) {
     const ta = $('rtmText');
     const sel = [ta.selectionStart, ta.selectionEnd];
-    if (!byPage && RtmEdit.breaksIn(insert, RtmEdit.TYPED_BREAKS) <= RtmEdit.TYPED_BREAKS) {
-      const was = document.activeElement;
+    if (!byPage && ta.offsetParent && RtmEdit.breaksIn(insert, RtmEdit.TYPED_BREAKS) <= RtmEdit.TYPED_BREAKS) {
+      const was = document.activeElement === document.body && keyboardWas() ? keyboardWas() : document.activeElement;
       ta.focus({ preventScroll: true });
       ta.setSelectionRange(from, to);
       const typed = insert === '' ? (from === to || document.execCommand('delete'))
         : document.execCommand('insertText', false, insert);
-      if (was && was !== ta && typeof was.focus === 'function') was.focus({ preventScroll: true });
+      if (was !== ta) {
+        ta.blur();
+        if (was && typeof was.focus === 'function') was.focus({ preventScroll: true });
+      }
       if (typed) return;
     }
     own.did(ta.value, from, to, insert, { ...tag, sel });
@@ -168,6 +174,14 @@
     return el ? textRange(el, from - starts[line], to - starts[line]) : null;
   }
 
+  /** Where such a range is on the screen: measured by a live one made for it, since a StaticRange has no measures. */
+  function rangeBox(r) {
+    const live = document.createRange();
+    live.setStart(r.startContainer, r.startOffset);
+    live.setEnd(r.endContainer, r.endOffset);
+    return live.getBoundingClientRect();
+  }
+
   /** The matches marked on the copy under the text, the one the search stands at apart; none with the bar shut. */
   function findMark() {
     if (typeof Highlight !== 'function' || typeof CSS === 'undefined' || !CSS.highlights) return;
@@ -187,7 +201,7 @@
     if (here.size) CSS.highlights.set(FIND_AT, here); else CSS.highlights.delete(FIND_AT);
   }
 
-  /** What the bar says of the search: 3 of 17, 17 found, None; and its buttons, grey with nothing found. */
+  /** What the bar says of the search: 3 of 17, 17 found, None, 3 of 6,000 (5,000 marked); and its buttons, grey with nothing found. */
   function findSay() {
     const what = $('rtmFindWhat').value;
     const n = find.total;
@@ -198,7 +212,7 @@
     else if (!n) said = 'None';
     else {
       said = find.at >= 0 ? `${(find.at + 1).toLocaleString()} of ${n.toLocaleString()}` : `${n.toLocaleString()} found`;
-      if (n > find.ranges.length) said += `, the first ${find.ranges.length.toLocaleString()} marked`;
+      if (n > find.ranges.length) said += ` (${find.ranges.length.toLocaleString()} marked)`;
     }
     $('rtmFindCount').textContent = said;
     // Marked as not found, but not while the bar says what Replace all did: nothing is left to find because it worked.
@@ -216,7 +230,7 @@
     const r = copyRange(pre.firstElementChild, lineStarts(ta.value), a, b);
     if (r) {
       const box = pre.getBoundingClientRect();
-      const m = r.getBoundingClientRect();
+      const m = rangeBox(r);
       const top = m.top - box.top + pre.scrollTop;
       const bottom = m.bottom - box.top + pre.scrollTop;
       const left = m.left - box.left + pre.scrollLeft;
@@ -282,12 +296,12 @@
     findMark();
   }
 
-  /** The bar shown, looking for what is selected in the text where the keyboard is there; the keyboard in its box. */
+  /** The bar shown, looking for what is selected in the text where the keyboard was there; the keyboard in its box. */
   function findOpen() {
     const ta = $('rtmText');
     const box = $('rtmFindWhat');
     if (state.tab !== 'model') showTab('model');
-    const sel = document.activeElement === ta ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : '';
+    const sel = keyboardWas() === ta ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : '';
     if (sel && !sel.includes('\n') && sel.length <= 200) box.value = sel;
     find.anchor = Math.min(ta.selectionStart, ta.selectionEnd);
     find.note = '';
@@ -306,9 +320,9 @@
   }
 
   /** The bar put away and its marks with it; the keyboard in the text, at the match, where it was in the bar. */
-  function findClose() {
+  function findClose(toText = false) {
     if (!state.findOpen) return;
-    const within = $('rtmFind').contains(document.activeElement);
+    const within = toText || $('rtmFind').contains(document.activeElement);
     state.findOpen = false;
     $('rtmFind').hidden = true;
     $('rtmFindToggle').setAttribute('aria-expanded', 'false');
@@ -534,7 +548,8 @@
      --------------------------------------------------------------------- */
   registerActions({
     'rtm:findToggle': () => { if (state.findOpen) findClose(); else findOpen(); },
-    'rtm:findClose': () => findClose(),
+    // By the mouse the keyboard goes to the text whatever had it; a finger's screen has it come up over the page.
+    'rtm:findClose': () => findClose(window.matchMedia('(pointer: fine)').matches),
     'rtm:findTyped': () => { find.note = ''; findRun(true); },
     'rtm:findOption': () => {
       state.findCase = $('rtmFindCase').checked;
@@ -576,6 +591,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    findRefresh, initKeys,
+    typeOver, findRefresh, initKeys,
   });
 }(RtmUI));

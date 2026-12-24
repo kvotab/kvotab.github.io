@@ -31,7 +31,7 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./rtm/css/rtm.css?v=20261223e">
+  <link rel="stylesheet" href="./rtm/css/rtm.css?v=20261223">
   <link rel="icon" href="./resources/images/rtm-icon-32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="./resources/images/rtm-icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./resources/images/rtm-icon-180.png">
@@ -51,9 +51,22 @@
             <details class="rtm-sec" id="sec-mode" open>
               <summary><span class="rtm-sec-title">Model</span></summary>
               <div class="rtm-row">
+                <button type="button" class="rtm-btn secondary small rtm-gallery-go" id="rtmGalleryGo" data-on-click="rtm:gallery"
+                  aria-haspopup="dialog">Examples and your models…</button>
                 <div class="rtm-about" id="rtmAbout" hidden></div>
                 <div class="rtm-facts" id="rtmFacts">Not compiled yet.</div>
               </div>
+            </details>
+          </div>
+
+          <!-- A number of the text on a slider, and the charts following it (rtm-ui-tune.js). -->
+          <div class="kvot-info-sec">
+            <span class="kvot-info-slot" data-info-key="sec:tune"></span>
+            <details class="rtm-sec" id="sec-tune">
+              <summary><span class="rtm-sec-title">Try a number</span></summary>
+              <p class="rtm-muted" id="rtmTuneNote"></p>
+              <div id="rtmTuneRows"></div>
+              <button type="button" class="rtm-more" id="rtmTuneMore">Another number</button>
             </details>
           </div>
 
@@ -296,7 +309,7 @@
             <label>Time in <select id="rtmTimeInTime" data-on-change="rtm:timeIn"></select></label>
             <span class="rtm-grp">
               <label><input type="checkbox" id="rtmLogT" checked data-on-change="rtm:redraw"> log time</label>
-              <label>from <input type="text" id="rtmTMin" class="rtm-from" value="1e-6" data-on-change="rtm:redraw"> <span id="rtmTMinUnit">s</span></label>
+              <label>from <input type="text" id="rtmTMin" class="rtm-from" placeholder="first change" data-on-change="rtm:redraw"> <span id="rtmTMinUnit">s</span></label>
             </span>
             <span class="rtm-grp">
               <label><input type="checkbox" id="rtmLogY" checked data-on-change="rtm:redraw"> log concentration</label>
@@ -310,7 +323,14 @@
           <div class="rtm-series" id="rtmSeries"></div>
           <div class="plot" id="rtmChartTime" hidden></div>
           <div class="rtm-fit-result" id="rtmTimeNumbers" hidden></div>
-          <p class="rtm-empty" id="rtmTimeEmpty">Run the model, then tick a species to draw it.</p>
+          <p class="rtm-empty" id="rtmTimeEmpty" hidden>Tick a species above to draw it.</p>
+          <!-- Nothing run yet: some of the examples to start from, and the way to the rest (rtm-ui-gallery.js showStart). -->
+          <div class="rtm-start" id="rtmStart">
+            <p>The model in the page has not been run: <strong>Run</strong>, under the settings, does that. Or start from an
+              example: a press opens it and runs it.</p>
+            <div class="rtm-cards" id="rtmStartCards"></div>
+            <button type="button" class="rtm-btn secondary small" id="rtmStartAll" data-on-click="rtm:gallery" data-list="examples"></button>
+          </div>
           <!-- Every species in numbers: where it starts and ends, its highest and when, when it settles (rtm-ui-charts.js drawEvery). -->
           <div class="rtm-fit-result rtm-every" id="rtmTimeEvery" hidden></div>
         </section>
@@ -383,6 +403,7 @@
             <label>Example
               <select id="rtmExample" data-on-change="rtm:chooseExample"></select>
             </label>
+            <button type="button" class="rtm-btn secondary small" data-on-click="rtm:gallery" aria-haspopup="dialog">Browse…</button>
             <button type="button" class="rtm-btn secondary small" data-on-click="rtm:loadFile">Open…</button>
             <button type="button" class="rtm-btn secondary small" id="rtmPqToggle" data-on-click="rtm:pqPanel"
               aria-expanded="false" aria-controls="rtmPq">From PHREEQC…</button>
@@ -545,7 +566,7 @@
             </div>
           </div>
           <!-- The name the cursor is on and the lines that use it, each a link (rtm-ui-run.js showUses). -->
-          <div class="rtm-muted rtm-uses" id="rtmUses">Put the cursor on a name to see where it is used.</div>
+          <div class="rtm-muted rtm-uses" id="rtmUses">Put the cursor on a name to see where it is used, or on another word to see what it means.</div>
           <!-- A name changed everywhere: asked for here, in the uses line's place (rtm-ui-edit.js renameOpen). -->
           <div class="rtm-rename" id="rtmRename" data-on-keydown="rtm:renameKey" hidden>
             <label for="rtmRenameTo" id="rtmRenameSaid"></label>
@@ -611,7 +632,7 @@
             <label>Time in <select id="rtmTimeInGrad" data-on-change="rtm:timeIn"></select></label>
             <span class="rtm-grp">
               <label><input type="checkbox" id="rtmGradLogT" checked data-on-change="rtm:redrawGradient"> log time</label>
-              <label>from <input type="text" id="rtmGradTMin" class="rtm-from" value="1e-6" data-on-change="rtm:redrawGradient"> <span id="rtmGradTMinUnit">s</span></label>
+              <label>from <input type="text" id="rtmGradTMin" class="rtm-from" placeholder="first change" data-on-change="rtm:redrawGradient"> <span id="rtmGradTMinUnit">s</span></label>
             </span>
             <span class="rtm-grp">
               <label><input type="checkbox" id="rtmGradLogC" data-on-change="rtm:redrawGradient"> log concentration</label>
@@ -710,7 +731,7 @@
           <div class="rtm-toolbar rtm-how">
             <span class="rtm-grp">
               <label id="rtmCompLogTWrap"><input type="checkbox" id="rtmCompLogT" checked data-on-change="rtm:redrawComp"> log time</label>
-              <label id="rtmCompTMinWrap">from <input type="text" id="rtmCompTMin" class="rtm-from" value="1e-6" data-on-change="rtm:redrawComp"> <span id="rtmCompTMinUnit">s</span></label>
+              <label id="rtmCompTMinWrap">from <input type="text" id="rtmCompTMin" class="rtm-from" placeholder="first change" data-on-change="rtm:redrawComp"> <span id="rtmCompTMinUnit">s</span></label>
             </span>
             <label data-comp-for="pca"><input type="checkbox" id="rtmCompPcaLog" checked data-on-change="rtm:redrawComp"> logs of
               amounts</label>
@@ -1540,9 +1561,9 @@
             page</em>, below, has the whole of it.</p>
 
           <h3 id="help-model-text">The model text</h3>
-          <p>Sixteen sections, of which two are needed: <code>&lt;SPECIES&gt;</code> and
-            <code>&lt;REACTIONS&gt;</code>, and any number of named tables,
-            <code>&lt;TABLE name&gt;</code>. Everything after a <code>#</code> is a comment, and the
+          <p>Seventeen sections, of which one is needed, <code>&lt;SPECIES&gt;</code> — most models have
+            <code>&lt;REACTIONS&gt;</code> or <code>&lt;EQUILIBRIUM&gt;</code> besides — and any number of
+            named tables, <code>&lt;TABLE name&gt;</code>. Everything after a <code>#</code> is a comment, and the
             comment a text begins with is the model in its own words: the panel's <em>Model</em> shows
             it above what the page solves, its lines run together into paragraphs, a line of only
             <code>#</code> between them, and a line indented further than the rest — a table, a
@@ -1561,7 +1582,10 @@
             changed or opened: the line under the toolbar names it, and <em>Bring it back</em> swaps the
             two back. The Example picker lists the last five texts put aside under <em>Your earlier
             texts</em>, by title and the time they were put aside, and keeps them between visits. An
-            example or the built-in model as it comes is not kept, since it can be had again.</p>
+            example or the built-in model as it comes, or one of your own models as it is kept, is not put
+            aside, since it can be had again. A model to keep for longer, under a name of its own, goes
+            among <em>Your models</em>, below, where the texts put aside stand too, each to be kept or
+            forgotten.</p>
           <p><em>Colour the syntax</em>, on the Model tab, paints comments, section headings,
             numbers, function names and the words that mean something where they stand — a setting
             and the words its value may take, <code>fixed</code> and <code>D</code> on a species
@@ -1576,18 +1600,6 @@
             of their own, so a long line scrolled sideways never passes under them. The choice is
             remembered too. A warning or an error that names a line — <em>Line 194</em> — is a link to
             it: a click goes to that line of the text, selects it and puts the keyboard there.</p>
-          <p>Put the cursor on a name — a species, a parameter, a table — and the line under the text says
-            where it is used, and what each line does with it. On <code>UVIO2s+2</code> in the built-in
-            model: <em>in the list of species on line 56 · made on lines 181, 184, 188 and 191 · used up on
-            lines 182 and 187</em>. A line whose rate reads the species is named only where the line
-            neither makes it nor uses it up: there it speeds or slows the reaction without taking part in
-            it, or the equation has its name mistyped. A species no line makes, uses up or reads is said
-            to be so. Each line is a link that puts the cursor on the name there; the lines are marked
-            beside the line numbers and, with the syntax coloured, the name wherever it stands in the
-            text. <em>rename…</em>, after the name, changes the name at every one of those places: see
-            <em>A name changed everywhere</em>, below. A kind of line past six lists its first four and, say, <em>16 more</em>, which lists
-            them all. It is read from the text as it stands, so it works while the text does not
-            compile.</p>
           <p>Once the text has changed, a line under it says how much has changed since you opened the
             file, chose the example, reset it to the built-in model or PHREEQC wrote it — <em>1 line changed
             since you opened set.zip</em> — and <em>Show</em> lists each change: the line it is on now, a
@@ -1599,9 +1611,33 @@
             brought back is compared with what it was opened as; the fitted values put in from the Fit tab
             are changes like any other.</p>
 
+          <h4 id="help-cursor">The word the cursor is on</h4>
+          <p>The line under the text is about the word the cursor is on. On a word of the model language —
+            a section's heading, a setting, <code>D</code> or <code>mineral</code> on a species' line,
+            <code>logK</code> in a relation, a function in a rate — it says what the word means, and
+            <em>Help</em>, at its end, goes to where this Help says the rest. On a setting that takes one
+            of a few words it also says what the one it has does and names the others: a press on one of
+            those puts it in the text, and Ctrl+Z takes it back.</p>
+          <p>On a number, or on the word it is given to, <em>try other numbers…</em> opens <em>Try a
+            number</em>, beside the charts, with that number in it and the keyboard on its slider. The
+            numbers are those <em>Try a number</em> can move, and are offered while the text
+            compiles.</p>
+          <p>On a name — a species, a parameter, a table — the line says
+            where it is used, and what each line does with it. On <code>UVIO2s+2</code> in the built-in
+            model: <em>in the list of species on line 56 · made on lines 181, 184, 188 and 191 · used up on
+            lines 182 and 187</em>. A line whose rate reads the species is named only where the line
+            neither makes it nor uses it up: there it speeds or slows the reaction without taking part in
+            it, or the equation has its name mistyped. A species no line makes, uses up or reads is said
+            to be so. Each line is a link that puts the cursor on the name there; the lines are marked
+            beside the line numbers and, with the syntax coloured, the name wherever it stands in the
+            text. <em>rename…</em>, after the name, changes the name at every one of those places: see
+            <em>A name changed everywhere</em>, below. A kind of line past six lists its first four and, say, <em>16 more</em>, which lists
+            them all. It is read from the text as it stands, so it works while the text does not
+            compile.</p>
+
           <h4 id="help-find">Find and replace</h4>
           <p><em>Find</em>, on the Model tab, opens a bar over the text; so does Ctrl+F (Command+F on a
-            Mac) with the keyboard in the text, which looks for what is selected there. Every place the
+            Mac) with the keyboard in the text. Either looks for what is selected there. Every place the
             text has what is typed is marked in it, and the bar says how many there are and which of them
             the search stands at — <em>3 of 17</em> — that one marked more strongly and selected in the
             text. Enter and the bar's down arrow go to the next, Shift+Enter and its up arrow to the one
@@ -1644,6 +1680,32 @@
             two. A total such as <code>tot(Cl)</code> adds up the species whose names have the element, and
             a text that asks for the total of an element no name has does not compile. The pH is read off
             the species called <code>H+</code>: under another name the page has no pH to draw.</p>
+
+          <h4 id="help-your-models">Your models</h4>
+          <p><em>Browse…</em>, on the Model tab, and <em>Examples and your models…</em>, at the top of the
+            settings, open a window with two lists of cards: the examples, which have a section of their
+            own further down, and <em>Your models</em>, the ones you give the page to keep. <em>Keep the
+            model in the page</em> puts the one that is there among them, under its title. <em>Add
+            files…</em> and <em>Add a folder…</em> take model texts from your computer, up to two hundred
+            at once, or a <code>.zip</code> of them; dropping two or more of them anywhere on the page does
+            the same. The latest kept stand first, and those that came together by their names.</p>
+          <p>A press on a card opens the model as a file is opened, the text that was there put aside. A
+            card shows a chart of its model once that has been run, and for one that has not, how many
+            species and reactions it has and how long it runs. <em>Rename</em>, <em>Save…</em> and
+            <em>Delete</em> stand under it; the one deleted last can be brought back for as long as the
+            window is open. With a model of yours opened and changed, the window offers to save the changes
+            to it, or to keep the text as another. The models are in the <em>Example</em> picker too, under
+            <em>Your models</em>.</p>
+          <p>They are kept in this browser on this computer and sent nowhere, so another browser, or
+            another computer, does not have them. A browser can clear what a page has stored: <em>Save
+            them all…</em> saves them as one <code>.zip</code>, which <em>Add files…</em> reads back in the
+            order they stood.</p>
+          <p>After them stand <em>Your earlier texts</em>, the last five that an example, a file or
+            <em>Reset</em> replaced. A press on one brings it back; <em>Keep</em> makes it one of your
+            models, and <em>Forget</em> takes it out of this browser. To leave nothing of a model on a
+            computer that others use, delete it from your models if you kept it, press <em>Reset to the
+            built-in model</em>, and then <em>Forget</em> it here. What you typed on the PHREEQC tab stays
+            in its boxes until you empty them.</p>
 
           <h4 id="help-link">A link to a model</h4>
           <p><em>Copy link</em>, on the Model tab, puts an address of the page on the clipboard that
@@ -3330,11 +3392,21 @@ Calcite &lt;=&gt; Ca+2 + CO3-2,  analytic = 17.118 -0.046528 -3496</pre>
 
           <h3 id="help-charts">Reading the charts</h3>
           <p>The time chart draws what is ticked in the list above it, at one cell, or what
-            crosses one end of the column (see <em>The two ends of the column</em>).
-            <em>Against distance</em> draws one species or quantity across all the cells, at several
+            crosses one end of the column (see <em>The two ends of the column</em>). Where nothing is
+            ticked when a run is done, the page ticks the species that change most at the cell shown, five
+            at the most, and the note over the chart says so. Tick others, or press <em>clear</em>, and
+            the list stays as you leave it until another model is opened.</p>
+          <p>A log time axis starts a little before the first of what is drawn begins to change: a
+            solver's first steps can be femtoseconds, long before anything has happened. <em>from</em>,
+            after <em>log time</em>, starts it at a time of your own instead, and empty again gives it
+            back. A time that the run has nothing after, left from a longer one, is passed over, and the
+            note says so. It is the same on <em>Gradient</em> and on <em>Composition</em>. A box for one
+            number takes 0,5 as well as 0.5; in a list a comma parts two numbers.</p>
+          <p><em>Against distance</em> draws one species or quantity across all the cells, at several
             times. Which times is up to you: the <em>Times</em> field takes a list — <code>0, 1 h,
             30 d, 500 y</code>, <code>2 PV</code> for two pore volumes, or bare numbers in the model's
-            own unit — and leaving it empty spreads eight over the run. Each log concentration axis, on <em>Gradient</em> its colour scale, can
+            own unit — and leaving it empty spreads eight over the run, as does a list whose every time lies
+            past the run's end. Each log concentration axis, on <em>Gradient</em> its colour scale, can
             start where you say: <em>from</em> after its box takes a concentration such as
             <code>1e-10</code>, below which a curve drops out of view, and left empty reaches the least
             drawn. A run with the electron can span 150 decades, methane at 10<sup>−144</sup> where
@@ -3542,6 +3614,19 @@ Calcite &lt;=&gt; Ca+2 + CO3-2,  analytic = 17.118 -0.046528 -3496</pre>
             under the toolbar says which times moved. Late in a stiff run the steps are wide — tens
             of thousands of seconds on the built-in model — so ask for 10 hours there and you may
             well get 10.8.</p>
+
+          <h4 id="help-zoom">A part of a chart</h4>
+          <p>Drag over a part of a chart, and it shows that part alone. <em>Whole chart</em>, which is
+            on the chart while it shows a part, gives the whole of it back, and so does a double click on
+            the chart. A click on a name under a chart takes that curve out of it, and another brings it
+            back; a double click on the name leaves that curve alone, and another brings them all back. A
+            surface is turned by dragging it.</p>
+          <p>What you have done to a chart stays as it is drawn again: after another run, while a number
+            is moved on its slider, once another tab has been looked at. So the same part can be followed
+            from run to run. An axis goes back to the whole where it comes to show something else — in
+            another unit, log instead of linear, over a run of another length, with a species ticked that
+            was not there when the part was chosen — or where nothing drawn passes through the part any
+            more. With another model every chart is as the page draws it.</p>
 
           <h4 id="help-composition">What the water is made of</h4>
           <p><em>Composition</em> reads the stored concentrations through what each species is
@@ -3874,6 +3959,26 @@ Calcite &lt;=&gt; Ca+2 + CO3-2,  analytic = 17.118 -0.046528 -3496</pre>
             and each point where three meet. Against PHREEQC's <code>SOLUTION</code> at the points
             of a handed-off iron water's boundaries, the species either side hold the same amount
             of iron to 1 in 10<sup>9</sup>.</p>
+
+          <h4 id="help-tune">Try a number</h4>
+          <p><em>Try a number</em>, a section of the settings beside the charts, answers the simplest
+            question a model is asked: what if this number were another? Choose one of the numbers in
+            the model text and move it on its slider. The charts show the run it gives, and beside
+            it, dashed in the same colours, the run as it was.</p>
+          <p>The list has every number the text writes out: a parameter of
+            <code>&lt;PARAMETERS&gt;</code>, a reaction's constants, a relation's <code>logK</code>, a
+            species at the start or flowing in, and the settings that are numbers, the temperature
+            and how long the run is among them. A constant written as arithmetic,
+            <code>kb = kf/4</code>, is not there: it follows the numbers it is made of. The slider goes
+            from a tenth of the number to ten times it, by equal factors, and the box beside it takes
+            any other. <em>Another number</em> puts a second one under the first.</p>
+          <p>Where the model is quick to run, the charts follow the slider as it moves. Those runs are
+            made on trial: the text is not changed until the slider is let go, and then the number is
+            on its line as if it had been typed there. A slower model is run when the slider is let go.
+            <em>Put it back</em> writes the number as it was; when every one of them is back, the
+            dashed curves go. To see many values at once rather than one after another, use
+            <em>Sweeps</em>, below; to find the value that agrees with what was measured,
+            <em>Fit</em>.</p>
 
           <h4 id="help-sweeps">Sweeps over runs</h4>
           <p><em>Sweeps</em> runs the model again for each value of one thing, or each pair of values
@@ -5253,8 +5358,14 @@ Fe+2 + Cl- &lt;=&gt; FeCl+,      logK = 0.1400000000                            
             cover a few seconds, and with it runs in a few thousand.</p>
 
           <h3 id="help-examples">The examples</h3>
-          <p>The <em>Example</em> picker on the <em>Model</em> tab loads any of them; the text is
-            replaced, and a line under the picker says what the model is and where it comes from.
+          <p><em>Browse…</em>, on the <em>Model</em> tab, and <em>Examples and your models…</em>, at the
+            top of the settings, show all of them in a window, each with a small picture of what it draws
+            and a sentence of what it is about. A press on one opens it, runs it and goes to the tab it is
+            read on. The box at the top of the window finds those with a word in their title, in what is
+            said of them or in their text, and the list beside it keeps to one kind. Where nothing has
+            been run yet, some of them are under <em>Against time</em>, to start from.</p>
+          <p>The <em>Example</em> picker on the <em>Model</em> tab loads any of them without running it. The
+            text is replaced, and a line under the picker says what the model is and where it comes from.
             Those that show a way of reading the results open, once they have run, on the tab that
             shows it, drawn as it should be: a diagram or a sweep is worked out there too. They are
             grouped by what they are for:</p>
@@ -5299,6 +5410,41 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
   </div>
 
   <footer></footer>
+
+  <!--
+    The examples, and the reader's own models: two lists of cards over the page.
+    rtm-ui-gallery.js fills it.
+  -->
+  <dialog class="rtm-gallery" id="rtmGallery" aria-label="Examples and your models">
+    <div class="rtm-gallery-head">
+      <div class="rtm-gallery-tabs" role="tablist" aria-label="Which models">
+        <button type="button" role="tab" id="rtmGalleryTabExamples" data-list="examples" aria-controls="rtmGalleryBody"
+          data-on-click="rtm:galleryList" data-on-keydown="rtm:galleryTabKey">Examples <span class="rtm-count" id="rtmGalleryMany"></span></button>
+        <button type="button" role="tab" id="rtmGalleryTabMine" data-list="mine" aria-controls="rtmGalleryBody"
+          data-on-click="rtm:galleryList" data-on-keydown="rtm:galleryTabKey">Your models <span class="rtm-count" id="rtmGalleryMine"></span></button>
+      </div>
+      <button type="button" class="rtm-gallery-close" data-on-click="rtm:galleryClose" aria-label="Close">&#215;</button>
+    </div>
+    <div class="rtm-gallery-bar">
+      <span class="rtm-gallery-what">
+        <input type="search" id="rtmGalleryFind" aria-label="Find a model" autocomplete="off" spellcheck="false"
+          data-on-input="rtm:galleryFind" data-on-keydown="rtm:galleryFindKey">
+        <select id="rtmGalleryGroup" aria-label="Which kind of example" data-on-change="rtm:galleryFind"></select>
+      </span>
+      <span class="rtm-mine-bar" id="rtmMineBar" hidden>
+        <button type="button" class="rtm-btn small" id="rtmMineSave" data-on-click="rtm:mineSave" hidden></button>
+        <button type="button" class="rtm-btn secondary small" id="rtmMineKeep" data-on-click="rtm:mineKeep"></button>
+        <button type="button" class="rtm-btn secondary small" data-on-click="rtm:mineFiles">Add files…</button>
+        <button type="button" class="rtm-btn secondary small" id="rtmMineFolderButton" data-on-click="rtm:mineFolder">Add a folder…</button>
+        <button type="button" class="rtm-btn secondary small" id="rtmMineAll" data-on-click="rtm:mineAll">Save them all…</button>
+      </span>
+      <input type="file" id="rtmMineFile" accept=".rtm,.txt,.zip" multiple hidden data-on-change="rtm:mineChosen">
+      <input type="file" id="rtmMineFolder" webkitdirectory hidden data-on-change="rtm:mineChosen">
+    </div>
+    <p class="rtm-gallery-note" role="status"><span id="rtmGallerySaid"></span>
+      <button type="button" class="rtm-more" id="rtmMineUndo" data-on-click="rtm:mineUndo" hidden>Bring it back</button></p>
+    <div class="rtm-gallery-body" id="rtmGalleryBody" role="tabpanel" tabindex="-1"></div>
+  </dialog>
 
   <!--
     Ready to save: where making a file took longer than a click lets the page
@@ -5352,6 +5498,9 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
       rtm-edit           what Find, Replace and a renaming do to a text
       rtm-help-find      the Help looked through: the rules
       rtm-link           a model in an address, packed and read back
+      rtm-library        the reader's own models: the rules, and the store
+      rtm-tune           a number of the text moved: where it stands, its slider
+      rtm-words          what each word of the model language means
       rtm-ui-core to rtm-ui  this page, a file for each part of it;
                          rtm-ui-core.js says which is which
 
@@ -5369,9 +5518,9 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
   <script src="./resources/js/facsimile-solver.js?v=20261117l"></script>
   <script src="./resources/js/ode-julia.js?v=20261123"></script>
   <script src="./facsimile/js/facsimile-ode-julia.js?v=20261209"></script>
-  <script src="./rtm/js/rtm-model.js?v=20261216b"></script>
+  <script src="./rtm/js/rtm-model.js?v=20261223"></script>
   <script src="./rtm/js/rtm-default.js?v=20261112c"></script>
-  <script src="./rtm/js/rtm-examples.js?v=20261115d"></script>
+  <script src="./rtm/js/rtm-examples.js?v=20261223c"></script>
   <script src="./rtm/js/rtm-worker.js?v=20261208"></script>
   <script src="./resources/js/kvot-hdf5-write.js?v=20260917"></script>
   <script src="./rtm/js/rtm-hdf5.js?v=20261108c"></script>
@@ -5380,27 +5529,33 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
   <script src="./resources/js/rb-handoff-send.js?v=20261208"></script>
   <script src="./resources/js/kvot-line-painter.js?v=20261208"></script>
   <script src="./facsimile/js/facsimile-solver-panel.js?v=20261209"></script>
-  <script src="./rtm/js/rtm-edit.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-edit.js?v=20261223"></script>
   <script src="./rtm/js/rtm-help-find.js?v=20261222"></script>
   <script src="./rtm/js/rtm-link.js?v=20261222"></script>
-  <script src="./rtm/js/rtm-ui-core.js?v=20261222"></script>
-  <script src="./rtm/js/rtm-ui-solver.js?v=20261208"></script>
-  <script src="./rtm/js/rtm-ui-pq.js?v=20261216b"></script>
-  <script src="./rtm/js/rtm-ui-charts.js?v=20261222"></script>
-  <script src="./rtm/js/rtm-ui-composition.js?v=20261208"></script>
-  <script src="./rtm/js/rtm-ui-diagrams.js?v=20261208"></script>
-  <script src="./rtm/js/rtm-ui-sweeps.js?v=20261208"></script>
-  <script src="./rtm/js/rtm-ui-fit.js?v=20261208"></script>
-  <script src="./rtm/js/rtm-ui-uncertainty.js?v=20261216b"></script>
-  <script src="./rtm/js/rtm-ui-export.js?v=20261208"></script>
-  <script src="./rtm/js/rtm-ui-panel.js?v=20261223e"></script>
-  <script src="./rtm/js/rtm-ui-text.js?v=20261222"></script>
-  <script src="./rtm/js/rtm-ui-phreeqc.js?v=20261208"></script>
-  <script src="./rtm/js/rtm-ui-batch.js?v=20261224"></script>
-  <script src="./rtm/js/rtm-ui-run.js?v=20261222"></script>
-  <script src="./rtm/js/rtm-ui-topics.js?v=20261222"></script>
-  <script src="./rtm/js/rtm-ui-help.js?v=20261222"></script>
-  <script src="./rtm/js/rtm-ui-edit.js?v=20261222"></script>
-  <script src="./rtm/js/rtm-ui.js?v=20261222"></script>
+  <script src="./rtm/js/rtm-library.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-tune.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-view.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-words.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-core.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-solver.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-pq.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-charts.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-composition.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-diagrams.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-sweeps.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-fit.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-uncertainty.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-export.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-panel.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-text.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-gallery.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-phreeqc.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-batch.js?v=20261224b"></script>
+  <script src="./rtm/js/rtm-ui-run.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-topics.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-help.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-edit.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui-tune.js?v=20261223"></script>
+  <script src="./rtm/js/rtm-ui.js?v=20261223"></script>
 </body>
 </html>

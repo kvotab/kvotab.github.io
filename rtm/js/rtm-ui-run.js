@@ -11,15 +11,15 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, esc, listOf, state, TABS, saveState, request, methodRefusal, worksInline, inlineWarning, endWorker, repaint,
+    $, esc, listOf, afterPress, redraw, state, TABS, saveState, request, methodRefusal, worksInline, inlineWarning, endWorker, repaint,
     infoRefresh, setStatus, setProgress, timeUnit, fmtTime, fmtNumber, fmtPe, fmtMv, fmtLength, renderTimeIn,
     // rtm-ui-solver.js
     solverPayload, methodLabel,
     // rtm-ui-charts.js
-    renderSeriesList, renderBeside, renderCells, renderProfileSpecies, renderGradSpecies, renderUnits, drawTime, drawEvery,
-    profilePlayer, drawProfile, drawGradient, asHeldWords,
+    renderSeriesList, renderBeside, renderCells, renderProfileSpecies, renderGradSpecies, renderUnits, drawEvery, tickMoving,
+    drawRun, profilePlayer, asHeldWords,
     // rtm-ui-composition.js
-    renderComp, drawComp, compPlayer,
+    renderComp, compPlayer,
     // rtm-ui-diagrams.js
     renderDg,
     // rtm-ui-sweeps.js
@@ -32,6 +32,8 @@
     showTab,
     // rtm-ui-text.js
     openExampleView, renderLineNumbers, showChanges,
+    // rtm-ui-gallery.js
+    mineDrawn,
     // rtm-ui-phreeqc.js
     pqRenderView,
   } = ui;
@@ -42,10 +44,16 @@
   let compileTimer = null;
   function scheduleCompile(ms) {
     clearTimeout(compileTimer);
-    compileTimer = setTimeout(() => compile(), ms);
+    // The list of what has changed grows with it, and moves what is under the pointer: not while a button is down.
+    const due = setTimeout(() => afterPress(() => { if (compileTimer === due) compile(); }), ms);
+    compileTimer = due;
   }
 
   async function compile() {
+    // The one put off a moment after the last keystroke would compile this text again: landing after a run, it replaced
+    // "Done in 0.6 s ..." with "Compiled: ...", which reads as though nothing had been run at all.
+    clearTimeout(compileTimer);
+    compileTimer = null;
     saveState();
     // What has changed since the text was opened, as of this text.
     showChanges();
@@ -55,6 +63,8 @@
     const text = state.text;
     try {
       const reply = await request({ type: 'compile', text });
+      // Another text since: what is said of this one says nothing of that, which has a compile of its own coming.
+      if (state.text !== text) return true;
       state.compiled = reply.model;
       state.compileError = null;
       renderFacts();
@@ -66,6 +76,7 @@
       renderSw();
       renderFit();
       renderUn();
+      ui.renderTune();
       drawJacobianPattern();
       const m = reply.model;
       const warn = m.warnings.length ? ` ${m.warnings.length} warning${m.warnings.length > 1 ? 's' : ''}: ${m.warnings[0]}` : '';
@@ -76,7 +87,7 @@
         linkLines($('rtmStatus'));
       }
       // The warnings one a line, a line of the text one names a link to it; a name thought mistyped, a fix for it.
-      $('rtmModelNote').replaceChildren(...m.warnings.map((w) => {
+      redraw($('rtmModelNote'), m.warnings.map((w) => {
         const li = document.createElement('li');
         li.textContent = w;
         linkLines(li);
@@ -100,8 +111,12 @@
       state.compiledText = text;
       return true;
     } catch (e) {
+      if (state.text !== text) return true;
       state.compiled = null;
       state.compileError = e;
+      // What the text before this one was warned of, by its lines, is not said of this one.
+      $('rtmModelNote').replaceChildren();
+      $('rtmModelNote').hidden = true;
       renderFacts();
       renderLineNumbers();
       infoRefresh();
@@ -212,14 +227,18 @@
   }
 
   /*
-    WHERE A NAME IS USED: the name the caret is on -- a species, a parameter,
-    a table -- and every line that names it, said in words under the text,
+    THE LINE UNDER THE TEXT says what the caret is on. On a name -- a
+    species, a parameter, a table -- where it is used: every line that names
+    it, said in words,
     each line a link that puts the caret on the name there. The lines are
     marked beside the line numbers and, with the colouring on, the name in
     the text itself, through the CSS Custom Highlight API: ranges over the
     coloured copy, so that nothing in it is rewritten and it still lines up
-    with the text to the pixel. It is read from the text as it stands
-    (RtmModel.usesOf), so a text that does not compile is read too.
+    with the text to the pixel. On a word of the language, what it means
+    (rtm-words.js), the other values a setting might have, each to be put in
+    by a press, and where the Help says more; on a number, which it is and
+    the way to a slider for it (rtm-ui-tune.js). All of it is read from the
+    text as it stands, so a text that does not compile is read too.
 
     The line under the text keeps two lines' height, so that the text box
     stays where it is as the caret goes from name to name: a kind of line
@@ -262,7 +281,7 @@
   const USE_TERMS = ['added', 'made', 'usedUp', 'removed', 'both', 'twoWay'];
 
   let usesNames = { text: null, names: null };   // the text's names, read again when the text changes
-  let usesNow = null;                             // what the line under the text shows: RtmModel.usesOf's
+  let usesNow = null;                             // what the line under the text shows of a name: RtmModel.usesOf's
   let usesDrawn = null;
   let usesOpen = '';                              // kind|name whose lines are all listed
   let usesFrame = 0;
@@ -280,16 +299,20 @@
     if (!ta || !box || typeof RtmModel === 'undefined' || !RtmModel.usesOf) return;
     const text = ta.value;
     if (usesNames.text !== text) usesNames = { text, names: RtmModel.namesOf(text) };
-    const at = RtmModel.nameAt(text, ta.selectionStart, ta.selectionEnd, usesNames.names);
+    const [from, to] = [ta.selectionStart, ta.selectionEnd];
+    const word = RtmWords.wordAt(text, from, to);
+    const at = RtmModel.nameAt(text, from, to, usesNames.names);
     usesNow = at ? RtmModel.usesOf(text, at.name, at.kind) : null;
+    const number = at || to > from ? null : ui.tuneOffer(text, word && word.valueAt !== undefined ? word.valueAt : from);
     // All of a name's lines stay listed while the caret stays on it.
     if (!usesNow || usesOpen !== `${usesNow.kind}|${usesNow.name}`) usesOpen = '';
     const here = text.slice(0, ta.selectionStart).split('\n').length;
     const key = usesNow ? `${usesNow.kind}|${usesNow.name}|${usesOpen === `${usesNow.kind}|${usesNow.name}`}|${here}|`
-      + usesNow.places.map((p) => `${p.line}:${p.start}`).join(',') : '';
+      + usesNow.places.map((p) => `${p.line}:${p.start}`).join(',') : JSON.stringify([word, number, timeUnit().symbol]);
     if (key !== usesDrawn) {
       usesDrawn = key;
-      drawUses(box, usesNow, here);
+      if (usesNow || !(word || number)) drawUses(box, usesNow, here);
+      else drawWord(box, word, number);
     }
     const lines = new Set(usesNow ? usesNow.places.map((p) => p.line) : []);
     if (lines.size !== state.useLines.size || [...lines].some((l) => !state.useLines.has(l))) {
@@ -303,7 +326,7 @@
   function drawUses(box, uses, here) {
     box.replaceChildren();
     if (!uses) {
-      box.textContent = 'Put the cursor on a name to see where it is used.';
+      box.textContent = 'Put the cursor on a name to see where it is used, or on another word to see what it means.';
       return;
     }
     const name = document.createElement('strong');
@@ -346,6 +369,55 @@
     }
     const acts = uses.kind === 'species' ? USE_ACTS : ['used'];
     if (!acts.some((r) => (uses.roles[r] || []).length)) box.append(said ? ' · ' : '', USE_IDLE[uses.kind]);
+  }
+
+  /** What a word means, and which number the caret is on: the word, its sentence, the value it has and the others it might, the ways on. */
+  function drawWord(box, word, number) {
+    const u = timeUnit();
+    const strong = (text) => { const b = document.createElement('strong'); b.textContent = text; return b; };
+    const link = (text, data) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'rtm-line-link';
+      Object.assign(b.dataset, data);
+      b.textContent = text;
+      return b;
+    };
+    const says = (text) => text.replace(/\{unit\}/g, u.symbol).replace(/\{units\}/g, u.plural);
+    const parts = [];
+    if (word) {
+      parts.push([strong(word.name), ` — ${says(word.says)}`]);
+      const v = word.value;
+      if (v) {
+        parts.push([strong(v.word), `: ${says(v.says)}`]);
+        const others = v.others.map((o) => {
+          const put = link(o, { word: o, from: v.start, to: v.end, name: word.name });
+          put.dataset.onClick = 'rtm:putWord';
+          return put;
+        });
+        if (others.length) parts.push(['or ', ...others.flatMap((b, i) => (i ? [', ', b] : [b]))]);
+      }
+    } else parts.push([strong(number.written), ` — ${number.label}`]);
+    if (number) {
+      const tune = link('try other numbers…', { what: number.what });
+      tune.dataset.onClick = 'rtm:tuneThis';
+      parts.push([tune]);
+    }
+    if (word) {
+      const more = link('Help', { help: word.help });
+      more.dataset.onClick = 'rtm:wordHelp';
+      parts.push([more]);
+    }
+    box.replaceChildren(...parts.flatMap((p, i) => (i ? [' · ', ...p] : p)));
+  }
+
+  /** Another value put in a setting's place, as if typed, and the caret on it. */
+  function putWord({ word, from, to, name }) {
+    const ta = $('rtmText');
+    ui.typeOver(Number(from), Number(to), word, { tag: { label: `The change of ${name}` } });
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(Number(from), Number(from) + word.length);
+    scheduleUses();
   }
 
   /** A line the name is on, as a link that puts the caret on the name there; the caret's own line in bold. */
@@ -396,16 +468,20 @@
     else CSS.highlights.delete(USE_MARK);
   }
 
-  /** A range over characters start to end of an element's text, across the spans the colouring split it into. */
+  /**
+   * A range over characters start to end of an element's text, across the
+   * spans the colouring split it into. A StaticRange, which stays as it was
+   * made: Find marks thousands, and Safari's engine goes through every live
+   * range of the page for each node taken off it.
+   */
   function textRange(el, start, end) {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    const r = document.createRange();
+    let from = null;
     let pos = 0;
-    let begun = false;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const len = node.data.length;
-      if (!begun && start < pos + len) { r.setStart(node, start - pos); begun = true; }
-      if (begun && end <= pos + len) { r.setEnd(node, end - pos); return r; }
+      if (!from && start < pos + len) from = { startContainer: node, startOffset: start - pos };
+      if (from && end <= pos + len) return new StaticRange({ ...from, endContainer: node, endOffset: end - pos });
       pos += len;
     }
     return null;
@@ -514,7 +590,7 @@
       more.textContent = aboutOpen ? 'Less' : 'More';
       els.push(more);
     }
-    box.replaceChildren(...els);
+    redraw(box, els);
     box.hidden = !els.length;
   }
 
@@ -709,46 +785,61 @@
   /* ---------------------------------------------------------------------
      Running
      --------------------------------------------------------------------- */
-  async function run() {
+  /**
+   * The model run, and what it gives drawn. `trial` is a text to run in place
+   * of the one in the page -- that one with a number of it moved
+   * (rtm-ui-tune.js): the run compiles it itself, and nothing is said until
+   * it is done or has taken a while, as the next may follow in a tenth of a
+   * second. state.runMs is how long the last whole run took, drawing and all.
+   */
+  async function run({ trial = null } = {}) {
     if (state.running) return;
     let solver;
     try { solver = solverPayload(); } catch (e) { setStatus(e.message, 'error'); return; }
+    if (trial === null) {
+      const model = state.modelNumber;
+      if (!(await compile())) return;
+      // Another model since, which has not been asked to run; or Run pressed twice before the first press's compile was back: one run.
+      if (state.modelNumber !== model || state.running) return;
+    }
+    // Asked of the model as it is now compiled: one of the methods may not take it.
     const refusal = methodRefusal(solver.method);
     if (refusal) { setStatus(refusal, 'error'); return; }
-    /*
-      A compile is scheduled a moment after the last keystroke, and run()
-      compiles anyway. Leaving the scheduled one to fire meant it landed after
-      the run had finished and replaced "Done in 0.6 s ..." with "Compiled:
-      ...", which reads as though nothing had been run at all. Cancelled here
-      rather than first, so that a run refused above leaves it to fire.
-    */
-    clearTimeout(compileTimer);
-    if (!(await compile())) return;
+    const text = trial === null ? state.text : trial;
 
-    // What this run was given, kept for the HDF5 file: the panel can be
-    // changed while a run is going, and the file must say what was solved.
-    state.ran = { solver, text: state.text };
+    // What this run is given, kept with its result: the panel can be changed
+    // while a run is going, and what is saved must say what was solved. A run
+    // that fails with nothing to show leaves the one on show, and its text.
+    const given = { solver, text };
 
     state.running = true;
-    $('rtmRun').disabled = true;
-    $('rtmVerify').disabled = true;
-    $('rtmStop').disabled = false;
-    setProgress(0);
-    setStatus(`Running ${methodLabel()}…${inlineWarning()}`);
+    const begun = () => {
+      $('rtmRun').disabled = true;
+      $('rtmVerify').disabled = true;
+      $('rtmStop').disabled = false;
+      setProgress(0);
+      setStatus(`Running ${methodLabel()}…${inlineWarning()}`);
+    };
+    const later = trial === null ? 0 : setTimeout(begun, 300);
+    if (trial === null) begun();
     // Inline, the run blocks everything that follows, so the bar and the line
     // above it have to reach the screen first or they never appear at all.
     if (worksInline()) await repaint();
     const started = Date.now();
     try {
-      const reply = await request({ type: 'run', text: state.text, solver }, (p) => {
+      const reply = await request({ type: 'run', text, solver }, (p) => {
         setProgress(p.frac);
         setStatus(`Running ${methodLabel()}: ${fmtTime(p.t)} of ${fmtTime(p.tend)}, `
           + `${p.nsteps.toLocaleString()} steps`);
       });
       state.result = reply;
+      state.ran = given;
+      clearTimeout(later);
       afterRun(reply, Date.now() - started);
+      state.runMs = Date.now() - started;
     } catch (e) {
-      if (e.partial) { state.result = e.partial; afterRun(e.partial, Date.now() - started, true); }
+      clearTimeout(later);
+      if (e.partial) { state.result = e.partial; state.ran = given; afterRun(e.partial, Date.now() - started, true); }
       setProgress(null);
       setStatus(`The run failed: ${e.message}`, 'error');
     } finally {
@@ -756,6 +847,7 @@
       $('rtmRun').disabled = false;
       $('rtmVerify').disabled = false;
       $('rtmStop').disabled = true;
+      ui.renderTune();
     }
   }
 
@@ -771,6 +863,8 @@
     renderFacts();
     renderBeside();
     infoRefresh();
+    // Nothing ticked is in this model: what moves most in it, ticked.
+    tickMoving(reply);
     renderSeriesList();
     renderCells();
     renderProfileSpecies();
@@ -781,16 +875,15 @@
     renderSw();
     renderFit();
     renderUn();
-    drawTime();
-    drawProfile();
-    drawGradient();
-    drawComp();
     // The run against what was measured, where it is open; else when its tab is shown.
     if (state.tab === 'fit') drawFit();
     else renderFitShow();
     pqRenderView();
+    // Drawn on the tab in sight: the one an example asks for, opened first, or the one the reader is on.
+    if (partial || !openExampleView()) drawRun();
     if (partial) return;
-    openExampleView();
+    // A model of the reader's own gets a picture of what it draws, for its card.
+    mineDrawn();
     const st = reply.stats || {};
     /*
       A fixed species is held at the value it was given, because its row in
@@ -848,6 +941,7 @@
   function stop() {
     if (!state.running && !state.dgBusy && !state.dgBoundsAsked && !state.dgLadderAsked) return;
     endWorker();
+    ui.tuneStopped();
     state.running = false;
     // A sweep or a diagram stopped with the worker: what waited on it never hears, so its buttons come back here.
     state.swBusy = false;
@@ -1014,6 +1108,8 @@
     'rtm:goLine': (ev, el) => goLine(Number(el.dataset.line)),
     'rtm:fixName': (ev, el) => fixName(Number(el.dataset.line), el.dataset.from, el.dataset.to),
     'rtm:goUse': (ev, el) => goUse(Number(el.dataset.line)),
+    'rtm:putWord': (ev, el) => putWord(el.dataset),
+    'rtm:wordHelp': (ev, el) => { ui.helpAt(el.dataset.help); },
     // Every line of the name's listed, until the caret goes to another name.
     'rtm:usesMore': () => {
       if (usesNow) usesOpen = `${usesNow.kind}|${usesNow.name}`;
@@ -1024,6 +1120,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    scheduleCompile, compile, scheduleUses, textRange, modelAbout, renderFacts, run,
+    scheduleCompile, compile, scheduleUses, textRange, modelAbout, renderFacts, run, stop,
   });
 }(RtmUI));

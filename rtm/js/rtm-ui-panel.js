@@ -35,12 +35,11 @@
     });
     document.querySelectorAll('.rtm-pane').forEach((p) => { p.hidden = p.dataset.pane !== name; });
     saveState();
-    // A chart drawn while its tab was hidden -- a run that ends, or quantities
-    // that arrive, while another tab is open -- was laid out at Plotly's own
-    // 700 px, and a legend that wrapped there keeps its place when the chart
-    // is resized: on Against time it lay over the x axis's title. A chart not
-    // as wide as its box is cleared here and drawn afresh below; one drawn
-    // where it is seen keeps its zoom.
+    // A chart last drawn at another width -- the window or the panel has been
+    // dragged since, with another tab open -- keeps the place of a legend that
+    // wrapped there when it is resized: on Against time it lay over the x
+    // axis's title. A chart not as wide as its box is cleared here and drawn
+    // afresh below.
     const afresh = typeof Plotly === 'undefined' ? []
       : [...document.querySelectorAll(`.rtm-pane[data-pane="${name}"] .plot`)]
         .filter((p) => !p.hidden && p._fullLayout && Math.abs(p._fullLayout.width - p.clientWidth) > 1);
@@ -103,7 +102,7 @@
   // Clear of the row's end, where the button and the fade are (46 px of it, in rtm.css).
   const TAB_EDGE = 46;
 
-  /** A tab brought into sight in the row, moved no further than it takes. */
+  /** A tab brought into sight in the row, moved no further than it takes: in whole pixels, as some browsers have no less. */
   function tabSeen(b) {
     const list = tabList();
     if (!list || list.scrollWidth <= list.clientWidth + 1) return;
@@ -113,8 +112,8 @@
     const last = b === list.lastElementChild;
     if (first) list.scrollLeft = 0;
     else if (last) list.scrollLeft = list.scrollWidth;
-    else if (r.left < l.left + TAB_EDGE) list.scrollLeft -= l.left + TAB_EDGE - r.left;
-    else if (r.right > l.right - TAB_EDGE) list.scrollLeft += r.right - (l.right - TAB_EDGE);
+    else if (r.left < l.left + TAB_EDGE) list.scrollLeft -= Math.ceil(l.left + TAB_EDGE - r.left);
+    else if (r.right > l.right - TAB_EDGE) list.scrollLeft += Math.ceil(r.right - (l.right - TAB_EDGE));
     tabEnds();
   }
 
@@ -143,31 +142,51 @@
     Export, on each tab: a menu that is a popover (rtm.html), opened and shut
     by the browser -- its button, a click elsewhere, Escape. Here it is put
     under its button, right edges together, or above it where the window has
-    no room below; the first format takes the focus and the arrow keys move
-    through the rest; a format chosen shuts it, and so does the page
-    scrolling under it, which would leave it behind. A way ticked (the
-    Simple Functions' menu) leaves it open.
+    no room below, and goes with it while it is open: the page is scrolled,
+    the window made another size, the line over the tab a line longer for
+    what a tick has done. It is shut as the button goes out of sight. The
+    first format takes the focus and the arrow keys move through the rest; a
+    format chosen shuts it, and a way ticked (the Simple Functions' menu)
+    leaves it open.
   */
   function setupMenus() {
     const menus = [...document.querySelectorAll('.rtm-menu[popover]')];
     if (!menus.length || typeof HTMLElement.prototype.showPopover !== 'function') return;
     const items = (menu) => [...menu.querySelectorAll('.rtm-menu-item')].filter((b) => !b.hidden && !b.disabled);
+    /** The menu where its button is; one wider than the room left of the button's right edge starts at the window's edge instead. */
+    const place = (menu, button) => {
+      const r = button.getBoundingClientRect();
+      const { width, height } = menu.getBoundingClientRect();
+      const wide = document.documentElement.clientWidth;
+      const above = r.bottom + 4 + height > window.innerHeight - 4;
+      menu.style.top = `${Math.round(above ? Math.max(4, r.top - 4 - height) : r.bottom + 4)}px`;
+      menu.style.right = `${Math.round(Math.max(4, Math.min(wide - r.right, wide - 4 - width)))}px`;
+    };
+    /** Whether a press at the button's middle would reach it, or the menu, which lies over it where a window is low. */
+    const inSight = (menu, button) => {
+      const r = button.getBoundingClientRect();
+      const at = r.width ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+      return !!at && (button.contains(at) || menu.contains(at));
+    };
+    /**
+     * Looked at in each frame while the menu is open: what moves a button is not always something that tells of it. Opened by
+     * a key, the menu may have its button under the site's header from the start, and stays.
+     */
+    const follow = (menu, button, was = '', seen = false) => {
+      if (!menu.matches(':popover-open')) return;
+      const r = button.getBoundingClientRect();
+      const now = [r.right, r.bottom, window.innerWidth, window.innerHeight].join();
+      const sees = now === was ? seen : inSight(menu, button);
+      if (seen && !sees) { menu.hidePopover(); return; }
+      if (now !== was) place(menu, button);
+      requestAnimationFrame(() => follow(menu, button, now, sees));
+    };
     for (const menu of menus) {
       const button = document.querySelector(`[popovertarget="${menu.id}"]`);
-      menu.addEventListener('beforetoggle', (ev) => {
-        if (ev.newState !== 'open' || !button) return;
-        const r = button.getBoundingClientRect();
-        menu.style.top = `${Math.round(r.bottom + 4)}px`;
-        menu.style.right = `${Math.max(4, Math.round(document.documentElement.clientWidth - r.right))}px`;
-      });
+      menu.addEventListener('beforetoggle', (ev) => { if (ev.newState === 'open' && button) place(menu, button); });
       menu.addEventListener('toggle', (ev) => {
         if (ev.newState !== 'open' || !button) return;
-        const m = menu.getBoundingClientRect();
-        if (m.bottom > window.innerHeight - 4) {
-          menu.style.top = `${Math.max(4, Math.round(button.getBoundingClientRect().top - 4 - m.height))}px`;
-        }
-        // A menu wider than the room left of its button's right edge starts at the window's edge instead.
-        if (m.left < 4) menu.style.right = `${Math.max(4, Math.round(document.documentElement.clientWidth - 4 - m.width))}px`;
+        follow(menu, button);
         const first = items(menu)[0];
         if (first) first.focus({ preventScroll: true });
       });
@@ -185,11 +204,6 @@
         list[(to + list.length) % list.length].focus();
       });
     }
-    document.addEventListener('scroll', (ev) => {
-      for (const menu of menus) {
-        if (menu.matches(':popover-open') && !menu.contains(ev.target)) menu.hidePopover();
-      }
-    }, true);
     // A press anywhere but on the menu or its button shuts it. The browser does
     // that itself, except on a chart: Plotly lays a cover over the page on the
     // press, the release lands on the cover, and the menu stayed open.
@@ -202,13 +216,31 @@
     }, true);
   }
 
-  /** Every chart on show fitted to its box again (CHARTS). */
+  /** Every chart on show fitted to its box again (CHARTS); one behind another tab has no width, and is fitted once its tab is shown. */
   function resize() {
     if (typeof Plotly === 'undefined') return;
     for (const { plot } of Object.values(CHARTS)) {
       const el = $(plot);
-      if (el && !el.hidden) Plotly.Plots.resize(el);
+      if (el && el.clientWidth) Plotly.Plots.resize(el);
     }
+  }
+
+  /*
+    EACH CHART KEPT TO ITS BOX. A chart's box is what its tab has left over
+    (rtm.css), which changes without the window changing: a table comes under
+    the chart, a note above it runs to a second line. The drawing is fitted
+    again whenever the two are a pixel apart.
+  */
+  function watchPlots() {
+    if (typeof Plotly === 'undefined' || typeof ResizeObserver !== 'function') return;
+    const seen = new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        const drawn = target._fullLayout;
+        if (target.hidden || !drawn || !target.clientWidth || !target.clientHeight) continue;
+        if (Math.abs(drawn.width - target.clientWidth) > 1 || Math.abs(drawn.height - target.clientHeight) > 1) Plotly.Plots.resize(target);
+      }
+    });
+    for (const { plot } of Object.values(CHARTS)) if ($(plot)) seen.observe($(plot));
   }
 
   /**
@@ -382,6 +414,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    showTab, initTabs, setupMenus, resize, initSideResize, initFootResize, initSections, fullState,
+    showTab, initTabs, setupMenus, resize, watchPlots, initSideResize, initFootResize, initSections, fullState,
   });
 }(RtmUI));

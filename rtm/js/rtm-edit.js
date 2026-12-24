@@ -183,7 +183,9 @@
    * What a name may be is asked of the compiler itself (model: RtmModel), by
    * giving it the name in a two-line text and seeing whether it reads it as
    * one, so that the rule here cannot drift from the rule there. A name that
-   * already stands in the text is refused: two things would become one.
+   * already stands in the text is refused: two things would become one. A
+   * word of the language is no name there -- a species may be called D, for
+   * all the D= on the lines -- but a constant a reaction has of its own is.
    */
   function nameProblem(model, text, kind, from, to) {
     const name = String(to == null ? '' : to);
@@ -200,7 +202,7 @@
     }
     const names = model.namesOf(text);
     const lineOf = (k, n) => {
-      const u = model.usesOf(text, n, k);
+      const u = model.usesOf(text, n, k, true);
       return u.places.length ? u.places[0].line : 0;
     };
     for (const [k, set, word] of [['species', names.species, 'a species'], ['parameter', names.parameters, 'a parameter'],

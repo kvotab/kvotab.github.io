@@ -17,7 +17,7 @@ importScripts(
   '../../resources/js/facsimile-solver.js?v=20261117l',
   '../../resources/js/ode-julia.js?v=20261123',
   '../../facsimile/js/facsimile-ode-julia.js?v=20261209',
-  './rtm-model.js?v=20261216b',
+  './rtm-model.js?v=20261223',
   './rtm-worker.js?v=20261208',
 );
 

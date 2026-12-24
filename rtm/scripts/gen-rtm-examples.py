@@ -28,6 +28,7 @@ EXAMPLES = [
         id='ab', group='Getting started', label='A → B → C',
         about='The smallest thing that runs: three species, two first-order steps, one stirred '
               'cell. B rises and falls; the three always add up to one.',
+        view={'tab': 'time', 'picked': ['A', 'B', 'C'], 'cell': 0, 'logT': False, 'logY': False},
         text='''\
 # The smallest model that does anything: A decays to B, B to C.
 # Everything after a # is a comment.
@@ -51,6 +52,7 @@ B => C, k = 0.2
         id='mm', group='Getting started', label='Michaelis–Menten',
         about='A rate law of your own rather than mass action: v_max·S/(K_m + S), with the '
               'constants named on the line. Shows the r = form and [S] for a concentration.',
+        view={'tab': 'time', 'picked': ['S', 'P'], 'cell': 0, 'logT': False, 'logY': False},
         text='''\
 # A rate law written out, instead of mass action.
 #
@@ -79,6 +81,7 @@ S => P, r = vmax*[S]/(km + [S]), vmax = 1.0E-5, km = 2.0E-4
         reference='H. H. Robertson, "The solution of a set of reaction rate equations", in '
                   'J. Walsh (ed.), Numerical Analysis: An Introduction, Academic Press (1966). '
                   'Used as the stiff benchmark by Hairer & Wanner and by every ODE suite since.',
+        view={'tab': 'time', 'picked': ['A', 'B', 'C'], 'cell': 0, 'logT': True, 'logY': True, 'yFrom': '1e-10'},
         text='''\
 # Robertson's problem, the classic test of a stiff solver.
 #
@@ -116,6 +119,7 @@ B + C => A + C, k = 1.0E4
               'Worth drawing with a linear time axis rather than a log one.',
         reference='Prigogine and Lefever (1968). The parameters here are the usual A = 1, B = 3, '
                   'which is past the Hopf bifurcation at B = 1 + A².',
+        view={'tab': 'time', 'picked': ['X', 'Y'], 'cell': 0, 'logT': False, 'logY': False},
         text='''\
 # The Brusselator: an autocatalytic set with a limit cycle.
 #
@@ -146,6 +150,7 @@ X => , k = 1.0                    # X leaves
         id='carbonate', group='Chemistry', label='Carbonate speciation',
         about='Three coupled equilibria solved before the run: pH, the carbonate system, and the '
               'conserved totals worked out from the stoichiometry alone.',
+        view={'tab': 'composition', 'comp': {'view': 'listing', 'along': 'time', 'cell': 0}},
         text='''\
 # Equilibria rather than rates.
 #
@@ -181,6 +186,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.33
         about='Advection and dispersion along a column, against the Ogata–Banks solution. The '
               'upwind scheme adds v·Δx/2 of dispersion of its own, which is what the warning '
               'about the grid is for: halve the cells and watch it appear.',
+        view={'tab': 'profile', 'picked': ['X'], 'profile': {'species': 'X', 'times': '2.5e4, 5e4, 1e5, 2e5, 3e5', 'log': False}},
         text='''\
 # A tracer entering a column of flowing water.
 #
@@ -256,6 +262,7 @@ X  0.0  D=2.0E-7  left=1.0
         about='R = on a species line is the coefficient on the left of R·dC/dt = …: a retardation '
               'factor. R = 4 makes the front travel at a quarter of the water speed, and slows '
               'the reactions by the same factor.',
+        view={'tab': 'profile', 'picked': ['X', 'Y'], 'profile': {'species': '*ticked', 'times': '6e5', 'log': False}},
         text='''\
 # Sorption as a retardation factor.
 #
@@ -287,6 +294,7 @@ Y  0.0  D=2.0E-8  left=1.0  R=4     # four times slower
         about='<PARAMETERS> gives a named number that may differ from cell to cell — here a dose '
               'rate dying away from a surface over the range of an alpha particle. The '
               'expression may use x, the cell centre in metres.',
+        view={'tab': 'profile', 'picked': ['P'], 'profile': {'species': 'P', 'times': '0.5, 1, 2, 5, 10, 20', 'log': False}},
         text='''\
 # A parameter that varies with position.
 #
@@ -320,6 +328,7 @@ DOSE  all  0.64*exp(-x/3.0E-5)    # Gy/s, falling over the alpha range
         id='matrixtracer', group='Dual porosity', label='Matrix diffusion: a tracer',
         about='A fracture beside porous rock. The breakthrough is held back by diffusion into the '
               'stagnant pore water, and follows the erfc solution for a semi-infinite matrix.',
+        view={'tab': 'time', 'picked': ['X'], 'cell': 99, 'logT': False, 'logY': False},
         text='''\
 # Dual porosity: water flows along a fracture, the rock beside it is stagnant.
 #
@@ -368,6 +377,7 @@ X  0.0  D=0  left=1.0  Dm=1.0E-3    # Dm: the effective diffusivity in the rock
         reference='The path is the one a new far-field block in Kompartment starts with, and this '
                   'text gives the same transport matrix to round-off (rtm/tests, '
                   'section 9). FARF31 solves the same path exactly, in the Laplace domain.',
+        view={'tab': 'time', 'picked': ['Tracer', 'Ra226'], 'cell': 'right', 'logT': True, 'logY': True, 'yFrom': '1e-8'},
         text='''\
 # A far-field path, said the way SKB describes one, with Kompartment's
 # defaults for a new far-field block.
@@ -423,6 +433,7 @@ Ra226 => , k = 4.3322E-4, on = inventory   # 1 600 a, of the whole inventory
               'into Kompartment\u2019s default far-field path: I-129, which the rock hardly holds, and '
               'Cs-135, which it holds back beyond the million years of the run. Pick \u201cflux through the right end\u201d '
               'on Against time for what comes out, and a cell for what the path holds.',
+        view={'tab': 'time', 'picked': ['I129', 'Cs135'], 'cell': 'right', 'logT': True, 'logY': True, 'yFrom': '1e-6'},
         text='''\
 # A release history into a far-field path.
 #
@@ -492,6 +503,7 @@ Cs135 => , k = 3.0E-7,  on = inventory    # 2.3e6 a
                   'trajectory of Figure B-6 — travel time 235.2 a, F = 80 090 a/m, length '
                   '2 237 m, matrix porosity 0.0019, bulk density 2 700 kg/m³, penetration depth '
                   '4.5 m, Peclet number 10.',
+        view={'tab': 'time', 'picked': ['U238', 'U234', 'Th230', 'Ra226', 'Pb210', 'Po210'], 'cell': 'right', 'logT': True, 'logY': True, 'yFrom': '1e-16'},
         text='''\
 # The U-238 chain along a fracture in rock, with matrix diffusion.
 #
@@ -666,7 +678,7 @@ Ca+2 + HCO3- <=> CaHCO3+,      logK = 1.106
 Ca+2 + CO3-2 <=> CaCO3,        logK = 3.224
 Calcite <=> Ca+2 + CO3-2,      logK = -8.48
 ''',
-        view={'tab': 'gradient', 'grad': {'species': 'pH', 'view': 'contour'}},
+        view={'tab': 'gradient', 'grad': {'species': 'pH', 'view': 'contour', 'logT': False}},
     ),
     dict(
         id='salinisation',
@@ -3284,10 +3296,60 @@ Siderite <=> Fe+2 + CO3-2,             logK = -10.89
 ))
 
 
+# What each example's card in the gallery says under its picture: one sentence or two of plain words on what is seen, for a
+# reader who has not met the terms the longer account under the picker (`about`) goes by.
+CARDS = {
+    'ab': 'A turns into B, and B into C. Three curves from a page of text: the place to start.',
+    'mm': 'A reaction that cannot go faster however much there is to work on, its rate law written out by hand.',
+    'robertson': 'Three reactions, the fastest nearly a billion times the slowest: the classic test of a solver.',
+    'brusselator': 'Two substances that never settle: they rise and fall for ever, like a chemical clock.',
+    'carbonate': 'Carbon dioxide in water: how much stays CO₂, how much is bicarbonate or carbonate, and the pH that makes.',
+    'redoxzones': 'Organic matter uses up a groundwater’s oxygen, then its nitrate, then goes on to manganese and iron.',
+    'redoxplume': 'Leachate seeps into an aquifer: zones form one after another and move downstream.',
+    'tracer': 'Something dissolved, carried down a column by the water and spreading as it goes.',
+    'danckwerts': 'A column that balances to the last digit: what flows in, less what flows out, is what is inside.',
+    'retarded': 'Two fronts. One travels with the water; the other clings to the rock and moves at a quarter of its speed.',
+    'doseprofile': 'Radiation that fades within a hair’s breadth of a surface, and what it makes at each depth.',
+    'matrixtracer': 'A tracer runs along a crack; the rock beside it soaks it up and holds it back.',
+    'rockdiffusion': 'A tracer creeps half a metre into solid rock over four years. The circles are the exact answer.',
+    'farfield': 'Two substances on their way through rock, one passing freely and one held back, set up as Kompartment does it.',
+    'releasehistory': 'A leak that changes over the ages, sent through the rock: iodine comes through, caesium hardly.',
+    'u238chain': 'Uranium-238 and five that it decays into, moving along a crack and soaking into the rock.',
+    'calciterate': 'Calcite dissolves slowly: the pH, the calcium, how near the water is to having had enough, and what was measured.',
+    'acidcolumn': 'Acid water eats its way through a column of calcite, its front a line moving steadily down.',
+    'salinisation': 'Salt water pushes into a fresh aquifer: its path from fresh to salty, drawn on a Piper diagram.',
+    'sodicwater': 'Is this well water fit for irrigation? The soil keeps it so at first, until it can hold no more sodium.',
+    'salinitypca': 'The same salt water with its whole chemistry boiled down to two numbers, its principal components.',
+    'freshening': 'Fresh water rinses a salty aquifer and passes through four kinds of water on the way, on a Durov diagram.',
+    'bjerrum': 'The form carbon takes in water at each pH: CO₂ in acid, bicarbonate in the middle, carbonate in base.',
+    'pourbaix': 'A map of iron: the form it takes at each pH and each voltage. The Eh–pH, or Pourbaix, diagram.',
+    'pourbaixsolids': 'The map of iron again, with two minerals on it: hematite and siderite.',
+    'redoxladder': 'The order in which a groundwater’s oxidants are used up at pH 7: nitrate first, sulfate and carbonate last.',
+    'redoxcouples': 'The same order at every pH from 4 to 10, each step a line.',
+    'stability': 'Calcite, gypsum or neither: which would form, by how much carbonate and sulfate the water holds.',
+    'silicates': 'Feldspar, mica, clay or gibbsite: which lasts, by the water’s silica and its potassium over acid.',
+    'gibbsite': 'How much aluminium water can hold: least near pH 6.4, more in acid and more in base.',
+    'sorptionedge': 'Zinc and rust: dissolved in acid water, stuck to the rust above about pH 6.',
+    'exchangesweep': 'One column run four times, with more and more room for the calcium to be held: it comes out later each time.',
+    'ratesweep': 'Forty-five runs on one map. What limits the calcium: how fast calcite dissolves, or how much CO₂ there is?',
+    'calcitefit': 'Two numbers found from measurements: the page moves them until its curves go through the points.',
+    'zincfit': 'How strongly zinc binds to rust, found by fitting the curves to three sets of measurements.',
+    'frontuncertainty': 'A hundred runs with two uncertain numbers: how early, or how late, the front may come.',
+    'nuclideindices': 'Four uncertain numbers: which of them matters most? Three hundred runs give the answer.',
+    'inversecolumn': 'Worked out backwards: how much calcite and gypsum must have dissolved to give this water.',
+    'besidecolumn': 'Fresh water through a salty column: this page’s curves with PHREEQC’s own points on them.',
+    'exchangebeside': 'Sodium, potassium, then magnesium and calcium leave a column in turn, PHREEQC’s points on the curves.',
+    'sulphidebeside': 'Bacteria turn sulphate into sulphide along a column, PHREEQC’s points on the curves.',
+    'ironoxygen': 'Oxygen meets water with iron in it: rust forms, and the exchanger’s iron holds the front back.',
+}
+
+
 def main():
     # Each text opens with its title, the label the picker gives it, written ## as the panel's Model reads a title. Put
     # here, where the texts are written out, so that an example made from another's text takes that text untitled.
-    examples = [dict(e, text=f"## {e['label']}\n{e['text']}") for e in EXAMPLES]
+    assert [e['id'] for e in EXAMPLES] == list(CARDS), 'every example has a card, in the same order'
+    examples = [dict(list(e.items())[:3], card=CARDS[e['id']], **{k: v for k, v in list(e.items())[3:] if k != 'text'},
+                     text=f"## {e['label']}\n{e['text']}") for e in EXAMPLES]
 
     body = ',\n'.join(
         '  ' + json.dumps({k: v for k, v in e.items()}, ensure_ascii=False, indent=2).replace('\n', '\n  ')

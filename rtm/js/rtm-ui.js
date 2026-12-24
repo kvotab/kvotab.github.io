@@ -19,9 +19,11 @@
     // rtm-ui-charts.js
     renderUnits,
     // rtm-ui-panel.js
-    showTab, initTabs, setupMenus, resize, initSideResize, initFootResize, initSections, fullState,
+    showTab, initTabs, setupMenus, resize, watchPlots, initSideResize, initFootResize, initSections, fullState,
     // rtm-ui-text.js
     renderExamples, applyLineNumbers, applySyntaxMode, loadAside, loadOpened, setOpened, initDrop, openLink,
+    // rtm-ui-gallery.js
+    initGallery,
     // rtm-ui-phreeqc.js
     pqReport,
     // rtm-ui-batch.js
@@ -32,6 +34,8 @@
     TOPICS,
     // rtm-ui-edit.js
     initKeys,
+    // rtm-ui-tune.js
+    initTune,
   } = ui;
 
   /*
@@ -108,6 +112,7 @@
   $('rtmProfileTimes').value = state.profileTimes;
   writeSolverControls();
   updateSolverOptions();
+  watchPlots();
   initSideResize();
   initFootResize();
   initSeriesResize();
@@ -119,6 +124,8 @@
   });
   initSections();
   initDrop();
+  initGallery();
+  initTune();
   fullState();
   showAdvanced(!!state.sections[ADVANCED_KEY]);
   $('rtmGradScale').value = state.gradScale;

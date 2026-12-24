@@ -10,9 +10,9 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, state, TABS, CHARTS, saveState, askAboutRun, infoRefresh, setStatus, setProgress,
+    $, Plotly, esc, state, TABS, CHARTS, saveState, askAboutRun, infoRefresh, setStatus, setProgress, typedNumber,
     // rtm-ui-charts.js
-    speciesNames, quantityList, quantityOf, isQuantity, labelOf, pickerOptions, PLOT_CONFIG, themeColors, baseLayout,
+    speciesNames, quantityList, quantityOf, isQuantity, labelOf, pickerOptions, cellOptions, PLOT_CONFIG, themeColors, baseLayout, stretchOf,
     // rtm-ui-composition.js
     WHERE_LABELS,
   } = ui;
@@ -57,19 +57,17 @@
     return [];
   }
 
-  /** The Diagrams tab's controls, from state.dg and the model compiled. */
+  /** The Diagrams tab's controls, from state.dg and the model compiled; with none to hold the choices to, as they are. */
   function renderDg() {
     const m = state.compiled;
     const d = state.dg;
-    const cells = m ? m.fracture : 1;
-    if (!(d.cell < cells)) d.cell = 0;
-    $('rtmDgCell').innerHTML = Array.from({ length: cells }, (_, i) => `<option value="${i}"${i === d.cell ? ' selected' : ''}>`
-      + `${i}${m && m.centres && cells > 1 ? ` (${m.centres[i].toExponential(2)} m)` : ''}</option>`).join('');
+    if (m && !(d.cell < m.fracture)) d.cell = 0;
+    $('rtmDgCell').innerHTML = cellOptions(m, d.cell);
     $('rtmDgAt').value = d.at;
     for (const [axis, key] of [['X', 'x'], ['Y', 'y']]) {
       const ax = d[key];
       $(`rtmDg${axis}Kind`).value = ax.kind;
-      const choices = dgChoices(ax.kind);
+      const choices = m ? dgChoices(ax.kind) : [ax.sp].filter(Boolean);
       if (choices.length && !choices.includes(ax.sp)) ax.sp = choices[0];
       const sel = $(`rtmDg${axis}Sp`);
       sel.innerHTML = choices.map((c) => `<option value="${esc(c)}"${c === ax.sp ? ' selected' : ''}>${esc(c)}</option>`).join('');
@@ -175,7 +173,7 @@
     if (state.dgBusy) return;
     if (!state.compiled) { setStatus('The model does not compile: there is nothing to work out a diagram of.', 'error'); return; }
     const d = state.dg;
-    const axis = (ax) => ({ kind: ax.kind, species: ax.sp, from: Number(ax.from), to: Number(ax.to), n: Math.round(Number(ax.n)) });
+    const axis = (ax) => ({ kind: ax.kind, species: ax.sp, from: typedNumber(ax.from), to: typedNumber(ax.to), n: Math.round(Number(ax.n)) });
     // The pH held at a number, where nothing varied is the pH: the water speciated at it at every point.
     const held = d.y.kind === 'pHheld';
     // At saturation with each phase named, or with every phase of the model: against the one thing varied.
@@ -202,7 +200,7 @@
         sat.push({ phase: m[1], si: m[2] === undefined ? 0 : Number(m[2]) });
       }
     }
-    const pHAt = held ? Number(String(d.y.from).trim() || NaN) : null;
+    const pHAt = held ? typedNumber(String(d.y.from).trim() || NaN) : null;
     if (held && !Number.isFinite(pHAt)) { setStatus('The pH to hold the water at is a number: 7, say.', 'error'); return; }
     if (held && d.x.kind === 'pH') { setStatus('The pH is what is varied: it cannot be held as well.', 'error'); return; }
     const r = state.result;
@@ -273,6 +271,9 @@
   const DG_PALETTE = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf',
     '#aec7e8', '#ffbb78', '#98df8a', '#ff9896', '#c5b0d5', '#c49c94', '#f7b6d2', '#c7c7c7', '#dbdb8d', '#9edae5'];
 
+  /** What an axis of a diagram is of (WHAT AN AXIS IS OF, rtm-ui-charts.js): what is varied, from where to where. */
+  const dgStretch = (axis, at) => stretchOf(dgLabel(axis), at[at.length - 1], at[0]);
+
   function drawDg() {
     if (typeof Plotly === 'undefined') return;
     const plot = $('rtmChartDg');
@@ -296,6 +297,7 @@
     layout.hovermode = 'closest';
     layout.xaxis.title = { text: dgLabel(ax), font: { size: 11 } };
     const xs = Array.from(rp.x);
+    layout.xaxis.uirevision = dgStretch(ax, xs);
     if (!rp.y && d.show === 'ladder') { drawDgLadder(plot, note, fail, where); return; }
     if (!rp.y) {
       const traces = [];
@@ -358,6 +360,8 @@
         layout.yaxis.title = { text: q ? `${q.label}${q.unit && !q.label.includes(q.unit) ? ` (${q.unit})` : ''}` : `${key} (mol/kgw)`,
           font: { size: 11 } };
       }
+      // (A log concentration is one whichever element's it is.)
+      layout.yaxis.uirevision = [d.show, d.el, d.in, d.q].join('|');
       cols.forEach(([label, y, style], q) => traces.push({ type: 'scatter', mode: 'lines', name: label, x: xs, y,
         line: { color: DG_PALETTE[q % DG_PALETTE.length], width: 1.8, ...(style || {}) },
         hovertemplate: `${esc(label)}: %{y:.4g}<extra></extra>` }));
@@ -403,6 +407,7 @@
     const n1 = rp.n1;
     const n2 = rp.n2;
     layout.yaxis.title = { text: dgLabel(ay), font: { size: 11 } };
+    layout.yaxis.uirevision = dgStretch(ay, ys);
     layout.margin.r = 30;
     const shapes = [];
     if (d.show === 'contour') {
@@ -996,8 +1001,8 @@
     }
     const layout = baseLayout();
     layout.hovermode = 'closest';
-    layout.xaxis = { ...layout.xaxis, title: { text: dgLabel(ax), font: { size: 11 } }, range: [Math.min(...xs), Math.max(...xs)] };
-    layout.yaxis = { ...layout.yaxis, title: { text: dgLabel(ay), font: { size: 11 } }, range: [Math.min(...ys), Math.max(...ys)] };
+    layout.xaxis = { ...layout.xaxis, title: { text: dgLabel(ax), font: { size: 11 } }, range: [Math.min(...xs), Math.max(...xs)], uirevision: dgStretch(ax, xs) };
+    layout.yaxis = { ...layout.yaxis, title: { text: dgLabel(ay), font: { size: 11 } }, range: [Math.min(...ys), Math.max(...ys)], uirevision: dgStretch(ay, ys) };
     layout.legend = { font: { size: 10 } };
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
     dgTableNow = { head: ['couple', dgLabel(ax), dgLabel(ay)], rows, name: `rtm_couples_${ax.kind}_${ay.kind}` };

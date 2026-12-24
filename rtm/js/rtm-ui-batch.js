@@ -11,7 +11,7 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, listOf, howMany, quantile, state, TABS, CHARTS, loadScript, fileStem, infoRefresh, setStatus,
+    $, Plotly, esc, listOf, howMany, quantile, redraw, state, TABS, CHARTS, loadScript, fileStem, infoRefresh, setStatus,
     setProgress, fit4,
     // rtm-ui-pq.js
     PHREEQC_DAT_SRC, pq, pqSave, pqRenderDatabases, pqDatabase, pqFileText, pqStart, pqWorkerFailed, pqLanes, pqExtraWorker,
@@ -474,19 +474,19 @@
     }
     const rb = pq.batchRebuilt;
     const onRebuilt = !!(rb && t === rb.rebuilt);
-    $('rtmPqBatchTable').innerHTML = !t
+    redraw($('rtmPqBatchTable'), !t
       ? 'No table yet: CSV, or a sheet of an Excel workbook, a water a row and the columns\' names in the first.'
       : esc(`${t.name}${t.sheet ? `, sheet ${t.sheet}` : ''}: ${t.rows.length.toLocaleString()} row${s(t.rows.length)}; `
         + `columns ${t.columns.slice(0, shown).join(', ')}${t.columns.length > shown ? ` and ${t.columns.length - shown} more` : ''}.${runs}`)
         + (onRebuilt ? ` Rebuilt from ${rb.refs.length} reference waters. <button type="button" class="rtm-more" data-on-click="rtm:mixUse" `
           + 'data-use="original">Use the table as opened</button>'
-          : rb ? ' <button type="button" class="rtm-more" data-on-click="rtm:mixUse" data-use="rebuilt">Use the rebuilt waters</button>' : '');
+          : rb ? ' <button type="button" class="rtm-more" data-on-click="rtm:mixUse" data-use="rebuilt">Use the rebuilt waters</button>' : ''));
     $('rtmPqBatchSheetWrap').hidden = !(t && t.sheets && t.sheets.length > 1);
     if (t && t.sheets) {
       $('rtmPqBatchSheet').innerHTML = t.sheets.map((nm) => `<option value="${esc(nm)}"${nm === t.sheet ? ' selected' : ''}>${esc(nm)}</option>`).join('');
     }
     const go = $('rtmPqBatchGo');
-    go.textContent = pq.batchRunning ? 'Stop' : random ? 'Run the realisations' : pq.batch.rows.trim() ? 'Run the rows asked for' : 'Run every row';
+    redraw(go, [pq.batchRunning ? 'Stop' : random ? 'Run the realisations' : pq.batch.rows.trim() ? 'Run the rows asked for' : 'Run every row']);
     go.disabled = pq.busy && !pq.batchRunning;
     pqSfMenuRender();
     pqBatchDraw();
@@ -721,7 +721,7 @@
     $('rtmMixDb').textContent = `With the batch's database, ${pqDatabaseLabel()}; the batch's table ${t ? `${t.name}${t.sheet ? `, sheet ${t.sheet}` : ''}, `
       + `${t.rows.length.toLocaleString()} row${t.rows.length === 1 ? '' : 's'}` : 'not yet opened'}.`;
     const go = $('rtmMixGo');
-    go.textContent = pq.mixRunning ? 'Stop' : 'Rebuild the waters';
+    redraw(go, [pq.mixRunning ? 'Stop' : 'Rebuild the waters']);
     go.disabled = pq.busy && !pq.mixRunning;
   }
   /** The database the batch runs with, as its select names it. */
@@ -1059,10 +1059,10 @@
     if (!v.solids) {
       const body = units.slice(0, PQ_BATCH_SHOWN).map((u) => `<tr${batchPick(u)}><td>${u.row + 1}</td>${drawCells(u)}${u.best ? cells(u.best.values)
         : `<td class="rtm-pq-batch-error" colspan="${Math.max(1, v.head.length)}">${esc(u.refused[0].said)}</td>`}</tr>`).join('');
-      box.innerHTML = `<table><thead><tr><th>row</th>${drawHead}${v.head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`;
+      redraw(box, `<table><thead><tr><th>row</th>${drawHead}${v.head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`);
       return;
     }
-    if (v.groups) { box.innerHTML = batchGroupsHtml(v, units, { cell, drawHead, drawCells, bad }); return; }
+    if (v.groups) { redraw(box, batchGroupsHtml(v, units, { cell, drawHead, drawCells, bad })); return; }
     // Each solid: in how many units it held the column lowest, how many of its runs PHREEQC refused, and what it said first.
     const per = new Map(v.solids.map((sd) => [sd, { lowest: 0, refused: 0, runs: 0, said: '' }]));
     for (const r of v.runs) {
@@ -1086,9 +1086,9 @@
       const why = u.refused.length === u.tried ? `every solid refused: ${u.refused[0].said}` : `no run gave ${col}`;
       return `<tr${batchPick(u)}><td>${u.row + 1}</td>${drawCells(u)}<td class="rtm-pq-batch-error" colspan="${v.head.length + 1}">${esc(why)}</td>${refused}</tr>`;
     }).join('');
-    box.innerHTML = `${summary}<table><thead><tr><th>row</th>${drawHead}<th>solid</th>`
+    redraw(box, `${summary}<table><thead><tr><th>row</th>${drawHead}<th>solid</th>`
       + `${v.head.map((h, k) => `<th${k === key ? ' class="rtm-pq-batch-key"' : ''}>${esc(h)}</th>`).join('')}`
-      + `${anyRefused ? '<th>refused</th>' : ''}</tr></thead><tbody>${body}</tbody></table>`;
+      + `${anyRefused ? '<th>refused</th>' : ''}</tr></thead><tbody>${body}</tbody></table>`);
   }
 
   /**
@@ -1319,6 +1319,7 @@
       if (layout.showlegend) { margin.b = 86; layout.legend = { ...layout.legend, y: -0.32 }; }
       layout.xaxis.title = { text: `${log ? 'log10 of ' : ''}${sp.col}${batchLowestOf(v)}`, font: { size: 11 } };
       layout.yaxis.title = { text: `${sp.over} in each bar (%)`, font: { size: 11 } };
+      layout.yaxis.uirevision = sp.col;
       layout.margin = margin;
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
       Plotly.Plots.resize(plot);
@@ -1389,6 +1390,7 @@
     layout.xaxis.title = { text: `${sp.col}${batchLowestOf(v)}`, font: { size: 11 } };
     layout.yaxis.range = [0, 100];
     layout.yaxis.title = { text: `${sp.over} ${word} (%)`, font: { size: 11 } };
+    layout.yaxis.uirevision = `${sp.col}, ${word}`;
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
     // The numbers beside it, a column more with a batch beside, narrow its box: the chart is fitted to it again.
     Plotly.Plots.resize(plot);
@@ -1486,10 +1488,10 @@
     const { head, rows } = batchAllTable(all, lim, twin);
     const anyNone = all.some((e) => e.none);
     const cols = head.map((h, k) => k).filter((k) => k !== 10 || anyNone);
-    $('rtmPqBatchAllTable').innerHTML = `<thead><tr>${cols.map((k) => `<th>${esc(head[k])}</th>`).join('')}</tr></thead><tbody>`
+    redraw($('rtmPqBatchAllTable'), `<thead><tr>${cols.map((k) => `<th>${esc(head[k])}</th>`).join('')}</tr></thead><tbody>`
       + rows.map((r, i) => `<tr class="rtm-pq-batch-pick" data-on-click="rtm:pqBatchAllPick" data-col="${esc(all[i].col)}">`
         + cols.map((k) => `<td${k === 1 ? ' class="rtm-pq-held"' : ''}>${esc(k >= 2 && k <= 8 ? f(r[k]) : r[k] === null ? '' : String(r[k]))}</td>`).join('')
-        + '</tr>').join('') + '</tbody>';
+        + '</tr>').join('') + '</tbody>');
     if (typeof Plotly === 'undefined' || state.tab !== 'batch') return;
     const c = themeColors();
     const muted = getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim() || c.grid;
@@ -1852,7 +1854,7 @@
     const ref = pq.batchRef;
     const keep = $('rtmPqBatchKeep');
     keep.disabled = !v || kept === v;
-    keep.textContent = v && kept === v ? 'Kept' : 'Keep this batch';
+    redraw(keep, [v && kept === v ? 'Kept' : 'Keep this batch']);
     $('rtmPqBatchKept').hidden = !(kept || ref) || !v;
     if (!v) return;
     const col = batchLowestColumn(v);
@@ -2261,7 +2263,7 @@
     const title = `A batch over ${v.table}${v.sheet ? `, sheet ${v.sheet}` : ''}`;
     const day = new Date().toISOString().slice(0, 10);
     const version = (typeof Plotly !== 'undefined' && Plotly.version) || '';
-    const config = scriptJson({ ...PLOT_CONFIG, toImageButtonOptions: { filename: name } });
+    const config = scriptJson({ ...PLOT_CONFIG, showTips: true, toImageButtonOptions: { filename: name } });
     const library = !charts.length ? '' : lib && lib.text ? `<script>\n${lib.text}\n</script>`
       : lib ? `<script src="${esc(lib.src)}"${lib.integrity ? ` integrity="${esc(lib.integrity)}" crossorigin="anonymous"` : ''}></script>` : '';
     const html = `<!doctype html>

@@ -21,6 +21,7 @@
      rtm-ui-panel         the settings column, the tabs, the full window
      rtm-ui-text          the model text: the examples, the colouring, the texts
                           put aside, what has changed, files
+     rtm-ui-gallery       the examples as cards, and the reader's own models
      rtm-ui-phreeqc       the PHREEQC tab
      rtm-ui-batch         the Batch tab
      rtm-ui-run           compiling and running; the Jacobian checked and drawn
@@ -30,6 +31,8 @@
      rtm-ui-edit          the model text's editing aids: Find and Replace, a
                           name changed everywhere, lines commented out, and
                           the keys the page answers to
+     rtm-ui-tune          Try a number: a number of the text on a slider, and
+                          the runs that follow it
      rtm-ui               the page started
 
    None of the chemistry is here: the compiler is rtm-model.js, the solvers are
@@ -48,7 +51,11 @@
        since a name taken from ui is the value it had when the file loaded;
      - its own data-on-* actions it registers itself, at its end.
 
-   rtm/tests/test-ui-files.js checks that the files keep to this.
+   rtm/tests/test-ui-files.js checks that the files keep to this. One more
+   rule, which test-ui-aids.py's part press is for: a list or a table with
+   buttons or fields in it that is drawn again while the page is used is
+   written by redraw, a button's own word too; and what moves such things
+   when the worker answers, or a timer goes off, goes through afterPress.
    ========================================================================== */
 const RtmUI = {};
 (function (ui) {
@@ -62,15 +69,26 @@ const RtmUI = {};
     purged in between leaves that work nothing to finish on: a TypeError
     in the console, reading '_redrawFromAutoMarginCount' of undefined, as
     when the last two species ticked on Against time are unticked at once.
-    Here a chart's purge waits for its last drawing to finish, and is
-    dropped if the chart is drawn again meanwhile. Undefined where the
-    page has no Plotly, as the global would be.
+    Here a chart's purge waits for its last drawing to finish; asked for
+    again while it waits, it is the same purge. A chart drawn again before
+    it has come is drawn afresh, by newPlot, which clears it first: whoever
+    asked for the purge wanted nothing of the old drawing in the new one --
+    a legend laid out for a width the box no longer has. Undefined where
+    the page has no Plotly, as the global would be.
+
+    And what is done to a chart by hand -- a part of it zoomed in on, a curve
+    put out by a press on its name, a surface turned -- is in its next
+    drawing too (rtm-view.js), whether the chart was cleared in between or
+    not, until another model is opened (afresh). While a part of a chart is
+    looked at, a button on it gives the whole of it back, as a double click
+    on it does.
   */
   const Plotly = (() => {
     const P = typeof window !== 'undefined' ? window.Plotly : undefined;
     if (!P) return undefined;
-    // Each chart's last drawing still going, or the purge waiting on one.
+    // Each chart's last drawing still going, a promise; or the purge waiting on one, a mark of its own.
     const pending = new WeakMap();
+    const purgeWaits = (gd) => { const was = pending.get(gd); return !!was && typeof was.then !== 'function'; };
     const drawn = (gd, pr) => {
       if (pr && typeof pr.then === 'function') {
         pending.set(gd, pr);
@@ -79,21 +97,75 @@ const RtmUI = {};
       }
       return pr;
     };
+    // Of each chart's last drawing: what the page asked of its axes, which of them show a part, the model it is of, and,
+    // once it has been cleared, what had been done to it by hand.
+    const views = new WeakMap();
+    let model = 0;
+    const byHand = (gd) => {
+      const view = views.get(gd);
+      if (!view || view.model !== model) return null;
+      if (gd._fullLayout) view.hand = RtmView.took(view, { data: gd.data, layout: gd.layout, full: gd._fullLayout });
+      return view.hand;
+    };
+    const offerWhole = (gd) => {
+      const on = !!gd._fullLayout && views.has(gd) && views.get(gd).zoomed.size > 0;
+      if (on && !gd.querySelector('.rtm-whole')) {
+        gd.insertAdjacentHTML('beforeend', '<button type="button" class="rtm-btn secondary small rtm-whole" data-on-click="rtm:whole">Whole chart</button>');
+      }
+      const button = gd.querySelector('.rtm-whole');
+      if (!button) return;
+      button.hidden = !on;
+      if (on) button.style.right = `${gd._fullLayout._size.r + 6}px`;
+    };
+    // Plotly's own ways back to the whole, a double click and the house, go by what the first drawing asked of each axis:
+    // here by what this one asks.
+    const settled = (gd, view) => {
+      if (views.get(gd) !== view || !gd._fullLayout) return;
+      for (const [a, { range }] of Object.entries(view.own)) {
+        const axis = gd._fullLayout[a];
+        if (axis) [axis._rangeInitial0, axis._rangeInitial1] = (view.zoomed.has(a) ? range : axis.autorange !== true && axis.range) || [];
+      }
+      gd.removeAllListeners('plotly_relayout');
+      gd.on('plotly_relayout', (said) => { RtmView.heard(views.get(gd), said); offerWhole(gd); });
+      offerWhole(gd);
+    };
+    const draw = (how, gd, data, layout, ...rest) => {
+      const { own, zoomed, ...next } = RtmView.next(byHand(gd), gd.dataset.about, data, layout);
+      const view = { own, zoomed, model, hand: null };
+      views.set(gd, view);
+      const pr = drawn(gd, P[how](gd, next.data, next.layout, ...rest));
+      pr.then(() => settled(gd, view));
+      return pr;
+    };
+    const clear = (gd) => { P.purge(gd); offerWhole(gd); return gd; };
     return {
       version: P.version,
       Plots: P.Plots,
       toImage: (...args) => P.toImage(...args),
-      react: (gd, ...args) => drawn(gd, P.react(gd, ...args)),
-      newPlot: (gd, ...args) => drawn(gd, P.newPlot(gd, ...args)),
+      react: (gd, ...args) => {
+        if (!purgeWaits(gd)) return draw('react', gd, ...args);
+        pending.delete(gd);
+        return draw('newPlot', gd, ...args);
+      },
+      newPlot: (gd, ...args) => draw('newPlot', gd, ...args),
       purge: (gd) => {
+        byHand(gd);
         const pr = pending.get(gd);
-        if (!pr) return P.purge(gd);
+        if (!pr) return clear(gd);
+        if (purgeWaits(gd)) return gd;
         const wait = {};
         pending.set(gd, wait);
-        const go = () => { if (pending.get(gd) === wait) { pending.delete(gd); P.purge(gd); } };
+        const go = () => { if (pending.get(gd) === wait) { pending.delete(gd); clear(gd); } };
         pr.then(go, go);
         return gd;
       },
+      /** The axes of a chart that show a part, each with the range the page asks for it, null for all that is drawn. */
+      parts: (gd) => (views.has(gd) ? [...views.get(gd).zoomed.keys()].map((a) => [a, views.get(gd).own[a].range]) : []),
+      whole(gd) {
+        return P.relayout(gd, Object.fromEntries(this.parts(gd).map(([a, range]) => (range ? [`${a}.range`, [...range]] : [`${a}.autorange`, true]))));
+      },
+      /** What was done by hand to the charts of one model is not done to those of the next. */
+      afresh: () => { model++; },
     };
   })();
   /** Text made safe to write into markup, an attribute's value included. */
@@ -114,8 +186,151 @@ const RtmUI = {};
     return lo + 1 < sorted.length ? sorted[lo] + (h - lo) * (sorted[lo + 1] - sorted[lo]) : sorted[lo];
   }
 
+  /* ---------------------------------------------------------------------
+     Drawn anew, and nothing taken from under the hands
+
+     A click is what a browser makes of a press and a release on one and the
+     same element, and the keyboard is in an element too. A list or a table
+     written anew in between takes both away: the button pressed does
+     nothing, and what is typed next goes nowhere. It is often the press
+     itself, or the Tab key, that has it written, for it leaves the field
+     that was typed in. So what has buttons or fields in it is written by
+     redraw, which leaves every element in its place that is still called
+     for; and what the worker sends waits while a button is down
+     (afterPress), as it can move the button as well.
+     --------------------------------------------------------------------- */
+  let typing = null;           // the field typed in, until what stands in it is taken
+  let keyed = null;            // the button pressed last by a key, while the keyboard has gone nowhere else
+  let before = null;           // what had the keyboard as the press or the key that is being answered began
+  let pressed = 0;             // while a button is down: the timer the wait for it ends by
+  const waiting = [];          // what is to be done once it is up
+  function pressOver() {
+    clearTimeout(pressed);
+    pressed = 0;
+    for (const go of waiting.splice(0)) go();
+  }
+  const pressOverIn = (ms) => { clearTimeout(pressed); pressed = setTimeout(pressOver, ms); };
+  /** What `go` does, done now; or, with a button down, as soon as it is up. */
+  function afterPress(go) { if (pressed) waiting.push(go); else go(); }
+  const within = (ev, what) => !!ev.target.closest && !!ev.target.closest(what);
+  const HANDS = {
+    // A second at the most: a button can be held, and not every release is told.
+    pointerdown: (ev) => {
+      keyed = null;
+      before = document.activeElement;
+      if (ev.isPrimary && !ev.button && within(ev, 'button, a, summary, label, input:not([type="range"])')) pressOverIn(1000);
+    },
+    keydown: (ev) => {
+      before = document.activeElement;
+      if (ev.key === ' ' && within(ev, 'button, summary, input[type="checkbox"]')) pressOverIn(1000);
+    },
+    // The click comes with the release; a finger's, a moment after it.
+    pointerup: (ev) => { if (pressed) pressOverIn(ev.pointerType === 'mouse' ? 0 : 400); },
+    keyup: () => { if (pressed) pressOverIn(0); },
+    click: (ev) => {
+      if (!ev.detail && ev.target === document.activeElement) keyed = ev.target;
+      if (pressed) pressOverIn(0);
+    },
+    pointercancel: () => { if (pressed) pressOverIn(0); },
+    input: (ev) => { typing = ev.target; },
+    change: () => { typing = null; },
+    // The window left for another is not the field left.
+    blur: () => { if (document.activeElement !== typing) typing = null; },
+    focus: (ev) => { if (ev.target !== keyed) keyed = null; },
+  };
+  for (const [type, does] of Object.entries(HANDS)) window.addEventListener(type, does, { capture: true, passive: true });
+  // A button that is off while its own work goes on, as Run is, loses the keyboard: it has it back once it is on again.
+  new MutationObserver(() => {
+    if (keyed && !keyed.disabled && document.activeElement === document.body) keyed.focus({ preventScroll: true });
+  }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['disabled'] });
+
+  /*
+    The second press of two in a hurry falls on what the first has brought
+    under the pointer: a card of the window it opened, the page behind the
+    one it shut, the row below the one it took away. It was not meant for
+    that, and is passed over. On the thing pressed first it counts as ever,
+    unless that opens and shuts something: what the first press opened stays
+    open. Two that a hand makes one after the other are not in a hurry,
+    whatever the computer has been told to take for a double click.
+  */
+  const HURRY = 600;
+  const pressable = (at) => (at.closest ? at.closest('label') || at.closest('button, a, summary, input, select, textarea, dialog, [data-on-click]') : null);
+  const opens = (on) => !!on && on.matches('[aria-expanded], [popovertarget]');
+  let hit = { on: null, at: 0 };   // what the last press that counted was on, and when
+  let passing = false;             // whether the press going on is passed over
+  const passOver = (ev) => { ev.preventDefault(); ev.stopImmediatePropagation(); };
+  window.addEventListener('mousedown', (ev) => {
+    const on = pressable(ev.target);
+    passing = ev.detail > 1 && ev.timeStamp - hit.at < HURRY && (on !== hit.on || opens(on));
+    if (passing) passOver(ev);
+    else hit = { on, at: ev.timeStamp };
+  }, true);
+  for (const type of ['mouseup', 'click', 'dblclick']) {
+    // A click by a key, or by the page itself, is none of a press (detail 0).
+    window.addEventListener(type, (ev) => { if (passing && ev.detail > 1) passOver(ev); }, true);
+  }
+
+  /** What had the keyboard as the press being answered began: a button pressed takes it from there, and in Safari has it not. */
+  const keyboardWas = () => before;
+
+  const numbers = new WeakMap();
+  let given = 0;
+  /**
+   * A number of its own for a thing with a row or a card in a list that is known by its place in it: written there as
+   * data-of, the row of one is not taken for that of another, come to stand in its place, with the keyboard still on it.
+   */
+  function ownNumber(thing) {
+    if (!numbers.has(thing)) numbers.set(thing, ++given);
+    return numbers.get(thing);
+  }
+
+  // What is pressed, typed in or looked at for itself; and what makes one of them the one it is, whatever state it is in.
+  const USED = 'button, a, summary, input, select, textarea, img, [data-on-click]';
+  const calledBy = (el) => [...el.attributes].filter((a) => /^(id|name|type|href|src|data-.+)$/.test(a.name)
+    || (a.name === 'value' && /^(checkbox|radio)$/.test(el.type))).map((a) => `${a.name} ${a.value}`).sort().join('\n');
+  /** What a node is known by from one drawing to the next: its kind, and the first button or field in it; a box of many (data-rows), its kind. */
+  function knownBy(node) {
+    const used = !node.matches || node.matches('[data-rows]') ? null : node.matches(USED) ? node : node.querySelector(USED);
+    return used ? `${node.nodeName}\n${calledBy(used)}` : node.nodeName;
+  }
+  /** The children of `was` made what those of `now` are, by as few changes as will do; a button is never made into another. */
+  function patch(was, now) {
+    const old = [...was.childNodes];
+    const names = old.map(knownBy);
+    let at = 0;
+    for (const n of [...now.childNodes]) {
+      const name = knownBy(n);
+      // The one with the same button in it, further on it may be; one with none is made of the next, or is new.
+      const to = name === names[at] ? at : name === n.nodeName ? -1 : names.indexOf(name, at);
+      if (to < 0) { was.insertBefore(n, old[at] || null); continue; }
+      while (at < to) old[at++].remove();
+      const o = old[at++];
+      if (!n.matches) { if (o.data !== n.data) o.data = n.data; continue; }
+      for (const a of [...o.attributes]) if (!n.hasAttribute(a.name)) o.removeAttribute(a.name);
+      for (const a of n.attributes) if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value);
+      patch(o, n);
+      if (!n.matches('input, select, textarea')) continue;
+      if (o.checked !== n.checked) o.checked = n.checked;
+      if (o.value !== n.value && o !== typing) o.value = n.value;
+    }
+    while (at < old.length) old[at++].remove();
+  }
+  /**
+   * A box written anew: with markup, or with a list of elements and texts. A button's own word is written by it too, as
+   * redraw(button, [word]): to Safari a button whose word is written again, be it the same word, is not the one pressed.
+   */
+  function redraw(box, what) {
+    let next = document.createDocumentFragment();
+    if (typeof what === 'string') {
+      const t = document.createElement('template');
+      t.innerHTML = what;
+      next = t.content;
+    } else next.append(...what);
+    patch(box, next);
+  }
+
   const STORAGE_KEY = 'kvot-rtm-v1';
-  const WORKER_URL = 'rtm/js/rtm-worker-entry.js?v=20261216b';
+  const WORKER_URL = 'rtm/js/rtm-worker-entry.js?v=20261223';
   const DEFAULT_WIDTH = 330;
 
   /* ---------------------------------------------------------------------
@@ -140,6 +355,7 @@ const RtmUI = {};
       maxJacAge: '20', belowTolRun: '5', stagnationTol: '0.5',
       maxSteps: '500000', maxPoints: '4000', nonNegative: true, autoAtol: false, smoothEst: true,
     },
+    modelNumber: 0,        // how many models have been put in the page whole: a run asked for is of the one there then
     picked: [],            // species names drawn on the time chart
     cell: 0,               // which cell the time chart is of
     layer: 0,              // 0 the fracture, j the j-th matrix layer behind it
@@ -154,7 +370,7 @@ const RtmUI = {};
     gradSpecies: '',
     gradScale: 'YlOrRd',
     gradView: 'map',       // the gradient as a map, as contours of it, or as a surface
-    gradTMin: '1e-6',
+    gradTMin: '',          // where its log time axis starts: empty for before anything in it begins to move (firstChange)
     // Where each log concentration axis starts (logFloor): empty for the least drawn.
     yFrom: '',
     profileYFrom: '',
@@ -184,7 +400,7 @@ const RtmUI = {};
     compCell: 0,
     compLayer: 0,
     compTimes: '',
-    compTMin: '1e-6',
+    compTMin: '',
     // The column at the slider's one time, in the model's unit: null for At; and how fast play goes through the run.
     compAt: null,
     compPace: '10',
@@ -224,6 +440,7 @@ const RtmUI = {};
     storedStamp: null,
     storedEdited: null,
     textNote: null,
+    runMs: null,           // how long the last whole run of this model took, drawing and all, in milliseconds
   };
 
   /*
@@ -376,6 +593,9 @@ const RtmUI = {};
     },
   };
 
+  // What the "from" of a log time axis held in a state stored without `fromsBlank`: the page's own number, not one typed.
+  const LOG_FROM_WAS = '1e-6';
+
   function saveState() {
     try {
       const kept = {};
@@ -388,6 +608,8 @@ const RtmUI = {};
         // in localStorage, not the cache. See migrateStoredText.
         modelStamp: stampOf(RTM_DEFAULT_MODEL),
         textEdited: state.text !== RTM_DEFAULT_MODEL,
+        // A "from" of a log time axis may be blank (LOG_FROM_WAS).
+        fromsBlank: true,
       }));
     } catch (e) { /* storage unavailable: nothing to do */ }
   }
@@ -399,6 +621,7 @@ const RtmUI = {};
       const s = JSON.parse(raw);
       for (const [key, taken] of Object.entries(KEPT)) if (taken(s[key])) state[key] = s[key];
       for (const [key, take] of Object.entries(KEPT_PARTS)) take(s[key]);
+      if (!s.fromsBlank) for (const key of ['gradTMin', 'compTMin']) if (state[key] === LOG_FROM_WAS) state[key] = '';
       state.storedStamp = typeof s.modelStamp === 'string' ? s.modelStamp : null;
       state.storedEdited = typeof s.textEdited === 'boolean' ? s.textEdited : null;
     } catch (e) { /* a corrupt entry: start fresh */ }
@@ -481,9 +704,12 @@ const RtmUI = {};
     const entry = pending.get(msg.id);
     if (!entry) return;
     if (msg.type === 'progress') { if (entry.onProgress) entry.onProgress(msg); return; }
-    pending.delete(msg.id);
-    if (msg.type === 'error') entry.reject(Object.assign(new Error(msg.error), msg));
-    else entry.resolve(msg);
+    afterPress(() => {
+      // Stopped while it waited: nobody asks for it any more.
+      if (!pending.delete(msg.id)) return;
+      if (msg.type === 'error') entry.reject(Object.assign(new Error(msg.error), msg));
+      else entry.resolve(msg);
+    });
   }
 
   function request(message, onProgress) {
@@ -564,9 +790,12 @@ const RtmUI = {};
     if (worker) { worker.terminate(); worker = null; workerKind = 'none'; pending.clear(); }
   }
 
-  /** Let the browser paint before something that will block it. */
+  /** Let the browser paint before something that will block it. A tab out of sight paints nothing, and is not waited for. */
   function repaint() {
-    return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return new Promise((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, document.hidden ? 0 : 500);
+    });
   }
 
   /** A script brought in when it is first needed. */
@@ -580,14 +809,20 @@ const RtmUI = {};
     });
   }
 
-  /** What to call the file: the example it came from, or just the page. */
+  /** The example the picker stands on, or the model of the reader's own: its id there and its name; null where on none. */
+  function picked() {
+    const sel = $('rtmExample');
+    return sel && sel.value ? { id: sel.value, name: sel.selectedOptions[0].textContent } : null;
+  }
+
+  /** What to call the file: what it came from -- an example by its id, a model of the reader's own by its name -- or just the page. */
   function fileStem() {
-    const picked = $('rtmExample') && $('rtmExample').value;
-    return (picked ? `rtm_${picked}` : 'rtm').replace(/[^\w.-]+/g, '_');
+    const from = picked();
+    return (from ? `rtm_${from.id.startsWith('mine:') ? from.name : from.id}` : 'rtm').replace(/[^\p{L}\p{N}_.-]+/gu, '_');
   }
 
   /** The (i) panels written again: called wherever what they quote of the page changes. */
-  const infoRefresh = () => { if (typeof KvotInfo !== 'undefined') KvotInfo.refresh(); };
+  const infoRefresh = () => { if (typeof KvotInfo !== 'undefined') afterPress(() => KvotInfo.refresh()); };
 
   /* ---------------------------------------------------------------------
      Status and progress
@@ -760,6 +995,16 @@ const RtmUI = {};
     return { times, bad };
   }
 
+  /**
+   * What a box for one number holds, as Number reads it, with a decimal comma (0,5) and print's minus sign taken as they are
+   * meant. A comma before three digits may as well stand for thousands (1,250): that is read as no number, and said to be none.
+   */
+  function typedNumber(text) {
+    const t = String(text).trim().replace(/\u2212/g, '-');
+    if (/^[-+]?[1-9]\d{0,2},\d{3}$/.test(t)) return NaN;
+    return Number(t.replace(/^([-+]?\d*),(\d+(?:[eE][-+]?\d+)?)$/, '$1.$2'));
+  }
+
   /** The stored point nearest a wanted time; the run is stored thinned. */
   function nearestIndex(t, want) {
     let best = 0;
@@ -803,11 +1048,13 @@ const RtmUI = {};
   const timeTitle = () => timeUnit().clock || `time (${shownTime().sym})`;
   /** A time of the model as it is shown; anything not a number as it is. */
   const showT = (t) => (Number.isFinite(t) ? t * shownTime().per : t);
-  /** Composition's "from", typed in the unit shown, in the model's unit. */
-  const compFrom = () => (Number(state.compTMin) || 0) / shownTime().per;
-  /** A number typed on one time axis -- { per } -- written on another. */
+  /**
+   * A number typed on one time axis -- { per } -- written on another, to six figures and no more of them than it takes: so
+   * 4 years, 1.2623e+8 seconds, are 4 years again and not 3.99999.
+   */
   const turnTime = (v, from, to) => {
-    const x = Number(((v / from.per) * to.per).toPrecision(6));
+    const exact = (v / from.per) * to.per;
+    const x = [1, 2, 3, 4, 5, 6].map((figures) => Number(exact.toPrecision(figures))).find((y) => Math.abs(y - exact) <= 5e-6 * Math.abs(exact));
     return x !== 0 && (Math.abs(x) < 1e-3 || Math.abs(x) >= 1e6) ? x.toExponential() : String(x);
   };
   /** The bare numbers of a list of times written on another axis; those with a unit as they were typed. */
@@ -879,7 +1126,7 @@ const RtmUI = {};
   function retypeTimes(from, to) {
     for (const id of ['rtmTMin', 'rtmGradTMin']) {
       const el = $(id);
-      const v = Number(el.value);
+      const v = typedNumber(el.value);
       if (el.value.trim() && Number.isFinite(v)) el.value = turnTime(v, from, to);
     }
     state.gradTMin = $('rtmGradTMin').value;
@@ -889,7 +1136,7 @@ const RtmUI = {};
   }
   /** Composition's "from" and Times, in the unit shown, put in another: pore volumes are not among them. */
   function retypeShown(from, to) {
-    const v = Number(state.compTMin);
+    const v = typedNumber(state.compTMin);
     if (String(state.compTMin).trim() && Number.isFinite(v)) state.compTMin = turnTime(v, from, to);
     state.compTimes = turnBareTimes(state.compTimes, from, to);
     $('rtmCompTMin').value = state.compTMin;
@@ -898,10 +1145,10 @@ const RtmUI = {};
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    $, Plotly, esc, listOf, someOf, howMany, quantile, DEFAULT_WIDTH, state, TABS, CHARTS, PLAY_PACES, SOLVER_DEFAULTS,
+    $, Plotly, esc, listOf, someOf, howMany, quantile, afterPress, redraw, keyboardWas, ownNumber, DEFAULT_WIDTH, state, TABS, CHARTS, PLAY_PACES, SOLVER_DEFAULTS,
     saveState, loadState, migrateStoredText, request, askAboutRun, methodRefusal, worksInline, inlineWarning, endWorker,
-    repaint, loadScript, fileStem, infoRefresh, setStatus, setProgress, timeUnit, fmtTime, fmtNumber, fit4, fmtPe, fmtMv,
-    fmtLength, parseTimes, nearestIndex, SHOW_UNITS, shownTime, timeTitle, showT, compFrom, poreTime, timeAxis, axisTimes,
+    repaint, loadScript, picked, fileStem, infoRefresh, setStatus, setProgress, timeUnit, fmtTime, fmtNumber, fit4, fmtPe, fmtMv,
+    fmtLength, parseTimes, typedNumber, nearestIndex, SHOW_UNITS, shownTime, timeTitle, showT, poreTime, timeAxis, axisTimes,
     fmtOnAxis, fmtAxisNumber, renderTimeIn, retypeTimes, retypeShown,
   });
 }(RtmUI));

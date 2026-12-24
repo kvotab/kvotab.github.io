@@ -12,14 +12,14 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, listOf, state, TABS, CHARTS, saveState, askAboutRun, fileStem, infoRefresh, setStatus, timeUnit,
-    fmtTime, fmtNumber, fit4, parseTimes, nearestIndex, shownTime, timeTitle, showT, compFrom, poreTime,
+    $, Plotly, esc, listOf, redraw, state, TABS, CHARTS, saveState, askAboutRun, fileStem, infoRefresh, setStatus, timeUnit,
+    fmtTime, fmtNumber, fit4, parseTimes, nearestIndex, shownTime, timeTitle, showT, poreTime,
     // rtm-ui-pq.js
     pq, pqDatabase, pqRequest,
     // rtm-ui-charts.js
     quantityOf, labelOf, textOfRun, askedOnce, quantityPending, quantitySeries, fetchQuantities, besideRun, runHas,
-    runQuantity, besideTimes, besideNote, modelCell, layerOptions, PLOT_CONFIG, themeColors, baseLayout, shownUnit, shownAs,
-    drawTime, runPlayer,
+    runQuantity, besideTimes, besideName, besideNote, modelCell, cellOptions, layerOptions, PLOT_CONFIG, themeColors, boxHeight, baseLayout, stretchOf,
+    shownUnit, shownAs, firstChange, typedFrom, ONLY_START, drawTime, runPlayer,
   } = ui;
 
   /* ---------------------------------------------------------------------
@@ -221,13 +221,16 @@
     // The water as PHREEQC lists it, as text: what is saved and what to call it, where one is listed.
     text: () => (compTextNow ? { text: compTextNow, name: compTableNow.name } : null) };
 
-  /** The composition tab's controls, for the run or the model compiled: the pickers filled, what does not apply hidden. */
+  /**
+   * The composition tab's controls, for the run or the model compiled: the pickers filled, what does not apply hidden. With
+   * neither to hold them to -- a text that does not compile, or has not yet -- the choices stay, and are all the pickers hold.
+   */
   function renderComp() {
     const m = (state.result && state.result.model) || state.compiled;
     const view = state.compView;
     const column = !!(m && m.transport && m.fracture > 1);
     const along = column ? state.compAlong : 'time';
-    const list = compElements(m, state.compIn);
+    const list = m ? compElements(m, state.compIn) : [{ el: state.compElement }].filter((e) => e.el);
     if (list.length && !list.some((e) => e.el === state.compElement)) state.compElement = list[0].el;
     $('rtmCompElement').innerHTML = list.length ? list.map((e) => `<option value="${esc(e.el)}"`
       + `${e.el === state.compElement ? ' selected' : ''}>${esc(e.el)}</option>`).join('') : '<option value="">none</option>';
@@ -242,13 +245,14 @@
     const budget = view === 'budget';
     {
       const { els, sp } = budgetChoices(m);
-      if (!state.compBudgetOf || !((state.compBudgetOf.startsWith('element:') && els.includes(state.compBudgetOf.slice(8)))
+      if (m && !((state.compBudgetOf.startsWith('element:') && els.includes(state.compBudgetOf.slice(8)))
         || (state.compBudgetOf.startsWith('species:') && sp.includes(state.compBudgetOf.slice(8)))
         || (state.compBudgetOf === BUDGET_ALL && els.length))) {
         state.compBudgetOf = els.length ? `element:${els[0]}` : sp.length ? `species:${sp[0]}` : '';
       }
       const opt = (v, label) => `<option value="${esc(v)}"${v === state.compBudgetOf ? ' selected' : ''}>${esc(label)}</option>`;
-      $('rtmCompBudgetOf').innerHTML = (els.length ? `<optgroup label="Elements">${opt(BUDGET_ALL, 'every element')}`
+      $('rtmCompBudgetOf').innerHTML = !m ? opt(state.compBudgetOf, state.compBudgetOf === BUDGET_ALL ? 'every element'
+        : state.compBudgetOf.replace(/^(element|species):/, '')) : (els.length ? `<optgroup label="Elements">${opt(BUDGET_ALL, 'every element')}`
         + `${els.map((e) => opt(`element:${e}`, e)).join('')}</optgroup>` : '')
         + (sp.length ? `<optgroup label="Species">${sp.map((x) => opt(`species:${x}`, x)).join('')}</optgroup>` : '');
     }
@@ -259,7 +263,7 @@
       const hasLines = !!(m && (m.quantities || []).some((q) => q.group === 'reactions'));
       const every = state.compBudgetOf === BUDGET_ALL;
       const ofElement = state.compBudgetOf.startsWith('element:');
-      const offered = (v) => v === 'where' || (v === 'lines' && hasLines) || (v === 'flows' && ofElement);
+      const offered = (v) => !m || v === 'where' || (v === 'lines' && hasLines) || (v === 'flows' && ofElement);
       for (const o of $('rtmCompBudgetBy').options) {
         o.disabled = !offered(o.value);
         if (o.value === 'flows') o.textContent = ofElement ? 'where it goes' : 'where it goes, of an element';
@@ -268,23 +272,19 @@
       const byLines = budget && by === 'lines' && !every;
       $('rtmCompBudgetBy').value = by;
       $('rtmCompBudgetByWrap').hidden = !budget || every || (!hasLines && !ofElement);
-      const nfc = m ? m.fracture : 1;
-      if (state.compBudgetAt !== 'column' && !(state.compBudgetAt >= 0 && state.compBudgetAt < nfc)) state.compBudgetAt = 'column';
+      if (m && state.compBudgetAt !== 'column' && !(state.compBudgetAt >= 0 && state.compBudgetAt < m.fracture)) state.compBudgetAt = 'column';
       $('rtmCompBudgetAt').innerHTML = `<option value="column"${state.compBudgetAt === 'column' ? ' selected' : ''}>the whole column</option>`
-        + Array.from({ length: column ? nfc : 0 }, (_, i) => `<option value="${i}"${i === state.compBudgetAt ? ' selected' : ''}>cell ${i}`
-          + `${m && m.centres ? ` (${m.centres[i].toExponential(2)} m)` : ''}</option>`).join('');
+        + (column || (!m && state.compBudgetAt !== 'column') ? cellOptions(m, state.compBudgetAt, 'cell ') : '');
       $('rtmCompBudgetAtWrap').hidden = !(byLines && column);
     }
     // The minerals' fronts: along the whole column, through the whole run.
     const fronts = view === 'fronts';
     $('rtmCompAlongWrap').hidden = !column || listing || budget || fronts;
-    const cells = m ? m.fracture : 1;
-    if (!(state.compCell < cells)) state.compCell = 0;
-    $('rtmCompCell').innerHTML = Array.from({ length: cells }, (_, i) => `<option value="${i}"${i === state.compCell ? ' selected' : ''}>`
-      + `${i}${m && m.centres ? ` (${m.centres[i].toExponential(2)} m)` : ''}</option>`).join('');
-    $('rtmCompCellWrap').hidden = (along !== 'time' && !listing) || cells < 2 || budget || fronts;
+    if (m && !(state.compCell < m.fracture)) state.compCell = 0;
+    $('rtmCompCell').innerHTML = cellOptions(m, state.compCell);
+    $('rtmCompCellWrap').hidden = (along !== 'time' && !listing) || !m || m.fracture < 2 || budget || fronts;
     const nm = m && m.matrix ? m.matrix.n : 0;
-    if (state.compLayer > nm) state.compLayer = 0;
+    if (m && state.compLayer > nm) state.compLayer = 0;
     $('rtmCompLayer').innerHTML = layerOptions(state.compLayer);
     $('rtmCompLayerWrap').hidden = nm === 0;
     // Along the run, the times are those the water is drawn at (where an element is needs none); across the column, one time.
@@ -304,6 +304,10 @@
     $('rtmCompTMinUnit').textContent = shownTime().sym;
   }
 
+  /** What an axis of time here is of, and what the values of a budget are (WHAT AN AXIS IS OF, rtm-ui-charts.js). */
+  const overTime = (r) => stretchOf(timeTitle(), showT(r.t[r.n - 1]), state.compTMin);
+  const ofBudget = () => [state.compBudgetOf, state.compBudgetBy, state.compBudgetAt].join('|');
+
   function drawComp() {
     if (typeof Plotly === 'undefined') return;
     const plot = $('rtmChartComp');
@@ -312,6 +316,7 @@
     const r = state.result;
     compTableNow = null;
     compTextNow = '';
+    boxHeight(plot);
     $('rtmCompListing').hidden = true;
     $('rtmCompLines').hidden = true;
     const fail = (text) => {
@@ -323,6 +328,8 @@
       empty.textContent = text;
       note.textContent = '';
     };
+    // A Piper diagram is one whichever water is in it and however far its axes reach (rtm-view.js).
+    plot.dataset.about = state.compView;
     if (!r) { fail('Run the model to see what its water is made of.'); return; }
     if (!compositionOf(r.model)) { fail('Run the model again: this run was made before the page could read what its species are made of.'); return; }
     const column = r.model.transport && r.model.fracture > 1;
@@ -347,6 +354,9 @@
     else if (state.compView === 'pca') drawPca(ctx);
     else drawWaters(ctx);
     if (still && !plot.hidden && note.textContent) note.textContent += '; on the slider, the axes over the whole run';
+    // Of a "from" that is passed over, where the view has a log time axis.
+    const said = $('rtmCompLogTWrap').hidden || !$('rtmCompLogT').checked ? '' : compTyped(r).said;
+    if (said && !plot.hidden) note.textContent = [note.textContent, said].filter(Boolean).join('; ');
   }
 
   /*
@@ -378,7 +388,7 @@
     $('rtmCompAtLabel').textContent = state.compAt === null ? 'drag or play' : fmtTime(r.t[atIndex]);
     $('rtmCompPace').value = state.compPace;
     $('rtmCompAll').disabled = state.compAt === null;
-    $('rtmCompPlay').textContent = compPlayer.playing ? 'pause' : 'play';
+    redraw($('rtmCompPlay'), [compPlayer.playing ? 'pause' : 'play']);
   }
   /*
     What every stored point of every cell of the column comes to, folded
@@ -847,7 +857,7 @@
     layout.yaxis.type = 'category';
     layout.yaxis.autorange = 'reversed';
     layout.yaxis.automargin = true;
-    layout.height = Math.max(260, 26 * rows.length + 110);
+    boxHeight(plot, Math.max(260, 26 * rows.length + 110));
     // A balance that closes to the last digit has nothing to draw on a log axis: drawn at the floor, 1e-17.
     const floor = 1e-17;
     Plotly.react(plot, [{ type: 'bar', orientation: 'h', y: rows.map((x) => x.el), x: rows.map((x) => Math.max(x.rel, floor)),
@@ -927,9 +937,9 @@
       return;
     }
     if (got.error) { fail(`The budget of ${name} could not be kept: ${got.error}`); return; }
-    const pick = compTimeIndices(r);
+    const pick = compTimeIndices(r, [...got.bands.map((b) => (i) => b.values[i]), (i) => got.cumOut[i]]);
     const idx = pick.idx;
-    if (!idx.length) { fail(`Nothing is stored after ${fmtTime(compFrom())}: lower the "from" time.`); return; }
+    if (!idx.length) { fail(ONLY_START); return; }
     const c = themeColors();
     const palette = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#bcbd22', '#17becf'];
     const xs = idx.map((i) => showT(r.t[i]));
@@ -955,8 +965,10 @@
     const layout = baseLayout();
     layout.xaxis.type = pick.logT ? 'log' : 'linear';
     layout.xaxis.title = { text: timeTitle(), font: { size: 11 } };
+    layout.xaxis.uirevision = overTime(r);
     layout.yaxis.title = { text: got.transport ? "amount, concentration × m per m² of the water's cross-section" : 'amount per kg of water',
       font: { size: 11 } };
+    layout.yaxis.uirevision = ofBudget();
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
     // What the note says: where it is at the end, what crossed the ends, and what the reactions made of it.
     const last = n - 1;
@@ -1064,9 +1076,9 @@
           hasRelations ? 'the relations only moving an element between its species' : 'the model having no relations'}.` : '.'));
       return;
     }
-    const pick = compTimeIndices(r);
+    const pick = compTimeIndices(r, ranked.slice(0, LINES_NAMED).flatMap(({ l }) => [(i) => l.made[i], (i) => l.taken[i]]));
     const idx = pick.idx;
-    if (!idx.length) { fail(`Nothing is stored after ${fmtTime(compFrom())}: lower the "from" time.`); return; }
+    if (!idx.length) { fail(ONLY_START); return; }
     if (ranked.length) {
       const named = ranked.slice(0, LINES_NAMED);
       const rest = ranked.slice(LINES_NAMED);
@@ -1100,7 +1112,9 @@
       const layout = baseLayout();
       layout.xaxis.type = pick.logT ? 'log' : 'linear';
       layout.xaxis.title = { text: timeTitle(), font: { size: 11 } };
+      layout.xaxis.uirevision = overTime(r);
       layout.yaxis.title = { text: `made (+) and taken (−) per ${sym}<br>${per}`, font: { size: 11 } };
+      layout.yaxis.uirevision = ofBudget();
       layout.margin.l = 86;
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
     } else {
@@ -1253,7 +1267,7 @@
       .filter(Boolean).join('<br>');
     const c = themeColors();
     const layout = baseLayout();
-    layout.height = Math.max(360, 30 * keys.length + 80);
+    boxHeight(plot, Math.max(360, 30 * keys.length + 80));
     layout.margin = { l: 10, r: 10, t: 10, b: 10 };
     Plotly.react(plot, [{
       type: 'sankey', orientation: 'h', arrangement: 'snap', valueformat: '.4~g',
@@ -1398,7 +1412,9 @@
       line: { color: colourOf.get(x.name), width: 1.8, dash: x.dash }, connectgaps: false }));
     const layout = baseLayout();
     layout.xaxis.title = { text: timeTitle(), font: { size: 11 } };
+    layout.xaxis.uirevision = overTime(r);
     layout.yaxis.title = { text: `distance from the inlet (m)${stride > 1 && layer ? `, rock layer ${layer}` : ''}`, font: { size: 11 } };
+    layout.yaxis.uirevision = stretchOf('distance', L);
     layout.yaxis.range = [0, L];
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
     const num = (v) => (v === null || v === undefined || !Number.isFinite(v) ? '' : esc(v === 0 ? '0' : fit4(v)));
@@ -1428,10 +1444,34 @@
     };
   }
 
-  /** The stored points along the run a chart in time draws: after "from" on a log axis. */
-  function compTimeIndices(r) {
+  /** What the water of a cell is made of, along the run: each species that holds an element, as a function of the stored point. */
+  function waterCurves(r, mc) {
+    const C = compositionOf(r.model);
+    const held = new Set((C ? C.elements : []).flatMap((e) => e.terms.filter((tm) => tm[2] === 'water').map((tm) => tm[0])));
+    return [...held].map((k) => (i) => r.states[i * r.width + mc * r.model.nspecies + k]);
+  }
+
+  /** The "from" of run r here, typed in the unit times are shown in (typedFrom). */
+  const compTyped = (r) => typedFrom(state.compTMin, showT(r.t[r.n - 1]), shownTime());
+
+  /**
+   * Where a log time axis starts here, in the model's unit: the "from" as typed; left blank, before what is drawn begins to
+   * move (firstChange) -- `curves`, each a function of the stored point, or, where a chart gives none, the water of the cell
+   * drawn.
+   */
+  function compFrom(curves) {
+    const r = state.result;
+    if (!r || !$('rtmCompLogT').checked) return 0;
+    const { from } = compTyped(r);
+    if (from !== null) return from / shownTime().per;
+    const cell = Math.min(state.compCell, r.model.fracture - 1);
+    return firstChange(r.t, curves || waterCurves(r, modelCell(cell, Math.min(state.compLayer, (r.model.stride || 1) - 1))));
+  }
+
+  /** The stored points along the run a chart in time draws: after "from" on a log axis (compFrom). */
+  function compTimeIndices(r, curves) {
     const logT = $('rtmCompLogT').checked;
-    const tmin = compFrom();
+    const tmin = compFrom(curves);
     const out = [];
     for (let i = 0; i < r.n; i++) if (!logT || (r.t[i] > 0 && r.t[i] >= tmin)) out.push(i);
     return { idx: out, logT };
@@ -1458,10 +1498,10 @@
     let valueAt;
     let idx = null;
     if (along === 'time') {
-      const pick = compTimeIndices(r);
-      idx = pick.idx;
-      if (!idx.length) { fail(`Nothing is stored after ${fmtTime(compFrom())}: lower the "from" time.`); return; }
       const mc = modelCell(cell, layer);
+      const pick = compTimeIndices(r, E.terms.map(([k]) => (i) => r.states[i * r.width + mc * ns + k]));
+      idx = pick.idx;
+      if (!idx.length) { fail(ONLY_START); return; }
       xs = idx.map((i) => showT(r.t[i]));
       valueAt = (j, k) => r.states[idx[j] * r.width + mc * ns + k];
     } else {
@@ -1527,6 +1567,7 @@
     layout.xaxis.type = along === 'time' && $('rtmCompLogT').checked ? 'log' : 'linear';
     layout.xaxis.title = { text: along === 'time' ? timeTitle() : 'distance from the left-hand face (m)',
       font: { size: 11 } };
+    layout.xaxis.uirevision = along === 'time' ? overTime(r) : stretchOf('distance', xs[npts - 1]);
     layout.yaxis.title = { text: percent ? `share of the ${E.el} ${where} (%)` : `${E.el} ${where} (concentration × count)`,
       font: { size: 11 } };
     if (percent) layout.yaxis.range = [0, 100];
@@ -1593,6 +1634,12 @@
     const drawn = waters.filter(Boolean).length;
     return { waters, label: k.label, said: drawn ? besideNote(k) : besideNote(k, 'none of its waters is at these times or cells') };
   }
+
+  /**
+   * When the first water of a path through the run was there, for its caption: at the start, as a path is drawn from before
+   * the water begins to move; from a later "from" that is typed, its time t.
+   */
+  const pathFrom = (r, t) => (compTyped(r).from === null || t <= r.t[Math.min(2, r.n - 1)] ? 'the start' : fmtTime(t));
 
   /**
    * The water's major ions, from the model and from <DATA>: as a Piper
@@ -1726,7 +1773,7 @@
       const first = drawable[0];
       const last = drawable[drawable.length - 1];
       bits.push(along === 'time'
-        ? `${where}: ${faciesOf(first.f)} at ${first.t <= r.t[Math.min(2, r.n - 1)] ? 'the start' : fmtTime(first.t)}`
+        ? `${where}: ${faciesOf(first.f)} at ${pathFrom(r, first.t)}`
           + `${drawable.length > 1 ? `, ${faciesOf(last.f)} at ${fmtTime(last.t)}` : ''}`
         : `${where}: ${faciesOf(first.f)} in cell ${first.cell}${drawable.length > 1 ? `, ${faciesOf(last.f)} in cell ${last.cell}` : ''}`);
     } else if (view === 'schoeller') {
@@ -1767,7 +1814,7 @@
     const qk = needs.filter((key) => runQuantity(kr, key));
     if (cells.some((mc) => qk.some((key) => quantityPending(key, mc, kr)))) {
       fetchQuantities(qk, cells, kr);
-      return { said: `working out ${qk.map(labelOf).join(', ')} for ${k.label}…` };
+      return { said: `working out ${qk.map(labelOf).join(', ')} for ${besideName(k)}…` };
     }
     const kt = besideTimes(k);
     const pts = [];
@@ -1964,7 +2011,7 @@
     const first = pts[0];
     const last = pts[pts.length - 1];
     const where = along === 'time' ? `cell ${cell}${layer ? `, rock layer ${layer}` : ''}` : `the column at ${fmtTime(r.t[atIndex])}`;
-    note.textContent = `${where}: ${usslClass(first.sc, first.sar)} ${along === 'time' ? 'at the start' : `in cell ${first.cell}`}`
+    note.textContent = `${where}: ${usslClass(first.sc, first.sar)} ${along === 'time' ? `at ${pathFrom(r, first.t)}` : `in cell ${first.cell}`}`
       + `${pts.length > 1 ? `, ${usslClass(last.sc, last.sar)} ${along === 'time' ? `at ${fmtTime(last.t)}` : `in cell ${last.cell}`}` : ''}`
       + `${measuredPts.length ? `; ${measuredPts.length} measured` : ''}${kept.said ? `; ${kept.said}` : ''}`;
   }
@@ -2191,7 +2238,7 @@
     const first = pts[0];
     const last = pts[pts.length - 1];
     const where = along === 'time' ? `cell ${cell}${layer ? `, rock layer ${layer}` : ''}` : `the column at ${fmtTime(r.t[atIndex])}`;
-    note.textContent = `${where}: ${wilcoxClass(first.epm, first.na)} ${along === 'time' ? 'at the start' : `in cell ${first.cell}`}`
+    note.textContent = `${where}: ${wilcoxClass(first.epm, first.na)} ${along === 'time' ? `at ${pathFrom(r, first.t)}` : `in cell ${first.cell}`}`
       + `${pts.length > 1 ? `, ${wilcoxClass(last.epm, last.na)} ${along === 'time' ? `at ${fmtTime(last.t)}` : `in cell ${last.cell}`}` : ''}`
       + `${measuredPts.length ? `; ${measuredPts.length} measured` : ''}`
       + `${kept.said ? `; ${kept.said}${keptPts.length ? `, ${wilcoxClass(keptPts[keptPts.length - 1].epm, keptPts[keptPts.length - 1].na)} `

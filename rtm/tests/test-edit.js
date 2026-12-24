@@ -296,6 +296,15 @@ console.log('\n--- a name refused ---');
   check('a name the compiler does not read as a species: one that starts with a digit, one with a sign in the middle',
     /cannot be a species/.test(why('2x')) && /cannot be a species/.test(why('H+O')), `${why('2x')} | ${why('H+O')}`);
   check('a name that is a species already, with the line it is on', /OH- is a species already, on line \d+/.test(why('OH-')), why('OH-'));
+  const own = '<SPECIES>\nA 1 D=1e-9\nB 0 D=1e-9\n<PARAMETERS>\nbase all 2\n<REACTIONS>\nA => B, r = base*k*[A], k = 3\n';
+  check('a species may be called D, for all the D= of the lines; a parameter not k, where a law has a k of its own',
+    nameProblem(RtmModel, own, 'species', 'B', 'D') === '' && /k already stands in the text, on line 7/.test(nameProblem(RtmModel, own, 'parameter', 'base', 'k')),
+    `${nameProblem(RtmModel, own, 'species', 'B', 'D')} | ${nameProblem(RtmModel, own, 'parameter', 'base', 'k')}`);
+  check('  and the D= stay as they are when it is, and when it is called B again',
+    (() => {
+      const to = made(own, renameEdit(own, RtmModel.usesOf(own, 'B', 'species').places, 'D'));
+      return to === own.replace('\nB 0', '\nD 0').replace('=> B', '=> D') && made(to, renameEdit(to, RtmModel.usesOf(to, 'D', 'species').places, 'B')) === own;
+    })());
   check('a name that stands in the text without being listed: a word a rate law reads', /DOSE already stands in the text, on line \d+/.test(why('DOSE')), why('DOSE'));
   check('names that will do: a part in brackets, a charge, an underscore', why('Fe(OH)3') === '' && why('Ca+2') === '' && why('x_y') === '');
   const pText = '<SPECIES>\nA 1\nB 0\n<PARAMETERS>\nrate 2\nother 3\n<REACTIONS>\nA => B, r = rate*[A]\n';

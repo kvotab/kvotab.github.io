@@ -404,10 +404,16 @@
 :root.rtm-full .rtm-tabbar .rtm-fullonly { display: inline-flex; }
 .rtm-fullbtn .rtm-full-in, :root.rtm-full .rtm-fullbtn .rtm-full-out { display: none; }
 :root.rtm-full .rtm-fullbtn .rtm-full-in { display: inline; }
+/*
+  A pane keeps the room of a scroll bar whether it has one or not. Without
+  it the bar that comes with a taller table narrows the row of settings over
+  a chart, which then takes two lines, and everything under it moves.
+*/
 .rtm-pane {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   padding: 10px 14px;
   background: var(--bg-primary);
 }
@@ -634,8 +640,26 @@
 
 
 /* ---- charts and the empty state ----------------------------------------- */
-.plot { width: 100%; height: 460px; }
+/*
+  A chart is as tall as its tab has room for and never less than 460 px: a
+  tab that shows one is a column, everything in it its own height and the
+  chart what is left, so that a tall window is used and a table under the
+  chart still has its place. A figure with a row for each thing it draws is
+  as tall as its rows instead (boxHeight in rtm-ui-charts.js sets
+  --plot-height). What fits each drawing to its box as the box changes is
+  watchPlots in rtm-ui-panel.js.
+*/
+/* What was drawn for a taller box is cut at the box until it is drawn again, and does not make the tab scroll meanwhile. */
+/* (relative, for the button on it) */
+.plot { position: relative; width: 100%; height: var(--plot-height, 460px); overflow: hidden; }
+/* While a part of a chart is looked at, the whole of it back: under Plotly's own buttons, at the right-hand edge of what is drawn (rtm-ui-core.js). */
+.rtm-whole { position: absolute; top: 32px; right: 26px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18); }
+.rtm-whole[hidden] { display: none; }
 .plot[hidden] { display: none; }
+.rtm-pane:not([hidden]):has(> .plot:not([hidden])) { display: flex; flex-direction: column; }
+.rtm-pane:not([hidden]):has(> .plot:not([hidden])) > * { flex: none; }
+.rtm-pane:not([hidden]):has(> .plot:not([hidden])) > .plot { flex: 1 0 var(--plot-height, 460px); height: auto; min-height: 0; }
+.rtm-pane:not([hidden]):has(> .plot:not([hidden])) > .plot.by-rows { flex-grow: 0; }
 /* What a tab shows before there is anything to show: what to do, in the middle of where the chart will be. */
 .rtm-empty { max-width: 44rem; margin: 0 auto; padding: 40px 16px 48px; color: var(--text-muted); font-size: 12.5px; line-height: 1.6; text-align: center; }
 .rtm-empty[hidden] { display: none; }
@@ -871,8 +895,9 @@
 }
 .rtm-find[hidden] { display: none; }
 .rtm-find .rtm-grp { flex-wrap: nowrap; gap: 6px; min-width: 0; }
-/* In a narrow pane a box gives way before a button's words break. */
-.rtm-find .rtm-find-field { flex: 0 1 13rem; width: auto; min-width: 5rem; }
+/* In a narrow pane a box gives way before a button's words break; the count and the arrows after it stay whole. */
+.rtm-find .rtm-find-field { flex: 0 1 auto; width: 10rem; min-width: 5rem; }
+.rtm-find-count, .rtm-find-step { flex: none; }
 .rtm-find .rtm-btn { white-space: nowrap; }
 .rtm-find .rtm-pq-close { margin-left: 0; }
 .rtm-find-field {
@@ -1007,6 +1032,251 @@
 .rtm-save-ready .rtm-muted { margin: 0 0 12px; }
 .rtm-save-foot { display: flex; justify-content: flex-end; gap: 8px; }
 
+/* ---- the examples and the reader's own models ----------------------------
+   A window over the page, two lists of cards in it (rtm-ui-gallery.js). The
+   list that is open takes the colour of what is under it, as the page's own
+   tabs do. There are --cols cards to a row, and a kind with fewer (--n of
+   them) leaves the rest of its row to the next; on a phone there is one to a
+   row, its picture beside its words.
+   ------------------------------------------------------------------------ */
+.rtm-gallery {
+  --cols: 6;
+  box-sizing: border-box;
+  width: min(1340px, calc(100vw - 32px));
+  height: min(880px, calc(100vh - 32px));
+  height: min(880px, calc(100dvh - 32px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 13px/1.45 var(--font-sans);
+  overflow: hidden;
+}
+.rtm-gallery[open] { display: flex; flex-direction: column; }
+.rtm-gallery::backdrop { background: var(--menu-scrim, rgba(0, 0, 0, 0.45)); }
+.rtm-gallery-head {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  justify-content: space-between;
+  background: linear-gradient(var(--border-color), var(--border-color)) left bottom / 100% 1px no-repeat, var(--bg-secondary);
+}
+.rtm-gallery-tabs { display: flex; gap: 2px; padding: 8px 12px 0; }
+.rtm-gallery-tabs button {
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 13px var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rtm-gallery-tabs button:hover { color: var(--text-primary); }
+.rtm-gallery-tabs button.active { background: var(--bg-primary); color: var(--text-primary); border-color: var(--border-color); font-weight: 600; }
+.rtm-gallery-tabs button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.rtm-count { color: var(--text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.rtm-gallery-close {
+  width: 44px;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.rtm-gallery-close:hover { color: var(--text-primary); }
+.rtm-gallery-close:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -4px; }
+.rtm-gallery-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px 0; }
+.rtm-gallery-what, .rtm-mine-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rtm-gallery-what[hidden], .rtm-mine-bar[hidden], .rtm-gallery-what > [hidden], .rtm-mine-bar > [hidden] { display: none; }
+.rtm-gallery-what input, .rtm-gallery-what select {
+  box-sizing: border-box;
+  height: 30px;
+  padding: 3px 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background-color: var(--input-bg);
+  color: var(--text-primary);
+  font: 13px var(--font-sans);
+}
+.rtm-gallery-what input { width: 17rem; }
+.rtm-gallery-note { flex: none; margin: 0; padding: 8px 16px 10px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.rtm-gallery-note .rtm-more { margin: 0 0 0 4px; font-size: 12px; }
+.rtm-gallery-note .rtm-more[hidden] { display: none; }
+.rtm-gallery-body { flex: 1 1 auto; min-height: 0; padding: 0 16px 20px; overflow-y: auto; overscroll-behavior: contain; outline: none; }
+.rtm-gallery-parts { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 18px 12px; }
+.rtm-gallery-part { display: flex; flex-direction: column; grid-column: span min(var(--n), var(--cols)); min-width: 0; }
+.rtm-gallery-part .rtm-cards { flex: 1 1 auto; grid-template-columns: repeat(min(var(--n), var(--cols)), minmax(0, 1fr)); }
+.rtm-gallery-group { margin: 2px 0 8px; color: var(--text-primary); font-size: 13px; font-weight: 600; }
+.rtm-gallery-none { max-width: 34rem; margin: 48px auto; color: var(--text-muted); text-align: center; line-height: 1.6; }
+/* The texts put aside, after your models: apart from them by a line, what they are beside their heading. */
+.rtm-gallery-earlier { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border-color); }
+.rtm-gallery-earlier-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-bottom: 8px; }
+.rtm-gallery-earlier-head .rtm-gallery-group { margin: 0; }
+.rtm-gallery-earlier-head .rtm-more { margin: 0; font-size: 12px; }
+.rtm-gallery-earlier-head .rtm-more[hidden] { display: none; }
+.rtm-gallery-about { color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+
+.rtm-cards { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 12px; }
+.rtm-card {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  position: relative;
+  min-width: 0;
+  padding: 0 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: 12px/1.45 var(--font-sans);
+  text-align: left;
+  overflow: hidden;
+}
+button.rtm-card, .rtm-card-press { cursor: pointer; }
+button.rtm-card:hover, .rtm-card.own:hover { border-color: var(--accent-line); }
+button.rtm-card:focus-visible, .rtm-card-press:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.rtm-card-press {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.rtm-card-pic {
+  display: block;
+  box-sizing: border-box;
+  position: relative;
+  flex: none;
+  aspect-ratio: 8 / 5;
+  margin: 0 0 8px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-primary);
+}
+.rtm-card-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.rtm-card-pic.facts { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 12px; color: var(--text-muted); font: 11px/1.5 var(--font-mono); }
+/* The one that is in the page as it stands. */
+.rtm-card.open { border-color: var(--accent-line); }
+.rtm-card-open {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--accent-fill);
+  color: #fff;
+  font: 600 10px/1.5 var(--font-sans);
+}
+.rtm-card-title { display: block; margin: 0 12px 3px; font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.rtm-card-said {
+  display: -webkit-box;
+  margin: 0 12px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+}
+/* What a model of the reader's own says of itself may be a page long; and what tells two cases of one series apart
+   comes last. */
+.rtm-card.own .rtm-card-said { -webkit-line-clamp: 8; line-clamp: 8; }
+.rtm-card-name {
+  box-sizing: border-box;
+  width: calc(100% - 14px);
+  margin: -2px 7px 1px;
+  padding: 1px 4px;
+  border: 1px solid var(--accent-line);
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font: 600 13px/1.35 var(--font-sans);
+}
+/* The box where the name stands, the rest of the card where it was. */
+.rtm-card.naming .rtm-card-press { flex: none; }
+.rtm-card.naming .rtm-card-foot { margin-top: auto; padding-top: 8px; }
+.rtm-card-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 8px 12px 0; }
+.rtm-card-foot .rtm-more { margin: 0; }
+.rtm-card-when { flex: 1 1 100%; color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+
+/* The way to them from the settings column, over what the model says of itself. */
+.rtm-gallery-go { margin: 0 0 8px; }
+/* Where nothing has been run yet: a row of four. */
+.rtm-start { --cols: 4; max-width: 60rem; margin: 0 auto; padding: 24px 0 32px; }
+.rtm-start[hidden] { display: none; }
+.rtm-start > p { margin: 0 0 12px; color: var(--text-secondary); font-size: 12.5px; line-height: 1.6; }
+.rtm-start > .rtm-btn { margin: 14px 0 0; }
+
+@media (max-width: 1280px) { .rtm-gallery { --cols: 5; } }
+@media (max-width: 1060px) { .rtm-gallery { --cols: 4; } .rtm-start { --cols: 2; max-width: 34rem; } }
+@media (max-width: 860px) { .rtm-gallery { --cols: 3; } }
+@media (max-width: 680px) { .rtm-gallery { --cols: 2; } }
+@media (pointer: coarse) {
+  .rtm-gallery-what input, .rtm-gallery-what select, .rtm-card-name { height: 34px; font-size: 16px; }
+  .rtm-mine-bar .rtm-btn, .rtm-gallery-go, .rtm-start > .rtm-btn { padding: 7px 12px; font-size: 12px; }
+  .rtm-card-foot .rtm-more { padding: 5px 0; font-size: 12px; }
+}
+@media (max-width: 560px) {
+  .rtm-gallery { --cols: 1; width: 100vw; height: 100vh; height: 100dvh; border: 0; border-radius: 0; }
+  .rtm-start { --cols: 1; }
+  .rtm-gallery-tabs { padding: 8px 8px 0; }
+  .rtm-gallery-tabs button { padding: 9px 12px; }
+  .rtm-gallery-bar { padding: 10px 12px 0; }
+  .rtm-gallery-what { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; }
+  .rtm-gallery-what input { flex: 1 1 60%; width: auto; min-width: 0; }
+  .rtm-gallery-what select { flex: 1 1 40%; min-width: 0; }
+  .rtm-gallery-note { padding: 8px 12px; }
+  .rtm-gallery-body { padding: 0 12px 24px; }
+  .rtm-cards { gap: 8px; }
+  button.rtm-card, .rtm-card-press { display: grid; grid-template-columns: 116px minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 10px; }
+  button.rtm-card { padding: 0; }
+  .rtm-card-pic { grid-row: 1 / span 2; align-self: stretch; aspect-ratio: auto; min-height: 76px; margin: 0; border-right: 1px solid var(--border-color); border-bottom: 0; }
+  .rtm-card-pic.facts { padding: 0 8px; font-size: 10px; }
+  .rtm-card-title { margin: 8px 10px 2px 0; }
+  .rtm-card-said { margin: 0 10px 8px 0; }
+}
+
+/* ---- Try a number --------------------------------------------------------
+   A row for each number: which, over its slider and the box it can be typed
+   in, over what it was (rtm-ui-tune.js). One moved is marked at its edge.
+   ------------------------------------------------------------------------ */
+#rtmTuneNote { margin: 0 0 8px; font-size: 12px; line-height: 1.5; }
+.rtm-tune-row { margin: 0 0 10px; padding: 0 0 0 8px; border-left: 3px solid var(--border-color); }
+.rtm-tune-row.moved { border-left-color: var(--accent-line); }
+.rtm-tune-what, .rtm-tune-move { display: flex; align-items: center; gap: 6px; }
+.rtm-tune-row select, .rtm-tune-row input[type="text"] {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 3px 5px;
+  border: 1px solid var(--input-border);
+  border-radius: 4px;
+  font: 12px var(--font-mono);
+}
+.rtm-tune-row select { flex: 1 1 auto; width: 0; }
+.rtm-tune-row input[type="range"] { flex: 1 1 auto; min-width: 0; margin: 0; accent-color: var(--accent-fill); }
+.rtm-tune-row input[type="text"] { flex: 0 0 6.6rem; }
+.rtm-tune-move { margin: 5px 0 0; }
+.rtm-tune-drop { flex: none; width: 24px; height: 24px; border: 0; background: none; color: var(--text-muted); font-size: 16px; line-height: 1; cursor: pointer; }
+.rtm-tune-drop:hover { color: var(--text-primary); }
+.rtm-tune-drop[hidden] { display: none; }
+.rtm-tune-was { display: flex; align-items: baseline; gap: 10px; min-height: 18px; margin: 2px 0 0; color: var(--text-muted); font-size: 11px; }
+.rtm-tune-was .rtm-more { margin: 0; }
+.rtm-tune-was .rtm-more[hidden] { display: none; }
+@media (pointer: coarse) {
+  .rtm-tune-row select, .rtm-tune-row input[type="text"] { font-size: 16px; }
+  .rtm-tune-row input[type="range"] { height: 32px; }
+  .rtm-tune-drop { width: 34px; height: 34px; }
+}
+
 /* The line that offers back the text just put aside, under the toolbar; its button a link in the line. */
 .rtm-aside-note { margin: 0 0 6px; font-size: 11px; line-height: 1.5; color: var(--text-secondary); }
 .rtm-aside-note[hidden] { display: none; }
@@ -1047,7 +1317,7 @@
   over the text, its list behind Sections. The column has the pane's own
   ground, which is what the open tab stands on.
 */
-.rtm-help { display: flex; padding: 0; overflow: hidden; line-height: 1.65; container: rtmhelp / inline-size; }
+.rtm-help { display: flex; padding: 0; overflow: hidden; scrollbar-gutter: auto; line-height: 1.65; container: rtmhelp / inline-size; }
 .rtm-help[hidden] { display: none; }
 .rtm-help-cols {
   flex: 1 1 auto;
@@ -1176,6 +1446,22 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
   color: var(--text-primary);
+  font-size: 15px;
+  text-align: center;
+  pointer-events: none;
+}
+/* The window of models lies over the page: it says what a drop there does. */
+.rtm-gallery.dropping::after {
+  content: "Drop to add to your models: model texts (.rtm, .txt), a folder of them, or a .zip";
+  position: absolute;
+  inset: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  border: 2px dashed var(--color-kvot-accent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
   font-size: 15px;
   text-align: center;
   pointer-events: none;

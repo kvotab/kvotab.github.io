@@ -1,6 +1,6 @@
 # Tests for rtm.html
 
-Eleven of them:
+Fifteen of them:
 
 - `test-model.js` is the mathematics and needs only Node.
 - `test-hdf5.py` is the file the page writes and needs Node and `h5py`.
@@ -9,8 +9,8 @@ Eleven of them:
 - `test-phreeqc-ui.py` is that hand-off in the page, with the same server and browser as `test-ui.py`.
 - `test-sf-phreeqc.js` is the Simple Functions on PHREEQC (`rtm-sf-phreeqc.js`), on the same PHREEQC, in Node.
 - `test-ui-files.js` is the page script's own files (`rtm-ui-core.js` to `rtm-ui.js`) read against the rules they share, and needs only Node.
-- `test-edit.js`, `test-link.js` and `test-help-find.js` are the rules of the page's aids, which have no page in them (`rtm-edit.js`, `rtm-link.js`, `rtm-help-find.js`), and need only Node.
-- `test-ui-aids.py` is those aids in the page -- the row of tabs, Find and Replace, a name changed everywhere, the keys, the Help's contents and search, a model in a link -- with the same server and browser as `test-ui.py`.
+- `test-edit.js`, `test-link.js`, `test-help-find.js`, `test-library.js`, `test-tune.js`, `test-view.js` and `test-words.js` are the rules of the page's aids, which have no page in them (`rtm-edit.js`, `rtm-link.js`, `rtm-help-find.js`, `rtm-library.js`, `rtm-tune.js`, `rtm-view.js`, `rtm-words.js`), and need only Node.
+- `test-ui-aids.py` is those aids in the page -- the row of tabs, Find and Replace, a name changed everywhere, the keys, the Help's contents and search, a model in a link, the menus, the window of the examples and of the reader's own models, the texts put aside, a number of the model on a slider, a part of a chart kept as it is drawn again, what a word of the text means, and no press lost and nothing typed into nowhere where the page draws something anew meanwhile -- with the same server and browser as `test-ui.py`.
 
 ```sh
 node rtm/tests/test-model.js [--verbose]
@@ -23,14 +23,18 @@ node rtm/tests/test-ui-files.js
 node rtm/tests/test-edit.js
 node rtm/tests/test-link.js
 node rtm/tests/test-help-find.js
-python3 rtm/tests/test-ui-aids.py [tabs] [find] [edit] [keys] [help] [links] [small]
+node rtm/tests/test-library.js
+node rtm/tests/test-tune.js
+node rtm/tests/test-view.js
+node rtm/tests/test-words.js
+python3 rtm/tests/test-ui-aids.py [tabs] [find] [edit] [keys] [help] [links] [small] [menus] [start] [gallery] [examples] [choices] [times] [mine] [earlier] [tune] [view] [axes] [words] [press]
 ```
 
-Each exits 0 when every check passes. The three browser tests expect the server on 8765 and Chrome on 9222. When another session has those, start yours on other ports and name them: `RTM_HTTP_PORT=8811 RTM_CDP_PORT=9311 python3 …`.
+Each exits 0 when every check passes. The three browser tests expect the server on 8765 and Chrome on 9222. When another session has those, start yours on other ports and name them: `RTM_HTTP_PORT=8811 RTM_CDP_PORT=9311 python3 …`. Two runs at once need a server port each: what the page keeps, the browser keeps by the address, so that two runs at one address clear and read each other's. And start their Chrome with `--disable-renderer-backgrounding --disable-background-timer-throttling`: without them every tab but the one in front is held back. On a busy machine `RTM_PATIENCE=3` makes every pause of `test-ui.py` and `test-phreeqc-ui.py`, and the limit of every wait, three times as long; `test-ui-aids.py` has `RTM_WAIT`, the seconds it waits at most. `test-ui.py` is run whole, or in order: some of its sections go on from what the one before left chosen.
 
 ## What test-ui-files.js checks
 
-The page script is nineteen files, loaded one after another by rtm.html, that
+The page script is twenty-one files, loaded one after another by rtm.html, that
 share one object, `RtmUI`. `rtm-ui-core.js` lists them at its top and says how
 a file gets at another's names: those of a file before it, it takes from `ui`
 by name at its top, under a comment naming the file; those of a file after it,
@@ -1437,7 +1441,7 @@ The wiring rather than the mathematics: that the text compiles through the
 worker, that a transport run reaches both chart tabs, that ticking a species
 draws it and the chip removes it again, that *Check Jacobian* answers and finds
 nothing wrong, that switching to batch recompiles to one cell and the profile
-tab says so, that the Example picker offers all 13 in their groups and loading one brings
+tab says so, that the Example picker offers them all in their groups and loading one brings
 its text, its description and a run; that a model in years labels its axis,
 its panel and its boxes in years rather than seconds; that the Run button does
 not move when the status line below it changes size, which it used to do by
@@ -1457,8 +1461,9 @@ third-type inlet leaves its first cell below the inlet concentration, that a
 anything out are both warned about rather than silently behaving as `neumann`,
 that a model naming an undeclared species is refused by name,
 that the *Gradient* tab draws a heatmap with a row per cell and time along x
-with distance running down y, starting at the *from* time rather than the
-solver's first femtosecond, that *log concentration* puts the logarithm into the
+with distance running down y, starting at the *from* time, or left blank where
+things begin to move, rather than at the solver's first femtosecond,
+that *log concentration* puts the logarithm into the
 data and says so on the colour bar, that smoothing is off unless asked for, that
 a batch says there is no distance to plot against —
 that the profile's *Times* field draws the times it is given and no others —
@@ -1472,7 +1477,7 @@ mounted it with h5wasm and answered, the tab holds the file under the name the
 page gave it and shows the run in its tree, and A read back there ends at
 exp(−5) as on the chart — and
 that the syntax colouring lays a second copy of the text exactly over the box
-being typed in — the same characters, the same metrics, every one of the 13
+being typed in — the same characters, the same metrics, every one of the
 examples through the tokeniser unchanged, since a span too many or an escape
 too few puts the caret over the wrong letter — and that turning it off puts
 the copy away and is remembered; that the page can build the HDF5 file it
@@ -1487,6 +1492,8 @@ all three reported in the panel, runs, verifies, starts its chart from the
 speciated state rather than what was typed, and draws a profile whose mean is
 `t/R` times the mean of `G·DOSE` — the parameter, the retardation and the two
 closed boundaries all in one number.
+
+A run always draws something, and a log time axis that starts by itself (since 2026-12-23). With nothing ticked, a run ticks the species that change most, five at the most, each by a twentieth of itself or more and none of them held, in the model's own order, draws them and says in the note under the chart whose ticks they are (tickMoving); a list the reader has emptied stays empty after the next run. A log time axis whose "from" is blank starts a little before the first of what is drawn begins to move (firstChange: half the first stored time at which a curve has gone a hundredth of its way, down to a power of ten, never past a hundredth of the run), on Against time, Gradient, Composition, Sweeps and Uncertainty alike, where it was 1e-6 s for every model; so it does where the "from" is no number or a time that the run has nothing after, left from a longer one (typedFrom), and the note says so, as eight times spread over the run are drawn on Against distance where none of its Times is within it; it is drawn from the power of ten before that where that leaves no gap (beginAxis): what a test reads at the start of a chart is therefore read off a linear time axis, or with a "from" typed. Every chart is drawn on the tab in sight, and as wide as its box; one on another tab is drawn when that is opened, so the test opens it.
 
 What a run can be read as (since 2026-11-09): the list puts the species first and the quantities after them in groups, the log activities shut until their heading is clicked; ticking pH, SI(Halite) and an `<OUTPUT>` draws the first two on the right-hand axis and the third, in mol/kgw, on the left, with the pH `<DATA>` measured at 500 s as open circles in the pH line's colour; the pH at 500 s is -log a(H+) of the acid the reaction added, 3.31. CSV, Excel, SVG and PNG are each caught as the page hands them over: the CSV's header names the quantities, the workbook starts with a zip's PK, the figures are an SVG and a PNG. The gradient draws as contours with their values and as a surface, and a quantity on it -- the radiolysis model's pH in every cell, from the worker -- with the picker's groups. The block puts back the model and the picks it found, which the checks after it read; and a CSV leaves out a pick the model on show does not have, where it used to write it an empty column.
 
@@ -1552,7 +1559,7 @@ Likely mistakes in the reaction lines (since 2026-11-12). The compiler warns of 
 
 A fix for a name thought mistyped (since 2026-11-12). The warning of a species a line uses up that can only go below nought asked "Is it B?" and left the change to the reader. The compiler hands the page fixes beside the warnings -- { line, name, meant } -- passed on by the worker, and the warning has a button for each name meant, Change to B. fixName changes every place the name stands as a name in the line's equation (up to its first comma outside brackets; a coefficient before it kept, 2Bx to 2B, a longer name such as Bxy left), by the browser's insertText over the equation, so that Cmd+Z takes it back as it would typing, and the text compiles as after any typing; a line no longer holding the name is said so. test-model.js: the planted model's fixes, [{ line 15, Bx, [B] }]. test-ui.py: that model typed in, its warning offering Change to B; a click changing line 15 alone and the warning gone; execCommand('undo') bringing the text back and the warning with it.
 
-Where a name is used (since 2026-11-12). The caret on a name -- a species, a parameter, a table -- and the line under the model text (#rtmUses) says every line that names it and what the line does with it: a species listed, its starting amount set, added by a source, made, used up, removed by a sink, on both sides, in a two-way reaction, read by a rate, in an equilibrium, a phase, an output, the data; a parameter set and used; a table given and read. RtmModel.namesOf, nameAt and usesOf read the text as it stands, so a text that does not compile is read too, and as the compiler reads it: a # where readSections takes it for a comment, the equation up to its first comma outside brackets, its sides split on " + " with the spaces. A species is a name only whole -- CO2 not in CO2-, O2 not in H2O2, H2O in 2H2O after its coefficient -- and a parameter or a table a word outside [ ] and { }. A rate reading a species is said only on a line that neither makes it nor uses it up, since every rate in a model like the built-in one reads what its line uses up. Each line is a link that selects the name there (goUse), scrolled to only when out of view; the lines are marked beside the line numbers (class use) and, with the colouring on, the name in the coloured copy by the CSS Custom Highlight API (ranges over its text nodes, named rtm-use), so the copy is not rewritten. Two lines' height is kept for the sentence, so the text box does not move as the caret goes from name to name; a kind of line past six lists four and "34 more", which lists them all until the caret leaves the name. The importer's note when no script is opened says TEND may take a unit (TEND = 1890 days). test-model.js: a model of our own with a line of each kind, every species' roles, the places whole, a parameter set, used and set only, a table, the name at the caret in thirteen places, the built-in model's UVIO2s+2. test-ui.py: the caret on the built-in model's UVIO2s+2, the sentence the Help's example, its links, the marks beside the numbers and nine in the text, the box as high as under the hint; a link selecting the name on line 187; OH- made on 38 lines, four and 34 more, all on a click, four again after the caret leaves; the colouring off and on; a model of our own -- a rate reading B on a line that does not use it, Z idle, a parameter, the hint, and the text not compiling.
+Where a name is used (since 2026-11-12). The caret on a name -- a species, a parameter, a table -- and the line under the model text (#rtmUses) says every line that names it and what the line does with it: a species listed, its starting amount set, added by a source, made, used up, removed by a sink, on both sides, in a two-way reaction, read by a rate, in an equilibrium, a phase, an output, the data; a parameter set and used; a table given and read. RtmModel.namesOf, nameAt and usesOf read the text as it stands, so a text that does not compile is read too, and as the compiler reads it: a # where readSections takes it for a comment, the equation up to its first comma outside brackets, its sides split on " + " with the spaces. A species is a name only whole -- CO2 not in CO2-, O2 not in H2O2, H2O in 2H2O after its coefficient -- and a parameter or a table a word outside [ ] and { }. A rate reading a species is said only on a line that neither makes it nor uses it up, since every rate in a model like the built-in one reads what its line uses up. Each line is a link that selects the name there (goUse), scrolled to only when out of view; the lines are marked beside the line numbers (class use) and, with the colouring on, the name in the coloured copy by the CSS Custom Highlight API (ranges over its text nodes, named rtm-use), so the copy is not rewritten. Two lines' height is kept for the sentence, so the text box does not move as the caret goes from name to name; a kind of line past six lists four and "34 more", which lists them all until the caret leaves the name. The importer's note when no script is opened says TEND may take a unit (TEND = 1890 days). A name a line has of its own is not the name (since 2026-12-23): a species called D is not the D= of the others' lines, one called left not their left=, and a parameter called k not a reaction's k =, nor the constant k its law has of its own, while in k = k*3 it is the second. With the caret on another word -- a setting, a value, a key, a section -- the line says what that means (test-words.js, and test-ui-aids.py's words). test-model.js: a model of our own with a line of each kind, every species' roles, the places whole, a parameter set, used and set only, a table, the name at the caret in thirteen places, the built-in model's UVIO2s+2; and for a line's own names, each of six rates worked out with the parameter as it is and as another number: the rates that move are those of the lines said to name it. test-ui.py: the caret on the built-in model's UVIO2s+2, the sentence the Help's example, its links, the marks beside the numbers and nine in the text, the box as high as under the hint; a link selecting the name on line 187; OH- made on 38 lines, four and 34 more, all on a click, four again after the caret leaves; the colouring off and on; a model of our own -- a rate reading B on a line that does not use it, Z idle, a parameter, the hint, and the text not compiling.
 
 Distributions, a reference beside, and what carries the spread (since 2026-11-14). The spread: Show the share at or below (as before), the share above (an exceedance curve, from 100 down), or a histogram of the logarithms a tenth of a decade a bar (thirty bars on a linear axis), stacked by the solid that gave the lowest; fitted, normal and skew-normal: SimpleFunctions.html's own fitDistribution (sf-model.js, loaded the first time it is needed, the batch drawn again then -- batchStats), its curves dashed and dotted (the skew-normal's share added up from its density in steps of a fiftieth of omega from ten omega below xi), its numbers under the spread's and the better by Akaike. Open a reference...: MATLAB (SFIO.readMat, any struct array's fields across it, a struct's vectors, vectors), CSV/Excel (columns of numbers, by the batch's own readers), HDF5 (SFIO.readReference, SF's elements); a column of the batch matched by its own name or its element's, U for U(mol/kgw); beside as a batch kept is (batchBeside: one or the other), grey, its numbers in a column; the Kolmogorov-Smirnov D and p under the spread's numbers and per element in Every element (KS D, p), and in the workbook's spread and elements sheets. What carries the spread: Spearman's rho (SFModel.spearman) of every value drawn and every column of the table that varies with the column's value over the units, the 10, 15, 30 or all largest in size as bars, a value drawn and a column of the table in two colours, the band 2/sqrt(n) dotted; cached per batch and column; Export under What carries the spread, the workbook a sensitivity sheet (every input's rho with every element), the report its chart. Found on the way: SimpleFunctions' ks2 gave p 0 for two samples alike (D 0: the series of terms 2(-1)^(k-1) exp(-2 k^2 lambda^2) never falls under 1e-12 and its 100 terms add to 0); now p 1 where the series does not settle, as Numerical Recipes' probks has it (sf-model.js; SimpleFunctions.html, its worker and sf-ui.js stamped afresh). test-phreeqc-ui.py: the 60 draws of a sodium shown above each value (100 down to 0) and as a histogram (one series, 100 %), fitted (the normal's mean and sd those of the 60 logarithms to 1e-3, the skew-normal's and the better's rows, both curves drawn), what carries it (the sodium drawn at rho 1 exactly, the table's pH below 0.3, the note with +-0.258); the kept NaCl batch's D 0.1000 (PHREEQC's totals differ from whole millimoles in the last digits, so the twenty steps do not tie), p 1.000; a reference CSV of twenty values in Na(mol/kgw), its line, its column and D 0.0500, Keep this batch in its place, forgotten; the barium/strontium batch beside itself kept: grey boxes, D 0 and p 1 for both elements. By hand, Simple Functions' reference waters drawn 2,000 times with the PSAR's CSOL beside: U's spread carried by dK_U(OH)4 (rho 0.75) and dK_UO2:2H2O(am) (0.59), the fits on the curve, the legend moved under the axis's title where it had crossed it.
 
@@ -1745,7 +1752,8 @@ is chosen. The menu is a popover, so the browser itself does the opening,
 shutting and Escape, but not on a chart: Plotly lays a cover over the page
 when it is pressed, the release lands on the cover, and the menu stayed
 open. So `rtm-ui-panel.js` also shuts an open menu at any press outside it and its
-button, besides placing it and moving the focus.
+button, besides placing it, moving the focus, and keeping it by its button while
+the page moves under it.
 
 The choice is kept in the browser (`kvot.rtm.full`), and the test profile keeps
 it from run to run. rtm.html's head reads it before anything else, so the test
@@ -1753,17 +1761,21 @@ clears it before the first load, from `rtm.css`, a file of the same origin that
 runs no script. It clears it again after its checks, so an interrupted run
 cannot leave the next one without the site's header.
 
-## What test-edit.js, test-link.js and test-help-find.js check
+## What the tests of the aids' rules check
 
-The rules of the page's aids are three files with no page in them, so that
+The rules of the page's aids are seven files with no page in them, so that
 Node can run them: `rtm-edit.js` (what Find finds; what a Replace all, a
 commenting-out and a renaming make of a text; which names are refused; and the
-page's own step back), `rtm-link.js` (a model text as an address carries it)
-and `rtm-help-find.js` (the Help read as places, and a search of them). The
-page's part is to hand a rule the text and put what it answers on the screen,
-which is `test-ui-aids.py`'s to prove.
+page's own step back), `rtm-link.js` (a model text as an address carries it),
+`rtm-help-find.js` (the Help read as places, and a search of them),
+`rtm-library.js` (the reader's own models: what is taken for one, its name, and
+the browser's store), `rtm-tune.js` (where each number of a text stands, and
+how far a slider moves it), `rtm-view.js` (what has been done to a chart by
+hand, and what of it the next drawing has) and `rtm-words.js` (a sentence for
+each word of a model text). The page's part is to hand a rule the text and put
+what it answers on the screen, which is `test-ui-aids.py`'s to prove.
 
-**test-edit.js**, 59 checks.
+**test-edit.js**, 61 checks.
 
 - **Find.** Capitals count only where asked. Whole words ask only at an end
   of what is typed that is a letter, a digit or `_`: `H+` is found before a
@@ -1795,7 +1807,9 @@ which is `test-ui-aids.py`'s to prove.
 - **A name refused**: none, the one it has, one with a blank, one the
   compiler does not read as that kind of name, one that a species, a
   parameter or a table has already (with its line), and one that stands in
-  the text without being listed, such as a word a rate law reads.
+  the text without being listed, such as a word a rate law reads. A species
+  may be called D, for all the `D=` of the lines, which stay as they are; a
+  parameter not k, where a law has a k of its own.
 - **The page's own step back** (`RtmEdit.history`): an edit is offered back
   only for the very text it left, and again only for the very text taking it
   back left; the later of two is taken back first; an edit made after one was
@@ -1833,8 +1847,56 @@ search is so (`precip` finds *precipitate*, `co2` the CO2 printed with a small
 every key the page's handler answers to (read off `rtm-ui-edit.js`) has a row
 under *The keys*.
 
+**test-library.js**, 26 checks. What is taken for a model: every example, and
+not a note, a table or nothing at all. What a model is at a glance (a stirred
+cell or a column of so many cells, its species, its reactions, how long, a time
+in the largest unit it fills), for every example against the compiler. Names:
+one that is taken gets the first number that is free, capitals aside; a file's
+name without what no system takes. Files that came together stand by their
+names, 2 before 10, for a browser gives a folder's in the disk's order; those of
+the page's own .zip as they stood in the list. And the store, on stand-ins for
+the browser's IndexedDB: the latest first, one put again in its own place, found
+again by the next visit, what is not a model passed over; let go of when
+another tab asks for it, or shut by the browser, it is opened again when it is
+next needed; with no room for them none is kept, what was there still is, and
+that is said; and a browser that opens no store, or has none, holds them for
+the visit and says so.
+
+**test-tune.js**, 35 checks. Where a number stands: a setting, a time with the
+unit left where it is, a parameter of two lines, a species at the start and
+flowing in, a reaction's constant, a relation's log K; an expression has none.
+In the built-in model and the examples each of the 1,270 numbers a text gives
+is found, and put back as it was written the text is the same; the list read
+off a text in one go has those and no others; one of each moved changes its own
+line alone and compiles; and the cursor in each is on it, and on none where it
+is on a name, a unit, a comment or an expression. The slider: a number above
+zero a tenth to ten times, itself in the middle; a log K three to each side;
+cells a quarter to four times, whole and never none; a porosity no further than
+1; nothing, from 0 to the largest of its like. A number typed with a comma or
+print's minus sign.
+
+**test-view.js**, 64 checks. A part of a chart zoomed in on is an axis's, and
+stays while the axis stands for the same: linear or log as it was, and by its
+title and the range the page gives it, or by what the page says it is of, and
+then by that alone; of a list of things some may be gone, none come. It is let
+go of where nothing drawn would be seen, the values' axis first: a point, a
+line on its way between two, a bar from its foot, a map from its first cell to
+its last, numbers and powers of ten. What Plotly says of a zoom, a pan and the
+whole chart given back. And the curves put out, the pan chosen for the mouse,
+the way a surface is turned; and what the page hands over is not written in.
+
+**test-words.js**, 39 checks, against the compiler itself: a sentence for every
+section, every setting, every word a setting may take and none it may not,
+every key and word a species' line may carry (read off the model's own reader
+of that line). The 243 sentences: none empty, none longer than a line and a
+half, each pointing to a heading the Help has. What stands at the cursor: a
+setting wherever on its line, with the value it has and the others it might
+have; a key, a word, a function, the cell's own numbers; and nothing on a
+number, a name or a comment. Each setting, heading, key and word of the
+built-in model and the examples is explained (1,443 of them in 43 texts).
+
 Of 92 faults put into a copy of these files on purpose, one at a time -- the
-three rule files, and the Help, the (i) topics and the key handler where
+first three rule files, and the Help, the (i) topics and the key handler where
 these tests read them -- all 92 make a test fail, in one run of the list
 (test-edit.js 42, one of them by never ending, which the run stops after a
 minute and counts; test-help-find.js 30, test-link.js 17, test-ui-files.js
@@ -1843,15 +1905,17 @@ a table's name taken for a species, an address unpacked to its end past the
 bound, an over-long address unpacked before it was refused, and marks that
 touch not made one. Three were the run's own fault: the copy's
 `test-ui-files.js` reached its checker through a link and read the real
-files.
+files. Of 28 more, in the three later files and in how the compiler's reader
+finds a name (2026-12-23), 23 were caught as the tests first stood and all 28
+with a check added for each of the others.
 
 ## What test-ui-aids.py checks
 
 That the rules reach the page: the key pressed is the one answered, what a
 rule answers is what the text box then holds and what is marked, and one undo
 takes an edit back. Real keys and a real mouse (`Input.dispatchKeyEvent`,
-`Input.dispatchMouseEvent`, and `Input.insertText` for what is typed), 210
-checks: seven parts, each in a tab of its own and runnable by name, each
+`Input.dispatchMouseEvent`, and `Input.insertText` for what is typed), 474
+checks: twenty parts, each in a tab of its own and runnable by name, each
 ending with a check that the page raised no error and wrote nothing on the
 console, and one check after them all, that no box of the browser's own was
 opened.
@@ -1862,16 +1926,21 @@ opened.
   button and has no scrollbar; a tab opened is brought clear of the fade,
   from the keyboard, by a press where it is half under the fade, and when the
   page is opened again on it.
-- **find**, 55: Ctrl+F on a selection; Enter, Shift+Enter, the arrows, F3 and
-  Shift+F3 round the ends and from where the cursor was put; each mark where
-  Python finds the text (a rule written again in the test); match case and
-  whole words, kept in the browser's storage; Esc and the cross close it and
-  put the keyboard back in the text; the marks with the colouring off, the
-  copy under the text moved in the same step as the text and following a
-  scroll by hand; Replace typed as if by hand, a browser's undo step each;
-  Replace all set by the page in one go, within two lines as over six
-  thousand places, taken back by one undo and made again by redo, by the keys
-  (Ctrl+Y among them) and when asked for as the browser's Edit menu asks.
+- **find**, 58: Ctrl+F on a selection, by the key or by the button; Enter,
+  Shift+Enter, the arrows, F3 and Shift+F3 round the ends and from where the
+  cursor was put; each mark where Python finds the text (a rule written again
+  in the test); match case and whole words, kept in the browser's storage; Esc
+  and the cross close it and put the keyboard back in the text; the marks with
+  the colouring off, the copy under the text moved in the same step as the text
+  and following a scroll by hand; Replace typed as if by hand, a browser's undo
+  step each; Replace all set by the page in one go, within two lines as over
+  six thousand places, taken back by one undo and made again by redo, by the
+  keys (Ctrl+Y among them) and when asked for as the browser's Edit menu asks;
+  the count whole beside its arrows, on a phone too; and every mark a range
+  that stays as it was made. Safari's engine goes through every live range of
+  the page for each node taken off it: with five thousand of them *Replace all*
+  froze the page there for 71 s, and takes 0.1 s with `StaticRange`. Chrome
+  shows no difference.
 - **edit**, 40: Ctrl+/ on a line, on a selection, on forty lines; F2, the
   *rename…* link, the Rename button, Esc and Cancel; each refusal in words;
   what the charts draw by the name following it and following it back; a
@@ -1894,9 +1963,82 @@ opened.
   Windows ends them; a section of the Help by its address; *Copy link*, whose
   address Python unpacks to the text, for an example, for a long text, from
   an address that ends with a section's, and with a clipboard that refuses.
-- **small**, 13: the species the charts start on; the Model tab's bar by
+- **small**, 14: the species the charts start on; the Model tab's bar by
   role; no tooltip on anything added; the browser tab's title while a run is
-  on and when one ends or is stopped out of sight; a phone 390 px wide.
+  on and when one ends or is stopped out of sight; what one text is warned of
+  not said of the next, which does not compile; a phone 390 px wide.
+- **menus**, 14: an Export menu opened just after a long number was typed in a
+  narrow field stays open, though that field scrolls its text back as the
+  keyboard leaves it, and Esc shuts it; it stands under its button and goes
+  with it, above it where there is no room below, and is shut where the button
+  has been scrolled out of sight, but not where a key opened it there; two
+  presses in a hurry leave it, and an (i), open.
+- **start**, 10: where nothing has been run, Against time has four of the
+  examples and the way to them all; one pressed is opened, run and drawn in
+  their place; pressed by a key, the keyboard goes on from the tab shown.
+- **gallery**, 22: the window of the examples, each under its kind with its
+  sentence and its picture; looked for by a word, those named by it first; one
+  opened over a run that is on, which is stopped; on a phone, the screen. And
+  two presses in a hurry, where the first brings the window or takes it away:
+  the second is not on what has come up under the pointer.
+- **examples**, 5: every example pressed in the window in turn, all in one
+  page. Each draws something on the tab it opens on, as wide as its box and of
+  a height to be read, and what it draws is what the example asks for: its
+  species, its cell, what is varied, fitted or drawn at random. A log time axis
+  begins at a power of ten, with its number written there.
+- **choices**, 13: what is chosen on a tab stays chosen while there is no
+  model to hold it to -- the page loaded again on that tab, a text that does
+  not compile, an example whose tab is looked at before it is compiled;
+  another model stops what is running; Reset to the built-in model leaves
+  nothing of an example's behind; Run pressed twice runs once, and an example
+  chosen just after a change to the text is compiled once; one chosen in the
+  list while another waits for its run is not run in its place; whether a
+  method takes a model is asked of the model that is run.
+- **times**, 14: what one run leaves to a shorter one. The *Times* of a profile
+  all past the end of the run, eight spread over it are drawn and the note says
+  why; a log time axis's *from* past the end, or no number, is passed over on
+  Against time, Gradient and Composition alike, and that is said; times typed
+  in years are those again after a look at them in seconds. And how a box for
+  one number is read: 0,5 is a half, in the *from* boxes, the solver's panel, a
+  fit's start, a diagram's axis and a distribution, what the engine is asked
+  taken as it is posted; 1,250, which may as well be a thousand, is said to be
+  no number.
+- **mine**, 30: the reader's own models: the one in the page kept, files, a
+  .zip and a folder added, by hand and dropped, those that came together by
+  their names, 9 before 10, and those of the page's own .zip as they stood;
+  renamed, taken away and brought back, kept over a visit; saved as files; a
+  browser with no store.
+- **earlier**, 14: the texts put aside, after the reader's own models: one
+  looked for, kept, forgotten and had back, by the keyboard too, all of them at
+  once; a model of one's own replaced as it is kept takes no place among them,
+  and one given another title is kept as another by that title; and after a
+  model deleted, a Reset and Forget nothing of that model is left in what the
+  browser has stored.
+- **tune**, 37: Try a number: a number of the model on a slider, by hand and
+  by the keys, the curves following it with the run as it was dashed beside;
+  the number written into the text, once for a whole drag, and taken back by
+  one undo; typed with a decimal comma.
+- **view**, 33: a part of a chart dragged over is what the chart goes on
+  showing -- after another tab, at another width, in another run, as a curve
+  goes and comes back, while a number is on its slider -- until it stands for
+  something else, or until the whole of it is asked for by its button or by a
+  double click, which give what the page draws now and not what it drew first;
+  none of Plotly's own tips over the buttons above; curves put out, a surface
+  turned; a model kept has its whole chart for a picture.
+- **axes**, 15: what an axis is of, chart by chart, where its title and range do
+  not say: Against time's two axes, the rock behind a cell, diagrams, budgets,
+  a map after a longer run, sweeps, how many runs came to what, a fit made
+  again, PHREEQC's view along the column. A part dragged over, something
+  changed, and the axis still there or whole again.
+- **words**, 22: the line under the text on a setting, a value, a key and a
+  section; one of its values pressed and put into the text; its links to the
+  Help, and to the slider for a number.
+- **press**, 31: no press lost, and no keyboard left nowhere, where the page
+  draws a list anew between a press and its release or while somebody types: a
+  number typed and the next field pressed, a row's × with a number just typed
+  above it, a run that ends while a button is down or a number half typed,
+  *pause* on a chart that is playing; a × pressed twice in a hurry takes one
+  row, not the one that comes up in its place.
 
 Nothing of the test's reaches the real clipboard or a real file. Every
 document of the test begins with stand-ins (`STANDINS`): the clipboard's two
@@ -1947,14 +2089,15 @@ cannot go on without, which stops the part saying what never came.
 With its pauses the test took about five minutes and passed alone; with three
 runs at once on a busy machine two of the three failed, at a run that had not
 ended within its pause and at a status line read too early. As it is now it
-takes about 45 s. To try the waits, the test slows its own tabs: `RTM_SLOW=10`
-slows the page's thread ten times (`Emulation.setCPUThrottlingRate`) and
-`RTM_LAG=60` adds 60 ms to every request (`Network.emulateNetworkConditions`).
-It passes, all 210 checks, with the page's thread slowed ten times (316 s),
-slowed six times with 40 ms added to every request (209 s), and as three runs
-at once in one browser (121 s). As it stood with 203 checks it also passed
-slowed 4 and 25 times, the last in 21 minutes, and with 60 ms added to every
-request.
+took about 45 s for the first seven parts, and takes some five minutes for all
+twenty with the two other browser tests going beside it. To try the waits, the
+test slows its own tabs: `RTM_SLOW=10` slows the page's thread ten times
+(`Emulation.setCPUThrottlingRate`) and `RTM_LAG=60` adds 60 ms to every request
+(`Network.emulateNetworkConditions`). The first seven parts, 210 checks, pass
+with the page's thread slowed ten times (316 s), slowed six times with 40 ms
+added to every request (209 s), and as three runs at once in one browser (121
+s). As it stood with 203 checks it also passed slowed 4 and 25 times, the last
+in 21 minutes, and with 60 ms added to every request.
 
 ### What writing it showed
 
@@ -1987,11 +2130,63 @@ request.
 - **`-0` does not come back from the browser by value**: a place 0 px under
   an edge, worked out as a difference, was no number to the test until
   `+ 0` was added.
-- **An example chosen within 0.4 s of a change to the model text is compiled
-  twice**: the page compiles the example at once and leaves the compile it
-  had put off to come after, which writes the status line again. Nobody types
-  and chooses that fast; the test did, with the page slowed ten times, and
-  now waits for the compile before it chooses.
+- **A page looked at by a test is not in front**, and Chrome slows the timers
+  of a hidden tab to one a second or less, and stops its frames: a part that
+  took a minute stood still for ten beside another. `Emulation.setFocusEmulationEnabled`
+  makes the tab one in front; every browser test here asks for it.
+- **A tab behind another is starved all the same.** The page thinks it is in
+  front, but Chrome puts the process of every tab that is not at the system's
+  lowest priority (`ps -o pri`: 47 in front, 4 behind), and beside other work
+  such a process gets next to nothing: a run of 3 s was not done in 90, and the
+  part that opens every example took 16 minutes instead of one and gave up on
+  the last. It reads as a page that hangs, or as a busy machine. Chrome started
+  with `--disable-renderer-backgrounding --disable-background-timer-throttling`
+  runs it in 3 s wherever its tab is.
+- **A chart can draw itself without end.** With scroll bars that take room (a
+  Mac set to show them always), a chart as tall as its tab made the bar come,
+  the bar made the chart narrower, the narrower one was drawn less tall, and
+  the bar went. The room for the bar is kept (`scrollbar-gutter`), whether
+  there is one or not.
+- **A chart drawn is not the right chart.** The part that opens every example
+  passed while a sweep ran of the wrong number: an example's tab shown before
+  its text was compiled was held to the model before, whose first number took
+  the place of the one the example varies. It stood out only because that one
+  would not solve. So the part now asks, of each example, for what it asks for;
+  and the model before is let go of when another comes (`anotherModel`), so
+  that nothing is held to it.
+- **A press is lost where the thing pressed is not there at the release.** The
+  browser makes a click of the two only where both fell on one element. A
+  number typed is taken as the keyboard leaves its field, which the press on
+  the next thing makes it do; so a list drawn anew by what follows took the
+  thing pressed away under the finger. A test that presses and lets go in one
+  breath never sees it: here the button is held until what follows has been
+  done, and the worker's answers are kept back until the button is down. A list
+  with buttons or fields in it is now written over where it stands (`redraw`),
+  and what moves things, or comes from a worker, waits for the release
+  (`afterPress`).
+- **The second press of a double click falls on what the first one brought.**
+  The browser counts the two by time and place, not by what they fall on: a
+  window's button pressed twice opened the card that came up under it. How long
+  is between them, the page reads off the events (`timeStamp`), and Plotly, for
+  a double click on a chart, off `Date`, 300 ms at the most: on a busy machine
+  two presses sent one after the other come later than that, and the test sets
+  the clock itself.
+- **Plotly answers to `uirevision` by itself.** With that name on an axis it
+  keeps a zoom through a drawing only where the drawing before had left the
+  axis to it, so a check that began at a chart zoomed in on already saw
+  nothing of it. The page keeps the zoom itself and takes the name out.
+- **What is waited for in vain, in a part that passes, is a finding.** Every
+  wait was made to say so once, and two did: the test looked for the wrong name
+  at both, and at one of them the page had given a model the wrong name.
+- **A sweep of one's own does not go into the browser a test runs in.** Each
+  tab it opens takes the front from the test's.
+- **In Safari's engine** these tests run as they are, on `rb/tests/webkit.py`
+  in Chrome's place, but for the checks that need a finger for a pointer, a
+  second window or a file held over the page, which it has not. It showed what
+  Chrome does not: a word written again under a press loses the press (*pause*
+  never worked there), and a button pressed with the mouse does not get the
+  keyboard. And what a window on a Mac is told of in one turn of its loop is one
+  step to undo: a word typed and Enter pressed at once were taken back together.
 
 ### Faults put in on purpose
 
@@ -2016,9 +2211,30 @@ added or tightened:
 - and a button's words on two lines on a phone: the check let 40 px pass,
   and two lines of such a button are 36.
 
-Five change nothing that can be seen: a rule of its own for the first and the
-last tab, whose place the row's ends hold the same without it; a `focus()`
-before a `select()`, twice, where Chrome's `select()` puts the keyboard in the
-field by itself; the cursor put after what Replace put in, where typing leaves
-it; and a guard against a place of the Help that is within another, of which
-the Help has none.
+Of the 118 put in with the parts that came on 2026-12-23 (menus 3, start 6,
+gallery 13, mine 27, tune 26, words 15, and 28 in the rules, in Node), 107 were
+caught at first, and all of them with a check added for each of ten and a
+condition that could never matter taken out of the page. Of 67 more -- in what
+`choices` (18), `examples` (8), `earlier` (12) and `times` (20) cover, in the
+marks of Find and of the Help's search and in the Find bar (4), and in the
+order files added together stand in (5) -- 65 were caught as the tests stood.
+The other two are caught since their checks were changed: a method refused by
+what the model before could not take, and the count in the Find bar squeezed on
+a phone, which is looked at in a window of 390 now as well.
+
+Of the 120 put in with the last parts -- `press` 37, six of them seen in
+Safari's engine alone, two presses in a hurry and the menus' places 16, `view`,
+`axes` and `times` 60, where the keyboard goes and which model is run 7 -- 99
+were caught as the checks first stood, and 119 are. The one left changes
+nothing that can be seen. A check of the zoom that missed its fault had changed
+nothing that moves the range the page gives the axis, so the rule made no
+difference there; or it had left nothing in sight, and the part was let go of
+by another rule. Each now begins at the whole chart, moves the page's range,
+and has something in sight whichever way it goes.
+
+Of the 153, five change nothing that can be seen: a rule of its own for the
+first and the last tab, whose place the row's ends hold the same without it; a
+`focus()` before a `select()`, twice, where Chrome's `select()` puts the
+keyboard in the field by itself; the cursor put after what Replace put in,
+where typing leaves it; and a guard against a place of the Help that is within
+another, of which the Help has none.

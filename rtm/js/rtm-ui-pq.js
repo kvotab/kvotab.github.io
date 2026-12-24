@@ -12,7 +12,7 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, esc, state, repaint, loadScript, infoRefresh, setStatus,
+    $, esc, afterPress, state, repaint, loadScript, infoRefresh, setStatus,
   } = ui;
 
   /* ---------------------------------------------------------------------
@@ -28,7 +28,7 @@
      and shows what it did.
      --------------------------------------------------------------------- */
   const PQ_KEY = 'kvot-rtm-phreeqc-v1';
-  const PQ_WORKER_URL = 'rtm/js/rtm-phreeqc-worker.js?v=20261216b';
+  const PQ_WORKER_URL = 'rtm/js/rtm-phreeqc-worker.js?v=20261223';
   /** phreeqc.dat as a script (self.PHREEQC_DAT): PHREEQC's own database, and where the Check tab reads the gases from. */
   const PHREEQC_DAT_SRC = 'vendors/phreeqc/phreeqc-dat.js?v=20261107';
   const PQ_SCRIPTS = [
@@ -373,9 +373,11 @@ END
     const entry = pq.pending.get(msg.id);
     if (!entry) return;
     if (msg.type === 'progress') { if (entry.onProgress) entry.onProgress(msg); return; }
-    pq.pending.delete(msg.id);
-    if (msg.type === 'error') entry.reject(new Error(msg.error));
-    else entry.resolve(msg);
+    afterPress(() => {
+      if (!pq.pending.delete(msg.id)) return;
+      if (msg.type === 'error') entry.reject(new Error(msg.error));
+      else entry.resolve(msg);
+    });
   }
 
   async function pqInline() {

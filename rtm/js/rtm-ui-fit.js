@@ -10,13 +10,13 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, state, TABS, CHARTS, saveState, request, infoRefresh, setStatus, setProgress, fmtTime, fmtNumber, fit4,
-    timeTitle, showT,
+    $, Plotly, esc, redraw, ownNumber, state, TABS, CHARTS, saveState, request, infoRefresh, setStatus, setProgress, fmtTime, fmtNumber,
+    fit4, typedNumber, timeTitle, showT,
     // rtm-ui-solver.js
     solverPayload,
     // rtm-ui-charts.js
     labelOf, axisLabelOf, axisOf, quantityPending, quantitySeries, fetchQuantities, besideRun, runHas, runQuantity,
-    PLOT_CONFIG, themeColors, baseLayout, unheldNote,
+    PLOT_CONFIG, themeColors, baseLayout, stretchOf, unheldNote,
     // rtm-ui-diagrams.js
     dgLabel,
     // rtm-ui-sweeps.js
@@ -53,19 +53,20 @@
       || all.find((v) => v.startsWith('logK:')) || all[0] || '';
     if (!f.params.length) f.params.push({ what: first, start: '' });
     for (const p of f.params) {
+      // With no model to say what it has, what is chosen stays.
       if (all.length && !all.includes(p.what)) { p.what = first; p.start = ''; }
       if (p.start === '' && p.what) { const c = swCurrent(p.what); if (c !== null) p.start = fmtNumber(c); }
     }
     const opts = (chosen) => tuneOptions(groups, chosen);
-    $('rtmFitParams').innerHTML = f.params.map((p, i) => `<span class="rtm-fit-row">${i ? 'and' : 'Fit'} `
-      + `<select data-row="${i}" aria-label="what to fit" data-on-change="rtm:fitSettings">${opts(p.what)}</select> from `
+    redraw($('rtmFitParams'), f.params.map((p, i) => `<span class="rtm-fit-row">${i ? 'and' : 'Fit'} `
+      + `<select data-row="${i}" data-of="${ownNumber(p)}" aria-label="what to fit" data-on-change="rtm:fitSettings">${opts(p.what)}</select> from `
       + `<input type="text" class="rtm-dg-num" data-row="${i}" aria-label="where to start" value="${esc(p.start)}" data-on-change="rtm:fitSettings">`
       + `${f.params.length > 1 ? ` <button type="button" class="rtm-btn secondary small rtm-fit-x" data-row="${i}" `
-        + 'data-on-click="rtm:fitRemove" aria-label="Leave it out">×</button>' : ''}</span>`).join('');
+        + 'data-on-click="rtm:fitRemove" aria-label="Leave it out">×</button>' : ''}</span>`).join(''));
     $('rtmFitAdd').hidden = f.params.length >= FIT_MAX;
     const cols = fitColumns();
-    $('rtmFitCols').innerHTML = cols.map((c) => `<label><input type="checkbox" value="${esc(c)}"${f.off.includes(c) ? '' : ' checked'} `
-      + `data-on-change="rtm:fitSettings">${esc(labelOf(c))}</label>`).join('');
+    redraw($('rtmFitCols'), cols.map((c) => `<label><input type="checkbox" value="${esc(c)}"${f.off.includes(c) ? '' : ' checked'} `
+      + `data-on-change="rtm:fitSettings">${esc(labelOf(c))}</label>`).join(''));
     $('rtmFitColsWrap').hidden = !cols.length;
     $('rtmFitGo').disabled = state.fitBusy || !cols.length;
   }
@@ -83,14 +84,15 @@
         p.start = c !== null ? fmtNumber(c) : '';
       } else p.start = input.value.trim();
     });
-    f.off = [...document.querySelectorAll('#rtmFitCols input')].filter((el) => !el.checked).map((el) => el.value);
+    const cols = [...document.querySelectorAll('#rtmFitCols input')];
+    if (cols.length) f.off = cols.filter((el) => !el.checked).map((el) => el.value);
   }
 
   async function fitGo() {
     if (state.fitBusy || state.running) return;
     if (!state.compiled) { setStatus('The model does not compile: there is nothing to fit.', 'error'); return; }
     const f = state.fit;
-    const params = f.params.map((p) => ({ ...swVary(p.what), start: Number(p.start) }));
+    const params = f.params.map((p) => ({ ...swVary(p.what), start: typedNumber(p.start) }));
     if (params.some((p) => !p.kind)) { setStatus('Choose what to fit.', 'error'); return; }
     if (new Set(f.params.map((p) => p.what)).size < params.length) { setStatus('The same number is named twice: name each once.', 'error'); return; }
     const bad = params.find((p) => !Number.isFinite(p.start) || p.start === null);
@@ -115,10 +117,12 @@
         setStatus(`Fitting: ${p.runs.toLocaleString()} runs, the misfit ${p.ssr.toPrecision(4)} after ${p.iteration} `
           + `step${p.iteration === 1 ? '' : 's'}…`);
       });
+      // After the first fit the run at the fitted numbers, the run against what was measured, before and after, a choice
+      // away; after another whatever was being looked at.
+      const first = !state.fitResult;
       state.fitResult = reply;
-      // The run at the fitted numbers first; the run against what was measured, before and after, a choice away.
       renderFitShow();
-      $('rtmFitShow').value = 'data';
+      if (first) $('rtmFitShow').value = 'data';
       setProgress(null);
       // The fit's runs whose amounts part from what is shown: the one furthest by the numbers it was run at.
       const uh = reply.unheld;
@@ -230,6 +234,14 @@
     $('rtmFitApply').hidden = !state.fitResult;
   }
 
+  /*
+    The one-to-one chart's panels are square, which Plotly keeps them by
+    narrowing their axes; and it puts the width an axis began with -- under
+    half the chart, where there are two panels -- back into whatever is drawn
+    next in the same chart, whose own layout says nothing of it. What follows
+    a one-to-one chart is therefore drawn afresh.
+  */
+  let squares = false;
   function drawFit() {
     if (typeof Plotly === 'undefined') return;
     const plot = $('rtmChartFit');
@@ -252,6 +264,7 @@
     }
     empty.hidden = true;
     plot.hidden = false;
+    if (squares) { Plotly.purge(plot); squares = false; }
     const r = state.fitResult;
     /*
       What the run and the measurements are drawn against: time, distance,
@@ -405,6 +418,7 @@
       : totAxis ? `${curves[0].species} in the cell, dissolved, sorbed and as minerals (mol/kgw)`
         : along === 'speciation' ? dgLabel({ kind: curves[0].axis }) : along === 'depth' ? 'depth into the rock (m)'
           : 'distance from the left-hand face (m)', font: { size: 11 } };
+    layout.xaxis.uirevision = stretchOf(layout.xaxis.title.text, Math.max(...curves.map((c) => c.x[c.x.length - 1])));
     layout.yaxis.type = logY && !allIndex ? 'log' : 'linear';
     layout.yaxis.title = { text: allIndex ? [...new Set(curves.map((cv) => axisLabelOf(cv.key)))].join(', ')
       : 'concentration, or an amount of <OUTPUT>', font: { size: 11 } };
@@ -676,7 +690,8 @@
       const from = log ? 10 ** range[0] : range[0];
       const to = log ? 10 ** range[1] : range[1];
       const axisOn = (text, anchor) => ({ title: { text, font: { size: 11 } }, type: log ? 'log' : 'linear', range, gridcolor: c.grid,
-        zeroline: false, linecolor: c.grid, exponentformat: 'power', anchor, constrain: 'domain', ...(domain ? { domain } : {}) });
+        zeroline: false, linecolor: c.grid, exponentformat: 'power', anchor, constrain: 'domain', ...(domain ? { domain } : {}),
+        uirevision: `${text}, ${kind}` });
       layout[xa === 'x' ? 'xaxis' : 'xaxis2'] = axisOn(`measured${both ? (log ? ', amounts' : ', pH, SI and the like') : ''}`,
         ya === 'y' ? 'y' : 'y2');
       layout[ya === 'y' ? 'yaxis' : 'yaxis2'] = { ...axisOn('the run', xa === 'x' ? 'x' : 'x2'), scaleanchor: xa, scaleratio: 1,
@@ -692,6 +707,7 @@
       panel('index', 'x2', 'y2', [0.55, 1]);
     } else panel(points[0].index ? 'index' : 'amount', 'x', 'y', null);
     Plotly.react(plot, [...guides, ...traces], layout, PLOT_CONFIG);
+    squares = true;
     // The table: each column, each run; then each run all together, its sum of squares the Fit's misfit.
     const stats = runs.map((run) => matchStats(points, run.rows));
     const rows = [];
@@ -779,6 +795,8 @@
       state.fit.params.splice(Number(el.dataset.row), 1);
       saveState();
       renderFit();
+      // The × gone with its row, the keyboard goes on from what adds one.
+      if (!ev.detail && document.activeElement === document.body) $('rtmFitAdd').focus({ preventScroll: true });
     },
     'rtm:fitGo': () => { readFit(); saveState(); renderFit(); fitGo(); },
     'rtm:fitRedraw': () => { drawFit(); },

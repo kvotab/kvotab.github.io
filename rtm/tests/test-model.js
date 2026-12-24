@@ -11590,6 +11590,69 @@ C2O4-2 + UO2+2 => U_site, r = k*[C2O4-2]*[UO2+2], k = 1
   for (const [label, [line, col, to], expected] of cases) {
     check(`  the name at the caret, ${label}: ${expected}`, at(line, col, to) === expected, at(line, col, to));
   }
+  /*
+    A name a line has of its own is not the name: a species called D and the
+    D= of the others' lines, a parameter called k and a reaction's k =, or
+    the constant k of a law. Which k a rate reads is the compiler's to say:
+    each rate below is worked out with the parameter as it is and as another
+    number, and the ones that move are the ones that name it.
+  */
+  const own = [
+    '<SETTINGS>',                                              // 1
+    'MODE = transport',                                        // 2
+    'CELLS = 4',                                               // 3
+    'LENGTH = 1',                                              // 4
+    '<SPECIES>',                                               // 5
+    'A  3  D=1e-9 left=1',                                     // 6
+    'D  1  D=2e-9 left=0',                                     // 7
+    'left 1  left=0',                                          // 8
+    '<PARAMETERS>',                                            // 9
+    'k  all  2',                                               // 10
+    'G  all  3',                                               // 11
+    '<REACTIONS>',                                             // 12
+    'A => D, k = 5',                                           // 13
+    'A => D, k = k*3',                                         // 14
+    'A => D, r = k*[A]*[D]',                                   // 15
+    'A => D, r = k*[A], k = 7',                                // 16
+    'A => D, r = (k + 1)*G*[A]*s, k = 5, s = 2*k',             // 17
+    'A = D, k = G, G = 7',                                     // 18
+    'D + left => A, r = D*[D]*[left], D = 4',                  // 19
+    '<EQUILIBRIUM>',                                           // 20
+    'A <=> D, K = 10, kf = 1',                                 // 21
+  ].join('\n');
+  const rows = own.split('\n');
+  const placesOf = (name, kind, all) => RtmModel.usesOf(own, name, kind, all).places.map((p) => `${p.line}:${p.start}`).join(' ');
+  check('a species called D is not the D= of a species\' line, nor a constant called D of a law; in [ ] and in an equation it is',
+    placesOf('D', 'species') === '7:0 13:5 14:5 15:5 15:19 16:5 17:5 18:4 19:0 19:22 21:6', placesOf('D', 'species'));
+  check('  and one called left is not the left= of the others\'', placesOf('left', 'species') === '8:0 19:4 19:26', placesOf('left', 'species'));
+  check('a parameter called k is not a reaction\'s k =, nor the k its law has of its own; in k = k*3 it is the second',
+    placesOf('k', 'parameter') === '10:0 14:12 15:12', placesOf('k', 'parameter'));
+  check('  counted with the constants of the lines\' own, those are there too: what a new name is held against',
+    placesOf('G', 'parameter') === '11:0 17:20' && placesOf('G', 'parameter', true) === '11:0 17:20 18:11 18:14', `${placesOf('G', 'parameter')} | ${placesOf('G', 'parameter', true)}`);
+  const amiss = RtmModel.usesOf('<SPECIES>\nA = 1\n<PARAMETERS>\nkk = 2\n<REACTIONS>\nA => , k = kk', 'kk', 'parameter').places.map((p) => `${p.line}:${p.start}`).join(' ');
+  check('  a name whose own line is written wrongly, kk = 2 for kk all 2, is named there still', amiss === '4:0 6:11', amiss);
+  const ofRates = (text) => rows.slice(12, 18).map((line, i) => {
+    const m = RtmModel.compile(`<SPECIES>\nA 3\nD 2\nleft 1\n<PARAMETERS>\n${text}\n<REACTIONS>\n${line}`);
+    const y = Float64Array.from(m.initialState());
+    const dy = new Float64Array(y.length);
+    m.rhs(0, y, dy);
+    return [13 + i, dy[0]];
+  });
+  for (const [name, a, b] of [['k', 'k all 2\nG all 3', 'k all 2.5\nG all 3'], ['G', 'k all 2\nG all 3', 'k all 2\nG all 3.5']]) {
+    const [was, is] = [ofRates(a), ofRates(b)];
+    const moved = was.filter(([, v], i) => v !== is[i][1]).map(([l]) => l);
+    const read = [...new Set(RtmModel.usesOf(own, name, 'parameter').places.map((p) => p.line))].filter((l) => l > 12 && l < 19);
+    check(`  the rates that move with the parameter ${name} are those of the lines that name it: ${moved.join(', ')}`,
+      moved.length > 0 && JSON.stringify(moved) === JSON.stringify(read), `named on ${read.join(', ')}`);
+  }
+  const ownAt = (line, col) => {
+    const r = RtmModel.nameAt(own, rows.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + col, rows.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + col, RtmModel.namesOf(own));
+    return r ? `${r.kind} ${r.name}` : 'none';
+  };
+  check('  and the caret says the same of each: on D= and on the k of a law none, on the k after k = the parameter',
+    [ownAt(6, 7), ownAt(7, 0), ownAt(16, 12), ownAt(14, 8), ownAt(14, 12), ownAt(19, 19), ownAt(19, 22)].join(', ')
+      === 'none, species D, none, none, parameter k, none, species D',
+    [ownAt(6, 7), ownAt(7, 0), ownAt(16, 12), ownAt(14, 8), ownAt(14, 12), ownAt(19, 19), ownAt(19, 22)].join(', '));
   // The built-in model's UVIO2s+2, which the Help gives as its example.
   const u = RtmModel.usesOf(RTM_DEFAULT_MODEL, 'UVIO2s+2', 'species');
   check('  the built-in model\'s UVIO2s+2: listed on line 56, made on 181, 184, 188 and 191, used up and read on 182 and 187',

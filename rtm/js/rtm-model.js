@@ -1916,6 +1916,10 @@
     a charge written against a name is part of it. A parameter or a table is
     a word -- a letter or _, then letters, digits and _ -- and never one in
     the brackets a species stands in.
+
+    Nor is a name what a line has of its own that is spelled the same
+    (namePlaces): the D of D=1e-9, where a species is called D, or the k of
+    r = k*[A], k = 1.9, where a parameter is called k.
   */
   const WORD_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -2037,6 +2041,35 @@
     });
   }
 
+  /** The sections whose lines begin with an equation, and those whose lines begin with a name of theirs. */
+  const EQUATION_LINES = new Set(['REACTIONS', 'EQUILIBRIUM', 'PHASES']);
+  const NAMED_LINES = new Set(['SPECIES', 'INITIAL', 'INFLOW', 'PARAMETERS']);
+
+  /**
+   * Where a species, a parameter or a table stands in a line as itself: speciesPlaces or wordPlaces, less what the
+   * line has of its own by that name. Past its equation, or the name it begins with, that is every word given a value
+   * by an = of its own -- a species' D=, a reaction's k =, a setting -- and in a reaction the constants its line gives
+   * its law, wherever the law reads them, since they come before all else called the same (parseReaction): in
+   * r = k*[A], k = 1.9 neither k is the parameter k; in k = k*3, which has no law, the second is. With `own`, those
+   * constants are counted too.
+   */
+  function namePlaces(section, code, name, kind, own) {
+    const found = kind === 'species' ? speciesPlaces(code, name) : wordPlaces(code, name);
+    if (!found.length || !code.includes('=')) return found;
+    const from = EQUATION_LINES.has(section) ? equationEnd(code)
+      : NAMED_LINES.has(section) ? code.length - code.trimStart().length + 1 : 0;
+    let constant = false;
+    if (section === 'REACTIONS') {
+      const given = splitTop(code.slice(from)).map((part) => (/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(part) || [])[1]);
+      const rates = given.includes('r') || given.includes('rb') ? ['r', 'rb', 'on'] : ['k', 'kf', 'kb', 'on'];
+      constant = given.includes(name) && !rates.includes(name);
+      if (constant && own) return found;
+    }
+    return found.filter(([start, end]) => start < from
+      // In its brackets a species is the species still.
+      || (constant ? kind === 'species' && /[[{(]\s*$/.test(code.slice(0, start)) : !/^\s*=(?![=>])/.test(code.slice(end))));
+  }
+
   /**
    * Every line of a text that names a species, a parameter or a table (kind), and what it does there:
    * { name, kind, places: [{ line, start, end }], roles: { role: [line, ...] } }, the places in the order of the
@@ -2044,9 +2077,10 @@
    * <INITIAL> line), added (by a source, => X), made, usedUp, removed (by a sink, X =>), both (as many on either
    * side), twoWay (in a reaction <=>), read (by the line's rate, past its equation), equilibrium, phase, output,
    * data (a column of <DATA>) and other. A parameter's: set (first on a <PARAMETERS> line) and used. A table's:
-   * table (its heading) and used.
+   * table (its heading) and used. With `own`, a constant a reaction's line has by that name counts as one too: that is
+   * what a new name is held against (RtmEdit.nameProblem).
    */
-  function usesOf(text, name, kind) {
+  function usesOf(text, name, kind, own = false) {
     const places = [];
     const roles = {};
     const add = (role, line) => {
@@ -2055,7 +2089,7 @@
     };
     for (const { line, section, header, code } of textLines(text)) {
       if (header && !(kind === 'table' && section === 'TABLE')) continue;
-      const found = kind === 'species' ? speciesPlaces(code, name) : wordPlaces(code, name);
+      const found = namePlaces(section, code, name, kind, own);
       if (!found.length) continue;
       for (const [start, end] of found) places.push({ line, start, end });
       if (kind === 'table') { add(header ? 'table' : 'used', line); continue; }
@@ -2110,11 +2144,14 @@
     if (b > code.length) return null;
     const kinds = /^<.*>$/.test(code.trim()) ? [['table', names.tables]]
       : [['species', names.species], ['parameter', names.parameters], ['table', names.tables]];
+    // Which section the line is in matters only where something is given a value on it.
+    const lines = code.includes('=') ? textLines(s.slice(0, to)) : null;
+    const section = lines ? lines[lines.length - 1].section : '';
     let best = null;
     for (const [kind, set] of kinds) {
       for (const name of set) {
         if (!code.includes(name)) continue;
-        const found = kind === 'species' ? speciesPlaces(code, name) : wordPlaces(code, name);
+        const found = namePlaces(section, code, name, kind);
         for (const [p, q] of found) {
           const hit = a === b ? p <= a && a <= q : p === a && q === b;
           if (hit && (!best || q - p > best.len)) best = { name, kind, len: q - p };

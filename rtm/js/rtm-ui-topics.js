@@ -61,6 +61,12 @@
 
   // A chart saved as a page, the same on every chart's (i).
   const SAVE_HTML = '**HTML**: the chart as a page of its own, as live as it is here — zoom, pan, hover — with the note above it and the model text under it, plotly.js in the file, so that it opens in any browser without the internet.';
+  /** What can be done to a run's chart by hand, in the (i) of its tab; `names`, where there are curves to take out. */
+  const byHand = (names = true) => ({ heading: 'The chart', text: [
+    `Drag over a part of the chart, and it shows that part alone. **Whole chart**, on it meanwhile, gives the whole of it back, and so does a double click on it.${names
+      ? ' A click on a name under it takes that curve out, and another brings it back; a double click on the name leaves that curve alone.' : ''}`,
+    'What you have done to the chart stays as it is drawn again — after another run, with a number on its slider, once another tab has been looked at — until an axis comes to show something else or another model is opened.',
+  ] });
   /** A tab's Export menu in its (i): what each of its formats saves; after, where the menu waits for a chart. */
   const exportSection = (list, after) => ({
     heading: 'Export',
@@ -82,6 +88,9 @@
             : (state.compileError ? 'the text does not compile; the status line says why' : 'not compiled yet')],
         ],
         sections: [{
+          heading: 'Examples and your models…',
+          text: 'Opens a window with the examples, each with a picture of what it draws, and the models you keep in this browser. A press on an example opens it, runs it and goes to the tab it is read on; one of your own is opened as a file is.',
+        }, {
           heading: 'Its own words',
           list: [
             'The comment the text begins with, before anything else in it: its lines run together into paragraphs, a line of only `#` between them, and a line indented further than the rest — a table of reactions, a formula — keeps its line. A rule of `=` or `-` alone is left out. Nothing is shown where the text begins with no comment.',
@@ -104,6 +113,40 @@
           ],
         }],
         more: more('<SETTINGS>', 'help-settings'),
+      };
+    },
+
+    'sec:tune': () => {
+      const ms = state.runMs;
+      return {
+        kicker: 'Section', title: 'Try a number',
+        lead: 'What if this number were another? Take one of the model’s numbers, move it on the slider, and the charts show what becomes of the run, with the run as it was dashed beside it.',
+        facts: [
+          ['A run of this model', typeof ms !== 'number' ? 'not timed yet: it has not been run' : ms < 950 ? `${Math.max(1, Math.round(ms))} ms, drawing and all` : `${(ms / 1000).toFixed(1)} s, drawing and all`],
+          ['The charts follow', typeof ms === 'number' && ms < ui.TUNE_QUICK ? 'the slider as it moves' : 'when the slider is let go'],
+        ],
+        sections: [{
+          heading: 'Which numbers',
+          list: [
+            'A **parameter**; a **reaction’s constant**, such as `k` or `kf`; a **relation’s log K**; how much of a **species** there is at the start, or in the water flowing in; and the **settings** that are numbers, how long the run is and the temperature among them.',
+            'Each as the text gives it, written as a number. A constant written as arithmetic, `kb = kf/4`, is not in the list: it follows the numbers it is made of.',
+            '**Another number** takes a second one, so that two can be weighed against each other. A number taken away again with × stays as it was left.',
+          ],
+        }, {
+          heading: 'The slider and the box',
+          list: [
+            'The slider goes from a tenth of the number to ten times it, by equal factors: a rate or a concentration is seldom known better than to so many times. How many cells there are goes from a quarter to four times, a log K three each way, a temperature from 0 to 100 °C.',
+            'The box takes any number, with a decimal point or a decimal comma. One beyond the slider’s ends gives a slider about that number.',
+          ],
+        }, {
+          heading: 'What is changed',
+          list: [
+            'Nothing, while the slider is held: the runs that follow it are made on trial. A model whose run takes longer than ' + `${(ui.TUNE_QUICK / 1000).toFixed(1)} s` + ' is run when the slider is let go.',
+            'Let go, or typed, the number is in the model text, on its own line, as if it had been typed there. **Put it back** writes it as it was written, and so does undoing it in the text.',
+            'The run as it was goes from the charts when every number is back. **beside it**, under Run, chooses what is drawn beside the run, or nothing.',
+          ],
+        }],
+        more: more('Try a number', 'help-tune'),
       };
     },
 
@@ -449,11 +492,12 @@
             '**breakthrough numbers**, in a column: two tables under the chart. Of each curve drawn, where it starts, the farthest it gets from there and when, and when it is first half-way from the one to the other, read off every stored point; where the water flows, that time in pore volumes and the retardation it implies — those pore volumes over the share of the column the water has crossed to get there, 1 for what moves with the water. It is a front’s median, not its mean, and a front that spreads much moves it a little: set a species against a tracer of the same run. Of each species and each element’s total ticked, what has come out of the column, from its budget as the Composition tab keeps it: what was there at the start, what came in at the left, what went out at the right, what is there at the end, what reactions made or took, and the share gone out of what was there and came in. A run kept beside has its own rows; Excel has both tables on sheets of their own.',
             '**every species in numbers**: a table under the chart of each species at the cell shown: where it starts and ends, its highest and when, and when it settles — from when it stays within 1 % of where it ends, for a tenth of the run at least — or that it is still changing at the end. A species held fixed says what was put in, or taken out, over the run to keep it there: what the reactions took of it, less what they made. Under the table, the pressure each dissolved gas — CO2, O2, H2, N2, CH4, NH3 — would need to stay in the water at its highest, by phreeqc.dat, one needing more than 1 atm in bold. A click on a species draws it, or takes it off the chart; **Copy the table** puts it on the clipboard. **Check the run**, under it, solves the run again a hundred times more carefully, both tolerances a hundred times tighter, and sets the two against each other at every stored point: a column says how far each species moved at the cell, as a share of the most it reaches there, and a line under the table says that the run holds, no species having moved by 0.1 % of its highest, that it nearly holds, none by 1 %, or that it does not; and where it does not quite hold, which species moved most, when and where, and what it is in each run, with **Run with the careful setting**, which puts the tighter tolerances in the panel and runs again. A species smaller than the absolute tolerance over the relative is judged against that size, not on digits the run was not asked for. On until turned off.',
             '**log time**, **log concentration**: logarithmic axes. A log axis cannot show zero, so t = 0, and values at or below zero, are left off.',
-            '**from**, after log time: where a log time axis starts, a plain number in the unit **Time in** shows, or in pore volumes where they are chosen; changing **Time in** turns it into the other. A stiff run’s first steps are femtoseconds long, and without it the chart opens on fifteen empty decades. A linear axis starts at 0 whatever it says.',
+            '**from**, after log time: where a log time axis starts, a plain number in the unit **Time in** shows, or in pore volumes where they are chosen; changing **Time in** turns it into the other. Empty, the axis starts a little before the first of what is drawn begins to change: a stiff run’s first steps are femtoseconds long, and from the first of them it would open on a dozen empty decades. A time that the run has nothing after is passed over, and the note says so. A linear axis starts at 0 whatever it says.',
             '**from**, after log concentration: where a log concentration axis starts, a plain number such as `1e-10`; empty, it reaches the least drawn. A redox run’s species can span 150 decades, and a floor keeps the ones that matter readable. A curve below it drops out of view, and the note names any that lie wholly below; the CSV and Excel files have every value still. pH, pe and the like on the right are drawn as they are.',
             '**Units**: the unit the concentrations are shown in, one choice for every chart and the water’s listing. Under an `ACTIVITY`, mol/kgw, mmol, µmol or nmol per kgw, or mg or µg per kgw by the formula mass — a species by its name, a nuclide by its mass number, a mineral by its relation, an element’s total by its atomic weight; without one, the same per L or per kgw where the model names its unit, `CONC_UNIT = mol/L`, and else the model’s own unit times 10³, 10⁶ or 10⁹. pH, pe and the like stay as they are; what has no such unit — a pressure, a species whose name is no formula in mg — is left off, and the note says which. The measured points, the run kept beside, the **from** of the log axis, the axis title and the CSV and Excel files are in it too.',
             '**clear**: unticks everything.',
           ] },
+          byHand(),
           exportSection([
             '**CSV**: what is ticked, or every species when nothing is, at the cell and layer shown, at each of the Cells, or through the end shown, a row per stored point; in pore volumes a column of them first, then the time.',
             '**Excel**: the same as a workbook, with the model text on a sheet of its own, and every species in numbers and the breakthrough numbers where they are shown. **SVG** and **PNG**: the chart as a figure, at the size it is drawn.',
@@ -463,6 +507,7 @@
           ]),
           { heading: 'The list', text: [
             'Drag its bottom right-hand corner to make it as tall as you like; the page keeps the height, for the next visit too. A double click on the corner gives it back its own.',
+            'Where nothing is ticked when a run is done, the page ticks the species that change most at the cell shown, five at the most, and the note over the chart says so. What you tick or clear yourself stays as you leave it until another model is opened.',
             'A ticked entry is filled in the accent colour. The species come first, then what the model can be read as besides them, in groups that open and shut: the water (pH, pe, Eh, ionic strength, a(H2O), charge balance), the totals of each element in the water and, in a model with the electron where it is in two valence states or more, in each, tot(Fe(2)) as PHREEQC’s TOT("Fe(2)"), saturation indices, gases, what is on an exchanger or a surface, the text’s `<OUTPUT>`, what each reaction does (shut until opened where there are more than six lines), and under an `ACTIVITY` the log activities, shut until opened. They are worked out from the stored concentrations with the model’s own activity model, the first time they are asked for.',
             'What each reaction does: for each `<REACTIONS>` line its **rate** — the forward rate less the backward one, from the very code the solver runs, times what the cell holds of the species for a rate on the inventory and times the porosity in the rock, so that it is what the reaction moves in the cell’s water in a unit of time — on the right with pH and the like; and its **extent**, what it has done since the start, the rate summed over the stored points, as close as they are to each other. A rate drawn on Gradient shows where a reaction runs and when; an extent at the end of the run along the column, how much it did where. A held equilibrium has no rate of its own and is not among them; Diagrams, Sweeps and Uncertainty, which read a quantity point by point, offer the rates and not the extents.',
             'An amount goes on the left-hand axis with the species, log or not; pH, pe, Eh, a saturation index, a log activity or a share on the right, as it is. What `<DATA>` measured of something ticked is drawn as points beside it, at the cell its table names.',
@@ -491,8 +536,9 @@
           '**The slider** under the bar: one time at a time, a stored point a step. The chart draws what Show has at that time — one curve, or those ticked against time — on axes that span the whole run, so that a front moves across a still frame. What `<DATA>` measured is faint, and as itself at the stored time nearest its own.',
           '**play**: moves the slider on from where it is, or from the start, at the **Pace** chosen: the whole run in 5, 10 or 30 s, evenly in time, or a stored point a frame, slower where the solver stored more; **pause** stops it. **back to Times** draws the Times again, and so does typing them.',
         ] },
+        byHand(),
         exportSection(['**CSV**, **Excel**: the curves drawn, a row per distance. **SVG**, **PNG**: the chart as a figure.', SAVE_HTML]),
-        { heading: 'Which times are drawn', text: 'Each time asked for is drawn at the nearest stored point; nothing is interpolated. The legend names the time drawn, and the note says which moved by more than 1 %, which could not be read and which lie past the end of the run.' },
+        { heading: 'Which times are drawn', text: 'Each time asked for is drawn at the nearest stored point; nothing is interpolated. The legend names the time drawn, and the note says which moved by more than 1 %, which could not be read and which lie past the end of the run. Where every one of them does, times spread over the run are drawn, as with none.' },
       ],
       more: more('Reading the charts', 'help-charts'),
     }),
@@ -508,12 +554,13 @@
             '**The redox zones**, first in Show in a model with the electron: each cell at each time coloured by the couple that holds its pe, the one with the most poising capacity there, n·Tox·Tred/(Tox + Tred) of what the cell holds in its two states, O₂ and H₂ against the water itself; oxic first and down the ladder, in the Colours chosen at equal steps of lightness. Hover for the couple and the pe; the note gives each zone\'s share. A map only.',
             '**As**: a map, contours of it with their values on them, or a surface in three dimensions, the value up, which the mouse turns.',
             '**Time in**: as on Against time, the model’s own unit, another time unit, or pore volumes where the water flows; a run kept beside in its own.',
-            '**log time** and **from**: as on Against time. Without a from time the first femtoseconds take most of a log axis; the note says how many points it left off.',
+            '**log time** and **from**: as on Against time; the note says how many points are left off.',
             '**log concentration**: colours by log₁₀ c. Values at or below zero are left blank rather than put at the bottom of the scale, and the note counts them.',
             '**from**, after log concentration: where the colour scale starts, a plain number such as `1e-10`; empty, the least value there is. What lies below it takes its colour, or on a surface lies below the box; the CSV and Excel files have every value still.',
             '**Units**: as on Against time, one choice for every chart. A species or quantity with no such unit is drawn as the model has it, and the note says so.',
             '**smooth**: interpolates between the cells. It looks better and claims a resolution the run has not got, which is why it is off.',
           ] },
+          byHand(false),
           exportSection(['**CSV**, **Excel**: the numbers drawn, a row per cell and a column per time. **SVG**, **PNG**: the picture.', SAVE_HTML]),
           { heading: 'Colours', choices: [
             ['yellow to red', 'Light for low, dark red for high.', cur === 'YlOrRd'],
@@ -558,6 +605,7 @@
             '**Times**: the waters a Schoeller or Stiff diagram draws, six spread over the run unless given; a Piper, a USSL or a Wilcox diagram, and principal components, draw every stored point.',
             '**Of**: the variables of a principal component analysis, as the time chart names them — `pH, tot(Ca), Na+, SI(Calcite)`. **logs of amounts**: an amount as its log, where every water has some of it. A variable the same in every water is left out.',
           ] },
+          byHand(),
           exportSection([
             '**CSV**, **Excel**: the numbers drawn — each band, or each water\'s ions, shares and type, or its scores; for principal components Excel adds the loadings and the variance each component carries. **SVG**, **PNG**: the picture.',
             '**Text**, for the water as PHREEQC lists it: every block in PHREEQC\'s columns, to set beside its output; its CSV is the distribution of species, its Excel workbook every block on a sheet of its own.',
@@ -752,7 +800,7 @@
 
     'pane:model': () => ({
       kicker: 'Tab', title: 'Model',
-      lead: 'The model the page solves, as text. It compiles 0.4 s after the last keystroke; the status line says what it compiled to or where it went wrong, and any warnings are listed under the text. A line a warning or an error names is a link to it: a click goes to that line and selects it. Put the cursor on a name and the line under the text says where it is used: listed, made, used up, read by a rate, each line a link. Once the text has changed, a line under it says how much since it was opened, and Show lists each change, what it was and what it is, with the line of skbrtm’s file it came from for a set of those.',
+      lead: 'The model the page solves, as text. It compiles 0.4 s after the last keystroke; the status line says what it compiled to or where it went wrong, and any warnings are listed under the text. A line a warning or an error names is a link to it: a click goes to that line and selects it. The line under the text is about the word the cursor is on: what it means, or, of a name, where it is used, each line a link. Once the text has changed, a line under it says how much since it was opened, and Show lists each change, what it was and what it is, with the line of skbrtm’s file it came from for a set of those.',
       facts: [
         ['Examples', `${EXAMPLES.length} in ${new Set(EXAMPLES.map((e) => e.group)).size} groups`],
         ['Open… or a drop reads', `up to ${DROP_MAX_FILES} files, ${DROP_MAX_BYTES / 1048576} MB`],
@@ -760,7 +808,8 @@
       ],
       sections: [
         { heading: 'The toolbar', list: [
-          '**Example**: loads one of the examples, and a line under the picker says what the model is and where it comes from. Under **Your earlier texts** it lists the last five texts put aside, by title and when.',
+          '**Example**: loads one of the examples, and a line under the picker says what the model is and where it comes from. Under **Your earlier texts** it lists the last five texts put aside, by title and when, and under **Your models** the ones you keep. **Browse…** has both too, to keep, rename or be rid of.',
+          '**Browse…**: a window with the examples, a picture and a sentence of each, and beside them **Your models**, those you give the page to keep in this browser under names of your own. **Add files…** there, or several model texts dropped on the page at once, puts them all among those.',
           '**Open…**: a model text (`.rtm`, `.txt`), or skbrtm’s database files and the Python script that runs them (`.in`, `.py`), read as one model — or a `.zip` of either, read as its folder would be. Dropping files, their folder or a `.zip` anywhere on the page does the same.',
           '**From PHREEQC…**: opens a panel where PHREEQC speciates a water and the water, as PHREEQC leaves it, becomes the text. Its own (i) says how.',
           '**Reset to the built-in model**: water radiolysis and uranium dissolution at a spent-fuel surface, 127 reactions over 36 species. It too replaces the text without asking.',
@@ -772,11 +821,13 @@
           '**Apply**: compiles the text now.',
         ] },
         { heading: 'In the text', list: [
-          'Put the cursor on a name and the line under the text says where it is used; **rename…** there, or F2, changes the name at every one of those places.',
+          'The cursor on a word of the model language — a section, a setting, `D`, `logK`, a function — and the line under the text says what it means, with **Help** for the rest. A setting that takes one of a few words has the others there too: a press puts one in.',
+          'The cursor on a number, or on what it is given to: **try other numbers…** opens Try a number on it, beside the charts.',
+          'The cursor on a name, and the line says where it is used; **rename…** there, or F2, changes the name at every one of those places.',
           'Ctrl+/ comments out the lines selected, or gives them back.',
           'Ctrl+Enter runs the model and Ctrl+S saves the text, wherever the keyboard is. On a Mac the Command key does what Ctrl does.',
         ] },
-        { heading: 'Nothing lost', text: 'Whatever replaces the text — an example, Reset, a file, a water from PHREEQC, the fitted values put in — first puts it aside, if it is one you changed or opened: **Bring it back**, in the line under the toolbar, swaps the two back, and the Example picker keeps the last five between visits. An example or the built-in model as it comes is not kept, as it can be had again. A reload does not bring the built-in model back: the text stays in this browser until something replaces it.' },
+        { heading: 'Nothing lost', text: 'Whatever replaces the text — an example, Reset, a file, a water from PHREEQC, the fitted values put in — first puts it aside, if it is one you changed or opened: **Bring it back**, in the line under the toolbar, swaps the two back, and the Example picker keeps the last five between visits, until you **Forget** them: under **Your models**, by **Browse…**. An example or the built-in model as it comes, or one of your models as it is kept, is not put aside, as it can be had again. A reload does not bring the built-in model back: the text stays in this browser until something replaces it.' },
       ],
       more: more('The model text', 'help-model-text'),
     }),

@@ -10,13 +10,13 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, quantile, state, TABS, CHARTS, saveState, request, infoRefresh, setStatus, setProgress, fmtTime,
-    fmtNumber, fit4, shownTime, timeTitle, showT,
+    $, Plotly, esc, quantile, redraw, ownNumber, state, TABS, CHARTS, saveState, request, infoRefresh, setStatus, setProgress,
+    fmtTime, fmtNumber, fit4, typedNumber, shownTime, timeTitle, showT,
     // rtm-ui-solver.js
     solverPayload,
     // rtm-ui-charts.js
-    speciesNames, quantityOf, isQuantity, labelOf, pickerOptions, measured, PLOT_CONFIG, themeColors, baseLayout,
-    unheldNote, unheldRuns,
+    speciesNames, quantityOf, isQuantity, labelOf, pickerOptions, cellOptions, measured, PLOT_CONFIG, themeColors, baseLayout, stretchOf,
+    firstChange, unheldNote, unheldRuns,
     // rtm-ui-sweeps.js
     tuneOptions, tuneChoices, nextChoice, swVary, swVaryLabel, swCurrent, runSeries,
   } = ui;
@@ -62,7 +62,7 @@
 
   /** A row's distribution as distributions.html specifies one. */
   function unSpec(row) {
-    const [a, b, c] = [row.a, row.b, row.c].map(Number);
+    const [a, b, c] = [row.a, row.b, row.c].map((v) => typedNumber(v));
     if (row.family === 'normal') return { family: 'normal', params: { mu: a, sigma: b } };
     if (row.family === 'lognormal') {
       if (!(a > 0)) throw new Error('a lognormal\'s median is above zero');
@@ -90,29 +90,28 @@
     const first = all.find((v) => v.startsWith('parameter:')) || all.find((v) => v.startsWith('rate:'))
       || all.find((v) => v.startsWith('logK:')) || all[0] || '';
     if (!u.rows.length && first) u.rows.push({ what: first, ...unDefault(first) });
+    // With no model to say what it has, what is chosen stays.
     for (const row of u.rows) if (all.length && !all.includes(row.what)) Object.assign(row, { what: first, ...unDefault(first) });
     const opts = (chosen) => tuneOptions(groups, chosen);
-    $('rtmUnRows').innerHTML = u.rows.map((row, i) => {
+    redraw($('rtmUnRows'), u.rows.map((row, i) => {
       const fam = UN_FAMILIES[row.family] || UN_FAMILIES.normal;
       const fields = fam.fields.map((label, j) => `${esc(label)} <input type="text" class="rtm-dg-num" data-row="${i}" `
         + `data-field="${'abc'[j]}" aria-label="${esc(label)}" value="${esc(row['abc'[j]])}" data-on-change="rtm:unSettings">`).join(' ');
-      return `<span class="rtm-fit-row">${i ? 'and' : 'Draw'} <select data-row="${i}" data-field="what" aria-label="what is uncertain" `
+      return `<span class="rtm-fit-row">${i ? 'and' : 'Draw'} <select data-row="${i}" data-of="${ownNumber(row)}" data-field="what" aria-label="what is uncertain" `
         + `data-on-change="rtm:unSettings">${opts(row.what)}</select> from a <select data-row="${i}" data-field="family" `
         + `aria-label="its distribution" data-on-change="rtm:unSettings">${Object.entries(UN_FAMILIES).map(([id, f]) => `<option `
         + `value="${id}"${id === row.family ? ' selected' : ''}>${f.label}</option>`).join('')}</select> ${fields}`
         + `${u.rows.length > 1 ? ` <button type="button" class="rtm-btn secondary small rtm-fit-x" data-row="${i}" data-on-click="rtm:unRemove" `
           + 'aria-label="Leave it out">×</button>' : ''}</span>`;
-    }).join('');
+    }).join(''));
     $('rtmUnAdd').hidden = u.rows.length >= UN_MAX;
     $('rtmUnFromFit').disabled = !state.fitResult;
     $('rtmUnN').value = u.n;
     $('rtmUnScheme').value = u.scheme;
     $('rtmUnSeed').value = u.seed;
-    const cells = m ? m.fracture : 1;
-    if (!(u.cell < cells)) u.cell = cells - 1;
-    $('rtmUnCell').innerHTML = Array.from({ length: cells }, (_, i) => `<option value="${i}"${i === u.cell ? ' selected' : ''}>`
-      + `${i}${m && m.centres && cells > 1 ? ` (${m.centres[i].toExponential(2)} m)` : ''}</option>`).join('');
-    $('rtmUnCellWrap').hidden = cells < 2;
+    if (m && !(u.cell < m.fracture)) u.cell = m.fracture - 1;
+    $('rtmUnCell').innerHTML = cellOptions(m, u.cell);
+    $('rtmUnCellWrap').hidden = !m || m.fracture < 2;
     // The fit's correlations go with its numbers as it gave them, in its order: changed, they no longer apply.
     $('rtmUnCorrWrap').hidden = !unCorrApplies() || u.rows.length < 2;
     $('rtmUnCorr').checked = u.useCorr;
@@ -136,7 +135,7 @@
       } else if (f === 'family') {
         if (el.value !== row.family) {
           // A new family about the old centre: its middle where it has one, and a spread like the old one.
-          const centre = Number(row.family === 'uniform' || row.family === 'loguniform' ? row.a : row.family === 'triangular' ? row.b : row.a);
+          const centre = typedNumber(row.family === 'uniform' || row.family === 'loguniform' ? row.a : row.family === 'triangular' ? row.b : row.a);
           const c = Number.isFinite(centre) ? centre : (swCurrent(row.what) || 0);
           row.family = el.value;
           if (el.value === 'normal') Object.assign(row, { a: fmtNumber(c), b: fmtNumber(Math.max(Math.abs(c) * 0.1, 1e-12)), c: '' });
@@ -403,7 +402,9 @@
         return percentile(vals, p);
       }));
       const logT = u.show === 'time' && $('rtmUnLogT').checked;
-      const keep = xs.map((x) => !logT || x > 0);
+      // A log axis from before the first of the runs begins to move (firstChange).
+      const from = logT ? firstChange(xs, series.map((s) => (i) => s[i])) : 0;
+      const keep = xs.map((x) => !logT || (x > 0 && x >= from));
       const X = xs.filter((_, i) => keep[i]).map((x) => (u.show === 'time' ? showT(x) : x));
       const B = bands.map((b) => b.filter((_, i) => keep[i]));
       const traces = [
@@ -430,6 +431,7 @@
       }
       layout.xaxis.type = logT ? 'log' : 'linear';
       layout.xaxis.title = { text: u.show === 'time' ? timeTitle() : 'distance from the left-hand face (m)', font: { size: 11 } };
+      layout.xaxis.uirevision = stretchOf(layout.xaxis.title.text, xs[xs.length - 1]);
       layout.yaxis.type = logY ? 'log' : 'linear';
       layout.yaxis.title = { text: yTitle, font: { size: 11 } };
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
@@ -469,6 +471,7 @@
       }
       layout.xaxis.title = { text: `${useLog ? 'log₁₀ ' : ''}${yTitle}, ${ofText} at cell ${rp.cell}`, font: { size: 11 } };
       layout.yaxis.title = { text: 'runs', font: { size: 11 } };
+      layout.yaxis.uirevision = layout.xaxis.title.text;
       layout.bargap = 0.04;
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
       note.textContent = `${what}; 5 % ${fit4(marks[0])}, the median ${fit4(marks[1])}, 95 % ${fit4(marks[2])}`
@@ -502,7 +505,7 @@
       Plotly.react(plot, traces, {
         ...layout, barmode: 'group', bargap: 0.25, hovermode: 'closest',
         margin: { ...layout.margin, l: Math.min(320, 40 + 7 * Math.max(...names.map((nm) => nm.length))) },
-        xaxis: { ...layout.xaxis, range: [Math.min(0, ...ends) - 0.02, Math.max(1, ...ends) + 0.02],
+        xaxis: { ...layout.xaxis, range: [Math.min(0, ...ends) - 0.02, Math.max(1, ...ends) + 0.02], uirevision: sig,
           title: { text: `sensitivity of ${labelOf(key)}, ${ofText}, with 95 % intervals`, font: { size: 11 } } },
         yaxis: { ...layout.yaxis, automargin: true, autorange: 'reversed' } }, PLOT_CONFIG);
       unTableNow = { head: ['the number drawn', 'first-order Sobol\' index (EASI)', 'its 95 % interval from', 'to', 'Borgonovo\'s δ',
@@ -547,6 +550,7 @@
       state.unc.rows.splice(Number(el.dataset.row), 1);
       saveState();
       renderUn();
+      if (!ev.detail && document.activeElement === document.body) $('rtmUnAdd').focus({ preventScroll: true });
     },
     'rtm:unFromFit': () => unFromFit(),
     'rtm:unGo': () => { readUn(); saveState(); renderUn(); unGo(); },

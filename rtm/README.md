@@ -56,9 +56,10 @@ git sparse-checkout add rb farf31 kompartment/test/fixtures
 | `js/rtm-hdf5.js` | a run as an HDF5 file, in the shape the Data Browser reads |
 | `js/rtm-gsa/` | sensitivity indices for the Uncertainty tab |
 | `js/rtm-ui*.js` | the page, as files that share one object (`rtm-ui-core.js` lists them) |
-| `js/rtm-edit.js`, `js/rtm-help-find.js`, `js/rtm-link.js` | the rules of the page's aids, with no page in them: Find and Replace, lines commented out, a name changed everywhere and the way back from such an edit; the Help's search; a model carried in a link |
+| `js/rtm-edit.js`, `js/rtm-help-find.js`, `js/rtm-link.js`, `js/rtm-library.js`, `js/rtm-tune.js`, `js/rtm-view.js`, `js/rtm-words.js` | the rules of the page's aids, with no page in them: Find and Replace, lines commented out, a name changed everywhere and the way back from such an edit; the Help's search; a model carried in a link; the reader's own models, kept in the browser; the numbers of a text that Try a number moves, and how far; what is done to a chart by hand, kept as it is drawn again; what each word of a model text means |
 | `js/rtm-default.js`, `js/rtm-examples.js` | the built-in model and the example models, written by the scripts in `scripts/` |
-| `scripts/` | `gen-rtm-default.py` and `gen-rtm-examples.py` |
+| `images/examples/` | what each example draws, small, for its card in the window of examples: made from the page itself by `scripts/gen-example-pictures.py` |
+| `scripts/` | `gen-rtm-default.py`, `gen-rtm-examples.py` and `gen-example-pictures.py` |
 | `css/` | the page's style |
 | `tests/` | the tests |
 
@@ -78,10 +79,15 @@ node rtm/tests/test-ui-files.js         # the page script's files against their 
 node rtm/tests/test-edit.js             # Find and Replace, comments, renaming, the way back
 node rtm/tests/test-link.js             # a model carried in a link
 node rtm/tests/test-help-find.js        # the Help's search, and the Help against the page
+node rtm/tests/test-library.js          # the reader's own models: names, files, the browser's store
+node rtm/tests/test-tune.js             # the numbers Try a number finds, and how far each goes
+node rtm/tests/test-view.js             # a part of a chart zoomed in on, kept or let go as it is drawn again
+node rtm/tests/test-words.js            # what each word of a model text means, against the compiler
 python3 rtm/tests/test-hdf5.py          # the HDF5 file, read with h5py
 python3 rtm/tests/test-ui.py            # needs a server and a headless Chrome
 python3 rtm/tests/test-phreeqc-ui.py    # likewise
-python3 rtm/tests/test-ui-aids.py       # likewise: the tabs, Find, renaming, the keys, the Help, links
+python3 rtm/tests/test-ui-aids.py       # likewise: the tabs, Find, renaming, the keys, the Help, links, the examples,
+                                        # the reader's own models, Try a number, what a word means
 ```
 
 [tests/README.md](tests/README.md) says what each test checks and against what,
